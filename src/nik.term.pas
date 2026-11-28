@@ -15,6 +15,7 @@ procedure InitTerminal(ForceNoColor: Boolean = False);
 function IsInteractiveOutput: Boolean;
 function IsInteractiveInput: Boolean;
 function ColorsEnabled: Boolean;
+function UnicodeEnabled: Boolean;
 
 { Theme and render options for stdout and stderr, valid after InitTerminal. }
 function CurrentTheme: TTheme;
@@ -107,6 +108,11 @@ end;
 function ColorsEnabled: Boolean;
 begin
   Result := GOutOptions.Profile <> cpNone;
+end;
+
+function UnicodeEnabled: Boolean;
+begin
+  Result := GOutCaps.Unicode;
 end;
 
 function CurrentTheme: TTheme;

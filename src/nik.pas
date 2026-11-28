@@ -13,6 +13,7 @@ uses
   nik.types,
   nik.platform,
   nik.term,
+  nik.logo,
   nik.paths,
   nik.cli,
   nik.cmd.init,
@@ -23,9 +24,44 @@ uses
   nik.cmd.tests,
   nik.cmd.lsp;
 
+{ The version line; on an interactive terminal it is shown next to the logo. Piped output stays a single
+  line, because scripts parse it. }
+function BuildVersionText(Root: TCommand): string;
+const
+  Gap = '   ';
+  FirstTextRow = 3;
+var
+  Logo: TLogoLines;
+  Text: TTextLines;
+  I: Integer;
+  Line: string;
+begin
+  Result := Root.Name + ' ' + Root.Version;
+  if not IsInteractiveOutput then
+    Exit;
+
+  Logo := RenderLogo(OutOptions.Profile, UnicodeEnabled);
+  Text := nil;
+  SetLength(Text, 3);
+  Text[0] := StyleBold(Root.Name) + ' ' + Root.Version;
+  Text[1] := StyleDim('Zero-config toolchain for Free Pascal');
+  Text[2] := StyleDim('https://nikrun.dev');
+
+  Result := '';
+  for I := 0 to High(Logo) do
+  begin
+    Line := Logo[I];
+    if (I >= FirstTextRow) and (I - FirstTextRow <= High(Text)) then
+      Line := Line + Gap + Text[I - FirstTextRow];
+    if I > 0 then
+      Result := Result + LineEnding;
+    Result := Result + Line;
+  end;
+end;
+
 function VersionHandler(Context: TCommandContext): Integer;
 begin
-  Context.WriteLine(Context.Command.Root.Name + ' ' + Context.Command.Root.Version);
+  Context.WriteLine(BuildVersionText(Context.Command.Root));
   Result := 0;
 end;
 
@@ -117,6 +153,14 @@ begin
   end;
 
   InitTerminal(ForceNoColor);
+
+  // `nik --version` is handled by Pascaline and prints a single line; on a terminal it gets the logo too.
+  if (Length(Args) = 1) and ((Args[0] = '--version') or (Args[0] = '-V')) and IsInteractiveOutput then
+  begin
+    WriteLn(BuildVersionText(BuildCommandTree));
+    Exit(0);
+  end;
+
   Result := RunCommandTree(BuildCommandTree, Args);
 end;
 
