@@ -183,7 +183,8 @@ cli/
 ├── src/
 │   ├── nik.pas                  # CLI entry point & global argument dispatcher
 │   ├── nik.types.pas            # Domain records, constants & ENikError exception type
-│   ├── nik.term.pas             # Cross-platform ANSI styling, tables & progress output
+│   ├── nik.term.pas             # Terminal output on top of Pascaline: theme, styled messages, progress, JSON
+│   ├── nik.cli.pas              # Pascaline command tree glue: exit codes, JSON errors, console sink
 │   ├── nik.platform.pas         # Host OS/CPU architecture detection & startup hardening
 │   ├── nik.paths.pas            # ~/.nikrun directory layout & path manipulation helpers
 │   ├── nik.fs.pas               # Filesystem directory operations & UTF-8 file I/O
@@ -192,13 +193,13 @@ cli/
 │   ├── nik.archive.pas          # .zip / .tar.gz / .tgz extraction & single-root unwrapping
 │   ├── nik.sdk.config.pas       # sdk-manifest.json, index.json & isolated fpc.cfg generator
 │   ├── nik.sdk.manager.pas      # SDK discovery, version resolution, download, verification & lifecycle
-│   ├── nik.cmd.sdk.pas          # `nik sdk` subcommand CLI parser & formatters
+│   ├── nik.cmd.sdk.pas          # `nik sdk` command definitions & formatters
 │   ├── nik.pkg.types.pas        # Canonical package IDs, URL/path disambiguation & lockfile records
 │   ├── nik.pkg.semver.pas       # SemVer 2.0 parser, constraint evaluator & MVS selector
 │   ├── nik.pkg.lock.pas         # Deterministic nik.lock YAML I/O & directory-tree SHA-256 hashing
 │   ├── nik.pkg.fetch.pas        # Git Smart HTTP / git CLI discovery & immutable ~/.nikrun/cache/pkg/ fetcher
 │   ├── nik.pkg.resolve.pas      # Transitive MVS package graph resolver & local URL override engine
-│   ├── nik.cmd.pkg.pas          # `nik pkg` subcommand CLI parser (`fetch`, `update`, `list`, `info`)
+│   ├── nik.cmd.pkg.pas          # `nik pkg` command definitions (`fetch`, `update`, `list`, `info`)
 │   ├── nik.cmd.init.pas         # `nik init` project scaffolder & ~/.nikrun/template.yaml loader
 │   ├── nik.yaml.pas             # Pure Object Pascal YAML subset parser with line tracking
 │   ├── nik.manifest.types.pas   # nik.yaml domain records, overlay records & TResolvedManifest
@@ -211,12 +212,12 @@ cli/
 │   ├── nik.compiler.types.pas   # Manifest-agnostic compiler contract (TCompileSpec & TCompileResult)
 │   ├── nik.compiler.pas         # Hermetic ppc* flag builder & compiler process runner
 │   ├── nik.project.pas          # Project target bridge (nik.manifest.* + nik.sdk.* -> TCompileSpec)
-│   ├── nik.cmd.build.pas        # `nik build` CLI parser & human/JSON output formatters
+│   ├── nik.cmd.build.pas        # `nik build` command definitions & human/JSON output formatters
 │   ├── nik.lsp.index.pas        # Lazarus CodeTools-backed Object Pascal AST, symbol & doc indexer
 │   ├── nik.lsp.check.pas        # Non-blocking ppc* -Cn workspace & unsaved-overlay check runner
 │   ├── nik.lsp.manifest.pas     # Built-in nik.yaml LSP intelligence (Hover, SDK/path/key Completion, Outline & Go-to-Def)
 │   ├── nik.lsp.server.pas       # TNikPascalLspServer binding nikrun.lsp.server to Nikrun SDKs
-│   └── nik.cmd.lsp.pas          # `nik lsp` CLI parser (--stdio, --socket, --profile, --log-file)
+│   └── nik.cmd.lsp.pas          # `nik lsp` command definition (--stdio, --socket, --profile, --log-file)
 ├── vendor/
 │   └── lazarus/                 # Shallow Lazarus submodule providing CodeTools & LazUtils
 ├── version.txt                  # Single source of truth SemVer (e.g. 0.1.0)

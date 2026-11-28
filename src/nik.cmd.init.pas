@@ -5,10 +5,9 @@ unit nik.cmd.init;
 interface
 
 uses
-  SysUtils, Classes, nik.manifest.types;
+  SysUtils, Classes, Pascaline.Cli.Command, nik.manifest.types;
 
-function ExecuteInitCommand(const AArgs: array of string): Integer;
-procedure PrintInitHelp;
+procedure AddInitCommand(Root: TCommand);
 
 { Pascal identifier used for the generated program or unit: a CamelCase form of the project name
   that is never a reserved word and, for libraries and packages, never a standard unit name. }
@@ -23,71 +22,12 @@ uses
   nik.paths,
   nik.fs,
   nik.term,
+  nik.cli,
   nik.sdk.manager,
   nik.manifest.io,
   nik.manifest.resolve,
   nik.pkg.types,
   nik.yaml;
-
-procedure PrintInitHelp;
-begin
-  WriteLn(StyleBold('Initialize a new Free Pascal project (nik.yaml)'));
-  WriteLn;
-  WriteLn(StyleBold('USAGE:'));
-  WriteLn('  nik init [<DIR>] [OPTIONS]');
-  WriteLn;
-  WriteLn(StyleBold('ARGUMENTS:'));
-  WriteLn('  [<DIR>]                Target project directory (defaults to current directory)');
-  WriteLn;
-  WriteLn(StyleBold('OPTIONS:'));
-  WriteLn('      --program          Initialize an executable application (default)');
-  WriteLn('      --lib, --library   Initialize a native shared library (.dll / .so / .dylib)');
-  WriteLn('      --pkg, --package   Initialize a reusable Object Pascal source unit package');
-  WriteLn('      --name <NAME>      Project/package name (defaults to directory name)');
-  WriteLn('      --fpc <VERSION>    Exact Free Pascal SDK version (e.g. 3.2.2, 3.3.1)');
-  WriteLn('      --template <FILE>  Template YAML file (defaults to ~/.nikrun/template.yaml if present)');
-  WriteLn('  -f, --force            Overwrite an existing nik.yaml file');
-  WriteLn('      --json             Emit structured JSON initialization summary');
-  WriteLn('  -h, --help             Show this help message');
-  WriteLn;
-  WriteLn(StyleBold('EXAMPLES:'));
-  WriteLn('  nik init');
-  WriteLn('  nik init my-app --fpc 3.2.2');
-  WriteLn('  nik init my-lib --lib');
-  WriteLn('  nik init my-units --pkg');
-end;
-
-function SplitOptEq(const AArg, AOptName: string; out AVal: string): Boolean;
-var
-  Prefix: string;
-begin
-  AVal := '';
-  Prefix := AOptName + '=';
-  if (Length(AArg) >= Length(Prefix)) and SameText(Copy(AArg, 1, Length(Prefix)), Prefix) then
-  begin
-    AVal := Copy(AArg, Length(Prefix) + 1, MaxInt);
-    Exit(True);
-  end;
-  Result := False;
-end;
-
-function NextOptValue(const AArgs: array of string; var AIndex: Integer; const AOptName: string): string;
-begin
-  if AIndex + 1 > High(AArgs) then
-    raise ENikError.CreateFmt('Option %s requires a value.', [AOptName]);
-  Inc(AIndex);
-  Result := AArgs[AIndex];
-end;
-
-function PreScanInitJsonFlag(const AArgs: array of string): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  for I := Low(AArgs) to High(AArgs) do
-    if AArgs[I] = '--json' then
-      Exit(True);
-end;
 
 function SanitizePascalIdentifier(const ARawName: string): string;
 var
@@ -619,10 +559,10 @@ begin
   end;
 end;
 
-function ExecuteInitCommand(const AArgs: array of string): Integer;
+function InitHandler(Context: TCommandContext): Integer;
 var
   I, KindCount: Integer;
-  Arg, Val, DirArg, NameOverride, FpcOverride, TemplateOverride: string;
+  DirArg, NameOverride, FpcOverride, TemplateOverride: string;
   IsJson, Force, HasTemplate: Boolean;
   Kind: TManifestKind;
   TargetDir, ProjectName, PasIdent, ExistingYaml, ExistingYml, ManifestPath: string;
@@ -643,7 +583,7 @@ var
   end;
 
 begin
-  IsJson := PreScanInitJsonFlag(AArgs);
+  IsJson := Context.FlagBool('json');
   Force := False;
   Kind := mkProgram;
   KindCount := 0;
@@ -654,53 +594,43 @@ begin
   CreatedFiles := nil;
 
   try
-    I := Low(AArgs);
-    while I <= High(AArgs) do
+    DirArg := '';
+    if Length(Context.Args) > 0 then
+      DirArg := Context.Args[0];
+    NameOverride := Context.FlagString('name');
+    FpcOverride := Context.FlagString('fpc');
+    TemplateOverride := Context.FlagString('template');
+    Force := Context.FlagBool('force');
+
+    if Context.FlagBool('program') then
     begin
-      Arg := AArgs[I];
-      if (Arg = '-h') or (Arg = '--help') then
-      begin
-        PrintInitHelp;
-        Exit(0);
-      end
-      else if (Arg = '--program') or (Arg = '--bin') then
-      begin
-        Kind := mkProgram;
-        Inc(KindCount);
-      end
-      else if (Arg = '--lib') or (Arg = '--library') then
-      begin
-        Kind := mkLibrary;
-        Inc(KindCount);
-      end
-      else if (Arg = '--pkg') or (Arg = '--package') then
-      begin
-        Kind := mkPackage;
-        Inc(KindCount);
-      end
-      else if Arg = '--name' then
-        NameOverride := NextOptValue(AArgs, I, '--name')
-      else if SplitOptEq(Arg, '--name', Val) then
-        NameOverride := Val
-      else if Arg = '--fpc' then
-        FpcOverride := NextOptValue(AArgs, I, '--fpc')
-      else if SplitOptEq(Arg, '--fpc', Val) then
-        FpcOverride := Val
-      else if Arg = '--template' then
-        TemplateOverride := NextOptValue(AArgs, I, '--template')
-      else if SplitOptEq(Arg, '--template', Val) then
-        TemplateOverride := Val
-      else if (Arg = '-f') or (Arg = '--force') then
-        Force := True
-      else if Arg = '--json' then
-        IsJson := True
-      else if (Length(Arg) > 0) and (Arg[1] = '-') then
-        raise ENikError.CreateFmt('Unknown option for ''nik init'': %s', [Arg])
-      else if DirArg = '' then
-        DirArg := Arg
-      else
-        raise ENikError.CreateFmt('Unexpected extra argument for ''nik init'': %s', [Arg]);
-      Inc(I);
+      Kind := mkProgram;
+      Inc(KindCount);
+    end;
+    if Context.FlagBool('bin') then
+    begin
+      Kind := mkProgram;
+      Inc(KindCount);
+    end;
+    if Context.FlagBool('lib') then
+    begin
+      Kind := mkLibrary;
+      Inc(KindCount);
+    end;
+    if Context.FlagBool('library') then
+    begin
+      Kind := mkLibrary;
+      Inc(KindCount);
+    end;
+    if Context.FlagBool('pkg') then
+    begin
+      Kind := mkPackage;
+      Inc(KindCount);
+    end;
+    if Context.FlagBool('package') then
+    begin
+      Kind := mkPackage;
+      Inc(KindCount);
     end;
 
     if KindCount > 1 then
@@ -870,6 +800,45 @@ begin
       raise;
     end;
   end;
+end;
+
+procedure AddKindFlag(Command: TCommand; const Name, Description: string; Hidden: Boolean);
+var
+  Flag: TFlagSpec;
+begin
+  Flag := BoolFlag(Name, #0, Description);
+  Flag.Hidden := Hidden;
+  Command.AddFlag(Flag);
+end;
+
+procedure AddInitCommand(Root: TCommand);
+var
+  Command: TCommand;
+begin
+  Command := Root.AddCommand(TCommand.Create('init', 'Initialize a new Free Pascal project (nik.yaml)'));
+  Command.Group := 'Project commands';
+  Command.Description := 'Creates a `nik.yaml` and a starter source file in the target directory.';
+  Command.Examples :=
+    '```'#10 +
+    'nik init'#10 +
+    'nik init my-app --fpc 3.2.2'#10 +
+    'nik init my-lib --lib'#10 +
+    'nik init my-units --pkg'#10 +
+    '```';
+  Command.AddArgument('dir', 'Target project directory (default: the current directory)', False, False);
+  AddKindFlag(Command, 'program', 'Initialize an executable application (default)', False);
+  AddKindFlag(Command, 'lib', 'Initialize a native shared library (.dll / .so / .dylib)', False);
+  AddKindFlag(Command, 'pkg', 'Initialize a reusable Object Pascal source unit package', False);
+  AddKindFlag(Command, 'bin', 'Same as --program', True);
+  AddKindFlag(Command, 'library', 'Same as --lib', True);
+  AddKindFlag(Command, 'package', 'Same as --pkg', True);
+  Command.AddFlag(StringFlag('name', #0, 'name', 'Project/package name (default: the directory name)'));
+  Command.AddFlag(StringFlag('fpc', #0, 'version', 'Exact Free Pascal SDK version (e.g. 3.2.2, 3.3.1)'));
+  Command.AddFlag(StringFlag('template', #0, 'file',
+    'Template YAML file (default: ~/.nikrun/template.yaml if present)'));
+  Command.AddFlag(BoolFlag('force', 'f', 'Overwrite an existing nik.yaml file'));
+  Command.AddFlag(BoolFlag('json', #0, 'Emit a structured JSON initialization summary'));
+  Command.Handler := @InitHandler;
 end;
 
 end.

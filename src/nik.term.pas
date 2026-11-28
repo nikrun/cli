@@ -2,110 +2,96 @@ unit nik.term;
 
 {$mode objfpc}{$H+}
 
+{ Terminal output of nik, built on Pascaline: capabilities, theme and styled text come from the
+  library. This unit adds what is specific to nik: --no-color, CI, the progress line, JSON output
+  and the markers of steps and messages. }
+
 interface
 
 uses
-  SysUtils, fpjson;
+  SysUtils, fpjson, Pascaline.Term, Pascaline.Core.Render, Pascaline.Style.Theme;
 
-procedure InitTerminal(AForceNoColor: Boolean = False);
+procedure InitTerminal(ForceNoColor: Boolean = False);
 function IsInteractiveOutput: Boolean;
 function IsInteractiveInput: Boolean;
 function ColorsEnabled: Boolean;
 
-function StyleBold(const AText: string): string;
-function StyleDim(const AText: string): string;
-function StyleCyan(const AText: string): string;
-function StyleGreen(const AText: string): string;
-function StyleYellow(const AText: string): string;
-function StyleRed(const AText: string): string;
+{ Theme and render options for stdout and stderr, valid after InitTerminal. }
+function CurrentTheme: TTheme;
+function OutOptions: TRenderOptions;
+function ErrOptions: TRenderOptions;
 
-procedure WriteStep(const AMsg: string);
-procedure WriteSuccess(const AMsg: string);
-procedure WriteInfo(const AMsg: string);
-procedure WriteWarn(const AMsg: string);
-procedure WriteError(const AMsg: string);
-function FormatJsonOutput(AData: TJSONData): string;
-procedure WriteJson(AData: TJSONData);
-procedure WriteProgress(const ALabel: string; ABytesRead, ATotalBytes: Int64);
+{ Text in the style of a theme role, as an escape sequence string for stdout. }
+function StyleRole(Role: TThemeRole; const Value: string): string;
+{ Renders for stdout / stderr, without a trailing line break. }
+function RenderOut(const Renderable: IRenderable): string;
+function RenderErr(const Renderable: IRenderable): string;
+
+function StyleBold(const Value: string): string;
+function StyleDim(const Value: string): string;
+function StyleCyan(const Value: string): string;
+function StyleGreen(const Value: string): string;
+function StyleYellow(const Value: string): string;
+function StyleRed(const Value: string): string;
+
+procedure WriteStep(const Message: string);
+procedure WriteSuccess(const Message: string);
+procedure WriteInfo(const Message: string);
+procedure WriteWarn(const Message: string);
+procedure WriteError(const Message: string);
+function FormatJsonOutput(Data: TJSONData): string;
+procedure WriteJson(Data: TJSONData);
+procedure WriteProgress(const Title: string; BytesRead, TotalBytes: Int64);
 procedure FinishProgress;
 
-function FormatByteSize(ABytes: Int64): string;
-function PadRightStr(const AText: string; AWidth: Integer): string;
+function FormatByteSize(Bytes: Int64): string;
+function PadRightStr(const Value: string; Width: Integer): string;
 
 implementation
 
-{$IFDEF WINDOWS}
 uses
-  Windows;
-{$ELSE}
-uses
-  termio;
-{$ENDIF}
+  Pascaline.Core.Style, Pascaline.Core.Segment, Pascaline.Text;
 
 const
-  ESC = #27;
-  ANSI_RESET  = ESC + '[0m';
-  ANSI_BOLD   = ESC + '[1m';
-  ANSI_DIM    = ESC + '[2m';
-  ANSI_RED    = ESC + '[31m';
-  ANSI_GREEN  = ESC + '[32m';
-  ANSI_YELLOW = ESC + '[33m';
-  ANSI_CYAN   = ESC + '[36m';
+  // UTF-8 byte sequences, so the source file encoding does not matter.
+  MarkerStepUtf8 = #$E2#$80#$BA;     // U+203A single right-pointing angle quotation mark
+  MarkerSuccessUtf8 = #$E2#$9C#$93;  // U+2713 check mark
+  MarkerInfoUtf8 = #$E2#$80#$A2;     // U+2022 bullet
 
 var
-  GColorsEnabled: Boolean = False;
+  GTheme: TTheme;
+  GOutCaps: TTermCapabilities;
+  GErrCaps: TTermCapabilities;
+  GOutOptions: TRenderOptions;
+  GErrOptions: TRenderOptions;
   GInteractiveOut: Boolean = False;
   GProgressActive: Boolean = False;
   GLastProgressLen: Integer = 0;
 
-{$IFDEF WINDOWS}
-const
-  ENABLE_VIRTUAL_TERMINAL_PROCESSING = $0004;
-{$ENDIF}
-
-procedure InitTerminal(AForceNoColor: Boolean);
+function IsCiEnvironment: Boolean;
 var
-  NoColorEnv, TermEnv, CiEnv: string;
-  IsCiEnv: Boolean;
-{$IFDEF WINDOWS}
-  OutHandle: THandle;
-  ConsoleMode: DWORD;
-{$ENDIF}
+  Value: string;
 begin
-  NoColorEnv := SysUtils.GetEnvironmentVariable('NO_COLOR');
-  TermEnv := LowerCase(SysUtils.GetEnvironmentVariable('TERM'));
-  CiEnv := LowerCase(Trim(SysUtils.GetEnvironmentVariable('CI')));
-  IsCiEnv := (CiEnv <> '') and (CiEnv <> '0') and (CiEnv <> 'false');
+  Value := LowerCase(Trim(SysUtils.GetEnvironmentVariable('CI')));
+  Result := (Value <> '') and (Value <> '0') and (Value <> 'false');
+end;
 
-{$IFDEF WINDOWS}
-  SetConsoleOutputCP(CP_UTF8);
-  SetTextCodePage(Output, CP_UTF8);
-  SetTextCodePage(StdErr, CP_UTF8);
-
-  OutHandle := GetStdHandle(STD_OUTPUT_HANDLE);
-  GInteractiveOut := (not IsCiEnv) and
-                     (OutHandle <> INVALID_HANDLE_VALUE) and
-                     (OutHandle <> 0) and
-                     (GetFileType(OutHandle) = FILE_TYPE_CHAR);
-
-  if GInteractiveOut and (not AForceNoColor) and (NoColorEnv = '') and (TermEnv <> 'dumb') then
+procedure InitTerminal(ForceNoColor: Boolean);
+begin
+  EnableUtf8Output;
+  GTheme := DefaultTheme;
+  GOutCaps := DetectCapabilities(tsStdOut);
+  GErrCaps := DetectCapabilities(tsStdErr);
+  if ForceNoColor then
   begin
-    ConsoleMode := 0;
-    if GetConsoleMode(OutHandle, ConsoleMode) then
-    begin
-      if SetConsoleMode(OutHandle, ConsoleMode or ENABLE_VIRTUAL_TERMINAL_PROCESSING) then
-        GColorsEnabled := True;
-    end;
-  end
-  else
-    GColorsEnabled := False;
-{$ELSE}
-  GInteractiveOut := (not IsCiEnv) and (isatty(StdOutputHandle) = 1);
-  GColorsEnabled := GInteractiveOut and
-                    (not AForceNoColor) and
-                    (NoColorEnv = '') and
-                    (TermEnv <> 'dumb');
-{$ENDIF}
+    GOutCaps.ColorProfile := cpNone;
+    GErrCaps.ColorProfile := cpNone;
+    GOutCaps.Hyperlinks := False;
+    GErrCaps.Hyperlinks := False;
+  end;
+  GOutOptions := RenderOptionsFor(GOutCaps);
+  GErrOptions := RenderOptionsFor(GErrCaps);
+  GInteractiveOut := (not IsCiEnvironment) and GOutCaps.IsTerminal;
 end;
 
 function IsInteractiveOutput: Boolean;
@@ -114,132 +100,159 @@ begin
 end;
 
 function IsInteractiveInput: Boolean;
-var
-  CiEnv: string;
-{$IFDEF WINDOWS}
-  InHandle: THandle;
-{$ENDIF}
 begin
-  CiEnv := LowerCase(Trim(SysUtils.GetEnvironmentVariable('CI')));
-  if (CiEnv <> '') and (CiEnv <> '0') and (CiEnv <> 'false') then
-    Exit(False);
-{$IFDEF WINDOWS}
-  InHandle := GetStdHandle(STD_INPUT_HANDLE);
-  Result := (InHandle <> INVALID_HANDLE_VALUE) and (InHandle <> 0) and
-            (GetFileType(InHandle) = FILE_TYPE_CHAR);
-{$ELSE}
-  Result := isatty(StdInputHandle) = 1;
-{$ENDIF}
+  Result := (not IsCiEnvironment) and IsTerminal(tsStdIn);
 end;
 
 function ColorsEnabled: Boolean;
 begin
-  Result := GColorsEnabled;
+  Result := GOutOptions.Profile <> cpNone;
 end;
 
-function WrapAnsi(const ACode, AText: string): string;
+function CurrentTheme: TTheme;
 begin
-  if GColorsEnabled and (AText <> '') then
-    Result := ACode + AText + ANSI_RESET
+  Result := GTheme;
+end;
+
+function OutOptions: TRenderOptions;
+begin
+  Result := GOutOptions;
+end;
+
+function ErrOptions: TRenderOptions;
+begin
+  Result := GErrOptions;
+end;
+
+function StyleWith(const Options: TRenderOptions; Role: TThemeRole; const Value: string): string;
+var
+  Line: TSegmentLine;
+begin
+  if Value = '' then
+    Exit('');
+  Line := nil;
+  AddSegment(Line, MakeSegment(Value, ThemeStyle(GTheme, Role)));
+  Result := RenderSegmentLine(Line, Options.Profile, Options.Hyperlinks);
+end;
+
+function StyleRole(Role: TThemeRole; const Value: string): string;
+begin
+  Result := StyleWith(GOutOptions, Role, Value);
+end;
+
+function RenderOut(const Renderable: IRenderable): string;
+begin
+  Result := RenderToString(Renderable, GOutOptions);
+end;
+
+function RenderErr(const Renderable: IRenderable): string;
+begin
+  Result := RenderToString(Renderable, GErrOptions);
+end;
+
+function StyleBold(const Value: string): string;
+begin
+  Result := StyleRole(trStrong, Value);
+end;
+
+function StyleDim(const Value: string): string;
+begin
+  Result := StyleRole(trMuted, Value);
+end;
+
+function StyleCyan(const Value: string): string;
+begin
+  Result := StyleRole(trPrimary, Value);
+end;
+
+function StyleGreen(const Value: string): string;
+begin
+  Result := StyleRole(trSuccess, Value);
+end;
+
+function StyleYellow(const Value: string): string;
+begin
+  Result := StyleRole(trWarning, Value);
+end;
+
+function StyleRed(const Value: string): string;
+begin
+  Result := StyleRole(trError, Value);
+end;
+
+function Marker(const Utf8, Ascii: string): string;
+begin
+  if GOutCaps.Unicode then
+    Result := Utf8
   else
-    Result := AText;
+    Result := Ascii;
 end;
 
-function StyleBold(const AText: string): string;
-begin
-  Result := WrapAnsi(ANSI_BOLD, AText);
-end;
-
-function StyleDim(const AText: string): string;
-begin
-  Result := WrapAnsi(ANSI_DIM, AText);
-end;
-
-function StyleCyan(const AText: string): string;
-begin
-  Result := WrapAnsi(ANSI_CYAN, AText);
-end;
-
-function StyleGreen(const AText: string): string;
-begin
-  Result := WrapAnsi(ANSI_GREEN, AText);
-end;
-
-function StyleYellow(const AText: string): string;
-begin
-  Result := WrapAnsi(ANSI_YELLOW, AText);
-end;
-
-function StyleRed(const AText: string): string;
-begin
-  Result := WrapAnsi(ANSI_RED, AText);
-end;
-
-procedure WriteStep(const AMsg: string);
+procedure WriteStep(const Message: string);
 begin
   FinishProgress;
-  WriteLn(StyleCyan('==> ') + StyleBold(AMsg));
+  WriteLn(StyleRole(trPrimary, Marker(MarkerStepUtf8, '>')) + ' ' + StyleBold(Message));
 end;
 
-procedure WriteSuccess(const AMsg: string);
+procedure WriteSuccess(const Message: string);
 begin
   FinishProgress;
-  WriteLn(' ' + StyleGreen('[OK]') + ' ' + AMsg);
+  WriteLn(StyleRole(trSuccess, Marker(MarkerSuccessUtf8, '[OK]')) + ' ' + Message);
 end;
 
-procedure WriteInfo(const AMsg: string);
+procedure WriteInfo(const Message: string);
 begin
   FinishProgress;
-  WriteLn(' ' + StyleCyan('[i]') + ' ' + AMsg);
+  WriteLn(StyleRole(trPrimary, Marker(MarkerInfoUtf8, '*')) + ' ' + Message);
 end;
 
-procedure WriteWarn(const AMsg: string);
+procedure WriteWarn(const Message: string);
 begin
   FinishProgress;
-  WriteLn(StdErr, ' ' + StyleYellow('[WARN]') + ' ' + AMsg);
+  WriteLn(StdErr, StyleWith(GErrOptions, trWarning, '!') + ' ' + Message);
 end;
 
-procedure WriteError(const AMsg: string);
+procedure WriteError(const Message: string);
 begin
   FinishProgress;
-  WriteLn(StdErr, StyleRed('error:') + ' ' + AMsg);
+  WriteLn(StdErr, StyleWith(GErrOptions, trError, 'error:') + ' ' + Message);
 end;
 
-function FormatJsonOutput(AData: TJSONData): string;
+function FormatJsonOutput(Data: TJSONData): string;
 begin
-  if AData = nil then
+  if Data = nil then
     Exit('');
   if GInteractiveOut then
-    Result := AData.FormatJSON([], 2)
+    Result := Data.FormatJSON([], 2)
   else
-    Result := AData.FormatJSON(AsCompressedJSON, 0);
+    Result := Data.FormatJSON(AsCompressedJSON, 0);
 end;
 
-procedure WriteJson(AData: TJSONData);
+procedure WriteJson(Data: TJSONData);
 begin
-  if AData = nil then
+  if Data = nil then
     Exit;
   FinishProgress;
-  WriteLn(FormatJsonOutput(AData));
+  WriteLn(FormatJsonOutput(Data));
 end;
 
-function FormatByteSize(ABytes: Int64): string;
+function FormatByteSize(Bytes: Int64): string;
 var
   Fmt: TFormatSettings;
 begin
   Fmt := DefaultFormatSettings;
   Fmt.DecimalSeparator := '.';
-  if ABytes < 1024 then
-    Result := IntToStr(ABytes) + ' B'
-  else if ABytes < 1024 * 1024 then
-    Result := FormatFloat('0.0', ABytes / 1024.0, Fmt) + ' KB'
-  else if ABytes < Int64(1024) * 1024 * 1024 then
-    Result := FormatFloat('0.0', ABytes / (1024.0 * 1024.0), Fmt) + ' MB'
+  if Bytes < 1024 then
+    Result := IntToStr(Bytes) + ' B'
+  else if Bytes < 1024 * 1024 then
+    Result := FormatFloat('0.0', Bytes / 1024.0, Fmt) + ' KB'
+  else if Bytes < Int64(1024) * 1024 * 1024 then
+    Result := FormatFloat('0.0', Bytes / (1024.0 * 1024.0), Fmt) + ' MB'
   else
-    Result := FormatFloat('0.00', ABytes / (1024.0 * 1024.0 * 1024.0), Fmt) + ' GB';
+    Result := FormatFloat('0.00', Bytes / (1024.0 * 1024.0 * 1024.0), Fmt) + ' GB';
 end;
 
-procedure WriteProgress(const ALabel: string; ABytesRead, ATotalBytes: Int64);
+procedure WriteProgress(const Title: string; BytesRead, TotalBytes: Int64);
 var
   Line: string;
   Pct: Integer;
@@ -248,23 +261,23 @@ begin
   if not GInteractiveOut then
     Exit;
 
-  if ATotalBytes > 0 then
+  if TotalBytes > 0 then
   begin
-    Pct := Round((ABytesRead * 100.0) / ATotalBytes);
+    Pct := Round((BytesRead * 100.0) / TotalBytes);
     if Pct > 100 then
       Pct := 100;
     Line := Format('    %s: %s / %s (%d%%)',
-      [ALabel, FormatByteSize(ABytesRead), FormatByteSize(ATotalBytes), Pct]);
+      [Title, FormatByteSize(BytesRead), FormatByteSize(TotalBytes), Pct]);
   end
   else
-    Line := Format('    %s: %s', [ALabel, FormatByteSize(ABytesRead)]);
+    Line := Format('    %s: %s', [Title, FormatByteSize(BytesRead)]);
 
-  PadCount := GLastProgressLen - Length(Line);
-  GLastProgressLen := Length(Line);
+  PadCount := GLastProgressLen - TextWidth(Line);
+  GLastProgressLen := TextWidth(Line);
   if PadCount > 0 then
     Line := Line + StringOfChar(' ', PadCount);
 
-  Write(#13 + Line);
+  Write(#13 + StyleRole(trMuted, Line));
   Flush(Output);
   GProgressActive := True;
 end;
@@ -279,15 +292,18 @@ begin
   end;
 end;
 
-function PadRightStr(const AText: string; AWidth: Integer): string;
-var
-  Len: Integer;
+function PadRightStr(const Value: string; Width: Integer): string;
 begin
-  Len := Length(AText);
-  if Len >= AWidth then
-    Result := AText
-  else
-    Result := AText + StringOfChar(' ', AWidth - Len);
+  Result := AlignLeft(Value, Width);
 end;
+
+initialization
+  // Usable before InitTerminal (unit tests, early errors): plain text.
+  GTheme := PlainTheme;
+  GOutCaps := DetectCapabilities(tsStdOut);
+  GOutCaps.ColorProfile := cpNone;
+  GErrCaps := GOutCaps;
+  GOutOptions := RenderOptionsFor(GOutCaps);
+  GErrOptions := GOutOptions;
 
 end.

@@ -5,119 +5,18 @@ unit nik.cmd.pkg;
 interface
 
 uses
-  SysUtils, Classes;
+  Pascaline.Cli.Command;
 
-function ExecutePkgCommand(const AArgs: array of string): Integer;
-procedure PrintPkgHelp;
+procedure AddPkgCommand(Root: TCommand);
 
 implementation
 
 uses
-  fpjson,
-  nik.types, nik.platform, nik.paths, nik.term,
+  SysUtils, Classes, fpjson, Pascaline.Core.Style, Pascaline.Core.Render, Pascaline.Style.Theme,
+  Pascaline.Style.Table, Pascaline.Style.Layout,
+  nik.types, nik.platform, nik.paths, nik.term, nik.cli,
   nik.manifest.types, nik.manifest.io, nik.manifest.resolve,
   nik.pkg.types, nik.pkg.semver, nik.pkg.lock, nik.pkg.fetch, nik.pkg.resolve;
-
-procedure PrintPkgHelp;
-begin
-  WriteLn(StyleBold('Manage project package cache and nik.lock (dependencies live in nik.yaml)'));
-  WriteLn;
-  WriteLn(StyleBold('USAGE:'));
-  WriteLn('  nik pkg <SUBCOMMAND> [OPTIONS]');
-  WriteLn;
-  WriteLn(StyleBold('SUBCOMMANDS:'));
-  WriteLn('  ' + PadRightStr('fetch', 14) + 'Download & verify all dependencies from nik.yaml and sync nik.lock');
-  WriteLn('  ' + PadRightStr('update', 14) + 'Upgrade locked SemVer versions in nik.lock within nik.yaml ranges');
-  WriteLn('  ' + PadRightStr('list', 14) + 'Display resolved direct and transitive dependencies');
-  WriteLn('  ' + PadRightStr('info', 14) + 'Inspect available SemVer tags and HEAD commit of a Git repository URL');
-  WriteLn('  ' + PadRightStr('help', 14) + 'Show help for pkg commands');
-  WriteLn;
-  WriteLn(StyleBold('EXAMPLES:'));
-  WriteLn('  nik pkg fetch');
-  WriteLn('  nik pkg fetch --locked');
-  WriteLn('  nik pkg update');
-  WriteLn('  nik pkg update lsp-protocol');
-  WriteLn('  nik pkg list --json');
-  WriteLn('  nik pkg info https://github.com/nikrun/cli');
-end;
-
-procedure PrintPkgFetchHelp;
-begin
-  WriteLn(StyleBold('Download and verify all project dependencies declared in nik.yaml'));
-  WriteLn;
-  WriteLn(StyleBold('USAGE:'));
-  WriteLn('  nik pkg fetch [OPTIONS]');
-  WriteLn;
-  WriteLn(StyleBold('OPTIONS:'));
-  WriteLn('  -m, --manifest <PATH>  Path to nik.yaml or project directory');
-  WriteLn('      --locked           Require nik.lock to be in sync without modifying it');
-  WriteLn('      --offline          Verify strictly against ~/.nikrun/cache/pkg without network');
-  WriteLn('      --json             Output machine-readable JSON');
-  WriteLn('  -h, --help             Show this help message');
-end;
-
-procedure PrintPkgUpdateHelp;
-begin
-  WriteLn(StyleBold('Upgrade locked SemVer versions in nik.lock within nik.yaml constraints'));
-  WriteLn;
-  WriteLn(StyleBold('USAGE:'));
-  WriteLn('  nik pkg update [<NAME>] [OPTIONS]');
-  WriteLn;
-  WriteLn(StyleBold('OPTIONS:'));
-  WriteLn('  -m, --manifest <PATH>  Path to nik.yaml or project directory');
-  WriteLn('      --json             Output machine-readable JSON');
-  WriteLn('  -h, --help             Show this help message');
-end;
-
-procedure PrintPkgListHelp;
-begin
-  WriteLn(StyleBold('List resolved direct and transitive dependencies'));
-  WriteLn;
-  WriteLn(StyleBold('USAGE:'));
-  WriteLn('  nik pkg list [OPTIONS]');
-  WriteLn;
-  WriteLn(StyleBold('OPTIONS:'));
-  WriteLn('  -p, --profile <NAME>   Resolve for named profile (default: debug)');
-  WriteLn('      --test             Include test.dependencies overlay');
-  WriteLn('      --offline          Resolve strictly from ~/.nikrun/cache/pkg without network');
-  WriteLn('  -m, --manifest <PATH>  Path to nik.yaml or project directory');
-  WriteLn('      --json             Output machine-readable JSON');
-  WriteLn('  -h, --help             Show this help message');
-end;
-
-procedure PrintPkgInfoHelp;
-begin
-  WriteLn(StyleBold('Inspect SemVer tags and HEAD commit of a remote Git repository URL'));
-  WriteLn;
-  WriteLn(StyleBold('USAGE:'));
-  WriteLn('  nik pkg info <URL> [OPTIONS]');
-  WriteLn;
-  WriteLn(StyleBold('OPTIONS:'));
-  WriteLn('      --json             Output machine-readable JSON');
-  WriteLn('  -h, --help             Show this help message');
-end;
-
-function SplitOptEq(const AArg, AOptName: string; out AVal: string): Boolean;
-var
-  Prefix: string;
-begin
-  AVal := '';
-  Prefix := AOptName + '=';
-  if (Length(AArg) >= Length(Prefix)) and SameText(Copy(AArg, 1, Length(Prefix)), Prefix) then
-  begin
-    AVal := Copy(AArg, Length(Prefix) + 1, MaxInt);
-    Exit(True);
-  end;
-  Result := False;
-end;
-
-function NextOptValue(const AArgs: array of string; var AIndex: Integer; const AOptName: string): string;
-begin
-  if AIndex + 1 > High(AArgs) then
-    raise ENikError.CreateFmt('Option %s requires a value.', [AOptName]);
-  Inc(AIndex);
-  Result := AArgs[AIndex];
-end;
 
 function SourceKindToString(AKind: TDependencySourceKind): string;
 begin
@@ -265,43 +164,54 @@ begin
   Result := False;
 end;
 
-function RunPkgFetch(const AArgs: array of string): Integer;
+function PackageTable(const Pkgs: TResolvedPackageArray; WithScope: Boolean): ITable;
 var
   I: Integer;
-  Arg, Val, ManifestOverride, ManifestPath: string;
+  ScopeTag: string;
+begin
+  Result := NewTable;
+  Result.AddColumn('NAME', caLeft);
+  Result.AddColumn('SOURCE', caLeft);
+  if WithScope then
+  begin
+    Result.AddColumn('SCOPE', caLeft);
+    Result.AddColumn('ID', caLeft);
+  end;
+  Result.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
+  Result.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
+  Result.SetColumnStyle(1, ThemeStyle(CurrentTheme, trCode));
+  if WithScope then
+  begin
+    Result.SetColumnStyle(2, ThemeStyle(CurrentTheme, trMuted));
+    Result.SetColumnStyle(3, ThemeStyle(CurrentTheme, trMuted));
+  end;
+  for I := 0 to High(Pkgs) do
+  begin
+    if Pkgs[I].Direct then
+      ScopeTag := 'direct'
+    else
+      ScopeTag := 'transitive';
+    if WithScope then
+      Result.AddRow([Pkgs[I].Name, FormatPkgSummaryTag(Pkgs[I]), ScopeTag, Pkgs[I].Id])
+    else
+      Result.AddRow([Pkgs[I].Name, FormatPkgSummaryTag(Pkgs[I])]);
+  end;
+end;
+
+function PkgFetchHandler(Context: TCommandContext): Integer;
+var
+  ManifestOverride, ManifestPath: string;
   FlagJson: Boolean;
   Opts: TPackageResolveOptions;
   Parsed: TParsedManifest;
   Res: TPackageResolutionResult;
 begin
-  ManifestOverride := '';
-  FlagJson := False;
+  ManifestOverride := Context.FlagString('manifest');
+  FlagJson := Context.FlagBool('json');
   Opts := Default(TPackageResolveOptions);
   Opts.AllowLockWrite := True;
-
-  I := 0;
-  while I <= High(AArgs) do
-  begin
-    Arg := AArgs[I];
-    if (Arg = '-h') or (Arg = '--help') or (Arg = 'help') then
-    begin
-      PrintPkgFetchHelp;
-      Exit(0);
-    end
-    else if (Arg = '-m') or (Arg = '--manifest') then
-      ManifestOverride := NextOptValue(AArgs, I, Arg)
-    else if SplitOptEq(Arg, '--manifest', Val) then
-      ManifestOverride := Val
-    else if Arg = '--locked' then
-      Opts.Locked := True
-    else if Arg = '--offline' then
-      Opts.Offline := True
-    else if Arg = '--json' then
-      FlagJson := True
-    else
-      raise ENikError.CreateFmt('Unknown option ''%s'' for ''nik pkg fetch''. Run ''nik pkg fetch --help''.', [Arg]);
-    Inc(I);
-  end;
+  Opts.Locked := Context.FlagBool('locked');
+  Opts.Offline := Context.FlagBool('offline');
 
   if Opts.Locked or Opts.Offline then
     Opts.AllowLockWrite := False;
@@ -332,9 +242,8 @@ begin
     WriteSuccess('No dependencies declared in nik.yaml.')
   else
   begin
-    for I := 0 to High(Res.Packages) do
-      WriteLn('  ' + StyleBold(PadRightStr(Res.Packages[I].Name, 22)) + '  ' +
-              StyleCyan(FormatPkgSummaryTag(Res.Packages[I])));
+    WriteLn(RenderOut(PackageTable(Res.Packages, False)));
+    WriteLn;
     if Res.LockUpdated then
       WriteSuccess(Format('Fetched %d package(s) and updated nik.lock.', [Length(Res.Packages)]))
     else
@@ -343,42 +252,19 @@ begin
   Result := 0;
 end;
 
-function RunPkgUpdate(const AArgs: array of string): Integer;
+function PkgUpdateHandler(Context: TCommandContext): Integer;
 var
-  I: Integer;
-  Arg, Val, ManifestOverride, ManifestPath, TargetPkg: string;
+  ManifestOverride, ManifestPath, TargetPkg: string;
   FlagJson: Boolean;
   Opts: TPackageResolveOptions;
   Parsed: TParsedManifest;
   Res: TPackageResolutionResult;
 begin
-  ManifestOverride := '';
+  ManifestOverride := Context.FlagString('manifest');
   TargetPkg := '';
-  FlagJson := False;
-
-  I := 0;
-  while I <= High(AArgs) do
-  begin
-    Arg := AArgs[I];
-    if (Arg = '-h') or (Arg = '--help') or (Arg = 'help') then
-    begin
-      PrintPkgUpdateHelp;
-      Exit(0);
-    end
-    else if (Arg = '-m') or (Arg = '--manifest') then
-      ManifestOverride := NextOptValue(AArgs, I, Arg)
-    else if SplitOptEq(Arg, '--manifest', Val) then
-      ManifestOverride := Val
-    else if Arg = '--json' then
-      FlagJson := True
-    else if (Length(Arg) > 0) and (Arg[1] = '-') then
-      raise ENikError.CreateFmt('Unknown option ''%s'' for ''nik pkg update''. Run ''nik pkg update --help''.', [Arg])
-    else if TargetPkg = '' then
-      TargetPkg := Trim(Arg)
-    else
-      raise ENikError.CreateFmt('Unexpected argument ''%s''. Specify at most one package name.', [Arg]);
-    Inc(I);
-  end;
+  if Length(Context.Args) > 0 then
+    TargetPkg := Trim(Context.Args[0]);
+  FlagJson := Context.FlagBool('json');
 
   Opts := Default(TPackageResolveOptions);
   Opts.AllowLockWrite := True;
@@ -419,49 +305,20 @@ begin
   Result := 0;
 end;
 
-function RunPkgList(const AArgs: array of string): Integer;
+function PkgListHandler(Context: TCommandContext): Integer;
 var
-  I: Integer;
-  Arg, Val, ManifestOverride, ProfileName, ManifestPath, ScopeTag: string;
+  ManifestOverride, ProfileName, ManifestPath: string;
   FlagJson, FlagTest, FlagOffline: Boolean;
   Parsed: TParsedManifest;
   ResolvedCfg: TResolvedManifest;
   Opts: TPackageResolveOptions;
   Res: TPackageResolutionResult;
 begin
-  ManifestOverride := '';
-  ProfileName := 'debug';
-  FlagJson := False;
-  FlagTest := False;
-  FlagOffline := False;
-
-  I := 0;
-  while I <= High(AArgs) do
-  begin
-    Arg := AArgs[I];
-    if (Arg = '-h') or (Arg = '--help') or (Arg = 'help') then
-    begin
-      PrintPkgListHelp;
-      Exit(0);
-    end
-    else if (Arg = '-m') or (Arg = '--manifest') then
-      ManifestOverride := NextOptValue(AArgs, I, Arg)
-    else if SplitOptEq(Arg, '--manifest', Val) then
-      ManifestOverride := Val
-    else if (Arg = '-p') or (Arg = '--profile') then
-      ProfileName := NextOptValue(AArgs, I, Arg)
-    else if SplitOptEq(Arg, '--profile', Val) then
-      ProfileName := Val
-    else if Arg = '--test' then
-      FlagTest := True
-    else if Arg = '--offline' then
-      FlagOffline := True
-    else if Arg = '--json' then
-      FlagJson := True
-    else
-      raise ENikError.CreateFmt('Unknown option ''%s'' for ''nik pkg list''. Run ''nik pkg list --help''.', [Arg]);
-    Inc(I);
-  end;
+  ManifestOverride := Context.FlagString('manifest');
+  ProfileName := Context.FlagString('profile');
+  FlagJson := Context.FlagBool('json');
+  FlagTest := Context.FlagBool('test');
+  FlagOffline := Context.FlagBool('offline');
 
   Opts := Default(TPackageResolveOptions);
   Opts.Offline := FlagOffline;
@@ -497,55 +354,25 @@ begin
     Exit(0);
   end;
 
-  for I := 0 to High(Res.Packages) do
-  begin
-    if Res.Packages[I].Direct then
-      ScopeTag := 'direct'
-    else
-      ScopeTag := 'transitive';
-    WriteLn('  ' + StyleBold(PadRightStr(Res.Packages[I].Name, 22)) + '  ' +
-            StyleCyan(PadRightStr(FormatPkgSummaryTag(Res.Packages[I]), 28)) + '  ' +
-            StyleDim('[' + ScopeTag + '] ' + Res.Packages[I].Id));
-  end;
+  WriteLn(RenderOut(PackageTable(Res.Packages, True)));
   Result := 0;
 end;
 
-function RunPkgInfo(const AArgs: array of string): Integer;
+function PkgInfoHandler(Context: TCommandContext): Integer;
 var
   I, J, Limit: Integer;
-  Arg, RawUrl, NormUrl, ErrMsg, SuggestedName, SuggestedYaml: string;
+  RawUrl, NormUrl, ErrMsg, SuggestedName, SuggestedYaml: string;
   FlagJson: Boolean;
   Info: TGitRepoInspection;
   TagIndices: array of Integer;
   TmpIdx: Integer;
   Root, TagObj, BranchObj: TJSONObject;
   TagsArr, BranchesArr: TJSONArray;
+  Details, Tags: ITable;
+  Stack: IStack;
 begin
-  RawUrl := '';
-  FlagJson := False;
-
-  I := 0;
-  while I <= High(AArgs) do
-  begin
-    Arg := AArgs[I];
-    if (Arg = '-h') or (Arg = '--help') or (Arg = 'help') then
-    begin
-      PrintPkgInfoHelp;
-      Exit(0);
-    end
-    else if Arg = '--json' then
-      FlagJson := True
-    else if (Length(Arg) > 0) and (Arg[1] = '-') then
-      raise ENikError.CreateFmt('Unknown option ''%s'' for ''nik pkg info''. Run ''nik pkg info --help''.', [Arg])
-    else if RawUrl = '' then
-      RawUrl := Trim(Arg)
-    else
-      raise ENikError.CreateFmt('Unexpected argument ''%s''. Usage: nik pkg info <URL>', [Arg]);
-    Inc(I);
-  end;
-
-  if RawUrl = '' then
-    raise ENikError.Create('Missing repository URL. Usage: nik pkg info <URL>');
+  RawUrl := Trim(Context.Args[0]);
+  FlagJson := Context.FlagBool('json');
 
   try
     if not NormalizeRemoteUrlBase(RawUrl, True, NormUrl, ErrMsg) then
@@ -641,96 +468,105 @@ begin
     Exit(0);
   end;
 
-  WriteLn(StyleBold('Repository : ') + Info.NormalizedUrl);
+  Stack := NewStack(1);
+
+  Details := NewTable;
+  Details.AddColumn('', caLeft);
+  Details.AddColumn('', caLeft);
+  Details.SetShowHeader(False);
+  Details.SetColumnStyle(0, ThemeStyle(CurrentTheme, trMuted));
+  Details.AddRow(['Repository', Info.NormalizedUrl]);
   if Info.DefaultBranch <> '' then
-    WriteLn(StyleBold('Branch     : ') + Info.DefaultBranch);
+    Details.AddRow(['Branch', Info.DefaultBranch]);
   if Info.HeadCommit <> '' then
-    WriteLn(StyleBold('HEAD       : ') + Info.HeadCommit);
+    Details.AddRow(['HEAD', Info.HeadCommit]);
   if Info.HasLatestSemVer then
-    WriteLn(StyleBold('Latest     : ') + StyleGreen(FormatSemVer(Info.LatestSemVer)) +
-            StyleDim(' (' + Copy(Info.LatestSemVerCommit, 1, 8) + ')'));
+    Details.AddRow(['Latest', FormatSemVer(Info.LatestSemVer) + ' (' +
+      Copy(Info.LatestSemVerCommit, 1, 8) + ')']);
+  Stack.Add(Details);
 
   if Length(TagIndices) > 0 then
   begin
-    WriteLn;
-    WriteLn(StyleBold('SEMVER TAGS:'));
     Limit := Length(TagIndices);
     if Limit > 15 then
       Limit := 15;
+    Tags := NewTable;
+    Tags.AddColumn('SEMVER TAG', caLeft);
+    Tags.AddColumn('COMMIT', caLeft);
+    Tags.AddColumn('REF', caLeft);
+    Tags.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
+    Tags.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
+    Tags.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
+    Tags.SetColumnStyle(2, ThemeStyle(CurrentTheme, trMuted));
     for I := 0 to Limit - 1 do
-      WriteLn('  ' + PadRightStr(FormatSemVer(Info.Refs[TagIndices[I]].SemVer), 30) + '  ' +
-              StyleDim(Copy(Info.Refs[TagIndices[I]].CommitSha, 1, 12) + '  (' + Info.Refs[TagIndices[I]].ShortName + ')'));
+      Tags.AddRow([FormatSemVer(Info.Refs[TagIndices[I]].SemVer),
+        Copy(Info.Refs[TagIndices[I]].CommitSha, 1, 12), Info.Refs[TagIndices[I]].ShortName]);
+    Stack.Add(Tags);
     if Length(TagIndices) > Limit then
-      WriteLn(StyleDim(Format('  ... (%d more tags)', [Length(TagIndices) - Limit])));
+      Stack.Add(NewStyledText(Format('... (%d more tags)', [Length(TagIndices) - Limit]),
+        ThemeStyle(CurrentTheme, trMuted)));
   end
   else
-  begin
-    WriteLn;
-    WriteLn(StyleYellow('No SemVer tags found; pin a commit hash in nik.yaml.'));
-  end;
+    Stack.Add(NewStyledText('No SemVer tags found; pin a commit hash in nik.yaml.',
+      ThemeStyle(CurrentTheme, trWarning)));
 
   if SuggestedYaml <> '' then
   begin
-    WriteLn;
-    WriteLn(StyleBold('NIK.YAML SNIPPET:'));
-    WriteLn('  ' + StyleCyan(SuggestedYaml));
+    Stack.Add(NewStyledText('nik.yaml snippet', ThemeStyle(CurrentTheme, trHeading)));
+    Stack.Add(NewStyledText('  ' + SuggestedYaml, ThemeStyle(CurrentTheme, trCode)));
   end;
+  WriteLn(RenderOut(Stack));
   Result := 0;
 end;
 
-function ExecutePkgCommand(const AArgs: array of string): Integer;
-var
-  SubCmd: string;
-  SubArgs: array of string;
-  I: Integer;
+procedure AddManifestFlags(Command: TCommand; WithOffline: Boolean; const OfflineText: string);
 begin
-  if Length(AArgs) = 0 then
-  begin
-    PrintPkgHelp;
-    Exit(0);
-  end;
+  Command.AddFlag(ManifestFlag);
+  if WithOffline then
+    Command.AddFlag(BoolFlag('offline', #0, OfflineText));
+  Command.AddFlag(JsonFlag);
+end;
 
-  SubCmd := LowerCase(Trim(AArgs[0]));
-  if (SubCmd = 'help') or (SubCmd = '-h') or (SubCmd = '--help') then
-  begin
-    if Length(AArgs) >= 2 then
-    begin
-      if SameText(AArgs[1], 'fetch') then
-        PrintPkgFetchHelp
-      else if SameText(AArgs[1], 'update') then
-        PrintPkgUpdateHelp
-      else if SameText(AArgs[1], 'list') then
-        PrintPkgListHelp
-      else if SameText(AArgs[1], 'info') then
-        PrintPkgInfoHelp
-      else
-        PrintPkgHelp;
-    end
-    else
-      PrintPkgHelp;
-    Exit(0);
-  end;
+procedure AddPkgCommand(Root: TCommand);
+var
+  Pkg, Command: TCommand;
+  Flag: TFlagSpec;
+begin
+  Pkg := Root.AddCommand(TCommand.Create('pkg', 'Fetch, update, list and inspect nik.yaml dependencies'));
+  Pkg.Group := 'Project commands';
+  Pkg.Description := 'Manage the package cache and `nik.lock`. Dependencies themselves are declared in `nik.yaml`.';
+  Pkg.Examples :=
+    '```'#10 +
+    'nik pkg fetch'#10 +
+    'nik pkg fetch --locked'#10 +
+    'nik pkg update'#10 +
+    'nik pkg update lsp-protocol'#10 +
+    'nik pkg list --json'#10 +
+    'nik pkg info https://github.com/nikrun/cli'#10 +
+    '```';
 
-  SubArgs := nil;
-  if Length(AArgs) > 1 then
-  begin
-    SetLength(SubArgs, Length(AArgs) - 1);
-    for I := 1 to High(AArgs) do
-      SubArgs[I - 1] := AArgs[I];
-  end;
+  Command := Pkg.AddCommand(TCommand.Create('fetch', 'Download and verify all dependencies from nik.yaml and sync nik.lock'));
+  Command.AddFlag(BoolFlag('locked', #0, 'Require nik.lock to be in sync without modifying it'));
+  AddManifestFlags(Command, True, 'Verify strictly against ~/.nikrun/cache/pkg without network');
+  Command.Handler := @PkgFetchHandler;
 
-  if SubCmd = 'fetch' then
-    Result := RunPkgFetch(SubArgs)
-  else if SubCmd = 'update' then
-    Result := RunPkgUpdate(SubArgs)
-  else if SubCmd = 'list' then
-    Result := RunPkgList(SubArgs)
-  else if SubCmd = 'info' then
-    Result := RunPkgInfo(SubArgs)
-  else
-    raise ENikError.CreateFmt(
-      'Unknown ''nik pkg'' subcommand ''%s''. Expected fetch, update, list, or info (dependencies are declared in nik.yaml).',
-      [AArgs[0]]);
+  Command := Pkg.AddCommand(TCommand.Create('update', 'Upgrade locked SemVer versions in nik.lock within nik.yaml ranges'));
+  Command.AddArgument('name', 'Dependency to update (all when omitted)', False, False);
+  AddManifestFlags(Command, False, '');
+  Command.Handler := @PkgUpdateHandler;
+
+  Command := Pkg.AddCommand(TCommand.Create('list', 'Display resolved direct and transitive dependencies'));
+  Flag := StringFlag('profile', 'p', 'name', 'Resolve for the named profile');
+  Flag.Default := 'debug';
+  Command.AddFlag(Flag);
+  Command.AddFlag(BoolFlag('test', #0, 'Include the test.dependencies overlay'));
+  AddManifestFlags(Command, True, 'Resolve strictly from ~/.nikrun/cache/pkg without network');
+  Command.Handler := @PkgListHandler;
+
+  Command := Pkg.AddCommand(TCommand.Create('info', 'Inspect available SemVer tags and HEAD commit of a Git repository URL'));
+  Command.AddArgument('url', 'Git repository URL', True, False);
+  Command.AddFlag(JsonFlag);
+  Command.Handler := @PkgInfoHandler;
 end;
 
 end.

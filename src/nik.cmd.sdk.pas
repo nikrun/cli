@@ -5,161 +5,16 @@
 interface
 
 uses
-  SysUtils, Classes;
+  Pascaline.Cli.Command;
 
-function ExecuteSdkCommand(const AArgs: array of string): Integer;
-procedure PrintSdkHelp;
+procedure AddSdkCommand(Root: TCommand);
 
 implementation
 
 uses
-  fpjson, nik.types, nik.paths, nik.fs, nik.term, nik.sdk.manager;
+  SysUtils, Classes, fpjson, Pascaline.Core.Style, Pascaline.Core.Render, Pascaline.Style.Theme,
+  Pascaline.Style.Table, Pascaline.Style.Layout, nik.types, nik.paths, nik.fs, nik.term, nik.cli, nik.sdk.manager;
 
-procedure PrintSdkHelp;
-begin
-  WriteLn(StyleBold('Manage portable Free Pascal SDKs'));
-  WriteLn;
-  WriteLn(StyleBold('USAGE:'));
-  WriteLn('  nik sdk <SUBCOMMAND> [OPTIONS]');
-  WriteLn;
-  WriteLn(StyleBold('SUBCOMMANDS:'));
-  WriteLn('  ' + PadRightStr('list', 14) + 'List locally installed SDKs (or remote SDKs with --remote)');
-  WriteLn('  ' + PadRightStr('install', 14) + 'Download, verify, and install an SDK (version or local SDK)');
-  WriteLn('  ' + PadRightStr('update', 14) + 'Update installed SDKs to the latest remote build');
-  WriteLn('  ' + PadRightStr('uninstall', 14) + 'Remove a locally installed SDK by version');
-  WriteLn('  ' + PadRightStr('info', 14) + 'Display details and verified paths of an installed SDK');
-  WriteLn('  ' + PadRightStr('help', 14) + 'Show help for sdk commands');
-  WriteLn;
-  WriteLn(StyleBold('EXAMPLES:'));
-  WriteLn('  nik sdk list');
-  WriteLn('  nik sdk list --remote');
-  WriteLn('  nik sdk install 3.2.2');
-  WriteLn('  nik sdk install 3.3.1');
-  WriteLn('  nik sdk update');
-  WriteLn('  nik sdk update 3.3.1');
-  WriteLn('  nik sdk install ./dist/nikrun-fpc-sdk-3.2.4-66940ee6-x86_64-win64.zip');
-  WriteLn('  nik sdk info 3.2.2');
-  WriteLn('  nik sdk uninstall 3.3.1');
-end;
-
-procedure PrintSdkListHelp;
-begin
-  WriteLn(StyleBold('List installed or available Free Pascal SDKs'));
-  WriteLn;
-  WriteLn(StyleBold('USAGE:'));
-  WriteLn('  nik sdk list [OPTIONS]');
-  WriteLn;
-  WriteLn(StyleBold('OPTIONS:'));
-  WriteLn('  -r, --remote           Fetch and list available prebuilt SDKs from index.json');
-  WriteLn('      --version <VER>    Filter by FPC version (e.g. 3.2.2, 3.3.1)');
-  WriteLn('      --os <OS>          Filter by target OS (win64, linux, darwin)');
-  WriteLn('      --arch <CPU>       Filter by target CPU (x86_64, aarch64)');
-  WriteLn('      --index-url <URL>  Override remote index.json URL or file path');
-  WriteLn('      --no-check         Skip the remote update check for installed SDKs');
-  WriteLn('      --json             Output machine-readable JSON');
-  WriteLn('  -h, --help             Show this help message');
-end;
-
-procedure PrintSdkInstallHelp;
-begin
-  WriteLn(StyleBold('Download, verify SHA-256, and configure a Free Pascal SDK'));
-  WriteLn;
-  WriteLn(StyleBold('USAGE:'));
-  WriteLn('  nik sdk install <VERSION|PATH> [OPTIONS]');
-  WriteLn;
-  WriteLn(StyleBold('ARGUMENTS:'));
-  WriteLn('  <VERSION|PATH>         Exact FPC version (e.g. 3.2.2, 3.3.1) or local SDK (.zip / directory)');
-  WriteLn;
-  WriteLn(StyleBold('OPTIONS:'));
-  WriteLn('  -f, --force            Reinstall even if the SDK is already installed');
-  WriteLn('      --skip-verify      Skip SHA-256 checksum verification');
-  WriteLn('      --os <OS>          Override target OS when resolving version');
-  WriteLn('      --arch <CPU>       Override target CPU when resolving version');
-  WriteLn('      --index-url <URL>  Override remote index.json URL or file path');
-  WriteLn('  -h, --help             Show this help message');
-end;
-
-procedure PrintSdkUpdateHelp;
-begin
-  WriteLn(StyleBold('Update installed Free Pascal SDKs to the latest remote build'));
-  WriteLn;
-  WriteLn(StyleBold('USAGE:'));
-  WriteLn('  nik sdk update [<VERSION>] [OPTIONS]');
-  WriteLn;
-  WriteLn(StyleBold('ARGUMENTS:'));
-  WriteLn('  [<VERSION>]            Installed FPC version to update (updates all installed SDKs when omitted)');
-  WriteLn;
-  WriteLn(StyleBold('OPTIONS:'));
-  WriteLn('      --skip-verify      Skip SHA-256 checksum verification');
-  WriteLn('      --os <OS>          Filter target OS when updating (win64, linux, darwin)');
-  WriteLn('      --arch <CPU>       Filter target CPU when updating (x86_64, aarch64)');
-  WriteLn('      --index-url <URL>  Override remote index.json URL or file path');
-  WriteLn('      --json             Output machine-readable JSON');
-  WriteLn('  -h, --help             Show this help message');
-end;
-
-procedure PrintSdkUninstallHelp;
-begin
-  WriteLn(StyleBold('Remove a locally installed Free Pascal SDK'));
-  WriteLn;
-  WriteLn(StyleBold('USAGE:'));
-  WriteLn('  nik sdk uninstall <VERSION> [OPTIONS]');
-  WriteLn;
-  WriteLn(StyleBold('ARGUMENTS:'));
-  WriteLn('  <VERSION>              Installed FPC version (e.g. 3.2.2, 3.3.1)');
-  WriteLn;
-  WriteLn(StyleBold('OPTIONS:'));
-  WriteLn('      --os <OS>          Target OS when multiple targets are installed (win64, linux, darwin)');
-  WriteLn('      --arch <CPU>       Target CPU when multiple targets are installed (x86_64, aarch64)');
-  WriteLn('  -h, --help             Show this help message');
-end;
-
-procedure PrintSdkInfoHelp;
-begin
-  WriteLn(StyleBold('Display details and verified paths of an installed SDK'));
-  WriteLn;
-  WriteLn(StyleBold('USAGE:'));
-  WriteLn('  nik sdk info <VERSION> [OPTIONS]');
-  WriteLn;
-  WriteLn(StyleBold('ARGUMENTS:'));
-  WriteLn('  <VERSION>              Installed FPC version (e.g. 3.2.2, 3.3.1)');
-  WriteLn;
-  WriteLn(StyleBold('OPTIONS:'));
-  WriteLn('      --os <OS>          Target OS when multiple targets are installed (win64, linux, darwin)');
-  WriteLn('      --arch <CPU>       Target CPU when multiple targets are installed (x86_64, aarch64)');
-  WriteLn('      --json             Output machine-readable JSON');
-  WriteLn('  -h, --help             Show this help message');
-end;
-
-function SplitOptEq(const AArg, AOptName: string; out AVal: string): Boolean;
-var
-  Prefix: string;
-begin
-  AVal := '';
-  Prefix := AOptName + '=';
-  if (Length(AArg) >= Length(Prefix)) and SameText(Copy(AArg, 1, Length(Prefix)), Prefix) then
-  begin
-    AVal := Copy(AArg, Length(Prefix) + 1, MaxInt);
-    Exit(True);
-  end;
-  Result := False;
-end;
-
-function NextOptValue(const AArgs: array of string; var AIndex: Integer; const AOptName: string): string;
-begin
-  if AIndex + 1 > High(AArgs) then
-    raise ENikError.CreateFmt('Option %s requires a value.', [AOptName]);
-  Inc(AIndex);
-  Result := AArgs[AIndex];
-end;
-
-function MaxIntVal(A, B: Integer): Integer;
-begin
-  if A > B then
-    Result := A
-  else
-    Result := B;
-end;
 
 function ShortCommitStr(const AGitCommit: string): string;
 var
@@ -217,13 +72,13 @@ function HandleListLocal(const AVersionFilter, AOsFilter, AArchFilter, AIndexUrl
 var
   Updates: TSdkUpdateCommits;
   AnyUpdate: Boolean;
-  WUpdate, WPath: Integer;
-  UpdStr: string;
+  Table: ITable;
+  UpdLabel: string;
   AllInstalled, Filtered: TInstalledSdkArray;
   Sizes: array of Int64;
   TotalSizeBytes: Int64;
-  I, Count, WVersion, WTarget, WCommit, WSize: Integer;
-  CommitStr, SizeStr, SdkLabel: string;
+  I, Count: Integer;
+  SdkLabel: string;
   Root: TJSONObject;
   Arr: TJSONArray;
   ItemObj: TJSONObject;
@@ -309,50 +164,30 @@ begin
     Exit;
   end;
 
-  WVersion := Length('VERSION');
-  WTarget  := Length('TARGET');
-  WCommit  := Length('COMMIT');
-  WSize    := Length('SIZE');
-  WUpdate  := Length('UPDATE');
-  WPath    := Length('PATH');
+  Table := NewTable;
+  Table.AddColumn('VERSION', caLeft);
+  Table.AddColumn('TARGET', caLeft);
+  Table.AddColumn('COMMIT', caLeft);
+  Table.AddColumn('UPDATE', caLeft);
+  Table.AddColumn('SIZE', caRight);
+  Table.AddColumn('PATH', caLeft);
+  Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
+  Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
+  Table.SetColumnStyle(2, ThemeStyle(CurrentTheme, trMuted));
+  Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trWarning));
+  Table.SetColumnStyle(5, ThemeStyle(CurrentTheme, trMuted));
 
   for I := 0 to High(Filtered) do
   begin
     if Updates[I] <> '' then
-      WUpdate := MaxIntVal(WUpdate, Length('-> ' + ShortCommitStr(Updates[I])));
-    CommitStr := ShortCommitStr(Filtered[I].Manifest.GitCommit);
-    SizeStr   := FormatByteSize(Sizes[I]);
-    WVersion  := MaxIntVal(WVersion, Length(Filtered[I].Manifest.FpcVersion));
-    WTarget   := MaxIntVal(WTarget, Length(Filtered[I].Manifest.TargetTriplet));
-    WCommit   := MaxIntVal(WCommit, Length(CommitStr));
-    WSize     := MaxIntVal(WSize, Length(SizeStr));
-    WPath     := MaxIntVal(WPath, Length(Filtered[I].InstallPath));
-  end;
-
-  WriteLn(StyleBold(
-    PadRightStr('VERSION', WVersion + 2) +
-    PadRightStr('TARGET', WTarget + 2) +
-    PadRightStr('COMMIT', WCommit + 2) +
-    PadRightStr('UPDATE', WUpdate + 2) +
-    PadRightStr('PATH', WPath + 2) +
-    'SIZE'));
-
-  for I := 0 to High(Filtered) do
-  begin
-    CommitStr := ShortCommitStr(Filtered[I].Manifest.GitCommit);
-    SizeStr   := FormatByteSize(Sizes[I]);
-    if Updates[I] <> '' then
-      UpdStr := StyleYellow(PadRightStr('-> ' + ShortCommitStr(Updates[I]), WUpdate + 2))
+      UpdLabel := '-> ' + ShortCommitStr(Updates[I])
     else
-      UpdStr := PadRightStr('', WUpdate + 2);
-    WriteLn(
-      PadRightStr(Filtered[I].Manifest.FpcVersion, WVersion + 2) +
-      PadRightStr(Filtered[I].Manifest.TargetTriplet, WTarget + 2) +
-      StyleDim(PadRightStr(CommitStr, WCommit + 2)) +
-      UpdStr +
-      StyleDim(PadRightStr(Filtered[I].InstallPath, WPath + 2)) +
-      SizeStr);
+      UpdLabel := '';
+    Table.AddRow([Filtered[I].Manifest.FpcVersion, Filtered[I].Manifest.TargetTriplet,
+      ShortCommitStr(Filtered[I].Manifest.GitCommit), UpdLabel, FormatByteSize(Sizes[I]),
+      Filtered[I].InstallPath]);
   end;
+  WriteLn(RenderOut(Table));
 
   if AnyUpdate then
   begin
@@ -376,10 +211,10 @@ var
   Installed: TInstalledSdkArray;
   MatchedSdk: TInstalledSdk;
   Filtered: TRemoteSdkArray;
-  I, Count, WVersion, WTarget, WCommit, WSize: Integer;
+  I, Count: Integer;
   HasInst, UpdateAvail: Boolean;
-  CommitStr, SizeStr, InstCommitStr, InstLabel, UpdLabel: string;
-  WInst, WUpd: Integer;
+  InstLabel, UpdLabel: string;
+  Table: ITable;
   Root, ItemObj: TJSONObject;
   Arr: TJSONArray;
 begin
@@ -458,226 +293,73 @@ begin
     Exit;
   end;
 
-  WVersion := Length('VERSION');
-  WTarget  := Length('TARGET');
-  WCommit  := Length('COMMIT');
-  WSize    := Length('SIZE');
-  WInst    := Length('INSTALLED');
-  WUpd     := Length('UPDATE');
-
-  for I := 0 to High(Filtered) do
-  begin
-    CommitStr := ShortCommitStr(Filtered[I].GitCommit);
-    WInst     := MaxIntVal(WInst, Length(CommitStr));
-    WUpd      := MaxIntVal(WUpd, Length('-> ' + CommitStr));
-    SizeStr   := FormatByteSize(Filtered[I].SizeBytes);
-    WVersion  := MaxIntVal(WVersion, Length(Filtered[I].FpcVersion));
-    WTarget   := MaxIntVal(WTarget, Length(Filtered[I].TargetTriplet));
-    WCommit   := MaxIntVal(WCommit, Length(CommitStr));
-    WSize     := MaxIntVal(WSize, Length(SizeStr));
-  end;
-
-  WriteLn(StyleBold(
-    PadRightStr('VERSION', WVersion + 2) +
-    PadRightStr('TARGET', WTarget + 2) +
-    PadRightStr('COMMIT', WCommit + 2) +
-    PadRightStr('INSTALLED', WInst + 2) +
-    PadRightStr('UPDATE', WUpd + 2) +
-    'SIZE'));
+  Table := NewTable;
+  Table.AddColumn('VERSION', caLeft);
+  Table.AddColumn('TARGET', caLeft);
+  Table.AddColumn('COMMIT', caLeft);
+  Table.AddColumn('INSTALLED', caLeft);
+  Table.AddColumn('UPDATE', caLeft);
+  Table.AddColumn('SIZE', caRight);
+  Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
+  Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
+  Table.SetColumnStyle(2, ThemeStyle(CurrentTheme, trMuted));
+  Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trSuccess));
+  Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trWarning));
 
   for I := 0 to High(Filtered) do
   begin
     HasInst := MatchRemoteSdkInstallState(Installed, Filtered[I], MatchedSdk, UpdateAvail);
-    CommitStr := ShortCommitStr(Filtered[I].GitCommit);
-    SizeStr   := FormatByteSize(Filtered[I].SizeBytes);
-
-    InstLabel := PadRightStr('', WInst + 2);
-    UpdLabel  := PadRightStr('', WUpd + 2);
+    InstLabel := '';
+    UpdLabel := '';
     if HasInst then
     begin
-      InstCommitStr := ShortCommitStr(MatchedSdk.Manifest.GitCommit);
+      InstLabel := ShortCommitStr(MatchedSdk.Manifest.GitCommit);
       if UpdateAvail then
-      begin
-        InstLabel := PadRightStr(InstCommitStr, WInst + 2);
-        UpdLabel  := StyleYellow(PadRightStr('-> ' + CommitStr, WUpd + 2));
-      end
-      else
-        InstLabel := StyleGreen(PadRightStr(InstCommitStr, WInst + 2));
+        UpdLabel := '-> ' + ShortCommitStr(Filtered[I].GitCommit);
     end;
-
-    WriteLn(
-      PadRightStr(Filtered[I].FpcVersion, WVersion + 2) +
-      PadRightStr(Filtered[I].TargetTriplet, WTarget + 2) +
-      StyleDim(PadRightStr(CommitStr, WCommit + 2)) +
-      InstLabel +
-      UpdLabel +
-      SizeStr);
+    Table.AddRow([Filtered[I].FpcVersion, Filtered[I].TargetTriplet,
+      ShortCommitStr(Filtered[I].GitCommit), InstLabel, UpdLabel,
+      FormatByteSize(Filtered[I].SizeBytes)]);
   end;
+  WriteLn(RenderOut(Table));
 end;
 
-function ExecuteSdkList(const AArgs: array of string): Integer;
-var
-  I: Integer;
-  Arg, Val, VersionFilter, OsFilter, ArchFilter, IndexUrl: string;
-  IsRemote, IsJson, NoCheck: Boolean;
+function SdkListHandler(Context: TCommandContext): Integer;
 begin
-  NoCheck := False;
-  IsRemote := False;
-  IsJson := False;
-  VersionFilter := '';
-  OsFilter := '';
-  ArchFilter := '';
-  IndexUrl := '';
-
-  I := Low(AArgs);
-  while I <= High(AArgs) do
-  begin
-    Arg := AArgs[I];
-    if (Arg = '-h') or (Arg = '--help') then
-    begin
-      PrintSdkListHelp;
-      Exit(0);
-    end
-    else if (Arg = '-r') or (Arg = '--remote') then
-      IsRemote := True
-    else if Arg = '--json' then
-      IsJson := True
-    else if Arg = '--no-check' then
-      NoCheck := True
-    else if Arg = '--version' then
-      VersionFilter := NextOptValue(AArgs, I, '--version')
-    else if SplitOptEq(Arg, '--version', Val) then
-      VersionFilter := Val
-    else if Arg = '--os' then
-      OsFilter := NextOptValue(AArgs, I, '--os')
-    else if SplitOptEq(Arg, '--os', Val) then
-      OsFilter := Val
-    else if Arg = '--arch' then
-      ArchFilter := NextOptValue(AArgs, I, '--arch')
-    else if SplitOptEq(Arg, '--arch', Val) then
-      ArchFilter := Val
-    else if Arg = '--index-url' then
-      IndexUrl := NextOptValue(AArgs, I, '--index-url')
-    else if SplitOptEq(Arg, '--index-url', Val) then
-      IndexUrl := Val
-    else
-      raise ENikError.CreateFmt('Unknown option for ''nik sdk list'': %s', [Arg]);
-    Inc(I);
-  end;
-
-  if IsRemote then
-    Result := HandleListRemote(VersionFilter, OsFilter, ArchFilter, IndexUrl, IsJson)
+  if Context.FlagBool('remote') then
+    Result := HandleListRemote(Context.FlagString('version'), Context.FlagString('os'),
+      Context.FlagString('arch'), Context.FlagString('index-url'), Context.FlagBool('json'))
   else
-    Result := HandleListLocal(VersionFilter, OsFilter, ArchFilter, IndexUrl, IsJson, NoCheck);
+    Result := HandleListLocal(Context.FlagString('version'), Context.FlagString('os'),
+      Context.FlagString('arch'), Context.FlagString('index-url'), Context.FlagBool('json'),
+      Context.FlagBool('no-check'));
 end;
 
-function ExecuteSdkInstall(const AArgs: array of string): Integer;
-var
-  I: Integer;
-  Arg, Val, Spec, TargetOs, TargetCpu, IndexUrl: string;
-  Force, SkipVerify, ExplicitArch: Boolean;
+function SdkInstallHandler(Context: TCommandContext): Integer;
 begin
-  Spec := '';
-  TargetOs := '';
-  TargetCpu := '';
-  IndexUrl := '';
-  Force := False;
-  SkipVerify := False;
-  ExplicitArch := False;
-
-  I := Low(AArgs);
-  while I <= High(AArgs) do
-  begin
-    Arg := AArgs[I];
-    if (Arg = '-h') or (Arg = '--help') then
-    begin
-      PrintSdkInstallHelp;
-      Exit(0);
-    end
-    else if (Arg = '-f') or (Arg = '--force') then
-      Force := True
-    else if Arg = '--skip-verify' then
-      SkipVerify := True
-    else if Arg = '--os' then
-      TargetOs := NextOptValue(AArgs, I, '--os')
-    else if SplitOptEq(Arg, '--os', Val) then
-      TargetOs := Val
-    else if Arg = '--arch' then
-    begin
-      TargetCpu := NextOptValue(AArgs, I, '--arch');
-      ExplicitArch := True;
-    end
-    else if SplitOptEq(Arg, '--arch', Val) then
-    begin
-      TargetCpu := Val;
-      ExplicitArch := True;
-    end
-    else if Arg = '--index-url' then
-      IndexUrl := NextOptValue(AArgs, I, '--index-url')
-    else if SplitOptEq(Arg, '--index-url', Val) then
-      IndexUrl := Val
-    else if (Length(Arg) > 0) and (Arg[1] = '-') then
-      raise ENikError.CreateFmt('Unknown option for ''nik sdk install'': %s', [Arg])
-    else if Spec = '' then
-      Spec := Arg
-    else
-      raise ENikError.CreateFmt('Unexpected extra argument for ''nik sdk install'': %s', [Arg]);
-    Inc(I);
-  end;
-
-  InstallSdk(Spec, TargetOs, TargetCpu, IndexUrl, ExplicitArch, Force, SkipVerify);
+  InstallSdk(Context.Args[0], Context.FlagString('os'), Context.FlagString('arch'),
+    Context.FlagString('index-url'), Context.FlagIsSet('arch'), Context.FlagBool('force'),
+    Context.FlagBool('skip-verify'));
   Result := 0;
 end;
 
-function ExecuteSdkUpdate(const AArgs: array of string): Integer;
+function SdkUpdateHandler(Context: TCommandContext): Integer;
 var
   I, J, UpdatedCount, UpToDateCount: Integer;
-  Arg, Val, Version, TargetOs, TargetCpu, IndexUrl, ActionStr: string;
+  Version, TargetOs, TargetCpu, IndexUrl, ActionStr: string;
   SkipVerify, IsJson: Boolean;
   Items: TSdkUpdateItemArray;
   Root, ItemObj: TJSONObject;
   Arr, RemArr: TJSONArray;
 begin
   Version := '';
-  TargetOs := '';
-  TargetCpu := '';
-  IndexUrl := '';
-  SkipVerify := False;
-  IsJson := False;
-
-  I := Low(AArgs);
-  while I <= High(AArgs) do
-  begin
-    Arg := AArgs[I];
-    if (Arg = '-h') or (Arg = '--help') then
-    begin
-      PrintSdkUpdateHelp;
-      Exit(0);
-    end
-    else if Arg = '--skip-verify' then
-      SkipVerify := True
-    else if Arg = '--json' then
-      IsJson := True
-    else if Arg = '--os' then
-      TargetOs := NextOptValue(AArgs, I, '--os')
-    else if SplitOptEq(Arg, '--os', Val) then
-      TargetOs := Val
-    else if Arg = '--arch' then
-      TargetCpu := NextOptValue(AArgs, I, '--arch')
-    else if SplitOptEq(Arg, '--arch', Val) then
-      TargetCpu := Val
-    else if Arg = '--index-url' then
-      IndexUrl := NextOptValue(AArgs, I, '--index-url')
-    else if SplitOptEq(Arg, '--index-url', Val) then
-      IndexUrl := Val
-    else if (Length(Arg) > 0) and (Arg[1] = '-') then
-      raise ENikError.CreateFmt('Unknown option for ''nik sdk update'': %s', [Arg])
-    else if Version = '' then
-      Version := Arg
-    else
-      raise ENikError.CreateFmt('Unexpected extra argument for ''nik sdk update'': %s', [Arg]);
-    Inc(I);
-  end;
+  if Length(Context.Args) > 0 then
+    Version := Context.Args[0];
+  TargetOs := Context.FlagString('os');
+  TargetCpu := Context.FlagString('arch');
+  IndexUrl := Context.FlagString('index-url');
+  SkipVerify := Context.FlagBool('skip-verify');
+  IsJson := Context.FlagBool('json');
 
   Items := UpdateSdks(Version, TargetOs, TargetCpu, IndexUrl, SkipVerify, IsJson);
 
@@ -758,42 +440,10 @@ begin
   Result := 0;
 end;
 
-function ExecuteSdkUninstall(const AArgs: array of string): Integer;
-var
-  I: Integer;
-  Arg, Val, Version, TargetOs, TargetCpu: string;
+function SdkUninstallHandler(Context: TCommandContext): Integer;
 begin
-  Version := '';
-  TargetOs := '';
-  TargetCpu := '';
-
-  I := Low(AArgs);
-  while I <= High(AArgs) do
-  begin
-    Arg := AArgs[I];
-    if (Arg = '-h') or (Arg = '--help') then
-    begin
-      PrintSdkUninstallHelp;
-      Exit(0);
-    end
-    else if Arg = '--os' then
-      TargetOs := NextOptValue(AArgs, I, '--os')
-    else if SplitOptEq(Arg, '--os', Val) then
-      TargetOs := Val
-    else if Arg = '--arch' then
-      TargetCpu := NextOptValue(AArgs, I, '--arch')
-    else if SplitOptEq(Arg, '--arch', Val) then
-      TargetCpu := Val
-    else if (Length(Arg) > 0) and (Arg[1] = '-') then
-      raise ENikError.CreateFmt('Unknown option for ''nik sdk uninstall'': %s', [Arg])
-    else if Version = '' then
-      Version := Arg
-    else
-      raise ENikError.CreateFmt('Unexpected extra argument for ''nik sdk uninstall'': %s', [Arg]);
-    Inc(I);
-  end;
-
-  UninstallSdk(Version, BuildTargetTripletFilter(TargetOs, TargetCpu));
+  UninstallSdk(Context.Args[0],
+    BuildTargetTripletFilter(Context.FlagString('os'), Context.FlagString('arch')));
   Result := 0;
 end;
 
@@ -812,51 +462,21 @@ begin
     Result := APath + ' ' + StyleRed('[MISSING]');
 end;
 
-function ExecuteSdkInfo(const AArgs: array of string): Integer;
+function SdkInfoHandler(Context: TCommandContext): Integer;
 var
-  I: Integer;
-  Arg, Val, Version, TargetOs, TargetCpu: string;
+  Version, TargetOs, TargetCpu: string;
   IsJson: Boolean;
   Sdk: TInstalledSdk;
   SdkSizeBytes: Int64;
   FpcBin, PpcBin, BinDir, FpcCfg, UnitsDir, RtlDir, PkgDir: string;
   Root, PathsObj: TJSONObject;
+  Details: ITable;
+  Stack: IStack;
 begin
-  Version := '';
-  TargetOs := '';
-  TargetCpu := '';
-  IsJson := False;
-
-  I := Low(AArgs);
-  while I <= High(AArgs) do
-  begin
-    Arg := AArgs[I];
-    if (Arg = '-h') or (Arg = '--help') then
-    begin
-      PrintSdkInfoHelp;
-      Exit(0);
-    end
-    else if Arg = '--json' then
-      IsJson := True
-    else if Arg = '--os' then
-      TargetOs := NextOptValue(AArgs, I, '--os')
-    else if SplitOptEq(Arg, '--os', Val) then
-      TargetOs := Val
-    else if Arg = '--arch' then
-      TargetCpu := NextOptValue(AArgs, I, '--arch')
-    else if SplitOptEq(Arg, '--arch', Val) then
-      TargetCpu := Val
-    else if (Length(Arg) > 0) and (Arg[1] = '-') then
-      raise ENikError.CreateFmt('Unknown option for ''nik sdk info'': %s', [Arg])
-    else if Version = '' then
-      Version := Arg
-    else
-      raise ENikError.CreateFmt('Unexpected extra argument for ''nik sdk info'': %s', [Arg]);
-    Inc(I);
-  end;
-
-  if Trim(Version) = '' then
-    raise ENikError.Create('Missing Free Pascal SDK version. Example: ''nik sdk info 3.2.2''.');
+  Version := Context.Args[0];
+  TargetOs := Context.FlagString('os');
+  TargetCpu := Context.FlagString('arch');
+  IsJson := Context.FlagBool('json');
 
   Sdk := RequireInstalledSdkForTarget(Version, BuildTargetTripletFilter(TargetOs, TargetCpu));
   SdkSizeBytes := GetDirectorySizeSafe(Sdk.InstallPath);
@@ -904,66 +524,104 @@ begin
     Exit(0);
   end;
 
-  WriteLn(StyleBold(Sdk.Manifest.SdkId));
-  WriteLn('  FPC Version     : ', Sdk.Manifest.FpcVersion);
-  WriteLn('  Target Triplet  : ', Sdk.Manifest.TargetTriplet);
+  Details := NewTable;
+  Details.AddColumn('', caLeft);
+  Details.AddColumn('', caLeft);
+  Details.SetShowHeader(False);
+  Details.SetColumnStyle(0, ThemeStyle(CurrentTheme, trMuted));
+  Details.AddRow(['FPC version', Sdk.Manifest.FpcVersion]);
+  Details.AddRow(['Target', Sdk.Manifest.TargetTriplet]);
   if Sdk.Manifest.GitRef <> '' then
-    WriteLn('  Git Reference   : ', Sdk.Manifest.GitRef);
+    Details.AddRow(['Git reference', Sdk.Manifest.GitRef]);
   if Sdk.Manifest.GitCommit <> '' then
-    WriteLn('  Git Commit      : ', Sdk.Manifest.GitCommit);
+    Details.AddRow(['Git commit', Sdk.Manifest.GitCommit]);
   if Sdk.Manifest.BuiltAtUtc <> '' then
-    WriteLn('  Built At (UTC)  : ', Sdk.Manifest.BuiltAtUtc);
-  WriteLn('  Install Size    : ', FormatByteSize(SdkSizeBytes));
-  WriteLn('  Install Path    : ', FormatPathStatus(Sdk.InstallPath, True));
-  WriteLn('  Compiler Binary : ', FormatPathStatus(FpcBin, False));
-  WriteLn('  Compiler Config : ', FormatPathStatus(FpcCfg, False));
-  WriteLn('  Units Directory : ', FormatPathStatus(UnitsDir, True));
-  WriteLn('  RTL Sources     : ', FormatPathStatus(RtlDir, True));
-  WriteLn('  Package Sources : ', FormatPathStatus(PkgDir, True));
+    Details.AddRow(['Built at (UTC)', Sdk.Manifest.BuiltAtUtc]);
+  Details.AddRow(['Install size', FormatByteSize(SdkSizeBytes)]);
+  Details.AddRow(['Install path', FormatPathStatus(Sdk.InstallPath, True)]);
+  Details.AddRow(['Compiler binary', FormatPathStatus(FpcBin, False)]);
+  Details.AddRow(['Compiler config', FormatPathStatus(FpcCfg, False)]);
+  Details.AddRow(['Units directory', FormatPathStatus(UnitsDir, True)]);
+  Details.AddRow(['RTL sources', FormatPathStatus(RtlDir, True)]);
+  Details.AddRow(['Package sources', FormatPathStatus(PkgDir, True)]);
+
+  Stack := NewStack(1);
+  Stack.Add(NewStyledText(Sdk.Manifest.SdkId, ThemeStyle(CurrentTheme, trHeading)));
+  Stack.Add(Details);
+  WriteLn(RenderOut(Stack));
   Result := 0;
 end;
 
-function ExecuteSdkCommand(const AArgs: array of string): Integer;
-var
-  SubCmd: string;
-  SubArgs: array of string;
-  I: Integer;
+procedure AddTargetFlags(Command: TCommand; const Verb: string);
 begin
-  if Length(AArgs) = 0 then
-  begin
-    PrintSdkHelp;
-    Exit(0);
-  end;
+  Command.AddFlag(StringFlag('os', #0, 'os', 'Target OS ' + Verb + ' (win64, linux, darwin)'));
+  Command.AddFlag(StringFlag('arch', #0, 'cpu', 'Target CPU ' + Verb + ' (x86_64, aarch64)'));
+end;
 
-  SubCmd := LowerCase(Trim(AArgs[0]));
-  if (SubCmd = 'help') or (SubCmd = '-h') or (SubCmd = '--help') then
-  begin
-    PrintSdkHelp;
-    Exit(0);
-  end;
+procedure AddSdkCommand(Root: TCommand);
+var
+  Sdk, Command: TCommand;
+  Flag: TFlagSpec;
+begin
+  Sdk := Root.AddCommand(TCommand.Create('sdk', 'Discover, install, inspect and remove Free Pascal SDKs'));
+  Sdk.Group := 'Toolchain commands';
+  Sdk.Description := 'Manage the portable Free Pascal SDKs that `nik` builds with. They live in ' +
+    '`~/.nikrun` (or `NIKRUN_HOME`) and are installed on demand.';
+  Sdk.Examples :=
+    '```'#10 +
+    'nik sdk list'#10 +
+    'nik sdk list --remote'#10 +
+    'nik sdk install 3.2.2'#10 +
+    'nik sdk update'#10 +
+    'nik sdk install ./dist/nikrun-fpc-sdk-3.2.4-66940ee6-x86_64-win64.zip'#10 +
+    'nik sdk info 3.2.2'#10 +
+    'nik sdk uninstall 3.3.1'#10 +
+    '```';
 
-  SubArgs := nil;
-  if Length(AArgs) > 1 then
-  begin
-    SetLength(SubArgs, Length(AArgs) - 1);
-    for I := 1 to High(AArgs) do
-      SubArgs[I - 1] := AArgs[I];
-  end;
+  Command := Sdk.AddCommand(TCommand.Create('list', 'List installed SDKs (or remote SDKs with --remote)'));
+  Command.SetAliases(['ls']);
+  Command.Description := 'Lists the locally installed SDKs and whether a newer build is available. ' +
+    'With `--remote` it lists the prebuilt SDKs that can be installed instead.';
+  Command.AddFlag(BoolFlag('remote', 'r', 'Fetch and list available prebuilt SDKs from index.json'));
+  Command.AddFlag(StringFlag('version', #0, 'ver', 'Filter by FPC version (e.g. 3.2.2, 3.3.1)'));
+  AddTargetFlags(Command, 'filter');
+  Command.AddFlag(StringFlag('index-url', #0, 'url', 'Override remote index.json URL or file path'));
+  Command.AddFlag(BoolFlag('no-check', #0, 'Skip the remote update check for installed SDKs'));
+  Command.AddFlag(JsonFlag);
+  Command.Handler := @SdkListHandler;
 
-  if (SubCmd = 'list') or (SubCmd = 'ls') then
-    Result := ExecuteSdkList(SubArgs)
-  else if (SubCmd = 'install') or (SubCmd = 'i') or (SubCmd = 'add') then
-    Result := ExecuteSdkInstall(SubArgs)
-  else if (SubCmd = 'update') or (SubCmd = 'upgrade') or (SubCmd = 'up') then
-    Result := ExecuteSdkUpdate(SubArgs)
-  else if (SubCmd = 'uninstall') or (SubCmd = 'remove') or (SubCmd = 'rm') then
-    Result := ExecuteSdkUninstall(SubArgs)
-  else if (SubCmd = 'info') or (SubCmd = 'status') then
-    Result := ExecuteSdkInfo(SubArgs)
-  else
-    raise ENikError.CreateFmt(
-      'Unknown sdk subcommand ''%s''. Run ''nik sdk --help'' for usage.',
-      [AArgs[0]]);
+  Command := Sdk.AddCommand(TCommand.Create('install', 'Download, verify and install an SDK'));
+  Command.SetAliases(['i', 'add']);
+  Command.Description := 'Downloads an SDK, verifies its SHA-256 checksum and configures it. ' +
+    'Takes an exact FPC version or a local SDK (`.zip` or directory).';
+  Command.AddArgument('version|path', 'Exact FPC version (e.g. 3.2.2, 3.3.1) or local SDK (.zip / directory)', True, False);
+  Command.AddFlag(BoolFlag('force', 'f', 'Reinstall even if the SDK is already installed'));
+  Command.AddFlag(BoolFlag('skip-verify', #0, 'Skip SHA-256 checksum verification'));
+  AddTargetFlags(Command, 'to use when resolving the version');
+  Command.AddFlag(StringFlag('index-url', #0, 'url', 'Override remote index.json URL or file path'));
+  Command.Handler := @SdkInstallHandler;
+
+  Command := Sdk.AddCommand(TCommand.Create('update', 'Update installed SDKs to the latest remote build'));
+  Command.SetAliases(['upgrade', 'up']);
+  Command.AddArgument('version', 'Installed FPC version to update (all installed SDKs when omitted)', False, False);
+  Command.AddFlag(BoolFlag('skip-verify', #0, 'Skip SHA-256 checksum verification'));
+  AddTargetFlags(Command, 'to update');
+  Command.AddFlag(StringFlag('index-url', #0, 'url', 'Override remote index.json URL or file path'));
+  Command.AddFlag(JsonFlag);
+  Command.Handler := @SdkUpdateHandler;
+
+  Command := Sdk.AddCommand(TCommand.Create('uninstall', 'Remove a locally installed SDK by version'));
+  Command.SetAliases(['remove', 'rm']);
+  Command.AddArgument('version', 'Installed FPC version (e.g. 3.2.2, 3.3.1)', True, False);
+  AddTargetFlags(Command, 'when several targets are installed');
+  Command.Handler := @SdkUninstallHandler;
+
+  Command := Sdk.AddCommand(TCommand.Create('info', 'Display details and verified paths of an installed SDK'));
+  Command.SetAliases(['status']);
+  Command.AddArgument('version', 'Installed FPC version (e.g. 3.2.2, 3.3.1)', True, False);
+  AddTargetFlags(Command, 'when several targets are installed');
+  Command.AddFlag(JsonFlag);
+  Command.Handler := @SdkInfoHandler;
 end;
 
 end.

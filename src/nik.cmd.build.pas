@@ -5,10 +5,7 @@ unit nik.cmd.build;
 interface
 
 uses
-  SysUtils, Classes, nik.project;
-
-function ExecuteBuildCommand(const AArgs: array of string): Integer;
-procedure PrintBuildHelp;
+  SysUtils, Classes, Pascaline.Cli.Command, nik.project;
 
 type
   TBuildPipelineOptions = record
@@ -26,73 +23,28 @@ type
 { Shared by 'nik build' and 'nik run'. Returns the exit code; ABinaryPath is the built artifact. }
 function RunBuildPipeline(const AOpts: TBuildPipelineOptions; out ABinaryPath: string;
   out AIsProgram: Boolean): Integer;
-function SplitOptEq(const AArg, AOptName: string; out AVal: string): Boolean;
-function NextOptValue(const AArgs: array of string; var AIndex: Integer; const AOptName: string): string;
+
+{ The flags and the SOURCE argument 'nik build' and 'nik run' have in common, and reading them back. }
+procedure AddBuildFlags(Command: TCommand; const QuietText: string);
+procedure AddSourceArgument(Command: TCommand);
+function ReadBuildOptions(Context: TCommandContext): TBuildPipelineOptions;
+
+const
+  SourceHelp =
+    '`SOURCE` is one of:'#10#10 +
+    '- nothing: the project in the current directory (`nik.yaml`)'#10 +
+    '- a directory or `nik.yaml`: another project'#10 +
+    '- a `.pas` file: a single Pascal file (uses the newest installed SDK)'#10 +
+    '- an `https://` URL: a Git repository, or a file or directory inside one, for example ' +
+    '`https://github.com/owner/repo/blob/main/app.pas` or `...repo@v1.2.0`';
+
+procedure AddBuildCommand(Root: TCommand);
 
 implementation
 
 uses
-  fpjson, nik.types, nik.term, nik.paths, nik.manifest.types, nik.compiler.types, nik.compiler.diag,
-  nik.source;
-
-procedure PrintBuildHelp;
-begin
-  WriteLn(StyleBold('Compile a Free Pascal project (nik.yaml), a single Pascal file or a web URL'));
-  WriteLn;
-  WriteLn(StyleBold('USAGE:'));
-  WriteLn('  nik build [OPTIONS] [SOURCE]');
-  WriteLn;
-  WriteLn(StyleBold('SOURCE:'));
-  WriteLn('  (none)                 Project in the current directory (nik.yaml)');
-  WriteLn('  <dir> | <nik.yaml>     Another project');
-  WriteLn('  <file.pas>             A single Pascal file (uses the newest installed SDK; binary in ./bin)');
-  WriteLn('  <https://...>          Git repository, or a file/directory inside one, e.g.');
-  WriteLn('                         https://github.com/owner/repo/blob/main/app.pas or ...repo@v1.2.0');
-  WriteLn;
-  WriteLn(StyleBold('OPTIONS:'));
-  WriteLn('  -p, --profile <NAME>   Build with the named profile from nik.yaml (default: debug)');
-  WriteLn('  -m, --manifest <PATH>  Path to nik.yaml or project directory (same as a SOURCE path)');
-  WriteLn('      --clean            Clean profile build cache (.nik/cache) and force rebuild (-B)');
-  WriteLn('      --build-version <V> Use <V> instead of ''version'' from nik.yaml for this build (e.g. a CI tag);');
-  WriteLn('                         it feeds the generated unit nikmanifest and the Windows resource');
-  WriteLn('      --locked           Require nik.lock to be up to date without modifying it');
-  WriteLn('      --offline          Use only locally installed SDKs and cached packages without network');
-  WriteLn('  -v, --verbose          Show full compiler invocation and note/hint diagnostics');
-  WriteLn('  -q, --quiet            No progress messages on stdout (errors and diagnostics stay on stderr)');
-  WriteLn('      --json             Output structured JSON build report and diagnostics');
-  WriteLn('  -h, --help             Show this help message');
-  WriteLn;
-  WriteLn(StyleBold('EXAMPLES:'));
-  WriteLn('  nik build');
-  WriteLn('  nik build -p release');
-  WriteLn('  nik build --profile trunk');
-  WriteLn('  nik build --clean --verbose');
-  WriteLn('  nik build --json');
-  WriteLn('  nik build tools/gen.pas');
-  WriteLn('  nik build https://github.com/RalliKam/TWIN/blob/main/twin.pas');
-end;
-
-function SplitOptEq(const AArg, AOptName: string; out AVal: string): Boolean;
-var
-  Prefix: string;
-begin
-  AVal := '';
-  Prefix := AOptName + '=';
-  if (Length(AArg) >= Length(Prefix)) and SameText(Copy(AArg, 1, Length(Prefix)), Prefix) then
-  begin
-    AVal := Copy(AArg, Length(Prefix) + 1, MaxInt);
-    Exit(True);
-  end;
-  Result := False;
-end;
-
-function NextOptValue(const AArgs: array of string; var AIndex: Integer; const AOptName: string): string;
-begin
-  if AIndex + 1 > High(AArgs) then
-    raise ENikError.CreateFmt('Option %s requires a value.', [AOptName]);
-  Inc(AIndex);
-  Result := AArgs[AIndex];
-end;
+  fpjson, nik.types, nik.term, nik.cli, nik.paths, nik.manifest.types, nik.compiler.types,
+  nik.compiler.diag, nik.source;
 
 function FormatDurationSec(ADurationMs: Int64): string;
 var
@@ -404,59 +356,76 @@ begin
   Result := 0;
 end;
 
-function ExecuteBuildCommand(const AArgs: array of string): Integer;
+function BuildHandler(Context: TCommandContext): Integer;
 var
-  I: Integer;
-  Arg, Val: string;
   Opts: TBuildPipelineOptions;
   BinPath: string;
   IsProg: Boolean;
 begin
-  Opts := Default(TBuildPipelineOptions);
-  I := 0;
-  while I <= High(AArgs) do
-  begin
-    Arg := AArgs[I];
-    if (Arg = '-h') or (Arg = '--help') or (Arg = 'help') then
-    begin
-      PrintBuildHelp;
-      Exit(0);
-    end
-    else if (Arg = '-p') or (Arg = '--profile') then
-      Opts.ProfileName := NextOptValue(AArgs, I, Arg)
-    else if SplitOptEq(Arg, '--profile', Val) then
-      Opts.ProfileName := Val
-    else if (Arg = '-m') or (Arg = '--manifest') then
-      Opts.Target.ManifestOverride := NextOptValue(AArgs, I, Arg)
-    else if SplitOptEq(Arg, '--manifest', Val) then
-      Opts.Target.ManifestOverride := Val
-    else if Arg = '--clean' then
-      Opts.Clean := True
-    else if Arg = '--build-version' then
-      Opts.Target.BuildVersion := NextOptValue(AArgs, I, Arg)
-    else if SplitOptEq(Arg, '--build-version', Val) then
-      Opts.Target.BuildVersion := Val
-    else if Arg = '--locked' then
-      Opts.Target.Locked := True
-    else if Arg = '--offline' then
-      Opts.Target.Offline := True
-    else if (Arg = '-v') or (Arg = '--verbose') then
-      Opts.Verbose := True
-    else if (Arg = '-q') or (Arg = '--quiet') then
-      Opts.Quiet := True
-    else if Arg = '--json' then
-      Opts.Json := True
-    else if (Arg = '--release') or (Arg = '-r') then
-      raise ENikError.CreateFmt('Unknown option ''%s'' for ''nik build''. Use ''-p release'' or ''--profile release''.', [Arg])
-    else if (Arg <> '') and (Arg[1] = '-') then
-      raise ENikError.CreateFmt('Unknown option ''%s'' for ''nik build''. Run ''nik build --help''.', [Arg])
-    else if Opts.Source = '' then
-      Opts.Source := Arg
-    else
-      raise ENikError.CreateFmt('Unexpected argument ''%s'' for ''nik build'' (only one SOURCE is allowed).', [Arg]);
-    Inc(I);
-  end;
+  Opts := ReadBuildOptions(Context);
+  Opts.Json := Context.FlagBool('json');
   Result := RunBuildPipeline(Opts, BinPath, IsProg);
+end;
+
+procedure AddBuildFlags(Command: TCommand; const QuietText: string);
+var
+  Flag: TFlagSpec;
+begin
+  Flag := StringFlag('profile', 'p', 'name', 'Build with the named profile from nik.yaml');
+  Flag.Default := 'debug';
+  Command.AddFlag(Flag);
+  Command.AddFlag(ManifestFlag);
+  Command.AddFlag(BoolFlag('clean', #0, 'Clean the profile build cache (.nik/cache) and force a rebuild (-B)'));
+  Command.AddFlag(StringFlag('build-version', #0, 'version',
+    'Use this version instead of ''version'' from nik.yaml for this build (e.g. a CI tag); ' +
+    'it feeds the generated unit nikmanifest and the Windows resource'));
+  Command.AddFlag(BoolFlag('locked', #0, 'Require nik.lock to be up to date without modifying it'));
+  Command.AddFlag(BoolFlag('offline', #0, 'Use only locally installed SDKs and cached packages without network'));
+  Command.AddFlag(BoolFlag('verbose', 'v', 'Show the full compiler invocation and note/hint diagnostics'));
+  Command.AddFlag(BoolFlag('quiet', 'q', QuietText));
+end;
+
+procedure AddSourceArgument(Command: TCommand);
+begin
+  Command.AddArgument('source', 'Directory, nik.yaml, Pascal file or URL (default: the current project)', False, False);
+end;
+
+function ReadBuildOptions(Context: TCommandContext): TBuildPipelineOptions;
+begin
+  Result := Default(TBuildPipelineOptions);
+  Result.ProfileName := Context.FlagString('profile');
+  Result.Target.ManifestOverride := Context.FlagString('manifest');
+  Result.Clean := Context.FlagBool('clean');
+  Result.Target.BuildVersion := Context.FlagString('build-version');
+  Result.Target.Locked := Context.FlagBool('locked');
+  Result.Target.Offline := Context.FlagBool('offline');
+  Result.Verbose := Context.FlagBool('verbose');
+  Result.Quiet := Context.FlagBool('quiet');
+  if Length(Context.Args) > 0 then
+    Result.Source := Context.Args[0];
+end;
+
+procedure AddBuildCommand(Root: TCommand);
+var
+  Command: TCommand;
+begin
+  Command := Root.AddCommand(TCommand.Create('build', 'Compile a project, a single Pascal file or a web URL'));
+  Command.Group := 'Project commands';
+  Command.Description := 'Compiles a Free Pascal project (`nik.yaml`), a single Pascal file or a web URL.'#10#10 + SourceHelp;
+  Command.Examples :=
+    '```'#10 +
+    'nik build'#10 +
+    'nik build -p release'#10 +
+    'nik build --profile trunk'#10 +
+    'nik build --clean --verbose'#10 +
+    'nik build --json'#10 +
+    'nik build tools/gen.pas'#10 +
+    'nik build https://github.com/RalliKam/TWIN/blob/main/twin.pas'#10 +
+    '```';
+  AddSourceArgument(Command);
+  AddBuildFlags(Command, 'No progress messages on stdout (errors and diagnostics stay on stderr)');
+  Command.AddFlag(JsonFlag);
+  Command.Handler := @BuildHandler;
 end;
 
 end.

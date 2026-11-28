@@ -7,15 +7,15 @@ unit nik.cmd.tests;
 interface
 
 uses
-  SysUtils, Classes;
+  Pascaline.Cli.Command;
 
-function ExecuteTestCommand(const AArgs: array of string): Integer;
-procedure PrintTestHelp;
+procedure AddTestCommand(Root: TCommand);
 
 implementation
 
 uses
-  StrUtils, fpjson, nik.types, nik.term, nik.paths, nik.platform, nik.manifest.types, nik.manifest.io,
+  SysUtils, Classes, StrUtils, fpjson, nik.types, nik.term, nik.cli, nik.paths, nik.platform,
+  nik.manifest.types, nik.manifest.io,
   nik.manifest.resolve, nik.compiler.types, nik.compiler.diag, nik.project,
   nik.test.discovery, nik.test.runner, nik.test.protocol;
 
@@ -35,64 +35,6 @@ type
       const AUnits: TTestUnitInfoArray; ACollector: TTestRunCollector);
     procedure OnEvent(const AEvent: TTestEvent);
   end;
-
-procedure PrintTestHelp;
-begin
-  WriteLn(StyleBold('Discover, compile, and run fpcunit tests'));
-  WriteLn;
-  WriteLn(StyleBold('USAGE:'));
-  WriteLn('  nik test [OPTIONS] [FILTER...]');
-  WriteLn;
-  WriteLn('Test units are Free Pascal units whose file name ends in _test.pas, _test.pp,');
-  WriteLn('.test.pas or .test.pp and live next to the unit they test. They register their');
-  WriteLn('TTestCase classes with RegisterTest in the initialization section.');
-  WriteLn;
-  WriteLn(StyleBold('FILTER:'));
-  WriteLn('  Test ids are <unit>.<Class>.<Method> (case-insensitive). A filter matches a full id or');
-  WriteLn('  a prefix at a ''.'' boundary; ''*'' is a wildcard. Multiple filters are OR-ed.');
-  WriteLn;
-  WriteLn(StyleBold('OPTIONS:'));
-  WriteLn('  -p, --profile <NAME>   Build with the named profile from nik.yaml (default: debug)');
-  WriteLn('  -m, --manifest <PATH>  Path to nik.yaml or project directory');
-  WriteLn('      --list             List discovered tests without compiling (static scan)');
-  WriteLn('      --no-run           Compile the test runner only');
-  WriteLn('      --clean            Clean the test build cache (.nik/cache) and force rebuild');
-  WriteLn('      --build-version <V> Use <V> instead of ''version'' from nik.yaml (feeds the generated unit nikmanifest)');
-  WriteLn('      --locked           Require nik.lock to be up to date without modifying it');
-  WriteLn('      --offline          Use only locally installed SDKs and cached packages');
-  WriteLn('  -v, --verbose          Show the compiler invocation and full test output');
-  WriteLn('      --json             Output one structured JSON report');
-  WriteLn('      --json-stream      Output NDJSON events while the tests run (IDE integration)');
-  WriteLn('  -h, --help             Show this help message');
-  WriteLn;
-  WriteLn(StyleBold('EXAMPLES:'));
-  WriteLn('  nik test');
-  WriteLn('  nik test nik.pkg.semver.test');
-  WriteLn('  nik test "*.TSemVerTests.TestCaret*" --json');
-  WriteLn('  nik test --list --json');
-end;
-
-function SplitOptEq(const AArg, AOptName: string; out AVal: string): Boolean;
-var
-  Prefix: string;
-begin
-  AVal := '';
-  Prefix := AOptName + '=';
-  if (Length(AArg) >= Length(Prefix)) and SameText(Copy(AArg, 1, Length(Prefix)), Prefix) then
-  begin
-    AVal := Copy(AArg, Length(Prefix) + 1, MaxInt);
-    Exit(True);
-  end;
-  Result := False;
-end;
-
-function NextOptValue(const AArgs: array of string; var AIndex: Integer; const AOptName: string): string;
-begin
-  if AIndex + 1 > High(AArgs) then
-    raise ENikError.CreateWithCode(Format('Option %s requires a value.', [AOptName]), 2);
-  Inc(AIndex);
-  Result := AArgs[AIndex];
-end;
 
 procedure AppendStr(var AArr: TStringArray; const AValue: string);
 var
@@ -446,10 +388,10 @@ begin
   end;
 end;
 
-function ExecuteTestCommand(const AArgs: array of string): Integer;
+function TestHandler(Context: TCommandContext): Integer;
 var
   I: Integer;
-  Arg, Val, ExplicitProfile, ManifestOverride, BuildVersion: string;
+  ExplicitProfile, ManifestOverride, BuildVersion: string;
   FlagList, FlagNoRun, FlagClean, FlagVerbose, FlagJson, FlagStream, FlagLocked, FlagOffline: Boolean;
   Mode: TTestOutputMode;
   Filters: TStringArray;
@@ -686,50 +628,19 @@ begin
   Parser := nil;
   EmptyRes := Default(TProjectCompileResult);
 
-  I := 0;
-  while I <= High(AArgs) do
-  begin
-    Arg := AArgs[I];
-    if (Arg = '-h') or (Arg = '--help') or (Arg = 'help') then
-    begin
-      PrintTestHelp;
-      Exit(0);
-    end
-    else if (Arg = '-p') or (Arg = '--profile') then
-      ExplicitProfile := NextOptValue(AArgs, I, Arg)
-    else if SplitOptEq(Arg, '--profile', Val) then
-      ExplicitProfile := Val
-    else if (Arg = '-m') or (Arg = '--manifest') then
-      ManifestOverride := NextOptValue(AArgs, I, Arg)
-    else if SplitOptEq(Arg, '--manifest', Val) then
-      ManifestOverride := Val
-    else if Arg = '--list' then
-      FlagList := True
-    else if Arg = '--no-run' then
-      FlagNoRun := True
-    else if Arg = '--clean' then
-      FlagClean := True
-    else if Arg = '--build-version' then
-      BuildVersion := NextOptValue(AArgs, I, Arg)
-    else if SplitOptEq(Arg, '--build-version', Val) then
-      BuildVersion := Val
-    else if Arg = '--locked' then
-      FlagLocked := True
-    else if Arg = '--offline' then
-      FlagOffline := True
-    else if (Arg = '-v') or (Arg = '--verbose') then
-      FlagVerbose := True
-    else if Arg = '--json' then
-      FlagJson := True
-    else if Arg = '--json-stream' then
-      FlagStream := True
-    else if (Length(Arg) > 0) and (Arg[1] = '-') then
-      raise ENikError.CreateWithCode(
-        Format('Unknown option ''%s'' for ''nik test''. Run ''nik test --help''.', [Arg]), 2)
-    else
-      AppendStr(Filters, Arg);
-    Inc(I);
-  end;
+  ExplicitProfile := Context.FlagString('profile');
+  ManifestOverride := Context.FlagString('manifest');
+  BuildVersion := Context.FlagString('build-version');
+  FlagList := Context.FlagBool('list');
+  FlagNoRun := Context.FlagBool('no-run');
+  FlagClean := Context.FlagBool('clean');
+  FlagVerbose := Context.FlagBool('verbose');
+  FlagJson := Context.FlagBool('json');
+  FlagStream := Context.FlagBool('json-stream');
+  FlagLocked := Context.FlagBool('locked');
+  FlagOffline := Context.FlagBool('offline');
+  for I := 0 to High(Context.Args) do
+    AppendStr(Filters, Context.Args[I]);
 
   if FlagJson and FlagStream then
     raise ENikError.CreateWithCode('Options --json and --json-stream cannot be combined.', 2);
@@ -962,6 +873,44 @@ begin
     Reporter.Free;
     Collector.Free;
   end;
+end;
+
+procedure AddTestCommand(Root: TCommand);
+var
+  Command: TCommand;
+  Flag: TFlagSpec;
+begin
+  Command := Root.AddCommand(TCommand.Create('test', 'Discover, compile and run fpcunit tests'));
+  Command.Group := 'Project commands';
+  Command.Description :=
+    'Test units are Free Pascal units whose file name ends in `_test.pas`, `_test.pp`, `.test.pas` or ' +
+    '`.test.pp` and live next to the unit they test. They register their `TTestCase` classes with ' +
+    '`RegisterTest` in the initialization section.'#10#10 +
+    'Test ids are `<unit>.<Class>.<Method>` (case-insensitive). A filter matches a full id or a prefix ' +
+    'at a `.` boundary; `*` is a wildcard. Multiple filters are OR-ed.';
+  Command.Examples :=
+    '```'#10 +
+    'nik test'#10 +
+    'nik test nik.pkg.semver.test'#10 +
+    'nik test "*.TSemVerTests.TestCaret*" --json'#10 +
+    'nik test --list --json'#10 +
+    '```';
+  Command.AddArgument('filter', 'Test id, prefix or wildcard pattern (all tests when omitted)', False, True);
+  Flag := StringFlag('profile', 'p', 'name', 'Build with the named profile from nik.yaml');
+  Flag.Default := 'debug';
+  Command.AddFlag(Flag);
+  Command.AddFlag(ManifestFlag);
+  Command.AddFlag(BoolFlag('list', #0, 'List discovered tests without compiling (static scan)'));
+  Command.AddFlag(BoolFlag('no-run', #0, 'Compile the test runner only'));
+  Command.AddFlag(BoolFlag('clean', #0, 'Clean the test build cache (.nik/cache) and force a rebuild'));
+  Command.AddFlag(StringFlag('build-version', #0, 'version',
+    'Use this version instead of ''version'' from nik.yaml (feeds the generated unit nikmanifest)'));
+  Command.AddFlag(BoolFlag('locked', #0, 'Require nik.lock to be up to date without modifying it'));
+  Command.AddFlag(BoolFlag('offline', #0, 'Use only locally installed SDKs and cached packages'));
+  Command.AddFlag(BoolFlag('verbose', 'v', 'Show the compiler invocation and full test output'));
+  Command.AddFlag(BoolFlag('json', #0, 'Output one structured JSON report'));
+  Command.AddFlag(BoolFlag('json-stream', #0, 'Output NDJSON events while the tests run (IDE integration)'));
+  Command.Handler := @TestHandler;
 end;
 
 end.

@@ -399,17 +399,17 @@ try {
     }
 
     $help = Invoke-Nik -NikHome $TestHome -Arguments @('--help')
-    Assert-True ($help.Output -match 'COMMANDS:' -and $help.Output -match 'init' -and $help.Output -match 'sdk') 'nik --help lists init and sdk commands'
+    Assert-True ($help.Output -match 'COMMANDS' -and $help.Output -match 'init' -and $help.Output -match 'sdk') 'nik --help lists init and sdk commands'
 
     $sdkHelp = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', '--help')
-    Assert-True ($sdkHelp.Output -match 'install' -and $sdkHelp.Output -match 'update' -and $sdkHelp.Output -notmatch '\bdefault\b' -and $sdkHelp.Output -match 'uninstall' -and $sdkHelp.Output -match 'info') 'nik sdk --help lists subcommands including update without removed default command'
+    Assert-True ($sdkHelp.Output -match 'install' -and $sdkHelp.Output -match 'update' -and $sdkHelp.Output -notmatch '(?m)^\s+default\s' -and $sdkHelp.Output -match 'uninstall' -and $sdkHelp.Output -match 'info') 'nik sdk --help lists subcommands including update without removed default command'
 
     # 2. Empty local list & verify nik sdk default is removed
     $emptyJson = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--json')).Output | ConvertFrom-Json
     Assert-True ($null -eq $emptyJson.PSObject.Properties['defaultSdkId'] -and $emptyJson.sdks.Count -eq 0 -and $emptyJson.totalSizeBytes -eq 0) 'nik sdk list --json reports empty state with totalSizeBytes = 0 and without defaultSdkId'
 
     $removedDef = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'default') -AllowFailure
-    Assert-True ($removedDef.ExitCode -ne 0 -and $removedDef.Output -match "Unknown sdk subcommand 'default'") 'nik sdk default subcommand is removed cleanly'
+    Assert-True ($removedDef.ExitCode -ne 0 -and $removedDef.Output -match 'unknown command "default" for "nik sdk"') 'nik sdk default subcommand is removed cleanly'
 
     # 2b. nik init without installed SDK and without --fpc / template.yaml fails cleanly
     $EmptyInitDir = Join-Path $WorkDir 'init-no-sdk'
@@ -419,9 +419,9 @@ try {
     # 2d. With --json even errors raised outside the command-specific JSON paths stay machine readable:
     #     one JSON object on stdout, empty stderr, non-zero exit code.
     foreach ($jsonErrCase in @(
-        @{ Name = 'unknown option'; Args = @('build', '--json', '--bogus'); Pattern = "Unknown option '--bogus'" },
-        @{ Name = 'option not supported by the subcommand'; Args = @('sdk', 'install', '3.2.2', '--json'); Pattern = 'Unknown option' },
-        @{ Name = 'unknown command'; Args = @('frobnicate', '--json'); Pattern = "Unknown command 'frobnicate'" }
+        @{ Name = 'unknown option'; Args = @('build', '--json', '--bogus'); Pattern = 'unknown flag: --bogus' },
+        @{ Name = 'option not supported by the subcommand'; Args = @('sdk', 'install', '3.2.2', '--json'); Pattern = 'unknown flag: --json' },
+        @{ Name = 'unknown command'; Args = @('frobnicate', '--json'); Pattern = 'unknown command "frobnicate"' }
     )) {
         $jsonErrRaw = Invoke-NikSplitStreams -NikHome $TestHome -Arguments $jsonErrCase.Args -AllowFailure
         $jsonErrObj = $null
@@ -479,7 +479,7 @@ try {
     Assert-True ($idRej.ExitCode -ne 0 -and $idRej.Output -match 'Invalid Free Pascal SDK version') 'nik sdk install rejects SDK IDs and requires exact version or local path'
 
     $noDefRej = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'install', '3.3.1', '--no-default', '--index-url', $IndexUrl) -AllowFailure
-    Assert-True ($noDefRej.ExitCode -ne 0 -and $noDefRej.Output -match 'Unknown option') 'nik sdk install rejects removed --no-default flag'
+    Assert-True ($noDefRej.ExitCode -ne 0 -and $noDefRej.Output -match 'unknown flag') 'nik sdk install rejects removed --no-default flag'
 
     # 7. Install 3.3.1 alongside 3.2.2
     $inst331 = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'install', '3.3.1', '--index-url', $IndexUrl)
@@ -489,9 +489,9 @@ try {
     Assert-True ($listTwo.sdks.Count -eq 2 -and $null -eq $listTwo.PSObject.Properties['defaultSdkId'] -and $null -eq $listTwo.sdks[0].PSObject.Properties['default']) 'nik sdk list --json lists both installed SDKs cleanly without default properties'
     Assert-True ($listTwo.sdks[0].sizeBytes -gt 0 -and $listTwo.sdks[1].sizeBytes -gt 0 -and $listTwo.totalSizeBytes -eq ($listTwo.sdks[0].sizeBytes + $listTwo.sdks[1].sizeBytes)) 'nik sdk list --json reports positive sizeBytes per SDK and accurate totalSizeBytes'
 
-    # 7b. Human table layout checks (VERSION TARGET COMMIT UPDATE PATH SIZE, total summary & INSTALLED commit column)
+    # 7b. Human table layout checks (VERSION TARGET COMMIT UPDATE SIZE PATH, total summary & INSTALLED commit column)
     $localHuman = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list')).Output
-    Assert-True ($localHuman -match '(?m)^VERSION\s+TARGET\s+COMMIT\s+UPDATE\s+PATH\s+SIZE\r?$' -and $localHuman -match '0d122c49' -and $localHuman -match '(?m)^2 SDKs installed \(.+ total\)\r?$' -and $localHuman -cnotmatch 'DEFAULT' -and $localHuman -cnotmatch 'SDK ID') 'nik sdk list displays VERSION TARGET COMMIT UPDATE PATH SIZE header and total size summary without DEFAULT or SDK ID'
+    Assert-True ($localHuman -match '(?m)^VERSION\s+TARGET\s+COMMIT\s+UPDATE\s+SIZE\s+PATH\r?$' -and $localHuman -match '0d122c49' -and $localHuman -match '(?m)^2 SDKs installed \(.+ total\)\r?$' -and $localHuman -cnotmatch 'DEFAULT' -and $localHuman -cnotmatch 'SDK ID') 'nik sdk list displays VERSION TARGET COMMIT UPDATE SIZE PATH header and total size summary without DEFAULT or SDK ID'
     $localOneHuman = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--version', '3.2.2')).Output
     Assert-True ($localOneHuman -match '(?m)^1 SDK installed \(.+ total\)\r?$') 'nik sdk list uses singular SDK noun when 1 SDK matches'
 
@@ -548,7 +548,7 @@ try {
 
     # 8. nik sdk info requires explicit <version> and rejects missing argument or SDK IDs
     $infoNoArg = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'info') -AllowFailure
-    Assert-True ($infoNoArg.ExitCode -ne 0 -and $infoNoArg.Output -match 'Missing Free Pascal SDK version') 'nik sdk info requires explicit version argument'
+    Assert-True ($infoNoArg.ExitCode -ne 0 -and $infoNoArg.Output -match 'missing required argument <version>') 'nik sdk info requires explicit version argument'
 
     $infoById = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'info', $Mock322.SdkId) -AllowFailure
     Assert-True ($infoById.ExitCode -ne 0 -and $infoById.Output -match 'Invalid Free Pascal SDK version') 'nik sdk info rejects SDK IDs and only accepts exact versions'
@@ -556,7 +556,7 @@ try {
     $info322 = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'info', '3.2.2', '--json')).Output | ConvertFrom-Json
     Assert-True ($info322.sdkId -eq $Mock322.SdkId -and $info322.gitCommit -eq $Mock322.GitCommit -and $info322.sizeBytes -gt 0 -and $null -eq $info322.PSObject.Properties['default'] -and $info322.healthy -eq $true) 'nik sdk info 3.2.2 inspects SDK, gitCommit, sizeBytes, and verifies health'
     $info322Human = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'info', '3.2.2')).Output
-    Assert-True ($info322Human -match 'Install Size\s+:\s+\d+') 'nik sdk info human output displays Install Size'
+    Assert-True ($info322Human -match 'Install size\s+\d+') 'nik sdk info human output displays Install Size'
 
     $info331 = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'info', '3.3.1', '--json')).Output | ConvertFrom-Json
     Assert-True ($info331.sdkId -eq $Mock331.SdkId -and $info331.gitRef -eq 'main' -and $info331.gitCommit -eq $Mock331.GitCommit -and $info331.healthy -eq $true) 'nik sdk info 3.3.1 inspects installed 3.3.1 SDK'
@@ -854,7 +854,7 @@ end.
     $noMatch = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $TestListDir, 'nothing.here') -AllowFailure
     Assert-True ($noMatch.ExitCode -eq 2 -and $noMatch.Output -match 'No tests match') 'nik test exits with 2 when no test matches the filter'
     $badOpt = Invoke-Nik -NikHome $TestHome -Arguments @('test', '--bogus') -AllowFailure
-    Assert-True ($badOpt.ExitCode -eq 2 -and $badOpt.Output -match "Unknown option '--bogus'") 'nik test rejects unknown options with exit code 2'
+    Assert-True ($badOpt.ExitCode -eq 2 -and $badOpt.Output -match 'unknown flag: --bogus') 'nik test rejects unknown options with exit code 2'
     $bothJson = Invoke-Nik -NikHome $TestHome -Arguments @('test', '--json', '--json-stream') -AllowFailure
     Assert-True ($bothJson.ExitCode -eq 2) 'nik test rejects --json combined with --json-stream'
 
@@ -1202,7 +1202,7 @@ program:
 
             # 14b. Release profile build (-p release) -> separate cache, smaller stripped binary, RELEASE define
             $legacyRelOpt = Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $AppDir, '--release') -AllowFailure
-            Assert-True ($legacyRelOpt.ExitCode -ne 0 -and $legacyRelOpt.Output -match '--profile release') 'nik build rejects --release shorthand in favor of uniform -p/--profile'
+            Assert-True ($legacyRelOpt.ExitCode -ne 0 -and $legacyRelOpt.Output -match 'unknown flag: --release') 'nik build rejects --release shorthand in favor of uniform -p/--profile'
 
             $relBuild = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $AppDir, '-p', 'release', '--json')).Output | ConvertFrom-Json
             Assert-True ($relBuild.success -eq $true -and $relBuild.project.profile -eq 'release') 'nik build -p release builds release profile'
