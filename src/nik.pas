@@ -8,7 +8,7 @@ program nik;
 {$ENDIF}
 
 uses
-  SysUtils,
+  SysUtils, fpjson,
   Pascaline.Text, Pascaline.Cli.Command,
   nik.types,
   nik.platform,
@@ -60,7 +60,24 @@ begin
 end;
 
 function VersionHandler(Context: TCommandContext): Integer;
+var
+  Root: TJSONObject;
 begin
+  if Context.FlagBool('json') then
+  begin
+    Root := TJSONObject.Create;
+    try
+      Root.Add('name', Context.Command.Root.Name);
+      Root.Add('version', NIK_VERSION);
+      Root.Add('cpu', GetCompileTimeCpu);
+      Root.Add('os', GetHostOs);
+      Root.Add('fpcVersion', {$I %FPCVERSION%});
+      WriteJson(Root);
+    finally
+      Root.Free;
+    end;
+    Exit(0);
+  end;
   Context.WriteLine(BuildVersionText(Context.Command.Root));
   Result := 0;
 end;
@@ -94,6 +111,7 @@ begin
   AddLspCommand(Result);
 
   Command := Result.AddCommand(TCommand.Create('version', 'Print CLI version and target information'));
+  Command.AddFlag(JsonFlag);
   Command.Handler := @VersionHandler;
 end;
 
