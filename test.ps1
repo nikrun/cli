@@ -956,6 +956,10 @@ end.
             $metaTagged = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $MetaDir, '--build-version', $metaTag, '--json')).Output | ConvertFrom-Json
             Assert-True ($metaTagged.success -eq $true -and (& $metaTagged.output.binaryPath).Trim() -eq "meta-app|$metaTag|0.2.0.16|debug") 'nik build --build-version replaces the version in nikmanifest and derives the numeric parts from the build number'
 
+            # A second build with unchanged inputs reuses the cached nikmanifest unit and must still find its resource
+            $metaAgain = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $MetaDir, '--build-version', $metaTag, '--json')).Output | ConvertFrom-Json
+            Assert-True ($metaAgain.success -eq $true -and (& $metaAgain.output.binaryPath).Trim() -eq "meta-app|$metaTag|0.2.0.16|debug") 'an unchanged second nik build reuses the cached nikmanifest unit and still links the resource'
+
             if ($IsWin) {
                 $metaExe = $metaTagged.output.binaryPath
                 $metaInfo = (Get-Item $metaExe).VersionInfo

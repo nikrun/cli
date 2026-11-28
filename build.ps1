@@ -9,6 +9,8 @@
       SDK comes from nik.yaml and is installed by nik on demand). The version tag is passed with
       `--build-version` (without modifying tracked sources); the bootstrap nik must understand the `windows`
       section of nik.yaml, i.e. be a release that contains it.
+    - With -TwoStage the nik that was just built compiles the CLI a second time (stage 2) and that binary is
+      tested and packaged, so a release comes from the new nik itself (used by the release workflow).
     - Runs build-lib Pester tests, nikrun-lsp-protocol unit tests, and nik CLI E2E tests when -RunTests is active.
     - Packages nik-<VersionTag>-<targetTriplet>.zip (+ .sha256), release-notes.json, and manifest.json into -OutDir.
     - Supports -ManifestOnly to assemble a unified multi-platform manifest.json from prebuilt CI matrix artifacts.
@@ -18,6 +20,7 @@
     .\build.ps1 -RunTests:$false
     .\build.ps1 -Profile release -Install -RunTests:$false
     .\build.ps1 -NikPath C:\tools\nik\nik.exe -RunTests:$false
+    .\build.ps1 -TwoStage -RunTests:$false
     .\build.ps1 -OutDir artifacts -Version "v0.1.0-build.42-channel.insider" -RunTests
     .\build.ps1 -OutDir artifacts -Version "v0.1.0-build.42-channel.stable" -ManifestOnly
 #>
@@ -33,7 +36,8 @@ param (
     [string]$NikPath = "",
     [string]$NikrunHome = "",
     [switch]$Install,
-    [switch]$Clean
+    [switch]$Clean,
+    [switch]$TwoStage
 )
 
 $ErrorActionPreference = "Stop"
@@ -154,47 +158,79 @@ if (-not $ManifestOnly) {
         $BootstrapNik = $BootstrapCopy
     }
 
-    Write-Host "  -> Compiling nik with bootstrap $BootstrapNik ..."
-    # The version tag reaches the binary through the generated unit nikmanifest (nik.types: NIK_VERSION) and the
-    # Windows VERSIONINFO; nik.yaml itself stays untouched.
-    $nikBuildArgs = @('--no-color', '--nikrun-home', $EffectiveNikHome, 'build', '-p', $Profile,
-        '--build-version', $VersionTag, '--json')
-    if ($Clean) {
-        $nikBuildArgs += '--clean'
-    }
+    # One compile of the CLI with the given nik. The version tag reaches the binary through the generated unit
+    # nikmanifest (nik.types: NIK_VERSION) and the Windows VERSIONINFO; nik.yaml itself stays untouched.
+    # Returns the `nik build --json` report.
+    function Invoke-NikBuildStage {
+        param(
+            [Parameter(Mandatory)] [string]$NikExe,
+            [Parameter(Mandatory)] [string]$StageName,
+            [switch]$ForceClean
+        )
 
-    $prevErr = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    Push-Location $RootDir
-    try {
-        $buildAll    = & $BootstrapNik @nikBuildArgs 2>&1
-        $CompileExit = $LASTEXITCODE
-    } finally {
-        Pop-Location
-        $ErrorActionPreference = $prevErr
-    }
-    $buildStdout = @($buildAll | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] })
-    $buildStderr = @($buildAll | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
-    $jsonText    = (($buildStdout | ForEach-Object { "$_" }) -join "`n").Trim()
-    $stderrText  = (($buildStderr | ForEach-Object { "$_" }) -join "`n").Trim()
-
-    $Report = $null
-    try { $Report = $jsonText | ConvertFrom-Json } catch { $Report = $null }
-    if ($null -eq $Report) {
-        throw "'nik build' returned no JSON report (exit $CompileExit):`n$jsonText`n$stderrText"
-    }
-
-    $BuildOk = ($null -ne $Report.PSObject.Properties['success']) -and [bool]$Report.success
-    if ($CompileExit -ne 0 -or -not $BuildOk) {
-        if ($null -ne $Report.PSObject.Properties['error']) {
-            Write-Host "  error: $($Report.error)" -ForegroundColor Red
+        Write-Host "  -> ${StageName}: compiling nik with $NikExe ..."
+        $stageArgs = @('--no-color', '--nikrun-home', $EffectiveNikHome, 'build', '-p', $Profile,
+            '--build-version', $VersionTag, '--json')
+        if ($ForceClean) {
+            $stageArgs += '--clean'
         }
-        foreach ($diag in @($Report.diagnostics)) {
-            if ($diag.severity -in @('error', 'fatal')) {
-                Write-Host "  $($diag.file)($($diag.line),$($diag.column)) $($diag.severity) [$($diag.code)]: $($diag.message)" -ForegroundColor Red
+
+        $prevErr = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        Push-Location $RootDir
+        try {
+            $global:LASTEXITCODE = -1   # stays -1 when the executable could not be started at all
+            $buildAll    = & $NikExe @stageArgs 2>&1
+            $CompileExit = $LASTEXITCODE
+        } finally {
+            Pop-Location
+            $ErrorActionPreference = $prevErr
+        }
+        $buildStdout = @($buildAll | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] })
+        $buildStderr = @($buildAll | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
+        $jsonText    = (($buildStdout | ForEach-Object { "$_" }) -join "`n").Trim()
+        $stderrText  = (($buildStderr | ForEach-Object { "$_" }) -join "`n").Trim()
+
+        $StageReport = $null
+        try { $StageReport = $jsonText | ConvertFrom-Json } catch { $StageReport = $null }
+        if ($null -eq $StageReport) {
+            throw "${StageName}: 'nik build' returned no JSON report (exit $CompileExit):`n$jsonText`n$stderrText"
+        }
+
+        $StageOk = ($null -ne $StageReport.PSObject.Properties['success']) -and [bool]$StageReport.success
+        if ($CompileExit -ne 0 -or -not $StageOk) {
+            if ($null -ne $StageReport.PSObject.Properties['error']) {
+                Write-Host "  error: $($StageReport.error)" -ForegroundColor Red
             }
+            foreach ($diag in @($StageReport.diagnostics)) {
+                if ($diag.severity -in @('error', 'fatal')) {
+                    Write-Host "  $($diag.file)($($diag.line),$($diag.column)) $($diag.severity) [$($diag.code)]: $($diag.message)" -ForegroundColor Red
+                }
+            }
+            throw "${StageName}: nik CLI compilation failed with exit code $CompileExit"
         }
-        throw "nik CLI compilation failed with exit code $CompileExit"
+        return $StageReport
+    }
+
+    $Report = Invoke-NikBuildStage -NikExe $BootstrapNik -ForceClean:$Clean `
+        -StageName $(if ($TwoStage) { 'Stage 1 (bootstrap nik)' } else { 'Build' })
+
+    if ($TwoStage) {
+        # Stage 2: the nik that was just built compiles the CLI again, so the released binary comes from the new
+        # nik itself. --clean forces a full recompile; the private copy keeps stage 1 runnable while bin/nik is replaced.
+        $Stage1Built = [string]$Report.output.binaryPath
+        if (-not (Test-Path $Stage1Built)) {
+            throw "Stage 1 did not produce the CLI binary at: $Stage1Built"
+        }
+        $Stage1Dir = [System.IO.Path]::Combine($RootDir, '.work', 'stage1')
+        New-Item -ItemType Directory -Force -Path $Stage1Dir | Out-Null
+        $Stage1Exe = [System.IO.Path]::Combine($Stage1Dir, "nik$ExeExt")
+        Copy-Item -Path $Stage1Built -Destination $Stage1Exe -Force
+        if ((-not $IsWinHost) -and (Get-Command chmod -ErrorAction SilentlyContinue)) {
+            & chmod +x $Stage1Exe
+        }
+        Write-Host "  -> Stage 1 built ($([math]::Round((Get-Item $Stage1Exe).Length / 1KB, 1)) KB, $($Report.durationMs) ms)"
+        $Report = Invoke-NikBuildStage -NikExe $Stage1Exe -ForceClean -StageName 'Stage 2 (compiled by stage 1)'
     }
 
     $SdkCommit = ''

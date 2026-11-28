@@ -52,6 +52,9 @@ Run commands from the repository root (`pwsh` / Windows PowerShell). The CLI is 
 # Build optimized release binary & install into ~/.nikrun/bin
 .\build.ps1 -Profile release -Install -RunTests:$false
 
+# Release-style build in two stages: the freshly built nik compiles the CLI a second time and that binary is tested and packaged
+.\build.ps1 -TwoStage
+
 # Run the `nik` unit tests (fpcunit `*.test.pas` units next to the code, heaptrc leak check)
 .\bin\nik test
 .\bin\nik test --list --json

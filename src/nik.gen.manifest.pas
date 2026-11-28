@@ -19,7 +19,8 @@ const
 function PascalStringLiteral(const AText: string): string;
 
 { AVersionText is the effective version (manifest version or --build-version); AHasResource adds the
-  {$R windows.res} line (Windows builds that have a windows section). }
+  {$R windows.res} line (Windows builds that have a windows section). The bare file name is deliberate:
+  a path in the source would be read byte-wise by the compiler and breaks on non-ASCII characters. }
 function BuildNikManifestUnitSource(const AManifest: TResolvedManifest; const AVersionText,
   ATargetTriplet, AFpcVersion: string; AHasResource: Boolean): string;
 

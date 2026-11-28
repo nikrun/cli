@@ -37,6 +37,7 @@ type
     procedure TestMissingFpcresIsReported;
     procedure TestWarnsWhenNikManifestIsNotUsed;
     procedure TestNoWarningWhenEntryOrSiblingUsesNikManifest;
+    procedure TestResourceIsCopiedNextToTheUnitCache;
     procedure TestDiscardCompiledNikManifest;
   end;
 
@@ -250,7 +251,8 @@ begin
   AssertTrue(Pos('requireAdministrator', ReadGenFile('app.manifest')) > 0);
   AssertTrue(Pos('1 ICON "icon.ico"', ReadGenFile('windows.rc')) > 0);
   AssertTrue(Pos('1 24 "app.manifest"', ReadGenFile('windows.rc')) > 0);
-  AssertTrue(Pos('{$R windows.res}', ReadGenFile('nikmanifest.pas')) > 0);
+  AssertTrue('the unit names the resource by its bare file name',
+    Pos('{$R windows.res}', ReadGenFile('nikmanifest.pas')) > 0);
   AssertEquals(0, Length(G.Warnings));
 end;
 
@@ -450,6 +452,42 @@ begin
   M.UnitPaths[0] := 'lib';
   AssertEquals('a unit path of the manifest mentions it', 0,
     Length(GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile).Warnings));
+end;
+
+procedure TGenTests.TestResourceIsCopiedNextToTheUnitCache;
+var
+  CacheDir: string;
+begin
+  CacheDir := FRoot + PathDelim + 'cache';
+  CopyResourceToUnitCache(FGenDir, CacheDir);
+  AssertFalse('nothing to copy before the resource exists', FileExists(CacheDir + PathDelim + 'windows.res'));
+
+  ForceDirectories(FGenDir);
+  with TStringList.Create do
+  try
+    Add('first');
+    SaveToFile(FGenDir + PathDelim + 'windows.res');
+  finally
+    Free;
+  end;
+  CopyResourceToUnitCache(FGenDir, CacheDir);
+  AssertTrue(FileExists(CacheDir + PathDelim + 'windows.res'));
+
+  with TStringList.Create do
+  try
+    Add('second, longer');
+    SaveToFile(FGenDir + PathDelim + 'windows.res');
+  finally
+    Free;
+  end;
+  CopyResourceToUnitCache(FGenDir, CacheDir);
+  with TStringList.Create do
+  try
+    LoadFromFile(CacheDir + PathDelim + 'windows.res');
+    AssertEquals('a changed resource is copied again', 'second, longer', Strings[0]);
+  finally
+    Free;
+  end;
 end;
 
 procedure TGenTests.TestDiscardCompiledNikManifest;

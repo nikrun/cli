@@ -34,6 +34,11 @@ function GenerateProjectFiles(const AManifest: TResolvedManifest; const ASdk: TI
 function GenerateNikManifestUnit(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
   const AGenDir: string): TGeneratedFiles;
 
+{ Puts a copy of windows.res next to the compiled units. A nikmanifest.ppu that is reused from the unit
+  cache makes the compiler look for the bare resource file name beside the .ppu, not beside the generated
+  source; without the copy the second build of an unchanged project fails with "Can't open file ...windows.res". }
+procedure CopyResourceToUnitCache(const AGenDir, AUnitOutputDir: string);
+
 { Deletes the compiled nikmanifest unit (.ppu/.o) from the unit output directory so the compiler
   rebuilds it; used when TGeneratedFiles.UnitChanged is set. }
 procedure DiscardCompiledNikManifest(const AUnitOutputDir: string);
@@ -317,6 +322,17 @@ function GenerateProjectFiles(const AManifest: TResolvedManifest; const ASdk: TI
   const AGenDir: string; ACompile: TWinResCompileProc): TGeneratedFiles;
 begin
   Result := GenerateCore(AManifest, ASdk, AGenDir, True, ACompile);
+end;
+
+procedure CopyResourceToUnitCache(const AGenDir, AUnitOutputDir: string);
+var
+  Source: string;
+begin
+  Source := JoinPath(AGenDir, NIKMANIFEST_RESOURCE_FILE);
+  if not FileExists(Source) then
+    Exit;
+  EnsureDirExists(AUnitOutputDir);
+  CopyFileIfChanged(Source, JoinPath(AUnitOutputDir, NIKMANIFEST_RESOURCE_FILE));
 end;
 
 function GenerateNikManifestUnit(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;

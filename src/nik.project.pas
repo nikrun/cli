@@ -540,6 +540,8 @@ begin
   Generated := GenerateProjectFiles(Result.Manifest, Result.Sdk, UnitOutputDir + '-gen');
   if Generated.UnitChanged then
     DiscardCompiledNikManifest(UnitOutputDir);
+  if Generated.HasResource then
+    CopyResourceToUnitCache(Generated.Dir, UnitOutputDir);
   Result.Warnings := Generated.Warnings;
   ExtraUnitPaths := Copy(AOptions.ExtraUnitPaths);
   if Generated.Generated then

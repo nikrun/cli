@@ -244,6 +244,9 @@ git submodule update --init --recursive --depth 1
 # 4. Build optimized release binary and install into ~/.nikrun/bin
 .\build.ps1 -Profile release -Install -RunTests:$false
 
+# 4b. Release-style build in two stages: the freshly built nik compiles the CLI a second time (used by the release workflow)
+.\build.ps1 -TwoStage
+
 # 5. Run the `nik` unit tests (fpcunit `*.test.pas` units next to the code, with heaptrc leak check)
 .\bin\nik test
 

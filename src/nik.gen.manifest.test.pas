@@ -99,7 +99,6 @@ begin
   AssertTrue(Pos('{$IFDEF WINDOWS}' + LineEnding + '{$R windows.res}' + LineEnding + '{$ENDIF}', With_) > 0);
   AssertEquals(0, Pos('{$R', Without));
 end;
-
 procedure TGenManifestTests.TestUnitSourceForLibrary;
 var
   M: TResolvedManifest;

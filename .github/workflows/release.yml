@@ -124,6 +124,7 @@ jobs:
           clean-version: ${{ needs.check-activity.outputs.clean_version }}
           version-tag: ${{ needs.check-activity.outputs.version_tag }}
           channel: ${{ needs.check-activity.outputs.channel }}
+          two-stage: 'true'
           github-token: ${{ secrets.NIKRUN_PAT || github.token }}
 
   release:

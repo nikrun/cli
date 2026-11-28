@@ -18,6 +18,10 @@ inputs:
     description: 'Run build-lib, lsp-protocol, and CLI integration tests'
     required: false
     default: 'true'
+  two-stage:
+    description: 'Compile the CLI a second time with the nik that was just built (stage 2) and test and package that binary; used for releases'
+    required: false
+    default: 'false'
   working-directory:
     description: 'Working directory path'
     required: false
@@ -85,10 +89,12 @@ runs:
       env:
         VERSION_TAG: ${{ steps.context.outputs.version_tag }}
         INPUT_RUN_TESTS: ${{ inputs.run-tests }}
+        INPUT_TWO_STAGE: ${{ inputs.two-stage }}
       run: |
         Set-Location "${{ inputs.working-directory }}"
         $runTests = ("$env:INPUT_RUN_TESTS".Trim().ToLowerInvariant() -ne 'false')
-        ./build.ps1 -OutDir artifacts -Version $env:VERSION_TAG -Profile release -Clean -RunTests:$runTests | Out-Null
+        $twoStage = ("$env:INPUT_TWO_STAGE".Trim().ToLowerInvariant() -eq 'true')
+        ./build.ps1 -OutDir artifacts -Version $env:VERSION_TAG -Profile release -Clean -RunTests:$runTests -TwoStage:$twoStage | Out-Null
 
         $zip = Get-ChildItem -Path 'artifacts' -Filter "nik-$($env:VERSION_TAG)-*.zip" | Select-Object -First 1
         if (-not $zip) {
