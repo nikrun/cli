@@ -442,7 +442,7 @@ begin
               Format('Missing required ''program.entry'' (e.g. src/main.pas) for profile ''%s''.',
                 [Result.ProfileName]));
           if Trim(Result.Output) = '' then
-            Result.Output := 'bin/' + Result.ProjectName;
+            Result.Output := '.nik/bin/' + Result.ProjectName;
         end;
       mkLibrary:
         begin
@@ -450,7 +450,7 @@ begin
             RaiseManifestError(AManifest.ManifestPath, AManifest.RootLine,
               '''library'' requires ''entry'' (builds a native .dll/.so/.dylib). Did you mean ''package'' for a Pascal unit package?');
           if Trim(Result.Output) = '' then
-            Result.Output := 'bin/' + Result.ProjectName;
+            Result.Output := '.nik/bin/' + Result.ProjectName;
         end;
       mkPackage:
         begin

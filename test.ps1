@@ -39,7 +39,7 @@ if (-not [string]::IsNullOrWhiteSpace($NikBinaryPath)) {
     $NikExe = & (Join-Path $CliRoot 'build.ps1') -Profile debug -RunTests:$false -GenerateSpecs:$false
 } else {
     $ExeExt = if ($IsWin) { '.exe' } else { '' }
-    $NikExe = [System.IO.Path]::Combine($CliRoot, 'bin', "nik$ExeExt")
+    $NikExe = [System.IO.Path]::Combine($CliRoot, '.nik', 'bin', "nik$ExeExt")
 }
 
 if (-not (Test-Path $NikExe)) {
@@ -571,6 +571,8 @@ try {
     $initProgJson = (Invoke-Nik -NikHome $TestHome -Arguments @('init', $InitProgDir, '--json')).Output | ConvertFrom-Json
     Assert-True ($initProgJson.success -eq $true -and $initProgJson.kind -eq 'program' -and $initProgJson.fpcVersion -eq '3.3.1' -and $initProgJson.usedTemplate -eq $false) 'nik init detects highest installed SDK version when no template.yaml exists'
     Assert-True ((Test-Path (Join-Path $InitProgDir 'nik.yaml')) -and (Test-Path (Join-Path (Join-Path $InitProgDir 'src') 'main.pas')) -and (Test-Path (Join-Path $InitProgDir '.gitignore'))) 'nik init creates nik.yaml, src/main.pas, and .gitignore'
+    $initIgnoreLines = @((Get-Content -Path (Join-Path $InitProgDir '.gitignore')) | Where-Object { $_.Trim() -ne '' })
+    Assert-True (($initIgnoreLines.Count -eq 1) -and ($initIgnoreLines[0].Trim() -eq '.nik/')) 'nik init writes a .gitignore that only ignores .nik/ (build artifacts live in .nik/bin)'
 
     $dupInit = Invoke-Nik -NikHome $TestHome -Arguments @('init', $InitProgDir) -AllowFailure
     Assert-True ($dupInit.ExitCode -ne 0 -and $dupInit.Output -match 'already exists') 'nik init refuses to overwrite existing nik.yaml without --force'
@@ -910,6 +912,21 @@ program:
             Assert-True ($quickInitRes.ExitCode -eq 0) 'nik init scaffolds runnable program project with installed real SDK'
             $quickBuild = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $QuickInitDir, '--json')).Output | ConvertFrom-Json
             Assert-True ($quickBuild.success -eq $true -and $quickBuild.toolchain.sdkInstalled -eq $false -and (Test-Path $quickBuild.output.binaryPath)) 'nik build compiles freshly initialized nik init project out of the box (sdkInstalled=false when already present)'
+            $quickExpectedDir = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $QuickInitDir '.nik') 'bin'))
+            $quickActualDir = [System.IO.Path]::GetFullPath([System.IO.Path]::GetDirectoryName($quickBuild.output.binaryPath))
+            Assert-True ($quickActualDir -eq $quickExpectedDir) "nik build writes the default output to <project>/.nik/bin ($quickActualDir)"
+            # 'nik build <file>' leaves the binary in ./.nik/bin of the current directory
+            $SingleFileDir = Join-Path $WorkDir 'single-file-build'
+            New-Item -ItemType Directory -Force -Path $SingleFileDir | Out-Null
+            Set-Content -Path (Join-Path $SingleFileDir 'hello.pas') -Value "program hello;`nbegin`n  WriteLn('single file');`nend." -Encoding ASCII
+            Push-Location $SingleFileDir
+            try {
+                $singleBuild = (Invoke-Nik -NikHome $TestHome -Arguments @('build', 'hello.pas', '--json')).Output | ConvertFrom-Json
+            } finally {
+                Pop-Location
+            }
+            $singleExpectedDir = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $SingleFileDir '.nik') 'bin'))
+            Assert-True ($singleBuild.success -eq $true -and ([System.IO.Path]::GetFullPath([System.IO.Path]::GetDirectoryName($singleBuild.output.binaryPath)) -eq $singleExpectedDir) -and (Test-Path $singleBuild.output.binaryPath)) "nik build <file> writes the binary to ./.nik/bin of the current directory ($($singleBuild.output.binaryPath))"
             $quickOut = (& $quickBuild.output.binaryPath).Trim()
             Assert-True ($quickOut -eq 'Hello from quick-init-app!') "Compiled nik init starter binary runs cleanly ($quickOut)"
 
@@ -2264,6 +2281,15 @@ program:
             $env:NIKRUN_SDK_INDEX_URL = $prevYamlIdxEnv
         }
     }
+
+    # -------------------------------------------------------------------------
+    # build.ps1 defaults
+    # -------------------------------------------------------------------------
+    Write-Host "`n==> Testing build.ps1 defaults (release staging directory)..." -ForegroundColor Cyan
+
+    $buildPs1Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $CliRoot 'build.ps1'), [ref]$null, [ref]$null)
+    $outDirParam = @($buildPs1Ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'OutDir' })[0]
+    Assert-True ($null -ne $outDirParam -and $outDirParam.DefaultValue.Value -eq '.nik/bin') 'build.ps1 stages ZIP, release-notes.json and manifest.json in .nik/bin/ by default (no separate .out/)'
 
     # -------------------------------------------------------------------------
     # Decentralized URL & Path Package Management (nik pkg, nik.lock, MVS, Archives & LSP)

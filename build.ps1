@@ -12,7 +12,8 @@
     - With -TwoStage the nik that was just built compiles the CLI a second time (stage 2) and that binary is
       tested and packaged, so a release comes from the new nik itself (used by the release workflow).
     - Runs build-lib Pester tests, nikrun-lsp-protocol unit tests, and nik CLI E2E tests when -RunTests is active.
-    - Packages nik-<VersionTag>-<targetTriplet>.zip (+ .sha256), release-notes.json, and manifest.json into -OutDir.
+    - Packages nik-<VersionTag>-<targetTriplet>.zip (+ .sha256), release-notes.json, and manifest.json into -OutDir
+      (default: .nik/bin/, next to the compiled nik binary; CI passes -OutDir artifacts).
     - Supports -ManifestOnly to assemble a unified multi-platform manifest.json from prebuilt CI matrix artifacts.
 
 .EXAMPLE
@@ -26,7 +27,7 @@
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param (
-    [string]$OutDir = ".out",
+    [string]$OutDir = ".nik/bin",
     [string]$Version = "",
     [ValidateSet('debug', 'release')]
     [string]$Profile = "release",
@@ -79,7 +80,7 @@ if (-not $ManifestOnly) {
     $BrandIcoPath      = [System.IO.Path]::Combine($RootDir, 'brand', 'ico', 'nikrun.ico')
     $LspProtocolSrcDir = [System.IO.Path]::Combine($RootDir, 'lsp-protocol', 'src')
     $CodeToolsDir      = [System.IO.Path]::Combine($RootDir, 'vendor', 'lazarus', 'components', 'codetools')
-    $BinOutDir         = [System.IO.Path]::Combine($RootDir, 'bin')
+    $BinOutDir         = [System.IO.Path]::Combine($RootDir, '.nik', 'bin')
 
     if (-not (Test-Path $LspProtocolSrcDir)) {
         throw "nikrun-lsp-protocol source directory not found at: $LspProtocolSrcDir"
@@ -217,7 +218,7 @@ if (-not $ManifestOnly) {
 
     if ($TwoStage) {
         # Stage 2: the nik that was just built compiles the CLI again, so the released binary comes from the new
-        # nik itself. --clean forces a full recompile; the private copy keeps stage 1 runnable while bin/nik is replaced.
+        # nik itself. --clean forces a full recompile; the private copy keeps stage 1 runnable while .nik/bin/nik is replaced.
         $Stage1Built = [string]$Report.output.binaryPath
         if (-not (Test-Path $Stage1Built)) {
             throw "Stage 1 did not produce the CLI binary at: $Stage1Built"

@@ -9,7 +9,7 @@
 
 .EXAMPLE
     .\test.ps1
-    .\test.ps1 -NikBinaryPath ..\bin\nik.exe -Clean
+    .\test.ps1 -NikBinaryPath ..\.nik\bin\nik.exe -Clean
 #>
 [CmdletBinding()]
 param(
@@ -47,7 +47,7 @@ $ExeExt = if ($IsWinHost) { '.exe' } else { '' }
 $NikExe = if (-not [string]::IsNullOrWhiteSpace($NikBinaryPath)) {
     [System.IO.Path]::GetFullPath($NikBinaryPath)
 } else {
-    [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($PkgRoot, '..', 'bin', "nik$ExeExt"))
+    [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($PkgRoot, '..', '.nik', 'bin', "nik$ExeExt"))
 }
 if (-not (Test-Path $NikExe)) {
     $onPath = Get-Command nik -ErrorAction SilentlyContinue

@@ -123,7 +123,6 @@ program:
   name: my-app
   version: 0.1.0
   entry: src/main.pas
-  output: bin/my-app
 
   toolchain:
     fpc: 3.2.4              # Exact Free Pascal SDK version ("3.2.2", "3.2.4", "3.3.1")
@@ -236,10 +235,10 @@ cli/
 #    it installs the Free Pascal SDK pinned in nik.yaml into ~/.nikrun on demand.
 git submodule update --init --recursive --depth 1
 
-# 2. Full build, test & package pipeline (outputs ZIP, release-notes.json & manifest.json to .out/)
+# 2. Full build, test & package pipeline (outputs ZIP, release-notes.json & manifest.json to .nik/bin/)
 .\build.ps1
 
-# 3. Fast local compile without running test suites -> bin/nik(.exe)
+# 3. Fast local compile without running test suites -> .nik/bin/nik(.exe)
 .\build.ps1 -Profile debug -RunTests:$false
 
 # 4. Build optimized release binary and install into ~/.nikrun/bin
@@ -249,7 +248,7 @@ git submodule update --init --recursive --depth 1
 .\build.ps1 -TwoStage
 
 # 5. Run the `nik` unit tests (fpcunit `*.test.pas` units next to the code, with heaptrc leak check)
-.\bin\nik test
+.\.nik\bin\nik test
 
 # 6. Run full end-to-end CLI & LSP test suite standalone
 .\test.ps1

@@ -742,7 +742,7 @@ begin
     GitIgnorePath := JoinPath(TargetDir, '.gitignore');
     if not FileExists(GitIgnorePath) then
     begin
-      WriteFileTextUtf8(GitIgnorePath, '.nik/' + LineEnding + 'bin/' + LineEnding);
+      WriteFileTextUtf8(GitIgnorePath, '.nik/' + LineEnding);
       RecordCreatedFile(GitIgnorePath);
     end;
 

@@ -12,6 +12,8 @@ type
   TManifestResolveTests = class(TTestCase)
   published
     procedure TestDebugProfileDefaults;
+    procedure TestLibraryDefaultOutputIsNikBin;
+    procedure TestExplicitOutputOverridesDefault;
     procedure TestReleaseProfileResetsDefines;
     procedure TestTargetOverlaysSelectByOs;
     procedure TestTestOverlayForcesHeaptrcAndDropsEntry;
@@ -74,6 +76,28 @@ begin
   AssertTrue(Contains(R.Defines, 'BASE'));
   AssertFalse(Contains(R.Defines, 'RELEASE'));
   AssertTrue(R.Assertions);
+  AssertEquals('.nik/bin/demo', R.Output);
+end;
+
+procedure TManifestResolveTests.TestLibraryDefaultOutputIsNikBin;
+var
+  R: TResolvedManifest;
+begin
+  R := ResolveManifestConfig(
+    Parse('library:' + LineEnding + '  name: plugin' + LineEnding + '  entry: src/plugin.pas' + LineEnding +
+      '  toolchain:' + LineEnding + '    fpc: 3.2.2' + LineEnding),
+    'debug', 'x86_64', 'win64');
+  AssertEquals('.nik/bin/plugin', R.Output);
+end;
+
+procedure TManifestResolveTests.TestExplicitOutputOverridesDefault;
+var
+  R: TResolvedManifest;
+begin
+  R := ResolveManifestConfig(
+    Parse('program:' + LineEnding + '  name: demo' + LineEnding + '  entry: src/main.pas' + LineEnding +
+      '  output: bin/demo' + LineEnding + '  toolchain:' + LineEnding + '    fpc: 3.2.2' + LineEnding),
+    'debug', 'x86_64', 'win64');
   AssertEquals('bin/demo', R.Output);
 end;
 

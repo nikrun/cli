@@ -269,9 +269,10 @@ begin
       Resolved := ResolveSource(AOpts.Source, SrcOpts);
       TargetOpts.ManifestOverride := Resolved.ManifestPath;
       TargetOpts.EntryOverride := Resolved.EntryOverride;
-      // 'nik build <file|url>' leaves the binary in ./bin; 'nik run' keeps it in the cache.
+      // 'nik build <file|url>' leaves the binary in ./.nik/bin; 'nik run' keeps it in the cache.
       if (not AOpts.ForRun) and (Resolved.DefaultOutputName <> '') then
-        TargetOpts.OutputOverride := JoinPath(JoinPath(GetCurrentDir, 'bin'), Resolved.DefaultOutputName);
+        TargetOpts.OutputOverride :=
+          JoinPath(JoinPath(JoinPath(GetCurrentDir, '.nik'), 'bin'), Resolved.DefaultOutputName);
     end;
     Prepared := PrepareProjectTarget(TargetOpts, SdkAutoInstalled);
   except

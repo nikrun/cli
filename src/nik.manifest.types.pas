@@ -339,7 +339,7 @@ function TryParseWindowsVersion(const AText: string; out AVersion: TWindowsVersi
   MAJOR.MINOR.PATCH prefix can be read. }
 function TryDeriveWindowsVersion(const AVersionText: string; out AVersion: TWindowsVersion): Boolean;
 
-{ A program or library name becomes a file name (default output bin/<name>), so it must be a
+{ A program or library name becomes a file name (default output .nik/bin/<name>), so it must be a
   plain name. A package name may be a relative path like owner/pkg but must not leave its base. }
 function IsValidManifestName(AKind: TManifestKind; const AName: string): Boolean;
 

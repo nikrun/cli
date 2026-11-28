@@ -32,10 +32,10 @@ Before designing new CLI subcommands, flags, manifests, documentation, or archit
 Run commands from the repository root (`pwsh` / Windows PowerShell). The CLI is compiled with `nik` only (`nik build`, also inside `build.ps1`), so a released `nik` that understands the `windows` section of `nik.yaml` must be installed first (found via `-NikPath`, `PATH` or `~/.nikrun/bin`); `nik` installs the Free Pascal SDK pinned in `nik.yaml` itself. The icon and file properties of `nik.exe` come from the `windows` section, the version from the generated unit `nikmanifest` (`NIK_VERSION` in `nik.types`): a plain `nik build` uses `version` from `nik.yaml`, `build.ps1` passes the release tag with `--build-version`.
 
 ```powershell
-# Full build, test & package pipeline (outputs ZIP, release-notes.json & manifest.json to .out/)
+# Full build, test & package pipeline (outputs ZIP, release-notes.json & manifest.json to .nik/bin/)
 .\build.ps1
 
-# Fast local compile only (skips test suites) -> bin/nik[.exe]
+# Fast local compile only (skips test suites) -> .nik/bin/nik[.exe]
 .\build.ps1 -Profile debug -RunTests:$false
 
 # Build optimized release binary & install into ~/.nikrun/bin
@@ -45,9 +45,9 @@ Run commands from the repository root (`pwsh` / Windows PowerShell). The CLI is 
 .\build.ps1 -TwoStage
 
 # Run the `nik` unit tests (fpcunit `*.test.pas` units next to the code, heaptrc leak check)
-.\bin\nik test
-.\bin\nik test --list --json
-.\bin\nik test nik.pkg.semver.test
+.\.nik\bin\nik test
+.\.nik\bin\nik test --list --json
+.\.nik\bin\nik test nik.pkg.semver.test
 
 # Run the automated CLI & LSP end-to-end test suite directly
 .\test.ps1

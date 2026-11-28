@@ -373,7 +373,7 @@ begin
   if (SubPath <> '') and (not IsSafeRelativePath(NormalizeForwardSlashes(SubPath))) then
     raise ENikError.CreateFmt('Unsafe path ''%s'' in source URL.', [SubPath]);
 
-  // Work copy: the package cache stays immutable, builds write .nik/ and bin/ elsewhere.
+  // Work copy: the package cache stays immutable, builds write .nik/ (cache and binaries) elsewhere.
   KeyDir := JoinPath(RunCacheRoot, 'url-' + Copy(Sha256StringHex(Parts.RepoUrl), 1, 10) + '-' + Copy(Commit40, 1, 12));
   SrcDir := JoinPath(KeyDir, 'src');
   if not DirectoryExists(SrcDir) then

@@ -6,7 +6,6 @@ program:
   license: GPL-3.0-or-later
   repository: https://github.com/nikrun/cli
   entry: src/nik.pas
-  output: bin/nik
 
   toolchain:
     fpc: 3.3.1

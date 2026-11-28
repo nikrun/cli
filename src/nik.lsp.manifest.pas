@@ -1503,7 +1503,7 @@ begin
       AppendKeySpec(ASpecs, Result, MakeKeySpec('entry', yvkScalar, 'string (path)', '', '<entry.pas>',
         'Main Free Pascal entry source file (`.pas` / `.lpr` / `.dpr`).',
         'Relative path to the main program or library source file passed to `ppc*`. **Required** on `program` and `library`.'));
-      AppendKeySpec(ASpecs, Result, MakeKeySpec('output', yvkScalar, 'string (path)', 'bin/<name>', '-FE / -o',
+      AppendKeySpec(ASpecs, Result, MakeKeySpec('output', yvkScalar, 'string (path)', '.nik/bin/<name>', '-FE / -o',
         'Output binary path (OS file extension added automatically).',
         'Relative output path for the compiled executable or shared library. Platform extensions (`.exe`, `.dll`, `.so`, `.dylib`) are appended automatically if omitted.'));
     end;
