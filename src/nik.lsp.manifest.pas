@@ -1624,6 +1624,9 @@ begin
     AppendKeySpec(ASpecs, Result, MakeKeySpec('includePaths', yvkSequence, 'string[]', '[]', '-Fi<dir>',
       'Include file (`{$I ...}`) search directories.',
       'Adds `-Fi<dir>` for include files. Merges **additively** across overlays (`"$reset"` first clears inherited paths).'));
+    AppendKeySpec(ASpecs, Result, MakeKeySpec('includePathsFromUnitPaths', yvkScalar, 'boolean', 'true', '-Fi<dir>',
+      'Also use all `unitPaths` as include file search directories.',
+      'Default `true`: every resolved `unitPaths` entry is also passed as `-Fi<dir>` before `includePaths` (duplicates removed). Set `false` to use only `includePaths`.'));
     AppendKeySpec(ASpecs, Result, MakeKeySpec('libraryPaths', yvkSequence, 'string[]', '[]', '-Fl<dir>',
       'Native linker library search directories.',
       'Adds `-Fl<dir>` so the linker can locate static/shared native libraries. Merges **additively** across overlays.'));

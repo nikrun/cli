@@ -21,6 +21,12 @@ type
     procedure TestTestOverlayOutputIsRejected;
     procedure TestUnknownProfileIsRejected;
     procedure TestMissingToolchainIsRejected;
+    procedure TestIncludePathsDefaultToUnitPathsPlusExplicit;
+    procedure TestIncludePathsFromUnitPathsFalseKeepsOnlyExplicit;
+    procedure TestIncludePathsFromUnitPathsDeduplicates;
+    procedure TestIncludePathsFromUnitPathsProfileOverride;
+    procedure TestIncludePathsFromUnitPathsUsesTargetAndTestUnitPaths;
+    procedure TestIncludePathsFromUnitPathsRejectsNonBoolean;
   end;
 
 implementation
@@ -53,6 +59,16 @@ const
 function Parse(const AText: string): TParsedManifest;
 begin
   Result := ParseManifestText(AText, 'c:\proj\nik.yaml', 'c:\proj');
+end;
+
+function IncludeManifest(const ABuildLines, AExtra: string): string;
+begin
+  Result :=
+    'program:' + LineEnding +
+    '  entry: src/main.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  build:' + LineEnding + ABuildLines + AExtra;
 end;
 
 function Contains(const AList: TStringArray; const AValue: string): Boolean;
@@ -180,6 +196,100 @@ begin
   except
     on E: ENikError do
       AssertTrue(E.Message, Pos('toolchain.fpc', E.Message) > 0);
+  end;
+end;
+
+procedure TManifestResolveTests.TestIncludePathsDefaultToUnitPathsPlusExplicit;
+var
+  R: TResolvedManifest;
+begin
+  R := ResolveManifestConfig(Parse(IncludeManifest(
+    '    unitPaths: [src, lib]' + LineEnding +
+    '    includePaths: [inc]' + LineEnding, '')), 'debug', 'x86_64', 'win64');
+  AssertTrue(R.IncludePathsFromUnitPaths);
+  AssertEquals(3, Length(R.IncludePaths));
+  AssertEquals('src', R.IncludePaths[0]);
+  AssertEquals('lib', R.IncludePaths[1]);
+  AssertEquals('inc', R.IncludePaths[2]);
+  AssertEquals(2, Length(R.UnitPaths));
+end;
+
+procedure TManifestResolveTests.TestIncludePathsFromUnitPathsFalseKeepsOnlyExplicit;
+var
+  R: TResolvedManifest;
+begin
+  R := ResolveManifestConfig(Parse(IncludeManifest(
+    '    unitPaths: [src, lib]' + LineEnding +
+    '    includePathsFromUnitPaths: false' + LineEnding +
+    '    includePaths: [inc]' + LineEnding, '')), 'debug', 'x86_64', 'win64');
+  AssertFalse(R.IncludePathsFromUnitPaths);
+  AssertEquals(1, Length(R.IncludePaths));
+  AssertEquals('inc', R.IncludePaths[0]);
+end;
+
+procedure TManifestResolveTests.TestIncludePathsFromUnitPathsDeduplicates;
+var
+  R: TResolvedManifest;
+begin
+  R := ResolveManifestConfig(Parse(IncludeManifest(
+    '    unitPaths: [src, lib]' + LineEnding +
+    '    includePaths: [lib, inc, src]' + LineEnding, '')), 'debug', 'x86_64', 'win64');
+  AssertEquals(3, Length(R.IncludePaths));
+  AssertEquals('src', R.IncludePaths[0]);
+  AssertEquals('lib', R.IncludePaths[1]);
+  AssertEquals('inc', R.IncludePaths[2]);
+end;
+
+procedure TManifestResolveTests.TestIncludePathsFromUnitPathsProfileOverride;
+var
+  Dbg, Rel: TResolvedManifest;
+  M: TParsedManifest;
+begin
+  M := Parse(IncludeManifest(
+    '    unitPaths: [src]' + LineEnding +
+    '    includePaths: [inc]' + LineEnding,
+    '  profiles:' + LineEnding +
+    '    release:' + LineEnding +
+    '      build:' + LineEnding +
+    '        includePathsFromUnitPaths: false' + LineEnding));
+  Dbg := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64');
+  Rel := ResolveManifestConfig(M, 'release', 'x86_64', 'win64');
+  AssertEquals(2, Length(Dbg.IncludePaths));
+  AssertEquals(1, Length(Rel.IncludePaths));
+  AssertEquals('inc', Rel.IncludePaths[0]);
+end;
+
+procedure TManifestResolveTests.TestIncludePathsFromUnitPathsUsesTargetAndTestUnitPaths;
+var
+  Win, Tst: TResolvedManifest;
+  M: TParsedManifest;
+begin
+  M := Parse(IncludeManifest(
+    '    unitPaths: [src]' + LineEnding,
+    '  targets:' + LineEnding +
+    '    windows:' + LineEnding +
+    '      build:' + LineEnding +
+    '        unitPaths: [src/win]' + LineEnding +
+    '  test:' + LineEnding +
+    '    build:' + LineEnding +
+    '      unitPaths: [test-helpers]' + LineEnding));
+  Win := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64');
+  AssertTrue(Contains(Win.IncludePaths, 'src'));
+  AssertTrue(Contains(Win.IncludePaths, 'src/win'));
+  AssertFalse(Contains(Win.IncludePaths, 'test-helpers'));
+  Tst := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64', True, False);
+  AssertTrue(Contains(Tst.IncludePaths, 'test-helpers'));
+  AssertTrue(Contains(Tst.IncludePaths, 'src'));
+end;
+
+procedure TManifestResolveTests.TestIncludePathsFromUnitPathsRejectsNonBoolean;
+begin
+  try
+    Parse(IncludeManifest('    includePathsFromUnitPaths: maybe' + LineEnding, ''));
+    Fail('Expected ENikError for a non-boolean includePathsFromUnitPaths');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('includePathsFromUnitPaths', E.Message) > 0);
   end;
 end;
 

@@ -182,6 +182,8 @@ begin
 
   ApplyOptList(AOverlay.Build.HasUnitPaths, AOverlay.Build.UnitPaths, AConfig.UnitPaths, PATH_CI);
   ApplyOptList(AOverlay.Build.HasIncludePaths, AOverlay.Build.IncludePaths, AConfig.IncludePaths, PATH_CI);
+  ApplyOptBool(AOverlay.Build.HasIncludePathsFromUnitPaths, AOverlay.Build.IncludePathsFromUnitPaths,
+    AConfig.IncludePathsFromUnitPaths);
   ApplyOptList(AOverlay.Build.HasLibraryPaths, AOverlay.Build.LibraryPaths, AConfig.LibraryPaths, PATH_CI);
   ApplyOptList(AOverlay.Build.HasObjectPaths, AOverlay.Build.ObjectPaths, AConfig.ObjectPaths, PATH_CI);
   ApplyOptList(AOverlay.Build.HasResourcePaths, AOverlay.Build.ResourcePaths, AConfig.ResourcePaths, PATH_CI);
@@ -345,9 +347,12 @@ end;
 function ResolveManifestConfig(const AManifest: TParsedManifest;
   const AProfileName, ATargetCpu, ATargetOs: string;
   AForTest, ARequireEntry, ARequireToolchain: Boolean): TResolvedManifest;
+const
+  PATH_CI = {$IFDEF WINDOWS}True{$ELSE}False{$ENDIF};
 var
   ProfileIdx: Integer;
   EffProfile: string;
+  ExplicitIncludes: TStringArray;
 begin
   Result := Default(TResolvedManifest);
   Result.ManifestPath := AManifest.ManifestPath;
@@ -364,6 +369,7 @@ begin
   Result.TargetSpec := 'native';
   Result.Mode := 'objfpc';
   Result.LongStrings := True;
+  Result.IncludePathsFromUnitPaths := True;
   Result.Subsystem := asConsole;
   Result.Pic := pmAuto;
   Result.Warnings.Notes := True;
@@ -421,7 +427,16 @@ begin
   if ProfileIdx >= 0 then
     ApplyOverlayToManifest(Result, AManifest.Profiles[ProfileIdx].Overlay);
 
-  // 6. Finalize names, entry & output validation
+  // 6. Expand includePathsFromUnitPaths (default true): unit paths first, then explicit include paths, deduplicated
+  if Result.IncludePathsFromUnitPaths then
+  begin
+    ExplicitIncludes := Result.IncludePaths;
+    Result.IncludePaths := nil;
+    MergeAdditiveList(Result.IncludePaths, Result.UnitPaths, PATH_CI);
+    MergeAdditiveList(Result.IncludePaths, ExplicitIncludes, PATH_CI);
+  end;
+
+  // 7. Finalize names, entry & output validation
   if (Trim(Result.ProjectName) = '') and (Trim(Result.Entry) <> '') then
     Result.ProjectName := ChangeFileExt(ExtractFileName(NormalizeNativeSeparators(Result.Entry)), '');
 

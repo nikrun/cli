@@ -775,10 +775,10 @@ end;
 procedure ParseBuildSection(ASec: TYamlNode; const AContext, AManifestPath: string;
   out ABuild: TBuildOverlay);
 const
-  BUILD_KEYS: array[0..26] of string = (
+  BUILD_KEYS: array[0..27] of string = (
     'mode', 'longStrings', 'cOperators', 'modeSwitches',
     'subsystem', 'pic', 'cpuType', 'fpuType', 'stackSize',
-    'unitPaths', 'includePaths', 'libraryPaths', 'objectPaths', 'resourcePaths',
+    'unitPaths', 'includePaths', 'includePathsFromUnitPaths', 'libraryPaths', 'objectPaths', 'resourcePaths',
     'defines', 'undefines',
     'debugInfo', 'heaptrc', 'assertions', 'checks',
     'warnings',
@@ -825,6 +825,7 @@ begin
 
   ReadOptStrList(ASec, 'unitPaths', AContext, AManifestPath, ABuild.HasUnitPaths, ABuild.UnitPaths);
   ReadOptStrList(ASec, 'includePaths', AContext, AManifestPath, ABuild.HasIncludePaths, ABuild.IncludePaths);
+  ReadOptBool(ASec, 'includePathsFromUnitPaths', AContext, AManifestPath, ABuild.HasIncludePathsFromUnitPaths, ABuild.IncludePathsFromUnitPaths);
   ReadOptStrList(ASec, 'libraryPaths', AContext, AManifestPath, ABuild.HasLibraryPaths, ABuild.LibraryPaths);
   ReadOptStrList(ASec, 'objectPaths', AContext, AManifestPath, ABuild.HasObjectPaths, ABuild.ObjectPaths);
   ReadOptStrList(ASec, 'resourcePaths', AContext, AManifestPath, ABuild.HasResourcePaths, ABuild.ResourcePaths);

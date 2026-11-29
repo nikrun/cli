@@ -75,6 +75,8 @@ type
     UnitPaths: TStringArray;
     HasIncludePaths: Boolean;
     IncludePaths: TStringArray;
+    HasIncludePathsFromUnitPaths: Boolean;
+    IncludePathsFromUnitPaths: Boolean;
     HasLibraryPaths: Boolean;
     LibraryPaths: TStringArray;
     HasObjectPaths: Boolean;
@@ -294,6 +296,7 @@ type
 
     UnitPaths: TStringArray;
     IncludePaths: TStringArray;
+    IncludePathsFromUnitPaths: Boolean;
     LibraryPaths: TStringArray;
     ObjectPaths: TStringArray;
     ResourcePaths: TStringArray;
