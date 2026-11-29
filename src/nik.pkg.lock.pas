@@ -238,6 +238,9 @@ begin
       Pkg.Path := ExpectLockStr(ItemNode, 'path', LockPath, False);
       Pkg.Subpath := ExpectLockStr(ItemNode, 'subpath', LockPath, False);
       Pkg.Version := ExpectLockStr(ItemNode, 'version', LockPath, False);
+      Pkg.Branch := ExpectLockStr(ItemNode, 'branch', LockPath, False);
+      if (Pkg.Branch <> '') and (not IsValidBranchName(Pkg.Branch)) then
+        raise ENikError.CreateFmt('%s:%d: Invalid ''branch'' in nik.lock entry ''%s''.', [LockPath, ItemNode.Line, Pkg.Id]);
       Pkg.Rev := LowerCase(ExpectLockStr(ItemNode, 'rev', LockPath, False));
       Pkg.Integrity := LowerCase(ExpectLockStr(ItemNode, 'integrity', LockPath, False));
       Pkg.Sha256 := LowerCase(ExpectLockStr(ItemNode, 'sha256', LockPath, False));
@@ -310,6 +313,7 @@ begin
             (A.Path = B.Path) and
             (A.Subpath = B.Subpath) and
             (A.Version = B.Version) and
+            (A.Branch = B.Branch) and
             (A.Rev = B.Rev) and
             (A.Integrity = B.Integrity) and
             (A.Sha256 = B.Sha256);
@@ -384,6 +388,8 @@ begin
                 SB.Add('    subpath: ' + QuoteYamlScalarIfNeeded(P.Subpath));
               if P.Version <> '' then
                 SB.Add('    version: ' + QuoteYamlScalarIfNeeded(P.Version));
+              if P.Branch <> '' then
+                SB.Add('    branch: ' + QuoteYamlScalarIfNeeded(P.Branch));
               SB.Add('    rev: ' + P.Rev);
               SB.Add('    integrity: ' + P.Integrity);
             end;

@@ -20,6 +20,7 @@ type
     Url: string;
     VersionSpec: string;
     Rev: string;
+    Branch: string;
     Subpath: string;
     Sha256: string;
     UnitPaths: TStringArray;

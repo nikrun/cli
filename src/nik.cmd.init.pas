@@ -345,6 +345,8 @@ begin
         dskGitRepo:
           if ADeps[I].Rev <> '' then
             CompactVal := ADeps[I].Url + '@' + ADeps[I].Rev
+          else if ADeps[I].Branch <> '' then
+            CompactVal := ADeps[I].Url + '@' + ADeps[I].Branch
           else
             CompactVal := ADeps[I].Url + '@' + ADeps[I].VersionSpec;
       else
@@ -365,6 +367,8 @@ begin
         ALines.Add(SubIndent + 'version: ' + FormatYamlScalar(ADeps[I].VersionSpec, True));
       if ADeps[I].Rev <> '' then
         ALines.Add(SubIndent + 'rev: ' + FormatYamlScalar(ADeps[I].Rev));
+      if ADeps[I].Branch <> '' then
+        ALines.Add(SubIndent + 'branch: ' + FormatYamlScalar(ADeps[I].Branch));
       if ADeps[I].Subpath <> '' then
         ALines.Add(SubIndent + 'subpath: ' + FormatYamlScalar(ADeps[I].Subpath));
       if ADeps[I].Sha256 <> '' then

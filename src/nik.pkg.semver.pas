@@ -34,6 +34,7 @@ type
 
 function IsHexCommitSpecifier(const ASpec: string): Boolean;
 function NormalizeHexCommit(const ASpec: string): string;
+function IsValidBranchName(const AName: string): Boolean;
 
 function TryParseSemVer(const ARaw: string; out AVer: TSemVer; AAllowLeadingV: Boolean = True): Boolean;
 function FormatSemVer(const AVer: TSemVer): string;
@@ -89,6 +90,30 @@ end;
 function NormalizeHexCommit(const ASpec: string): string;
 begin
   Result := LowerCase(Trim(ASpec));
+end;
+
+function IsValidBranchName(const AName: string): Boolean;
+var
+  S: string;
+  I: Integer;
+  Ch: Char;
+begin
+  S := Trim(AName);
+  // The name reaches `git ls-remote` / `git fetch`: it must never look like an option, a path escape
+  // or a revision expression.
+  if (S = '') or (S[1] = '-') or (S[1] = '/') or (S[1] = '.') or
+     (S[Length(S)] = '/') or (S[Length(S)] = '.') or
+     (Pos('..', S) > 0) or (Pos('//', S) > 0) or (Pos('@{', S) > 0) or
+     (Copy(S, Length(S) - 4, 5) = '.lock') then
+    Exit(False);
+  for I := 1 to Length(S) do
+  begin
+    Ch := S[I];
+    if not (IsAsciiDigit(Ch) or ((Ch >= 'a') and (Ch <= 'z')) or ((Ch >= 'A') and (Ch <= 'Z')) or
+            (Ch = '-') or (Ch = '_') or (Ch = '.') or (Ch = '/')) then
+      Exit(False);
+  end;
+  Result := True;
 end;
 
 function ParseStrictNonNegInt(const S: string; out AVal: Int64): Boolean;
@@ -515,7 +540,7 @@ begin
   if not TryParseSemVer(VerStr, BaseVer, True) then
   begin
     AErrMsg := Format(
-      'Invalid version or commit specifier ''%s''. Moving branch names are disallowed in nik.yaml; use SemVer (e.g. ^0.1.0, ~1.2.0, 1.2.3) or a 7..40 char commit hash (run ''nik pkg info <url>'' to inspect tags and HEAD commit).',
+      'Invalid version specifier ''%s''. Use SemVer (e.g. ^0.1.0, ~1.2.0, 1.2.3).',
       [AToken]);
     Exit(False);
   end;

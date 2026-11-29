@@ -533,8 +533,11 @@ begin
         ASpec.Rev := NormalizeHexCommit(SpecPart)
       else if TryParseSemVerConstraint(SpecPart, DummyConstraint, ErrMsg) then
         ASpec.VersionSpec := SpecPart
+      else if IsValidBranchName(SpecPart) then
+        ASpec.Branch := SpecPart
       else
-        RaiseManifestError(AManifestPath, ALine, ErrMsg);
+        RaiseManifestError(AManifestPath, ALine,
+          Format('Invalid version, commit or branch specifier ''%s'' for dependency ''%s'' (SemVer such as ^0.1.0, a 7..40 char commit hash, or a branch name).', [SpecPart, AName]));
 
       ASpec.Kind := dskGitRepo;
       Exit;
@@ -552,7 +555,7 @@ begin
       RaiseManifestError(AManifestPath, ALine, ErrMsg);
 
     RaiseManifestError(AManifestPath, ALine,
-      Format('Git dependency ''%s'' URL ''%s'' must include ''@<version>'' or ''@<commit>'' (e.g. %s@^0.1.0), or end in .zip/.tar.gz/.tgz.',
+      Format('Git dependency ''%s'' URL ''%s'' must include ''@<version>'', ''@<commit>'' or ''@<branch>'' (e.g. %s@^0.1.0), or end in .zip/.tar.gz/.tgz.',
         [AName, Raw, ASpec.Url]));
   end;
 
@@ -564,15 +567,15 @@ end;
 procedure ParseDependenciesSection(ANode: TYamlNode; const AContext, AManifestPath: string;
   out ADeps: TDependencySpecArray);
 const
-  ALLOWED_DEP_KEYS: array[0..7] of string = (
-    'path', 'url', 'version', 'rev', 'subpath', 'sha256', 'unitPaths', 'includePaths'
+  ALLOWED_DEP_KEYS: array[0..8] of string = (
+    'path', 'url', 'version', 'rev', 'branch', 'subpath', 'sha256', 'unitPaths', 'includePaths'
   );
 var
   I: Integer;
   Entry: TYamlKeyValue;
   ValNode: TYamlNode;
   Spec: TDependencySpec;
-  DepCtx, RawPath, RawUrl, RawVer, RawRev, RawSubpath, RawSha256, ErrMsg: string;
+  DepCtx, RawPath, RawUrl, RawVer, RawRev, RawBranch, RawSubpath, RawSha256, ErrMsg: string;
   DummyHas: Boolean;
   DummyConstraint: TSemVerConstraint;
 begin
@@ -611,6 +614,7 @@ begin
       RawUrl := '';
       RawVer := '';
       RawRev := '';
+      RawBranch := '';
       RawSubpath := '';
       RawSha256 := '';
 
@@ -618,6 +622,7 @@ begin
       ReadOptStr(ValNode, 'url', DepCtx, AManifestPath, False, DummyHas, RawUrl);
       ReadOptStr(ValNode, 'version', DepCtx, AManifestPath, False, DummyHas, RawVer);
       ReadOptStr(ValNode, 'rev', DepCtx, AManifestPath, False, DummyHas, RawRev);
+      ReadOptStr(ValNode, 'branch', DepCtx, AManifestPath, False, DummyHas, RawBranch);
       ReadOptStr(ValNode, 'subpath', DepCtx, AManifestPath, False, DummyHas, RawSubpath);
       ReadOptStr(ValNode, 'sha256', DepCtx, AManifestPath, False, DummyHas, RawSha256);
       ReadOptStrList(ValNode, 'unitPaths', DepCtx, AManifestPath, DummyHas, Spec.UnitPaths);
@@ -636,9 +641,9 @@ begin
             Format('Invalid SHA-256 hex digest ''%s'' in ''%s.sha256'' (expected 64 hex characters).', [RawSha256, DepCtx]));
       end;
 
-      if (RawVer <> '') and (RawRev <> '') then
+      if (Ord(RawVer <> '') + Ord(RawRev <> '') + Ord(RawBranch <> '')) > 1 then
         RaiseManifestError(AManifestPath, Entry.KeyLine,
-          Format('Dependency ''%s'' cannot specify both ''version'' and ''rev''.', [Entry.Key]));
+          Format('Dependency ''%s'' can specify only one of ''version'', ''rev'' and ''branch''.', [Entry.Key]));
 
       if RawVer <> '' then
       begin
@@ -651,9 +656,17 @@ begin
       begin
         if not IsHexCommitSpecifier(RawRev) then
           RaiseManifestError(AManifestPath, ValNode.Find('rev').Line,
-            Format('Invalid commit hash ''%s'' in ''%s.rev''. Moving branch names are disallowed; use a 7..40 char hex commit hash.',
+            Format('Invalid commit hash ''%s'' in ''%s.rev''. Use a 7..40 char hex commit hash (or the ''branch'' key to track a branch).',
               [RawRev, DepCtx]));
         Spec.Rev := NormalizeHexCommit(RawRev);
+      end;
+
+      if RawBranch <> '' then
+      begin
+        if not IsValidBranchName(RawBranch) then
+          RaiseManifestError(AManifestPath, ValNode.Find('branch').Line,
+            Format('Invalid branch name ''%s'' in ''%s.branch''.', [RawBranch, DepCtx]));
+        Spec.Branch := Trim(RawBranch);
       end;
 
       if (RawPath = '') and (RawUrl = '') then
@@ -677,9 +690,9 @@ begin
 
       if (RawPath <> '') and (RawUrl = '') then
       begin
-        if (Spec.VersionSpec <> '') or (Spec.Rev <> '') then
+        if (Spec.VersionSpec <> '') or (Spec.Rev <> '') or (Spec.Branch <> '') then
           RaiseManifestError(AManifestPath, Entry.KeyLine,
-            Format('Local dependency ''%s'' cannot specify ''version'' or ''rev'' without ''url''.', [Entry.Key]));
+            Format('Local dependency ''%s'' cannot specify ''version'', ''rev'' or ''branch'' without ''url''.', [Entry.Key]));
 
         if IsSupportedArchivePath(Spec.Path) then
           Spec.Kind := dskLocalArchive
@@ -693,7 +706,7 @@ begin
       end
       else if (RawUrl <> '') and (RawPath = '') then
       begin
-        if IsSupportedArchivePath(RawUrl) and (Spec.VersionSpec = '') and (Spec.Rev = '') then
+        if IsSupportedArchivePath(RawUrl) and (Spec.VersionSpec = '') and (Spec.Rev = '') and (Spec.Branch = '') then
         begin
           if not NormalizeRemoteUrlBase(RawUrl, False, Spec.Url, ErrMsg) then
             RaiseManifestError(AManifestPath, ValNode.Find('url').Line, ErrMsg);
@@ -703,9 +716,9 @@ begin
         begin
           if not NormalizeRemoteUrlBase(RawUrl, True, Spec.Url, ErrMsg) then
             RaiseManifestError(AManifestPath, ValNode.Find('url').Line, ErrMsg);
-          if (Spec.VersionSpec = '') and (Spec.Rev = '') then
+          if (Spec.VersionSpec = '') and (Spec.Rev = '') and (Spec.Branch = '') then
             RaiseManifestError(AManifestPath, Entry.KeyLine,
-              Format('Git dependency ''%s'' with ''url'' must specify ''version'' or ''rev''.', [Entry.Key]));
+              Format('Git dependency ''%s'' with ''url'' must specify ''version'', ''rev'' or ''branch''.', [Entry.Key]));
           if Spec.Sha256 <> '' then
             RaiseManifestError(AManifestPath, ValNode.Find('sha256').Line,
               Format('''%s.sha256'' is only supported on direct archive dependencies (Git dependencies verify tree integrity via nik.lock).', [DepCtx]));

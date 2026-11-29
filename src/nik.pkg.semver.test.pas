@@ -12,6 +12,7 @@ type
   published
     procedure TestParsesLeadingV;
     procedure TestRejectsLeadingVWhenDisallowed;
+    procedure TestBranchNames;
     procedure TestParsesPreReleaseAndBuildMetadata;
     procedure TestComparesNumerically;
     procedure TestPreReleaseSortsBeforeRelease;
@@ -97,6 +98,19 @@ begin
   AssertEquals('1.2.5', FormatSemVer(Chosen));
   AssertTrue(SelectLatestMatchingVersion(Candidates, [C], Chosen));
   AssertEquals('1.3.0', FormatSemVer(Chosen));
+end;
+
+procedure TSemVerTests.TestBranchNames;
+begin
+  AssertTrue(IsValidBranchName('main'));
+  AssertTrue(IsValidBranchName('release/1.x'));
+  AssertTrue(IsValidBranchName('feature_a-b.c'));
+  AssertFalse(IsValidBranchName(''));
+  AssertFalse(IsValidBranchName('-main'));
+  AssertFalse(IsValidBranchName('a..b'));
+  AssertFalse(IsValidBranchName('a b'));
+  AssertFalse(IsValidBranchName('a^b'));
+  AssertFalse(IsValidBranchName('x.lock'));
 end;
 
 procedure TSemVerTests.TestRejectsGarbage;

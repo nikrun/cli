@@ -30,6 +30,7 @@ type
     Constraint: TSemVerConstraint;
     RawSpec: string;
     RevPin: string;
+    Branch: string;
     Chain: string;
   end;
   TConstraintOriginArray = array of TConstraintOrigin;
@@ -42,6 +43,7 @@ type
     Origins: TConstraintOriginArray;
     HasChosen: Boolean;
     ChosenVersion: string;
+    ChosenBranch: string;
     ChosenRev40: string;
     ChosenIntegrity: string;
     ChosenCacheDir: string;
@@ -268,6 +270,7 @@ begin
   for I := 0 to High(AReq.Origins) do
     if (AReq.Origins[I].RawSpec = ADep.VersionSpec) and
        (AReq.Origins[I].RevPin = ADep.Rev) and
+       (AReq.Origins[I].Branch = ADep.Branch) and
        (AReq.Origins[I].Chain = AChain) then
       Exit(False);
 
@@ -278,6 +281,8 @@ begin
 
   if ADep.Rev <> '' then
     AReq.Origins[N].RevPin := ADep.Rev
+  else if ADep.Branch <> '' then
+    AReq.Origins[N].Branch := ADep.Branch
   else
   begin
     if not TryParseSemVerConstraint(ADep.VersionSpec, ParsedCon, ErrMsg) then
@@ -300,6 +305,8 @@ begin
   begin
     if AOrigins[I].RevPin <> '' then
       Piece := Format('@%s (required by %s)', [AOrigins[I].RevPin, AOrigins[I].Chain])
+    else if AOrigins[I].Branch <> '' then
+      Piece := Format('@%s [branch] (required by %s)', [AOrigins[I].Branch, AOrigins[I].Chain])
     else
       Piece := Format('%s (required by %s)', [AOrigins[I].RawSpec, AOrigins[I].Chain]);
     if Result <> '' then
@@ -309,18 +316,29 @@ begin
 end;
 
 function SelectionSatisfiesAllOrigins(const AReq: TAccumulatedGitReq;
-  const AVerStr, ARev40: string): Boolean;
+  const AVerStr, ABranch, ARev40: string): Boolean;
 var
   I: Integer;
   ParsedVer: TSemVer;
-  HasVer: Boolean;
+  HasVer, HasBranchOrigin: Boolean;
 begin
   HasVer := (AVerStr <> '') and TryParseSemVer(AVerStr, ParsedVer, True);
+  HasBranchOrigin := False;
+  for I := 0 to High(AReq.Origins) do
+    if AReq.Origins[I].Branch <> '' then
+      HasBranchOrigin := True;
+  if (ABranch <> '') and (not HasBranchOrigin) then
+    Exit(False); // lock entry tracked a branch the manifest no longer asks for
   for I := 0 to High(AReq.Origins) do
   begin
     if AReq.Origins[I].RevPin <> '' then
     begin
       if not SameText(Copy(ARev40, 1, Length(AReq.Origins[I].RevPin)), AReq.Origins[I].RevPin) then
+        Exit(False);
+    end
+    else if AReq.Origins[I].Branch <> '' then
+    begin
+      if not SameText(ABranch, AReq.Origins[I].Branch) then
         Exit(False);
     end
     else if AReq.Origins[I].HasSemVer then
@@ -350,7 +368,7 @@ function ResolveGitRequirement(var AReq: TAccumulatedGitReq;
   var AMissingList: TStringArray): Boolean;
 var
   I: Integer;
-  PinnedPrefix, CandidateCommit, ExpectedIntegrity: string;
+  PinnedPrefix, PinnedBranch, CandidateCommit, ExpectedIntegrity: string;
   Constraints: TSemVerConstraintArray;
   LockedEntry: TLockedPackage;
   HasLock: Boolean;
@@ -361,6 +379,7 @@ var
 begin
   Result := False;
   PinnedPrefix := '';
+  PinnedBranch := '';
   Constraints := nil;
 
   // Validate compatibility of accumulated rev pins & collect SemVer constraints
@@ -378,12 +397,24 @@ begin
       if Length(AReq.Origins[I].RevPin) > Length(PinnedPrefix) then
         PinnedPrefix := AReq.Origins[I].RevPin;
     end
+    else if AReq.Origins[I].Branch <> '' then
+    begin
+      if (PinnedBranch <> '') and (PinnedBranch <> AReq.Origins[I].Branch) then
+        raise ENikError.CreateFmt('Conflicting branches for ''%s'': %s',
+          [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
+      PinnedBranch := AReq.Origins[I].Branch;
+    end
     else if AReq.Origins[I].HasSemVer then
     begin
       SetLength(Constraints, Length(Constraints) + 1);
       Constraints[High(Constraints)] := AReq.Origins[I].Constraint;
     end;
   end;
+
+  if (PinnedBranch <> '') and ((PinnedPrefix <> '') or (Length(Constraints) > 0)) then
+    raise ENikError.CreateFmt(
+      'Conflicting branch and commit/SemVer requirements for ''%s'': %s',
+      [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
 
   if (PinnedPrefix <> '') and (Length(Constraints) > 0) then
     raise ENikError.CreateFmt(
@@ -395,7 +426,7 @@ begin
 
   // 1. Reuse nik.lock entry whenever valid and not explicitly updating this package
   if HasLock and (not ShouldUpdatePkg(AOptions, AReq.DisplayName, AReq.PkgId)) and
-     SelectionSatisfiesAllOrigins(AReq, LockedEntry.Version, LockedEntry.Rev) then
+     SelectionSatisfiesAllOrigins(AReq, LockedEntry.Version, LockedEntry.Branch, LockedEntry.Rev) then
   begin
     if AOptions.Offline then
     begin
@@ -407,6 +438,7 @@ begin
             'Package integrity mismatch for ''%s'': nik.lock expects %s, cached tree has %s.',
             [AReq.PkgId, LockedEntry.Integrity, AReq.ChosenIntegrity]);
         AReq.ChosenVersion := LockedEntry.Version;
+        AReq.ChosenBranch := LockedEntry.Branch;
         AReq.HasChosen := True;
         Exit(True);
       end;
@@ -425,6 +457,7 @@ begin
     EnsureGitPackageCached(AReq.NormUrl, LockedEntry.Rev, LockedEntry.Integrity,
       AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity);
     AReq.ChosenVersion := LockedEntry.Version;
+    AReq.ChosenBranch := LockedEntry.Branch;
     AReq.HasChosen := True;
     Exit(True);
   end;
@@ -469,11 +502,37 @@ begin
     EnsureGitPackageCached(AReq.NormUrl, PinnedPrefix, ExpectedIntegrity,
       AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity);
     AReq.ChosenVersion := '';
+    AReq.ChosenBranch := '';
     AReq.HasChosen := True;
     Exit(True);
   end;
 
   RepoInfo := GetCachedInspection(AReq.NormUrl, AInspectCache);
+
+  if PinnedBranch <> '' then
+  begin
+    // A branch moves: nik.lock records the commit it resolved to; only 'nik pkg update' advances it.
+    CandidateCommit := '';
+    for I := 0 to High(RepoInfo.Refs) do
+      if RepoInfo.Refs[I].IsBranch and (RepoInfo.Refs[I].ShortName = PinnedBranch) then
+      begin
+        CandidateCommit := RepoInfo.Refs[I].CommitSha;
+        Break;
+      end;
+    if CandidateCommit = '' then
+      raise ENikError.CreateFmt(
+        'Repository ''%s'' has no branch ''%s'' (run ''nik pkg info %s'' to list branches).',
+        [AReq.NormUrl, PinnedBranch, AReq.NormUrl]);
+    if HasLock and SameText(LockedEntry.Rev, CandidateCommit) then
+      ExpectedIntegrity := LockedEntry.Integrity;
+    EnsureGitPackageCached(AReq.NormUrl, CandidateCommit, ExpectedIntegrity,
+      AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity);
+    AReq.ChosenVersion := '';
+    AReq.ChosenBranch := PinnedBranch;
+    AReq.HasChosen := True;
+    Exit(True);
+  end;
+
   TagVers := nil;
   for I := 0 to High(RepoInfo.Refs) do
     if RepoInfo.Refs[I].IsTag and RepoInfo.Refs[I].HasSemVer then
@@ -529,6 +588,7 @@ begin
   EnsureGitPackageCached(AReq.NormUrl, CandidateCommit, ExpectedIntegrity,
     AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity);
   AReq.ChosenVersion := FormatSemVer(ChosenVer);
+  AReq.ChosenBranch := '';
   AReq.HasChosen := True;
   Result := True;
 end;
@@ -993,7 +1053,8 @@ var
 
           if (not WasChosen) or
              (not SelectionSatisfiesAllOrigins(GitTable[ReqIdx],
-                    GitTable[ReqIdx].ChosenVersion, GitTable[ReqIdx].ChosenRev40)) then
+                    GitTable[ReqIdx].ChosenVersion, GitTable[ReqIdx].ChosenBranch,
+                    GitTable[ReqIdx].ChosenRev40)) then
           begin
             if not ResolveGitRequirement(GitTable[ReqIdx], ExistingLock, AOptions,
                      InspectCache, Result.MissingPackages) then
@@ -1023,6 +1084,7 @@ var
           NewLock.Url := ADep.Url;
           NewLock.Subpath := ADep.Subpath;
           NewLock.Version := GitTable[ReqIdx].ChosenVersion;
+          NewLock.Branch := GitTable[ReqIdx].ChosenBranch;
           NewLock.Rev := GitTable[ReqIdx].ChosenRev40;
           NewLock.Integrity := GitTable[ReqIdx].ChosenIntegrity;
           RecordDesiredLock(NewLock);
@@ -1212,7 +1274,8 @@ begin
          (ACombined[J].Path = ASectionDeps[I].Path) and
          (ACombined[J].Subpath = ASectionDeps[I].Subpath) and
          (ACombined[J].VersionSpec = ASectionDeps[I].VersionSpec) and
-         (ACombined[J].Rev = ASectionDeps[I].Rev) then
+         (ACombined[J].Rev = ASectionDeps[I].Rev) and
+         (ACombined[J].Branch = ASectionDeps[I].Branch) then
       begin
         Duplicate := True;
         Break;

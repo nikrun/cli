@@ -1516,7 +1516,7 @@ begin
       'Declarative compiler and linker configuration translated deterministically into `ppc*` arguments.'));
     AppendKeySpec(ASpecs, Result, MakeKeySpec('dependencies', yvkMapping, 'mapping', '', '',
       'Local path/archive and remote Git/archive package dependencies.',
-      'Maps local dependency aliases to `./` / `../` local paths or `https://...@<semver|commit>` remote packages. Resolved via MVS and locked in `nik.lock`.'));
+      'Maps local dependency aliases to `./` / `../` local paths or `https://...@<semver|commit|branch>` remote packages. Resolved via MVS and locked in `nik.lock`.'));
 
     if ACanonicalParent = 'artifact' then
     begin
@@ -1705,7 +1705,10 @@ begin
       'Resolved deterministically via Minimal Version Selection (MVS) and pinned in `nik.lock`. Mutually exclusive with `rev`.'));
     AppendKeySpec(ASpecs, Result, MakeKeySpec('rev', yvkScalar, 'string (commit SHA)', '', '',
       'Exact Git commit hash (7..40 hex characters).',
-      'Pins an immutable Git commit hash. Moving branch names (`main`, `trunk`) are intentionally disallowed.'));
+      'Pins an immutable Git commit hash. To track a moving branch use `branch` instead.'));
+    AppendKeySpec(ASpecs, Result, MakeKeySpec('branch', yvkScalar, 'string (branch name)', '', '',
+      'Tracks a Git branch (e.g. `main`).',
+      'nik.lock pins the branch to the commit it resolved to; `nik pkg update` advances it.'));
     AppendKeySpec(ASpecs, Result, MakeKeySpec('subpath', yvkScalar, 'string (relative dir)', '', '',
       'Relative subdirectory inside a multi-package repository or archive.',
       'Selects a nested package folder inside a monorepo or archive (e.g. `lsp-protocol`).'));
@@ -1917,7 +1920,7 @@ begin
       Result.Markdown :=
         '**`' + Ctx.TokenText + '`** — *dependency alias*' + #10#10 +
         'Local dependency identifier in `nik.yaml`. Maps to a `./` / `../` local path/archive, ' +
-        'a `https://...@<semver|commit>` Git repository, or a `{ url, version, rev, path, subpath }` mapping.';
+        'a `https://...@<semver|commit|branch>` Git repository, or a `{ url, version, rev, path, subpath }` mapping.';
       DynamicExtra := DescribeDependencyLockStatus(AManifestPath, Ctx.TokenText, Ctx.InlineScalarValue, ADoc, APos.Line);
       if DynamicExtra <> '' then
         Result.Markdown := Result.Markdown + #10#10 + DynamicExtra;
