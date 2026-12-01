@@ -1,5 +1,14 @@
 changelog:
+  - version: 0.5.0
+    changes:
+      added: []
+      changed: []
+      deprecated: []
+      fixed: []
+      removed: []
+      security: []
   - version: 0.4.0
+    date: '2026-12-01'
     changes:
       added: []
       changed: []
