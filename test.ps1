@@ -2353,7 +2353,8 @@ package:
     moving-branch: https://github.com/owner/repo@main
 "@ | Set-Content -Path (Join-Path $BadDepDir 'branch.yaml') -Encoding UTF8
     $branchRes = Invoke-Nik -NikHome $PkgTestHome -Arguments @('pkg', 'fetch', '-m', (Join-Path $BadDepDir 'branch.yaml')) -AllowFailure
-    Assert-True ($branchRes.ExitCode -ne 0 -and $branchRes.Output -match 'Moving branch names are disallowed') 'Manifest parser rejects moving branch name (@main) in nik.yaml'
+    # Branches are valid specifiers (pinned by nik.lock); the fetch only fails later because the repository does not exist.
+    Assert-True ($branchRes.ExitCode -ne 0 -and $branchRes.Output -notmatch 'Invalid version or commit specifier' -and $branchRes.Output -match 'Failed to query Git repository') 'Manifest parser accepts a branch name (@main) in nik.yaml'
 
     @"
 package:
