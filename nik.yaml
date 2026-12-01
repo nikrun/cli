@@ -30,4 +30,4 @@ program:
 
   dependencies:
     nikrun-lsp-protocol: ./lsp-protocol
-    pascaline: ../pascaline
+    pascaline: https://github.com/nikrun/pascaline@f741c8d60f43
