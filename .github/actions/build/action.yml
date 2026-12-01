@@ -48,6 +48,17 @@ runs:
         Set-Location "${{ inputs.working-directory }}"
         git submodule update --init --recursive --depth 1
 
+    - name: Clone Sibling Dependency (pascaline)
+      shell: pwsh
+      run: |
+        # nik.yaml references pascaline as ../pascaline
+        Set-Location "${{ inputs.working-directory }}"
+        $target = Join-Path (Split-Path (Get-Location).Path -Parent) 'pascaline'
+        if (-not (Test-Path $target)) {
+          git clone --depth 1 https://github.com/nikrun/pascaline.git $target
+          if ($LASTEXITCODE -ne 0) { throw "Cloning pascaline failed with exit code $LASTEXITCODE" }
+        }
+
     - name: Resolve Version
       id: context
       shell: pwsh
