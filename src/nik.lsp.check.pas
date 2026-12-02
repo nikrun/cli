@@ -62,8 +62,6 @@ type
 
     { Drains pipe output without blocking; returns True once child compiler has exited. }
     function PollFinished: Boolean;
-    { Waits up to AMaxWaitMs for completion (used during graceful LSP shutdown). }
-    function WaitUntilFinished(AMaxWaitMs: Integer): Boolean;
     { Terminates an obsolete in-flight compiler check immediately. }
     procedure Abort;
     { Parses compiler output and maps diagnostics back to real files & open client URIs. }
@@ -96,9 +94,6 @@ procedure SyncOpenDocumentsOverlay(const AContext: TNikWorkspaceContext;
 function StartAsyncLspCompilerCheck(const AContext: TNikWorkspaceContext;
   const AOwnerUri, AActiveFilePath: string;
   ADocStore: TLspDocumentStore): TNikAsyncCompilerCheck;
-
-function RunLspSyntaxAndSemanticCheck(const AContext: TNikWorkspaceContext;
-  const AActiveFilePath: string; ADocStore: TLspDocumentStore): TNikFileDiagnosticsArray;
 
 { Compiler arguments that check TargetFile (an open document's overlay copy or a file on disk) whose
   original is CheckedOrigPath: the arguments of the build with TargetFile as entry. The checked file's
@@ -884,20 +879,6 @@ begin
   Result := True;
 end;
 
-function TNikAsyncCompilerCheck.WaitUntilFinished(AMaxWaitMs: Integer): Boolean;
-var
-  StartTick: QWord;
-begin
-  StartTick := GetTickCount64;
-  while not PollFinished do
-  begin
-    if (AMaxWaitMs >= 0) and ((GetTickCount64 - StartTick) >= QWord(AMaxWaitMs)) then
-      Exit(False);
-    Sleep(5);
-  end;
-  Result := True;
-end;
-
 procedure TNikAsyncCompilerCheck.Abort;
 begin
   if (FProc <> nil) and FProc.Running then
@@ -1211,35 +1192,6 @@ begin
        (Copy(Args[I], 1, 2) = '-d') or (Copy(Args[I], 1, 2) = '-u') or
        (Copy(Args[I], 1, 3) = '-Fu') or (Copy(Args[I], 1, 3) = '-Fi') then
       AppendArg(Result, Args[I]);
-end;
-
-function RunLspSyntaxAndSemanticCheck(const AContext: TNikWorkspaceContext;
-  const AActiveFilePath: string; ADocStore: TLspDocumentStore): TNikFileDiagnosticsArray;
-var
-  OwnerUri: string;
-  OpenDoc: TLspDocument;
-  Runner: TNikAsyncCompilerCheck;
-begin
-  Result := nil;
-  OwnerUri := '';
-  if (ADocStore <> nil) and (AActiveFilePath <> '') then
-  begin
-    OpenDoc := ADocStore.FindByFilePath(AActiveFilePath);
-    if OpenDoc <> nil then
-      OwnerUri := OpenDoc.Uri;
-  end;
-  if (OwnerUri = '') and (AActiveFilePath <> '') then
-    OwnerUri := FilePathToUri(AActiveFilePath);
-
-  Runner := StartAsyncLspCompilerCheck(AContext, OwnerUri, AActiveFilePath, ADocStore);
-  if Runner = nil then
-    Exit;
-  try
-    Runner.WaitUntilFinished(30000);
-    Result := Runner.CollectDiagnostics(ADocStore);
-  finally
-    Runner.Free;
-  end;
 end;
 
 end.

@@ -34,7 +34,6 @@ type
   private
     FFiles: TFPList;           // Owns TPasIndexedFile (workspace symbol & uses cache)
     FFileKeyHash: TFPHashList; // O(1) NormalizedKey -> Pointer(PtrInt(FileIndex + 1))
-    FCodeToolsReady: Boolean;
 
     procedure EnsureCodeToolsBaseInitialized;
     procedure HandleCodeCacheDecodeLoaded(ACode: TObject; const AFilename: string;
@@ -96,6 +95,20 @@ begin
     SetDebugLogger(TLazLoggerNoOutput.Create);
     GLoggerSilenced := True;
   end;
+end;
+
+{ Removes the root templates CodeToolBoss.Init adds (compiler, compiler sources, Lazarus sources, LCL project),
+  so a new configuration replaces them instead of evaluating after the old ones. }
+procedure RemoveCodeToolsCompilerTemplates;
+const
+  InitTemplateNames: array[0..3] of string = (
+    StdDefTemplFPC, StdDefTemplFPCSrc, StdDefTemplLazarusSources, StdDefTemplLCLProject);
+var
+  I: Integer;
+begin
+  for I := Low(InitTemplateNames) to High(InitTemplateNames) do
+    while CodeToolBoss.DefineTree.FindDefineTemplateByName(InitTemplateNames[I], True) <> nil do
+      CodeToolBoss.DefineTree.RemoveRootDefineTemplateByName(InitTemplateNames[I]);
 end;
 
 function QuoteFpcOptIfNeeded(const AOpt: string): string;
@@ -1020,7 +1033,6 @@ begin
   SilenceCodeToolsLogger;
   FFiles := TFPList.Create;
   FFileKeyHash := TFPHashList.Create;
-  FCodeToolsReady := False;
 end;
 
 destructor TNikSymbolIndex.Destroy;
@@ -1263,6 +1275,9 @@ begin
     AddFpcOpt('-Sh');
   end;
 
+  // CodeToolBoss.Init appends its compiler and source templates; drop those of the previous configuration
+  RemoveCodeToolsCompilerTemplates;
+
   if HasSdk then
   begin
     Opts := TCodeToolsOptions.Create;
@@ -1294,7 +1309,6 @@ begin
       Opts.FPCOptions      := FpcOpts;
 
       CodeToolBoss.Init(Opts);
-      FCodeToolsReady := True;
 
       if ConfigXmlPath <> '' then
       begin

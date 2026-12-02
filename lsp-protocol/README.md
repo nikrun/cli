@@ -39,6 +39,21 @@ It is completely independent of Lazarus/`CodeTools` and independent of the `nik`
 
 ---
 
+## Strings Are UTF-8
+
+The library keeps all text in plain `string` (`AnsiString`) holding the UTF-8 bytes of the protocol: document text, URIs and the file paths `UriToFilePath` decodes from them. The RTL reads such a string in the program's default code page, so a server must run with UTF-8 as that code page. Otherwise, on Windows with an ANSI code page such as 1252, a path with non-ASCII characters is garbled when it reaches the file system (`FileExists(UriToFilePath('file:///c:/src/gr%C3%BC%C3%9F.pas'))` is `False` for an existing `grüß.pas`). Linux and macOS default to UTF-8 already.
+
+Set it once at program start, before any file access:
+
+```pascal
+SetMultiByteConversionCodePage(CP_UTF8);
+SetMultiByteRTLFileSystemCodePage(CP_UTF8);
+```
+
+A program that uses LazUtils (as `nik` does through CodeTools) gets this from its unit `FPCAdds`.
+
+---
+
 ## Building & Running Tests
 
 With PowerShell (`pwsh` on Windows/Linux/macOS, using either an installed Nikrun FPC SDK in `~/.nikrun` or `fpc` on `PATH`):

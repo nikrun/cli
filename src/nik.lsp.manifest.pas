@@ -1303,7 +1303,11 @@ var
   procedure AddPathItem(const ARelPath: string; AKind: TLspCompletionItemKind; const ADetail, ASortGroup: string);
   begin
     if OutCount >= MAX_PATH_ITEMS then
+    begin
+      // The client asks again as the user types instead of filtering a list that misses entries
+      AList.IsIncomplete := True;
       Exit;
+    end;
     Item := Default(TLspCompletionItem);
     Item.LabelText := ARelPath;
     Item.Kind := AKind;

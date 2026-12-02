@@ -43,6 +43,9 @@ type
     FIndex: TNikSymbolIndex;
 
     FPublishedManifestUri: string;
+    // Workspace error the text of nik.yaml does not explain (a missing SDK); shown with the open document's
+    // own diagnostics until the next reload
+    FManifestWorkspaceDiags: TLspDiagnosticArray;
     FReports: TFPList; // Owns TNikDocDiagReport instances
     FLastReportSeq: QWord;
 
@@ -84,6 +87,8 @@ type
     procedure ScheduleDebouncedValidation(const AUri, AFilePath: string);
 
     procedure ReloadWorkspaceConfiguration;
+    procedure PublishManifestDiagnostics(const Uri: string; const Diags: TLspDiagnosticArray);
+    procedure PublishOpenManifestDiagnostics(Doc: TLspDocument);
     procedure EnsureIndexedDoc(const AUri: string; ADoc: TLspDocument);
     function ResolveDocFilePath(const AUri: string; ADoc: TLspDocument): string;
   protected
@@ -724,14 +729,60 @@ begin
   Result := (Ext = '.pas') or (Ext = '.pp') or (Ext = '.dpr') or (Ext = '.lpr') or (Ext = '.inc');
 end;
 
+procedure TNikPascalLspServer.PublishManifestDiagnostics(const Uri: string; const Diags: TLspDiagnosticArray);
+begin
+  PublishDiagnostics(Uri, Diags);
+  if Length(Diags) > 0 then
+    FPublishedManifestUri := Uri
+  else if FPublishedManifestUri <> '' then
+  begin
+    if FPublishedManifestUri <> Uri then
+      ClearDiagnostics(FPublishedManifestUri);
+    FPublishedManifestUri := '';
+  end;
+end;
+
+procedure TNikPascalLspServer.PublishOpenManifestDiagnostics(Doc: TLspDocument);
+var
+  Diags: TLspDiagnosticArray;
+  I, J: Integer;
+  Known: Boolean;
+begin
+  ValidateManifestTextForLsp(Doc.FilePath, Doc.Text, FProfileName, Diags);
+  if (FWorkspace.ManifestPath <> '') and SameFileName(ExpandFileName(Doc.FilePath), FWorkspace.ManifestPath) then
+    for I := 0 to High(FManifestWorkspaceDiags) do
+    begin
+      Known := False;
+      for J := 0 to High(Diags) do
+        if Diags[J].Message = FManifestWorkspaceDiags[I].Message then
+          Known := True;
+      if not Known then
+      begin
+        SetLength(Diags, Length(Diags) + 1);
+        Diags[High(Diags)] := FManifestWorkspaceDiags[I];
+      end;
+    end;
+  PublishManifestDiagnostics(Doc.Uri, Diags);
+end;
+
 procedure TNikPascalLspServer.ReloadWorkspaceConfiguration;
 var
-  RootDir, WarnMsg, ManifestUri: string;
-  ManDiags: TLspDiagnosticArray;
+  RootDir, WarnMsg, DroppedUri, DroppedFilePath: string;
+  ManDiags, TextDiags: TLspDiagnosticArray;
   OpenManDoc, OpenPasDoc: TLspDocument;
+  ExplainedByText: Boolean;
   I: Integer;
 begin
-  FreeAndNil(FActiveCheck);
+  // A running check belongs to the old configuration; it runs again with the new one
+  DroppedUri := '';
+  DroppedFilePath := '';
+  if FActiveCheck <> nil then
+  begin
+    DroppedUri := FActiveCheck.OwnerUri;
+    DroppedFilePath := FActiveCheck.OwnerFilePath;
+    FreeAndNil(FActiveCheck);
+  end;
+
   RootDir := DetermineWorkspaceRootDir;
   FTestWorkspaceTried := False;
   FTestWorkspaceReady := False;
@@ -740,34 +791,40 @@ begin
     EnsureFreshLspCompilerCache(FWorkspace);
 
   // Publish or clear diagnostics on nik.yaml (using open editor URI when nik.yaml is open)
+  FManifestWorkspaceDiags := nil;
   if FWorkspace.ManifestPath <> '' then
   begin
-    OpenManDoc := Documents.FindByFilePath(FWorkspace.ManifestPath);
-    if OpenManDoc <> nil then
-      ManifestUri := OpenManDoc.Uri
-    else
-      ManifestUri := FilePathToUri(FWorkspace.ManifestPath);
-
+    ManDiags := nil;
     if FWorkspace.HasManifestError then
     begin
-      ManDiags := nil;
       SetLength(ManDiags, 1);
       ManDiags[0] := Default(TLspDiagnostic);
       ManDiags[0].Range := TLspRange.SingleLine(FWorkspace.ManifestErrorLine, 0, 200);
       ManDiags[0].Severity := ldsError;
       ManDiags[0].Source := 'nik.yaml';
       ManDiags[0].Message := FWorkspace.ManifestErrorMessage;
-      PublishDiagnostics(ManifestUri, ManDiags);
-      FPublishedManifestUri := ManifestUri;
       SendLogMessage(lmtWarning, Format('Invalid nik.yaml (%s) — running with fallback SDK configuration.',
         [FWorkspace.ManifestErrorMessage]));
-    end
-    else
+
+      // An error in the text follows the editor buffer; any other (a missing SDK) stays with the open document
+      try
+        ExplainedByText := not ValidateManifestTextForLsp(FWorkspace.ManifestPath,
+          ReadFileTextUtf8(FWorkspace.ManifestPath), FProfileName, TextDiags);
+      except
+        ExplainedByText := False;
+      end;
+      if not ExplainedByText then
+        FManifestWorkspaceDiags := ManDiags;
+    end;
+
+    OpenManDoc := Documents.FindByFilePath(FWorkspace.ManifestPath);
+    if OpenManDoc <> nil then
+      PublishOpenManifestDiagnostics(OpenManDoc)
+    else if Length(ManDiags) > 0 then
+      PublishManifestDiagnostics(FilePathToUri(FWorkspace.ManifestPath), ManDiags)
+    else if FPublishedManifestUri <> '' then
     begin
-      if FPublishedManifestUri <> '' then
-        ClearDiagnostics(FPublishedManifestUri);
-      if (OpenManDoc <> nil) and (OpenManDoc.Uri <> FPublishedManifestUri) then
-        ClearDiagnostics(OpenManDoc.Uri);
+      ClearDiagnostics(FPublishedManifestUri);
       FPublishedManifestUri := '';
     end;
   end;
@@ -791,6 +848,9 @@ begin
   end
   else
     SendLogMessage(lmtWarning, 'nik lsp workspace fallback (no SDK/manifest resolved): ' + WarnMsg);
+
+  if (DroppedUri <> '') and (Documents.FindDocument(DroppedUri) <> nil) then
+    EnqueueValidation(DroppedUri, DroppedFilePath, True);
 end;
 
 procedure TNikPascalLspServer.DoInitialized;
@@ -800,16 +860,12 @@ end;
 
 procedure TNikPascalLspServer.DoShutdown;
 begin
+  // The client waits only briefly for the answer (VS Code: 2 s), and a result is of no use any more:
+  // stop the compiler instead of waiting for it
   StopSdkIndexRefreshProcess;
   FHasPendingDebounce := False;
   SetLength(FPendingQueue, 0);
-  if FActiveCheck <> nil then
-  begin
-    if FActiveCheck.WaitUntilFinished(5000) then
-      CompleteActiveCheck
-    else
-      FreeAndNil(FActiveCheck);
-  end;
+  FreeAndNil(FActiveCheck);
 end;
 
 function TNikPascalLspServer.ResolveDocFilePath(const AUri: string; ADoc: TLspDocument): string;
@@ -835,24 +891,13 @@ begin
 end;
 
 procedure TNikPascalLspServer.DoDidOpen(ADoc: TLspDocument);
-var
-  ManDiags: TLspDiagnosticArray;
 begin
   if ADoc = nil then
     Exit;
   if IsManifestFilePath(ADoc.FilePath) then
   begin
     MaybeStartBackgroundSdkIndexRefresh;
-    ValidateManifestTextForLsp(ADoc.FilePath, ADoc.Text, FProfileName, ManDiags);
-    PublishDiagnostics(ADoc.Uri, ManDiags);
-    if Length(ManDiags) > 0 then
-      FPublishedManifestUri := ADoc.Uri
-    else if FPublishedManifestUri <> '' then
-    begin
-      if FPublishedManifestUri <> ADoc.Uri then
-        ClearDiagnostics(FPublishedManifestUri);
-      FPublishedManifestUri := '';
-    end;
+    PublishOpenManifestDiagnostics(ADoc);
     Exit;
   end;
 
@@ -865,23 +910,12 @@ begin
 end;
 
 procedure TNikPascalLspServer.DoDidChange(ADoc: TLspDocument);
-var
-  ManDiags: TLspDiagnosticArray;
 begin
   if ADoc = nil then
     Exit;
   if IsManifestFilePath(ADoc.FilePath) then
   begin
-    ValidateManifestTextForLsp(ADoc.FilePath, ADoc.Text, FProfileName, ManDiags);
-    PublishDiagnostics(ADoc.Uri, ManDiags);
-    if Length(ManDiags) > 0 then
-      FPublishedManifestUri := ADoc.Uri
-    else if FPublishedManifestUri <> '' then
-    begin
-      if FPublishedManifestUri <> ADoc.Uri then
-        ClearDiagnostics(FPublishedManifestUri);
-      FPublishedManifestUri := '';
-    end;
+    PublishOpenManifestDiagnostics(ADoc);
     Exit;
   end;
 
@@ -920,12 +954,12 @@ var
   RepIdx, I: Integer;
   Rep: TNikDocDiagReport;
   OtherTargets: TStringList;
-  OverlayEntries: TNikOverlayFileEntryArray;
   Diags: TLspDiagnosticArray;
 begin
   if IsManifestFilePath(AFilePath) then
   begin
     ReloadWorkspaceConfiguration;
+    StartNextQueuedCheck;
     Exit;
   end;
 
@@ -936,12 +970,8 @@ begin
   if (FActiveCheck <> nil) and (FActiveCheck.OwnerKey = ClosedKey) then
     FreeAndNil(FActiveCheck);
 
-  // Re-sync CodeTools buffer and overlay directory with saved disk state
+  // Re-sync the CodeTools buffer with the saved disk state; each check writes the overlay of the open documents
   FIndex.CloseOpenDocument(AUri, AFilePath);
-  if FWorkspaceReady then
-    SyncOpenDocumentsOverlay(FWorkspace, Documents, OverlayEntries);
-  if FTestWorkspaceReady then
-    SyncOpenDocumentsOverlay(FTestWorkspace, Documents, OverlayEntries);
 
   // Forget closed document's report, clear its diagnostics, and refresh dependent targets
   OtherTargets := TStringList.Create;

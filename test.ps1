@@ -2272,6 +2272,11 @@ end.
 
             $accum = [System.Collections.Generic.List[byte]]::new()
             $parsedFrames = [System.Collections.Generic.List[object]]::new()
+            # Milliseconds between sending a request and parsing its response, by request id
+            $sessionSw = [System.Diagnostics.Stopwatch]::StartNew()
+            $sentAtMs = @{}
+            $responseMs = @{}
+            $probeResults = [System.Collections.Generic.List[object]]::new()
             $readBuf = New-Object byte[] 8192
             $state = @{
                 ParsePos    = 0
@@ -2313,7 +2318,11 @@ end.
                         if (($bodyStart + $len) -gt $accum.Count) { break }
                         $bodyBytes = $accum.GetRange($bodyStart, $len).ToArray()
                         $jsonBody = [System.Text.Encoding]::UTF8.GetString($bodyBytes)
-                        $parsedFrames.Add(($jsonBody | ConvertFrom-Json))
+                        $frameObj = $jsonBody | ConvertFrom-Json
+                        $parsedFrames.Add($frameObj)
+                        if (($frameObj.PSObject.Properties.Name -contains 'id') -and ($frameObj.PSObject.Properties.Name -notcontains 'method') -and $sentAtMs.ContainsKey([string]$frameObj.id)) {
+                            $responseMs[[string]$frameObj.id] = $sessionSw.ElapsedMilliseconds - $sentAtMs[[string]$frameObj.id]
+                        }
                         $state.ParsePos = $bodyStart + $len
                     }
                     # Drain any immediately buffered bytes without blocking again
@@ -2351,6 +2360,10 @@ end.
                         }
                         & $pumpOutput 50
                     }
+                } elseif ($m -is [hashtable] -and $m.ContainsKey('__run')) {
+                    # Runs a check while the session is open; its result is returned in Probes
+                    $proc.StandardInput.BaseStream.Flush()
+                    $probeResults.Add((& $m['__run']))
                 } elseif ($m -is [hashtable] -and $m.ContainsKey('__waitPath')) {
                     $proc.StandardInput.BaseStream.Flush()
                     $targetPath = [string]$m['__waitPath']
@@ -2364,6 +2377,10 @@ end.
                 } else {
                     $frm = Format-LspFrame $m
                     $proc.StandardInput.BaseStream.Write($frm, 0, $frm.Length)
+                    if ($m.ContainsKey('id') -and $m.ContainsKey('method')) {
+                        $proc.StandardInput.BaseStream.Flush()
+                        $sentAtMs[[string]$m['id']] = $sessionSw.ElapsedMilliseconds
+                    }
                     & $pumpOutput 0
                 }
             }
@@ -2397,6 +2414,8 @@ end.
                 Frames     = $parsedFrames.ToArray()
                 Stderr     = $stderrText
                 CpuSeconds = $cpuSeconds
+                ResponseMs = $responseMs
+                Probes     = $probeResults.ToArray()
             }
         }
 
@@ -2549,6 +2568,30 @@ end.
         $suppressCodes = @($suppressDiags | Where-Object { $_.PSObject.Properties.Name -contains 'code' } | ForEach-Object { [int]$_.code })
         Assert-True (($suppressCodes -contains 5000) -and ($suppressCodes -notcontains 5025)) "nik lsp checks with build.warnings.suppress like nik build (codes: $($suppressCodes -join ', '))"
 
+        # Session 1c: closing nik.yaml reloads the workspace while the check of another file runs; that check
+        # must run again instead of being dropped (its diagnostics would never arrive)
+        $brokenManifestPath = Join-Path $LspErrDir 'nik.yaml'
+        $brokenManifestUri = ConvertTo-FileUri $brokenManifestPath
+        $prevCloseIdxEnv = $env:NIKRUN_SDK_INDEX_URL
+        $env:NIKRUN_SDK_INDEX_URL = $IndexUrl
+        try {
+            $sess1c = Invoke-LspSession -NikHomeDir $CandidateLspHome -ProjectPath $LspErrDir -LogPath '' -Messages @(
+                @{ jsonrpc = '2.0'; id = 1; method = 'initialize'; params = @{ processId = $PID; rootUri = $brokenRoot } },
+                @{ jsonrpc = '2.0'; method = 'initialized'; params = @{} },
+                @{ jsonrpc = '2.0'; method = 'textDocument/didOpen'; params = @{ textDocument = @{ uri = $brokenManifestUri; languageId = 'yaml'; version = 1; text = [System.IO.File]::ReadAllText($brokenManifestPath) } } },
+                @{ jsonrpc = '2.0'; method = 'textDocument/didOpen'; params = @{ textDocument = @{ uri = $brokenUri; languageId = 'objectpascal'; version = 1; text = $brokenText } } },
+                @{ jsonrpc = '2.0'; method = 'textDocument/didClose'; params = @{ textDocument = @{ uri = $brokenManifestUri } } },
+                @{ __waitDiagCount = @{ uri = $brokenUri; count = 1; timeoutMs = 10000 } },
+                @{ jsonrpc = '2.0'; id = 2; method = 'shutdown' },
+                @{ jsonrpc = '2.0'; method = 'exit' }
+            )
+        } finally {
+            $env:NIKRUN_SDK_INDEX_URL = $prevCloseIdxEnv
+        }
+        Assert-True ($sess1c.Exited -and $sess1c.ExitCode -eq 0) 'nik lsp exits cleanly after nik.yaml was closed during a check'
+        $closeDiags = @($sess1c.Frames | Where-Object { $_.PSObject.Properties['method'] -and $_.method -eq 'textDocument/publishDiagnostics' -and $_.params.uri -eq $brokenUri })
+        Assert-True ($closeDiags.Count -ge 1 -and @($closeDiags[$closeDiags.Count - 1].params.diagnostics | Where-Object { $_.message -match 'UnknownSymbolXYZ' }).Count -ge 1) "nik lsp checks an open file again when closing nik.yaml interrupted its check (got $($closeDiags.Count) notifications)"
+
         # Session 2: DocumentSymbol, Cross-Package Go-to-Definition, Hover (with PasDoc), SignatureHelp & Completion
         $appMainUri  = ConvertTo-FileUri $AppMainPas
         $appRootUri  = ConvertTo-FileUri $LspAppDir
@@ -2693,6 +2736,36 @@ end.
             Assert-True ($null -ne $noAutoYmlDiag -and $noAutoYmlDiag.params.diagnostics[0].message -match "Installed Free Pascal SDK '3\.2\.2' not found") 'nik lsp reports missing SDK diagnostic on nik.yaml instead of blocking on network download'
             $noAutoSymResp = @($sessNoAuto.Frames | Where-Object { $_.PSObject.Properties['id'] -and $_.id -eq 36 })[0]
             Assert-True ($null -ne $noAutoSymResp -and @($noAutoSymResp.result | Where-Object { $_.name -eq 'LocalHelperValue' }).Count -eq 1) 'nik lsp still provides local AST document symbols via CodeTools even without an installed SDK'
+
+            # Session 3c: opening and editing nik.yaml must keep the workspace error (the SDK is still missing);
+            # only problems of the text itself follow the unsaved buffer
+            $noAutoManifestPath = Join-Path $LspMissingSdkProj 'nik.yaml'
+            $noAutoManifestUri = ConvertTo-FileUri $noAutoManifestPath
+            $noAutoManifestText = [System.IO.File]::ReadAllText($noAutoManifestPath)
+            $sessNoAutoYml = Invoke-LspSession -NikHomeDir $LspNoAutoHome -ProjectPath $LspMissingSdkProj -LogPath '' -Messages @(
+                @{ jsonrpc = '2.0'; id = 38; method = 'initialize'; params = @{ processId = $PID; rootUri = $noAutoRootUri } },
+                @{ jsonrpc = '2.0'; method = 'initialized'; params = @{} },
+                @{ jsonrpc = '2.0'; method = 'textDocument/didOpen'; params = @{ textDocument = @{ uri = $noAutoManifestUri; languageId = 'yaml'; version = 1; text = $noAutoManifestText } } },
+                @{ jsonrpc = '2.0'; method = 'textDocument/didChange'; params = @{ textDocument = @{ uri = $noAutoManifestUri; version = 2 }; contentChanges = @( @{ text = $noAutoManifestText + "`n" } ) } },
+                @{ jsonrpc = '2.0'; id = 40; method = 'shutdown' },
+                @{ jsonrpc = '2.0'; method = 'exit' }
+            )
+            Assert-True ($sessNoAutoYml.Exited -and $sessNoAutoYml.ExitCode -eq 0) 'nik lsp exits cleanly after nik.yaml of a workspace without SDK was opened'
+            $noAutoYmlFrames = @($sessNoAutoYml.Frames | Where-Object { $_.PSObject.Properties['method'] -and $_.method -eq 'textDocument/publishDiagnostics' -and $_.params.uri -eq $noAutoManifestUri })
+            $noAutoYmlMessages = @($noAutoYmlFrames | ForEach-Object { @($_.params.diagnostics | ForEach-Object { $_.message }) -join ' | ' })
+            Assert-True (($noAutoYmlFrames.Count -ge 3) -and @($noAutoYmlFrames | Where-Object { @($_.params.diagnostics | Where-Object { $_.message -match "Installed Free Pascal SDK '3\.2\.2' not found" }).Count -ne 1 }).Count -eq 0) "nik lsp keeps the workspace error on nik.yaml when it is opened and edited (published: $($noAutoYmlMessages -join ' ; '))"
+
+            # A problem in the unsaved text is reported next to it
+            $sessNoAutoBad = Invoke-LspSession -NikHomeDir $LspNoAutoHome -ProjectPath $LspMissingSdkProj -LogPath '' -Messages @(
+                @{ jsonrpc = '2.0'; id = 41; method = 'initialize'; params = @{ processId = $PID; rootUri = $noAutoRootUri } },
+                @{ jsonrpc = '2.0'; method = 'initialized'; params = @{} },
+                @{ jsonrpc = '2.0'; method = 'textDocument/didOpen'; params = @{ textDocument = @{ uri = $noAutoManifestUri; languageId = 'yaml'; version = 1; text = $noAutoManifestText.Replace('program:', 'project:') } } },
+                @{ jsonrpc = '2.0'; id = 42; method = 'shutdown' },
+                @{ jsonrpc = '2.0'; method = 'exit' }
+            )
+            $noAutoBadFrames = @($sessNoAutoBad.Frames | Where-Object { $_.PSObject.Properties['method'] -and $_.method -eq 'textDocument/publishDiagnostics' -and $_.params.uri -eq $noAutoManifestUri })
+            $noAutoBadLast = @($noAutoBadFrames[$noAutoBadFrames.Count - 1].params.diagnostics | ForEach-Object { $_.message })
+            Assert-True ((@($noAutoBadLast | Where-Object { $_ -match "use 'program'" }).Count -eq 1) -and (@($noAutoBadLast | Where-Object { $_ -match 'not found' }).Count -eq 1)) "nik lsp reports an error of the unsaved nik.yaml together with the workspace error (published: $($noAutoBadLast -join ' | '))"
         } finally {
             $env:NIKRUN_SDK_INDEX_URL = $prevIdxEnv
         }
@@ -2891,6 +2964,85 @@ end.
         Assert-True ($sess6.Exited -and $sess6.ExitCode -eq 0) 'Cache-invalidation nik lsp session exits cleanly with code 0'
         $ctAppDiagFrame = @($sess6.Frames | Where-Object { $_.PSObject.Properties['method'] -and $_.method -eq 'textDocument/publishDiagnostics' -and $_.params.uri -eq $ctAppUri })[0]
         Assert-True ($null -ne $ctAppDiagFrame -and @($ctAppDiagFrame.params.diagnostics).Count -ge 1 -and $ctAppDiagFrame.params.diagnostics[0].message -match 'ActiveFeatureValue') 'nik lsp purges stale cached .ppu files when nik.yaml defines change so dependent main program reports missing identifier immediately'
+
+        # Session 6b: shutdown must not wait for a running check. VS Code gives the server 2 s, so a check still
+        # compiling is stopped. The "compiler" of a mock SDK is a program that hangs on every check (-Cn).
+        $LspSleeperDir = Join-Path $WorkDir 'lsp-sleeper'
+        New-Item -ItemType Directory -Force -Path $LspSleeperDir | Out-Null
+        @"
+program:
+  name: sleeper
+  entry: sleeper.pas
+  toolchain:
+    fpc: $CandidateLspFpcVersion
+"@ | Set-Content -Path (Join-Path $LspSleeperDir 'nik.yaml') -Encoding UTF8
+        @"
+program sleeper;
+uses SysUtils;
+var
+  I: Integer;
+begin
+  for I := 1 to ParamCount do
+    if ParamStr(I) = '-Cn' then
+    begin
+      Sleep(30000);
+      Halt(0);
+    end;
+  Halt(1);
+end.
+"@ | Set-Content -Path (Join-Path $LspSleeperDir 'sleeper.pas') -Encoding UTF8
+        $sleeperBuild = Invoke-Nik -NikHome $CandidateLspHome -Arguments @('build', '--manifest', (Join-Path $LspSleeperDir 'nik.yaml'))
+        Assert-True ($sleeperBuild.ExitCode -eq 0) 'nik build compiles the hanging mock compiler for the shutdown test'
+        $slowExeSuffix = if ($HostOs -eq 'win64') { '.exe' } else { '' }
+        $slowTriplet = "$HostCpu-$HostOs"
+        $LspSlowHome = Join-Path $WorkDir 'nikrun-lsp-slow-home'
+        $LspSlowSdkDir = [System.IO.Path]::Combine($LspSlowHome, 'sdks', "nikrun-fpc-sdk-3.2.2-slow-$slowTriplet")
+        New-Item -ItemType Directory -Force -Path (Join-Path $LspSlowSdkDir 'bin') | Out-Null
+        $slowPpc = [System.IO.Path]::Combine($LspSlowSdkDir, 'bin', "ppcslow$slowExeSuffix")
+        Copy-Item -Path ([System.IO.Path]::Combine($LspSleeperDir, '.nik', 'bin', "sleeper$slowExeSuffix")) -Destination $slowPpc -Force
+        if ($HostOs -ne 'win64') { & chmod +x $slowPpc }
+        Set-Content -Path ([System.IO.Path]::Combine($LspSlowSdkDir, 'bin', 'fpc.cfg')) -Value '# mock' -Encoding ASCII
+        ([ordered]@{
+            schemaVersion = 1
+            sdkId         = "nikrun-fpc-sdk-3.2.2-slow-$slowTriplet"
+            fpcVersion    = '3.2.2'
+            targetOs      = $HostOs
+            targetCpu     = $HostCpu
+            targetTriplet = $slowTriplet
+            paths         = [ordered]@{
+                binDir    = 'bin'
+                fpcBinary = "bin/ppcslow$slowExeSuffix"
+                ppcBinary = "bin/ppcslow$slowExeSuffix"
+            }
+        } | ConvertTo-Json -Depth 5) | Set-Content -Path (Join-Path $LspSlowSdkDir 'sdk-manifest.json') -Encoding UTF8
+        $LspSlowProj = Join-Path $WorkDir 'lsp-slow-proj'
+        New-Item -ItemType Directory -Force -Path $LspSlowProj | Out-Null
+        @"
+program:
+  name: lsp-slow
+  entry: main.pas
+  toolchain:
+    fpc: 3.2.2
+"@ | Set-Content -Path (Join-Path $LspSlowProj 'nik.yaml') -Encoding UTF8
+        $slowMainPas = Join-Path $LspSlowProj 'main.pas'
+        "program main;`nbegin`nend.`n" | Set-Content -Path $slowMainPas -Encoding UTF8
+        $countSlowCompilers = {
+            @(Get-Process -Name 'ppcslow' -ErrorAction SilentlyContinue | Where-Object { $procPath = $null; try { $procPath = $_.Path } catch { }; $procPath -and ($procPath -eq $slowPpc) }).Count
+        }
+        $sessSlow = Invoke-LspSession -NikHomeDir $LspSlowHome -ProjectPath $LspSlowProj -LogPath '' -Messages @(
+            @{ jsonrpc = '2.0'; id = 90; method = 'initialize'; params = @{ processId = $PID; rootUri = (ConvertTo-FileUri $LspSlowProj) } },
+            @{ jsonrpc = '2.0'; method = 'initialized'; params = @{} },
+            @{ jsonrpc = '2.0'; method = 'textDocument/didOpen'; params = @{ textDocument = @{ uri = (ConvertTo-FileUri $slowMainPas); languageId = 'objectpascal'; version = 1; text = [System.IO.File]::ReadAllText($slowMainPas) } } },
+            @{ __sleepMs = 500 },
+            @{ __run = $countSlowCompilers },
+            @{ jsonrpc = '2.0'; id = 91; method = 'shutdown' },
+            @{ jsonrpc = '2.0'; method = 'exit' }
+        )
+        Assert-True ($sessSlow.Exited -and $sessSlow.ExitCode -eq 0) 'nik lsp exits cleanly when shut down during a check'
+        Assert-True ([int]$sessSlow.Probes[0] -eq 1) "the check runs the hanging mock compiler before shutdown (running: $($sessSlow.Probes[0]))"
+        $shutdownMs = if ($sessSlow.ResponseMs.ContainsKey('91')) { [int]$sessSlow.ResponseMs['91'] } else { -1 }
+        Assert-True (($shutdownMs -ge 0) -and ($shutdownMs -lt 1500)) "nik lsp answers shutdown without waiting for a running check (took $shutdownMs ms, VS Code waits 2000 ms)"
+        Assert-True ((& $countSlowCompilers) -eq 0) 'nik lsp stops the running compiler on shutdown'
 
         # Session 7: nik.yaml Manifest Code Intelligence (DocumentSymbol, Hover with FPC flags & SDK status, Key/Enum/SDK/Path Completions, background sdk-index.json refresh, and Go-to-Definition)
         $HostTriplet = "$HostCpu-$HostOs"

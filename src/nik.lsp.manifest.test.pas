@@ -18,12 +18,13 @@ type
     procedure TestProgramKeyCompletionOffersEveryManifestKey;
     procedure TestPackageKeyCompletionOmitsBinaryKeys;
     procedure TestEveryOfferedKeyIsDocumented;
+    procedure TestCappedPathCompletionIsMarkedIncomplete;
   end;
 
 implementation
 
 uses
-  nikrun.lsp.types, nikrun.lsp.documents, nik.manifest.schema;
+  nikrun.lsp.types, nikrun.lsp.documents, nikrun.lsp.uri, nik.manifest.schema, nik.paths, nik.fs, nik.testkit;
 
 const
   ManifestPath = 'C:/nik-lsp-manifest-test/nik.yaml';
@@ -130,6 +131,53 @@ begin
   AssertFalse('no entry:' + Joined(Labels), Contains(Labels, 'entry'));
   AssertFalse('no output:' + Joined(Labels), Contains(Labels, 'output'));
   AssertFalse('no windows:' + Joined(Labels), Contains(Labels, 'windows'));
+end;
+
+procedure TLspManifestTests.TestCappedPathCompletionIsMarkedIncomplete;
+const
+  Text = 'program:' + LineEnding + '  name: app' + LineEnding + '  entry: ' + LineEnding;
+
+  function EntryCompletions(const Dir: string): TLspCompletionList;
+  var
+    Doc: TLspDocument;
+    Path: string;
+  begin
+    Path := JoinPath(Dir, 'nik.yaml');
+    WriteFileTextUtf8(Path, Text);
+    Doc := TLspDocument.Create(FilePathToUri(Path), 'yaml', 1, Text);
+    try
+      Result := ResolveManifestCompletions(Path, Doc, TLspPosition.Create(2, 9), ' ');
+    finally
+      Doc.Free;
+    end;
+  end;
+
+var
+  Root, Few, Many: string;
+  List: TLspCompletionList;
+  I: Integer;
+begin
+  Root := UniqueTempDir('nik-lsp-manifest-test');
+  try
+    Few := JoinPath(Root, 'few');
+    EnsureDirExists(Few);
+    for I := 1 to 3 do
+      WriteFileTextUtf8(JoinPath(Few, Format('unit%.3d.pas', [I])), '');
+    List := EntryCompletions(Few);
+    AssertEquals('all files offered', 3, Length(List.Items));
+    AssertFalse('complete list', List.IsIncomplete);
+
+    Many := JoinPath(Root, 'many');
+    EnsureDirExists(Many);
+    for I := 1 to 120 do
+      WriteFileTextUtf8(JoinPath(Many, Format('unit%.3d.pas', [I])), '');
+    List := EntryCompletions(Many);
+    AssertTrue('list is capped', (Length(List.Items) > 0) and (Length(List.Items) < 120));
+    // The client must ask again as the user types, or it filters a list that misses files
+    AssertTrue('capped list says it is incomplete', List.IsIncomplete);
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
 end;
 
 initialization
