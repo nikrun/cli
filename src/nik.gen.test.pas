@@ -31,6 +31,10 @@ type
     procedure TestChangedIconRecompilesTheResource;
     procedure TestExtraResourcesAreCompiledAlongside;
     procedure TestManifestFileIsCopiedUnchanged;
+    procedure TestWindowsSectionWithoutManifestEmbedsAsInvoker;
+    procedure TestNoDefaultManifestWithExtraResources;
+    procedure TestNoDefaultManifestForLibraries;
+    procedure TestManifestResourceForGeneratedPrograms;
     procedure TestNoResourceOnNonWindowsTargets;
     procedure TestNoResourceForTestBuilds;
     procedure TestMissingFilesAreReported;
@@ -334,6 +338,73 @@ begin
   GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
   AssertTrue(Pos('<assembly custom="yes"/>', ReadGenFile('app.manifest')) > 0);
   AssertEquals(0, Pos('requestedExecutionLevel', ReadGenFile('app.manifest')));
+end;
+
+procedure TGenTests.TestWindowsSectionWithoutManifestEmbedsAsInvoker;
+var
+  M: TResolvedManifest;
+begin
+  WriteProjectFile('src/demo.pas', 'program demo; uses nikmanifest; begin end.');
+  M := NewManifest;
+  M.Windows.Present := True;
+  GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
+  AssertTrue(Pos('1 24 "app.manifest"', ReadGenFile('windows.rc')) > 0);
+  AssertTrue(Pos('level="asInvoker"', ReadGenFile('app.manifest')) > 0);
+  AssertEquals('the default manifest does not declare supported systems', 0,
+    Pos('supportedOS', ReadGenFile('app.manifest')));
+end;
+
+procedure TGenTests.TestNoDefaultManifestWithExtraResources;
+var
+  M: TResolvedManifest;
+begin
+  // An extra resource may carry its own manifest; a second RT_MANIFEST 1 would collide with it
+  WriteProjectFile('assets/extra.rc', '1 24 "own.manifest"');
+  WriteProjectFile('src/demo.pas', 'program demo; uses nikmanifest; begin end.');
+  M := NewManifest;
+  M.Windows.Present := True;
+  SetLength(M.Windows.Resources, 1);
+  M.Windows.Resources[0] := 'assets/extra.rc';
+  GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
+  AssertEquals(0, Pos(' 24 ', ReadGenFile('windows.rc')));
+  AssertFalse(FileExists(FGenDir + PathDelim + 'app.manifest'));
+end;
+
+procedure TGenTests.TestNoDefaultManifestForLibraries;
+var
+  M: TResolvedManifest;
+begin
+  WriteProjectFile('src/demo.pas', 'library demo; uses nikmanifest; begin end.');
+  M := NewManifest;
+  M.Kind := mkLibrary;
+  M.Windows.Present := True;
+  GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
+  AssertEquals(0, Pos(' 24 ', ReadGenFile('windows.rc')));
+end;
+
+procedure TGenTests.TestManifestResourceForGeneratedPrograms;
+var
+  Dir, Rc, Xml: string;
+begin
+  Dir := FRoot + PathDelim + 'runner';
+  AssertTrue(GenerateManifestResource(FSdk, Dir, 'nik_demo', @StubCompile));
+  AssertEquals(1, GStubCalls);
+  AssertEquals(1, Length(GStubInputs));
+  AssertEquals('nik_demo.rc', GStubInputs[0]);
+  AssertTrue(FileExists(Dir + PathDelim + 'nik_demo.res'));
+  with TStringList.Create do
+  try
+    LoadFromFile(Dir + PathDelim + 'nik_demo.rc');
+    Rc := Text;
+    LoadFromFile(Dir + PathDelim + 'nik_demo.manifest');
+    Xml := Text;
+  finally
+    Free;
+  end;
+  AssertTrue(Rc, Pos('1 24 "nik_demo.manifest"', Rc) > 0);
+  AssertTrue(Xml, Pos('level="asInvoker"', Xml) > 0);
+  AssertFalse('unchanged inputs are not compiled again', GenerateManifestResource(FSdk, Dir, 'nik_demo', @StubCompile));
+  AssertEquals(1, GStubCalls);
 end;
 
 procedure TGenTests.TestNoResourceOnNonWindowsTargets;

@@ -42,7 +42,7 @@ begin
     for I := 0 to High(Context.PassThroughArgs) do
       Proc.Parameters.Add(Context.PassThroughArgs[I]);
     Proc.Options := [poWaitOnExit];
-    Proc.Execute;
+    StartProcess(Proc);
     Result := ProcessExitCode(Proc);
   finally
     Proc.Free;

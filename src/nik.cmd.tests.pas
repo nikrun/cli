@@ -724,6 +724,7 @@ begin
       TargetOpts.QuietSdkInstall := (Mode <> tomHuman);
 
       Prepared := PrepareProjectTarget(TargetOpts, SdkAutoInstalled);
+      GenerateTestRunnerResource(Prepared.Sdk, Runner.RunnerDir);
 
       if Mode = tomHuman then
       begin

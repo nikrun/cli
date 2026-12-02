@@ -27,6 +27,11 @@ function EffectiveWindowsVersion(const AWin: TResolvedWindows; const AVersionTex
 { Application manifest XML generated from the 'manifest' switches (not used when manifest.file is set). }
 function BuildWindowsManifestXml(const AWin: TResolvedWindows): string;
 
+{ Minimal application manifest for a program without its own: only requestedExecutionLevel asInvoker, which
+  keeps Windows from treating it as an installer (names with setup, update, patch ...) that needs
+  administrator rights. No supportedOS, so version-dependent behaviour of Windows stays as without manifest. }
+function BuildDefaultWindowsManifestXml: string;
+
 { .rc script. AHasIcon/AHasManifest decide whether the ICON/RT_MANIFEST lines are emitted; the files
   themselves are expected next to the script under WINRES_ICON_FILE/WINRES_MANIFEST_FILE. }
 function BuildWindowsRcSource(const AManifest: TResolvedManifest; const AVersionText: string;
@@ -92,6 +97,21 @@ begin
     raise ENikError.CreateFmt('Unsupported windows.manifest.supportedOS value: %s', [AName]);
 end;
 
+{ XML declaration, opening <assembly> and the trustInfo block with the requested execution level. }
+function ManifestHead(const Level: string): string;
+begin
+  Result :=
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + LineEnding +
+    '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">' + LineEnding +
+    '  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">' + LineEnding +
+    '    <security>' + LineEnding +
+    '      <requestedPrivileges>' + LineEnding +
+    '        <requestedExecutionLevel level="' + Level + '" uiAccess="false"/>' + LineEnding +
+    '      </requestedPrivileges>' + LineEnding +
+    '    </security>' + LineEnding +
+    '  </trustInfo>' + LineEnding;
+end;
+
 function BuildWindowsManifestXml(const AWin: TResolvedWindows): string;
 var
   Level, Dpi, Settings: string;
@@ -143,16 +163,7 @@ begin
   if AWin.HasUtf8 and AWin.Utf8 then
     AddSetting('<activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>');
 
-  Result := '';
-  AddLine('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>');
-  AddLine('<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">');
-  AddLine('  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">');
-  AddLine('    <security>');
-  AddLine('      <requestedPrivileges>');
-  AddLine('        <requestedExecutionLevel level="' + Level + '" uiAccess="false"/>');
-  AddLine('      </requestedPrivileges>');
-  AddLine('    </security>');
-  AddLine('  </trustInfo>');
+  Result := ManifestHead(Level);
   AddLine('  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">');
   AddLine('    <application>');
   for I := 0 to High(Systems) do
@@ -169,6 +180,11 @@ begin
     AddLine('  </application>');
   end;
   AddLine('</assembly>');
+end;
+
+function BuildDefaultWindowsManifestXml: string;
+begin
+  Result := ManifestHead('asInvoker') + '</assembly>' + LineEnding;
 end;
 
 function FlagsValue(const AFlags: TStringArray): Integer;

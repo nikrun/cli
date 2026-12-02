@@ -9,7 +9,7 @@ unit nik.test.runner;
 interface
 
 uses
-  SysUtils, nik.types, nik.test.discovery;
+  SysUtils, nik.types, nik.test.discovery, nik.gen;
 
 type
   TGeneratedRunner = record
@@ -27,6 +27,12 @@ function BuildRunnerProgramSource(const AUnits: TTestUnitInfoArray): string;
 function GenerateTestRunner(const AProjectDir, AProfileName: string;
   const AUnits: TTestUnitInfoArray): TGeneratedRunner;
 
+{ Compiles the runner's application manifest resource (requestedExecutionLevel asInvoker) into the runner
+  directory for Windows targets; without it Windows refuses to start a runner named like an installer
+  (setup-test.exe) without administrator rights. Returns False for other targets. }
+function GenerateTestRunnerResource(const Sdk: TInstalledSdk; const RunnerDir: string;
+  Compile: TWinResCompileProc = nil): Boolean;
+
 { Writes one lower-case test id per line (read by the runner via --ids-file). }
 procedure WriteRunnerIdsFile(const APath: string; const AIds: TStringArray);
 
@@ -37,6 +43,8 @@ uses
 
 const
   {$I nik.test.reporter.inc}
+
+  RUNNER_RESOURCE_BASE = 'nik_test_runner';
 
 function GetTestRunnerDir(const AProjectDir, AProfileName: string): string;
 begin
@@ -60,6 +68,8 @@ begin
     'program nik_test_runner;' + LineEnding +
     LineEnding +
     '{$mode objfpc}{$H+}' + LineEnding +
+    LineEnding +
+    '{$IF DEFINED(WIN32) OR DEFINED(WIN64)}{$R ' + RUNNER_RESOURCE_BASE + '.res}{$ENDIF}' + LineEnding +
     LineEnding +
     'uses' + LineEnding +
     '  ' + UsesList + ';' + LineEnding +
@@ -98,6 +108,14 @@ begin
 
   WriteIfChanged(Result.ReporterPath, TEST_REPORTER_SOURCE + LineEnding);
   WriteIfChanged(Result.ProgramPath, BuildRunnerProgramSource(AUnits));
+end;
+
+function GenerateTestRunnerResource(const Sdk: TInstalledSdk; const RunnerDir: string;
+  Compile: TWinResCompileProc): Boolean;
+begin
+  Result := IsWindowsTargetOs(Sdk.Manifest.TargetOs);
+  if Result then
+    GenerateManifestResource(Sdk, RunnerDir, RUNNER_RESOURCE_BASE, Compile);
 end;
 
 procedure WriteRunnerIdsFile(const APath: string; const AIds: TStringArray);

@@ -555,7 +555,7 @@ begin
       Proc.Parameters.Add(AIdsFile);
     end;
     Proc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
-    Proc.Execute;
+    StartProcess(Proc);
 
     while Proc.Running or (Proc.Output.NumBytesAvailable > 0) do
     begin

@@ -39,6 +39,15 @@ function GenerateNikManifestUnit(const AManifest: TResolvedManifest; const ASdk:
   source; without the copy the second build of an unchanged project fails with "Can't open file ...windows.res". }
 procedure CopyResourceToUnitCache(const AGenDir, AUnitOutputDir: string);
 
+{ True for the Windows targets whose programs can carry an application manifest (win32, win64). }
+function IsWindowsTargetOs(const TargetOs: string): Boolean;
+
+{ Resource with only the default application manifest (requestedExecutionLevel asInvoker) for a program that
+  nik generates itself: writes <BaseName>.manifest and <BaseName>.rc into Dir and compiles <BaseName>.res
+  there. Unchanged inputs are not compiled again; returns True when the resource was (re)compiled. }
+function GenerateManifestResource(const Sdk: TInstalledSdk; const Dir, BaseName: string;
+  Compile: TWinResCompileProc = nil): Boolean;
+
 { Deletes the compiled nikmanifest unit (.ppu/.o) from the unit output directory so the compiler
   rebuilds it; used when TGeneratedFiles.UnitChanged is set. }
 procedure DiscardCompiledNikManifest(const AUnitOutputDir: string);
@@ -199,11 +208,18 @@ begin
     AppendStr(Dependencies, IconDst);
   end;
 
-  HasManifest := Win.HasManifest;
+  // Without an own manifest a program gets the default one, unless an extra resource may bring its own
+  // (a second RT_MANIFEST with the same id would collide); DLLs are never treated as installers.
+  HasManifest := Win.HasManifest or ((AManifest.Kind = mkProgram) and (Length(Win.Resources) = 0));
   if HasManifest then
   begin
     ManifestDst := JoinPath(AGenDir, WINRES_MANIFEST_FILE);
-    if Trim(Win.ManifestFile) <> '' then
+    if not Win.HasManifest then
+    begin
+      if WriteTextIfChanged(ManifestDst, BuildDefaultWindowsManifestXml) then
+        Rewritten := True;
+    end
+    else if Trim(Win.ManifestFile) <> '' then
     begin
       ManifestSrc := ResolveRelativePath(AManifest.ProjectDir, Win.ManifestFile);
       if not FileExists(ManifestSrc) then
@@ -241,6 +257,37 @@ begin
   else
     RunFpcres(FpcresPath(ASdk), AGenDir, Inputs, NIKMANIFEST_RESOURCE_FILE);
   Result := True;
+end;
+
+function IsWindowsTargetOs(const TargetOs: string): Boolean;
+begin
+  Result := SameText(TargetOs, 'win64') or SameText(TargetOs, 'win32');
+end;
+
+function GenerateManifestResource(const Sdk: TInstalledSdk; const Dir, BaseName: string;
+  Compile: TWinResCompileProc): Boolean;
+var
+  ManifestName, RcName, ResName: string;
+  Rewritten: Boolean;
+  Inputs: TStringArray;
+begin
+  ManifestName := BaseName + '.manifest';
+  RcName := BaseName + '.rc';
+  ResName := BaseName + '.res';
+  EnsureDirExists(Dir);
+  Rewritten := WriteTextIfChanged(JoinPath(Dir, ManifestName), BuildDefaultWindowsManifestXml);
+  // 1 = CREATEPROCESS_MANIFEST_RESOURCE_ID, 24 = RT_MANIFEST
+  if WriteTextIfChanged(JoinPath(Dir, RcName), Format('1 24 "%s"', [ManifestName]) + LineEnding) then
+    Rewritten := True;
+  Result := Rewritten or (not FileExists(JoinPath(Dir, ResName)));
+  if not Result then
+    Exit;
+  Inputs := nil;
+  AppendStr(Inputs, RcName);
+  if Assigned(Compile) then
+    Compile(FpcresPath(Sdk), Dir, Inputs, ResName)
+  else
+    RunFpcres(FpcresPath(Sdk), Dir, Inputs, ResName);
 end;
 
 function SourceMentionsNikManifest(const APath: string): Boolean;

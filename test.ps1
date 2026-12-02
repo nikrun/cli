@@ -1010,6 +1010,43 @@ end.
                 "program nouse;`nbegin`n  WriteLn('x');`nend." | Set-Content -Path (Join-Path $NoUseDir 'src/nouse.pas') -Encoding ASCII
                 $noUse = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('build', '-m', $NoUseDir)
                 Assert-True ($noUse.StdErr -match 'uses nikmanifest') 'nik build warns when the windows section is set but no source uses nikmanifest'
+
+                # Windows treats a program without manifest whose name looks like an installer (update, setup, patch, ...)
+                # as one and refuses to start it without administrator rights (error 740). A windows section without
+                # 'manifest' embeds a manifest with requestedExecutionLevel asInvoker.
+                $UpdateDir = Join-Path $WorkDir 'installer-name'
+                New-Item -ItemType Directory -Force -Path $UpdateDir | Out-Null
+                @"
+program:
+  name: update
+  entry: update.pas
+  toolchain:
+    fpc: $($realInfo.fpcVersion)
+  windows:
+    info:
+      company: Beispiel GmbH
+"@ | Set-Content -Path (Join-Path $UpdateDir 'nik.yaml') -Encoding UTF8
+                "program update;`nuses nikmanifest;`nbegin`n  WriteLn('update runs');`nend." | Set-Content -Path (Join-Path $UpdateDir 'update.pas') -Encoding ASCII
+                $updateRun = Invoke-Nik -NikHome $TestHome -Arguments @('run', '-m', $UpdateDir, '--quiet') -AllowFailure
+                Assert-True ($updateRun.ExitCode -eq 0 -and $updateRun.Output -match 'update runs') "nik run starts a program named 'update' whose windows section has no manifest ($($updateRun.Output))"
+                $updateExe = Join-Path $UpdateDir '.nik/bin/update.exe'
+                $updateModule = [NikTest.ResourceProbe]::LoadLibraryEx($updateExe, [System.IntPtr]::Zero, 2)
+                Assert-True ($updateModule -ne [System.IntPtr]::Zero -and [NikTest.ResourceProbe]::FindResource($updateModule, [System.IntPtr]1, [System.IntPtr]24) -ne [System.IntPtr]::Zero) 'a windows section without manifest embeds the default application manifest (RT_MANIFEST)'
+
+                # Without a manifest nik cannot help, but the error names the program and explains error 740
+                $PatchDir = Join-Path $WorkDir 'installer-name-plain'
+                New-Item -ItemType Directory -Force -Path $PatchDir | Out-Null
+                @"
+program:
+  name: patch
+  entry: patch.pas
+  toolchain:
+    fpc: $($realInfo.fpcVersion)
+"@ | Set-Content -Path (Join-Path $PatchDir 'nik.yaml') -Encoding UTF8
+                "program patch;`nbegin`n  WriteLn('patch runs');`nend." | Set-Content -Path (Join-Path $PatchDir 'patch.pas') -Encoding ASCII
+                $patchRun = Invoke-Nik -NikHome $TestHome -Arguments @('run', '-m', $PatchDir, '--quiet') -AllowFailure
+                # Whether Windows asks for elevation depends on the UAC settings of the host: either it runs, or nik explains why not
+                Assert-True (($patchRun.ExitCode -eq 0 -and $patchRun.Output -match 'patch runs') -or ($patchRun.Output -match 'Cannot start .*patch\.exe' -and $patchRun.Output -match 'administrator rights' -and $patchRun.Output -notmatch 'Failed to execute')) "nik run names the program and explains error 740 when Windows wants administrator rights ($($patchRun.Output))"
             }
 
             # End-to-end nik build auto-install of a real missing FPC SDK via local HTTP index (--offline vs --json vs cached second run)
@@ -1713,6 +1750,34 @@ finalization
   raise Exception.Create('boom in finalization');
 end.
 '@
+            # A test binary named like an installer (setup-test.exe) starts: the runner embeds an asInvoker manifest
+            $SetupDir = New-NikTestFixture -Name 'setup' -UnitName 'setup_test' -UnitSource @'
+unit setup_test;
+{$mode objfpc}{$H+}
+interface
+uses fpcunit, testregistry;
+type
+  TSetupTests = class(TTestCase)
+  published
+    procedure TestOk;
+  end;
+implementation
+procedure TSetupTests.TestOk;
+begin
+  AssertTrue(True);
+end;
+initialization
+  RegisterTest(TSetupTests);
+end.
+'@
+            $setupRun = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $SetupDir) -AllowFailure
+            Assert-True ($setupRun.ExitCode -eq 0 -and $setupRun.Output -match '1 test\(s\) passed') "nik test runs the tests of a project named 'setup' ($($setupRun.Output))"
+            if ($IsWin -and ('NikTest.ResourceProbe' -as [type])) {
+                $setupExe = Get-ChildItem -Path (Join-Path $SetupDir '.nik') -Recurse -Filter 'setup-test.exe' | Select-Object -First 1
+                $setupModule = if ($null -ne $setupExe) { [NikTest.ResourceProbe]::LoadLibraryEx($setupExe.FullName, [System.IntPtr]::Zero, 2) } else { [System.IntPtr]::Zero }
+                Assert-True ($setupModule -ne [System.IntPtr]::Zero -and [NikTest.ResourceProbe]::FindResource($setupModule, [System.IntPtr]1, [System.IntPtr]24) -ne [System.IntPtr]::Zero) 'the nik test runner embeds an application manifest (RT_MANIFEST)'
+            }
+
             $finitHuman = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $FinitDir) -AllowFailure
             Assert-True ($finitHuman.ExitCode -ne 0 -and $finitHuman.Output -match 'boom in finalization') 'nik test shows the output of a runner that fails outside of any test'
             $finitJson = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $FinitDir, '--json') -AllowFailure

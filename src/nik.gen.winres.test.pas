@@ -17,6 +17,7 @@ type
     procedure TestEffectiveVersionDerivesFromVersionText;
     procedure TestEffectiveVersionFallsBackToZero;
     procedure TestManifestXmlDefaults;
+    procedure TestDefaultManifestXmlOnlyRequestsAsInvoker;
     procedure TestManifestXmlDpiAndSwitches;
     procedure TestManifestXmlSupportedSystems;
     procedure TestRcSourceDerivesDefaults;
@@ -99,6 +100,18 @@ begin
   AssertTrue(Pos('requestedExecutionLevel level="asInvoker" uiAccess="false"', Xml) > 0);
   AssertTrue('win10 is the default supported OS', Pos('{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}', Xml) > 0);
   AssertEquals('no windowsSettings without switches', 0, Pos('windowsSettings', Xml));
+  AssertTrue(Pos('</assembly>', Xml) > 0);
+end;
+
+procedure TWinResTests.TestDefaultManifestXmlOnlyRequestsAsInvoker;
+var
+  Xml: string;
+begin
+  Xml := BuildDefaultWindowsManifestXml;
+  AssertTrue(Pos('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', Xml) = 1);
+  AssertTrue(Pos('requestedExecutionLevel level="asInvoker" uiAccess="false"', Xml) > 0);
+  AssertEquals('no supportedOS: the program keeps its version-dependent behaviour', 0, Pos('supportedOS', Xml));
+  AssertEquals(0, Pos('windowsSettings', Xml));
   AssertTrue(Pos('</assembly>', Xml) > 0);
 end;
 
