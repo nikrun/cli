@@ -408,6 +408,10 @@ try {
     # 1. Version & Help
     $expectedCleanVer = [regex]::Escape(((Get-Content -Path (Join-Path $CliRoot 'version.txt') -Raw).Trim() -replace '^v', ''))
     $ver = Invoke-Nik -NikHome $TestHome -Arguments @('--version')
+    if ($ver.Output -notmatch "^nik v?$expectedCleanVer\b") {
+        # nik.yaml has no version (version.txt is the only source): a plain 'nik build' reports 0.1.0.
+        Write-Host " [HINT] '$($ver.Output)' does not match version.txt; build with build.ps1 or 'nik build --build-version (Get-Content version.txt)'." -ForegroundColor Yellow
+    }
     Assert-True ($ver.Output -match "^nik v?$expectedCleanVer\b") 'nik --version prints CLI version'
     if ($IsWin) {
         if (-not ('NikTest.IconProbe' -as [type])) {
@@ -3220,6 +3224,29 @@ program:
     $buildPs1Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $CliRoot 'build.ps1'), [ref]$null, [ref]$null)
     $outDirParam = @($buildPs1Ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'OutDir' })[0]
     Assert-True ($null -ne $outDirParam -and $outDirParam.DefaultValue.Value -eq '.nik/bin') 'build.ps1 stages ZIP, release-notes.json and manifest.json in .nik/bin/ by default (no separate .out/)'
+
+    # CI builds with the checked-in nik.lock, runs the lsp-protocol suite once (test.ps1 section 15)
+    # and checks the oldest supported compiler (AGENTS.md: Free Pascal 3.2.2 and 3.3.1).
+    $stageFn = $buildPs1Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-NikBuildStage' }, $true)
+    $stageStrings = @(if ($null -ne $stageFn) { $stageFn.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value } })
+    Assert-True ($stageStrings -contains 'build' -and $stageStrings -contains '--locked') 'build.ps1 compiles the CLI with nik build --locked'
+    $unitTestCmd = @($buildPs1Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and (@($n.CommandElements | ForEach-Object { $_.Extent.Text }) -contains 'test') }, $true))
+    Assert-True ($unitTestCmd.Count -eq 1 -and (@($unitTestCmd[0].CommandElements | ForEach-Object { $_.Extent.Text }) -contains '--locked')) 'build.ps1 runs nik test --locked'
+    $buildPs1Text = Get-Content -Path (Join-Path $CliRoot 'build.ps1') -Raw
+    Assert-True ($buildPs1Text -notmatch 'lsp-protocol[\\/]test\.ps1') 'build.ps1 leaves the lsp-protocol suite to test.ps1 instead of running it twice'
+
+    $buildYmlText = Get-Content -Path ([System.IO.Path]::Combine($CliRoot, '.github', 'workflows', 'build.yml')) -Raw
+    Assert-True ($buildYmlText -match "(?m)^\s+two-stage:\s*'true'\s*$") 'CI builds in two stages like the release workflow'
+    Assert-True ($buildYmlText -match '(?m)--profile fpc322\b') 'CI builds and tests the CLI with the fpc322 profile'
+
+    $compatHome = Join-Path $WorkDir 'compat-profile-home'
+    New-Item -ItemType Directory -Force -Path $compatHome | Out-Null
+    # An empty NIKRUN_HOME and --offline stop before compiling; the error names the SDK version the profile selects.
+    foreach ($compatRun in @(@('build', $CliRoot), @('test', $CliRoot), @('test', (Join-Path $CliRoot 'lsp-protocol')))) {
+        $compatRes = Invoke-Nik -NikHome $compatHome -Arguments @($compatRun[0], '-m', $compatRun[1], '--profile', 'fpc322', '--offline', '--json') -AllowFailure
+        $compatJson = $compatRes.Output | ConvertFrom-Json
+        Assert-True ($compatRes.ExitCode -ne 0 -and $compatJson.error -match "SDK '3\.2\.2' not found") "nik $($compatRun[0]) --profile fpc322 selects Free Pascal 3.2.2 ($(Split-Path -Leaf $compatRun[1]))"
+    }
 
     # -------------------------------------------------------------------------
     # Decentralized URL & Path Package Management (nik pkg, nik.lock, MVS, Archives & LSP)

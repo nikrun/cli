@@ -11,7 +11,9 @@
       section of nik.yaml, i.e. be a release that contains it.
     - With -TwoStage the nik that was just built compiles the CLI a second time (stage 2) and that binary is
       tested and packaged, so a release comes from the new nik itself (used by the release workflow).
-    - Runs build-lib Pester tests, nikrun-lsp-protocol unit tests, and nik CLI E2E tests when -RunTests is active.
+    - Builds and tests with --locked: the checked-in nik.lock must be up to date.
+    - Runs build-lib Pester tests, nik unit tests, and the nik CLI E2E tests (test.ps1, which includes the
+      nikrun-lsp-protocol suite) when -RunTests is active.
     - Packages nik-<VersionTag>-<targetTriplet>.zip (+ .sha256), release-notes.json, and manifest.json into -OutDir
       (default: .nik/bin/, next to the compiled nik binary; CI passes -OutDir artifacts).
     - Supports -ManifestOnly to assemble a unified multi-platform manifest.json from prebuilt CI matrix artifacts.
@@ -170,8 +172,9 @@ if (-not $ManifestOnly) {
         )
 
         Write-Host "  -> ${StageName}: compiling nik with $NikExe ..."
+        # --locked: build exactly the dependency versions of the checked-in nik.lock and fail when it is out of date.
         $stageArgs = @('--no-color', '--nikrun-home', $EffectiveNikHome, 'build', '-p', $Profile,
-            '--build-version', $VersionTag, '--json')
+            '--build-version', $VersionTag, '--locked', '--json')
         if ($ForceClean) {
             $stageArgs += '--clean'
         }
@@ -289,14 +292,11 @@ if (-not $ManifestOnly) {
     }
 
     if ($RunTests) {
-        Write-Host "  -> Running nikrun-lsp-protocol unit tests..."
-        & (Join-Path $RootDir "lsp-protocol/test.ps1") -NikBinaryPath $BuiltExe -NikrunHome $EffectiveNikHome | Out-Host
-        if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { throw "lsp-protocol unit tests failed" }
-
         Write-Host "  -> Running nik unit tests (nik test)..."
-        & $BuiltExe --no-color --nikrun-home $EffectiveNikHome test -m $RootDir | Out-Host
+        & $BuiltExe --no-color --nikrun-home $EffectiveNikHome test -m $RootDir --locked | Out-Host
         if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { throw "nik unit tests failed" }
 
+        # test.ps1 also runs the nikrun-lsp-protocol suite.
         Write-Host "  -> Running nik CLI & LSP integration tests..."
         & (Join-Path $RootDir "test.ps1") -SkipBuild -NikBinaryPath $BuiltExe | Out-Host
         if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { throw "nik CLI integration tests failed" }

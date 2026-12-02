@@ -251,6 +251,11 @@ git submodule update --init --recursive --depth 1
 # 5. Run the `nik` unit tests (fpcunit `*.test.pas` units next to the code, with heaptrc leak check)
 .\.nik\bin\nik test
 
+# 5b. Build and test with the oldest supported compiler, Free Pascal 3.2.2 (profile fpc322; x86_64 or Linux/macOS hosts).
+#     nik.yaml has no version: version.txt is the only source, so pass it when building by hand.
+nik build --profile fpc322 --build-version (Get-Content version.txt)
+.\.nik\bin\nik test --profile fpc322
+
 # 6. Run full end-to-end CLI & LSP test suite standalone
 .\test.ps1
 ```

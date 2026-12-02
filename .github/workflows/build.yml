@@ -44,7 +44,70 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v7
 
+      # Two stages like the release workflow: the nik that was just built compiles the CLI again.
       - name: Run Build and Test Action
         uses: ./.github/actions/build
         with:
+          two-stage: 'true'
           github-token: ${{ secrets.NIKRUN_PAT || github.token }}
+
+  # The CLI must compile with Free Pascal 3.2.2 and 3.3.1 (AGENTS.md). nik.yaml uses 3.3.1, the profile
+  # fpc322 selects 3.2.2 (there is no 3.2.2 SDK for aarch64-win64).
+  fpc322:
+    name: Build & Test CLI with Free Pascal 3.2.2 (${{ matrix.target_cpu }}-${{ matrix.target_os }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target_os: win64
+            target_cpu: x86_64
+            runner: windows-latest
+          - target_os: linux
+            target_cpu: x86_64
+            runner: ubuntu-24.04
+          - target_os: darwin
+            target_cpu: aarch64
+            runner: macos-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Configure Git Submodule Authentication
+        shell: pwsh
+        env:
+          INPUT_TOKEN: ${{ secrets.NIKRUN_PAT || github.token }}
+        run: |
+          git config --global "url.https://$($env:INPUT_TOKEN)@github.com/nikrun/.insteadOf" "https://github.com/nikrun/"
+
+      - name: Initialize Submodules
+        shell: pwsh
+        run: |
+          git submodule update --init --recursive --depth 1
+
+      - name: Install Bootstrap nik
+        id: setup-nik
+        uses: nikrun/github-setup@v1
+        with:
+          channel: stable
+          github-token: ${{ secrets.NIKRUN_PAT || github.token }}
+
+      # The bootstrap nik compiles the CLI with 3.2.2; that binary runs the unit and end-to-end tests.
+      - name: Build and Test with Free Pascal 3.2.2
+        shell: pwsh
+        env:
+          BOOTSTRAP_NIK: ${{ steps.setup-nik.outputs.nik-path }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content version.txt -Raw).Trim()
+          $report = & $env:BOOTSTRAP_NIK --no-color build --profile fpc322 --build-version $version --locked --json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $report.success) { throw "nik build --profile fpc322 failed: $($report | ConvertTo-Json -Depth 5)" }
+          $nik = [string]$report.output.binaryPath
+          Write-Host "Built $nik with FPC $($report.toolchain.fpcVersion) ($($report.toolchain.sdkId)), $($report.counts.warnings) warning(s)"
+          & $nik --version
+          & $nik --no-color test --profile fpc322 --locked
+          if ($LASTEXITCODE -ne 0) { throw "nik test --profile fpc322 failed" }
+          & $nik --no-color test -m lsp-protocol --profile fpc322
+          if ($LASTEXITCODE -ne 0) { throw "nik test --profile fpc322 (lsp-protocol) failed" }
+          ./test.ps1 -SkipBuild -NikBinaryPath $nik
+          if ($LASTEXITCODE -ne 0) { throw "nik CLI integration tests failed" }

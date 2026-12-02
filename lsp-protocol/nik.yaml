@@ -26,3 +26,9 @@ package:
         - range
         - overflow
         - io
+
+  # Oldest supported compiler (CI: nik test --profile fpc322); the profile also replaces test.toolchain.
+  profiles:
+    fpc322:
+      toolchain:
+        fpc: 3.2.2

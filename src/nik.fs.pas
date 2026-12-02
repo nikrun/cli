@@ -42,6 +42,12 @@ uses
   , BaseUnix
   {$ENDIF};
 
+{$IFDEF WINDOWS}
+const
+  // Not declared in the Windows unit of Free Pascal 3.2.2.
+  MoveFileWriteThrough = $00000008;
+{$ENDIF}
+
 procedure EnsureDirExists(const ADir: string);
 begin
   if (ADir <> '') and (not DirectoryExists(ADir)) then
@@ -138,7 +144,7 @@ function ReplaceFileAtomic(const ASrcFile, ADestFile: string): Boolean;
 begin
   {$IFDEF WINDOWS}
   Result := MoveFileExW(PWideChar(UnicodeString(ASrcFile)), PWideChar(UnicodeString(ADestFile)),
-    MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH);
+    MOVEFILE_REPLACE_EXISTING or MoveFileWriteThrough);
   {$ELSE}
   Result := fpRename(ASrcFile, ADestFile) = 0;
   {$ENDIF}

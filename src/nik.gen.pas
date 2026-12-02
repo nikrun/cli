@@ -29,8 +29,8 @@ type
 function GenerateProjectFiles(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
   const AGenDir: string; ACompile: TWinResCompileProc = nil): TGeneratedFiles;
 
-{ Only the unit nikmanifest, never the Windows resource (for tools that parse the project but do not link it,
-  such as nik lsp). The unit then has no {$R} line. }
+// Only the unit nikmanifest, never the Windows resource (for tools that parse the project but do not link it,
+// such as nik lsp). The unit then has no {$R} line.
 function GenerateNikManifestUnit(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
   const AGenDir: string): TGeneratedFiles;
 
