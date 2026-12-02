@@ -11,6 +11,7 @@ type
   TPkgLockTests = class(TTestCase)
   published
     procedure TestWriterRoundTripsPlainValuesWithQuotes;
+    procedure TestSeveralVersionsOfOneIdIgnoreOrder;
   end;
 
 implementation
@@ -52,6 +53,34 @@ begin
   finally
     DeleteDirectoryRecursive(Dir);
   end;
+end;
+
+function GitEntry(const Version: string; RevDigit: Char): TLockedPackage;
+begin
+  Result := Default(TLockedPackage);
+  Result.Id := 'https://example.com/core';
+  Result.Kind := lpkGit;
+  Result.Url := 'https://example.com/core';
+  Result.Version := Version;
+  Result.Rev := StringOfChar(RevDigit, 40);
+  Result.Integrity := 'sha256-' + StringOfChar(RevDigit, 64);
+end;
+
+procedure TPkgLockTests.TestSeveralVersionsOfOneIdIgnoreOrder;
+var
+  A, B: TLockedPackageArray;
+begin
+  // One target needs core 1.x, another core 2.x: both entries share the id.
+  SetLength(A, 2);
+  A[0] := GitEntry('1.0.0', 'a');
+  A[1] := GitEntry('2.0.0', 'b');
+  SetLength(B, 2);
+  B[0] := A[1];
+  B[1] := A[0];
+  AssertTrue('the same entries in another order match', LockedPackageSetsMatch(A, B));
+  AssertEquals('the lock text does not depend on the order', FormatLockFileText(A), FormatLockFileText(B));
+  B[1] := GitEntry('1.0.1', 'c');
+  AssertFalse('a different version does not match', LockedPackageSetsMatch(A, B));
 end;
 
 initialization

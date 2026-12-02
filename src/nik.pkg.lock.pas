@@ -13,8 +13,8 @@ const
 
 function ComputeDirectoryTreeIntegrity(const ADirPath: string): string;
 function LoadLockFile(const AProjectDir: string): TLockFile;
-function FindLockedPackageById(const ALock: TLockFile; const AId: string; out AFound: TLockedPackage): Boolean;
 procedure SortLockedPackages(var APackages: TLockedPackageArray);
+function LockedPackageEquals(const A, B: TLockedPackage): Boolean;
 function LockedPackageSetsMatch(const AExisting, ADesired: TLockedPackageArray): Boolean;
 function FormatLockFileText(const APackages: TLockedPackageArray): string;
 function SyncLockFileOnDisk(const AProjectDir: string; const ADesired: TLockedPackageArray): Boolean;
@@ -276,18 +276,29 @@ begin
   end;
 end;
 
-function FindLockedPackageById(const ALock: TLockFile; const AId: string; out AFound: TLockedPackage): Boolean;
-var
-  I: Integer;
+// nik.lock may hold several versions of one id (different targets or profiles need different ones),
+// so the order uses every field and does not depend on the order the entries were found in.
+function CompareLockedPackages(const A, B: TLockedPackage): Integer;
 begin
-  Result := False;
-  AFound := Default(TLockedPackage);
-  for I := 0 to High(ALock.Packages) do
-    if ALock.Packages[I].Id = AId then
-    begin
-      AFound := ALock.Packages[I];
-      Exit(True);
-    end;
+  Result := CompareAscii(A.Id, B.Id);
+  if Result = 0 then
+    Result := Ord(A.Kind) - Ord(B.Kind);
+  if Result = 0 then
+    Result := CompareAscii(A.Version, B.Version);
+  if Result = 0 then
+    Result := CompareAscii(A.Branch, B.Branch);
+  if Result = 0 then
+    Result := CompareAscii(A.Rev, B.Rev);
+  if Result = 0 then
+    Result := CompareAscii(A.Sha256, B.Sha256);
+  if Result = 0 then
+    Result := CompareAscii(A.Integrity, B.Integrity);
+  if Result = 0 then
+    Result := CompareAscii(A.Url, B.Url);
+  if Result = 0 then
+    Result := CompareAscii(A.Path, B.Path);
+  if Result = 0 then
+    Result := CompareAscii(A.Subpath, B.Subpath);
 end;
 
 procedure SortLockedPackages(var APackages: TLockedPackageArray);
@@ -297,7 +308,7 @@ var
 begin
   for I := 0 to High(APackages) - 1 do
     for J := I + 1 to High(APackages) do
-      if CompareAscii(APackages[J].Id, APackages[I].Id) < 0 then
+      if CompareLockedPackages(APackages[J], APackages[I]) < 0 then
       begin
         Tmp := APackages[I];
         APackages[I] := APackages[J];

@@ -3582,6 +3582,46 @@ package:
         Assert-True ($pinUpdate.ExitCode -ne 0 -and $pinUpdate.Output -match 'integrity mismatch') 'nik pkg update refuses a commit-pinned dependency whose tree differs from the integrity in nik.lock'
         Assert-True ($lockAfterPinUpdate -eq $tamperedLock) 'A failed nik pkg update leaves nik.lock untouched'
 
+        # 3h4. nik pkg fetch resolves every target like nik build: an overlay that replaces a dependency with another
+        #      major version is locked next to the base version, and the lock settles (--locked accepts it).
+        $AltDir = Join-Path $WorkDir 'pkg-e2e\target-alternatives'
+        New-Item -ItemType Directory -Force -Path $AltDir | Out-Null
+        @"
+package:
+  name: target-alternatives
+  toolchain:
+    fpc: $CandidateLspFpcVersion
+  dependencies:
+    shared-core: $SharedUrl@^1.1.0
+  targets:
+    ${OtherOsTarget}:
+      dependencies:
+        shared-core: $SharedUrl@^2.0.0
+"@ | Set-Content -Path (Join-Path $AltDir 'nik.yaml') -Encoding UTF8
+        $altFetch = Invoke-Nik -NikHome $PkgTestHome -Arguments @('pkg', 'fetch', '-m', $AltDir) -AllowFailure
+        $altLock = if (Test-Path (Join-Path $AltDir 'nik.lock')) { [System.IO.File]::ReadAllText((Join-Path $AltDir 'nik.lock')) } else { '' }
+        Assert-True ($altFetch.ExitCode -eq 0 -and $altLock -match 'version: 1\.1\.0' -and $altLock -match 'version: 2\.0\.0') 'nik pkg fetch locks the version of every target when an overlay replaces a dependency'
+        $altLocked = Invoke-Nik -NikHome $PkgTestHome -Arguments @('pkg', 'fetch', '-m', $AltDir, '--locked') -AllowFailure
+        Assert-True ($altLocked.ExitCode -eq 0) 'nik pkg fetch --locked accepts the nik.lock written for all targets'
+
+        # 3h5. nik pkg update <name> updates the package the root manifest names, also when a dependency reached it
+        #      first under another name (mid-kit calls shared-core 'shared-core', the root calls it 'core-alias').
+        $AliasDir = Join-Path $WorkDir 'pkg-e2e\update-alias'
+        New-Item -ItemType Directory -Force -Path $AliasDir | Out-Null
+        @"
+package:
+  name: update-alias
+  toolchain:
+    fpc: $CandidateLspFpcVersion
+  dependencies:
+    mid-kit: $MidUrl@^1.0.0
+    core-alias: $SharedUrl@^1.2.0
+"@ | Set-Content -Path (Join-Path $AliasDir 'nik.yaml') -Encoding UTF8
+        $aliasFetch = Invoke-Nik -NikHome $PkgTestHome -Arguments @('pkg', 'fetch', '-m', $AliasDir)
+        $aliasUpdate = Invoke-Nik -NikHome $PkgTestHome -Arguments @('pkg', 'update', 'core-alias', '-m', $AliasDir) -AllowFailure
+        $aliasLock = [System.IO.File]::ReadAllText((Join-Path $AliasDir 'nik.lock'))
+        Assert-True ($aliasFetch.ExitCode -eq 0 -and $aliasUpdate.ExitCode -eq 0 -and $aliasLock -match 'version: 1\.2\.1' -and $aliasLock -notmatch 'version: 1\.2\.0') 'nik pkg update <name> updates a package that a dependency reached first under another name'
+
         # 3i. Incompatible SemVer major conflict (^2.0.0 vs mid-kit ^1.2.0) reports clear dependency chains
         @"
 package:

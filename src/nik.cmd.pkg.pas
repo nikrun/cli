@@ -219,7 +219,7 @@ begin
   try
     ManifestPath := FindManifestFile(ManifestOverride);
     Parsed := LoadManifestFile(ManifestPath);
-    Res := FetchAllManifestPackages(Parsed, GetHostCpu, GetHostOs, Opts);
+    Res := FetchAllManifestPackages(Parsed, Opts);
   except
     on E: ENikError do
     begin
@@ -277,7 +277,7 @@ begin
     if (TargetPkg <> '') and (not ManifestDeclaresDepNameOrId(Parsed, TargetPkg)) then
       raise ENikError.CreateFmt('Dependency ''%s'' is not declared in %s.', [TargetPkg, ManifestPath]);
 
-    Res := FetchAllManifestPackages(Parsed, GetHostCpu, GetHostOs, Opts);
+    Res := FetchAllManifestPackages(Parsed, Opts);
   except
     on E: ENikError do
     begin

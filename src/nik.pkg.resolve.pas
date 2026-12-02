@@ -13,8 +13,9 @@ function ResolveProjectPackages(const AParsedRoot: TParsedManifest;
   const ATargetCpu, ATargetOs: string;
   const AOptions: TPackageResolveOptions): TPackageResolutionResult;
 
+// Resolves every combination of target, profile and test build the manifest can be built for and
+// writes their union to nik.lock (`nik pkg fetch` / `nik pkg update`).
 function FetchAllManifestPackages(const AParsedRoot: TParsedManifest;
-  const ATargetCpu, ATargetOs: string;
   const AOptions: TPackageResolveOptions): TPackageResolutionResult;
 
 implementation
@@ -64,8 +65,26 @@ type
   end;
   TRepoInspectionCache = array of TRepoInspectionCacheEntry;
 
+  TDownloadedArchive = record
+    Url: string;
+    Sha256: string;
+    CacheDir: string;
+  end;
+  TDownloadedArchiveArray = array of TDownloadedArchive;
+
+  // State shared by the resolutions of one command (several targets, profiles and rounds).
+  TResolveSession = record
+    LockView: TLockedPackageArray; // nik.lock entries a resolution may reuse
+    InspectCache: TRepoInspectionCache;
+    Archives: TDownloadedArchiveArray; // archive URLs downloaded without a known SHA-256
+    UpdateIds: TStringArray; // package ids named by 'nik pkg update <name>'
+  end;
+
 const
   MAX_MVS_PASSES = 64;
+  MAX_LOCK_ROUNDS = 16;
+  FETCH_TARGET_CPUS: array[0..5] of string = ('x86_64', 'aarch64', 'x86_64', 'aarch64', 'x86_64', 'aarch64');
+  FETCH_TARGET_OSES: array[0..5] of string = ('win64', 'win64', 'linux', 'linux', 'darwin', 'darwin');
 
 procedure AppendUniquePath(var APaths: TStringArray; const APath: string);
 var
@@ -350,28 +369,90 @@ begin
   Result := True;
 end;
 
-function ShouldUpdatePkg(const AOptions: TPackageResolveOptions;
-  const ADisplayName, APkgId: string): Boolean;
+// The name given to 'nik pkg update' is matched against the root manifest (UpdateIds), not against the
+// alias of whichever edge reached the package first.
+function ShouldUpdatePkg(const AOptions: TPackageResolveOptions; const AUpdateIds: TStringArray;
+  const APkgId: string): Boolean;
+var
+  I: Integer;
 begin
   if AOptions.UpdateAll then
     Exit(True);
   if Trim(AOptions.UpdateTargetName) = '' then
     Exit(False);
-  Result := SameText(ADisplayName, AOptions.UpdateTargetName) or
-            SameText(APkgId, AOptions.UpdateTargetName);
+  if SameText(APkgId, Trim(AOptions.UpdateTargetName)) then
+    Exit(True);
+  for I := 0 to High(AUpdateIds) do
+    if AUpdateIds[I] = APkgId then
+      Exit(True);
+  Result := False;
+end;
+
+function FindLockedArchive(const ALock: TLockedPackageArray; const AId: string;
+  out AEntry: TLockedPackage): Boolean;
+var
+  I: Integer;
+begin
+  AEntry := Default(TLockedPackage);
+  for I := 0 to High(ALock) do
+    if (ALock[I].Id = AId) and (ALock[I].Kind = lpkArchive) then
+    begin
+      AEntry := ALock[I];
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+function FindLockedGitRev(const ALock: TLockedPackageArray; const AId, ARevPrefix: string;
+  out AEntry: TLockedPackage): Boolean;
+var
+  I: Integer;
+begin
+  AEntry := Default(TLockedPackage);
+  for I := 0 to High(ALock) do
+    if (ALock[I].Id = AId) and (ALock[I].Kind = lpkGit) and
+       SameText(Copy(ALock[I].Rev, 1, Length(ARevPrefix)), ARevPrefix) then
+    begin
+      AEntry := ALock[I];
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+// nik.lock may hold several versions of a package (one per target or profile that needs it): reuse the
+// highest one that satisfies every requirement, so a lock never silently moves a package backwards.
+function FindReusableLockedGit(const ALock: TLockedPackageArray; const AReq: TAccumulatedGitReq;
+  out AEntry: TLockedPackage): Boolean;
+var
+  I: Integer;
+  NewVer, BestVer: TSemVer;
+begin
+  Result := False;
+  AEntry := Default(TLockedPackage);
+  for I := 0 to High(ALock) do
+  begin
+    if (ALock[I].Id <> AReq.PkgId) or (ALock[I].Kind <> lpkGit) or
+       (not SelectionSatisfiesAllOrigins(AReq, ALock[I].Version, ALock[I].Branch, ALock[I].Rev)) then
+      Continue;
+    if Result and
+       not (TryParseSemVer(ALock[I].Version, NewVer, True) and TryParseSemVer(AEntry.Version, BestVer, True) and
+            (CompareSemVer(NewVer, BestVer) > 0)) then
+      Continue;
+    AEntry := ALock[I];
+    Result := True;
+  end;
 end;
 
 function ResolveGitRequirement(var AReq: TAccumulatedGitReq;
-  const AExistingLock: TLockFile;
+  var ASession: TResolveSession;
   const AOptions: TPackageResolveOptions;
-  var AInspectCache: TRepoInspectionCache;
   var AMissingList: TStringArray): Boolean;
 var
   I: Integer;
   PinnedPrefix, PinnedBranch, CandidateCommit, ExpectedIntegrity: string;
   Constraints: TSemVerConstraintArray;
-  LockedEntry: TLockedPackage;
-  HasLock: Boolean;
+  LockedEntry, SameRevEntry: TLockedPackage;
+  HasLock, Updating: Boolean;
   RepoInfo: TGitRepoInspection;
   TagVers: TSemVerArray;
   ChosenVer: TSemVer;
@@ -421,12 +502,11 @@ begin
       'Conflicting commit pin and SemVer version constraint for ''%s'': %s',
       [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
 
-  HasLock := FindLockedPackageById(AExistingLock, AReq.PkgId, LockedEntry) and
-             (LockedEntry.Kind = lpkGit);
+  Updating := ShouldUpdatePkg(AOptions, ASession.UpdateIds, AReq.PkgId);
+  HasLock := FindReusableLockedGit(ASession.LockView, AReq, LockedEntry);
 
   // 1. Reuse nik.lock entry whenever valid and not explicitly updating this package
-  if HasLock and (not ShouldUpdatePkg(AOptions, AReq.DisplayName, AReq.PkgId)) and
-     SelectionSatisfiesAllOrigins(AReq, LockedEntry.Version, LockedEntry.Branch, LockedEntry.Rev) then
+  if HasLock and (not Updating) then
   begin
     if AOptions.Offline then
     begin
@@ -497,8 +577,8 @@ begin
   begin
     // A pin names an immutable commit: when nik.lock already records that commit, the tree must still
     // hash to the recorded integrity, otherwise `nik pkg update` would silently overwrite it.
-    if HasLock and SameText(Copy(LockedEntry.Rev, 1, Length(PinnedPrefix)), PinnedPrefix) then
-      ExpectedIntegrity := LockedEntry.Integrity;
+    if FindLockedGitRev(ASession.LockView, AReq.PkgId, PinnedPrefix, SameRevEntry) then
+      ExpectedIntegrity := SameRevEntry.Integrity;
     EnsureGitPackageCached(AReq.NormUrl, PinnedPrefix, ExpectedIntegrity,
       AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity);
     AReq.ChosenVersion := '';
@@ -507,7 +587,7 @@ begin
     Exit(True);
   end;
 
-  RepoInfo := GetCachedInspection(AReq.NormUrl, AInspectCache);
+  RepoInfo := GetCachedInspection(AReq.NormUrl, ASession.InspectCache);
 
   if PinnedBranch <> '' then
   begin
@@ -523,8 +603,8 @@ begin
       raise ENikError.CreateFmt(
         'Repository ''%s'' has no branch ''%s'' (run ''nik pkg info %s'' to list branches).',
         [AReq.NormUrl, PinnedBranch, AReq.NormUrl]);
-    if HasLock and SameText(LockedEntry.Rev, CandidateCommit) then
-      ExpectedIntegrity := LockedEntry.Integrity;
+    if FindLockedGitRev(ASession.LockView, AReq.PkgId, CandidateCommit, SameRevEntry) then
+      ExpectedIntegrity := SameRevEntry.Integrity;
     EnsureGitPackageCached(AReq.NormUrl, CandidateCommit, ExpectedIntegrity,
       AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity);
     AReq.ChosenVersion := '';
@@ -552,7 +632,7 @@ begin
   end;
 
   // On 'nik pkg update' pick latest matching tag; on normal MVS resolution pick minimal version satisfying all constraints
-  if ShouldUpdatePkg(AOptions, AReq.DisplayName, AReq.PkgId) then
+  if Updating then
   begin
     if not SelectLatestMatchingVersion(TagVers, Constraints, ChosenVer) then
       raise ENikError.CreateFmt(
@@ -582,8 +662,8 @@ begin
     raise ENikError.CreateFmt('Internal error: failed to locate commit SHA for tag %s in %s.',
       [ChosenVer.RawTag, AReq.NormUrl]);
 
-  if HasLock and SameText(LockedEntry.Rev, CandidateCommit) then
-    ExpectedIntegrity := LockedEntry.Integrity;
+  if FindLockedGitRev(ASession.LockView, AReq.PkgId, CandidateCommit, SameRevEntry) then
+    ExpectedIntegrity := SameRevEntry.Integrity;
 
   EnsureGitPackageCached(AReq.NormUrl, CandidateCommit, ExpectedIntegrity,
     AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity);
@@ -633,20 +713,81 @@ begin
     CollectDeclaredManifestPkgIds(AParsed.Profiles[I].Overlay, AParsed.ProjectDir, Result);
 end;
 
-function ExecuteGraphResolution(const AParsedRoot: TParsedManifest;
-  const ARootProjectDir, ARootDisplayName: string;
+function OverlayDeclaresDependencies(const AOverlay: TManifestOverlay): Boolean;
+begin
+  Result := AOverlay.HasDependencies and (Length(AOverlay.Dependencies) > 0);
+end;
+
+// True when the dependencies of a manifest differ between targets, profiles or (root only) test builds.
+function ManifestHasSectionDependencies(const AParsed: TParsedManifest; AWithTest: Boolean): Boolean;
+var
+  I: Integer;
+begin
+  if AWithTest and AParsed.HasTest and OverlayDeclaresDependencies(AParsed.Test) then
+    Exit(True);
+  for I := 0 to High(AParsed.Targets) do
+    if OverlayDeclaresDependencies(AParsed.Targets[I].Overlay) then
+      Exit(True);
+  for I := 0 to High(AParsed.Profiles) do
+    if OverlayDeclaresDependencies(AParsed.Profiles[I].Overlay) then
+      Exit(True);
+  Result := False;
+end;
+
+// A dependency is resolved with the profile of the build when it knows that profile (built-in or
+// declared), otherwise with 'debug'.
+function DependencyProfileName(const AParsed: TParsedManifest; const ARootProfile: string): string;
+var
+  I: Integer;
+begin
+  Result := Trim(ARootProfile);
+  if (Result = '') or SameText(Result, 'debug') or SameText(Result, 'release') then
+  begin
+    if Result = '' then
+      Result := 'debug';
+    Exit;
+  end;
+  for I := 0 to High(AParsed.Profiles) do
+    if SameText(AParsed.Profiles[I].Name, Result) then
+      Exit(AParsed.Profiles[I].Name);
+  Result := 'debug';
+end;
+
+function SameLockKey(const A, B: TLockedPackage): Boolean;
+begin
+  Result := (A.Id = B.Id) and (A.Kind = B.Kind) and (A.Rev = B.Rev) and (A.Sha256 = B.Sha256);
+end;
+
+procedure AppendLockedPackage(var AList: TLockedPackageArray; const AEntry: TLockedPackage);
+var
+  N: Integer;
+begin
+  N := Length(AList);
+  SetLength(AList, N + 1);
+  AList[N] := AEntry;
+end;
+
+procedure AppendLockedPackages(var AList: TLockedPackageArray; const AEntries: TLockedPackageArray);
+var
+  I: Integer;
+begin
+  for I := 0 to High(AEntries) do
+    AppendLockedPackage(AList, AEntries[I]);
+end;
+
+function ResolveGraph(var ASession: TResolveSession;
+  const ARootProjectDir, ARootDisplayName, AProfileName: string;
   const ADirectDeps: TDependencySpecArray;
+  const AOverrides: TLocalOverrideArray;
   const ATargetCpu, ATargetOs: string;
   const AOptions: TPackageResolveOptions;
-  APreserveOtherRootSectionsInLock: Boolean): TPackageResolutionResult;
+  out ADesiredLocks: TLockedPackageArray;
+  out ADependsOnSections: Boolean): TPackageResolutionResult;
 var
-  ExistingLock: TLockFile;
-  Overrides: TLocalOverrideArray;
   GitTable: TAccumulatedGitReqArray;
-  InspectCache: TRepoInspectionCache;
   DesiredLocks: TLockedPackageArray;
   ResolvedList: TResolvedPackageArray;
-  VisitedKeys, ActiveStack, DeclaredRootIds: TStringArray;
+  VisitedKeys, ActiveStack: TStringArray;
   NeedsRestart: Boolean;
   PassNo, I: Integer;
 
@@ -709,6 +850,33 @@ var
     DesiredLocks[N] := AEntry;
   end;
 
+  function FindDownloadedArchive(const AUrl: string; out ASha, ADir: string): Boolean;
+  var
+    K: Integer;
+  begin
+    for K := 0 to High(ASession.Archives) do
+      if ASession.Archives[K].Url = AUrl then
+      begin
+        ASha := ASession.Archives[K].Sha256;
+        ADir := ASession.Archives[K].CacheDir;
+        Exit(True);
+      end;
+    ASha := '';
+    ADir := '';
+    Result := False;
+  end;
+
+  procedure RememberDownloadedArchive(const AUrl, ASha, ADir: string);
+  var
+    N: Integer;
+  begin
+    N := Length(ASession.Archives);
+    SetLength(ASession.Archives, N + 1);
+    ASession.Archives[N].Url := AUrl;
+    ASession.Archives[N].Sha256 := ASha;
+    ASession.Archives[N].CacheDir := ADir;
+  end;
+
   procedure VisitDependencyEdge(const AOwnerDir, AChainPrefix: string;
     const ADep: TDependencySpec; AIsDirect, AWasOverridden: Boolean); forward;
 
@@ -753,7 +921,8 @@ var
         begin
           try
             PkgParsed := LoadManifestFile(PkgManifestPath);
-            PkgCfg := ResolveManifestConfig(PkgParsed, 'debug', ATargetCpu, ATargetOs, False, False, False);
+            PkgCfg := ResolveManifestConfig(PkgParsed, DependencyProfileName(PkgParsed, AProfileName),
+              ATargetCpu, ATargetOs, False, False, False);
           except
             HasPkgManifest := False;
           end;
@@ -761,8 +930,11 @@ var
         else
         begin
           PkgParsed := LoadManifestFile(PkgManifestPath);
-          PkgCfg := ResolveManifestConfig(PkgParsed, 'debug', ATargetCpu, ATargetOs, False, False, False);
+          PkgCfg := ResolveManifestConfig(PkgParsed, DependencyProfileName(PkgParsed, AProfileName),
+            ATargetCpu, ATargetOs, False, False, False);
         end;
+        if HasPkgManifest and ManifestHasSectionDependencies(PkgParsed, False) then
+          ADependsOnSections := True;
       end;
 
       // Traverse transitive dependencies first (topological order: leaf packages registered cleanly)
@@ -851,7 +1023,7 @@ var
     OverrideHit: TLocalOverrideEntry;
     SubSpec: TDependencySpec;
     ReqIdx: Integer;
-    WasChosen: Boolean;
+    WasChosen, Refresh: Boolean;
     PrevRev: string;
     LockedArch, NewLock: TLockedPackage;
     HasLockArch: Boolean;
@@ -895,7 +1067,7 @@ var
         begin
           LocalBase := ResolveRelativePath(AOwnerDir, ADep.Path);
           PkgId := FormatArchiveRelOrAbsId(ARootProjectDir, AOwnerDir, ADep.Path, ADep.Subpath);
-          HasLockArch := FindLockedPackageById(ExistingLock, PkgId, LockedArch) and (LockedArch.Kind = lpkArchive);
+          HasLockArch := FindLockedArchive(ASession.LockView, PkgId, LockedArch);
 
           ExpectedSha := ADep.Sha256;
           if (ExpectedSha = '') and AOptions.Locked then
@@ -954,7 +1126,7 @@ var
       dskArchiveUrl:
         begin
           PkgId := BuildArchivePkgId(ADep.Url, ADep.Subpath);
-          if (not AWasOverridden) and FindLocalOverride(Overrides, PkgId, ADep.Url, OverrideHit) then
+          if (not AWasOverridden) and FindLocalOverride(AOverrides, PkgId, ADep.Url, OverrideHit) then
           begin
             SubSpec := OverrideHit.OverrideSpec;
             SubSpec.Name := ADep.Name;
@@ -964,8 +1136,13 @@ var
             Exit;
           end;
 
-          HasLockArch := FindLockedPackageById(ExistingLock, PkgId, LockedArch) and (LockedArch.Kind = lpkArchive);
+          HasLockArch := FindLockedArchive(ASession.LockView, PkgId, LockedArch);
           ExpectedSha := ADep.Sha256;
+          // Without a sha256 in nik.yaml the lock pins the archive; 'nik pkg update' downloads it again.
+          Refresh := (ExpectedSha = '') and (not AOptions.Locked) and (not AOptions.Offline) and
+                     ShouldUpdatePkg(AOptions, ASession.UpdateIds, PkgId);
+          if Refresh then
+            HasLockArch := False;
           if ExpectedSha = '' then
           begin
             if HasLockArch then
@@ -997,8 +1174,14 @@ var
                 'Archive dependency ''%s'' (%s) is not cached locally (offline mode). Run ''nik pkg fetch'' while online.',
                 [ADep.Name, PkgId]);
           end
-          else
-            EnsureArchivePackageCached(ADep.Url, False, ExpectedSha, ActualSha, CacheDir);
+          else if ExpectedSha <> '' then
+            EnsureArchivePackageCached(ADep.Url, False, ExpectedSha, ActualSha, CacheDir)
+          else if not FindDownloadedArchive(ADep.Url, ActualSha, CacheDir) then
+          begin
+            // Download once per command, even when several targets or rounds need the archive.
+            EnsureArchivePackageCached(ADep.Url, False, '', ActualSha, CacheDir);
+            RememberDownloadedArchive(ADep.Url, ActualSha, CacheDir);
+          end;
 
           if ADep.Subpath <> '' then
             EffectiveDir := JoinPath(CacheDir, ADep.Subpath)
@@ -1035,7 +1218,7 @@ var
       dskGitRepo:
         begin
           PkgId := BuildGitPkgId(ADep.Url, ADep.Subpath);
-          if (not AWasOverridden) and FindLocalOverride(Overrides, PkgId, ADep.Url, OverrideHit) then
+          if (not AWasOverridden) and FindLocalOverride(AOverrides, PkgId, ADep.Url, OverrideHit) then
           begin
             SubSpec := OverrideHit.OverrideSpec;
             SubSpec.Name := ADep.Name;
@@ -1056,13 +1239,13 @@ var
                     GitTable[ReqIdx].ChosenVersion, GitTable[ReqIdx].ChosenBranch,
                     GitTable[ReqIdx].ChosenRev40)) then
           begin
-            if not ResolveGitRequirement(GitTable[ReqIdx], ExistingLock, AOptions,
-                     InspectCache, Result.MissingPackages) then
+            if not ResolveGitRequirement(GitTable[ReqIdx], ASession, AOptions, Result.MissingPackages) then
               Exit; // SoftMissingForLsp recorded missing package
 
-            if WasChosen and (GitTable[ReqIdx].ChosenRev40 <> PrevRev) then
+            if WasChosen and (GitTable[ReqIdx].ChosenRev40 <> PrevRev) and VisitedContains(PkgId) then
             begin
-              // Newly discovered transitive constraint upgraded an already-traversed package; restart MVS pass!
+              // The package was already traversed in this pass with the old version: its dependencies
+              // were registered from the wrong manifest, so start the pass again.
               NeedsRestart := True;
               Exit;
             end;
@@ -1111,30 +1294,9 @@ var
 
 begin
   Result := Default(TPackageResolutionResult);
-  if Length(ADirectDeps) = 0 then
-  begin
-    // Still prune stale nik.lock if no remote deps remain anywhere in nik.yaml!
-    ExistingLock := LoadLockFile(ARootProjectDir);
-    if ExistingLock.ExistsOnDisk then
-    begin
-      DeclaredRootIds := CollectAllDeclaredRemoteIdsInParsed(AParsedRoot);
-      if Length(DeclaredRootIds) = 0 then
-      begin
-        if AOptions.Locked and (Length(ExistingLock.Packages) > 0) then
-          raise ENikError.Create('nik.lock contains stale packages that are no longer in nik.yaml (--locked).');
-        if AOptions.AllowLockWrite and (not AOptions.Locked) then
-          Result.LockUpdated := SyncLockFileOnDisk(ARootProjectDir, nil);
-      end;
-    end;
-    Exit;
-  end;
-
-  ExistingLock := LoadLockFile(ARootProjectDir);
-  Overrides := nil;
-  CollectOverridesFromRootDeps(ARootProjectDir, ADirectDeps, Overrides);
-
+  ADesiredLocks := nil;
+  ADependsOnSections := False;
   GitTable := nil;
-  InspectCache := nil;
 
   for PassNo := 1 to MAX_MVS_PASSES do
   begin
@@ -1150,6 +1312,10 @@ begin
     ResolvedList := nil;
     VisitedKeys := nil;
     ActiveStack := nil;
+    // Requirements are collected again in every pass: a package version replaced in an earlier pass must
+    // not leave its constraints behind. The chosen versions stay, so a pass never moves a package back.
+    for I := 0 to High(GitTable) do
+      GitTable[I].Origins := nil;
 
     for I := 0 to High(ADirectDeps) do
     begin
@@ -1172,25 +1338,83 @@ begin
   end;
 
   Result.Packages := ResolvedList;
+  ADesiredLocks := DesiredLocks;
+end;
+
+function RootDisplayName(const AName, AProjectDir: string): string;
+begin
+  Result := Trim(AName);
+  if Result = '' then
+    Result := ExtractFileName(ExcludeTrailingPathDelimiter(AProjectDir));
+  if Result = '' then
+    Result := 'project';
+end;
+
+function ResolveProjectPackages(const AParsedRoot: TParsedManifest;
+  const AResolvedRoot: TResolvedManifest;
+  const ATargetCpu, ATargetOs: string;
+  const AOptions: TPackageResolveOptions): TPackageResolutionResult;
+var
+  RootDir: string;
+  ExistingLock: TLockFile;
+  Session: TResolveSession;
+  Overrides: TLocalOverrideArray;
+  DesiredLocks: TLockedPackageArray;
+  DeclaredRootIds: TStringArray;
+  DependsOnSections, Found, SameId: Boolean;
+  I, J: Integer;
+begin
+  RootDir := AResolvedRoot.ProjectDir;
+  ExistingLock := LoadLockFile(RootDir);
+  if Length(AResolvedRoot.Dependencies) = 0 then
+  begin
+    Result := Default(TPackageResolutionResult);
+    // Still prune stale nik.lock if no remote deps remain anywhere in nik.yaml!
+    if ExistingLock.ExistsOnDisk then
+    begin
+      DeclaredRootIds := CollectAllDeclaredRemoteIdsInParsed(AParsedRoot);
+      if Length(DeclaredRootIds) = 0 then
+      begin
+        if AOptions.Locked and (Length(ExistingLock.Packages) > 0) then
+          raise ENikError.Create('nik.lock contains stale packages that are no longer in nik.yaml (--locked).');
+        if AOptions.AllowLockWrite and (not AOptions.Locked) then
+          Result.LockUpdated := SyncLockFileOnDisk(RootDir, nil);
+      end;
+    end;
+    Exit;
+  end;
+
+  Session := Default(TResolveSession);
+  Session.LockView := ExistingLock.Packages;
+  Overrides := nil;
+  CollectOverridesFromRootDeps(RootDir, AResolvedRoot.Dependencies, Overrides);
+  Result := ResolveGraph(Session, RootDir, RootDisplayName(AResolvedRoot.ProjectName, RootDir),
+    AResolvedRoot.ProfileName, AResolvedRoot.Dependencies, Overrides, ATargetCpu, ATargetOs, AOptions,
+    DesiredLocks, DependsOnSections);
+  DependsOnSections := DependsOnSections or ManifestHasSectionDependencies(AParsedRoot, True);
 
   // A build resolves only the active target, but nik.lock covers every manifest overlay (other OS
   // targets, profiles, test.dependencies). The lock is a flat list without edges, so an entry cannot be
   // attributed to a section; keep every entry this closure did not produce, including the transitive
-  // packages of other targets (dropping them made `--locked` builds on another OS fail). Entries that
-  // nothing needs any more are pruned by `nik pkg fetch`, which resolves all sections.
-  if APreserveOtherRootSectionsInLock and ExistingLock.ExistsOnDisk then
+  // packages of other targets (dropping them made `--locked` builds on another OS fail). Another version
+  // of a package this build uses is kept only when the dependencies differ between sections, otherwise
+  // it is the version this build replaced. Entries that nothing needs any more are pruned by
+  // `nik pkg fetch`, which resolves all sections.
+  if ExistingLock.ExistsOnDisk then
   begin
     for I := 0 to High(ExistingLock.Packages) do
     begin
-      NeedsRestart := False;
-      for PassNo := 0 to High(DesiredLocks) do
-        if DesiredLocks[PassNo].Id = ExistingLock.Packages[I].Id then
+      Found := False;
+      SameId := False;
+      for J := 0 to High(DesiredLocks) do
+        if DesiredLocks[J].Id = ExistingLock.Packages[I].Id then
         begin
-          NeedsRestart := True;
-          Break;
+          SameId := True;
+          if SameLockKey(DesiredLocks[J], ExistingLock.Packages[I]) then
+            Found := True;
         end;
-      if not NeedsRestart then
-        RecordDesiredLock(ExistingLock.Packages[I]);
+      if (not Found) and ((not SameId) or (DependsOnSections and (ExistingLock.Packages[I].Kind = lpkGit))) then
+        AppendLockedPackage(DesiredLocks, ExistingLock.Packages[I]);
     end;
   end;
 
@@ -1199,134 +1423,225 @@ begin
     if (Length(DesiredLocks) > 0) and (not ExistingLock.ExistsOnDisk) then
       raise ENikError.Create('nik.lock does not exist (--locked requires a committed nik.lock).');
 
-    if APreserveOtherRootSectionsInLock then
+    // Every package required by this target must match nik.lock identically
+    for I := 0 to High(DesiredLocks) do
     begin
-      // Every package required by this target must match nik.lock identically
-      for I := 0 to High(DesiredLocks) do
-      begin
-        NeedsRestart := False;
-        for PassNo := 0 to High(ExistingLock.Packages) do
-          if (ExistingLock.Packages[PassNo].Id = DesiredLocks[I].Id) and
-             (ExistingLock.Packages[PassNo].Kind = DesiredLocks[I].Kind) and
-             (ExistingLock.Packages[PassNo].Rev = DesiredLocks[I].Rev) and
-             (ExistingLock.Packages[PassNo].Integrity = DesiredLocks[I].Integrity) and
-             (ExistingLock.Packages[PassNo].Sha256 = DesiredLocks[I].Sha256) then
-          begin
-            NeedsRestart := True;
-            Break;
-          end;
-        if not NeedsRestart then
-          raise ENikError.CreateFmt(
-            'nik.lock is out of sync for ''%s'' (--locked). Run ''nik pkg fetch'' to update nik.lock.',
-            [DesiredLocks[I].Id]);
+      Found := False;
+      for J := 0 to High(ExistingLock.Packages) do
+        if SameLockKey(ExistingLock.Packages[J], DesiredLocks[I]) and
+           (ExistingLock.Packages[J].Integrity = DesiredLocks[I].Integrity) then
+        begin
+          Found := True;
+          Break;
+        end;
+      if not Found then
+        raise ENikError.CreateFmt(
+          'nik.lock is out of sync for ''%s'' (--locked). Run ''nik pkg fetch'' to update nik.lock.',
+          [DesiredLocks[I].Id]);
+    end;
+  end
+  else if AOptions.AllowLockWrite and (Length(Result.MissingPackages) = 0) then
+    Result.LockUpdated := SyncLockFileOnDisk(RootDir, DesiredLocks);
+
+  if FileExists(JoinPath(RootDir, NIK_LOCK_FILENAME)) then
+    AppendUniquePath(Result.ManifestFiles, ExpandFileName(JoinPath(RootDir, NIK_LOCK_FILENAME)));
+end;
+
+// Package ids of the root dependencies (any section) that 'nik pkg update <name>' names, by alias, URL or id.
+function CollectUpdateTargetIds(const AParsed: TParsedManifest; const AName: string): TStringArray;
+
+  procedure CollectFrom(const AOverlay: TManifestOverlay);
+  var
+    I: Integer;
+    Dep: TDependencySpec;
+    Id: string;
+  begin
+    if not AOverlay.HasDependencies then
+      Exit;
+    for I := 0 to High(AOverlay.Dependencies) do
+    begin
+      Dep := AOverlay.Dependencies[I];
+      case Dep.Kind of
+        dskGitRepo:
+          Id := BuildGitPkgId(Dep.Url, Dep.Subpath);
+        dskArchiveUrl:
+          Id := BuildArchivePkgId(Dep.Url, Dep.Subpath);
+        dskLocalArchive:
+          Id := FormatArchiveRelOrAbsId(AParsed.ProjectDir, AParsed.ProjectDir, Dep.Path, Dep.Subpath);
+        dskLocalPath:
+          Id := ''; // local directories are not locked
+      else
+        raise ENikError.Create('Internal error: unexpected TDependencySourceKind.');
       end;
-    end
-    else if not LockedPackageSetsMatch(ExistingLock.Packages, DesiredLocks) then
+      if (Id <> '') and (SameText(Dep.Name, AName) or ((Dep.Url <> '') and SameText(Dep.Url, AName)) or
+         SameText(Id, AName)) then
+        AppendUniqueStr(Result, Id, False);
+    end;
+  end;
+
+var
+  I: Integer;
+begin
+  Result := nil;
+  if Trim(AName) = '' then
+    Exit;
+  CollectFrom(AParsed.Base);
+  if AParsed.HasTest then
+    CollectFrom(AParsed.Test);
+  for I := 0 to High(AParsed.Targets) do
+    CollectFrom(AParsed.Targets[I].Overlay);
+  for I := 0 to High(AParsed.Profiles) do
+    CollectFrom(AParsed.Profiles[I].Overlay);
+end;
+
+function SameResolvedPackage(const A, B: TResolvedPackage): Boolean;
+begin
+  Result := (A.Id = B.Id) and (A.Rev = B.Rev) and (A.IntegrityOrSha256 = B.IntegrityOrSha256) and
+            SameNodeKey(A.RootDir, B.RootDir);
+end;
+
+// Every target, profile and test build is resolved on its own, exactly as 'nik build' resolves it
+// (an overlay replaces a dependency of the same name, dependencies resolve their manifests for that
+// target and profile); nik.lock holds the union. Resolutions reuse the entries chosen so far, so a
+// package gets one version wherever its constraints allow. The rounds repeat until the union no longer
+// changes: a lock written by 'nik pkg fetch' is what every build selects again, and a second fetch keeps it.
+function FetchAllManifestPackages(const AParsedRoot: TParsedManifest;
+  const AOptions: TPackageResolveOptions): TPackageResolutionResult;
+var
+  ExistingLock: TLockFile;
+  Session: TResolveSession;
+  View, Union: TLockedPackageArray;
+  Profiles: TStringArray;
+  RootName: string;
+  RootDependsOnSections, AllSame: Boolean;
+  Round, TestNo, ProfileNo, TargetNo, I: Integer;
+
+  procedure ResolveContext(const AProfileName, ATargetCpu, ATargetOs: string; AForTest: Boolean);
+  var
+    RootCfg: TResolvedManifest;
+    Overrides: TLocalOverrideArray;
+    Res: TPackageResolutionResult;
+    Desired: TLockedPackageArray;
+    Dependent, Known: Boolean;
+    K, M: Integer;
+  begin
+    RootCfg := ResolveManifestConfig(AParsedRoot, AProfileName, ATargetCpu, ATargetOs, AForTest, False, False);
+    if Length(RootCfg.Dependencies) = 0 then
+    begin
+      AllSame := not RootDependsOnSections;
+      Exit;
+    end;
+
+    Session.LockView := nil;
+    AppendLockedPackages(Session.LockView, Union);
+    AppendLockedPackages(Session.LockView, View);
+    Overrides := nil;
+    CollectOverridesFromRootDeps(AParsedRoot.ProjectDir, RootCfg.Dependencies, Overrides);
+    Res := ResolveGraph(Session, AParsedRoot.ProjectDir, RootName, RootCfg.ProfileName, RootCfg.Dependencies,
+      Overrides, ATargetCpu, ATargetOs, AOptions, Desired, Dependent);
+    AllSame := not (RootDependsOnSections or Dependent);
+
+    for K := 0 to High(Desired) do
+    begin
+      Known := False;
+      for M := 0 to High(Union) do
+        if LockedPackageEquals(Union[M], Desired[K]) then
+        begin
+          Known := True;
+          Break;
+        end;
+      if not Known then
+        AppendLockedPackage(Union, Desired[K]);
+    end;
+
+    for K := 0 to High(Res.Packages) do
+    begin
+      Known := False;
+      for M := 0 to High(Result.Packages) do
+        if SameResolvedPackage(Result.Packages[M], Res.Packages[K]) then
+        begin
+          Known := True;
+          if Res.Packages[K].Direct then
+            Result.Packages[M].Direct := True;
+          Break;
+        end;
+      if not Known then
+      begin
+        SetLength(Result.Packages, Length(Result.Packages) + 1);
+        Result.Packages[High(Result.Packages)] := Res.Packages[K];
+      end;
+    end;
+    for K := 0 to High(Res.MissingPackages) do
+      AppendUniqueStr(Result.MissingPackages, Res.MissingPackages[K], False);
+    for K := 0 to High(Res.ManifestFiles) do
+      AppendUniquePath(Result.ManifestFiles, Res.ManifestFiles[K]);
+  end;
+
+begin
+  Result := Default(TPackageResolutionResult);
+  if AParsedRoot.Base.HasName then
+    RootName := RootDisplayName(AParsedRoot.Base.Name, AParsedRoot.ProjectDir)
+  else
+    RootName := RootDisplayName('', AParsedRoot.ProjectDir);
+
+  ExistingLock := LoadLockFile(AParsedRoot.ProjectDir);
+  Session := Default(TResolveSession);
+  if not AOptions.UpdateAll then
+    Session.UpdateIds := CollectUpdateTargetIds(AParsedRoot, Trim(AOptions.UpdateTargetName));
+  RootDependsOnSections := ManifestHasSectionDependencies(AParsedRoot, True);
+
+  Profiles := nil;
+  AppendUniqueStr(Profiles, 'debug', True);
+  AppendUniqueStr(Profiles, 'release', True);
+  for I := 0 to High(AParsedRoot.Profiles) do
+    AppendUniqueStr(Profiles, AParsedRoot.Profiles[I].Name, True);
+
+  View := ExistingLock.Packages;
+  Union := nil;
+  for Round := 1 to MAX_LOCK_ROUNDS do
+  begin
+    Union := nil;
+    Result.Packages := nil;
+    Result.MissingPackages := nil;
+    Result.ManifestFiles := nil;
+    AllSame := False;
+    for TestNo := 0 to Ord(AParsedRoot.HasTest) do
+    begin
+      for ProfileNo := 0 to High(Profiles) do
+      begin
+        for TargetNo := Low(FETCH_TARGET_CPUS) to High(FETCH_TARGET_CPUS) do
+        begin
+          ResolveContext(Profiles[ProfileNo], FETCH_TARGET_CPUS[TargetNo], FETCH_TARGET_OSES[TargetNo], TestNo = 1);
+          // Without section-specific dependencies anywhere in the graph every build resolves the same
+          if AllSame then
+            Break;
+        end;
+        if AllSame then
+          Break;
+      end;
+      if AllSame then
+        Break;
+    end;
+
+    if AOptions.Locked or (Length(Result.MissingPackages) > 0) or LockedPackageSetsMatch(View, Union) then
+      Break;
+    if Round = MAX_LOCK_ROUNDS then
+      raise ENikError.CreateFmt('Dependency resolution did not settle after %d rounds.', [MAX_LOCK_ROUNDS]);
+    View := Union;
+  end;
+
+  if AOptions.Locked then
+  begin
+    if (Length(Union) > 0) and (not ExistingLock.ExistsOnDisk) then
+      raise ENikError.Create('nik.lock does not exist (--locked requires a committed nik.lock).');
+    if not LockedPackageSetsMatch(ExistingLock.Packages, Union) then
       raise ENikError.Create('nik.lock is out of sync with nik.yaml (--locked). Run ''nik pkg fetch'' to update nik.lock.');
   end
   else if AOptions.AllowLockWrite and (Length(Result.MissingPackages) = 0) then
-  begin
-    Result.LockUpdated := SyncLockFileOnDisk(ARootProjectDir, DesiredLocks);
-  end;
+    Result.LockUpdated := SyncLockFileOnDisk(AParsedRoot.ProjectDir, Union);
 
-  if FileExists(JoinPath(ARootProjectDir, NIK_LOCK_FILENAME)) then
-    AppendUniquePath(Result.ManifestFiles, ExpandFileName(JoinPath(ARootProjectDir, NIK_LOCK_FILENAME)));
-end;
-
-function ResolveProjectPackages(const AParsedRoot: TParsedManifest;
-  const AResolvedRoot: TResolvedManifest;
-  const ATargetCpu, ATargetOs: string;
-  const AOptions: TPackageResolveOptions): TPackageResolutionResult;
-var
-  RootName: string;
-begin
-  RootName := Trim(AResolvedRoot.ProjectName);
-  if RootName = '' then
-    RootName := ExtractFileName(ExcludeTrailingPathDelimiter(AResolvedRoot.ProjectDir));
-  if RootName = '' then
-    RootName := 'project';
-
-  Result := ExecuteGraphResolution(
-    AParsedRoot,
-    AResolvedRoot.ProjectDir,
-    RootName,
-    AResolvedRoot.Dependencies,
-    ATargetCpu,
-    ATargetOs,
-    AOptions,
-    True
-  );
-end;
-
-procedure MergeAllSectionDeps(var ACombined: TDependencySpecArray; const ASectionDeps: TDependencySpecArray);
-var
-  I, J, N: Integer;
-  Duplicate: Boolean;
-begin
-  for I := 0 to High(ASectionDeps) do
-  begin
-    Duplicate := False;
-    for J := 0 to High(ACombined) do
-    begin
-      if SameText(ACombined[J].Name, ASectionDeps[I].Name) and
-         (ACombined[J].Kind = ASectionDeps[I].Kind) and
-         (ACombined[J].Url = ASectionDeps[I].Url) and
-         (ACombined[J].Path = ASectionDeps[I].Path) and
-         (ACombined[J].Subpath = ASectionDeps[I].Subpath) and
-         (ACombined[J].VersionSpec = ASectionDeps[I].VersionSpec) and
-         (ACombined[J].Rev = ASectionDeps[I].Rev) and
-         (ACombined[J].Branch = ASectionDeps[I].Branch) then
-      begin
-        Duplicate := True;
-        Break;
-      end;
-    end;
-    if not Duplicate then
-    begin
-      N := Length(ACombined);
-      SetLength(ACombined, N + 1);
-      ACombined[N] := ASectionDeps[I];
-    end;
-  end;
-end;
-
-function FetchAllManifestPackages(const AParsedRoot: TParsedManifest;
-  const ATargetCpu, ATargetOs: string;
-  const AOptions: TPackageResolveOptions): TPackageResolutionResult;
-var
-  CombinedDeps: TDependencySpecArray;
-  RootName: string;
-  I: Integer;
-begin
-  CombinedDeps := nil;
-  if AParsedRoot.Base.HasDependencies then
-    MergeAllSectionDeps(CombinedDeps, AParsedRoot.Base.Dependencies);
-  if AParsedRoot.HasTest and AParsedRoot.Test.HasDependencies then
-    MergeAllSectionDeps(CombinedDeps, AParsedRoot.Test.Dependencies);
-  for I := 0 to High(AParsedRoot.Targets) do
-    if AParsedRoot.Targets[I].Overlay.HasDependencies then
-      MergeAllSectionDeps(CombinedDeps, AParsedRoot.Targets[I].Overlay.Dependencies);
-  for I := 0 to High(AParsedRoot.Profiles) do
-    if AParsedRoot.Profiles[I].Overlay.HasDependencies then
-      MergeAllSectionDeps(CombinedDeps, AParsedRoot.Profiles[I].Overlay.Dependencies);
-
-  if AParsedRoot.Base.HasName and (Trim(AParsedRoot.Base.Name) <> '') then
-    RootName := Trim(AParsedRoot.Base.Name)
-  else
-    RootName := ExtractFileName(ExcludeTrailingPathDelimiter(AParsedRoot.ProjectDir));
-  if RootName = '' then
-    RootName := 'project';
-
-  Result := ExecuteGraphResolution(
-    AParsedRoot,
-    AParsedRoot.ProjectDir,
-    RootName,
-    CombinedDeps,
-    ATargetCpu,
-    ATargetOs,
-    AOptions,
-    False
-  );
+  if FileExists(JoinPath(AParsedRoot.ProjectDir, NIK_LOCK_FILENAME)) then
+    AppendUniquePath(Result.ManifestFiles, ExpandFileName(JoinPath(AParsedRoot.ProjectDir, NIK_LOCK_FILENAME)));
 end;
 
 end.

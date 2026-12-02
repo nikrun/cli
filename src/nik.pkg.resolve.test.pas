@@ -1,0 +1,420 @@
+unit nik.pkg.resolve.test;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  SysUtils, Classes, fpcunit, testregistry;
+
+type
+  // Resolves against local Git repositories (file:// URLs) and a local .zip archive; skipped without git.
+  TPkgResolveTests = class(TTestCase)
+  private
+    function NewProjectDir(const Name, ManifestText: string): string;
+    function Fetch(const ProjectDir: string; Locked: Boolean; const UpdateName: string;
+      UpdateAll: Boolean): Boolean;
+    procedure ResolveLocked(const ProjectDir, ProfileName, TargetCpu, TargetOs: string);
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestSupersededVersionDropsItsConstraints;
+    procedure TestFetchTreatsTargetSectionsAsAlternatives;
+    procedure TestFetchLocksTransitiveDependenciesOfOtherTargets;
+    procedure TestTransitiveManifestUsesBuildProfile;
+    procedure TestUpdateByRootNameAfterTransitiveAlias;
+    procedure TestUpdateRefreshesArchiveUrl;
+  end;
+
+implementation
+
+uses
+  Process, Zipper,
+  nik.types, nik.fs, nik.paths, nik.manifest.types, nik.manifest.io, nik.manifest.resolve,
+  nik.pkg.types, nik.pkg.lock, nik.pkg.resolve;
+
+const
+  {$IFDEF WINDOWS}
+  OtherOsSelector = 'linux';
+  OtherOs = 'linux';
+  HostOs = 'win64';
+  {$ELSE}
+  OtherOsSelector = 'windows';
+  OtherOs = 'win64';
+  {$IFDEF DARWIN}
+  HostOs = 'darwin';
+  {$ELSE}
+  HostOs = 'linux';
+  {$ENDIF}
+  {$ENDIF}
+
+var
+  GFixtureDir: string = '';
+  GGitMissing: Boolean = False;
+  GCoreUrl, GAppUrl, GBumpUrl, GMidUrl, GPlatUrl: string;
+  GProjectCounter: Integer = 0;
+
+function FileUrl(const Dir: string): string;
+var
+  Norm: string;
+begin
+  Norm := StringReplace(ExpandFileName(Dir), '\', '/', [rfReplaceAll]);
+  if (Length(Norm) >= 2) and (Norm[2] = ':') then
+    Result := 'file:///' + LowerCase(Norm[1]) + Copy(Norm, 2, MaxInt)
+  else
+    Result := 'file://' + Norm;
+end;
+
+procedure RunGit(const Dir: string; const Args: array of string);
+var
+  Proc: TProcess;
+  Output: TStringStream;
+  Buf: array[0..4095] of Byte;
+  N, I: Integer;
+begin
+  Proc := TProcess.Create(nil);
+  Output := TStringStream.Create('');
+  try
+    Proc.Executable := FindExecutableInPath('git');
+    Proc.Parameters.Add('-C');
+    Proc.Parameters.Add(Dir);
+    Proc.Parameters.Add('-c');
+    Proc.Parameters.Add('user.name=NikTest');
+    Proc.Parameters.Add('-c');
+    Proc.Parameters.Add('user.email=test@nikrun.dev');
+    Proc.Parameters.Add('-c');
+    Proc.Parameters.Add('commit.gpgsign=false');
+    Proc.Parameters.Add('-c');
+    Proc.Parameters.Add('tag.gpgSign=false');
+    for I := Low(Args) to High(Args) do
+      Proc.Parameters.Add(Args[I]);
+    Proc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
+    Proc.Execute;
+    repeat
+      N := Proc.Output.Read(Buf[0], SizeOf(Buf));
+      if N > 0 then
+        Output.WriteBuffer(Buf[0], N);
+    until (N <= 0) and (not Proc.Running);
+    Proc.WaitOnExit;
+    if Proc.ExitStatus <> 0 then
+      raise Exception.CreateFmt('git %s failed in %s: %s', [Args[0], Dir, Output.DataString]);
+  finally
+    Output.Free;
+    Proc.Free;
+  end;
+end;
+
+procedure CommitAndTag(const Dir, Tag: string);
+begin
+  RunGit(Dir, ['add', '.']);
+  RunGit(Dir, ['commit', '-q', '-m', 'Release ' + Tag]);
+  RunGit(Dir, ['tag', Tag]);
+end;
+
+function NewRepo(const Name: string): string;
+begin
+  Result := JoinPath(JoinPath(GFixtureDir, 'repos'), Name);
+  EnsureDirExists(Result);
+  RunGit(Result, ['init', '-q', '-b', 'main']);
+end;
+
+procedure WritePackage(const RepoDir, Name, DepsText: string);
+var
+  Text: string;
+begin
+  Text := 'package:' + LineEnding + '  name: ' + Name + LineEnding;
+  if DepsText <> '' then
+    Text := Text + DepsText;
+  WriteFileTextUtf8(JoinPath(RepoDir, 'nik.yaml'), Text);
+end;
+
+// core: v1.0.0, v1.0.1, v2.0.0
+// app:  v1.0.0 needs core ^1.0.0, v1.1.0 needs core ^2.0.0
+// bump: v1.0.0 needs app ^1.1.0
+// mid:  v1.0.0 needs core ^1.0.0 under the alias core-lib
+// plat: v1.0.0 needs core ^1.0.0 on the other OS and mid ^1.0.0 in the release profile
+procedure EnsureFixtures;
+var
+  Repo: string;
+begin
+  if (GFixtureDir <> '') or GGitMissing then
+    Exit;
+  if FindExecutableInPath('git') = '' then
+  begin
+    GGitMissing := True;
+    Exit;
+  end;
+  GFixtureDir := IncludeTrailingPathDelimiter(GetTempDir(False)) + Format('nik-unit-pkg-resolve-%d', [GetProcessID]);
+  DeleteDirectoryRecursive(GFixtureDir);
+  EnsureDirExists(GFixtureDir);
+
+  Repo := NewRepo('core');
+  WritePackage(Repo, 'core', '');
+  WriteFileTextUtf8(JoinPath(Repo, 'core.pas'), 'unit core; interface implementation end. // 1.0.0');
+  CommitAndTag(Repo, 'v1.0.0');
+  WriteFileTextUtf8(JoinPath(Repo, 'core.pas'), 'unit core; interface implementation end. // 1.0.1');
+  CommitAndTag(Repo, 'v1.0.1');
+  WriteFileTextUtf8(JoinPath(Repo, 'core.pas'), 'unit core; interface implementation end. // 2.0.0');
+  CommitAndTag(Repo, 'v2.0.0');
+  GCoreUrl := FileUrl(Repo);
+
+  Repo := NewRepo('app');
+  WritePackage(Repo, 'app', '  dependencies:' + LineEnding + '    core: ' + GCoreUrl + '@^1.0.0' + LineEnding);
+  CommitAndTag(Repo, 'v1.0.0');
+  WritePackage(Repo, 'app', '  dependencies:' + LineEnding + '    core: ' + GCoreUrl + '@^2.0.0' + LineEnding);
+  CommitAndTag(Repo, 'v1.1.0');
+  GAppUrl := FileUrl(Repo);
+
+  Repo := NewRepo('bump');
+  WritePackage(Repo, 'bump', '  dependencies:' + LineEnding + '    app: ' + GAppUrl + '@^1.1.0' + LineEnding);
+  CommitAndTag(Repo, 'v1.0.0');
+  GBumpUrl := FileUrl(Repo);
+
+  Repo := NewRepo('mid');
+  WritePackage(Repo, 'mid', '  dependencies:' + LineEnding + '    core-lib: ' + GCoreUrl + '@^1.0.0' + LineEnding);
+  CommitAndTag(Repo, 'v1.0.0');
+  GMidUrl := FileUrl(Repo);
+
+  Repo := NewRepo('plat');
+  WritePackage(Repo, 'plat',
+    '  targets:' + LineEnding +
+    '    ' + OtherOsSelector + ':' + LineEnding +
+    '      dependencies:' + LineEnding +
+    '        core: ' + GCoreUrl + '@^1.0.0' + LineEnding +
+    '  profiles:' + LineEnding +
+    '    release:' + LineEnding +
+    '      dependencies:' + LineEnding +
+    '        mid: ' + GMidUrl + '@^1.0.0' + LineEnding);
+  CommitAndTag(Repo, 'v1.0.0');
+  GPlatUrl := FileUrl(Repo);
+end;
+
+procedure WriteArchive(const ZipPath, Content: string);
+var
+  Zip: TZipper;
+  Source: string;
+begin
+  Source := ZipPath + '.src';
+  EnsureDirExists(Source);
+  WriteFileTextUtf8(JoinPath(Source, 'arch.pas'), Content);
+  Zip := TZipper.Create;
+  try
+    Zip.FileName := ZipPath;
+    Zip.Entries.AddFileEntry(JoinPath(Source, 'arch.pas'), 'arch-1/arch.pas');
+    Zip.ZipAllFiles;
+  finally
+    Zip.Free;
+  end;
+end;
+
+function LockText(const ProjectDir: string): string;
+begin
+  Result := ReadFileTextUtf8(JoinPath(ProjectDir, NIK_LOCK_FILENAME));
+end;
+
+function LockHas(const ProjectDir, Url, Version: string): Boolean;
+var
+  Lock: TLockFile;
+  I: Integer;
+begin
+  Lock := LoadLockFile(ProjectDir);
+  for I := 0 to High(Lock.Packages) do
+    if (Lock.Packages[I].Url = Url) and (Lock.Packages[I].Version = Version) then
+      Exit(True);
+  Result := False;
+end;
+
+function LockArchiveSha(const ProjectDir: string): string;
+var
+  Lock: TLockFile;
+  I: Integer;
+begin
+  Lock := LoadLockFile(ProjectDir);
+  for I := 0 to High(Lock.Packages) do
+    if Lock.Packages[I].Kind = lpkArchive then
+      Exit(Lock.Packages[I].Sha256);
+  Result := '';
+end;
+
+procedure TPkgResolveTests.SetUp;
+begin
+  EnsureFixtures;
+  if GGitMissing then
+    Ignore('git is not installed');
+  SetNikrunHomeOverride(JoinPath(GFixtureDir, 'home'));
+end;
+
+procedure TPkgResolveTests.TearDown;
+begin
+  SetNikrunHomeOverride('');
+end;
+
+function TPkgResolveTests.NewProjectDir(const Name, ManifestText: string): string;
+begin
+  Inc(GProjectCounter);
+  Result := JoinPath(JoinPath(GFixtureDir, 'projects'), Format('%s-%d', [Name, GProjectCounter]));
+  EnsureDirExists(Result);
+  WriteFileTextUtf8(JoinPath(Result, 'nik.yaml'), ManifestText);
+end;
+
+function TPkgResolveTests.Fetch(const ProjectDir: string; Locked: Boolean; const UpdateName: string;
+  UpdateAll: Boolean): Boolean;
+var
+  Options: TPackageResolveOptions;
+begin
+  Options := Default(TPackageResolveOptions);
+  Options.Locked := Locked;
+  Options.AllowLockWrite := not Locked;
+  Options.UpdateTargetName := UpdateName;
+  Options.UpdateAll := UpdateAll;
+  Result := FetchAllManifestPackages(LoadManifestFile(JoinPath(ProjectDir, 'nik.yaml')), Options).LockUpdated;
+end;
+
+procedure TPkgResolveTests.ResolveLocked(const ProjectDir, ProfileName, TargetCpu, TargetOs: string);
+var
+  Parsed: TParsedManifest;
+  Options: TPackageResolveOptions;
+begin
+  Parsed := LoadManifestFile(JoinPath(ProjectDir, 'nik.yaml'));
+  Options := Default(TPackageResolveOptions);
+  Options.Locked := True;
+  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, ProfileName, TargetCpu, TargetOs, False, False),
+    TargetCpu, TargetOs, Options);
+end;
+
+procedure TPkgResolveTests.TestSupersededVersionDropsItsConstraints;
+var
+  Dir: string;
+begin
+  // app@1.0.0 needs core ^1, bump lifts app to 1.1.0, which needs core ^2: app@1.0.0 is gone, so is its constraint.
+  Dir := NewProjectDir('superseded',
+    'package:' + LineEnding +
+    '  name: superseded' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    app: ' + GAppUrl + '@^1.0.0' + LineEnding +
+    '    bump: ' + GBumpUrl + '@^1.0.0' + LineEnding);
+  Fetch(Dir, False, '', False);
+  AssertTrue('app is lifted to 1.1.0', LockHas(Dir, GAppUrl, '1.1.0'));
+  AssertTrue('core follows app@1.1.0', LockHas(Dir, GCoreUrl, '2.0.0'));
+  AssertFalse('no core 1.x from the superseded app@1.0.0', LockHas(Dir, GCoreUrl, '1.0.0'));
+  AssertFalse('a second fetch keeps nik.lock', Fetch(Dir, False, '', False));
+end;
+
+procedure TPkgResolveTests.TestFetchTreatsTargetSectionsAsAlternatives;
+var
+  Dir: string;
+begin
+  // The overlay replaces 'core' for the other OS, as in 'nik build': both versions are locked.
+  Dir := NewProjectDir('alternatives',
+    'package:' + LineEnding +
+    '  name: alternatives' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    core: ' + GCoreUrl + '@^1.0.0' + LineEnding +
+    '  targets:' + LineEnding +
+    '    ' + OtherOsSelector + ':' + LineEnding +
+    '      dependencies:' + LineEnding +
+    '        core: ' + GCoreUrl + '@^2.0.0' + LineEnding);
+  AssertTrue('fetch writes nik.lock', Fetch(Dir, False, '', False));
+  AssertTrue('core 1.x for the host', LockHas(Dir, GCoreUrl, '1.0.0'));
+  AssertTrue('core 2.x for the other OS', LockHas(Dir, GCoreUrl, '2.0.0'));
+  AssertFalse('a second fetch keeps nik.lock', Fetch(Dir, False, '', False));
+  Fetch(Dir, True, '', False);
+  ResolveLocked(Dir, 'debug', 'x86_64', HostOs);
+  ResolveLocked(Dir, 'debug', 'x86_64', OtherOs);
+end;
+
+procedure TPkgResolveTests.TestFetchLocksTransitiveDependenciesOfOtherTargets;
+var
+  Dir: string;
+begin
+  // plat needs core only on the other OS: a lock written on this host must still cover that build.
+  Dir := NewProjectDir('transitive-target',
+    'package:' + LineEnding +
+    '  name: transitive-target' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    plat: ' + GPlatUrl + '@^1.0.0' + LineEnding);
+  Fetch(Dir, False, '', False);
+  AssertTrue('the transitive dependency of the other OS is locked', LockHas(Dir, GCoreUrl, '1.0.0'));
+  AssertTrue('the transitive dependency of the release profile is locked', LockHas(Dir, GMidUrl, '1.0.0'));
+  ResolveLocked(Dir, 'debug', 'x86_64', OtherOs);
+  ResolveLocked(Dir, 'release', 'x86_64', HostOs);
+end;
+
+procedure TPkgResolveTests.TestTransitiveManifestUsesBuildProfile;
+var
+  Dir: string;
+  Parsed: TParsedManifest;
+  Options: TPackageResolveOptions;
+  Res: TPackageResolutionResult;
+  I: Integer;
+  HasMid: Boolean;
+begin
+  Dir := NewProjectDir('transitive-profile',
+    'package:' + LineEnding +
+    '  name: transitive-profile' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    plat: ' + GPlatUrl + '@^1.0.0' + LineEnding);
+  Parsed := LoadManifestFile(JoinPath(Dir, 'nik.yaml'));
+  Options := Default(TPackageResolveOptions);
+  Options.AllowLockWrite := True;
+  Res := ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'release', 'x86_64', HostOs, False, False),
+    'x86_64', HostOs, Options);
+  HasMid := False;
+  for I := 0 to High(Res.Packages) do
+    if Res.Packages[I].Url = GMidUrl then
+      HasMid := True;
+  AssertTrue('a release build applies the release profile of a dependency', HasMid);
+end;
+
+procedure TPkgResolveTests.TestUpdateByRootNameAfterTransitiveAlias;
+var
+  Dir: string;
+begin
+  // mid reaches core first under the alias core-lib; 'nik pkg update shared' must still update it.
+  Dir := NewProjectDir('update-alias',
+    'package:' + LineEnding +
+    '  name: update-alias' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    mid: ' + GMidUrl + '@^1.0.0' + LineEnding +
+    '    shared: ' + GCoreUrl + '@^1.0.0' + LineEnding);
+  Fetch(Dir, False, '', False);
+  AssertTrue('MVS locks core 1.0.0', LockHas(Dir, GCoreUrl, '1.0.0'));
+  AssertTrue('update by the root name changes nik.lock', Fetch(Dir, False, 'shared', False));
+  AssertTrue('core is updated to 1.0.1', LockHas(Dir, GCoreUrl, '1.0.1'));
+  AssertFalse('core 1.0.0 is gone', LockHas(Dir, GCoreUrl, '1.0.0'));
+end;
+
+procedure TPkgResolveTests.TestUpdateRefreshesArchiveUrl;
+var
+  Dir, ZipPath, FirstSha: string;
+begin
+  Dir := NewProjectDir('archive-update', '');
+  ZipPath := JoinPath(Dir, 'arch.zip');
+  WriteArchive(ZipPath, 'unit arch; interface implementation end. // first');
+  WriteFileTextUtf8(JoinPath(Dir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: archive-update' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    arch: ' + FileUrl(ZipPath) + LineEnding);
+  Fetch(Dir, False, '', False);
+  FirstSha := LockArchiveSha(Dir);
+  AssertEquals('nik.lock records the archive', 64, Length(FirstSha));
+
+  DeleteFile(ZipPath);
+  WriteArchive(ZipPath, 'unit arch; interface implementation end. // second');
+  AssertFalse('fetch keeps the locked archive', Fetch(Dir, False, '', False));
+  AssertEquals(FirstSha, LockArchiveSha(Dir));
+  AssertTrue('update re-downloads the archive', Fetch(Dir, False, 'arch', False));
+  AssertTrue('nik.lock records the new archive', (LockArchiveSha(Dir) <> FirstSha) and
+    (Length(LockArchiveSha(Dir)) = 64));
+  AssertTrue('the lock file is valid', Pos('sha256:', LockText(Dir)) > 0);
+end;
+
+initialization
+  RegisterTest(TPkgResolveTests);
+
+finalization
+  if GFixtureDir <> '' then
+    DeleteDirectoryRecursive(GFixtureDir);
+end.
