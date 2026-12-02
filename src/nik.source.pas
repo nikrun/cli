@@ -361,17 +361,17 @@ begin
       else if not Found then
         raise ENikError.CreateFmt('Reference ''%s'' not found in %s.', [Ref, Parts.RepoUrl]);
     end;
-
-    if not IsSafeRelativePath(NormalizeForwardSlashes(SubPath)) and (SubPath <> '') then
-      raise ENikError.CreateFmt('Unsafe path ''%s'' in source URL.', [SubPath]);
-
-    if not AOpts.Quiet then
-      WriteInfo(Format('Fetching %s @ %s...', [Parts.RepoUrl, Copy(Commit, 1, 12)]));
-    EnsureGitPackageCached(Parts.RepoUrl, Commit, '', Commit40, CacheDir, Integrity);
   end;
 
   if (SubPath <> '') and (not IsSafeRelativePath(NormalizeForwardSlashes(SubPath))) then
     raise ENikError.CreateFmt('Unsafe path ''%s'' in source URL.', [SubPath]);
+
+  if not AOpts.Offline then
+  begin
+    if not AOpts.Quiet then
+      WriteInfo(Format('Fetching %s @ %s...', [Parts.RepoUrl, Copy(Commit, 1, 12)]));
+    EnsureGitPackageCached(Parts.RepoUrl, Commit, '', Commit40, CacheDir, Integrity);
+  end;
 
   // Work copy: the package cache stays immutable, builds write .nik/ (cache and binaries) elsewhere.
   KeyDir := JoinPath(RunCacheRoot, 'url-' + Copy(Sha256StringHex(Parts.RepoUrl), 1, 10) + '-' + Copy(Commit40, 1, 12));

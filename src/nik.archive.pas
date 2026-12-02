@@ -134,21 +134,31 @@ begin
   end;
 end;
 
+const
+  // A package archive that unpacks to more than this is treated as a decompression bomb.
+  MAX_UNPACKED_ARCHIVE_BYTES: Int64 = 2147483648; // 2 GiB
+
 procedure ValidateZipEntriesSafe(const AZipPath: string);
 var
   UnZipper: TUnZipper;
   I: Integer;
   CleanRel: string;
+  Total: Int64;
 begin
   UnZipper := TUnZipper.Create;
   try
     UnZipper.FileName := AZipPath;
     UnZipper.Examine;
+    Total := 0;
     for I := 0 to UnZipper.Entries.Count - 1 do
     begin
       if not SanitizeRelativeArchiveEntry(UnZipper.Entries[I].ArchiveFileName, CleanRel) then
         raise ENikError.CreateFmt('Unsafe archive entry ''%s'' in %s.',
           [UnZipper.Entries[I].ArchiveFileName, AZipPath]);
+      Inc(Total, UnZipper.Entries[I].Size);
+      if Total > MAX_UNPACKED_ARCHIVE_BYTES then
+        raise ENikError.CreateFmt('Archive %s unpacks to more than %d bytes; refusing to extract it.',
+          [AZipPath, MAX_UNPACKED_ARCHIVE_BYTES]);
     end;
   finally
     UnZipper.Free;
@@ -171,10 +181,6 @@ begin
   end;
 end;
 
-const
-  // A package archive that unpacks to more than this is treated as a decompression bomb.
-  MAX_UNPACKED_TAR_BYTES: Int64 = 2147483648; // 2 GiB
-
 procedure ExtractTarGzViaFcl(const ATarGzPath, ADestDir: string);
 var
   GzStream: TGZFileStream;
@@ -189,9 +195,9 @@ var
   Total: Int64;
 begin
   // The tar reader needs a seekable stream, which the gzip stream is not. Unpack to a temporary
-  // file rather than into memory, so a large archive costs disk space instead of RAM.
-  TarPath := Format('%s%s.%d.tar.tmp', [IncludeTrailingPathDelimiter(GetTempDir(False)),
-    ChangeFileExt(ExtractFileName(ATarGzPath), ''), GetProcessID]);
+  // file rather than into memory, so a large archive costs disk space instead of RAM. The file sits
+  // next to the destination (nik's own staging area), not in the shared system temp directory.
+  TarPath := Format('%s.%d.tar.tmp', [ExcludeTrailingPathDelimiter(ExpandFileName(ADestDir)), GetProcessID]);
   TarFile := nil;
   try
     GzStream := TGZFileStream.Create(ATarGzPath, gzOpenRead);
@@ -204,9 +210,9 @@ begin
           if ReadCount > 0 then
           begin
             Inc(Total, ReadCount);
-            if Total > MAX_UNPACKED_TAR_BYTES then
+            if Total > MAX_UNPACKED_ARCHIVE_BYTES then
               raise ENikError.CreateFmt('Archive %s unpacks to more than %d bytes; refusing to extract it.',
-                [ATarGzPath, MAX_UNPACKED_TAR_BYTES]);
+                [ATarGzPath, MAX_UNPACKED_ARCHIVE_BYTES]);
             TarFile.WriteBuffer(Buf[0], ReadCount);
           end;
         until ReadCount = 0;

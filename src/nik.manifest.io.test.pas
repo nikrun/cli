@@ -23,6 +23,7 @@ type
     procedure TestVersionInProfileIsValidated;
     procedure TestTemplateVersionIsValidated;
     procedure TestTemplateRootLineIsTemplateKey;
+    procedure TestSshArchiveUrlIsRejected;
   end;
 
 implementation
@@ -206,6 +207,26 @@ begin
     '  license: MIT' + LineEnding +
     '  version: 0.2.0' + LineEnding, 'c:\home\template.yaml');
   AssertEquals(3, T.RootLine);
+end;
+
+procedure TManifestIoTests.TestSshArchiveUrlIsRejected;
+var
+  M: TParsedManifest;
+begin
+  // Archives are downloaded over HTTP(S) or read from file:///; ssh:// only works for Git repositories.
+  ExpectManifestError(HEAD +
+    '  dependencies:' + LineEnding +
+    '    vendor: ssh://git@example.com/pkg/vendor-1.0.zip' + LineEnding,
+    'nik.yaml:7: Archive dependency ''vendor'' uses ssh://');
+  ExpectManifestError(HEAD +
+    '  dependencies:' + LineEnding +
+    '    vendor:' + LineEnding +
+    '      url: ssh://git@example.com/pkg/vendor-1.0.tar.gz' + LineEnding,
+    'nik.yaml:8: Archive dependency ''vendor'' uses ssh://');
+  M := Parse(HEAD +
+    '  dependencies:' + LineEnding +
+    '    lib: ssh://git@example.com/team/lib@^1.0.0' + LineEnding);
+  AssertEquals('ssh:// Git repositories stay supported', 1, Length(M.Base.Dependencies));
 end;
 
 initialization

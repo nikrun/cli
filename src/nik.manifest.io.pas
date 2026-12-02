@@ -511,6 +511,15 @@ begin
       Exit(I);
 end;
 
+// Archives are downloaded over HTTP(S) or read from file:///; ssh:// works for Git repositories only.
+procedure CheckArchiveUrlScheme(const NormUrl, DepName, ManifestPath: string; Line: Integer);
+begin
+  if SameText(Copy(NormUrl, 1, 6), 'ssh://') then
+    RaiseManifestError(ManifestPath, Line,
+      Format('Archive dependency ''%s'' uses ssh://, which works for Git repositories only. ' +
+        'Download the archive over https:// or use a local file.', [DepName]));
+end;
+
 procedure ParseScalarDependencySpec(const AName, ARaw: string; ALine: Integer;
   const AManifestPath: string; var ASpec: TDependencySpec);
 var
@@ -561,6 +570,7 @@ begin
     begin
       if not NormalizeRemoteUrlBase(Raw, False, ASpec.Url, ErrMsg) then
         RaiseManifestError(AManifestPath, ALine, ErrMsg);
+      CheckArchiveUrlScheme(ASpec.Url, AName, AManifestPath, ALine);
       ASpec.Kind := dskArchiveUrl;
       Exit;
     end;
@@ -729,6 +739,7 @@ begin
         begin
           if not NormalizeRemoteUrlBase(RawUrl, False, Spec.Url, ErrMsg) then
             RaiseManifestError(AManifestPath, ValNode.Find('url').Line, ErrMsg);
+          CheckArchiveUrlScheme(Spec.Url, Entry.Key, AManifestPath, ValNode.Find('url').Line);
           Spec.Kind := dskArchiveUrl;
         end
         else

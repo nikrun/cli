@@ -176,55 +176,29 @@ begin
     Result := BuildArchivePkgId(NormalizeForwardSlashes(ARawPath), ASubpath);
 end;
 
+// Local overrides come from root dependencies that name both 'url' and 'path'.
 procedure CollectOverridesFromRootDeps(const ARootDir: string;
   const ADeps: TDependencySpecArray; var AOverrides: TLocalOverrideArray);
 var
   I, N: Integer;
   Dep: TDependencySpec;
-  LocalDir, ManifestPath, NormRepoUrl, ErrMsg: string;
-  LocalParsed: TParsedManifest;
 begin
   for I := 0 to High(ADeps) do
   begin
     Dep := ADeps[I];
-    if (Dep.Kind <> dskLocalPath) and (Dep.Kind <> dskLocalArchive) then
+    if ((Dep.Kind <> dskLocalPath) and (Dep.Kind <> dskLocalArchive)) or (Dep.Url = '') then
       Continue;
 
-    NormRepoUrl := Dep.Url;
-    if (NormRepoUrl = '') and (Dep.Kind = dskLocalPath) then
-    begin
-      LocalDir := ResolveRelativePath(ARootDir, Dep.Path);
-      if Dep.Subpath <> '' then
-        LocalDir := JoinPath(LocalDir, Dep.Subpath);
-      ManifestPath := FindManifestInDir(LocalDir);
-      if ManifestPath <> '' then
-      begin
-        try
-          LocalParsed := LoadManifestFile(ManifestPath);
-          if LocalParsed.Base.HasRepository and (Trim(LocalParsed.Base.Repository) <> '') then
-          begin
-            if not NormalizeRemoteUrlBase(LocalParsed.Base.Repository, True, NormRepoUrl, ErrMsg) then
-              NormRepoUrl := '';
-          end;
-        except
-          NormRepoUrl := '';
-        end;
-      end;
-    end;
-
-    if NormRepoUrl <> '' then
-    begin
-      N := Length(AOverrides);
-      SetLength(AOverrides, N + 1);
-      AOverrides[N].TargetUrl := NormRepoUrl;
-      if IsSupportedArchivePath(NormRepoUrl) then
-        AOverrides[N].TargetPkgId := BuildArchivePkgId(NormRepoUrl, Dep.Subpath)
-      else
-        AOverrides[N].TargetPkgId := BuildGitPkgId(NormRepoUrl, Dep.Subpath);
-      AOverrides[N].OverrideSpec := Dep;
-      AOverrides[N].OverrideSpec.Url := ''; // Prevent infinite override recursion
-      AOverrides[N].BaseDir := ARootDir;
-    end;
+    N := Length(AOverrides);
+    SetLength(AOverrides, N + 1);
+    AOverrides[N].TargetUrl := Dep.Url;
+    if IsSupportedArchivePath(Dep.Url) then
+      AOverrides[N].TargetPkgId := BuildArchivePkgId(Dep.Url, Dep.Subpath)
+    else
+      AOverrides[N].TargetPkgId := BuildGitPkgId(Dep.Url, Dep.Subpath);
+    AOverrides[N].OverrideSpec := Dep;
+    AOverrides[N].OverrideSpec.Url := ''; // Prevent infinite override recursion
+    AOverrides[N].BaseDir := ARootDir;
   end;
 end;
 
@@ -242,6 +216,41 @@ begin
       AEntry := AOverrides[I];
       Exit(True);
     end;
+end;
+
+// '@1.2' or '@v1' is a branch name by the syntax rules; when that branch is missing, the author most
+// likely meant a version.
+function VersionLikeBranchHint(const ABranch: string): string;
+var
+  Rest: string;
+  Parts: array[0..2] of string;
+  Count, I: Integer;
+begin
+  Result := '';
+  Rest := ABranch;
+  if (Rest <> '') and ((Rest[1] = 'v') or (Rest[1] = 'V')) then
+    Delete(Rest, 1, 1);
+  Parts[0] := '';
+  Parts[1] := '0';
+  Parts[2] := '0';
+  Count := 0;
+  for I := 1 to Length(Rest) do
+    if Rest[I] in ['0'..'9'] then
+    begin
+      if Count = 0 then
+        Count := 1;
+      Parts[Count - 1] := Parts[Count - 1] + Rest[I];
+    end
+    else if (Rest[I] = '.') and (Count in [1, 2]) and (Parts[Count - 1] <> '') then
+    begin
+      Inc(Count);
+      Parts[Count - 1] := '';
+    end
+    else
+      Exit;
+  if (Count = 0) or (Parts[Count - 1] = '') then
+    Exit;
+  Result := Format(' For a version, write a SemVer constraint such as @^%s.%s.%s.', [Parts[0], Parts[1], Parts[2]]);
 end;
 
 function GetCachedInspection(const ANormUrl: string; var ACache: TRepoInspectionCache): TGitRepoInspection;
@@ -601,8 +610,8 @@ begin
       end;
     if CandidateCommit = '' then
       raise ENikError.CreateFmt(
-        'Repository ''%s'' has no branch ''%s'' (run ''nik pkg info %s'' to list branches).',
-        [AReq.NormUrl, PinnedBranch, AReq.NormUrl]);
+        'Repository ''%s'' has no branch ''%s'' (run ''nik pkg info %s'' to list branches).%s',
+        [AReq.NormUrl, PinnedBranch, AReq.NormUrl, VersionLikeBranchHint(PinnedBranch)]);
     if FindLockedGitRev(ASession.LockView, AReq.PkgId, CandidateCommit, SameRevEntry) then
       ExpectedIntegrity := SameRevEntry.Integrity;
     EnsureGitPackageCached(AReq.NormUrl, CandidateCommit, ExpectedIntegrity,
@@ -1264,7 +1273,8 @@ var
           NewLock := Default(TLockedPackage);
           NewLock.Id := PkgId;
           NewLock.Kind := lpkGit;
-          NewLock.Url := ADep.Url;
+          // The first spelling of the repository wins when several URLs share the package id.
+          NewLock.Url := GitTable[ReqIdx].NormUrl;
           NewLock.Subpath := ADep.Subpath;
           NewLock.Version := GitTable[ReqIdx].ChosenVersion;
           NewLock.Branch := GitTable[ReqIdx].ChosenBranch;
@@ -1279,7 +1289,7 @@ var
             AChainPrefix,
             ADep,
             dskGitRepo,
-            ADep.Url,
+            GitTable[ReqIdx].NormUrl,
             GitTable[ReqIdx].ChosenVersion,
             GitTable[ReqIdx].ChosenRev40,
             GitTable[ReqIdx].ChosenIntegrity,

@@ -3,9 +3,12 @@ changelog:
     changes:
       added:
         - 'Add `--timeout <seconds>` to `nik test`: a test process still running after that time is stopped, the running test is reported as an error and the run fails'
-      changed: []
+      changed:
+        - 'Treat a local dependency as a replacement for a remote package only when it names both `url` and `path`: the `repository` field in the `nik.yaml` of a local package no longer replaces that repository everywhere in the dependency graph, which turned a dependency on a subdirectory of it into a wrong local path'
+        - 'Treat `http://`, `https://` and `ssh://` URLs of one repository, and URLs that differ only in case, as the same package so that only one version of it is built; `nik.lock` entries of such URLs get the new id on the next `nik pkg fetch`'
       deprecated: []
       fixed:
+        - 'Report an `ssh://` archive URL in `nik.yaml` with file and line (archives are downloaded over HTTP(S) or read from local files), which was looked up as a local file, and suggest a version constraint when a dependency such as `@1.2` or `@v1` names a branch that does not exist'
         - 'Run every test that `nik test` discovers and fail the run when selected tests never ran: test classes derived from a base class in a helper unit or from `fpcunit.TTestCase`, inherited published test methods and tests registered with `RegisterTestDecorator` are now listed, filtered and run; a test class that is never registered gets a warning; and errors outside of any test (for example in a `finalization` section) are shown instead of a bare failure count'
         - 'Point a failing test at the line of the failed assertion in `nik test` (terminal output, `--json` and `--json-stream`) instead of the first line of the test method'
         - 'Return the exit code of the program from `nik run` on Linux and macOS (a program ending with `Halt(3)` made `nik run` exit with 1, a crash with 11 instead of 139)'
@@ -26,7 +29,11 @@ changelog:
         - 'Keep non-ASCII characters of `description`, `authors` and the other values in the generated unit `nikmanifest` intact, which were garbled on Windows (an umlaut arrived as two wrong characters); such values are now `UTF8String` typed constants'
         - 'Resolve dependencies in `nik pkg fetch` and `nik pkg update` for every target, profile and test build the way `nik build` resolves them, so a `targets` or `profiles` section that replaces a dependency with another major version no longer fails with "No SemVer tag satisfies" and a `nik.lock` written on Windows also locks what a dependency needs only on Linux or macOS (`nik build --locked` failed there); also ignore the requirements of a package version that another dependency replaced (they reported a conflict that did not exist), resolve the `nik.yaml` of dependencies with the build profile instead of always `debug`, update the package named in `nik pkg update <name>` even when another dependency uses a different name for it (it reported that everything was up to date), and download archive URLs without `sha256` again in `nik pkg update`'
       removed: []
-      security: []
+      security:
+        - 'Fetch the commit that a short commit pin such as `@f741c8d60f43` names, which fetched a branch or tag of that name instead when the repository had one'
+        - 'Keep `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the other repository variables of the calling environment away from the `git` processes that fetch dependencies, so `nik build` run from a Git hook no longer adds a remote to the user''s repository and checks out into its work tree'
+        - 'Include symbolic links in the integrity of Git dependencies (as the file Git stores for them), so a changed link target no longer passes `nik.lock`, and refuse zip archives that unpack to more than 2 GiB, as `.tar.gz` archives already were'
+        - 'Unpack `.tar.gz` archives through a temporary file in nik''s own staging directory instead of a predictable file name in the shared system temp directory'
   - version: 0.3.0
     date: '2026-11-28'
     changes:

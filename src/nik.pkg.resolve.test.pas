@@ -25,14 +25,16 @@ type
     procedure TestTransitiveManifestUsesBuildProfile;
     procedure TestUpdateByRootNameAfterTransitiveAlias;
     procedure TestUpdateRefreshesArchiveUrl;
+    procedure TestRepositoryOfPathDependencyIsNoOverride;
+    procedure TestVersionLikeBranchSuggestsConstraint;
   end;
 
 implementation
 
 uses
-  Process, Zipper,
+  Zipper,
   nik.types, nik.fs, nik.paths, nik.manifest.types, nik.manifest.io, nik.manifest.resolve,
-  nik.pkg.types, nik.pkg.lock, nik.pkg.resolve;
+  nik.pkg.types, nik.pkg.lock, nik.pkg.resolve, nik.testkit;
 
 const
   {$IFDEF WINDOWS}
@@ -54,56 +56,6 @@ var
   GGitMissing: Boolean = False;
   GCoreUrl, GAppUrl, GBumpUrl, GMidUrl, GPlatUrl: string;
   GProjectCounter: Integer = 0;
-
-function FileUrl(const Dir: string): string;
-var
-  Norm: string;
-begin
-  Norm := StringReplace(ExpandFileName(Dir), '\', '/', [rfReplaceAll]);
-  if (Length(Norm) >= 2) and (Norm[2] = ':') then
-    Result := 'file:///' + LowerCase(Norm[1]) + Copy(Norm, 2, MaxInt)
-  else
-    Result := 'file://' + Norm;
-end;
-
-procedure RunGit(const Dir: string; const Args: array of string);
-var
-  Proc: TProcess;
-  Output: TStringStream;
-  Buf: array[0..4095] of Byte;
-  N, I: Integer;
-begin
-  Proc := TProcess.Create(nil);
-  Output := TStringStream.Create('');
-  try
-    Proc.Executable := FindExecutableInPath('git');
-    Proc.Parameters.Add('-C');
-    Proc.Parameters.Add(Dir);
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('user.name=NikTest');
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('user.email=test@nikrun.dev');
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('commit.gpgsign=false');
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('tag.gpgSign=false');
-    for I := Low(Args) to High(Args) do
-      Proc.Parameters.Add(Args[I]);
-    Proc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
-    Proc.Execute;
-    repeat
-      N := Proc.Output.Read(Buf[0], SizeOf(Buf));
-      if N > 0 then
-        Output.WriteBuffer(Buf[0], N);
-    until (N <= 0) and (not Proc.Running);
-    Proc.WaitOnExit;
-    if Proc.ExitStatus <> 0 then
-      raise Exception.CreateFmt('git %s failed in %s: %s', [Args[0], Dir, Output.DataString]);
-  finally
-    Output.Free;
-    Proc.Free;
-  end;
-end;
 
 procedure CommitAndTag(const Dir, Tag: string);
 begin
@@ -409,6 +361,48 @@ begin
   AssertTrue('nik.lock records the new archive', (LockArchiveSha(Dir) <> FirstSha) and
     (Length(LockArchiveSha(Dir)) = 64));
   AssertTrue('the lock file is valid', Pos('sha256:', LockText(Dir)) > 0);
+end;
+
+procedure TPkgResolveTests.TestRepositoryOfPathDependencyIsNoOverride;
+var
+  Dir, Local: string;
+begin
+  // Only 'url' plus 'path' overrides a remote package; the 'repository' field of a local package does not.
+  Dir := NewProjectDir('repository-field',
+    'package:' + LineEnding +
+    '  name: repository-field' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    local: ./local' + LineEnding +
+    '    core: ' + GCoreUrl + '@^1.0.0' + LineEnding);
+  Local := JoinPath(Dir, 'local');
+  EnsureDirExists(Local);
+  WriteFileTextUtf8(JoinPath(Local, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: local' + LineEnding +
+    '  repository: ' + GCoreUrl + LineEnding);
+  Fetch(Dir, False, '', False);
+  AssertTrue('core comes from its repository', LockHas(Dir, GCoreUrl, '1.0.0'));
+end;
+
+procedure TPkgResolveTests.TestVersionLikeBranchSuggestsConstraint;
+var
+  Dir, Msg: string;
+begin
+  // '@1.2' is a branch name by the spec; when no such branch exists, point at the SemVer form.
+  Dir := NewProjectDir('version-like-branch',
+    'package:' + LineEnding +
+    '  name: version-like-branch' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    core: ' + GCoreUrl + '@v1.2' + LineEnding);
+  Msg := '';
+  try
+    Fetch(Dir, False, '', False);
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  AssertTrue('fetch fails: ' + Msg, Pos('has no branch ''v1.2''', Msg) > 0);
+  AssertTrue('the error suggests a version constraint: ' + Msg, Pos('^1.2.0', Msg) > 0);
 end;
 
 initialization

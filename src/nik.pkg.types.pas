@@ -316,12 +316,44 @@ begin
   Result := True;
 end;
 
+// The package identity of a repository does not depend on how it is reached: http://, https:// and
+// ssh://user@host[:port] spellings of one host and path share 'https://<host>/<path>', and the path is
+// compared without case, as forges do. file:// URLs are kept as they are.
+function CanonicalGitRepoId(const ANormRepoUrl: string): string;
+var
+  SchemeSep, SlashPos, AtPos, ColonPos: Integer;
+  Scheme, Rest, Authority: string;
+begin
+  Result := ANormRepoUrl;
+  SchemeSep := Pos('://', ANormRepoUrl);
+  if SchemeSep <= 1 then
+    Exit;
+  Scheme := LowerCase(Copy(ANormRepoUrl, 1, SchemeSep - 1));
+  if (Scheme <> 'https') and (Scheme <> 'http') and (Scheme <> 'ssh') then
+    Exit;
+  Rest := Copy(ANormRepoUrl, SchemeSep + 3, MaxInt);
+  SlashPos := Pos('/', Rest);
+  if SlashPos <= 1 then
+    Exit;
+  Authority := Copy(Rest, 1, SlashPos - 1);
+  AtPos := LastDelimiter('@', Authority);
+  if AtPos > 0 then
+    Delete(Authority, 1, AtPos);
+  if Scheme = 'ssh' then
+  begin
+    ColonPos := Pos(':', Authority);
+    if ColonPos > 0 then
+      Authority := Copy(Authority, 1, ColonPos - 1);
+  end;
+  Result := 'https://' + LowerCase(Authority) + LowerCase(Copy(Rest, SlashPos, MaxInt));
+end;
+
 function BuildGitPkgId(const ANormRepoUrl, ACleanSubpath: string): string;
 begin
   if ACleanSubpath <> '' then
-    Result := ANormRepoUrl + '#' + ACleanSubpath
+    Result := CanonicalGitRepoId(ANormRepoUrl) + '#' + ACleanSubpath
   else
-    Result := ANormRepoUrl;
+    Result := CanonicalGitRepoId(ANormRepoUrl);
 end;
 
 function BuildArchivePkgId(const ANormUrlOrRelPath, ACleanSubpath: string): string;

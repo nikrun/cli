@@ -9,6 +9,8 @@ uses
 
 function InspectGitRepository(const ANormRepoUrl: string): TGitRepoInspection;
 
+function IsRepoLocalGitVariable(const EnvEntry: string): Boolean;
+
 function FindCachedGitPackageDir(const ANormRepoUrl, ACommitOrPrefix: string;
   out AResolvedCommit40, ACacheDir, AIntegrity: string): Boolean;
 
@@ -297,6 +299,34 @@ begin
   Result := SawAnyPacket;
 end;
 
+// Variables that bind git to one repository ('git rev-parse --local-env-vars'). Inherited from a Git hook
+// or alias they would make git act on the caller's repository instead of nik's staging directory.
+const
+  RepoLocalGitVariables: array[0..14] of string = (
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
+    'GIT_OBJECT_DIRECTORY', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_IMPLICIT_WORK_TREE', 'GIT_GRAFT_FILE',
+    'GIT_INDEX_FILE', 'GIT_NO_REPLACE_OBJECTS', 'GIT_REPLACE_REF_BASE', 'GIT_PREFIX', 'GIT_SHALLOW_FILE',
+    'GIT_COMMON_DIR');
+
+function IsRepoLocalGitVariable(const EnvEntry: string): Boolean;
+var
+  EqPos, I: Integer;
+  Name: string;
+begin
+  Result := False;
+  EqPos := Pos('=', EnvEntry);
+  if EqPos <= 1 then
+    Exit;
+  Name := Copy(EnvEntry, 1, EqPos - 1);
+  for I := Low(RepoLocalGitVariables) to High(RepoLocalGitVariables) do
+    {$IFDEF WINDOWS}
+    if SameText(Name, RepoLocalGitVariables[I]) then
+    {$ELSE}
+    if Name = RepoLocalGitVariables[I] then
+    {$ENDIF}
+      Exit(True);
+end;
+
 function RunGitCapture(const AWorkDir: string; const AArgs: array of string;
   out AStdOut, AStdErr: string): Integer;
 var
@@ -327,9 +357,10 @@ begin
     for I := Low(AArgs) to High(AArgs) do
       AddProcessArgument(Proc, AArgs[I]);
 
-    // Copy current environment + enforce non-interactive GIT_TERMINAL_PROMPT=0
+    // Copy the environment without repository bindings, and never prompt (GIT_TERMINAL_PROMPT=0)
     for I := 1 to GetEnvironmentVariableCount do
-      Proc.Environment.Add(GetEnvironmentString(I));
+      if not IsRepoLocalGitVariable(GetEnvironmentString(I)) then
+        Proc.Environment.Add(GetEnvironmentString(I));
     Proc.Environment.Add('GIT_TERMINAL_PROMPT=0');
 
     Proc.Options := [poUsePipes, poNoConsole];
@@ -672,7 +703,7 @@ begin
     // Inspect outer <repo>-<40sha>/ folder before unwrapping so short commit prefixes resolve to 40-char SHA
     ExtractPackageArchive(TempZipPath, AStagingTreeDir, False);
     Detected40 := InspectSingleTopFolderSuffix40(AStagingTreeDir);
-    if Length(ACommitOrPrefix) = 40 then
+    if (Length(ACommitOrPrefix) = 40) and ((Detected40 = '') or SameText(Detected40, ACommitOrPrefix)) then
       AFullCommit40 := LowerCase(ACommitOrPrefix)
     else if (Length(Detected40) = 40) and StartsWithCI(Detected40, ACommitOrPrefix) then
       AFullCommit40 := Detected40
@@ -695,26 +726,62 @@ begin
   end;
 end;
 
+// Full commit id of an abbreviated one, looked up among the objects of the clone in AWorkDir. Unlike
+// 'git checkout <prefix>' this never picks a branch or tag that happens to be named like the prefix.
+function ResolveCommitPrefix(const AWorkDir, ANormRepoUrl, APrefix: string): string;
+var
+  OutText, ErrText, Candidate, TypeText: string;
+  Lines: TStringList;
+  I: Integer;
+begin
+  Result := '';
+  if RunGitCapture(AWorkDir, ['rev-parse', '--disambiguate=' + APrefix], OutText, ErrText) <> 0 then
+    raise ENikError.CreateFmt('Commit ''%s'' not found in ''%s'': %s', [APrefix, ANormRepoUrl, ErrText]);
+  Lines := TStringList.Create;
+  try
+    Lines.Text := OutText;
+    for I := 0 to Lines.Count - 1 do
+    begin
+      Candidate := LowerCase(Trim(Lines[I]));
+      if (Length(Candidate) <> 40) or (not IsHexCommitSpecifier(Candidate)) then
+        Continue;
+      if (RunGitCapture(AWorkDir, ['cat-file', '-t', Candidate], TypeText, ErrText) <> 0) or
+         (Trim(TypeText) <> 'commit') then
+        Continue;
+      if Result <> '' then
+        raise ENikError.CreateFmt('Commit ''%s'' is ambiguous in ''%s'' (%s, %s, ...); pin more digits.',
+          [APrefix, ANormRepoUrl, Result, Candidate]);
+      Result := Candidate;
+    end;
+  finally
+    Lines.Free;
+  end;
+  if Result = '' then
+    raise ENikError.CreateFmt('Commit ''%s'' not found in ''%s''.', [APrefix, ANormRepoUrl]);
+end;
+
 procedure FetchGitViaCli(const ANormRepoUrl, ACommitOrPrefix, AStagingTreeDir: string;
   out AFullCommit40: string);
 var
-  Target, OutText, ErrText: string;
+  Target, OutText, ErrText, Commit: string;
   FetchOk: Boolean;
 begin
   Target := ResolveFileUrlToGitPath(ANormRepoUrl);
   FetchOk := False;
 
-  if RunGitCapture(AStagingTreeDir, ['init', '-q'], OutText, ErrText) = 0 then
-  begin
-    if RunGitCapture(AStagingTreeDir, ['remote', 'add', 'origin', Target], OutText, ErrText) = 0 then
+  // A shallow fetch needs the full id: an abbreviated one would be taken as a branch or tag name.
+  if Length(ACommitOrPrefix) = 40 then
+    if RunGitCapture(AStagingTreeDir, ['init', '-q'], OutText, ErrText) = 0 then
     begin
-      if RunGitCapture(AStagingTreeDir, ['fetch', '--depth', '1', 'origin', ACommitOrPrefix], OutText, ErrText) = 0 then
+      if RunGitCapture(AStagingTreeDir, ['remote', 'add', 'origin', Target], OutText, ErrText) = 0 then
       begin
-        if RunGitCapture(AStagingTreeDir, ['checkout', '-q', '--detach', 'FETCH_HEAD'], OutText, ErrText) = 0 then
-          FetchOk := True;
+        if RunGitCapture(AStagingTreeDir, ['fetch', '--depth', '1', 'origin', ACommitOrPrefix], OutText, ErrText) = 0 then
+        begin
+          if RunGitCapture(AStagingTreeDir, ['checkout', '-q', '--detach', 'FETCH_HEAD'], OutText, ErrText) = 0 then
+            FetchOk := True;
+        end;
       end;
     end;
-  end;
 
   if not FetchOk then
   begin
@@ -722,7 +789,11 @@ begin
     EnsureDirExists(AStagingTreeDir);
     if RunGitCapture('', ['clone', '-q', '--no-checkout', Target, AStagingTreeDir], OutText, ErrText) <> 0 then
       raise ENikError.CreateFmt('Failed to clone Git dependency ''%s'': %s', [ANormRepoUrl, ErrText]);
-    if RunGitCapture(AStagingTreeDir, ['checkout', '-q', '--detach', ACommitOrPrefix], OutText, ErrText) <> 0 then
+    if Length(ACommitOrPrefix) = 40 then
+      Commit := LowerCase(ACommitOrPrefix)
+    else
+      Commit := ResolveCommitPrefix(AStagingTreeDir, ANormRepoUrl, LowerCase(ACommitOrPrefix));
+    if RunGitCapture(AStagingTreeDir, ['checkout', '-q', '--detach', Commit], OutText, ErrText) <> 0 then
       raise ENikError.CreateFmt('Commit ''%s'' not found in ''%s'': %s', [ACommitOrPrefix, ANormRepoUrl, ErrText]);
   end;
 
@@ -732,6 +803,9 @@ begin
   AFullCommit40 := LowerCase(Trim(OutText));
   if (Length(AFullCommit40) <> 40) or (not IsHexCommitSpecifier(AFullCommit40)) then
     raise ENikError.CreateFmt('Unexpected commit hash ''%s'' resolved from ''%s''.', [AFullCommit40, ANormRepoUrl]);
+  if not StartsWithCI(AFullCommit40, ACommitOrPrefix) then
+    raise ENikError.CreateFmt('Commit ''%s'' of ''%s'' resolved to %s, which does not match the pin.',
+      [ACommitOrPrefix, ANormRepoUrl, AFullCommit40]);
 
   DeleteDirectoryRecursive(JoinPath(AStagingTreeDir, '.git'));
 end;

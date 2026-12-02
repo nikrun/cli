@@ -74,6 +74,10 @@ begin
     Exit(True);
   end;
 
+  // Never read 'ssh://host/x.zip' and the like as a local path.
+  if Pos('://', AUrl) > 0 then
+    raise ENikError.CreateFmt('Unsupported URL scheme in ''%s'' (expected https://, http:// or file:///).', [AUrl]);
+
   ALocalPath := NormalizeNativeSeparators(AUrl);
   Result := True;
 end;

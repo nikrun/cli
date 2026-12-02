@@ -11,7 +11,20 @@ const
   NIK_LOCK_FILENAME = 'nik.lock';
   NIK_PKG_MARKER    = '.nik-pkg.json';
 
+type
+  { One file of a package tree. A symbolic link counts like Git stores it: as a file whose content is
+    the link target (forward slashes), so a checkout without symlink support hashes alike. }
+  TTreeFileEntry = record
+    RelSlashPath: string;
+    FullPath: string;
+    IsSymLink: Boolean;
+    LinkTarget: string;
+  end;
+  TTreeFileEntryArray = array of TTreeFileEntry;
+
 function ComputeDirectoryTreeIntegrity(const ADirPath: string): string;
+{ Hash of the given entries in the order given (ComputeDirectoryTreeIntegrity sorts them by path). }
+function ComputeTreeEntriesIntegrity(const AEntries: TTreeFileEntryArray): string;
 function LoadLockFile(const AProjectDir: string): TLockFile;
 procedure SortLockedPackages(var APackages: TLockedPackageArray);
 function LockedPackageEquals(const A, B: TLockedPackage): Boolean;
@@ -23,13 +36,6 @@ implementation
 
 uses
   nik.paths, nik.fs, nik.sha256, nik.yaml, nik.pkg.semver;
-
-type
-  TTreeFileEntry = record
-    RelSlashPath: string;
-    FullPath: string;
-  end;
-  TTreeFileEntryArray = array of TTreeFileEntry;
 
 function CompareAscii(const A, B: string): Integer;
 var
@@ -65,6 +71,7 @@ var
   Rec: TSearchRec;
   IsDir, IsSymLink: Boolean;
   N: Integer;
+  Target: RawByteString;
 begin
   if ACurRelSlash = '' then
     CurFull := ARootDir
@@ -91,12 +98,20 @@ begin
 
         if IsDir then
           CollectTreeFiles(ARootDir, ChildRel, AOut)
-        else if not IsSymLink then
+        else
         begin
           N := Length(AOut);
           SetLength(AOut, N + 1);
+          AOut[N] := Default(TTreeFileEntry);
           AOut[N].RelSlashPath := ChildRel;
           AOut[N].FullPath := ChildFull;
+          if IsSymLink then
+          begin
+            if not FileGetSymLinkTarget(RawByteString(ChildFull), Target) then
+              raise ENikError.CreateFmt('Cannot read the target of the symbolic link %s.', [ChildFull]);
+            AOut[N].IsSymLink := True;
+            AOut[N].LinkTarget := NormalizeForwardSlashes(string(Target));
+          end;
         end;
       until SysUtils.FindNext(Rec) <> 0;
     finally
@@ -122,18 +137,8 @@ begin
 end;
 
 function ComputeDirectoryTreeIntegrity(const ADirPath: string): string;
-const
-  BUF_SIZE = 65536;
 var
   Entries: TTreeFileEntryArray;
-  Ctx: TSha256Context;
-  Digest: TSha256Digest;
-  I: Integer;
-  FS: TFileStream;
-  Header: RawByteString;
-  TrailLf: Byte;
-  Buf: array[0..BUF_SIZE - 1] of Byte;
-  ReadBytes: LongInt;
 begin
   if not DirectoryExists(ADirPath) then
     raise ENikError.CreateFmt('Cannot compute package tree integrity; directory not found: %s', [ADirPath]);
@@ -141,15 +146,41 @@ begin
   Entries := nil;
   CollectTreeFiles(ADirPath, '', Entries);
   SortTreeFiles(Entries);
+  Result := ComputeTreeEntriesIntegrity(Entries);
+end;
 
+function ComputeTreeEntriesIntegrity(const AEntries: TTreeFileEntryArray): string;
+const
+  BUF_SIZE = 65536;
+var
+  Ctx: TSha256Context;
+  Digest: TSha256Digest;
+  I: Integer;
+  FS: TFileStream;
+  Header, Content: RawByteString;
+  TrailLf: Byte;
+  Buf: array[0..BUF_SIZE - 1] of Byte;
+  ReadBytes: LongInt;
+begin
   Sha256Init(Ctx);
   TrailLf := 10;
 
-  for I := 0 to High(Entries) do
+  for I := 0 to High(AEntries) do
   begin
-    FS := TFileStream.Create(Entries[I].FullPath, fmOpenRead or fmShareDenyWrite);
+    if AEntries[I].IsSymLink then
+    begin
+      Content := RawByteString(AEntries[I].LinkTarget);
+      Header := RawByteString('file:' + AEntries[I].RelSlashPath + #0 + IntToStr(Length(Content)) + #0);
+      Sha256Update(Ctx, Header[1], Length(Header));
+      if Content <> '' then
+        Sha256Update(Ctx, Content[1], Length(Content));
+      Sha256Update(Ctx, TrailLf, 1);
+      Continue;
+    end;
+
+    FS := TFileStream.Create(AEntries[I].FullPath, fmOpenRead or fmShareDenyWrite);
     try
-      Header := RawByteString('file:' + Entries[I].RelSlashPath + #0 + IntToStr(FS.Size) + #0);
+      Header := RawByteString('file:' + AEntries[I].RelSlashPath + #0 + IntToStr(FS.Size) + #0);
       Sha256Update(Ctx, Header[1], Length(Header));
       repeat
         ReadBytes := FS.Read(Buf[0], BUF_SIZE);

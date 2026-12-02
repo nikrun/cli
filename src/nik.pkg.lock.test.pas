@@ -12,9 +12,36 @@ type
   published
     procedure TestWriterRoundTripsPlainValuesWithQuotes;
     procedure TestSeveralVersionsOfOneIdIgnoreOrder;
+    procedure TestLinkEntryHashesLikeAFileWithItsTarget;
+    procedure TestSymlinkCountsLikeAFileWithItsTarget;
+    procedure TestSymlinkTargetChangesIntegrity;
   end;
 
 implementation
+
+uses
+  {$IFDEF WINDOWS}Windows,{$ENDIF}
+  {$IFDEF UNIX}BaseUnix,{$ENDIF}
+  nik.paths, nik.testkit;
+
+{$IFDEF WINDOWS}
+const
+  SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE = 2;
+
+function CreateSymbolicLinkW(LinkName, TargetName: PWideChar; Flags: DWORD): ByteBool; stdcall;
+  external 'kernel32' name 'CreateSymbolicLinkW';
+{$ENDIF}
+
+// Creates a relative file symlink; False when the platform or the user's rights do not allow it.
+function TryCreateFileSymlink(const LinkPath, Target: string): Boolean;
+begin
+  {$IFDEF WINDOWS}
+  Result := CreateSymbolicLinkW(PWideChar(UnicodeString(LinkPath)), PWideChar(UnicodeString(Target)),
+    SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
+  {$ELSE}
+  Result := fpSymlink(PChar(Target), PChar(LinkPath)) = 0;
+  {$ENDIF}
+end;
 
 procedure TPkgLockTests.TestWriterRoundTripsPlainValuesWithQuotes;
 const
@@ -81,6 +108,79 @@ begin
   AssertEquals('the lock text does not depend on the order', FormatLockFileText(A), FormatLockFileText(B));
   B[1] := GitEntry('1.0.1', 'c');
   AssertFalse('a different version does not match', LockedPackageSetsMatch(A, B));
+end;
+
+procedure TPkgLockTests.TestLinkEntryHashesLikeAFileWithItsTarget;
+var
+  Root: string;
+  AsLink, AsFile: TTreeFileEntryArray;
+begin
+  // Platform-neutral half of the symlink rule (creating links needs rights Windows may not grant).
+  Root := UniqueTempDir('nik-unit-lock-link-entry');
+  EnsureDirExists(Root);
+  try
+    WriteFileTextUtf8(JoinPath(Root, 'target.txt'), 'sub/a.pas');
+    SetLength(AsFile, 1);
+    AsFile[0] := Default(TTreeFileEntry);
+    AsFile[0].RelSlashPath := 'b.pas';
+    AsFile[0].FullPath := JoinPath(Root, 'target.txt');
+    SetLength(AsLink, 1);
+    AsLink[0] := Default(TTreeFileEntry);
+    AsLink[0].RelSlashPath := 'b.pas';
+    AsLink[0].FullPath := JoinPath(Root, 'missing.pas');
+    AsLink[0].IsSymLink := True;
+    AsLink[0].LinkTarget := 'sub/a.pas';
+    AssertEquals(ComputeTreeEntriesIntegrity(AsFile), ComputeTreeEntriesIntegrity(AsLink));
+    AsLink[0].LinkTarget := 'sub/c.pas';
+    AssertFalse('another target, another hash', ComputeTreeEntriesIntegrity(AsFile) = ComputeTreeEntriesIntegrity(AsLink));
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TPkgLockTests.TestSymlinkCountsLikeAFileWithItsTarget;
+var
+  Root, WithLink, WithFile: string;
+begin
+  // Git stores a symlink as a blob holding the target, and a checkout without symlink support writes
+  // exactly that file: both trees must hash alike.
+  Root := UniqueTempDir('nik-unit-lock-symlink');
+  WithLink := JoinPath(Root, 'link');
+  WithFile := JoinPath(Root, 'file');
+  EnsureDirExists(WithLink);
+  EnsureDirExists(WithFile);
+  try
+    WriteFileTextUtf8(JoinPath(WithLink, 'a.pas'), 'unit a; interface implementation end.');
+    WriteFileTextUtf8(JoinPath(WithFile, 'a.pas'), 'unit a; interface implementation end.');
+    WriteFileTextUtf8(JoinPath(WithFile, 'b.pas'), 'a.pas');
+    if not TryCreateFileSymlink(JoinPath(WithLink, 'b.pas'), 'a.pas') then
+      Ignore('symbolic links cannot be created here');
+    AssertEquals('a symlink hashes like a file holding its target',
+      ComputeDirectoryTreeIntegrity(WithFile), ComputeDirectoryTreeIntegrity(WithLink));
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TPkgLockTests.TestSymlinkTargetChangesIntegrity;
+var
+  Root, LinkPath, Before: string;
+begin
+  Root := UniqueTempDir('nik-unit-lock-symlink-target');
+  EnsureDirExists(Root);
+  try
+    WriteFileTextUtf8(JoinPath(Root, 'a.pas'), 'unit a; interface implementation end.');
+    WriteFileTextUtf8(JoinPath(Root, 'c.pas'), 'unit c; interface implementation end.');
+    LinkPath := JoinPath(Root, 'b.pas');
+    if not TryCreateFileSymlink(LinkPath, 'a.pas') then
+      Ignore('symbolic links cannot be created here');
+    Before := ComputeDirectoryTreeIntegrity(Root);
+    SysUtils.DeleteFile(LinkPath);
+    AssertTrue('symlink retargeted', TryCreateFileSymlink(LinkPath, 'c.pas'));
+    AssertFalse('pointing a symlink elsewhere changes the integrity', Before = ComputeDirectoryTreeIntegrity(Root));
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
 end;
 
 initialization

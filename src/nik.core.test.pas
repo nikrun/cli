@@ -35,6 +35,8 @@ type
     procedure TestTarGzRejectsTraversal;
     procedure TestZipExtraction;
     procedure TestZipRejectsTraversal;
+    procedure TestZipRejectsOversizedContent;
+    procedure TestTarGzDoesNotUseSystemTemp;
     procedure TestUnsupportedArchiveFormat;
     procedure TestOutputPathExtensions;
     procedure TestSafePathHelpers;
@@ -900,6 +902,72 @@ begin
     CheckEnikError('Unsafe archive entry', 'zip with a parent-directory entry', @DoExtractPackage);
     Check(not FileExists(JoinPath(Dir, 'evil.txt')), 'zip: nothing was written outside the destination');
   finally
+    DeleteDirectoryRecursive(Dir);
+  end;
+end;
+
+procedure TNikCoreTests.TestZipRejectsOversizedContent;
+const
+  CentralSignature: RawByteString = 'PK'#1#2;
+var
+  Dir: string;
+  Stream: TFileStream;
+  Bytes: RawByteString;
+  P: Integer;
+  Huge: LongWord;
+begin
+  Dir := NewTempTestDir('nik-unit-zip-bomb');
+  try
+    GArchivePath := JoinPath(Dir, 'bomb.zip');
+    GArchiveDest := JoinPath(Dir, 'out');
+    BuildZip(GArchivePath, ['pkg/a.txt'], ['alpha']);
+    // The central directory claims 3 GiB for the entry, as a decompression bomb would.
+    Stream := TFileStream.Create(GArchivePath, fmOpenReadWrite);
+    try
+      SetLength(Bytes, Stream.Size);
+      Stream.ReadBuffer(Bytes[1], Stream.Size);
+      P := Pos(CentralSignature, Bytes);
+      Check(P > 0, 'zip: central directory found');
+      Huge := NtoLE(LongWord(3221225472));
+      Stream.Position := P - 1 + 24;
+      Stream.WriteBuffer(Huge, SizeOf(Huge));
+    finally
+      Stream.Free;
+    end;
+    CheckEnikError('unpacks to more than', 'zip whose entries exceed the size limit', @DoExtractPackage);
+    Check(not DirectoryExists(JoinPath(GArchiveDest, 'pkg')), 'zip: nothing was extracted');
+  finally
+    DeleteDirectoryRecursive(Dir);
+  end;
+end;
+
+var
+  GMissingTempDir: string;
+
+function MissingTempDir(Global: Boolean): string;
+begin
+  Result := GMissingTempDir;
+end;
+
+procedure TNikCoreTests.TestTarGzDoesNotUseSystemTemp;
+var
+  Dir, Archive, Dest: string;
+  SavedHook: TGetTempDirEvent;
+begin
+  // The intermediate .tar belongs next to the destination, not in the shared system temp directory.
+  Dir := NewTempTestDir('nik-unit-targz-temp');
+  SavedHook := OnGetTempDir;
+  try
+    Archive := JoinPath(Dir, 'pkg.tar.gz');
+    Dest := JoinPath(Dir, 'out');
+    BuildTarGz(Archive, ['pkg-1.0/a.txt', 'pkg-1.0/sub/b.txt'], ['alpha', 'beta']);
+    GMissingTempDir := JoinPath(Dir, 'no-such-temp');
+    OnGetTempDir := @MissingTempDir;
+    CheckPackageExtracts(Archive, Dest, 'tar.gz without a usable system temp directory');
+    OnGetTempDir := SavedHook;
+    Check(CountDirectoryEntries(Dir) = 2, 'tar.gz: no intermediate file is left next to the destination');
+  finally
+    OnGetTempDir := SavedHook;
     DeleteDirectoryRecursive(Dir);
   end;
 end;
