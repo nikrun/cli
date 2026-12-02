@@ -1,6 +1,5 @@
 # Build & cache directories
 bin/
-.cache/
 .nik/
 
 # Free Pascal build artifacts

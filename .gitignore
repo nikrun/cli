@@ -4,9 +4,7 @@ dist/
 .work/
 .nikrun/
 bin/
-.cache/
 lsp-protocol/bin/
-lsp-protocol/.cache/
 
 # FPC build artifacts
 *.ppu
