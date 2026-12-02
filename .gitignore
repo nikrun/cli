@@ -2,6 +2,7 @@
 artifacts/
 dist/
 .work/
+.out/
 .nikrun/
 bin/
 lsp-protocol/bin/

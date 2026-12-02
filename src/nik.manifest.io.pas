@@ -17,7 +17,7 @@ function ParseTemplateText(const AText, ATemplatePath: string): TParsedTemplate;
 implementation
 
 uses
-  nik.types, nik.paths, nik.fs, nik.yaml, nik.archive, nik.sdk.manager, nik.pkg.types, nik.pkg.semver, nik.manifest.schema;
+  nik.types, nik.paths, nik.fs, nik.yaml, nik.archive, nik.sdk.config, nik.pkg.types, nik.pkg.semver, nik.manifest.schema;
 
 type
   TOverlayScope = (osRoot, osTest, osTarget, osProfile, osTemplateRoot, osTemplateSub);
@@ -1247,19 +1247,16 @@ end;
 
 function FindManifestFile(const AExplicitPath: string): string;
 var
-  Candidate, CurDir, ParentDir, FileYaml, FileYml: string;
+  Candidate, CurDir, ParentDir: string;
 begin
   if Trim(AExplicitPath) <> '' then
   begin
     Candidate := ExpandFileName(NormalizeNativeSeparators(Trim(AExplicitPath)));
     if DirectoryExists(Candidate) then
     begin
-      FileYaml := JoinPath(Candidate, 'nik.yaml');
-      if FileExists(FileYaml) then
-        Exit(FileYaml);
-      FileYml := JoinPath(Candidate, 'nik.yml');
-      if FileExists(FileYml) then
-        Exit(FileYml);
+      Result := ManifestInDir(Candidate);
+      if Result <> '' then
+        Exit;
       raise ENikError.CreateFmt('No nik.yaml found in directory: %s (run ''nik init'' to initialize a project)', [Candidate]);
     end;
     if FileExists(Candidate) then
@@ -1270,12 +1267,9 @@ begin
   CurDir := ExcludeTrailingPathDelimiter(ExpandFileName(GetCurrentDir));
   while CurDir <> '' do
   begin
-    FileYaml := JoinPath(CurDir, 'nik.yaml');
-    if FileExists(FileYaml) then
-      Exit(FileYaml);
-    FileYml := JoinPath(CurDir, 'nik.yml');
-    if FileExists(FileYml) then
-      Exit(FileYml);
+    Result := ManifestInDir(CurDir);
+    if Result <> '' then
+      Exit;
 
     ParentDir := ExcludeTrailingPathDelimiter(ExtractFileDir(CurDir));
     if (ParentDir = '') or (ParentDir = CurDir) then

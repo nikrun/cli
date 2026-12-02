@@ -56,17 +56,17 @@ A program that uses LazUtils (as `nik` does through CodeTools) gets this from it
 
 ## Building & Running Tests
 
-With PowerShell (`pwsh` on Windows/Linux/macOS, using either an installed Nikrun FPC SDK in `~/.nikrun` or `fpc` on `PATH`):
+With PowerShell (`pwsh` on Windows/Linux/macOS) and the `nik` CLI (`../.nik/bin/nik`, `-NikBinaryPath` or `nik` on `PATH`; it installs the pinned Free Pascal SDK into `~/.nikrun` on demand):
 
 ```powershell
 .\test.ps1
 ```
 
-Or directly with Free Pascal:
+The tests are the fpcunit units `src/*.test.pas` next to the library units. The script checks the dependency boundary (no `nik.*` unit in the library) and then runs them with `nik test`, which you can also call directly in this directory:
 
 ```bash
-fpc -Mobjfpc -Sh -Fusrc -FEbin tests/lsp_protocol_tests.pas
-./bin/lsp_protocol_tests
+nik test
+nik test nikrun.lsp.uri.test
 ```
 
 ---

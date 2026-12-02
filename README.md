@@ -20,7 +20,7 @@
 
 **Nikrun** *(named in tribute to [Niklaus Wirth](https://en.wikipedia.org/wiki/Niklaus_Wirth))* brings the cohesive workflow of modern ecosystems like Rust (`rustup` + `cargo`) and Go to **Free Pascal & Object Pascal**. At its core sits the standalone **`nik` CLI** — a single native binary with zero external runtime dependencies that unites portable compiler SDKs, declarative `nik.yaml` builds, decentralized `nik.lock` packages, and a built-in Language Server strictly in user scope (`~/.nikrun`).
 
-This repository contains the **`nik` CLI** (`src/nik.*.pas`) and the standalone, zero-dependency **[`nikrun-lsp-protocol`](./lsp-protocol/README.md)** library (`lsp-protocol/`).
+This repository contains the **`nik` CLI** (`src/nik.*.pas`) and the standalone, zero-dependency **[`nikrun-lsp-protocol`](./lsp-protocol/README.md)** library (`lsp-protocol/`). Command parsing, help and terminal output are built on **[Pascaline](https://github.com/nikrun/pascaline)**, the Nikrun terminal library family for Free Pascal, which `nik build` fetches as a package pinned in `nik.lock`.
 
 ---
 
@@ -96,7 +96,7 @@ nik sdk install 3.2.4            # Download, SHA-256 verify, and configure Free 
 nik sdk install 3.3.1            # Install Free Pascal 3.3.1 alongside 3.2.4
 nik sdk update                   # Update installed SDKs to the newest prebuilt commits
 nik sdk info 3.3.1               # Inspect SDK health and verified toolchain paths (--json supported)
-nik sdk uninstall 3.3.1          # Remove an installed SDK
+nik sdk uninstall 3.3.1          # Remove the installed SDK that 3.3.1 resolves to
 
 # Scaffold and build Object Pascal projects
 nik init my-app                  # Scaffold a program project (applies ~/.nikrun/template.yaml if present)
@@ -106,6 +106,8 @@ nik build                        # Compile using nik.yaml (auto-installs missing
 nik build -p release             # Optimized release build (--profile release)
 nik build --locked --offline     # Hermetic CI/offline build using only local SDKs, nik.lock & cached packages
 nik build --clean --json         # Clean checkout cache and emit structured JSON diagnostics
+nik run -- --port 8080           # Build and start the program, passing arguments after --
+nik test                         # Compile and run the fpcunit test units (*.test.pas) with a leak check
 
 # Inspect, fetch & update decentralized URL/path dependencies (declared in nik.yaml)
 nik pkg info https://github.com/nikrun/cli  # Inspect SemVer tags & HEAD commit of any Git URL
@@ -177,13 +179,15 @@ cli/
 ├── build-lib/                   # Shared Nikrun build & release library (Git submodule)
 ├── lsp-protocol/                # Standalone, zero-dependency LSP 3.17 & JSON-RPC 2.0 library
 │   ├── src/nikrun.lsp.*.pas
-│   ├── tests/lsp_protocol_tests.pas
-│   └── test.ps1
+│   ├── src/nikrun.lsp.*.test.pas  # fpcunit tests next to the units (run by `nik test`)
+│   └── test.ps1                 # Dependency boundary check, then `nik test`
 ├── src/
 │   ├── nik.pas                  # CLI entry point & global argument dispatcher
+│   ├── nik.version.pas          # NIK_VERSION, taken from the generated unit nikmanifest
 │   ├── nik.types.pas            # Domain records, constants & ENikError exception type
 │   ├── nik.term.pas             # Terminal output on top of Pascaline: theme, styled messages, progress, JSON
-│   ├── nik.cli.pas              # Pascaline command tree glue: exit codes, JSON errors, console sink
+│   ├── nik.cli.pas              # Pascaline command tree glue: global options, exit codes, JSON errors, console sink
+│   ├── nik.logo.pas             # Nikrun logo as terminal art (`nik version`, `nik --version`)
 │   ├── nik.platform.pas         # Host OS/CPU architecture detection & startup hardening
 │   ├── nik.process.pas          # Child process start & exit codes (waitpid status -> code, signal N -> 128+N), Windows job guard
 │   ├── nik.paths.pas            # ~/.nikrun directory layout & path manipulation helpers
@@ -201,9 +205,12 @@ cli/
 │   ├── nik.pkg.resolve.pas      # Transitive MVS package graph resolver & local URL override engine
 │   ├── nik.cmd.pkg.pas          # `nik pkg` command definitions (`fetch`, `update`, `list`, `info`)
 │   ├── nik.cmd.init.pas         # `nik init` project scaffolder & ~/.nikrun/template.yaml loader
+│   ├── nik.source.pas           # SOURCE argument of `nik build` / `nik run`: project, single Pascal file or web URL
+│   ├── nik.source.url.pas       # Network-free parsing of GitHub/GitLab/Codeberg repository & file URLs
 │   ├── nik.yaml.pas             # Pure Object Pascal YAML subset parser with line tracking
 │   ├── nik.manifest.types.pas   # nik.yaml domain records, overlay records & TResolvedManifest
 │   ├── nik.manifest.io.pas      # nik.yaml discovery, YAML deserialization & strict schema validation
+│   ├── nik.manifest.schema.pas  # Allowed nik.yaml keys per section (validation, LSP completion & hover)
 │   ├── nik.manifest.resolve.pas # In-memory targets, test & profiles overlay resolver
 │   ├── nik.gen.pas              # Writes generated project files (unit nikmanifest, Windows resource via fpcres)
 │   ├── nik.gen.manifest.pas     # Source text of the generated unit nikmanifest
@@ -213,17 +220,28 @@ cli/
 │   ├── nik.compiler.pas         # Hermetic ppc* flag builder & compiler process runner
 │   ├── nik.project.pas          # Project target bridge (nik.manifest.* + nik.sdk.* -> TCompileSpec)
 │   ├── nik.cmd.build.pas        # `nik build` command definitions & human/JSON output formatters
+│   ├── nik.cmd.run.pas          # `nik run`: builds like `nik build`, then starts the program
+│   ├── nik.test.discovery.pas   # `nik test`: static discovery of test units, test classes & methods
+│   ├── nik.test.runner.pas      # `nik test`: generated fpcunit runner program
+│   ├── nik.test.protocol.pas    # `nik test`: runner event protocol, heaptrc leak report & test process
+│   ├── nik.test.reporter.inc    # Generated copy of src/runner/nikrun_test_reporter.pas (scripts/embed-test-reporter.ps1)
+│   ├── nik.cmd.tests.pas        # `nik test` command definition & human/JSON output
 │   ├── nik.lsp.index.pas        # Lazarus CodeTools-backed Object Pascal AST, symbol & doc indexer
 │   ├── nik.lsp.check.pas        # Non-blocking ppc* -Cn workspace & unsaved-overlay check runner
 │   ├── nik.lsp.manifest.pas     # Built-in nik.yaml LSP intelligence (Hover, SDK/path/key Completion, Outline & Go-to-Def)
 │   ├── nik.lsp.server.pas       # TNikPascalLspServer binding nikrun.lsp.server to Nikrun SDKs
-│   └── nik.cmd.lsp.pas          # `nik lsp` command definition (--stdio, --socket, --profile, --log-file)
+│   ├── nik.cmd.lsp.pas          # `nik lsp` command definition (--stdio, --socket, --profile, --log-file)
+│   ├── nik.testkit.pas          # Helpers shared by the unit tests (not part of nik)
+│   ├── *.test.pas               # fpcunit tests next to the units they test (run by `nik test`)
+│   └── runner/
+│       └── nikrun_test_reporter.pas  # Reporter unit linked into every `nik test` runner
 ├── vendor/
 │   └── lazarus/                 # Shallow Lazarus submodule providing CodeTools & LazUtils
 ├── version.txt                  # Single source of truth SemVer (e.g. 0.1.0)
 ├── changelog.yml                # Structured Keep-a-Changelog release history
 ├── build.ps1                    # Compiles (with a released nik), tests & packages nik-<versionTag>-<triplet>.zip + manifest.json
 ├── nik.yaml                     # Manifest of the `nik` CLI itself (`nik build`, `nik test`, `nik lsp` in VS Code)
+├── nik.lock                     # Locked package dependencies (Pascaline)
 └── test.ps1                     # End-to-end integration test suite
 ```
 
@@ -264,7 +282,7 @@ nik build --profile fpc322 --build-version (Get-Content version.txt)
 
 | Variable | Description |
 | :--- | :--- |
-| `NIKRUN_HOME` | Overrides the default `~/.nikrun` root directory (can also be passed via `--nikrun-home <dir>`). |
+| `NIKRUN_HOME` | Overrides the default `~/.nikrun` root directory (can also be passed via `--nikrun-home <dir>` or `--nikrun-home=<dir>`). |
 | `NIKRUN_SDK_INDEX_URL` | Overrides the remote `index.json` URL or local file path (can also be passed via `--index-url <url>`). |
 | `NO_COLOR` | Disables ANSI colors when set to a non-empty value (can also be passed via `--no-color`). |
 

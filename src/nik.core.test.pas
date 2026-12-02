@@ -4,8 +4,8 @@ unit nik.core.test;
 
 { fpcunit tests for the nik CLI core units (YAML, lockfile, fetch, SDK index/manifest, manifest names,
   starter identifiers, filesystem helpers, archives, output paths). Ported from the former
-  tests/nik_unit_tests.pas; run with 
-ik test (heaptrc leak checking is part of the test overlay). }
+  tests/nik_unit_tests.pas; run with
+  `nik test` (heaptrc leak checking is part of the test overlay). }
 
 interface
 

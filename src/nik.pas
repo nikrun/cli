@@ -11,6 +11,7 @@ uses
   SysUtils, fpjson,
   Pascaline.Text, Pascaline.Cli.Command,
   nik.types,
+  nik.version,
   nik.platform,
   nik.term,
   nik.logo,
@@ -68,6 +69,7 @@ begin
   begin
     Root := TJSONObject.Create;
     try
+      Root.Add('success', True);
       Root.Add('name', Context.Command.Root.Name);
       Root.Add('version', NIK_VERSION);
       Root.Add('cpu', GetCompileTimeCpu);
@@ -118,71 +120,30 @@ end;
 
 function RunCli: Integer;
 var
-  Args: TTextLines;
-  CommandLine: TStringArray;
-  I, Count: Integer;
-  Arg, Prefix: string;
-  ForceNoColor: Boolean;
+  Options: TGlobalOptions;
+  Root: TCommand;
 begin
-  ForceNoColor := False;
-  Args := nil;
-  CommandLine := ProcessArguments;
-
-  // Global options accepted anywhere on the command line. They are taken out here because the
-  // terminal and the nikrun home must be set up before any command runs (and `nik run` hands
-  // everything after `--` to the program, so they must not be read from there). The command
-  // tree declares them for help and completion.
-  Count := 0;
-  I := 0;
-  Prefix := '--nikrun-home=';
-  while I <= High(CommandLine) do
-  begin
-    Arg := CommandLine[I];
-    if Arg = '--' then
-    begin
-      // Everything from here on belongs to the command (e.g. the program started by `nik run`).
-      while I <= High(CommandLine) do
-      begin
-        SetLength(Args, Count + 1);
-        Args[Count] := CommandLine[I];
-        Inc(Count);
-        Inc(I);
-      end;
-      Break;
-    end
-    else if Arg = '--no-color' then
-      ForceNoColor := True
-    else if Arg = '--nikrun-home' then
-    begin
-      if I + 1 > High(CommandLine) then
-      begin
-        InitTerminal(ForceNoColor);
-        raise ENikError.Create('Option --nikrun-home requires a directory path.');
-      end;
-      Inc(I);
-      SetNikrunHomeOverride(CommandLine[I]);
-    end
-    else if (Length(Arg) >= Length(Prefix)) and SameText(Copy(Arg, 1, Length(Prefix)), Prefix) then
-      SetNikrunHomeOverride(Copy(Arg, Length(Prefix) + 1, MaxInt))
-    else
-    begin
-      SetLength(Args, Count + 1);
-      Args[Count] := Arg;
-      Inc(Count);
-    end;
-    Inc(I);
-  end;
-
-  InitTerminal(ForceNoColor);
+  // The terminal and the nikrun home must be set up before any command runs; the command tree
+  // declares the global options for help and completion.
+  Options := ParseGlobalOptions(ProcessArguments);
+  if Options.NikrunHome <> '' then
+    SetNikrunHomeOverride(Options.NikrunHome);
+  InitTerminal(Options.NoColor);
 
   // `nik --version` is handled by Pascaline and prints a single line; on a terminal it gets the logo too.
-  if (Length(Args) = 1) and ((Args[0] = '--version') or (Args[0] = '-V')) and IsInteractiveOutput then
+  if (Length(Options.Args) = 1) and ((Options.Args[0] = '--version') or (Options.Args[0] = '-V')) and
+     IsInteractiveOutput then
   begin
-    WriteLn(BuildVersionText(BuildCommandTree));
+    Root := BuildCommandTree;
+    try
+      WriteLn(BuildVersionText(Root));
+    finally
+      Root.Free;
+    end;
     Exit(0);
   end;
 
-  Result := RunCommandTree(BuildCommandTree, Args);
+  Result := RunCommandTree(BuildCommandTree, Options.Args);
 end;
 
 begin

@@ -144,19 +144,6 @@ begin
   end;
 end;
 
-function FindManifestInDir(const ADir: string): string;
-var
-  CandYaml, CandYml: string;
-begin
-  CandYaml := JoinPath(ADir, 'nik.yaml');
-  if FileExists(CandYaml) then
-    Exit(CandYaml);
-  CandYml := JoinPath(ADir, 'nik.yml');
-  if FileExists(CandYml) then
-    Exit(CandYml);
-  Result := '';
-end;
-
 function FormatArchiveRelOrAbsId(const ARootProjectDir, AOwnerDir, ARawPath, ASubpath: string): string;
 var
   AbsArchive, RootPrefix, RelSlash: string;
@@ -919,7 +906,7 @@ var
     MarkVisited(ANodeKey);
     PushStack(ANodeKey);
     try
-      PkgManifestPath := FindManifestInDir(AEffectiveDir);
+      PkgManifestPath := ManifestInDir(AEffectiveDir);
       HasPkgManifest := (PkgManifestPath <> '');
       PkgCfg := Default(TResolvedManifest);
 

@@ -14,7 +14,7 @@ procedure HttpDownloadFile(const AUrl, ADestPath: string;
 implementation
 
 uses
-  nik.paths, nik.fs
+  nik.paths, nik.fs, nik.version
   {$IFDEF WINDOWS}
   , Windows, WinInet
   {$ELSE}

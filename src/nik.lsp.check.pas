@@ -114,38 +114,6 @@ uses
   nik.manifest.io, nik.manifest.resolve, nik.project, nik.gen,
   nik.pkg.types, nik.pkg.resolve, nikrun.lsp.utf16;
 
-procedure AppendArg(var AArgs: TStringArray; const AArg: string);
-var
-  N: Integer;
-begin
-  N := Length(AArgs);
-  SetLength(AArgs, N + 1);
-  AArgs[N] := AArg;
-end;
-
-procedure AppendUniqueDir(var ADirs: TStringArray; const ADir: string);
-var
-  Clean: string;
-  I, N: Integer;
-begin
-  Clean := ExcludeTrailingPathDelimiter(Trim(ADir));
-  if Clean = '' then
-    Exit;
-  for I := 0 to High(ADirs) do
-  begin
-    {$IFDEF WINDOWS}
-    if SameText(ADirs[I], Clean) then
-      Exit;
-    {$ELSE}
-    if ADirs[I] = Clean then
-      Exit;
-    {$ENDIF}
-  end;
-  N := Length(ADirs);
-  SetLength(ADirs, N + 1);
-  ADirs[N] := Clean;
-end;
-
 function SameFilePathNative(const A, B: string): Boolean;
 begin
   {$IFDEF WINDOWS}
@@ -458,8 +426,6 @@ begin
 end;
 
 function FindManifestNear(const ARootDir, AManifestOverride: string): string;
-var
-  CandYml, CandYaml: string;
 begin
   Result := '';
   if Trim(AManifestOverride) <> '' then
@@ -470,12 +436,9 @@ begin
 
   if (ARootDir <> '') and DirectoryExists(ARootDir) then
   begin
-    CandYaml := JoinPath(ARootDir, 'nik.yaml');
-    if FileExists(CandYaml) then
-      Exit(CandYaml);
-    CandYml := JoinPath(ARootDir, 'nik.yml');
-    if FileExists(CandYml) then
-      Exit(CandYml);
+    Result := ManifestInDir(ARootDir);
+    if Result <> '' then
+      Exit;
   end;
 
   try

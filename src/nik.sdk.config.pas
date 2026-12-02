@@ -9,6 +9,13 @@ uses
 
 function UtcNowIso8601: string;
 
+{ True for an exact Free Pascal version <major>.<minor>.<patch> (digits only, no ranges or names). }
+function IsExactFpcVersion(const Raw: string): Boolean;
+function TryParseExactVersionParts(const Raw: string; out Major, Minor, Patch: Integer): Boolean;
+
+{ The first 8 characters of a Git commit in lower case, 'unknown' when there is none. }
+function ShortCommitOrUnknown(const GitCommit: string): string;
+
 function LoadSdkManifest(const ASdkDir: string): TSdkManifest;
 function TryLoadSdkManifest(const ASdkDir: string; out AManifest: TSdkManifest): Boolean;
 
@@ -18,12 +25,103 @@ function ParseSdkIndexJson(const AJsonText: string): TSdkIndex;
   archive file name and, unless ASkipVerify is set, a SHA-256 checksum to verify against. }
 procedure ValidateRemoteSdkEntryForInstall(const AEntry: TRemoteSdkEntry; ASkipVerify: Boolean);
 
+{ Refuses an archive downloaded for Entry whose sdk-manifest.json describes another SDK (sdkId, FPC
+  version, target or, when both name one, Git commit); a wrong archive must never be installed under the
+  version that was asked for. }
+procedure CheckSdkManifestMatchesEntry(const Manifest: TSdkManifest; const Entry: TRemoteSdkEntry);
+
 function GenerateFpcCfgForSdk(const ASdkPath: string; const AManifest: TSdkManifest): string;
 
 implementation
 
 uses
   DateUtils, Process, nik.paths, nik.fs, nik.process;
+
+function IsAllAsciiDigits(const S: string): Boolean;
+var
+  I: Integer;
+begin
+  if S = '' then
+    Exit(False);
+  for I := 1 to Length(S) do
+    if (S[I] < '0') or (S[I] > '9') then
+      Exit(False);
+  Result := True;
+end;
+
+function TryParseExactVersionParts(const Raw: string; out Major, Minor, Patch: Integer): Boolean;
+var
+  S, MajStr, Rest, MinStr, PatStr: string;
+  Dot1, Dot2, Err1, Err2, Err3: Integer;
+begin
+  Result := False;
+  Major := 0;
+  Minor := 0;
+  Patch := 0;
+
+  S := Trim(Raw);
+  Dot1 := Pos('.', S);
+  if Dot1 <= 1 then
+    Exit;
+  MajStr := Copy(S, 1, Dot1 - 1);
+  Rest := Copy(S, Dot1 + 1, MaxInt);
+
+  Dot2 := Pos('.', Rest);
+  if Dot2 <= 1 then
+    Exit;
+  MinStr := Copy(Rest, 1, Dot2 - 1);
+  PatStr := Copy(Rest, Dot2 + 1, MaxInt);
+
+  if Pos('.', PatStr) > 0 then
+    Exit;
+
+  if (not IsAllAsciiDigits(MajStr)) or (not IsAllAsciiDigits(MinStr)) or (not IsAllAsciiDigits(PatStr)) then
+    Exit;
+
+  Val(MajStr, Major, Err1);
+  Val(MinStr, Minor, Err2);
+  Val(PatStr, Patch, Err3);
+  Result := (Err1 = 0) and (Err2 = 0) and (Err3 = 0);
+end;
+
+function IsExactFpcVersion(const Raw: string): Boolean;
+var
+  Major, Minor, Patch: Integer;
+begin
+  Result := TryParseExactVersionParts(Raw, Major, Minor, Patch);
+end;
+
+function ShortCommitOrUnknown(const GitCommit: string): string;
+var
+  Trimmed: string;
+begin
+  Trimmed := LowerCase(Trim(GitCommit));
+  if Trimmed <> '' then
+    Result := Copy(Trimmed, 1, 8)
+  else
+    Result := 'unknown';
+end;
+
+procedure CheckSdkManifestMatchesEntry(const Manifest: TSdkManifest; const Entry: TRemoteSdkEntry);
+
+  procedure Mismatch(const Field, Expected, Actual: string);
+  begin
+    raise ENikError.CreateFmt(
+      'SDK archive %s does not match the SDK index: %s is ''%s'' in its sdk-manifest.json, the index says ''%s''.',
+      [Entry.FileName, Field, Actual, Expected]);
+  end;
+
+begin
+  if not SameText(Manifest.SdkId, Entry.SdkId) then
+    Mismatch('sdkId', Entry.SdkId, Manifest.SdkId);
+  if not SameText(Manifest.FpcVersion, Entry.FpcVersion) then
+    Mismatch('fpcVersion', Entry.FpcVersion, Manifest.FpcVersion);
+  if not SameText(Manifest.TargetTriplet, Entry.TargetTriplet) then
+    Mismatch('targetTriplet', Entry.TargetTriplet, Manifest.TargetTriplet);
+  if (Trim(Entry.GitCommit) <> '') and (Trim(Manifest.GitCommit) <> '') and
+     (not SameText(Trim(Manifest.GitCommit), Trim(Entry.GitCommit))) then
+    Mismatch('gitCommit', Entry.GitCommit, Manifest.GitCommit);
+end;
 
 function UtcNowIso8601: string;
 var

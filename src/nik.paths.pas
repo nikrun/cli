@@ -24,6 +24,18 @@ function NormalizeForwardSlashes(const APath: string): string;
 function NormalizeNativeSeparators(const APath: string): string;
 function FindExecutableInPath(const AExeName: string): string;
 
+const
+  ManifestFileName = 'nik.yaml';
+  { Accepted as well; nik.yaml wins when a directory has both. }
+  AltManifestFileName = 'nik.yml';
+
+{ The manifest of the project in Dir: nik.yaml, else nik.yml, else ''. }
+function ManifestInDir(const Dir: string): string;
+
+{ Appends Dir (without trailing separator) unless it is empty or already listed; case-insensitive on
+  Windows, exact elsewhere. }
+procedure AppendUniqueDir(var Dirs: TStringArray; const Dir: string);
+
 { True for a single file or directory name that cannot leave its parent directory:
   not empty, not made of dots only, no separators, drive colons, wildcards or control characters. }
 function IsSafePathSegment(const AName: string): Boolean;
@@ -218,6 +230,42 @@ end;
 function GetNikrunPkgCacheDir: string;
 begin
   Result := JoinPath(GetNikrunCacheDir, 'pkg');
+end;
+
+function ManifestInDir(const Dir: string): string;
+begin
+  Result := JoinPath(Dir, ManifestFileName);
+  if FileExists(Result) then
+    Exit;
+  Result := JoinPath(Dir, AltManifestFileName);
+  if FileExists(Result) then
+    Exit;
+  Result := '';
+end;
+
+function SamePathText(const A, B: string): Boolean;
+begin
+  {$IFDEF WINDOWS}
+  Result := SameText(A, B);
+  {$ELSE}
+  Result := A = B;
+  {$ENDIF}
+end;
+
+procedure AppendUniqueDir(var Dirs: TStringArray; const Dir: string);
+var
+  Clean: string;
+  I, N: Integer;
+begin
+  Clean := ExcludeTrailingPathDelimiter(Trim(Dir));
+  if Clean = '' then
+    Exit;
+  for I := 0 to High(Dirs) do
+    if SamePathText(Dirs[I], Clean) then
+      Exit;
+  N := Length(Dirs);
+  SetLength(Dirs, N + 1);
+  Dirs[N] := Clean;
 end;
 
 function GetNikrunSdkIndexCacheFile: string;

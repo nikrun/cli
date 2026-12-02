@@ -21,7 +21,7 @@ program:
       - vendor/lazarus/components/lazutils
       - vendor/lazarus/components/codetools
 
-  # Icon and file properties of nik.exe. Linked through the generated unit nikmanifest (used by nik.types),
+  # Icon and file properties of nik.exe. Linked through the generated unit nikmanifest (used by nik.version),
   # which also provides NIK_VERSION; build.ps1 passes the release tag with --build-version.
   windows:
     icon: brand/ico/nikrun.ico

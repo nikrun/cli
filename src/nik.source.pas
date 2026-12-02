@@ -36,7 +36,7 @@ type
   end;
 
 function ClassifySource(const ASource: string): TSourceKind;
-function ResolveSource(const ASource: string; const AOpts: TSourceOptions): TResolvedSource;
+function ResolveSource(const Spec: string; const Opts: TSourceOptions): TResolvedSource;
 
 function SanitizeProgramName(const ARaw: string): string;
 function BuildSyntheticManifestText(const AName, AEntryAbs, AFpcVersion: string;
@@ -255,17 +255,6 @@ begin
   Result := JoinPath(GetNikrunCacheDir, 'run');
 end;
 
-function FindManifestIn(const ADir: string): string;
-begin
-  Result := JoinPath(ADir, 'nik.yaml');
-  if FileExists(Result) then
-    Exit;
-  Result := JoinPath(ADir, 'nik.yml');
-  if FileExists(Result) then
-    Exit;
-  Result := '';
-end;
-
 function DetectInstalledFpc: string;
 begin
   if not TryDetectInstalledHostVersion(Result) then
@@ -411,7 +400,7 @@ begin
     Result.DefaultOutputName := SanitizeProgramName(ChangeFileExt(ExtractFileName(FullPath), ''));
     What := SubPath;
     RequireTrust(AOpts, Parts.RepoUrl, IfThen(Ref = '', '(default branch)', Ref), Commit40, Integrity, What);
-    Manifest := FindManifestIn(SrcDir);
+    Manifest := ManifestInDir(SrcDir);
     if Manifest <> '' then
     begin
       // The repository's own nik.yaml supplies toolchain, paths and dependencies; the URL picks the entry.
@@ -424,7 +413,7 @@ begin
   end
   else
   begin
-    Manifest := FindManifestIn(FullPath);
+    Manifest := ManifestInDir(FullPath);
     if Manifest = '' then
       raise ENikError.CreateFmt(
         'No nik.yaml found in %s%s. Point the URL at a Pascal file (…/blob/<ref>/<file>.pas) instead.',
@@ -436,18 +425,23 @@ begin
   end;
 end;
 
-function ResolveSource(const ASource: string; const AOpts: TSourceOptions): TResolvedSource;
+function ResolveSource(const Spec: string; const Opts: TSourceOptions): TResolvedSource;
+var
+  Kind: TSourceKind;
 begin
-  case ClassifySource(ASource) of
+  Kind := ClassifySource(Spec);
+  case Kind of
     skProject:
       begin
         Result := Default(TResolvedSource);
         Result.Kind := skProject;
-        Result.Display := ASource;
-        Result.ManifestPath := ASource;
+        Result.Display := Spec;
+        Result.ManifestPath := Spec;
       end;
-    skFile: Result := ResolveLocalFile(ASource);
-    skUrl: Result := ResolveUrl(ASource, AOpts);
+    skFile: Result := ResolveLocalFile(Spec);
+    skUrl: Result := ResolveUrl(Spec, Opts);
+  else
+    raise ENikError.CreateFmt('Unsupported TSourceKind ordinal: %d', [Ord(Kind)]);
   end;
 end;
 

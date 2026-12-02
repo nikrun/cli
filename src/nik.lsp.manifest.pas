@@ -23,7 +23,7 @@ implementation
 
 uses
   nik.types, nik.platform, nik.paths, nik.fs, nik.archive,
-  nik.sdk.manager, nik.pkg.types, nik.pkg.lock, nik.pkg.fetch, nik.manifest.types, nik.manifest.schema;
+  nik.sdk.config, nik.sdk.manager, nik.pkg.types, nik.pkg.lock, nik.pkg.fetch, nik.manifest.types, nik.manifest.schema;
 
 type
   TYamlCursorRole = (
@@ -1026,7 +1026,7 @@ begin
   else if ExplicitTarget = 'aarch64-macos' then ExplicitTarget := 'aarch64-darwin';
 
   InstalledList := ListInstalledSdks;
-  HasRemote := TryLoadAvailableSdkIndexForLsp(RemoteIdx, DummyNeedsRefresh);
+  HasRemote := TryLoadCachedSdkIndex(RemoteIdx, DummyNeedsRefresh);
 
   // 1. Installed SDKs matching target/host
   for I := 0 to High(InstalledList) do
@@ -1392,7 +1392,7 @@ begin
             RelCandidate := DirPrefixSlash + Rec.Name;
             if ARequireDotPrefix and (DirPrefixSlash = '') then
               RelCandidate := './' + Rec.Name;
-            if FileExists(JoinPath(EntryPath, 'nik.yaml')) or FileExists(JoinPath(EntryPath, 'nik.yml')) then
+            if ManifestInDir(EntryPath) <> '' then
               AddPathItem(RelCandidate, lcikFolder, 'local Nikrun package', '00')
             else
               AddPathItem(RelCandidate, lcikFolder, 'directory', '01');
@@ -2111,11 +2111,8 @@ var
 
   function TryResolvePackageDirManifest(const ADir: string; out AFoundManifest: string): Boolean;
   begin
-    AFoundManifest := JoinPath(ADir, 'nik.yaml');
-    if FileExists(AFoundManifest) then
-      Exit(True);
-    AFoundManifest := JoinPath(ADir, 'nik.yml');
-    Result := FileExists(AFoundManifest);
+    AFoundManifest := ManifestInDir(ADir);
+    Result := AFoundManifest <> '';
   end;
 
 begin

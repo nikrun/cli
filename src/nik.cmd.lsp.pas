@@ -116,8 +116,8 @@ var
 begin
   Command := Root.AddCommand(TCommand.Create('lsp', 'Start the Free Pascal Language Server (LSP 3.17)'));
   Command.Group := 'Editor commands';
-  Command.Description := 'Starts the Nikrun Free Pascal Language Server. Editors such as the Nikrun VS Code ' +
-    'extension talk to it over standard input/output or a local TCP socket.';
+  Command.Description := 'Starts the Nikrun Free Pascal Language Server. Editors such as Nikrun for VS Code ' +
+    'talk to it over standard input/output or a local TCP socket.';
   Command.Examples :=
     '```'#10 +
     'nik lsp'#10 +

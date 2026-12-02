@@ -18,6 +18,23 @@ function JsonFlag: TFlagSpec;
 { The --manifest/-m flag shared by commands working on a project. }
 function ManifestFlag: TFlagSpec;
 
+type
+  { The options of nik itself, valid for every command. }
+  TGlobalOptions = record
+    NoColor: Boolean;
+    NikrunHome: string;
+    { The command line without the global options, for the command tree. }
+    Args: TTextLines;
+  end;
+
+{ Takes --no-color[=true|false] and --nikrun-home <dir> / --nikrun-home=<dir> out of the command line.
+  They are read before any command runs (the terminal and the nikrun home are set up first) and only up
+  to '--': what follows belongs to the command, e.g. the program started by `nik run`. A missing or empty
+  directory and a --no-color value other than true or false raise ENikError with exit code 2. }
+function ParseGlobalOptions(const CommandLine: array of string): TGlobalOptions;
+
+{ True when Args contains --json before a '--'. }
+function JsonRequestedIn(const Args: array of string): Boolean;
 { True when the process was started with --json (usable before arguments are parsed). }
 function JsonRequested: Boolean;
 
@@ -59,16 +76,93 @@ begin
   Result := StringFlag('manifest', 'm', 'path', 'Path to nik.yaml or the project directory');
 end;
 
-function JsonRequested: Boolean;
+function ParseGlobalOptions(const CommandLine: array of string): TGlobalOptions;
+const
+  HomePrefix = '--nikrun-home=';
+  NoColorPrefix = '--no-color=';
+var
+  Options: TGlobalOptions;
+  I, Count: Integer;
+  Arg, Value: string;
+
+  procedure Keep(const Item: string);
+  begin
+    SetLength(Options.Args, Count + 1);
+    Options.Args[Count] := Item;
+    Inc(Count);
+  end;
+
+  procedure SetHome(const Dir: string);
+  begin
+    if Trim(Dir) = '' then
+      raise ENikError.CreateWithCode('Option --nikrun-home requires a directory path.', ExitUsage);
+    Options.NikrunHome := Trim(Dir);
+  end;
+
+begin
+  Options := Default(TGlobalOptions);
+  Count := 0;
+  I := 0;
+  while I <= High(CommandLine) do
+  begin
+    Arg := CommandLine[I];
+    if Arg = '--' then
+    begin
+      while I <= High(CommandLine) do
+      begin
+        Keep(CommandLine[I]);
+        Inc(I);
+      end;
+      Break;
+    end
+    else if Arg = '--no-color' then
+      Options.NoColor := True
+    else if SameText(Copy(Arg, 1, Length(NoColorPrefix)), NoColorPrefix) then
+    begin
+      // Same values as every other boolean flag of the command tree.
+      Value := LowerCase(Copy(Arg, Length(NoColorPrefix) + 1, MaxInt));
+      if Value = 'true' then
+        Options.NoColor := True
+      else if Value = 'false' then
+        Options.NoColor := False
+      else
+        raise ENikError.CreateWithCode(Format(
+          'invalid value "%s" for flag --no-color (expected true or false)',
+          [Copy(Arg, Length(NoColorPrefix) + 1, MaxInt)]), ExitUsage);
+    end
+    else if Arg = '--nikrun-home' then
+    begin
+      if I + 1 > High(CommandLine) then
+        SetHome('');
+      Inc(I);
+      SetHome(CommandLine[I]);
+    end
+    else if SameText(Copy(Arg, 1, Length(HomePrefix)), HomePrefix) then
+      SetHome(Copy(Arg, Length(HomePrefix) + 1, MaxInt))
+    else
+      Keep(Arg);
+    Inc(I);
+  end;
+  Result := Options;
+end;
+
+function JsonRequestedIn(const Args: array of string): Boolean;
 var
   I: Integer;
-  Args: TStringArray;
 begin
   Result := False;
-  Args := ProcessArguments;
   for I := 0 to High(Args) do
-    if Args[I] = '--json' then
+  begin
+    if Args[I] = '--' then
+      Exit(False);
+    if (Args[I] = '--json') or SameText(Args[I], '--json=true') then
       Exit(True);
+  end;
+end;
+
+function JsonRequested: Boolean;
+begin
+  Result := JsonRequestedIn(ProcessArguments);
 end;
 
 // Last-resort error report. Commands that know their own JSON shape (build, pkg, init) report

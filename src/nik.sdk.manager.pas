@@ -7,7 +7,6 @@ interface
 uses
   SysUtils, Classes, nik.types;
 
-function IsExactFpcVersion(const ARaw: string): Boolean;
 function BuildTargetTripletFilter(const ATargetOs, ATargetCpu: string): string;
 
 function GetEffectiveSdkIndexUrl(const AOverrideUrl: string = ''): string;
@@ -15,7 +14,10 @@ function GetEffectiveSdkIndexUrl(const AOverrideUrl: string = ''): string;
 function ListInstalledSdks: TInstalledSdkArray;
 function FetchRemoteSdkIndex(const AOverrideUrl: string = ''): TSdkIndex;
 function IsLocalSdkIndexUrl(const AUrl: string): Boolean;
-function TryLoadAvailableSdkIndexForLsp(out AIndex: TSdkIndex;
+{ The SDK index without network access: the index file when the index URL is a local path, else the
+  copy cached by the last remote lookup. ANeedsBackgroundRefresh is True when that copy is missing or
+  older than an hour. }
+function TryLoadCachedSdkIndex(out AIndex: TSdkIndex;
   out ANeedsBackgroundRefresh: Boolean): Boolean;
 
 function TryDetectInstalledHostVersion(out AFpcVersion: string): Boolean;
@@ -41,66 +43,21 @@ function InstallSdk(const ASpec, ATargetOs, ATargetCpu, AIndexUrl: string;
 function UpdateSdks(const AVersion, ATargetOs, ATargetCpu, AIndexUrl: string;
   ASkipVerify, AQuiet: Boolean): TSdkUpdateItemArray;
 
-procedure UninstallSdk(const AVersion: string; const ATargetSpec: string = '');
+type
+  TSdkUninstallResult = record
+    Removed: TInstalledSdk;
+    { The SDKs of the same FPC version and target that stay installed. }
+    Remaining: TInstalledSdkArray;
+  end;
+
+{ Removes the SDK that Version (and Target, e.g. 'x86_64-win64') resolves to, the one `nik build` uses.
+  Other SDKs of that version and target, such as an own build installed from a directory, are kept. }
+function UninstallSdk(const Version: string; const Target: string = ''): TSdkUninstallResult;
 
 implementation
 
 uses
   nik.platform, nik.paths, nik.fs, nik.term, nik.sha256, nik.http, nik.archive, nik.sdk.config;
-
-function IsAllAsciiDigits(const S: string): Boolean;
-var
-  I: Integer;
-begin
-  if S = '' then
-    Exit(False);
-  for I := 1 to Length(S) do
-    if (S[I] < '0') or (S[I] > '9') then
-      Exit(False);
-  Result := True;
-end;
-
-function TryParseExactVersionParts(const ARaw: string; out AMaj, AMin, APat: Integer): Boolean;
-var
-  S, MajStr, Rest, MinStr, PatStr: string;
-  Dot1, Dot2, Err1, Err2, Err3: Integer;
-begin
-  Result := False;
-  AMaj := 0;
-  AMin := 0;
-  APat := 0;
-
-  S := Trim(ARaw);
-  Dot1 := Pos('.', S);
-  if Dot1 <= 1 then
-    Exit;
-  MajStr := Copy(S, 1, Dot1 - 1);
-  Rest := Copy(S, Dot1 + 1, MaxInt);
-
-  Dot2 := Pos('.', Rest);
-  if Dot2 <= 1 then
-    Exit;
-  MinStr := Copy(Rest, 1, Dot2 - 1);
-  PatStr := Copy(Rest, Dot2 + 1, MaxInt);
-
-  if Pos('.', PatStr) > 0 then
-    Exit;
-
-  if (not IsAllAsciiDigits(MajStr)) or (not IsAllAsciiDigits(MinStr)) or (not IsAllAsciiDigits(PatStr)) then
-    Exit;
-
-  Val(MajStr, AMaj, Err1);
-  Val(MinStr, AMin, Err2);
-  Val(PatStr, APat, Err3);
-  Result := (Err1 = 0) and (Err2 = 0) and (Err3 = 0);
-end;
-
-function IsExactFpcVersion(const ARaw: string): Boolean;
-var
-  Maj, Min, Pat: Integer;
-begin
-  Result := TryParseExactVersionParts(ARaw, Maj, Min, Pat);
-end;
 
 function BuildTargetTripletFilter(const ATargetOs, ATargetCpu: string): string;
 var
@@ -259,7 +216,7 @@ begin
     BestEffortSaveSdkIndexCache(JsonText);
 end;
 
-function TryLoadAvailableSdkIndexForLsp(out AIndex: TSdkIndex;
+function TryLoadCachedSdkIndex(out AIndex: TSdkIndex;
   out ANeedsBackgroundRefresh: Boolean): Boolean;
 const
   SDK_INDEX_CACHE_TTL_DAYS = 1.0 / 24.0; // 60 minutes
@@ -611,17 +568,6 @@ begin
     end;
 end;
 
-function ShortCommitOrUnknown(const AGitCommit: string): string;
-var
-  Trimmed: string;
-begin
-  Trimmed := LowerCase(Trim(AGitCommit));
-  if Trimmed <> '' then
-    Result := Copy(Trimmed, 1, 8)
-  else
-    Result := 'unknown';
-end;
-
 // Puts ANewDir at ADestDir. An existing ADestDir is moved aside first and removed only after the
 // new directory is in place, so a failing move (antivirus lock, full disk) leaves the old SDK intact.
 procedure SwapInSdkDirectory(const ANewDir, ADestDir: string);
@@ -653,7 +599,8 @@ begin
   end;
 end;
 
-function FinalizeSdkFromZip(const AZipPath, AExpectedSha256: string;
+// Expected is the index entry the archive was downloaded for (SdkId '' for a local archive).
+function FinalizeSdkFromZip(const AZipPath, AExpectedSha256: string; const Expected: TRemoteSdkEntry;
   AForce, ASkipVerify: Boolean; AQuiet: Boolean = False): TInstalledSdk;
 var
   ExpectedHash, ActualHash, SidecarShaFile: string;
@@ -700,6 +647,8 @@ begin
     ExtractZipArchive(AZipPath, StagingDir);
     ExtractedRoot := LocateExtractedSdkRoot(StagingDir);
     Manifest := LoadSdkManifest(ExtractedRoot);
+    if Expected.SdkId <> '' then
+      CheckSdkManifestMatchesEntry(Manifest, Expected);
 
     FpcBinPath := JoinPath(ExtractedRoot, Manifest.Paths.FpcBinary);
     if not FileExists(FpcBinPath) then
@@ -869,7 +818,7 @@ begin
     if not RenameFile(PartFile, DownloadedZip) then
       raise ENikError.CreateFmt('Failed to finalize downloaded file: %s', [DownloadedZip]);
 
-    Result := FinalizeSdkFromZip(DownloadedZip, AEntry.Sha256, AForce, ASkipVerify, AQuiet);
+    Result := FinalizeSdkFromZip(DownloadedZip, AEntry.Sha256, AEntry, AForce, ASkipVerify, AQuiet);
   finally
     if not AQuiet then
       FinishProgress;
@@ -908,7 +857,7 @@ begin
     begin
       if not AQuiet then
         WriteStep(Format('Installing Free Pascal SDK from local archive: %s', [ExtractFileName(LocalPath)]));
-      Result := FinalizeSdkFromZip(LocalPath, '', AForce, ASkipVerify, AQuiet);
+      Result := FinalizeSdkFromZip(LocalPath, '', Default(TRemoteSdkEntry), AForce, ASkipVerify, AQuiet);
       Exit;
     end;
 
@@ -1153,32 +1102,30 @@ begin
   end;
 end;
 
-procedure UninstallSdk(const AVersion: string; const ATargetSpec: string);
+function UninstallSdk(const Version: string; const Target: string): TSdkUninstallResult;
 var
-  TrimmedVer, EffTarget: string;
-  Target: TInstalledSdk;
+  TrimmedVer: string;
   Installed: TInstalledSdkArray;
-  I: Integer;
+  I, Count: Integer;
 begin
-  TrimmedVer := Trim(AVersion);
+  TrimmedVer := Trim(Version);
   if TrimmedVer = '' then
     raise ENikError.Create('Missing Free Pascal SDK version to uninstall. Example: ''nik sdk uninstall 3.3.1''.');
 
-  Target := RequireInstalledSdkForTarget(TrimmedVer, ATargetSpec);
-  EffTarget := Target.Manifest.TargetTriplet;
+  Result := Default(TSdkUninstallResult);
+  Result.Removed := RequireInstalledSdkForTarget(TrimmedVer, Target);
+  DeleteDirectoryRecursive(Result.Removed.InstallPath);
 
-  // Remove all installed snapshots matching this (FpcVersion, TargetTriplet)
+  Count := 0;
   Installed := ListInstalledSdks;
   for I := 0 to High(Installed) do
-  begin
-    if SameText(Installed[I].Manifest.FpcVersion, TrimmedVer) and
-       SameText(Installed[I].Manifest.TargetTriplet, EffTarget) then
+    if SameText(Installed[I].Manifest.FpcVersion, Result.Removed.Manifest.FpcVersion) and
+       SameText(Installed[I].Manifest.TargetTriplet, Result.Removed.Manifest.TargetTriplet) then
     begin
-      WriteStep(Format('Uninstalling SDK ''%s''...', [Installed[I].Manifest.SdkId]));
-      DeleteDirectoryRecursive(Installed[I].InstallPath);
-      WriteSuccess('Removed directory: ' + Installed[I].InstallPath);
+      SetLength(Result.Remaining, Count + 1);
+      Result.Remaining[Count] := Installed[I];
+      Inc(Count);
     end;
-  end;
 end;
 
 end.

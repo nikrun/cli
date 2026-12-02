@@ -3,11 +3,18 @@ changelog:
     changes:
       added:
         - 'Add `--timeout <seconds>` to `nik test`: a test process still running after that time is stopped, the running test is reported as an error and the run fails'
+        - 'Add `--json` to `nik sdk uninstall`, which reports the removed SDK and the installed SDKs of the same version and platform that remain'
       changed:
+        - 'Show the `UPDATE` column of `nik sdk list` from the SDK index that earlier `nik sdk` commands cached instead of downloading the index on every call, so the list no longer waits for the network; `--index-url` still checks that index'
+        - 'Remove only the SDK that the version resolves to (the one `nik build` uses) in `nik sdk uninstall` and list the other installed SDKs of that version and platform, which were deleted along with it, including self-built ones'
+        - 'Add `"success": true` to every successful `--json` result (`nik --version --json`, `nik sdk list`, `nik sdk info`, `nik sdk update`, ...), matching the field of the error results'
         - 'Treat a local dependency as a replacement for a remote package only when it names both `url` and `path`: the `repository` field in the `nik.yaml` of a local package no longer replaces that repository everywhere in the dependency graph, which turned a dependency on a subdirectory of it into a wrong local path'
         - 'Treat `http://`, `https://` and `ssh://` URLs of one repository, and URLs that differ only in case, as the same package so that only one version of it is built; `nik.lock` entries of such URLs get the new id on the next `nik pkg fetch`'
       deprecated: []
       fixed:
+        - 'Turn colors off with `--no-color=true` (it was accepted and ignored), reject values other than `true` and `false`, and report `--nikrun-home=` without a directory as a usage error instead of silently using `~/.nikrun`'
+        - 'Report errors as text when `--json` only appears after `--` as an argument for the program, which switched error messages of `nik` to JSON'
+        - 'Fix `nik init`: with `--json` its errors now carry `exitCode` like those of the other commands, `--force` in a directory with only `nik.yml` overwrites that file instead of adding a second `nik.yaml`, the starter source uses the `build.mode` of `~/.nikrun/template.yaml` (a template with `mode: tp` produced `{$mode objfpc}`), and `--program` may be combined with its alias `--bin`'
         - 'Report an `ssh://` archive URL in `nik.yaml` with file and line (archives are downloaded over HTTP(S) or read from local files), which was looked up as a local file, and suggest a version constraint when a dependency such as `@1.2` or `@v1` names a branch that does not exist'
         - 'Run every test that `nik test` discovers and fail the run when selected tests never ran: test classes derived from a base class in a helper unit or from `fpcunit.TTestCase`, inherited published test methods and tests registered with `RegisterTestDecorator` are now listed, filtered and run; a test class that is never registered gets a warning; and errors outside of any test (for example in a `finalization` section) are shown instead of a bare failure count'
         - 'Point a failing test at the line of the failed assertion in `nik test` (terminal output, `--json` and `--json-stream`) instead of the first line of the test method'
@@ -32,6 +39,7 @@ changelog:
         - 'Keep the editor (`nik lsp`) reliable across changes of `nik.yaml`: it now shuts down at once when the editor closes instead of waiting up to 5 s for a running check (VS Code gave up after 2 s), checks a file again when closing `nik.yaml` interrupted its check (its problems never showed up), keeps an error such as a missing SDK on `nik.yaml` when the file is opened or edited (it disappeared), no longer keeps the compiler settings of the previous `toolchain.fpc` active after a change, and marks a path completion in `nik.yaml` cut off at 80 entries as incomplete so typing further finds the remaining files'
       removed: []
       security:
+        - 'Refuse an SDK archive whose `sdk-manifest.json` names another SDK, Free Pascal version, platform or commit than the SDK index entry it was downloaded for'
         - 'Fetch the commit that a short commit pin such as `@f741c8d60f43` names, which fetched a branch or tag of that name instead when the repository had one'
         - 'Keep `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the other repository variables of the calling environment away from the `git` processes that fetch dependencies, so `nik build` run from a Git hook no longer adds a remote to the user''s repository and checks out into its work tree'
         - 'Include symbolic links in the integrity of Git dependencies (as the file Git stores for them), so a changed link target no longer passes `nik.lock`, and refuse zip archives that unpack to more than 2 GiB, as `.tar.gz` archives already were'

@@ -23,6 +23,7 @@ uses
   nik.fs,
   nik.term,
   nik.cli,
+  nik.sdk.config,
   nik.sdk.manager,
   nik.manifest.io,
   nik.manifest.resolve,
@@ -488,37 +489,47 @@ begin
   end;
 end;
 
-function RenderStarterPascalSource(AKind: TManifestKind;
-  const APasIdent, AProjectName, AMode: string): string;
+{ The mode directive of the starter source: the same mode as build.mode in nik.yaml (a different one in
+  the source would win over it), with long strings where the mode has short strings by default. }
+function StarterModeDirective(const Mode: string): string;
 var
-  ModeDir: string;
+  Lower: string;
 begin
-  if SameText(AMode, 'delphi') then
-    ModeDir := '{$mode delphi}{$H+}'
-  else if SameText(AMode, 'delphiunicode') then
-    ModeDir := '{$mode delphiunicode}'
-  else
-    ModeDir := '{$mode objfpc}{$H+}';
+  Lower := LowerCase(Trim(Mode));
+  if Lower = '' then
+    Lower := 'objfpc';
+  Result := '{$mode ' + Lower + '}';
+  if (Lower = 'objfpc') or (Lower = 'delphi') then
+    Result := Result + '{$H+}';
+end;
 
-  case AKind of
+function RenderStarterPascalSource(Kind: TManifestKind;
+  const PasIdent, ProjectName, Mode: string): string;
+var
+  ModeDir, Hello: string;
+begin
+  ModeDir := StarterModeDirective(Mode);
+  Hello := 'Hello from ' + StringReplace(ProjectName, '''', '''''', [rfReplaceAll]);
+
+  case Kind of
     mkProgram:
       Result :=
-        'program ' + APasIdent + ';' + LineEnding +
+        'program ' + PasIdent + ';' + LineEnding +
         LineEnding +
         ModeDir + LineEnding +
         LineEnding +
         'begin' + LineEnding +
-        '  WriteLn(''Hello from ' + StringReplace(AProjectName, '''', '''''', [rfReplaceAll]) + '!'');' + LineEnding +
+        '  WriteLn(''' + Hello + '!'');' + LineEnding +
         'end.' + LineEnding;
     mkLibrary:
       Result :=
-        'library ' + APasIdent + ';' + LineEnding +
+        'library ' + PasIdent + ';' + LineEnding +
         LineEnding +
         ModeDir + LineEnding +
         LineEnding +
         'function AddInts(A, B: Int32): Int32; cdecl;' + LineEnding +
         'begin' + LineEnding +
-        '  Result := A + B;' + LineEnding +
+        '  AddInts := A + B;' + LineEnding +
         'end;' + LineEnding +
         LineEnding +
         'exports' + LineEnding +
@@ -528,7 +539,7 @@ begin
         'end.' + LineEnding;
     mkPackage:
       Result :=
-        'unit ' + APasIdent + ';' + LineEnding +
+        'unit ' + PasIdent + ';' + LineEnding +
         LineEnding +
         ModeDir + LineEnding +
         LineEnding +
@@ -540,36 +551,49 @@ begin
         LineEnding +
         'function Greeting: string;' + LineEnding +
         'begin' + LineEnding +
-        '  Result := ''Hello from ' + StringReplace(AProjectName, '''', '''''', [rfReplaceAll]) + ''';' + LineEnding +
+        '  Greeting := ''' + Hello + ''';' + LineEnding +
         'end;' + LineEnding +
         LineEnding +
         'end.' + LineEnding;
   else
-    raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(AKind)]);
+    raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(Kind)]);
   end;
 end;
 
-procedure PrintInitErrorJson(const AMsg: string);
+{ The project kind selected by the kind flags; --program and --bin (and the other pairs) name the same kind. }
+function SelectedKind(Context: TCommandContext): TManifestKind;
 var
-  Root: TJSONObject;
+  Kinds: set of TManifestKind;
+  Kind: TManifestKind;
+  Count: Integer;
 begin
-  Root := TJSONObject.Create;
-  try
-    Root.Add('success', False);
-    Root.Add('error', AMsg);
-    WriteJson(Root);
-  finally
-    Root.Free;
-  end;
+  Kinds := [];
+  if Context.FlagBool('program') or Context.FlagBool('bin') then
+    Include(Kinds, mkProgram);
+  if Context.FlagBool('lib') or Context.FlagBool('library') then
+    Include(Kinds, mkLibrary);
+  if Context.FlagBool('pkg') or Context.FlagBool('package') then
+    Include(Kinds, mkPackage);
+
+  Result := mkProgram;
+  Count := 0;
+  for Kind := Low(TManifestKind) to High(TManifestKind) do
+    if Kind in Kinds then
+    begin
+      Result := Kind;
+      Inc(Count);
+    end;
+  if Count > 1 then
+    raise ENikError.Create('Cannot combine --program, --lib, and --pkg in a single ''nik init'' command.');
 end;
 
 function InitHandler(Context: TCommandContext): Integer;
 var
-  I, KindCount: Integer;
+  I: Integer;
   DirArg, NameOverride, FpcOverride, TemplateOverride: string;
-  IsJson, Force, HasTemplate: Boolean;
+  Force, HasTemplate: Boolean;
   Kind: TManifestKind;
-  TargetDir, ProjectName, PasIdent, ExistingYaml, ExistingYml, ManifestPath: string;
+  TargetDir, ProjectName, PasIdent, ExistingManifest, ManifestPath: string;
   TemplatePath, EffFpcVersion, EffMode, EntryRel, StarterPath, GitIgnorePath, YamlText: string;
   Template: TParsedTemplate;
   Validated: TParsedManifest;
@@ -577,233 +601,175 @@ var
   Root: TJSONObject;
   CreatedArr: TJSONArray;
 
-  procedure RecordCreatedFile(const AFilePath: string);
+  procedure RecordCreatedFile(const FilePath: string);
   var
     N: Integer;
   begin
     N := Length(CreatedFiles);
     SetLength(CreatedFiles, N + 1);
-    CreatedFiles[N] := AFilePath;
+    CreatedFiles[N] := FilePath;
   end;
 
 begin
-  IsJson := Context.FlagBool('json');
-  Force := False;
-  Kind := mkProgram;
-  KindCount := 0;
-  DirArg := '';
-  NameOverride := '';
-  FpcOverride := '';
-  TemplateOverride := '';
   CreatedFiles := nil;
+  DirArg := '';
+  if Length(Context.Args) > 0 then
+    DirArg := Context.Args[0];
+  NameOverride := Context.FlagString('name');
+  FpcOverride := Context.FlagString('fpc');
+  TemplateOverride := Context.FlagString('template');
+  Force := Context.FlagBool('force');
+  Kind := SelectedKind(Context);
 
-  try
-    DirArg := '';
-    if Length(Context.Args) > 0 then
-      DirArg := Context.Args[0];
-    NameOverride := Context.FlagString('name');
-    FpcOverride := Context.FlagString('fpc');
-    TemplateOverride := Context.FlagString('template');
-    Force := Context.FlagBool('force');
-
-    if Context.FlagBool('program') then
-    begin
-      Kind := mkProgram;
-      Inc(KindCount);
-    end;
-    if Context.FlagBool('bin') then
-    begin
-      Kind := mkProgram;
-      Inc(KindCount);
-    end;
-    if Context.FlagBool('lib') then
-    begin
-      Kind := mkLibrary;
-      Inc(KindCount);
-    end;
-    if Context.FlagBool('library') then
-    begin
-      Kind := mkLibrary;
-      Inc(KindCount);
-    end;
-    if Context.FlagBool('pkg') then
-    begin
-      Kind := mkPackage;
-      Inc(KindCount);
-    end;
-    if Context.FlagBool('package') then
-    begin
-      Kind := mkPackage;
-      Inc(KindCount);
-    end;
-
-    if KindCount > 1 then
-      raise ENikError.Create('Cannot combine --program, --lib, and --pkg in a single ''nik init'' command.');
-
-    if Trim(FpcOverride) <> '' then
-    begin
-      FpcOverride := Trim(FpcOverride);
-      if not IsExactFpcVersion(FpcOverride) then
-        raise ENikError.CreateFmt(
-          'Invalid --fpc version ''%s'' (expected exact Free Pascal version such as ''3.2.2'' or ''3.3.1'').',
-          [FpcOverride]);
-    end;
-
-    if Trim(DirArg) <> '' then
-      TargetDir := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Trim(DirArg))))
-    else
-      TargetDir := ExcludeTrailingPathDelimiter(ExpandFileName(GetCurrentDir));
-
-    ExistingYaml := JoinPath(TargetDir, 'nik.yaml');
-    ExistingYml := JoinPath(TargetDir, 'nik.yml');
-    if (not Force) and (FileExists(ExistingYaml) or FileExists(ExistingYml)) then
+  if Trim(FpcOverride) <> '' then
+  begin
+    FpcOverride := Trim(FpcOverride);
+    if not IsExactFpcVersion(FpcOverride) then
       raise ENikError.CreateFmt(
-        'Project manifest already exists in %s (pass --force to overwrite nik.yaml).',
-        [TargetDir]);
-
-    // Decide and check the project name before anything is detected, read or created.
-    if Trim(NameOverride) <> '' then
-      ProjectName := Trim(NameOverride)
-    else
-      ProjectName := ExtractFileName(TargetDir);
-    if Trim(ProjectName) = '' then
-      ProjectName := 'my-app';
-    if not IsValidManifestName(Kind, ProjectName) then
-      raise ENikError.CreateFmt(
-        'Invalid project name ''%s'': use a plain name without path separators, ''..'', '':'' or wildcard characters (pass --name <NAME> to choose another).',
-        [ProjectName]);
-
-    // Load optional template (~/.nikrun/template.yaml or explicit --template)
-    HasTemplate := False;
-    Template := Default(TParsedTemplate);
-    TemplatePath := '';
-    if Trim(TemplateOverride) <> '' then
-    begin
-      Template := LoadTemplateFile(TemplateOverride);
-      TemplatePath := Template.TemplatePath;
-      HasTemplate := True;
-    end
-    else if FileExists(GetNikrunTemplateFile) then
-    begin
-      Template := LoadTemplateFile(GetNikrunTemplateFile);
-      TemplatePath := Template.TemplatePath;
-      HasTemplate := True;
-    end;
-
-    // Resolve concrete FPC version for nik.yaml
-    if FpcOverride <> '' then
-      EffFpcVersion := FpcOverride
-    else if HasTemplate and Template.Base.Toolchain.HasFpcVersion then
-      EffFpcVersion := Template.Base.Toolchain.FpcVersion
-    else if not TryDetectInstalledHostVersion(EffFpcVersion) then
-      raise ENikError.CreateFmt(
-        'Cannot determine Free Pascal version for nik.yaml (no SDK installed in %s and no toolchain.fpc in %s). Run ''nik sdk install 3.2.2'' first or pass ''--fpc <version>''.',
-        [GetNikrunSdksDir, GetNikrunTemplateFile]);
-
-    PasIdent := DeriveStarterIdentifier(Kind, ProjectName);
-    case Kind of
-      mkProgram:
-        begin
-          EntryRel := 'src/main.pas';
-          StarterPath := JoinPath(JoinPath(TargetDir, 'src'), 'main.pas');
-        end;
-      mkLibrary:
-        begin
-          EntryRel := 'src/' + PasIdent + '.pas';
-          StarterPath := JoinPath(JoinPath(TargetDir, 'src'), PasIdent + '.pas');
-        end;
-      mkPackage:
-        begin
-          EntryRel := '';
-          StarterPath := JoinPath(JoinPath(TargetDir, 'src'), PasIdent + '.pas');
-        end;
-    else
-      raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(Kind)]);
-    end;
-
-    ManifestPath := ExistingYaml;
-    YamlText := RenderInitializedManifestYaml(Kind, ProjectName, EntryRel, EffFpcVersion, HasTemplate, Template);
-
-    // Self-verify generated nik.yaml against strict manifest schema + resolver before writing
-    Validated := ParseManifestText(YamlText, ManifestPath, TargetDir);
-    ResolveManifestConfig(Validated, 'debug', GetHostCpu, GetHostOs, False, Kind <> mkPackage);
-
-    // Everything is validated: only now touch the file system.
-    EnsureDirExists(TargetDir);
-
-    if HasTemplate and Template.Base.Build.HasMode then
-      EffMode := Template.Base.Build.Mode
-    else
-      EffMode := 'objfpc';
-
-    if not FileExists(StarterPath) then
-    begin
-      EnsureDirExists(ExtractFileDir(StarterPath));
-      WriteFileTextUtf8(StarterPath, RenderStarterPascalSource(Kind, PasIdent, ProjectName, EffMode));
-      RecordCreatedFile(StarterPath);
-    end;
-
-    GitIgnorePath := JoinPath(TargetDir, '.gitignore');
-    if not FileExists(GitIgnorePath) then
-    begin
-      WriteFileTextUtf8(GitIgnorePath, '.nik/' + LineEnding);
-      RecordCreatedFile(GitIgnorePath);
-    end;
-
-    WriteFileTextUtf8(ManifestPath, YamlText);
-    RecordCreatedFile(ManifestPath);
-
-    if IsJson then
-    begin
-      Root := TJSONObject.Create;
-      CreatedArr := TJSONArray.Create;
-      try
-        Root.Add('success', True);
-        Root.Add('projectDir', TargetDir);
-        Root.Add('manifestPath', ManifestPath);
-        Root.Add('kind', ManifestKindToString(Kind));
-        Root.Add('name', ProjectName);
-        Root.Add('fpcVersion', EffFpcVersion);
-        Root.Add('usedTemplate', HasTemplate);
-        if HasTemplate then
-          Root.Add('templatePath', TemplatePath)
-        else
-          Root.Add('templatePath', TJSONNull.Create);
-        for I := 0 to High(CreatedFiles) do
-          CreatedArr.Add(CreatedFiles[I]);
-        Root.Add('createdFiles', CreatedArr);
-        WriteJson(Root);
-      finally
-        Root.Free;
-      end;
-      Exit(0);
-    end;
-
-    WriteSuccess(Format('Initialized %s project ''%s'' (FPC %s) at %s',
-      [ManifestKindToString(Kind), ProjectName, EffFpcVersion, ManifestPath]));
-    if HasTemplate then
-      WriteInfo('Applied template: ' + TemplatePath);
-    Result := 0;
-  except
-    on E: ENikError do
-    begin
-      if IsJson then
-      begin
-        PrintInitErrorJson(E.Message);
-        Exit(E.ExitCode);
-      end;
-      raise;
-    end;
-    on E: Exception do
-    begin
-      if IsJson then
-      begin
-        PrintInitErrorJson(E.Message);
-        Exit(1);
-      end;
-      raise;
-    end;
+        'Invalid --fpc version ''%s'' (expected exact Free Pascal version such as ''3.2.2'' or ''3.3.1'').',
+        [FpcOverride]);
   end;
+
+  if Trim(DirArg) <> '' then
+    TargetDir := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Trim(DirArg))))
+  else
+    TargetDir := ExcludeTrailingPathDelimiter(ExpandFileName(GetCurrentDir));
+
+  // An existing manifest (nik.yaml or nik.yml) is the one --force replaces, so the project never
+  // ends up with two of them.
+  ExistingManifest := ManifestInDir(TargetDir);
+  if (ExistingManifest <> '') and (not Force) then
+    raise ENikError.CreateFmt(
+      'Project manifest already exists in %s (pass --force to overwrite %s).',
+      [TargetDir, ExtractFileName(ExistingManifest)]);
+  if ExistingManifest <> '' then
+    ManifestPath := ExistingManifest
+  else
+    ManifestPath := JoinPath(TargetDir, ManifestFileName);
+
+  // Decide and check the project name before anything is detected, read or created.
+  if Trim(NameOverride) <> '' then
+    ProjectName := Trim(NameOverride)
+  else
+    ProjectName := ExtractFileName(TargetDir);
+  if Trim(ProjectName) = '' then
+    ProjectName := 'my-app';
+  if not IsValidManifestName(Kind, ProjectName) then
+    raise ENikError.CreateFmt(
+      'Invalid project name ''%s'': use a plain name without path separators, ''..'', '':'' or wildcard characters (pass --name <NAME> to choose another).',
+      [ProjectName]);
+
+  // Load optional template (~/.nikrun/template.yaml or explicit --template)
+  HasTemplate := False;
+  Template := Default(TParsedTemplate);
+  TemplatePath := '';
+  if Trim(TemplateOverride) <> '' then
+  begin
+    Template := LoadTemplateFile(TemplateOverride);
+    TemplatePath := Template.TemplatePath;
+    HasTemplate := True;
+  end
+  else if FileExists(GetNikrunTemplateFile) then
+  begin
+    Template := LoadTemplateFile(GetNikrunTemplateFile);
+    TemplatePath := Template.TemplatePath;
+    HasTemplate := True;
+  end;
+
+  // Resolve concrete FPC version for nik.yaml
+  if FpcOverride <> '' then
+    EffFpcVersion := FpcOverride
+  else if HasTemplate and Template.Base.Toolchain.HasFpcVersion then
+    EffFpcVersion := Template.Base.Toolchain.FpcVersion
+  else if not TryDetectInstalledHostVersion(EffFpcVersion) then
+    raise ENikError.CreateFmt(
+      'Cannot determine Free Pascal version for nik.yaml (no SDK installed in %s and no toolchain.fpc in %s). Run ''nik sdk install 3.2.2'' first or pass ''--fpc <version>''.',
+      [GetNikrunSdksDir, GetNikrunTemplateFile]);
+
+  PasIdent := DeriveStarterIdentifier(Kind, ProjectName);
+  case Kind of
+    mkProgram:
+      begin
+        EntryRel := 'src/main.pas';
+        StarterPath := JoinPath(JoinPath(TargetDir, 'src'), 'main.pas');
+      end;
+    mkLibrary:
+      begin
+        EntryRel := 'src/' + PasIdent + '.pas';
+        StarterPath := JoinPath(JoinPath(TargetDir, 'src'), PasIdent + '.pas');
+      end;
+    mkPackage:
+      begin
+        EntryRel := '';
+        StarterPath := JoinPath(JoinPath(TargetDir, 'src'), PasIdent + '.pas');
+      end;
+  else
+    raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(Kind)]);
+  end;
+
+  YamlText := RenderInitializedManifestYaml(Kind, ProjectName, EntryRel, EffFpcVersion, HasTemplate, Template);
+
+  // Self-verify generated nik.yaml against strict manifest schema + resolver before writing
+  Validated := ParseManifestText(YamlText, ManifestPath, TargetDir);
+  ResolveManifestConfig(Validated, 'debug', GetHostCpu, GetHostOs, False, Kind <> mkPackage);
+
+  // Everything is validated: only now touch the file system.
+  EnsureDirExists(TargetDir);
+
+  if HasTemplate and Template.Base.Build.HasMode then
+    EffMode := Template.Base.Build.Mode
+  else
+    EffMode := 'objfpc';
+
+  if not FileExists(StarterPath) then
+  begin
+    EnsureDirExists(ExtractFileDir(StarterPath));
+    WriteFileTextUtf8(StarterPath, RenderStarterPascalSource(Kind, PasIdent, ProjectName, EffMode));
+    RecordCreatedFile(StarterPath);
+  end;
+
+  GitIgnorePath := JoinPath(TargetDir, '.gitignore');
+  if not FileExists(GitIgnorePath) then
+  begin
+    WriteFileTextUtf8(GitIgnorePath, '.nik/' + LineEnding);
+    RecordCreatedFile(GitIgnorePath);
+  end;
+
+  WriteFileTextUtf8(ManifestPath, YamlText);
+  RecordCreatedFile(ManifestPath);
+
+  // Errors are reported by the command tree (as a JSON object with --json).
+  if Context.FlagBool('json') then
+  begin
+    Root := TJSONObject.Create;
+    CreatedArr := TJSONArray.Create;
+    try
+      Root.Add('success', True);
+      Root.Add('projectDir', TargetDir);
+      Root.Add('manifestPath', ManifestPath);
+      Root.Add('kind', ManifestKindToString(Kind));
+      Root.Add('name', ProjectName);
+      Root.Add('fpcVersion', EffFpcVersion);
+      Root.Add('usedTemplate', HasTemplate);
+      if HasTemplate then
+        Root.Add('templatePath', TemplatePath)
+      else
+        Root.Add('templatePath', TJSONNull.Create);
+      for I := 0 to High(CreatedFiles) do
+        CreatedArr.Add(CreatedFiles[I]);
+      Root.Add('createdFiles', CreatedArr);
+      WriteJson(Root);
+    finally
+      Root.Free;
+    end;
+    Exit(0);
+  end;
+
+  WriteSuccess(Format('Initialized %s project ''%s'' (FPC %s) at %s',
+    [ManifestKindToString(Kind), ProjectName, EffFpcVersion, ManifestPath]));
+  if HasTemplate then
+    WriteInfo('Applied template: ' + TemplatePath);
+  Result := 0;
 end;
 
 procedure AddKindFlag(Command: TCommand; const Name, Description: string; Hidden: Boolean);
@@ -840,8 +806,8 @@ begin
   Command.AddFlag(StringFlag('fpc', #0, 'version', 'Exact Free Pascal SDK version (e.g. 3.2.2, 3.3.1)'));
   Command.AddFlag(StringFlag('template', #0, 'file',
     'Template YAML file (default: ~/.nikrun/template.yaml if present)'));
-  Command.AddFlag(BoolFlag('force', 'f', 'Overwrite an existing nik.yaml file'));
-  Command.AddFlag(BoolFlag('json', #0, 'Emit a structured JSON initialization summary'));
+  Command.AddFlag(BoolFlag('force', 'f', 'Overwrite an existing nik.yaml (or nik.yml) file'));
+  Command.AddFlag(JsonFlag);
   Command.Handler := @InitHandler;
 end;
 

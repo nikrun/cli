@@ -127,7 +127,7 @@ type
 implementation
 
 uses
-  nik.process;
+  nik.process, nik.version;
 
 { TNikDocDiagReport }
 
@@ -202,7 +202,7 @@ begin
      (NowMs - FLastSdkIndexRefreshAttemptMs < MIN_REFRESH_RETRY_INTERVAL_MS) then
     Exit;
 
-  TryLoadAvailableSdkIndexForLsp(DummyIndex, NeedsRefresh);
+  TryLoadCachedSdkIndex(DummyIndex, NeedsRefresh);
   if not NeedsRefresh then
     Exit;
 
@@ -718,7 +718,7 @@ var
   Base: string;
 begin
   Base := LowerCase(ExtractFileName(AFilePath));
-  Result := (Base = 'nik.yaml') or (Base = 'nik.yml');
+  Result := (Base = ManifestFileName) or (Base = AltManifestFileName);
 end;
 
 function TNikPascalLspServer.IsPascalDocFilePath(const AFilePath: string): Boolean;

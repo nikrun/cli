@@ -45,20 +45,6 @@ begin
   AArr[N] := AValue;
 end;
 
-procedure AppendUniqueDir(var AArr: TStringArray; const ADir: string);
-var
-  I: Integer;
-  Clean: string;
-begin
-  Clean := ExcludeTrailingPathDelimiter(ADir);
-  if Clean = '' then
-    Exit;
-  for I := 0 to High(AArr) do
-    if SameText(AArr[I], Clean) then
-      Exit;
-  AppendStr(AArr, Clean);
-end;
-
 { Warnings without a line (such as 'no tests found') are shown without their file. }
 function FormatWarning(const Warning: TTestWarning): string;
 begin
@@ -99,28 +85,6 @@ begin
     EmitStreamLine(Root);
   finally
     Root.Free;
-  end;
-end;
-
-function DiagnosticsToJson(const ADiags: TCompilerDiagnosticArray): TJSONArray;
-var
-  I: Integer;
-  Obj: TJSONObject;
-begin
-  Result := TJSONArray.Create;
-  for I := 0 to High(ADiags) do
-  begin
-    Obj := TJSONObject.Create;
-    if ADiags[I].FilePath <> '' then
-      Obj.Add('file', ADiags[I].FilePath)
-    else
-      Obj.Add('file', TJSONNull.Create);
-    Obj.Add('line', ADiags[I].Line);
-    Obj.Add('column', ADiags[I].Column);
-    Obj.Add('severity', SeverityToString(ADiags[I].Severity));
-    Obj.Add('code', ADiags[I].Code);
-    Obj.Add('message', ADiags[I].Message);
-    Result.Add(Obj);
   end;
 end;
 
@@ -976,7 +940,7 @@ begin
   Command.AddFlag(IntegerFlag('timeout', #0, 'seconds',
     'Stop the test process after this many seconds and report the running test as an error (default: no limit)'));
   Command.AddFlag(BoolFlag('verbose', 'v', 'Show the compiler invocation and full test output'));
-  Command.AddFlag(BoolFlag('json', #0, 'Output one structured JSON report'));
+  Command.AddFlag(JsonFlag);
   Command.AddFlag(BoolFlag('json-stream', #0, 'Output NDJSON events while the tests run (IDE integration)'));
   Command.Handler := @TestHandler;
 end;

@@ -978,20 +978,6 @@ begin
   ApplyRegistrations(Result);
 end;
 
-procedure AppendUniqueDir(var Dirs: TStringArray; const Dir: string);
-var
-  I: Integer;
-  Clean: string;
-begin
-  Clean := ExcludeTrailingPathDelimiter(Dir);
-  if Clean = '' then
-    Exit;
-  for I := 0 to High(Dirs) do
-    if SameText(Dirs[I], Clean) then
-      Exit;
-  AppendName(Dirs, Clean);
-end;
-
 function TestDiscoveryRoots(const ProjectDir, Entry: string; const UnitPaths: TStringArray): TStringArray;
 var
   I: Integer;

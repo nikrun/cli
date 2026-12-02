@@ -98,12 +98,14 @@ function Invoke-NikSplitStreams {
         [hashtable]$EnvVars = @{},
         [switch]$AllowFailure,
         # > 0: kill nik and its child processes after this many seconds and fail
-        [int]$TimeoutSeconds = 0
+        [int]$TimeoutSeconds = 0,
+        # Pass only $Arguments (no --no-color / --nikrun-home in front)
+        [switch]$NoGlobalArgs
     )
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $NikExe
-    $allArgs = @('--no-color', '--nikrun-home', $NikHome) + $Arguments
+    $allArgs = if ($NoGlobalArgs) { @($Arguments) } else { @('--no-color', '--nikrun-home', $NikHome) + $Arguments }
     $escapedArgs = $allArgs | ForEach-Object {
         if ($_ -match '[\s"]') {
             '"' + ($_.Replace('"', '\"')) + '"'
@@ -430,6 +432,10 @@ try {
     # 2. Empty local list & verify nik sdk default is removed
     $emptyJson = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--json')).Output | ConvertFrom-Json
     Assert-True ($null -eq $emptyJson.PSObject.Properties['defaultSdkId'] -and $emptyJson.sdks.Count -eq 0 -and $emptyJson.totalSizeBytes -eq 0) 'nik sdk list --json reports empty state with totalSizeBytes = 0 and without defaultSdkId'
+    Assert-True (($emptyJson.PSObject.Properties.Name -contains 'success') -and $emptyJson.success -eq $true) 'nik sdk list --json reports success: true like every other JSON result'
+    $verJsonRaw = Invoke-Nik -NikHome $TestHome -Arguments @('version', '--json')
+    $verJson = $verJsonRaw.Output | ConvertFrom-Json
+    Assert-True (($verJson.PSObject.Properties.Name -contains 'success') -and $verJson.success -eq $true -and $verJson.name -eq 'nik') 'nik version --json reports success: true'
 
     $removedDef = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'default') -AllowFailure
     Assert-True ($removedDef.ExitCode -ne 0 -and $removedDef.Output -match 'unknown command "default" for "nik sdk"') 'nik sdk default subcommand is removed cleanly'
@@ -458,9 +464,31 @@ try {
     Assert-True ($initBadName.ExitCode -ne 0 -and $initBadName.Output -match 'Invalid project name') 'nik init rejects a project name with path traversal (even without an installed SDK)'
     Assert-True (-not (Test-Path $UnsafeInitDir)) 'nik init leaves no directory behind when the project name is invalid'
 
+    # 2e. Global options: '--no-color=<bool>' is honored, an empty '--nikrun-home=' is an error, and a '--json'
+    #     after '--' belongs to the program (nik run) and does not switch nik's own errors to JSON.
+    $colorEnv = @{ FORCE_COLOR = '1'; NO_COLOR = ''; CLICOLOR = '' }
+    $esc = [string][char]27
+    $colorOn = Invoke-NikSplitStreams -NikHome $TestHome -NoGlobalArgs -EnvVars $colorEnv -Arguments @('--nikrun-home', $TestHome, 'sdk', 'list')
+    Assert-True ($colorOn.StdOut.Contains($esc)) 'Test setup: FORCE_COLOR=1 colors the output of nik sdk list'
+    $colorOffEq = Invoke-NikSplitStreams -NikHome $TestHome -NoGlobalArgs -EnvVars $colorEnv -Arguments @('--nikrun-home', $TestHome, '--no-color=true', 'sdk', 'list') -AllowFailure
+    Assert-True ($colorOffEq.ExitCode -eq 0 -and -not $colorOffEq.StdOut.Contains($esc) -and $colorOffEq.StdOut -match 'No Free Pascal SDKs installed') 'nik --no-color=true turns colors off like --no-color'
+    $colorOnEq = Invoke-NikSplitStreams -NikHome $TestHome -NoGlobalArgs -EnvVars $colorEnv -Arguments @('--nikrun-home', $TestHome, '--no-color=false', 'sdk', 'list') -AllowFailure
+    Assert-True ($colorOnEq.ExitCode -eq 0 -and $colorOnEq.StdOut.Contains($esc)) 'nik --no-color=false keeps colors on'
+    $colorBad = Invoke-NikSplitStreams -NikHome $TestHome -NoGlobalArgs -EnvVars $colorEnv -Arguments @('--nikrun-home', $TestHome, '--no-color=maybe', 'sdk', 'list') -AllowFailure
+    Assert-True ($colorBad.ExitCode -eq 2 -and $colorBad.StdErr -match 'invalid value "maybe" for flag --no-color') 'nik --no-color=maybe is rejected as a usage error'
+
+    $emptyHome = Invoke-NikSplitStreams -NikHome $TestHome -NoGlobalArgs -Arguments @('--nikrun-home=', 'sdk', 'list', '--json') -AllowFailure
+    $emptyHomeObj = $null
+    try { $emptyHomeObj = $emptyHome.StdOut.Trim() | ConvertFrom-Json } catch { }
+    Assert-True ($emptyHome.ExitCode -eq 2 -and $null -ne $emptyHomeObj -and $emptyHomeObj.success -eq $false -and $emptyHomeObj.error -match '--nikrun-home requires a directory') 'nik --nikrun-home= (empty) is rejected instead of falling back to ~/.nikrun'
+
+    $jsonAfterDash = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('frobnicate', '--', '--json') -AllowFailure
+    Assert-True ($jsonAfterDash.ExitCode -ne 0 -and [string]::IsNullOrWhiteSpace($jsonAfterDash.StdOut) -and $jsonAfterDash.StdErr -match 'unknown command "frobnicate"') 'A --json after -- does not turn nik''s own error into JSON'
+
     # 3. Remote list over HTTP
     $remJson = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--remote', '--index-url', $IndexUrl, '--json')).Output | ConvertFrom-Json
     Assert-True ($remJson.sdks.Count -eq 3) 'nik sdk list --remote fetches remote index over HTTP'
+    Assert-True (($remJson.PSObject.Properties.Name -contains 'success') -and $remJson.success -eq $true) 'nik sdk list --remote --json reports success: true'
     Assert-True ($null -eq $remJson.sdks[0].PSObject.Properties['channel'] -and $null -eq $remJson.sdks[0].PSObject.Properties['default']) 'nik sdk list --remote --json omits removed channel and default properties'
 
     $rem322 = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--remote', '--version', '3.2.2', '--index-url', $IndexUrl, '--json')).Output | ConvertFrom-Json
@@ -507,7 +535,7 @@ try {
     # 7. Install 3.3.1 alongside 3.2.2
     $inst331 = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'install', '3.3.1', '--index-url', $IndexUrl)
     $listTwoRaw = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--json')).Output
-    Assert-True ($listTwoRaw -notmatch "[\r\n\t]" -and $listTwoRaw -match '^\{"nikrunHome":"') 'Non-interactive --json output is emitted as compact single-line JSON without newlines or indentation'
+    Assert-True ($listTwoRaw -notmatch "[\r\n\t]" -and $listTwoRaw -match '^\{"success":true,"nikrunHome":"') 'Non-interactive --json output is emitted as compact single-line JSON without newlines or indentation'
     $listTwo = $listTwoRaw | ConvertFrom-Json
     Assert-True ($listTwo.sdks.Count -eq 2 -and $null -eq $listTwo.PSObject.Properties['defaultSdkId'] -and $null -eq $listTwo.sdks[0].PSObject.Properties['default']) 'nik sdk list --json lists both installed SDKs cleanly without default properties'
     Assert-True ($listTwo.sdks[0].sizeBytes -gt 0 -and $listTwo.sdks[1].sizeBytes -gt 0 -and $listTwo.totalSizeBytes -eq ($listTwo.sdks[0].sizeBytes + $listTwo.sdks[1].sizeBytes)) 'nik sdk list --json reports positive sizeBytes per SDK and accurate totalSizeBytes'
@@ -559,7 +587,7 @@ try {
 
     # Run nik sdk update (updates 3.2.2 from remote and prunes superseded 3.2.2 + 3.3.1 directories)
     $updResJson = (Invoke-Nik -NikHome $UpdateHome -Arguments @('sdk', 'update', '--index-url', $IndexUrl, '--json')).Output | ConvertFrom-Json
-    Assert-True ($updResJson.updatedCount -eq 2 -and $updResJson.upToDateCount -eq 0) 'nik sdk update --json updates outdated SDKs and prunes superseded snapshots'
+    Assert-True (($updResJson.PSObject.Properties.Name -contains 'success') -and $updResJson.success -eq $true -and $updResJson.updatedCount -eq 2 -and $updResJson.upToDateCount -eq 0) 'nik sdk update --json updates outdated SDKs and prunes superseded snapshots'
     Assert-True ((-not (Test-Path $LegacyDir)) -and (Test-Path (Join-Path $UpdateSdksDir $Mock322.SdkId)) -and (-not (Test-Path (Join-Path $UpdateSdksDir $Mock331Old.SdkId))) -and (Test-Path (Join-Path $UpdateSdksDir $Mock331.SdkId))) 'nik sdk update removes superseded snapshot folders while keeping current SDKs'
 
     # Subsequent nik sdk update reports everything up to date
@@ -569,6 +597,23 @@ try {
     $updMissing = Invoke-Nik -NikHome $UpdateHome -Arguments @('sdk', 'update', '3.2.4', '--index-url', $IndexUrl) -AllowFailure
     Assert-True ($updMissing.ExitCode -ne 0 -and $updMissing.Output -match 'not found') 'nik sdk update <uninstalled-version> fails cleanly'
 
+    # 7d. nik sdk list (without --remote) does not ask the network: available updates come from the index cached by the
+    #     last remote lookup, so an index URL that cannot be reached is never contacted; --no-check skips the comparison.
+    $CacheHome = Join-Path $WorkDir 'nikrun-cache-home'
+    $null = Invoke-Nik -NikHome $CacheHome -Arguments @('sdk', 'install', $Mock331Old.ZipPath)
+    $cacheIdxFile = [System.IO.Path]::Combine($CacheHome, 'cache', 'sdk-index.json')
+    New-Item -ItemType Directory -Force -Path (Split-Path $cacheIdxFile) | Out-Null
+    Copy-Item -Force $IndexPath $cacheIdxFile
+    $deadIdxEnv = @{ NIKRUN_SDK_INDEX_URL = 'http://127.0.0.1:9/index.json' }
+    $cacheList = Invoke-NikSplitStreams -NikHome $CacheHome -EnvVars $deadIdxEnv -Arguments @('sdk', 'list', '--json') -TimeoutSeconds 60
+    $cacheItem = @(($cacheList.StdOut | ConvertFrom-Json).sdks)[0]
+    Assert-True ($cacheItem.updateAvailable -eq $true -and $cacheItem.latestCommit -eq $Mock331.GitCommit) 'nik sdk list takes available updates from the cached SDK index instead of the network'
+    $cacheHuman = Invoke-NikSplitStreams -NikHome $CacheHome -EnvVars $deadIdxEnv -Arguments @('sdk', 'list') -TimeoutSeconds 60
+    Assert-True ($cacheHuman.StdOut -match '(?m)^3\.3\.1\s+\S+\s+11112222\s+->\s+4774b8cd\s') 'nik sdk list shows the cached update in the UPDATE column'
+    $noCheckList = Invoke-NikSplitStreams -NikHome $CacheHome -EnvVars $deadIdxEnv -Arguments @('sdk', 'list', '--no-check', '--json') -TimeoutSeconds 60
+    $noCheckItem = @(($noCheckList.StdOut | ConvertFrom-Json).sdks)[0]
+    Assert-True ($noCheckItem.updateAvailable -eq $false -and $null -eq $noCheckItem.latestCommit) 'nik sdk list --no-check skips the update comparison'
+
     # 8. nik sdk info requires explicit <version> and rejects missing argument or SDK IDs
     $infoNoArg = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'info') -AllowFailure
     Assert-True ($infoNoArg.ExitCode -ne 0 -and $infoNoArg.Output -match 'missing required argument <version>') 'nik sdk info requires explicit version argument'
@@ -577,7 +622,7 @@ try {
     Assert-True ($infoById.ExitCode -ne 0 -and $infoById.Output -match 'Invalid Free Pascal SDK version') 'nik sdk info rejects SDK IDs and only accepts exact versions'
 
     $info322 = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'info', '3.2.2', '--json')).Output | ConvertFrom-Json
-    Assert-True ($info322.sdkId -eq $Mock322.SdkId -and $info322.gitCommit -eq $Mock322.GitCommit -and $info322.sizeBytes -gt 0 -and $null -eq $info322.PSObject.Properties['default'] -and $info322.healthy -eq $true) 'nik sdk info 3.2.2 inspects SDK, gitCommit, sizeBytes, and verifies health'
+    Assert-True (($info322.PSObject.Properties.Name -contains 'success') -and $info322.success -eq $true -and $info322.sdkId -eq $Mock322.SdkId -and $info322.gitCommit -eq $Mock322.GitCommit -and $info322.sizeBytes -gt 0 -and $null -eq $info322.PSObject.Properties['default'] -and $info322.healthy -eq $true) 'nik sdk info 3.2.2 inspects SDK, gitCommit, sizeBytes, and verifies health'
     $info322Human = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'info', '3.2.2')).Output
     Assert-True ($info322Human -match 'Install size\s+\d+') 'nik sdk info human output displays Install Size'
 
@@ -589,6 +634,34 @@ try {
     Assert-True ($badRes.ExitCode -ne 0 -and $badRes.Output -match 'SHA-256 checksum mismatch') 'nik sdk install rejects archive with invalid SHA-256 checksum'
     Assert-True (-not (Test-Path (Join-Path (Join-Path $TestHome 'sdks') $MockBad.SdkId))) 'Rejected archive leaves no partial SDK directory behind'
 
+    # 9b. An archive whose sdk-manifest.json does not match its index entry (sdkId, FPC version, target) is rejected
+    $MismatchIndex = [ordered]@{
+        schemaVersion = 1
+        releaseTag    = 'fpc-sdk-test'
+        updatedAtUtc  = '2026-11-10T12:00:00Z'
+        sdks          = @(
+            [ordered]@{
+                sdkId         = "nikrun-fpc-sdk-3.2.9-0d122c49-$($Mock322.TargetTriplet)"
+                fpcVersion    = '3.2.9'
+                gitRef        = $Mock322.GitRef
+                gitCommit     = $Mock322.GitCommit
+                targetOs      = $Mock322.TargetOs
+                targetCpu     = $Mock322.TargetCpu
+                targetTriplet = $Mock322.TargetTriplet
+                builtAtUtc    = '2026-11-10T12:00:00Z'
+                fileName      = $Mock322.FileName
+                sizeBytes     = $Mock322.SizeBytes
+                sha256        = $Mock322.Sha256
+                downloadUrl   = "$BaseUrl/$($Mock322.FileName)"
+            }
+        )
+    }
+    $MismatchIndex | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $ServerDir 'index-mismatch.json') -Encoding UTF8
+    $MismatchHome = Join-Path $WorkDir 'nikrun-mismatch-home'
+    $mismatchRes = Invoke-Nik -NikHome $MismatchHome -Arguments @('sdk', 'install', '3.2.9', '--index-url', "$BaseUrl/index-mismatch.json") -AllowFailure
+    $mismatchSdks = @(Get-ChildItem -Path (Join-Path $MismatchHome 'sdks') -Directory -ErrorAction SilentlyContinue)
+    Assert-True ($mismatchRes.ExitCode -ne 0 -and $mismatchRes.Output -match 'does not match the SDK index' -and $mismatchSdks.Count -eq 0) 'nik sdk install rejects an archive whose sdk-manifest.json differs from its index entry and installs nothing'
+
     # 10. nik init & ~/.nikrun/template.yaml tests
     $InitProgDir = Join-Path $WorkDir 'init-default-prog'
     $initProgJson = (Invoke-Nik -NikHome $TestHome -Arguments @('init', $InitProgDir, '--json')).Output | ConvertFrom-Json
@@ -599,6 +672,10 @@ try {
 
     $dupInit = Invoke-Nik -NikHome $TestHome -Arguments @('init', $InitProgDir) -AllowFailure
     Assert-True ($dupInit.ExitCode -ne 0 -and $dupInit.Output -match 'already exists') 'nik init refuses to overwrite existing nik.yaml without --force'
+    $dupInitJson = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('init', $InitProgDir, '--json') -AllowFailure
+    $dupInitObj = $null
+    try { $dupInitObj = $dupInitJson.StdOut.Trim() | ConvertFrom-Json } catch { }
+    Assert-True ($dupInitJson.ExitCode -ne 0 -and $null -ne $dupInitObj -and $dupInitObj.success -eq $false -and ($dupInitObj.PSObject.Properties.Name -contains 'exitCode') -and $dupInitObj.exitCode -eq $dupInitJson.ExitCode -and $dupInitObj.error -match 'already exists' -and [string]::IsNullOrWhiteSpace($dupInitJson.StdErr)) 'nik init --json reports an error with success, exitCode and error like every other command'
 
     $InitEndDir = Join-Path $WorkDir 'init-reserved-name'
     $initEnd = (Invoke-Nik -NikHome $TestHome -Arguments @('init', $InitEndDir, '--pkg', '--name', 'types', '--json')).Output | ConvertFrom-Json
@@ -639,6 +716,37 @@ template:
     Assert-True ($initPkgJson.success -eq $true -and $initPkgJson.kind -eq 'package' -and $initPkgJson.fpcVersion -eq '3.3.1') 'nik init --pkg --fpc 3.3.1 overrides template toolchain.fpc cleanly'
     Remove-Item -Force $TemplateYamlPath
 
+    # 10c. nik init: the starter source follows the template's build.mode, --force replaces an existing nik.yml
+    #      instead of adding a second manifest, and the alias flags of one kind can be combined.
+    $TpTemplatePath = Join-Path $WorkDir 'template-tp.yaml'
+    @"
+schemaVersion: 1
+
+template:
+  build:
+    mode: tp
+"@ | Set-Content -Path $TpTemplatePath -Encoding UTF8
+    $InitTpDir = Join-Path $WorkDir 'init-tp-mode'
+    $null = Invoke-Nik -NikHome $TestHome -Arguments @('init', $InitTpDir, '--template', $TpTemplatePath, '--fpc', '3.3.1')
+    $initTpSource = Get-Content -Raw -Path ([System.IO.Path]::Combine($InitTpDir, 'src', 'main.pas'))
+    Assert-True ($initTpSource -match '\{\$mode tp\}' -and $initTpSource -notmatch 'objfpc') 'nik init writes the build.mode of the template (tp) into the starter source'
+
+    $InitYmlDir = Join-Path $WorkDir 'init-force-yml'
+    New-Item -ItemType Directory -Force -Path $InitYmlDir | Out-Null
+    "schemaVersion: 1`nprogram:`n  name: old-name`n  entry: src/old.pas`n  toolchain:`n    fpc: 3.2.2`n" | Set-Content -Path (Join-Path $InitYmlDir 'nik.yml') -Encoding UTF8
+    $initYml = Invoke-Nik -NikHome $TestHome -Arguments @('init', $InitYmlDir, '--force', '--fpc', '3.3.1', '--name', 'new-name', '--json') -AllowFailure
+    $initYmlObj = $null
+    try { $initYmlObj = $initYml.Output | ConvertFrom-Json } catch { }
+    Assert-True ($initYml.ExitCode -eq 0 -and $null -ne $initYmlObj -and $initYmlObj.manifestPath -eq (Join-Path $InitYmlDir 'nik.yml') -and -not (Test-Path (Join-Path $InitYmlDir 'nik.yaml')) -and (Get-Content -Raw (Join-Path $InitYmlDir 'nik.yml')) -match 'name: new-name') 'nik init --force overwrites an existing nik.yml instead of writing a second manifest nik.yaml'
+
+    $InitAliasDir = Join-Path $WorkDir 'init-alias-flags'
+    $initAlias = Invoke-Nik -NikHome $TestHome -Arguments @('init', $InitAliasDir, '--program', '--bin', '--fpc', '3.3.1', '--json') -AllowFailure
+    $initAliasObj = $null
+    try { $initAliasObj = $initAlias.Output | ConvertFrom-Json } catch { }
+    Assert-True ($initAlias.ExitCode -eq 0 -and $null -ne $initAliasObj -and $initAliasObj.kind -eq 'program') 'nik init --program --bin (two names of one kind) creates a program'
+    $initMixed = Invoke-Nik -NikHome $TestHome -Arguments @('init', (Join-Path $WorkDir 'init-mixed-flags'), '--lib', '--pkg', '--fpc', '3.3.1') -AllowFailure
+    Assert-True ($initMixed.ExitCode -ne 0 -and $initMixed.Output -match 'Cannot combine') 'nik init still rejects two different project kinds (--lib --pkg)'
+
     # 11. Uninstall SDKs by exact version (rejects SDK IDs)
     $uninstById = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'uninstall', $Mock322.SdkId) -AllowFailure
     Assert-True ($uninstById.ExitCode -ne 0 -and $uninstById.Output -match 'Invalid Free Pascal SDK version') 'nik sdk uninstall rejects SDK IDs and requires exact version'
@@ -648,6 +756,28 @@ template:
     $uninst331 = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'uninstall', '3.3.1')
     Assert-True ($uninst331.ExitCode -eq 0) 'nik sdk uninstall 3.3.1 removes 3.3.1 SDK'
     Assert-True (-not (Test-Path $cfgPath)) 'No config.json created or left behind after SDK lifecycle'
+
+    # 11b. nik sdk uninstall removes only the SDK the version resolves to (the one nik build uses); another SDK of the
+    #      same version and target, such as an own build installed from a directory, stays until it is named again.
+    $UninstHome = Join-Path $WorkDir 'nikrun-uninstall-home'
+    $UninstSdks = Join-Path $UninstHome 'sdks'
+    $null = Invoke-Nik -NikHome $UninstHome -Arguments @('sdk', 'install', '3.3.1', '--index-url', $IndexUrl)
+    $OwnSdkDir = Join-Path $StageRoot 'own-fpc-3.3.1'
+    Copy-Item -Recurse -Force (Join-Path $StageRoot $Mock331.SdkId) $OwnSdkDir
+    $ownManifestPath = Join-Path $OwnSdkDir 'sdk-manifest.json'
+    $ownManifest = Get-Content -Raw -Path $ownManifestPath | ConvertFrom-Json
+    $ownManifest.sdkId = 'own-fpc-3.3.1'
+    $ownManifest.gitCommit = 'abcdefabcdefabcdefabcdefabcdefabcdefabcd'
+    $ownManifest.builtAtUtc = '2026-01-01T00:00:00Z'
+    $ownManifest | ConvertTo-Json -Depth 5 | Set-Content -Path $ownManifestPath -Encoding UTF8
+    $null = Invoke-Nik -NikHome $UninstHome -Arguments @('sdk', 'install', $OwnSdkDir)
+    $uninstOne = Invoke-NikSplitStreams -NikHome $UninstHome -Arguments @('sdk', 'uninstall', '3.3.1', '--json') -AllowFailure
+    $uninstOneObj = $null
+    try { $uninstOneObj = $uninstOne.StdOut.Trim() | ConvertFrom-Json } catch { }
+    Assert-True ($uninstOne.ExitCode -eq 0 -and $null -ne $uninstOneObj -and $uninstOneObj.success -eq $true -and @($uninstOneObj.removed).Count -eq 1 -and @($uninstOneObj.removed)[0].sdkId -eq $Mock331.SdkId -and @($uninstOneObj.remaining).Count -eq 1 -and @($uninstOneObj.remaining)[0].sdkId -eq 'own-fpc-3.3.1') 'nik sdk uninstall --json reports the removed SDK and the SDKs of that version that remain'
+    Assert-True ((-not (Test-Path (Join-Path $UninstSdks $Mock331.SdkId))) -and (Test-Path (Join-Path $UninstSdks 'own-fpc-3.3.1'))) 'nik sdk uninstall keeps an own SDK of the same version and target'
+    $uninstOwn = Invoke-Nik -NikHome $UninstHome -Arguments @('sdk', 'uninstall', '3.3.1')
+    Assert-True ($uninstOwn.ExitCode -eq 0 -and -not (Test-Path (Join-Path $UninstSdks 'own-fpc-3.3.1'))) 'A second nik sdk uninstall removes the remaining SDK of that version'
 
     # 12. Install from a local extracted SDK directory
     $LocalSdkDir = Join-Path $StageRoot $Mock322.SdkId

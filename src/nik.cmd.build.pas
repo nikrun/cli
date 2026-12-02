@@ -138,10 +138,9 @@ end;
 
 procedure EmitBuildResultJson(const ARes: TProjectCompileResult; const AWarnings: TStringArray);
 var
-  Root, ProjObj, ToolObj, OutObj, CountsObj, DiagObj, WarnObj: TJSONObject;
-  DiagArr, WarnArr: TJSONArray;
+  Root, ProjObj, ToolObj, OutObj, CountsObj, WarnObj: TJSONObject;
+  WarnArr: TJSONArray;
   I: Integer;
-  D: TCompilerDiagnostic;
 begin
   Root := TJSONObject.Create;
   try
@@ -183,23 +182,7 @@ begin
     CountsObj.Add('hints', ARes.Compile.ParsedOutput.HintCount);
     Root.Add('counts', CountsObj);
 
-    DiagArr := TJSONArray.Create;
-    for I := 0 to High(ARes.Compile.ParsedOutput.Diagnostics) do
-    begin
-      D := ARes.Compile.ParsedOutput.Diagnostics[I];
-      DiagObj := TJSONObject.Create;
-      if D.FilePath <> '' then
-        DiagObj.Add('file', D.FilePath)
-      else
-        DiagObj.Add('file', TJSONNull.Create);
-      DiagObj.Add('line', D.Line);
-      DiagObj.Add('column', D.Column);
-      DiagObj.Add('severity', SeverityToString(D.Severity));
-      DiagObj.Add('code', D.Code);
-      DiagObj.Add('message', D.Message);
-      DiagArr.Add(DiagObj);
-    end;
-    Root.Add('diagnostics', DiagArr);
+    Root.Add('diagnostics', DiagnosticsToJson(ARes.Compile.ParsedOutput.Diagnostics));
 
     // nik's own warnings from preparing the build (same shape as in 'nik test --json')
     WarnArr := TJSONArray.Create;

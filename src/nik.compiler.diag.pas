@@ -5,7 +5,7 @@ unit nik.compiler.diag;
 interface
 
 uses
-  SysUtils, Classes;
+  SysUtils, Classes, fpjson;
 
 type
   TDiagSeverity = (dsFatal, dsError, dsWarning, dsNote, dsHint);
@@ -34,6 +34,10 @@ function SeverityToString(ASev: TDiagSeverity): string;
 function ParseFpcDiagnosticLine(const ARawLine, ABaseDir: string; out ADiag: TCompilerDiagnostic): Boolean;
 function ParseFpcCompilerOutput(const ARawOutput, ABaseDir: string): TParsedCompilerOutput;
 
+{ The diagnostics as the JSON array of `nik build --json` and `nik test --json`
+  (file, line, column, severity, code, message). }
+function DiagnosticsToJson(const Diags: TCompilerDiagnosticArray): TJSONArray;
+
 implementation
 
 uses
@@ -49,6 +53,28 @@ begin
     dsHint:    Result := 'hint';
   else
     raise ENikError.CreateFmt('Unsupported TDiagSeverity ordinal: %d', [Ord(ASev)]);
+  end;
+end;
+
+function DiagnosticsToJson(const Diags: TCompilerDiagnosticArray): TJSONArray;
+var
+  I: Integer;
+  Obj: TJSONObject;
+begin
+  Result := TJSONArray.Create;
+  for I := 0 to High(Diags) do
+  begin
+    Obj := TJSONObject.Create;
+    Result.Add(Obj);
+    if Diags[I].FilePath <> '' then
+      Obj.Add('file', Diags[I].FilePath)
+    else
+      Obj.Add('file', TJSONNull.Create);
+    Obj.Add('line', Diags[I].Line);
+    Obj.Add('column', Diags[I].Column);
+    Obj.Add('severity', SeverityToString(Diags[I].Severity));
+    Obj.Add('code', Diags[I].Code);
+    Obj.Add('message', Diags[I].Message);
   end;
 end;
 

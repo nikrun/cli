@@ -21,6 +21,8 @@ function ComputeCompileCacheFingerprint(const APrepared: TPreparedCompile): stri
 function ExecuteCompilerProcess(const ACompilerBin, ACompilerBinDir, AWorkDir: string;
   const AArgs: TStringArray; out ARawOutput: string; out ADurationMs: Int64): Integer;
 
+procedure AppendArg(var AArgs: TStringArray; const AArg: string);
+
 implementation
 
 uses
