@@ -1297,7 +1297,7 @@ end.
 
             # 14g. nik test end-to-end: generated fpcunit runner, failures with file/line, filters, JSON stream, leaks, crashes
             function New-NikTestFixture {
-                param([string]$Name, [string]$UnitName, [string]$UnitSource)
+                param([string]$Name, [string]$UnitName, [string]$UnitSource, [hashtable]$ExtraFiles = @{})
                 $dir = Join-Path $WorkDir $Name
                 $src = Join-Path $dir 'src'
                 New-Item -ItemType Directory -Force -Path $src | Out-Null
@@ -1311,6 +1311,9 @@ package:
       fpc: $($realInfo.fpcVersion)
 "@ | Set-Content -Path (Join-Path $dir 'nik.yaml') -Encoding UTF8
                 $UnitSource | Set-Content -Path (Join-Path $src "$UnitName.pas") -Encoding UTF8
+                foreach ($extra in $ExtraFiles.GetEnumerator()) {
+                    $extra.Value | Set-Content -Path (Join-Path $src $extra.Key) -Encoding UTF8
+                }
                 return $dir
             }
 
@@ -1463,6 +1466,248 @@ end.
 '@
             $brokenTest = (Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $BrokenTestDir, '--json') -AllowFailure).StdOut.Trim() | ConvertFrom-Json
             Assert-True ($brokenTest.success -eq $false -and $brokenTest.build.success -eq $false -and @($brokenTest.build.diagnostics | Where-Object { $_.message -match 'DoesNotExist' }).Count -ge 1 -and @($brokenTest.tests).Count -eq 0) 'nik test --json reports compiler diagnostics when the test runner does not compile'
+
+            # Failures point at the failing assertion, not at the start of the test method
+            $LineTestSource = @'
+unit line_test;
+{$mode objfpc}{$H+}
+interface
+uses fpcunit, testregistry;
+type
+  TLine = class(TTestCase)
+  published
+    procedure TestAssertLine;
+  end;
+implementation
+procedure TLine.TestAssertLine;
+var
+  X: Integer;
+begin
+  X := 1;
+  X := X + 1;
+  AssertEquals('assertion line', 3, X); // failing assertion
+end;
+initialization
+  RegisterTest(TLine);
+end.
+'@
+            $LineDir = New-NikTestFixture -Name 'nik-test-line' -UnitName 'line_test' -UnitSource $LineTestSource
+            $lineSrcLines = $LineTestSource -split "`r?`n"
+            $assertLine = 1 + @(0..($lineSrcLines.Count - 1) | Where-Object { $lineSrcLines[$_] -match '// failing assertion' })[0]
+            $lineJson = (Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $LineDir, '--json') -AllowFailure).StdOut.Trim() | ConvertFrom-Json
+            $lineItem = $lineJson.tests | Where-Object { $_.method -eq 'TestAssertLine' }
+            Assert-True ($lineItem.status -eq 'failed' -and $lineItem.failure.line -eq $assertLine -and $lineItem.failure.file -match 'line_test\.pas$') "nik test --json reports the line of the failing assertion ($assertLine), not the start of the test method"
+            $lineStream = @((Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $LineDir, '--json-stream') -AllowFailure).StdOut -split "`r?`n" | Where-Object { $_.Trim() -ne '' } | ForEach-Object { $_ | ConvertFrom-Json })
+            $lineFail = $lineStream | Where-Object { $_.event -eq 'fail' } | Select-Object -First 1
+            Assert-True ($null -ne $lineFail -and $lineFail.line -eq $assertLine) 'nik test --json-stream reports the line of the failing assertion'
+            $lineHuman = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $LineDir) -AllowFailure
+            Assert-True ($lineHuman.ExitCode -eq 1 -and $lineHuman.Output -match "line_test\.pas\($assertLine\)") 'nik test prints the location of the failing assertion'
+
+            # Test classes whose ancestor lives in a test support unit (*.testkit.pas) run and are listed
+            $KitDir = New-NikTestFixture -Name 'nik-test-kit' -UnitName 'kit.test' -UnitSource @'
+unit kit.test;
+{$mode objfpc}{$H+}
+interface
+uses fpcunit, testregistry, kit.testkit;
+type
+  TKitTests = class(TKitCase)
+  published
+    procedure TestMustFail;
+  end;
+implementation
+procedure TKitTests.TestMustFail;
+begin
+  Fail('kit failure');
+end;
+initialization
+  RegisterTest(TKitTests);
+end.
+'@ -ExtraFiles @{ 'kit.testkit.pas' = @'
+unit kit.testkit;
+{$mode objfpc}{$H+}
+interface
+uses fpcunit;
+type
+  TKitCase = class(TTestCase)
+  end;
+implementation
+end.
+'@ }
+            $kitList = (Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $KitDir, '--list', '--json')).Output | ConvertFrom-Json
+            Assert-True (@($kitList.tests | Where-Object { $_.id -eq 'kit.test.TKitTests.TestMustFail' }).Count -eq 1 -and @($kitList.warnings).Count -eq 0) 'nik test --list finds test classes whose ancestor is declared in a test support unit'
+            $kitRun = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $KitDir, '--json') -AllowFailure
+            $kitJson = $kitRun.StdOut.Trim() | ConvertFrom-Json
+            Assert-True ($kitRun.ExitCode -eq 1 -and $kitJson.summary.failed -eq 1 -and @($kitJson.tests | Where-Object { $_.id -eq 'kit.test.TKitTests.TestMustFail' -and $_.status -eq 'failed' }).Count -eq 1) 'nik test runs and fails a test class whose ancestor is declared in a test support unit'
+            $kitFiltered = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $KitDir, '--json', 'kit.test.TKitTests') -AllowFailure
+            Assert-True ($kitFiltered.ExitCode -eq 1 -and ($kitFiltered.StdOut.Trim() | ConvertFrom-Json).summary.failed -eq 1) 'nik test <class filter> selects a test class whose ancestor is declared in a test support unit'
+
+            # A unit-qualified ancestor (fpcunit.TTestCase) is a test class
+            $QualDir = New-NikTestFixture -Name 'nik-test-qualified' -UnitName 'qual_test' -UnitSource @'
+unit qual_test;
+{$mode objfpc}{$H+}
+interface
+uses fpcunit, testregistry;
+type
+  TQualified = class(fpcunit.TTestCase)
+  published
+    procedure TestMustFail;
+  end;
+implementation
+procedure TQualified.TestMustFail;
+begin
+  Fail('qualified failure');
+end;
+initialization
+  RegisterTest(TQualified);
+end.
+'@
+            $qualRun = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $QualDir, '--json') -AllowFailure
+            Assert-True ($qualRun.ExitCode -eq 1 -and ($qualRun.StdOut.Trim() | ConvertFrom-Json).summary.failed -eq 1) 'nik test runs and fails a test class derived from fpcunit.TTestCase'
+
+            # Inherited published methods belong to the derived class: listed, selectable by filter and run
+            $InheritDir = New-NikTestFixture -Name 'nik-test-inherit' -UnitName 'inherit_test' -UnitSource @'
+unit inherit_test;
+{$mode objfpc}{$H+}
+interface
+uses fpcunit, testregistry;
+type
+  TBaseTests = class(TTestCase)
+  published
+    procedure TestInheritedFails;
+  end;
+  TDerivedTests = class(TBaseTests)
+  published
+    procedure TestOwnOk;
+  end;
+implementation
+procedure TBaseTests.TestInheritedFails;
+begin
+  Fail('inherited failure');
+end;
+procedure TDerivedTests.TestOwnOk;
+begin
+  AssertTrue(True);
+end;
+initialization
+  RegisterTest(TDerivedTests);
+end.
+'@
+            $inhList = (Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $InheritDir, '--list', '--json')).Output | ConvertFrom-Json
+            Assert-True (@($inhList.tests | Where-Object { $_.id -eq 'inherit_test.TDerivedTests.TestInheritedFails' }).Count -eq 1) 'nik test --list lists inherited published methods under the derived class'
+            $inhMethod = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $InheritDir, '--json', 'inherit_test.TDerivedTests.TestInheritedFails') -AllowFailure
+            Assert-True ($inhMethod.ExitCode -eq 1 -and ($inhMethod.StdOut.Trim() | ConvertFrom-Json).summary.failed -eq 1) 'nik test <filter> selects an inherited published method of the derived class'
+            $inhClass = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $InheritDir, '--json', 'inherit_test.TDerivedTests') -AllowFailure
+            Assert-True ($inhClass.ExitCode -eq 1 -and ($inhClass.StdOut.Trim() | ConvertFrom-Json).summary.failed -eq 1) 'nik test <class filter> runs the inherited published methods of the class'
+            $inhRun = (Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $InheritDir, '--json') -AllowFailure).StdOut.Trim() | ConvertFrom-Json
+            Assert-True (@($inhList.tests).Count -eq 2 -and $inhRun.summary.total -eq 2 -and $inhRun.summary.failed -eq 1 -and $inhRun.summary.passed -eq 1 -and -not ($inhRun.summary.PSObject.Properties.Name -contains 'notRun')) 'nik test lists an unregistered ancestor test class only through its registered descendant'
+
+            # A test class that is never registered is reported and fails the run
+            $NotRegDir = New-NikTestFixture -Name 'nik-test-notreg' -UnitName 'notreg_test' -UnitSource @'
+unit notreg_test;
+{$mode objfpc}{$H+}
+interface
+uses fpcunit, testregistry;
+type
+  TRegisteredTests = class(TTestCase)
+  published
+    procedure TestOk;
+  end;
+  TForgottenTests = class(TTestCase)
+  published
+    procedure TestNeverRuns;
+  end;
+implementation
+procedure TRegisteredTests.TestOk;
+begin
+  AssertTrue(True);
+end;
+procedure TForgottenTests.TestNeverRuns;
+begin
+  AssertTrue(True);
+end;
+initialization
+  RegisterTest(TRegisteredTests);
+end.
+'@
+            $notRegRun = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $NotRegDir, '--json') -AllowFailure
+            $notRegJson = $notRegRun.StdOut.Trim() | ConvertFrom-Json
+            Assert-True (@($notRegJson.warnings | Where-Object { $_.message -match 'TForgottenTests' }).Count -eq 1) 'nik test warns about a test class that is never registered'
+            Assert-True ($notRegRun.ExitCode -eq 1 -and $notRegJson.success -eq $false -and $notRegJson.summary.passed -eq 1 -and $notRegJson.summary.notRun -eq 1) 'nik test fails the run when discovered tests did not run'
+            $notRegHuman = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $NotRegDir) -AllowFailure
+            Assert-True ($notRegHuman.ExitCode -eq 1 -and $notRegHuman.Output -match '1 test\(s\) did not run') 'nik test names the tests that did not run in the failure summary'
+            $notRegFiltered = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $NotRegDir, '--json', 'notreg_test.TRegisteredTests') -AllowFailure
+            Assert-True ($notRegFiltered.ExitCode -eq 0 -and ($notRegFiltered.StdOut.Trim() | ConvertFrom-Json).summary.total -eq 1) 'nik test <filter> ignores unselected tests that did not run'
+
+            # Tests registered through a decorator (RegisterTestDecorator / TTestSetup) run
+            $DecoDir = New-NikTestFixture -Name 'nik-test-deco' -UnitName 'deco_test' -UnitSource @'
+unit deco_test;
+{$mode objfpc}{$H+}
+interface
+uses fpcunit, testregistry, testdecorator;
+type
+  TInnerTests = class(TTestCase)
+  published
+    procedure TestMustFail;
+    procedure TestOk;
+  end;
+  TOnceSetup = class(TTestSetup)
+  protected
+    procedure OneTimeSetup; override;
+    procedure OneTimeTearDown; override;
+  end;
+implementation
+procedure TInnerTests.TestMustFail;
+begin
+  Fail('decorated failure');
+end;
+procedure TInnerTests.TestOk;
+begin
+  AssertTrue(True);
+end;
+procedure TOnceSetup.OneTimeSetup;
+begin
+end;
+procedure TOnceSetup.OneTimeTearDown;
+begin
+end;
+initialization
+  RegisterTestDecorator(TOnceSetup, TInnerTests);
+end.
+'@
+            $decoRun = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $DecoDir, '--json') -AllowFailure
+            $decoJson = $decoRun.StdOut.Trim() | ConvertFrom-Json
+            Assert-True (@($decoJson.warnings).Count -eq 0) 'nik test accepts RegisterTestDecorator as registration (no warning)'
+            Assert-True ($decoRun.ExitCode -eq 1 -and $decoJson.summary.failed -eq 1 -and $decoJson.summary.passed -eq 1) 'nik test runs and fails tests registered through a test decorator'
+            $decoFiltered = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $DecoDir, '--json', 'deco_test.TInnerTests.TestOk') -AllowFailure
+            $decoFilteredJson = $decoFiltered.StdOut.Trim() | ConvertFrom-Json
+            Assert-True ($decoFiltered.ExitCode -eq 0 -and $decoFilteredJson.summary.total -eq 1 -and $decoFilteredJson.summary.passed -eq 1) 'nik test <filter> reports only the selected test inside a test decorator'
+
+            # An exception outside of any test (finalization) is reported with its cause
+            $FinitDir = New-NikTestFixture -Name 'nik-test-finit' -UnitName 'finit_test' -UnitSource @'
+unit finit_test;
+{$mode objfpc}{$H+}
+interface
+uses SysUtils, fpcunit, testregistry;
+type
+  TFinit = class(TTestCase)
+  published
+    procedure TestOk;
+  end;
+implementation
+procedure TFinit.TestOk;
+begin
+  AssertTrue(True);
+end;
+initialization
+  RegisterTest(TFinit);
+finalization
+  raise Exception.Create('boom in finalization');
+end.
+'@
+            $finitHuman = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $FinitDir) -AllowFailure
+            Assert-True ($finitHuman.ExitCode -ne 0 -and $finitHuman.Output -match 'boom in finalization') 'nik test shows the output of a runner that fails outside of any test'
+            $finitJson = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $FinitDir, '--json') -AllowFailure
+            Assert-True ($finitJson.ExitCode -ne 0 -and ($finitJson.StdOut.Trim() | ConvertFrom-Json).success -eq $false -and $finitJson.StdOut -match 'boom in finalization') 'nik test --json carries the output of a runner that fails outside of any test'
         }
     }
 

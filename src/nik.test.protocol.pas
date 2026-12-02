@@ -23,6 +23,7 @@ type
     FailKind: string;        // 'failure' | 'error'
     Message: string;
     ExceptionName: string;
+    SourceFile: string;      // file of the failing line as reported by the runner (line info)
     SourceUnit: string;
     Line: Integer;
     DurationMs: Int64;
@@ -60,6 +61,7 @@ type
     Kind: string;
     Message: string;
     ExceptionName: string;
+    SourceFile: string;
     SourceUnit: string;
     Line: Integer;
   end;
@@ -93,6 +95,7 @@ type
   private
     FItems: TTestResultItemArray;
     FUnits: TTestUnitInfoArray;
+    FRunnerOutput: string;
     function EnsureItem(const AEvent: TTestEvent): Integer;
     function LocateSource(const AUnitName: string; out AFile: string): Boolean;
   public
@@ -105,9 +108,17 @@ type
     procedure MarkCrashed(const AId, AMessage: string);
     function Summary: TTestSummary;
     property Items: TTestResultItemArray read FItems;
+    { Output that belongs to no test (unit initialization/finalization, runtime errors outside tests). }
+    property RunnerOutput: string read FRunnerOutput;
   end;
 
 function TestStatusToString(AStatus: TTestStatus): string;
+
+{ Where a failure happened: the file reported by the runner (an existing absolute path, else matched by
+  file name or unit name against SourceUnits, the discovered test and support units) with its line;
+  without that, the location of the test method itself. }
+procedure ResolveFailureLocation(const Failure: TTestFailureInfo; const Item: TTestResultItem;
+  const SourceUnits: TTestUnitInfoArray; out FilePath: string; out Line: Integer);
 
 { Expands discovery results into the ordered list of test ids/locations (used by --list). }
 function CollectDiscoveredTests(const AUnits: TTestUnitInfoArray): TTestResultItemArray;
@@ -190,6 +201,7 @@ begin
     Ev.Message := Obj.Get('message', '');
     Ev.FailKind := Obj.Get('kind', 'failure');
     Ev.ExceptionName := Obj.Get('exception', '');
+    Ev.SourceFile := Obj.Get('sourceFile', '');
     Ev.SourceUnit := Obj.Get('sourceUnit', '');
     Ev.Line := Obj.Get('line', 0);
 
@@ -380,7 +392,9 @@ begin
   begin
     Idx := IndexOfId(AEvent.Id);
     if (AEvent.Id <> '') and (Idx >= 0) then
-      FItems[Idx].Output := FItems[Idx].Output + AEvent.Text;
+      FItems[Idx].Output := FItems[Idx].Output + AEvent.Text
+    else
+      FRunnerOutput := FRunnerOutput + AEvent.Text;
     Exit;
   end;
 
@@ -410,6 +424,7 @@ begin
         Failure.Kind := AEvent.FailKind;
         Failure.Message := AEvent.Message;
         Failure.ExceptionName := AEvent.ExceptionName;
+        Failure.SourceFile := AEvent.SourceFile;
         Failure.SourceUnit := AEvent.SourceUnit;
         Failure.Line := AEvent.Line;
         FItems[Idx].HasFailure := True;
@@ -471,7 +486,11 @@ begin
         Result[N].ClassName := AUnits[U].Classes[C].Name;
         Result[N].MethodName := AUnits[U].Classes[C].Methods[M].Name;
         Result[N].Id := MakeTestId(Result[N].UnitName, Result[N].ClassName, Result[N].MethodName);
-        Result[N].FilePath := AUnits[U].FilePath;
+        // Inherited methods live in the file of the ancestor that declares them
+        if AUnits[U].Classes[C].Methods[M].FilePath <> '' then
+          Result[N].FilePath := AUnits[U].Classes[C].Methods[M].FilePath
+        else
+          Result[N].FilePath := AUnits[U].FilePath;
         Impl := AUnits[U].Classes[C].Methods[M].ImplLine;
         if Impl > 0 then
           Result[N].Line := Impl
@@ -479,6 +498,42 @@ begin
           Result[N].Line := AUnits[U].Classes[C].Methods[M].DeclLine;
         Result[N].Status := tstNotRun;
       end;
+end;
+
+procedure ResolveFailureLocation(const Failure: TTestFailureInfo; const Item: TTestResultItem;
+  const SourceUnits: TTestUnitInfoArray; out FilePath: string; out Line: Integer);
+var
+  I: Integer;
+  BaseName: string;
+begin
+  FilePath := '';
+  Line := Failure.Line;
+  if Line > 0 then
+  begin
+    if (Failure.SourceFile <> '') and (ExtractFilePath(Failure.SourceFile) <> '') and
+       FileExists(Failure.SourceFile) then
+      FilePath := ExpandFileName(Failure.SourceFile);
+    BaseName := ExtractFileName(Failure.SourceFile);
+    if (FilePath = '') and (BaseName <> '') then
+      for I := 0 to High(SourceUnits) do
+        if SameText(ExtractFileName(SourceUnits[I].FilePath), BaseName) then
+        begin
+          FilePath := SourceUnits[I].FilePath;
+          Break;
+        end;
+    if (FilePath = '') and (Failure.SourceUnit <> '') then
+      for I := 0 to High(SourceUnits) do
+        if SameText(SourceUnits[I].UnitName, Failure.SourceUnit) then
+        begin
+          FilePath := SourceUnits[I].FilePath;
+          Break;
+        end;
+  end;
+  if FilePath = '' then
+  begin
+    FilePath := Item.FilePath;
+    Line := Item.Line;
+  end;
 end;
 
 function RunTestBinary(const ABinaryPath, AWorkDir, AIdsFile: string;

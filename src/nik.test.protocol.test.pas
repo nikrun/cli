@@ -1,0 +1,277 @@
+unit nik.test.protocol.test;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  SysUtils, fpcunit, testregistry, nik.types, nik.test.discovery, nik.test.protocol;
+
+type
+  TTestProtocolTests = class(TTestCase)
+  private
+    FEvents: array of TTestEvent;
+    FTempDir: string;
+    procedure CaptureEvent(const Event: TTestEvent);
+    function SampleUnits: TTestUnitInfoArray;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestParsesSourceFileOfFailEvent;
+    procedure TestListsInheritedMethodsAtTheirDeclaringFile;
+    procedure TestCollectsOutputOutsideTestsAsRunnerOutput;
+    procedure TestCountsSelectedTestsThatDidNotRun;
+    procedure TestAddsFailuresOfUndiscoveredTests;
+    procedure TestResolvesFailureLocationByFileName;
+    procedure TestResolvesFailureLocationByAbsolutePath;
+    procedure TestResolvesFailureLocationByUnitName;
+    procedure TestFallsBackToTestMethodLocation;
+  end;
+
+implementation
+
+uses
+  nik.paths, nik.fs;
+
+procedure TTestProtocolTests.SetUp;
+begin
+  FEvents := nil;
+  FTempDir := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'nik-protocol-test-' +
+    IntToStr(GetTickCount64);
+  EnsureDirExists(FTempDir);
+end;
+
+procedure TTestProtocolTests.TearDown;
+begin
+  if DirectoryExists(FTempDir) then
+    DeleteDirectoryRecursive(FTempDir);
+end;
+
+procedure TTestProtocolTests.CaptureEvent(const Event: TTestEvent);
+begin
+  SetLength(FEvents, Length(FEvents) + 1);
+  FEvents[High(FEvents)] := Event;
+end;
+
+{ One test unit with an own and an inherited method plus the support unit declaring the latter. }
+function TTestProtocolTests.SampleUnits: TTestUnitInfoArray;
+begin
+  Result := nil;
+  SetLength(Result, 2);
+  Result[0] := Default(TTestUnitInfo);
+  Result[0].UnitName := 'calc.test';
+  Result[0].FilePath := JoinPath(FTempDir, 'calc.test.pas');
+  SetLength(Result[0].Classes, 1);
+  Result[0].Classes[0].Name := 'TCalcTests';
+  Result[0].Classes[0].IsTest := True;
+  SetLength(Result[0].Classes[0].Methods, 2);
+  Result[0].Classes[0].Methods[0].Name := 'TestAdd';
+  Result[0].Classes[0].Methods[0].DeclLine := 8;
+  Result[0].Classes[0].Methods[0].ImplLine := 20;
+  Result[0].Classes[0].Methods[1].Name := 'TestFromKit';
+  Result[0].Classes[0].Methods[1].DeclLine := 5;
+  Result[0].Classes[0].Methods[1].ImplLine := 12;
+  Result[0].Classes[0].Methods[1].FilePath := JoinPath(FTempDir, 'calc.testkit.pas');
+  Result[1] := Default(TTestUnitInfo);
+  Result[1].UnitName := 'calc.testkit';
+  Result[1].FilePath := JoinPath(FTempDir, 'calc.testkit.pas');
+end;
+
+procedure TTestProtocolTests.TestParsesSourceFileOfFailEvent;
+var
+  Parser: TTestProtocolParser;
+begin
+  Parser := TTestProtocolParser.Create(@CaptureEvent);
+  try
+    Parser.Feed('@@nik-test {"event":"fail","unit":"calc.test","class":"TCalcTests",' +
+      '"method":"TestAdd","kind":"failure","message":"expected 3","exception":"EAssertionFailedError",' +
+      '"sourceFile":"calc.test.pas","sourceUnit":"calc.test","line":17,"durationMs":2}' + LineEnding);
+    Parser.Finish;
+  finally
+    Parser.Free;
+  end;
+  AssertEquals('one event', 1, Length(FEvents));
+  AssertTrue('fail event', FEvents[0].Kind = tekFail);
+  AssertEquals('calc.test.TCalcTests.TestAdd', FEvents[0].Id);
+  AssertEquals('calc.test.pas', FEvents[0].SourceFile);
+  AssertEquals('calc.test', FEvents[0].SourceUnit);
+  AssertEquals(17, FEvents[0].Line);
+end;
+
+procedure TTestProtocolTests.TestListsInheritedMethodsAtTheirDeclaringFile;
+var
+  Items: TTestResultItemArray;
+begin
+  Items := CollectDiscoveredTests(SampleUnits);
+  AssertEquals(2, Length(Items));
+  AssertEquals(JoinPath(FTempDir, 'calc.test.pas'), Items[0].FilePath);
+  AssertEquals(20, Items[0].Line);
+  AssertEquals('calc.test.TCalcTests.TestFromKit', Items[1].Id);
+  AssertEquals(JoinPath(FTempDir, 'calc.testkit.pas'), Items[1].FilePath);
+  AssertEquals(12, Items[1].Line);
+end;
+
+procedure TTestProtocolTests.TestCollectsOutputOutsideTestsAsRunnerOutput;
+var
+  Collector: TTestRunCollector;
+  Event: TTestEvent;
+begin
+  Collector := TTestRunCollector.Create(SampleUnits);
+  try
+    Event := Default(TTestEvent);
+    Event.Kind := tekOutput;
+    Event.Text := 'before any test' + LineEnding;
+    Collector.OnEvent(Event);
+    Event.Id := 'calc.test.TCalcTests.TestAdd';
+    Event.Text := 'inside TestAdd' + LineEnding;
+    Collector.OnEvent(Event);
+    Event.Id := 'other.TUnknown.TestGone';
+    Event.Text := 'from an unknown test' + LineEnding;
+    Collector.OnEvent(Event);
+
+    AssertEquals('inside TestAdd' + LineEnding, Collector.Items[0].Output);
+    AssertEquals('before any test' + LineEnding + 'from an unknown test' + LineEnding,
+      Collector.RunnerOutput);
+    AssertEquals('output creates no items', 2, Length(Collector.Items));
+  finally
+    Collector.Free;
+  end;
+end;
+
+procedure TTestProtocolTests.TestCountsSelectedTestsThatDidNotRun;
+var
+  Selection: TStringArray;
+  Collector: TTestRunCollector;
+  Event: TTestEvent;
+  Summary: TTestSummary;
+begin
+  Collector := TTestRunCollector.Create(SampleUnits);
+  try
+    Event := Default(TTestEvent);
+    Event.Kind := tekPass;
+    Event.Id := 'calc.test.TCalcTests.TestAdd';
+    Collector.OnEvent(Event);
+    Summary := Collector.Summary;
+    AssertEquals(2, Summary.Total);
+    AssertEquals(1, Summary.Passed);
+    AssertEquals(1, Summary.NotRun);
+
+    Selection := nil;
+    SetLength(Selection, 1);
+    Selection[0] := 'calc.test.TCalcTests.TestAdd';
+    Collector.RestrictTo(Selection);
+    Summary := Collector.Summary;
+    AssertEquals('unselected tests are not counted', 1, Summary.Total);
+    AssertEquals(0, Summary.NotRun);
+  finally
+    Collector.Free;
+  end;
+end;
+
+procedure TTestProtocolTests.TestAddsFailuresOfUndiscoveredTests;
+var
+  Collector: TTestRunCollector;
+  Event: TTestEvent;
+  Summary: TTestSummary;
+begin
+  // A failing one-time setup of a decorator reports under the decorator's own id
+  Collector := TTestRunCollector.Create(SampleUnits);
+  try
+    Event := Default(TTestEvent);
+    Event.Kind := tekFail;
+    Event.UnitName := 'calc.test';
+    Event.ClassName := 'TOnceSetup';
+    Event.MethodName := 'TCalcTests';
+    Event.Id := MakeTestId(Event.UnitName, Event.ClassName, Event.MethodName);
+    Event.FailKind := 'error';
+    Event.Message := 'setup failed';
+    Collector.OnEvent(Event);
+    Summary := Collector.Summary;
+    AssertEquals(3, Summary.Total);
+    AssertEquals(1, Summary.Errors);
+    AssertEquals(JoinPath(FTempDir, 'calc.test.pas'), Collector.Items[2].FilePath);
+  finally
+    Collector.Free;
+  end;
+end;
+
+procedure TTestProtocolTests.TestResolvesFailureLocationByFileName;
+var
+  Items: TTestResultItemArray;
+  Failure: TTestFailureInfo;
+  FilePath: string;
+  Line: Integer;
+begin
+  Items := CollectDiscoveredTests(SampleUnits);
+  Failure := Default(TTestFailureInfo);
+  Failure.SourceFile := 'CALC.TESTKIT.PAS';
+  Failure.SourceUnit := 'calc.testkit';
+  Failure.Line := 31;
+  ResolveFailureLocation(Failure, Items[0], SampleUnits, FilePath, Line);
+  AssertEquals(JoinPath(FTempDir, 'calc.testkit.pas'), FilePath);
+  AssertEquals(31, Line);
+end;
+
+procedure TTestProtocolTests.TestResolvesFailureLocationByAbsolutePath;
+var
+  Items: TTestResultItemArray;
+  Failure: TTestFailureInfo;
+  FilePath, Helper: string;
+  Line: Integer;
+begin
+  // A file outside the discovered units, e.g. a shared assertion helper
+  Helper := JoinPath(JoinPath(FTempDir, 'shared'), 'asserts.pas');
+  EnsureDirExists(ExtractFileDir(Helper));
+  WriteFileTextUtf8(Helper, 'unit asserts;' + LineEnding);
+  Items := CollectDiscoveredTests(SampleUnits);
+  Failure := Default(TTestFailureInfo);
+  Failure.SourceFile := Helper;
+  Failure.Line := 4;
+  ResolveFailureLocation(Failure, Items[0], SampleUnits, FilePath, Line);
+  AssertEquals(ExpandFileName(Helper), FilePath);
+  AssertEquals(4, Line);
+end;
+
+procedure TTestProtocolTests.TestResolvesFailureLocationByUnitName;
+var
+  Items: TTestResultItemArray;
+  Failure: TTestFailureInfo;
+  FilePath: string;
+  Line: Integer;
+begin
+  Items := CollectDiscoveredTests(SampleUnits);
+  Failure := Default(TTestFailureInfo);
+  Failure.SourceUnit := 'Calc.Test';
+  Failure.Line := 22;
+  ResolveFailureLocation(Failure, Items[1], SampleUnits, FilePath, Line);
+  AssertEquals(JoinPath(FTempDir, 'calc.test.pas'), FilePath);
+  AssertEquals(22, Line);
+end;
+
+procedure TTestProtocolTests.TestFallsBackToTestMethodLocation;
+var
+  Items: TTestResultItemArray;
+  Failure: TTestFailureInfo;
+  FilePath: string;
+  Line: Integer;
+begin
+  Items := CollectDiscoveredTests(SampleUnits);
+  Failure := Default(TTestFailureInfo);
+  Failure.SourceFile := 'sysutils.pp';
+  Failure.SourceUnit := 'sysutils';
+  Failure.Line := 99;
+  ResolveFailureLocation(Failure, Items[0], SampleUnits, FilePath, Line);
+  AssertEquals('unknown file', JoinPath(FTempDir, 'calc.test.pas'), FilePath);
+  AssertEquals('unknown file', 20, Line);
+
+  Failure := Default(TTestFailureInfo);
+  Failure.SourceFile := 'calc.testkit.pas';
+  ResolveFailureLocation(Failure, Items[1], SampleUnits, FilePath, Line);
+  AssertEquals('no line', JoinPath(FTempDir, 'calc.testkit.pas'), FilePath);
+  AssertEquals('no line', 12, Line);
+end;
+
+initialization
+  RegisterTest(TTestProtocolTests);
+end.

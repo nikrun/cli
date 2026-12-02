@@ -28,8 +28,8 @@ type
     FVerbose: Boolean;
     FUnits: TTestUnitInfoArray;
     FCollector: TTestRunCollector;
-    procedure LocateFailure(const AUnitName: string; ALine: Integer;
-      const AItem: TTestResultItem; out AFile: string; out AOutLine: Integer);
+    procedure LocateFailure(const AEvent: TTestEvent; const AItem: TTestResultItem;
+      out AFile: string; out AOutLine: Integer);
   public
     constructor Create(AMode: TTestOutputMode; AVerbose: Boolean;
       const AUnits: TTestUnitInfoArray; ACollector: TTestRunCollector);
@@ -146,16 +146,18 @@ begin
   end;
 end;
 
-function FindUnitFile(const AUnits: TTestUnitInfoArray; const AUnitName: string): string;
+{ Test units followed by the support units they use: the files a failure location may point into. }
+function SourceUnitsOf(const Disc: TTestDiscoveryResult): TTestUnitInfoArray;
 var
-  I: Integer;
+  I, N: Integer;
 begin
-  Result := '';
-  if AUnitName = '' then
-    Exit;
-  for I := 0 to High(AUnits) do
-    if SameText(AUnits[I].UnitName, AUnitName) then
-      Exit(AUnits[I].FilePath);
+  N := Length(Disc.Units);
+  Result := nil;
+  SetLength(Result, N + Length(Disc.SupportUnits));
+  for I := 0 to High(Disc.Units) do
+    Result[I] := Disc.Units[I];
+  for I := 0 to High(Disc.SupportUnits) do
+    Result[N + I] := Disc.SupportUnits[I];
 end;
 
 function LocationJson(const AFile: string; ALine: Integer): TJSONData;
@@ -191,13 +193,7 @@ begin
   Result.Add('durationMs', AItem.DurationMs);
   if AItem.HasFailure and (AItem.Status in [tstFailed, tstError]) then
   begin
-    FailFile := FindUnitFile(AUnits, AItem.Failure.SourceUnit);
-    FailLine := AItem.Failure.Line;
-    if (FailFile = '') or (FailLine <= 0) then
-    begin
-      FailFile := AItem.FilePath;
-      FailLine := AItem.Line;
-    end;
+    ResolveFailureLocation(AItem.Failure, AItem, AUnits, FailFile, FailLine);
     Fail := TJSONObject.Create;
     Fail.Add('kind', AItem.Failure.Kind);
     Fail.Add('message', AItem.Failure.Message);
@@ -279,16 +275,16 @@ begin
   FCollector := ACollector;
 end;
 
-procedure TTestRunReporter.LocateFailure(const AUnitName: string; ALine: Integer;
-  const AItem: TTestResultItem; out AFile: string; out AOutLine: Integer);
+procedure TTestRunReporter.LocateFailure(const AEvent: TTestEvent; const AItem: TTestResultItem;
+  out AFile: string; out AOutLine: Integer);
+var
+  Failure: TTestFailureInfo;
 begin
-  AFile := FindUnitFile(FUnits, AUnitName);
-  AOutLine := ALine;
-  if (AFile = '') or (AOutLine <= 0) then
-  begin
-    AFile := AItem.FilePath;
-    AOutLine := AItem.Line;
-  end;
+  Failure := Default(TTestFailureInfo);
+  Failure.SourceFile := AEvent.SourceFile;
+  Failure.SourceUnit := AEvent.SourceUnit;
+  Failure.Line := AEvent.Line;
+  ResolveFailureLocation(Failure, AItem, FUnits, AFile, AOutLine);
 end;
 
 procedure TTestRunReporter.OnEvent(const AEvent: TTestEvent);
@@ -330,7 +326,7 @@ begin
           end;
         tekFail:
           begin
-            LocateFailure(AEvent.SourceUnit, AEvent.Line, Item, FailFile, FailLine);
+            LocateFailure(AEvent, Item, FailFile, FailLine);
             Obj.Add('event', 'fail');
             Obj.Add('id', AEvent.Id);
             Obj.Add('kind', AEvent.FailKind);
@@ -370,7 +366,7 @@ begin
       begin
         if Item.Status in [tstFailed, tstError] then
         begin
-          LocateFailure(AEvent.SourceUnit, AEvent.Line, Item, FailFile, FailLine);
+          LocateFailure(AEvent, Item, FailFile, FailLine);
           WriteLn('  ' + StyleRed('FAIL') + ' ' + AEvent.Id);
           Loc := '';
           if FailFile <> '' then
@@ -476,7 +472,7 @@ var
         Root.Add('warnings', WarningsToJson(Disc.Warnings));
         Arr := TJSONArray.Create;
         for K := 0 to High(Selected) do
-          Arr.Add(ItemToJson(Selected[K], Disc.Units, False));
+          Arr.Add(ItemToJson(Selected[K], SourceUnitsOf(Disc), False));
         Root.Add('tests', Arr);
         WriteJson(Root);
       finally
@@ -597,8 +593,10 @@ var
       else
         Items := nil;
       for K := 0 to High(Items) do
-        Arr.Add(ItemToJson(Items[K], Disc.Units, True));
+        Arr.Add(ItemToJson(Items[K], SourceUnitsOf(Disc), True));
       Root.Add('tests', Arr);
+      if Assigned(Collector) and (Collector.RunnerOutput <> '') then
+        Root.Add('runnerOutput', Collector.RunnerOutput);
       WriteJson(Root);
     finally
       Root.Free;
@@ -708,7 +706,7 @@ begin
       Runner := GenerateTestRunner(TestManifest.ProjectDir, Profile, Disc.Units);
       ExtraDirs := nil;
       for K := 0 to High(Disc.Units) do
-        if Length(Disc.Units[K].Classes) > 0 then
+        if (Length(Disc.Units[K].Classes) > 0) or Disc.Units[K].HasRegisterTest then
           AppendUniqueDir(ExtraDirs, ExtractFileDir(Disc.Units[K].FilePath));
       AppendUniqueDir(ExtraDirs, Runner.RunnerDir);
 
@@ -789,7 +787,7 @@ begin
       Collector := TTestRunCollector.Create(Disc.Units);
       if Length(Filters) > 0 then
         Collector.RestrictTo(SelectedIds);
-      Reporter := TTestRunReporter.Create(Mode, FlagVerbose, Disc.Units, Collector);
+      Reporter := TTestRunReporter.Create(Mode, FlagVerbose, SourceUnitsOf(Disc), Collector);
       Parser := TTestProtocolParser.Create(@Reporter.OnEvent);
 
       if Length(Filters) > 0 then
@@ -810,16 +808,14 @@ begin
         Reporter.OnEvent(CrashEvent);
       end;
 
-      // Tests filtered out by --ids-file stay 'notrun'; drop them from the report unless no filter
+      // The collector only holds the selected tests, so every 'notrun' item was expected to run
       UnfreedBlocks := Parser.UnfreedBlocks;
       HeapReport := Parser.HeapReport;
       LeakFail := Parser.HasHeapReport and (UnfreedBlocks > 0) and (Parser.CurrentId = '');
       Summary := Collector.Summary;
-      if Length(Filters) > 0 then
-        Summary.NotRun := 0;
 
-      RunOk := (Summary.Failed = 0) and (Summary.Errors = 0) and (not LeakFail) and
-        (Parser.CurrentId = '') and (RunExit = 0);
+      RunOk := (Summary.Failed = 0) and (Summary.Errors = 0) and (Summary.NotRun = 0) and
+        (not LeakFail) and (Parser.CurrentId = '') and (RunExit = 0);
 
       if RunOk then
         ExitCodeOut := 0
@@ -836,6 +832,12 @@ begin
             WriteLn(StyleDim('--- output of ' + Collector.Items[K].Id + ' ---'));
             Write(Collector.Items[K].Output);
           end;
+        // Output outside of any test explains failures such as exceptions in finalization sections
+        if (not RunOk) and (not FlagVerbose) and (Trim(Collector.RunnerOutput) <> '') then
+        begin
+          WriteLn(StyleDim('--- test runner output ---'));
+          Write(Collector.RunnerOutput);
+        end;
         if LeakFail then
         begin
           WriteLn(StdErr, StyleRed(Format('Memory leak detected: %d unfreed memory block(s).', [UnfreedBlocks])));
@@ -848,9 +850,13 @@ begin
             IfThen(Summary.Ignored > 0, Format(', %d skipped', [Summary.Ignored]), ''), FormatMs(TotalMs)]))
         else
           raise ENikError.CreateWithCode(
-            Format('%d of %d test(s) failed%s (%s)',
+            Format('%d of %d test(s) failed%s%s%s (%s)',
               [Summary.Failed + Summary.Errors, Summary.Total,
-               IfThen(LeakFail, ', memory leak detected', ''), FormatMs(TotalMs)]),
+               IfThen(Summary.NotRun > 0, Format(', %d did not run', [Summary.NotRun]), ''),
+               IfThen(LeakFail, ', memory leak detected', ''),
+               IfThen((RunExit <> 0) and (Parser.CurrentId = ''),
+                 Format(', test runner exited with code %d', [RunExit]), ''),
+               FormatMs(TotalMs)]),
             1);
       end
       else

@@ -25,14 +25,22 @@ TEST_REPORTER_SOURCE =
   '  private' + LineEnding +
   '    FStartTick: QWord;' + LineEnding +
   '    FReported: Boolean;' + LineEnding +
+  '    FIds: TStringList;' + LineEnding +
+  '    FFailed: Integer;' + LineEnding +
   '    function ElapsedMs: Int64;' + LineEnding +
+  '    function IsSelected(ATest: TTest): Boolean;' + LineEnding +
+  '    procedure EmitFailure(ATest: TTest; AFailure: TTestFailure; const Kind: string);' + LineEnding +
   '  public' + LineEnding +
+  '    { Ids is the optional selection (lower-case test ids); not owned. }' + LineEnding +
+  '    constructor Create(Ids: TStringList);' + LineEnding +
   '    procedure AddFailure(ATest: TTest; AFailure: TTestFailure);' + LineEnding +
   '    procedure AddError(ATest: TTest; AError: TTestFailure);' + LineEnding +
   '    procedure StartTest(ATest: TTest);' + LineEnding +
   '    procedure EndTest(ATest: TTest);' + LineEnding +
   '    procedure StartTestSuite(ATestSuite: TTestSuite);' + LineEnding +
   '    procedure EndTestSuite(ATestSuite: TTestSuite);' + LineEnding +
+  '    { Failures and errors of selected tests (ignored tests do not count). }' + LineEnding +
+  '    property Failed: Integer read FFailed;' + LineEnding +
   '  end;' + LineEnding +
   '' + LineEnding +
   'function JsonStr(const AValue: string): string;' + LineEnding +
@@ -113,6 +121,64 @@ TEST_REPORTER_SOURCE =
   '    '',"method":'' + JsonStr(ATest.TestName);' + LineEnding +
   'end;' + LineEnding +
   '' + LineEnding +
+  'function TestIdOf(ATest: TTest): string;' + LineEnding +
+  'begin' + LineEnding +
+  '  Result := LowerCase(UnitOfTest(ATest) + ''.'' + ATest.ClassName + ''.'' + ATest.TestName);' + LineEnding +
+  'end;' + LineEnding +
+  '' + LineEnding +
+  '{ True when ATest is a selected test case or contains one (suites, decorators); every test is' + LineEnding +
+  '  selected when there is no selection. }' + LineEnding +
+  'function ContainsSelected(ATest: TTest; Ids: TStringList): Boolean;' + LineEnding +
+  'var' + LineEnding +
+  '  I: Integer;' + LineEnding +
+  'begin' + LineEnding +
+  '  if Ids = nil then' + LineEnding +
+  '    Exit(True);' + LineEnding +
+  '  if ATest is TTestCase then' + LineEnding +
+  '    Exit(Ids.IndexOf(TestIdOf(ATest)) >= 0);' + LineEnding +
+  '  for I := 0 to ATest.GetChildTestCount - 1 do' + LineEnding +
+  '    if ContainsSelected(ATest.GetChildTest(I), Ids) then' + LineEnding +
+  '      Exit(True);' + LineEnding +
+  '  Result := False;' + LineEnding +
+  'end;' + LineEnding +
+  '' + LineEnding +
+  '{ Splits fpcunit''s LocationInfo, a line-info backtrace entry such as' + LineEnding +
+  '  ''  $00000001000123AB  TFOO__TESTBAR,  line 17 of foo.test.pas'', into file and line. Without' + LineEnding +
+  '  line info both stay empty. }' + LineEnding +
+  'procedure ParseLocation(const Info: string; out SourceFile: string; out Line: Integer);' + LineEnding +
+  'var' + LineEnding +
+  '  P, Q, Code: Integer;' + LineEnding +
+  '  Rest: string;' + LineEnding +
+  'begin' + LineEnding +
+  '  SourceFile := '''';' + LineEnding +
+  '  Line := 0;' + LineEnding +
+  '  P := Pos('' line '', Info);' + LineEnding +
+  '  if P = 0 then' + LineEnding +
+  '    Exit;' + LineEnding +
+  '  Rest := Copy(Info, P + Length('' line ''), MaxInt);' + LineEnding +
+  '  Q := Pos('' of '', Rest);' + LineEnding +
+  '  if Q = 0 then' + LineEnding +
+  '    Exit;' + LineEnding +
+  '  Val(Trim(Copy(Rest, 1, Q - 1)), Line, Code);' + LineEnding +
+  '  SourceFile := Trim(Copy(Rest, Q + Length('' of ''), MaxInt));' + LineEnding +
+  '  if (Code <> 0) or (Line <= 0) or (SourceFile = '''') then' + LineEnding +
+  '  begin' + LineEnding +
+  '    SourceFile := '''';' + LineEnding +
+  '    Line := 0;' + LineEnding +
+  '  end;' + LineEnding +
+  'end;' + LineEnding +
+  '' + LineEnding +
+  'constructor TNikTestListener.Create(Ids: TStringList);' + LineEnding +
+  'begin' + LineEnding +
+  '  inherited Create;' + LineEnding +
+  '  FIds := Ids;' + LineEnding +
+  'end;' + LineEnding +
+  '' + LineEnding +
+  'function TNikTestListener.IsSelected(ATest: TTest): Boolean;' + LineEnding +
+  'begin' + LineEnding +
+  '  Result := ContainsSelected(ATest, FIds);' + LineEnding +
+  'end;' + LineEnding +
+  '' + LineEnding +
   'function TNikTestListener.ElapsedMs: Int64;' + LineEnding +
   'begin' + LineEnding +
   '  Result := Int64(GetTickCount64 - FStartTick);' + LineEnding +
@@ -120,6 +186,8 @@ TEST_REPORTER_SOURCE =
   '' + LineEnding +
   'procedure TNikTestListener.StartTest(ATest: TTest);' + LineEnding +
   'begin' + LineEnding +
+  '  if not IsSelected(ATest) then' + LineEnding +
+  '    Exit;' + LineEnding +
   '  FStartTick := GetTickCount64;' + LineEnding +
   '  FReported := False;' + LineEnding +
   '  Emit(''{"event":"start",'' + TestHead(ATest) + ''}'');' + LineEnding +
@@ -127,29 +195,46 @@ TEST_REPORTER_SOURCE =
   '' + LineEnding +
   'procedure TNikTestListener.EndTest(ATest: TTest);' + LineEnding +
   'begin' + LineEnding +
+  '  if not IsSelected(ATest) then' + LineEnding +
+  '    Exit;' + LineEnding +
   '  if not FReported then' + LineEnding +
   '    Emit(''{"event":"pass",'' + TestHead(ATest) + '',"durationMs":'' + IntToStr(ElapsedMs) + ''}'');' + LineEnding +
   'end;' + LineEnding +
   '' + LineEnding +
-  'procedure TNikTestListener.AddFailure(ATest: TTest; AFailure: TTestFailure);' + LineEnding +
+  'procedure TNikTestListener.EmitFailure(ATest: TTest; AFailure: TTestFailure; const Kind: string);' + LineEnding +
+  'var' + LineEnding +
+  '  SourceFile: string;' + LineEnding +
+  '  Line: Integer;' + LineEnding +
   'begin' + LineEnding +
   '  FReported := True;' + LineEnding +
+  '  Inc(FFailed);' + LineEnding +
+  '  // fpcunit never fills SourceUnitName/LineNumber; the location comes from the raising address' + LineEnding +
+  '  ParseLocation(AFailure.LocationInfo, SourceFile, Line);' + LineEnding +
+  '  Emit(''{"event":"fail",'' + TestHead(ATest) + '',"kind":'' + JsonStr(Kind) + '',"message":'' +' + LineEnding +
+  '    JsonStr(AFailure.ExceptionMessage) + '',"exception":'' + JsonStr(AFailure.ExceptionClassName) +' + LineEnding +
+  '    '',"sourceFile":'' + JsonStr(SourceFile) +' + LineEnding +
+  '    '',"sourceUnit":'' + JsonStr(ChangeFileExt(ExtractFileName(SourceFile), '''')) +' + LineEnding +
+  '    '',"line":'' + IntToStr(Line) + '',"durationMs":'' + IntToStr(ElapsedMs) + ''}'');' + LineEnding +
+  'end;' + LineEnding +
+  '' + LineEnding +
+  'procedure TNikTestListener.AddFailure(ATest: TTest; AFailure: TTestFailure);' + LineEnding +
+  'begin' + LineEnding +
+  '  if not IsSelected(ATest) then' + LineEnding +
+  '    Exit;' + LineEnding +
   '  if AFailure.IsIgnoredTest then' + LineEnding +
-  '    Emit(''{"event":"ignore",'' + TestHead(ATest) + '',"message":'' + JsonStr(AFailure.ExceptionMessage) + ''}'')' + LineEnding +
+  '  begin' + LineEnding +
+  '    FReported := True;' + LineEnding +
+  '    Emit(''{"event":"ignore",'' + TestHead(ATest) + '',"message":'' + JsonStr(AFailure.ExceptionMessage) + ''}'');' + LineEnding +
+  '  end' + LineEnding +
   '  else' + LineEnding +
-  '    Emit(''{"event":"fail",'' + TestHead(ATest) + '',"kind":"failure","message":'' +' + LineEnding +
-  '      JsonStr(AFailure.ExceptionMessage) + '',"exception":'' + JsonStr(AFailure.ExceptionClassName) +' + LineEnding +
-  '      '',"sourceUnit":'' + JsonStr(AFailure.SourceUnitName) + '',"line":'' + IntToStr(AFailure.LineNumber) +' + LineEnding +
-  '      '',"durationMs":'' + IntToStr(ElapsedMs) + ''}'');' + LineEnding +
+  '    EmitFailure(ATest, AFailure, ''failure'');' + LineEnding +
   'end;' + LineEnding +
   '' + LineEnding +
   'procedure TNikTestListener.AddError(ATest: TTest; AError: TTestFailure);' + LineEnding +
   'begin' + LineEnding +
-  '  FReported := True;' + LineEnding +
-  '  Emit(''{"event":"fail",'' + TestHead(ATest) + '',"kind":"error","message":'' +' + LineEnding +
-  '    JsonStr(AError.ExceptionMessage) + '',"exception":'' + JsonStr(AError.ExceptionClassName) +' + LineEnding +
-  '    '',"sourceUnit":'' + JsonStr(AError.SourceUnitName) + '',"line":'' + IntToStr(AError.LineNumber) +' + LineEnding +
-  '    '',"durationMs":'' + IntToStr(ElapsedMs) + ''}'');' + LineEnding +
+  '  if not IsSelected(ATest) then' + LineEnding +
+  '    Exit;' + LineEnding +
+  '  EmitFailure(ATest, AError, ''error'');' + LineEnding +
   'end;' + LineEnding +
   '' + LineEnding +
   'procedure TNikTestListener.StartTestSuite(ATestSuite: TTestSuite);' + LineEnding +
@@ -160,12 +245,10 @@ TEST_REPORTER_SOURCE =
   'begin' + LineEnding +
   'end;' + LineEnding +
   '' + LineEnding +
-  'function TestIdOf(ATest: TTest): string;' + LineEnding +
-  'begin' + LineEnding +
-  '  Result := LowerCase(UnitOfTest(ATest) + ''.'' + ATest.ClassName + ''.'' + ATest.TestName);' + LineEnding +
-  'end;' + LineEnding +
-  '' + LineEnding +
-  'procedure RunNode(ATest: TTest; AResult: TTestResult; AIds: TStringList);' + LineEnding +
+  '{ Suites are walked so that the selection applies per test case. Decorators (RegisterTestDecorator)' + LineEnding +
+  '  run as a whole because their one-time setup wraps the decorated tests; the listener suppresses the' + LineEnding +
+  '  events of unselected tests inside them. }' + LineEnding +
+  'procedure RunNode(ATest: TTest; AResult: TTestResult; Ids: TStringList);' + LineEnding +
   'var' + LineEnding +
   '  I: Integer;' + LineEnding +
   '  Suite: TTestSuite;' + LineEnding +
@@ -174,18 +257,21 @@ TEST_REPORTER_SOURCE =
   '  begin' + LineEnding +
   '    Suite := TTestSuite(ATest);' + LineEnding +
   '    for I := 0 to Suite.ChildTestCount - 1 do' + LineEnding +
-  '      RunNode(Suite.Test[I], AResult, AIds);' + LineEnding +
+  '      RunNode(Suite.Test[I], AResult, Ids);' + LineEnding +
   '  end' + LineEnding +
   '  else if ATest is TTestCase then' + LineEnding +
   '  begin' + LineEnding +
-  '    if (AIds = nil) or (AIds.IndexOf(TestIdOf(ATest)) >= 0) then' + LineEnding +
+  '    if ContainsSelected(ATest, Ids) then' + LineEnding +
   '      AResult.Run(TTestCase(ATest));' + LineEnding +
-  '  end;' + LineEnding +
+  '  end' + LineEnding +
+  '  else if ContainsSelected(ATest, Ids) then' + LineEnding +
+  '    ATest.Run(AResult);' + LineEnding +
   'end;' + LineEnding +
   '' + LineEnding +
   'function NikRunRegisteredTests: Integer;' + LineEnding +
   'var' + LineEnding +
   '  Res: TTestResult;' + LineEnding +
+  '  NikListener: TNikTestListener;' + LineEnding +
   '  Listener: ITestListener;' + LineEnding +
   '  Ids: TStringList;' + LineEnding +
   '  IdsFile: string;' + LineEnding +
@@ -214,14 +300,17 @@ TEST_REPORTER_SOURCE =
   '' + LineEnding +
   '  Res := TTestResult.Create;' + LineEnding +
   '  try' + LineEnding +
-  '    Listener := TNikTestListener.Create;' + LineEnding +
+  '    NikListener := TNikTestListener.Create(Ids);' + LineEnding +
+  '    Listener := NikListener;' + LineEnding +
   '    Res.AddListener(Listener);' + LineEnding +
   '    RunNode(GetTestRegistry, Res, Ids);' + LineEnding +
-  '    if Res.WasSuccessful then' + LineEnding +
-  '      Result := 0' + LineEnding +
+  '    // Only selected tests count: unselected tests inside a decorator run unseen' + LineEnding +
+  '    if NikListener.Failed > 0 then' + LineEnding +
+  '      Result := 1' + LineEnding +
   '    else' + LineEnding +
-  '      Result := 1;' + LineEnding +
+  '      Result := 0;' + LineEnding +
   '    Res.RemoveListener(Listener);' + LineEnding +
+  '    Listener := nil;' + LineEnding +
   '  finally' + LineEnding +
   '    Res.Free;' + LineEnding +
   '    Ids.Free;' + LineEnding +

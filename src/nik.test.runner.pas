@@ -50,8 +50,9 @@ var
   UsesList: string;
 begin
   UsesList := 'SysUtils, fpcunit, testregistry, nikrun_test_reporter';
+  // A unit that registers tests is linked even when none of its classes was recognized statically
   for I := 0 to High(AUnits) do
-    if Length(AUnits[I].Classes) > 0 then
+    if (Length(AUnits[I].Classes) > 0) or AUnits[I].HasRegisterTest then
       UsesList := UsesList + ',' + LineEnding + '  ' + AUnits[I].UnitName;
 
   Result :=

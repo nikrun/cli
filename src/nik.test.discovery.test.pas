@@ -26,6 +26,16 @@ type
     procedure TestRejectsUnitNameMismatch;
     procedure TestRejectsDuplicateUnitNames;
     procedure TestWarnsWhenRegisterTestIsMissing;
+    procedure TestTreatsClassesWithTestKitAncestorAsTests;
+    procedure TestResolvesQualifiedTestCaseAncestor;
+    procedure TestListsInheritedPublishedMethods;
+    procedure TestRegisterTestDecoratorCountsAsRegistration;
+    procedure TestInheritsMethodsFromTestKitAncestor;
+    procedure TestResolvesAncestorsThroughTestKitChain;
+    procedure TestCollectsRegisteredClassNames;
+    procedure TestWarnsAboutUnregisteredTestClass;
+    procedure TestOmitsUnregisteredAncestorClasses;
+    procedure TestDynamicRegistrationCountsForAllClasses;
   end;
 
 implementation
@@ -157,7 +167,7 @@ begin
   Units[1] := ScanTestUnitSource('derived_test.pas',
     'unit derived_test; interface type TDerived = class(TBase) published procedure TestDerived; end;' +
     ' implementation end.');
-  ResolveTestClasses(Units);
+  ResolveTestClasses(Units, nil);
   AssertEquals(1, Length(Units[0].Classes));
   AssertEquals('TBase', Units[0].Classes[0].Name);
   AssertEquals(1, Length(Units[1].Classes));
@@ -256,6 +266,248 @@ begin
   AssertEquals(1, Length(Res.Units));
   AssertEquals(1, Length(Res.Warnings));
   AssertTrue(Res.Warnings[0].Message, Pos('RegisterTest', Res.Warnings[0].Message) > 0);
+end;
+
+procedure TTestDiscoveryTests.TestTreatsClassesWithTestKitAncestorAsTests;
+var
+  Roots: TStringArray;
+  Res: TTestDiscoveryResult;
+begin
+  // The base class lives in a support unit that is not a test unit itself (AGENTS.md: *.TestKit.pas)
+  WriteTemp('kit.testkit.pas',
+    'unit kit.testkit; interface uses fpcunit; type TKitCase = class(TTestCase) end;' +
+    ' implementation end.');
+  WriteTemp('kit.test.pas',
+    'unit kit.test; interface uses fpcunit, testregistry, kit.testkit;' +
+    ' type TKitTests = class(TKitCase) published procedure TestX; end;' +
+    ' implementation procedure TKitTests.TestX; begin end;' +
+    ' initialization RegisterTest(TKitTests); end.');
+  SetLength(Roots, 1);
+  Roots[0] := FTempDir;
+  Res := DiscoverTestUnits(FTempDir, Roots);
+  AssertEquals('test units', 1, Length(Res.Units));
+  AssertEquals('test classes', 1, Length(Res.Units[0].Classes));
+  AssertEquals('TKitTests', Res.Units[0].Classes[0].Name);
+  AssertEquals('test methods', 1, Length(Res.Units[0].Classes[0].Methods));
+  AssertEquals('warnings', 0, Length(Res.Warnings));
+end;
+
+procedure TTestDiscoveryTests.TestResolvesQualifiedTestCaseAncestor;
+var
+  Units: TTestUnitInfoArray;
+begin
+  SetLength(Units, 1);
+  Units[0] := ScanTestUnitSource('q.test.pas',
+    'unit q.test; interface uses fpcunit, testregistry;' +
+    ' type TQualified = class(fpcunit.TTestCase) published procedure TestX; end;' +
+    ' implementation procedure TQualified.TestX; begin end;' +
+    ' initialization RegisterTest(TQualified); end.');
+  ResolveTestClasses(Units, nil);
+  AssertEquals('test classes', 1, Length(Units[0].Classes));
+  AssertEquals('TQualified', Units[0].Classes[0].Name);
+end;
+
+procedure TTestDiscoveryTests.TestListsInheritedPublishedMethods;
+var
+  Roots: TStringArray;
+  Res: TTestDiscoveryResult;
+  C, M: Integer;
+  Found: Boolean;
+begin
+  // fpcunit runs the published methods of all ancestors, so discovery must list them for the derived class
+  WriteTemp('inh.test.pas',
+    'unit inh.test; interface uses fpcunit, testregistry;' + LineEnding +
+    'type' + LineEnding +
+    '  TBaseTests = class(TTestCase) published procedure TestInherited; end;' + LineEnding +
+    '  TDerivedTests = class(TBaseTests) published procedure TestOwn; end;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure TBaseTests.TestInherited; begin end;' + LineEnding +
+    'procedure TDerivedTests.TestOwn; begin end;' + LineEnding +
+    'initialization' + LineEnding +
+    '  RegisterTest(TDerivedTests);' + LineEnding +
+    'end.');
+  SetLength(Roots, 1);
+  Roots[0] := FTempDir;
+  Res := DiscoverTestUnits(FTempDir, Roots);
+  AssertEquals('test units', 1, Length(Res.Units));
+  Found := False;
+  for C := 0 to High(Res.Units[0].Classes) do
+    if SameText(Res.Units[0].Classes[C].Name, 'TDerivedTests') then
+    begin
+      AssertEquals('methods of TDerivedTests', 2, Length(Res.Units[0].Classes[C].Methods));
+      for M := 0 to High(Res.Units[0].Classes[C].Methods) do
+        if SameText(Res.Units[0].Classes[C].Methods[M].Name, 'TestInherited') then
+          Found := True;
+    end;
+  AssertTrue('TDerivedTests lists the inherited TestInherited', Found);
+end;
+
+procedure TTestDiscoveryTests.TestRegisterTestDecoratorCountsAsRegistration;
+begin
+  AssertTrue(ScanTestUnitSource('d.test.pas',
+    'unit d.test; interface uses fpcunit, testregistry, testdecorator;' +
+    ' type TA = class(TTestCase) published procedure TestX; end;' +
+    ' TOnce = class(TTestSetup) end;' +
+    ' implementation procedure TA.TestX; begin end;' +
+    ' initialization RegisterTestDecorator(TOnce, TA); end.').HasRegisterTest);
+end;
+
+procedure TTestDiscoveryTests.TestInheritsMethodsFromTestKitAncestor;
+var
+  Roots: TStringArray;
+  Res: TTestDiscoveryResult;
+  Methods: TTestMethodInfoArray;
+  M: Integer;
+  KitPath: string;
+begin
+  KitPath := JoinPath(FTempDir, 'base.testkit.pas');
+  WriteTemp('base.testkit.pas',
+    'unit base.testkit; interface uses fpcunit;' + LineEnding +
+    'type TKitCase = class(TTestCase) published procedure TestFromKit; end;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure TKitCase.TestFromKit; begin end;' + LineEnding +
+    'end.');
+  WriteTemp('base.test.pas',
+    'unit base.test; interface uses fpcunit, testregistry, base.testkit;' +
+    ' type TKitTests = class(TKitCase) published procedure TestOwn; end;' +
+    ' implementation procedure TKitTests.TestOwn; begin end;' +
+    ' initialization RegisterTest(TKitTests); end.');
+  SetLength(Roots, 1);
+  Roots[0] := FTempDir;
+  Res := DiscoverTestUnits(FTempDir, Roots);
+  AssertEquals('test classes', 1, Length(Res.Units[0].Classes));
+  Methods := Res.Units[0].Classes[0].Methods;
+  AssertEquals('own and inherited methods', 2, Length(Methods));
+  AssertEquals('TestOwn', Methods[0].Name);
+  AssertEquals('own method keeps the unit file', '', Methods[0].FilePath);
+  AssertEquals('TestFromKit', Methods[1].Name);
+  AssertTrue('inherited method points at the support unit: ' + Methods[1].FilePath,
+    SameText(ExpandFileName(KitPath), ExpandFileName(Methods[1].FilePath)));
+  AssertEquals('inherited method implementation line', 4, Methods[1].ImplLine);
+  AssertEquals('support units', 1, Length(Res.SupportUnits));
+  for M := 0 to High(Methods) do
+    AssertTrue(Methods[M].Name, Methods[M].DeclLine > 0);
+end;
+
+procedure TTestDiscoveryTests.TestResolvesAncestorsThroughTestKitChain;
+var
+  Roots: TStringArray;
+  Res: TTestDiscoveryResult;
+begin
+  WriteTemp('outer.testkit.pas',
+    'unit outer.testkit; interface uses fpcunit; type TOuterCase = class(TTestCase) end;' +
+    ' implementation end.');
+  WriteTemp('inner.testkit.pas',
+    'unit inner.testkit; interface uses outer.testkit; type TInnerCase = class(TOuterCase) end;' +
+    ' implementation end.');
+  WriteTemp('chain.test.pas',
+    'unit chain.test; interface uses fpcunit, testregistry, inner.testkit;' +
+    ' type TChainTests = class(TInnerCase) published procedure TestX; end;' +
+    ' implementation procedure TChainTests.TestX; begin end;' +
+    ' initialization RegisterTest(TChainTests); end.');
+  SetLength(Roots, 1);
+  Roots[0] := FTempDir;
+  Res := DiscoverTestUnits(FTempDir, Roots);
+  AssertEquals('test classes', 1, Length(Res.Units[0].Classes));
+  AssertEquals('TChainTests', Res.Units[0].Classes[0].Name);
+  AssertEquals('support units', 2, Length(Res.SupportUnits));
+end;
+
+procedure TTestDiscoveryTests.TestCollectsRegisteredClassNames;
+var
+  Info: TTestUnitInfo;
+  Names: string;
+  I: Integer;
+begin
+  Info := ScanTestUnitSource('r.test.pas',
+    'unit r.test; interface implementation initialization' +
+    '  RegisterTest(TA);' +
+    '  RegisterTest(''Suite.Path'', TB);' +
+    '  RegisterTests([TC, TD]);' +
+    '  RegisterTestDecorator(TSetup, TE);' +
+    '  RegisterTest(TTestSuite.Create(TF));' +
+    ' end.');
+  AssertTrue(Info.HasRegisterTest);
+  Names := '';
+  for I := 0 to High(Info.RegisteredNames) do
+    Names := Names + Info.RegisteredNames[I] + ' ';
+  AssertEquals('TA TB TC TD TSetup TE TTestSuite Create TF ', Names);
+end;
+
+procedure TTestDiscoveryTests.TestWarnsAboutUnregisteredTestClass;
+var
+  Roots: TStringArray;
+  Res: TTestDiscoveryResult;
+begin
+  WriteTemp('forgot.test.pas',
+    'unit forgot.test; interface uses fpcunit, testregistry;' + LineEnding +
+    'type' + LineEnding +
+    '  TRegistered = class(TTestCase) published procedure TestA; end;' + LineEnding +
+    '  TForgotten = class(TTestCase) published procedure TestB; end;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure TRegistered.TestA; begin end;' + LineEnding +
+    'procedure TForgotten.TestB; begin end;' + LineEnding +
+    'initialization' + LineEnding +
+    '  RegisterTest(TRegistered);' + LineEnding +
+    'end.');
+  SetLength(Roots, 1);
+  Roots[0] := FTempDir;
+  Res := DiscoverTestUnits(FTempDir, Roots);
+  // The forgotten class stays listed (it shows up as 'did not run') and gets a warning
+  AssertEquals('test classes', 2, Length(Res.Units[0].Classes));
+  AssertEquals('warnings', 1, Length(Res.Warnings));
+  AssertTrue(Res.Warnings[0].Message, Pos('TForgotten', Res.Warnings[0].Message) > 0);
+  AssertEquals('warning line', 4, Res.Warnings[0].Line);
+end;
+
+procedure TTestDiscoveryTests.TestOmitsUnregisteredAncestorClasses;
+var
+  Roots: TStringArray;
+  Res: TTestDiscoveryResult;
+begin
+  WriteTemp('anc.test.pas',
+    'unit anc.test; interface uses fpcunit, testregistry;' + LineEnding +
+    'type' + LineEnding +
+    '  TBaseTests = class(TTestCase) published procedure TestInherited; end;' + LineEnding +
+    '  TDerivedTests = class(TBaseTests) published procedure TestOwn; end;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure TBaseTests.TestInherited; begin end;' + LineEnding +
+    'procedure TDerivedTests.TestOwn; begin end;' + LineEnding +
+    'initialization' + LineEnding +
+    '  RegisterTest(TDerivedTests);' + LineEnding +
+    'end.');
+  SetLength(Roots, 1);
+  Roots[0] := FTempDir;
+  Res := DiscoverTestUnits(FTempDir, Roots);
+  // fpcunit only runs TBaseTests' methods through TDerivedTests
+  AssertEquals('test classes', 1, Length(Res.Units[0].Classes));
+  AssertEquals('TDerivedTests', Res.Units[0].Classes[0].Name);
+  AssertEquals('warnings', 0, Length(Res.Warnings));
+end;
+
+procedure TTestDiscoveryTests.TestDynamicRegistrationCountsForAllClasses;
+var
+  Roots: TStringArray;
+  Res: TTestDiscoveryResult;
+begin
+  // Registration through a helper function names no class: all classes of the unit count as registered
+  WriteTemp('dyn.test.pas',
+    'unit dyn.test; interface uses fpcunit, testregistry;' + LineEnding +
+    'type' + LineEnding +
+    '  TA = class(TTestCase) published procedure TestA; end;' + LineEnding +
+    '  TB = class(TTestCase) published procedure TestB; end;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure TA.TestA; begin end;' + LineEnding +
+    'procedure TB.TestB; begin end;' + LineEnding +
+    'function BuildSuite: TTestSuite; begin Result := nil; end;' + LineEnding +
+    'initialization' + LineEnding +
+    '  RegisterTest(''All'', BuildSuite);' + LineEnding +
+    'end.');
+  SetLength(Roots, 1);
+  Roots[0] := FTempDir;
+  Res := DiscoverTestUnits(FTempDir, Roots);
+  AssertEquals('test classes', 2, Length(Res.Units[0].Classes));
+  AssertEquals('warnings', 0, Length(Res.Warnings));
 end;
 
 initialization

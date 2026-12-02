@@ -5,7 +5,12 @@ unit nik.test.discovery;
 { Test unit discovery & static scanning for 'nik test' (see internal-notes/specs/nik-test.md).
   A test unit is a unit whose file name ends in _test.pas/_test.pp/.test.pas/.test.pp.
   The scanner is a lightweight tokenizer (comments, strings and directives are skipped) that
-  extracts the unit name, TTestCase descendants, their published methods and source lines. }
+  extracts the unit name, TTestCase descendants, their published methods and source lines.
+  Ancestors declared outside the test units (support units such as *.testkit.pas) are resolved by
+  scanning the units that the test units use, inside the same roots. A test class lists the published
+  methods it inherits, because fpcunit runs them for it. Classes named in RegisterTest calls decide what
+  runs: an ancestor that is only run through registered descendants is not listed itself, and a class
+  that is never registered is listed with a warning (it ends up as 'did not run'). }
 
 interface
 
@@ -17,6 +22,8 @@ type
     Name: string;
     DeclLine: Integer;
     ImplLine: Integer;
+    { File that declares the method when it is inherited from another unit ('' = the unit's own file). }
+    FilePath: string;
   end;
   TTestMethodInfoArray = array of TTestMethodInfo;
 
@@ -34,6 +41,11 @@ type
     UnitName: string;
     UnitLine: Integer;
     HasRegisterTest: Boolean;
+    { Identifiers in the argument lists of RegisterTest, RegisterTests, RegisterTestDecorator and
+      RegisterTestInSuite calls, in source order. }
+    RegisteredNames: TStringArray;
+    { Units named in the uses clauses. }
+    UsedUnits: TStringArray;
     Classes: TTestClassInfoArray;
   end;
   TTestUnitInfoArray = array of TTestUnitInfo;
@@ -47,6 +59,8 @@ type
 
   TTestDiscoveryResult = record
     Units: TTestUnitInfoArray;
+    { Non-test units that were scanned to resolve test class ancestors (e.g. *.testkit.pas). }
+    SupportUnits: TTestUnitInfoArray;
     Warnings: TTestWarningArray;
   end;
 
@@ -56,8 +70,9 @@ function MakeTestId(const AUnitName, AClassName, AMethodName: string): string;
 { Scans one unit source. Classes carry ParentName; IsTest is resolved by ResolveTestClasses. }
 function ScanTestUnitSource(const AFilePath, ASource: string): TTestUnitInfo;
 
-{ Marks classes deriving (transitively, across units) from TTestCase and drops the others. }
-procedure ResolveTestClasses(var AUnits: TTestUnitInfoArray);
+{ Marks classes of Units deriving (transitively, across Units and SupportUnits) from TTestCase, drops the
+  others and adds the published methods each test class inherits. SupportUnits are only read. }
+procedure ResolveTestClasses(var Units: TTestUnitInfoArray; const SupportUnits: TTestUnitInfoArray);
 
 { Discovers test units in ARoots (non-recursive, only inside AProjectDir). Raises ENikError on
   unit name / file name mismatch and duplicate unit names. }
@@ -287,10 +302,37 @@ begin
   Result := I;
 end;
 
+procedure AppendName(var Names: TStringArray; const Name: string);
+var
+  N: Integer;
+begin
+  N := Length(Names);
+  SetLength(Names, N + 1);
+  Names[N] := Name;
+end;
+
+function IsRegisterCall(const Text: string): Boolean;
+begin
+  Result := SameText(Text, 'RegisterTest') or SameText(Text, 'RegisterTests') or
+    SameText(Text, 'RegisterTestDecorator') or SameText(Text, 'RegisterTestInSuite');
+end;
+
+{ Reads a dotted name (a.b.c) starting at Index; Index ends after the last segment. }
+function ReadDottedName(const Toks: TTokArray; var Index: Integer): string;
+begin
+  Result := Toks[Index].Text;
+  Inc(Index);
+  while TokIs(Toks, Index, '.') and TokIsIdent(Toks, Index + 1) do
+  begin
+    Result := Result + '.' + Toks[Index + 1].Text;
+    Inc(Index, 2);
+  end;
+end;
+
 function ScanTestUnitSource(const AFilePath, ASource: string): TTestUnitInfo;
 var
   Toks: TTokArray;
-  I, J, K, N, M: Integer;
+  I, J, K, N, M, Depth: Integer;
   Cls: TTestClassInfo;
   ClassIdx: Integer;
 begin
@@ -323,9 +365,15 @@ begin
       Cls := Default(TTestClassInfo);
       Cls.Name := Toks[I].Text;
       Cls.Line := Toks[I].Line;
-      Cls.ParentName := Toks[I + 4].Text;
+      // A unit-qualified ancestor (fpcunit.TTestCase) is named by its last segment
       J := I + 4;
-      // Skip ancestor list (possibly 'TBar, IFoo') and unit-qualified names
+      Cls.ParentName := Toks[J].Text;
+      while TokIs(Toks, J + 1, '.') and TokIsIdent(Toks, J + 2) do
+      begin
+        Cls.ParentName := Toks[J + 2].Text;
+        Inc(J, 2);
+      end;
+      // Skip the rest of the ancestor list (possibly 'TBar, IFoo')
       while (J < Length(Toks)) and (not TokIs(Toks, J, ')')) do
         Inc(J);
       I := ParseClassBody(Toks, J + 1, Cls);
@@ -347,70 +395,183 @@ begin
             if SameText(Result.Classes[ClassIdx].Methods[M].Name, Toks[I + 3].Text) then
               Result.Classes[ClassIdx].Methods[M].ImplLine := Toks[I + 3].Line;
 
-  // RegisterTest / RegisterTests anywhere in the unit
+  // uses a, b.c in 'b.c.pas', d;
+  K := 0;
+  while K < Length(Toks) do
+  begin
+    if TokIs(Toks, K, 'uses') then
+    begin
+      Inc(K);
+      while (K < Length(Toks)) and (not TokIs(Toks, K, ';')) do
+      begin
+        if TokIsIdent(Toks, K) and (not TokIs(Toks, K, 'in')) then
+          AppendName(Result.UsedUnits, ReadDottedName(Toks, K))
+        else
+          Inc(K);
+      end;
+    end;
+    Inc(K);
+  end;
+
+  // RegisterTest(...), RegisterTests([...]), RegisterTestDecorator(...), RegisterTestInSuite(...)
   for K := 0 to High(Toks) do
-    if TokIs(Toks, K, 'RegisterTest') or TokIs(Toks, K, 'RegisterTests') then
+    if Toks[K].IsIdent and IsRegisterCall(Toks[K].Text) then
     begin
       Result.HasRegisterTest := True;
-      Break;
+      if not TokIs(Toks, K + 1, '(') then
+        Continue;
+      Depth := 0;
+      J := K + 1;
+      while J < Length(Toks) do
+      begin
+        if TokIs(Toks, J, '(') then
+          Inc(Depth)
+        else if TokIs(Toks, J, ')') then
+        begin
+          Dec(Depth);
+          if Depth = 0 then
+            Break;
+        end
+        else if Toks[J].IsIdent then
+          AppendName(Result.RegisteredNames, Toks[J].Text);
+        Inc(J);
+      end;
     end;
 end;
 
-procedure ResolveTestClasses(var AUnits: TTestUnitInfoArray);
-var
-  Known: array of string;
-  Changed: Boolean;
-  U, C, K, N: Integer;
-  IsKnown: Boolean;
-  Kept: TTestClassInfoArray;
-
-  function InKnown(const AName: string): Boolean;
-  var
-    X: Integer;
-  begin
-    Result := False;
-    for X := 0 to High(Known) do
-      if SameText(Known[X], AName) then
-        Exit(True);
+type
+  { A class declared in a test unit or a support unit, with what it inherits from. }
+  TClassRef = record
+    Name: string;
+    ParentName: string;
+    FilePath: string;
+    IsTest: Boolean;
+    Methods: TTestMethodInfoArray;
   end;
+  TClassRefArray = array of TClassRef;
 
+const
+  MAX_ANCESTOR_DEPTH = 64;
+
+procedure AddClassRefs(var Refs: TClassRefArray; const Units: TTestUnitInfoArray);
+var
+  U, C, N: Integer;
 begin
-  Known := nil;
-  SetLength(Known, 1);
-  Known[0] := 'TTestCase';
+  for U := 0 to High(Units) do
+    for C := 0 to High(Units[U].Classes) do
+    begin
+      N := Length(Refs);
+      SetLength(Refs, N + 1);
+      Refs[N].Name := Units[U].Classes[C].Name;
+      Refs[N].ParentName := Units[U].Classes[C].ParentName;
+      Refs[N].FilePath := Units[U].FilePath;
+      Refs[N].IsTest := False;
+      Refs[N].Methods := Units[U].Classes[C].Methods;
+    end;
+end;
 
+function FindClassRef(const Refs: TClassRefArray; const Name: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Refs) do
+    if SameText(Refs[I].Name, Name) then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure MarkTestClassRefs(var Refs: TClassRefArray);
+var
+  I, P: Integer;
+  Changed: Boolean;
+begin
   repeat
     Changed := False;
-    for U := 0 to High(AUnits) do
-      for C := 0 to High(AUnits[U].Classes) do
+    for I := 0 to High(Refs) do
+    begin
+      if Refs[I].IsTest then
+        Continue;
+      if SameText(Refs[I].ParentName, 'TTestCase') then
+        Refs[I].IsTest := True
+      else
       begin
-        if AUnits[U].Classes[C].IsTest then
-          Continue;
-        if InKnown(AUnits[U].Classes[C].ParentName) then
-        begin
-          AUnits[U].Classes[C].IsTest := True;
-          N := Length(Known);
-          SetLength(Known, N + 1);
-          Known[N] := AUnits[U].Classes[C].Name;
-          Changed := True;
-        end;
+        P := FindClassRef(Refs, Refs[I].ParentName);
+        if (P >= 0) and Refs[P].IsTest then
+          Refs[I].IsTest := True;
       end;
+      Changed := Changed or Refs[I].IsTest;
+    end;
   until not Changed;
+end;
 
-  for U := 0 to High(AUnits) do
+function HasMethod(const Methods: TTestMethodInfoArray; const Name: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Methods) do
+    if SameText(Methods[I].Name, Name) then
+      Exit(True);
+  Result := False;
+end;
+
+{ Appends the published methods of all ancestors that the class does not declare itself (fpcunit runs them too). }
+procedure AddInheritedMethods(var Cls: TTestClassInfo; const Refs: TClassRefArray);
+var
+  P, M, N, Depth: Integer;
+  ParentName: string;
+  Copied: TTestMethodInfo;
+begin
+  ParentName := Cls.ParentName;
+  Depth := 0;
+  while (not SameText(ParentName, 'TTestCase')) and (Depth < MAX_ANCESTOR_DEPTH) do
+  begin
+    P := FindClassRef(Refs, ParentName);
+    if P < 0 then
+      Exit;
+    for M := 0 to High(Refs[P].Methods) do
+      if not HasMethod(Cls.Methods, Refs[P].Methods[M].Name) then
+      begin
+        Copied := Refs[P].Methods[M];
+        if Copied.FilePath = '' then
+          Copied.FilePath := Refs[P].FilePath;
+        N := Length(Cls.Methods);
+        SetLength(Cls.Methods, N + 1);
+        Cls.Methods[N] := Copied;
+      end;
+    ParentName := Refs[P].ParentName;
+    Inc(Depth);
+  end;
+end;
+
+procedure ResolveTestClasses(var Units: TTestUnitInfoArray; const SupportUnits: TTestUnitInfoArray);
+var
+  Refs: TClassRefArray;
+  U, C, K, R: Integer;
+  Kept: TTestClassInfoArray;
+begin
+  Refs := nil;
+  AddClassRefs(Refs, Units);
+  AddClassRefs(Refs, SupportUnits);
+  MarkTestClassRefs(Refs);
+
+  // Refs of the test units come first, in unit/class order
+  R := 0;
+  for U := 0 to High(Units) do
   begin
     Kept := nil;
-    for C := 0 to High(AUnits[U].Classes) do
+    for C := 0 to High(Units[U].Classes) do
     begin
-      IsKnown := AUnits[U].Classes[C].IsTest;
-      if IsKnown then
+      if Refs[R].IsTest then
       begin
         K := Length(Kept);
         SetLength(Kept, K + 1);
-        Kept[K] := AUnits[U].Classes[C];
+        Kept[K] := Units[U].Classes[C];
+        Kept[K].IsTest := True;
+        AddInheritedMethods(Kept[K], Refs);
       end;
+      Inc(R);
     end;
-    AUnits[U].Classes := Kept;
+    Units[U].Classes := Kept;
   end;
 end;
 
@@ -448,6 +609,187 @@ begin
   AResult.Warnings[N].Message := AMsg;
 end;
 
+function IsPascalSourceFileName(const FileName: string): Boolean;
+var
+  Ext: string;
+begin
+  Ext := LowerCase(ExtractFileExt(FileName));
+  Result := (Ext = '.pas') or (Ext = '.pp');
+end;
+
+function NameInList(const Names: TStringArray; const Name: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Names) do
+    if SameText(Names[I], Name) then
+      Exit(True);
+  Result := False;
+end;
+
+{ True when a class of the test units does not derive from TTestCase as far as the scanned units tell,
+  and its ancestor chain ends in a class that none of them declares (a further support unit may). }
+function HasUnresolvedAncestors(const Units, SupportUnits: TTestUnitInfoArray): Boolean;
+var
+  Refs: TClassRefArray;
+  I, P, Depth, TestUnitClassCount: Integer;
+  ParentName: string;
+begin
+  Refs := nil;
+  AddClassRefs(Refs, Units);
+  TestUnitClassCount := Length(Refs);
+  AddClassRefs(Refs, SupportUnits);
+  MarkTestClassRefs(Refs);
+  for I := 0 to TestUnitClassCount - 1 do
+  begin
+    if Refs[I].IsTest then
+      Continue;
+    ParentName := Refs[I].ParentName;
+    Depth := 0;
+    repeat
+      P := FindClassRef(Refs, ParentName);
+      if P < 0 then
+        Exit(True);
+      ParentName := Refs[P].ParentName;
+      Inc(Depth);
+    until Depth >= MAX_ANCESTOR_DEPTH;
+  end;
+  Result := False;
+end;
+
+{ Scans the units used by the test units (transitively, only files inside the roots) until all test class
+  ancestors are known. }
+function LoadSupportUnits(const Units: TTestUnitInfoArray; const Candidates: TStringArray): TTestUnitInfoArray;
+var
+  Pending, Next, Loaded: TStringArray;
+  I, U, C, N: Integer;
+  Info: TTestUnitInfo;
+begin
+  Result := nil;
+  Loaded := nil;
+  Pending := nil;
+  for U := 0 to High(Units) do
+    for I := 0 to High(Units[U].UsedUnits) do
+      AppendName(Pending, Units[U].UsedUnits[I]);
+
+  while (Length(Pending) > 0) and HasUnresolvedAncestors(Units, Result) do
+  begin
+    Next := nil;
+    for I := 0 to High(Pending) do
+    begin
+      if NameInList(Loaded, Pending[I]) then
+        Continue;
+      AppendName(Loaded, Pending[I]);
+      for C := 0 to High(Candidates) do
+        if SameText(ChangeFileExt(ExtractFileName(Candidates[C]), ''), Pending[I]) then
+        begin
+          Info := ScanTestUnitSource(Candidates[C], ReadFileTextUtf8(Candidates[C]));
+          N := Length(Result);
+          SetLength(Result, N + 1);
+          Result[N] := Info;
+          for U := 0 to High(Info.UsedUnits) do
+            AppendName(Next, Info.UsedUnits[U]);
+          Break;
+        end;
+    end;
+    Pending := Next;
+  end;
+end;
+
+{ Applies what the RegisterTest calls say: an unregistered class that is an ancestor of a registered one
+  only runs through its descendants and is dropped; any other unregistered class stays listed (it will not
+  run) and gets a warning. A unit whose registrations name none of the test classes registers them
+  dynamically (e.g. through a function building a suite); all its classes count as registered. }
+procedure ApplyRegistrations(var Res: TTestDiscoveryResult);
+var
+  Registered, Ancestors, TestClassNames: TStringArray;
+  RegistersDynamically: array of Boolean;
+  U, C, K, Depth: Integer;
+  ParentName: string;
+  Found: Boolean;
+  Kept: TTestClassInfoArray;
+
+  function IsRegistered(UnitIdx: Integer; const TestClass: string): Boolean;
+  begin
+    Result := RegistersDynamically[UnitIdx] or NameInList(Registered, TestClass);
+  end;
+
+  function ParentOf(const TestClass: string): string;
+  var
+    X, Y: Integer;
+  begin
+    for X := 0 to High(Res.Units) do
+      for Y := 0 to High(Res.Units[X].Classes) do
+        if SameText(Res.Units[X].Classes[Y].Name, TestClass) then
+          Exit(Res.Units[X].Classes[Y].ParentName);
+    Result := '';
+  end;
+
+begin
+  Registered := nil;
+  TestClassNames := nil;
+  for U := 0 to High(Res.Units) do
+  begin
+    for K := 0 to High(Res.Units[U].RegisteredNames) do
+      AppendName(Registered, Res.Units[U].RegisteredNames[K]);
+    for C := 0 to High(Res.Units[U].Classes) do
+      AppendName(TestClassNames, Res.Units[U].Classes[C].Name);
+  end;
+  for U := 0 to High(Res.SupportUnits) do
+    for K := 0 to High(Res.SupportUnits[U].RegisteredNames) do
+      AppendName(Registered, Res.SupportUnits[U].RegisteredNames[K]);
+
+  SetLength(RegistersDynamically, Length(Res.Units));
+  for U := 0 to High(Res.Units) do
+  begin
+    Found := False;
+    for K := 0 to High(Res.Units[U].RegisteredNames) do
+      if NameInList(TestClassNames, Res.Units[U].RegisteredNames[K]) then
+      begin
+        Found := True;
+        Break;
+      end;
+    RegistersDynamically[U] := Res.Units[U].HasRegisterTest and (not Found);
+  end;
+
+  Ancestors := nil;
+  for U := 0 to High(Res.Units) do
+    for C := 0 to High(Res.Units[U].Classes) do
+      if IsRegistered(U, Res.Units[U].Classes[C].Name) then
+      begin
+        ParentName := Res.Units[U].Classes[C].ParentName;
+        Depth := 0;
+        while (Depth < MAX_ANCESTOR_DEPTH) and NameInList(TestClassNames, ParentName) do
+        begin
+          if not NameInList(Ancestors, ParentName) then
+            AppendName(Ancestors, ParentName);
+          ParentName := ParentOf(ParentName);
+          Inc(Depth);
+        end;
+      end;
+
+  for U := 0 to High(Res.Units) do
+  begin
+    Kept := nil;
+    for C := 0 to High(Res.Units[U].Classes) do
+    begin
+      if not IsRegistered(U, Res.Units[U].Classes[C].Name) then
+      begin
+        if NameInList(Ancestors, Res.Units[U].Classes[C].Name) then
+          Continue;
+        if Res.Units[U].HasRegisterTest then
+          AddWarning(Res, Res.Units[U].FilePath, Res.Units[U].Classes[C].Line,
+            Format('Test class ''%s'' is never registered (RegisterTest) and does not run.',
+              [Res.Units[U].Classes[C].Name]));
+      end;
+      K := Length(Kept);
+      SetLength(Kept, K + 1);
+      Kept[K] := Res.Units[U].Classes[C];
+    end;
+    Res.Units[U].Classes := Kept;
+  end;
+end;
+
 function DiscoverTestUnits(const AProjectDir: string;
   const ARoots: TStringArray): TTestDiscoveryResult;
 var
@@ -456,7 +798,7 @@ var
   RootDir, FilePath, Expected: string;
   SR: TSearchRec;
   Info: TTestUnitInfo;
-  Files: array of string;
+  Files, Candidates: TStringArray;
 
   function AlreadySeen(const AValue: string): Boolean;
   var
@@ -478,6 +820,7 @@ begin
   Result := Default(TTestDiscoveryResult);
   Seen := nil;
   Files := nil;
+  Candidates := nil;
 
   for R := 0 to High(ARoots) do
   begin
@@ -497,11 +840,9 @@ begin
       try
         repeat
           if IsTestUnitFileName(SR.Name) then
-          begin
-            N := Length(Files);
-            SetLength(Files, N + 1);
-            Files[N] := JoinPath(RootDir, SR.Name);
-          end;
+            AppendName(Files, JoinPath(RootDir, SR.Name))
+          else if IsPascalSourceFileName(SR.Name) then
+            AppendName(Candidates, JoinPath(RootDir, SR.Name));
         until FindNext(SR) <> 0;
       finally
         FindClose(SR);
@@ -528,7 +869,8 @@ begin
     Result.Units[N] := Info;
   end;
 
-  ResolveTestClasses(Result.Units);
+  Result.SupportUnits := LoadSupportUnits(Result.Units, Candidates);
+  ResolveTestClasses(Result.Units, Result.SupportUnits);
 
   // Stable order by unit name
   for I := 0 to High(Result.Units) - 1 do
@@ -551,6 +893,8 @@ begin
         Format('Test unit ''%s'' declares test classes but never calls RegisterTest in its initialization section.',
           [Result.Units[I].UnitName]));
   end;
+
+  ApplyRegistrations(Result);
 end;
 
 function GlobMatch(const APattern, AText: string): Boolean;

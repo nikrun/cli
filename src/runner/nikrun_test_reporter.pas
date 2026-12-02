@@ -23,14 +23,22 @@ type
   private
     FStartTick: QWord;
     FReported: Boolean;
+    FIds: TStringList;
+    FFailed: Integer;
     function ElapsedMs: Int64;
+    function IsSelected(ATest: TTest): Boolean;
+    procedure EmitFailure(ATest: TTest; AFailure: TTestFailure; const Kind: string);
   public
+    { Ids is the optional selection (lower-case test ids); not owned. }
+    constructor Create(Ids: TStringList);
     procedure AddFailure(ATest: TTest; AFailure: TTestFailure);
     procedure AddError(ATest: TTest; AError: TTestFailure);
     procedure StartTest(ATest: TTest);
     procedure EndTest(ATest: TTest);
     procedure StartTestSuite(ATestSuite: TTestSuite);
     procedure EndTestSuite(ATestSuite: TTestSuite);
+    { Failures and errors of selected tests (ignored tests do not count). }
+    property Failed: Integer read FFailed;
   end;
 
 function JsonStr(const AValue: string): string;
@@ -111,6 +119,64 @@ begin
     ',"method":' + JsonStr(ATest.TestName);
 end;
 
+function TestIdOf(ATest: TTest): string;
+begin
+  Result := LowerCase(UnitOfTest(ATest) + '.' + ATest.ClassName + '.' + ATest.TestName);
+end;
+
+{ True when ATest is a selected test case or contains one (suites, decorators); every test is
+  selected when there is no selection. }
+function ContainsSelected(ATest: TTest; Ids: TStringList): Boolean;
+var
+  I: Integer;
+begin
+  if Ids = nil then
+    Exit(True);
+  if ATest is TTestCase then
+    Exit(Ids.IndexOf(TestIdOf(ATest)) >= 0);
+  for I := 0 to ATest.GetChildTestCount - 1 do
+    if ContainsSelected(ATest.GetChildTest(I), Ids) then
+      Exit(True);
+  Result := False;
+end;
+
+{ Splits fpcunit's LocationInfo, a line-info backtrace entry such as
+  '  $00000001000123AB  TFOO__TESTBAR,  line 17 of foo.test.pas', into file and line. Without
+  line info both stay empty. }
+procedure ParseLocation(const Info: string; out SourceFile: string; out Line: Integer);
+var
+  P, Q, Code: Integer;
+  Rest: string;
+begin
+  SourceFile := '';
+  Line := 0;
+  P := Pos(' line ', Info);
+  if P = 0 then
+    Exit;
+  Rest := Copy(Info, P + Length(' line '), MaxInt);
+  Q := Pos(' of ', Rest);
+  if Q = 0 then
+    Exit;
+  Val(Trim(Copy(Rest, 1, Q - 1)), Line, Code);
+  SourceFile := Trim(Copy(Rest, Q + Length(' of '), MaxInt));
+  if (Code <> 0) or (Line <= 0) or (SourceFile = '') then
+  begin
+    SourceFile := '';
+    Line := 0;
+  end;
+end;
+
+constructor TNikTestListener.Create(Ids: TStringList);
+begin
+  inherited Create;
+  FIds := Ids;
+end;
+
+function TNikTestListener.IsSelected(ATest: TTest): Boolean;
+begin
+  Result := ContainsSelected(ATest, FIds);
+end;
+
 function TNikTestListener.ElapsedMs: Int64;
 begin
   Result := Int64(GetTickCount64 - FStartTick);
@@ -118,6 +184,8 @@ end;
 
 procedure TNikTestListener.StartTest(ATest: TTest);
 begin
+  if not IsSelected(ATest) then
+    Exit;
   FStartTick := GetTickCount64;
   FReported := False;
   Emit('{"event":"start",' + TestHead(ATest) + '}');
@@ -125,29 +193,46 @@ end;
 
 procedure TNikTestListener.EndTest(ATest: TTest);
 begin
+  if not IsSelected(ATest) then
+    Exit;
   if not FReported then
     Emit('{"event":"pass",' + TestHead(ATest) + ',"durationMs":' + IntToStr(ElapsedMs) + '}');
 end;
 
-procedure TNikTestListener.AddFailure(ATest: TTest; AFailure: TTestFailure);
+procedure TNikTestListener.EmitFailure(ATest: TTest; AFailure: TTestFailure; const Kind: string);
+var
+  SourceFile: string;
+  Line: Integer;
 begin
   FReported := True;
+  Inc(FFailed);
+  // fpcunit never fills SourceUnitName/LineNumber; the location comes from the raising address
+  ParseLocation(AFailure.LocationInfo, SourceFile, Line);
+  Emit('{"event":"fail",' + TestHead(ATest) + ',"kind":' + JsonStr(Kind) + ',"message":' +
+    JsonStr(AFailure.ExceptionMessage) + ',"exception":' + JsonStr(AFailure.ExceptionClassName) +
+    ',"sourceFile":' + JsonStr(SourceFile) +
+    ',"sourceUnit":' + JsonStr(ChangeFileExt(ExtractFileName(SourceFile), '')) +
+    ',"line":' + IntToStr(Line) + ',"durationMs":' + IntToStr(ElapsedMs) + '}');
+end;
+
+procedure TNikTestListener.AddFailure(ATest: TTest; AFailure: TTestFailure);
+begin
+  if not IsSelected(ATest) then
+    Exit;
   if AFailure.IsIgnoredTest then
-    Emit('{"event":"ignore",' + TestHead(ATest) + ',"message":' + JsonStr(AFailure.ExceptionMessage) + '}')
+  begin
+    FReported := True;
+    Emit('{"event":"ignore",' + TestHead(ATest) + ',"message":' + JsonStr(AFailure.ExceptionMessage) + '}');
+  end
   else
-    Emit('{"event":"fail",' + TestHead(ATest) + ',"kind":"failure","message":' +
-      JsonStr(AFailure.ExceptionMessage) + ',"exception":' + JsonStr(AFailure.ExceptionClassName) +
-      ',"sourceUnit":' + JsonStr(AFailure.SourceUnitName) + ',"line":' + IntToStr(AFailure.LineNumber) +
-      ',"durationMs":' + IntToStr(ElapsedMs) + '}');
+    EmitFailure(ATest, AFailure, 'failure');
 end;
 
 procedure TNikTestListener.AddError(ATest: TTest; AError: TTestFailure);
 begin
-  FReported := True;
-  Emit('{"event":"fail",' + TestHead(ATest) + ',"kind":"error","message":' +
-    JsonStr(AError.ExceptionMessage) + ',"exception":' + JsonStr(AError.ExceptionClassName) +
-    ',"sourceUnit":' + JsonStr(AError.SourceUnitName) + ',"line":' + IntToStr(AError.LineNumber) +
-    ',"durationMs":' + IntToStr(ElapsedMs) + '}');
+  if not IsSelected(ATest) then
+    Exit;
+  EmitFailure(ATest, AError, 'error');
 end;
 
 procedure TNikTestListener.StartTestSuite(ATestSuite: TTestSuite);
@@ -158,12 +243,10 @@ procedure TNikTestListener.EndTestSuite(ATestSuite: TTestSuite);
 begin
 end;
 
-function TestIdOf(ATest: TTest): string;
-begin
-  Result := LowerCase(UnitOfTest(ATest) + '.' + ATest.ClassName + '.' + ATest.TestName);
-end;
-
-procedure RunNode(ATest: TTest; AResult: TTestResult; AIds: TStringList);
+{ Suites are walked so that the selection applies per test case. Decorators (RegisterTestDecorator)
+  run as a whole because their one-time setup wraps the decorated tests; the listener suppresses the
+  events of unselected tests inside them. }
+procedure RunNode(ATest: TTest; AResult: TTestResult; Ids: TStringList);
 var
   I: Integer;
   Suite: TTestSuite;
@@ -172,18 +255,21 @@ begin
   begin
     Suite := TTestSuite(ATest);
     for I := 0 to Suite.ChildTestCount - 1 do
-      RunNode(Suite.Test[I], AResult, AIds);
+      RunNode(Suite.Test[I], AResult, Ids);
   end
   else if ATest is TTestCase then
   begin
-    if (AIds = nil) or (AIds.IndexOf(TestIdOf(ATest)) >= 0) then
+    if ContainsSelected(ATest, Ids) then
       AResult.Run(TTestCase(ATest));
-  end;
+  end
+  else if ContainsSelected(ATest, Ids) then
+    ATest.Run(AResult);
 end;
 
 function NikRunRegisteredTests: Integer;
 var
   Res: TTestResult;
+  NikListener: TNikTestListener;
   Listener: ITestListener;
   Ids: TStringList;
   IdsFile: string;
@@ -212,14 +298,17 @@ begin
 
   Res := TTestResult.Create;
   try
-    Listener := TNikTestListener.Create;
+    NikListener := TNikTestListener.Create(Ids);
+    Listener := NikListener;
     Res.AddListener(Listener);
     RunNode(GetTestRegistry, Res, Ids);
-    if Res.WasSuccessful then
-      Result := 0
+    // Only selected tests count: unselected tests inside a decorator run unseen
+    if NikListener.Failed > 0 then
+      Result := 1
     else
-      Result := 1;
+      Result := 0;
     Res.RemoveListener(Listener);
+    Listener := nil;
   finally
     Res.Free;
     Ids.Free;
