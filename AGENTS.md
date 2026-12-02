@@ -1,6 +1,6 @@
 # AI Agent Guidelines (`nikrun/cli`)
 
-**Nikrun** is a zero-config, user-scope toolchain for **Free Pascal & Object Pascal**. This repository (`nikrun/cli`) contains the standalone `nik` CLI (`src/nik.*.pas`) and the standalone `nikrun-lsp-protocol` (`lsp-protocol/`). The other repositories (`sdk`, `vscode`, `github-setup-nik`, `web`, `brand`, `build-lib`) are listed at https://github.com/nikrun.
+**Nikrun** is a zero-config, user-scope toolchain for **Free Pascal & Object Pascal**. This repository (`nikrun/cli`) contains the standalone `nik` CLI (`src/nik.*.pas`) and the standalone `nikrun-lsp-protocol` (`lsp-protocol/`). The other repositories (`sdk`, `vscode`, `github-setup`, `web`, `brand`, `build-lib`) are listed at https://github.com/nikrun.
 
 ---
 
@@ -52,6 +52,6 @@ Run commands from the repository root (`pwsh` / Windows PowerShell). The CLI is 
 # Run the automated CLI & LSP end-to-end test suite directly
 .\test.ps1
 
-# CI flow (after nikrun/github-setup-nik installed the bootstrap nik): build, test & package release artifacts
+# CI flow (after nikrun/github-setup installed the bootstrap nik): build, test & package release artifacts
 .\build.ps1 -OutDir artifacts -Version "v0.1.0-build.1-channel.insider" -Profile release -Clean -RunTests
 ```

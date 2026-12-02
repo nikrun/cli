@@ -78,7 +78,7 @@ runs:
 
     # build.ps1 compiles the CLI with the released nik; nik installs the Free Pascal SDK pinned in nik.yaml on demand.
     - name: Install Bootstrap nik
-      uses: nikrun/github-setup-nik@v1
+      uses: nikrun/github-setup@v1
       with:
         channel: stable
         github-token: ${{ inputs.github-token || github.token }}

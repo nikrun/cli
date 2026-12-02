@@ -137,7 +137,7 @@ if (-not $ManifestOnly) {
             return $homeNik
         }
 
-        throw "No bootstrap nik found (checked -NikPath, PATH and '$homeNik'). Install a released nik first (see https://nikrun.dev, or use the nikrun/github-setup-nik action in CI)."
+        throw "No bootstrap nik found (checked -NikPath, PATH and '$homeNik'). Install a released nik first (see https://nikrun.dev, or use the nikrun/github-setup action in CI)."
     }
 
     if ($RunTests) {
