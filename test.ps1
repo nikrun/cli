@@ -25,6 +25,15 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+# A terminating error leaves the script as an exception, which output redirection (*> log) does not capture:
+# write it to the host streams first, so a log always ends with the failure and where it happened.
+trap {
+    Write-Host "`n [FAIL] $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host $_.InvocationInfo.PositionMessage
+    Write-Host $_.ScriptStackTrace
+    exit 1
+}
+
 $CliRoot  = $PSScriptRoot
 $RepoRoot = $CliRoot
 $IsWin    = if (Get-Variable -Name IsWindows -ErrorAction SilentlyContinue) {
@@ -2079,27 +2088,71 @@ end.
             Assert-True ($sleepFiltered.ExitCode -eq 0 -and @(Get-ChildItem -Path $sleepRunnerDir -Filter '*.txt').Count -eq 0) 'nik test <filter> deletes its test selection file after the run'
 
             if ($IsWin) {
-                # The test process does not outlive nik (job object)
-                $psi = New-Object System.Diagnostics.ProcessStartInfo
-                $psi.FileName = $NikExe
-                $psi.Arguments = "--no-color --nikrun-home `"$TestHome`" test -m `"$SleepDir`""
-                $psi.UseShellExecute = $false
-                $psi.RedirectStandardOutput = $true
-                $psi.RedirectStandardError = $true
-                $psi.CreateNoWindow = $true
-                $sleepNik = [System.Diagnostics.Process]::Start($psi)
-                $null = $sleepNik.StandardOutput.ReadToEndAsync()
-                $null = $sleepNik.StandardError.ReadToEndAsync()
-                $sleepChild = $null
-                for ($i = 0; ($i -lt 240) -and ($null -eq $sleepChild); $i++) {
-                    Start-Sleep -Milliseconds 250
-                    $sleepChild = Get-Process -Name 'nik-test-sleep-test' -ErrorAction SilentlyContinue | Select-Object -First 1
+                # The test process does not outlive nik (job object). nik is killed as soon as its test process
+                # appears (nik is still starting it) and once while the test runs. Only nik's own child counts:
+                # test processes left by other runs carry the same name.
+                Add-Type -Namespace NikTest -Name ParentProbe -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("ntdll.dll")]
+static extern int NtQueryInformationProcess(System.IntPtr process, int infoClass, System.IntPtr[] info, int size, out int returned);
+public static long ParentId(System.IntPtr process) {
+    var info = new System.IntPtr[6];
+    int returned;
+    if (NtQueryInformationProcess(process, 0, info, System.IntPtr.Size * 6, out returned) != 0) return -1;
+    return info[5].ToInt64();
+}
+'@
+                $sleepChildName = 'nik-test-sleep-test'
+                foreach ($killWhen in @('starting', 'running')) {
+                    $sleepNik = $null
+                    $sleepChild = $null
+                    try {
+                        $notOurs = @{}
+                        $psi = New-Object System.Diagnostics.ProcessStartInfo
+                        $psi.FileName = $NikExe
+                        $psi.Arguments = "--no-color --nikrun-home `"$TestHome`" test -m `"$SleepDir`""
+                        $psi.UseShellExecute = $false
+                        $psi.RedirectStandardOutput = $true
+                        $psi.RedirectStandardError = $true
+                        $psi.CreateNoWindow = $true
+                        $sleepNik = [System.Diagnostics.Process]::Start($psi)
+                        $sleepOut = $sleepNik.StandardOutput.ReadToEndAsync()
+                        $null = $sleepNik.StandardError.ReadToEndAsync()
+                        $sleepWatch = [System.Diagnostics.Stopwatch]::StartNew()
+                        while (($null -eq $sleepChild) -and (-not $sleepNik.HasExited) -and ($sleepWatch.Elapsed.TotalSeconds -lt 120)) {
+                            foreach ($candidate in [System.Diagnostics.Process]::GetProcessesByName($sleepChildName)) {
+                                if ($notOurs.ContainsKey($candidate.Id)) { continue }
+                                # A process that is gone or cannot be opened is not ours either
+                                $candidateParent = -1
+                                try { $candidateParent = [NikTest.ParentProbe]::ParentId($candidate.Handle) } catch { }
+                                if ($candidateParent -eq $sleepNik.Id) { $sleepChild = $candidate; break }
+                                $notOurs[$candidate.Id] = $true
+                            }
+                            if ($null -eq $sleepChild) { [System.Threading.Thread]::Sleep(1) }
+                        }
+                        if ($null -eq $sleepChild) {
+                            $nikOutput = if ($sleepNik.HasExited -and $sleepOut.Wait(2000)) { $sleepOut.Result } else { '(nik still running)' }
+                            throw "nik $($sleepNik.Id) did not start its test process within $([int]$sleepWatch.Elapsed.TotalSeconds) s: $nikOutput"
+                        }
+                        if ($killWhen -eq 'running') { Start-Sleep -Seconds 2 }
+                        # Only nik: its job object has to end the test process
+                        $sleepNik.Kill()
+                        $sleepNik.WaitForExit()
+                        $sleepChildGone = $sleepChild.WaitForExit(10000)
+                        $sleepDetail = ''
+                        if (-not $sleepChildGone) {
+                            $sleepChild.Refresh()
+                            $sleepThread = $sleepChild.Threads | Select-Object -First 1
+                            $sleepDetail = " (test process $($sleepChild.Id) still alive 10 s later, first thread $($sleepThread.ThreadState)/$($sleepThread.WaitReason))"
+                        }
+                        Assert-True $sleepChildGone "the test process ends when nik is terminated while it is $killWhen$sleepDetail"
+                    } catch {
+                        throw "job object check (nik killed while the test process is $killWhen) failed: $($_.Exception.Message)"
+                    } finally {
+                        # Leave nothing of this check behind; only processes this check started are touched
+                        if (($null -ne $sleepNik) -and -not $sleepNik.HasExited) { $sleepNik.Kill(); $null = $sleepNik.WaitForExit(5000) }
+                        if (($null -ne $sleepChild) -and -not $sleepChild.HasExited) { $sleepChild.Kill(); $null = $sleepChild.WaitForExit(5000) }
+                    }
                 }
-                $sleepNik.Kill()
-                $sleepNik.WaitForExit()
-                $sleepChildGone = ($null -ne $sleepChild) -and $sleepChild.WaitForExit(10000)
-                if (($null -ne $sleepChild) -and -not $sleepChildGone) { $sleepChild.Kill() }
-                Assert-True ($null -ne $sleepChild -and $sleepChildGone) 'the test process ends when nik is terminated'
             }
 
             # A test that reports more than once (registered twice) is printed and streamed as failed once

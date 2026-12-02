@@ -43,6 +43,7 @@ type
   published
     procedure TestStartedProcessRuns;
     procedure TestFreeingTheGuardEndsTheProcess;
+    procedure TestStartedProcessEndsWithTheStartingProcess;
   end;
 
 implementation
@@ -343,6 +344,32 @@ end;
 {$ELSE}
 begin
   Ignore('job objects exist on Windows only');
+end;
+{$ENDIF}
+
+procedure TChildProcessGuardTests.TestStartedProcessEndsWithTheStartingProcess;
+{$IFDEF WINDOWS}
+var
+  Guard: TChildProcessGuard;
+  Proc: TProcess;
+begin
+  Proc := NewShellProcess('ping -n 30 127.0.0.1');
+  Proc.Options := Proc.Options + [poUsePipes];
+  Guard := TChildProcessGuard.Create;
+  try
+    Guard.Start(Proc);
+    // Inherited from the starting process at creation: no moment in which killing it leaves the child behind
+    AssertTrue('in the job of the starting process', EndsWithThisProcess(Proc.ProcessHandle));
+    FreeAndNil(Guard);
+    AssertTrue('ended with the guard', Proc.WaitOnExit(5000));
+  finally
+    Guard.Free;
+    Proc.Free;
+  end;
+end;
+{$ELSE}
+begin
+  AssertFalse(EndsWithThisProcess(0));
 end;
 {$ENDIF}
 

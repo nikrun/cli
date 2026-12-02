@@ -54,16 +54,26 @@ function SplitWindowsCommandLine(const CommandLine: UnicodeString): TStringArray
 type
   { Keeps child processes from outliving nik. On Windows the processes started through it belong to a job
     object that ends them (and the processes they start) when the guard is freed or nik exits, also when nik
-    itself is killed. Elsewhere it only starts the process. }
+    itself is killed. Elsewhere it only starts the process.
+
+    The first Start also puts nik itself into a job that ends every process still in it when nik ends. A child
+    inherits that job as it is created, so it cannot escape when nik is killed while starting it (before the
+    child is in the guard's own job); every process nik starts afterwards ends with nik as well. }
   TChildProcessGuard = class
   private
     FJob: THandle;
   public
+    { Raises ENikError if Windows refuses to create the job. }
     constructor Create;
     destructor Destroy; override;
-    { StartProcess, with Proc tied to the guard before it runs its first instruction. }
+    { StartProcess, with Proc tied to the guard before it runs its first instruction. Raises ENikError (and
+      ends the process before it runs) if the process can be tied neither to the guard nor to nik. }
     procedure Start(Proc: TProcess);
   end;
+
+{ Windows: True if the process behind Handle ends when nik ends, because it is in the job nik put itself into
+  (see TChildProcessGuard). False before the first TChildProcessGuard.Start and on other platforms. }
+function EndsWithThisProcess(Handle: THandle): Boolean;
 
 { OS error code at the end of a TProcess start error ('Failed to execute %s : %d' on Windows); 0 if none. }
 function StartErrorCodeFromMessage(const ErrorText: string): Integer;
@@ -124,6 +134,67 @@ function SetInformationJobObject(Job: THandle; InfoClass: DWORD; Info: Pointer; 
   stdcall; external 'kernel32' name 'SetInformationJobObject';
 function AssignProcessToJobObject(Job, ProcessHandle: THandle): BOOL; stdcall;
   external 'kernel32' name 'AssignProcessToJobObject';
+function IsProcessInJob(ProcessHandle, Job: THandle; out InJob: BOOL): BOOL; stdcall;
+  external 'kernel32' name 'IsProcessInJob';
+
+var
+  // Job nik put itself into (0: not tried yet or refused); its handle stays open until nik ends
+  GProcessJob: THandle = 0;
+  GProcessJobTried: Boolean = False;
+
+{ A job that ends its processes when its last handle is closed; 0 with the OS error in LastError. }
+function CreateKillOnCloseJob(out LastError: DWORD): THandle;
+var
+  Limits: TJobExtendedLimitInformation;
+begin
+  LastError := 0;
+  Result := CreateJobObjectW(nil, nil);
+  if Result = 0 then
+  begin
+    LastError := GetLastError;
+    Exit;
+  end;
+  Limits := Default(TJobExtendedLimitInformation);
+  Limits.BasicLimitInformation.LimitFlags := JobObjectLimitKillOnJobClose;
+  if not SetInformationJobObject(Result, JobObjectExtendedLimitInformation, @Limits, SizeOf(Limits)) then
+  begin
+    LastError := GetLastError;
+    CloseHandle(Result);
+    Result := 0;
+  end;
+end;
+
+{ Puts nik into GProcessJob, once. Processes created afterwards start inside it; refusal (e.g. by a job nik
+  already runs in) leaves GProcessJob at 0 and only the guard's own job protects the children. }
+procedure EnsureProcessJob;
+var
+  Job: THandle;
+  LastError: DWORD;
+begin
+  if GProcessJobTried then
+    Exit;
+  GProcessJobTried := True;
+  Job := CreateKillOnCloseJob(LastError);
+  if Job = 0 then
+    Exit;
+  if AssignProcessToJobObject(Job, GetCurrentProcess) then
+    GProcessJob := Job
+  else
+    CloseHandle(Job);
+end;
+{$ENDIF}
+
+function EndsWithThisProcess(Handle: THandle): Boolean;
+{$IFDEF WINDOWS}
+var
+  InJob: BOOL;
+begin
+  Result := (GProcessJob <> 0) and IsProcessInJob(Handle, GProcessJob, InJob) and InJob;
+end;
+{$ELSE}
+begin
+  Result := False;
+end;
 {$ENDIF}
 
 { TChildProcessGuard }
@@ -131,22 +202,16 @@ function AssignProcessToJobObject(Job, ProcessHandle: THandle): BOOL; stdcall;
 constructor TChildProcessGuard.Create;
 {$IFDEF WINDOWS}
 var
-  Limits: TJobExtendedLimitInformation;
+  LastError: DWORD;
 {$ENDIF}
 begin
   inherited Create;
   FJob := 0;
   {$IFDEF WINDOWS}
-  FJob := CreateJobObjectW(nil, nil);
+  FJob := CreateKillOnCloseJob(LastError);
   if FJob = 0 then
-    Exit;
-  Limits := Default(TJobExtendedLimitInformation);
-  Limits.BasicLimitInformation.LimitFlags := JobObjectLimitKillOnJobClose;
-  if not SetInformationJobObject(FJob, JobObjectExtendedLimitInformation, @Limits, SizeOf(Limits)) then
-  begin
-    CloseHandle(FJob);
-    FJob := 0;
-  end;
+    raise ENikError.CreateFmt('Cannot create a job object for child processes: %s (error %d)',
+      [Trim(SysErrorMessage(LastError)), LastError]);
   {$ENDIF}
 end;
 
@@ -160,20 +225,37 @@ begin
 end;
 
 procedure TChildProcessGuard.Start(Proc: TProcess);
+{$IFDEF WINDOWS}
+var
+  LastError: DWORD;
 begin
-  {$IFDEF WINDOWS}
-  if FJob <> 0 then
+  EnsureProcessJob;
+  Proc.Options := Proc.Options + [poRunSuspended];
+  StartProcess(Proc);
+  // Nested in the job inherited from nik; that one already covers the time until here
+  if AssignProcessToJobObject(FJob, Proc.ProcessHandle) then
+    LastError := 0
+  else
+    LastError := GetLastError;
+  if (LastError <> 0) and not EndsWithThisProcess(Proc.ProcessHandle) then
   begin
-    Proc.Options := Proc.Options + [poRunSuspended];
-    StartProcess(Proc);
-    // Without the job (e.g. not permitted inside the caller's job) the process still runs, only unguarded
-    AssignProcessToJobObject(FJob, Proc.ProcessHandle);
-    Proc.Resume;
-    Exit;
+    Proc.Terminate(1);
+    raise ENikError.CreateFmt('Cannot tie %s to nik (job object): %s (error %d)',
+      [Proc.Executable, Trim(SysErrorMessage(LastError)), LastError]);
   end;
-  {$ENDIF}
+  if Proc.Resume = -1 then
+  begin
+    LastError := GetLastError;
+    Proc.Terminate(1);
+    raise ENikError.CreateFmt('Cannot resume %s: %s (error %d)',
+      [Proc.Executable, Trim(SysErrorMessage(LastError)), LastError]);
+  end;
+end;
+{$ELSE}
+begin
   StartProcess(Proc);
 end;
+{$ENDIF}
 
 function ExitCodeFromWaitStatus(Status: Integer): Integer;
 begin
