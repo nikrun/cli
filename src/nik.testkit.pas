@@ -17,10 +17,14 @@ function FileUrl(const Path: string): string;
   Returns stdout and stderr together. }
 function RunGit(const Dir: string; const Args: array of string): string;
 
+{ Installs a fake Free Pascal SDK (FpcVersion, host target, a dummy compiler binary and fpc.cfg) below
+  Home/sdks/fake-sdk, for code that resolves an SDK but runs no compiler. }
+procedure WriteFakeSdk(const Home, FpcVersion: string);
+
 implementation
 
 uses
-  SysUtils, Classes, Process, nik.paths;
+  SysUtils, Classes, Process, nik.paths, nik.fs, nik.platform;
 
 function UniqueTempDir(const Prefix: string): string;
 var
@@ -84,6 +88,26 @@ begin
     Output.Free;
     Proc.Free;
   end;
+end;
+
+procedure WriteFakeSdk(const Home, FpcVersion: string);
+var
+  SdkDir, PpcRel: string;
+begin
+  SdkDir := JoinPath(JoinPath(Home, 'sdks'), 'fake-sdk');
+  {$IFDEF WINDOWS}
+  PpcRel := 'bin/ppcfake.exe';
+  {$ELSE}
+  PpcRel := 'bin/ppcfake';
+  {$ENDIF}
+  EnsureDirExists(JoinPath(SdkDir, 'bin'));
+  WriteFileTextUtf8(JoinPath(SdkDir, 'sdk-manifest.json'),
+    '{"schemaVersion":1,"sdkId":"fake-sdk","fpcVersion":"' + FpcVersion + '",' +
+    '"targetOs":"' + GetHostOs + '","targetCpu":"' + GetHostCpu + '",' +
+    '"targetTriplet":"' + GetHostCpu + '-' + GetHostOs + '",' +
+    '"paths":{"binDir":"bin","fpcBinary":"' + PpcRel + '","ppcBinary":"' + PpcRel + '"}}');
+  WriteFileTextUtf8(JoinPath(SdkDir, NormalizeNativeSeparators(PpcRel)), 'not a compiler');
+  WriteFileTextUtf8(JoinPath(JoinPath(SdkDir, 'bin'), 'fpc.cfg'), '# fake' + LineEnding);
 end;
 
 end.

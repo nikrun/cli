@@ -393,7 +393,12 @@ begin
           AppendArg(AArgs, '-o' + OutName);
       end;
     cakCheckOnly:
-      AppendArg(AArgs, '-Cn');
+      begin
+        AppendArg(AArgs, '-Cn');
+        // Without linking FPC still writes link.res and the ppas script: keep them in the cache
+        if ASpec.UnitOutputDir <> '' then
+          AppendArg(AArgs, '-FE' + ASpec.UnitOutputDir);
+      end;
   else
     raise ENikError.CreateFmt('Unsupported TCompileArtifactKind ordinal: %d', [Ord(ASpec.ArtifactKind)]);
   end;
@@ -418,7 +423,8 @@ begin
     AppendArg(AArgs, ASpec.ExtraArgs[I]);
 
   // Entry source file
-  AppendArg(AArgs, ASpec.EntryPath);
+  if ASpec.EntryPath <> '' then
+    AppendArg(AArgs, ASpec.EntryPath);
 end;
 
 function PrepareCompile(const ASpec: TCompileSpec): TPreparedCompile;

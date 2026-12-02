@@ -7,7 +7,7 @@ unit nik.project.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.fs, nik.project;
+  SysUtils, fpcunit, testregistry, nik.types, nik.fs, nik.manifest.types, nik.project;
 
 type
   TUnitCacheLockTests = class(TTestCase)
@@ -23,10 +23,23 @@ type
     procedure TestLockFileLivesBesideTheCache;
   end;
 
+  TProjectTargetManifestTests = class(TTestCase)
+  private
+    FRoot: string;
+    function LoadPackage: TParsedManifest;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestUnpinnedPackageNeedsToolchainFpc;
+    procedure TestUnpinnedPackageUsesTheGivenVersion;
+    procedure TestCheckOnlySpecNeedsNoEntry;
+  end;
+
 implementation
 
 uses
-  nik.testkit;
+  nik.paths, nik.manifest.io, nik.compiler.types, nik.pkg.types, nik.testkit;
 
 procedure TUnitCacheLockTests.SetUp;
 begin
@@ -81,6 +94,84 @@ begin
   AssertTrue('emptying the cache keeps the lock', FileExists(Lock.LockPath));
 end;
 
+procedure TProjectTargetManifestTests.SetUp;
+begin
+  FRoot := UniqueTempDir('nik-project-target-test');
+  WriteFakeSdk(JoinPath(FRoot, 'home'), '3.2.2');
+  SetNikrunHomeOverride(JoinPath(FRoot, 'home'));
+  EnsureDirExists(JoinPath(JoinPath(FRoot, 'proj'), 'src'));
+  WriteFileTextUtf8(JoinPath(JoinPath(FRoot, 'proj'), 'nik.yaml'),
+    'package:' + LineEnding + '  name: lib' + LineEnding +
+    '  build:' + LineEnding + '    unitPaths: [src]' + LineEnding);
+end;
+
+procedure TProjectTargetManifestTests.TearDown;
+begin
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+function TProjectTargetManifestTests.LoadPackage: TParsedManifest;
+begin
+  Result := LoadManifestFile(JoinPath(JoinPath(FRoot, 'proj'), 'nik.yaml'));
+end;
+
+procedure TProjectTargetManifestTests.TestUnpinnedPackageNeedsToolchainFpc;
+var
+  Opts: TProjectTargetOptions;
+  Sdk: TInstalledSdk;
+  AutoInstalled: Boolean;
+begin
+  Opts := Default(TProjectTargetOptions);
+  Opts.Role := ptrTestRunner;
+  Opts.Offline := True;
+  try
+    ResolveProjectTargetManifest(LoadPackage, Opts, Sdk, AutoInstalled);
+    Fail('Expected ENikError without toolchain.fpc');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('toolchain.fpc', E.Message) > 0);
+  end;
+end;
+
+procedure TProjectTargetManifestTests.TestUnpinnedPackageUsesTheGivenVersion;
+var
+  Opts: TProjectTargetOptions;
+  Sdk: TInstalledSdk;
+  AutoInstalled: Boolean;
+  Manifest: TResolvedManifest;
+begin
+  Opts := Default(TProjectTargetOptions);
+  Opts.Role := ptrTestRunner;
+  Opts.Offline := True;
+  Opts.UnpinnedFpcVersion := '3.2.2';
+  Manifest := ResolveProjectTargetManifest(LoadPackage, Opts, Sdk, AutoInstalled);
+  AssertEquals('fake-sdk', Sdk.Manifest.SdkId);
+  AssertFalse(AutoInstalled);
+  AssertTrue('resolved for tests', Manifest.ForTest);
+end;
+
+procedure TProjectTargetManifestTests.TestCheckOnlySpecNeedsNoEntry;
+var
+  Opts: TProjectTargetOptions;
+  Sdk: TInstalledSdk;
+  AutoInstalled: Boolean;
+  Manifest: TResolvedManifest;
+  Spec: TCompileSpec;
+begin
+  Opts := Default(TProjectTargetOptions);
+  Opts.Role := ptrTestRunner;
+  Opts.Offline := True;
+  Opts.UnpinnedFpcVersion := '3.2.2';
+  Manifest := ResolveProjectTargetManifest(LoadPackage, Opts, Sdk, AutoInstalled);
+  Spec := BuildCompileSpecFromManifest(Manifest, Sdk, ResolveSdkFpcCfgPath(Sdk), Default(TPackageResolutionResult),
+    cakCheckOnly, False);
+  AssertEquals('no entry', '', Spec.EntryPath);
+  AssertEquals('only the unit path', 1, Length(Spec.UnitPaths));
+  AssertEquals(JoinPath(JoinPath(FRoot, 'proj'), 'src'), Spec.UnitPaths[0]);
+end;
+
 initialization
   RegisterTest(TUnitCacheLockTests);
+  RegisterTest(TProjectTargetManifestTests);
 end.

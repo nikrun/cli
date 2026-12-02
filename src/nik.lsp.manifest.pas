@@ -23,7 +23,7 @@ implementation
 
 uses
   nik.types, nik.platform, nik.paths, nik.fs, nik.archive,
-  nik.sdk.manager, nik.pkg.types, nik.pkg.lock, nik.pkg.fetch;
+  nik.sdk.manager, nik.pkg.types, nik.pkg.lock, nik.pkg.fetch, nik.manifest.types, nik.manifest.schema;
 
 type
   TYamlCursorRole = (
@@ -94,6 +94,7 @@ type
     Summary: string;
     DetailsMarkdown: string;
   end;
+  TManifestKeySpecArray = array of TManifestKeySpec;
 
   TManifestEnumSpec = record
     Value: string;
@@ -1435,23 +1436,19 @@ begin
   Result.Documentation := ADoc;
 end;
 
-procedure AppendKeySpec(var AArr: array of TManifestKeySpec; var ACount: Integer; const ASpec: TManifestKeySpec);
+procedure AppendKeySpec(var AArr: TManifestKeySpecArray; var ACount: Integer; const ASpec: TManifestKeySpec);
 begin
-  if ACount <= High(AArr) then
-  begin
-    AArr[ACount] := ASpec;
-    Inc(ACount);
-  end;
+  SetLength(AArr, ACount + 1);
+  AArr[ACount] := ASpec;
+  Inc(ACount);
 end;
 
-function GetAllowedKeysForScope(const ACanonicalParent, ARootArtifact: string;
-  out ASpecs: array of TManifestKeySpec): Integer;
-var
-  IsPkg, IsTpl: Boolean;
+{ Documentation of the keys of one section (artifact, test and overlay sections share theirs); which keys a
+  section allows comes from nik.manifest.schema. }
+function DescribeKeysForScope(const ACanonicalParent: string; out ASpecs: TManifestKeySpecArray): Integer;
 begin
   Result := 0;
-  IsPkg := (ARootArtifact = 'package');
-  IsTpl := (ARootArtifact = 'template');
+  ASpecs := nil;
 
   if ACanonicalParent = 'root' then
   begin
@@ -1470,44 +1467,32 @@ begin
     Exit;
   end;
 
-  if (ACanonicalParent = 'artifact') or (ACanonicalParent = 'test') or (ACanonicalParent = 'subOverlay') then
+  if ACanonicalParent = 'artifact' then
   begin
-    if (ACanonicalParent <> 'test') and (not IsTpl) then
-      AppendKeySpec(ASpecs, Result, MakeKeySpec('name', yvkScalar, 'string', 'directory name', '',
-        'Artifact or package identifier.',
-        'Project, library, or package name. Defaults to the containing directory name when omitted.'));
-
-    if ACanonicalParent <> 'test' then
-      AppendKeySpec(ASpecs, Result, MakeKeySpec('version', yvkScalar, 'string (SemVer)', '0.1.0', '',
-        'Project or package SemVer version.',
-        'Semantic version string (e.g. `0.1.0`, `1.2.0`). Defaults to `0.1.0`.'));
-
-    if ACanonicalParent = 'artifact' then
-    begin
-      AppendKeySpec(ASpecs, Result, MakeKeySpec('description', yvkScalar, 'string', '', '',
-        'Short human-readable summary of the project or package.',
-        'Optional project or package description metadata.'));
-      AppendKeySpec(ASpecs, Result, MakeKeySpec('license', yvkScalar, 'string (SPDX)', '', '',
-        'SPDX license identifier (e.g. `MIT`, `GPL-3.0-or-later`).',
-        'Optional SPDX license expression for this project or package.'));
-      AppendKeySpec(ASpecs, Result, MakeKeySpec('repository', yvkScalar, 'string (URL)', '', '',
-        'Canonical source repository URL.',
-        'Optional canonical Git repository URL (e.g. `https://github.com/owner/repo`).'));
-      AppendKeySpec(ASpecs, Result, MakeKeySpec('authors', yvkSequence, 'string[]', '[]', '',
-        'List of project or package authors.',
-        'Optional list of author names or `Name <email>` entries.'));
-    end;
-
-    if (not IsTpl) and (not IsPkg) and (ACanonicalParent <> 'test') then
-    begin
-      AppendKeySpec(ASpecs, Result, MakeKeySpec('entry', yvkScalar, 'string (path)', '', '<entry.pas>',
-        'Main Free Pascal entry source file (`.pas` / `.lpr` / `.dpr`).',
-        'Relative path to the main program or library source file passed to `ppc*`. **Required** on `program` and `library`.'));
-      AppendKeySpec(ASpecs, Result, MakeKeySpec('output', yvkScalar, 'string (path)', '.nik/bin/<name>', '-FE / -o',
-        'Output binary path (OS file extension added automatically).',
-        'Relative output path for the compiled executable or shared library. Platform extensions (`.exe`, `.dll`, `.so`, `.dylib`) are appended automatically if omitted.'));
-    end;
-
+    AppendKeySpec(ASpecs, Result, MakeKeySpec('name', yvkScalar, 'string', 'directory name', '',
+      'Artifact or package identifier.',
+      'Project, library, or package name. Defaults to the containing directory name when omitted.'));
+    AppendKeySpec(ASpecs, Result, MakeKeySpec('version', yvkScalar, 'string (SemVer)', '0.1.0', '',
+      'Project or package SemVer version.',
+      'Semantic version string (e.g. `0.1.0`, `1.2.0`). Defaults to `0.1.0`.'));
+    AppendKeySpec(ASpecs, Result, MakeKeySpec('description', yvkScalar, 'string', '', '',
+      'Short human-readable summary of the project or package.',
+      'Optional project or package description metadata.'));
+    AppendKeySpec(ASpecs, Result, MakeKeySpec('license', yvkScalar, 'string (SPDX)', '', '',
+      'SPDX license identifier (e.g. `MIT`, `GPL-3.0-or-later`).',
+      'Optional SPDX license expression for this project or package.'));
+    AppendKeySpec(ASpecs, Result, MakeKeySpec('repository', yvkScalar, 'string (URL)', '', '',
+      'Canonical source repository URL.',
+      'Optional canonical Git repository URL (e.g. `https://github.com/owner/repo`).'));
+    AppendKeySpec(ASpecs, Result, MakeKeySpec('authors', yvkSequence, 'string[]', '[]', '',
+      'List of project or package authors.',
+      'Optional list of author names or `Name <email>` entries.'));
+    AppendKeySpec(ASpecs, Result, MakeKeySpec('entry', yvkScalar, 'string (path)', '', '<entry.pas>',
+      'Main Free Pascal entry source file (`.pas` / `.lpr` / `.dpr`).',
+      'Relative path to the main program or library source file passed to `ppc*`. **Required** on `program` and `library`.'));
+    AppendKeySpec(ASpecs, Result, MakeKeySpec('output', yvkScalar, 'string (path)', '.nik/bin/<name>', '-FE / -o',
+      'Output binary path (OS file extension added automatically).',
+      'Relative output path for the compiled executable or shared library. Platform extensions (`.exe`, `.dll`, `.so`, `.dylib`) are appended automatically if omitted.'));
     AppendKeySpec(ASpecs, Result, MakeKeySpec('toolchain', yvkMapping, 'mapping', '', '',
       'Free Pascal SDK version and target platform configuration.',
       'Configures the exact hermetic Free Pascal SDK (`toolchain.fpc`) and optional target triplet (`toolchain.target`).'));
@@ -1517,20 +1502,18 @@ begin
     AppendKeySpec(ASpecs, Result, MakeKeySpec('dependencies', yvkMapping, 'mapping', '', '',
       'Local path/archive and remote Git/archive package dependencies.',
       'Maps local dependency aliases to `./` / `../` local paths or `https://...@<semver|commit|branch>` remote packages. Resolved via MVS and locked in `nik.lock`.'));
-
-    if ACanonicalParent = 'artifact' then
-    begin
-      if not IsTpl then
-        AppendKeySpec(ASpecs, Result, MakeKeySpec('test', yvkMapping, 'mapping', '', '',
-          'Test target overlay (`nik test`).',
-          'Overlay applied when compiling and running tests (test-only `unitPaths`, `defines`, `heaptrc`, and `test.dependencies`). `nik test` discovers `*_test.pas` / `*.test.pas` fpcunit units next to your code automatically; there is no `entry` or `output`.'));
-      AppendKeySpec(ASpecs, Result, MakeKeySpec('targets', yvkMapping, 'mapping', '', '',
-        'Automatic OS and CPU architecture overlays.',
-        'Platform-specific overlays applied automatically in order of specificity: `unix` -> OS (`windows`/`linux`/`darwin`) -> CPU (`x86_64`/`aarch64`) -> exact `<cpu>-<os>` triplet.'));
-      AppendKeySpec(ASpecs, Result, MakeKeySpec('profiles', yvkMapping, 'mapping', '', '',
-        'Named build profiles (`debug`, `release`, or custom profiles).',
-        'Profile overlays selected via `-p` / `--profile` (defaults to `debug`). `debug` and `release` carry built-in defaults that you can customize here.'));
-    end;
+    AppendKeySpec(ASpecs, Result, MakeKeySpec('windows', yvkMapping, 'mapping', '', '',
+      'Icon, version information and application manifest of the Windows binary.',
+      'Embedded into the `.exe` or `.dll` as a Windows resource when targeting `win64` (linked through the generated unit `nikmanifest`). Not available on `package`.'));
+    AppendKeySpec(ASpecs, Result, MakeKeySpec('test', yvkMapping, 'mapping', '', '',
+      'Test target overlay (`nik test`).',
+      'Overlay applied when compiling and running tests (test-only `unitPaths`, `defines`, `heaptrc`, and `test.dependencies`). `nik test` discovers `*_test.pas` / `*.test.pas` fpcunit units next to your code automatically; there is no `entry` or `output`.'));
+    AppendKeySpec(ASpecs, Result, MakeKeySpec('targets', yvkMapping, 'mapping', '', '',
+      'Automatic OS and CPU architecture overlays.',
+      'Platform-specific overlays applied automatically in order of specificity: `unix` -> OS (`windows`/`linux`/`darwin`) -> CPU (`x86_64`/`aarch64`) -> exact `<cpu>-<os>` triplet.'));
+    AppendKeySpec(ASpecs, Result, MakeKeySpec('profiles', yvkMapping, 'mapping', '', '',
+      'Named build profiles (`debug`, `release`, or custom profiles).',
+      'Profile overlays selected via `-p` / `--profile` (defaults to `debug`). `debug` and `release` carry built-in defaults that you can customize here.'));
     Exit;
   end;
 
@@ -1728,6 +1711,85 @@ begin
   end;
 end;
 
+{ Section of the manifest schema behind a cursor scope of AnalyzeYamlCursorContext. }
+function TryManifestScopeOf(const ACanonicalParent, ARootArtifact: string; out AScope: TManifestScope): Boolean;
+var
+  IsTpl: Boolean;
+begin
+  Result := True;
+  AScope := msDocRoot;
+  IsTpl := (ARootArtifact = 'template');
+  if ACanonicalParent = 'root' then
+    AScope := msDocRoot
+  else if (ACanonicalParent = 'artifact') and IsTpl then
+    AScope := msTemplateRoot
+  else if ACanonicalParent = 'artifact' then
+    AScope := msArtifact
+  else if ACanonicalParent = 'test' then
+    AScope := msTest
+  else if (ACanonicalParent = 'subOverlay') and IsTpl then
+    AScope := msTemplateSub
+  else if ACanonicalParent = 'subOverlay' then
+    AScope := msSubOverlay
+  else if ACanonicalParent = 'targets' then
+    AScope := msTargets
+  else if ACanonicalParent = 'toolchain' then
+    AScope := msToolchain
+  else if ACanonicalParent = 'build' then
+    AScope := msBuild
+  else if ACanonicalParent = 'warnings' then
+    AScope := msWarnings
+  else if ACanonicalParent = 'depMapping' then
+    AScope := msDependency
+  else
+    Result := False;
+end;
+
+{ The keys the manifest schema allows at the cursor, in schema order, with their documentation. }
+function GetAllowedKeysForScope(const ACanonicalParent, ARootArtifact: string): TManifestKeySpecArray;
+var
+  Scope: TManifestScope;
+  Keys: TStringArray;
+  Docs: TManifestKeySpecArray;
+  DocGroup: string;
+  I, J, Count: Integer;
+  Found: Boolean;
+begin
+  Result := nil;
+  // Profile names are free; the built-in ones are offered
+  if ACanonicalParent = 'profiles' then
+  begin
+    DescribeKeysForScope(ACanonicalParent, Result);
+    Exit;
+  end;
+  if not TryManifestScopeOf(ACanonicalParent, ARootArtifact, Scope) then
+    Exit;
+
+  if (ACanonicalParent = 'test') or (ACanonicalParent = 'subOverlay') then
+    DocGroup := 'artifact'
+  else
+    DocGroup := ACanonicalParent;
+  DescribeKeysForScope(DocGroup, Docs);
+
+  Keys := ManifestScopeKeys(Scope);
+  Count := 0;
+  for I := 0 to High(Keys) do
+  begin
+    if (ARootArtifact = 'package') and (not ManifestKeyAllowedForKind(Keys[I], mkPackage)) then
+      Continue;
+    Found := False;
+    for J := 0 to High(Docs) do
+      if Docs[J].Name = Keys[I] then
+      begin
+        AppendKeySpec(Result, Count, Docs[J]);
+        Found := True;
+        Break;
+      end;
+    if not Found then
+      AppendKeySpec(Result, Count, MakeKeySpec(Keys[I], yvkScalar, '', '', '', '', ''));
+  end;
+end;
+
 function GetEnumSpecsForField(const ACanonicalField: string; AAllowReset: Boolean;
   out AEnums: array of TManifestEnumSpec): Integer;
 
@@ -1903,7 +1965,7 @@ function ResolveManifestHover(const AManifestPath: string; ADoc: TLspDocument;
   const APos: TLspPosition): TLspHover;
 var
   Ctx: TYamlCursorContext;
-  KeySpecs: array[0..31] of TManifestKeySpec;
+  KeySpecs: TManifestKeySpecArray;
   EnumSpecs: array[0..23] of TManifestEnumSpec;
   KeyCount, EnumCount, I: Integer;
   DynamicExtra, ProjDir, ResolvedPath: string;
@@ -1930,7 +1992,8 @@ begin
       Exit;
     end;
 
-    KeyCount := GetAllowedKeysForScope(Ctx.CanonicalParent, Ctx.RootArtifact, KeySpecs);
+    KeySpecs := GetAllowedKeysForScope(Ctx.CanonicalParent, Ctx.RootArtifact);
+    KeyCount := Length(KeySpecs);
     for I := 0 to KeyCount - 1 do
       if KeySpecs[I].Name = Ctx.TokenText then
       begin
@@ -2139,7 +2202,7 @@ function ResolveManifestCompletions(const AManifestPath: string; ADoc: TLspDocum
   const APos: TLspPosition; const ATriggerChar: string): TLspCompletionList;
 var
   Ctx: TYamlCursorContext;
-  KeySpecs: array[0..31] of TManifestKeySpec;
+  KeySpecs: TManifestKeySpecArray;
   EnumSpecs: array[0..23] of TManifestEnumSpec;
   SdkCands: TSdkVersionCandidateArray;
   KeyCount, EnumCount, I, OutCount: Integer;
@@ -2165,7 +2228,8 @@ begin
     if (ATriggerChar = '/') or (ATriggerChar = '.') then
       Exit;
 
-    KeyCount := GetAllowedKeysForScope(Ctx.CanonicalParent, Ctx.RootArtifact, KeySpecs);
+    KeySpecs := GetAllowedKeysForScope(Ctx.CanonicalParent, Ctx.RootArtifact);
+    KeyCount := Length(KeySpecs);
     if KeyCount <= 0 then
       Exit;
 

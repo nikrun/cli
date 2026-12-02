@@ -17,7 +17,7 @@ function ParseTemplateText(const AText, ATemplatePath: string): TParsedTemplate;
 implementation
 
 uses
-  nik.types, nik.paths, nik.fs, nik.yaml, nik.archive, nik.sdk.manager, nik.pkg.types, nik.pkg.semver;
+  nik.types, nik.paths, nik.fs, nik.yaml, nik.archive, nik.sdk.manager, nik.pkg.types, nik.pkg.semver, nik.manifest.schema;
 
 type
   TOverlayScope = (osRoot, osTest, osTarget, osProfile, osTemplateRoot, osTemplateSub);
@@ -369,24 +369,18 @@ end;
 
 procedure ValidateTargetSelector(const ASelector: string; ALine: Integer;
   const AContext, AManifestPath: string);
-const
-  ALLOWED_TARGETS: array[0..13] of string = (
-    'unix', 'windows', 'win64', 'linux', 'darwin', 'macos',
-    'x86_64', 'aarch64',
-    'x86_64-win64', 'aarch64-win64',
-    'x86_64-linux', 'aarch64-linux',
-    'x86_64-darwin', 'aarch64-darwin'
-  );
 var
   I: Integer;
   Lower, Hint: string;
+  Targets: TStringArray;
 begin
   Lower := CanonicalTargetSelector(ASelector);
-  for I := Low(ALLOWED_TARGETS) to High(ALLOWED_TARGETS) do
-    if Lower = ALLOWED_TARGETS[I] then
+  Targets := ManifestScopeKeys(msTargets);
+  for I := 0 to High(Targets) do
+    if Lower = Targets[I] then
       Exit;
 
-  Hint := SuggestClosestKey(Lower, ALLOWED_TARGETS);
+  Hint := SuggestClosestKey(Lower, Targets);
   if Hint <> '' then
     RaiseManifestError(AManifestPath, ALine,
       Format('Unknown target selector ''%s'' in %s (did you mean ''%s''?).',
@@ -590,10 +584,6 @@ end;
 
 procedure ParseDependenciesSection(ANode: TYamlNode; const AContext, AManifestPath: string;
   out ADeps: TDependencySpecArray);
-const
-  ALLOWED_DEP_KEYS: array[0..8] of string = (
-    'path', 'url', 'version', 'rev', 'branch', 'subpath', 'sha256', 'unitPaths', 'includePaths'
-  );
 var
   I, J: Integer;
   Entry: TYamlKeyValue;
@@ -638,7 +628,7 @@ begin
     end
     else if ValNode.Kind = ynkMapping then
     begin
-      ValidateAllowedKeys(ValNode, ALLOWED_DEP_KEYS, DepCtx, AManifestPath);
+      ValidateAllowedKeys(ValNode, ManifestScopeKeys(msDependency), DepCtx, AManifestPath);
       RawPath := '';
       RawUrl := '';
       RawVer := '';
@@ -776,10 +766,6 @@ end;
 
 procedure ParseWarningsSection(ANode: TYamlNode; const AContext, AManifestPath: string;
   out AWarnings: TWarningsOverlay);
-const
-  WARNINGS_KEYS: array[0..3] of string = (
-    'asErrors', 'hints', 'notes', 'suppress'
-  );
 var
   Sub: TYamlNode;
 begin
@@ -789,7 +775,7 @@ begin
   if ANode.Kind <> ynkMapping then
     RaiseManifestError(AManifestPath, ANode.Line, Format('''%s'' must be a mapping.', [AContext]));
 
-  ValidateAllowedKeys(ANode, WARNINGS_KEYS, AContext, AManifestPath);
+  ValidateAllowedKeys(ANode, ManifestScopeKeys(msWarnings), AContext, AManifestPath);
   ReadOptBool(ANode, 'asErrors', AContext, AManifestPath, AWarnings.HasAsErrors, AWarnings.AsErrors);
   ReadOptBool(ANode, 'hints', AContext, AManifestPath, AWarnings.HasHints, AWarnings.Hints);
   ReadOptBool(ANode, 'notes', AContext, AManifestPath, AWarnings.HasNotes, AWarnings.Notes);
@@ -804,16 +790,6 @@ end;
 
 procedure ParseBuildSection(ASec: TYamlNode; const AContext, AManifestPath: string;
   out ABuild: TBuildOverlay);
-const
-  BUILD_KEYS: array[0..27] of string = (
-    'mode', 'longStrings', 'cOperators', 'modeSwitches',
-    'subsystem', 'pic', 'cpuType', 'fpuType', 'stackSize',
-    'unitPaths', 'includePaths', 'includePathsFromUnitPaths', 'libraryPaths', 'objectPaths', 'resourcePaths',
-    'defines', 'undefines',
-    'debugInfo', 'heaptrc', 'assertions', 'checks',
-    'warnings',
-    'optimization', 'smartLink', 'stripSymbols', 'linkLibraries', 'linkerArgs', 'fpcArgs'
-  );
 var
   Sub: TYamlNode;
 begin
@@ -823,7 +799,7 @@ begin
   if ASec.Kind <> ynkMapping then
     RaiseManifestError(AManifestPath, ASec.Line, Format('''%s'' must be a mapping.', [AContext]));
 
-  ValidateAllowedKeys(ASec, BUILD_KEYS, AContext, AManifestPath);
+  ValidateAllowedKeys(ASec, ManifestScopeKeys(msBuild), AContext, AManifestPath);
 
   Sub := ASec.Find('mode');
   if Sub <> nil then
@@ -952,10 +928,6 @@ end;
 procedure ParseWindowsInfo(ASec: TYamlNode; const AContext, AManifestPath: string;
   out AInfo: TWindowsInfoOverlay);
 const
-  INFO_KEYS: array[0..7] of string = (
-    'company', 'product', 'description', 'copyright', 'comments',
-    'internalName', 'originalFilename', 'flags'
-  );
   FLAG_CHOICES: array[0..2] of string = ('debug', 'prerelease', 'privateBuild');
 var
   Sub: TYamlNode;
@@ -965,7 +937,7 @@ begin
     Exit;
   if ASec.Kind <> ynkMapping then
     RaiseManifestError(AManifestPath, ASec.Line, Format('''%s'' must be a mapping.', [AContext]));
-  ValidateAllowedKeys(ASec, INFO_KEYS, AContext, AManifestPath);
+  ValidateAllowedKeys(ASec, ManifestScopeKeys(msWindowsInfo), AContext, AManifestPath);
 
   ReadOptStr(ASec, 'company', AContext, AManifestPath, True, AInfo.HasCompany, AInfo.Company);
   ReadOptStr(ASec, 'product', AContext, AManifestPath, True, AInfo.HasProduct, AInfo.Product);
@@ -987,9 +959,6 @@ end;
 procedure ParseWindowsManifest(ASec: TYamlNode; const AContext, AManifestPath: string;
   out AManifest: TWindowsManifestOverlay);
 const
-  MANIFEST_KEYS: array[0..5] of string = (
-    'executionLevel', 'dpiAwareness', 'longPaths', 'utf8', 'supportedOS', 'file'
-  );
   EXECUTION_LEVELS: array[0..2] of string = ('asInvoker', 'highestAvailable', 'requireAdministrator');
   DPI_AWARENESS: array[0..3] of string = ('none', 'system', 'perMonitor', 'perMonitorV2');
   SUPPORTED_OS: array[0..3] of string = ('win7', 'win8', 'win81', 'win10');
@@ -1002,7 +971,7 @@ begin
     Exit;
   if ASec.Kind <> ynkMapping then
     RaiseManifestError(AManifestPath, ASec.Line, Format('''%s'' must be a mapping.', [AContext]));
-  ValidateAllowedKeys(ASec, MANIFEST_KEYS, AContext, AManifestPath);
+  ValidateAllowedKeys(ASec, ManifestScopeKeys(msWindowsManifest), AContext, AManifestPath);
 
   Sub := ASec.Find('executionLevel');
   if Sub <> nil then
@@ -1036,10 +1005,6 @@ end;
 
 procedure ParseWindowsSection(ASec: TYamlNode; const AContext, AManifestPath: string;
   out AWindows: TWindowsOverlay);
-const
-  WINDOWS_KEYS: array[0..4] of string = (
-    'icon', 'version', 'info', 'manifest', 'resources'
-  );
 var
   Sub: TYamlNode;
   Parsed: TWindowsVersion;
@@ -1052,7 +1017,7 @@ begin
     Exit;
   if ASec.Kind <> ynkMapping then
     RaiseManifestError(AManifestPath, ASec.Line, Format('''%s'' must be a mapping.', [AContext]));
-  ValidateAllowedKeys(ASec, WINDOWS_KEYS, AContext, AManifestPath);
+  ValidateAllowedKeys(ASec, ManifestScopeKeys(msWindows), AContext, AManifestPath);
 
   Sub := ASec.Find('icon');
   if Sub <> nil then
@@ -1101,28 +1066,6 @@ end;
 
 procedure ParseOverlayNode(AMap: TYamlNode; AKind: TManifestKind; AScope: TOverlayScope;
   const AContextPrefix, AManifestPath: string; out AOverlay: TManifestOverlay);
-const
-  ROOT_ARTIFACT_KEYS: array[0..14] of string = (
-    'name', 'version', 'description', 'license', 'repository', 'authors',
-    'entry', 'output',
-    'toolchain', 'build', 'windows', 'dependencies', 'test', 'targets', 'profiles'
-  );
-  TEST_OVERLAY_KEYS: array[0..2] of string = (
-    'toolchain', 'build', 'dependencies'
-  );
-  SUB_OVERLAY_KEYS: array[0..7] of string = (
-    'name', 'version', 'entry', 'output', 'toolchain', 'build', 'windows', 'dependencies'
-  );
-  TEMPLATE_ROOT_KEYS: array[0..9] of string = (
-    'version', 'description', 'license', 'repository', 'authors',
-    'toolchain', 'build', 'dependencies', 'targets', 'profiles'
-  );
-  TEMPLATE_SUB_KEYS: array[0..3] of string = (
-    'version', 'toolchain', 'build', 'dependencies'
-  );
-  TOOLCHAIN_KEYS: array[0..1] of string = (
-    'fpc', 'target'
-  );
 var
   Sec, Sub: TYamlNode;
   ParsedVersion: TSemVer;
@@ -1135,9 +1078,9 @@ begin
 
   case AScope of
     osRoot:
-      ValidateAllowedKeys(AMap, ROOT_ARTIFACT_KEYS, AContextPrefix, AManifestPath);
+      ValidateAllowedKeys(AMap, ManifestScopeKeys(msArtifact), AContextPrefix, AManifestPath);
     osTemplateRoot:
-      ValidateAllowedKeys(AMap, TEMPLATE_ROOT_KEYS, AContextPrefix, AManifestPath);
+      ValidateAllowedKeys(AMap, ManifestScopeKeys(msTemplateRoot), AContextPrefix, AManifestPath);
     osTest, osTarget, osProfile, osTemplateSub:
       begin
         if AMap.HasKey('profiles') then
@@ -1160,12 +1103,12 @@ begin
             RaiseManifestError(AManifestPath, AMap.Find('output').Line,
               Format('''%s.output'' is no longer supported: the test binary is written to the checkout-local test cache (.nik/cache).',
                 [AContextPrefix]));
-          ValidateAllowedKeys(AMap, TEST_OVERLAY_KEYS, AContextPrefix, AManifestPath);
+          ValidateAllowedKeys(AMap, ManifestScopeKeys(msTest), AContextPrefix, AManifestPath);
         end
         else if AScope = osTemplateSub then
-          ValidateAllowedKeys(AMap, TEMPLATE_SUB_KEYS, AContextPrefix, AManifestPath)
+          ValidateAllowedKeys(AMap, ManifestScopeKeys(msTemplateSub), AContextPrefix, AManifestPath)
         else
-          ValidateAllowedKeys(AMap, SUB_OVERLAY_KEYS, AContextPrefix, AManifestPath);
+          ValidateAllowedKeys(AMap, ManifestScopeKeys(msSubOverlay), AContextPrefix, AManifestPath);
       end;
   else
     raise ENikError.CreateFmt('Unsupported TOverlayScope ordinal: %d', [Ord(AScope)]);
@@ -1215,7 +1158,7 @@ begin
   begin
     if Sec.Kind <> ynkMapping then
       RaiseManifestError(AManifestPath, Sec.Line, Format('''%s.toolchain'' must be a mapping.', [AContextPrefix]));
-    ValidateAllowedKeys(Sec, TOOLCHAIN_KEYS, AContextPrefix + '.toolchain', AManifestPath);
+    ValidateAllowedKeys(Sec, ManifestScopeKeys(msToolchain), AContextPrefix + '.toolchain', AManifestPath);
 
     Sub := Sec.Find('fpc');
     if Sub <> nil then
@@ -1344,10 +1287,6 @@ begin
 end;
 
 function ParseManifestText(const AText, AManifestPath, AProjectDir: string): TParsedManifest;
-const
-  DOC_ROOT_KEYS: array[0..3] of string = (
-    'schemaVersion', 'program', 'library', 'package'
-  );
 var
   Root, SchemaNode, ArtifactNode, TestNode, TargetsNode, ProfilesNode: TYamlNode;
   VerInt, I: Integer;
@@ -1364,7 +1303,7 @@ begin
     if Root.Kind <> ynkMapping then
       RaiseManifestError(AManifestPath, Root.Line, 'Manifest root must be a YAML mapping.');
 
-    ValidateAllowedKeys(Root, DOC_ROOT_KEYS, 'manifest root', AManifestPath);
+    ValidateAllowedKeys(Root, ManifestScopeKeys(msDocRoot), 'manifest root', AManifestPath);
 
     SchemaNode := Root.Find('schemaVersion');
     if SchemaNode <> nil then
@@ -1456,10 +1395,6 @@ begin
 end;
 
 function ParseTemplateText(const AText, ATemplatePath: string): TParsedTemplate;
-const
-  TEMPLATE_DOC_ROOT_KEYS: array[0..1] of string = (
-    'schemaVersion', 'template'
-  );
 var
   Root, SchemaNode, TemplateNode, TargetsNode, ProfilesNode: TYamlNode;
   VerInt, I: Integer;
@@ -1474,7 +1409,7 @@ begin
     if Root.Kind <> ynkMapping then
       RaiseManifestError(ATemplatePath, Root.Line, 'Template root must be a YAML mapping.');
 
-    ValidateAllowedKeys(Root, TEMPLATE_DOC_ROOT_KEYS, 'template root', ATemplatePath);
+    ValidateAllowedKeys(Root, ManifestScopeKeys(msTemplateDocRoot), 'template root', ATemplatePath);
 
     SchemaNode := Root.Find('schemaVersion');
     if SchemaNode <> nil then

@@ -1176,7 +1176,7 @@ var
   HasSdk: Boolean;
   CompilerBin, FpcSrcRoot, TargetOs, TargetCpu, ProjDir, CacheDir: string;
   ConfigXmlPath, TestUnitPath, FpcOpts: string;
-  ScopeDirs, EffUnitPaths, EffIncPaths: TStringArray;
+  ScopeDirs, EffUnitPaths, EffIncPaths, CtOpts: TStringArray;
   I: Integer;
 
   procedure AddFpcOpt(const AFlag: string);
@@ -1206,7 +1206,7 @@ begin
 
   if AWorkspaceReady then
   begin
-    CompilerBin := AContext.CompilerBinary;
+    CompilerBin := AContext.CompileSpec.CompilerBinary;
     FpcSrcRoot  := JoinPath(AContext.Sdk.InstallPath, 'source');
     TargetOs    := AContext.Sdk.Manifest.TargetOs;
     TargetCpu   := AContext.Sdk.Manifest.TargetCpu;
@@ -1214,35 +1214,20 @@ begin
     CacheDir    := AContext.CacheDir;
     HasSdk      := (CompilerBin <> '') and FileExists(CompilerBin);
 
-    if Trim(AContext.Mode) <> '' then
-      AddFpcOpt('-M' + Trim(AContext.Mode))
-    else
-      AddFpcOpt('-Mobjfpc');
-
-    if AContext.LongStrings then
-      AddFpcOpt('-Sh')
-    else
-      AddFpcOpt('-Sh-');
-
-    for I := 0 to High(AContext.Defines) do
-      if Trim(AContext.Defines[I]) <> '' then
-        AddFpcOpt('-d' + Trim(AContext.Defines[I]));
-    for I := 0 to High(AContext.Undefines) do
-      if Trim(AContext.Undefines[I]) <> '' then
-        AddFpcOpt('-u' + Trim(AContext.Undefines[I]));
+    CtOpts := LspCodeToolsFpcOptions(AContext);
+    for I := 0 to High(CtOpts) do
+      AddFpcOpt(CtOpts[I]);
 
     AppendUniqueNativePath(ScopeDirs, ProjDir);
-    for I := 0 to High(AContext.UnitPaths) do
+    for I := 0 to High(AContext.CompileSpec.UnitPaths) do
     begin
-      AppendUniqueNativePath(EffUnitPaths, AContext.UnitPaths[I]);
-      AppendUniqueNativePath(ScopeDirs, AContext.UnitPaths[I]);
-      AddFpcOpt('-Fu' + AContext.UnitPaths[I]);
+      AppendUniqueNativePath(EffUnitPaths, AContext.CompileSpec.UnitPaths[I]);
+      AppendUniqueNativePath(ScopeDirs, AContext.CompileSpec.UnitPaths[I]);
     end;
-    for I := 0 to High(AContext.IncludePaths) do
+    for I := 0 to High(AContext.CompileSpec.IncludePaths) do
     begin
-      AppendUniqueNativePath(EffIncPaths, AContext.IncludePaths[I]);
-      AppendUniqueNativePath(ScopeDirs, AContext.IncludePaths[I]);
-      AddFpcOpt('-Fi' + AContext.IncludePaths[I]);
+      AppendUniqueNativePath(EffIncPaths, AContext.CompileSpec.IncludePaths[I]);
+      AppendUniqueNativePath(ScopeDirs, AContext.CompileSpec.IncludePaths[I]);
     end;
   end
   else
@@ -1328,11 +1313,11 @@ begin
   begin
     ApplyWorkspaceDefineTemplates(
       ScopeDirs, EffUnitPaths, EffIncPaths,
-      AContext.Defines, AContext.Undefines
+      AContext.CompileSpec.Defines, AContext.CompileSpec.Undefines
     );
     IndexProjectDirectories(EffUnitPaths);
-    if (AContext.EntryPath <> '') and FileExists(AContext.EntryPath) then
-      RefreshDiskFile(AContext.EntryPath);
+    if (AContext.CompileSpec.EntryPath <> '') and FileExists(AContext.CompileSpec.EntryPath) then
+      RefreshDiskFile(AContext.CompileSpec.EntryPath);
   end
   else
   begin

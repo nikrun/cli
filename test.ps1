@@ -2508,6 +2508,47 @@ end.
         Assert-True ($diagNotifs.Count -ge 1 -and $diagNotifs[0].params.diagnostics[0].code -eq 5000 -and $diagNotifs[0].params.diagnostics[0].message -match 'UnknownSymbolXYZ') 'nik lsp publishes exact ppc* -Cn compiler diagnostics (code 5000) on didOpen'
         Assert-True (Test-Path $lspLogFile) 'nik lsp writes protocol trace log when --log-file is specified'
 
+        # Session 1b: the check compiles with the arguments of 'nik build', so build.warnings.suppress hides a note
+        $LspSuppressDir = Join-Path $WorkDir 'lsp-suppress'
+        New-Item -ItemType Directory -Force -Path $LspSuppressDir | Out-Null
+        @"
+program:
+  name: lsp-suppress
+  entry: suppress_lsp.pas
+  toolchain:
+    fpc: $CandidateLspFpcVersion
+  build:
+    warnings:
+      suppress: [5025]
+"@ | Set-Content -Path (Join-Path $LspSuppressDir 'nik.yaml') -Encoding UTF8
+        $SuppressLspPas = Join-Path $LspSuppressDir 'suppress_lsp.pas'
+        @"
+program suppress_lsp;
+
+procedure Work;
+var
+  UnusedLocal: Integer;
+begin
+end;
+
+begin
+  Work;
+  UnknownSuppressXYZ := 1;
+end.
+"@ | Set-Content -Path $SuppressLspPas -Encoding UTF8
+        $suppressUri = ConvertTo-FileUri $SuppressLspPas
+        $sess1b = Invoke-LspSession -NikHomeDir $CandidateLspHome -ProjectPath $LspSuppressDir -LogPath '' -Messages @(
+            @{ jsonrpc = '2.0'; id = 1; method = 'initialize'; params = @{ processId = $PID; rootUri = (ConvertTo-FileUri $LspSuppressDir) } },
+            @{ jsonrpc = '2.0'; method = 'initialized'; params = @{} },
+            @{ jsonrpc = '2.0'; method = 'textDocument/didOpen'; params = @{ textDocument = @{ uri = $suppressUri; languageId = 'objectpascal'; version = 1; text = [System.IO.File]::ReadAllText($SuppressLspPas) } } },
+            @{ __waitDiagCount = @{ uri = $suppressUri; count = 1 } },
+            @{ jsonrpc = '2.0'; id = 2; method = 'shutdown' },
+            @{ jsonrpc = '2.0'; method = 'exit' }
+        )
+        $suppressDiags = @($sess1b.Frames | Where-Object { $_.PSObject.Properties['method'] -and $_.method -eq 'textDocument/publishDiagnostics' -and $_.params.uri -eq $suppressUri } | ForEach-Object { @($_.params.diagnostics) })
+        $suppressCodes = @($suppressDiags | Where-Object { $_.PSObject.Properties.Name -contains 'code' } | ForEach-Object { [int]$_.code })
+        Assert-True (($suppressCodes -contains 5000) -and ($suppressCodes -notcontains 5025)) "nik lsp checks with build.warnings.suppress like nik build (codes: $($suppressCodes -join ', '))"
+
         # Session 2: DocumentSymbol, Cross-Package Go-to-Definition, Hover (with PasDoc), SignatureHelp & Completion
         $appMainUri  = ConvertTo-FileUri $AppMainPas
         $appRootUri  = ConvertTo-FileUri $LspAppDir

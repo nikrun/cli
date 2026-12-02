@@ -24,6 +24,8 @@ type
     QuietSdkInstall: Boolean;
     // Replaces 'version' of the manifest for this build (CI tag); feeds nikmanifest and the Windows resource.
     BuildVersion: string;
+    // toolchain.fpc for a manifest that pins none ('' = error); the language server passes an installed SDK
+    UnpinnedFpcVersion: string;
   end;
 
   TPreparedProjectTarget = record
@@ -67,11 +69,22 @@ function ResolveProjectSdk(const AFpcSpec, ATargetSpec: string;
   AAutoInstall, AOffline, AQuietInstall: Boolean;
   out AAutoInstalled: Boolean): TInstalledSdk;
 
+{ Compiler invocation of 'nik build' / 'nik test' for a resolved manifest. A check-only spec (the language
+  server) may lack an entry: each check names the file it compiles. }
 function BuildCompileSpecFromManifest(const AManifest: TResolvedManifest;
   const ASdk: TInstalledSdk; const AFpcCfgPath: string;
   const APackages: TPackageResolutionResult;
   AArtifactKind: TCompileArtifactKind; AClean: Boolean;
   const AExtraUnitPaths: TStringArray = nil): TCompileSpec;
+
+{ fpc.cfg of an SDK, generated into the SDK when it ships none. }
+function ResolveSdkFpcCfgPath(const ASdk: TInstalledSdk): string;
+
+{ The part of PrepareProjectTarget the language server shares: resolves the manifest for the target triplet,
+  finds (or installs) the SDK and resolves the manifest again for the SDK's CPU and OS, then applies the
+  overrides of AOptions. }
+function ResolveProjectTargetManifest(const AParsed: TParsedManifest; const AOptions: TProjectTargetOptions;
+  out ASdk: TInstalledSdk; out ASdkAutoInstalled: Boolean): TResolvedManifest;
 
 function PrepareProjectTarget(const AOptions: TProjectTargetOptions): TPreparedProjectTarget; overload;
 function PrepareProjectTarget(const AOptions: TProjectTargetOptions;
@@ -337,10 +350,14 @@ begin
   Result.ArtifactKind := AArtifactKind;
   Result.CleanRebuild := AClean;
 
-  Result.EntryPath := ResolveRelativePath(AManifest.ProjectDir, AManifest.Entry);
-  if not FileExists(Result.EntryPath) then
-    raise ENikError.CreateFmt('%s: Entry source file not found: %s',
-      [AManifest.ManifestPath, Result.EntryPath]);
+  Result.EntryPath := '';
+  if not ((AArtifactKind = cakCheckOnly) and (Trim(AManifest.Entry) = '')) then
+  begin
+    Result.EntryPath := ResolveRelativePath(AManifest.ProjectDir, AManifest.Entry);
+    if not FileExists(Result.EntryPath) then
+      raise ENikError.CreateFmt('%s: Entry source file not found: %s',
+        [AManifest.ManifestPath, Result.EntryPath]);
+  end;
 
   EffUnitPaths := nil;
   EffIncludePaths := nil;
@@ -348,7 +365,8 @@ begin
   EffObjPaths := nil;
 
   // Always include entry file's directory so sibling units next to entry are found naturally
-  AppendUniquePath(EffUnitPaths, ExtractFileDir(Result.EntryPath));
+  if Result.EntryPath <> '' then
+    AppendUniquePath(EffUnitPaths, ExtractFileDir(Result.EntryPath));
 
   for I := 0 to High(AManifest.UnitPaths) do
     AppendUniquePath(EffUnitPaths, ResolveRelativePath(AManifest.ProjectDir, AManifest.UnitPaths[I]));
@@ -482,12 +500,57 @@ begin
   AAutoInstalled := True;
 end;
 
+function ResolveSdkFpcCfgPath(const ASdk: TInstalledSdk): string;
+begin
+  Result := JoinPath(JoinPath(ASdk.InstallPath, ASdk.Manifest.Paths.BinDir), 'fpc.cfg');
+  if not FileExists(Result) then
+    Result := GenerateFpcCfgForSdk(ASdk.InstallPath, ASdk.Manifest);
+end;
+
+function ResolveProjectTargetManifest(const AParsed: TParsedManifest; const AOptions: TProjectTargetOptions;
+  out ASdk: TInstalledSdk; out ASdkAutoInstalled: Boolean): TResolvedManifest;
+var
+  PreCpu, PreOs: string;
+  ForTest, RequireManifestEntry: Boolean;
+begin
+  ASdkAutoInstalled := False;
+  ForTest := (AOptions.Role = ptrTestRunner);
+  RequireManifestEntry := (Trim(AOptions.EntryOverride) = '');
+
+  // Pre-validate manifest resolution (catches missing entry / missing toolchain.fpc / unknown profile before SDK lookup)
+  SplitTripletSpec(ResolveEffectiveTargetSpec(AParsed, AOptions.ProfileName, ForTest), PreCpu, PreOs);
+  Result := ResolveManifestConfig(AParsed, AOptions.ProfileName, PreCpu, PreOs, ForTest, RequireManifestEntry);
+
+  // Resolve required SDK (auto-installing when enabled & online)
+  // A package needs toolchain.fpc only here: 'nik test' builds it, ResolveManifestConfig does not require it.
+  if Trim(Result.FpcSpec) = '' then
+  begin
+    if Trim(AOptions.UnpinnedFpcVersion) = '' then
+      raise ENikError.CreateFmt('%s:%d: Missing required ''%s.toolchain.fpc'' (e.g. ''3.2.2'' or ''3.3.1'').',
+        [AParsed.ManifestPath, AParsed.RootLine, ManifestKindToString(AParsed.Kind)]);
+    Result.FpcSpec := Trim(AOptions.UnpinnedFpcVersion);
+  end;
+  ASdk := ResolveProjectSdk(Result.FpcSpec, Result.TargetSpec,
+    AOptions.AutoInstallSdk, AOptions.Offline, AOptions.QuietSdkInstall, ASdkAutoInstalled);
+
+  // Re-resolve manifest against exact SDK target (CPU + OS)
+  Result := ResolveManifestConfig(AParsed, AOptions.ProfileName,
+    ASdk.Manifest.TargetCpu, ASdk.Manifest.TargetOs, ForTest, RequireManifestEntry);
+
+  if Trim(AOptions.EntryOverride) <> '' then
+    Result.Entry := Trim(AOptions.EntryOverride);
+  if Trim(AOptions.OutputOverride) <> '' then
+    Result.Output := Trim(AOptions.OutputOverride);
+  if Trim(AOptions.BuildVersion) <> '' then
+    Result.ProjectVersion := Trim(AOptions.BuildVersion);
+end;
+
 function PrepareProjectTarget(const AOptions: TProjectTargetOptions;
   out ASdkAutoInstalled: Boolean): TPreparedProjectTarget;
 var
-  ManifestFile, PreCpu, PreOs, SdkBinDir, FpcCfgPath: string;
+  ManifestFile, FpcCfgPath: string;
   ParsedManifest: TParsedManifest;
-  ForTest, RequireManifestEntry: Boolean;
+  ForTest: Boolean;
   ArtifactKind: TCompileArtifactKind;
   PkgOpts: TPackageResolveOptions;
   Spec: TCompileSpec;
@@ -500,45 +563,20 @@ begin
   Result.Options := AOptions;
 
   ForTest := (AOptions.Role = ptrTestRunner);
-  RequireManifestEntry := (Trim(AOptions.EntryOverride) = '');
 
   // 1. Discover & parse nik.yaml
   ManifestFile := FindManifestFile(AOptions.ManifestOverride);
   ParsedManifest := LoadManifestFile(ManifestFile);
-
-  // Pre-validate manifest resolution (catches missing entry / missing toolchain.fpc / unknown profile before SDK lookup)
-  SplitTripletSpec(ResolveEffectiveTargetSpec(ParsedManifest, AOptions.ProfileName, ForTest), PreCpu, PreOs);
-  Result.Manifest := ResolveManifestConfig(ParsedManifest, AOptions.ProfileName,
-    PreCpu, PreOs, ForTest, RequireManifestEntry);
 
   if (AOptions.Role = ptrMainArtifact) and (ParsedManifest.Kind = mkPackage) then
     raise ENikError.CreateFmt(
       '%s:%d: ''package'' defines a source unit package without a binary target (build a consuming ''program'' or ''library'' instead).',
       [ParsedManifest.ManifestPath, ParsedManifest.RootLine]);
 
-  // 2. Resolve required SDK (auto-installing when enabled & online) & ensure isolated fpc.cfg
-  // A package needs toolchain.fpc only here: 'nik test' builds it, ResolveManifestConfig does not require it.
-  if Trim(Result.Manifest.FpcSpec) = '' then
-    raise ENikError.CreateFmt('%s:%d: Missing required ''%s.toolchain.fpc'' (e.g. ''3.2.2'' or ''3.3.1'').',
-      [ParsedManifest.ManifestPath, ParsedManifest.RootLine, ManifestKindToString(ParsedManifest.Kind)]);
-  Result.Sdk := ResolveProjectSdk(Result.Manifest.FpcSpec, Result.Manifest.TargetSpec,
-    AOptions.AutoInstallSdk, AOptions.Offline, AOptions.QuietSdkInstall, ASdkAutoInstalled);
+  // 2.-3. Manifest for the SDK target & isolated fpc.cfg
+  Result.Manifest := ResolveProjectTargetManifest(ParsedManifest, AOptions, Result.Sdk, ASdkAutoInstalled);
   Result.SdkAutoInstalled := ASdkAutoInstalled;
-  SdkBinDir := JoinPath(Result.Sdk.InstallPath, Result.Sdk.Manifest.Paths.BinDir);
-  FpcCfgPath := JoinPath(SdkBinDir, 'fpc.cfg');
-  if not FileExists(FpcCfgPath) then
-    FpcCfgPath := GenerateFpcCfgForSdk(Result.Sdk.InstallPath, Result.Sdk.Manifest);
-
-  // 3. Re-resolve manifest against exact SDK target (CPU + OS)
-  Result.Manifest := ResolveManifestConfig(ParsedManifest, AOptions.ProfileName,
-    Result.Sdk.Manifest.TargetCpu, Result.Sdk.Manifest.TargetOs, ForTest, RequireManifestEntry);
-
-  if Trim(AOptions.EntryOverride) <> '' then
-    Result.Manifest.Entry := Trim(AOptions.EntryOverride);
-  if Trim(AOptions.OutputOverride) <> '' then
-    Result.Manifest.Output := Trim(AOptions.OutputOverride);
-  if Trim(AOptions.BuildVersion) <> '' then
-    Result.Manifest.ProjectVersion := Trim(AOptions.BuildVersion);
+  FpcCfgPath := ResolveSdkFpcCfgPath(Result.Sdk);
 
   // 4. Resolve direct & transitive local/remote/archive dependencies (auto-hydrating cache & nik.lock)
   PkgOpts := Default(TPackageResolveOptions);

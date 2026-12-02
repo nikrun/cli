@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, Classes, Process,
-  nik.types, nik.manifest.types, nik.compiler.diag,
+  nik.types, nik.manifest.types, nik.compiler.types, nik.compiler.diag,
   nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.documents;
 
 type
@@ -19,21 +19,11 @@ type
     ProjectDir: string;
     ProfileName: string;
     ManifestKind: TManifestKind;
-    EntryPath: string;
     Sdk: TInstalledSdk;
-    SdkBinDir: string;
-    CompilerBinary: string;
-    FpcCfgPath: string;
-    RtlSourceDir: string;
-    PackagesSourceDir: string;
-    UnitPaths: TStringArray;
-    IncludePaths: TStringArray;
-    Defines: TStringArray;
-    Undefines: TStringArray;
-    Mode: string;
-    ModeSwitches: TStringArray;
-    LongStrings: Boolean;
-    ManifestFiles: TStringArray;
+    // The compiler invocation of 'nik build' / 'nik test' for this context as a check-only run into CacheDir
+    // (built by the same code); each check sets the file it compiles and the overlay directories.
+    CompileSpec: TCompileSpec;
+    // Fingerprint of the compiler arguments, as 'nik build' keeps for its unit cache
     ConfigFingerprint: string;
     CacheDir: string;
   end;
@@ -110,11 +100,22 @@ function StartAsyncLspCompilerCheck(const AContext: TNikWorkspaceContext;
 function RunLspSyntaxAndSemanticCheck(const AContext: TNikWorkspaceContext;
   const AActiveFilePath: string; ADocStore: TLspDocumentStore): TNikFileDiagnosticsArray;
 
+{ Compiler arguments that check TargetFile (an open document's overlay copy or a file on disk) whose
+  original is CheckedOrigPath: the arguments of the build with TargetFile as entry. The checked file's
+  directory comes first, as the build puts the entry's directory first; a search directory that holds open
+  documents is preceded by their overlay directory, other overlay directories are not searched. }
+function BuildLspCheckArgs(const AContext: TNikWorkspaceContext; const TargetFile, CheckedOrigPath: string;
+  const OverlayEntries: TNikOverlayFileEntryArray): TStringArray;
+
+{ Free Pascal options CodeTools evaluates for the workspace (dialect, defines, search paths), taken from the
+  compiler arguments of the check. }
+function LspCodeToolsFpcOptions(const AContext: TNikWorkspaceContext): TStringArray;
+
 implementation
 
 uses
-  StrUtils, nik.platform, nik.paths, nik.fs, nik.process, nik.sha256, nik.sdk.config, nik.sdk.manager,
-  nik.test.discovery,
+  StrUtils, nik.platform, nik.paths, nik.fs, nik.process, nik.sdk.manager,
+  nik.test.discovery, nik.compiler,
   nik.manifest.io, nik.manifest.resolve, nik.project, nik.gen,
   nik.pkg.types, nik.pkg.resolve, nikrun.lsp.utf16;
 
@@ -315,46 +316,14 @@ begin
   end;
 end;
 
-function ComputeLspContextFingerprint(const AContext: TNikWorkspaceContext): string;
+function ComputeLspCacheFingerprint(const ASpec: TCompileSpec): string;
 var
-  Payload, MPath, MHash: string;
-  I: Integer;
+  Prepared: TPreparedCompile;
 begin
-  Payload := 'nik-lsp-cache-v1' + #10 +
-             'compiler=' + AContext.CompilerBinary + #10 +
-             'fpccfg=' + AContext.FpcCfgPath + #10 +
-             'profile=' + AContext.ProfileName + #10 +
-             'mode=' + AContext.Mode + #10 +
-             'longstrings=' + BoolToStr(AContext.LongStrings, True) + #10;
-
-  for I := 0 to High(AContext.ManifestFiles) do
-  begin
-    MPath := AContext.ManifestFiles[I];
-    if (MPath <> '') and FileExists(MPath) then
-    begin
-      try
-        MHash := Sha256FileHex(MPath);
-      except
-        MHash := 'unreadable';
-      end;
-    end
-    else
-      MHash := 'missing';
-    Payload := Payload + 'manifest:' + MPath + '=' + MHash + #10;
-  end;
-
-  for I := 0 to High(AContext.ModeSwitches) do
-    Payload := Payload + 'modeswitch:' + AContext.ModeSwitches[I] + #10;
-  for I := 0 to High(AContext.Defines) do
-    Payload := Payload + 'define:' + AContext.Defines[I] + #10;
-  for I := 0 to High(AContext.Undefines) do
-    Payload := Payload + 'undefine:' + AContext.Undefines[I] + #10;
-  for I := 0 to High(AContext.IncludePaths) do
-    Payload := Payload + 'inc:' + AContext.IncludePaths[I] + #10;
-  for I := 0 to High(AContext.UnitPaths) do
-    Payload := Payload + 'unit:' + AContext.UnitPaths[I] + #10;
-
-  Result := Sha256StringHex(RawByteString(Payload));
+  Prepared := Default(TPreparedCompile);
+  Prepared.Spec := ASpec;
+  AssembleCompilerArgs(Prepared.Spec, Prepared.CompilerArgs);
+  Result := ComputeCompileCacheFingerprint(Prepared);
 end;
 
 procedure PurgeLspCompiledUnits(const ACacheDir: string);
@@ -396,7 +365,7 @@ begin
 
   ExpectedFp := AContext.ConfigFingerprint;
   if ExpectedFp = '' then
-    ExpectedFp := ComputeLspContextFingerprint(AContext);
+    ExpectedFp := ComputeLspCacheFingerprint(AContext.CompileSpec);
 
   EnsureDirExists(AContext.CacheDir);
   FingerprintPath := JoinPath(AContext.CacheDir, '.nik-cache-fingerprint');
@@ -591,14 +560,16 @@ end;
 function ResolveLspWorkspaceCore(const ARootDir, AManifestOverride, AProfileName: string;
   AForTest: Boolean; out AContext: TNikWorkspaceContext; out AWarningMsg: string): Boolean;
 var
-  ManifestFile, EffProfile, CleanErr, FallbackHostVer: string;
+  ManifestFile, EffProfile, CleanErr, FallbackHostVer, EntryFile: string;
   Parsed: TParsedManifest;
-  ResolvedCfg: TResolvedManifest;
+  Manifest: TResolvedManifest;
   ForTestFlag, LoadedFromManifest, DummyAutoInstalled: Boolean;
-  I, ErrLine0: Integer;
+  ErrLine0: Integer;
+  TargetOpts: TProjectTargetOptions;
   PkgOpts: TPackageResolveOptions;
   PkgRes: TPackageResolutionResult;
   Generated: TGeneratedFiles;
+  ExtraUnitPaths: TStringArray;
 begin
   AContext := Default(TNikWorkspaceContext);
   AWarningMsg := '';
@@ -619,7 +590,6 @@ begin
   if ManifestFile <> '' then
   begin
     AContext.ManifestPath := ExpandFileName(NormalizeNativeSeparators(ManifestFile));
-    AppendArg(AContext.ManifestFiles, AContext.ManifestPath);
     AContext.ProjectDir := ExcludeTrailingPathDelimiter(ExtractFileDir(AContext.ManifestPath));
     try
       Parsed := LoadManifestFile(AContext.ManifestPath);
@@ -628,48 +598,33 @@ begin
 
       ForTestFlag := AForTest or ((Parsed.Kind = mkPackage) and Parsed.HasTest);
 
-      // Pre-validate manifest resolution (reports line-numbered missing entry / toolchain.fpc before SDK lookup)
-      ResolvedCfg := ResolveManifestConfig(
-        Parsed, EffProfile, GetHostCpu, GetHostOs, ForTestFlag, Parsed.Kind <> mkPackage
-      );
+      // The manifest and SDK resolution of 'nik build' / 'nik test', but never installing an SDK
+      TargetOpts := Default(TProjectTargetOptions);
+      TargetOpts.ProfileName := EffProfile;
+      if ForTestFlag then
+        TargetOpts.Role := ptrTestRunner
+      else
+        TargetOpts.Role := ptrMainArtifact;
+      TargetOpts.Offline := True;
+      TargetOpts.AutoInstallSdk := False;
+      TargetOpts.QuietSdkInstall := True;
+      if TryDetectInstalledHostVersion(FallbackHostVer) then
+        TargetOpts.UnpinnedFpcVersion := FallbackHostVer;
+      Manifest := ResolveProjectTargetManifest(Parsed, TargetOpts, AContext.Sdk, DummyAutoInstalled);
 
-      if (Trim(ResolvedCfg.FpcSpec) = '') and TryDetectInstalledHostVersion(FallbackHostVer) then
-        ResolvedCfg.FpcSpec := FallbackHostVer;
-      // Never auto-install SDKs silently inside nik lsp (AutoInstallSdk = False, Offline = True)
-      AContext.Sdk := ResolveProjectSdk(
-        ResolvedCfg.FpcSpec, ResolvedCfg.TargetSpec,
-        False, True, True, DummyAutoInstalled
-      );
-      ResolvedCfg := ResolveManifestConfig(
-        Parsed, EffProfile,
-        AContext.Sdk.Manifest.TargetCpu, AContext.Sdk.Manifest.TargetOs, ForTestFlag,
-        Parsed.Kind <> mkPackage
-      );
-
-      if Trim(ResolvedCfg.Entry) <> '' then
-        AContext.EntryPath := ResolveRelativePath(AContext.ProjectDir, ResolvedCfg.Entry);
-
-      AContext.Mode := ResolvedCfg.Mode;
-      AContext.ModeSwitches := ResolvedCfg.ModeSwitches;
-      AContext.LongStrings := ResolvedCfg.LongStrings;
-      AContext.Defines := ResolvedCfg.Defines;
-      AContext.Undefines := ResolvedCfg.Undefines;
-
-      if AContext.EntryPath <> '' then
-        AppendUniqueDir(AContext.UnitPaths, ExtractFileDir(AContext.EntryPath));
-      for I := 0 to High(ResolvedCfg.UnitPaths) do
-        AppendUniqueDir(AContext.UnitPaths, ResolveRelativePath(AContext.ProjectDir, ResolvedCfg.UnitPaths[I]));
-      for I := 0 to High(ResolvedCfg.IncludePaths) do
-        AppendUniqueDir(AContext.IncludePaths, ResolveRelativePath(AContext.ProjectDir, ResolvedCfg.IncludePaths[I]));
+      AContext.CacheDir := JoinPath(
+        JoinPath(JoinPath(AContext.ProjectDir, '.nik'), 'cache'),
+        SanitizeCacheKey(AContext.Sdk.Manifest.SdkId + '-' + AContext.ProfileName + '-lsp' +
+          IfThen(AForTest, '-test', '')));
 
       // The generated unit 'nikmanifest' (never the Windows resource) keeps 'uses nikmanifest' resolvable
+      ExtraUnitPaths := nil;
       try
-        Generated := GenerateNikManifestUnit(ResolvedCfg, AContext.Sdk,
-          JoinPath(JoinPath(JoinPath(AContext.ProjectDir, '.nik'), 'cache'),
-            SanitizeCacheKey(AContext.Sdk.Manifest.SdkId + '-' + AContext.ProfileName + '-lsp' +
-              IfThen(AForTest, '-test', '')) + '-gen'));
+        Generated := GenerateNikManifestUnit(Manifest, AContext.Sdk, AContext.CacheDir + '-gen');
+        if Generated.UnitChanged then
+          DiscardCompiledNikManifest(AContext.CacheDir);
         if Generated.Generated then
-          AppendUniqueDir(AContext.UnitPaths, Generated.Dir);
+          AppendArg(ExtraUnitPaths, Generated.Dir);
       except
         on E: Exception do
           if AWarningMsg = '' then
@@ -684,25 +639,38 @@ begin
       PkgOpts.IncludeTestDeps := ForTestFlag;
       try
         PkgRes := ResolveProjectPackages(
-          Parsed, ResolvedCfg,
+          Parsed, Manifest,
           AContext.Sdk.Manifest.TargetCpu, AContext.Sdk.Manifest.TargetOs,
           PkgOpts
         );
-        for I := 0 to High(PkgRes.UnitPaths) do
-          AppendUniqueDir(AContext.UnitPaths, PkgRes.UnitPaths[I]);
-        for I := 0 to High(PkgRes.IncludePaths) do
-          AppendUniqueDir(AContext.IncludePaths, PkgRes.IncludePaths[I]);
-        for I := 0 to High(PkgRes.ManifestFiles) do
-          AppendArg(AContext.ManifestFiles, PkgRes.ManifestFiles[I]);
-
         if Length(PkgRes.MissingPackages) > 0 then
           AWarningMsg := Format(
             'Uncached dependencies (%s) — run ''nik pkg fetch'' or ''nik build'' to populate ~/.nikrun/cache/pkg.',
             [PkgRes.MissingPackages[0]]);
       except
         on E: Exception do
+        begin
+          PkgRes := Default(TPackageResolutionResult);
           AWarningMsg := E.Message;
+        end;
       end;
+
+      // A missing entry file fails 'nik build'; the open files can still be checked
+      if Trim(Manifest.Entry) <> '' then
+      begin
+        EntryFile := ResolveRelativePath(AContext.ProjectDir, Manifest.Entry);
+        if not FileExists(EntryFile) then
+        begin
+          if AWarningMsg = '' then
+            AWarningMsg := Format('%s: Entry source file not found: %s', [AContext.ManifestPath, EntryFile]);
+          Manifest.Entry := '';
+        end;
+      end;
+
+      AContext.CompileSpec := BuildCompileSpecFromManifest(Manifest, AContext.Sdk,
+        ResolveSdkFpcCfgPath(AContext.Sdk), PkgRes, cakCheckOnly, False, ExtraUnitPaths);
+      AContext.CompileSpec.UnitOutputDir := AContext.CacheDir;
+      AContext.ConfigFingerprint := ComputeLspCacheFingerprint(AContext.CompileSpec);
 
       LoadedFromManifest := True;
     except
@@ -724,33 +692,7 @@ begin
     Exit(False);
   end;
 
-  try
-    AContext.SdkBinDir := JoinPath(AContext.Sdk.InstallPath, AContext.Sdk.Manifest.Paths.BinDir);
-    AContext.CompilerBinary := JoinPath(AContext.Sdk.InstallPath, AContext.Sdk.Manifest.Paths.PpcBinary);
-    AContext.FpcCfgPath := JoinPath(AContext.SdkBinDir, 'fpc.cfg');
-    if not FileExists(AContext.FpcCfgPath) then
-      AContext.FpcCfgPath := GenerateFpcCfgForSdk(AContext.Sdk.InstallPath, AContext.Sdk.Manifest);
-
-    if AContext.Sdk.Manifest.Paths.RtlSourceDir <> '' then
-      AContext.RtlSourceDir := JoinPath(AContext.Sdk.InstallPath, AContext.Sdk.Manifest.Paths.RtlSourceDir);
-    if AContext.Sdk.Manifest.Paths.PackagesSourceDir <> '' then
-      AContext.PackagesSourceDir := JoinPath(AContext.Sdk.InstallPath, AContext.Sdk.Manifest.Paths.PackagesSourceDir);
-
-    AContext.CacheDir := JoinPath(
-      JoinPath(JoinPath(AContext.ProjectDir, '.nik'), 'cache'),
-      SanitizeCacheKey(AContext.Sdk.Manifest.SdkId + '-' + AContext.ProfileName + '-lsp' +
-        IfThen(AForTest, '-test', ''))
-    );
-    AContext.ConfigFingerprint := ComputeLspContextFingerprint(AContext);
-    Result := FileExists(AContext.CompilerBinary);
-  except
-    on E: Exception do
-    begin
-      if AWarningMsg = '' then
-        AWarningMsg := E.Message;
-      Result := False;
-    end;
-  end;
+  Result := FileExists(AContext.CompileSpec.CompilerBinary);
 end;
 
 function ResolveLspWorkspace(const ARootDir, AManifestOverride, AProfileName: string;
@@ -1141,13 +1083,13 @@ function StartAsyncLspCompilerCheck(const AContext: TNikWorkspaceContext;
   ADocStore: TLspDocumentStore): TNikAsyncCompilerCheck;
 var
   OverlayEntries: TNikOverlayFileEntryArray;
-  OverlayDirs, IncludeDirs, UnitDirs, Args: TStringArray;
-  TargetFile, ActiveOrigPath, EffectiveOwnerUri, OwnerKey: string;
+  Args: TStringArray;
+  TargetFile, CheckedOrigPath, ActiveOrigPath, EffectiveOwnerUri, OwnerKey: string;
   I: Integer;
   Proc: TProcess;
 begin
   Result := nil;
-  if (AContext.CompilerBinary = '') or (not FileExists(AContext.CompilerBinary)) then
+  if (AContext.CompileSpec.CompilerBinary = '') or (not FileExists(AContext.CompileSpec.CompilerBinary)) then
     Exit;
 
   EnsureDirExists(AContext.CacheDir);
@@ -1155,6 +1097,7 @@ begin
   SyncOpenDocumentsOverlay(AContext, ADocStore, OverlayEntries);
 
   TargetFile := '';
+  CheckedOrigPath := '';
   ActiveOrigPath := '';
   if Trim(AActiveFilePath) <> '' then
     ActiveOrigPath := ExpandFileName(NormalizeNativeSeparators(AActiveFilePath));
@@ -1170,81 +1113,29 @@ begin
       end;
     if (TargetFile = '') and FileExists(ActiveOrigPath) then
       TargetFile := ActiveOrigPath;
+    if TargetFile <> '' then
+      CheckedOrigPath := ActiveOrigPath;
   end;
 
-  // 2. Fallback to EntryPath (e.g. when editing an .inc include file)
-  if (TargetFile = '') and (AContext.EntryPath <> '') then
+  // 2. Fallback to the entry (e.g. when editing an .inc include file)
+  if (TargetFile = '') and (AContext.CompileSpec.EntryPath <> '') then
   begin
     for I := 0 to High(OverlayEntries) do
-      if SameFilePathNative(AContext.EntryPath, OverlayEntries[I].OrigPath) then
+      if SameFilePathNative(AContext.CompileSpec.EntryPath, OverlayEntries[I].OrigPath) then
       begin
         TargetFile := OverlayEntries[I].OverlayPath;
         Break;
       end;
-    if (TargetFile = '') and FileExists(AContext.EntryPath) then
-      TargetFile := AContext.EntryPath;
+    if (TargetFile = '') and FileExists(AContext.CompileSpec.EntryPath) then
+      TargetFile := AContext.CompileSpec.EntryPath;
+    if TargetFile <> '' then
+      CheckedOrigPath := AContext.CompileSpec.EntryPath;
   end;
 
   if TargetFile = '' then
     Exit;
 
-  OverlayDirs := nil;
-  IncludeDirs := nil;
-  UnitDirs := nil;
-  for I := 0 to High(OverlayEntries) do
-    AppendUniqueDir(OverlayDirs, ExtractFileDir(OverlayEntries[I].OverlayPath));
-
-  // Overlay directories MUST precede disk directories so unsaved open units/includes win resolution
-  for I := 0 to High(OverlayDirs) do
-  begin
-    AppendUniqueDir(IncludeDirs, OverlayDirs[I]);
-    AppendUniqueDir(UnitDirs, OverlayDirs[I]);
-  end;
-
-  AppendUniqueDir(IncludeDirs, ExtractFileDir(TargetFile));
-  AppendUniqueDir(UnitDirs, ExtractFileDir(TargetFile));
-  if ActiveOrigPath <> '' then
-  begin
-    AppendUniqueDir(IncludeDirs, ExtractFileDir(ActiveOrigPath));
-    AppendUniqueDir(UnitDirs, ExtractFileDir(ActiveOrigPath));
-  end;
-
-  for I := 0 to High(AContext.IncludePaths) do
-    AppendUniqueDir(IncludeDirs, AContext.IncludePaths[I]);
-  for I := 0 to High(AContext.UnitPaths) do
-    AppendUniqueDir(UnitDirs, AContext.UnitPaths[I]);
-
-  Args := nil;
-  AppendArg(Args, '-n');
-  AppendArg(Args, '@' + AContext.FpcCfgPath);
-  AppendArg(Args, '-Cn');
-  AppendArg(Args, '-vq');
-  AppendArg(Args, '-viwn');
-  AppendArg(Args, '-vb');
-  AppendArg(Args, '-l-');
-
-  if AContext.Mode <> '' then
-    AppendArg(Args, '-M' + AContext.Mode);
-  for I := 0 to High(AContext.ModeSwitches) do
-    AppendArg(Args, '-M' + AContext.ModeSwitches[I]);
-  if AContext.LongStrings then
-    AppendArg(Args, '-Sh')
-  else
-    AppendArg(Args, '-Sh-');
-
-  for I := 0 to High(AContext.Undefines) do
-    AppendArg(Args, '-u' + AContext.Undefines[I]);
-  for I := 0 to High(AContext.Defines) do
-    AppendArg(Args, '-d' + AContext.Defines[I]);
-
-  for I := 0 to High(IncludeDirs) do
-    AppendArg(Args, '-Fi' + IncludeDirs[I]);
-  for I := 0 to High(UnitDirs) do
-    AppendArg(Args, '-Fu' + UnitDirs[I]);
-
-  AppendArg(Args, '-FU' + AContext.CacheDir);
-  AppendArg(Args, '-FE' + AContext.CacheDir);
-  AppendArg(Args, TargetFile);
+  Args := BuildLspCheckArgs(AContext, TargetFile, CheckedOrigPath, OverlayEntries);
 
   EffectiveOwnerUri := AOwnerUri;
   if (EffectiveOwnerUri = '') and (ActiveOrigPath <> '') then
@@ -1254,11 +1145,72 @@ begin
   OwnerKey := LowerCase(NormalizeDocumentUri(EffectiveOwnerUri));
 
   Proc := SpawnCompilerProcess(
-    AContext.CompilerBinary, AContext.SdkBinDir, AContext.ProjectDir, Args
+    AContext.CompileSpec.CompilerBinary, AContext.CompileSpec.CompilerBinDir, AContext.ProjectDir, Args
   );
   Result := TNikAsyncCompilerCheck.Create(
     OwnerKey, EffectiveOwnerUri, ActiveOrigPath, AContext.ProjectDir, OverlayEntries, Proc
   );
+end;
+
+{ Dirs in order, each preceded by the overlay directories of the open documents that come from it. }
+function WithOverlayDirs(const Dirs: TStringArray; const OverlayEntries: TNikOverlayFileEntryArray): TStringArray;
+var
+  I, J: Integer;
+begin
+  Result := nil;
+  for I := 0 to High(Dirs) do
+  begin
+    for J := 0 to High(OverlayEntries) do
+      if SameFilePathNative(ExtractFileDir(OverlayEntries[J].OrigPath), Dirs[I]) then
+        AppendUniqueDir(Result, ExtractFileDir(OverlayEntries[J].OverlayPath));
+    AppendUniqueDir(Result, Dirs[I]);
+  end;
+end;
+
+function BuildLspCheckArgs(const AContext: TNikWorkspaceContext; const TargetFile, CheckedOrigPath: string;
+  const OverlayEntries: TNikOverlayFileEntryArray): TStringArray;
+var
+  Spec: TCompileSpec;
+  UnitDirs, IncludeDirs: TStringArray;
+  I: Integer;
+begin
+  Spec := AContext.CompileSpec;
+  Spec.EntryPath := TargetFile;
+
+  UnitDirs := nil;
+  IncludeDirs := nil;
+  if CheckedOrigPath <> '' then
+  begin
+    AppendUniqueDir(UnitDirs, ExtractFileDir(CheckedOrigPath));
+    // An overlay copy no longer sits next to the files it includes
+    AppendUniqueDir(IncludeDirs, ExtractFileDir(CheckedOrigPath));
+  end;
+  for I := 0 to High(Spec.UnitPaths) do
+    AppendUniqueDir(UnitDirs, Spec.UnitPaths[I]);
+  for I := 0 to High(Spec.IncludePaths) do
+    AppendUniqueDir(IncludeDirs, Spec.IncludePaths[I]);
+  Spec.UnitPaths := WithOverlayDirs(UnitDirs, OverlayEntries);
+  Spec.IncludePaths := WithOverlayDirs(IncludeDirs, OverlayEntries);
+
+  AssembleCompilerArgs(Spec, Result);
+end;
+
+function LspCodeToolsFpcOptions(const AContext: TNikWorkspaceContext): TStringArray;
+var
+  Spec: TCompileSpec;
+  Args: TStringArray;
+  I: Integer;
+begin
+  Result := nil;
+  Spec := AContext.CompileSpec;
+  Spec.EntryPath := '';
+  AssembleCompilerArgs(Spec, Args);
+  // Dialect, defines and search paths; CodeTools reads fpc.cfg itself and compiles nothing
+  for I := 0 to High(Args) do
+    if (Copy(Args[I], 1, 2) = '-M') or (Copy(Args[I], 1, 2) = '-S') or
+       (Copy(Args[I], 1, 2) = '-d') or (Copy(Args[I], 1, 2) = '-u') or
+       (Copy(Args[I], 1, 3) = '-Fu') or (Copy(Args[I], 1, 3) = '-Fi') then
+      AppendArg(Result, Args[I]);
 end;
 
 function RunLspSyntaxAndSemanticCheck(const AContext: TNikWorkspaceContext;
