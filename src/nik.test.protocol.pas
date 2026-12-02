@@ -130,7 +130,7 @@ function RunTestBinary(const ABinaryPath, AWorkDir, AIdsFile: string;
 implementation
 
 uses
-  fpjson, jsonparser, Process;
+  fpjson, jsonparser, Process, nik.process;
 
 const
   EVENT_MARKER = '@@nik-test ';
@@ -580,10 +580,7 @@ begin
       end;
     until BytesRead <= 0;
 
-    Proc.WaitOnExit;
-    Result := Proc.ExitCode;
-    if (Result = 0) and (Proc.ExitStatus <> 0) then
-      Result := 128 + (Proc.ExitStatus and $7F);
+    Result := ProcessExitCode(Proc);
     AParser.Finish;
   finally
     Proc.Free;

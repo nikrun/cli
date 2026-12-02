@@ -14,7 +14,7 @@ procedure AddRunCommand(Root: TCommand);
 implementation
 
 uses
-  SysUtils, Classes, Process, nik.types, nik.term, nik.cmd.build;
+  SysUtils, Classes, Process, nik.types, nik.term, nik.cmd.build, nik.process;
 
 function RunHandler(Context: TCommandContext): Integer;
 var
@@ -43,7 +43,7 @@ begin
       Proc.Parameters.Add(Context.PassThroughArgs[I]);
     Proc.Options := [poWaitOnExit];
     Proc.Execute;
-    Result := Proc.ExitStatus;
+    Result := ProcessExitCode(Proc);
   finally
     Proc.Free;
   end;

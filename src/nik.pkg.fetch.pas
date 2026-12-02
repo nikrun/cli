@@ -24,7 +24,7 @@ implementation
 
 uses
   Process, fpjson, jsonparser,
-  nik.paths, nik.fs, nik.http, nik.sha256, nik.archive, nik.pkg.lock;
+  nik.paths, nik.process, nik.fs, nik.http, nik.sha256, nik.archive, nik.pkg.lock;
 
 var
   GStagingSeq: QWord = 0;
@@ -359,7 +359,7 @@ begin
       if N > 0 then ErrMem.WriteBuffer(Buf[0], N);
     until N = 0;
 
-    Result := Proc.ExitStatus;
+    Result := ProcessExitCode(Proc);
     SetLength(RawOut, OutMem.Size);
     if OutMem.Size > 0 then
     begin

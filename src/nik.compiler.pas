@@ -20,7 +20,7 @@ function ExecuteCompilerProcess(const ACompilerBin, ACompilerBinDir, AWorkDir: s
 implementation
 
 uses
-  Process, nik.fs, nik.paths, nik.sha256;
+  Process, nik.fs, nik.paths, nik.sha256, nik.process;
 
 procedure AppendArg(var AArgs: TStringArray; const AArg: string);
 var
@@ -79,21 +79,6 @@ begin
     AProc.Environment.Add('PATH=' + ABinDir);
 end;
 
-function NormalizeProcessExitCode(AProc: TProcess): Integer;
-var
-  Code, RawStatus: Integer;
-begin
-  AProc.WaitOnExit;
-  Code := AProc.ExitCode;
-  RawStatus := AProc.ExitStatus;
-  if Code <> 0 then
-    Result := Code
-  else if RawStatus <> 0 then
-    Result := 128 + (RawStatus and $7F)
-  else
-    Result := 0;
-end;
-
 function ExecuteCompilerProcess(const ACompilerBin, ACompilerBinDir, AWorkDir: string;
   const AArgs: TStringArray; out ARawOutput: string; out ADurationMs: Int64): Integer;
 var
@@ -138,7 +123,7 @@ begin
         OutStream.WriteBuffer(Buf[0], BytesRead);
     until BytesRead <= 0;
 
-    Result := NormalizeProcessExitCode(Proc);
+    Result := ProcessExitCode(Proc);
     EndTick := GetTickCount64;
     ADurationMs := Int64(EndTick - StartTick);
 

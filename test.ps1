@@ -927,6 +927,15 @@ program:
             }
             $singleExpectedDir = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $SingleFileDir '.nik') 'bin'))
             Assert-True ($singleBuild.success -eq $true -and ([System.IO.Path]::GetFullPath([System.IO.Path]::GetDirectoryName($singleBuild.output.binaryPath)) -eq $singleExpectedDir) -and (Test-Path $singleBuild.output.binaryPath)) "nik build <file> writes the binary to ./.nik/bin of the current directory ($($singleBuild.output.binaryPath))"
+            # 'nik run' passes the exit code of the program through unchanged
+            Set-Content -Path (Join-Path $SingleFileDir 'halts.pas') -Value "program halts;`nbegin`n  Halt(3);`nend." -Encoding ASCII
+            Push-Location $SingleFileDir
+            try {
+                $haltRun = Invoke-Nik -NikHome $TestHome -Arguments @('run', 'halts.pas', '--quiet') -AllowFailure
+            } finally {
+                Pop-Location
+            }
+            Assert-True ($haltRun.ExitCode -eq 3) "nik run returns the exit code of the program (Halt(3) -> $($haltRun.ExitCode))"
             $quickOut = (& $quickBuild.output.binaryPath).Trim()
             Assert-True ($quickOut -eq 'Hello from quick-init-app!') "Compiled nik init starter binary runs cleanly ($quickOut)"
 
