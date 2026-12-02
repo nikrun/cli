@@ -61,6 +61,25 @@ begin
     AppendUniqueString(ATarget, ASource[I], ACaseInsensitive);
 end;
 
+// Argument lists keep every item (and its order): '-framework Cocoa -framework AppKit' needs both flags.
+procedure MergeArgumentList(var Target: TStringArray; const Source: TStringArray);
+var
+  I, StartIdx, N: Integer;
+begin
+  StartIdx := 0;
+  if (Length(Source) > 0) and SameText(Source[0], '$reset') then
+  begin
+    Target := nil;
+    StartIdx := 1;
+  end;
+  for I := StartIdx to High(Source) do
+  begin
+    N := Length(Target);
+    SetLength(Target, N + 1);
+    Target[N] := Source[I];
+  end;
+end;
+
 procedure MergeDependencies(var ATarget: TDependencySpecArray; const ASource: TDependencySpecArray);
 var
   I, J, N: Integer;
@@ -111,6 +130,12 @@ procedure ApplyOptList(AHas: Boolean; const ASrc: TStringArray;
 begin
   if AHas then
     MergeAdditiveList(ADst, ASrc, ACaseInsensitive);
+end;
+
+procedure ApplyOptArgList(HasValue: Boolean; const Source: TStringArray; var Target: TStringArray);
+begin
+  if HasValue then
+    MergeArgumentList(Target, Source);
 end;
 
 procedure ApplyWindowsOverlay(var AConfig: TResolvedWindows; const AOverlay: TWindowsOverlay);
@@ -219,8 +244,8 @@ begin
   ApplyOptTrackedBool(AOverlay.Build.HasStripSymbols, AOverlay.Build.StripSymbols,
     AConfig.HasStripSymbols, AConfig.StripSymbols);
   ApplyOptList(AOverlay.Build.HasLinkLibraries, AOverlay.Build.LinkLibraries, AConfig.LinkLibraries, False);
-  ApplyOptList(AOverlay.Build.HasLinkerArgs, AOverlay.Build.LinkerArgs, AConfig.LinkerArgs, False);
-  ApplyOptList(AOverlay.Build.HasFpcArgs, AOverlay.Build.FpcArgs, AConfig.FpcArgs, False);
+  ApplyOptArgList(AOverlay.Build.HasLinkerArgs, AOverlay.Build.LinkerArgs, AConfig.LinkerArgs);
+  ApplyOptArgList(AOverlay.Build.HasFpcArgs, AOverlay.Build.FpcArgs, AConfig.FpcArgs);
 
   ApplyWindowsOverlay(AConfig.Windows, AOverlay.Windows);
 

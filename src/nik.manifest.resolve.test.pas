@@ -27,6 +27,10 @@ type
     procedure TestIncludePathsFromUnitPathsProfileOverride;
     procedure TestIncludePathsFromUnitPathsUsesTargetAndTestUnitPaths;
     procedure TestIncludePathsFromUnitPathsRejectsNonBoolean;
+    procedure TestLinkerArgsKeepDuplicatesAcrossOverlays;
+    procedure TestFpcArgsKeepDuplicatesAcrossOverlays;
+    procedure TestArgListsHonourReset;
+    procedure TestPathAndDefineListsStayDeduplicated;
   end;
 
 implementation
@@ -291,6 +295,79 @@ begin
     on E: ENikError do
       AssertTrue(E.Message, Pos('includePathsFromUnitPaths', E.Message) > 0);
   end;
+end;
+
+procedure AssertList(const Expected: array of string; const Actual: TStringArray);
+var
+  I: Integer;
+begin
+  TAssert.AssertEquals('list length', Length(Expected), Length(Actual));
+  for I := 0 to High(Expected) do
+    TAssert.AssertEquals(Format('list item %d', [I]), Expected[I], Actual[I]);
+end;
+
+procedure TManifestResolveTests.TestLinkerArgsKeepDuplicatesAcrossOverlays;
+var
+  R: TResolvedManifest;
+begin
+  R := ResolveManifestConfig(Parse(IncludeManifest(
+    '    linkerArgs: [-framework, Cocoa, -framework, AppKit]' + LineEnding,
+    '  targets:' + LineEnding +
+    '    macos:' + LineEnding +
+    '      build:' + LineEnding +
+    '        linkerArgs: [-z, now]' + LineEnding +
+    '  profiles:' + LineEnding +
+    '    debug:' + LineEnding +
+    '      build:' + LineEnding +
+    '        linkerArgs: [-z, relro, -framework, Cocoa]' + LineEnding)), 'debug', 'aarch64', 'darwin');
+  AssertList(['-framework', 'Cocoa', '-framework', 'AppKit', '-z', 'now', '-z', 'relro',
+    '-framework', 'Cocoa'], R.LinkerArgs);
+end;
+
+procedure TManifestResolveTests.TestFpcArgsKeepDuplicatesAcrossOverlays;
+var
+  R: TResolvedManifest;
+begin
+  R := ResolveManifestConfig(Parse(IncludeManifest(
+    '    fpcArgs: [-Xr, /opt/a, -Xr, /opt/b]' + LineEnding,
+    '  test:' + LineEnding +
+    '    build:' + LineEnding +
+    '      fpcArgs: [-Xr, /opt/a]' + LineEnding)), 'debug', 'x86_64', 'linux', True, False);
+  AssertList(['-Xr', '/opt/a', '-Xr', '/opt/b', '-Xr', '/opt/a'], R.FpcArgs);
+end;
+
+procedure TManifestResolveTests.TestArgListsHonourReset;
+var
+  R: TResolvedManifest;
+begin
+  R := ResolveManifestConfig(Parse(IncludeManifest(
+    '    linkerArgs: [--gc-sections]' + LineEnding +
+    '    fpcArgs: [-vq]' + LineEnding,
+    '  profiles:' + LineEnding +
+    '    release:' + LineEnding +
+    '      build:' + LineEnding +
+    '        linkerArgs: ["$reset", -z, now, -z, relro]' + LineEnding +
+    '        fpcArgs: ["$reset"]' + LineEnding)), 'release', 'x86_64', 'linux');
+  AssertList(['-z', 'now', '-z', 'relro'], R.LinkerArgs);
+  AssertEquals(0, Length(R.FpcArgs));
+end;
+
+procedure TManifestResolveTests.TestPathAndDefineListsStayDeduplicated;
+var
+  R: TResolvedManifest;
+begin
+  R := ResolveManifestConfig(Parse(IncludeManifest(
+    '    unitPaths: [src, lib, src]' + LineEnding +
+    '    defines: [FOO, DEBUG]' + LineEnding +
+    '    linkLibraries: [m, m]' + LineEnding,
+    '  profiles:' + LineEnding +
+    '    debug:' + LineEnding +
+    '      build:' + LineEnding +
+    '        unitPaths: [lib]' + LineEnding +
+    '        defines: [foo, BAR]' + LineEnding)), 'debug', 'x86_64', 'win64');
+  AssertList(['src', 'lib'], R.UnitPaths);
+  AssertList(['DEBUG', 'FOO', 'BAR'], R.Defines);
+  AssertList(['m'], R.LinkLibraries);
 end;
 
 initialization
