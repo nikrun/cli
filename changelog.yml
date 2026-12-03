@@ -1,15 +1,6 @@
 changelog:
   - version: 0.5.0
     changes:
-      added: []
-      changed: []
-      deprecated: []
-      fixed: []
-      removed: []
-      security: []
-  - version: 0.4.0
-    date: '2026-12-01'
-    changes:
       added:
         - 'Add `--timeout <seconds>` to `nik test`: a test process still running after that time is stopped, the running test is reported as an error and the run fails'
         - 'Add `--json` to `nik sdk uninstall`, which reports the removed SDK and the installed SDKs of the same version and platform that remain'
@@ -62,6 +53,15 @@ changelog:
         - 'Keep `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the other repository variables of the calling environment away from the `git` processes that fetch dependencies, so `nik build` run from a Git hook no longer adds a remote to the user''s repository and checks out into its work tree'
         - 'Include symbolic links in the integrity of Git dependencies (as the file Git stores for them), so a changed link target no longer passes `nik.lock`, and refuse zip archives that unpack to more than 2 GiB, as `.tar.gz` archives already were'
         - 'Unpack `.tar.gz` archives through a temporary file in nik''s own staging directory instead of a predictable file name in the shared system temp directory'
+  - version: 0.4.0
+    date: '2026-12-01'
+    changes:
+      added: []
+      changed: []
+      deprecated: []
+      fixed: []
+      removed: []
+      security: []
   - version: 0.3.0
     date: '2026-11-28'
     changes:
