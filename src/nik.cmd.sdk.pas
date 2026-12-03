@@ -5,19 +5,25 @@
 interface
 
 uses
-  Pascaline.Cli.Command;
+  Pascaline.Cli.Command, nik.types;
 
 procedure AddSdkCommand(Root: TCommand);
+
+type
+  TSdkUpdateCommits = array of string;
+
+{ For each installed SDK the commit (or, without one, the sdkId) of a different build of the same FPC
+  version and target in Index, or '' when there is none: the 'update available' column of `nik sdk list`. }
+function DetectSdkUpdates(const Sdks: TInstalledSdkArray; const Index: TSdkIndex): TSdkUpdateCommits;
+{ APath followed by [OK] or [MISSING], as `nik sdk info` lists the SDK files. }
+function FormatPathStatus(const APath: string; AIsDir: Boolean): string;
 
 implementation
 
 uses
   SysUtils, Classes, fpjson, Pascaline.Core.Style, Pascaline.Core.Render, Pascaline.Style.Theme,
-  Pascaline.Style.Table, Pascaline.Style.Layout, nik.types, nik.paths, nik.fs, nik.term, nik.cli,
+  Pascaline.Style.Table, Pascaline.Style.Layout, nik.paths, nik.fs, nik.term, nik.cli,
   nik.sdk.config, nik.sdk.manager;
-
-type
-  TSdkUpdateCommits = array of string;
 
 { The index `nik sdk list` compares the installed SDKs with. It does not go to the network on its own:
   an --index-url is read as given, otherwise the local index file or the copy cached by the last remote
@@ -37,8 +43,6 @@ begin
   end;
 end;
 
-// For each local SDK returns the newer commit (or '') when the index holds a different build for the
-// same FPC version and target.
 function DetectSdkUpdates(const Sdks: TInstalledSdkArray; const Index: TSdkIndex): TSdkUpdateCommits;
 var
   Single: TInstalledSdkArray;

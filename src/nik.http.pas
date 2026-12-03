@@ -11,6 +11,10 @@ function HttpGetText(const AUrl: string): string;
 procedure HttpDownloadFile(const AUrl, ADestPath: string;
   AProgress: TDownloadProgressProc = nil; AExpectedSize: Int64 = 0);
 
+{ The local file a URL names: a file:// URL or a plain path. False for http:// and https://; other
+  schemes raise ENikError. }
+function TryResolveLocalFileUrl(const AUrl: string; out ALocalPath: string): Boolean;
+
 implementation
 
 uses
@@ -61,14 +65,21 @@ begin
   if StartsWithIgnoreCase(AUrl, 'file://') then
   begin
     RawPath := Copy(AUrl, 8, MaxInt);
-    {$IFDEF WINDOWS}
-    if StartsWithIgnoreCase(RawPath, 'localhost/') then
-      Delete(RawPath, 1, 10)
-    else if (Length(RawPath) >= 3) and (RawPath[1] = '/') and (RawPath[3] = ':') then
-      Delete(RawPath, 1, 1);
-    {$ELSE}
     if StartsWithIgnoreCase(RawPath, 'localhost/') then
       Delete(RawPath, 1, 9);
+    if (RawPath <> '') and (RawPath[1] <> '/') and not ((Length(RawPath) >= 2) and (RawPath[2] = ':')) then
+    begin
+      // file://<host>/<path> names a network share, never a path relative to the current directory.
+      {$IFDEF WINDOWS}
+      RawPath := '//' + RawPath;
+      {$ELSE}
+      raise ENikError.CreateFmt('Unsupported file URL ''%s'': only file:///<path> and file://localhost/<path> ' +
+        'name local files.', [AUrl]);
+      {$ENDIF}
+    end;
+    {$IFDEF WINDOWS}
+    if (Length(RawPath) >= 3) and (RawPath[1] = '/') and (RawPath[3] = ':') then
+      Delete(RawPath, 1, 1);
     {$ENDIF}
     ALocalPath := NormalizeNativeSeparators(DecodePercentUri(RawPath));
     Exit(True);

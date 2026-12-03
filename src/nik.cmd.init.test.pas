@@ -1,0 +1,249 @@
+unit nik.cmd.init.test;
+
+{$mode objfpc}{$H+}
+
+{ fpcunit tests for the pure parts of `nik init`: starter identifiers, the generated nik.yaml (read back
+  with the manifest reader), the starter source and the command line. Creating projects on disk is
+  covered by test.ps1. }
+
+interface
+
+uses
+  SysUtils, fpcunit, testregistry;
+
+type
+  TInitStarterTests = class(TTestCase)
+  published
+    procedure TestStarterIdentifiers;
+    procedure TestStarterSourceOfEachKind;
+    procedure TestStarterSourceModeDirective;
+  end;
+
+  TInitManifestTests = class(TTestCase)
+  published
+    procedure TestManifestWithoutTemplateReadsBack;
+    procedure TestManifestKeepsTemplateSettings;
+    procedure TestPackageManifestHasNoEntry;
+  end;
+
+  TInitCommandTests = class(TTestCase)
+  published
+    procedure TestCommandLine;
+  end;
+
+implementation
+
+uses
+  Pascaline.Cli.Command, Pascaline.Cli.Parser,
+  nik.types, nik.manifest.types, nik.manifest.io, nik.cmd.init, nik.testkit;
+
+procedure TInitStarterTests.TestStarterIdentifiers;
+begin
+  AssertEquals('camel case', 'MyApp', DeriveStarterIdentifier(mkProgram, 'my-app'));
+  AssertEquals('reserved word as program name', 'EndApp', DeriveStarterIdentifier(mkProgram, 'end'));
+  AssertEquals('reserved word as library name', 'UnitUnit', DeriveStarterIdentifier(mkLibrary, 'unit'));
+  AssertEquals('RTL unit name as package unit', 'TypesUnit', DeriveStarterIdentifier(mkPackage, 'types'));
+  AssertEquals('RTL unit name keeps no case', 'MathUnit', DeriveStarterIdentifier(mkPackage, 'Math'));
+  AssertEquals('System as library unit', 'SystemUnit', DeriveStarterIdentifier(mkLibrary, 'System'));
+  AssertEquals('a program may share a unit name', 'Math', DeriveStarterIdentifier(mkProgram, 'math'));
+  AssertEquals('longer names are untouched', 'StrutilsExtra', DeriveStarterIdentifier(mkPackage, 'strutils-extra'));
+  AssertEquals('leading digit', 'Project1stApp', DeriveStarterIdentifier(mkProgram, '1st app'));
+  AssertEquals('dots and blanks separate words', 'AcmeToolsCli', DeriveStarterIdentifier(mkProgram, 'acme.tools cli'));
+  AssertEquals('nothing usable', 'MainProject', DeriveStarterIdentifier(mkProgram, '---'));
+end;
+
+procedure TInitStarterTests.TestStarterSourceOfEachKind;
+var
+  Source: string;
+begin
+  Source := RenderStarterPascalSource(mkProgram, 'MyApp', 'O''Brien tools', '');
+  AssertTrue('program header: ' + Source, Pos('program MyApp;', Source) = 1);
+  AssertTrue('apostrophes in the name are doubled: ' + Source, Pos('''Hello from O''''Brien tools!''', Source) > 0);
+
+  Source := RenderStarterPascalSource(mkLibrary, 'MyLib', 'my-lib', 'objfpc');
+  AssertTrue('library header', Pos('library MyLib;', Source) = 1);
+  AssertTrue('exported function', Pos('exports', Source) > 0);
+
+  Source := RenderStarterPascalSource(mkPackage, 'MyUnit', 'my-unit', 'objfpc');
+  AssertTrue('unit header', Pos('unit MyUnit;', Source) = 1);
+  AssertTrue('interface section', Pos('interface', Source) > 0);
+  AssertTrue('implementation section', Pos('implementation', Source) > 0);
+end;
+
+procedure TInitStarterTests.TestStarterSourceModeDirective;
+begin
+  AssertTrue('default mode', Pos('{$mode objfpc}{$H+}', RenderStarterPascalSource(mkProgram, 'A', 'a', '')) > 0);
+  AssertTrue('delphi gets long strings', Pos('{$mode delphi}{$H+}', RenderStarterPascalSource(mkProgram, 'A', 'a', 'Delphi')) > 0);
+  AssertTrue('tp keeps its strings', Pos('{$mode tp}' + LineEnding, RenderStarterPascalSource(mkProgram, 'A', 'a', ' tp ')) > 0);
+end;
+
+function ReadBack(const Yaml: string): TParsedManifest;
+begin
+  Result := ParseManifestText(Yaml, 'c:\proj\nik.yaml', 'c:\proj');
+end;
+
+procedure TInitManifestTests.TestManifestWithoutTemplateReadsBack;
+var
+  Parsed: TParsedManifest;
+begin
+  Parsed := ReadBack(RenderInitializedManifestYaml(mkProgram, 'my app #1, [x]', 'src/my_app.pas', '3.2.2',
+    False, Default(TParsedTemplate)));
+  AssertTrue(Parsed.Kind = mkProgram);
+  AssertEquals('name with YAML indicators', 'my app #1, [x]', Parsed.Base.Name);
+  AssertEquals('0.1.0', Parsed.Base.Version);
+  AssertEquals('src/my_app.pas', Parsed.Base.Entry);
+  AssertEquals('3.2.2', Parsed.Base.Toolchain.FpcVersion);
+  AssertEquals('objfpc', Parsed.Base.Build.Mode);
+  AssertEquals(1, Length(Parsed.Base.Build.UnitPaths));
+  AssertEquals('src', Parsed.Base.Build.UnitPaths[0]);
+end;
+
+const
+  RichTemplate =
+    'schemaVersion: 1'#10 +
+    'template:'#10 +
+    '  version: 0.2.0'#10 +
+    '  description: "Tools: parse # and more"'#10 +
+    '  license: MIT'#10 +
+    '  repository: https://github.com/acme/tools'#10 +
+    '  authors: ["Jane O''Doe", "Dan, Jr."]'#10 +
+    '  toolchain:'#10 +
+    '    fpc: 3.3.1'#10 +
+    '    target: x86_64-linux'#10 +
+    '  build:'#10 +
+    '    mode: delphi'#10 +
+    '    longStrings: false'#10 +
+    '    cOperators: true'#10 +
+    '    modeSwitches: [advancedRecords, typeHelpers]'#10 +
+    '    unitPaths: [src, lib/core]'#10 +
+    '    includePathsFromUnitPaths: false'#10 +
+    '    defines: [USE_X]'#10 +
+    '    checks: [range, io]'#10 +
+    '    warnings:'#10 +
+    '      asErrors: true'#10 +
+    '      suppress: [5024, 5025]'#10 +
+    '    optimization: 3'#10 +
+    '    fpcArgs: ["-Sic"]'#10 +
+    '  dependencies:'#10 +
+    '    core: https://github.com/acme/core@^1.2.0'#10 +
+    '    local: ./libs/local'#10 +
+    '    sub:'#10 +
+    '      url: https://github.com/acme/mono'#10 +
+    '      branch: main'#10 +
+    '      subpath: pkgs/sub'#10 +
+    '  profiles:'#10 +
+    '    release:'#10 +
+    '      build:'#10 +
+    '        optimization: 4'#10 +
+    '        stripSymbols: true'#10;
+
+function FindDependency(const Deps: TDependencySpecArray; const Name: string): TDependencySpec;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Deps) do
+    if Deps[I].Name = Name then
+      Exit(Deps[I]);
+  raise Exception.CreateFmt('Dependency ''%s'' is missing', [Name]);
+end;
+
+procedure TInitManifestTests.TestManifestKeepsTemplateSettings;
+var
+  Template: TParsedTemplate;
+  Parsed: TParsedManifest;
+  Build: TBuildOverlay;
+  Dep: TDependencySpec;
+begin
+  Template := ParseTemplateText(RichTemplate, 'c:\home\template.yaml');
+  Parsed := ReadBack(RenderInitializedManifestYaml(mkProgram, 'tools', 'src/tools.pas', '3.3.1', True, Template));
+
+  AssertEquals('0.2.0', Parsed.Base.Version);
+  AssertEquals('Tools: parse # and more', Parsed.Base.Description);
+  AssertEquals('MIT', Parsed.Base.License);
+  AssertEquals('https://github.com/acme/tools', Parsed.Base.Repository);
+  AssertEquals(2, Length(Parsed.Base.Authors));
+  AssertEquals('Jane O''Doe', Parsed.Base.Authors[0]);
+  AssertEquals('Dan, Jr.', Parsed.Base.Authors[1]);
+  AssertEquals('x86_64-linux', Parsed.Base.Toolchain.Target);
+
+  Build := Parsed.Base.Build;
+  AssertEquals('delphi', Build.Mode);
+  AssertTrue(Build.HasLongStrings and (not Build.LongStrings));
+  AssertTrue(Build.HasCOperators and Build.COperators);
+  AssertEquals(2, Length(Build.ModeSwitches));
+  AssertEquals('lib/core', Build.UnitPaths[1]);
+  AssertTrue('includePathsFromUnitPaths is kept', Build.HasIncludePathsFromUnitPaths);
+  AssertFalse(Build.IncludePathsFromUnitPaths);
+  AssertEquals('USE_X', Build.Defines[0]);
+  AssertEquals(2, Length(Build.Checks));
+  AssertTrue(Build.Warnings.HasAsErrors and Build.Warnings.AsErrors);
+  AssertEquals(2, Length(Build.Warnings.Suppress));
+  AssertEquals('5025', Build.Warnings.Suppress[1]);
+  AssertEquals(3, Build.Optimization);
+  AssertEquals('-Sic', Build.FpcArgs[0]);
+
+  AssertEquals(3, Length(Parsed.Base.Dependencies));
+  Dep := FindDependency(Parsed.Base.Dependencies, 'core');
+  AssertTrue(Dep.Kind = dskGitRepo);
+  AssertEquals('^1.2.0', Dep.VersionSpec);
+  Dep := FindDependency(Parsed.Base.Dependencies, 'local');
+  AssertTrue(Dep.Kind = dskLocalPath);
+  AssertEquals('./libs/local', Dep.Path);
+  Dep := FindDependency(Parsed.Base.Dependencies, 'sub');
+  AssertEquals('main', Dep.Branch);
+  AssertEquals('pkgs/sub', Dep.Subpath);
+
+  AssertEquals(1, Length(Parsed.Profiles));
+  AssertEquals('release', Parsed.Profiles[0].Name);
+  AssertEquals(4, Parsed.Profiles[0].Overlay.Build.Optimization);
+  AssertTrue(Parsed.Profiles[0].Overlay.Build.StripSymbols);
+end;
+
+procedure TInitManifestTests.TestPackageManifestHasNoEntry;
+var
+  Yaml: string;
+  Parsed: TParsedManifest;
+begin
+  Yaml := RenderInitializedManifestYaml(mkPackage, 'acme/units', '', '3.3.1', False, Default(TParsedTemplate));
+  AssertEquals('a package has no entry', 0, Pos('entry:', Yaml));
+  Parsed := ReadBack(Yaml);
+  AssertTrue(Parsed.Kind = mkPackage);
+  AssertEquals('acme/units', Parsed.Base.Name);
+end;
+
+procedure TInitCommandTests.TestCommandLine;
+var
+  Root: TCommand;
+  Parsed: TParseResult;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    AddInitCommand(Root);
+    Parsed := ParseArgs(Root, ['init', 'my-lib', '--library', '--fpc', '3.2.2', '-f']);
+    try
+      AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertEquals('init', Parsed.Command.Name);
+      AssertEquals('my-lib', Parsed.Args[0]);
+      AssertTrue('the hidden alias --library is accepted', Parsed.GetBool('library'));
+      AssertEquals('3.2.2', Parsed.GetString('fpc'));
+      AssertTrue(Parsed.GetBool('force'));
+    finally
+      Parsed.Free;
+    end;
+
+    Parsed := ParseArgs(Root, ['init', '--libary']);
+    try
+      AssertTrue('a mistyped flag is an error', Parsed.Error = peUnknownFlag);
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+initialization
+  RegisterTest(TInitStarterTests);
+  RegisterTest(TInitManifestTests);
+  RegisterTest(TInitCommandTests);
+end.

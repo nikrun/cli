@@ -7,17 +7,24 @@ unit nik.cmd.tests;
 interface
 
 uses
-  Pascaline.Cli.Command;
+  fpjson, Pascaline.Cli.Command, nik.test.discovery, nik.test.protocol;
 
 procedure AddTestCommand(Root: TCommand);
+
+{ A discovery warning as `nik test` prints it: 'file(line): message', without the file when it has no line. }
+function FormatWarning(const Warning: TTestWarning): string;
+{ The `warnings` array of `nik test --json`; the caller frees it. }
+function WarningsToJson(const AWarnings: TTestWarningArray): TJSONArray;
+{ The `summary` object of `nik test --json`, with `notRun` only when tests did not run; the caller frees it. }
+function SummaryToJson(const ASummary: TTestSummary): TJSONObject;
 
 implementation
 
 uses
-  SysUtils, Classes, StrUtils, fpjson, nik.types, nik.term, nik.cli, nik.paths, nik.platform,
+  SysUtils, Classes, StrUtils, nik.types, nik.term, nik.cli, nik.paths, nik.platform,
   nik.manifest.types, nik.manifest.io,
   nik.manifest.resolve, nik.compiler.types, nik.compiler.diag, nik.project,
-  nik.test.discovery, nik.test.runner, nik.test.protocol;
+  nik.test.runner;
 
 type
   TTestOutputMode = (tomHuman, tomJson, tomStream);
@@ -45,7 +52,6 @@ begin
   AArr[N] := AValue;
 end;
 
-{ Warnings without a line (such as 'no tests found') are shown without their file. }
 function FormatWarning(const Warning: TTestWarning): string;
 begin
   if Warning.Line > 0 then
@@ -241,18 +247,6 @@ begin
   Result.Add('projectDir', AManifest.ProjectDir);
 end;
 
-function FormatMs(AMs: Int64): string;
-var
-  Fmt: TFormatSettings;
-begin
-  Fmt := DefaultFormatSettings;
-  Fmt.DecimalSeparator := '.';
-  if AMs < 1000 then
-    Result := IntToStr(AMs) + ' ms'
-  else
-    Result := FormatFloat('0.00', AMs / 1000.0, Fmt) + ' s';
-end;
-
 { TTestRunReporter }
 
 constructor TTestRunReporter.Create(AMode: TTestOutputMode; AVerbose: Boolean;
@@ -376,7 +370,7 @@ begin
   // Human output
   case AEvent.Kind of
     tekPass:
-      WriteLn('  ' + StyleGreen('ok  ') + ' ' + AEvent.Id + StyleDim(' (' + FormatMs(AEvent.DurationMs) + ')'));
+      WriteLn('  ' + StyleGreen('ok  ') + ' ' + AEvent.Id + StyleDim(' (' + FormatDuration(AEvent.DurationMs) + ')'));
     tekIgnore:
       WriteLn('  ' + StyleYellow('skip') + ' ' + AEvent.Id + StyleDim(' ' + AEvent.Message));
     tekFail:
@@ -773,7 +767,7 @@ begin
         Summary := Default(TTestSummary);
         if Mode = tomHuman then
           WriteSuccess(Format('Built test runner %s (%s)',
-            [BuildRes.Compile.Spec.OutputBinaryPath, FormatMs(BuildRes.Compile.DurationMs)]))
+            [BuildRes.Compile.Spec.OutputBinaryPath, FormatDuration(BuildRes.Compile.DurationMs)]))
         else
         begin
           Collector := TTestRunCollector.Create(Disc.Units);
@@ -870,7 +864,7 @@ begin
           WriteWarn(Format('%d test(s) did not run.', [Summary.NotRun]));
         if RunOk then
           WriteSuccess(Format('%d test(s) passed%s (%s)', [Summary.Passed,
-            IfThen(Summary.Ignored > 0, Format(', %d skipped', [Summary.Ignored]), ''), FormatMs(TotalMs)]))
+            IfThen(Summary.Ignored > 0, Format(', %d skipped', [Summary.Ignored]), ''), FormatDuration(TotalMs)]))
         else
           raise ENikError.CreateWithCode(
             Format('%d of %d test(s) failed%s%s%s%s (%s)',
@@ -880,7 +874,7 @@ begin
                IfThen(TimedOut, Format(', test runner timed out after %d s', [TimeoutSeconds]), ''),
                IfThen((RunExit <> 0) and (Parser.CurrentId = '') and (not TimedOut),
                  Format(', test runner exited with code %d', [RunExit]), ''),
-               FormatMs(TotalMs)]),
+               FormatDuration(TotalMs)]),
             1);
       end
       else

@@ -46,6 +46,8 @@ procedure WriteProgress(const Title: string; BytesRead, TotalBytes: Int64);
 procedure FinishProgress;
 
 function FormatByteSize(Bytes: Int64): string;
+{ Milliseconds below one second, else seconds with two decimals ('850 ms', '1.25 s'), independent of the locale. }
+function FormatDuration(Ms: Int64): string;
 function PadRightStr(const Value: string; Width: Integer): string;
 
 implementation
@@ -256,6 +258,18 @@ begin
     Result := FormatFloat('0.0', Bytes / (1024.0 * 1024.0), Fmt) + ' MB'
   else
     Result := FormatFloat('0.00', Bytes / (1024.0 * 1024.0 * 1024.0), Fmt) + ' GB';
+end;
+
+function FormatDuration(Ms: Int64): string;
+var
+  Fmt: TFormatSettings;
+begin
+  Fmt := DefaultFormatSettings;
+  Fmt.DecimalSeparator := '.';
+  if Ms < 1000 then
+    Result := IntToStr(Ms) + ' ms'
+  else
+    Result := FormatFloat('0.00', Ms / 1000.0, Fmt) + ' s';
 end;
 
 procedure WriteProgress(const Title: string; BytesRead, TotalBytes: Int64);

@@ -36,6 +36,11 @@ type
     procedure TestCheckOnlySpecNeedsNoEntry;
   end;
 
+  TOutputPathTests = class(TTestCase)
+  published
+    procedure TestOutputPathExtensions;
+  end;
+
 implementation
 
 uses
@@ -171,7 +176,36 @@ begin
   AssertEquals(JoinPath(JoinPath(FRoot, 'proj'), 'src'), Spec.UnitPaths[0]);
 end;
 
+procedure TOutputPathTests.TestOutputPathExtensions;
+var
+  Dir: string;
+
+  function OutName(const Raw, Os: string; Kind: TCompileArtifactKind): string;
+  begin
+    Result := ExtractFileName(ResolveOutputBinaryPath(Dir, Raw, Os, Kind));
+  end;
+
+begin
+  Dir := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'nik-unit-project';
+
+  AssertEquals('plain executable name gets .exe on Windows', 'app.exe', OutName('bin/app', 'win64', cakExecutable));
+  AssertEquals('an explicit .exe stays', 'app.exe', OutName('bin/app.exe', 'win64', cakExecutable));
+  AssertEquals('a dot inside the name is not an extension (executable)', 'Acme.Tools.exe', OutName('bin/Acme.Tools', 'win64', cakExecutable));
+  AssertEquals('executables on Linux keep their name', 'Acme.Tools', OutName('bin/Acme.Tools', 'linux', cakExecutable));
+  AssertEquals('a known artifact extension stays', 'tool.bin', OutName('bin/tool.bin', 'linux', cakExecutable));
+
+  AssertEquals('library on Windows', 'foo.dll', OutName('bin/foo', 'win64', cakSharedLibrary));
+  AssertEquals('a dot inside a library name is not an extension', 'foo.bar.dll', OutName('bin/foo.bar', 'win64', cakSharedLibrary));
+  AssertEquals('library on Linux gets prefix and suffix', 'libfoo.so', OutName('bin/foo', 'linux', cakSharedLibrary));
+  AssertEquals('dotted library name on Linux', 'libfoo.bar.so', OutName('bin/foo.bar', 'linux', cakSharedLibrary));
+  AssertEquals('an explicit .so stays', 'libfoo.so', OutName('bin/libfoo.so', 'linux', cakSharedLibrary));
+  AssertEquals('library on macOS', 'libfoo.dylib', OutName('bin/foo', 'darwin', cakSharedLibrary));
+
+  AssertEquals('check-only without output has no file', '', ResolveOutputBinaryPath(Dir, '', 'win64', cakCheckOnly));
+end;
+
 initialization
   RegisterTest(TUnitCacheLockTests);
   RegisterTest(TProjectTargetManifestTests);
+  RegisterTest(TOutputPathTests);
 end.

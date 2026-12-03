@@ -5,18 +5,28 @@ unit nik.cmd.pkg;
 interface
 
 uses
-  Pascaline.Cli.Command;
+  fpjson, Pascaline.Cli.Command, nik.manifest.types, nik.pkg.types;
 
 procedure AddPkgCommand(Root: TCommand);
+
+{ The name of a dependency kind in the JSON output of `nik pkg`: path, local-archive, git or archive. }
+function SourceKindToString(AKind: TDependencySourceKind): string;
+{ The `packages` array of `nik pkg fetch`, `update` and `list` with --json; the caller frees it. }
+function BuildPackagesJsonArray(const APkgs: TResolvedPackageArray): TJSONArray;
+{ Where a package comes from, as `nik pkg list` shows it next to the name. }
+function FormatPkgSummaryTag(const APkg: TResolvedPackage): string;
+{ True when nik.yaml (top level, test section, targets or profiles) declares a dependency with this name,
+  URL or package id: the names `nik pkg update <name>` accepts. }
+function ManifestDeclaresDepNameOrId(const AParsed: TParsedManifest; const ATarget: string): Boolean;
 
 implementation
 
 uses
-  SysUtils, Classes, fpjson, Pascaline.Core.Style, Pascaline.Core.Render, Pascaline.Style.Theme,
+  SysUtils, Classes, Pascaline.Core.Style, Pascaline.Core.Render, Pascaline.Style.Theme,
   Pascaline.Style.Table, Pascaline.Style.Layout,
   nik.types, nik.platform, nik.paths, nik.term, nik.cli,
-  nik.manifest.types, nik.manifest.io, nik.manifest.resolve,
-  nik.pkg.types, nik.pkg.semver, nik.pkg.lock, nik.pkg.fetch, nik.pkg.resolve;
+  nik.manifest.io, nik.manifest.resolve,
+  nik.pkg.semver, nik.pkg.lock, nik.pkg.fetch, nik.pkg.resolve;
 
 function SourceKindToString(AKind: TDependencySourceKind): string;
 begin

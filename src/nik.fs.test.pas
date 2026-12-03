@@ -33,10 +33,28 @@ type
     procedure TestLockCreatesMissingDirectories;
   end;
 
+  { Atomic writes, failing moves, directory links, copies and BOM handling. }
+  TFileOperationTests = class(TTestCase)
+  private
+    FRoot: string;
+    function CountEntries(const Dir: string): Integer;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestWriteFileReplacesAtomically;
+    procedure TestMoveDirectoryFailsFastOnPermanentErrors;
+    procedure TestDeleteDoesNotFollowDirectoryLinks;
+    procedure TestCopyDirectoryRecursive;
+    procedure TestReadStripsUtf8Bom;
+    procedure TestFileSizeOfMissingFile;
+  end;
+
 implementation
 
 uses
-  nik.testkit;
+  Process, {$IFDEF UNIX}BaseUnix,{$ENDIF}
+  nik.types, nik.paths, nik.testkit;
 
 procedure TDirectorySizeTests.SetUp;
 begin
@@ -131,7 +149,169 @@ begin
   AssertTrue(FileExists(Path));
 end;
 
+{ TFileOperationTests }
+
+procedure TFileOperationTests.SetUp;
+begin
+  FRoot := UniqueTempDir('nik-fs-ops');
+  EnsureDirExists(FRoot);
+end;
+
+procedure TFileOperationTests.TearDown;
+begin
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+function TFileOperationTests.CountEntries(const Dir: string): Integer;
+var
+  Rec: TSearchRec;
+begin
+  Result := 0;
+  if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, Rec) = 0 then
+  begin
+    repeat
+      if (Rec.Name <> '.') and (Rec.Name <> '..') then
+        Inc(Result);
+    until FindNext(Rec) <> 0;
+    FindClose(Rec);
+  end;
+end;
+
+procedure TFileOperationTests.TestWriteFileReplacesAtomically;
+var
+  Target: string;
+begin
+  Target := JoinPath(FRoot, 'config.json');
+  WriteFileTextUtf8(Target, 'first');
+  WriteFileTextUtf8(Target, 'second and longer');
+  AssertEquals('second write replaces the content', 'second and longer', ReadFileTextUtf8(Target));
+  WriteFileTextUtf8(Target, 'x');
+  AssertEquals('a shorter write leaves nothing of the old content', 'x', ReadFileTextUtf8(Target));
+  WriteFileTextUtf8(Target, '');
+  AssertEquals('an empty write empties the file', '', ReadFileTextUtf8(Target));
+  AssertEquals('no temporary file is left behind', 1, CountEntries(FRoot));
+  WriteFileTextUtf8(JoinPath(JoinPath(FRoot, 'sub'), 'new.txt'), 'in a new directory');
+  AssertEquals('missing directories are created', 'in a new directory',
+    ReadFileTextUtf8(JoinPath(JoinPath(FRoot, 'sub'), 'new.txt')));
+end;
+
+procedure TFileOperationTests.TestMoveDirectoryFailsFastOnPermanentErrors;
+var
+  Src, Dest, Msg: string;
+  Started: QWord;
+begin
+  Src := JoinPath(FRoot, 'src');
+  Dest := JoinPath(FRoot, 'dest');
+  EnsureDirExists(Src);
+  EnsureDirExists(Dest);
+  WriteFileTextUtf8(JoinPath(Src, 'a.txt'), 'a');
+  WriteFileTextUtf8(JoinPath(Dest, 'b.txt'), 'b');
+
+  // The destination exists and is not empty: retrying cannot help, so the error must come at once
+  // and carry the reason from the operating system.
+  Started := GetTickCount64;
+  Msg := '';
+  try
+    MoveDirectoryAtomic(Src, Dest);
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  AssertTrue('move onto an existing directory fails: ' + Msg, Pos('Failed to move directory', Msg) > 0);
+  AssertTrue('a permanent move failure is reported without retrying for seconds', GetTickCount64 - Started < 1500);
+
+  DeleteDirectoryRecursive(Dest);
+  MoveDirectoryAtomic(Src, Dest);
+  AssertTrue('a normal move still works', FileExists(JoinPath(Dest, 'a.txt')) and (not DirectoryExists(Src)));
+end;
+
+procedure TFileOperationTests.TestDeleteDoesNotFollowDirectoryLinks;
+var
+  Root, Victim, Link: string;
+  {$IFDEF WINDOWS}
+  Proc: TProcess;
+  {$ENDIF}
+begin
+  Root := JoinPath(FRoot, 'root');
+  Victim := JoinPath(FRoot, 'victim');
+  Link := JoinPath(Root, 'link');
+  EnsureDirExists(Root);
+  EnsureDirExists(Victim);
+  WriteFileTextUtf8(JoinPath(Victim, 'keep.txt'), 'keep me');
+  WriteFileTextUtf8(JoinPath(Root, 'own.txt'), 'own');
+
+  {$IFDEF WINDOWS}
+  Proc := TProcess.Create(nil);
+  try
+    Proc.Executable := 'cmd.exe';
+    Proc.Parameters.Add('/c');
+    Proc.Parameters.Add('mklink');
+    Proc.Parameters.Add('/J');
+    Proc.Parameters.Add(Link);
+    Proc.Parameters.Add(Victim);
+    Proc.Options := [poWaitOnExit, poNoConsole];
+    Proc.Execute;
+    AssertEquals('junction was created', 0, Proc.ExitStatus);
+  finally
+    Proc.Free;
+  end;
+  {$ELSE}
+  AssertEquals('directory symlink was created', 0, fpSymlink(PChar(Victim), PChar(Link)));
+  {$ENDIF}
+
+  AssertTrue('the link resolves to the victim directory', DirectoryExists(Link));
+  DeleteDirectoryRecursive(Root);
+  AssertFalse('the tree with the link is removed', DirectoryExists(Root));
+  AssertTrue('the link target and its files are not touched', FileExists(JoinPath(Victim, 'keep.txt')));
+end;
+
+procedure TFileOperationTests.TestCopyDirectoryRecursive;
+var
+  Src, Dest: string;
+begin
+  Src := JoinPath(FRoot, 'src');
+  Dest := JoinPath(FRoot, 'copy');
+  WriteFileTextUtf8(JoinPath(Src, 'a.txt'), 'alpha');
+  WriteFileTextUtf8(JoinPath(JoinPath(Src, 'sub'), 'b.txt'), 'beta');
+  EnsureDirExists(JoinPath(Src, 'empty'));
+  CopyDirectoryRecursive(Src, Dest);
+  AssertEquals('alpha', ReadFileTextUtf8(JoinPath(Dest, 'a.txt')));
+  AssertEquals('beta', ReadFileTextUtf8(JoinPath(JoinPath(Dest, 'sub'), 'b.txt')));
+  AssertTrue('empty directories are copied', DirectoryExists(JoinPath(Dest, 'empty')));
+  AssertTrue('the source stays', FileExists(JoinPath(Src, 'a.txt')));
+end;
+
+procedure TFileOperationTests.TestReadStripsUtf8Bom;
+var
+  Path: string;
+  Stream: TFileStream;
+  Bytes: RawByteString;
+begin
+  AssertEquals('text', StripUtf8Bom(#$EF#$BB#$BF'text'));
+  AssertEquals('text without BOM stays', 'text', StripUtf8Bom('text'));
+  AssertEquals('', StripUtf8Bom(''));
+
+  Path := JoinPath(FRoot, 'bom.yaml');
+  Bytes := #$EF#$BB#$BF'name: x'#13#10;
+  Stream := TFileStream.Create(Path, fmCreate);
+  try
+    Stream.WriteBuffer(Bytes[1], Length(Bytes));
+  finally
+    Stream.Free;
+  end;
+  AssertEquals('the BOM is not part of the text, CRLF stays', 'name: x'#13#10, ReadFileTextUtf8(Path));
+end;
+
+procedure TFileOperationTests.TestFileSizeOfMissingFile;
+begin
+  AssertEquals('missing file', 0, GetFileSizeSafe(JoinPath(FRoot, 'missing.bin')));
+  WriteFileTextUtf8(JoinPath(FRoot, 'five.txt'), '12345');
+  AssertEquals(5, GetFileSizeSafe(JoinPath(FRoot, 'five.txt')));
+  AssertEquals('missing directory', 0, GetDirectorySizeSafe(JoinPath(FRoot, 'missing')));
+end;
+
 initialization
   RegisterTest(TDirectorySizeTests);
+  RegisterTest(TFileOperationTests);
   RegisterTest(TFileLockTests);
 end.

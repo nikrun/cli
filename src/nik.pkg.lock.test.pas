@@ -15,6 +15,8 @@ type
     procedure TestLinkEntryHashesLikeAFileWithItsTarget;
     procedure TestSymlinkCountsLikeAFileWithItsTarget;
     procedure TestSymlinkTargetChangesIntegrity;
+    procedure TestLockFileWithApostrophesRoundTrips;
+    procedure TestLockRejectsNonHexRev;
   end;
 
 implementation
@@ -180,6 +182,92 @@ begin
     AssertFalse('pointing a symlink elsewhere changes the integrity', Before = ComputeDirectoryTreeIntegrity(Root));
   finally
     DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TPkgLockTests.TestLockFileWithApostrophesRoundTrips;
+var
+  Dir, Text: string;
+  Pkgs: TLockedPackageArray;
+  Loaded: TLockFile;
+begin
+  Dir := UniqueTempDir('nik-unit-lock');
+  EnsureDirExists(Dir);
+  try
+    SetLength(Pkgs, 2);
+    Pkgs[0] := Default(TLockedPackage);
+    Pkgs[0].Id := 'github.com/o''brien/lib';
+    Pkgs[0].Kind := lpkGit;
+    Pkgs[0].Url := 'https://github.com/o''brien/lib.git';
+    Pkgs[0].Subpath := 'it''s here';
+    Pkgs[0].Version := '1.2.3';
+    Pkgs[0].Rev := StringOfChar('a', 40);
+    Pkgs[0].Integrity := 'sha256-' + StringOfChar('b', 64);
+    Pkgs[1] := Default(TLockedPackage);
+    Pkgs[1].Id := '*odd # id';
+    Pkgs[1].Kind := lpkArchive;
+    Pkgs[1].Url := 'https://example.com/d''arcy.zip';
+    Pkgs[1].Sha256 := StringOfChar('c', 64);
+
+    Text := FormatLockFileText(Pkgs);
+    WriteFileTextUtf8(JoinPath(Dir, NIK_LOCK_FILENAME), Text);
+
+    Loaded := LoadLockFile(Dir);
+    AssertEquals('both lock entries load', 2, Length(Loaded.Packages));
+    AssertTrue('loaded lock matches the written packages', LockedPackageSetsMatch(Loaded.Packages, Pkgs));
+  finally
+    DeleteDirectoryRecursive(Dir);
+  end;
+end;
+
+function GitLockText(const Rev: string): string;
+begin
+  Result := 'lockVersion: 1'#10 +
+    'packages:'#10 +
+    '  - id: example.com/lib'#10 +
+    '    kind: git'#10 +
+    '    url: https://example.com/lib.git'#10 +
+    '    rev: ''' + Rev + ''''#10 +
+    '    integrity: sha256-' + StringOfChar('b', 64) + #10;
+end;
+
+function LoadLockError(const Dir: string): string;
+begin
+  Result := '';
+  try
+    LoadLockFile(Dir);
+  except
+    on E: ENikError do
+      Result := E.Message;
+  end;
+end;
+
+procedure TPkgLockTests.TestLockRejectsNonHexRev;
+var
+  Dir, Msg: string;
+  Loaded: TLockFile;
+begin
+  Dir := UniqueTempDir('nik-unit-rev');
+  EnsureDirExists(Dir);
+  try
+    WriteFileTextUtf8(JoinPath(Dir, NIK_LOCK_FILENAME), GitLockText(StringOfChar('a', 40)));
+    Loaded := LoadLockFile(Dir);
+    AssertTrue('hex rev loads', (Length(Loaded.Packages) = 1) and (Loaded.Packages[0].Rev = StringOfChar('a', 40)));
+
+    // 40 characters, so a plain length check would let it through
+    WriteFileTextUtf8(JoinPath(Dir, NIK_LOCK_FILENAME), GitLockText('--upload-pack=' + StringOfChar('x', 26)));
+    Msg := LoadLockError(Dir);
+    AssertTrue('git option as rev: ' + Msg, Pos('hexadecimal', Msg) > 0);
+
+    WriteFileTextUtf8(JoinPath(Dir, NIK_LOCK_FILENAME), GitLockText('..\..\..\..\..\..\..\..\..\..\..\..\x'));
+    Msg := LoadLockError(Dir);
+    AssertTrue('path traversal as rev: ' + Msg, Pos('hexadecimal', Msg) > 0);
+
+    WriteFileTextUtf8(JoinPath(Dir, NIK_LOCK_FILENAME), GitLockText(StringOfChar('g', 40)));
+    Msg := LoadLockError(Dir);
+    AssertTrue('non-hex letters as rev: ' + Msg, Pos('hexadecimal', Msg) > 0);
+  finally
+    DeleteDirectoryRecursive(Dir);
   end;
 end;
 

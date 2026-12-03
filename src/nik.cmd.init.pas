@@ -13,6 +13,15 @@ procedure AddInitCommand(Root: TCommand);
   that is never a reserved word and, for libraries and packages, never a standard unit name. }
 function DeriveStarterIdentifier(AKind: TManifestKind; const AProjectName: string): string;
 
+{ The nik.yaml `nik init` writes: name, entry and FPC version plus the defaults of the template. }
+function RenderInitializedManifestYaml(AKind: TManifestKind;
+  const AProjectName, AEntryRelPath, AFpcVersion: string;
+  AHasTemplate: Boolean; const ATemplate: TParsedTemplate): string;
+
+{ The starter program, library or unit `nik init` writes. }
+function RenderStarterPascalSource(Kind: TManifestKind;
+  const PasIdent, ProjectName, Mode: string): string;
+
 implementation
 
 uses
@@ -195,7 +204,7 @@ begin
   Result :=
     ABuild.HasMode or ABuild.HasLongStrings or ABuild.HasCOperators or ABuild.HasModeSwitches or
     ABuild.HasSubsystem or ABuild.HasPic or ABuild.HasCpuType or ABuild.HasFpuType or ABuild.HasStackSize or
-    ABuild.HasUnitPaths or ABuild.HasIncludePaths or ABuild.HasLibraryPaths or
+    ABuild.HasUnitPaths or ABuild.HasIncludePaths or ABuild.HasIncludePathsFromUnitPaths or ABuild.HasLibraryPaths or
     ABuild.HasObjectPaths or ABuild.HasResourcePaths or
     ABuild.HasDefines or ABuild.HasUndefines or
     ABuild.HasDebugInfo or ABuild.HasHeaptrc or ABuild.HasAssertions or ABuild.HasChecks or
@@ -264,6 +273,8 @@ begin
 
   if ABuild.HasIncludePaths then
     ALines.Add(SubIndent + 'includePaths: ' + FormatYamlInlineList(ABuild.IncludePaths));
+  if ABuild.HasIncludePathsFromUnitPaths then
+    ALines.Add(SubIndent + 'includePathsFromUnitPaths: ' + FormatYamlBool(ABuild.IncludePathsFromUnitPaths));
   if ABuild.HasLibraryPaths then
     ALines.Add(SubIndent + 'libraryPaths: ' + FormatYamlInlineList(ABuild.LibraryPaths));
   if ABuild.HasObjectPaths then

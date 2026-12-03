@@ -1,0 +1,267 @@
+unit nikrun.lsp.types.test;
+
+{$mode objfpc}{$H+}
+
+{ fpcunit tests for the LSP value types and their JSON codecs: request ids, positions and ranges,
+  diagnostics, hover, initialize parameters, content changes, file events and the lenient getters. }
+
+interface
+
+uses
+  SysUtils, fpcunit, testregistry;
+
+type
+  TLspTypesTests = class(TTestCase)
+  published
+    procedure TestIds;
+    procedure TestIdJson;
+    procedure TestPositionsAndRanges;
+    procedure TestDiagnosticJson;
+    procedure TestHoverJson;
+    procedure TestInitializeParams;
+    procedure TestContentChanges;
+    procedure TestFileEvents;
+    procedure TestLenientGetters;
+  end;
+
+implementation
+
+uses
+  fpjson, jsonparser, nikrun.lsp.types;
+
+function ParseObject(const Text: string): TJSONObject;
+begin
+  Result := TJSONObject(GetJSON(Text));
+end;
+
+function ParseArray(const Text: string): TJSONArray;
+begin
+  Result := TJSONArray(GetJSON(Text));
+end;
+
+procedure TLspTypesTests.TestIds;
+begin
+  AssertTrue(TLspId.NullId.IsEmpty);
+  AssertFalse(TLspId.FromInt(0).IsEmpty);
+  AssertEquals('null', TLspId.NullId.ToKeyString);
+  AssertEquals('i:42', TLspId.FromInt(42).ToKeyString);
+  AssertEquals('s:42', TLspId.FromString('42').ToKeyString);
+  AssertTrue(TLspId.FromInt(42).EqualsId(TLspId.FromInt(42)));
+  AssertFalse('an integer is no string', TLspId.FromInt(42).EqualsId(TLspId.FromString('42')));
+  AssertFalse(TLspId.FromString('a').EqualsId(TLspId.FromString('A')));
+  AssertTrue(TLspId.NullId.EqualsId(TLspId.NullId));
+end;
+
+procedure TLspTypesTests.TestIdJson;
+var
+  Data: TJSONData;
+  Id: TLspId;
+begin
+  Data := LspIdToJson(TLspId.FromInt(9007199254740993));
+  try
+    AssertEquals('64-bit ids survive', '9007199254740993', Data.AsJSON);
+    Id := JsonToLspId(Data);
+    AssertEquals(9007199254740993, Id.IntValue);
+  finally
+    Data.Free;
+  end;
+  Data := LspIdToJson(TLspId.FromString('x'));
+  try
+    AssertEquals('"x"', Data.AsJSON);
+  finally
+    Data.Free;
+  end;
+  Data := LspIdToJson(TLspId.NullId);
+  try
+    AssertEquals('null', Data.AsJSON);
+    AssertTrue(JsonToLspId(Data).IsEmpty);
+  finally
+    Data.Free;
+  end;
+  AssertTrue('a missing id is null', JsonToLspId(nil).IsEmpty);
+end;
+
+procedure TLspTypesTests.TestPositionsAndRanges;
+var
+  Obj: TJSONObject;
+  Range: TLspRange;
+begin
+  Range := TLspRange.SingleLine(3, 4, 9);
+  Obj := RangeToJson(Range);
+  try
+    AssertEquals('{ "start" : { "line" : 3, "character" : 4 }, "end" : { "line" : 3, "character" : 9 } }', Obj.AsJSON);
+    Range := JsonToRange(Obj);
+    AssertEquals(3, Range.EndPos.Line);
+    AssertEquals(9, Range.EndPos.Character);
+  finally
+    Obj.Free;
+  end;
+  Obj := ParseObject('{"line":-2,"character":"x"}');
+  try
+    AssertEquals('negative lines become 0', 0, JsonToPosition(Obj).Line);
+    AssertEquals('a wrong type becomes 0', 0, JsonToPosition(Obj).Character);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TLspTypesTests.TestDiagnosticJson;
+var
+  Diag: TLspDiagnostic;
+  Obj: TJSONObject;
+begin
+  Diag := Default(TLspDiagnostic);
+  Diag.Range := TLspRange.SingleLine(0, 0, 1);
+  Diag.Message := 'm';
+  Obj := DiagnosticToJson(Diag);
+  try
+    AssertEquals('only what is set',
+      '{ "range" : { "start" : { "line" : 0, "character" : 0 }, "end" : { "line" : 0, "character" : 1 } }, ' +
+      '"message" : "m" }', Obj.AsJSON);
+  finally
+    Obj.Free;
+  end;
+  Diag.Severity := ldsWarning;
+  Diag.HasCode := True;
+  Diag.IntCode := 5025;
+  Diag.Source := 'fpc';
+  Obj := DiagnosticToJson(Diag);
+  try
+    AssertEquals(2, Obj.Integers['severity']);
+    AssertEquals(5025, Obj.Integers['code']);
+    AssertEquals('fpc', Obj.Strings['source']);
+  finally
+    Obj.Free;
+  end;
+  Diag.StrCode := 'E1';
+  Obj := DiagnosticToJson(Diag);
+  try
+    AssertEquals('a text code wins', 'E1', Obj.Strings['code']);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TLspTypesTests.TestHoverJson;
+var
+  Hover: TLspHover;
+  Data: TJSONData;
+begin
+  Hover := Default(TLspHover);
+  Data := HoverToJson(Hover);
+  try
+    AssertTrue('no hover is null', Data.JSONType = jtNull);
+  finally
+    Data.Free;
+  end;
+  Hover.HasValue := True;
+  Hover.Markdown := '**x**';
+  Data := HoverToJson(Hover);
+  try
+    AssertEquals('{ "contents" : { "kind" : "markdown", "value" : "**x**" } }', Data.AsJSON);
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TLspTypesTests.TestInitializeParams;
+var
+  Obj: TJSONObject;
+  Params: TLspInitializeParams;
+begin
+  Obj := ParseObject('{"processId":42,"clientInfo":{"name":"vscode","version":"1.99"},' +
+    '"rootUri":"file:///c:/p","workspaceFolders":[{"uri":"file:///c:/p","name":"p"},7],' +
+    '"initializationOptions":{"a":1}}');
+  try
+    Params := JsonToInitializeParams(Obj);
+    AssertTrue(Params.ProcessId.HasValue);
+    AssertEquals(42, Params.ProcessId.Value);
+    AssertEquals('vscode', Params.ClientName);
+    AssertEquals('1.99', Params.ClientVersion);
+    AssertEquals('file:///c:/p', Params.RootUri);
+    AssertEquals('trace defaults to off', 'off', Params.Trace);
+    AssertEquals('entries that are no object are skipped', 1, Length(Params.WorkspaceFolders));
+    AssertEquals('p', Params.WorkspaceFolders[0].Name);
+    AssertEquals('{ "a" : 1 }', Params.InitializationOptionsJson);
+  finally
+    Obj.Free;
+  end;
+  Obj := ParseObject('{"processId":null,"initializationOptions":null}');
+  try
+    Params := JsonToInitializeParams(Obj);
+    AssertFalse(Params.ProcessId.HasValue);
+    AssertEquals('', Params.InitializationOptionsJson);
+  finally
+    Obj.Free;
+  end;
+  AssertEquals('nil gives defaults', '', JsonToInitializeParams(nil).RootUri);
+end;
+
+procedure TLspTypesTests.TestContentChanges;
+var
+  Arr: TJSONArray;
+  Changes: TLspContentChangeArray;
+begin
+  Arr := ParseArray('[{"text":"whole"},"skip",{"range":{"start":{"line":1,"character":2},' +
+    '"end":{"line":1,"character":5}},"text":"part"}]');
+  try
+    Changes := JsonToContentChanges(Arr);
+    AssertEquals(2, Length(Changes));
+    AssertFalse('the whole document', Changes[0].HasRange);
+    AssertEquals('whole', Changes[0].Text);
+    AssertTrue(Changes[1].HasRange);
+    AssertEquals(2, Changes[1].Range.StartPos.Character);
+    AssertEquals('part', Changes[1].Text);
+  finally
+    Arr.Free;
+  end;
+  AssertEquals(0, Length(JsonToContentChanges(nil)));
+end;
+
+procedure TLspTypesTests.TestFileEvents;
+var
+  Arr: TJSONArray;
+  Events: TLspFileEventArray;
+begin
+  Arr := ParseArray('[{"uri":"file:///a","type":1},{"uri":"","type":3},{"uri":"file:///b","type":3},' +
+    '{"uri":"file:///c","type":9},{"uri":"file:///d"}]');
+  try
+    Events := JsonToFileEvents(Arr);
+    AssertEquals('an event without uri is dropped', 4, Length(Events));
+    AssertTrue(Events[0].ChangeType = lfctCreated);
+    AssertEquals('file:///b', Events[1].Uri);
+    AssertTrue(Events[1].ChangeType = lfctDeleted);
+    AssertTrue('an unknown type is a change', Events[2].ChangeType = lfctChanged);
+    AssertTrue('a missing type is a change', Events[3].ChangeType = lfctChanged);
+  finally
+    Arr.Free;
+  end;
+end;
+
+procedure TLspTypesTests.TestLenientGetters;
+var
+  Obj: TJSONObject;
+begin
+  Obj := ParseObject('{"s":"x","n":5,"b":true,"o":{},"a":[],"z":null}');
+  try
+    AssertEquals('x', JsonGetStr(Obj, 's'));
+    AssertEquals('a number is no string', 'def', JsonGetStr(Obj, 'n', 'def'));
+    AssertEquals('null gives the default', 'def', JsonGetStr(Obj, 'z', 'def'));
+    AssertEquals(5, JsonGetInt(Obj, 'n'));
+    AssertEquals(-1, JsonGetInt(Obj, 's', -1));
+    AssertTrue(JsonGetBool(Obj, 'b'));
+    AssertTrue(JsonGetBool(Obj, 'missing', True));
+    AssertNotNull(JsonGetObj(Obj, 'o'));
+    AssertNull(JsonGetObj(Obj, 'a'));
+    AssertNotNull(JsonGetArr(Obj, 'a'));
+    AssertNull(JsonGetArr(Obj, 'o'));
+    AssertEquals('a nil object gives the default', 'd', JsonGetStr(nil, 's', 'd'));
+    AssertNull(JsonGetObj(nil, 'o'));
+  finally
+    Obj.Free;
+  end;
+end;
+
+initialization
+  RegisterTest(TLspTypesTests);
+end.

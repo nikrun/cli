@@ -28,6 +28,23 @@ type
     procedure TestCaseOfDirectoriesFollowsThePlatform;
   end;
 
+  TSafePathTests = class(TTestCase)
+  published
+    procedure TestSafePathSegments;
+    procedure TestSafeRelativePaths;
+  end;
+
+  TPathHelperTests = class(TTestCase)
+  protected
+    procedure TearDown; override;
+  published
+    procedure TestJoinPath;
+    procedure TestIsAbsolutePath;
+    procedure TestResolveRelativePath;
+    procedure TestSeparatorNormalization;
+    procedure TestHomeOverrideDecidesTheNikrunDirectories;
+  end;
+
 implementation
 
 procedure TManifestInDirTests.SetUp;
@@ -89,8 +106,110 @@ begin
   {$ENDIF}
 end;
 
+procedure TSafePathTests.TestSafePathSegments;
+begin
+  AssertTrue('regular sdk id is a safe segment', IsSafePathSegment('nikrun-fpc-sdk-3.2.2-0d122c49-x86_64-win64'));
+  AssertTrue('file name is a safe segment', IsSafePathSegment('sdk.zip'));
+  AssertTrue('inner space is allowed', IsSafePathSegment('my sdk'));
+  AssertFalse('empty segment', IsSafePathSegment(''));
+  AssertFalse('dot segment', IsSafePathSegment('.'));
+  AssertFalse('dot-dot segment', IsSafePathSegment('..'));
+  AssertFalse('dots-only segment', IsSafePathSegment('...'));
+  AssertFalse('slash in segment', IsSafePathSegment('a/b'));
+  AssertFalse('backslash in segment', IsSafePathSegment('a\b'));
+  AssertFalse('parent traversal in segment', IsSafePathSegment('../x'));
+  AssertFalse('drive colon in segment', IsSafePathSegment('C:'));
+  AssertFalse('alternate data stream in segment', IsSafePathSegment('a:stream'));
+  AssertFalse('leading blank', IsSafePathSegment(' lead'));
+  AssertFalse('wildcard', IsSafePathSegment('a*b'));
+  AssertFalse('control character', IsSafePathSegment('a'#10'b'));
+end;
+
+procedure TSafePathTests.TestSafeRelativePaths;
+begin
+  AssertTrue('plain relative path', IsSafeRelativePath('bin/x86_64-win64'));
+  AssertTrue('backslash relative path', IsSafeRelativePath('bin\x86_64-win64\fpc.exe'));
+  AssertTrue('dot-prefixed relative path', IsSafeRelativePath('./source/rtl'));
+  AssertFalse('empty path', IsSafeRelativePath(''));
+  AssertFalse('leading parent segment', IsSafeRelativePath('../x'));
+  AssertFalse('parent segment in the middle', IsSafeRelativePath('a/../../x'));
+  AssertFalse('backslash parent segment', IsSafeRelativePath('a\..\x'));
+  AssertFalse('rooted path', IsSafeRelativePath('/etc/passwd'));
+  AssertFalse('rooted backslash path', IsSafeRelativePath('\Windows'));
+  AssertFalse('drive path', IsSafeRelativePath('C:\Windows'));
+  AssertFalse('drive-relative path', IsSafeRelativePath('C:Windows'));
+  AssertFalse('control character', IsSafeRelativePath('bin/a'#9'b'));
+end;
+
+procedure TPathHelperTests.TearDown;
+begin
+  SetNikrunHomeOverride('');
+end;
+
+procedure TPathHelperTests.TestJoinPath;
+const
+  S = DirectorySeparator;
+begin
+  AssertEquals('a' + S + 'b', JoinPath('a', 'b'));
+  AssertEquals('trailing separator of the base', 'a' + S + 'b', JoinPath('a/', 'b'));
+  AssertEquals('leading separators of the relative part', 'a' + S + 'b', JoinPath('a', '//b'));
+  AssertEquals('separators are made native', 'a' + S + 'b' + S + 'c', JoinPath('a\b', 'c'));
+  AssertEquals('empty base', 'x' + S + 'y', JoinPath('', 'x/y'));
+  AssertEquals('empty relative part', 'x' + S + 'y', JoinPath('x\y', ''));
+end;
+
+procedure TPathHelperTests.TestIsAbsolutePath;
+begin
+  AssertTrue(IsAbsolutePath('/usr/lib'));
+  AssertTrue(IsAbsolutePath('\Windows'));
+  AssertTrue(IsAbsolutePath('C:\x'));
+  AssertTrue(IsAbsolutePath('d:/x'));
+  AssertTrue('surrounding blanks are ignored', IsAbsolutePath('  /x'));
+  AssertFalse(IsAbsolutePath(''));
+  AssertFalse(IsAbsolutePath('src/x.pas'));
+  AssertFalse('a digit is no drive letter', IsAbsolutePath('1:x'));
+end;
+
+procedure TPathHelperTests.TestResolveRelativePath;
+var
+  Base: string;
+begin
+  Base := ExpandFileName(GetTempDir(False));
+  AssertEquals('empty path stays the base', Base, ResolveRelativePath(Base, '  '));
+  AssertEquals(ExpandFileName(JoinPath(Base, 'src')), ResolveRelativePath(Base, 'src'));
+  AssertEquals('dot segments are resolved', ExpandFileName(JoinPath(Base, 'b')), ResolveRelativePath(Base, 'a/../b'));
+  {$IFDEF WINDOWS}
+  AssertEquals('absolute paths ignore the base', 'C:\other\x', ResolveRelativePath(Base, 'C:/other/x'));
+  {$ELSE}
+  AssertEquals('absolute paths ignore the base', '/other/x', ResolveRelativePath(Base, '/other/x'));
+  {$ENDIF}
+end;
+
+procedure TPathHelperTests.TestSeparatorNormalization;
+begin
+  AssertEquals('a/b/c', NormalizeForwardSlashes('a\b/c'));
+  AssertEquals('a' + DirectorySeparator + 'b' + DirectorySeparator + 'c', NormalizeNativeSeparators('a\b/c'));
+end;
+
+procedure TPathHelperTests.TestHomeOverrideDecidesTheNikrunDirectories;
+var
+  Home: string;
+begin
+  Home := UniqueTempDir('nik-paths-home');
+  SetNikrunHomeOverride('  ' + Home + '  ');
+  AssertEquals(ExpandFileName(Home), GetNikrunHomeDir);
+  AssertEquals(JoinPath(ExpandFileName(Home), 'sdks'), GetNikrunSdksDir);
+  AssertEquals(JoinPath(ExpandFileName(Home), 'cache'), GetNikrunCacheDir);
+  AssertEquals(JoinPath(JoinPath(ExpandFileName(Home), 'cache'), 'pkg'), GetNikrunPkgCacheDir);
+  AssertTrue('the SDK index cache lives below the nikrun home',
+    Pos(ExpandFileName(Home), GetNikrunSdkIndexCacheFile) = 1);
+  AssertFalse('nothing is created', DirectoryExists(Home));
+end;
+
 initialization
   RegisterTest(TManifestInDirTests);
   RegisterTest(TAppendUniqueDirTests);
+  RegisterTest(TSafePathTests);
+  RegisterTest(TPathHelperTests);
 
 end.

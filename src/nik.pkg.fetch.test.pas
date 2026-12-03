@@ -21,6 +21,7 @@ type
     procedure TestShortCommitPinIgnoresRefOfThatName;
     procedure TestRepoLocalGitVariablesAreDropped;
     procedure TestGitDirOfCallerIsNotUsed;
+    procedure TestGitFetchRejectsNonHexCommit;
   end;
 
 implementation
@@ -126,6 +127,34 @@ begin
   Ignore('changes the process environment, Windows only');
 end;
 {$ENDIF}
+
+function EnsureGitPackageError(const Rev: string): string;
+var
+  Resolved, CacheDir, Integrity: string;
+begin
+  Result := '';
+  try
+    EnsureGitPackageCached('https://example.com/lib.git', Rev, '', Resolved, CacheDir, Integrity);
+  except
+    on E: ENikError do
+      Result := E.Message;
+  end;
+end;
+
+procedure TPkgFetchTests.TestGitFetchRejectsNonHexCommit;
+var
+  Resolved, CacheDir, Integrity, Msg: string;
+begin
+  AssertFalse('cache lookup ignores a traversing commit', FindCachedGitPackageDir('https://example.com/lib.git',
+    '..\..\..\x1234567890', Resolved, CacheDir, Integrity));
+  AssertFalse('cache lookup ignores a git option as commit', FindCachedGitPackageDir('https://example.com/lib.git',
+    '--upload-pack=x', Resolved, CacheDir, Integrity));
+
+  Msg := EnsureGitPackageError('--upload-pack=touch-pwned');
+  AssertTrue('fetch with a git option as commit: ' + Msg, Pos('Invalid commit', Msg) > 0);
+  Msg := EnsureGitPackageError('');
+  AssertTrue('fetch with an empty commit: ' + Msg, Pos('Invalid commit', Msg) > 0);
+end;
 
 initialization
   RegisterTest(TPkgFetchTests);

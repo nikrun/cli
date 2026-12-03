@@ -25,6 +25,18 @@ type
     procedure TestFlowMappingErrorDoesNotLeak;
   end;
 
+  { Quotes inside plain scalars, tabs, integers, anchors, nesting depth and the scalar writer. }
+  TYamlScalarTests = class(TTestCase)
+  published
+    procedure TestApostropheInsidePlainScalar;
+    procedure TestRealQuotesStillWork;
+    procedure TestTabsOnlyBreakRealContent;
+    procedure TestAsInteger;
+    procedure TestAnchorsAliasesAndTagsAreRejected;
+    procedure TestFlowNestingIsBounded;
+    procedure TestScalarWriterRoundTrip;
+  end;
+
 implementation
 
 function ParseError(const Text: string): string;
@@ -332,6 +344,162 @@ begin
     Int64(After) - Int64(Before) < 1024);
 end;
 
+{ TYamlScalarTests }
+
+procedure AssertParseErrorWith(const Text, Part, Context: string);
+var
+  Msg: string;
+begin
+  Msg := ParseError(Text);
+  TAssert.AssertTrue(Context + ': parse error expected', Msg <> '');
+  TAssert.AssertTrue(Context + ': message "' + Msg + '" should contain "' + Part + '"', Pos(Part, Msg) > 0);
+end;
+
+procedure TYamlScalarTests.TestApostropheInsidePlainScalar;
+var
+  Root, Authors: TYamlNode;
+begin
+  AssertEquals('apostrophe in plain value', 'Don''t panic', ScalarAt('description: Don''t panic', 'description'));
+  AssertEquals('double quotes inside plain value', 'say "hi" there', ScalarAt('description: say "hi" there', 'description'));
+  AssertEquals('comment after apostrophe', 'it''s fine', ScalarAt('description: it''s fine # trailing comment', 'description'));
+  AssertEquals('apostrophes after blanks', 'rock ''n'' roll', ScalarAt('a: x'#10'description: rock ''n'' roll', 'description'));
+
+  Root := ParseYamlText('authors: [Tino O''Brien, "Dan, Jr.", ''Zoe''''s'']', 'test.yaml');
+  try
+    Authors := Root.Find('authors');
+    AssertTrue('flow sequence with apostrophe has 3 items',
+      (Authors <> nil) and (Authors.Kind = ynkSequence) and (Authors.Count = 3));
+    AssertEquals('flow item with apostrophe', 'Tino O''Brien', Authors.GetItem(0).ScalarValue);
+    AssertEquals('quoted flow item keeps comma', 'Dan, Jr.', Authors.GetItem(1).ScalarValue);
+    AssertEquals('single-quoted flow item with doubled apostrophe', 'Zoe''s', Authors.GetItem(2).ScalarValue);
+  finally
+    Root.Free;
+  end;
+
+  Root := ParseYamlText('people:'#10'  - Tino O''Brien'#10'  - ''quoted # not a comment'''#10'  - name: D''Arcy', 'test.yaml');
+  try
+    Authors := Root.Find('people');
+    AssertTrue('block sequence has 3 items', (Authors <> nil) and (Authors.Count = 3));
+    AssertEquals('block item with apostrophe', 'Tino O''Brien', Authors.GetItem(0).ScalarValue);
+    AssertEquals('quoted block item keeps hash', 'quoted # not a comment', Authors.GetItem(1).ScalarValue);
+    AssertEquals('mapping item with apostrophe', 'D''Arcy', Authors.GetItem(2).Find('name').ScalarValue);
+  finally
+    Root.Free;
+  end;
+
+  Root := ParseYamlText('m: {who: O''Neil, "k": ''v''}', 'test.yaml');
+  try
+    AssertEquals('flow mapping value with apostrophe', 'O''Neil', Root.Find('m').Find('who').ScalarValue);
+    AssertEquals('flow mapping quoted key and value', 'v', Root.Find('m').Find('k').ScalarValue);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TYamlScalarTests.TestRealQuotesStillWork;
+begin
+  AssertEquals('single-quoted with doubled apostrophe', 'it''s', ScalarAt('k: ''it''''s''', 'k'));
+  AssertEquals('double-quoted keeps hash', 'x # y', ScalarAt('k: "x # y"', 'k'));
+  AssertEquals('single-quoted keeps hash, comment stripped', 'x # y', ScalarAt('k: ''x # y'' # comment', 'k'));
+  AssertEquals('double-quoted key', 'v', ScalarAt('"quoted key": v', 'quoted key'));
+  AssertEquals('escapes in double quotes', 'a'#9'b'#10, ScalarAt('k: "a\tb\n"', 'k'));
+  AssertParseErrorWith('k: ''oops', 'Unterminated quoted string', 'unterminated single quote');
+  AssertParseErrorWith('k: "oops', 'Unterminated quoted string', 'unterminated double quote');
+  AssertParseErrorWith('k: [''oops, b]', 'Unterminated', 'unterminated quote in flow sequence');
+end;
+
+procedure TYamlScalarTests.TestTabsOnlyBreakRealContent;
+begin
+  AssertEquals('tab-only blank line', '2', ScalarAt('a: 1'#10#9#10'b: 2', 'b'));
+  AssertEquals('tab-indented comment line', '2', ScalarAt('a: 1'#10#9'# comment'#10'b: 2', 'b'));
+  AssertParseErrorWith('a:'#10#9'b: 2', 'Tab characters are not allowed', 'tab-indented content');
+end;
+
+procedure TYamlScalarTests.TestAsInteger;
+
+  procedure CheckInt(const Value: string; ExpectOk: Boolean; Expected: Integer);
+  var
+    Root: TYamlNode;
+    N: Integer;
+  begin
+    Root := ParseYamlText('k: ' + Value, 'test.yaml');
+    try
+      N := 0;
+      TAssert.AssertEquals('AsInteger(' + Value + ') acceptance', ExpectOk, Root.Find('k').AsInteger(N));
+      if ExpectOk then
+        TAssert.AssertEquals('AsInteger(' + Value + ') value', Expected, N);
+    finally
+      Root.Free;
+    end;
+  end;
+
+begin
+  CheckInt('17', True, 17);
+  CheckInt('-3', True, -3);
+  CheckInt('+5', True, 5);
+  CheckInt('0', True, 0);
+  CheckInt('$FF', False, 0);
+  CheckInt('0x1', False, 0);
+  CheckInt('%101', False, 0);
+  CheckInt('1.5', False, 0);
+  CheckInt('-', False, 0);
+  CheckInt('12abc', False, 0);
+  CheckInt('''17''', False, 0);
+end;
+
+procedure TYamlScalarTests.TestAnchorsAliasesAndTagsAreRejected;
+begin
+  AssertParseErrorWith('k: *main', 'anchors, aliases and tags are not supported', 'alias');
+  AssertParseErrorWith('k: &anchor value', 'anchors, aliases and tags are not supported', 'anchor');
+  AssertParseErrorWith('k: !!str 5', 'anchors, aliases and tags are not supported', 'tag');
+  AssertEquals('quoted alias-like text stays literal', '*main', ScalarAt('k: ''*main''', 'k'));
+  AssertEquals('indicator characters inside a scalar', 'a*b&c!d', ScalarAt('k: a*b&c!d', 'k'));
+end;
+
+procedure TYamlScalarTests.TestFlowNestingIsBounded;
+begin
+  AssertEquals('moderate flow nesting parses', '', ParseError('k: ' + StringOfChar('[', 10) + StringOfChar(']', 10)));
+  AssertParseErrorWith('k: ' + StringOfChar('[', 5000) + StringOfChar(']', 5000), 'nested too deeply', 'deep flow nesting');
+end;
+
+procedure TYamlScalarTests.TestScalarWriterRoundTrip;
+const
+  Samples: array[0..30] of string = (
+    'plain', 'Don''t', 'it''s a "test"', 'a: b', 'a:b', 'foo:', ':', ': x', '# c', 'x #y', 'x#y',
+    '-', '- a', '-a', '?', '? a', 'null', 'Null', '~', '', ' lead', 'trail ', 'tab'#9'inside', #9'lead',
+    'line'#10'break', 'cr'#13'x', '"q"', '''q''', 'back\slash', '*x', '&x');
+  More: array[0..9] of string = (
+    '!x', '@x', '%x', '|x', '>x', 'a,b', '[x]', '{y}', 'https://github.com/o/r.git', 'C:\Users\x\y');
+
+  procedure RoundTrip(const Value: string);
+  var
+    Written: string;
+  begin
+    if YamlPlainScalarSafe(Value) then
+      Written := Value
+    else
+      Written := YamlQuoteDouble(Value);
+    TAssert.AssertEquals('round trip of ' + Written, Value, ScalarAt('k: ' + Written, 'k'));
+  end;
+
+var
+  I: Integer;
+begin
+  for I := Low(Samples) to High(Samples) do
+    RoundTrip(Samples[I]);
+  for I := Low(More) to High(More) do
+    RoundTrip(More[I]);
+
+  AssertTrue('URLs stay unquoted', YamlPlainScalarSafe('https://github.com/o/r.git'));
+  AssertTrue('inner apostrophe stays unquoted', YamlPlainScalarSafe('Don''t'));
+  AssertTrue('inner dash stays unquoted', YamlPlainScalarSafe('a-b'));
+  AssertFalse('empty value needs quotes', YamlPlainScalarSafe(''));
+  AssertFalse('null needs quotes', YamlPlainScalarSafe('null'));
+  AssertFalse('colon-space needs quotes', YamlPlainScalarSafe('a: b'));
+  AssertFalse('space-hash needs quotes', YamlPlainScalarSafe('x #y'));
+end;
+
 initialization
   RegisterTest(TYamlTests);
+  RegisterTest(TYamlScalarTests);
 end.

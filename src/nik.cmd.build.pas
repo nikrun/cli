@@ -38,6 +38,9 @@ const
     '- an `https://` URL: a Git repository, or a file or directory inside one, for example ' +
     '`https://github.com/owner/repo/blob/main/app.pas` or `...repo@v1.2.0`';
 
+{ The compiler call as `nik build --verbose` shows it: arguments with blanks or tabs in double quotes. }
+function FormatCommandLine(const AExe: string; const AArgs: TStringArray): string;
+
 procedure AddBuildCommand(Root: TCommand);
 
 implementation
@@ -45,18 +48,6 @@ implementation
 uses
   fpjson, nik.types, nik.term, nik.cli, nik.paths, nik.manifest.types, nik.compiler.types,
   nik.compiler.diag, nik.source;
-
-function FormatDurationSec(ADurationMs: Int64): string;
-var
-  Fmt: TFormatSettings;
-begin
-  Fmt := DefaultFormatSettings;
-  Fmt.DecimalSeparator := '.';
-  if ADurationMs < 1000 then
-    Result := IntToStr(ADurationMs) + ' ms'
-  else
-    Result := FormatFloat('0.00', ADurationMs / 1000.0, Fmt) + ' s';
-end;
 
 function QuoteArgIfNeeded(const AArg: string): string;
 begin
@@ -339,7 +330,7 @@ begin
 
   SummaryParts := Format('%s, %s', [
     FormatByteSize(Res.Compile.OutputSizeBytes),
-    FormatDurationSec(Res.Compile.DurationMs)]);
+    FormatDuration(Res.Compile.DurationMs)]);
   if Res.Compile.ParsedOutput.WarningCount > 0 then
     SummaryParts := SummaryParts + Format(', %d warning(s)', [Res.Compile.ParsedOutput.WarningCount]);
   if HiddenNotes > 0 then

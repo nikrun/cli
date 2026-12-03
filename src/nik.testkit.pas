@@ -6,6 +6,9 @@ unit nik.testkit;
 
 interface
 
+uses
+  Pascaline.Cli.Command;
+
 { Path of a new, not yet existing directory in the system temp directory: Prefix plus a GUID, so that
   parallel test runs never share a directory. }
 function UniqueTempDir(const Prefix: string): string;
@@ -21,10 +24,18 @@ function RunGit(const Dir: string; const Args: array of string): string;
   Home/sdks/fake-sdk, for code that resolves an SDK but runs no compiler. }
 procedure WriteFakeSdk(const Home, FpcVersion: string);
 
+{ Parses Args (without the program name) against the commands below Root. The caller frees the result. }
+function ParseArgs(Root: TCommand; const Args: array of string): TParseResult;
+
+{ A context for calling a command handler directly: output goes to a buffer, plain theme, 80 columns.
+  The caller frees it, and Parsed after it. }
+function NewTestContext(Parsed: TParseResult): TCommandContext;
+
 implementation
 
 uses
-  SysUtils, Classes, Process, nik.paths, nik.fs, nik.platform;
+  SysUtils, Classes, Process, Pascaline.Text, Pascaline.Core.Render, Pascaline.Style.Theme,
+  Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.platform;
 
 function UniqueTempDir(const Prefix: string): string;
 var
@@ -108,6 +119,27 @@ begin
     '"paths":{"binDir":"bin","fpcBinary":"' + PpcRel + '","ppcBinary":"' + PpcRel + '"}}');
   WriteFileTextUtf8(JoinPath(SdkDir, NormalizeNativeSeparators(PpcRel)), 'not a compiler');
   WriteFileTextUtf8(JoinPath(JoinPath(SdkDir, 'bin'), 'fpc.cfg'), '# fake' + LineEnding);
+end;
+
+function ParseArgs(Root: TCommand; const Args: array of string): TParseResult;
+var
+  Lines: TTextLines;
+  I: Integer;
+begin
+  Lines := nil;
+  SetLength(Lines, Length(Args));
+  for I := 0 to High(Args) do
+    Lines[I] := Args[I];
+  Result := ParseCommandLine(Root, Lines);
+end;
+
+function NewTestContext(Parsed: TParseResult): TCommandContext;
+var
+  Options: TRenderOptions;
+begin
+  Options := Default(TRenderOptions);
+  Options.Width := 80;
+  Result := TCommandContext.Create(Parsed, TBufferSink.Create, PlainTheme, Options);
 end;
 
 end.

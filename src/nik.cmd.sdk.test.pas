@@ -1,0 +1,202 @@
+unit nik.cmd.sdk.test;
+
+{$mode objfpc}{$H+}
+
+{ fpcunit tests for the pure parts of 'nik sdk': the sub commands and their aliases, which installed SDKs
+  have a newer build in the index, and the path status of 'nik sdk info'. The commands themselves are
+  covered by test.ps1, the SDK store by nik.sdk.manager.test. }
+
+interface
+
+uses
+  SysUtils, fpcunit, testregistry, nik.types;
+
+type
+  TSdkCommandTests = class(TTestCase)
+  private
+    function Installed(const SdkId, Version, Triplet, Commit: string): TInstalledSdk;
+    function Remote(const SdkId, Version, Triplet, Commit: string): TRemoteSdkEntry;
+  published
+    procedure TestSubCommandsAndAliases;
+    procedure TestArgumentsAndFlags;
+    procedure TestUpdatesAreDetectedPerVersionAndTarget;
+    procedure TestNoIndexMeansNoUpdates;
+    procedure TestPathStatus;
+  end;
+
+implementation
+
+uses
+  Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.term, nik.paths, nik.fs, nik.cmd.sdk, nik.testkit;
+
+function TSdkCommandTests.Installed(const SdkId, Version, Triplet, Commit: string): TInstalledSdk;
+begin
+  Result := Default(TInstalledSdk);
+  Result.Manifest.SdkId := SdkId;
+  Result.Manifest.FpcVersion := Version;
+  Result.Manifest.TargetTriplet := Triplet;
+  Result.Manifest.GitCommit := Commit;
+end;
+
+function TSdkCommandTests.Remote(const SdkId, Version, Triplet, Commit: string): TRemoteSdkEntry;
+begin
+  Result := Default(TRemoteSdkEntry);
+  Result.SdkId := SdkId;
+  Result.FpcVersion := Version;
+  Result.TargetTriplet := Triplet;
+  Result.GitCommit := Commit;
+end;
+
+procedure TSdkCommandTests.TestSubCommandsAndAliases;
+
+  function CommandOf(Root: TCommand; const Args: array of string): string;
+  var
+    Parsed: TParseResult;
+  begin
+    Parsed := ParseArgs(Root, Args);
+    try
+      AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      Result := Parsed.Command.Path;
+    finally
+      Parsed.Free;
+    end;
+  end;
+
+var
+  Root: TCommand;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    AddSdkCommand(Root);
+    AssertEquals('nik sdk list', CommandOf(Root, ['sdk', 'ls']));
+    AssertEquals('nik sdk install', CommandOf(Root, ['sdk', 'i', '3.3.1']));
+    AssertEquals('nik sdk install', CommandOf(Root, ['sdk', 'add', '3.3.1']));
+    AssertEquals('nik sdk update', CommandOf(Root, ['sdk', 'upgrade']));
+    AssertEquals('nik sdk update', CommandOf(Root, ['sdk', 'up']));
+    AssertEquals('nik sdk uninstall', CommandOf(Root, ['sdk', 'rm', '3.3.1']));
+    AssertEquals('nik sdk uninstall', CommandOf(Root, ['sdk', 'remove', '3.3.1']));
+    AssertEquals('nik sdk info', CommandOf(Root, ['sdk', 'status', '3.3.1']));
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TSdkCommandTests.TestArgumentsAndFlags;
+var
+  Root: TCommand;
+  Parsed: TParseResult;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    AddSdkCommand(Root);
+    Parsed := ParseArgs(Root, ['sdk', 'install']);
+    try
+      AssertTrue('install needs a version or path', Parsed.Error = peMissingArgument);
+    finally
+      Parsed.Free;
+    end;
+    Parsed := ParseArgs(Root, ['sdk', 'uninstall']);
+    try
+      AssertTrue('uninstall needs a version', Parsed.Error = peMissingArgument);
+    finally
+      Parsed.Free;
+    end;
+    Parsed := ParseArgs(Root, ['sdk', 'install', './sdk.zip', '-f', '--skip-verify', '--os', 'linux', '--arch',
+      'x86_64', '--index-url', 'file:///c:/mirror/index.json']);
+    try
+      AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertEquals('./sdk.zip', Parsed.Args[0]);
+      AssertTrue(Parsed.GetBool('force'));
+      AssertTrue(Parsed.GetBool('skip-verify'));
+      AssertEquals('linux', Parsed.GetString('os'));
+      AssertEquals('x86_64', Parsed.GetString('arch'));
+      AssertEquals('file:///c:/mirror/index.json', Parsed.GetString('index-url'));
+    finally
+      Parsed.Free;
+    end;
+    Parsed := ParseArgs(Root, ['sdk', 'list', '-r', '--version', '3.2.2', '--no-check', '--json']);
+    try
+      AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertTrue(Parsed.GetBool('remote'));
+      AssertEquals('3.2.2', Parsed.GetString('version'));
+      AssertTrue(Parsed.GetBool('no-check'));
+      AssertTrue(Parsed.GetBool('json'));
+    finally
+      Parsed.Free;
+    end;
+    Parsed := ParseArgs(Root, ['sdk', 'install', '3.3.1', '--json']);
+    try
+      AssertTrue('install has no JSON output', Parsed.Error = peUnknownFlag);
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TSdkCommandTests.TestUpdatesAreDetectedPerVersionAndTarget;
+var
+  Sdks: TInstalledSdkArray;
+  Index: TSdkIndex;
+  Updates: TSdkUpdateCommits;
+begin
+  SetLength(Sdks, 4);
+  Sdks[0] := Installed('a', '3.3.1', 'x86_64-linux', 'aaaaaaaa');
+  Sdks[1] := Installed('b', '3.2.2', 'x86_64-linux', 'bbbbbbbb');
+  Sdks[2] := Installed('c', '3.3.1', 'aarch64-win64', '');
+  Sdks[3] := Installed('d', '3.3.1', 'x86_64-darwin', 'dddddddd');
+  Index := Default(TSdkIndex);
+  SetLength(Index.Sdks, 5);
+  Index.Sdks[0] := Remote('a-new', '3.3.1', 'X86_64-Linux', 'ffffffff');
+  Index.Sdks[1] := Remote('b-renamed', '3.2.2', 'x86_64-linux', 'bbbbbbbb');
+  Index.Sdks[2] := Remote('c-new', '3.3.1', 'aarch64-win64', '');
+  Index.Sdks[3] := Remote('d', '3.3.1', 'x86_64-darwin', 'eeeeeeee');
+  Index.Sdks[4] := Remote('a-other-target', '3.3.1', 'aarch64-linux', '11111111');
+
+  Updates := DetectSdkUpdates(Sdks, Index);
+  AssertEquals('one entry per installed SDK', 4, Length(Updates));
+  AssertEquals('a newer build of the same version and target', 'ffffffff', Updates[0]);
+  AssertEquals('the same commit under another id is no update', '', Updates[1]);
+  AssertEquals('without a commit the sdkId names the build', 'c-new', Updates[2]);
+  AssertEquals('the same sdkId is the installed build', '', Updates[3]);
+end;
+
+procedure TSdkCommandTests.TestNoIndexMeansNoUpdates;
+var
+  Sdks: TInstalledSdkArray;
+  Updates: TSdkUpdateCommits;
+begin
+  SetLength(Sdks, 2);
+  Sdks[0] := Installed('a', '3.3.1', 'x86_64-linux', 'aaaaaaaa');
+  Sdks[1] := Installed('b', '3.2.2', 'x86_64-linux', 'bbbbbbbb');
+  Updates := DetectSdkUpdates(Sdks, Default(TSdkIndex));
+  AssertEquals(2, Length(Updates));
+  AssertEquals('', Updates[0]);
+  AssertEquals('', Updates[1]);
+  AssertEquals('no SDKs, no entries', 0, Length(DetectSdkUpdates(nil, Default(TSdkIndex))));
+end;
+
+procedure TSdkCommandTests.TestPathStatus;
+var
+  Dir: string;
+begin
+  InitTerminal(True);
+  Dir := UniqueTempDir('nik-unit-cmd-sdk');
+  EnsureDirExists(Dir);
+  try
+    WriteFileTextUtf8(JoinPath(Dir, 'fpc.cfg'), '# cfg');
+    AssertEquals(Dir + ' [OK]', FormatPathStatus(Dir, True));
+    AssertEquals(JoinPath(Dir, 'fpc.cfg') + ' [OK]', FormatPathStatus(JoinPath(Dir, 'fpc.cfg'), False));
+    AssertEquals('a file is no directory', JoinPath(Dir, 'fpc.cfg') + ' [MISSING]',
+      FormatPathStatus(JoinPath(Dir, 'fpc.cfg'), True));
+    AssertEquals('a directory is no file', Dir + ' [MISSING]', FormatPathStatus(Dir, False));
+    AssertEquals(JoinPath(Dir, 'units') + ' [MISSING]', FormatPathStatus(JoinPath(Dir, 'units'), True));
+  finally
+    DeleteDirectoryRecursive(Dir);
+  end;
+end;
+
+initialization
+  RegisterTest(TSdkCommandTests);
+end.

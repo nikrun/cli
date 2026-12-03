@@ -24,6 +24,10 @@ type
     procedure TestTemplateVersionIsValidated;
     procedure TestTemplateRootLineIsTemplateKey;
     procedure TestSshArchiveUrlIsRejected;
+    procedure TestManifestRejectsUnsafeName;
+    procedure TestScalarDependencySyntax;
+    procedure TestScalarDependencySyntaxErrors;
+    procedure TestCrlfLineEndings;
   end;
 
 implementation
@@ -227,6 +231,82 @@ begin
     '  dependencies:' + LineEnding +
     '    lib: ssh://git@example.com/team/lib@^1.0.0' + LineEnding);
   AssertEquals('ssh:// Git repositories stay supported', 1, Length(M.Base.Dependencies));
+end;
+
+function ProgramManifestText(const Name: string): string;
+begin
+  Result := 'schemaVersion: 1'#10 +
+    'program:'#10 +
+    '  name: ' + Name + #10 +
+    '  entry: src/main.pas'#10 +
+    '  toolchain:'#10 +
+    '    fpc: 3.2.2'#10;
+end;
+
+procedure TManifestIoTests.TestManifestRejectsUnsafeName;
+begin
+  AssertEquals('a dotted program name parses', 'Acme.Tools', Parse(ProgramManifestText('Acme.Tools')).Base.Name);
+  ExpectManifestError(ProgramManifestText('../../x'), 'Invalid ''program.name''');
+  ExpectManifestError(ProgramManifestText('"a/b"'), 'Invalid ''program.name''');
+end;
+
+function DependencyOf(const Value: string): TDependencySpec;
+var
+  Parsed: TParsedManifest;
+begin
+  Parsed := Parse(HEAD + '  dependencies:' + LineEnding + '    lib: ' + Value + LineEnding);
+  TAssert.AssertEquals('one dependency for ' + Value, 1, Length(Parsed.Base.Dependencies));
+  Result := Parsed.Base.Dependencies[0];
+end;
+
+procedure TManifestIoTests.TestScalarDependencySyntax;
+var
+  Dep: TDependencySpec;
+begin
+  Dep := DependencyOf('./libs/core');
+  AssertTrue('local path', Dep.Kind = dskLocalPath);
+  AssertEquals('./libs/core', Dep.Path);
+
+  Dep := DependencyOf('../dist/core-1.0.zip');
+  AssertTrue('local archive', Dep.Kind = dskLocalArchive);
+
+  Dep := DependencyOf('https://github.com/Owner/Repo.git@^1.2.0');
+  AssertTrue('git with a version', Dep.Kind = dskGitRepo);
+  AssertEquals('^1.2.0', Dep.VersionSpec);
+  AssertEquals('', Dep.Rev);
+  AssertTrue('the URL keeps no ''@'' part: ' + Dep.Url, Pos('@', Dep.Url) = 0);
+
+  Dep := DependencyOf('https://github.com/o/r@ABCDEF1');
+  AssertTrue('git with a commit', Dep.Kind = dskGitRepo);
+  AssertEquals('commit in lower case', 'abcdef1', Dep.Rev);
+
+  Dep := DependencyOf('https://github.com/o/r@feature/x');
+  AssertEquals('branch', 'feature/x', Dep.Branch);
+
+  Dep := DependencyOf('https://example.com/pkg-1.0.tar.gz');
+  AssertTrue('archive URL', Dep.Kind = dskArchiveUrl);
+
+  Dep := DependencyOf('ssh://git@example.com/o/r@~1.2.0');
+  AssertEquals('only an ''@'' in the path separates the version', '~1.2.0', Dep.VersionSpec);
+end;
+
+procedure TManifestIoTests.TestScalarDependencySyntaxErrors;
+begin
+  ExpectManifestError(HEAD + '  dependencies:' + LineEnding + '    lib: owner/repo' + LineEnding, 'Ambiguous dependency');
+  ExpectManifestError(HEAD + '  dependencies:' + LineEnding + '    lib: https://github.com/o/r' + LineEnding, 'must include ''@<version>''');
+  ExpectManifestError(HEAD + '  dependencies:' + LineEnding + '    lib: https://github.com/o/r@' + LineEnding, 'empty version/commit specifier');
+  ExpectManifestError(HEAD + '  dependencies:' + LineEnding + '    lib: https://github.com/o/r@a..b' + LineEnding, 'Invalid version, commit or branch');
+  ExpectManifestError(HEAD + '  dependencies:' + LineEnding + '    lib: ssh://git@example.com/a.zip' + LineEnding, 'works for Git repositories only');
+end;
+
+procedure TManifestIoTests.TestCrlfLineEndings;
+var
+  Parsed: TParsedManifest;
+begin
+  Parsed := Parse(StringReplace(HEAD + '  description: Windows line ends' + LineEnding, LineEnding, #13#10, [rfReplaceAll]));
+  AssertEquals('demo', Parsed.Base.Name);
+  AssertEquals('no carriage return in values', 'src/main.pas', Parsed.Base.Entry);
+  AssertEquals('Windows line ends', Parsed.Base.Description);
 end;
 
 initialization
