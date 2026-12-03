@@ -20,6 +20,17 @@ procedure WriteFileTextUtf8(const AFilePath, AContent: string);
 function GetFileSizeSafe(const AFilePath: string): Int64;
 function GetDirectorySizeSafe(const ADir: string): Int64;
 
+type
+  { A lock file held open exclusively; the lock ends when the last reference goes away or the process ends. }
+  IFileLock = interface
+    ['{6F1E0C7A-3B7D-4C55-9E52-2B1F2C8D9A11}']
+    function LockPath: string;
+  end;
+
+{ Opens Path (created when missing) exclusively: without sharing on Windows, with flock on Unix.
+  Returns nil while another process or handle holds it. }
+function TryLockFile(const Path: string): IFileLock;
+
 implementation
 
 uses
@@ -351,7 +362,8 @@ function GetDirectorySizeSafe(const ADir: string): Int64;
 begin
   if (ADir = '') or (not DirectoryExists(ADir)) then
     Exit(0);
-  Result := ScanDirectorySizeWin(UTF8Decode(ADir));
+  // Converts from the code page of the string (the ANSI code page unless the process switched to UTF-8)
+  Result := ScanDirectorySizeWin(UnicodeString(ADir));
 end;
 {$ELSE}
 {$PUSH}
@@ -395,5 +407,53 @@ begin
 end;
 {$POP}
 {$ENDIF}
+
+type
+  TFileLock = class(TInterfacedObject, IFileLock)
+  private
+    FHandle: THandle;
+    FPath: string;
+  public
+    constructor Create(Handle: THandle; const Path: string);
+    destructor Destroy; override;
+    function LockPath: string;
+  end;
+
+constructor TFileLock.Create(Handle: THandle; const Path: string);
+begin
+  inherited Create;
+  FHandle := Handle;
+  FPath := Path;
+end;
+
+destructor TFileLock.Destroy;
+begin
+  if FHandle <> feInvalidHandle then
+    FileClose(FHandle);
+  inherited Destroy;
+end;
+
+function TFileLock.LockPath: string;
+begin
+  Result := FPath;
+end;
+
+function TryLockFile(const Path: string): IFileLock;
+var
+  Handle: THandle;
+begin
+  Result := nil;
+  EnsureDirExists(ExtractFileDir(Path));
+  if not FileExists(Path) then
+  begin
+    // Fails while another process holds the file open exclusively; the open below then fails as well
+    Handle := FileCreate(Path);
+    if Handle <> feInvalidHandle then
+      FileClose(Handle);
+  end;
+  Handle := FileOpen(Path, fmOpenReadWrite or fmShareExclusive);
+  if Handle <> feInvalidHandle then
+    Result := TFileLock.Create(Handle, Path);
+end;
 
 end.

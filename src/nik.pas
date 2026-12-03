@@ -15,6 +15,7 @@ uses
   nik.term,
   nik.logo,
   nik.paths,
+  nik.process,
   nik.cli,
   nik.cmd.init,
   nik.cmd.sdk,
@@ -118,30 +119,32 @@ end;
 function RunCli: Integer;
 var
   Args: TTextLines;
+  CommandLine: TStringArray;
   I, Count: Integer;
   Arg, Prefix: string;
   ForceNoColor: Boolean;
 begin
   ForceNoColor := False;
   Args := nil;
+  CommandLine := ProcessArguments;
 
   // Global options accepted anywhere on the command line. They are taken out here because the
   // terminal and the nikrun home must be set up before any command runs (and `nik run` hands
   // everything after `--` to the program, so they must not be read from there). The command
   // tree declares them for help and completion.
   Count := 0;
-  I := 1;
+  I := 0;
   Prefix := '--nikrun-home=';
-  while I <= ParamCount do
+  while I <= High(CommandLine) do
   begin
-    Arg := ParamStr(I);
+    Arg := CommandLine[I];
     if Arg = '--' then
     begin
       // Everything from here on belongs to the command (e.g. the program started by `nik run`).
-      while I <= ParamCount do
+      while I <= High(CommandLine) do
       begin
         SetLength(Args, Count + 1);
-        Args[Count] := ParamStr(I);
+        Args[Count] := CommandLine[I];
         Inc(Count);
         Inc(I);
       end;
@@ -151,13 +154,13 @@ begin
       ForceNoColor := True
     else if Arg = '--nikrun-home' then
     begin
-      if I + 1 > ParamCount then
+      if I + 1 > High(CommandLine) then
       begin
         InitTerminal(ForceNoColor);
         raise ENikError.Create('Option --nikrun-home requires a directory path.');
       end;
       Inc(I);
-      SetNikrunHomeOverride(ParamStr(I));
+      SetNikrunHomeOverride(CommandLine[I]);
     end
     else if (Length(Arg) >= Length(Prefix)) and SameText(Copy(Arg, 1, Length(Prefix)), Prefix) then
       SetNikrunHomeOverride(Copy(Arg, Length(Prefix) + 1, MaxInt))

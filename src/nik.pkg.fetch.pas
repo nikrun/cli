@@ -320,12 +320,12 @@ begin
     Proc.Executable := GitBin;
     if AWorkDir <> '' then
       Proc.CurrentDirectory := AWorkDir;
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('core.autocrlf=false');
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('credential.interactive=never');
+    AddProcessArgument(Proc, '-c');
+    AddProcessArgument(Proc, 'core.autocrlf=false');
+    AddProcessArgument(Proc, '-c');
+    AddProcessArgument(Proc, 'credential.interactive=never');
     for I := Low(AArgs) to High(AArgs) do
-      Proc.Parameters.Add(AArgs[I]);
+      AddProcessArgument(Proc, AArgs[I]);
 
     // Copy current environment + enforce non-interactive GIT_TERMINAL_PROMPT=0
     for I := 1 to GetEnvironmentVariableCount do

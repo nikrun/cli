@@ -136,10 +136,10 @@ begin
   end;
 end;
 
-procedure EmitBuildResultJson(const ARes: TProjectCompileResult);
+procedure EmitBuildResultJson(const ARes: TProjectCompileResult; const AWarnings: TStringArray);
 var
-  Root, ProjObj, ToolObj, OutObj, CountsObj, DiagObj: TJSONObject;
-  DiagArr: TJSONArray;
+  Root, ProjObj, ToolObj, OutObj, CountsObj, DiagObj, WarnObj: TJSONObject;
+  DiagArr, WarnArr: TJSONArray;
   I: Integer;
   D: TCompilerDiagnostic;
 begin
@@ -200,6 +200,18 @@ begin
       DiagArr.Add(DiagObj);
     end;
     Root.Add('diagnostics', DiagArr);
+
+    // nik's own warnings from preparing the build (same shape as in 'nik test --json')
+    WarnArr := TJSONArray.Create;
+    for I := 0 to High(AWarnings) do
+    begin
+      WarnObj := TJSONObject.Create;
+      WarnObj.Add('file', ARes.Manifest.ManifestPath);
+      WarnObj.Add('line', 0);
+      WarnObj.Add('message', AWarnings[I]);
+      WarnArr.Add(WarnObj);
+    end;
+    Root.Add('warnings', WarnArr);
 
     WriteJson(Root);
   finally
@@ -310,7 +322,7 @@ begin
 
   if FlagJson then
   begin
-    EmitBuildResultJson(Res);
+    EmitBuildResultJson(Res, Prepared.Warnings);
     ABinaryPath := Res.Compile.Spec.OutputBinaryPath;
     AIsProgram := Res.Manifest.Kind = mkProgram;
     if Res.Compile.Success then

@@ -5,7 +5,7 @@ unit nik.project;
 interface
 
 uses
-  SysUtils, nik.types, nik.manifest.types, nik.compiler.types, nik.pkg.types;
+  SysUtils, nik.types, nik.fs, nik.manifest.types, nik.compiler.types, nik.pkg.types;
 
 type
   TProjectTargetRole = (ptrMainArtifact, ptrTestRunner);
@@ -16,10 +16,8 @@ type
     Role: TProjectTargetRole;
     EntryOverride: string;
     OutputOverride: string;
-    CacheSuffix: string;
     ExtraUnitPaths: TStringArray;
     Clean: Boolean;
-    CheckOnly: Boolean;
     Locked: Boolean;
     Offline: Boolean;
     AutoInstallSdk: Boolean;
@@ -37,6 +35,8 @@ type
     Compile: TPreparedCompile;
     // Hints about the generated files (e.g. 'windows' section without 'uses nikmanifest')
     Warnings: TStringArray;
+    // Held from generating the files until the last copy of this record is gone (see AcquireUnitCacheLock)
+    CacheLock: IFileLock;
   end;
 
   TProjectCompileResult = record
@@ -47,10 +47,18 @@ type
     Compile: TCompileResult;
   end;
 
+const
+  // How long a build waits for another nik process that uses the same unit cache
+  UnitCacheLockTimeoutMs = 10 * 60 * 1000;
+
+{ Locks one unit cache directory through the file <UnitOutputDir>.lock beside it (a clean rebuild empties the
+  directory itself). Waits up to TimeoutMs while another nik process holds it, saying so on stderr unless
+  Quiet, and raises ENikError when the time is up. }
+function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
+
 function SanitizeCacheKey(const ARaw: string): string;
-{ Checkout-local directory for the unit/object files of one SDK + profile (+ cache suffix). }
-function ResolveUnitOutputDir(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
-  const ACacheSuffix: string): string;
+{ Checkout-local directory for the unit/object files of one SDK + profile (+ '-test' for test runners). }
+function ResolveUnitOutputDir(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk): string;
 procedure SplitTripletSpec(const ATriplet: string; out ACpu, AOs: string);
 function ResolveOutputBinaryPath(const AProjectDir, ARawOutput, ATargetOs: string;
   AArtifactKind: TCompileArtifactKind): string;
@@ -63,7 +71,6 @@ function BuildCompileSpecFromManifest(const AManifest: TResolvedManifest;
   const ASdk: TInstalledSdk; const AFpcCfgPath: string;
   const APackages: TPackageResolutionResult;
   AArtifactKind: TCompileArtifactKind; AClean: Boolean;
-  const ACacheSuffix: string = '';
   const AExtraUnitPaths: TStringArray = nil): TCompileSpec;
 
 function PrepareProjectTarget(const AOptions: TProjectTargetOptions): TPreparedProjectTarget; overload;
@@ -77,6 +84,34 @@ implementation
 uses
   nik.platform, nik.paths, nik.term, nik.sdk.config, nik.sdk.manager,
   nik.manifest.io, nik.manifest.resolve, nik.compiler, nik.pkg.resolve, nik.gen;
+
+function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
+var
+  LockPath: string;
+  Started: QWord;
+  Announced: Boolean;
+begin
+  LockPath := ExcludeTrailingPathDelimiter(UnitOutputDir) + '.lock';
+  Started := GetTickCount64;
+  Announced := False;
+  repeat
+    Result := TryLockFile(LockPath);
+    if Result <> nil then
+      Exit;
+    if Int64(GetTickCount64 - Started) >= TimeoutMs then
+      raise ENikError.CreateFmt('Gave up after %d s waiting for another nik process that uses the unit cache %s ' +
+        '(lock file %s).', [TimeoutMs div 1000, ExcludeTrailingPathDelimiter(UnitOutputDir), LockPath]);
+    if (not Quiet) and (not Announced) then
+    begin
+      WriteLn(StdErr, Format('Waiting for another nik process that uses the unit cache %s (up to %d min)...',
+        [ExcludeTrailingPathDelimiter(UnitOutputDir), TimeoutMs div 60000]));
+      // Redirected stderr is buffered; a caller watching it must see the message while nik waits
+      Flush(StdErr);
+      Announced := True;
+    end;
+    Sleep(200);
+  until False;
+end;
 
 function SanitizeCacheKey(const ARaw: string): string;
 var
@@ -241,12 +276,8 @@ begin
   end;
 end;
 
-function ResolveTargetArtifactKind(ARole: TProjectTargetRole; AManifestKind: TManifestKind;
-  ACheckOnly: Boolean): TCompileArtifactKind;
+function ResolveTargetArtifactKind(ARole: TProjectTargetRole; AManifestKind: TManifestKind): TCompileArtifactKind;
 begin
-  if ACheckOnly then
-    Exit(cakCheckOnly);
-
   case ARole of
     ptrMainArtifact:
       case AManifestKind of
@@ -264,16 +295,12 @@ begin
   end;
 end;
 
-function ResolveUnitOutputDir(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
-  const ACacheSuffix: string): string;
+function ResolveUnitOutputDir(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk): string;
 var
-  CacheKey, SuffixClean: string;
+  CacheKey: string;
 begin
   CacheKey := ASdk.Manifest.SdkId + '-' + AManifest.ProfileName;
-  SuffixClean := Trim(ACacheSuffix);
-  if SuffixClean <> '' then
-    CacheKey := CacheKey + '-' + SuffixClean
-  else if AManifest.ForTest then
+  if AManifest.ForTest then
     CacheKey := CacheKey + '-test';
 
   Result := JoinPath(
@@ -285,11 +312,10 @@ function BuildCompileSpecFromManifest(const AManifest: TResolvedManifest;
   const ASdk: TInstalledSdk; const AFpcCfgPath: string;
   const APackages: TPackageResolutionResult;
   AArtifactKind: TCompileArtifactKind; AClean: Boolean;
-  const ACacheSuffix: string;
   const AExtraUnitPaths: TStringArray): TCompileSpec;
 var
   I: Integer;
-  EffUnitPaths, EffIncludePaths, EffLibPaths, EffObjPaths, EffManifestFiles, EffLinkLibs: TStringArray;
+  EffUnitPaths, EffIncludePaths, EffLibPaths, EffObjPaths, EffLinkLibs: TStringArray;
 begin
   Result := Default(TCompileSpec);
 
@@ -320,9 +346,6 @@ begin
   EffIncludePaths := nil;
   EffLibPaths := nil;
   EffObjPaths := nil;
-  EffManifestFiles := nil;
-  if Trim(AManifest.ManifestPath) <> '' then
-    AppendUniquePath(EffManifestFiles, ExpandFileName(AManifest.ManifestPath));
 
   // Always include entry file's directory so sibling units next to entry are found naturally
   AppendUniquePath(EffUnitPaths, ExtractFileDir(Result.EntryPath));
@@ -351,14 +374,11 @@ begin
     AppendUniquePath(EffLibPaths, APackages.LibraryPaths[I]);
   for I := 0 to High(APackages.ObjectPaths) do
     AppendUniquePath(EffObjPaths, APackages.ObjectPaths[I]);
-  for I := 0 to High(APackages.ManifestFiles) do
-    AppendUniquePath(EffManifestFiles, APackages.ManifestFiles[I]);
 
   Result.UnitPaths := EffUnitPaths;
   Result.IncludePaths := EffIncludePaths;
   Result.LibraryPaths := EffLibPaths;
   Result.ObjectPaths := EffObjPaths;
-  Result.ManifestFiles := EffManifestFiles;
 
   Result.OutputBinaryPath := '';
   if (AManifest.ForTest) and (Trim(AManifest.Output) = '') and (AArtifactKind = cakExecutable) then
@@ -372,7 +392,7 @@ begin
     Result.OutputBinaryPath := ResolveOutputBinaryPath(
       AManifest.ProjectDir, AManifest.Output, ASdk.Manifest.TargetOs, AArtifactKind);
 
-  Result.UnitOutputDir := ResolveUnitOutputDir(AManifest, ASdk, ACacheSuffix);
+  Result.UnitOutputDir := ResolveUnitOutputDir(AManifest, ASdk);
 
   // Dialect & syntax
   Result.Mode := AManifest.Mode;
@@ -532,11 +552,17 @@ begin
     Result.Sdk.Manifest.TargetCpu, Result.Sdk.Manifest.TargetOs, PkgOpts);
 
   // 5. Translate resolved manifest + SDK + packages into neutral TCompileSpec & prepare compiler invocation
-  ArtifactKind := ResolveTargetArtifactKind(AOptions.Role, Result.Manifest.Kind, AOptions.CheckOnly);
+  ArtifactKind := ResolveTargetArtifactKind(AOptions.Role, Result.Manifest.Kind);
 
-  // Generated files (unit nikmanifest, Windows resource) live next to the unit cache, not inside it,
-  // so a clean rebuild of the cache does not delete them.
-  UnitOutputDir := ResolveUnitOutputDir(Result.Manifest, Result.Sdk, AOptions.CacheSuffix);
+  // Another nik process that uses the same cache (second checkout window, agent) must not empty it or
+  // rewrite the generated files while this one compiles.
+  UnitOutputDir := ResolveUnitOutputDir(Result.Manifest, Result.Sdk);
+  Result.CacheLock := AcquireUnitCacheLock(UnitOutputDir, UnitCacheLockTimeoutMs, False);
+
+  // Generated files (unit nikmanifest, Windows resource) live next to the unit cache, not inside it, so the
+  // cache can be emptied when its fingerprint changes; --clean regenerates them as well.
+  if AOptions.Clean then
+    DeleteDirectoryRecursive(UnitOutputDir + '-gen');
   Generated := GenerateProjectFiles(Result.Manifest, Result.Sdk, UnitOutputDir + '-gen');
   if Generated.UnitChanged then
     DiscardCompiledNikManifest(UnitOutputDir);
@@ -551,7 +577,7 @@ begin
   end;
 
   Spec := BuildCompileSpecFromManifest(Result.Manifest, Result.Sdk, FpcCfgPath,
-    Result.Packages, ArtifactKind, AOptions.Clean, AOptions.CacheSuffix, ExtraUnitPaths);
+    Result.Packages, ArtifactKind, AOptions.Clean, ExtraUnitPaths);
 
   Result.Compile := PrepareCompile(Spec);
 end;

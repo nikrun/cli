@@ -567,8 +567,8 @@ begin
       Proc.CurrentDirectory := AWorkDir;
     if AIdsFile <> '' then
     begin
-      Proc.Parameters.Add('--ids-file');
-      Proc.Parameters.Add(AIdsFile);
+      AddFpcProcessArgument(Proc, '--ids-file');
+      AddFpcProcessArgument(Proc, AIdsFile);
     end;
     Proc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
     Guard := TChildProcessGuard.Create;

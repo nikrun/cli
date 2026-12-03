@@ -16,6 +16,8 @@ type
     procedure TestHeadlessFatal;
     procedure TestUnrelatedLineIsIgnored;
     procedure TestCompilerOutputCountsAndLinesCompiled;
+    procedure TestStopSummaryIsNotASecondError;
+    procedure TestStopSummaryAloneStillCountsAsError;
   end;
 
 implementation
@@ -82,6 +84,33 @@ begin
   AssertEquals(1, Out.NoteCount);
   AssertEquals(3, Length(Out.Diagnostics));
   AssertEquals(120, Out.LinesCompiled);
+end;
+
+procedure TCompilerDiagTests.TestStopSummaryIsNotASecondError;
+var
+  Out: TParsedCompilerOutput;
+begin
+  Out := ParseFpcCompilerOutput(
+    'a.pas(4,3) Error: (5000) Identifier not found "Foo"' + LineEnding +
+    'a.pas(6) Fatal: (10026) There were 1 errors compiling module, stopping' + LineEnding +
+    'Fatal: (1018) Compilation aborted' + LineEnding, '');
+  AssertEquals('one real error', 1, Out.ErrorCount);
+  AssertEquals(1, Length(Out.Diagnostics));
+  AssertEquals(5000, Out.Diagnostics[0].Code);
+end;
+
+procedure TCompilerDiagTests.TestStopSummaryAloneStillCountsAsError;
+var
+  Out: TParsedCompilerOutput;
+begin
+  // With warnings as errors (-Sew) the warning stays a warning and only the summary says the build failed
+  Out := ParseFpcCompilerOutput(
+    'a.pas(4,3) Warning: (5025) Local variable "x" not used' + LineEnding +
+    'a.pas(6) Fatal: (10026) There were 1 errors compiling module, stopping' + LineEnding, '');
+  AssertEquals(1, Out.ErrorCount);
+  AssertEquals(1, Out.WarningCount);
+  AssertEquals(2, Length(Out.Diagnostics));
+  AssertEquals(10026, Out.Diagnostics[1].Code);
 end;
 
 initialization

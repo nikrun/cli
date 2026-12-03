@@ -113,7 +113,7 @@ function RunLspSyntaxAndSemanticCheck(const AContext: TNikWorkspaceContext;
 implementation
 
 uses
-  StrUtils, nik.platform, nik.paths, nik.fs, nik.sha256, nik.sdk.config, nik.sdk.manager,
+  StrUtils, nik.platform, nik.paths, nik.fs, nik.process, nik.sha256, nik.sdk.config, nik.sdk.manager,
   nik.test.discovery,
   nik.manifest.io, nik.manifest.resolve, nik.project, nik.gen,
   nik.pkg.types, nik.pkg.resolve, nikrun.lsp.utf16;
@@ -800,7 +800,7 @@ begin
     Result.Executable := ACompilerBin;
     Result.CurrentDirectory := AWorkDir;
     for I := 0 to High(AArgs) do
-      Result.Parameters.Add(AArgs[I]);
+      AddFpcProcessArgument(Result, AArgs[I]);
 
     PathUpdated := False;
     EnvCount := GetEnvironmentVariableCount;
@@ -1067,10 +1067,8 @@ begin
   for I := 0 to High(Parsed.Diagnostics) do
   begin
     D := Parsed.Diagnostics[I];
+    // ParseFpcCompilerOutput already drops the closing "There were N errors" line after real errors
     if D.FilePath = '' then
-      Continue;
-    // Suppress redundant FPC stop-summary line ("There were N errors compiling module, stopping")
-    if (D.Code = 10026) and (Length(Parsed.Diagnostics) > 1) then
       Continue;
 
     RealPath := MapOverlayPathToRealPath(D.FilePath, OverlayClientUri);

@@ -30,6 +30,9 @@ type
     procedure TestChangedVersionRecompilesTheResource;
     procedure TestChangedIconRecompilesTheResource;
     procedure TestExtraResourcesAreCompiledAlongside;
+    procedure TestFilesNamedInExtraResourcesRecompileTheResource;
+    procedure TestChangedResourceListRecompilesTheResource;
+    procedure TestFailedResourceCompileIsRetried;
     procedure TestManifestFileIsCopiedUnchanged;
     procedure TestWindowsSectionWithoutManifestEmbedsAsInvoker;
     procedure TestNoDefaultManifestWithExtraResources;
@@ -68,6 +71,12 @@ begin
   finally
     F.Free;
   end;
+end;
+
+procedure FailingCompile(const AFpcres, AWorkDir: string; const AInputs: TStringArray;
+  const AOutputRes: string);
+begin
+  raise ENikError.Create('fpcres failed');
 end;
 
 function Contains(const AList: TStringArray; const AValue: string): Boolean;
@@ -305,6 +314,81 @@ begin
   AssertEquals('windows.rc', GStubInputs[0]);
   AssertTrue(Pos('extra.rc', GStubInputs[1]) > 0);
   AssertEquals('extra resources are passed as absolute paths', ExpandFileName(GStubInputs[1]), GStubInputs[1]);
+end;
+
+procedure TGenTests.TestFilesNamedInExtraResourcesRecompileTheResource;
+var
+  M: TResolvedManifest;
+  Later: LongInt;
+begin
+  WriteProjectFile('assets/tray.ico', 'ICON ONE');
+  WriteProjectFile('assets/data.bin', 'DATA');
+  WriteProjectFile('assets/extra.rc',
+    '2 ICON "tray.ico"' + LineEnding + '3 RCDATA data.bin' + LineEnding + '4 RCDATA "not a file.bin"');
+  WriteProjectFile('src/demo.pas', 'program demo; uses nikmanifest; begin end.');
+  M := NewManifest;
+  M.Windows.Present := True;
+  SetLength(M.Windows.Resources, 1);
+  M.Windows.Resources[0] := 'assets/extra.rc';
+  GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
+  GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
+  AssertEquals('unchanged', 1, GStubCalls);
+
+  Later := DateTimeToFileDate(Now + 1 / 24);
+  FileSetDate(FProjectDir + PathDelim + 'assets' + PathDelim + 'tray.ico', Later);
+  GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
+  AssertEquals('a quoted file name of the .rc changed', 2, GStubCalls);
+
+  FileSetDate(FProjectDir + PathDelim + 'assets' + PathDelim + 'tray.ico', DateTimeToFileDate(Now - 1));
+  GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
+  AssertEquals('unchanged again', 2, GStubCalls);
+
+  FileSetDate(FProjectDir + PathDelim + 'assets' + PathDelim + 'data.bin', Later);
+  GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
+  AssertEquals('a bare file name of the .rc changed', 3, GStubCalls);
+end;
+
+procedure TGenTests.TestChangedResourceListRecompilesTheResource;
+var
+  M: TResolvedManifest;
+  Earlier: LongInt;
+begin
+  WriteProjectFile('assets/a.rc', '2 RCDATA { "a" }');
+  WriteProjectFile('assets/b.rc', '2 RCDATA { "b" }');
+  Earlier := DateTimeToFileDate(Now - 1);
+  FileSetDate(FProjectDir + PathDelim + 'assets' + PathDelim + 'a.rc', Earlier);
+  FileSetDate(FProjectDir + PathDelim + 'assets' + PathDelim + 'b.rc', Earlier);
+  WriteProjectFile('src/demo.pas', 'program demo; uses nikmanifest; begin end.');
+  M := NewManifest;
+  M.Windows.Present := True;
+  SetLength(M.Windows.Resources, 1);
+  M.Windows.Resources[0] := 'assets/a.rc';
+  GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
+  M.Windows.Resources[0] := 'assets/b.rc';
+  GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
+  AssertEquals('an older file in place of another one', 2, GStubCalls);
+  AssertTrue(Pos('b.rc', GStubInputs[1]) > 0);
+end;
+
+procedure TGenTests.TestFailedResourceCompileIsRetried;
+var
+  M: TResolvedManifest;
+begin
+  WriteProjectFile('src/demo.pas', 'program demo; uses nikmanifest; begin end.');
+  M := NewManifest;
+  M.Windows.Present := True;
+  GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
+  M.ProjectVersion := '2.0.0';
+  try
+    GenerateProjectFiles(M, FSdk, FGenDir, @FailingCompile);
+    Fail('Expected the resource compiler error');
+  except
+    on E: ENikError do
+      AssertEquals('fpcres failed', E.Message);
+  end;
+  AssertFalse('no outdated resource is left behind', FileExists(FGenDir + PathDelim + 'windows.res'));
+  GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
+  AssertEquals('the next build compiles it again', 2, GStubCalls);
 end;
 
 procedure TGenTests.TestManifestFileIsCopiedUnchanged;

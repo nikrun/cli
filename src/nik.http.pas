@@ -18,7 +18,7 @@ uses
   {$IFDEF WINDOWS}
   , Windows, WinInet
   {$ELSE}
-  , Process
+  , Process, nik.process
   {$ENDIF};
 
 function StartsWithIgnoreCase(const AText, APrefix: string): Boolean;
@@ -248,27 +248,27 @@ begin
     if CurlBin <> '' then
     begin
       Proc.Executable := CurlBin;
-      Proc.Parameters.Add('-fSL');
+      AddProcessArgument(Proc, '-fSL');
       if not AShowProgress then
-        Proc.Parameters.Add('-s')
+        AddProcessArgument(Proc, '-s')
       else
-        Proc.Parameters.Add('-#');
-      Proc.Parameters.Add('-A');
-      Proc.Parameters.Add('nik-cli/' + NIK_VERSION);
-      Proc.Parameters.Add('-o');
-      Proc.Parameters.Add(ADestPath);
-      Proc.Parameters.Add(AUrl);
+        AddProcessArgument(Proc, '-#');
+      AddProcessArgument(Proc, '-A');
+      AddProcessArgument(Proc, 'nik-cli/' + NIK_VERSION);
+      AddProcessArgument(Proc, '-o');
+      AddProcessArgument(Proc, ADestPath);
+      AddProcessArgument(Proc, AUrl);
     end
     else
     begin
       Proc.Executable := WgetBin;
       if not AShowProgress then
-        Proc.Parameters.Add('-q');
-      Proc.Parameters.Add('-U');
-      Proc.Parameters.Add('nik-cli/' + NIK_VERSION);
-      Proc.Parameters.Add('-O');
-      Proc.Parameters.Add(ADestPath);
-      Proc.Parameters.Add(AUrl);
+        AddProcessArgument(Proc, '-q');
+      AddProcessArgument(Proc, '-U');
+      AddProcessArgument(Proc, 'nik-cli/' + NIK_VERSION);
+      AddProcessArgument(Proc, '-O');
+      AddProcessArgument(Proc, ADestPath);
+      AddProcessArgument(Proc, AUrl);
     end;
 
     if AShowProgress then

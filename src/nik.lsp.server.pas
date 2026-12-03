@@ -121,6 +121,9 @@ type
 
 implementation
 
+uses
+  nik.process;
+
 { TNikDocDiagReport }
 
 function TNikDocDiagReport.FindTargetIndex(const ATargetKey: string): Integer;
@@ -206,13 +209,13 @@ begin
   FSdkIndexRefreshProc := TProcess.Create(nil);
   try
     FSdkIndexRefreshProc.Executable := SelfExe;
-    FSdkIndexRefreshProc.Parameters.Add('--no-color');
-    FSdkIndexRefreshProc.Parameters.Add('--nikrun-home');
-    FSdkIndexRefreshProc.Parameters.Add(GetNikrunHomeDir);
-    FSdkIndexRefreshProc.Parameters.Add('sdk');
-    FSdkIndexRefreshProc.Parameters.Add('list');
-    FSdkIndexRefreshProc.Parameters.Add('--remote');
-    FSdkIndexRefreshProc.Parameters.Add('--json');
+    AddProcessArgument(FSdkIndexRefreshProc, '--no-color');
+    AddProcessArgument(FSdkIndexRefreshProc, '--nikrun-home');
+    AddProcessArgument(FSdkIndexRefreshProc, GetNikrunHomeDir);
+    AddProcessArgument(FSdkIndexRefreshProc, 'sdk');
+    AddProcessArgument(FSdkIndexRefreshProc, 'list');
+    AddProcessArgument(FSdkIndexRefreshProc, '--remote');
+    AddProcessArgument(FSdkIndexRefreshProc, '--json');
     FSdkIndexRefreshProc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
     FSdkIndexRefreshProc.ShowWindow := swoHIDE;
     FSdkIndexRefreshProc.Execute;

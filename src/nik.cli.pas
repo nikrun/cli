@@ -30,7 +30,7 @@ function RunCommandTree(Root: TCommand; const Args: TTextLines): Integer;
 implementation
 
 uses
-  fpjson, Pascaline.Core.Render, Pascaline.Cli.App, nik.types, nik.term;
+  fpjson, Pascaline.Core.Render, Pascaline.Cli.App, nik.types, nik.term, nik.process;
 
 type
   TNikConsoleSink = class(TInterfacedObject, ICliSink)
@@ -62,10 +62,12 @@ end;
 function JsonRequested: Boolean;
 var
   I: Integer;
+  Args: TStringArray;
 begin
   Result := False;
-  for I := 1 to ParamCount do
-    if ParamStr(I) = '--json' then
+  Args := ProcessArguments;
+  for I := 0 to High(Args) do
+    if Args[I] = '--json' then
       Exit(True);
 end;
 

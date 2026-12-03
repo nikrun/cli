@@ -59,6 +59,8 @@ uses
 
 const
   WINDOWS_RC_FILE = 'windows.rc';
+  // The fpcres inputs of the last compile of windows.res, one per line
+  WINDOWS_INPUTS_FILE = 'windows.inputs';
 
 procedure AppendStr(var AList: TStringArray; const AValue: string);
 var
@@ -67,6 +69,15 @@ begin
   N := Length(AList);
   SetLength(AList, N + 1);
   AList[N] := AValue;
+end;
+
+function JoinStrings(const AList: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(AList) do
+    Result := Result + AList[I] + LineEnding;
 end;
 
 procedure DiscardCompiledNikManifest(const AUnitOutputDir: string);
@@ -145,6 +156,54 @@ begin
     Age := FileAge(APaths[I]);
     if Age > Result then
       Result := Age;
+  end;
+end;
+
+{ Adds the existing files an extra .rc script names (ICON "app.ico", RCDATA data.bin, #include "ids.h"),
+  relative to the script's directory, so that a change to one of them recompiles the resource. }
+procedure AppendRcReferencedFiles(const ARcPath: string; var AFiles: TStringArray);
+var
+  Text, Token, Candidate: string;
+  I, Len: Integer;
+begin
+  Text := ReadFileTextUtf8(ARcPath);
+  Len := Length(Text);
+  I := 1;
+  while I <= Len do
+  begin
+    if Text[I] = '"' then
+    begin
+      Token := '';
+      Inc(I);
+      while (I <= Len) and (Text[I] <> '"') do
+      begin
+        // "\\" in a quoted file name stands for one backslash
+        if (Text[I] = '\') and (I < Len) and (Text[I + 1] = '\') then
+          Inc(I);
+        Token := Token + Text[I];
+        Inc(I);
+      end;
+      Inc(I);
+    end
+    else if Text[I] in [#0..' ', ',', '{', '}', '(', ')', '<', '>'] then
+    begin
+      Inc(I);
+      Continue;
+    end
+    else
+    begin
+      Token := '';
+      while (I <= Len) and not (Text[I] in [#0..' ', ',', '{', '}', '(', ')', '<', '>', '"']) do
+      begin
+        Token := Token + Text[I];
+        Inc(I);
+      end;
+    end;
+    if Pos('.', Token) = 0 then
+      Continue;
+    Candidate := ResolveRelativePath(ExtractFileDir(ARcPath), Token);
+    if FileExists(Candidate) and not DirectoryExists(Candidate) then
+      AppendStr(AFiles, Candidate);
   end;
 end;
 
@@ -245,17 +304,30 @@ begin
       raise ENikError.CreateFmt('%s: windows.resources file not found: %s', [AManifest.ManifestPath, Extra]);
     AppendStr(Inputs, Extra);
     AppendStr(Dependencies, Extra);
+    if SameText(ExtractFileExt(Extra), '.rc') then
+      AppendRcReferencedFiles(Extra, Dependencies);
   end;
 
+  // Another list of extra resources (possibly older files) must recompile the resource, too
+  if WriteTextIfChanged(JoinPath(AGenDir, WINDOWS_INPUTS_FILE), JoinStrings(Inputs)) then
+    Rewritten := True;
+
   // Recompile when nik rewrote one of its own inputs (file times only have second resolution) or when an
-  // extra resource file is newer than the existing resource; otherwise keep incremental builds cheap.
+  // extra resource file, or a file it names, is newer than the existing resource; otherwise keep
+  // incremental builds cheap.
   if (not Rewritten) and FileExists(ResPath) and (FileAge(ResPath) >= NewestFileAge(Dependencies)) then
     Exit;
 
-  if Assigned(ACompile) then
-    ACompile(FpcresPath(ASdk), AGenDir, Inputs, NIKMANIFEST_RESOURCE_FILE)
-  else
-    RunFpcres(FpcresPath(ASdk), AGenDir, Inputs, NIKMANIFEST_RESOURCE_FILE);
+  try
+    if Assigned(ACompile) then
+      ACompile(FpcresPath(ASdk), AGenDir, Inputs, NIKMANIFEST_RESOURCE_FILE)
+    else
+      RunFpcres(FpcresPath(ASdk), AGenDir, Inputs, NIKMANIFEST_RESOURCE_FILE);
+  except
+    // The inputs are already recorded: without this the next build would keep the outdated resource
+    DeleteFile(ResPath);
+    raise;
+  end;
   Result := True;
 end;
 

@@ -2,7 +2,7 @@ unit nik.process.test;
 
 {$mode objfpc}{$H+}
 
-{ fpcunit tests for the translation of child process exit statuses. }
+{ fpcunit tests for starting child processes: exit statuses, start errors, argument quoting, job objects. }
 
 interface
 
@@ -28,6 +28,15 @@ type
     procedure TestChildProcessExitCode;
   end;
 
+  TWindowsArgumentQuotingTests = class(TTestCase)
+  published
+    procedure TestQuotingTable;
+    procedure TestCommandLineToArgvWReadsArgumentsBack;
+    procedure TestFpcQuotingTable;
+    procedure TestSplitWindowsCommandLine;
+    procedure TestAddProcessArgument;
+  end;
+
   TChildProcessGuardTests = class(TTestCase)
   private
     function NewShellProcess(const Command: string): TProcess;
@@ -37,6 +46,137 @@ type
   end;
 
 implementation
+
+type
+  TQuoteCase = record
+    Arg: string;
+    Quoted: string;
+  end;
+
+const
+  QuoteCases: array[0..13] of TQuoteCase = (
+    (Arg: ''; Quoted: '""'),
+    (Arg: 'abc'; Quoted: 'abc'),
+    (Arg: 'a b'; Quoted: '"a b"'),
+    (Arg: 'a'#9'b'; Quoted: '"a'#9'b"'),
+    (Arg: 'x"y'; Quoted: 'x\"y'),
+    (Arg: '"'; Quoted: '\"'),
+    (Arg: 'a\b'; Quoted: 'a\b'),
+    (Arg: 'a\\b'; Quoted: 'a\\b'),
+    (Arg: 'a\'; Quoted: 'a\'),
+    (Arg: 'a\"b'; Quoted: 'a\\\"b'),
+    (Arg: 'a b\'; Quoted: '"a b\\"'),
+    (Arg: 'C:\Program Files\'; Quoted: '"C:\Program Files\\"'),
+    (Arg: '-dFOO="bar baz"'; Quoted: '"-dFOO=\"bar baz\""'),
+    (Arg: 'say "hi" \\"there"'; Quoted: '"say \"hi\" \\\\\"there\""')
+  );
+
+  // Free Pascal runtime: backslashes are ordinary characters, quotes are doubled, apostrophes quote too
+  FpcQuoteCases: array[0..10] of TQuoteCase = (
+    (Arg: ''; Quoted: '""'),
+    (Arg: 'abc'; Quoted: 'abc'),
+    (Arg: 'C:\dir\file.pas'; Quoted: 'C:\dir\file.pas'),
+    (Arg: 'a b'; Quoted: '"a b"'),
+    (Arg: 'a'#9'b'; Quoted: '"a'#9'b"'),
+    (Arg: 'x"y'; Quoted: '"x""y"'),
+    (Arg: 'it''s'; Quoted: '"it''s"'),
+    (Arg: '-FuC:\Users\O''Brien\src'; Quoted: '"-FuC:\Users\O''Brien\src"'),
+    (Arg: 'C:\dir with space\'; Quoted: '"C:\dir with space\"'),
+    (Arg: 'a\\"b'; Quoted: '"a\\""b"'),
+    (Arg: '-dFOO="bar baz"'; Quoted: '"-dFOO=""bar baz"""')
+  );
+
+procedure TWindowsArgumentQuotingTests.TestQuotingTable;
+var
+  I: Integer;
+begin
+  for I := Low(QuoteCases) to High(QuoteCases) do
+    AssertEquals('[' + QuoteCases[I].Arg + ']', QuoteCases[I].Quoted, QuoteWindowsArgument(QuoteCases[I].Arg));
+end;
+
+procedure TWindowsArgumentQuotingTests.TestCommandLineToArgvWReadsArgumentsBack;
+{$IFDEF WINDOWS}
+var
+  I: Integer;
+  Line: UnicodeString;
+  Args: TStringArray;
+begin
+  Line := 'prog.exe';
+  for I := Low(QuoteCases) to High(QuoteCases) do
+    Line := Line + ' ' + UnicodeString(QuoteWindowsArgument(QuoteCases[I].Arg));
+  Args := SplitWindowsCommandLine(Line);
+  AssertEquals('argument count', Length(QuoteCases) + 1, Length(Args));
+  for I := Low(QuoteCases) to High(QuoteCases) do
+    AssertEquals('[' + QuoteCases[I].Arg + ']', QuoteCases[I].Arg, Args[I + 1]);
+end;
+{$ELSE}
+begin
+  Ignore('CommandLineToArgvW exists on Windows only');
+end;
+{$ENDIF}
+
+procedure TWindowsArgumentQuotingTests.TestFpcQuotingTable;
+var
+  I: Integer;
+begin
+  for I := Low(FpcQuoteCases) to High(FpcQuoteCases) do
+    AssertEquals('[' + FpcQuoteCases[I].Arg + ']', FpcQuoteCases[I].Quoted, QuoteFpcArgument(FpcQuoteCases[I].Arg));
+end;
+
+procedure TWindowsArgumentQuotingTests.TestSplitWindowsCommandLine;
+{$IFDEF WINDOWS}
+var
+  Args: TStringArray;
+begin
+  // What PowerShell, .NET or Node.js produce for: nik run -- "" "a b" 'x"y' "it's"
+  Args := SplitWindowsCommandLine('nik.exe run -- "" "a b" "x\"y" it''s C:\a\');
+  AssertEquals(8, Length(Args));
+  AssertEquals('nik.exe', Args[0]);
+  AssertEquals('--', Args[2]);
+  AssertEquals('empty argument', '', Args[3]);
+  AssertEquals('a b', Args[4]);
+  AssertEquals('x"y', Args[5]);
+  AssertEquals('an apostrophe does not quote', 'it''s', Args[6]);
+  AssertEquals('C:\a\', Args[7]);
+end;
+{$ELSE}
+begin
+  Ignore('Windows command lines exist on Windows only');
+end;
+{$ENDIF}
+
+procedure TWindowsArgumentQuotingTests.TestAddProcessArgument;
+var
+  Proc: TProcess;
+begin
+  Proc := TProcess.Create(nil);
+  try
+    AddProcessArgument(Proc, '');
+    AddProcessArgument(Proc, 'a b');
+    AddProcessArgument(Proc, 'x"y');
+    AddFpcProcessArgument(Proc, '');
+    AddFpcProcessArgument(Proc, 'a b');
+    AddFpcProcessArgument(Proc, 'x"y');
+    AssertEquals(6, Proc.Parameters.Count);
+    {$IFDEF WINDOWS}
+    AssertEquals('""', Proc.Parameters[0]);
+    AssertEquals('"a b"', Proc.Parameters[1]);
+    AssertEquals('x\"y', Proc.Parameters[2]);
+    AssertEquals('""', Proc.Parameters[3]);
+    AssertEquals('"a b"', Proc.Parameters[4]);
+    AssertEquals('"x""y"', Proc.Parameters[5]);
+    {$ELSE}
+    AssertEquals('argv needs no quoting', '', Proc.Parameters[0]);
+    AssertEquals('a b', Proc.Parameters[1]);
+    AssertEquals('x"y', Proc.Parameters[2]);
+    AssertEquals('', Proc.Parameters[3]);
+    AssertEquals('a b', Proc.Parameters[4]);
+    AssertEquals('x"y', Proc.Parameters[5]);
+    {$ENDIF}
+  finally
+    Proc.Free;
+  end;
+end;
 
 const
   { waitpid status layout: exit code in bits 8..15, signal in bits 0..6, core dump flag in bit 7. }
@@ -210,5 +350,6 @@ initialization
   RegisterTest(TProcessExitCodeTests);
   RegisterTest(TChildProcessGuardTests);
   RegisterTest(TProcessStartTests);
+  RegisterTest(TWindowsArgumentQuotingTests);
 
 end.

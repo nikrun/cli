@@ -16,7 +16,7 @@ procedure EnsureBinariesExecutable(const ABinDir: string);
 implementation
 
 uses
-  Process, Zipper, zstream, libtar, nik.types, nik.paths, nik.fs
+  Process, Zipper, zstream, libtar, nik.types, nik.paths, nik.fs, nik.process
   {$IFDEF UNIX}
   , BaseUnix
   {$ENDIF};
@@ -111,7 +111,7 @@ begin
   try
     Proc.Executable := AExe;
     for I := Low(AArgs) to High(AArgs) do
-      Proc.Parameters.Add(AArgs[I]);
+      AddProcessArgument(Proc, AArgs[I]);
     // Merge stderr into stdout and drain it: with unread pipes a tool that prints many warnings
     // (tar.exe on many entries) fills the pipe buffer and blocks forever.
     Proc.Options := [poNoConsole, poUsePipes, poStderrToOutPut];

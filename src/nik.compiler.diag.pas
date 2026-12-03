@@ -250,9 +250,11 @@ begin
       TryExtractLinesCompiled(LineText, Result.LinesCompiled);
       if ParseFpcDiagnosticLine(LineText, ABaseDir, Diag) then
       begin
-        // Skip noisy synthetic wrapper abort line and config-reading hint lines
-        if (Diag.FilePath = '') and (Diag.Code = 1018) and (Result.ErrorCount > 0) then
+        // Skip the closing lines that only repeat earlier errors ("There were N errors compiling module,
+        // stopping", "Compilation aborted"); alone (e.g. warnings as errors) they are the only error
+        if ((Diag.Code = 10026) or ((Diag.FilePath = '') and (Diag.Code = 1018))) and (Result.ErrorCount > 0) then
           Continue;
+        // Config-reading hint lines
         if (Diag.FilePath = '') and ((Diag.Code = 11030) or (Diag.Code = 11031)) then
           Continue;
 

@@ -20,6 +20,37 @@ function ProcessExitCode(Proc: TProcess): Integer;
 { Proc.Execute; a program that cannot be started raises ENikError that names it and explains the OS error. }
 procedure StartProcess(Proc: TProcess);
 
+{ Windows programs split their command line themselves, and there are two conventions:
+
+  - CommandLineToArgvW and the C runtime (git, tar, .NET, nik itself): empty arguments and arguments with
+    spaces, tabs or quotes are enclosed in quotes, a quote is escaped with a backslash and backslashes
+    before a quote are doubled (QuoteWindowsArgument).
+  - The Free Pascal runtime (ParamStr; compiler, fpcres, test runners and the programs 'nik run' starts):
+    '"' and '''' both start and end a quoted part, a doubled quote character stands for itself and a
+    backslash is an ordinary character (QuoteFpcArgument). The 3.3 runtime never yields an empty argument;
+    '""' reads as a single quote there (3.2 reads it as an empty argument).
+
+  TProcess on Windows only adds quotes around arguments with spaces and no quote; an argument quoted here
+  always contains a quote, so TProcess passes it on as it is. }
+function QuoteWindowsArgument(const Arg: string): string;
+function QuoteFpcArgument(const Arg: string): string;
+
+{ Adds Arg to Proc.Parameters so that a program that reads its command line like CommandLineToArgvW receives
+  it unchanged (on Unix there is nothing to quote). }
+procedure AddProcessArgument(Proc: TProcess; const Arg: string);
+
+{ The same for programs built with Free Pascal. }
+procedure AddFpcProcessArgument(Proc: TProcess; const Arg: string);
+
+{ Arguments of the running nik (without the program name). On Windows they are split like
+  CommandLineToArgvW does, as the shells and runtimes that start nik expect, not like ParamStr of the
+  Free Pascal runtime (which loses empty arguments and reads single quotes and '\"' differently). }
+function ProcessArguments: TStringArray;
+
+{ Splits a Windows command line like CommandLineToArgvW (the program name is the first element). Windows only;
+  elsewhere it raises ENikError. }
+function SplitWindowsCommandLine(const CommandLine: UnicodeString): TStringArray;
+
 type
   { Keeps child processes from outliving nik. On Windows the processes started through it belong to a job
     object that ends them (and the processes they start) when the guard is freed or nik exits, also when nik
@@ -184,6 +215,122 @@ begin
     Result := Format('Cannot start %s: %s (error %d)', [Path, Trim(SysErrorMessage(Code)), Code])
   else
     Result := Format('Cannot start %s: %s', [Path, Detail]);
+end;
+
+function QuoteWindowsArgument(const Arg: string): string;
+var
+  I, Backslashes: Integer;
+  NeedsQuotes: Boolean;
+begin
+  NeedsQuotes := (Arg = '') or (Pos(' ', Arg) > 0) or (Pos(#9, Arg) > 0);
+  if (not NeedsQuotes) and (Pos('"', Arg) = 0) then
+    Exit(Arg);
+
+  Result := '';
+  Backslashes := 0;
+  for I := 1 to Length(Arg) do
+  begin
+    if Arg[I] = '\' then
+    begin
+      Inc(Backslashes);
+      Continue;
+    end;
+    if Arg[I] = '"' then
+      // Backslashes before a quote are doubled, the quote itself is escaped
+      Result := Result + StringOfChar('\', 2 * Backslashes + 1) + '"'
+    else
+      Result := Result + StringOfChar('\', Backslashes) + Arg[I];
+    Backslashes := 0;
+  end;
+  if NeedsQuotes then
+    // Backslashes before the closing quote are doubled as well
+    Result := '"' + Result + StringOfChar('\', 2 * Backslashes) + '"'
+  else
+    Result := Result + StringOfChar('\', Backslashes);
+end;
+
+function QuoteFpcArgument(const Arg: string): string;
+var
+  I: Integer;
+  NeedsQuotes: Boolean;
+begin
+  NeedsQuotes := Arg = '';
+  for I := 1 to Length(Arg) do
+    if Arg[I] in [#1..' ', '"', ''''] then
+    begin
+      NeedsQuotes := True;
+      Break;
+    end;
+  if not NeedsQuotes then
+    Exit(Arg);
+  // Inside '"' an apostrophe is an ordinary character and '""' stands for one quote
+  Result := '"' + StringReplace(Arg, '"', '""', [rfReplaceAll]) + '"';
+end;
+
+procedure AddProcessArgument(Proc: TProcess; const Arg: string);
+begin
+  {$IFDEF WINDOWS}
+  Proc.Parameters.Add(QuoteWindowsArgument(Arg));
+  {$ELSE}
+  Proc.Parameters.Add(Arg);
+  {$ENDIF}
+end;
+
+procedure AddFpcProcessArgument(Proc: TProcess; const Arg: string);
+begin
+  {$IFDEF WINDOWS}
+  Proc.Parameters.Add(QuoteFpcArgument(Arg));
+  {$ELSE}
+  Proc.Parameters.Add(Arg);
+  {$ENDIF}
+end;
+
+{$IFDEF WINDOWS}
+function CommandLineToArgvW(CmdLine: PWideChar; out NumArgs: Integer): PPWideChar; stdcall;
+  external 'shell32' name 'CommandLineToArgvW';
+{$ENDIF}
+
+function SplitWindowsCommandLine(const CommandLine: UnicodeString): TStringArray;
+{$IFDEF WINDOWS}
+var
+  Argv: PPWideChar;
+  Count, I: Integer;
+begin
+  Result := nil;
+  Argv := CommandLineToArgvW(PWideChar(CommandLine), Count);
+  if Argv = nil then
+    raise ENikError.CreateFmt('Cannot read the command line: %s', [SysErrorMessage(GetLastOSError)]);
+  try
+    SetLength(Result, Count);
+    for I := 0 to Count - 1 do
+      Result[I] := string(UnicodeString(Argv[I]));
+  finally
+    LocalFree(HLOCAL(Argv));
+  end;
+end;
+{$ELSE}
+begin
+  raise ENikError.Create('SplitWindowsCommandLine is only available on Windows.');
+end;
+{$ENDIF}
+
+function ProcessArguments: TStringArray;
+var
+  {$IFDEF WINDOWS}
+  All: TStringArray;
+  {$ELSE}
+  I: Integer;
+  {$ENDIF}
+begin
+  {$IFDEF WINDOWS}
+  All := SplitWindowsCommandLine(UnicodeString(GetCommandLineW));
+  Result := Copy(All, 1, Length(All) - 1);
+  {$ELSE}
+  Result := nil;
+  SetLength(Result, ParamCount);
+  for I := 1 to ParamCount do
+    Result[I - 1] := ParamStr(I);
+  {$ENDIF}
 end;
 
 procedure StartProcess(Proc: TProcess);

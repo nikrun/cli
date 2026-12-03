@@ -12,6 +12,10 @@ function PrepareCompile(const ASpec: TCompileSpec): TPreparedCompile;
 function ExecuteCompile(const APrepared: TPreparedCompile): TCompileResult;
 function RunCompile(const ASpec: TCompileSpec): TCompileResult;
 
+{ Identifies the inputs that compiled units depend on (compiler, its configuration, target, compiler
+  arguments); a different value empties the unit cache before compiling. }
+function ComputeCompileCacheFingerprint(const APrepared: TPreparedCompile): string;
+
 { Runs an SDK tool (compiler, fpcres, ...) with the SDK bin directory on PATH and returns its exit code;
   stdout and stderr are captured in ARawOutput. }
 function ExecuteCompilerProcess(const ACompilerBin, ACompilerBinDir, AWorkDir: string;
@@ -99,7 +103,7 @@ begin
     if AWorkDir <> '' then
       Proc.CurrentDirectory := AWorkDir;
     for I := 0 to High(AArgs) do
-      Proc.Parameters.Add(AArgs[I]);
+      AddFpcProcessArgument(Proc, AArgs[I]);
 
     ConfigureProcessEnvironmentWithBinDir(Proc, ACompilerBinDir);
     Proc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
@@ -442,29 +446,22 @@ end;
 
 function ComputeCompileCacheFingerprint(const APrepared: TPreparedCompile): string;
 var
-  Payload, MPath, MHash: string;
+  Payload, CfgHash: string;
   I: Integer;
 begin
-  Payload := 'nik-compile-cache-v1' + #10 +
+  // Only what the compiled units depend on: nik.yaml as a whole is not part of it (a new description
+  // only regenerates nikmanifest, which is rebuilt on its own), its build settings are in the arguments.
+  CfgHash := 'none';
+  if (APrepared.Spec.FpcCfgPath <> '') and FileExists(APrepared.Spec.FpcCfgPath) then
+    try
+      CfgHash := Sha256FileHex(APrepared.Spec.FpcCfgPath);
+    except
+      CfgHash := 'unreadable';
+    end;
+  Payload := 'nik-compile-cache-v2' + #10 +
              'compiler=' + APrepared.Spec.CompilerBinary + #10 +
-             'fpccfg=' + APrepared.Spec.FpcCfgPath + #10 +
+             'fpccfg=' + APrepared.Spec.FpcCfgPath + '=' + CfgHash + #10 +
              'target=' + APrepared.Spec.TargetCpu + '-' + APrepared.Spec.TargetOs + #10;
-
-  for I := 0 to High(APrepared.Spec.ManifestFiles) do
-  begin
-    MPath := APrepared.Spec.ManifestFiles[I];
-    if (MPath <> '') and FileExists(MPath) then
-    begin
-      try
-        MHash := Sha256FileHex(MPath);
-      except
-        MHash := 'unreadable';
-      end;
-    end
-    else
-      MHash := 'missing';
-    Payload := Payload + 'manifest:' + MPath + '=' + MHash + #10;
-  end;
 
   for I := 0 to High(APrepared.CompilerArgs) do
   begin

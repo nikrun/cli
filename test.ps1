@@ -985,6 +985,99 @@ program:
                 Pop-Location
             }
             Assert-True ($haltRun.ExitCode -eq 3) "nik run returns the exit code of the program (Halt(3) -> $($haltRun.ExitCode))"
+
+            # 'nik run' hands arguments with spaces, quotes, apostrophes and backslashes over unchanged. nik reads
+            # its own command line like CommandLineToArgvW and quotes for the Free Pascal runtime of the program.
+            # An empty argument cannot be tested here: the runtime of Free Pascal 3.3 never yields one on Windows.
+            Set-Content -Path (Join-Path $SingleFileDir 'args.pas') -Value "program args;`nvar`n  I: Integer;`nbegin`n  WriteLn(ParamCount);`n  for I := 1 to ParamCount do`n    WriteLn('[', ParamStr(I), ']');`nend." -Encoding ASCII
+            $runArgs = @('a b', 'x"y', "it's", 'C:\dir with space\', 'a\\"b', 'plain')
+            if (-not $IsWin) {
+                $runArgs = @('') + $runArgs
+            }
+            $argsPsi = New-Object System.Diagnostics.ProcessStartInfo
+            $argsPsi.FileName = $NikExe
+            $argsPsi.WorkingDirectory = $SingleFileDir
+            foreach ($a in (@('--no-color', '--nikrun-home', $TestHome, 'run', 'args.pas', '--quiet', '--') + $runArgs)) { $argsPsi.ArgumentList.Add($a) }
+            $argsPsi.UseShellExecute = $false
+            $argsPsi.RedirectStandardOutput = $true
+            $argsPsi.RedirectStandardError = $true
+            $argsProc = [System.Diagnostics.Process]::Start($argsPsi)
+            $argsErrTask = $argsProc.StandardError.ReadToEndAsync()
+            $argsOut = $argsProc.StandardOutput.ReadToEnd()
+            $argsProc.WaitForExit()
+            $argsErr = $argsErrTask.GetAwaiter().GetResult()
+            $argsExpected = (@("$($runArgs.Count)") + ($runArgs | ForEach-Object { "[$_]" })) -join "`n"
+            $argsActual = (($argsOut -split "`r?`n") | Where-Object { $_ -ne '' }) -join "`n"
+            Assert-True ($argsProc.ExitCode -eq 0 -and $argsActual -ceq $argsExpected) "nik run passes arguments with spaces, quotes, apostrophes and backslashes unchanged (got: $argsActual $argsErr)"
+
+            # A compile error is one error: FPC's closing 'There were N errors' line is not counted again
+            Set-Content -Path (Join-Path $SingleFileDir 'broken.pas') -Value "program broken;`nbegin`n  NoSuchProc;`nend." -Encoding ASCII
+            Push-Location $SingleFileDir
+            try {
+                $brokenJsonRes = Invoke-Nik -NikHome $TestHome -Arguments @('build', 'broken.pas', '--json') -AllowFailure
+                $brokenHuman = Invoke-Nik -NikHome $TestHome -Arguments @('build', 'broken.pas') -AllowFailure
+            } finally {
+                Pop-Location
+            }
+            $brokenJson = $brokenJsonRes.Output | ConvertFrom-Json
+            $brokenSummaryDiags = @($brokenJson.diagnostics | Where-Object { $_.code -eq 10026 })
+            Assert-True ($brokenJson.success -eq $false -and $brokenJson.counts.errors -eq 1 -and $brokenSummaryDiags.Count -eq 0) "nik build --json counts one compile error once (errors=$($brokenJson.counts.errors), summary lines=$($brokenSummaryDiags.Count))"
+            Assert-True ($brokenHuman.ExitCode -ne 0 -and $brokenHuman.Output -match '\(1 error\(s\)') "nik build reports '1 error(s)' for one compile error ($($brokenHuman.Output))"
+
+            # Unit cache: description changes keep it, build-relevant changes and --clean empty it (also the generated files)
+            $CacheAppDir = Join-Path $WorkDir 'cache-app'
+            New-Item -ItemType Directory -Force -Path $CacheAppDir | Out-Null
+            "program cacheapp;`nbegin`n  WriteLn('cache app');`nend." | Set-Content -Path (Join-Path $CacheAppDir 'cacheapp.pas') -Encoding ASCII
+            $cacheYaml = @"
+program:
+  name: cache-app
+  description: first
+  entry: cacheapp.pas
+  toolchain:
+    fpc: $($realInfo.fpcVersion)
+"@
+            $cacheYaml | Set-Content -Path (Join-Path $CacheAppDir 'nik.yaml') -Encoding UTF8
+            $cacheFirst = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $CacheAppDir, '--json')).Output | ConvertFrom-Json
+            $cacheDir = [string]$cacheFirst.output.cacheDir
+            $cacheMarker = Join-Path $cacheDir 'keep.marker'
+            Set-Content -Path $cacheMarker -Value 'x'
+            $cacheYaml.Replace('description: first', 'description: second') | Set-Content -Path (Join-Path $CacheAppDir 'nik.yaml') -Encoding UTF8
+            $cacheSecond = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $CacheAppDir, '--json')).Output | ConvertFrom-Json
+            Assert-True ($cacheSecond.success -eq $true -and (Test-Path $cacheMarker)) 'a changed description in nik.yaml keeps the unit cache'
+            ($cacheYaml.Replace('description: first', 'description: second') + "`n  build:`n    defines: [CACHE_APP_EXTRA]`n") | Set-Content -Path (Join-Path $CacheAppDir 'nik.yaml') -Encoding UTF8
+            $cacheThird = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $CacheAppDir, '--json')).Output | ConvertFrom-Json
+            Assert-True ($cacheThird.success -eq $true -and -not (Test-Path $cacheMarker)) 'a new define in nik.yaml empties the unit cache'
+            $genMarker = Join-Path "$cacheDir-gen" 'keep.marker'
+            Set-Content -Path $genMarker -Value 'x'
+            $cacheClean = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $CacheAppDir, '--clean', '--json')).Output | ConvertFrom-Json
+            Assert-True ($cacheClean.success -eq $true -and -not (Test-Path $genMarker) -and (Test-Path (Join-Path "$cacheDir-gen" 'nikmanifest.pas'))) 'nik build --clean also regenerates the generated files'
+
+            # A second build of the same cache waits until the first one is done instead of emptying it underneath
+            $cacheLockPath = "$cacheDir.lock"
+            $heldLock = [System.IO.File]::Open($cacheLockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            try {
+                $lockErrFile = Join-Path $WorkDir 'cache-lock.err'
+                $lockOutFile = Join-Path $WorkDir 'cache-lock.out'
+                $lockProc = Start-Process -FilePath $NikExe -ArgumentList (@('--no-color', '--nikrun-home', $TestHome, 'build', '-m', $CacheAppDir, '--clean') | ForEach-Object { '"' + $_ + '"' }) -RedirectStandardError $lockErrFile -RedirectStandardOutput $lockOutFile -NoNewWindow -PassThru
+                $null = $lockProc.Handle
+                $lockWaitSeen = $false
+                $lockDeadline = (Get-Date).AddSeconds(60)
+                while ((Get-Date) -lt $lockDeadline -and -not $lockProc.HasExited) {
+                    if ((Test-Path $lockErrFile) -and ((Get-Content -Raw $lockErrFile) -match 'Waiting for another nik')) {
+                        $lockWaitSeen = $true
+                        break
+                    }
+                    Start-Sleep -Milliseconds 200
+                }
+                Assert-True ($lockWaitSeen -and -not $lockProc.HasExited) "a second nik build of the same unit cache waits for the first one and says so (exited=$($lockProc.HasExited), stderr: $(Get-Content -Raw $lockErrFile))"
+            } finally {
+                $heldLock.Dispose()
+            }
+            if (-not $lockProc.WaitForExit(180000)) {
+                $lockProc.Kill($true)
+                throw 'nik build did not finish after the unit cache lock was released'
+            }
+            Assert-True ($lockProc.ExitCode -eq 0) "the waiting nik build continues once the unit cache is free ($(Get-Content -Raw $lockErrFile))"
             $quickOut = (& $quickBuild.output.binaryPath).Trim()
             Assert-True ($quickOut -eq 'Hello from quick-init-app!') "Compiled nik init starter binary runs cleanly ($quickOut)"
 
@@ -1059,6 +1152,9 @@ end.
                 "program nouse;`nbegin`n  WriteLn('x');`nend." | Set-Content -Path (Join-Path $NoUseDir 'src/nouse.pas') -Encoding ASCII
                 $noUse = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('build', '-m', $NoUseDir)
                 Assert-True ($noUse.StdErr -match 'uses nikmanifest') 'nik build warns when the windows section is set but no source uses nikmanifest'
+                $noUseJson = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $NoUseDir, '--json')).Output | ConvertFrom-Json
+                $noUseWarnings = @(if ($noUseJson.PSObject.Properties.Name -contains 'warnings') { $noUseJson.warnings } else { @() })
+                Assert-True ($noUseJson.success -eq $true -and $noUseWarnings.Count -eq 1 -and $noUseWarnings[0].message -match 'uses nikmanifest' -and ([string]$noUseWarnings[0].file).EndsWith('nik.yaml')) 'nik build --json lists the warning about nikmanifest in warnings[]'
 
                 # Windows treats a program without manifest whose name looks like an installer (update, setup, patch, ...)
                 # as one and refuses to start it without administrator rights (error 740). A windows section without

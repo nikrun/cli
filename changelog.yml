@@ -17,6 +17,10 @@ changelog:
         - 'Find the tests of a project that itself lives below a `node_modules`, `.git` or `.nik` directory in `nik test`, which previously reported no tests'
         - 'List the tests of a class in `nik test` correctly when it declares nested types, uses the short form `TFoo = class(TBaseTests);` or is declared in several `{$IFDEF}` branches, which previously lost tests, attributed them to the wrong class or listed them twice'
         - 'Report a test that fails more than once (for example a class registered twice) with one failure in `nik test` instead of repeating `FAIL`, and start `--json-stream` output with a `build` event also when no tests are found'
+        - 'Count each compile error once in `nik build` and `nik test`, which counted the compiler''s closing "There were N errors" line as one more error (one error was reported as `2 error(s)` and `counts.errors: 2`)'
+        - 'Pass arguments with spaces, quotes, apostrophes or backslashes unchanged on Windows: `nik` reads its own command line the way shells pass it, and `nik run`, the compiler and test runners receive their arguments quoted for Free Pascal programs, where such arguments (also paths like `C:\Users\O''Brien` and quoted `fpcArgs`) fell apart before'
+        - 'Keep the unit cache when only `description` or other settings that do not reach the compiler change in `nik.yaml`, make `--clean` also regenerate the generated files, and let a second `nik build`, `nik run` or `nik test` on the same cache wait for the first one instead of emptying the cache underneath it'
+        - 'List the warning about a `windows:` section without `uses nikmanifest` in `warnings[]` of `nik build --json`, recompile the Windows resource when a file named in an extra `.rc` file or the list of `resources` changes'
       removed: []
       security: []
   - version: 0.3.0

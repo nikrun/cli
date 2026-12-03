@@ -40,7 +40,7 @@ begin
   try
     Proc.Executable := BinPath;
     for I := 0 to High(Context.PassThroughArgs) do
-      Proc.Parameters.Add(Context.PassThroughArgs[I]);
+      AddFpcProcessArgument(Proc, Context.PassThroughArgs[I]);
     Proc.Options := [poWaitOnExit];
     StartProcess(Proc);
     Result := ProcessExitCode(Proc);

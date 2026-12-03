@@ -23,7 +23,7 @@ function GenerateFpcCfgForSdk(const ASdkPath: string; const AManifest: TSdkManif
 implementation
 
 uses
-  DateUtils, Process, nik.paths, nik.fs;
+  DateUtils, Process, nik.paths, nik.fs, nik.process;
 
 function UtcNowIso8601: string;
 var
@@ -287,7 +287,7 @@ begin
   try
     Proc.Executable := AExe;
     for I := Low(AArgs) to High(AArgs) do
-      Proc.Parameters.Add(AArgs[I]);
+      AddProcessArgument(Proc, AArgs[I]);
     Proc.Options := [poUsePipes, poNoConsole];
     try
       Proc.Execute;
