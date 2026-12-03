@@ -860,6 +860,40 @@ end.
     $bothJson = Invoke-Nik -NikHome $TestHome -Arguments @('test', '--json', '--json-stream') -AllowFailure
     Assert-True ($bothJson.ExitCode -eq 2) 'nik test rejects --json combined with --json-stream'
 
+    # A package without entry and unitPaths searches the project directory (flat); finding nothing names the searched directories
+    $NoPathsDir = Join-Path $WorkDir 'test-no-unitpaths-proj'
+    New-Item -ItemType Directory -Force -Path (Join-Path $NoPathsDir 'sub') | Out-Null
+    @'
+package:
+  name: no-unitpaths
+  toolchain:
+    fpc: 3.3.1
+'@ | Set-Content -Path (Join-Path $NoPathsDir 'nik.yaml') -Encoding UTF8
+    $noTestsRes = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $NoPathsDir, '--json') -AllowFailure
+    $noTestsJson = $noTestsRes.StdOut.Trim() | ConvertFrom-Json
+    Assert-True ($noTestsRes.ExitCode -eq 0 -and $noTestsJson.success -eq $true -and @($noTestsJson.warnings | Where-Object { $_.message -match 'No tests found \(searched: \./\)' }).Count -eq 1) 'nik test --json warns with the searched directories when it finds no tests (exit 0)'
+    $noTestsHuman = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $NoPathsDir) -AllowFailure
+    Assert-True ($noTestsHuman.ExitCode -eq 0 -and $noTestsHuman.Output -match 'No tests found \(searched: \./\)') 'nik test names the searched directories when it finds no tests'
+    @'
+unit root_test;
+interface
+uses fpcunit, testregistry;
+type
+  TRoot = class(TTestCase)
+  published
+    procedure TestRoot;
+  end;
+implementation
+procedure TRoot.TestRoot; begin end;
+initialization
+  RegisterTest(TRoot);
+end.
+'@ | Set-Content -Path (Join-Path $NoPathsDir 'root_test.pas') -Encoding UTF8
+    'unit sub_test; interface implementation end.' | Set-Content -Path ([System.IO.Path]::Combine($NoPathsDir, 'sub', 'sub_test.pas')) -Encoding UTF8
+    $rootList = (Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $NoPathsDir, '--list', '--json')).Output | ConvertFrom-Json
+    $rootIds = @($rootList.tests | ForEach-Object { $_.id })
+    Assert-True ($rootIds.Count -eq 1 -and $rootIds[0] -eq 'root_test.TRoot.TestRoot') 'nik test --list searches the project directory (flat) of a package without entry and unitPaths'
+
     # Removed test.entry / test.output are rejected with a migration hint
     $OldEntryDir = Join-Path $WorkDir 'test-old-entry-proj'
     New-Item -ItemType Directory -Force -Path $OldEntryDir | Out-Null
@@ -1777,6 +1811,51 @@ end.
                 $setupModule = if ($null -ne $setupExe) { [NikTest.ResourceProbe]::LoadLibraryEx($setupExe.FullName, [System.IntPtr]::Zero, 2) } else { [System.IntPtr]::Zero }
                 Assert-True ($setupModule -ne [System.IntPtr]::Zero -and [NikTest.ResourceProbe]::FindResource($setupModule, [System.IntPtr]1, [System.IntPtr]24) -ne [System.IntPtr]::Zero) 'the nik test runner embeds an application manifest (RT_MANIFEST)'
             }
+
+            # A package without entry and unitPaths: test units and the units they test live in the project directory
+            $RootPkgDir = Join-Path $WorkDir 'nik-test-rootpkg'
+            New-Item -ItemType Directory -Force -Path $RootPkgDir | Out-Null
+            @"
+package:
+  name: nik-test-rootpkg
+  test:
+    toolchain:
+      fpc: $($realInfo.fpcVersion)
+"@ | Set-Content -Path (Join-Path $RootPkgDir 'nik.yaml') -Encoding UTF8
+            @'
+unit calc;
+{$mode objfpc}{$H+}
+interface
+function Twice(Value: Integer): Integer;
+implementation
+function Twice(Value: Integer): Integer;
+begin
+  Result := Value * 3;
+end;
+end.
+'@ | Set-Content -Path (Join-Path $RootPkgDir 'calc.pas') -Encoding UTF8
+            @'
+unit calc_test;
+{$mode objfpc}{$H+}
+interface
+uses fpcunit, testregistry, calc;
+type
+  TCalcTests = class(TTestCase)
+  published
+    procedure TestTwice;
+  end;
+implementation
+procedure TCalcTests.TestTwice;
+begin
+  AssertEquals(4, Twice(2));
+end;
+initialization
+  RegisterTest(TCalcTests);
+end.
+'@ | Set-Content -Path (Join-Path $RootPkgDir 'calc_test.pas') -Encoding UTF8
+            $rootPkgRun = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $RootPkgDir, '--json') -AllowFailure
+            $rootPkgJson = $rootPkgRun.StdOut.Trim() | ConvertFrom-Json
+            Assert-True ($rootPkgRun.ExitCode -eq 1 -and $rootPkgJson.build.success -eq $true -and $rootPkgJson.summary.total -eq 1 -and $rootPkgJson.summary.failed -eq 1) "nik test runs and fails the tests of a package without unitPaths (exit $($rootPkgRun.ExitCode))"
 
             $finitHuman = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $FinitDir) -AllowFailure
             Assert-True ($finitHuman.ExitCode -ne 0 -and $finitHuman.Output -match 'boom in finalization') 'nik test shows the output of a runner that fails outside of any test'

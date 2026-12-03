@@ -9,6 +9,7 @@ changelog:
         - 'Point a failing test at the line of the failed assertion in `nik test` (terminal output, `--json` and `--json-stream`) instead of the first line of the test method'
         - 'Return the exit code of the program from `nik run` on Linux and macOS (a program ending with `Halt(3)` made `nik run` exit with 1, a crash with 11 instead of 139)'
         - 'Keep repeated entries in `linkerArgs` and `fpcArgs` when `nik.yaml` sections are merged, so argument pairs such as `-framework Cocoa -framework AppKit` or `-z now -z relro` reach the linker and compiler unchanged'
+        - 'Find the tests of a package without `entry` and `unitPaths` in `nik test` by searching the project directory, which previously reported no tests and passed, and name the searched directories whenever `nik test` finds no tests'
         - 'Start test runners and programs named like installers (`setup`, `update`, `patch`, ...) on Windows without administrator rights: the test runner and programs with a `windows:` section now embed an `asInvoker` manifest, and a program Windows refuses to start is reported with its path and the reason'
       removed: []
       security: []

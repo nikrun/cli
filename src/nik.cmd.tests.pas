@@ -59,6 +59,26 @@ begin
   AppendStr(AArr, Clean);
 end;
 
+{ Warnings without a line (such as 'no tests found') are shown without their file. }
+function FormatWarning(const Warning: TTestWarning): string;
+begin
+  if Warning.Line > 0 then
+    Result := Format('%s(%d): %s', [Warning.FilePath, Warning.Line, Warning.Message])
+  else
+    Result := Warning.Message;
+end;
+
+procedure AddNoTestsWarning(var Disc: TTestDiscoveryResult; const ManifestPath, Text: string);
+var
+  N: Integer;
+begin
+  N := Length(Disc.Warnings);
+  SetLength(Disc.Warnings, N + 1);
+  Disc.Warnings[N].FilePath := ManifestPath;
+  Disc.Warnings[N].Line := 0;
+  Disc.Warnings[N].Message := Text;
+end;
+
 procedure EmitStreamLine(AObj: TJSONObject);
 begin
   WriteLn(AObj.FormatJSON(AsCompressedJSON, 0));
@@ -424,7 +444,6 @@ var
   procedure LoadDiscovery;
   var
     K: Integer;
-    EntryDir: string;
   begin
     ManifestFile := FindManifestFile(ManifestOverride);
     Parsed := LoadManifestFile(ManifestFile);
@@ -433,17 +452,12 @@ var
     TestManifest := ResolveManifestConfig(Parsed, Profile, HostCpu, HostOs, True, False, False);
     BaseManifest := ResolveManifestConfig(Parsed, Profile, HostCpu, HostOs, False, False, False);
 
-    Roots := nil;
-    if Trim(BaseManifest.Entry) <> '' then
-    begin
-      EntryDir := ExtractFileDir(ResolveRelativePath(BaseManifest.ProjectDir, BaseManifest.Entry));
-      AppendUniqueDir(Roots, EntryDir);
-    end;
-    for K := 0 to High(TestManifest.UnitPaths) do
-      AppendUniqueDir(Roots, ResolveRelativePath(TestManifest.ProjectDir, TestManifest.UnitPaths[K]));
-
+    Roots := TestDiscoveryRoots(TestManifest.ProjectDir, BaseManifest.Entry, TestManifest.UnitPaths);
     Disc := DiscoverTestUnits(TestManifest.ProjectDir, Roots);
     AllItems := CollectDiscoveredTests(Disc.Units);
+    if (Length(AllItems) = 0) and (Length(Filters) = 0) then
+      AddNoTestsWarning(Disc, TestManifest.ManifestPath,
+        NoTestsFoundMessage(TestManifest.ProjectDir, Disc));
 
     Selected := nil;
     SelectedIds := nil;
@@ -482,7 +496,7 @@ var
     end;
 
     for K := 0 to High(Disc.Warnings) do
-      WriteWarn(Format('%s(%d): %s', [Disc.Warnings[K].FilePath, Disc.Warnings[K].Line, Disc.Warnings[K].Message]));
+      WriteWarn(FormatWarning(Disc.Warnings[K]));
     for K := 0 to High(Selected) do
       WriteLn(Selected[K].Id);
     WriteLn(StyleDim(Format('%d test(s) in %d unit(s)', [Length(Selected), Length(Disc.Units)])));
@@ -678,8 +692,7 @@ begin
         if Mode = tomHuman then
         begin
           for K := 0 to High(Disc.Warnings) do
-            WriteWarn(Format('%s(%d): %s', [Disc.Warnings[K].FilePath, Disc.Warnings[K].Line, Disc.Warnings[K].Message]));
-          WriteInfo('No tests found (test units end in _test.pas or .test.pas and register TTestCase classes).');
+            WriteWarn(FormatWarning(Disc.Warnings[K]));
         end
         else if Mode = tomStream then
         begin
@@ -700,7 +713,7 @@ begin
 
       for K := 0 to High(Disc.Warnings) do
         if Mode = tomHuman then
-          WriteWarn(Format('%s(%d): %s', [Disc.Warnings[K].FilePath, Disc.Warnings[K].Line, Disc.Warnings[K].Message]));
+          WriteWarn(FormatWarning(Disc.Warnings[K]));
 
       // Phase 2: generated runner + compile
       Runner := GenerateTestRunner(TestManifest.ProjectDir, Profile, Disc.Units);

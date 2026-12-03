@@ -36,6 +36,12 @@ type
     procedure TestWarnsAboutUnregisteredTestClass;
     procedure TestOmitsUnregisteredAncestorClasses;
     procedure TestDynamicRegistrationCountsForAllClasses;
+    procedure TestRootsFallBackToProjectDir;
+    procedure TestRootsUseEntryDirAndUnitPaths;
+    procedure TestRootsUseUnitPathsWithoutEntry;
+    procedure TestDiscoversTestUnitsInProjectDirRoot;
+    procedure TestReportsSearchedAndSkippedDirs;
+    procedure TestNoTestsMessageNamesSearchedDirs;
   end;
 
 implementation
@@ -508,6 +514,91 @@ begin
   Res := DiscoverTestUnits(FTempDir, Roots);
   AssertEquals('test classes', 2, Length(Res.Units[0].Classes));
   AssertEquals('warnings', 0, Length(Res.Warnings));
+end;
+
+procedure TTestDiscoveryTests.TestRootsFallBackToProjectDir;
+var
+  Roots: TStringArray;
+begin
+  Roots := TestDiscoveryRoots(FTempDir, '', nil);
+  AssertEquals('roots', 1, Length(Roots));
+  AssertEquals(ExcludeTrailingPathDelimiter(FTempDir), Roots[0]);
+end;
+
+procedure TTestDiscoveryTests.TestRootsUseEntryDirAndUnitPaths;
+var
+  Roots, UnitPaths: TStringArray;
+begin
+  SetLength(UnitPaths, 2);
+  UnitPaths[0] := 'lib';
+  UnitPaths[1] := 'src';
+  Roots := TestDiscoveryRoots(FTempDir, 'src/main.pas', UnitPaths);
+  AssertEquals('roots', 2, Length(Roots));
+  AssertEquals(JoinPath(FTempDir, 'src'), Roots[0]);
+  AssertEquals(JoinPath(FTempDir, 'lib'), Roots[1]);
+end;
+
+procedure TTestDiscoveryTests.TestRootsUseUnitPathsWithoutEntry;
+var
+  Roots, UnitPaths: TStringArray;
+begin
+  SetLength(UnitPaths, 1);
+  UnitPaths[0] := 'tests';
+  Roots := TestDiscoveryRoots(FTempDir, '', UnitPaths);
+  AssertEquals('roots', 1, Length(Roots));
+  AssertEquals(JoinPath(FTempDir, 'tests'), Roots[0]);
+end;
+
+procedure TTestDiscoveryTests.TestDiscoversTestUnitsInProjectDirRoot;
+var
+  Res: TTestDiscoveryResult;
+begin
+  WriteTemp('a_test.pas', StringReplace(SAMPLE_UNIT, 'sample.unit.test', 'a_test', []));
+  WriteTemp('.nik' + PathDelim + 'gen_test.pas', StringReplace(SAMPLE_UNIT, 'sample.unit.test', 'gen_test', []));
+  WriteTemp('sub' + PathDelim + 'b_test.pas', StringReplace(SAMPLE_UNIT, 'sample.unit.test', 'b_test', []));
+  Res := DiscoverTestUnits(FTempDir, TestDiscoveryRoots(FTempDir, '', nil));
+  AssertEquals('units', 1, Length(Res.Units));
+  AssertEquals('a_test', Res.Units[0].UnitName);
+end;
+
+procedure TTestDiscoveryTests.TestReportsSearchedAndSkippedDirs;
+var
+  Roots: TStringArray;
+  Res: TTestDiscoveryResult;
+begin
+  EnsureDirExists(JoinPath(FTempDir, 'src'));
+  EnsureDirExists(JoinPath(FTempDir, '.nik'));
+  SetLength(Roots, 4);
+  Roots[0] := JoinPath(FTempDir, 'src');
+  Roots[1] := JoinPath(FTempDir, 'scr');
+  Roots[2] := JoinPath(FTempDir, '.nik');
+  Roots[3] := JoinPath(FTempDir, 'src');
+  Res := DiscoverTestUnits(FTempDir, Roots);
+  AssertEquals('searched', 1, Length(Res.SearchedDirs));
+  AssertEquals(JoinPath(FTempDir, 'src'), Res.SearchedDirs[0]);
+  AssertEquals('skipped', 2, Length(Res.SkippedDirs));
+  AssertEquals(JoinPath(FTempDir, 'scr'), Res.SkippedDirs[0]);
+  AssertEquals(JoinPath(FTempDir, '.nik'), Res.SkippedDirs[1]);
+end;
+
+procedure TTestDiscoveryTests.TestNoTestsMessageNamesSearchedDirs;
+var
+  Res: TTestDiscoveryResult;
+  Msg: string;
+begin
+  Res := Default(TTestDiscoveryResult);
+  SetLength(Res.SearchedDirs, 2);
+  Res.SearchedDirs[0] := ExcludeTrailingPathDelimiter(FTempDir);
+  Res.SearchedDirs[1] := JoinPath(FTempDir, 'src');
+  Msg := NoTestsFoundMessage(FTempDir, Res);
+  AssertTrue(Msg, Pos('No tests found (searched: ./, src/).', Msg) = 1);
+  AssertTrue(Msg, Pos('skipped', Msg) = 0);
+
+  Res := Default(TTestDiscoveryResult);
+  SetLength(Res.SkippedDirs, 1);
+  Res.SkippedDirs[0] := JoinPath(FTempDir, 'scr');
+  Msg := NoTestsFoundMessage(FTempDir, Res);
+  AssertTrue(Msg, Pos('No tests found (searched: none; skipped as missing, excluded or outside the project: scr/).', Msg) = 1);
 end;
 
 initialization

@@ -62,6 +62,9 @@ type
     { Non-test units that were scanned to resolve test class ancestors (e.g. *.testkit.pas). }
     SupportUnits: TTestUnitInfoArray;
     Warnings: TTestWarningArray;
+    { Roots that were scanned, and roots that were not (missing, excluded or outside the project). }
+    SearchedDirs: TStringArray;
+    SkippedDirs: TStringArray;
   end;
 
 function IsTestUnitFileName(const AFileName: string): Boolean;
@@ -74,6 +77,10 @@ function ScanTestUnitSource(const AFilePath, ASource: string): TTestUnitInfo;
   others and adds the published methods each test class inherits. SupportUnits are only read. }
 procedure ResolveTestClasses(var Units: TTestUnitInfoArray; const SupportUnits: TTestUnitInfoArray);
 
+{ Discovery roots: the directory of Entry and the UnitPaths, both resolved against ProjectDir.
+  Without either the project directory itself is the root. }
+function TestDiscoveryRoots(const ProjectDir, Entry: string; const UnitPaths: TStringArray): TStringArray;
+
 { Discovers test units in ARoots (non-recursive, only inside AProjectDir). Raises ENikError on
   unit name / file name mismatch and duplicate unit names. }
 function DiscoverTestUnits(const AProjectDir: string;
@@ -82,6 +89,9 @@ function DiscoverTestUnits(const AProjectDir: string;
 { Case-insensitive; '*' wildcard. Without '*' a filter matches the full id or a prefix at a '.' boundary. }
 function TestIdMatchesFilter(const AId, AFilter: string): Boolean;
 function TestIdMatchesAnyFilter(const AId: string; const AFilters: TStringArray): Boolean;
+
+{ Message for a run without any discovered test; names the searched and the skipped roots. }
+function NoTestsFoundMessage(const ProjectDir: string; const Disc: TTestDiscoveryResult): string;
 
 implementation
 
@@ -825,15 +835,17 @@ begin
   for R := 0 to High(ARoots) do
   begin
     RootDir := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(ARoots[R])));
-    if (RootDir = '') or (not DirectoryExists(RootDir)) then
-      Continue;
-    if not IsPathInside(RootDir, AProjectDir) then
-      Continue;
-    if IsExcludedDir(RootDir) or AlreadySeen(RootDir) then
+    if (RootDir = '') or AlreadySeen(RootDir) then
       Continue;
     N := Length(Seen);
     SetLength(Seen, N + 1);
     Seen[N] := RootDir;
+    if (not DirectoryExists(RootDir)) or (not IsPathInside(RootDir, AProjectDir)) or IsExcludedDir(RootDir) then
+    begin
+      AppendName(Result.SkippedDirs, RootDir);
+      Continue;
+    end;
+    AppendName(Result.SearchedDirs, RootDir);
 
     if FindFirst(JoinPath(RootDir, '*'), faAnyFile and (not faDirectory), SR) = 0 then
     begin
@@ -895,6 +907,70 @@ begin
   end;
 
   ApplyRegistrations(Result);
+end;
+
+procedure AppendUniqueDir(var Dirs: TStringArray; const Dir: string);
+var
+  I: Integer;
+  Clean: string;
+begin
+  Clean := ExcludeTrailingPathDelimiter(Dir);
+  if Clean = '' then
+    Exit;
+  for I := 0 to High(Dirs) do
+    if SameText(Dirs[I], Clean) then
+      Exit;
+  AppendName(Dirs, Clean);
+end;
+
+function TestDiscoveryRoots(const ProjectDir, Entry: string; const UnitPaths: TStringArray): TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if Trim(Entry) <> '' then
+    AppendUniqueDir(Result, ExtractFileDir(ResolveRelativePath(ProjectDir, Entry)));
+  for I := 0 to High(UnitPaths) do
+    AppendUniqueDir(Result, ResolveRelativePath(ProjectDir, UnitPaths[I]));
+  if (Trim(Entry) = '') and (Length(UnitPaths) = 0) then
+    AppendUniqueDir(Result, ExpandFileName(ProjectDir));
+end;
+
+function DisplayDirList(const ProjectDir: string; const Dirs: TStringArray): string;
+var
+  I: Integer;
+  Base, Item: string;
+begin
+  Result := '';
+  Base := ExcludeTrailingPathDelimiter(ExpandFileName(ProjectDir));
+  for I := 0 to High(Dirs) do
+  begin
+    {$IFDEF WINDOWS}
+    if SameText(Dirs[I], Base) then
+    {$ELSE}
+    if Dirs[I] = Base then
+    {$ENDIF}
+      Item := './'
+    else if IsPathInside(Dirs[I], Base) then
+      Item := NormalizeForwardSlashes(
+        ExtractRelativePath(IncludeTrailingPathDelimiter(Base), IncludeTrailingPathDelimiter(Dirs[I])))
+    else
+      Item := Dirs[I];
+    if Result <> '' then
+      Result := Result + ', ';
+    Result := Result + Item;
+  end;
+  if Result = '' then
+    Result := 'none';
+end;
+
+function NoTestsFoundMessage(const ProjectDir: string; const Disc: TTestDiscoveryResult): string;
+begin
+  Result := 'No tests found (searched: ' + DisplayDirList(ProjectDir, Disc.SearchedDirs);
+  if Length(Disc.SkippedDirs) > 0 then
+    Result := Result + '; skipped as missing, excluded or outside the project: ' +
+      DisplayDirList(ProjectDir, Disc.SkippedDirs);
+  Result := Result + '). Test units end in _test.pas or .test.pas and register TTestCase classes.';
 end;
 
 function GlobMatch(const APattern, AText: string): Boolean;
