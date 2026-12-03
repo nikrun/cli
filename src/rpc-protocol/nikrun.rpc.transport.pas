@@ -1,4 +1,4 @@
-unit nikrun.lsp.transport;
+unit nikrun.rpc.transport;
 
 {$mode objfpc}{$H+}
 
@@ -12,50 +12,47 @@ uses
   {$IFDEF UNIX}
   BaseUnix,
   {$ENDIF}
-  nikrun.lsp.types;
-
-const
-  LSP_MAX_FRAME_BYTES = 64 * 1024 * 1024; // 64 MiB safety cap
+  nikrun.rpc.types;
 
 type
-  TLspTransport = class
+  TRpcTransport = class
   private
     FWriteLock: TRTLCriticalSection;
   protected
-    procedure DoWriteMessage(const APayload: string); virtual; abstract;
+    procedure DoWriteMessage(const Payload: string); virtual; abstract;
   public
     constructor Create;
     destructor Destroy; override;
-    { Waits up to ATimeoutMs for incoming bytes or EOF.
-      ATimeoutMs < 0 indicates blocking mode and returns True immediately. }
-    function WaitForInput(ATimeoutMs: Integer): Boolean; virtual;
-    { Reads a single framed JSON-RPC UTF-8 payload. Returns False on clean EOF. }
-    function ReadMessage(out APayload: string): Boolean; virtual; abstract;
+    { Waits up to TimeoutMs for incoming bytes or EOF.
+      TimeoutMs < 0 indicates blocking mode and returns True immediately. }
+    function WaitForInput(TimeoutMs: Integer): Boolean; virtual;
+    { Reads a single framed UTF-8 payload. Returns False on clean EOF. }
+    function ReadMessage(out Payload: string): Boolean; virtual; abstract;
     { Thread-safe: writes a single UTF-8 payload framed with Content-Length header. }
-    procedure WriteMessage(const APayload: string);
+    procedure WriteMessage(const Payload: string);
   end;
 
-  TLspStreamTransport = class(TLspTransport)
+  TRpcStreamTransport = class(TRpcTransport)
   private
     FInput: TStream;
     FOutput: TStream;
     FOwnsStreams: Boolean;
-    function ReadByte(out AByte: Byte): Boolean;
-    function ReadHeaderLine(out ALine: string; out AReachedEof: Boolean): Boolean;
-    procedure ReadExactBytes(ABuffer: PByte; ACount: Integer);
-    procedure WriteAllBytes(ABuffer: PByte; ACount: Integer);
+    function ReadByte(out B: Byte): Boolean;
+    function ReadHeaderLine(out Line: string; out ReachedEof: Boolean): Boolean;
+    procedure ReadExactBytes(Buffer: PByte; ByteCount: Integer);
+    procedure WriteAllBytes(Buffer: PByte; ByteCount: Integer);
   protected
-    procedure DoWriteMessage(const APayload: string); override;
+    procedure DoWriteMessage(const Payload: string); override;
   public
-    constructor Create(AInput, AOutput: TStream; AOwnsStreams: Boolean = False);
+    constructor Create(Input, Output: TStream; OwnsStreams: Boolean = False);
     destructor Destroy; override;
-    function ReadMessage(out APayload: string): Boolean; override;
+    function ReadMessage(out Payload: string): Boolean; override;
   end;
 
   { Binary stdio transport that reads/writes OS handles directly and optionally
     redirects standard Pascal Output (Write/WriteLn) to stderr so stray console
-    writes cannot corrupt the JSON-RPC protocol stream. }
-  TLspStdioTransport = class(TLspTransport)
+    writes cannot corrupt the Content-Length protocol stream. }
+  TRpcStdioTransport = class(TRpcTransport)
   private
     FInHandle: THandle;
     FOutHandle: THandle;
@@ -63,79 +60,79 @@ type
     FGuardingStdout: Boolean;
     FInStream: THandleStream;
     FOutStream: THandleStream;
-    FInner: TLspStreamTransport;
+    FInner: TRpcStreamTransport;
   protected
-    procedure DoWriteMessage(const APayload: string); override;
+    procedure DoWriteMessage(const Payload: string); override;
   public
-    constructor Create(AGuardStdout: Boolean = True);
+    constructor Create(GuardStdout: Boolean = True);
     destructor Destroy; override;
-    function WaitForInput(ATimeoutMs: Integer): Boolean; override;
-    function ReadMessage(out APayload: string): Boolean; override;
+    function WaitForInput(TimeoutMs: Integer): Boolean; override;
+    function ReadMessage(out Payload: string): Boolean; override;
   end;
 
   { Loopback TCP server transport (127.0.0.1:<port>) for live LSP/DAP debugging.
     Waits for a single client connection on first ReadMessage/WriteMessage. }
-  TLspTcpServerTransport = class(TLspTransport)
+  TRpcTcpServerTransport = class(TRpcTransport)
   private
     FPort: Word;
     FServer: TInetServer;
     FClientStream: TSocketStream;
-    FInner: TLspStreamTransport;
+    FInner: TRpcStreamTransport;
     procedure EnsureConnected;
   protected
-    procedure DoWriteMessage(const APayload: string); override;
+    procedure DoWriteMessage(const Payload: string); override;
   public
-    constructor Create(APort: Word);
+    constructor Create(ListenPort: Word);
     destructor Destroy; override;
-    function WaitForInput(ATimeoutMs: Integer): Boolean; override;
-    function ReadMessage(out APayload: string): Boolean; override;
+    function WaitForInput(TimeoutMs: Integer): Boolean; override;
+    function ReadMessage(out Payload: string): Boolean; override;
     property Port: Word read FPort;
   end;
 
 implementation
 
-{ TLspTransport }
+{ TRpcTransport }
 
-constructor TLspTransport.Create;
+constructor TRpcTransport.Create;
 begin
   inherited Create;
   InitCriticalSection(FWriteLock);
 end;
 
-destructor TLspTransport.Destroy;
+destructor TRpcTransport.Destroy;
 begin
   DoneCriticalSection(FWriteLock);
   inherited Destroy;
 end;
 
-function TLspTransport.WaitForInput(ATimeoutMs: Integer): Boolean;
+function TRpcTransport.WaitForInput(TimeoutMs: Integer): Boolean;
 begin
   Result := True;
 end;
 
-procedure TLspTransport.WriteMessage(const APayload: string);
+procedure TRpcTransport.WriteMessage(const Payload: string);
 begin
   EnterCriticalSection(FWriteLock);
   try
-    DoWriteMessage(APayload);
+    DoWriteMessage(Payload);
   finally
     LeaveCriticalSection(FWriteLock);
   end;
 end;
 
-{ TLspStreamTransport }
+{ TRpcStreamTransport }
 
-constructor TLspStreamTransport.Create(AInput, AOutput: TStream; AOwnsStreams: Boolean);
+constructor TRpcStreamTransport.Create(Input, Output: TStream; OwnsStreams: Boolean);
 begin
   inherited Create;
-  if (AInput = nil) and (AOutput = nil) then
-    raise ELspError.Create('TLspStreamTransport requires at least an input or output stream.');
-  FInput := AInput;
-  FOutput := AOutput;
-  FOwnsStreams := AOwnsStreams;
+  if (Input = nil) and (Output = nil) then
+    raise ERpcError.Create('TRpcStreamTransport requires at least an input or output stream.');
+  FInput := Input;
+  FOutput := Output;
+  FOwnsStreams := OwnsStreams;
 end;
 
-destructor TLspStreamTransport.Destroy;
+destructor TRpcStreamTransport.Destroy;
 begin
   if FOwnsStreams then
   begin
@@ -147,24 +144,24 @@ begin
   inherited Destroy;
 end;
 
-function TLspStreamTransport.ReadByte(out AByte: Byte): Boolean;
+function TRpcStreamTransport.ReadByte(out B: Byte): Boolean;
 var
   N: LongInt;
 begin
-  AByte := 0;
+  B := 0;
   if FInput = nil then
     Exit(False);
-  N := FInput.Read(AByte, 1);
+  N := FInput.Read(B, 1);
   Result := N = 1;
 end;
 
-function TLspStreamTransport.ReadHeaderLine(out ALine: string; out AReachedEof: Boolean): Boolean;
+function TRpcStreamTransport.ReadHeaderLine(out Line: string; out ReachedEof: Boolean): Boolean;
 var
   B: Byte;
   Len, Cap: Integer;
 begin
-  ALine := '';
-  AReachedEof := False;
+  Line := '';
+  ReachedEof := False;
   Len := 0;
   Cap := 0;
 
@@ -174,72 +171,72 @@ begin
     begin
       if Len = 0 then
       begin
-        AReachedEof := True;
+        ReachedEof := True;
         Exit(False);
       end;
-      SetLength(ALine, Len);
+      SetLength(Line, Len);
       Exit(True);
     end;
 
     if B = 10 then // LF
     begin
-      if (Len > 0) and (ALine[Len] = #13) then
+      if (Len > 0) and (Line[Len] = #13) then
         Dec(Len);
-      SetLength(ALine, Len);
+      SetLength(Line, Len);
       Exit(True);
     end;
 
     Inc(Len);
     if Len > 8192 then
-      raise ELspProtocolError.Create(LSP_ERR_PARSE_ERROR, 'LSP header line exceeds 8192 bytes.');
+      raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR, 'RPC header line exceeds 8192 bytes.');
     if Len > Cap then
     begin
       Cap := Cap + 128;
-      SetLength(ALine, Cap);
+      SetLength(Line, Cap);
     end;
-    ALine[Len] := Char(B);
+    Line[Len] := Char(B);
   end;
 end;
 
-procedure TLspStreamTransport.ReadExactBytes(ABuffer: PByte; ACount: Integer);
+procedure TRpcStreamTransport.ReadExactBytes(Buffer: PByte; ByteCount: Integer);
 var
   TotalRead, N: LongInt;
 begin
   TotalRead := 0;
-  while TotalRead < ACount do
+  while TotalRead < ByteCount do
   begin
-    N := FInput.Read(ABuffer[TotalRead], ACount - TotalRead);
+    N := FInput.Read(Buffer[TotalRead], ByteCount - TotalRead);
     if N <= 0 then
-      raise ELspProtocolError.Create(LSP_ERR_PARSE_ERROR,
+      raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR,
         Format('Unexpected EOF while reading JSON-RPC payload (%d of %d bytes read).',
-          [TotalRead, ACount]));
+          [TotalRead, ByteCount]));
     Inc(TotalRead, N);
   end;
 end;
 
-procedure TLspStreamTransport.WriteAllBytes(ABuffer: PByte; ACount: Integer);
+procedure TRpcStreamTransport.WriteAllBytes(Buffer: PByte; ByteCount: Integer);
 var
   TotalWritten, N: LongInt;
 begin
   if FOutput = nil then
-    raise ELspError.Create('Cannot write JSON-RPC message: output stream is nil.');
+    raise ERpcError.Create('Cannot write JSON-RPC message: output stream is nil.');
   TotalWritten := 0;
-  while TotalWritten < ACount do
+  while TotalWritten < ByteCount do
   begin
-    N := FOutput.Write(ABuffer[TotalWritten], ACount - TotalWritten);
+    N := FOutput.Write(Buffer[TotalWritten], ByteCount - TotalWritten);
     if N <= 0 then
-      raise ELspError.Create('Failed to write JSON-RPC frame to output stream.');
+      raise ERpcError.Create('Failed to write JSON-RPC frame to output stream.');
     Inc(TotalWritten, N);
   end;
 end;
 
-function TLspStreamTransport.ReadMessage(out APayload: string): Boolean;
+function TRpcStreamTransport.ReadMessage(out Payload: string): Boolean;
 var
   Line, HeaderName, HeaderVal: string;
   ReachedEof, SawAnyHeader: Boolean;
   ColonPos, ContentLen, ErrCode: Integer;
 begin
-  APayload := '';
+  Payload := '';
   ContentLen := -1;
   SawAnyHeader := False;
 
@@ -249,7 +246,7 @@ begin
     begin
       if ReachedEof and (not SawAnyHeader) then
         Exit(False);
-      raise ELspProtocolError.Create(LSP_ERR_PARSE_ERROR, 'Incomplete JSON-RPC header block.');
+      raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR, 'Incomplete JSON-RPC header block.');
     end;
 
     // Ignore leading blank lines before headers if any
@@ -262,7 +259,7 @@ begin
     SawAnyHeader := True;
     ColonPos := Pos(':', Line);
     if ColonPos <= 1 then
-      raise ELspProtocolError.Create(LSP_ERR_PARSE_ERROR,
+      raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR,
         Format('Malformed JSON-RPC header line: ''%s''', [Line]));
 
     HeaderName := LowerCase(Trim(Copy(Line, 1, ColonPos - 1)));
@@ -270,32 +267,32 @@ begin
     if HeaderName = 'content-length' then
     begin
       Val(HeaderVal, ContentLen, ErrCode);
-      if (ErrCode <> 0) or (ContentLen < 0) or (ContentLen > LSP_MAX_FRAME_BYTES) then
-        raise ELspProtocolError.Create(LSP_ERR_PARSE_ERROR,
+      if (ErrCode <> 0) or (ContentLen < 0) or (ContentLen > RPC_MAX_FRAME_BYTES) then
+        raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR,
           Format('Invalid Content-Length value: ''%s''', [HeaderVal]));
     end;
   end;
 
   if ContentLen < 0 then
-    raise ELspProtocolError.Create(LSP_ERR_PARSE_ERROR, 'Missing Content-Length header in JSON-RPC frame.');
+    raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR, 'Missing Content-Length header in JSON-RPC frame.');
 
-  SetLength(APayload, ContentLen);
+  SetLength(Payload, ContentLen);
   if ContentLen > 0 then
-    ReadExactBytes(PByte(@APayload[1]), ContentLen);
+    ReadExactBytes(PByte(@Payload[1]), ContentLen);
   Result := True;
 end;
 
-procedure TLspStreamTransport.DoWriteMessage(const APayload: string);
+procedure TRpcStreamTransport.DoWriteMessage(const Payload: string);
 var
   Frame: string;
 begin
-  Frame := 'Content-Length: ' + IntToStr(Length(APayload)) + #13#10#13#10 + APayload;
+  Frame := 'Content-Length: ' + IntToStr(Length(Payload)) + #13#10#13#10 + Payload;
   WriteAllBytes(PByte(@Frame[1]), Length(Frame));
 end;
 
-{ TLspStdioTransport }
+{ TRpcStdioTransport }
 
-constructor TLspStdioTransport.Create(AGuardStdout: Boolean);
+constructor TRpcStdioTransport.Create(GuardStdout: Boolean);
 begin
   inherited Create;
   FInHandle := StdInputHandle;
@@ -303,7 +300,7 @@ begin
   if FOutHandle = UnusedHandle then
     FOutHandle := StdOutputHandle;
 
-  FGuardingStdout := AGuardStdout and (StdErrorHandle <> UnusedHandle);
+  FGuardingStdout := GuardStdout and (StdErrorHandle <> UnusedHandle);
   if FGuardingStdout then
   begin
     Flush(Output);
@@ -313,10 +310,10 @@ begin
 
   FInStream := THandleStream.Create(FInHandle);
   FOutStream := THandleStream.Create(FOutHandle);
-  FInner := TLspStreamTransport.Create(FInStream, FOutStream, False);
+  FInner := TRpcStreamTransport.Create(FInStream, FOutStream, False);
 end;
 
-destructor TLspStdioTransport.Destroy;
+destructor TRpcStdioTransport.Destroy;
 begin
   FreeAndNil(FInner);
   FreeAndNil(FOutStream);
@@ -329,13 +326,13 @@ begin
   inherited Destroy;
 end;
 
-function TLspStdioTransport.WaitForInput(ATimeoutMs: Integer): Boolean;
+function TRpcStdioTransport.WaitForInput(TimeoutMs: Integer): Boolean;
 {$IFDEF WINDOWS}
 var
   StartTick, Elapsed, Remain: QWord;
   TotalAvail: DWORD;
 begin
-  if ATimeoutMs < 0 then
+  if TimeoutMs < 0 then
     Exit(True);
 
   StartTick := GetTickCount64;
@@ -348,10 +345,10 @@ begin
       Exit(True);
 
     Elapsed := GetTickCount64 - StartTick;
-    if Elapsed >= QWord(ATimeoutMs) then
+    if Elapsed >= QWord(TimeoutMs) then
       Exit(False);
 
-    Remain := QWord(ATimeoutMs) - Elapsed;
+    Remain := QWord(TimeoutMs) - Elapsed;
     if Remain > 10 then
       Sleep(10)
     else
@@ -364,13 +361,13 @@ var
   TimeVal: TTimeVal;
   SelRes: cint;
 begin
-  if ATimeoutMs < 0 then
+  if TimeoutMs < 0 then
     Exit(True);
 
   fpFD_ZERO(FDSet);
   fpFD_SET(FInHandle, FDSet);
-  TimeVal.tv_sec := ATimeoutMs div 1000;
-  TimeVal.tv_usec := (ATimeoutMs mod 1000) * 1000;
+  TimeVal.tv_sec := TimeoutMs div 1000;
+  TimeVal.tv_usec := (TimeoutMs mod 1000) * 1000;
   SelRes := fpSelect(FInHandle + 1, @FDSet, nil, nil, @TimeVal);
   if SelRes < 0 then
     Result := fpgeterrno <> ESysEINTR
@@ -379,17 +376,17 @@ begin
 end;
 {$ENDIF}
 
-function TLspStdioTransport.ReadMessage(out APayload: string): Boolean;
+function TRpcStdioTransport.ReadMessage(out Payload: string): Boolean;
 begin
-  Result := FInner.ReadMessage(APayload);
+  Result := FInner.ReadMessage(Payload);
 end;
 
-procedure TLspStdioTransport.DoWriteMessage(const APayload: string);
+procedure TRpcStdioTransport.DoWriteMessage(const Payload: string);
 begin
-  FInner.WriteMessage(APayload);
+  FInner.WriteMessage(Payload);
 end;
 
-{ TLspTcpServerTransport }
+{ TRpcTcpServerTransport }
 
 type
   TSingleClientInetServer = class(TInetServer)
@@ -397,13 +394,13 @@ type
     FAcceptedStream: TSocketStream;
     procedure HandleConnect(Sender: TObject; Data: TSocketStream);
   public
-    constructor CreateBound(const AHost: string; APort: Word);
+    constructor CreateBound(const HostAddr: string; ListenPort: Word);
     function AcceptSingleClient: TSocketStream;
   end;
 
-constructor TSingleClientInetServer.CreateBound(const AHost: string; APort: Word);
+constructor TSingleClientInetServer.CreateBound(const HostAddr: string; ListenPort: Word);
 begin
-  inherited Create(AHost, APort);
+  inherited Create(HostAddr, ListenPort);
   ReuseAddress := True;
   MaxConnections := 1;
   OnConnect := @HandleConnect;
@@ -424,16 +421,16 @@ begin
   Result := FAcceptedStream;
 end;
 
-constructor TLspTcpServerTransport.Create(APort: Word);
+constructor TRpcTcpServerTransport.Create(ListenPort: Word);
 begin
   inherited Create;
-  if APort = 0 then
-    raise ELspError.Create('TCP server transport requires a non-zero port.');
-  FPort := APort;
+  if ListenPort = 0 then
+    raise ERpcError.Create('TCP server transport requires a non-zero port.');
+  FPort := ListenPort;
   FServer := TSingleClientInetServer.CreateBound('127.0.0.1', FPort);
 end;
 
-destructor TLspTcpServerTransport.Destroy;
+destructor TRpcTcpServerTransport.Destroy;
 begin
   FreeAndNil(FInner);
   FreeAndNil(FClientStream);
@@ -441,30 +438,30 @@ begin
   inherited Destroy;
 end;
 
-procedure TLspTcpServerTransport.EnsureConnected;
+procedure TRpcTcpServerTransport.EnsureConnected;
 begin
   if FInner <> nil then
     Exit;
   FClientStream := TSingleClientInetServer(FServer).AcceptSingleClient;
   if FClientStream = nil then
-    raise ELspError.CreateFmt('Failed to accept LSP client connection on 127.0.0.1:%d.', [FPort]);
-  FInner := TLspStreamTransport.Create(FClientStream, FClientStream, False);
+    raise ERpcError.CreateFmt('Failed to accept RPC client connection on 127.0.0.1:%d.', [FPort]);
+  FInner := TRpcStreamTransport.Create(FClientStream, FClientStream, False);
 end;
 
-function TLspTcpServerTransport.WaitForInput(ATimeoutMs: Integer): Boolean;
+function TRpcTcpServerTransport.WaitForInput(TimeoutMs: Integer): Boolean;
 {$IFDEF WINDOWS}
 var
   FDSet: Winsock2.TFDSet;
   TimeVal: Winsock2.TTimeVal;
   SelRes: LongInt;
 begin
-  if (FInner = nil) or (FClientStream = nil) or (ATimeoutMs < 0) then
+  if (FInner = nil) or (FClientStream = nil) or (TimeoutMs < 0) then
     Exit(True);
 
   Winsock2.FD_ZERO(FDSet);
   Winsock2.FD_SET(TSocket(FClientStream.Handle), FDSet);
-  TimeVal.tv_sec := ATimeoutMs div 1000;
-  TimeVal.tv_usec := (ATimeoutMs mod 1000) * 1000;
+  TimeVal.tv_sec := TimeoutMs div 1000;
+  TimeVal.tv_usec := (TimeoutMs mod 1000) * 1000;
   SelRes := Winsock2.select(0, @FDSet, nil, nil, @TimeVal);
   Result := SelRes <> 0;
 end;
@@ -474,13 +471,13 @@ var
   TimeVal: TTimeVal;
   SelRes: cint;
 begin
-  if (FInner = nil) or (FClientStream = nil) or (ATimeoutMs < 0) then
+  if (FInner = nil) or (FClientStream = nil) or (TimeoutMs < 0) then
     Exit(True);
 
   fpFD_ZERO(FDSet);
   fpFD_SET(FClientStream.Handle, FDSet);
-  TimeVal.tv_sec := ATimeoutMs div 1000;
-  TimeVal.tv_usec := (ATimeoutMs mod 1000) * 1000;
+  TimeVal.tv_sec := TimeoutMs div 1000;
+  TimeVal.tv_usec := (TimeoutMs mod 1000) * 1000;
   SelRes := fpSelect(FClientStream.Handle + 1, @FDSet, nil, nil, @TimeVal);
   if SelRes < 0 then
     Result := fpgeterrno <> ESysEINTR
@@ -489,16 +486,16 @@ begin
 end;
 {$ENDIF}
 
-function TLspTcpServerTransport.ReadMessage(out APayload: string): Boolean;
+function TRpcTcpServerTransport.ReadMessage(out Payload: string): Boolean;
 begin
   EnsureConnected;
-  Result := FInner.ReadMessage(APayload);
+  Result := FInner.ReadMessage(Payload);
 end;
 
-procedure TLspTcpServerTransport.DoWriteMessage(const APayload: string);
+procedure TRpcTcpServerTransport.DoWriteMessage(const Payload: string);
 begin
   EnsureConnected;
-  FInner.WriteMessage(APayload);
+  FInner.WriteMessage(Payload);
 end;
 
 end.

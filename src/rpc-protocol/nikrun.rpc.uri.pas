@@ -1,4 +1,4 @@
-unit nikrun.lsp.uri;
+unit nikrun.rpc.uri;
 
 {$mode objfpc}{$H+}
 
@@ -7,35 +7,35 @@ interface
 uses
   SysUtils;
 
-function FilePathToUri(const APath: string): string;
-function TryUriToFilePath(const AUri: string; out APath: string): Boolean;
-function UriToFilePath(const AUri: string): string;
-function NormalizeDocumentUri(const AUri: string): string;
+function FilePathToUri(const FilePath: string): string;
+function TryUriToFilePath(const Uri: string; out FilePath: string): Boolean;
+function UriToFilePath(const Uri: string): string;
+function NormalizeDocumentUri(const Uri: string): string;
 
 implementation
 
-function IsUnreservedUriChar(ACh: Char): Boolean; inline;
+function IsUnreservedUriChar(Ch: Char): Boolean; inline;
 begin
   Result :=
-    ((ACh >= 'A') and (ACh <= 'Z')) or
-    ((ACh >= 'a') and (ACh <= 'z')) or
-    ((ACh >= '0') and (ACh <= '9')) or
-    (ACh = '-') or (ACh = '.') or (ACh = '_') or (ACh = '~') or (ACh = '/');
+    ((Ch >= 'A') and (Ch <= 'Z')) or
+    ((Ch >= 'a') and (Ch <= 'z')) or
+    ((Ch >= '0') and (Ch <= '9')) or
+    (Ch = '-') or (Ch = '.') or (Ch = '_') or (Ch = '~') or (Ch = '/');
 end;
 
-function HexVal(ACh: Char): Integer; inline;
+function HexVal(Ch: Char): Integer; inline;
 begin
-  if (ACh >= '0') and (ACh <= '9') then
-    Result := Ord(ACh) - Ord('0')
-  else if (ACh >= 'A') and (ACh <= 'F') then
-    Result := Ord(ACh) - Ord('A') + 10
-  else if (ACh >= 'a') and (ACh <= 'f') then
-    Result := Ord(ACh) - Ord('a') + 10
+  if (Ch >= '0') and (Ch <= '9') then
+    Result := Ord(Ch) - Ord('0')
+  else if (Ch >= 'A') and (Ch <= 'F') then
+    Result := Ord(Ch) - Ord('A') + 10
+  else if (Ch >= 'a') and (Ch <= 'f') then
+    Result := Ord(Ch) - Ord('a') + 10
   else
     Result := -1;
 end;
 
-function PercentEncodePath(const APath: string): string;
+function PercentEncodePath(const RawPath: string): string;
 const
   HEX_DIGITS: array[0..15] of Char = '0123456789ABCDEF';
 var
@@ -44,11 +44,11 @@ var
   Ch: Char;
 begin
   Result := '';
-  SetLength(Result, Length(APath) * 3);
+  SetLength(Result, Length(RawPath) * 3);
   OutLen := 0;
-  for I := 1 to Length(APath) do
+  for I := 1 to Length(RawPath) do
   begin
-    Ch := APath[I];
+    Ch := RawPath[I];
     if IsUnreservedUriChar(Ch) then
     begin
       Inc(OutLen);
@@ -68,20 +68,20 @@ begin
   SetLength(Result, OutLen);
 end;
 
-function PercentDecode(const AEncoded: string): string;
+function PercentDecode(const Encoded: string): string;
 var
   I, OutLen, HiNibble, LoNibble: Integer;
 begin
   Result := '';
-  SetLength(Result, Length(AEncoded));
+  SetLength(Result, Length(Encoded));
   OutLen := 0;
   I := 1;
-  while I <= Length(AEncoded) do
+  while I <= Length(Encoded) do
   begin
-    if (AEncoded[I] = '%') and (I + 2 <= Length(AEncoded)) then
+    if (Encoded[I] = '%') and (I + 2 <= Length(Encoded)) then
     begin
-      HiNibble := HexVal(AEncoded[I + 1]);
-      LoNibble := HexVal(AEncoded[I + 2]);
+      HiNibble := HexVal(Encoded[I + 1]);
+      LoNibble := HexVal(Encoded[I + 2]);
       if (HiNibble >= 0) and (LoNibble >= 0) then
       begin
         Inc(OutLen);
@@ -91,27 +91,27 @@ begin
       end;
     end;
     Inc(OutLen);
-    Result[OutLen] := AEncoded[I];
+    Result[OutLen] := Encoded[I];
     Inc(I);
   end;
   SetLength(Result, OutLen);
 end;
 
-function IsAsciiAlpha(ACh: Char): Boolean; inline;
+function IsAsciiAlpha(Ch: Char): Boolean; inline;
 begin
-  Result := ((ACh >= 'A') and (ACh <= 'Z')) or ((ACh >= 'a') and (ACh <= 'z'));
+  Result := ((Ch >= 'A') and (Ch <= 'Z')) or ((Ch >= 'a') and (Ch <= 'z'));
 end;
 
-function FilePathToUri(const APath: string): string;
+function FilePathToUri(const FilePath: string): string;
 var
   Normalized, Authority, PathPart: string;
   I, SlashPos: Integer;
   DriveLetter: Char;
 begin
-  if Trim(APath) = '' then
+  if Trim(FilePath) = '' then
     Exit('');
 
-  Normalized := APath;
+  Normalized := FilePath;
   for I := 1 to Length(Normalized) do
     if Normalized[I] = '\' then
       Normalized[I] := '/';
@@ -151,7 +151,7 @@ begin
   Result := 'file://' + PercentEncodePath(Normalized);
 end;
 
-function TryUriToFilePath(const AUri: string; out APath: string): Boolean;
+function TryUriToFilePath(const Uri: string; out FilePath: string): Boolean;
 const
   FILE_SCHEME = 'file://';
 var
@@ -161,14 +161,14 @@ var
   IsWinStylePath: Boolean;
   {$ENDIF}
 begin
-  APath := '';
+  FilePath := '';
   Result := False;
-  if Length(AUri) < Length(FILE_SCHEME) then
+  if Length(Uri) < Length(FILE_SCHEME) then
     Exit;
-  if not SameText(Copy(AUri, 1, Length(FILE_SCHEME)), FILE_SCHEME) then
+  if not SameText(Copy(Uri, 1, Length(FILE_SCHEME)), FILE_SCHEME) then
     Exit;
 
-  Rest := Copy(AUri, Length(FILE_SCHEME) + 1, MaxInt);
+  Rest := Copy(Uri, Length(FILE_SCHEME) + 1, MaxInt);
   FragPos := Pos('#', Rest);
   if FragPos > 0 then
     Rest := Copy(Rest, 1, FragPos - 1);
@@ -226,12 +226,12 @@ begin
   begin
     // UNC path
     {$IFDEF WINDOWS}
-    APath := '\\' + Authority + Decoded;
-    for I := 1 to Length(APath) do
-      if APath[I] = '/' then
-        APath[I] := '\';
+    FilePath := '\\' + Authority + Decoded;
+    for I := 1 to Length(FilePath) do
+      if FilePath[I] = '/' then
+        FilePath[I] := '\';
     {$ELSE}
-    APath := '//' + Authority + Decoded;
+    FilePath := '//' + Authority + Decoded;
     {$ENDIF}
     Exit(True);
   end;
@@ -250,24 +250,24 @@ begin
   end;
   {$ENDIF}
 
-  APath := Decoded;
-  Result := APath <> '';
+  FilePath := Decoded;
+  Result := FilePath <> '';
 end;
 
-function UriToFilePath(const AUri: string): string;
+function UriToFilePath(const Uri: string): string;
 begin
-  if not TryUriToFilePath(AUri, Result) then
+  if not TryUriToFilePath(Uri, Result) then
     Result := '';
 end;
 
-function NormalizeDocumentUri(const AUri: string): string;
+function NormalizeDocumentUri(const Uri: string): string;
 var
   LocalPath: string;
 begin
-  if TryUriToFilePath(AUri, LocalPath) then
+  if TryUriToFilePath(Uri, LocalPath) then
     Result := FilePathToUri(LocalPath)
   else
-    Result := Trim(AUri);
+    Result := Trim(Uri);
 end;
 
 end.

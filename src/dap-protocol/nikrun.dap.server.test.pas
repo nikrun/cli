@@ -1,0 +1,453 @@
+unit nikrun.dap.server.test;
+
+{$mode objfpc}{$H+}
+
+{ End-to-end tests for TDapServer over in-memory TRpcStreamTransport:
+  pre-initialize rejection, full debug session lifecycle, monotonic seq numbers,
+  error handling, and idle-tick callbacks. }
+
+interface
+
+uses
+  SysUtils, Classes, fpcunit, testregistry;
+
+type
+  TDapServerLifecycleTests = class(TTestCase)
+  published
+    procedure TestRejectsRequestsBeforeInitialize;
+    procedure TestFullSessionLifecycleAndMonotonicSeq;
+    procedure TestIdleTickFiresOnEmptyPipe;
+  end;
+
+implementation
+
+uses
+  {$IFDEF UNIX}
+  BaseUnix,
+  {$ENDIF}
+  {$IFDEF WINDOWS}
+  Windows,
+  {$ENDIF}
+  fpjson, jsonparser, nikrun.rpc.types, nikrun.rpc.transport,
+  nikrun.dap.types, nikrun.dap.codec, nikrun.dap.server;
+
+type
+  TMockDapServer = class(TDapServer)
+  private
+    FLaunchProgram: string;
+    FLastStepThread: Integer;
+    FTicks: Integer;
+  protected
+    procedure ConfigureCapabilities(const Args: TDapInitializeArgs;
+      var Caps: TDapCapabilities); override;
+    procedure DoLaunch(const Args: TDapLaunchArgs); override;
+    procedure DoConfigurationDone; override;
+    function DoSetBreakpoints(const Args: TDapSetBreakpointsArgs): TDapBreakpointArray; override;
+    function DoThreads: TDapThreadArray; override;
+    function DoStackTrace(const Args: TDapStackTraceArgs): TDapStackTraceResult; override;
+    function DoScopes(FrameId: Integer): TDapScopeArray; override;
+    function DoVariables(const Args: TDapVariablesArgs): TDapVariableArray; override;
+    function DoEvaluate(const Args: TDapEvaluateArgs): TDapEvaluateResult; override;
+    function DoContinue(const Args: TDapStepArgs): Boolean; override;
+    procedure DoNext(const Args: TDapStepArgs); override;
+    function GetIdleTickTimeoutMs: Integer; override;
+    procedure DoIdleTick; override;
+  public
+    IdleTickBudget: Integer;
+    property LaunchProgram: string read FLaunchProgram;
+    property LastStepThread: Integer read FLastStepThread;
+    property Ticks: Integer read FTicks;
+  end;
+
+procedure TMockDapServer.ConfigureCapabilities(const Args: TDapInitializeArgs;
+  var Caps: TDapCapabilities);
+begin
+  Caps.SupportsConditionalBreakpoints := True;
+end;
+
+procedure TMockDapServer.DoLaunch(const Args: TDapLaunchArgs);
+begin
+  FLaunchProgram := Args.ProgramPath;
+  SendOutputText(docConsole, 'launched ' + Args.ProgramPath);
+end;
+
+procedure TMockDapServer.DoConfigurationDone;
+var
+  StopBody: TDapStoppedEventBody;
+begin
+  StopBody := Default(TDapStoppedEventBody);
+  StopBody.Reason := dsrBreakpoint;
+  StopBody.HasThreadId := True;
+  StopBody.ThreadId := 1;
+  StopBody.AllThreadsStopped := True;
+  SetLength(StopBody.HitBreakpointIds, 1);
+  StopBody.HitBreakpointIds[0] := 1;
+  SendStoppedEvent(StopBody);
+end;
+
+function TMockDapServer.DoSetBreakpoints(const Args: TDapSetBreakpointsArgs): TDapBreakpointArray;
+var
+  I: Integer;
+begin
+  SetLength(Result, Length(Args.Breakpoints));
+  for I := 0 to High(Args.Breakpoints) do
+  begin
+    Result[I] := Default(TDapBreakpoint);
+    Result[I].Id := I + 1;
+    Result[I].Verified := True;
+    Result[I].HasSource := True;
+    Result[I].Source := Args.Source;
+    Result[I].Line := Args.Breakpoints[I].Line;
+  end;
+end;
+
+function TMockDapServer.DoThreads: TDapThreadArray;
+begin
+  SetLength(Result, 1);
+  Result[0] := TDapThread.Create(1, 'main');
+end;
+
+function TMockDapServer.DoStackTrace(const Args: TDapStackTraceArgs): TDapStackTraceResult;
+begin
+  Result := Default(TDapStackTraceResult);
+  SetLength(Result.StackFrames, 1);
+  Result.StackFrames[0].Id := 100;
+  Result.StackFrames[0].Name := 'Work';
+  Result.StackFrames[0].HasSource := True;
+  Result.StackFrames[0].Source := TDapSource.FromPath('/proj/dbgtest.pas');
+  Result.StackFrames[0].Line := 24;
+  Result.StackFrames[0].Column := 1;
+  Result.HasTotalFrames := True;
+  Result.TotalFrames := 1;
+end;
+
+function TMockDapServer.DoScopes(FrameId: Integer): TDapScopeArray;
+begin
+  SetLength(Result, 1);
+  Result[0] := Default(TDapScope);
+  Result[0].Name := 'Locals';
+  Result[0].PresentationHint := 'locals';
+  Result[0].VariablesReference := 200;
+end;
+
+function TMockDapServer.DoVariables(const Args: TDapVariablesArgs): TDapVariableArray;
+begin
+  if Args.VariablesReference = 200 then
+  begin
+    SetLength(Result, 1);
+    Result[0] := Default(TDapVariable);
+    Result[0].Name := 'Sum';
+    Result[0].Value := '3';
+    Result[0].TypeName := 'LongInt';
+  end
+  else
+    Result := nil;
+end;
+
+function TMockDapServer.DoEvaluate(const Args: TDapEvaluateArgs): TDapEvaluateResult;
+begin
+  if Args.Expression = 'bad' then
+    raise EDapProtocolError.Create(DAP_ERR_EVALUATE_FAILED, 'Unknown symbol: bad');
+  Result := Default(TDapEvaluateResult);
+  Result.ResultText := '''hello''';
+  Result.TypeName := 'AnsiString';
+end;
+
+function TMockDapServer.DoContinue(const Args: TDapStepArgs): Boolean;
+begin
+  FLastStepThread := Args.ThreadId;
+  SendExitedEvent(0);
+  SendTerminatedEvent(False);
+  Result := True;
+end;
+
+procedure TMockDapServer.DoNext(const Args: TDapStepArgs);
+var
+  StopBody: TDapStoppedEventBody;
+begin
+  FLastStepThread := Args.ThreadId;
+  StopBody := Default(TDapStoppedEventBody);
+  StopBody.Reason := dsrStep;
+  StopBody.HasThreadId := True;
+  StopBody.ThreadId := Args.ThreadId;
+  StopBody.AllThreadsStopped := True;
+  SendStoppedEvent(StopBody);
+end;
+
+function TMockDapServer.GetIdleTickTimeoutMs: Integer;
+begin
+  if IdleTickBudget > 0 then
+    Result := 5
+  else
+    Result := -1;
+end;
+
+procedure TMockDapServer.DoIdleTick;
+begin
+  Inc(FTicks);
+  if IdleTickBudget > 0 then
+    Dec(IdleTickBudget);
+end;
+
+procedure WriteReqFrame(Stream: TStream; Seq: Int64; const Cmd: string; Args: TJSONObject = nil);
+var
+  Writer: TRpcStreamTransport;
+begin
+  Writer := TRpcStreamTransport.Create(nil, Stream, False);
+  try
+    Writer.WriteMessage(BuildDapRequestJson(Seq, Cmd, Args));
+  finally
+    Writer.Free;
+  end;
+end;
+
+function ReadAllDapMessages(Stream: TStream): TFPList;
+var
+  Reader: TRpcStreamTransport;
+  Payload: string;
+begin
+  Result := TFPList.Create;
+  Reader := TRpcStreamTransport.Create(Stream, nil, False);
+  try
+    try
+      while Reader.ReadMessage(Payload) do
+        Result.Add(ParseDapMessage(Payload));
+    except
+      while Result.Count > 0 do
+      begin
+        TDapMessage(Result[Result.Count - 1]).Free;
+        Result.Delete(Result.Count - 1);
+      end;
+      Result.Free;
+      raise;
+    end;
+  finally
+    Reader.Free;
+  end;
+end;
+
+procedure FreeDapMessageList(List: TFPList);
+var
+  I: Integer;
+begin
+  if List = nil then
+    Exit;
+  for I := 0 to List.Count - 1 do
+    TDapMessage(List[I]).Free;
+  List.Free;
+end;
+
+procedure TDapServerLifecycleTests.TestRejectsRequestsBeforeInitialize;
+var
+  InStream, OutStream: TMemoryStream;
+  Transport: TRpcStreamTransport;
+  Server: TMockDapServer;
+  OutMsgs: TFPList;
+  Msg: TDapMessage;
+begin
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  OutMsgs := nil;
+  try
+    WriteReqFrame(InStream, 1, 'threads');
+    WriteReqFrame(InStream, 2, 'disconnect');
+    InStream.Position := 0;
+
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
+    Server := TMockDapServer.Create(Transport, True);
+    try
+      AssertEquals(0, Server.Run);
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    OutMsgs := ReadAllDapMessages(OutStream);
+    AssertEquals(2, OutMsgs.Count);
+
+    Msg := TDapMessage(OutMsgs[0]);
+    AssertTrue(Msg.Kind = dmkResponse);
+    AssertEquals(1, Msg.RequestSeq);
+    AssertFalse(Msg.Success);
+    AssertEquals('threads', Msg.Command);
+
+    Msg := TDapMessage(OutMsgs[1]);
+    AssertTrue(Msg.Success);
+    AssertEquals('disconnect', Msg.Command);
+  finally
+    FreeDapMessageList(OutMsgs);
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
+procedure TDapServerLifecycleTests.TestFullSessionLifecycleAndMonotonicSeq;
+var
+  InStream, OutStream: TMemoryStream;
+  Transport: TRpcStreamTransport;
+  Server: TMockDapServer;
+  OutMsgs: TFPList;
+  Msg: TDapMessage;
+  BpArgs, SrcObj: TJSONObject;
+  BpsArr: TJSONArray;
+  I: Integer;
+begin
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  OutMsgs := nil;
+  try
+    WriteReqFrame(InStream, 1, 'initialize', TJSONObject.Create(['adapterID', 'nik']));
+    WriteReqFrame(InStream, 2, 'launch', TJSONObject.Create(['program', 'bin/dbgtest.exe']));
+
+    BpArgs := TJSONObject.Create;
+    SrcObj := TJSONObject.Create(['name', 'dbgtest.pas', 'path', '/proj/dbgtest.pas']);
+    BpsArr := TJSONArray.Create;
+    BpsArr.Add(TJSONObject.Create(['line', 24]));
+    BpArgs.Add('source', SrcObj);
+    BpArgs.Add('breakpoints', BpsArr);
+    WriteReqFrame(InStream, 3, 'setBreakpoints', BpArgs);
+
+    WriteReqFrame(InStream, 4, 'configurationDone');
+    WriteReqFrame(InStream, 5, 'threads');
+    WriteReqFrame(InStream, 6, 'stackTrace', TJSONObject.Create(['threadId', 1]));
+    WriteReqFrame(InStream, 7, 'scopes', TJSONObject.Create(['frameId', 100]));
+    WriteReqFrame(InStream, 8, 'variables', TJSONObject.Create(['variablesReference', 200]));
+    WriteReqFrame(InStream, 9, 'evaluate', TJSONObject.Create(['expression', 'S', 'frameId', 100]));
+    WriteReqFrame(InStream, 10, 'evaluate', TJSONObject.Create(['expression', 'bad', 'frameId', 100]));
+    WriteReqFrame(InStream, 11, 'next', TJSONObject.Create(['threadId', 1]));
+    WriteReqFrame(InStream, 12, 'continue', TJSONObject.Create(['threadId', 1]));
+    WriteReqFrame(InStream, 13, 'disconnect');
+    InStream.Position := 0;
+
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
+    Server := TMockDapServer.Create(Transport, True);
+    try
+      AssertEquals(0, Server.Run);
+      AssertEquals('bin/dbgtest.exe', Server.LaunchProgram);
+      AssertEquals(1, Server.LastStepThread);
+      AssertTrue(Server.State = dlsTerminated);
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    OutMsgs := ReadAllDapMessages(OutStream);
+    AssertEquals(19, OutMsgs.Count);
+
+    for I := 0 to OutMsgs.Count - 1 do
+      AssertEquals('monotonic seq', Int64(I + 1), TDapMessage(OutMsgs[I]).Seq);
+
+    // initialize response + initialized event
+    Msg := TDapMessage(OutMsgs[0]);
+    AssertEquals('initialize', Msg.Command);
+    AssertTrue(Msg.BodyAsObject.Booleans['supportsConditionalBreakpoints']);
+    AssertEquals('initialized', TDapMessage(OutMsgs[1]).EventName);
+
+    // launch emits output event before launch response
+    AssertEquals('output', TDapMessage(OutMsgs[2]).EventName);
+    AssertEquals('launch', TDapMessage(OutMsgs[3]).Command);
+
+    // setBreakpoints
+    AssertEquals('setBreakpoints', TDapMessage(OutMsgs[4]).Command);
+    AssertTrue(TDapMessage(OutMsgs[4]).BodyAsObject.Arrays['breakpoints'].Objects[0].Booleans['verified']);
+
+    // configurationDone emits stopped event
+    AssertEquals('stopped', TDapMessage(OutMsgs[5]).EventName);
+    AssertEquals('configurationDone', TDapMessage(OutMsgs[6]).Command);
+
+    // threads, stackTrace, scopes, variables, evaluate (ok + error)
+    AssertEquals('Work', TDapMessage(OutMsgs[8]).BodyAsObject.Arrays['stackFrames'].Objects[0].Strings['name']);
+    AssertEquals('Locals', TDapMessage(OutMsgs[9]).BodyAsObject.Arrays['scopes'].Objects[0].Strings['name']);
+    AssertEquals('3', TDapMessage(OutMsgs[10]).BodyAsObject.Arrays['variables'].Objects[0].Strings['value']);
+    AssertEquals('''hello''', TDapMessage(OutMsgs[11]).BodyAsObject.Strings['result']);
+    AssertFalse('bad evaluate fails gracefully', TDapMessage(OutMsgs[12]).Success);
+
+    // next emits stopped(step), continue emits exited + terminated
+    AssertEquals('step', TDapMessage(OutMsgs[13]).BodyAsObject.Strings['reason']);
+    AssertEquals('exited', TDapMessage(OutMsgs[15]).EventName);
+    AssertEquals('terminated', TDapMessage(OutMsgs[16]).EventName);
+    AssertEquals('disconnect', TDapMessage(OutMsgs[18]).Command);
+  finally
+    FreeDapMessageList(OutMsgs);
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
+type
+  TDelayedWaitTransport = class(TRpcTransport)
+  private
+    FEmptyPollsLeft: Integer;
+    FSentDisconnect: Boolean;
+    FWritten: TStringList;
+  protected
+    procedure DoWriteMessage(const Payload: string); override;
+  public
+    constructor Create(EmptyPolls: Integer);
+    destructor Destroy; override;
+    function WaitForInput(TimeoutMs: Integer): Boolean; override;
+    function ReadMessage(out Payload: string): Boolean; override;
+    property Written: TStringList read FWritten;
+  end;
+
+constructor TDelayedWaitTransport.Create(EmptyPolls: Integer);
+begin
+  inherited Create;
+  FEmptyPollsLeft := EmptyPolls;
+  FSentDisconnect := False;
+  FWritten := TStringList.Create;
+end;
+
+destructor TDelayedWaitTransport.Destroy;
+begin
+  FWritten.Free;
+  inherited Destroy;
+end;
+
+procedure TDelayedWaitTransport.DoWriteMessage(const Payload: string);
+begin
+  FWritten.Add(Payload);
+end;
+
+function TDelayedWaitTransport.WaitForInput(TimeoutMs: Integer): Boolean;
+begin
+  if FEmptyPollsLeft > 0 then
+  begin
+    Dec(FEmptyPollsLeft);
+    Exit(False);
+  end;
+  Result := True;
+end;
+
+function TDelayedWaitTransport.ReadMessage(out Payload: string): Boolean;
+begin
+  if not FSentDisconnect then
+  begin
+    FSentDisconnect := True;
+    Payload := BuildDapRequestJson(1, 'disconnect', nil);
+    Exit(True);
+  end;
+  Payload := '';
+  Result := False;
+end;
+
+procedure TDapServerLifecycleTests.TestIdleTickFiresOnEmptyPipe;
+var
+  Transport: TDelayedWaitTransport;
+  Server: TMockDapServer;
+begin
+  Transport := TDelayedWaitTransport.Create(3);
+  Server := TMockDapServer.Create(Transport, True);
+  try
+    Server.IdleTickBudget := 5;
+    AssertEquals(0, Server.Run);
+    AssertEquals('DoIdleTick called 3 times while WaitForInput returned False', 3, Server.Ticks);
+    AssertEquals(1, Transport.Written.Count);
+  finally
+    Server.Free;
+  end;
+end;
+
+initialization
+  RegisterTest(TDapServerLifecycleTests);
+end.

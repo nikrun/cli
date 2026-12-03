@@ -12,8 +12,8 @@
     - With -TwoStage the nik that was just built compiles the CLI a second time (stage 2) and that binary is
       tested and packaged, so a release comes from the new nik itself (used by the release workflow).
     - Builds and tests with --locked: the checked-in nik.lock must be up to date.
-    - Runs build-lib Pester tests, nik unit tests, and the nik CLI E2E tests (test.ps1, which includes the
-      nikrun-lsp-protocol suite) when -RunTests is active.
+    - Runs build-lib Pester tests, nik unit tests (including src/rpc-protocol, src/lsp-protocol, and
+      src/dap-protocol), and the nik CLI E2E tests (test.ps1) when -RunTests is active.
     - Packages nik-<VersionTag>-<targetTriplet>.zip (+ .sha256), release-notes.json, and manifest.json into -OutDir
       (default: .nik/bin/, next to the compiled nik binary; CI passes -OutDir artifacts).
     - Supports -ManifestOnly to assemble a unified multi-platform manifest.json from prebuilt CI matrix artifacts.
@@ -80,12 +80,14 @@ $BuiltExe = ""
 
 if (-not $ManifestOnly) {
     $BrandIcoPath      = [System.IO.Path]::Combine($RootDir, 'brand', 'ico', 'nikrun.ico')
-    $LspProtocolSrcDir = [System.IO.Path]::Combine($RootDir, 'lsp-protocol', 'src')
     $CodeToolsDir      = [System.IO.Path]::Combine($RootDir, 'vendor', 'lazarus', 'components', 'codetools')
     $BinOutDir         = [System.IO.Path]::Combine($RootDir, '.nik', 'bin')
 
-    if (-not (Test-Path $LspProtocolSrcDir)) {
-        throw "nikrun-lsp-protocol source directory not found at: $LspProtocolSrcDir"
+    foreach ($protoName in @('rpc-protocol', 'lsp-protocol', 'dap-protocol')) {
+        $protoDir = [System.IO.Path]::Combine($RootDir, 'src', $protoName)
+        if (-not (Test-Path $protoDir)) {
+            throw "Protocol source directory not found at: $protoDir"
+        }
     }
     if (-not (Test-Path ([System.IO.Path]::Combine($CodeToolsDir, 'codetoolmanager.pas')))) {
         throw "Lazarus CodeTools submodule not found at: $CodeToolsDir (run 'git submodule update --init --depth 1')."
@@ -296,7 +298,7 @@ if (-not $ManifestOnly) {
         & $BuiltExe --no-color --nikrun-home $EffectiveNikHome test -m $RootDir --locked | Out-Host
         if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { throw "nik unit tests failed" }
 
-        # test.ps1 also runs the nikrun-lsp-protocol suite.
+        # nik test --locked already covers src/{rpc,lsp,dap}-protocol; test.ps1 checks layer boundaries and E2E flows.
         Write-Host "  -> Running nik CLI & LSP integration tests..."
         & (Join-Path $RootDir "test.ps1") -SkipBuild -NikBinaryPath $BuiltExe | Out-Host
         if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { throw "nik CLI integration tests failed" }

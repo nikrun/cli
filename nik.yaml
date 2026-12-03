@@ -15,6 +15,9 @@ program:
     longStrings: true
     unitPaths:
       - src
+      - src/rpc-protocol
+      - src/lsp-protocol
+      - src/dap-protocol
       - vendor/lazarus/components/lazutils
       - vendor/lazarus/components/codetools
     includePaths:
@@ -29,7 +32,6 @@ program:
       product: Nikrun CLI
 
   dependencies:
-    nikrun-lsp-protocol: ./lsp-protocol
     pascaline: https://github.com/nikrun/pascaline@f741c8d60f43
 
   # Oldest supported compiler: the CLI must also compile with Free Pascal 3.2.2 (CI: --profile fpc322).

@@ -20,7 +20,7 @@
 
 **Nikrun** *(named in tribute to [Niklaus Wirth](https://en.wikipedia.org/wiki/Niklaus_Wirth))* brings the cohesive workflow of modern ecosystems like Rust (`rustup` + `cargo`) and Go to **Free Pascal & Object Pascal**. At its core sits the standalone **`nik` CLI** — a single native binary with zero external runtime dependencies that unites portable compiler SDKs, declarative `nik.yaml` builds, decentralized `nik.lock` packages, and a built-in Language Server strictly in user scope (`~/.nikrun`).
 
-This repository contains the **`nik` CLI** (`src/nik.*.pas`) and the standalone, zero-dependency **[`nikrun-lsp-protocol`](./lsp-protocol/README.md)** library (`lsp-protocol/`). Command parsing, help and terminal output are built on **[Pascaline](https://github.com/nikrun/pascaline)**, the Nikrun terminal library family for Free Pascal, which `nik build` fetches as a package pinned in `nik.lock`.
+This repository contains the **`nik` CLI** (`src/nik.*.pas`) and its zero-dependency protocol units (`src/rpc-protocol/`, `src/lsp-protocol/`, `src/dap-protocol/`). Command parsing, help and terminal output are built on **[Pascaline](https://github.com/nikrun/pascaline)**, the Nikrun terminal library family for Free Pascal, which `nik build` fetches as a package pinned in `nik.lock`.
 
 ---
 
@@ -177,11 +177,10 @@ cli/
 │       └── release.yml          # Stable & Insider release workflow + auto version bump PRs
 ├── brand/                       # Shared Nikrun brand & icon assets (Git submodule)
 ├── build-lib/                   # Shared Nikrun build & release library (Git submodule)
-├── lsp-protocol/                # Standalone, zero-dependency LSP 3.17 & JSON-RPC 2.0 library
-│   ├── src/nikrun.lsp.*.pas
-│   ├── src/nikrun.lsp.*.test.pas  # fpcunit tests next to the units (run by `nik test`)
-│   └── test.ps1                 # Dependency boundary check, then `nik test`
 ├── src/
+│   ├── rpc-protocol/            # Shared Content-Length transport, JSON-RPC 2.0, URI & UTF-16 helpers
+│   ├── lsp-protocol/            # LSP 3.17 types, codecs, document store & TLspServer base class
+│   ├── dap-protocol/            # DAP types, codecs & TDapServer base class
 │   ├── nik.pas                  # CLI entry point & global argument dispatcher
 │   ├── nik.version.pas          # NIK_VERSION, taken from the generated unit nikmanifest
 │   ├── nik.types.pas            # Domain records, constants & ENikError exception type

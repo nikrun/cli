@@ -15,7 +15,7 @@ inputs:
     required: false
     default: 'dev'
   run-tests:
-    description: 'Run build-lib, lsp-protocol, and CLI integration tests'
+    description: 'Run build-lib, unit, and CLI integration tests'
     required: false
     default: 'true'
   two-stage:

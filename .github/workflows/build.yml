@@ -107,7 +107,5 @@ jobs:
           & $nik --version
           & $nik --no-color test --profile fpc322 --locked
           if ($LASTEXITCODE -ne 0) { throw "nik test --profile fpc322 failed" }
-          & $nik --no-color test -m lsp-protocol --profile fpc322
-          if ($LASTEXITCODE -ne 0) { throw "nik test --profile fpc322 (lsp-protocol) failed" }
           ./test.ps1 -SkipBuild -NikBinaryPath $nik
           if ($LASTEXITCODE -ne 0) { throw "nik CLI integration tests failed" }

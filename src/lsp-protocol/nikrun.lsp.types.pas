@@ -1,4 +1,4 @@
-unit nikrun.lsp.types;
+﻿unit nikrun.lsp.types;
 
 {$mode objfpc}{$H+}
 {$modeswitch advancedrecords}
@@ -6,17 +6,17 @@ unit nikrun.lsp.types;
 interface
 
 uses
-  SysUtils, fpjson;
+  SysUtils, fpjson, nikrun.rpc.types;
 
 const
-  LSP_JSONRPC_VERSION = '2.0';
+  LSP_JSONRPC_VERSION = RPC_JSONRPC_VERSION;
 
   // Standard JSON-RPC 2.0 & LSP 3.17 Error Codes
-  LSP_ERR_PARSE_ERROR            = -32700;
-  LSP_ERR_INVALID_REQUEST        = -32600;
-  LSP_ERR_METHOD_NOT_FOUND       = -32601;
-  LSP_ERR_INVALID_PARAMS         = -32602;
-  LSP_ERR_INTERNAL_ERROR         = -32603;
+  LSP_ERR_PARSE_ERROR            = RPC_ERR_PARSE_ERROR;
+  LSP_ERR_INVALID_REQUEST        = RPC_ERR_INVALID_REQUEST;
+  LSP_ERR_METHOD_NOT_FOUND       = RPC_ERR_METHOD_NOT_FOUND;
+  LSP_ERR_INVALID_PARAMS         = RPC_ERR_INVALID_PARAMS;
+  LSP_ERR_INTERNAL_ERROR         = RPC_ERR_INTERNAL_ERROR;
   LSP_ERR_SERVER_NOT_INITIALIZED = -32002;
   LSP_ERR_UNKNOWN_ERROR_CODE     = -32001;
   LSP_ERR_REQUEST_FAILED         = -32803;
@@ -25,43 +25,23 @@ const
   LSP_ERR_REQUEST_CANCELLED      = -32800;
 
 type
-  ELspError = class(Exception);
+  ELspError = ERpcError;
+  ELspProtocolError = ERpcProtocolError;
 
-  ELspProtocolError = class(ELspError)
-  private
-    FCode: Integer;
-  public
-    constructor Create(ACode: Integer; const AMessage: string);
-    property Code: Integer read FCode;
-  end;
+  TLspStringArray = TRpcStringArray;
+  TLspOptionalInt = TRpcOptionalInt;
+  TLspOptionalBool = TRpcOptionalBool;
+  TLspOptionalString = TRpcOptionalString;
 
-  TLspStringArray = array of string;
+  TLspIdKind = TRpcIdKind;
 
-  generic TLspOptional<T> = record
-    HasValue: Boolean;
-    Value: T;
-    procedure SetValue(const AValue: T);
-    procedure Clear;
-    function ValueOrDefault(const ADefault: T): T;
-  end;
+const
+  likNull   = rikNull;
+  likInt    = rikInt;
+  likString = rikString;
 
-  TLspOptionalInt = specialize TLspOptional<Integer>;
-  TLspOptionalBool = specialize TLspOptional<Boolean>;
-  TLspOptionalString = specialize TLspOptional<string>;
-
-  TLspIdKind = (likNull, likInt, likString);
-
-  TLspId = record
-    Kind: TLspIdKind;
-    IntValue: Int64;
-    StrValue: string;
-    class function NullId: TLspId; static;
-    class function FromInt(AValue: Int64): TLspId; static;
-    class function FromString(const AValue: string): TLspId; static;
-    function IsEmpty: Boolean;
-    function ToKeyString: string;
-    function EqualsId(const AOther: TLspId): Boolean;
-  end;
+type
+  TLspId = TRpcId;
 
   TLspPosition = record
     Line: Integer;      // 0-based line index
@@ -349,92 +329,6 @@ function JsonGetArr(AObj: TJSONObject; const AKey: string): TJSONArray;
 
 implementation
 
-{ ELspProtocolError }
-
-constructor ELspProtocolError.Create(ACode: Integer; const AMessage: string);
-begin
-  inherited Create(AMessage);
-  FCode := ACode;
-end;
-
-{ TLspOptional<T> }
-
-procedure TLspOptional.SetValue(const AValue: T);
-begin
-  Value := AValue;
-  HasValue := True;
-end;
-
-procedure TLspOptional.Clear;
-begin
-  HasValue := False;
-  Value := Default(T);
-end;
-
-function TLspOptional.ValueOrDefault(const ADefault: T): T;
-begin
-  if HasValue then
-    Result := Value
-  else
-    Result := ADefault;
-end;
-
-{ TLspId }
-
-class function TLspId.NullId: TLspId;
-begin
-  Result.Kind := likNull;
-  Result.IntValue := 0;
-  Result.StrValue := '';
-end;
-
-class function TLspId.FromInt(AValue: Int64): TLspId;
-begin
-  Result.Kind := likInt;
-  Result.IntValue := AValue;
-  Result.StrValue := '';
-end;
-
-class function TLspId.FromString(const AValue: string): TLspId;
-begin
-  Result.Kind := likString;
-  Result.IntValue := 0;
-  Result.StrValue := AValue;
-end;
-
-function TLspId.IsEmpty: Boolean;
-begin
-  Result := Kind = likNull;
-end;
-
-{$push}{$warn 6018 off}
-function TLspId.ToKeyString: string;
-begin
-  case Kind of
-    likNull:   Result := 'null';
-    likInt:    Result := 'i:' + IntToStr(IntValue);
-    likString: Result := 's:' + StrValue;
-  else
-    raise ELspError.CreateFmt('Unexpected TLspIdKind ordinal: %d', [Ord(Kind)]);
-  end;
-end;
-{$pop}
-
-{$push}{$warn 6018 off}
-function TLspId.EqualsId(const AOther: TLspId): Boolean;
-begin
-  if Kind <> AOther.Kind then
-    Exit(False);
-  case Kind of
-    likNull:   Result := True;
-    likInt:    Result := IntValue = AOther.IntValue;
-    likString: Result := StrValue = AOther.StrValue;
-  else
-    raise ELspError.CreateFmt('Unexpected TLspIdKind ordinal: %d', [Ord(Kind)]);
-  end;
-end;
-{$pop}
-
 { TLspPosition / TLspRange / TLspLocation / TLspTextEdit }
 
 class function TLspPosition.Create(ALine, ACharacter: Integer): TLspPosition;
@@ -480,105 +374,43 @@ begin
   Result.SaveIncludeText := False;
 end;
 
-{ Safe JSON Helpers }
+{ Safe JSON Helpers (delegated to nikrun.rpc.types) }
 
 function JsonGetStr(AObj: TJSONObject; const AKey: string; const ADefault: string): string;
-var
-  D: TJSONData;
 begin
-  if AObj = nil then
-    Exit(ADefault);
-  D := AObj.Find(AKey);
-  if (D = nil) or (D.JSONType = jtNull) then
-    Exit(ADefault);
-  if D.JSONType = jtString then
-    Result := D.AsString
-  else
-    Result := ADefault;
+  Result := nikrun.rpc.types.JsonGetStr(AObj, AKey, ADefault);
 end;
 
 function JsonGetInt(AObj: TJSONObject; const AKey: string; ADefault: Integer): Integer;
-var
-  D: TJSONData;
 begin
-  if AObj = nil then
-    Exit(ADefault);
-  D := AObj.Find(AKey);
-  if (D = nil) or (D.JSONType = jtNull) then
-    Exit(ADefault);
-  if D.JSONType = jtNumber then
-    Result := D.AsInteger
-  else
-    Result := ADefault;
+  Result := nikrun.rpc.types.JsonGetInt(AObj, AKey, ADefault);
 end;
 
 function JsonGetBool(AObj: TJSONObject; const AKey: string; ADefault: Boolean): Boolean;
-var
-  D: TJSONData;
 begin
-  if AObj = nil then
-    Exit(ADefault);
-  D := AObj.Find(AKey);
-  if (D = nil) or (D.JSONType = jtNull) then
-    Exit(ADefault);
-  if D.JSONType = jtBoolean then
-    Result := D.AsBoolean
-  else
-    Result := ADefault;
+  Result := nikrun.rpc.types.JsonGetBool(AObj, AKey, ADefault);
 end;
 
 function JsonGetObj(AObj: TJSONObject; const AKey: string): TJSONObject;
-var
-  D: TJSONData;
 begin
-  if AObj = nil then
-    Exit(nil);
-  D := AObj.Find(AKey);
-  if (D <> nil) and (D.JSONType = jtObject) then
-    Result := TJSONObject(D)
-  else
-    Result := nil;
+  Result := nikrun.rpc.types.JsonGetObj(AObj, AKey);
 end;
 
 function JsonGetArr(AObj: TJSONObject; const AKey: string): TJSONArray;
-var
-  D: TJSONData;
 begin
-  if AObj = nil then
-    Exit(nil);
-  D := AObj.Find(AKey);
-  if (D <> nil) and (D.JSONType = jtArray) then
-    Result := TJSONArray(D)
-  else
-    Result := nil;
+  Result := nikrun.rpc.types.JsonGetArr(AObj, AKey);
 end;
 
 { JSON Codecs }
 
-{$push}{$warn 6018 off}
 function LspIdToJson(const AId: TLspId): TJSONData;
 begin
-  case AId.Kind of
-    likNull:   Result := TJSONNull.Create;
-    likInt:    Result := TJSONInt64Number.Create(AId.IntValue);
-    likString: Result := TJSONString.Create(AId.StrValue);
-  else
-    raise ELspError.CreateFmt('Unexpected TLspIdKind ordinal: %d', [Ord(AId.Kind)]);
-  end;
+  Result := RpcIdToJson(AId);
 end;
-{$pop}
 
 function JsonToLspId(AData: TJSONData): TLspId;
 begin
-  if (AData = nil) or (AData.JSONType = jtNull) then
-    Exit(TLspId.NullId);
-  case AData.JSONType of
-    jtNumber: Result := TLspId.FromInt(AData.AsInt64);
-    jtString: Result := TLspId.FromString(AData.AsString);
-  else
-    raise ELspProtocolError.Create(LSP_ERR_INVALID_REQUEST,
-      'JSON-RPC request id must be an integer, string, or null.');
-  end;
+  Result := JsonToRpcId(AData);
 end;
 
 function PositionToJson(const APos: TLspPosition): TJSONObject;

@@ -1,4 +1,4 @@
-unit nikrun.lsp.transport.test;
+unit nikrun.rpc.transport.test;
 
 {$mode objfpc}{$H+}
 
@@ -12,7 +12,7 @@ uses
   SysUtils, Classes, fpcunit, testregistry;
 
 type
-  TStreamTransportTests = class(TTestCase)
+  TRpcStreamTransportTests = class(TTestCase)
   private
     function ReadError(const Raw: string): string;
   published
@@ -25,12 +25,12 @@ type
     procedure TestWriteWithoutOutput;
   end;
 
-  TStdioTransportTests = class(TTestCase)
+  TRpcStdioTransportTests = class(TTestCase)
   published
     procedure TestFrameThroughPipe;
   end;
 
-  TTcpServerTransportTests = class(TTestCase)
+  TRpcTcpServerTransportTests = class(TTestCase)
   published
     procedure TestRejectsPortZero;
     procedure TestFrameFromLoopbackClient;
@@ -45,7 +45,7 @@ uses
   {$IFDEF WINDOWS}
   Windows,
   {$ENDIF}
-  sockets, ssockets, nikrun.lsp.types, nikrun.lsp.transport;
+  sockets, ssockets, nikrun.rpc.types, nikrun.rpc.transport;
 
 type
   { Hands out at most ChunkSize bytes per Read, like a pipe or socket does. }
@@ -56,8 +56,8 @@ type
   public
     constructor Create(const Data: string; ChunkSize: Integer);
     destructor Destroy; override;
-    function Read(var Buffer; Count: LongInt): LongInt; override;
-    function Write(const Buffer; Count: LongInt): LongInt; override;
+    function Read(var Buffer; ByteCount: LongInt): LongInt; override;
+    function Write(const Buffer; ByteCount: LongInt): LongInt; override;
   end;
 
 constructor TChunkedStream.Create(const Data: string; ChunkSize: Integer);
@@ -73,14 +73,14 @@ begin
   inherited Destroy;
 end;
 
-function TChunkedStream.Read(var Buffer; Count: LongInt): LongInt;
+function TChunkedStream.Read(var Buffer; ByteCount: LongInt): LongInt;
 begin
-  if Count > FChunkSize then
-    Count := FChunkSize;
-  Result := FData.Read(Buffer, Count);
+  if ByteCount > FChunkSize then
+    ByteCount := FChunkSize;
+  Result := FData.Read(Buffer, ByteCount);
 end;
 
-function TChunkedStream.Write(const Buffer; Count: LongInt): LongInt;
+function TChunkedStream.Write(const Buffer; ByteCount: LongInt): LongInt;
 begin
   Result := 0;
 end;
@@ -92,11 +92,11 @@ end;
 
 function ReadAll(Input: TStream): TStringList;
 var
-  Reader: TLspStreamTransport;
+  Reader: TRpcStreamTransport;
   Payload: string;
 begin
   Result := TStringList.Create;
-  Reader := TLspStreamTransport.Create(Input, nil, False);
+  Reader := TRpcStreamTransport.Create(Input, nil, False);
   try
     try
       while Reader.ReadMessage(Payload) do
@@ -122,7 +122,7 @@ begin
   end;
 end;
 
-function TStreamTransportTests.ReadError(const Raw: string): string;
+function TRpcStreamTransportTests.ReadError(const Raw: string): string;
 var
   Frames: TStringList;
 begin
@@ -131,23 +131,23 @@ begin
     Frames := ReadAllOf(Raw);
     Frames.Free;
   except
-    on E: ELspProtocolError do
+    on E: ERpcProtocolError do
     begin
-      AssertEquals('a framing error is a parse error', LSP_ERR_PARSE_ERROR, E.Code);
+      AssertEquals('a framing error is a parse error', RPC_ERR_PARSE_ERROR, E.Code);
       Result := E.Message;
     end;
   end;
 end;
 
-procedure TStreamTransportTests.TestRoundTripOfSeveralFrames;
+procedure TRpcStreamTransportTests.TestRoundTripOfSeveralFrames;
 var
   Output: TMemoryStream;
-  Writer: TLspStreamTransport;
+  Writer: TRpcStreamTransport;
   Frames: TStringList;
 begin
   Output := TMemoryStream.Create;
   try
-    Writer := TLspStreamTransport.Create(nil, Output, False);
+    Writer := TRpcStreamTransport.Create(nil, Output, False);
     try
       Writer.WriteMessage('{"jsonrpc":"2.0","method":"a"}');
       Writer.WriteMessage('');
@@ -170,17 +170,17 @@ begin
   end;
 end;
 
-procedure TStreamTransportTests.TestFrameBytesOfAUtf8Payload;
+procedure TRpcStreamTransportTests.TestFrameBytesOfAUtf8Payload;
 var
   Output: TStringStream;
-  Writer: TLspStreamTransport;
+  Writer: TRpcStreamTransport;
   Payload: string;
 begin
   // U+00E4 and U+20AC: Content-Length counts bytes, not characters.
   Payload := '{"t":"' + #$C3#$A4 + #$E2#$82#$AC + '"}';
   Output := TStringStream.Create('');
   try
-    Writer := TLspStreamTransport.Create(nil, Output, False);
+    Writer := TRpcStreamTransport.Create(nil, Output, False);
     try
       Writer.WriteMessage(Payload);
     finally
@@ -192,7 +192,7 @@ begin
   end;
 end;
 
-procedure TStreamTransportTests.TestHeaderVariants;
+procedure TRpcStreamTransportTests.TestHeaderVariants;
 var
   Frames: TStringList;
 begin
@@ -209,7 +209,7 @@ begin
   end;
 end;
 
-procedure TStreamTransportTests.TestPartialReads;
+procedure TRpcStreamTransportTests.TestPartialReads;
 var
   Input: TChunkedStream;
   Frames: TStringList;
@@ -232,10 +232,10 @@ begin
   end;
 end;
 
-procedure TStreamTransportTests.TestCleanEndOfInput;
+procedure TRpcStreamTransportTests.TestCleanEndOfInput;
 var
   Frames: TStringList;
-  Reader: TLspStreamTransport;
+  Reader: TRpcStreamTransport;
   Output: TMemoryStream;
   Payload: string;
 begin
@@ -253,7 +253,7 @@ begin
   end;
   Output := TMemoryStream.Create;
   try
-    Reader := TLspStreamTransport.Create(nil, Output, False);
+    Reader := TRpcStreamTransport.Create(nil, Output, False);
     try
       AssertFalse('a write-only transport reads as the end', Reader.ReadMessage(Payload));
     finally
@@ -264,13 +264,13 @@ begin
   end;
 end;
 
-procedure TStreamTransportTests.TestMalformedFrames;
+procedure TRpcStreamTransportTests.TestMalformedFrames;
 begin
   AssertTrue(Pos('Missing Content-Length', ReadError('Content-Type: x'#13#10#13#10'{}')) > 0);
   AssertTrue(Pos('Invalid Content-Length value: ''abc''', ReadError('Content-Length: abc'#13#10#13#10)) > 0);
   AssertTrue(Pos('Invalid Content-Length value: ''-1''', ReadError('Content-Length: -1'#13#10#13#10)) > 0);
   AssertTrue('above the 64 MiB cap', Pos('Invalid Content-Length',
-    ReadError('Content-Length: ' + IntToStr(LSP_MAX_FRAME_BYTES + 1) + #13#10#13#10)) > 0);
+    ReadError('Content-Length: ' + IntToStr(RPC_MAX_FRAME_BYTES + 1) + #13#10#13#10)) > 0);
   AssertTrue(Pos('Malformed JSON-RPC header line: '': x''', ReadError(': x'#13#10#13#10)) > 0);
   AssertTrue(Pos('Malformed JSON-RPC header line', ReadError('Content-Length 2'#13#10#13#10'{}')) > 0);
   AssertTrue('headers without the blank line', Pos('Incomplete JSON-RPC header block',
@@ -280,30 +280,30 @@ begin
   AssertTrue(Pos('header line exceeds 8192 bytes', ReadError(StringOfChar('a', 9000) + #13#10)) > 0);
 end;
 
-procedure TStreamTransportTests.TestWriteWithoutOutput;
+procedure TRpcStreamTransportTests.TestWriteWithoutOutput;
 var
   Input: TStringStream;
-  Writer: TLspStreamTransport;
+  Writer: TRpcStreamTransport;
   Msg: string;
 begin
   Msg := '';
   try
-    TLspStreamTransport.Create(nil, nil, False).Free;
+    TRpcStreamTransport.Create(nil, nil, False).Free;
   except
-    on E: ELspError do
+    on E: ERpcError do
       Msg := E.Message;
   end;
   AssertTrue('a transport needs a stream: ' + Msg, Pos('at least an input or output stream', Msg) > 0);
 
   Input := TStringStream.Create('');
   try
-    Writer := TLspStreamTransport.Create(Input, nil, False);
+    Writer := TRpcStreamTransport.Create(Input, nil, False);
     try
       Msg := '';
       try
         Writer.WriteMessage('{}');
       except
-        on E: ELspError do
+        on E: ERpcError do
           Msg := E.Message;
       end;
       AssertTrue('a read-only transport cannot write: ' + Msg, Pos('output stream is nil', Msg) > 0);
@@ -315,7 +315,7 @@ begin
   end;
 end;
 
-{ TStdioTransportTests }
+{ TRpcStdioTransportTests }
 
 procedure CreateTestPipe(out ReadEnd, WriteEnd: THandle);
 {$IFDEF WINDOWS}
@@ -358,10 +358,10 @@ begin
   {$ENDIF}
 end;
 
-procedure TStdioTransportTests.TestFrameThroughPipe;
+procedure TRpcStdioTransportTests.TestFrameThroughPipe;
 var
   ReadEnd, WriteEnd, SavedIn, SavedOut: THandle;
-  Transport: TLspStdioTransport;
+  Transport: TRpcStdioTransport;
   Payload: string;
   WriterOpen: Boolean;
 begin
@@ -373,7 +373,7 @@ begin
   SavedOut := TTextRec(Output).Handle;
   TTextRec(Output).Handle := WriteEnd;
   try
-    Transport := TLspStdioTransport.Create(True);
+    Transport := TRpcStdioTransport.Create(True);
     try
       AssertTrue('WriteLn goes to stderr while the transport lives', TTextRec(Output).Handle = StdErrorHandle);
       AssertFalse('an empty pipe has no input yet', Transport.WaitForInput(0));
@@ -397,7 +397,7 @@ begin
   end;
 end;
 
-{ TTcpServerTransportTests }
+{ TRpcTcpServerTransportTests }
 
 type
   { Connects to the server (retrying until it listens), sends one frame and reads the reply. }
@@ -410,22 +410,22 @@ type
   protected
     procedure Execute; override;
   public
-    constructor Create(Port: Word; const Request: string);
+    constructor Create(ListenPort: Word; const RequestText: string);
     property Reply: string read FReply;
     property Failure: string read FFailure;
   end;
 
-constructor TLoopbackClient.Create(Port: Word; const Request: string);
+constructor TLoopbackClient.Create(ListenPort: Word; const RequestText: string);
 begin
-  FPort := Port;
-  FRequest := Request;
+  FPort := ListenPort;
+  FRequest := RequestText;
   inherited Create(False);
 end;
 
 procedure TLoopbackClient.Execute;
 var
   Socket: TInetSocket;
-  Transport: TLspStreamTransport;
+  Transport: TRpcStreamTransport;
   Attempt: Integer;
 begin
   Socket := nil;
@@ -443,7 +443,7 @@ begin
           Sleep(20);
         end;
       end;
-    Transport := TLspStreamTransport.Create(Socket, Socket, False);
+    Transport := TRpcStreamTransport.Create(Socket, Socket, False);
     try
       Transport.WriteMessage(FRequest);
       if not Transport.ReadMessage(FReply) then
@@ -481,28 +481,28 @@ begin
   end;
 end;
 
-procedure TTcpServerTransportTests.TestRejectsPortZero;
+procedure TRpcTcpServerTransportTests.TestRejectsPortZero;
 var
   Msg: string;
 begin
   Msg := '';
   try
-    TLspTcpServerTransport.Create(0).Free;
+    TRpcTcpServerTransport.Create(0).Free;
   except
-    on E: ELspError do
+    on E: ERpcError do
       Msg := E.Message;
   end;
   AssertTrue('port 0 is refused: ' + Msg, Pos('non-zero port', Msg) > 0);
 end;
 
-procedure TTcpServerTransportTests.TestFrameFromLoopbackClient;
+procedure TRpcTcpServerTransportTests.TestFrameFromLoopbackClient;
 var
-  Server: TLspTcpServerTransport;
+  Server: TRpcTcpServerTransport;
   Client: TLoopbackClient;
   Payload: string;
 begin
   Client := nil;
-  Server := TLspTcpServerTransport.Create(FreeLoopbackPort);
+  Server := TRpcTcpServerTransport.Create(FreeLoopbackPort);
   try
     Client := TLoopbackClient.Create(Server.Port, '{"method":"ping"}');
     AssertTrue('the first read accepts the client', Server.ReadMessage(Payload));
@@ -520,7 +520,7 @@ begin
 end;
 
 initialization
-  RegisterTest(TStreamTransportTests);
-  RegisterTest(TStdioTransportTests);
-  RegisterTest(TTcpServerTransportTests);
+  RegisterTest(TRpcStreamTransportTests);
+  RegisterTest(TRpcStdioTransportTests);
+  RegisterTest(TRpcTcpServerTransportTests);
 end.

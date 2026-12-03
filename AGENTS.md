@@ -1,6 +1,6 @@
 # AI Agent Guidelines (`nikrun/cli`)
 
-**Nikrun** is a zero-config, user-scope toolchain for **Free Pascal & Object Pascal**. This repository (`nikrun/cli`) contains the standalone `nik` CLI (`src/nik.*.pas`) and the standalone `nikrun-lsp-protocol` (`lsp-protocol/`). The other repositories (`sdk`, `vscode`, `github-setup`, `web`, `brand`, `build-lib`) are listed at https://github.com/nikrun.
+**Nikrun** is a zero-config, user-scope toolchain for **Free Pascal & Object Pascal**. This repository (`nikrun/cli`) contains the `nik` CLI (`src/nik.*.pas`) alongside its layered protocol units (`src/rpc-protocol/`, `src/lsp-protocol/`, `src/dap-protocol/`). The other repositories (`sdk`, `vscode`, `github-setup`, `web`, `brand`, `build-lib`) are listed at https://github.com/nikrun.
 
 ---
 
@@ -9,15 +9,14 @@
 Before designing new CLI subcommands, flags, manifests, documentation, or architectural changes, consult:
 
 1. **[`README.md`](./README.md)** — Ecosystem architecture, `src/nik.*.pas` unit responsibilities, `nik.yaml` overview, and supported environment variables.
-2. **[`lsp-protocol/README.md`](./lsp-protocol/README.md)** — Zero-dependency LSP 3.17 & JSON-RPC 2.0 library (`lsp-protocol/src/nikrun.lsp.*.pas`).
-3. *(Local multi-repo workspace)* **`../internal-notes/messaging.md`**, **`../internal-notes/design-radar.md`**, & **`../internal-notes/specs/nik-yaml.md`** when present alongside this checkout.
+2. *(Local multi-repo workspace)* **`../internal-notes/messaging.md`**, **`../internal-notes/design-radar.md`**, & **`../internal-notes/specs/nik-yaml.md`** when present alongside this checkout.
 
 ---
 
 ## Core Engineering Rules
 
 - **Terminology:** Follow the binding rules in `../AGENTS.md` and `../internal-notes/messaging.md` when present locally. In short: **Nikrun** (prose, no backticks) = the ecosystem, `nik` (lowercase, backticks) = the CLI binary; keep technical identifiers (`~/.nikrun`, `NIKRUN_HOME`, `nik.yaml`, `nikrun.vscode`) in exact lowercase.
-- **Pure Object Pascal & Compiler Compatibility:** Write clean `{$mode objfpc}{$H+}` code in `src/` and `lsp-protocol/src/` that compiles cleanly on **both** Free Pascal `3.2.2` and `3.3.1` with zero external runtime library dependencies (`libssl`, `libc` wrappers, etc. must not be required at runtime unless standard on the target OS). Keep `lsp-protocol/src/` strictly free of `nik.*` CLI unit imports.
+- **Pure Object Pascal & Compiler Compatibility:** Write clean `{$mode objfpc}{$H+}` code in `src/` (including `src/rpc-protocol/`, `src/lsp-protocol/`, `src/dap-protocol/`) that compiles cleanly on **both** Free Pascal `3.2.2` and `3.3.1` with zero external runtime library dependencies (`libssl`, `libc` wrappers, etc. must not be required at runtime unless standard on the target OS). Keep `src/rpc-protocol/`, `src/lsp-protocol/`, and `src/dap-protocol/` strictly free of `nik.*` CLI unit imports.
 - **Defensive `case` Statements:** Never write `case ... of` statements without an `else` branch. Always include an explicit `else` branch (raising an exception such as `ENikError` when an unexpected enum/value is encountered).
   - Free Pascal 3.3.1 reports the `else` of a `case` that lists every value of an enum as warning `6018 Unreachable code`. Keep the `else` and wrap the whole routine in `{$push}{$warn 6018 off}` … `{$pop}` (before the header and after its final `end;`). The switch only takes effect around a top-level routine or method: inside a routine, or around a nested routine, the compiler ignores it. Do not turn 6018 off for a whole unit or project.
 - **Cross-Platform Parity:** Support `win64`, `linux`, and `darwin` (`x86_64` and `aarch64`). Isolate OS-specific APIs cleanly behind `{$IFDEF WINDOWS}` / `{$IFDEF UNIX}` boundaries.
