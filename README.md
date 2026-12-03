@@ -199,6 +199,7 @@ cli/
 │   ├── nik.sdk.manager.pas      # SDK discovery, version resolution, download, verification & lifecycle
 │   ├── nik.cmd.sdk.pas          # `nik sdk` command definitions & formatters
 │   ├── nik.pkg.types.pas        # Canonical package IDs, URL/path disambiguation & lockfile records
+│   ├── nik.pkg.spec.pas         # Syntax of `dependencies` entries (compact string & mapping form) -> TDependencySpec
 │   ├── nik.pkg.semver.pas       # SemVer 2.0 parser, constraint evaluator & MVS selector
 │   ├── nik.pkg.lock.pas         # Deterministic nik.lock YAML I/O & directory-tree SHA-256 hashing
 │   ├── nik.pkg.fetch.pas        # Git Smart HTTP / git CLI discovery & immutable ~/.nikrun/cache/pkg/ fetcher

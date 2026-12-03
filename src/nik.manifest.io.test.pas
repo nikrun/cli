@@ -25,8 +25,7 @@ type
     procedure TestTemplateRootLineIsTemplateKey;
     procedure TestSshArchiveUrlIsRejected;
     procedure TestManifestRejectsUnsafeName;
-    procedure TestScalarDependencySyntax;
-    procedure TestScalarDependencySyntaxErrors;
+    procedure TestMappedDependencyReadsEveryField;
     procedure TestCrlfLineEndings;
   end;
 
@@ -250,53 +249,53 @@ begin
   ExpectManifestError(ProgramManifestText('"a/b"'), 'Invalid ''program.name''');
 end;
 
-function DependencyOf(const Value: string): TDependencySpec;
+procedure TManifestIoTests.TestMappedDependencyReadsEveryField;
 var
-  Parsed: TParsedManifest;
-begin
-  Parsed := Parse(HEAD + '  dependencies:' + LineEnding + '    lib: ' + Value + LineEnding);
-  TAssert.AssertEquals('one dependency for ' + Value, 1, Length(Parsed.Base.Dependencies));
-  Result := Parsed.Base.Dependencies[0];
-end;
-
-procedure TManifestIoTests.TestScalarDependencySyntax;
-var
+  M: TParsedManifest;
   Dep: TDependencySpec;
 begin
-  Dep := DependencyOf('./libs/core');
-  AssertTrue('local path', Dep.Kind = dskLocalPath);
-  AssertEquals('./libs/core', Dep.Path);
-
-  Dep := DependencyOf('../dist/core-1.0.zip');
-  AssertTrue('local archive', Dep.Kind = dskLocalArchive);
-
-  Dep := DependencyOf('https://github.com/Owner/Repo.git@^1.2.0');
-  AssertTrue('git with a version', Dep.Kind = dskGitRepo);
-  AssertEquals('^1.2.0', Dep.VersionSpec);
-  AssertEquals('', Dep.Rev);
-  AssertTrue('the URL keeps no ''@'' part: ' + Dep.Url, Pos('@', Dep.Url) = 0);
-
-  Dep := DependencyOf('https://github.com/o/r@ABCDEF1');
-  AssertTrue('git with a commit', Dep.Kind = dskGitRepo);
-  AssertEquals('commit in lower case', 'abcdef1', Dep.Rev);
-
-  Dep := DependencyOf('https://github.com/o/r@feature/x');
-  AssertEquals('branch', 'feature/x', Dep.Branch);
-
-  Dep := DependencyOf('https://example.com/pkg-1.0.tar.gz');
-  AssertTrue('archive URL', Dep.Kind = dskArchiveUrl);
-
-  Dep := DependencyOf('ssh://git@example.com/o/r@~1.2.0');
-  AssertEquals('only an ''@'' in the path separates the version', '~1.2.0', Dep.VersionSpec);
-end;
-
-procedure TManifestIoTests.TestScalarDependencySyntaxErrors;
-begin
-  ExpectManifestError(HEAD + '  dependencies:' + LineEnding + '    lib: owner/repo' + LineEnding, 'Ambiguous dependency');
-  ExpectManifestError(HEAD + '  dependencies:' + LineEnding + '    lib: https://github.com/o/r' + LineEnding, 'must include ''@<version>''');
-  ExpectManifestError(HEAD + '  dependencies:' + LineEnding + '    lib: https://github.com/o/r@' + LineEnding, 'empty version/commit specifier');
-  ExpectManifestError(HEAD + '  dependencies:' + LineEnding + '    lib: https://github.com/o/r@a..b' + LineEnding, 'Invalid version, commit or branch');
-  ExpectManifestError(HEAD + '  dependencies:' + LineEnding + '    lib: ssh://git@example.com/a.zip' + LineEnding, 'works for Git repositories only');
+  M := Parse(HEAD +
+    '  dependencies:' + LineEnding +
+    '    lib:' + LineEnding +
+    '      url: https://github.com/o/r' + LineEnding +
+    '      rev: ABCDEF1' + LineEnding +
+    '      subpath: src/core' + LineEnding +
+    '      unitPaths: [a, b]' + LineEnding +
+    '      includePaths: [inc]' + LineEnding +
+    '    vendor:' + LineEnding +
+    '      path: ./vendor/v.zip' + LineEnding +
+    '      sha256: ' + StringOfChar('A', 64) + LineEnding);
+  AssertEquals(2, Length(M.Base.Dependencies));
+  Dep := M.Base.Dependencies[0];
+  AssertEquals('lib', Dep.Name);
+  AssertEquals('the line of the key', 7, Dep.DefinedLine);
+  AssertTrue(Dep.Kind = dskGitRepo);
+  AssertEquals('abcdef1', Dep.Rev);
+  AssertEquals('src/core', Dep.Subpath);
+  AssertEquals(2, Length(Dep.UnitPaths));
+  AssertEquals('b', Dep.UnitPaths[1]);
+  AssertEquals(1, Length(Dep.IncludePaths));
+  Dep := M.Base.Dependencies[1];
+  AssertTrue(Dep.Kind = dskLocalArchive);
+  AssertEquals(StringOfChar('a', 64), Dep.Sha256);
+  // Errors carry the line of the value they are about.
+  ExpectManifestError(HEAD +
+    '  dependencies:' + LineEnding +
+    '    lib:' + LineEnding +
+    '      url: https://github.com/o/r' + LineEnding +
+    '      branch: a..b' + LineEnding,
+    'nik.yaml:9: Invalid branch name ''a..b'' in ''program.dependencies.lib.branch''');
+  ExpectManifestError(HEAD +
+    '  dependencies:' + LineEnding +
+    '    lib:' + LineEnding +
+    '      path: ./x' + LineEnding +
+    '      rev: 123' + LineEnding,
+    'nik.yaml:9: Invalid commit hash ''123''');
+  ExpectManifestError(HEAD +
+    '  dependencies:' + LineEnding +
+    '    lib:' + LineEnding +
+    '      rev: [1]' + LineEnding,
+    'nik.yaml:8: ''program.dependencies.lib.rev'' must be a string value.');
 end;
 
 procedure TManifestIoTests.TestCrlfLineEndings;
