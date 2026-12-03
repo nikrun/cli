@@ -27,6 +27,10 @@ function TryResolveInstalledSdkForTarget(const AVersion, ATargetSpec: string; ou
 function RequireInstalledSdk(const AVersion: string): TInstalledSdk;
 function RequireInstalledSdkForTarget(const AVersion, ATargetSpec: string): TInstalledSdk;
 
+{ Index of the newest build (latest builtAtUtc, ISO 8601 UTC; on a tie the first entry) of FpcVersion
+  for TargetTriplet (e.g. 'x86_64-linux') in Index, or -1 when there is none. }
+function FindNewestRemoteSdk(const Index: TSdkIndex; const FpcVersion, TargetTriplet: string): Integer;
+
 function ResolveRemoteSdkSpec(const AIndex: TSdkIndex;
   const AVersion, ATargetOs, ATargetCpu: string;
   AExplicitArch: Boolean;
@@ -414,13 +418,25 @@ begin
   Result := RequireInstalledSdkForTarget(AVersion, '');
 end;
 
+function FindNewestRemoteSdk(const Index: TSdkIndex; const FpcVersion, TargetTriplet: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 0 to High(Index.Sdks) do
+    if SameText(Index.Sdks[I].FpcVersion, FpcVersion) and
+       SameText(Index.Sdks[I].TargetTriplet, TargetTriplet) and
+       ((Result < 0) or (CompareStr(Index.Sdks[I].BuiltAtUtc, Index.Sdks[Result].BuiltAtUtc) > 0)) then
+      Result := I;
+end;
+
 function ResolveRemoteSdkSpec(const AIndex: TSdkIndex;
   const AVersion, ATargetOs, ATargetCpu: string;
   AExplicitArch: Boolean;
   out AUsedWinArmFallback: Boolean): TRemoteSdkEntry;
 var
   EffOs, EffCpu, TrimmedVer: string;
-  I: Integer;
+  Newest: Integer;
 begin
   AUsedWinArmFallback := False;
   TrimmedVer := Trim(AVersion);
@@ -442,27 +458,19 @@ begin
   else
     EffCpu := GetHostCpu;
 
-  // 1. Match by FPC version for target OS/CPU
-  for I := 0 to High(AIndex.Sdks) do
-  begin
-    if SameText(AIndex.Sdks[I].FpcVersion, TrimmedVer) and
-       SameText(AIndex.Sdks[I].TargetOs, EffOs) and
-       SameText(AIndex.Sdks[I].TargetCpu, EffCpu) then
-      Exit(AIndex.Sdks[I]);
-  end;
+  // 1. The newest build of the FPC version for the target, the one `nik sdk list` reports as update
+  Newest := FindNewestRemoteSdk(AIndex, TrimmedVer, EffCpu + '-' + EffOs);
+  if Newest >= 0 then
+    Exit(AIndex.Sdks[Newest]);
 
   // 2. Fallback on Windows ARM64 -> x86_64 when native ARM64 archive is unavailable (e.g. FPC 3.2.x)
   if (not AExplicitArch) and SameText(EffOs, 'win64') and SameText(EffCpu, 'aarch64') then
   begin
-    for I := 0 to High(AIndex.Sdks) do
+    Newest := FindNewestRemoteSdk(AIndex, TrimmedVer, 'x86_64-win64');
+    if Newest >= 0 then
     begin
-      if SameText(AIndex.Sdks[I].FpcVersion, TrimmedVer) and
-         SameText(AIndex.Sdks[I].TargetOs, 'win64') and
-         SameText(AIndex.Sdks[I].TargetCpu, 'x86_64') then
-      begin
-        AUsedWinArmFallback := True;
-        Exit(AIndex.Sdks[I]);
-      end;
+      AUsedWinArmFallback := True;
+      Exit(AIndex.Sdks[Newest]);
     end;
   end;
 

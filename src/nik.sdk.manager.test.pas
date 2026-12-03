@@ -22,6 +22,7 @@ type
     procedure TestLocalIndexUrls;
     procedure TestResolveRemoteSpecForHostAndTarget;
     procedure TestResolveRemoteSpecFallsBackToX64OnWindowsArm;
+    procedure TestResolveRemoteSpecPicksTheNewestBuild;
     procedure TestResolveRemoteSpecErrors;
     procedure TestMatchInstallState;
   end;
@@ -180,6 +181,32 @@ begin
   AssertTrue('an explicit --arch gets no fallback: ' + Msg, Pos('aarch64-win64', Msg) > 0);
 end;
 
+procedure TSdkSelectionTests.TestResolveRemoteSpecPicksTheNewestBuild;
+
+  function Built(const Item: TRemoteSdkEntry; const BuiltAt: string): TRemoteSdkEntry;
+  begin
+    Result := Item;
+    Result.BuiltAtUtc := BuiltAt;
+  end;
+
+var
+  Index: TSdkIndex;
+  Used: Boolean;
+begin
+  Index := Default(TSdkIndex);
+  SetLength(Index.Sdks, 5);
+  Index.Sdks[0] := Built(Entry('old', '3.3.1', 'linux', 'x86_64'), '2026-01-01T00:00:00Z');
+  Index.Sdks[1] := Built(Entry('new', '3.3.1', 'linux', 'x86_64'), '2026-06-01T00:00:00Z');
+  Index.Sdks[2] := Built(Entry('mid', '3.3.1', 'linux', 'x86_64'), '2026-03-01T00:00:00Z');
+  Index.Sdks[3] := Built(Entry('x64-old', '3.2.2', 'win64', 'x86_64'), '2026-01-01T00:00:00Z');
+  Index.Sdks[4] := Built(Entry('x64-new', '3.2.2', 'win64', 'x86_64'), '2026-06-01T00:00:00Z');
+
+  AssertEquals('the newest build, as `nik sdk list` reports it', 'new',
+    ResolveRemoteSdkSpec(Index, '3.3.1', 'linux', 'x86_64', True, Used).SdkId);
+  AssertEquals('the newest build of the x86_64 fallback', 'x64-new',
+    ResolveRemoteSdkSpec(Index, '3.2.2', 'win64', 'aarch64', False, Used).SdkId);
+  AssertTrue(Used);
+end;
 procedure TSdkSelectionTests.TestResolveRemoteSpecErrors;
 
   function ErrorFor(const Version: string): string;

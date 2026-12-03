@@ -48,7 +48,7 @@ function DetectSdkUpdates(const Sdks: TInstalledSdkArray; const Index: TSdkIndex
 var
   Single: TInstalledSdkArray;
   Matched: TInstalledSdk;
-  I, J, Newest: Integer;
+  I, Newest: Integer;
   UpdAvail: Boolean;
 begin
   Result := nil;
@@ -57,14 +57,8 @@ begin
   SetLength(Single, 1);
   for I := 0 to High(Sdks) do
   begin
-    // The newest build of the same version and target (latest builtAtUtc, ISO 8601 UTC; on a tie the
-    // first entry). Only that one counts: an older build in the index is no update.
-    Newest := -1;
-    for J := 0 to High(Index.Sdks) do
-      if SameText(Index.Sdks[J].FpcVersion, Sdks[I].Manifest.FpcVersion) and
-         SameText(Index.Sdks[J].TargetTriplet, Sdks[I].Manifest.TargetTriplet) and
-         ((Newest < 0) or (CompareStr(Index.Sdks[J].BuiltAtUtc, Index.Sdks[Newest].BuiltAtUtc) > 0)) then
-        Newest := J;
+    // Only the newest build counts, the one `nik sdk update` installs: an older build is no update.
+    Newest := FindNewestRemoteSdk(Index, Sdks[I].Manifest.FpcVersion, Sdks[I].Manifest.TargetTriplet);
     if Newest < 0 then
       Continue;
     Single[0] := Sdks[I];
