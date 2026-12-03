@@ -48,7 +48,7 @@ implementation
 
 uses
   fpjson, nik.types, nik.term, nik.cli, nik.paths, nik.manifest.types, nik.compiler.types,
-  nik.compiler.diag, nik.source;
+  nik.compiler.diag, nik.source, nik.log;
 
 function QuoteArgIfNeeded(const AArg: string): string;
 begin
@@ -214,6 +214,28 @@ begin
   end;
 end;
 
+{ Asks on the terminal whether to run an untrusted URL source. }
+function AskTrustInTerminal(const RepoUrl, RefLabel, Commit, What: string; KnownOtherVersion: Boolean): Boolean;
+var
+  Answer: string;
+begin
+  // The prompt goes to stderr: stdout belongs to the program that is about to run.
+  WriteLn(StdErr);
+  if KnownOtherVersion then
+    WriteWarn(Format('%s has changed since you last trusted it.', [RepoUrl]))
+  else
+    WriteWarn(Format('%s is not trusted yet.', [RepoUrl]));
+  WriteLn(StdErr, '  Ref     : ' + RefLabel);
+  WriteLn(StdErr, '  Commit  : ' + Commit);
+  WriteLn(StdErr, '  Runs    : ' + What);
+  WriteLn(StdErr, '  nik compiles and runs this code natively with your user permissions (no sandbox).');
+  Write(StdErr, 'Trust and run it? [y/N] ');
+  Answer := '';
+  ReadLn(Answer);
+  Answer := LowerCase(Trim(Answer));
+  Result := (Answer = 'y') or (Answer = 'yes');
+end;
+
 function RunBuildPipeline(const AOpts: TBuildPipelineOptions; out ABinaryPath: string;
   out AIsProgram: Boolean): Integer;
 var
@@ -255,6 +277,8 @@ begin
       SrcOpts.Trust := AOpts.Trust;
       SrcOpts.ForRun := AOpts.ForRun;
       SrcOpts.Quiet := FlagJson or AOpts.Quiet;
+      if IsInteractiveInput then
+        SrcOpts.TrustPrompt := @AskTrustInTerminal;
       Resolved := ResolveSource(AOpts.Source, SrcOpts);
       TargetOpts.ManifestOverride := Resolved.ManifestPath;
       TargetOpts.EntryOverride := Resolved.EntryOverride;

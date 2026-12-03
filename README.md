@@ -185,6 +185,7 @@ cli/
 │   ├── nik.pas                  # CLI entry point & global argument dispatcher
 │   ├── nik.version.pas          # NIK_VERSION, taken from the generated unit nikmanifest
 │   ├── nik.types.pas            # Domain records, constants & ENikError exception type
+│   ├── nik.log.pas              # Messages of the domain units (steps, info, warnings, progress); nik.term routes them
 │   ├── nik.term.pas             # Terminal output on top of Pascaline: theme, styled messages, progress, JSON
 │   ├── nik.cli.pas              # Pascaline command tree glue: global options, exit codes, JSON errors, console sink
 │   ├── nik.logo.pas             # Nikrun logo as terminal art (`nik version`, `nik --version`)

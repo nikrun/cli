@@ -1,4 +1,4 @@
-﻿unit nik.cmd.sdk;
+unit nik.cmd.sdk;
 
 {$mode objfpc}{$H+}
 
@@ -23,7 +23,7 @@ implementation
 
 uses
   SysUtils, Classes, fpjson, Pascaline.Core.Style, Pascaline.Core.Render, Pascaline.Style.Theme,
-  Pascaline.Style.Table, Pascaline.Style.Layout, nik.paths, nik.fs, nik.term, nik.cli,
+  Pascaline.Style.Table, Pascaline.Style.Layout, nik.paths, nik.fs, nik.term, nik.log, nik.cli,
   nik.sdk.config, nik.sdk.manager;
 
 { The index `nik sdk list` compares the installed SDKs with. It does not go to the network on its own:

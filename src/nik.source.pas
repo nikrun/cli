@@ -19,11 +19,16 @@ uses
 type
   TSourceKind = (skProject, skFile, skUrl);
 
+  { Asks whether to run an untrusted URL source and returns True to trust it. KnownOtherVersion: another
+    state of the repository was trusted before. }
+  TTrustPrompt = function(const RepoUrl, RefLabel, Commit, What: string; KnownOtherVersion: Boolean): Boolean;
+
   TSourceOptions = record
     Offline: Boolean;
     Trust: Boolean;     // --trust: accept untrusted URL sources without prompting
     ForRun: Boolean;    // execution requested -> trust check applies to URL sources
     Quiet: Boolean;     // no informational output (machine-readable modes)
+    TrustPrompt: TTrustPrompt; // nil: nobody to ask (no terminal), untrusted URL sources need Trust
   end;
 
   TResolvedSource = record
@@ -50,7 +55,7 @@ implementation
 
 uses
   Classes, StrUtils, DateUtils, fpjson, jsonparser,
-  nik.paths, nik.fs, nik.term, nik.sha256, nik.pkg.types, nik.pkg.fetch,
+  nik.paths, nik.fs, nik.log, nik.sha256, nik.pkg.types, nik.pkg.fetch,
   nik.sdk.manager, nik.source.url;
 
 function IsPascalSourceExt(const AExt: string): Boolean;
@@ -213,7 +218,6 @@ procedure RequireTrust(const AOpts: TSourceOptions; const ARepoUrl, ARefLabel, A
   AIntegrity, AWhat: string);
 var
   KnownOther: Boolean;
-  Answer: string;
 begin
   if not AOpts.ForRun then
     Exit;
@@ -222,27 +226,12 @@ begin
 
   if not AOpts.Trust then
   begin
-    if not IsInteractiveInput then
+    if not Assigned(AOpts.TrustPrompt) then
       raise ENikError.CreateFmt(
         'Refusing to run untrusted source %s (%s) without a terminal to confirm. ' +
         'Re-run with --trust to accept it, or confirm it once in an interactive terminal.',
         [ARepoUrl, Copy(ACommit, 1, 12)]);
-
-    // The prompt goes to stderr: stdout belongs to the program that is about to run.
-    WriteLn(StdErr);
-    if KnownOther then
-      WriteWarn(Format('%s has changed since you last trusted it.', [ARepoUrl]))
-    else
-      WriteWarn(Format('%s is not trusted yet.', [ARepoUrl]));
-    WriteLn(StdErr, '  Ref     : ' + ARefLabel);
-    WriteLn(StdErr, '  Commit  : ' + ACommit);
-    WriteLn(StdErr, '  Runs    : ' + AWhat);
-    WriteLn(StdErr, '  nik compiles and runs this code natively with your user permissions (no sandbox).');
-    Write(StdErr, 'Trust and run it? [y/N] ');
-    Answer := '';
-    ReadLn(Answer);
-    Answer := LowerCase(Trim(Answer));
-    if (Answer <> 'y') and (Answer <> 'yes') then
+    if not AOpts.TrustPrompt(ARepoUrl, ARefLabel, ACommit, AWhat, KnownOther) then
       raise ENikError.Create('Source not trusted; nothing was run.');
   end;
   RememberTrustedSource(ARepoUrl, AIntegrity, ACommit);
@@ -358,7 +347,7 @@ begin
   if not AOpts.Offline then
   begin
     if not AOpts.Quiet then
-      WriteInfo(Format('Fetching %s @ %s...', [Parts.RepoUrl, Copy(Commit, 1, 12)]));
+      LogInfo(Format('Fetching %s @ %s...', [Parts.RepoUrl, Copy(Commit, 1, 12)]));
     EnsureGitPackageCached(Parts.RepoUrl, Commit, '', Commit40, CacheDir, Integrity);
   end;
 

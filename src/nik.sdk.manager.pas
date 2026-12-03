@@ -89,7 +89,7 @@ function UninstallSdk(const Version: string; const Target: string = ''): TSdkUni
 implementation
 
 uses
-  nik.platform, nik.paths, nik.fs, nik.term, nik.sha256, nik.http, nik.archive, nik.sdk.config;
+  nik.platform, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.archive, nik.sdk.config;
 
 const
   // Suffix of an SDK directory moved aside by an update ('<sdkId>.old-<pid>-<tick>').
@@ -509,7 +509,7 @@ end;
 
 procedure OnSdkDownloadProgress(ABytesRead, ATotalBytes: Int64);
 begin
-  WriteProgress('Downloading', ABytesRead, ATotalBytes);
+  LogProgress('Downloading', ABytesRead, ATotalBytes);
 end;
 
 function ReadFirstHexTokenFromShaFile(const AShaFilePath: string): string;
@@ -673,10 +673,10 @@ begin
           '  Actual  : %s',
           [ExtractFileName(AZipPath), ExpectedHash, ActualHash]);
       if not AQuiet then
-        WriteSuccess(Format('Verified SHA-256 checksum (%s...)', [Copy(ActualHash, 1, 16)]));
+        LogSuccess(Format('Verified SHA-256 checksum (%s...)', [Copy(ActualHash, 1, 16)]));
     end
     else if not AQuiet then
-      WriteInfo(Format('Archive SHA-256: %s', [ActualHash]));
+      LogInfo(Format('Archive SHA-256: %s', [ActualHash]));
   end;
 
   EnsureDirExists(GetNikrunSdksDir);
@@ -686,7 +686,7 @@ begin
 
   try
     if not AQuiet then
-      WriteStep('Extracting SDK archive...');
+      LogStep('Extracting SDK archive...');
     ExtractZipArchive(AZipPath, StagingDir);
     ExtractedRoot := LocateExtractedSdkRoot(StagingDir);
     Manifest := LoadSdkManifest(ExtractedRoot);
@@ -705,7 +705,7 @@ begin
       if (not AForce) and IsValidInstalledSdkDir(DestDir, ExistingManifest) then
       begin
         if not AQuiet then
-          WriteInfo(Format('SDK ''%s'' is already installed at %s (use --force to reinstall).',
+          LogInfo(Format('SDK ''%s'' is already installed at %s (use --force to reinstall).',
             [Manifest.SdkId, DestDir]));
         Result.Manifest := Manifest;
         Result.InstallPath := DestDir;
@@ -713,7 +713,7 @@ begin
       end;
 
       if (not AForce) and (not AQuiet) then
-        WriteInfo(Format('Replacing the damaged SDK installation at %s.', [DestDir]));
+        LogInfo(Format('Replacing the damaged SDK installation at %s.', [DestDir]));
     end;
 
     SwapInSdkDirectory(ExtractedRoot, DestDir);
@@ -724,8 +724,8 @@ begin
     CfgPath := GenerateFpcCfgForSdk(DestDir, Manifest);
     if not AQuiet then
     begin
-      WriteSuccess('Installed SDK to: ' + DestDir);
-      WriteSuccess('Generated isolated fpc.cfg: ' + CfgPath);
+      LogSuccess('Installed SDK to: ' + DestDir);
+      LogSuccess('Generated isolated fpc.cfg: ' + CfgPath);
     end;
 
     Result.Manifest := Manifest;
@@ -762,7 +762,7 @@ begin
       if (not AForce) and IsValidInstalledSdkDir(DestDir, ExistingManifest) then
       begin
         if not AQuiet then
-          WriteInfo(Format('SDK ''%s'' is already installed at %s (use --force to reinstall).',
+          LogInfo(Format('SDK ''%s'' is already installed at %s (use --force to reinstall).',
             [Manifest.SdkId, DestDir]));
         Result.Manifest := Manifest;
         Result.InstallPath := DestDir;
@@ -770,7 +770,7 @@ begin
       end;
 
       if (not AForce) and (not AQuiet) then
-        WriteInfo(Format('Replacing the damaged SDK installation at %s.', [DestDir]));
+        LogInfo(Format('Replacing the damaged SDK installation at %s.', [DestDir]));
     end;
 
     StagingDir := JoinPath(GetNikrunSdksDir, Format('.staging-%d-%d', [GetProcessID, GetTickCount64]));
@@ -779,7 +779,7 @@ begin
 
     try
       if not AQuiet then
-        WriteStep('Copying local SDK directory...');
+        LogStep('Copying local SDK directory...');
       CopyDirectoryRecursive(ASourceDir, StagingDir);
       SwapInSdkDirectory(StagingDir, DestDir);
     finally
@@ -794,8 +794,8 @@ begin
   CfgPath := GenerateFpcCfgForSdk(DestDir, Manifest);
   if not AQuiet then
   begin
-    WriteSuccess('Installed SDK to: ' + DestDir);
-    WriteSuccess('Generated isolated fpc.cfg: ' + CfgPath);
+    LogSuccess('Installed SDK to: ' + DestDir);
+    LogSuccess('Generated isolated fpc.cfg: ' + CfgPath);
   end;
 
   Result.Manifest := Manifest;
@@ -848,13 +848,13 @@ begin
   else
   begin
     ProgressCb := @OnSdkDownloadProgress;
-    WriteStep(Format('Downloading %s (%s)...', [AEntry.SdkId, FormatByteSize(AEntry.SizeBytes)]));
+    LogStep(Format('Downloading %s (%s)...', [AEntry.SdkId, FormatByteSize(AEntry.SizeBytes)]));
   end;
 
   try
     HttpDownloadFile(AEntry.DownloadUrl, PartFile, ProgressCb, AEntry.SizeBytes);
     if not AQuiet then
-      FinishProgress;
+      LogProgressDone;
 
     if FileExists(DownloadedZip) then
       DeleteFile(DownloadedZip);
@@ -864,7 +864,7 @@ begin
     Result := FinalizeSdkFromZip(DownloadedZip, AEntry.Sha256, AEntry, AForce, ASkipVerify, AQuiet);
   finally
     if not AQuiet then
-      FinishProgress;
+      LogProgressDone;
     if FileExists(PartFile) then
       DeleteFile(PartFile);
     if FileExists(DownloadedZip) then
@@ -890,7 +890,7 @@ begin
     if DirectoryExists(LocalPath) then
     begin
       if not AQuiet then
-        WriteStep(Format('Installing Free Pascal SDK from local directory: %s', [LocalPath]));
+        LogStep(Format('Installing Free Pascal SDK from local directory: %s', [LocalPath]));
       Result := FinalizeSdkFromDirectory(LocalPath, AForce, AQuiet);
       Exit;
     end;
@@ -898,7 +898,7 @@ begin
     if FileExists(LocalPath) then
     begin
       if not AQuiet then
-        WriteStep(Format('Installing Free Pascal SDK from local archive: %s', [ExtractFileName(LocalPath)]));
+        LogStep(Format('Installing Free Pascal SDK from local archive: %s', [ExtractFileName(LocalPath)]));
       Result := FinalizeSdkFromZip(LocalPath, '', Default(TRemoteSdkEntry), AForce, ASkipVerify, AQuiet);
       Exit;
     end;
@@ -914,12 +914,12 @@ begin
 
   // Case 2: Remote resolution by FPC version via index.json
   if not AQuiet then
-    WriteStep('Fetching remote SDK index...');
+    LogStep('Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex(AIndexUrl);
   Entry := ResolveRemoteSdkSpec(Index, ASpec, ATargetOs, ATargetCpu, AExplicitArch, UsedFallback);
 
   if UsedFallback and (not AQuiet) then
-    WriteInfo('Note: Using x86_64-win64 SDK on Windows ARM64 (runs seamlessly under emulation).');
+    LogInfo('Note: Using x86_64-win64 SDK on Windows ARM64 (runs seamlessly under emulation).');
 
   Result := InstallRemoteSdkEntry(Entry, AForce, ASkipVerify, AQuiet);
 end;
@@ -938,8 +938,8 @@ begin
 
     if not Quiet then
     begin
-      WriteSuccess(Format('SDK ''%s'' is already installed at %s', [Entry.SdkId, DestDir]));
-      WriteInfo('Pass --force to re-download and reinstall.');
+      LogSuccess(Format('SDK ''%s'' is already installed at %s', [Entry.SdkId, DestDir]));
+      LogInfo('Pass --force to re-download and reinstall.');
     end;
 
     Result.Manifest := ExistingManifest;
@@ -1032,11 +1032,11 @@ var
   UsedFallback: Boolean;
 begin
   if not Quiet then
-    WriteStep('Fetching remote SDK index...');
+    LogStep('Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex('');
   Entry := SelectBuildSdkEntry(Index, Version, TargetOs, TargetCpu, ExplicitArch, Pins, UsedFallback);
   if UsedFallback and (not Quiet) then
-    WriteInfo('Note: Using x86_64-win64 SDK on Windows ARM64 (runs seamlessly under emulation).');
+    LogInfo('Note: Using x86_64-win64 SDK on Windows ARM64 (runs seamlessly under emulation).');
   Result := InstallRemoteSdkEntry(Entry, False, False, Quiet);
 end;
 
@@ -1166,7 +1166,7 @@ begin
   end;
 
   if not AQuiet then
-    WriteStep('Fetching remote SDK index...');
+    LogStep('Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex(AIndexUrl);
 
   ResCount := 0;
@@ -1180,7 +1180,7 @@ begin
           'No prebuilt SDK version ''%s'' found for target %s in remote index. Run ''nik sdk list --remote'' to inspect available versions.',
           [Groups[I].FpcVersion, Groups[I].TargetTriplet]);
       if not AQuiet then
-        WriteWarn(Format('Skipping FPC %s (%s): no matching prebuilt SDK in remote index.',
+        LogWarn(Format('Skipping FPC %s (%s): no matching prebuilt SDK in remote index.',
           [Groups[I].FpcVersion, Groups[I].TargetTriplet]));
       Continue;
     end;
@@ -1209,7 +1209,7 @@ begin
     else
     begin
       if not AQuiet then
-        WriteStep(Format('Updating FPC %s (%s): %s -> %s...',
+        LogStep(Format('Updating FPC %s (%s): %s -> %s...',
           [Groups[I].FpcVersion, Groups[I].TargetTriplet,
            ShortCommitOrUnknown(PrevSnap.Manifest.GitCommit),
            ShortCommitOrUnknown(Entry.GitCommit)]));
@@ -1229,7 +1229,7 @@ begin
         RemovedPaths[RemCount] := Groups[I].Snapshots[J].InstallPath;
         Inc(RemCount);
         if not AQuiet then
-          WriteSuccess('Removed superseded SDK directory: ' + Groups[I].Snapshots[J].InstallPath);
+          LogSuccess('Removed superseded SDK directory: ' + Groups[I].Snapshots[J].InstallPath);
       end;
     end;
 
@@ -1251,7 +1251,7 @@ begin
     begin
       Item.Action := suaUpToDate;
       if not AQuiet then
-        WriteSuccess(Format('FPC %s (%s) is already up to date (%s).',
+        LogSuccess(Format('FPC %s (%s) is already up to date (%s).',
           [Groups[I].FpcVersion, Groups[I].TargetTriplet,
            ShortCommitOrUnknown(CurrentSdk.Manifest.GitCommit)]));
     end;

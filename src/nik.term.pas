@@ -11,6 +11,7 @@ interface
 uses
   SysUtils, fpjson, Pascaline.Term, Pascaline.Core.Render, Pascaline.Style.Theme;
 
+{ Detects the terminal and routes the messages of nik.log to the writers below. }
 procedure InitTerminal(ForceNoColor: Boolean = False);
 function IsInteractiveOutput: Boolean;
 function IsInteractiveInput: Boolean;
@@ -45,7 +46,6 @@ procedure WriteJson(Data: TJSONData);
 procedure WriteProgress(const Title: string; BytesRead, TotalBytes: Int64);
 procedure FinishProgress;
 
-function FormatByteSize(Bytes: Int64): string;
 { Milliseconds below one second, else seconds with two decimals ('850 ms', '1.25 s'), independent of the locale. }
 function FormatDuration(Ms: Int64): string;
 function PadRightStr(const Value: string; Width: Integer): string;
@@ -53,7 +53,7 @@ function PadRightStr(const Value: string; Width: Integer): string;
 implementation
 
 uses
-  Pascaline.Core.Style, Pascaline.Core.Segment, Pascaline.Text;
+  Pascaline.Core.Style, Pascaline.Core.Segment, Pascaline.Text, nik.types, nik.log;
 
 const
   // UTF-8 byte sequences, so the source file encoding does not matter.
@@ -79,6 +79,26 @@ begin
   Result := (Value <> '') and (Value <> '0') and (Value <> 'false');
 end;
 
+{$push}{$warn 6018 off}
+procedure WriteLogMessage(Kind: TLogKind; const Message: string);
+begin
+  case Kind of
+    lkStep: WriteStep(Message);
+    lkInfo: WriteInfo(Message);
+    lkSuccess: WriteSuccess(Message);
+    lkWarn: WriteWarn(Message);
+    lkNote:
+      begin
+        WriteLn(StdErr, Message);
+        // Redirected stderr is buffered; a caller watching it must see the message at once
+        Flush(StdErr);
+      end;
+  else
+    raise ENikError.CreateFmt('Unsupported TLogKind ordinal: %d', [Ord(Kind)]);
+  end;
+end;
+{$pop}
+
 procedure InitTerminal(ForceNoColor: Boolean);
 begin
   EnableUtf8Output;
@@ -95,6 +115,7 @@ begin
   GOutOptions := RenderOptionsFor(GOutCaps);
   GErrOptions := RenderOptionsFor(GErrCaps);
   GInteractiveOut := (not IsCiEnvironment) and GOutCaps.IsTerminal;
+  SetLogHandlers(@WriteLogMessage, @WriteProgress, @FinishProgress);
 end;
 
 function IsInteractiveOutput: Boolean;
@@ -242,25 +263,6 @@ begin
     Exit;
   FinishProgress;
   WriteLn(FormatJsonOutput(Data));
-end;
-
-function FormatByteSize(Bytes: Int64): string;
-const
-  // A value that one decimal rounds to 1024.0 is shown in the next unit.
-  RoundsToNextUnit = 1023.95;
-var
-  Fmt: TFormatSettings;
-begin
-  Fmt := DefaultFormatSettings;
-  Fmt.DecimalSeparator := '.';
-  if Bytes < 1024 then
-    Result := IntToStr(Bytes) + ' B'
-  else if Bytes / 1024.0 < RoundsToNextUnit then
-    Result := FormatFloat('0.0', Bytes / 1024.0, Fmt) + ' KB'
-  else if Bytes / (1024.0 * 1024.0) < RoundsToNextUnit then
-    Result := FormatFloat('0.0', Bytes / (1024.0 * 1024.0), Fmt) + ' MB'
-  else
-    Result := FormatFloat('0.00', Bytes / (1024.0 * 1024.0 * 1024.0), Fmt) + ' GB';
 end;
 
 function FormatDuration(Ms: Int64): string;

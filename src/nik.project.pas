@@ -100,7 +100,7 @@ function CompileProjectTarget(const AOptions: TProjectTargetOptions): TProjectCo
 implementation
 
 uses
-  nik.platform, nik.paths, nik.term, nik.sdk.config, nik.sdk.manager,
+  nik.platform, nik.paths, nik.log, nik.sdk.config, nik.sdk.manager,
   nik.manifest.io, nik.manifest.resolve, nik.compiler, nik.pkg.semver, nik.pkg.lock, nik.pkg.resolve, nik.gen;
 
 function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
@@ -121,10 +121,9 @@ begin
         '(lock file %s).', [TimeoutMs div 1000, ExcludeTrailingPathDelimiter(UnitOutputDir), LockPath]);
     if (not Quiet) and (not Announced) then
     begin
-      WriteLn(StdErr, Format('Waiting for another nik process that uses the unit cache %s (up to %d min)...',
+      // A note goes to stderr at once: a caller watching it must see the message while nik waits
+      LogNote(Format('Waiting for another nik process that uses the unit cache %s (up to %d min)...',
         [ExcludeTrailingPathDelimiter(UnitOutputDir), TimeoutMs div 60000]));
-      // Redirected stderr is buffered; a caller watching it must see the message while nik waits
-      Flush(StdErr);
       Announced := True;
     end;
     Sleep(200);
@@ -540,12 +539,12 @@ begin
     if (not AAutoInstall) or AOffline then
       raise ENikError.Create(LockedSdkMismatchMessage(Pin, Result, False));
     if not AQuietInstall then
-      WriteStep('Fetching remote SDK index...');
+      LogStep('Fetching remote SDK index...');
     Index := FetchRemoteSdkIndex('');
     if not TryFindPinnedRemoteSdk(Index, Pin, Entry) then
       raise ENikError.Create(LockedSdkMismatchMessage(Pin, Result, True));
     if not AQuietInstall then
-      WriteInfo(Format('Installing the Free Pascal SDK %s that nik.lock pins into %s...',
+      LogInfo(Format('Installing the Free Pascal SDK %s that nik.lock pins into %s...',
         [Entry.SdkId, GetNikrunSdksDir]));
     Result := InstallRemoteSdkEntry(Entry, False, False, AQuietInstall);
     AAutoInstalled := True;
@@ -562,7 +561,7 @@ begin
     InstallTargetCpu := '';
     ExplicitArch := False;
     if not AQuietInstall then
-      WriteInfo(Format('Required Free Pascal SDK %s is not installed locally — installing into %s...',
+      LogInfo(Format('Required Free Pascal SDK %s is not installed locally — installing into %s...',
         [TrimmedVer, GetNikrunSdksDir]));
   end
   else
@@ -570,7 +569,7 @@ begin
     SplitTripletSpec(EffTarget, InstallTargetCpu, InstallTargetOs);
     ExplicitArch := True;
     if not AQuietInstall then
-      WriteInfo(Format('Required Free Pascal SDK %s (%s) is not installed locally — installing into %s...',
+      LogInfo(Format('Required Free Pascal SDK %s (%s) is not installed locally — installing into %s...',
         [TrimmedVer, EffTarget, GetNikrunSdksDir]));
   end;
 

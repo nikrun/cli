@@ -3,7 +3,7 @@ unit nik.term.test;
 {$mode objfpc}{$H+}
 
 { fpcunit tests for the terminal output helpers of nik without a terminal (the test runner's output is
-  a pipe): plain styles with --no-color, compact JSON, byte sizes, durations and padding. }
+  a pipe): plain styles with --no-color, compact JSON, durations, padding and the routing of nik.log. }
 
 interface
 
@@ -18,8 +18,7 @@ type
     procedure TestNoColorGivesPlainText;
     procedure TestOutputIsNotInteractiveInAPipe;
     procedure TestJsonIsCompactWithoutATerminal;
-    procedure TestByteSizes;
-    procedure TestByteSizesIgnoreTheLocale;
+    procedure TestLogMessagesGoToTheTerminal;
     procedure TestDurations;
     procedure TestPaddingCountsCells;
     procedure TestProgressIsSilentWithoutATerminal;
@@ -28,7 +27,7 @@ type
 implementation
 
 uses
-  fpjson, nik.term;
+  fpjson, nik.log, nik.term;
 
 procedure TTermTests.SetUp;
 begin
@@ -65,32 +64,17 @@ begin
   end;
 end;
 
-procedure TTermTests.TestByteSizes;
-begin
-  AssertEquals('0 B', FormatByteSize(0));
-  AssertEquals('1023 B', FormatByteSize(1023));
-  AssertEquals('1.0 KB', FormatByteSize(1024));
-  AssertEquals('1.5 KB', FormatByteSize(1536));
-  AssertEquals('1.0 MB', FormatByteSize(1024 * 1024));
-  AssertEquals('17.2 MB', FormatByteSize(Round(17.2 * 1024 * 1024)));
-  AssertEquals('1.00 GB', FormatByteSize(Int64(1024) * 1024 * 1024));
-  AssertEquals('5.50 GB', FormatByteSize(Int64(5632) * 1024 * 1024));
-  AssertEquals('rounding up to 1024 switches the unit', '1.0 MB', FormatByteSize(1048575));
-  AssertEquals('1023.9 KB', FormatByteSize(1048524));
-  AssertEquals('1.00 GB', FormatByteSize(Int64(1024) * 1024 * 1024 - 1));
-end;
-
-procedure TTermTests.TestByteSizesIgnoreTheLocale;
+procedure TTermTests.TestLogMessagesGoToTheTerminal;
 var
-  Saved: Char;
+  Writer: TLogWriter;
+  Progress: TLogProgress;
+  ProgressDone: TLogProgressDone;
 begin
-  Saved := DefaultFormatSettings.DecimalSeparator;
-  DefaultFormatSettings.DecimalSeparator := ',';
-  try
-    AssertEquals('1.5 KB', FormatByteSize(1536));
-  finally
-    DefaultFormatSettings.DecimalSeparator := Saved;
-  end;
+  // SetUp called InitTerminal.
+  GetLogHandlers(Writer, Progress, ProgressDone);
+  AssertTrue('a writer is set', Assigned(Writer));
+  AssertTrue('the progress line of nik.term', Progress = @WriteProgress);
+  AssertTrue('ends the progress line of nik.term', ProgressDone = @FinishProgress);
 end;
 
 procedure TTermTests.TestDurations;
