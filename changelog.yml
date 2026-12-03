@@ -5,6 +5,7 @@ changelog:
         - 'Add `--timeout <seconds>` to `nik test`: a test process still running after that time is stopped, the running test is reported as an error and the run fails'
         - 'Add `--json` to `nik sdk uninstall`, which reports the removed SDK and the installed SDKs of the same version and platform that remain'
         - 'Pin the Free Pascal SDK build in `nik.lock` per target and Free Pascal version: `nik build` and `nik test` record the SDK they used, prefer the pinned build when several are installed and download exactly that build when none is, warn when they use another build, and with `--locked` fail with an error that names both commits'
+        - 'Add `nik manifest`, which shows the resolved settings of `nik.yaml` for a profile (kind, name, the available profiles, Free Pascal version, target, entry and whether the SDK is installed) as text or with `--json`, without compiling and without downloading or installing an SDK, so editors and scripts no longer have to read `nik.yaml` themselves'
       changed:
         - 'Show the `UPDATE` column of `nik sdk list` from the SDK index that earlier `nik sdk` commands cached instead of downloading the index on every call, so the list no longer waits for the network; `--index-url` still checks that index'
         - 'Remove only the SDK that the version resolves to (the one `nik build` uses) in `nik sdk uninstall` and list the other installed SDKs of that version and platform, which were deleted along with it, including self-built ones'

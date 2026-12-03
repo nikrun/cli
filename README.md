@@ -108,6 +108,7 @@ nik build --locked --offline     # Hermetic CI/offline build using only local SD
 nik build --clean --json         # Clean checkout cache and emit structured JSON diagnostics
 nik run -- --port 8080           # Build and start the program, passing arguments after --
 nik test                         # Compile and run the fpcunit test units (*.test.pas) with a leak check
+nik manifest --json -p release   # Resolved nik.yaml facts (profiles, FPC, target, entry, SDK) without compiling or installing
 
 # Inspect, fetch & update decentralized URL/path dependencies (declared in nik.yaml)
 nik pkg info https://github.com/nikrun/cli  # Inspect SemVer tags & HEAD commit of any Git URL
@@ -229,6 +230,7 @@ cli/
 │   ├── nik.test.protocol.pas    # `nik test`: runner event protocol, heaptrc leak report & test process
 │   ├── nik.test.reporter.inc    # Generated copy of src/runner/nikrun_test_reporter.pas (scripts/embed-test-reporter.ps1)
 │   ├── nik.cmd.tests.pas        # `nik test` command definition & human/JSON output
+│   ├── nik.cmd.manifest.pas     # `nik manifest`: resolved nik.yaml facts for editors (no compile, no SDK install)
 │   ├── nik.lsp.index.pas        # Lazarus CodeTools-backed Object Pascal AST, symbol & doc indexer
 │   ├── nik.lsp.check.pas        # Non-blocking ppc* -Cn workspace & unsaved-overlay check runner
 │   ├── nik.lsp.manifest.pas     # Built-in nik.yaml LSP intelligence (Hover, SDK/path/key Completion, Outline & Go-to-Def)

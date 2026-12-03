@@ -24,6 +24,7 @@ uses
   nik.cmd.build,
   nik.cmd.run,
   nik.cmd.tests,
+  nik.cmd.manifest,
   nik.cmd.lsp;
 
 { The version line; on an interactive terminal it is shown next to the logo. Piped output stays a single
@@ -109,6 +110,7 @@ begin
   AddBuildCommand(Result);
   AddRunCommand(Result);
   AddTestCommand(Result);
+  AddManifestCommand(Result);
   AddPkgCommand(Result);
   AddSdkCommand(Result);
   AddLspCommand(Result);
