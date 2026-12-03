@@ -531,7 +531,7 @@ begin
     '  - id: example.com/lib'#10 +
     '    kind: git'#10 +
     '    url: https://example.com/lib.git'#10 +
-    '    rev: "' + ARev + '"'#10 +
+    '    rev: ''' + ARev + ''''#10 +
     '    integrity: sha256-' + StringOfChar('b', 64) + #10;
 end;
 

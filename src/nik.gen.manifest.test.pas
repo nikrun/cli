@@ -16,6 +16,7 @@ type
     procedure TestUnitSourceFallsBackToDefaultVersion;
     procedure TestUnitSourceResourceLineIsOptional;
     procedure TestUnitSourceForLibrary;
+    procedure TestUnitSourceKeepsNonAsciiAsUtf8;
   end;
 
 implementation
@@ -99,6 +100,22 @@ begin
   AssertTrue(Pos('{$IFDEF WINDOWS}' + LineEnding + '{$R windows.res}' + LineEnding + '{$ENDIF}', With_) > 0);
   AssertEquals(0, Pos('{$R', Without));
 end;
+procedure TGenManifestTests.TestUnitSourceKeepsNonAsciiAsUtf8;
+var
+  M: TResolvedManifest;
+  Src: string;
+begin
+  M := Manifest;
+  M.Description := 'Gr' + #$C3#$BC#$C3#$9F + 'e ''x''';
+  Src := BuildNikManifestUnitSource(M, '1.0.0', 't', 'f', False);
+  // The source is UTF-8; without the directive the compiler reads it in the system code page.
+  AssertTrue(Src, Pos('{$codepage utf8}', Src) > 0);
+  // A typed UTF8String constant reaches the program as UTF-8, whatever the ANSI code page of the
+  // build or the target machine is.
+  AssertTrue(Src, Pos('  ProjectDescription: UTF8String = ''Gr' + #$C3#$BC#$C3#$9F + 'e ''''x'''''';', Src) > 0);
+  AssertTrue('ASCII values stay plain string constants', Pos('  ProjectName = ''my-app'';', Src) > 0);
+end;
+
 procedure TGenManifestTests.TestUnitSourceForLibrary;
 var
   M: TResolvedManifest;

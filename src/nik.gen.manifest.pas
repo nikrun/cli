@@ -90,7 +90,19 @@ var
   end;
 
   procedure AddStr(const AName, AValue: string);
+  var
+    I: Integer;
   begin
+    // An untyped constant with non-ASCII characters is fixed to one code page at compile time:
+    // raw UTF-8 bytes without the codepage directive, the ANSI code page of the build machine
+    // with it. Either is wrong for programs running with the other one. A typed UTF8String
+    // constant is converted at run time and keeps its text everywhere (FPC 3.2.2 and 3.3.1).
+    for I := 1 to Length(AValue) do
+      if Ord(AValue[I]) >= $80 then
+      begin
+        AddLine(Format('  %s: UTF8String = %s;', [AName, PascalStringLiteral(AValue)]));
+        Exit;
+      end;
     AddLine(Format('  %s = %s;', [AName, PascalStringLiteral(AValue)]));
   end;
 
@@ -110,6 +122,7 @@ begin
   AddLine('unit ' + NIKMANIFEST_UNIT_NAME + ';');
   AddLine('');
   AddLine('{$mode objfpc}{$H+}');
+  AddLine('{$codepage utf8}');
   AddLine('');
   AddLine('interface');
   AddLine('');

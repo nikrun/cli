@@ -1128,6 +1128,44 @@ end.
             $metaAgain = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $MetaDir, '--build-version', $metaTag, '--json')).Output | ConvertFrom-Json
             Assert-True ($metaAgain.success -eq $true -and (& $metaAgain.output.binaryPath).Trim() -eq "meta-app|$metaTag|0.2.0.16|debug") 'an unchanged second nik build reuses the cached nikmanifest unit and still links the resource'
 
+            # Non-ASCII manifest values reach the program as UTF-8, independent of the ANSI code page
+            $Utf8MetaDir = Join-Path $WorkDir 'meta-utf8'
+            New-Item -ItemType Directory -Force -Path $Utf8MetaDir | Out-Null
+            @"
+program:
+  name: meta-utf8
+  description: Gr$([char]0x00FC)$([char]0x00DF)e $([char]0x2192) ok
+  authors: [J$([char]0x00FC)rgen]
+  entry: meta.pas
+  toolchain:
+    fpc: $($realInfo.fpcVersion)
+"@ | Set-Content -Path (Join-Path $Utf8MetaDir 'nik.yaml') -Encoding UTF8
+            @'
+program meta;
+{$mode objfpc}{$H+}
+uses nikmanifest;
+procedure WriteHex(const U: UnicodeString);
+var
+  I: Integer;
+begin
+  for I := 1 to Length(U) do
+    Write(HexStr(Ord(U[I]), 4));
+end;
+
+var
+  S: string;
+begin
+  WriteHex(UnicodeString(ProjectDescription));
+  Write('|');
+  S := ProjectAuthors;
+  WriteHex(UnicodeString(S));
+  WriteLn;
+end.
+'@ | Set-Content -Path (Join-Path $Utf8MetaDir 'meta.pas') -Encoding ASCII
+            $utf8Meta = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $Utf8MetaDir, '--json')).Output | ConvertFrom-Json
+            $utf8MetaOut = if ($utf8Meta.success -eq $true) { (& $utf8Meta.output.binaryPath).Trim() } else { '' }
+            Assert-True ($utf8MetaOut -eq '0047007200FC00DF0065002021920020006F006B|004A00FC007200670065006E') "nikmanifest keeps non-ASCII manifest values intact ($utf8MetaOut)"
+
             if ($IsWin) {
                 $metaExe = $metaTagged.output.binaryPath
                 $metaInfo = (Get-Item $metaExe).VersionInfo

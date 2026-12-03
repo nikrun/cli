@@ -57,8 +57,8 @@ type
 function ParseYamlText(const AText: string; const ASourceName: string = 'nik.yaml'): TYamlNode;
 function ParseYamlFile(const AFilePath: string): TYamlNode;
 
-{ True when AValue can be written as an unquoted block scalar (`key: value`) and
-  ParseYamlText reads exactly AValue back. }
+{ True when AValue can be written as an unquoted (plain) value in block context (`key: value`)
+  and ParseYamlText reads exactly AValue back. }
 function YamlPlainScalarSafe(const AValue: string): Boolean;
 { Writes AValue as a double-quoted scalar that ParseYamlText reads back unchanged. }
 function YamlQuoteDouble(const AValue: string): string;
@@ -239,15 +239,16 @@ end;
 
 { Lexing & Scalar Helpers }
 
-// A quote character opens a quoted scalar only where a scalar can start: at the
-// beginning of the text or after a structural indicator ('- ', ': ', ',', '[', '{').
-// Inside a plain scalar such as "Don't panic" it is an ordinary character.
-function QuoteStartsScalar(const S: string; APos: Integer): Boolean;
+// A quote character or a flow collection opens a node only where a node can start: at the
+// beginning of the text or after a structural indicator ('- ', ': ', and inside a flow
+// collection also ',', '[', '{'). Inside a plain scalar such as "Don't panic" or
+// "a, 'b" (block context) it is an ordinary character.
+function NodeStartsAt(const S: string; Position: Integer; InFlow: Boolean): Boolean;
 var
   J: Integer;
   SawBlank: Boolean;
 begin
-  J := APos - 1;
+  J := Position - 1;
   SawBlank := False;
   while (J >= 1) and ((S[J] = ' ') or (S[J] = #9)) do
   begin
@@ -257,7 +258,7 @@ begin
   if J < 1 then
     Exit(True);
   case S[J] of
-    ',', '[', '{': Result := True;
+    ',', '[', '{': Result := InFlow;
     ':': Result := SawBlank;
     '-': Result := (J = 1) and SawBlank;
   else
@@ -265,14 +266,34 @@ begin
   end;
 end;
 
+// Tracks the flow nesting while a line is scanned: in block context '[' and '{' open a flow
+// collection only at the start of a node, inside one every bracket counts.
+procedure TrackFlowBracket(const S: string; Position: Integer; StartsInFlow: Boolean;
+  var DepthBracket, DepthBrace: Integer);
+var
+  InFlow: Boolean;
+begin
+  InFlow := StartsInFlow or (DepthBracket > 0) or (DepthBrace > 0);
+  case S[Position] of
+    '[': if InFlow or NodeStartsAt(S, Position, False) then Inc(DepthBracket);
+    '{': if InFlow or NodeStartsAt(S, Position, False) then Inc(DepthBrace);
+    ']': if DepthBracket > 0 then Dec(DepthBracket);
+    '}': if DepthBrace > 0 then Dec(DepthBrace);
+  else
+    raise ENikError.Create('Internal error: unexpected flow bracket.');
+  end;
+end;
+
 function StripInlineComment(const S: string; ALineNo: Integer; const ASourceName: string): string;
 var
-  I, Len: Integer;
-  InSingle, InDouble: Boolean;
+  I, Len, DepthBracket, DepthBrace: Integer;
+  InSingle, InDouble, InFlow: Boolean;
   Ch: Char;
 begin
   InSingle := False;
   InDouble := False;
+  DepthBracket := 0;
+  DepthBrace := 0;
   Len := Length(S);
   I := 1;
   while I <= Len do
@@ -297,10 +318,13 @@ begin
     end
     else
     begin
-      if (Ch = '''') and QuoteStartsScalar(S, I) then
+      InFlow := (DepthBracket > 0) or (DepthBrace > 0);
+      if (Ch = '''') and NodeStartsAt(S, I, InFlow) then
         InSingle := True
-      else if (Ch = '"') and QuoteStartsScalar(S, I) then
+      else if (Ch = '"') and NodeStartsAt(S, I, InFlow) then
         InDouble := True
+      else if Ch in ['[', ']', '{', '}'] then
+        TrackFlowBracket(S, I, False, DepthBracket, DepthBrace)
       else if (Ch = '#') and ((I = 1) or (S[I - 1] = ' ') or (S[I - 1] = #9)) then
         Exit(TrimRight(Copy(S, 1, I - 1)));
     end;
@@ -313,10 +337,26 @@ begin
   Result := TrimRight(S);
 end;
 
+function CodePointToUtf8(CodePoint: Cardinal): string;
+begin
+  if CodePoint < $80 then
+    Result := Chr(CodePoint)
+  else if CodePoint < $800 then
+    Result := Chr($C0 or (CodePoint shr 6)) + Chr($80 or (CodePoint and $3F))
+  else if CodePoint < $10000 then
+    Result := Chr($E0 or (CodePoint shr 12)) + Chr($80 or ((CodePoint shr 6) and $3F)) +
+      Chr($80 or (CodePoint and $3F))
+  else
+    Result := Chr($F0 or (CodePoint shr 18)) + Chr($80 or ((CodePoint shr 12) and $3F)) +
+      Chr($80 or ((CodePoint shr 6) and $3F)) + Chr($80 or (CodePoint and $3F));
+end;
+
+// Escape sequences of YAML 1.2 double-quoted scalars; anything else is an error, as in YAML.
 function UnescapeDoubleQuoted(const AInner: string; ALineNo: Integer; const ASourceName: string): string;
 var
-  I, Len: Integer;
-  Ch: Char;
+  I, J, Len, Digits: Integer;
+  Ch, Esc: Char;
+  CodePoint: Cardinal;
 begin
   Result := '';
   Len := Length(AInner);
@@ -329,16 +369,63 @@ begin
       if I = Len then
         RaiseYamlError(ASourceName, ALineNo, 'Trailing backslash in double-quoted string.');
       Inc(I);
-      case AInner[I] of
+      Esc := AInner[I];
+      case Esc of
         '"':  Result := Result + '"';
         '\':  Result := Result + '\';
         '/':  Result := Result + '/';
-        'n':  Result := Result + #10;
-        'r':  Result := Result + #13;
-        't':  Result := Result + #9;
+        ' ':  Result := Result + ' ';
+        #9, 't': Result := Result + #9;
         '0':  Result := Result + #0;
+        'a':  Result := Result + #7;
+        'b':  Result := Result + #8;
+        'n':  Result := Result + #10;
+        'v':  Result := Result + #11;
+        'f':  Result := Result + #12;
+        'r':  Result := Result + #13;
+        'e':  Result := Result + #27;
+        'N':  Result := Result + CodePointToUtf8($85);
+        '_':  Result := Result + CodePointToUtf8($A0);
+        'L':  Result := Result + CodePointToUtf8($2028);
+        'P':  Result := Result + CodePointToUtf8($2029);
+        'x', 'u', 'U':
+          begin
+            case Esc of
+              'x': Digits := 2;
+              'u': Digits := 4;
+              'U': Digits := 8;
+            else
+              raise ENikError.Create('Internal error: unexpected escape.');
+            end;
+            if I + Digits > Len then
+              RaiseYamlError(ASourceName, ALineNo,
+                Format('Escape ''\%s'' needs %d hexadecimal digits in double-quoted string.', [Esc, Digits]));
+            CodePoint := 0;
+            for J := I + 1 to I + Digits do
+            begin
+              case AInner[J] of
+                '0'..'9': CodePoint := CodePoint * 16 + Cardinal(Ord(AInner[J]) - Ord('0'));
+                'a'..'f': CodePoint := CodePoint * 16 + Cardinal(Ord(AInner[J]) - Ord('a') + 10);
+                'A'..'F': CodePoint := CodePoint * 16 + Cardinal(Ord(AInner[J]) - Ord('A') + 10);
+              else
+                RaiseYamlError(ASourceName, ALineNo,
+                  Format('Escape ''\%s'' needs %d hexadecimal digits in double-quoted string.', [Esc, Digits]));
+              end;
+            end;
+            if (CodePoint >= $D800) and (CodePoint <= $DFFF) then
+              RaiseYamlError(ASourceName, ALineNo,
+                Format('Escape ''%s'' is a UTF-16 surrogate, not a character; write the character itself.',
+                  [Copy(AInner, I - 1, Digits + 2)]));
+            if CodePoint > $10FFFF then
+              RaiseYamlError(ASourceName, ALineNo,
+                Format('Escape ''%s'' is beyond the last Unicode character.', [Copy(AInner, I - 1, Digits + 2)]));
+            Result := Result + CodePointToUtf8(CodePoint);
+            Inc(I, Digits);
+          end;
       else
-        Result := Result + '\' + AInner[I];
+        RaiseYamlError(ASourceName, ALineNo,
+          Format('Unknown escape sequence ''\%s'' in double-quoted string; use single quotes for text with ' +
+            'backslashes (''C:\dir'') or write paths with ''/''.', [Esc]));
       end;
     end
     else
@@ -375,6 +462,15 @@ begin
     RaiseYamlError(ASourceName, ALineNo,
       Format('YAML anchors, aliases and tags are not supported (''%s''); quote the value to use it literally.', [S]));
 
+  if (S[1] = '|') or (S[1] = '>') then
+    RaiseYamlError(ASourceName, ALineNo,
+      Format('Block scalars (''%s'') are not supported; write the value on one line and quote the value ' +
+        'if it contains special characters (use \n in double quotes for line breaks).', [S]));
+
+  if (S[1] = '@') or (S[1] = '`') then
+    RaiseYamlError(ASourceName, ALineNo,
+      Format('''%s'' is a reserved YAML indicator and cannot start a plain value (''%s''); quote the value.', [S[1], S]));
+
   Lower := LowerCase(S);
   if (Lower = 'null') or (Lower = '~') then
     Exit(TYamlNode.CreateNull(ALineNo));
@@ -396,10 +492,10 @@ begin
   end;
 end;
 
-function SplitKeyValue(const AText: string; out ARawKey, ARawVal: string): Boolean;
+function SplitKeyValue(const AText: string; InFlow: Boolean; out ARawKey, ARawVal: string): Boolean;
 var
   I, Len, DepthBracket, DepthBrace: Integer;
-  InSingle, InDouble: Boolean;
+  InSingle, InDouble, Nested: Boolean;
   Ch: Char;
 begin
   Result := False;
@@ -433,18 +529,13 @@ begin
     end
     else
     begin
-      if (Ch = '''') and QuoteStartsScalar(AText, I) then
+      Nested := InFlow or (DepthBracket > 0) or (DepthBrace > 0);
+      if (Ch = '''') and NodeStartsAt(AText, I, Nested) then
         InSingle := True
-      else if (Ch = '"') and QuoteStartsScalar(AText, I) then
+      else if (Ch = '"') and NodeStartsAt(AText, I, Nested) then
         InDouble := True
-      else if Ch = '[' then
-        Inc(DepthBracket)
-      else if (Ch = ']') and (DepthBracket > 0) then
-        Dec(DepthBracket)
-      else if Ch = '{' then
-        Inc(DepthBrace)
-      else if (Ch = '}') and (DepthBrace > 0) then
-        Dec(DepthBrace)
+      else if Ch in ['[', ']', '{', '}'] then
+        TrackFlowBracket(AText, I, InFlow, DepthBracket, DepthBrace)
       else if (Ch = ':') and (DepthBracket = 0) and (DepthBrace = 0) and
               ((I = Len) or (AText[I + 1] = ' ') or (AText[I + 1] = #9)) then
       begin
@@ -505,9 +596,9 @@ begin
     end
     else
     begin
-      if (Ch = '''') and QuoteStartsScalar(AInner, I) then
+      if (Ch = '''') and NodeStartsAt(AInner, I, True) then
         InSingle := True
-      else if (Ch = '"') and QuoteStartsScalar(AInner, I) then
+      else if (Ch = '"') and NodeStartsAt(AInner, I, True) then
         InDouble := True
       else if Ch = '[' then
         Inc(DepthBracket)
@@ -554,9 +645,10 @@ end;
 function ParseFlowNodeAt(const AText: string; ALineNo: Integer; const ASourceName: string;
   ADepth: Integer): TYamlNode;
 var
-  S, RawKey, RawVal: string;
+  S, RawKey, RawVal, Key: string;
   Len, I: Integer;
   Parts: TStringArray;
+  Child: TYamlNode;
 begin
   if ADepth > MAX_FLOW_DEPTH then
     RaiseYamlError(ASourceName, ALineNo, 'Flow collection is nested too deeply.');
@@ -585,10 +677,12 @@ begin
       Parts := SplitFlowItems(Copy(S, 2, Len - 2), ALineNo, ASourceName);
       for I := 0 to High(Parts) do
       begin
-        if not SplitKeyValue(Parts[I], RawKey, RawVal) then
+        if not SplitKeyValue(Parts[I], True, RawKey, RawVal) then
           RaiseYamlError(ASourceName, ALineNo, Format('Invalid entry ''%s'' in flow mapping (expected key: value).', [Parts[I]]));
-        Result.AddEntry(UnquoteKey(RawKey, ALineNo, ASourceName), ALineNo,
-          ParseFlowNodeAt(RawVal, ALineNo, ASourceName, ADepth + 1), ASourceName);
+        // Key first: the value node is owned by nobody until AddEntry takes it.
+        Key := UnquoteKey(RawKey, ALineNo, ASourceName);
+        Child := ParseFlowNodeAt(RawVal, ALineNo, ASourceName, ADepth + 1);
+        Result.AddEntry(Key, ALineNo, Child, ASourceName);
       end;
     except
       Result.Free;
@@ -710,7 +804,7 @@ begin
     if IsSequenceLine(CurLine.Content, DummyRest) then
       Break;
 
-    if not SplitKeyValue(CurLine.Content, RawKey, RawVal) then
+    if not SplitKeyValue(CurLine.Content, False, RawKey, RawVal) then
       RaiseYamlError(ASourceName, CurLine.LineNo,
         Format('Expected ''key: value'' mapping entry, got ''%s''.', [CurLine.Content]));
 
@@ -743,7 +837,7 @@ function ParseSequenceBlock(const ALines: TYamlLineArray; var AIdx: Integer;
   ASeqIndent: Integer; const ASourceName: string): TYamlNode;
 var
   CurLine: TYamlLine;
-  Rest, RawKey, RawVal, CleanKey: string;
+  Rest, RawKey, RawVal, CleanKey, ItemRest: string;
   ItemMap, FirstVal, ItemNode: TYamlNode;
   EntryIndent, NextIndent: Integer;
 begin
@@ -770,17 +864,22 @@ begin
           ItemNode := TYamlNode.CreateNull(CurLine.LineNo);
         Result.AddItem(ItemNode);
       end
-      else if (Rest[1] <> '[') and (Rest[1] <> '{') and SplitKeyValue(Rest, RawKey, RawVal) then
+      else if (Rest[1] <> '[') and (Rest[1] <> '{') and SplitKeyValue(Rest, False, RawKey, RawVal) then
       begin
         // Inline mapping item starting on '- key: val'
         ItemMap := TYamlNode.CreateMapping(CurLine.LineNo);
         try
           CleanKey := UnquoteKey(RawKey, CurLine.LineNo, ASourceName);
-          EntryIndent := ASeqIndent + 2;
+          // Column of the key after '- ' (Rest starts at its first non-blank character).
+          EntryIndent := ASeqIndent + Pos(Rest, CurLine.Content) - 1;
           if RawVal <> '' then
             FirstVal := ParseFlowNode(RawVal, CurLine.LineNo, ASourceName)
           else if (AIdx <= High(ALines)) and (ALines[AIdx].Indent > EntryIndent) then
             FirstVal := ParseBlockNode(ALines, AIdx, ALines[AIdx].Indent, ASourceName)
+          else if (AIdx <= High(ALines)) and (ALines[AIdx].Indent = EntryIndent) and
+                  IsSequenceLine(ALines[AIdx].Content, ItemRest) then
+            // '- key:' followed by '- item' at the key's column, as allowed in a mapping.
+            FirstVal := ParseBlockNode(ALines, AIdx, EntryIndent, ASourceName)
           else
             FirstVal := TYamlNode.CreateNull(CurLine.LineNo);
 
@@ -817,7 +916,7 @@ begin
   if IsSequenceLine(ALines[AIdx].Content, DummyRest) then
     Exit(ParseSequenceBlock(ALines, AIdx, AExpectedIndent, ASourceName));
 
-  if SplitKeyValue(ALines[AIdx].Content, RawKey, RawVal) then
+  if SplitKeyValue(ALines[AIdx].Content, False, RawKey, RawVal) then
   begin
     Result := TYamlNode.CreateMapping(ALines[AIdx].LineNo);
     try
