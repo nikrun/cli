@@ -73,6 +73,7 @@ begin
     '{$IF DEFINED(WIN32) OR DEFINED(WIN64)}{$R ' + RUNNER_RESOURCE_BASE + '.res}{$ENDIF}' + LineEnding +
     LineEnding +
     'uses' + LineEnding +
+    '  {$IFDEF UNIX}cthreads,{$ENDIF}' + LineEnding +
     '  ' + UsesList + ';' + LineEnding +
     LineEnding +
     'begin' + LineEnding +

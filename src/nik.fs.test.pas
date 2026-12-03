@@ -74,8 +74,12 @@ var
   Dir: string;
   F: TFileStream;
 begin
+  {$IFDEF WINDOWS}
   // 'Müller' converted to the current code page, as nik gets it from the command line or environment
   Dir := IncludeTrailingPathDelimiter(FRoot) + string(UnicodeString('M' + WideChar($FC) + 'ller'));
+  {$ELSE}
+  Dir := IncludeTrailingPathDelimiter(FRoot) + 'M' + #$C3#$BC + 'ller';
+  {$ENDIF}
   AssertTrue('directory created', ForceDirectories(Dir + PathDelim + 'sub'));
   F := TFileStream.Create(Dir + PathDelim + 'sub' + PathDelim + 'data.bin', fmCreate);
   try

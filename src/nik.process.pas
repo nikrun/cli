@@ -266,6 +266,40 @@ begin
 end;
 
 function ProcessExitCode(Proc: TProcess): Integer;
+{$IF defined(UNIX) and (FPC_FULLVERSION < 30300)}
+var
+  UsedWaitProcess: Boolean;
+  Status: Integer;
+begin
+  // In FPC 3.2.2 on Unix, 0-arg WaitOnExit calls WaitProcess (already unpacked code >= 0 or
+  // -rawWaitStatus for signals), whereas PeekExitStatus / WaitOnExit(Timeout) call fpWaitPid
+  // (raw waitpid status).
+  if poWaitOnExit in Proc.Options then
+    UsedWaitProcess := True
+  else if Proc.Running then
+  begin
+    Proc.WaitOnExit;
+    UsedWaitProcess := True;
+  end
+  else
+    UsedWaitProcess := False;
+
+  Status := Proc.ExitStatus;
+  if UsedWaitProcess then
+  begin
+    if Status >= 0 then
+      Result := Status
+    else if Status < -1 then
+      Result := ExitCodeFromWaitStatus(-Status)
+    else
+      Result := -1;
+  end
+  else if Status < -1 then
+    Result := ExitCodeFromWaitStatus(-Status)
+  else
+    Result := ExitCodeFromWaitStatus(Status);
+end;
+{$ELSE}
 begin
   Proc.WaitOnExit;
   {$IFDEF UNIX}
@@ -274,6 +308,7 @@ begin
   Result := Proc.ExitCode;
   {$ENDIF}
 end;
+{$ENDIF}
 
 function StartErrorCodeFromMessage(const ErrorText: string): Integer;
 var

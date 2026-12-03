@@ -26,6 +26,7 @@ type
     procedure TestSignalAddsOffset;
     procedure TestSignalWithCoreDump;
     procedure TestChildProcessExitCode;
+    procedure TestChildProcessExitCodeWithWaitOnExit;
   end;
 
   TWindowsArgumentQuotingTests = class(TTestCase)
@@ -228,6 +229,29 @@ begin
     Proc.Parameters.Add('exit 3');
     {$ENDIF}
     Proc.Options := [poNoConsole];
+    Proc.Execute;
+    AssertEquals(3, ProcessExitCode(Proc));
+  finally
+    Proc.Free;
+  end;
+end;
+
+procedure TProcessExitCodeTests.TestChildProcessExitCodeWithWaitOnExit;
+var
+  Proc: TProcess;
+begin
+  Proc := TProcess.Create(nil);
+  try
+    {$IFDEF WINDOWS}
+    Proc.Executable := GetEnvironmentVariable('ComSpec');
+    Proc.Parameters.Add('/c');
+    Proc.Parameters.Add('exit 3');
+    {$ELSE}
+    Proc.Executable := '/bin/sh';
+    Proc.Parameters.Add('-c');
+    Proc.Parameters.Add('exit 3');
+    {$ENDIF}
+    Proc.Options := [poNoConsole, poWaitOnExit];
     Proc.Execute;
     AssertEquals(3, ProcessExitCode(Proc));
   finally

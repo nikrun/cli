@@ -15,6 +15,7 @@ type
     procedure TestLinkEntryHashesLikeAFileWithItsTarget;
     procedure TestSymlinkCountsLikeAFileWithItsTarget;
     procedure TestSymlinkTargetChangesIntegrity;
+    procedure TestParseWindowsReparseTarget;
     procedure TestLockFileWithApostrophesRoundTrips;
     procedure TestLockRejectsNonHexRev;
     procedure TestToolchainPinsRoundTrip;
@@ -390,6 +391,90 @@ begin
   Merged := MergeSdkPin(Merged, Pin('x86_64-linux', '3.2.2', 'd', ''));
   AssertEquals('another FPC version for the same target is added', 3, Length(Merged));
   AssertEquals(StringOfChar('c', 40), Merged[0].GitCommit);
+end;
+
+procedure TPkgLockTests.TestParseWindowsReparseTarget;
+const
+  TagMountPoint = $A0000003;
+  TagSymlink = $A000000C;
+
+  function BuildReparseBuffer(Tag: LongWord; HasFlags: Boolean; Flags: LongWord;
+    const Substitute, Print: UnicodeString): TBytes;
+  var
+    HeaderBytes, SubBytes, PrintBytes, TotalBytes: Integer;
+
+    procedure PutU16(Offset: Integer; Value: Word);
+    begin
+      Result[Offset] := Byte(Value and $FF);
+      Result[Offset + 1] := Byte((Value shr 8) and $FF);
+    end;
+
+    procedure PutU32(Offset: Integer; Value: LongWord);
+    begin
+      Result[Offset] := Byte(Value and $FF);
+      Result[Offset + 1] := Byte((Value shr 8) and $FF);
+      Result[Offset + 2] := Byte((Value shr 16) and $FF);
+      Result[Offset + 3] := Byte((Value shr 24) and $FF);
+    end;
+
+    procedure PutWide(Offset: Integer; const Text: UnicodeString);
+    var
+      I: Integer;
+      Code: Word;
+    begin
+      for I := 1 to Length(Text) do
+      begin
+        Code := Ord(Text[I]);
+        PutU16(Offset + (I - 1) * 2, Code);
+      end;
+    end;
+
+  begin
+    if HasFlags then
+      HeaderBytes := 20
+    else
+      HeaderBytes := 16;
+    SubBytes := Length(Substitute) * SizeOf(WideChar);
+    PrintBytes := Length(Print) * SizeOf(WideChar);
+    TotalBytes := HeaderBytes + SubBytes + PrintBytes;
+    SetLength(Result, TotalBytes);
+    FillChar(Result[0], TotalBytes, 0);
+    PutU32(0, Tag);
+    PutU16(4, Word(TotalBytes - 8));
+    PutU16(8, 0);
+    PutU16(10, Word(SubBytes));
+    PutU16(12, Word(SubBytes));
+    PutU16(14, Word(PrintBytes));
+    if HasFlags then
+      PutU32(16, Flags);
+    PutWide(HeaderBytes, Substitute);
+    PutWide(HeaderBytes + SubBytes, Print);
+  end;
+
+var
+  Buf: TBytes;
+  Target: string;
+begin
+  // 1. Relative symlink keeps its relative target unmodified
+  Buf := BuildReparseBuffer(TagSymlink, True, 1, 'sub\a.pas', 'sub\a.pas');
+  AssertTrue('relative symlink parses', TryParseWindowsReparseTarget(@Buf[0], Length(Buf), Target));
+  AssertEquals('sub\a.pas', Target);
+
+  // 2. Symlink with empty PrintName falls back to SubstituteName and strips '\??\'
+  Buf := BuildReparseBuffer(TagSymlink, True, 0, '\??\C:\pkg\a.pas', '');
+  AssertTrue('substitute fallback parses', TryParseWindowsReparseTarget(@Buf[0], Length(Buf), Target));
+  AssertEquals('C:\pkg\a.pas', Target);
+
+  // 3. Mount point / junction (16-byte header without Flags)
+  Buf := BuildReparseBuffer(TagMountPoint, False, 0, '\??\D:\store\pkg', 'D:\store\pkg');
+  AssertTrue('mount point parses', TryParseWindowsReparseTarget(@Buf[0], Length(Buf), Target));
+  AssertEquals('D:\store\pkg', Target);
+
+  // 4. Truncated or unknown-tag buffers are rejected
+  AssertFalse('nil rejected', TryParseWindowsReparseTarget(nil, 0, Target));
+  AssertFalse('truncated buffer rejected', TryParseWindowsReparseTarget(@Buf[0], 10, Target));
+  Buf := BuildReparseBuffer($12345678, True, 0, 'a.pas', 'a.pas');
+  AssertFalse('unknown tag rejected', TryParseWindowsReparseTarget(@Buf[0], Length(Buf), Target));
 end;
 
 initialization

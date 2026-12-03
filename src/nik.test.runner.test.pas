@@ -15,6 +15,7 @@ type
     procedure TestManifestResourceOnlyForWindowsTargets;
     procedure TestIdsFileIsUniquePerRun;
     procedure TestEmbeddedReporterMatchesItsSource;
+    procedure TestInitializesCthreadsFirstOnUnix;
   end;
 
 implementation
@@ -171,6 +172,20 @@ begin
   finally
     DeleteDirectoryRecursive(Root);
   end;
+end;
+
+procedure TTestRunnerTests.TestInitializesCthreadsFirstOnUnix;
+var
+  Source: string;
+  UsesPos, CthreadsPos, SysUtilsPos: Integer;
+begin
+  Source := BuildRunnerProgramSource(nil);
+  UsesPos := Pos('uses' + LineEnding, Source);
+  CthreadsPos := Pos('{$IFDEF UNIX}cthreads,{$ENDIF}', Source);
+  SysUtilsPos := Pos('SysUtils', Source);
+  AssertTrue('uses clause found', UsesPos > 0);
+  AssertTrue('cthreads present', CthreadsPos > UsesPos);
+  AssertTrue('cthreads before SysUtils', CthreadsPos < SysUtilsPos);
 end;
 
 initialization

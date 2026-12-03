@@ -40,7 +40,7 @@ implementation
 
 uses
   {$IFDEF UNIX}
-  cthreads, BaseUnix,
+  BaseUnix,
   {$ENDIF}
   {$IFDEF WINDOWS}
   Windows,

@@ -79,6 +79,31 @@ begin
 end;
 {$ENDIF}
 
+procedure PickNonHostTarget(Index: Integer; out Os, Cpu: string);
+const
+  Pairs: array[0..2] of array[0..1] of string = (
+    ('linux', 'x86_64'),
+    ('darwin', 'aarch64'),
+    ('win64', 'x86_64')
+  );
+var
+  I, Seen: Integer;
+begin
+  Seen := 0;
+  for I := Low(Pairs) to High(Pairs) do
+    if (Pairs[I][0] <> GetHostOs) or (Pairs[I][1] <> GetHostCpu) then
+    begin
+      if Seen = Index then
+      begin
+        Os := Pairs[I][0];
+        Cpu := Pairs[I][1];
+        Exit;
+      end;
+      Inc(Seen);
+    end;
+  raise Exception.CreateFmt('No non-host target at index %d', [Index]);
+end;
+
 { TSdkSelectionTests }
 
 function TSdkSelectionTests.Entry(const SdkId, Version, Os, Cpu: string): TRemoteSdkEntry;
@@ -146,19 +171,21 @@ var
   Index: TSdkIndex;
   Used: Boolean;
   Found: TRemoteSdkEntry;
+  OtherOs, OtherCpu: string;
 begin
+  PickNonHostTarget(0, OtherOs, OtherCpu);
   Index := Default(TSdkIndex);
   SetLength(Index.Sdks, 3);
-  Index.Sdks[0] := Entry('a', '3.2.2', 'linux', 'x86_64');
-  Index.Sdks[1] := Entry('b', '3.3.1', 'linux', 'x86_64');
+  Index.Sdks[0] := Entry('a', '3.2.2', OtherOs, OtherCpu);
+  Index.Sdks[1] := Entry('b', '3.3.1', OtherOs, OtherCpu);
   Index.Sdks[2] := Entry('c', '3.3.1', GetHostOs, GetHostCpu);
 
   Found := ResolveRemoteSdkSpec(Index, ' 3.3.1 ', '', '', False, Used);
   AssertEquals('host target by default', 'c', Found.SdkId);
   AssertFalse(Used);
-  Found := ResolveRemoteSdkSpec(Index, '3.3.1', 'Linux', 'X86_64', True, Used);
+  Found := ResolveRemoteSdkSpec(Index, '3.3.1', UpperCase(OtherOs), UpperCase(OtherCpu), True, Used);
   AssertEquals('explicit target, case ignored', 'b', Found.SdkId);
-  Found := ResolveRemoteSdkSpec(Index, '3.2.2', 'linux', 'x86_64', False, Used);
+  Found := ResolveRemoteSdkSpec(Index, '3.2.2', OtherOs, OtherCpu, False, Used);
   AssertEquals('a', Found.SdkId);
 end;
 
@@ -547,17 +574,20 @@ end;
 procedure TSdkStoreTests.TestResolveInstalledSdk;
 var
   Found: TInstalledSdk;
+  OtherOs, OtherCpu, MissingOs, MissingCpu: string;
 begin
+  PickNonHostTarget(0, OtherOs, OtherCpu);
+  PickNonHostTarget(1, MissingOs, MissingCpu);
   InstallFake('host-331', '3.3.1', GetHostOs, GetHostCpu, 'aaaa', '2026-01-01T00:00:00Z');
-  InstallFake('linux-331', '3.3.1', 'linux', 'x86_64', 'bbbb', '2026-01-01T00:00:00Z');
+  InstallFake('other-331', '3.3.1', OtherOs, OtherCpu, 'bbbb', '2026-01-01T00:00:00Z');
 
   AssertTrue(TryResolveInstalledSdk(' 3.3.1 ', Found));
   AssertEquals('the host SDK by default', 'host-331', Found.Manifest.SdkId);
   AssertTrue('native means the host', TryResolveInstalledSdkForTarget('3.3.1', 'Native', Found));
   AssertEquals('host-331', Found.Manifest.SdkId);
-  AssertTrue(TryResolveInstalledSdkForTarget('3.3.1', 'X86_64-Linux', Found));
-  AssertEquals('an explicit target', 'linux-331', Found.Manifest.SdkId);
-  AssertFalse('other target not installed', TryResolveInstalledSdkForTarget('3.3.1', 'aarch64-darwin', Found));
+  AssertTrue(TryResolveInstalledSdkForTarget('3.3.1', UpperCase(OtherCpu) + '-' + UpperCase(OtherOs), Found));
+  AssertEquals('an explicit target', 'other-331', Found.Manifest.SdkId);
+  AssertFalse('other target not installed', TryResolveInstalledSdkForTarget('3.3.1', MissingCpu + '-' + MissingOs, Found));
   AssertFalse('other version not installed', TryResolveInstalledSdk('3.2.2', Found));
   AssertFalse('a range is no exact version', TryResolveInstalledSdk('3.3', Found));
   AssertEquals('host-331', RequireInstalledSdk('3.3.1').Manifest.SdkId);
@@ -585,11 +615,11 @@ end;
 
 procedure TSdkStoreTests.TestDetectInstalledHostVersion;
 var
-  Version: string;
+  Version, OtherOs, OtherCpu: string;
 begin
-  InstallFake('linux-399', '3.9.9', 'linux', 'x86_64', 'aaaa', '2026-01-01T00:00:00Z');
-  if GetHostOs <> 'linux' then
-    AssertFalse('an SDK for another platform is no host SDK', TryDetectInstalledHostVersion(Version));
+  PickNonHostTarget(0, OtherOs, OtherCpu);
+  InstallFake('other-399', '3.9.9', OtherOs, OtherCpu, 'aaaa', '2026-01-01T00:00:00Z');
+  AssertFalse('an SDK for another platform is no host SDK', TryDetectInstalledHostVersion(Version));
   InstallFake('host-322', '3.2.2', GetHostOs, GetHostCpu, 'bbbb', '2026-01-01T00:00:00Z');
   InstallFake('host-331', '3.3.1', GetHostOs, GetHostCpu, 'cccc', '2026-01-01T00:00:00Z');
   AssertTrue(TryDetectInstalledHostVersion(Version));

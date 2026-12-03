@@ -25,6 +25,8 @@ type
 function ComputeDirectoryTreeIntegrity(const ADirPath: string): string;
 { Hash of the given entries in the order given (ComputeDirectoryTreeIntegrity sorts them by path). }
 function ComputeTreeEntriesIntegrity(const AEntries: TTreeFileEntryArray): string;
+{ Reads the target stored in a Windows REPARSE_DATA_BUFFER without expanding relative paths. }
+function TryParseWindowsReparseTarget(Data: Pointer; DataSize: LongWord; out Target: string): Boolean;
 function LoadLockFile(const AProjectDir: string): TLockFile;
 procedure SortLockedPackages(var APackages: TLockedPackageArray);
 function LockedPackageEquals(const A, B: TLockedPackage): Boolean;
@@ -39,6 +41,7 @@ function SyncLockFileOnDisk(const AProjectDir: string; const ADesired: TLockedPa
 implementation
 
 uses
+  {$IFDEF WINDOWS}Windows,{$ELSE}BaseUnix,{$ENDIF}
   nik.paths, nik.fs, nik.sha256, nik.yaml, nik.pkg.semver, nik.sdk.config;
 
 function CompareAscii(const A, B: string): Integer;
@@ -67,15 +70,121 @@ begin
     Result := 0;
 end;
 
+function TryParseWindowsReparseTarget(Data: Pointer; DataSize: LongWord; out Target: string): Boolean;
+const
+  IO_REPARSE_TAG_MOUNT_POINT = $A0000003;
+  IO_REPARSE_TAG_SYMLINK = $A000000C;
+type
+  {$PUSH}{$PACKRECORDS C}
+  TReparseHeader = record
+    ReparseTag: LongWord;
+    ReparseDataLength: Word;
+    Reserved: Word;
+    SubstituteNameOffset: Word;
+    SubstituteNameLength: Word;
+    PrintNameOffset: Word;
+    PrintNameLength: Word;
+  end;
+  PReparseHeader = ^TReparseHeader;
+  {$POP}
+var
+  Hdr: PReparseHeader;
+  HeaderBytes: SizeUInt;
+  NameOffset, NameLength: Word;
+  IsSubstitute: Boolean;
+  Wide: UnicodeString;
+begin
+  Target := '';
+  Result := False;
+  if (Data = nil) or (DataSize < SizeOf(TReparseHeader)) then
+    Exit;
+
+  Hdr := PReparseHeader(Data);
+  if Hdr^.ReparseTag = IO_REPARSE_TAG_SYMLINK then
+  begin
+    HeaderBytes := SizeOf(TReparseHeader) + SizeOf(LongWord);
+    if DataSize < HeaderBytes then
+      Exit;
+  end
+  else if Hdr^.ReparseTag = IO_REPARSE_TAG_MOUNT_POINT then
+    HeaderBytes := SizeOf(TReparseHeader)
+  else
+    Exit;
+
+  if Hdr^.PrintNameLength > 0 then
+  begin
+    NameOffset := Hdr^.PrintNameOffset;
+    NameLength := Hdr^.PrintNameLength;
+    IsSubstitute := False;
+  end
+  else
+  begin
+    NameOffset := Hdr^.SubstituteNameOffset;
+    NameLength := Hdr^.SubstituteNameLength;
+    IsSubstitute := True;
+  end;
+
+  if (NameLength = 0) or ((NameLength and 1) <> 0) then
+    Exit;
+  if HeaderBytes + SizeUInt(NameOffset) + SizeUInt(NameLength) > SizeUInt(DataSize) then
+    Exit;
+
+  SetString(Wide, PWideChar(PByte(Data) + HeaderBytes + NameOffset), NameLength div SizeOf(WideChar));
+  if IsSubstitute and (Copy(Wide, 1, 4) = '\??\') then
+    Delete(Wide, 1, 4);
+
+  Target := string(UTF8Encode(Wide));
+  Result := Target <> '';
+end;
+
+function TryReadRawSymLinkTarget(const LinkPath: string; out Target: string): Boolean;
+{$IFDEF WINDOWS}
+const
+  FSCTL_GET_REPARSE_POINT = $000900A8;
+  FILE_FLAG_OPEN_REPARSE_POINT = $00200000;
+  FILE_READ_EA = $00000008;
+  MAX_REPARSE_DATA_BUFFER_SIZE = 16 * 1024;
+var
+  HFile: THandle;
+  Buf: Pointer;
+  BytesReturned: DWORD;
+begin
+  Target := '';
+  Result := False;
+  HFile := CreateFileW(PWideChar(UnicodeString(LinkPath)), FILE_READ_EA,
+    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil, OPEN_EXISTING,
+    FILE_FLAG_OPEN_REPARSE_POINT or FILE_FLAG_BACKUP_SEMANTICS, 0);
+  if HFile = INVALID_HANDLE_VALUE then
+    Exit;
+  try
+    GetMem(Buf, MAX_REPARSE_DATA_BUFFER_SIZE);
+    try
+      BytesReturned := 0;
+      if DeviceIoControl(HFile, FSCTL_GET_REPARSE_POINT, nil, 0, Buf, MAX_REPARSE_DATA_BUFFER_SIZE,
+           @BytesReturned, nil) then
+        Result := TryParseWindowsReparseTarget(Buf, BytesReturned, Target);
+    finally
+      FreeMem(Buf);
+    end;
+  finally
+    CloseHandle(HFile);
+  end;
+end;
+{$ELSE}
+begin
+  Target := string(fpReadLink(RawByteString(LinkPath)));
+  Result := Target <> '';
+end;
+{$ENDIF}
+
 {$PUSH}
 {$WARN SYMBOL_PLATFORM OFF}
 procedure CollectTreeFiles(const ARootDir, ACurRelSlash: string; var AOut: TTreeFileEntryArray);
 var
-  CurFull, ChildRel, ChildFull: string;
+  CurFull, ChildRel, ChildFull, LinkTarget: string;
   Rec: TSearchRec;
   IsDir, IsSymLink: Boolean;
   N: Integer;
-  Target: RawByteString;
 begin
   if ACurRelSlash = '' then
     CurFull := ARootDir
@@ -111,10 +220,10 @@ begin
           AOut[N].FullPath := ChildFull;
           if IsSymLink then
           begin
-            if not FileGetSymLinkTarget(RawByteString(ChildFull), Target) then
+            if not TryReadRawSymLinkTarget(ChildFull, LinkTarget) then
               raise ENikError.CreateFmt('Cannot read the target of the symbolic link %s.', [ChildFull]);
             AOut[N].IsSymLink := True;
-            AOut[N].LinkTarget := NormalizeForwardSlashes(string(Target));
+            AOut[N].LinkTarget := NormalizeForwardSlashes(LinkTarget);
           end;
         end;
       until SysUtils.FindNext(Rec) <> 0;

@@ -39,7 +39,7 @@ uses
   , Windows
   {$ENDIF}
   {$IFDEF UNIX}
-  , BaseUnix
+  , BaseUnix, Unix, UnixType
   {$ENDIF};
 
 {$IFDEF WINDOWS}
@@ -445,6 +445,32 @@ begin
 end;
 
 function TryLockFile(const Path: string): IFileLock;
+{$IFDEF UNIX}
+var
+  Fd, Res: cint;
+begin
+  Result := nil;
+  EnsureDirExists(ExtractFileDir(Path));
+  repeat
+    Fd := fpOpen(RawByteString(Path), O_RdWr or O_Creat, $1B6);
+  until (Fd <> -1) or (fpgeterrno <> ESysEINTR);
+  if Fd < 0 then
+    Exit;
+
+  repeat
+    Res := fpFlock(Fd, LOCK_EX or LOCK_NB);
+  until (Res = 0) or (fpgeterrno <> ESysEINTR);
+  if Res <> 0 then
+  begin
+    repeat
+      Res := fpClose(Fd);
+    until (Res <> -1) or (fpgeterrno <> ESysEINTR);
+    Exit;
+  end;
+
+  Result := TFileLock.Create(THandle(Fd), Path);
+end;
+{$ELSE}
 var
   Handle: THandle;
 begin
@@ -461,5 +487,6 @@ begin
   if Handle <> feInvalidHandle then
     Result := TFileLock.Create(Handle, Path);
 end;
+{$ENDIF}
 
 end.
