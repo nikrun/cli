@@ -7,9 +7,10 @@ interface
 uses
   SysUtils, nik.manifest.types;
 
-procedure ResolveEffectiveToolchain(const AManifest: TParsedManifest;
-  const AProfileName: string; AForTest: Boolean;
-  out AFpcSpec, ATargetSpec: string);
+{ Target triplet ('native' or <cpu>-<os>) from the base, test (ForTest) and profile overlays. It selects the
+  SDK before the targets overlays can be matched, so those cannot set 'toolchain.target'. }
+function ResolveEffectiveTargetSpec(const Manifest: TParsedManifest;
+  const ProfileName: string; ForTest: Boolean): string;
 
 function ResolveManifestConfig(const AManifest: TParsedManifest;
   const AProfileName, ATargetCpu, ATargetOs: string;
@@ -125,6 +126,24 @@ begin
   end;
 end;
 
+// 'none' switches off every check listed so far; '$reset' (first item) also clears the inherited ones.
+procedure MergeChecksList(var Target: TStringArray; const Source: TStringArray);
+var
+  I, StartIdx: Integer;
+begin
+  StartIdx := 0;
+  if (Length(Source) > 0) and SameText(Source[0], '$reset') then
+  begin
+    Target := nil;
+    StartIdx := 1;
+  end;
+  for I := StartIdx to High(Source) do
+    if SameText(Source[I], 'none') then
+      Target := nil
+    else
+      AppendUniqueString(Target, LowerCase(Source[I]), True);
+end;
+
 procedure ApplyOptList(AHas: Boolean; const ASrc: TStringArray;
   var ADst: TStringArray; ACaseInsensitive: Boolean);
 begin
@@ -223,8 +242,7 @@ begin
   if AOverlay.Build.HasChecks then
   begin
     AConfig.HasExplicitChecks := True;
-    AConfig.Checks := nil;
-    MergeAdditiveList(AConfig.Checks, AOverlay.Build.Checks, True);
+    MergeChecksList(AConfig.Checks, AOverlay.Build.Checks);
   end;
 
   ApplyOptBool(AOverlay.Build.Warnings.HasAsErrors, AOverlay.Build.Warnings.AsErrors, AConfig.Warnings.AsErrors);
@@ -290,6 +308,7 @@ begin
   Result := -1;
 end;
 
+// Target names are canonical (lower case, triplet aliases resolved) and unique, see ParseTargetsSection.
 procedure ApplyNamedTargetIfPresent(var AConfig: TResolvedManifest;
   const ATargets: TNamedOverlayArray; const ASelector: string);
 var
@@ -298,8 +317,11 @@ begin
   if ASelector = '' then
     Exit;
   for I := 0 to High(ATargets) do
-    if SameText(ATargets[I].Name, ASelector) then
+    if ATargets[I].Name = ASelector then
+    begin
       ApplyOverlayToManifest(AConfig, ATargets[I].Overlay);
+      Exit;
+    end;
 end;
 
 procedure ApplyMatchingTargetOverlays(var AConfig: TResolvedManifest;
@@ -340,33 +362,20 @@ begin
     ApplyNamedTargetIfPresent(AConfig, ATargets, CpuLower + '-' + OsLower);
 end;
 
-procedure ResolveEffectiveToolchain(const AManifest: TParsedManifest;
-  const AProfileName: string; AForTest: Boolean;
-  out AFpcSpec, ATargetSpec: string);
+function ResolveEffectiveTargetSpec(const Manifest: TParsedManifest;
+  const ProfileName: string; ForTest: Boolean): string;
 var
   ProfileIdx: Integer;
   ResolvedProfile: string;
 begin
-  AFpcSpec := '';
-  ATargetSpec := 'native';
-  ProfileIdx := FindProfileOverlayIndex(AManifest, AProfileName, ResolvedProfile);
-
-  ApplyOptStr(AManifest.Base.Toolchain.HasFpcVersion, AManifest.Base.Toolchain.FpcVersion, AFpcSpec);
-  ApplyOptStr(AManifest.Base.Toolchain.HasTarget, AManifest.Base.Toolchain.Target, ATargetSpec);
-
-  if AForTest and AManifest.HasTest then
-  begin
-    ApplyOptStr(AManifest.Test.Toolchain.HasFpcVersion, AManifest.Test.Toolchain.FpcVersion, AFpcSpec);
-    ApplyOptStr(AManifest.Test.Toolchain.HasTarget, AManifest.Test.Toolchain.Target, ATargetSpec);
-  end;
-
+  Result := 'native';
+  ProfileIdx := FindProfileOverlayIndex(Manifest, ProfileName, ResolvedProfile);
+  ApplyOptStr(Manifest.Base.Toolchain.HasTarget, Manifest.Base.Toolchain.Target, Result);
+  if ForTest and Manifest.HasTest then
+    ApplyOptStr(Manifest.Test.Toolchain.HasTarget, Manifest.Test.Toolchain.Target, Result);
   if ProfileIdx >= 0 then
-  begin
-    ApplyOptStr(AManifest.Profiles[ProfileIdx].Overlay.Toolchain.HasFpcVersion,
-      AManifest.Profiles[ProfileIdx].Overlay.Toolchain.FpcVersion, AFpcSpec);
-    ApplyOptStr(AManifest.Profiles[ProfileIdx].Overlay.Toolchain.HasTarget,
-      AManifest.Profiles[ProfileIdx].Overlay.Toolchain.Target, ATargetSpec);
-  end;
+    ApplyOptStr(Manifest.Profiles[ProfileIdx].Overlay.Toolchain.HasTarget,
+      Manifest.Profiles[ProfileIdx].Overlay.Toolchain.Target, Result);
 end;
 
 function ResolveManifestConfig(const AManifest: TParsedManifest;
@@ -426,13 +435,6 @@ begin
     Result.StripSymbols := True;
   end;
 
-  if AForTest then
-  begin
-    Result.Heaptrc := True;
-    Result.HasAssertions := True;
-    Result.Assertions := True;
-  end;
-
   // 2. Apply base artifact configuration
   ApplyOverlayToManifest(Result, AManifest.Base);
 
@@ -451,6 +453,20 @@ begin
   // 5. Apply profile overlay
   if ProfileIdx >= 0 then
     ApplyOverlayToManifest(Result, AManifest.Profiles[ProfileIdx].Overlay);
+
+  // Test builds keep the leak check and assertions on: base, targets and profiles describe the program
+  // build, only 'test.build' switches them off.
+  if AForTest then
+  begin
+    Result.Heaptrc := True;
+    Result.HasAssertions := True;
+    Result.Assertions := True;
+    if AManifest.HasTest then
+    begin
+      ApplyOptBool(AManifest.Test.Build.HasHeaptrc, AManifest.Test.Build.Heaptrc, Result.Heaptrc);
+      ApplyOptBool(AManifest.Test.Build.HasAssertions, AManifest.Test.Build.Assertions, Result.Assertions);
+    end;
+  end;
 
   // 6. Expand includePathsFromUnitPaths (default true): unit paths first, then explicit include paths, deduplicated
   if Result.IncludePathsFromUnitPaths then

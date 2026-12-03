@@ -447,7 +447,7 @@ var
   StartTick: QWord;
 
   // phase 1
-  ManifestFile, Profile, FpcSpecDummy, TargetSpec, HostCpu, HostOs: string;
+  ManifestFile, Profile, HostCpu, HostOs: string;
   Parsed: TParsedManifest;
   TestManifest, BaseManifest: TResolvedManifest;
   Roots: TStringArray;
@@ -480,8 +480,7 @@ var
   begin
     ManifestFile := FindManifestFile(ManifestOverride);
     Parsed := LoadManifestFile(ManifestFile);
-    ResolveEffectiveToolchain(Parsed, Profile, True, FpcSpecDummy, TargetSpec);
-    SplitTripletSpec(TargetSpec, HostCpu, HostOs);
+    SplitTripletSpec(ResolveEffectiveTargetSpec(Parsed, Profile, True), HostCpu, HostOs);
     TestManifest := ResolveManifestConfig(Parsed, Profile, HostCpu, HostOs, True, False, False);
     BaseManifest := ResolveManifestConfig(Parsed, Profile, HostCpu, HostOs, False, False, False);
 

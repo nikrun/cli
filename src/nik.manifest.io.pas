@@ -353,6 +353,20 @@ begin
         [AFieldName, ARaw]));
 end;
 
+// Lower case with the triplet aliases of 'toolchain.target' (x86_64-windows, aarch64-macos, ...) resolved.
+function CanonicalTargetSelector(const Selector: string): string;
+begin
+  Result := LowerCase(Trim(Selector));
+  if Result = 'x86_64-windows' then
+    Result := 'x86_64-win64'
+  else if Result = 'aarch64-windows' then
+    Result := 'aarch64-win64'
+  else if Result = 'x86_64-macos' then
+    Result := 'x86_64-darwin'
+  else if Result = 'aarch64-macos' then
+    Result := 'aarch64-darwin';
+end;
+
 procedure ValidateTargetSelector(const ASelector: string; ALine: Integer;
   const AContext, AManifestPath: string);
 const
@@ -367,7 +381,7 @@ var
   I: Integer;
   Lower, Hint: string;
 begin
-  Lower := LowerCase(Trim(ASelector));
+  Lower := CanonicalTargetSelector(ASelector);
   for I := Low(ALLOWED_TARGETS) to High(ALLOWED_TARGETS) do
     if Lower = ALLOWED_TARGETS[I] then
       Exit;
@@ -571,7 +585,7 @@ const
     'path', 'url', 'version', 'rev', 'branch', 'subpath', 'sha256', 'unitPaths', 'includePaths'
   );
 var
-  I: Integer;
+  I, J: Integer;
   Entry: TYamlKeyValue;
   ValNode: TYamlNode;
   Spec: TDependencySpec;
@@ -590,6 +604,11 @@ begin
   for I := 0 to ANode.EntryCount - 1 do
   begin
     Entry := ANode.GetEntry(I);
+    for J := 0 to I - 1 do
+      if SameText(ADeps[J].Name, Entry.Key) then
+        RaiseManifestError(AManifestPath, Entry.KeyLine,
+          Format('Dependency ''%s'' in %s duplicates ''%s'' (dependency names are case-insensitive).',
+            [Entry.Key, AContext, ADeps[J].Name]));
     ValNode := Entry.Value;
     Spec := Default(TDependencySpec);
     Spec.Name := Entry.Key;
@@ -1095,6 +1114,7 @@ const
   );
 var
   Sec, Sub: TYamlNode;
+  ParsedVersion: TSemVer;
 begin
   AOverlay := Default(TManifestOverlay);
   if AMap.Kind = ynkNull then
@@ -1146,6 +1166,10 @@ begin
       Format('Invalid ''%s.name'' ''%s'': use a plain name without path separators, ''..'', '':'' or wildcard characters.',
         [AContextPrefix, AOverlay.Name]));
   ReadOptStr(AMap, 'version', AContextPrefix, AManifestPath, False, AOverlay.HasVersion, AOverlay.Version);
+  if AOverlay.HasVersion and (not TryParseSemVer(AOverlay.Version, ParsedVersion, False)) then
+    RaiseManifestError(AManifestPath, AMap.Find('version').Line,
+      Format('Invalid ''%s.version'' ''%s'' (expected a SemVer version MAJOR.MINOR.PATCH such as ''1.0.0'', optionally with a pre-release or build suffix such as ''1.0.0-beta.1'').',
+        [AContextPrefix, AOverlay.Version]));
   ReadOptStr(AMap, 'description', AContextPrefix, AManifestPath, True, AOverlay.HasDescription, AOverlay.Description);
   ReadOptStr(AMap, 'license', AContextPrefix, AManifestPath, False, AOverlay.HasLicense, AOverlay.License);
   ReadOptStr(AMap, 'repository', AContextPrefix, AManifestPath, False, AOverlay.HasRepository, AOverlay.Repository);
@@ -1224,6 +1248,46 @@ begin
   begin
     AOverlay.HasDependencies := True;
     ParseDependenciesSection(Sec, AContextPrefix + '.dependencies', AManifestPath, AOverlay.Dependencies);
+  end;
+end;
+
+{ Parses 'targets': selectors are stored in canonical form, selectors that only differ in case or alias are
+  rejected, and 'toolchain.target' is not allowed (it picks the SDK, whose target selects these overlays). }
+procedure ParseTargetsSection(TargetsNode: TYamlNode; Kind: TManifestKind; Scope: TOverlayScope;
+  const Context, ManifestPath: string; out Targets: TNamedOverlayArray);
+var
+  I, J: Integer;
+  Entry: TYamlKeyValue;
+  Toolchain: TYamlNode;
+begin
+  Targets := nil;
+  if TargetsNode.Kind <> ynkMapping then
+    RaiseManifestError(ManifestPath, TargetsNode.Line,
+      Format('''%s'' must be a mapping of target selectors.', [Context]));
+
+  SetLength(Targets, TargetsNode.EntryCount);
+  for I := 0 to TargetsNode.EntryCount - 1 do
+  begin
+    Entry := TargetsNode.GetEntry(I);
+    ValidateTargetSelector(Entry.Key, Entry.KeyLine, Context, ManifestPath);
+    Targets[I].Name := CanonicalTargetSelector(Entry.Key);
+    Targets[I].Line := Entry.KeyLine;
+    for J := 0 to I - 1 do
+      if Targets[J].Name = Targets[I].Name then
+        RaiseManifestError(ManifestPath, Entry.KeyLine,
+          Format('Target selector ''%s'' in %s duplicates ''%s'' (line %d); merge the two overlays.',
+            [Entry.Key, Context, TargetsNode.GetEntry(J).Key, Targets[J].Line]));
+
+    if Entry.Value.Kind = ynkMapping then
+    begin
+      Toolchain := Entry.Value.Find('toolchain');
+      if (Toolchain <> nil) and (Toolchain.Kind = ynkMapping) and Toolchain.HasKey('target') then
+        RaiseManifestError(ManifestPath, Toolchain.Find('target').Line,
+          Format('''%s.%s.toolchain.target'' is not allowed: the target selects the ''targets'' overlays. Set it in the base section or a profile instead.',
+            [Context, Entry.Key]));
+    end;
+
+    ParseOverlayNode(Entry.Value, Kind, Scope, Context + '.' + Entry.Key, ManifestPath, Targets[I].Overlay);
   end;
 end;
 
@@ -1345,22 +1409,8 @@ begin
     // Nested targets section
     TargetsNode := ArtifactNode.Find('targets');
     if (TargetsNode <> nil) and (TargetsNode.Kind <> ynkNull) then
-    begin
-      if TargetsNode.Kind <> ynkMapping then
-        RaiseManifestError(AManifestPath, TargetsNode.Line,
-          Format('''%s.targets'' must be a mapping of target selectors.', [FoundArtifactKey]));
-
-      SetLength(Result.Targets, TargetsNode.EntryCount);
-      for I := 0 to TargetsNode.EntryCount - 1 do
-      begin
-        Entry := TargetsNode.GetEntry(I);
-        ValidateTargetSelector(Entry.Key, Entry.KeyLine, FoundArtifactKey + '.targets', AManifestPath);
-        Result.Targets[I].Name := LowerCase(Trim(Entry.Key));
-        Result.Targets[I].Line := Entry.KeyLine;
-        ParseOverlayNode(Entry.Value, Result.Kind, osTarget,
-          FoundArtifactKey + '.targets.' + Entry.Key, AManifestPath, Result.Targets[I].Overlay);
-      end;
-    end;
+      ParseTargetsSection(TargetsNode, Result.Kind, osTarget, FoundArtifactKey + '.targets', AManifestPath,
+        Result.Targets);
 
     // Nested profiles section
     ProfilesNode := ArtifactNode.Find('profiles');
@@ -1428,7 +1478,9 @@ begin
     if TemplateNode = nil then
       RaiseManifestError(ATemplatePath, Root.Line,
         'Template file must declare ''template'' as its top-level mapping key.');
-    Result.RootLine := TemplateNode.Line;
+    for I := 0 to Root.EntryCount - 1 do
+      if Root.GetEntry(I).Key = 'template' then
+        Result.RootLine := Root.GetEntry(I).KeyLine;
     if TemplateNode.Kind <> ynkMapping then
       RaiseManifestError(ATemplatePath, Result.RootLine, '''template'' must be a YAML mapping.');
 
@@ -1436,22 +1488,8 @@ begin
 
     TargetsNode := TemplateNode.Find('targets');
     if (TargetsNode <> nil) and (TargetsNode.Kind <> ynkNull) then
-    begin
-      if TargetsNode.Kind <> ynkMapping then
-        RaiseManifestError(ATemplatePath, TargetsNode.Line,
-          '''template.targets'' must be a mapping of target selectors.');
-
-      SetLength(Result.Targets, TargetsNode.EntryCount);
-      for I := 0 to TargetsNode.EntryCount - 1 do
-      begin
-        Entry := TargetsNode.GetEntry(I);
-        ValidateTargetSelector(Entry.Key, Entry.KeyLine, 'template.targets', ATemplatePath);
-        Result.Targets[I].Name := LowerCase(Trim(Entry.Key));
-        Result.Targets[I].Line := Entry.KeyLine;
-        ParseOverlayNode(Entry.Value, mkProgram, osTemplateSub,
-          'template.targets.' + Entry.Key, ATemplatePath, Result.Targets[I].Overlay);
-      end;
-    end;
+      ParseTargetsSection(TargetsNode, mkProgram, osTemplateSub, 'template.targets', ATemplatePath,
+        Result.Targets);
 
     ProfilesNode := TemplateNode.Find('profiles');
     if (ProfilesNode <> nil) and (ProfilesNode.Kind <> ynkNull) then

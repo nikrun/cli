@@ -485,7 +485,7 @@ end;
 function PrepareProjectTarget(const AOptions: TProjectTargetOptions;
   out ASdkAutoInstalled: Boolean): TPreparedProjectTarget;
 var
-  ManifestFile, EffFpcSpec, EffTargetSpec, PreCpu, PreOs, SdkBinDir, FpcCfgPath: string;
+  ManifestFile, PreCpu, PreOs, SdkBinDir, FpcCfgPath: string;
   ParsedManifest: TParsedManifest;
   ForTest, RequireManifestEntry: Boolean;
   ArtifactKind: TCompileArtifactKind;
@@ -506,11 +506,8 @@ begin
   ManifestFile := FindManifestFile(AOptions.ManifestOverride);
   ParsedManifest := LoadManifestFile(ManifestFile);
 
-  ResolveEffectiveToolchain(ParsedManifest, AOptions.ProfileName, ForTest,
-    EffFpcSpec, EffTargetSpec);
-
   // Pre-validate manifest resolution (catches missing entry / missing toolchain.fpc / unknown profile before SDK lookup)
-  SplitTripletSpec(EffTargetSpec, PreCpu, PreOs);
+  SplitTripletSpec(ResolveEffectiveTargetSpec(ParsedManifest, AOptions.ProfileName, ForTest), PreCpu, PreOs);
   Result.Manifest := ResolveManifestConfig(ParsedManifest, AOptions.ProfileName,
     PreCpu, PreOs, ForTest, RequireManifestEntry);
 
@@ -520,6 +517,7 @@ begin
       [ParsedManifest.ManifestPath, ParsedManifest.RootLine]);
 
   // 2. Resolve required SDK (auto-installing when enabled & online) & ensure isolated fpc.cfg
+  // A package needs toolchain.fpc only here: 'nik test' builds it, ResolveManifestConfig does not require it.
   if Trim(Result.Manifest.FpcSpec) = '' then
     raise ENikError.CreateFmt('%s:%d: Missing required ''%s.toolchain.fpc'' (e.g. ''3.2.2'' or ''3.3.1'').',
       [ParsedManifest.ManifestPath, ParsedManifest.RootLine, ManifestKindToString(ParsedManifest.Kind)]);

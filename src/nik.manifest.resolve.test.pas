@@ -31,6 +31,13 @@ type
     procedure TestFpcArgsKeepDuplicatesAcrossOverlays;
     procedure TestArgListsHonourReset;
     procedure TestPathAndDefineListsStayDeduplicated;
+    procedure TestTestDefaultsOverrideBaseHeaptrcAndAssertions;
+    procedure TestTestBuildCanSwitchOffTestDefaults;
+    procedure TestChecksMergeAdditively;
+    procedure TestChecksHonourReset;
+    procedure TestChecksNoneClearsEarlierChecks;
+    procedure TestTargetSelectorAliasesApply;
+    procedure TestEffectiveTargetSpecFollowsTestAndProfile;
   end;
 
 implementation
@@ -368,6 +375,142 @@ begin
   AssertList(['src', 'lib'], R.UnitPaths);
   AssertList(['DEBUG', 'FOO', 'BAR'], R.Defines);
   AssertList(['m'], R.LinkLibraries);
+end;
+
+procedure TManifestResolveTests.TestTestDefaultsOverrideBaseHeaptrcAndAssertions;
+var
+  M: TParsedManifest;
+  Build, Tst: TResolvedManifest;
+begin
+  M := Parse(IncludeManifest(
+    '    heaptrc: false' + LineEnding +
+    '    assertions: false' + LineEnding,
+    '  targets:' + LineEnding +
+    '    linux:' + LineEnding +
+    '      build:' + LineEnding +
+    '        heaptrc: false' + LineEnding +
+    '  profiles:' + LineEnding +
+    '    release:' + LineEnding +
+    '      build:' + LineEnding +
+    '        assertions: false' + LineEnding +
+    '  test:' + LineEnding +
+    '    build:' + LineEnding +
+    '      defines: [TESTING]' + LineEnding));
+  Build := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64');
+  AssertFalse(Build.Heaptrc);
+  AssertFalse(Build.Assertions);
+  Tst := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64', True, False);
+  AssertTrue('heaptrc in test builds', Tst.Heaptrc);
+  AssertTrue('assertions in test builds', Tst.HasAssertions and Tst.Assertions);
+  Tst := ResolveManifestConfig(M, 'release', 'x86_64', 'linux', True, False);
+  AssertTrue('heaptrc despite targets.linux', Tst.Heaptrc);
+  AssertTrue('assertions despite profiles.release', Tst.HasAssertions and Tst.Assertions);
+end;
+
+procedure TManifestResolveTests.TestTestBuildCanSwitchOffTestDefaults;
+var
+  R: TResolvedManifest;
+begin
+  R := ResolveManifestConfig(Parse(IncludeManifest(
+    '    heaptrc: true' + LineEnding,
+    '  test:' + LineEnding +
+    '    build:' + LineEnding +
+    '      heaptrc: false' + LineEnding +
+    '      assertions: false' + LineEnding)), 'debug', 'x86_64', 'win64', True, False);
+  AssertFalse(R.Heaptrc);
+  AssertTrue(R.HasAssertions);
+  AssertFalse(R.Assertions);
+end;
+
+procedure TManifestResolveTests.TestChecksMergeAdditively;
+var
+  M: TParsedManifest;
+  Dbg, Rel: TResolvedManifest;
+begin
+  M := Parse(IncludeManifest(
+    '    checks: [stack]' + LineEnding,
+    '  targets:' + LineEnding +
+    '    windows:' + LineEnding +
+    '      build:' + LineEnding +
+    '        checks: [object, range]' + LineEnding));
+  Dbg := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64');
+  AssertTrue(Dbg.HasExplicitChecks);
+  AssertList(['range', 'overflow', 'io', 'stack', 'object'], Dbg.Checks);
+  Rel := ResolveManifestConfig(M, 'release', 'x86_64', 'win64');
+  AssertTrue(Rel.HasExplicitChecks);
+  AssertList(['stack', 'object', 'range'], Rel.Checks);
+end;
+
+procedure TManifestResolveTests.TestChecksHonourReset;
+var
+  R: TResolvedManifest;
+begin
+  R := ResolveManifestConfig(Parse(IncludeManifest(
+    '    checks: [stack]' + LineEnding,
+    '  profiles:' + LineEnding +
+    '    debug:' + LineEnding +
+    '      build:' + LineEnding +
+    '        checks: ["$reset", io]' + LineEnding)), 'debug', 'x86_64', 'win64');
+  AssertTrue(R.HasExplicitChecks);
+  AssertList(['io'], R.Checks);
+end;
+
+procedure TManifestResolveTests.TestChecksNoneClearsEarlierChecks;
+var
+  M: TParsedManifest;
+  R: TResolvedManifest;
+begin
+  M := Parse(IncludeManifest(
+    '    checks: [none]' + LineEnding,
+    '  profiles:' + LineEnding +
+    '    debug:' + LineEnding +
+    '      build:' + LineEnding +
+    '        checks: [stack, none, io]' + LineEnding));
+  R := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64');
+  AssertTrue(R.HasExplicitChecks);
+  AssertList(['io'], R.Checks);
+  R := ResolveManifestConfig(M, 'release', 'x86_64', 'win64');
+  AssertTrue(R.HasExplicitChecks);
+  AssertEquals(0, Length(R.Checks));
+end;
+
+procedure TManifestResolveTests.TestTargetSelectorAliasesApply;
+var
+  M: TParsedManifest;
+  Mac, Win: TResolvedManifest;
+begin
+  M := Parse(IncludeManifest(
+    '    defines: [BASE]' + LineEnding,
+    '  targets:' + LineEnding +
+    '    X86_64-MacOS:' + LineEnding +
+    '      build:' + LineEnding +
+    '        defines: [MAC_INTEL]' + LineEnding +
+    '    aarch64-windows:' + LineEnding +
+    '      build:' + LineEnding +
+    '        defines: [WIN_ARM]' + LineEnding));
+  Mac := ResolveManifestConfig(M, 'debug', 'x86_64', 'darwin');
+  AssertTrue(Contains(Mac.Defines, 'MAC_INTEL'));
+  AssertFalse(Contains(Mac.Defines, 'WIN_ARM'));
+  Win := ResolveManifestConfig(M, 'debug', 'aarch64', 'win64');
+  AssertTrue(Contains(Win.Defines, 'WIN_ARM'));
+  AssertFalse(Contains(Win.Defines, 'MAC_INTEL'));
+end;
+
+procedure TManifestResolveTests.TestEffectiveTargetSpecFollowsTestAndProfile;
+var
+  M: TParsedManifest;
+begin
+  M := Parse(IncludeManifest('',
+    '  profiles:' + LineEnding +
+    '    cross:' + LineEnding +
+    '      toolchain:' + LineEnding +
+    '        target: aarch64-linux' + LineEnding +
+    '  test:' + LineEnding +
+    '    toolchain:' + LineEnding +
+    '      target: x86_64-linux' + LineEnding));
+  AssertEquals('native', ResolveEffectiveTargetSpec(M, 'debug', False));
+  AssertEquals('x86_64-linux', ResolveEffectiveTargetSpec(M, 'debug', True));
+  AssertEquals('aarch64-linux', ResolveEffectiveTargetSpec(M, 'cross', True));
 end;
 
 initialization

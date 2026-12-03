@@ -1,0 +1,213 @@
+unit nik.manifest.io.test;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  SysUtils, fpcunit, testregistry, nik.types, nik.manifest.types, nik.manifest.io;
+
+type
+  TManifestIoTests = class(TTestCase)
+  published
+    procedure TestToolchainTargetInTargetsOverlayIsRejected;
+    procedure TestToolchainTargetInTemplateTargetsIsRejected;
+    procedure TestToolchainTargetInProfileIsAllowed;
+    procedure TestTargetSelectorAcceptsToolchainAliases;
+    procedure TestTargetSelectorsDifferingInCaseAreRejected;
+    procedure TestTargetSelectorAliasDuplicatesAreRejected;
+    procedure TestTemplateTargetSelectorsDifferingInCaseAreRejected;
+    procedure TestDependencyNamesDifferingInCaseAreRejected;
+    procedure TestVersionAcceptsSemVer;
+    procedure TestVersionWithoutPatchIsRejected;
+    procedure TestVersionInProfileIsValidated;
+    procedure TestTemplateVersionIsValidated;
+    procedure TestTemplateRootLineIsTemplateKey;
+  end;
+
+implementation
+
+const
+  HEAD =
+    'program:' + LineEnding +
+    '  name: demo' + LineEnding +
+    '  entry: src/main.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.3.1' + LineEnding;
+
+function Parse(const Text: string): TParsedManifest;
+begin
+  Result := ParseManifestText(Text, 'c:\proj\nik.yaml', 'c:\proj');
+end;
+
+procedure ExpectManifestError(const Text, Fragment: string);
+begin
+  try
+    Parse(Text);
+    TAssert.Fail('Expected ENikError containing "' + Fragment + '"');
+  except
+    on E: ENikError do
+      TAssert.AssertTrue(E.Message, Pos(Fragment, E.Message) > 0);
+  end;
+end;
+
+procedure ExpectTemplateError(const Text, Fragment: string);
+begin
+  try
+    ParseTemplateText(Text, 'c:\home\template.yaml');
+    TAssert.Fail('Expected ENikError containing "' + Fragment + '"');
+  except
+    on E: ENikError do
+      TAssert.AssertTrue(E.Message, Pos(Fragment, E.Message) > 0);
+  end;
+end;
+
+procedure TManifestIoTests.TestToolchainTargetInTargetsOverlayIsRejected;
+begin
+  // Line 9 is 'target:' inside the linux overlay.
+  ExpectManifestError(HEAD +
+    '  targets:' + LineEnding +
+    '    linux:' + LineEnding +
+    '      toolchain:' + LineEnding +
+    '        target: x86_64-win64' + LineEnding,
+    'nik.yaml:9: ''program.targets.linux.toolchain.target''');
+end;
+
+procedure TManifestIoTests.TestToolchainTargetInTemplateTargetsIsRejected;
+begin
+  ExpectTemplateError(
+    'template:' + LineEnding +
+    '  targets:' + LineEnding +
+    '    windows:' + LineEnding +
+    '      toolchain:' + LineEnding +
+    '        target: x86_64-linux' + LineEnding,
+    'template.yaml:5: ''template.targets.windows.toolchain.target''');
+end;
+
+procedure TManifestIoTests.TestToolchainTargetInProfileIsAllowed;
+var
+  M: TParsedManifest;
+begin
+  M := Parse(HEAD +
+    '  profiles:' + LineEnding +
+    '    cross:' + LineEnding +
+    '      toolchain:' + LineEnding +
+    '        target: x86_64-linux' + LineEnding);
+  AssertTrue(M.Profiles[0].Overlay.Toolchain.HasTarget);
+  AssertEquals('x86_64-linux', M.Profiles[0].Overlay.Toolchain.Target);
+end;
+
+procedure TManifestIoTests.TestTargetSelectorAcceptsToolchainAliases;
+var
+  M: TParsedManifest;
+begin
+  M := Parse(HEAD +
+    '  targets:' + LineEnding +
+    '    x86_64-macos:' + LineEnding +
+    '      build:' + LineEnding +
+    '        defines: [MAC_INTEL]' + LineEnding +
+    '    AArch64-Windows:' + LineEnding +
+    '      build:' + LineEnding +
+    '        defines: [WIN_ARM]' + LineEnding);
+  AssertEquals(2, Length(M.Targets));
+  AssertEquals('x86_64-darwin', M.Targets[0].Name);
+  AssertEquals('aarch64-win64', M.Targets[1].Name);
+end;
+
+procedure TManifestIoTests.TestTargetSelectorsDifferingInCaseAreRejected;
+begin
+  ExpectManifestError(HEAD +
+    '  targets:' + LineEnding +
+    '    Windows:' + LineEnding +
+    '      build:' + LineEnding +
+    '        defines: [A]' + LineEnding +
+    '    windows:' + LineEnding +
+    '      build:' + LineEnding +
+    '        defines: [B]' + LineEnding,
+    'nik.yaml:10: Target selector ''windows'' in program.targets duplicates ''Windows''');
+end;
+
+procedure TManifestIoTests.TestTargetSelectorAliasDuplicatesAreRejected;
+begin
+  ExpectManifestError(HEAD +
+    '  targets:' + LineEnding +
+    '    aarch64-darwin:' + LineEnding +
+    '      build:' + LineEnding +
+    '        defines: [A]' + LineEnding +
+    '    aarch64-macos:' + LineEnding +
+    '      build:' + LineEnding +
+    '        defines: [B]' + LineEnding,
+    'Target selector ''aarch64-macos'' in program.targets duplicates ''aarch64-darwin''');
+end;
+
+procedure TManifestIoTests.TestTemplateTargetSelectorsDifferingInCaseAreRejected;
+begin
+  ExpectTemplateError(
+    'template:' + LineEnding +
+    '  targets:' + LineEnding +
+    '    unix: {}' + LineEnding +
+    '    UNIX: {}' + LineEnding,
+    'template.yaml:4: Target selector ''UNIX'' in template.targets duplicates ''unix''');
+end;
+
+procedure TManifestIoTests.TestDependencyNamesDifferingInCaseAreRejected;
+begin
+  ExpectManifestError(HEAD +
+    '  dependencies:' + LineEnding +
+    '    Foo: ./foo' + LineEnding +
+    '    foo: ./other' + LineEnding,
+    'nik.yaml:8: Dependency ''foo'' in program.dependencies duplicates ''Foo''');
+end;
+
+procedure TManifestIoTests.TestVersionAcceptsSemVer;
+var
+  M: TParsedManifest;
+begin
+  M := Parse(HEAD + '  version: 1.0.0-beta.1+build.5' + LineEnding);
+  AssertEquals('1.0.0-beta.1+build.5', M.Base.Version);
+  M := Parse(HEAD + '  version: 0.1.0' + LineEnding);
+  AssertEquals('0.1.0', M.Base.Version);
+end;
+
+procedure TManifestIoTests.TestVersionWithoutPatchIsRejected;
+begin
+  ExpectManifestError(HEAD + '  version: 1.0' + LineEnding,
+    'nik.yaml:6: Invalid ''program.version'' ''1.0''');
+  ExpectManifestError(HEAD + '  version: v1.0.0' + LineEnding, '''program.version''');
+  ExpectManifestError(HEAD + '  version: 1.0.0.0' + LineEnding, '''program.version''');
+  ExpectManifestError(HEAD + '  version: 1.0.0-' + LineEnding, '''program.version''');
+end;
+
+procedure TManifestIoTests.TestVersionInProfileIsValidated;
+begin
+  ExpectManifestError(HEAD +
+    '  profiles:' + LineEnding +
+    '    release:' + LineEnding +
+    '      version: 2' + LineEnding,
+    'Invalid ''program.profiles.release.version'' ''2''');
+end;
+
+procedure TManifestIoTests.TestTemplateVersionIsValidated;
+begin
+  ExpectTemplateError(
+    'template:' + LineEnding +
+    '  version: 1.0' + LineEnding,
+    'template.yaml:2: Invalid ''template.version'' ''1.0''');
+end;
+
+procedure TManifestIoTests.TestTemplateRootLineIsTemplateKey;
+var
+  T: TParsedTemplate;
+begin
+  T := ParseTemplateText(
+    'schemaVersion: 1' + LineEnding +
+    '' + LineEnding +
+    'template:' + LineEnding +
+    '  license: MIT' + LineEnding +
+    '  version: 0.2.0' + LineEnding, 'c:\home\template.yaml');
+  AssertEquals(3, T.RootLine);
+end;
+
+initialization
+  RegisterTest(TManifestIoTests);
+end.
