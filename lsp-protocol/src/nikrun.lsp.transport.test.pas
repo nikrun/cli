@@ -3,7 +3,8 @@ unit nikrun.lsp.transport.test;
 {$mode objfpc}{$H+}
 
 { fpcunit tests for the Content-Length framing of the stream transport: round trips, header variants,
-  streams that deliver only a few bytes per read, and malformed or truncated frames. }
+  streams that deliver only a few bytes per read, and malformed or truncated frames. The stdio and
+  TCP transports are tested end to end through a pipe and a loopback socket. }
 
 interface
 
@@ -24,10 +25,27 @@ type
     procedure TestWriteWithoutOutput;
   end;
 
+  TStdioTransportTests = class(TTestCase)
+  published
+    procedure TestFrameThroughPipe;
+  end;
+
+  TTcpServerTransportTests = class(TTestCase)
+  published
+    procedure TestRejectsPortZero;
+    procedure TestFrameFromLoopbackClient;
+  end;
+
 implementation
 
 uses
-  nikrun.lsp.types, nikrun.lsp.transport;
+  {$IFDEF UNIX}
+  cthreads, BaseUnix,
+  {$ENDIF}
+  {$IFDEF WINDOWS}
+  Windows,
+  {$ENDIF}
+  sockets, ssockets, nikrun.lsp.types, nikrun.lsp.transport;
 
 type
   { Hands out at most ChunkSize bytes per Read, like a pipe or socket does. }
@@ -297,6 +315,212 @@ begin
   end;
 end;
 
+{ TStdioTransportTests }
+
+procedure CreateTestPipe(out ReadEnd, WriteEnd: THandle);
+{$IFDEF WINDOWS}
+begin
+  ReadEnd := 0;
+  WriteEnd := 0;
+  if not CreatePipe(ReadEnd, WriteEnd, nil, 0) then
+    raise Exception.Create('CreatePipe failed.');
+end;
+{$ELSE}
+var
+  Fds: TFilDes;
+begin
+  if fpPipe(Fds) <> 0 then
+    raise Exception.Create('fpPipe failed.');
+  ReadEnd := Fds[0];
+  WriteEnd := Fds[1];
+end;
+{$ENDIF}
+
+{ Points the process standard input at Handle and returns what is needed to undo it. }
+function RedirectStdInput(Handle: THandle): THandle;
+begin
+  {$IFDEF WINDOWS}
+  Result := StdInputHandle;
+  StdInputHandle := Handle;
+  {$ELSE}
+  Result := fpDup(StdInputHandle);
+  fpDup2(Handle, StdInputHandle);
+  {$ENDIF}
+end;
+
+procedure RestoreStdInput(Saved: THandle);
+begin
+  {$IFDEF WINDOWS}
+  StdInputHandle := Saved;
+  {$ELSE}
+  fpDup2(Saved, StdInputHandle);
+  fpClose(Saved);
+  {$ENDIF}
+end;
+
+procedure TStdioTransportTests.TestFrameThroughPipe;
+var
+  ReadEnd, WriteEnd, SavedIn, SavedOut: THandle;
+  Transport: TLspStdioTransport;
+  Payload: string;
+  WriterOpen: Boolean;
+begin
+  // Standard input reads the pipe and the protocol output (the Output handle) writes into it.
+  CreateTestPipe(ReadEnd, WriteEnd);
+  WriterOpen := True;
+  SavedIn := RedirectStdInput(ReadEnd);
+  Flush(Output);
+  SavedOut := TTextRec(Output).Handle;
+  TTextRec(Output).Handle := WriteEnd;
+  try
+    Transport := TLspStdioTransport.Create(True);
+    try
+      AssertTrue('WriteLn goes to stderr while the transport lives', TTextRec(Output).Handle = StdErrorHandle);
+      AssertFalse('an empty pipe has no input yet', Transport.WaitForInput(0));
+      Transport.WriteMessage('{"id":1}');
+      AssertTrue('the written frame is waiting', Transport.WaitForInput(0));
+      FileClose(WriteEnd);
+      WriterOpen := False;
+      AssertTrue(Transport.ReadMessage(Payload));
+      AssertEquals('{"id":1}', Payload);
+      AssertFalse('a closed pipe reads as the end', Transport.ReadMessage(Payload));
+    finally
+      Transport.Free;
+    end;
+    AssertTrue('the Output handle is restored', TTextRec(Output).Handle = WriteEnd);
+  finally
+    TTextRec(Output).Handle := SavedOut;
+    RestoreStdInput(SavedIn);
+    if WriterOpen then
+      FileClose(WriteEnd);
+    FileClose(ReadEnd);
+  end;
+end;
+
+{ TTcpServerTransportTests }
+
+type
+  { Connects to the server (retrying until it listens), sends one frame and reads the reply. }
+  TLoopbackClient = class(TThread)
+  private
+    FPort: Word;
+    FRequest: string;
+    FReply: string;
+    FFailure: string;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(Port: Word; const Request: string);
+    property Reply: string read FReply;
+    property Failure: string read FFailure;
+  end;
+
+constructor TLoopbackClient.Create(Port: Word; const Request: string);
+begin
+  FPort := Port;
+  FRequest := Request;
+  inherited Create(False);
+end;
+
+procedure TLoopbackClient.Execute;
+var
+  Socket: TInetSocket;
+  Transport: TLspStreamTransport;
+  Attempt: Integer;
+begin
+  Socket := nil;
+  try
+    Attempt := 0;
+    while Socket = nil do
+      try
+        Socket := TInetSocket.Create('127.0.0.1', FPort);
+      except
+        on E: ESocketError do
+        begin
+          Inc(Attempt);
+          if Attempt >= 250 then
+            raise;
+          Sleep(20);
+        end;
+      end;
+    Transport := TLspStreamTransport.Create(Socket, Socket, False);
+    try
+      Transport.WriteMessage(FRequest);
+      if not Transport.ReadMessage(FReply) then
+        FReply := '<end of input>';
+    finally
+      Transport.Free;
+    end;
+  except
+    on E: Exception do
+      FFailure := E.ClassName + ': ' + E.Message;
+  end;
+  Socket.Free;
+end;
+
+function FreeLoopbackPort: Word;
+var
+  Handle: sockets.TSocket;
+  Addr: TInetSockAddr;
+  Len: TSockLen;
+begin
+  Handle := fpSocket(AF_INET, SOCK_STREAM, 0);
+  try
+    FillChar(Addr, SizeOf(Addr), 0);
+    Addr.sin_family := AF_INET;
+    Addr.sin_port := 0;
+    Addr.sin_addr := StrToNetAddr('127.0.0.1');
+    if fpBind(Handle, @Addr, SizeOf(Addr)) <> 0 then
+      raise Exception.Create('Cannot bind a loopback socket.');
+    Len := SizeOf(Addr);
+    if fpGetSockName(Handle, @Addr, @Len) <> 0 then
+      raise Exception.Create('Cannot read the bound port.');
+    Result := NToHs(Addr.sin_port);
+  finally
+    CloseSocket(Handle);
+  end;
+end;
+
+procedure TTcpServerTransportTests.TestRejectsPortZero;
+var
+  Msg: string;
+begin
+  Msg := '';
+  try
+    TLspTcpServerTransport.Create(0).Free;
+  except
+    on E: ELspError do
+      Msg := E.Message;
+  end;
+  AssertTrue('port 0 is refused: ' + Msg, Pos('non-zero port', Msg) > 0);
+end;
+
+procedure TTcpServerTransportTests.TestFrameFromLoopbackClient;
+var
+  Server: TLspTcpServerTransport;
+  Client: TLoopbackClient;
+  Payload: string;
+begin
+  Client := nil;
+  Server := TLspTcpServerTransport.Create(FreeLoopbackPort);
+  try
+    Client := TLoopbackClient.Create(Server.Port, '{"method":"ping"}');
+    AssertTrue('the first read accepts the client', Server.ReadMessage(Payload));
+    AssertEquals('{"method":"ping"}', Payload);
+    Server.WriteMessage('{"result":"pong"}');
+    Client.WaitFor;
+    AssertEquals('client failure', '', Client.Failure);
+    AssertEquals('{"result":"pong"}', Client.Reply);
+    AssertFalse('a closed connection reads as the end', Server.ReadMessage(Payload));
+  finally
+    // The server goes first so a client still waiting for a reply sees the end.
+    Server.Free;
+    Client.Free;
+  end;
+end;
+
 initialization
   RegisterTest(TStreamTransportTests);
+  RegisterTest(TStdioTransportTests);
+  RegisterTest(TTcpServerTransportTests);
 end.
