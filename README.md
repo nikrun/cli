@@ -219,7 +219,8 @@ cli/
 │   ├── nik.compiler.types.pas   # Manifest-agnostic compiler contract (TCompileSpec & TCompileResult)
 │   ├── nik.compiler.pas         # Hermetic ppc* flag builder & compiler process runner
 │   ├── nik.project.pas          # Project target bridge (nik.manifest.* + nik.sdk.* -> TCompileSpec)
-│   ├── nik.cmd.build.pas        # `nik build` command definitions & human/JSON output formatters
+│   ├── nik.build.pipeline.pas   # Shared by `nik build` / `nik run`: build flags, SOURCE, the build & its human/JSON output
+│   ├── nik.cmd.build.pas        # `nik build` command definition
 │   ├── nik.cmd.run.pas          # `nik run`: builds like `nik build`, then starts the program
 │   ├── nik.test.discovery.pas   # `nik test`: static discovery of test units, test classes & methods
 │   ├── nik.test.runner.pas      # `nik test`: generated fpcunit runner program

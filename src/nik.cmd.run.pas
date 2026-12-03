@@ -14,7 +14,7 @@ procedure AddRunCommand(Root: TCommand);
 implementation
 
 uses
-  SysUtils, Classes, Process, nik.types, nik.term, nik.cmd.build, nik.process;
+  SysUtils, Classes, Process, nik.types, nik.term, nik.build.pipeline, nik.process;
 
 function RunHandler(Context: TCommandContext): Integer;
 var
