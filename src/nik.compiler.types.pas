@@ -108,6 +108,7 @@ function CompileArtifactKindToString(AKind: TCompileArtifactKind): string;
 
 implementation
 
+{$push}{$warn 6018 off}
 function CompileArtifactKindToString(AKind: TCompileArtifactKind): string;
 begin
   case AKind of
@@ -118,5 +119,6 @@ begin
     raise ENikError.CreateFmt('Unsupported TCompileArtifactKind ordinal: %d', [Ord(AKind)]);
   end;
 end;
+{$pop}
 
 end.

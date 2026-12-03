@@ -188,6 +188,7 @@ begin
     ABuild.HasLinkLibraries or ABuild.HasLinkerArgs or ABuild.HasFpcArgs;
 end;
 
+{$push}{$warn 6018 off}
 procedure EmitBuildSectionLines(ALines: TStringList; const AIndent: string;
   const ABuild: TBuildOverlay; AForceDefaultModeAndSrc: Boolean);
 var
@@ -298,7 +299,9 @@ begin
   if ABuild.HasFpcArgs then
     ALines.Add(SubIndent + 'fpcArgs: ' + FormatYamlInlineList(ABuild.FpcArgs));
 end;
+{$pop}
 
+{$push}{$warn 6018 off}
 procedure EmitDependenciesSectionLines(ALines: TStringList; const AIndent: string;
   const ADeps: TDependencySpecArray);
 var
@@ -367,6 +370,7 @@ begin
     end;
   end;
 end;
+{$pop}
 
 procedure EmitSubOverlayLines(ALines: TStringList; const AIndent: string;
   const AOverlay: TManifestOverlay);
@@ -489,6 +493,7 @@ begin
     Result := Result + '{$H+}';
 end;
 
+{$push}{$warn 6018 off}
 function RenderStarterPascalSource(Kind: TManifestKind;
   const PasIdent, ProjectName, Mode: string): string;
 var
@@ -545,7 +550,9 @@ begin
     raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(Kind)]);
   end;
 end;
+{$pop}
 
+{$push}{$warn 6018 off}
 procedure CheckTemplateModesForKind(Kind: TManifestKind; const Template: TParsedTemplate);
 var
   KindFlag: string;
@@ -582,6 +589,7 @@ begin
   for I := 0 to High(Template.Profiles) do
     CheckMode(Template.Profiles[I].Overlay.Build, 'profiles.' + Template.Profiles[I].Name + '.build.mode');
 end;
+{$pop}
 
 { The project kind selected by the kind flags; --program and --bin (and the other pairs) name the same kind. }
 function SelectedKind(Context: TCommandContext): TManifestKind;
@@ -610,6 +618,7 @@ begin
     raise ENikError.Create('Cannot combine --program, --lib, and --pkg in a single ''nik init'' command.');
 end;
 
+{$push}{$warn 6018 off}
 function InitHandler(Context: TCommandContext): Integer;
 var
   I: Integer;
@@ -796,6 +805,7 @@ begin
     WriteInfo('Applied template: ' + TemplatePath);
   Result := 0;
 end;
+{$pop}
 
 procedure AddKindFlag(Command: TCommand; const Name, Description: string; Hidden: Boolean);
 var

@@ -574,6 +574,7 @@ begin
   Result := True;
 end;
 
+{$push}{$warn 6018 off}
 function SemVerSatisfiesComparator(const AVer: TSemVer; const AComp: TSemVerComparator): Boolean;
 var
   Cmp: Integer;
@@ -589,6 +590,7 @@ begin
     raise ENikError.Create('Internal error: unexpected SemVer comparator operator.');
   end;
 end;
+{$pop}
 
 function SemVerSatisfiesConstraint(const AVer: TSemVer; const AConstraint: TSemVerConstraint): Boolean;
 var

@@ -670,6 +670,7 @@ begin
   Result := IsTestUnitFileName(AFilePath);
 end;
 
+{$push}{$warn 6018 off}
 function MapSeverity(ASev: TDiagSeverity): TLspDiagnosticSeverity;
 begin
   case ASev of
@@ -681,6 +682,7 @@ begin
     raise ENikError.CreateFmt('Unexpected TDiagSeverity ordinal: %d', [Ord(ASev)]);
   end;
 end;
+{$pop}
 
 function SpawnCompilerProcess(const ACompilerBin, ASdkBinDir, AWorkDir: string;
   const AArgs: TStringArray): TProcess;

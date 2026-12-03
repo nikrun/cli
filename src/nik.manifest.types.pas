@@ -352,6 +352,7 @@ implementation
 uses
   nik.paths;
 
+{$push}{$warn 6018 off}
 function ManifestKindToString(AKind: TManifestKind): string;
 begin
   case AKind of
@@ -362,6 +363,7 @@ begin
     raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(AKind)]);
   end;
 end;
+{$pop}
 
 function TryParseWindowsVersion(const AText: string; out AVersion: TWindowsVersion): Boolean;
 var
@@ -463,6 +465,7 @@ begin
     raise ENikError.CreateFmt('%s: %s', [APath, AMsg]);
 end;
 
+{$push}{$warn 6018 off}
 function IsValidManifestName(AKind: TManifestKind; const AName: string): Boolean;
 begin
   case AKind of
@@ -472,5 +475,6 @@ begin
     raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(AKind)]);
   end;
 end;
+{$pop}
 
 end.

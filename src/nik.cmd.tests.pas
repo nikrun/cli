@@ -271,6 +271,7 @@ begin
   ResolveFailureLocation(Failure, AItem, FUnits, AFile, AOutLine);
 end;
 
+{$push}{$warn 6018 off}
 procedure TTestRunReporter.OnEvent(const AEvent: TTestEvent);
 var
   Idx: Integer;
@@ -393,6 +394,7 @@ begin
     raise ENikError.CreateFmt('Unsupported TTestEventKind ordinal: %d', [Ord(AEvent.Kind)]);
   end;
 end;
+{$pop}
 
 function TestHandler(Context: TCommandContext): Integer;
 var

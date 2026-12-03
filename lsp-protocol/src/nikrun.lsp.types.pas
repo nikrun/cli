@@ -407,6 +407,7 @@ begin
   Result := Kind = likNull;
 end;
 
+{$push}{$warn 6018 off}
 function TLspId.ToKeyString: string;
 begin
   case Kind of
@@ -417,7 +418,9 @@ begin
     raise ELspError.CreateFmt('Unexpected TLspIdKind ordinal: %d', [Ord(Kind)]);
   end;
 end;
+{$pop}
 
+{$push}{$warn 6018 off}
 function TLspId.EqualsId(const AOther: TLspId): Boolean;
 begin
   if Kind <> AOther.Kind then
@@ -430,6 +433,7 @@ begin
     raise ELspError.CreateFmt('Unexpected TLspIdKind ordinal: %d', [Ord(Kind)]);
   end;
 end;
+{$pop}
 
 { TLspPosition / TLspRange / TLspLocation / TLspTextEdit }
 
@@ -551,6 +555,7 @@ end;
 
 { JSON Codecs }
 
+{$push}{$warn 6018 off}
 function LspIdToJson(const AId: TLspId): TJSONData;
 begin
   case AId.Kind of
@@ -561,6 +566,7 @@ begin
     raise ELspError.CreateFmt('Unexpected TLspIdKind ordinal: %d', [Ord(AId.Kind)]);
   end;
 end;
+{$pop}
 
 function JsonToLspId(AData: TJSONData): TLspId;
 begin

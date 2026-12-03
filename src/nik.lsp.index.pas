@@ -1889,6 +1889,7 @@ begin
   Result.Markdown := Md;
 end;
 
+{$push}{$warn 6018 off}
 function TNikSymbolIndex.ResolveCompletions(const AUri, AFilePath: string;
   ADoc: TLspDocument; const APos: TLspPosition): TLspCompletionList;
 const
@@ -2015,6 +2016,7 @@ begin
     Seen.Free;
   end;
 end;
+{$pop}
 
 function TNikSymbolIndex.ResolveSignatureHelp(const AUri, AFilePath: string;
   ADoc: TLspDocument; const APos: TLspPosition): TLspSignatureHelp;

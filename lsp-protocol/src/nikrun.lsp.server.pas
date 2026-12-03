@@ -207,6 +207,7 @@ begin
   Result := FState <> llsExited;
 end;
 
+{$push}{$warn 6018 off}
 procedure TLspServer.HandleRawPayload(const APayload: string);
 var
   Msg: TLspRpcMessage;
@@ -280,6 +281,7 @@ begin
     FreeAndNil(Msg);
   end;
 end;
+{$pop}
 
 function TLspServer.ExtractDocAndPos(AParamsObj: TJSONObject; out AUri: string;
   out ADoc: TLspDocument; out APos: TLspPosition): Boolean;

@@ -147,6 +147,7 @@ begin
   end;
 end;
 
+{$push}{$warn 6018 off}
 procedure AssembleCompilerArgs(const ASpec: TCompileSpec; out AArgs: TStringArray);
 var
   I: Integer;
@@ -428,6 +429,7 @@ begin
   if ASpec.EntryPath <> '' then
     AppendArg(AArgs, ASpec.EntryPath);
 end;
+{$pop}
 
 function PrepareCompile(const ASpec: TCompileSpec): TPreparedCompile;
 begin
@@ -481,6 +483,7 @@ begin
   Result := Sha256StringHex(RawByteString(Payload));
 end;
 
+{$push}{$warn 6018 off}
 function ExecuteCompile(const APrepared: TPreparedCompile): TCompileResult;
 var
   NeedPurge: Boolean;
@@ -550,6 +553,7 @@ begin
   if Result.Success and (Result.Spec.ArtifactKind <> cakCheckOnly) then
     Result.OutputSizeBytes := GetFileSizeSafe(Result.Spec.OutputBinaryPath);
 end;
+{$pop}
 
 function RunCompile(const ASpec: TCompileSpec): TCompileResult;
 begin

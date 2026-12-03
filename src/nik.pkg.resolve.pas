@@ -669,6 +669,7 @@ begin
   Result := True;
 end;
 
+{$push}{$warn 6018 off}
 procedure CollectDeclaredManifestPkgIds(const AOverlay: TManifestOverlay;
   const AProjectDir: string; var AIds: TStringArray);
 var
@@ -694,6 +695,7 @@ begin
     end;
   end;
 end;
+{$pop}
 
 function CollectAllDeclaredRemoteIdsInParsed(const AParsed: TParsedManifest): TStringArray;
 var
@@ -771,6 +773,7 @@ begin
     AppendLockedPackage(AList, AEntries[I]);
 end;
 
+{$push}{$warn 6018 off}
 function ResolveGraph(var ASession: TResolveSession;
   const ARootProjectDir, ARootDisplayName, AProfileName: string;
   const ADirectDeps: TDependencySpecArray;
@@ -1337,6 +1340,7 @@ begin
   Result.Packages := ResolvedList;
   ADesiredLocks := DesiredLocks;
 end;
+{$pop}
 
 function RootDisplayName(const AName, AProjectDir: string): string;
 begin
@@ -1445,6 +1449,7 @@ begin
 end;
 
 // Package ids of the root dependencies (any section) that 'nik pkg update <name>' names, by alias, URL or id.
+{$push}{$warn 6018 off}
 function CollectUpdateTargetIds(const AParsed: TParsedManifest; const AName: string): TStringArray;
 
   procedure CollectFrom(const AOverlay: TManifestOverlay);
@@ -1490,6 +1495,7 @@ begin
   for I := 0 to High(AParsed.Profiles) do
     CollectFrom(AParsed.Profiles[I].Overlay);
 end;
+{$pop}
 
 function SameResolvedPackage(const A, B: TResolvedPackage): Boolean;
 begin

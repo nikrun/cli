@@ -378,6 +378,7 @@ begin
       Manifest.Profiles[ProfileIdx].Overlay.Toolchain.Target, Result);
 end;
 
+{$push}{$warn 6018 off}
 function ResolveManifestConfig(const AManifest: TParsedManifest;
   const AProfileName, ATargetCpu, ATargetOs: string;
   AForTest, ARequireEntry, ARequireToolchain: Boolean): TResolvedManifest;
@@ -530,6 +531,7 @@ begin
       Format('Missing required ''%s.toolchain.fpc'' (e.g. ''3.2.2'' or ''3.3.1'').',
         [ManifestKindToString(Result.Kind)]));
 end;
+{$pop}
 
 function ResolveManifestProfile(const AManifest: TParsedManifest;
   const AProfileName: string;

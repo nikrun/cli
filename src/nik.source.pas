@@ -425,6 +425,7 @@ begin
   end;
 end;
 
+{$push}{$warn 6018 off}
 function ResolveSource(const Spec: string; const Opts: TSourceOptions): TResolvedSource;
 var
   Kind: TSourceKind;
@@ -444,5 +445,6 @@ begin
     raise ENikError.CreateFmt('Unsupported TSourceKind ordinal: %d', [Ord(Kind)]);
   end;
 end;
+{$pop}
 
 end.

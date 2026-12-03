@@ -142,6 +142,7 @@ const
   EVENT_MARKER = '@@nik-test ';
   HEAP_REPORT_MARKER = 'Heap dump by heaptrc unit';
 
+{$push}{$warn 6018 off}
 function TestStatusToString(AStatus: TTestStatus): string;
 begin
   case AStatus of
@@ -154,6 +155,7 @@ begin
     raise ENikError.CreateFmt('Unsupported TTestStatus ordinal: %d', [Ord(AStatus)]);
   end;
 end;
+{$pop}
 
 function FurtherFailureText(const Event: TTestEvent): string;
 begin
@@ -463,6 +465,7 @@ begin
   end;
 end;
 
+{$push}{$warn 6018 off}
 function TTestRunCollector.Summary: TTestSummary;
 var
   I: Integer;
@@ -480,6 +483,7 @@ begin
       raise ENikError.CreateFmt('Unsupported TTestStatus ordinal: %d', [Ord(FItems[I].Status)]);
     end;
 end;
+{$pop}
 
 function CollectDiscoveredTests(const AUnits: TTestUnitInfoArray): TTestResultItemArray;
 var

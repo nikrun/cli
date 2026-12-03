@@ -66,6 +66,7 @@ begin
     Result := Result + ' ' + QuoteArgIfNeeded(AArgs[I]);
 end;
 
+{$push}{$warn 6018 off}
 procedure PrintDiagnosticHuman(const ADiag: TCompilerDiagnostic; AToStdErr: Boolean = False);
 var
   Loc, SevLabel, CodePart: string;
@@ -126,6 +127,7 @@ begin
     raise ENikError.CreateFmt('Unsupported TDiagSeverity ordinal: %d', [Ord(ADiag.Severity)]);
   end;
 end;
+{$pop}
 
 procedure EmitBuildResultJson(const ARes: TProjectCompileResult; const AWarnings: TStringArray);
 var

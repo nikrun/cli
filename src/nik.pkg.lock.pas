@@ -216,6 +216,7 @@ begin
     raise ENikError.CreateFmt('%s:%d: Field ''%s'' in nik.lock cannot be empty.', [ALockPath, Sub.Line, AKey]);
 end;
 
+{$push}{$warn 6018 off}
 function LoadLockFile(const AProjectDir: string): TLockFile;
 var
   LockPath, KindStr, NormHex: string;
@@ -306,6 +307,7 @@ begin
     Root.Free;
   end;
 end;
+{$pop}
 
 // nik.lock may hold several versions of one id (different targets or profiles need different ones),
 // so the order uses every field and does not depend on the order the entries were found in.
@@ -394,6 +396,7 @@ begin
     Result := YamlQuoteDouble(S);
 end;
 
+{$push}{$warn 6018 off}
 function FormatLockFileText(const APackages: TLockedPackageArray): string;
 var
   Sorted: TLockedPackageArray;
@@ -456,6 +459,7 @@ begin
     SB.Free;
   end;
 end;
+{$pop}
 
 function SyncLockFileOnDisk(const AProjectDir: string; const ADesired: TLockedPackageArray): Boolean;
 var

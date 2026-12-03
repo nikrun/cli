@@ -89,6 +89,7 @@ begin
     Result[I] := Keys[Low(Keys) + I];
 end;
 
+{$push}{$warn 6018 off}
 function ManifestScopeKeys(Scope: TManifestScope): TStringArray;
 begin
   case Scope of
@@ -111,6 +112,7 @@ begin
     raise ENikError.CreateFmt('Unsupported TManifestScope ordinal: %d', [Ord(Scope)]);
   end;
 end;
+{$pop}
 
 function ManifestKeyAllowedForKind(const Key: string; Kind: TManifestKind): Boolean;
 begin

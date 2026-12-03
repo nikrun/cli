@@ -28,6 +28,7 @@ uses
   nik.manifest.io, nik.manifest.resolve,
   nik.pkg.semver, nik.pkg.lock, nik.pkg.fetch, nik.pkg.resolve;
 
+{$push}{$warn 6018 off}
 function SourceKindToString(AKind: TDependencySourceKind): string;
 begin
   case AKind of
@@ -39,6 +40,7 @@ begin
     raise ENikError.CreateFmt('Unsupported TDependencySourceKind ordinal: %d', [Ord(AKind)]);
   end;
 end;
+{$pop}
 
 function BuildPackagesJsonArray(const APkgs: TResolvedPackageArray): TJSONArray;
 var
@@ -118,6 +120,7 @@ begin
   end;
 end;
 
+{$push}{$warn 6018 off}
 function FormatPkgSummaryTag(const APkg: TResolvedPackage): string;
 begin
   case APkg.SourceKind of
@@ -139,6 +142,7 @@ begin
     raise ENikError.CreateFmt('Unsupported TDependencySourceKind ordinal: %d', [Ord(APkg.SourceKind)]);
   end;
 end;
+{$pop}
 
 function ManifestDeclaresDepNameOrId(const AParsed: TParsedManifest; const ATarget: string): Boolean;
   function OverlayHas(const AOv: TManifestOverlay): Boolean;

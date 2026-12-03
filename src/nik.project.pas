@@ -205,6 +205,7 @@ begin
   Result := False;
 end;
 
+{$push}{$warn 6018 off}
 function ResolveOutputBinaryPath(const AProjectDir, ARawOutput, ATargetOs: string;
   AArtifactKind: TCompileArtifactKind): string;
 var
@@ -241,7 +242,9 @@ begin
     raise ENikError.CreateFmt('Unsupported TCompileArtifactKind ordinal: %d', [Ord(AArtifactKind)]);
   end;
 end;
+{$pop}
 
+{$push}{$warn 6018 off}
 function MapManifestSubsystem(ASub: TAppSubsystem): TCompileSubsystem;
 begin
   case ASub of
@@ -251,7 +254,9 @@ begin
     raise ENikError.CreateFmt('Unsupported TAppSubsystem ordinal: %d', [Ord(ASub)]);
   end;
 end;
+{$pop}
 
+{$push}{$warn 6018 off}
 function MapManifestPicMode(APic: TPicMode): TCompilePicMode;
 begin
   case APic of
@@ -262,6 +267,7 @@ begin
     raise ENikError.CreateFmt('Unsupported TPicMode ordinal: %d', [Ord(APic)]);
   end;
 end;
+{$pop}
 
 function MapManifestWarnings(const AWarn: TWarningsConfig): TCompileWarnings;
 begin
@@ -289,6 +295,7 @@ begin
   end;
 end;
 
+{$push}{$warn 6018 off}
 function ResolveTargetArtifactKind(ARole: TProjectTargetRole; AManifestKind: TManifestKind): TCompileArtifactKind;
 begin
   case ARole of
@@ -307,6 +314,7 @@ begin
     raise ENikError.CreateFmt('Unsupported TProjectTargetRole ordinal: %d', [Ord(ARole)]);
   end;
 end;
+{$pop}
 
 function ResolveUnitOutputDir(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk): string;
 var

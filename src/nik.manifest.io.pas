@@ -1064,6 +1064,7 @@ begin
   end;
 end;
 
+{$push}{$warn 6018 off}
 procedure ParseOverlayNode(AMap: TYamlNode; AKind: TManifestKind; AScope: TOverlayScope;
   const AContextPrefix, AManifestPath: string; out AOverlay: TManifestOverlay);
 var
@@ -1204,6 +1205,7 @@ begin
     ParseDependenciesSection(Sec, AContextPrefix + '.dependencies', AManifestPath, AOverlay.Dependencies);
   end;
 end;
+{$pop}
 
 { Parses 'targets': selectors are stored in canonical form, selectors that only differ in case or alias are
   rejected, and 'toolchain.target' is not allowed (it picks the SDK, whose target selects these overlays). }

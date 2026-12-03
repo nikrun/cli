@@ -43,6 +43,7 @@ implementation
 uses
   nik.types, nik.paths;
 
+{$push}{$warn 6018 off}
 function SeverityToString(ASev: TDiagSeverity): string;
 begin
   case ASev of
@@ -55,6 +56,7 @@ begin
     raise ENikError.CreateFmt('Unsupported TDiagSeverity ordinal: %d', [Ord(ASev)]);
   end;
 end;
+{$pop}
 
 function DiagnosticsToJson(const Diags: TCompilerDiagnosticArray): TJSONArray;
 var
@@ -258,6 +260,7 @@ begin
   end;
 end;
 
+{$push}{$warn 6018 off}
 function ParseFpcCompilerOutput(const ARawOutput, ABaseDir: string): TParsedCompilerOutput;
 var
   SL: TStringList;
@@ -302,5 +305,6 @@ begin
     SL.Free;
   end;
 end;
+{$pop}
 
 end.

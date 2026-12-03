@@ -350,6 +350,7 @@ begin
   Result := 0;
 end;
 
+{$push}{$warn 6018 off}
 function SdkUpdateHandler(Context: TCommandContext): Integer;
 var
   I, J, UpdatedCount, UpToDateCount: Integer;
@@ -447,6 +448,7 @@ begin
 
   Result := 0;
 end;
+{$pop}
 
 function SdkJson(const Sdk: TInstalledSdk): TJSONObject;
 begin
