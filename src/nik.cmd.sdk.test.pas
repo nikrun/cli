@@ -21,6 +21,7 @@ type
     procedure TestArgumentsAndFlags;
     procedure TestUpdatesAreDetectedPerVersionAndTarget;
     procedure TestNoIndexMeansNoUpdates;
+    procedure TestTheNewestBuildIsReported;
     procedure TestPathStatus;
   end;
 
@@ -175,6 +176,38 @@ begin
   AssertEquals('', Updates[0]);
   AssertEquals('', Updates[1]);
   AssertEquals('no SDKs, no entries', 0, Length(DetectSdkUpdates(nil, Default(TSdkIndex))));
+end;
+
+procedure TSdkCommandTests.TestTheNewestBuildIsReported;
+
+  function Built(const Entry: TRemoteSdkEntry; const BuiltAt: string): TRemoteSdkEntry;
+  begin
+    Result := Entry;
+    Result.BuiltAtUtc := BuiltAt;
+  end;
+
+var
+  Sdks: TInstalledSdkArray;
+  Index: TSdkIndex;
+  Updates: TSdkUpdateCommits;
+begin
+  SetLength(Sdks, 3);
+  Sdks[0] := Installed('a', '3.3.1', 'x86_64-linux', 'aaaaaaaa');
+  Sdks[1] := Installed('b', '3.3.1', 'x86_64-win64', 'bbbbbbbb');
+  Sdks[2] := Installed('c', '3.3.1', 'aarch64-linux', 'cccccccc');
+  Index := Default(TSdkIndex);
+  SetLength(Index.Sdks, 6);
+  Index.Sdks[0] := Built(Remote('a-old', '3.3.1', 'x86_64-linux', '11111111'), '2026-01-01T00:00:00Z');
+  Index.Sdks[1] := Built(Remote('a-new', '3.3.1', 'x86_64-linux', '22222222'), '2026-06-01T00:00:00Z');
+  Index.Sdks[2] := Built(Remote('a-mid', '3.3.1', 'x86_64-linux', '33333333'), '2026-03-01T00:00:00Z');
+  Index.Sdks[3] := Built(Remote('b-old', '3.3.1', 'x86_64-win64', '44444444'), '2026-01-01T00:00:00Z');
+  Index.Sdks[4] := Built(Remote('b', '3.3.1', 'x86_64-win64', 'bbbbbbbb'), '2026-06-01T00:00:00Z');
+  Index.Sdks[5] := Remote('c-new', '3.3.1', 'aarch64-linux', '55555555');
+
+  Updates := DetectSdkUpdates(Sdks, Index);
+  AssertEquals('the newest of several builds', '22222222', Updates[0]);
+  AssertEquals('an older build is no update of the newest', '', Updates[1]);
+  AssertEquals('without build times the entry still counts', '55555555', Updates[2]);
 end;
 
 procedure TSdkCommandTests.TestPathStatus;

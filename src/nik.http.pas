@@ -331,10 +331,27 @@ begin
 end;
 {$ENDIF}
 
+// The file's bytes unchanged, as the remote download returns them.
+function ReadFileBytes(const Path: string): string;
+var
+  Stream: TFileStream;
+  Raw: RawByteString;
+begin
+  Raw := '';
+  Stream := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
+  try
+    SetLength(Raw, Stream.Size);
+    if Stream.Size > 0 then
+      Stream.ReadBuffer(Raw[1], Stream.Size);
+  finally
+    Stream.Free;
+  end;
+  Result := string(Raw);
+end;
+
 function HttpGetText(const AUrl: string): string;
 var
   LocalPath: string;
-  SL: TStringList;
 {$IFDEF WINDOWS}
   MS: TMemoryStream;
   Raw: RawByteString;
@@ -346,14 +363,7 @@ begin
   begin
     if not FileExists(LocalPath) then
       raise ENikError.CreateFmt('File not found: %s', [LocalPath]);
-    SL := TStringList.Create;
-    try
-      SL.LoadFromFile(LocalPath);
-      Result := SL.Text;
-    finally
-      SL.Free;
-    end;
-    Exit;
+    Exit(ReadFileBytes(LocalPath));
   end;
 
 {$IFDEF WINDOWS}
@@ -375,13 +385,7 @@ begin
   TmpFile := JoinPath(GetNikrunCacheDir, Format('http-get-%d-%d.tmp', [GetProcessID, GetTickCount64]));
   try
     UnixDownloadToFile(AUrl, TmpFile, False);
-    SL := TStringList.Create;
-    try
-      SL.LoadFromFile(TmpFile);
-      Result := SL.Text;
-    finally
-      SL.Free;
-    end;
+    Result := ReadFileBytes(TmpFile);
   finally
     if FileExists(TmpFile) then
       DeleteFile(TmpFile);

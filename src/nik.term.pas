@@ -245,6 +245,9 @@ begin
 end;
 
 function FormatByteSize(Bytes: Int64): string;
+const
+  // A value that one decimal rounds to 1024.0 is shown in the next unit.
+  RoundsToNextUnit = 1023.95;
 var
   Fmt: TFormatSettings;
 begin
@@ -252,9 +255,9 @@ begin
   Fmt.DecimalSeparator := '.';
   if Bytes < 1024 then
     Result := IntToStr(Bytes) + ' B'
-  else if Bytes < 1024 * 1024 then
+  else if Bytes / 1024.0 < RoundsToNextUnit then
     Result := FormatFloat('0.0', Bytes / 1024.0, Fmt) + ' KB'
-  else if Bytes < Int64(1024) * 1024 * 1024 then
+  else if Bytes / (1024.0 * 1024.0) < RoundsToNextUnit then
     Result := FormatFloat('0.0', Bytes / (1024.0 * 1024.0), Fmt) + ' MB'
   else
     Result := FormatFloat('0.00', Bytes / (1024.0 * 1024.0 * 1024.0), Fmt) + ' GB';

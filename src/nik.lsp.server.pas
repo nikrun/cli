@@ -15,6 +15,10 @@ const
   LSP_CHANGE_DEBOUNCE_MS = 250;
   LSP_ASYNC_POLL_MS      = 15;
 
+{ True when Executable is the `nik` binary, which the server starts to refresh the SDK index in the
+  background. A program that embeds the server (such as a test runner) is never started again. }
+function CanRefreshSdkIndexWith(const Executable: string): Boolean;
+
 type
   TNikQueuedValidation = record
     NormalizedKey: string;
@@ -185,6 +189,13 @@ begin
   FreeAndNil(FSdkIndexRefreshProc);
 end;
 
+function CanRefreshSdkIndexWith(const Executable: string): Boolean;
+begin
+  Result := (Executable <> '') and
+            SameText(ChangeFileExt(ExtractFileName(Executable), ''), 'nik') and
+            FileExists(Executable);
+end;
+
 procedure TNikPascalLspServer.MaybeStartBackgroundSdkIndexRefresh;
 const
   MIN_REFRESH_RETRY_INTERVAL_MS = 300000; // 5 minutes between background attempts
@@ -207,7 +218,7 @@ begin
     Exit;
 
   SelfExe := ParamStr(0);
-  if (SelfExe = '') or (not FileExists(SelfExe)) then
+  if not CanRefreshSdkIndexWith(SelfExe) then
     Exit;
 
   FLastSdkIndexRefreshAttemptMs := NowMs;

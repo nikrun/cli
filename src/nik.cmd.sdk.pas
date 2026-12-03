@@ -12,8 +12,9 @@ procedure AddSdkCommand(Root: TCommand);
 type
   TSdkUpdateCommits = array of string;
 
-{ For each installed SDK the commit (or, without one, the sdkId) of a different build of the same FPC
-  version and target in Index, or '' when there is none: the 'update available' column of `nik sdk list`. }
+{ For each installed SDK the commit (or, without one, the sdkId) of the newest build of the same FPC
+  version and target in Index when that is a different build, or '' otherwise: the 'update available'
+  column of `nik sdk list`. }
 function DetectSdkUpdates(const Sdks: TInstalledSdkArray; const Index: TSdkIndex): TSdkUpdateCommits;
 { APath followed by [OK] or [MISSING], as `nik sdk info` lists the SDK files. }
 function FormatPathStatus(const APath: string; AIsDir: Boolean): string;
@@ -47,7 +48,7 @@ function DetectSdkUpdates(const Sdks: TInstalledSdkArray; const Index: TSdkIndex
 var
   Single: TInstalledSdkArray;
   Matched: TInstalledSdk;
-  I, J: Integer;
+  I, J, Newest: Integer;
   UpdAvail: Boolean;
 begin
   Result := nil;
@@ -56,17 +57,23 @@ begin
   SetLength(Single, 1);
   for I := 0 to High(Sdks) do
   begin
-    Single[0] := Sdks[I];
+    // The newest build of the same version and target (latest builtAtUtc, ISO 8601 UTC; on a tie the
+    // first entry). Only that one counts: an older build in the index is no update.
+    Newest := -1;
     for J := 0 to High(Index.Sdks) do
       if SameText(Index.Sdks[J].FpcVersion, Sdks[I].Manifest.FpcVersion) and
          SameText(Index.Sdks[J].TargetTriplet, Sdks[I].Manifest.TargetTriplet) and
-         MatchRemoteSdkInstallState(Single, Index.Sdks[J], Matched, UpdAvail) and UpdAvail then
-      begin
-        Result[I] := Index.Sdks[J].GitCommit;
-        if Result[I] = '' then
-          Result[I] := Index.Sdks[J].SdkId;
-        Break;
-      end;
+         ((Newest < 0) or (CompareStr(Index.Sdks[J].BuiltAtUtc, Index.Sdks[Newest].BuiltAtUtc) > 0)) then
+        Newest := J;
+    if Newest < 0 then
+      Continue;
+    Single[0] := Sdks[I];
+    if MatchRemoteSdkInstallState(Single, Index.Sdks[Newest], Matched, UpdAvail) and UpdAvail then
+    begin
+      Result[I] := Index.Sdks[Newest].GitCommit;
+      if Result[I] = '' then
+        Result[I] := Index.Sdks[Newest].SdkId;
+    end;
   end;
 end;
 

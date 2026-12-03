@@ -125,39 +125,9 @@ begin
   end;
 end;
 
-function NeedsYamlQuoting(const S: string): Boolean;
-var
-  I: Integer;
-  Ch: Char;
-  Lower: string;
-begin
-  if S = '' then
-    Exit(True);
-  if (S[1] = ' ') or (S[Length(S)] = ' ') then
-    Exit(True);
-
-  Lower := LowerCase(S);
-  if (Lower = 'true') or (Lower = 'false') or (Lower = 'null') or (Lower = '~') or
-     (Lower = 'yes') or (Lower = 'no') or (Lower = 'on') or (Lower = 'off') then
-    Exit(True);
-
-  // Strings starting with YAML indicators or looking purely numeric/version-like where quoting avoids ambiguity
-  if S[1] in ['''', '"', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '%', '@', '`', '-', '?', ':'] then
-    Exit(True);
-
-  for I := 1 to Length(S) do
-  begin
-    Ch := S[I];
-    if (Ch < #32) or (Ch in [':', '#', '[', ']', '{', '}', ',']) then
-      Exit(True);
-  end;
-
-  Result := False;
-end;
-
 function FormatYamlScalar(const S: string; AForceQuote: Boolean = False): string;
 begin
-  if (not AForceQuote) and (not NeedsYamlQuoting(S)) then
+  if (not AForceQuote) and YamlPlainScalarSafe(S) then
     Exit(S);
   Result := YamlQuoteDouble(S);
 end;
@@ -179,7 +149,8 @@ begin
   begin
     if I > 0 then
       Result := Result + ', ';
-    Result := Result + FormatYamlScalar(AItems[I]);
+    // Inside [...] the flow indicators end a plain scalar.
+    Result := Result + FormatYamlScalar(AItems[I], LastDelimiter(',[]{}', AItems[I]) > 0);
   end;
   Result := Result + ']';
 end;

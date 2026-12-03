@@ -75,6 +75,9 @@ begin
   AssertEquals('17.2 MB', FormatByteSize(Round(17.2 * 1024 * 1024)));
   AssertEquals('1.00 GB', FormatByteSize(Int64(1024) * 1024 * 1024));
   AssertEquals('5.50 GB', FormatByteSize(Int64(5632) * 1024 * 1024));
+  AssertEquals('rounding up to 1024 switches the unit', '1.0 MB', FormatByteSize(1048575));
+  AssertEquals('1023.9 KB', FormatByteSize(1048524));
+  AssertEquals('1.00 GB', FormatByteSize(Int64(1024) * 1024 * 1024 - 1));
 end;
 
 procedure TTermTests.TestByteSizesIgnoreTheLocale;

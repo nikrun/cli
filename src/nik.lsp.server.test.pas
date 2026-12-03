@@ -17,6 +17,11 @@ type
     procedure TestFindTargetIndex;
   end;
 
+  TSdkIndexRefreshTests = class(TTestCase)
+  published
+    procedure TestOnlyNikIsStartedForTheRefresh;
+  end;
+
   TLspSessionTests = class(TTestCase)
   private
     FRoot: string;
@@ -60,6 +65,33 @@ begin
     AssertEquals('keys are compared as normalized', -1, Report.FindTargetIndex('C:/p/B.pas'));
   finally
     Report.Free;
+  end;
+end;
+
+{ TSdkIndexRefreshTests }
+
+procedure TSdkIndexRefreshTests.TestOnlyNikIsStartedForTheRefresh;
+var
+  Dir, Nik, Runner: string;
+begin
+  Dir := UniqueTempDir('nik-unit-lsp-refresh');
+  EnsureDirExists(Dir);
+  try
+    {$IFDEF WINDOWS}
+    Nik := JoinPath(Dir, 'NIK.EXE');
+    Runner := JoinPath(Dir, 'nik.lsp.server.test.exe');
+    {$ELSE}
+    Nik := JoinPath(Dir, 'nik');
+    Runner := JoinPath(Dir, 'nik.lsp.server.test');
+    {$ENDIF}
+    WriteFileTextUtf8(Nik, 'x');
+    WriteFileTextUtf8(Runner, 'x');
+    AssertTrue('the nik binary', CanRefreshSdkIndexWith(Nik));
+    AssertFalse('a program that embeds the server', CanRefreshSdkIndexWith(Runner));
+    AssertFalse('a missing file', CanRefreshSdkIndexWith(JoinPath(JoinPath(Dir, 'gone'), ExtractFileName(Nik))));
+    AssertFalse('no path', CanRefreshSdkIndexWith(''));
+  finally
+    DeleteDirectoryRecursive(Dir);
   end;
 end;
 
@@ -346,5 +378,6 @@ end;
 
 initialization
   RegisterTest(TDiagReportTests);
+  RegisterTest(TSdkIndexRefreshTests);
   RegisterTest(TLspSessionTests);
 end.

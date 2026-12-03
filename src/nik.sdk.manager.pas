@@ -59,6 +59,10 @@ implementation
 uses
   nik.platform, nik.paths, nik.fs, nik.term, nik.sha256, nik.http, nik.archive, nik.sdk.config;
 
+const
+  // Suffix of an SDK directory moved aside by an update ('<sdkId>.old-<pid>-<tick>').
+  SDK_REPLACED_DIR_MARKER = '.old-';
+
 function BuildTargetTripletFilter(const ATargetOs, ATargetCpu: string): string;
 var
   EffOs, EffCpu: string;
@@ -154,6 +158,9 @@ begin
         if (Rec.Attr and faDirectory) = 0 then
           Continue;
         if (Length(Rec.Name) > 0) and (Rec.Name[1] = '.') then
+          Continue;
+        // A replaced SDK that SwapInSdkDirectory could not delete.
+        if Pos(SDK_REPLACED_DIR_MARKER, Rec.Name) > 0 then
           Continue;
 
         CandidateDir := JoinPath(SdksDir, Rec.Name);
@@ -580,7 +587,7 @@ begin
     Exit;
   end;
 
-  OldDir := Format('%s.old-%d-%d', [ADestDir, GetProcessID, GetTickCount64]);
+  OldDir := Format('%s%s%d-%d', [ADestDir, SDK_REPLACED_DIR_MARKER, GetProcessID, GetTickCount64]);
   MoveDirectoryAtomic(ADestDir, OldDir);
   try
     MoveDirectoryAtomic(ANewDir, ADestDir);
@@ -594,7 +601,7 @@ begin
   try
     DeleteDirectoryRecursive(OldDir);
   except
-    // The new SDK is installed; a leftover hidden '.old-' directory is harmless (never listed).
+    // The new SDK is installed; a leftover '.old-' directory is harmless (never listed).
     on E: Exception do ;
   end;
 end;

@@ -43,6 +43,7 @@ type
   published
     procedure TestNoSdksInAnEmptyHome;
     procedure TestListIsSortedAndSkipsBrokenEntries;
+    procedure TestListSkipsLeftoverOfAReplacedSdk;
     procedure TestResolveInstalledSdk;
     procedure TestRequireInstalledSdkErrors;
     procedure TestDetectInstalledHostVersion;
@@ -376,6 +377,20 @@ begin
   AssertEquals('newest build of a version first', 'a-331-newer', List[1].Manifest.SdkId);
   AssertEquals('b-331-older', List[2].Manifest.SdkId);
   AssertEquals(JoinPath(GetNikrunSdksDir, 'z-322'), List[0].InstallPath);
+end;
+
+procedure TSdkStoreTests.TestListSkipsLeftoverOfAReplacedSdk;
+var
+  List: TInstalledSdkArray;
+begin
+  // An update moves the old SDK aside as '<sdkId>.old-<pid>-<tick>'; when deleting it fails, it stays.
+  InstallFake('host-331', '3.3.1', GetHostOs, GetHostCpu, 'bbbb', '2026-06-01T00:00:00Z');
+  BuildSdkDir(JoinPath(GetNikrunSdksDir, 'host-331.old-4711-123456'), 'host-331', '3.3.1', GetHostOs, GetHostCpu,
+    'aaaa', '2026-01-01T00:00:00Z');
+
+  List := ListInstalledSdks;
+  AssertEquals('the leftover is not listed', 1, Length(List));
+  AssertEquals(JoinPath(GetNikrunSdksDir, 'host-331'), List[0].InstallPath);
 end;
 
 procedure TSdkStoreTests.TestResolveInstalledSdk;

@@ -32,6 +32,7 @@ type
     procedure TearDown; override;
   published
     procedure TestGetTextOfLocalFile;
+    procedure TestGetTextOfLocalFileKeepsTheBytes;
     procedure TestGetTextOfMissingFile;
     procedure TestDownloadCopiesLocalFile;
     procedure TestDownloadOfMissingFile;
@@ -40,7 +41,7 @@ type
 implementation
 
 uses
-  nik.types, nik.paths, nik.fs, nik.http, nik.testkit;
+  Classes, nik.types, nik.paths, nik.fs, nik.http, nik.testkit;
 
 function TFileUrlTests.LocalPath(const Url: string): string;
 begin
@@ -156,6 +157,27 @@ begin
     Trim(HttpGetText(FileUrl(Path))));
   AssertEquals('percent-encoded file:// URL', '{"schemaVersion":1,"sdks":[]}',
     Trim(HttpGetText(StringReplace(FileUrl(Path), ' ', '%20', [rfReplaceAll]))));
+end;
+
+procedure TLocalTransferTests.TestGetTextOfLocalFileKeepsTheBytes;
+const
+  Content = 'line 1'#10'line 2'#13#10'line 3';
+var
+  Path: string;
+  Stream: TFileStream;
+begin
+  Path := JoinPath(FDir, 'index.json');
+  Stream := TFileStream.Create(Path, fmCreate);
+  try
+    Stream.WriteBuffer(Content[1], Length(Content));
+  finally
+    Stream.Free;
+  end;
+  AssertEquals('no line break added, none converted', Content, HttpGetText(Path));
+
+  Stream := TFileStream.Create(Path, fmCreate);
+  Stream.Free;
+  AssertEquals('an empty file', '', HttpGetText(Path));
 end;
 
 procedure TLocalTransferTests.TestGetTextOfMissingFile;

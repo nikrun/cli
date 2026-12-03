@@ -97,6 +97,10 @@ begin
   AssertEquals('objfpc', Parsed.Base.Build.Mode);
   AssertEquals(1, Length(Parsed.Base.Build.UnitPaths));
   AssertEquals('src', Parsed.Base.Build.UnitPaths[0]);
+
+  Parsed := ReadBack(RenderInitializedManifestYaml(mkProgram, 'true', 'src/on.pas', '3.2.2',
+    False, Default(TParsedTemplate)));
+  AssertEquals('a name that reads like a boolean', 'true', Parsed.Base.Name);
 end;
 
 const
@@ -151,12 +155,15 @@ end;
 procedure TInitManifestTests.TestManifestKeepsTemplateSettings;
 var
   Template: TParsedTemplate;
+  Yaml: string;
   Parsed: TParsedManifest;
   Build: TBuildOverlay;
   Dep: TDependencySpec;
 begin
   Template := ParseTemplateText(RichTemplate, 'c:\home\template.yaml');
-  Parsed := ReadBack(RenderInitializedManifestYaml(mkProgram, 'tools', 'src/tools.pas', '3.3.1', True, Template));
+  Yaml := RenderInitializedManifestYaml(mkProgram, 'tools', 'src/tools.pas', '3.3.1', True, Template);
+  AssertTrue('a URL is written plain, as in nik.lock: ' + Yaml, Pos('url: https://github.com/acme/mono', Yaml) > 0);
+  Parsed := ReadBack(Yaml);
 
   AssertEquals('0.2.0', Parsed.Base.Version);
   AssertEquals('Tools: parse # and more', Parsed.Base.Description);
@@ -191,6 +198,7 @@ begin
   AssertTrue(Dep.Kind = dskLocalPath);
   AssertEquals('./libs/local', Dep.Path);
   Dep := FindDependency(Parsed.Base.Dependencies, 'sub');
+  AssertEquals('https://github.com/acme/mono', Dep.Url);
   AssertEquals('main', Dep.Branch);
   AssertEquals('pkgs/sub', Dep.Subpath);
 
