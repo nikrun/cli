@@ -1,0 +1,612 @@
+unit nik.dap.session;
+
+{$mode objfpc}{$H+}
+
+{ Connects nikrun.dap.server (TDapServer) with the Lazarus TDebuggerIntf host
+  (nik.dap.host) and DWARF source path resolver (nik.dap.paths). }
+interface
+
+uses
+  SysUtils, Classes, Contnrs,
+  nikrun.rpc.types, nikrun.rpc.transport,
+  nikrun.dap.types, nikrun.dap.server,
+  nik.types, nik.dap.paths, nik.dap.host;
+
+type
+  TNikFrameHandle = record
+    ThreadId: Integer;
+    FrameIndex: Integer;
+  end;
+
+  TNikVarHandleKind = (
+    nvhLocalsScope,
+    nvhWatchData,
+    nvhLazyWatchExpr
+  );
+
+  TNikVarHandle = record
+    Kind: TNikVarHandleKind;
+    ThreadId: Integer;
+    FrameIndex: Integer;
+    WatchData: TNikWatchData;
+    EvalExpr: string;
+  end;
+
+  TNikDapSession = class(TDapServer)
+  private
+    FManifestOverride: string;
+    FDefaultProfile: string;
+    FPathResolver: TNikDapPathResolver;
+    FHost: TNikDapHost;
+    FLaunchArgs: TDapLaunchArgs;
+    FLaunched: Boolean;
+    FConfigurationDone: Boolean;
+    FExecutionStarted: Boolean;
+    FActiveThreadId: Integer;
+
+    FFrameHandles: array of TNikFrameHandle;
+    FVarHandles: array of TNikVarHandle;
+    FOwnedWatchTrees: TObjectList;
+
+    procedure ClearPauseHandles;
+    function AllocFrameHandle(ThreadId, FrameIdx: Integer): Integer;
+    function FindFrameHandle(FrameId: Integer; out ThreadId, FrameIdx: Integer): Boolean;
+    function AllocLocalsScopeHandle(ThreadId, FrameIdx: Integer): Integer;
+    function AllocWatchDataHandle(ThreadId, FrameIdx: Integer; WatchData: TNikWatchData;
+      const EvalExpr: string): Integer;
+    function AllocLazyExprHandle(ThreadId, FrameIdx: Integer; const EvalExpr: string): Integer;
+    procedure WatchDataToChildren(ThreadId, FrameIdx: Integer; WatchData: TNikWatchData;
+      const ParentEval: string; out Vars: TDapVariableArray);
+    procedure MaybeStartExecution;
+
+    // Host callbacks
+    procedure HandleHostPaused(Reason: TDapStoppedReason; ThreadId: Integer;
+      const HitBpIds: TDapIntArray; const StopText: string);
+    procedure HandleHostTerminated(TargetExitCode: Integer; const ErrMsg: string);
+    procedure HandleHostOutput(const TextChunk: string);
+    procedure HandleHostLog(const Msg: string);
+  protected
+    procedure ConfigureCapabilities(const Args: TDapInitializeArgs;
+      var Caps: TDapCapabilities); override;
+    function GetIdleTickTimeoutMs: Integer; override;
+    procedure DoIdleTick; override;
+
+    procedure DoLaunch(const Args: TDapLaunchArgs); override;
+    procedure DoConfigurationDone; override;
+    function DoSetBreakpoints(const Args: TDapSetBreakpointsArgs): TDapBreakpointArray; override;
+    procedure DoSetExceptionBreakpoints(const Args: TDapSetExceptionBreakpointsArgs); override;
+    function DoThreads: TDapThreadArray; override;
+    function DoStackTrace(const Args: TDapStackTraceArgs): TDapStackTraceResult; override;
+    function DoScopes(FrameId: Integer): TDapScopeArray; override;
+    function DoVariables(const Args: TDapVariablesArgs): TDapVariableArray; override;
+    function DoEvaluate(const Args: TDapEvaluateArgs): TDapEvaluateResult; override;
+    function DoContinue(const Args: TDapStepArgs): Boolean; override;
+    procedure DoNext(const Args: TDapStepArgs); override;
+    procedure DoStepIn(const Args: TDapStepArgs); override;
+    procedure DoStepOut(const Args: TDapStepArgs); override;
+    procedure DoPause(const Args: TDapStepArgs); override;
+    procedure DoTerminate; override;
+    procedure DoDisconnect(const Args: TDapDisconnectArgs); override;
+  public
+    constructor Create(WireTransport: TRpcTransport;
+      const ManifestOverridePath, DefaultProfileName: string;
+      OwnsWireTransport: Boolean = True);
+    destructor Destroy; override;
+  end;
+
+implementation
+
+uses
+  nik.paths;
+
+constructor TNikDapSession.Create(WireTransport: TRpcTransport;
+  const ManifestOverridePath, DefaultProfileName: string;
+  OwnsWireTransport: Boolean);
+begin
+  inherited Create(WireTransport, OwnsWireTransport);
+  FManifestOverride := Trim(ManifestOverridePath);
+  FDefaultProfile := Trim(DefaultProfileName);
+  if FDefaultProfile = '' then
+    FDefaultProfile := 'debug';
+  FActiveThreadId := 1;
+  FPathResolver := TNikDapPathResolver.Create;
+  FOwnedWatchTrees := TObjectList.Create(True);
+  FHost := TNikDapHost.Create;
+  FHost.OnPaused := @HandleHostPaused;
+  FHost.OnTerminated := @HandleHostTerminated;
+  FHost.OnTargetOutput := @HandleHostOutput;
+  FHost.OnLog := @HandleHostLog;
+end;
+
+destructor TNikDapSession.Destroy;
+begin
+  ClearPauseHandles;
+  FreeAndNil(FHost);
+  FreeAndNil(FOwnedWatchTrees);
+  FreeAndNil(FPathResolver);
+  inherited Destroy;
+end;
+
+procedure TNikDapSession.ClearPauseHandles;
+begin
+  FFrameHandles := nil;
+  FVarHandles := nil;
+  if FOwnedWatchTrees <> nil then
+    FOwnedWatchTrees.Clear;
+end;
+
+function TNikDapSession.AllocFrameHandle(ThreadId, FrameIdx: Integer): Integer;
+var
+  N: Integer;
+begin
+  N := Length(FFrameHandles);
+  SetLength(FFrameHandles, N + 1);
+  FFrameHandles[N].ThreadId := ThreadId;
+  FFrameHandles[N].FrameIndex := FrameIdx;
+  Result := N + 1;
+end;
+
+function TNikDapSession.FindFrameHandle(FrameId: Integer;
+  out ThreadId, FrameIdx: Integer): Boolean;
+begin
+  if (FrameId >= 1) and (FrameId <= Length(FFrameHandles)) then
+  begin
+    ThreadId := FFrameHandles[FrameId - 1].ThreadId;
+    FrameIdx := FFrameHandles[FrameId - 1].FrameIndex;
+    Result := True;
+  end
+  else
+  begin
+    ThreadId := FActiveThreadId;
+    FrameIdx := 0;
+    Result := False;
+  end;
+end;
+
+function TNikDapSession.AllocLocalsScopeHandle(ThreadId, FrameIdx: Integer): Integer;
+var
+  N: Integer;
+begin
+  N := Length(FVarHandles);
+  SetLength(FVarHandles, N + 1);
+  FVarHandles[N].Kind := nvhLocalsScope;
+  FVarHandles[N].ThreadId := ThreadId;
+  FVarHandles[N].FrameIndex := FrameIdx;
+  FVarHandles[N].WatchData := nil;
+  FVarHandles[N].EvalExpr := '';
+  Result := N + 1;
+end;
+
+function TNikDapSession.AllocWatchDataHandle(ThreadId, FrameIdx: Integer;
+  WatchData: TNikWatchData; const EvalExpr: string): Integer;
+var
+  N: Integer;
+begin
+  N := Length(FVarHandles);
+  SetLength(FVarHandles, N + 1);
+  FVarHandles[N].Kind := nvhWatchData;
+  FVarHandles[N].ThreadId := ThreadId;
+  FVarHandles[N].FrameIndex := FrameIdx;
+  FVarHandles[N].WatchData := WatchData;
+  FVarHandles[N].EvalExpr := EvalExpr;
+  Result := N + 1;
+end;
+
+function TNikDapSession.AllocLazyExprHandle(ThreadId, FrameIdx: Integer;
+  const EvalExpr: string): Integer;
+var
+  N: Integer;
+begin
+  N := Length(FVarHandles);
+  SetLength(FVarHandles, N + 1);
+  FVarHandles[N].Kind := nvhLazyWatchExpr;
+  FVarHandles[N].ThreadId := ThreadId;
+  FVarHandles[N].FrameIndex := FrameIdx;
+  FVarHandles[N].WatchData := nil;
+  FVarHandles[N].EvalExpr := EvalExpr;
+  Result := N + 1;
+end;
+
+procedure TNikDapSession.ConfigureCapabilities(const Args: TDapInitializeArgs;
+  var Caps: TDapCapabilities);
+begin
+  Caps.SupportsConfigurationDoneRequest := True;
+  Caps.SupportsConditionalBreakpoints := True;
+  Caps.SupportsHitConditionalBreakpoints := True;
+  Caps.SupportsEvaluateForHovers := True;
+  Caps.SupportsTerminateRequest := True;
+  SetLength(Caps.ExceptionBreakpointFilters, 1);
+  Caps.ExceptionBreakpointFilters[0] := TDapExceptionBreakpointsFilter.Create(
+    'raised', 'Raised Pascal Exceptions', False, False,
+    'Pause when an Object Pascal exception is raised');
+end;
+
+function TNikDapSession.GetIdleTickTimeoutMs: Integer;
+begin
+  if FLaunched or FHost.IsRunningOrPaused then
+    Result := 15
+  else
+    Result := -1;
+end;
+
+procedure TNikDapSession.DoIdleTick;
+begin
+  FHost.PumpAndDrainEvents(0);
+end;
+
+procedure TNikDapSession.MaybeStartExecution;
+begin
+  if FLaunched and FConfigurationDone and (not FExecutionStarted) then
+  begin
+    FExecutionStarted := True;
+    FHost.StartExecution(FLaunchArgs.StopOnEntry);
+    FHost.PumpAndDrainEvents(0);
+  end;
+end;
+
+procedure TNikDapSession.DoLaunch(const Args: TDapLaunchArgs);
+var
+  ExePath, EffProfile, EffCwd: string;
+begin
+  ClearPauseHandles;
+  FLaunchArgs := Args;
+  FExecutionStarted := False;
+
+  EffProfile := Trim(Args.Profile);
+  if EffProfile = '' then
+    EffProfile := FDefaultProfile;
+
+  EffCwd := Trim(Args.Cwd);
+  ExePath := Trim(Args.ProgramPath);
+  if ExePath <> '' then
+  begin
+    if (EffCwd <> '') and (not IsAbsolutePath(ExePath)) then
+      ExePath := ResolveRelativePath(EffCwd, ExePath)
+    else
+      ExePath := ExpandFileName(NormalizeNativeSeparators(ExePath));
+    FPathResolver.ConfigureFromContext(FManifestOverride, EffProfile, ExePath, EffCwd);
+  end
+  else
+  begin
+    FPathResolver.ConfigureFromContext(FManifestOverride, EffProfile, '', EffCwd);
+    ExePath := FPathResolver.ResolvedProgramPath;
+  end;
+
+  if ExePath = '' then
+    raise EDapProtocolError.Create(DAP_ERR_LAUNCH_FAILED,
+      'Missing "program" in launch configuration and could not resolve target binary from nik.yaml.');
+  if not FileExists(ExePath) then
+    raise EDapProtocolError.Create(DAP_ERR_LAUNCH_FAILED,
+      'Executable to debug not found: ' + ExePath + ' (build the project first with nik build).');
+
+  if EffCwd = '' then
+  begin
+    if FPathResolver.ProjectDir <> '' then
+      EffCwd := FPathResolver.ProjectDir
+    else
+      EffCwd := ExtractFileDir(ExePath);
+  end;
+
+  FHost.LaunchConfigure(ExePath, Args.Args, EffCwd, Args.EnvKeys, Args.EnvValues);
+  FLaunched := True;
+  MaybeStartExecution;
+end;
+
+procedure TNikDapSession.DoConfigurationDone;
+begin
+  FConfigurationDone := True;
+  MaybeStartExecution;
+end;
+
+function TNikDapSession.DoSetBreakpoints(const Args: TDapSetBreakpointsArgs): TDapBreakpointArray;
+var
+  EditorKey, DbgSrc: string;
+begin
+  EditorKey := FPathResolver.NormalizeEditorPath(Args.Source.Path);
+  if EditorKey = '' then
+    EditorKey := Args.Source.Path;
+  DbgSrc := FPathResolver.ToDebuggerSourcePath(EditorKey);
+  if DbgSrc = '' then
+    DbgSrc := EditorKey;
+  Result := FHost.SetFileBreakpoints(EditorKey, DbgSrc, Args.Breakpoints);
+end;
+
+procedure TNikDapSession.DoSetExceptionBreakpoints(const Args: TDapSetExceptionBreakpointsArgs);
+var
+  I: Integer;
+  ShouldBreak: Boolean;
+begin
+  ShouldBreak := False;
+  for I := 0 to High(Args.Filters) do
+  begin
+    if SameText(Args.Filters[I], 'raised') or SameText(Args.Filters[I], 'all') then
+    begin
+      ShouldBreak := True;
+      Break;
+    end;
+  end;
+  FHost.BreakOnExceptions := ShouldBreak;
+end;
+
+function TNikDapSession.DoThreads: TDapThreadArray;
+var
+  ActiveTid: Integer;
+begin
+  Result := FHost.QueryThreads(ActiveTid);
+  if ActiveTid > 0 then
+    FActiveThreadId := ActiveTid;
+end;
+
+function TNikDapSession.DoStackTrace(const Args: TDapStackTraceArgs): TDapStackTraceResult;
+var
+  Frames: TNikHostFrameArray;
+  TotalCount, I, Tid: Integer;
+  ResolvedSrc: string;
+begin
+  Result := Default(TDapStackTraceResult);
+  Tid := Args.ThreadId;
+  if Tid <= 0 then
+    Tid := FActiveThreadId;
+
+  Frames := FHost.QueryCallStack(Tid, Args.StartFrame, Args.Levels, TotalCount);
+  Result.HasTotalFrames := True;
+  Result.TotalFrames := TotalCount;
+  SetLength(Result.StackFrames, Length(Frames));
+
+  for I := 0 to High(Frames) do
+  begin
+    Result.StackFrames[I] := Default(TDapStackFrame);
+    Result.StackFrames[I].Id := AllocFrameHandle(Tid, Frames[I].Index);
+    Result.StackFrames[I].Name := Frames[I].FuncName;
+    Result.StackFrames[I].Line := Frames[I].Line;
+    Result.StackFrames[I].Column := 1;
+    if Frames[I].Address <> 0 then
+      Result.StackFrames[I].InstructionPointerReference :=
+        Format('0x%x', [Frames[I].Address]);
+
+    ResolvedSrc := FPathResolver.ResolveDwarfSource(Frames[I].SrcFile, Frames[I].FullSrcFile);
+    if ResolvedSrc <> '' then
+    begin
+      Result.StackFrames[I].HasSource := True;
+      Result.StackFrames[I].Source := TDapSource.FromPath(ResolvedSrc);
+    end;
+  end;
+end;
+
+function TNikDapSession.DoScopes(FrameId: Integer): TDapScopeArray;
+var
+  Tid, FrameIdx: Integer;
+begin
+  FindFrameHandle(FrameId, Tid, FrameIdx);
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := Default(TDapScope);
+  Result[0].Name := 'Locals';
+  Result[0].PresentationHint := 'locals';
+  Result[0].VariablesReference := AllocLocalsScopeHandle(Tid, FrameIdx);
+  Result[0].Expensive := False;
+end;
+
+procedure TNikDapSession.WatchDataToChildren(ThreadId, FrameIdx: Integer;
+  WatchData: TNikWatchData; const ParentEval: string; out Vars: TDapVariableArray);
+var
+  ChildNames, ChildEvalNames: TStringArray;
+  ChildItems: TObjectList;
+  ChildObj: TNikWatchData;
+  I: Integer;
+begin
+  Vars := nil;
+  if WatchData = nil then
+    Exit;
+
+  WatchData.CollectChildren(ParentEval, ChildNames, ChildEvalNames, ChildItems);
+  try
+    SetLength(Vars, ChildItems.Count);
+    for I := 0 to ChildItems.Count - 1 do
+    begin
+      ChildObj := TNikWatchData(ChildItems[I]);
+      Vars[I] := Default(TDapVariable);
+      Vars[I].Name := ChildNames[I];
+      Vars[I].Value := ChildObj.FormatValue;
+      Vars[I].TypeName := ChildObj.TypeName;
+      Vars[I].EvaluateName := ChildEvalNames[I];
+      if ChildObj.HasChildren then
+        Vars[I].VariablesReference := AllocWatchDataHandle(
+          ThreadId, FrameIdx, ChildObj, ChildEvalNames[I]);
+    end;
+  finally
+    ChildItems.Free;
+  end;
+end;
+
+{$push}{$warn 6018 off}
+function TNikDapSession.DoVariables(const Args: TDapVariablesArgs): TDapVariableArray;
+var
+  H: TNikVarHandle;
+  Names: TStringArray;
+  Values: TObjectList;
+  Data, EvalObj: TNikWatchData;
+  I, StartIdx, SliceLen: Integer;
+  ErrText: string;
+begin
+  Result := nil;
+  if (Args.VariablesReference < 1) or (Args.VariablesReference > Length(FVarHandles)) then
+    Exit;
+
+  H := FVarHandles[Args.VariablesReference - 1];
+  case H.Kind of
+    nvhLocalsScope:
+      begin
+        FHost.QueryLocals(H.ThreadId, H.FrameIndex, Names, Values);
+        FOwnedWatchTrees.Add(Values);
+        SetLength(Result, Length(Names));
+        for I := 0 to High(Names) do
+        begin
+          Data := TNikWatchData(Values[I]);
+          Result[I] := Default(TDapVariable);
+          Result[I].Name := Names[I];
+          Result[I].Value := Data.FormatValue;
+          Result[I].TypeName := Data.TypeName;
+          Result[I].EvaluateName := Names[I];
+          if Data.HasChildren then
+            Result[I].VariablesReference := AllocWatchDataHandle(
+              H.ThreadId, H.FrameIndex, Data, Names[I])
+          {$IFDEF DARWIN}
+          else if Data.IsUnexpandedPrePrintedStruct then
+            Result[I].VariablesReference := AllocLazyExprHandle(
+              H.ThreadId, H.FrameIndex, Names[I])
+          {$ENDIF}
+          ;
+        end;
+      end;
+    nvhWatchData:
+      WatchDataToChildren(H.ThreadId, H.FrameIndex, H.WatchData, H.EvalExpr, Result);
+    nvhLazyWatchExpr:
+      begin
+        EvalObj := FHost.EvaluateWatch(H.EvalExpr, H.ThreadId, H.FrameIndex, ErrText);
+        if EvalObj <> nil then
+        begin
+          FOwnedWatchTrees.Add(EvalObj);
+          WatchDataToChildren(H.ThreadId, H.FrameIndex, EvalObj, H.EvalExpr, Result);
+        end;
+      end;
+  else
+    raise EDapProtocolError.Create(DAP_ERR_INVALID_ARGS,
+      Format('Unsupported variable handle kind: %d', [Ord(H.Kind)]));
+  end;
+
+  if (Args.StartIndex > 0) or ((Args.Count > 0) and (Args.StartIndex + Args.Count < Length(Result))) then
+  begin
+    StartIdx := Args.StartIndex;
+    if StartIdx < 0 then
+      StartIdx := 0;
+    if StartIdx >= Length(Result) then
+      Exit(nil);
+    if Args.Count > 0 then
+    begin
+      SliceLen := Args.Count;
+      if StartIdx + SliceLen > Length(Result) then
+        SliceLen := Length(Result) - StartIdx;
+    end
+    else
+      SliceLen := Length(Result) - StartIdx;
+    Result := Copy(Result, StartIdx, SliceLen);
+  end;
+end;
+{$pop}
+
+function TNikDapSession.DoEvaluate(const Args: TDapEvaluateArgs): TDapEvaluateResult;
+var
+  Tid, FrameIdx: Integer;
+  WatchObj: TNikWatchData;
+  ErrText: string;
+begin
+  if Args.HasFrameId then
+    FindFrameHandle(Args.FrameId, Tid, FrameIdx)
+  else
+  begin
+    Tid := FActiveThreadId;
+    FrameIdx := 0;
+  end;
+
+  WatchObj := FHost.EvaluateWatch(Args.Expression, Tid, FrameIdx, ErrText);
+  if ErrText <> '' then
+  begin
+    FreeAndNil(WatchObj);
+    raise EDapProtocolError.Create(DAP_ERR_EVALUATE_FAILED, ErrText);
+  end;
+  if WatchObj = nil then
+    raise EDapProtocolError.Create(DAP_ERR_EVALUATE_FAILED,
+      'Unable to evaluate expression: ' + Args.Expression);
+
+  FOwnedWatchTrees.Add(WatchObj);
+  Result := Default(TDapEvaluateResult);
+  Result.ResultText := WatchObj.FormatValue;
+  Result.TypeName := WatchObj.TypeName;
+  if WatchObj.HasChildren then
+    Result.VariablesReference := AllocWatchDataHandle(Tid, FrameIdx, WatchObj, Args.Expression);
+end;
+
+function TNikDapSession.DoContinue(const Args: TDapStepArgs): Boolean;
+begin
+  ClearPauseHandles;
+  FHost.ContinueExecution;
+  Result := True;
+end;
+
+procedure TNikDapSession.DoNext(const Args: TDapStepArgs);
+begin
+  ClearPauseHandles;
+  FHost.StepOver;
+end;
+
+procedure TNikDapSession.DoStepIn(const Args: TDapStepArgs);
+begin
+  ClearPauseHandles;
+  FHost.StepInto;
+end;
+
+procedure TNikDapSession.DoStepOut(const Args: TDapStepArgs);
+begin
+  ClearPauseHandles;
+  FHost.StepOut;
+end;
+
+procedure TNikDapSession.DoPause(const Args: TDapStepArgs);
+begin
+  FHost.PauseExecution;
+end;
+
+procedure TNikDapSession.DoTerminate;
+begin
+  ClearPauseHandles;
+  FHost.StopExecution;
+  FExecutionStarted := False;
+end;
+
+procedure TNikDapSession.DoDisconnect(const Args: TDapDisconnectArgs);
+begin
+  ClearPauseHandles;
+  FHost.StopExecution;
+  FExecutionStarted := False;
+end;
+
+procedure TNikDapSession.HandleHostPaused(Reason: TDapStoppedReason; ThreadId: Integer;
+  const HitBpIds: TDapIntArray; const StopText: string);
+var
+  Body: TDapStoppedEventBody;
+begin
+  ClearPauseHandles;
+  FActiveThreadId := ThreadId;
+  Body := Default(TDapStoppedEventBody);
+  Body.Reason := Reason;
+  Body.HasThreadId := True;
+  Body.ThreadId := ThreadId;
+  Body.AllThreadsStopped := True;
+  Body.Text := StopText;
+  Body.HitBreakpointIds := Copy(HitBpIds);
+  SendStoppedEvent(Body);
+end;
+
+procedure TNikDapSession.HandleHostTerminated(TargetExitCode: Integer; const ErrMsg: string);
+begin
+  ClearPauseHandles;
+  FExecutionStarted := False;
+  if ErrMsg <> '' then
+    SendOutputText(docStderr, ErrMsg + LineEnding);
+  SendExitedEvent(TargetExitCode);
+  SendTerminatedEvent(False);
+end;
+
+procedure TNikDapSession.HandleHostOutput(const TextChunk: string);
+begin
+  if TextChunk <> '' then
+    SendOutputText(docStdout, TextChunk);
+end;
+
+procedure TNikDapSession.HandleHostLog(const Msg: string);
+begin
+  Log(Msg);
+end;
+
+end.

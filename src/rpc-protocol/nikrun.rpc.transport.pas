@@ -249,6 +249,10 @@ begin
       raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR, 'Incomplete JSON-RPC header block.');
     end;
 
+    if (not SawAnyHeader) and (Length(Line) >= 3) and
+       (Line[1] = #$EF) and (Line[2] = #$BB) and (Line[3] = #$BF) then
+      Delete(Line, 1, 3);
+
     // Ignore leading blank lines before headers if any
     if (Line = '') and (not SawAnyHeader) then
       Continue;

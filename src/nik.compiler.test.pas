@@ -398,9 +398,9 @@ begin
   AssertEquals('-g-', DebugArgs('none', False));
   AssertEquals('-gl', DebugArgs('lineinfo', False));
   AssertEquals('-gl -gs', DebugArgs('stabs', False));
-  AssertEquals('-gl -gw2', DebugArgs('dwarf2', False));
-  AssertEquals('-gl -gw3', DebugArgs('dwarf3', False));
-  AssertEquals('-gl -gw2 -Xg', DebugArgs('external', False));
+  AssertEquals('-gl -gw2 -godwarfsets', DebugArgs('dwarf2', False));
+  AssertEquals('-gl -gw3 -godwarfsets', DebugArgs('dwarf3', False));
+  AssertEquals('-gl -gw2 -godwarfsets -Xg', DebugArgs('external', False));
   AssertEquals('an unknown value adds nothing', '', DebugArgs('dwarf9', False));
   AssertEquals('heaptrc needs line info', '-g- -gh -gl', DebugArgs('none', True));
 end;

@@ -1,0 +1,2117 @@
+unit nik.dap.host;
+
+{$mode objfpc}{$H+}
+{$INTERFACES CORBA}
+
+{ Headless Lazarus Level-2 (TDebuggerIntf / LazDebuggerIntf) host adapter for 'nik dap'.
+  Selects TFpDebugDebugger natively on Windows/Linux and TFpLldbDebugger (+ /usr/bin/lldb
+  process control with fpdebug DWARF evaluation) on macOS, using LCL nogui. }
+interface
+
+uses
+  Classes, SysUtils, Types, Contnrs, Maps,
+  DbgIntfBaseTypes, DbgIntfDebuggerBase,
+  LazDebuggerIntf, LazDebuggerIntfBaseTypes, LazDebuggerIntfFloatTypes,
+  LazDebuggerValueConverter, LazDebuggerTemplate,
+  nikrun.dap.types, nik.types;
+
+type
+  TNikWatchKind = (
+    nwkUnset, nwkPrePrinted, nwkString, nwkWideString, nwkChar,
+    nwkInt, nwkUInt, nwkPtr, nwkFloat, nwkBool, nwkEnum, nwkSet,
+    nwkStruct, nwkArray, nwkProc, nwkMemDump, nwkError
+  );
+
+  { Structured value node populated by Lazarus backends via IDbgWatchDataIntf. }
+  TNikWatchData = class(TObject, IDbgWatchDataIntf)
+  private
+    FKind: TNikWatchKind;
+    FTypeName: string;
+    FText: string;
+    FAddr: TDBGPtr;
+    FStructType: TLzDbgStructType;
+    FArrayType: TLzDbgArrayType;
+    FTotalCount: Integer;
+    FLowIdx: Integer;
+    FDeref: TNikWatchData;
+    FPCharString: TNikWatchData;
+    FAncestor: TNikWatchData;
+    FProtoElem: TNikWatchData;
+    FFieldNames: TStringList;
+    FFields: TObjectList;
+    FElements: TObjectList;
+    function IsPascalStringPtr: Boolean;
+    function FormatSummary(Depth: Integer): string;
+  public
+    constructor Create;
+    destructor Destroy; override;
+
+    // IDbgWatchDataIntf
+    procedure CreatePrePrinted(Val: string);
+    procedure CreateString(Val: string);
+    procedure CreateWideString(Val: WideString);
+    procedure CreateCharValue(CharValue: QWord; ByteSize: Integer = 0);
+    procedure CreateNumValue(NumValue: QWord; Signed: Boolean; ByteSize: Integer = 0);
+    procedure CreatePointerValue(AddrValue: TDBGPtr);
+    procedure CreateFloatValue(FloatValue: Single); overload;
+    procedure CreateFloatValue(FloatValue: Double); overload;
+    procedure CreateFloatValue(FloatValue: TDbgExtended); overload;
+    procedure CreateFloatValue(FloatValue: Extended; Precission: TLzDbgFloatPrecission); overload;
+    procedure CreateBoolValue(OrdBoolValue: QWord; ByteSize: Integer = 0);
+    procedure CreateEnumValue(NumValue: QWord; Name: string; ByteSize: Integer = 0;
+      IsEnumIdent: Boolean = False);
+    procedure CreateSetValue(const Names: TStringDynArray);
+    function CreateVariantValue(Name: string = '';
+      Visibility: TLzDbgFieldVisibility = dfvUnknown): IDbgWatchDataIntf;
+    function CreateProcedure(Val: TDBGPtr; IsFunction: Boolean; Loc, Desc: string): IDbgWatchDataIntf;
+    function CreateProcedureRef(Val: TDBGPtr; IsFunction: Boolean; Loc, Desc: string): IDbgWatchDataIntf;
+    function CreateArrayValue(ArrayType: TLzDbgArrayType; TotalCount: Integer = 0;
+      LowIdx: Integer = 0): IDbgWatchDataIntf;
+    procedure CreateStructure(StructType: TLzDbgStructType; DataAddress: TDBGPtr = 0);
+    function CreateValueHandlerResult(ValueHandler: ILazDbgValueConverterIntf): IDbgWatchDataIntf;
+    procedure CreateMemDump(Val: RawByteString);
+    procedure CreateError(Val: string; ErrorKind: TLzDbgErrorKind = dekUnknown);
+    function SetPCharShouldBeStringValue: IDbgWatchDataIntf;
+    procedure SetTypeName(TypeStr: string);
+    procedure SetDataAddress(Addr: TDBGPtr);
+    function SetDerefData: IDbgWatchDataIntf;
+    function SetNextArrayData: IDbgWatchDataIntf;
+    function SetAnchestor(TypeStr: string): IDbgWatchDataIntf;
+    function AddField(FieldName: string; Visibility: TLzDbgFieldVisibility;
+      Flags: TLzDbgFieldFlags): IDbgWatchDataIntf;
+
+    function FormatValue: string;
+    function HasChildren: Boolean;
+    function IsUnexpandedPrePrintedStruct: Boolean;
+    procedure CollectChildren(const ParentEvalName: string;
+      out Names, EvalNames: TStringArray; out Items: TObjectList);
+
+    property Kind: TNikWatchKind read FKind;
+    property TypeName: string read FTypeName;
+    property RawText: string read FText;
+    property FieldNames: TStringList read FFieldNames;
+    property Fields: TObjectList read FFields;
+    property Elements: TObjectList read FElements;
+  end;
+
+  TNikWatchReq = class(specialize TDbgDataRequestTemplate<TObject, IDbgWatchValueIntf>, IDbgWatchValueIntf)
+  private
+    FExpr: string;
+    FThreadId: Integer;
+    FStackFrame: Integer;
+    FFlags: TWatcheEvaluateFlags;
+    FValidity: TDebuggerDataState;
+    FData: TNikWatchData;
+    FDone: Boolean;
+  protected
+    procedure DoEndUpdating; override;
+    function ResData: IDbgWatchDataIntf;
+    function GetEvaluateFlags: TWatcheEvaluateFlags;
+    function GetDbgValConverter: ILazDbgValueConvertSelectorIntf;
+    function GetExpression: string;
+    function GetFirstIndexOffs: Int64;
+    function GetRepeatCount: Integer;
+    function GetStackFrame: Integer;
+    function GetThreadId: Integer;
+    function GetValidity: TDebuggerDataState;
+    {$push}{$warn 5066 off}
+    procedure SetTypeInfo(Val: TDBGTypeBase);
+    {$pop}
+    procedure SetValidity(NewValidity: TDebuggerDataState);
+  public
+    constructor Create(const Expr: string; ThreadId, StackFrame: Integer;
+      Flags: TWatcheEvaluateFlags = [defClassAutoCast, defExtraDepth]);
+    destructor Destroy; override;
+    function TakeData: TNikWatchData;
+    property Data: TNikWatchData read FData;
+    property Done: Boolean read FDone;
+    property Validity: TDebuggerDataState read FValidity;
+  end;
+
+  TNikLocalsReq = class(specialize TDbgDataRequestTemplate<TObject, IDbgLocalsListIntf>, IDbgLocalsListIntf)
+  private
+    FThreadId: Integer;
+    FStackFrame: Integer;
+    FValidity: TDebuggerDataState;
+    FNames: TStringList;
+    FValues: TObjectList;
+    FDone: Boolean;
+  protected
+    procedure DoEndUpdating; override;
+    function Add(Name: string): IDbgWatchDataIntf;
+    function GetStackFrame: Integer;
+    function GetThreadId: Integer;
+    procedure SetValidity(NewValidity: TDebuggerDataState);
+  public
+    constructor Create(ThreadId, StackFrame: Integer);
+    destructor Destroy; override;
+    procedure ExtractValues(out OutNames: TStringArray; out OutValues: TObjectList);
+    property Names: TStringList read FNames;
+    property Values: TObjectList read FValues;
+    property Done: Boolean read FDone;
+    property Validity: TDebuggerDataState read FValidity;
+  end;
+
+  TNikThreads = class(TThreads)
+  private
+    FValidity: TDebuggerDataState;
+  public
+    procedure Clear; override;
+    procedure SetValidity(NewValidity: TDebuggerDataState); override;
+    property Validity: TDebuggerDataState read FValidity;
+  end;
+
+  TNikThreadsMonitor = class(TThreadsMonitor)
+  protected
+    function CreateThreads: TThreads; override;
+  end;
+
+  TNikCallStackEntry = class(TCallStackEntry)
+  private
+    FSource: string;
+    FFullSource: string;
+  protected
+    function GetSource: string; override;
+  public
+    procedure Init(const EntryAddress: TDbgPtr; const EntryArgs: TStrings;
+      const FuncName: string; const FileName, FullName: string;
+      const LineNo: Integer; NewState: TDebuggerDataState = ddsValid); override;
+    procedure InitFromIndex(Idx: Integer);
+    property FullSource: string read FFullSource;
+  end;
+
+  TNikCallStack = class(TCallStackBase)
+  private
+    FEntries: TMap;
+    FCount: Integer;
+    FCountValidity: TDebuggerDataState;
+    FLowestUnknown: Integer;
+    FHighestUnknown: Integer;
+    FEntriesUpdated: Boolean;
+  protected
+    function GetEntryBase(FrameIdx: Integer): TCallStackEntry; override;
+    function GetCount: Integer; override;
+    procedure SetCount(NewCount: Integer); override;
+    function GetRawEntries: TMap; override;
+    function GetLowestUnknown: Integer; override;
+    function GetHighestUnknown: Integer; override;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Clear;
+    procedure PrepareSlots(MaxFrames: Integer);
+    function AllPreparedResolved: Boolean;
+    procedure PrepareRange(StartIdx, FrameCount: Integer); override;
+    procedure DoEntriesCreated; override;
+    procedure DoEntriesUpdated; override;
+    procedure SetCountValidity(NewValidity: TDebuggerDataState); override;
+    procedure SetHasAtLeastCountInfo(NewValidity: TDebuggerDataState; MinCount: Integer = -1); override;
+    function CountLimited(MaxLimit: Integer): Integer; override;
+    property CountValidity: TDebuggerDataState read FCountValidity write FCountValidity;
+    property EntriesUpdated: Boolean read FEntriesUpdated;
+  end;
+
+  TNikCallStackList = class(TCallStackList)
+  protected
+    function NewEntryForThread(const ThreadId: Integer): TCallStackBase; override;
+  end;
+
+  TNikCallStackMonitor = class(TCallStackMonitor)
+  protected
+    function CreateCallStackList: TCallStackList; override;
+  end;
+
+  TNikRegistersMonitor = class;
+
+  TNikRegisters = class(TRegisters)
+  private
+    FMonitor: TNikRegistersMonitor;
+  public
+    function Count: Integer; override;
+  end;
+
+  TNikRegistersList = class(TRegistersList)
+  private
+    FMonitor: TNikRegistersMonitor;
+  protected
+    function CreateEntry(ThrId, FrameIdx: Integer): TRegisters; override;
+  end;
+
+  TNikRegistersMonitor = class(TRegistersMonitor)
+  protected
+    function CreateRegistersList: TRegistersList; override;
+    procedure RequestData(Regs: TRegisters);
+    procedure DoStateEnterPause; override;
+    procedure DoStateLeavePause; override;
+  end;
+
+  TNikWatchesMonitor = class(specialize TWatchesMonitorClassTemplate<TObject>);
+  TNikLocalsMonitor = class(specialize TLocalsMonitorClassTemplate<TObject>);
+
+  TNikHostFrameInfo = record
+    Index: Integer;
+    FuncName: string;
+    SrcFile: string;
+    FullSrcFile: string;
+    Line: Integer;
+    Address: QWord;
+  end;
+  TNikHostFrameArray = array of TNikHostFrameInfo;
+
+  TNikHostBreakpointSpec = record
+    EditorKey: string;
+    DbgSource: string;
+    Specs: TDapSourceBreakpointArray;
+    AssignedIds: TDapIntArray;
+    BackendBps: array of TDBGBreakPoint;
+  end;
+
+  TNikPausedEvent = procedure(Reason: TDapStoppedReason; ThreadId: Integer;
+    const HitBpIds: TDapIntArray; const StopText: string) of object;
+  TNikTerminatedEvent = procedure(TargetExitCode: Integer; const ErrMsg: string) of object;
+  TNikTargetOutputEvent = procedure(const TextChunk: string) of object;
+  TNikHostLogEvent = procedure(const Msg: string) of object;
+
+  { Drives TFpDebugDebugger (Win/Linux) or TFpLldbDebugger (macOS) for DAP sessions. }
+  TNikDapHost = class
+  private
+    FDbg: TDebuggerIntf;
+    FThrMon: TNikThreadsMonitor;
+    FCSMon: TNikCallStackMonitor;
+    FWMon: TNikWatchesMonitor;
+    FLMon: TNikLocalsMonitor;
+    FRegMon: TNikRegistersMonitor;
+
+    FNextBpId: Integer;
+    FFileBreakpoints: array of TNikHostBreakpointSpec;
+    FBreakOnExceptions: Boolean;
+    FExecutionStarted: Boolean;
+    FStopDeliveredForPause: Boolean;
+    FTerminatedDelivered: Boolean;
+    FPausePending: Boolean;
+    FTerminatePending: Boolean;
+    FInSyncRequest: Integer;
+
+    FRequestedStopReason: TDapStoppedReason;
+    FPendingStopReason: TDapStoppedReason;
+    FHasPendingEventReason: Boolean;
+    FPendingHitBpIds: TDapIntArray;
+    FPendingStopText: string;
+    FLastErrorMsg: string;
+    FOutputQueue: TStringList;
+
+    FOnPaused: TNikPausedEvent;
+    FOnTerminated: TNikTerminatedEvent;
+    FOnTargetOutput: TNikTargetOutputEvent;
+    FOnLog: TNikHostLogEvent;
+
+    procedure EnsureBackendCleared;
+    function FindFileBpIndex(const EditorKey: string): Integer;
+    procedure ApplyFileBreakpointsToBackend(Idx: Integer);
+    function LookupBreakpointId(const Bp: TBaseBreakPoint): Integer;
+    function ResolveActiveThreadId: Integer;
+    procedure EnqueueOutput(const TextChunk: string);
+    procedure FlushOutputQueue;
+
+    // DebuggerIntf event callbacks
+    procedure HandleStateChange(DebuggerObj: TDebuggerIntf; OldState: TDBGState);
+    procedure HandleBreakpointHit(DebuggerObj: TDebuggerIntf; Bp: TBaseBreakPoint;
+      var CanContinue: Boolean);
+    procedure HandleException(Sender: TObject; const ExceptionType: TDBGExceptionType;
+      const ExceptionClass: string; const ExceptionLocation: TDBGLocationRec;
+      const ExceptionText: string; out ContinueExec: Boolean);
+    procedure HandleOutput(Sender: TObject; const TextChunk: string);
+    procedure HandleDbgOutput(Sender: TObject; const TextChunk: string);
+    function HandleFeedback(Sender: TObject; const TextStr, InfoStr: string;
+      FeedbackType: TDBGFeedbackType; Buttons: TDBGFeedbackResults): TDBGFeedbackResult;
+    procedure HandleCurrent(Sender: TObject; const Location: TDBGLocationRec);
+  public
+    constructor Create;
+    destructor Destroy; override;
+
+    procedure PumpDebugger(TimeoutMs: Cardinal);
+    procedure PumpAndDrainEvents(TimeoutMs: Cardinal);
+
+    procedure LaunchConfigure(const ExePath: string; const ProgArgs: TStringArray;
+      const WorkDir: string; const EnvKeys, EnvValues: TStringArray);
+    procedure StartExecution(StopOnEntry: Boolean);
+
+    function SetFileBreakpoints(const EditorKey, DbgSource: string;
+      const Specs: TDapSourceBreakpointArray): TDapBreakpointArray;
+
+    procedure ContinueExecution;
+    procedure StepOver;
+    procedure StepInto;
+    procedure StepOut;
+    procedure PauseExecution;
+    procedure StopExecution;
+
+    function QueryThreads(out ActiveThreadId: Integer): TDapThreadArray;
+    function QueryCallStack(ThreadId, StartFrame, Levels: Integer;
+      out TotalCount: Integer): TNikHostFrameArray;
+    procedure QueryLocals(ThreadId, FrameIdx: Integer;
+      out OutNames: TStringArray; out OutValues: TObjectList);
+    function EvaluateWatch(const Expr: string; ThreadId, FrameIdx: Integer;
+      out ErrText: string): TNikWatchData;
+
+    function IsRunningOrPaused: Boolean;
+    function IsPaused: Boolean;
+
+    property BreakOnExceptions: Boolean read FBreakOnExceptions write FBreakOnExceptions;
+    property OnPaused: TNikPausedEvent read FOnPaused write FOnPaused;
+    property OnTerminated: TNikTerminatedEvent read FOnTerminated write FOnTerminated;
+    property OnTargetOutput: TNikTargetOutputEvent read FOnTargetOutput write FOnTargetOutput;
+    property OnLog: TNikHostLogEvent read FOnLog write FOnLog;
+  end;
+
+function FormatDebuggerArgs(const ProgArgs: TStringArray): string;
+
+implementation
+
+uses
+  Interfaces, Forms, TypInfo,
+  {$IFDEF DARWIN}
+  LldbDebugger, FpLldbDebugger,
+  {$ELSE}
+  FpDebugDebugger,
+  {$ENDIF}
+  nik.paths;
+
+var
+  GWidgetSetInitialized: Boolean = False;
+
+procedure EnsureWidgetSetInitialized;
+begin
+  if not GWidgetSetInitialized then
+  begin
+    Application.Initialize;
+    GWidgetSetInitialized := True;
+  end;
+end;
+
+function IsInternalFieldName(const Name: string): Boolean;
+begin
+  Result := (Length(Name) >= 6) and SameText(Copy(Name, 1, 6), '_vptr$');
+end;
+
+function FormatDebuggerArgs(const ProgArgs: TStringArray): string;
+var
+  I, J: Integer;
+  Item, Quoted: string;
+  NeedsQuote: Boolean;
+begin
+  Result := '';
+  for I := 0 to High(ProgArgs) do
+  begin
+    Item := ProgArgs[I];
+    NeedsQuote := (Item = '') or (Pos(' ', Item) > 0) or (Pos(#9, Item) > 0) or
+      (Pos('"', Item) > 0);
+    if NeedsQuote then
+    begin
+      Quoted := '"';
+      for J := 1 to Length(Item) do
+      begin
+        if Item[J] = '"' then
+          Quoted := Quoted + '\"'
+        else
+          Quoted := Quoted + Item[J];
+      end;
+      Quoted := Quoted + '"';
+      Item := Quoted;
+    end;
+    if I > 0 then
+      Result := Result + ' ';
+    Result := Result + Item;
+  end;
+end;
+
+{$IFDEF DARWIN}
+function ResolveLldbExecutable: string;
+begin
+  if FileExists('/usr/bin/lldb') then
+    Exit('/usr/bin/lldb');
+  if FileExists('/Library/Developer/CommandLineTools/usr/bin/lldb') then
+    Exit('/Library/Developer/CommandLineTools/usr/bin/lldb');
+  Result := FindExecutableInPath('lldb');
+  if Result = '' then
+    raise ENikError.Create('Cannot debug on macOS: lldb binary was not found (install Xcode Command Line Tools).');
+end;
+{$ENDIF}
+
+{ TNikWatchData }
+
+constructor TNikWatchData.Create;
+begin
+  inherited Create;
+  FFieldNames := TStringList.Create;
+  FFields := TObjectList.Create(True);
+  FElements := TObjectList.Create(True);
+end;
+
+destructor TNikWatchData.Destroy;
+begin
+  FDeref.Free;
+  FPCharString.Free;
+  FAncestor.Free;
+  FProtoElem.Free;
+  FFields.Free;
+  FFieldNames.Free;
+  FElements.Free;
+  inherited Destroy;
+end;
+
+function TNikWatchData.IsPascalStringPtr: Boolean;
+begin
+  Result := (FKind = nwkPtr) and (
+    SameText(FTypeName, 'ANSISTRING') or
+    SameText(FTypeName, 'SHORTSTRING') or
+    SameText(FTypeName, 'UNICODESTRING') or
+    SameText(FTypeName, 'WIDESTRING') or
+    SameText(FTypeName, 'STRING') or
+    (FPCharString <> nil)
+  );
+end;
+
+procedure TNikWatchData.CreatePrePrinted(Val: string);
+begin
+  FKind := nwkPrePrinted;
+  FText := Val;
+end;
+
+procedure TNikWatchData.CreateString(Val: string);
+begin
+  FKind := nwkString;
+  FText := Val;
+end;
+
+procedure TNikWatchData.CreateWideString(Val: WideString);
+begin
+  FKind := nwkWideString;
+  FText := UTF8Encode(Val);
+end;
+
+procedure TNikWatchData.CreateCharValue(CharValue: QWord; ByteSize: Integer);
+begin
+  FKind := nwkChar;
+  if (CharValue >= 32) and (CharValue <= 126) then
+    FText := '''' + Chr(Byte(CharValue)) + ''''
+  else
+    FText := '#' + IntToStr(CharValue);
+end;
+
+procedure TNikWatchData.CreateNumValue(NumValue: QWord; Signed: Boolean; ByteSize: Integer);
+begin
+  if Signed then
+  begin
+    FKind := nwkInt;
+    case ByteSize of
+      1: FText := IntToStr(ShortInt(NumValue));
+      2: FText := IntToStr(SmallInt(NumValue));
+      4: FText := IntToStr(LongInt(NumValue));
+    else
+      FText := IntToStr(Int64(NumValue));
+    end;
+  end
+  else
+  begin
+    FKind := nwkUInt;
+    FText := UIntToStr(NumValue);
+  end;
+end;
+
+procedure TNikWatchData.CreatePointerValue(AddrValue: TDBGPtr);
+begin
+  FKind := nwkPtr;
+  FAddr := AddrValue;
+  if AddrValue = 0 then
+    FText := 'nil'
+  else
+    FText := '$' + IntToHex(AddrValue, SizeOf(Pointer) * 2);
+end;
+
+procedure TNikWatchData.CreateFloatValue(FloatValue: Single);
+begin
+  FKind := nwkFloat;
+  FText := FloatToStr(FloatValue);
+end;
+
+procedure TNikWatchData.CreateFloatValue(FloatValue: Double);
+begin
+  FKind := nwkFloat;
+  FText := FloatToStr(FloatValue);
+end;
+
+procedure TNikWatchData.CreateFloatValue(FloatValue: TDbgExtended);
+var
+  D: Double;
+begin
+  FKind := nwkFloat;
+  D := FloatValue;
+  FText := FloatToStr(D);
+end;
+
+procedure TNikWatchData.CreateFloatValue(FloatValue: Extended; Precission: TLzDbgFloatPrecission);
+begin
+  FKind := nwkFloat;
+  FText := FloatToStr(FloatValue);
+end;
+
+procedure TNikWatchData.CreateBoolValue(OrdBoolValue: QWord; ByteSize: Integer);
+begin
+  FKind := nwkBool;
+  if OrdBoolValue = 0 then
+    FText := 'False'
+  else
+    FText := 'True';
+end;
+
+procedure TNikWatchData.CreateEnumValue(NumValue: QWord; Name: string; ByteSize: Integer;
+  IsEnumIdent: Boolean);
+begin
+  FKind := nwkEnum;
+  if Name <> '' then
+    FText := Name
+  else
+    FText := UIntToStr(NumValue);
+end;
+
+procedure TNikWatchData.CreateSetValue(const Names: TStringDynArray);
+var
+  I: Integer;
+begin
+  FKind := nwkSet;
+  FText := '[';
+  for I := 0 to High(Names) do
+  begin
+    if I > 0 then
+      FText := FText + ', ';
+    FText := FText + Names[I];
+  end;
+  FText := FText + ']';
+end;
+
+function TNikWatchData.CreateVariantValue(Name: string;
+  Visibility: TLzDbgFieldVisibility): IDbgWatchDataIntf;
+begin
+  Result := AddField(Name, Visibility, []);
+end;
+
+function TNikWatchData.CreateProcedure(Val: TDBGPtr; IsFunction: Boolean;
+  Loc, Desc: string): IDbgWatchDataIntf;
+begin
+  FKind := nwkProc;
+  FAddr := Val;
+  FText := Desc;
+  Result := Self;
+end;
+
+function TNikWatchData.CreateProcedureRef(Val: TDBGPtr; IsFunction: Boolean;
+  Loc, Desc: string): IDbgWatchDataIntf;
+begin
+  Result := CreateProcedure(Val, IsFunction, Loc, Desc);
+end;
+
+function TNikWatchData.CreateArrayValue(ArrayType: TLzDbgArrayType; TotalCount: Integer;
+  LowIdx: Integer): IDbgWatchDataIntf;
+begin
+  FKind := nwkArray;
+  FArrayType := ArrayType;
+  FTotalCount := TotalCount;
+  FLowIdx := LowIdx;
+  if FProtoElem = nil then
+    FProtoElem := TNikWatchData.Create;
+  Result := FProtoElem;
+end;
+
+procedure TNikWatchData.CreateStructure(StructType: TLzDbgStructType; DataAddress: TDBGPtr);
+begin
+  FKind := nwkStruct;
+  FStructType := StructType;
+  FAddr := DataAddress;
+end;
+
+function TNikWatchData.CreateValueHandlerResult(ValueHandler: ILazDbgValueConverterIntf): IDbgWatchDataIntf;
+begin
+  Result := Self;
+end;
+
+procedure TNikWatchData.CreateMemDump(Val: RawByteString);
+begin
+  FKind := nwkMemDump;
+  FText := '<memdump ' + IntToStr(Length(Val)) + ' bytes>';
+end;
+
+procedure TNikWatchData.CreateError(Val: string; ErrorKind: TLzDbgErrorKind);
+begin
+  FKind := nwkError;
+  FText := '<error: ' + Val + '>';
+end;
+
+function TNikWatchData.SetPCharShouldBeStringValue: IDbgWatchDataIntf;
+begin
+  if FPCharString = nil then
+    FPCharString := TNikWatchData.Create;
+  Result := FPCharString;
+end;
+
+procedure TNikWatchData.SetTypeName(TypeStr: string);
+begin
+  FTypeName := TypeStr;
+end;
+
+procedure TNikWatchData.SetDataAddress(Addr: TDBGPtr);
+begin
+  FAddr := Addr;
+end;
+
+function TNikWatchData.SetDerefData: IDbgWatchDataIntf;
+begin
+  if FDeref = nil then
+    FDeref := TNikWatchData.Create;
+  Result := FDeref;
+end;
+
+function TNikWatchData.SetNextArrayData: IDbgWatchDataIntf;
+var
+  Elem: TNikWatchData;
+begin
+  Elem := TNikWatchData.Create;
+  FElements.Add(Elem);
+  Result := Elem;
+end;
+
+function TNikWatchData.SetAnchestor(TypeStr: string): IDbgWatchDataIntf;
+begin
+  if FAncestor = nil then
+  begin
+    FAncestor := TNikWatchData.Create;
+    FAncestor.SetTypeName(TypeStr);
+  end;
+  Result := FAncestor;
+end;
+
+function TNikWatchData.AddField(FieldName: string; Visibility: TLzDbgFieldVisibility;
+  Flags: TLzDbgFieldFlags): IDbgWatchDataIntf;
+var
+  Child: TNikWatchData;
+begin
+  Child := TNikWatchData.Create;
+  FFieldNames.Add(FieldName);
+  FFields.Add(Child);
+  Result := Child;
+end;
+
+function TNikWatchData.FormatSummary(Depth: Integer): string;
+var
+  I, Limit: Integer;
+  Parts: string;
+  Anc: TNikWatchData;
+begin
+  if Depth > 3 then
+    Exit('...');
+
+  case FKind of
+    nwkString, nwkWideString:
+      Result := '''' + FText + '''';
+    nwkStruct:
+      begin
+        if (FStructType = dstClass) and (FAddr = 0) then
+          Exit('nil');
+        Parts := '';
+        for I := 0 to FFields.Count - 1 do
+        begin
+          if IsInternalFieldName(FFieldNames[I]) then
+            Continue;
+          if Parts <> '' then
+            Parts := Parts + '; ';
+          Parts := Parts + FFieldNames[I] + ' = ' + TNikWatchData(FFields[I]).FormatSummary(Depth + 1);
+        end;
+        Anc := FAncestor;
+        while Anc <> nil do
+        begin
+          for I := 0 to Anc.Fields.Count - 1 do
+          begin
+            if IsInternalFieldName(Anc.FieldNames[I]) then
+              Continue;
+            if Parts <> '' then
+              Parts := Parts + '; ';
+            Parts := Parts + Anc.FieldNames[I] + ' = ' + TNikWatchData(Anc.Fields[I]).FormatSummary(Depth + 1);
+          end;
+          Anc := Anc.FAncestor;
+        end;
+        Result := FTypeName + '(' + Parts + ')';
+      end;
+    nwkArray:
+      begin
+        Parts := '';
+        Limit := FElements.Count - 1;
+        if Limit > 7 then
+          Limit := 7;
+        for I := 0 to Limit do
+        begin
+          if I > 0 then
+            Parts := Parts + ', ';
+          Parts := Parts + TNikWatchData(FElements[I]).FormatSummary(Depth + 1);
+        end;
+        if FElements.Count > 8 then
+          Parts := Parts + ', ...';
+        Result := '(' + Parts + ') [len=' + IntToStr(FTotalCount) + ']';
+      end;
+    nwkPtr:
+      begin
+        if IsPascalStringPtr then
+        begin
+          if FAddr = 0 then
+            Exit('''''');
+          if (FPCharString <> nil) and (FPCharString.Kind in [nwkString, nwkWideString]) then
+            Exit(FPCharString.FormatSummary(Depth + 1));
+          if (FDeref <> nil) and (FDeref.Kind in [nwkString, nwkWideString]) then
+            Exit(FDeref.FormatSummary(Depth + 1));
+        end;
+        if FDeref <> nil then
+          Result := FText + ' -> ' + FDeref.FormatSummary(Depth + 1)
+        else
+          Result := FText;
+      end;
+  else
+    Result := FText;
+  end;
+end;
+
+function TNikWatchData.FormatValue: string;
+begin
+  Result := FormatSummary(0);
+end;
+
+function TNikWatchData.HasChildren: Boolean;
+var
+  I: Integer;
+begin
+  case FKind of
+    nwkStruct:
+      begin
+        if (FStructType = dstClass) and (FAddr = 0) then
+          Exit(False);
+        for I := 0 to FFields.Count - 1 do
+          if not IsInternalFieldName(FFieldNames[I]) then
+            Exit(True);
+        if FAncestor <> nil then
+          Exit(FAncestor.HasChildren);
+        Result := False;
+      end;
+    nwkArray:
+      Result := FElements.Count > 0;
+    nwkPtr:
+      Result := (not IsPascalStringPtr) and (FAddr <> 0) and (FDeref <> nil);
+  else
+    Result := False;
+  end;
+end;
+
+function TNikWatchData.IsUnexpandedPrePrintedStruct: Boolean;
+var
+  Trimmed: string;
+begin
+  Result := False;
+  if FKind <> nwkPrePrinted then
+    Exit;
+  Trimmed := Trim(FText);
+  if (Trimmed = '') or SameText(Trimmed, 'nil') then
+    Exit;
+  if Trimmed[1] = '''' then
+    Exit;
+  if (Pos('(', Trimmed) > 0) or (Pos('{', Trimmed) > 0) or (Pos(' = ', Trimmed) > 0) then
+    Result := True;
+end;
+
+procedure TNikWatchData.CollectChildren(const ParentEvalName: string;
+  out Names, EvalNames: TStringArray; out Items: TObjectList);
+
+  procedure AddItem(const ChildName, EvalExpr: string; ChildObj: TNikWatchData);
+  var
+    N: Integer;
+  begin
+    N := Length(Names);
+    SetLength(Names, N + 1);
+    SetLength(EvalNames, N + 1);
+    Names[N] := ChildName;
+    EvalNames[N] := EvalExpr;
+    Items.Add(ChildObj);
+  end;
+
+var
+  I: Integer;
+  Anc: TNikWatchData;
+  EvalExpr, FieldNm: string;
+begin
+  Names := nil;
+  EvalNames := nil;
+  Items := TObjectList.Create(False);
+
+  case FKind of
+    nwkStruct:
+      begin
+        if (FStructType = dstClass) and (FAddr = 0) then
+          Exit;
+        for I := 0 to FFields.Count - 1 do
+        begin
+          FieldNm := FFieldNames[I];
+          if IsInternalFieldName(FieldNm) then
+            Continue;
+          if ParentEvalName <> '' then
+            EvalExpr := ParentEvalName + '.' + FieldNm
+          else
+            EvalExpr := FieldNm;
+          AddItem(FieldNm, EvalExpr, TNikWatchData(FFields[I]));
+        end;
+        Anc := FAncestor;
+        while Anc <> nil do
+        begin
+          for I := 0 to Anc.Fields.Count - 1 do
+          begin
+            FieldNm := Anc.FieldNames[I];
+            if IsInternalFieldName(FieldNm) then
+              Continue;
+            if ParentEvalName <> '' then
+              EvalExpr := ParentEvalName + '.' + FieldNm
+            else
+              EvalExpr := FieldNm;
+            AddItem(FieldNm, EvalExpr, TNikWatchData(Anc.Fields[I]));
+          end;
+          Anc := Anc.FAncestor;
+        end;
+      end;
+    nwkArray:
+      begin
+        for I := 0 to FElements.Count - 1 do
+        begin
+          FieldNm := '[' + IntToStr(FLowIdx + I) + ']';
+          if ParentEvalName <> '' then
+            EvalExpr := ParentEvalName + FieldNm
+          else
+            EvalExpr := '';
+          AddItem(FieldNm, EvalExpr, TNikWatchData(FElements[I]));
+        end;
+      end;
+    nwkPtr:
+      begin
+        if (not IsPascalStringPtr) and (FAddr <> 0) and (FDeref <> nil) then
+        begin
+          if ParentEvalName <> '' then
+            EvalExpr := ParentEvalName + '^'
+          else
+            EvalExpr := '';
+          AddItem('^', EvalExpr, FDeref);
+        end;
+      end;
+  else
+    ;
+  end;
+end;
+
+{ TNikWatchReq }
+
+constructor TNikWatchReq.Create(const Expr: string; ThreadId, StackFrame: Integer;
+  Flags: TWatcheEvaluateFlags);
+begin
+  inherited Create;
+  FExpr := Expr;
+  FThreadId := ThreadId;
+  FStackFrame := StackFrame;
+  FFlags := Flags;
+  FValidity := ddsRequested;
+  FData := TNikWatchData.Create;
+end;
+
+destructor TNikWatchReq.Destroy;
+begin
+  DoDestroy;
+  FreeAndNil(FData);
+  inherited Destroy;
+end;
+
+function TNikWatchReq.TakeData: TNikWatchData;
+begin
+  Result := FData;
+  FData := nil;
+end;
+
+procedure TNikWatchReq.DoEndUpdating;
+begin
+  inherited DoEndUpdating;
+  if FValidity = ddsRequested then
+  begin
+    if (FData <> nil) and (FData.Kind = nwkError) then
+      FValidity := ddsError
+    else if (FData <> nil) and (FData.Kind <> nwkUnset) then
+      FValidity := ddsValid
+    else
+      FValidity := ddsInvalid;
+  end;
+  FDone := True;
+end;
+
+function TNikWatchReq.ResData: IDbgWatchDataIntf;
+begin
+  Result := FData;
+end;
+
+function TNikWatchReq.GetEvaluateFlags: TWatcheEvaluateFlags;
+begin
+  Result := FFlags;
+end;
+
+function TNikWatchReq.GetDbgValConverter: ILazDbgValueConvertSelectorIntf;
+begin
+  Result := nil;
+end;
+
+function TNikWatchReq.GetExpression: string;
+begin
+  Result := FExpr;
+end;
+
+function TNikWatchReq.GetFirstIndexOffs: Int64;
+begin
+  Result := 0;
+end;
+
+function TNikWatchReq.GetRepeatCount: Integer;
+begin
+  Result := 0;
+end;
+
+function TNikWatchReq.GetStackFrame: Integer;
+begin
+  Result := FStackFrame;
+end;
+
+function TNikWatchReq.GetThreadId: Integer;
+begin
+  Result := FThreadId;
+end;
+
+function TNikWatchReq.GetValidity: TDebuggerDataState;
+begin
+  Result := FValidity;
+end;
+
+{$push}{$warn 5066 off}
+procedure TNikWatchReq.SetTypeInfo(Val: TDBGTypeBase);
+begin
+  Val.Free;
+end;
+{$pop}
+
+procedure TNikWatchReq.SetValidity(NewValidity: TDebuggerDataState);
+begin
+  FValidity := NewValidity;
+end;
+
+{ TNikLocalsReq }
+
+constructor TNikLocalsReq.Create(ThreadId, StackFrame: Integer);
+begin
+  inherited Create;
+  FThreadId := ThreadId;
+  FStackFrame := StackFrame;
+  FValidity := ddsRequested;
+  FNames := TStringList.Create;
+  FValues := TObjectList.Create(True);
+end;
+
+destructor TNikLocalsReq.Destroy;
+begin
+  DoDestroy;
+  FValues.Free;
+  FNames.Free;
+  inherited Destroy;
+end;
+
+procedure TNikLocalsReq.DoEndUpdating;
+begin
+  inherited DoEndUpdating;
+  FDone := True;
+end;
+
+function TNikLocalsReq.Add(Name: string): IDbgWatchDataIntf;
+var
+  Item: TNikWatchData;
+begin
+  Item := TNikWatchData.Create;
+  FNames.Add(Name);
+  FValues.Add(Item);
+  Result := Item;
+end;
+
+function TNikLocalsReq.GetStackFrame: Integer;
+begin
+  Result := FStackFrame;
+end;
+
+function TNikLocalsReq.GetThreadId: Integer;
+begin
+  Result := FThreadId;
+end;
+
+procedure TNikLocalsReq.SetValidity(NewValidity: TDebuggerDataState);
+begin
+  FValidity := NewValidity;
+end;
+
+procedure TNikLocalsReq.ExtractValues(out OutNames: TStringArray; out OutValues: TObjectList);
+var
+  I: Integer;
+begin
+  OutNames := nil;
+  SetLength(OutNames, FNames.Count);
+  OutValues := TObjectList.Create(True);
+  FValues.OwnsObjects := False;
+  try
+    for I := 0 to FNames.Count - 1 do
+    begin
+      OutNames[I] := FNames[I];
+      OutValues.Add(FValues[I]);
+    end;
+    FValues.Clear;
+    FNames.Clear;
+  finally
+    FValues.OwnsObjects := True;
+  end;
+end;
+
+{ TNikThreads & TNikThreadsMonitor }
+
+procedure TNikThreads.Clear;
+begin
+  FValidity := ddsUnknown;
+  inherited Clear;
+end;
+
+procedure TNikThreads.SetValidity(NewValidity: TDebuggerDataState);
+begin
+  FValidity := NewValidity;
+end;
+
+function TNikThreadsMonitor.CreateThreads: TThreads;
+begin
+  Result := TNikThreads.Create;
+end;
+
+{ TNikCallStackEntry }
+
+function TNikCallStackEntry.GetSource: string;
+begin
+  Result := FSource;
+end;
+
+procedure TNikCallStackEntry.Init(const EntryAddress: TDbgPtr; const EntryArgs: TStrings;
+  const FuncName: string; const FileName, FullName: string;
+  const LineNo: Integer; NewState: TDebuggerDataState);
+begin
+  inherited Init(EntryAddress, EntryArgs, FuncName, FileName, FullName, LineNo, NewState);
+  FSource := FileName;
+  FFullSource := FullName;
+end;
+
+procedure TNikCallStackEntry.InitFromIndex(Idx: Integer);
+begin
+  InitFields(Idx, 0, nil, '', 0, ddsRequested);
+end;
+
+{ TNikCallStack }
+
+constructor TNikCallStack.Create;
+begin
+  FEntries := TMap.Create(its4, SizeOf(Pointer));
+  FLowestUnknown := -1;
+  FHighestUnknown := -1;
+  FCountValidity := ddsUnknown;
+  inherited Create;
+end;
+
+destructor TNikCallStack.Destroy;
+begin
+  Clear;
+  inherited Destroy;
+  FreeAndNil(FEntries);
+end;
+
+procedure TNikCallStack.Clear;
+var
+  It: TMapIterator;
+begin
+  It := TMapIterator.Create(FEntries);
+  while not It.EOM do
+  begin
+    TObject(It.DataPtr^).Free;
+    It.Next;
+  end;
+  It.Free;
+  FEntries.Clear;
+  FCount := 0;
+  FCountValidity := ddsUnknown;
+  FLowestUnknown := -1;
+  FHighestUnknown := -1;
+  FEntriesUpdated := False;
+end;
+
+procedure TNikCallStack.PrepareSlots(MaxFrames: Integer);
+var
+  I, Lim: Integer;
+  E: TNikCallStackEntry;
+begin
+  FEntriesUpdated := False;
+  Lim := FCount;
+  if Lim > MaxFrames then
+    Lim := MaxFrames;
+  if Lim <= 0 then
+    Exit;
+  for I := 0 to Lim - 1 do
+  begin
+    if not FEntries.HasId(I) then
+    begin
+      E := TNikCallStackEntry.Create;
+      E.InitFromIndex(I);
+      FEntries.Add(I, E);
+    end;
+  end;
+  FLowestUnknown := 0;
+  FHighestUnknown := Lim - 1;
+end;
+
+function TNikCallStack.AllPreparedResolved: Boolean;
+var
+  It: TMapIterator;
+  E: TCallStackEntry;
+begin
+  Result := True;
+  It := TMapIterator.Create(FEntries);
+  while not It.EOM do
+  begin
+    E := TCallStackEntry(It.DataPtr^);
+    if E.Validity in [ddsUnknown, ddsRequested, ddsEvaluating] then
+    begin
+      Result := False;
+      Break;
+    end;
+    It.Next;
+  end;
+  It.Free;
+end;
+
+function TNikCallStack.GetEntryBase(FrameIdx: Integer): TCallStackEntry;
+begin
+  Result := nil;
+  FEntries.GetData(FrameIdx, Result);
+end;
+
+function TNikCallStack.GetCount: Integer;
+begin
+  Result := FCount;
+end;
+
+procedure TNikCallStack.SetCount(NewCount: Integer);
+begin
+  FCount := NewCount;
+end;
+
+function TNikCallStack.GetRawEntries: TMap;
+begin
+  Result := FEntries;
+end;
+
+function TNikCallStack.GetLowestUnknown: Integer;
+begin
+  Result := FLowestUnknown;
+end;
+
+function TNikCallStack.GetHighestUnknown: Integer;
+begin
+  Result := FHighestUnknown;
+end;
+
+procedure TNikCallStack.PrepareRange(StartIdx, FrameCount: Integer);
+begin
+end;
+
+procedure TNikCallStack.DoEntriesCreated;
+begin
+end;
+
+procedure TNikCallStack.DoEntriesUpdated;
+begin
+  FEntriesUpdated := True;
+  if AllPreparedResolved then
+  begin
+    FLowestUnknown := -1;
+    FHighestUnknown := -1;
+  end;
+end;
+
+procedure TNikCallStack.SetCountValidity(NewValidity: TDebuggerDataState);
+begin
+  FCountValidity := NewValidity;
+end;
+
+procedure TNikCallStack.SetHasAtLeastCountInfo(NewValidity: TDebuggerDataState; MinCount: Integer);
+begin
+  FCountValidity := NewValidity;
+  if (MinCount >= 0) and (FCount < MinCount) then
+    FCount := MinCount;
+end;
+
+function TNikCallStack.CountLimited(MaxLimit: Integer): Integer;
+begin
+  if FCount > MaxLimit then
+    Result := MaxLimit
+  else
+    Result := FCount;
+end;
+
+{ TNikCallStackList & TNikCallStackMonitor }
+
+function TNikCallStackList.NewEntryForThread(const ThreadId: Integer): TCallStackBase;
+begin
+  Result := TNikCallStack.Create;
+  Result.ThreadId := ThreadId;
+  Add(Result);
+end;
+
+function TNikCallStackMonitor.CreateCallStackList: TCallStackList;
+begin
+  Result := TNikCallStackList.Create;
+end;
+
+{ TNikRegisters, TNikRegistersList, TNikRegistersMonitor }
+
+function TNikRegisters.Count: Integer;
+begin
+  case DataValidity of
+    ddsUnknown:
+      begin
+        AddReference;
+        try
+          Result := 0;
+          DataValidity := ddsRequested;
+          FMonitor.RequestData(Self);
+          if DataValidity = ddsValid then
+            Result := inherited Count;
+        finally
+          ReleaseReference;
+        end;
+      end;
+    ddsValid:
+      Result := inherited Count;
+  else
+    Result := 0;
+  end;
+end;
+
+function TNikRegistersList.CreateEntry(ThrId, FrameIdx: Integer): TRegisters;
+begin
+  Result := TNikRegisters.Create(ThrId, FrameIdx);
+  TNikRegisters(Result).FMonitor := FMonitor;
+end;
+
+function TNikRegistersMonitor.CreateRegistersList: TRegistersList;
+begin
+  Result := TNikRegistersList.Create;
+  TNikRegistersList(Result).FMonitor := Self;
+end;
+
+procedure TNikRegistersMonitor.RequestData(Regs: TRegisters);
+begin
+  if Supplier <> nil then
+    Supplier.RequestData(Regs)
+  else
+    Regs.DataValidity := ddsInvalid;
+end;
+
+procedure TNikRegistersMonitor.DoStateEnterPause;
+begin
+  inherited DoStateEnterPause;
+  RegistersList.Clear;
+end;
+
+procedure TNikRegistersMonitor.DoStateLeavePause;
+begin
+  inherited DoStateLeavePause;
+  RegistersList.Clear;
+end;
+
+{ TNikDapHost }
+
+constructor TNikDapHost.Create;
+begin
+  inherited Create;
+  EnsureWidgetSetInitialized;
+  FThrMon := TNikThreadsMonitor.Create;
+  FCSMon := TNikCallStackMonitor.Create;
+  FWMon := TNikWatchesMonitor.Create;
+  FLMon := TNikLocalsMonitor.Create;
+  FRegMon := TNikRegistersMonitor.Create;
+  FOutputQueue := TStringList.Create;
+  FNextBpId := 1;
+  FRequestedStopReason := dsrPause;
+  FPendingStopReason := dsrPause;
+end;
+
+destructor TNikDapHost.Destroy;
+begin
+  EnsureBackendCleared;
+  FreeAndNil(FOutputQueue);
+  FreeAndNil(FRegMon);
+  FreeAndNil(FLMon);
+  FreeAndNil(FWMon);
+  FreeAndNil(FCSMon);
+  FreeAndNil(FThrMon);
+  inherited Destroy;
+end;
+
+procedure TNikDapHost.EnsureBackendCleared;
+var
+  I: Integer;
+begin
+  if FDbg <> nil then
+  begin
+    FThrMon.Supplier := nil;
+    FCSMon.Supplier := nil;
+    FWMon.Supplier := nil;
+    FLMon.Supplier := nil;
+    FRegMon.Supplier := nil;
+    FDbg.OnConsoleOutput := nil;
+    FDbg.OnOutput := nil;
+    FDbg.OnDbgOutput := nil;
+    FDbg.OnState := nil;
+    FDbg.OnBreakPointHit := nil;
+    FDbg.OnException := nil;
+    FDbg.OnCurrent := nil;
+    FDbg.OnFeedback := nil;
+    if FDbg.State in [dsRun, dsPause, dsInternalPause, dsInit] then
+    begin
+      FDbg.Stop;
+      PumpDebugger(15);
+    end;
+    FDbg.Done;
+    FreeAndNil(FDbg);
+  end;
+  for I := 0 to High(FFileBreakpoints) do
+    FFileBreakpoints[I].BackendBps := nil;
+end;
+
+procedure TNikDapHost.PumpDebugger(TimeoutMs: Cardinal);
+begin
+  CheckSynchronize(TimeoutMs);
+  Application.ProcessMessages;
+end;
+
+procedure TNikDapHost.EnqueueOutput(const TextChunk: string);
+begin
+  if TextChunk <> '' then
+    FOutputQueue.Add(TextChunk);
+end;
+
+procedure TNikDapHost.FlushOutputQueue;
+var
+  I: Integer;
+  Combined: string;
+begin
+  if (FOutputQueue = nil) or (FOutputQueue.Count = 0) then
+    Exit;
+  Combined := '';
+  for I := 0 to FOutputQueue.Count - 1 do
+    Combined := Combined + FOutputQueue[I];
+  FOutputQueue.Clear;
+  if (Combined <> '') and Assigned(FOnTargetOutput) then
+    FOnTargetOutput(Combined);
+end;
+
+function TNikDapHost.ResolveActiveThreadId: Integer;
+var
+  ThrList: TNikThreads;
+  StartTick: QWord;
+begin
+  Result := 1;
+  if FDbg = nil then
+    Exit;
+  ThrList := TNikThreads(FThrMon.Threads);
+  ThrList.Clear;
+  FDbg.Threads.RequestMasterData;
+  StartTick := GetTickCount64;
+  while (ThrList.Validity in [ddsUnknown, ddsRequested, ddsEvaluating]) and
+        (GetTickCount64 - StartTick < 5000) do
+    PumpDebugger(5);
+
+  if ThrList.CurrentThreadId <> 0 then
+    Result := ThrList.CurrentThreadId
+  else if ThrList.Count > 0 then
+    Result := ThrList.Entries[0].ThreadId;
+end;
+
+procedure TNikDapHost.PumpAndDrainEvents(TimeoutMs: Cardinal);
+var
+  Reason: TDapStoppedReason;
+  HitIds: TDapIntArray;
+  StopText, ErrMsg: string;
+  ActiveTid: Integer;
+begin
+  PumpDebugger(TimeoutMs);
+  if FInSyncRequest > 0 then
+    Exit;
+
+  FlushOutputQueue;
+
+  if FPausePending and (FDbg <> nil) and (FDbg.State = dsPause) then
+  begin
+    FPausePending := False;
+    FStopDeliveredForPause := True;
+    if FHasPendingEventReason then
+      Reason := FPendingStopReason
+    else
+      Reason := FRequestedStopReason;
+    HitIds := Copy(FPendingHitBpIds);
+    StopText := FPendingStopText;
+
+    FHasPendingEventReason := False;
+    FPendingHitBpIds := nil;
+    FPendingStopText := '';
+
+    Inc(FInSyncRequest);
+    try
+      ActiveTid := ResolveActiveThreadId;
+    finally
+      Dec(FInSyncRequest);
+    end;
+
+    if Assigned(FOnPaused) then
+      FOnPaused(Reason, ActiveTid, HitIds, StopText);
+  end;
+
+  if FTerminatePending and (FDbg <> nil) and (FDbg.State in [dsStop, dsError, dsIdle, dsNone]) then
+  begin
+    FTerminatePending := False;
+    if not FTerminatedDelivered then
+    begin
+      FTerminatedDelivered := True;
+      ErrMsg := FLastErrorMsg;
+      if (FDbg.State = dsError) and (ErrMsg = '') then
+        ErrMsg := Trim(FDbg.ErrorStateMessage + ' ' + FDbg.ErrorStateInfo);
+      FlushOutputQueue;
+      if Assigned(FOnTerminated) then
+        FOnTerminated(FDbg.ExitCode, ErrMsg);
+    end;
+  end;
+end;
+
+function TNikDapHost.FindFileBpIndex(const EditorKey: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FFileBreakpoints) do
+  begin
+    {$IFDEF WINDOWS}
+    if SameText(FFileBreakpoints[I].EditorKey, EditorKey) then
+      Exit(I);
+    {$ELSE}
+    if FFileBreakpoints[I].EditorKey = EditorKey then
+      Exit(I);
+    {$ENDIF}
+  end;
+  Result := -1;
+end;
+
+function TNikDapHost.LookupBreakpointId(const Bp: TBaseBreakPoint): Integer;
+var
+  I, J: Integer;
+begin
+  Result := 0;
+  if Bp = nil then
+    Exit;
+  for I := 0 to High(FFileBreakpoints) do
+    for J := 0 to High(FFileBreakpoints[I].BackendBps) do
+      if FFileBreakpoints[I].BackendBps[J] = Bp then
+        Exit(FFileBreakpoints[I].AssignedIds[J]);
+end;
+
+procedure TNikDapHost.ApplyFileBreakpointsToBackend(Idx: Integer);
+var
+  I, HitCnt: Integer;
+  BP: TDBGBreakPoint;
+  SrcPath: string;
+begin
+  if FDbg = nil then
+    Exit;
+
+  for I := 0 to High(FFileBreakpoints[Idx].BackendBps) do
+  begin
+    BP := FFileBreakpoints[Idx].BackendBps[I];
+    if BP <> nil then
+      BP.Free;
+  end;
+  FFileBreakpoints[Idx].BackendBps := nil;
+
+  SrcPath := FFileBreakpoints[Idx].DbgSource;
+  SetLength(FFileBreakpoints[Idx].BackendBps, Length(FFileBreakpoints[Idx].Specs));
+  for I := 0 to High(FFileBreakpoints[Idx].Specs) do
+  begin
+    BP := FDbg.BreakPoints.Add(SrcPath, FFileBreakpoints[Idx].Specs[I].Line);
+    if Trim(FFileBreakpoints[Idx].Specs[I].Condition) <> '' then
+      BP.Expression := FFileBreakpoints[Idx].Specs[I].Condition;
+    HitCnt := StrToIntDef(Trim(FFileBreakpoints[Idx].Specs[I].HitCondition), 0);
+    if HitCnt > 0 then
+      BP.BreakHitCount := HitCnt;
+    BP.Enabled := True;
+    FFileBreakpoints[Idx].BackendBps[I] := BP;
+  end;
+end;
+
+function TNikDapHost.SetFileBreakpoints(const EditorKey, DbgSource: string;
+  const Specs: TDapSourceBreakpointArray): TDapBreakpointArray;
+var
+  Idx, I: Integer;
+  EntryBp: TDBGBreakPoint;
+begin
+  Idx := FindFileBpIndex(EditorKey);
+  if Idx < 0 then
+  begin
+    Idx := Length(FFileBreakpoints);
+    SetLength(FFileBreakpoints, Idx + 1);
+    FFileBreakpoints[Idx].EditorKey := EditorKey;
+  end;
+
+  FFileBreakpoints[Idx].DbgSource := DbgSource;
+  FFileBreakpoints[Idx].Specs := Copy(Specs);
+  SetLength(FFileBreakpoints[Idx].AssignedIds, Length(Specs));
+  for I := 0 to High(Specs) do
+  begin
+    FFileBreakpoints[Idx].AssignedIds[I] := FNextBpId;
+    Inc(FNextBpId);
+  end;
+
+  if FDbg <> nil then
+    ApplyFileBreakpointsToBackend(Idx);
+
+  Result := nil;
+  SetLength(Result, Length(Specs));
+  for I := 0 to High(Specs) do
+  begin
+    Result[I] := Default(TDapBreakpoint);
+    Result[I].Id := FFileBreakpoints[Idx].AssignedIds[I];
+    Result[I].Line := Specs[I].Line;
+    Result[I].Column := Specs[I].Column;
+    Result[I].HasSource := True;
+    Result[I].Source := TDapSource.FromPath(EditorKey);
+    Result[I].Verified := True;
+    if (FDbg <> nil) and (I <= High(FFileBreakpoints[Idx].BackendBps)) then
+    begin
+      EntryBp := FFileBreakpoints[Idx].BackendBps[I];
+      if (EntryBp <> nil) and (EntryBp.Valid = vsInvalid) then
+      begin
+        Result[I].Verified := False;
+        Result[I].Message := 'Unbound breakpoint location';
+      end;
+    end;
+  end;
+end;
+
+procedure TNikDapHost.LaunchConfigure(const ExePath: string; const ProgArgs: TStringArray;
+  const WorkDir: string; const EnvKeys, EnvValues: TStringArray);
+var
+  I, J, Count, EqPos: Integer;
+  EnvEntry, EnvName: string;
+  MergedEnv: TStringList;
+  Replaced: Boolean;
+begin
+  EnsureBackendCleared;
+  FExecutionStarted := False;
+  FStopDeliveredForPause := False;
+  FTerminatedDelivered := False;
+  FPausePending := False;
+  FTerminatePending := False;
+  FHasPendingEventReason := False;
+  FPendingHitBpIds := nil;
+  FPendingStopText := '';
+  FLastErrorMsg := '';
+  FOutputQueue.Clear;
+
+  {$IFDEF DARWIN}
+  FDbg := TFpLldbDebugger.Create(ResolveLldbExecutable);
+  if FDbg.GetProperties is TLldbDebuggerProperties then
+    TLldbDebuggerProperties(FDbg.GetProperties).IgnoreLaunchWarnings := True;
+  {$ELSE}
+  FDbg := TFpDebugDebugger.Create('');
+  FDbg.TargetIoStdInMode := diomCaptureInternal;
+  FDbg.TargetIoStdOutMode := diomCaptureInternal;
+  FDbg.TargetIoStdErrMode := diomCaptureInternal;
+  {$ENDIF}
+
+  FThrMon.Supplier := FDbg.Threads;
+  FCSMon.Supplier := FDbg.CallStack;
+  FWMon.Supplier := FDbg.Watches as IDbgWatchesSupplierIntf;
+  FLMon.Supplier := FDbg.Locals as IDbgLocalsSupplierIntf;
+  FRegMon.Supplier := FDbg.Registers;
+
+  FDbg.OnConsoleOutput := @HandleOutput;
+  FDbg.OnOutput := @HandleOutput;
+  FDbg.OnDbgOutput := @HandleDbgOutput;
+  FDbg.OnState := @HandleStateChange;
+  FDbg.OnBreakPointHit := @HandleBreakpointHit;
+  FDbg.OnException := @HandleException;
+  FDbg.OnCurrent := @HandleCurrent;
+  FDbg.OnFeedback := @HandleFeedback;
+
+  FDbg.Arguments := FormatDebuggerArgs(ProgArgs);
+  if Trim(WorkDir) <> '' then
+    FDbg.WorkingDir := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(WorkDir)))
+  else
+    FDbg.WorkingDir := ExtractFileDir(ExpandFileName(ExePath));
+
+  if Length(EnvKeys) > 0 then
+  begin
+    MergedEnv := TStringList.Create;
+    try
+      Count := GetEnvironmentVariableCount;
+      for I := 1 to Count do
+      begin
+        EnvEntry := GetEnvironmentString(I);
+        if (EnvEntry = '') or (EnvEntry[1] = '=') then
+          Continue;
+        MergedEnv.Add(EnvEntry);
+      end;
+      for I := 0 to High(EnvKeys) do
+      begin
+        EnvName := EnvKeys[I];
+        if EnvName = '' then
+          Continue;
+        Replaced := False;
+        for J := 0 to MergedEnv.Count - 1 do
+        begin
+          EqPos := Pos('=', MergedEnv[J]);
+          if EqPos > 1 then
+          begin
+            {$IFDEF WINDOWS}
+            if SameText(Copy(MergedEnv[J], 1, EqPos - 1), EnvName) then
+            {$ELSE}
+            if Copy(MergedEnv[J], 1, EqPos - 1) = EnvName then
+            {$ENDIF}
+            begin
+              MergedEnv[J] := EnvName + '=' + EnvValues[I];
+              Replaced := True;
+              Break;
+            end;
+          end;
+        end;
+        if not Replaced then
+          MergedEnv.Add(EnvName + '=' + EnvValues[I]);
+      end;
+      FDbg.Environment := MergedEnv;
+    finally
+      MergedEnv.Free;
+    end;
+  end;
+
+  FDbg.FileName := ExpandFileName(NormalizeNativeSeparators(ExePath));
+  FDbg.Init;
+
+  for I := 0 to High(FFileBreakpoints) do
+    ApplyFileBreakpointsToBackend(I);
+end;
+
+procedure TNikDapHost.StartExecution(StopOnEntry: Boolean);
+begin
+  if FDbg = nil then
+    raise ENikError.Create('Debugger backend is not initialized.');
+  FExecutionStarted := True;
+  FStopDeliveredForPause := False;
+  FHasPendingEventReason := False;
+  FPendingHitBpIds := nil;
+  FPendingStopText := '';
+  if StopOnEntry then
+  begin
+    FRequestedStopReason := dsrEntry;
+    FDbg.StepInto;
+  end
+  else
+  begin
+    FRequestedStopReason := dsrPause;
+    FDbg.Run;
+  end;
+end;
+
+procedure TNikDapHost.ContinueExecution;
+begin
+  if FDbg = nil then
+    Exit;
+  FStopDeliveredForPause := False;
+  FHasPendingEventReason := False;
+  FPendingHitBpIds := nil;
+  FPendingStopText := '';
+  FRequestedStopReason := dsrPause;
+  FDbg.Run;
+end;
+
+procedure TNikDapHost.StepOver;
+begin
+  if FDbg = nil then
+    Exit;
+  FStopDeliveredForPause := False;
+  FHasPendingEventReason := False;
+  FPendingHitBpIds := nil;
+  FPendingStopText := '';
+  FRequestedStopReason := dsrStep;
+  FDbg.StepOver;
+end;
+
+procedure TNikDapHost.StepInto;
+begin
+  if FDbg = nil then
+    Exit;
+  FStopDeliveredForPause := False;
+  FHasPendingEventReason := False;
+  FPendingHitBpIds := nil;
+  FPendingStopText := '';
+  FRequestedStopReason := dsrStep;
+  FDbg.StepInto;
+end;
+
+procedure TNikDapHost.StepOut;
+begin
+  if FDbg = nil then
+    Exit;
+  FStopDeliveredForPause := False;
+  FHasPendingEventReason := False;
+  FPendingHitBpIds := nil;
+  FPendingStopText := '';
+  FRequestedStopReason := dsrStep;
+  FDbg.StepOut;
+end;
+
+procedure TNikDapHost.PauseExecution;
+begin
+  if FDbg = nil then
+    Exit;
+  FHasPendingEventReason := False;
+  FPendingHitBpIds := nil;
+  FPendingStopText := '';
+  FRequestedStopReason := dsrPause;
+  FDbg.Pause;
+end;
+
+procedure TNikDapHost.StopExecution;
+var
+  StartTick: QWord;
+begin
+  if FDbg = nil then
+    Exit;
+  if FDbg.State in [dsRun, dsPause, dsInternalPause, dsInit] then
+  begin
+    FDbg.Stop;
+    StartTick := GetTickCount64;
+    while not (FDbg.State in [dsStop, dsError, dsIdle, dsNone]) and
+          (GetTickCount64 - StartTick < 3000) do
+      PumpDebugger(10);
+  end;
+  FlushOutputQueue;
+end;
+
+function TNikDapHost.IsRunningOrPaused: Boolean;
+begin
+  Result := (FDbg <> nil) and (FDbg.State in [dsRun, dsPause, dsInternalPause, dsInit]);
+end;
+
+function TNikDapHost.IsPaused: Boolean;
+begin
+  Result := (FDbg <> nil) and (FDbg.State = dsPause);
+end;
+
+procedure TNikDapHost.HandleStateChange(DebuggerObj: TDebuggerIntf; OldState: TDBGState);
+begin
+  if FDbg = nil then
+    Exit;
+
+  if (FDbg.State = dsPause) and (OldState <> dsPause) then
+  begin
+    FStopDeliveredForPause := False;
+    FPausePending := True;
+  end
+  else if FExecutionStarted and
+          (FDbg.State in [dsStop, dsError, dsIdle]) and
+          (OldState in [dsRun, dsPause, dsInternalPause, dsInit]) then
+  begin
+    if FDbg.State = dsError then
+      FLastErrorMsg := Trim(FDbg.ErrorStateMessage + ' ' + FDbg.ErrorStateInfo);
+    FTerminatePending := True;
+  end;
+end;
+
+procedure TNikDapHost.HandleBreakpointHit(DebuggerObj: TDebuggerIntf; Bp: TBaseBreakPoint;
+  var CanContinue: Boolean);
+var
+  BpId, N: Integer;
+begin
+  if CanContinue then
+    Exit;
+  FHasPendingEventReason := True;
+  FPendingStopReason := dsrBreakpoint;
+  BpId := LookupBreakpointId(Bp);
+  if BpId > 0 then
+  begin
+    N := Length(FPendingHitBpIds);
+    SetLength(FPendingHitBpIds, N + 1);
+    FPendingHitBpIds[N] := BpId;
+  end;
+end;
+
+{$push}{$warn 6018 off}
+procedure TNikDapHost.HandleException(Sender: TObject; const ExceptionType: TDBGExceptionType;
+  const ExceptionClass: string; const ExceptionLocation: TDBGLocationRec;
+  const ExceptionText: string; out ContinueExec: Boolean);
+begin
+  case ExceptionType of
+    deInternal:
+      ContinueExec := not FBreakOnExceptions;
+    deExternal, deRunError:
+      ContinueExec := False;
+  else
+    ContinueExec := False;
+  end;
+
+  if not ContinueExec then
+  begin
+    FHasPendingEventReason := True;
+    FPendingStopReason := dsrException;
+    if ExceptionText <> '' then
+      FPendingStopText := ExceptionClass + ': ' + ExceptionText
+    else
+      FPendingStopText := ExceptionClass;
+  end;
+end;
+{$pop}
+
+procedure TNikDapHost.HandleOutput(Sender: TObject; const TextChunk: string);
+begin
+  EnqueueOutput(TextChunk);
+end;
+
+procedure TNikDapHost.HandleDbgOutput(Sender: TObject; const TextChunk: string);
+begin
+  if Assigned(FOnLog) and (Trim(TextChunk) <> '') then
+    FOnLog('[dbg] ' + TrimRight(TextChunk));
+end;
+
+function TNikDapHost.HandleFeedback(Sender: TObject; const TextStr, InfoStr: string;
+  FeedbackType: TDBGFeedbackType; Buttons: TDBGFeedbackResults): TDBGFeedbackResult;
+begin
+  if Assigned(FOnLog) then
+    FOnLog('[dbg feedback] ' + TextStr + ' ' + InfoStr);
+  if frOk in Buttons then
+    Result := frOk
+  else if frStop in Buttons then
+    Result := frStop
+  else
+    Result := frOk;
+end;
+
+procedure TNikDapHost.HandleCurrent(Sender: TObject; const Location: TDBGLocationRec);
+begin
+  if Assigned(FOnLog) then
+    FOnLog(Format('[current] %s:%d (%s)', [Location.SrcFile, Location.SrcLine, Location.FuncName]));
+end;
+
+function TNikDapHost.QueryThreads(out ActiveThreadId: Integer): TDapThreadArray;
+var
+  ThrList: TNikThreads;
+  StartTick: QWord;
+  I, Tid: Integer;
+  TEntry: TThreadEntry;
+  ThrName: string;
+begin
+  Result := nil;
+  ActiveThreadId := 1;
+  if (FDbg = nil) or (FDbg.State <> dsPause) then
+  begin
+    SetLength(Result, 1);
+    Result[0] := TDapThread.Create(1, 'Main Thread');
+    Exit;
+  end;
+
+  Inc(FInSyncRequest);
+  try
+    ThrList := TNikThreads(FThrMon.Threads);
+    ThrList.Clear;
+    FDbg.Threads.RequestMasterData;
+    StartTick := GetTickCount64;
+    while (ThrList.Validity in [ddsUnknown, ddsRequested, ddsEvaluating]) and
+          (GetTickCount64 - StartTick < 8000) do
+      PumpDebugger(5);
+
+    ActiveThreadId := ThrList.CurrentThreadId;
+    if (ActiveThreadId = 0) and (ThrList.Count > 0) then
+      ActiveThreadId := ThrList.Entries[0].ThreadId;
+
+    SetLength(Result, ThrList.Count);
+    for I := 0 to ThrList.Count - 1 do
+    begin
+      TEntry := ThrList.Entries[I];
+      Tid := TEntry.ThreadId;
+      ThrName := Trim(TEntry.ThreadName);
+      if ThrName = '' then
+        ThrName := Format('Thread #%d', [Tid]);
+      Result[I] := TDapThread.Create(Tid, ThrName);
+    end;
+  finally
+    Dec(FInSyncRequest);
+  end;
+
+  if Length(Result) = 0 then
+  begin
+    ActiveThreadId := 1;
+    SetLength(Result, 1);
+    Result[0] := TDapThread.Create(1, 'Main Thread');
+  end;
+end;
+
+function TNikDapHost.QueryCallStack(ThreadId, StartFrame, Levels: Integer;
+  out TotalCount: Integer): TNikHostFrameArray;
+var
+  CS: TNikCallStack;
+  StartTick: QWord;
+  WantCount, EndIdx, I, OutIdx: Integer;
+  Entry: TNikCallStackEntry;
+begin
+  Result := nil;
+  TotalCount := 0;
+  if (FDbg = nil) or (FDbg.State <> dsPause) then
+    Exit;
+
+  if StartFrame < 0 then
+    StartFrame := 0;
+  if Levels <= 0 then
+    Levels := 20;
+  WantCount := StartFrame + Levels;
+  if WantCount > 200 then
+    WantCount := 200;
+
+  Inc(FInSyncRequest);
+  try
+    CS := TNikCallStack(FCSMon.CallStackList.EntriesForThreads[ThreadId]);
+    CS.Clear;
+    CS.CountValidity := ddsRequested;
+    FDbg.CallStack.RequestAtLeastCount(CS, WantCount);
+    StartTick := GetTickCount64;
+    while (CS.CountValidity in [ddsUnknown, ddsRequested, ddsEvaluating]) and
+          (GetTickCount64 - StartTick < 8000) do
+      PumpDebugger(5);
+
+    TotalCount := CS.Count;
+    CS.PrepareSlots(WantCount);
+    if TotalCount > StartFrame then
+    begin
+      FDbg.CallStack.RequestEntries(CS);
+      StartTick := GetTickCount64;
+      while (not CS.AllPreparedResolved) and (not CS.EntriesUpdated) and
+            (GetTickCount64 - StartTick < 8000) do
+        PumpDebugger(5);
+    end;
+
+    EndIdx := StartFrame + Levels - 1;
+    if EndIdx >= TotalCount then
+      EndIdx := TotalCount - 1;
+    if EndIdx < StartFrame then
+      Exit;
+
+    SetLength(Result, EndIdx - StartFrame + 1);
+    OutIdx := 0;
+    for I := StartFrame to EndIdx do
+    begin
+      Entry := TNikCallStackEntry(CS.Entries[I]);
+      if (Entry = nil) or (Entry.Validity <> ddsValid) then
+        Break;
+      Result[OutIdx].Index := I;
+      Result[OutIdx].FuncName := Entry.FunctionName;
+      if Result[OutIdx].FuncName = '' then
+        Result[OutIdx].FuncName := Format('0x%x', [QWord(Entry.Address)]);
+      Result[OutIdx].SrcFile := Entry.Source;
+      Result[OutIdx].FullSrcFile := Entry.FullSource;
+      Result[OutIdx].Line := Entry.Line;
+      Result[OutIdx].Address := QWord(Entry.Address);
+      Inc(OutIdx);
+    end;
+    SetLength(Result, OutIdx);
+  finally
+    Dec(FInSyncRequest);
+  end;
+end;
+
+procedure TNikDapHost.QueryLocals(ThreadId, FrameIdx: Integer;
+  out OutNames: TStringArray; out OutValues: TObjectList);
+var
+  Req: TNikLocalsReq;
+  StartTick: QWord;
+begin
+  OutNames := nil;
+  OutValues := TObjectList.Create(True);
+  if (FDbg = nil) or (FDbg.State <> dsPause) then
+    Exit;
+
+  Inc(FInSyncRequest);
+  try
+    Req := TNikLocalsReq.Create(ThreadId, FrameIdx);
+    try
+      (FDbg.Locals as IDbgLocalsSupplierIntf).RequestData(Req);
+      StartTick := GetTickCount64;
+      while (not Req.Done) and (GetTickCount64 - StartTick < 8000) do
+        PumpDebugger(5);
+      FreeAndNil(OutValues);
+      Req.ExtractValues(OutNames, OutValues);
+    finally
+      Req.Free;
+    end;
+  finally
+    Dec(FInSyncRequest);
+  end;
+end;
+
+function TNikDapHost.EvaluateWatch(const Expr: string; ThreadId, FrameIdx: Integer;
+  out ErrText: string): TNikWatchData;
+var
+  Req: TNikWatchReq;
+  StartTick: QWord;
+begin
+  Result := nil;
+  ErrText := '';
+  if (FDbg = nil) or (FDbg.State <> dsPause) then
+  begin
+    ErrText := 'Target is not paused.';
+    Exit;
+  end;
+
+  Inc(FInSyncRequest);
+  try
+    Req := TNikWatchReq.Create(Expr, ThreadId, FrameIdx);
+    try
+      (FDbg.Watches as IDbgWatchesSupplierIntf).RequestData(Req);
+      StartTick := GetTickCount64;
+      while (not Req.Done) and (GetTickCount64 - StartTick < 8000) do
+        PumpDebugger(5);
+      if not Req.Done then
+      begin
+        ErrText := 'Evaluation timed out.';
+        Exit;
+      end;
+      if Req.Data.Kind = nwkError then
+      begin
+        ErrText := Req.Data.RawText;
+        Exit;
+      end;
+      Result := Req.TakeData;
+    finally
+      Req.Free;
+    end;
+  finally
+    Dec(FInSyncRequest);
+  end;
+end;
+
+end.

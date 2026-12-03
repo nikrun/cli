@@ -267,16 +267,19 @@ begin
   begin
     AppendArg(AArgs, '-gl');
     AppendArg(AArgs, '-gw2');
+    AppendArg(AArgs, '-godwarfsets');
   end
   else if ASpec.DebugInfo = 'dwarf3' then
   begin
     AppendArg(AArgs, '-gl');
     AppendArg(AArgs, '-gw3');
+    AppendArg(AArgs, '-godwarfsets');
   end
   else if ASpec.DebugInfo = 'external' then
   begin
     AppendArg(AArgs, '-gl');
     AppendArg(AArgs, '-gw2');
+    AppendArg(AArgs, '-godwarfsets');
     AppendArg(AArgs, '-Xg');
   end;
 

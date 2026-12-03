@@ -197,9 +197,9 @@ var
   Frames: TStringList;
 begin
   Frames := ReadAllOf(
-    #13#10'Content-Type: application/vscode-jsonrpc; charset=utf-8'#13#10 +
+    #$EF#$BB#$BF + #13#10'Content-Type: application/vscode-jsonrpc; charset=utf-8'#13#10 +
     'content-length:   2  '#13#10#13#10'{}' +
-    'CONTENT-LENGTH: 3'#10#10'[1]');
+    #$EF#$BB#$BF + 'CONTENT-LENGTH: 3'#10#10'[1]');
   try
     AssertEquals(2, Frames.Count);
     AssertEquals('other headers, case and blanks are ignored', '{}', Frames[0]);

@@ -13,16 +13,38 @@ program:
   build:
     mode: objfpc
     longStrings: true
+    cOperators: true
+    defines:
+      - LCL
+      - LCLnogui
+    fpcArgs:
+      - "-Si"
     unitPaths:
       - src
       - src/rpc-protocol
       - src/lsp-protocol
       - src/dap-protocol
+      - src/shims
       - vendor/lazarus/components/lazutils
       - vendor/lazarus/components/codetools
+      - vendor/lazarus/components/freetype
+      - vendor/lazarus/components/lazcontrols
+      - vendor/lazarus/components/fpdebug
+      - vendor/lazarus/components/debuggerintf
+      - vendor/lazarus/components/debuggerintf/fcl-proc331
+      - vendor/lazarus/components/lazdebuggers/lazdebuggerintf
+      - vendor/lazarus/components/lazdebuggers/lazdebuggerfp
+      - vendor/lazarus/components/lazdebuggers/lazdebuggerfplldb
+      - vendor/lazarus/components/lazdebuggers/lazdebuggerlldb
+      - vendor/lazarus/components/lazdebuggers/cmdlinedebuggerbase
+      - vendor/lazarus/lcl
+      - vendor/lazarus/lcl/interfaces/nogui
+      - vendor/lazarus/lcl/interfaces/base
+      - vendor/lazarus/lcl/widgetset
     includePaths:
       - vendor/lazarus/components/lazutils
       - vendor/lazarus/components/codetools
+      - vendor/lazarus/lcl/include
 
   # Icon and file properties of nik.exe. Linked through the generated unit nikmanifest (used by nik.version),
   # which also provides NIK_VERSION; build.ps1 passes the release tag with --build-version.

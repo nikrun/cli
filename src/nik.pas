@@ -8,6 +8,7 @@ program nik;
 {$ENDIF}
 
 uses
+  {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, fpjson,
   Pascaline.Text, Pascaline.Cli.Command,
   nik.types,
@@ -24,7 +25,8 @@ uses
   nik.cmd.build,
   nik.cmd.run,
   nik.cmd.tests,
-  nik.cmd.lsp;
+  nik.cmd.lsp,
+  nik.cmd.dap;
 
 { The version line; on an interactive terminal it is shown next to the logo. Piped output stays a single
   line, because scripts parse it. }
@@ -112,6 +114,7 @@ begin
   AddPkgCommand(Result);
   AddSdkCommand(Result);
   AddLspCommand(Result);
+  AddDapCommand(Result);
 
   Command := Result.AddCommand(TCommand.Create('version', 'Print CLI version and target information'));
   Command.AddFlag(JsonFlag);
