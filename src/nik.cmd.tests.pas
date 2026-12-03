@@ -85,6 +85,23 @@ begin
   Flush(Output);
 end;
 
+{ The first line of every --json-stream run; Diagnostics is owned by the event. }
+procedure EmitStreamBuildEvent(Success: Boolean; DurationMs: Int64; Diagnostics: TJSONArray);
+var
+  Root: TJSONObject;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.Add('event', 'build');
+    Root.Add('success', Success);
+    Root.Add('durationMs', DurationMs);
+    Root.Add('diagnostics', Diagnostics);
+    EmitStreamLine(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
 function DiagnosticsToJson(const ADiags: TCompilerDiagnosticArray): TJSONArray;
 var
   I: Integer;
@@ -129,16 +146,7 @@ var
 begin
   if AMode = tomStream then
   begin
-    Root := TJSONObject.Create;
-    try
-      Root.Add('event', 'build');
-      Root.Add('success', False);
-      Root.Add('durationMs', 0);
-      Root.Add('diagnostics', MessageDiagnosticJson(AMsg));
-      EmitStreamLine(Root);
-    finally
-      Root.Free;
-    end;
+    EmitStreamBuildEvent(False, 0, MessageDiagnosticJson(AMsg));
     Root := TJSONObject.Create;
     try
       Root.Add('event', 'summary');
@@ -180,14 +188,12 @@ begin
     Result[N + I] := Disc.SupportUnits[I];
 end;
 
-function LocationJson(const AFile: string; ALine: Integer): TJSONData;
+function LocationJson(const FilePath: string): TJSONData;
 begin
-  if AFile = '' then
+  if FilePath = '' then
     Result := TJSONNull.Create
   else
-    Result := TJSONString.Create(AFile);
-  if ALine < 0 then
-    ALine := 0;
+    Result := TJSONString.Create(FilePath);
 end;
 
 function ItemToJson(const AItem: TTestResultItem; const AUnits: TTestUnitInfoArray;
@@ -217,7 +223,7 @@ begin
     Fail := TJSONObject.Create;
     Fail.Add('kind', AItem.Failure.Kind);
     Fail.Add('message', AItem.Failure.Message);
-    Fail.Add('file', LocationJson(FailFile, FailLine));
+    Fail.Add('file', LocationJson(FailFile));
     Fail.Add('line', FailLine);
     Fail.Add('exception', AItem.Failure.ExceptionName);
     Fail.Add('sourceUnit', AItem.Failure.SourceUnit);
@@ -314,13 +320,38 @@ var
   Obj: TJSONObject;
   FailFile, Loc: string;
   FailLine: Integer;
+  AlreadyFailed: Boolean;
 begin
+  // A test registered twice reports twice; once it failed, the collector adds later failures to its output
+  AlreadyFailed := (AEvent.Kind in [tekPass, tekFail]) and
+    (FCollector.StatusOf(AEvent.Id) in [tstFailed, tstError]);
   FCollector.OnEvent(AEvent);
   Idx := FCollector.IndexOfId(AEvent.Id);
   if Idx >= 0 then
     Item := FCollector.Items[Idx]
   else
     Item := Default(TTestResultItem);
+
+  if AlreadyFailed then
+  begin
+    if AEvent.Kind = tekPass then
+      Exit;
+    if FMode = tomStream then
+    begin
+      Obj := TJSONObject.Create;
+      try
+        Obj.Add('event', 'output');
+        Obj.Add('id', AEvent.Id);
+        Obj.Add('text', FurtherFailureText(AEvent));
+        EmitStreamLine(Obj);
+      finally
+        Obj.Free;
+      end;
+    end
+    else if (FMode = tomHuman) and FVerbose then
+      Write(StyleDim(FurtherFailureText(AEvent)));
+    Exit;
+  end;
 
   if FMode = tomStream then
   begin
@@ -351,7 +382,7 @@ begin
             Obj.Add('id', AEvent.Id);
             Obj.Add('kind', AEvent.FailKind);
             Obj.Add('message', AEvent.Message);
-            Obj.Add('file', LocationJson(FailFile, FailLine));
+            Obj.Add('file', LocationJson(FailFile));
             Obj.Add('line', FailLine);
             Obj.Add('exception', AEvent.ExceptionName);
             Obj.Add('durationMs', AEvent.DurationMs);
@@ -365,6 +396,8 @@ begin
               Obj.Add('id', TJSONNull.Create);
             Obj.Add('text', AEvent.Text);
           end;
+      else
+        raise ENikError.CreateFmt('Unsupported TTestEventKind ordinal: %d', [Ord(AEvent.Kind)]);
       end;
       EmitStreamLine(Obj);
     finally
@@ -384,23 +417,22 @@ begin
       WriteLn('  ' + StyleYellow('skip') + ' ' + AEvent.Id + StyleDim(' ' + AEvent.Message));
     tekFail:
       begin
-        if Item.Status in [tstFailed, tstError] then
-        begin
-          LocateFailure(AEvent, Item, FailFile, FailLine);
-          WriteLn('  ' + StyleRed('FAIL') + ' ' + AEvent.Id);
-          Loc := '';
-          if FailFile <> '' then
-            Loc := Format('%s(%d): ', [FailFile, FailLine]);
-          WriteLn('       ' + Loc + AEvent.Message);
-          if AEvent.ExceptionName <> '' then
-            WriteLn(StyleDim('       ' + AEvent.ExceptionName));
-        end;
+        LocateFailure(AEvent, Item, FailFile, FailLine);
+        WriteLn('  ' + StyleRed('FAIL') + ' ' + AEvent.Id);
+        Loc := '';
+        if FailFile <> '' then
+          Loc := Format('%s(%d): ', [FailFile, FailLine]);
+        WriteLn('       ' + Loc + AEvent.Message);
+        if AEvent.ExceptionName <> '' then
+          WriteLn(StyleDim('       ' + AEvent.ExceptionName));
       end;
     tekOutput:
       if FVerbose then
         Write(StyleDim(AEvent.Text));
     tekStart:
       ;
+  else
+    raise ENikError.CreateFmt('Unsupported TTestEventKind ordinal: %d', [Ord(AEvent.Kind)]);
   end;
 end;
 
@@ -434,7 +466,8 @@ var
   Collector: TTestRunCollector;
   Reporter: TTestRunReporter;
   Parser: TTestProtocolParser;
-  RunExit: Integer;
+  RunExit, TimeoutSeconds: Integer;
+  TimedOut: Boolean;
   Summary: TTestSummary;
   CrashEvent: TTestEvent;
   LeakFail, RunOk: Boolean;
@@ -525,22 +558,6 @@ var
     end;
     if (AParsed.ErrorCount = 0) and (Trim(ARaw) <> '') then
       WriteLn(StdErr, TrimRight(ARaw));
-  end;
-
-  procedure EmitBuildEvent(const ARes: TProjectCompileResult);
-  var
-    Root: TJSONObject;
-  begin
-    Root := TJSONObject.Create;
-    try
-      Root.Add('event', 'build');
-      Root.Add('success', ARes.Compile.Success);
-      Root.Add('durationMs', ARes.Compile.DurationMs);
-      Root.Add('diagnostics', DiagnosticsToJson(ARes.Compile.ParsedOutput.Diagnostics));
-      EmitStreamLine(Root);
-    finally
-      Root.Free;
-    end;
   end;
 
   procedure EmitFinalJson(ABuildOk: Boolean; const ARes: TProjectCompileResult;
@@ -653,6 +670,15 @@ begin
   FlagOffline := Context.FlagBool('offline');
   for I := 0 to High(Context.Args) do
     AppendStr(Filters, Context.Args[I]);
+  TimeoutSeconds := 0;
+  TimedOut := False;
+  if Context.FlagIsSet('timeout') then
+  begin
+    TimeoutSeconds := Context.FlagInteger('timeout');
+    if TimeoutSeconds < 0 then
+      raise ENikError.CreateWithCode(Format('Invalid value for --timeout: ''%s'' (expected seconds, 0 = no limit).',
+        [Context.FlagString('timeout')]), 2);
+  end;
 
   if FlagJson and FlagStream then
     raise ENikError.CreateWithCode('Options --json and --json-stream cannot be combined.', 2);
@@ -698,6 +724,8 @@ begin
         begin
           TotalMs := Int64(GetTickCount64 - StartTick);
           Summary := Default(TTestSummary);
+          // Nothing to compile, but the stream keeps its shape: build first, summary last
+          EmitStreamBuildEvent(True, 0, TJSONArray.Create);
           EmitFinalJson(True, EmptyRes, False, Summary, True, 0, False, 0, '');
         end
         else
@@ -755,7 +783,8 @@ begin
       BuildRes := ExecuteProjectTarget(Prepared);
 
       if Mode = tomStream then
-        EmitBuildEvent(BuildRes);
+        EmitStreamBuildEvent(BuildRes.Compile.Success, BuildRes.Compile.DurationMs,
+          DiagnosticsToJson(BuildRes.Compile.ParsedOutput.Diagnostics));
 
       if not BuildRes.Compile.Success then
       begin
@@ -795,9 +824,6 @@ begin
       end;
 
       // Run
-      if Length(Filters) > 0 then
-        WriteRunnerIdsFile(Runner.IdsFilePath, SelectedIds);
-
       Collector := TTestRunCollector.Create(Disc.Units);
       if Length(Filters) > 0 then
         Collector.RestrictTo(SelectedIds);
@@ -805,20 +831,40 @@ begin
       Parser := TTestProtocolParser.Create(@Reporter.OnEvent);
 
       if Length(Filters) > 0 then
-        RunExit := RunTestBinary(BuildRes.Compile.Spec.OutputBinaryPath,
-          BuildRes.Manifest.ProjectDir, Runner.IdsFilePath, Parser)
+      begin
+        WriteRunnerIdsFile(Runner.IdsFilePath, SelectedIds);
+        try
+          RunExit := RunTestBinary(BuildRes.Compile.Spec.OutputBinaryPath,
+            BuildRes.Manifest.ProjectDir, Runner.IdsFilePath, Parser, TimeoutSeconds, TimedOut);
+        finally
+          DeleteFile(Runner.IdsFilePath);
+        end;
+      end
       else
         RunExit := RunTestBinary(BuildRes.Compile.Spec.OutputBinaryPath,
-          BuildRes.Manifest.ProjectDir, '', Parser);
+          BuildRes.Manifest.ProjectDir, '', Parser, TimeoutSeconds, TimedOut);
 
       if Parser.CurrentId <> '' then
       begin
-        // The test process died while a test was running: report it like any other error event
+        // The test process died or was stopped while a test was running: report it like any other error event
         CrashEvent := Default(TTestEvent);
         CrashEvent.Kind := tekFail;
         CrashEvent.Id := Parser.CurrentId;
         CrashEvent.FailKind := 'error';
-        CrashEvent.Message := Format('Test process terminated unexpectedly (exit code %d).', [RunExit]);
+        if TimedOut then
+          CrashEvent.Message := Format('Test timed out: the test process was still running after %d s ' +
+            '(--timeout) and was terminated.', [TimeoutSeconds])
+        else
+          CrashEvent.Message := Format('Test process terminated unexpectedly (exit code %d).', [RunExit]);
+        Reporter.OnEvent(CrashEvent);
+      end
+      else if TimedOut then
+      begin
+        // Stopped outside of any test (unit initialization, between tests): runner output names the cause
+        CrashEvent := Default(TTestEvent);
+        CrashEvent.Kind := tekOutput;
+        CrashEvent.Text := Format('nik: the test process was still running after %d s (--timeout) and was ' +
+          'terminated.', [TimeoutSeconds]) + LineEnding;
         Reporter.OnEvent(CrashEvent);
       end;
 
@@ -829,7 +875,7 @@ begin
       Summary := Collector.Summary;
 
       RunOk := (Summary.Failed = 0) and (Summary.Errors = 0) and (Summary.NotRun = 0) and
-        (not LeakFail) and (Parser.CurrentId = '') and (RunExit = 0);
+        (not LeakFail) and (Parser.CurrentId = '') and (RunExit = 0) and (not TimedOut);
 
       if RunOk then
         ExitCodeOut := 0
@@ -864,11 +910,12 @@ begin
             IfThen(Summary.Ignored > 0, Format(', %d skipped', [Summary.Ignored]), ''), FormatMs(TotalMs)]))
         else
           raise ENikError.CreateWithCode(
-            Format('%d of %d test(s) failed%s%s%s (%s)',
+            Format('%d of %d test(s) failed%s%s%s%s (%s)',
               [Summary.Failed + Summary.Errors, Summary.Total,
                IfThen(Summary.NotRun > 0, Format(', %d did not run', [Summary.NotRun]), ''),
                IfThen(LeakFail, ', memory leak detected', ''),
-               IfThen((RunExit <> 0) and (Parser.CurrentId = ''),
+               IfThen(TimedOut, Format(', test runner timed out after %d s', [TimeoutSeconds]), ''),
+               IfThen((RunExit <> 0) and (Parser.CurrentId = '') and (not TimedOut),
                  Format(', test runner exited with code %d', [RunExit]), ''),
                FormatMs(TotalMs)]),
             1);
@@ -927,6 +974,8 @@ begin
     'Use this version instead of ''version'' from nik.yaml (feeds the generated unit nikmanifest)'));
   Command.AddFlag(BoolFlag('locked', #0, 'Require nik.lock to be up to date without modifying it'));
   Command.AddFlag(BoolFlag('offline', #0, 'Use only locally installed SDKs and cached packages'));
+  Command.AddFlag(IntegerFlag('timeout', #0, 'seconds',
+    'Stop the test process after this many seconds and report the running test as an error (default: no limit)'));
   Command.AddFlag(BoolFlag('verbose', 'v', 'Show the compiler invocation and full test output'));
   Command.AddFlag(BoolFlag('json', #0, 'Output one structured JSON report'));
   Command.AddFlag(BoolFlag('json-stream', #0, 'Output NDJSON events while the tests run (IDE integration)'));

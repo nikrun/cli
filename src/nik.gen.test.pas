@@ -47,6 +47,9 @@ type
 
 implementation
 
+uses
+  nik.fs, nik.testkit;
+
 var
   GStubCalls: Integer;
   GStubInputs: TStringArray;
@@ -79,7 +82,7 @@ end;
 
 procedure TGenTests.SetUp;
 begin
-  FRoot := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'nik-gen-test-' + IntToStr(GetTickCount64);
+  FRoot := UniqueTempDir('nik-gen-test');
   FProjectDir := FRoot + PathDelim + 'proj';
   FGenDir := FRoot + PathDelim + 'gen';
   ForceDirectories(FProjectDir);
@@ -112,29 +115,8 @@ begin
 end;
 
 procedure TGenTests.TearDown;
-
-  procedure RemoveTree(const ADir: string);
-  var
-    SR: TSearchRec;
-  begin
-    if FindFirst(IncludeTrailingPathDelimiter(ADir) + '*', faAnyFile, SR) = 0 then
-    try
-      repeat
-        if (SR.Name = '.') or (SR.Name = '..') then
-          Continue;
-        if (SR.Attr and faDirectory) <> 0 then
-          RemoveTree(IncludeTrailingPathDelimiter(ADir) + SR.Name)
-        else
-          DeleteFile(IncludeTrailingPathDelimiter(ADir) + SR.Name);
-      until FindNext(SR) <> 0;
-    finally
-      FindClose(SR);
-    end;
-    RemoveDir(ADir);
-  end;
-
 begin
-  RemoveTree(FRoot);
+  DeleteDirectoryRecursive(FRoot);
 end;
 
 function TGenTests.NewManifest: TResolvedManifest;

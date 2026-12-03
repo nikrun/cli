@@ -97,15 +97,15 @@ type
     FUnits: TTestUnitInfoArray;
     FRunnerOutput: string;
     function EnsureItem(const AEvent: TTestEvent): Integer;
-    function LocateSource(const AUnitName: string; out AFile: string): Boolean;
+    function SourceFileOf(const TestUnit: string): string;
   public
     constructor Create(const AUnits: TTestUnitInfoArray);
     function IndexOfId(const AId: string): Integer;
+    { Status of the test with this id; tstNotRun for an unknown id. }
+    function StatusOf(const Id: string): TTestStatus;
     { Drops all items whose id is not in AIds (used for filtered runs). }
     procedure RestrictTo(const AIds: TStringArray);
     procedure OnEvent(const AEvent: TTestEvent);
-    { Marks a started-but-unfinished test as errored (process crashed). }
-    procedure MarkCrashed(const AId, AMessage: string);
     function Summary: TTestSummary;
     property Items: TTestResultItemArray read FItems;
     { Output that belongs to no test (unit initialization/finalization, runtime errors outside tests). }
@@ -113,6 +113,10 @@ type
   end;
 
 function TestStatusToString(AStatus: TTestStatus): string;
+
+{ Output line for a failure of a test that has already failed (a test registered twice reports twice):
+  only the first failure is the test's failure, later ones are added to its output. }
+function FurtherFailureText(const Event: TTestEvent): string;
 
 { Where a failure happened: the file reported by the runner (an existing absolute path, else matched by
   file name or unit name against SourceUnits, the discovered test and support units) with its line;
@@ -123,9 +127,11 @@ procedure ResolveFailureLocation(const Failure: TTestFailureInfo; const Item: TT
 { Expands discovery results into the ordered list of test ids/locations (used by --list). }
 function CollectDiscoveredTests(const AUnits: TTestUnitInfoArray): TTestResultItemArray;
 
-{ Runs the compiled test binary, streaming its combined stdout/stderr into AParser. }
+{ Runs the compiled test binary, streaming its combined stdout/stderr into AParser. Its standard input is
+  closed, so a test reading from it sees end of file. With TimeoutSeconds > 0 a binary still running after
+  that time is terminated (TimedOut). The binary does not outlive nik on Windows (TChildProcessGuard). }
 function RunTestBinary(const ABinaryPath, AWorkDir, AIdsFile: string;
-  AParser: TTestProtocolParser): Integer;
+  AParser: TTestProtocolParser; TimeoutSeconds: Integer; out TimedOut: Boolean): Integer;
 
 implementation
 
@@ -147,6 +153,14 @@ begin
   else
     raise ENikError.CreateFmt('Unsupported TTestStatus ordinal: %d', [Ord(AStatus)]);
   end;
+end;
+
+function FurtherFailureText(const Event: TTestEvent): string;
+begin
+  Result := 'Further ' + Event.FailKind + ': ';
+  if Event.ExceptionName <> '' then
+    Result := Result + Event.ExceptionName + ': ';
+  Result := Result + Event.Message + LineEnding;
 end;
 
 { TTestProtocolParser }
@@ -325,18 +339,25 @@ begin
   Result := -1;
 end;
 
-function TTestRunCollector.LocateSource(const AUnitName: string; out AFile: string): Boolean;
+function TTestRunCollector.StatusOf(const Id: string): TTestStatus;
+var
+  Idx: Integer;
+begin
+  Idx := IndexOfId(Id);
+  if Idx >= 0 then
+    Result := FItems[Idx].Status
+  else
+    Result := tstNotRun;
+end;
+
+function TTestRunCollector.SourceFileOf(const TestUnit: string): string;
 var
   I: Integer;
 begin
-  AFile := '';
   for I := 0 to High(FUnits) do
-    if SameText(FUnits[I].UnitName, AUnitName) then
-    begin
-      AFile := FUnits[I].FilePath;
-      Exit(True);
-    end;
-  Result := False;
+    if SameText(FUnits[I].UnitName, TestUnit) then
+      Exit(FUnits[I].FilePath);
+  Result := '';
 end;
 
 function TTestRunCollector.EnsureItem(const AEvent: TTestEvent): Integer;
@@ -353,7 +374,7 @@ begin
   FItems[N].UnitName := AEvent.UnitName;
   FItems[N].ClassName := AEvent.ClassName;
   FItems[N].MethodName := AEvent.MethodName;
-  LocateSource(AEvent.UnitName, FItems[N].FilePath);
+  FItems[N].FilePath := SourceFileOf(AEvent.UnitName);
   Result := N;
 end;
 
@@ -416,10 +437,13 @@ begin
       end;
     tekFail:
       begin
-        FItems[Idx].DurationMs := AEvent.DurationMs;
-        // Keep the first failure as primary; an error outranks a plain failure
-        if (FItems[Idx].Status in [tstFailed, tstError]) then
+        // The first failure stays the test's failure and status; later ones only go to its output
+        if FItems[Idx].Status in [tstFailed, tstError] then
+        begin
+          FItems[Idx].Output := FItems[Idx].Output + FurtherFailureText(AEvent);
           Exit;
+        end;
+        FItems[Idx].DurationMs := AEvent.DurationMs;
         Failure := Default(TTestFailureInfo);
         Failure.Kind := AEvent.FailKind;
         Failure.Message := AEvent.Message;
@@ -439,20 +463,6 @@ begin
   end;
 end;
 
-procedure TTestRunCollector.MarkCrashed(const AId, AMessage: string);
-var
-  Idx: Integer;
-begin
-  Idx := IndexOfId(AId);
-  if Idx < 0 then
-    Exit;
-  FItems[Idx].Status := tstError;
-  FItems[Idx].HasFailure := True;
-  FItems[Idx].Failure := Default(TTestFailureInfo);
-  FItems[Idx].Failure.Kind := 'error';
-  FItems[Idx].Failure.Message := AMessage;
-end;
-
 function TTestRunCollector.Summary: TTestSummary;
 var
   I: Integer;
@@ -466,6 +476,8 @@ begin
       tstError:   Inc(Result.Errors);
       tstIgnored: Inc(Result.Ignored);
       tstNotRun:  Inc(Result.NotRun);
+    else
+      raise ENikError.CreateFmt('Unsupported TTestStatus ordinal: %d', [Ord(FItems[I].Status)]);
     end;
 end;
 
@@ -537,13 +549,17 @@ begin
 end;
 
 function RunTestBinary(const ABinaryPath, AWorkDir, AIdsFile: string;
-  AParser: TTestProtocolParser): Integer;
+  AParser: TTestProtocolParser; TimeoutSeconds: Integer; out TimedOut: Boolean): Integer;
 var
   Proc: TProcess;
+  Guard: TChildProcessGuard;
   Buf: array[0..4095] of Byte;
   BytesRead: LongInt;
   Chunk: RawByteString;
+  StartTick: QWord;
 begin
+  TimedOut := False;
+  Guard := nil;
   Proc := TProcess.Create(nil);
   try
     Proc.Executable := ABinaryPath;
@@ -555,7 +571,11 @@ begin
       Proc.Parameters.Add(AIdsFile);
     end;
     Proc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
-    StartProcess(Proc);
+    Guard := TChildProcessGuard.Create;
+    Guard.Start(Proc);
+    // Nothing is ever written to the test: ReadLn sees end of file instead of waiting forever
+    Proc.CloseInput;
+    StartTick := GetTickCount64;
 
     while Proc.Running or (Proc.Output.NumBytesAvailable > 0) do
     begin
@@ -567,6 +587,14 @@ begin
           SetString(Chunk, PChar(@Buf[0]), BytesRead);
           AParser.Feed(string(Chunk));
         end;
+      end;
+      if (TimeoutSeconds > 0) and Proc.Running and
+         (GetTickCount64 - StartTick >= QWord(TimeoutSeconds) * 1000) then
+      begin
+        TimedOut := True;
+        Proc.Terminate(1);
+        // Also ends processes the test started, which would otherwise keep the output pipe open
+        FreeAndNil(Guard);
       end;
       if Proc.Running then
         Sleep(5);
@@ -583,6 +611,7 @@ begin
     Result := ProcessExitCode(Proc);
     AParser.Finish;
   finally
+    Guard.Free;
     Proc.Free;
   end;
 end;

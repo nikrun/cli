@@ -27,18 +27,18 @@ type
     procedure TestResolvesFailureLocationByAbsolutePath;
     procedure TestResolvesFailureLocationByUnitName;
     procedure TestFallsBackToTestMethodLocation;
+    procedure TestKeepsTheFirstFailureAndAddsLaterOnesToTheOutput;
   end;
 
 implementation
 
 uses
-  nik.paths, nik.fs;
+  nik.paths, nik.fs, nik.testkit;
 
 procedure TTestProtocolTests.SetUp;
 begin
   FEvents := nil;
-  FTempDir := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'nik-protocol-test-' +
-    IntToStr(GetTickCount64);
+  FTempDir := UniqueTempDir('nik-protocol-test');
   EnsureDirExists(FTempDir);
 end;
 
@@ -270,6 +270,40 @@ begin
   ResolveFailureLocation(Failure, Items[1], SampleUnits, FilePath, Line);
   AssertEquals('no line', JoinPath(FTempDir, 'calc.testkit.pas'), FilePath);
   AssertEquals('no line', 12, Line);
+end;
+
+procedure TTestProtocolTests.TestKeepsTheFirstFailureAndAddsLaterOnesToTheOutput;
+var
+  Collector: TTestRunCollector;
+  Event: TTestEvent;
+begin
+  // A test registered twice reports twice under the same id
+  Collector := TTestRunCollector.Create(SampleUnits);
+  try
+    Event := Default(TTestEvent);
+    Event.Kind := tekFail;
+    Event.Id := 'calc.test.TCalcTests.TestAdd';
+    Event.FailKind := 'failure';
+    Event.Message := 'expected 3';
+    Event.ExceptionName := 'EAssertionFailedError';
+    Collector.OnEvent(Event);
+    Event.FailKind := 'error';
+    Event.Message := 'boom';
+    Event.ExceptionName := 'Exception';
+    Collector.OnEvent(Event);
+    Event.Kind := tekPass;
+    Collector.OnEvent(Event);
+
+    AssertTrue('status of the first failure', Collector.Items[0].Status = tstFailed);
+    AssertEquals('expected 3', Collector.Items[0].Failure.Message);
+    AssertEquals('failure', Collector.Items[0].Failure.Kind);
+    AssertTrue('later failure in the output: ' + Collector.Items[0].Output,
+      Pos('Exception: boom', Collector.Items[0].Output) > 0);
+    AssertEquals('one failed test', 1, Collector.Summary.Failed);
+    AssertEquals('no error counted', 0, Collector.Summary.Errors);
+  finally
+    Collector.Free;
+  end;
 end;
 
 initialization

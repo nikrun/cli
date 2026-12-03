@@ -263,7 +263,46 @@ begin
   AClass.Methods[N].ImplLine := 0;
 end;
 
-{ Parses a class body starting after the ')' of the ancestor list; returns the index after the closing 'end'. }
+{ True when the 'class', 'interface' or 'object' at Index starts a type with a body that ends in 'end':
+  not 'class of T', not a forward declaration 'TFoo = class;' and not the short form 'TFoo = class(TBar);'. }
+function OpensTypeBody(const Toks: TTokArray; Index: Integer): Boolean;
+var
+  J, Depth: Integer;
+begin
+  J := Index + 1;
+  if TokIs(Toks, J, 'of') or TokIs(Toks, J, ';') then
+    Exit(False);
+  if TokIs(Toks, J, '(') then
+  begin
+    Depth := 0;
+    while J < Length(Toks) do
+    begin
+      if TokIs(Toks, J, '(') then
+        Inc(Depth)
+      else if TokIs(Toks, J, ')') then
+      begin
+        Dec(Depth);
+        if Depth = 0 then
+          Break;
+      end;
+      Inc(J);
+    end;
+    if TokIs(Toks, J + 1, ';') then
+      Exit(False);
+  end;
+  Result := True;
+end;
+
+{ True when the token at Index is the type keyword of a type declaration ('= class', '= packed object'). }
+function IsTypeKeyword(const Toks: TTokArray; Index: Integer): Boolean;
+begin
+  Result := (SameText(Toks[Index].Text, 'class') or SameText(Toks[Index].Text, 'interface') or
+    SameText(Toks[Index].Text, 'dispinterface') or SameText(Toks[Index].Text, 'object')) and
+    (TokIs(Toks, Index - 1, '=') or (TokIs(Toks, Index - 1, 'packed') and TokIs(Toks, Index - 2, '=')));
+end;
+
+{ Parses a class body starting after the ')' of the ancestor list; returns the index after the closing 'end'.
+  Nested type declarations (records, classes, interfaces) are skipped. }
 function ParseClassBody(const AToks: TTokArray; AStart: Integer; var AClass: TTestClassInfo): Integer;
 var
   I, Depth: Integer;
@@ -287,6 +326,11 @@ begin
       end
       else if SameText(Tok, 'record') then
         Inc(Depth)
+      else if IsTypeKeyword(AToks, I) then
+      begin
+        if OpensTypeBody(AToks, I) then
+          Inc(Depth);
+      end
       else if SameText(Tok, 'object') and (not TokIs(AToks, I - 1, 'of')) then
         Inc(Depth)
       else if (Depth = 0) and IsVisibilityKeyword(Tok) then
@@ -339,10 +383,28 @@ begin
   end;
 end;
 
+{ Conditional compilation is not evaluated: a class declared in several IFDEF branches is one class with
+  the methods of all branches; its first declaration gives its line and ancestor. }
+procedure AddOrMergeClass(var Classes: TTestClassInfoArray; const Cls: TTestClassInfo);
+var
+  C, M, N: Integer;
+begin
+  for C := 0 to High(Classes) do
+    if SameText(Classes[C].Name, Cls.Name) then
+    begin
+      for M := 0 to High(Cls.Methods) do
+        AddMethod(Classes[C], Cls.Methods[M].Name, Cls.Methods[M].DeclLine);
+      Exit;
+    end;
+  N := Length(Classes);
+  SetLength(Classes, N + 1);
+  Classes[N] := Cls;
+end;
+
 function ScanTestUnitSource(const AFilePath, ASource: string): TTestUnitInfo;
 var
   Toks: TTokArray;
-  I, J, K, N, M, Depth: Integer;
+  I, J, K, M, Depth: Integer;
   Cls: TTestClassInfo;
   ClassIdx: Integer;
 begin
@@ -386,10 +448,12 @@ begin
       // Skip the rest of the ancestor list (possibly 'TBar, IFoo')
       while (J < Length(Toks)) and (not TokIs(Toks, J, ')')) do
         Inc(J);
-      I := ParseClassBody(Toks, J + 1, Cls);
-      N := Length(Result.Classes);
-      SetLength(Result.Classes, N + 1);
-      Result.Classes[N] := Cls;
+      // The short form 'TFoo = class(TBar);' has no body: it runs what it inherits
+      if TokIs(Toks, J + 1, ';') then
+        I := J + 2
+      else
+        I := ParseClassBody(Toks, J + 1, Cls);
+      AddOrMergeClass(Result.Classes, Cls);
       Continue;
     end;
     Inc(I);
@@ -598,11 +662,15 @@ begin
   {$ENDIF}
 end;
 
-function IsExcludedDir(const ADir: string): Boolean;
+{ True for Dir inside an excluded directory of the project. Only the part below ProjectDir counts, so a project
+  that itself lives below e.g. node_modules is still searched. Dir must be inside ProjectDir (IsPathInside). }
+function IsExcludedDir(const ProjectDir, Dir: string): Boolean;
 var
-  Norm: string;
+  Base, Norm: string;
 begin
-  Norm := '/' + LowerCase(NormalizeForwardSlashes(IncludeTrailingPathDelimiter(ADir)));
+  Base := IncludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(ProjectDir)));
+  Norm := IncludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Dir)));
+  Norm := '/' + LowerCase(NormalizeForwardSlashes(Copy(Norm, Length(Base) + 1, MaxInt)));
   Result := (Pos('/.nik/', Norm) > 0) or (Pos('/.git/', Norm) > 0) or
     (Pos('/node_modules/', Norm) > 0);
 end;
@@ -840,7 +908,8 @@ begin
     N := Length(Seen);
     SetLength(Seen, N + 1);
     Seen[N] := RootDir;
-    if (not DirectoryExists(RootDir)) or (not IsPathInside(RootDir, AProjectDir)) or IsExcludedDir(RootDir) then
+    if (not DirectoryExists(RootDir)) or (not IsPathInside(RootDir, AProjectDir)) or
+       IsExcludedDir(AProjectDir, RootDir) then
     begin
       AppendName(Result.SkippedDirs, RootDir);
       Continue;

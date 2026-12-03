@@ -185,7 +185,7 @@ cli/
 │   ├── nik.term.pas             # Terminal output on top of Pascaline: theme, styled messages, progress, JSON
 │   ├── nik.cli.pas              # Pascaline command tree glue: exit codes, JSON errors, console sink
 │   ├── nik.platform.pas         # Host OS/CPU architecture detection & startup hardening
-│   ├── nik.process.pas          # Child process exit codes (waitpid status -> code, signal N -> 128+N)
+│   ├── nik.process.pas          # Child process start & exit codes (waitpid status -> code, signal N -> 128+N), Windows job guard
 │   ├── nik.paths.pas            # ~/.nikrun directory layout & path manipulation helpers
 │   ├── nik.fs.pas               # Filesystem directory operations & UTF-8 file I/O
 │   ├── nik.sha256.pas           # Pure Object Pascal streaming SHA-256 (RFC 6234)

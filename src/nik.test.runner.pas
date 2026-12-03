@@ -16,6 +16,7 @@ type
     RunnerDir: string;
     ProgramPath: string;
     ReporterPath: string;
+    { Selection file for a filtered run, unique per call; written by WriteRunnerIdsFile, deleted by the caller. }
     IdsFilePath: string;
   end;
 
@@ -79,6 +80,17 @@ begin
     'end.' + LineEnding;
 end;
 
+function NewGuidText: string;
+var
+  Guid: TGUID;
+begin
+  if CreateGUID(Guid) <> 0 then
+    raise ENikError.Create('Cannot create a GUID for the test selection file.');
+  Result := LowerCase(GUIDToString(Guid));
+  // '{xxxxxxxx-...}' without the braces
+  Result := Copy(Result, 2, Length(Result) - 2);
+end;
+
 procedure WriteIfChanged(const APath, AContent: string);
 var
   Existing: string;
@@ -104,7 +116,8 @@ begin
   EnsureDirExists(Result.RunnerDir);
   Result.ProgramPath := JoinPath(Result.RunnerDir, 'nik_test_runner.pas');
   Result.ReporterPath := JoinPath(Result.RunnerDir, 'nikrun_test_reporter.pas');
-  Result.IdsFilePath := JoinPath(Result.RunnerDir, 'ids.txt');
+  // One selection file per run: parallel filtered runs (Test Explorer and terminal) must not share it
+  Result.IdsFilePath := JoinPath(Result.RunnerDir, 'ids-' + NewGuidText + '.txt');
 
   WriteIfChanged(Result.ReporterPath, TEST_REPORTER_SOURCE + LineEnding);
   WriteIfChanged(Result.ProgramPath, BuildRunnerProgramSource(AUnits));

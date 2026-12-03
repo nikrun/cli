@@ -1,7 +1,8 @@
 changelog:
   - version: 0.4.0
     changes:
-      added: []
+      added:
+        - 'Add `--timeout <seconds>` to `nik test`: a test process still running after that time is stopped, the running test is reported as an error and the run fails'
       changed: []
       deprecated: []
       fixed:
@@ -11,6 +12,11 @@ changelog:
         - 'Keep repeated entries in `linkerArgs` and `fpcArgs` when `nik.yaml` sections are merged, so argument pairs such as `-framework Cocoa -framework AppKit` or `-z now -z relro` reach the linker and compiler unchanged'
         - 'Find the tests of a package without `entry` and `unitPaths` in `nik test` by searching the project directory, which previously reported no tests and passed, and name the searched directories whenever `nik test` finds no tests'
         - 'Start test runners and programs named like installers (`setup`, `update`, `patch`, ...) on Windows without administrator rights: the test runner and programs with a `windows:` section now embed an `asInvoker` manifest, and a program Windows refuses to start is reported with its path and the reason'
+        - 'Stop `nik test` from hanging on a test that reads from standard input (it now sees the end of input), and end the test process together with `nik` on Windows, where it kept running and locked the test binary after `nik` was cancelled'
+        - 'Keep parallel filtered `nik test` runs (for example from the VS Code Test Explorer and a terminal) from overwriting each other''s test selection'
+        - 'Find the tests of a project that itself lives below a `node_modules`, `.git` or `.nik` directory in `nik test`, which previously reported no tests'
+        - 'List the tests of a class in `nik test` correctly when it declares nested types, uses the short form `TFoo = class(TBaseTests);` or is declared in several `{$IFDEF}` branches, which previously lost tests, attributed them to the wrong class or listed them twice'
+        - 'Report a test that fails more than once (for example a class registered twice) with one failure in `nik test` instead of repeating `FAIL`, and start `--json-stream` output with a `build` event also when no tests are found'
       removed: []
       security: []
   - version: 0.3.0

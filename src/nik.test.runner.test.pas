@@ -13,9 +13,22 @@ type
     procedure TestLinksUnitsWithTestsOrRegistrations;
     procedure TestLinksTheManifestResourceOnWindows;
     procedure TestManifestResourceOnlyForWindowsTargets;
+    procedure TestIdsFileIsUniquePerRun;
+    procedure TestEmbeddedReporterMatchesItsSource;
   end;
 
 implementation
+
+uses
+  nik.fs, nik.testkit;
+
+const
+  REPORTER_SOURCE = 'src' + PathDelim + 'runner' + PathDelim + 'nikrun_test_reporter.pas';
+
+function NormalizeLineEnds(const Text: string): string;
+begin
+  Result := TrimRight(StringReplace(Text, #13#10, #10, [rfReplaceAll]));
+end;
 
 procedure TTestRunnerTests.TestLinksUnitsWithTestsOrRegistrations;
 var
@@ -73,7 +86,7 @@ var
   I: Integer;
   Generated: array[0..2] of string;
 begin
-  Root := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'nik-runner-test-' + IntToStr(GetTickCount64);
+  Root := UniqueTempDir('nik-runner-test');
   RunnerDir := Root + PathDelim + 'runner';
   Sdk := Default(TInstalledSdk);
   Sdk.InstallPath := Root + PathDelim + 'sdk';
@@ -120,6 +133,43 @@ begin
     RemoveDir(Sdk.InstallPath);
     RemoveDir(RunnerDir);
     RemoveDir(Root);
+  end;
+end;
+
+procedure TTestRunnerTests.TestIdsFileIsUniquePerRun;
+var
+  Root: string;
+  First, Second: TGeneratedRunner;
+begin
+  // Two filtered runs at the same time (Test Explorer and terminal) must not share the selection file
+  Root := UniqueTempDir('nik-runner-ids');
+  try
+    First := GenerateTestRunner(Root, 'debug', nil);
+    Second := GenerateTestRunner(Root, 'debug', nil);
+    AssertTrue('ids files differ: ' + First.IdsFilePath, First.IdsFilePath <> Second.IdsFilePath);
+    AssertEquals('ids file in the runner directory', First.RunnerDir,
+      ExcludeTrailingPathDelimiter(ExtractFileDir(First.IdsFilePath)));
+    AssertFalse('the ids file is written only for a filtered run', FileExists(First.IdsFilePath));
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TTestRunnerTests.TestEmbeddedReporterMatchesItsSource;
+var
+  Root, Expected: string;
+  Runner: TGeneratedRunner;
+begin
+  // nik test runs with the project directory as working directory
+  AssertTrue('reporter source found from ' + GetCurrentDir, FileExists(REPORTER_SOURCE));
+  Expected := NormalizeLineEnds(ReadFileTextUtf8(REPORTER_SOURCE));
+  Root := UniqueTempDir('nik-runner-reporter');
+  try
+    Runner := GenerateTestRunner(Root, 'debug', nil);
+    AssertTrue('src/nik.test.reporter.inc is out of date, run scripts/embed-test-reporter.ps1',
+      Expected = NormalizeLineEnds(ReadFileTextUtf8(Runner.ReporterPath)));
+  finally
+    DeleteDirectoryRecursive(Root);
   end;
 end;
 

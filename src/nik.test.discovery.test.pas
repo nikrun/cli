@@ -42,12 +42,16 @@ type
     procedure TestDiscoversTestUnitsInProjectDirRoot;
     procedure TestReportsSearchedAndSkippedDirs;
     procedure TestNoTestsMessageNamesSearchedDirs;
+    procedure TestFindsTestsOfAProjectBelowAnExcludedDirName;
+    procedure TestNestedTypesDoNotEndTheClass;
+    procedure TestShortClassFormDoesNotSwallowTheNextClass;
+    procedure TestMergesAClassDeclaredInBothConditionalBranches;
   end;
 
 implementation
 
 uses
-  nik.paths, nik.fs;
+  nik.paths, nik.fs, nik.testkit;
 
 const
   SAMPLE_UNIT =
@@ -76,8 +80,7 @@ const
 
 procedure TTestDiscoveryTests.SetUp;
 begin
-  FTempDir := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'nik-discovery-test-' +
-    IntToStr(GetTickCount64);
+  FTempDir := UniqueTempDir('nik-discovery-test');
   EnsureDirExists(FTempDir);
 end;
 
@@ -599,6 +602,124 @@ begin
   Res.SkippedDirs[0] := JoinPath(FTempDir, 'scr');
   Msg := NoTestsFoundMessage(FTempDir, Res);
   AssertTrue(Msg, Pos('No tests found (searched: none; skipped as missing, excluded or outside the project: scr/).', Msg) = 1);
+end;
+
+procedure TTestDiscoveryTests.TestFindsTestsOfAProjectBelowAnExcludedDirName;
+var
+  ProjectDir: string;
+  Res: TTestDiscoveryResult;
+begin
+  // Only directories inside the project count as excluded, not the path leading to it
+  ProjectDir := JoinPath(JoinPath(FTempDir, 'node_modules'), 'proj');
+  WriteTemp('node_modules' + PathDelim + 'proj' + PathDelim + 'a_test.pas',
+    StringReplace(SAMPLE_UNIT, 'sample.unit.test', 'a_test', []));
+  WriteTemp('node_modules' + PathDelim + 'proj' + PathDelim + '.nik' + PathDelim + 'gen_test.pas',
+    StringReplace(SAMPLE_UNIT, 'sample.unit.test', 'gen_test', []));
+  Res := DiscoverTestUnits(ProjectDir, TestDiscoveryRoots(ProjectDir, '', nil));
+  AssertEquals('units', 1, Length(Res.Units));
+  AssertEquals('a_test', Res.Units[0].UnitName);
+  AssertEquals('skipped', 0, Length(Res.SkippedDirs));
+
+  Res := DiscoverTestUnits(ProjectDir,
+    TestDiscoveryRoots(ProjectDir, '.nik' + PathDelim + 'main.pas', nil));
+  AssertEquals('.nik inside the project stays excluded', 0, Length(Res.Units));
+end;
+
+procedure TTestDiscoveryTests.TestNestedTypesDoNotEndTheClass;
+var
+  Info: TTestUnitInfo;
+begin
+  Info := ScanTestUnitSource('n.test.pas',
+    'unit n.test;' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TOuter = class(TTestCase)' + LineEnding +
+    '  type' + LineEnding +
+    '    TInner = class(TObject)' + LineEnding +
+    '    public' + LineEnding +
+    '      procedure Helper;' + LineEnding +
+    '    end;' + LineEnding +
+    '    TForward = class;' + LineEnding +
+    '    TMeta = class of TOuter;' + LineEnding +
+    '    TShortInner = class(TObject);' + LineEnding +
+    '    IThing = interface' + LineEnding +
+    '      procedure Foo;' + LineEnding +
+    '    end;' + LineEnding +
+    '  published' + LineEnding +
+    '    procedure TestAfterNested;' + LineEnding +
+    '  end;' + LineEnding +
+    '  TSecond = class(TTestCase)' + LineEnding +
+    '  published' + LineEnding +
+    '    procedure TestSecond;' + LineEnding +
+    '  end;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.');
+  AssertEquals('classes', 2, Length(Info.Classes));
+  AssertEquals('TOuter', Info.Classes[0].Name);
+  AssertEquals('methods of TOuter', 1, Length(Info.Classes[0].Methods));
+  AssertEquals('TestAfterNested', Info.Classes[0].Methods[0].Name);
+  AssertEquals('TSecond', Info.Classes[1].Name);
+  AssertEquals('methods of TSecond', 1, Length(Info.Classes[1].Methods));
+end;
+
+procedure TTestDiscoveryTests.TestShortClassFormDoesNotSwallowTheNextClass;
+var
+  Info: TTestUnitInfo;
+begin
+  Info := ScanTestUnitSource('s.test.pas',
+    'unit s.test;' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TShort = class(TTestCase);' + LineEnding +
+    '  TNext = class(TTestCase)' + LineEnding +
+    '  published' + LineEnding +
+    '    procedure TestNext;' + LineEnding +
+    '  end;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.');
+  AssertEquals('classes', 2, Length(Info.Classes));
+  AssertEquals('TShort', Info.Classes[0].Name);
+  AssertEquals('TTestCase', Info.Classes[0].ParentName);
+  AssertEquals('methods of TShort', 0, Length(Info.Classes[0].Methods));
+  AssertEquals('TNext', Info.Classes[1].Name);
+  AssertEquals('methods of TNext', 1, Length(Info.Classes[1].Methods));
+  AssertEquals('TestNext', Info.Classes[1].Methods[0].Name);
+end;
+
+procedure TTestDiscoveryTests.TestMergesAClassDeclaredInBothConditionalBranches;
+var
+  Info: TTestUnitInfo;
+begin
+  // The scanner does not evaluate {$IFDEF}: both declarations are merged into one class
+  Info := ScanTestUnitSource('c.test.pas',
+    'unit c.test;' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '{$IFDEF WINDOWS}' + LineEnding +
+    '  TCond = class(TTestCase)' + LineEnding +
+    '  published' + LineEnding +
+    '    procedure TestShared;' + LineEnding +
+    '    procedure TestWindowsOnly;' + LineEnding +
+    '  end;' + LineEnding +
+    '{$ELSE}' + LineEnding +
+    '  TCond = class(TTestCase)' + LineEnding +
+    '  published' + LineEnding +
+    '    procedure TestShared;' + LineEnding +
+    '    procedure TestOtherOnly;' + LineEnding +
+    '  end;' + LineEnding +
+    '{$ENDIF}' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure TCond.TestShared; begin end;' + LineEnding +
+    'initialization' + LineEnding +
+    '  RegisterTest(TCond);' + LineEnding +
+    'end.');
+  AssertEquals('classes', 1, Length(Info.Classes));
+  AssertEquals('first declaration line', 5, Info.Classes[0].Line);
+  AssertEquals('methods', 3, Length(Info.Classes[0].Methods));
+  AssertEquals('TestShared', Info.Classes[0].Methods[0].Name);
+  AssertEquals('TestWindowsOnly', Info.Classes[0].Methods[1].Name);
+  AssertEquals('TestOtherOnly', Info.Classes[0].Methods[2].Name);
+  AssertEquals('implementation line', 18, Info.Classes[0].Methods[0].ImplLine);
 end;
 
 initialization

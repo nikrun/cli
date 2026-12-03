@@ -28,6 +28,14 @@ type
     procedure TestChildProcessExitCode;
   end;
 
+  TChildProcessGuardTests = class(TTestCase)
+  private
+    function NewShellProcess(const Command: string): TProcess;
+  published
+    procedure TestStartedProcessRuns;
+    procedure TestFreeingTheGuardEndsTheProcess;
+  end;
+
 implementation
 
 const
@@ -142,8 +150,65 @@ begin
   end;
 end;
 
+function TChildProcessGuardTests.NewShellProcess(const Command: string): TProcess;
+begin
+  Result := TProcess.Create(nil);
+  {$IFDEF WINDOWS}
+  Result.Executable := GetEnvironmentVariable('ComSpec');
+  Result.Parameters.Add('/c');
+  {$ELSE}
+  Result.Executable := '/bin/sh';
+  Result.Parameters.Add('-c');
+  {$ENDIF}
+  Result.Parameters.Add(Command);
+  Result.Options := [poNoConsole];
+end;
+
+procedure TChildProcessGuardTests.TestStartedProcessRuns;
+var
+  Guard: TChildProcessGuard;
+  Proc: TProcess;
+begin
+  Proc := NewShellProcess('exit 3');
+  Guard := TChildProcessGuard.Create;
+  try
+    Guard.Start(Proc);
+    AssertTrue('the process runs and ends', Proc.WaitOnExit(10000));
+    AssertEquals(3, ProcessExitCode(Proc));
+  finally
+    Guard.Free;
+    Proc.Free;
+  end;
+end;
+
+procedure TChildProcessGuardTests.TestFreeingTheGuardEndsTheProcess;
+{$IFDEF WINDOWS}
+var
+  Guard: TChildProcessGuard;
+  Proc: TProcess;
+begin
+  Proc := NewShellProcess('ping -n 30 127.0.0.1');
+  Proc.Options := Proc.Options + [poUsePipes];
+  Guard := TChildProcessGuard.Create;
+  try
+    Guard.Start(Proc);
+    AssertFalse('still running', Proc.WaitOnExit(200));
+    FreeAndNil(Guard);
+    AssertTrue('ended with the guard', Proc.WaitOnExit(5000));
+  finally
+    Guard.Free;
+    Proc.Free;
+  end;
+end;
+{$ELSE}
+begin
+  Ignore('job objects exist on Windows only');
+end;
+{$ENDIF}
+
 initialization
   RegisterTest(TProcessExitCodeTests);
+  RegisterTest(TChildProcessGuardTests);
   RegisterTest(TProcessStartTests);
 
 end.

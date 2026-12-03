@@ -87,7 +87,9 @@ function Invoke-NikSplitStreams {
         [string]$NikHome,
         [string[]]$Arguments,
         [hashtable]$EnvVars = @{},
-        [switch]$AllowFailure
+        [switch]$AllowFailure,
+        # > 0: kill nik and its child processes after this many seconds and fail
+        [int]$TimeoutSeconds = 0
     )
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -113,7 +115,15 @@ function Invoke-NikSplitStreams {
     $proc = [System.Diagnostics.Process]::Start($psi)
     $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
     $stderrTask = $proc.StandardError.ReadToEndAsync()
-    $proc.WaitForExit()
+    if ($TimeoutSeconds -gt 0) {
+        if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
+            $proc.Kill($true)
+            $proc.WaitForExit()
+            throw "Command did not finish within $TimeoutSeconds s: nik $($Arguments -join ' ')"
+        }
+    } else {
+        $proc.WaitForExit()
+    }
     $stdoutText = $stdoutTask.GetAwaiter().GetResult()
     $stderrText = $stderrTask.GetAwaiter().GetResult()
     $code = $proc.ExitCode
@@ -874,6 +884,11 @@ package:
     Assert-True ($noTestsRes.ExitCode -eq 0 -and $noTestsJson.success -eq $true -and @($noTestsJson.warnings | Where-Object { $_.message -match 'No tests found \(searched: \./\)' }).Count -eq 1) 'nik test --json warns with the searched directories when it finds no tests (exit 0)'
     $noTestsHuman = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $NoPathsDir) -AllowFailure
     Assert-True ($noTestsHuman.ExitCode -eq 0 -and $noTestsHuman.Output -match 'No tests found \(searched: \./\)') 'nik test names the searched directories when it finds no tests'
+    $noTestsStream = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $NoPathsDir, '--json-stream') -AllowFailure
+    $noTestsEvents = @($noTestsStream.StdOut -split "`r?`n" | Where-Object { $_.Trim() -ne '' } | ForEach-Object { $_ | ConvertFrom-Json })
+    Assert-True ($noTestsStream.ExitCode -eq 0 -and $noTestsEvents.Count -eq 2 -and $noTestsEvents[0].event -eq 'build' -and $noTestsEvents[0].success -eq $true -and $noTestsEvents[1].event -eq 'summary' -and $noTestsEvents[1].success -eq $true) 'nik test --json-stream without tests emits a build event before the summary'
+    $badTimeout = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $NoPathsDir, '--timeout', '-1') -AllowFailure
+    Assert-True ($badTimeout.ExitCode -eq 2 -and $badTimeout.Output -match '--timeout') 'nik test rejects a negative --timeout with exit code 2'
     @'
 unit root_test;
 interface
@@ -1448,6 +1463,7 @@ end.
             Assert-True ($mFail.status -eq 'failed' -and $mFail.failure.message -match 'values differ' -and $mFail.failure.file -match 'mixed_test\.pas$' -and $mFail.failure.line -gt 0) 'nik test --json reports the failing assertion message, file and line'
             Assert-True ($mErr.status -eq 'error' -and $mErr.failure.message -eq 'boom') 'nik test --json reports unexpected exceptions as errors'
             Assert-True ($mIgn.status -eq 'ignored' -and $mOut.status -eq 'passed' -and $mOut.output -match 'hello from test') 'nik test --json marks ignored tests and attributes stdout to the running test'
+            Assert-True ($mIgn.failure.kind -eq 'ignored' -and $mIgn.failure.message -eq 'not ready') 'nik test --json carries the Ignore message of an ignored test in failure'
             Assert-True ($mixed.leaks.unfreedBlocks -eq 0) 'nik test --json reports zero unfreed blocks when the runner is leak free'
 
             $mixedHuman = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $MixedDir) -AllowFailure
@@ -1861,6 +1877,142 @@ end.
             Assert-True ($finitHuman.ExitCode -ne 0 -and $finitHuman.Output -match 'boom in finalization') 'nik test shows the output of a runner that fails outside of any test'
             $finitJson = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $FinitDir, '--json') -AllowFailure
             Assert-True ($finitJson.ExitCode -ne 0 -and ($finitJson.StdOut.Trim() | ConvertFrom-Json).success -eq $false -and $finitJson.StdOut -match 'boom in finalization') 'nik test --json carries the output of a runner that fails outside of any test'
+
+            # The standard input of the test process is closed: ReadLn sees end of file instead of waiting forever
+            $StdinDir = New-NikTestFixture -Name 'nik-test-stdin' -UnitName 'stdin_test' -UnitSource @'
+unit stdin_test;
+{$mode objfpc}{$H+}
+interface
+uses fpcunit, testregistry;
+type
+  TStdin = class(TTestCase)
+  published
+    procedure TestReadsEndOfInput;
+  end;
+implementation
+procedure TStdin.TestReadsEndOfInput;
+var
+  S: string;
+begin
+  ReadLn(S);
+  AssertTrue(EOF(Input));
+end;
+initialization
+  RegisterTest(TStdin);
+end.
+'@
+            $stdinRun = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $StdinDir, '--json') -AllowFailure -TimeoutSeconds 300
+            Assert-True ($stdinRun.ExitCode -eq 0 -and ($stdinRun.StdOut.Trim() | ConvertFrom-Json).summary.passed -eq 1) 'nik test closes the standard input of the test process (ReadLn does not hang)'
+
+            # --timeout stops a hanging test process and reports the running test as error
+            $SleepDir = New-NikTestFixture -Name 'nik-test-sleep' -UnitName 'sleep_test' -UnitSource @'
+unit sleep_test;
+{$mode objfpc}{$H+}
+interface
+uses SysUtils, fpcunit, testregistry;
+type
+  TSleep = class(TTestCase)
+  published
+    procedure TestFast;
+    procedure TestHangs;
+  end;
+implementation
+procedure TSleep.TestFast;
+begin
+  AssertTrue(True);
+end;
+procedure TSleep.TestHangs;
+begin
+  Sleep(120000);
+end;
+initialization
+  RegisterTest(TSleep);
+end.
+'@
+            $null = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $SleepDir, '--no-run') -TimeoutSeconds 300
+            $sleepWatch = [System.Diagnostics.Stopwatch]::StartNew()
+            $sleepRun = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $SleepDir, '--json', '--timeout', '3') -AllowFailure -TimeoutSeconds 90
+            $sleepWatch.Stop()
+            $sleepJson = $sleepRun.StdOut.Trim() | ConvertFrom-Json
+            $sleepHang = $sleepJson.tests | Where-Object { $_.method -eq 'TestHangs' }
+            Assert-True ($sleepRun.ExitCode -eq 1 -and $sleepJson.success -eq $false -and $sleepJson.summary.passed -eq 1 -and $sleepHang.status -eq 'error' -and $sleepHang.failure.message -match 'timed out' -and $sleepWatch.Elapsed.TotalSeconds -lt 60) "nik test --timeout terminates the test process and reports the running test as error ($([int]$sleepWatch.Elapsed.TotalSeconds) s)"
+            $sleepHuman = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $SleepDir, '--timeout', '3') -AllowFailure
+            Assert-True ($sleepHuman.ExitCode -eq 1 -and $sleepHuman.Output -match 'timed out after 3 s') 'nik test names the timeout in the failure summary'
+
+            # A filtered run removes its selection file again
+            $sleepRunnerDir = [System.IO.Path]::Combine($SleepDir, '.nik', 'cache', 'test-runner-debug')
+            $sleepFiltered = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $SleepDir, '--json', 'sleep_test.TSleep.TestFast') -AllowFailure -TimeoutSeconds 300
+            Assert-True ($sleepFiltered.ExitCode -eq 0 -and @(Get-ChildItem -Path $sleepRunnerDir -Filter '*.txt').Count -eq 0) 'nik test <filter> deletes its test selection file after the run'
+
+            if ($IsWin) {
+                # The test process does not outlive nik (job object)
+                $psi = New-Object System.Diagnostics.ProcessStartInfo
+                $psi.FileName = $NikExe
+                $psi.Arguments = "--no-color --nikrun-home `"$TestHome`" test -m `"$SleepDir`""
+                $psi.UseShellExecute = $false
+                $psi.RedirectStandardOutput = $true
+                $psi.RedirectStandardError = $true
+                $psi.CreateNoWindow = $true
+                $sleepNik = [System.Diagnostics.Process]::Start($psi)
+                $null = $sleepNik.StandardOutput.ReadToEndAsync()
+                $null = $sleepNik.StandardError.ReadToEndAsync()
+                $sleepChild = $null
+                for ($i = 0; ($i -lt 240) -and ($null -eq $sleepChild); $i++) {
+                    Start-Sleep -Milliseconds 250
+                    $sleepChild = Get-Process -Name 'nik-test-sleep-test' -ErrorAction SilentlyContinue | Select-Object -First 1
+                }
+                $sleepNik.Kill()
+                $sleepNik.WaitForExit()
+                $sleepChildGone = ($null -ne $sleepChild) -and $sleepChild.WaitForExit(10000)
+                if (($null -ne $sleepChild) -and -not $sleepChildGone) { $sleepChild.Kill() }
+                Assert-True ($null -ne $sleepChild -and $sleepChildGone) 'the test process ends when nik is terminated'
+            }
+
+            # A test that reports more than once (registered twice) is printed and streamed as failed once
+            $TwiceDir = New-NikTestFixture -Name 'nik-test-twice' -UnitName 'twice_test' -UnitSource @'
+unit twice_test;
+{$mode objfpc}{$H+}
+interface
+uses SysUtils, fpcunit, testregistry;
+type
+  TTwice = class(TTestCase)
+  published
+    procedure TestFails;
+  end;
+  TTearDownFails = class(TTestCase)
+  protected
+    procedure TearDown; override;
+  published
+    procedure TestFailsToo;
+  end;
+implementation
+procedure TTwice.TestFails;
+begin
+  Fail('twice failure');
+end;
+procedure TTearDownFails.TearDown;
+begin
+  raise Exception.Create('teardown boom');
+end;
+procedure TTearDownFails.TestFailsToo;
+begin
+  Fail('method failure');
+end;
+initialization
+  RegisterTest('first', TTwice);
+  RegisterTest('second', TTwice);
+  RegisterTest(TTearDownFails);
+end.
+'@
+            $twiceHuman = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $TwiceDir) -AllowFailure
+            $twiceLines = $twiceHuman.Output -split "`r?`n"
+            Assert-True ($twiceHuman.ExitCode -eq 1 -and @($twiceLines | Where-Object { $_ -match 'FAIL twice_test\.TTwice\.TestFails' }).Count -eq 1 -and @($twiceLines | Where-Object { $_ -match 'FAIL twice_test\.TTearDownFails\.TestFailsToo' }).Count -eq 1 -and $twiceHuman.Output -match 'Further failure: EAssertionFailedError: twice failure') 'nik test prints FAIL once per test and shows further failures in its output'
+            $twiceStream = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $TwiceDir, '--json-stream') -AllowFailure
+            $twiceEvents = @($twiceStream.StdOut -split "`r?`n" | Where-Object { $_.Trim() -ne '' } | ForEach-Object { $_ | ConvertFrom-Json })
+            Assert-True (@($twiceEvents | Where-Object { $_.event -eq 'fail' -and $_.id -eq 'twice_test.TTwice.TestFails' }).Count -eq 1) 'nik test --json-stream emits one fail event per test'
+            $twiceJson = (Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $TwiceDir, '--json') -AllowFailure).StdOut.Trim() | ConvertFrom-Json
+            $twiceItem = $twiceJson.tests | Where-Object { $_.id -eq 'twice_test.TTwice.TestFails' }
+            Assert-True ($twiceJson.summary.failed -eq 1 -and $twiceJson.summary.errors -eq 1 -and $twiceItem.failure.message -eq 'twice failure' -and $twiceItem.output -match 'Further failure') 'nik test --json keeps the first failure of a test and adds further ones to its output'
         }
     }
 
