@@ -22,6 +22,8 @@ type
     procedure TestSupersededVersionDropsItsConstraints;
     procedure TestFetchTreatsTargetSectionsAsAlternatives;
     procedure TestFetchLocksTransitiveDependenciesOfOtherTargets;
+    procedure TestBuildPinsItsSdkAndKeepsOtherPins;
+    procedure TestFetchKeepsToolchainPins;
     procedure TestTransitiveManifestUsesBuildProfile;
     procedure TestUpdateByRootNameAfterTransitiveAlias;
     procedure TestUpdateRefreshesArchiveUrl;
@@ -291,6 +293,105 @@ begin
   AssertTrue('the transitive dependency of the release profile is locked', LockHas(Dir, GMidUrl, '1.0.0'));
   ResolveLocked(Dir, 'debug', 'x86_64', OtherOs);
   ResolveLocked(Dir, 'release', 'x86_64', HostOs);
+end;
+
+function TestPin(const Triplet, Version: string; CommitDigit: Char): TSdkPin;
+begin
+  Result := Default(TSdkPin);
+  Result.TargetTriplet := Triplet;
+  Result.FpcVersion := Version;
+  Result.SdkId := 'sdk-' + StringOfChar(CommitDigit, 8) + '-' + Triplet;
+  Result.GitCommit := StringOfChar(CommitDigit, 40);
+end;
+
+// Rewrites nik.lock of ProjectDir with the given toolchain pins (the packages stay).
+procedure WritePins(const ProjectDir: string; const Pins: TSdkPinArray);
+begin
+  WriteFileTextUtf8(JoinPath(ProjectDir, NIK_LOCK_FILENAME),
+    FormatLockFileText(LoadLockFile(ProjectDir).Packages, Pins));
+end;
+
+function LockPinCommit(const ProjectDir, Triplet, Version: string): string;
+var
+  Lock: TLockFile;
+  I: Integer;
+begin
+  Lock := LoadLockFile(ProjectDir);
+  for I := 0 to High(Lock.Toolchain) do
+    if (Lock.Toolchain[I].TargetTriplet = Triplet) and (Lock.Toolchain[I].FpcVersion = Version) then
+      Exit(Lock.Toolchain[I].GitCommit);
+  Result := '';
+end;
+
+procedure TPkgResolveTests.TestBuildPinsItsSdkAndKeepsOtherPins;
+var
+  Dir: string;
+  Parsed: TParsedManifest;
+  Options: TPackageResolveOptions;
+  Pins: TSdkPinArray;
+begin
+  Dir := NewProjectDir('sdk-pin',
+    'package:' + LineEnding +
+    '  name: sdk-pin' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    core: ' + GCoreUrl + '@^1.0.0' + LineEnding);
+  Fetch(Dir, False, '', False);
+  SetLength(Pins, 2);
+  Pins[0] := TestPin('x86_64-' + OtherOs, '3.3.1', 'e');
+  Pins[1] := TestPin('x86_64-' + HostOs, '3.2.2', 'f');
+  WritePins(Dir, Pins);
+
+  Parsed := LoadManifestFile(JoinPath(Dir, 'nik.yaml'));
+  Options := Default(TPackageResolveOptions);
+  Options.AllowLockWrite := True;
+  Options.HasUsedSdk := True;
+  Options.UsedSdk := TestPin('x86_64-' + HostOs, '3.3.1', 'a');
+  AssertTrue('a build writes the SDK it used', ResolveProjectPackages(Parsed,
+    ResolveManifestConfig(Parsed, 'debug', 'x86_64', HostOs, False, False), 'x86_64', HostOs, Options).LockUpdated);
+  AssertEquals('the SDK of this build', StringOfChar('a', 40), LockPinCommit(Dir, 'x86_64-' + HostOs, '3.3.1'));
+  AssertEquals('the pin of another target stays', StringOfChar('e', 40), LockPinCommit(Dir, 'x86_64-' + OtherOs, '3.3.1'));
+  AssertEquals('the pin of another FPC version stays', StringOfChar('f', 40), LockPinCommit(Dir, 'x86_64-' + HostOs, '3.2.2'));
+  AssertTrue('the packages stay', LockHas(Dir, GCoreUrl, '1.0.0'));
+
+  Options.UsedSdk := TestPin('x86_64-' + HostOs, '3.3.1', 'b');
+  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'debug', 'x86_64', HostOs, False, False),
+    'x86_64', HostOs, Options);
+  AssertEquals('another SDK replaces the pin', StringOfChar('b', 40), LockPinCommit(Dir, 'x86_64-' + HostOs, '3.3.1'));
+  AssertEquals(3, Length(LoadLockFile(Dir).Toolchain));
+
+  // --locked never writes nik.lock
+  Options.Locked := True;
+  Options.AllowLockWrite := False;
+  Options.UsedSdk := TestPin('x86_64-' + HostOs, '3.3.1', 'c');
+  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'debug', 'x86_64', HostOs, False, False),
+    'x86_64', HostOs, Options);
+  AssertEquals(StringOfChar('b', 40), LockPinCommit(Dir, 'x86_64-' + HostOs, '3.3.1'));
+end;
+
+procedure TPkgResolveTests.TestFetchKeepsToolchainPins;
+var
+  Dir: string;
+  Pins: TSdkPinArray;
+begin
+  // 'nik pkg fetch' resolves no SDK: it must not drop the pins builds wrote.
+  Dir := NewProjectDir('fetch-pins',
+    'package:' + LineEnding +
+    '  name: fetch-pins' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    core: ' + GCoreUrl + '@^1.0.0' + LineEnding);
+  Fetch(Dir, False, '', False);
+  SetLength(Pins, 1);
+  Pins[0] := TestPin('x86_64-' + OtherOs, '3.3.1', 'e');
+  WritePins(Dir, Pins);
+  // a changed manifest makes fetch rewrite nik.lock
+  WriteFileTextUtf8(JoinPath(Dir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: fetch-pins' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    core: ' + GCoreUrl + '@^2.0.0' + LineEnding);
+  AssertTrue('fetch updates nik.lock', Fetch(Dir, False, '', False));
+  AssertTrue(LockHas(Dir, GCoreUrl, '2.0.0'));
+  AssertEquals('the pin stays', StringOfChar('e', 40), LockPinCommit(Dir, 'x86_64-' + OtherOs, '3.3.1'));
 end;
 
 procedure TPkgResolveTests.TestTransitiveManifestUsesBuildProfile;

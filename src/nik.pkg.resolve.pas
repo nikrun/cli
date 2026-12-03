@@ -1361,6 +1361,7 @@ var
   Session: TResolveSession;
   Overrides: TLocalOverrideArray;
   DesiredLocks: TLockedPackageArray;
+  Toolchain: TSdkPinArray;
   DeclaredRootIds: TStringArray;
   DependsOnSections, Found, SameId: Boolean;
   I, J: Integer;
@@ -1379,7 +1380,7 @@ begin
         if AOptions.Locked and (Length(ExistingLock.Packages) > 0) then
           raise ENikError.Create('nik.lock contains stale packages that are no longer in nik.yaml (--locked).');
         if AOptions.AllowLockWrite and (not AOptions.Locked) then
-          Result.LockUpdated := SyncLockFileOnDisk(RootDir, nil);
+          Result.LockUpdated := SyncLockFileOnDisk(RootDir, nil, nil);
       end;
     end;
     Exit;
@@ -1442,7 +1443,13 @@ begin
     end;
   end
   else if AOptions.AllowLockWrite and (Length(Result.MissingPackages) = 0) then
-    Result.LockUpdated := SyncLockFileOnDisk(RootDir, DesiredLocks);
+  begin
+    // The SDK of this build replaces its pin; the pins of other targets and FPC versions stay.
+    Toolchain := ExistingLock.Toolchain;
+    if AOptions.HasUsedSdk then
+      Toolchain := MergeSdkPin(Toolchain, AOptions.UsedSdk);
+    Result.LockUpdated := SyncLockFileOnDisk(RootDir, DesiredLocks, Toolchain);
+  end;
 
   if FileExists(JoinPath(RootDir, NIK_LOCK_FILENAME)) then
     AppendUniquePath(Result.ManifestFiles, ExpandFileName(JoinPath(RootDir, NIK_LOCK_FILENAME)));
@@ -1641,7 +1648,8 @@ begin
       raise ENikError.Create('nik.lock is out of sync with nik.yaml (--locked). Run ''nik pkg fetch'' to update nik.lock.');
   end
   else if AOptions.AllowLockWrite and (Length(Result.MissingPackages) = 0) then
-    Result.LockUpdated := SyncLockFileOnDisk(AParsedRoot.ProjectDir, Union);
+    // No SDK is resolved here: the toolchain pins stay as they are
+    Result.LockUpdated := SyncLockFileOnDisk(AParsedRoot.ProjectDir, Union, ExistingLock.Toolchain);
 
   if FileExists(JoinPath(AParsedRoot.ProjectDir, NIK_LOCK_FILENAME)) then
     AppendUniquePath(Result.ManifestFiles, ExpandFileName(JoinPath(AParsedRoot.ProjectDir, NIK_LOCK_FILENAME)));

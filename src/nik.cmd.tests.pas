@@ -60,7 +60,7 @@ begin
     Result := Warning.Message;
 end;
 
-procedure AddNoTestsWarning(var Disc: TTestDiscoveryResult; const ManifestPath, Text: string);
+procedure AddManifestWarning(var Disc: TTestDiscoveryResult; const ManifestPath, Text: string);
 var
   N: Integer;
 begin
@@ -448,7 +448,7 @@ var
     Disc := DiscoverTestUnits(TestManifest.ProjectDir, Roots);
     AllItems := CollectDiscoveredTests(Disc.Units);
     if (Length(AllItems) = 0) and (Length(Filters) = 0) then
-      AddNoTestsWarning(Disc, TestManifest.ManifestPath,
+      AddManifestWarning(Disc, TestManifest.ManifestPath,
         NoTestsFoundMessage(TestManifest.ProjectDir, Disc));
 
     Selected := nil;
@@ -725,6 +725,12 @@ begin
 
       Prepared := PrepareProjectTarget(TargetOpts, SdkAutoInstalled);
       GenerateTestRunnerResource(Prepared.Sdk, Runner.RunnerDir);
+      if Prepared.SdkPinWarning <> '' then
+      begin
+        AddManifestWarning(Disc, Prepared.Manifest.ManifestPath, Prepared.SdkPinWarning);
+        if Mode = tomHuman then
+          WriteWarn(Prepared.SdkPinWarning);
+      end;
 
       if Mode = tomHuman then
       begin

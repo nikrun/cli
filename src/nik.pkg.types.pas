@@ -29,6 +29,7 @@ type
     ExistsOnDisk: Boolean;
     FilePath: string;
     Packages: TLockedPackageArray;
+    Toolchain: TSdkPinArray;
   end;
 
   TGitRemoteRef = record
@@ -75,6 +76,9 @@ type
     UpdateAll: Boolean;
     UpdateTargetName: string;
     IncludeTestDeps: Boolean;
+    // The SDK of this build, recorded in the toolchain section when nik.lock is written
+    HasUsedSdk: Boolean;
+    UsedSdk: TSdkPin;
   end;
 
   TPackageResolutionResult = record

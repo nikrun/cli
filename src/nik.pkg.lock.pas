@@ -29,13 +29,17 @@ function LoadLockFile(const AProjectDir: string): TLockFile;
 procedure SortLockedPackages(var APackages: TLockedPackageArray);
 function LockedPackageEquals(const A, B: TLockedPackage): Boolean;
 function LockedPackageSetsMatch(const AExisting, ADesired: TLockedPackageArray): Boolean;
-function FormatLockFileText(const APackages: TLockedPackageArray): string;
-function SyncLockFileOnDisk(const AProjectDir: string; const ADesired: TLockedPackageArray): Boolean;
+{ Pins with Pin in place of the entry for its FPC version and target triplet; the others stay. }
+function MergeSdkPin(const Pins: TSdkPinArray; const Pin: TSdkPin): TSdkPinArray;
+function FormatLockFileText(const APackages: TLockedPackageArray; const Toolchain: TSdkPinArray): string;
+{ Writes nik.lock when its text changes. Without packages there is no nik.lock (the pins go with it). }
+function SyncLockFileOnDisk(const AProjectDir: string; const ADesired: TLockedPackageArray;
+  const Toolchain: TSdkPinArray): Boolean;
 
 implementation
 
 uses
-  nik.paths, nik.fs, nik.sha256, nik.yaml, nik.pkg.semver;
+  nik.paths, nik.fs, nik.sha256, nik.yaml, nik.pkg.semver, nik.sdk.config;
 
 function CompareAscii(const A, B: string): Integer;
 var
@@ -216,6 +220,72 @@ begin
     raise ENikError.CreateFmt('%s:%d: Field ''%s'' in nik.lock cannot be empty.', [ALockPath, Sub.Line, AKey]);
 end;
 
+function IsValidTargetTriplet(const Triplet: string): Boolean;
+var
+  DashPos: Integer;
+begin
+  DashPos := Pos('-', Triplet);
+  Result := (DashPos > 1) and (DashPos < Length(Triplet)) and IsSafePathSegment(Triplet) and
+            (LowerCase(Triplet) = Triplet);
+end;
+
+function SameSdkPinKey(const A, B: TSdkPin): Boolean;
+begin
+  Result := (A.FpcVersion = B.FpcVersion) and (A.TargetTriplet = B.TargetTriplet);
+end;
+
+function LoadToolchainPins(Root: TYamlNode; const LockPath: string): TSdkPinArray;
+var
+  Node, Item: TYamlNode;
+  Pin: TSdkPin;
+  NormHex: string;
+  I, J: Integer;
+begin
+  Result := nil;
+  Node := Root.Find('toolchain');
+  if (Node = nil) or (Node.Kind = ynkNull) then
+    Exit;
+  if Node.Kind <> ynkSequence then
+    raise ENikError.CreateFmt('%s:%d: ''toolchain'' in nik.lock must be a sequence.', [LockPath, Node.Line]);
+
+  SetLength(Result, Node.Count);
+  for I := 0 to Node.Count - 1 do
+  begin
+    Item := Node.GetItem(I);
+    if Item.Kind <> ynkMapping then
+      raise ENikError.CreateFmt('%s:%d: Toolchain entry in nik.lock must be a mapping.', [LockPath, Item.Line]);
+    Pin := Default(TSdkPin);
+    Pin.TargetTriplet := LowerCase(ExpectLockStr(Item, 'target', LockPath, True));
+    Pin.FpcVersion := ExpectLockStr(Item, 'fpc', LockPath, True);
+    Pin.SdkId := ExpectLockStr(Item, 'sdkId', LockPath, True);
+    Pin.GitCommit := LowerCase(ExpectLockStr(Item, 'gitCommit', LockPath, True));
+    Pin.Sha256 := ExpectLockStr(Item, 'sha256', LockPath, False);
+    if not IsValidTargetTriplet(Pin.TargetTriplet) then
+      raise ENikError.CreateFmt('%s:%d: Invalid ''target'' ''%s'' in nik.lock (expected <cpu>-<os>, e.g. x86_64-linux).',
+        [LockPath, Item.Line, Pin.TargetTriplet]);
+    if not IsExactFpcVersion(Pin.FpcVersion) then
+      raise ENikError.CreateFmt('%s:%d: Invalid ''fpc'' ''%s'' in nik.lock (expected an exact version such as 3.2.2).',
+        [LockPath, Item.Line, Pin.FpcVersion]);
+    if not IsSafePathSegment(Pin.SdkId) then
+      raise ENikError.CreateFmt('%s:%d: Invalid ''sdkId'' ''%s'' in nik.lock.', [LockPath, Item.Line, Pin.SdkId]);
+    if (Length(Pin.GitCommit) <> 40) or (not IsHexCommitSpecifier(Pin.GitCommit)) then
+      raise ENikError.CreateFmt('%s:%d: Toolchain entry ''%s'' in nik.lock requires a 40-digit hexadecimal ''gitCommit''.',
+        [LockPath, Item.Line, Pin.SdkId]);
+    if Pin.Sha256 <> '' then
+    begin
+      if not ValidateHexSha256(Pin.Sha256, NormHex) then
+        raise ENikError.CreateFmt('%s:%d: Toolchain entry ''%s'' in nik.lock has an invalid ''sha256''.',
+          [LockPath, Item.Line, Pin.SdkId]);
+      Pin.Sha256 := NormHex;
+    end;
+    for J := 0 to I - 1 do
+      if SameSdkPinKey(Result[J], Pin) then
+        raise ENikError.CreateFmt('%s:%d: nik.lock pins Free Pascal %s for %s twice.',
+          [LockPath, Item.Line, Pin.FpcVersion, Pin.TargetTriplet]);
+    Result[I] := Pin;
+  end;
+end;
+
 {$push}{$warn 6018 off}
 function LoadLockFile(const AProjectDir: string): TLockFile;
 var
@@ -242,6 +312,8 @@ begin
     VerNode := Root.Find('lockVersion');
     if (VerNode = nil) or (not VerNode.AsInteger(VerVal)) or (VerVal <> 1) then
       raise ENikError.CreateFmt('%s: Unsupported or missing ''lockVersion'' (expected 1).', [LockPath]);
+
+    Result.Toolchain := LoadToolchainPins(Root, LockPath);
 
     PkgsNode := Root.Find('packages');
     if (PkgsNode = nil) or (PkgsNode.Kind = ynkNull) then
@@ -396,8 +468,61 @@ begin
     Result := YamlQuoteDouble(S);
 end;
 
+function MergeSdkPin(const Pins: TSdkPinArray; const Pin: TSdkPin): TSdkPinArray;
+var
+  I: Integer;
+begin
+  Result := Copy(Pins);
+  for I := 0 to High(Result) do
+    if SameSdkPinKey(Result[I], Pin) then
+    begin
+      Result[I] := Pin;
+      Exit;
+    end;
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := Pin;
+end;
+
+function CompareSdkPins(const A, B: TSdkPin): Integer;
+begin
+  Result := CompareAscii(A.TargetTriplet, B.TargetTriplet);
+  if Result = 0 then
+    Result := CompareAscii(A.FpcVersion, B.FpcVersion);
+end;
+
+procedure AddToolchainLines(SB: TStringList; const Toolchain: TSdkPinArray);
+var
+  Sorted: TSdkPinArray;
+  I, J: Integer;
+  Tmp: TSdkPin;
+begin
+  if Length(Toolchain) = 0 then
+    Exit;
+  Sorted := Copy(Toolchain);
+  for I := 0 to High(Sorted) - 1 do
+    for J := I + 1 to High(Sorted) do
+      if CompareSdkPins(Sorted[J], Sorted[I]) < 0 then
+      begin
+        Tmp := Sorted[I];
+        Sorted[I] := Sorted[J];
+        Sorted[J] := Tmp;
+      end;
+
+  SB.Add('toolchain:');
+  for I := 0 to High(Sorted) do
+  begin
+    SB.Add('  - target: ' + Sorted[I].TargetTriplet);
+    SB.Add('    fpc: ' + Sorted[I].FpcVersion);
+    SB.Add('    sdkId: ' + QuoteYamlScalarIfNeeded(Sorted[I].SdkId));
+    SB.Add('    gitCommit: ' + Sorted[I].GitCommit);
+    if Sorted[I].Sha256 <> '' then
+      SB.Add('    sha256: ' + Sorted[I].Sha256);
+  end;
+  SB.Add('');
+end;
+
 {$push}{$warn 6018 off}
-function FormatLockFileText(const APackages: TLockedPackageArray): string;
+function FormatLockFileText(const APackages: TLockedPackageArray; const Toolchain: TSdkPinArray): string;
 var
   Sorted: TLockedPackageArray;
   SB: TStringList;
@@ -415,6 +540,7 @@ begin
     SB.Add('# Auto-generated by nik. Commit this file to version control.');
     SB.Add('lockVersion: 1');
     SB.Add('');
+    AddToolchainLines(SB, Toolchain);
     if Length(Sorted) = 0 then
       SB.Add('packages: []')
     else
@@ -461,7 +587,8 @@ begin
 end;
 {$pop}
 
-function SyncLockFileOnDisk(const AProjectDir: string; const ADesired: TLockedPackageArray): Boolean;
+function SyncLockFileOnDisk(const AProjectDir: string; const ADesired: TLockedPackageArray;
+  const Toolchain: TSdkPinArray): Boolean;
 var
   LockPath, NewText, ExistingText: string;
 begin
@@ -478,7 +605,7 @@ begin
     Exit;
   end;
 
-  NewText := FormatLockFileText(ADesired);
+  NewText := FormatLockFileText(ADesired, Toolchain);
   if FileExists(LockPath) then
   begin
     ExistingText := StringReplace(ReadFileTextUtf8(LockPath), #13#10, #10, [rfReplaceAll]);

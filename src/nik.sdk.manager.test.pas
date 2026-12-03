@@ -25,6 +25,10 @@ type
     procedure TestResolveRemoteSpecPicksTheNewestBuild;
     procedure TestResolveRemoteSpecErrors;
     procedure TestMatchInstallState;
+    procedure TestBuildEntryFollowsThePin;
+    procedure TestPinnedBuildMissingFromIndex;
+    procedure TestPinnedChecksumMustMatch;
+    procedure TestFindInstalledBuildByCommit;
   end;
 
   TSdkStoreTests = class(TTestCase)
@@ -258,6 +262,126 @@ begin
 
   Remote := Entry('sdk-new', '3.3.1', 'win64', 'x86_64');
   AssertFalse('another target is not installed', MatchRemoteSdkInstallState(List, Remote, Matched, Update));
+end;
+
+function LinuxBuild(const SdkId: string; CommitDigit: Char; const BuiltAt: string): TRemoteSdkEntry;
+begin
+  Result := Default(TRemoteSdkEntry);
+  Result.SdkId := SdkId;
+  Result.FpcVersion := '3.3.1';
+  Result.TargetOs := 'linux';
+  Result.TargetCpu := 'x86_64';
+  Result.TargetTriplet := 'x86_64-linux';
+  Result.GitCommit := StringOfChar(CommitDigit, 40);
+  Result.BuiltAtUtc := BuiltAt;
+  Result.Sha256 := StringOfChar(CommitDigit, 64);
+end;
+
+function LinuxPin(CommitDigit: Char): TSdkPin;
+begin
+  Result := Default(TSdkPin);
+  Result.FpcVersion := '3.3.1';
+  Result.TargetTriplet := 'x86_64-linux';
+  Result.SdkId := 'pinned-' + CommitDigit;
+  Result.GitCommit := StringOfChar(CommitDigit, 40);
+end;
+
+function TwoLinuxBuilds: TSdkIndex;
+begin
+  Result := Default(TSdkIndex);
+  SetLength(Result.Sdks, 2);
+  Result.Sdks[0] := LinuxBuild('old', 'a', '2026-01-01T00:00:00Z');
+  Result.Sdks[1] := LinuxBuild('new', 'b', '2026-06-01T00:00:00Z');
+end;
+
+procedure TSdkSelectionTests.TestBuildEntryFollowsThePin;
+var
+  Pins: TSdkPinArray;
+  Used: Boolean;
+begin
+  Pins := nil;
+  AssertEquals('without a pin the newest build', 'new',
+    SelectBuildSdkEntry(TwoLinuxBuilds, '3.3.1', 'linux', 'x86_64', True, Pins, Used).SdkId);
+  SetLength(Pins, 1);
+  Pins[0] := LinuxPin('a');
+  AssertEquals('the build nik.lock pins, not the newest', 'old',
+    SelectBuildSdkEntry(TwoLinuxBuilds, '3.3.1', 'linux', 'x86_64', True, Pins, Used).SdkId);
+  Pins[0].TargetTriplet := 'aarch64-linux';
+  AssertEquals('a pin for another target does not count', 'new',
+    SelectBuildSdkEntry(TwoLinuxBuilds, '3.3.1', 'linux', 'x86_64', True, Pins, Used).SdkId);
+  Pins[0] := LinuxPin('a');
+  Pins[0].FpcVersion := '3.2.2';
+  AssertEquals('a pin for another FPC version does not count', 'new',
+    SelectBuildSdkEntry(TwoLinuxBuilds, '3.3.1', 'linux', 'x86_64', True, Pins, Used).SdkId);
+end;
+
+procedure TSdkSelectionTests.TestPinnedBuildMissingFromIndex;
+var
+  Pins: TSdkPinArray;
+  Used: Boolean;
+  Msg: string;
+begin
+  SetLength(Pins, 1);
+  Pins[0] := LinuxPin('c');
+  Msg := '';
+  try
+    SelectBuildSdkEntry(TwoLinuxBuilds, '3.3.1', 'linux', 'x86_64', True, Pins, Used);
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  AssertTrue('names the pinned commit: ' + Msg, Pos('commit cccccccc', Msg) > 0);
+  AssertTrue('names the offered commit: ' + Msg, Pos('offers commit bbbbbbbb', Msg) > 0);
+  AssertTrue('says how to go on: ' + Msg, Pos('nik sdk install', Msg) > 0);
+end;
+
+procedure TSdkSelectionTests.TestPinnedChecksumMustMatch;
+var
+  Pins: TSdkPinArray;
+  Used: Boolean;
+  Msg: string;
+begin
+  SetLength(Pins, 1);
+  Pins[0] := LinuxPin('a');
+  Pins[0].Sha256 := StringOfChar('a', 64);
+  AssertEquals('same checksum', 'old',
+    SelectBuildSdkEntry(TwoLinuxBuilds, '3.3.1', 'linux', 'x86_64', True, Pins, Used).SdkId);
+  Pins[0].Sha256 := StringOfChar('f', 64);
+  Msg := '';
+  try
+    SelectBuildSdkEntry(TwoLinuxBuilds, '3.3.1', 'linux', 'x86_64', True, Pins, Used);
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  AssertTrue('a replaced archive is refused: ' + Msg, Pos('SHA-256', Msg) > 0);
+  Pins[0] := LinuxPin('b');
+  Pins[0].Sha256 := StringOfChar('f', 64);
+  Msg := '';
+  try
+    SelectBuildSdkEntry(TwoLinuxBuilds, '3.3.1', 'linux', 'x86_64', True, Pins, Used);
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  AssertTrue('also for the newest build: ' + Msg, Pos('SHA-256', Msg) > 0);
+end;
+
+procedure TSdkSelectionTests.TestFindInstalledBuildByCommit;
+var
+  List: TInstalledSdkArray;
+  Found: TInstalledSdk;
+begin
+  SetLength(List, 3);
+  List[0] := Installed('newer', '3.3.1', 'x86_64-linux', StringOfChar('b', 40));
+  List[1] := Installed('older', '3.3.1', 'x86_64-linux', StringOfChar('a', 40));
+  List[2] := Installed('arm', '3.3.1', 'aarch64-linux', StringOfChar('a', 40));
+  AssertTrue(TryFindInstalledSdkBuild(List, '3.3.1', 'x86_64-linux', '', Found));
+  AssertEquals('any commit: the first (newest) one', 'newer', Found.Manifest.SdkId);
+  AssertTrue(TryFindInstalledSdkBuild(List, '3.3.1', 'x86_64-linux', StringOfChar('a', 40), Found));
+  AssertEquals('the given commit', 'older', Found.Manifest.SdkId);
+  AssertFalse('commit not installed', TryFindInstalledSdkBuild(List, '3.3.1', 'x86_64-linux', StringOfChar('c', 40), Found));
+  AssertFalse('version not installed', TryFindInstalledSdkBuild(List, '3.2.2', 'x86_64-linux', '', Found));
 end;
 
 { TSdkStoreTests }

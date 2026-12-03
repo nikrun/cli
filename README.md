@@ -241,7 +241,7 @@ cli/
 ├── changelog.yml                # Structured Keep-a-Changelog release history
 ├── build.ps1                    # Compiles (with a released nik), tests & packages nik-<versionTag>-<triplet>.zip + manifest.json
 ├── nik.yaml                     # Manifest of the `nik` CLI itself (`nik build`, `nik test`, `nik lsp` in VS Code)
-├── nik.lock                     # Locked package dependencies (Pascaline)
+├── nik.lock                     # Locked package dependencies (Pascaline) and the pinned Free Pascal SDK build
 └── test.ps1                     # End-to-end integration test suite
 ```
 

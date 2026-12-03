@@ -23,6 +23,8 @@ function RunGit(const Dir: string; const Args: array of string): string;
 { Installs a fake Free Pascal SDK (FpcVersion, host target, a dummy compiler binary and fpc.cfg) below
   Home/sdks/fake-sdk, for code that resolves an SDK but runs no compiler. }
 procedure WriteFakeSdk(const Home, FpcVersion: string);
+{ Like WriteFakeSdk for one build: Home/sdks/SdkId with GitCommit and BuiltAtUtc in sdk-manifest.json. }
+procedure WriteFakeSdkBuild(const Home, SdkId, FpcVersion, GitCommit, BuiltAtUtc: string);
 
 { Parses Args (without the program name) against the commands below Root. The caller frees the result. }
 function ParseArgs(Root: TCommand; const Args: array of string): TParseResult;
@@ -102,10 +104,15 @@ begin
 end;
 
 procedure WriteFakeSdk(const Home, FpcVersion: string);
+begin
+  WriteFakeSdkBuild(Home, 'fake-sdk', FpcVersion, '', '');
+end;
+
+procedure WriteFakeSdkBuild(const Home, SdkId, FpcVersion, GitCommit, BuiltAtUtc: string);
 var
   SdkDir, PpcRel: string;
 begin
-  SdkDir := JoinPath(JoinPath(Home, 'sdks'), 'fake-sdk');
+  SdkDir := JoinPath(JoinPath(Home, 'sdks'), SdkId);
   {$IFDEF WINDOWS}
   PpcRel := 'bin/ppcfake.exe';
   {$ELSE}
@@ -113,7 +120,8 @@ begin
   {$ENDIF}
   EnsureDirExists(JoinPath(SdkDir, 'bin'));
   WriteFileTextUtf8(JoinPath(SdkDir, 'sdk-manifest.json'),
-    '{"schemaVersion":1,"sdkId":"fake-sdk","fpcVersion":"' + FpcVersion + '",' +
+    '{"schemaVersion":1,"sdkId":"' + SdkId + '","fpcVersion":"' + FpcVersion + '",' +
+    '"gitCommit":"' + GitCommit + '","builtAtUtc":"' + BuiltAtUtc + '",' +
     '"targetOs":"' + GetHostOs + '","targetCpu":"' + GetHostCpu + '",' +
     '"targetTriplet":"' + GetHostCpu + '-' + GetHostOs + '",' +
     '"paths":{"binDir":"bin","fpcBinary":"' + PpcRel + '","ppcBinary":"' + PpcRel + '"}}');

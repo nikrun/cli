@@ -70,6 +70,16 @@ type
   end;
   TRemoteSdkArray = array of TRemoteSdkEntry;
 
+  { The Free Pascal SDK build nik.lock pins for one FPC version and target triplet. }
+  TSdkPin = record
+    FpcVersion: string;
+    TargetTriplet: string;
+    SdkId: string;
+    GitCommit: string; // 40 hex digits, lower case
+    Sha256: string;    // archive checksum, '' when unknown
+  end;
+  TSdkPinArray = array of TSdkPin;
+
   TSdkIndex = record
     SchemaVersion: Integer;
     ReleaseTag: string;

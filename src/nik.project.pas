@@ -35,8 +35,10 @@ type
     SdkAutoInstalled: Boolean;
     Packages: TPackageResolutionResult;
     Compile: TPreparedCompile;
-    // Hints about the generated files (e.g. 'windows' section without 'uses nikmanifest')
+    // Hints about the generated files (e.g. 'windows' section without 'uses nikmanifest') and SdkPinWarning
     Warnings: TStringArray;
+    // Set when nik.lock pins another build of the SDK than this build uses (only without --locked)
+    SdkPinWarning: string;
     // Held from generating the files until the last copy of this record is gone (see AcquireUnitCacheLock)
     CacheLock: IFileLock;
   end;
@@ -65,8 +67,11 @@ procedure SplitTripletSpec(const ATriplet: string; out ACpu, AOs: string);
 function ResolveOutputBinaryPath(const AProjectDir, ARawOutput, ATargetOs: string;
   AArtifactKind: TCompileArtifactKind): string;
 
+{ The SDK of a build: the build APins (toolchain section of nik.lock) names for the FPC version and target
+  when it is installed, else the newest installed one; ALocked requires the pinned build. A missing SDK
+  is installed when AAutoInstall is set and AOffline is not: the pinned build, else the newest. }
 function ResolveProjectSdk(const AFpcSpec, ATargetSpec: string;
-  AAutoInstall, AOffline, AQuietInstall: Boolean;
+  AAutoInstall, AOffline, AQuietInstall, ALocked: Boolean; const APins: TSdkPinArray;
   out AAutoInstalled: Boolean): TInstalledSdk;
 
 { Compiler invocation of 'nik build' / 'nik test' for a resolved manifest. A check-only spec (the language
@@ -96,7 +101,7 @@ implementation
 
 uses
   nik.platform, nik.paths, nik.term, nik.sdk.config, nik.sdk.manager,
-  nik.manifest.io, nik.manifest.resolve, nik.compiler, nik.pkg.resolve, nik.gen;
+  nik.manifest.io, nik.manifest.resolve, nik.compiler, nik.pkg.semver, nik.pkg.lock, nik.pkg.resolve, nik.gen;
 
 function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
 var
@@ -465,12 +470,53 @@ begin
   Result.ExtraArgs := Copy(AManifest.FpcArgs);
 end;
 
+function SdkTripletCandidates(const ATargetSpec: string): TStringArray;
+var
+  EffTarget: string;
+begin
+  Result := nil;
+  EffTarget := LowerCase(Trim(ATargetSpec));
+  if (EffTarget <> '') and (EffTarget <> 'native') then
+  begin
+    SetLength(Result, 1);
+    Result[0] := EffTarget;
+    Exit;
+  end;
+  SetLength(Result, 1);
+  Result[0] := LowerCase(GetHostCpu + '-' + GetHostOs);
+  // x86_64 SDKs run under emulation on Windows ARM64
+  if SameText(GetHostOs, 'win64') and SameText(GetHostCpu, 'aarch64') then
+  begin
+    SetLength(Result, 2);
+    Result[1] := 'x86_64-win64';
+  end;
+end;
+
+function LockedSdkMismatchMessage(const Pin: TSdkPin; const Installed: TInstalledSdk; IndexChecked: Boolean): string;
+begin
+  Result := Format('nik.lock pins Free Pascal SDK %s for %s to commit %s, but the installed SDK %s is commit %s (--locked).',
+    [Pin.FpcVersion, Pin.TargetTriplet, ShortCommitOrUnknown(Pin.GitCommit), Installed.Manifest.SdkId,
+     ShortCommitOrUnknown(Installed.Manifest.GitCommit)]);
+  if IndexChecked then
+    Result := Result + Format(' The SDK index does not offer %s: install it from its archive with ' +
+      '''nik sdk install <file.zip>'', or build without --locked to pin the installed SDK in nik.lock.', [Pin.SdkId])
+  else
+    Result := Result + ' Build without --offline so nik installs the pinned SDK, or build without --locked ' +
+      'to pin the installed SDK in nik.lock.';
+end;
+
 function ResolveProjectSdk(const AFpcSpec, ATargetSpec: string;
-  AAutoInstall, AOffline, AQuietInstall: Boolean;
+  AAutoInstall, AOffline, AQuietInstall, ALocked: Boolean; const APins: TSdkPinArray;
   out AAutoInstalled: Boolean): TInstalledSdk;
 var
   TrimmedVer, EffTarget, InstallTargetCpu, InstallTargetOs: string;
-  ExplicitArch: Boolean;
+  ExplicitArch, HasPin: Boolean;
+  Installed: TInstalledSdkArray;
+  Candidates: TStringArray;
+  Pin: TSdkPin;
+  Index: TSdkIndex;
+  Entry: TRemoteSdkEntry;
+  I: Integer;
 begin
   AAutoInstalled := False;
   TrimmedVer := Trim(AFpcSpec);
@@ -478,8 +524,33 @@ begin
   if (TrimmedVer = '') or (not IsExactFpcVersion(TrimmedVer)) then
     Exit(RequireInstalledSdkForTarget(AFpcSpec, ATargetSpec));
 
-  if TryResolveInstalledSdkForTarget(TrimmedVer, ATargetSpec, Result) then
+  // The pinned build when it is installed, else the newest installed one (in the order of the targets
+  // the SDK may have). With --locked only the pinned build will do.
+  Installed := ListInstalledSdks;
+  Candidates := SdkTripletCandidates(ATargetSpec);
+  for I := 0 to High(Candidates) do
+  begin
+    HasPin := FindSdkPin(APins, TrimmedVer, Candidates[I], Pin);
+    if HasPin and TryFindInstalledSdkBuild(Installed, TrimmedVer, Candidates[I], Pin.GitCommit, Result) then
+      Exit;
+    if not TryFindInstalledSdkBuild(Installed, TrimmedVer, Candidates[I], '', Result) then
+      Continue;
+    if (not HasPin) or (not ALocked) then
+      Exit;
+    if (not AAutoInstall) or AOffline then
+      raise ENikError.Create(LockedSdkMismatchMessage(Pin, Result, False));
+    if not AQuietInstall then
+      WriteStep('Fetching remote SDK index...');
+    Index := FetchRemoteSdkIndex('');
+    if not TryFindPinnedRemoteSdk(Index, Pin, Entry) then
+      raise ENikError.Create(LockedSdkMismatchMessage(Pin, Result, True));
+    if not AQuietInstall then
+      WriteInfo(Format('Installing the Free Pascal SDK %s that nik.lock pins into %s...',
+        [Entry.SdkId, GetNikrunSdksDir]));
+    Result := InstallRemoteSdkEntry(Entry, False, False, AQuietInstall);
+    AAutoInstalled := True;
     Exit;
+  end;
 
   if (not AAutoInstall) or AOffline then
     Exit(RequireInstalledSdkForTarget(TrimmedVer, ATargetSpec));
@@ -503,8 +574,7 @@ begin
         [TrimmedVer, EffTarget, GetNikrunSdksDir]));
   end;
 
-  Result := InstallSdk(TrimmedVer, InstallTargetOs, InstallTargetCpu,
-    '', ExplicitArch, False, False, AQuietInstall);
+  Result := InstallSdkForBuild(TrimmedVer, InstallTargetOs, InstallTargetCpu, ExplicitArch, APins, AQuietInstall);
   AAutoInstalled := True;
 end;
 
@@ -515,8 +585,8 @@ begin
     Result := GenerateFpcCfgForSdk(ASdk.InstallPath, ASdk.Manifest);
 end;
 
-function ResolveProjectTargetManifest(const AParsed: TParsedManifest; const AOptions: TProjectTargetOptions;
-  out ASdk: TInstalledSdk; out ASdkAutoInstalled: Boolean): TResolvedManifest;
+function ResolveTargetManifestWithPins(const AParsed: TParsedManifest; const AOptions: TProjectTargetOptions;
+  const APins: TSdkPinArray; out ASdk: TInstalledSdk; out ASdkAutoInstalled: Boolean): TResolvedManifest;
 var
   PreCpu, PreOs: string;
   ForTest, RequireManifestEntry: Boolean;
@@ -538,8 +608,8 @@ begin
         [AParsed.ManifestPath, AParsed.RootLine, ManifestKindToString(AParsed.Kind)]);
     Result.FpcSpec := Trim(AOptions.UnpinnedFpcVersion);
   end;
-  ASdk := ResolveProjectSdk(Result.FpcSpec, Result.TargetSpec,
-    AOptions.AutoInstallSdk, AOptions.Offline, AOptions.QuietSdkInstall, ASdkAutoInstalled);
+  ASdk := ResolveProjectSdk(Result.FpcSpec, Result.TargetSpec, AOptions.AutoInstallSdk, AOptions.Offline,
+    AOptions.QuietSdkInstall, AOptions.Locked, APins, ASdkAutoInstalled);
 
   // Re-resolve manifest against exact SDK target (CPU + OS)
   Result := ResolveManifestConfig(AParsed, AOptions.ProfileName,
@@ -551,6 +621,55 @@ begin
     Result.Output := Trim(AOptions.OutputOverride);
   if Trim(AOptions.BuildVersion) <> '' then
     Result.ProjectVersion := Trim(AOptions.BuildVersion);
+end;
+
+function ResolveProjectTargetManifest(const AParsed: TParsedManifest; const AOptions: TProjectTargetOptions;
+  out ASdk: TInstalledSdk; out ASdkAutoInstalled: Boolean): TResolvedManifest;
+var
+  Pins: TSdkPinArray;
+begin
+  // The language server prefers the pinned SDK as well; a broken nik.lock is reported by the package step.
+  try
+    Pins := LoadLockFile(AParsed.ProjectDir).Toolchain;
+  except
+    on ENikError do
+      Pins := nil;
+  end;
+  Result := ResolveTargetManifestWithPins(AParsed, AOptions, Pins, ASdk, ASdkAutoInstalled);
+end;
+
+function IsPinnableSdk(const Pin: TSdkPin): Boolean;
+begin
+  Result := (Length(Pin.GitCommit) = 40) and IsHexCommitSpecifier(Pin.GitCommit) and
+            IsSafePathSegment(Pin.SdkId) and IsExactFpcVersion(Pin.FpcVersion) and (Pos('-', Pin.TargetTriplet) > 1);
+end;
+
+{ The pin of this build's SDK for nik.lock, and a warning when nik.lock pins another build. }
+function PinUsedSdk(const Sdk: TInstalledSdk; const Pins: TSdkPinArray; Offline: Boolean;
+  out Pin: TSdkPin; out Warning: string): Boolean;
+var
+  Old: TSdkPin;
+begin
+  Warning := '';
+  Pin := SdkPinOfInstalled(Sdk);
+  Result := IsPinnableSdk(Pin);
+  if not FindSdkPin(Pins, Pin.FpcVersion, Pin.TargetTriplet, Old) then
+    Exit;
+  if SameText(Old.GitCommit, Pin.GitCommit) then
+  begin
+    if Pin.Sha256 = '' then
+      Pin.Sha256 := Old.Sha256;
+    Exit;
+  end;
+  Warning := Format('nik.lock pins Free Pascal SDK %s for %s to commit %s, but this build uses %s (commit %s)',
+    [Old.FpcVersion, Old.TargetTriplet, ShortCommitOrUnknown(Old.GitCommit), Sdk.Manifest.SdkId,
+     ShortCommitOrUnknown(Sdk.Manifest.GitCommit)]);
+  if Offline then
+    Warning := Warning + '; nik.lock is not updated with --offline.'
+  else if Result then
+    Warning := Warning + '; nik.lock now pins this SDK.'
+  else
+    Warning := Warning + '.';
 end;
 
 function PrepareProjectTarget(const AOptions: TProjectTargetOptions;
@@ -565,6 +684,7 @@ var
   Generated: TGeneratedFiles;
   ExtraUnitPaths: TStringArray;
   UnitOutputDir: string;
+  Pins: TSdkPinArray;
 begin
   ASdkAutoInstalled := False;
   Result := Default(TPreparedProjectTarget);
@@ -581,8 +701,9 @@ begin
       '%s:%d: ''package'' defines a source unit package without a binary target (build a consuming ''program'' or ''library'' instead).',
       [ParsedManifest.ManifestPath, ParsedManifest.RootLine]);
 
-  // 2.-3. Manifest for the SDK target & isolated fpc.cfg
-  Result.Manifest := ResolveProjectTargetManifest(ParsedManifest, AOptions, Result.Sdk, ASdkAutoInstalled);
+  // 2.-3. Manifest for the SDK target (the build nik.lock pins, if any) & isolated fpc.cfg
+  Pins := LoadLockFile(ParsedManifest.ProjectDir).Toolchain;
+  Result.Manifest := ResolveTargetManifestWithPins(ParsedManifest, AOptions, Pins, Result.Sdk, ASdkAutoInstalled);
   Result.SdkAutoInstalled := ASdkAutoInstalled;
   FpcCfgPath := ResolveSdkFpcCfgPath(Result.Sdk);
 
@@ -592,6 +713,7 @@ begin
   PkgOpts.Offline := AOptions.Offline;
   PkgOpts.AllowLockWrite := (not AOptions.Locked) and (not AOptions.Offline);
   PkgOpts.IncludeTestDeps := ForTest;
+  PkgOpts.HasUsedSdk := PinUsedSdk(Result.Sdk, Pins, AOptions.Offline, PkgOpts.UsedSdk, Result.SdkPinWarning);
   Result.Packages := ResolveProjectPackages(ParsedManifest, Result.Manifest,
     Result.Sdk.Manifest.TargetCpu, Result.Sdk.Manifest.TargetOs, PkgOpts);
 
@@ -613,6 +735,11 @@ begin
   if Generated.HasResource then
     CopyResourceToUnitCache(Generated.Dir, UnitOutputDir);
   Result.Warnings := Generated.Warnings;
+  if Result.SdkPinWarning <> '' then
+  begin
+    SetLength(Result.Warnings, Length(Result.Warnings) + 1);
+    Result.Warnings[High(Result.Warnings)] := Result.SdkPinWarning;
+  end;
   ExtraUnitPaths := Copy(AOptions.ExtraUnitPaths);
   if Generated.Generated then
   begin

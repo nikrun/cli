@@ -44,6 +44,34 @@ function MatchRemoteSdkInstallState(const AInstalled: TInstalledSdkArray;
 function InstallSdk(const ASpec, ATargetOs, ATargetCpu, AIndexUrl: string;
   AExplicitArch, AForce, ASkipVerify: Boolean; AQuiet: Boolean = False): TInstalledSdk;
 
+{ The pin of Pins for FpcVersion and TargetTriplet. }
+function FindSdkPin(const Pins: TSdkPinArray; const FpcVersion, TargetTriplet: string; out Pin: TSdkPin): Boolean;
+
+{ The first SDK of Installed (newest first) with FpcVersion and TargetTriplet and, unless GitCommit is '',
+  that Git commit. }
+function TryFindInstalledSdkBuild(const Installed: TInstalledSdkArray;
+  const FpcVersion, TargetTriplet, GitCommit: string; out Found: TInstalledSdk): Boolean;
+
+{ The index entry of the build Pin names (same FPC version, target and commit); False when the index no
+  longer lists it. Raises when both name an archive checksum and they differ. }
+function TryFindPinnedRemoteSdk(const Index: TSdkIndex; const Pin: TSdkPin; out Entry: TRemoteSdkEntry): Boolean;
+
+{ The entry a build installs: the newest build of Version for the target (see ResolveRemoteSdkSpec), or the
+  build Pins names for that FPC version and target; raises when the index does not offer the pinned build. }
+function SelectBuildSdkEntry(const Index: TSdkIndex; const Version, TargetOs, TargetCpu: string;
+  ExplicitArch: Boolean; const Pins: TSdkPinArray; out UsedWinArmFallback: Boolean): TRemoteSdkEntry;
+
+{ Installs the SDK a build needs (SelectBuildSdkEntry) from the remote index. }
+function InstallSdkForBuild(const Version, TargetOs, TargetCpu: string; ExplicitArch: Boolean;
+  const Pins: TSdkPinArray; Quiet: Boolean): TInstalledSdk;
+
+{ Installs Entry unless an intact SDK of its id is installed. }
+function InstallRemoteSdkEntry(const Entry: TRemoteSdkEntry; Force, SkipVerify, Quiet: Boolean): TInstalledSdk;
+
+{ The pin nik.lock records for Sdk; the archive checksum comes from the cached SDK index ('' when it does
+  not list the build). }
+function SdkPinOfInstalled(const Sdk: TInstalledSdk): TSdkPin;
+
 function UpdateSdks(const AVersion, ATargetOs, ATargetCpu, AIndexUrl: string;
   ASkipVerify, AQuiet: Boolean): TSdkUpdateItemArray;
 
@@ -847,11 +875,10 @@ end;
 function InstallSdk(const ASpec, ATargetOs, ATargetCpu, AIndexUrl: string;
   AExplicitArch, AForce, ASkipVerify: Boolean; AQuiet: Boolean): TInstalledSdk;
 var
-  LocalPath, DestDir, CfgPath: string;
+  LocalPath: string;
   Index: TSdkIndex;
   Entry: TRemoteSdkEntry;
   UsedFallback: Boolean;
-  ExistingManifest: TSdkManifest;
 begin
   if Trim(ASpec) = '' then
     raise ENikError.Create('Missing SDK version or local SDK path. Example: ''nik sdk install 3.2.2''.');
@@ -894,14 +921,22 @@ begin
   if UsedFallback and (not AQuiet) then
     WriteInfo('Note: Using x86_64-win64 SDK on Windows ARM64 (runs seamlessly under emulation).');
 
+  Result := InstallRemoteSdkEntry(Entry, AForce, ASkipVerify, AQuiet);
+end;
+
+function InstallRemoteSdkEntry(const Entry: TRemoteSdkEntry; Force, SkipVerify, Quiet: Boolean): TInstalledSdk;
+var
+  DestDir, CfgPath: string;
+  ExistingManifest: TSdkManifest;
+begin
   DestDir := JoinPath(GetNikrunSdksDir, Entry.SdkId);
-  if (not AForce) and DirectoryExists(DestDir) and IsValidInstalledSdkDir(DestDir, ExistingManifest) then
+  if (not Force) and DirectoryExists(DestDir) and IsValidInstalledSdkDir(DestDir, ExistingManifest) then
   begin
     CfgPath := JoinPath(JoinPath(DestDir, ExistingManifest.Paths.BinDir), 'fpc.cfg');
     if not FileExists(CfgPath) then
       GenerateFpcCfgForSdk(DestDir, ExistingManifest);
 
-    if not AQuiet then
+    if not Quiet then
     begin
       WriteSuccess(Format('SDK ''%s'' is already installed at %s', [Entry.SdkId, DestDir]));
       WriteInfo('Pass --force to re-download and reinstall.');
@@ -912,7 +947,117 @@ begin
     Exit;
   end;
 
-  Result := DownloadAndInstallRemoteEntry(Entry, AForce, ASkipVerify, AQuiet);
+  Result := DownloadAndInstallRemoteEntry(Entry, Force, SkipVerify, Quiet);
+end;
+
+function FindSdkPin(const Pins: TSdkPinArray; const FpcVersion, TargetTriplet: string; out Pin: TSdkPin): Boolean;
+var
+  I: Integer;
+begin
+  Pin := Default(TSdkPin);
+  for I := 0 to High(Pins) do
+    if SameText(Pins[I].FpcVersion, FpcVersion) and SameText(Pins[I].TargetTriplet, TargetTriplet) then
+    begin
+      Pin := Pins[I];
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+function TryFindInstalledSdkBuild(const Installed: TInstalledSdkArray;
+  const FpcVersion, TargetTriplet, GitCommit: string; out Found: TInstalledSdk): Boolean;
+var
+  I: Integer;
+begin
+  Found := Default(TInstalledSdk);
+  for I := 0 to High(Installed) do
+    if SameText(Installed[I].Manifest.FpcVersion, FpcVersion) and
+       SameText(Installed[I].Manifest.TargetTriplet, TargetTriplet) and
+       ((GitCommit = '') or SameText(Trim(Installed[I].Manifest.GitCommit), GitCommit)) then
+    begin
+      Found := Installed[I];
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+function TryFindPinnedRemoteSdk(const Index: TSdkIndex; const Pin: TSdkPin; out Entry: TRemoteSdkEntry): Boolean;
+var
+  I: Integer;
+begin
+  Entry := Default(TRemoteSdkEntry);
+  for I := 0 to High(Index.Sdks) do
+    if SameText(Index.Sdks[I].FpcVersion, Pin.FpcVersion) and
+       SameText(Index.Sdks[I].TargetTriplet, Pin.TargetTriplet) and
+       SameText(Index.Sdks[I].GitCommit, Pin.GitCommit) then
+    begin
+      Entry := Index.Sdks[I];
+      if (Pin.Sha256 <> '') and (Entry.Sha256 <> '') and (not SameText(Pin.Sha256, Entry.Sha256)) then
+        raise ENikError.CreateFmt(
+          'The SDK index lists %s with SHA-256 %s, but nik.lock pins it with %s. The archive was replaced; ' +
+          'check the SDK index before you update nik.lock.',
+          [Entry.SdkId, Entry.Sha256, Pin.Sha256]);
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+function SelectBuildSdkEntry(const Index: TSdkIndex; const Version, TargetOs, TargetCpu: string;
+  ExplicitArch: Boolean; const Pins: TSdkPinArray; out UsedWinArmFallback: Boolean): TRemoteSdkEntry;
+var
+  Pin: TSdkPin;
+  Newest: TRemoteSdkEntry;
+begin
+  Newest := ResolveRemoteSdkSpec(Index, Version, TargetOs, TargetCpu, ExplicitArch, UsedWinArmFallback);
+  Result := Newest;
+  if not FindSdkPin(Pins, Newest.FpcVersion, Newest.TargetTriplet, Pin) then
+    Exit;
+  if SameText(Pin.GitCommit, Newest.GitCommit) and
+     ((Pin.Sha256 = '') or (Newest.Sha256 = '') or SameText(Pin.Sha256, Newest.Sha256)) then
+    Exit;
+  if not TryFindPinnedRemoteSdk(Index, Pin, Result) then
+    raise ENikError.CreateFmt(
+      'nik.lock pins Free Pascal SDK %s for %s to commit %s (%s), which the SDK index no longer offers ' +
+      '(it offers commit %s). Install the pinned SDK from its archive with ''nik sdk install <file.zip>'', ' +
+      'or install the offered one with ''nik sdk install %s'' and build without --locked to pin it in nik.lock.',
+      [Pin.FpcVersion, Pin.TargetTriplet, ShortCommitOrUnknown(Pin.GitCommit), Pin.SdkId,
+       ShortCommitOrUnknown(Newest.GitCommit), Pin.FpcVersion]);
+end;
+
+function InstallSdkForBuild(const Version, TargetOs, TargetCpu: string; ExplicitArch: Boolean;
+  const Pins: TSdkPinArray; Quiet: Boolean): TInstalledSdk;
+var
+  Index: TSdkIndex;
+  Entry: TRemoteSdkEntry;
+  UsedFallback: Boolean;
+begin
+  if not Quiet then
+    WriteStep('Fetching remote SDK index...');
+  Index := FetchRemoteSdkIndex('');
+  Entry := SelectBuildSdkEntry(Index, Version, TargetOs, TargetCpu, ExplicitArch, Pins, UsedFallback);
+  if UsedFallback and (not Quiet) then
+    WriteInfo('Note: Using x86_64-win64 SDK on Windows ARM64 (runs seamlessly under emulation).');
+  Result := InstallRemoteSdkEntry(Entry, False, False, Quiet);
+end;
+
+function SdkPinOfInstalled(const Sdk: TInstalledSdk): TSdkPin;
+var
+  Index: TSdkIndex;
+  NeedsRefresh: Boolean;
+  I: Integer;
+begin
+  Result := Default(TSdkPin);
+  Result.FpcVersion := Sdk.Manifest.FpcVersion;
+  Result.TargetTriplet := LowerCase(Sdk.Manifest.TargetTriplet);
+  Result.SdkId := Sdk.Manifest.SdkId;
+  Result.GitCommit := LowerCase(Trim(Sdk.Manifest.GitCommit));
+  if TryLoadCachedSdkIndex(Index, NeedsRefresh) then
+    for I := 0 to High(Index.Sdks) do
+      if SameText(Index.Sdks[I].SdkId, Result.SdkId) and SameText(Index.Sdks[I].GitCommit, Result.GitCommit) then
+      begin
+        Result.Sha256 := LowerCase(Index.Sdks[I].Sha256);
+        Break;
+      end;
 end;
 
 type

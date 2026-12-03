@@ -17,6 +17,9 @@ type
     procedure TestSymlinkTargetChangesIntegrity;
     procedure TestLockFileWithApostrophesRoundTrips;
     procedure TestLockRejectsNonHexRev;
+    procedure TestToolchainPinsRoundTrip;
+    procedure TestToolchainPinsAreValidated;
+    procedure TestMergeSdkPinKeepsOtherTargets;
   end;
 
 implementation
@@ -72,7 +75,7 @@ begin
       Pkgs[I].Integrity := 'sha256-' + StringOfChar('b', 64);
     end;
 
-    Text := FormatLockFileText(Pkgs);
+    Text := FormatLockFileText(Pkgs, nil);
     AssertTrue('the writer keeps a value with a quote after a comma plain', Pos('subpath: a, ''b' + #10, Text) > 0);
     WriteFileTextUtf8(IncludeTrailingPathDelimiter(Dir) + NIK_LOCK_FILENAME, Text);
 
@@ -107,7 +110,7 @@ begin
   B[0] := A[1];
   B[1] := A[0];
   AssertTrue('the same entries in another order match', LockedPackageSetsMatch(A, B));
-  AssertEquals('the lock text does not depend on the order', FormatLockFileText(A), FormatLockFileText(B));
+  AssertEquals('the lock text does not depend on the order', FormatLockFileText(A, nil), FormatLockFileText(B, nil));
   B[1] := GitEntry('1.0.1', 'c');
   AssertFalse('a different version does not match', LockedPackageSetsMatch(A, B));
 end;
@@ -209,7 +212,7 @@ begin
     Pkgs[1].Url := 'https://example.com/d''arcy.zip';
     Pkgs[1].Sha256 := StringOfChar('c', 64);
 
-    Text := FormatLockFileText(Pkgs);
+    Text := FormatLockFileText(Pkgs, nil);
     WriteFileTextUtf8(JoinPath(Dir, NIK_LOCK_FILENAME), Text);
 
     Loaded := LoadLockFile(Dir);
@@ -269,6 +272,124 @@ begin
   finally
     DeleteDirectoryRecursive(Dir);
   end;
+end;
+
+function Pin(const Triplet, Version: string; CommitDigit: Char; const Sha: string): TSdkPin;
+begin
+  Result := Default(TSdkPin);
+  Result.TargetTriplet := Triplet;
+  Result.FpcVersion := Version;
+  Result.GitCommit := StringOfChar(CommitDigit, 40);
+  Result.SdkId := Format('nikrun-fpc-sdk-%s-%s-%s', [Version, StringOfChar(CommitDigit, 8), Triplet]);
+  Result.Sha256 := Sha;
+end;
+
+procedure TPkgLockTests.TestToolchainPinsRoundTrip;
+var
+  Dir, Text: string;
+  Pkgs: TLockedPackageArray;
+  Pins: TSdkPinArray;
+  Loaded: TLockFile;
+begin
+  Dir := UniqueTempDir('nik-unit-lock-toolchain');
+  EnsureDirExists(Dir);
+  try
+    SetLength(Pkgs, 1);
+    Pkgs[0] := GitEntry('1.0.0', 'a');
+    SetLength(Pins, 3);
+    Pins[0] := Pin('x86_64-linux', '3.3.1', 'c', StringOfChar('d', 64));
+    Pins[1] := Pin('aarch64-win64', '3.3.1', 'e', '');
+    Pins[2] := Pin('x86_64-linux', '3.2.2', 'f', '');
+
+    Text := FormatLockFileText(Pkgs, Pins);
+    AssertTrue('the toolchain section comes before the packages: ' + Text,
+      (Pos('toolchain:', Text) > 0) and (Pos('toolchain:', Text) < Pos('packages:', Text)));
+    AssertTrue('sorted by target, then FPC version: ' + Text,
+      (Pos('target: aarch64-win64', Text) < Pos('fpc: 3.2.2', Text)) and (Pos('fpc: 3.2.2', Text) < Pos('fpc: 3.3.1' + #10 + '    sdkId: nikrun-fpc-sdk-3.3.1-cccccccc', Text)));
+    AssertTrue('the checksum is written when known', Pos('sha256: ' + StringOfChar('d', 64), Text) > 0);
+    AssertEquals('the text does not depend on the order of the pins', Text,
+      FormatLockFileText(Pkgs, MergeSdkPin(MergeSdkPin(MergeSdkPin(nil, Pins[2]), Pins[1]), Pins[0])));
+    WriteFileTextUtf8(JoinPath(Dir, NIK_LOCK_FILENAME), Text);
+
+    Loaded := LoadLockFile(Dir);
+    AssertEquals('all pins load', 3, Length(Loaded.Toolchain));
+    AssertEquals('packages still load', 1, Length(Loaded.Packages));
+    AssertEquals('aarch64-win64', Loaded.Toolchain[0].TargetTriplet);
+    AssertEquals(StringOfChar('e', 40), Loaded.Toolchain[0].GitCommit);
+    AssertEquals('no checksum stays empty', '', Loaded.Toolchain[0].Sha256);
+    AssertEquals('3.2.2', Loaded.Toolchain[1].FpcVersion);
+    AssertEquals(Pins[0].SdkId, Loaded.Toolchain[2].SdkId);
+    AssertEquals(StringOfChar('d', 64), Loaded.Toolchain[2].Sha256);
+    AssertEquals('a second write gives the same text', Text, FormatLockFileText(Loaded.Packages, Loaded.Toolchain));
+
+    AssertEquals('a lock without pins keeps its old form', 0, Pos('toolchain', FormatLockFileText(Pkgs, nil)));
+  finally
+    DeleteDirectoryRecursive(Dir);
+  end;
+end;
+
+procedure TPkgLockTests.TestToolchainPinsAreValidated;
+var
+  Dir: string;
+
+  function ErrorFor(const Entry: string): string;
+  begin
+    WriteFileTextUtf8(JoinPath(Dir, NIK_LOCK_FILENAME), 'lockVersion: 1'#10'toolchain:'#10 + Entry);
+    Result := LoadLockError(Dir);
+  end;
+
+  function Entry(const Target, Fpc, SdkId, Commit: string): string;
+  begin
+    Result := '  - target: ' + Target + #10 + '    fpc: ' + Fpc + #10 + '    sdkId: ' + SdkId + #10 +
+      '    gitCommit: ' + Commit + #10;
+  end;
+
+var
+  Good, Msg: string;
+begin
+  Dir := UniqueTempDir('nik-unit-lock-toolchain-bad');
+  EnsureDirExists(Dir);
+  try
+    Good := Entry('x86_64-linux', '3.3.1', 'sdk-a', StringOfChar('a', 40));
+    AssertEquals('a valid entry loads', '', ErrorFor(Good));
+    Msg := ErrorFor(Entry('x86_64-linux', '3.3.1', 'sdk-a', StringOfChar('a', 8)));
+    AssertTrue('short commit: ' + Msg, Pos('40-digit hexadecimal ''gitCommit''', Msg) > 0);
+    Msg := ErrorFor(Entry('x86_64-linux', '3.3.1', 'sdk-a', StringOfChar('g', 40)));
+    AssertTrue('non-hex commit: ' + Msg, Pos('40-digit hexadecimal ''gitCommit''', Msg) > 0);
+    Msg := ErrorFor(Entry('linux', '3.3.1', 'sdk-a', StringOfChar('a', 40)));
+    AssertTrue('target without CPU: ' + Msg, Pos('Invalid ''target''', Msg) > 0);
+    Msg := ErrorFor(Entry('x86_64-linux', '^3.3', 'sdk-a', StringOfChar('a', 40)));
+    AssertTrue('a range is no FPC version: ' + Msg, Pos('Invalid ''fpc''', Msg) > 0);
+    Msg := ErrorFor(Entry('x86_64-linux', '3.3.1', '../sdk-a', StringOfChar('a', 40)));
+    AssertTrue('sdkId with a path: ' + Msg, Pos('Invalid ''sdkId''', Msg) > 0);
+    Msg := ErrorFor(Good + '    sha256: xyz'#10);
+    AssertTrue('bad checksum: ' + Msg, Pos('invalid ''sha256''', Msg) > 0);
+    Msg := ErrorFor(Good + Entry('x86_64-linux', '3.3.1', 'sdk-b', StringOfChar('b', 40)));
+    AssertTrue('the same FPC version and target twice: ' + Msg, Pos('twice', Msg) > 0);
+    Msg := ErrorFor('  - target: x86_64-linux'#10);
+    AssertTrue('missing fields: ' + Msg, Pos('Missing required lockfile field', Msg) > 0);
+  finally
+    DeleteDirectoryRecursive(Dir);
+  end;
+end;
+
+procedure TPkgLockTests.TestMergeSdkPinKeepsOtherTargets;
+var
+  Pins, Merged: TSdkPinArray;
+begin
+  SetLength(Pins, 2);
+  Pins[0] := Pin('x86_64-linux', '3.3.1', 'a', '');
+  Pins[1] := Pin('aarch64-darwin', '3.3.1', 'b', '');
+
+  Merged := MergeSdkPin(Pins, Pin('x86_64-linux', '3.3.1', 'c', ''));
+  AssertEquals('the pin of the same target and FPC version is replaced', 2, Length(Merged));
+  AssertEquals(StringOfChar('c', 40), Merged[0].GitCommit);
+  AssertEquals('another target stays', StringOfChar('b', 40), Merged[1].GitCommit);
+  AssertEquals('the input is not changed', StringOfChar('a', 40), Pins[0].GitCommit);
+
+  Merged := MergeSdkPin(Merged, Pin('x86_64-linux', '3.2.2', 'd', ''));
+  AssertEquals('another FPC version for the same target is added', 3, Length(Merged));
+  AssertEquals(StringOfChar('c', 40), Merged[0].GitCommit);
 end;
 
 initialization
