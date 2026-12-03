@@ -731,6 +731,17 @@ template:
     $initTpSource = Get-Content -Raw -Path ([System.IO.Path]::Combine($InitTpDir, 'src', 'main.pas'))
     Assert-True ($initTpSource -match '\{\$mode tp\}' -and $initTpSource -notmatch 'objfpc') 'nik init writes the build.mode of the template (tp) into the starter source'
 
+    $IsoTemplatePath = Join-Path $WorkDir 'template-iso.yaml'
+    "schemaVersion: 1`ntemplate:`n  build:`n    mode: iso`n" | Set-Content -Path $IsoTemplatePath -Encoding UTF8
+    foreach ($isoKind in @('--lib', '--pkg')) {
+        $InitIsoDir = Join-Path $WorkDir ('init-iso' + $isoKind)
+        $initIso = Invoke-Nik -NikHome $TestHome -Arguments @('init', $InitIsoDir, $isoKind, '--template', $IsoTemplatePath, '--fpc', '3.3.1') -AllowFailure
+        Assert-True ($initIso.ExitCode -eq 2 -and $initIso.Output -match "Mode 'iso'.*cannot be used with $isoKind" -and -not (Test-Path $InitIsoDir)) "nik init $isoKind rejects a template with mode iso (exit 2, nothing created)"
+    }
+    $InitIsoProgDir = Join-Path $WorkDir 'init-iso-program'
+    $initIsoProg = Invoke-Nik -NikHome $TestHome -Arguments @('init', $InitIsoProgDir, '--template', $IsoTemplatePath, '--fpc', '3.3.1') -AllowFailure
+    Assert-True ($initIsoProg.ExitCode -eq 0 -and (Test-Path (Join-Path $InitIsoProgDir 'nik.yaml'))) 'nik init --program still accepts a template with mode iso'
+
     $InitYmlDir = Join-Path $WorkDir 'init-force-yml'
     New-Item -ItemType Directory -Force -Path $InitYmlDir | Out-Null
     "schemaVersion: 1`nprogram:`n  name: old-name`n  entry: src/old.pas`n  toolchain:`n    fpc: 3.2.2`n" | Set-Content -Path (Join-Path $InitYmlDir 'nik.yml') -Encoding UTF8

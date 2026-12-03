@@ -22,6 +22,10 @@ function RenderInitializedManifestYaml(AKind: TManifestKind;
 function RenderStarterPascalSource(Kind: TManifestKind;
   const PasIdent, ProjectName, Mode: string): string;
 
+{ Rejects (exit code 2) a template whose build.mode, in the base or in a target or profile, cannot
+  compile the project kind: Free Pascal has no libraries or units in the modes iso and extendedpascal. }
+procedure CheckTemplateModesForKind(Kind: TManifestKind; const Template: TParsedTemplate);
+
 implementation
 
 uses
@@ -571,6 +575,43 @@ begin
   end;
 end;
 
+procedure CheckTemplateModesForKind(Kind: TManifestKind; const Template: TParsedTemplate);
+var
+  KindFlag: string;
+
+  procedure CheckMode(const Build: TBuildOverlay; const Where: string);
+  var
+    Lower: string;
+  begin
+    if not Build.HasMode then
+      Exit;
+    Lower := LowerCase(Trim(Build.Mode));
+    if (Lower = 'iso') or (Lower = 'extendedpascal') then
+      raise ENikError.CreateWithCode(Format(
+        'Mode ''%s'' (%s in %s) cannot be used with %s: Free Pascal supports libraries and units only in the other modes. Choose another mode or create a program.',
+        [Lower, Where, Template.TemplatePath, KindFlag]), 2);
+  end;
+
+var
+  I: Integer;
+begin
+  case Kind of
+    mkProgram:
+      Exit;
+    mkLibrary:
+      KindFlag := '--lib';
+    mkPackage:
+      KindFlag := '--pkg';
+  else
+    raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(Kind)]);
+  end;
+  CheckMode(Template.Base.Build, 'build.mode');
+  for I := 0 to High(Template.Targets) do
+    CheckMode(Template.Targets[I].Overlay.Build, 'targets.' + Template.Targets[I].Name + '.build.mode');
+  for I := 0 to High(Template.Profiles) do
+    CheckMode(Template.Profiles[I].Overlay.Build, 'profiles.' + Template.Profiles[I].Name + '.build.mode');
+end;
+
 { The project kind selected by the kind flags; --program and --bin (and the other pairs) name the same kind. }
 function SelectedKind(Context: TCommandContext): TManifestKind;
 var
@@ -686,6 +727,8 @@ begin
     TemplatePath := Template.TemplatePath;
     HasTemplate := True;
   end;
+  if HasTemplate then
+    CheckTemplateModesForKind(Kind, Template);
 
   // Resolve concrete FPC version for nik.yaml
   if FpcOverride <> '' then

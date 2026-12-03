@@ -24,6 +24,7 @@ type
     procedure TestManifestWithoutTemplateReadsBack;
     procedure TestManifestKeepsTemplateSettings;
     procedure TestPackageManifestHasNoEntry;
+    procedure TestModesWithoutUnitsRejectLibAndPkg;
   end;
 
   TInitCommandTests = class(TTestCase)
@@ -209,6 +210,39 @@ begin
   Parsed := ReadBack(Yaml);
   AssertTrue(Parsed.Kind = mkPackage);
   AssertEquals('acme/units', Parsed.Base.Name);
+end;
+
+procedure AssertModeRejected(Kind: TManifestKind; const TemplateText, Expected: string);
+begin
+  try
+    CheckTemplateModesForKind(Kind, ParseTemplateText(TemplateText, 'c:\home\template.yaml'));
+    TAssert.Fail('expected rejection: ' + Expected);
+  except
+    on E: ENikError do
+    begin
+      TAssert.AssertEquals('usage error: ' + E.Message, 2, E.ExitCode);
+      TAssert.AssertTrue('message names ' + Expected + ': ' + E.Message, Pos(Expected, E.Message) > 0);
+    end;
+  end;
+end;
+
+procedure TInitManifestTests.TestModesWithoutUnitsRejectLibAndPkg;
+const
+  IsoBase = 'schemaVersion: 1'#10'template:'#10'  build:'#10'    mode: iso'#10;
+  ExtProfile = 'schemaVersion: 1'#10'template:'#10'  profiles:'#10'    release:'#10 +
+    '      build:'#10'        mode: ExtendedPascal'#10;
+  TpBase = 'schemaVersion: 1'#10'template:'#10'  build:'#10'    mode: tp'#10;
+begin
+  AssertModeRejected(mkLibrary, IsoBase, '''iso''');
+  AssertModeRejected(mkPackage, IsoBase, '--pkg');
+  AssertModeRejected(mkPackage, ExtProfile, 'profiles.release.build.mode');
+  AssertModeRejected(mkLibrary, ExtProfile, '--lib');
+
+  // A program compiles in every mode, and libraries and units in the other modes.
+  CheckTemplateModesForKind(mkProgram, ParseTemplateText(IsoBase, 'c:\home\template.yaml'));
+  CheckTemplateModesForKind(mkProgram, ParseTemplateText(ExtProfile, 'c:\home\template.yaml'));
+  CheckTemplateModesForKind(mkLibrary, ParseTemplateText(TpBase, 'c:\home\template.yaml'));
+  CheckTemplateModesForKind(mkPackage, Default(TParsedTemplate));
 end;
 
 procedure TInitCommandTests.TestCommandLine;
