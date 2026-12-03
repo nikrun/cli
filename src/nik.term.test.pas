@@ -37,13 +37,13 @@ end;
 procedure TTermTests.TestNoColorGivesPlainText;
 begin
   AssertFalse(ColorsEnabled);
-  AssertEquals('x', StyleBold('x'));
-  AssertEquals('x', StyleDim('x'));
-  AssertEquals('x', StyleCyan('x'));
-  AssertEquals('x', StyleGreen('x'));
-  AssertEquals('x', StyleYellow('x'));
-  AssertEquals('x', StyleRed('x'));
-  AssertEquals('empty text stays empty', '', StyleBold(''));
+  AssertEquals('x', StyleStrong('x'));
+  AssertEquals('x', StyleMuted('x'));
+  AssertEquals('x', StylePrimary('x'));
+  AssertEquals('x', StyleSuccess('x'));
+  AssertEquals('x', StyleWarning('x'));
+  AssertEquals('x', StyleError('x'));
+  AssertEquals('empty text stays empty', '', StyleStrong(''));
 end;
 
 procedure TTermTests.TestOutputIsNotInteractiveInAPipe;

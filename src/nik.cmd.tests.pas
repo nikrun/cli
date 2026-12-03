@@ -308,7 +308,7 @@ begin
       end;
     end
     else if (FMode = tomHuman) and FVerbose then
-      Write(StyleDim(FurtherFailureText(AEvent)));
+      Write(StyleMuted(FurtherFailureText(AEvent)));
     Exit;
   end;
 
@@ -371,23 +371,23 @@ begin
   // Human output
   case AEvent.Kind of
     tekPass:
-      WriteLn('  ' + StyleGreen('ok  ') + ' ' + AEvent.Id + StyleDim(' (' + FormatDuration(AEvent.DurationMs) + ')'));
+      WriteLn('  ' + StyleSuccess('ok  ') + ' ' + AEvent.Id + StyleMuted(' (' + FormatDuration(AEvent.DurationMs) + ')'));
     tekIgnore:
-      WriteLn('  ' + StyleYellow('skip') + ' ' + AEvent.Id + StyleDim(' ' + AEvent.Message));
+      WriteLn('  ' + StyleWarning('skip') + ' ' + AEvent.Id + StyleMuted(' ' + AEvent.Message));
     tekFail:
       begin
         LocateFailure(AEvent, Item, FailFile, FailLine);
-        WriteLn('  ' + StyleRed('FAIL') + ' ' + AEvent.Id);
+        WriteLn('  ' + StyleError('FAIL') + ' ' + AEvent.Id);
         Loc := '';
         if FailFile <> '' then
           Loc := Format('%s(%d): ', [FailFile, FailLine]);
         WriteLn('       ' + Loc + AEvent.Message);
         if AEvent.ExceptionName <> '' then
-          WriteLn(StyleDim('       ' + AEvent.ExceptionName));
+          WriteLn(StyleMuted('       ' + AEvent.ExceptionName));
       end;
     tekOutput:
       if FVerbose then
-        Write(StyleDim(AEvent.Text));
+        Write(StyleMuted(AEvent.Text));
     tekStart:
       ;
   else
@@ -491,7 +491,7 @@ var
       WriteWarn(FormatWarning(Disc.Warnings[K]));
     for K := 0 to High(Selected) do
       WriteLn(Selected[K].Id);
-    WriteLn(StyleDim(Format('%d test(s) in %d unit(s)', [Length(Selected), Length(Disc.Units)])));
+    WriteLn(StyleMuted(Format('%d test(s) in %d unit(s)', [Length(Selected), Length(Disc.Units)])));
   end;
 
   procedure PrintBuildDiagnostics(const AParsed: TParsedCompilerOutput; const ARaw: string);
@@ -739,9 +739,9 @@ begin
            Prepared.Sdk.Manifest.FpcVersion, Prepared.Sdk.Manifest.TargetTriplet]));
         if FlagVerbose then
         begin
-          WriteLn(StyleDim('    Manifest : ' + Prepared.Manifest.ManifestPath));
-          WriteLn(StyleDim('    SDK      : ' + Prepared.Sdk.Manifest.SdkId));
-          WriteLn(StyleDim('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
+          WriteLn(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
+          WriteLn(StyleMuted('    SDK      : ' + Prepared.Sdk.Manifest.SdkId));
+          WriteLn(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
         end;
       end;
 
@@ -854,18 +854,18 @@ begin
           if (Collector.Items[K].Status in [tstFailed, tstError]) and
              (Trim(Collector.Items[K].Output) <> '') and (not FlagVerbose) then
           begin
-            WriteLn(StyleDim('--- output of ' + Collector.Items[K].Id + ' ---'));
+            WriteLn(StyleMuted('--- output of ' + Collector.Items[K].Id + ' ---'));
             Write(Collector.Items[K].Output);
           end;
         // Output outside of any test explains failures such as exceptions in finalization sections
         if (not RunOk) and (not FlagVerbose) and (Trim(Collector.RunnerOutput) <> '') then
         begin
-          WriteLn(StyleDim('--- test runner output ---'));
+          WriteLn(StyleMuted('--- test runner output ---'));
           Write(Collector.RunnerOutput);
         end;
         if LeakFail then
         begin
-          WriteLn(StdErr, StyleRed(Format('Memory leak detected: %d unfreed memory block(s).', [UnfreedBlocks])));
+          WriteLn(StdErr, StyleError(Format('Memory leak detected: %d unfreed memory block(s).', [UnfreedBlocks])));
           WriteLn(StdErr, TrimRight(HeapReport));
         end;
         if Summary.NotRun > 0 then

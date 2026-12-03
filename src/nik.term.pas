@@ -29,12 +29,13 @@ function StyleRole(Role: TThemeRole; const Value: string): string;
 function RenderOut(const Renderable: IRenderable): string;
 function RenderErr(const Renderable: IRenderable): string;
 
-function StyleBold(const Value: string): string;
-function StyleDim(const Value: string): string;
-function StyleCyan(const Value: string): string;
-function StyleGreen(const Value: string): string;
-function StyleYellow(const Value: string): string;
-function StyleRed(const Value: string): string;
+{ StyleRole for the roles nik uses (trStrong, trMuted, trPrimary, trSuccess, trWarning, trError). }
+function StyleStrong(const Value: string): string;
+function StyleMuted(const Value: string): string;
+function StylePrimary(const Value: string): string;
+function StyleSuccess(const Value: string): string;
+function StyleWarning(const Value: string): string;
+function StyleError(const Value: string): string;
 
 procedure WriteStep(const Message: string);
 procedure WriteSuccess(const Message: string);
@@ -179,32 +180,32 @@ begin
   Result := RenderToString(Renderable, GErrOptions);
 end;
 
-function StyleBold(const Value: string): string;
+function StyleStrong(const Value: string): string;
 begin
   Result := StyleRole(trStrong, Value);
 end;
 
-function StyleDim(const Value: string): string;
+function StyleMuted(const Value: string): string;
 begin
   Result := StyleRole(trMuted, Value);
 end;
 
-function StyleCyan(const Value: string): string;
+function StylePrimary(const Value: string): string;
 begin
   Result := StyleRole(trPrimary, Value);
 end;
 
-function StyleGreen(const Value: string): string;
+function StyleSuccess(const Value: string): string;
 begin
   Result := StyleRole(trSuccess, Value);
 end;
 
-function StyleYellow(const Value: string): string;
+function StyleWarning(const Value: string): string;
 begin
   Result := StyleRole(trWarning, Value);
 end;
 
-function StyleRed(const Value: string): string;
+function StyleError(const Value: string): string;
 begin
   Result := StyleRole(trError, Value);
 end;
@@ -220,7 +221,7 @@ end;
 procedure WriteStep(const Message: string);
 begin
   FinishProgress;
-  WriteLn(StyleRole(trPrimary, Marker(MarkerStepUtf8, '>')) + ' ' + StyleBold(Message));
+  WriteLn(StyleRole(trPrimary, Marker(MarkerStepUtf8, '>')) + ' ' + StyleStrong(Message));
 end;
 
 procedure WriteSuccess(const Message: string);

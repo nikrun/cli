@@ -95,34 +95,34 @@ begin
   case ADiag.Severity of
     dsFatal:
       begin
-        SevLabel := StyleRed('fatal' + CodePart + ':');
-        WriteLn(StdErr, '  ' + StyleBold(Loc) + SevLabel + ' ' + ADiag.Message);
+        SevLabel := StyleError('fatal' + CodePart + ':');
+        WriteLn(StdErr, '  ' + StyleStrong(Loc) + SevLabel + ' ' + ADiag.Message);
       end;
     dsError:
       begin
-        SevLabel := StyleRed('error' + CodePart + ':');
-        WriteLn(StdErr, '  ' + StyleBold(Loc) + SevLabel + ' ' + ADiag.Message);
+        SevLabel := StyleError('error' + CodePart + ':');
+        WriteLn(StdErr, '  ' + StyleStrong(Loc) + SevLabel + ' ' + ADiag.Message);
       end;
     dsWarning:
       begin
-        SevLabel := StyleYellow('warning' + CodePart + ':');
+        SevLabel := StyleWarning('warning' + CodePart + ':');
         WriteLn(StdErr, '  ' + Loc + SevLabel + ' ' + ADiag.Message);
       end;
     dsNote:
       begin
-        SevLabel := StyleDim('note' + CodePart + ':');
+        SevLabel := StyleMuted('note' + CodePart + ':');
         if AToStdErr then
-          WriteLn(StdErr, '  ' + StyleDim(Loc) + SevLabel + ' ' + StyleDim(ADiag.Message))
+          WriteLn(StdErr, '  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(ADiag.Message))
         else
-          WriteLn('  ' + StyleDim(Loc) + SevLabel + ' ' + StyleDim(ADiag.Message));
+          WriteLn('  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(ADiag.Message));
       end;
     dsHint:
       begin
-        SevLabel := StyleDim('hint' + CodePart + ':');
+        SevLabel := StyleMuted('hint' + CodePart + ':');
         if AToStdErr then
-          WriteLn(StdErr, '  ' + StyleDim(Loc) + SevLabel + ' ' + StyleDim(ADiag.Message))
+          WriteLn(StdErr, '  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(ADiag.Message))
         else
-          WriteLn('  ' + StyleDim(Loc) + SevLabel + ' ' + StyleDim(ADiag.Message));
+          WriteLn('  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(ADiag.Message));
       end;
   else
     raise ENikError.CreateFmt('Unsupported TDiagSeverity ordinal: %d', [Ord(ADiag.Severity)]);
@@ -302,7 +302,7 @@ begin
 
   if not FlagJson then
     for I := 0 to High(Prepared.Warnings) do
-      WriteLn(StdErr, '  ' + StyleYellow('warning:') + ' ' + Prepared.Warnings[I]);
+      WriteLn(StdErr, '  ' + StyleWarning('warning:') + ' ' + Prepared.Warnings[I]);
 
   if (not FlagJson) and (not AOpts.Quiet) then
   begin
@@ -311,10 +311,10 @@ begin
        Prepared.Sdk.Manifest.FpcVersion, Prepared.Sdk.Manifest.TargetTriplet]));
     if FlagVerbose then
     begin
-      WriteLn(StyleDim('    Manifest : ' + Prepared.Manifest.ManifestPath));
-      WriteLn(StyleDim('    SDK      : ' + Prepared.Sdk.Manifest.SdkId));
-      WriteLn(StyleDim('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
-      WriteLn(StyleDim('    Command  : ' + FormatCommandLine(
+      WriteLn(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
+      WriteLn(StyleMuted('    SDK      : ' + Prepared.Sdk.Manifest.SdkId));
+      WriteLn(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
+      WriteLn(StyleMuted('    Command  : ' + FormatCommandLine(
         Prepared.Compile.Spec.CompilerBinary, Prepared.Compile.CompilerArgs)));
     end;
   end;

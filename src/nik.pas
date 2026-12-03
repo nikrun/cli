@@ -45,9 +45,9 @@ begin
   Logo := RenderLogo(OutOptions.Profile, UnicodeEnabled);
   Text := nil;
   SetLength(Text, 3);
-  Text[0] := StyleBold(Root.Name) + ' ' + Root.Version;
-  Text[1] := StyleDim('Zero-config toolchain for Free Pascal');
-  Text[2] := StyleDim('https://nikrun.dev');
+  Text[0] := StyleStrong(Root.Name) + ' ' + Root.Version;
+  Text[1] := StyleMuted('Zero-config toolchain for Free Pascal');
+  Text[2] := StyleMuted('https://nikrun.dev');
 
   Result := '';
   for I := 0 to High(Logo) do

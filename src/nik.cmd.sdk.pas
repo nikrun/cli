@@ -165,8 +165,8 @@ begin
   if Length(Filtered) = 0 then
   begin
     WriteInfo('No Free Pascal SDKs installed in ' + GetNikrunSdksDir);
-    WriteLn('    Run ' + StyleBold('nik sdk install 3.2.2') + ' to install FPC 3.2.2, or ' +
-            StyleBold('nik sdk list --remote') + ' to browse all versions.');
+    WriteLn('    Run ' + StyleStrong('nik sdk install 3.2.2') + ' to install FPC 3.2.2, or ' +
+            StyleStrong('nik sdk list --remote') + ' to browse all versions.');
     Exit;
   end;
 
@@ -198,7 +198,7 @@ begin
   if AnyUpdate then
   begin
     WriteLn;
-    WriteInfo('Updates available. Run ' + StyleBold('nik sdk update') + ' to install them.');
+    WriteInfo('Updates available. Run ' + StyleStrong('nik sdk update') + ' to install them.');
   end;
 
   if Length(Filtered) = 1 then
@@ -206,7 +206,7 @@ begin
   else
     SdkLabel := 'SDKs';
   WriteLn;
-  WriteLn(StyleDim(Format('%d %s installed (%s total)',
+  WriteLn(StyleMuted(Format('%d %s installed (%s total)',
     [Length(Filtered), SdkLabel, FormatByteSize(TotalSizeBytes)])));
 end;
 
@@ -440,7 +440,7 @@ begin
     if Length(ListInstalledSdks) = 0 then
     begin
       WriteInfo('No Free Pascal SDKs installed in ' + GetNikrunSdksDir);
-      WriteLn('    Run ' + StyleBold('nik sdk install 3.2.2') + ' to install an SDK first.');
+      WriteLn('    Run ' + StyleStrong('nik sdk install 3.2.2') + ' to install an SDK first.');
     end
     else
       WriteInfo('No installed Free Pascal SDKs matched the specified filters.');
@@ -498,7 +498,7 @@ begin
     WriteInfo(Format('FPC %s (%s) stays installed as ''%s''. Run %s again to remove it too.',
       [Uninstalled.Remaining[I].Manifest.FpcVersion, Uninstalled.Remaining[I].Manifest.TargetTriplet,
        Uninstalled.Remaining[I].Manifest.SdkId,
-       StyleBold('nik sdk uninstall ' + Uninstalled.Remaining[I].Manifest.FpcVersion)]));
+       StyleStrong('nik sdk uninstall ' + Uninstalled.Remaining[I].Manifest.FpcVersion)]));
   Result := 0;
 end;
 
@@ -512,9 +512,9 @@ begin
     ExistsOk := FileExists(APath);
 
   if ExistsOk then
-    Result := APath + ' ' + StyleGreen('[OK]')
+    Result := APath + ' ' + StyleSuccess('[OK]')
   else
-    Result := APath + ' ' + StyleRed('[MISSING]');
+    Result := APath + ' ' + StyleError('[MISSING]');
 end;
 
 function SdkInfoHandler(Context: TCommandContext): Integer;
