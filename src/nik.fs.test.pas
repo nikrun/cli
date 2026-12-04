@@ -31,6 +31,7 @@ type
   published
     procedure TestLockIsExclusiveUntilReleased;
     procedure TestLockCreatesMissingDirectories;
+    procedure TestLockIsNotInheritedByChildProcesses;
   end;
 
   { Atomic writes, failing moves, directory links, copies and BOM handling. }
@@ -151,6 +152,44 @@ begin
   Lock := TryLockFile(Path);
   AssertTrue(Lock <> nil);
   AssertTrue(FileExists(Path));
+end;
+
+procedure TFileLockTests.TestLockIsNotInheritedByChildProcesses;
+var
+  Path: string;
+  Lock: IFileLock;
+  Child: TProcess;
+  Started: QWord;
+begin
+  Path := FRoot + PathDelim + 'cache.lock';
+  Lock := TryLockFile(Path);
+  AssertTrue('lock', Lock <> nil);
+  Child := TProcess.Create(nil);
+  try
+    {$IFDEF WINDOWS}
+    Child.Executable := GetEnvironmentVariable('SystemRoot') + '\System32\PING.EXE';
+    Child.Parameters.Add('-n');
+    Child.Parameters.Add('30');
+    Child.Parameters.Add('127.0.0.1');
+    {$ELSE}
+    Child.Executable := '/bin/sleep';
+    Child.Parameters.Add('30');
+    {$ENDIF}
+    Child.Options := [poNoConsole, poUsePipes];
+    Child.Execute;
+    Lock := nil;
+    // Until the child has replaced itself with the program it still shares the descriptor
+    Started := GetTickCount64;
+    repeat
+      Lock := TryLockFile(Path);
+      if Lock = nil then
+        Sleep(20);
+    until (Lock <> nil) or (GetTickCount64 - Started > 5000);
+    AssertTrue('a child started while the lock was held does not keep it', Lock <> nil);
+  finally
+    Child.Terminate(0);
+    Child.Free;
+  end;
 end;
 
 { TFileOperationTests }
