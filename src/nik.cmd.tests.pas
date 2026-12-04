@@ -704,11 +704,7 @@ begin
 
       // Phase 2: generated runner + compile
       Runner := GenerateTestRunner(TestManifest.ProjectDir, Profile, Disc.Units);
-      ExtraDirs := nil;
-      for K := 0 to High(Disc.Units) do
-        if (Length(Disc.Units[K].Classes) > 0) or Disc.Units[K].HasRegisterTest then
-          AppendUniqueDir(ExtraDirs, ExtractFileDir(Disc.Units[K].FilePath));
-      AppendUniqueDir(ExtraDirs, Runner.RunnerDir);
+      ExtraDirs := TestRunnerUnitDirs(Runner.RunnerDir, Disc.Units);
 
       TargetOpts := Default(TProjectTargetOptions);
       TargetOpts.Role := ptrTestRunner;

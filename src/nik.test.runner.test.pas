@@ -16,6 +16,9 @@ type
     procedure TestIdsFileIsUniquePerRun;
     procedure TestEmbeddedReporterMatchesItsSource;
     procedure TestInitializesCthreadsFirstOnUnix;
+    procedure TestRunnerForACheckLinksNoResource;
+    procedure TestWritesTheSourcesIntoTheGivenDirectory;
+    procedure TestUnitDirsAreThoseOfTheLinkedTestUnits;
   end;
 
 implementation
@@ -186,6 +189,83 @@ begin
   AssertTrue('uses clause found', UsesPos > 0);
   AssertTrue('cthreads present', CthreadsPos > UsesPos);
   AssertTrue('cthreads before SysUtils', CthreadsPos < SysUtilsPos);
+end;
+
+procedure TTestRunnerTests.TestRunnerForACheckLinksNoResource;
+var
+  Units: TTestUnitInfoArray;
+  Source: string;
+begin
+  // A check does not link, but the compiler still needs the resource named by $R, which only the build compiles
+  Units := nil;
+  SetLength(Units, 1);
+  Units[0] := Default(TTestUnitInfo);
+  Units[0].UnitName := 'static.test';
+  SetLength(Units[0].Classes, 1);
+  Source := BuildRunnerProgramSource(Units, False);
+  AssertTrue(Source, Pos('{$R ', Source) = 0);
+  AssertTrue('links the test units', Pos('static.test', Source) > 0);
+  AssertEquals('otherwise the program of the build',
+    StringReplace(BuildRunnerProgramSource(Units),
+      '{$IF DEFINED(WIN32) OR DEFINED(WIN64)}{$R nik_test_runner.res}{$ENDIF}' + LineEnding + LineEnding, '', []),
+    Source);
+end;
+
+procedure TTestRunnerTests.TestWritesTheSourcesIntoTheGivenDirectory;
+var
+  Root, Dir, ProgramPath: string;
+  Age: LongInt;
+begin
+  Root := UniqueTempDir('nik-runner-sources');
+  Dir := Root + PathDelim + 'check-runner';
+  try
+    ProgramPath := WriteTestRunnerSources(Dir, nil, False);
+    AssertEquals(Dir + PathDelim + 'nik_test_runner.pas', ProgramPath);
+    AssertEquals(BuildRunnerProgramSource(nil, False), ReadFileTextUtf8(ProgramPath));
+    AssertTrue('the reporter unit', FileExists(Dir + PathDelim + 'nikrun_test_reporter.pas'));
+    AssertFalse('no other runner directory', DirectoryExists(GetTestRunnerDir(Root, 'debug')));
+
+    // Unchanged content keeps the file (and its time stamp) for the unit cache
+    Age := FileAge(ProgramPath) - 100;
+    FileSetDate(ProgramPath, Age);
+    WriteTestRunnerSources(Dir, nil, False);
+    AssertEquals('not rewritten', Age, FileAge(ProgramPath));
+    WriteTestRunnerSources(Dir, nil, True);
+    AssertEquals(BuildRunnerProgramSource(nil, True), ReadFileTextUtf8(ProgramPath));
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TTestRunnerTests.TestUnitDirsAreThoseOfTheLinkedTestUnits;
+var
+  Units: TTestUnitInfoArray;
+  Dirs: TStringArray;
+  Base: string;
+begin
+  Base := ExpandFileName('proj');
+  Units := nil;
+  SetLength(Units, 4);
+  Units[0] := Default(TTestUnitInfo);
+  Units[0].FilePath := Base + PathDelim + 'a' + PathDelim + 'one.test.pas';
+  SetLength(Units[0].Classes, 1);
+  Units[1] := Default(TTestUnitInfo);
+  Units[1].FilePath := Base + PathDelim + 'b' + PathDelim + 'two.test.pas';
+  Units[1].HasRegisterTest := True;
+  Units[2] := Default(TTestUnitInfo);
+  Units[2].FilePath := Base + PathDelim + 'c' + PathDelim + 'empty.test.pas';
+  Units[3] := Default(TTestUnitInfo);
+  Units[3].FilePath := Base + PathDelim + 'a' + PathDelim + 'three.test.pas';
+  SetLength(Units[3].Classes, 1);
+
+  Dirs := TestRunnerUnitDirs(Base + PathDelim + 'runner', Units);
+  AssertEquals(3, Length(Dirs));
+  AssertEquals(Base + PathDelim + 'a', Dirs[0]);
+  AssertEquals(Base + PathDelim + 'b', Dirs[1]);
+  AssertEquals('the runner directory last', Base + PathDelim + 'runner', Dirs[2]);
+  AssertTrue('linked: test classes', IsLinkedTestUnit(Units[0]));
+  AssertTrue('linked: registers tests', IsLinkedTestUnit(Units[1]));
+  AssertFalse('not linked: no tests', IsLinkedTestUnit(Units[2]));
 end;
 
 initialization

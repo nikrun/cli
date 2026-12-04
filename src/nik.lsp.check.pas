@@ -26,6 +26,15 @@ type
     // Fingerprint of the compiler arguments, as 'nik build' keeps for its unit cache
     ConfigFingerprint: string;
     CacheDir: string;
+    // Directories in which 'nik test' looks for test units
+    TestRoots: TStringArray;
+  end;
+
+  { What the project check compiles: the entry, or the generated test runner of a package. }
+  TNikProjectCheckTarget = record
+    EntryPath: string;
+    // Search directories beyond those of the context (the test units and the runner of a package)
+    ExtraUnitDirs: TStringArray;
   end;
 
   TNikFileDiagnostics = record
@@ -43,6 +52,11 @@ type
   end;
   TNikOverlayFileEntryArray = array of TNikOverlayFileEntry;
 
+const
+  { Owner key of the project check's diagnostics; no document URI can take this form. }
+  LspProjectCheckOwnerKey = 'nik:project-check';
+
+type
   { Non-blocking child ppc* -Cn semantic/syntax checker with unsaved editor buffer overlay. }
   TNikAsyncCompilerCheck = class
   private
@@ -106,11 +120,31 @@ function BuildLspCheckArgs(const AContext: TNikWorkspaceContext; const TargetFil
   compiler arguments of the check. }
 function LspCodeToolsFpcOptions(const AContext: TNikWorkspaceContext): TStringArray;
 
+{ What the project check of Context compiles: the entry of 'nik build', or for a package the test runner of
+  'nik test', generated next to the cache of the check (never into the runner directory of 'nik test') and
+  without the Windows resource, which only a linked runner needs. False with Reason when there is nothing to
+  compile (no entry, a package without tests, or test units 'nik test' rejects). }
+function ResolveLspProjectCheckTarget(const Context: TNikWorkspaceContext;
+  out Target: TNikProjectCheckTarget; out Reason: string): Boolean;
+
+{ Compiler arguments of the project check: those of the check of Target's entry (the open buffer of the entry
+  when it is open), with Target's extra search directories. }
+function BuildLspProjectCheckArgs(const Context: TNikWorkspaceContext; const Target: TNikProjectCheckTarget;
+  const OverlayEntries: TNikOverlayFileEntryArray): TStringArray;
+
+{ Starts the project check of Context (owner LspProjectCheckOwnerKey); nil with Reason when there is nothing
+  to compile. }
+function StartAsyncLspProjectCheck(const Context: TNikWorkspaceContext; DocStore: TLspDocumentStore;
+  out Reason: string): TNikAsyncCompilerCheck;
+
+{ Shown followed by the diagnostics of Added that are not in it yet (same range, severity and message). }
+function MergeLspDiagnostics(const Shown, Added: TLspDiagnosticArray): TLspDiagnosticArray;
+
 implementation
 
 uses
   StrUtils, nik.platform, nik.paths, nik.fs, nik.process, nik.sdk.manager,
-  nik.test.discovery, nik.compiler,
+  nik.test.discovery, nik.test.runner, nik.compiler,
   nik.manifest.io, nik.manifest.resolve, nik.project, nik.gen,
   nik.pkg.types, nik.pkg.resolve, nikrun.lsp.utf16;
 
@@ -569,6 +603,7 @@ begin
       if TryDetectInstalledHostVersion(FallbackHostVer) then
         TargetOpts.UnpinnedFpcVersion := FallbackHostVer;
       Manifest := ResolveProjectTargetManifest(Parsed, TargetOpts, AContext.Sdk, DummyAutoInstalled);
+      AContext.TestRoots := TestDiscoveryRoots(AContext.ProjectDir, Manifest.Entry, Manifest.UnitPaths);
 
       AContext.CacheDir := JoinPath(
         JoinPath(JoinPath(AContext.ProjectDir, '.nik'), 'cache'),
@@ -1024,6 +1059,20 @@ begin
   Result := Buckets;
 end;
 
+{ The overlay copy of OrigPath when it is open in the editor, else OrigPath when it exists, else ''. }
+function OverlayCopyOrFile(const OrigPath: string; const OverlayEntries: TNikOverlayFileEntryArray): string;
+var
+  I: Integer;
+begin
+  for I := 0 to High(OverlayEntries) do
+    if SameFilePathNative(OrigPath, OverlayEntries[I].OrigPath) then
+      Exit(OverlayEntries[I].OverlayPath);
+  if FileExists(OrigPath) then
+    Result := OrigPath
+  else
+    Result := '';
+end;
+
 function StartAsyncLspCompilerCheck(const AContext: TNikWorkspaceContext;
   const AOwnerUri, AActiveFilePath: string;
   ADocStore: TLspDocumentStore): TNikAsyncCompilerCheck;
@@ -1031,7 +1080,6 @@ var
   OverlayEntries: TNikOverlayFileEntryArray;
   Args: TStringArray;
   TargetFile, CheckedOrigPath, ActiveOrigPath, EffectiveOwnerUri, OwnerKey: string;
-  I: Integer;
   Proc: TProcess;
 begin
   Result := nil;
@@ -1051,14 +1099,7 @@ begin
   // 1. Prefer checking the active compilable Pascal unit/program (using its live overlay buffer if open)
   if (ActiveOrigPath <> '') and IsCompilableMainOrUnitExt(ActiveOrigPath) then
   begin
-    for I := 0 to High(OverlayEntries) do
-      if SameFilePathNative(ActiveOrigPath, OverlayEntries[I].OrigPath) then
-      begin
-        TargetFile := OverlayEntries[I].OverlayPath;
-        Break;
-      end;
-    if (TargetFile = '') and FileExists(ActiveOrigPath) then
-      TargetFile := ActiveOrigPath;
+    TargetFile := OverlayCopyOrFile(ActiveOrigPath, OverlayEntries);
     if TargetFile <> '' then
       CheckedOrigPath := ActiveOrigPath;
   end;
@@ -1066,14 +1107,7 @@ begin
   // 2. Fallback to the entry (e.g. when editing an .inc include file)
   if (TargetFile = '') and (AContext.CompileSpec.EntryPath <> '') then
   begin
-    for I := 0 to High(OverlayEntries) do
-      if SameFilePathNative(AContext.CompileSpec.EntryPath, OverlayEntries[I].OrigPath) then
-      begin
-        TargetFile := OverlayEntries[I].OverlayPath;
-        Break;
-      end;
-    if (TargetFile = '') and FileExists(AContext.CompileSpec.EntryPath) then
-      TargetFile := AContext.CompileSpec.EntryPath;
+    TargetFile := OverlayCopyOrFile(AContext.CompileSpec.EntryPath, OverlayEntries);
     if TargetFile <> '' then
       CheckedOrigPath := AContext.CompileSpec.EntryPath;
   end;
@@ -1139,6 +1173,128 @@ begin
   Spec.IncludePaths := WithOverlayDirs(IncludeDirs, OverlayEntries);
 
   AssembleCompilerArgs(Spec, Result);
+end;
+
+function ResolveLspProjectCheckTarget(const Context: TNikWorkspaceContext;
+  out Target: TNikProjectCheckTarget; out Reason: string): Boolean;
+var
+  Disc: TTestDiscoveryResult;
+  RunnerDir: string;
+  I: Integer;
+begin
+  Target := Default(TNikProjectCheckTarget);
+  Reason := '';
+  if Context.ManifestKind <> mkPackage then
+  begin
+    // The resolution leaves the entry empty when nik.yaml names none or a missing file
+    Target.EntryPath := Context.CompileSpec.EntryPath;
+    Result := Target.EntryPath <> '';
+    if not Result then
+      Reason := 'nik.yaml names no existing entry to compile';
+    Exit;
+  end;
+
+  // A package has no program of its own; 'nik test' compiles its test runner
+  try
+    Disc := DiscoverTestUnits(Context.ProjectDir, Context.TestRoots);
+  except
+    on E: Exception do
+    begin
+      Reason := E.Message;
+      Exit(False);
+    end;
+  end;
+  Result := False;
+  for I := 0 to High(Disc.Units) do
+    if IsLinkedTestUnit(Disc.Units[I]) then
+      Result := True;
+  if not Result then
+  begin
+    Reason := 'the package has no tests, so there is no program to compile';
+    Exit;
+  end;
+
+  RunnerDir := Context.CacheDir + '-runner';
+  Target.EntryPath := WriteTestRunnerSources(RunnerDir, Disc.Units, False);
+  Target.ExtraUnitDirs := TestRunnerUnitDirs(RunnerDir, Disc.Units);
+end;
+
+function BuildLspProjectCheckArgs(const Context: TNikWorkspaceContext; const Target: TNikProjectCheckTarget;
+  const OverlayEntries: TNikOverlayFileEntryArray): TStringArray;
+var
+  Extended: TNikWorkspaceContext;
+  TargetFile: string;
+  I: Integer;
+begin
+  Extended := Context;
+  Extended.CompileSpec.UnitPaths := Copy(Context.CompileSpec.UnitPaths);
+  for I := 0 to High(Target.ExtraUnitDirs) do
+    AppendUniqueDir(Extended.CompileSpec.UnitPaths, Target.ExtraUnitDirs[I]);
+  TargetFile := OverlayCopyOrFile(Target.EntryPath, OverlayEntries);
+  if TargetFile = '' then
+    TargetFile := Target.EntryPath;
+  Result := BuildLspCheckArgs(Extended, TargetFile, Target.EntryPath, OverlayEntries);
+end;
+
+function StartAsyncLspProjectCheck(const Context: TNikWorkspaceContext; DocStore: TLspDocumentStore;
+  out Reason: string): TNikAsyncCompilerCheck;
+var
+  Target: TNikProjectCheckTarget;
+  OverlayEntries: TNikOverlayFileEntryArray;
+  Args: TStringArray;
+  Proc: TProcess;
+begin
+  Result := nil;
+  Reason := '';
+  if (Context.CompileSpec.CompilerBinary = '') or (not FileExists(Context.CompileSpec.CompilerBinary)) then
+  begin
+    Reason := 'the compiler of the SDK was not found';
+    Exit;
+  end;
+  if not ResolveLspProjectCheckTarget(Context, Target, Reason) then
+    Exit;
+
+  // The cache and overlay of the checks of the open documents: their compiled units stay valid
+  EnsureDirExists(Context.CacheDir);
+  EnsureFreshLspCompilerCache(Context);
+  SyncOpenDocumentsOverlay(Context, DocStore, OverlayEntries);
+  Args := BuildLspProjectCheckArgs(Context, Target, OverlayEntries);
+  Proc := SpawnCompilerProcess(Context.CompileSpec.CompilerBinary, Context.CompileSpec.CompilerBinDir,
+    Context.ProjectDir, Args);
+  Result := TNikAsyncCompilerCheck.Create(LspProjectCheckOwnerKey, '', Target.EntryPath, Context.ProjectDir,
+    OverlayEntries, Proc);
+end;
+
+function SameLspDiagnostic(const A, B: TLspDiagnostic): Boolean;
+begin
+  Result := (A.Range.StartPos.Line = B.Range.StartPos.Line) and
+            (A.Range.StartPos.Character = B.Range.StartPos.Character) and
+            (A.Range.EndPos.Line = B.Range.EndPos.Line) and
+            (A.Range.EndPos.Character = B.Range.EndPos.Character) and
+            (A.Severity = B.Severity) and (A.Message = B.Message);
+end;
+
+function MergeLspDiagnostics(const Shown, Added: TLspDiagnosticArray): TLspDiagnosticArray;
+var
+  I, J: Integer;
+  Known: Boolean;
+begin
+  Result := Copy(Shown);
+  for I := 0 to High(Added) do
+  begin
+    Known := False;
+    for J := 0 to High(Result) do
+      if SameLspDiagnostic(Result[J], Added[I]) then
+      begin
+        Known := True;
+        Break;
+      end;
+    if not Known then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Added[I];
+    end;
+  end;
 end;
 
 function LspCodeToolsFpcOptions(const AContext: TNikWorkspaceContext): TStringArray;

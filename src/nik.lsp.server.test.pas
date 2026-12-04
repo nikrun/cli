@@ -27,7 +27,10 @@ type
     FRoot: string;
     FProject: string;
     FFrames: TStringList;
+    FCheckProjectOnSave: Boolean;
     procedure RunSession(const Requests: array of string);
+    function LogMessages: string;
+    procedure SaveManifestOfPackageWithoutTests;
     function FrameById(Id: Integer): string;
     function FramesWithMethod(const Method: string): Integer;
     function ManifestUri: string;
@@ -40,6 +43,9 @@ type
     procedure TestMissingSdkIsShownOnTheOpenManifest;
     procedure TestManifestHoverAndSymbols;
     procedure TestSymbolsOfAPascalFileOnDisk;
+    procedure TestSaveChecksTheProject;
+    procedure TestProjectCheckCanBeTurnedOff;
+    procedure TestProjectCheckThatCannotStartIsLogged;
   end;
 
 implementation
@@ -131,6 +137,7 @@ begin
   WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'), ManifestText);
   WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'src'), 'main.pas'), MainText);
   FFrames := TStringList.Create;
+  FCheckProjectOnSave := True;
 end;
 
 procedure TLspSessionTests.TearDown;
@@ -193,6 +200,8 @@ begin
     Transport := TLspStreamTransport.Create(InStream, OutStream, False);
     Server := TNikPascalLspServer.Create(Transport, '', 'debug', True);
     try
+      AssertTrue('checks the project on save unless turned off', Server.CheckProjectOnSave);
+      Server.CheckProjectOnSave := FCheckProjectOnSave;
       AssertEquals('shutdown before exit ends with 0', 0, Server.Run);
     finally
       Server.Free;
@@ -374,6 +383,93 @@ begin
   finally
     Symbols.Free;
   end;
+end;
+
+function TLspSessionTests.LogMessages: string;
+var
+  I: Integer;
+  Data: TJSONData;
+begin
+  Result := '';
+  for I := 0 to FFrames.Count - 1 do
+  begin
+    Data := GetJSON(FFrames[I]);
+    try
+      if TJSONObject(Data).Get('method', '') = 'window/logMessage' then
+        Result := Result + TJSONObject(Data).Objects['params'].Get('message', '') + LineEnding;
+    finally
+      Data.Free;
+    end;
+  end;
+end;
+
+{ A package without tests has no project check (there is no program to compile): saving nik.yaml reports
+  why in the log. Nothing is compiled, its compiler is a dummy file. }
+procedure TLspSessionTests.SaveManifestOfPackageWithoutTests;
+const
+  PackageText =
+    'package:'#10 +
+    '  name: demo'#10 +
+    '  toolchain:'#10 +
+    '    fpc: 3.3.1'#10 +
+    '  build:'#10 +
+    '    unitPaths: [src]'#10;
+var
+  SaveManifest: string;
+begin
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'), PackageText);
+  WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'src'), 'lib.pas'), 'unit lib;'#10'interface'#10'implementation'#10'end.'#10);
+  SaveManifest := '{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":' +
+    JsonString(ManifestUri) + '}}}';
+  RunSession([
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' + JsonString(ManifestUri) +
+      ',"languageId":"yaml","version":1,"text":' + JsonString(PackageText) + '}}}',
+    SaveManifest,
+    SaveManifest
+  ]);
+end;
+
+procedure TLspSessionTests.TestSaveChecksTheProject;
+var
+  Log: string;
+  First: Integer;
+begin
+  SaveManifestOfPackageWithoutTests;
+  Log := LogMessages;
+  First := Pos('Project check skipped', Log);
+  AssertTrue('the save asks for a project check: ' + Log, First > 0);
+  AssertTrue('says why: ' + Log, Pos('no tests', Log) > First);
+  AssertEquals('the same reason is logged once: ' + Log, 0,
+    Pos('Project check skipped', Copy(Log, First + 1, MaxInt)));
+end;
+
+procedure TLspSessionTests.TestProjectCheckCanBeTurnedOff;
+begin
+  FCheckProjectOnSave := False;
+  SaveManifestOfPackageWithoutTests;
+  AssertEquals('no project check: ' + LogMessages, 0, Pos('Project check', LogMessages));
+end;
+
+procedure TLspSessionTests.TestProjectCheckThatCannotStartIsLogged;
+var
+  SaveManifest: string;
+begin
+  {$IFDEF WINDOWS}
+  // The compiler of the fake SDK is a text file, which Windows refuses to start
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  SaveManifest := '{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":' +
+    JsonString(ManifestUri) + '}}}';
+  RunSession([
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' + JsonString(ManifestUri) +
+      ',"languageId":"yaml","version":1,"text":' + JsonString(ManifestText) + '}}}',
+    SaveManifest
+  ]);
+  AssertTrue('logged: ' + LogMessages, Pos('Project check failed to start', LogMessages) > 0);
+  {$ELSE}
+  SaveManifest := '';
+  Ignore('a file that is no program fails to start on Windows only' + SaveManifest);
+  {$ENDIF}
 end;
 
 initialization
