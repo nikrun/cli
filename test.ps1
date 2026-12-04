@@ -2348,7 +2348,119 @@ public static long ParentId(System.IntPtr process) {
                         if (($null -ne $sleepChild) -and -not $sleepChild.HasExited) { $sleepChild.Kill(); $null = $sleepChild.WaitForExit(5000) }
                     }
                 }
+            } else {
+                # The test process does not outlive nik (own process group, signal handler, on Linux also
+                # PR_SET_PDEATHSIG): SIGTERM is how editors cancel a run, SIGINT and SIGHUP come from a terminal.
+                # macOS has nothing that ends it when nik is killed with SIGKILL.
+                $unixSignals = @('TERM', 'INT', 'HUP')
+                if ($IsLinux) { $unixSignals += 'KILL' }
+                foreach ($signal in $unixSignals) {
+                    $sleepNik = $null
+                    $sleepChildId = 0
+                    try {
+                        $psi = New-Object System.Diagnostics.ProcessStartInfo
+                        $psi.FileName = $NikExe
+                        $psi.Arguments = "--no-color --nikrun-home `"$TestHome`" test -m `"$SleepDir`" sleep_test.TSleep.TestHangs"
+                        $psi.UseShellExecute = $false
+                        $psi.RedirectStandardOutput = $true
+                        $psi.RedirectStandardError = $true
+                        $sleepNik = [System.Diagnostics.Process]::Start($psi)
+                        $sleepOut = $sleepNik.StandardOutput.ReadToEndAsync()
+                        $null = $sleepNik.StandardError.ReadToEndAsync()
+                        $sleepWatch = [System.Diagnostics.Stopwatch]::StartNew()
+                        while (($sleepChildId -eq 0) -and (-not $sleepNik.HasExited) -and ($sleepWatch.Elapsed.TotalSeconds -lt 120)) {
+                            # The compiler also names the test binary (its output); only the test process gets --ids-file
+                            $found = @(& pgrep -P $sleepNik.Id -f 'nik-test-sleep-test --ids-file' 2>$null)
+                            if ($found.Count -gt 0) { $sleepChildId = [int]$found[0] } else { Start-Sleep -Milliseconds 50 }
+                        }
+                        if ($sleepChildId -eq 0) {
+                            $nikOutput = if ($sleepNik.HasExited -and $sleepOut.Wait(2000)) { $sleepOut.Result } else { '(nik still running)' }
+                            throw "nik $($sleepNik.Id) did not start its test process within $([int]$sleepWatch.Elapsed.TotalSeconds) s: $nikOutput"
+                        }
+                        Start-Sleep -Seconds 1
+                        & /bin/kill -s $signal $sleepNik.Id
+                        $null = $sleepNik.WaitForExit(10000)
+                        # Gone or a zombie waiting for init
+                        $sleepWatch.Restart()
+                        do {
+                            $childState = "$(& ps -o stat= -p $sleepChildId 2>$null)".Trim()
+                            $sleepChildGone = ($childState -eq '') -or $childState.StartsWith('Z')
+                            if (-not $sleepChildGone) { Start-Sleep -Milliseconds 100 }
+                        } until ($sleepChildGone -or $sleepWatch.Elapsed.TotalSeconds -ge 10)
+                        Assert-True ($sleepNik.HasExited -and $sleepChildGone) "the test process ends with nik on SIG$signal (nik exited: $($sleepNik.HasExited), test process state: '$childState')"
+                    } catch {
+                        throw "process group check (SIG$signal) failed: $($_.Exception.Message)"
+                    } finally {
+                        if (($null -ne $sleepNik) -and -not $sleepNik.HasExited) { $sleepNik.Kill(); $null = $sleepNik.WaitForExit(5000) }
+                        if ($sleepChildId -ne 0) { & /bin/kill -s KILL $sleepChildId 2>$null }
+                    }
+                }
+
+                # A cancelled run leaves nothing that holds the unit cache lock: the next run starts at once
+                $sleepNik = $null
+                try {
+                    $psi = New-Object System.Diagnostics.ProcessStartInfo
+                    $psi.FileName = $NikExe
+                    $psi.Arguments = "--no-color --nikrun-home `"$TestHome`" test -m `"$SleepDir`" sleep_test.TSleep.TestHangs"
+                    $psi.UseShellExecute = $false
+                    $psi.RedirectStandardOutput = $true
+                    $psi.RedirectStandardError = $true
+                    $sleepNik = [System.Diagnostics.Process]::Start($psi)
+                    $null = $sleepNik.StandardOutput.ReadToEndAsync()
+                    $null = $sleepNik.StandardError.ReadToEndAsync()
+                    $sleepWatch = [System.Diagnostics.Stopwatch]::StartNew()
+                    while ((@(& pgrep -P $sleepNik.Id -f 'nik-test-sleep-test --ids-file' 2>$null).Count -eq 0) -and (-not $sleepNik.HasExited) -and ($sleepWatch.Elapsed.TotalSeconds -lt 120)) { Start-Sleep -Milliseconds 50 }
+                    # SIGKILL leaves the test process running on macOS; it must not keep the lock all the same
+                    & /bin/kill -s KILL $sleepNik.Id
+                    $null = $sleepNik.WaitForExit(10000)
+                    $lockWatch = [System.Diagnostics.Stopwatch]::StartNew()
+                    $lockRun = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $SleepDir, '--json', 'sleep_test.TSleep.TestFast') -AllowFailure -TimeoutSeconds 120
+                    $lockWatch.Stop()
+                    Assert-True ($lockRun.ExitCode -eq 0 -and $lockRun.StdErr -notmatch 'Waiting for another nik process' -and $lockWatch.Elapsed.TotalSeconds -lt 30) "a cancelled nik test does not leave the unit cache locked ($([int]$lockWatch.Elapsed.TotalSeconds) s)"
+                } finally {
+                    if (($null -ne $sleepNik) -and -not $sleepNik.HasExited) { $sleepNik.Kill(); $null = $sleepNik.WaitForExit(5000) }
+                    & pkill -KILL -f 'nik-test-sleep-test' 2>$null
+                }
             }
+
+            # --timeout also ends the processes the test started: they would keep the output pipe open
+            $GrandchildDir = New-NikTestFixture -Name 'nik-test-grandchild' -UnitName 'grandchild_test' -UnitSource @'
+unit grandchild_test;
+{$mode objfpc}{$H+}
+interface
+uses SysUtils, Process, fpcunit, testregistry;
+type
+  TGrandchild = class(TTestCase)
+  published
+    procedure TestHangsWithChild;
+  end;
+implementation
+procedure TGrandchild.TestHangsWithChild;
+var
+  Child: TProcess;
+begin
+  Child := TProcess.Create(nil);
+  {$IFDEF WINDOWS}
+  Child.Executable := GetEnvironmentVariable('SystemRoot') + '\System32\PING.EXE';
+  Child.Parameters.Add('-n');
+  Child.Parameters.Add('120');
+  Child.Parameters.Add('127.0.0.1');
+  {$ELSE}
+  Child.Executable := '/bin/sleep';
+  Child.Parameters.Add('120');
+  {$ENDIF}
+  Child.Execute;
+  Sleep(120000);
+end;
+initialization
+  RegisterTest(TGrandchild);
+end.
+'@
+            $null = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $GrandchildDir, '--no-run') -TimeoutSeconds 300
+            $grandchildWatch = [System.Diagnostics.Stopwatch]::StartNew()
+            $grandchildRun = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $GrandchildDir, '--json', '--timeout', '3') -AllowFailure -TimeoutSeconds 150
+            $grandchildWatch.Stop()
+            Assert-True ($grandchildRun.ExitCode -eq 1 -and $grandchildRun.StdOut -match 'timed out' -and $grandchildWatch.Elapsed.TotalSeconds -lt 30) "nik test --timeout also ends a process the test started ($([int]$grandchildWatch.Elapsed.TotalSeconds) s)"
 
             # A test that reports more than once (registered twice) is printed and streamed as failed once
             $TwiceDir = New-NikTestFixture -Name 'nik-test-twice' -UnitName 'twice_test' -UnitSource @'
