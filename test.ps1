@@ -1332,7 +1332,9 @@ end.
             $metaAgain = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $MetaDir, '--build-version', $metaTag, '--json')).Output | ConvertFrom-Json
             Assert-True ($metaAgain.success -eq $true -and (& $metaAgain.output.binaryPath).Trim() -eq "meta-app|$metaTag|0.2.0.16|debug") 'an unchanged second nik build reuses the cached nikmanifest unit and still links the resource'
 
-            # Non-ASCII manifest values reach the program as UTF-8, independent of the ANSI code page
+            # Non-ASCII manifest values reach the program as UTF-8, independent of the ANSI code page.
+            # On Unix the program converts to UnicodeString only with cwstring: without a widestring
+            # manager the RTL turns every byte into one character and ignores the code page.
             $Utf8MetaDir = Join-Path $WorkDir 'meta-utf8'
             New-Item -ItemType Directory -Force -Path $Utf8MetaDir | Out-Null
             @"
@@ -1347,7 +1349,7 @@ program:
             @'
 program meta;
 {$mode objfpc}{$H+}
-uses nikmanifest;
+uses {$IFDEF UNIX}cwstring,{$ENDIF} nikmanifest;
 procedure WriteHex(const U: UnicodeString);
 var
   I: Integer;
