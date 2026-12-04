@@ -3508,6 +3508,78 @@ end.
         Assert-True ($projAErrors.Count -eq 0) 'nik lsp keeps the open unit A free of the errors of unit B'
         Assert-True (-not (Test-Path ([System.IO.Path]::Combine($LspProjDir, '.nik', 'bin')))) 'the project check does not build into the output directory of nik build'
 
+        # Session 6d: the compiler reports a unit only when it compiles it. Unit W has a note and is reached only
+        # through the entry; the second project check takes W from its .ppu and must keep W's note. Its range
+        # covers the identifier, read from W on disk (W is not open).
+        $LspKeepDir = Join-Path $WorkDir 'lsp-project-keep'
+        $LspKeepSrc = Join-Path $LspKeepDir 'src'
+        New-Item -ItemType Directory -Force -Path $LspKeepSrc | Out-Null
+        @"
+program:
+  name: lsp-project-keep
+  entry: src/app.pas
+  toolchain:
+    fpc: $CandidateLspFpcVersion
+"@ | Set-Content -Path (Join-Path $LspKeepDir 'nik.yaml') -Encoding UTF8
+        @"
+program app;
+{`$mode objfpc}{`$H+}
+uses unitw, unito;
+begin
+  WriteLn(Seven + Eight);
+end.
+"@ | Set-Content -Path (Join-Path $LspKeepSrc 'app.pas') -Encoding UTF8
+        @"
+unit unitw;
+{`$mode objfpc}{`$H+}
+interface
+function Seven: Integer;
+implementation
+function Seven: Integer;
+var
+  unused: Integer;
+begin
+  Result := 7;
+end;
+end.
+"@ | Set-Content -Path (Join-Path $LspKeepSrc 'unitw.pas') -Encoding UTF8
+        $keepUnitO = Join-Path $LspKeepSrc 'unito.pas'
+        @"
+unit unito;
+{`$mode objfpc}{`$H+}
+interface
+function Eight: Integer;
+implementation
+function Eight: Integer;
+begin
+  Result := 8;
+end;
+end.
+"@ | Set-Content -Path $keepUnitO -Encoding UTF8
+        $keepRootUri = ConvertTo-FileUri $LspKeepDir
+        $keepUnitOUri = ConvertTo-FileUri $keepUnitO
+        $keepUnitOText = [System.IO.File]::ReadAllText($keepUnitO)
+        $keepUnitWPattern = '/src/unitw\.pas$'
+        $sessKeep = Invoke-LspSession -NikHomeDir $CandidateLspHome -ProjectPath $LspKeepDir -LogPath '' -Messages @(
+            @{ jsonrpc = '2.0'; id = 104; method = 'initialize'; params = @{ processId = $PID; rootUri = $keepRootUri } },
+            @{ jsonrpc = '2.0'; method = 'initialized'; params = @{} },
+            @{ jsonrpc = '2.0'; method = 'textDocument/didOpen'; params = @{ textDocument = @{ uri = $keepUnitOUri; languageId = 'objectpascal'; version = 1; text = $keepUnitOText } } },
+            @{ __waitDiagCount = @{ uri = $keepUnitOUri; count = 1; timeoutMs = 30000 } },
+            @{ jsonrpc = '2.0'; method = 'textDocument/didSave'; params = @{ textDocument = @{ uri = $keepUnitOUri } } },
+            @{ __waitDiagCount = @{ uriPattern = $keepUnitWPattern; count = 1; timeoutMs = 30000 } },
+            @{ jsonrpc = '2.0'; method = 'textDocument/didSave'; params = @{ textDocument = @{ uri = $keepUnitOUri } } },
+            @{ __waitDiagCount = @{ uriPattern = $keepUnitWPattern; count = 2; timeoutMs = 30000 } },
+            @{ __sleepMs = 1000 },
+            @{ jsonrpc = '2.0'; id = 105; method = 'shutdown' },
+            @{ jsonrpc = '2.0'; method = 'exit' }
+        )
+        Assert-True ($sessKeep.Exited -and $sessKeep.ExitCode -eq 0) 'Keep-diagnostics nik lsp session exits cleanly'
+        $keepWFrames = @(& $projDiagFrames $sessKeep $keepUnitWPattern)
+        $keepWFirst = @(if ($keepWFrames.Count -ge 1) { $keepWFrames[0].params.diagnostics | Where-Object { $_.message -match '"unused"' } })
+        Assert-True (($keepWFirst.Count -eq 1) -and ($keepWFirst[0].range.start.line -eq 7) -and ($keepWFirst[0].range.start.character -eq 2) -and ($keepWFirst[0].range.end.character -eq 8)) "the project check reports the note of unit W over the whole identifier (got $($keepWFrames.Count) notifications: $(@($keepWFirst | ForEach-Object { "$($_.message) $($_.range.start.character)-$($_.range.end.character)" }) -join ' | '))"
+        $keepWLast = @(if ($keepWFrames.Count -ge 2) { $keepWFrames[$keepWFrames.Count - 1].params.diagnostics | Where-Object { $_.message -match '"unused"' } })
+        Assert-True ($keepWFrames.Count -ge 2 -and $keepWLast.Count -eq 1) "the next project check keeps the note of unit W, which it took from its .ppu (got $($keepWFrames.Count) notifications for W)"
+
         # A package has no entry: the project check compiles the test runner of nik test. Unit pkgb is reached
         # only through its test unit.
         $LspProjPkgDir = Join-Path $WorkDir 'lsp-project-check-pkg'
