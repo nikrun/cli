@@ -50,6 +50,7 @@ changelog:
         - 'Read an SDK index or SDK archive from a network share given as `file://server/share/...` (for example in `NIKRUN_SDK_INDEX_URL`) on Windows, which was looked up as a path relative to the current directory; on Linux and macOS such a URL is now reported as unsupported instead'
         - 'Stop processes that `nik` starts on Linux and macOS (test runners, the compiler) from inheriting the lock of the build cache: a test that kept running after `nik test` was cancelled made the next `nik build` or `nik test` of the project wait for it with "Waiting for another nik process that uses the unit cache", up to 10 minutes'
         - 'End the test process of `nik test` together with `nik` on Linux and macOS as well, where it kept running: cancelling the run (the VS Code Test Explorer sends SIGTERM), Ctrl+C and a closed terminal now also end the processes the test started, and on Linux so does killing `nik` with SIGKILL; `--timeout` now ends the processes a test started as well, which kept `nik test` waiting until they ended'
+        - 'Pass empty arguments to the program in `nik run` on Linux and macOS: `nik run -- "" "a b"` started the program without any arguments, because everything from the first empty argument on was dropped'
       removed: []
       security:
         - 'Refuse an SDK archive whose `sdk-manifest.json` names another SDK, Free Pascal version, platform or commit than the SDK index entry it was downloaded for'

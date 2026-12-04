@@ -17,7 +17,9 @@ function ExitCodeFromWaitStatus(Status: Integer): Integer;
   and TProcess.ExitCode is 0 for a process killed by a signal, so neither can be used directly. }
 function ProcessExitCode(Proc: TProcess): Integer;
 
-{ Proc.Execute; a program that cannot be started raises ENikError that names it and explains the OS error. }
+{ Proc.Execute; a program that cannot be started raises ENikError that names it and explains the OS error.
+  On Unix an empty argument in Proc.Parameters reaches the program as an empty argument; TProcess alone would
+  end the argument list there. }
 procedure StartProcess(Proc: TProcess);
 
 { Windows programs split their command line themselves, and there are two conventions:
@@ -110,7 +112,7 @@ function StartFailureMessage(const Path: string; Code: Integer; const Detail: st
 implementation
 
 uses
-  {$IFDEF WINDOWS}Windows,{$ENDIF} {$IFDEF UNIX}UnixType,{$ENDIF} {$IFDEF LINUX}Syscall,{$ENDIF} nik.types;
+  {$IFDEF WINDOWS}Windows,{$ENDIF} {$IFDEF UNIX}Classes, UnixType,{$ENDIF} {$IFDEF LINUX}Syscall,{$ENDIF} nik.types;
 
 const
   ErrorElevationRequired = 740;
@@ -636,8 +638,132 @@ begin
   {$ENDIF}
 end;
 
-procedure StartProcess(Proc: TProcess);
+{$IFDEF UNIX}
+type
+  { TProcess copies each argument with StrNew, which returns nil for an empty string, so argv ends at the
+    first empty argument. This execs the program in the child itself, with every argument, right before
+    TProcess would (OnForkEvent runs after the child set up its handles). Everything it needs there is
+    prepared before the fork. Until then the empty arguments stand in Proc.Parameters as a space: the argv
+    TProcess builds is never used, but it frees only the entries before the first nil. }
+  TArgvExec = class
+  private
+    FProc: TProcess;
+    FPrevious: TNotifyEvent;
+    FPath: AnsiString;
+    FArgs: array of AnsiString;
+    FArgv: array of PAnsiChar;
+    FEnv: array of AnsiString;
+    FEnvp: array of PAnsiChar;
+    FEmpty: array of Integer;
+    procedure Forked(Sender: TObject);
+  public
+    constructor Create(Proc: TProcess);
+    destructor Destroy; override;
+  end;
+
+const
+  EmptyArgument: AnsiChar = #0;
+
+function NeedsArgvExec(Proc: TProcess): Boolean;
+var
+  I: Integer;
 begin
+  Result := False;
+  if (Proc.ApplicationName <> '') or (Proc.CommandLine <> '') or (poNewConsole in Proc.Options) then
+    Exit;
+  for I := 0 to Proc.Parameters.Count - 1 do
+    if Proc.Parameters[I] = '' then
+      Exit(True);
+end;
+
+constructor TArgvExec.Create(Proc: TProcess);
+var
+  I: Integer;
+  Found: string;
+begin
+  inherited Create;
+  FProc := Proc;
+  Found := '';
+  // The same lookup as TProcess; it raises before the fork when the program does not exist
+  FPath := Proc.Executable;
+  if not FileExists(FPath) then
+    Found := ExeSearch(FPath, GetEnvironmentVariable('PATH'));
+  if Found <> '' then
+    FPath := Found;
+  SetLength(FArgs, Proc.Parameters.Count + 1);
+  FArgs[0] := Proc.Executable;
+  for I := 0 to Proc.Parameters.Count - 1 do
+  begin
+    FArgs[I + 1] := Proc.Parameters[I];
+    if FArgs[I + 1] = '' then
+    begin
+      SetLength(FEmpty, Length(FEmpty) + 1);
+      FEmpty[High(FEmpty)] := I;
+      Proc.Parameters[I] := ' ';
+    end;
+  end;
+  SetLength(FArgv, Length(FArgs) + 1);
+  for I := 0 to High(FArgs) do
+    if FArgs[I] = '' then
+      FArgv[I] := @EmptyArgument
+    else
+      FArgv[I] := PAnsiChar(FArgs[I]);
+  FArgv[High(FArgv)] := nil;
+  if Proc.Environment.Count > 0 then
+  begin
+    SetLength(FEnv, Proc.Environment.Count);
+    SetLength(FEnvp, Proc.Environment.Count + 1);
+    for I := 0 to Proc.Environment.Count - 1 do
+    begin
+      FEnv[I] := Proc.Environment[I];
+      if FEnv[I] = '' then
+        FEnvp[I] := @EmptyArgument
+      else
+        FEnvp[I] := PAnsiChar(FEnv[I]);
+    end;
+    FEnvp[High(FEnvp)] := nil;
+  end;
+  FPrevious := Proc.OnForkEvent;
+  Proc.OnForkEvent := @Forked;
+end;
+
+destructor TArgvExec.Destroy;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FEmpty) do
+    FProc.Parameters[FEmpty[I]] := '';
+  FProc.OnForkEvent := FPrevious;
+  inherited Destroy;
+end;
+
+procedure TArgvExec.Forked(Sender: TObject);
+begin
+  if Assigned(FPrevious) then
+    FPrevious(Sender);
+  if poRunSuspended in FProc.Options then
+    FpKill(FpGetpid, SIGSTOP);
+  if Length(FEnvp) > 0 then
+    FpExecve(PAnsiChar(FPath), @FArgv[0], @FEnvp[0])
+  else
+    FpExecve(PAnsiChar(FPath), @FArgv[0], System.envp);
+  // Like TProcess when exec fails
+  FpExit(127);
+end;
+{$ENDIF}
+
+procedure StartProcess(Proc: TProcess);
+{$IFDEF UNIX}
+var
+  ArgvExec: TArgvExec;
+{$ENDIF}
+begin
+  {$IFDEF UNIX}
+  ArgvExec := nil;
+  if NeedsArgvExec(Proc) then
+    ArgvExec := TArgvExec.Create(Proc);
+  try
+  {$ENDIF}
   try
     Proc.Execute;
   except
@@ -645,6 +771,11 @@ begin
       raise ENikError.Create(StartFailureMessage(Proc.Executable, StartErrorCodeFromMessage(E.Message),
         E.Message));
   end;
+  {$IFDEF UNIX}
+  finally
+    ArgvExec.Free;
+  end;
+  {$ENDIF}
 end;
 
 end.

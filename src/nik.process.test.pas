@@ -17,6 +17,10 @@ type
     procedure TestElevationRequiredIsExplained;
     procedure TestOtherErrorsNameThePathAndCode;
     procedure TestMissingExecutableNamesThePath;
+    procedure TestMissingExecutableWithAnEmptyArgumentNamesThePath;
+    procedure TestEmptyArgumentsReachTheProgram;
+    procedure TestEmptyArgumentsWithOwnEnvironmentAndPathLookup;
+    procedure TestEmptyArgumentsThroughTheGuard;
   end;
 
   TProcessExitCodeTests = class(TTestCase)
@@ -319,6 +323,149 @@ begin
     Proc.Free;
   end;
 end;
+
+procedure TProcessStartTests.TestMissingExecutableWithAnEmptyArgumentNamesThePath;
+var
+  Proc: TProcess;
+  Missing: string;
+begin
+  Missing := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'nik-missing-' + IntToStr(GetTickCount64) +
+    {$IFDEF WINDOWS}'.exe'{$ELSE}''{$ENDIF};
+  Proc := TProcess.Create(nil);
+  try
+    Proc.Executable := Missing;
+    AddProcessArgument(Proc, '');
+    Proc.Options := [poNoConsole];
+    try
+      StartProcess(Proc);
+      Fail('Expected ENikError for a missing executable');
+    except
+      on E: ENikError do
+        AssertTrue(E.Message, Pos(Missing, E.Message) > 0);
+    end;
+  finally
+    Proc.Free;
+  end;
+end;
+
+{ Runs Proc (with pipes) to its end and returns what it wrote to stdout. }
+function OutputOf(Proc: TProcess): string;
+var
+  Buffer: array[0..4095] of Char;
+  Count: Integer;
+  Chunk: string;
+begin
+  Result := '';
+  repeat
+    Count := Proc.Output.Read(Buffer, SizeOf(Buffer));
+    if Count > 0 then
+    begin
+      SetString(Chunk, PChar(@Buffer[0]), Count);
+      Result := Result + Chunk;
+    end;
+  until Count <= 0;
+  Proc.WaitOnExit;
+end;
+
+procedure TProcessStartTests.TestEmptyArgumentsReachTheProgram;
+var
+  Proc: TProcess;
+  Output: string;
+begin
+  Proc := TProcess.Create(nil);
+  try
+    {$IFDEF WINDOWS}
+    // cmd ignores quoting; here only the start with an empty argument matters
+    Proc.Executable := GetEnvironmentVariable('ComSpec');
+    Proc.Parameters.Add('/c');
+    Proc.Parameters.Add('echo [x]');
+    AddProcessArgument(Proc, '');
+    Proc.Options := [poUsePipes, poNoConsole];
+    StartProcess(Proc);
+    Output := OutputOf(Proc);
+    AssertTrue(Output, Pos('[x]', Output) > 0);
+    {$ELSE}
+    Proc.Executable := '/bin/sh';
+    Proc.Parameters.Add('-c');
+    Proc.Parameters.Add('printf "[%s]" "$@"');
+    Proc.Parameters.Add('sh');
+    AddProcessArgument(Proc, '');
+    AddProcessArgument(Proc, 'a b');
+    AddProcessArgument(Proc, '');
+    AddProcessArgument(Proc, 'x');
+    AddProcessArgument(Proc, '');
+    Proc.Options := [poUsePipes];
+    StartProcess(Proc);
+    Output := OutputOf(Proc);
+    AssertEquals('[][a b][][x][]', Output);
+    AssertEquals(0, ProcessExitCode(Proc));
+    AssertFalse('the fork hook is removed again', Assigned(Proc.OnForkEvent));
+    AssertEquals('the empty arguments are back', '', Proc.Parameters[3]);
+    {$ENDIF}
+  finally
+    Proc.Free;
+  end;
+end;
+
+procedure TProcessStartTests.TestEmptyArgumentsWithOwnEnvironmentAndPathLookup;
+{$IFDEF UNIX}
+var
+  Proc: TProcess;
+begin
+  Proc := TProcess.Create(nil);
+  try
+    // Found through PATH like TProcess does; the child gets only the given environment
+    Proc.Executable := 'sh';
+    Proc.Parameters.Add('-c');
+    Proc.Parameters.Add('printf "[%s]" "$NIK_ARGV_TEST" "${HOME-unset}" "$@"');
+    Proc.Parameters.Add('sh');
+    AddProcessArgument(Proc, '');
+    AddProcessArgument(Proc, 'y');
+    Proc.Environment.Add('NIK_ARGV_TEST=1');
+    Proc.Options := [poUsePipes];
+    StartProcess(Proc);
+    AssertEquals('[1][unset][][y]', OutputOf(Proc));
+  finally
+    Proc.Free;
+  end;
+end;
+{$ELSE}
+begin
+  AssertEquals('""', QuoteWindowsArgument(''));
+end;
+{$ENDIF}
+
+procedure TProcessStartTests.TestEmptyArgumentsThroughTheGuard;
+{$IFDEF UNIX}
+var
+  Guard: TChildProcessGuard;
+  Proc: TProcess;
+  Output: string;
+begin
+  Proc := TProcess.Create(nil);
+  Guard := TChildProcessGuard.Create;
+  try
+    // The guard's own fork hook still runs: the program leads its own process group
+    Proc.Executable := '/bin/sh';
+    Proc.Parameters.Add('-c');
+    Proc.Parameters.Add('printf "[%s]" "$@" $(ps -o pgid= -p $$)');
+    Proc.Parameters.Add('sh');
+    AddProcessArgument(Proc, '');
+    AddProcessArgument(Proc, 'z');
+    Proc.Options := [poUsePipes];
+    Guard.Start(Proc);
+    Output := OutputOf(Proc);
+    AssertEquals('[][z][' + IntToStr(Proc.ProcessID) + ']', Output);
+  finally
+    Guard.Free;
+    Proc.Free;
+  end;
+end;
+{$ELSE}
+begin
+  AssertEquals('""', QuoteFpcArgument(''));
+end;
+{$ENDIF}
 
 function TChildProcessGuardTests.NewShellProcess(const Command: string): TProcess;
 begin
