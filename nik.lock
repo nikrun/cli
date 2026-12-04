@@ -4,9 +4,9 @@ lockVersion: 1
 toolchain:
   - target: aarch64-win64
     fpc: 3.3.1
-    sdkId: nikrun-fpc-sdk-3.3.1-7030b02c-aarch64-win64
-    gitCommit: 7030b02cb6ff20173d92b9a14debcd5ce13902ae
-    sha256: 8e88f3daaeae022dfb3b733ddb190877c97b03a582220bafcef39a847f572010
+    sdkId: nikrun-fpc-sdk-3.3.1-cf7614ac-aarch64-win64
+    gitCommit: cf7614acb359fb3b9db06078f5f38803cf9e8739
+    sha256: 000c1b3a385e228e19681dff8c54ef2d779c5ff7a276bf3c5ee0b41424d8929a
 
 packages:
   - id: https://github.com/nikrun/pascaline
