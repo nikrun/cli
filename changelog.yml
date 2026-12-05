@@ -17,6 +17,7 @@ changelog:
         - 'Treat `http://`, `https://` and `ssh://` URLs of one repository, and URLs that differ only in case, as the same package so that only one version of it is built; `nik.lock` entries of such URLs get the new id on the next `nik pkg fetch`'
       deprecated: []
       fixed:
+        - 'Unpack symbolic links in ZIP archives of packages as regular files that hold the link target, the way a Git checkout without symlink support writes them, and never write the cache marker `.nik-pkg.json` through a link of that name: an archive or repository could otherwise make `nik` write files outside the package cache (on Linux and macOS, the ZIP case only without `unzip` and `tar`)'
         - 'Turn colors off with `--no-color=true` (it was accepted and ignored), reject values other than `true` and `false`, and report `--nikrun-home=` without a directory as a usage error instead of silently using `~/.nikrun`'
         - 'Report errors as text when `--json` only appears after `--` as an argument for the program, which switched error messages of `nik` to JSON'
         - 'Fix `nik init`: with `--json` its errors now carry `exitCode` like those of the other commands, `--force` in a directory with only `nik.yml` overwrites that file instead of adding a second `nik.yaml`, the starter source uses the `build.mode` of `~/.nikrun/template.yaml` (a template with `mode: tp` produced `{$mode objfpc}`), and `--program` may be combined with its alias `--bin`'

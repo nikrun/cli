@@ -89,14 +89,19 @@ end;
 procedure WriteMarkerFile(const ACacheDir, AIntegrity, ASha256: string);
 var
   Obj: TJSONObject;
+  MarkerPath: string;
 begin
+  MarkerPath := JoinPath(ACacheDir, NIK_PKG_MARKER);
+  // The package may bring an entry of that name, also a symbolic link: writing through it would change a
+  // file outside the cache. DeleteFile removes the link itself.
+  SysUtils.DeleteFile(MarkerPath);
   Obj := TJSONObject.Create;
   try
     if AIntegrity <> '' then
       Obj.Add('integrity', AIntegrity);
     if ASha256 <> '' then
       Obj.Add('sha256', ASha256);
-    WriteFileTextUtf8(JoinPath(ACacheDir, NIK_PKG_MARKER), Obj.AsJSON);
+    WriteFileTextUtf8(MarkerPath, Obj.AsJSON);
   finally
     Obj.Free;
   end;

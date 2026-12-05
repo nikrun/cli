@@ -114,13 +114,23 @@ const
   // A package archive that unpacks to more than this is treated as a decompression bomb.
   MAX_UNPACKED_ARCHIVE_BYTES: Int64 = 2147483648; // 2 GiB
 
-procedure ValidateZipEntriesSafe(const AZipPath: string);
+{ True when unzip, tar or paszlib would create a symbolic link for the entry. paszlib reads the Unix mode of
+  Unix entries and the symlink attribute of the others; unzip and tar also take the Unix mode in the upper half
+  of the attributes of other hosts (macOS). }
+function IsZipLinkEntry(Entry: TZipFileEntry): Boolean;
+begin
+  Result := Entry.IsLink or
+    ((Entry.OS <> OS_UNIX) and (((Entry.Attributes shr 16) and UNIX_MASK) = UNIX_LINK));
+end;
+
+procedure ValidateZipEntriesSafe(const AZipPath: string; out AHasLinks: Boolean);
 var
   UnZipper: TUnZipper;
   I: Integer;
   CleanRel: string;
   Total: Int64;
 begin
+  AHasLinks := False;
   UnZipper := TUnZipper.Create;
   try
     UnZipper.FileName := AZipPath;
@@ -128,6 +138,8 @@ begin
     Total := 0;
     for I := 0 to UnZipper.Entries.Count - 1 do
     begin
+      if IsZipLinkEntry(UnZipper.Entries[I]) then
+        AHasLinks := True;
       if not SanitizeRelativeArchiveEntry(UnZipper.Entries[I].ArchiveFileName, CleanRel) then
         raise ENikError.CreateFmt('Unsafe archive entry ''%s'' in %s.',
           [UnZipper.Entries[I].ArchiveFileName, AZipPath]);
@@ -141,19 +153,170 @@ begin
   end;
 end;
 
-procedure ExtractViaPasZlib(const AZipPath, ADestDir: string);
+{ Marks every symbolic link in the central directory of the zip file at APath as a regular file, so that it
+  unpacks to a file that holds the link target. Handles Zip64 archives. }
+{$PUSH}
+{$WARN SYMBOL_PLATFORM OFF}
+procedure TurnZipLinksIntoFiles(const APath: string);
+const
+  EndSig = $06054B50;
+  Zip64LocatorSig = $07064B50;
+  Zip64EndSig = $06064B50;
+  CentralSig = $02014B50;
+  MaxEndRecord = 22 + 65535;
+var
+  Stream: TFileStream;
+  Tail: array of Byte;
+  TailStart, EndPos, CentralPos, Zip64EndPos, Count, I: Int64;
+  P: Integer;
+  Header: array[0..45] of Byte;
+  Attrs, Patched: LongWord;
+
+  function U16(const Buf: array of Byte; At: Integer): Word;
+  begin
+    Result := Buf[At] or (Word(Buf[At + 1]) shl 8);
+  end;
+
+  function U32(const Buf: array of Byte; At: Integer): LongWord;
+  begin
+    Result := U16(Buf, At) or (LongWord(U16(Buf, At + 2)) shl 16);
+  end;
+
+  function ReadU32At(Pos: Int64): LongWord;
+  var
+    Buf: array[0..3] of Byte;
+  begin
+    Stream.Position := Pos;
+    Stream.ReadBuffer(Buf[0], 4);
+    Result := U32(Buf, 0);
+  end;
+
+  function ReadU64At(Pos: Int64): Int64;
+  begin
+    Result := Int64(ReadU32At(Pos)) or (Int64(ReadU32At(Pos + 4)) shl 32);
+  end;
+
+  procedure Malformed;
+  begin
+    raise ENikError.CreateFmt('Malformed zip archive %s.', [APath]);
+  end;
+
+begin
+  Stream := TFileStream.Create(APath, fmOpenReadWrite or fmShareExclusive);
+  try
+    if Stream.Size < 22 then
+      Malformed;
+    TailStart := Stream.Size - MaxEndRecord;
+    if TailStart < 0 then
+      TailStart := 0;
+    SetLength(Tail, Stream.Size - TailStart);
+    Stream.Position := TailStart;
+    Stream.ReadBuffer(Tail[0], Length(Tail));
+    EndPos := -1;
+    for P := Length(Tail) - 22 downto 0 do
+      if U32(Tail, P) = EndSig then
+      begin
+        EndPos := TailStart + P;
+        Break;
+      end;
+    if EndPos < 0 then
+      Malformed;
+    P := EndPos - TailStart;
+    Count := U16(Tail, P + 10);
+    CentralPos := U32(Tail, P + 16);
+    if (Count = $FFFF) or (CentralPos = $FFFFFFFF) then
+    begin
+      if (EndPos < 20) or (ReadU32At(EndPos - 20) <> Zip64LocatorSig) then
+        Malformed;
+      Zip64EndPos := ReadU64At(EndPos - 20 + 8);
+      if ReadU32At(Zip64EndPos) <> Zip64EndSig then
+        Malformed;
+      Count := ReadU64At(Zip64EndPos + 32);
+      CentralPos := ReadU64At(Zip64EndPos + 48);
+    end;
+
+    for I := 1 to Count do
+    begin
+      Stream.Position := CentralPos;
+      Stream.ReadBuffer(Header[0], SizeOf(Header));
+      if U32(Header, 0) <> CentralSig then
+        Malformed;
+      // Byte 5 names the host of the entry, bytes 38-41 hold its attributes (Unix mode in the upper half)
+      Attrs := U32(Header, 38);
+      Patched := Attrs;
+      if ((Patched shr 16) and UNIX_MASK) = UNIX_LINK then
+        Patched := (Patched and $0FFFFFFF) or (LongWord(UNIX_FILE) shl 16);
+      if (Header[5] <> OS_UNIX) and ((Patched and LongWord(faSymLink)) <> 0) then
+        Patched := Patched and not LongWord(faSymLink);
+      if Patched <> Attrs then
+      begin
+        Patched := NtoLE(Patched);
+        Stream.Position := CentralPos + 38;
+        Stream.WriteBuffer(Patched, SizeOf(Patched));
+      end;
+      CentralPos := CentralPos + SizeOf(Header) + U16(Header, 28) + U16(Header, 30) + U16(Header, 32);
+    end;
+  finally
+    Stream.Free;
+  end;
+end;
+{$POP}
+
+{ Unpacks with paszlib. Symbolic links become regular files that hold the link target, the way a Git
+  checkout without symlink support writes them and the tree hash counts them: paszlib would create a link
+  at once, and a later entry below it would be written wherever the link points. }
+procedure ExtractViaPasZlib(const AZipPath, ADestDir: string; AHasLinks: Boolean);
 var
   UnZipper: TUnZipper;
+  Source, WorkCopy: string;
+  Input, Output: TFileStream;
 begin
-  ValidateZipEntriesSafe(AZipPath);
-  UnZipper := TUnZipper.Create;
+  Source := AZipPath;
+  WorkCopy := '';
   try
-    UnZipper.FileName := AZipPath;
-    UnZipper.OutputPath := ADestDir;
-    UnZipper.Examine;
-    UnZipper.UnZipAllFiles;
+    if AHasLinks then
+    begin
+      // Next to the destination (nik's own staging area), not in the shared system temp directory
+      WorkCopy := Format('%s.%d.zip.tmp', [ExcludeTrailingPathDelimiter(ExpandFileName(ADestDir)), GetProcessID]);
+      Input := TFileStream.Create(AZipPath, fmOpenRead or fmShareDenyWrite);
+      try
+        Output := TFileStream.Create(WorkCopy, fmCreate);
+        try
+          Output.CopyFrom(Input, 0);
+        finally
+          Output.Free;
+        end;
+      finally
+        Input.Free;
+      end;
+      TurnZipLinksIntoFiles(WorkCopy);
+      Source := WorkCopy;
+    end;
+
+    UnZipper := TUnZipper.Create;
+    try
+      UnZipper.FileName := Source;
+      UnZipper.OutputPath := ADestDir;
+      UnZipper.Examine;
+      UnZipper.UnZipAllFiles;
+    finally
+      UnZipper.Free;
+    end;
   finally
-    UnZipper.Free;
+    if (WorkCopy <> '') and FileExists(WorkCopy) then
+      SysUtils.DeleteFile(WorkCopy);
+  end;
+end;
+
+procedure ExtractBuiltIn(const AZipPath, ADestDir: string; AHasLinks: Boolean);
+begin
+  try
+    ExtractViaPasZlib(AZipPath, ADestDir, AHasLinks);
+  except
+    on E: ENikError do
+      raise;
+    on E: Exception do
+      raise ENikError.CreateFmt('Failed to extract archive %s: %s', [AZipPath, E.Message]);
   end;
 end;
 
@@ -245,12 +408,19 @@ end;
 procedure ExtractZipArchive(const AZipPath, ADestDir: string);
 var
   ToolBin: string;
+  HasLinks: Boolean;
 begin
   if not FileExists(AZipPath) then
     raise ENikError.CreateFmt('ZIP archive not found: %s', [AZipPath]);
 
-  ValidateZipEntriesSafe(AZipPath);
+  ValidateZipEntriesSafe(AZipPath, HasLinks);
   EnsureDirExists(ADestDir);
+  // unzip and tar would create the links: only the built-in extractor turns them into files
+  if HasLinks then
+  begin
+    ExtractBuiltIn(AZipPath, ADestDir, True);
+    Exit;
+  end;
 
 {$IFDEF WINDOWS}
   // The bsdtar shipped with Windows reads zip files. A tar.exe earlier in PATH (Git for Windows
@@ -273,12 +443,7 @@ begin
     Exit;
 {$ENDIF}
 
-  try
-    ExtractViaPasZlib(AZipPath, ADestDir);
-  except
-    on E: Exception do
-      raise ENikError.CreateFmt('Failed to extract archive %s: %s', [AZipPath, E.Message]);
-  end;
+  ExtractBuiltIn(AZipPath, ADestDir, False);
 end;
 
 procedure ExtractTarGzArchive(const ATarGzPath, ADestDir: string);

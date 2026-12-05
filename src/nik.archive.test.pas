@@ -38,6 +38,9 @@ type
     procedure TestSeveralRootsAreKept;
     procedure TestExtractZipArchiveKeepsTheRootDirectory;
     procedure TestBinariesBecomeExecutable;
+    procedure TestZipLinkBecomesAFileWithItsTarget;
+    procedure TestZipLinkCannotRedirectLaterEntries;
+    procedure TestZipLinkOfAnotherHostBecomesAFile;
   end;
 
 implementation
@@ -365,6 +368,108 @@ begin
   {$ELSE}
   AssertTrue('nothing to do on Windows, the files stay', FileExists(JoinPath(Bin, 'fpc')));
   {$ENDIF}
+end;
+
+const
+  ZipHostUnix = 3;
+  ZipHostMacOs = 19;
+
+{ Turns the entry Name of the zip file at Path into a symbolic link made on Host (Unix mode 120777 in the
+  upper half of the attributes), as zip -y on Linux or macOS writes it; TZipper only writes the attributes
+  of the platform it runs on. }
+procedure MarkZipEntryAsLink(const Path, Name: string; Host: Byte);
+const
+  CentralSignature: RawByteString = 'PK'#1#2;
+var
+  Stream: TFileStream;
+  Bytes: RawByteString;
+  P, NameLen: Integer;
+  Attrs: LongWord;
+  Found: Boolean;
+begin
+  Stream := TFileStream.Create(Path, fmOpenReadWrite);
+  try
+    SetLength(Bytes, Stream.Size);
+    Stream.ReadBuffer(Bytes[1], Stream.Size);
+    Found := False;
+    P := Pos(CentralSignature, Bytes);
+    while P > 0 do
+    begin
+      NameLen := Ord(Bytes[P + 28]) or (Ord(Bytes[P + 29]) shl 8);
+      if Copy(Bytes, P + 46, NameLen) = Name then
+      begin
+        Stream.Position := P - 1 + 5;
+        Stream.WriteBuffer(Host, 1);
+        Attrs := NtoLE(LongWord($A1FF) shl 16);
+        Stream.Position := P - 1 + 38;
+        Stream.WriteBuffer(Attrs, SizeOf(Attrs));
+        Found := True;
+      end;
+      P := Pos(CentralSignature, Bytes, P + 4);
+    end;
+    TAssert.AssertTrue('central directory entry ' + Name + ' found in ' + Path, Found);
+  finally
+    Stream.Free;
+  end;
+end;
+
+function IsLinkOnDisk(const Path: string): Boolean;
+var
+  Rec: TSearchRec;
+begin
+  {$PUSH}{$WARN SYMBOL_PLATFORM OFF}
+  Result := (FindFirst(Path, faAnyFile or faSymLink, Rec) = 0) and ((Rec.Attr and faSymLink) <> 0);
+  {$POP}
+  FindClose(Rec);
+end;
+
+procedure TArchiveExtractionTests.TestZipLinkBecomesAFileWithItsTarget;
+var
+  Archive, Dest, Alias: string;
+begin
+  Archive := JoinPath(FDir, 'link.zip');
+  Dest := JoinPath(FDir, 'out');
+  BuildZip(Archive, ['pkg/a.txt', 'pkg/alias'], ['alpha', 'a.txt']);
+  MarkZipEntryAsLink(Archive, 'pkg/alias', ZipHostUnix);
+  ExtractPackageArchive(Archive, Dest, True);
+  Alias := JoinPath(Dest, 'alias');
+  AssertTrue('the link entry is unpacked', FileExists(Alias));
+  AssertFalse('as a regular file, not as a link', IsLinkOnDisk(Alias));
+  AssertEquals('holding the link target', 'a.txt', ReadFileTextUtf8(Alias));
+  AssertEquals('the other files are unpacked as usual', 'alpha', ReadFileTextUtf8(JoinPath(Dest, 'a.txt')));
+  AssertFalse('the working copy of the archive is gone', FileExists(Format('%s.%d.zip.tmp', [Dest, GetProcessID])));
+end;
+
+procedure TArchiveExtractionTests.TestZipLinkCannotRedirectLaterEntries;
+var
+  Archive, Dest, Outside: string;
+begin
+  // A link to a directory outside, then an entry below the link: unpacked through a link it would land there
+  Archive := JoinPath(FDir, 'escape.zip');
+  Dest := JoinPath(FDir, 'out');
+  Outside := JoinPath(FDir, 'outside');
+  EnsureDirExists(Outside);
+  BuildZip(Archive, ['pkg/escape', 'pkg/escape/pwned.txt'],
+    [StringReplace(Outside, '\', '/', [rfReplaceAll]), 'owned']);
+  MarkZipEntryAsLink(Archive, 'pkg/escape', ZipHostUnix);
+  ExtractError(Archive, Dest);
+  AssertFalse('nothing is written outside the destination', FileExists(JoinPath(Outside, 'pwned.txt')));
+  AssertEquals('the outside directory stays empty', 0, CountEntries(Outside));
+end;
+
+procedure TArchiveExtractionTests.TestZipLinkOfAnotherHostBecomesAFile;
+var
+  Archive, Dest, Alias: string;
+begin
+  // zip on macOS names its own host; unzip and tar still read the Unix mode of the entry
+  Archive := JoinPath(FDir, 'maclink.zip');
+  Dest := JoinPath(FDir, 'out');
+  BuildZip(Archive, ['pkg/a.txt', 'pkg/alias'], ['alpha', 'a.txt']);
+  MarkZipEntryAsLink(Archive, 'pkg/alias', ZipHostMacOs);
+  ExtractPackageArchive(Archive, Dest, True);
+  Alias := JoinPath(Dest, 'alias');
+  AssertFalse('a regular file, not a link', IsLinkOnDisk(Alias));
+  AssertEquals('a.txt', ReadFileTextUtf8(Alias));
 end;
 
 initialization

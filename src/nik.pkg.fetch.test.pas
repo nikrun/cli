@@ -22,6 +22,7 @@ type
     procedure TestRepoLocalGitVariablesAreDropped;
     procedure TestGitDirOfCallerIsNotUsed;
     procedure TestGitFetchRejectsNonHexCommit;
+    procedure TestMarkerIsNotWrittenThroughALink;
   end;
 
   // InspectGitRepository with a fake HTTP client and a fake process runner: no network and no git.
@@ -43,7 +44,8 @@ implementation
 
 uses
   {$IFDEF WINDOWS}Windows,{$ENDIF}
-  nik.types, nik.fs, nik.paths, nik.process.runner, nik.http, nik.pkg.types, nik.pkg.semver, nik.pkg.fetch;
+  nik.types, nik.fs, nik.paths, nik.process.runner, nik.http, nik.pkg.types, nik.pkg.semver, nik.pkg.lock,
+  nik.pkg.fetch;
 
 procedure TPkgFetchTests.SetUp;
 begin
@@ -94,6 +96,29 @@ begin
   SetNikrunHomeOverride(JoinPath(FRoot, 'home-branch'));
   EnsureGitPackageCached(FileUrl(Repo), Copy(First, 1, 10), '', Rev, CacheDir, Integrity);
   AssertEquals('a pin named like a branch resolves to the commit', First, Rev);
+end;
+
+procedure TPkgFetchTests.TestMarkerIsNotWrittenThroughALink;
+var
+  Repo, Outside, TargetFile, Blob, Rev, CacheDir, Integrity: string;
+begin
+  // The repository holds a symbolic link named like the cache marker that points outside the cache. A clone
+  // on Linux or macOS creates the link; Windows writes a file with the target (core.symlinks).
+  Repo := NewRepo('marker-link');
+  Commit(Repo, 'first');
+  Outside := JoinPath(FRoot, 'outside.txt');
+  WriteFileTextUtf8(Outside, 'keep');
+  TargetFile := JoinPath(FRoot, 'link-target.txt');
+  WriteFileTextUtf8(TargetFile, StringReplace(ExpandFileName(Outside), '\', '/', [rfReplaceAll]));
+  Blob := Trim(RunGit(Repo, ['hash-object', '-w', TargetFile]));
+  RunGit(Repo, ['update-index', '--add', '--cacheinfo', '120000,' + Blob + ',' + NIK_PKG_MARKER]);
+  RunGit(Repo, ['commit', '-q', '-m', 'marker link']);
+
+  EnsureGitPackageCached(FileUrl(Repo), LowerCase(Trim(RunGit(Repo, ['rev-parse', 'HEAD']))), '', Rev, CacheDir,
+    Integrity);
+  AssertEquals('the file the link points to is left alone', 'keep', ReadFileTextUtf8(Outside));
+  AssertTrue('the cache holds its own marker',
+    Pos('"integrity"', ReadFileTextUtf8(JoinPath(CacheDir, NIK_PKG_MARKER))) > 0);
 end;
 
 procedure TPkgFetchTests.TestRepoLocalGitVariablesAreDropped;
