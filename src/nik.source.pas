@@ -22,6 +22,8 @@ type
   { Asks whether to run an untrusted URL source and returns True to trust it. KnownOtherVersion: another
     state of the repository was trusted before. }
   TTrustPrompt = function(const RepoUrl, RefLabel, Commit, What: string; KnownOtherVersion: Boolean): Boolean;
+  { Asks whether to run a trusted URL source whose dependencies changed since; Changes describes each one. }
+  TDependencyTrustPrompt = function(const RepoUrl: string; const Changes: TStringArray): Boolean;
 
   TSourceOptions = record
     Offline: Boolean;
@@ -29,7 +31,16 @@ type
     ForRun: Boolean;    // execution requested -> trust check applies to URL sources
     Quiet: Boolean;     // no informational output (machine-readable modes)
     TrustPrompt: TTrustPrompt; // nil: nobody to ask (no terminal), untrusted URL sources need Trust
+    DependencyPrompt: TDependencyTrustPrompt; // nil: changed dependencies need Trust
   end;
+
+  { One resolved dependency of a URL source as the trust store remembers it. }
+  TDependencyState = record
+    Id: string;      // package id
+    Version: string; // for people: the version, the short commit or 'local'
+    State: string;   // integrity or SHA-256 of the code that is built
+  end;
+  TDependencyStateArray = array of TDependencyState;
 
   TResolvedSource = record
     Kind: TSourceKind;
@@ -38,6 +49,8 @@ type
     EntryOverride: string;   // '' = entry from the manifest
     DefaultOutputName: string; // base name for 'nik build <file|url>' outputs ('' = keep manifest output)
     Commit: string;
+    RepoUrl: string;       // URL sources: the repository and the tree the trust store knows them by
+    TreeIntegrity: string;
   end;
 
 function ClassifySource(const ASource: string): TSourceKind;
@@ -50,6 +63,12 @@ function BuildSyntheticManifestText(const AName, AEntryAbs, AFpcVersion: string;
 function GetTrustStoreFile: string;
 function IsSourceTrusted(const ARepoUrl, ATreeIntegrity: string; out AKnownOtherVersion: Boolean): Boolean;
 procedure RememberTrustedSource(const ARepoUrl, ATreeIntegrity, ACommit: string);
+{ The trust of a URL source covers its own tree only, so its trust entry also remembers the dependencies
+  that were built with it. Records them the first time; when they differ later (a dependency on a branch or
+  a version range that moved, resolved again after the run cache was lost), asks again like for a changed
+  tree: through DependencyPrompt, or raises without Trust. A removed dependency needs no confirmation. }
+procedure RequireDependencyTrust(const AOpts: TSourceOptions; const ARepoUrl, ATreeIntegrity: string;
+  const ADeps: TDependencyStateArray);
 
 implementation
 
@@ -184,6 +203,13 @@ begin
   end;
 end;
 
+procedure SaveTrustStore(Store: TJSONObject);
+begin
+  Store.Integers['version'] := 1;
+  EnsureDirExists(ExtractFileDir(GetTrustStoreFile));
+  WriteFileTextUtf8(GetTrustStoreFile, Store.FormatJSON);
+end;
+
 procedure RememberTrustedSource(const ARepoUrl, ATreeIntegrity, ACommit: string);
 var
   Store: TJSONObject;
@@ -206,9 +232,115 @@ begin
     Entry.Add('commit', ACommit);
     Entry.Add('trustedAt', FormatDateTime('yyyy-mm-dd"T"hh:nn:ss"Z"', LocalTimeToUniversal(Now)));
     Arr.Add(Entry);
-    Store.Integers['version'] := 1;
-    EnsureDirExists(ExtractFileDir(GetTrustStoreFile));
-    WriteFileTextUtf8(GetTrustStoreFile, Store.FormatJSON);
+    SaveTrustStore(Store);
+  finally
+    Store.Free;
+  end;
+end;
+
+{ The entry of the trusted tree ATreeIntegrity of ARepoUrl in Store, or nil. }
+function FindTrustEntry(Store: TJSONObject; const ARepoUrl, ATreeIntegrity: string): TJSONObject;
+var
+  Arr: TJSONArray;
+  I: Integer;
+begin
+  Result := nil;
+  Arr := Store.Objects['sources'].Find(ARepoUrl, jtArray) as TJSONArray;
+  if Arr = nil then
+    Exit;
+  for I := 0 to Arr.Count - 1 do
+    if (Arr.Items[I] is TJSONObject) and
+       SameText(TJSONObject(Arr.Items[I]).Get('integrity', ''), ATreeIntegrity) then
+      Exit(TJSONObject(Arr.Items[I]));
+end;
+
+{ The dependencies in ADeps that are new or hold other code than the ones in Saved, described for people. }
+function DependencyChanges(Saved: TJSONObject; const ADeps: TDependencyStateArray): TStringArray;
+var
+  I: Integer;
+  Old: TJSONObject;
+  OldVersion: string;
+
+  procedure AppendStr(var List: TStringArray; const Value: string);
+  begin
+    SetLength(List, Length(List) + 1);
+    List[High(List)] := Value;
+  end;
+
+begin
+  Result := nil;
+  for I := 0 to High(ADeps) do
+  begin
+    Old := Saved.Find(ADeps[I].Id, jtObject) as TJSONObject;
+    if Old = nil then
+      AppendStr(Result, Format('%s %s (new)', [ADeps[I].Id, ADeps[I].Version]))
+    else if not SameText(Old.Get('state', ''), ADeps[I].State) then
+    begin
+      OldVersion := Old.Get('version', '');
+      if OldVersion = ADeps[I].Version then
+        AppendStr(Result, Format('%s %s (other content)', [ADeps[I].Id, ADeps[I].Version]))
+      else
+        AppendStr(Result, Format('%s %s -> %s', [ADeps[I].Id, OldVersion, ADeps[I].Version]));
+    end;
+  end;
+end;
+
+function DependenciesToJson(const ADeps: TDependencyStateArray): TJSONObject;
+var
+  I: Integer;
+  Dep: TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  for I := 0 to High(ADeps) do
+  begin
+    Dep := TJSONObject.Create;
+    Dep.Add('version', ADeps[I].Version);
+    Dep.Add('state', ADeps[I].State);
+    Result.Add(ADeps[I].Id, Dep);
+  end;
+end;
+
+procedure RequireDependencyTrust(const AOpts: TSourceOptions; const ARepoUrl, ATreeIntegrity: string;
+  const ADeps: TDependencyStateArray);
+var
+  Store, Entry, Saved: TJSONObject;
+  Changes: TStringArray;
+  I: Integer;
+  List: string;
+begin
+  if not AOpts.ForRun then
+    Exit;
+  Store := LoadTrustStore;
+  try
+    // RequireTrust remembered the tree before the dependencies were resolved
+    Entry := FindTrustEntry(Store, ARepoUrl, ATreeIntegrity);
+    if Entry = nil then
+      raise ENikError.CreateFmt('%s is not trusted; nothing was run.', [ARepoUrl]);
+    Saved := Entry.Find('dependencies', jtObject) as TJSONObject;
+    if Saved <> nil then
+    begin
+      Changes := DependencyChanges(Saved, ADeps);
+      if Length(Changes) = 0 then
+        Exit;
+      if not AOpts.Trust then
+      begin
+        if not Assigned(AOpts.DependencyPrompt) then
+        begin
+          List := '';
+          for I := 0 to High(Changes) do
+            List := List + IfThen(I > 0, ', ', '') + Changes[I];
+          raise ENikError.CreateFmt(
+            'Refusing to run %s: its dependencies changed since you trusted it (%s). ' +
+            'Re-run with --trust to accept them, or confirm them once in an interactive terminal.',
+            [ARepoUrl, List]);
+        end;
+        if not AOpts.DependencyPrompt(ARepoUrl, Changes) then
+          raise ENikError.Create('Dependencies not trusted; nothing was run.');
+      end;
+      Entry.Delete('dependencies');
+    end;
+    Entry.Add('dependencies', DependenciesToJson(ADeps));
+    SaveTrustStore(Store);
   finally
     Store.Free;
   end;
@@ -389,6 +521,8 @@ begin
     Result.DefaultOutputName := SanitizeProgramName(ChangeFileExt(ExtractFileName(FullPath), ''));
     What := SubPath;
     RequireTrust(AOpts, Parts.RepoUrl, IfThen(Ref = '', '(default branch)', Ref), Commit40, Integrity, What);
+    Result.RepoUrl := Parts.RepoUrl;
+    Result.TreeIntegrity := Integrity;
     Manifest := ManifestInDir(SrcDir);
     if Manifest <> '' then
     begin
@@ -409,6 +543,8 @@ begin
         [Parts.RepoUrl, IfThen(SubPath = '', '', '/' + SubPath)]);
     What := 'program from nik.yaml';
     RequireTrust(AOpts, Parts.RepoUrl, IfThen(Ref = '', '(default branch)', Ref), Commit40, Integrity, What);
+    Result.RepoUrl := Parts.RepoUrl;
+    Result.TreeIntegrity := Integrity;
     Result.ManifestPath := Manifest;
     Result.DefaultOutputName := RepoName;
   end;

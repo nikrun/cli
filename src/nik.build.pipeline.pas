@@ -95,7 +95,8 @@ function FormatCompilerStatus(const Event: TCompilerEvent; const ProjectDir: str
 implementation
 
 uses
-  nik.term, nik.cli, nik.paths, nik.log, nik.manifest.types, nik.manifest.kind, nik.compiler.types, nik.source;
+  nik.term, nik.cli, nik.paths, nik.log, nik.manifest.types, nik.manifest.kind, nik.compiler.types, nik.source,
+  nik.pkg.types, nik.pkg.lock;
 
 function QuoteArgIfNeeded(const Arg: string): string;
 begin
@@ -181,6 +182,47 @@ begin
   ReadLn(Answer);
   Answer := LowerCase(Trim(Answer));
   Result := (Answer = 'y') or (Answer = 'yes');
+end;
+
+{ Asks on the terminal whether to run a trusted URL source whose dependencies changed. }
+function AskDependencyTrustInTerminal(const RepoUrl: string; const Changes: TStringArray): Boolean;
+var
+  Answer: string;
+  I: Integer;
+begin
+  WriteLn(StdErr);
+  WriteWarn(Format('The dependencies of %s have changed since you last trusted it.', [RepoUrl]));
+  for I := 0 to High(Changes) do
+    WriteLn(StdErr, '  ' + Changes[I]);
+  WriteLn(StdErr, '  nik compiles and runs this code natively with your user permissions (no sandbox).');
+  Write(StdErr, 'Trust and run it? [y/N] ');
+  Answer := '';
+  ReadLn(Answer);
+  Answer := LowerCase(Trim(Answer));
+  Result := (Answer = 'y') or (Answer = 'yes');
+end;
+
+{ What the trust store remembers of the packages of a build: local ones by the tree hash of their
+  directory, the others by the integrity or SHA-256 that nik.lock records. }
+function DependencyStates(const Packages: TResolvedPackageArray): TDependencyStateArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(Packages));
+  for I := 0 to High(Packages) do
+  begin
+    Result[I].Id := Packages[I].Id;
+    if Packages[I].Version <> '' then
+      Result[I].Version := Packages[I].Version
+    else if Packages[I].Rev <> '' then
+      Result[I].Version := Copy(Packages[I].Rev, 1, 12)
+    else
+      Result[I].Version := 'local';
+    Result[I].State := Packages[I].IntegrityOrSha256;
+    if Result[I].State = '' then
+      Result[I].State := ComputeDirectoryTreeIntegrity(Packages[I].RootDir);
+  end;
 end;
 
 { TBuildTextReporter }
@@ -510,6 +552,8 @@ var
   Resolved: TResolvedSource;
 begin
   Output := Reporter as TBuildReporter;
+  SrcOpts := Default(TSourceOptions);
+  Resolved := Default(TResolvedSource);
   BinaryPath := '';
   IsProgram := False;
   SdkAutoInstalled := False;
@@ -536,7 +580,10 @@ begin
       SrcOpts.ForRun := Opts.ForRun;
       SrcOpts.Quiet := Output.IsJson or Opts.Quiet;
       if IsInteractiveInput then
+      begin
         SrcOpts.TrustPrompt := @AskTrustInTerminal;
+        SrcOpts.DependencyPrompt := @AskDependencyTrustInTerminal;
+      end;
       Resolved := ResolveSource(Opts.Source, SrcOpts);
       TargetOpts.ManifestOverride := Resolved.ManifestPath;
       TargetOpts.EntryOverride := Resolved.EntryOverride;
@@ -549,6 +596,10 @@ begin
   finally
     Output.SdkInstalled := SdkAutoInstalled;
   end;
+  // Before anything is compiled: the dependencies were only resolved now
+  if Resolved.Kind = skUrl then
+    RequireDependencyTrust(SrcOpts, Resolved.RepoUrl, Resolved.TreeIntegrity,
+      DependencyStates(Prepared.Packages.Packages));
 
   Output.Starting(Prepared);
   Res := ExecuteProjectTarget(Prepared, @Output.CompilerEvent);

@@ -37,7 +37,8 @@ begin
     SourceHelp + #10#10 +
     '**URL sources** are compiled and run natively with your user permissions (no sandbox). ' +
     'The first run of a repository state asks for confirmation; the exact tree is remembered in ' +
-    '`~/.nikrun/trust.json`, and a changed commit asks again. Without a terminal (or `CI=1`) pass `--trust`. ' +
+    '`~/.nikrun/trust.json` together with the dependencies built with it, and a changed commit or changed ' +
+    'dependencies ask again. Without a terminal (or `CI=1`) pass `--trust`. ' +
     'Pin a version with `...repo@<tag|commit>` or a commit in the URL for reproducible runs.';
   Examples :=
     '```'#10 +

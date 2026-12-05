@@ -19,12 +19,14 @@ type
     procedure TestSanitizeProgramName;
     procedure TestSyntheticManifest;
     procedure TestTrustStoreRemembersSeveralVersions;
+    procedure TestChangedDependenciesAskAgain;
+    procedure TestChangedDependenciesWithoutTerminal;
   end;
 
 implementation
 
 uses
-  nik.paths, nik.fs;
+  nik.paths, nik.fs, nik.testkit;
 
 procedure TSourceTests.TestClassifyUrl;
 begin
@@ -136,6 +138,132 @@ begin
     SetNikrunHomeOverride('');
     DeleteFile(StoreFile);
     RemoveDir(Home);
+  end;
+end;
+
+const
+  TrustRepo = 'https://github.com/o/tool';
+  TrustTree = 'sha256-tree';
+
+var
+  GPromptCalls: Integer;
+  GPromptAnswer: Boolean;
+  GPromptChanges: TStringArray;
+
+function RecordingPrompt(const RepoUrl: string; const Changes: TStringArray): Boolean;
+begin
+  Inc(GPromptCalls);
+  GPromptChanges := Changes;
+  Result := GPromptAnswer;
+end;
+
+function Dep(const Id, Version, State: string): TDependencyState;
+begin
+  Result.Id := Id;
+  Result.Version := Version;
+  Result.State := State;
+end;
+
+function Deps(const Items: array of TDependencyState): TDependencyStateArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(Items));
+  for I := 0 to High(Items) do
+    Result[I] := Items[I];
+end;
+
+{ Raises nothing and returns '' when RequireDependencyTrust accepts, else the message. }
+function DependencyTrustError(const Opts: TSourceOptions; const Items: array of TDependencyState): string;
+begin
+  Result := '';
+  try
+    RequireDependencyTrust(Opts, TrustRepo, TrustTree, Deps(Items));
+  except
+    on E: ENikError do
+      Result := E.Message;
+  end;
+end;
+
+procedure TSourceTests.TestChangedDependenciesAskAgain;
+var
+  Home: string;
+  Opts: TSourceOptions;
+begin
+  Home := UniqueTempDir('nik-unit-dependency-trust');
+  SetNikrunHomeOverride(Home);
+  try
+    RememberTrustedSource(TrustRepo, TrustTree, 'c1');
+    Opts := Default(TSourceOptions);
+    Opts.ForRun := True;
+    Opts.DependencyPrompt := @RecordingPrompt;
+    GPromptCalls := 0;
+
+    AssertEquals('the first run records the dependencies', '',
+      DependencyTrustError(Opts, [Dep('helper', 'v1.0.0', 'sha256-h1'), Dep('lib', 'local', 'sha256-l1')]));
+    AssertEquals('the same code again', '',
+      DependencyTrustError(Opts, [Dep('helper', 'v1.0.0', 'sha256-h1'), Dep('lib', 'local', 'sha256-l1')]));
+    AssertEquals('nobody was asked for either', 0, GPromptCalls);
+
+    GPromptAnswer := False;
+    AssertEquals('a declined change runs nothing', 'Dependencies not trusted; nothing was run.',
+      DependencyTrustError(Opts, [Dep('helper', 'v1.1.0', 'sha256-h2'), Dep('lib', 'local', 'sha256-l1')]));
+    AssertEquals(1, GPromptCalls);
+    AssertEquals('one change', 1, Length(GPromptChanges));
+    AssertEquals('helper v1.0.0 -> v1.1.0', GPromptChanges[0]);
+
+    GPromptAnswer := True;
+    AssertEquals('a confirmed change runs', '',
+      DependencyTrustError(Opts, [Dep('helper', 'v1.1.0', 'sha256-h2'), Dep('lib', 'local', 'sha256-l1')]));
+    AssertEquals(2, GPromptCalls);
+    AssertEquals('and is remembered', '',
+      DependencyTrustError(Opts, [Dep('helper', 'v1.1.0', 'sha256-h2'), Dep('lib', 'local', 'sha256-l1')]));
+    AssertEquals('a removed dependency needs no confirmation', '',
+      DependencyTrustError(Opts, [Dep('helper', 'v1.1.0', 'sha256-h2')]));
+    AssertEquals(2, GPromptCalls);
+
+    AssertEquals('', DependencyTrustError(Opts, [Dep('helper', 'v1.1.0', 'sha256-h3'),
+      Dep('extra', 'v0.1.0', 'sha256-e1')]));
+    AssertEquals(3, GPromptCalls);
+    AssertEquals(2, Length(GPromptChanges));
+    AssertEquals('the same version with other code', 'helper v1.1.0 (other content)', GPromptChanges[0]);
+    AssertEquals('a new dependency', 'extra v0.1.0 (new)', GPromptChanges[1]);
+  finally
+    SetNikrunHomeOverride('');
+    DeleteDirectoryRecursive(Home);
+  end;
+end;
+
+procedure TSourceTests.TestChangedDependenciesWithoutTerminal;
+var
+  Home, Msg: string;
+  Opts: TSourceOptions;
+begin
+  Home := UniqueTempDir('nik-unit-dependency-trust-ci');
+  SetNikrunHomeOverride(Home);
+  try
+    Opts := Default(TSourceOptions);
+    Opts.ForRun := True;
+    Msg := DependencyTrustError(Opts, [Dep('helper', 'v1.0.0', 'sha256-h1')]);
+    AssertTrue('a tree that was never trusted: ' + Msg, Pos('is not trusted', Msg) > 0);
+
+    RememberTrustedSource(TrustRepo, TrustTree, 'c1');
+    AssertEquals('', DependencyTrustError(Opts, [Dep('helper', 'v1.0.0', 'sha256-h1')]));
+    Msg := DependencyTrustError(Opts, [Dep('helper', 'main', 'sha256-h2')]);
+    AssertTrue('names the change: ' + Msg, Pos('helper v1.0.0 -> main', Msg) > 0);
+    AssertTrue('and the way out: ' + Msg, Pos('--trust', Msg) > 0);
+
+    Opts.Trust := True;
+    AssertEquals('--trust accepts the change', '', DependencyTrustError(Opts, [Dep('helper', 'main', 'sha256-h2')]));
+    Opts.Trust := False;
+    AssertEquals('and remembers it', '', DependencyTrustError(Opts, [Dep('helper', 'main', 'sha256-h2')]));
+
+    Opts.ForRun := False;
+    AssertEquals('nik build checks nothing', '', DependencyTrustError(Opts, [Dep('helper', 'v9', 'sha256-x')]));
+  finally
+    SetNikrunHomeOverride('');
+    DeleteDirectoryRecursive(Home);
   end;
 end;
 
