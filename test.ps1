@@ -3421,6 +3421,332 @@ program:
     }
 
     # -------------------------------------------------------------------------
+    # nik dap: Debug Adapter Protocol sessions over stdio against a real debug build
+    # -------------------------------------------------------------------------
+    Write-Host "`n==> Running 'nik dap' Debug Adapter end-to-end tests..." -ForegroundColor Cyan
+    $dapHelp = Invoke-Nik -NikHome $TestHome -Arguments @('dap', '--help')
+    Assert-True ($dapHelp.ExitCode -eq 0 -and $dapHelp.Output -match '--stdio') 'nik dap --help prints usage and transport options'
+
+    if ($CandidateLspHome) {
+        function Start-DapSession([string]$NikHomeDir, [string]$ProjectPath) {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $NikExe
+            $psi.Arguments = "--no-color --nikrun-home `"$NikHomeDir`" dap --stdio"
+            $psi.WorkingDirectory = $ProjectPath
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $dap = @{
+                Proc    = $proc
+                Stderr  = $proc.StandardError.ReadToEndAsync()
+                Buf     = New-Object byte[] 8192
+                Accum   = [System.Collections.Generic.List[byte]]::new()
+                Queue   = [System.Collections.Generic.List[object]]::new()
+                Output  = [System.Text.StringBuilder]::new()
+                Seq     = 0
+                Pending = $null
+            }
+            $dap.Pending = $proc.StandardOutput.BaseStream.ReadAsync($dap.Buf, 0, $dap.Buf.Length)
+            return $dap
+        }
+
+        # Reads what nik dap has written so far; output events are collected apart from the queue.
+        function Read-DapFrames($Dap, [int]$WaitMs) {
+            while ($null -ne $Dap.Pending) {
+                if (-not $Dap.Pending.Wait($WaitMs)) { break }
+                $n = $Dap.Pending.Result
+                if ($n -le 0) {
+                    $Dap.Pending = $null
+                } else {
+                    for ($k = 0; $k -lt $n; $k++) { $Dap.Accum.Add($Dap.Buf[$k]) }
+                    $Dap.Pending = $Dap.Proc.StandardOutput.BaseStream.ReadAsync($Dap.Buf, 0, $Dap.Buf.Length)
+                }
+                for (;;) {
+                    $sep = -1
+                    for ($i = 0; $i -le ($Dap.Accum.Count - 4); $i++) {
+                        if ($Dap.Accum[$i] -eq 13 -and $Dap.Accum[$i + 1] -eq 10 -and $Dap.Accum[$i + 2] -eq 13 -and $Dap.Accum[$i + 3] -eq 10) { $sep = $i; break }
+                    }
+                    if ($sep -lt 0) { break }
+                    $hdr = [System.Text.Encoding]::ASCII.GetString($Dap.Accum.GetRange(0, $sep).ToArray())
+                    if ($hdr -notmatch 'Content-Length:\s*(\d+)') { throw "Invalid DAP frame header: $hdr" }
+                    $len = [int]$Matches[1]
+                    if (($sep + 4 + $len) -gt $Dap.Accum.Count) { break }
+                    $body = [System.Text.Encoding]::UTF8.GetString($Dap.Accum.GetRange($sep + 4, $len).ToArray())
+                    $Dap.Accum.RemoveRange(0, $sep + 4 + $len)
+                    $msg = $body | ConvertFrom-Json
+                    if ($msg.type -eq 'event' -and $msg.event -eq 'output') {
+                        [void]$Dap.Output.Append([string]$msg.body.output)
+                    } else {
+                        $Dap.Queue.Add($msg)
+                    }
+                }
+                $WaitMs = 0
+            }
+        }
+
+        function Send-DapRequest($Dap, [string]$Command, [hashtable]$Arguments) {
+            $Dap.Seq++
+            $json = ConvertTo-Json -InputObject @{ seq = $Dap.Seq; type = 'request'; command = $Command; arguments = $Arguments } -Depth 8 -Compress
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+            $header = [System.Text.Encoding]::ASCII.GetBytes("Content-Length: $($bytes.Length)`r`n`r`n")
+            $Dap.Proc.StandardInput.BaseStream.Write($header, 0, $header.Length)
+            $Dap.Proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+            $Dap.Proc.StandardInput.BaseStream.Flush()
+            return $Dap.Seq
+        }
+
+        # Removes and returns the first queued message that matches, waiting for it up to TimeoutMs.
+        function Wait-DapMessage($Dap, [scriptblock]$Match, [int]$TimeoutMs = 30000) {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            for (;;) {
+                for ($i = 0; $i -lt $Dap.Queue.Count; $i++) {
+                    if (& $Match $Dap.Queue[$i]) {
+                        $found = $Dap.Queue[$i]
+                        $Dap.Queue.RemoveAt($i)
+                        return $found
+                    }
+                }
+                if ($sw.ElapsedMilliseconds -ge $TimeoutMs) { return $null }
+                if ($null -eq $Dap.Pending) { return $null }
+                Read-DapFrames $Dap 50
+            }
+        }
+
+        function Wait-DapEvent($Dap, [string]$Name, [int]$TimeoutMs = 30000) {
+            $isEvent = { param($m) $m.type -eq 'event' -and $m.event -eq $Name }.GetNewClosure()
+            return Wait-DapMessage $Dap $isEvent $TimeoutMs
+        }
+
+        function Invoke-DapRequest($Dap, [string]$Command, [hashtable]$Arguments = @{}) {
+            $seq = Send-DapRequest $Dap $Command $Arguments
+            $isResponse = { param($m) $m.type -eq 'response' -and $m.request_seq -eq $seq }.GetNewClosure()
+            return Wait-DapMessage $Dap $isResponse
+        }
+
+        function Wait-DapOutput($Dap, [string]$Pattern, [int]$TimeoutMs = 15000) {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            while (($Dap.Output.ToString() -notmatch $Pattern) -and ($sw.ElapsedMilliseconds -lt $TimeoutMs) -and ($null -ne $Dap.Pending)) {
+                Read-DapFrames $Dap 50
+            }
+            return ($Dap.Output.ToString() -match $Pattern)
+        }
+
+        function Stop-DapSession($Dap) {
+            $Dap.Proc.StandardInput.Close()
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            while ((-not $Dap.Proc.HasExited) -and ($sw.ElapsedMilliseconds -lt 20000)) { Read-DapFrames $Dap 50 }
+            if (-not $Dap.Proc.WaitForExit(1000)) {
+                $Dap.Proc.Kill()
+                return -1
+            }
+            $Dap.Stderr.Wait(5000) | Out-Null
+            return $Dap.Proc.ExitCode
+        }
+
+        # The top frame and its locals of the thread that stopped.
+        function Get-DapStop($Dap) {
+            $threads = Invoke-DapRequest $Dap 'threads'
+            $tid = $threads.body.threads[0].id
+            $stack = Invoke-DapRequest $Dap 'stackTrace' @{ threadId = $tid; startFrame = 0; levels = 20 }
+            $top = $stack.body.stackFrames[0]
+            $scopes = Invoke-DapRequest $Dap 'scopes' @{ frameId = $top.id }
+            $locals = Invoke-DapRequest $Dap 'variables' @{ variablesReference = $scopes.body.scopes[0].variablesReference }
+            return [PSCustomObject]@{ ThreadId = $tid; Frame = $top; Locals = @($locals.body.variables) }
+        }
+
+        function Get-DapChild($Dap, $Variable, [string]$Name) {
+            if ($null -eq $Variable -or [int]$Variable.variablesReference -le 0) { return $null }
+            $children = Invoke-DapRequest $Dap 'variables' @{ variablesReference = [int]$Variable.variablesReference }
+            return @($children.body.variables | Where-Object { $_.name -eq $Name })[0]
+        }
+
+        $DapAppDir = Join-Path $WorkDir 'dap-app'
+        New-Item -ItemType Directory -Force -Path (Join-Path $DapAppDir 'src') | Out-Null
+        @"
+program:
+  name: dapapp
+  entry: src/dapapp.pas
+  toolchain:
+    fpc: $CandidateLspFpcVersion
+  build:
+    unitPaths: [src]
+"@ | Set-Content -Path (Join-Path $DapAppDir 'nik.yaml') -Encoding UTF8
+
+        $DapAppPas = Join-Path $DapAppDir 'src/dapapp.pas'
+        @"
+program dapapp;
+{`$mode objfpc}{`$H+}
+
+type
+  TInner = class
+    Value: Integer;
+  end;
+
+  TOuter = class
+    Inner: TInner;
+  end;
+
+procedure Run(const Mode: string);
+var
+  Outer: TOuter;
+  I, Total: Integer;
+  Line: string;
+begin
+  Outer := TOuter.Create;
+  Outer.Inner := TInner.Create;
+  Outer.Inner.Value := 42;
+  Total := 0;
+  for I := 1 to 10 do
+    Total := Total + I; // @loop
+  WriteLn('Total: ', Total); // @total
+  if Mode = 'input' then // @afterTotal
+  begin
+    ReadLn(Line);
+    WriteLn('Got: ', Line);
+  end;
+  Outer.Inner.Free;
+  Outer.Free;
+end;
+
+begin
+  WriteLn('Args: [', ParamStr(1), '] [', ParamStr(2), ']'); // @main
+  Run(ParamStr(1));
+end.
+"@ | Set-Content -Path $DapAppPas -Encoding UTF8
+
+        $dapSrcLines = Get-Content -Path $DapAppPas
+        $dapLine = @{}
+        for ($i = 0; $i -lt $dapSrcLines.Count; $i++) {
+            if ($dapSrcLines[$i] -match '// @(\w+)') { $dapLine[$Matches[1]] = $i + 1 }
+        }
+        Invoke-Nik -NikHome $CandidateLspHome -Arguments @('build', '--manifest', (Join-Path $DapAppDir 'nik.yaml')) | Out-Null
+
+        # The macOS backend (LLDB) cannot pass input to the program, so the session there leaves the ReadLn out.
+        $dapCanInput = $HostOs -ne 'darwin'
+        $dapMode = if ($dapCanInput) { 'input' } else { 'plain' }
+
+        # Session 1: breakpoints with hit conditions, locals, nested objects, evaluate, next, continue, program input
+        $dap = Start-DapSession -NikHomeDir $CandidateLspHome -ProjectPath $DapAppDir
+        try {
+            $init = Invoke-DapRequest $dap 'initialize' @{ clientID = 'test'; adapterID = 'nik'; linesStartAt1 = $true; columnsStartAt1 = $true; pathFormat = 'path' }
+            Assert-True ($null -ne $init -and $init.success -and $init.body.supportsConfigurationDoneRequest) 'nik dap answers initialize with its capabilities'
+            $launchSeq = Send-DapRequest $dap 'launch' @{ cwd = $DapAppDir; args = @($dapMode, 'two words') }
+            Assert-True ($null -ne (Wait-DapEvent $dap 'initialized')) 'nik dap sends initialized after launch'
+            $bps = Invoke-DapRequest $dap 'setBreakpoints' @{ source = @{ path = $DapAppPas }; breakpoints = @(
+                @{ line = $dapLine['loop']; hitCondition = '%5' },
+                @{ line = $dapLine['total'] },
+                @{ line = $dapLine['main']; hitCondition = 'sometimes' }) }
+            $bpList = @($bps.body.breakpoints)
+            Assert-True ($bpList.Count -eq 3 -and -not $bpList[0].verified -and $bpList[2].message -match 'Unsupported hit condition') 'nik dap leaves breakpoints unverified until the program starts and reports unsupported hit conditions'
+            [void](Invoke-DapRequest $dap 'setExceptionBreakpoints' @{ filters = @() })
+            [void](Invoke-DapRequest $dap 'configurationDone')
+            $launch = Wait-DapMessage $dap { param($m) $m.type -eq 'response' -and $m.request_seq -eq $launchSeq }
+            Assert-True ($null -ne $launch -and $launch.success) 'nik dap launches the debug build of the program'
+
+            $stopped = Wait-DapEvent $dap 'stopped'
+            $changed = @($dap.Queue | Where-Object { $_.type -eq 'event' -and $_.event -eq 'breakpoint' -and $_.body.breakpoint.verified })
+            Assert-True ($changed.Count -ge 2) "nik dap reports breakpoints as verified once the program is loaded (got $($changed.Count) changed events)"
+            Assert-True ($null -ne $stopped -and $stopped.body.reason -eq 'breakpoint') 'nik dap stops at a breakpoint'
+            $stop = Get-DapStop $dap
+            $evalI = Invoke-DapRequest $dap 'evaluate' @{ expression = 'I'; frameId = $stop.Frame.id; context = 'watch' }
+            Assert-True ($stop.Frame.line -eq $dapLine['loop'] -and $evalI.success -and $evalI.body.result -eq '5') "nik dap honours the hit condition %5 (first stop at I = $($evalI.body.result))"
+            [void](Invoke-DapRequest $dap 'continue' @{ threadId = $stop.ThreadId })
+            [void](Wait-DapEvent $dap 'stopped')
+            $stop = Get-DapStop $dap
+            $evalI = Invoke-DapRequest $dap 'evaluate' @{ expression = 'I'; frameId = $stop.Frame.id; context = 'watch' }
+            Assert-True ($stop.Frame.line -eq $dapLine['loop'] -and $evalI.body.result -eq '10') "nik dap stops again on the fifth hit after that (I = $($evalI.body.result))"
+
+            [void](Invoke-DapRequest $dap 'continue' @{ threadId = $stop.ThreadId })
+            [void](Wait-DapEvent $dap 'stopped')
+            $stop = Get-DapStop $dap
+            $total = @($stop.Locals | Where-Object { $_.name -match '^total$' })[0]
+            Assert-True ($stop.Frame.line -eq $dapLine['total'] -and $null -ne $total -and $total.value -eq '55') "nik dap shows the locals of the current frame (TOTAL = $($total.value))"
+            $outer = @($stop.Locals | Where-Object { $_.name -match '^outer$' })[0]
+            $inner = Get-DapChild $dap $outer 'INNER'
+            $value = Get-DapChild $dap $inner 'VALUE'
+            Assert-True ($null -ne $value -and $value.value -eq '42') 'nik dap expands nested class instances below the evaluation depth (OUTER.INNER.VALUE = 42)'
+            $innerNames = @()
+            if ($null -ne $inner -and [int]$inner.variablesReference -gt 0) {
+                $innerNames = @((Invoke-DapRequest $dap 'variables' @{ variablesReference = [int]$inner.variablesReference }).body.variables | ForEach-Object { $_.name })
+            }
+            Assert-True (($innerNames -contains 'VALUE') -and -not ($innerNames | Where-Object { $_ -match '^_' })) "nik dap hides internal class fields (fields: $($innerNames -join ', '))"
+            $evalNested = Invoke-DapRequest $dap 'evaluate' @{ expression = 'Outer.Inner.Value'; frameId = $stop.Frame.id; context = 'watch' }
+            Assert-True ($evalNested.success -and $evalNested.body.result -eq '42') 'nik dap evaluates field expressions'
+
+            [void](Invoke-DapRequest $dap 'next' @{ threadId = $stop.ThreadId })
+            $stepStop = Wait-DapEvent $dap 'stopped'
+            $stop = Get-DapStop $dap
+            Assert-True ($stepStop.body.reason -eq 'step' -and $stop.Frame.line -eq $dapLine['afterTotal']) "nik dap steps over a line with next (now at line $($stop.Frame.line))"
+
+            [void](Invoke-DapRequest $dap 'continue' @{ threadId = $stop.ThreadId })
+            if ($dapCanInput) {
+                Assert-True (Wait-DapOutput $dap 'Total: 55') 'nik dap forwards program output while the program runs'
+                $watchRunning = Invoke-DapRequest $dap 'evaluate' @{ expression = 'Line'; context = 'watch' }
+                Assert-True ($null -ne $watchRunning -and -not $watchRunning.success -and $watchRunning.message -match 'pause') 'nik dap refuses watch evaluation while the program runs'
+                $replInput = Invoke-DapRequest $dap 'evaluate' @{ expression = 'Ada'; context = 'repl' }
+                Assert-True ($null -ne $replInput -and $replInput.success) 'nik dap passes a debug console line to the running program as input'
+            }
+            $exited = Wait-DapEvent $dap 'exited'
+            Assert-True ($null -ne $exited -and $exited.body.exitCode -eq 0) 'nik dap reports the exit code of the program (exited 0)'
+            Assert-True ($null -ne (Wait-DapEvent $dap 'terminated')) 'nik dap ends the session with terminated'
+            $out = $dap.Output.ToString()
+            Assert-True ($out -match 'Args: \[' + $dapMode + '\] \[two words\]') "nik dap passes program arguments with spaces (output: $($out.Trim()))"
+            if ($dapCanInput) {
+                Assert-True ($out -match 'Got: Ada') 'the program read the line typed into the debug console'
+            }
+            $disc = Invoke-DapRequest $dap 'disconnect'
+            Assert-True ($null -ne $disc -and $disc.success) 'nik dap answers disconnect'
+        } finally {
+            $dapExit = Stop-DapSession $dap
+        }
+        Assert-True ($dapExit -eq 0) "nik dap exits with code 0 after disconnect (got $dapExit)"
+
+        # Session 2: running without debugging ignores breakpoints and never stops
+        $dap = Start-DapSession -NikHomeDir $CandidateLspHome -ProjectPath $DapAppDir
+        try {
+            [void](Invoke-DapRequest $dap 'initialize' @{ adapterID = 'nik'; linesStartAt1 = $true; columnsStartAt1 = $true })
+            $launchSeq = Send-DapRequest $dap 'launch' @{ cwd = $DapAppDir; noDebug = $true; stopOnEntry = $true; args = @('plain') }
+            [void](Wait-DapEvent $dap 'initialized')
+            $bps = Invoke-DapRequest $dap 'setBreakpoints' @{ source = @{ path = $DapAppPas }; breakpoints = @(@{ line = $dapLine['loop'] }) }
+            Assert-True (-not $bps.body.breakpoints[0].verified -and $bps.body.breakpoints[0].message -match 'without debugging') 'nik dap marks breakpoints as ignored when running without debugging'
+            [void](Invoke-DapRequest $dap 'setExceptionBreakpoints' @{ filters = @('raised') })
+            [void](Invoke-DapRequest $dap 'configurationDone')
+            [void](Wait-DapMessage $dap { param($m) $m.type -eq 'response' -and $m.request_seq -eq $launchSeq })
+            $exited = Wait-DapEvent $dap 'exited'
+            $stoppedNoDebug = @($dap.Queue | Where-Object { $_.type -eq 'event' -and $_.event -eq 'stopped' })
+            Assert-True ($null -ne $exited -and $exited.body.exitCode -eq 0 -and $stoppedNoDebug.Count -eq 0 -and $dap.Output.ToString() -match 'Total: 55') 'nik dap runs the program to the end without stopping when noDebug is set'
+            [void](Wait-DapEvent $dap 'terminated')
+            [void](Invoke-DapRequest $dap 'disconnect')
+        } finally {
+            $dapExit = Stop-DapSession $dap
+        }
+        Assert-True ($dapExit -eq 0) "nik dap exits with code 0 after a noDebug session (got $dapExit)"
+
+        # Session 3: a program file the debugger cannot load ends the session instead of hanging
+        $DapBogusExe = Join-Path $DapAppDir 'not-a-program.exe'
+        'this is not an executable' | Set-Content -Path $DapBogusExe -Encoding UTF8
+        $dap = Start-DapSession -NikHomeDir $CandidateLspHome -ProjectPath $DapAppDir
+        try {
+            [void](Invoke-DapRequest $dap 'initialize' @{ adapterID = 'nik'; linesStartAt1 = $true; columnsStartAt1 = $true })
+            $launchSeq = Send-DapRequest $dap 'launch' @{ cwd = $DapAppDir; program = $DapBogusExe }
+            [void](Wait-DapEvent $dap 'initialized' 10000)
+            [void](Invoke-DapRequest $dap 'configurationDone')
+            $launch = Wait-DapMessage $dap { param($m) $m.type -eq 'response' -and $m.request_seq -eq $launchSeq }
+            $bogusEnd = if ($null -ne $launch -and $launch.success) { Wait-DapEvent $dap 'terminated' 20000 } else { $launch }
+            Assert-True ($null -ne $bogusEnd) 'nik dap ends the session when the program cannot be started (launch error or terminated)'
+            [void](Invoke-DapRequest $dap 'disconnect')
+        } finally {
+            $dapExit = Stop-DapSession $dap
+        }
+        Assert-True ($dapExit -eq 0) "nik dap exits with code 0 after a failed start (got $dapExit)"
+    } else {
+        Write-Host " [SKIP] nik dap end-to-end sessions need a real Free Pascal SDK" -ForegroundColor Yellow
+    }
+
+    # -------------------------------------------------------------------------
     # build.ps1 defaults
     # -------------------------------------------------------------------------
     Write-Host "`n==> Testing build.ps1 defaults (release staging directory)..." -ForegroundColor Cyan
