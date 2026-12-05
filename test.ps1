@@ -2414,6 +2414,12 @@ end.
             Assert-True (-not [regex]::IsMatch($rawSrc, $spec.Forbidden, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) "Protocol unit $($spec.Folder)/$($pf.Name) respects layer dependency boundary"
         }
     }
+    # A UTF-8 byte order mark switches Free Pascal to {$codepage utf8} for that one unit.
+    $bomUnits = @(Get-ChildItem -Path ([System.IO.Path]::Combine($RepoRoot, 'src')) -Filter '*.pas' -File -Recurse | Where-Object {
+        $head = [System.IO.File]::ReadAllBytes($_.FullName) | Select-Object -First 3
+        $head.Count -eq 3 -and $head[0] -eq 0xEF -and $head[1] -eq 0xBB -and $head[2] -eq 0xBF
+    } | ForEach-Object { $_.Name })
+    Assert-True ($bomUnits.Count -eq 0) "Pascal units under src/ have no UTF-8 byte order mark (found: $($bomUnits -join ', '))"
 
     Write-Host "`n==> Running 'nik lsp' Language Server end-to-end tests..." -ForegroundColor Cyan
     $lspHelp = Invoke-Nik -NikHome $TestHome -Arguments @('lsp', '--help')

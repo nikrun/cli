@@ -1,4 +1,4 @@
-﻿unit nikrun.lsp.types;
+unit nikrun.lsp.types;
 
 {$mode objfpc}{$H+}
 {$modeswitch advancedrecords}
