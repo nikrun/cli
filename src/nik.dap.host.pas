@@ -473,6 +473,11 @@ function ExceptionStopsTarget(ExceptionType: TDBGExceptionType; BreakOnRaised, N
   MaxStackFrames. Levels 0 means all frames, as DAP defines it. }
 function StackFramesWanted(StartFrame, Levels: Integer): Integer;
 
+{ The exception message as the backend reported it, or '' when it is no message: the LLDB backend
+  (macOS) reads it at a fixed offset of the exception object, which does not fit Free Pascal 3.3.1,
+  and then reports lldb's text for the pointer it found, such as '(char *) 0x0000000000000000'. }
+function CleanExceptionMessage(const Text: string): string;
+
 { Splits program output at the end of its last complete UTF-8 sequence: Rest receives the bytes of a
   character that the next chunk completes. Invalid bytes are never held back. }
 function SplitCompleteUtf8(const Text: string; out Rest: string): string;
@@ -664,6 +669,14 @@ begin
   end;
 end;
 {$pop}
+
+function CleanExceptionMessage(const Text: string): string;
+begin
+  if (Pos('(char *)', Text) = 1) or (Pos('(char * )', Text) = 1) then
+    Result := ''
+  else
+    Result := Text;
+end;
 
 function StackFramesWanted(StartFrame, Levels: Integer): Integer;
 begin
@@ -2470,9 +2483,9 @@ begin
     FHasPendingEventReason := True;
     FPendingStopReason := dsrException;
     FLastExceptionClass := ExceptionClass;
-    FLastExceptionMessage := ExceptionText;
-    if ExceptionText <> '' then
-      FPendingStopText := ExceptionClass + ': ' + ExceptionText
+    FLastExceptionMessage := CleanExceptionMessage(ExceptionText);
+    if FLastExceptionMessage <> '' then
+      FPendingStopText := ExceptionClass + ': ' + FLastExceptionMessage
     else
       FPendingStopText := ExceptionClass;
   end;

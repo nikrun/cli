@@ -60,6 +60,7 @@ type
   TDapHostNoDebugTests = class(TTestCase)
   published
     procedure TestExceptionsStopOnlyWhenDebugging;
+    procedure TestLldbPointerTextIsNoExceptionMessage;
     procedure TestBreakpointsAreUnverifiedWithoutDebugging;
   end;
 
@@ -586,6 +587,14 @@ begin
   AssertFalse('noDebug never stops on a raised exception', ExceptionStopsTarget(deInternal, True, True));
   AssertFalse('noDebug never stops on a crash', ExceptionStopsTarget(deExternal, True, True));
   AssertFalse('noDebug never stops on a run error', ExceptionStopsTarget(deRunError, True, True));
+end;
+
+procedure TDapHostNoDebugTests.TestLldbPointerTextIsNoExceptionMessage;
+begin
+  AssertEquals('probe failure', CleanExceptionMessage('probe failure'));
+  AssertEquals('', CleanExceptionMessage('(char *) 0x0000000000000000'));
+  AssertEquals('', CleanExceptionMessage('(char * ) 0x005c18d0'));
+  AssertEquals('', CleanExceptionMessage(''));
 end;
 
 procedure TDapHostNoDebugTests.TestBreakpointsAreUnverifiedWithoutDebugging;
