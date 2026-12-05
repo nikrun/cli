@@ -35,6 +35,8 @@ type
     FOnLog: TDapLogEvent;
 
     function AllocSeq: Int64;
+    { Writes a message to the client; the log, when there is one, records it. }
+    procedure WriteWire(const Payload: string);
     procedure HandleRawPayload(const Payload: string);
     procedure DispatchRequest(Msg: TDapMessage);
     function HandleInitialize(ArgsObj: TJSONObject): TJSONObject;
@@ -133,6 +135,13 @@ function TDapServer.AllocSeq: Int64;
 begin
   Result := FNextSeq;
   Inc(FNextSeq);
+end;
+
+procedure TDapServer.WriteWire(const Payload: string);
+begin
+  if Assigned(FOnLog) then
+    FOnLog('-> ' + Payload);
+  FTransport.WriteMessage(Payload);
 end;
 
 procedure TDapServer.Log(const LogMsg: string);
@@ -265,7 +274,7 @@ end;
 
 procedure TDapServer.SendEvent(const EventName: string; Body: TJSONObject);
 begin
-  FTransport.WriteMessage(BuildDapEventJson(AllocSeq, EventName, Body));
+  WriteWire(BuildDapEventJson(AllocSeq, EventName, Body));
 end;
 
 procedure TDapServer.SendInitializedEvent;
@@ -410,7 +419,7 @@ begin
           'Unsupported DAP command: ' + Cmd);
     end;
 
-    FTransport.WriteMessage(BuildDapResponseJson(AllocSeq, Msg.Seq, Cmd, BodyObj));
+    WriteWire(BuildDapResponseJson(AllocSeq, Msg.Seq, Cmd, BodyObj));
     BodyObj := nil;
 
     if EmitInitialized then
@@ -424,7 +433,7 @@ begin
     on E: EDapProtocolError do
     begin
       FreeAndNil(BodyObj);
-      FTransport.WriteMessage(BuildDapErrorResponseJson(AllocSeq, Msg.Seq, Cmd, E.Message, E.Code));
+      WriteWire(BuildDapErrorResponseJson(AllocSeq, Msg.Seq, Cmd, E.Message, E.Code));
     end;
     on E: Exception do
     begin
@@ -433,7 +442,7 @@ begin
         ErrorId := DAP_ERR_LAUNCH_FAILED
       else
         ErrorId := DAP_ERR_REQUEST_FAILED;
-      FTransport.WriteMessage(BuildDapErrorResponseJson(AllocSeq, Msg.Seq, Cmd, E.Message, ErrorId));
+      WriteWire(BuildDapErrorResponseJson(AllocSeq, Msg.Seq, Cmd, E.Message, ErrorId));
     end;
   end;
 end;
@@ -447,6 +456,8 @@ var
 begin
   if Trim(Payload) = '' then
     Exit;
+  if Assigned(FOnLog) then
+    FOnLog('<- ' + Payload);
 
   Msg := nil;
   try
@@ -458,7 +469,7 @@ begin
         LogFmt('DAP parse error: %s', [E.Message]);
         // A broken request still gets its answer, or the client would wait for it forever.
         if PeekDapRequest(Payload, BadSeq, BadCommand) then
-          FTransport.WriteMessage(BuildDapErrorResponseJson(AllocSeq, BadSeq, BadCommand, E.Message, E.Code));
+          WriteWire(BuildDapErrorResponseJson(AllocSeq, BadSeq, BadCommand, E.Message, E.Code));
         Exit;
       end;
     end;

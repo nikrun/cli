@@ -19,6 +19,7 @@ type
     procedure TestIdleTickFiresOnEmptyPipe;
     procedure TestMalformedRequestGetsErrorResponse;
     procedure TestFailedRequestKeepsItsOwnErrorCode;
+    procedure TestLogRecordsTheTraffic;
   end;
 
 implementation
@@ -203,6 +204,32 @@ begin
   finally
     Writer.Free;
   end;
+end;
+
+type
+  TLogCollector = class
+  public
+    Lines: TStringList;
+    constructor Create;
+    destructor Destroy; override;
+    procedure Add(const LogMsg: string);
+  end;
+
+constructor TLogCollector.Create;
+begin
+  inherited Create;
+  Lines := TStringList.Create;
+end;
+
+destructor TLogCollector.Destroy;
+begin
+  Lines.Free;
+  inherited Destroy;
+end;
+
+procedure TLogCollector.Add(const LogMsg: string);
+begin
+  Lines.Add(LogMsg);
 end;
 
 procedure WriteRawFrame(Stream: TStream; const Payload: string);
@@ -555,6 +582,50 @@ begin
       TJSONObject(Msg.Body).Objects['error'].Integers['id']);
   finally
     FreeDapMessageList(OutMsgs);
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
+procedure TDapServerLifecycleTests.TestLogRecordsTheTraffic;
+var
+  InStream, OutStream: TMemoryStream;
+  Transport: TRpcStreamTransport;
+  Server: TMockDapServer;
+  Collector: TLogCollector;
+  I: Integer;
+  SawRequest, SawResponse: Boolean;
+begin
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  Collector := TLogCollector.Create;
+  try
+    WriteReqFrame(InStream, 1, 'initialize');
+    WriteReqFrame(InStream, 2, 'disconnect');
+    InStream.Position := 0;
+
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
+    Server := TMockDapServer.Create(Transport, True);
+    try
+      Server.OnLog := @Collector.Add;
+      AssertEquals(0, Server.Run);
+    finally
+      Server.Free;
+    end;
+
+    SawRequest := False;
+    SawResponse := False;
+    for I := 0 to Collector.Lines.Count - 1 do
+    begin
+      if (Pos('<- ', Collector.Lines[I]) = 1) and (Pos('"initialize"', Collector.Lines[I]) > 0) then
+        SawRequest := True;
+      if (Pos('-> ', Collector.Lines[I]) = 1) and (Pos('"response"', Collector.Lines[I]) > 0) then
+        SawResponse := True;
+    end;
+    AssertTrue('incoming request logged: ' + Collector.Lines.Text, SawRequest);
+    AssertTrue('outgoing response logged: ' + Collector.Lines.Text, SawResponse);
+  finally
+    Collector.Free;
     OutStream.Free;
     InStream.Free;
   end;
