@@ -59,6 +59,13 @@ type
     procedure TestBreakpointsAreUnverifiedWithoutDebugging;
   end;
 
+  TDapHostOutputTests = class(TTestCase)
+  published
+    procedure TestCompleteTextPassesThrough;
+    procedure TestSplitCharacterWaitsForItsRest;
+    procedure TestInvalidBytesAreNotHeldBack;
+  end;
+
   TDapHostEvaluateTests = class(TTestCase)
   published
     procedure TestPausedProgramEvaluatesExpressions;
@@ -499,8 +506,52 @@ begin
   end;
 end;
 
+function HexBytes(const Text: RawByteString): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to Length(Text) do
+    Result := Result + IntToHex(Ord(Text[I]), 2);
+end;
+
+procedure AssertSplit(const Input, WantText, WantRest: RawByteString);
+var
+  Rest, Got: string;
+begin
+  Got := SplitCompleteUtf8(Input, Rest);
+  TAssert.AssertEquals('text of ' + HexBytes(Input), HexBytes(WantText), HexBytes(Got));
+  TAssert.AssertEquals('rest of ' + HexBytes(Input), HexBytes(WantRest), HexBytes(Rest));
+end;
+
+procedure TDapHostOutputTests.TestCompleteTextPassesThrough;
+begin
+  AssertSplit('Hello'#13#10, 'Hello'#13#10, '');
+  // "Grüße" and the euro sign: two- and three-byte sequences that end the chunk.
+  AssertSplit('Gr'#$C3#$BC#$C3#$9F'e', 'Gr'#$C3#$BC#$C3#$9F'e', '');
+  AssertSplit(#$E2#$82#$AC, #$E2#$82#$AC, '');
+  AssertSplit('', '', '');
+end;
+
+procedure TDapHostOutputTests.TestSplitCharacterWaitsForItsRest;
+begin
+  AssertSplit('Gr'#$C3, 'Gr', #$C3);
+  AssertSplit(#$C3#$BC'n', #$C3#$BC'n', '');
+  AssertSplit('A'#$E2#$82, 'A', #$E2#$82);
+  AssertSplit(#$F0#$9F#$98, '', #$F0#$9F#$98);
+  AssertSplit(#$F0#$9F#$98#$80, #$F0#$9F#$98#$80, '');
+end;
+
+procedure TDapHostOutputTests.TestInvalidBytesAreNotHeldBack;
+begin
+  // Stray continuation bytes and bytes that start no sequence are passed on, not buffered forever.
+  AssertSplit('x'#$80#$80#$80#$80, 'x'#$80#$80#$80#$80, '');
+  AssertSplit('x'#$FF, 'x'#$FF, '');
+end;
+
 initialization
   RegisterTest(TDapHostRequestTests);
+  RegisterTest(TDapHostOutputTests);
   RegisterTest(TDapHostEvaluateTests);
   RegisterTest(TDapHostNoDebugTests);
   RegisterTest(TDapHostArgumentTests);

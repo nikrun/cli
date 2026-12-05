@@ -344,6 +344,7 @@ type
     FPendingStopText: string;
     FLastErrorMsg: string;
     FOutputQueue: TStringList;
+    FOutputPending: string;
     FOrphans: TNikRequestOrphans;
 
     FOnPaused: TNikPausedEvent;
@@ -360,7 +361,8 @@ type
     function LookupBreakpointId(const Bp: TBaseBreakPoint): Integer;
     function ResolveActiveThreadId: Integer;
     procedure EnqueueOutput(const TextChunk: string);
-    procedure FlushOutputQueue;
+    { Final passes on a character the program left incomplete. }
+    procedure FlushOutputQueue(Final: Boolean = False);
 
     // DebuggerIntf event callbacks
     procedure HandleStateChange(DebuggerObj: TDebuggerIntf; OldState: TDBGState);
@@ -435,6 +437,10 @@ function HitConditionMatches(const Cond: TNikHitCondition; HitCount: Integer): B
 { Whether an exception of the given kind pauses the target: raised Pascal exceptions only with the
   "raised" filter, crashes and run errors always, and nothing when running without debugging. }
 function ExceptionStopsTarget(ExceptionType: TDBGExceptionType; BreakOnRaised, NoDebug: Boolean): Boolean;
+
+{ Splits program output at the end of its last complete UTF-8 sequence: Rest receives the bytes of a
+  character that the next chunk completes. Invalid bytes are never held back. }
+function SplitCompleteUtf8(const Text: string; out Rest: string): string;
 
 type
   TNikEvaluateMode = (nemExpression, nemProgramInput, nemNotPaused);
@@ -596,6 +602,35 @@ begin
   end;
 end;
 {$pop}
+
+function SplitCompleteUtf8(const Text: string; out Rest: string): string;
+var
+  LeadPos, Need: Integer;
+  Lead: Byte;
+begin
+  Rest := '';
+  Result := Text;
+  // The lead byte of the last sequence, at most three continuation bytes before the end.
+  LeadPos := Length(Text);
+  while (LeadPos > 0) and (LeadPos > Length(Text) - 3) and ((Ord(Text[LeadPos]) and $C0) = $80) do
+    Dec(LeadPos);
+  if (LeadPos = 0) or ((Ord(Text[LeadPos]) and $C0) = $80) then
+    Exit;
+  Lead := Ord(Text[LeadPos]);
+  if (Lead and $E0) = $C0 then
+    Need := 2
+  else if (Lead and $F0) = $E0 then
+    Need := 3
+  else if (Lead and $F8) = $F0 then
+    Need := 4
+  else
+    Exit;
+  if LeadPos + Need - 1 > Length(Text) then
+  begin
+    Rest := Copy(Text, LeadPos, MaxInt);
+    Result := Copy(Text, 1, LeadPos - 1);
+  end;
+end;
 
 function EvaluateModeFor(const Context: string; Paused: Boolean): TNikEvaluateMode;
 begin
@@ -1687,17 +1722,21 @@ begin
     FOutputQueue.Add(TextChunk);
 end;
 
-procedure TNikDapHost.FlushOutputQueue;
+procedure TNikDapHost.FlushOutputQueue(Final: Boolean);
 var
   I: Integer;
   Combined: string;
 begin
-  if (FOutputQueue = nil) or (FOutputQueue.Count = 0) then
+  if FOutputQueue = nil then
     Exit;
-  Combined := '';
+  Combined := FOutputPending;
   for I := 0 to FOutputQueue.Count - 1 do
     Combined := Combined + FOutputQueue[I];
   FOutputQueue.Clear;
+  if Final then
+    FOutputPending := ''
+  else
+    Combined := SplitCompleteUtf8(Combined, FOutputPending);
   if (Combined <> '') and Assigned(FOnTargetOutput) then
     FOnTargetOutput(Combined);
 end;
@@ -1774,7 +1813,7 @@ begin
       ErrMsg := FLastErrorMsg;
       if (FDbg.State = dsError) and (ErrMsg = '') then
         ErrMsg := Trim(FDbg.ErrorStateMessage + ' ' + FDbg.ErrorStateInfo);
-      FlushOutputQueue;
+      FlushOutputQueue(True);
       ExitCode := FDbg.ExitCode;
       // A target that failed to start or run reports no exit code of its own.
       if (ErrMsg <> '') and (ExitCode = 0) then
@@ -1967,6 +2006,7 @@ begin
   FPendingStopText := '';
   FLastErrorMsg := '';
   FOutputQueue.Clear;
+  FOutputPending := '';
 
   {$IFDEF DARWIN}
   FDbg := TFpLldbDebugger.Create(ResolveLldbExecutable);
@@ -2155,7 +2195,7 @@ begin
           (GetTickCount64 - StartTick < 3000) do
       PumpDebugger(10);
   end;
-  FlushOutputQueue;
+  FlushOutputQueue(True);
 end;
 
 function TNikDapHost.IsRunningOrPaused: Boolean;
