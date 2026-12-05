@@ -341,6 +341,7 @@ var
   BodyObj: TJSONObject;
   Cmd: string;
   Handled, EmitInitialized: Boolean;
+  ErrorId: Integer;
 begin
   Cmd := Msg.Command;
   BodyObj := nil;
@@ -427,7 +428,11 @@ begin
     on E: Exception do
     begin
       FreeAndNil(BodyObj);
-      FTransport.WriteMessage(BuildDapErrorResponseJson(AllocSeq, Msg.Seq, Cmd, E.Message, DAP_ERR_LAUNCH_FAILED));
+      if (Cmd = 'launch') or (Cmd = 'attach') then
+        ErrorId := DAP_ERR_LAUNCH_FAILED
+      else
+        ErrorId := DAP_ERR_REQUEST_FAILED;
+      FTransport.WriteMessage(BuildDapErrorResponseJson(AllocSeq, Msg.Seq, Cmd, E.Message, ErrorId));
     end;
   end;
 end;
@@ -435,6 +440,8 @@ end;
 procedure TDapServer.HandleRawPayload(const Payload: string);
 var
   Msg: TDapMessage;
+  BadSeq: Int64;
+  BadCommand: string;
 begin
   if Trim(Payload) = '' then
     Exit;
@@ -447,6 +454,9 @@ begin
       on E: ERpcProtocolError do
       begin
         LogFmt('DAP parse error: %s', [E.Message]);
+        // A broken request still gets its answer, or the client would wait for it forever.
+        if PeekDapRequest(Payload, BadSeq, BadCommand) then
+          FTransport.WriteMessage(BuildDapErrorResponseJson(AllocSeq, BadSeq, BadCommand, E.Message, E.Code));
         Exit;
       end;
     end;
@@ -455,6 +465,8 @@ begin
       dmkRequest:  DispatchRequest(Msg);
       dmkResponse: DoClientResponse(Msg);
       dmkEvent:    DoClientEvent(Msg);
+    else
+      LogFmt('DAP message of unknown kind %d ignored', [Ord(Msg.Kind)]);
     end;
   finally
     Msg.Free;

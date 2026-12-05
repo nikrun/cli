@@ -17,6 +17,8 @@ type
     procedure TestRejectsRequestsBeforeInitialize;
     procedure TestFullSessionLifecycleAndMonotonicSeq;
     procedure TestIdleTickFiresOnEmptyPipe;
+    procedure TestMalformedRequestGetsErrorResponse;
+    procedure TestFailedRequestKeepsItsOwnErrorCode;
   end;
 
 implementation
@@ -148,6 +150,8 @@ function TMockDapServer.DoEvaluate(const Args: TDapEvaluateArgs): TDapEvaluateRe
 begin
   if Args.Expression = 'bad' then
     raise EDapProtocolError.Create(DAP_ERR_EVALUATE_FAILED, 'Unknown symbol: bad');
+  if Args.Expression = 'crash' then
+    raise Exception.Create('backend failure');
   Result := Default(TDapEvaluateResult);
   Result.ResultText := '''hello''';
   Result.TypeName := 'AnsiString';
@@ -196,6 +200,18 @@ begin
   Writer := TRpcStreamTransport.Create(nil, Stream, False);
   try
     Writer.WriteMessage(BuildDapRequestJson(Seq, Cmd, Args));
+  finally
+    Writer.Free;
+  end;
+end;
+
+procedure WriteRawFrame(Stream: TStream; const Payload: string);
+var
+  Writer: TRpcStreamTransport;
+begin
+  Writer := TRpcStreamTransport.Create(nil, Stream, False);
+  try
+    Writer.WriteMessage(Payload);
   finally
     Writer.Free;
   end;
@@ -445,6 +461,102 @@ begin
     AssertEquals(1, Transport.Written.Count);
   finally
     Server.Free;
+  end;
+end;
+
+procedure TDapServerLifecycleTests.TestMalformedRequestGetsErrorResponse;
+var
+  InStream, OutStream: TMemoryStream;
+  Transport: TRpcStreamTransport;
+  Server: TMockDapServer;
+  OutMsgs: TFPList;
+  Msg: TDapMessage;
+begin
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  OutMsgs := nil;
+  try
+    WriteRawFrame(InStream, '{"seq":1,"type":"request","command":"initialize","arguments":5}');
+    WriteRawFrame(InStream, '{"seq":2,"type":"request","command":""}');
+    WriteRawFrame(InStream, '{"seq":3,"type":"event","event":""}');
+    WriteReqFrame(InStream, 4, 'disconnect');
+    InStream.Position := 0;
+
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
+    Server := TMockDapServer.Create(Transport, True);
+    try
+      AssertEquals(0, Server.Run);
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    OutMsgs := ReadAllDapMessages(OutStream);
+    AssertEquals('one answer per request, none for the broken event', 3, OutMsgs.Count);
+
+    Msg := TDapMessage(OutMsgs[0]);
+    AssertTrue(Msg.Kind = dmkResponse);
+    AssertEquals(1, Msg.RequestSeq);
+    AssertFalse(Msg.Success);
+    AssertEquals('initialize', Msg.Command);
+    AssertTrue(Pos('arguments', Msg.MessageText) > 0);
+
+    Msg := TDapMessage(OutMsgs[1]);
+    AssertEquals(2, Msg.RequestSeq);
+    AssertFalse(Msg.Success);
+    AssertEquals('a response needs a command name', 'unknown', Msg.Command);
+
+    Msg := TDapMessage(OutMsgs[2]);
+    AssertEquals(4, Msg.RequestSeq);
+    AssertTrue(Msg.Success);
+  finally
+    FreeDapMessageList(OutMsgs);
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
+procedure TDapServerLifecycleTests.TestFailedRequestKeepsItsOwnErrorCode;
+var
+  InStream, OutStream: TMemoryStream;
+  Transport: TRpcStreamTransport;
+  Server: TMockDapServer;
+  OutMsgs: TFPList;
+  Msg: TDapMessage;
+  I: Integer;
+begin
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  OutMsgs := nil;
+  try
+    WriteReqFrame(InStream, 1, 'initialize');
+    WriteReqFrame(InStream, 2, 'evaluate', TJSONObject.Create(['expression', 'crash']));
+    WriteReqFrame(InStream, 3, 'disconnect');
+    InStream.Position := 0;
+
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
+    Server := TMockDapServer.Create(Transport, True);
+    try
+      AssertEquals(0, Server.Run);
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    OutMsgs := ReadAllDapMessages(OutStream);
+    Msg := nil;
+    for I := 0 to OutMsgs.Count - 1 do
+      if (TDapMessage(OutMsgs[I]).Kind = dmkResponse) and (TDapMessage(OutMsgs[I]).RequestSeq = 2) then
+        Msg := TDapMessage(OutMsgs[I]);
+    AssertNotNull('evaluate is answered', Msg);
+    AssertFalse(Msg.Success);
+    AssertEquals('backend failure', Msg.MessageText);
+    AssertEquals('not reported as a launch failure', DAP_ERR_REQUEST_FAILED,
+      TJSONObject(Msg.Body).Objects['error'].Integers['id']);
+  finally
+    FreeDapMessageList(OutMsgs);
+    OutStream.Free;
+    InStream.Free;
   end;
 end;
 

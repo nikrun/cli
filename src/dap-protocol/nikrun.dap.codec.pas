@@ -9,6 +9,9 @@ uses
 
 { Envelope parsing & serialization }
 function ParseDapMessage(const Payload: string): TDapMessage;
+{ Reads seq and command of a request that ParseDapMessage rejected, so it can still be answered.
+  False when the payload is no request with a usable seq. An empty command becomes 'unknown'. }
+function PeekDapRequest(const Payload: string; out Seq: Int64; out Command: string): Boolean;
 function BuildDapResponseJson(Seq, RequestSeq: Int64; const Command: string;
   Body: TJSONObject = nil): string;
 function BuildDapErrorResponseJson(Seq, RequestSeq: Int64; const Command, ErrMessage: string;
@@ -60,6 +63,38 @@ function EncodeBreakpointEventBody(const Reason: string; const Bp: TDapBreakpoin
 implementation
 
 { Envelope parsing & serialization }
+
+function PeekDapRequest(const Payload: string; out Seq: Int64; out Command: string): Boolean;
+var
+  Raw, SeqData: TJSONData;
+  Obj: TJSONObject;
+begin
+  Result := False;
+  Seq := 0;
+  Command := '';
+  try
+    Raw := GetJSON(Payload);
+  except
+    Exit;
+  end;
+  try
+    if (Raw = nil) or (Raw.JSONType <> jtObject) then
+      Exit;
+    Obj := TJSONObject(Raw);
+    if JsonGetStr(Obj, 'type') <> 'request' then
+      Exit;
+    SeqData := Obj.Find('seq');
+    if (SeqData = nil) or (SeqData.JSONType <> jtNumber) or (SeqData.AsInt64 < 1) then
+      Exit;
+    Seq := SeqData.AsInt64;
+    Command := JsonGetStr(Obj, 'command');
+    if Command = '' then
+      Command := 'unknown';
+    Result := True;
+  finally
+    Raw.Free;
+  end;
+end;
 
 function ParseDapMessage(const Payload: string): TDapMessage;
 var

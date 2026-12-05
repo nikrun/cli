@@ -17,6 +17,7 @@ const
   DAP_ERR_INVALID_ARGS        = 1005;
   DAP_ERR_LAUNCH_FAILED       = 1006;
   DAP_ERR_EVALUATE_FAILED     = 1007;
+  DAP_ERR_REQUEST_FAILED      = 1008;
 
 type
   EDapError = ERpcError;
