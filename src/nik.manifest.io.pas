@@ -18,7 +18,7 @@ implementation
 
 uses
   nik.types, nik.paths, nik.fs, nik.yaml, nik.sdk.config, nik.pkg.semver, nik.pkg.spec,
-  nik.manifest.schema;
+  nik.manifest.schema, nik.manifest.kind;
 
 type
   TOverlayScope = (osRoot, osTest, osTarget, osProfile, osTemplateRoot, osTemplateSub);
@@ -912,7 +912,7 @@ begin
   end;
 
   ReadOptStr(AMap, 'name', AContextPrefix, AManifestPath, False, AOverlay.HasName, AOverlay.Name);
-  if AOverlay.HasName and (not IsValidManifestName(AKind, AOverlay.Name)) then
+  if AOverlay.HasName and (not ArtifactKindOf(AKind).IsValidName(AOverlay.Name)) then
     RaiseManifestError(AManifestPath, AMap.Find('name').Line,
       Format('Invalid ''%s.name'' ''%s'': use a plain name without path separators, ''..'', '':'' or wildcard characters.',
         [AContextPrefix, AOverlay.Name]));
@@ -930,7 +930,7 @@ begin
   Sub := AMap.Find('entry');
   if Sub <> nil then
   begin
-    if AKind = mkPackage then
+    if not ArtifactKindOf(AKind).AllowsKey('entry') then
       RaiseManifestError(AManifestPath, Sub.Line,
         '''package'' defines a source unit package without a binary and cannot specify ''entry'' (use ''program'' for an executable or ''library'' for a shared library).');
     AOverlay.HasEntry := True;
@@ -941,7 +941,7 @@ begin
   Sub := AMap.Find('output');
   if Sub <> nil then
   begin
-    if AKind = mkPackage then
+    if not ArtifactKindOf(AKind).AllowsKey('output') then
       RaiseManifestError(AManifestPath, Sub.Line,
         '''package'' defines a source unit package without a binary and cannot specify ''output'' (use ''program'' for an executable or ''library'' for a shared library).');
     AOverlay.HasOutput := True;
@@ -987,7 +987,7 @@ begin
   Sec := AMap.Find('windows');
   if Sec <> nil then
   begin
-    if AKind = mkPackage then
+    if not ArtifactKindOf(AKind).AllowsKey('windows') then
       RaiseManifestError(AManifestPath, Sec.Line,
         '''package'' compiles into other projects without a binary of its own and cannot specify ''windows'' (use ''program'' or ''library'').');
     ParseWindowsSection(Sec, AContextPrefix + '.windows', AManifestPath, AOverlay.Windows);
@@ -1084,6 +1084,7 @@ var
   VerInt, I: Integer;
   Entry: TYamlKeyValue;
   FoundArtifactKey: string;
+  ArtifactKind: TArtifactKindClass;
 begin
   Result := Default(TParsedManifest);
   Result.ManifestPath := AManifestPath;
@@ -1111,7 +1112,7 @@ begin
     for I := 0 to Root.EntryCount - 1 do
     begin
       Entry := Root.GetEntry(I);
-      if (Entry.Key = 'program') or (Entry.Key = 'library') or (Entry.Key = 'package') then
+      if FindArtifactKind(Entry.Key, ArtifactKind) then
       begin
         if FoundArtifactKey <> '' then
           RaiseManifestError(AManifestPath, Entry.KeyLine,
@@ -1120,12 +1121,7 @@ begin
         FoundArtifactKey := Entry.Key;
         ArtifactNode := Entry.Value;
         Result.RootLine := Entry.KeyLine;
-        if Entry.Key = 'program' then
-          Result.Kind := mkProgram
-        else if Entry.Key = 'library' then
-          Result.Kind := mkLibrary
-        else
-          Result.Kind := mkPackage;
+        Result.Kind := ArtifactKind.Kind;
       end;
     end;
 

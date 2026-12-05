@@ -55,7 +55,7 @@ procedure DiscardCompiledNikManifest(const AUnitOutputDir: string);
 implementation
 
 uses
-  Classes, nik.fs, nik.paths, nik.compiler, nik.gen.manifest, nik.gen.winres;
+  Classes, nik.fs, nik.paths, nik.compiler, nik.gen.manifest, nik.gen.winres, nik.manifest.kind;
 
 const
   WINDOWS_RC_FILE = 'windows.rc';
@@ -408,7 +408,7 @@ var
 begin
   Result := Default(TGeneratedFiles);
   Result.Dir := AGenDir;
-  if AManifest.Kind = mkPackage then
+  if not ArtifactKindOf(AManifest.Kind).ProducesBinary then
     Exit;
 
   Result.Generated := True;

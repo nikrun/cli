@@ -169,7 +169,7 @@ implementation
 uses
   StrUtils, nik.platform, nik.paths, nik.fs, nik.process, nik.sdk.manager,
   nik.test.discovery, nik.test.runner, nik.compiler,
-  nik.manifest.io, nik.manifest.resolve, nik.project, nik.gen,
+  nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project, nik.gen,
   nik.pkg.types, nik.pkg.resolve, nikrun.lsp.utf16;
 
 function SameFilePathNative(const A, B: string): Boolean;
@@ -556,7 +556,8 @@ begin
   try
     Parsed := ParseManifestText(AText, AManifestPath, ProjDir);
     ResolveManifestConfig(Parsed, EffProfile, GetHostCpu, GetHostOs,
-      (Parsed.Kind = mkPackage) and Parsed.HasTest, Parsed.Kind <> mkPackage);
+      (not ArtifactKindOf(Parsed.Kind).ProducesBinary) and Parsed.HasTest,
+      ArtifactKindOf(Parsed.Kind).ProducesBinary);
     Result := True;
   except
     on E: Exception do
@@ -612,7 +613,7 @@ begin
       AContext.HasManifest := True;
       AContext.ManifestKind := Parsed.Kind;
 
-      ForTestFlag := AForTest or ((Parsed.Kind = mkPackage) and Parsed.HasTest);
+      ForTestFlag := AForTest or ((not ArtifactKindOf(Parsed.Kind).ProducesBinary) and Parsed.HasTest);
 
       // The manifest and SDK resolution of 'nik build' / 'nik test', but never installing an SDK
       TargetOpts := Default(TProjectTargetOptions);
@@ -1264,7 +1265,7 @@ var
 begin
   Target := Default(TNikProjectCheckTarget);
   Reason := '';
-  if Context.ManifestKind <> mkPackage then
+  if ArtifactKindOf(Context.ManifestKind).ProducesBinary then
   begin
     // The resolution leaves the entry empty when nik.yaml names none or a missing file
     Target.EntryPath := Context.CompileSpec.EntryPath;

@@ -19,11 +19,6 @@ type
     procedure TestDeriveRejectsTextWithoutVersionPrefix;
   end;
 
-  TManifestNameTests = class(TTestCase)
-  published
-    procedure TestManifestNameRules;
-  end;
-
 implementation
 
 procedure AssertVersion(const AMsg: string; const AActual: TWindowsVersion; A, B, C, D: Word);
@@ -119,24 +114,6 @@ begin
   AssertVersion('reset', V, 0, 0, 0, 0);
 end;
 
-procedure TManifestNameTests.TestManifestNameRules;
-begin
-  AssertTrue('program name with dash', IsValidManifestName(mkProgram, 'my-app'));
-  AssertTrue('program name with dot', IsValidManifestName(mkProgram, 'Acme.Tools'));
-  AssertTrue('program name with space', IsValidManifestName(mkProgram, 'my app'));
-  AssertFalse('empty program name', IsValidManifestName(mkProgram, ''));
-  AssertFalse('program name with traversal', IsValidManifestName(mkProgram, '../../x'));
-  AssertFalse('program name with slash', IsValidManifestName(mkProgram, 'a/b'));
-  AssertFalse('library name with backslash', IsValidManifestName(mkLibrary, 'a\b'));
-  AssertFalse('library name with drive colon', IsValidManifestName(mkLibrary, 'C:x'));
-  AssertFalse('library name with wildcard', IsValidManifestName(mkLibrary, 'lib*'));
-  AssertTrue('package name', IsValidManifestName(mkPackage, 'my-pkg'));
-  AssertTrue('package name with owner prefix', IsValidManifestName(mkPackage, 'owner/pkg'));
-  AssertFalse('package name with traversal', IsValidManifestName(mkPackage, '../pkg'));
-  AssertFalse('rooted package name', IsValidManifestName(mkPackage, '/abs/pkg'));
-end;
-
 initialization
   RegisterTest(TWindowsVersionTests);
-  RegisterTest(TManifestNameTests);
 end.

@@ -26,7 +26,7 @@ function ResolveManifestProfile(const AManifest: TParsedManifest;
 implementation
 
 uses
-  nik.types, nik.paths;
+  nik.types, nik.paths, nik.manifest.kind;
 
 procedure AppendUniqueString(var ATarget: TStringArray; const AValue: string; ACaseInsensitive: Boolean);
 var
@@ -302,7 +302,7 @@ begin
         AvailList := AvailList + ', ' + AManifest.Profiles[I].Name;
     RaiseManifestError(AManifest.ManifestPath, AManifest.RootLine,
       Format('Profile ''%s'' is not defined in ''%s.profiles'' (available: %s).',
-        [EffProfile, ManifestKindToString(AManifest.Kind), AvailList]));
+        [EffProfile, ArtifactKindOf(AManifest.Kind).Name, AvailList]));
   end;
 
   Result := -1;
@@ -378,7 +378,6 @@ begin
       Manifest.Profiles[ProfileIdx].Overlay.Toolchain.Target, Result);
 end;
 
-{$push}{$warn 6018 off}
 function ResolveManifestConfig(const AManifest: TParsedManifest;
   const AProfileName, ATargetCpu, ATargetOs: string;
   AForTest, ARequireEntry, ARequireToolchain: Boolean): TResolvedManifest;
@@ -490,35 +489,8 @@ begin
     Result.Output := '';
   end
   else
-  begin
-    case Result.Kind of
-      mkProgram:
-        begin
-          if ARequireEntry and (Trim(Result.Entry) = '') then
-            RaiseManifestError(AManifest.ManifestPath, AManifest.RootLine,
-              Format('Missing required ''program.entry'' (e.g. src/main.pas) for profile ''%s''.',
-                [Result.ProfileName]));
-          if Trim(Result.Output) = '' then
-            Result.Output := '.nik/bin/' + Result.ProjectName;
-        end;
-      mkLibrary:
-        begin
-          if ARequireEntry and (Trim(Result.Entry) = '') then
-            RaiseManifestError(AManifest.ManifestPath, AManifest.RootLine,
-              '''library'' requires ''entry'' (builds a native .dll/.so/.dylib). Did you mean ''package'' for a Pascal unit package?');
-          if Trim(Result.Output) = '' then
-            Result.Output := '.nik/bin/' + Result.ProjectName;
-        end;
-      mkPackage:
-        begin
-          // Source unit package: no binary entry or output
-          Result.Entry := '';
-          Result.Output := '';
-        end;
-    else
-      raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(Result.Kind)]);
-    end;
-  end;
+    ArtifactKindOf(Result.Kind).FinalizeEntryAndOutput(Result, AManifest.ManifestPath, AManifest.RootLine,
+      ARequireEntry);
 
   if (Result.Windows.ManifestFile <> '') and
      ((Result.Windows.ExecutionLevel <> '') or (Result.Windows.DpiAwareness <> '') or
@@ -526,12 +498,11 @@ begin
     RaiseManifestError(AManifest.ManifestPath, AManifest.RootLine,
       '''windows.manifest.file'' embeds a hand-written manifest and cannot be combined with other ''windows.manifest'' keys (check the targets and profile overlays).');
 
-  if ARequireToolchain and (Result.Kind <> mkPackage) and (Trim(Result.FpcSpec) = '') then
+  if ARequireToolchain and ArtifactKindOf(Result.Kind).ProducesBinary and (Trim(Result.FpcSpec) = '') then
     RaiseManifestError(AManifest.ManifestPath, AManifest.RootLine,
       Format('Missing required ''%s.toolchain.fpc'' (e.g. ''3.2.2'' or ''3.3.1'').',
-        [ManifestKindToString(Result.Kind)]));
+        [ArtifactKindOf(Result.Kind).Name]));
 end;
-{$pop}
 
 function ResolveManifestProfile(const AManifest: TParsedManifest;
   const AProfileName: string;

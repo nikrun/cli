@@ -161,7 +161,7 @@ function ShownDiagnosticsOfFile(Reports: TFPList; const ProjectTargets: TNikFile
 implementation
 
 uses
-  nik.process, nik.version, nik.manifest.types;
+  nik.process, nik.version, nik.manifest.types, nik.manifest.kind;
 
 { TNikDocDiagReport }
 
@@ -700,7 +700,7 @@ end;
 function TNikPascalLspServer.ProjectCheckContext(out Context: TNikWorkspaceContext): Boolean;
 begin
   // A package is checked as 'nik test' compiles it: in the test configuration
-  if FWorkspace.ManifestKind = mkPackage then
+  if not ArtifactKindOf(FWorkspace.ManifestKind).ProducesBinary then
   begin
     Result := EnsureTestWorkspace;
     Context := FTestWorkspace;

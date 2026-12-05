@@ -101,7 +101,7 @@ implementation
 
 uses
   nik.platform, nik.paths, nik.log, nik.sdk.config, nik.sdk.manager,
-  nik.manifest.io, nik.manifest.resolve, nik.compiler, nik.pkg.semver, nik.pkg.lock, nik.pkg.resolve, nik.gen;
+  nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler, nik.pkg.semver, nik.pkg.lock, nik.pkg.resolve, nik.gen;
 
 function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
 var
@@ -304,14 +304,7 @@ function ResolveTargetArtifactKind(ARole: TProjectTargetRole; AManifestKind: TMa
 begin
   case ARole of
     ptrMainArtifact:
-      case AManifestKind of
-        mkProgram: Result := cakExecutable;
-        mkLibrary: Result := cakSharedLibrary;
-        mkPackage:
-          raise ENikError.Create('Cannot determine binary artifact kind for a source-only ''package'' manifest.');
-      else
-        raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(AManifestKind)]);
-      end;
+      Result := ArtifactKindOf(AManifestKind).BinaryArtifact;
     ptrTestRunner:
       Result := cakExecutable;
   else
@@ -604,7 +597,7 @@ begin
   begin
     if Trim(AOptions.UnpinnedFpcVersion) = '' then
       raise ENikError.CreateFmt('%s:%d: Missing required ''%s.toolchain.fpc'' (e.g. ''3.2.2'' or ''3.3.1'').',
-        [AParsed.ManifestPath, AParsed.RootLine, ManifestKindToString(AParsed.Kind)]);
+        [AParsed.ManifestPath, AParsed.RootLine, ArtifactKindOf(AParsed.Kind).Name]);
     Result.FpcSpec := Trim(AOptions.UnpinnedFpcVersion);
   end;
   ASdk := ResolveProjectSdk(Result.FpcSpec, Result.TargetSpec, AOptions.AutoInstallSdk, AOptions.Offline,
@@ -695,7 +688,7 @@ begin
   ManifestFile := FindManifestFile(AOptions.ManifestOverride);
   ParsedManifest := LoadManifestFile(ManifestFile);
 
-  if (AOptions.Role = ptrMainArtifact) and (ParsedManifest.Kind = mkPackage) then
+  if (AOptions.Role = ptrMainArtifact) and not ArtifactKindOf(ParsedManifest.Kind).ProducesBinary then
     raise ENikError.CreateFmt(
       '%s:%d: ''package'' defines a source unit package without a binary target (build a consuming ''program'' or ''library'' instead).',
       [ParsedManifest.ManifestPath, ParsedManifest.RootLine]);

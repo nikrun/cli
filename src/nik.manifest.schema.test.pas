@@ -15,7 +15,6 @@ type
     procedure TestEveryScopeHasDistinctKeys;
     procedure TestReaderAcceptsEveryBuildKey;
     procedure TestReaderRejectsKeyOutsideTheTable;
-    procedure TestPackageRejectsBinaryKeys;
   end;
 
 implementation
@@ -67,15 +66,6 @@ begin
     on E: ENikError do
       AssertTrue(E.Message, Pos('did you mean ''smartLink''', E.Message) > 0);
   end;
-end;
-
-procedure TManifestSchemaTests.TestPackageRejectsBinaryKeys;
-begin
-  AssertFalse(ManifestKeyAllowedForKind('entry', mkPackage));
-  AssertFalse(ManifestKeyAllowedForKind('output', mkPackage));
-  AssertFalse(ManifestKeyAllowedForKind('windows', mkPackage));
-  AssertTrue(ManifestKeyAllowedForKind('build', mkPackage));
-  AssertTrue(ManifestKeyAllowedForKind('entry', mkProgram));
 end;
 
 initialization

@@ -22,18 +22,63 @@ type
     constructor Create;
   end;
 
-{ Pascal identifier used for the generated program or unit: a CamelCase form of the project name
-  that is never a reserved word and, for libraries and packages, never a standard unit name. }
-function DeriveStarterIdentifier(AKind: TManifestKind; const AProjectName: string): string;
+  { What 'nik init' writes for one artifact kind: the starter source file and its Pascal identifier.
+    The classes have no state; StarterFor gives the one of a kind. }
+  TStarter = class
+  public
+    { The option of 'nik init' that selects the kind. }
+    class function Flag: string; virtual; abstract;
+    { Pascal identifier of the generated program or unit: a CamelCase form of the project name that is
+      never a reserved word and, where MayHideStandardUnit, never a standard unit name. }
+    class function Identifier(const ProjectName: string): string;
+    { File name of the starter source in src/. }
+    class function SourceFileName(const PasIdent: string): string; virtual;
+    { The starter source in the given mode ('' for objfpc). }
+    class function Source(const PasIdent, ProjectName, Mode: string): string; virtual; abstract;
+  protected
+    { A library or package unit named like a standard unit would hide it from every `uses` clause. }
+    class function MayHideStandardUnit: Boolean; virtual;
+    { Appended to a name that cannot be used as it is. }
+    class function IdentifierSuffix: string; virtual;
+    { The first line ('program X;'), the mode directive and the blank lines around it. }
+    class function Header(const Keyword, PasIdent, Mode: string): string;
+    { 'Hello from <project>' as the inside of a Pascal string literal. }
+    class function Greeting(const ProjectName: string): string;
+  end;
+
+  TStarterClass = class of TStarter;
+
+  TProgramStarter = class(TStarter)
+  public
+    class function Flag: string; override;
+    class function SourceFileName(const PasIdent: string): string; override;
+    class function Source(const PasIdent, ProjectName, Mode: string): string; override;
+  protected
+    class function MayHideStandardUnit: Boolean; override;
+    class function IdentifierSuffix: string; override;
+  end;
+
+  TLibraryStarter = class(TStarter)
+  public
+    class function Flag: string; override;
+    class function Source(const PasIdent, ProjectName, Mode: string): string; override;
+  end;
+
+  TPackageStarter = class(TStarter)
+  public
+    class function Flag: string; override;
+    class function Source(const PasIdent, ProjectName, Mode: string): string; override;
+  end;
+
+{ The starter of Kind. }
+function StarterFor(Kind: TManifestKind): TStarterClass;
+
 
 { The nik.yaml `nik init` writes: name, entry and FPC version plus the defaults of the template. }
 function RenderInitializedManifestYaml(AKind: TManifestKind;
   const AProjectName, AEntryRelPath, AFpcVersion: string;
   AHasTemplate: Boolean; const ATemplate: TParsedTemplate): string;
 
-{ The starter program, library or unit `nik init` writes. }
-function RenderStarterPascalSource(Kind: TManifestKind;
-  const PasIdent, ProjectName, Mode: string): string;
 
 { Rejects (exit code 2) a template whose build.mode, in the base or in a target or profile, cannot
   compile the project kind: Free Pascal has no libraries or units in the modes iso and extendedpascal. }
@@ -52,6 +97,7 @@ uses
   nik.sdk.config,
   nik.sdk.manager,
   nik.manifest.io,
+  nik.manifest.kind,
   nik.manifest.resolve,
   nik.pkg.types,
   nik.yaml;
@@ -122,20 +168,6 @@ begin
     if UNITS[I] = Lower then
       Exit(True);
   Result := False;
-end;
-
-function DeriveStarterIdentifier(AKind: TManifestKind; const AProjectName: string): string;
-begin
-  Result := SanitizePascalIdentifier(AProjectName);
-  // A reserved word cannot name a program or unit, and a library or package unit named like a
-  // standard unit would hide it from every `uses` clause of the project.
-  if IsReservedPascalWord(Result) or ((AKind <> mkProgram) and IsStandardUnitName(Result)) then
-  begin
-    if AKind = mkProgram then
-      Result := Result + 'App'
-    else
-      Result := Result + 'Unit';
-  end;
 end;
 
 function FormatYamlScalar(const S: string; AForceQuote: Boolean = False): string;
@@ -417,7 +449,7 @@ var
   Base: TManifestOverlay;
   I: Integer;
 begin
-  RootKey := ManifestKindToString(AKind);
+  RootKey := ArtifactKindOf(AKind).Name;
   if AHasTemplate then
     Base := ATemplate.Base
   else
@@ -445,7 +477,7 @@ begin
     if Base.HasAuthors and (Length(Base.Authors) > 0) then
       Lines.Add('  authors: ' + FormatYamlInlineList(Base.Authors));
 
-    if AKind <> mkPackage then
+    if ArtifactKindOf(AKind).ProducesBinary then
       Lines.Add('  entry: ' + FormatYamlScalar(AEntryRelPath));
 
     Lines.Add('');
@@ -506,66 +538,131 @@ begin
     Result := Result + '{$H+}';
 end;
 
-{$push}{$warn 6018 off}
-function RenderStarterPascalSource(Kind: TManifestKind;
-  const PasIdent, ProjectName, Mode: string): string;
-var
-  ModeDir, Hello: string;
+{ TStarter }
+
+class function TStarter.Identifier(const ProjectName: string): string;
 begin
-  ModeDir := StarterModeDirective(Mode);
-  Hello := 'Hello from ' + StringReplace(ProjectName, '''', '''''', [rfReplaceAll]);
-
-  case Kind of
-    mkProgram:
-      Result :=
-        'program ' + PasIdent + ';' + LineEnding +
-        LineEnding +
-        ModeDir + LineEnding +
-        LineEnding +
-        'begin' + LineEnding +
-        '  WriteLn(''' + Hello + '!'');' + LineEnding +
-        'end.' + LineEnding;
-    mkLibrary:
-      Result :=
-        'library ' + PasIdent + ';' + LineEnding +
-        LineEnding +
-        ModeDir + LineEnding +
-        LineEnding +
-        'function AddInts(A, B: Int32): Int32; cdecl;' + LineEnding +
-        'begin' + LineEnding +
-        '  AddInts := A + B;' + LineEnding +
-        'end;' + LineEnding +
-        LineEnding +
-        'exports' + LineEnding +
-        '  AddInts;' + LineEnding +
-        LineEnding +
-        'begin' + LineEnding +
-        'end.' + LineEnding;
-    mkPackage:
-      Result :=
-        'unit ' + PasIdent + ';' + LineEnding +
-        LineEnding +
-        ModeDir + LineEnding +
-        LineEnding +
-        'interface' + LineEnding +
-        LineEnding +
-        'function Greeting: string;' + LineEnding +
-        LineEnding +
-        'implementation' + LineEnding +
-        LineEnding +
-        'function Greeting: string;' + LineEnding +
-        'begin' + LineEnding +
-        '  Greeting := ''' + Hello + ''';' + LineEnding +
-        'end;' + LineEnding +
-        LineEnding +
-        'end.' + LineEnding;
-  else
-    raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(Kind)]);
-  end;
+  Result := SanitizePascalIdentifier(ProjectName);
+  if IsReservedPascalWord(Result) or (MayHideStandardUnit and IsStandardUnitName(Result)) then
+    Result := Result + IdentifierSuffix;
 end;
-{$pop}
 
-{$push}{$warn 6018 off}
+class function TStarter.SourceFileName(const PasIdent: string): string;
+begin
+  Result := PasIdent + '.pas';
+end;
+
+class function TStarter.MayHideStandardUnit: Boolean;
+begin
+  Result := True;
+end;
+
+class function TStarter.IdentifierSuffix: string;
+begin
+  Result := 'Unit';
+end;
+
+class function TStarter.Header(const Keyword, PasIdent, Mode: string): string;
+begin
+  Result :=
+    Keyword + ' ' + PasIdent + ';' + LineEnding +
+    LineEnding +
+    StarterModeDirective(Mode) + LineEnding +
+    LineEnding;
+end;
+
+class function TStarter.Greeting(const ProjectName: string): string;
+begin
+  Result := 'Hello from ' + StringReplace(ProjectName, '''', '''''', [rfReplaceAll]);
+end;
+
+{ TProgramStarter }
+
+class function TProgramStarter.Flag: string;
+begin
+  Result := '--program';
+end;
+
+class function TProgramStarter.SourceFileName(const PasIdent: string): string;
+begin
+  Result := 'main.pas';
+end;
+
+class function TProgramStarter.Source(const PasIdent, ProjectName, Mode: string): string;
+begin
+  Result := Header('program', PasIdent, Mode) +
+    'begin' + LineEnding +
+    '  WriteLn(''' + Greeting(ProjectName) + '!'');' + LineEnding +
+    'end.' + LineEnding;
+end;
+
+class function TProgramStarter.MayHideStandardUnit: Boolean;
+begin
+  // A program is no unit: it may share the name of one.
+  Result := False;
+end;
+
+class function TProgramStarter.IdentifierSuffix: string;
+begin
+  Result := 'App';
+end;
+
+{ TLibraryStarter }
+
+class function TLibraryStarter.Flag: string;
+begin
+  Result := '--lib';
+end;
+
+class function TLibraryStarter.Source(const PasIdent, ProjectName, Mode: string): string;
+begin
+  Result := Header('library', PasIdent, Mode) +
+    'function AddInts(A, B: Int32): Int32; cdecl;' + LineEnding +
+    'begin' + LineEnding +
+    '  AddInts := A + B;' + LineEnding +
+    'end;' + LineEnding +
+    LineEnding +
+    'exports' + LineEnding +
+    '  AddInts;' + LineEnding +
+    LineEnding +
+    'begin' + LineEnding +
+    'end.' + LineEnding;
+end;
+
+{ TPackageStarter }
+
+class function TPackageStarter.Flag: string;
+begin
+  Result := '--pkg';
+end;
+
+class function TPackageStarter.Source(const PasIdent, ProjectName, Mode: string): string;
+begin
+  Result := Header('unit', PasIdent, Mode) +
+    'interface' + LineEnding +
+    LineEnding +
+    'function Greeting: string;' + LineEnding +
+    LineEnding +
+    'implementation' + LineEnding +
+    LineEnding +
+    'function Greeting: string;' + LineEnding +
+    'begin' + LineEnding +
+    '  Greeting := ''' + Greeting(ProjectName) + ''';' + LineEnding +
+    'end;' + LineEnding +
+    LineEnding +
+    'end.' + LineEnding;
+end;
+
+const
+  Starters: array[TManifestKind] of TStarterClass = (TProgramStarter, TLibraryStarter, TPackageStarter);
+
+function StarterFor(Kind: TManifestKind): TStarterClass;
+begin
+  if (Ord(Kind) < Ord(Low(TManifestKind))) or (Ord(Kind) > Ord(High(TManifestKind))) then
+    raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(Kind)]);
+  Result := Starters[Kind];
+end;
+
 procedure CheckTemplateModesForKind(Kind: TManifestKind; const Template: TParsedTemplate);
 var
   KindFlag: string;
@@ -586,23 +683,15 @@ var
 var
   I: Integer;
 begin
-  case Kind of
-    mkProgram:
-      Exit;
-    mkLibrary:
-      KindFlag := '--lib';
-    mkPackage:
-      KindFlag := '--pkg';
-  else
-    raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(Kind)]);
-  end;
+  if ArtifactKindOf(Kind).SupportsIsoModes then
+    Exit;
+  KindFlag := StarterFor(Kind).Flag;
   CheckMode(Template.Base.Build, 'build.mode');
   for I := 0 to High(Template.Targets) do
     CheckMode(Template.Targets[I].Overlay.Build, 'targets.' + Template.Targets[I].Name + '.build.mode');
   for I := 0 to High(Template.Profiles) do
     CheckMode(Template.Profiles[I].Overlay.Build, 'profiles.' + Template.Profiles[I].Name + '.build.mode');
 end;
-{$pop}
 
 type
   { A project 'nik init' created. }
@@ -638,7 +727,7 @@ type
 procedure TInitTextReporter.Initialized(const Project: TInitializedProject);
 begin
   WriteSuccess(Format('Initialized %s project ''%s'' (FPC %s) at %s',
-    [ManifestKindToString(Project.Kind), Project.Name, Project.FpcVersion, Project.ManifestPath]));
+    [ArtifactKindOf(Project.Kind).Name, Project.Name, Project.FpcVersion, Project.ManifestPath]));
   if Project.TemplatePath <> '' then
     WriteInfo('Applied template: ' + Project.TemplatePath);
 end;
@@ -662,7 +751,7 @@ begin
     Root.Add('success', True);
     Root.Add('projectDir', Project.ProjectDir);
     Root.Add('manifestPath', Project.ManifestPath);
-    Root.Add('kind', ManifestKindToString(Project.Kind));
+    Root.Add('kind', ArtifactKindOf(Project.Kind).Name);
     Root.Add('name', Project.Name);
     Root.Add('fpcVersion', Project.FpcVersion);
     Root.Add('usedTemplate', Project.TemplatePath <> '');
@@ -751,7 +840,6 @@ begin
     raise ENikError.Create('Cannot combine --program, --lib, and --pkg in a single ''nik init'' command.');
 end;
 
-{$push}{$warn 6018 off}
 function TInitCommand.Execute(Context: TCommandContext): Integer;
 var
   DirArg, NameOverride, FpcOverride, TemplateOverride: string;
@@ -761,6 +849,7 @@ var
   EffMode, EntryRel, StarterPath, GitIgnorePath, YamlText: string;
   Template: TParsedTemplate;
   Validated: TParsedManifest;
+  Starter: TStarterClass;
 
   procedure RecordCreatedFile(const FilePath: string);
   var
@@ -815,7 +904,7 @@ begin
     Project.Name := ExtractFileName(Project.ProjectDir);
   if Trim(Project.Name) = '' then
     Project.Name := 'my-app';
-  if not IsValidManifestName(Project.Kind, Project.Name) then
+  if not ArtifactKindOf(Project.Kind).IsValidName(Project.Name) then
     raise ENikError.CreateFmt(
       'Invalid project name ''%s'': use a plain name without path separators, ''..'', '':'' or wildcard characters (pass --name <NAME> to choose another).',
       [Project.Name]);
@@ -848,33 +937,20 @@ begin
       'Cannot determine Free Pascal version for nik.yaml (no SDK installed in %s and no toolchain.fpc in %s). Run ''nik sdk install 3.2.2'' first or pass ''--fpc <version>''.',
       [GetNikrunSdksDir, GetNikrunTemplateFile]);
 
-  PasIdent := DeriveStarterIdentifier(Project.Kind, Project.Name);
-  case Project.Kind of
-    mkProgram:
-      begin
-        EntryRel := 'src/main.pas';
-        StarterPath := JoinPath(JoinPath(Project.ProjectDir, 'src'), 'main.pas');
-      end;
-    mkLibrary:
-      begin
-        EntryRel := 'src/' + PasIdent + '.pas';
-        StarterPath := JoinPath(JoinPath(Project.ProjectDir, 'src'), PasIdent + '.pas');
-      end;
-    mkPackage:
-      begin
-        EntryRel := '';
-        StarterPath := JoinPath(JoinPath(Project.ProjectDir, 'src'), PasIdent + '.pas');
-      end;
-  else
-    raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(Project.Kind)]);
-  end;
+  Starter := StarterFor(Project.Kind);
+  PasIdent := Starter.Identifier(Project.Name);
+  StarterPath := JoinPath(JoinPath(Project.ProjectDir, 'src'), Starter.SourceFileName(PasIdent));
+  EntryRel := '';
+  if ArtifactKindOf(Project.Kind).ProducesBinary then
+    EntryRel := 'src/' + Starter.SourceFileName(PasIdent);
 
   YamlText := RenderInitializedManifestYaml(Project.Kind, Project.Name, EntryRel, Project.FpcVersion,
     HasTemplate, Template);
 
   // Self-verify generated nik.yaml against strict manifest schema + resolver before writing
   Validated := ParseManifestText(YamlText, Project.ManifestPath, Project.ProjectDir);
-  ResolveManifestConfig(Validated, 'debug', GetHostCpu, GetHostOs, False, Project.Kind <> mkPackage);
+  ResolveManifestConfig(Validated, 'debug', GetHostCpu, GetHostOs, False,
+    ArtifactKindOf(Project.Kind).ProducesBinary);
 
   // Everything is validated: only now touch the file system.
   EnsureDirExists(Project.ProjectDir);
@@ -887,7 +963,7 @@ begin
   if not FileExists(StarterPath) then
   begin
     EnsureDirExists(ExtractFileDir(StarterPath));
-    WriteFileTextUtf8(StarterPath, RenderStarterPascalSource(Project.Kind, PasIdent, Project.Name, EffMode));
+    WriteFileTextUtf8(StarterPath, Starter.Source(PasIdent, Project.Name, EffMode));
     RecordCreatedFile(StarterPath);
   end;
 
@@ -904,6 +980,5 @@ begin
   (Reporter as TInitReporter).Initialized(Project);
   Result := 0;
 end;
-{$pop}
 
 end.

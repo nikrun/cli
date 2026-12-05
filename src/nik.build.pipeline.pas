@@ -87,7 +87,7 @@ function FormatCommandLine(const Exe: string; const Args: TStringArray): string;
 implementation
 
 uses
-  nik.term, nik.cli, nik.paths, nik.log, nik.manifest.types, nik.compiler.types, nik.source;
+  nik.term, nik.cli, nik.paths, nik.log, nik.manifest.types, nik.manifest.kind, nik.compiler.types, nik.source;
 
 function QuoteArgIfNeeded(const Arg: string): string;
 begin
@@ -293,7 +293,7 @@ begin
     Root.Add('durationMs', Res.Compile.DurationMs);
 
     ProjObj := TJSONObject.Create;
-    ProjObj.Add('kind', ManifestKindToString(Res.Manifest.Kind));
+    ProjObj.Add('kind', ArtifactKindOf(Res.Manifest.Kind).Name);
     ProjObj.Add('name', Res.Manifest.ProjectName);
     ProjObj.Add('version', Res.Manifest.ProjectVersion);
     ProjObj.Add('profile', Res.Manifest.ProfileName);

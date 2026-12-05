@@ -193,8 +193,8 @@ function SummaryToJson(const Summary: TTestSummary): TJSONObject;
 implementation
 
 uses
-  Classes, StrUtils, nik.term, nik.cli, nik.paths, nik.platform, nik.manifest.io, nik.manifest.resolve,
-  nik.compiler.types, nik.compiler.diag;
+  Classes, StrUtils, nik.term, nik.cli, nik.paths, nik.platform, nik.manifest.io, nik.manifest.kind,
+  nik.manifest.resolve, nik.compiler.types, nik.compiler.diag;
 
 procedure AppendStr(var Items: TStringArray; const Value: string);
 var
@@ -310,7 +310,7 @@ end;
 function ProjectToJson(const Manifest: TResolvedManifest; const Profile: string): TJSONObject;
 begin
   Result := TJSONObject.Create;
-  Result.Add('kind', ManifestKindToString(Manifest.Kind));
+  Result.Add('kind', ArtifactKindOf(Manifest.Kind).Name);
   Result.Add('name', Manifest.ProjectName);
   Result.Add('profile', Profile);
   Result.Add('manifestPath', Manifest.ManifestPath);

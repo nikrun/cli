@@ -56,7 +56,7 @@ type
 implementation
 
 uses
-  nik.types, nik.term, nik.cli, nik.paths, nik.platform, nik.manifest.types, nik.manifest.io,
+  nik.types, nik.term, nik.cli, nik.paths, nik.platform, nik.manifest.types, nik.manifest.kind, nik.manifest.io,
   nik.manifest.resolve, nik.project, nik.pkg.lock;
 
 const
@@ -148,7 +148,7 @@ begin
 
   Result.ManifestPath := Resolved.ManifestPath;
   Result.ProjectDir := Resolved.ProjectDir;
-  Result.Kind := ManifestKindToString(Resolved.Kind);
+  Result.Kind := ArtifactKindOf(Resolved.Kind).Name;
   Result.Name := Resolved.ProjectName;
   Result.Profiles := ListProfiles(Parsed);
   Result.ActiveProfile := Resolved.ProfileName;

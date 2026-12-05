@@ -56,7 +56,7 @@ uses
   LazFileUtils,
   nikrun.rpc.uri,
   nik.paths, nik.platform, nik.compiler.types,
-  nik.manifest.io, nik.manifest.resolve, nik.project;
+  nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project;
 
 function FindManifestAboveDir(const StartDir: string): string;
 var
@@ -220,10 +220,8 @@ begin
 
       if Trim(Resolved.Output) <> '' then
       begin
-        if Resolved.Kind = mkLibrary then
-          FResolvedProgramPath := ResolveOutputBinaryPath(Resolved.ProjectDir, Resolved.Output, GetHostOs, cakSharedLibrary)
-        else
-          FResolvedProgramPath := ResolveOutputBinaryPath(Resolved.ProjectDir, Resolved.Output, GetHostOs, cakExecutable);
+        FResolvedProgramPath := ResolveOutputBinaryPath(Resolved.ProjectDir, Resolved.Output, GetHostOs,
+          ArtifactKindOf(Resolved.Kind).BinaryArtifact);
       end;
     except
       // Best-effort context resolution: fall back to directory search if manifest has errors.

@@ -17,6 +17,7 @@ type
     procedure TestStarterIdentifiers;
     procedure TestStarterSourceOfEachKind;
     procedure TestStarterSourceModeDirective;
+    procedure TestStarterOfEachKind;
   end;
 
   TInitManifestTests = class(TTestCase)
@@ -54,32 +55,32 @@ uses
 
 procedure TInitStarterTests.TestStarterIdentifiers;
 begin
-  AssertEquals('camel case', 'MyApp', DeriveStarterIdentifier(mkProgram, 'my-app'));
-  AssertEquals('reserved word as program name', 'EndApp', DeriveStarterIdentifier(mkProgram, 'end'));
-  AssertEquals('reserved word as library name', 'UnitUnit', DeriveStarterIdentifier(mkLibrary, 'unit'));
-  AssertEquals('RTL unit name as package unit', 'TypesUnit', DeriveStarterIdentifier(mkPackage, 'types'));
-  AssertEquals('RTL unit name keeps no case', 'MathUnit', DeriveStarterIdentifier(mkPackage, 'Math'));
-  AssertEquals('System as library unit', 'SystemUnit', DeriveStarterIdentifier(mkLibrary, 'System'));
-  AssertEquals('a program may share a unit name', 'Math', DeriveStarterIdentifier(mkProgram, 'math'));
-  AssertEquals('longer names are untouched', 'StrutilsExtra', DeriveStarterIdentifier(mkPackage, 'strutils-extra'));
-  AssertEquals('leading digit', 'Project1stApp', DeriveStarterIdentifier(mkProgram, '1st app'));
-  AssertEquals('dots and blanks separate words', 'AcmeToolsCli', DeriveStarterIdentifier(mkProgram, 'acme.tools cli'));
-  AssertEquals('nothing usable', 'MainProject', DeriveStarterIdentifier(mkProgram, '---'));
+  AssertEquals('camel case', 'MyApp', TProgramStarter.Identifier('my-app'));
+  AssertEquals('reserved word as program name', 'EndApp', TProgramStarter.Identifier('end'));
+  AssertEquals('reserved word as library name', 'UnitUnit', TLibraryStarter.Identifier('unit'));
+  AssertEquals('RTL unit name as package unit', 'TypesUnit', TPackageStarter.Identifier('types'));
+  AssertEquals('RTL unit name keeps no case', 'MathUnit', TPackageStarter.Identifier('Math'));
+  AssertEquals('System as library unit', 'SystemUnit', TLibraryStarter.Identifier('System'));
+  AssertEquals('a program may share a unit name', 'Math', TProgramStarter.Identifier('math'));
+  AssertEquals('longer names are untouched', 'StrutilsExtra', TPackageStarter.Identifier('strutils-extra'));
+  AssertEquals('leading digit', 'Project1stApp', TProgramStarter.Identifier('1st app'));
+  AssertEquals('dots and blanks separate words', 'AcmeToolsCli', TProgramStarter.Identifier('acme.tools cli'));
+  AssertEquals('nothing usable', 'MainProject', TProgramStarter.Identifier('---'));
 end;
 
 procedure TInitStarterTests.TestStarterSourceOfEachKind;
 var
   Source: string;
 begin
-  Source := RenderStarterPascalSource(mkProgram, 'MyApp', 'O''Brien tools', '');
+  Source := TProgramStarter.Source('MyApp', 'O''Brien tools', '');
   AssertTrue('program header: ' + Source, Pos('program MyApp;', Source) = 1);
   AssertTrue('apostrophes in the name are doubled: ' + Source, Pos('''Hello from O''''Brien tools!''', Source) > 0);
 
-  Source := RenderStarterPascalSource(mkLibrary, 'MyLib', 'my-lib', 'objfpc');
+  Source := TLibraryStarter.Source('MyLib', 'my-lib', 'objfpc');
   AssertTrue('library header', Pos('library MyLib;', Source) = 1);
   AssertTrue('exported function', Pos('exports', Source) > 0);
 
-  Source := RenderStarterPascalSource(mkPackage, 'MyUnit', 'my-unit', 'objfpc');
+  Source := TPackageStarter.Source('MyUnit', 'my-unit', 'objfpc');
   AssertTrue('unit header', Pos('unit MyUnit;', Source) = 1);
   AssertTrue('interface section', Pos('interface', Source) > 0);
   AssertTrue('implementation section', Pos('implementation', Source) > 0);
@@ -87,9 +88,22 @@ end;
 
 procedure TInitStarterTests.TestStarterSourceModeDirective;
 begin
-  AssertTrue('default mode', Pos('{$mode objfpc}{$H+}', RenderStarterPascalSource(mkProgram, 'A', 'a', '')) > 0);
-  AssertTrue('delphi gets long strings', Pos('{$mode delphi}{$H+}', RenderStarterPascalSource(mkProgram, 'A', 'a', 'Delphi')) > 0);
-  AssertTrue('tp keeps its strings', Pos('{$mode tp}' + LineEnding, RenderStarterPascalSource(mkProgram, 'A', 'a', ' tp ')) > 0);
+  AssertTrue('default mode', Pos('{$mode objfpc}{$H+}', TProgramStarter.Source('A', 'a', '')) > 0);
+  AssertTrue('delphi gets long strings', Pos('{$mode delphi}{$H+}', TProgramStarter.Source('A', 'a', 'Delphi')) > 0);
+  AssertTrue('tp keeps its strings', Pos('{$mode tp}' + LineEnding, TProgramStarter.Source('A', 'a', ' tp ')) > 0);
+end;
+
+procedure TInitStarterTests.TestStarterOfEachKind;
+begin
+  AssertEquals(TProgramStarter.ClassName, StarterFor(mkProgram).ClassName);
+  AssertEquals(TLibraryStarter.ClassName, StarterFor(mkLibrary).ClassName);
+  AssertEquals(TPackageStarter.ClassName, StarterFor(mkPackage).ClassName);
+  AssertEquals('--program', TProgramStarter.Flag);
+  AssertEquals('--lib', TLibraryStarter.Flag);
+  AssertEquals('--pkg', TPackageStarter.Flag);
+  AssertEquals('a program starts in main.pas', 'main.pas', TProgramStarter.SourceFileName('MyApp'));
+  AssertEquals('MyLib.pas', TLibraryStarter.SourceFileName('MyLib'));
+  AssertEquals('a unit file is named like the unit', 'MyUnit.pas', TPackageStarter.SourceFileName('MyUnit'));
 end;
 
 function ReadBack(const Yaml: string): TParsedManifest;

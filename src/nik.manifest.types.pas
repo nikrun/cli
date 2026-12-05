@@ -328,7 +328,6 @@ type
     Dependencies: TDependencySpecArray;
   end;
 
-function ManifestKindToString(AKind: TManifestKind): string;
 procedure RaiseManifestError(const APath: string; ALine: Integer; const AMsg: string);
 
 type
@@ -343,27 +342,10 @@ function TryParseWindowsVersion(const AText: string; out AVersion: TWindowsVersi
   MAJOR.MINOR.PATCH prefix can be read. }
 function TryDeriveWindowsVersion(const AVersionText: string; out AVersion: TWindowsVersion): Boolean;
 
-{ A program or library name becomes a file name (default output .nik/bin/<name>), so it must be a
-  plain name. A package name may be a relative path like owner/pkg but must not leave its base. }
-function IsValidManifestName(AKind: TManifestKind; const AName: string): Boolean;
-
 implementation
 
 uses
   nik.paths;
-
-{$push}{$warn 6018 off}
-function ManifestKindToString(AKind: TManifestKind): string;
-begin
-  case AKind of
-    mkProgram: Result := 'program';
-    mkLibrary: Result := 'library';
-    mkPackage: Result := 'package';
-  else
-    raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(AKind)]);
-  end;
-end;
-{$pop}
 
 function TryParseWindowsVersion(const AText: string; out AVersion: TWindowsVersion): Boolean;
 var
@@ -464,17 +446,5 @@ begin
   else
     raise ENikError.CreateFmt('%s: %s', [APath, AMsg]);
 end;
-
-{$push}{$warn 6018 off}
-function IsValidManifestName(AKind: TManifestKind; const AName: string): Boolean;
-begin
-  case AKind of
-    mkProgram, mkLibrary: Result := IsSafePathSegment(AName);
-    mkPackage: Result := IsSafeRelativePath(AName) and (AName = Trim(AName));
-  else
-    raise ENikError.CreateFmt('Unsupported TManifestKind ordinal: %d', [Ord(AKind)]);
-  end;
-end;
-{$pop}
 
 end.

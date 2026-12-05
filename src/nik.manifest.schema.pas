@@ -31,10 +31,6 @@ type
 
 function ManifestScopeKeys(Scope: TManifestScope): TStringArray;
 
-{ False for a key the section lists that a manifest of Kind still rejects ('package' builds no binary, so it
-  has no 'entry', 'output' or 'windows'). }
-function ManifestKeyAllowedForKind(const Key: string; Kind: TManifestKind): Boolean;
-
 implementation
 
 uses
@@ -113,10 +109,5 @@ begin
   end;
 end;
 {$pop}
-
-function ManifestKeyAllowedForKind(const Key: string; Kind: TManifestKind): Boolean;
-begin
-  Result := (Kind <> mkPackage) or ((Key <> 'entry') and (Key <> 'output') and (Key <> 'windows'));
-end;
 
 end.

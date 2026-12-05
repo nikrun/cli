@@ -26,6 +26,9 @@ function BuildNikManifestUnitSource(const AManifest: TResolvedManifest; const AV
 
 implementation
 
+uses
+  nik.manifest.kind;
+
 function PascalStringLiteral(const AText: string): string;
 var
   I: Integer;
@@ -127,7 +130,7 @@ begin
   AddLine('interface');
   AddLine('');
   AddLine('const');
-  AddStr('ProjectKind', ManifestKindToString(AManifest.Kind));
+  AddStr('ProjectKind', ArtifactKindOf(AManifest.Kind).Name);
   AddStr('ProjectName', AManifest.ProjectName);
   AddStr('ProjectVersion', VersionText);
   AddInt('ProjectVersionMajor', V[0]);

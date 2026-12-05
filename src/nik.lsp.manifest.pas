@@ -23,7 +23,8 @@ implementation
 
 uses
   nik.types, nik.platform, nik.paths, nik.fs, nik.archive,
-  nik.sdk.config, nik.sdk.manager, nik.pkg.types, nik.pkg.lock, nik.pkg.fetch, nik.manifest.types, nik.manifest.schema;
+  nik.sdk.config, nik.sdk.manager, nik.pkg.types, nik.pkg.lock, nik.pkg.fetch, nik.manifest.types,
+  nik.manifest.schema, nik.manifest.kind;
 
 type
   TYamlCursorRole = (
@@ -1758,6 +1759,7 @@ var
   DocGroup: string;
   I, J, Count: Integer;
   Found: Boolean;
+  RootKind: TArtifactKindClass;
 begin
   Result := nil;
   // Profile names are free; the built-in ones are offered
@@ -1779,7 +1781,7 @@ begin
   Count := 0;
   for I := 0 to High(Keys) do
   begin
-    if (ARootArtifact = 'package') and (not ManifestKeyAllowedForKind(Keys[I], mkPackage)) then
+    if FindArtifactKind(ARootArtifact, RootKind) and not RootKind.AllowsKey(Keys[I]) then
       Continue;
     Found := False;
     for J := 0 to High(Docs) do
