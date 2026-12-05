@@ -113,23 +113,25 @@ var
   Ran: TProcessOutput;
   Lines: TStringList;
 begin
+  // The child reads a file by its relative name instead of printing its directory: on macOS the temporary
+  // directory is reached through the symlink /var, so pwd names it /private/var/...
+  WriteFileTextUtf8(JoinPath(FDir, 'workdir-marker.txt'), 'in the working directory' + LineEnding);
   {$IFDEF WINDOWS}
-  Request := ShellRequest('cd&& echo %NIK_RUNNER_PROBE%');
+  Request := ShellRequest('type workdir-marker.txt&& echo %NIK_RUNNER_PROBE%');
   Request.Environment := TStringArray.Create('NIK_RUNNER_PROBE=probe value',
     'SystemRoot=' + GetEnvironmentVariable('SystemRoot'));
   {$ELSE}
-  Request := ShellRequest('pwd; echo "$NIK_RUNNER_PROBE"');
+  Request := ShellRequest('cat workdir-marker.txt; echo "$NIK_RUNNER_PROBE"');
   Request.Environment := TStringArray.Create('NIK_RUNNER_PROBE=probe value');
   {$ENDIF}
   Request.WorkDir := FDir;
   Ran := ProcessRunner.Run(Request);
-  AssertEquals(0, Ran.ExitCode);
+  AssertEquals(Ran.StdErr, 0, Ran.ExitCode);
   Lines := TStringList.Create;
   try
     Lines.Text := Ran.StdOut;
     AssertEquals(2, Lines.Count);
-    AssertEquals('the working directory', ExpandFileName(ExcludeTrailingPathDelimiter(FDir)),
-      ExpandFileName(Trim(Lines[0])));
+    AssertEquals('the working directory', 'in the working directory', Trim(Lines[0]));
     AssertEquals('the environment', 'probe value', Trim(Lines[1]));
   finally
     Lines.Free;
