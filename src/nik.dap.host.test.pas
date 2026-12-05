@@ -26,6 +26,17 @@ type
     procedure TestAbandonedLocalsStayAliveWhileTheBackendHoldsThem;
   end;
 
+  TDapHostArgumentTests = class(TTestCase)
+  private
+    procedure AssertRoundTrip(const Args: array of string);
+    procedure AssertRejected(const Arg: string);
+  published
+    procedure TestPlainAndSpacedArgumentsSurvive;
+    procedure TestQuotesAndApostrophesSurvive;
+    procedure TestTrailingBackslashSurvives;
+    procedure TestUnrepresentableArgumentsAreRejected;
+  end;
+
   TDapHostNoDebugTests = class(TTestCase)
   published
     procedure TestExceptionsStopOnlyWhenDebugging;
@@ -35,7 +46,8 @@ type
 implementation
 
 uses
-  nik.dap.host;
+  process,
+  nik.types, nik.dap.host;
 
 procedure TDapHostRequestTests.CountCancel(Sender: IDbgDataRequestIntf; Data: TDbgDataRequestEventData);
 begin
@@ -171,6 +183,72 @@ begin
   end;
 end;
 
+procedure TDapHostArgumentTests.AssertRoundTrip(const Args: array of string);
+var
+  Parsed: TStringList;
+  Input: TStringArray;
+  I: Integer;
+begin
+  Input := nil;
+  SetLength(Input, Length(Args));
+  for I := 0 to High(Args) do
+    Input[I] := Args[I];
+  Parsed := TStringList.Create;
+  try
+    // FpDebug splits the argument string with CommandToList before it starts the target.
+    CommandToList(FormatDebuggerArgs(Input), Parsed);
+    AssertEquals('argument count', Length(Args), Parsed.Count);
+    for I := 0 to High(Args) do
+      AssertEquals('argument ' + IntToStr(I), Args[I], Parsed[I]);
+  finally
+    Parsed.Free;
+  end;
+end;
+
+procedure TDapHostArgumentTests.AssertRejected(const Arg: string);
+var
+  Input: TStringArray;
+begin
+  Input := nil;
+  SetLength(Input, 1);
+  Input[0] := Arg;
+  try
+    FormatDebuggerArgs(Input);
+    Fail('expected the argument to be rejected: ' + Arg);
+  except
+    on E: ENikError do
+      AssertTrue('the message names the argument', (Arg = '') or (Pos(Arg, E.Message) > 0));
+  end;
+end;
+
+procedure TDapHostArgumentTests.TestPlainAndSpacedArgumentsSurvive;
+begin
+  AssertRoundTrip(['plain', 'two words', '--flag=value', 'tab'#9'inside']);
+end;
+
+procedure TDapHostArgumentTests.TestQuotesAndApostrophesSurvive;
+begin
+  AssertRoundTrip(['don''t stop', 'it''s', 'next']);
+  {$IFNDEF WINDOWS}
+  AssertRoundTrip(['say "hi"', '"quoted"', 'next']);
+  {$ENDIF}
+end;
+
+procedure TDapHostArgumentTests.TestTrailingBackslashSurvives;
+begin
+  AssertRoundTrip(['C:\path with space\', 'C:\plain\']);
+end;
+
+procedure TDapHostArgumentTests.TestUnrepresentableArgumentsAreRejected;
+begin
+  AssertRejected('');
+  AssertRejected('both '' and "');
+  {$IFDEF WINDOWS}
+  // Windows passes the arguments to CreateProcess without escaping embedded double quotes.
+  AssertRejected('say "hi"');
+  {$ENDIF}
+end;
+
 procedure TDapHostNoDebugTests.TestExceptionsStopOnlyWhenDebugging;
 begin
   AssertTrue('a raised exception stops when the raised filter is on',
@@ -208,4 +286,5 @@ end;
 initialization
   RegisterTest(TDapHostRequestTests);
   RegisterTest(TDapHostNoDebugTests);
+  RegisterTest(TDapHostArgumentTests);
 end.

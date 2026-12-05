@@ -399,6 +399,8 @@ const
   { How long nik dap waits for the backend to deliver threads, call stacks, locals and watches. }
   RequestTimeoutMs = 8000;
 
+{ Joins program arguments into the string the debugger backend splits again with CommandToList.
+  Raises ENikError for an argument that cannot survive that round trip. }
 function FormatDebuggerArgs(const ProgArgs: TStringArray): string;
 
 { Whether an exception of the given kind pauses the target: raised Pascal exceptions only with the
@@ -435,29 +437,31 @@ end;
 
 function FormatDebuggerArgs(const ProgArgs: TStringArray): string;
 var
-  I, J: Integer;
-  Item, Quoted: string;
-  NeedsQuote: Boolean;
+  I: Integer;
+  Item: string;
+  HasDouble, HasSingle, HasSpace: Boolean;
 begin
   Result := '';
   for I := 0 to High(ProgArgs) do
   begin
     Item := ProgArgs[I];
-    NeedsQuote := (Item = '') or (Pos(' ', Item) > 0) or (Pos(#9, Item) > 0) or
-      (Pos('"', Item) > 0);
-    if NeedsQuote then
-    begin
-      Quoted := '"';
-      for J := 1 to Length(Item) do
-      begin
-        if Item[J] = '"' then
-          Quoted := Quoted + '\"'
-        else
-          Quoted := Quoted + Item[J];
-      end;
-      Quoted := Quoted + '"';
-      Item := Quoted;
-    end;
+    if Item = '' then
+      raise ENikError.CreateFmt('Program argument %d is empty: the debugger cannot pass empty arguments.', [I + 1]);
+    HasDouble := Pos('"', Item) > 0;
+    HasSingle := Pos('''', Item) > 0;
+    HasSpace := (Pos(' ', Item) > 0) or (Pos(#9, Item) > 0) or (Pos(#10, Item) > 0) or (Pos(#13, Item) > 0);
+    if HasDouble and HasSingle then
+      raise ENikError.CreateFmt('Program argument "%s" contains both '' and ": the debugger cannot pass it.', [Item]);
+    {$IFDEF WINDOWS}
+    if HasDouble then
+      raise ENikError.CreateFmt('Program argument "%s" contains ": the debugger cannot pass it on Windows.', [Item]);
+    {$ENDIF}
+    // The backend splits the string with CommandToList: it knows no escapes, but ' and " both
+    // quote, so an argument is wrapped in the quote character it does not contain.
+    if HasDouble then
+      Item := '''' + Item + ''''
+    else if HasSingle or HasSpace then
+      Item := '"' + Item + '"';
     if I > 0 then
       Result := Result + ' ';
     Result := Result + Item;
