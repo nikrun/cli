@@ -59,6 +59,14 @@ type
     procedure TestBreakpointsAreUnverifiedWithoutDebugging;
   end;
 
+  TDapHostEvaluateTests = class(TTestCase)
+  published
+    procedure TestPausedProgramEvaluatesExpressions;
+    procedure TestConsoleLineWhileRunningIsProgramInput;
+    procedure TestWatchWhileRunningNeedsPause;
+    procedure TestInputWithoutProgramIsRefused;
+  end;
+
 implementation
 
 uses
@@ -460,8 +468,40 @@ begin
   end;
 end;
 
+procedure TDapHostEvaluateTests.TestPausedProgramEvaluatesExpressions;
+begin
+  AssertTrue(EvaluateModeFor('repl', True) = nemExpression);
+  AssertTrue(EvaluateModeFor('watch', True) = nemExpression);
+  AssertTrue(EvaluateModeFor('hover', True) = nemExpression);
+end;
+
+procedure TDapHostEvaluateTests.TestConsoleLineWhileRunningIsProgramInput;
+begin
+  AssertTrue(EvaluateModeFor('repl', False) = nemProgramInput);
+end;
+
+procedure TDapHostEvaluateTests.TestWatchWhileRunningNeedsPause;
+begin
+  AssertTrue(EvaluateModeFor('watch', False) = nemNotPaused);
+  AssertTrue(EvaluateModeFor('hover', False) = nemNotPaused);
+  AssertTrue(EvaluateModeFor('', False) = nemNotPaused);
+end;
+
+procedure TDapHostEvaluateTests.TestInputWithoutProgramIsRefused;
+var
+  Host: TNikDapHost;
+begin
+  Host := TNikDapHost.Create;
+  try
+    AssertFalse('no program, no input', Host.SendProgramInput('abc' + LineEnding));
+  finally
+    Host.Free;
+  end;
+end;
+
 initialization
   RegisterTest(TDapHostRequestTests);
+  RegisterTest(TDapHostEvaluateTests);
   RegisterTest(TDapHostNoDebugTests);
   RegisterTest(TDapHostArgumentTests);
   RegisterTest(TDapHostBreakpointTests);

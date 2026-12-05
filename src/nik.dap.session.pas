@@ -513,6 +513,21 @@ var
   ErrText: string;
   Item: TDapVariable;
 begin
+  case EvaluateModeFor(Args.Context, FHost.IsPaused) of
+    nemProgramInput:
+      begin
+        if not FHost.SendProgramInput(Args.Expression + LineEnding) then
+          raise EDapProtocolError.Create(DAP_ERR_EVALUATE_FAILED,
+            'The program does not accept input from the debug console.');
+        Exit(Default(TDapEvaluateResult));
+      end;
+    nemNotPaused:
+      raise EDapProtocolError.Create(DAP_ERR_EVALUATE_FAILED,
+        'The program is running: pause it to evaluate expressions.');
+  else
+    ;
+  end;
+
   if Args.HasFrameId then
     FindFrameHandle(Args.FrameId, Tid, FrameIdx)
   else

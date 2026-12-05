@@ -405,6 +405,9 @@ type
 
     function IsRunningOrPaused: Boolean;
     function IsPaused: Boolean;
+    { Writes Text to the standard input of the running program. False when the program does not
+      run or the backend cannot pass input. }
+    function SendProgramInput(const Text: string): Boolean;
 
     property BreakOnExceptions: Boolean read FBreakOnExceptions write FBreakOnExceptions;
     { Run without debugging (DAP launch "noDebug"): no breakpoints, no stop on entry or exceptions. }
@@ -432,6 +435,13 @@ function HitConditionMatches(const Cond: TNikHitCondition; HitCount: Integer): B
 { Whether an exception of the given kind pauses the target: raised Pascal exceptions only with the
   "raised" filter, crashes and run errors always, and nothing when running without debugging. }
 function ExceptionStopsTarget(ExceptionType: TDBGExceptionType; BreakOnRaised, NoDebug: Boolean): Boolean;
+
+type
+  TNikEvaluateMode = (nemExpression, nemProgramInput, nemNotPaused);
+
+{ What an evaluate request does: while the program runs, a line typed into the debug console (context
+  "repl") is the program's next input line; every other evaluation needs a paused program. }
+function EvaluateModeFor(const Context: string; Paused: Boolean): TNikEvaluateMode;
 
 implementation
 
@@ -586,6 +596,16 @@ begin
   end;
 end;
 {$pop}
+
+function EvaluateModeFor(const Context: string; Paused: Boolean): TNikEvaluateMode;
+begin
+  if Paused then
+    Result := nemExpression
+  else if Context = 'repl' then
+    Result := nemProgramInput
+  else
+    Result := nemNotPaused;
+end;
 
 {$IFDEF DARWIN}
 function ResolveLldbExecutable: string;
@@ -2146,6 +2166,13 @@ end;
 function TNikDapHost.IsPaused: Boolean;
 begin
   Result := (FDbg <> nil) and (FDbg.State = dsPause);
+end;
+
+function TNikDapHost.SendProgramInput(const Text: string): Boolean;
+begin
+  Result := (FDbg <> nil) and (FDbg.State = dsRun) and (dcSendConsoleInput in FDbg.Commands);
+  if Result then
+    FDbg.SendConsoleInput(Text);
 end;
 
 procedure TNikDapHost.HandleStateChange(DebuggerObj: TDebuggerIntf; OldState: TDBGState);
