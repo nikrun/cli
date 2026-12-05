@@ -310,6 +310,14 @@ type
     BackendBps: array of TDBGBreakPoint;
     { The binding state last reported to the client, to send "breakpoint" events on change. }
     Reported: array of TValidState;
+    { Hits whose condition held, for conditions nik dap evaluates itself (see HostEvaluatesCondition). }
+    ConditionHits: TDapIntArray;
+  end;
+
+  { A breakpoint of FFileBreakpoints: the file and the breakpoint within it. }
+  TNikBreakpointRef = record
+    FileIdx: Integer;
+    BpIdx: Integer;
   end;
 
   TNikPausedEvent = procedure(Reason: TDapStoppedReason; ThreadId: Integer;
@@ -344,6 +352,8 @@ type
     FPendingStopReason: TDapStoppedReason;
     FHasPendingEventReason: Boolean;
     FPendingHitBpIds: TDapIntArray;
+    { Breakpoints hit with a condition that is checked once the target is paused. }
+    FPendingConditionBps: array of TNikBreakpointRef;
     FPendingStopText: string;
     FLastExceptionClass: string;
     FLastExceptionMessage: string;
@@ -366,6 +376,11 @@ type
     function FindFileBpIndex(const EditorKey: string): Integer;
     procedure ApplyFileBreakpointsToBackend(Idx: Integer);
     function LookupBreakpointId(const Bp: TBaseBreakPoint): Integer;
+    function HostEvaluatesCondition(FileIdx, BpIdx: Integer): Boolean;
+    { Evaluates the conditions of Pending on the paused target and returns HitIds without the
+      breakpoints whose condition or hit condition does not let the target pause. }
+    function FilterHitsByConditions(const Pending: array of TNikBreakpointRef; ThreadId: Integer;
+      const HitIds: TDapIntArray): TDapIntArray;
     function ResolveActiveThreadId: Integer;
     procedure EnqueueOutput(const TextChunk: string);
     { Final passes on a character the program left incomplete. }
@@ -445,6 +460,10 @@ function FormatDebuggerArgs(const ProgArgs: TStringArray): string;
   '<N', '<=N' and '%N' (every N-th hit). Returns False with ErrMsg for anything else. }
 function ParseHitCondition(const Text: string; out Cond: TNikHitCondition; out ErrMsg: string): Boolean;
 function HitConditionMatches(const Cond: TNikHitCondition; HitCount: Integer): Boolean;
+
+{ Whether a breakpoint condition that nik dap evaluated itself lets the target pause: a true Boolean
+  does, and so does a condition that could not be evaluated (ErrText set), so that the user sees it. }
+function ConditionLetsTargetPause(Data: TNikWatchData; const ErrText: string): Boolean;
 
 { Whether an exception of the given kind pauses the target: raised Pascal exceptions only with the
   "raised" filter, crashes and run errors always, and nothing when running without debugging. }
@@ -616,6 +635,19 @@ begin
   end;
 end;
 {$pop}
+
+function ConditionLetsTargetPause(Data: TNikWatchData; const ErrText: string): Boolean;
+begin
+  if ErrText <> '' then
+    Exit(True);
+  Result := (Data <> nil) and (Data.Kind = nwkBool) and SameText(Data.RawText, 'True');
+end;
+
+const
+  { Whether the backend evaluates breakpoint conditions as Pascal. The LLDB backend (macOS) hands them
+    to lldb, which reads them as C: 'I = 7' assigns 7 and always holds. nik dap evaluates them itself
+    there, with FpDebug, once the target is paused. }
+  BackendEvaluatesConditions = {$IFDEF DARWIN}False{$ELSE}True{$ENDIF};
 
 {$push}{$warn 6018 off}
 function ExceptionStopsTarget(ExceptionType: TDBGExceptionType; BreakOnRaised, NoDebug: Boolean): Boolean;
@@ -1842,6 +1874,7 @@ procedure TNikDapHost.PumpAndDrainEvents(TimeoutMs: Cardinal);
 var
   Reason: TDapStoppedReason;
   HitIds: TDapIntArray;
+  PendingConds: array of TNikBreakpointRef;
   StopText, ErrMsg: string;
   ActiveTid, ExitCode: Integer;
 begin
@@ -1862,17 +1895,28 @@ begin
     else
       Reason := FRequestedStopReason;
     HitIds := Copy(FPendingHitBpIds);
+    PendingConds := Copy(FPendingConditionBps);
     StopText := FPendingStopText;
 
     FHasPendingEventReason := False;
     FPendingHitBpIds := nil;
+    FPendingConditionBps := nil;
     FPendingStopText := '';
 
     Inc(FInSyncRequest);
     try
       ActiveTid := ResolveActiveThreadId;
+      if Length(PendingConds) > 0 then
+        HitIds := FilterHitsByConditions(PendingConds, ActiveTid, HitIds);
     finally
       Dec(FInSyncRequest);
+    end;
+
+    // Every breakpoint of this stop had a condition that does not hold: run on without a stop.
+    if (Length(PendingConds) > 0) and (Reason = dsrBreakpoint) and (Length(HitIds) = 0) then
+    begin
+      ContinueExecution;
+      Exit;
     end;
 
     if Assigned(FOnPaused) then
@@ -1929,6 +1973,66 @@ begin
         Exit(FFileBreakpoints[I].AssignedIds[J]);
 end;
 
+function TNikDapHost.HostEvaluatesCondition(FileIdx, BpIdx: Integer): Boolean;
+begin
+  Result := (not BackendEvaluatesConditions) and
+    (Trim(FFileBreakpoints[FileIdx].Specs[BpIdx].Condition) <> '');
+end;
+
+function TNikDapHost.FilterHitsByConditions(const Pending: array of TNikBreakpointRef;
+  ThreadId: Integer; const HitIds: TDapIntArray): TDapIntArray;
+var
+  I, K, N, FileIdx, BpIdx: Integer;
+  Rejected: TDapIntArray;
+  Data: TNikWatchData;
+  ErrText: string;
+  Pauses, IsRejected: Boolean;
+begin
+  Rejected := nil;
+  for I := 0 to High(Pending) do
+  begin
+    FileIdx := Pending[I].FileIdx;
+    BpIdx := Pending[I].BpIdx;
+    // setBreakpoints may have replaced the breakpoints of the file since the hit.
+    if (FileIdx > High(FFileBreakpoints)) or (BpIdx > High(FFileBreakpoints[FileIdx].Specs)) or
+       (BpIdx > High(FFileBreakpoints[FileIdx].ConditionHits)) then
+      Continue;
+    Data := EvaluateWatch(FFileBreakpoints[FileIdx].Specs[BpIdx].Condition, ThreadId, 0, ErrText);
+    try
+      Pauses := ConditionLetsTargetPause(Data, ErrText);
+    finally
+      Data.Free;
+    end;
+    if Pauses then
+    begin
+      Inc(FFileBreakpoints[FileIdx].ConditionHits[BpIdx]);
+      Pauses := HitConditionMatches(FFileBreakpoints[FileIdx].HitConditions[BpIdx],
+        FFileBreakpoints[FileIdx].ConditionHits[BpIdx]);
+    end;
+    if not Pauses then
+    begin
+      N := Length(Rejected);
+      SetLength(Rejected, N + 1);
+      Rejected[N] := FFileBreakpoints[FileIdx].AssignedIds[BpIdx];
+    end;
+  end;
+
+  Result := nil;
+  for I := 0 to High(HitIds) do
+  begin
+    IsRejected := False;
+    for K := 0 to High(Rejected) do
+      if Rejected[K] = HitIds[I] then
+        IsRejected := True;
+    if not IsRejected then
+    begin
+      N := Length(Result);
+      SetLength(Result, N + 1);
+      Result[N] := HitIds[I];
+    end;
+  end;
+end;
+
 procedure TNikDapHost.ApplyFileBreakpointsToBackend(Idx: Integer);
 var
   I: Integer;
@@ -1949,15 +2053,17 @@ begin
   SrcPath := FFileBreakpoints[Idx].DbgSource;
   SetLength(FFileBreakpoints[Idx].BackendBps, Length(FFileBreakpoints[Idx].Specs));
   SetLength(FFileBreakpoints[Idx].Reported, Length(FFileBreakpoints[Idx].Specs));
+  SetLength(FFileBreakpoints[Idx].ConditionHits, Length(FFileBreakpoints[Idx].Specs));
   for I := 0 to High(FFileBreakpoints[Idx].Specs) do
   begin
     FFileBreakpoints[Idx].BackendBps[I] := nil;
     FFileBreakpoints[Idx].Reported[I] := vsUnknown;
+    FFileBreakpoints[Idx].ConditionHits[I] := 0;
     // A breakpoint whose hit condition cannot be honoured is not set at all.
     if FFileBreakpoints[Idx].Problems[I] <> '' then
       Continue;
     BP := FDbg.BreakPoints.Add(SrcPath, FFileBreakpoints[Idx].Specs[I].Line);
-    if Trim(FFileBreakpoints[Idx].Specs[I].Condition) <> '' then
+    if (Trim(FFileBreakpoints[Idx].Specs[I].Condition) <> '') and not HostEvaluatesCondition(Idx, I) then
       BP.Expression := FFileBreakpoints[Idx].Specs[I].Condition;
     // The hit condition is checked in HandleBreakpointHit, which knows more forms than BreakHitCount.
     BP.Enabled := True;
@@ -2080,6 +2186,7 @@ begin
   FTerminatePending := False;
   FHasPendingEventReason := False;
   FPendingHitBpIds := nil;
+  FPendingConditionBps := nil;
   FPendingStopText := '';
   FLastErrorMsg := '';
   FOutputQueue.Clear;
@@ -2184,6 +2291,7 @@ begin
   FStopDeliveredForPause := False;
   FHasPendingEventReason := False;
   FPendingHitBpIds := nil;
+  FPendingConditionBps := nil;
   FPendingStopText := '';
   if StopOnEntry and (not FNoDebug) then
   begin
@@ -2207,6 +2315,7 @@ begin
   FStopDeliveredForPause := False;
   FHasPendingEventReason := False;
   FPendingHitBpIds := nil;
+  FPendingConditionBps := nil;
   FPendingStopText := '';
   FRequestedStopReason := dsrPause;
   FDbg.Run;
@@ -2219,6 +2328,7 @@ begin
   FStopDeliveredForPause := False;
   FHasPendingEventReason := False;
   FPendingHitBpIds := nil;
+  FPendingConditionBps := nil;
   FPendingStopText := '';
   FRequestedStopReason := dsrStep;
   FDbg.StepOver;
@@ -2231,6 +2341,7 @@ begin
   FStopDeliveredForPause := False;
   FHasPendingEventReason := False;
   FPendingHitBpIds := nil;
+  FPendingConditionBps := nil;
   FPendingStopText := '';
   FRequestedStopReason := dsrStep;
   FDbg.StepInto;
@@ -2243,6 +2354,7 @@ begin
   FStopDeliveredForPause := False;
   FHasPendingEventReason := False;
   FPendingHitBpIds := nil;
+  FPendingConditionBps := nil;
   FPendingStopText := '';
   FRequestedStopReason := dsrStep;
   FDbg.StepOut;
@@ -2254,6 +2366,7 @@ begin
     Exit;
   FHasPendingEventReason := False;
   FPendingHitBpIds := nil;
+  FPendingConditionBps := nil;
   FPendingStopText := '';
   FRequestedStopReason := dsrPause;
   FDbg.Pause;
@@ -2321,7 +2434,19 @@ begin
   for I := 0 to High(FFileBreakpoints) do
     for J := 0 to High(FFileBreakpoints[I].BackendBps) do
       if FFileBreakpoints[I].BackendBps[J] = Bp then
-        CanContinue := not HitConditionMatches(FFileBreakpoints[I].HitConditions[J], Bp.HitCount);
+      begin
+        if HostEvaluatesCondition(I, J) then
+        begin
+          // Decided in PumpAndDrainEvents, once the target is paused and can evaluate.
+          CanContinue := False;
+          N := Length(FPendingConditionBps);
+          SetLength(FPendingConditionBps, N + 1);
+          FPendingConditionBps[N].FileIdx := I;
+          FPendingConditionBps[N].BpIdx := J;
+        end
+        else
+          CanContinue := not HitConditionMatches(FFileBreakpoints[I].HitConditions[J], Bp.HitCount);
+      end;
   if CanContinue then
     Exit;
   FHasPendingEventReason := True;

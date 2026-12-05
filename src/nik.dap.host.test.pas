@@ -41,6 +41,7 @@ type
   published
     procedure TestHitConditionForms;
     procedure TestHitConditionRejectsUnknownForms;
+    procedure TestConditionPausesOnlyWhenTrueOrNotEvaluable;
     procedure TestBreakpointsWaitForTheProgramBeforeTheyCountAsVerified;
     procedure TestUnsupportedHitConditionIsReported;
     procedure TestBreakpointWithoutLineIsReported;
@@ -328,6 +329,35 @@ begin
   AssertTrue('the message explains the accepted forms', Pos('>=', ErrMsg) > 0);
   AssertFalse('a zero divisor is rejected', ParseHitCondition('%0', Cond, ErrMsg));
   AssertFalse('a negative count is rejected', ParseHitCondition('-2', Cond, ErrMsg));
+end;
+
+procedure TDapHostBreakpointTests.TestConditionPausesOnlyWhenTrueOrNotEvaluable;
+var
+  Data: TNikWatchData;
+begin
+  Data := TNikWatchData.Create;
+  try
+    Data.CreateBoolValue(1, 1);
+    AssertTrue('a true condition pauses', ConditionLetsTargetPause(Data, ''));
+  finally
+    Data.Free;
+  end;
+  Data := TNikWatchData.Create;
+  try
+    Data.CreateBoolValue(0, 1);
+    AssertFalse('a false condition runs on', ConditionLetsTargetPause(Data, ''));
+  finally
+    Data.Free;
+  end;
+  Data := TNikWatchData.Create;
+  try
+    Data.CreateNumValue(7, True, 4);
+    AssertFalse('a number is no condition that holds', ConditionLetsTargetPause(Data, ''));
+  finally
+    Data.Free;
+  end;
+  AssertTrue('a condition that cannot be evaluated pauses, so the user sees it',
+    ConditionLetsTargetPause(nil, 'Identifier not found'));
 end;
 
 procedure TDapHostBreakpointTests.TestBreakpointsWaitForTheProgramBeforeTheyCountAsVerified;
