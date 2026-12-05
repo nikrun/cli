@@ -11,7 +11,7 @@ unit nik.cmd.tests;
 interface
 
 uses
-  SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.cmd, nik.manifest.types, nik.project,
+  SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.fs, nik.cmd, nik.manifest.types, nik.project,
   nik.test.discovery, nik.test.protocol, nik.test.runner;
 
 type
@@ -27,6 +27,7 @@ type
     FSelected: TTestResultItemArray;
     FBuildRes: TProjectCompileResult;
     FSdkInstalled: Boolean;
+    FCacheLock: IFileLock;
     FCollector: TTestRunCollector;
     procedure SetCollector(Value: TTestRunCollector);
   public
@@ -50,6 +51,9 @@ type
     property BuildRes: TProjectCompileResult read FBuildRes write FBuildRes;
     { True when preparing the build installed the SDK. }
     property SdkInstalled: Boolean read FSdkInstalled write FSdkInstalled;
+    { The lock of the unit cache of the test runner, held until the run is freed: another nik process must not
+      link the runner again while this one still runs it. }
+    property CacheLock: IFileLock read FCacheLock write FCacheLock;
     { The results of the tests that ran; owned by the run, nil before the run. }
     property Collector: TTestRunCollector read FCollector write SetCollector;
   end;
@@ -1050,6 +1054,7 @@ begin
   finally
     State.SdkInstalled := SdkInstalled;
   end;
+  State.CacheLock := Prepared.CacheLock;
   GenerateTestRunnerResource(Prepared.Sdk, Runner.RunnerDir);
   if Prepared.SdkPinWarning <> '' then
   begin

@@ -2285,6 +2285,43 @@ end.
             $sleepFiltered = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $SleepDir, '--json', 'sleep_test.TSleep.TestFast') -AllowFailure -TimeoutSeconds 300
             Assert-True ($sleepFiltered.ExitCode -eq 0 -and @(Get-ChildItem -Path $sleepRunnerDir -Filter '*.txt').Count -eq 0) 'nik test <filter> deletes its test selection file after the run'
 
+            # A second nik test of the project waits while the first one still runs the test runner: linking the
+            # runner again underneath it fails on Windows
+            $holdOutFile = Join-Path $WorkDir 'test-lock-first.out'
+            $holdErrFile = Join-Path $WorkDir 'test-lock-first.err'
+            $waitOutFile = Join-Path $WorkDir 'test-lock-second.out'
+            $waitErrFile = Join-Path $WorkDir 'test-lock-second.err'
+            $holdNik = $null
+            $waitNik = $null
+            try {
+                $holdNik = Start-Process -FilePath $NikExe -ArgumentList (@('--no-color', '--nikrun-home', $TestHome, 'test', '-m', $SleepDir, '--json-stream', '--timeout', '90', 'sleep_test.TSleep.TestHangs') | ForEach-Object { '"' + $_ + '"' }) -RedirectStandardOutput $holdOutFile -RedirectStandardError $holdErrFile -NoNewWindow -PassThru
+                $null = $holdNik.Handle
+                $holdDeadline = (Get-Date).AddSeconds(120)
+                while ((Get-Date) -lt $holdDeadline -and -not $holdNik.HasExited -and -not ((Test-Path $holdOutFile) -and ((Get-Content -Raw $holdOutFile) -match '"event"\s*:\s*"start"'))) {
+                    Start-Sleep -Milliseconds 100
+                }
+                Assert-True (-not $holdNik.HasExited) "the first nik test runs its hanging test (stdout: $(Get-Content -Raw $holdOutFile), stderr: $(Get-Content -Raw $holdErrFile))"
+                $waitNik = Start-Process -FilePath $NikExe -ArgumentList (@('--no-color', '--nikrun-home', $TestHome, 'test', '-m', $SleepDir, '--json', 'sleep_test.TSleep.TestFast') | ForEach-Object { '"' + $_ + '"' }) -RedirectStandardOutput $waitOutFile -RedirectStandardError $waitErrFile -NoNewWindow -PassThru
+                $null = $waitNik.Handle
+                $testLockSeen = $false
+                $waitDeadline = (Get-Date).AddSeconds(60)
+                while ((Get-Date) -lt $waitDeadline -and -not $waitNik.HasExited) {
+                    if ((Test-Path $waitErrFile) -and ((Get-Content -Raw $waitErrFile) -match 'Waiting for another nik')) {
+                        $testLockSeen = $true
+                        break
+                    }
+                    Start-Sleep -Milliseconds 200
+                }
+                Assert-True ($testLockSeen -and -not $waitNik.HasExited -and -not $holdNik.HasExited) "a second nik test of the project waits while the first one runs its tests (exited=$($waitNik.HasExited), stdout: $(Get-Content -Raw $waitOutFile), stderr: $(Get-Content -Raw $waitErrFile))"
+            } finally {
+                if (($null -ne $holdNik) -and -not $holdNik.HasExited) { $holdNik.Kill($true); $null = $holdNik.WaitForExit(10000) }
+            }
+            if (-not $waitNik.WaitForExit(180000)) {
+                $waitNik.Kill($true)
+                throw 'the waiting nik test did not finish after the first one was stopped'
+            }
+            Assert-True ($waitNik.ExitCode -eq 0) "the waiting nik test runs once the first one is gone (stdout: $(Get-Content -Raw $waitOutFile), stderr: $(Get-Content -Raw $waitErrFile))"
+
             if ($IsWin) {
                 # The test process does not outlive nik (job object). nik is killed as soon as its test process
                 # appears (nik is still starting it) and once while the test runs. Only nik's own child counts:

@@ -18,6 +18,7 @@ type
     procedure TestWarningsJson;
     procedure TestSummaryJson;
     procedure TestFiltersAndFlags;
+    procedure TestRunHoldsTheCacheLock;
   end;
 
   { Runs 'nik test' on a project whose tests are only discovered, never compiled. }
@@ -42,8 +43,8 @@ type
 implementation
 
 uses
-  Classes, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.types, nik.paths, nik.fs, nik.test.discovery,
-  nik.test.protocol, nik.cmd.tests, nik.testkit;
+  Classes, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.types, nik.paths, nik.fs, nik.project,
+  nik.test.discovery, nik.test.protocol, nik.cmd.tests, nik.testkit;
 
 function Warning(const FilePath: string; Line: Integer; const Message: string): TTestWarning;
 begin
@@ -148,6 +149,35 @@ begin
     end;
   finally
     Root.Free;
+  end;
+end;
+
+procedure TTestCommandTests.TestRunHoldsTheCacheLock;
+var
+  Dir, LockPath: string;
+  State: TTestRun;
+  Lock, Probe: IFileLock;
+begin
+  Dir := UniqueTempDir('nik-unit-cmd-tests-lock');
+  try
+    State := TTestRun.Create;
+    try
+      // Through a variable: an interface returned straight into the property would live on in a hidden
+      // temporary until the end of this routine and keep the file locked
+      Lock := AcquireUnitCacheLock(JoinPath(Dir, 'test-runner-debug'), 1000, True);
+      LockPath := Lock.LockPath;
+      State.CacheLock := Lock;
+      Lock := nil;
+      Probe := TryLockFile(LockPath);
+      AssertTrue('the run keeps the unit cache locked', Probe = nil);
+    finally
+      State.Free;
+    end;
+    Probe := TryLockFile(LockPath);
+    AssertTrue('the lock ends with the run', Probe <> nil);
+    Probe := nil;
+  finally
+    DeleteDirectoryRecursive(Dir);
   end;
 end;
 
