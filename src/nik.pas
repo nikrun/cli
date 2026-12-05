@@ -26,6 +26,7 @@ uses
   nik.cmd.build,
   nik.cmd.run,
   nik.cmd.tests,
+  nik.cmd.clean,
   nik.cmd.manifest,
   nik.cmd.lsp,
   nik.cmd.dap;
@@ -163,6 +164,7 @@ begin
   Result.AddCommand(TBuildCommand.Create);
   Result.AddCommand(TRunCommand.Create);
   Result.AddCommand(TTestCommand.Create);
+  Result.AddCommand(TCleanCommand.Create);
   Result.AddCommand(TManifestCommand.Create);
   Result.AddCommand(TPkgCommand.Create);
   Result.AddCommand(TSdkCommand.Create);

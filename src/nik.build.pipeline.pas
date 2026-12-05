@@ -95,8 +95,8 @@ function FormatCompilerStatus(const Event: TCompilerEvent; const ProjectDir: str
 implementation
 
 uses
-  nik.term, nik.cli, nik.paths, nik.log, nik.manifest.types, nik.manifest.kind, nik.compiler.types, nik.source,
-  nik.pkg.types, nik.pkg.lock;
+  nik.term, nik.cli, nik.paths, nik.cache, nik.log, nik.manifest.types, nik.manifest.kind,
+  nik.compiler.types, nik.source, nik.pkg.types, nik.pkg.lock;
 
 function QuoteArgIfNeeded(const Arg: string): string;
 begin
@@ -603,6 +603,8 @@ begin
 
   Output.Starting(Prepared);
   Res := ExecuteProjectTarget(Prepared, @Output.CompilerEvent);
+  if Res.Compile.Success and (Opts.Source = '') then
+    MaybeAutoPruneProjectCache(Res.Manifest.ProjectDir);
   Result := Output.Finished(Res, Prepared.Warnings);
   BinaryPath := Res.Compile.Spec.OutputBinaryPath;
   IsProgram := Res.Manifest.Kind = mkProgram;

@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, Classes, Process,
-  nik.types, nik.manifest.types, nik.compiler.types, nik.compiler.diag,
+  nik.types, nik.cache, nik.manifest.types, nik.compiler.types, nik.compiler.diag,
   nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.documents;
 
 type
@@ -25,6 +25,7 @@ type
     CompileSpec: TCompileSpec;
     // Fingerprint of the compiler arguments, as 'nik build' keeps for its unit cache
     ConfigFingerprint: string;
+    CacheSlot: TCacheSlotPaths;
     CacheDir: string;
     // Directories in which 'nik test' looks for test units
     TestRoots: TStringArray;
@@ -347,49 +348,22 @@ begin
   Result := ComputeCompileCacheFingerprint(Prepared);
 end;
 
-procedure PurgeLspCompiledUnits(const ACacheDir: string);
-var
-  SR: TSearchRec;
-  FullItem: string;
-begin
-  if (ACacheDir = '') or (not DirectoryExists(ACacheDir)) then
-    Exit;
-
-  if FindFirst(IncludeTrailingPathDelimiter(ACacheDir) + AllFilesMask, faAnyFile, SR) = 0 then
-  begin
-    try
-      repeat
-        if (SR.Name = '.') or (SR.Name = '..') then
-          Continue;
-        if (SR.Attr and faDirectory) <> 0 then
-          Continue;
-        // Preserve CodeTools probe/cache files inside the shared -lsp cache directory
-        if SameText(SR.Name, 'codetools-config.xml') or
-           SameText(SR.Name, '_nik_ct_probe.pas') or
-           SameText(SR.Name, '.nik-cache-fingerprint') then
-          Continue;
-        FullItem := IncludeTrailingPathDelimiter(ACacheDir) + SR.Name;
-        SysUtils.DeleteFile(FullItem);
-      until FindNext(SR) <> 0;
-    finally
-      FindClose(SR);
-    end;
-  end;
-end;
-
 procedure EnsureFreshLspCompilerCache(const AContext: TNikWorkspaceContext);
 var
-  ExpectedFp, FingerprintPath, ExistingFp: string;
+  UnitsDir, ExpectedFp, FingerprintPath, ExistingFp: string;
 begin
-  if AContext.CacheDir = '' then
+  UnitsDir := AContext.CacheSlot.UnitsDir;
+  if UnitsDir = '' then
+    UnitsDir := AContext.CacheDir;
+  if UnitsDir = '' then
     Exit;
 
   ExpectedFp := AContext.ConfigFingerprint;
   if ExpectedFp = '' then
     ExpectedFp := ComputeLspCacheFingerprint(AContext.CompileSpec);
 
-  EnsureDirExists(AContext.CacheDir);
-  FingerprintPath := JoinPath(AContext.CacheDir, '.nik-cache-fingerprint');
+  EnsureDirExists(UnitsDir);
+  FingerprintPath := JoinPath(UnitsDir, '.nik-cache-fingerprint');
   ExistingFp := '';
   if FileExists(FingerprintPath) then
   begin
@@ -401,14 +375,20 @@ begin
   end;
 
   if ExistingFp = ExpectedFp then
+  begin
+    TouchCacheSlotUsed(AContext.CacheSlot);
     Exit;
+  end;
 
-  PurgeLspCompiledUnits(AContext.CacheDir);
+  if DirectoryExists(UnitsDir) then
+    DeleteDirectoryRecursive(UnitsDir);
+  EnsureDirExists(UnitsDir);
   try
     WriteFileTextUtf8(FingerprintPath, ExpectedFp + LineEnding);
   except
     // Non-fatal if fingerprint metadata cannot be written
   end;
+  TouchCacheSlotUsed(AContext.CacheSlot);
 end;
 
 procedure SyncOpenDocumentsOverlay(const AContext: TNikWorkspaceContext;
@@ -420,10 +400,12 @@ var
   InsideProject, HasLeadingBom: Boolean;
 begin
   AEntries := nil;
-  if AContext.CacheDir = '' then
+  OverlayRoot := AContext.CacheSlot.OverlayDir;
+  if (OverlayRoot = '') and (AContext.CacheDir <> '') then
+    OverlayRoot := JoinPath(AContext.CacheDir, 'overlay');
+  if OverlayRoot = '' then
     Exit;
 
-  OverlayRoot := JoinPath(AContext.CacheDir, 'overlay');
   OutCount := 0;
 
   if (ADocStore <> nil) and (ADocStore.Count > 0) then
@@ -585,6 +567,7 @@ var
   TargetOpts: TProjectTargetOptions;
   PkgOpts: TPackageResolveOptions;
   PkgRes: TPackageResolutionResult;
+  Slot: TCacheSlot;
   Generated: TGeneratedFiles;
   ExtraUnitPaths: TStringArray;
 begin
@@ -630,17 +613,20 @@ begin
       Manifest := ResolveProjectTargetManifest(Parsed, TargetOpts, AContext.Sdk, DummyAutoInstalled);
       AContext.TestRoots := TestDiscoveryRoots(AContext.ProjectDir, Manifest.Entry, Manifest.UnitPaths);
 
-      AContext.CacheDir := JoinPath(
-        JoinPath(JoinPath(AContext.ProjectDir, '.nik'), 'cache'),
-        SanitizeCacheKey(AContext.Sdk.Manifest.SdkId + '-' + AContext.ProfileName + '-lsp' +
-          IfThen(AForTest, '-test', '')));
+      if AForTest then
+        Slot := csLspTest
+      else
+        Slot := csLspBuild;
+      AContext.CacheSlot := ResolveCacheSlotPaths(AContext.ProjectDir, AContext.Sdk.Manifest.SdkId,
+        AContext.ProfileName, Slot);
+      AContext.CacheDir := AContext.CacheSlot.SlotDir;
 
       // The generated unit 'nikmanifest' (never the Windows resource) keeps 'uses nikmanifest' resolvable
       ExtraUnitPaths := nil;
       try
-        Generated := GenerateNikManifestUnit(Manifest, AContext.Sdk, AContext.CacheDir + '-gen');
+        Generated := GenerateNikManifestUnit(Manifest, AContext.Sdk, AContext.CacheSlot.GenDir);
         if Generated.UnitChanged then
-          DiscardCompiledNikManifest(AContext.CacheDir);
+          DiscardCompiledNikManifest(AContext.CacheSlot.UnitsDir);
         if Generated.Generated then
           AppendArg(ExtraUnitPaths, Generated.Dir);
       except
@@ -687,7 +673,7 @@ begin
 
       AContext.CompileSpec := BuildCompileSpecFromManifest(Manifest, AContext.Sdk,
         ResolveSdkFpcCfgPath(AContext.Sdk), PkgRes, cakCheckOnly, False, ExtraUnitPaths);
-      AContext.CompileSpec.UnitOutputDir := AContext.CacheDir;
+      AContext.CompileSpec.UnitOutputDir := AContext.CacheSlot.UnitsDir;
       AContext.ConfigFingerprint := ComputeLspCacheFingerprint(AContext.CompileSpec);
 
       LoadedFromManifest := True;
@@ -1169,6 +1155,7 @@ begin
 
   EnsureDirExists(AContext.CacheDir);
   EnsureFreshLspCompilerCache(AContext);
+  TouchCacheSlotUsed(AContext.CacheSlot);
   SyncOpenDocumentsOverlay(AContext, ADocStore, OverlayEntries);
 
   TargetFile := '';
@@ -1295,14 +1282,18 @@ begin
     Exit;
   end;
 
-  RunnerDir := Context.CacheDir + '-runner';
+  RunnerDir := Context.CacheSlot.RunnerDir;
+  if RunnerDir = '' then
+    RunnerDir := JoinPath(Context.CacheDir, 'runner');
   Target.EntryPath := WriteTestRunnerSources(RunnerDir, Disc.Units, False);
   Target.ExtraUnitDirs := TestRunnerUnitDirs(RunnerDir, Disc.Units);
 end;
 
 function LspProjectCheckCacheDir(const Context: TNikWorkspaceContext): string;
 begin
-  Result := Context.CacheDir + '-project';
+  Result := Context.CacheSlot.ProjectCheckDir;
+  if Result = '' then
+    Result := JoinPath(Context.CacheDir, 'project');
 end;
 
 function BuildLspProjectCheckArgs(const Context: TNikWorkspaceContext; const Target: TNikProjectCheckTarget;
@@ -1344,6 +1335,7 @@ begin
   // The overlay of the checks of the open documents, but units of its own
   EnsureDirExists(Context.CacheDir);
   EnsureFreshLspCompilerCache(Context);
+  TouchCacheSlotUsed(Context.CacheSlot);
   if FreshCache then
     DeleteDirectoryRecursive(LspProjectCheckCacheDir(Context));
   EnsureDirExists(LspProjectCheckCacheDir(Context));

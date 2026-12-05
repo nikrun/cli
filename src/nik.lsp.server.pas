@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, Classes, Process,
-  nik.types, nik.paths, nik.fs, nik.sdk.manager,
+  nik.types, nik.paths, nik.fs, nik.cache, nik.sdk.manager,
   nik.lsp.index, nik.lsp.check, nik.lsp.manifest,
   nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.utf16,
   nikrun.lsp.transport, nikrun.lsp.documents, nikrun.lsp.server;
@@ -43,9 +43,11 @@ type
     FProfileName: string;
     FWorkspaceReady: Boolean;
     FWorkspace: TNikWorkspaceContext;
+    FWorkspaceCacheLock: IFileLock;
     FTestWorkspaceTried: Boolean;
     FTestWorkspaceReady: Boolean;
     FTestWorkspace: TNikWorkspaceContext;
+    FTestWorkspaceCacheLock: IFileLock;
     FIndex: TNikSymbolIndex;
     // Owns the TDocumentHandler instances; HandlerFor asks them in this order
     FHandlers: TFPList;
@@ -380,6 +382,8 @@ var
 begin
   StopSdkIndexRefreshProcess;
   FreeAndNil(FActiveCheck);
+  FWorkspaceCacheLock := nil;
+  FTestWorkspaceCacheLock := nil;
   ClearReports;
   FreeAndNil(FReports);
   FreeAndNil(FIndex);
@@ -750,7 +754,11 @@ begin
     FTestWorkspaceReady := ResolveLspTestWorkspace(DetermineWorkspaceRootDir, FManifestOverride,
       FProfileName, FTestWorkspace, WarnMsg);
     if FTestWorkspaceReady then
+    begin
+      FTestWorkspaceCacheLock := TryAcquireSlotLock(FTestWorkspace.CacheSlot);
       EnsureFreshLspCompilerCache(FTestWorkspace);
+      TouchCacheSlotUsed(FTestWorkspace.CacheSlot);
+    end;
   end;
   Result := FTestWorkspaceReady;
 end;
@@ -1135,11 +1143,17 @@ begin
   FreeAndNil(FActiveCheck);
 
   RootDir := DetermineWorkspaceRootDir;
+  FWorkspaceCacheLock := nil;
+  FTestWorkspaceCacheLock := nil;
   FTestWorkspaceTried := False;
   FTestWorkspaceReady := False;
   FWorkspaceReady := ResolveLspWorkspace(RootDir, FManifestOverride, FProfileName, FWorkspace, WarnMsg);
   if FWorkspaceReady then
+  begin
+    FWorkspaceCacheLock := TryAcquireSlotLock(FWorkspace.CacheSlot);
     EnsureFreshLspCompilerCache(FWorkspace);
+    TouchCacheSlotUsed(FWorkspace.CacheSlot);
+  end;
 
   // Publish or clear diagnostics on nik.yaml (using open editor URI when nik.yaml is open)
   FManifestWorkspaceDiags := nil;

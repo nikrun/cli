@@ -52,7 +52,7 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.platform, nik.project,
+  nik.paths, nik.fs, nik.cache, nik.platform, nik.project,
   nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.documents, nik.testkit;
 
 const
@@ -179,7 +179,7 @@ begin
     // Output locations and linking differ by design; the generated unit lives in another cache directory
     if (Copy(Build[I], 1, 3) = '-FE') or (Copy(Build[I], 1, 3) = '-FU') or (Copy(Build[I], 1, 2) = '-o') or
        (Copy(Build[I], 1, 2) = '-k') or (Build[I] = Main) or
-       ((Copy(Build[I], 1, 3) = '-Fu') and (Pos('-gen', Build[I]) > 0)) then
+       ((Copy(Build[I], 1, 3) = '-Fu') and (Pos(PathDelim + 'gen', Build[I]) > 0)) then
       Continue;
     AssertTrue('check passes ' + Build[I] + ' like the build:' + ArgsText(CheckArgs), IndexOfArg(CheckArgs, Build[I]) >= 0);
   end;
@@ -197,9 +197,9 @@ begin
   Main := ProjectPath('src/main.pas');
   Ctx := ResolveContext;
   CheckArgs := BuildLspCheckArgs(Ctx, Main, Main, nil);
-  AssertTrue('units into the cache:' + ArgsText(CheckArgs), IndexOfArg(CheckArgs, '-FU' + Ctx.CacheDir) >= 0);
-  AssertTrue('link files into the cache:' + ArgsText(CheckArgs), IndexOfArg(CheckArgs, '-FE' + Ctx.CacheDir) >= 0);
-  AssertTrue('separate from the build cache', Pos('-lsp', ExtractFileName(Ctx.CacheDir)) > 0);
+  AssertTrue('units into the cache:' + ArgsText(CheckArgs), IndexOfArg(CheckArgs, '-FU' + Ctx.CacheSlot.UnitsDir) >= 0);
+  AssertTrue('link files into the cache:' + ArgsText(CheckArgs), IndexOfArg(CheckArgs, '-FE' + Ctx.CacheSlot.UnitsDir) >= 0);
+  AssertTrue('separate from the build cache', Pos('lsp-build', ExtractFileName(Ctx.CacheDir)) > 0);
 end;
 
 procedure TLspCheckTests.TestOverlayOfFileOutsideSearchPathsIsNotSearched;
@@ -397,7 +397,7 @@ begin
   AssertTrue('units into a directory of its own next to the language server cache:' + ArgsText(CheckArgs),
     IndexOfArg(CheckArgs, '-FU' + LspProjectCheckCacheDir(Ctx)) >= 0);
   AssertEquals('the arguments of the check of the entry otherwise',
-    StringReplace(ArgsText(BuildLspCheckArgs(Ctx, Main, Main, nil)), Ctx.CacheDir + ' ',
+    StringReplace(ArgsText(BuildLspCheckArgs(Ctx, Main, Main, nil)), Ctx.CacheSlot.UnitsDir + ' ',
       LspProjectCheckCacheDir(Ctx) + ' ', [rfReplaceAll]), ArgsText(CheckArgs));
 end;
 
@@ -479,14 +479,14 @@ begin
   AssertTrue('test workspace resolves', ResolveLspTestWorkspace(FProj, '', 'debug', Ctx, Warning));
   AssertTrue('the package has a target: ' + Reason, ResolveLspProjectCheckTarget(Ctx, Target, Reason));
 
-  // The program of 'nik test', generated next to the cache of the check instead of into the runner of 'nik test'
-  RunnerDir := Ctx.CacheDir + '-runner';
+  // The program of 'nik test', generated inside the lsp-test slot instead of cli-test
+  RunnerDir := Ctx.CacheSlot.RunnerDir;
   AssertEquals(JoinPath(RunnerDir, 'nik_test_runner.pas'), Target.EntryPath);
   RunnerSource := ReadFileTextUtf8(Target.EntryPath);
   AssertTrue('links the test unit: ' + RunnerSource, Pos('lib.test', RunnerSource) > 0);
   AssertTrue('needs no resource without linking: ' + RunnerSource, Pos('{$R ', RunnerSource) = 0);
   AssertFalse('never writes the runner of nik test',
-    DirectoryExists(JoinPath(JoinPath(JoinPath(FProj, '.nik'), 'cache'), 'test-runner-debug')));
+    DirectoryExists(ResolveCacheSlotPaths(FProj, Ctx.Sdk.Manifest.SdkId, 'debug', csCliTest).RunnerDir));
   AssertEquals('test unit and runner directories', 2, Length(Target.ExtraUnitDirs));
   AssertEquals(ProjectPath('src'), Target.ExtraUnitDirs[0]);
   AssertEquals(RunnerDir, Target.ExtraUnitDirs[1]);
@@ -510,7 +510,7 @@ begin
   AssertTrue('test workspace resolves', ResolveLspTestWorkspace(FProj, '', 'debug', Ctx, Warning));
   AssertFalse('nothing to compile', ResolveLspProjectCheckTarget(Ctx, Target, Reason));
   AssertTrue('says why: ' + Reason, Pos('no tests', Reason) > 0);
-  AssertFalse('no runner is written', DirectoryExists(Ctx.CacheDir + '-runner'));
+  AssertFalse('no runner is written', DirectoryExists(Ctx.CacheSlot.RunnerDir));
 end;
 
 procedure TLspCheckTests.TestPackageWithBrokenTestUnitNamesHasNoProjectCheck;

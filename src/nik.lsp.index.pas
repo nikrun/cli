@@ -80,7 +80,7 @@ uses
   CodeToolManager, CodeToolsConfig, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, FindDeclarationTool, IdentCompletionTool,
   DefineTemplates, BasicCodeTools, LinkScanner, SourceChanger,
-  nik.types, nik.paths, nik.fs, nik.sdk.manager;
+  nik.types, nik.paths, nik.fs, nik.cache, nik.sdk.manager;
 
 const
   NIK_WORKSPACE_TEMPLATE_NAME = 'NikrunWorkspace';
@@ -1391,7 +1391,9 @@ begin
     TargetOs    := AContext.Sdk.Manifest.TargetOs;
     TargetCpu   := AContext.Sdk.Manifest.TargetCpu;
     ProjDir     := AContext.ProjectDir;
-    CacheDir    := AContext.CacheDir;
+    CacheDir    := AContext.CacheSlot.CodeToolsDir;
+    if CacheDir = '' then
+      CacheDir := AContext.CacheDir;
     HasSdk      := (CompilerBin <> '') and FileExists(CompilerBin);
 
     CtOpts := LspCodeToolsFpcOptions(AContext);
@@ -1418,7 +1420,7 @@ begin
       AppendUniqueNativePath(ScopeDirs, ProjDir);
       AppendUniqueNativePath(EffUnitPaths, ProjDir);
       AppendUniqueNativePath(EffIncPaths, ProjDir);
-      CacheDir := JoinPath(JoinPath(JoinPath(ProjDir, '.nik'), 'cache'), 'fallback-lsp');
+      CacheDir := LspFallbackCacheDir(ProjDir);
     end;
 
     try

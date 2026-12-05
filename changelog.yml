@@ -2,6 +2,7 @@ changelog:
   - version: 0.5.0
     changes:
       added:
+        - 'Add `nik clean` (`--stale`, `--max-age`, `--dry-run`, `--json`) to remove checkout-local caches under `.nik/cache`, unify the cache layout under `.nik/cache/<sdkId>/<profile>/<cli-build|cli-test|lsp-build|lsp-test>/`, and automatically prune orphaned SDK caches and slots unused for more than 14 days (configurable via `NIKRUN_CACHE_MAX_AGE_DAYS`, throttled to once per 24 hours)'
         - 'Add `--timeout <seconds>` to `nik test`: a test process still running after that time is stopped, the running test is reported as an error and the run fails'
         - 'Add `--json` to `nik sdk uninstall`, which reports the removed SDK and the installed SDKs of the same version and platform that remain'
         - 'Add `nik dap`, a debug adapter for Free Pascal programs that editors such as VS Code talk to over standard input/output or a local TCP port: it starts the debug build of the program from `nik.yaml` with arguments and environment, stops at breakpoints (also with conditions and hit counts such as `>=3` or `%5`) and on raised exceptions (with their class and message), steps through the code, shows the call stack, local variables (records, classes, static and dynamic arrays, sets, pointers, floats in Pascal notation) and nested objects, evaluates expressions, passes lines typed into the debug console to the running program as input and, with `noDebug`, runs the program without stopping (on macOS the program output does not reach the debug console yet and input is not passed on)'

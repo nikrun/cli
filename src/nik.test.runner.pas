@@ -20,8 +20,9 @@ type
     IdsFilePath: string;
   end;
 
-{ Directory holding the SDK-independent generated runner sources for a profile. }
-function GetTestRunnerDir(const AProjectDir, AProfileName: string): string;
+{ Writes the runner program, reporter unit, and unique selection path into RunnerDir. }
+function GenerateTestRunnerInDir(const RunnerDir: string;
+  const Units: TTestUnitInfoArray): TGeneratedRunner;
 
 { True for a test unit the runner links: it declares test classes or registers tests itself. }
 function IsLinkedTestUnit(const TestUnit: TTestUnitInfo): Boolean;
@@ -29,9 +30,6 @@ function IsLinkedTestUnit(const TestUnit: TTestUnitInfo): Boolean;
 { The runner program. Without EmbedResource it does not name the Windows manifest resource, which the
   compiler needs even when it does not link (the language server checks the runner without building it). }
 function BuildRunnerProgramSource(const AUnits: TTestUnitInfoArray; EmbedResource: Boolean = True): string;
-
-function GenerateTestRunner(const AProjectDir, AProfileName: string;
-  const AUnits: TTestUnitInfoArray): TGeneratedRunner;
 
 { Writes the runner program and the reporter unit into RunnerDir, each only when its content changes, and
   returns the path of the program. }
@@ -53,18 +51,12 @@ procedure WriteRunnerIdsFile(const APath: string; const AIds: TStringArray);
 implementation
 
 uses
-  nik.paths, nik.fs, nik.project;
+  nik.paths, nik.fs;
 
 const
   {$I nik.test.reporter.inc}
 
   RUNNER_RESOURCE_BASE = 'nik_test_runner';
-
-function GetTestRunnerDir(const AProjectDir, AProfileName: string): string;
-begin
-  Result := JoinPath(JoinPath(JoinPath(AProjectDir, '.nik'), 'cache'),
-    'test-runner-' + SanitizeCacheKey(AProfileName));
-end;
 
 function IsLinkedTestUnit(const TestUnit: TTestUnitInfo): Boolean;
 begin
@@ -140,12 +132,12 @@ begin
   WriteIfChanged(Result, BuildRunnerProgramSource(Units, EmbedResource));
 end;
 
-function GenerateTestRunner(const AProjectDir, AProfileName: string;
-  const AUnits: TTestUnitInfoArray): TGeneratedRunner;
+function GenerateTestRunnerInDir(const RunnerDir: string;
+  const Units: TTestUnitInfoArray): TGeneratedRunner;
 begin
   Result := Default(TGeneratedRunner);
-  Result.RunnerDir := GetTestRunnerDir(AProjectDir, AProfileName);
-  Result.ProgramPath := WriteTestRunnerSources(Result.RunnerDir, AUnits, True);
+  Result.RunnerDir := ExcludeTrailingPathDelimiter(RunnerDir);
+  Result.ProgramPath := WriteTestRunnerSources(Result.RunnerDir, Units, True);
   Result.ReporterPath := JoinPath(Result.RunnerDir, 'nikrun_test_reporter.pas');
   // One selection file per run: parallel filtered runs (Test Explorer and terminal) must not share it
   Result.IdsFilePath := JoinPath(Result.RunnerDir, 'ids-' + NewGuidText + '.txt');

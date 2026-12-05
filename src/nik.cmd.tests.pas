@@ -11,8 +11,8 @@ unit nik.cmd.tests;
 interface
 
 uses
-  SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.fs, nik.cmd, nik.manifest.types, nik.compiler.diag, nik.project,
-  nik.test.discovery, nik.test.protocol, nik.test.runner;
+  SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.fs, nik.cache, nik.cmd, nik.manifest.types,
+  nik.compiler.diag, nik.project, nik.test.discovery, nik.test.protocol, nik.test.runner;
 
 type
   { The state of one 'nik test' run, read by the reporters. }
@@ -176,9 +176,12 @@ type
   private
     FFilters: TStringArray;
     FSelectedIds: TStringArray;
+    FBuiltRunner: TGeneratedRunner;
     function Output: TTestReporter;
     procedure ReadOptions(Context: TCommandContext);
     procedure LoadDiscovery(Context: TCommandContext);
+    procedure PrepareTestRunnerEntry(const Sdk: TInstalledSdk; const SlotPaths: TCacheSlotPaths;
+      out EntryPath: string; out ExtraUnitPaths: TStringArray);
     { Builds the generated runner; Runner is its program. }
     procedure BuildRunner(Context: TCommandContext; out Runner: TGeneratedRunner);
     { Runs the built runner and returns the exit code of nik test. }
@@ -1048,6 +1051,18 @@ begin
   State.Selected := Selected;
 end;
 
+procedure TTestCommand.PrepareTestRunnerEntry(const Sdk: TInstalledSdk; const SlotPaths: TCacheSlotPaths;
+  out EntryPath: string; out ExtraUnitPaths: TStringArray);
+var
+  State: TTestRun;
+begin
+  State := Output.Run;
+  FBuiltRunner := GenerateTestRunnerInDir(SlotPaths.RunnerDir, State.Disc.Units);
+  GenerateTestRunnerResource(Sdk, FBuiltRunner.RunnerDir);
+  EntryPath := FBuiltRunner.ProgramPath;
+  ExtraUnitPaths := TestRunnerUnitDirs(FBuiltRunner.RunnerDir, State.Disc.Units);
+end;
+
 procedure TTestCommand.BuildRunner(Context: TCommandContext; out Runner: TGeneratedRunner);
 var
   State: TTestRun;
@@ -1056,14 +1071,13 @@ var
   SdkInstalled: Boolean;
 begin
   State := Output.Run;
-  Runner := GenerateTestRunner(State.TestManifest.ProjectDir, State.Profile, State.Disc.Units);
+  FBuiltRunner := Default(TGeneratedRunner);
 
   TargetOpts := Default(TProjectTargetOptions);
   TargetOpts.Role := ptrTestRunner;
   TargetOpts.ManifestOverride := Context.FlagString('manifest');
   TargetOpts.ProfileName := State.Profile;
-  TargetOpts.EntryOverride := Runner.ProgramPath;
-  TargetOpts.ExtraUnitPaths := TestRunnerUnitDirs(Runner.RunnerDir, State.Disc.Units);
+  TargetOpts.PrepareEntry := @PrepareTestRunnerEntry;
   TargetOpts.Clean := Context.FlagBool('clean');
   TargetOpts.BuildVersion := Context.FlagString('build-version');
   TargetOpts.Locked := Context.FlagBool('locked');
@@ -1078,7 +1092,7 @@ begin
     State.SdkInstalled := SdkInstalled;
   end;
   State.CacheLock := Prepared.CacheLock;
-  GenerateTestRunnerResource(Prepared.Sdk, Runner.RunnerDir);
+  Runner := FBuiltRunner;
   if Prepared.SdkPinWarning <> '' then
   begin
     State.AddManifestWarning(Prepared.Manifest.ManifestPath, Prepared.SdkPinWarning);
@@ -1195,6 +1209,8 @@ begin
   BuildRunner(Context, Runner);
   if not Output.Run.BuildRes.Compile.Success then
     Exit(Output.BuildFailed);
+
+  MaybeAutoPruneProjectCache(Output.Run.BuildRes.Manifest.ProjectDir);
 
   if Context.FlagBool('no-run') then
   begin

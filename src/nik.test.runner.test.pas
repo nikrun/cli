@@ -148,8 +148,8 @@ begin
   // Two filtered runs at the same time (Test Explorer and terminal) must not share the selection file
   Root := UniqueTempDir('nik-runner-ids');
   try
-    First := GenerateTestRunner(Root, 'debug', nil);
-    Second := GenerateTestRunner(Root, 'debug', nil);
+    First := GenerateTestRunnerInDir(Root + PathDelim + 'runner', nil);
+    Second := GenerateTestRunnerInDir(Root + PathDelim + 'runner', nil);
     AssertTrue('ids files differ: ' + First.IdsFilePath, First.IdsFilePath <> Second.IdsFilePath);
     AssertEquals('ids file in the runner directory', First.RunnerDir,
       ExcludeTrailingPathDelimiter(ExtractFileDir(First.IdsFilePath)));
@@ -169,7 +169,7 @@ begin
   Expected := NormalizeLineEnds(ReadFileTextUtf8(REPORTER_SOURCE));
   Root := UniqueTempDir('nik-runner-reporter');
   try
-    Runner := GenerateTestRunner(Root, 'debug', nil);
+    Runner := GenerateTestRunnerInDir(Root + PathDelim + 'runner', nil);
     AssertTrue('src/nik.test.reporter.inc is out of date, run scripts/embed-test-reporter.ps1',
       Expected = NormalizeLineEnds(ReadFileTextUtf8(Runner.ReporterPath)));
   finally
@@ -223,7 +223,6 @@ begin
     AssertEquals(Dir + PathDelim + 'nik_test_runner.pas', ProgramPath);
     AssertEquals(BuildRunnerProgramSource(nil, False), ReadFileTextUtf8(ProgramPath));
     AssertTrue('the reporter unit', FileExists(Dir + PathDelim + 'nikrun_test_reporter.pas'));
-    AssertFalse('no other runner directory', DirectoryExists(GetTestRunnerDir(Root, 'debug')));
 
     // Unchanged content keeps the file (and its time stamp) for the unit cache. The time is moved
     // back by an hour on the clock: subtracting from the packed DOS value can give an invalid

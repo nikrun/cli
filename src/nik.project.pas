@@ -5,10 +5,14 @@ unit nik.project;
 interface
 
 uses
-  SysUtils, nik.types, nik.fs, nik.manifest.types, nik.compiler.types, nik.compiler.diag, nik.pkg.types;
+  SysUtils, nik.types, nik.fs, nik.cache, nik.manifest.types, nik.compiler.types, nik.compiler.diag, nik.pkg.types;
 
 type
   TProjectTargetRole = (ptrMainArtifact, ptrTestRunner);
+
+  { Callback to materialize a generated entry (e.g. test runner) under the slot lock. }
+  TPrepareTargetEntryProc = procedure(const Sdk: TInstalledSdk; const SlotPaths: TCacheSlotPaths;
+    out EntryPath: string; out ExtraUnitPaths: TStringArray) of object;
 
   TProjectTargetOptions = record
     ManifestOverride: string;
@@ -17,6 +21,7 @@ type
     EntryOverride: string;
     OutputOverride: string;
     ExtraUnitPaths: TStringArray;
+    PrepareEntry: TPrepareTargetEntryProc;
     Clean: Boolean;
     Locked: Boolean;
     Offline: Boolean;
@@ -105,51 +110,14 @@ uses
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler, nik.pkg.semver, nik.pkg.lock, nik.pkg.resolve, nik.gen;
 
 function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
-var
-  LockPath: string;
-  Started: QWord;
-  Announced: Boolean;
 begin
-  LockPath := ExcludeTrailingPathDelimiter(UnitOutputDir) + '.lock';
-  Started := GetTickCount64;
-  Announced := False;
-  repeat
-    Result := TryLockFile(LockPath);
-    if Result <> nil then
-      Exit;
-    if Int64(GetTickCount64 - Started) >= TimeoutMs then
-      raise ENikError.CreateFmt('Gave up after %d s waiting for another nik process that uses the unit cache %s ' +
-        '(lock file %s).', [TimeoutMs div 1000, ExcludeTrailingPathDelimiter(UnitOutputDir), LockPath]);
-    if (not Quiet) and (not Announced) then
-    begin
-      // A note goes to stderr at once: a caller watching it must see the message while nik waits
-      LogNote(Format('Waiting for another nik process that uses the unit cache %s (up to %d min)...',
-        [ExcludeTrailingPathDelimiter(UnitOutputDir), TimeoutMs div 60000]));
-      Announced := True;
-    end;
-    Sleep(200);
-  until False;
+  Result := AcquireSlotLock(ExcludeTrailingPathDelimiter(UnitOutputDir) + '.lock',
+    ExcludeTrailingPathDelimiter(UnitOutputDir), TimeoutMs, Quiet);
 end;
 
 function SanitizeCacheKey(const ARaw: string): string;
-var
-  I: Integer;
-  Ch: Char;
 begin
-  Result := '';
-  for I := 1 to Length(ARaw) do
-  begin
-    Ch := ARaw[I];
-    if ((Ch >= 'A') and (Ch <= 'Z')) or
-       ((Ch >= 'a') and (Ch <= 'z')) or
-       ((Ch >= '0') and (Ch <= '9')) or
-       (Ch = '-') or (Ch = '_') or (Ch = '.') then
-      Result := Result + Ch
-    else
-      Result := Result + '_';
-  end;
-  if Result = '' then
-    Result := 'default';
+  Result := nik.cache.SanitizeCacheKey(ARaw);
 end;
 
 procedure AppendUniquePath(var APaths: TStringArray; const APath: string);
@@ -316,15 +284,14 @@ end;
 
 function ResolveUnitOutputDir(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk): string;
 var
-  CacheKey: string;
+  Slot: TCacheSlot;
 begin
-  CacheKey := ASdk.Manifest.SdkId + '-' + AManifest.ProfileName;
   if AManifest.ForTest then
-    CacheKey := CacheKey + '-test';
-
-  Result := JoinPath(
-    JoinPath(JoinPath(AManifest.ProjectDir, '.nik'), 'cache'),
-    SanitizeCacheKey(CacheKey));
+    Slot := csCliTest
+  else
+    Slot := csCliBuild;
+  Result := ResolveCacheSlotPaths(AManifest.ProjectDir, ASdk.Manifest.SdkId,
+    AManifest.ProfileName, Slot).UnitsDir;
 end;
 
 function BuildCompileSpecFromManifest(const AManifest: TResolvedManifest;
@@ -404,19 +371,18 @@ begin
   Result.LibraryPaths := EffLibPaths;
   Result.ObjectPaths := EffObjPaths;
 
+  Result.UnitOutputDir := ResolveUnitOutputDir(AManifest, ASdk);
+
   Result.OutputBinaryPath := '';
   if (AManifest.ForTest) and (Trim(AManifest.Output) = '') and (AArtifactKind = cakExecutable) then
     // Test binaries live next to their units inside the checkout-local test cache
     Result.OutputBinaryPath := ResolveOutputBinaryPath(
-      JoinPath(JoinPath(AManifest.ProjectDir, '.nik'), 'cache'),
-      SanitizeCacheKey(ASdk.Manifest.SdkId + '-' + AManifest.ProfileName + '-test') + '/' +
-        SanitizeCacheKey(StringReplace(AManifest.ProjectName, '.', '_', [rfReplaceAll])) + '-test',
+      Result.UnitOutputDir,
+      SanitizeCacheKey(StringReplace(AManifest.ProjectName, '.', '_', [rfReplaceAll])) + '-test',
       ASdk.Manifest.TargetOs, AArtifactKind)
   else
     Result.OutputBinaryPath := ResolveOutputBinaryPath(
       AManifest.ProjectDir, AManifest.Output, ASdk.Manifest.TargetOs, AArtifactKind);
-
-  Result.UnitOutputDir := ResolveUnitOutputDir(AManifest, ASdk);
 
   // Dialect & syntax
   Result.Mode := AManifest.Mode;
@@ -586,7 +552,7 @@ var
 begin
   ASdkAutoInstalled := False;
   ForTest := (AOptions.Role = ptrTestRunner);
-  RequireManifestEntry := (Trim(AOptions.EntryOverride) = '');
+  RequireManifestEntry := (Trim(AOptions.EntryOverride) = '') and (not Assigned(AOptions.PrepareEntry));
 
   // Pre-validate manifest resolution (catches missing entry / missing toolchain.fpc / unknown profile before SDK lookup)
   SplitTripletSpec(ResolveEffectiveTargetSpec(AParsed, AOptions.ProfileName, ForTest), PreCpu, PreOs);
@@ -675,9 +641,12 @@ var
   PkgOpts: TPackageResolveOptions;
   Spec: TCompileSpec;
   Generated: TGeneratedFiles;
-  ExtraUnitPaths: TStringArray;
-  UnitOutputDir: string;
+  ExtraUnitPaths, DynExtraPaths: TStringArray;
+  Slot: TCacheSlot;
+  SlotPaths: TCacheSlotPaths;
+  DynEntry: string;
   Pins: TSdkPinArray;
+  I: Integer;
 begin
   ASdkAutoInstalled := False;
   Result := Default(TPreparedProjectTarget);
@@ -715,25 +684,42 @@ begin
 
   // Another nik process that uses the same cache (second checkout window, agent) must not empty it or
   // rewrite the generated files while this one compiles.
-  UnitOutputDir := ResolveUnitOutputDir(Result.Manifest, Result.Sdk);
-  Result.CacheLock := AcquireUnitCacheLock(UnitOutputDir, UnitCacheLockTimeoutMs, False);
+  if ForTest then
+    Slot := csCliTest
+  else
+    Slot := csCliBuild;
+  SlotPaths := ResolveCacheSlotPaths(Result.Manifest.ProjectDir, Result.Sdk.Manifest.SdkId,
+    Result.Manifest.ProfileName, Slot);
+  Result.CacheLock := AcquireSlotLock(SlotPaths.LockPath, SlotPaths.SlotDir, UnitCacheLockTimeoutMs, False);
+  TouchCacheSlotUsed(SlotPaths);
 
-  // Generated files (unit nikmanifest, Windows resource) live next to the unit cache, not inside it, so the
-  // cache can be emptied when its fingerprint changes; --clean regenerates them as well.
+  ExtraUnitPaths := Copy(AOptions.ExtraUnitPaths);
+  if Assigned(AOptions.PrepareEntry) then
+  begin
+    DynEntry := '';
+    DynExtraPaths := nil;
+    AOptions.PrepareEntry(Result.Sdk, SlotPaths, DynEntry, DynExtraPaths);
+    if Trim(DynEntry) <> '' then
+      Result.Manifest.Entry := DynEntry;
+    for I := 0 to High(DynExtraPaths) do
+      AppendUniquePath(ExtraUnitPaths, DynExtraPaths[I]);
+  end;
+
+  // Generated files (unit nikmanifest, Windows resource) live in gen/ beside units/, so units/
+  // can be emptied when its fingerprint changes; --clean regenerates them as well.
   if AOptions.Clean then
-    DeleteDirectoryRecursive(UnitOutputDir + '-gen');
-  Generated := GenerateProjectFiles(Result.Manifest, Result.Sdk, UnitOutputDir + '-gen');
+    DeleteDirectoryRecursive(SlotPaths.GenDir);
+  Generated := GenerateProjectFiles(Result.Manifest, Result.Sdk, SlotPaths.GenDir);
   if Generated.UnitChanged then
-    DiscardCompiledNikManifest(UnitOutputDir);
+    DiscardCompiledNikManifest(SlotPaths.UnitsDir);
   if Generated.HasResource then
-    CopyResourceToUnitCache(Generated.Dir, UnitOutputDir);
+    CopyResourceToUnitCache(Generated.Dir, SlotPaths.UnitsDir);
   Result.Warnings := Generated.Warnings;
   if Result.SdkPinWarning <> '' then
   begin
     SetLength(Result.Warnings, Length(Result.Warnings) + 1);
     Result.Warnings[High(Result.Warnings)] := Result.SdkPinWarning;
   end;
-  ExtraUnitPaths := Copy(AOptions.ExtraUnitPaths);
   if Generated.Generated then
   begin
     SetLength(ExtraUnitPaths, Length(ExtraUnitPaths) + 1);
