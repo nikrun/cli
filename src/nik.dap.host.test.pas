@@ -59,6 +59,12 @@ type
     procedure TestBreakpointsAreUnverifiedWithoutDebugging;
   end;
 
+  TDapHostStackTests = class(TTestCase)
+  published
+    procedure TestZeroLevelsMeansAllFrames;
+    procedure TestLevelsCountFromTheStartFrame;
+  end;
+
   TDapHostOutputTests = class(TTestCase)
   published
     procedure TestCompleteTextPassesThrough;
@@ -441,6 +447,23 @@ begin
   end;
 end;
 
+procedure TDapHostStackTests.TestZeroLevelsMeansAllFrames;
+begin
+  AssertEquals('levels 0 is the whole stack', MaxStackFrames, StackFramesWanted(0, 0));
+  AssertEquals('also below a start frame', MaxStackFrames, StackFramesWanted(20, 0));
+  AssertEquals('negative levels as well', MaxStackFrames, StackFramesWanted(0, -1));
+end;
+
+procedure TDapHostStackTests.TestLevelsCountFromTheStartFrame;
+begin
+  AssertEquals(20, StackFramesWanted(0, 20));
+  AssertEquals(15, StackFramesWanted(10, 5));
+  AssertEquals('a negative start frame is the top', 5, StackFramesWanted(-3, 5));
+  AssertEquals('capped', MaxStackFrames, StackFramesWanted(190, 20));
+  AssertEquals('no overflow', MaxStackFrames, StackFramesWanted(10, MaxInt));
+  AssertEquals('beyond the cap', MaxStackFrames, StackFramesWanted(250, 10));
+end;
+
 procedure TDapHostNoDebugTests.TestExceptionsStopOnlyWhenDebugging;
 begin
   AssertTrue('a raised exception stops when the raised filter is on',
@@ -554,6 +577,7 @@ initialization
   RegisterTest(TDapHostOutputTests);
   RegisterTest(TDapHostEvaluateTests);
   RegisterTest(TDapHostNoDebugTests);
+  RegisterTest(TDapHostStackTests);
   RegisterTest(TDapHostArgumentTests);
   RegisterTest(TDapHostBreakpointTests);
   RegisterTest(TDapHostWatchDataTests);

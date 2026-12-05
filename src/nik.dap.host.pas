@@ -424,6 +424,8 @@ type
 const
   { How long nik dap waits for the backend to deliver threads, call stacks, locals and watches. }
   RequestTimeoutMs = 8000;
+  { The deepest call stack a stackTrace request returns. }
+  MaxStackFrames = 200;
 
 { Joins program arguments into the string the debugger backend splits again with CommandToList.
   Raises ENikError for an argument that cannot survive that round trip. }
@@ -437,6 +439,10 @@ function HitConditionMatches(const Cond: TNikHitCondition; HitCount: Integer): B
 { Whether an exception of the given kind pauses the target: raised Pascal exceptions only with the
   "raised" filter, crashes and run errors always, and nothing when running without debugging. }
 function ExceptionStopsTarget(ExceptionType: TDBGExceptionType; BreakOnRaised, NoDebug: Boolean): Boolean;
+
+{ How many frames from the top of the stack a stackTrace request needs: StartFrame + Levels, at most
+  MaxStackFrames. Levels 0 means all frames, as DAP defines it. }
+function StackFramesWanted(StartFrame, Levels: Integer): Integer;
 
 { Splits program output at the end of its last complete UTF-8 sequence: Rest receives the bytes of a
   character that the next chunk completes. Invalid bytes are never held back. }
@@ -602,6 +608,16 @@ begin
   end;
 end;
 {$pop}
+
+function StackFramesWanted(StartFrame, Levels: Integer): Integer;
+begin
+  if StartFrame < 0 then
+    StartFrame := 0;
+  if (Levels <= 0) or (StartFrame >= MaxStackFrames) or (Levels > MaxStackFrames - StartFrame) then
+    Result := MaxStackFrames
+  else
+    Result := StartFrame + Levels;
+end;
 
 function SplitCompleteUtf8(const Text: string; out Rest: string): string;
 var
@@ -2373,11 +2389,7 @@ begin
 
   if StartFrame < 0 then
     StartFrame := 0;
-  if Levels <= 0 then
-    Levels := 20;
-  WantCount := StartFrame + Levels;
-  if WantCount > 200 then
-    WantCount := 200;
+  WantCount := StackFramesWanted(StartFrame, Levels);
 
   Inc(FInSyncRequest);
   try
@@ -2401,7 +2413,7 @@ begin
         PumpDebugger(5);
     end;
 
-    EndIdx := StartFrame + Levels - 1;
+    EndIdx := WantCount - 1;
     if EndIdx >= TotalCount then
       EndIdx := TotalCount - 1;
     if EndIdx < StartFrame then
