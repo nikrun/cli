@@ -2614,7 +2614,12 @@ begin
     begin
       Entry := TNikCallStackEntry(CS.Entries[I]);
       if (Entry = nil) or (Entry.Validity <> ddsValid) then
+      begin
+        // The stack ends here. The LLDB backend (macOS) does not know the depth and reports one frame
+        // more than requested, so its count is no total.
+        TotalCount := I;
         Break;
+      end;
       Result[OutIdx].Index := I;
       Result[OutIdx].FuncName := Entry.FunctionName;
       if Result[OutIdx].FuncName = '' then
