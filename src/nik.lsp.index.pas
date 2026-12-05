@@ -947,6 +947,174 @@ begin
   Result := Trim(OutBuf);
 end;
 
+function CollapseWhitespace(const Text: string): string;
+var
+  I, Len: Integer;
+  Ch: Char;
+  InQuote, PendingSpace: Boolean;
+begin
+  Result := '';
+  InQuote := False;
+  PendingSpace := False;
+  Len := Length(Text);
+  for I := 1 to Len do
+  begin
+    Ch := Text[I];
+    if Ch = '''' then
+    begin
+      if PendingSpace and (Result <> '') then
+        Result := Result + ' ';
+      PendingSpace := False;
+      InQuote := not InQuote;
+      Result := Result + Ch;
+      Continue;
+    end;
+
+    if (not InQuote) and (Ch in [' ', #9, #10, #13]) then
+    begin
+      PendingSpace := True;
+      Continue;
+    end;
+
+    if PendingSpace and (Result <> '') then
+      Result := Result + ' ';
+    PendingSpace := False;
+    Result := Result + Ch;
+  end;
+  Result := Trim(Result);
+end;
+
+function FormatTypeHoverDeclaration(DeclTool: TCodeTool; DeclNode: TCodeTreeNode): string;
+var
+  TypeNode, ParamsNode, Child, SubNode: TCodeTreeNode;
+  ClassPath, TypeName, HeaderLeft, FirstWord, PackedPrefix, Keyword, Rhs, EnumText, Between: string;
+  LastComma, I, EqPos: Integer;
+begin
+  if (DeclTool = nil) or (DeclNode = nil) then
+    Exit('');
+
+  TypeNode := DeclTool.FindTypeNodeOfDefinition(DeclNode);
+  if TypeNode = nil then
+    Exit(FormatPascalDeclaration('type ' + Trim(DeclTool.ExtractNode(DeclNode, [phpCommentsToSpace]))));
+
+  ClassPath := DeclTool.ExtractClassPath(DeclNode.Parent);
+  TypeName := DeclTool.ExtractDefinitionName(DeclNode);
+  if ClassPath <> '' then
+    TypeName := ClassPath + '.' + TypeName;
+
+  if DeclNode.Desc = ctnGenericType then
+  begin
+    if (DeclNode.FirstChild <> nil) and
+       (DeclNode.FirstChild.NextBrother <> nil) and
+       (DeclNode.FirstChild.NextBrother.Desc = ctnGenericParams) then
+    begin
+      ParamsNode := DeclNode.FirstChild.NextBrother;
+      TypeName := TypeName + CollapseWhitespace(DeclTool.ExtractNode(ParamsNode, [phpCommentsToSpace]));
+    end;
+    if (DeclNode.FirstChild <> nil) and (DeclNode.FirstChild.StartPos > DeclNode.StartPos) then
+      HeaderLeft := 'type generic ' + TypeName
+    else
+      HeaderLeft := 'type ' + TypeName;
+  end
+  else
+    HeaderLeft := 'type ' + TypeName;
+
+  if TypeNode.Desc in AllClasses then
+  begin
+    PackedPrefix := '';
+    if (TypeNode.StartPos >= 1) and (TypeNode.StartPos <= Length(DeclTool.Src)) then
+    begin
+      FirstWord := LowerCase(GetIdentifier(@DeclTool.Src[TypeNode.StartPos]));
+      if (FirstWord = 'packed') or (FirstWord = 'bitpacked') then
+        PackedPrefix := FirstWord + ' ';
+    end;
+    if (PackedPrefix = '') and (TypeNode.StartPos > DeclNode.StartPos) then
+    begin
+      Between := DeclTool.ExtractCode(DeclNode.StartPos, TypeNode.StartPos, [phpCommentsToSpace]);
+      EqPos := System.Pos('=', Between);
+      if EqPos > 0 then
+        Between := LowerCase(CollapseWhitespace(Copy(Between, EqPos + 1, MaxInt)))
+      else
+        Between := '';
+      if (Between = 'packed') or (Between = 'bitpacked') then
+        PackedPrefix := Between + ' ';
+    end;
+
+    case TypeNode.Desc of
+      ctnClass: Keyword := 'class';
+      ctnClassInterface: Keyword := 'interface';
+      ctnDispinterface: Keyword := 'dispinterface';
+      ctnObject: Keyword := 'object';
+      ctnRecordType: Keyword := 'record';
+      ctnObjCClass: Keyword := 'objcclass';
+      ctnObjCCategory: Keyword := 'objccategory';
+      ctnObjCProtocol: Keyword := 'objcprotocol';
+      ctnCPPClass: Keyword := 'cppclass';
+      ctnClassHelper: Keyword := 'class helper';
+      ctnRecordHelper: Keyword := 'record helper';
+      ctnTypeHelper: Keyword := 'type helper';
+    else
+      Keyword := '';
+    end;
+
+    Rhs := PackedPrefix + Keyword;
+
+    Child := TypeNode.FirstChild;
+    while (Child <> nil) and (Child.Desc in AllClassModifiers) do
+    begin
+      case Child.Desc of
+        ctnClassAbstract: Rhs := Rhs + ' abstract';
+        ctnClassSealed: Rhs := Rhs + ' sealed';
+        ctnClassExternal: Rhs := Rhs + ' ' + CollapseWhitespace(DeclTool.ExtractNode(Child, [phpCommentsToSpace]));
+      end;
+      Child := Child.NextBrother;
+    end;
+
+    SubNode := DeclTool.FindInheritanceNode(TypeNode);
+    if SubNode <> nil then
+      Rhs := Rhs + FormatPascalDeclaration(Trim(DeclTool.ExtractNode(SubNode, [phpCommentsToSpace])));
+
+    if TypeNode.Desc in [ctnClassHelper, ctnRecordHelper, ctnTypeHelper] then
+    begin
+      SubNode := DeclTool.FindHelperForNode(TypeNode);
+      if SubNode <> nil then
+        Rhs := Rhs + ' ' + FormatPascalDeclaration(Trim(DeclTool.ExtractNode(SubNode, [phpCommentsToSpace])));
+    end;
+
+    Exit(HeaderLeft + ' = ' + Rhs);
+  end;
+
+  if TypeNode.Desc = ctnEnumerationType then
+  begin
+    EnumText := FormatPascalDeclaration(Trim(DeclTool.ExtractNode(TypeNode, [phpCommentsToSpace])));
+    if (Length(EnumText) > 120) and (EnumText[1] = '(') and (EnumText[Length(EnumText)] = ')') then
+    begin
+      LastComma := 0;
+      for I := 115 downto 2 do
+        if EnumText[I] = ',' then
+        begin
+          LastComma := I;
+          Break;
+        end;
+      if LastComma > 1 then
+        EnumText := Copy(EnumText, 1, LastComma) + ' ...)'
+      else
+        EnumText := TrimRight(Copy(EnumText, 1, 115)) + ' ...)';
+    end;
+    Exit(HeaderLeft + ' = ' + EnumText + ';');
+  end;
+
+  if ClassPath <> '' then
+  begin
+    Rhs := FormatPascalDeclaration(Trim(DeclTool.ExtractNode(TypeNode, [phpCommentsToSpace])));
+    if (Length(Rhs) > 0) and (Rhs[Length(Rhs)] = ';') then
+      Rhs := TrimRight(Copy(Rhs, 1, Length(Rhs) - 1));
+    Exit(HeaderLeft + ' = ' + Rhs + ';');
+  end;
+
+  Result := FormatPascalDeclaration('type ' + Trim(DeclTool.ExtractNode(DeclNode, [phpCommentsToSpace])));
+end;
+
 function BuildIdentItemDetail(AItem: TIdentifierListItem): string;
 var
   Params, ResType: string;
@@ -1850,7 +2018,7 @@ begin
               Trim(DeclTool.ExtractDefinitionNodeType(DeclNode)) + ';'
             );
           ctnTypeDefinition, ctnGenericType:
-            SigLine := FormatPascalDeclaration('type ' + Trim(DeclTool.ExtractNode(DeclNode, [])));
+            SigLine := FormatTypeHoverDeclaration(DeclTool, DeclNode);
           ctnConstDefinition:
             SigLine := FormatPascalDeclaration('const ' + Trim(DeclTool.ExtractNode(DeclNode, [])));
           ctnEnumIdentifier:

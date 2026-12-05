@@ -9,7 +9,8 @@ unit nik.lsp.index.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry;
+  SysUtils, fpcunit, testregistry,
+  nik.lsp.index, nikrun.lsp.documents;
 
 type
   TLspIndexTests = class(TTestCase)
@@ -24,11 +25,40 @@ type
     procedure TestReloadWithoutSdkDropsOldCompilerTemplates;
   end;
 
+  TLspTypeHoverTests = class(TTestCase)
+  private
+    FRoot: string;
+    FProj: string;
+    FDemoPath: string;
+    FDemoUri: string;
+    FDemoSource: string;
+    FIndex: TNikSymbolIndex;
+    FDoc: TLspDocument;
+    function HoverAtToken(const Token: string): string;
+    function ExtractFirstCodeLine(const Markdown: string): string;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestClassHoverOmitsBodyAndShowsDocAndUnit;
+    procedure TestClassWithoutAncestorHover;
+    procedure TestAbstractAndSealedClassHover;
+    procedure TestClassWithInterfacesHover;
+    procedure TestInterfaceHover;
+    procedure TestGenericClassHover;
+    procedure TestRecordAndPackedRecordHover;
+    procedure TestTypeHelperHover;
+    procedure TestNestedClassHover;
+    procedure TestShortAndLongEnumHover;
+    procedure TestMetaclassAliasAndProceduralHover;
+  end;
+
 implementation
 
 uses
   CodeToolManager, DefineTemplates,
-  nik.paths, nik.fs, nik.lsp.check, nik.lsp.index, nik.testkit;
+  nik.paths, nik.fs, nik.lsp.check, nik.testkit,
+  nikrun.lsp.types, nikrun.lsp.uri;
 
 function CountRootTemplates(const Name: string): Integer;
 var
@@ -119,6 +149,305 @@ begin
   end;
 end;
 
+{ TLspTypeHoverTests }
+
+procedure TLspTypeHoverTests.SetUp;
+var
+  Home: string;
+  Ctx: TNikWorkspaceContext;
+  Warning: string;
+begin
+  FRoot := UniqueTempDir('nik-lsp-hover-test');
+  Home := JoinPath(FRoot, 'home');
+  WriteFakeSdk(Home, '3.2.2');
+  SetNikrunHomeOverride(Home);
+
+  FProj := JoinPath(FRoot, 'proj');
+  EnsureDirExists(JoinPath(FProj, 'src'));
+  FDemoPath := JoinPath(JoinPath(FProj, 'src'), 'demo.pas');
+  FDemoSource :=
+    'unit demo;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    '{$modeswitch typehelpers}' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TBaseCommand = class' + LineEnding +
+    '  public' + LineEnding +
+    '    procedure BaseRun;' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    '  { A command of nik. Subclasses set up their flags and do their work in Execute. }' + LineEnding +
+    '  TReportingCommand = class(TBaseCommand)' + LineEnding +
+    '  private' + LineEnding +
+    '    FReporter: Integer;' + LineEnding +
+    '  protected' + LineEnding +
+    '    function Execute: Integer; virtual;' + LineEnding +
+    '  public' + LineEnding +
+    '    property Reporter: Integer read FReporter;' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    '  TProtocolServerCommand = class(TReportingCommand)' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    '  TPlainClass = class' + LineEnding +
+    '  private' + LineEnding +
+    '    FX: Integer;' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    '  TAbstractBase = class abstract(TPlainClass)' + LineEnding +
+    '  public' + LineEnding +
+    '    procedure Step; virtual; abstract;' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    '  TSealedChild = class sealed(TPlainClass)' + LineEnding +
+    '  private' + LineEnding +
+    '    FY: Integer;' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    '  IBaseService = interface' + LineEnding +
+    '    procedure Ping;' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    '  IMyService = interface(IBaseService)' + LineEnding +
+    '    [''{12345678-1234-1234-1234-1234567890AB}'']' + LineEnding +
+    '    procedure DoWork;' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    '  TMultiClass = class(TPlainClass, IMyService)' + LineEnding +
+    '  public' + LineEnding +
+    '    procedure Ping;' + LineEnding +
+    '    procedure DoWork;' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    '  generic TBox<T> = class(TPlainClass)' + LineEnding +
+    '  private' + LineEnding +
+    '    FItem: T;' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    '  TDataRec = record' + LineEnding +
+    '    A, B: Integer;' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    '  TPackedRec = packed record' + LineEnding +
+    '    Flag: Byte;' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    '  TStringHelper = type helper for string' + LineEnding +
+    '  public' + LineEnding +
+    '    function TrimIt: string;' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    '  TOuter = class(TPlainClass)' + LineEnding +
+    '  public type' + LineEnding +
+    '    TInner = class(TPlainClass)' + LineEnding +
+    '    private' + LineEnding +
+    '      FZ: Integer;' + LineEnding +
+    '    end;' + LineEnding +
+    '    TSubInner = class(TInner)' + LineEnding +
+    '    end;' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    '  TShortEnum = (seOne, seTwo, seThree);' + LineEnding +
+    '' + LineEnding +
+    '  TLongEnum = (' + LineEnding +
+    '    leAlphaValue, leBetaValue, leGammaValue, leDeltaValue,' + LineEnding +
+    '    leEpsilonValue, leZetaValue, leEtaValue, leThetaValue,' + LineEnding +
+    '    leIotaValue, leKappaValue, leLambdaValue, leMuValue' + LineEnding +
+    '  );' + LineEnding +
+    '' + LineEnding +
+    '  TPlainClassRef = class of TPlainClass;' + LineEnding +
+    '  TMyAlias = Integer;' + LineEnding +
+    '  TMyCallback = procedure(Value: Integer) of object;' + LineEnding +
+    '' + LineEnding +
+    '  TUsageProbe = record' + LineEnding +
+    '    Cmd: TReportingCommand;' + LineEnding +
+    '    Plain: TPlainClass;' + LineEnding +
+    '    AbsBase: TAbstractBase;' + LineEnding +
+    '    SealedObj: TSealedChild;' + LineEnding +
+    '    Multi: TMultiClass;' + LineEnding +
+    '    Svc: IMyService;' + LineEnding +
+    '    Box: specialize TBox<Integer>;' + LineEnding +
+    '    DataRec: TDataRec;' + LineEnding +
+    '    PackedRec: TPackedRec;' + LineEnding +
+    '    Helper: TStringHelper;' + LineEnding +
+    '    ShortE: TShortEnum;' + LineEnding +
+    '    LongE: TLongEnum;' + LineEnding +
+    '    Ref: TPlainClassRef;' + LineEnding +
+    '    AliasVal: TMyAlias;' + LineEnding +
+    '    Cb: TMyCallback;' + LineEnding +
+    '  end;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding;
+
+  WriteFileTextUtf8(FDemoPath, FDemoSource);
+  WriteFileTextUtf8(JoinPath(FProj, 'nik.yaml'),
+    'program:' + LineEnding +
+    '  name: app' + LineEnding +
+    '  entry: src/demo.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src]' + LineEnding);
+
+  AssertTrue('workspace resolves', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
+  FIndex := TNikSymbolIndex.Create;
+  FIndex.ConfigureWorkspace(Ctx, True, FProj);
+  FDemoUri := FilePathToUri(FDemoPath);
+  FDoc := TLspDocument.Create(FDemoUri, 'pascal', 1, FDemoSource);
+  FIndex.SyncOpenDocument(FDemoUri, FDemoPath, FDemoSource);
+end;
+
+procedure TLspTypeHoverTests.TearDown;
+begin
+  FreeAndNil(FDoc);
+  FreeAndNil(FIndex);
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+function TLspTypeHoverTests.HoverAtToken(const Token: string): string;
+var
+  Idx: Integer;
+  Pos: TLspPosition;
+  Hover: TLspHover;
+begin
+  Idx := System.Pos(Token, FDemoSource);
+  AssertTrue('token found: ' + Token, Idx > 0);
+  Pos := FDoc.ByteIndexToPosition(Idx);
+  Hover := FIndex.ResolveHover(FDemoUri, FDemoPath, FDoc, Pos);
+  AssertTrue('hover has value for ' + Token + ' (' + CodeToolBoss.ErrorMessage + ')', Hover.HasValue);
+  Result := Hover.Markdown;
+end;
+
+function TLspTypeHoverTests.ExtractFirstCodeLine(const Markdown: string): string;
+var
+  StartIdx, EndIdx: Integer;
+  Prefix: string;
+begin
+  Prefix := '```pascal' + #10;
+  StartIdx := System.Pos(Prefix, Markdown);
+  AssertEquals('starts with pascal fence', 1, StartIdx);
+  StartIdx := StartIdx + Length(Prefix);
+  EndIdx := System.Pos(#10 + '```', Copy(Markdown, StartIdx, MaxInt));
+  AssertTrue('closing code fence present', EndIdx > 0);
+  Result := Copy(Markdown, StartIdx, EndIdx - 1);
+end;
+
+procedure TLspTypeHoverTests.TestClassHoverOmitsBodyAndShowsDocAndUnit;
+var
+  Md, Header: string;
+begin
+  Md := HoverAtToken('TReportingCommand)');
+  Header := ExtractFirstCodeLine(Md);
+  AssertEquals('type TReportingCommand = class(TBaseCommand)', Header);
+  AssertTrue('contains doc comment', System.Pos('A command of nik.', Md) > 0);
+  AssertTrue('contains unit footer', System.Pos('*Unit `demo`*', Md) > 0);
+  AssertEquals('no private', 0, System.Pos('private', Md));
+  AssertEquals('no protected', 0, System.Pos('protected', Md));
+  AssertEquals('no public', 0, System.Pos('public', Md));
+  AssertEquals('no FReporter', 0, System.Pos('FReporter', Md));
+  AssertEquals('no end;', 0, System.Pos('end;', Md));
+end;
+
+procedure TLspTypeHoverTests.TestClassWithoutAncestorHover;
+var
+  Md: string;
+begin
+  Md := HoverAtToken('TPlainClass;');
+  AssertEquals('type TPlainClass = class', ExtractFirstCodeLine(Md));
+  AssertEquals('no private', 0, System.Pos('private', Md));
+  AssertEquals('no FX', 0, System.Pos('FX', Md));
+end;
+
+procedure TLspTypeHoverTests.TestAbstractAndSealedClassHover;
+begin
+  AssertEquals('type TAbstractBase = class abstract(TPlainClass)',
+    ExtractFirstCodeLine(HoverAtToken('TAbstractBase;')));
+  AssertEquals('type TSealedChild = class sealed(TPlainClass)',
+    ExtractFirstCodeLine(HoverAtToken('TSealedChild;')));
+end;
+
+procedure TLspTypeHoverTests.TestClassWithInterfacesHover;
+begin
+  AssertEquals('type TMultiClass = class(TPlainClass, IMyService)',
+    ExtractFirstCodeLine(HoverAtToken('TMultiClass;')));
+end;
+
+procedure TLspTypeHoverTests.TestInterfaceHover;
+var
+  Md: string;
+begin
+  Md := HoverAtToken('IMyService;');
+  AssertEquals('type IMyService = interface(IBaseService)', ExtractFirstCodeLine(Md));
+  AssertEquals('no DoWork', 0, System.Pos('DoWork', Md));
+  AssertEquals('no GUID', 0, System.Pos('12345678', Md));
+end;
+
+procedure TLspTypeHoverTests.TestGenericClassHover;
+var
+  Md: string;
+begin
+  Md := HoverAtToken('TBox<Integer>');
+  AssertEquals('type generic TBox<T> = class(TPlainClass)', ExtractFirstCodeLine(Md));
+  AssertEquals('no FItem', 0, System.Pos('FItem', Md));
+end;
+
+procedure TLspTypeHoverTests.TestRecordAndPackedRecordHover;
+var
+  Md: string;
+begin
+  Md := HoverAtToken('TDataRec;');
+  AssertEquals('type TDataRec = record', ExtractFirstCodeLine(Md));
+  AssertEquals('no fields', 0, System.Pos('Integer', Md));
+
+  Md := HoverAtToken('TPackedRec;');
+  AssertEquals('type TPackedRec = packed record', ExtractFirstCodeLine(Md));
+  AssertEquals('no packed fields', 0, System.Pos('Byte', Md));
+end;
+
+procedure TLspTypeHoverTests.TestTypeHelperHover;
+var
+  Md: string;
+begin
+  Md := HoverAtToken('TStringHelper;');
+  AssertEquals('type TStringHelper = type helper for string', ExtractFirstCodeLine(Md));
+  AssertEquals('no TrimIt', 0, System.Pos('TrimIt', Md));
+end;
+
+procedure TLspTypeHoverTests.TestNestedClassHover;
+var
+  Md: string;
+begin
+  Md := HoverAtToken('TInner)');
+  AssertEquals('type TOuter.TInner = class(TPlainClass)', ExtractFirstCodeLine(Md));
+  AssertEquals('no FZ', 0, System.Pos('FZ', Md));
+end;
+
+procedure TLspTypeHoverTests.TestShortAndLongEnumHover;
+var
+  ShortHeader, LongHeader: string;
+begin
+  ShortHeader := ExtractFirstCodeLine(HoverAtToken('TShortEnum;'));
+  AssertEquals('type TShortEnum = (seOne, seTwo, seThree);', ShortHeader);
+
+  LongHeader := ExtractFirstCodeLine(HoverAtToken('TLongEnum;'));
+  AssertTrue('long enum starts cleanly', System.Pos('type TLongEnum = (', LongHeader) = 1);
+  AssertTrue('long enum truncated cleanly: ' + LongHeader,
+    Copy(LongHeader, Length(LongHeader) - 6, 7) = ', ...);');
+  AssertTrue('long enum concise', Length(LongHeader) <= 145);
+end;
+
+procedure TLspTypeHoverTests.TestMetaclassAliasAndProceduralHover;
+begin
+  AssertEquals('type TPlainClassRef = class of TPlainClass;',
+    ExtractFirstCodeLine(HoverAtToken('TPlainClassRef;')));
+  AssertEquals('type TMyAlias = Integer;',
+    ExtractFirstCodeLine(HoverAtToken('TMyAlias;')));
+  AssertEquals('type TMyCallback = procedure(Value: Integer) of object;',
+    ExtractFirstCodeLine(HoverAtToken('TMyCallback;')));
+end;
+
 initialization
   RegisterTest(TLspIndexTests);
+  RegisterTest(TLspTypeHoverTests);
 end.
