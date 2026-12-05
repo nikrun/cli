@@ -17,10 +17,16 @@ type
     procedure TestUnknownFrameIsRejected;
   end;
 
+  TDapSessionLaunchTests = class(TTestCase)
+  published
+    procedure TestPackageIsNoProgram;
+  end;
+
 implementation
 
 uses
-  fpjson, nikrun.rpc.transport, nikrun.dap.types, nikrun.dap.codec, nik.dap.session;
+  fpjson, nikrun.rpc.transport, nikrun.dap.types, nikrun.dap.codec, nik.fs, nik.paths, nik.testkit,
+  nik.dap.session;
 
 procedure WriteRequest(Stream: TStream; Seq: Int64; const Command: string; Args: TJSONObject = nil);
 var
@@ -104,6 +110,69 @@ begin
   end;
 end;
 
+procedure TDapSessionLaunchTests.TestPackageIsNoProgram;
+var
+  Root: string;
+  InStream, OutStream: TMemoryStream;
+  Transport, Reader: TRpcStreamTransport;
+  Session: TNikDapSession;
+  Payload: string;
+  Msg: TDapMessage;
+  LaunchText: string;
+begin
+  Root := UniqueTempDir('nik-dap-session-test');
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    WriteFileTextUtf8(JoinPath(Root, 'nik.yaml'),
+      'schemaVersion: 1' + LineEnding +
+      'package:' + LineEnding +
+      '  name: shapes' + LineEnding +
+      '  version: 0.1.0' + LineEnding +
+      '  toolchain:' + LineEnding +
+      '    fpc: 3.3.1' + LineEnding);
+    WriteRequest(InStream, 1, 'initialize', TJSONObject.Create(['adapterID', 'nik']));
+    WriteRequest(InStream, 2, 'launch', TJSONObject.Create(['cwd', Root]));
+    WriteRequest(InStream, 3, 'disconnect');
+    InStream.Position := 0;
+
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
+    Session := TNikDapSession.Create(Transport, '', 'debug', True);
+    try
+      Session.Run;
+    finally
+      Session.Free;
+    end;
+
+    OutStream.Position := 0;
+    LaunchText := '';
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
+    try
+      while Reader.ReadMessage(Payload) do
+      begin
+        Msg := ParseDapMessage(Payload);
+        try
+          if (Msg.Kind = dmkResponse) and (Msg.RequestSeq = 2) then
+          begin
+            AssertFalse('launch fails', Msg.Success);
+            LaunchText := Msg.MessageText;
+          end;
+        finally
+          Msg.Free;
+        end;
+      end;
+    finally
+      Reader.Free;
+    end;
+    AssertTrue('names the reason: ' + LaunchText, Pos('describes a package', LaunchText) > 0);
+  finally
+    OutStream.Free;
+    InStream.Free;
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
 initialization
   RegisterTest(TDapSessionHandleTests);
+  RegisterTest(TDapSessionLaunchTests);
 end.

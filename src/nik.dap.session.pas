@@ -108,7 +108,20 @@ function HandleSlot(Handle, Base, Count: Integer): Integer;
 implementation
 
 uses
-  nik.paths;
+  nik.paths, nik.manifest.types;
+
+{$push}{$warn 6018 off}
+function ManifestKindWord(Kind: TManifestKind): string;
+begin
+  case Kind of
+    mkProgram: Result := 'program';
+    mkLibrary: Result := 'library';
+    mkPackage: Result := 'package';
+  else
+    Result := 'project';
+  end;
+end;
+{$pop}
 
 function HandleSlot(Handle, Base, Count: Integer): Integer;
 begin
@@ -297,6 +310,10 @@ begin
   else
   begin
     FPathResolver.ConfigureFromContext(FManifestOverride, EffProfile, '', EffCwd);
+    if FPathResolver.HasManifest and (FPathResolver.ManifestKind <> mkProgram) then
+      raise EDapProtocolError.Create(DAP_ERR_LAUNCH_FAILED,
+        Format('nik.yaml describes a %s, not a program: set "program" in the launch configuration ' +
+        'to a program that uses it.', [ManifestKindWord(FPathResolver.ManifestKind)]));
     ExePath := FPathResolver.ResolvedProgramPath;
   end;
 

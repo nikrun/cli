@@ -8,7 +8,7 @@ unit nik.dap.paths;
 interface
 
 uses
-  SysUtils, Classes, nik.types;
+  SysUtils, Classes, nik.types, nik.manifest.types;
 
 type
   TPathFileEntry = record
@@ -21,6 +21,8 @@ type
     FBaseDir: string;
     FProjectDir: string;
     FResolvedProgramPath: string;
+    FHasManifest: Boolean;
+    FManifestKind: TManifestKind;
     FSearchDirs: TStringArray;
     FIndexBuilt: Boolean;
     FIndexedFiles: array of TPathFileEntry;
@@ -40,6 +42,9 @@ type
     property BaseDir: string read FBaseDir;
     property ProjectDir: string read FProjectDir;
     property ResolvedProgramPath: string read FResolvedProgramPath;
+    { Whether ConfigureFromContext read a nik.yaml, and what it describes. }
+    property HasManifest: Boolean read FHasManifest;
+    property ManifestKind: TManifestKind read FManifestKind;
     property SearchDirs: TStringArray read FSearchDirs;
   end;
 
@@ -51,7 +56,7 @@ uses
   LazFileUtils,
   nikrun.rpc.uri,
   nik.paths, nik.platform, nik.compiler.types,
-  nik.manifest.types, nik.manifest.io, nik.manifest.resolve, nik.project;
+  nik.manifest.io, nik.manifest.resolve, nik.project;
 
 function FindManifestAboveDir(const StartDir: string): string;
 var
@@ -91,6 +96,8 @@ begin
   FBaseDir := ExcludeTrailingPathDelimiter(GetCurrentDir);
   FProjectDir := '';
   FResolvedProgramPath := '';
+  FHasManifest := False;
+  FManifestKind := mkProgram;
   FSearchDirs := nil;
   FIndexBuilt := False;
   FIndexedFiles := nil;
@@ -125,6 +132,8 @@ begin
   FSearchDirs := nil;
   FProjectDir := '';
   FResolvedProgramPath := '';
+  FHasManifest := False;
+  FManifestKind := mkProgram;
 
   if Trim(BaseDir) <> '' then
     FBaseDir := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Trim(BaseDir))))
@@ -149,6 +158,8 @@ begin
   FSearchDirs := nil;
   FProjectDir := '';
   FResolvedProgramPath := '';
+  FHasManifest := False;
+  FManifestKind := mkProgram;
   Dirs := nil;
 
   EffectiveWorkDir := Trim(WorkDir);
@@ -191,6 +202,8 @@ begin
       Resolved := ResolveManifestConfig(Parsed, EffProfile,
         GetCompileTimeCpu, GetHostOs, False, False, False);
       FProjectDir := Resolved.ProjectDir;
+      FHasManifest := True;
+      FManifestKind := Resolved.Kind;
       if EffectiveWorkDir = '' then
         FBaseDir := FProjectDir;
 
@@ -216,6 +229,8 @@ begin
       // Best-effort context resolution: fall back to directory search if manifest has errors.
       FProjectDir := '';
       FResolvedProgramPath := '';
+      FHasManifest := False;
+      FManifestKind := mkProgram;
     end;
   end;
 

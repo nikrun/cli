@@ -21,13 +21,14 @@ type
     procedure TestResolveDwarfRelativeAndBasename;
     procedure TestReturnsEmptyForMissingRtlInclude;
     procedure TestConfigureFromNikYamlResolvesUnitPathsAndProgram;
+    procedure TestConfigureReportsTheManifestKind;
   end;
 
 implementation
 
 uses
   nikrun.rpc.uri,
-  nik.fs, nik.paths, nik.platform, nik.dap.paths, nik.testkit;
+  nik.fs, nik.paths, nik.platform, nik.manifest.types, nik.dap.paths, nik.testkit;
 
 procedure TDapPathResolverTests.SetUp;
 begin
@@ -131,6 +132,32 @@ begin
 
     Resolved := Resolver.ResolveDwarfSource('core.pas', '');
     AssertEquals(CorePas, Resolved);
+  finally
+    Resolver.Free;
+  end;
+end;
+
+procedure TDapPathResolverTests.TestConfigureReportsTheManifestKind;
+var
+  Resolver: TNikDapPathResolver;
+begin
+  Resolver := TNikDapPathResolver.Create;
+  try
+    Resolver.ConfigureFromContext('', 'debug', '', FRoot);
+    AssertFalse('no nik.yaml yet', Resolver.HasManifest);
+
+    WriteFileTextUtf8(JoinPath(FRoot, 'nik.yaml'),
+      'schemaVersion: 1' + LineEnding +
+      'package:' + LineEnding +
+      '  name: shapes' + LineEnding +
+      '  version: 0.1.0' + LineEnding +
+      '  toolchain:' + LineEnding +
+      '    fpc: 3.3.1' + LineEnding +
+      '  build:' + LineEnding +
+      '    unitPaths: [src]' + LineEnding);
+    Resolver.ConfigureFromContext('', 'debug', '', FRoot);
+    AssertTrue(Resolver.HasManifest);
+    AssertTrue('a package is no program', Resolver.ManifestKind = mkPackage);
   finally
     Resolver.Free;
   end;
