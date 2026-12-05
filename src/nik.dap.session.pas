@@ -46,6 +46,9 @@ type
 
     FFrameHandles: array of TNikFrameHandle;
     FVarHandles: array of TNikVarHandle;
+    // Handles of a stop are numbered on from those of the stops before it.
+    FFrameBase: Integer;
+    FVarBase: Integer;
     FOwnedWatchTrees: TObjectList;
 
     procedure ClearPauseHandles;
@@ -97,10 +100,22 @@ type
     destructor Destroy; override;
   end;
 
+{ Handles a client got during an earlier stop stay unknown, because each stop numbers its handles on
+  from the last one. Returns the slot of Handle in a table of Count entries numbered from Base + 1,
+  or -1. }
+function HandleSlot(Handle, Base, Count: Integer): Integer;
+
 implementation
 
 uses
   nik.paths;
+
+function HandleSlot(Handle, Base, Count: Integer): Integer;
+begin
+  Result := Handle - Base - 1;
+  if (Result < 0) or (Result >= Count) then
+    Result := -1;
+end;
 
 const
   { Arrays with more elements than this are announced with indexedVariables, so clients page them. }
@@ -137,6 +152,8 @@ end;
 
 procedure TNikDapSession.ClearPauseHandles;
 begin
+  Inc(FFrameBase, Length(FFrameHandles));
+  Inc(FVarBase, Length(FVarHandles));
   FFrameHandles := nil;
   FVarHandles := nil;
   if FOwnedWatchTrees <> nil then
@@ -151,16 +168,19 @@ begin
   SetLength(FFrameHandles, N + 1);
   FFrameHandles[N].ThreadId := ThreadId;
   FFrameHandles[N].FrameIndex := FrameIdx;
-  Result := N + 1;
+  Result := FFrameBase + N + 1;
 end;
 
 function TNikDapSession.FindFrameHandle(FrameId: Integer;
   out ThreadId, FrameIdx: Integer): Boolean;
+var
+  Slot: Integer;
 begin
-  if (FrameId >= 1) and (FrameId <= Length(FFrameHandles)) then
+  Slot := HandleSlot(FrameId, FFrameBase, Length(FFrameHandles));
+  if Slot >= 0 then
   begin
-    ThreadId := FFrameHandles[FrameId - 1].ThreadId;
-    FrameIdx := FFrameHandles[FrameId - 1].FrameIndex;
+    ThreadId := FFrameHandles[Slot].ThreadId;
+    FrameIdx := FFrameHandles[Slot].FrameIndex;
     Result := True;
   end
   else
@@ -182,7 +202,7 @@ begin
   FVarHandles[N].FrameIndex := FrameIdx;
   FVarHandles[N].WatchData := nil;
   FVarHandles[N].EvalExpr := '';
-  Result := N + 1;
+  Result := FVarBase + N + 1;
 end;
 
 function TNikDapSession.AllocWatchDataHandle(ThreadId, FrameIdx: Integer;
@@ -197,7 +217,7 @@ begin
   FVarHandles[N].FrameIndex := FrameIdx;
   FVarHandles[N].WatchData := WatchData;
   FVarHandles[N].EvalExpr := EvalExpr;
-  Result := N + 1;
+  Result := FVarBase + N + 1;
 end;
 
 function TNikDapSession.AllocLazyExprHandle(ThreadId, FrameIdx: Integer;
@@ -212,7 +232,7 @@ begin
   FVarHandles[N].FrameIndex := FrameIdx;
   FVarHandles[N].WatchData := nil;
   FVarHandles[N].EvalExpr := EvalExpr;
-  Result := N + 1;
+  Result := FVarBase + N + 1;
 end;
 
 procedure TNikDapSession.ConfigureCapabilities(const Args: TDapInitializeArgs;
@@ -386,7 +406,9 @@ function TNikDapSession.DoScopes(FrameId: Integer): TDapScopeArray;
 var
   Tid, FrameIdx: Integer;
 begin
-  FindFrameHandle(FrameId, Tid, FrameIdx);
+  if not FindFrameHandle(FrameId, Tid, FrameIdx) then
+    raise EDapProtocolError.Create(DAP_ERR_INVALID_ARGS,
+      Format('Unknown stack frame %d: it belongs to an earlier stop.', [FrameId]));
   Result := nil;
   SetLength(Result, 1);
   Result[0] := Default(TDapScope);
@@ -450,12 +472,14 @@ var
   Data, EvalObj: TNikWatchData;
   I, StartIdx, SliceLen: Integer;
   ErrText: string;
+  Slot: Integer;
 begin
   Result := nil;
-  if (Args.VariablesReference < 1) or (Args.VariablesReference > Length(FVarHandles)) then
+  Slot := HandleSlot(Args.VariablesReference, FVarBase, Length(FVarHandles));
+  if Slot < 0 then
     Exit;
 
-  H := FVarHandles[Args.VariablesReference - 1];
+  H := FVarHandles[Slot];
   case H.Kind of
     nvhLocalsScope:
       begin
@@ -513,6 +537,18 @@ var
   ErrText: string;
   Item: TDapVariable;
 begin
+  if Args.HasFrameId then
+  begin
+    if not FindFrameHandle(Args.FrameId, Tid, FrameIdx) then
+      raise EDapProtocolError.Create(DAP_ERR_EVALUATE_FAILED,
+        Format('Unknown stack frame %d: it belongs to an earlier stop.', [Args.FrameId]));
+  end
+  else
+  begin
+    Tid := FActiveThreadId;
+    FrameIdx := 0;
+  end;
+
   case EvaluateModeFor(Args.Context, FHost.IsPaused) of
     nemProgramInput:
       begin
@@ -523,17 +559,9 @@ begin
       end;
     nemNotPaused:
       raise EDapProtocolError.Create(DAP_ERR_EVALUATE_FAILED,
-        'The program is running: pause it to evaluate expressions.');
+        'Expressions can only be evaluated while the program is paused.');
   else
     ;
-  end;
-
-  if Args.HasFrameId then
-    FindFrameHandle(Args.FrameId, Tid, FrameIdx)
-  else
-  begin
-    Tid := FActiveThreadId;
-    FrameIdx := 0;
   end;
 
   WatchObj := FHost.EvaluateWatch(Args.Expression, Tid, FrameIdx, ErrText);
