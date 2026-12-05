@@ -1825,6 +1825,7 @@ end.
 
             $noRun = (Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $MixedDir, '--no-run', '--json')).Output | ConvertFrom-Json
             Assert-True ($noRun.success -eq $true -and $noRun.build.success -eq $true) 'nik test --no-run compiles the runner without executing tests'
+            Assert-True ($noRun.build.binaryPath -and (Test-Path -LiteralPath $noRun.build.binaryPath -PathType Leaf)) "nik test --no-run --json names the compiled runner in build.binaryPath ($($noRun.build.binaryPath))"
 
             $LeakDir = New-NikTestFixture -Name 'nik-test-leak' -UnitName 'leak_test' -UnitSource @'
 unit leak_test;
@@ -3797,6 +3798,226 @@ end.
             $dapExit = Stop-DapSession $dap
         }
         Assert-True ($dapExit -eq 0) "nik dap exits with code 0 after a failed start (got $dapExit)"
+
+        # Session 5: Pascal values (records, arrays, sets, pointers, floats) and a raised exception
+        $DapTypesDir = Join-Path $WorkDir 'dap-types'
+        New-Item -ItemType Directory -Force -Path (Join-Path $DapTypesDir 'src') | Out-Null
+        @"
+program:
+  name: daptypes
+  entry: src/daptypes.pas
+  toolchain:
+    fpc: $CandidateLspFpcVersion
+  build:
+    unitPaths: [src]
+"@ | Set-Content -Path (Join-Path $DapTypesDir 'nik.yaml') -Encoding UTF8
+        $DapTypesPas = Join-Path $DapTypesDir 'src/daptypes.pas'
+        @"
+program daptypes;
+{`$mode objfpc}{`$H+}
+uses
+  SysUtils;
+
+type
+  TColor = (cRed, cGreen, cBlue);
+  TColors = set of TColor;
+  TPoint3 = record
+    X, Y, Z: Integer;
+  end;
+  PPoint3 = ^TPoint3;
+  EProbe = class(Exception);
+
+procedure Inspect;
+var
+  Tags: array[1..3] of string;
+  Pt: TPoint3;
+  PPt: PPoint3;
+  Colors: TColors;
+  Big: array of Integer;
+  Ratio: Double;
+  I: Integer;
+begin
+  Tags[1] := 'a'; Tags[2] := 'b'; Tags[3] := 'c';
+  Pt.X := 1; Pt.Y := 2; Pt.Z := 3;
+  PPt := @Pt;
+  Colors := [cRed, cBlue];
+  SetLength(Big, 300);
+  for I := 0 to High(Big) do
+    Big[I] := I * 2;
+  Ratio := 1.5;
+  WriteLn('inspect ', Tags[2], Pt.Z, Length(Big), Ratio:0:1, PPt^.X); // @inspect
+end;
+
+procedure Fail;
+begin
+  raise EProbe.Create('probe failure'); // @raise
+end;
+
+begin
+  Inspect;
+  try
+    Fail;
+  except
+    on E: EProbe do
+      WriteLn('caught ', E.Message);
+  end;
+end.
+"@ | Set-Content -Path $DapTypesPas -Encoding UTF8
+        $typesSrcLines = Get-Content -Path $DapTypesPas
+        $typesLine = @{}
+        for ($i = 0; $i -lt $typesSrcLines.Count; $i++) {
+            if ($typesSrcLines[$i] -match '// @(\w+)') { $typesLine[$Matches[1]] = $i + 1 }
+        }
+        Invoke-Nik -NikHome $CandidateLspHome -Arguments @('build', '--manifest', (Join-Path $DapTypesDir 'nik.yaml')) | Out-Null
+
+        $dap = Start-DapSession -NikHomeDir $CandidateLspHome -ProjectPath $DapTypesDir
+        try {
+            $init = Invoke-DapRequest $dap 'initialize' @{ adapterID = 'nik'; linesStartAt1 = $true; columnsStartAt1 = $true }
+            Assert-True ($init.body.supportsExceptionInfoRequest) 'nik dap announces the exceptionInfo request'
+            $launchSeq = Send-DapRequest $dap 'launch' @{ cwd = $DapTypesDir }
+            [void](Wait-DapEvent $dap 'initialized')
+            [void](Invoke-DapRequest $dap 'setBreakpoints' @{ source = @{ path = $DapTypesPas }; breakpoints = @(@{ line = $typesLine['inspect'] }) })
+            [void](Invoke-DapRequest $dap 'setExceptionBreakpoints' @{ filters = @('raised') })
+            [void](Invoke-DapRequest $dap 'configurationDone')
+            [void](Wait-DapMessage $dap { param($m) $m.type -eq 'response' -and $m.request_seq -eq $launchSeq })
+            [void](Wait-DapEvent $dap 'stopped')
+            $stop = Get-DapStop $dap
+            $byName = @{}
+            foreach ($v in $stop.Locals) { $byName[$v.name.ToUpperInvariant()] = $v }
+            Assert-True ($byName['TAGS'].value -eq "('a', 'b', 'c') [len=3]") "nik dap shows every string of a static array as a string (TAGS = $($byName['TAGS'].value))"
+            $tag2 = Get-DapChild $dap $byName['TAGS'] '[2]'
+            Assert-True ($null -ne $tag2 -and $tag2.value -eq "'b'" -and [int]$tag2.variablesReference -eq 0) "nik dap shows a later string element as a plain string (TAGS[2] = $($tag2.value))"
+            Assert-True ($byName['RATIO'].value -eq '1.5') "nik dap shows floats in Pascal notation whatever the locale (RATIO = $($byName['RATIO'].value))"
+            Assert-True ($byName['COLORS'].value -eq '[CRED, CBLUE]') "nik dap shows sets by their members (COLORS = $($byName['COLORS'].value))"
+            $ptY = Get-DapChild $dap $byName['PT'] 'Y'
+            Assert-True ($null -ne $ptY -and $ptY.value -eq '2') 'nik dap expands record fields (PT.Y = 2)'
+            $deref = Get-DapChild $dap $byName['PPT'] '^'
+            Assert-True ($null -ne $deref -and $deref.value -match 'Z = 3') "nik dap expands a typed pointer to its target (PPT^ = $($deref.value))"
+            Assert-True ([int]$byName['BIG'].indexedVariables -eq 300) "nik dap announces the elements of a large dynamic array for paging (indexedVariables = $($byName['BIG'].indexedVariables))"
+            $page = Invoke-DapRequest $dap 'variables' @{ variablesReference = [int]$byName['BIG'].variablesReference; start = 100; count = 3 }
+            $pageItems = @($page.body.variables)
+            Assert-True ($pageItems.Count -eq 3 -and $pageItems[0].name -eq '[100]' -and $pageItems[0].value -eq '200') "nik dap returns a page of array elements ($(($pageItems | ForEach-Object { "$($_.name)=$($_.value)" }) -join ', '))"
+            $evalSet = Invoke-DapRequest $dap 'evaluate' @{ expression = 'cBlue in Colors'; frameId = $stop.Frame.id; context = 'watch' }
+            Assert-True ($evalSet.success -and $evalSet.body.result -eq 'True') "nik dap evaluates set membership (cBlue in Colors = $($evalSet.body.result))"
+            $noInfo = Invoke-DapRequest $dap 'exceptionInfo' @{ threadId = $stop.ThreadId }
+            Assert-True (-not $noInfo.success) 'nik dap refuses exceptionInfo when the program did not stop at an exception'
+
+            [void](Invoke-DapRequest $dap 'continue' @{ threadId = $stop.ThreadId })
+            $excStop = Wait-DapEvent $dap 'stopped'
+            Assert-True ($null -ne $excStop -and $excStop.body.reason -eq 'exception' -and $excStop.body.text -match 'EProbe') "nik dap stops at a raised exception with the raised filter ($($excStop.body.reason): $($excStop.body.text))"
+            $excThreads = Invoke-DapRequest $dap 'threads'
+            $excTid = $excThreads.body.threads[0].id
+            $info = Invoke-DapRequest $dap 'exceptionInfo' @{ threadId = $excTid }
+            Assert-True ($info.success -and $info.body.exceptionId -eq 'EProbe' -and $info.body.description -eq 'probe failure') "nik dap describes the exception (exceptionInfo: $($info.body.exceptionId) / $($info.body.description))"
+            $excStack = Invoke-DapRequest $dap 'stackTrace' @{ threadId = $excTid; startFrame = 0; levels = 20 }
+            $raiseFrame = @($excStack.body.stackFrames | Where-Object { $_.PSObject.Properties['source'] -and $_.line -eq $typesLine['raise'] })
+            Assert-True ($raiseFrame.Count -ge 1) "nik dap shows the raising line in the call stack ($((@($excStack.body.stackFrames) | ForEach-Object { "$($_.name):$($_.line)" }) -join ' | '))"
+            [void](Invoke-DapRequest $dap 'continue' @{ threadId = $excTid })
+            $exited = Wait-DapEvent $dap 'exited'
+            Assert-True ($null -ne $exited -and $exited.body.exitCode -eq 0 -and $dap.Output.ToString() -match 'caught probe failure') 'the program handles the exception after nik dap continues'
+            [void](Wait-DapEvent $dap 'terminated')
+            [void](Invoke-DapRequest $dap 'disconnect')
+        } finally {
+            $dapExit = Stop-DapSession $dap
+        }
+        Assert-True ($dapExit -eq 0) "nik dap exits with code 0 after the Pascal values session (got $dapExit)"
+
+        # Session 6: debugging one test of the test runner that nik test --no-run built
+        $DapTestDir = Join-Path $WorkDir 'dap-test'
+        New-Item -ItemType Directory -Force -Path (Join-Path $DapTestDir 'src') | Out-Null
+        @"
+program:
+  name: daptest
+  entry: src/daptest.pas
+  toolchain:
+    fpc: $CandidateLspFpcVersion
+  build:
+    unitPaths: [src]
+"@ | Set-Content -Path (Join-Path $DapTestDir 'nik.yaml') -Encoding UTF8
+        @"
+program daptest;
+{`$mode objfpc}{`$H+}
+uses Calc;
+begin
+  WriteLn(Twice(2));
+end.
+"@ | Set-Content -Path (Join-Path $DapTestDir 'src/daptest.pas') -Encoding UTF8
+        @"
+unit Calc;
+{`$mode objfpc}{`$H+}
+interface
+function Twice(N: Integer): Integer;
+implementation
+function Twice(N: Integer): Integer;
+begin
+  Result := N * 2;
+end;
+end.
+"@ | Set-Content -Path (Join-Path $DapTestDir 'src/Calc.pas') -Encoding UTF8
+        $DapTestPas = Join-Path $DapTestDir 'src/Calc.Test.pas'
+        @"
+unit Calc.Test;
+{`$mode objfpc}{`$H+}
+interface
+uses fpcunit, testregistry, Calc;
+type
+  TCalcTests = class(TTestCase)
+  published
+    procedure DoublesTwo;
+    procedure DoublesZero;
+  end;
+implementation
+procedure TCalcTests.DoublesTwo;
+var
+  Got: Integer;
+begin
+  Got := Twice(2);
+  AssertEquals(4, Got); // @selected
+end;
+procedure TCalcTests.DoublesZero;
+begin
+  AssertEquals(0, Twice(0)); // @other
+end;
+initialization
+  RegisterTest(TCalcTests);
+end.
+"@ | Set-Content -Path $DapTestPas -Encoding UTF8
+        $testSrcLines = Get-Content -Path $DapTestPas
+        $testLine = @{}
+        for ($i = 0; $i -lt $testSrcLines.Count; $i++) {
+            if ($testSrcLines[$i] -match '// @(\w+)') { $testLine[$Matches[1]] = $i + 1 }
+        }
+        $runnerBuild = (Invoke-Nik -NikHome $CandidateLspHome -Arguments @('test', '--manifest', (Join-Path $DapTestDir 'nik.yaml'), '--no-run', '--json')).Output | ConvertFrom-Json
+        $runnerExe = $runnerBuild.build.binaryPath
+        Assert-True ($runnerExe -and (Test-Path -LiteralPath $runnerExe -PathType Leaf)) "nik test --no-run builds a test runner nik dap can start ($runnerExe)"
+        $idsFile = Join-Path $DapTestDir 'debug-ids.txt'
+        "calc.test.tcalctests.doublestwo" | Set-Content -Path $idsFile -Encoding ASCII
+
+        $dap = Start-DapSession -NikHomeDir $CandidateLspHome -ProjectPath $DapTestDir
+        try {
+            [void](Invoke-DapRequest $dap 'initialize' @{ adapterID = 'nik'; linesStartAt1 = $true; columnsStartAt1 = $true })
+            $launchSeq = Send-DapRequest $dap 'launch' @{ program = $runnerExe; cwd = $DapTestDir; args = @('--ids-file', $idsFile) }
+            [void](Wait-DapEvent $dap 'initialized')
+            [void](Invoke-DapRequest $dap 'setBreakpoints' @{ source = @{ path = $DapTestPas }; breakpoints = @(@{ line = $testLine['selected'] }, @{ line = $testLine['other'] }) })
+            [void](Invoke-DapRequest $dap 'setExceptionBreakpoints' @{ filters = @() })
+            [void](Invoke-DapRequest $dap 'configurationDone')
+            [void](Wait-DapMessage $dap { param($m) $m.type -eq 'response' -and $m.request_seq -eq $launchSeq })
+            [void](Wait-DapEvent $dap 'stopped')
+            $stop = Get-DapStop $dap
+            $got = @($stop.Locals | Where-Object { $_.name -match '^got$' })[0]
+            Assert-True ($stop.Frame.line -eq $testLine['selected'] -and $null -ne $got -and $got.value -eq '4') "nik dap stops inside the selected test of the test runner (line $($stop.Frame.line), GOT = $($got.value))"
+            [void](Invoke-DapRequest $dap 'continue' @{ threadId = $stop.ThreadId })
+            $exited = Wait-DapEvent $dap 'exited'
+            $stoppedOther = @($dap.Queue | Where-Object { $_.type -eq 'event' -and $_.event -eq 'stopped' })
+            $runnerOut = $dap.Output.ToString()
+            Assert-True ($null -ne $exited -and $exited.body.exitCode -eq 0 -and $stoppedOther.Count -eq 0) 'the test runner runs only the selected test under nik dap and ends with exit code 0'
+            Assert-True ($runnerOut -match '@@nik-test \{"event":"pass","unit":"Calc.Test","class":"TCalcTests","method":"DoublesTwo"' -and $runnerOut -notmatch 'DoublesZero') 'the runner reports the debugged test with @@nik-test lines in the debug output'
+            [void](Wait-DapEvent $dap 'terminated')
+            [void](Invoke-DapRequest $dap 'disconnect')
+        } finally {
+            $dapExit = Stop-DapSession $dap
+        }
+        Assert-True ($dapExit -eq 0) "nik dap exits with code 0 after debugging a test (got $dapExit)"
     } else {
         Write-Host " [SKIP] nik dap end-to-end sessions need a real Free Pascal SDK" -ForegroundColor Yellow
     }
