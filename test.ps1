@@ -2663,7 +2663,13 @@ end.
                 }
             }
 
+            # Read the CPU time while the process is still alive (reading it after exit fails on Linux and macOS):
+            # just before shutdown is sent, because a fast runner has ended nik lsp by the time the loop is done.
+            $cpuSeconds = -1.0
             foreach ($m in $Messages) {
+                if ($m -is [hashtable] -and $m['method'] -eq 'shutdown' -and $cpuSeconds -lt 0) {
+                    try { $cpuSeconds = $proc.TotalProcessorTime.TotalSeconds } catch { }
+                }
                 if ($m -is [hashtable] -and $m.ContainsKey('__sleepMs')) {
                     $proc.StandardInput.BaseStream.Flush()
                     $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -2720,11 +2726,9 @@ end.
                 }
             }
 
-            # Read the CPU time while the process is still alive (reading it after exit fails on Linux and macOS)
-
-            $cpuSeconds = -1.0
-
-            try { $cpuSeconds = $proc.TotalProcessorTime.TotalSeconds } catch { }
+            if ($cpuSeconds -lt 0) {
+                try { $cpuSeconds = $proc.TotalProcessorTime.TotalSeconds } catch { }
+            }
 
 
             $proc.StandardInput.BaseStream.Flush()
