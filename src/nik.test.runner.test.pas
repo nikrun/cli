@@ -225,9 +225,11 @@ begin
     AssertTrue('the reporter unit', FileExists(Dir + PathDelim + 'nikrun_test_reporter.pas'));
     AssertFalse('no other runner directory', DirectoryExists(GetTestRunnerDir(Root, 'debug')));
 
-    // Unchanged content keeps the file (and its time stamp) for the unit cache
-    Age := FileAge(ProgramPath) - 100;
-    FileSetDate(ProgramPath, Age);
+    // Unchanged content keeps the file (and its time stamp) for the unit cache. The time is moved
+    // back by an hour on the clock: subtracting from the packed DOS value can give an invalid
+    // second, then FileSetDate fails and the test depends on the time of day.
+    Age := DateTimeToFileDate(FileDateToDateTime(FileAge(ProgramPath)) - 1 / 24);
+    AssertEquals('time stamp set', 0, FileSetDate(ProgramPath, Age));
     WriteTestRunnerSources(Dir, nil, False);
     AssertEquals('not rewritten', Age, FileAge(ProgramPath));
     WriteTestRunnerSources(Dir, nil, True);
