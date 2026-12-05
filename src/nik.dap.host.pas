@@ -1593,7 +1593,7 @@ var
   Reason: TDapStoppedReason;
   HitIds: TDapIntArray;
   StopText, ErrMsg: string;
-  ActiveTid: Integer;
+  ActiveTid, ExitCode: Integer;
 begin
   PumpDebugger(TimeoutMs);
   if FInSyncRequest > 0 then
@@ -1638,8 +1638,12 @@ begin
       if (FDbg.State = dsError) and (ErrMsg = '') then
         ErrMsg := Trim(FDbg.ErrorStateMessage + ' ' + FDbg.ErrorStateInfo);
       FlushOutputQueue;
+      ExitCode := FDbg.ExitCode;
+      // A target that failed to start or run reports no exit code of its own.
+      if (ErrMsg <> '') and (ExitCode = 0) then
+        ExitCode := 1;
       if Assigned(FOnTerminated) then
-        FOnTerminated(FDbg.ExitCode, ErrMsg);
+        FOnTerminated(ExitCode, ErrMsg);
     end;
   end;
 end;
@@ -1858,6 +1862,13 @@ begin
 
   FDbg.FileName := ExpandFileName(NormalizeNativeSeparators(ExePath));
   FDbg.Init;
+  // FpDebug reports a target it cannot load through OnFeedback, without leaving its state.
+  if (FLastErrorMsg <> '') or (FDbg.State in [dsError, dsNone]) then
+  begin
+    if FLastErrorMsg = '' then
+      FLastErrorMsg := Trim(FDbg.ErrorStateMessage + ' ' + FDbg.ErrorStateInfo);
+    raise ENikError.CreateFmt('Cannot debug %s: %s', [ExePath, FLastErrorMsg]);
+  end;
 
   for I := 0 to High(FFileBreakpoints) do
     ApplyFileBreakpointsToBackend(I);
@@ -1882,6 +1893,9 @@ begin
     FRequestedStopReason := dsrPause;
     FDbg.Run;
   end;
+  // A target that does not start leaves the debugger idle: end the session instead of waiting.
+  if not IsRunningOrPaused then
+    FTerminatePending := True;
 end;
 
 procedure TNikDapHost.ContinueExecution;
@@ -1981,8 +1995,8 @@ begin
     FPausePending := True;
   end
   else if FExecutionStarted and
-          (FDbg.State in [dsStop, dsError, dsIdle]) and
-          (OldState in [dsRun, dsPause, dsInternalPause, dsInit]) then
+          ((FDbg.State = dsError) or
+           ((FDbg.State in [dsStop, dsIdle]) and (OldState in [dsRun, dsPause, dsInternalPause, dsInit]))) then
   begin
     if FDbg.State = dsError then
       FLastErrorMsg := Trim(FDbg.ErrorStateMessage + ' ' + FDbg.ErrorStateInfo);
@@ -2040,6 +2054,8 @@ function TNikDapHost.HandleFeedback(Sender: TObject; const TextStr, InfoStr: str
 begin
   if Assigned(FOnLog) then
     FOnLog('[dbg feedback] ' + TextStr + ' ' + InfoStr);
+  if (FeedbackType = ftError) and (FLastErrorMsg = '') then
+    FLastErrorMsg := Trim(TextStr);
   if frOk in Buttons then
     Result := frOk
   else if frStop in Buttons then
