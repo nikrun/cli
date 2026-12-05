@@ -40,6 +40,7 @@ type
   published
     procedure TestJoinPath;
     procedure TestIsAbsolutePath;
+    procedure TestExecutableSearchSkipsTheCurrentDirectory;
     procedure TestResolveRelativePath;
     procedure TestSeparatorNormalization;
     procedure TestHomeOverrideDecidesTheNikrunDirectories;
@@ -156,6 +157,41 @@ begin
   AssertEquals('separators are made native', 'a' + S + 'b' + S + 'c', JoinPath('a\b', 'c'));
   AssertEquals('empty base', 'x' + S + 'y', JoinPath('', 'x/y'));
   AssertEquals('empty relative part', 'x' + S + 'y', JoinPath('x\y', ''));
+end;
+
+procedure TPathHelperTests.TestExecutableSearchSkipsTheCurrentDirectory;
+const
+  Tool = 'nik-unit-probe-tool';
+var
+  Root, Planted, OnPath, ToolFile, Saved: string;
+begin
+  // A cloned repository may bring its own git.exe: running nik in it must not start that one
+  Root := UniqueTempDir('nik-unit-exe-search');
+  Planted := JoinPath(Root, 'repo');
+  OnPath := JoinPath(Root, 'bin');
+  ToolFile := Tool {$IFDEF WINDOWS} + '.exe'{$ENDIF};
+  WriteFileTextUtf8(JoinPath(Planted, ToolFile), 'planted');
+  WriteFileTextUtf8(JoinPath(OnPath, ToolFile), 'installed');
+  Saved := GetCurrentDir;
+  try
+    AssertTrue(SetCurrentDir(Planted));
+    AssertEquals('not found in the current directory', '',
+      FindExecutableInDirs(Tool, JoinPath(Root, 'empty')));
+    AssertEquals('nor through an empty or relative entry', '',
+      FindExecutableInDirs(Tool, '.' + PathSeparator + PathSeparator + '..' + PathDelim + 'repo'));
+    AssertEquals('the search along PATH skips it as well', '', FindExecutableInPath(Tool));
+    AssertEquals('a full directory of the list is searched', JoinPath(OnPath, ToolFile),
+      FindExecutableInDirs(Tool, '.' + PathSeparator + OnPath));
+    {$IFDEF WINDOWS}
+    AssertEquals('a quoted entry counts', JoinPath(OnPath, ToolFile),
+      FindExecutableInDirs(Tool, '"' + OnPath + '"'));
+    AssertEquals('a directory relative to the current drive does not count', '',
+      FindExecutableInDirs(Tool, Copy(Planted, 1, 2) + 'repo'));
+    {$ENDIF}
+  finally
+    SetCurrentDir(Saved);
+    DeleteDirectoryRecursive(Root);
+  end;
 end;
 
 procedure TPathHelperTests.TestIsAbsolutePath;

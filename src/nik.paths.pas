@@ -23,6 +23,12 @@ function ResolveRelativePath(const ABaseDir, APath: string): string;
 function NormalizeForwardSlashes(const APath: string): string;
 function NormalizeNativeSeparators(const APath: string): string;
 function FindExecutableInPath(const AExeName: string): string;
+{ The first directory of DirList (separated by PathSeparator, entries in quotes on Windows) that holds
+  ExeName, joined with it; '' when none does. Only full paths count: never the current directory, neither
+  implicitly first as ExeSearch does on Windows nor through an empty or relative entry such as '.', so a
+  program planted in a cloned repository cannot run in place of git. ExeName gets '.exe' on Windows when it
+  has no extension. }
+function FindExecutableInDirs(const AExeName, ADirList: string): string;
 
 const
   ManifestFileName = 'nik.yaml';
@@ -125,16 +131,52 @@ begin
     Result := ExpandFileName(JoinPath(ABaseDir, Trimmed));
 end;
 
-function FindExecutableInPath(const AExeName: string): string;
-var
-  ExeToFind: string;
+{ A directory given from the root: 'C:\x', 'C:/x' or '\\server\share' on Windows ('C:x' and '\x' depend on
+  the current directory or drive), '/x' elsewhere. }
+function IsFullDirectory(const ADir: string): Boolean;
 begin
+  {$IFDEF WINDOWS}
+  Result := ((Length(ADir) >= 3) and (ADir[2] = ':') and (ADir[3] in ['\', '/']) and
+    (UpCase(ADir[1]) in ['A'..'Z'])) or (Copy(ADir, 1, 2) = '\\') or (Copy(ADir, 1, 2) = '//');
+  {$ELSE}
+  Result := (ADir <> '') and (ADir[1] = '/');
+  {$ENDIF}
+end;
+
+function FindExecutableInDirs(const AExeName, ADirList: string): string;
+var
+  ExeToFind, Rest, Dir, Candidate: string;
+  P: Integer;
+begin
+  Result := '';
   ExeToFind := AExeName;
   {$IFDEF WINDOWS}
   if ExtractFileExt(ExeToFind) = '' then
     ExeToFind := ExeToFind + '.exe';
   {$ENDIF}
-  Result := ExeSearch(ExeToFind, SysUtils.GetEnvironmentVariable('PATH'));
+  Rest := ADirList;
+  while Rest <> '' do
+  begin
+    P := Pos(PathSeparator, Rest);
+    if P = 0 then
+      P := Length(Rest) + 1;
+    Dir := Copy(Rest, 1, P - 1);
+    Delete(Rest, 1, P);
+    {$IFDEF WINDOWS}
+    if (Length(Dir) >= 2) and (Dir[1] = '"') and (Dir[Length(Dir)] = '"') then
+      Dir := Copy(Dir, 2, Length(Dir) - 2);
+    {$ENDIF}
+    if not IsFullDirectory(Dir) then
+      Continue;
+    Candidate := IncludeTrailingPathDelimiter(Dir) + ExeToFind;
+    if FileExists(Candidate) then
+      Exit(Candidate);
+  end;
+end;
+
+function FindExecutableInPath(const AExeName: string): string;
+begin
+  Result := FindExecutableInDirs(AExeName, SysUtils.GetEnvironmentVariable('PATH'));
 end;
 
 function IsSafePathSegment(const AName: string): Boolean;
