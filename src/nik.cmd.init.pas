@@ -100,6 +100,7 @@ uses
   nik.manifest.kind,
   nik.manifest.resolve,
   nik.pkg.types,
+  nik.pkg.source,
   nik.yaml;
 
 function SanitizePascalIdentifier(const ARawName: string): string;
@@ -346,7 +347,6 @@ begin
 end;
 {$pop}
 
-{$push}{$warn 6018 off}
 procedure EmitDependenciesSectionLines(ALines: TStringList; const AIndent: string;
   const ADeps: TDependencySpecArray);
 var
@@ -370,24 +370,7 @@ begin
 
     CompactVal := '';
     if not HasExtraFields then
-    begin
-      case ADeps[I].Kind of
-        dskLocalPath, dskLocalArchive:
-          if HasExplicitLocalPathPrefix(ADeps[I].Path) then
-            CompactVal := ADeps[I].Path;
-        dskArchiveUrl:
-          CompactVal := ADeps[I].Url;
-        dskGitRepo:
-          if ADeps[I].Rev <> '' then
-            CompactVal := ADeps[I].Url + '@' + ADeps[I].Rev
-          else if ADeps[I].Branch <> '' then
-            CompactVal := ADeps[I].Url + '@' + ADeps[I].Branch
-          else
-            CompactVal := ADeps[I].Url + '@' + ADeps[I].VersionSpec;
-      else
-        CompactVal := '';
-      end;
-    end;
+      CompactVal := DependencySourceOf(ADeps[I].Kind).CompactSpec(ADeps[I]);
 
     if CompactVal <> '' then
       ALines.Add(DepIndent + FormatYamlScalar(ADeps[I].Name) + ': ' + FormatYamlScalar(CompactVal))
@@ -415,7 +398,6 @@ begin
     end;
   end;
 end;
-{$pop}
 
 procedure EmitSubOverlayLines(ALines: TStringList; const AIndent: string;
   const AOverlay: TManifestOverlay);

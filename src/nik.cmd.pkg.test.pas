@@ -2,9 +2,9 @@ unit nik.cmd.pkg.test;
 
 {$mode objfpc}{$H+}
 
-{ fpcunit tests for the pure parts of 'nik pkg': the JSON of resolved packages, the origin shown by
-  'nik pkg list', which names 'nik pkg update <name>' accepts, and the JSON of list and fetch on a
-  package without dependencies. Fetching is covered by nik.pkg.fetch.test and test.ps1. }
+{ fpcunit tests for the pure parts of 'nik pkg': the JSON of resolved packages, which names
+  'nik pkg update <name>' accepts, and the JSON of list and fetch on a package without dependencies.
+  Fetching is covered by nik.pkg.fetch.test and test.ps1. }
 
 interface
 
@@ -14,9 +14,7 @@ uses
 type
   TPkgCommandTests = class(TTestCase)
   published
-    procedure TestSourceKindNames;
     procedure TestPackagesJson;
-    procedure TestSummaryTags;
     procedure TestUpdateTargetsDeclaredInAnySection;
     procedure TestSubCommands;
   end;
@@ -54,14 +52,6 @@ begin
   Result.Direct := True;
 end;
 
-procedure TPkgCommandTests.TestSourceKindNames;
-begin
-  AssertEquals('path', SourceKindToString(dskLocalPath));
-  AssertEquals('local-archive', SourceKindToString(dskLocalArchive));
-  AssertEquals('git', SourceKindToString(dskGitRepo));
-  AssertEquals('archive', SourceKindToString(dskArchiveUrl));
-end;
-
 procedure TPkgCommandTests.TestPackagesJson;
 var
   Pkgs: TResolvedPackageArray;
@@ -97,29 +87,6 @@ begin
   finally
     Json.Free;
   end;
-end;
-
-procedure TPkgCommandTests.TestSummaryTags;
-var
-  Pkg: TResolvedPackage;
-begin
-  Pkg := GitPackage;
-  AssertEquals('a tagged version and the short commit', 'v1.2.0 (f741c8d6)', FormatPkgSummaryTag(Pkg));
-  Pkg.Version := '';
-  AssertEquals('a commit or branch', '@f741c8d6', FormatPkgSummaryTag(Pkg));
-
-  Pkg := Default(TResolvedPackage);
-  Pkg.SourceKind := dskLocalPath;
-  Pkg.RootDir := '../lib';
-  AssertEquals('local -> ../lib', FormatPkgSummaryTag(Pkg));
-  Pkg.OverriddenLocally := True;
-  AssertEquals('local override -> ../lib', FormatPkgSummaryTag(Pkg));
-
-  Pkg.SourceKind := dskArchiveUrl;
-  Pkg.IntegrityOrSha256 := '0123456789abcdef0123';
-  AssertEquals('archive (0123456789ab)', FormatPkgSummaryTag(Pkg));
-  Pkg.SourceKind := dskLocalArchive;
-  AssertEquals('local archive (0123456789ab)', FormatPkgSummaryTag(Pkg));
 end;
 
 procedure TPkgCommandTests.TestUpdateTargetsDeclaredInAnySection;

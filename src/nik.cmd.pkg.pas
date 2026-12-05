@@ -104,12 +104,8 @@ type
     constructor Create;
   end;
 
-{ The name of a dependency kind in the JSON output of `nik pkg`: path, local-archive, git or archive. }
-function SourceKindToString(Kind: TDependencySourceKind): string;
 { The `packages` array of `nik pkg fetch`, `update` and `list` with --json; the caller frees it. }
 function BuildPackagesJsonArray(const Pkgs: TResolvedPackageArray): TJSONArray;
-{ Where a package comes from, as `nik pkg list` shows it next to the name. }
-function FormatPkgSummaryTag(const Pkg: TResolvedPackage): string;
 { True when nik.yaml (top level, test section, targets or profiles) declares a dependency with this name,
   URL or package id: the names `nik pkg update <name>` accepts. }
 function ManifestDeclaresDepNameOrId(const Parsed: TParsedManifest; const Target: string): Boolean;
@@ -121,7 +117,7 @@ uses
   Pascaline.Style.Table, Pascaline.Style.Layout,
   nik.types, nik.platform, nik.paths, nik.term, nik.cli,
   nik.manifest.io, nik.manifest.resolve,
-  nik.pkg.semver, nik.pkg.lock, nik.pkg.fetch, nik.pkg.resolve;
+  nik.pkg.semver, nik.pkg.lock, nik.pkg.fetch, nik.pkg.resolve, nik.pkg.source;
 
 type
   TPkgFetchTextReporter = class(TPkgReporter)
@@ -139,20 +135,6 @@ type
     procedure Resolved(const ManifestPath, ProjectDir: string; const Res: TPackageResolutionResult); override;
   end;
 
-{$push}{$warn 6018 off}
-function SourceKindToString(Kind: TDependencySourceKind): string;
-begin
-  case Kind of
-    dskLocalPath:    Result := 'path';
-    dskLocalArchive: Result := 'local-archive';
-    dskGitRepo:      Result := 'git';
-    dskArchiveUrl:   Result := 'archive';
-  else
-    raise ENikError.CreateFmt('Unsupported TDependencySourceKind ordinal: %d', [Ord(Kind)]);
-  end;
-end;
-{$pop}
-
 function BuildPackagesJsonArray(const Pkgs: TResolvedPackageArray): TJSONArray;
 var
   I: Integer;
@@ -166,7 +148,7 @@ begin
     Obj := TJSONObject.Create;
     Obj.Add('id', P.Id);
     Obj.Add('name', P.Name);
-    Obj.Add('kind', SourceKindToString(P.SourceKind));
+    Obj.Add('kind', DependencySourceOf(P.SourceKind).Name);
     Obj.Add('direct', P.Direct);
     Obj.Add('overriddenLocally', P.OverriddenLocally);
     if P.Url <> '' then
@@ -193,30 +175,6 @@ begin
     Result.Add(Obj);
   end;
 end;
-
-{$push}{$warn 6018 off}
-function FormatPkgSummaryTag(const Pkg: TResolvedPackage): string;
-begin
-  case Pkg.SourceKind of
-    dskLocalPath:
-      if Pkg.OverriddenLocally then
-        Result := 'local override -> ' + Pkg.RootDir
-      else
-        Result := 'local -> ' + Pkg.RootDir;
-    dskLocalArchive:
-      Result := 'local archive (' + Copy(Pkg.IntegrityOrSha256, 1, 12) + ')';
-    dskArchiveUrl:
-      Result := 'archive (' + Copy(Pkg.IntegrityOrSha256, 1, 12) + ')';
-    dskGitRepo:
-      if Pkg.Version <> '' then
-        Result := 'v' + Pkg.Version + ' (' + Copy(Pkg.Rev, 1, 8) + ')'
-      else
-        Result := '@' + Copy(Pkg.Rev, 1, 8);
-  else
-    raise ENikError.CreateFmt('Unsupported TDependencySourceKind ordinal: %d', [Ord(Pkg.SourceKind)]);
-  end;
-end;
-{$pop}
 
 function ManifestDeclaresDepNameOrId(const Parsed: TParsedManifest; const Target: string): Boolean;
 
@@ -257,7 +215,7 @@ end;
 function PackageTable(const Pkgs: TResolvedPackageArray; WithScope: Boolean): ITable;
 var
   I: Integer;
-  ScopeTag: string;
+  ScopeTag, Origin: string;
 begin
   Result := NewTable;
   Result.AddColumn('NAME', caLeft);
@@ -281,10 +239,11 @@ begin
       ScopeTag := 'direct'
     else
       ScopeTag := 'transitive';
+    Origin := DependencySourceOf(Pkgs[I].SourceKind).Describe(Pkgs[I]);
     if WithScope then
-      Result.AddRow([Pkgs[I].Name, FormatPkgSummaryTag(Pkgs[I]), ScopeTag, Pkgs[I].Id])
+      Result.AddRow([Pkgs[I].Name, Origin, ScopeTag, Pkgs[I].Id])
     else
-      Result.AddRow([Pkgs[I].Name, FormatPkgSummaryTag(Pkgs[I])]);
+      Result.AddRow([Pkgs[I].Name, Origin]);
   end;
 end;
 
