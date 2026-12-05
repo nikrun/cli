@@ -2,8 +2,8 @@ unit nik.dap.session.test;
 
 {$mode objfpc}{$H+}
 
-{ fpcunit tests for TNikDapSession without a debugged program: handle numbering across stops and
-  requests that name frames the session does not know. }
+{ fpcunit tests for TNikDapSession without a debugged program: handle numbering across stops, requests
+  that name frames the session does not know, and the course of a session with a fake debug host. }
 interface
 
 uses
@@ -23,6 +23,19 @@ type
     procedure TestProgramWithoutExtensionIsFoundOnWindows;
   end;
 
+  // A whole session against TFakeDebugHost: launch, breakpoints, a stop, the stack and the end of the program.
+  TDapSessionFakeHostTests = class(TTestCase)
+  private
+    FRoot: string;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestLaunchStopContinueAndExit;
+    procedure TestNoDebugReachesTheHost;
+    procedure TestTerminateStopsTheProgram;
+  end;
+
   TDapSessionLocalsTests = class(TTestCase)
   private
     procedure CheckShown(const Expected: array of Integer; const Names: array of string;
@@ -37,8 +50,228 @@ type
 implementation
 
 uses
-  fpjson, nikrun.rpc.transport, nikrun.dap.types, nikrun.dap.codec, nik.fs, nik.paths, nik.testkit,
-  nik.dap.session;
+  Contnrs, fpjson, nikrun.rpc.transport, nikrun.dap.types, nikrun.dap.codec, nik.fs, nik.paths, nik.testkit,
+  nik.dap.host, nik.dap.session;
+
+type
+  { A debug host without a debugger. It writes each call to Calls. After StartExecution the next
+    PumpAndDrainEvents pauses the program at breakpoint 1 on thread 1; after ContinueExecution the next one
+    ends it with exit code 0. The stack has one frame, MAIN at hello.pas:7. }
+  TFakeDebugHost = class(TNikDebugHost)
+  private
+    FPaused: Boolean;
+    FRunning: Boolean;
+    FPauseDue: Boolean;
+    FExitDue: Boolean;
+    FNextBpId: Integer;
+    FSourceFile: string;
+  public
+    Calls: TStringList;
+    constructor Create(const SourceFile: string);
+    destructor Destroy; override;
+    procedure PumpAndDrainEvents(TimeoutMs: Cardinal); override;
+    procedure LaunchConfigure(const ExePath: string; const ProgArgs: TStringArray;
+      const WorkDir: string; const EnvKeys, EnvValues: TStringArray); override;
+    procedure StartExecution(StopOnEntry: Boolean); override;
+    function SetFileBreakpoints(const EditorKey, DbgSource: string;
+      const Specs: TDapSourceBreakpointArray): TDapBreakpointArray; override;
+    procedure ContinueExecution; override;
+    procedure StepOver; override;
+    procedure StepInto; override;
+    procedure StepOut; override;
+    procedure PauseExecution; override;
+    procedure StopExecution; override;
+    function QueryThreads(out ActiveThreadId: Integer): TDapThreadArray; override;
+    function QueryCallStack(ThreadId, StartFrame, Levels: Integer;
+      out TotalCount: Integer): TNikHostFrameArray; override;
+    procedure QueryLocals(ThreadId, FrameIdx: Integer;
+      out OutNames: TStringArray; out OutValues: TObjectList); override;
+    function EvaluateWatch(const Expr: string; ThreadId, FrameIdx: Integer;
+      out ErrText: string): TNikWatchData; override;
+    function IsRunningOrPaused: Boolean; override;
+    function IsPaused: Boolean; override;
+    function SendProgramInput(const Text: string): Boolean; override;
+  end;
+
+  { Reports no input once before every message, so the session runs an idle tick (and the host delivers
+    its events) between two requests, as it does while it waits for a real client. }
+  TTickingTransport = class(TRpcStreamTransport)
+  private
+    FTicked: Boolean;
+  public
+    function WaitForInput(TimeoutMs: Integer): Boolean; override;
+  end;
+
+function JoinArgs(const Args: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Args) do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + Args[I];
+  end;
+end;
+
+constructor TFakeDebugHost.Create(const SourceFile: string);
+begin
+  inherited Create;
+  Calls := TStringList.Create;
+  FSourceFile := SourceFile;
+end;
+
+destructor TFakeDebugHost.Destroy;
+begin
+  Calls.Free;
+  inherited Destroy;
+end;
+
+procedure TFakeDebugHost.PumpAndDrainEvents(TimeoutMs: Cardinal);
+begin
+  if FPauseDue then
+  begin
+    FPauseDue := False;
+    FPaused := True;
+    if Assigned(FOnPaused) then
+      FOnPaused(dsrBreakpoint, 1, TDapIntArray.Create(1), '');
+  end
+  else if FExitDue then
+  begin
+    FExitDue := False;
+    FRunning := False;
+    if Assigned(FOnTerminated) then
+      FOnTerminated(0, '');
+  end;
+end;
+
+procedure TFakeDebugHost.LaunchConfigure(const ExePath: string; const ProgArgs: TStringArray;
+  const WorkDir: string; const EnvKeys, EnvValues: TStringArray);
+begin
+  Calls.Add('LaunchConfigure ' + ExePath + ' | ' + WorkDir + ' | ' + JoinArgs(ProgArgs) +
+    ' | noDebug=' + BoolToStr(FNoDebug, True));
+end;
+
+procedure TFakeDebugHost.StartExecution(StopOnEntry: Boolean);
+begin
+  Calls.Add('StartExecution stopOnEntry=' + BoolToStr(StopOnEntry, True));
+  FRunning := True;
+  FPauseDue := not FNoDebug;
+  FExitDue := FNoDebug;
+end;
+
+function TFakeDebugHost.SetFileBreakpoints(const EditorKey, DbgSource: string;
+  const Specs: TDapSourceBreakpointArray): TDapBreakpointArray;
+var
+  I: Integer;
+begin
+  Calls.Add('SetFileBreakpoints ' + ExtractFileName(DbgSource) + ' ' + IntToStr(Length(Specs)));
+  Result := nil;
+  SetLength(Result, Length(Specs));
+  for I := 0 to High(Specs) do
+  begin
+    Inc(FNextBpId);
+    Result[I] := Default(TDapBreakpoint);
+    Result[I].Id := FNextBpId;
+    Result[I].Verified := True;
+    Result[I].Line := Specs[I].Line;
+  end;
+end;
+
+procedure TFakeDebugHost.ContinueExecution;
+begin
+  Calls.Add('ContinueExecution');
+  FPaused := False;
+  FExitDue := True;
+end;
+
+procedure TFakeDebugHost.StepOver;
+begin
+  Calls.Add('StepOver');
+end;
+
+procedure TFakeDebugHost.StepInto;
+begin
+  Calls.Add('StepInto');
+end;
+
+procedure TFakeDebugHost.StepOut;
+begin
+  Calls.Add('StepOut');
+end;
+
+procedure TFakeDebugHost.PauseExecution;
+begin
+  Calls.Add('PauseExecution');
+end;
+
+procedure TFakeDebugHost.StopExecution;
+begin
+  Calls.Add('StopExecution');
+  FRunning := False;
+  FPaused := False;
+  FPauseDue := False;
+  FExitDue := False;
+end;
+
+function TFakeDebugHost.QueryThreads(out ActiveThreadId: Integer): TDapThreadArray;
+begin
+  ActiveThreadId := 1;
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := TDapThread.Create(1, 'Main thread');
+end;
+
+function TFakeDebugHost.QueryCallStack(ThreadId, StartFrame, Levels: Integer;
+  out TotalCount: Integer): TNikHostFrameArray;
+begin
+  TotalCount := 1;
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := Default(TNikHostFrameInfo);
+  Result[0].FuncName := 'MAIN';
+  Result[0].SrcFile := ExtractFileName(FSourceFile);
+  Result[0].FullSrcFile := FSourceFile;
+  Result[0].Line := 7;
+end;
+
+procedure TFakeDebugHost.QueryLocals(ThreadId, FrameIdx: Integer;
+  out OutNames: TStringArray; out OutValues: TObjectList);
+begin
+  OutNames := nil;
+  OutValues := TObjectList.Create(True);
+end;
+
+function TFakeDebugHost.EvaluateWatch(const Expr: string; ThreadId, FrameIdx: Integer;
+  out ErrText: string): TNikWatchData;
+begin
+  ErrText := 'the fake host evaluates nothing';
+  Result := nil;
+end;
+
+function TFakeDebugHost.IsRunningOrPaused: Boolean;
+begin
+  Result := FRunning;
+end;
+
+function TFakeDebugHost.IsPaused: Boolean;
+begin
+  Result := FPaused;
+end;
+
+function TFakeDebugHost.SendProgramInput(const Text: string): Boolean;
+begin
+  Result := False;
+end;
+
+function TTickingTransport.WaitForInput(TimeoutMs: Integer): Boolean;
+begin
+  FTicked := not FTicked;
+  if FTicked then
+    Exit(False);
+  Result := inherited WaitForInput(TimeoutMs);
+end;
 
 procedure WriteRequest(Stream: TStream; Seq: Int64; const Command: string; Args: TJSONObject = nil);
 var
@@ -87,7 +320,7 @@ begin
     InStream.Position := 0;
 
     Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
-    Session := TNikDapSession.Create(Transport, '', 'debug', True);
+    Session := TNikDapSession.Create(Transport, TFakeDebugHost.Create(''), '', 'debug', True);
     try
       Session.Run;
     finally
@@ -149,7 +382,7 @@ begin
     InStream.Position := 0;
 
     Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
-    Session := TNikDapSession.Create(Transport, '', 'debug', True);
+    Session := TNikDapSession.Create(Transport, TFakeDebugHost.Create(''), '', 'debug', True);
     try
       Session.Run;
     finally
@@ -248,8 +481,197 @@ begin
   CheckShown([0, 1], ['$result', 'I'], '');
 end;
 
+{ TDapSessionFakeHostTests }
+
+procedure TDapSessionFakeHostTests.SetUp;
+begin
+  FRoot := UniqueTempDir('nik-dap-fake-host');
+  EnsureDirExists(FRoot);
+  WriteFileTextUtf8(JoinPath(FRoot, 'hello.exe'), 'not a real program');
+  WriteFileTextUtf8(JoinPath(FRoot, 'hello.pas'), 'program hello;' + LineEnding + 'begin' + LineEnding + 'end.');
+end;
+
+procedure TDapSessionFakeHostTests.TearDown;
+begin
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+{ Runs a session with Host over the requests in Requests and returns what it sent, one line per message:
+  'response <command> <success> <body>' or 'event <name> <body>'. The session frees Host; Calls receives
+  the calls the host got. }
+function RunFakeSession(Host: TFakeDebugHost; Requests: TStream; out Calls: string): TStringList;
+var
+  OutStream: TMemoryStream;
+  Transport, Reader: TRpcStreamTransport;
+  Session: TNikDapSession;
+  Payload, BodyText: string;
+  Msg: TDapMessage;
+begin
+  Result := TStringList.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    Requests.Position := 0;
+    Transport := TTickingTransport.Create(Requests, OutStream, False);
+    Session := TNikDapSession.Create(Transport, Host, '', 'debug', True);
+    try
+      Session.Run;
+      Calls := Host.Calls.Text;
+    finally
+      Session.Free;
+    end;
+
+    OutStream.Position := 0;
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
+    try
+      while Reader.ReadMessage(Payload) do
+      begin
+        Msg := ParseDapMessage(Payload);
+        try
+          BodyText := '';
+          if Msg.Body <> nil then
+            BodyText := Msg.Body.AsJSON;
+          case Msg.Kind of
+            dmkResponse:
+              Result.Add('response ' + Msg.Command + ' ' + BoolToStr(Msg.Success, True) + ' ' + BodyText);
+            dmkEvent:
+              Result.Add('event ' + Msg.EventName + ' ' + BodyText);
+          end;
+        finally
+          Msg.Free;
+        end;
+      end;
+    finally
+      Reader.Free;
+    end;
+  finally
+    OutStream.Free;
+  end;
+end;
+
+{ The index of the first line that starts with Prefix, or -1. }
+function FindLine(Lines: TStrings; const Prefix: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to Lines.Count - 1 do
+    if Copy(Lines[I], 1, Length(Prefix)) = Prefix then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure TDapSessionFakeHostTests.TestLaunchStopContinueAndExit;
+var
+  Requests: TMemoryStream;
+  Host: TFakeDebugHost;
+  Sent: TStringList;
+  Calls: string;
+  Stopped, Stack, Continued, Exited, Terminated: Integer;
+begin
+  Host := TFakeDebugHost.Create(JoinPath(FRoot, 'hello.pas'));
+  Requests := TMemoryStream.Create;
+  Sent := nil;
+  try
+    WriteRequest(Requests, 1, 'initialize', TJSONObject.Create(['adapterID', 'nik']));
+    WriteRequest(Requests, 2, 'launch', TJSONObject.Create(['program', JoinPath(FRoot, 'hello.exe'),
+      'cwd', FRoot, 'args', TJSONArray.Create(['two words', 'x'])]));
+    WriteRequest(Requests, 3, 'setBreakpoints', TJSONObject.Create([
+      'source', TJSONObject.Create(['path', JoinPath(FRoot, 'hello.pas')]),
+      'breakpoints', TJSONArray.Create([TJSONObject.Create(['line', 7])])]));
+    WriteRequest(Requests, 4, 'configurationDone');
+    WriteRequest(Requests, 5, 'threads');
+    WriteRequest(Requests, 6, 'stackTrace', TJSONObject.Create(['threadId', 1]));
+    WriteRequest(Requests, 7, 'continue', TJSONObject.Create(['threadId', 1]));
+    WriteRequest(Requests, 8, 'disconnect');
+    Sent := RunFakeSession(Host, Requests, Calls);
+
+    AssertTrue('the host starts the program: ' + Calls, Pos('LaunchConfigure ' + JoinPath(FRoot, 'hello.exe') +
+      ' | ' + FRoot + ' | two words,x | noDebug=False', Calls) > 0);
+    AssertTrue('the breakpoints reach the host: ' + Calls, Pos('SetFileBreakpoints hello.pas 1', Calls) > 0);
+    AssertTrue('the program starts after configurationDone: ' + Calls,
+      Pos('StartExecution stopOnEntry=False', Calls) > 0);
+    AssertTrue(Calls, Pos('ContinueExecution', Calls) > 0);
+
+    Stopped := FindLine(Sent, 'event stopped ');
+    AssertTrue('a stopped event: ' + Sent.Text, Stopped >= 0);
+    AssertTrue(Sent[Stopped], Pos('"reason" : "breakpoint"', Sent[Stopped]) > 0);
+    AssertTrue(Sent[Stopped], Pos('"hitBreakpointIds" : [1]', Sent[Stopped]) > 0);
+    AssertTrue('the stop follows configurationDone',
+      Stopped > FindLine(Sent, 'response configurationDone True'));
+
+    Stack := FindLine(Sent, 'response stackTrace True');
+    AssertTrue('the stack comes from the host: ' + Sent.Text, Stack > Stopped);
+    AssertTrue(Sent[Stack], Pos('"name" : "MAIN"', Sent[Stack]) > 0);
+    AssertTrue(Sent[Stack], Pos('"line" : 7', Sent[Stack]) > 0);
+
+    Continued := FindLine(Sent, 'response continue True');
+    Exited := FindLine(Sent, 'event exited ');
+    Terminated := FindLine(Sent, 'event terminated');
+    AssertTrue('the program ends after continue: ' + Sent.Text, (Continued >= 0) and (Exited > Continued));
+    AssertTrue(Sent[Exited], Pos('"exitCode" : 0', Sent[Exited]) > 0);
+    AssertTrue('terminated follows exited', Terminated > Exited);
+  finally
+    Sent.Free;
+    Requests.Free;
+  end;
+end;
+
+procedure TDapSessionFakeHostTests.TestNoDebugReachesTheHost;
+var
+  Requests: TMemoryStream;
+  Host: TFakeDebugHost;
+  Sent: TStringList;
+  Calls: string;
+begin
+  Host := TFakeDebugHost.Create(JoinPath(FRoot, 'hello.pas'));
+  Requests := TMemoryStream.Create;
+  Sent := nil;
+  try
+    WriteRequest(Requests, 1, 'initialize', TJSONObject.Create(['adapterID', 'nik']));
+    WriteRequest(Requests, 2, 'launch', TJSONObject.Create(['program', JoinPath(FRoot, 'hello.exe'),
+      'noDebug', True, 'stopOnEntry', True]));
+    WriteRequest(Requests, 3, 'configurationDone');
+    WriteRequest(Requests, 4, 'threads');
+    WriteRequest(Requests, 5, 'disconnect');
+    Sent := RunFakeSession(Host, Requests, Calls);
+    AssertTrue('the cwd defaults to the directory of the program: ' + Calls,
+      Pos(' | ' + ExcludeTrailingPathDelimiter(FRoot) + ' |  | noDebug=True', Calls) > 0);
+    AssertTrue(Calls, Pos('StartExecution stopOnEntry=True', Calls) > 0);
+    AssertEquals('no stop without debugging', -1, FindLine(Sent, 'event stopped '));
+    AssertTrue('the program runs to its end: ' + Sent.Text, FindLine(Sent, 'event exited ') >= 0);
+  finally
+    Sent.Free;
+    Requests.Free;
+  end;
+end;
+
+procedure TDapSessionFakeHostTests.TestTerminateStopsTheProgram;
+var
+  Requests: TMemoryStream;
+  Host: TFakeDebugHost;
+  Sent: TStringList;
+  Calls: string;
+begin
+  Host := TFakeDebugHost.Create(JoinPath(FRoot, 'hello.pas'));
+  Requests := TMemoryStream.Create;
+  Sent := nil;
+  try
+    WriteRequest(Requests, 1, 'initialize', TJSONObject.Create(['adapterID', 'nik']));
+    WriteRequest(Requests, 2, 'launch', TJSONObject.Create(['program', JoinPath(FRoot, 'hello.exe')]));
+    WriteRequest(Requests, 3, 'configurationDone');
+    WriteRequest(Requests, 4, 'terminate');
+    WriteRequest(Requests, 5, 'disconnect');
+    Sent := RunFakeSession(Host, Requests, Calls);
+    AssertTrue('terminate is answered: ' + Sent.Text, FindLine(Sent, 'response terminate True') >= 0);
+    AssertTrue('the host stops the program: ' + Calls, Pos('StopExecution', Calls) > 0);
+  finally
+    Sent.Free;
+    Requests.Free;
+  end;
+end;
+
 initialization
   RegisterTest(TDapSessionHandleTests);
   RegisterTest(TDapSessionLaunchTests);
+  RegisterTest(TDapSessionFakeHostTests);
   RegisterTest(TDapSessionLocalsTests);
 end.

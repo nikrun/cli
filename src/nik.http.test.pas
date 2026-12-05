@@ -3,12 +3,13 @@ unit nik.http.test;
 {$mode objfpc}{$H+}
 
 { fpcunit tests for nik.http without network: which URLs name local files, how file:// URLs map to
-  paths, and reading and copying local files (SDK index mirrors, local SDK archives). }
+  paths, reading and copying local files (SDK index mirrors, local SDK archives), the curl and wget
+  commands of TCommandLineHttpClient (with a fake process runner) and the hand-over to HttpClient. }
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry;
+  SysUtils, fpcunit, testregistry, nik.http, nik.testkit;
 
 type
   TFileUrlTests = class(TTestCase)
@@ -38,10 +39,45 @@ type
     procedure TestDownloadOfMissingFile;
   end;
 
+  // TCommandLineHttpClient with a fake process runner: the commands it runs and how it reads their result.
+  TCommandLineHttpClientTests = class(TTestCase)
+  private
+    FRunner: TFakeProcessRunner;
+    FClient: TCommandLineHttpClient;
+    procedure AssertArguments(const Expected: array of string; const Actual: TStringArray);
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestGetTextThroughCurl;
+    procedure TestDownloadThroughCurl;
+    procedure TestDownloadThroughCurlShowsItsProgress;
+    procedure TestWgetWithoutCurl;
+    procedure TestNeitherCurlNorWget;
+    procedure TestFailureNamesWhatTheToolWrote;
+    procedure TestFailureWithoutMessageNamesTheExitCode;
+  end;
+
+  // HttpGetText and HttpDownloadFile hand remote URLs to HttpClient.
+  THttpClientTests = class(TTestCase)
+  private
+    FDir: string;
+    FClient: TFakeHttpClient;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestPlatformClient;
+    procedure TestGetTextAsksTheClient;
+    procedure TestLocalFilesBypassTheClient;
+    procedure TestDownloadAsksTheClient;
+    procedure TestFailedDownloadLeavesNoFile;
+  end;
+
 implementation
 
 uses
-  Classes, nik.types, nik.paths, nik.fs, nik.http, nik.testkit;
+  Classes, nik.types, nik.paths, nik.fs, nik.version, nik.process.runner;
 
 function TFileUrlTests.LocalPath(const Url: string): string;
 begin
@@ -238,7 +274,195 @@ begin
   AssertFalse('nothing is created', FileExists(JoinPath(FDir, 'out.zip')));
 end;
 
+{ TCommandLineHttpClientTests }
+
+procedure TCommandLineHttpClientTests.SetUp;
+begin
+  FRunner := TFakeProcessRunner.Create;
+  SetProcessRunner(FRunner);
+  FClient := TCommandLineHttpClient.Create;
+end;
+
+procedure TCommandLineHttpClientTests.TearDown;
+begin
+  FClient.Free;
+  SetProcessRunner(nil);
+  FRunner.Free;
+end;
+
+procedure TCommandLineHttpClientTests.AssertArguments(const Expected: array of string;
+  const Actual: TStringArray);
+var
+  I: Integer;
+begin
+  AssertEquals('number of arguments', Length(Expected), Length(Actual));
+  for I := 0 to High(Expected) do
+    AssertEquals('argument ' + IntToStr(I), Expected[I], Actual[I]);
+end;
+
+procedure TCommandLineHttpClientTests.TestGetTextThroughCurl;
+begin
+  FRunner.AddProgram('curl');
+  FRunner.AddProgram('wget');
+  FRunner.QueueOutput(0, 'the body', '');
+  AssertEquals('the body', FClient.GetText('https://example.com/index.json'));
+  AssertEquals(1, Length(FRunner.Requests));
+  AssertEquals('curl wins over wget', FAKE_BIN_DIR + '/curl', FRunner.Requests[0].Executable);
+  AssertArguments(['-fSL', '-s', '-A', 'nik-cli/' + NIK_VERSION, 'https://example.com/index.json'],
+    FRunner.Requests[0].Arguments);
+  AssertFalse('the output is read', FRunner.Requests[0].ShowOutput);
+end;
+
+procedure TCommandLineHttpClientTests.TestDownloadThroughCurl;
+begin
+  FRunner.AddProgram('curl');
+  FClient.DownloadFile('https://example.com/sdk.zip', '/tmp/sdk.zip', nil, 0);
+  AssertArguments(['-fSL', '-s', '-A', 'nik-cli/' + NIK_VERSION, '-o', '/tmp/sdk.zip',
+    'https://example.com/sdk.zip'], FRunner.Requests[0].Arguments);
+  AssertFalse(FRunner.Requests[0].ShowOutput);
+end;
+
+procedure IgnoreProgress(ABytesRead, ATotalBytes: Int64);
+begin
+end;
+
+procedure TCommandLineHttpClientTests.TestDownloadThroughCurlShowsItsProgress;
+begin
+  FRunner.AddProgram('curl');
+  FClient.DownloadFile('https://example.com/sdk.zip', '/tmp/sdk.zip', @IgnoreProgress, 0);
+  AssertArguments(['-fSL', '-#', '-A', 'nik-cli/' + NIK_VERSION, '-o', '/tmp/sdk.zip',
+    'https://example.com/sdk.zip'], FRunner.Requests[0].Arguments);
+  AssertTrue('curl draws its progress bar on the console', FRunner.Requests[0].ShowOutput);
+end;
+
+procedure TCommandLineHttpClientTests.TestWgetWithoutCurl;
+begin
+  FRunner.AddProgram('wget');
+  FRunner.QueueOutput(0, 'the body', '');
+  AssertEquals('the body', FClient.GetText('https://example.com/index.json'));
+  AssertEquals(FAKE_BIN_DIR + '/wget', FRunner.Requests[0].Executable);
+  AssertArguments(['-U', 'nik-cli/' + NIK_VERSION, '-q', '-O', '-', 'https://example.com/index.json'],
+    FRunner.Requests[0].Arguments);
+
+  FClient.DownloadFile('https://example.com/sdk.zip', '/tmp/sdk.zip', @IgnoreProgress, 0);
+  AssertArguments(['-U', 'nik-cli/' + NIK_VERSION, '-O', '/tmp/sdk.zip', 'https://example.com/sdk.zip'],
+    FRunner.Requests[1].Arguments);
+  AssertTrue(FRunner.Requests[1].ShowOutput);
+end;
+
+procedure TCommandLineHttpClientTests.TestNeitherCurlNorWget;
+begin
+  try
+    FClient.GetText('https://example.com/index.json');
+    Fail('a download without a tool raises');
+  except
+    on E: ENikError do
+      AssertEquals('Neither ''curl'' nor ''wget'' was found in PATH to perform HTTPS downloads.', E.Message);
+  end;
+  AssertEquals('nothing runs', 0, Length(FRunner.Requests));
+end;
+
+procedure TCommandLineHttpClientTests.TestFailureNamesWhatTheToolWrote;
+begin
+  FRunner.AddProgram('curl');
+  FRunner.QueueOutput(22, '', 'curl: (22) The requested URL returned error: 404' + LineEnding);
+  try
+    FClient.GetText('https://example.com/missing.json');
+    Fail('a failed download raises');
+  except
+    on E: ENikError do
+      AssertEquals('Download failed for https://example.com/missing.json: ' +
+        'curl: (22) The requested URL returned error: 404', E.Message);
+  end;
+end;
+
+procedure TCommandLineHttpClientTests.TestFailureWithoutMessageNamesTheExitCode;
+begin
+  FRunner.AddProgram('curl');
+  FRunner.QueueOutput(137, '', '');
+  try
+    FClient.DownloadFile('https://example.com/sdk.zip', '/tmp/sdk.zip', nil, 0);
+    Fail('a failed download raises');
+  except
+    on E: ENikError do
+      AssertEquals('Download failed for https://example.com/sdk.zip (exit code 137).', E.Message);
+  end;
+end;
+
+{ THttpClientTests }
+
+procedure THttpClientTests.SetUp;
+begin
+  FDir := UniqueTempDir('nik-unit-http-client');
+  EnsureDirExists(FDir);
+  FClient := TFakeHttpClient.Create;
+  SetHttpClient(FClient);
+end;
+
+procedure THttpClientTests.TearDown;
+begin
+  SetHttpClient(nil);
+  FClient.Free;
+  DeleteDirectoryRecursive(FDir);
+end;
+
+procedure THttpClientTests.TestPlatformClient;
+begin
+  SetHttpClient(nil);
+  {$IFDEF WINDOWS}
+  AssertTrue('WinInet on Windows', HttpClient is TWinInetHttpClient);
+  {$ELSE}
+  AssertTrue('curl or wget elsewhere', HttpClient is TCommandLineHttpClient);
+  {$ENDIF}
+end;
+
+procedure THttpClientTests.TestGetTextAsksTheClient;
+begin
+  FClient.AddBody('https://example.com/index.json', '{"sdks": []}');
+  AssertEquals('{"sdks": []}', HttpGetText('https://example.com/index.json'));
+  AssertEquals(1, Length(FClient.Urls));
+end;
+
+procedure THttpClientTests.TestLocalFilesBypassTheClient;
+var
+  Source: string;
+begin
+  Source := JoinPath(FDir, 'index.json');
+  WriteFileTextUtf8(Source, 'local');
+  AssertEquals('local', HttpGetText(FileUrl(Source)));
+  HttpDownloadFile(Source, JoinPath(FDir, 'copy.json'));
+  AssertEquals('local', ReadFileTextUtf8(JoinPath(FDir, 'copy.json')));
+  AssertEquals('the client is not asked', 0, Length(FClient.Urls));
+end;
+
+procedure THttpClientTests.TestDownloadAsksTheClient;
+var
+  Target: string;
+begin
+  FClient.AddBody('https://example.com/sdk.zip', 'archive bytes');
+  Target := JoinPath(JoinPath(FDir, 'new-dir'), 'sdk.zip');
+  HttpDownloadFile('https://example.com/sdk.zip', Target);
+  AssertEquals('the directory is created and the file written', 'archive bytes', ReadFileTextUtf8(Target));
+end;
+
+procedure THttpClientTests.TestFailedDownloadLeavesNoFile;
+var
+  Target: string;
+begin
+  Target := JoinPath(FDir, 'sdk.zip');
+  try
+    HttpDownloadFile('https://example.com/missing.zip', Target);
+    Fail('a failed download raises');
+  except
+    on E: ENikError do
+      AssertEquals('HTTP 404 while fetching https://example.com/missing.zip', E.Message);
+  end;
+  AssertFalse('the partial file is removed', FileExists(Target));
+end;
+
 initialization
   RegisterTest(TFileUrlTests);
   RegisterTest(TLocalTransferTests);
+  RegisterTest(TCommandLineHttpClientTests);
+  RegisterTest(THttpClientTests);
 end.

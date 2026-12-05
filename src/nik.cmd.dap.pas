@@ -22,7 +22,7 @@ type
 implementation
 
 uses
-  nik.dap.session;
+  nik.dap.host, nik.dap.session;
 
 constructor TDapCommand.Create;
 begin
@@ -43,7 +43,7 @@ function TDapCommand.RunServer(Context: TCommandContext; Transport: TRpcTranspor
 var
   Session: TNikDapSession;
 begin
-  Session := TNikDapSession.Create(Transport, Context.FlagString('manifest'), Context.FlagString('profile'), True);
+  Session := TNikDapSession.Create(Transport, TNikDapHost.Create, Context.FlagString('manifest'), Context.FlagString('profile'), True);
   try
     if LogFile <> nil then
     begin

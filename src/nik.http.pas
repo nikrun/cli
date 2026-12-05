@@ -7,7 +7,51 @@ interface
 uses
   SysUtils, Classes, nik.types;
 
+type
+  { Fetches http:// and https:// URLs. HttpClient is the client nik uses; tests put a client of their own in
+    its place with SetHttpClient. }
+  THttpClient = class
+  public
+    { The body of Url. }
+    function GetText(const Url: string): string; virtual; abstract;
+    { Writes the body of Url to DestPath, whose directory exists. Progress may be nil; ExpectedSize is the size
+      it reports while the server names none (0: unknown). A failed download may leave a partial file. }
+    procedure DownloadFile(const Url, DestPath: string; Progress: TDownloadProgressProc;
+      ExpectedSize: Int64); virtual; abstract;
+  end;
+
+  {$IFDEF WINDOWS}
+  { Fetches through WinInet; the client of nik on Windows. }
+  TWinInetHttpClient = class(THttpClient)
+  public
+    function GetText(const Url: string): string; override;
+    procedure DownloadFile(const Url, DestPath: string; Progress: TDownloadProgressProc;
+      ExpectedSize: Int64); override;
+  end;
+  {$ENDIF}
+
+  { Fetches through curl, or wget when there is no curl in PATH; the client of nik on Linux and macOS. With a
+    progress callback the tool shows its own progress on the console instead of calling it. }
+  TCommandLineHttpClient = class(THttpClient)
+  public
+    function GetText(const Url: string): string; override;
+    procedure DownloadFile(const Url, DestPath: string; Progress: TDownloadProgressProc;
+      ExpectedSize: Int64); override;
+  end;
+
+{ The client nik uses: TWinInetHttpClient on Windows, TCommandLineHttpClient elsewhere, unless SetHttpClient
+  put another one in its place. }
+function HttpClient: THttpClient;
+
+{ Puts Client in place of the client of the platform; nil brings that one back. The caller keeps owning
+  Client and must bring the client of the platform back before it frees Client. }
+procedure SetHttpClient(Client: THttpClient);
+
+{ The body of AUrl: a file:// URL or a plain path is read from disk, any other URL fetched by HttpClient. }
 function HttpGetText(const AUrl: string): string;
+
+{ Writes the body of AUrl to ADestPath and creates its directory: a file:// URL or a plain path is copied, any
+  other URL fetched by HttpClient. A failed download leaves no file at ADestPath. }
 procedure HttpDownloadFile(const AUrl, ADestPath: string;
   AProgress: TDownloadProgressProc = nil; AExpectedSize: Int64 = 0);
 
@@ -18,11 +62,9 @@ function TryResolveLocalFileUrl(const AUrl: string; out ALocalPath: string): Boo
 implementation
 
 uses
-  nik.paths, nik.fs, nik.version
+  nik.paths, nik.fs, nik.version, nik.process.runner
   {$IFDEF WINDOWS}
   , Windows, WinInet
-  {$ELSE}
-  , Process, nik.process
   {$ENDIF};
 
 function StartsWithIgnoreCase(const AText, APrefix: string): Boolean;
@@ -238,97 +280,6 @@ begin
     InternetCloseHandle(HInet);
   end;
 end;
-{$ELSE}
-procedure UnixDownloadToFile(const AUrl, ADestPath: string; AShowProgress: Boolean);
-var
-  CurlBin, WgetBin: string;
-  Proc: TProcess;
-  ErrStream: TMemoryStream;
-  Buf: array[0..4095] of Byte;
-  N: LongInt;
-  ErrMsg: RawByteString;
-begin
-  EnsureDirExists(ExtractFileDir(ADestPath));
-  CurlBin := FindExecutableInPath('curl');
-  WgetBin := '';
-  if CurlBin = '' then
-    WgetBin := FindExecutableInPath('wget');
-
-  if (CurlBin = '') and (WgetBin = '') then
-    raise ENikError.Create('Neither ''curl'' nor ''wget'' was found in PATH to perform HTTPS downloads.');
-
-  Proc := TProcess.Create(nil);
-  ErrStream := TMemoryStream.Create;
-  try
-    if CurlBin <> '' then
-    begin
-      Proc.Executable := CurlBin;
-      AddProcessArgument(Proc, '-fSL');
-      if not AShowProgress then
-        AddProcessArgument(Proc, '-s')
-      else
-        AddProcessArgument(Proc, '-#');
-      AddProcessArgument(Proc, '-A');
-      AddProcessArgument(Proc, 'nik-cli/' + NIK_VERSION);
-      AddProcessArgument(Proc, '-o');
-      AddProcessArgument(Proc, ADestPath);
-      AddProcessArgument(Proc, AUrl);
-    end
-    else
-    begin
-      Proc.Executable := WgetBin;
-      if not AShowProgress then
-        AddProcessArgument(Proc, '-q');
-      AddProcessArgument(Proc, '-U');
-      AddProcessArgument(Proc, 'nik-cli/' + NIK_VERSION);
-      AddProcessArgument(Proc, '-O');
-      AddProcessArgument(Proc, ADestPath);
-      AddProcessArgument(Proc, AUrl);
-    end;
-
-    if AShowProgress then
-      Proc.Options := [poWaitOnExit]
-    else
-      Proc.Options := [poUsePipes];
-
-    Proc.Execute;
-    if not AShowProgress then
-    begin
-      while Proc.Running or (Proc.Stderr.NumBytesAvailable > 0) do
-      begin
-        while Proc.Stderr.NumBytesAvailable > 0 do
-        begin
-          N := Proc.Stderr.Read(Buf[0], SizeOf(Buf));
-          if N > 0 then
-            ErrStream.WriteBuffer(Buf[0], N);
-        end;
-        if Proc.Running then
-          Sleep(15);
-      end;
-    end;
-
-    Proc.WaitOnExit;
-    if (Proc.ExitCode <> 0) or (Proc.ExitStatus <> 0) then
-    begin
-      SetLength(ErrMsg, ErrStream.Size);
-      if ErrStream.Size > 0 then
-      begin
-        ErrStream.Position := 0;
-        ErrStream.ReadBuffer(ErrMsg[1], ErrStream.Size);
-      end;
-      ErrMsg := Trim(ErrMsg);
-      if ErrMsg <> '' then
-        raise ENikError.CreateFmt('Download failed for %s: %s', [AUrl, ErrMsg])
-      else if Proc.ExitCode <> 0 then
-        raise ENikError.CreateFmt('Download failed for %s (exit code %d).', [AUrl, Proc.ExitCode])
-      else
-        raise ENikError.CreateFmt('Download failed for %s (signal %d).', [AUrl, Proc.ExitStatus and $7F]);
-    end;
-  finally
-    ErrStream.Free;
-    Proc.Free;
-  end;
-end;
 {$ENDIF}
 
 // The file's bytes unchanged, as the remote download returns them.
@@ -352,12 +303,6 @@ end;
 function HttpGetText(const AUrl: string): string;
 var
   LocalPath: string;
-{$IFDEF WINDOWS}
-  MS: TMemoryStream;
-  Raw: RawByteString;
-{$ELSE}
-  TmpFile: string;
-{$ENDIF}
 begin
   if TryResolveLocalFileUrl(AUrl, LocalPath) then
   begin
@@ -365,41 +310,13 @@ begin
       raise ENikError.CreateFmt('File not found: %s', [LocalPath]);
     Exit(ReadFileBytes(LocalPath));
   end;
-
-{$IFDEF WINDOWS}
-  MS := TMemoryStream.Create;
-  try
-    WinInetDownloadToStream(AUrl, MS, nil, 0);
-    SetLength(Raw, MS.Size);
-    if MS.Size > 0 then
-    begin
-      MS.Position := 0;
-      MS.ReadBuffer(Raw[1], MS.Size);
-    end;
-    Result := string(Raw);
-  finally
-    MS.Free;
-  end;
-{$ELSE}
-  EnsureDirExists(GetNikrunCacheDir);
-  TmpFile := JoinPath(GetNikrunCacheDir, Format('http-get-%d-%d.tmp', [GetProcessID, GetTickCount64]));
-  try
-    UnixDownloadToFile(AUrl, TmpFile, False);
-    Result := ReadFileBytes(TmpFile);
-  finally
-    if FileExists(TmpFile) then
-      DeleteFile(TmpFile);
-  end;
-{$ENDIF}
+  Result := HttpClient.GetText(AUrl);
 end;
 
 procedure HttpDownloadFile(const AUrl, ADestPath: string;
   AProgress: TDownloadProgressProc; AExpectedSize: Int64);
 var
   LocalPath: string;
-{$IFDEF WINDOWS}
-  FS: TFileStream;
-{$ENDIF}
 begin
   if TryResolveLocalFileUrl(AUrl, LocalPath) then
   begin
@@ -408,26 +325,146 @@ begin
   end;
 
   EnsureDirExists(ExtractFileDir(ADestPath));
-{$IFDEF WINDOWS}
-  FS := TFileStream.Create(ADestPath, fmCreate);
   try
-    WinInetDownloadToStream(AUrl, FS, AProgress, AExpectedSize);
+    HttpClient.DownloadFile(AUrl, ADestPath, AProgress, AExpectedSize);
   except
-    FS.Free;
     if FileExists(ADestPath) then
       SysUtils.DeleteFile(ADestPath);
     raise;
   end;
-  FS.Free;
-{$ELSE}
-  try
-    UnixDownloadToFile(AUrl, ADestPath, Assigned(AProgress));
-  except
-    if FileExists(ADestPath) then
-      DeleteFile(ADestPath);
-    raise;
-  end;
-{$ENDIF}
 end;
+
+var
+  GPlatformClient: THttpClient = nil;
+  GClient: THttpClient = nil;
+
+function HttpClient: THttpClient;
+begin
+  if GClient <> nil then
+    Exit(GClient);
+  if GPlatformClient = nil then
+    {$IFDEF WINDOWS}
+    GPlatformClient := TWinInetHttpClient.Create;
+    {$ELSE}
+    GPlatformClient := TCommandLineHttpClient.Create;
+    {$ENDIF}
+  Result := GPlatformClient;
+end;
+
+procedure SetHttpClient(Client: THttpClient);
+begin
+  GClient := Client;
+end;
+
+{$IFDEF WINDOWS}
+{ TWinInetHttpClient }
+
+function TWinInetHttpClient.GetText(const Url: string): string;
+var
+  Body: TMemoryStream;
+  Raw: RawByteString;
+begin
+  Raw := '';
+  Body := TMemoryStream.Create;
+  try
+    WinInetDownloadToStream(Url, Body, nil, 0);
+    SetLength(Raw, Body.Size);
+    if Body.Size > 0 then
+    begin
+      Body.Position := 0;
+      Body.ReadBuffer(Raw[1], Body.Size);
+    end;
+  finally
+    Body.Free;
+  end;
+  Result := string(Raw);
+end;
+
+procedure TWinInetHttpClient.DownloadFile(const Url, DestPath: string; Progress: TDownloadProgressProc;
+  ExpectedSize: Int64);
+var
+  Target: TFileStream;
+begin
+  Target := TFileStream.Create(DestPath, fmCreate);
+  try
+    WinInetDownloadToStream(Url, Target, Progress, ExpectedSize);
+  finally
+    Target.Free;
+  end;
+end;
+{$ENDIF}
+
+{ TCommandLineHttpClient }
+
+{ The curl or wget command that fetches Url to DestPath, or to stdout when DestPath is empty. }
+function DownloadToolRequest(Runner: TProcessRunner; const Url, DestPath: string;
+  ShowProgress: Boolean): TProcessRequest;
+var
+  Tool, Agent: string;
+begin
+  Agent := 'nik-cli/' + NIK_VERSION;
+  Tool := Runner.FindProgram('curl');
+  if Tool <> '' then
+  begin
+    if ShowProgress then
+      Result := NewProcessRequest(Tool, ['-fSL', '-#', '-A', Agent])
+    else
+      Result := NewProcessRequest(Tool, ['-fSL', '-s', '-A', Agent]);
+    if DestPath <> '' then
+      AddProcessArguments(Result, ['-o', DestPath]);
+  end
+  else
+  begin
+    Tool := Runner.FindProgram('wget');
+    if Tool = '' then
+      raise ENikError.Create('Neither ''curl'' nor ''wget'' was found in PATH to perform HTTPS downloads.');
+    Result := NewProcessRequest(Tool, ['-U', Agent]);
+    if not ShowProgress then
+      AddProcessArguments(Result, ['-q']);
+    if DestPath <> '' then
+      AddProcessArguments(Result, ['-O', DestPath])
+    else
+      AddProcessArguments(Result, ['-O', '-']);
+  end;
+  AddProcessArguments(Result, [Url]);
+  Result.ShowOutput := ShowProgress;
+end;
+
+{ Runs the download tool; raises with what it wrote to stderr when it fails. Returns what it wrote to stdout. }
+function RunDownloadTool(Runner: TProcessRunner; const Request: TProcessRequest; const Url: string): string;
+var
+  Ran: TProcessOutput;
+  Reason: string;
+begin
+  Ran := Runner.Run(Request);
+  if Ran.ExitCode <> 0 then
+  begin
+    Reason := Trim(Ran.StdErr);
+    if Reason <> '' then
+      raise ENikError.CreateFmt('Download failed for %s: %s', [Url, Reason]);
+    raise ENikError.CreateFmt('Download failed for %s (exit code %d).', [Url, Ran.ExitCode]);
+  end;
+  Result := Ran.StdOut;
+end;
+
+function TCommandLineHttpClient.GetText(const Url: string): string;
+var
+  Runner: TProcessRunner;
+begin
+  Runner := ProcessRunner;
+  Result := RunDownloadTool(Runner, DownloadToolRequest(Runner, Url, '', False), Url);
+end;
+
+procedure TCommandLineHttpClient.DownloadFile(const Url, DestPath: string; Progress: TDownloadProgressProc;
+  ExpectedSize: Int64);
+var
+  Runner: TProcessRunner;
+begin
+  Runner := ProcessRunner;
+  RunDownloadTool(Runner, DownloadToolRequest(Runner, Url, DestPath, Assigned(Progress)), Url);
+end;
+
+finalization
+  FreeAndNil(GPlatformClient);
 
 end.

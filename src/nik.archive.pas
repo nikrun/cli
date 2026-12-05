@@ -16,7 +16,7 @@ procedure EnsureBinariesExecutable(const ABinDir: string);
 implementation
 
 uses
-  Process, Zipper, zstream, libtar, nik.types, nik.paths, nik.fs, nik.process
+  Zipper, zstream, libtar, nik.types, nik.paths, nik.fs, nik.process.runner
   {$IFDEF UNIX}
   , BaseUnix
   {$ENDIF};
@@ -98,39 +98,15 @@ begin
 end;
 
 function TryRunExtractor(const AExe: string; const AArgs: array of string): Boolean;
-var
-  Proc: TProcess;
-  I: Integer;
-  DrainBuf: array[0..4095] of Byte;
 begin
   Result := False;
   if (AExe = '') or (not FileExists(AExe)) then
     Exit;
-
-  Proc := TProcess.Create(nil);
   try
-    Proc.Executable := AExe;
-    for I := Low(AArgs) to High(AArgs) do
-      AddProcessArgument(Proc, AArgs[I]);
-    // Merge stderr into stdout and drain it: with unread pipes a tool that prints many warnings
-    // (tar.exe on many entries) fills the pipe buffer and blocks forever.
-    Proc.Options := [poNoConsole, poUsePipes, poStderrToOutPut];
-    try
-      Proc.Execute;
-      while Proc.Running or (Proc.Output.NumBytesAvailable > 0) do
-      begin
-        if Proc.Output.NumBytesAvailable > 0 then
-          Proc.Output.Read(DrainBuf[0], SizeOf(DrainBuf))
-        else
-          Sleep(10);
-      end;
-      Proc.WaitOnExit;
-      Result := (Proc.ExitStatus = 0);
-    except
-      Result := False;
-    end;
-  finally
-    Proc.Free;
+    Result := ProcessRunner.Run(NewProcessRequest(AExe, AArgs)).ExitCode = 0;
+  except
+    // A tool that cannot be started leaves the archive to the built-in extractor
+    Result := False;
   end;
 end;
 

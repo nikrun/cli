@@ -327,8 +327,66 @@ type
   TNikHostLogEvent = procedure(const Msg: string) of object;
   TNikBreakpointChangedEvent = procedure(const Bp: TDapBreakpoint) of object;
 
+  { What a DAP session needs of a debugger. TNikDapHost drives the Lazarus backends; the session tests
+    drive a session with a fake host. The host calls the events from PumpAndDrainEvents. }
+  TNikDebugHost = class
+  protected
+    FBreakOnExceptions: Boolean;
+    FNoDebug: Boolean;
+    FLastExceptionClass: string;
+    FLastExceptionMessage: string;
+    FOnPaused: TNikPausedEvent;
+    FOnTerminated: TNikTerminatedEvent;
+    FOnTargetOutput: TNikTargetOutputEvent;
+    FOnLog: TNikHostLogEvent;
+    FOnBreakpointChanged: TNikBreakpointChangedEvent;
+  public
+    { Delivers what happened in the program since the last call, waiting up to TimeoutMs for it. }
+    procedure PumpAndDrainEvents(TimeoutMs: Cardinal); virtual; abstract;
+
+    procedure LaunchConfigure(const ExePath: string; const ProgArgs: TStringArray;
+      const WorkDir: string; const EnvKeys, EnvValues: TStringArray); virtual; abstract;
+    procedure StartExecution(StopOnEntry: Boolean); virtual; abstract;
+
+    function SetFileBreakpoints(const EditorKey, DbgSource: string;
+      const Specs: TDapSourceBreakpointArray): TDapBreakpointArray; virtual; abstract;
+
+    procedure ContinueExecution; virtual; abstract;
+    procedure StepOver; virtual; abstract;
+    procedure StepInto; virtual; abstract;
+    procedure StepOut; virtual; abstract;
+    procedure PauseExecution; virtual; abstract;
+    procedure StopExecution; virtual; abstract;
+
+    function QueryThreads(out ActiveThreadId: Integer): TDapThreadArray; virtual; abstract;
+    function QueryCallStack(ThreadId, StartFrame, Levels: Integer;
+      out TotalCount: Integer): TNikHostFrameArray; virtual; abstract;
+    procedure QueryLocals(ThreadId, FrameIdx: Integer;
+      out OutNames: TStringArray; out OutValues: TObjectList); virtual; abstract;
+    function EvaluateWatch(const Expr: string; ThreadId, FrameIdx: Integer;
+      out ErrText: string): TNikWatchData; virtual; abstract;
+
+    function IsRunningOrPaused: Boolean; virtual; abstract;
+    function IsPaused: Boolean; virtual; abstract;
+    { Writes Text to the standard input of the running program. False when the program does not
+      run or the backend cannot pass input. }
+    function SendProgramInput(const Text: string): Boolean; virtual; abstract;
+
+    property BreakOnExceptions: Boolean read FBreakOnExceptions write FBreakOnExceptions;
+    { Class name and message of the exception the program last stopped at. }
+    property LastExceptionClass: string read FLastExceptionClass;
+    property LastExceptionMessage: string read FLastExceptionMessage;
+    { Run without debugging (DAP launch "noDebug"): no breakpoints, no stop on entry or exceptions. }
+    property NoDebug: Boolean read FNoDebug write FNoDebug;
+    property OnPaused: TNikPausedEvent read FOnPaused write FOnPaused;
+    property OnTerminated: TNikTerminatedEvent read FOnTerminated write FOnTerminated;
+    property OnTargetOutput: TNikTargetOutputEvent read FOnTargetOutput write FOnTargetOutput;
+    property OnLog: TNikHostLogEvent read FOnLog write FOnLog;
+    property OnBreakpointChanged: TNikBreakpointChangedEvent read FOnBreakpointChanged write FOnBreakpointChanged;
+  end;
+
   { Drives TFpDebugDebugger (Win/Linux) or TFpLldbDebugger (macOS) for DAP sessions. }
-  TNikDapHost = class
+  TNikDapHost = class(TNikDebugHost)
   private
     FDbg: TDebuggerIntf;
     FThrMon: TNikThreadsMonitor;
@@ -339,8 +397,6 @@ type
 
     FNextBpId: Integer;
     FFileBreakpoints: array of TNikHostBreakpointSpec;
-    FBreakOnExceptions: Boolean;
-    FNoDebug: Boolean;
     FExecutionStarted: Boolean;
     FStopDeliveredForPause: Boolean;
     FTerminatedDelivered: Boolean;
@@ -355,20 +411,12 @@ type
     { Breakpoints hit with a condition that is checked once the target is paused. }
     FPendingConditionBps: array of TNikBreakpointRef;
     FPendingStopText: string;
-    FLastExceptionClass: string;
-    FLastExceptionMessage: string;
     FLastErrorMsg: string;
     FOutputQueue: TStringList;
     FOutputPending: string;
     FOrphans: TNikRequestOrphans;
     { TNikExceptionHandlerList (implementation section), handed to the backend as its Exceptions. }
     FExceptionList: TObject;
-
-    FOnPaused: TNikPausedEvent;
-    FOnTerminated: TNikTerminatedEvent;
-    FOnTargetOutput: TNikTargetOutputEvent;
-    FOnLog: TNikHostLogEvent;
-    FOnBreakpointChanged: TNikBreakpointChangedEvent;
 
     procedure EnsureBackendCleared;
     function DescribeBreakpoint(Idx, BpIdx: Integer): TDapBreakpoint;
@@ -403,47 +451,33 @@ type
     destructor Destroy; override;
 
     procedure PumpDebugger(TimeoutMs: Cardinal);
-    procedure PumpAndDrainEvents(TimeoutMs: Cardinal);
+    procedure PumpAndDrainEvents(TimeoutMs: Cardinal); override;
 
     procedure LaunchConfigure(const ExePath: string; const ProgArgs: TStringArray;
-      const WorkDir: string; const EnvKeys, EnvValues: TStringArray);
-    procedure StartExecution(StopOnEntry: Boolean);
+      const WorkDir: string; const EnvKeys, EnvValues: TStringArray); override;
+    procedure StartExecution(StopOnEntry: Boolean); override;
 
     function SetFileBreakpoints(const EditorKey, DbgSource: string;
-      const Specs: TDapSourceBreakpointArray): TDapBreakpointArray;
+      const Specs: TDapSourceBreakpointArray): TDapBreakpointArray; override;
 
-    procedure ContinueExecution;
-    procedure StepOver;
-    procedure StepInto;
-    procedure StepOut;
-    procedure PauseExecution;
-    procedure StopExecution;
+    procedure ContinueExecution; override;
+    procedure StepOver; override;
+    procedure StepInto; override;
+    procedure StepOut; override;
+    procedure PauseExecution; override;
+    procedure StopExecution; override;
 
-    function QueryThreads(out ActiveThreadId: Integer): TDapThreadArray;
+    function QueryThreads(out ActiveThreadId: Integer): TDapThreadArray; override;
     function QueryCallStack(ThreadId, StartFrame, Levels: Integer;
-      out TotalCount: Integer): TNikHostFrameArray;
+      out TotalCount: Integer): TNikHostFrameArray; override;
     procedure QueryLocals(ThreadId, FrameIdx: Integer;
-      out OutNames: TStringArray; out OutValues: TObjectList);
+      out OutNames: TStringArray; out OutValues: TObjectList); override;
     function EvaluateWatch(const Expr: string; ThreadId, FrameIdx: Integer;
-      out ErrText: string): TNikWatchData;
+      out ErrText: string): TNikWatchData; override;
 
-    function IsRunningOrPaused: Boolean;
-    function IsPaused: Boolean;
-    { Writes Text to the standard input of the running program. False when the program does not
-      run or the backend cannot pass input. }
-    function SendProgramInput(const Text: string): Boolean;
-
-    property BreakOnExceptions: Boolean read FBreakOnExceptions write FBreakOnExceptions;
-    { Class name and message of the exception the program last stopped at. }
-    property LastExceptionClass: string read FLastExceptionClass;
-    property LastExceptionMessage: string read FLastExceptionMessage;
-    { Run without debugging (DAP launch "noDebug"): no breakpoints, no stop on entry or exceptions. }
-    property NoDebug: Boolean read FNoDebug write FNoDebug;
-    property OnPaused: TNikPausedEvent read FOnPaused write FOnPaused;
-    property OnTerminated: TNikTerminatedEvent read FOnTerminated write FOnTerminated;
-    property OnTargetOutput: TNikTargetOutputEvent read FOnTargetOutput write FOnTargetOutput;
-    property OnLog: TNikHostLogEvent read FOnLog write FOnLog;
-    property OnBreakpointChanged: TNikBreakpointChangedEvent read FOnBreakpointChanged write FOnBreakpointChanged;
+    function IsRunningOrPaused: Boolean; override;
+    function IsPaused: Boolean; override;
+    function SendProgramInput(const Text: string): Boolean; override;
   end;
 
 const

@@ -35,7 +35,7 @@ function GenerateFpcCfgForSdk(const ASdkPath: string; const AManifest: TSdkManif
 implementation
 
 uses
-  DateUtils, Process, nik.paths, nik.fs, nik.process;
+  DateUtils, nik.paths, nik.fs, nik.process.runner;
 
 function IsAllAsciiDigits(const S: string): Boolean;
 var
@@ -368,61 +368,27 @@ end;
 
 function CaptureCommandFirstLine(const AExe: string; const AArgs: array of string): string;
 var
-  Proc: TProcess;
-  OutStream: TMemoryStream;
-  Buf: array[0..1023] of Byte;
-  N: LongInt;
-  Raw: RawByteString;
-  SL: TStringList;
-  I: Integer;
+  Ran: TProcessOutput;
+  Lines: TStringList;
 begin
   Result := '';
   if (AExe = '') or (not FileExists(AExe)) then
     Exit;
-
-  Proc := TProcess.Create(nil);
-  OutStream := TMemoryStream.Create;
   try
-    Proc.Executable := AExe;
-    for I := Low(AArgs) to High(AArgs) do
-      AddProcessArgument(Proc, AArgs[I]);
-    Proc.Options := [poUsePipes, poNoConsole];
-    try
-      Proc.Execute;
-      while Proc.Running or (Proc.Output.NumBytesAvailable > 0) do
-      begin
-        while Proc.Output.NumBytesAvailable > 0 do
-        begin
-          N := Proc.Output.Read(Buf[0], SizeOf(Buf));
-          if N > 0 then
-            OutStream.WriteBuffer(Buf[0], N);
-        end;
-        if Proc.Running then
-          Sleep(10);
-      end;
-      if Proc.ExitStatus = 0 then
-      begin
-        SetLength(Raw, OutStream.Size);
-        if OutStream.Size > 0 then
-        begin
-          OutStream.Position := 0;
-          OutStream.ReadBuffer(Raw[1], OutStream.Size);
-        end;
-        SL := TStringList.Create;
-        try
-          SL.Text := string(Raw);
-          if SL.Count > 0 then
-            Result := Trim(SL[0]);
-        finally
-          SL.Free;
-        end;
-      end;
-    except
-      Result := '';
-    end;
+    Ran := ProcessRunner.Run(NewProcessRequest(AExe, AArgs));
+  except
+    // A probe that cannot be started finds nothing
+    Exit;
+  end;
+  if Ran.ExitCode <> 0 then
+    Exit;
+  Lines := TStringList.Create;
+  try
+    Lines.Text := Ran.StdOut;
+    if Lines.Count > 0 then
+      Result := Trim(Lines[0]);
   finally
-    OutStream.Free;
-    Proc.Free;
+    Lines.Free;
   end;
 end;
 

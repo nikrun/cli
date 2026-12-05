@@ -7,7 +7,7 @@ unit nik.testkit;
 interface
 
 uses
-  fpjson, Pascaline.Cli.Command;
+  SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.process.runner, nik.http;
 
 { Path of a new, not yet existing directory in the system temp directory: Prefix plus a GUID, so that
   parallel test runs never share a directory. }
@@ -41,10 +41,45 @@ function RunCommandArgs(Root: TCommand; const Args: array of string; out Output:
   frees the result. }
 function RunCommandJson(Root: TCommand; const Args: array of string; out ExitCode: Integer): TJSONObject;
 
+type
+  { A process runner that starts nothing. It keeps every request in Requests and answers with the next output
+    of QueueOutput: exit code 0 and no output once the queue is empty. FindProgram knows the programs of
+    AddProgram, at FAKE_BIN_DIR/<name>. }
+  TFakeProcessRunner = class(TProcessRunner)
+  private
+    FPrograms: TStringArray;
+    FOutputs: array of TProcessOutput;
+    FNextOutput: Integer;
+  public
+    Requests: array of TProcessRequest;
+    procedure AddProgram(const Name: string);
+    procedure QueueOutput(ExitCode: Integer; const StdOut, StdErr: string);
+    function FindProgram(const Name: string): string; override;
+    function Run(const Request: TProcessRequest): TProcessOutput; override;
+  end;
+
+  { An HTTP client that fetches nothing. A URL of AddBody answers with its body; any other URL raises
+    ENikError, and DownloadFile writes a partial file before it does. Urls lists every requested URL. }
+  TFakeHttpClient = class(THttpClient)
+  private
+    FBodyUrls: TStringArray;
+    FBodies: TStringArray;
+    function BodyOf(const Url: string): string;
+  public
+    Urls: TStringArray;
+    procedure AddBody(const Url, Body: string);
+    function GetText(const Url: string): string; override;
+    procedure DownloadFile(const Url, DestPath: string; Progress: TDownloadProgressProc;
+      ExpectedSize: Int64); override;
+  end;
+
+const
+  FAKE_BIN_DIR = '/fake/bin';
+
 implementation
 
 uses
-  SysUtils, Classes, Process, Pascaline.Text, Pascaline.Core.Render, Pascaline.Style.Theme,
+  Classes, Process, Pascaline.Text, Pascaline.Core.Render, Pascaline.Style.Theme,
   jsonparser, Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.platform;
 
 function UniqueTempDir(const Prefix: string): string;
@@ -202,6 +237,98 @@ begin
     raise Exception.Create('not one JSON object: ' + Output);
   end;
   Result := TJSONObject(Data);
+end;
+
+procedure AppendText(var List: TStringArray; const Text: string);
+var
+  N: Integer;
+begin
+  N := Length(List);
+  SetLength(List, N + 1);
+  List[N] := Text;
+end;
+
+{ TFakeProcessRunner }
+
+procedure TFakeProcessRunner.AddProgram(const Name: string);
+begin
+  AppendText(FPrograms, Name);
+end;
+
+procedure TFakeProcessRunner.QueueOutput(ExitCode: Integer; const StdOut, StdErr: string);
+var
+  N: Integer;
+begin
+  N := Length(FOutputs);
+  SetLength(FOutputs, N + 1);
+  FOutputs[N].ExitCode := ExitCode;
+  FOutputs[N].StdOut := StdOut;
+  FOutputs[N].StdErr := StdErr;
+end;
+
+function TFakeProcessRunner.FindProgram(const Name: string): string;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FPrograms) do
+    if FPrograms[I] = Name then
+      Exit(FAKE_BIN_DIR + '/' + Name);
+  Result := '';
+end;
+
+function TFakeProcessRunner.Run(const Request: TProcessRequest): TProcessOutput;
+var
+  N: Integer;
+begin
+  N := Length(Requests);
+  SetLength(Requests, N + 1);
+  Requests[N] := Request;
+  Result := Default(TProcessOutput);
+  if FNextOutput <= High(FOutputs) then
+  begin
+    Result := FOutputs[FNextOutput];
+    Inc(FNextOutput);
+  end;
+end;
+
+{ TFakeHttpClient }
+
+procedure TFakeHttpClient.AddBody(const Url, Body: string);
+begin
+  AppendText(FBodyUrls, Url);
+  AppendText(FBodies, Body);
+end;
+
+function TFakeHttpClient.BodyOf(const Url: string): string;
+var
+  I: Integer;
+begin
+  AppendText(Urls, Url);
+  for I := 0 to High(FBodyUrls) do
+    if FBodyUrls[I] = Url then
+      Exit(FBodies[I]);
+  raise ENikError.CreateFmt('HTTP 404 while fetching %s', [Url]);
+end;
+
+function TFakeHttpClient.GetText(const Url: string): string;
+begin
+  Result := BodyOf(Url);
+end;
+
+procedure TFakeHttpClient.DownloadFile(const Url, DestPath: string; Progress: TDownloadProgressProc;
+  ExpectedSize: Int64);
+var
+  Body: string;
+begin
+  try
+    Body := BodyOf(Url);
+  except
+    WriteFileTextUtf8(DestPath, 'partial');
+    raise;
+  end;
+  WriteFileTextUtf8(DestPath, Body);
+  if Assigned(Progress) then
+    Progress(Length(Body), Length(Body));
 end;
 
 end.

@@ -25,8 +25,8 @@ procedure EnsureArchivePackageCached(const ASourceUrlOrLocalPath: string; AIsLoc
 implementation
 
 uses
-  Process, fpjson, jsonparser,
-  nik.paths, nik.process, nik.fs, nik.http, nik.sha256, nik.archive, nik.pkg.lock;
+  fpjson, jsonparser,
+  nik.paths, nik.process.runner, nik.fs, nik.http, nik.sha256, nik.archive, nik.pkg.lock;
 
 var
   GStagingSeq: QWord = 0;
@@ -330,86 +330,39 @@ end;
 function RunGitCapture(const AWorkDir: string; const AArgs: array of string;
   out AStdOut, AStdErr: string): Integer;
 var
+  Runner: TProcessRunner;
   GitBin: string;
-  Proc: TProcess;
-  OutMem, ErrMem: TMemoryStream;
-  Buf: array[0..8191] of Byte;
-  N, I: Integer;
-  RawOut, RawErr: RawByteString;
+  Request: TProcessRequest;
+  Ran: TProcessOutput;
+  I, N: Integer;
 begin
   AStdOut := '';
   AStdErr := '';
-  GitBin := FindExecutableInPath('git');
+  Runner := ProcessRunner;
+  GitBin := Runner.FindProgram('git');
   if GitBin = '' then
     raise ENikError.Create('Git executable not found in PATH (required for non-HTTP or custom Git servers).');
 
-  Proc := TProcess.Create(nil);
-  OutMem := TMemoryStream.Create;
-  ErrMem := TMemoryStream.Create;
-  try
-    Proc.Executable := GitBin;
-    if AWorkDir <> '' then
-      Proc.CurrentDirectory := AWorkDir;
-    AddProcessArgument(Proc, '-c');
-    AddProcessArgument(Proc, 'core.autocrlf=false');
-    AddProcessArgument(Proc, '-c');
-    AddProcessArgument(Proc, 'credential.interactive=never');
-    for I := Low(AArgs) to High(AArgs) do
-      AddProcessArgument(Proc, AArgs[I]);
+  Request := NewProcessRequest(GitBin, ['-c', 'core.autocrlf=false', '-c', 'credential.interactive=never']);
+  AddProcessArguments(Request, AArgs);
+  Request.WorkDir := AWorkDir;
 
-    // Copy the environment without repository bindings, and never prompt (GIT_TERMINAL_PROMPT=0)
-    for I := 1 to GetEnvironmentVariableCount do
-      if not IsRepoLocalGitVariable(GetEnvironmentString(I)) then
-        Proc.Environment.Add(GetEnvironmentString(I));
-    Proc.Environment.Add('GIT_TERMINAL_PROMPT=0');
-
-    Proc.Options := [poUsePipes, poNoConsole];
-    Proc.Execute;
-
-    while Proc.Running do
+  // Copy the environment without repository bindings, and never prompt (GIT_TERMINAL_PROMPT=0)
+  for I := 1 to GetEnvironmentVariableCount do
+    if not IsRepoLocalGitVariable(GetEnvironmentString(I)) then
     begin
-      while Proc.Output.NumBytesAvailable > 0 do
-      begin
-        N := Proc.Output.Read(Buf[0], SizeOf(Buf));
-        if N > 0 then OutMem.WriteBuffer(Buf[0], N);
-      end;
-      while Proc.Stderr.NumBytesAvailable > 0 do
-      begin
-        N := Proc.Stderr.Read(Buf[0], SizeOf(Buf));
-        if N > 0 then ErrMem.WriteBuffer(Buf[0], N);
-      end;
-      Sleep(5);
+      N := Length(Request.Environment);
+      SetLength(Request.Environment, N + 1);
+      Request.Environment[N] := GetEnvironmentString(I);
     end;
+  N := Length(Request.Environment);
+  SetLength(Request.Environment, N + 1);
+  Request.Environment[N] := 'GIT_TERMINAL_PROMPT=0';
 
-    repeat
-      N := Proc.Output.Read(Buf[0], SizeOf(Buf));
-      if N > 0 then OutMem.WriteBuffer(Buf[0], N);
-    until N = 0;
-    repeat
-      N := Proc.Stderr.Read(Buf[0], SizeOf(Buf));
-      if N > 0 then ErrMem.WriteBuffer(Buf[0], N);
-    until N = 0;
-
-    Result := ProcessExitCode(Proc);
-    SetLength(RawOut, OutMem.Size);
-    if OutMem.Size > 0 then
-    begin
-      OutMem.Position := 0;
-      OutMem.ReadBuffer(RawOut[1], OutMem.Size);
-    end;
-    SetLength(RawErr, ErrMem.Size);
-    if ErrMem.Size > 0 then
-    begin
-      ErrMem.Position := 0;
-      ErrMem.ReadBuffer(RawErr[1], ErrMem.Size);
-    end;
-    AStdOut := string(RawOut);
-    AStdErr := Trim(string(RawErr));
-  finally
-    ErrMem.Free;
-    OutMem.Free;
-    Proc.Free;
-  end;
+  Ran := Runner.Run(Request);
+  AStdOut := Ran.StdOut;
+  AStdErr := Trim(Ran.StdErr);
+  Result := Ran.ExitCode;
 end;
 
 function ResolveFileUrlToGitPath(const ANormRepoUrl: string): string;

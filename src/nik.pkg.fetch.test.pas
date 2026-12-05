@@ -5,7 +5,7 @@ unit nik.pkg.fetch.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry;
+  SysUtils, fpcunit, testregistry, nik.testkit;
 
 type
   // Fetches from local Git repositories (file:// URLs); the git tests are skipped without git.
@@ -24,11 +24,26 @@ type
     procedure TestGitFetchRejectsNonHexCommit;
   end;
 
+  // InspectGitRepository with a fake HTTP client and a fake process runner: no network and no git.
+  TGitInspectionTests = class(TTestCase)
+  private
+    FClient: TFakeHttpClient;
+    FRunner: TFakeProcessRunner;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestSmartHttpNeedsNoGit;
+    procedure TestGitCliWhenSmartHttpFails;
+    procedure TestHttpErrorWhenBothFail;
+    procedure TestGitErrorForOtherUrls;
+  end;
+
 implementation
 
 uses
   {$IFDEF WINDOWS}Windows,{$ENDIF}
-  nik.types, nik.fs, nik.paths, nik.pkg.fetch, nik.testkit;
+  nik.types, nik.fs, nik.paths, nik.process.runner, nik.http, nik.pkg.types, nik.pkg.semver, nik.pkg.fetch;
 
 procedure TPkgFetchTests.SetUp;
 begin
@@ -156,6 +171,117 @@ begin
   AssertTrue('fetch with an empty commit: ' + Msg, Pos('Invalid commit', Msg) > 0);
 end;
 
+{ TGitInspectionTests }
+
+const
+  ShaMain = '1111111111111111111111111111111111111111';
+  ShaOld = '2222222222222222222222222222222222222222';
+  ShaNew = '3333333333333333333333333333333333333333';
+
+{ A packet of the Git smart HTTP protocol: four hex digits of length, then the data. }
+function PktLine(const Data: string): string;
+begin
+  Result := LowerCase(IntToHex(Length(Data) + 4, 4)) + Data;
+end;
+
+procedure TGitInspectionTests.SetUp;
+begin
+  FClient := TFakeHttpClient.Create;
+  SetHttpClient(FClient);
+  FRunner := TFakeProcessRunner.Create;
+  SetProcessRunner(FRunner);
+end;
+
+procedure TGitInspectionTests.TearDown;
+begin
+  SetProcessRunner(nil);
+  FRunner.Free;
+  SetHttpClient(nil);
+  FClient.Free;
+end;
+
+procedure TGitInspectionTests.TestSmartHttpNeedsNoGit;
+var
+  Info: TGitRepoInspection;
+begin
+  FClient.AddBody('https://example.com/lib.git/info/refs?service=git-upload-pack',
+    PktLine('# service=git-upload-pack'#10) + '0000' +
+    PktLine(ShaMain + ' HEAD'#0'symref=HEAD:refs/heads/main agent=git/2'#10) +
+    PktLine(ShaMain + ' refs/heads/main'#10) +
+    PktLine(ShaOld + ' refs/tags/v1.2.0'#10) +
+    PktLine(ShaNew + ' refs/tags/v1.10.0'#10) + '0000');
+  Info := InspectGitRepository('https://example.com/lib');
+  AssertEquals('main', Info.DefaultBranch);
+  AssertEquals(ShaMain, Info.HeadCommit);
+  AssertTrue(Info.HasLatestSemVer);
+  AssertEquals('1.10.0 is newer than 1.2.0', '1.10.0', FormatSemVer(Info.LatestSemVer));
+  AssertEquals(ShaNew, Info.LatestSemVerCommit);
+  AssertEquals('git does not run', 0, Length(FRunner.Requests));
+end;
+
+procedure TGitInspectionTests.TestGitCliWhenSmartHttpFails;
+var
+  Info: TGitRepoInspection;
+  Request: TProcessRequest;
+  I: Integer;
+  NoPrompt: Boolean;
+begin
+  FRunner.AddProgram('git');
+  FRunner.QueueOutput(0, 'ref: refs/heads/main'#9'HEAD'#10 + ShaMain + #9'HEAD'#10 +
+    ShaNew + #9'refs/tags/v2.0.0'#10, '');
+  Info := InspectGitRepository('https://example.com/lib');
+  AssertEquals('both smart HTTP addresses were tried', 2, Length(FClient.Urls));
+  AssertEquals(1, Length(FRunner.Requests));
+  Request := FRunner.Requests[0];
+  AssertEquals(FAKE_BIN_DIR + '/git', Request.Executable);
+  AssertEquals(7, Length(Request.Arguments));
+  AssertEquals('core.autocrlf=false', Request.Arguments[1]);
+  AssertEquals('credential.interactive=never', Request.Arguments[3]);
+  AssertEquals('ls-remote', Request.Arguments[4]);
+  AssertEquals('--symref', Request.Arguments[5]);
+  AssertEquals('https://example.com/lib', Request.Arguments[6]);
+  NoPrompt := False;
+  for I := 0 to High(Request.Environment) do
+    if Request.Environment[I] = 'GIT_TERMINAL_PROMPT=0' then
+      NoPrompt := True;
+  AssertTrue('git never prompts', NoPrompt);
+
+  AssertEquals('main', Info.DefaultBranch);
+  AssertEquals(ShaMain, Info.HeadCommit);
+  AssertEquals('2.0.0', FormatSemVer(Info.LatestSemVer));
+end;
+
+procedure TGitInspectionTests.TestHttpErrorWhenBothFail;
+begin
+  FRunner.AddProgram('git');
+  FRunner.QueueOutput(128, '', 'fatal: repository not found');
+  try
+    InspectGitRepository('https://example.com/lib');
+    Fail('an unreachable repository raises');
+  except
+    on E: ENikError do
+      AssertEquals('the HTTP error tells more than git', 'Failed to query Git repository ' +
+        '''https://example.com/lib'': HTTP 404 while fetching ' +
+        'https://example.com/lib.git/info/refs?service=git-upload-pack', E.Message);
+  end;
+end;
+
+procedure TGitInspectionTests.TestGitErrorForOtherUrls;
+begin
+  FRunner.AddProgram('git');
+  FRunner.QueueOutput(128, '', 'fatal: Could not read from remote repository.' + LineEnding);
+  try
+    InspectGitRepository('ssh://git@example.com/lib');
+    Fail('an unreachable repository raises');
+  except
+    on E: ENikError do
+      AssertEquals('Failed to query Git repository ''ssh://git@example.com/lib'': ' +
+        'fatal: Could not read from remote repository.', E.Message);
+  end;
+  AssertEquals('no HTTP for ssh://', 0, Length(FClient.Urls));
+end;
+
 initialization
   RegisterTest(TPkgFetchTests);
+  RegisterTest(TGitInspectionTests);
 end.
