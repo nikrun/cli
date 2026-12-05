@@ -296,7 +296,10 @@ var
 begin
   AssertTrue(SetCurrentDir(JoinPath(FProject, 'src')));
   Facts := QueryManifestFacts('', 'debug');
-  AssertEquals('walks up to nik.yaml', ManifestPath, Facts.ManifestPath);
+  // The search starts at the current directory, which macOS reports with links resolved
+  // (/var/folders/... becomes /private/var/folders/...).
+  AssertEquals('walks up to nik.yaml', JoinPath(ExtractFileDir(GetCurrentDir), 'nik.yaml'),
+    Facts.ManifestPath);
 end;
 
 function TManifestCommandTests.SdkCount: Integer;
