@@ -3910,8 +3910,11 @@ program:
             return $Dap.Seq
         }
 
+        # lldb (macOS) starts and loads the program much more slowly on the CI runners, x86_64 most of all.
+        $dapWaitMs = if ($HostOs -eq 'darwin') { 90000 } else { 30000 }
+
         # Removes and returns the first queued message that matches, waiting for it up to TimeoutMs.
-        function Wait-DapMessage($Dap, [scriptblock]$Match, [int]$TimeoutMs = 30000) {
+        function Wait-DapMessage($Dap, [scriptblock]$Match, [int]$TimeoutMs = $dapWaitMs) {
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             for (;;) {
                 for ($i = 0; $i -lt $Dap.Queue.Count; $i++) {
@@ -3927,7 +3930,7 @@ program:
             }
         }
 
-        function Wait-DapEvent($Dap, [string]$Name, [int]$TimeoutMs = 30000) {
+        function Wait-DapEvent($Dap, [string]$Name, [int]$TimeoutMs = $dapWaitMs) {
             $isEvent = { param($m) $m.type -eq 'event' -and $m.event -eq $Name }.GetNewClosure()
             return Wait-DapMessage $Dap $isEvent $TimeoutMs
         }
@@ -4315,9 +4318,11 @@ end.
             $excThreads = Invoke-DapRequest $dap 'threads'
             $excTid = $excThreads.body.threads[0].id
             $info = Invoke-DapRequest $dap 'exceptionInfo' @{ threadId = $excTid }
-            # The LLDB backend (macOS) reads the message at an offset that does not fit Free Pascal 3.3.1: no message there.
-            $dapMsgOk = $info.body.description -eq 'probe failure' -or ($HostOs -eq 'darwin' -and $info.body.description -eq '')
-            Assert-True ($info.success -and $info.body.exceptionId -eq 'EProbe' -and $dapMsgOk) "nik dap describes the exception (exceptionInfo: $($info.body.exceptionId) / $($info.body.description))"
+            # The LLDB backend (macOS) reads the message at an offset that does not fit Free Pascal 3.3.1: no message there,
+            # and an empty description is left out of the response.
+            $dapMsg = if ($null -ne $info -and $info.body -and $info.body.PSObject.Properties['description']) { [string]$info.body.description } else { '' }
+            $dapMsgOk = $dapMsg -eq 'probe failure' -or ($HostOs -eq 'darwin' -and $dapMsg -eq '')
+            Assert-True ($info.success -and $info.body.exceptionId -eq 'EProbe' -and $dapMsgOk) "nik dap describes the exception (exceptionInfo: $($info.body.exceptionId) / $dapMsg)"
             $excStack = Invoke-DapRequest $dap 'stackTrace' @{ threadId = $excTid; startFrame = 0; levels = 20 }
             $raiseFrame = @($excStack.body.stackFrames | Where-Object { $_.PSObject.Properties['source'] -and $_.line -eq $typesLine['raise'] })
             Assert-True ($raiseFrame.Count -ge 1) "nik dap shows the raising line in the call stack ($((@($excStack.body.stackFrames) | ForEach-Object { "$($_.name):$($_.line)" }) -join ' | '))"
