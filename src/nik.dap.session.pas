@@ -247,8 +247,8 @@ begin
   if FLaunched and FConfigurationDone and (not FExecutionStarted) then
   begin
     FExecutionStarted := True;
+    // Events of the started program are delivered by the idle tick, after the response to this request.
     FHost.StartExecution(FLaunchArgs.StopOnEntry);
-    FHost.PumpAndDrainEvents(0);
   end;
 end;
 

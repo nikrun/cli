@@ -3447,6 +3447,7 @@ program:
                 Queue   = [System.Collections.Generic.List[object]]::new()
                 Output  = [System.Text.StringBuilder]::new()
                 Seq     = 0
+                Arrived = 0
                 Pending = $null
             }
             $dap.Pending = $proc.StandardOutput.BaseStream.ReadAsync($dap.Buf, 0, $dap.Buf.Length)
@@ -3477,6 +3478,8 @@ program:
                     $body = [System.Text.Encoding]::UTF8.GetString($Dap.Accum.GetRange($sep + 4, $len).ToArray())
                     $Dap.Accum.RemoveRange(0, $sep + 4 + $len)
                     $msg = $body | ConvertFrom-Json
+                    $Dap.Arrived++
+                    $msg | Add-Member -NotePropertyName Arrival -NotePropertyValue $Dap.Arrived
                     if ($msg.type -eq 'event' -and $msg.event -eq 'output') {
                         [void]$Dap.Output.Append([string]$msg.body.output)
                     } else {
@@ -3642,11 +3645,12 @@ end.
             $bpList = @($bps.body.breakpoints)
             Assert-True ($bpList.Count -eq 3 -and -not $bpList[0].verified -and $bpList[2].message -match 'Unsupported hit condition') 'nik dap leaves breakpoints unverified until the program starts and reports unsupported hit conditions'
             [void](Invoke-DapRequest $dap 'setExceptionBreakpoints' @{ filters = @() })
-            [void](Invoke-DapRequest $dap 'configurationDone')
+            $configDone = Invoke-DapRequest $dap 'configurationDone'
             $launch = Wait-DapMessage $dap { param($m) $m.type -eq 'response' -and $m.request_seq -eq $launchSeq }
             Assert-True ($null -ne $launch -and $launch.success) 'nik dap launches the debug build of the program'
 
             $stopped = Wait-DapEvent $dap 'stopped'
+            Assert-True ($null -ne $stopped -and $stopped.Arrival -gt $configDone.Arrival -and $stopped.Arrival -gt $launch.Arrival) 'nik dap sends the first stop after the responses to launch and configurationDone'
             $changed = @($dap.Queue | Where-Object { $_.type -eq 'event' -and $_.event -eq 'breakpoint' -and $_.body.breakpoint.verified })
             Assert-True ($changed.Count -ge 2) "nik dap reports breakpoints as verified once the program is loaded (got $($changed.Count) changed events)"
             Assert-True ($null -ne $stopped -and $stopped.body.reason -eq 'breakpoint') 'nik dap stops at a breakpoint'
