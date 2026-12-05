@@ -9,7 +9,7 @@ interface
 
 uses
   SysUtils, Classes, Contnrs, fpcunit, testregistry,
-  LazDebuggerIntf, LazDebuggerIntfBaseTypes, DbgIntfDebuggerBase,
+  LazDebuggerIntf, LazDebuggerIntfBaseTypes, DbgIntfDebuggerBase, DbgIntfBaseTypes,
   nikrun.dap.types;
 
 type
@@ -43,6 +43,14 @@ type
     procedure TestHitConditionRejectsUnknownForms;
     procedure TestBreakpointsWaitForTheProgramBeforeTheyCountAsVerified;
     procedure TestUnsupportedHitConditionIsReported;
+  end;
+
+  TDapHostWatchDataTests = class(TTestCase)
+  published
+    procedure TestClassWithoutFetchedFieldsNeedsLazyExpansion;
+    procedure TestNilClassAndFetchedFieldsNeedNoLazyExpansion;
+    procedure TestInternalFieldsAreHidden;
+    procedure TestPointerWithoutTargetNeedsLazyExpansion;
   end;
 
   TDapHostNoDebugTests = class(TTestCase)
@@ -339,6 +347,85 @@ begin
   end;
 end;
 
+procedure TDapHostWatchDataTests.TestClassWithoutFetchedFieldsNeedsLazyExpansion;
+var
+  Data: TNikWatchData;
+begin
+  Data := TNikWatchData.Create;
+  try
+    // A class instance below the evaluation depth arrives without its fields, like "TOUTER()".
+    Data.CreateStructure(dstClass, $1000);
+    Data.SetTypeName('TOUTER');
+    AssertFalse('nothing to list from the fetched tree', Data.HasChildren);
+    AssertTrue('the fields are fetched when the client expands it', Data.NeedsLazyExpansion);
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TDapHostWatchDataTests.TestNilClassAndFetchedFieldsNeedNoLazyExpansion;
+var
+  Data: TNikWatchData;
+begin
+  Data := TNikWatchData.Create;
+  try
+    Data.CreateStructure(dstClass, 0);
+    AssertFalse('a nil instance has nothing to expand', Data.NeedsLazyExpansion);
+  finally
+    Data.Free;
+  end;
+  Data := TNikWatchData.Create;
+  try
+    Data.CreateStructure(dstRecord, 0);
+    Data.AddField('X', dfvPublic, []).CreateNumValue(1, True, 4);
+    AssertTrue(Data.HasChildren);
+    AssertFalse('fetched fields are listed directly', Data.NeedsLazyExpansion);
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TDapHostWatchDataTests.TestInternalFieldsAreHidden;
+var
+  Data: TNikWatchData;
+  Names, EvalNames: TStringArray;
+  Items: TObjectList;
+begin
+  Data := TNikWatchData.Create;
+  try
+    Data.CreateStructure(dstClass, $2000);
+    Data.SetTypeName('TROOT');
+    Data.AddField('OUTER', dfvPublic, []).CreateStructure(dstClass, $3000);
+    Data.AddField('_MONITORDATA', dfvPublic, []).CreatePointerValue(0);
+    Data.CollectChildren('ROOT', Names, EvalNames, Items);
+    try
+      AssertEquals('the RTL monitor field is not shown', 1, Length(Names));
+      AssertEquals('OUTER', Names[0]);
+      AssertEquals('ROOT.OUTER', EvalNames[0]);
+    finally
+      Items.Free;
+    end;
+    AssertEquals('the summary leaves it out too', 'TROOT(OUTER = ())', Data.FormatValue);
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TDapHostWatchDataTests.TestPointerWithoutTargetNeedsLazyExpansion;
+var
+  Data: TNikWatchData;
+begin
+  Data := TNikWatchData.Create;
+  try
+    Data.CreatePointerValue($4000);
+    Data.SetTypeName('PNODE');
+    AssertFalse(Data.HasChildren);
+    AssertTrue('the target is fetched when the client expands it', Data.NeedsLazyExpansion);
+  finally
+    Data.Free;
+  end;
+end;
+
 procedure TDapHostNoDebugTests.TestExceptionsStopOnlyWhenDebugging;
 begin
   AssertTrue('a raised exception stops when the raised filter is on',
@@ -378,4 +465,5 @@ initialization
   RegisterTest(TDapHostNoDebugTests);
   RegisterTest(TDapHostArgumentTests);
   RegisterTest(TDapHostBreakpointTests);
+  RegisterTest(TDapHostWatchDataTests);
 end.

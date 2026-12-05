@@ -82,6 +82,9 @@ type
 
     function FormatValue: string;
     function HasChildren: Boolean;
+    { True for a value whose children were not fetched (a class instance or pointer target below the
+      evaluation depth): the client expands it by evaluating its expression again. }
+    function NeedsLazyExpansion: Boolean;
     function IsUnexpandedPrePrintedStruct: Boolean;
     procedure CollectChildren(const ParentEvalName: string;
       out Names, EvalNames: TStringArray; out Items: TObjectList);
@@ -455,7 +458,8 @@ end;
 
 function IsInternalFieldName(const Name: string): Boolean;
 begin
-  Result := (Length(Name) >= 6) and SameText(Copy(Name, 1, 6), '_vptr$');
+  // The VMT pointer and the monitor field that TObject has since Free Pascal 3.3.1.
+  Result := ((Length(Name) >= 6) and SameText(Copy(Name, 1, 6), '_vptr$')) or SameText(Name, '_MONITORDATA');
 end;
 
 function FormatDebuggerArgs(const ProgArgs: TStringArray): string;
@@ -961,6 +965,19 @@ begin
       Result := FElements.Count > 0;
     nwkPtr:
       Result := (not IsPascalStringPtr) and (FAddr <> 0) and (FDeref <> nil);
+  else
+    Result := False;
+  end;
+end;
+
+function TNikWatchData.NeedsLazyExpansion: Boolean;
+begin
+  case FKind of
+    nwkStruct:
+      Result := (not ((FStructType in [dstClass, dstObject, dstInterface]) and (FAddr = 0))) and
+        (not HasChildren);
+    nwkPtr:
+      Result := (not IsPascalStringPtr) and (FAddr <> 0) and (FDeref = nil);
   else
     Result := False;
   end;

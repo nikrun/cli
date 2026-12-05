@@ -57,6 +57,8 @@ type
     function AllocLazyExprHandle(ThreadId, FrameIdx: Integer; const EvalExpr: string): Integer;
     procedure WatchDataToChildren(ThreadId, FrameIdx: Integer; WatchData: TNikWatchData;
       const ParentEval: string; out Vars: TDapVariableArray);
+    procedure DescribeValue(ThreadId, FrameIdx: Integer; Data: TNikWatchData;
+      const EvalName: string; var Item: TDapVariable);
     procedure MaybeStartExecution;
 
     // Host callbacks
@@ -99,6 +101,10 @@ implementation
 
 uses
   nik.paths;
+
+const
+  { Arrays with more elements than this are announced with indexedVariables, so clients page them. }
+  LargeArrayPageSize = 100;
 
 constructor TNikDapSession.Create(WireTransport: TRpcTransport;
   const ManifestOverridePath, DefaultProfileName: string;
@@ -410,16 +416,29 @@ begin
       ChildObj := TNikWatchData(ChildItems[I]);
       Vars[I] := Default(TDapVariable);
       Vars[I].Name := ChildNames[I];
-      Vars[I].Value := ChildObj.FormatValue;
-      Vars[I].TypeName := ChildObj.TypeName;
-      Vars[I].EvaluateName := ChildEvalNames[I];
-      if ChildObj.HasChildren then
-        Vars[I].VariablesReference := AllocWatchDataHandle(
-          ThreadId, FrameIdx, ChildObj, ChildEvalNames[I]);
+      DescribeValue(ThreadId, FrameIdx, ChildObj, ChildEvalNames[I], Vars[I]);
     end;
   finally
     ChildItems.Free;
   end;
+end;
+
+procedure TNikDapSession.DescribeValue(ThreadId, FrameIdx: Integer; Data: TNikWatchData;
+  const EvalName: string; var Item: TDapVariable);
+begin
+  Item.Value := Data.FormatValue;
+  Item.TypeName := Data.TypeName;
+  Item.EvaluateName := EvalName;
+  if Data.HasChildren then
+  begin
+    Item.VariablesReference := AllocWatchDataHandle(ThreadId, FrameIdx, Data, EvalName);
+    // Long arrays are shown in pages: the client asks for slices with start/count.
+    if (Data.Kind = nwkArray) and (Data.Elements.Count > LargeArrayPageSize) then
+      Item.IndexedVariables := Data.Elements.Count;
+  end
+  else if (EvalName <> '') and (Data.NeedsLazyExpansion
+    {$IFDEF DARWIN} or Data.IsUnexpandedPrePrintedStruct {$ENDIF}) then
+    Item.VariablesReference := AllocLazyExprHandle(ThreadId, FrameIdx, EvalName);
 end;
 
 {$push}{$warn 6018 off}
@@ -448,18 +467,7 @@ begin
           Data := TNikWatchData(Values[I]);
           Result[I] := Default(TDapVariable);
           Result[I].Name := Names[I];
-          Result[I].Value := Data.FormatValue;
-          Result[I].TypeName := Data.TypeName;
-          Result[I].EvaluateName := Names[I];
-          if Data.HasChildren then
-            Result[I].VariablesReference := AllocWatchDataHandle(
-              H.ThreadId, H.FrameIndex, Data, Names[I])
-          {$IFDEF DARWIN}
-          else if Data.IsUnexpandedPrePrintedStruct then
-            Result[I].VariablesReference := AllocLazyExprHandle(
-              H.ThreadId, H.FrameIndex, Names[I])
-          {$ENDIF}
-          ;
+          DescribeValue(H.ThreadId, H.FrameIndex, Data, Names[I], Result[I]);
         end;
       end;
     nvhWatchData:
@@ -503,6 +511,7 @@ var
   Tid, FrameIdx: Integer;
   WatchObj: TNikWatchData;
   ErrText: string;
+  Item: TDapVariable;
 begin
   if Args.HasFrameId then
     FindFrameHandle(Args.FrameId, Tid, FrameIdx)
@@ -523,11 +532,12 @@ begin
       'Unable to evaluate expression: ' + Args.Expression);
 
   FOwnedWatchTrees.Add(WatchObj);
+  Item := Default(TDapVariable);
+  DescribeValue(Tid, FrameIdx, WatchObj, Args.Expression, Item);
   Result := Default(TDapEvaluateResult);
-  Result.ResultText := WatchObj.FormatValue;
-  Result.TypeName := WatchObj.TypeName;
-  if WatchObj.HasChildren then
-    Result.VariablesReference := AllocWatchDataHandle(Tid, FrameIdx, WatchObj, Args.Expression);
+  Result.ResultText := Item.Value;
+  Result.TypeName := Item.TypeName;
+  Result.VariablesReference := Item.VariablesReference;
 end;
 
 function TNikDapSession.DoContinue(const Args: TDapStepArgs): Boolean;
