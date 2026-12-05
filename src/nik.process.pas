@@ -7,7 +7,7 @@ unit nik.process;
 interface
 
 uses
-  SysUtils, Process;
+  {$IFDEF UNIX}BaseUnix,{$ENDIF} SysUtils, Process;
 
 { Translates a POSIX waitpid status into a shell-style exit code:
   normal exit gives its code (0..255), termination by signal N gives 128 + N. }
@@ -17,7 +17,9 @@ function ExitCodeFromWaitStatus(Status: Integer): Integer;
   and TProcess.ExitCode is 0 for a process killed by a signal, so neither can be used directly. }
 function ProcessExitCode(Proc: TProcess): Integer;
 
-{ Proc.Execute; a program that cannot be started raises ENikError that names it and explains the OS error. }
+{ Proc.Execute; a program that cannot be started raises ENikError that names it and explains the OS error.
+  On Unix an empty argument in Proc.Parameters reaches the program as an empty argument; TProcess alone would
+  end the argument list there. }
 procedure StartProcess(Proc: TProcess);
 
 { Windows programs split their command line themselves, and there are two conventions:
@@ -52,16 +54,32 @@ function ProcessArguments: TStringArray;
 function SplitWindowsCommandLine(const CommandLine: UnicodeString): TStringArray;
 
 type
-  { Keeps child processes from outliving nik. On Windows the processes started through it belong to a job
-    object that ends them (and the processes they start) when the guard is freed or nik exits, also when nik
-    itself is killed. Elsewhere it only starts the process.
+  { Keeps child processes from outliving nik.
 
-    The first Start also puts nik itself into a job that ends every process still in it when nik ends. A child
-    inherits that job as it is created, so it cannot escape when nik is killed while starting it (before the
-    child is in the guard's own job); every process nik starts afterwards ends with nik as well. }
+    Windows: the processes started through it belong to a job object that ends them (and the processes they
+    start) when the guard is freed or nik exits, also when nik itself is killed. The first Start also puts nik
+    itself into a job that ends every process still in it when nik ends. A child inherits that job as it is
+    created, so it cannot escape when nik is killed while starting it (before the child is in the guard's own
+    job); every process nik starts afterwards ends with nik as well.
+
+    Linux and macOS: every started process leads a session and process group of its own, which the processes
+    it starts join. Freeing the guard ends that group (SIGKILL). SIGTERM, SIGINT and SIGHUP sent to nik end the
+    groups of all living guards before nik ends with that signal; because the group is not nik's own, Ctrl+C in
+    a terminal reaches the child only this way. On Linux the started process is also killed when nik ends in
+    any other way, SIGKILL included (PR_SET_PDEATHSIG; it fires when the thread that called Start ends, so
+    start it from a thread that outlives the child). macOS has no counterpart: a nik killed with SIGKILL
+    leaves the child running. }
   TChildProcessGuard = class
   private
     FJob: THandle;
+    {$IFDEF UNIX}
+    FParentPid: TPid;
+    FGroups: array of TPid;
+    // Signal mask of nik before Start blocked the termination signals; the child gets it back
+    FSavedMask: TSigSet;
+    { Runs in the child between fork and exec. }
+    procedure ChildForked(Sender: TObject);
+    {$ENDIF}
   public
     { Raises ENikError if Windows refuses to create the job. }
     constructor Create;
@@ -75,6 +93,15 @@ type
   (see TChildProcessGuard). False before the first TChildProcessGuard.Start and on other platforms. }
 function EndsWithThisProcess(Handle: THandle): Boolean;
 
+{ Linux and macOS: ends every process started through a living TChildProcessGuard, together with the processes
+  it started (SIGKILL), as nik does on SIGTERM, SIGINT and SIGHUP before it ends. Nothing on Windows, where
+  the job objects do this. Safe to call from a signal handler. }
+procedure EndGuardedProcesses;
+
+{ Linux and macOS: True once TChildProcessGuard.Start has installed the handler for Sig that ends the guarded
+  processes (not for a signal nik was started with ignored, which stays ignored). False on Windows. }
+function EndsGuardedProcessesOnSignal(Sig: Integer): Boolean;
+
 { OS error code at the end of a TProcess start error ('Failed to execute %s : %d' on Windows); 0 if none. }
 function StartErrorCodeFromMessage(const ErrorText: string): Integer;
 
@@ -85,7 +112,7 @@ function StartFailureMessage(const Path: string; Code: Integer; const Detail: st
 implementation
 
 uses
-  {$IFDEF WINDOWS}Windows,{$ENDIF} nik.types;
+  {$IFDEF WINDOWS}Windows,{$ENDIF} {$IFDEF UNIX}Classes, UnixType,{$ENDIF} {$IFDEF LINUX}Syscall,{$ENDIF} nik.types;
 
 const
   ErrorElevationRequired = 740;
@@ -197,6 +224,115 @@ begin
 end;
 {$ENDIF}
 
+{$IFDEF UNIX}
+const
+  TerminationSignals: array[0..2] of cint = (SIGTERM, SIGINT, SIGHUP);
+  // prctl option of Linux: signal for the calling process when the thread that started it ends
+  PrSetPdeathsig = 1;
+
+var
+  // Process groups of the processes that living guards started (0: free); read by the signal handler
+  GGuardedGroups: array[0..63] of TPid;
+  GTerminationHandlersInstalled: Boolean = False;
+
+procedure EndGuardedProcesses;
+var
+  I: Integer;
+  Group: TPid;
+begin
+  for I := 0 to High(GGuardedGroups) do
+  begin
+    Group := GGuardedGroups[I];
+    if Group <= 0 then
+      Continue;
+    FpKill(-Group, SIGKILL);
+    // A child that has not reached setsid yet is not in its group yet
+    FpKill(Group, SIGKILL);
+  end;
+end;
+
+procedure EndGuardedProcessesAndNik(Sig: cint); cdecl;
+var
+  Action: SigActionRec;
+begin
+  EndGuardedProcesses;
+  FillChar(Action, SizeOf(Action), 0);
+  FpSigAction(Sig, @Action, nil);
+  // Blocked while this handler runs, delivered when it returns: nik ends the way the signal demands
+  FpKill(FpGetpid, Sig);
+end;
+
+function HandlerOf(Sig: cint): Pointer;
+var
+  Action: SigActionRec;
+begin
+  FillChar(Action, SizeOf(Action), 0);
+  if FpSigAction(Sig, nil, @Action) <> 0 then
+    Exit(nil);
+  // sa_handler is typed differently per platform; it is a plain code pointer everywhere
+  Result := PPointer(@Action.sa_handler)^;
+end;
+
+function EndsGuardedProcessesOnSignal(Sig: Integer): Boolean;
+begin
+  Result := HandlerOf(Sig) = Pointer(@EndGuardedProcessesAndNik);
+end;
+
+procedure InstallTerminationHandlers;
+var
+  I: Integer;
+  Action: SigActionRec;
+begin
+  if GTerminationHandlersInstalled then
+    Exit;
+  GTerminationHandlersInstalled := True;
+  for I := 0 to High(TerminationSignals) do
+  begin
+    // A signal nik was started with ignored (nohup, background job) stays ignored
+    if HandlerOf(TerminationSignals[I]) = Pointer(PtrUInt(SIG_IGN)) then
+      Continue;
+    FillChar(Action, SizeOf(Action), 0);
+    PPointer(@Action.sa_handler)^ := Pointer(@EndGuardedProcessesAndNik);
+    FpSigEmptySet(Action.sa_mask);
+    FpSigAction(TerminationSignals[I], @Action, nil);
+  end;
+end;
+
+procedure RegisterGuardedGroup(Group: TPid);
+var
+  I: Integer;
+begin
+  for I := 0 to High(GGuardedGroups) do
+    if GGuardedGroups[I] = 0 then
+    begin
+      GGuardedGroups[I] := Group;
+      Exit;
+    end;
+  // All slots taken: the guard still ends the group when it is freed, a signal to nik does not
+end;
+
+procedure UnregisterGuardedGroup(Group: TPid);
+var
+  I: Integer;
+begin
+  for I := 0 to High(GGuardedGroups) do
+    if GGuardedGroups[I] = Group then
+    begin
+      GGuardedGroups[I] := 0;
+      Exit;
+    end;
+end;
+{$ELSE}
+procedure EndGuardedProcesses;
+begin
+end;
+
+function EndsGuardedProcessesOnSignal(Sig: Integer): Boolean;
+begin
+  Result := False;
+end;
+{$ENDIF}
+
 { TChildProcessGuard }
 
 constructor TChildProcessGuard.Create;
@@ -216,13 +352,47 @@ begin
 end;
 
 destructor TChildProcessGuard.Destroy;
+{$IFDEF UNIX}
+var
+  I: Integer;
+{$ENDIF}
 begin
   {$IFDEF WINDOWS}
   if FJob <> 0 then
     CloseHandle(FJob);
   {$ENDIF}
+  {$IFDEF UNIX}
+  // Only the group: the started process itself may already be waited for and its id reused
+  for I := 0 to High(FGroups) do
+  begin
+    FpKill(-FGroups[I], SIGKILL);
+    UnregisterGuardedGroup(FGroups[I]);
+  end;
+  {$ENDIF}
   inherited Destroy;
 end;
+
+{$IFDEF UNIX}
+procedure TChildProcessGuard.ChildForked(Sender: TObject);
+var
+  I: Integer;
+  Action: SigActionRec;
+begin
+  // nik's handler would end the processes of the other guards; exec only resets it later
+  FillChar(Action, SizeOf(Action), 0);
+  for I := 0 to High(TerminationSignals) do
+    if EndsGuardedProcessesOnSignal(TerminationSignals[I]) then
+      FpSigAction(TerminationSignals[I], @Action, nil);
+  FpSetsid;
+  {$IFDEF LINUX}
+  Do_SysCall(syscall_nr_prctl, PrSetPdeathsig, SIGKILL);
+  // nik ended before the line above, so the kernel will not send the signal any more
+  if FpGetppid <> FParentPid then
+    FpKill(FpGetpid, SIGKILL);
+  {$ENDIF}
+  FpSigProcMask(SIG_SETMASK, @FSavedMask, nil);
+end;
+{$ENDIF}
 
 procedure TChildProcessGuard.Start(Proc: TProcess);
 {$IFDEF WINDOWS}
@@ -252,8 +422,26 @@ begin
   end;
 end;
 {$ELSE}
+var
+  Blocked: TSigSet;
+  I: Integer;
 begin
-  StartProcess(Proc);
+  InstallTerminationHandlers;
+  FParentPid := FpGetpid;
+  FpSigEmptySet(Blocked);
+  for I := 0 to High(TerminationSignals) do
+    FpSigAddSet(Blocked, TerminationSignals[I]);
+  // A termination signal before the child is registered would leave it behind: it waits until then
+  FpSigProcMask(SIG_BLOCK, @Blocked, @FSavedMask);
+  try
+    Proc.OnForkEvent := @ChildForked;
+    StartProcess(Proc);
+    SetLength(FGroups, Length(FGroups) + 1);
+    FGroups[High(FGroups)] := Proc.ProcessID;
+    RegisterGuardedGroup(Proc.ProcessID);
+  finally
+    FpSigProcMask(SIG_SETMASK, @FSavedMask, nil);
+  end;
 end;
 {$ENDIF}
 
@@ -450,8 +638,132 @@ begin
   {$ENDIF}
 end;
 
-procedure StartProcess(Proc: TProcess);
+{$IFDEF UNIX}
+type
+  { TProcess copies each argument with StrNew, which returns nil for an empty string, so argv ends at the
+    first empty argument. This execs the program in the child itself, with every argument, right before
+    TProcess would (OnForkEvent runs after the child set up its handles). Everything it needs there is
+    prepared before the fork. Until then the empty arguments stand in Proc.Parameters as a space: the argv
+    TProcess builds is never used, but it frees only the entries before the first nil. }
+  TArgvExec = class
+  private
+    FProc: TProcess;
+    FPrevious: TNotifyEvent;
+    FPath: AnsiString;
+    FArgs: array of AnsiString;
+    FArgv: array of PAnsiChar;
+    FEnv: array of AnsiString;
+    FEnvp: array of PAnsiChar;
+    FEmpty: array of Integer;
+    procedure Forked(Sender: TObject);
+  public
+    constructor Create(Proc: TProcess);
+    destructor Destroy; override;
+  end;
+
+const
+  EmptyArgument: AnsiChar = #0;
+
+function NeedsArgvExec(Proc: TProcess): Boolean;
+var
+  I: Integer;
 begin
+  Result := False;
+  if (Proc.ApplicationName <> '') or (Proc.CommandLine <> '') or (poNewConsole in Proc.Options) then
+    Exit;
+  for I := 0 to Proc.Parameters.Count - 1 do
+    if Proc.Parameters[I] = '' then
+      Exit(True);
+end;
+
+constructor TArgvExec.Create(Proc: TProcess);
+var
+  I: Integer;
+  Found: string;
+begin
+  inherited Create;
+  FProc := Proc;
+  Found := '';
+  // The same lookup as TProcess; it raises before the fork when the program does not exist
+  FPath := Proc.Executable;
+  if not FileExists(FPath) then
+    Found := ExeSearch(FPath, GetEnvironmentVariable('PATH'));
+  if Found <> '' then
+    FPath := Found;
+  SetLength(FArgs, Proc.Parameters.Count + 1);
+  FArgs[0] := Proc.Executable;
+  for I := 0 to Proc.Parameters.Count - 1 do
+  begin
+    FArgs[I + 1] := Proc.Parameters[I];
+    if FArgs[I + 1] = '' then
+    begin
+      SetLength(FEmpty, Length(FEmpty) + 1);
+      FEmpty[High(FEmpty)] := I;
+      Proc.Parameters[I] := ' ';
+    end;
+  end;
+  SetLength(FArgv, Length(FArgs) + 1);
+  for I := 0 to High(FArgs) do
+    if FArgs[I] = '' then
+      FArgv[I] := @EmptyArgument
+    else
+      FArgv[I] := PAnsiChar(FArgs[I]);
+  FArgv[High(FArgv)] := nil;
+  if Proc.Environment.Count > 0 then
+  begin
+    SetLength(FEnv, Proc.Environment.Count);
+    SetLength(FEnvp, Proc.Environment.Count + 1);
+    for I := 0 to Proc.Environment.Count - 1 do
+    begin
+      FEnv[I] := Proc.Environment[I];
+      if FEnv[I] = '' then
+        FEnvp[I] := @EmptyArgument
+      else
+        FEnvp[I] := PAnsiChar(FEnv[I]);
+    end;
+    FEnvp[High(FEnvp)] := nil;
+  end;
+  FPrevious := Proc.OnForkEvent;
+  Proc.OnForkEvent := @Forked;
+end;
+
+destructor TArgvExec.Destroy;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FEmpty) do
+    FProc.Parameters[FEmpty[I]] := '';
+  FProc.OnForkEvent := FPrevious;
+  inherited Destroy;
+end;
+
+procedure TArgvExec.Forked(Sender: TObject);
+begin
+  if Assigned(FPrevious) then
+    FPrevious(Sender);
+  if poRunSuspended in FProc.Options then
+    FpKill(FpGetpid, SIGSTOP);
+  if Length(FEnvp) > 0 then
+    FpExecve(PAnsiChar(FPath), @FArgv[0], @FEnvp[0])
+  else
+    FpExecve(PAnsiChar(FPath), @FArgv[0], System.envp);
+  // Like TProcess when exec fails
+  FpExit(127);
+end;
+{$ENDIF}
+
+procedure StartProcess(Proc: TProcess);
+{$IFDEF UNIX}
+var
+  ArgvExec: TArgvExec;
+{$ENDIF}
+begin
+  {$IFDEF UNIX}
+  ArgvExec := nil;
+  if NeedsArgvExec(Proc) then
+    ArgvExec := TArgvExec.Create(Proc);
+  try
+  {$ENDIF}
   try
     Proc.Execute;
   except
@@ -459,6 +771,11 @@ begin
       raise ENikError.Create(StartFailureMessage(Proc.Executable, StartErrorCodeFromMessage(E.Message),
         E.Message));
   end;
+  {$IFDEF UNIX}
+  finally
+    ArgvExec.Free;
+  end;
+  {$ENDIF}
 end;
 
 end.

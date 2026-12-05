@@ -1,0 +1,503 @@
+unit nik.cmd.manifest.test;
+
+{$mode objfpc}{$H+}
+
+{ fpcunit tests for 'nik manifest': the resolved facts of nik.yaml (profiles, toolchain, target, entry and
+  the installed SDK) as JSON and as text, and its errors. A fake SDK in a temporary nikrun home stands for
+  the installed one; nothing may be downloaded or installed. }
+
+interface
+
+uses
+  SysUtils, fpcunit, testregistry, fpjson, nik.cmd.manifest;
+
+type
+  TManifestCommandTests = class(TTestCase)
+  private
+    FRoot: string;
+    FHome: string;
+    FProject: string;
+    FSavedDir: string;
+    function ManifestPath: string;
+    function OtherTriplet: string;
+    function RunCommand(const Args: array of string; out Output: string): Integer;
+    function RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+    procedure WriteProject(const Dir, Text: string);
+    function SdkCount: Integer;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestCommandAndFlags;
+    procedure TestFactsWithInstalledSdk;
+    procedure TestProfilesBuiltInsFirstEachOnce;
+    procedure TestProfileWithoutInstalledSdk;
+    procedure TestProfileNameIgnoresCase;
+    procedure TestExplicitTargetWithoutSdk;
+    procedure TestPackageWithoutToolchain;
+    procedure TestFindsManifestFromSubdirectory;
+    procedure TestPinnedSdkWithoutInstalling;
+    procedure TestBrokenLockIsIgnored;
+    procedure TestJsonOutput;
+    procedure TestJsonOutputWithNulls;
+    procedure TestHumanOutput;
+    procedure TestHumanOutputWithoutSdk;
+    procedure TestJsonErrorNoManifest;
+    procedure TestJsonErrorInvalidYaml;
+    procedure TestJsonErrorUnknownProfile;
+    procedure TestErrorWithoutJsonRaises;
+  end;
+
+implementation
+
+uses
+  jsonparser, Pascaline.Cli.Command, Pascaline.Cli.Parser, Pascaline.Cli.App, Pascaline.Core.Render,
+  Pascaline.Style.Theme, nik.types, nik.paths, nik.fs, nik.platform, nik.testkit;
+
+const
+  ProgramManifest =
+    'program:' + LineEnding +
+    '  name: demo' + LineEnding +
+    '  entry: src/app.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  profiles:' + LineEnding +
+    '    release:' + LineEnding +
+    '      build:' + LineEnding +
+    '        defines: [SHIP]' + LineEnding +
+    '    fpc331:' + LineEnding +
+    '      toolchain:' + LineEnding +
+    '        fpc: 3.3.1' + LineEnding +
+    '    ci: {}' + LineEnding;
+
+procedure TManifestCommandTests.SetUp;
+begin
+  FSavedDir := GetCurrentDir;
+  FRoot := UniqueTempDir('nik-cmd-manifest-test');
+  FHome := JoinPath(FRoot, 'home');
+  FProject := JoinPath(FRoot, 'proj');
+  WriteFakeSdk(FHome, '3.2.2');
+  SetNikrunHomeOverride(FHome);
+  EnsureDirExists(JoinPath(FProject, 'src'));
+  WriteProject(FProject, ProgramManifest);
+end;
+
+procedure TManifestCommandTests.TearDown;
+begin
+  SetCurrentDir(FSavedDir);
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+procedure TManifestCommandTests.WriteProject(const Dir, Text: string);
+begin
+  EnsureDirExists(Dir);
+  WriteFileTextUtf8(JoinPath(Dir, 'nik.yaml'), Text);
+end;
+
+function TManifestCommandTests.ManifestPath: string;
+begin
+  Result := JoinPath(FProject, 'nik.yaml');
+end;
+
+// A supported target that is not this machine, so no SDK of the fake home matches it.
+function TManifestCommandTests.OtherTriplet: string;
+begin
+  if SameText(GetHostOs, 'linux') then
+    Result := 'aarch64-darwin'
+  else
+    Result := 'x86_64-linux';
+end;
+
+function TManifestCommandTests.RunCommand(const Args: array of string; out Output: string): Integer;
+var
+  Root: TCommand;
+  Parsed: TParseResult;
+  Sink: TBufferSink;
+  SinkRef: ICliSink;
+  Context: TCommandContext;
+  Options: TRenderOptions;
+begin
+  Output := '';
+  Root := TCommand.Create('nik', '');
+  try
+    AddManifestCommand(Root);
+    Parsed := ParseArgs(Root, Args);
+    try
+      AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      Sink := TBufferSink.Create;
+      SinkRef := Sink;
+      Options := Default(TRenderOptions);
+      Options.Width := 80;
+      Context := TCommandContext.Create(Parsed, SinkRef, PlainTheme, Options);
+      try
+        Result := Parsed.Command.Handler(Context);
+        Output := Sink.Output;
+      finally
+        Context.Free;
+      end;
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+function TManifestCommandTests.RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+var
+  Output: string;
+  Data: TJSONData;
+begin
+  ExitCode := RunCommand(Args, Output);
+  Data := GetJSON(Output);
+  AssertTrue('a JSON object: ' + Output, Data is TJSONObject);
+  Result := TJSONObject(Data);
+end;
+
+procedure TManifestCommandTests.TestCommandAndFlags;
+var
+  Root, Manifest: TCommand;
+  Flag: TFlagSpec;
+  Parsed: TParseResult;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    AddManifestCommand(Root);
+    Manifest := Root.FindChild('manifest');
+    AssertNotNull(Manifest);
+    AssertTrue('the handler is set', Assigned(Manifest.Handler));
+    AssertTrue(Manifest.FindFlag('json', Flag));
+    AssertTrue(Manifest.FindShortFlag('m', Flag));
+    AssertEquals('manifest', Flag.Name);
+    AssertTrue(Manifest.FindShortFlag('p', Flag));
+    AssertEquals('profile', Flag.Name);
+    AssertTrue('documented', Manifest.Description <> '');
+    AssertTrue('with examples', Pos('nik manifest --json', Manifest.Examples) > 0);
+
+    Parsed := ParseArgs(Root, ['manifest']);
+    try
+      AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertEquals('the debug profile', 'debug', Parsed.GetString('profile'));
+    finally
+      Parsed.Free;
+    end;
+    Parsed := ParseArgs(Root, ['manifest', 'extra']);
+    try
+      AssertTrue('no arguments', Parsed.Error = peTooManyArguments);
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TManifestCommandTests.TestFactsWithInstalledSdk;
+var
+  Facts: TManifestFacts;
+begin
+  Facts := QueryManifestFacts(FProject, 'debug');
+  AssertEquals(ManifestPath, Facts.ManifestPath);
+  AssertEquals(FProject, Facts.ProjectDir);
+  AssertEquals('program', Facts.Kind);
+  AssertEquals('demo', Facts.Name);
+  AssertEquals('debug', Facts.ActiveProfile);
+  AssertEquals('3.2.2', Facts.FpcVersion);
+  AssertEquals(GetHostTriplet, Facts.TargetTriplet);
+  AssertEquals(GetHostTriplet, Facts.HostTriplet);
+  AssertEquals('absolute entry', JoinPath(JoinPath(FProject, 'src'), 'app.pas'), Facts.EntryPath);
+  AssertTrue('the fake SDK is installed', Facts.SdkInstalled);
+  AssertEquals('fake-sdk', Facts.SdkId);
+end;
+
+procedure TManifestCommandTests.TestProfilesBuiltInsFirstEachOnce;
+var
+  Facts: TManifestFacts;
+begin
+  Facts := QueryManifestFacts(ManifestPath, 'release');
+  AssertEquals('release', Facts.ActiveProfile);
+  AssertEquals('four profiles', 4, Length(Facts.Profiles));
+  AssertEquals('debug', Facts.Profiles[0]);
+  AssertEquals('release', Facts.Profiles[1]);
+  AssertEquals('fpc331', Facts.Profiles[2]);
+  AssertEquals('ci', Facts.Profiles[3]);
+end;
+
+procedure TManifestCommandTests.TestProfileWithoutInstalledSdk;
+var
+  Facts: TManifestFacts;
+begin
+  Facts := QueryManifestFacts(FProject, 'fpc331');
+  AssertEquals('fpc331', Facts.ActiveProfile);
+  AssertEquals('the profile overlay', '3.3.1', Facts.FpcVersion);
+  AssertEquals('the host target', GetHostTriplet, Facts.TargetTriplet);
+  AssertFalse('3.3.1 is not installed', Facts.SdkInstalled);
+  AssertEquals('', Facts.SdkId);
+end;
+
+procedure TManifestCommandTests.TestProfileNameIgnoresCase;
+var
+  Facts: TManifestFacts;
+begin
+  Facts := QueryManifestFacts(FProject, 'CI');
+  AssertEquals('the name from nik.yaml', 'ci', Facts.ActiveProfile);
+  Facts := QueryManifestFacts(FProject, '');
+  AssertEquals('no profile is debug', 'debug', Facts.ActiveProfile);
+end;
+
+procedure TManifestCommandTests.TestExplicitTargetWithoutSdk;
+var
+  Facts: TManifestFacts;
+begin
+  WriteProject(FProject,
+    'program:' + LineEnding +
+    '  entry: src/app.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '    target: ' + OtherTriplet + LineEnding +
+    '  targets:' + LineEnding +
+    '    ' + OtherTriplet + ':' + LineEnding +
+    '      entry: src/other.pas' + LineEnding);
+  Facts := QueryManifestFacts(FProject, 'debug');
+  AssertEquals('toolchain.target', OtherTriplet, Facts.TargetTriplet);
+  AssertEquals('the host stays', GetHostTriplet, Facts.HostTriplet);
+  AssertFalse('the fake SDK is for the host only', Facts.SdkInstalled);
+  AssertEquals('the targets overlay of that target', JoinPath(JoinPath(FProject, 'src'), 'other.pas'),
+    Facts.EntryPath);
+  AssertEquals('the directory name', 'proj', Facts.Name);
+end;
+
+procedure TManifestCommandTests.TestPackageWithoutToolchain;
+var
+  Facts: TManifestFacts;
+begin
+  WriteProject(FProject,
+    'package:' + LineEnding +
+    '  name: lib' + LineEnding +
+    '  targets:' + LineEnding +
+    '    ' + GetHostTriplet + ':' + LineEnding +
+    '      build:' + LineEnding +
+    '        defines: [HOST]' + LineEnding);
+  Facts := QueryManifestFacts(FProject, 'debug');
+  AssertEquals('package', Facts.Kind);
+  AssertEquals('lib', Facts.Name);
+  AssertEquals('no toolchain.fpc', '', Facts.FpcVersion);
+  AssertEquals('no entry', '', Facts.EntryPath);
+  AssertFalse(Facts.SdkInstalled);
+  AssertEquals('', Facts.SdkId);
+  AssertEquals(GetHostTriplet, Facts.TargetTriplet);
+  AssertEquals('built-ins only', 2, Length(Facts.Profiles));
+end;
+
+procedure TManifestCommandTests.TestFindsManifestFromSubdirectory;
+var
+  Facts: TManifestFacts;
+begin
+  AssertTrue(SetCurrentDir(JoinPath(FProject, 'src')));
+  Facts := QueryManifestFacts('', 'debug');
+  AssertEquals('walks up to nik.yaml', ManifestPath, Facts.ManifestPath);
+end;
+
+function TManifestCommandTests.SdkCount: Integer;
+var
+  Info: TSearchRec;
+begin
+  Result := 0;
+  if FindFirst(JoinPath(JoinPath(FHome, 'sdks'), '*'), faDirectory, Info) = 0 then
+  try
+    repeat
+      if (Info.Name <> '.') and (Info.Name <> '..') then
+        Inc(Result);
+    until FindNext(Info) <> 0;
+  finally
+    FindClose(Info);
+  end;
+end;
+
+procedure TManifestCommandTests.TestPinnedSdkWithoutInstalling;
+var
+  Facts: TManifestFacts;
+begin
+  // nik.lock pins an older 3.2.2 build and a 3.3.1 build that is not installed.
+  WriteFakeSdkBuild(FHome, 'sdk-pinned', '3.2.2', StringOfChar('a', 40), '2026-01-01T00:00:00Z');
+  WriteFakeSdkBuild(FHome, 'sdk-newer', '3.2.2', StringOfChar('b', 40), '2026-06-01T00:00:00Z');
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.lock'),
+    'lockVersion: 1' + #10 + 'toolchain:' + #10 +
+    '  - target: ' + GetHostTriplet + #10 + '    fpc: 3.2.2' + #10 + '    sdkId: sdk-pinned' + #10 +
+    '    gitCommit: ' + StringOfChar('a', 40) + #10 +
+    '  - target: ' + GetHostTriplet + #10 + '    fpc: 3.3.1' + #10 + '    sdkId: sdk-missing' + #10 +
+    '    gitCommit: ' + StringOfChar('c', 40) + #10);
+
+  Facts := QueryManifestFacts(FProject, 'debug');
+  AssertEquals('the build nik.lock pins, like nik build', 'sdk-pinned', Facts.SdkId);
+
+  Facts := QueryManifestFacts(FProject, 'fpc331');
+  AssertFalse('the pinned 3.3.1 build is not installed', Facts.SdkInstalled);
+  AssertFalse('no SDK index fetched', FileExists(GetNikrunSdkIndexCacheFile));
+  AssertEquals('nothing installed', 3, SdkCount);
+end;
+
+procedure TManifestCommandTests.TestBrokenLockIsIgnored;
+var
+  Facts: TManifestFacts;
+begin
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.lock'), 'lockVersion: [');
+  Facts := QueryManifestFacts(FProject, 'debug');
+  AssertEquals('fake-sdk', Facts.SdkId);
+  AssertEquals(1, SdkCount);
+end;
+
+procedure TManifestCommandTests.TestJsonOutput;
+var
+  Root, Resolved: TJSONObject;
+  Profiles: TJSONArray;
+  ExitCode: Integer;
+begin
+  Root := RunJson(['manifest', '--json', '--manifest', FProject, '--profile', 'release'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Root.Booleans['success']);
+    AssertEquals(ManifestPath, Root.Strings['manifestPath']);
+    AssertEquals(FProject, Root.Strings['projectDir']);
+    AssertEquals('program', Root.Strings['kind']);
+    AssertEquals('demo', Root.Strings['name']);
+    AssertEquals('release', Root.Strings['activeProfile']);
+    Profiles := Root.Arrays['profiles'];
+    AssertEquals(4, Profiles.Count);
+    AssertEquals('debug', Profiles.Strings[0]);
+    AssertEquals('ci', Profiles.Strings[3]);
+    Resolved := Root.Objects['resolved'];
+    AssertEquals('3.2.2', Resolved.Strings['fpcVersion']);
+    AssertEquals(GetHostTriplet, Resolved.Strings['targetTriplet']);
+    AssertEquals(GetHostTriplet, Resolved.Strings['hostTriplet']);
+    AssertEquals(JoinPath(JoinPath(FProject, 'src'), 'app.pas'), Resolved.Strings['entryPath']);
+    AssertTrue(Resolved.Booleans['sdkInstalled']);
+    AssertEquals('fake-sdk', Resolved.Strings['sdkId']);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TManifestCommandTests.TestJsonOutputWithNulls;
+var
+  Root, Resolved: TJSONObject;
+  ExitCode: Integer;
+begin
+  WriteProject(FProject, 'package:' + LineEnding + '  name: lib' + LineEnding);
+  Root := RunJson(['manifest', '--json', '-m', ManifestPath], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertEquals('package', Root.Strings['kind']);
+    AssertEquals('debug', Root.Strings['activeProfile']);
+    Resolved := Root.Objects['resolved'];
+    AssertTrue('fpcVersion', Resolved.Nulls['fpcVersion']);
+    AssertTrue('entryPath', Resolved.Nulls['entryPath']);
+    AssertTrue('sdkId', Resolved.Nulls['sdkId']);
+    AssertFalse(Resolved.Booleans['sdkInstalled']);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TManifestCommandTests.TestHumanOutput;
+var
+  Output: string;
+begin
+  AssertEquals(0, RunCommand(['manifest', '-m', FProject], Output));
+  AssertTrue(Output, Pos('demo (program)', Output) > 0);
+  AssertTrue(Output, Pos(ManifestPath, Output) > 0);
+  AssertTrue(Output, Pos('debug (available: debug, release, fpc331, ci)', Output) > 0);
+  AssertTrue(Output, Pos('3.2.2', Output) > 0);
+  AssertTrue(Output, Pos(GetHostTriplet, Output) > 0);
+  AssertTrue(Output, Pos(JoinPath(JoinPath(FProject, 'src'), 'app.pas'), Output) > 0);
+  AssertTrue(Output, Pos('fake-sdk', Output) > 0);
+  AssertEquals('no JSON', 0, Pos('{', Output));
+end;
+
+procedure TManifestCommandTests.TestHumanOutputWithoutSdk;
+var
+  Facts: TManifestFacts;
+  Text: string;
+begin
+  WriteProject(FProject, 'package:' + LineEnding + '  name: lib' + LineEnding);
+  Text := FormatManifestFacts(QueryManifestFacts(FProject, 'debug'));
+  AssertTrue(Text, Pos('lib (package)', Text) > 0);
+  AssertTrue(Text, Pos('not set', Text) > 0);
+  AssertTrue(Text, Pos('none', Text) > 0);
+
+  WriteProject(FProject, ProgramManifest);
+  Facts := QueryManifestFacts(FProject, 'fpc331');
+  Text := FormatManifestFacts(Facts);
+  AssertTrue(Text, Pos('not installed', Text) > 0);
+end;
+
+procedure TManifestCommandTests.TestJsonErrorNoManifest;
+var
+  Root: TJSONObject;
+  ExitCode: Integer;
+  Empty: string;
+begin
+  Empty := JoinPath(FRoot, 'empty');
+  EnsureDirExists(Empty);
+  Root := RunJson(['manifest', '--json', '--manifest', Empty], ExitCode);
+  try
+    AssertEquals(1, ExitCode);
+    AssertFalse(Root.Booleans['success']);
+    AssertEquals(1, Root.Integers['exitCode']);
+    AssertTrue(Root.Strings['error'], Pos('No nik.yaml found in directory', Root.Strings['error']) > 0);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TManifestCommandTests.TestJsonErrorInvalidYaml;
+var
+  Root: TJSONObject;
+  ExitCode: Integer;
+begin
+  WriteProject(FProject, 'program:' + LineEnding + '  entry: [unclosed' + LineEnding);
+  Root := RunJson(['manifest', '--json', '--manifest', FProject], ExitCode);
+  try
+    AssertTrue('fails', ExitCode <> 0);
+    AssertFalse(Root.Booleans['success']);
+    AssertEquals(ExitCode, Root.Integers['exitCode']);
+    AssertTrue(Root.Strings['error'], Pos(ManifestPath, Root.Strings['error']) > 0);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TManifestCommandTests.TestJsonErrorUnknownProfile;
+var
+  Root: TJSONObject;
+  ExitCode: Integer;
+begin
+  Root := RunJson(['manifest', '--json', '--manifest', FProject, '--profile', 'nope'], ExitCode);
+  try
+    AssertEquals(1, ExitCode);
+    AssertFalse(Root.Booleans['success']);
+    AssertTrue(Root.Strings['error'],
+      Pos('Profile ''nope'' is not defined in ''program.profiles'' (available: debug, release, fpc331, ci).',
+        Root.Strings['error']) > 0);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TManifestCommandTests.TestErrorWithoutJsonRaises;
+var
+  Output: string;
+begin
+  try
+    RunCommand(['manifest', '--manifest', FProject, '--profile', 'nope'], Output);
+    Fail('Expected ENikError for an unknown profile');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('Profile ''nope'' is not defined', E.Message) > 0);
+  end;
+end;
+
+initialization
+  RegisterTest(TManifestCommandTests);
+end.

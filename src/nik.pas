@@ -25,6 +25,7 @@ uses
   nik.cmd.build,
   nik.cmd.run,
   nik.cmd.tests,
+  nik.cmd.manifest,
   nik.cmd.lsp,
   nik.cmd.dap;
 
@@ -111,6 +112,7 @@ begin
   AddBuildCommand(Result);
   AddRunCommand(Result);
   AddTestCommand(Result);
+  AddManifestCommand(Result);
   AddPkgCommand(Result);
   AddSdkCommand(Result);
   AddLspCommand(Result);

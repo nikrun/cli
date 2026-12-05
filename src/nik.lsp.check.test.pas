@@ -8,7 +8,7 @@ unit nik.lsp.check.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.lsp.check;
+  SysUtils, Classes, Process, fpcunit, testregistry, nik.types, nik.lsp.check;
 
 type
   TLspCheckTests = class(TTestCase)
@@ -20,6 +20,7 @@ type
     function ProjectPath(const RelPath: string): string;
     function ResolveContext: TNikWorkspaceContext;
     function BuildArgs: TStringArray;
+    function CheckPrinting(const Output: string): TNikAsyncCompilerCheck;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -33,13 +34,26 @@ type
     procedure TestCacheFingerprintFollowsCompilerArguments;
     procedure TestPackageWithoutPinnedCompilerUsesInstalledSdk;
     procedure TestMissingEntryStillAllowsChecks;
+    procedure TestProjectCheckCompilesTheEntryOfTheBuild;
+    procedure TestProjectCheckReadsTheOpenEntryBuffer;
+    procedure TestProjectCheckNeedsAnEntry;
+    procedure TestProjectCheckOfAPackageCompilesItsTestRunner;
+    procedure TestPackageWithoutTestsHasNoProjectCheck;
+    procedure TestPackageWithBrokenTestUnitNamesHasNoProjectCheck;
+    procedure TestNoProjectCheckIsStartedWithoutTarget;
+    procedure TestMergeAddsOnlyDiagnosticsNotShownYet;
+    procedure TestProjectCheckEmptiesItsUnitDirectoryWhenAsked;
+    procedure TestDiagnosticOfAClosedFileCoversTheToken;
+    procedure TestCompiledFilesWithoutDiagnosticsAreListedWhenAsked;
+    procedure TestStoreKeepsFilesTheRunDidNotCompile;
+    procedure TestStoreDropsChangedAndDeletedFiles;
   end;
 
 implementation
 
 uses
   nik.paths, nik.fs, nik.platform, nik.project,
-  nikrun.lsp.uri, nikrun.lsp.documents, nik.testkit;
+  nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.documents, nik.testkit;
 
 const
   MainSource = 'program main;' + LineEnding + 'begin' + LineEnding + 'end.' + LineEnding;
@@ -361,6 +375,411 @@ begin
   Unit1 := ProjectPath('src/main.pas');
   CheckArgs := BuildLspCheckArgs(Ctx, Unit1, Unit1, nil);
   AssertEquals('checks the open file', Unit1, CheckArgs[High(CheckArgs)]);
+end;
+
+procedure TLspCheckTests.TestProjectCheckCompilesTheEntryOfTheBuild;
+var
+  Ctx: TNikWorkspaceContext;
+  Target: TNikProjectCheckTarget;
+  Reason, Main: string;
+  CheckArgs: TStringArray;
+begin
+  WriteManifest('');
+  Main := ProjectPath('src/main.pas');
+  Ctx := ResolveContext;
+  AssertTrue('the program has a target', ResolveLspProjectCheckTarget(Ctx, Target, Reason));
+  AssertEquals('no reason', '', Reason);
+  AssertEquals('the entry of nik build', Main, Target.EntryPath);
+  AssertEquals('no extra search directories', 0, Length(Target.ExtraUnitDirs));
+
+  CheckArgs := BuildLspProjectCheckArgs(Ctx, Target, nil);
+  AssertTrue('check-only run', IndexOfArg(CheckArgs, '-Cn') >= 0);
+  AssertTrue('units into a directory of its own next to the language server cache:' + ArgsText(CheckArgs),
+    IndexOfArg(CheckArgs, '-FU' + LspProjectCheckCacheDir(Ctx)) >= 0);
+  AssertEquals('the arguments of the check of the entry otherwise',
+    StringReplace(ArgsText(BuildLspCheckArgs(Ctx, Main, Main, nil)), Ctx.CacheDir + ' ',
+      LspProjectCheckCacheDir(Ctx) + ' ', [rfReplaceAll]), ArgsText(CheckArgs));
+end;
+
+procedure TLspCheckTests.TestProjectCheckReadsTheOpenEntryBuffer;
+var
+  Ctx: TNikWorkspaceContext;
+  Docs: TLspDocumentStore;
+  Entries: TNikOverlayFileEntryArray;
+  Target: TNikProjectCheckTarget;
+  Reason, Main: string;
+  CheckArgs: TStringArray;
+begin
+  WriteManifest('');
+  Main := ProjectPath('src/main.pas');
+  Ctx := ResolveContext;
+  Docs := TLspDocumentStore.Create;
+  try
+    Docs.OpenDocument(FilePathToUri(Main), 'objectpascal', 1, MainSource + '// unsaved');
+    SyncOpenDocumentsOverlay(Ctx, Docs, Entries);
+    AssertTrue(ResolveLspProjectCheckTarget(Ctx, Target, Reason));
+    CheckArgs := BuildLspProjectCheckArgs(Ctx, Target, Entries);
+    AssertEquals('compiles the unsaved text of the open entry', Entries[0].OverlayPath, CheckArgs[High(CheckArgs)]);
+  finally
+    Docs.Free;
+  end;
+end;
+
+procedure TLspCheckTests.TestProjectCheckNeedsAnEntry;
+var
+  Ctx: TNikWorkspaceContext;
+  Target: TNikProjectCheckTarget;
+  Warning, Reason: string;
+begin
+  WriteProjectFile('nik.yaml',
+    'program:' + LineEnding +
+    '  name: app' + LineEnding +
+    '  entry: src/missing.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding);
+  AssertTrue('workspace resolves', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
+  AssertFalse('nothing to compile', ResolveLspProjectCheckTarget(Ctx, Target, Reason));
+  AssertTrue('says why: ' + Reason, Pos('entry', Reason) > 0);
+  AssertEquals('', Target.EntryPath);
+end;
+
+const
+  PackageManifest =
+    'package:' + LineEnding +
+    '  name: lib' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src]' + LineEnding;
+
+  PackageTestUnit =
+    'unit lib.test;' + LineEnding +
+    'interface' + LineEnding +
+    'uses fpcunit, testregistry;' + LineEnding +
+    'type' + LineEnding +
+    '  TLibTests = class(TTestCase)' + LineEnding +
+    '  published' + LineEnding +
+    '    procedure TestIt;' + LineEnding +
+    '  end;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure TLibTests.TestIt; begin end;' + LineEnding +
+    'initialization' + LineEnding +
+    '  RegisterTest(TLibTests);' + LineEnding +
+    'end.' + LineEnding;
+
+procedure TLspCheckTests.TestProjectCheckOfAPackageCompilesItsTestRunner;
+var
+  Ctx: TNikWorkspaceContext;
+  Target: TNikProjectCheckTarget;
+  Warning, Reason, RunnerSource, RunnerDir: string;
+  CheckArgs: TStringArray;
+begin
+  WriteProjectFile('nik.yaml', PackageManifest);
+  WriteProjectFile('src/lib.test.pas', PackageTestUnit);
+  AssertTrue('test workspace resolves', ResolveLspTestWorkspace(FProj, '', 'debug', Ctx, Warning));
+  AssertTrue('the package has a target: ' + Reason, ResolveLspProjectCheckTarget(Ctx, Target, Reason));
+
+  // The program of 'nik test', generated next to the cache of the check instead of into the runner of 'nik test'
+  RunnerDir := Ctx.CacheDir + '-runner';
+  AssertEquals(JoinPath(RunnerDir, 'nik_test_runner.pas'), Target.EntryPath);
+  RunnerSource := ReadFileTextUtf8(Target.EntryPath);
+  AssertTrue('links the test unit: ' + RunnerSource, Pos('lib.test', RunnerSource) > 0);
+  AssertTrue('needs no resource without linking: ' + RunnerSource, Pos('{$R ', RunnerSource) = 0);
+  AssertFalse('never writes the runner of nik test',
+    DirectoryExists(JoinPath(JoinPath(JoinPath(FProj, '.nik'), 'cache'), 'test-runner-debug')));
+  AssertEquals('test unit and runner directories', 2, Length(Target.ExtraUnitDirs));
+  AssertEquals(ProjectPath('src'), Target.ExtraUnitDirs[0]);
+  AssertEquals(RunnerDir, Target.ExtraUnitDirs[1]);
+
+  CheckArgs := BuildLspProjectCheckArgs(Ctx, Target, nil);
+  AssertEquals('compiles the runner', Target.EntryPath, CheckArgs[High(CheckArgs)]);
+  AssertTrue('finds the reporter unit:' + ArgsText(CheckArgs), IndexOfArg(CheckArgs, '-Fu' + RunnerDir) >= 0);
+  AssertTrue('finds the test units:' + ArgsText(CheckArgs), IndexOfArg(CheckArgs, '-Fu' + ProjectPath('src')) >= 0);
+  AssertTrue('check-only run', IndexOfArg(CheckArgs, '-Cn') >= 0);
+end;
+
+procedure TLspCheckTests.TestPackageWithoutTestsHasNoProjectCheck;
+var
+  Ctx: TNikWorkspaceContext;
+  Target: TNikProjectCheckTarget;
+  Warning, Reason: string;
+begin
+  WriteProjectFile('nik.yaml', PackageManifest);
+  WriteProjectFile('src/lib.pas', 'unit lib;' + LineEnding + 'interface' + LineEnding + 'implementation' +
+    LineEnding + 'end.' + LineEnding);
+  AssertTrue('test workspace resolves', ResolveLspTestWorkspace(FProj, '', 'debug', Ctx, Warning));
+  AssertFalse('nothing to compile', ResolveLspProjectCheckTarget(Ctx, Target, Reason));
+  AssertTrue('says why: ' + Reason, Pos('no tests', Reason) > 0);
+  AssertFalse('no runner is written', DirectoryExists(Ctx.CacheDir + '-runner'));
+end;
+
+procedure TLspCheckTests.TestPackageWithBrokenTestUnitNamesHasNoProjectCheck;
+var
+  Ctx: TNikWorkspaceContext;
+  Target: TNikProjectCheckTarget;
+  Warning, Reason: string;
+begin
+  WriteProjectFile('nik.yaml', PackageManifest);
+  WriteProjectFile('src/lib.test.pas', StringReplace(PackageTestUnit, 'unit lib.test;', 'unit other.test;', []));
+  AssertTrue('test workspace resolves', ResolveLspTestWorkspace(FProj, '', 'debug', Ctx, Warning));
+  AssertFalse('nik test fails as well', ResolveLspProjectCheckTarget(Ctx, Target, Reason));
+  AssertTrue('the error of the discovery: ' + Reason, Pos('other.test', Reason) > 0);
+end;
+
+procedure TLspCheckTests.TestNoProjectCheckIsStartedWithoutTarget;
+var
+  Ctx: TNikWorkspaceContext;
+  Warning, Reason: string;
+begin
+  WriteProjectFile('nik.yaml', PackageManifest);
+  AssertTrue('test workspace resolves', ResolveLspTestWorkspace(FProj, '', 'debug', Ctx, Warning));
+  AssertNull('no compiler starts', StartAsyncLspProjectCheck(Ctx, nil, False, Reason));
+  AssertTrue('says why: ' + Reason, Pos('no tests', Reason) > 0);
+
+  Ctx.CompileSpec.CompilerBinary := '';
+  AssertNull('no compiler', StartAsyncLspProjectCheck(Ctx, nil, False, Reason));
+  AssertTrue('says why: ' + Reason, Pos('compiler', Reason) > 0);
+end;
+
+function Diag(Line: Integer; const Message: string; Severity: TLspDiagnosticSeverity): TLspDiagnostic;
+begin
+  Result := Default(TLspDiagnostic);
+  Result.Range := TLspRange.SingleLine(Line, 2, 5);
+  Result.Severity := Severity;
+  Result.Source := 'fpc';
+  Result.Message := Message;
+end;
+
+procedure TLspCheckTests.TestMergeAddsOnlyDiagnosticsNotShownYet;
+var
+  Shown, Added, Merged: TLspDiagnosticArray;
+begin
+  Shown := nil;
+  SetLength(Shown, 2);
+  Shown[0] := Diag(1, 'Identifier not found "X"', ldsError);
+  Shown[1] := Diag(4, 'Variable "Y" does not seem to be initialized', ldsWarning);
+  Added := nil;
+  SetLength(Added, 4);
+  Added[0] := Diag(1, 'Identifier not found "X"', ldsError);
+  Added[1] := Diag(2, 'Identifier not found "X"', ldsError);
+  Added[2] := Diag(4, 'Variable "Y" does not seem to be initialized', ldsHint);
+  Added[3] := Diag(1, 'Identifier not found "X"', ldsError);
+
+  Merged := MergeLspDiagnostics(Shown, Added);
+  AssertEquals('the same diagnostic once, other lines and severities as well', 4, Length(Merged));
+  AssertEquals(1, Merged[0].Range.StartPos.Line);
+  AssertEquals(4, Merged[1].Range.StartPos.Line);
+  AssertEquals('another line', 2, Merged[2].Range.StartPos.Line);
+  AssertTrue('another severity', Merged[3].Severity = ldsHint);
+
+  Merged := MergeLspDiagnostics(nil, Added);
+  AssertEquals('nothing shown yet: each one once', 3, Length(Merged));
+  AssertEquals('nothing added', 2, Length(MergeLspDiagnostics(Shown, nil)));
+end;
+
+{ A check whose "compiler" prints Output. }
+function TLspCheckTests.CheckPrinting(const Output: string): TNikAsyncCompilerCheck;
+var
+  OutFile: string;
+  Proc: TProcess;
+begin
+  OutFile := JoinPath(FRoot, 'compiler-output.txt');
+  WriteFileTextUtf8(OutFile, Output);
+  Proc := TProcess.Create(nil);
+  {$IFDEF WINDOWS}
+  Proc.Executable := GetEnvironmentVariable('ComSpec');
+  Proc.Parameters.Add('/c');
+  Proc.Parameters.Add('type');
+  {$ELSE}
+  Proc.Executable := '/bin/cat';
+  {$ENDIF}
+  Proc.Parameters.Add(OutFile);
+  Proc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
+  Proc.Execute;
+  Result := TNikAsyncCompilerCheck.Create(LspProjectCheckOwnerKey, '', '', FProj, nil, Proc);
+  while not Result.PollFinished do
+    Sleep(10);
+end;
+
+procedure TLspCheckTests.TestProjectCheckEmptiesItsUnitDirectoryWhenAsked;
+var
+  Ctx: TNikWorkspaceContext;
+  CompilerCheck: TNikAsyncCompilerCheck;
+  Reason, Stale: string;
+begin
+  WriteManifest('');
+  Ctx := ResolveContext;
+  Stale := JoinPath(LspProjectCheckCacheDir(Ctx), 'main.ppu');
+  EnsureDirExists(LspProjectCheckCacheDir(Ctx));
+  WriteFileTextUtf8(Stale, 'old');
+  // The compiler of the fake SDK does not start everywhere; the directory is emptied before
+  try
+    CompilerCheck := StartAsyncLspProjectCheck(Ctx, nil, False, Reason);
+    CompilerCheck.Free;
+  except
+    on E: Exception do
+      Reason := E.Message;
+  end;
+  AssertTrue('kept without FreshCache', FileExists(Stale));
+  try
+    CompilerCheck := StartAsyncLspProjectCheck(Ctx, nil, True, Reason);
+    CompilerCheck.Free;
+  except
+    on E: Exception do
+      Reason := E.Message;
+  end;
+  AssertFalse('emptied with FreshCache', FileExists(Stale));
+  AssertTrue('the directory itself is there', DirectoryExists(LspProjectCheckCacheDir(Ctx)));
+end;
+
+function FindBatch(const Batches: TNikFileDiagnosticsArray; const Path: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Batches) do
+    if SameText(UriToFilePath(Batches[I].Uri), Path) then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure TLspCheckTests.TestDiagnosticOfAClosedFileCoversTheToken;
+var
+  CompilerCheck: TNikAsyncCompilerCheck;
+  Batches: TNikFileDiagnosticsArray;
+  UnitPath: string;
+  Idx: Integer;
+begin
+  WriteProjectFile('src/u.pas', 'unit u;' + LineEnding + '  count: Integer;' + LineEnding +
+    '  { '#$C3#$A4' } y := 1;' + LineEnding);
+  UnitPath := ProjectPath('src/u.pas');
+  CompilerCheck := CheckPrinting(
+    UnitPath + '(2,3) Warning: (5025) Local variable "count" not used' + LineEnding +
+    UnitPath + '(3,10) Error: (5000) Identifier not found "y"' + LineEnding +
+    UnitPath + '(9,4) Note: beyond the end of the file' + LineEnding);
+  try
+    Batches := CompilerCheck.CollectDiagnostics(nil);
+  finally
+    CompilerCheck.Free;
+  end;
+  Idx := FindBatch(Batches, UnitPath);
+  AssertTrue('the unit has diagnostics', Idx >= 0);
+  AssertEquals(3, Length(Batches[Idx].Diagnostics));
+  AssertEquals('starts at the token', 2, Batches[Idx].Diagnostics[0].Range.StartPos.Character);
+  AssertEquals('ends after it, read from the file on disk', 7, Batches[Idx].Diagnostics[0].Range.EndPos.Character);
+  AssertEquals('UTF-16 column after a two-byte character', 8, Batches[Idx].Diagnostics[1].Range.StartPos.Character);
+  AssertEquals(9, Batches[Idx].Diagnostics[1].Range.EndPos.Character);
+  AssertEquals('a line the file does not have: one character', 3, Batches[Idx].Diagnostics[2].Range.StartPos.Character);
+  AssertEquals(4, Batches[Idx].Diagnostics[2].Range.EndPos.Character);
+end;
+
+procedure TLspCheckTests.TestCompiledFilesWithoutDiagnosticsAreListedWhenAsked;
+var
+  CompilerCheck: TNikAsyncCompilerCheck;
+  Batches: TNikFileDiagnosticsArray;
+  UnitPath, Main: string;
+begin
+  WriteProjectFile('src/u.pas', 'unit u;' + LineEnding + '  count: Integer;' + LineEnding);
+  UnitPath := ProjectPath('src/u.pas');
+  Main := ProjectPath('src/main.pas');
+  CompilerCheck := CheckPrinting(
+    '(3104) Compiling ' + Main + LineEnding +
+    '(3104) Compiling ' + UnitPath + LineEnding +
+    UnitPath + '(2,3) Warning: (5025) Local variable "count" not used' + LineEnding);
+  try
+    Batches := CompilerCheck.CollectDiagnostics(nil);
+    AssertEquals('only files with diagnostics', 1, Length(Batches));
+    Batches := CompilerCheck.CollectDiagnostics(nil, True);
+  finally
+    CompilerCheck.Free;
+  end;
+  AssertEquals('and the other compiled files', 2, Length(Batches));
+  AssertEquals('the compiled entry without diagnostics', 0, Length(Batches[FindBatch(Batches, Main)].Diagnostics));
+  AssertEquals(1, Length(Batches[FindBatch(Batches, UnitPath)].Diagnostics));
+end;
+
+function FileBatch(const Path: string; Count: Integer): TNikFileDiagnostics;
+var
+  I: Integer;
+begin
+  Result := Default(TNikFileDiagnostics);
+  Result.Uri := FilePathToUri(Path);
+  Result.NormalizedKey := LowerCase(NormalizeDocumentUri(Result.Uri));
+  SetLength(Result.Diagnostics, Count);
+  for I := 0 to Count - 1 do
+    Result.Diagnostics[I] := Diag(I, 'warning ' + IntToStr(I), ldsWarning);
+end;
+
+function BatchList(const Items: array of TNikFileDiagnostics): TNikFileDiagnosticsArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(Items));
+  for I := 0 to High(Items) do
+    Result[I] := Items[I];
+end;
+
+procedure TLspCheckTests.TestStoreKeepsFilesTheRunDidNotCompile;
+var
+  Store: TNikProjectDiagnosticsStore;
+  A, B, C: string;
+  Shown: TNikFileDiagnosticsArray;
+begin
+  WriteProjectFile('src/a.pas', 'unit a;');
+  WriteProjectFile('src/b.pas', 'unit b;');
+  WriteProjectFile('src/c.pas', 'unit c;');
+  A := ProjectPath('src/a.pas');
+  B := ProjectPath('src/b.pas');
+  C := ProjectPath('src/c.pas');
+  Store := TNikProjectDiagnosticsStore.Create;
+  try
+    Store.Update(BatchList([FileBatch(A, 1), FileBatch(B, 2), FileBatch(C, 0)]));
+    Shown := Store.Current;
+    AssertEquals('files with diagnostics', 2, Length(Shown));
+
+    // The next run compiles only A (now without warnings) and C (now with one); B comes from its .ppu
+    Store.Update(BatchList([FileBatch(A, 0), FileBatch(C, 1)]));
+    Shown := Store.Current;
+    AssertEquals(2, Length(Shown));
+    AssertEquals('A was compiled again: its warning is gone', -1, FindBatch(Shown, A));
+    AssertEquals('B keeps the warnings of the run that compiled it', 2,
+      Length(Shown[FindBatch(Shown, B)].Diagnostics));
+    AssertEquals('C has what this run reported', 1, Length(Shown[FindBatch(Shown, C)].Diagnostics));
+
+    Store.Clear;
+    AssertEquals('cleared', 0, Length(Store.Current));
+  finally
+    Store.Free;
+  end;
+end;
+
+procedure TLspCheckTests.TestStoreDropsChangedAndDeletedFiles;
+var
+  Store: TNikProjectDiagnosticsStore;
+  A, B, C: string;
+  Shown: TNikFileDiagnosticsArray;
+begin
+  WriteProjectFile('src/a.pas', 'unit a;');
+  WriteProjectFile('src/b.pas', 'unit b;');
+  WriteProjectFile('src/c.pas', 'unit c;');
+  A := ProjectPath('src/a.pas');
+  B := ProjectPath('src/b.pas');
+  C := ProjectPath('src/c.pas');
+  Store := TNikProjectDiagnosticsStore.Create;
+  try
+    Store.Update(BatchList([FileBatch(A, 1), FileBatch(B, 1), FileBatch(C, 1)]));
+    // A changed and the next run did not compile it (no longer used, or the run stopped before), B is gone
+    FileSetDate(A, DateTimeToFileDate(Now + 1));
+    DeleteFile(B);
+    Shown := Store.Current;
+    AssertEquals('only the unchanged file keeps its diagnostics', 1, Length(Shown));
+    AssertTrue(FindBatch(Shown, C) >= 0);
+    // A file that was missing when its diagnostics came in is dropped as well
+    Store.Update(BatchList([FileBatch(B, 1)]));
+    AssertEquals(1, Length(Store.Current));
+  finally
+    Store.Free;
+  end;
 end;
 
 initialization

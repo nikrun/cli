@@ -28,7 +28,8 @@ type
   end;
 
 { Opens Path (created when missing) exclusively: without sharing on Windows, with flock on Unix.
-  Returns nil while another process or handle holds it. }
+  Returns nil while another process or handle holds it. Child processes do not inherit the lock, so one that
+  outlives nik cannot keep it. }
 function TryLockFile(const Path: string): IFileLock;
 
 implementation
@@ -456,6 +457,8 @@ begin
   until (Fd <> -1) or (fpgeterrno <> ESysEINTR);
   if Fd < 0 then
     Exit;
+  // Otherwise every child shares the flock and keeps it after nik ends (FD_CLOEXEC is 1 on every Unix)
+  fpFcntl(Fd, F_SetFd, 1);
 
   repeat
     Res := fpFlock(Fd, LOCK_EX or LOCK_NB);

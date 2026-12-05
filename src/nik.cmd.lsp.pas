@@ -95,6 +95,7 @@ begin
 
     Server := TNikPascalLspServer.Create(Transport, ManifestOverride, ProfileName, True);
     try
+      Server.CheckProjectOnSave := not Context.FlagBool('no-project-check');
       if Logger <> nil then
       begin
         Server.OnLog := @Logger.WriteLogLine;
@@ -117,7 +118,8 @@ begin
   Command := Root.AddCommand(TCommand.Create('lsp', 'Start the Free Pascal Language Server (LSP 3.17)'));
   Command.Group := 'Editor commands';
   Command.Description := 'Starts the Nikrun Free Pascal Language Server. Editors such as Nikrun for VS Code ' +
-    'talk to it over standard input/output or a local TCP socket.';
+    'talk to it over standard input/output or a local TCP socket. Besides the open files it checks the whole ' +
+    'project after each save, so errors in files that no open file reaches are reported as well.';
   Command.Examples :=
     '```'#10 +
     'nik lsp'#10 +
@@ -131,6 +133,8 @@ begin
   Command.AddFlag(Flag);
   Command.AddFlag(StringFlag('manifest', 'm', 'path', 'Explicit path to nik.yaml or the project directory'));
   Command.AddFlag(StringFlag('log-file', #0, 'path', 'Append JSON-RPC and server trace logs to a file'));
+  Command.AddFlag(BoolFlag('no-project-check', #0,
+    'Do not check the whole project (entry, or test runner of a package) when a file is saved'));
   Command.Handler := @LspHandler;
 end;
 

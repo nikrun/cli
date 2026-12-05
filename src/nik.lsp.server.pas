@@ -64,6 +64,17 @@ type
     FDebounceDeadlineMs: QWord;
     FPendingQueue: array of TNikQueuedValidation;
 
+    // Check of the whole project after a save: its diagnostics (what is shown, and per file what the
+    // compiler last reported), whether it must run (again), the configuration its unit directory was emptied
+    // for, and the reason it could not run that was logged last
+    FCheckProjectOnSave: Boolean;
+    FProjectCheckPending: Boolean;
+    FProjectTargets: TNikFileDiagnosticsArray;
+    FProjectStore: TNikProjectDiagnosticsStore;
+    FProjectCacheFresh: Boolean;
+    FProjectCacheFingerprint: string;
+    FProjectCheckSkipReason: string;
+
     procedure StopSdkIndexRefreshProcess;
     function EnsureTestWorkspace: Boolean;
     function ResolveCheckContext(const AFilePath: string): TNikWorkspaceContext;
@@ -89,6 +100,14 @@ type
     procedure CompleteActiveCheck;
     procedure ScheduleImmediateValidation(const AUri, AFilePath: string);
     procedure ScheduleDebouncedValidation(const AUri, AFilePath: string);
+
+    function IsProjectCheckActive: Boolean;
+    function ProjectCheckContext(out Context: TNikWorkspaceContext): Boolean;
+    procedure RequestProjectCheck;
+    procedure StartProjectCheck;
+    procedure ApplyProjectCheckReport(const Batches: TNikFileDiagnosticsArray);
+    procedure ClearProjectDiagnostics;
+    procedure StopProjectCheck;
 
     procedure ReloadWorkspaceConfiguration;
     procedure PublishManifestDiagnostics(const Uri: string; const Diags: TLspDiagnosticArray);
@@ -126,12 +145,23 @@ type
     constructor Create(ATransport: TLspTransport; const AManifestOverride, AProfileName: string;
       AOwnsTransport: Boolean = True);
     destructor Destroy; override;
+
+    { Check the project entry (the test runner of a package) after each save, like 'nik build' compiles it,
+      and show its diagnostics for every file it reaches; on by default. }
+    property CheckProjectOnSave: Boolean read FCheckProjectOnSave write FCheckProjectOnSave;
   end;
+
+{ The diagnostics shown for the file ATargetKey, Reports holding TNikDocDiagReport. An open document's own
+  report governs its own diagnostics (it checks the unsaved text). Otherwise those of the newest report that
+  reached the file, followed by those of the project check that are not among them. AFallbackUri: the URI
+  they come with ('' when no check reached the file). }
+function ShownDiagnosticsOfFile(Reports: TFPList; const ProjectTargets: TNikFileDiagnosticsArray;
+  const ATargetKey: string; out AFallbackUri: string): TLspDiagnosticArray;
 
 implementation
 
 uses
-  nik.process, nik.version;
+  nik.process, nik.version, nik.manifest.types;
 
 { TNikDocDiagReport }
 
@@ -143,6 +173,66 @@ begin
     if Targets[I].NormalizedKey = ATargetKey then
       Exit(I);
   Result := -1;
+end;
+
+function ShownDiagnosticsOfFile(Reports: TFPList; const ProjectTargets: TNikFileDiagnosticsArray;
+  const ATargetKey: string; out AFallbackUri: string): TLspDiagnosticArray;
+var
+  OwnIdx, I, TIdx, ProjIdx: Integer;
+  Rep: TNikDocDiagReport;
+  NewestSeq: QWord;
+  FallbackUri: string;
+begin
+  Result := nil;
+  FallbackUri := '';
+
+  // 1. An open document's own report always governs its own diagnostics: it checks the unsaved text
+  OwnIdx := -1;
+  for I := Reports.Count - 1 downto 0 do
+    if TNikDocDiagReport(Reports[I]).OwnerKey = ATargetKey then
+      OwnIdx := I;
+  if OwnIdx >= 0 then
+  begin
+    Rep := TNikDocDiagReport(Reports[OwnIdx]);
+    FallbackUri := Rep.OwnerUri;
+    TIdx := Rep.FindTargetIndex(ATargetKey);
+    if TIdx >= 0 then
+    begin
+      Result := Rep.Targets[TIdx].Diagnostics;
+      if Rep.Targets[TIdx].Uri <> '' then
+        FallbackUri := Rep.Targets[TIdx].Uri;
+    end;
+    AFallbackUri := FallbackUri;
+    Exit;
+  end;
+
+  // 2. Otherwise show diagnostics from the newest open-document report that touched ATargetKey
+  NewestSeq := 0;
+  for I := 0 to Reports.Count - 1 do
+  begin
+    Rep := TNikDocDiagReport(Reports[I]);
+    TIdx := Rep.FindTargetIndex(ATargetKey);
+    if (TIdx >= 0) and (Rep.Seq > NewestSeq) then
+    begin
+      NewestSeq := Rep.Seq;
+      Result := Rep.Targets[TIdx].Diagnostics;
+      FallbackUri := Rep.Targets[TIdx].Uri;
+    end;
+  end;
+
+  // 3. Together with the project check's diagnostics of the file, each one once; each check replaces only
+  //    its own part, so neither leaves diagnostics behind that it no longer reports
+  ProjIdx := -1;
+  for I := 0 to High(ProjectTargets) do
+    if ProjectTargets[I].NormalizedKey = ATargetKey then
+      ProjIdx := I;
+  if ProjIdx >= 0 then
+  begin
+    Result := MergeLspDiagnostics(Result, ProjectTargets[ProjIdx].Diagnostics);
+    if FallbackUri = '' then
+      FallbackUri := ProjectTargets[ProjIdx].Uri;
+  end;
+  AFallbackUri := FallbackUri;
 end;
 
 { TNikPascalLspServer }
@@ -165,6 +255,12 @@ begin
   FLastSdkIndexRefreshAttemptMs := 0;
   FHasPendingDebounce := False;
   FPendingQueue := nil;
+  FCheckProjectOnSave := True;
+  FProjectCheckPending := False;
+  FProjectTargets := nil;
+  FProjectStore := TNikProjectDiagnosticsStore.Create;
+  FProjectCacheFresh := False;
+  FProjectCacheFingerprint := '';
 end;
 
 destructor TNikPascalLspServer.Destroy;
@@ -174,6 +270,7 @@ begin
   ClearReports;
   FreeAndNil(FReports);
   FreeAndNil(FIndex);
+  FreeAndNil(FProjectStore);
   inherited Destroy;
 end;
 
@@ -324,44 +421,9 @@ end;
 function TNikPascalLspServer.ShownDiagnosticsForKey(const ATargetKey: string;
   out AOutUri: string): TLspDiagnosticArray;
 var
-  OwnIdx, I, TIdx: Integer;
-  Rep: TNikDocDiagReport;
-  NewestSeq: QWord;
   FallbackUri: string;
 begin
-  Result := nil;
-  FallbackUri := '';
-
-  // 1. An open document's own report always governs its own diagnostics
-  OwnIdx := FindReportIndex(ATargetKey);
-  if OwnIdx >= 0 then
-  begin
-    Rep := TNikDocDiagReport(FReports[OwnIdx]);
-    FallbackUri := Rep.OwnerUri;
-    TIdx := Rep.FindTargetIndex(ATargetKey);
-    if TIdx >= 0 then
-    begin
-      Result := Rep.Targets[TIdx].Diagnostics;
-      if Rep.Targets[TIdx].Uri <> '' then
-        FallbackUri := Rep.Targets[TIdx].Uri;
-    end;
-    AOutUri := ResolvePreferredClientUri(ATargetKey, FallbackUri);
-    Exit;
-  end;
-
-  // 2. Otherwise show diagnostics from the newest open-document report that touched ATargetKey
-  NewestSeq := 0;
-  for I := 0 to FReports.Count - 1 do
-  begin
-    Rep := TNikDocDiagReport(FReports[I]);
-    TIdx := Rep.FindTargetIndex(ATargetKey);
-    if (TIdx >= 0) and (Rep.Seq > NewestSeq) then
-    begin
-      NewestSeq := Rep.Seq;
-      Result := Rep.Targets[TIdx].Diagnostics;
-      FallbackUri := Rep.Targets[TIdx].Uri;
-    end;
-  end;
+  Result := ShownDiagnosticsOfFile(FReports, FProjectTargets, ATargetKey, FallbackUri);
   AOutUri := ResolvePreferredClientUri(ATargetKey, FallbackUri);
 end;
 
@@ -589,8 +651,17 @@ var
   NextItem: TNikQueuedValidation;
   I: Integer;
 begin
-  if (not FWorkspaceReady) or (FActiveCheck <> nil) then
+  if not FWorkspaceReady then
     Exit;
+  if FActiveCheck <> nil then
+  begin
+    // One compiler at a time. The project check gives way to the checks of the open documents (what the
+    // user is editing) and runs again after them.
+    if not (IsProjectCheckActive and (Length(FPendingQueue) > 0)) then
+      Exit;
+    StopProjectCheck;
+    FProjectCheckPending := True;
+  end;
 
   while Length(FPendingQueue) > 0 do
   begin
@@ -616,6 +687,146 @@ begin
       end;
     end;
   end;
+
+  if FProjectCheckPending then
+    StartProjectCheck;
+end;
+
+function TNikPascalLspServer.IsProjectCheckActive: Boolean;
+begin
+  Result := (FActiveCheck <> nil) and (FActiveCheck.OwnerKey = LspProjectCheckOwnerKey);
+end;
+
+function TNikPascalLspServer.ProjectCheckContext(out Context: TNikWorkspaceContext): Boolean;
+begin
+  // A package is checked as 'nik test' compiles it: in the test configuration
+  if FWorkspace.ManifestKind = mkPackage then
+  begin
+    Result := EnsureTestWorkspace;
+    Context := FTestWorkspace;
+  end
+  else
+  begin
+    Result := True;
+    Context := FWorkspace;
+  end;
+end;
+
+procedure TNikPascalLspServer.RequestProjectCheck;
+begin
+  if not FCheckProjectOnSave then
+    Exit;
+  // Saves while the project check runs coalesce into one more run after it
+  FProjectCheckPending := True;
+  StartNextQueuedCheck;
+end;
+
+procedure TNikPascalLspServer.StartProjectCheck;
+var
+  Context: TNikWorkspaceContext;
+  Reason: string;
+  EmptyCache: Boolean;
+begin
+  FProjectCheckPending := False;
+  Reason := '';
+  try
+    if ProjectCheckContext(Context) then
+    begin
+      // The first run, and the first one after the settings changed, compiles every unit in an emptied unit
+      // directory: units compiled before (in an earlier session, with other settings) would not be reported
+      EmptyCache := (not FProjectCacheFresh) or (Context.ConfigFingerprint <> FProjectCacheFingerprint);
+      FActiveCheck := StartAsyncLspProjectCheck(Context, Documents, EmptyCache, Reason);
+      if (FActiveCheck <> nil) and EmptyCache then
+      begin
+        FProjectStore.Clear;
+        FProjectCacheFresh := True;
+        FProjectCacheFingerprint := Context.ConfigFingerprint;
+      end;
+    end
+    else
+      Reason := 'the test configuration of the package does not resolve';
+  except
+    on E: Exception do
+    begin
+      FreeAndNil(FActiveCheck);
+      SendLogMessage(lmtWarning, 'Project check failed to start: ' + E.Message);
+    end;
+  end;
+  if FActiveCheck <> nil then
+  begin
+    FProjectCheckSkipReason := '';
+    Exit;
+  end;
+
+  if (Reason <> '') and (Reason <> FProjectCheckSkipReason) then
+  begin
+    FProjectCheckSkipReason := Reason;
+    SendLogMessage(lmtInfo, 'Project check skipped: ' + Reason);
+  end;
+  // No check replaces the diagnostics of the last one: they would stay forever
+  ClearProjectDiagnostics;
+end;
+
+procedure TNikPascalLspServer.ClearProjectDiagnostics;
+begin
+  FProjectStore.Clear;
+  ApplyProjectCheckReport(nil);
+end;
+
+procedure TNikPascalLspServer.StopProjectCheck;
+begin
+  // The units it finished have their .ppu and are not compiled again: keep what it reported for them
+  FActiveCheck.Abort;
+  FActiveCheck.PollFinished;
+  FProjectStore.Update(FActiveCheck.CollectDiagnostics(Documents, True));
+  FreeAndNil(FActiveCheck);
+end;
+
+procedure TNikPascalLspServer.ApplyProjectCheckReport(const Batches: TNikFileDiagnosticsArray);
+var
+  Affected, UriByKey: TStringList;
+  I, DummyIdx: Integer;
+  Key, TargetUri: string;
+  Diags: TLspDiagnosticArray;
+
+  procedure AddAffected(const AKey, AUri: string);
+  begin
+    if not Affected.Find(AKey, DummyIdx) then
+      Affected.Add(AKey);
+    if (AUri <> '') and (UriByKey.Values[AKey] = '') then
+      UriByKey.Values[AKey] := AUri;
+  end;
+
+begin
+  Affected := TStringList.Create;
+  UriByKey := TStringList.Create;
+  try
+    Affected.Sorted := True;
+    Affected.Duplicates := dupIgnore;
+
+    // The files of the last project check (cleared when it no longer reports them) and those of this one
+    for I := 0 to High(FProjectTargets) do
+      AddAffected(FProjectTargets[I].NormalizedKey, FProjectTargets[I].Uri);
+    FProjectTargets := Copy(Batches);
+    for I := 0 to High(FProjectTargets) do
+    begin
+      FProjectTargets[I].Uri := ResolvePreferredClientUri(FProjectTargets[I].NormalizedKey, FProjectTargets[I].Uri);
+      AddAffected(FProjectTargets[I].NormalizedKey, FProjectTargets[I].Uri);
+    end;
+
+    for I := 0 to Affected.Count - 1 do
+    begin
+      Key := Affected[I];
+      Diags := ShownDiagnosticsForKey(Key, TargetUri);
+      if TargetUri = '' then
+        TargetUri := UriByKey.Values[Key];
+      if TargetUri <> '' then
+        PublishDiagnostics(TargetUri, Diags);
+    end;
+  finally
+    UriByKey.Free;
+    Affected.Free;
+  end;
 end;
 
 procedure TNikPascalLspServer.CompleteActiveCheck;
@@ -629,11 +840,18 @@ begin
   FinishedCheck := FActiveCheck;
   FActiveCheck := nil;
   try
-    Batches := FinishedCheck.CollectDiagnostics(Documents);
+    if FinishedCheck.OwnerKey = LspProjectCheckOwnerKey then
+    begin
+      FProjectStore.Update(FinishedCheck.CollectDiagnostics(Documents, True));
+      ApplyProjectCheckReport(FProjectStore.Current);
+    end
     // Only apply report if the owner document is still open (or if it resolved via EntryPath)
-    if (Documents.FindDocument(FinishedCheck.OwnerUri) <> nil) or
+    else if (Documents.FindDocument(FinishedCheck.OwnerUri) <> nil) or
        (FindReportIndex(FinishedCheck.OwnerKey) >= 0) then
+    begin
+      Batches := FinishedCheck.CollectDiagnostics(Documents);
       ApplyCompletedCheckReport(FinishedCheck.OwnerKey, FinishedCheck.OwnerUri, Batches);
+    end;
   finally
     FinishedCheck.Free;
   end;
@@ -787,12 +1005,14 @@ begin
   // A running check belongs to the old configuration; it runs again with the new one
   DroppedUri := '';
   DroppedFilePath := '';
-  if FActiveCheck <> nil then
+  if IsProjectCheckActive then
+    FProjectCheckPending := True
+  else if FActiveCheck <> nil then
   begin
     DroppedUri := FActiveCheck.OwnerUri;
     DroppedFilePath := FActiveCheck.OwnerFilePath;
-    FreeAndNil(FActiveCheck);
   end;
+  FreeAndNil(FActiveCheck);
 
   RootDir := DetermineWorkspaceRootDir;
   FTestWorkspaceTried := False;
@@ -858,7 +1078,11 @@ begin
       [FWorkspace.Sdk.Manifest.SdkId, FWorkspace.ProfileName, FWorkspace.ProjectDir]));
   end
   else
+  begin
     SendLogMessage(lmtWarning, 'nik lsp workspace fallback (no SDK/manifest resolved): ' + WarnMsg);
+    // No project check can run to replace the diagnostics of the last one
+    ClearProjectDiagnostics;
+  end;
 
   if (DroppedUri <> '') and (Documents.FindDocument(DroppedUri) <> nil) then
     EnqueueValidation(DroppedUri, DroppedFilePath, True);
@@ -876,6 +1100,7 @@ begin
   StopSdkIndexRefreshProcess;
   FHasPendingDebounce := False;
   SetLength(FPendingQueue, 0);
+  FProjectCheckPending := False;
   FreeAndNil(FActiveCheck);
 end;
 
@@ -948,6 +1173,7 @@ begin
     ReloadWorkspaceConfiguration;
     EnqueueAllOpenPascalDocuments;
     StartNextQueuedCheck;
+    RequestProjectCheck;
     Exit;
   end;
 
@@ -956,6 +1182,8 @@ begin
   begin
     ScheduleImmediateValidation(ADoc.Uri, ADoc.FilePath);
     EnqueueUsersOfUnit(ADoc.Uri, ADoc.FilePath);
+    // Also the files no open document reaches (units only the entry uses, the users of the saved unit)
+    RequestProjectCheck;
   end;
 end;
 
@@ -998,7 +1226,8 @@ begin
       Rep.Free;
     end;
 
-    ClearDiagnostics(AUri);
+    // What the other checks report for the closed file stays, such as an error the project check found there
+    PublishDiagnostics(AUri, ShownDiagnosticsForKey(ClosedKey, TargetUri));
     for I := 0 to OtherTargets.Count - 1 do
     begin
       TargetKey := OtherTargets.Names[I];
@@ -1087,7 +1316,7 @@ begin
   // Queued checks cannot start before the workspace is configured. Reporting them as ready
   // work would make the server loop poll its input with a zero timeout and burn a full CPU
   // core until shutdown; they run after a later configuration change makes the workspace ready.
-  if FWorkspaceReady and (Length(FPendingQueue) > 0) then
+  if FWorkspaceReady and ((Length(FPendingQueue) > 0) or FProjectCheckPending) then
     Exit(0);
 
   if FSdkIndexRefreshProc <> nil then
@@ -1113,7 +1342,8 @@ begin
     EnqueueValidation(DebUri, DebPath, True);
   end;
 
-  if (FActiveCheck = nil) and (Length(FPendingQueue) > 0) then
+  // Also while the project check runs: it gives way to a queued check of an open document
+  if (Length(FPendingQueue) > 0) or ((FActiveCheck = nil) and FProjectCheckPending) then
     StartNextQueuedCheck;
 end;
 

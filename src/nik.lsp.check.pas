@@ -26,6 +26,15 @@ type
     // Fingerprint of the compiler arguments, as 'nik build' keeps for its unit cache
     ConfigFingerprint: string;
     CacheDir: string;
+    // Directories in which 'nik test' looks for test units
+    TestRoots: TStringArray;
+  end;
+
+  { What the project check compiles: the entry, or the generated test runner of a package. }
+  TNikProjectCheckTarget = record
+    EntryPath: string;
+    // Search directories beyond those of the context (the test units and the runner of a package)
+    ExtraUnitDirs: TStringArray;
   end;
 
   TNikFileDiagnostics = record
@@ -43,6 +52,11 @@ type
   end;
   TNikOverlayFileEntryArray = array of TNikOverlayFileEntry;
 
+const
+  { Owner key of the project check's diagnostics; no document URI can take this form. }
+  LspProjectCheckOwnerKey = 'nik:project-check';
+
+type
   { Non-blocking child ppc* -Cn semantic/syntax checker with unsaved editor buffer overlay. }
   TNikAsyncCompilerCheck = class
   private
@@ -64,12 +78,31 @@ type
     function PollFinished: Boolean;
     { Terminates an obsolete in-flight compiler check immediately. }
     procedure Abort;
-    { Parses compiler output and maps diagnostics back to real files & open client URIs. }
-    function CollectDiagnostics(ADocStore: TLspDocumentStore): TNikFileDiagnosticsArray;
+    { Parses compiler output and maps diagnostics back to real files & open client URIs. With
+      IncludeCompiledFiles every file the compiler compiled has an entry, also one without diagnostics. }
+    function CollectDiagnostics(ADocStore: TLspDocumentStore;
+      IncludeCompiledFiles: Boolean = False): TNikFileDiagnosticsArray;
 
     property OwnerKey: string read FOwnerKey;
     property OwnerUri: string read FOwnerUri;
     property OwnerFilePath: string read FOwnerFilePath;
+  end;
+
+  { What the project check last reported per file. The compiler reports a unit only when it compiles it, not
+    when it takes it from its .ppu: a run replaces the entries of the files it compiled or reported, and the
+    other files keep theirs as long as they are unchanged. }
+  TNikProjectDiagnosticsStore = class
+  private
+    FEntries: TNikFileDiagnosticsArray;
+    FAges: array of TDateTime;
+    function IndexOf(const Key: string): Integer;
+  public
+    { Batches: CollectDiagnostics of a run with IncludeCompiledFiles, also of a run that was stopped (the
+      units it finished have their .ppu and are not compiled again). }
+    procedure Update(const Batches: TNikFileDiagnosticsArray);
+    { The entries with diagnostics; drops those whose file changed or disappeared since. }
+    function Current: TNikFileDiagnosticsArray;
+    procedure Clear;
   end;
 
 function ResolveLspWorkspace(const ARootDir, AManifestOverride, AProfileName: string;
@@ -106,11 +139,36 @@ function BuildLspCheckArgs(const AContext: TNikWorkspaceContext; const TargetFil
   compiler arguments of the check. }
 function LspCodeToolsFpcOptions(const AContext: TNikWorkspaceContext): TStringArray;
 
+{ What the project check of Context compiles: the entry of 'nik build', or for a package the test runner of
+  'nik test', generated next to the cache of the check (never into the runner directory of 'nik test') and
+  without the Windows resource, which only a linked runner needs. False with Reason when there is nothing to
+  compile (no entry, a package without tests, or test units 'nik test' rejects). }
+function ResolveLspProjectCheckTarget(const Context: TNikWorkspaceContext;
+  out Target: TNikProjectCheckTarget; out Reason: string): Boolean;
+
+{ Compiler arguments of the project check: those of the check of Target's entry (the open buffer of the entry
+  when it is open), with Target's extra search directories. }
+function BuildLspProjectCheckArgs(const Context: TNikWorkspaceContext; const Target: TNikProjectCheckTarget;
+  const OverlayEntries: TNikOverlayFileEntryArray): TStringArray;
+
+{ The unit directory of the project check, next to the one of the document checks: units a document check
+  compiled would not be compiled (and reported) by the project check. }
+function LspProjectCheckCacheDir(const Context: TNikWorkspaceContext): string;
+
+{ Starts the project check of Context (owner LspProjectCheckOwnerKey); nil with Reason when there is nothing
+  to compile. FreshCache empties its unit directory first, so that every unit is compiled and reported once;
+  units compiled before this server started have no diagnostics in its store. }
+function StartAsyncLspProjectCheck(const Context: TNikWorkspaceContext; DocStore: TLspDocumentStore;
+  FreshCache: Boolean; out Reason: string): TNikAsyncCompilerCheck;
+
+{ Shown followed by the diagnostics of Added that are not in it yet (same range, severity and message). }
+function MergeLspDiagnostics(const Shown, Added: TLspDiagnosticArray): TLspDiagnosticArray;
+
 implementation
 
 uses
   StrUtils, nik.platform, nik.paths, nik.fs, nik.process, nik.sdk.manager,
-  nik.test.discovery, nik.compiler,
+  nik.test.discovery, nik.test.runner, nik.compiler,
   nik.manifest.io, nik.manifest.resolve, nik.project, nik.gen,
   nik.pkg.types, nik.pkg.resolve, nikrun.lsp.utf16;
 
@@ -569,6 +627,7 @@ begin
       if TryDetectInstalledHostVersion(FallbackHostVer) then
         TargetOpts.UnpinnedFpcVersion := FallbackHostVer;
       Manifest := ResolveProjectTargetManifest(Parsed, TargetOpts, AContext.Sdk, DummyAutoInstalled);
+      AContext.TestRoots := TestDiscoveryRoots(AContext.ProjectDir, Manifest.Entry, Manifest.UnitPaths);
 
       AContext.CacheDir := JoinPath(
         JoinPath(JoinPath(AContext.ProjectDir, '.nik'), 'cache'),
@@ -913,16 +972,19 @@ begin
   end;
 end;
 
-function TNikAsyncCompilerCheck.CollectDiagnostics(ADocStore: TLspDocumentStore): TNikFileDiagnosticsArray;
+function TNikAsyncCompilerCheck.CollectDiagnostics(ADocStore: TLspDocumentStore;
+  IncludeCompiledFiles: Boolean): TNikFileDiagnosticsArray;
 var
   Buckets: TNikFileDiagnosticsArray;
+  DiskFiles: TStringList; // Lines of files that are not open, read once per file; owns the lists
   RawBytes: RawByteString;
-  RawOut, RealPath, OverlayClientUri, DiagUri, DiagKey, LineStr: string;
+  RawOut, DiagUri, DiagKey, LineStr: string;
   Parsed: TParsedCompilerOutput;
   I, BucketIdx, Line0, Col1Byte, EndByte1, Col0, EndCol0: Integer;
   D: TCompilerDiagnostic;
   LspD: TLspDiagnostic;
   OpenDoc: TLspDocument;
+  HasLine: Boolean;
 
   function FindOrAddBucket(const ANormKey, AUri: string): Integer;
   var
@@ -938,6 +1000,58 @@ var
     Buckets[Result].Diagnostics := nil;
   end;
 
+  { The URI and key of a file the compiler names (an overlay copy stands for its original), and the open
+    document of it, if any. }
+  procedure ResolveFile(const CompilerPath: string; out Uri, Key, RealPath: string; out Doc: TLspDocument);
+  var
+    OverlayClientUri: string;
+  begin
+    RealPath := MapOverlayPathToRealPath(CompilerPath, OverlayClientUri);
+    Doc := nil;
+    if ADocStore <> nil then
+    begin
+      if OverlayClientUri <> '' then
+        Doc := ADocStore.FindDocument(OverlayClientUri);
+      if Doc = nil then
+        Doc := ADocStore.FindByFilePath(RealPath);
+    end;
+    // Always prefer the exact client-supplied URI when the document is open in the editor
+    if Doc <> nil then
+      Uri := Doc.Uri
+    else if OverlayClientUri <> '' then
+      Uri := OverlayClientUri
+    else
+      Uri := FilePathToUri(RealPath);
+    Key := LowerCase(NormalizeDocumentUri(Uri));
+  end;
+
+  { Line Line0 of a file that is not open, as the compiler read it from disk. }
+  function DiskLine(const Path: string; out Line: string): Boolean;
+  var
+    Idx: Integer;
+    Lines: TStringList;
+  begin
+    Line := '';
+    Idx := DiskFiles.IndexOf(Path);
+    if Idx < 0 then
+    begin
+      Lines := TStringList.Create;
+      try
+        if FileExists(Path) then
+          Lines.Text := StripUtf8Bom(ReadFileTextUtf8(Path));
+      except
+        Lines.Clear;
+      end;
+      Idx := DiskFiles.AddObject(Path, Lines);
+    end;
+    Lines := TStringList(DiskFiles.Objects[Idx]);
+    Result := (Line0 >= 0) and (Line0 < Lines.Count);
+    if Result then
+      Line := Lines[Line0];
+  end;
+
+var
+  RealPath: string;
 begin
   Result := nil;
   Buckets := nil;
@@ -952,76 +1066,91 @@ begin
   RawOut := string(RawBytes);
 
   Parsed := ParseFpcCompilerOutput(RawOut, FProjectDir);
-  for I := 0 to High(Parsed.Diagnostics) do
-  begin
-    D := Parsed.Diagnostics[I];
-    // ParseFpcCompilerOutput already drops the closing "There were N errors" line after real errors
-    if D.FilePath = '' then
-      Continue;
-
-    RealPath := MapOverlayPathToRealPath(D.FilePath, OverlayClientUri);
-
-    OpenDoc := nil;
-    if ADocStore <> nil then
+  DiskFiles := TStringList.Create;
+  try
+    DiskFiles.OwnsObjects := True;
+    for I := 0 to High(Parsed.Diagnostics) do
     begin
-      if OverlayClientUri <> '' then
-        OpenDoc := ADocStore.FindDocument(OverlayClientUri);
-      if OpenDoc = nil then
-        OpenDoc := ADocStore.FindByFilePath(RealPath);
-    end;
+      D := Parsed.Diagnostics[I];
+      // ParseFpcCompilerOutput already drops the closing "There were N errors" line after real errors
+      if D.FilePath = '' then
+        Continue;
 
-    // Always prefer the exact client-supplied URI when the document is open in the editor
-    if OpenDoc <> nil then
-      DiagUri := OpenDoc.Uri
-    else if OverlayClientUri <> '' then
-      DiagUri := OverlayClientUri
-    else
-      DiagUri := FilePathToUri(RealPath);
+      ResolveFile(D.FilePath, DiagUri, DiagKey, RealPath, OpenDoc);
 
-    DiagKey := LowerCase(NormalizeDocumentUri(DiagUri));
+      Line0 := D.Line - 1;
+      if Line0 < 0 then
+        Line0 := 0;
 
-    Line0 := D.Line - 1;
-    if Line0 < 0 then
-      Line0 := 0;
+      Col1Byte := D.Column;
+      if Col1Byte < 1 then
+        Col1Byte := 1;
 
-    Col1Byte := D.Column;
-    if Col1Byte < 1 then
-      Col1Byte := 1;
-
-    if OpenDoc <> nil then
-    begin
-      LineStr := OpenDoc.GetLineText(Line0);
-      Col0 := ByteIndexToUtf16Col(LineStr, Col1Byte);
-      EndByte1 := ComputeTokenEndByte(LineStr, Col1Byte);
-      EndCol0 := ByteIndexToUtf16Col(LineStr, EndByte1);
-      if EndCol0 <= Col0 then
+      // The token at the position, in the text the compiler read: the open buffer or the file on disk
+      if OpenDoc <> nil then
+      begin
+        LineStr := OpenDoc.GetLineText(Line0);
+        HasLine := True;
+      end
+      else
+        HasLine := DiskLine(RealPath, LineStr);
+      if HasLine then
+      begin
+        Col0 := ByteIndexToUtf16Col(LineStr, Col1Byte);
+        EndByte1 := ComputeTokenEndByte(LineStr, Col1Byte);
+        EndCol0 := ByteIndexToUtf16Col(LineStr, EndByte1);
+        if EndCol0 <= Col0 then
+          EndCol0 := Col0 + 1;
+      end
+      else
+      begin
+        Col0 := Col1Byte - 1;
+        if Col0 < 0 then
+          Col0 := 0;
         EndCol0 := Col0 + 1;
-    end
-    else
-    begin
-      Col0 := Col1Byte - 1;
-      if Col0 < 0 then
-        Col0 := 0;
-      EndCol0 := Col0 + 1;
-    end;
+      end;
 
-    LspD := Default(TLspDiagnostic);
-    LspD.Range := TLspRange.SingleLine(Line0, Col0, EndCol0);
-    LspD.Severity := MapSeverity(D.Severity);
-    if D.Code > 0 then
-    begin
-      LspD.HasCode := True;
-      LspD.IntCode := D.Code;
-    end;
-    LspD.Source := 'fpc';
-    LspD.Message := D.Message;
+      LspD := Default(TLspDiagnostic);
+      LspD.Range := TLspRange.SingleLine(Line0, Col0, EndCol0);
+      LspD.Severity := MapSeverity(D.Severity);
+      if D.Code > 0 then
+      begin
+        LspD.HasCode := True;
+        LspD.IntCode := D.Code;
+      end;
+      LspD.Source := 'fpc';
+      LspD.Message := D.Message;
 
-    BucketIdx := FindOrAddBucket(DiagKey, DiagUri);
-    SetLength(Buckets[BucketIdx].Diagnostics, Length(Buckets[BucketIdx].Diagnostics) + 1);
-    Buckets[BucketIdx].Diagnostics[High(Buckets[BucketIdx].Diagnostics)] := LspD;
+      BucketIdx := FindOrAddBucket(DiagKey, DiagUri);
+      SetLength(Buckets[BucketIdx].Diagnostics, Length(Buckets[BucketIdx].Diagnostics) + 1);
+      Buckets[BucketIdx].Diagnostics[High(Buckets[BucketIdx].Diagnostics)] := LspD;
+    end;
+  finally
+    DiskFiles.Free;
   end;
 
+  if IncludeCompiledFiles then
+    for I := 0 to High(Parsed.CompiledFiles) do
+    begin
+      ResolveFile(Parsed.CompiledFiles[I], DiagUri, DiagKey, RealPath, OpenDoc);
+      FindOrAddBucket(DiagKey, DiagUri);
+    end;
+
   Result := Buckets;
+end;
+
+{ The overlay copy of OrigPath when it is open in the editor, else OrigPath when it exists, else ''. }
+function OverlayCopyOrFile(const OrigPath: string; const OverlayEntries: TNikOverlayFileEntryArray): string;
+var
+  I: Integer;
+begin
+  for I := 0 to High(OverlayEntries) do
+    if SameFilePathNative(OrigPath, OverlayEntries[I].OrigPath) then
+      Exit(OverlayEntries[I].OverlayPath);
+  if FileExists(OrigPath) then
+    Result := OrigPath
+  else
+    Result := '';
 end;
 
 function StartAsyncLspCompilerCheck(const AContext: TNikWorkspaceContext;
@@ -1031,7 +1160,6 @@ var
   OverlayEntries: TNikOverlayFileEntryArray;
   Args: TStringArray;
   TargetFile, CheckedOrigPath, ActiveOrigPath, EffectiveOwnerUri, OwnerKey: string;
-  I: Integer;
   Proc: TProcess;
 begin
   Result := nil;
@@ -1051,14 +1179,7 @@ begin
   // 1. Prefer checking the active compilable Pascal unit/program (using its live overlay buffer if open)
   if (ActiveOrigPath <> '') and IsCompilableMainOrUnitExt(ActiveOrigPath) then
   begin
-    for I := 0 to High(OverlayEntries) do
-      if SameFilePathNative(ActiveOrigPath, OverlayEntries[I].OrigPath) then
-      begin
-        TargetFile := OverlayEntries[I].OverlayPath;
-        Break;
-      end;
-    if (TargetFile = '') and FileExists(ActiveOrigPath) then
-      TargetFile := ActiveOrigPath;
+    TargetFile := OverlayCopyOrFile(ActiveOrigPath, OverlayEntries);
     if TargetFile <> '' then
       CheckedOrigPath := ActiveOrigPath;
   end;
@@ -1066,14 +1187,7 @@ begin
   // 2. Fallback to the entry (e.g. when editing an .inc include file)
   if (TargetFile = '') and (AContext.CompileSpec.EntryPath <> '') then
   begin
-    for I := 0 to High(OverlayEntries) do
-      if SameFilePathNative(AContext.CompileSpec.EntryPath, OverlayEntries[I].OrigPath) then
-      begin
-        TargetFile := OverlayEntries[I].OverlayPath;
-        Break;
-      end;
-    if (TargetFile = '') and FileExists(AContext.CompileSpec.EntryPath) then
-      TargetFile := AContext.CompileSpec.EntryPath;
+    TargetFile := OverlayCopyOrFile(AContext.CompileSpec.EntryPath, OverlayEntries);
     if TargetFile <> '' then
       CheckedOrigPath := AContext.CompileSpec.EntryPath;
   end;
@@ -1139,6 +1253,208 @@ begin
   Spec.IncludePaths := WithOverlayDirs(IncludeDirs, OverlayEntries);
 
   AssembleCompilerArgs(Spec, Result);
+end;
+
+function ResolveLspProjectCheckTarget(const Context: TNikWorkspaceContext;
+  out Target: TNikProjectCheckTarget; out Reason: string): Boolean;
+var
+  Disc: TTestDiscoveryResult;
+  RunnerDir: string;
+  I: Integer;
+begin
+  Target := Default(TNikProjectCheckTarget);
+  Reason := '';
+  if Context.ManifestKind <> mkPackage then
+  begin
+    // The resolution leaves the entry empty when nik.yaml names none or a missing file
+    Target.EntryPath := Context.CompileSpec.EntryPath;
+    Result := Target.EntryPath <> '';
+    if not Result then
+      Reason := 'nik.yaml names no existing entry to compile';
+    Exit;
+  end;
+
+  // A package has no program of its own; 'nik test' compiles its test runner
+  try
+    Disc := DiscoverTestUnits(Context.ProjectDir, Context.TestRoots);
+  except
+    on E: Exception do
+    begin
+      Reason := E.Message;
+      Exit(False);
+    end;
+  end;
+  Result := False;
+  for I := 0 to High(Disc.Units) do
+    if IsLinkedTestUnit(Disc.Units[I]) then
+      Result := True;
+  if not Result then
+  begin
+    Reason := 'the package has no tests, so there is no program to compile';
+    Exit;
+  end;
+
+  RunnerDir := Context.CacheDir + '-runner';
+  Target.EntryPath := WriteTestRunnerSources(RunnerDir, Disc.Units, False);
+  Target.ExtraUnitDirs := TestRunnerUnitDirs(RunnerDir, Disc.Units);
+end;
+
+function LspProjectCheckCacheDir(const Context: TNikWorkspaceContext): string;
+begin
+  Result := Context.CacheDir + '-project';
+end;
+
+function BuildLspProjectCheckArgs(const Context: TNikWorkspaceContext; const Target: TNikProjectCheckTarget;
+  const OverlayEntries: TNikOverlayFileEntryArray): TStringArray;
+var
+  Extended: TNikWorkspaceContext;
+  TargetFile: string;
+  I: Integer;
+begin
+  Extended := Context;
+  Extended.CompileSpec.UnitOutputDir := LspProjectCheckCacheDir(Context);
+  Extended.CompileSpec.UnitPaths := Copy(Context.CompileSpec.UnitPaths);
+  for I := 0 to High(Target.ExtraUnitDirs) do
+    AppendUniqueDir(Extended.CompileSpec.UnitPaths, Target.ExtraUnitDirs[I]);
+  TargetFile := OverlayCopyOrFile(Target.EntryPath, OverlayEntries);
+  if TargetFile = '' then
+    TargetFile := Target.EntryPath;
+  Result := BuildLspCheckArgs(Extended, TargetFile, Target.EntryPath, OverlayEntries);
+end;
+
+function StartAsyncLspProjectCheck(const Context: TNikWorkspaceContext; DocStore: TLspDocumentStore;
+  FreshCache: Boolean; out Reason: string): TNikAsyncCompilerCheck;
+var
+  Target: TNikProjectCheckTarget;
+  OverlayEntries: TNikOverlayFileEntryArray;
+  Args: TStringArray;
+  Proc: TProcess;
+begin
+  Result := nil;
+  Reason := '';
+  if (Context.CompileSpec.CompilerBinary = '') or (not FileExists(Context.CompileSpec.CompilerBinary)) then
+  begin
+    Reason := 'the compiler of the SDK was not found';
+    Exit;
+  end;
+  if not ResolveLspProjectCheckTarget(Context, Target, Reason) then
+    Exit;
+
+  // The overlay of the checks of the open documents, but units of its own
+  EnsureDirExists(Context.CacheDir);
+  EnsureFreshLspCompilerCache(Context);
+  if FreshCache then
+    DeleteDirectoryRecursive(LspProjectCheckCacheDir(Context));
+  EnsureDirExists(LspProjectCheckCacheDir(Context));
+  SyncOpenDocumentsOverlay(Context, DocStore, OverlayEntries);
+  Args := BuildLspProjectCheckArgs(Context, Target, OverlayEntries);
+  Proc := SpawnCompilerProcess(Context.CompileSpec.CompilerBinary, Context.CompileSpec.CompilerBinDir,
+    Context.ProjectDir, Args);
+  Result := TNikAsyncCompilerCheck.Create(LspProjectCheckOwnerKey, '', Target.EntryPath, Context.ProjectDir,
+    OverlayEntries, Proc);
+end;
+
+{ TNikProjectDiagnosticsStore }
+
+function FileChangeTime(const Uri: string; out Age: TDateTime): Boolean;
+begin
+  Age := 0;
+  Result := FileAge(UriToFilePath(Uri), Age);
+end;
+
+function TNikProjectDiagnosticsStore.IndexOf(const Key: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FEntries) do
+    if FEntries[I].NormalizedKey = Key then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure TNikProjectDiagnosticsStore.Update(const Batches: TNikFileDiagnosticsArray);
+var
+  I, Idx: Integer;
+  Age: TDateTime;
+begin
+  for I := 0 to High(Batches) do
+  begin
+    Idx := IndexOf(Batches[I].NormalizedKey);
+    if Idx < 0 then
+    begin
+      Idx := Length(FEntries);
+      SetLength(FEntries, Idx + 1);
+      SetLength(FAges, Idx + 1);
+    end;
+    FEntries[Idx] := Batches[I];
+    // A file that cannot be read is dropped by the next Current
+    if not FileChangeTime(Batches[I].Uri, Age) then
+      Age := -1;
+    FAges[Idx] := Age;
+  end;
+end;
+
+function TNikProjectDiagnosticsStore.Current: TNikFileDiagnosticsArray;
+var
+  I, Kept: Integer;
+  Age: TDateTime;
+begin
+  Kept := 0;
+  for I := 0 to High(FEntries) do
+    if FileChangeTime(FEntries[I].Uri, Age) and (Age = FAges[I]) then
+    begin
+      FEntries[Kept] := FEntries[I];
+      FAges[Kept] := FAges[I];
+      Inc(Kept);
+    end;
+  SetLength(FEntries, Kept);
+  SetLength(FAges, Kept);
+
+  Result := nil;
+  for I := 0 to High(FEntries) do
+    if Length(FEntries[I].Diagnostics) > 0 then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := FEntries[I];
+    end;
+end;
+
+procedure TNikProjectDiagnosticsStore.Clear;
+begin
+  FEntries := nil;
+  FAges := nil;
+end;
+
+function SameLspDiagnostic(const A, B: TLspDiagnostic): Boolean;
+begin
+  Result := (A.Range.StartPos.Line = B.Range.StartPos.Line) and
+            (A.Range.StartPos.Character = B.Range.StartPos.Character) and
+            (A.Range.EndPos.Line = B.Range.EndPos.Line) and
+            (A.Range.EndPos.Character = B.Range.EndPos.Character) and
+            (A.Severity = B.Severity) and (A.Message = B.Message);
+end;
+
+function MergeLspDiagnostics(const Shown, Added: TLspDiagnosticArray): TLspDiagnosticArray;
+var
+  I, J: Integer;
+  Known: Boolean;
+begin
+  Result := Copy(Shown);
+  for I := 0 to High(Added) do
+  begin
+    Known := False;
+    for J := 0 to High(Result) do
+      if SameLspDiagnostic(Result[J], Added[I]) then
+      begin
+        Known := True;
+        Break;
+      end;
+    if not Known then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Added[I];
+    end;
+  end;
 end;
 
 function LspCodeToolsFpcOptions(const AContext: TNikWorkspaceContext): TStringArray;

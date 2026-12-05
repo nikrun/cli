@@ -15,6 +15,10 @@ type
   TDiagReportTests = class(TTestCase)
   published
     procedure TestFindTargetIndex;
+    procedure TestOwnReportGovernsItsFile;
+    procedure TestOwnReportWithoutTheFileShowsNothing;
+    procedure TestNewestReportAndTheProjectCheckTogether;
+    procedure TestProjectCheckAloneAndNoCheck;
   end;
 
   TSdkIndexRefreshTests = class(TTestCase)
@@ -27,7 +31,10 @@ type
     FRoot: string;
     FProject: string;
     FFrames: TStringList;
+    FCheckProjectOnSave: Boolean;
     procedure RunSession(const Requests: array of string);
+    function LogMessages: string;
+    procedure SaveManifestOfPackageWithoutTests;
     function FrameById(Id: Integer): string;
     function FramesWithMethod(const Method: string): Integer;
     function ManifestUri: string;
@@ -40,13 +47,16 @@ type
     procedure TestMissingSdkIsShownOnTheOpenManifest;
     procedure TestManifestHoverAndSymbols;
     procedure TestSymbolsOfAPascalFileOnDisk;
+    procedure TestSaveChecksTheProject;
+    procedure TestProjectCheckCanBeTurnedOff;
+    procedure TestProjectCheckThatCannotStartIsLogged;
   end;
 
 implementation
 
 uses
   fpjson, jsonparser, nik.paths, nik.fs, nik.testkit, nik.lsp.check, nik.lsp.server,
-  nikrun.lsp.transport;
+  nikrun.lsp.types, nikrun.lsp.transport;
 
 { TDiagReportTests }
 
@@ -65,6 +75,146 @@ begin
     AssertEquals('keys are compared as normalized', -1, Report.FindTargetIndex('C:/p/B.pas'));
   finally
     Report.Free;
+  end;
+end;
+
+function Diag(const Message: string): TLspDiagnostic;
+begin
+  Result := Default(TLspDiagnostic);
+  Result.Range := TLspRange.SingleLine(1, 2, 5);
+  Result.Severity := ldsWarning;
+  Result.Message := Message;
+end;
+
+function FileDiags(const Key, Uri: string; const Messages: array of string): TNikFileDiagnostics;
+var
+  I: Integer;
+begin
+  Result := Default(TNikFileDiagnostics);
+  Result.NormalizedKey := Key;
+  Result.Uri := Uri;
+  SetLength(Result.Diagnostics, Length(Messages));
+  for I := 0 to High(Messages) do
+    Result.Diagnostics[I] := Diag(Messages[I]);
+end;
+
+function AddReport(Reports: TFPList; Seq: QWord; const OwnerKey: string;
+  const Targets: array of TNikFileDiagnostics): TNikDocDiagReport;
+var
+  I: Integer;
+begin
+  Result := TNikDocDiagReport.Create;
+  Result.Seq := Seq;
+  Result.OwnerKey := OwnerKey;
+  Result.OwnerUri := 'file:///' + OwnerKey;
+  SetLength(Result.Targets, Length(Targets));
+  for I := 0 to High(Targets) do
+    Result.Targets[I] := Targets[I];
+  Reports.Add(Result);
+end;
+
+function Messages(const Diags: TLspDiagnosticArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Diags) do
+    Result := Result + Diags[I].Message + ';';
+end;
+
+procedure FreeReports(Reports: TFPList);
+var
+  I: Integer;
+begin
+  for I := 0 to Reports.Count - 1 do
+    TObject(Reports[I]).Free;
+  Reports.Free;
+end;
+
+procedure TDiagReportTests.TestOwnReportGovernsItsFile;
+var
+  Reports: TFPList;
+  Project: TNikFileDiagnosticsArray;
+  Uri: string;
+begin
+  Reports := TFPList.Create;
+  try
+    // An older report of another file reached a.pas as well; the project check has other diagnostics
+    AddReport(Reports, 1, 'c:/p/b.pas', [FileDiags('c:/p/a.pas', 'file:///b-saw-a', ['from b'])]);
+    AddReport(Reports, 2, 'c:/p/a.pas', [FileDiags('c:/p/a.pas', 'file:///A', ['own'])]);
+    Project := nil;
+    SetLength(Project, 1);
+    Project[0] := FileDiags('c:/p/a.pas', 'file:///project-a', ['from the project']);
+    AssertEquals('only its own report: it checks the unsaved text', 'own;',
+      Messages(ShownDiagnosticsOfFile(Reports, Project, 'c:/p/a.pas', Uri)));
+    AssertEquals('file:///A', Uri);
+  finally
+    FreeReports(Reports);
+  end;
+end;
+
+procedure TDiagReportTests.TestOwnReportWithoutTheFileShowsNothing;
+var
+  Reports: TFPList;
+  Project: TNikFileDiagnosticsArray;
+  Uri: string;
+begin
+  Reports := TFPList.Create;
+  try
+    AddReport(Reports, 3, 'c:/p/a.pas', [FileDiags('c:/p/b.pas', 'file:///B', ['in b'])]);
+    AddReport(Reports, 4, 'c:/p/b.pas', [FileDiags('c:/p/a.pas', 'file:///b-saw-a', ['from b'])]);
+    Project := nil;
+    SetLength(Project, 1);
+    Project[0] := FileDiags('c:/p/a.pas', 'file:///project-a', ['from the project']);
+    AssertEquals('its own check found nothing in it', '',
+      Messages(ShownDiagnosticsOfFile(Reports, Project, 'c:/p/a.pas', Uri)));
+    AssertEquals('the URI of the open document', 'file:///c:/p/a.pas', Uri);
+  finally
+    FreeReports(Reports);
+  end;
+end;
+
+procedure TDiagReportTests.TestNewestReportAndTheProjectCheckTogether;
+var
+  Reports: TFPList;
+  Project: TNikFileDiagnosticsArray;
+  Uri: string;
+begin
+  Reports := TFPList.Create;
+  try
+    AddReport(Reports, 7, 'c:/p/b.pas', [FileDiags('c:/p/u.pas', 'file:///from-b', ['new', 'shared'])]);
+    AddReport(Reports, 5, 'c:/p/c.pas', [FileDiags('c:/p/u.pas', 'file:///from-c', ['old'])]);
+    Project := nil;
+    SetLength(Project, 2);
+    Project[0] := FileDiags('c:/p/other.pas', 'file:///other', ['elsewhere']);
+    Project[1] := FileDiags('c:/p/u.pas', 'file:///project-u', ['shared', 'only the project']);
+    AssertEquals('the newest report, then what only the project check reports',
+      'new;shared;only the project;', Messages(ShownDiagnosticsOfFile(Reports, Project, 'c:/p/u.pas', Uri)));
+    AssertEquals('the URI of the report', 'file:///from-b', Uri);
+  finally
+    FreeReports(Reports);
+  end;
+end;
+
+procedure TDiagReportTests.TestProjectCheckAloneAndNoCheck;
+var
+  Reports: TFPList;
+  Project: TNikFileDiagnosticsArray;
+  Uri: string;
+begin
+  Reports := TFPList.Create;
+  try
+    AddReport(Reports, 1, 'c:/p/b.pas', [FileDiags('c:/p/b.pas', 'file:///B', ['in b'])]);
+    Project := nil;
+    SetLength(Project, 1);
+    Project[0] := FileDiags('c:/p/closed.pas', 'file:///closed', ['from the project']);
+    AssertEquals('a file only the project check reached', 'from the project;',
+      Messages(ShownDiagnosticsOfFile(Reports, Project, 'c:/p/closed.pas', Uri)));
+    AssertEquals('with the URI of the project check', 'file:///closed', Uri);
+    AssertEquals('no check reached it', '', Messages(ShownDiagnosticsOfFile(Reports, Project, 'c:/p/x.pas', Uri)));
+    AssertEquals('no URI', '', Uri);
+  finally
+    FreeReports(Reports);
   end;
 end;
 
@@ -131,6 +281,7 @@ begin
   WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'), ManifestText);
   WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'src'), 'main.pas'), MainText);
   FFrames := TStringList.Create;
+  FCheckProjectOnSave := True;
 end;
 
 procedure TLspSessionTests.TearDown;
@@ -193,6 +344,8 @@ begin
     Transport := TLspStreamTransport.Create(InStream, OutStream, False);
     Server := TNikPascalLspServer.Create(Transport, '', 'debug', True);
     try
+      AssertTrue('checks the project on save unless turned off', Server.CheckProjectOnSave);
+      Server.CheckProjectOnSave := FCheckProjectOnSave;
       AssertEquals('shutdown before exit ends with 0', 0, Server.Run);
     finally
       Server.Free;
@@ -374,6 +527,93 @@ begin
   finally
     Symbols.Free;
   end;
+end;
+
+function TLspSessionTests.LogMessages: string;
+var
+  I: Integer;
+  Data: TJSONData;
+begin
+  Result := '';
+  for I := 0 to FFrames.Count - 1 do
+  begin
+    Data := GetJSON(FFrames[I]);
+    try
+      if TJSONObject(Data).Get('method', '') = 'window/logMessage' then
+        Result := Result + TJSONObject(Data).Objects['params'].Get('message', '') + LineEnding;
+    finally
+      Data.Free;
+    end;
+  end;
+end;
+
+{ A package without tests has no project check (there is no program to compile): saving nik.yaml reports
+  why in the log. Nothing is compiled, its compiler is a dummy file. }
+procedure TLspSessionTests.SaveManifestOfPackageWithoutTests;
+const
+  PackageText =
+    'package:'#10 +
+    '  name: demo'#10 +
+    '  toolchain:'#10 +
+    '    fpc: 3.3.1'#10 +
+    '  build:'#10 +
+    '    unitPaths: [src]'#10;
+var
+  SaveManifest: string;
+begin
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'), PackageText);
+  WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'src'), 'lib.pas'), 'unit lib;'#10'interface'#10'implementation'#10'end.'#10);
+  SaveManifest := '{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":' +
+    JsonString(ManifestUri) + '}}}';
+  RunSession([
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' + JsonString(ManifestUri) +
+      ',"languageId":"yaml","version":1,"text":' + JsonString(PackageText) + '}}}',
+    SaveManifest,
+    SaveManifest
+  ]);
+end;
+
+procedure TLspSessionTests.TestSaveChecksTheProject;
+var
+  Log: string;
+  First: Integer;
+begin
+  SaveManifestOfPackageWithoutTests;
+  Log := LogMessages;
+  First := Pos('Project check skipped', Log);
+  AssertTrue('the save asks for a project check: ' + Log, First > 0);
+  AssertTrue('says why: ' + Log, Pos('no tests', Log) > First);
+  AssertEquals('the same reason is logged once: ' + Log, 0,
+    Pos('Project check skipped', Copy(Log, First + 1, MaxInt)));
+end;
+
+procedure TLspSessionTests.TestProjectCheckCanBeTurnedOff;
+begin
+  FCheckProjectOnSave := False;
+  SaveManifestOfPackageWithoutTests;
+  AssertEquals('no project check: ' + LogMessages, 0, Pos('Project check', LogMessages));
+end;
+
+procedure TLspSessionTests.TestProjectCheckThatCannotStartIsLogged;
+var
+  SaveManifest: string;
+begin
+  {$IFDEF WINDOWS}
+  // The compiler of the fake SDK is a text file, which Windows refuses to start
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  SaveManifest := '{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":' +
+    JsonString(ManifestUri) + '}}}';
+  RunSession([
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' + JsonString(ManifestUri) +
+      ',"languageId":"yaml","version":1,"text":' + JsonString(ManifestText) + '}}}',
+    SaveManifest
+  ]);
+  AssertTrue('logged: ' + LogMessages, Pos('Project check failed to start', LogMessages) > 0);
+  {$ELSE}
+  SaveManifest := '';
+  Ignore('a file that is no program fails to start on Windows only' + SaveManifest);
+  {$ENDIF}
 end;
 
 initialization

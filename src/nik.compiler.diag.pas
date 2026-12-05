@@ -28,6 +28,9 @@ type
     NoteCount: Integer;
     HintCount: Integer;
     LinesCompiled: Int64;
+    // The files the compiler compiled ("Compiling <file>", shown with -vi), resolved like diagnostic paths;
+    // units it took from their .ppu are missing
+    CompiledFiles: TStringArray;
   end;
 
 function SeverityToString(ASev: TDiagSeverity): string;
@@ -241,6 +244,21 @@ begin
   Result := False;
 end;
 
+function TryParseCompilingLine(const ALine, ABaseDir: string; out AFilePath: string): Boolean;
+const
+  Marker = 'Compiling ';
+var
+  S: string;
+  DummyCode: Integer;
+begin
+  AFilePath := '';
+  S := Trim(ALine);
+  ExtractLeadingCode(S, DummyCode);
+  Result := (Copy(S, 1, Length(Marker)) = Marker) and (Length(S) > Length(Marker));
+  if Result then
+    AFilePath := ResolveDiagFilePath(Trim(Copy(S, Length(Marker) + 1, MaxInt)), ABaseDir);
+end;
+
 procedure TryExtractLinesCompiled(const ALine: string; var ALinesCompiled: Int64);
 var
   S, NumPart: string;
@@ -266,7 +284,7 @@ var
   SL: TStringList;
   I, Count: Integer;
   Diag: TCompilerDiagnostic;
-  LineText: string;
+  LineText, CompiledPath: string;
 begin
   Result := Default(TParsedCompilerOutput);
   SL := TStringList.Create;
@@ -277,6 +295,12 @@ begin
     begin
       LineText := SL[I];
       TryExtractLinesCompiled(LineText, Result.LinesCompiled);
+      if TryParseCompilingLine(LineText, ABaseDir, CompiledPath) then
+      begin
+        SetLength(Result.CompiledFiles, Length(Result.CompiledFiles) + 1);
+        Result.CompiledFiles[High(Result.CompiledFiles)] := CompiledPath;
+        Continue;
+      end;
       if ParseFpcDiagnosticLine(LineText, ABaseDir, Diag) then
       begin
         // Skip the closing lines that only repeat earlier errors ("There were N errors compiling module,

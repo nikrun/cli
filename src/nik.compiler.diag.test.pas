@@ -18,9 +18,13 @@ type
     procedure TestCompilerOutputCountsAndLinesCompiled;
     procedure TestStopSummaryIsNotASecondError;
     procedure TestStopSummaryAloneStillCountsAsError;
+    procedure TestCompiledFilesAreListed;
   end;
 
 implementation
+
+uses
+  SysUtils, nik.fs, nik.testkit;
 
 procedure TCompilerDiagTests.TestLocatedErrorWithLineAndColumn;
 var
@@ -111,6 +115,32 @@ begin
   AssertEquals(1, Out.WarningCount);
   AssertEquals(2, Length(Out.Diagnostics));
   AssertEquals(10026, Out.Diagnostics[1].Code);
+end;
+
+procedure TCompilerDiagTests.TestCompiledFilesAreListed;
+var
+  Out: TParsedCompilerOutput;
+  Dir: string;
+begin
+  Dir := UniqueTempDir('nik-diag-compiled');
+  ForceDirectories(Dir);
+  try
+    WriteFileTextUtf8(Dir + PathDelim + 'u.pas', 'unit u;');
+    // With -vq the message number comes first; the path is resolved against the base directory like the
+    // paths of diagnostics, and the line is no diagnostic
+    Out := ParseFpcCompilerOutput(
+      '(3104) Compiling m.pas' + LineEnding +
+      'Compiling u.pas' + LineEnding +
+      'u.pas(6,5) Note: (5025) Local variable "x" not used' + LineEnding +
+      '(9009) Assembling u' + LineEnding, Dir);
+    AssertEquals(2, Length(Out.CompiledFiles));
+    AssertEquals('a missing file keeps its name', 'm.pas', Out.CompiledFiles[0]);
+    AssertEquals(ExpandFileName(Dir + PathDelim + 'u.pas'), Out.CompiledFiles[1]);
+    AssertEquals(1, Length(Out.Diagnostics));
+    AssertEquals(0, Out.ErrorCount);
+  finally
+    DeleteDirectoryRecursive(Dir);
+  end;
 end;
 
 initialization

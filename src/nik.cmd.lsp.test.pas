@@ -39,6 +39,7 @@ begin
     AssertTrue(Lsp.FindFlag('stdio', Flag));
     AssertTrue(Lsp.FindFlag('socket', Flag));
     AssertTrue(Lsp.FindFlag('log-file', Flag));
+    AssertTrue(Lsp.FindFlag('no-project-check', Flag));
     AssertTrue(Lsp.FindShortFlag('m', Flag));
     AssertEquals('manifest', Flag.Name);
     AssertTrue(Lsp.FindShortFlag('p', Flag));
@@ -62,6 +63,15 @@ begin
       AssertEquals('the debug profile', 'debug', Parsed.GetString('profile'));
       AssertFalse('stdio unless --socket', Parsed.IsSet('socket'));
       AssertEquals('no log file', '', Parsed.GetString('log-file'));
+      AssertFalse('the project is checked on save', Parsed.GetBool('no-project-check'));
+    finally
+      Parsed.Free;
+    end;
+
+    Parsed := ParseArgs(Root, ['lsp', '--no-project-check']);
+    try
+      AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertTrue('turned off', Parsed.GetBool('no-project-check'));
     finally
       Parsed.Free;
     end;
