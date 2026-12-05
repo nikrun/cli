@@ -20,6 +20,7 @@ type
   TDapSessionLaunchTests = class(TTestCase)
   published
     procedure TestPackageIsNoProgram;
+    procedure TestProgramWithoutExtensionIsFoundOnWindows;
   end;
 
 implementation
@@ -168,6 +169,27 @@ begin
   finally
     OutStream.Free;
     InStream.Free;
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TDapSessionLaunchTests.TestProgramWithoutExtensionIsFoundOnWindows;
+var
+  Root, Prog: string;
+begin
+  Root := UniqueTempDir('nik-dap-program-test');
+  try
+    Prog := JoinPath(Root, 'hello');
+    WriteFileTextUtf8(Prog + '.exe', 'x');
+    {$IFDEF WINDOWS}
+    AssertEquals('a launch.json for every platform', Prog + '.exe', ResolveProgramFile(Prog));
+    {$ELSE}
+    AssertEquals(Prog, ResolveProgramFile(Prog));
+    {$ENDIF}
+    AssertEquals('an existing file is kept', Prog + '.exe', ResolveProgramFile(Prog + '.exe'));
+    AssertEquals('a missing file is reported as given', JoinPath(Root, 'other'),
+      ResolveProgramFile(JoinPath(Root, 'other')));
+  finally
     DeleteDirectoryRecursive(Root);
   end;
 end;

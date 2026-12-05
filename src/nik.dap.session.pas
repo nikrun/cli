@@ -105,6 +105,10 @@ type
   or -1. }
 function HandleSlot(Handle, Base, Count: Integer): Integer;
 
+{ The program file a launch configuration names: on Windows a path without extension also finds the
+  .exe, so one launch.json serves every platform. }
+function ResolveProgramFile(const Path: string): string;
+
 implementation
 
 uses
@@ -122,6 +126,15 @@ begin
   end;
 end;
 {$pop}
+
+function ResolveProgramFile(const Path: string): string;
+begin
+  Result := Path;
+  {$IFDEF WINDOWS}
+  if (not FileExists(Path)) and (ExtractFileExt(Path) = '') and FileExists(Path + '.exe') then
+    Result := Path + '.exe';
+  {$ENDIF}
+end;
 
 function HandleSlot(Handle, Base, Count: Integer): Integer;
 begin
@@ -305,6 +318,7 @@ begin
       ExePath := ResolveRelativePath(EffCwd, ExePath)
     else
       ExePath := ExpandFileName(NormalizeNativeSeparators(ExePath));
+    ExePath := ResolveProgramFile(ExePath);
     FPathResolver.ConfigureFromContext(FManifestOverride, EffProfile, ExePath, EffCwd);
   end
   else
