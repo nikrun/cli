@@ -21,6 +21,7 @@ type
     procedure TestInitializeAndCapabilities;
     procedure TestLaunchAndBreakpoints;
     procedure TestInspectionAndEvents;
+    procedure TestExceptionInfo;
   end;
 
 implementation
@@ -145,12 +146,15 @@ begin
 
   Caps := TDapCapabilities.DefaultCapabilities;
   Caps.SupportsConditionalBreakpoints := True;
+  Caps.SupportsExceptionInfoRequest := True;
   SetLength(Caps.ExceptionBreakpointFilters, 1);
   Caps.ExceptionBreakpointFilters[0] := TDapExceptionBreakpointsFilter.Create('all', 'All Exceptions', True, False);
   CapsObj := EncodeCapabilities(Caps);
   try
     AssertTrue(CapsObj.Booleans['supportsConfigurationDoneRequest']);
     AssertTrue(CapsObj.Booleans['supportsConditionalBreakpoints']);
+    AssertTrue(CapsObj.Booleans['supportsExceptionInfoRequest']);
+    AssertNull('unset capabilities stay out', CapsObj.Find('supportsStepBack'));
     AssertEquals(1, CapsObj.Arrays['exceptionBreakpointFilters'].Count);
     AssertEquals('all', CapsObj.Arrays['exceptionBreakpointFilters'].Objects[0].Strings['filter']);
   finally
@@ -306,6 +310,35 @@ begin
     AssertEquals(7, OutObj.Arrays['hitBreakpointIds'].Integers[0]);
   finally
     OutObj.Free;
+  end;
+end;
+
+procedure TDapCodecTests.TestExceptionInfo;
+var
+  Info: TDapExceptionInfoResult;
+  Body: TJSONObject;
+begin
+  Info := Default(TDapExceptionInfoResult);
+  Info.ExceptionId := 'EConvertError';
+  Info.Description := '''x'' is not a valid integer value';
+  Info.BreakMode := 'always';
+  Body := EncodeExceptionInfoBody(Info);
+  try
+    AssertEquals('EConvertError', Body.Strings['exceptionId']);
+    AssertEquals('''x'' is not a valid integer value', Body.Strings['description']);
+    AssertEquals('always', Body.Strings['breakMode']);
+  finally
+    Body.Free;
+  end;
+
+  Info := Default(TDapExceptionInfoResult);
+  Info.ExceptionId := 'EAbort';
+  Body := EncodeExceptionInfoBody(Info);
+  try
+    AssertNull('an exception without message has no description', Body.Find('description'));
+    AssertEquals('breakMode is required and defaults to always', 'always', Body.Strings['breakMode']);
+  finally
+    Body.Free;
   end;
 end;
 

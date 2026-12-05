@@ -42,6 +42,9 @@ type
     FElements: TObjectList;
     function IsPascalStringPtr: Boolean;
     function FormatSummary(Depth: Integer): string;
+    { The backends name the element type once, on the first element (or the prototype); the other
+      elements take it over, so that string elements read 'b' instead of $addr -> 'b'. }
+    procedure InheritElementTypes;
   public
     constructor Create;
     destructor Destroy; override;
@@ -342,10 +345,14 @@ type
     FHasPendingEventReason: Boolean;
     FPendingHitBpIds: TDapIntArray;
     FPendingStopText: string;
+    FLastExceptionClass: string;
+    FLastExceptionMessage: string;
     FLastErrorMsg: string;
     FOutputQueue: TStringList;
     FOutputPending: string;
     FOrphans: TNikRequestOrphans;
+    { TNikExceptionHandlerList (implementation section), handed to the backend as its Exceptions. }
+    FExceptionList: TObject;
 
     FOnPaused: TNikPausedEvent;
     FOnTerminated: TNikTerminatedEvent;
@@ -412,6 +419,9 @@ type
     function SendProgramInput(const Text: string): Boolean;
 
     property BreakOnExceptions: Boolean read FBreakOnExceptions write FBreakOnExceptions;
+    { Class name and message of the exception the program last stopped at. }
+    property LastExceptionClass: string read FLastExceptionClass;
+    property LastExceptionMessage: string read FLastExceptionMessage;
     { Run without debugging (DAP launch "noDebug"): no breakpoints, no stop on entry or exceptions. }
     property NoDebug: Boolean read FNoDebug write FNoDebug;
     property OnPaused: TNikPausedEvent read FOnPaused write FOnPaused;
@@ -458,7 +468,7 @@ function EvaluateModeFor(const Context: string; Paused: Boolean): TNikEvaluateMo
 implementation
 
 uses
-  Interfaces, Forms, TypInfo,
+  Interfaces, Forms, TypInfo, LazDebuggerIntfExceptions,
   {$IFDEF DARWIN}
   LldbDebugger, FpLldbDebugger,
   {$ELSE}
@@ -466,8 +476,22 @@ uses
   {$ENDIF}
   nik.paths;
 
+type
+  { The front-end list of exceptions the backend ignores. The backends read it for every exception
+    the program raises (Exceptions.IgnoreAll) and fail without it; nik dap ignores none and decides
+    in HandleException whether an exception pauses the program. }
+  TNikExceptionHandlerList = class(specialize TDbgExceptionHandlerListTemplate<TObject>)
+  end;
+
 var
   GWidgetSetInitialized: Boolean = False;
+
+{ Floats in Pascal notation ('1.5'), whatever the locale of the machine says. }
+function PascalFloatFormat: TFormatSettings;
+begin
+  Result := DefaultFormatSettings;
+  Result.DecimalSeparator := '.';
+end;
 
 procedure EnsureWidgetSetInitialized;
 begin
@@ -765,13 +789,13 @@ end;
 procedure TNikWatchData.CreateFloatValue(FloatValue: Single);
 begin
   FKind := nwkFloat;
-  FText := FloatToStr(FloatValue);
+  FText := FloatToStrF(FloatValue, ffGeneral, 7, 0, PascalFloatFormat);
 end;
 
 procedure TNikWatchData.CreateFloatValue(FloatValue: Double);
 begin
   FKind := nwkFloat;
-  FText := FloatToStr(FloatValue);
+  FText := FloatToStr(FloatValue, PascalFloatFormat);
 end;
 
 procedure TNikWatchData.CreateFloatValue(FloatValue: TDbgExtended);
@@ -780,13 +804,21 @@ var
 begin
   FKind := nwkFloat;
   D := FloatValue;
-  FText := FloatToStr(D);
+  FText := FloatToStr(D, PascalFloatFormat);
 end;
 
 procedure TNikWatchData.CreateFloatValue(FloatValue: Extended; Precission: TLzDbgFloatPrecission);
 begin
   FKind := nwkFloat;
-  FText := FloatToStr(FloatValue);
+  case Precission of
+    dfpSingle:
+      // 7 significant digits: a Single holding 1.1 reads 1.1, not 1.100000024
+      FText := FloatToStrF(Single(FloatValue), ffGeneral, 7, 0, PascalFloatFormat);
+    dfpDouble:
+      FText := FloatToStr(Double(FloatValue), PascalFloatFormat);
+  else
+    FText := FloatToStr(FloatValue, PascalFloatFormat);
+  end;
 end;
 
 procedure TNikWatchData.CreateBoolValue(OrdBoolValue: QWord; ByteSize: Integer);
@@ -976,6 +1008,7 @@ begin
       end;
     nwkArray:
       begin
+        InheritElementTypes;
         Parts := '';
         Limit := FElements.Count - 1;
         if Limit > 7 then
@@ -1014,6 +1047,29 @@ end;
 function TNikWatchData.FormatValue: string;
 begin
   Result := FormatSummary(0);
+end;
+
+procedure TNikWatchData.InheritElementTypes;
+var
+  I: Integer;
+  ElemType: string;
+  Elem: TNikWatchData;
+begin
+  if FKind <> nwkArray then
+    Exit;
+  ElemType := '';
+  if FProtoElem <> nil then
+    ElemType := FProtoElem.FTypeName;
+  if (ElemType = '') and (FElements.Count > 0) then
+    ElemType := TNikWatchData(FElements[0]).FTypeName;
+  if ElemType = '' then
+    Exit;
+  for I := 0 to FElements.Count - 1 do
+  begin
+    Elem := TNikWatchData(FElements[I]);
+    if Elem.FTypeName = '' then
+      Elem.FTypeName := ElemType;
+  end;
 end;
 
 function TNikWatchData.HasChildren: Boolean;
@@ -1129,6 +1185,7 @@ begin
       end;
     nwkArray:
       begin
+        InheritElementTypes;
         for I := 0 to FElements.Count - 1 do
         begin
           FieldNm := '[' + IntToStr(FLowIdx + I) + ']';
@@ -1676,6 +1733,7 @@ begin
   FRegMon := TNikRegistersMonitor.Create;
   FOutputQueue := TStringList.Create;
   FOrphans := TNikRequestOrphans.Create;
+  FExceptionList := TNikExceptionHandlerList.Create;
   FNextBpId := 1;
   FRequestedStopReason := dsrPause;
   FPendingStopReason := dsrPause;
@@ -1686,6 +1744,7 @@ begin
   EnsureBackendCleared;
   // The backend is gone, so no request is held any more.
   FreeAndNil(FOrphans);
+  FreeAndNil(FExceptionList);
   FreeAndNil(FOutputQueue);
   FreeAndNil(FRegMon);
   FreeAndNil(FLMon);
@@ -2051,6 +2110,7 @@ begin
   FDbg.OnException := @HandleException;
   FDbg.OnCurrent := @HandleCurrent;
   FDbg.OnFeedback := @HandleFeedback;
+  FDbg.Exceptions := TNikExceptionHandlerList(FExceptionList);
 
   FDbg.Arguments := FormatDebuggerArgs(ProgArgs);
   if Trim(WorkDir) <> '' then
@@ -2284,6 +2344,8 @@ begin
   begin
     FHasPendingEventReason := True;
     FPendingStopReason := dsrException;
+    FLastExceptionClass := ExceptionClass;
+    FLastExceptionMessage := ExceptionText;
     if ExceptionText <> '' then
       FPendingStopText := ExceptionClass + ': ' + ExceptionText
     else

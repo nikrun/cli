@@ -20,6 +20,7 @@ type
     procedure TestMalformedRequestGetsErrorResponse;
     procedure TestFailedRequestKeepsItsOwnErrorCode;
     procedure TestLogRecordsTheTraffic;
+    procedure TestExceptionInfoDispatch;
   end;
 
 implementation
@@ -628,6 +629,90 @@ begin
     Collector.Free;
     OutStream.Free;
     InStream.Free;
+  end;
+end;
+
+type
+  TExceptionInfoDapServer = class(TMockDapServer)
+  protected
+    function DoExceptionInfo(ThreadId: Integer): TDapExceptionInfoResult; override;
+  end;
+
+function TExceptionInfoDapServer.DoExceptionInfo(ThreadId: Integer): TDapExceptionInfoResult;
+begin
+  Result := Default(TDapExceptionInfoResult);
+  Result.ExceptionId := 'EBoom';
+  Result.Description := 'thread ' + IntToStr(ThreadId);
+  Result.BreakMode := 'always';
+end;
+
+{ Answers of a server for initialize, exceptionInfo (thread 7) and disconnect; the caller frees them. }
+function RunExceptionInfoSession(ServerClass: TClass): TFPList;
+var
+  InStream, OutStream: TMemoryStream;
+  Transport: TRpcStreamTransport;
+  Server: TMockDapServer;
+begin
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    WriteReqFrame(InStream, 1, 'initialize');
+    WriteReqFrame(InStream, 2, 'exceptionInfo', TJSONObject.Create(['threadId', 7]));
+    WriteReqFrame(InStream, 3, 'disconnect');
+    InStream.Position := 0;
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
+    if ServerClass = TExceptionInfoDapServer then
+      Server := TExceptionInfoDapServer.Create(Transport, True)
+    else
+      Server := TMockDapServer.Create(Transport, True);
+    try
+      Server.Run;
+    finally
+      Server.Free;
+    end;
+    OutStream.Position := 0;
+    Result := ReadAllDapMessages(OutStream);
+  finally
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
+function FindResponse(Msgs: TFPList; RequestSeq: Int64): TDapMessage;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to Msgs.Count - 1 do
+    if (TDapMessage(Msgs[I]).Kind = dmkResponse) and (TDapMessage(Msgs[I]).RequestSeq = RequestSeq) then
+      Exit(TDapMessage(Msgs[I]));
+end;
+
+procedure TDapServerLifecycleTests.TestExceptionInfoDispatch;
+var
+  OutMsgs: TFPList;
+  Msg: TDapMessage;
+begin
+  OutMsgs := RunExceptionInfoSession(TMockDapServer);
+  try
+    Msg := FindResponse(OutMsgs, 2);
+    AssertNotNull('exceptionInfo is answered', Msg);
+    AssertFalse('a server without exception details rejects it', Msg.Success);
+    AssertEquals(DAP_ERR_UNSUPPORTED_COMMAND, TJSONObject(Msg.Body).Objects['error'].Integers['id']);
+  finally
+    FreeDapMessageList(OutMsgs);
+  end;
+
+  OutMsgs := RunExceptionInfoSession(TExceptionInfoDapServer);
+  try
+    Msg := FindResponse(OutMsgs, 2);
+    AssertNotNull('exceptionInfo is answered', Msg);
+    AssertTrue(Msg.Success);
+    AssertEquals('EBoom', Msg.BodyAsObject.Strings['exceptionId']);
+    AssertEquals('the thread of the request reaches the server', 'thread 7', Msg.BodyAsObject.Strings['description']);
+    AssertEquals('always', Msg.BodyAsObject.Strings['breakMode']);
+  finally
+    FreeDapMessageList(OutMsgs);
   end;
 end;
 

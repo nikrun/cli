@@ -52,6 +52,8 @@ function EncodeEvaluateBody(const Res: TDapEvaluateResult): TJSONObject;
 function DecodeStepArgs(Obj: TJSONObject): TDapStepArgs;
 function EncodeContinueBody(AllThreadsContinued: Boolean = True): TJSONObject;
 
+function EncodeExceptionInfoBody(const Res: TDapExceptionInfoResult): TJSONObject;
+
 function DecodeDisconnectArgs(Obj: TJSONObject): TDapDisconnectArgs;
 
 function EncodeStoppedEventBody(const Body: TDapStoppedEventBody): TJSONObject;
@@ -337,6 +339,8 @@ begin
     Result.Add('supportsRestartRequest', True);
   if Caps.SupportsSingleThreadExecutionRequests then
     Result.Add('supportsSingleThreadExecutionRequests', True);
+  if Caps.SupportsExceptionInfoRequest then
+    Result.Add('supportsExceptionInfoRequest', True);
 
   if Length(Caps.ExceptionBreakpointFilters) > 0 then
   begin
@@ -673,6 +677,18 @@ function EncodeContinueBody(AllThreadsContinued: Boolean): TJSONObject;
 begin
   Result := TJSONObject.Create;
   Result.Add('allThreadsContinued', AllThreadsContinued);
+end;
+
+function EncodeExceptionInfoBody(const Res: TDapExceptionInfoResult): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('exceptionId', Res.ExceptionId);
+  if Res.Description <> '' then
+    Result.Add('description', Res.Description);
+  if Res.BreakMode <> '' then
+    Result.Add('breakMode', Res.BreakMode)
+  else
+    Result.Add('breakMode', 'always');
 end;
 
 function DecodeDisconnectArgs(Obj: TJSONObject): TDapDisconnectArgs;

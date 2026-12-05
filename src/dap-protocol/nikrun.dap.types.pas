@@ -94,6 +94,7 @@ type
     SupportsTerminateRequest: Boolean;
     SupportsRestartRequest: Boolean;
     SupportsSingleThreadExecutionRequests: Boolean;
+    SupportsExceptionInfoRequest: Boolean;
     ExceptionBreakpointFilters: TDapExceptionFilterArray;
     class function DefaultCapabilities: TDapCapabilities; static;
   end;
@@ -220,6 +221,13 @@ type
     VariablesReference: Integer;
     NamedVariables: Integer;
     IndexedVariables: Integer;
+  end;
+
+  { Body of the exceptionInfo response. BreakMode: 'never', 'always', 'unhandled' or 'userUnhandled'. }
+  TDapExceptionInfoResult = record
+    ExceptionId: string;
+    Description: string;
+    BreakMode: string;
   end;
 
   TDapStepArgs = record

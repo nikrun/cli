@@ -72,6 +72,8 @@ type
     procedure DoStepIn(const Args: TDapStepArgs); virtual;
     procedure DoStepOut(const Args: TDapStepArgs); virtual;
     procedure DoPause(const Args: TDapStepArgs); virtual;
+    { Details of the exception the thread stopped at (exceptionInfo request). }
+    function DoExceptionInfo(ThreadId: Integer): TDapExceptionInfoResult; virtual;
 
     // Extensibility hooks
     function DoCustomRequest(const CmdName: string; ArgsObj: TJSONObject;
@@ -255,6 +257,13 @@ procedure TDapServer.DoPause(const Args: TDapStepArgs);
 begin
 end;
 
+function TDapServer.DoExceptionInfo(ThreadId: Integer): TDapExceptionInfoResult;
+begin
+  Result := Default(TDapExceptionInfoResult);
+  raise EDapProtocolError.Create(DAP_ERR_UNSUPPORTED_COMMAND,
+    'Unsupported DAP command: exceptionInfo');
+end;
+
 function TDapServer.DoCustomRequest(const CmdName: string; ArgsObj: TJSONObject;
   out Handled: Boolean): TJSONObject;
 begin
@@ -400,6 +409,8 @@ begin
       DoStepOut(DecodeStepArgs(Msg.Arguments))
     else if Cmd = 'pause' then
       DoPause(DecodeStepArgs(Msg.Arguments))
+    else if Cmd = 'exceptionInfo' then
+      BodyObj := EncodeExceptionInfoBody(DoExceptionInfo(DecodeStepArgs(Msg.Arguments).ThreadId))
     else if Cmd = 'terminate' then
     begin
       DoTerminate;

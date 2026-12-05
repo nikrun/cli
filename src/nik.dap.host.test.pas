@@ -52,6 +52,8 @@ type
     procedure TestNilClassAndFetchedFieldsNeedNoLazyExpansion;
     procedure TestInternalFieldsAreHidden;
     procedure TestPointerWithoutTargetNeedsLazyExpansion;
+    procedure TestArrayElementsTakeOverTheElementType;
+    procedure TestFloatsUsePascalNotation;
   end;
 
   TDapHostNoDebugTests = class(TTestCase)
@@ -468,6 +470,61 @@ begin
     AssertTrue('the target is fetched when the client expands it', Data.NeedsLazyExpansion);
   finally
     Data.Free;
+  end;
+end;
+
+procedure TDapHostWatchDataTests.TestArrayElementsTakeOverTheElementType;
+var
+  Data, Child: TNikWatchData;
+  Elem: IDbgWatchDataIntf;
+  Names, EvalNames: TStringArray;
+  Items: TObjectList;
+begin
+  Data := TNikWatchData.Create;
+  try
+    // What the backends send for array[1..2] of string: the type only with the first element
+    Data.CreateArrayValue(datStatArray, 2, 1);
+    Elem := Data.SetNextArrayData;
+    Elem.CreateString('a');
+    Elem.SetTypeName('ANSISTRING');
+    Elem := Data.SetNextArrayData;
+    Elem.CreatePointerValue($1000);
+    Elem.SetDerefData.CreateString('b');
+
+    AssertEquals('every element reads as a string', '(''a'', ''b'') [len=2]', Data.FormatValue);
+    Data.CollectChildren('TAGS', Names, EvalNames, Items);
+    try
+      AssertEquals(2, Items.Count);
+      AssertEquals('[2]', Names[1]);
+      AssertEquals('TAGS[2]', EvalNames[1]);
+      Child := TNikWatchData(Items[1]);
+      AssertEquals('ANSISTRING', Child.TypeName);
+      AssertEquals('''b''', Child.FormatValue);
+      AssertFalse('a string element does not expand to its pointer target', Child.HasChildren);
+    finally
+      Items.Free;
+    end;
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TDapHostWatchDataTests.TestFloatsUsePascalNotation;
+var
+  Data: TNikWatchData;
+  SavedSeparator: Char;
+begin
+  SavedSeparator := DefaultFormatSettings.DecimalSeparator;
+  DefaultFormatSettings.DecimalSeparator := ',';
+  Data := TNikWatchData.Create;
+  try
+    Data.CreateFloatValue(Double(1.5));
+    AssertEquals('a German locale does not turn 1.5 into 1,5', '1.5', Data.FormatValue);
+    Data.CreateFloatValue(Extended(Single(1.1)), dfpSingle);
+    AssertEquals('a Single shows its own digits', '1.1', Data.FormatValue);
+  finally
+    Data.Free;
+    DefaultFormatSettings.DecimalSeparator := SavedSeparator;
   end;
 end;
 

@@ -48,6 +48,8 @@ type
     FConfigurationDone: Boolean;
     FExecutionStarted: Boolean;
     FActiveThreadId: Integer;
+    { The current stop is at an exception: exceptionInfo answers for it. }
+    FStoppedAtException: Boolean;
 
     FFrameHandles: array of TNikFrameHandle;
     FVarHandles: array of TNikVarHandle;
@@ -97,6 +99,7 @@ type
     procedure DoStepIn(const Args: TDapStepArgs); override;
     procedure DoStepOut(const Args: TDapStepArgs); override;
     procedure DoPause(const Args: TDapStepArgs); override;
+    function DoExceptionInfo(ThreadId: Integer): TDapExceptionInfoResult; override;
     procedure DoTerminate; override;
     procedure DoDisconnect(const Args: TDapDisconnectArgs); override;
   public
@@ -252,6 +255,7 @@ begin
   Inc(FVarBase, Length(FVarHandles));
   FFrameHandles := nil;
   FVarHandles := nil;
+  FStoppedAtException := False;
   if FOwnedWatchTrees <> nil then
     FOwnedWatchTrees.Clear;
 end;
@@ -353,6 +357,7 @@ begin
   Caps.SupportsHitConditionalBreakpoints := True;
   Caps.SupportsEvaluateForHovers := True;
   Caps.SupportsTerminateRequest := True;
+  Caps.SupportsExceptionInfoRequest := True;
   SetLength(Caps.ExceptionBreakpointFilters, 1);
   Caps.ExceptionBreakpointFilters[0] := TDapExceptionBreakpointsFilter.Create(
     'raised', 'Raised Pascal Exceptions', False, False,
@@ -730,6 +735,17 @@ begin
   FHost.PauseExecution;
 end;
 
+function TNikDapSession.DoExceptionInfo(ThreadId: Integer): TDapExceptionInfoResult;
+begin
+  if not FStoppedAtException then
+    raise EDapProtocolError.Create(DAP_ERR_INVALID_ARGS,
+      'The program is not stopped at an exception.');
+  Result := Default(TDapExceptionInfoResult);
+  Result.ExceptionId := FHost.LastExceptionClass;
+  Result.Description := FHost.LastExceptionMessage;
+  Result.BreakMode := 'always';
+end;
+
 procedure TNikDapSession.DoTerminate;
 begin
   ClearPauseHandles;
@@ -751,6 +767,7 @@ var
 begin
   ClearPauseHandles;
   FActiveThreadId := ThreadId;
+  FStoppedAtException := Reason = dsrException;
   Body := Default(TDapStoppedEventBody);
   Body.Reason := Reason;
   Body.HasThreadId := True;
