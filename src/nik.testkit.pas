@@ -7,7 +7,7 @@ unit nik.testkit;
 interface
 
 uses
-  Pascaline.Cli.Command;
+  fpjson, Pascaline.Cli.Command;
 
 { Path of a new, not yet existing directory in the system temp directory: Prefix plus a GUID, so that
   parallel test runs never share a directory. }
@@ -33,11 +33,19 @@ function ParseArgs(Root: TCommand; const Args: array of string): TParseResult;
   The caller frees it, and Parsed after it. }
 function NewTestContext(Parsed: TParseResult): TCommandContext;
 
+{ Parses Args against the commands below Root (raises when they do not parse) and calls the handler of the
+  parsed command with a test context. Output is what the command wrote to the context. }
+function RunCommandArgs(Root: TCommand; const Args: array of string; out Output: string): Integer;
+
+{ RunCommandArgs for a command that writes one JSON object; raises when the output is not one. The caller
+  frees the result. }
+function RunCommandJson(Root: TCommand; const Args: array of string; out ExitCode: Integer): TJSONObject;
+
 implementation
 
 uses
   SysUtils, Classes, Process, Pascaline.Text, Pascaline.Core.Render, Pascaline.Style.Theme,
-  Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.platform;
+  jsonparser, Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.platform;
 
 function UniqueTempDir(const Prefix: string): string;
 var
@@ -148,6 +156,52 @@ begin
   Options := Default(TRenderOptions);
   Options.Width := 80;
   Result := TCommandContext.Create(Parsed, TBufferSink.Create, PlainTheme, Options);
+end;
+
+
+function RunCommandArgs(Root: TCommand; const Args: array of string; out Output: string): Integer;
+var
+  Parsed: TParseResult;
+  Sink: TBufferSink;
+  SinkRef: ICliSink;
+  Context: TCommandContext;
+  Options: TRenderOptions;
+begin
+  Output := '';
+  Parsed := ParseArgs(Root, Args);
+  try
+    if Parsed.Error <> peNone then
+      raise Exception.Create('does not parse: ' + Parsed.ErrorMessage);
+    Sink := TBufferSink.Create;
+    SinkRef := Sink;
+    Options := Default(TRenderOptions);
+    Options.Width := 80;
+    Context := TCommandContext.Create(Parsed, SinkRef, PlainTheme, Options);
+    try
+      Result := Parsed.Command.Handler(Context);
+      Output := Sink.Output;
+    finally
+      Context.Free;
+    end;
+  finally
+    Parsed.Free;
+  end;
+end;
+
+
+function RunCommandJson(Root: TCommand; const Args: array of string; out ExitCode: Integer): TJSONObject;
+var
+  Output: string;
+  Data: TJSONData;
+begin
+  ExitCode := RunCommandArgs(Root, Args, Output);
+  Data := GetJSON(Output);
+  if not (Data is TJSONObject) then
+  begin
+    Data.Free;
+    raise Exception.Create('not one JSON object: ' + Output);
+  end;
+  Result := TJSONObject(Data);
 end;
 
 end.

@@ -3,7 +3,8 @@ unit nik.build.pipeline.test;
 {$mode objfpc}{$H+}
 
 { fpcunit tests for the pure parts of the build pipeline: the build flags 'nik build' and 'nik run' share,
-  how they are read back, and the compiler call shown with --verbose. The build itself is covered by test.ps1. }
+  how they are read back, the reporter --json selects, the JSON results and errors, and the compiler call
+  shown with --verbose. The build itself is covered by test.ps1. }
 
 interface
 
@@ -17,31 +18,78 @@ type
     procedure TestOptionsFromTheCommandLine;
     procedure TestShortFlags;
     procedure TestCommandLineQuoting;
+    procedure TestTheReporterFollowsJson;
+    procedure TestJsonErrorCarriesSdkInstalled;
+    procedure TestTextErrorIsRaised;
+    procedure TestJsonResult;
+    procedure TestJsonResultOfAFailedBuild;
+    procedure TestTextResultOfAFailedBuildRaises;
   end;
 
 implementation
 
 uses
-  Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.cli, nik.build.pipeline, nik.testkit;
+  fpjson, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.types, nik.cli, nik.cmd,
+  nik.project, nik.build.pipeline, nik.testkit;
+
+type
+  TProbeAction = (paNothing, paRaise, paFinish);
+
+  { A build command that reports what the test asks for instead of building. }
+  TProbeBuildCommand = class(TBuildPipelineCommand)
+  protected
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    Action: TProbeAction;
+    Res: TProjectCompileResult;
+    Warnings: TStringArray;
+    UsedReporter: TClass;
+    constructor Create;
+  end;
+
+constructor TProbeBuildCommand.Create;
+begin
+  inherited Create('build', 'Probe', 'Quiet');
+  AddFlag(JsonFlag);
+end;
+
+{$push}{$warn 6018 off}
+function TProbeBuildCommand.Execute(Context: TCommandContext): Integer;
+begin
+  UsedReporter := Reporter.ClassType;
+  case Action of
+    paNothing:
+      Result := 0;
+    paRaise:
+      begin
+        (Reporter as TBuildReporter).SdkInstalled := True;
+        raise ENikError.CreateWithCode('no SDK', 3);
+      end;
+    paFinish:
+      Result := (Reporter as TBuildReporter).Finished(Res, Warnings);
+  else
+    raise ENikError.CreateFmt('Unsupported TProbeAction ordinal: %d', [Ord(Action)]);
+  end;
+end;
+{$pop}
 
 function ReadOptions(const Args: array of string): TBuildPipelineOptions;
 var
-  Root, Command: TCommand;
+  Root: TCommand;
+  Command: TProbeBuildCommand;
   Parsed: TParseResult;
   Context: TCommandContext;
 begin
   Root := TCommand.Create('nik', '');
   try
-    Command := Root.AddCommand(TCommand.Create('build', ''));
-    AddSourceArgument(Command);
-    AddBuildFlags(Command, '');
-    Command.AddFlag(JsonFlag);
+    Command := TProbeBuildCommand.Create;
+    Root.AddCommand(Command);
     Parsed := ParseArgs(Root, Args);
     try
       TAssert.AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
       Context := NewTestContext(Parsed);
       try
-        Result := ReadBuildOptions(Context);
+        Result := Command.ReadBuildOptions(Context);
       finally
         Context.Free;
       end;
@@ -67,7 +115,6 @@ begin
   AssertFalse(Opts.Quiet);
   AssertFalse(Opts.Target.Locked);
   AssertFalse(Opts.Target.Offline);
-  AssertFalse('set by the caller', Opts.Json);
   AssertFalse('set by nik run', Opts.ForRun);
   AssertFalse(Opts.Trust);
 end;
@@ -87,7 +134,6 @@ begin
   AssertTrue(Opts.Target.Offline);
   AssertTrue(Opts.Verbose);
   AssertTrue(Opts.Quiet);
-  AssertFalse('--json is read by the build handler', Opts.Json);
 end;
 
 procedure TBuildPipelineTests.TestShortFlags;
@@ -113,6 +159,185 @@ begin
   Args[2] := 'tab'#9'arg';
   AssertEquals('"C:\Program Files\fpc.exe" -Fusrc "-FuC:\My Units" "tab'#9'arg"',
     FormatCommandLine('C:\Program Files\fpc.exe', Args));
+end;
+
+procedure TBuildPipelineTests.TestTheReporterFollowsJson;
+var
+  Root: TCommand;
+  Probe: TProbeBuildCommand;
+  Output: string;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Probe := TProbeBuildCommand.Create;
+    Root.AddCommand(Probe);
+    AssertEquals(0, RunCommandArgs(Root, ['build'], Output));
+    AssertEquals('text', TBuildTextReporter.ClassName, Probe.UsedReporter.ClassName);
+    AssertEquals(0, RunCommandArgs(Root, ['build', '--json'], Output));
+    AssertEquals('JSON', TBuildJsonReporter.ClassName, Probe.UsedReporter.ClassName);
+    AssertEquals('nothing reported', '', Output);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TBuildPipelineTests.TestJsonErrorCarriesSdkInstalled;
+var
+  Root: TCommand;
+  Probe: TProbeBuildCommand;
+  ExitCode: Integer;
+  Obj: TJSONObject;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Probe := TProbeBuildCommand.Create;
+    Probe.Action := paRaise;
+    Root.AddCommand(Probe);
+    Obj := RunCommandJson(Root, ['build', '--json'], ExitCode);
+    try
+      AssertEquals('the exit code of the error', 3, ExitCode);
+      AssertFalse(Obj.Booleans['success']);
+      AssertEquals(3, Obj.Integers['exitCode']);
+      AssertTrue(Obj.Booleans['sdkInstalled']);
+      AssertEquals('no SDK', Obj.Strings['error']);
+      AssertEquals(0, Obj.Arrays['diagnostics'].Count);
+    finally
+      Obj.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TBuildPipelineTests.TestTextErrorIsRaised;
+var
+  Root: TCommand;
+  Probe: TProbeBuildCommand;
+  Output: string;
+  Raised: Boolean;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Probe := TProbeBuildCommand.Create;
+    Probe.Action := paRaise;
+    Root.AddCommand(Probe);
+    Raised := False;
+    try
+      RunCommandArgs(Root, ['build'], Output);
+    except
+      on E: ENikError do
+      begin
+        Raised := True;
+        AssertEquals('no SDK', E.Message);
+        AssertEquals(3, E.ExitCode);
+      end;
+    end;
+    AssertTrue('the text reporter leaves the error to nik', Raised);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TBuildPipelineTests.TestJsonResult;
+var
+  Root: TCommand;
+  Probe: TProbeBuildCommand;
+  ExitCode: Integer;
+  Obj: TJSONObject;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Probe := TProbeBuildCommand.Create;
+    Probe.Action := paFinish;
+    Probe.Res.Compile.Success := True;
+    Probe.Res.Compile.DurationMs := 42;
+    Probe.Res.Manifest.ProjectName := 'demo';
+    Probe.Res.Manifest.ProfileName := 'release';
+    Probe.Res.Manifest.ManifestPath := 'app/nik.yaml';
+    Probe.Res.Compile.Spec.OutputBinaryPath := 'app/demo.exe';
+    Probe.Res.Compile.ParsedOutput.WarningCount := 2;
+    SetLength(Probe.Warnings, 1);
+    Probe.Warnings[0] := 'pin ignored';
+    Root.AddCommand(Probe);
+    Obj := RunCommandJson(Root, ['build', '--json'], ExitCode);
+    try
+      AssertEquals(0, ExitCode);
+      AssertTrue(Obj.Booleans['success']);
+      AssertEquals(42, Obj.Integers['durationMs']);
+      AssertEquals('demo', Obj.Objects['project'].Strings['name']);
+      AssertEquals('release', Obj.Objects['project'].Strings['profile']);
+      AssertEquals('app/demo.exe', Obj.Objects['output'].Strings['binaryPath']);
+      AssertEquals(2, Obj.Objects['counts'].Integers['warnings']);
+      AssertEquals(1, Obj.Arrays['warnings'].Count);
+      AssertEquals('pin ignored', Obj.Arrays['warnings'].Objects[0].Strings['message']);
+      AssertEquals('app/nik.yaml', Obj.Arrays['warnings'].Objects[0].Strings['file']);
+    finally
+      Obj.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TBuildPipelineTests.TestJsonResultOfAFailedBuild;
+var
+  Root: TCommand;
+  Probe: TProbeBuildCommand;
+  ExitCode: Integer;
+  Obj: TJSONObject;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Probe := TProbeBuildCommand.Create;
+    Probe.Action := paFinish;
+    Probe.Res.Compile.Success := False;
+    Probe.Res.Compile.ExitCode := 1;
+    Root.AddCommand(Probe);
+    Obj := RunCommandJson(Root, ['build', '--json'], ExitCode);
+    try
+      AssertEquals('the compiler exit code', 1, ExitCode);
+      AssertFalse(Obj.Booleans['success']);
+      AssertEquals(1, Obj.Integers['exitCode']);
+      AssertEquals(0, Obj.Arrays['warnings'].Count);
+    finally
+      Obj.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TBuildPipelineTests.TestTextResultOfAFailedBuildRaises;
+var
+  Root: TCommand;
+  Probe: TProbeBuildCommand;
+  Output: string;
+  Raised: Boolean;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Probe := TProbeBuildCommand.Create;
+    Probe.Action := paFinish;
+    Probe.Res.Compile.Success := False;
+    Probe.Res.Compile.ExitCode := 1;
+    Probe.Res.Manifest.ProjectName := 'demo';
+    Probe.Res.Manifest.ProfileName := 'debug';
+    Root.AddCommand(Probe);
+    Raised := False;
+    try
+      RunCommandArgs(Root, ['build', '--quiet'], Output);
+    except
+      on E: ENikError do
+      begin
+        Raised := True;
+        AssertTrue(E.Message, Pos('Build failed for ''demo'' [debug]', E.Message) > 0);
+        AssertEquals(1, E.ExitCode);
+      end;
+    end;
+    AssertTrue(Raised);
+  finally
+    Root.Free;
+  end;
 end;
 
 initialization

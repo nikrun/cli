@@ -2,22 +2,117 @@ unit nik.cmd.pkg;
 
 {$mode objfpc}{$H+}
 
+{ 'nik pkg': fetch, update, list and inspect the dependencies of nik.yaml. }
+
 interface
 
 uses
-  fpjson, Pascaline.Cli.Command, nik.manifest.types, nik.pkg.types;
+  fpjson, Pascaline.Cli.Command, nik.cmd, nik.manifest.types, nik.pkg.types;
 
-procedure AddPkgCommand(Root: TCommand);
+type
+  { What 'nik pkg fetch', 'update' and 'list' report: the resolved packages. }
+  TPkgReporter = class(TReporter)
+  public
+    procedure Resolved(const ManifestPath, ProjectDir: string; const Res: TPackageResolutionResult);
+      virtual; abstract;
+  end;
+
+  { --json: manifest, lock file and packages in one object, the same for fetch, update and list. }
+  TPkgJsonReporter = class(TPkgReporter)
+  public
+    function IsJson: Boolean; override;
+    procedure Resolved(const ManifestPath, ProjectDir: string; const Res: TPackageResolutionResult); override;
+  end;
+
+  { Base of 'nik pkg fetch', 'update' and 'list': loads nik.yaml, resolves the packages and reports them. }
+  TPkgResolveCommand = class(TReportingCommand)
+  protected
+    { The --manifest flag, --offline when WithOffline, and --json. }
+    procedure AddManifestFlags(WithOffline: Boolean; const OfflineText: string);
+    function CreateReporter(Context: TCommandContext): TReporter; override;
+    { The text variant of the reporter. }
+    function CreateTextReporter: TPkgReporter; virtual; abstract;
+    { Resolves the packages of the loaded manifest. }
+    function Resolve(Context: TCommandContext; const ManifestPath: string;
+      const Parsed: TParsedManifest): TPackageResolutionResult; virtual; abstract;
+    function Execute(Context: TCommandContext): Integer; override;
+  end;
+
+  { 'nik pkg fetch': downloads and verifies all dependencies and syncs nik.lock. }
+  TPkgFetchCommand = class(TPkgResolveCommand)
+  protected
+    function CreateTextReporter: TPkgReporter; override;
+    function Resolve(Context: TCommandContext; const ManifestPath: string;
+      const Parsed: TParsedManifest): TPackageResolutionResult; override;
+  public
+    constructor Create;
+  end;
+
+  { 'nik pkg update': upgrades locked SemVer versions within the ranges of nik.yaml. }
+  TPkgUpdateCommand = class(TPkgResolveCommand)
+  protected
+    function CreateTextReporter: TPkgReporter; override;
+    function Resolve(Context: TCommandContext; const ManifestPath: string;
+      const Parsed: TParsedManifest): TPackageResolutionResult; override;
+  public
+    constructor Create;
+  end;
+
+  { 'nik pkg list': the resolved direct and transitive dependencies of a profile. }
+  TPkgListCommand = class(TPkgResolveCommand)
+  protected
+    function CreateTextReporter: TPkgReporter; override;
+    function Resolve(Context: TCommandContext; const ManifestPath: string;
+      const Parsed: TParsedManifest): TPackageResolutionResult; override;
+  public
+    constructor Create;
+  end;
+
+  { What 'nik pkg info' reports about a Git repository. TagIndices are the SemVer tags of Info.Refs,
+    newest first. }
+  TPkgInfoReporter = class(TReporter)
+  public
+    procedure Inspected(const Info: TGitRepoInspection; const TagIndices: array of Integer;
+      const SuggestedYaml: string); virtual; abstract;
+  end;
+
+  TPkgInfoTextReporter = class(TPkgInfoReporter)
+  public
+    procedure Inspected(const Info: TGitRepoInspection; const TagIndices: array of Integer;
+      const SuggestedYaml: string); override;
+  end;
+
+  TPkgInfoJsonReporter = class(TPkgInfoReporter)
+  public
+    function IsJson: Boolean; override;
+    procedure Inspected(const Info: TGitRepoInspection; const TagIndices: array of Integer;
+      const SuggestedYaml: string); override;
+  end;
+
+  { 'nik pkg info': the SemVer tags and the HEAD commit of a Git repository URL. }
+  TPkgInfoCommand = class(TReportingCommand)
+  protected
+    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
+
+  { 'nik pkg': groups the package subcommands. }
+  TPkgCommand = class(TCommand)
+  public
+    constructor Create;
+  end;
 
 { The name of a dependency kind in the JSON output of `nik pkg`: path, local-archive, git or archive. }
-function SourceKindToString(AKind: TDependencySourceKind): string;
+function SourceKindToString(Kind: TDependencySourceKind): string;
 { The `packages` array of `nik pkg fetch`, `update` and `list` with --json; the caller frees it. }
-function BuildPackagesJsonArray(const APkgs: TResolvedPackageArray): TJSONArray;
+function BuildPackagesJsonArray(const Pkgs: TResolvedPackageArray): TJSONArray;
 { Where a package comes from, as `nik pkg list` shows it next to the name. }
-function FormatPkgSummaryTag(const APkg: TResolvedPackage): string;
+function FormatPkgSummaryTag(const Pkg: TResolvedPackage): string;
 { True when nik.yaml (top level, test section, targets or profiles) declares a dependency with this name,
   URL or package id: the names `nik pkg update <name>` accepts. }
-function ManifestDeclaresDepNameOrId(const AParsed: TParsedManifest; const ATarget: string): Boolean;
+function ManifestDeclaresDepNameOrId(const Parsed: TParsedManifest; const Target: string): Boolean;
 
 implementation
 
@@ -28,30 +123,46 @@ uses
   nik.manifest.io, nik.manifest.resolve,
   nik.pkg.semver, nik.pkg.lock, nik.pkg.fetch, nik.pkg.resolve;
 
+type
+  TPkgFetchTextReporter = class(TPkgReporter)
+  public
+    procedure Resolved(const ManifestPath, ProjectDir: string; const Res: TPackageResolutionResult); override;
+  end;
+
+  TPkgUpdateTextReporter = class(TPkgReporter)
+  public
+    procedure Resolved(const ManifestPath, ProjectDir: string; const Res: TPackageResolutionResult); override;
+  end;
+
+  TPkgListTextReporter = class(TPkgReporter)
+  public
+    procedure Resolved(const ManifestPath, ProjectDir: string; const Res: TPackageResolutionResult); override;
+  end;
+
 {$push}{$warn 6018 off}
-function SourceKindToString(AKind: TDependencySourceKind): string;
+function SourceKindToString(Kind: TDependencySourceKind): string;
 begin
-  case AKind of
+  case Kind of
     dskLocalPath:    Result := 'path';
     dskLocalArchive: Result := 'local-archive';
     dskGitRepo:      Result := 'git';
     dskArchiveUrl:   Result := 'archive';
   else
-    raise ENikError.CreateFmt('Unsupported TDependencySourceKind ordinal: %d', [Ord(AKind)]);
+    raise ENikError.CreateFmt('Unsupported TDependencySourceKind ordinal: %d', [Ord(Kind)]);
   end;
 end;
 {$pop}
 
-function BuildPackagesJsonArray(const APkgs: TResolvedPackageArray): TJSONArray;
+function BuildPackagesJsonArray(const Pkgs: TResolvedPackageArray): TJSONArray;
 var
   I: Integer;
   P: TResolvedPackage;
   Obj: TJSONObject;
 begin
   Result := TJSONArray.Create;
-  for I := 0 to High(APkgs) do
+  for I := 0 to High(Pkgs) do
   begin
-    P := APkgs[I];
+    P := Pkgs[I];
     Obj := TJSONObject.Create;
     Obj.Add('id', P.Id);
     Obj.Add('name', P.Name);
@@ -83,97 +194,62 @@ begin
   end;
 end;
 
-procedure EmitPkgErrorJson(const AMessage: string; AExitCode: Integer);
-var
-  Root: TJSONObject;
-begin
-  Root := TJSONObject.Create;
-  try
-    Root.Add('success', False);
-    Root.Add('exitCode', AExitCode);
-    Root.Add('error', AMessage);
-    WriteJson(Root);
-  finally
-    Root.Free;
-  end;
-end;
-
-procedure EmitResolutionJson(const AManifestPath, AProjectDir: string; const ARes: TPackageResolutionResult);
-var
-  Root: TJSONObject;
-  LockPath: string;
-begin
-  LockPath := JoinPath(AProjectDir, NIK_LOCK_FILENAME);
-  Root := TJSONObject.Create;
-  try
-    Root.Add('success', True);
-    Root.Add('manifestPath', AManifestPath);
-    if FileExists(LockPath) then
-      Root.Add('lockPath', LockPath)
-    else
-      Root.Add('lockPath', TJSONNull.Create);
-    Root.Add('lockUpdated', ARes.LockUpdated);
-    Root.Add('packages', BuildPackagesJsonArray(ARes.Packages));
-    WriteJson(Root);
-  finally
-    Root.Free;
-  end;
-end;
-
 {$push}{$warn 6018 off}
-function FormatPkgSummaryTag(const APkg: TResolvedPackage): string;
+function FormatPkgSummaryTag(const Pkg: TResolvedPackage): string;
 begin
-  case APkg.SourceKind of
+  case Pkg.SourceKind of
     dskLocalPath:
-      if APkg.OverriddenLocally then
-        Result := 'local override -> ' + APkg.RootDir
+      if Pkg.OverriddenLocally then
+        Result := 'local override -> ' + Pkg.RootDir
       else
-        Result := 'local -> ' + APkg.RootDir;
+        Result := 'local -> ' + Pkg.RootDir;
     dskLocalArchive:
-      Result := 'local archive (' + Copy(APkg.IntegrityOrSha256, 1, 12) + ')';
+      Result := 'local archive (' + Copy(Pkg.IntegrityOrSha256, 1, 12) + ')';
     dskArchiveUrl:
-      Result := 'archive (' + Copy(APkg.IntegrityOrSha256, 1, 12) + ')';
+      Result := 'archive (' + Copy(Pkg.IntegrityOrSha256, 1, 12) + ')';
     dskGitRepo:
-      if APkg.Version <> '' then
-        Result := 'v' + APkg.Version + ' (' + Copy(APkg.Rev, 1, 8) + ')'
+      if Pkg.Version <> '' then
+        Result := 'v' + Pkg.Version + ' (' + Copy(Pkg.Rev, 1, 8) + ')'
       else
-        Result := '@' + Copy(APkg.Rev, 1, 8);
+        Result := '@' + Copy(Pkg.Rev, 1, 8);
   else
-    raise ENikError.CreateFmt('Unsupported TDependencySourceKind ordinal: %d', [Ord(APkg.SourceKind)]);
+    raise ENikError.CreateFmt('Unsupported TDependencySourceKind ordinal: %d', [Ord(Pkg.SourceKind)]);
   end;
 end;
 {$pop}
 
-function ManifestDeclaresDepNameOrId(const AParsed: TParsedManifest; const ATarget: string): Boolean;
-  function OverlayHas(const AOv: TManifestOverlay): Boolean;
+function ManifestDeclaresDepNameOrId(const Parsed: TParsedManifest; const Target: string): Boolean;
+
+  function OverlayHas(const Overlay: TManifestOverlay): Boolean;
   var
     K: Integer;
     D: TDependencySpec;
   begin
     Result := False;
-    if not AOv.HasDependencies then
+    if not Overlay.HasDependencies then
       Exit;
-    for K := 0 to High(AOv.Dependencies) do
+    for K := 0 to High(Overlay.Dependencies) do
     begin
-      D := AOv.Dependencies[K];
-      if SameText(D.Name, ATarget) or
-         ((D.Url <> '') and SameText(D.Url, ATarget)) or
-         SameText(BuildGitPkgId(D.Url, D.Subpath), ATarget) then
+      D := Overlay.Dependencies[K];
+      if SameText(D.Name, Target) or
+         ((D.Url <> '') and SameText(D.Url, Target)) or
+         SameText(BuildGitPkgId(D.Url, D.Subpath), Target) then
         Exit(True);
     end;
   end;
+
 var
   I: Integer;
 begin
-  if OverlayHas(AParsed.Base) then
+  if OverlayHas(Parsed.Base) then
     Exit(True);
-  if AParsed.HasTest and OverlayHas(AParsed.Test) then
+  if Parsed.HasTest and OverlayHas(Parsed.Test) then
     Exit(True);
-  for I := 0 to High(AParsed.Targets) do
-    if OverlayHas(AParsed.Targets[I].Overlay) then
+  for I := 0 to High(Parsed.Targets) do
+    if OverlayHas(Parsed.Targets[I].Overlay) then
       Exit(True);
-  for I := 0 to High(AParsed.Profiles) do
-    if OverlayHas(AParsed.Profiles[I].Overlay) then
+  for I := 0 to High(Parsed.Profiles) do
+    if OverlayHas(Parsed.Profiles[I].Overlay) then
       Exit(True);
   Result := False;
 end;
@@ -212,276 +288,211 @@ begin
   end;
 end;
 
-function PkgFetchHandler(Context: TCommandContext): Integer;
-var
-  ManifestOverride, ManifestPath: string;
-  FlagJson: Boolean;
-  Opts: TPackageResolveOptions;
-  Parsed: TParsedManifest;
-  Res: TPackageResolutionResult;
+{ TPkgJsonReporter }
+
+function TPkgJsonReporter.IsJson: Boolean;
 begin
-  ManifestOverride := Context.FlagString('manifest');
-  FlagJson := Context.FlagBool('json');
-  Opts := Default(TPackageResolveOptions);
-  Opts.AllowLockWrite := True;
-  Opts.Locked := Context.FlagBool('locked');
-  Opts.Offline := Context.FlagBool('offline');
-
-  if Opts.Locked or Opts.Offline then
-    Opts.AllowLockWrite := False;
-
-  try
-    ManifestPath := FindManifestFile(ManifestOverride);
-    Parsed := LoadManifestFile(ManifestPath);
-    Res := FetchAllManifestPackages(Parsed, Opts);
-  except
-    on E: ENikError do
-    begin
-      if FlagJson then
-      begin
-        EmitPkgErrorJson(E.Message, E.ExitCode);
-        Exit(E.ExitCode);
-      end;
-      raise;
-    end;
-  end;
-
-  if FlagJson then
-  begin
-    EmitResolutionJson(ManifestPath, Parsed.ProjectDir, Res);
-    Exit(0);
-  end;
-
-  if Length(Res.Packages) = 0 then
-    WriteSuccess('No dependencies declared in nik.yaml.')
-  else
-  begin
-    WriteLn(RenderOut(PackageTable(Res.Packages, False)));
-    WriteLn;
-    if Res.LockUpdated then
-      WriteSuccess(Format('Fetched %d package(s) and updated nik.lock.', [Length(Res.Packages)]))
-    else
-      WriteSuccess(Format('Verified %d package(s) up to date.', [Length(Res.Packages)]));
-  end;
-  Result := 0;
+  Result := True;
 end;
 
-function PkgUpdateHandler(Context: TCommandContext): Integer;
+procedure TPkgJsonReporter.Resolved(const ManifestPath, ProjectDir: string; const Res: TPackageResolutionResult);
 var
-  ManifestOverride, ManifestPath, TargetPkg: string;
-  FlagJson: Boolean;
-  Opts: TPackageResolveOptions;
-  Parsed: TParsedManifest;
-  Res: TPackageResolutionResult;
+  Root: TJSONObject;
+  LockPath: string;
 begin
-  ManifestOverride := Context.FlagString('manifest');
-  TargetPkg := '';
-  if Length(Context.Args) > 0 then
-    TargetPkg := Trim(Context.Args[0]);
-  FlagJson := Context.FlagBool('json');
-
-  Opts := Default(TPackageResolveOptions);
-  Opts.AllowLockWrite := True;
-  Opts.UpdateAll := (TargetPkg = '');
-  Opts.UpdateTargetName := TargetPkg;
-
+  LockPath := JoinPath(ProjectDir, NIK_LOCK_FILENAME);
+  Root := TJSONObject.Create;
   try
-    ManifestPath := FindManifestFile(ManifestOverride);
-    Parsed := LoadManifestFile(ManifestPath);
-    if (TargetPkg <> '') and (not ManifestDeclaresDepNameOrId(Parsed, TargetPkg)) then
-      raise ENikError.CreateFmt('Dependency ''%s'' is not declared in %s.', [TargetPkg, ManifestPath]);
-
-    Res := FetchAllManifestPackages(Parsed, Opts);
-  except
-    on E: ENikError do
-    begin
-      if FlagJson then
-      begin
-        EmitPkgErrorJson(E.Message, E.ExitCode);
-        Exit(E.ExitCode);
-      end;
-      raise;
-    end;
+    Root.Add('success', True);
+    Root.Add('manifestPath', ManifestPath);
+    if FileExists(LockPath) then
+      Root.Add('lockPath', LockPath)
+    else
+      Root.Add('lockPath', TJSONNull.Create);
+    Root.Add('lockUpdated', Res.LockUpdated);
+    Root.Add('packages', BuildPackagesJsonArray(Res.Packages));
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
   end;
+end;
 
-  if FlagJson then
+{ TPkgFetchTextReporter }
+
+procedure TPkgFetchTextReporter.Resolved(const ManifestPath, ProjectDir: string;
+  const Res: TPackageResolutionResult);
+begin
+  if Length(Res.Packages) = 0 then
   begin
-    EmitResolutionJson(ManifestPath, Parsed.ProjectDir, Res);
-    Exit(0);
+    WriteSuccess('No dependencies declared in nik.yaml.');
+    Exit;
   end;
+  WriteLn(RenderOut(PackageTable(Res.Packages, False)));
+  WriteLn;
+  if Res.LockUpdated then
+    WriteSuccess(Format('Fetched %d package(s) and updated nik.lock.', [Length(Res.Packages)]))
+  else
+    WriteSuccess(Format('Verified %d package(s) up to date.', [Length(Res.Packages)]));
+end;
 
+{ TPkgUpdateTextReporter }
+
+procedure TPkgUpdateTextReporter.Resolved(const ManifestPath, ProjectDir: string;
+  const Res: TPackageResolutionResult);
+begin
   if Length(Res.Packages) = 0 then
     WriteInfo('No dependencies declared in nik.yaml.')
   else if Res.LockUpdated then
     WriteSuccess(Format('Updated nik.lock (%d package(s) resolved).', [Length(Res.Packages)]))
   else
     WriteSuccess('All locked packages already match the latest compatible versions.');
-  Result := 0;
 end;
 
-function PkgListHandler(Context: TCommandContext): Integer;
+{ TPkgListTextReporter }
+
+procedure TPkgListTextReporter.Resolved(const ManifestPath, ProjectDir: string;
+  const Res: TPackageResolutionResult);
+begin
+  if Length(Res.Packages) = 0 then
+    WriteInfo('No dependencies configured for this target/profile.')
+  else
+    WriteLn(RenderOut(PackageTable(Res.Packages, True)));
+end;
+
+{ TPkgResolveCommand }
+
+procedure TPkgResolveCommand.AddManifestFlags(WithOffline: Boolean; const OfflineText: string);
+begin
+  AddFlag(ManifestFlag);
+  if WithOffline then
+    AddFlag(BoolFlag('offline', #0, OfflineText));
+  AddFlag(JsonFlag);
+end;
+
+function TPkgResolveCommand.CreateReporter(Context: TCommandContext): TReporter;
+begin
+  if JsonRequested(Context) then
+    Result := TPkgJsonReporter.Create
+  else
+    Result := CreateTextReporter;
+end;
+
+function TPkgResolveCommand.Execute(Context: TCommandContext): Integer;
 var
-  ManifestOverride, ProfileName, ManifestPath: string;
-  FlagJson, FlagTest, FlagOffline: Boolean;
+  ManifestPath: string;
   Parsed: TParsedManifest;
-  ResolvedCfg: TResolvedManifest;
-  Opts: TPackageResolveOptions;
   Res: TPackageResolutionResult;
 begin
-  ManifestOverride := Context.FlagString('manifest');
-  ProfileName := Context.FlagString('profile');
-  FlagJson := Context.FlagBool('json');
-  FlagTest := Context.FlagBool('test');
-  FlagOffline := Context.FlagBool('offline');
-
-  Opts := Default(TPackageResolveOptions);
-  Opts.Offline := FlagOffline;
-  Opts.AllowLockWrite := False;
-  Opts.IncludeTestDeps := FlagTest;
-
-  try
-    ManifestPath := FindManifestFile(ManifestOverride);
-    Parsed := LoadManifestFile(ManifestPath);
-    ResolvedCfg := ResolveManifestConfig(Parsed, ProfileName, GetHostCpu, GetHostOs, FlagTest, False);
-    Res := ResolveProjectPackages(Parsed, ResolvedCfg, GetHostCpu, GetHostOs, Opts);
-  except
-    on E: ENikError do
-    begin
-      if FlagJson then
-      begin
-        EmitPkgErrorJson(E.Message, E.ExitCode);
-        Exit(E.ExitCode);
-      end;
-      raise;
-    end;
-  end;
-
-  if FlagJson then
-  begin
-    EmitResolutionJson(ManifestPath, Parsed.ProjectDir, Res);
-    Exit(0);
-  end;
-
-  if Length(Res.Packages) = 0 then
-  begin
-    WriteInfo('No dependencies configured for this target/profile.');
-    Exit(0);
-  end;
-
-  WriteLn(RenderOut(PackageTable(Res.Packages, True)));
+  ManifestPath := FindManifestFile(Context.FlagString('manifest'));
+  Parsed := LoadManifestFile(ManifestPath);
+  Res := Resolve(Context, ManifestPath, Parsed);
+  (Reporter as TPkgReporter).Resolved(ManifestPath, Parsed.ProjectDir, Res);
   Result := 0;
 end;
 
-function PkgInfoHandler(Context: TCommandContext): Integer;
+{ TPkgFetchCommand }
+
+constructor TPkgFetchCommand.Create;
+begin
+  inherited Create('fetch', 'Download and verify all dependencies from nik.yaml and sync nik.lock');
+  AddFlag(BoolFlag('locked', #0, 'Require nik.lock to be in sync without modifying it'));
+  AddManifestFlags(True, 'Verify strictly against ~/.nikrun/cache/pkg without network');
+end;
+
+function TPkgFetchCommand.CreateTextReporter: TPkgReporter;
+begin
+  Result := TPkgFetchTextReporter.Create;
+end;
+
+function TPkgFetchCommand.Resolve(Context: TCommandContext; const ManifestPath: string;
+  const Parsed: TParsedManifest): TPackageResolutionResult;
 var
-  I, J, Limit: Integer;
-  RawUrl, NormUrl, ErrMsg, SuggestedName, SuggestedYaml: string;
-  FlagJson: Boolean;
-  Info: TGitRepoInspection;
-  TagIndices: array of Integer;
-  TmpIdx: Integer;
-  Root, TagObj, BranchObj: TJSONObject;
-  TagsArr, BranchesArr: TJSONArray;
+  Opts: TPackageResolveOptions;
+begin
+  Opts := Default(TPackageResolveOptions);
+  Opts.Locked := Context.FlagBool('locked');
+  Opts.Offline := Context.FlagBool('offline');
+  Opts.AllowLockWrite := not (Opts.Locked or Opts.Offline);
+  Result := FetchAllManifestPackages(Parsed, Opts);
+end;
+
+{ TPkgUpdateCommand }
+
+constructor TPkgUpdateCommand.Create;
+begin
+  inherited Create('update', 'Upgrade locked SemVer versions in nik.lock within nik.yaml ranges');
+  AddArgument('name', 'Dependency to update (all when omitted)', False, False);
+  AddManifestFlags(False, '');
+end;
+
+function TPkgUpdateCommand.CreateTextReporter: TPkgReporter;
+begin
+  Result := TPkgUpdateTextReporter.Create;
+end;
+
+function TPkgUpdateCommand.Resolve(Context: TCommandContext; const ManifestPath: string;
+  const Parsed: TParsedManifest): TPackageResolutionResult;
+var
+  TargetPkg: string;
+  Opts: TPackageResolveOptions;
+begin
+  TargetPkg := '';
+  if Length(Context.Args) > 0 then
+    TargetPkg := Trim(Context.Args[0]);
+  if (TargetPkg <> '') and (not ManifestDeclaresDepNameOrId(Parsed, TargetPkg)) then
+    raise ENikError.CreateFmt('Dependency ''%s'' is not declared in %s.', [TargetPkg, ManifestPath]);
+
+  Opts := Default(TPackageResolveOptions);
+  Opts.AllowLockWrite := True;
+  Opts.UpdateAll := TargetPkg = '';
+  Opts.UpdateTargetName := TargetPkg;
+  Result := FetchAllManifestPackages(Parsed, Opts);
+end;
+
+{ TPkgListCommand }
+
+constructor TPkgListCommand.Create;
+var
+  Flag: TFlagSpec;
+begin
+  inherited Create('list', 'Display resolved direct and transitive dependencies');
+  Flag := StringFlag('profile', 'p', 'name', 'Resolve for the named profile');
+  Flag.Default := 'debug';
+  AddFlag(Flag);
+  AddFlag(BoolFlag('test', #0, 'Include the test.dependencies overlay'));
+  AddManifestFlags(True, 'Resolve strictly from ~/.nikrun/cache/pkg without network');
+end;
+
+function TPkgListCommand.CreateTextReporter: TPkgReporter;
+begin
+  Result := TPkgListTextReporter.Create;
+end;
+
+function TPkgListCommand.Resolve(Context: TCommandContext; const ManifestPath: string;
+  const Parsed: TParsedManifest): TPackageResolutionResult;
+var
+  WithTest: Boolean;
+  ResolvedCfg: TResolvedManifest;
+  Opts: TPackageResolveOptions;
+begin
+  WithTest := Context.FlagBool('test');
+  Opts := Default(TPackageResolveOptions);
+  Opts.Offline := Context.FlagBool('offline');
+  Opts.AllowLockWrite := False;
+  Opts.IncludeTestDeps := WithTest;
+  ResolvedCfg := ResolveManifestConfig(Parsed, Context.FlagString('profile'), GetHostCpu, GetHostOs, WithTest, False);
+  Result := ResolveProjectPackages(Parsed, ResolvedCfg, GetHostCpu, GetHostOs, Opts);
+end;
+
+{ TPkgInfoTextReporter }
+
+procedure TPkgInfoTextReporter.Inspected(const Info: TGitRepoInspection; const TagIndices: array of Integer;
+  const SuggestedYaml: string);
+var
+  I, Limit: Integer;
   Details, Tags: ITable;
   Stack: IStack;
 begin
-  RawUrl := Trim(Context.Args[0]);
-  FlagJson := Context.FlagBool('json');
-
-  try
-    if not NormalizeRemoteUrlBase(RawUrl, True, NormUrl, ErrMsg) then
-      raise ENikError.Create(ErrMsg);
-    Info := InspectGitRepository(NormUrl);
-  except
-    on E: ENikError do
-    begin
-      if FlagJson then
-      begin
-        EmitPkgErrorJson(E.Message, E.ExitCode);
-        Exit(E.ExitCode);
-      end;
-      raise;
-    end;
-  end;
-
-  TagIndices := nil;
-  for I := 0 to High(Info.Refs) do
-    if Info.Refs[I].IsTag and Info.Refs[I].HasSemVer then
-    begin
-      SetLength(TagIndices, Length(TagIndices) + 1);
-      TagIndices[High(TagIndices)] := I;
-    end;
-
-  // Sort SemVer tags descending (newest first)
-  for I := 0 to High(TagIndices) - 1 do
-    for J := I + 1 to High(TagIndices) do
-      if CompareSemVer(Info.Refs[TagIndices[J]].SemVer, Info.Refs[TagIndices[I]].SemVer) > 0 then
-      begin
-        TmpIdx := TagIndices[I];
-        TagIndices[I] := TagIndices[J];
-        TagIndices[J] := TmpIdx;
-      end;
-
-  SuggestedName := DeriveSuggestedPkgName(Info.NormalizedUrl, '');
-  if Info.HasLatestSemVer then
-    SuggestedYaml := Format('%s: %s@^%s', [SuggestedName, Info.NormalizedUrl, FormatSemVer(Info.LatestSemVer)])
-  else if Info.HeadCommit <> '' then
-    SuggestedYaml := Format('%s: %s@%s', [SuggestedName, Info.NormalizedUrl, Copy(Info.HeadCommit, 1, 8)])
-  else
-    SuggestedYaml := '';
-
-  if FlagJson then
-  begin
-    Root := TJSONObject.Create;
-    try
-      Root.Add('success', True);
-      Root.Add('url', Info.NormalizedUrl);
-      if Info.DefaultBranch <> '' then
-        Root.Add('defaultBranch', Info.DefaultBranch)
-      else
-        Root.Add('defaultBranch', TJSONNull.Create);
-      if Info.HeadCommit <> '' then
-        Root.Add('headCommit', Info.HeadCommit)
-      else
-        Root.Add('headCommit', TJSONNull.Create);
-      if Info.HasLatestSemVer then
-        Root.Add('latestVersion', FormatSemVer(Info.LatestSemVer))
-      else
-        Root.Add('latestVersion', TJSONNull.Create);
-      if SuggestedYaml <> '' then
-        Root.Add('suggestedYaml', SuggestedYaml)
-      else
-        Root.Add('suggestedYaml', TJSONNull.Create);
-
-      TagsArr := TJSONArray.Create;
-      for I := 0 to High(TagIndices) do
-      begin
-        TagObj := TJSONObject.Create;
-        TagObj.Add('tag', Info.Refs[TagIndices[I]].ShortName);
-        TagObj.Add('version', FormatSemVer(Info.Refs[TagIndices[I]].SemVer));
-        TagObj.Add('rev', Info.Refs[TagIndices[I]].CommitSha);
-        TagsArr.Add(TagObj);
-      end;
-      Root.Add('tags', TagsArr);
-
-      BranchesArr := TJSONArray.Create;
-      for I := 0 to High(Info.Refs) do
-        if Info.Refs[I].IsBranch then
-        begin
-          BranchObj := TJSONObject.Create;
-          BranchObj.Add('branch', Info.Refs[I].ShortName);
-          BranchObj.Add('rev', Info.Refs[I].CommitSha);
-          BranchesArr.Add(BranchObj);
-        end;
-      Root.Add('branches', BranchesArr);
-
-      WriteJson(Root);
-    finally
-      Root.Free;
-    end;
-    Exit(0);
-  end;
-
   Stack := NewStack(1);
 
   Details := NewTable;
@@ -530,26 +541,137 @@ begin
     Stack.Add(NewStyledText('  ' + SuggestedYaml, ThemeStyle(CurrentTheme, trCode)));
   end;
   WriteLn(RenderOut(Stack));
+end;
+
+{ TPkgInfoJsonReporter }
+
+function TPkgInfoJsonReporter.IsJson: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TPkgInfoJsonReporter.Inspected(const Info: TGitRepoInspection; const TagIndices: array of Integer;
+  const SuggestedYaml: string);
+var
+  I: Integer;
+  Root, TagObj, BranchObj: TJSONObject;
+  TagsArr, BranchesArr: TJSONArray;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.Add('success', True);
+    Root.Add('url', Info.NormalizedUrl);
+    if Info.DefaultBranch <> '' then
+      Root.Add('defaultBranch', Info.DefaultBranch)
+    else
+      Root.Add('defaultBranch', TJSONNull.Create);
+    if Info.HeadCommit <> '' then
+      Root.Add('headCommit', Info.HeadCommit)
+    else
+      Root.Add('headCommit', TJSONNull.Create);
+    if Info.HasLatestSemVer then
+      Root.Add('latestVersion', FormatSemVer(Info.LatestSemVer))
+    else
+      Root.Add('latestVersion', TJSONNull.Create);
+    if SuggestedYaml <> '' then
+      Root.Add('suggestedYaml', SuggestedYaml)
+    else
+      Root.Add('suggestedYaml', TJSONNull.Create);
+
+    TagsArr := TJSONArray.Create;
+    for I := 0 to High(TagIndices) do
+    begin
+      TagObj := TJSONObject.Create;
+      TagObj.Add('tag', Info.Refs[TagIndices[I]].ShortName);
+      TagObj.Add('version', FormatSemVer(Info.Refs[TagIndices[I]].SemVer));
+      TagObj.Add('rev', Info.Refs[TagIndices[I]].CommitSha);
+      TagsArr.Add(TagObj);
+    end;
+    Root.Add('tags', TagsArr);
+
+    BranchesArr := TJSONArray.Create;
+    for I := 0 to High(Info.Refs) do
+      if Info.Refs[I].IsBranch then
+      begin
+        BranchObj := TJSONObject.Create;
+        BranchObj.Add('branch', Info.Refs[I].ShortName);
+        BranchObj.Add('rev', Info.Refs[I].CommitSha);
+        BranchesArr.Add(BranchObj);
+      end;
+    Root.Add('branches', BranchesArr);
+
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
+{ TPkgInfoCommand }
+
+constructor TPkgInfoCommand.Create;
+begin
+  inherited Create('info', 'Inspect available SemVer tags and HEAD commit of a Git repository URL');
+  AddArgument('url', 'Git repository URL', True, False);
+  AddFlag(JsonFlag);
+end;
+
+function TPkgInfoCommand.CreateReporter(Context: TCommandContext): TReporter;
+begin
+  if JsonRequested(Context) then
+    Result := TPkgInfoJsonReporter.Create
+  else
+    Result := TPkgInfoTextReporter.Create;
+end;
+
+function TPkgInfoCommand.Execute(Context: TCommandContext): Integer;
+var
+  I, J, TmpIdx: Integer;
+  NormUrl, ErrMsg, SuggestedName, SuggestedYaml: string;
+  Info: TGitRepoInspection;
+  TagIndices: array of Integer;
+begin
+  if not NormalizeRemoteUrlBase(Trim(Context.Args[0]), True, NormUrl, ErrMsg) then
+    raise ENikError.Create(ErrMsg);
+  Info := InspectGitRepository(NormUrl);
+
+  TagIndices := nil;
+  for I := 0 to High(Info.Refs) do
+    if Info.Refs[I].IsTag and Info.Refs[I].HasSemVer then
+    begin
+      SetLength(TagIndices, Length(TagIndices) + 1);
+      TagIndices[High(TagIndices)] := I;
+    end;
+
+  // Sort SemVer tags descending (newest first)
+  for I := 0 to High(TagIndices) - 1 do
+    for J := I + 1 to High(TagIndices) do
+      if CompareSemVer(Info.Refs[TagIndices[J]].SemVer, Info.Refs[TagIndices[I]].SemVer) > 0 then
+      begin
+        TmpIdx := TagIndices[I];
+        TagIndices[I] := TagIndices[J];
+        TagIndices[J] := TmpIdx;
+      end;
+
+  SuggestedName := DeriveSuggestedPkgName(Info.NormalizedUrl, '');
+  if Info.HasLatestSemVer then
+    SuggestedYaml := Format('%s: %s@^%s', [SuggestedName, Info.NormalizedUrl, FormatSemVer(Info.LatestSemVer)])
+  else if Info.HeadCommit <> '' then
+    SuggestedYaml := Format('%s: %s@%s', [SuggestedName, Info.NormalizedUrl, Copy(Info.HeadCommit, 1, 8)])
+  else
+    SuggestedYaml := '';
+
+  (Reporter as TPkgInfoReporter).Inspected(Info, TagIndices, SuggestedYaml);
   Result := 0;
 end;
 
-procedure AddManifestFlags(Command: TCommand; WithOffline: Boolean; const OfflineText: string);
-begin
-  Command.AddFlag(ManifestFlag);
-  if WithOffline then
-    Command.AddFlag(BoolFlag('offline', #0, OfflineText));
-  Command.AddFlag(JsonFlag);
-end;
+{ TPkgCommand }
 
-procedure AddPkgCommand(Root: TCommand);
-var
-  Pkg, Command: TCommand;
-  Flag: TFlagSpec;
+constructor TPkgCommand.Create;
 begin
-  Pkg := Root.AddCommand(TCommand.Create('pkg', 'Fetch, update, list and inspect nik.yaml dependencies'));
-  Pkg.Group := 'Project commands';
-  Pkg.Description := 'Manage the package cache and `nik.lock`. Dependencies themselves are declared in `nik.yaml`.';
-  Pkg.Examples :=
+  inherited Create('pkg', 'Fetch, update, list and inspect nik.yaml dependencies');
+  Group := 'Project commands';
+  Description := 'Manage the package cache and `nik.lock`. Dependencies themselves are declared in `nik.yaml`.';
+  Examples :=
     '```'#10 +
     'nik pkg fetch'#10 +
     'nik pkg fetch --locked'#10 +
@@ -558,29 +680,10 @@ begin
     'nik pkg list --json'#10 +
     'nik pkg info https://github.com/nikrun/cli'#10 +
     '```';
-
-  Command := Pkg.AddCommand(TCommand.Create('fetch', 'Download and verify all dependencies from nik.yaml and sync nik.lock'));
-  Command.AddFlag(BoolFlag('locked', #0, 'Require nik.lock to be in sync without modifying it'));
-  AddManifestFlags(Command, True, 'Verify strictly against ~/.nikrun/cache/pkg without network');
-  Command.Handler := @PkgFetchHandler;
-
-  Command := Pkg.AddCommand(TCommand.Create('update', 'Upgrade locked SemVer versions in nik.lock within nik.yaml ranges'));
-  Command.AddArgument('name', 'Dependency to update (all when omitted)', False, False);
-  AddManifestFlags(Command, False, '');
-  Command.Handler := @PkgUpdateHandler;
-
-  Command := Pkg.AddCommand(TCommand.Create('list', 'Display resolved direct and transitive dependencies'));
-  Flag := StringFlag('profile', 'p', 'name', 'Resolve for the named profile');
-  Flag.Default := 'debug';
-  Command.AddFlag(Flag);
-  Command.AddFlag(BoolFlag('test', #0, 'Include the test.dependencies overlay'));
-  AddManifestFlags(Command, True, 'Resolve strictly from ~/.nikrun/cache/pkg without network');
-  Command.Handler := @PkgListHandler;
-
-  Command := Pkg.AddCommand(TCommand.Create('info', 'Inspect available SemVer tags and HEAD commit of a Git repository URL'));
-  Command.AddArgument('url', 'Git repository URL', True, False);
-  Command.AddFlag(JsonFlag);
-  Command.Handler := @PkgInfoHandler;
+  AddCommand(TPkgFetchCommand.Create);
+  AddCommand(TPkgUpdateCommand.Create);
+  AddCommand(TPkgListCommand.Create);
+  AddCommand(TPkgInfoCommand.Create);
 end;
 
 end.

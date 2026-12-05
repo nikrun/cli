@@ -7,34 +7,29 @@ unit nik.cmd.build;
 interface
 
 uses
-  Pascaline.Cli.Command;
+  Pascaline.Cli.Command, nik.build.pipeline;
 
-procedure AddBuildCommand(Root: TCommand);
+type
+  { 'nik build': the build pipeline with a JSON result for --json. }
+  TBuildCommand = class(TBuildPipelineCommand)
+  protected
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
 
 implementation
 
 uses
-  nik.cli, nik.build.pipeline;
+  nik.cli;
 
-function BuildHandler(Context: TCommandContext): Integer;
-var
-  Opts: TBuildPipelineOptions;
-  BinPath: string;
-  IsProg: Boolean;
+constructor TBuildCommand.Create;
 begin
-  Opts := ReadBuildOptions(Context);
-  Opts.Json := Context.FlagBool('json');
-  Result := RunBuildPipeline(Opts, BinPath, IsProg);
-end;
-
-procedure AddBuildCommand(Root: TCommand);
-var
-  Command: TCommand;
-begin
-  Command := Root.AddCommand(TCommand.Create('build', 'Compile a project, a single Pascal file or a web URL'));
-  Command.Group := 'Project commands';
-  Command.Description := 'Compiles a Free Pascal project (`nik.yaml`), a single Pascal file or a web URL.'#10#10 + SourceHelp;
-  Command.Examples :=
+  inherited Create('build', 'Compile a project, a single Pascal file or a web URL',
+    'No progress messages on stdout (errors and diagnostics stay on stderr)');
+  Group := 'Project commands';
+  Description := 'Compiles a Free Pascal project (`nik.yaml`), a single Pascal file or a web URL.'#10#10 + SourceHelp;
+  Examples :=
     '```'#10 +
     'nik build'#10 +
     'nik build -p release'#10 +
@@ -44,10 +39,15 @@ begin
     'nik build tools/gen.pas'#10 +
     'nik build https://github.com/RalliKam/TWIN/blob/main/twin.pas'#10 +
     '```';
-  AddSourceArgument(Command);
-  AddBuildFlags(Command, 'No progress messages on stdout (errors and diagnostics stay on stderr)');
-  Command.AddFlag(JsonFlag);
-  Command.Handler := @BuildHandler;
+  AddFlag(JsonFlag);
+end;
+
+function TBuildCommand.Execute(Context: TCommandContext): Integer;
+var
+  BinaryPath: string;
+  IsProgram: Boolean;
+begin
+  Result := RunBuildPipeline(ReadBuildOptions(Context), BinaryPath, IsProgram);
 end;
 
 end.

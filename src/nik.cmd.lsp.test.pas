@@ -32,7 +32,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    AddLspCommand(Root);
+    Root.AddCommand(TLspCommand.Create);
     Lsp := Root.FindChild('lsp');
     AssertNotNull(Lsp);
     AssertTrue('the handler is set', Assigned(Lsp.Handler));
@@ -56,7 +56,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    AddLspCommand(Root);
+    Root.AddCommand(TLspCommand.Create);
     Parsed := ParseArgs(Root, ['lsp', '--stdio']);
     try
       AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
@@ -96,7 +96,7 @@ begin
   Result := '';
   Root := TCommand.Create('nik', '');
   try
-    AddLspCommand(Root);
+    Root.AddCommand(TLspCommand.Create);
     Parsed := ParseArgs(Root, ['lsp', '--socket', Port]);
     try
       AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);

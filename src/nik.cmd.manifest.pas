@@ -8,7 +8,7 @@ unit nik.cmd.manifest;
 interface
 
 uses
-  SysUtils, fpjson, Pascaline.Cli.Command;
+  SysUtils, fpjson, Pascaline.Cli.Command, nik.cmd;
 
 type
   { What 'nik manifest' reports. Empty strings stand for values that do not exist (JSON null). }
@@ -43,7 +43,15 @@ function ManifestFactsToJson(const Facts: TManifestFacts): TJSONObject;
 { The human-readable summary, one line per fact. }
 function FormatManifestFacts(const Facts: TManifestFacts): string;
 
-procedure AddManifestCommand(Root: TCommand);
+type
+  { 'nik manifest': the resolved facts of nik.yaml, as text or JSON. }
+  TManifestCommand = class(TReportingCommand)
+  protected
+    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
 
 implementation
 
@@ -213,51 +221,60 @@ begin
     '  SDK      : ' + ValueOr(Facts.SdkId, 'not installed');
 end;
 
-function ManifestHandler(Context: TCommandContext): Integer;
+type
+  { What 'nik manifest' reports: the facts of the project. }
+  TManifestReporter = class(TReporter)
+  public
+    procedure Queried(const Facts: TManifestFacts); virtual; abstract;
+  end;
+
+  TManifestTextReporter = class(TManifestReporter)
+  public
+    procedure Queried(const Facts: TManifestFacts); override;
+  end;
+
+  { --json: errors are a JSON object on stdout as well, like those of the other commands. }
+  TManifestJsonReporter = class(TManifestReporter)
+  public
+    function IsJson: Boolean; override;
+    procedure Queried(const Facts: TManifestFacts); override;
+  end;
+
+procedure TManifestTextReporter.Queried(const Facts: TManifestFacts);
+begin
+  Context.WriteLine(FormatManifestFacts(Facts));
+end;
+
+function TManifestJsonReporter.IsJson: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TManifestJsonReporter.Queried(const Facts: TManifestFacts);
 var
   Root: TJSONObject;
 begin
-  if not Context.FlagBool('json') then
-  begin
-    Context.WriteLine(FormatManifestFacts(
-      QueryManifestFacts(Context.FlagString('manifest'), Context.FlagString('profile'))));
-    Exit(0);
-  end;
-
-  // --json: errors are a JSON object on stdout as well, like those of the other commands.
-  Result := 0;
+  Root := ManifestFactsToJson(Facts);
   try
-    Root := ManifestFactsToJson(
-      QueryManifestFacts(Context.FlagString('manifest'), Context.FlagString('profile')));
-  except
-    on E: ENikError do
-    begin
-      Result := E.ExitCode;
-      Root := TJSONObject.Create;
-      Root.Add('success', False);
-      Root.Add('exitCode', E.ExitCode);
-      Root.Add('error', E.Message);
-    end;
-  end;
-  try
-    Context.WriteLine(FormatJsonOutput(Root));
+    WriteJsonObject(Root);
   finally
     Root.Free;
   end;
 end;
 
-procedure AddManifestCommand(Root: TCommand);
+{ TManifestCommand }
+
+constructor TManifestCommand.Create;
 var
-  Command: TCommand;
   Flag: TFlagSpec;
 begin
-  Command := Root.AddCommand(TCommand.Create('manifest', 'Show the resolved project settings of nik.yaml'));
-  Command.Group := 'Project commands';
-  Command.Description := 'Reads and resolves `nik.yaml` like `nik build` and shows the result: kind and name, ' +
+  inherited Create('manifest', 'Show the resolved project settings of nik.yaml');
+  Group := 'Project commands';
+  Description := 'Reads and resolves `nik.yaml` like `nik build` and shows the result: kind and name, ' +
     'the profiles, and for the chosen profile the Free Pascal version, target, entry and whether its SDK is ' +
     'installed. It never compiles and never downloads or installs an SDK, so editors such as Nikrun for ' +
     'VS Code can ask it at any time.';
-  Command.Examples :=
+  Examples :=
     '```'#10 +
     'nik manifest'#10 +
     'nik manifest --json'#10 +
@@ -265,10 +282,24 @@ begin
     '```';
   Flag := StringFlag('profile', 'p', 'name', 'Resolve nik.yaml with the named profile');
   Flag.Default := 'debug';
-  Command.AddFlag(Flag);
-  Command.AddFlag(ManifestFlag);
-  Command.AddFlag(JsonFlag);
-  Command.Handler := @ManifestHandler;
+  AddFlag(Flag);
+  AddFlag(ManifestFlag);
+  AddFlag(JsonFlag);
+end;
+
+function TManifestCommand.CreateReporter(Context: TCommandContext): TReporter;
+begin
+  if JsonRequested(Context) then
+    Result := TManifestJsonReporter.Create
+  else
+    Result := TManifestTextReporter.Create;
+end;
+
+function TManifestCommand.Execute(Context: TCommandContext): Integer;
+begin
+  (Reporter as TManifestReporter).Queried(
+    QueryManifestFacts(Context.FlagString('manifest'), Context.FlagString('profile')));
+  Result := 0;
 end;
 
 end.

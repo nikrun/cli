@@ -30,7 +30,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    AddRunCommand(Root);
+    Root.AddCommand(TRunCommand.Create);
     RunCommand := Root.FindChild('run');
     AssertNotNull(RunCommand);
     AssertTrue('the handler is set', Assigned(RunCommand.Handler));
@@ -51,7 +51,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    AddRunCommand(Root);
+    Root.AddCommand(TRunCommand.Create);
     Parsed := ParseArgs(Root, ['run', 'tools/gen.pas', '--trust', '--', '--port', '8080', '-v', 'x y']);
     try
       AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
@@ -88,13 +88,13 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    AddRunCommand(Root);
+    Root.AddCommand(TRunCommand.Create);
     Parsed := ParseArgs(Root, ['run', '-q', '-p', 'release', '--offline']);
     try
       AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
       Context := NewTestContext(Parsed);
       try
-        Opts := ReadBuildOptions(Context);
+        Opts := (Parsed.Command as TRunCommand).ReadBuildOptions(Context);
       finally
         Context.Free;
       end;
@@ -102,6 +102,8 @@ begin
       AssertEquals('release', Opts.ProfileName);
       AssertTrue(Opts.Target.Offline);
       AssertEquals('', Opts.Source);
+      AssertTrue('nik run builds to run', Opts.ForRun);
+      AssertFalse('without --trust', Opts.Trust);
     finally
       Parsed.Free;
     end;

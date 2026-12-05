@@ -2,14 +2,14 @@ unit nik.cmd.sdk.test;
 
 {$mode objfpc}{$H+}
 
-{ fpcunit tests for the pure parts of 'nik sdk': the sub commands and their aliases, which installed SDKs
-  have a newer build in the index, and the path status of 'nik sdk info'. The commands themselves are
-  covered by test.ps1, the SDK store by nik.sdk.manager.test. }
+{ fpcunit tests for 'nik sdk': the sub commands and their aliases, which installed SDKs have a newer build
+  in the index, the path status of 'nik sdk info', and the JSON output of list, info and uninstall against a
+  fake nikrun home. Installing is covered by test.ps1, the SDK store by nik.sdk.manager.test. }
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types;
+  SysUtils, fpcunit, testregistry, fpjson, nik.types;
 
 type
   TSdkCommandTests = class(TTestCase)
@@ -23,6 +23,22 @@ type
     procedure TestNoIndexMeansNoUpdates;
     procedure TestTheNewestBuildIsReported;
     procedure TestPathStatus;
+  end;
+
+  { Runs the commands against a nikrun home with one fake SDK and reads their JSON output. }
+  TSdkCommandRunTests = class(TTestCase)
+  private
+    FHome: string;
+    function RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestListInstalledJson;
+    procedure TestListFilterJson;
+    procedure TestInfoJson;
+    procedure TestUnknownSdkIsAJsonError;
+    procedure TestUninstallJson;
   end;
 
 implementation
@@ -68,7 +84,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    AddSdkCommand(Root);
+    Root.AddCommand(TSdkCommand.Create);
     AssertEquals('nik sdk list', CommandOf(Root, ['sdk', 'ls']));
     AssertEquals('nik sdk install', CommandOf(Root, ['sdk', 'i', '3.3.1']));
     AssertEquals('nik sdk install', CommandOf(Root, ['sdk', 'add', '3.3.1']));
@@ -89,7 +105,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    AddSdkCommand(Root);
+    Root.AddCommand(TSdkCommand.Create);
     Parsed := ParseArgs(Root, ['sdk', 'install']);
     try
       AssertTrue('install needs a version or path', Parsed.Error = peMissingArgument);
@@ -230,6 +246,123 @@ begin
   end;
 end;
 
+{ TSdkCommandRunTests }
+
+procedure TSdkCommandRunTests.SetUp;
+begin
+  FHome := UniqueTempDir('nik-unit-cmd-sdk-run');
+  WriteFakeSdk(FHome, '3.2.2');
+  SetNikrunHomeOverride(FHome);
+end;
+
+procedure TSdkCommandRunTests.TearDown;
+begin
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FHome);
+end;
+
+function TSdkCommandRunTests.RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+var
+  Root: TCommand;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TSdkCommand.Create);
+    Result := RunCommandJson(Root, Args, ExitCode);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TSdkCommandRunTests.TestListInstalledJson;
+var
+  Obj, Sdk: TJSONObject;
+  ExitCode: Integer;
+begin
+  Obj := RunJson(['sdk', 'list', '--json', '--no-check'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Obj.Booleans['success']);
+    AssertEquals(GetNikrunHomeDir, Obj.Strings['nikrunHome']);
+    AssertEquals(1, Obj.Arrays['sdks'].Count);
+    Sdk := Obj.Arrays['sdks'].Objects[0];
+    AssertEquals('fake-sdk', Sdk.Strings['sdkId']);
+    AssertEquals('3.2.2', Sdk.Strings['fpcVersion']);
+    AssertFalse('--no-check', Sdk.Booleans['updateAvailable']);
+    AssertTrue(Sdk.Nulls['latestCommit']);
+    AssertEquals('the total of all SDKs', Sdk.Int64s['sizeBytes'], Obj.Int64s['totalSizeBytes']);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TSdkCommandRunTests.TestListFilterJson;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Obj := RunJson(['sdk', 'list', '--json', '--no-check', '--version', '9.9.9'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertEquals(0, Obj.Arrays['sdks'].Count);
+    AssertEquals(0, Obj.Int64s['totalSizeBytes']);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TSdkCommandRunTests.TestInfoJson;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Obj := RunJson(['sdk', 'info', '3.2.2', '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Obj.Booleans['success']);
+    AssertEquals('fake-sdk', Obj.Strings['sdkId']);
+    AssertEquals(JoinPath(FHome, JoinPath('sdks', 'fake-sdk')), Obj.Strings['installPath']);
+    AssertTrue(Obj.Objects['paths'].Strings['fpcCfg'] <> '');
+    AssertTrue('the health check', Obj.Find('healthy') is TJSONBoolean);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TSdkCommandRunTests.TestUnknownSdkIsAJsonError;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Obj := RunJson(['sdk', 'info', '9.9.9', '--json'], ExitCode);
+  try
+    AssertTrue('fails', ExitCode <> 0);
+    AssertFalse(Obj.Booleans['success']);
+    AssertEquals(ExitCode, Obj.Integers['exitCode']);
+    AssertTrue(Obj.Strings['error'], Pos('9.9.9', Obj.Strings['error']) > 0);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TSdkCommandRunTests.TestUninstallJson;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Obj := RunJson(['sdk', 'uninstall', '3.2.2', '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Obj.Booleans['success']);
+    AssertEquals(1, Obj.Arrays['removed'].Count);
+    AssertEquals('fake-sdk', Obj.Arrays['removed'].Objects[0].Strings['sdkId']);
+    AssertEquals(0, Obj.Arrays['remaining'].Count);
+  finally
+    Obj.Free;
+  end;
+  AssertFalse('removed from disk', DirectoryExists(JoinPath(FHome, JoinPath('sdks', 'fake-sdk'))));
+end;
 initialization
   RegisterTest(TSdkCommandTests);
+  RegisterTest(TSdkCommandRunTests);
 end.

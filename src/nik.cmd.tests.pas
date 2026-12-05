@@ -2,54 +2,207 @@ unit nik.cmd.tests;
 
 {$mode objfpc}{$H+}
 
-{ 'nik test': discovers, compiles and runs fpcunit test units (see internal-notes/specs/nik-test.md). }
+{ 'nik test': discovers, compiles and runs fpcunit test units (see internal-notes/specs/nik-test.md).
+
+  TTestCommand runs the phases (discovery, runner build, run); TTestRun holds what they find. What a run
+  reports goes through TTestReporter: TTestTextReporter for people, TTestJsonReporter for one JSON object
+  (--json) and TTestStreamReporter for NDJSON events while the tests run (--json-stream). }
 
 interface
 
 uses
-  fpjson, Pascaline.Cli.Command, nik.test.discovery, nik.test.protocol;
+  SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.cmd, nik.manifest.types, nik.project,
+  nik.test.discovery, nik.test.protocol, nik.test.runner;
 
-procedure AddTestCommand(Root: TCommand);
+type
+  { The state of one 'nik test' run, read by the reporters. }
+  TTestRun = class
+  private
+    FProfile: string;
+    FVerbose: Boolean;
+    FStartTick: QWord;
+    FTimeoutSeconds: Integer;
+    FTestManifest: TResolvedManifest;
+    FDisc: TTestDiscoveryResult;
+    FSelected: TTestResultItemArray;
+    FBuildRes: TProjectCompileResult;
+    FSdkInstalled: Boolean;
+    FCollector: TTestRunCollector;
+    procedure SetCollector(Value: TTestRunCollector);
+  public
+    destructor Destroy; override;
+    { Adds a warning of nik about nik.yaml to the discovery warnings. }
+    procedure AddManifestWarning(const ManifestPath, Text: string);
+    { Test units followed by the support units they use: the files a failure location may point into. }
+    function SourceUnits: TTestUnitInfoArray;
+    { Milliseconds since StartTick. }
+    function ElapsedMs: Int64;
+    property Profile: string read FProfile write FProfile;
+    property Verbose: Boolean read FVerbose write FVerbose;
+    property StartTick: QWord read FStartTick write FStartTick;
+    property TimeoutSeconds: Integer read FTimeoutSeconds write FTimeoutSeconds;
+    { nik.yaml resolved with the test overlay. }
+    property TestManifest: TResolvedManifest read FTestManifest write FTestManifest;
+    property Disc: TTestDiscoveryResult read FDisc write FDisc;
+    { The discovered tests that match the filters. }
+    property Selected: TTestResultItemArray read FSelected write FSelected;
+    { The build of the test runner. }
+    property BuildRes: TProjectCompileResult read FBuildRes write FBuildRes;
+    { True when preparing the build installed the SDK. }
+    property SdkInstalled: Boolean read FSdkInstalled write FSdkInstalled;
+    { The results of the tests that ran; owned by the run, nil before the run. }
+    property Collector: TTestRunCollector read FCollector write SetCollector;
+  end;
+
+  { How a run ended. }
+  TTestOutcome = record
+    Summary: TTestSummary;
+    Success: Boolean;
+    ExitCode: Integer;
+    LeakFail: Boolean;
+    UnfreedBlocks: Integer;
+    HeapReport: string;
+    TimedOut: Boolean;
+    { The exit code of the test process. }
+    RunExit: Integer;
+    { The test process ended while a test was running. }
+    Crashed: Boolean;
+  end;
+
+  { What 'nik test' reports, phase by phase. The reporter owns the run state. }
+  TTestReporter = class(TReporter)
+  private
+    FRun: TTestRun;
+  protected
+    { Reports a test event after the collector took it; AlreadyFailed: the test failed before (a test
+      registered twice reports twice). }
+    procedure EventReported(const Event: TTestEvent; const Item: TTestResultItem;
+      AlreadyFailed: Boolean); virtual; abstract;
+    { Where a failure event points to. }
+    procedure LocateFailure(const Event: TTestEvent; const Item: TTestResultItem;
+      out FilePath: string; out Line: Integer);
+  public
+    constructor Create;
+    destructor Destroy; override;
+    { --list: the selected tests without compiling. }
+    procedure Listed; virtual; abstract;
+    { No test matched: nothing is compiled. }
+    procedure NothingToRun; virtual; abstract;
+    { The discovery warnings, before the runner is built. }
+    procedure Discovered; virtual; abstract;
+    { A warning found while preparing the build. }
+    procedure Warning(const Text: string); virtual; abstract;
+    procedure BuildStarting(const Prepared: TPreparedProjectTarget); virtual; abstract;
+    procedure BuildFinished; virtual; abstract;
+    { The runner did not compile; returns the exit code (the text variant raises ENikError). }
+    function BuildFailed: Integer; virtual; abstract;
+    { --no-run: the runner is built. }
+    procedure RunnerBuilt; virtual; abstract;
+    { The tests ran; the text variant raises ENikError when they failed. }
+    procedure RunFinished(const Outcome: TTestOutcome); virtual; abstract;
+    { The handler of the protocol parser: hands the event to the collector, then to EventReported. }
+    procedure OnEvent(const Event: TTestEvent);
+    property Run: TTestRun read FRun;
+  end;
+
+  { Progress, results and the summary for people. }
+  TTestTextReporter = class(TTestReporter)
+  private
+    procedure WriteWarnings;
+    procedure WriteBuildDiagnostics;
+  protected
+    procedure EventReported(const Event: TTestEvent; const Item: TTestResultItem;
+      AlreadyFailed: Boolean); override;
+  public
+    procedure Listed; override;
+    procedure NothingToRun; override;
+    procedure Discovered; override;
+    procedure Warning(const Text: string); override;
+    procedure BuildStarting(const Prepared: TPreparedProjectTarget); override;
+    procedure BuildFinished; override;
+    function BuildFailed: Integer; override;
+    procedure RunnerBuilt; override;
+    procedure RunFinished(const Outcome: TTestOutcome); override;
+  end;
+
+  { One JSON object with the build, the summary and every test (--json). }
+  TTestJsonReporter = class(TTestReporter)
+  protected
+    function ErrorToJson(Error: ENikError): TJSONObject; override;
+    procedure EventReported(const Event: TTestEvent; const Item: TTestResultItem;
+      AlreadyFailed: Boolean); override;
+    { The final result: BuildRan when the compiler ran, Res is its result. }
+    procedure WriteFinal(BuildOk: Boolean; const Res: TProjectCompileResult; BuildRan: Boolean;
+      const Outcome: TTestOutcome); virtual;
+  public
+    function IsJson: Boolean; override;
+    procedure Listed; override;
+    procedure NothingToRun; override;
+    procedure Discovered; override;
+    procedure Warning(const Text: string); override;
+    procedure BuildStarting(const Prepared: TPreparedProjectTarget); override;
+    procedure BuildFinished; override;
+    function BuildFailed: Integer; override;
+    procedure RunnerBuilt; override;
+    procedure RunFinished(const Outcome: TTestOutcome); override;
+  end;
+
+  { NDJSON events while the tests run (--json-stream): build first, then the test events, summary last. }
+  TTestStreamReporter = class(TTestJsonReporter)
+  private
+    procedure WriteEvent(Data: TJSONObject);
+    { The build event; Diagnostics is owned by the event. }
+    procedure WriteBuildEvent(Success: Boolean; DurationMs: Int64; Diagnostics: TJSONArray);
+  protected
+    procedure EventReported(const Event: TTestEvent; const Item: TTestResultItem;
+      AlreadyFailed: Boolean); override;
+    procedure WriteFinal(BuildOk: Boolean; const Res: TProjectCompileResult; BuildRan: Boolean;
+      const Outcome: TTestOutcome); override;
+  public
+    function ReportError(Error: ENikError): Boolean; override;
+    procedure NothingToRun; override;
+    procedure BuildFinished; override;
+  end;
+
+  { 'nik test': discovers, compiles and runs the fpcunit tests of the project. }
+  TTestCommand = class(TReportingCommand)
+  private
+    FFilters: TStringArray;
+    FSelectedIds: TStringArray;
+    function Output: TTestReporter;
+    procedure ReadOptions(Context: TCommandContext);
+    procedure LoadDiscovery(Context: TCommandContext);
+    { Builds the generated runner; Runner is its program. }
+    procedure BuildRunner(Context: TCommandContext; out Runner: TGeneratedRunner);
+    { Runs the built runner and returns the exit code of nik test. }
+    function RunTests(const Runner: TGeneratedRunner): Integer;
+  protected
+    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
 
 { A discovery warning as `nik test` prints it: 'file(line): message', without the file when it has no line. }
 function FormatWarning(const Warning: TTestWarning): string;
 { The `warnings` array of `nik test --json`; the caller frees it. }
-function WarningsToJson(const AWarnings: TTestWarningArray): TJSONArray;
+function WarningsToJson(const Warnings: TTestWarningArray): TJSONArray;
 { The `summary` object of `nik test --json`, with `notRun` only when tests did not run; the caller frees it. }
-function SummaryToJson(const ASummary: TTestSummary): TJSONObject;
+function SummaryToJson(const Summary: TTestSummary): TJSONObject;
 
 implementation
 
 uses
-  SysUtils, Classes, StrUtils, nik.types, nik.term, nik.cli, nik.paths, nik.platform,
-  nik.manifest.types, nik.manifest.io,
-  nik.manifest.resolve, nik.compiler.types, nik.compiler.diag, nik.project,
-  nik.test.runner;
+  Classes, StrUtils, nik.term, nik.cli, nik.paths, nik.platform, nik.manifest.io, nik.manifest.resolve,
+  nik.compiler.types, nik.compiler.diag;
 
-type
-  TTestOutputMode = (tomHuman, tomJson, tomStream);
-
-  TTestRunReporter = class
-  private
-    FMode: TTestOutputMode;
-    FVerbose: Boolean;
-    FUnits: TTestUnitInfoArray;
-    FCollector: TTestRunCollector;
-    procedure LocateFailure(const AEvent: TTestEvent; const AItem: TTestResultItem;
-      out AFile: string; out AOutLine: Integer);
-  public
-    constructor Create(AMode: TTestOutputMode; AVerbose: Boolean;
-      const AUnits: TTestUnitInfoArray; ACollector: TTestRunCollector);
-    procedure OnEvent(const AEvent: TTestEvent);
-  end;
-
-procedure AppendStr(var AArr: TStringArray; const AValue: string);
+procedure AppendStr(var Items: TStringArray; const Value: string);
 var
   N: Integer;
 begin
-  N := Length(AArr);
-  SetLength(AArr, N + 1);
-  AArr[N] := AValue;
+  N := Length(Items);
+  SetLength(Items, N + 1);
+  Items[N] := Value;
 end;
 
 function FormatWarning(const Warning: TTestWarning): string;
@@ -60,41 +213,7 @@ begin
     Result := Warning.Message;
 end;
 
-procedure AddManifestWarning(var Disc: TTestDiscoveryResult; const ManifestPath, Text: string);
-var
-  N: Integer;
-begin
-  N := Length(Disc.Warnings);
-  SetLength(Disc.Warnings, N + 1);
-  Disc.Warnings[N].FilePath := ManifestPath;
-  Disc.Warnings[N].Line := 0;
-  Disc.Warnings[N].Message := Text;
-end;
-
-procedure EmitStreamLine(AObj: TJSONObject);
-begin
-  WriteLn(AObj.FormatJSON(AsCompressedJSON, 0));
-  Flush(Output);
-end;
-
-{ The first line of every --json-stream run; Diagnostics is owned by the event. }
-procedure EmitStreamBuildEvent(Success: Boolean; DurationMs: Int64; Diagnostics: TJSONArray);
-var
-  Root: TJSONObject;
-begin
-  Root := TJSONObject.Create;
-  try
-    Root.Add('event', 'build');
-    Root.Add('success', Success);
-    Root.Add('durationMs', DurationMs);
-    Root.Add('diagnostics', Diagnostics);
-    EmitStreamLine(Root);
-  finally
-    Root.Free;
-  end;
-end;
-
-function MessageDiagnosticJson(const AMsg: string): TJSONArray;
+function MessageDiagnosticJson(const Message: string): TJSONArray;
 var
   Obj: TJSONObject;
 begin
@@ -105,57 +224,8 @@ begin
   Obj.Add('column', 0);
   Obj.Add('severity', 'error');
   Obj.Add('code', 0);
-  Obj.Add('message', AMsg);
+  Obj.Add('message', Message);
   Result.Add(Obj);
-end;
-
-procedure EmitPreflightError(AMode: TTestOutputMode; const AMsg: string; AExitCode: Integer;
-  ASdkInstalled: Boolean);
-var
-  Root: TJSONObject;
-begin
-  if AMode = tomStream then
-  begin
-    EmitStreamBuildEvent(False, 0, MessageDiagnosticJson(AMsg));
-    Root := TJSONObject.Create;
-    try
-      Root.Add('event', 'summary');
-      Root.Add('success', False);
-      Root.Add('exitCode', AExitCode);
-      Root.Add('error', AMsg);
-      EmitStreamLine(Root);
-    finally
-      Root.Free;
-    end;
-  end
-  else
-  begin
-    Root := TJSONObject.Create;
-    try
-      Root.Add('success', False);
-      Root.Add('exitCode', AExitCode);
-      Root.Add('sdkInstalled', ASdkInstalled);
-      Root.Add('error', AMsg);
-      Root.Add('tests', TJSONArray.Create);
-      WriteJson(Root);
-    finally
-      Root.Free;
-    end;
-  end;
-end;
-
-{ Test units followed by the support units they use: the files a failure location may point into. }
-function SourceUnitsOf(const Disc: TTestDiscoveryResult): TTestUnitInfoArray;
-var
-  I, N: Integer;
-begin
-  N := Length(Disc.Units);
-  Result := nil;
-  SetLength(Result, N + Length(Disc.SupportUnits));
-  for I := 0 to High(Disc.Units) do
-    Result[I] := Disc.Units[I];
-  for I := 0 to High(Disc.SupportUnits) do
-    Result[N + I] := Disc.SupportUnits[I];
 end;
 
 function LocationJson(const FilePath: string): TJSONData;
@@ -166,474 +236,734 @@ begin
     Result := TJSONString.Create(FilePath);
 end;
 
-function ItemToJson(const AItem: TTestResultItem; const AUnits: TTestUnitInfoArray;
-  AWithStatus: Boolean): TJSONObject;
+function ItemToJson(const Item: TTestResultItem; const Units: TTestUnitInfoArray;
+  WithStatus: Boolean): TJSONObject;
 var
   Fail: TJSONObject;
   FailFile: string;
   FailLine: Integer;
 begin
   Result := TJSONObject.Create;
-  Result.Add('id', AItem.Id);
-  Result.Add('unit', AItem.UnitName);
-  Result.Add('class', AItem.ClassName);
-  Result.Add('method', AItem.MethodName);
-  if AItem.FilePath <> '' then
-    Result.Add('file', AItem.FilePath)
+  Result.Add('id', Item.Id);
+  Result.Add('unit', Item.UnitName);
+  Result.Add('class', Item.ClassName);
+  Result.Add('method', Item.MethodName);
+  if Item.FilePath <> '' then
+    Result.Add('file', Item.FilePath)
   else
     Result.Add('file', TJSONNull.Create);
-  Result.Add('line', AItem.Line);
-  if not AWithStatus then
+  Result.Add('line', Item.Line);
+  if not WithStatus then
     Exit;
-  Result.Add('status', TestStatusToString(AItem.Status));
-  Result.Add('durationMs', AItem.DurationMs);
-  if AItem.HasFailure and (AItem.Status in [tstFailed, tstError]) then
+  Result.Add('status', TestStatusToString(Item.Status));
+  Result.Add('durationMs', Item.DurationMs);
+  if Item.HasFailure and (Item.Status in [tstFailed, tstError]) then
   begin
-    ResolveFailureLocation(AItem.Failure, AItem, AUnits, FailFile, FailLine);
+    ResolveFailureLocation(Item.Failure, Item, Units, FailFile, FailLine);
     Fail := TJSONObject.Create;
-    Fail.Add('kind', AItem.Failure.Kind);
-    Fail.Add('message', AItem.Failure.Message);
+    Fail.Add('kind', Item.Failure.Kind);
+    Fail.Add('message', Item.Failure.Message);
     Fail.Add('file', LocationJson(FailFile));
     Fail.Add('line', FailLine);
-    Fail.Add('exception', AItem.Failure.ExceptionName);
-    Fail.Add('sourceUnit', AItem.Failure.SourceUnit);
+    Fail.Add('exception', Item.Failure.ExceptionName);
+    Fail.Add('sourceUnit', Item.Failure.SourceUnit);
     Result.Add('failure', Fail);
   end
-  else if (AItem.Status = tstIgnored) and (AItem.Failure.Message <> '') then
+  else if (Item.Status = tstIgnored) and (Item.Failure.Message <> '') then
   begin
     Fail := TJSONObject.Create;
     Fail.Add('kind', 'ignored');
-    Fail.Add('message', AItem.Failure.Message);
+    Fail.Add('message', Item.Failure.Message);
     Result.Add('failure', Fail);
   end;
-  Result.Add('output', AItem.Output);
+  Result.Add('output', Item.Output);
 end;
 
-function WarningsToJson(const AWarnings: TTestWarningArray): TJSONArray;
+function WarningsToJson(const Warnings: TTestWarningArray): TJSONArray;
 var
   I: Integer;
   Obj: TJSONObject;
 begin
   Result := TJSONArray.Create;
-  for I := 0 to High(AWarnings) do
+  for I := 0 to High(Warnings) do
   begin
     Obj := TJSONObject.Create;
-    Obj.Add('file', AWarnings[I].FilePath);
-    Obj.Add('line', AWarnings[I].Line);
-    Obj.Add('message', AWarnings[I].Message);
+    Obj.Add('file', Warnings[I].FilePath);
+    Obj.Add('line', Warnings[I].Line);
+    Obj.Add('message', Warnings[I].Message);
     Result.Add(Obj);
   end;
 end;
 
-function SummaryToJson(const ASummary: TTestSummary): TJSONObject;
+function SummaryToJson(const Summary: TTestSummary): TJSONObject;
 begin
   Result := TJSONObject.Create;
-  Result.Add('total', ASummary.Total);
-  Result.Add('passed', ASummary.Passed);
-  Result.Add('failed', ASummary.Failed);
-  Result.Add('errors', ASummary.Errors);
-  Result.Add('ignored', ASummary.Ignored);
-  if ASummary.NotRun > 0 then
-    Result.Add('notRun', ASummary.NotRun);
+  Result.Add('total', Summary.Total);
+  Result.Add('passed', Summary.Passed);
+  Result.Add('failed', Summary.Failed);
+  Result.Add('errors', Summary.Errors);
+  Result.Add('ignored', Summary.Ignored);
+  if Summary.NotRun > 0 then
+    Result.Add('notRun', Summary.NotRun);
 end;
 
-function ProjectToJson(const AManifest: TResolvedManifest; const AProfile: string): TJSONObject;
+function ProjectToJson(const Manifest: TResolvedManifest; const Profile: string): TJSONObject;
 begin
   Result := TJSONObject.Create;
-  Result.Add('kind', ManifestKindToString(AManifest.Kind));
-  Result.Add('name', AManifest.ProjectName);
-  Result.Add('profile', AProfile);
-  Result.Add('manifestPath', AManifest.ManifestPath);
-  Result.Add('projectDir', AManifest.ProjectDir);
+  Result.Add('kind', ManifestKindToString(Manifest.Kind));
+  Result.Add('name', Manifest.ProjectName);
+  Result.Add('profile', Profile);
+  Result.Add('manifestPath', Manifest.ManifestPath);
+  Result.Add('projectDir', Manifest.ProjectDir);
 end;
 
-{ TTestRunReporter }
+{ An outcome without a test run: nothing failed, Success and ExitCode as given. }
+function EmptyOutcome(Success: Boolean; ExitCode: Integer): TTestOutcome;
+begin
+  Result := Default(TTestOutcome);
+  Result.Success := Success;
+  Result.ExitCode := ExitCode;
+end;
 
-constructor TTestRunReporter.Create(AMode: TTestOutputMode; AVerbose: Boolean;
-  const AUnits: TTestUnitInfoArray; ACollector: TTestRunCollector);
+{ TTestRun }
+
+destructor TTestRun.Destroy;
+begin
+  FreeAndNil(FCollector);
+  inherited Destroy;
+end;
+
+procedure TTestRun.SetCollector(Value: TTestRunCollector);
+begin
+  if Value = FCollector then
+    Exit;
+  FCollector.Free;
+  FCollector := Value;
+end;
+
+procedure TTestRun.AddManifestWarning(const ManifestPath, Text: string);
+var
+  N: Integer;
+begin
+  N := Length(FDisc.Warnings);
+  SetLength(FDisc.Warnings, N + 1);
+  FDisc.Warnings[N].FilePath := ManifestPath;
+  FDisc.Warnings[N].Line := 0;
+  FDisc.Warnings[N].Message := Text;
+end;
+
+function TTestRun.SourceUnits: TTestUnitInfoArray;
+var
+  I, N: Integer;
+begin
+  N := Length(FDisc.Units);
+  Result := nil;
+  SetLength(Result, N + Length(FDisc.SupportUnits));
+  for I := 0 to High(FDisc.Units) do
+    Result[I] := FDisc.Units[I];
+  for I := 0 to High(FDisc.SupportUnits) do
+    Result[N + I] := FDisc.SupportUnits[I];
+end;
+
+function TTestRun.ElapsedMs: Int64;
+begin
+  Result := Int64(GetTickCount64 - FStartTick);
+end;
+
+{ TTestReporter }
+
+constructor TTestReporter.Create;
 begin
   inherited Create;
-  FMode := AMode;
-  FVerbose := AVerbose;
-  FUnits := AUnits;
-  FCollector := ACollector;
+  FRun := TTestRun.Create;
 end;
 
-procedure TTestRunReporter.LocateFailure(const AEvent: TTestEvent; const AItem: TTestResultItem;
-  out AFile: string; out AOutLine: Integer);
+destructor TTestReporter.Destroy;
+begin
+  FreeAndNil(FRun);
+  inherited Destroy;
+end;
+
+procedure TTestReporter.LocateFailure(const Event: TTestEvent; const Item: TTestResultItem;
+  out FilePath: string; out Line: Integer);
 var
   Failure: TTestFailureInfo;
 begin
   Failure := Default(TTestFailureInfo);
-  Failure.SourceFile := AEvent.SourceFile;
-  Failure.SourceUnit := AEvent.SourceUnit;
-  Failure.Line := AEvent.Line;
-  ResolveFailureLocation(Failure, AItem, FUnits, AFile, AOutLine);
+  Failure.SourceFile := Event.SourceFile;
+  Failure.SourceUnit := Event.SourceUnit;
+  Failure.Line := Event.Line;
+  ResolveFailureLocation(Failure, Item, FRun.SourceUnits, FilePath, Line);
 end;
 
-{$push}{$warn 6018 off}
-procedure TTestRunReporter.OnEvent(const AEvent: TTestEvent);
+procedure TTestReporter.OnEvent(const Event: TTestEvent);
 var
   Idx: Integer;
   Item: TTestResultItem;
-  Obj: TJSONObject;
-  FailFile, Loc: string;
-  FailLine: Integer;
   AlreadyFailed: Boolean;
 begin
   // A test registered twice reports twice; once it failed, the collector adds later failures to its output
-  AlreadyFailed := (AEvent.Kind in [tekPass, tekFail]) and
-    (FCollector.StatusOf(AEvent.Id) in [tstFailed, tstError]);
-  FCollector.OnEvent(AEvent);
-  Idx := FCollector.IndexOfId(AEvent.Id);
+  AlreadyFailed := (Event.Kind in [tekPass, tekFail]) and
+    (FRun.Collector.StatusOf(Event.Id) in [tstFailed, tstError]);
+  FRun.Collector.OnEvent(Event);
+  Idx := FRun.Collector.IndexOfId(Event.Id);
   if Idx >= 0 then
-    Item := FCollector.Items[Idx]
+    Item := FRun.Collector.Items[Idx]
   else
     Item := Default(TTestResultItem);
+  if AlreadyFailed and (Event.Kind = tekPass) then
+    Exit;
+  EventReported(Event, Item, AlreadyFailed);
+end;
 
+{ TTestTextReporter }
+
+procedure TTestTextReporter.WriteWarnings;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Run.Disc.Warnings) do
+    WriteWarn(FormatWarning(Run.Disc.Warnings[I]));
+end;
+
+procedure TTestTextReporter.WriteBuildDiagnostics;
+var
+  I: Integer;
+  D: TCompilerDiagnostic;
+  Loc: string;
+begin
+  for I := 0 to High(Run.BuildRes.Compile.ParsedOutput.Diagnostics) do
+  begin
+    D := Run.BuildRes.Compile.ParsedOutput.Diagnostics[I];
+    if (D.Severity in [dsNote, dsHint]) and (not Run.Verbose) then
+      Continue;
+    Loc := '';
+    if D.FilePath <> '' then
+    begin
+      if D.Line > 0 then
+        Loc := Format('%s(%d,%d): ', [D.FilePath, D.Line, D.Column])
+      else
+        Loc := D.FilePath + ': ';
+    end;
+    WriteLn(StdErr, '  ' + Loc + SeverityToString(D.Severity) + ': ' + D.Message);
+  end;
+  if (Run.BuildRes.Compile.ParsedOutput.ErrorCount = 0) and (Trim(Run.BuildRes.Compile.RawCompilerOutput) <> '') then
+    WriteLn(StdErr, TrimRight(Run.BuildRes.Compile.RawCompilerOutput));
+end;
+
+{$push}{$warn 6018 off}
+procedure TTestTextReporter.EventReported(const Event: TTestEvent; const Item: TTestResultItem;
+  AlreadyFailed: Boolean);
+var
+  FailFile, Loc: string;
+  FailLine: Integer;
+begin
   if AlreadyFailed then
   begin
-    if AEvent.Kind = tekPass then
-      Exit;
-    if FMode = tomStream then
-    begin
-      Obj := TJSONObject.Create;
-      try
-        Obj.Add('event', 'output');
-        Obj.Add('id', AEvent.Id);
-        Obj.Add('text', FurtherFailureText(AEvent));
-        EmitStreamLine(Obj);
-      finally
-        Obj.Free;
-      end;
-    end
-    else if (FMode = tomHuman) and FVerbose then
-      Write(StyleMuted(FurtherFailureText(AEvent)));
+    if Run.Verbose then
+      Write(StyleMuted(FurtherFailureText(Event)));
     Exit;
   end;
 
-  if FMode = tomStream then
-  begin
-    Obj := TJSONObject.Create;
-    try
-      case AEvent.Kind of
-        tekStart:
-          begin
-            Obj.Add('event', 'start');
-            Obj.Add('id', AEvent.Id);
-          end;
-        tekPass:
-          begin
-            Obj.Add('event', 'pass');
-            Obj.Add('id', AEvent.Id);
-            Obj.Add('durationMs', AEvent.DurationMs);
-          end;
-        tekIgnore:
-          begin
-            Obj.Add('event', 'ignore');
-            Obj.Add('id', AEvent.Id);
-            Obj.Add('message', AEvent.Message);
-          end;
-        tekFail:
-          begin
-            LocateFailure(AEvent, Item, FailFile, FailLine);
-            Obj.Add('event', 'fail');
-            Obj.Add('id', AEvent.Id);
-            Obj.Add('kind', AEvent.FailKind);
-            Obj.Add('message', AEvent.Message);
-            Obj.Add('file', LocationJson(FailFile));
-            Obj.Add('line', FailLine);
-            Obj.Add('exception', AEvent.ExceptionName);
-            Obj.Add('durationMs', AEvent.DurationMs);
-          end;
-        tekOutput:
-          begin
-            Obj.Add('event', 'output');
-            if AEvent.Id <> '' then
-              Obj.Add('id', AEvent.Id)
-            else
-              Obj.Add('id', TJSONNull.Create);
-            Obj.Add('text', AEvent.Text);
-          end;
-      else
-        raise ENikError.CreateFmt('Unsupported TTestEventKind ordinal: %d', [Ord(AEvent.Kind)]);
-      end;
-      EmitStreamLine(Obj);
-    finally
-      Obj.Free;
-    end;
-    Exit;
-  end;
-
-  if FMode = tomJson then
-    Exit;
-
-  // Human output
-  case AEvent.Kind of
+  case Event.Kind of
     tekPass:
-      WriteLn('  ' + StyleSuccess('ok  ') + ' ' + AEvent.Id + StyleMuted(' (' + FormatDuration(AEvent.DurationMs) + ')'));
+      WriteLn('  ' + StyleSuccess('ok  ') + ' ' + Event.Id + StyleMuted(' (' + FormatDuration(Event.DurationMs) + ')'));
     tekIgnore:
-      WriteLn('  ' + StyleWarning('skip') + ' ' + AEvent.Id + StyleMuted(' ' + AEvent.Message));
+      WriteLn('  ' + StyleWarning('skip') + ' ' + Event.Id + StyleMuted(' ' + Event.Message));
     tekFail:
       begin
-        LocateFailure(AEvent, Item, FailFile, FailLine);
-        WriteLn('  ' + StyleError('FAIL') + ' ' + AEvent.Id);
+        LocateFailure(Event, Item, FailFile, FailLine);
+        WriteLn('  ' + StyleError('FAIL') + ' ' + Event.Id);
         Loc := '';
         if FailFile <> '' then
           Loc := Format('%s(%d): ', [FailFile, FailLine]);
-        WriteLn('       ' + Loc + AEvent.Message);
-        if AEvent.ExceptionName <> '' then
-          WriteLn(StyleMuted('       ' + AEvent.ExceptionName));
+        WriteLn('       ' + Loc + Event.Message);
+        if Event.ExceptionName <> '' then
+          WriteLn(StyleMuted('       ' + Event.ExceptionName));
       end;
     tekOutput:
-      if FVerbose then
-        Write(StyleMuted(AEvent.Text));
+      if Run.Verbose then
+        Write(StyleMuted(Event.Text));
     tekStart:
       ;
   else
-    raise ENikError.CreateFmt('Unsupported TTestEventKind ordinal: %d', [Ord(AEvent.Kind)]);
+    raise ENikError.CreateFmt('Unsupported TTestEventKind ordinal: %d', [Ord(Event.Kind)]);
   end;
 end;
 {$pop}
 
-function TestHandler(Context: TCommandContext): Integer;
+procedure TTestTextReporter.Listed;
 var
   I: Integer;
-  ExplicitProfile, ManifestOverride, BuildVersion: string;
-  FlagList, FlagNoRun, FlagClean, FlagVerbose, FlagJson, FlagStream, FlagLocked, FlagOffline: Boolean;
-  Mode: TTestOutputMode;
-  Filters: TStringArray;
-  SdkAutoInstalled: Boolean;
-  StartTick: QWord;
-
-  // phase 1
-  ManifestFile, Profile, HostCpu, HostOs: string;
-  Parsed: TParsedManifest;
-  TestManifest, BaseManifest: TResolvedManifest;
-  Roots: TStringArray;
-  Disc: TTestDiscoveryResult;
-  AllItems, Selected: TTestResultItemArray;
-  SelectedIds: TStringArray;
-
-  // phase 2
-  Runner: TGeneratedRunner;
-  TargetOpts: TProjectTargetOptions;
-  Prepared: TPreparedProjectTarget;
-  BuildRes: TProjectCompileResult;
-  ExtraDirs: TStringArray;
-
-  // run
-  Collector: TTestRunCollector;
-  Reporter: TTestRunReporter;
-  Parser: TTestProtocolParser;
-  RunExit, TimeoutSeconds: Integer;
-  TimedOut: Boolean;
-  Summary: TTestSummary;
-  CrashEvent: TTestEvent;
-  LeakFail, RunOk: Boolean;
-  ExitCodeOut: Integer;
-  TotalMs: Int64;
-
-  procedure LoadDiscovery;
-  var
-    K: Integer;
-  begin
-    ManifestFile := FindManifestFile(ManifestOverride);
-    Parsed := LoadManifestFile(ManifestFile);
-    SplitTripletSpec(ResolveEffectiveTargetSpec(Parsed, Profile, True), HostCpu, HostOs);
-    TestManifest := ResolveManifestConfig(Parsed, Profile, HostCpu, HostOs, True, False, False);
-    BaseManifest := ResolveManifestConfig(Parsed, Profile, HostCpu, HostOs, False, False, False);
-
-    Roots := TestDiscoveryRoots(TestManifest.ProjectDir, BaseManifest.Entry, TestManifest.UnitPaths);
-    Disc := DiscoverTestUnits(TestManifest.ProjectDir, Roots);
-    AllItems := CollectDiscoveredTests(Disc.Units);
-    if (Length(AllItems) = 0) and (Length(Filters) = 0) then
-      AddManifestWarning(Disc, TestManifest.ManifestPath,
-        NoTestsFoundMessage(TestManifest.ProjectDir, Disc));
-
-    Selected := nil;
-    SelectedIds := nil;
-    for K := 0 to High(AllItems) do
-      if TestIdMatchesAnyFilter(AllItems[K].Id, Filters) then
-      begin
-        SetLength(Selected, Length(Selected) + 1);
-        Selected[High(Selected)] := AllItems[K];
-        AppendStr(SelectedIds, AllItems[K].Id);
-      end;
-  end;
-
-  procedure EmitList;
-  var
-    Root: TJSONObject;
-    Arr: TJSONArray;
-    K: Integer;
-  begin
-    if Mode <> tomHuman then
-    begin
-      Root := TJSONObject.Create;
-      try
-        Root.Add('success', True);
-        Root.Add('mode', 'list');
-        Root.Add('project', ProjectToJson(TestManifest, Profile));
-        Root.Add('warnings', WarningsToJson(Disc.Warnings));
-        Arr := TJSONArray.Create;
-        for K := 0 to High(Selected) do
-          Arr.Add(ItemToJson(Selected[K], SourceUnitsOf(Disc), False));
-        Root.Add('tests', Arr);
-        WriteJson(Root);
-      finally
-        Root.Free;
-      end;
-      Exit;
-    end;
-
-    for K := 0 to High(Disc.Warnings) do
-      WriteWarn(FormatWarning(Disc.Warnings[K]));
-    for K := 0 to High(Selected) do
-      WriteLn(Selected[K].Id);
-    WriteLn(StyleMuted(Format('%d test(s) in %d unit(s)', [Length(Selected), Length(Disc.Units)])));
-  end;
-
-  procedure PrintBuildDiagnostics(const AParsed: TParsedCompilerOutput; const ARaw: string);
-  var
-    K: Integer;
-    D: TCompilerDiagnostic;
-    Loc: string;
-  begin
-    for K := 0 to High(AParsed.Diagnostics) do
-    begin
-      D := AParsed.Diagnostics[K];
-      if (D.Severity in [dsNote, dsHint]) and (not FlagVerbose) then
-        Continue;
-      Loc := '';
-      if D.FilePath <> '' then
-      begin
-        if D.Line > 0 then
-          Loc := Format('%s(%d,%d): ', [D.FilePath, D.Line, D.Column])
-        else
-          Loc := D.FilePath + ': ';
-      end;
-      WriteLn(StdErr, '  ' + Loc + SeverityToString(D.Severity) + ': ' + D.Message);
-    end;
-    if (AParsed.ErrorCount = 0) and (Trim(ARaw) <> '') then
-      WriteLn(StdErr, TrimRight(ARaw));
-  end;
-
-  procedure EmitFinalJson(ABuildOk: Boolean; const ARes: TProjectCompileResult;
-    ABuildRan: Boolean; const ASum: TTestSummary; ASuccess: Boolean; AExit: Integer;
-    AHasLeak: Boolean; AUnfreed: Integer; const ALeakReport: string);
-  var
-    Root, Build, Leaks, Tool: TJSONObject;
-    Arr: TJSONArray;
-    K: Integer;
-    Items: TTestResultItemArray;
-  begin
-    if Mode = tomStream then
-    begin
-      Root := TJSONObject.Create;
-      try
-        Root.Add('event', 'summary');
-        Root.Add('success', ASuccess);
-        Root.Add('exitCode', AExit);
-        Root.Add('durationMs', TotalMs);
-        Root.Add('summary', SummaryToJson(ASum));
-        Leaks := TJSONObject.Create;
-        Leaks.Add('unfreedBlocks', AUnfreed);
-        Root.Add('leaks', Leaks);
-        EmitStreamLine(Root);
-      finally
-        Root.Free;
-      end;
-      Exit;
-    end;
-
-    Root := TJSONObject.Create;
-    try
-      Root.Add('success', ASuccess);
-      Root.Add('exitCode', AExit);
-      Root.Add('mode', 'run');
-      Root.Add('durationMs', TotalMs);
-      Root.Add('project', ProjectToJson(BuildRes.Manifest, Profile));
-      Tool := TJSONObject.Create;
-      Tool.Add('sdkId', BuildRes.Sdk.Manifest.SdkId);
-      Tool.Add('fpcVersion', BuildRes.Sdk.Manifest.FpcVersion);
-      Tool.Add('targetTriplet', BuildRes.Sdk.Manifest.TargetTriplet);
-      Tool.Add('sdkInstalled', SdkAutoInstalled);
-      Root.Add('toolchain', Tool);
-      Build := TJSONObject.Create;
-      Build.Add('success', ABuildOk);
-      if ABuildRan then
-      begin
-        Build.Add('durationMs', ARes.Compile.DurationMs);
-        Build.Add('diagnostics', DiagnosticsToJson(ARes.Compile.ParsedOutput.Diagnostics));
-        // The compiled runner, for IDEs that start it themselves (debugging a test, --no-run)
-        if ABuildOk and (ARes.Compile.Spec.OutputBinaryPath <> '') then
-          Build.Add('binaryPath', ARes.Compile.Spec.OutputBinaryPath);
-      end
-      else
-        Build.Add('diagnostics', TJSONArray.Create);
-      Root.Add('build', Build);
-      Root.Add('summary', SummaryToJson(ASum));
-      Leaks := TJSONObject.Create;
-      Leaks.Add('unfreedBlocks', AUnfreed);
-      if AHasLeak and (ALeakReport <> '') then
-        Leaks.Add('report', ALeakReport);
-      Root.Add('leaks', Leaks);
-      Root.Add('warnings', WarningsToJson(Disc.Warnings));
-      Arr := TJSONArray.Create;
-      if Assigned(Collector) then
-        Items := Collector.Items
-      else
-        Items := nil;
-      for K := 0 to High(Items) do
-        Arr.Add(ItemToJson(Items[K], SourceUnitsOf(Disc), True));
-      Root.Add('tests', Arr);
-      if Assigned(Collector) and (Collector.RunnerOutput <> '') then
-        Root.Add('runnerOutput', Collector.RunnerOutput);
-      WriteJson(Root);
-    finally
-      Root.Free;
-    end;
-  end;
-
-var
-  UnfreedBlocks, K: Integer;
-  HeapReport: string;
-  EmptyRes: TProjectCompileResult;
 begin
-  ExplicitProfile := '';
-  ManifestOverride := '';
-  BuildVersion := '';
-  FlagList := False;
-  FlagNoRun := False;
-  FlagClean := False;
-  FlagVerbose := False;
-  FlagJson := False;
-  FlagStream := False;
-  FlagLocked := False;
-  FlagOffline := False;
-  Filters := nil;
-  SdkAutoInstalled := False;
-  Collector := nil;
-  Reporter := nil;
-  Parser := nil;
-  EmptyRes := Default(TProjectCompileResult);
+  WriteWarnings;
+  for I := 0 to High(Run.Selected) do
+    WriteLn(Run.Selected[I].Id);
+  WriteLn(StyleMuted(Format('%d test(s) in %d unit(s)', [Length(Run.Selected), Length(Run.Disc.Units)])));
+end;
 
-  ExplicitProfile := Context.FlagString('profile');
-  ManifestOverride := Context.FlagString('manifest');
-  BuildVersion := Context.FlagString('build-version');
-  FlagList := Context.FlagBool('list');
-  FlagNoRun := Context.FlagBool('no-run');
-  FlagClean := Context.FlagBool('clean');
-  FlagVerbose := Context.FlagBool('verbose');
-  FlagJson := Context.FlagBool('json');
-  FlagStream := Context.FlagBool('json-stream');
-  FlagLocked := Context.FlagBool('locked');
-  FlagOffline := Context.FlagBool('offline');
+procedure TTestTextReporter.NothingToRun;
+begin
+  WriteWarnings;
+end;
+
+procedure TTestTextReporter.Discovered;
+begin
+  WriteWarnings;
+end;
+
+procedure TTestTextReporter.Warning(const Text: string);
+begin
+  WriteWarn(Text);
+end;
+
+procedure TTestTextReporter.BuildStarting(const Prepared: TPreparedProjectTarget);
+begin
+  WriteStep(Format('Testing %s [%s] (FPC %s, %s)...',
+    [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
+     Prepared.Sdk.Manifest.FpcVersion, Prepared.Sdk.Manifest.TargetTriplet]));
+  if Run.Verbose then
+  begin
+    WriteLn(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
+    WriteLn(StyleMuted('    SDK      : ' + Prepared.Sdk.Manifest.SdkId));
+    WriteLn(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
+  end;
+end;
+
+procedure TTestTextReporter.BuildFinished;
+begin
+  // The diagnostics follow with the result.
+end;
+
+function TTestTextReporter.BuildFailed: Integer;
+begin
+  WriteBuildDiagnostics;
+  Result := Run.BuildRes.Compile.ExitCode;
+  raise ENikError.CreateWithCode(
+    Format('Test build failed for ''%s'' [%s] (%d error(s)).',
+      [Run.BuildRes.Manifest.ProjectName, Run.BuildRes.Manifest.ProfileName,
+       Run.BuildRes.Compile.ParsedOutput.ErrorCount]),
+    Run.BuildRes.Compile.ExitCode);
+end;
+
+procedure TTestTextReporter.RunnerBuilt;
+begin
+  WriteSuccess(Format('Built test runner %s (%s)',
+    [Run.BuildRes.Compile.Spec.OutputBinaryPath, FormatDuration(Run.BuildRes.Compile.DurationMs)]));
+end;
+
+procedure TTestTextReporter.RunFinished(const Outcome: TTestOutcome);
+var
+  I: Integer;
+  Items: TTestResultItemArray;
+  Sum: TTestSummary;
+  TotalMs: Int64;
+begin
+  TotalMs := Run.ElapsedMs;
+  Sum := Outcome.Summary;
+  Items := Run.Collector.Items;
+  for I := 0 to High(Items) do
+    if (Items[I].Status in [tstFailed, tstError]) and (Trim(Items[I].Output) <> '') and (not Run.Verbose) then
+    begin
+      WriteLn(StyleMuted('--- output of ' + Items[I].Id + ' ---'));
+      Write(Items[I].Output);
+    end;
+  // Output outside of any test explains failures such as exceptions in finalization sections
+  if (not Outcome.Success) and (not Run.Verbose) and (Trim(Run.Collector.RunnerOutput) <> '') then
+  begin
+    WriteLn(StyleMuted('--- test runner output ---'));
+    Write(Run.Collector.RunnerOutput);
+  end;
+  if Outcome.LeakFail then
+  begin
+    WriteLn(StdErr, StyleError(Format('Memory leak detected: %d unfreed memory block(s).', [Outcome.UnfreedBlocks])));
+    WriteLn(StdErr, TrimRight(Outcome.HeapReport));
+  end;
+  if Sum.NotRun > 0 then
+    WriteWarn(Format('%d test(s) did not run.', [Sum.NotRun]));
+  if Outcome.Success then
+    WriteSuccess(Format('%d test(s) passed%s (%s)', [Sum.Passed,
+      IfThen(Sum.Ignored > 0, Format(', %d skipped', [Sum.Ignored]), ''), FormatDuration(TotalMs)]))
+  else
+    raise ENikError.CreateWithCode(
+      Format('%d of %d test(s) failed%s%s%s%s (%s)',
+        [Sum.Failed + Sum.Errors, Sum.Total,
+         IfThen(Sum.NotRun > 0, Format(', %d did not run', [Sum.NotRun]), ''),
+         IfThen(Outcome.LeakFail, ', memory leak detected', ''),
+         IfThen(Outcome.TimedOut, Format(', test runner timed out after %d s', [Run.TimeoutSeconds]), ''),
+         IfThen((Outcome.RunExit <> 0) and (not Outcome.Crashed) and (not Outcome.TimedOut),
+           Format(', test runner exited with code %d', [Outcome.RunExit]), ''),
+         FormatDuration(TotalMs)]),
+      1);
+end;
+
+{ TTestJsonReporter }
+
+function TTestJsonReporter.IsJson: Boolean;
+begin
+  Result := True;
+end;
+
+function TTestJsonReporter.ErrorToJson(Error: ENikError): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('success', False);
+  Result.Add('exitCode', Error.ExitCode);
+  Result.Add('sdkInstalled', Run.SdkInstalled);
+  Result.Add('error', Error.Message);
+  Result.Add('tests', TJSONArray.Create);
+end;
+
+procedure TTestJsonReporter.EventReported(const Event: TTestEvent; const Item: TTestResultItem;
+  AlreadyFailed: Boolean);
+begin
+  // The results are part of the final object.
+end;
+
+procedure TTestJsonReporter.WriteFinal(BuildOk: Boolean; const Res: TProjectCompileResult; BuildRan: Boolean;
+  const Outcome: TTestOutcome);
+var
+  Root, Build, Leaks, Tool: TJSONObject;
+  Arr: TJSONArray;
+  I: Integer;
+  Items: TTestResultItemArray;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.Add('success', Outcome.Success);
+    Root.Add('exitCode', Outcome.ExitCode);
+    Root.Add('mode', 'run');
+    Root.Add('durationMs', Run.ElapsedMs);
+    Root.Add('project', ProjectToJson(Run.BuildRes.Manifest, Run.Profile));
+    Tool := TJSONObject.Create;
+    Tool.Add('sdkId', Run.BuildRes.Sdk.Manifest.SdkId);
+    Tool.Add('fpcVersion', Run.BuildRes.Sdk.Manifest.FpcVersion);
+    Tool.Add('targetTriplet', Run.BuildRes.Sdk.Manifest.TargetTriplet);
+    Tool.Add('sdkInstalled', Run.SdkInstalled);
+    Root.Add('toolchain', Tool);
+    Build := TJSONObject.Create;
+    Build.Add('success', BuildOk);
+    if BuildRan then
+    begin
+      Build.Add('durationMs', Res.Compile.DurationMs);
+      Build.Add('diagnostics', DiagnosticsToJson(Res.Compile.ParsedOutput.Diagnostics));
+      // The compiled runner, for IDEs that start it themselves (debugging a test, --no-run)
+      if BuildOk and (Res.Compile.Spec.OutputBinaryPath <> '') then
+        Build.Add('binaryPath', Res.Compile.Spec.OutputBinaryPath);
+    end
+    else
+      Build.Add('diagnostics', TJSONArray.Create);
+    Root.Add('build', Build);
+    Root.Add('summary', SummaryToJson(Outcome.Summary));
+    Leaks := TJSONObject.Create;
+    Leaks.Add('unfreedBlocks', Outcome.UnfreedBlocks);
+    if Outcome.LeakFail and (Outcome.HeapReport <> '') then
+      Leaks.Add('report', Outcome.HeapReport);
+    Root.Add('leaks', Leaks);
+    Root.Add('warnings', WarningsToJson(Run.Disc.Warnings));
+    Arr := TJSONArray.Create;
+    if Assigned(Run.Collector) then
+      Items := Run.Collector.Items
+    else
+      Items := nil;
+    for I := 0 to High(Items) do
+      Arr.Add(ItemToJson(Items[I], Run.SourceUnits, True));
+    Root.Add('tests', Arr);
+    if Assigned(Run.Collector) and (Run.Collector.RunnerOutput <> '') then
+      Root.Add('runnerOutput', Run.Collector.RunnerOutput);
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TTestJsonReporter.Listed;
+var
+  Root: TJSONObject;
+  Arr: TJSONArray;
+  I: Integer;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.Add('success', True);
+    Root.Add('mode', 'list');
+    Root.Add('project', ProjectToJson(Run.TestManifest, Run.Profile));
+    Root.Add('warnings', WarningsToJson(Run.Disc.Warnings));
+    Arr := TJSONArray.Create;
+    for I := 0 to High(Run.Selected) do
+      Arr.Add(ItemToJson(Run.Selected[I], Run.SourceUnits, False));
+    Root.Add('tests', Arr);
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TTestJsonReporter.NothingToRun;
+var
+  Res: TProjectCompileResult;
+begin
+  // Project info without an SDK for the empty report
+  Res := Run.BuildRes;
+  Res.Manifest := Run.TestManifest;
+  Run.BuildRes := Res;
+  WriteFinal(True, Default(TProjectCompileResult), False, EmptyOutcome(True, 0));
+end;
+
+procedure TTestJsonReporter.Discovered;
+begin
+  // The warnings are part of the final object.
+end;
+
+procedure TTestJsonReporter.Warning(const Text: string);
+begin
+  // The warnings are part of the final object.
+end;
+
+procedure TTestJsonReporter.BuildStarting(const Prepared: TPreparedProjectTarget);
+begin
+end;
+
+procedure TTestJsonReporter.BuildFinished;
+begin
+end;
+
+function TTestJsonReporter.BuildFailed: Integer;
+begin
+  Result := Run.BuildRes.Compile.ExitCode;
+  WriteFinal(False, Run.BuildRes, True, EmptyOutcome(False, Result));
+end;
+
+procedure TTestJsonReporter.RunnerBuilt;
+var
+  Outcome: TTestOutcome;
+begin
+  Run.Collector := TTestRunCollector.Create(Run.Disc.Units);
+  Outcome := EmptyOutcome(True, 0);
+  Outcome.Summary := Run.Collector.Summary;
+  WriteFinal(True, Run.BuildRes, True, Outcome);
+end;
+
+procedure TTestJsonReporter.RunFinished(const Outcome: TTestOutcome);
+begin
+  WriteFinal(True, Run.BuildRes, True, Outcome);
+end;
+
+{ TTestStreamReporter }
+
+procedure TTestStreamReporter.WriteEvent(Data: TJSONObject);
+begin
+  Context.WriteLine(Data.FormatJSON(AsCompressedJSON, 0));
+  Flush(Output);
+end;
+
+procedure TTestStreamReporter.WriteBuildEvent(Success: Boolean; DurationMs: Int64; Diagnostics: TJSONArray);
+var
+  Root: TJSONObject;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.Add('event', 'build');
+    Root.Add('success', Success);
+    Root.Add('durationMs', DurationMs);
+    Root.Add('diagnostics', Diagnostics);
+    WriteEvent(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
+function TTestStreamReporter.ReportError(Error: ENikError): Boolean;
+var
+  Root: TJSONObject;
+begin
+  WriteBuildEvent(False, 0, MessageDiagnosticJson(Error.Message));
+  Root := TJSONObject.Create;
+  try
+    Root.Add('event', 'summary');
+    Root.Add('success', False);
+    Root.Add('exitCode', Error.ExitCode);
+    Root.Add('error', Error.Message);
+    WriteEvent(Root);
+  finally
+    Root.Free;
+  end;
+  Result := True;
+end;
+
+{$push}{$warn 6018 off}
+procedure TTestStreamReporter.EventReported(const Event: TTestEvent; const Item: TTestResultItem;
+  AlreadyFailed: Boolean);
+var
+  Obj: TJSONObject;
+  FailFile: string;
+  FailLine: Integer;
+begin
+  Obj := TJSONObject.Create;
+  try
+    if AlreadyFailed then
+    begin
+      Obj.Add('event', 'output');
+      Obj.Add('id', Event.Id);
+      Obj.Add('text', FurtherFailureText(Event));
+    end
+    else
+      case Event.Kind of
+        tekStart:
+          begin
+            Obj.Add('event', 'start');
+            Obj.Add('id', Event.Id);
+          end;
+        tekPass:
+          begin
+            Obj.Add('event', 'pass');
+            Obj.Add('id', Event.Id);
+            Obj.Add('durationMs', Event.DurationMs);
+          end;
+        tekIgnore:
+          begin
+            Obj.Add('event', 'ignore');
+            Obj.Add('id', Event.Id);
+            Obj.Add('message', Event.Message);
+          end;
+        tekFail:
+          begin
+            LocateFailure(Event, Item, FailFile, FailLine);
+            Obj.Add('event', 'fail');
+            Obj.Add('id', Event.Id);
+            Obj.Add('kind', Event.FailKind);
+            Obj.Add('message', Event.Message);
+            Obj.Add('file', LocationJson(FailFile));
+            Obj.Add('line', FailLine);
+            Obj.Add('exception', Event.ExceptionName);
+            Obj.Add('durationMs', Event.DurationMs);
+          end;
+        tekOutput:
+          begin
+            Obj.Add('event', 'output');
+            if Event.Id <> '' then
+              Obj.Add('id', Event.Id)
+            else
+              Obj.Add('id', TJSONNull.Create);
+            Obj.Add('text', Event.Text);
+          end;
+      else
+        raise ENikError.CreateFmt('Unsupported TTestEventKind ordinal: %d', [Ord(Event.Kind)]);
+      end;
+    WriteEvent(Obj);
+  finally
+    Obj.Free;
+  end;
+end;
+{$pop}
+
+procedure TTestStreamReporter.WriteFinal(BuildOk: Boolean; const Res: TProjectCompileResult; BuildRan: Boolean;
+  const Outcome: TTestOutcome);
+var
+  Root, Leaks: TJSONObject;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.Add('event', 'summary');
+    Root.Add('success', Outcome.Success);
+    Root.Add('exitCode', Outcome.ExitCode);
+    Root.Add('durationMs', Run.ElapsedMs);
+    Root.Add('summary', SummaryToJson(Outcome.Summary));
+    Leaks := TJSONObject.Create;
+    Leaks.Add('unfreedBlocks', Outcome.UnfreedBlocks);
+    Root.Add('leaks', Leaks);
+    WriteEvent(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TTestStreamReporter.NothingToRun;
+begin
+  // Nothing to compile, but the stream keeps its shape: build first, summary last
+  WriteBuildEvent(True, 0, TJSONArray.Create);
+  WriteFinal(True, Default(TProjectCompileResult), False, EmptyOutcome(True, 0));
+end;
+
+procedure TTestStreamReporter.BuildFinished;
+begin
+  WriteBuildEvent(Run.BuildRes.Compile.Success, Run.BuildRes.Compile.DurationMs,
+    DiagnosticsToJson(Run.BuildRes.Compile.ParsedOutput.Diagnostics));
+end;
+
+{ TTestCommand }
+
+constructor TTestCommand.Create;
+var
+  Flag: TFlagSpec;
+begin
+  inherited Create('test', 'Discover, compile and run fpcunit tests');
+  Group := 'Project commands';
+  Description :=
+    'Test units are Free Pascal units whose file name ends in `_test.pas`, `_test.pp`, `.test.pas` or ' +
+    '`.test.pp` and live next to the unit they test. They register their `TTestCase` classes with ' +
+    '`RegisterTest` in the initialization section.'#10#10 +
+    'Test ids are `<unit>.<Class>.<Method>` (case-insensitive). A filter matches a full id or a prefix ' +
+    'at a `.` boundary; `*` is a wildcard. Multiple filters are OR-ed.';
+  Examples :=
+    '```'#10 +
+    'nik test'#10 +
+    'nik test nik.pkg.semver.test'#10 +
+    'nik test "*.TSemVerTests.TestCaret*" --json'#10 +
+    'nik test --list --json'#10 +
+    '```';
+  AddArgument('filter', 'Test id, prefix or wildcard pattern (all tests when omitted)', False, True);
+  Flag := StringFlag('profile', 'p', 'name', 'Build with the named profile from nik.yaml');
+  Flag.Default := 'debug';
+  AddFlag(Flag);
+  AddFlag(ManifestFlag);
+  AddFlag(BoolFlag('list', #0, 'List discovered tests without compiling (static scan)'));
+  AddFlag(BoolFlag('no-run', #0, 'Compile the test runner only'));
+  AddFlag(BoolFlag('clean', #0, 'Clean the test build cache (.nik/cache) and force a rebuild'));
+  AddFlag(StringFlag('build-version', #0, 'version',
+    'Use this version instead of ''version'' from nik.yaml (feeds the generated unit nikmanifest)'));
+  AddFlag(BoolFlag('locked', #0, 'Require nik.lock to be up to date without modifying it'));
+  AddFlag(BoolFlag('offline', #0, 'Use only locally installed SDKs and cached packages'));
+  AddFlag(IntegerFlag('timeout', #0, 'seconds',
+    'Stop the test process after this many seconds and report the running test as an error (default: no limit)'));
+  AddFlag(BoolFlag('verbose', 'v', 'Show the compiler invocation and full test output'));
+  AddFlag(JsonFlag);
+  AddFlag(BoolFlag('json-stream', #0, 'Output NDJSON events while the tests run (IDE integration)'));
+end;
+
+function TTestCommand.CreateReporter(Context: TCommandContext): TReporter;
+var
+  Json, Stream: Boolean;
+begin
+  Json := Context.FlagBool('json');
+  Stream := Context.FlagBool('json-stream');
+  // ReadOptions rejects both combinations: --json with --json-stream as a JSON error, --json-stream with
+  // --list as a text error.
+  if Json and Stream then
+    Result := TJsonReporter.Create
+  else if Stream and Context.FlagBool('list') then
+    Result := TReporter.Create
+  else if Stream then
+    Result := TTestStreamReporter.Create
+  else if Json then
+    Result := TTestJsonReporter.Create
+  else
+    Result := TTestTextReporter.Create;
+end;
+
+function TTestCommand.Output: TTestReporter;
+begin
+  Result := Reporter as TTestReporter;
+end;
+
+procedure TTestCommand.ReadOptions(Context: TCommandContext);
+var
+  I, TimeoutSeconds: Integer;
+begin
+  FFilters := nil;
   for I := 0 to High(Context.Args) do
-    AppendStr(Filters, Context.Args[I]);
+    AppendStr(FFilters, Context.Args[I]);
   TimeoutSeconds := 0;
-  TimedOut := False;
   if Context.FlagIsSet('timeout') then
   begin
     TimeoutSeconds := Context.FlagInteger('timeout');
@@ -642,308 +972,209 @@ begin
         [Context.FlagString('timeout')]), 2);
   end;
 
-  if FlagJson and FlagStream then
+  if Context.FlagBool('json') and Context.FlagBool('json-stream') then
     raise ENikError.CreateWithCode('Options --json and --json-stream cannot be combined.', 2);
-  if FlagStream and FlagList then
+  if Context.FlagBool('json-stream') and Context.FlagBool('list') then
     raise ENikError.CreateWithCode('Option --json-stream cannot be combined with --list (use --list --json).', 2);
 
-  if FlagStream then
-    Mode := tomStream
-  else if FlagJson then
-    Mode := tomJson
+  Output.Run.TimeoutSeconds := TimeoutSeconds;
+  Output.Run.Verbose := Context.FlagBool('verbose');
+  if Context.FlagString('profile') <> '' then
+    Output.Run.Profile := Context.FlagString('profile')
   else
-    Mode := tomHuman;
-
-  if ExplicitProfile <> '' then
-    Profile := ExplicitProfile
-  else
-    Profile := 'debug';
-
-  StartTick := GetTickCount64;
-  Disc := Default(TTestDiscoveryResult);
-  BuildRes := Default(TProjectCompileResult);
-
-  try
-    try
-      LoadDiscovery;
-
-      if FlagList then
-      begin
-        EmitList;
-        Exit(0);
-      end;
-
-      if Length(Selected) = 0 then
-      begin
-        if Length(Filters) > 0 then
-          raise ENikError.CreateWithCode('No tests match the given filter.', 2);
-        if Mode = tomHuman then
-        begin
-          for K := 0 to High(Disc.Warnings) do
-            WriteWarn(FormatWarning(Disc.Warnings[K]));
-        end
-        else if Mode = tomStream then
-        begin
-          TotalMs := Int64(GetTickCount64 - StartTick);
-          Summary := Default(TTestSummary);
-          // Nothing to compile, but the stream keeps its shape: build first, summary last
-          EmitStreamBuildEvent(True, 0, TJSONArray.Create);
-          EmitFinalJson(True, EmptyRes, False, Summary, True, 0, False, 0, '');
-        end
-        else
-        begin
-          TotalMs := Int64(GetTickCount64 - StartTick);
-          Summary := Default(TTestSummary);
-          // Need project info without SDK for the empty report
-          BuildRes.Manifest := TestManifest;
-          EmitFinalJson(True, EmptyRes, False, Summary, True, 0, False, 0, '');
-        end;
-        Exit(0);
-      end;
-
-      for K := 0 to High(Disc.Warnings) do
-        if Mode = tomHuman then
-          WriteWarn(FormatWarning(Disc.Warnings[K]));
-
-      // Phase 2: generated runner + compile
-      Runner := GenerateTestRunner(TestManifest.ProjectDir, Profile, Disc.Units);
-      ExtraDirs := TestRunnerUnitDirs(Runner.RunnerDir, Disc.Units);
-
-      TargetOpts := Default(TProjectTargetOptions);
-      TargetOpts.Role := ptrTestRunner;
-      TargetOpts.ManifestOverride := ManifestOverride;
-      TargetOpts.ProfileName := Profile;
-      TargetOpts.EntryOverride := Runner.ProgramPath;
-      TargetOpts.ExtraUnitPaths := ExtraDirs;
-      TargetOpts.Clean := FlagClean;
-      TargetOpts.BuildVersion := BuildVersion;
-      TargetOpts.Locked := FlagLocked;
-      TargetOpts.Offline := FlagOffline;
-      TargetOpts.AutoInstallSdk := not FlagOffline;
-      TargetOpts.QuietSdkInstall := (Mode <> tomHuman);
-
-      Prepared := PrepareProjectTarget(TargetOpts, SdkAutoInstalled);
-      GenerateTestRunnerResource(Prepared.Sdk, Runner.RunnerDir);
-      if Prepared.SdkPinWarning <> '' then
-      begin
-        AddManifestWarning(Disc, Prepared.Manifest.ManifestPath, Prepared.SdkPinWarning);
-        if Mode = tomHuman then
-          WriteWarn(Prepared.SdkPinWarning);
-      end;
-
-      if Mode = tomHuman then
-      begin
-        WriteStep(Format('Testing %s [%s] (FPC %s, %s)...',
-          [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
-           Prepared.Sdk.Manifest.FpcVersion, Prepared.Sdk.Manifest.TargetTriplet]));
-        if FlagVerbose then
-        begin
-          WriteLn(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
-          WriteLn(StyleMuted('    SDK      : ' + Prepared.Sdk.Manifest.SdkId));
-          WriteLn(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
-        end;
-      end;
-
-      BuildRes := ExecuteProjectTarget(Prepared);
-
-      if Mode = tomStream then
-        EmitStreamBuildEvent(BuildRes.Compile.Success, BuildRes.Compile.DurationMs,
-          DiagnosticsToJson(BuildRes.Compile.ParsedOutput.Diagnostics));
-
-      if not BuildRes.Compile.Success then
-      begin
-        TotalMs := Int64(GetTickCount64 - StartTick);
-        Summary := Default(TTestSummary);
-        if Mode = tomHuman then
-        begin
-          PrintBuildDiagnostics(BuildRes.Compile.ParsedOutput, BuildRes.Compile.RawCompilerOutput);
-          raise ENikError.CreateWithCode(
-            Format('Test build failed for ''%s'' [%s] (%d error(s)).',
-              [BuildRes.Manifest.ProjectName, BuildRes.Manifest.ProfileName,
-               BuildRes.Compile.ParsedOutput.ErrorCount]),
-            BuildRes.Compile.ExitCode);
-        end;
-        Collector := nil;
-        EmitFinalJson(False, BuildRes, True, Summary, False, BuildRes.Compile.ExitCode, False, 0, '');
-        Exit(BuildRes.Compile.ExitCode);
-      end;
-
-      if FlagNoRun then
-      begin
-        TotalMs := Int64(GetTickCount64 - StartTick);
-        Summary := Default(TTestSummary);
-        if Mode = tomHuman then
-          WriteSuccess(Format('Built test runner %s (%s)',
-            [BuildRes.Compile.Spec.OutputBinaryPath, FormatDuration(BuildRes.Compile.DurationMs)]))
-        else
-        begin
-          Collector := TTestRunCollector.Create(Disc.Units);
-          try
-            EmitFinalJson(True, BuildRes, True, Collector.Summary, True, 0, False, 0, '');
-          finally
-            FreeAndNil(Collector);
-          end;
-        end;
-        Exit(0);
-      end;
-
-      // Run
-      Collector := TTestRunCollector.Create(Disc.Units);
-      if Length(Filters) > 0 then
-        Collector.RestrictTo(SelectedIds);
-      Reporter := TTestRunReporter.Create(Mode, FlagVerbose, SourceUnitsOf(Disc), Collector);
-      Parser := TTestProtocolParser.Create(@Reporter.OnEvent);
-
-      if Length(Filters) > 0 then
-      begin
-        WriteRunnerIdsFile(Runner.IdsFilePath, SelectedIds);
-        try
-          RunExit := RunTestBinary(BuildRes.Compile.Spec.OutputBinaryPath,
-            BuildRes.Manifest.ProjectDir, Runner.IdsFilePath, Parser, TimeoutSeconds, TimedOut);
-        finally
-          DeleteFile(Runner.IdsFilePath);
-        end;
-      end
-      else
-        RunExit := RunTestBinary(BuildRes.Compile.Spec.OutputBinaryPath,
-          BuildRes.Manifest.ProjectDir, '', Parser, TimeoutSeconds, TimedOut);
-
-      if Parser.CurrentId <> '' then
-      begin
-        // The test process died or was stopped while a test was running: report it like any other error event
-        CrashEvent := Default(TTestEvent);
-        CrashEvent.Kind := tekFail;
-        CrashEvent.Id := Parser.CurrentId;
-        CrashEvent.FailKind := 'error';
-        if TimedOut then
-          CrashEvent.Message := Format('Test timed out: the test process was still running after %d s ' +
-            '(--timeout) and was terminated.', [TimeoutSeconds])
-        else
-          CrashEvent.Message := Format('Test process terminated unexpectedly (exit code %d).', [RunExit]);
-        Reporter.OnEvent(CrashEvent);
-      end
-      else if TimedOut then
-      begin
-        // Stopped outside of any test (unit initialization, between tests): runner output names the cause
-        CrashEvent := Default(TTestEvent);
-        CrashEvent.Kind := tekOutput;
-        CrashEvent.Text := Format('nik: the test process was still running after %d s (--timeout) and was ' +
-          'terminated.', [TimeoutSeconds]) + LineEnding;
-        Reporter.OnEvent(CrashEvent);
-      end;
-
-      // The collector only holds the selected tests, so every 'notrun' item was expected to run
-      UnfreedBlocks := Parser.UnfreedBlocks;
-      HeapReport := Parser.HeapReport;
-      LeakFail := Parser.HasHeapReport and (UnfreedBlocks > 0) and (Parser.CurrentId = '');
-      Summary := Collector.Summary;
-
-      RunOk := (Summary.Failed = 0) and (Summary.Errors = 0) and (Summary.NotRun = 0) and
-        (not LeakFail) and (Parser.CurrentId = '') and (RunExit = 0) and (not TimedOut);
-
-      if RunOk then
-        ExitCodeOut := 0
-      else
-        ExitCodeOut := 1;
-      TotalMs := Int64(GetTickCount64 - StartTick);
-
-      if Mode = tomHuman then
-      begin
-        for K := 0 to High(Collector.Items) do
-          if (Collector.Items[K].Status in [tstFailed, tstError]) and
-             (Trim(Collector.Items[K].Output) <> '') and (not FlagVerbose) then
-          begin
-            WriteLn(StyleMuted('--- output of ' + Collector.Items[K].Id + ' ---'));
-            Write(Collector.Items[K].Output);
-          end;
-        // Output outside of any test explains failures such as exceptions in finalization sections
-        if (not RunOk) and (not FlagVerbose) and (Trim(Collector.RunnerOutput) <> '') then
-        begin
-          WriteLn(StyleMuted('--- test runner output ---'));
-          Write(Collector.RunnerOutput);
-        end;
-        if LeakFail then
-        begin
-          WriteLn(StdErr, StyleError(Format('Memory leak detected: %d unfreed memory block(s).', [UnfreedBlocks])));
-          WriteLn(StdErr, TrimRight(HeapReport));
-        end;
-        if Summary.NotRun > 0 then
-          WriteWarn(Format('%d test(s) did not run.', [Summary.NotRun]));
-        if RunOk then
-          WriteSuccess(Format('%d test(s) passed%s (%s)', [Summary.Passed,
-            IfThen(Summary.Ignored > 0, Format(', %d skipped', [Summary.Ignored]), ''), FormatDuration(TotalMs)]))
-        else
-          raise ENikError.CreateWithCode(
-            Format('%d of %d test(s) failed%s%s%s%s (%s)',
-              [Summary.Failed + Summary.Errors, Summary.Total,
-               IfThen(Summary.NotRun > 0, Format(', %d did not run', [Summary.NotRun]), ''),
-               IfThen(LeakFail, ', memory leak detected', ''),
-               IfThen(TimedOut, Format(', test runner timed out after %d s', [TimeoutSeconds]), ''),
-               IfThen((RunExit <> 0) and (Parser.CurrentId = '') and (not TimedOut),
-                 Format(', test runner exited with code %d', [RunExit]), ''),
-               FormatDuration(TotalMs)]),
-            1);
-      end
-      else
-        EmitFinalJson(True, BuildRes, True, Summary, RunOk, ExitCodeOut, LeakFail, UnfreedBlocks, HeapReport);
-
-      Result := ExitCodeOut;
-    except
-      on E: ENikError do
-      begin
-        if Mode <> tomHuman then
-        begin
-          EmitPreflightError(Mode, E.Message, E.ExitCode, SdkAutoInstalled);
-          Exit(E.ExitCode);
-        end;
-        raise;
-      end;
-    end;
-  finally
-    Parser.Free;
-    Reporter.Free;
-    Collector.Free;
-  end;
+    Output.Run.Profile := 'debug';
 end;
 
-procedure AddTestCommand(Root: TCommand);
+procedure TTestCommand.LoadDiscovery(Context: TCommandContext);
 var
-  Command: TCommand;
-  Flag: TFlagSpec;
+  K: Integer;
+  ManifestFile, HostCpu, HostOs: string;
+  Parsed: TParsedManifest;
+  BaseManifest: TResolvedManifest;
+  Roots: TStringArray;
+  AllItems, Selected: TTestResultItemArray;
+  State: TTestRun;
 begin
-  Command := Root.AddCommand(TCommand.Create('test', 'Discover, compile and run fpcunit tests'));
-  Command.Group := 'Project commands';
-  Command.Description :=
-    'Test units are Free Pascal units whose file name ends in `_test.pas`, `_test.pp`, `.test.pas` or ' +
-    '`.test.pp` and live next to the unit they test. They register their `TTestCase` classes with ' +
-    '`RegisterTest` in the initialization section.'#10#10 +
-    'Test ids are `<unit>.<Class>.<Method>` (case-insensitive). A filter matches a full id or a prefix ' +
-    'at a `.` boundary; `*` is a wildcard. Multiple filters are OR-ed.';
-  Command.Examples :=
-    '```'#10 +
-    'nik test'#10 +
-    'nik test nik.pkg.semver.test'#10 +
-    'nik test "*.TSemVerTests.TestCaret*" --json'#10 +
-    'nik test --list --json'#10 +
-    '```';
-  Command.AddArgument('filter', 'Test id, prefix or wildcard pattern (all tests when omitted)', False, True);
-  Flag := StringFlag('profile', 'p', 'name', 'Build with the named profile from nik.yaml');
-  Flag.Default := 'debug';
-  Command.AddFlag(Flag);
-  Command.AddFlag(ManifestFlag);
-  Command.AddFlag(BoolFlag('list', #0, 'List discovered tests without compiling (static scan)'));
-  Command.AddFlag(BoolFlag('no-run', #0, 'Compile the test runner only'));
-  Command.AddFlag(BoolFlag('clean', #0, 'Clean the test build cache (.nik/cache) and force a rebuild'));
-  Command.AddFlag(StringFlag('build-version', #0, 'version',
-    'Use this version instead of ''version'' from nik.yaml (feeds the generated unit nikmanifest)'));
-  Command.AddFlag(BoolFlag('locked', #0, 'Require nik.lock to be up to date without modifying it'));
-  Command.AddFlag(BoolFlag('offline', #0, 'Use only locally installed SDKs and cached packages'));
-  Command.AddFlag(IntegerFlag('timeout', #0, 'seconds',
-    'Stop the test process after this many seconds and report the running test as an error (default: no limit)'));
-  Command.AddFlag(BoolFlag('verbose', 'v', 'Show the compiler invocation and full test output'));
-  Command.AddFlag(JsonFlag);
-  Command.AddFlag(BoolFlag('json-stream', #0, 'Output NDJSON events while the tests run (IDE integration)'));
-  Command.Handler := @TestHandler;
+  State := Output.Run;
+  ManifestFile := FindManifestFile(Context.FlagString('manifest'));
+  Parsed := LoadManifestFile(ManifestFile);
+  SplitTripletSpec(ResolveEffectiveTargetSpec(Parsed, State.Profile, True), HostCpu, HostOs);
+  State.TestManifest := ResolveManifestConfig(Parsed, State.Profile, HostCpu, HostOs, True, False, False);
+  BaseManifest := ResolveManifestConfig(Parsed, State.Profile, HostCpu, HostOs, False, False, False);
+
+  Roots := TestDiscoveryRoots(State.TestManifest.ProjectDir, BaseManifest.Entry, State.TestManifest.UnitPaths);
+  State.Disc := DiscoverTestUnits(State.TestManifest.ProjectDir, Roots);
+  AllItems := CollectDiscoveredTests(State.Disc.Units);
+  if (Length(AllItems) = 0) and (Length(FFilters) = 0) then
+    State.AddManifestWarning(State.TestManifest.ManifestPath,
+      NoTestsFoundMessage(State.TestManifest.ProjectDir, State.Disc));
+
+  Selected := nil;
+  FSelectedIds := nil;
+  for K := 0 to High(AllItems) do
+    if TestIdMatchesAnyFilter(AllItems[K].Id, FFilters) then
+    begin
+      SetLength(Selected, Length(Selected) + 1);
+      Selected[High(Selected)] := AllItems[K];
+      AppendStr(FSelectedIds, AllItems[K].Id);
+    end;
+  State.Selected := Selected;
+end;
+
+procedure TTestCommand.BuildRunner(Context: TCommandContext; out Runner: TGeneratedRunner);
+var
+  State: TTestRun;
+  TargetOpts: TProjectTargetOptions;
+  Prepared: TPreparedProjectTarget;
+  SdkInstalled: Boolean;
+begin
+  State := Output.Run;
+  Runner := GenerateTestRunner(State.TestManifest.ProjectDir, State.Profile, State.Disc.Units);
+
+  TargetOpts := Default(TProjectTargetOptions);
+  TargetOpts.Role := ptrTestRunner;
+  TargetOpts.ManifestOverride := Context.FlagString('manifest');
+  TargetOpts.ProfileName := State.Profile;
+  TargetOpts.EntryOverride := Runner.ProgramPath;
+  TargetOpts.ExtraUnitPaths := TestRunnerUnitDirs(Runner.RunnerDir, State.Disc.Units);
+  TargetOpts.Clean := Context.FlagBool('clean');
+  TargetOpts.BuildVersion := Context.FlagString('build-version');
+  TargetOpts.Locked := Context.FlagBool('locked');
+  TargetOpts.Offline := Context.FlagBool('offline');
+  TargetOpts.AutoInstallSdk := not TargetOpts.Offline;
+  TargetOpts.QuietSdkInstall := Output.IsJson;
+
+  SdkInstalled := False;
+  try
+    Prepared := PrepareProjectTarget(TargetOpts, SdkInstalled);
+  finally
+    State.SdkInstalled := SdkInstalled;
+  end;
+  GenerateTestRunnerResource(Prepared.Sdk, Runner.RunnerDir);
+  if Prepared.SdkPinWarning <> '' then
+  begin
+    State.AddManifestWarning(Prepared.Manifest.ManifestPath, Prepared.SdkPinWarning);
+    Output.Warning(Prepared.SdkPinWarning);
+  end;
+
+  Output.BuildStarting(Prepared);
+  State.BuildRes := ExecuteProjectTarget(Prepared);
+  Output.BuildFinished;
+end;
+
+function TTestCommand.RunTests(const Runner: TGeneratedRunner): Integer;
+var
+  State: TTestRun;
+  Parser: TTestProtocolParser;
+  Events: TTestReporter;
+  CrashEvent: TTestEvent;
+  Outcome: TTestOutcome;
+  BinaryPath, ProjectDir: string;
+begin
+  State := Output.Run;
+  State.Collector := TTestRunCollector.Create(State.Disc.Units);
+  if Length(FFilters) > 0 then
+    State.Collector.RestrictTo(FSelectedIds);
+  BinaryPath := State.BuildRes.Compile.Spec.OutputBinaryPath;
+  ProjectDir := State.BuildRes.Manifest.ProjectDir;
+  Outcome := Default(TTestOutcome);
+
+  Events := Output;
+  Parser := TTestProtocolParser.Create(@Events.OnEvent);
+  try
+    if Length(FFilters) > 0 then
+    begin
+      WriteRunnerIdsFile(Runner.IdsFilePath, FSelectedIds);
+      try
+        Outcome.RunExit := RunTestBinary(BinaryPath, ProjectDir, Runner.IdsFilePath, Parser,
+          State.TimeoutSeconds, Outcome.TimedOut);
+      finally
+        DeleteFile(Runner.IdsFilePath);
+      end;
+    end
+    else
+      Outcome.RunExit := RunTestBinary(BinaryPath, ProjectDir, '', Parser, State.TimeoutSeconds, Outcome.TimedOut);
+
+    Outcome.Crashed := Parser.CurrentId <> '';
+    if Outcome.Crashed then
+    begin
+      // The test process died or was stopped while a test was running: report it like any other error event
+      CrashEvent := Default(TTestEvent);
+      CrashEvent.Kind := tekFail;
+      CrashEvent.Id := Parser.CurrentId;
+      CrashEvent.FailKind := 'error';
+      if Outcome.TimedOut then
+        CrashEvent.Message := Format('Test timed out: the test process was still running after %d s ' +
+          '(--timeout) and was terminated.', [State.TimeoutSeconds])
+      else
+        CrashEvent.Message := Format('Test process terminated unexpectedly (exit code %d).', [Outcome.RunExit]);
+      Output.OnEvent(CrashEvent);
+    end
+    else if Outcome.TimedOut then
+    begin
+      // Stopped outside of any test (unit initialization, between tests): runner output names the cause
+      CrashEvent := Default(TTestEvent);
+      CrashEvent.Kind := tekOutput;
+      CrashEvent.Text := Format('nik: the test process was still running after %d s (--timeout) and was ' +
+        'terminated.', [State.TimeoutSeconds]) + LineEnding;
+      Output.OnEvent(CrashEvent);
+    end;
+
+    // The collector only holds the selected tests, so every 'notrun' item was expected to run
+    Outcome.UnfreedBlocks := Parser.UnfreedBlocks;
+    Outcome.HeapReport := Parser.HeapReport;
+    Outcome.LeakFail := Parser.HasHeapReport and (Outcome.UnfreedBlocks > 0) and (not Outcome.Crashed);
+  finally
+    Parser.Free;
+  end;
+
+  Outcome.Summary := State.Collector.Summary;
+  Outcome.Success := (Outcome.Summary.Failed = 0) and (Outcome.Summary.Errors = 0) and
+    (Outcome.Summary.NotRun = 0) and (not Outcome.LeakFail) and (not Outcome.Crashed) and
+    (Outcome.RunExit = 0) and (not Outcome.TimedOut);
+  if Outcome.Success then
+    Outcome.ExitCode := 0
+  else
+    Outcome.ExitCode := 1;
+
+  Output.RunFinished(Outcome);
+  Result := Outcome.ExitCode;
+end;
+
+function TTestCommand.Execute(Context: TCommandContext): Integer;
+var
+  Runner: TGeneratedRunner;
+begin
+  ReadOptions(Context);
+  Output.Run.StartTick := GetTickCount64;
+
+  LoadDiscovery(Context);
+  if Context.FlagBool('list') then
+  begin
+    Output.Listed;
+    Exit(0);
+  end;
+
+  if Length(Output.Run.Selected) = 0 then
+  begin
+    if Length(FFilters) > 0 then
+      raise ENikError.CreateWithCode('No tests match the given filter.', 2);
+    Output.NothingToRun;
+    Exit(0);
+  end;
+
+  Output.Discovered;
+  BuildRunner(Context, Runner);
+  if not Output.Run.BuildRes.Compile.Success then
+    Exit(Output.BuildFailed);
+
+  if Context.FlagBool('no-run') then
+  begin
+    Output.RunnerBuilt;
+    Exit(0);
+  end;
+
+  Result := RunTests(Runner);
 end;
 
 end.

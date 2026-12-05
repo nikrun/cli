@@ -31,7 +31,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    AddDapCommand(Root);
+    Root.AddCommand(TDapCommand.Create);
     DapCmd := Root.FindChild('dap');
     AssertNotNull(DapCmd);
     AssertTrue('the handler is set', Assigned(DapCmd.Handler));
@@ -54,7 +54,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    AddDapCommand(Root);
+    Root.AddCommand(TDapCommand.Create);
     Parsed := ParseArgs(Root, ['dap', '--stdio']);
     try
       AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
@@ -85,7 +85,7 @@ begin
   Result := '';
   Root := TCommand.Create('nik', '');
   try
-    AddDapCommand(Root);
+    Root.AddCommand(TDapCommand.Create);
     Parsed := ParseArgs(Root, ['dap', '--socket', Port]);
     try
       AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);

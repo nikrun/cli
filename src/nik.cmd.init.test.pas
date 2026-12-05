@@ -3,13 +3,13 @@ unit nik.cmd.init.test;
 {$mode objfpc}{$H+}
 
 { fpcunit tests for the pure parts of `nik init`: starter identifiers, the generated nik.yaml (read back
-  with the manifest reader), the starter source and the command line. Creating projects on disk is
-  covered by test.ps1. }
+  with the manifest reader), the starter source, the command line and the JSON result of a run against a
+  fake nikrun home. Templates on disk are covered by test.ps1. }
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry;
+  SysUtils, fpcunit, testregistry, fpjson;
 
 type
   TInitStarterTests = class(TTestCase)
@@ -32,11 +32,25 @@ type
     procedure TestCommandLine;
   end;
 
+  { Runs 'nik init --json' against a nikrun home with one fake SDK. }
+  TInitCommandRunTests = class(TTestCase)
+  private
+    FRoot: string;
+    function RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestProgramJson;
+    procedure TestPackageJson;
+    procedure TestExistingManifestIsAJsonError;
+  end;
+
 implementation
 
 uses
   Pascaline.Cli.Command, Pascaline.Cli.Parser,
-  nik.types, nik.manifest.types, nik.manifest.io, nik.cmd.init, nik.testkit;
+  nik.types, nik.paths, nik.fs, nik.manifest.types, nik.manifest.io, nik.cmd.init, nik.testkit;
 
 procedure TInitStarterTests.TestStarterIdentifiers;
 begin
@@ -260,7 +274,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    AddInitCommand(Root);
+    Root.AddCommand(TInitCommand.Create);
     Parsed := ParseArgs(Root, ['init', 'my-lib', '--library', '--fpc', '3.2.2', '-f']);
     try
       AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
@@ -284,8 +298,101 @@ begin
   end;
 end;
 
+{ TInitCommandRunTests }
+
+procedure TInitCommandRunTests.SetUp;
+begin
+  FRoot := UniqueTempDir('nik-unit-cmd-init-run');
+  WriteFakeSdk(JoinPath(FRoot, 'home'), '3.2.2');
+  SetNikrunHomeOverride(JoinPath(FRoot, 'home'));
+end;
+
+procedure TInitCommandRunTests.TearDown;
+begin
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+function TInitCommandRunTests.RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+var
+  Root: TCommand;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TInitCommand.Create);
+    Result := RunCommandJson(Root, Args, ExitCode);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TInitCommandRunTests.TestProgramJson;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+  Dir: string;
+begin
+  Dir := JoinPath(FRoot, 'my-app');
+  Obj := RunJson(['init', Dir, '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Obj.Booleans['success']);
+    AssertEquals(Dir, Obj.Strings['projectDir']);
+    AssertEquals(JoinPath(Dir, 'nik.yaml'), Obj.Strings['manifestPath']);
+    AssertEquals('program', Obj.Strings['kind']);
+    AssertEquals('my-app', Obj.Strings['name']);
+    AssertEquals('the installed SDK', '3.2.2', Obj.Strings['fpcVersion']);
+    AssertFalse(Obj.Booleans['usedTemplate']);
+    AssertTrue(Obj.Nulls['templatePath']);
+    AssertEquals('starter, .gitignore, nik.yaml', 3, Obj.Arrays['createdFiles'].Count);
+    AssertEquals(JoinPath(Dir, 'nik.yaml'), Obj.Arrays['createdFiles'].Strings[2]);
+  finally
+    Obj.Free;
+  end;
+  AssertTrue(FileExists(JoinPath(Dir, 'nik.yaml')));
+  AssertTrue(FileExists(JoinPath(JoinPath(Dir, 'src'), 'main.pas')));
+end;
+
+procedure TInitCommandRunTests.TestPackageJson;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Obj := RunJson(['init', JoinPath(FRoot, 'units'), '--pkg', '--fpc', '3.3.1', '--name', 'acme-units', '--json'],
+    ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertEquals('package', Obj.Strings['kind']);
+    AssertEquals('acme-units', Obj.Strings['name']);
+    AssertEquals('--fpc', '3.3.1', Obj.Strings['fpcVersion']);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TInitCommandRunTests.TestExistingManifestIsAJsonError;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+  Dir: string;
+begin
+  Dir := JoinPath(FRoot, 'twice');
+  RunJson(['init', Dir, '--json'], ExitCode).Free;
+  AssertEquals(0, ExitCode);
+  Obj := RunJson(['init', Dir, '--json'], ExitCode);
+  try
+    AssertTrue('fails', ExitCode <> 0);
+    AssertFalse(Obj.Booleans['success']);
+    AssertEquals(ExitCode, Obj.Integers['exitCode']);
+    AssertTrue(Obj.Strings['error'], Pos('already exists', Obj.Strings['error']) > 0);
+  finally
+    Obj.Free;
+  end;
+end;
+
 initialization
   RegisterTest(TInitStarterTests);
   RegisterTest(TInitManifestTests);
   RegisterTest(TInitCommandTests);
+  RegisterTest(TInitCommandRunTests);
 end.

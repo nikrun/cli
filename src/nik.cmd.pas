@@ -1,0 +1,167 @@
+unit nik.cmd;
+
+{$mode objfpc}{$H+}
+
+{ The base classes of the nik commands.
+
+  A command is a node of the Pascaline command tree that runs itself: TReportingCommand derives from TCommand,
+  Pascaline calls one shared handler, and that hands the context to the node's Run. Run is a template
+  method: it creates the reporter of the command, calls Execute and hands an error that ends the command
+  to the reporter.
+
+  What a command reports goes through a reporter derived from TReporter. A command derives its own
+  reporter with the methods it needs, in a text variant for people on the terminal and a JSON variant
+  for --json. }
+
+interface
+
+uses
+  SysUtils, fpjson, Pascaline.Cli.Command, nik.types;
+
+type
+  { Writes what a command reports. The base reports no results of its own, only errors. }
+  TReporter = class
+  private
+    FContext: TCommandContext;
+  protected
+    { The object the JSON variant writes for an error: success, exitCode and error. Subclasses add their
+      own fields. The caller frees it. }
+    function ErrorToJson(Error: ENikError): TJSONObject; virtual;
+    { Writes a JSON result to the output of the context (stdout, or a buffer in tests). }
+    procedure WriteJsonObject(Data: TJSONObject);
+  public
+    { True for the JSON variant: messages for people are left out. }
+    function IsJson: Boolean; virtual;
+    { Reports an error that ends the command and returns True. The text variant returns False and
+      leaves the error to nik's own error report ("error: <message>" on stderr). }
+    function ReportError(Error: ENikError): Boolean; virtual;
+    { The context of the run the reporter belongs to; set by TReportingCommand.Run. }
+    property Context: TCommandContext read FContext write FContext;
+  end;
+
+  { The JSON variant of the default reporter. }
+  TJsonReporter = class(TReporter)
+  public
+    function IsJson: Boolean; override;
+  end;
+
+  { A command of nik. Subclasses set up their flags, arguments and help in the constructor and do their
+    work in Execute. }
+  TReportingCommand = class(TCommand)
+  private
+    FReporter: TReporter;
+  protected
+    { The reporter for one run, owned by Run. The default reports only errors, as JSON when --json was
+      given. }
+    function CreateReporter(Context: TCommandContext): TReporter; virtual;
+    { Does the work of the command and returns its exit code. }
+    function Execute(Context: TCommandContext): Integer; virtual; abstract;
+    { True when the command has a --json flag and it was given. }
+    function JsonRequested(Context: TCommandContext): Boolean;
+    { The reporter of the current run (nil outside Run). }
+    property Reporter: TReporter read FReporter;
+  public
+    constructor Create(const CommandName, CommandSummary: string);
+    { Runs the command: creates the reporter, calls Execute and reports an ENikError through the
+      reporter. An error the reporter leaves alone is raised again for nik's own error report. }
+    function Run(Context: TCommandContext): Integer;
+  end;
+
+implementation
+
+uses
+  nik.term;
+
+{ The handler of every TReportingCommand: the parsed command is the node itself. }
+function RunReportingCommand(Context: TCommandContext): Integer;
+begin
+  Result := (Context.Command as TReportingCommand).Run(Context);
+end;
+
+{ TReporter }
+
+function TReporter.ErrorToJson(Error: ENikError): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('success', False);
+  Result.Add('exitCode', Error.ExitCode);
+  Result.Add('error', Error.Message);
+end;
+
+procedure TReporter.WriteJsonObject(Data: TJSONObject);
+begin
+  FinishProgress;
+  FContext.WriteLine(FormatJsonOutput(Data));
+end;
+
+function TReporter.IsJson: Boolean;
+begin
+  Result := False;
+end;
+
+function TReporter.ReportError(Error: ENikError): Boolean;
+var
+  Data: TJSONObject;
+begin
+  Result := IsJson;
+  if not Result then
+    Exit;
+  Data := ErrorToJson(Error);
+  try
+    WriteJsonObject(Data);
+  finally
+    Data.Free;
+  end;
+end;
+
+{ TJsonReporter }
+
+function TJsonReporter.IsJson: Boolean;
+begin
+  Result := True;
+end;
+
+{ TReportingCommand }
+
+constructor TReportingCommand.Create(const CommandName, CommandSummary: string);
+begin
+  inherited Create(CommandName, CommandSummary);
+  Handler := @RunReportingCommand;
+end;
+
+function TReportingCommand.CreateReporter(Context: TCommandContext): TReporter;
+begin
+  if JsonRequested(Context) then
+    Result := TJsonReporter.Create
+  else
+    Result := TReporter.Create;
+end;
+
+function TReportingCommand.JsonRequested(Context: TCommandContext): Boolean;
+var
+  Flag: TFlagSpec;
+begin
+  Result := FindFlag('json', Flag) and Context.FlagBool('json');
+end;
+
+function TReportingCommand.Run(Context: TCommandContext): Integer;
+begin
+  FReporter := CreateReporter(Context);
+  try
+    FReporter.Context := Context;
+    try
+      Result := Execute(Context);
+    except
+      on E: ENikError do
+      begin
+        if not FReporter.ReportError(E) then
+          raise;
+        Result := E.ExitCode;
+      end;
+    end;
+  finally
+    FreeAndNil(FReporter);
+  end;
+end;
+
+end.

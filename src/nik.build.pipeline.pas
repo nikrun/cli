@@ -2,13 +2,13 @@ unit nik.build.pipeline;
 
 {$mode objfpc}{$H+}
 
-{ The part of 'nik build' and 'nik run' they have in common: the build flags and the SOURCE argument,
-  reading them back, and the build itself with its human and JSON output. }
+{ The part of 'nik build' and 'nik run' they have in common: TBuildPipelineCommand with the build flags, the
+  SOURCE argument and the build itself, and TBuildReporter with its text and JSON output. }
 
 interface
 
 uses
-  SysUtils, Classes, Pascaline.Cli.Command, nik.project;
+  SysUtils, Classes, fpjson, Pascaline.Cli.Command, nik.types, nik.compiler.diag, nik.cmd, nik.project;
 
 type
   TBuildPipelineOptions = record
@@ -16,21 +16,61 @@ type
     Source: string;     // optional: directory, nik.yaml, Pascal file or https:// URL
     Clean: Boolean;
     Verbose: Boolean;
-    Json: Boolean;
     Trust: Boolean;     // accept untrusted URL sources without prompting (run only)
     Quiet: Boolean;     // keep stdout free of nik messages (build progress goes away, details to stderr)
     ForRun: Boolean;    // binary will be executed afterwards (trust check, cache output)
     Target: TProjectTargetOptions;
   end;
 
-{ Shared by 'nik build' and 'nik run'. Returns the exit code; ABinaryPath is the built artifact. }
-function RunBuildPipeline(const AOpts: TBuildPipelineOptions; out ABinaryPath: string;
-  out AIsProgram: Boolean): Integer;
+  { What a build reports: progress and diagnostics for people, or one JSON object for --json. }
+  TBuildReporter = class(TReporter)
+  private
+    FSdkInstalled: Boolean;
+  public
+    { The build is prepared and about to start; Warnings come from preparing it. }
+    procedure Starting(const Prepared: TPreparedProjectTarget); virtual; abstract;
+    { Reports the finished build and returns the exit code. The text variant raises ENikError for a failed
+      build. }
+    function Finished(const Res: TProjectCompileResult; const Warnings: TStringArray): Integer; virtual; abstract;
+    { True when preparing the build installed the SDK. }
+    property SdkInstalled: Boolean read FSdkInstalled write FSdkInstalled;
+  end;
 
-{ The flags and the SOURCE argument 'nik build' and 'nik run' have in common, and reading them back. }
-procedure AddBuildFlags(Command: TCommand; const QuietText: string);
-procedure AddSourceArgument(Command: TCommand);
-function ReadBuildOptions(Context: TCommandContext): TBuildPipelineOptions;
+  { Progress on stdout, warnings and diagnostics on stderr. }
+  TBuildTextReporter = class(TBuildReporter)
+  private
+    FVerbose: Boolean;
+    FQuiet: Boolean;
+    procedure WriteDiagnostic(const Diag: TCompilerDiagnostic);
+  public
+    constructor Create(Verbose, Quiet: Boolean);
+    procedure Starting(const Prepared: TPreparedProjectTarget); override;
+    function Finished(const Res: TProjectCompileResult; const Warnings: TStringArray): Integer; override;
+  end;
+
+  { One JSON object on stdout: the build result, or an error with sdkInstalled and empty diagnostics. }
+  TBuildJsonReporter = class(TBuildReporter)
+  protected
+    function ErrorToJson(Error: ENikError): TJSONObject; override;
+  public
+    function IsJson: Boolean; override;
+    procedure Starting(const Prepared: TPreparedProjectTarget); override;
+    function Finished(const Res: TProjectCompileResult; const Warnings: TStringArray): Integer; override;
+  end;
+
+  { Base of 'nik build' and 'nik run': the SOURCE argument, the build flags and the build. }
+  TBuildPipelineCommand = class(TReportingCommand)
+  protected
+    function CreateReporter(Context: TCommandContext): TReporter; override;
+    { Builds and returns the exit code; BinaryPath is the built artifact. }
+    function RunBuildPipeline(const Opts: TBuildPipelineOptions; out BinaryPath: string;
+      out IsProgram: Boolean): Integer;
+  public
+    { Adds the SOURCE argument and the build flags; QuietText describes --quiet. }
+    constructor Create(const CommandName, CommandSummary, QuietText: string);
+    { The build options from the parsed command line. }
+    function ReadBuildOptions(Context: TCommandContext): TBuildPipelineOptions; virtual;
+  end;
 
 const
   SourceHelp =
@@ -42,176 +82,28 @@ const
     '`https://github.com/owner/repo/blob/main/app.pas` or `...repo@v1.2.0`';
 
 { The compiler call as `nik build --verbose` shows it: arguments with blanks or tabs in double quotes. }
-function FormatCommandLine(const AExe: string; const AArgs: TStringArray): string;
+function FormatCommandLine(const Exe: string; const Args: TStringArray): string;
 
 implementation
 
 uses
-  fpjson, nik.types, nik.term, nik.cli, nik.paths, nik.manifest.types, nik.compiler.types,
-  nik.compiler.diag, nik.source, nik.log;
+  nik.term, nik.cli, nik.paths, nik.log, nik.manifest.types, nik.compiler.types, nik.source;
 
-function QuoteArgIfNeeded(const AArg: string): string;
+function QuoteArgIfNeeded(const Arg: string): string;
 begin
-  if (Pos(' ', AArg) > 0) or (Pos(#9, AArg) > 0) then
-    Result := '"' + AArg + '"'
+  if (Pos(' ', Arg) > 0) or (Pos(#9, Arg) > 0) then
+    Result := '"' + Arg + '"'
   else
-    Result := AArg;
+    Result := Arg;
 end;
 
-function FormatCommandLine(const AExe: string; const AArgs: TStringArray): string;
+function FormatCommandLine(const Exe: string; const Args: TStringArray): string;
 var
   I: Integer;
 begin
-  Result := QuoteArgIfNeeded(AExe);
-  for I := 0 to High(AArgs) do
-    Result := Result + ' ' + QuoteArgIfNeeded(AArgs[I]);
-end;
-
-{$push}{$warn 6018 off}
-procedure PrintDiagnosticHuman(const ADiag: TCompilerDiagnostic; AToStdErr: Boolean = False);
-var
-  Loc, SevLabel, CodePart: string;
-begin
-  Loc := '';
-  if ADiag.FilePath <> '' then
-  begin
-    Loc := ADiag.FilePath;
-    if ADiag.Line > 0 then
-    begin
-      if ADiag.Column > 0 then
-        Loc := Format('%s(%d,%d): ', [ADiag.FilePath, ADiag.Line, ADiag.Column])
-      else
-        Loc := Format('%s(%d): ', [ADiag.FilePath, ADiag.Line]);
-    end
-    else
-      Loc := Loc + ': ';
-  end;
-
-  if ADiag.Code > 0 then
-    CodePart := Format(' [%d]', [ADiag.Code])
-  else
-    CodePart := '';
-
-  case ADiag.Severity of
-    dsFatal:
-      begin
-        SevLabel := StyleError('fatal' + CodePart + ':');
-        WriteLn(StdErr, '  ' + StyleStrong(Loc) + SevLabel + ' ' + ADiag.Message);
-      end;
-    dsError:
-      begin
-        SevLabel := StyleError('error' + CodePart + ':');
-        WriteLn(StdErr, '  ' + StyleStrong(Loc) + SevLabel + ' ' + ADiag.Message);
-      end;
-    dsWarning:
-      begin
-        SevLabel := StyleWarning('warning' + CodePart + ':');
-        WriteLn(StdErr, '  ' + Loc + SevLabel + ' ' + ADiag.Message);
-      end;
-    dsNote:
-      begin
-        SevLabel := StyleMuted('note' + CodePart + ':');
-        if AToStdErr then
-          WriteLn(StdErr, '  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(ADiag.Message))
-        else
-          WriteLn('  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(ADiag.Message));
-      end;
-    dsHint:
-      begin
-        SevLabel := StyleMuted('hint' + CodePart + ':');
-        if AToStdErr then
-          WriteLn(StdErr, '  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(ADiag.Message))
-        else
-          WriteLn('  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(ADiag.Message));
-      end;
-  else
-    raise ENikError.CreateFmt('Unsupported TDiagSeverity ordinal: %d', [Ord(ADiag.Severity)]);
-  end;
-end;
-{$pop}
-
-procedure EmitBuildResultJson(const ARes: TProjectCompileResult; const AWarnings: TStringArray);
-var
-  Root, ProjObj, ToolObj, OutObj, CountsObj, WarnObj: TJSONObject;
-  WarnArr: TJSONArray;
-  I: Integer;
-begin
-  Root := TJSONObject.Create;
-  try
-    Root.Add('success', ARes.Compile.Success);
-    Root.Add('exitCode', ARes.Compile.ExitCode);
-    Root.Add('durationMs', ARes.Compile.DurationMs);
-
-    ProjObj := TJSONObject.Create;
-    ProjObj.Add('kind', ManifestKindToString(ARes.Manifest.Kind));
-    ProjObj.Add('name', ARes.Manifest.ProjectName);
-    ProjObj.Add('version', ARes.Manifest.ProjectVersion);
-    ProjObj.Add('profile', ARes.Manifest.ProfileName);
-    ProjObj.Add('manifestPath', ARes.Manifest.ManifestPath);
-    ProjObj.Add('projectDir', ARes.Manifest.ProjectDir);
-    ProjObj.Add('entryPath', ARes.Compile.Spec.EntryPath);
-    Root.Add('project', ProjObj);
-
-    ToolObj := TJSONObject.Create;
-    ToolObj.Add('sdkId', ARes.Sdk.Manifest.SdkId);
-    ToolObj.Add('fpcVersion', ARes.Sdk.Manifest.FpcVersion);
-    ToolObj.Add('targetTriplet', ARes.Sdk.Manifest.TargetTriplet);
-    ToolObj.Add('installPath', ARes.Sdk.InstallPath);
-    ToolObj.Add('sdkInstalled', ARes.SdkAutoInstalled);
-    ToolObj.Add('compilerBinary', ARes.Compile.Spec.CompilerBinary);
-    ToolObj.Add('fpcCfg', ARes.Compile.Spec.FpcCfgPath);
-    Root.Add('toolchain', ToolObj);
-
-    OutObj := TJSONObject.Create;
-    OutObj.Add('binaryPath', ARes.Compile.Spec.OutputBinaryPath);
-    OutObj.Add('cacheDir', ARes.Compile.Spec.UnitOutputDir);
-    OutObj.Add('sizeBytes', ARes.Compile.OutputSizeBytes);
-    OutObj.Add('linesCompiled', ARes.Compile.ParsedOutput.LinesCompiled);
-    Root.Add('output', OutObj);
-
-    CountsObj := TJSONObject.Create;
-    CountsObj.Add('errors', ARes.Compile.ParsedOutput.ErrorCount);
-    CountsObj.Add('warnings', ARes.Compile.ParsedOutput.WarningCount);
-    CountsObj.Add('notes', ARes.Compile.ParsedOutput.NoteCount);
-    CountsObj.Add('hints', ARes.Compile.ParsedOutput.HintCount);
-    Root.Add('counts', CountsObj);
-
-    Root.Add('diagnostics', DiagnosticsToJson(ARes.Compile.ParsedOutput.Diagnostics));
-
-    // nik's own warnings from preparing the build (same shape as in 'nik test --json')
-    WarnArr := TJSONArray.Create;
-    for I := 0 to High(AWarnings) do
-    begin
-      WarnObj := TJSONObject.Create;
-      WarnObj.Add('file', ARes.Manifest.ManifestPath);
-      WarnObj.Add('line', 0);
-      WarnObj.Add('message', AWarnings[I]);
-      WarnArr.Add(WarnObj);
-    end;
-    Root.Add('warnings', WarnArr);
-
-    WriteJson(Root);
-  finally
-    Root.Free;
-  end;
-end;
-
-procedure EmitPreflightErrorJson(const AErrorMsg: string; AExitCode: Integer;
-  ASdkAutoInstalled: Boolean);
-var
-  Root: TJSONObject;
-begin
-  Root := TJSONObject.Create;
-  try
-    Root.Add('success', False);
-    Root.Add('exitCode', AExitCode);
-    Root.Add('sdkInstalled', ASdkAutoInstalled);
-    Root.Add('error', AErrorMsg);
-    Root.Add('diagnostics', TJSONArray.Create);
-    WriteJson(Root);
-  finally
-    Root.Free;
-  end;
+  Result := QuoteArgIfNeeded(Exe);
+  for I := 0 to High(Args) do
+    Result := Result + ' ' + QuoteArgIfNeeded(Args[I]);
 end;
 
 { Asks on the terminal whether to run an untrusted URL source. }
@@ -236,112 +128,110 @@ begin
   Result := (Answer = 'y') or (Answer = 'yes');
 end;
 
-function RunBuildPipeline(const AOpts: TBuildPipelineOptions; out ABinaryPath: string;
-  out AIsProgram: Boolean): Integer;
+{ TBuildTextReporter }
+
+constructor TBuildTextReporter.Create(Verbose, Quiet: Boolean);
+begin
+  inherited Create;
+  FVerbose := Verbose;
+  FQuiet := Quiet;
+end;
+
+{$push}{$warn 6018 off}
+procedure TBuildTextReporter.WriteDiagnostic(const Diag: TCompilerDiagnostic);
+var
+  Loc, SevLabel, CodePart: string;
+begin
+  Loc := '';
+  if Diag.FilePath <> '' then
+  begin
+    Loc := Diag.FilePath;
+    if Diag.Line > 0 then
+    begin
+      if Diag.Column > 0 then
+        Loc := Format('%s(%d,%d): ', [Diag.FilePath, Diag.Line, Diag.Column])
+      else
+        Loc := Format('%s(%d): ', [Diag.FilePath, Diag.Line]);
+    end
+    else
+      Loc := Loc + ': ';
+  end;
+
+  if Diag.Code > 0 then
+    CodePart := Format(' [%d]', [Diag.Code])
+  else
+    CodePart := '';
+
+  case Diag.Severity of
+    dsFatal:
+      begin
+        SevLabel := StyleError('fatal' + CodePart + ':');
+        WriteLn(StdErr, '  ' + StyleStrong(Loc) + SevLabel + ' ' + Diag.Message);
+      end;
+    dsError:
+      begin
+        SevLabel := StyleError('error' + CodePart + ':');
+        WriteLn(StdErr, '  ' + StyleStrong(Loc) + SevLabel + ' ' + Diag.Message);
+      end;
+    dsWarning:
+      begin
+        SevLabel := StyleWarning('warning' + CodePart + ':');
+        WriteLn(StdErr, '  ' + Loc + SevLabel + ' ' + Diag.Message);
+      end;
+    dsNote:
+      begin
+        SevLabel := StyleMuted('note' + CodePart + ':');
+        if FQuiet then
+          WriteLn(StdErr, '  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(Diag.Message))
+        else
+          WriteLn('  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(Diag.Message));
+      end;
+    dsHint:
+      begin
+        SevLabel := StyleMuted('hint' + CodePart + ':');
+        if FQuiet then
+          WriteLn(StdErr, '  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(Diag.Message))
+        else
+          WriteLn('  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(Diag.Message));
+      end;
+  else
+    raise ENikError.CreateFmt('Unsupported TDiagSeverity ordinal: %d', [Ord(Diag.Severity)]);
+  end;
+end;
+{$pop}
+
+procedure TBuildTextReporter.Starting(const Prepared: TPreparedProjectTarget);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Prepared.Warnings) do
+    WriteLn(StdErr, '  ' + StyleWarning('warning:') + ' ' + Prepared.Warnings[I]);
+  if FQuiet then
+    Exit;
+  WriteStep(Format('Building %s [%s] (FPC %s, %s)...',
+    [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
+     Prepared.Sdk.Manifest.FpcVersion, Prepared.Sdk.Manifest.TargetTriplet]));
+  if FVerbose then
+  begin
+    WriteLn(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
+    WriteLn(StyleMuted('    SDK      : ' + Prepared.Sdk.Manifest.SdkId));
+    WriteLn(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
+    WriteLn(StyleMuted('    Command  : ' + FormatCommandLine(
+      Prepared.Compile.Spec.CompilerBinary, Prepared.Compile.CompilerArgs)));
+  end;
+end;
+
+function TBuildTextReporter.Finished(const Res: TProjectCompileResult; const Warnings: TStringArray): Integer;
 var
   I, HiddenNotes: Integer;
-  FlagClean, FlagVerbose, FlagJson, SdkAutoInstalled: Boolean;
-  TargetOpts: TProjectTargetOptions;
-  Prepared: TPreparedProjectTarget;
-  Res: TProjectCompileResult;
-  D: TCompilerDiagnostic;
   SummaryParts: string;
-  SrcOpts: TSourceOptions;
-  Resolved: TResolvedSource;
 begin
-  ABinaryPath := '';
-  AIsProgram := False;
-  FlagClean := AOpts.Clean;
-  FlagVerbose := AOpts.Verbose;
-  FlagJson := AOpts.Json;
-  SdkAutoInstalled := False;
-  TargetOpts := AOpts.Target;
-  TargetOpts.Role := ptrMainArtifact;
-
-  if AOpts.ProfileName <> '' then
-    TargetOpts.ProfileName := AOpts.ProfileName
-  else
-    TargetOpts.ProfileName := 'debug';
-
-  TargetOpts.Clean := FlagClean;
-  TargetOpts.AutoInstallSdk := not TargetOpts.Offline;
-  TargetOpts.QuietSdkInstall := FlagJson or AOpts.Quiet;
-
-  try
-    if AOpts.Source <> '' then
-    begin
-      if TargetOpts.ManifestOverride <> '' then
-        raise ENikError.Create('Cannot combine a SOURCE argument with --manifest.');
-      SrcOpts := Default(TSourceOptions);
-      SrcOpts.Offline := TargetOpts.Offline;
-      SrcOpts.Trust := AOpts.Trust;
-      SrcOpts.ForRun := AOpts.ForRun;
-      SrcOpts.Quiet := FlagJson or AOpts.Quiet;
-      if IsInteractiveInput then
-        SrcOpts.TrustPrompt := @AskTrustInTerminal;
-      Resolved := ResolveSource(AOpts.Source, SrcOpts);
-      TargetOpts.ManifestOverride := Resolved.ManifestPath;
-      TargetOpts.EntryOverride := Resolved.EntryOverride;
-      // 'nik build <file|url>' leaves the binary in ./.nik/bin; 'nik run' keeps it in the cache.
-      if (not AOpts.ForRun) and (Resolved.DefaultOutputName <> '') then
-        TargetOpts.OutputOverride :=
-          JoinPath(JoinPath(JoinPath(GetCurrentDir, '.nik'), 'bin'), Resolved.DefaultOutputName);
-    end;
-    Prepared := PrepareProjectTarget(TargetOpts, SdkAutoInstalled);
-  except
-    on E: ENikError do
-    begin
-      if FlagJson then
-      begin
-        EmitPreflightErrorJson(E.Message, E.ExitCode, SdkAutoInstalled);
-        Exit(E.ExitCode);
-      end;
-      raise;
-    end;
-  end;
-
-  if not FlagJson then
-    for I := 0 to High(Prepared.Warnings) do
-      WriteLn(StdErr, '  ' + StyleWarning('warning:') + ' ' + Prepared.Warnings[I]);
-
-  if (not FlagJson) and (not AOpts.Quiet) then
-  begin
-    WriteStep(Format('Building %s [%s] (FPC %s, %s)...',
-      [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
-       Prepared.Sdk.Manifest.FpcVersion, Prepared.Sdk.Manifest.TargetTriplet]));
-    if FlagVerbose then
-    begin
-      WriteLn(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
-      WriteLn(StyleMuted('    SDK      : ' + Prepared.Sdk.Manifest.SdkId));
-      WriteLn(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
-      WriteLn(StyleMuted('    Command  : ' + FormatCommandLine(
-        Prepared.Compile.Spec.CompilerBinary, Prepared.Compile.CompilerArgs)));
-    end;
-  end;
-
-  Res := ExecuteProjectTarget(Prepared);
-
-  if FlagJson then
-  begin
-    EmitBuildResultJson(Res, Prepared.Warnings);
-    ABinaryPath := Res.Compile.Spec.OutputBinaryPath;
-    AIsProgram := Res.Manifest.Kind = mkProgram;
-    if Res.Compile.Success then
-      Exit(0)
-    else
-      Exit(Res.Compile.ExitCode);
-  end;
-
-  // Human diagnostic output
   HiddenNotes := 0;
   for I := 0 to High(Res.Compile.ParsedOutput.Diagnostics) do
-  begin
-    D := Res.Compile.ParsedOutput.Diagnostics[I];
-    if (D.Severity in [dsNote, dsHint]) and (not FlagVerbose) then
+    if (Res.Compile.ParsedOutput.Diagnostics[I].Severity in [dsNote, dsHint]) and (not FVerbose) then
       Inc(HiddenNotes)
     else
-      PrintDiagnosticHuman(D, AOpts.Quiet);
-  end;
+      WriteDiagnostic(Res.Compile.ParsedOutput.Diagnostics[I]);
 
   if not Res.Compile.Success then
   begin
@@ -363,37 +253,134 @@ begin
   if HiddenNotes > 0 then
     SummaryParts := SummaryParts + Format(', %d note(s)', [HiddenNotes]);
 
-  if not AOpts.Quiet then
+  if not FQuiet then
     WriteSuccess(Format('Built %s (%s)', [Res.Compile.Spec.OutputBinaryPath, SummaryParts]));
-  ABinaryPath := Res.Compile.Spec.OutputBinaryPath;
-  AIsProgram := Res.Manifest.Kind = mkProgram;
   Result := 0;
 end;
 
-procedure AddBuildFlags(Command: TCommand; const QuietText: string);
+{ TBuildJsonReporter }
+
+function TBuildJsonReporter.IsJson: Boolean;
+begin
+  Result := True;
+end;
+
+function TBuildJsonReporter.ErrorToJson(Error: ENikError): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('success', False);
+  Result.Add('exitCode', Error.ExitCode);
+  Result.Add('sdkInstalled', SdkInstalled);
+  Result.Add('error', Error.Message);
+  Result.Add('diagnostics', TJSONArray.Create);
+end;
+
+procedure TBuildJsonReporter.Starting(const Prepared: TPreparedProjectTarget);
+begin
+  // The warnings are part of the result object.
+end;
+
+function TBuildJsonReporter.Finished(const Res: TProjectCompileResult; const Warnings: TStringArray): Integer;
+var
+  Root, ProjObj, ToolObj, OutObj, CountsObj, WarnObj: TJSONObject;
+  WarnArr: TJSONArray;
+  I: Integer;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.Add('success', Res.Compile.Success);
+    Root.Add('exitCode', Res.Compile.ExitCode);
+    Root.Add('durationMs', Res.Compile.DurationMs);
+
+    ProjObj := TJSONObject.Create;
+    ProjObj.Add('kind', ManifestKindToString(Res.Manifest.Kind));
+    ProjObj.Add('name', Res.Manifest.ProjectName);
+    ProjObj.Add('version', Res.Manifest.ProjectVersion);
+    ProjObj.Add('profile', Res.Manifest.ProfileName);
+    ProjObj.Add('manifestPath', Res.Manifest.ManifestPath);
+    ProjObj.Add('projectDir', Res.Manifest.ProjectDir);
+    ProjObj.Add('entryPath', Res.Compile.Spec.EntryPath);
+    Root.Add('project', ProjObj);
+
+    ToolObj := TJSONObject.Create;
+    ToolObj.Add('sdkId', Res.Sdk.Manifest.SdkId);
+    ToolObj.Add('fpcVersion', Res.Sdk.Manifest.FpcVersion);
+    ToolObj.Add('targetTriplet', Res.Sdk.Manifest.TargetTriplet);
+    ToolObj.Add('installPath', Res.Sdk.InstallPath);
+    ToolObj.Add('sdkInstalled', Res.SdkAutoInstalled);
+    ToolObj.Add('compilerBinary', Res.Compile.Spec.CompilerBinary);
+    ToolObj.Add('fpcCfg', Res.Compile.Spec.FpcCfgPath);
+    Root.Add('toolchain', ToolObj);
+
+    OutObj := TJSONObject.Create;
+    OutObj.Add('binaryPath', Res.Compile.Spec.OutputBinaryPath);
+    OutObj.Add('cacheDir', Res.Compile.Spec.UnitOutputDir);
+    OutObj.Add('sizeBytes', Res.Compile.OutputSizeBytes);
+    OutObj.Add('linesCompiled', Res.Compile.ParsedOutput.LinesCompiled);
+    Root.Add('output', OutObj);
+
+    CountsObj := TJSONObject.Create;
+    CountsObj.Add('errors', Res.Compile.ParsedOutput.ErrorCount);
+    CountsObj.Add('warnings', Res.Compile.ParsedOutput.WarningCount);
+    CountsObj.Add('notes', Res.Compile.ParsedOutput.NoteCount);
+    CountsObj.Add('hints', Res.Compile.ParsedOutput.HintCount);
+    Root.Add('counts', CountsObj);
+
+    Root.Add('diagnostics', DiagnosticsToJson(Res.Compile.ParsedOutput.Diagnostics));
+
+    // nik's own warnings from preparing the build (same shape as in 'nik test --json')
+    WarnArr := TJSONArray.Create;
+    for I := 0 to High(Warnings) do
+    begin
+      WarnObj := TJSONObject.Create;
+      WarnObj.Add('file', Res.Manifest.ManifestPath);
+      WarnObj.Add('line', 0);
+      WarnObj.Add('message', Warnings[I]);
+      WarnArr.Add(WarnObj);
+    end;
+    Root.Add('warnings', WarnArr);
+
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
+  end;
+  if Res.Compile.Success then
+    Result := 0
+  else
+    Result := Res.Compile.ExitCode;
+end;
+
+{ TBuildPipelineCommand }
+
+constructor TBuildPipelineCommand.Create(const CommandName, CommandSummary, QuietText: string);
 var
   Flag: TFlagSpec;
 begin
+  inherited Create(CommandName, CommandSummary);
+  AddArgument('source', 'Directory, nik.yaml, Pascal file or URL (default: the current project)', False, False);
   Flag := StringFlag('profile', 'p', 'name', 'Build with the named profile from nik.yaml');
   Flag.Default := 'debug';
-  Command.AddFlag(Flag);
-  Command.AddFlag(ManifestFlag);
-  Command.AddFlag(BoolFlag('clean', #0, 'Clean the profile build cache (.nik/cache) and force a rebuild (-B)'));
-  Command.AddFlag(StringFlag('build-version', #0, 'version',
+  AddFlag(Flag);
+  AddFlag(ManifestFlag);
+  AddFlag(BoolFlag('clean', #0, 'Clean the profile build cache (.nik/cache) and force a rebuild (-B)'));
+  AddFlag(StringFlag('build-version', #0, 'version',
     'Use this version instead of ''version'' from nik.yaml for this build (e.g. a CI tag); ' +
     'it feeds the generated unit nikmanifest and the Windows resource'));
-  Command.AddFlag(BoolFlag('locked', #0, 'Require nik.lock to be up to date without modifying it'));
-  Command.AddFlag(BoolFlag('offline', #0, 'Use only locally installed SDKs and cached packages without network'));
-  Command.AddFlag(BoolFlag('verbose', 'v', 'Show the full compiler invocation and note/hint diagnostics'));
-  Command.AddFlag(BoolFlag('quiet', 'q', QuietText));
+  AddFlag(BoolFlag('locked', #0, 'Require nik.lock to be up to date without modifying it'));
+  AddFlag(BoolFlag('offline', #0, 'Use only locally installed SDKs and cached packages without network'));
+  AddFlag(BoolFlag('verbose', 'v', 'Show the full compiler invocation and note/hint diagnostics'));
+  AddFlag(BoolFlag('quiet', 'q', QuietText));
 end;
 
-procedure AddSourceArgument(Command: TCommand);
+function TBuildPipelineCommand.CreateReporter(Context: TCommandContext): TReporter;
 begin
-  Command.AddArgument('source', 'Directory, nik.yaml, Pascal file or URL (default: the current project)', False, False);
+  if JsonRequested(Context) then
+    Result := TBuildJsonReporter.Create
+  else
+    Result := TBuildTextReporter.Create(Context.FlagBool('verbose'), Context.FlagBool('quiet'));
 end;
 
-function ReadBuildOptions(Context: TCommandContext): TBuildPipelineOptions;
+function TBuildPipelineCommand.ReadBuildOptions(Context: TCommandContext): TBuildPipelineOptions;
 begin
   Result := Default(TBuildPipelineOptions);
   Result.ProfileName := Context.FlagString('profile');
@@ -406,6 +393,65 @@ begin
   Result.Quiet := Context.FlagBool('quiet');
   if Length(Context.Args) > 0 then
     Result.Source := Context.Args[0];
+end;
+
+function TBuildPipelineCommand.RunBuildPipeline(const Opts: TBuildPipelineOptions; out BinaryPath: string;
+  out IsProgram: Boolean): Integer;
+var
+  Output: TBuildReporter;
+  SdkAutoInstalled: Boolean;
+  TargetOpts: TProjectTargetOptions;
+  Prepared: TPreparedProjectTarget;
+  Res: TProjectCompileResult;
+  SrcOpts: TSourceOptions;
+  Resolved: TResolvedSource;
+begin
+  Output := Reporter as TBuildReporter;
+  BinaryPath := '';
+  IsProgram := False;
+  SdkAutoInstalled := False;
+  TargetOpts := Opts.Target;
+  TargetOpts.Role := ptrMainArtifact;
+
+  if Opts.ProfileName <> '' then
+    TargetOpts.ProfileName := Opts.ProfileName
+  else
+    TargetOpts.ProfileName := 'debug';
+
+  TargetOpts.Clean := Opts.Clean;
+  TargetOpts.AutoInstallSdk := not TargetOpts.Offline;
+  TargetOpts.QuietSdkInstall := Output.IsJson or Opts.Quiet;
+
+  try
+    if Opts.Source <> '' then
+    begin
+      if TargetOpts.ManifestOverride <> '' then
+        raise ENikError.Create('Cannot combine a SOURCE argument with --manifest.');
+      SrcOpts := Default(TSourceOptions);
+      SrcOpts.Offline := TargetOpts.Offline;
+      SrcOpts.Trust := Opts.Trust;
+      SrcOpts.ForRun := Opts.ForRun;
+      SrcOpts.Quiet := Output.IsJson or Opts.Quiet;
+      if IsInteractiveInput then
+        SrcOpts.TrustPrompt := @AskTrustInTerminal;
+      Resolved := ResolveSource(Opts.Source, SrcOpts);
+      TargetOpts.ManifestOverride := Resolved.ManifestPath;
+      TargetOpts.EntryOverride := Resolved.EntryOverride;
+      // 'nik build <file|url>' leaves the binary in ./.nik/bin; 'nik run' keeps it in the cache.
+      if (not Opts.ForRun) and (Resolved.DefaultOutputName <> '') then
+        TargetOpts.OutputOverride :=
+          JoinPath(JoinPath(JoinPath(GetCurrentDir, '.nik'), 'bin'), Resolved.DefaultOutputName);
+    end;
+    Prepared := PrepareProjectTarget(TargetOpts, SdkAutoInstalled);
+  finally
+    Output.SdkInstalled := SdkAutoInstalled;
+  end;
+
+  Output.Starting(Prepared);
+  Res := ExecuteProjectTarget(Prepared);
+  Result := Output.Finished(Res, Prepared.Warnings);
+  BinaryPath := Res.Compile.Spec.OutputBinaryPath;
+  IsProgram := Res.Manifest.Kind = mkProgram;
 end;
 
 end.

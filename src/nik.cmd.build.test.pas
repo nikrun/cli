@@ -29,7 +29,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    AddBuildCommand(Root);
+    Root.AddCommand(TBuildCommand.Create);
     Build := Root.FindChild('build');
     AssertNotNull(Build);
     AssertTrue('the handler is set', Assigned(Build.Handler));

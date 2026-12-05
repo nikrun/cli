@@ -171,82 +171,24 @@ Every `program` and `library` build also gets a generated unit **`nikmanifest`**
 
 ```text
 cli/
-├── .github/
-│   ├── actions/build/           # Composite GitHub Action for SDK prep, build, test & packaging
-│   └── workflows/
-│       ├── build.yml            # Multi-OS / Multi-Arch CI build & integration test matrix
-│       └── release.yml          # Stable & Insider release workflow + auto version bump PRs
-├── brand/                       # Shared Nikrun brand & icon assets (Git submodule)
-├── build-lib/                   # Shared Nikrun build & release library (Git submodule)
+├── .github/            # CI build matrix, release workflow & the shared build action
+├── brand/              # Nikrun brand & icon assets (Git submodule)
+├── build-lib/          # Shared Nikrun build & release library (Git submodule)
+├── scripts/            # Helper scripts for tasks nik does not cover
 ├── src/
-│   ├── rpc-protocol/            # Shared Content-Length transport, JSON-RPC 2.0, URI & UTF-16 helpers
-│   ├── lsp-protocol/            # LSP 3.17 types, codecs, document store & TLspServer base class
-│   ├── dap-protocol/            # DAP types, codecs & TDapServer base class
-│   ├── nik.pas                  # CLI entry point & global argument dispatcher
-│   ├── nik.version.pas          # NIK_VERSION, taken from the generated unit nikmanifest
-│   ├── nik.types.pas            # Domain records, constants & ENikError exception type
-│   ├── nik.log.pas              # Messages of the domain units (steps, info, warnings, progress); nik.term routes them
-│   ├── nik.term.pas             # Terminal output on top of Pascaline: theme, styled messages, progress, JSON
-│   ├── nik.cli.pas              # Pascaline command tree glue: global options, exit codes, JSON errors, console sink
-│   ├── nik.logo.pas             # Nikrun logo as terminal art (`nik version`, `nik --version`)
-│   ├── nik.platform.pas         # Host OS/CPU architecture detection & startup hardening
-│   ├── nik.process.pas          # Child process start & exit codes (waitpid status -> code, signal N -> 128+N), Windows job guard
-│   ├── nik.paths.pas            # ~/.nikrun directory layout & path manipulation helpers
-│   ├── nik.fs.pas               # Filesystem directory operations & UTF-8 file I/O
-│   ├── nik.sha256.pas           # Pure Object Pascal streaming SHA-256 (RFC 6234)
-│   ├── nik.http.pas             # HTTPS/HTTP & file:// client (WinInet on Windows, curl/wget on Unix)
-│   ├── nik.archive.pas          # .zip / .tar.gz / .tgz extraction & single-root unwrapping
-│   ├── nik.sdk.config.pas       # sdk-manifest.json, index.json & isolated fpc.cfg generator
-│   ├── nik.sdk.manager.pas      # SDK discovery, version resolution, download, verification & lifecycle
-│   ├── nik.cmd.sdk.pas          # `nik sdk` command definitions & formatters
-│   ├── nik.pkg.types.pas        # Canonical package IDs, URL/path disambiguation & lockfile records
-│   ├── nik.pkg.spec.pas         # Syntax of `dependencies` entries (compact string & mapping form) -> TDependencySpec
-│   ├── nik.pkg.semver.pas       # SemVer 2.0 parser, constraint evaluator & MVS selector
-│   ├── nik.pkg.lock.pas         # Deterministic nik.lock YAML I/O & directory-tree SHA-256 hashing
-│   ├── nik.pkg.fetch.pas        # Git Smart HTTP / git CLI discovery & immutable ~/.nikrun/cache/pkg/ fetcher
-│   ├── nik.pkg.resolve.pas      # Transitive MVS package graph resolver & local URL override engine
-│   ├── nik.cmd.pkg.pas          # `nik pkg` command definitions (`fetch`, `update`, `list`, `info`)
-│   ├── nik.cmd.init.pas         # `nik init` project scaffolder & ~/.nikrun/template.yaml loader
-│   ├── nik.source.pas           # SOURCE argument of `nik build` / `nik run`: project, single Pascal file or web URL
-│   ├── nik.source.url.pas       # Network-free parsing of GitHub/GitLab/Codeberg repository & file URLs
-│   ├── nik.yaml.pas             # Pure Object Pascal YAML subset parser with line tracking
-│   ├── nik.manifest.types.pas   # nik.yaml domain records, overlay records & TResolvedManifest
-│   ├── nik.manifest.io.pas      # nik.yaml discovery, YAML deserialization & strict schema validation
-│   ├── nik.manifest.schema.pas  # Allowed nik.yaml keys per section (validation, LSP completion & hover)
-│   ├── nik.manifest.resolve.pas # In-memory targets, test & profiles overlay resolver
-│   ├── nik.gen.pas              # Writes generated project files (unit nikmanifest, Windows resource via fpcres)
-│   ├── nik.gen.manifest.pas     # Source text of the generated unit nikmanifest
-│   ├── nik.gen.winres.pas       # .rc script & application manifest XML for the `windows` section
-│   ├── nik.compiler.diag.pas    # Free Pascal (ppc*) diagnostic parser (file, line, col, code, severity)
-│   ├── nik.compiler.types.pas   # Manifest-agnostic compiler contract (TCompileSpec & TCompileResult)
-│   ├── nik.compiler.pas         # Hermetic ppc* flag builder & compiler process runner
-│   ├── nik.project.pas          # Project target bridge (nik.manifest.* + nik.sdk.* -> TCompileSpec)
-│   ├── nik.build.pipeline.pas   # Shared by `nik build` / `nik run`: build flags, SOURCE, the build & its human/JSON output
-│   ├── nik.cmd.build.pas        # `nik build` command definition
-│   ├── nik.cmd.run.pas          # `nik run`: builds like `nik build`, then starts the program
-│   ├── nik.test.discovery.pas   # `nik test`: static discovery of test units, test classes & methods
-│   ├── nik.test.runner.pas      # `nik test`: generated fpcunit runner program
-│   ├── nik.test.protocol.pas    # `nik test`: runner event protocol, heaptrc leak report & test process
-│   ├── nik.test.reporter.inc    # Generated copy of src/runner/nikrun_test_reporter.pas (scripts/embed-test-reporter.ps1)
-│   ├── nik.cmd.tests.pas        # `nik test` command definition & human/JSON output
-│   ├── nik.cmd.manifest.pas     # `nik manifest`: resolved nik.yaml facts for editors (no compile, no SDK install)
-│   ├── nik.lsp.index.pas        # Lazarus CodeTools-backed Object Pascal AST, symbol & doc indexer
-│   ├── nik.lsp.check.pas        # Non-blocking ppc* -Cn checks of open files (unsaved overlay) & of the project on save
-│   ├── nik.lsp.manifest.pas     # Built-in nik.yaml LSP intelligence (Hover, SDK/path/key Completion, Outline & Go-to-Def)
-│   ├── nik.lsp.server.pas       # TNikPascalLspServer binding nikrun.lsp.server to Nikrun SDKs
-│   ├── nik.cmd.lsp.pas          # `nik lsp` command definition (--stdio, --socket, --profile, --log-file, --no-project-check)
-│   ├── nik.testkit.pas          # Helpers shared by the unit tests (not part of nik)
-│   ├── *.test.pas               # fpcunit tests next to the units they test (run by `nik test`)
-│   └── runner/
-│       └── nikrun_test_reporter.pas  # Reporter unit linked into every `nik test` runner
-├── vendor/
-│   └── lazarus/                 # Shallow Lazarus submodule providing CodeTools & LazUtils
-├── version.txt                  # Single source of truth SemVer (e.g. 0.1.0)
-├── changelog.yml                # Structured Keep-a-Changelog release history
-├── build.ps1                    # Compiles (with a released nik), tests & packages nik-<versionTag>-<triplet>.zip + manifest.json
-├── nik.yaml                     # Manifest of the `nik` CLI itself (`nik build`, `nik test`, `nik lsp` in VS Code)
-├── nik.lock                     # Locked package dependencies (Pascaline) and the pinned Free Pascal SDK build
-└── test.ps1                     # End-to-end integration test suite
+│   ├── nik.*.pas       # The nik CLI: commands, SDK & package management, manifest, build, test runner, LSP & DAP
+│   ├── *.test.pas      # fpcunit tests next to the units they test (run by `nik test`)
+│   ├── rpc-protocol/   # JSON-RPC 2.0 transport shared by the LSP and DAP servers
+│   ├── lsp-protocol/   # Language Server Protocol types & server base
+│   ├── dap-protocol/   # Debug Adapter Protocol types & server base
+│   ├── runner/         # Reporter unit linked into every `nik test` runner
+│   └── shims/          # Headless stubs for Lazarus units that CodeTools pulls in
+├── vendor/lazarus/     # Lazarus CodeTools & LazUtils (shallow Git submodule)
+├── nik.yaml, nik.lock  # Manifest & lock file of the nik CLI itself
+├── version.txt         # The version of nik
+├── changelog.yml       # Release history
+├── build.ps1           # Build, test & package pipeline
+└── test.ps1            # End-to-end test suite
 ```
 
 ---

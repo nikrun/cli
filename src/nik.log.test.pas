@@ -142,11 +142,19 @@ end;
 
 const
   SourceDir = 'src';
-  { Units of the command layer besides nik.cmd.*: they may write to the terminal. }
-  PresentationUnits: array[0..4] of string = ('nik.cli', 'nik.term', 'nik.logo', 'nik.build.pipeline', 'nik.testkit');
+  { Units of the command layer besides the commands: they may write to the terminal. }
+  PresentationUnits: array[0..6] of string = ('nik.cli', 'nik.cmd', 'nik.cmd.server', 'nik.term',
+    'nik.logo', 'nik.build.pipeline', 'nik.testkit');
+  { Units below nik.cmd that are base classes shared by commands, not commands. }
+  SharedCommandUnits: array[0..0] of string = ('nik.cmd.server');
 
 function IsCommandUnit(const Name: string): Boolean;
+var
+  I: Integer;
 begin
+  for I := Low(SharedCommandUnits) to High(SharedCommandUnits) do
+    if SameText(Name, SharedCommandUnits[I]) then
+      Exit(False);
   Result := SameText(Copy(Name, 1, 8), 'nik.cmd.');
 end;
 

@@ -19,6 +19,7 @@ uses
   nik.paths,
   nik.process,
   nik.cli,
+  nik.cmd,
   nik.cmd.init,
   nik.cmd.sdk,
   nik.cmd.pkg,
@@ -64,34 +65,84 @@ begin
   end;
 end;
 
-function VersionHandler(Context: TCommandContext): Integer;
-var
-  Root: TJSONObject;
-begin
-  if Context.FlagBool('json') then
-  begin
-    Root := TJSONObject.Create;
-    try
-      Root.Add('success', True);
-      Root.Add('name', Context.Command.Root.Name);
-      Root.Add('version', NIK_VERSION);
-      Root.Add('cpu', GetCompileTimeCpu);
-      Root.Add('os', GetHostOs);
-      Root.Add('fpcVersion', {$I %FPCVERSION%});
-      WriteJson(Root);
-    finally
-      Root.Free;
-    end;
-    Exit(0);
+type
+  { What 'nik version' reports. }
+  TVersionReporter = class(TReporter)
+  public
+    procedure Versioned(Root: TCommand); virtual; abstract;
   end;
-  Context.WriteLine(BuildVersionText(Context.Command.Root));
+
+  TVersionTextReporter = class(TVersionReporter)
+  public
+    procedure Versioned(Root: TCommand); override;
+  end;
+
+  TVersionJsonReporter = class(TVersionReporter)
+  public
+    function IsJson: Boolean; override;
+    procedure Versioned(Root: TCommand); override;
+  end;
+
+  { 'nik version': the version of nik and the target it was built for. }
+  TVersionCommand = class(TReportingCommand)
+  protected
+    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
+
+procedure TVersionTextReporter.Versioned(Root: TCommand);
+begin
+  Context.WriteLine(BuildVersionText(Root));
+end;
+
+function TVersionJsonReporter.IsJson: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TVersionJsonReporter.Versioned(Root: TCommand);
+var
+  Data: TJSONObject;
+begin
+  Data := TJSONObject.Create;
+  try
+    Data.Add('success', True);
+    Data.Add('name', Root.Name);
+    Data.Add('version', NIK_VERSION);
+    Data.Add('cpu', GetCompileTimeCpu);
+    Data.Add('os', GetHostOs);
+    Data.Add('fpcVersion', {$I %FPCVERSION%});
+    WriteJsonObject(Data);
+  finally
+    Data.Free;
+  end;
+end;
+
+constructor TVersionCommand.Create;
+begin
+  inherited Create('version', 'Print CLI version and target information');
+  AddFlag(JsonFlag);
+end;
+
+function TVersionCommand.CreateReporter(Context: TCommandContext): TReporter;
+begin
+  if JsonRequested(Context) then
+    Result := TVersionJsonReporter.Create
+  else
+    Result := TVersionTextReporter.Create;
+end;
+
+function TVersionCommand.Execute(Context: TCommandContext): Integer;
+begin
+  (Reporter as TVersionReporter).Versioned(Root);
   Result := 0;
 end;
 
 function BuildCommandTree: TCommand;
 var
   Flag: TFlagSpec;
-  Command: TCommand;
 begin
   Result := TCommand.Create('nik', 'Nikrun CLI - modern zero-config toolchain for Free Pascal');
   Result.Version := Format('%s (%s-%s, FPC %s)',
@@ -108,19 +159,17 @@ begin
   Flag.Persistent := True;
   Result.AddFlag(Flag);
 
-  AddInitCommand(Result);
-  AddBuildCommand(Result);
-  AddRunCommand(Result);
-  AddTestCommand(Result);
-  AddManifestCommand(Result);
-  AddPkgCommand(Result);
-  AddSdkCommand(Result);
-  AddLspCommand(Result);
-  AddDapCommand(Result);
+  Result.AddCommand(TInitCommand.Create);
+  Result.AddCommand(TBuildCommand.Create);
+  Result.AddCommand(TRunCommand.Create);
+  Result.AddCommand(TTestCommand.Create);
+  Result.AddCommand(TManifestCommand.Create);
+  Result.AddCommand(TPkgCommand.Create);
+  Result.AddCommand(TSdkCommand.Create);
+  Result.AddCommand(TLspCommand.Create);
+  Result.AddCommand(TDapCommand.Create);
 
-  Command := Result.AddCommand(TCommand.Create('version', 'Print CLI version and target information'));
-  Command.AddFlag(JsonFlag);
-  Command.Handler := @VersionHandler;
+  Result.AddCommand(TVersionCommand.Create);
 end;
 
 function RunCli: Integer;

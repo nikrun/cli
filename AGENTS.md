@@ -8,7 +8,7 @@
 
 Before designing new CLI subcommands, flags, manifests, documentation, or architectural changes, consult:
 
-1. **[`README.md`](./README.md)** — Ecosystem architecture, `src/nik.*.pas` unit responsibilities, `nik.yaml` overview, and supported environment variables.
+1. **[`README.md`](./README.md)** — Ecosystem architecture, repository structure, `nik.yaml` overview, and supported environment variables.
 2. *(Local multi-repo workspace)* **`../internal-notes/messaging.md`**, **`../internal-notes/design-radar.md`**, & **`../internal-notes/specs/nik-yaml.md`** when present alongside this checkout.
 
 ---

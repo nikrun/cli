@@ -3,13 +3,13 @@ unit nik.cmd.pkg.test;
 {$mode objfpc}{$H+}
 
 { fpcunit tests for the pure parts of 'nik pkg': the JSON of resolved packages, the origin shown by
-  'nik pkg list', and which names 'nik pkg update <name>' accepts. Fetching is covered by
-  nik.pkg.fetch.test and test.ps1. }
+  'nik pkg list', which names 'nik pkg update <name>' accepts, and the JSON of list and fetch on a
+  package without dependencies. Fetching is covered by nik.pkg.fetch.test and test.ps1. }
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry;
+  SysUtils, fpcunit, testregistry, fpjson;
 
 type
   TPkgCommandTests = class(TTestCase)
@@ -21,11 +21,25 @@ type
     procedure TestSubCommands;
   end;
 
+  { Runs the commands with --json on a package without dependencies. }
+  TPkgCommandRunTests = class(TTestCase)
+  private
+    FDir: string;
+    function RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestListJson;
+    procedure TestFetchJson;
+    procedure TestMissingManifestIsAJsonError;
+  end;
+
 implementation
 
 uses
-  fpjson, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.manifest.types, nik.manifest.io, nik.pkg.types,
-  nik.cmd.pkg, nik.testkit;
+  Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.paths, nik.fs, nik.manifest.types, nik.manifest.io,
+  nik.pkg.types, nik.cmd.pkg, nik.testkit;
 
 function GitPackage: TResolvedPackage;
 begin
@@ -153,7 +167,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    AddPkgCommand(Root);
+    Root.AddCommand(TPkgCommand.Create);
     Parsed := ParseArgs(Root, ['pkg', 'update', 'core', '--json']);
     try
       AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
@@ -188,6 +202,87 @@ begin
   end;
 end;
 
+{ TPkgCommandRunTests }
+
+procedure TPkgCommandRunTests.SetUp;
+begin
+  FDir := UniqueTempDir('nik-unit-cmd-pkg-run');
+  EnsureDirExists(FDir);
+  WriteFileTextUtf8(JoinPath(FDir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: lonely' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding);
+end;
+
+procedure TPkgCommandRunTests.TearDown;
+begin
+  DeleteDirectoryRecursive(FDir);
+end;
+
+function TPkgCommandRunTests.RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+var
+  Root: TCommand;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TPkgCommand.Create);
+    Result := RunCommandJson(Root, Args, ExitCode);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TPkgCommandRunTests.TestListJson;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Obj := RunJson(['pkg', 'list', '--json', '--offline', '-m', FDir], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Obj.Booleans['success']);
+    AssertEquals(JoinPath(FDir, 'nik.yaml'), Obj.Strings['manifestPath']);
+    AssertTrue('no nik.lock yet', Obj.Nulls['lockPath']);
+    AssertFalse('list never writes nik.lock', Obj.Booleans['lockUpdated']);
+    AssertEquals(0, Obj.Arrays['packages'].Count);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TPkgCommandRunTests.TestFetchJson;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Obj := RunJson(['pkg', 'fetch', '--json', '--offline', '-m', FDir], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Obj.Booleans['success']);
+    AssertEquals(0, Obj.Arrays['packages'].Count);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TPkgCommandRunTests.TestMissingManifestIsAJsonError;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Obj := RunJson(['pkg', 'list', '--json', '-m', JoinPath(FDir, 'nowhere')], ExitCode);
+  try
+    AssertTrue('fails', ExitCode <> 0);
+    AssertFalse(Obj.Booleans['success']);
+    AssertEquals(ExitCode, Obj.Integers['exitCode']);
+    AssertTrue(Obj.Strings['error'] <> '');
+  finally
+    Obj.Free;
+  end;
+end;
+
 initialization
   RegisterTest(TPkgCommandTests);
+  RegisterTest(TPkgCommandRunTests);
 end.

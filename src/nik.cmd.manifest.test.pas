@@ -121,7 +121,7 @@ begin
   Output := '';
   Root := TCommand.Create('nik', '');
   try
-    AddManifestCommand(Root);
+    Root.AddCommand(TManifestCommand.Create);
     Parsed := ParseArgs(Root, Args);
     try
       AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
@@ -163,7 +163,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    AddManifestCommand(Root);
+    Root.AddCommand(TManifestCommand.Create);
     Manifest := Root.FindChild('manifest');
     AssertNotNull(Manifest);
     AssertTrue('the handler is set', Assigned(Manifest.Handler));

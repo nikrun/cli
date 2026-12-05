@@ -2,13 +2,14 @@ unit nik.cmd.tests.test;
 
 {$mode objfpc}{$H+}
 
-{ fpcunit tests for the pure parts of 'nik test': the discovery warnings, the JSON summary and the
-  command line with its test filters. Running tests is covered by test.ps1 and by this very test run. }
+{ fpcunit tests for the pure parts of 'nik test': the discovery warnings, the JSON summary, the
+  command line with its test filters, and the JSON output of runs that compile nothing (list, no tests,
+  usage errors). Running tests is covered by test.ps1 and by this very test run. }
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry;
+  SysUtils, fpcunit, testregistry, fpjson;
 
 type
   TTestCommandTests = class(TTestCase)
@@ -19,11 +20,30 @@ type
     procedure TestFiltersAndFlags;
   end;
 
+  { Runs 'nik test' on a project whose tests are only discovered, never compiled. }
+  TTestCommandRunTests = class(TTestCase)
+  private
+    FDir: string;
+    procedure AddTestUnit;
+    function RunText(const Args: array of string; out Output: string): Integer;
+    function RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestListJson;
+    procedure TestNothingToRunJson;
+    procedure TestNothingToRunStream;
+    procedure TestFilterWithoutMatchIsAJsonError;
+    procedure TestFilterWithoutMatchIsAStreamError;
+    procedure TestUsageErrors;
+  end;
+
 implementation
 
 uses
-  fpjson, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.test.discovery, nik.test.protocol, nik.cmd.tests,
-  nik.testkit;
+  Classes, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.types, nik.paths, nik.fs, nik.test.discovery,
+  nik.test.protocol, nik.cmd.tests, nik.testkit;
 
 function Warning(const FilePath: string; Line: Integer; const Message: string): TTestWarning;
 begin
@@ -97,7 +117,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    AddTestCommand(Root);
+    Root.AddCommand(TTestCommand.Create);
     Parsed := ParseArgs(Root, ['test', 'nik.pkg.semver.test', '*.TSemVerTests.TestCaret*', '--json',
       '--timeout', '30', '-p', 'fpc322', '--no-run']);
     try
@@ -131,6 +151,224 @@ begin
   end;
 end;
 
+{ TTestCommandRunTests }
+
+const
+  ProbeTestUnit =
+    'unit probe.test;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    'uses fpcunit, testregistry;' + LineEnding +
+    'type' + LineEnding +
+    '  TProbeTests = class(TTestCase)' + LineEnding +
+    '  published' + LineEnding +
+    '    procedure TestOne;' + LineEnding +
+    '    procedure TestTwo;' + LineEnding +
+    '  end;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure TProbeTests.TestOne; begin end;' + LineEnding +
+    'procedure TProbeTests.TestTwo; begin end;' + LineEnding +
+    'initialization' + LineEnding +
+    '  RegisterTest(TProbeTests);' + LineEnding +
+    'end.' + LineEnding;
+
+procedure TTestCommandRunTests.SetUp;
+begin
+  FDir := UniqueTempDir('nik-unit-cmd-tests-run');
+  EnsureDirExists(FDir);
+  WriteFileTextUtf8(JoinPath(FDir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: probe' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding);
+end;
+
+procedure TTestCommandRunTests.TearDown;
+begin
+  DeleteDirectoryRecursive(FDir);
+end;
+
+procedure TTestCommandRunTests.AddTestUnit;
+begin
+  WriteFileTextUtf8(JoinPath(FDir, 'probe.test.pas'), ProbeTestUnit);
+end;
+
+function TTestCommandRunTests.RunText(const Args: array of string; out Output: string): Integer;
+var
+  Root: TCommand;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TTestCommand.Create);
+    Result := RunCommandArgs(Root, Args, Output);
+  finally
+    Root.Free;
+  end;
+end;
+
+function TTestCommandRunTests.RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+var
+  Root: TCommand;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TTestCommand.Create);
+    Result := RunCommandJson(Root, Args, ExitCode);
+  finally
+    Root.Free;
+  end;
+end;
+
+{ The NDJSON events of Output, one object per line; the caller frees the list. }
+function ParseEvents(const Output: string): TJSONArray;
+var
+  Lines: TStringList;
+  I: Integer;
+begin
+  Result := TJSONArray.Create;
+  Lines := TStringList.Create;
+  try
+    Lines.Text := Output;
+    for I := 0 to Lines.Count - 1 do
+      Result.Add(GetJSON(Lines[I]));
+  finally
+    Lines.Free;
+  end;
+end;
+
+procedure TTestCommandRunTests.TestListJson;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  AddTestUnit;
+  Obj := RunJson(['test', '--list', '--json', '--manifest', FDir], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Obj.Booleans['success']);
+    AssertEquals('list', Obj.Strings['mode']);
+    AssertEquals('probe', Obj.Objects['project'].Strings['name']);
+    AssertEquals(2, Obj.Arrays['tests'].Count);
+    AssertEquals('probe.test.TProbeTests.TestOne', Obj.Arrays['tests'].Objects[0].Strings['id']);
+    AssertEquals('TestTwo', Obj.Arrays['tests'].Objects[1].Strings['method']);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TTestCommandRunTests.TestNothingToRunJson;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Obj := RunJson(['test', '--json', '--manifest', FDir], ExitCode);
+  try
+    AssertEquals('no tests is no failure', 0, ExitCode);
+    AssertTrue(Obj.Booleans['success']);
+    AssertEquals('run', Obj.Strings['mode']);
+    AssertFalse('no SDK needed', Obj.Objects['toolchain'].Booleans['sdkInstalled']);
+    AssertEquals(0, Obj.Objects['summary'].Integers['total']);
+    AssertEquals(0, Obj.Arrays['tests'].Count);
+    AssertEquals(1, Obj.Arrays['warnings'].Count);
+    AssertEquals(1, Pos('No tests found', Obj.Arrays['warnings'].Objects[0].Strings['message']));
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TTestCommandRunTests.TestNothingToRunStream;
+var
+  Output: string;
+  Events: TJSONArray;
+begin
+  AssertEquals(0, RunText(['test', '--json-stream', '--manifest', FDir], Output));
+  Events := ParseEvents(Output);
+  try
+    AssertEquals('a build and a summary event: ' + Output, 2, Events.Count);
+    AssertEquals('build', Events.Objects[0].Strings['event']);
+    AssertTrue(Events.Objects[0].Booleans['success']);
+    AssertEquals('summary', Events.Objects[1].Strings['event']);
+    AssertEquals(0, Events.Objects[1].Objects['summary'].Integers['total']);
+  finally
+    Events.Free;
+  end;
+end;
+
+procedure TTestCommandRunTests.TestFilterWithoutMatchIsAJsonError;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  AddTestUnit;
+  Obj := RunJson(['test', 'nope', '--json', '--manifest', FDir], ExitCode);
+  try
+    AssertEquals(2, ExitCode);
+    AssertFalse(Obj.Booleans['success']);
+    AssertEquals(2, Obj.Integers['exitCode']);
+    AssertFalse(Obj.Booleans['sdkInstalled']);
+    AssertEquals('No tests match the given filter.', Obj.Strings['error']);
+    AssertEquals(0, Obj.Arrays['tests'].Count);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TTestCommandRunTests.TestFilterWithoutMatchIsAStreamError;
+var
+  Output: string;
+  Events: TJSONArray;
+begin
+  AddTestUnit;
+  AssertEquals(2, RunText(['test', 'nope', '--json-stream', '--manifest', FDir], Output));
+  Events := ParseEvents(Output);
+  try
+    AssertEquals('a build and a summary event: ' + Output, 2, Events.Count);
+    AssertEquals('build', Events.Objects[0].Strings['event']);
+    AssertFalse(Events.Objects[0].Booleans['success']);
+    AssertEquals('No tests match the given filter.',
+      Events.Objects[0].Arrays['diagnostics'].Objects[0].Strings['message']);
+    AssertEquals('summary', Events.Objects[1].Strings['event']);
+    AssertEquals(2, Events.Objects[1].Integers['exitCode']);
+  finally
+    Events.Free;
+  end;
+end;
+
+procedure TTestCommandRunTests.TestUsageErrors;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+  Output, Raised: string;
+begin
+  Obj := RunJson(['test', '--json', '--json-stream', '--manifest', FDir], ExitCode);
+  try
+    AssertEquals(2, ExitCode);
+    AssertEquals('the plain error object', 3, Obj.Count);
+    AssertEquals('Options --json and --json-stream cannot be combined.', Obj.Strings['error']);
+  finally
+    Obj.Free;
+  end;
+
+  Obj := RunJson(['test', '--timeout', '-1', '--json', '--manifest', FDir], ExitCode);
+  try
+    AssertEquals(2, ExitCode);
+    AssertEquals(Obj.Strings['error'], 1, Pos('Invalid value for --timeout', Obj.Strings['error']));
+  finally
+    Obj.Free;
+  end;
+
+  Raised := '';
+  try
+    RunText(['test', '--json-stream', '--list', '--manifest', FDir], Output);
+  except
+    on E: ENikError do
+      Raised := E.Message;
+  end;
+  AssertEquals('a text error, no events',
+    'Option --json-stream cannot be combined with --list (use --list --json).', Raised);
+end;
+
 initialization
   RegisterTest(TTestCommandTests);
+  RegisterTest(TTestCommandRunTests);
 end.

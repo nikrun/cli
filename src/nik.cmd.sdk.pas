@@ -2,22 +2,80 @@ unit nik.cmd.sdk;
 
 {$mode objfpc}{$H+}
 
+{ 'nik sdk': discover, install, inspect and remove Free Pascal SDKs. }
+
 interface
 
 uses
-  Pascaline.Cli.Command, nik.types;
-
-procedure AddSdkCommand(Root: TCommand);
+  Pascaline.Cli.Command, nik.types, nik.cmd;
 
 type
   TSdkUpdateCommits = array of string;
+
+  { Base of the 'nik sdk' subcommands: the target flags and the reporter of 'nik sdk'. }
+  TSdkSubcommand = class(TReportingCommand)
+  protected
+    { --os and --arch; Verb says what the target is used for. }
+    procedure AddTargetFlags(const Verb: string);
+    procedure AddIndexUrlFlag;
+    function CreateReporter(Context: TCommandContext): TReporter; override;
+  end;
+
+  { 'nik sdk list': the installed SDKs, or the remote ones with --remote. }
+  TSdkListCommand = class(TSdkSubcommand)
+  private
+    procedure ListInstalled(Context: TCommandContext);
+    procedure ListRemote(Context: TCommandContext);
+  protected
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
+
+  { 'nik sdk install': downloads, verifies and installs an SDK. }
+  TSdkInstallCommand = class(TSdkSubcommand)
+  protected
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
+
+  { 'nik sdk update': installs the latest remote build of installed SDKs. }
+  TSdkUpdateCommand = class(TSdkSubcommand)
+  protected
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
+
+  { 'nik sdk uninstall': removes the SDK a version resolves to. }
+  TSdkUninstallCommand = class(TSdkSubcommand)
+  protected
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
+
+  { 'nik sdk info': details and verified paths of an installed SDK. }
+  TSdkInfoCommand = class(TSdkSubcommand)
+  protected
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
+
+  { 'nik sdk': groups the SDK subcommands. }
+  TSdkCommand = class(TCommand)
+  public
+    constructor Create;
+  end;
 
 { For each installed SDK the commit (or, without one, the sdkId) of the newest build of the same FPC
   version and target in Index when that is a different build, or '' otherwise: the 'update available'
   column of `nik sdk list`. }
 function DetectSdkUpdates(const Sdks: TInstalledSdkArray; const Index: TSdkIndex): TSdkUpdateCommits;
-{ APath followed by [OK] or [MISSING], as `nik sdk info` lists the SDK files. }
-function FormatPathStatus(const APath: string; AIsDir: Boolean): string;
+{ Path followed by [OK] or [MISSING], as `nik sdk info` lists the SDK files. }
+function FormatPathStatus(const Path: string; IsDir: Boolean): string;
 
 implementation
 
@@ -25,6 +83,49 @@ uses
   SysUtils, Classes, fpjson, Pascaline.Core.Style, Pascaline.Core.Render, Pascaline.Style.Theme,
   Pascaline.Style.Table, Pascaline.Style.Layout, nik.paths, nik.fs, nik.term, nik.log, nik.cli,
   nik.sdk.config, nik.sdk.manager;
+
+type
+  TInt64Array = array of Int64;
+
+  { The files of an installed SDK that 'nik sdk info' checks. }
+  TSdkInfoPaths = record
+    BinDir, FpcBin, PpcBin, FpcCfg, UnitsDir, RtlDir, PkgDir: string;
+  end;
+
+  { What the 'nik sdk' subcommands report. }
+  TSdkReporter = class(TReporter)
+  public
+    procedure InstalledListed(const Sdks: TInstalledSdkArray; const Sizes: TInt64Array; TotalSize: Int64;
+      const Updates: TSdkUpdateCommits); virtual; abstract;
+    procedure RemoteListed(const Index: TSdkIndex; const Sdks: TRemoteSdkArray;
+      const Installed: TInstalledSdkArray); virtual; abstract;
+    procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); virtual; abstract;
+    procedure Uninstalled(const Res: TSdkUninstallResult); virtual; abstract;
+    procedure Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkInfoPaths); virtual; abstract;
+  end;
+
+  TSdkTextReporter = class(TSdkReporter)
+  public
+    procedure InstalledListed(const Sdks: TInstalledSdkArray; const Sizes: TInt64Array; TotalSize: Int64;
+      const Updates: TSdkUpdateCommits); override;
+    procedure RemoteListed(const Index: TSdkIndex; const Sdks: TRemoteSdkArray;
+      const Installed: TInstalledSdkArray); override;
+    procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
+    procedure Uninstalled(const Res: TSdkUninstallResult); override;
+    procedure Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkInfoPaths); override;
+  end;
+
+  TSdkJsonReporter = class(TSdkReporter)
+  public
+    function IsJson: Boolean; override;
+    procedure InstalledListed(const Sdks: TInstalledSdkArray; const Sizes: TInt64Array; TotalSize: Int64;
+      const Updates: TSdkUpdateCommits); override;
+    procedure RemoteListed(const Index: TSdkIndex; const Sdks: TRemoteSdkArray;
+      const Installed: TInstalledSdkArray); override;
+    procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
+    procedure Uninstalled(const Res: TSdkUninstallResult); override;
+    procedure Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkInfoPaths); override;
+  end;
 
 { The index `nik sdk list` compares the installed SDKs with. It does not go to the network on its own:
   an --index-url is read as given, otherwise the local index file or the copy cached by the last remote
@@ -71,98 +172,59 @@ begin
   end;
 end;
 
-function HandleListLocal(const AVersionFilter, AOsFilter, AArchFilter, AIndexUrl: string;
-  AJson, ANoCheck: Boolean): Integer;
+function FormatPathStatus(const Path: string; IsDir: Boolean): string;
 var
-  Updates: TSdkUpdateCommits;
-  AnyUpdate: Boolean;
-  Table: ITable;
-  UpdLabel: string;
-  AllInstalled, Filtered: TInstalledSdkArray;
-  Sizes: array of Int64;
-  TotalSizeBytes: Int64;
-  I, Count: Integer;
-  SdkLabel: string;
-  Root: TJSONObject;
-  Arr: TJSONArray;
-  ItemObj: TJSONObject;
-  Index: TSdkIndex;
+  ExistsOk: Boolean;
 begin
-  Result := 0;
-  AllInstalled := ListInstalledSdks;
-  Filtered := nil;
-  Sizes := nil;
-  TotalSizeBytes := 0;
-  Count := 0;
-
-  for I := 0 to High(AllInstalled) do
-  begin
-    if (AVersionFilter <> '') and (not SameText(AllInstalled[I].Manifest.FpcVersion, AVersionFilter)) then
-      Continue;
-    if (AOsFilter <> '') and (not SameText(AllInstalled[I].Manifest.TargetOs, AOsFilter)) then
-      Continue;
-    if (AArchFilter <> '') and (not SameText(AllInstalled[I].Manifest.TargetCpu, AArchFilter)) then
-      Continue;
-
-    SetLength(Filtered, Count + 1);
-    Filtered[Count] := AllInstalled[I];
-    Inc(Count);
-  end;
-
-  Updates := nil;
-  if (not ANoCheck) and (Length(Filtered) > 0) and TryLoadIndexForUpdateCheck(AIndexUrl, Index) then
-    Updates := DetectSdkUpdates(Filtered, Index)
+  if IsDir then
+    ExistsOk := DirectoryExists(Path)
   else
-    SetLength(Updates, Length(Filtered));
-  AnyUpdate := False;
-  for I := 0 to High(Updates) do
-    if Updates[I] <> '' then
-      AnyUpdate := True;
+    ExistsOk := FileExists(Path);
 
-  SetLength(Sizes, Length(Filtered));
-  for I := 0 to High(Filtered) do
-  begin
-    Sizes[I] := GetDirectorySizeSafe(Filtered[I].InstallPath);
-    Inc(TotalSizeBytes, Sizes[I]);
+  if ExistsOk then
+    Result := Path + ' ' + StyleSuccess('[OK]')
+  else
+    Result := Path + ' ' + StyleError('[MISSING]');
+end;
+
+{$push}{$warn 6018 off}
+function UpdateActionToString(Action: TSdkUpdateAction): string;
+begin
+  case Action of
+    suaUpdated:
+      Result := 'updated';
+    suaUpToDate:
+      Result := 'up_to_date';
+  else
+    raise ENikError.Create('Unexpected SDK update action.');
   end;
+end;
+{$pop}
 
-  if AJson then
-  begin
-    Root := TJSONObject.Create;
-    Arr := TJSONArray.Create;
-    try
-      Root.Add('success', True);
-      Root.Add('nikrunHome', GetNikrunHomeDir);
-      Root.Add('totalSizeBytes', TotalSizeBytes);
-      for I := 0 to High(Filtered) do
-      begin
-        ItemObj := TJSONObject.Create;
-        ItemObj.Add('sdkId', Filtered[I].Manifest.SdkId);
-        ItemObj.Add('fpcVersion', Filtered[I].Manifest.FpcVersion);
-        ItemObj.Add('gitRef', Filtered[I].Manifest.GitRef);
-        ItemObj.Add('gitCommit', Filtered[I].Manifest.GitCommit);
-        ItemObj.Add('targetOs', Filtered[I].Manifest.TargetOs);
-        ItemObj.Add('targetCpu', Filtered[I].Manifest.TargetCpu);
-        ItemObj.Add('targetTriplet', Filtered[I].Manifest.TargetTriplet);
-        ItemObj.Add('builtAtUtc', Filtered[I].Manifest.BuiltAtUtc);
-        ItemObj.Add('installPath', Filtered[I].InstallPath);
-        ItemObj.Add('sizeBytes', Sizes[I]);
-        ItemObj.Add('updateAvailable', Updates[I] <> '');
-        if Updates[I] <> '' then
-          ItemObj.Add('latestCommit', Updates[I])
-        else
-          ItemObj.Add('latestCommit', TJSONNull.Create);
-        Arr.Add(ItemObj);
-      end;
-      Root.Add('sdks', Arr);
-      WriteJson(Root);
-    finally
-      Root.Free;
-    end;
-    Exit;
-  end;
+function SdkJson(const Sdk: TInstalledSdk): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('sdkId', Sdk.Manifest.SdkId);
+  Result.Add('fpcVersion', Sdk.Manifest.FpcVersion);
+  Result.Add('targetTriplet', Sdk.Manifest.TargetTriplet);
+  if Trim(Sdk.Manifest.GitCommit) <> '' then
+    Result.Add('gitCommit', Sdk.Manifest.GitCommit)
+  else
+    Result.Add('gitCommit', TJSONNull.Create);
+  Result.Add('installPath', Sdk.InstallPath);
+end;
 
-  if Length(Filtered) = 0 then
+{ TSdkTextReporter }
+
+procedure TSdkTextReporter.InstalledListed(const Sdks: TInstalledSdkArray; const Sizes: TInt64Array;
+  TotalSize: Int64; const Updates: TSdkUpdateCommits);
+var
+  Table: ITable;
+  UpdLabel, SdkLabel: string;
+  I: Integer;
+  AnyUpdate: Boolean;
+begin
+  if Length(Sdks) = 0 then
   begin
     WriteInfo('No Free Pascal SDKs installed in ' + GetNikrunSdksDir);
     WriteLn('    Run ' + StyleStrong('nik sdk install 3.2.2') + ' to install FPC 3.2.2, or ' +
@@ -183,15 +245,19 @@ begin
   Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trWarning));
   Table.SetColumnStyle(5, ThemeStyle(CurrentTheme, trMuted));
 
-  for I := 0 to High(Filtered) do
+  AnyUpdate := False;
+  for I := 0 to High(Sdks) do
   begin
     if Updates[I] <> '' then
-      UpdLabel := '-> ' + ShortCommitOrUnknown(Updates[I])
+    begin
+      UpdLabel := '-> ' + ShortCommitOrUnknown(Updates[I]);
+      AnyUpdate := True;
+    end
     else
       UpdLabel := '';
-    Table.AddRow([Filtered[I].Manifest.FpcVersion, Filtered[I].Manifest.TargetTriplet,
-      ShortCommitOrUnknown(Filtered[I].Manifest.GitCommit), UpdLabel, FormatByteSize(Sizes[I]),
-      Filtered[I].InstallPath]);
+    Table.AddRow([Sdks[I].Manifest.FpcVersion, Sdks[I].Manifest.TargetTriplet,
+      ShortCommitOrUnknown(Sdks[I].Manifest.GitCommit), UpdLabel, FormatByteSize(Sizes[I]),
+      Sdks[I].InstallPath]);
   end;
   WriteLn(RenderOut(Table));
 
@@ -201,100 +267,25 @@ begin
     WriteInfo('Updates available. Run ' + StyleStrong('nik sdk update') + ' to install them.');
   end;
 
-  if Length(Filtered) = 1 then
+  if Length(Sdks) = 1 then
     SdkLabel := 'SDK'
   else
     SdkLabel := 'SDKs';
   WriteLn;
   WriteLn(StyleMuted(Format('%d %s installed (%s total)',
-    [Length(Filtered), SdkLabel, FormatByteSize(TotalSizeBytes)])));
+    [Length(Sdks), SdkLabel, FormatByteSize(TotalSize)])));
 end;
 
-function HandleListRemote(const AVersionFilter, AOsFilter, AArchFilter, AIndexUrl: string;
-  AJson: Boolean): Integer;
+procedure TSdkTextReporter.RemoteListed(const Index: TSdkIndex; const Sdks: TRemoteSdkArray;
+  const Installed: TInstalledSdkArray);
 var
-  Index: TSdkIndex;
-  Installed: TInstalledSdkArray;
   MatchedSdk: TInstalledSdk;
-  Filtered: TRemoteSdkArray;
-  I, Count: Integer;
+  I: Integer;
   HasInst, UpdateAvail: Boolean;
   InstLabel, UpdLabel: string;
   Table: ITable;
-  Root, ItemObj: TJSONObject;
-  Arr: TJSONArray;
 begin
-  Result := 0;
-  Index := FetchRemoteSdkIndex(AIndexUrl);
-  Installed := ListInstalledSdks;
-  Filtered := nil;
-  Count := 0;
-
-  for I := 0 to High(Index.Sdks) do
-  begin
-    if (AVersionFilter <> '') and (not SameText(Index.Sdks[I].FpcVersion, AVersionFilter)) then
-      Continue;
-    if (AOsFilter <> '') and (not SameText(Index.Sdks[I].TargetOs, AOsFilter)) then
-      Continue;
-    if (AArchFilter <> '') and (not SameText(Index.Sdks[I].TargetCpu, AArchFilter)) then
-      Continue;
-
-    SetLength(Filtered, Count + 1);
-    Filtered[Count] := Index.Sdks[I];
-    Inc(Count);
-  end;
-
-  if AJson then
-  begin
-    Root := TJSONObject.Create;
-    Arr := TJSONArray.Create;
-    try
-      Root.Add('success', True);
-      Root.Add('schemaVersion', Index.SchemaVersion);
-      Root.Add('releaseTag', Index.ReleaseTag);
-      Root.Add('updatedAtUtc', Index.UpdatedAtUtc);
-      for I := 0 to High(Filtered) do
-      begin
-        HasInst := MatchRemoteSdkInstallState(Installed, Filtered[I], MatchedSdk, UpdateAvail);
-        ItemObj := TJSONObject.Create;
-        ItemObj.Add('sdkId', Filtered[I].SdkId);
-        ItemObj.Add('fpcVersion', Filtered[I].FpcVersion);
-        ItemObj.Add('gitRef', Filtered[I].GitRef);
-        ItemObj.Add('gitCommit', Filtered[I].GitCommit);
-        ItemObj.Add('targetOs', Filtered[I].TargetOs);
-        ItemObj.Add('targetCpu', Filtered[I].TargetCpu);
-        ItemObj.Add('targetTriplet', Filtered[I].TargetTriplet);
-        ItemObj.Add('builtAtUtc', Filtered[I].BuiltAtUtc);
-        ItemObj.Add('fileName', Filtered[I].FileName);
-        ItemObj.Add('sizeBytes', Filtered[I].SizeBytes);
-        ItemObj.Add('sha256', Filtered[I].Sha256);
-        ItemObj.Add('downloadUrl', Filtered[I].DownloadUrl);
-        ItemObj.Add('installed', HasInst);
-        ItemObj.Add('updateAvailable', UpdateAvail);
-        if HasInst then
-        begin
-          ItemObj.Add('installedSdkId', MatchedSdk.Manifest.SdkId);
-          if Trim(MatchedSdk.Manifest.GitCommit) <> '' then
-            ItemObj.Add('installedCommit', MatchedSdk.Manifest.GitCommit)
-          else
-            ItemObj.Add('installedCommit', TJSONNull.Create);
-        end
-        else
-        begin
-          ItemObj.Add('installedSdkId', TJSONNull.Create);
-          ItemObj.Add('installedCommit', TJSONNull.Create);
-        end;
-        Arr.Add(ItemObj);
-      end;
-      Root.Add('sdks', Arr);
-      WriteJson(Root);
-    finally
-      Root.Free;
-    end;
-    Exit;
-  end;
-
-  if Length(Filtered) = 0 then
+  if Length(Sdks) = 0 then
   begin
     WriteInfo('No remote SDKs matched the specified filters.');
     Exit;
@@ -313,273 +304,55 @@ begin
   Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trSuccess));
   Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trWarning));
 
-  for I := 0 to High(Filtered) do
+  for I := 0 to High(Sdks) do
   begin
-    HasInst := MatchRemoteSdkInstallState(Installed, Filtered[I], MatchedSdk, UpdateAvail);
+    HasInst := MatchRemoteSdkInstallState(Installed, Sdks[I], MatchedSdk, UpdateAvail);
     InstLabel := '';
     UpdLabel := '';
     if HasInst then
     begin
       InstLabel := ShortCommitOrUnknown(MatchedSdk.Manifest.GitCommit);
       if UpdateAvail then
-        UpdLabel := '-> ' + ShortCommitOrUnknown(Filtered[I].GitCommit);
+        UpdLabel := '-> ' + ShortCommitOrUnknown(Sdks[I].GitCommit);
     end;
-    Table.AddRow([Filtered[I].FpcVersion, Filtered[I].TargetTriplet,
-      ShortCommitOrUnknown(Filtered[I].GitCommit), InstLabel, UpdLabel,
-      FormatByteSize(Filtered[I].SizeBytes)]);
+    Table.AddRow([Sdks[I].FpcVersion, Sdks[I].TargetTriplet,
+      ShortCommitOrUnknown(Sdks[I].GitCommit), InstLabel, UpdLabel,
+      FormatByteSize(Sdks[I].SizeBytes)]);
   end;
   WriteLn(RenderOut(Table));
 end;
 
-function SdkListHandler(Context: TCommandContext): Integer;
+procedure TSdkTextReporter.Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer);
 begin
-  if Context.FlagBool('remote') then
-    Result := HandleListRemote(Context.FlagString('version'), Context.FlagString('os'),
-      Context.FlagString('arch'), Context.FlagString('index-url'), Context.FlagBool('json'))
-  else
-    Result := HandleListLocal(Context.FlagString('version'), Context.FlagString('os'),
-      Context.FlagString('arch'), Context.FlagString('index-url'), Context.FlagBool('json'),
-      Context.FlagBool('no-check'));
-end;
-
-function SdkInstallHandler(Context: TCommandContext): Integer;
-begin
-  InstallSdk(Context.Args[0], Context.FlagString('os'), Context.FlagString('arch'),
-    Context.FlagString('index-url'), Context.FlagIsSet('arch'), Context.FlagBool('force'),
-    Context.FlagBool('skip-verify'));
-  Result := 0;
-end;
-
-{$push}{$warn 6018 off}
-function SdkUpdateHandler(Context: TCommandContext): Integer;
-var
-  I, J, UpdatedCount, UpToDateCount: Integer;
-  Version, TargetOs, TargetCpu, IndexUrl, ActionStr: string;
-  SkipVerify, IsJson: Boolean;
-  Items: TSdkUpdateItemArray;
-  Root, ItemObj: TJSONObject;
-  Arr, RemArr: TJSONArray;
-begin
-  Version := '';
-  if Length(Context.Args) > 0 then
-    Version := Context.Args[0];
-  TargetOs := Context.FlagString('os');
-  TargetCpu := Context.FlagString('arch');
-  IndexUrl := Context.FlagString('index-url');
-  SkipVerify := Context.FlagBool('skip-verify');
-  IsJson := Context.FlagBool('json');
-
-  Items := UpdateSdks(Version, TargetOs, TargetCpu, IndexUrl, SkipVerify, IsJson);
-
-  UpdatedCount := 0;
-  UpToDateCount := 0;
-  for I := 0 to High(Items) do
-    case Items[I].Action of
-      suaUpdated:
-        Inc(UpdatedCount);
-      suaUpToDate:
-        Inc(UpToDateCount);
-      else
-        raise ENikError.Create('Unexpected SDK update action.');
-    end;
-
-  if IsJson then
+  // Every SDK reported its own progress while it was updated.
+  if Length(Items) > 0 then
+    Exit;
+  if Length(ListInstalledSdks) = 0 then
   begin
-    Root := TJSONObject.Create;
-    Arr := TJSONArray.Create;
-    try
-      Root.Add('success', True);
-      Root.Add('nikrunHome', GetNikrunHomeDir);
-      Root.Add('updatedCount', UpdatedCount);
-      Root.Add('upToDateCount', UpToDateCount);
-      for I := 0 to High(Items) do
-      begin
-        case Items[I].Action of
-          suaUpdated:
-            ActionStr := 'updated';
-          suaUpToDate:
-            ActionStr := 'up_to_date';
-          else
-            raise ENikError.Create('Unexpected SDK update action.');
-        end;
-
-        ItemObj := TJSONObject.Create;
-        ItemObj.Add('fpcVersion', Items[I].FpcVersion);
-        ItemObj.Add('targetOs', Items[I].TargetOs);
-        ItemObj.Add('targetCpu', Items[I].TargetCpu);
-        ItemObj.Add('targetTriplet', Items[I].TargetTriplet);
-        ItemObj.Add('action', ActionStr);
-        ItemObj.Add('previousSdkId', Items[I].PreviousSdkId);
-        if Trim(Items[I].PreviousCommit) <> '' then
-          ItemObj.Add('previousCommit', Items[I].PreviousCommit)
-        else
-          ItemObj.Add('previousCommit', TJSONNull.Create);
-        ItemObj.Add('currentSdkId', Items[I].CurrentSdkId);
-        if Trim(Items[I].CurrentCommit) <> '' then
-          ItemObj.Add('currentCommit', Items[I].CurrentCommit)
-        else
-          ItemObj.Add('currentCommit', TJSONNull.Create);
-        ItemObj.Add('installPath', Items[I].InstallPath);
-
-        RemArr := TJSONArray.Create;
-        for J := 0 to High(Items[I].RemovedPaths) do
-          RemArr.Add(Items[I].RemovedPaths[J]);
-        ItemObj.Add('removedPaths', RemArr);
-        Arr.Add(ItemObj);
-      end;
-      Root.Add('sdks', Arr);
-      WriteJson(Root);
-    finally
-      Root.Free;
-    end;
-    Exit(0);
-  end;
-
-  if Length(Items) = 0 then
-  begin
-    if Length(ListInstalledSdks) = 0 then
-    begin
-      WriteInfo('No Free Pascal SDKs installed in ' + GetNikrunSdksDir);
-      WriteLn('    Run ' + StyleStrong('nik sdk install 3.2.2') + ' to install an SDK first.');
-    end
-    else
-      WriteInfo('No installed Free Pascal SDKs matched the specified filters.');
-  end;
-
-  Result := 0;
-end;
-{$pop}
-
-function SdkJson(const Sdk: TInstalledSdk): TJSONObject;
-begin
-  Result := TJSONObject.Create;
-  Result.Add('sdkId', Sdk.Manifest.SdkId);
-  Result.Add('fpcVersion', Sdk.Manifest.FpcVersion);
-  Result.Add('targetTriplet', Sdk.Manifest.TargetTriplet);
-  if Trim(Sdk.Manifest.GitCommit) <> '' then
-    Result.Add('gitCommit', Sdk.Manifest.GitCommit)
+    WriteInfo('No Free Pascal SDKs installed in ' + GetNikrunSdksDir);
+    WriteLn('    Run ' + StyleStrong('nik sdk install 3.2.2') + ' to install an SDK first.');
+  end
   else
-    Result.Add('gitCommit', TJSONNull.Create);
-  Result.Add('installPath', Sdk.InstallPath);
+    WriteInfo('No installed Free Pascal SDKs matched the specified filters.');
 end;
 
-function SdkUninstallHandler(Context: TCommandContext): Integer;
+procedure TSdkTextReporter.Uninstalled(const Res: TSdkUninstallResult);
 var
-  Uninstalled: TSdkUninstallResult;
-  Root: TJSONObject;
-  Removed, Remaining: TJSONArray;
   I: Integer;
 begin
-  Uninstalled := UninstallSdk(Context.Args[0],
-    BuildTargetTripletFilter(Context.FlagString('os'), Context.FlagString('arch')));
-
-  if Context.FlagBool('json') then
-  begin
-    Root := TJSONObject.Create;
-    try
-      Root.Add('success', True);
-      Removed := TJSONArray.Create;
-      Root.Add('removed', Removed);
-      Removed.Add(SdkJson(Uninstalled.Removed));
-      Remaining := TJSONArray.Create;
-      Root.Add('remaining', Remaining);
-      for I := 0 to High(Uninstalled.Remaining) do
-        Remaining.Add(SdkJson(Uninstalled.Remaining[I]));
-      WriteJson(Root);
-    finally
-      Root.Free;
-    end;
-    Exit(0);
-  end;
-
-  WriteSuccess(Format('Removed SDK ''%s'' (%s)', [Uninstalled.Removed.Manifest.SdkId,
-    Uninstalled.Removed.InstallPath]));
-  for I := 0 to High(Uninstalled.Remaining) do
+  WriteSuccess(Format('Removed SDK ''%s'' (%s)', [Res.Removed.Manifest.SdkId, Res.Removed.InstallPath]));
+  for I := 0 to High(Res.Remaining) do
     WriteInfo(Format('FPC %s (%s) stays installed as ''%s''. Run %s again to remove it too.',
-      [Uninstalled.Remaining[I].Manifest.FpcVersion, Uninstalled.Remaining[I].Manifest.TargetTriplet,
-       Uninstalled.Remaining[I].Manifest.SdkId,
-       StyleStrong('nik sdk uninstall ' + Uninstalled.Remaining[I].Manifest.FpcVersion)]));
-  Result := 0;
+      [Res.Remaining[I].Manifest.FpcVersion, Res.Remaining[I].Manifest.TargetTriplet,
+       Res.Remaining[I].Manifest.SdkId,
+       StyleStrong('nik sdk uninstall ' + Res.Remaining[I].Manifest.FpcVersion)]));
 end;
 
-function FormatPathStatus(const APath: string; AIsDir: Boolean): string;
+procedure TSdkTextReporter.Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkInfoPaths);
 var
-  ExistsOk: Boolean;
-begin
-  if AIsDir then
-    ExistsOk := DirectoryExists(APath)
-  else
-    ExistsOk := FileExists(APath);
-
-  if ExistsOk then
-    Result := APath + ' ' + StyleSuccess('[OK]')
-  else
-    Result := APath + ' ' + StyleError('[MISSING]');
-end;
-
-function SdkInfoHandler(Context: TCommandContext): Integer;
-var
-  Version, TargetOs, TargetCpu: string;
-  IsJson: Boolean;
-  Sdk: TInstalledSdk;
-  SdkSizeBytes: Int64;
-  FpcBin, PpcBin, BinDir, FpcCfg, UnitsDir, RtlDir, PkgDir: string;
-  Root, PathsObj: TJSONObject;
   Details: ITable;
   Stack: IStack;
 begin
-  Version := Context.Args[0];
-  TargetOs := Context.FlagString('os');
-  TargetCpu := Context.FlagString('arch');
-  IsJson := Context.FlagBool('json');
-
-  Sdk := RequireInstalledSdkForTarget(Version, BuildTargetTripletFilter(TargetOs, TargetCpu));
-  SdkSizeBytes := GetDirectorySizeSafe(Sdk.InstallPath);
-  BinDir   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.BinDir);
-  FpcBin   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.FpcBinary);
-  PpcBin   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.PpcBinary);
-  FpcCfg   := JoinPath(BinDir, 'fpc.cfg');
-  UnitsDir := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.UnitsDir);
-  RtlDir   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.RtlSourceDir);
-  PkgDir   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.PackagesSourceDir);
-
-  if IsJson then
-  begin
-    Root := TJSONObject.Create;
-    PathsObj := TJSONObject.Create;
-    try
-      Root.Add('success', True);
-      Root.Add('sdkId', Sdk.Manifest.SdkId);
-      Root.Add('fpcVersion', Sdk.Manifest.FpcVersion);
-      Root.Add('gitRef', Sdk.Manifest.GitRef);
-      Root.Add('gitCommit', Sdk.Manifest.GitCommit);
-      Root.Add('targetOs', Sdk.Manifest.TargetOs);
-      Root.Add('targetCpu', Sdk.Manifest.TargetCpu);
-      Root.Add('targetTriplet', Sdk.Manifest.TargetTriplet);
-      Root.Add('builtAtUtc', Sdk.Manifest.BuiltAtUtc);
-      Root.Add('installPath', Sdk.InstallPath);
-      Root.Add('sizeBytes', SdkSizeBytes);
-
-      PathsObj.Add('binDir', BinDir);
-      PathsObj.Add('fpcBinary', FpcBin);
-      PathsObj.Add('ppcBinary', PpcBin);
-      PathsObj.Add('fpcCfg', FpcCfg);
-      PathsObj.Add('unitsDir', UnitsDir);
-      PathsObj.Add('rtlSourceDir', RtlDir);
-      PathsObj.Add('packagesSourceDir', PkgDir);
-      Root.Add('paths', PathsObj);
-
-      Root.Add('healthy',
-        FileExists(FpcBin) and FileExists(FpcCfg) and
-        DirectoryExists(UnitsDir) and DirectoryExists(RtlDir) and DirectoryExists(PkgDir));
-
-      WriteJson(Root);
-    finally
-      Root.Free;
-    end;
-    Exit(0);
-  end;
-
   Details := NewTable;
   Details.AddColumn('', caLeft);
   Details.AddColumn('', caLeft);
@@ -593,36 +366,482 @@ begin
     Details.AddRow(['Git commit', Sdk.Manifest.GitCommit]);
   if Sdk.Manifest.BuiltAtUtc <> '' then
     Details.AddRow(['Built at (UTC)', Sdk.Manifest.BuiltAtUtc]);
-  Details.AddRow(['Install size', FormatByteSize(SdkSizeBytes)]);
+  Details.AddRow(['Install size', FormatByteSize(SizeBytes)]);
   Details.AddRow(['Install path', FormatPathStatus(Sdk.InstallPath, True)]);
-  Details.AddRow(['Compiler binary', FormatPathStatus(FpcBin, False)]);
-  Details.AddRow(['Compiler config', FormatPathStatus(FpcCfg, False)]);
-  Details.AddRow(['Units directory', FormatPathStatus(UnitsDir, True)]);
-  Details.AddRow(['RTL sources', FormatPathStatus(RtlDir, True)]);
-  Details.AddRow(['Package sources', FormatPathStatus(PkgDir, True)]);
+  Details.AddRow(['Compiler binary', FormatPathStatus(Paths.FpcBin, False)]);
+  Details.AddRow(['Compiler config', FormatPathStatus(Paths.FpcCfg, False)]);
+  Details.AddRow(['Units directory', FormatPathStatus(Paths.UnitsDir, True)]);
+  Details.AddRow(['RTL sources', FormatPathStatus(Paths.RtlDir, True)]);
+  Details.AddRow(['Package sources', FormatPathStatus(Paths.PkgDir, True)]);
 
   Stack := NewStack(1);
   Stack.Add(NewStyledText(Sdk.Manifest.SdkId, ThemeStyle(CurrentTheme, trHeading)));
   Stack.Add(Details);
   WriteLn(RenderOut(Stack));
+end;
+
+{ TSdkJsonReporter }
+
+function TSdkJsonReporter.IsJson: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TSdkJsonReporter.InstalledListed(const Sdks: TInstalledSdkArray; const Sizes: TInt64Array;
+  TotalSize: Int64; const Updates: TSdkUpdateCommits);
+var
+  Root, ItemObj: TJSONObject;
+  Arr: TJSONArray;
+  I: Integer;
+begin
+  Root := TJSONObject.Create;
+  Arr := TJSONArray.Create;
+  try
+    Root.Add('success', True);
+    Root.Add('nikrunHome', GetNikrunHomeDir);
+    Root.Add('totalSizeBytes', TotalSize);
+    for I := 0 to High(Sdks) do
+    begin
+      ItemObj := TJSONObject.Create;
+      ItemObj.Add('sdkId', Sdks[I].Manifest.SdkId);
+      ItemObj.Add('fpcVersion', Sdks[I].Manifest.FpcVersion);
+      ItemObj.Add('gitRef', Sdks[I].Manifest.GitRef);
+      ItemObj.Add('gitCommit', Sdks[I].Manifest.GitCommit);
+      ItemObj.Add('targetOs', Sdks[I].Manifest.TargetOs);
+      ItemObj.Add('targetCpu', Sdks[I].Manifest.TargetCpu);
+      ItemObj.Add('targetTriplet', Sdks[I].Manifest.TargetTriplet);
+      ItemObj.Add('builtAtUtc', Sdks[I].Manifest.BuiltAtUtc);
+      ItemObj.Add('installPath', Sdks[I].InstallPath);
+      ItemObj.Add('sizeBytes', Sizes[I]);
+      ItemObj.Add('updateAvailable', Updates[I] <> '');
+      if Updates[I] <> '' then
+        ItemObj.Add('latestCommit', Updates[I])
+      else
+        ItemObj.Add('latestCommit', TJSONNull.Create);
+      Arr.Add(ItemObj);
+    end;
+    Root.Add('sdks', Arr);
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TSdkJsonReporter.RemoteListed(const Index: TSdkIndex; const Sdks: TRemoteSdkArray;
+  const Installed: TInstalledSdkArray);
+var
+  MatchedSdk: TInstalledSdk;
+  I: Integer;
+  HasInst, UpdateAvail: Boolean;
+  Root, ItemObj: TJSONObject;
+  Arr: TJSONArray;
+begin
+  Root := TJSONObject.Create;
+  Arr := TJSONArray.Create;
+  try
+    Root.Add('success', True);
+    Root.Add('schemaVersion', Index.SchemaVersion);
+    Root.Add('releaseTag', Index.ReleaseTag);
+    Root.Add('updatedAtUtc', Index.UpdatedAtUtc);
+    for I := 0 to High(Sdks) do
+    begin
+      HasInst := MatchRemoteSdkInstallState(Installed, Sdks[I], MatchedSdk, UpdateAvail);
+      ItemObj := TJSONObject.Create;
+      ItemObj.Add('sdkId', Sdks[I].SdkId);
+      ItemObj.Add('fpcVersion', Sdks[I].FpcVersion);
+      ItemObj.Add('gitRef', Sdks[I].GitRef);
+      ItemObj.Add('gitCommit', Sdks[I].GitCommit);
+      ItemObj.Add('targetOs', Sdks[I].TargetOs);
+      ItemObj.Add('targetCpu', Sdks[I].TargetCpu);
+      ItemObj.Add('targetTriplet', Sdks[I].TargetTriplet);
+      ItemObj.Add('builtAtUtc', Sdks[I].BuiltAtUtc);
+      ItemObj.Add('fileName', Sdks[I].FileName);
+      ItemObj.Add('sizeBytes', Sdks[I].SizeBytes);
+      ItemObj.Add('sha256', Sdks[I].Sha256);
+      ItemObj.Add('downloadUrl', Sdks[I].DownloadUrl);
+      ItemObj.Add('installed', HasInst);
+      ItemObj.Add('updateAvailable', UpdateAvail);
+      if HasInst then
+      begin
+        ItemObj.Add('installedSdkId', MatchedSdk.Manifest.SdkId);
+        if Trim(MatchedSdk.Manifest.GitCommit) <> '' then
+          ItemObj.Add('installedCommit', MatchedSdk.Manifest.GitCommit)
+        else
+          ItemObj.Add('installedCommit', TJSONNull.Create);
+      end
+      else
+      begin
+        ItemObj.Add('installedSdkId', TJSONNull.Create);
+        ItemObj.Add('installedCommit', TJSONNull.Create);
+      end;
+      Arr.Add(ItemObj);
+    end;
+    Root.Add('sdks', Arr);
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TSdkJsonReporter.Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer);
+var
+  I, J: Integer;
+  Root, ItemObj: TJSONObject;
+  Arr, RemArr: TJSONArray;
+begin
+  Root := TJSONObject.Create;
+  Arr := TJSONArray.Create;
+  try
+    Root.Add('success', True);
+    Root.Add('nikrunHome', GetNikrunHomeDir);
+    Root.Add('updatedCount', UpdatedCount);
+    Root.Add('upToDateCount', UpToDateCount);
+    for I := 0 to High(Items) do
+    begin
+      ItemObj := TJSONObject.Create;
+      ItemObj.Add('fpcVersion', Items[I].FpcVersion);
+      ItemObj.Add('targetOs', Items[I].TargetOs);
+      ItemObj.Add('targetCpu', Items[I].TargetCpu);
+      ItemObj.Add('targetTriplet', Items[I].TargetTriplet);
+      ItemObj.Add('action', UpdateActionToString(Items[I].Action));
+      ItemObj.Add('previousSdkId', Items[I].PreviousSdkId);
+      if Trim(Items[I].PreviousCommit) <> '' then
+        ItemObj.Add('previousCommit', Items[I].PreviousCommit)
+      else
+        ItemObj.Add('previousCommit', TJSONNull.Create);
+      ItemObj.Add('currentSdkId', Items[I].CurrentSdkId);
+      if Trim(Items[I].CurrentCommit) <> '' then
+        ItemObj.Add('currentCommit', Items[I].CurrentCommit)
+      else
+        ItemObj.Add('currentCommit', TJSONNull.Create);
+      ItemObj.Add('installPath', Items[I].InstallPath);
+
+      RemArr := TJSONArray.Create;
+      for J := 0 to High(Items[I].RemovedPaths) do
+        RemArr.Add(Items[I].RemovedPaths[J]);
+      ItemObj.Add('removedPaths', RemArr);
+      Arr.Add(ItemObj);
+    end;
+    Root.Add('sdks', Arr);
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TSdkJsonReporter.Uninstalled(const Res: TSdkUninstallResult);
+var
+  Root: TJSONObject;
+  Removed, Remaining: TJSONArray;
+  I: Integer;
+begin
+  Root := TJSONObject.Create;
+  try
+    Root.Add('success', True);
+    Removed := TJSONArray.Create;
+    Root.Add('removed', Removed);
+    Removed.Add(SdkJson(Res.Removed));
+    Remaining := TJSONArray.Create;
+    Root.Add('remaining', Remaining);
+    for I := 0 to High(Res.Remaining) do
+      Remaining.Add(SdkJson(Res.Remaining[I]));
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TSdkJsonReporter.Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkInfoPaths);
+var
+  Root, PathsObj: TJSONObject;
+begin
+  Root := TJSONObject.Create;
+  PathsObj := TJSONObject.Create;
+  try
+    Root.Add('success', True);
+    Root.Add('sdkId', Sdk.Manifest.SdkId);
+    Root.Add('fpcVersion', Sdk.Manifest.FpcVersion);
+    Root.Add('gitRef', Sdk.Manifest.GitRef);
+    Root.Add('gitCommit', Sdk.Manifest.GitCommit);
+    Root.Add('targetOs', Sdk.Manifest.TargetOs);
+    Root.Add('targetCpu', Sdk.Manifest.TargetCpu);
+    Root.Add('targetTriplet', Sdk.Manifest.TargetTriplet);
+    Root.Add('builtAtUtc', Sdk.Manifest.BuiltAtUtc);
+    Root.Add('installPath', Sdk.InstallPath);
+    Root.Add('sizeBytes', SizeBytes);
+
+    PathsObj.Add('binDir', Paths.BinDir);
+    PathsObj.Add('fpcBinary', Paths.FpcBin);
+    PathsObj.Add('ppcBinary', Paths.PpcBin);
+    PathsObj.Add('fpcCfg', Paths.FpcCfg);
+    PathsObj.Add('unitsDir', Paths.UnitsDir);
+    PathsObj.Add('rtlSourceDir', Paths.RtlDir);
+    PathsObj.Add('packagesSourceDir', Paths.PkgDir);
+    Root.Add('paths', PathsObj);
+
+    Root.Add('healthy',
+      FileExists(Paths.FpcBin) and FileExists(Paths.FpcCfg) and
+      DirectoryExists(Paths.UnitsDir) and DirectoryExists(Paths.RtlDir) and DirectoryExists(Paths.PkgDir));
+
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
+{ TSdkSubcommand }
+
+procedure TSdkSubcommand.AddTargetFlags(const Verb: string);
+begin
+  AddFlag(StringFlag('os', #0, 'os', 'Target OS ' + Verb + ' (win64, linux, darwin)'));
+  AddFlag(StringFlag('arch', #0, 'cpu', 'Target CPU ' + Verb + ' (x86_64, aarch64)'));
+end;
+
+procedure TSdkSubcommand.AddIndexUrlFlag;
+begin
+  AddFlag(StringFlag('index-url', #0, 'url', 'Override remote index.json URL or file path'));
+end;
+
+function TSdkSubcommand.CreateReporter(Context: TCommandContext): TReporter;
+begin
+  if JsonRequested(Context) then
+    Result := TSdkJsonReporter.Create
+  else
+    Result := TSdkTextReporter.Create;
+end;
+
+{ TSdkListCommand }
+
+constructor TSdkListCommand.Create;
+begin
+  inherited Create('list', 'List installed SDKs (or remote SDKs with --remote)');
+  SetAliases(['ls']);
+  Description := 'Lists the locally installed SDKs and whether a newer build is available, ' +
+    'according to the SDK index cached by the last remote lookup (no network access). ' +
+    'With `--remote` it fetches the index and lists the prebuilt SDKs that can be installed instead.';
+  AddFlag(BoolFlag('remote', 'r', 'Fetch and list available prebuilt SDKs from index.json'));
+  AddFlag(StringFlag('version', #0, 'ver', 'Filter by FPC version (e.g. 3.2.2, 3.3.1)'));
+  AddTargetFlags('filter');
+  AddIndexUrlFlag;
+  AddFlag(BoolFlag('no-check', #0, 'Do not compare the installed SDKs with the cached SDK index'));
+  AddFlag(JsonFlag);
+end;
+
+procedure TSdkListCommand.ListInstalled(Context: TCommandContext);
+var
+  VersionFilter, OsFilter, ArchFilter: string;
+  Updates: TSdkUpdateCommits;
+  AllInstalled, Filtered: TInstalledSdkArray;
+  Sizes: TInt64Array;
+  TotalSizeBytes: Int64;
+  I, Count: Integer;
+  Index: TSdkIndex;
+begin
+  VersionFilter := Context.FlagString('version');
+  OsFilter := Context.FlagString('os');
+  ArchFilter := Context.FlagString('arch');
+  AllInstalled := ListInstalledSdks;
+  Filtered := nil;
+  Sizes := nil;
+  TotalSizeBytes := 0;
+  Count := 0;
+
+  for I := 0 to High(AllInstalled) do
+  begin
+    if (VersionFilter <> '') and (not SameText(AllInstalled[I].Manifest.FpcVersion, VersionFilter)) then
+      Continue;
+    if (OsFilter <> '') and (not SameText(AllInstalled[I].Manifest.TargetOs, OsFilter)) then
+      Continue;
+    if (ArchFilter <> '') and (not SameText(AllInstalled[I].Manifest.TargetCpu, ArchFilter)) then
+      Continue;
+
+    SetLength(Filtered, Count + 1);
+    Filtered[Count] := AllInstalled[I];
+    Inc(Count);
+  end;
+
+  Updates := nil;
+  if (not Context.FlagBool('no-check')) and (Length(Filtered) > 0) and
+     TryLoadIndexForUpdateCheck(Context.FlagString('index-url'), Index) then
+    Updates := DetectSdkUpdates(Filtered, Index)
+  else
+    SetLength(Updates, Length(Filtered));
+
+  SetLength(Sizes, Length(Filtered));
+  for I := 0 to High(Filtered) do
+  begin
+    Sizes[I] := GetDirectorySizeSafe(Filtered[I].InstallPath);
+    Inc(TotalSizeBytes, Sizes[I]);
+  end;
+
+  (Reporter as TSdkReporter).InstalledListed(Filtered, Sizes, TotalSizeBytes, Updates);
+end;
+
+procedure TSdkListCommand.ListRemote(Context: TCommandContext);
+var
+  VersionFilter, OsFilter, ArchFilter: string;
+  Index: TSdkIndex;
+  Filtered: TRemoteSdkArray;
+  I, Count: Integer;
+begin
+  VersionFilter := Context.FlagString('version');
+  OsFilter := Context.FlagString('os');
+  ArchFilter := Context.FlagString('arch');
+  Index := FetchRemoteSdkIndex(Context.FlagString('index-url'));
+  Filtered := nil;
+  Count := 0;
+
+  for I := 0 to High(Index.Sdks) do
+  begin
+    if (VersionFilter <> '') and (not SameText(Index.Sdks[I].FpcVersion, VersionFilter)) then
+      Continue;
+    if (OsFilter <> '') and (not SameText(Index.Sdks[I].TargetOs, OsFilter)) then
+      Continue;
+    if (ArchFilter <> '') and (not SameText(Index.Sdks[I].TargetCpu, ArchFilter)) then
+      Continue;
+
+    SetLength(Filtered, Count + 1);
+    Filtered[Count] := Index.Sdks[I];
+    Inc(Count);
+  end;
+
+  (Reporter as TSdkReporter).RemoteListed(Index, Filtered, ListInstalledSdks);
+end;
+
+function TSdkListCommand.Execute(Context: TCommandContext): Integer;
+begin
+  if Context.FlagBool('remote') then
+    ListRemote(Context)
+  else
+    ListInstalled(Context);
   Result := 0;
 end;
 
-procedure AddTargetFlags(Command: TCommand; const Verb: string);
+{ TSdkInstallCommand }
+
+constructor TSdkInstallCommand.Create;
 begin
-  Command.AddFlag(StringFlag('os', #0, 'os', 'Target OS ' + Verb + ' (win64, linux, darwin)'));
-  Command.AddFlag(StringFlag('arch', #0, 'cpu', 'Target CPU ' + Verb + ' (x86_64, aarch64)'));
+  inherited Create('install', 'Download, verify and install an SDK');
+  SetAliases(['i', 'add']);
+  Description := 'Downloads an SDK, verifies its SHA-256 checksum and configures it. ' +
+    'Takes an exact FPC version or a local SDK (`.zip` or directory).';
+  AddArgument('version|path', 'Exact FPC version (e.g. 3.2.2, 3.3.1) or local SDK (.zip / directory)', True, False);
+  AddFlag(BoolFlag('force', 'f', 'Reinstall even if the SDK is already installed'));
+  AddFlag(BoolFlag('skip-verify', #0, 'Skip SHA-256 checksum verification'));
+  AddTargetFlags('to use when resolving the version');
+  AddIndexUrlFlag;
 end;
 
-procedure AddSdkCommand(Root: TCommand);
-var
-  Sdk, Command: TCommand;
+function TSdkInstallCommand.Execute(Context: TCommandContext): Integer;
 begin
-  Sdk := Root.AddCommand(TCommand.Create('sdk', 'Discover, install, inspect and remove Free Pascal SDKs'));
-  Sdk.Group := 'Toolchain commands';
-  Sdk.Description := 'Manage the portable Free Pascal SDKs that `nik` builds with. They live in ' +
+  InstallSdk(Context.Args[0], Context.FlagString('os'), Context.FlagString('arch'),
+    Context.FlagString('index-url'), Context.FlagIsSet('arch'), Context.FlagBool('force'),
+    Context.FlagBool('skip-verify'));
+  Result := 0;
+end;
+
+{ TSdkUpdateCommand }
+
+constructor TSdkUpdateCommand.Create;
+begin
+  inherited Create('update', 'Update installed SDKs to the latest remote build');
+  SetAliases(['upgrade', 'up']);
+  AddArgument('version', 'Installed FPC version to update (all installed SDKs when omitted)', False, False);
+  AddFlag(BoolFlag('skip-verify', #0, 'Skip SHA-256 checksum verification'));
+  AddTargetFlags('to update');
+  AddIndexUrlFlag;
+  AddFlag(JsonFlag);
+end;
+
+{$push}{$warn 6018 off}
+function TSdkUpdateCommand.Execute(Context: TCommandContext): Integer;
+var
+  I, UpdatedCount, UpToDateCount: Integer;
+  FpcVersion: string;
+  Items: TSdkUpdateItemArray;
+begin
+  FpcVersion := '';
+  if Length(Context.Args) > 0 then
+    FpcVersion := Context.Args[0];
+
+  Items := UpdateSdks(FpcVersion, Context.FlagString('os'), Context.FlagString('arch'),
+    Context.FlagString('index-url'), Context.FlagBool('skip-verify'), Reporter.IsJson);
+
+  UpdatedCount := 0;
+  UpToDateCount := 0;
+  for I := 0 to High(Items) do
+    case Items[I].Action of
+      suaUpdated:
+        Inc(UpdatedCount);
+      suaUpToDate:
+        Inc(UpToDateCount);
+    else
+      raise ENikError.Create('Unexpected SDK update action.');
+    end;
+
+  (Reporter as TSdkReporter).Updated(Items, UpdatedCount, UpToDateCount);
+  Result := 0;
+end;
+{$pop}
+
+{ TSdkUninstallCommand }
+
+constructor TSdkUninstallCommand.Create;
+begin
+  inherited Create('uninstall', 'Remove a locally installed SDK by version');
+  SetAliases(['remove', 'rm']);
+  Description := 'Removes the SDK that the version resolves to, the one `nik build` uses. ' +
+    'Other SDKs of the same version and target (for example an own build) stay installed.';
+  AddArgument('version', 'Installed FPC version (e.g. 3.2.2, 3.3.1)', True, False);
+  AddTargetFlags('when several targets are installed');
+  AddFlag(JsonFlag);
+end;
+
+function TSdkUninstallCommand.Execute(Context: TCommandContext): Integer;
+begin
+  (Reporter as TSdkReporter).Uninstalled(UninstallSdk(Context.Args[0],
+    BuildTargetTripletFilter(Context.FlagString('os'), Context.FlagString('arch'))));
+  Result := 0;
+end;
+
+{ TSdkInfoCommand }
+
+constructor TSdkInfoCommand.Create;
+begin
+  inherited Create('info', 'Display details and verified paths of an installed SDK');
+  SetAliases(['status']);
+  AddArgument('version', 'Installed FPC version (e.g. 3.2.2, 3.3.1)', True, False);
+  AddTargetFlags('when several targets are installed');
+  AddFlag(JsonFlag);
+end;
+
+function TSdkInfoCommand.Execute(Context: TCommandContext): Integer;
+var
+  Sdk: TInstalledSdk;
+  Paths: TSdkInfoPaths;
+begin
+  Sdk := RequireInstalledSdkForTarget(Context.Args[0],
+    BuildTargetTripletFilter(Context.FlagString('os'), Context.FlagString('arch')));
+  Paths.BinDir   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.BinDir);
+  Paths.FpcBin   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.FpcBinary);
+  Paths.PpcBin   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.PpcBinary);
+  Paths.FpcCfg   := JoinPath(Paths.BinDir, 'fpc.cfg');
+  Paths.UnitsDir := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.UnitsDir);
+  Paths.RtlDir   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.RtlSourceDir);
+  Paths.PkgDir   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.PackagesSourceDir);
+  (Reporter as TSdkReporter).Described(Sdk, GetDirectorySizeSafe(Sdk.InstallPath), Paths);
+  Result := 0;
+end;
+
+{ TSdkCommand }
+
+constructor TSdkCommand.Create;
+begin
+  inherited Create('sdk', 'Discover, install, inspect and remove Free Pascal SDKs');
+  Group := 'Toolchain commands';
+  Description := 'Manage the portable Free Pascal SDKs that `nik` builds with. They live in ' +
     '`~/.nikrun` (or `NIKRUN_HOME`) and are installed on demand.';
-  Sdk.Examples :=
+  Examples :=
     '```'#10 +
     'nik sdk list'#10 +
     'nik sdk list --remote'#10 +
@@ -632,55 +851,11 @@ begin
     'nik sdk info 3.2.2'#10 +
     'nik sdk uninstall 3.3.1'#10 +
     '```';
-
-  Command := Sdk.AddCommand(TCommand.Create('list', 'List installed SDKs (or remote SDKs with --remote)'));
-  Command.SetAliases(['ls']);
-  Command.Description := 'Lists the locally installed SDKs and whether a newer build is available, ' +
-    'according to the SDK index cached by the last remote lookup (no network access). ' +
-    'With `--remote` it fetches the index and lists the prebuilt SDKs that can be installed instead.';
-  Command.AddFlag(BoolFlag('remote', 'r', 'Fetch and list available prebuilt SDKs from index.json'));
-  Command.AddFlag(StringFlag('version', #0, 'ver', 'Filter by FPC version (e.g. 3.2.2, 3.3.1)'));
-  AddTargetFlags(Command, 'filter');
-  Command.AddFlag(StringFlag('index-url', #0, 'url', 'Override remote index.json URL or file path'));
-  Command.AddFlag(BoolFlag('no-check', #0, 'Do not compare the installed SDKs with the cached SDK index'));
-  Command.AddFlag(JsonFlag);
-  Command.Handler := @SdkListHandler;
-
-  Command := Sdk.AddCommand(TCommand.Create('install', 'Download, verify and install an SDK'));
-  Command.SetAliases(['i', 'add']);
-  Command.Description := 'Downloads an SDK, verifies its SHA-256 checksum and configures it. ' +
-    'Takes an exact FPC version or a local SDK (`.zip` or directory).';
-  Command.AddArgument('version|path', 'Exact FPC version (e.g. 3.2.2, 3.3.1) or local SDK (.zip / directory)', True, False);
-  Command.AddFlag(BoolFlag('force', 'f', 'Reinstall even if the SDK is already installed'));
-  Command.AddFlag(BoolFlag('skip-verify', #0, 'Skip SHA-256 checksum verification'));
-  AddTargetFlags(Command, 'to use when resolving the version');
-  Command.AddFlag(StringFlag('index-url', #0, 'url', 'Override remote index.json URL or file path'));
-  Command.Handler := @SdkInstallHandler;
-
-  Command := Sdk.AddCommand(TCommand.Create('update', 'Update installed SDKs to the latest remote build'));
-  Command.SetAliases(['upgrade', 'up']);
-  Command.AddArgument('version', 'Installed FPC version to update (all installed SDKs when omitted)', False, False);
-  Command.AddFlag(BoolFlag('skip-verify', #0, 'Skip SHA-256 checksum verification'));
-  AddTargetFlags(Command, 'to update');
-  Command.AddFlag(StringFlag('index-url', #0, 'url', 'Override remote index.json URL or file path'));
-  Command.AddFlag(JsonFlag);
-  Command.Handler := @SdkUpdateHandler;
-
-  Command := Sdk.AddCommand(TCommand.Create('uninstall', 'Remove a locally installed SDK by version'));
-  Command.SetAliases(['remove', 'rm']);
-  Command.Description := 'Removes the SDK that the version resolves to, the one `nik build` uses. ' +
-    'Other SDKs of the same version and target (for example an own build) stay installed.';
-  Command.AddArgument('version', 'Installed FPC version (e.g. 3.2.2, 3.3.1)', True, False);
-  AddTargetFlags(Command, 'when several targets are installed');
-  Command.AddFlag(JsonFlag);
-  Command.Handler := @SdkUninstallHandler;
-
-  Command := Sdk.AddCommand(TCommand.Create('info', 'Display details and verified paths of an installed SDK'));
-  Command.SetAliases(['status']);
-  Command.AddArgument('version', 'Installed FPC version (e.g. 3.2.2, 3.3.1)', True, False);
-  AddTargetFlags(Command, 'when several targets are installed');
-  Command.AddFlag(JsonFlag);
-  Command.Handler := @SdkInfoHandler;
+  AddCommand(TSdkListCommand.Create);
+  AddCommand(TSdkInstallCommand.Create);
+  AddCommand(TSdkUpdateCommand.Create);
+  AddCommand(TSdkUninstallCommand.Create);
+  AddCommand(TSdkInfoCommand.Create);
 end;
 
 end.
