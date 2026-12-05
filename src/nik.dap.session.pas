@@ -42,7 +42,7 @@ type
     FManifestOverride: string;
     FDefaultProfile: string;
     FPathResolver: TNikDapPathResolver;
-    FHost: TNikDebugHost;
+    FHost: TDebugHost;
     FLaunchArgs: TDapLaunchArgs;
     FLaunched: Boolean;
     FConfigurationDone: Boolean;
@@ -104,7 +104,7 @@ type
     procedure DoDisconnect(const Args: TDapDisconnectArgs); override;
   public
     { The session owns Host: TNikDapHost for a real debugger. }
-    constructor Create(WireTransport: TRpcTransport; Host: TNikDebugHost;
+    constructor Create(WireTransport: TRpcTransport; Host: TDebugHost;
       const ManifestOverridePath, DefaultProfileName: string;
       OwnsWireTransport: Boolean = True);
     destructor Destroy; override;
@@ -208,7 +208,7 @@ const
   { Arrays with more elements than this are announced with indexedVariables, so clients page them. }
   LargeArrayPageSize = 100;
 
-constructor TNikDapSession.Create(WireTransport: TRpcTransport; Host: TNikDebugHost;
+constructor TNikDapSession.Create(WireTransport: TRpcTransport; Host: TDebugHost;
   const ManifestOverridePath, DefaultProfileName: string;
   OwnsWireTransport: Boolean);
 begin

@@ -329,7 +329,7 @@ type
 
   { What a DAP session needs of a debugger. TNikDapHost drives the Lazarus backends; the session tests
     drive a session with a fake host. The host calls the events from PumpAndDrainEvents. }
-  TNikDebugHost = class
+  TDebugHost = class
   protected
     FBreakOnExceptions: Boolean;
     FNoDebug: Boolean;
@@ -386,7 +386,7 @@ type
   end;
 
   { Drives TFpDebugDebugger (Win/Linux) or TFpLldbDebugger (macOS) for DAP sessions. }
-  TNikDapHost = class(TNikDebugHost)
+  TNikDapHost = class(TDebugHost)
   private
     FDbg: TDebuggerIntf;
     FThrMon: TNikThreadsMonitor;

@@ -57,7 +57,7 @@ type
   { A debug host without a debugger. It writes each call to Calls. After StartExecution the next
     PumpAndDrainEvents pauses the program at breakpoint 1 on thread 1; after ContinueExecution the next one
     ends it with exit code 0. The stack has one frame, MAIN at hello.pas:7. }
-  TFakeDebugHost = class(TNikDebugHost)
+  TFakeDebugHost = class(TDebugHost)
   private
     FPaused: Boolean;
     FRunning: Boolean;
