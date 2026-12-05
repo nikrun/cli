@@ -16,7 +16,10 @@ type
   TNikFrameHandle = record
     ThreadId: Integer;
     FrameIndex: Integer;
+    FrameName: string;
   end;
+
+  TNikIndexArray = array of Integer;
 
   TNikVarHandleKind = (
     nvhLocalsScope,
@@ -28,6 +31,8 @@ type
     Kind: TNikVarHandleKind;
     ThreadId: Integer;
     FrameIndex: Integer;
+    // For nvhLocalsScope: the name the stack trace gave the frame.
+    FrameName: string;
     WatchData: TNikWatchData;
     EvalExpr: string;
   end;
@@ -52,9 +57,10 @@ type
     FOwnedWatchTrees: TObjectList;
 
     procedure ClearPauseHandles;
-    function AllocFrameHandle(ThreadId, FrameIdx: Integer): Integer;
+    function AllocFrameHandle(ThreadId, FrameIdx: Integer; const FrameName: string): Integer;
     function FindFrameHandle(FrameId: Integer; out ThreadId, FrameIdx: Integer): Boolean;
-    function AllocLocalsScopeHandle(ThreadId, FrameIdx: Integer): Integer;
+    function FrameNameOf(FrameId: Integer): string;
+    function AllocLocalsScopeHandle(ThreadId, FrameIdx: Integer; const FrameName: string): Integer;
     function AllocWatchDataHandle(ThreadId, FrameIdx: Integer; WatchData: TNikWatchData;
       const EvalExpr: string): Integer;
     function AllocLazyExprHandle(ThreadId, FrameIdx: Integer; const EvalExpr: string): Integer;
@@ -109,6 +115,12 @@ function HandleSlot(Handle, Base, Count: Integer): Integer;
   .exe, so one launch.json serves every platform. }
 function ResolveProgramFile(const Path: string): string;
 
+{ The indexes of the locals the Variables view shows. Free Pascal describes a function result three
+  times, as $result, as the function name and as Result: only one of them is shown, Result if the
+  frame has it, else the function name. FrameName is the name of the frame in the stack trace,
+  such as TGreeter.CreateFor('World'). }
+function ShownLocals(const Names: TStringArray; const FrameName: string): TNikIndexArray;
+
 implementation
 
 uses
@@ -134,6 +146,55 @@ begin
   if (not FileExists(Path)) and (ExtractFileExt(Path) = '') and FileExists(Path + '.exe') then
     Result := Path + '.exe';
   {$ENDIF}
+end;
+
+function ShownLocals(const Names: TStringArray; const FrameName: string): TNikIndexArray;
+const
+  ResultSymbol = '$result';
+var
+  FuncName, Kept: string;
+  I, N, Paren, Dot: Integer;
+
+  function Has(const Name: string): Boolean;
+  var
+    J: Integer;
+  begin
+    Result := False;
+    for J := 0 to High(Names) do
+      if SameText(Names[J], Name) then
+        Exit(True);
+  end;
+
+begin
+  Result := nil;
+  SetLength(Result, Length(Names));
+  N := 0;
+  Kept := '';
+  FuncName := '';
+  if Has(ResultSymbol) then
+  begin
+    FuncName := FrameName;
+    Paren := Pos('(', FuncName);
+    if Paren > 0 then
+      FuncName := Copy(FuncName, 1, Paren - 1);
+    Dot := LastDelimiter('.', FuncName);
+    FuncName := Copy(FuncName, Dot + 1, MaxInt);
+    if Has('Result') then
+      Kept := 'Result'
+    else if (FuncName <> '') and Has(FuncName) then
+      Kept := FuncName
+    else
+      Kept := ResultSymbol;
+  end;
+  for I := 0 to High(Names) do
+  begin
+    if (Kept <> '') and (not SameText(Names[I], Kept)) and (SameText(Names[I], ResultSymbol)
+      or SameText(Names[I], 'Result') or ((FuncName <> '') and SameText(Names[I], FuncName))) then
+      Continue;
+    Result[N] := I;
+    Inc(N);
+  end;
+  SetLength(Result, N);
 end;
 
 function HandleSlot(Handle, Base, Count: Integer): Integer;
@@ -186,7 +247,8 @@ begin
     FOwnedWatchTrees.Clear;
 end;
 
-function TNikDapSession.AllocFrameHandle(ThreadId, FrameIdx: Integer): Integer;
+function TNikDapSession.AllocFrameHandle(ThreadId, FrameIdx: Integer;
+  const FrameName: string): Integer;
 var
   N: Integer;
 begin
@@ -194,7 +256,18 @@ begin
   SetLength(FFrameHandles, N + 1);
   FFrameHandles[N].ThreadId := ThreadId;
   FFrameHandles[N].FrameIndex := FrameIdx;
+  FFrameHandles[N].FrameName := FrameName;
   Result := FFrameBase + N + 1;
+end;
+
+function TNikDapSession.FrameNameOf(FrameId: Integer): string;
+var
+  Slot: Integer;
+begin
+  Result := '';
+  Slot := HandleSlot(FrameId, FFrameBase, Length(FFrameHandles));
+  if Slot >= 0 then
+    Result := FFrameHandles[Slot].FrameName;
 end;
 
 function TNikDapSession.FindFrameHandle(FrameId: Integer;
@@ -217,7 +290,8 @@ begin
   end;
 end;
 
-function TNikDapSession.AllocLocalsScopeHandle(ThreadId, FrameIdx: Integer): Integer;
+function TNikDapSession.AllocLocalsScopeHandle(ThreadId, FrameIdx: Integer;
+  const FrameName: string): Integer;
 var
   N: Integer;
 begin
@@ -226,6 +300,7 @@ begin
   FVarHandles[N].Kind := nvhLocalsScope;
   FVarHandles[N].ThreadId := ThreadId;
   FVarHandles[N].FrameIndex := FrameIdx;
+  FVarHandles[N].FrameName := FrameName;
   FVarHandles[N].WatchData := nil;
   FVarHandles[N].EvalExpr := '';
   Result := FVarBase + N + 1;
@@ -416,7 +491,7 @@ begin
   for I := 0 to High(Frames) do
   begin
     Result.StackFrames[I] := Default(TDapStackFrame);
-    Result.StackFrames[I].Id := AllocFrameHandle(Tid, Frames[I].Index);
+    Result.StackFrames[I].Id := AllocFrameHandle(Tid, Frames[I].Index, Frames[I].FuncName);
     Result.StackFrames[I].Name := Frames[I].FuncName;
     Result.StackFrames[I].Line := Frames[I].Line;
     Result.StackFrames[I].Column := 1;
@@ -445,7 +520,7 @@ begin
   Result[0] := Default(TDapScope);
   Result[0].Name := 'Locals';
   Result[0].PresentationHint := 'locals';
-  Result[0].VariablesReference := AllocLocalsScopeHandle(Tid, FrameIdx);
+  Result[0].VariablesReference := AllocLocalsScopeHandle(Tid, FrameIdx, FrameNameOf(FrameId));
   Result[0].Expensive := False;
 end;
 
@@ -499,6 +574,7 @@ function TNikDapSession.DoVariables(const Args: TDapVariablesArgs): TDapVariable
 var
   H: TNikVarHandle;
   Names: TStringArray;
+  Shown: TNikIndexArray;
   Values: TObjectList;
   Data, EvalObj: TNikWatchData;
   I, StartIdx, SliceLen: Integer;
@@ -516,13 +592,14 @@ begin
       begin
         FHost.QueryLocals(H.ThreadId, H.FrameIndex, Names, Values);
         FOwnedWatchTrees.Add(Values);
-        SetLength(Result, Length(Names));
-        for I := 0 to High(Names) do
+        Shown := ShownLocals(Names, H.FrameName);
+        SetLength(Result, Length(Shown));
+        for I := 0 to High(Shown) do
         begin
-          Data := TNikWatchData(Values[I]);
+          Data := TNikWatchData(Values[Shown[I]]);
           Result[I] := Default(TDapVariable);
-          Result[I].Name := Names[I];
-          DescribeValue(H.ThreadId, H.FrameIndex, Data, Names[I], Result[I]);
+          Result[I].Name := Names[Shown[I]];
+          DescribeValue(H.ThreadId, H.FrameIndex, Data, Names[Shown[I]], Result[I]);
         end;
       end;
     nvhWatchData:

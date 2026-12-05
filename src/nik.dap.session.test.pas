@@ -23,6 +23,17 @@ type
     procedure TestProgramWithoutExtensionIsFoundOnWindows;
   end;
 
+  TDapSessionLocalsTests = class(TTestCase)
+  private
+    procedure CheckShown(const Expected: array of Integer; const Names: array of string;
+      const FrameName: string);
+  published
+    procedure TestFunctionResultIsShownOnceAsResult;
+    procedure TestProcedureLocalsAreAllShown;
+    procedure TestFunctionNameStandsForTheResultWithoutResult;
+    procedure TestLoneResultSymbolIsShown;
+  end;
+
 implementation
 
 uses
@@ -194,7 +205,49 @@ begin
   end;
 end;
 
+procedure TDapSessionLocalsTests.CheckShown(const Expected: array of Integer;
+  const Names: array of string; const FrameName: string);
+var
+  Given: TStringArray;
+  Shown: TNikIndexArray;
+  I: Integer;
+begin
+  Given := nil;
+  SetLength(Given, Length(Names));
+  for I := 0 to High(Names) do
+    Given[I] := Names[I];
+  Shown := ShownLocals(Given, FrameName);
+  AssertEquals('count in ' + FrameName, Length(Expected), Length(Shown));
+  for I := 0 to High(Expected) do
+    AssertEquals('entry ' + IntToStr(I) + ' in ' + FrameName, Expected[I], Shown[I]);
+end;
+
+procedure TDapSessionLocalsTests.TestFunctionResultIsShownOnceAsResult;
+begin
+  // Free Pascal describes the result three times: $result, the function name and RESULT.
+  CheckShown([1, 3], ['$result', 'Name', 'CREATEFOR', 'RESULT'], 'TBuildBanner.CreateFor(''World'')');
+  CheckShown([0, 2], ['RESULT', '$result', 'I', 'TWICE'], 'Twice(21)');
+end;
+
+procedure TDapSessionLocalsTests.TestProcedureLocalsAreAllShown;
+begin
+  CheckShown([0, 1], ['Name', 'I'], 'Greet(''World'')');
+  CheckShown([0], ['X'], 'X');
+  CheckShown([], [], '$main');
+end;
+
+procedure TDapSessionLocalsTests.TestFunctionNameStandsForTheResultWithoutResult;
+begin
+  CheckShown([1, 2], ['$result', 'FOO', 'I'], 'Foo');
+end;
+
+procedure TDapSessionLocalsTests.TestLoneResultSymbolIsShown;
+begin
+  CheckShown([0, 1], ['$result', 'I'], '');
+end;
+
 initialization
   RegisterTest(TDapSessionHandleTests);
   RegisterTest(TDapSessionLaunchTests);
+  RegisterTest(TDapSessionLocalsTests);
 end.
