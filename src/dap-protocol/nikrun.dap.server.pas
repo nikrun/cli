@@ -220,6 +220,7 @@ end;
 
 function TDapServer.DoEvaluate(const Args: TDapEvaluateArgs): TDapEvaluateResult;
 begin
+  Result := Default(TDapEvaluateResult);
   raise EDapProtocolError.Create(DAP_ERR_EVALUATE_FAILED,
     'Expression evaluation is not available.');
 end;
@@ -437,6 +438,7 @@ begin
   end;
 end;
 
+{$push}{$warn 6018 off}
 procedure TDapServer.HandleRawPayload(const Payload: string);
 var
   Msg: TDapMessage;
@@ -472,6 +474,7 @@ begin
     Msg.Free;
   end;
 end;
+{$pop}
 
 function TDapServer.ProcessSingleMessage: Boolean;
 var
