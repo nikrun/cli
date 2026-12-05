@@ -2431,7 +2431,10 @@ end.
     foreach ($candHome in @($TestHome, ([System.IO.Path]::Combine($HostHomeDir, '.nikrun')))) {
         $candSdks = [System.IO.Path]::Combine($candHome, 'sdks')
         if (Test-Path $candSdks) {
-            foreach ($sd in (Get-ChildItem -Path $candSdks -Directory -ErrorAction SilentlyContinue)) {
+            # SDKs for the host CPU first: nik dap cannot debug an emulated program (x86_64 on ARM64 Windows).
+            $allDirs = @(Get-ChildItem -Path $candSdks -Directory -ErrorAction SilentlyContinue)
+            $candDirs = @($allDirs | Where-Object { $_.Name -match "-$HostCpu-" }) + @($allDirs | Where-Object { $_.Name -notmatch "-$HostCpu-" })
+            foreach ($sd in $candDirs) {
                 $mf = [System.IO.Path]::Combine($sd.FullName, 'sdk-manifest.json')
                 if (Test-Path $mf) {
                     $mObj = Get-Content $mf -Raw | ConvertFrom-Json
@@ -3620,9 +3623,15 @@ begin
   Outer.Free;
 end;
 
+function Twice(N: Integer): Integer;
+begin
+  Result := N * 2; // @twice
+end;
+
 begin
   WriteLn('Args: [', ParamStr(1), '] [', ParamStr(2), ']'); // @main
   Run(ParamStr(1));
+  WriteLn('Twice: ', Twice(21));
 end.
 "@ | Set-Content -Path $DapAppPas -Encoding UTF8
 
@@ -3735,7 +3744,43 @@ end.
         }
         Assert-True ($dapExit -eq 0) "nik dap exits with code 0 after a noDebug session (got $dapExit)"
 
-        # Session 3: a program file the debugger cannot load ends the session instead of hanging
+        # Session 3: a conditional breakpoint, the whole call stack and a function result
+        $dap = Start-DapSession -NikHomeDir $CandidateLspHome -ProjectPath $DapAppDir
+        try {
+            [void](Invoke-DapRequest $dap 'initialize' @{ adapterID = 'nik'; linesStartAt1 = $true; columnsStartAt1 = $true })
+            $launchSeq = Send-DapRequest $dap 'launch' @{ cwd = $DapAppDir; args = @('plain') }
+            [void](Wait-DapEvent $dap 'initialized')
+            [void](Invoke-DapRequest $dap 'setBreakpoints' @{ source = @{ path = $DapAppPas }; breakpoints = @(
+                @{ line = $dapLine['loop']; condition = 'I = 7' },
+                @{ line = $dapLine['twice'] }) })
+            [void](Invoke-DapRequest $dap 'setExceptionBreakpoints' @{ filters = @() })
+            [void](Invoke-DapRequest $dap 'configurationDone')
+            [void](Wait-DapMessage $dap { param($m) $m.type -eq 'response' -and $m.request_seq -eq $launchSeq })
+            [void](Wait-DapEvent $dap 'stopped')
+            $stop = Get-DapStop $dap
+            $evalI = Invoke-DapRequest $dap 'evaluate' @{ expression = 'I'; frameId = $stop.Frame.id; context = 'watch' }
+            Assert-True ($stop.Frame.line -eq $dapLine['loop'] -and $evalI.success -and $evalI.body.result -eq '7') "nik dap stops at a conditional breakpoint only when the condition holds (I = $($evalI.body.result))"
+            [void](Invoke-DapRequest $dap 'continue' @{ threadId = $stop.ThreadId })
+            [void](Wait-DapEvent $dap 'stopped')
+            $stop = Get-DapStop $dap
+            Assert-True ($stop.Frame.line -eq $dapLine['twice']) "nik dap runs past the conditional breakpoint to the next one (line $($stop.Frame.line))"
+            $fullStack = Invoke-DapRequest $dap 'stackTrace' @{ threadId = $stop.ThreadId; startFrame = 0; levels = 0 }
+            $frameCount = @($fullStack.body.stackFrames).Count
+            Assert-True ($frameCount -ge 2 -and $frameCount -eq $fullStack.body.totalFrames) "nik dap returns the whole call stack for levels 0 ($frameCount of $($fullStack.body.totalFrames) frames)"
+            $localNames = @($stop.Locals | ForEach-Object { $_.name })
+            $resultNames = @($localNames | Where-Object { $_ -match '^(\$result|result|twice)$' })
+            Assert-True ($resultNames.Count -eq 1 -and $resultNames[0] -match '^result$' -and ($localNames -contains 'N')) "nik dap shows a function result once, as Result (locals: $($localNames -join ', '))"
+            [void](Invoke-DapRequest $dap 'continue' @{ threadId = $stop.ThreadId })
+            $exited = Wait-DapEvent $dap 'exited'
+            Assert-True ($null -ne $exited -and $exited.body.exitCode -eq 0 -and $dap.Output.ToString() -match 'Twice: 42') 'nik dap runs the program to the end after the last breakpoint'
+            [void](Wait-DapEvent $dap 'terminated')
+            [void](Invoke-DapRequest $dap 'disconnect')
+        } finally {
+            $dapExit = Stop-DapSession $dap
+        }
+        Assert-True ($dapExit -eq 0) "nik dap exits with code 0 after the conditional breakpoint session (got $dapExit)"
+
+        # Session 4: a program file the debugger cannot load ends the session instead of hanging
         $DapBogusExe = Join-Path $DapAppDir 'not-a-program.exe'
         'this is not an executable' | Set-Content -Path $DapBogusExe -Encoding UTF8
         $dap = Start-DapSession -NikHomeDir $CandidateLspHome -ProjectPath $DapAppDir
