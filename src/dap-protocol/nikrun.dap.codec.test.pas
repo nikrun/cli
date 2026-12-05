@@ -200,6 +200,18 @@ begin
     Obj.Free;
   end;
 
+  // The response answers every requested breakpoint in order, also one that is no object.
+  Obj := TJSONObject(GetJSON('{"source":{"path":"/proj/main.pas"},"breakpoints":[{"line":3},7,{"line":9}]}'));
+  try
+    SetBp := DecodeSetBreakpointsArgs(Obj);
+    AssertEquals('one entry per requested breakpoint', 3, Length(SetBp.Breakpoints));
+    AssertEquals(3, SetBp.Breakpoints[0].Line);
+    AssertEquals('an entry without line', 0, SetBp.Breakpoints[1].Line);
+    AssertEquals(9, SetBp.Breakpoints[2].Line);
+  finally
+    Obj.Free;
+  end;
+
   SetLength(Bps, 1);
   Bps[0] := Default(TDapBreakpoint);
   Bps[0].Id := 1;

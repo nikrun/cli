@@ -1931,7 +1931,9 @@ begin
     FFileBreakpoints[Idx].AssignedIds[I] := FNextBpId;
     Inc(FNextBpId);
     FFileBreakpoints[Idx].Reported[I] := vsUnknown;
-    if ParseHitCondition(Specs[I].HitCondition, FFileBreakpoints[Idx].HitConditions[I], ErrMsg) then
+    if Specs[I].Line < 1 then
+      FFileBreakpoints[Idx].Problems[I] := 'The breakpoint names no line.'
+    else if ParseHitCondition(Specs[I].HitCondition, FFileBreakpoints[Idx].HitConditions[I], ErrMsg) then
       FFileBreakpoints[Idx].Problems[I] := ''
     else
       FFileBreakpoints[Idx].Problems[I] := ErrMsg;

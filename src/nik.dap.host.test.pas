@@ -43,6 +43,7 @@ type
     procedure TestHitConditionRejectsUnknownForms;
     procedure TestBreakpointsWaitForTheProgramBeforeTheyCountAsVerified;
     procedure TestUnsupportedHitConditionIsReported;
+    procedure TestBreakpointWithoutLineIsReported;
   end;
 
   TDapHostWatchDataTests = class(TTestCase)
@@ -343,6 +344,29 @@ begin
     AssertFalse('a breakpoint is only verified once the debugger bound it', Bps[0].Verified);
     AssertTrue('the client learns why', Bps[0].Message <> '');
     AssertTrue('the breakpoint has an id for the later breakpoint event', Bps[0].Id > 0);
+  finally
+    Host.Free;
+  end;
+end;
+
+procedure TDapHostBreakpointTests.TestBreakpointWithoutLineIsReported;
+var
+  Host: TNikDapHost;
+  Specs: TDapSourceBreakpointArray;
+  Bps: TDapBreakpointArray;
+begin
+  Specs := nil;
+  SetLength(Specs, 2);
+  Specs[0].Line := 0;
+  Specs[1].Line := 12;
+  Host := TNikDapHost.Create;
+  try
+    Bps := Host.SetFileBreakpoints('main.pas', 'main.pas', Specs);
+    AssertEquals(2, Length(Bps));
+    AssertFalse(Bps[0].Verified);
+    AssertEquals('The breakpoint names no line.', Bps[0].Message);
+    AssertEquals('the next breakpoint is unaffected', 'The breakpoint is bound when the program starts.',
+      Bps[1].Message);
   finally
     Host.Free;
   end;

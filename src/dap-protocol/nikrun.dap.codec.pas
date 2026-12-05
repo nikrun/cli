@@ -432,7 +432,7 @@ function DecodeSetBreakpointsArgs(Obj: TJSONObject): TDapSetBreakpointsArgs;
 var
   BpsArr: TJSONArray;
   ItemObj: TJSONObject;
-  I, OutIdx: Integer;
+  I: Integer;
 begin
   Result := Default(TDapSetBreakpointsArgs);
   if Obj = nil then
@@ -444,22 +444,22 @@ begin
   BpsArr := JsonGetArr(Obj, 'breakpoints');
   if BpsArr <> nil then
   begin
+    // The response answers the breakpoints in the order and number they were requested, so an entry
+    // that is no object stays as a breakpoint without line.
     SetLength(Result.Breakpoints, BpsArr.Count);
-    OutIdx := 0;
     for I := 0 to BpsArr.Count - 1 do
     begin
+      Result.Breakpoints[I] := Default(TDapSourceBreakpoint);
       if BpsArr.Items[I].JSONType = jtObject then
       begin
         ItemObj := TJSONObject(BpsArr.Items[I]);
-        Result.Breakpoints[OutIdx].Line := JsonGetInt(ItemObj, 'line', 0);
-        Result.Breakpoints[OutIdx].Column := JsonGetInt(ItemObj, 'column', 0);
-        Result.Breakpoints[OutIdx].Condition := JsonGetStr(ItemObj, 'condition');
-        Result.Breakpoints[OutIdx].HitCondition := JsonGetStr(ItemObj, 'hitCondition');
-        Result.Breakpoints[OutIdx].LogMessage := JsonGetStr(ItemObj, 'logMessage');
-        Inc(OutIdx);
+        Result.Breakpoints[I].Line := JsonGetInt(ItemObj, 'line', 0);
+        Result.Breakpoints[I].Column := JsonGetInt(ItemObj, 'column', 0);
+        Result.Breakpoints[I].Condition := JsonGetStr(ItemObj, 'condition');
+        Result.Breakpoints[I].HitCondition := JsonGetStr(ItemObj, 'hitCondition');
+        Result.Breakpoints[I].LogMessage := JsonGetStr(ItemObj, 'logMessage');
       end;
     end;
-    SetLength(Result.Breakpoints, OutIdx);
   end;
 end;
 
