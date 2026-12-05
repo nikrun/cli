@@ -566,6 +566,9 @@ var
       begin
         Build.Add('durationMs', ARes.Compile.DurationMs);
         Build.Add('diagnostics', DiagnosticsToJson(ARes.Compile.ParsedOutput.Diagnostics));
+        // The compiled runner, for IDEs that start it themselves (debugging a test, --no-run)
+        if ABuildOk and (ARes.Compile.Spec.OutputBinaryPath <> '') then
+          Build.Add('binaryPath', ARes.Compile.Spec.OutputBinaryPath);
       end
       else
         Build.Add('diagnostics', TJSONArray.Create);
