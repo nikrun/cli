@@ -227,6 +227,8 @@ begin
   // Free Pascal describes the result three times: $result, the function name and RESULT.
   CheckShown([1, 3], ['$result', 'Name', 'CREATEFOR', 'RESULT'], 'TBuildBanner.CreateFor(''World'')');
   CheckShown([0, 2], ['RESULT', '$result', 'I', 'TWICE'], 'Twice(21)');
+  // Other compiler versions name the first one result instead of $result.
+  CheckShown([0, 1], ['N', 'result', 'TWICE', 'RESULT'], 'TWICE(21)');
 end;
 
 procedure TDapSessionLocalsTests.TestProcedureLocalsAreAllShown;

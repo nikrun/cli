@@ -116,7 +116,7 @@ function HandleSlot(Handle, Base, Count: Integer): Integer;
 function ResolveProgramFile(const Path: string): string;
 
 { The indexes of the locals the Variables view shows. Free Pascal describes a function result three
-  times, as $result, as the function name and as Result: only one of them is shown, Result if the
+  times, as $result (or result), as the function name and as Result: only one of them is shown, Result if the
   frame has it, else the function name. FrameName is the name of the frame in the stack trace,
   such as TGreeter.CreateFor('World'). }
 function ShownLocals(const Names: TStringArray; const FrameName: string): TNikIndexArray;
@@ -149,47 +149,56 @@ begin
 end;
 
 function ShownLocals(const Names: TStringArray; const FrameName: string): TNikIndexArray;
-const
-  ResultSymbol = '$result';
 var
-  FuncName, Kept: string;
-  I, N, Paren, Dot: Integer;
+  FuncName: string;
+  I, N, Paren, Dot, Kept: Integer;
 
-  function Has(const Name: string): Boolean;
+  function IsResultName(const Name: string): Boolean;
+  begin
+    Result := SameText(Name, '$result') or SameText(Name, 'Result');
+  end;
+
+  function IsAlias(const Name: string): Boolean;
+  begin
+    Result := IsResultName(Name) or ((FuncName <> '') and SameText(Name, FuncName));
+  end;
+
+  function FirstIndex(const Name: string): Integer;
   var
     J: Integer;
   begin
-    Result := False;
+    Result := -1;
     for J := 0 to High(Names) do
       if SameText(Names[J], Name) then
-        Exit(True);
+        Exit(J);
   end;
 
 begin
   Result := nil;
   SetLength(Result, Length(Names));
-  N := 0;
-  Kept := '';
-  FuncName := '';
-  if Has(ResultSymbol) then
+  FuncName := FrameName;
+  Paren := Pos('(', FuncName);
+  if Paren > 0 then
+    FuncName := Copy(FuncName, 1, Paren - 1);
+  Dot := LastDelimiter('.', FuncName);
+  FuncName := Copy(FuncName, Dot + 1, MaxInt);
+
+  // Only a function frame has result aliases; the one entry kept is Result, else the function
+  // name, else $result.
+  Kept := -1;
+  if (FirstIndex('$result') >= 0) or (FirstIndex('Result') >= 0) then
   begin
-    FuncName := FrameName;
-    Paren := Pos('(', FuncName);
-    if Paren > 0 then
-      FuncName := Copy(FuncName, 1, Paren - 1);
-    Dot := LastDelimiter('.', FuncName);
-    FuncName := Copy(FuncName, Dot + 1, MaxInt);
-    if Has('Result') then
-      Kept := 'Result'
-    else if (FuncName <> '') and Has(FuncName) then
-      Kept := FuncName
-    else
-      Kept := ResultSymbol;
+    Kept := FirstIndex('Result');
+    if (Kept < 0) and (FuncName <> '') then
+      Kept := FirstIndex(FuncName);
+    if Kept < 0 then
+      Kept := FirstIndex('$result');
   end;
+
+  N := 0;
   for I := 0 to High(Names) do
   begin
-    if (Kept <> '') and (not SameText(Names[I], Kept)) and (SameText(Names[I], ResultSymbol)
-      or SameText(Names[I], 'Result') or ((FuncName <> '') and SameText(Names[I], FuncName))) then
+    if (Kept >= 0) and (I <> Kept) and IsAlias(Names[I]) then
       Continue;
     Result[N] := I;
     Inc(N);
