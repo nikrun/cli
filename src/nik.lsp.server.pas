@@ -35,6 +35,8 @@ type
     function FindTargetIndex(const ATargetKey: string): Integer;
   end;
 
+  TDocumentHandler = class;
+
   TNikPascalLspServer = class(TLspServer)
   private
     FManifestOverride: string;
@@ -45,6 +47,8 @@ type
     FTestWorkspaceReady: Boolean;
     FTestWorkspace: TNikWorkspaceContext;
     FIndex: TNikSymbolIndex;
+    // Owns the TDocumentHandler instances; HandlerFor asks them in this order
+    FHandlers: TFPList;
 
     FPublishedManifestUri: string;
     // Workspace error the text of nik.yaml does not explain (a missing SDK); shown with the open document's
@@ -82,7 +86,8 @@ type
     procedure PollSdkIndexRefreshProcess;
 
     function DetermineWorkspaceRootDir: string;
-    function IsManifestFilePath(const AFilePath: string): Boolean;
+    { The handler of the document at FilePath: the first whose Handles is True. }
+    function HandlerFor(const FilePath: string): TDocumentHandler;
     function IsPascalDocFilePath(const AFilePath: string): Boolean;
     function ResolvePreferredClientUri(const ANormKey, AFallbackUri: string): string;
 
@@ -114,6 +119,11 @@ type
     procedure PublishOpenManifestDiagnostics(Doc: TLspDocument);
     procedure EnsureIndexedDoc(const AUri: string; ADoc: TLspDocument);
     function ResolveDocFilePath(const AUri: string; ADoc: TLspDocument): string;
+    { A Pascal document was closed: its checks and report go, the diagnostics of the files it reached are
+      shown again without it, and the documents that use it are checked again. }
+    procedure ForgetClosedDocument(const AUri, AFilePath: string);
+    { Locations point to a document open in the editor with the URI the editor gave it. }
+    procedure UseOpenDocumentUris(var Locations: TLspLocationArray);
   protected
     procedure ConfigureCapabilities(const AParams: TLspInitializeParams;
       var ACaps: TLspServerCapabilities); override;
@@ -151,6 +161,102 @@ type
     property CheckProjectOnSave: Boolean read FCheckProjectOnSave write FCheckProjectOnSave;
   end;
 
+  { What a change on disk asks the server to check again. }
+  TFileChangeEffect = (fceNone, fceSources, fceWorkspace);
+
+  { What the server does with one kind of document. The server asks the first handler whose Handles is
+    True; the base class does nothing and answers every request with nothing. }
+  TDocumentHandler = class
+  protected
+    FServer: TNikPascalLspServer;
+  public
+    constructor Create(Server: TNikPascalLspServer);
+    function Handles(const FilePath: string): Boolean; virtual; abstract;
+    procedure DidOpen(Doc: TLspDocument); virtual;
+    procedure DidChange(Doc: TLspDocument); virtual;
+    procedure DidSave(Doc: TLspDocument); virtual;
+    procedure DidClose(const Uri, FilePath: string); virtual;
+    { The file at FilePath changed on disk. }
+    function FileChanged(const Change: TLspFileEvent; const FilePath: string): TFileChangeEffect; virtual;
+    { The workspace configuration was loaded again; Doc is open in the editor. }
+    procedure WorkspaceReloaded(Doc: TLspDocument); virtual;
+    { Doc is nil when the editor has the document not open. }
+    function DocumentSymbols(const Uri, FilePath: string; Doc: TLspDocument): TLspDocumentSymbolArray; virtual;
+    function Definitions(const Uri, FilePath: string; Doc: TLspDocument;
+      const Position: TLspPosition): TLspLocationArray; virtual;
+    { Definitions, for a handler that does not tell declarations apart. }
+    function Declarations(const Uri, FilePath: string; Doc: TLspDocument;
+      const Position: TLspPosition): TLspLocationArray; virtual;
+    function Hover(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition): TLspHover; virtual;
+    function Completions(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition;
+      const TriggerChar: string): TLspCompletionList; virtual;
+    function SignatureHelp(const Uri, FilePath: string; Doc: TLspDocument;
+      const Position: TLspPosition): TLspSignatureHelp; virtual;
+  end;
+
+  TDocumentHandlerClass = class of TDocumentHandler;
+
+  { A file the workspace configuration comes from: saving or changing it loads the workspace again. }
+  TWorkspaceFileHandler = class(TDocumentHandler)
+  public
+    procedure DidSave(Doc: TLspDocument); override;
+    function FileChanged(const Change: TLspFileEvent; const FilePath: string): TFileChangeEffect; override;
+  end;
+
+  { nik.yaml (nik.yml): its diagnostics while it is edited, and symbols, definitions, hover and completion,
+    also for the file on disk when the editor has it not open. }
+  TManifestHandler = class(TWorkspaceFileHandler)
+  private
+    { Doc, or the file read from disk into Temp (which the caller frees); nil when there is neither. }
+    function OpenOrDiskDocument(const Uri, FilePath: string; Doc: TLspDocument;
+      out Temp: TLspDocument): TLspDocument;
+  public
+    function Handles(const FilePath: string): Boolean; override;
+    procedure DidOpen(Doc: TLspDocument); override;
+    procedure DidChange(Doc: TLspDocument); override;
+    procedure DidClose(const Uri, FilePath: string); override;
+    function DocumentSymbols(const Uri, FilePath: string; Doc: TLspDocument): TLspDocumentSymbolArray; override;
+    function Definitions(const Uri, FilePath: string; Doc: TLspDocument;
+      const Position: TLspPosition): TLspLocationArray; override;
+    function Hover(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition): TLspHover; override;
+    function Completions(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition;
+      const TriggerChar: string): TLspCompletionList; override;
+  end;
+
+  { nik.lock: saving or changing it loads the workspace again. }
+  TLockFileHandler = class(TWorkspaceFileHandler)
+  public
+    function Handles(const FilePath: string): Boolean; override;
+  end;
+
+  { Every other document, Pascal sources first of all: the symbol index answers the requests, and an open
+    Pascal source is checked with the compiler while it is edited. }
+  TPascalHandler = class(TDocumentHandler)
+  public
+    function Handles(const FilePath: string): Boolean; override;
+    procedure DidOpen(Doc: TLspDocument); override;
+    procedure DidChange(Doc: TLspDocument); override;
+    procedure DidSave(Doc: TLspDocument); override;
+    procedure DidClose(const Uri, FilePath: string); override;
+    function FileChanged(const Change: TLspFileEvent; const FilePath: string): TFileChangeEffect; override;
+    procedure WorkspaceReloaded(Doc: TLspDocument); override;
+    function DocumentSymbols(const Uri, FilePath: string; Doc: TLspDocument): TLspDocumentSymbolArray; override;
+    function Definitions(const Uri, FilePath: string; Doc: TLspDocument;
+      const Position: TLspPosition): TLspLocationArray; override;
+    function Declarations(const Uri, FilePath: string; Doc: TLspDocument;
+      const Position: TLspPosition): TLspLocationArray; override;
+    function Hover(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition): TLspHover; override;
+    function Completions(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition;
+      const TriggerChar: string): TLspCompletionList; override;
+    function SignatureHelp(const Uri, FilePath: string; Doc: TLspDocument;
+      const Position: TLspPosition): TLspSignatureHelp; override;
+  end;
+
+const
+  { The handlers of the server in the order it asks them; TPascalHandler takes what the others leave. }
+  DocumentHandlerClasses: array[0..2] of TDocumentHandlerClass = (TManifestHandler, TLockFileHandler,
+    TPascalHandler);
+
 { The diagnostics shown for the file ATargetKey, Reports holding TNikDocDiagReport. An open document's own
   report governs its own diagnostics (it checks the unsaved text). Otherwise those of the newest report that
   reached the file, followed by those of the project check that are not among them. AFallbackUri: the URI
@@ -161,7 +267,7 @@ function ShownDiagnosticsOfFile(Reports: TFPList; const ProjectTargets: TNikFile
 implementation
 
 uses
-  nik.process, nik.version, nik.manifest.types, nik.manifest.kind;
+  nik.process, nik.version, nik.manifest.types, nik.manifest.kind, nik.pkg.lock;
 
 { TNikDocDiagReport }
 
@@ -239,6 +345,8 @@ end;
 
 constructor TNikPascalLspServer.Create(ATransport: TLspTransport;
   const AManifestOverride, AProfileName: string; AOwnsTransport: Boolean);
+var
+  I: Integer;
 begin
   inherited Create(ATransport, AOwnsTransport);
   FManifestOverride := AManifestOverride;
@@ -261,9 +369,14 @@ begin
   FProjectStore := TNikProjectDiagnosticsStore.Create;
   FProjectCacheFresh := False;
   FProjectCacheFingerprint := '';
+  FHandlers := TFPList.Create;
+  for I := Low(DocumentHandlerClasses) to High(DocumentHandlerClasses) do
+    FHandlers.Add(DocumentHandlerClasses[I].Create(Self));
 end;
 
 destructor TNikPascalLspServer.Destroy;
+var
+  I: Integer;
 begin
   StopSdkIndexRefreshProcess;
   FreeAndNil(FActiveCheck);
@@ -271,6 +384,10 @@ begin
   FreeAndNil(FReports);
   FreeAndNil(FIndex);
   FreeAndNil(FProjectStore);
+  if FHandlers <> nil then
+    for I := 0 to FHandlers.Count - 1 do
+      TObject(FHandlers[I]).Free;
+  FreeAndNil(FHandlers);
   inherited Destroy;
 end;
 
@@ -942,12 +1059,15 @@ begin
   ACaps.SignatureTriggerChars[1] := ',';
 end;
 
-function TNikPascalLspServer.IsManifestFilePath(const AFilePath: string): Boolean;
+function TNikPascalLspServer.HandlerFor(const FilePath: string): TDocumentHandler;
 var
-  Base: string;
+  I: Integer;
 begin
-  Base := LowerCase(ExtractFileName(AFilePath));
-  Result := (Base = ManifestFileName) or (Base = AltManifestFileName);
+  Result := nil;
+  for I := 0 to FHandlers.Count - 1 do
+    if TDocumentHandler(FHandlers[I]).Handles(FilePath) then
+      Exit(TDocumentHandler(FHandlers[I]));
+  raise ENikError.CreateFmt('No document handler for ''%s''.', [FilePath]);
 end;
 
 function TNikPascalLspServer.IsPascalDocFilePath(const AFilePath: string): Boolean;
@@ -998,7 +1118,7 @@ procedure TNikPascalLspServer.ReloadWorkspaceConfiguration;
 var
   RootDir, WarnMsg, DroppedUri, DroppedFilePath: string;
   ManDiags, TextDiags: TLspDiagnosticArray;
-  OpenManDoc, OpenPasDoc: TLspDocument;
+  OpenManDoc, OpenDoc: TLspDocument;
   ExplainedByText: Boolean;
   I: Integer;
 begin
@@ -1065,9 +1185,9 @@ begin
   // Re-apply any unsaved open Pascal buffers on top of freshly scanned disk files
   for I := 0 to Documents.Count - 1 do
   begin
-    OpenPasDoc := Documents[I];
-    if (OpenPasDoc <> nil) and (not IsManifestFilePath(OpenPasDoc.FilePath)) then
-      FIndex.SyncOpenDocument(OpenPasDoc.Uri, OpenPasDoc.FilePath, OpenPasDoc.Text);
+    OpenDoc := Documents[I];
+    if OpenDoc <> nil then
+      HandlerFor(OpenDoc.FilePath).WorkspaceReloaded(OpenDoc);
   end;
 
   if FWorkspaceReady then
@@ -1128,66 +1248,29 @@ end;
 
 procedure TNikPascalLspServer.DoDidOpen(ADoc: TLspDocument);
 begin
-  if ADoc = nil then
-    Exit;
-  if IsManifestFilePath(ADoc.FilePath) then
-  begin
-    MaybeStartBackgroundSdkIndexRefresh;
-    PublishOpenManifestDiagnostics(ADoc);
-    Exit;
-  end;
-
-  FIndex.SyncOpenDocument(ADoc.Uri, ADoc.FilePath, ADoc.Text);
-  if IsPascalDocFilePath(ADoc.FilePath) then
-  begin
-    ScheduleImmediateValidation(ADoc.Uri, ADoc.FilePath);
-    EnqueueUsersOfUnit(ADoc.Uri, ADoc.FilePath);
-  end;
+  if ADoc <> nil then
+    HandlerFor(ADoc.FilePath).DidOpen(ADoc);
 end;
 
 procedure TNikPascalLspServer.DoDidChange(ADoc: TLspDocument);
 begin
-  if ADoc = nil then
-    Exit;
-  if IsManifestFilePath(ADoc.FilePath) then
-  begin
-    PublishOpenManifestDiagnostics(ADoc);
-    Exit;
-  end;
-
-  FIndex.SyncOpenDocument(ADoc.Uri, ADoc.FilePath, ADoc.Text);
-  if IsPascalDocFilePath(ADoc.FilePath) then
-  begin
-    ScheduleDebouncedValidation(ADoc.Uri, ADoc.FilePath);
-    EnqueueUsersOfUnit(ADoc.Uri, ADoc.FilePath);
-  end;
+  if ADoc <> nil then
+    HandlerFor(ADoc.FilePath).DidChange(ADoc);
 end;
 
 procedure TNikPascalLspServer.DoDidSave(ADoc: TLspDocument;
   const AHasSavedText: Boolean; const ASavedText: string);
 begin
-  if ADoc = nil then
-    Exit;
-  if IsManifestFilePath(ADoc.FilePath) or SameText(ExtractFileName(ADoc.FilePath), 'nik.lock') then
-  begin
-    ReloadWorkspaceConfiguration;
-    EnqueueAllOpenPascalDocuments;
-    StartNextQueuedCheck;
-    RequestProjectCheck;
-    Exit;
-  end;
-
-  FIndex.SyncOpenDocument(ADoc.Uri, ADoc.FilePath, ADoc.Text);
-  if IsPascalDocFilePath(ADoc.FilePath) then
-  begin
-    ScheduleImmediateValidation(ADoc.Uri, ADoc.FilePath);
-    EnqueueUsersOfUnit(ADoc.Uri, ADoc.FilePath);
-    // Also the files no open document reaches (units only the entry uses, the users of the saved unit)
-    RequestProjectCheck;
-  end;
+  if ADoc <> nil then
+    HandlerFor(ADoc.FilePath).DidSave(ADoc);
 end;
 
 procedure TNikPascalLspServer.DoDidClose(const AUri, AFilePath: string);
+begin
+  HandlerFor(AFilePath).DidClose(AUri, AFilePath);
+end;
+
+procedure TNikPascalLspServer.ForgetClosedDocument(const AUri, AFilePath: string);
 var
   ClosedKey, TargetKey, TargetUri: string;
   RepIdx, I: Integer;
@@ -1195,13 +1278,6 @@ var
   OtherTargets: TStringList;
   Diags: TLspDiagnosticArray;
 begin
-  if IsManifestFilePath(AFilePath) then
-  begin
-    ReloadWorkspaceConfiguration;
-    StartNextQueuedCheck;
-    Exit;
-  end;
-
   ClosedKey := LowerCase(NormalizeDocumentUri(AUri));
   if FHasPendingDebounce and (FDebounceKey = ClosedKey) then
     FHasPendingDebounce := False;
@@ -1249,9 +1325,10 @@ procedure TNikPascalLspServer.DoDidChangeWatchedFiles(const AChanges: TLspFileEv
 var
   I: Integer;
   LocalPath: string;
-  ManifestTouched, SourceTouched: Boolean;
+  Effect: TFileChangeEffect;
+  WorkspaceTouched, SourceTouched: Boolean;
 begin
-  ManifestTouched := False;
+  WorkspaceTouched := False;
   SourceTouched := False;
 
   for I := 0 to High(AChanges) do
@@ -1259,29 +1336,14 @@ begin
     LocalPath := UriToFilePath(AChanges[I].Uri);
     if LocalPath = '' then
       Continue;
-
-    if IsManifestFilePath(LocalPath) or SameText(ExtractFileName(LocalPath), 'nik.lock') then
-      ManifestTouched := True
-    else if IsPascalDocFilePath(LocalPath) then
-    begin
-      // Ignore internal build/LSP overlay files inside .nik/
-      if (Pos(PathDelim + '.nik' + PathDelim, LocalPath) > 0) or
-         (Pos('/.nik/', LocalPath) > 0) then
-        Continue;
-
-      // Only re-index from disk if the file is not currently open in the editor
-      if Documents.FindDocument(AChanges[I].Uri) = nil then
-      begin
-        if (AChanges[I].ChangeType <> lfctDeleted) and FileExists(LocalPath) then
-          FIndex.RefreshDiskFile(LocalPath)
-        else
-          FIndex.CloseOpenDocument(AChanges[I].Uri, LocalPath);
-        SourceTouched := True;
-      end;
-    end;
+    Effect := HandlerFor(LocalPath).FileChanged(AChanges[I], LocalPath);
+    if Effect = fceWorkspace then
+      WorkspaceTouched := True
+    else if Effect = fceSources then
+      SourceTouched := True;
   end;
 
-  if ManifestTouched then
+  if WorkspaceTouched then
   begin
     ReloadWorkspaceConfiguration;
     EnqueueAllOpenPascalDocuments;
@@ -1350,26 +1412,9 @@ end;
 function TNikPascalLspServer.DoDocumentSymbol(const AUri: string; ADoc: TLspDocument): TLspDocumentSymbolArray;
 var
   DocPath: string;
-  TempDoc: TLspDocument;
 begin
   DocPath := ResolveDocFilePath(AUri, ADoc);
-  if IsManifestFilePath(DocPath) then
-  begin
-    if ADoc <> nil then
-      Exit(BuildManifestDocumentSymbols(ADoc));
-    if (DocPath <> '') and FileExists(DocPath) then
-    begin
-      TempDoc := TLspDocument.Create(AUri, 'yaml', 0, ReadFileTextUtf8(DocPath));
-      try
-        Exit(BuildManifestDocumentSymbols(TempDoc));
-      finally
-        TempDoc.Free;
-      end;
-    end;
-    Exit(nil);
-  end;
-  EnsureIndexedDoc(AUri, ADoc);
-  Result := FIndex.BuildDocumentSymbols(AUri, DocPath);
+  Result := HandlerFor(DocPath).DocumentSymbols(AUri, DocPath, ADoc);
 end;
 
 function TNikPascalLspServer.DoWorkspaceSymbol(const AQuery: string): TLspSymbolInformationArray;
@@ -1377,120 +1422,55 @@ begin
   Result := FIndex.SearchWorkspaceSymbols(AQuery);
 end;
 
+procedure TNikPascalLspServer.UseOpenDocumentUris(var Locations: TLspLocationArray);
+var
+  I: Integer;
+  OpenDoc: TLspDocument;
+begin
+  for I := 0 to High(Locations) do
+  begin
+    OpenDoc := Documents.FindDocument(Locations[I].Uri);
+    if OpenDoc <> nil then
+      Locations[I].Uri := OpenDoc.Uri;
+  end;
+end;
+
 function TNikPascalLspServer.DoDefinition(const AUri: string; ADoc: TLspDocument;
   const APos: TLspPosition): TLspLocationArray;
 var
   DocPath: string;
-  I: Integer;
-  OpenDoc, TempDoc: TLspDocument;
 begin
-  Result := nil;
   DocPath := ResolveDocFilePath(AUri, ADoc);
-  if IsManifestFilePath(DocPath) then
-  begin
-    if ADoc <> nil then
-      Result := ResolveManifestDefinitions(DocPath, ADoc, APos)
-    else if (DocPath <> '') and FileExists(DocPath) then
-    begin
-      TempDoc := TLspDocument.Create(AUri, 'yaml', 0, ReadFileTextUtf8(DocPath));
-      try
-        Result := ResolveManifestDefinitions(DocPath, TempDoc, APos);
-      finally
-        TempDoc.Free;
-      end;
-    end;
-  end
-  else
-  begin
-    EnsureIndexedDoc(AUri, ADoc);
-    Result := FIndex.ResolveDefinitions(AUri, DocPath, ADoc, APos);
-  end;
-
-  for I := 0 to High(Result) do
-  begin
-    OpenDoc := Documents.FindDocument(Result[I].Uri);
-    if OpenDoc <> nil then
-      Result[I].Uri := OpenDoc.Uri;
-  end;
+  Result := HandlerFor(DocPath).Definitions(AUri, DocPath, ADoc, APos);
+  UseOpenDocumentUris(Result);
 end;
 
 function TNikPascalLspServer.DoDeclaration(const AUri: string; ADoc: TLspDocument;
   const APos: TLspPosition): TLspLocationArray;
 var
   DocPath: string;
-  I: Integer;
-  OpenDoc: TLspDocument;
 begin
-  Result := nil;
   DocPath := ResolveDocFilePath(AUri, ADoc);
-  if IsManifestFilePath(DocPath) then
-    Exit(DoDefinition(AUri, ADoc, APos));
-  EnsureIndexedDoc(AUri, ADoc);
-  Result := FIndex.ResolveDeclarations(AUri, DocPath, ADoc, APos);
-  for I := 0 to High(Result) do
-  begin
-    OpenDoc := Documents.FindDocument(Result[I].Uri);
-    if OpenDoc <> nil then
-      Result[I].Uri := OpenDoc.Uri;
-  end;
+  Result := HandlerFor(DocPath).Declarations(AUri, DocPath, ADoc, APos);
+  UseOpenDocumentUris(Result);
 end;
 
 function TNikPascalLspServer.DoHover(const AUri: string; ADoc: TLspDocument;
   const APos: TLspPosition): TLspHover;
 var
   DocPath: string;
-  TempDoc: TLspDocument;
 begin
-  Result := Default(TLspHover);
   DocPath := ResolveDocFilePath(AUri, ADoc);
-  if IsManifestFilePath(DocPath) then
-  begin
-    if ADoc <> nil then
-      Exit(ResolveManifestHover(DocPath, ADoc, APos));
-    if (DocPath <> '') and FileExists(DocPath) then
-    begin
-      TempDoc := TLspDocument.Create(AUri, 'yaml', 0, ReadFileTextUtf8(DocPath));
-      try
-        Exit(ResolveManifestHover(DocPath, TempDoc, APos));
-      finally
-        TempDoc.Free;
-      end;
-    end;
-    Exit;
-  end;
-  EnsureIndexedDoc(AUri, ADoc);
-  Result := FIndex.ResolveHover(AUri, DocPath, ADoc, APos);
+  Result := HandlerFor(DocPath).Hover(AUri, DocPath, ADoc, APos);
 end;
 
 function TNikPascalLspServer.DoCompletion(const AUri: string; ADoc: TLspDocument;
   const APos: TLspPosition; const ATriggerChar: string): TLspCompletionList;
 var
   DocPath: string;
-  TempDoc: TLspDocument;
 begin
   DocPath := ResolveDocFilePath(AUri, ADoc);
-  if IsManifestFilePath(DocPath) then
-  begin
-    if ADoc <> nil then
-      Exit(ResolveManifestCompletions(DocPath, ADoc, APos, ATriggerChar));
-    if (DocPath <> '') and FileExists(DocPath) then
-    begin
-      TempDoc := TLspDocument.Create(AUri, 'yaml', 0, ReadFileTextUtf8(DocPath));
-      try
-        Exit(ResolveManifestCompletions(DocPath, TempDoc, APos, ATriggerChar));
-      finally
-        TempDoc.Free;
-      end;
-    end;
-    Exit(Default(TLspCompletionList));
-  end;
-
-  // For Object Pascal files, only '.' (or explicit/identifier invocation '') triggers completions
-  if (ATriggerChar <> '') and (ATriggerChar <> '.') then
-    Exit(Default(TLspCompletionList));
-
-  EnsureIndexedDoc(AUri, ADoc);
-  Result := FIndex.ResolveCompletions(AUri, DocPath, ADoc, APos);
+  Result := HandlerFor(DocPath).Completions(AUri, DocPath, ADoc, APos, ATriggerChar);
 end;
 
 function TNikPascalLspServer.DoSignatureHelp(const AUri: string; ADoc: TLspDocument;
@@ -1498,12 +1478,311 @@ function TNikPascalLspServer.DoSignatureHelp(const AUri: string; ADoc: TLspDocum
 var
   DocPath: string;
 begin
-  Result := Default(TLspSignatureHelp);
   DocPath := ResolveDocFilePath(AUri, ADoc);
-  if IsManifestFilePath(DocPath) then
+  Result := HandlerFor(DocPath).SignatureHelp(AUri, DocPath, ADoc, APos);
+end;
+
+
+{ TDocumentHandler }
+
+constructor TDocumentHandler.Create(Server: TNikPascalLspServer);
+begin
+  inherited Create;
+  FServer := Server;
+end;
+
+procedure TDocumentHandler.DidOpen(Doc: TLspDocument);
+begin
+end;
+
+procedure TDocumentHandler.DidChange(Doc: TLspDocument);
+begin
+end;
+
+procedure TDocumentHandler.DidSave(Doc: TLspDocument);
+begin
+end;
+
+procedure TDocumentHandler.DidClose(const Uri, FilePath: string);
+begin
+end;
+
+function TDocumentHandler.FileChanged(const Change: TLspFileEvent; const FilePath: string): TFileChangeEffect;
+begin
+  Result := fceNone;
+end;
+
+procedure TDocumentHandler.WorkspaceReloaded(Doc: TLspDocument);
+begin
+end;
+
+function TDocumentHandler.DocumentSymbols(const Uri, FilePath: string;
+  Doc: TLspDocument): TLspDocumentSymbolArray;
+begin
+  Result := nil;
+end;
+
+function TDocumentHandler.Definitions(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition): TLspLocationArray;
+begin
+  Result := nil;
+end;
+
+function TDocumentHandler.Declarations(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition): TLspLocationArray;
+begin
+  Result := Definitions(Uri, FilePath, Doc, Position);
+end;
+
+function TDocumentHandler.Hover(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition): TLspHover;
+begin
+  Result := Default(TLspHover);
+end;
+
+function TDocumentHandler.Completions(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition; const TriggerChar: string): TLspCompletionList;
+begin
+  Result := Default(TLspCompletionList);
+end;
+
+function TDocumentHandler.SignatureHelp(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition): TLspSignatureHelp;
+begin
+  Result := Default(TLspSignatureHelp);
+end;
+
+{ TWorkspaceFileHandler }
+
+procedure TWorkspaceFileHandler.DidSave(Doc: TLspDocument);
+begin
+  FServer.ReloadWorkspaceConfiguration;
+  FServer.EnqueueAllOpenPascalDocuments;
+  FServer.StartNextQueuedCheck;
+  FServer.RequestProjectCheck;
+end;
+
+function TWorkspaceFileHandler.FileChanged(const Change: TLspFileEvent;
+  const FilePath: string): TFileChangeEffect;
+begin
+  Result := fceWorkspace;
+end;
+
+{ TManifestHandler }
+
+function TManifestHandler.Handles(const FilePath: string): Boolean;
+var
+  Base: string;
+begin
+  Base := LowerCase(ExtractFileName(FilePath));
+  Result := (Base = ManifestFileName) or (Base = AltManifestFileName);
+end;
+
+function TManifestHandler.OpenOrDiskDocument(const Uri, FilePath: string; Doc: TLspDocument;
+  out Temp: TLspDocument): TLspDocument;
+begin
+  Temp := nil;
+  if Doc <> nil then
+    Exit(Doc);
+  if (FilePath <> '') and FileExists(FilePath) then
+    Temp := TLspDocument.Create(Uri, 'yaml', 0, ReadFileTextUtf8(FilePath));
+  Result := Temp;
+end;
+
+procedure TManifestHandler.DidOpen(Doc: TLspDocument);
+begin
+  FServer.MaybeStartBackgroundSdkIndexRefresh;
+  FServer.PublishOpenManifestDiagnostics(Doc);
+end;
+
+procedure TManifestHandler.DidChange(Doc: TLspDocument);
+begin
+  FServer.PublishOpenManifestDiagnostics(Doc);
+end;
+
+procedure TManifestHandler.DidClose(const Uri, FilePath: string);
+begin
+  FServer.ReloadWorkspaceConfiguration;
+  FServer.StartNextQueuedCheck;
+end;
+
+function TManifestHandler.DocumentSymbols(const Uri, FilePath: string;
+  Doc: TLspDocument): TLspDocumentSymbolArray;
+var
+  Source, Temp: TLspDocument;
+begin
+  Result := nil;
+  Source := OpenOrDiskDocument(Uri, FilePath, Doc, Temp);
+  try
+    if Source <> nil then
+      Result := BuildManifestDocumentSymbols(Source);
+  finally
+    Temp.Free;
+  end;
+end;
+
+function TManifestHandler.Definitions(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition): TLspLocationArray;
+var
+  Source, Temp: TLspDocument;
+begin
+  Result := nil;
+  Source := OpenOrDiskDocument(Uri, FilePath, Doc, Temp);
+  try
+    if Source <> nil then
+      Result := ResolveManifestDefinitions(FilePath, Source, Position);
+  finally
+    Temp.Free;
+  end;
+end;
+
+function TManifestHandler.Hover(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition): TLspHover;
+var
+  Source, Temp: TLspDocument;
+begin
+  Result := Default(TLspHover);
+  Source := OpenOrDiskDocument(Uri, FilePath, Doc, Temp);
+  try
+    if Source <> nil then
+      Result := ResolveManifestHover(FilePath, Source, Position);
+  finally
+    Temp.Free;
+  end;
+end;
+
+function TManifestHandler.Completions(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition; const TriggerChar: string): TLspCompletionList;
+var
+  Source, Temp: TLspDocument;
+begin
+  Result := Default(TLspCompletionList);
+  Source := OpenOrDiskDocument(Uri, FilePath, Doc, Temp);
+  try
+    if Source <> nil then
+      Result := ResolveManifestCompletions(FilePath, Source, Position, TriggerChar);
+  finally
+    Temp.Free;
+  end;
+end;
+
+{ TLockFileHandler }
+
+function TLockFileHandler.Handles(const FilePath: string): Boolean;
+begin
+  Result := SameText(ExtractFileName(FilePath), NIK_LOCK_FILENAME);
+end;
+
+{ TPascalHandler }
+
+function TPascalHandler.Handles(const FilePath: string): Boolean;
+begin
+  Result := True;
+end;
+
+procedure TPascalHandler.DidOpen(Doc: TLspDocument);
+begin
+  FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
+  if FServer.IsPascalDocFilePath(Doc.FilePath) then
+  begin
+    FServer.ScheduleImmediateValidation(Doc.Uri, Doc.FilePath);
+    FServer.EnqueueUsersOfUnit(Doc.Uri, Doc.FilePath);
+  end;
+end;
+
+procedure TPascalHandler.DidChange(Doc: TLspDocument);
+begin
+  FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
+  if FServer.IsPascalDocFilePath(Doc.FilePath) then
+  begin
+    FServer.ScheduleDebouncedValidation(Doc.Uri, Doc.FilePath);
+    FServer.EnqueueUsersOfUnit(Doc.Uri, Doc.FilePath);
+  end;
+end;
+
+procedure TPascalHandler.DidSave(Doc: TLspDocument);
+begin
+  FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
+  if FServer.IsPascalDocFilePath(Doc.FilePath) then
+  begin
+    FServer.ScheduleImmediateValidation(Doc.Uri, Doc.FilePath);
+    FServer.EnqueueUsersOfUnit(Doc.Uri, Doc.FilePath);
+    // Also the files no open document reaches (units only the entry uses, the users of the saved unit)
+    FServer.RequestProjectCheck;
+  end;
+end;
+
+procedure TPascalHandler.DidClose(const Uri, FilePath: string);
+begin
+  FServer.ForgetClosedDocument(Uri, FilePath);
+end;
+
+function TPascalHandler.FileChanged(const Change: TLspFileEvent; const FilePath: string): TFileChangeEffect;
+begin
+  Result := fceNone;
+  if not FServer.IsPascalDocFilePath(FilePath) then
     Exit;
-  EnsureIndexedDoc(AUri, ADoc);
-  Result := FIndex.ResolveSignatureHelp(AUri, DocPath, ADoc, APos);
+  // Internal build and overlay files inside .nik/
+  if (Pos(PathDelim + '.nik' + PathDelim, FilePath) > 0) or (Pos('/.nik/', FilePath) > 0) then
+    Exit;
+  // A document open in the editor keeps its unsaved text
+  if FServer.Documents.FindDocument(Change.Uri) <> nil then
+    Exit;
+  if (Change.ChangeType <> lfctDeleted) and FileExists(FilePath) then
+    FServer.FIndex.RefreshDiskFile(FilePath)
+  else
+    FServer.FIndex.CloseOpenDocument(Change.Uri, FilePath);
+  Result := fceSources;
+end;
+
+procedure TPascalHandler.WorkspaceReloaded(Doc: TLspDocument);
+begin
+  FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
+end;
+
+function TPascalHandler.DocumentSymbols(const Uri, FilePath: string;
+  Doc: TLspDocument): TLspDocumentSymbolArray;
+begin
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.BuildDocumentSymbols(Uri, FilePath);
+end;
+
+function TPascalHandler.Definitions(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition): TLspLocationArray;
+begin
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.ResolveDefinitions(Uri, FilePath, Doc, Position);
+end;
+
+function TPascalHandler.Declarations(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition): TLspLocationArray;
+begin
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.ResolveDeclarations(Uri, FilePath, Doc, Position);
+end;
+
+function TPascalHandler.Hover(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition): TLspHover;
+begin
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.ResolveHover(Uri, FilePath, Doc, Position);
+end;
+
+function TPascalHandler.Completions(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition; const TriggerChar: string): TLspCompletionList;
+begin
+  // Only '.' (or an explicit or identifier invocation, '') triggers completions in Object Pascal
+  if (TriggerChar <> '') and (TriggerChar <> '.') then
+    Exit(Default(TLspCompletionList));
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.ResolveCompletions(Uri, FilePath, Doc, Position);
+end;
+
+function TPascalHandler.SignatureHelp(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition): TLspSignatureHelp;
+begin
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.ResolveSignatureHelp(Uri, FilePath, Doc, Position);
 end;
 
 end.

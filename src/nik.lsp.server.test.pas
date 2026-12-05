@@ -3,8 +3,9 @@ unit nik.lsp.server.test;
 {$mode objfpc}{$H+}
 
 { fpcunit tests for the nik language server: a whole session over an in-memory transport (initialize,
-  nik.yaml diagnostics and hover, symbols of a Pascal file on disk, shutdown), and the bookkeeping of
-  diagnostics per file. No compiler runs: no Pascal document is opened, so no check is started. }
+  nik.yaml diagnostics and hover, symbols of a Pascal file on disk, nik.lock, shutdown), which document
+  handler takes which file, and the bookkeeping of diagnostics per file. No compiler runs: no Pascal
+  document is opened, so no check is started. }
 
 interface
 
@@ -26,6 +27,14 @@ type
     procedure TestOnlyNikIsStartedForTheRefresh;
   end;
 
+  TDocumentHandlerTests = class(TTestCase)
+  published
+    procedure TestManifestHandlerTakesNikYaml;
+    procedure TestLockFileHandlerTakesNikLock;
+    procedure TestPascalHandlerTakesTheRest;
+    procedure TestPascalCompletionOnlyAfterADot;
+  end;
+
   TLspSessionTests = class(TTestCase)
   private
     FRoot: string;
@@ -39,6 +48,8 @@ type
     function FramesWithMethod(const Method: string): Integer;
     function ManifestUri: string;
     function MainUri: string;
+    function LockUri: string;
+    function WorkspaceLoads: Integer;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -50,6 +61,9 @@ type
     procedure TestSaveChecksTheProject;
     procedure TestProjectCheckCanBeTurnedOff;
     procedure TestProjectCheckThatCannotStartIsLogged;
+    procedure TestManifestDeclarationFromTheFileOnDisk;
+    procedure TestSavingTheLockLoadsTheWorkspaceAgain;
+    procedure TestChangedLockOnDiskLoadsTheWorkspaceAgain;
   end;
 
 implementation
@@ -245,6 +259,68 @@ begin
   end;
 end;
 
+{ TDocumentHandlerTests }
+
+{ The class of the handler the server asks for FilePath: the first in DocumentHandlerClasses that takes it. }
+function HandlerClassFor(const FilePath: string): TDocumentHandlerClass;
+var
+  I: Integer;
+  Handler: TDocumentHandler;
+  Taken: Boolean;
+begin
+  for I := Low(DocumentHandlerClasses) to High(DocumentHandlerClasses) do
+  begin
+    // Handles asks nothing of the server
+    Handler := DocumentHandlerClasses[I].Create(nil);
+    try
+      Taken := Handler.Handles(FilePath);
+    finally
+      Handler.Free;
+    end;
+    if Taken then
+      Exit(DocumentHandlerClasses[I]);
+  end;
+  Result := nil;
+end;
+
+procedure TDocumentHandlerTests.TestManifestHandlerTakesNikYaml;
+begin
+  AssertTrue(HandlerClassFor(JoinPath('proj', 'nik.yaml')) = TManifestHandler);
+  AssertTrue('the other manifest name', HandlerClassFor(JoinPath('proj', 'nik.yml')) = TManifestHandler);
+  AssertTrue('in any case', HandlerClassFor(JoinPath('proj', 'NIK.YAML')) = TManifestHandler);
+  AssertTrue('only the manifest', HandlerClassFor(JoinPath('proj', 'other.yaml')) = TPascalHandler);
+end;
+
+procedure TDocumentHandlerTests.TestLockFileHandlerTakesNikLock;
+begin
+  AssertTrue(HandlerClassFor(JoinPath('proj', 'nik.lock')) = TLockFileHandler);
+  AssertTrue('in any case', HandlerClassFor(JoinPath('proj', 'NIK.LOCK')) = TLockFileHandler);
+end;
+
+procedure TDocumentHandlerTests.TestPascalHandlerTakesTheRest;
+begin
+  AssertTrue(HandlerClassFor(JoinPath(JoinPath('proj', 'src'), 'main.pas')) = TPascalHandler);
+  AssertTrue('also files that are no Pascal source', HandlerClassFor('readme.md') = TPascalHandler);
+  AssertTrue('asked last', DocumentHandlerClasses[High(DocumentHandlerClasses)] = TPascalHandler);
+end;
+
+procedure TDocumentHandlerTests.TestPascalCompletionOnlyAfterADot;
+var
+  Handler: TDocumentHandler;
+  List: TLspCompletionList;
+begin
+  // Without a server: another trigger answers before the symbol index is asked
+  Handler := TPascalHandler.Create(nil);
+  try
+    List := Handler.Completions('file:///main.pas', 'main.pas', nil, TLspPosition.Create(0, 0), '(');
+    AssertEquals(0, Length(List.Items));
+    List := Handler.Completions('file:///main.pas', 'main.pas', nil, TLspPosition.Create(0, 0), ' ');
+    AssertEquals(0, Length(List.Items));
+  finally
+    Handler.Free;
+  end;
+end;
+
 { TLspSessionTests }
 
 const
@@ -299,6 +375,11 @@ end;
 function TLspSessionTests.MainUri: string;
 begin
   Result := FileUrl(JoinPath(JoinPath(FProject, 'src'), 'main.pas'));
+end;
+
+function TLspSessionTests.LockUri: string;
+begin
+  Result := FileUrl(JoinPath(FProject, 'nik.lock'));
 end;
 
 function JsonString(const Value: string): string;
@@ -616,8 +697,65 @@ begin
   {$ENDIF}
 end;
 
+{ How often the server loaded the workspace configuration: each load ends with one of two log messages. }
+function TLspSessionTests.WorkspaceLoads: Integer;
+var
+  Lines: TStringList;
+  I: Integer;
+begin
+  Result := 0;
+  Lines := TStringList.Create;
+  try
+    Lines.Text := LogMessages;
+    for I := 0 to Lines.Count - 1 do
+      if (Pos('nik lsp ready', Lines[I]) = 1) or (Pos('nik lsp workspace fallback', Lines[I]) = 1) then
+        Inc(Result);
+  finally
+    Lines.Free;
+  end;
+end;
+
+procedure TLspSessionTests.TestManifestDeclarationFromTheFileOnDisk;
+var
+  Locations: TJSONData;
+begin
+  RunSession([
+    '{"jsonrpc":"2.0","id":2,"method":"textDocument/declaration","params":{"textDocument":{"uri":' +
+      JsonString(ManifestUri) + '},"position":{"line":2,"character":12}}}'
+  ]);
+  Locations := ResultOf(FrameById(2));
+  try
+    AssertTrue(Locations.AsJSON, Locations.JSONType = jtArray);
+    AssertEquals('the declaration of the entry is its definition: ' + Locations.AsJSON, 1, Locations.Count);
+    AssertTrue(Locations.AsJSON, SameText(MainUri, TJSONObject(Locations.Items[0]).Get('uri', '')));
+  finally
+    Locations.Free;
+  end;
+end;
+
+procedure TLspSessionTests.TestSavingTheLockLoadsTheWorkspaceAgain;
+begin
+  RunSession([
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' + JsonString(LockUri) +
+      ',"languageId":"yaml","version":1,"text":"lockfileVersion: 1\n"}}}',
+    '{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":' + JsonString(LockUri) + '}}}'
+  ]);
+  AssertEquals('once on initialized, once on save: ' + LogMessages, 2, WorkspaceLoads);
+end;
+
+procedure TLspSessionTests.TestChangedLockOnDiskLoadsTheWorkspaceAgain;
+begin
+  RunSession([
+    '{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[' +
+      '{"uri":' + JsonString(MainUri) + ',"type":2},' +
+      '{"uri":' + JsonString(LockUri) + ',"type":1}]}}'
+  ]);
+  AssertEquals('once on initialized, once for the change: ' + LogMessages, 2, WorkspaceLoads);
+end;
+
 initialization
   RegisterTest(TDiagReportTests);
   RegisterTest(TSdkIndexRefreshTests);
+  RegisterTest(TDocumentHandlerTests);
   RegisterTest(TLspSessionTests);
 end.
