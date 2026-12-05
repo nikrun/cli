@@ -285,12 +285,25 @@ type
   end;
   TNikHostFrameArray = array of TNikHostFrameInfo;
 
+  TNikHitConditionOp = (hcoAlways, hcoAtLeast, hcoGreater, hcoEqual, hcoLess, hcoAtMost, hcoMultiple);
+
+  { A parsed DAP hitCondition: when a breakpoint whose condition holds pauses the target. }
+  TNikHitCondition = record
+    Op: TNikHitConditionOp;
+    Value: Integer;
+  end;
+
   TNikHostBreakpointSpec = record
     EditorKey: string;
     DbgSource: string;
     Specs: TDapSourceBreakpointArray;
     AssignedIds: TDapIntArray;
+    HitConditions: array of TNikHitCondition;
+    { Empty, or why the breakpoint cannot be set (an unsupported hit condition). }
+    Problems: TStringArray;
     BackendBps: array of TDBGBreakPoint;
+    { The binding state last reported to the client, to send "breakpoint" events on change. }
+    Reported: array of TValidState;
   end;
 
   TNikPausedEvent = procedure(Reason: TDapStoppedReason; ThreadId: Integer;
@@ -298,6 +311,7 @@ type
   TNikTerminatedEvent = procedure(TargetExitCode: Integer; const ErrMsg: string) of object;
   TNikTargetOutputEvent = procedure(const TextChunk: string) of object;
   TNikHostLogEvent = procedure(const Msg: string) of object;
+  TNikBreakpointChangedEvent = procedure(const Bp: TDapBreakpoint) of object;
 
   { Drives TFpDebugDebugger (Win/Linux) or TFpLldbDebugger (macOS) for DAP sessions. }
   TNikDapHost = class
@@ -333,8 +347,11 @@ type
     FOnTerminated: TNikTerminatedEvent;
     FOnTargetOutput: TNikTargetOutputEvent;
     FOnLog: TNikHostLogEvent;
+    FOnBreakpointChanged: TNikBreakpointChangedEvent;
 
     procedure EnsureBackendCleared;
+    function DescribeBreakpoint(Idx, BpIdx: Integer): TDapBreakpoint;
+    procedure ReportBreakpointChanges;
     function FindFileBpIndex(const EditorKey: string): Integer;
     procedure ApplyFileBreakpointsToBackend(Idx: Integer);
     function LookupBreakpointId(const Bp: TBaseBreakPoint): Integer;
@@ -393,6 +410,7 @@ type
     property OnTerminated: TNikTerminatedEvent read FOnTerminated write FOnTerminated;
     property OnTargetOutput: TNikTargetOutputEvent read FOnTargetOutput write FOnTargetOutput;
     property OnLog: TNikHostLogEvent read FOnLog write FOnLog;
+    property OnBreakpointChanged: TNikBreakpointChangedEvent read FOnBreakpointChanged write FOnBreakpointChanged;
   end;
 
 const
@@ -402,6 +420,11 @@ const
 { Joins program arguments into the string the debugger backend splits again with CommandToList.
   Raises ENikError for an argument that cannot survive that round trip. }
 function FormatDebuggerArgs(const ProgArgs: TStringArray): string;
+
+{ Parses a DAP hitCondition: '' (always), 'N' or '>=N' (from the N-th hit on), '>N', '==N' or '=N',
+  '<N', '<=N' and '%N' (every N-th hit). Returns False with ErrMsg for anything else. }
+function ParseHitCondition(const Text: string; out Cond: TNikHitCondition; out ErrMsg: string): Boolean;
+function HitConditionMatches(const Cond: TNikHitCondition; HitCount: Integer): Boolean;
 
 { Whether an exception of the given kind pauses the target: raised Pascal exceptions only with the
   "raised" filter, crashes and run errors always, and nothing when running without debugging. }
@@ -467,6 +490,82 @@ begin
     Result := Result + Item;
   end;
 end;
+
+function ParseHitCondition(const Text: string; out Cond: TNikHitCondition; out ErrMsg: string): Boolean;
+var
+  Rest: string;
+  Num: Integer;
+begin
+  Cond.Op := hcoAlways;
+  Cond.Value := 0;
+  ErrMsg := '';
+  Rest := Trim(Text);
+  if Rest = '' then
+    Exit(True);
+  if Copy(Rest, 1, 2) = '>=' then
+  begin
+    Cond.Op := hcoAtLeast;
+    Delete(Rest, 1, 2);
+  end
+  else if Copy(Rest, 1, 2) = '<=' then
+  begin
+    Cond.Op := hcoAtMost;
+    Delete(Rest, 1, 2);
+  end
+  else if Copy(Rest, 1, 2) = '==' then
+  begin
+    Cond.Op := hcoEqual;
+    Delete(Rest, 1, 2);
+  end
+  else if Rest[1] = '=' then
+  begin
+    Cond.Op := hcoEqual;
+    Delete(Rest, 1, 1);
+  end
+  else if Rest[1] = '>' then
+  begin
+    Cond.Op := hcoGreater;
+    Delete(Rest, 1, 1);
+  end
+  else if Rest[1] = '<' then
+  begin
+    Cond.Op := hcoLess;
+    Delete(Rest, 1, 1);
+  end
+  else if Rest[1] = '%' then
+  begin
+    Cond.Op := hcoMultiple;
+    Delete(Rest, 1, 1);
+  end
+  else
+    Cond.Op := hcoAtLeast;
+  Rest := Trim(Rest);
+  if (not TryStrToInt(Rest, Num)) or (Num < 0) or ((Cond.Op = hcoMultiple) and (Num = 0)) then
+  begin
+    Cond.Op := hcoAlways;
+    ErrMsg := Format('Unsupported hit condition "%s": use N or >=N (from the N-th hit on), >N, ==N, <N, <=N or %%N (every N-th hit).', [Trim(Text)]);
+    Exit(False);
+  end;
+  Cond.Value := Num;
+  Result := True;
+end;
+
+{$push}{$warn 6018 off}
+function HitConditionMatches(const Cond: TNikHitCondition; HitCount: Integer): Boolean;
+begin
+  case Cond.Op of
+    hcoAlways:   Result := True;
+    hcoAtLeast:  Result := HitCount >= Cond.Value;
+    hcoGreater:  Result := HitCount > Cond.Value;
+    hcoEqual:    Result := HitCount = Cond.Value;
+    hcoLess:     Result := HitCount < Cond.Value;
+    hcoAtMost:   Result := HitCount <= Cond.Value;
+    hcoMultiple: Result := (HitCount mod Cond.Value) = 0;
+  else
+    raise ENikError.CreateFmt('Unexpected hit condition operator: %d', [Ord(Cond.Op)]);
+  end;
+end;
+{$pop}
 
 {$push}{$warn 6018 off}
 function ExceptionStopsTarget(ExceptionType: TDBGExceptionType; BreakOnRaised, NoDebug: Boolean): Boolean;
@@ -1601,6 +1700,7 @@ begin
 
   FOrphans.Sweep;
   FlushOutputQueue;
+  ReportBreakpointChanges;
 
   if FPausePending and (FDbg <> nil) and (FDbg.State = dsPause) then
   begin
@@ -1680,7 +1780,7 @@ end;
 
 procedure TNikDapHost.ApplyFileBreakpointsToBackend(Idx: Integer);
 var
-  I, HitCnt: Integer;
+  I: Integer;
   BP: TDBGBreakPoint;
   SrcPath: string;
 begin
@@ -1697,14 +1797,18 @@ begin
 
   SrcPath := FFileBreakpoints[Idx].DbgSource;
   SetLength(FFileBreakpoints[Idx].BackendBps, Length(FFileBreakpoints[Idx].Specs));
+  SetLength(FFileBreakpoints[Idx].Reported, Length(FFileBreakpoints[Idx].Specs));
   for I := 0 to High(FFileBreakpoints[Idx].Specs) do
   begin
+    FFileBreakpoints[Idx].BackendBps[I] := nil;
+    FFileBreakpoints[Idx].Reported[I] := vsUnknown;
+    // A breakpoint whose hit condition cannot be honoured is not set at all.
+    if FFileBreakpoints[Idx].Problems[I] <> '' then
+      Continue;
     BP := FDbg.BreakPoints.Add(SrcPath, FFileBreakpoints[Idx].Specs[I].Line);
     if Trim(FFileBreakpoints[Idx].Specs[I].Condition) <> '' then
       BP.Expression := FFileBreakpoints[Idx].Specs[I].Condition;
-    HitCnt := StrToIntDef(Trim(FFileBreakpoints[Idx].Specs[I].HitCondition), 0);
-    if HitCnt > 0 then
-      BP.BreakHitCount := HitCnt;
+    // The hit condition is checked in HandleBreakpointHit, which knows more forms than BreakHitCount.
     BP.Enabled := True;
     FFileBreakpoints[Idx].BackendBps[I] := BP;
   end;
@@ -1714,7 +1818,7 @@ function TNikDapHost.SetFileBreakpoints(const EditorKey, DbgSource: string;
   const Specs: TDapSourceBreakpointArray): TDapBreakpointArray;
 var
   Idx, I: Integer;
-  EntryBp: TDBGBreakPoint;
+  ErrMsg: string;
 begin
   Idx := FindFileBpIndex(EditorKey);
   if Idx < 0 then
@@ -1727,10 +1831,18 @@ begin
   FFileBreakpoints[Idx].DbgSource := DbgSource;
   FFileBreakpoints[Idx].Specs := Copy(Specs);
   SetLength(FFileBreakpoints[Idx].AssignedIds, Length(Specs));
+  SetLength(FFileBreakpoints[Idx].HitConditions, Length(Specs));
+  SetLength(FFileBreakpoints[Idx].Problems, Length(Specs));
+  SetLength(FFileBreakpoints[Idx].Reported, Length(Specs));
   for I := 0 to High(Specs) do
   begin
     FFileBreakpoints[Idx].AssignedIds[I] := FNextBpId;
     Inc(FNextBpId);
+    FFileBreakpoints[Idx].Reported[I] := vsUnknown;
+    if ParseHitCondition(Specs[I].HitCondition, FFileBreakpoints[Idx].HitConditions[I], ErrMsg) then
+      FFileBreakpoints[Idx].Problems[I] := ''
+    else
+      FFileBreakpoints[Idx].Problems[I] := ErrMsg;
   end;
 
   if FDbg <> nil then
@@ -1740,28 +1852,63 @@ begin
   SetLength(Result, Length(Specs));
   for I := 0 to High(Specs) do
   begin
-    Result[I] := Default(TDapBreakpoint);
-    Result[I].Id := FFileBreakpoints[Idx].AssignedIds[I];
-    Result[I].Line := Specs[I].Line;
-    Result[I].Column := Specs[I].Column;
-    Result[I].HasSource := True;
-    Result[I].Source := TDapSource.FromPath(EditorKey);
-    Result[I].Verified := True;
-    if FNoDebug then
+    Result[I] := DescribeBreakpoint(Idx, I);
+    if (I <= High(FFileBreakpoints[Idx].BackendBps)) and (FFileBreakpoints[Idx].BackendBps[I] <> nil) then
+      FFileBreakpoints[Idx].Reported[I] := FFileBreakpoints[Idx].BackendBps[I].Valid;
+  end;
+end;
+
+function TNikDapHost.DescribeBreakpoint(Idx, BpIdx: Integer): TDapBreakpoint;
+var
+  Backend: TDBGBreakPoint;
+begin
+  Result := Default(TDapBreakpoint);
+  Result.Id := FFileBreakpoints[Idx].AssignedIds[BpIdx];
+  Result.Line := FFileBreakpoints[Idx].Specs[BpIdx].Line;
+  Result.Column := FFileBreakpoints[Idx].Specs[BpIdx].Column;
+  Result.HasSource := True;
+  Result.Source := TDapSource.FromPath(FFileBreakpoints[Idx].EditorKey);
+  Result.Verified := False;
+  if FNoDebug then
+  begin
+    Result.Message := 'Breakpoints are ignored when running without debugging.';
+    Exit;
+  end;
+  if FFileBreakpoints[Idx].Problems[BpIdx] <> '' then
+  begin
+    Result.Message := FFileBreakpoints[Idx].Problems[BpIdx];
+    Exit;
+  end;
+  Backend := nil;
+  if BpIdx <= High(FFileBreakpoints[Idx].BackendBps) then
+    Backend := FFileBreakpoints[Idx].BackendBps[BpIdx];
+  if (Backend <> nil) and (Backend.Valid = vsValid) then
+    Result.Verified := True
+  else if (Backend <> nil) and (Backend.Valid = vsInvalid) then
+    Result.Message := 'No code was generated for this line.'
+  else
+    Result.Message := 'The breakpoint is bound when the program starts.';
+end;
+
+procedure TNikDapHost.ReportBreakpointChanges;
+var
+  I, J: Integer;
+  Backend: TDBGBreakPoint;
+begin
+  for I := 0 to High(FFileBreakpoints) do
+    for J := 0 to High(FFileBreakpoints[I].BackendBps) do
     begin
-      Result[I].Verified := False;
-      Result[I].Message := 'Breakpoints are ignored when running without debugging.';
-    end
-    else if (FDbg <> nil) and (I <= High(FFileBreakpoints[Idx].BackendBps)) then
-    begin
-      EntryBp := FFileBreakpoints[Idx].BackendBps[I];
-      if (EntryBp <> nil) and (EntryBp.Valid = vsInvalid) then
+      Backend := FFileBreakpoints[I].BackendBps[J];
+      if (Backend = nil) or (J > High(FFileBreakpoints[I].Reported)) then
+        Continue;
+      // Only a definite binding is reported: the backend resets it to unknown when the target stops.
+      if (Backend.Valid in [vsValid, vsInvalid]) and (Backend.Valid <> FFileBreakpoints[I].Reported[J]) then
       begin
-        Result[I].Verified := False;
-        Result[I].Message := 'Unbound breakpoint location';
+        FFileBreakpoints[I].Reported[J] := Backend.Valid;
+        if Assigned(FOnBreakpointChanged) then
+          FOnBreakpointChanged(DescribeBreakpoint(I, J));
       end;
     end;
-  end;
 end;
 
 procedure TNikDapHost.LaunchConfigure(const ExePath: string; const ProgArgs: TStringArray;
@@ -2007,8 +2154,12 @@ end;
 procedure TNikDapHost.HandleBreakpointHit(DebuggerObj: TDebuggerIntf; Bp: TBaseBreakPoint;
   var CanContinue: Boolean);
 var
-  BpId, N: Integer;
+  BpId, N, I, J: Integer;
 begin
+  for I := 0 to High(FFileBreakpoints) do
+    for J := 0 to High(FFileBreakpoints[I].BackendBps) do
+      if FFileBreakpoints[I].BackendBps[J] = Bp then
+        CanContinue := not HitConditionMatches(FFileBreakpoints[I].HitConditions[J], Bp.HitCount);
   if CanContinue then
     Exit;
   FHasPendingEventReason := True;

@@ -65,6 +65,7 @@ type
     procedure HandleHostTerminated(TargetExitCode: Integer; const ErrMsg: string);
     procedure HandleHostOutput(const TextChunk: string);
     procedure HandleHostLog(const Msg: string);
+    procedure HandleHostBreakpointChanged(const Bp: TDapBreakpoint);
   protected
     procedure ConfigureCapabilities(const Args: TDapInitializeArgs;
       var Caps: TDapCapabilities); override;
@@ -116,6 +117,7 @@ begin
   FHost.OnTerminated := @HandleHostTerminated;
   FHost.OnTargetOutput := @HandleHostOutput;
   FHost.OnLog := @HandleHostLog;
+  FHost.OnBreakpointChanged := @HandleHostBreakpointChanged;
 end;
 
 destructor TNikDapSession.Destroy;
@@ -608,6 +610,11 @@ end;
 procedure TNikDapSession.HandleHostLog(const Msg: string);
 begin
   Log(Msg);
+end;
+
+procedure TNikDapSession.HandleHostBreakpointChanged(const Bp: TDapBreakpoint);
+begin
+  SendBreakpointEvent('changed', Bp);
 end;
 
 end.

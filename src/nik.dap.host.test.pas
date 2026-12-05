@@ -37,6 +37,14 @@ type
     procedure TestUnrepresentableArgumentsAreRejected;
   end;
 
+  TDapHostBreakpointTests = class(TTestCase)
+  published
+    procedure TestHitConditionForms;
+    procedure TestHitConditionRejectsUnknownForms;
+    procedure TestBreakpointsWaitForTheProgramBeforeTheyCountAsVerified;
+    procedure TestUnsupportedHitConditionIsReported;
+  end;
+
   TDapHostNoDebugTests = class(TTestCase)
   published
     procedure TestExceptionsStopOnlyWhenDebugging;
@@ -249,6 +257,88 @@ begin
   {$ENDIF}
 end;
 
+procedure TDapHostBreakpointTests.TestHitConditionForms;
+
+  procedure Check(const Text: string; HitCount: Integer; Expected: Boolean);
+  var
+    Cond: TNikHitCondition;
+    ErrMsg: string;
+  begin
+    AssertTrue('parses ' + Text, ParseHitCondition(Text, Cond, ErrMsg));
+    AssertEquals(Format('%s at hit %d', [Text, HitCount]), Expected, HitConditionMatches(Cond, HitCount));
+  end;
+
+begin
+  Check('', 1, True);
+  Check('   ', 7, True);
+  Check('3', 2, False);
+  Check('3', 3, True);
+  Check('3', 4, True);
+  Check('>= 3', 3, True);
+  Check('>3', 3, False);
+  Check('>3', 4, True);
+  Check('==3', 3, True);
+  Check('=3', 4, False);
+  Check('<3', 2, True);
+  Check('<3', 3, False);
+  Check('<=3', 3, True);
+  Check('%3', 3, True);
+  Check('% 3', 4, False);
+  Check('%3', 6, True);
+end;
+
+procedure TDapHostBreakpointTests.TestHitConditionRejectsUnknownForms;
+var
+  Cond: TNikHitCondition;
+  ErrMsg: string;
+begin
+  AssertFalse(ParseHitCondition('every third', Cond, ErrMsg));
+  AssertTrue('the message explains the accepted forms', Pos('>=', ErrMsg) > 0);
+  AssertFalse('a zero divisor is rejected', ParseHitCondition('%0', Cond, ErrMsg));
+  AssertFalse('a negative count is rejected', ParseHitCondition('-2', Cond, ErrMsg));
+end;
+
+procedure TDapHostBreakpointTests.TestBreakpointsWaitForTheProgramBeforeTheyCountAsVerified;
+var
+  Host: TNikDapHost;
+  Specs: TDapSourceBreakpointArray;
+  Bps: TDapBreakpointArray;
+begin
+  Specs := nil;
+  SetLength(Specs, 1);
+  Specs[0].Line := 12;
+  Host := TNikDapHost.Create;
+  try
+    Bps := Host.SetFileBreakpoints('main.pas', 'main.pas', Specs);
+    AssertEquals(1, Length(Bps));
+    AssertFalse('a breakpoint is only verified once the debugger bound it', Bps[0].Verified);
+    AssertTrue('the client learns why', Bps[0].Message <> '');
+    AssertTrue('the breakpoint has an id for the later breakpoint event', Bps[0].Id > 0);
+  finally
+    Host.Free;
+  end;
+end;
+
+procedure TDapHostBreakpointTests.TestUnsupportedHitConditionIsReported;
+var
+  Host: TNikDapHost;
+  Specs: TDapSourceBreakpointArray;
+  Bps: TDapBreakpointArray;
+begin
+  Specs := nil;
+  SetLength(Specs, 1);
+  Specs[0].Line := 12;
+  Specs[0].HitCondition := 'sometimes';
+  Host := TNikDapHost.Create;
+  try
+    Bps := Host.SetFileBreakpoints('main.pas', 'main.pas', Specs);
+    AssertFalse(Bps[0].Verified);
+    AssertTrue('the message names the hit condition', Pos('sometimes', Bps[0].Message) > 0);
+  finally
+    Host.Free;
+  end;
+end;
+
 procedure TDapHostNoDebugTests.TestExceptionsStopOnlyWhenDebugging;
 begin
   AssertTrue('a raised exception stops when the raised filter is on',
@@ -287,4 +377,5 @@ initialization
   RegisterTest(TDapHostRequestTests);
   RegisterTest(TDapHostNoDebugTests);
   RegisterTest(TDapHostArgumentTests);
+  RegisterTest(TDapHostBreakpointTests);
 end.
