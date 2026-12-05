@@ -312,6 +312,7 @@ type
     FNextBpId: Integer;
     FFileBreakpoints: array of TNikHostBreakpointSpec;
     FBreakOnExceptions: Boolean;
+    FNoDebug: Boolean;
     FExecutionStarted: Boolean;
     FStopDeliveredForPause: Boolean;
     FTerminatedDelivered: Boolean;
@@ -386,6 +387,8 @@ type
     function IsPaused: Boolean;
 
     property BreakOnExceptions: Boolean read FBreakOnExceptions write FBreakOnExceptions;
+    { Run without debugging (DAP launch "noDebug"): no breakpoints, no stop on entry or exceptions. }
+    property NoDebug: Boolean read FNoDebug write FNoDebug;
     property OnPaused: TNikPausedEvent read FOnPaused write FOnPaused;
     property OnTerminated: TNikTerminatedEvent read FOnTerminated write FOnTerminated;
     property OnTargetOutput: TNikTargetOutputEvent read FOnTargetOutput write FOnTargetOutput;
@@ -397,6 +400,10 @@ const
   RequestTimeoutMs = 8000;
 
 function FormatDebuggerArgs(const ProgArgs: TStringArray): string;
+
+{ Whether an exception of the given kind pauses the target: raised Pascal exceptions only with the
+  "raised" filter, crashes and run errors always, and nothing when running without debugging. }
+function ExceptionStopsTarget(ExceptionType: TDBGExceptionType; BreakOnRaised, NoDebug: Boolean): Boolean;
 
 implementation
 
@@ -456,6 +463,22 @@ begin
     Result := Result + Item;
   end;
 end;
+
+{$push}{$warn 6018 off}
+function ExceptionStopsTarget(ExceptionType: TDBGExceptionType; BreakOnRaised, NoDebug: Boolean): Boolean;
+begin
+  if NoDebug then
+    Exit(False);
+  case ExceptionType of
+    deInternal:
+      Result := BreakOnRaised;
+    deExternal, deRunError:
+      Result := True;
+  else
+    Result := True;
+  end;
+end;
+{$pop}
 
 {$IFDEF DARWIN}
 function ResolveLldbExecutable: string;
@@ -1653,7 +1676,7 @@ var
   BP: TDBGBreakPoint;
   SrcPath: string;
 begin
-  if FDbg = nil then
+  if (FDbg = nil) or FNoDebug then
     Exit;
 
   for I := 0 to High(FFileBreakpoints[Idx].BackendBps) do
@@ -1716,7 +1739,12 @@ begin
     Result[I].HasSource := True;
     Result[I].Source := TDapSource.FromPath(EditorKey);
     Result[I].Verified := True;
-    if (FDbg <> nil) and (I <= High(FFileBreakpoints[Idx].BackendBps)) then
+    if FNoDebug then
+    begin
+      Result[I].Verified := False;
+      Result[I].Message := 'Breakpoints are ignored when running without debugging.';
+    end
+    else if (FDbg <> nil) and (I <= High(FFileBreakpoints[Idx].BackendBps)) then
     begin
       EntryBp := FFileBreakpoints[Idx].BackendBps[I];
       if (EntryBp <> nil) and (EntryBp.Valid = vsInvalid) then
@@ -1840,7 +1868,7 @@ begin
   FHasPendingEventReason := False;
   FPendingHitBpIds := nil;
   FPendingStopText := '';
-  if StopOnEntry then
+  if StopOnEntry and (not FNoDebug) then
   begin
     FRequestedStopReason := dsrEntry;
     FDbg.StepInto;
@@ -1976,20 +2004,11 @@ begin
   end;
 end;
 
-{$push}{$warn 6018 off}
 procedure TNikDapHost.HandleException(Sender: TObject; const ExceptionType: TDBGExceptionType;
   const ExceptionClass: string; const ExceptionLocation: TDBGLocationRec;
   const ExceptionText: string; out ContinueExec: Boolean);
 begin
-  case ExceptionType of
-    deInternal:
-      ContinueExec := not FBreakOnExceptions;
-    deExternal, deRunError:
-      ContinueExec := False;
-  else
-    ContinueExec := False;
-  end;
-
+  ContinueExec := not ExceptionStopsTarget(ExceptionType, FBreakOnExceptions, FNoDebug);
   if not ContinueExec then
   begin
     FHasPendingEventReason := True;
@@ -2000,7 +2019,6 @@ begin
       FPendingStopText := ExceptionClass;
   end;
 end;
-{$pop}
 
 procedure TNikDapHost.HandleOutput(Sender: TObject; const TextChunk: string);
 begin

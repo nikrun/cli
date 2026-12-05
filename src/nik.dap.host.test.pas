@@ -9,7 +9,8 @@ interface
 
 uses
   SysUtils, Classes, Contnrs, fpcunit, testregistry,
-  LazDebuggerIntf, LazDebuggerIntfBaseTypes;
+  LazDebuggerIntf, LazDebuggerIntfBaseTypes, DbgIntfDebuggerBase,
+  nikrun.dap.types;
 
 type
   TDapHostRequestTests = class(TTestCase)
@@ -23,6 +24,12 @@ type
     procedure TestWatchFinishesWhenTheBackendRejectsIt;
     procedure TestLocalsFinishOnlyAfterTheBackendReleasesThem;
     procedure TestAbandonedLocalsStayAliveWhileTheBackendHoldsThem;
+  end;
+
+  TDapHostNoDebugTests = class(TTestCase)
+  published
+    procedure TestExceptionsStopOnlyWhenDebugging;
+    procedure TestBreakpointsAreUnverifiedWithoutDebugging;
   end;
 
 implementation
@@ -164,6 +171,41 @@ begin
   end;
 end;
 
+procedure TDapHostNoDebugTests.TestExceptionsStopOnlyWhenDebugging;
+begin
+  AssertTrue('a raised exception stops when the raised filter is on',
+    ExceptionStopsTarget(deInternal, True, False));
+  AssertFalse('a raised exception runs on when the raised filter is off',
+    ExceptionStopsTarget(deInternal, False, False));
+  AssertTrue('a crash stops while debugging', ExceptionStopsTarget(deExternal, False, False));
+  AssertTrue('a run error stops while debugging', ExceptionStopsTarget(deRunError, False, False));
+  AssertFalse('noDebug never stops on a raised exception', ExceptionStopsTarget(deInternal, True, True));
+  AssertFalse('noDebug never stops on a crash', ExceptionStopsTarget(deExternal, True, True));
+  AssertFalse('noDebug never stops on a run error', ExceptionStopsTarget(deRunError, True, True));
+end;
+
+procedure TDapHostNoDebugTests.TestBreakpointsAreUnverifiedWithoutDebugging;
+var
+  Host: TNikDapHost;
+  Specs: TDapSourceBreakpointArray;
+  Bps: TDapBreakpointArray;
+begin
+  Specs := nil;
+  SetLength(Specs, 1);
+  Specs[0].Line := 12;
+  Host := TNikDapHost.Create;
+  try
+    Host.NoDebug := True;
+    Bps := Host.SetFileBreakpoints('main.pas', 'main.pas', Specs);
+    AssertEquals(1, Length(Bps));
+    AssertFalse('noDebug ignores breakpoints', Bps[0].Verified);
+    AssertTrue('the client learns why', Pos('without debugging', Bps[0].Message) > 0);
+  finally
+    Host.Free;
+  end;
+end;
+
 initialization
   RegisterTest(TDapHostRequestTests);
+  RegisterTest(TDapHostNoDebugTests);
 end.

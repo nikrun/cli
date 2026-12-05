@@ -287,6 +287,7 @@ begin
       EffCwd := ExtractFileDir(ExePath);
   end;
 
+  FHost.NoDebug := Args.NoDebug;
   FHost.LaunchConfigure(ExePath, Args.Args, EffCwd, Args.EnvKeys, Args.EnvValues);
   FLaunched := True;
   MaybeStartExecution;
