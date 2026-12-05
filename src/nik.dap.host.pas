@@ -2641,6 +2641,9 @@ procedure TNikDapHost.QueryLocals(ThreadId, FrameIdx: Integer;
 var
   Req: TNikLocalsReq;
   StartTick: QWord;
+  I: Integer;
+  Structured: TNikWatchData;
+  ErrText: string;
 begin
   OutNames := nil;
   OutValues := TObjectList.Create(True);
@@ -2668,6 +2671,18 @@ begin
     finally
       Req.Free;
     end;
+    // The LLDB backend (macOS) delivers locals only as printed text ('($00..^: 'a', ...)'), while its
+    // watches deliver structured values: evaluate such a local again by its name.
+    for I := 0 to High(OutNames) do
+      if (I < OutValues.Count) and (OutValues[I] is TNikWatchData) and
+         (TNikWatchData(OutValues[I]).Kind = nwkPrePrinted) and (OutNames[I] <> '') then
+      begin
+        Structured := EvaluateWatch(OutNames[I], ThreadId, FrameIdx, ErrText);
+        if (Structured <> nil) and (Structured.Kind <> nwkPrePrinted) then
+          OutValues[I] := Structured // frees the printed value
+        else
+          Structured.Free;
+      end;
   finally
     Dec(FInSyncRequest);
   end;
