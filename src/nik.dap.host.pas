@@ -123,6 +123,13 @@ type
       Flags: TWatcheEvaluateFlags = [defClassAutoCast, defExtraDepth]);
     destructor Destroy; override;
     function TakeData: TNikWatchData;
+    { True while the debugger backend holds the request (between its BeginUpdate and EndUpdate):
+      it must not be freed then. }
+    function IsHeld: Boolean;
+    { True when the backend has delivered the result or rejected the request. }
+    function Finished: Boolean;
+    { Asks the backend to stop evaluating; it still ends its hold with EndUpdate. }
+    procedure Cancel;
     property Data: TNikWatchData read FData;
     property Done: Boolean read FDone;
     property Validity: TDebuggerDataState read FValidity;
@@ -146,10 +153,30 @@ type
     constructor Create(ThreadId, StackFrame: Integer);
     destructor Destroy; override;
     procedure ExtractValues(out OutNames: TStringArray; out OutValues: TObjectList);
+    function IsHeld: Boolean;
+    function Finished: Boolean;
     property Names: TStringList read FNames;
     property Values: TObjectList read FValues;
     property Done: Boolean read FDone;
     property Validity: TDebuggerDataState read FValidity;
+  end;
+
+  { Keeps watch and locals requests that nik dap stopped waiting for (timeout) until the
+    debugger backend releases them; freeing a held request would leave the backend writing
+    into freed memory. }
+  TNikRequestOrphans = class
+  private
+    FItems: TObjectList;
+    class function IsRequestHeld(Req: TObject): Boolean; static;
+  public
+    constructor Create;
+    { Frees the backend's remaining requests: call it only after the backend is gone. }
+    destructor Destroy; override;
+    { Takes ownership of Req: frees it now when the backend does not hold it, else keeps it
+      (and cancels a watch evaluation) until Sweep finds it released. }
+    procedure Abandon(Req: TObject);
+    procedure Sweep;
+    function Count: Integer;
   end;
 
   TNikThreads = class(TThreads)
@@ -299,6 +326,7 @@ type
     FPendingStopText: string;
     FLastErrorMsg: string;
     FOutputQueue: TStringList;
+    FOrphans: TNikRequestOrphans;
 
     FOnPaused: TNikPausedEvent;
     FOnTerminated: TNikTerminatedEvent;
@@ -363,6 +391,10 @@ type
     property OnTargetOutput: TNikTargetOutputEvent read FOnTargetOutput write FOnTargetOutput;
     property OnLog: TNikHostLogEvent read FOnLog write FOnLog;
   end;
+
+const
+  { How long nik dap waits for the backend to deliver threads, call stacks, locals and watches. }
+  RequestTimeoutMs = 8000;
 
 function FormatDebuggerArgs(const ProgArgs: TStringArray): string;
 
@@ -936,6 +968,21 @@ begin
   FData := nil;
 end;
 
+function TNikWatchReq.IsHeld: Boolean;
+begin
+  Result := UpdateCount > 0;
+end;
+
+function TNikWatchReq.Finished: Boolean;
+begin
+  Result := FDone or ((not IsHeld) and (FValidity <> ddsRequested));
+end;
+
+procedure TNikWatchReq.Cancel;
+begin
+  CallNotifications(weeCancel, Default(TDbgDataRequestEventData));
+end;
+
 procedure TNikWatchReq.DoEndUpdating;
 begin
   inherited DoEndUpdating;
@@ -1078,6 +1125,68 @@ begin
   finally
     FValues.OwnsObjects := True;
   end;
+end;
+
+function TNikLocalsReq.IsHeld: Boolean;
+begin
+  Result := UpdateCount > 0;
+end;
+
+function TNikLocalsReq.Finished: Boolean;
+begin
+  Result := FDone or ((not IsHeld) and (FValidity <> ddsRequested));
+end;
+
+{ TNikRequestOrphans }
+
+constructor TNikRequestOrphans.Create;
+begin
+  inherited Create;
+  FItems := TObjectList.Create(True);
+end;
+
+destructor TNikRequestOrphans.Destroy;
+begin
+  FreeAndNil(FItems);
+  inherited Destroy;
+end;
+
+class function TNikRequestOrphans.IsRequestHeld(Req: TObject): Boolean;
+begin
+  if Req is TNikWatchReq then
+    Result := TNikWatchReq(Req).IsHeld
+  else if Req is TNikLocalsReq then
+    Result := TNikLocalsReq(Req).IsHeld
+  else
+    Result := False;
+end;
+
+procedure TNikRequestOrphans.Abandon(Req: TObject);
+begin
+  if Req = nil then
+    Exit;
+  if not IsRequestHeld(Req) then
+  begin
+    Req.Free;
+    Exit;
+  end;
+  FItems.Add(Req);
+  if Req is TNikWatchReq then
+    TNikWatchReq(Req).Cancel;
+end;
+
+procedure TNikRequestOrphans.Sweep;
+var
+  I: Integer;
+begin
+  for I := FItems.Count - 1 downto 0 do
+    if not IsRequestHeld(FItems[I]) then
+      FItems.Delete(I);
+end;
+
+function TNikRequestOrphans.Count: Integer;
+begin
+  Result := FItems.Count;
 end;
 
 { TNikThreads & TNikThreadsMonitor }
@@ -1352,6 +1461,7 @@ begin
   FLMon := TNikLocalsMonitor.Create;
   FRegMon := TNikRegistersMonitor.Create;
   FOutputQueue := TStringList.Create;
+  FOrphans := TNikRequestOrphans.Create;
   FNextBpId := 1;
   FRequestedStopReason := dsrPause;
   FPendingStopReason := dsrPause;
@@ -1360,6 +1470,8 @@ end;
 destructor TNikDapHost.Destroy;
 begin
   EnsureBackendCleared;
+  // The backend is gone, so no request is held any more.
+  FreeAndNil(FOrphans);
   FreeAndNil(FOutputQueue);
   FreeAndNil(FRegMon);
   FreeAndNil(FLMon);
@@ -1460,6 +1572,7 @@ begin
   if FInSyncRequest > 0 then
     Exit;
 
+  FOrphans.Sweep;
   FlushOutputQueue;
 
   if FPausePending and (FDbg <> nil) and (FDbg.State = dsPause) then
@@ -1943,7 +2056,7 @@ begin
     FDbg.Threads.RequestMasterData;
     StartTick := GetTickCount64;
     while (ThrList.Validity in [ddsUnknown, ddsRequested, ddsEvaluating]) and
-          (GetTickCount64 - StartTick < 8000) do
+          (GetTickCount64 - StartTick < RequestTimeoutMs) do
       PumpDebugger(5);
 
     ActiveThreadId := ThrList.CurrentThreadId;
@@ -2001,7 +2114,7 @@ begin
     FDbg.CallStack.RequestAtLeastCount(CS, WantCount);
     StartTick := GetTickCount64;
     while (CS.CountValidity in [ddsUnknown, ddsRequested, ddsEvaluating]) and
-          (GetTickCount64 - StartTick < 8000) do
+          (GetTickCount64 - StartTick < RequestTimeoutMs) do
       PumpDebugger(5);
 
     TotalCount := CS.Count;
@@ -2011,7 +2124,7 @@ begin
       FDbg.CallStack.RequestEntries(CS);
       StartTick := GetTickCount64;
       while (not CS.AllPreparedResolved) and (not CS.EntriesUpdated) and
-            (GetTickCount64 - StartTick < 8000) do
+            (GetTickCount64 - StartTick < RequestTimeoutMs) do
         PumpDebugger(5);
     end;
 
@@ -2061,8 +2174,16 @@ begin
     try
       (FDbg.Locals as IDbgLocalsSupplierIntf).RequestData(Req);
       StartTick := GetTickCount64;
-      while (not Req.Done) and (GetTickCount64 - StartTick < 8000) do
+      while (not Req.Finished) and (GetTickCount64 - StartTick < RequestTimeoutMs) do
         PumpDebugger(5);
+      if not Req.Finished then
+      begin
+        // The backend still fills the request: keep it alive until it lets go.
+        FOrphans.Abandon(Req);
+        Req := nil;
+        FreeAndNil(OutValues);
+        raise ENikError.Create('Reading the local variables timed out.');
+      end;
       FreeAndNil(OutValues);
       Req.ExtractValues(OutNames, OutValues);
     finally
@@ -2093,16 +2214,24 @@ begin
     try
       (FDbg.Watches as IDbgWatchesSupplierIntf).RequestData(Req);
       StartTick := GetTickCount64;
-      while (not Req.Done) and (GetTickCount64 - StartTick < 8000) do
+      while (not Req.Finished) and (GetTickCount64 - StartTick < RequestTimeoutMs) do
         PumpDebugger(5);
-      if not Req.Done then
+      if not Req.Finished then
       begin
+        // The backend still evaluates: cancel and keep the request alive until it lets go.
+        FOrphans.Abandon(Req);
+        Req := nil;
         ErrText := 'Evaluation timed out.';
         Exit;
       end;
       if Req.Data.Kind = nwkError then
       begin
         ErrText := Req.Data.RawText;
+        Exit;
+      end;
+      if Req.Data.Kind = nwkUnset then
+      begin
+        ErrText := 'The debugger could not evaluate the expression.';
         Exit;
       end;
       Result := Req.TakeData;
