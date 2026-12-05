@@ -304,22 +304,27 @@ end;
 
 function TNikDapPathResolver.ResolveCandidatePath(const RawSrc: string): string;
 
+  { The candidate exists on disk. On a case-insensitive file system (Windows,
+    APFS on macOS) it may still carry the spelling of the DWARF name, so an
+    exact index match wins and a match that differs only in case gives the
+    spelling of the file on disk. }
   function CanonicalDiskPath(const PathCandidate: string): string;
   var
     K: Integer;
+    CaseMatch: string;
   begin
     Result := ExpandFileName(PathCandidate);
+    CaseMatch := '';
     EnsureIndex;
     for K := 0 to High(FIndexedFiles) do
     begin
-      {$IFDEF WINDOWS}
-      if SameText(FIndexedFiles[K].FullPath, Result) then
-        Exit(FIndexedFiles[K].FullPath);
-      {$ELSE}
       if FIndexedFiles[K].FullPath = Result then
         Exit(FIndexedFiles[K].FullPath);
-      {$ENDIF}
+      if (CaseMatch = '') and SameText(FIndexedFiles[K].FullPath, Result) then
+        CaseMatch := FIndexedFiles[K].FullPath;
     end;
+    if CaseMatch <> '' then
+      Result := CaseMatch;
   end;
 
 var
