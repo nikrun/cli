@@ -106,6 +106,8 @@ end;
 procedure TTermTests.TestProgressIsSilentWithoutATerminal;
 begin
   WriteProgress('Downloading', 10, 100);
+  WriteStatus('Compiling main.pas');
+  ClearProgress;
   FinishProgress;
   FinishProgress;
   AssertFalse(IsInteractiveOutput);

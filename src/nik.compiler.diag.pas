@@ -33,6 +33,32 @@ type
     CompiledFiles: TStringArray;
   end;
 
+  TCompilerEventKind = (cekDiagnostic, cekCompiling, cekAssembling, cekResource, cekLinking);
+
+  TCompilerEvent = record
+    Kind: TCompilerEventKind;
+    Diagnostic: TCompilerDiagnostic;
+    Target: string;
+  end;
+
+  TCompilerEventCallback = procedure(const Event: TCompilerEvent) of object;
+
+  { Parses Free Pascal compiler output line by line and emits live events as lines arrive. }
+  TCompilerOutputParser = class
+  private
+    FBaseDir: string;
+    FOnEvent: TCompilerEventCallback;
+    FPartial: string;
+    FOutput: TParsedCompilerOutput;
+    procedure EmitEvent(const Event: TCompilerEvent);
+  public
+    constructor Create(const BaseDir: string; OnEvent: TCompilerEventCallback = nil);
+    procedure FeedLine(const RawLine: string);
+    procedure FeedChunk(const Chunk: string);
+    procedure Finish;
+    property Output: TParsedCompilerOutput read FOutput;
+  end;
+
 function SeverityToString(ASev: TDiagSeverity): string;
 function ParseFpcDiagnosticLine(const ARawLine, ABaseDir: string; out ADiag: TCompilerDiagnostic): Boolean;
 function ParseFpcCompilerOutput(const ARawOutput, ABaseDir: string): TParsedCompilerOutput;
@@ -244,19 +270,42 @@ begin
   Result := False;
 end;
 
-function TryParseCompilingLine(const ALine, ABaseDir: string; out AFilePath: string): Boolean;
-const
-  Marker = 'Compiling ';
+function TryParsePrefixedTarget(const Line, Marker: string; out Target: string): Boolean;
 var
   S: string;
   DummyCode: Integer;
 begin
-  AFilePath := '';
-  S := Trim(ALine);
+  Target := '';
+  S := Trim(Line);
   ExtractLeadingCode(S, DummyCode);
   Result := (Copy(S, 1, Length(Marker)) = Marker) and (Length(S) > Length(Marker));
   if Result then
-    AFilePath := ResolveDiagFilePath(Trim(Copy(S, Length(Marker) + 1, MaxInt)), ABaseDir);
+    Target := Trim(Copy(S, Length(Marker) + 1, MaxInt));
+end;
+
+function TryParseResourceLine(const Line: string; out ResourcePath: string): Boolean;
+begin
+  Result := TryParsePrefixedTarget(Line, 'Compiling resource ', ResourcePath);
+end;
+
+function TryParseCompilingLine(const ALine, ABaseDir: string; out AFilePath: string): Boolean;
+var
+  RawTarget: string;
+begin
+  AFilePath := '';
+  Result := TryParsePrefixedTarget(ALine, 'Compiling ', RawTarget);
+  if Result then
+    AFilePath := ResolveDiagFilePath(RawTarget, ABaseDir);
+end;
+
+function TryParseAssemblingLine(const Line: string; out UnitName: string): Boolean;
+begin
+  Result := TryParsePrefixedTarget(Line, 'Assembling ', UnitName);
+end;
+
+function TryParseLinkingLine(const Line: string; out BinaryName: string): Boolean;
+begin
+  Result := TryParsePrefixedTarget(Line, 'Linking ', BinaryName);
 end;
 
 procedure TryExtractLinesCompiled(const ALine: string; var ALinesCompiled: Int64);
@@ -278,57 +327,151 @@ begin
   end;
 end;
 
-{$push}{$warn 6018 off}
-function ParseFpcCompilerOutput(const ARawOutput, ABaseDir: string): TParsedCompilerOutput;
-var
-  SL: TStringList;
-  I, Count: Integer;
-  Diag: TCompilerDiagnostic;
-  LineText, CompiledPath: string;
+{ TCompilerOutputParser }
+
+constructor TCompilerOutputParser.Create(const BaseDir: string; OnEvent: TCompilerEventCallback);
 begin
-  Result := Default(TParsedCompilerOutput);
-  SL := TStringList.Create;
-  try
-    SL.Text := ARawOutput;
-    Count := 0;
-    for I := 0 to SL.Count - 1 do
-    begin
-      LineText := SL[I];
-      TryExtractLinesCompiled(LineText, Result.LinesCompiled);
-      if TryParseCompilingLine(LineText, ABaseDir, CompiledPath) then
-      begin
-        SetLength(Result.CompiledFiles, Length(Result.CompiledFiles) + 1);
-        Result.CompiledFiles[High(Result.CompiledFiles)] := CompiledPath;
-        Continue;
-      end;
-      if ParseFpcDiagnosticLine(LineText, ABaseDir, Diag) then
-      begin
-        // Skip the closing lines that only repeat earlier errors ("There were N errors compiling module,
-        // stopping", "Compilation aborted"); alone (e.g. warnings as errors) they are the only error
-        if ((Diag.Code = 10026) or ((Diag.FilePath = '') and (Diag.Code = 1018))) and (Result.ErrorCount > 0) then
-          Continue;
-        // Config-reading hint lines
-        if (Diag.FilePath = '') and ((Diag.Code = 11030) or (Diag.Code = 11031)) then
-          Continue;
+  inherited Create;
+  FBaseDir := BaseDir;
+  FOnEvent := OnEvent;
+  FPartial := '';
+  FOutput := Default(TParsedCompilerOutput);
+end;
 
-        SetLength(Result.Diagnostics, Count + 1);
-        Result.Diagnostics[Count] := Diag;
-        Inc(Count);
+procedure TCompilerOutputParser.EmitEvent(const Event: TCompilerEvent);
+begin
+  if Assigned(FOnEvent) then
+    FOnEvent(Event);
+end;
 
-        case Diag.Severity of
-          dsFatal, dsError: Inc(Result.ErrorCount);
-          dsWarning:        Inc(Result.WarningCount);
-          dsNote:           Inc(Result.NoteCount);
-          dsHint:           Inc(Result.HintCount);
-        else
-          raise ENikError.CreateFmt('Unsupported TDiagSeverity ordinal: %d', [Ord(Diag.Severity)]);
-        end;
-      end;
+{$push}{$warn 6018 off}
+procedure TCompilerOutputParser.FeedLine(const RawLine: string);
+var
+  LineText, TargetText, CompiledPath: string;
+  Count: Integer;
+  Diag: TCompilerDiagnostic;
+  Event: TCompilerEvent;
+begin
+  LineText := RawLine;
+  if (Length(LineText) > 0) and (LineText[Length(LineText)] = #13) then
+    Delete(LineText, Length(LineText), 1);
+
+  TryExtractLinesCompiled(LineText, FOutput.LinesCompiled);
+
+  // Check 'Compiling resource ' before 'Compiling ' so resource compilation is not treated as a Pascal unit
+  if TryParseResourceLine(LineText, TargetText) then
+  begin
+    Event := Default(TCompilerEvent);
+    Event.Kind := cekResource;
+    Event.Target := TargetText;
+    EmitEvent(Event);
+    Exit;
+  end;
+
+  if TryParseCompilingLine(LineText, FBaseDir, CompiledPath) then
+  begin
+    SetLength(FOutput.CompiledFiles, Length(FOutput.CompiledFiles) + 1);
+    FOutput.CompiledFiles[High(FOutput.CompiledFiles)] := CompiledPath;
+    Event := Default(TCompilerEvent);
+    Event.Kind := cekCompiling;
+    Event.Target := CompiledPath;
+    EmitEvent(Event);
+    Exit;
+  end;
+
+  if TryParseAssemblingLine(LineText, TargetText) then
+  begin
+    Event := Default(TCompilerEvent);
+    Event.Kind := cekAssembling;
+    Event.Target := TargetText;
+    EmitEvent(Event);
+    Exit;
+  end;
+
+  if TryParseLinkingLine(LineText, TargetText) then
+  begin
+    Event := Default(TCompilerEvent);
+    Event.Kind := cekLinking;
+    Event.Target := TargetText;
+    EmitEvent(Event);
+    Exit;
+  end;
+
+  if ParseFpcDiagnosticLine(LineText, FBaseDir, Diag) then
+  begin
+    // Skip the closing lines that only repeat earlier errors ("There were N errors compiling module,
+    // stopping", "Compilation aborted"); alone (e.g. warnings as errors) they are the only error
+    if ((Diag.Code = 10026) or ((Diag.FilePath = '') and (Diag.Code = 1018))) and (FOutput.ErrorCount > 0) then
+      Exit;
+    // Config-reading hint lines
+    if (Diag.FilePath = '') and ((Diag.Code = 11030) or (Diag.Code = 11031)) then
+      Exit;
+
+    Count := Length(FOutput.Diagnostics);
+    SetLength(FOutput.Diagnostics, Count + 1);
+    FOutput.Diagnostics[Count] := Diag;
+
+    case Diag.Severity of
+      dsFatal, dsError: Inc(FOutput.ErrorCount);
+      dsWarning:        Inc(FOutput.WarningCount);
+      dsNote:           Inc(FOutput.NoteCount);
+      dsHint:           Inc(FOutput.HintCount);
+    else
+      raise ENikError.CreateFmt('Unsupported TDiagSeverity ordinal: %d', [Ord(Diag.Severity)]);
     end;
-  finally
-    SL.Free;
+
+    Event := Default(TCompilerEvent);
+    Event.Kind := cekDiagnostic;
+    Event.Diagnostic := Diag;
+    EmitEvent(Event);
   end;
 end;
 {$pop}
+
+procedure TCompilerOutputParser.FeedChunk(const Chunk: string);
+var
+  Buf: string;
+  Start, LineEnd, I: Integer;
+begin
+  if Chunk = '' then
+    Exit;
+  Buf := FPartial + Chunk;
+  Start := 1;
+  for I := 1 to Length(Buf) do
+  begin
+    if Buf[I] = #10 then
+    begin
+      LineEnd := I;
+      if (LineEnd > Start) and (Buf[LineEnd - 1] = #13) then
+        Dec(LineEnd);
+      FeedLine(Copy(Buf, Start, LineEnd - Start));
+      Start := I + 1;
+    end;
+  end;
+  FPartial := Copy(Buf, Start, MaxInt);
+end;
+
+procedure TCompilerOutputParser.Finish;
+begin
+  if FPartial <> '' then
+  begin
+    FeedLine(FPartial);
+    FPartial := '';
+  end;
+end;
+
+function ParseFpcCompilerOutput(const ARawOutput, ABaseDir: string): TParsedCompilerOutput;
+var
+  Parser: TCompilerOutputParser;
+begin
+  Parser := TCompilerOutputParser.Create(ABaseDir);
+  try
+    Parser.FeedChunk(ARawOutput);
+    Parser.Finish;
+    Result := Parser.Output;
+  finally
+    Parser.Free;
+  end;
+end;
 
 end.

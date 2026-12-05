@@ -5,7 +5,7 @@ unit nik.project;
 interface
 
 uses
-  SysUtils, nik.types, nik.fs, nik.manifest.types, nik.compiler.types, nik.pkg.types;
+  SysUtils, nik.types, nik.fs, nik.manifest.types, nik.compiler.types, nik.compiler.diag, nik.pkg.types;
 
 type
   TProjectTargetRole = (ptrMainArtifact, ptrTestRunner);
@@ -94,7 +94,8 @@ function ResolveProjectTargetManifest(const AParsed: TParsedManifest; const AOpt
 function PrepareProjectTarget(const AOptions: TProjectTargetOptions): TPreparedProjectTarget; overload;
 function PrepareProjectTarget(const AOptions: TProjectTargetOptions;
   out ASdkAutoInstalled: Boolean): TPreparedProjectTarget; overload;
-function ExecuteProjectTarget(const APrepared: TPreparedProjectTarget): TProjectCompileResult;
+function ExecuteProjectTarget(const APrepared: TPreparedProjectTarget;
+  OnCompilerEvent: TCompilerEventCallback = nil): TProjectCompileResult;
 function CompileProjectTarget(const AOptions: TProjectTargetOptions): TProjectCompileResult;
 
 implementation
@@ -752,14 +753,15 @@ begin
   Result := PrepareProjectTarget(AOptions, DummyAutoInstalled);
 end;
 
-function ExecuteProjectTarget(const APrepared: TPreparedProjectTarget): TProjectCompileResult;
+function ExecuteProjectTarget(const APrepared: TPreparedProjectTarget;
+  OnCompilerEvent: TCompilerEventCallback): TProjectCompileResult;
 begin
   Result := Default(TProjectCompileResult);
   Result.Manifest := APrepared.Manifest;
   Result.Sdk := APrepared.Sdk;
   Result.SdkAutoInstalled := APrepared.SdkAutoInstalled;
   Result.Packages := APrepared.Packages;
-  Result.Compile := ExecuteCompile(APrepared.Compile);
+  Result.Compile := ExecuteCompile(APrepared.Compile, OnCompilerEvent);
 end;
 
 function CompileProjectTarget(const AOptions: TProjectTargetOptions): TProjectCompileResult;

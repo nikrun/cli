@@ -45,6 +45,8 @@ procedure WriteError(const Message: string);
 function FormatJsonOutput(Data: TJSONData): string;
 procedure WriteJson(Data: TJSONData);
 procedure WriteProgress(const Title: string; BytesRead, TotalBytes: Int64);
+procedure WriteStatus(const Text: string);
+procedure ClearProgress;
 procedure FinishProgress;
 
 { Milliseconds below one second, else seconds with two decimals ('850 ms', '1.25 s'), independent of the locale. }
@@ -70,6 +72,7 @@ var
   GErrOptions: TRenderOptions;
   GInteractiveOut: Boolean = False;
   GProgressActive: Boolean = False;
+  GProgressTransient: Boolean = False;
   GLastProgressLen: Integer = 0;
 
 function IsCiEnvironment: Boolean;
@@ -222,6 +225,7 @@ procedure WriteStep(const Message: string);
 begin
   FinishProgress;
   WriteLn(StyleRole(trPrimary, Marker(MarkerStepUtf8, '>')) + ' ' + StyleStrong(Message));
+  Flush(Output);
 end;
 
 procedure WriteSuccess(const Message: string);
@@ -306,15 +310,64 @@ begin
   Write(#13 + StyleRole(trMuted, Line));
   Flush(Output);
   GProgressActive := True;
+  GProgressTransient := False;
+end;
+
+procedure WriteStatus(const Text: string);
+var
+  Line, Ellipsis: string;
+  MaxWidth, CurWidth, PadCount: Integer;
+begin
+  if not GInteractiveOut then
+    Exit;
+
+  Line := '    ' + Text;
+  MaxWidth := GOutCaps.Width - 1;
+  if MaxWidth < 20 then
+    MaxWidth := DefaultTermWidth - 1;
+  if GOutCaps.Unicode then
+    Ellipsis := DefaultEllipsis
+  else
+    Ellipsis := '...';
+  if TextWidth(Line) > MaxWidth then
+    Line := TruncateText(Line, MaxWidth, Ellipsis);
+
+  CurWidth := TextWidth(Line);
+  PadCount := GLastProgressLen - CurWidth;
+  GLastProgressLen := CurWidth;
+  if PadCount > 0 then
+    Line := Line + StringOfChar(' ', PadCount);
+
+  Write(#13 + StyleRole(trMuted, Line));
+  Flush(Output);
+  GProgressActive := True;
+  GProgressTransient := True;
+end;
+
+procedure ClearProgress;
+begin
+  if GProgressActive then
+  begin
+    Write(#13 + StringOfChar(' ', GLastProgressLen) + #13);
+    Flush(Output);
+    GProgressActive := False;
+    GLastProgressLen := 0;
+    GProgressTransient := False;
+  end;
 end;
 
 procedure FinishProgress;
 begin
   if GProgressActive then
   begin
-    WriteLn;
-    GProgressActive := False;
-    GLastProgressLen := 0;
+    if GProgressTransient then
+      ClearProgress
+    else
+    begin
+      WriteLn;
+      GProgressActive := False;
+      GLastProgressLen := 0;
+    end;
   end;
 end;
 

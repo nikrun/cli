@@ -11,7 +11,7 @@ unit nik.cmd.tests;
 interface
 
 uses
-  SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.fs, nik.cmd, nik.manifest.types, nik.project,
+  SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.fs, nik.cmd, nik.manifest.types, nik.compiler.diag, nik.project,
   nik.test.discovery, nik.test.protocol, nik.test.runner;
 
 type
@@ -97,6 +97,7 @@ type
     { A warning found while preparing the build. }
     procedure Warning(const Text: string); virtual; abstract;
     procedure BuildStarting(const Prepared: TPreparedProjectTarget); virtual; abstract;
+    procedure BuildCompilerEvent(const Event: TCompilerEvent); virtual;
     procedure BuildFinished; virtual; abstract;
     { The runner did not compile; returns the exit code (the text variant raises ENikError). }
     function BuildFailed: Integer; virtual; abstract;
@@ -112,6 +113,7 @@ type
   { Progress, results and the summary for people. }
   TTestTextReporter = class(TTestReporter)
   private
+    FBuildProjectDir: string;
     procedure WriteWarnings;
     procedure WriteBuildDiagnostics;
   protected
@@ -123,6 +125,7 @@ type
     procedure Discovered; override;
     procedure Warning(const Text: string); override;
     procedure BuildStarting(const Prepared: TPreparedProjectTarget); override;
+    procedure BuildCompilerEvent(const Event: TCompilerEvent); override;
     procedure BuildFinished; override;
     function BuildFailed: Integer; override;
     procedure RunnerBuilt; override;
@@ -198,7 +201,7 @@ implementation
 
 uses
   Classes, StrUtils, nik.term, nik.cli, nik.paths, nik.platform, nik.manifest.io, nik.manifest.kind,
-  nik.manifest.resolve, nik.compiler.types, nik.compiler.diag;
+  nik.manifest.resolve, nik.compiler.types, nik.build.pipeline;
 
 procedure AppendStr(var Items: TStringArray; const Value: string);
 var
@@ -420,6 +423,11 @@ begin
   EventReported(Event, Item, AlreadyFailed);
 end;
 
+procedure TTestReporter.BuildCompilerEvent(const Event: TCompilerEvent);
+begin
+  // Non-streaming reporters (such as --json and --json-stream) wait for BuildFinished.
+end;
+
 { TTestTextReporter }
 
 procedure TTestTextReporter.WriteWarnings;
@@ -523,6 +531,7 @@ end;
 
 procedure TTestTextReporter.BuildStarting(const Prepared: TPreparedProjectTarget);
 begin
+  FBuildProjectDir := Prepared.Manifest.ProjectDir;
   WriteStep(Format('Testing %s [%s] (FPC %s, %s)...',
     [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
      Prepared.Sdk.Manifest.FpcVersion, Prepared.Sdk.Manifest.TargetTriplet]));
@@ -531,11 +540,25 @@ begin
     WriteLn(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
     WriteLn(StyleMuted('    SDK      : ' + Prepared.Sdk.Manifest.SdkId));
     WriteLn(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
+    Flush(Output);
+  end;
+end;
+
+procedure TTestTextReporter.BuildCompilerEvent(const Event: TCompilerEvent);
+var
+  StatusText: string;
+begin
+  if Event.Kind <> cekDiagnostic then
+  begin
+    StatusText := FormatCompilerStatus(Event, FBuildProjectDir);
+    if StatusText <> '' then
+      WriteStatus(StatusText);
   end;
 end;
 
 procedure TTestTextReporter.BuildFinished;
 begin
+  ClearProgress;
   // The diagnostics follow with the result.
 end;
 
@@ -1063,7 +1086,7 @@ begin
   end;
 
   Output.BuildStarting(Prepared);
-  State.BuildRes := ExecuteProjectTarget(Prepared);
+  State.BuildRes := ExecuteProjectTarget(Prepared, @Output.BuildCompilerEvent);
   Output.BuildFinished;
 end;
 

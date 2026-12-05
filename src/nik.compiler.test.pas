@@ -57,6 +57,7 @@ type
   published
     procedure TestPrepareChecksTheInputs;
     procedure TestChangedArgumentsEmptyTheUnitCache;
+    procedure TestExecuteCompilerProcessStreamsOutputChunks;
   end;
 
 implementation
@@ -622,6 +623,46 @@ begin
   Spec.Defines[0] := 'OTHER';
   RunCompile(Spec);
   AssertFalse('other arguments empty it', FileExists(Stale));
+end;
+
+type
+  TChunkAccumulator = class
+  public
+    ChunkCount: Integer;
+    Combined: string;
+    procedure OnChunk(const Chunk: string);
+  end;
+
+procedure TChunkAccumulator.OnChunk(const Chunk: string);
+begin
+  Inc(ChunkCount);
+  Combined := Combined + Chunk;
+end;
+
+procedure TCompileRunTests.TestExecuteCompilerProcessStreamsOutputChunks;
+var
+  GitBin, RawOut: string;
+  Args: TStringArray;
+  DurationMs: Int64;
+  ExitCode: Integer;
+  Acc: TChunkAccumulator;
+begin
+  GitBin := FindExecutableInPath('git');
+  if GitBin = '' then
+    Ignore('git is not on PATH');
+  Args := nil;
+  SetLength(Args, 1);
+  Args[0] := '--version';
+  Acc := TChunkAccumulator.Create;
+  try
+    ExitCode := ExecuteCompilerProcess(GitBin, '', FDir, Args, RawOut, DurationMs, @Acc.OnChunk);
+    AssertEquals(0, ExitCode);
+    AssertTrue('at least one chunk was streamed', Acc.ChunkCount >= 1);
+    AssertEquals(RawOut, Acc.Combined);
+    AssertTrue('git version output present', Pos('git version', RawOut) > 0);
+  finally
+    Acc.Free;
+  end;
 end;
 
 initialization

@@ -19,6 +19,7 @@ type
     procedure TestStopSummaryIsNotASecondError;
     procedure TestStopSummaryAloneStillCountsAsError;
     procedure TestCompiledFilesAreListed;
+    procedure TestStreamingParserAcrossChunkBoundaries;
   end;
 
 implementation
@@ -138,6 +139,92 @@ begin
     AssertEquals(ExpandFileName(Dir + PathDelim + 'u.pas'), Out.CompiledFiles[1]);
     AssertEquals(1, Length(Out.Diagnostics));
     AssertEquals(0, Out.ErrorCount);
+  finally
+    DeleteDirectoryRecursive(Dir);
+  end;
+end;
+
+type
+  TCompilerEventRecorder = class
+  public
+    Events: array of TCompilerEvent;
+    procedure OnEvent(const Event: TCompilerEvent);
+  end;
+
+procedure TCompilerEventRecorder.OnEvent(const Event: TCompilerEvent);
+var
+  N: Integer;
+begin
+  N := Length(Events);
+  SetLength(Events, N + 1);
+  Events[N] := Event;
+end;
+
+procedure TCompilerDiagTests.TestStreamingParserAcrossChunkBoundaries;
+var
+  Dir, RawOutput: string;
+  Parser: TCompilerOutputParser;
+  Recorder: TCompilerEventRecorder;
+  BatchOut, StreamOut: TParsedCompilerOutput;
+begin
+  Dir := UniqueTempDir('nik-diag-stream');
+  ForceDirectories(Dir);
+  try
+    WriteFileTextUtf8(Dir + PathDelim + 'u.pas', 'unit u;');
+    RawOutput :=
+      '(11030) Start of reading config file fpc.cfg' + LineEnding +
+      '(3104) Compiling u.pas' + #13#10 +
+      'u.pas(2,3) Warning: (5025) Unused local' + #10 +
+      '(9009) Assembling u' + #13#10 +
+      '(9022) Compiling resource app.res' + #13#10 +
+      '(9015) Linking app.exe' + #13#10 +
+      'u.pas(4,1) Error: (5000) Bad symbol' + #13#10 +
+      'u.pas(5) Fatal: (10026) There were 1 errors compiling module, stopping' + #13#10 +
+      'Fatal: (1018) Compilation aborted' + #13#10 +
+      '(1008) 42 lines compiled, 0.2 sec';
+
+    BatchOut := ParseFpcCompilerOutput(RawOutput, Dir);
+    Recorder := TCompilerEventRecorder.Create;
+    Parser := TCompilerOutputParser.Create(Dir, @Recorder.OnEvent);
+    try
+      // Split across CRLF and mid-line boundaries
+      Parser.FeedChunk('(11030) Start of reading ');
+      Parser.FeedChunk('config file fpc.cfg' + LineEnding + '(3104) Com');
+      Parser.FeedChunk('piling u.pas' + #13);
+      Parser.FeedChunk(#10 + 'u.pas(2,3) Warning: (5025) Unused local' + #10);
+      Parser.FeedChunk('(9009) Assembling u' + #13#10 + '(9022) Compiling resource app.res' + #13#10);
+      Parser.FeedChunk('(9015) Linking app.exe' + #13#10);
+      Parser.FeedChunk('u.pas(4,1) Error: (5000) Bad symbol' + #13#10);
+      Parser.FeedChunk('u.pas(5) Fatal: (10026) There were 1 errors compiling module, stopping' + #13#10);
+      Parser.FeedChunk('Fatal: (1018) Compilation aborted' + #13#10 + '(1008) 42 lines compiled, 0.2 sec');
+      Parser.Finish;
+      StreamOut := Parser.Output;
+
+      AssertEquals(Length(BatchOut.Diagnostics), Length(StreamOut.Diagnostics));
+      AssertEquals(BatchOut.ErrorCount, StreamOut.ErrorCount);
+      AssertEquals(BatchOut.WarningCount, StreamOut.WarningCount);
+      AssertEquals(BatchOut.LinesCompiled, StreamOut.LinesCompiled);
+      AssertEquals(1, Length(StreamOut.CompiledFiles));
+      AssertEquals(ExpandFileName(Dir + PathDelim + 'u.pas'), StreamOut.CompiledFiles[0]);
+
+      // Events: compiling u.pas, warning, assembling u, resource app.res, linking app.exe, error
+      AssertEquals(6, Length(Recorder.Events));
+      AssertTrue(Recorder.Events[0].Kind = cekCompiling);
+      AssertEquals(ExpandFileName(Dir + PathDelim + 'u.pas'), Recorder.Events[0].Target);
+      AssertTrue(Recorder.Events[1].Kind = cekDiagnostic);
+      AssertTrue(Recorder.Events[1].Diagnostic.Severity = dsWarning);
+      AssertTrue(Recorder.Events[2].Kind = cekAssembling);
+      AssertEquals('u', Recorder.Events[2].Target);
+      AssertTrue(Recorder.Events[3].Kind = cekResource);
+      AssertEquals('app.res', Recorder.Events[3].Target);
+      AssertTrue(Recorder.Events[4].Kind = cekLinking);
+      AssertEquals('app.exe', Recorder.Events[4].Target);
+      AssertTrue(Recorder.Events[5].Kind = cekDiagnostic);
+      AssertTrue(Recorder.Events[5].Diagnostic.Severity = dsError);
+    finally
+      Parser.Free;
+      Recorder.Free;
+    end;
   finally
     DeleteDirectoryRecursive(Dir);
   end;

@@ -29,6 +29,8 @@ type
   public
     { The build is prepared and about to start; Warnings come from preparing it. }
     procedure Starting(const Prepared: TPreparedProjectTarget); virtual; abstract;
+    { Receives live compiler events (diagnostics, file compilation progress) while the compiler runs. }
+    procedure CompilerEvent(const Event: TCompilerEvent); virtual;
     { Reports the finished build and returns the exit code. The text variant raises ENikError for a failed
       build. }
     function Finished(const Res: TProjectCompileResult; const Warnings: TStringArray): Integer; virtual; abstract;
@@ -41,10 +43,14 @@ type
   private
     FVerbose: Boolean;
     FQuiet: Boolean;
+    FProjectDir: string;
+    FStreamedDiagnostics: Boolean;
+    FHiddenNotes: Integer;
     procedure WriteDiagnostic(const Diag: TCompilerDiagnostic);
   public
     constructor Create(Verbose, Quiet: Boolean);
     procedure Starting(const Prepared: TPreparedProjectTarget); override;
+    procedure CompilerEvent(const Event: TCompilerEvent); override;
     function Finished(const Res: TProjectCompileResult; const Warnings: TStringArray): Integer; override;
   end;
 
@@ -83,6 +89,8 @@ const
 
 { The compiler call as `nik build --verbose` shows it: arguments with blanks or tabs in double quotes. }
 function FormatCommandLine(const Exe: string; const Args: TStringArray): string;
+{ Short one-line label for an active compiler progress event (empty for diagnostics). }
+function FormatCompilerStatus(const Event: TCompilerEvent; const ProjectDir: string): string;
 
 implementation
 
@@ -104,6 +112,53 @@ begin
   Result := QuoteArgIfNeeded(Exe);
   for I := 0 to High(Args) do
     Result := Result + ' ' + QuoteArgIfNeeded(Args[I]);
+end;
+
+function ShortDisplayPath(const FilePath, ProjectDir: string): string;
+var
+  Prefix: string;
+begin
+  if ProjectDir <> '' then
+  begin
+    Prefix := IncludeTrailingPathDelimiter(ProjectDir);
+    {$IFDEF WINDOWS}
+    if (Length(FilePath) > Length(Prefix)) and SameText(Copy(FilePath, 1, Length(Prefix)), Prefix) then
+      Exit(Copy(FilePath, Length(Prefix) + 1, MaxInt));
+    {$ELSE}
+    if (Length(FilePath) > Length(Prefix)) and (Copy(FilePath, 1, Length(Prefix)) = Prefix) then
+      Exit(Copy(FilePath, Length(Prefix) + 1, MaxInt));
+    {$ENDIF}
+  end;
+  Result := ExtractFileName(FilePath);
+  if Result = '' then
+    Result := FilePath;
+end;
+
+{$push}{$warn 6018 off}
+function FormatCompilerStatus(const Event: TCompilerEvent; const ProjectDir: string): string;
+begin
+  case Event.Kind of
+    cekDiagnostic:
+      Result := '';
+    cekCompiling:
+      Result := 'Compiling ' + ShortDisplayPath(Event.Target, ProjectDir);
+    cekAssembling:
+      Result := 'Assembling ' + Event.Target;
+    cekResource:
+      Result := 'Compiling resource ' + ExtractFileName(Event.Target);
+    cekLinking:
+      Result := 'Linking ' + ExtractFileName(Event.Target);
+  else
+    raise ENikError.CreateFmt('Unsupported TCompilerEventKind ordinal: %d', [Ord(Event.Kind)]);
+  end;
+end;
+{$pop}
+
+{ TBuildReporter }
+
+procedure TBuildReporter.CompilerEvent(const Event: TCompilerEvent);
+begin
+  // Non-streaming reporters (such as --json) ignore live events and report everything in Finished.
 end;
 
 { Asks on the terminal whether to run an untrusted URL source. }
@@ -142,6 +197,7 @@ procedure TBuildTextReporter.WriteDiagnostic(const Diag: TCompilerDiagnostic);
 var
   Loc, SevLabel, CodePart: string;
 begin
+  ClearProgress;
   Loc := '';
   if Diag.FilePath <> '' then
   begin
@@ -167,32 +223,47 @@ begin
       begin
         SevLabel := StyleError('fatal' + CodePart + ':');
         WriteLn(StdErr, '  ' + StyleStrong(Loc) + SevLabel + ' ' + Diag.Message);
+        Flush(StdErr);
       end;
     dsError:
       begin
         SevLabel := StyleError('error' + CodePart + ':');
         WriteLn(StdErr, '  ' + StyleStrong(Loc) + SevLabel + ' ' + Diag.Message);
+        Flush(StdErr);
       end;
     dsWarning:
       begin
         SevLabel := StyleWarning('warning' + CodePart + ':');
         WriteLn(StdErr, '  ' + Loc + SevLabel + ' ' + Diag.Message);
+        Flush(StdErr);
       end;
     dsNote:
       begin
         SevLabel := StyleMuted('note' + CodePart + ':');
         if FQuiet then
-          WriteLn(StdErr, '  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(Diag.Message))
+        begin
+          WriteLn(StdErr, '  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(Diag.Message));
+          Flush(StdErr);
+        end
         else
+        begin
           WriteLn('  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(Diag.Message));
+          Flush(Output);
+        end;
       end;
     dsHint:
       begin
         SevLabel := StyleMuted('hint' + CodePart + ':');
         if FQuiet then
-          WriteLn(StdErr, '  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(Diag.Message))
+        begin
+          WriteLn(StdErr, '  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(Diag.Message));
+          Flush(StdErr);
+        end
         else
+        begin
           WriteLn('  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(Diag.Message));
+          Flush(Output);
+        end;
       end;
   else
     raise ENikError.CreateFmt('Unsupported TDiagSeverity ordinal: %d', [Ord(Diag.Severity)]);
@@ -204,8 +275,13 @@ procedure TBuildTextReporter.Starting(const Prepared: TPreparedProjectTarget);
 var
   I: Integer;
 begin
+  FProjectDir := Prepared.Manifest.ProjectDir;
+  FStreamedDiagnostics := False;
+  FHiddenNotes := 0;
   for I := 0 to High(Prepared.Warnings) do
     WriteLn(StdErr, '  ' + StyleWarning('warning:') + ' ' + Prepared.Warnings[I]);
+  if Length(Prepared.Warnings) > 0 then
+    Flush(StdErr);
   if FQuiet then
     Exit;
   WriteStep(Format('Building %s [%s] (FPC %s, %s)...',
@@ -218,6 +294,27 @@ begin
     WriteLn(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
     WriteLn(StyleMuted('    Command  : ' + FormatCommandLine(
       Prepared.Compile.Spec.CompilerBinary, Prepared.Compile.CompilerArgs)));
+    Flush(Output);
+  end;
+end;
+
+procedure TBuildTextReporter.CompilerEvent(const Event: TCompilerEvent);
+var
+  StatusText: string;
+begin
+  if Event.Kind = cekDiagnostic then
+  begin
+    FStreamedDiagnostics := True;
+    if (Event.Diagnostic.Severity in [dsNote, dsHint]) and (not FVerbose) then
+      Inc(FHiddenNotes)
+    else
+      WriteDiagnostic(Event.Diagnostic);
+  end
+  else if not FQuiet then
+  begin
+    StatusText := FormatCompilerStatus(Event, FProjectDir);
+    if StatusText <> '' then
+      WriteStatus(StatusText);
   end;
 end;
 
@@ -226,12 +323,18 @@ var
   I, HiddenNotes: Integer;
   SummaryParts: string;
 begin
-  HiddenNotes := 0;
-  for I := 0 to High(Res.Compile.ParsedOutput.Diagnostics) do
-    if (Res.Compile.ParsedOutput.Diagnostics[I].Severity in [dsNote, dsHint]) and (not FVerbose) then
-      Inc(HiddenNotes)
-    else
-      WriteDiagnostic(Res.Compile.ParsedOutput.Diagnostics[I]);
+  ClearProgress;
+  if FStreamedDiagnostics then
+    HiddenNotes := FHiddenNotes
+  else
+  begin
+    HiddenNotes := 0;
+    for I := 0 to High(Res.Compile.ParsedOutput.Diagnostics) do
+      if (Res.Compile.ParsedOutput.Diagnostics[I].Severity in [dsNote, dsHint]) and (not FVerbose) then
+        Inc(HiddenNotes)
+      else
+        WriteDiagnostic(Res.Compile.ParsedOutput.Diagnostics[I]);
+  end;
 
   if not Res.Compile.Success then
   begin
@@ -448,7 +551,7 @@ begin
   end;
 
   Output.Starting(Prepared);
-  Res := ExecuteProjectTarget(Prepared);
+  Res := ExecuteProjectTarget(Prepared, @Output.CompilerEvent);
   Result := Output.Finished(Res, Prepared.Warnings);
   BinaryPath := Res.Compile.Spec.OutputBinaryPath;
   IsProgram := Res.Manifest.Kind = mkProgram;

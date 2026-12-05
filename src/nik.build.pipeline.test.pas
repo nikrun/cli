@@ -24,16 +24,19 @@ type
     procedure TestJsonResult;
     procedure TestJsonResultOfAFailedBuild;
     procedure TestTextResultOfAFailedBuildRaises;
+    procedure TestFormatCompilerStatus;
+    procedure TestJsonReporterIgnoresLiveCompilerEvents;
+    procedure TestStreamedDiagnosticsAreNotDuplicatedInFinished;
   end;
 
 implementation
 
 uses
   fpjson, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.types, nik.cli, nik.cmd,
-  nik.project, nik.build.pipeline, nik.testkit;
+  nik.compiler.diag, nik.project, nik.build.pipeline, nik.testkit;
 
 type
-  TProbeAction = (paNothing, paRaise, paFinish);
+  TProbeAction = (paNothing, paRaise, paFinish, paStreamFinish);
 
   { A build command that reports what the test asks for instead of building. }
   TProbeBuildCommand = class(TBuildPipelineCommand)
@@ -67,6 +70,11 @@ begin
       end;
     paFinish:
       Result := (Reporter as TBuildReporter).Finished(Res, Warnings);
+    paStreamFinish:
+      begin
+        (Reporter as TBuildReporter).CompilerEvent(Default(TCompilerEvent));
+        Result := (Reporter as TBuildReporter).Finished(Res, Warnings);
+      end;
   else
     raise ENikError.CreateFmt('Unsupported TProbeAction ordinal: %d', [Ord(Action)]);
   end;
@@ -337,6 +345,132 @@ begin
     AssertTrue(Raised);
   finally
     Root.Free;
+  end;
+end;
+
+procedure TBuildPipelineTests.TestFormatCompilerStatus;
+var
+  Ev: TCompilerEvent;
+  ProjDir: string;
+begin
+  {$IFDEF WINDOWS}
+  ProjDir := 'C:\work\demo';
+  {$ELSE}
+  ProjDir := '/work/demo';
+  {$ENDIF}
+
+  Ev := Default(TCompilerEvent);
+  Ev.Kind := cekDiagnostic;
+  AssertEquals('', FormatCompilerStatus(Ev, ProjDir));
+
+  Ev.Kind := cekCompiling;
+  Ev.Target := ProjDir + PathDelim + 'src' + PathDelim + 'main.pas';
+  AssertEquals('Compiling src' + PathDelim + 'main.pas', FormatCompilerStatus(Ev, ProjDir));
+
+  {$IFDEF WINDOWS}
+  Ev.Target := 'C:\sdk\units\sysutils.pas';
+  {$ELSE}
+  Ev.Target := '/sdk/units/sysutils.pas';
+  {$ENDIF}
+  AssertEquals('Compiling sysutils.pas', FormatCompilerStatus(Ev, ProjDir));
+
+  Ev.Kind := cekAssembling;
+  Ev.Target := 'main';
+  AssertEquals('Assembling main', FormatCompilerStatus(Ev, ProjDir));
+
+  Ev.Kind := cekResource;
+  Ev.Target := ProjDir + PathDelim + 'app.res';
+  AssertEquals('Compiling resource app.res', FormatCompilerStatus(Ev, ProjDir));
+
+  Ev.Kind := cekLinking;
+  Ev.Target := ProjDir + PathDelim + 'app.exe';
+  AssertEquals('Linking app.exe', FormatCompilerStatus(Ev, ProjDir));
+end;
+
+procedure TBuildPipelineTests.TestJsonReporterIgnoresLiveCompilerEvents;
+var
+  Root: TCommand;
+  Probe: TProbeBuildCommand;
+  ExitCode: Integer;
+  Obj: TJSONObject;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Probe := TProbeBuildCommand.Create;
+    Probe.Action := paStreamFinish;
+    Probe.Res.Compile.Success := True;
+    Probe.Res.Manifest.ProjectName := 'demo';
+    Probe.Res.Manifest.ProfileName := 'debug';
+    Root.AddCommand(Probe);
+    Obj := RunCommandJson(Root, ['build', '--json'], ExitCode);
+    try
+      AssertEquals(0, ExitCode);
+      AssertTrue(Obj.Booleans['success']);
+    finally
+      Obj.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TBuildPipelineTests.TestStreamedDiagnosticsAreNotDuplicatedInFinished;
+var
+  Rep: TBuildTextReporter;
+  Prepared: TPreparedProjectTarget;
+  Res: TProjectCompileResult;
+  Ev: TCompilerEvent;
+  Raised: Boolean;
+begin
+  Rep := TBuildTextReporter.Create(False, True);
+  try
+    Prepared := Default(TPreparedProjectTarget);
+    Prepared.Manifest.ProjectDir := 'demo';
+    Prepared.Manifest.ProjectName := 'demo';
+    Prepared.Manifest.ProfileName := 'debug';
+    Rep.Starting(Prepared);
+
+    Ev := Default(TCompilerEvent);
+    Ev.Kind := cekCompiling;
+    Ev.Target := 'demo' + PathDelim + 'main.pas';
+    Rep.CompilerEvent(Ev);
+
+    // Stream a note (hidden because Verbose=False) so FStreamedDiagnostics becomes True without writing
+    Ev := Default(TCompilerEvent);
+    Ev.Kind := cekDiagnostic;
+    Ev.Diagnostic.Severity := dsNote;
+    Ev.Diagnostic.Message := 'streamed note';
+    Rep.CompilerEvent(Ev);
+
+    // Pass an unstreamed diagnostic in Res: because streaming was active, Finished must not re-print it
+    Res := Default(TProjectCompileResult);
+    Res.Manifest := Prepared.Manifest;
+    Res.Compile.Success := True;
+    Res.Compile.Spec.OutputBinaryPath := 'demo.exe';
+    SetLength(Res.Compile.ParsedOutput.Diagnostics, 1);
+    Res.Compile.ParsedOutput.Diagnostics[0].Severity := dsNote;
+    Res.Compile.ParsedOutput.Diagnostics[0].Message := 'unstreamed duplicate check';
+    AssertEquals(0, Rep.Finished(Res, nil));
+
+    // Also verify failed build still raises ENikError after streaming
+    Rep.Starting(Prepared);
+    Rep.CompilerEvent(Ev);
+    Res.Compile.Success := False;
+    Res.Compile.ExitCode := 2;
+    Res.Compile.ParsedOutput.ErrorCount := 1;
+    Raised := False;
+    try
+      Rep.Finished(Res, nil);
+    except
+      on E: ENikError do
+      begin
+        Raised := True;
+        AssertEquals(2, E.ExitCode);
+      end;
+    end;
+    AssertTrue(Raised);
+  finally
+    Rep.Free;
   end;
 end;
 

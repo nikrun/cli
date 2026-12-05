@@ -7,9 +7,13 @@ interface
 uses
   SysUtils, Classes, nik.types, nik.compiler.types, nik.compiler.diag;
 
+type
+  TProcessOutputChunkCallback = procedure(const Chunk: string) of object;
+
 procedure AssembleCompilerArgs(const ASpec: TCompileSpec; out AArgs: TStringArray);
 function PrepareCompile(const ASpec: TCompileSpec): TPreparedCompile;
-function ExecuteCompile(const APrepared: TPreparedCompile): TCompileResult;
+function ExecuteCompile(const APrepared: TPreparedCompile;
+  OnEvent: TCompilerEventCallback = nil): TCompileResult;
 function RunCompile(const ASpec: TCompileSpec): TCompileResult;
 
 { Identifies the inputs that compiled units depend on (compiler, its configuration, target, compiler
@@ -17,9 +21,10 @@ function RunCompile(const ASpec: TCompileSpec): TCompileResult;
 function ComputeCompileCacheFingerprint(const APrepared: TPreparedCompile): string;
 
 { Runs an SDK tool (compiler, fpcres, ...) with the SDK bin directory on PATH and returns its exit code;
-  stdout and stderr are captured in ARawOutput. }
+  stdout and stderr are captured in ARawOutput, and raw chunks are forwarded to OnOutputChunk while running. }
 function ExecuteCompilerProcess(const ACompilerBin, ACompilerBinDir, AWorkDir: string;
-  const AArgs: TStringArray; out ARawOutput: string; out ADurationMs: Int64): Integer;
+  const AArgs: TStringArray; out ARawOutput: string; out ADurationMs: Int64;
+  OnOutputChunk: TProcessOutputChunkCallback = nil): Integer;
 
 procedure AppendArg(var AArgs: TStringArray; const AArg: string);
 
@@ -86,7 +91,8 @@ begin
 end;
 
 function ExecuteCompilerProcess(const ACompilerBin, ACompilerBinDir, AWorkDir: string;
-  const AArgs: TStringArray; out ARawOutput: string; out ADurationMs: Int64): Integer;
+  const AArgs: TStringArray; out ARawOutput: string; out ADurationMs: Int64;
+  OnOutputChunk: TProcessOutputChunkCallback): Integer;
 var
   Proc: TProcess;
   OutStream: TMemoryStream;
@@ -94,7 +100,7 @@ var
   BytesRead: LongInt;
   I: Integer;
   StartTick, EndTick: QWord;
-  RawBytes: RawByteString;
+  RawBytes, Chunk: RawByteString;
 begin
   ARawOutput := '';
   StartTick := GetTickCount64;
@@ -117,7 +123,14 @@ begin
       begin
         BytesRead := Proc.Output.Read(Buf[0], SizeOf(Buf));
         if BytesRead > 0 then
+        begin
           OutStream.WriteBuffer(Buf[0], BytesRead);
+          if Assigned(OnOutputChunk) then
+          begin
+            SetString(Chunk, PAnsiChar(@Buf[0]), BytesRead);
+            OnOutputChunk(string(Chunk));
+          end;
+        end;
       end;
       if Proc.Running then
         Sleep(5);
@@ -126,7 +139,14 @@ begin
     repeat
       BytesRead := Proc.Output.Read(Buf[0], SizeOf(Buf));
       if BytesRead > 0 then
+      begin
         OutStream.WriteBuffer(Buf[0], BytesRead);
+        if Assigned(OnOutputChunk) then
+        begin
+          SetString(Chunk, PAnsiChar(@Buf[0]), BytesRead);
+          OnOutputChunk(string(Chunk));
+        end;
+      end;
     until BytesRead <= 0;
 
     Result := ProcessExitCode(Proc);
@@ -487,10 +507,12 @@ begin
 end;
 
 {$push}{$warn 6018 off}
-function ExecuteCompile(const APrepared: TPreparedCompile): TCompileResult;
+function ExecuteCompile(const APrepared: TPreparedCompile;
+  OnEvent: TCompilerEventCallback): TCompileResult;
 var
   NeedPurge: Boolean;
   Fingerprint, FingerprintPath, ExistingFp: string;
+  Parser: TCompilerOutputParser;
 begin
   Result := Default(TCompileResult);
   Result.Spec := APrepared.Spec;
@@ -532,11 +554,16 @@ begin
   if (Result.Spec.ArtifactKind <> cakCheckOnly) and (Result.Spec.OutputBinaryPath <> '') then
     EnsureDirExists(ExtractFileDir(Result.Spec.OutputBinaryPath));
 
-  Result.ExitCode := ExecuteCompilerProcess(
-    Result.Spec.CompilerBinary, Result.Spec.CompilerBinDir, Result.Spec.WorkingDir,
-    Result.CompilerArgs, Result.RawCompilerOutput, Result.DurationMs);
-
-  Result.ParsedOutput := ParseFpcCompilerOutput(Result.RawCompilerOutput, Result.Spec.WorkingDir);
+  Parser := TCompilerOutputParser.Create(Result.Spec.WorkingDir, OnEvent);
+  try
+    Result.ExitCode := ExecuteCompilerProcess(
+      Result.Spec.CompilerBinary, Result.Spec.CompilerBinDir, Result.Spec.WorkingDir,
+      Result.CompilerArgs, Result.RawCompilerOutput, Result.DurationMs, @Parser.FeedChunk);
+    Parser.Finish;
+    Result.ParsedOutput := Parser.Output;
+  finally
+    Parser.Free;
+  end;
 
   case Result.Spec.ArtifactKind of
     cakExecutable, cakSharedLibrary:
