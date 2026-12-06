@@ -1251,13 +1251,15 @@ program:
             ($cacheYaml.Replace('description: first', 'description: second') + "`n  build:`n    defines: [CACHE_APP_EXTRA]`n") | Set-Content -Path (Join-Path $CacheAppDir 'nik.yaml') -Encoding UTF8
             $cacheThird = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $CacheAppDir, '--json')).Output | ConvertFrom-Json
             Assert-True ($cacheThird.success -eq $true -and -not (Test-Path $cacheMarker)) 'a new define in nik.yaml empties the unit cache'
-            $genMarker = Join-Path "$cacheDir-gen" 'keep.marker'
+            # The unit directory and the generated files are siblings in the cache slot of the build
+            $cacheGenDir = Join-Path (Split-Path $cacheDir) 'gen'
+            $genMarker = Join-Path $cacheGenDir 'keep.marker'
             Set-Content -Path $genMarker -Value 'x'
             $cacheClean = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $CacheAppDir, '--clean', '--json')).Output | ConvertFrom-Json
-            Assert-True ($cacheClean.success -eq $true -and -not (Test-Path $genMarker) -and (Test-Path (Join-Path "$cacheDir-gen" 'nikmanifest.pas'))) 'nik build --clean also regenerates the generated files'
+            Assert-True ($cacheClean.success -eq $true -and -not (Test-Path $genMarker) -and (Test-Path (Join-Path $cacheGenDir 'nikmanifest.pas'))) 'nik build --clean also regenerates the generated files'
 
             # A second build of the same cache waits until the first one is done instead of emptying it underneath
-            $cacheLockPath = "$cacheDir.lock"
+            $cacheLockPath = "$(Split-Path $cacheDir).lock"
             $heldLock = [System.IO.File]::Open($cacheLockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
             try {
                 $lockErrFile = Join-Path $WorkDir 'cache-lock.err'
@@ -1646,7 +1648,7 @@ program:
             Assert-True ($dbgBuild.success -eq $true -and $dbgBuild.project.kind -eq 'program' -and $dbgBuild.project.profile -eq 'debug') 'nik build --json succeeds for program manifest in default debug profile'
             Assert-True ($dbgBuild.toolchain.compilerBinary -match 'ppc') 'nik build invokes SDK ppc* backend directly (bypassing fpc wrapper)'
             Assert-True (Test-Path $dbgBuild.output.binaryPath) 'nik build produces binary at custom program.output path'
-            Assert-True (Test-Path $dbgBuild.output.cacheDir) 'nik build creates isolated .nik/cache/<sdk>-<profile> directory'
+            Assert-True (Test-Path $dbgBuild.output.cacheDir) 'nik build creates isolated .nik/cache/<sdk>/<profile>/cli-build directory'
             Assert-True (@($dbgBuild.diagnostics | Where-Object { $_.code -eq 5024 }).Count -eq 0) 'warnings.suppress [5024] suppresses unused parameter hint cleanly'
 
             $dbgRunOut = (& $dbgBuild.output.binaryPath).Trim()
@@ -1819,7 +1821,7 @@ end.
             Assert-True ($null -ne $failEvent -and $failEvent.kind -eq 'failure' -and $failEvent.line -gt 0 -and (@($streamEvents | Where-Object { $_.event -eq 'start' }).Count -eq 5)) 'nik test --json-stream emits start and fail events with file and line'
 
             # Runner sources are only rewritten when they change (keeps compiled unit timestamps)
-            $RunnerSrc = [System.IO.Path]::Combine($MixedDir, '.nik', 'cache', 'test-runner-debug', 'nik_test_runner.pas')
+            $RunnerSrc = (Resolve-Path ([System.IO.Path]::Combine($MixedDir, '.nik', 'cache', '*', 'debug', 'cli-test', 'runner', 'nik_test_runner.pas'))).Path
             $runnerStamp1 = (Get-Item $RunnerSrc).LastWriteTimeUtc
             Start-Sleep -Milliseconds 1100
             $null = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $MixedDir, '--json') -AllowFailure
@@ -2281,9 +2283,9 @@ end.
             Assert-True ($sleepHuman.ExitCode -eq 1 -and $sleepHuman.Output -match 'timed out after 3 s') 'nik test names the timeout in the failure summary'
 
             # A filtered run removes its selection file again
-            $sleepRunnerDir = [System.IO.Path]::Combine($SleepDir, '.nik', 'cache', 'test-runner-debug')
+            $sleepRunnerDir = [System.IO.Path]::Combine($SleepDir, '.nik', 'cache', '*', 'debug', 'cli-test', 'runner')
             $sleepFiltered = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $SleepDir, '--json', 'sleep_test.TSleep.TestFast') -AllowFailure -TimeoutSeconds 300
-            Assert-True ($sleepFiltered.ExitCode -eq 0 -and @(Get-ChildItem -Path $sleepRunnerDir -Filter '*.txt').Count -eq 0) 'nik test <filter> deletes its test selection file after the run'
+            Assert-True ($sleepFiltered.ExitCode -eq 0 -and @(Get-ChildItem -Path (Resolve-Path $sleepRunnerDir).Path -Filter '*.txt').Count -eq 0) 'nik test <filter> deletes its test selection file after the run'
 
             # A second nik test of the project waits while the first one still runs the test runner: linking the
             # runner again underneath it fails on Windows
@@ -3696,7 +3698,7 @@ end.
         $projPkgBFrames = @(& $projDiagFrames $sessProjPkg '/src/pkgb\.pas$')
         $projPkgBDiags = @(if ($projPkgBFrames.Count -ge 1) { $projPkgBFrames[0].params.diagnostics })
         Assert-True (($projPkgBDiags.Count -ge 1) -and ($projPkgBDiags[0].message -match 'MissingInPkgB')) "nik lsp checks the test runner of a package on save and reports the error of a unit only its tests reach (got $($projPkgBFrames.Count) notifications: $(@($projPkgBDiags | ForEach-Object { $_.message }) -join ' | '))"
-        Assert-True (-not (Test-Path ([System.IO.Path]::Combine($LspProjPkgDir, '.nik', 'cache', 'test-runner-debug')))) 'the project check of a package leaves the test runner of nik test alone'
+        Assert-True (-not (Test-Path ([System.IO.Path]::Combine($LspProjPkgDir, '.nik', 'cache', '*', 'debug', 'cli-test', 'runner')))) 'the project check of a package leaves the test runner of nik test alone'
 
         # Session 7: nik.yaml Manifest Code Intelligence (DocumentSymbol, Hover with FPC flags & SDK status, Key/Enum/SDK/Path Completions, background sdk-index.json refresh, and Go-to-Definition)
         $HostTriplet = "$HostCpu-$HostOs"
