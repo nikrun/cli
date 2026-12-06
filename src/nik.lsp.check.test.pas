@@ -25,6 +25,8 @@ type
     procedure SetUp; override;
     procedure TearDown; override;
   published
+    procedure TestManifestAboveTheWorkspaceFolderIsNotUsed;
+    procedure TestManifestOfTheWorkingDirectoryIsNotUsed;
     procedure TestCheckUsesTheCompilerArgumentsOfTheBuild;
     procedure TestCheckWritesEverythingIntoTheLanguageServerCache;
     procedure TestOverlayOfFileOutsideSearchPathsIsNotSearched;
@@ -150,6 +152,43 @@ begin
   Opts.Offline := True;
   Opts.QuietSdkInstall := True;
   Result := PrepareProjectTarget(Opts).Compile.CompilerArgs;
+end;
+
+procedure TLspCheckTests.TestManifestAboveTheWorkspaceFolderIsNotUsed;
+var
+  Ctx: TNikWorkspaceContext;
+  Warning, OldDir: string;
+begin
+  WriteManifest('');
+  OldDir := GetCurrentDir;
+  // The editor opened a folder below nik.yaml and runs the server in it: the parents do not count
+  AssertTrue(SetCurrentDir(ProjectPath('src')));
+  try
+    ResolveLspWorkspace(ProjectPath('src'), '', 'debug', Ctx, Warning);
+  finally
+    SetCurrentDir(OldDir);
+  end;
+  AssertEquals('only the opened folder is the project', '', Ctx.ManifestPath);
+end;
+
+procedure TLspCheckTests.TestManifestOfTheWorkingDirectoryIsNotUsed;
+var
+  Ctx: TNikWorkspaceContext;
+  Warning, OldDir, Other: string;
+begin
+  WriteManifest('');
+  Other := JoinPath(FRoot, 'other');
+  EnsureDirExists(Other);
+  OldDir := GetCurrentDir;
+  // The editor runs the server in the project, but the opened folder is another one without nik.yaml
+  AssertTrue(SetCurrentDir(FProj));
+  try
+    ResolveLspWorkspace(Other, '', 'debug', Ctx, Warning);
+  finally
+    SetCurrentDir(OldDir);
+  end;
+  AssertEquals('no nik.yaml belongs to the opened folder', '', Ctx.ManifestPath);
+  AssertTrue('the warning names the workspace: ' + Warning, Pos('No nik.yaml found in workspace', Warning) = 1);
 end;
 
 procedure TLspCheckTests.TestCheckUsesTheCompilerArgumentsOfTheBuild;

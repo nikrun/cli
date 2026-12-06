@@ -465,27 +465,16 @@ begin
     PruneOverlayDirRecursive(OverlayRoot, AEntries);
 end;
 
+{ The nik.yaml the client names with --manifest, otherwise the one in the workspace folder; '' when the
+  workspace folder has none. Neither the parents of the folder nor the working directory of the server count:
+  the client decides which folder is the project. }
 function FindManifestNear(const ARootDir, AManifestOverride: string): string;
 begin
-  Result := '';
   if Trim(AManifestOverride) <> '' then
-  begin
-    Result := FindManifestFile(AManifestOverride);
-    Exit;
-  end;
-
+    Exit(FindManifestFile(AManifestOverride));
+  Result := '';
   if (ARootDir <> '') and DirectoryExists(ARootDir) then
-  begin
     Result := ManifestInDir(ARootDir);
-    if Result <> '' then
-      Exit;
-  end;
-
-  try
-    Result := FindManifestFile('');
-  except
-    Result := '';
-  end;
 end;
 
 function ParseManifestExceptionLocation(const AManifestPath, ARawMsg: string;

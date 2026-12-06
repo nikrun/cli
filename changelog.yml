@@ -18,6 +18,7 @@ changelog:
         - 'Treat `http://`, `https://` and `ssh://` URLs of one repository, and URLs that differ only in case, as the same package so that only one version of it is built; `nik.lock` entries of such URLs get the new id on the next `nik pkg fetch`'
       deprecated: []
       fixed:
+        - 'Take the project of `nik lsp` only from `--manifest` or the `nik.yaml` in the workspace folder the editor opened: without one there, the server searched upwards from its own working directory, so an editor started inside another project made it use that project''s `nik.yaml`, SDK and settings'
         - 'Keep the diagnostics of every open `nik.yaml` in `nik lsp`: opening a valid `nik.yaml` while another one showed an error (such as a missing SDK) removed that error, and the errors of a closed `nik.yaml` stayed in the Problems view when another `nik.yaml` had reported an error after it'
         - 'Ask again in `nik run <url>` when the dependencies of a trusted repository resolve to other code than the run that was confirmed (a dependency on a branch or a version range that moved, resolved anew after the run cache was removed): the trust in `~/.nikrun/trust.json` now covers the dependencies built with the repository, not only its own files'
         - 'Never start a program from the current directory in place of the one on `PATH` (`git`, `tar`, `unzip`, `gcc`, ...): on Windows a cloned repository that brought its own `git.exe` made `nik` run it, and entries of `PATH` that are not full paths, such as `.`, are now skipped on every platform'
