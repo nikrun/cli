@@ -52,7 +52,8 @@ type
     // Owns the TDocumentHandler instances; HandlerFor asks them in this order
     FHandlers: TFPList;
 
-    FPublishedManifestUri: string;
+    // URIs of the nik.yaml files whose diagnostics are shown, each in the form it was published with
+    FManifestDiagUris: TStringList;
     // Workspace error the text of nik.yaml does not explain (a missing SDK); shown with the open document's
     // own diagnostics until the next reload
     FManifestWorkspaceDiags: TLspDiagnosticArray;
@@ -117,7 +118,11 @@ type
     procedure StopProjectCheck;
 
     procedure ReloadWorkspaceConfiguration;
+    { Shows Diags on the nik.yaml of Uri; the diagnostics of other nik.yaml files stay. }
     procedure PublishManifestDiagnostics(const Uri: string; const Diags: TLspDiagnosticArray);
+    function IndexOfManifestDiagUri(const Uri: string): Integer;
+    { Clears the diagnostics of every nik.yaml that is no longer open, except those of KeepUri. }
+    procedure ClearClosedManifestDiagnostics(const KeepUri: string);
     procedure PublishOpenManifestDiagnostics(Doc: TLspDocument);
     procedure EnsureIndexedDoc(const AUri: string; ADoc: TLspDocument);
     function ResolveDocFilePath(const AUri: string; ADoc: TLspDocument): string;
@@ -358,6 +363,7 @@ begin
   FWorkspaceReady := False;
   FIndex := TNikSymbolIndex.Create;
   FReports := TFPList.Create;
+  FManifestDiagUris := TStringList.Create;
   FLastReportSeq := 0;
   FActiveCheck := nil;
   FSdkIndexRefreshProc := nil;
@@ -386,6 +392,7 @@ begin
   FTestWorkspaceCacheLock := nil;
   ClearReports;
   FreeAndNil(FReports);
+  FreeAndNil(FManifestDiagUris);
   FreeAndNil(FIndex);
   FreeAndNil(FProjectStore);
   if FHandlers <> nil then
@@ -1087,16 +1094,42 @@ begin
 end;
 
 procedure TNikPascalLspServer.PublishManifestDiagnostics(const Uri: string; const Diags: TLspDiagnosticArray);
+var
+  Idx: Integer;
 begin
   PublishDiagnostics(Uri, Diags);
+  Idx := IndexOfManifestDiagUri(Uri);
+  if Idx >= 0 then
+    FManifestDiagUris.Delete(Idx);
   if Length(Diags) > 0 then
-    FPublishedManifestUri := Uri
-  else if FPublishedManifestUri <> '' then
-  begin
-    if FPublishedManifestUri <> Uri then
-      ClearDiagnostics(FPublishedManifestUri);
-    FPublishedManifestUri := '';
-  end;
+    FManifestDiagUris.Add(Uri);
+end;
+
+function TNikPascalLspServer.IndexOfManifestDiagUri(const Uri: string): Integer;
+var
+  Key: string;
+  I: Integer;
+begin
+  Key := LowerCase(NormalizeDocumentUri(Uri));
+  for I := 0 to FManifestDiagUris.Count - 1 do
+    if LowerCase(NormalizeDocumentUri(FManifestDiagUris[I])) = Key then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure TNikPascalLspServer.ClearClosedManifestDiagnostics(const KeepUri: string);
+var
+  KeepIdx, I: Integer;
+begin
+  KeepIdx := -1;
+  if KeepUri <> '' then
+    KeepIdx := IndexOfManifestDiagUri(KeepUri);
+  for I := FManifestDiagUris.Count - 1 downto 0 do
+    if (I <> KeepIdx) and (Documents.FindDocument(FManifestDiagUris[I]) = nil) then
+    begin
+      ClearDiagnostics(FManifestDiagUris[I]);
+      FManifestDiagUris.Delete(I);
+    end;
 end;
 
 procedure TNikPascalLspServer.PublishOpenManifestDiagnostics(Doc: TLspDocument);
@@ -1124,7 +1157,7 @@ end;
 
 procedure TNikPascalLspServer.ReloadWorkspaceConfiguration;
 var
-  RootDir, WarnMsg, DroppedUri, DroppedFilePath: string;
+  RootDir, WarnMsg, DroppedUri, DroppedFilePath, KeepUri: string;
   ManDiags, TextDiags: TLspDiagnosticArray;
   OpenManDoc, OpenDoc: TLspDocument;
   ExplainedByText: Boolean;
@@ -1157,6 +1190,7 @@ begin
 
   // Publish or clear diagnostics on nik.yaml (using open editor URI when nik.yaml is open)
   FManifestWorkspaceDiags := nil;
+  KeepUri := '';
   if FWorkspace.ManifestPath <> '' then
   begin
     ManDiags := nil;
@@ -1186,13 +1220,13 @@ begin
     if OpenManDoc <> nil then
       PublishOpenManifestDiagnostics(OpenManDoc)
     else if Length(ManDiags) > 0 then
-      PublishManifestDiagnostics(FilePathToUri(FWorkspace.ManifestPath), ManDiags)
-    else if FPublishedManifestUri <> '' then
     begin
-      ClearDiagnostics(FPublishedManifestUri);
-      FPublishedManifestUri := '';
+      KeepUri := FilePathToUri(FWorkspace.ManifestPath);
+      PublishManifestDiagnostics(KeepUri, ManDiags);
     end;
   end;
+  // A closed nik.yaml keeps no diagnostics of its unsaved text; the workspace manifest keeps those from disk
+  ClearClosedManifestDiagnostics(KeepUri);
 
   FIndex.ConfigureWorkspace(FWorkspace, FWorkspaceReady, RootDir);
 

@@ -50,12 +50,17 @@ type
     function MainUri: string;
     function LockUri: string;
     function WorkspaceLoads: Integer;
+    function OtherManifestUri: string;
+    function LastDiagnosticCount(const Uri: string): Integer;
+    function DiagnosticCounts(const Uri: string): string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
     procedure TestCapabilitiesAndCleanShutdown;
     procedure TestMissingSdkIsShownOnTheOpenManifest;
+    procedure TestCleanManifestKeepsTheErrorsOfAnother;
+    procedure TestClosedManifestLosesItsErrors;
     procedure TestManifestHoverAndSymbols;
     procedure TestSymbolsOfAPascalFileOnDisk;
     procedure TestSaveChecksTheProject;
@@ -382,6 +387,12 @@ begin
   Result := FileUrl(JoinPath(FProject, 'nik.lock'));
 end;
 
+{ A nik.yaml outside the workspace: its diagnostics follow its open text alone. }
+function TLspSessionTests.OtherManifestUri: string;
+begin
+  Result := FileUrl(JoinPath(JoinPath(FRoot, 'other'), 'nik.yaml'));
+end;
+
 function JsonString(const Value: string): string;
 var
   Data: TJSONString;
@@ -466,6 +477,52 @@ begin
   end;
   Fail(Format('no response to request %d in %d frames', [Id, FFrames.Count]));
   Result := '';
+end;
+
+{ The number of diagnostics the last publishDiagnostics for Uri carried; -1 when none was sent. }
+function TLspSessionTests.LastDiagnosticCount(const Uri: string): Integer;
+var
+  I: Integer;
+  Data: TJSONData;
+  Params: TJSONObject;
+begin
+  Result := -1;
+  for I := 0 to FFrames.Count - 1 do
+  begin
+    Data := GetJSON(FFrames[I]);
+    try
+      if TJSONObject(Data).Get('method', '') <> 'textDocument/publishDiagnostics' then
+        Continue;
+      Params := TJSONObject(Data).Objects['params'];
+      if Params.Get('uri', '') = Uri then
+        Result := Params.Arrays['diagnostics'].Count;
+    finally
+      Data.Free;
+    end;
+  end;
+end;
+
+{ The numbers of diagnostics of every publishDiagnostics for Uri, in order, separated by spaces. }
+function TLspSessionTests.DiagnosticCounts(const Uri: string): string;
+var
+  I: Integer;
+  Data: TJSONData;
+  Params: TJSONObject;
+begin
+  Result := '';
+  for I := 0 to FFrames.Count - 1 do
+  begin
+    Data := GetJSON(FFrames[I]);
+    try
+      if TJSONObject(Data).Get('method', '') <> 'textDocument/publishDiagnostics' then
+        Continue;
+      Params := TJSONObject(Data).Objects['params'];
+      if Params.Get('uri', '') = Uri then
+        Result := Trim(Result + ' ' + IntToStr(Params.Arrays['diagnostics'].Count));
+    finally
+      Data.Free;
+    end;
+  end;
 end;
 
 function TLspSessionTests.FramesWithMethod(const Method: string): Integer;
@@ -565,6 +622,45 @@ begin
     end;
   end;
   AssertTrue('the SDK FPC 3.3.1 is not installed: shown on nik.yaml although its text is valid', Found);
+end;
+
+const
+  OtherManifestText =
+    'program:'#10 +
+    '  name: other'#10 +
+    '  entry: main.pas'#10 +
+    '  toolchain:'#10 +
+    '    fpc: 3.3.1'#10;
+  BrokenManifestText =
+    'name: other'#10;
+
+function DidOpenManifest(const Uri, Text: string): string;
+begin
+  Result := '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' + JsonString(Uri) +
+    ',"languageId":"yaml","version":1,"text":' + JsonString(Text) + '}}}';
+end;
+
+procedure TLspSessionTests.TestCleanManifestKeepsTheErrorsOfAnother;
+begin
+  RunSession([
+    DidOpenManifest(ManifestUri, ManifestText),
+    DidOpenManifest(OtherManifestUri, OtherManifestText)
+  ]);
+  AssertEquals('the other nik.yaml is valid', '0', DiagnosticCounts(OtherManifestUri));
+  AssertTrue('the SDK of the workspace nik.yaml is still missing: its diagnostic stays',
+    LastDiagnosticCount(ManifestUri) > 0);
+end;
+
+procedure TLspSessionTests.TestClosedManifestLosesItsErrors;
+begin
+  RunSession([
+    DidOpenManifest(OtherManifestUri, BrokenManifestText),
+    DidOpenManifest(ManifestUri, ManifestText),
+    '{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":' +
+      JsonString(OtherManifestUri) + '}}}'
+  ]);
+  AssertTrue('the workspace nik.yaml keeps its diagnostic', LastDiagnosticCount(ManifestUri) > 0);
+  AssertEquals('reported while open, gone once closed', '1 0', DiagnosticCounts(OtherManifestUri));
 end;
 
 procedure TLspSessionTests.TestManifestHoverAndSymbols;
