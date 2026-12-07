@@ -13,6 +13,8 @@ type
   TManifestSchemaTests = class(TTestCase)
   published
     procedure TestEveryScopeHasDistinctKeys;
+    procedure TestEveryScopeHasCompleteKeySpecs;
+    procedure TestEnumSpecsCoverBuildAndWindows;
     procedure TestReaderAcceptsEveryBuildKey;
     procedure TestReaderRejectsKeyOutsideTheTable;
   end;
@@ -36,6 +38,77 @@ begin
       for J := I + 1 to High(Keys) do
         AssertFalse('duplicate ' + Keys[I], Keys[I] = Keys[J]);
   end;
+end;
+
+procedure TManifestSchemaTests.TestEveryScopeHasCompleteKeySpecs;
+var
+  Scope: TManifestScope;
+  Keys: TStringArray;
+  Specs: TManifestKeySpecArray;
+  I: Integer;
+begin
+  for Scope := Low(TManifestScope) to High(TManifestScope) do
+  begin
+    Keys := ManifestScopeKeys(Scope);
+    Specs := ManifestScopeKeySpecs(Scope);
+    AssertEquals('spec count for scope ' + IntToStr(Ord(Scope)), Length(Keys), Length(Specs));
+    for I := 0 to High(Keys) do
+    begin
+      AssertEquals('key order in scope ' + IntToStr(Ord(Scope)), Keys[I], Specs[I].Name);
+      AssertTrue('typeLabel for ' + Keys[I], Specs[I].TypeLabel <> '');
+      AssertTrue('summary for ' + Keys[I], Specs[I].Summary <> '');
+      AssertTrue('kind name for ' + Keys[I], ManifestValueKindName(Specs[I].ValueKind) <> '');
+    end;
+  end;
+  AssertEquals('built-in profiles', 2, Length(ManifestBuiltInProfileSpecs));
+end;
+
+procedure TManifestSchemaTests.TestEnumSpecsCoverBuildAndWindows;
+var
+  Enums: TManifestEnumSpecArray;
+
+  function HasValue(const List: TManifestEnumSpecArray; const Wanted: string): Boolean;
+  var
+    K: Integer;
+  begin
+    for K := 0 to High(List) do
+      if List[K].Value = Wanted then
+        Exit(True);
+    Result := False;
+  end;
+
+begin
+  Enums := ManifestFieldEnumSpecs('build.mode', False);
+  AssertTrue('build.mode has objfpc', HasValue(Enums, 'objfpc'));
+  AssertTrue('build.mode has delphi', HasValue(Enums, 'delphi'));
+
+  Enums := ManifestFieldEnumSpecs('build.debugInfo', False);
+  AssertTrue('build.debugInfo has dwarf2', HasValue(Enums, 'dwarf2'));
+  AssertTrue('build.debugInfo has external', HasValue(Enums, 'external'));
+
+  Enums := ManifestFieldEnumSpecs('build.checks', False);
+  AssertFalse('checks without reset', HasValue(Enums, '$reset'));
+  AssertTrue('checks has range', HasValue(Enums, 'range'));
+
+  Enums := ManifestFieldEnumSpecs('build.checks', True);
+  AssertTrue('checks with reset', HasValue(Enums, '$reset'));
+
+  Enums := ManifestFieldEnumSpecs('windows.info.flags', False);
+  AssertTrue('windows.info.flags has prerelease', HasValue(Enums, 'prerelease'));
+
+  Enums := ManifestFieldEnumSpecs('windows.manifest.executionLevel', False);
+  AssertTrue('executionLevel has asInvoker', HasValue(Enums, 'asInvoker'));
+  AssertTrue('executionLevel has requireAdministrator', HasValue(Enums, 'requireAdministrator'));
+
+  Enums := ManifestFieldEnumSpecs('windows.manifest.dpiAwareness', False);
+  AssertTrue('dpiAwareness has perMonitorV2', HasValue(Enums, 'perMonitorV2'));
+
+  Enums := ManifestFieldEnumSpecs('windows.manifest.supportedOS', True);
+  AssertTrue('supportedOS with reset', HasValue(Enums, '$reset'));
+  AssertTrue('supportedOS has win10', HasValue(Enums, 'win10'));
+
+  AssertTrue('additive defines', IsAdditiveManifestListField('build.defines'));
+  AssertTrue('additive supportedOS', IsAdditiveManifestListField('windows.manifest.supportedOS'));
 end;
 
 procedure TManifestSchemaTests.TestReaderAcceptsEveryBuildKey;

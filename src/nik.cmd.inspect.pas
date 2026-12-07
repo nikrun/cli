@@ -3,7 +3,7 @@ unit nik.cmd.inspect;
 {$mode objfpc}{$H+}
 
 { 'nik inspect': read-only inspection of project configuration and source code without compiling.
-  Subcommands: 'nik inspect manifest'. }
+  Subcommands: 'nik inspect manifest', 'nik inspect schema'. }
 
 interface
 
@@ -43,9 +43,24 @@ function ManifestFactsToJson(const Facts: TManifestFacts): TJSONObject;
 { The human-readable summary, one line per fact. }
 function FormatManifestFacts(const Facts: TManifestFacts): string;
 
+{ The JSON result of 'nik inspect schema [--section <name>] --json'; the caller frees it. }
+function ManifestSchemaToJson(const SectionFilter: string): TJSONObject;
+
+{ The human-readable nik.yaml schema summary, optionally filtered to one section. }
+function FormatManifestSchema(const SectionFilter: string): string;
+
 type
   { 'nik inspect manifest': the resolved facts of nik.yaml, as text or JSON. }
   TManifestCommand = class(TReportingCommand)
+  protected
+    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
+
+  { 'nik inspect schema': the nik.yaml schema keys, types, defaults and allowed values. }
+  TSchemaCommand = class(TReportingCommand)
   protected
     function CreateReporter(Context: TCommandContext): TReporter; override;
     function Execute(Context: TCommandContext): Integer; override;
@@ -62,8 +77,8 @@ type
 implementation
 
 uses
-  nik.types, nik.term, nik.cli, nik.paths, nik.platform, nik.manifest.types, nik.manifest.kind, nik.manifest.io,
-  nik.manifest.resolve, nik.project, nik.pkg.lock;
+  nik.types, nik.term, nik.cli, nik.paths, nik.platform, nik.manifest.types, nik.manifest.kind,
+  nik.manifest.schema, nik.manifest.io, nik.manifest.resolve, nik.project, nik.pkg.lock;
 
 const
   BuiltInProfiles: array[0..1] of string = ('debug', 'release');
@@ -307,6 +322,305 @@ begin
   Result := 0;
 end;
 
+{ TSchemaCommand & helpers }
+
+type
+  TSchemaSectionEntry = record
+    Name: string;
+    Description: string;
+    FieldPrefix: string;
+    UseScope: Boolean;
+    Scope: TManifestScope;
+    CheckPackageAllowed: Boolean;
+  end;
+  TSchemaSectionEntryArray = array of TSchemaSectionEntry;
+
+function SchemaSections: TSchemaSectionEntryArray;
+
+  procedure AddSection(const Name, Description, FieldPrefix: string; UseScope: Boolean;
+    Scope: TManifestScope; CheckPackageAllowed: Boolean);
+  var
+    N: Integer;
+  begin
+    N := Length(Result);
+    SetLength(Result, N + 1);
+    Result[N].Name := Name;
+    Result[N].Description := Description;
+    Result[N].FieldPrefix := FieldPrefix;
+    Result[N].UseScope := UseScope;
+    Result[N].Scope := Scope;
+    Result[N].CheckPackageAllowed := CheckPackageAllowed;
+  end;
+
+begin
+  Result := nil;
+  AddSection('root', 'Top-level keys of nik.yaml (choose one of program, library, or package)',
+    'root', True, msDocRoot, False);
+  AddSection('artifact', 'Metadata and sections below program, library, or package',
+    'artifact', True, msArtifact, True);
+  AddSection('toolchain', 'Free Pascal SDK version and target triplet selection',
+    'toolchain', True, msToolchain, False);
+  AddSection('build', 'Compiler dialect, search paths, defines, checks, warnings and optimization',
+    'build', True, msBuild, False);
+  AddSection('warnings', 'Compiler warning, hint, note and message suppression settings (build.warnings)',
+    'warnings', True, msWarnings, False);
+  AddSection('dependencies', 'Mapping keys below dependencies.<alias> (paths, URLs, constraints)',
+    'dependencies', True, msDependency, False);
+  AddSection('test', 'Test build overlay (test.*); tests are auto-discovered',
+    'test', True, msTest, False);
+  AddSection('targets', 'Platform selectors below targets.<selector>',
+    'targets', True, msTargets, False);
+  AddSection('profiles', 'Built-in profiles below profiles.<name> (custom names are also allowed)',
+    'profiles', False, msDocRoot, False);
+  AddSection('overlay', 'Keys allowed inside targets.<selector> and profiles.<name>',
+    'overlay', True, msSubOverlay, True);
+  AddSection('windows', 'Windows icon, version properties and application manifest (windows.*)',
+    'windows', True, msWindows, False);
+  AddSection('windows.info', 'Windows VERSIONINFO string properties (windows.info.*)',
+    'windows.info', True, msWindowsInfo, False);
+  AddSection('windows.manifest', 'Embedded Windows application manifest settings (windows.manifest.*)',
+    'windows.manifest', True, msWindowsManifest, False);
+end;
+
+function SelectSchemaSections(const SectionFilter: string): TSchemaSectionEntryArray;
+var
+  All: TSchemaSectionEntryArray;
+  Wanted, ValidNames: string;
+  I: Integer;
+begin
+  All := SchemaSections;
+  Wanted := Trim(SectionFilter);
+  if Wanted = '' then
+    Exit(All);
+
+  ValidNames := '';
+  for I := 0 to High(All) do
+  begin
+    if I > 0 then
+      ValidNames := ValidNames + ', ';
+    ValidNames := ValidNames + All[I].Name;
+    if SameText(All[I].Name, Wanted) then
+    begin
+      Result := nil;
+      SetLength(Result, 1);
+      Result[0] := All[I];
+      Exit;
+    end;
+  end;
+
+  raise ENikError.CreateFmt('Unknown schema section ''%s'' (available: %s).', [Wanted, ValidNames]);
+end;
+
+function KeysForSchemaSection(const Section: TSchemaSectionEntry): TManifestKeySpecArray;
+begin
+  if Section.UseScope then
+    Result := ManifestScopeKeySpecs(Section.Scope)
+  else
+    Result := ManifestBuiltInProfileSpecs;
+end;
+
+function ManifestSchemaToJson(const SectionFilter: string): TJSONObject;
+var
+  Selected: TSchemaSectionEntryArray;
+  SectionsArr, KeysArr, ValuesArr, DisallowedArr: TJSONArray;
+  SecObj, KeyObj, ValObj: TJSONObject;
+  Keys: TManifestKeySpecArray;
+  Enums: TManifestEnumSpecArray;
+  I, J, K: Integer;
+  FieldPath: string;
+begin
+  Selected := SelectSchemaSections(SectionFilter);
+  Result := TJSONObject.Create;
+  try
+    Result.Add('success', True);
+    Result.Add('schemaVersion', 1);
+    SectionsArr := TJSONArray.Create;
+    for I := 0 to High(Selected) do
+    begin
+      SecObj := TJSONObject.Create;
+      SecObj.Add('name', Selected[I].Name);
+      SecObj.Add('description', Selected[I].Description);
+      KeysArr := TJSONArray.Create;
+      Keys := KeysForSchemaSection(Selected[I]);
+      for J := 0 to High(Keys) do
+      begin
+        KeyObj := TJSONObject.Create;
+        KeyObj.Add('name', Keys[J].Name);
+        KeyObj.Add('kind', ManifestValueKindName(Keys[J].ValueKind));
+        KeyObj.Add('type', Keys[J].TypeLabel);
+        KeyObj.Add('summary', Keys[J].Summary);
+        if Keys[J].DefaultLabel <> '' then
+          KeyObj.Add('default', Keys[J].DefaultLabel);
+        if Keys[J].FpcFlagLabel <> '' then
+          KeyObj.Add('fpcFlag', Keys[J].FpcFlagLabel);
+        if Keys[J].DetailsMarkdown <> '' then
+          KeyObj.Add('details', Keys[J].DetailsMarkdown);
+        if Selected[I].CheckPackageAllowed and (not TPackageKind.AllowsKey(Keys[J].Name)) then
+        begin
+          DisallowedArr := TJSONArray.Create;
+          DisallowedArr.Add(TPackageKind.Name);
+          KeyObj.Add('disallowedOn', DisallowedArr);
+        end;
+
+        FieldPath := Selected[I].FieldPrefix + '.' + Keys[J].Name;
+        if IsAdditiveManifestListField(FieldPath) then
+          KeyObj.Add('additive', True);
+
+        Enums := ManifestFieldEnumSpecs(FieldPath, False);
+        if Length(Enums) > 0 then
+        begin
+          ValuesArr := TJSONArray.Create;
+          for K := 0 to High(Enums) do
+          begin
+            ValObj := TJSONObject.Create;
+            ValObj.Add('value', Enums[K].Value);
+            ValObj.Add('detail', Enums[K].Detail);
+            ValObj.Add('description', Enums[K].Documentation);
+            ValuesArr.Add(ValObj);
+          end;
+          KeyObj.Add('values', ValuesArr);
+        end;
+        KeysArr.Add(KeyObj);
+      end;
+      SecObj.Add('keys', KeysArr);
+      SectionsArr.Add(SecObj);
+    end;
+    Result.Add('sections', SectionsArr);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function FormatManifestSchema(const SectionFilter: string): string;
+var
+  Selected: TSchemaSectionEntryArray;
+  Keys: TManifestKeySpecArray;
+  Enums: TManifestEnumSpecArray;
+  I, J, K, MaxNameLen: Integer;
+  FieldPath, Meta, EnumLine, Output: string;
+begin
+  Selected := SelectSchemaSections(SectionFilter);
+  Output := '';
+  for I := 0 to High(Selected) do
+  begin
+    if I > 0 then
+      Output := Output + LineEnding + LineEnding;
+    Output := Output + '[' + Selected[I].Name + '] -- ' + Selected[I].Description;
+    Keys := KeysForSchemaSection(Selected[I]);
+    MaxNameLen := 0;
+    for J := 0 to High(Keys) do
+      if Length(Keys[J].Name) > MaxNameLen then
+        MaxNameLen := Length(Keys[J].Name);
+
+    for J := 0 to High(Keys) do
+    begin
+      Meta := Keys[J].TypeLabel;
+      if Keys[J].DefaultLabel <> '' then
+        Meta := Meta + ', default: ' + Keys[J].DefaultLabel;
+      if Keys[J].FpcFlagLabel <> '' then
+        Meta := Meta + ', flag: ' + Keys[J].FpcFlagLabel;
+      FieldPath := Selected[I].FieldPrefix + '.' + Keys[J].Name;
+      if IsAdditiveManifestListField(FieldPath) then
+        Meta := Meta + ', additive';
+      if Selected[I].CheckPackageAllowed and (not TPackageKind.AllowsKey(Keys[J].Name)) then
+        Meta := Meta + ', not on package';
+
+      Output := Output + LineEnding + '  ' + Keys[J].Name +
+        StringOfChar(' ', MaxNameLen - Length(Keys[J].Name) + 2) +
+        Meta + ' -- ' + Keys[J].Summary;
+
+      Enums := ManifestFieldEnumSpecs(FieldPath, False);
+      if Length(Enums) > 0 then
+      begin
+        EnumLine := '';
+        for K := 0 to High(Enums) do
+        begin
+          if K > 0 then
+            EnumLine := EnumLine + ', ';
+          EnumLine := EnumLine + Enums[K].Value;
+        end;
+        Output := Output + LineEnding + '  ' + StringOfChar(' ', MaxNameLen + 2) +
+          'values: ' + EnumLine;
+      end;
+    end;
+  end;
+  Result := Output;
+end;
+
+type
+  { What 'nik inspect schema' reports. }
+  TSchemaReporter = class(TReporter)
+  public
+    procedure Queried(const SectionFilter: string); virtual; abstract;
+  end;
+
+  TSchemaTextReporter = class(TSchemaReporter)
+  public
+    procedure Queried(const SectionFilter: string); override;
+  end;
+
+  TSchemaJsonReporter = class(TSchemaReporter)
+  public
+    function IsJson: Boolean; override;
+    procedure Queried(const SectionFilter: string); override;
+  end;
+
+procedure TSchemaTextReporter.Queried(const SectionFilter: string);
+begin
+  Context.WriteLine(FormatManifestSchema(SectionFilter));
+end;
+
+function TSchemaJsonReporter.IsJson: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TSchemaJsonReporter.Queried(const SectionFilter: string);
+var
+  Root: TJSONObject;
+begin
+  Root := ManifestSchemaToJson(SectionFilter);
+  try
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
+{ TSchemaCommand }
+
+constructor TSchemaCommand.Create;
+begin
+  inherited Create('schema', 'Show the nik.yaml manifest schema, keys, defaults and allowed values');
+  Description := 'Prints the declarative nik.yaml schema directly from nik''s manifest table, optionally ' +
+    'filtered to a single section. Never reads project files, compiles, or accesses the network.';
+  Examples :=
+    '```'#10 +
+    'nik inspect schema'#10 +
+    'nik inspect schema --section build'#10 +
+    'nik inspect schema --section build --json'#10 +
+    'nik inspect schema --json'#10 +
+    '```';
+  AddFlag(StringFlag('section', 's', 'name',
+    'Show only the named schema section (e.g. build, windows, dependencies)'));
+  AddFlag(JsonFlag);
+end;
+
+function TSchemaCommand.CreateReporter(Context: TCommandContext): TReporter;
+begin
+  if JsonRequested(Context) then
+    Result := TSchemaJsonReporter.Create
+  else
+    Result := TSchemaTextReporter.Create;
+end;
+
+function TSchemaCommand.Execute(Context: TCommandContext): Integer;
+begin
+  (Reporter as TSchemaReporter).Queried(Context.FlagString('section'));
+  Result := 0;
+end;
+
 { TInspectCommand }
 
 constructor TInspectCommand.Create;
@@ -320,8 +634,11 @@ begin
     'nik inspect manifest'#10 +
     'nik inspect manifest --json'#10 +
     'nik inspect manifest --json --profile release --manifest ../app'#10 +
+    'nik inspect schema'#10 +
+    'nik inspect schema --section build --json'#10 +
     '```';
   AddCommand(TManifestCommand.Create);
+  AddCommand(TSchemaCommand.Create);
 end;
 
 end.

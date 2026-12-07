@@ -34,13 +34,6 @@ type
     ycrSeqItem
   );
 
-  TYamlValueKind = (
-    yvkScalar,
-    yvkMapping,
-    yvkSequence,
-    yvkScalarOrMapping
-  );
-
   TYamlLogicalLine = record
     IsBlank: Boolean;
     Indent: Integer;
@@ -84,23 +77,6 @@ type
     TokenRange: TLspRange;    // Range of the hovered/completed token (excluding quotes when quoted)
     ReplaceRange: TLspRange;  // Range to replace in CompletionItem.TextEdit
     ExistingKeys: TStringArray;
-  end;
-
-  TManifestKeySpec = record
-    Name: string;
-    ValueKind: TYamlValueKind;
-    TypeLabel: string;
-    DefaultLabel: string;
-    FpcFlagLabel: string;
-    Summary: string;
-    DetailsMarkdown: string;
-  end;
-  TManifestKeySpecArray = array of TManifestKeySpec;
-
-  TManifestEnumSpec = record
-    Value: string;
-    Detail: string;
-    Documentation: string;
   end;
 
   TSdkVersionCandidate = record
@@ -314,24 +290,6 @@ begin
     (AKey = 'linkLibraries') or
     (AKey = 'linkerArgs') or
     (AKey = 'fpcArgs');
-end;
-
-function IsAdditiveOverlayListField(const ACanonicalField: string): Boolean;
-begin
-  Result :=
-    (ACanonicalField = 'build.modeSwitches') or
-    (ACanonicalField = 'build.unitPaths') or
-    (ACanonicalField = 'build.includePaths') or
-    (ACanonicalField = 'build.libraryPaths') or
-    (ACanonicalField = 'build.objectPaths') or
-    (ACanonicalField = 'build.resourcePaths') or
-    (ACanonicalField = 'build.defines') or
-    (ACanonicalField = 'build.undefines') or
-    (ACanonicalField = 'build.checks') or
-    (ACanonicalField = 'warnings.suppress') or
-    (ACanonicalField = 'build.linkLibraries') or
-    (ACanonicalField = 'build.linkerArgs') or
-    (ACanonicalField = 'build.fpcArgs');
 end;
 
 function IsEntryFileField(const ACanonicalField: string): Boolean;
@@ -1422,300 +1380,6 @@ end;
   Schema Metadata Catalog (nik.yaml v1)
   --------------------------------------------------------------------------- }
 
-function MakeKeySpec(const AName: string; AValKind: TYamlValueKind;
-  const ATypeLabel, ADefaultLabel, AFpcFlagLabel, ASummary, ADetails: string): TManifestKeySpec;
-begin
-  Result.Name := AName;
-  Result.ValueKind := AValKind;
-  Result.TypeLabel := ATypeLabel;
-  Result.DefaultLabel := ADefaultLabel;
-  Result.FpcFlagLabel := AFpcFlagLabel;
-  Result.Summary := ASummary;
-  Result.DetailsMarkdown := ADetails;
-end;
-
-function MakeEnumSpec(const AVal, ADetail, ADoc: string): TManifestEnumSpec;
-begin
-  Result.Value := AVal;
-  Result.Detail := ADetail;
-  Result.Documentation := ADoc;
-end;
-
-procedure AppendKeySpec(var AArr: TManifestKeySpecArray; var ACount: Integer; const ASpec: TManifestKeySpec);
-begin
-  SetLength(AArr, ACount + 1);
-  AArr[ACount] := ASpec;
-  Inc(ACount);
-end;
-
-{ Documentation of the keys of one section (artifact, test and overlay sections share theirs); which keys a
-  section allows comes from nik.manifest.schema. }
-function DescribeKeysForScope(const ACanonicalParent: string; out ASpecs: TManifestKeySpecArray): Integer;
-begin
-  Result := 0;
-  ASpecs := nil;
-
-  if ACanonicalParent = 'root' then
-  begin
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('schemaVersion', yvkScalar, 'integer', '1', '',
-      'Manifest schema version (`1`).',
-      'Optional manifest format version. Must be `1` when specified.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('program', yvkMapping, 'mapping', '', '',
-      'Executable Free Pascal application (`program MyApp;`).',
-      'Declares a standalone executable target. Requires `entry` and `toolchain.fpc`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('library', yvkMapping, 'mapping', '', '',
-      'Native shared library (`.dll` / `lib*.so` / `lib*.dylib`).',
-      'Declares a native shared library (`library MyLib;`). Automatically enables PIC (`-Cg`) on Unix targets when `build.pic` is `auto`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('package', yvkMapping, 'mapping', '', '',
-      'Reusable source-first Object Pascal unit package.',
-      'Declares a reusable collection of Object Pascal units without a standalone binary (`entry` and `output` are not allowed; use `nik test` with `*_test.pas` / `*.test.pas` units for package tests).'));
-    Exit;
-  end;
-
-  if ACanonicalParent = 'artifact' then
-  begin
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('name', yvkScalar, 'string', 'directory name', '',
-      'Artifact or package identifier.',
-      'Project, library, or package name. Defaults to the containing directory name when omitted.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('version', yvkScalar, 'string (SemVer)', '0.1.0', '',
-      'Project or package SemVer version.',
-      'Semantic version string (e.g. `0.1.0`, `1.2.0`). Defaults to `0.1.0`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('description', yvkScalar, 'string', '', '',
-      'Short human-readable summary of the project or package.',
-      'Optional project or package description metadata.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('license', yvkScalar, 'string (SPDX)', '', '',
-      'SPDX license identifier (e.g. `MIT`, `GPL-3.0-or-later`).',
-      'Optional SPDX license expression for this project or package.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('repository', yvkScalar, 'string (URL)', '', '',
-      'Canonical source repository URL.',
-      'Optional canonical Git repository URL (e.g. `https://github.com/owner/repo`).'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('authors', yvkSequence, 'string[]', '[]', '',
-      'List of project or package authors.',
-      'Optional list of author names or `Name <email>` entries.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('entry', yvkScalar, 'string (path)', '', '<entry.pas>',
-      'Main Free Pascal entry source file (`.pas` / `.lpr` / `.dpr`).',
-      'Relative path to the main program or library source file passed to `ppc*`. **Required** on `program` and `library`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('output', yvkScalar, 'string (path)', '.nik/bin/<name>', '-FE / -o',
-      'Output binary path (OS file extension added automatically).',
-      'Relative output path for the compiled executable or shared library. Platform extensions (`.exe`, `.dll`, `.so`, `.dylib`) are appended automatically if omitted.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('toolchain', yvkMapping, 'mapping', '', '',
-      'Free Pascal SDK version and target platform configuration.',
-      'Configures the exact hermetic Free Pascal SDK (`toolchain.fpc`) and optional target triplet (`toolchain.target`).'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('build', yvkMapping, 'mapping', '', '',
-      'Dialect, search paths, defines, checks, warnings, and optimization options.',
-      'Declarative compiler and linker configuration translated deterministically into `ppc*` arguments.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('dependencies', yvkMapping, 'mapping', '', '',
-      'Local path/archive and remote Git/archive package dependencies.',
-      'Maps local dependency aliases to `./` / `../` local paths or `https://...@<semver|commit|branch>` remote packages. Resolved via MVS and locked in `nik.lock`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('windows', yvkMapping, 'mapping', '', '',
-      'Icon, version information and application manifest of the Windows binary.',
-      'Embedded into the `.exe` or `.dll` as a Windows resource when targeting `win64` (linked through the generated unit `nikmanifest`). Not available on `package`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('test', yvkMapping, 'mapping', '', '',
-      'Test target overlay (`nik test`).',
-      'Overlay applied when compiling and running tests (test-only `unitPaths`, `defines`, `heaptrc`, and `test.dependencies`). `nik test` discovers `*_test.pas` / `*.test.pas` fpcunit units next to your code automatically; there is no `entry` or `output`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('targets', yvkMapping, 'mapping', '', '',
-      'Automatic OS and CPU architecture overlays.',
-      'Platform-specific overlays applied automatically in order of specificity: `unix` -> OS (`windows`/`linux`/`darwin`) -> CPU (`x86_64`/`aarch64`) -> exact `<cpu>-<os>` triplet.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('profiles', yvkMapping, 'mapping', '', '',
-      'Named build profiles (`debug`, `release`, or custom profiles).',
-      'Profile overlays selected via `-p` / `--profile` (defaults to `debug`). `debug` and `release` carry built-in defaults that you can customize here.'));
-    Exit;
-  end;
-
-  if ACanonicalParent = 'targets' then
-  begin
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('windows', yvkMapping, 'target overlay', '', '',
-      'Applied when targeting Windows (`win64`).', 'Alias for `win64`; applied automatically for Windows SDK targets.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('linux', yvkMapping, 'target overlay', '', '',
-      'Applied when targeting Linux.', 'Applied automatically for `x86_64-linux` and `aarch64-linux` targets.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('darwin', yvkMapping, 'target overlay', '', '',
-      'Applied when targeting macOS (`darwin`).', 'Applied automatically for `x86_64-darwin` and `aarch64-darwin` targets.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('macos', yvkMapping, 'target overlay', '', '',
-      'Applied when targeting macOS (alias for `darwin`).', 'Alias for `darwin`; applied automatically on macOS targets.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('unix', yvkMapping, 'target overlay', '', '',
-      'Applied on all Unix-family targets (`linux` and `darwin`).', 'OS-family overlay applied before specific `linux` or `darwin` target overlays.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('win64', yvkMapping, 'target overlay', '', '',
-      'Applied when targeting 64-bit Windows (`win64`).', 'Canonical Free Pascal OS target overlay for Windows.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('x86_64', yvkMapping, 'target overlay', '', '',
-      'Applied on 64-bit x86 (`x86_64`) targets across all OSes.', 'CPU architecture overlay applied after OS overlays and before exact `<cpu>-<os>` triplets.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('aarch64', yvkMapping, 'target overlay', '', '',
-      'Applied on 64-bit ARM (`aarch64`) targets across all OSes.', 'CPU architecture overlay applied after OS overlays and before exact `<cpu>-<os>` triplets.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('x86_64-win64', yvkMapping, 'target overlay', '', '',
-      'Exact target triplet overlay for Windows x64.', 'Most specific target overlay for `x86_64-win64`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('aarch64-win64', yvkMapping, 'target overlay', '', '',
-      'Exact target triplet overlay for Windows ARM64.', 'Most specific target overlay for `aarch64-win64`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('x86_64-linux', yvkMapping, 'target overlay', '', '',
-      'Exact target triplet overlay for Linux x64.', 'Most specific target overlay for `x86_64-linux`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('aarch64-linux', yvkMapping, 'target overlay', '', '',
-      'Exact target triplet overlay for Linux ARM64.', 'Most specific target overlay for `aarch64-linux`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('x86_64-darwin', yvkMapping, 'target overlay', '', '',
-      'Exact target triplet overlay for macOS Intel.', 'Most specific target overlay for `x86_64-darwin`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('aarch64-darwin', yvkMapping, 'target overlay', '', '',
-      'Exact target triplet overlay for macOS Apple Silicon.', 'Most specific target overlay for `aarch64-darwin`.'));
-    Exit;
-  end;
-
-  if ACanonicalParent = 'profiles' then
-  begin
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('debug', yvkMapping, 'profile overlay', '', '',
-      'Default development profile (`-dDEBUG`, `dwarf2`, assertions & runtime checks).',
-      'Built-in defaults: `defines: [DEBUG]`, `debugInfo: dwarf2`, `assertions: true`, `checks: [range, overflow, io]`, `optimization: 0`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('release', yvkMapping, 'profile overlay', '', '',
-      'Optimized production profile (`-dRELEASE`, `-O2`, smart-linking & symbol stripping).',
-      'Built-in defaults: `defines: [RELEASE]`, `debugInfo: none`, `assertions: false`, `optimization: 2`, `smartLink: true`, `stripSymbols: true`.'));
-    Exit;
-  end;
-
-  if ACanonicalParent = 'toolchain' then
-  begin
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('fpc', yvkScalar, 'string (exact version)', '', '',
-      'Required exact Free Pascal SDK version (e.g. `3.2.2`, `3.2.4`, `3.3.1`).',
-      'Pins the exact Free Pascal compiler & RTL version from `~/.nikrun/sdks/`. Automatically provisioned on `nik build` when missing locally.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('target', yvkScalar, 'string (triplet)', 'native', '-P<cpu> -T<os>',
-      'Target CPU-OS triplet or `native`.',
-      'Selects the target platform (`native`, `x86_64-win64`, `aarch64-win64`, `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, `aarch64-darwin`).'));
-    Exit;
-  end;
-
-  if ACanonicalParent = 'build' then
-  begin
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('mode', yvkScalar, 'enum', 'objfpc', '-M<mode>',
-      'Default Object Pascal syntax mode (`objfpc`, `delphi`, …).',
-      'Sets the project-wide Free Pascal syntax mode (`objfpc`, `delphi`, `delphiunicode`, `fpc`, `tp`, `macpas`, `iso`, `extendedpascal`). Individual units may still override via `{$mode ...}`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('longStrings', yvkScalar, 'boolean', 'true', '-Sh / -Sh-',
-      'Enable `AnsiString` (`{$H+}`) for `string` by default.',
-      'When `true` (default), `string` maps to dynamically managed `AnsiString` (`-Sh`). When `false`, `string` defaults to `ShortString` (`-Sh-`).'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('cOperators', yvkScalar, 'boolean', 'false', '-Sc / -Sc-',
-      'Enable C-style assignment operators (`+=`, `-=`, `*=`, `/=`).',
-      'Passes `-Sc` when `true` or `-Sc-` when `false`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('modeSwitches', yvkSequence, 'string[]', '[]', '-M<switch>',
-      'Project-wide Free Pascal modeswitches (e.g. `advancedRecords`, `typeHelpers`).',
-      'Passes `-M<switch>` for each item. Merges **additively** across overlays (place `"$reset"` first to clear inherited items).'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('subsystem', yvkScalar, 'enum', 'console', '-WG (Windows)',
-      'Application subsystem (`console` or `gui`).',
-      '`gui` passes `-WG` on Windows targets to omit the console window; ignored on Unix targets.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('pic', yvkScalar, 'auto | boolean', 'auto', '-Cg / -Cg-',
-      'Position-independent code generation (`auto`, `true`, `false`).',
-      '`auto` enables `-Cg` automatically for `library` targets on Unix. `true` forces `-Cg`; `false` passes `-Cg-`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('cpuType', yvkScalar, 'string', '', '-Cp<cpu>',
-      'Target CPU instruction set (e.g. `COREAVX2`, `ARMV8`).',
-      'Forwards `-Cp<cpuType>` to `ppc*` for target-specific instruction scheduling.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('fpuType', yvkScalar, 'string', '', '-Cf<fpu>',
-      'Target FPU / vector instruction set (e.g. `AVX2`, `VFPv4`).',
-      'Forwards `-Cf<fpuType>` to `ppc*`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('stackSize', yvkScalar, 'integer', '', '-Cs<bytes>',
-      'Explicit stack size in bytes.',
-      'Passes `-Cs<bytes>` to configure the stack size limit.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('unitPaths', yvkSequence, 'string[]', '[]', '-Fu<dir>',
-      'Unit search directories relative to `nik.yaml`.',
-      'Adds `-Fu<dir>` for `.pas` / `.pp` unit discovery. Merges **additively** across overlays (`"$reset"` first clears inherited paths).'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('includePaths', yvkSequence, 'string[]', '[]', '-Fi<dir>',
-      'Include file (`{$I ...}`) search directories.',
-      'Adds `-Fi<dir>` for include files. Merges **additively** across overlays (`"$reset"` first clears inherited paths).'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('includePathsFromUnitPaths', yvkScalar, 'boolean', 'true', '-Fi<dir>',
-      'Also use all `unitPaths` as include file search directories.',
-      'Default `true`: every resolved `unitPaths` entry is also passed as `-Fi<dir>` before `includePaths` (duplicates removed). Set `false` to use only `includePaths`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('libraryPaths', yvkSequence, 'string[]', '[]', '-Fl<dir>',
-      'Native linker library search directories.',
-      'Adds `-Fl<dir>` so the linker can locate static/shared native libraries. Merges **additively** across overlays.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('objectPaths', yvkSequence, 'string[]', '[]', '-Fo<dir>',
-      'Object file (`.o` / `.obj`) search directories.',
-      'Adds `-Fo<dir>`. Merges **additively** across overlays.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('resourcePaths', yvkSequence, 'string[]', '[]', '-Fi<dir> -Fo<dir>',
-      'Resource (`.res` / `.rc` / `.lfm`) search directories.',
-      'Registers each directory in both `-Fi` and `-Fo` for resource lookup. Merges **additively** across overlays.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('defines', yvkSequence, 'string[]', '[DEBUG] / [RELEASE]', '-d<SYMBOL>',
-      'Conditional compilation symbols (`{$IFDEF SYMBOL}`).',
-      'Passes `-d<SYMBOL>` to both `ppc*` and `nik lsp` CodeTools indexing. Merges **additively** across overlays (`"$reset"` first replaces inherited symbols).'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('undefines', yvkSequence, 'string[]', '[]', '-u<SYMBOL>',
-      'Conditional symbols to undefine (emitted before `defines`).',
-      'Passes `-u<SYMBOL>` prior to `-d` flags. Merges **additively** across overlays.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('debugInfo', yvkScalar, 'enum | boolean', 'dwarf2 (debug) / none (release)', '-gl -gw2 / -gw3 / -gs / -Xg',
-      'Debug symbol format (`dwarf2`, `dwarf3`, `lineinfo`, `external`, `stabs`, `none`).',
-      'Controls debug info generation: `dwarf2` (`-gl -gw2`), `dwarf3` (`-gl -gw3`), `lineinfo` (`-gl`), `external` (`-gl -gw2 -Xg`), `stabs` (`-gl -gs`), or `none` (`-g-`).'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('heaptrc', yvkScalar, 'boolean', 'false (true in test)', '-gh -gl',
-      'Link the Free Pascal `heaptrc` memory-leak detector.',
-      'Passes `-gh -gl` when `true` (enabled by default in the `test` overlay).'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('assertions', yvkScalar, 'boolean', 'true (debug/test) / false (release)', '-Sa / -Sa-',
-      'Compile `Assert(...)` runtime checks.',
-      'Passes `-Sa` when `true` or `-Sa-` when `false`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('checks', yvkSequence, 'string[]', '[range, overflow, io] (debug)', '-Cr -Co -Ci -Ct -CR',
-      'Runtime safety checks (`range`, `overflow`, `io`, `stack`, `object`, `all`, `none`).',
-      'Maps items to Free Pascal check switches: `range` (`-Cr`), `overflow` (`-Co`), `io` (`-Ci`), `stack` (`-Ct`), `object` (`-CR`). Merges **additively** across overlays (`"$reset"` or `none` resets).'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('warnings', yvkMapping, 'mapping', '', '-Sew / -vh / -vn / -vm',
-      'Compiler warning, hint, note, and message suppression controls.',
-      'Configures `asErrors` (`-Sew`), `hints` (`-vh`), `notes` (`-vn`), and `suppress` (`-vm<code>`).'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('optimization', yvkScalar, '0..4 | none | default | boolean', '0 (debug) / 2 (release)', '-O- / -O1..4',
-      'Compiler optimization level (`0`..`4`, `none`, `default`).',
-      '`0` / `none` / `false` disables optimizations (`-O-`); `1`..`4` passes `-O1`..`-O4`; `default` / `true` selects `-O2`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('smartLink', yvkScalar, 'boolean', 'false (true in release)', '-CX -XX',
-      'Create smartlinkable units and strip unused code/data.',
-      'Passes `-CX -XX` when `true` to dead-strip unreferenced procedures and symbols at link time.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('stripSymbols', yvkScalar, 'boolean', 'false (true in release)', '-Xs',
-      'Strip debug/symbol tables from the linked binary.',
-      'Passes `-Xs` when `true` to reduce final executable or library size.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('linkLibraries', yvkSequence, 'string[]', '[]', '-k-l<lib>',
-      'Native system/C libraries to link (e.g. `[pthread, dl, sqlite3]`).',
-      'Forwards `-k-l<lib>` for each library name. Merges **additively** across overlays.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('linkerArgs', yvkSequence, 'string[]', '[]', '-k<arg>',
-      'Raw flags forwarded directly to the linker.',
-      'Passes `-k<arg>` for each item. Merges **additively** across overlays.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('fpcArgs', yvkSequence, 'string[]', '[]', '<raw arg>',
-      'Escape-hatch compiler flags appended verbatim to `ppc*`.',
-      'Appends raw Free Pascal flags immediately before the entry source file. Merges **additively** across overlays.'));
-    Exit;
-  end;
-
-  if ACanonicalParent = 'warnings' then
-  begin
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('asErrors', yvkScalar, 'boolean', 'false', '-Sew',
-      'Treat compiler warnings as fatal errors.',
-      'Passes `-Sew` when `true` so any compiler warning fails the build.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('hints', yvkScalar, 'boolean', 'false', '-vh / -vh-',
-      'Enable or disable Free Pascal compiler hints.',
-      'Passes `-vh` when `true` or `-vh-` when `false`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('notes', yvkScalar, 'boolean', 'true', '-vn / -vn-',
-      'Enable or disable Free Pascal compiler notes.',
-      'Passes `-vn` when `true` or `-vn-` when `false`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('suppress', yvkSequence, 'integer[]', '[]', '-vm<id>',
-      'Specific Free Pascal message numbers to suppress (e.g. `[5024]`).',
-      'Passes `-vm<id>` for each positive message ID (for example `5024` for *Parameter not used*). Merges **additively** across overlays.'));
-    Exit;
-  end;
-
-  if ACanonicalParent = 'depMapping' then
-  begin
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('path', yvkScalar, 'string (local path)', '', '',
-      'Local directory or archive path (`./...`, `../...`).',
-      'Points to a local package directory or `.zip`/`.tar.gz` archive. When combined with `url`, overrides that remote URL locally across the entire dependency graph.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('url', yvkScalar, 'string (URL)', '', '',
-      'Remote Git repository root URL or direct archive URL.',
-      'Canonical `https://` / `ssh://` Git repository URL (paired with `version` or `rev`) or direct `.zip`/`.tar.gz`/`.tgz` URL.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('version', yvkScalar, 'string (SemVer constraint)', '', '',
-      'SemVer constraint for Git tag resolution (e.g. `^0.2.0`, `~1.4.0`, `1.2.3`).',
-      'Resolved deterministically via Minimal Version Selection (MVS) and pinned in `nik.lock`. Mutually exclusive with `rev`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('rev', yvkScalar, 'string (commit SHA)', '', '',
-      'Exact Git commit hash (7..40 hex characters).',
-      'Pins an immutable Git commit hash. To track a moving branch use `branch` instead.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('branch', yvkScalar, 'string (branch name)', '', '',
-      'Tracks a Git branch (e.g. `main`).',
-      'nik.lock pins the branch to the commit it resolved to; `nik pkg update` advances it.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('subpath', yvkScalar, 'string (relative dir)', '', '',
-      'Relative subdirectory inside a multi-package repository or archive.',
-      'Selects a nested package folder inside a monorepo or archive (e.g. `lsp-protocol`).'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('sha256', yvkScalar, 'string (64 hex chars)', '', '',
-      'Expected SHA-256 hex digest for direct `.zip`/`.tar.gz` archive dependencies.',
-      'Verifies archive integrity on fetch (Git repository dependencies verify directory-tree SHA-256 automatically in `nik.lock`).'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('unitPaths', yvkSequence, 'string[]', '[]', '-Fu<dir>',
-      'Explicit unit search paths for legacy packages without a `nik.yaml`.',
-      'Provides `-Fu` directories relative to the dependency root when consuming third-party repositories that do not yet ship a `nik.yaml`.'));
-    AppendKeySpec(ASpecs, Result, MakeKeySpec('includePaths', yvkSequence, 'string[]', '[]', '-Fi<dir>',
-      'Explicit include search paths for legacy packages without a `nik.yaml`.',
-      'Provides `-Fi` directories relative to the dependency root when consuming legacy repositories without a `nik.yaml`.'));
-    Exit;
-  end;
-end;
-
 { Section of the manifest schema behind a cursor scope of AnalyzeYamlCursorContext. }
 function TryManifestScopeOf(const ACanonicalParent, ARootArtifact: string; out AScope: TManifestScope): Boolean;
 var
@@ -1746,6 +1410,12 @@ begin
     AScope := msWarnings
   else if ACanonicalParent = 'depMapping' then
     AScope := msDependency
+  else if ACanonicalParent = 'windows' then
+    AScope := msWindows
+  else if ACanonicalParent = 'windows.info' then
+    AScope := msWindowsInfo
+  else if ACanonicalParent = 'windows.manifest' then
+    AScope := msWindowsManifest
   else
     Result := False;
 end;
@@ -1754,187 +1424,31 @@ end;
 function GetAllowedKeysForScope(const ACanonicalParent, ARootArtifact: string): TManifestKeySpecArray;
 var
   Scope: TManifestScope;
-  Keys: TStringArray;
-  Docs: TManifestKeySpecArray;
-  DocGroup: string;
-  I, J, Count: Integer;
-  Found: Boolean;
+  AllSpecs: TManifestKeySpecArray;
+  I, Count: Integer;
   RootKind: TArtifactKindClass;
 begin
   Result := nil;
   // Profile names are free; the built-in ones are offered
   if ACanonicalParent = 'profiles' then
   begin
-    DescribeKeysForScope(ACanonicalParent, Result);
+    Result := ManifestBuiltInProfileSpecs;
     Exit;
   end;
   if not TryManifestScopeOf(ACanonicalParent, ARootArtifact, Scope) then
     Exit;
 
-  if (ACanonicalParent = 'test') or (ACanonicalParent = 'subOverlay') then
-    DocGroup := 'artifact'
-  else
-    DocGroup := ACanonicalParent;
-  DescribeKeysForScope(DocGroup, Docs);
-
-  Keys := ManifestScopeKeys(Scope);
+  AllSpecs := ManifestScopeKeySpecs(Scope);
+  SetLength(Result, Length(AllSpecs));
   Count := 0;
-  for I := 0 to High(Keys) do
+  for I := 0 to High(AllSpecs) do
   begin
-    if FindArtifactKind(ARootArtifact, RootKind) and not RootKind.AllowsKey(Keys[I]) then
+    if FindArtifactKind(ARootArtifact, RootKind) and not RootKind.AllowsKey(AllSpecs[I].Name) then
       Continue;
-    Found := False;
-    for J := 0 to High(Docs) do
-      if Docs[J].Name = Keys[I] then
-      begin
-        AppendKeySpec(Result, Count, Docs[J]);
-        Found := True;
-        Break;
-      end;
-    if not Found then
-      AppendKeySpec(Result, Count, MakeKeySpec(Keys[I], yvkScalar, '', '', '', '', ''));
+    Result[Count] := AllSpecs[I];
+    Inc(Count);
   end;
-end;
-
-function GetEnumSpecsForField(const ACanonicalField: string; AAllowReset: Boolean;
-  out AEnums: array of TManifestEnumSpec): Integer;
-
-  procedure AddE(const AVal, ADetail, ADoc: string);
-  begin
-    if Result <= High(AEnums) then
-    begin
-      AEnums[Result] := MakeEnumSpec(AVal, ADetail, ADoc);
-      Inc(Result);
-    end;
-  end;
-
-begin
-  Result := 0;
-
-  if ACanonicalField = 'root.schemaVersion' then
-  begin
-    AddE('1', 'nik.yaml schema v1', 'Current declarative Nikrun manifest schema version.');
-    Exit;
-  end;
-
-  if ACanonicalField = 'toolchain.target' then
-  begin
-    AddE('native', 'Host CPU & OS (default)', 'Targets the current host machine architecture and operating system.');
-    AddE('x86_64-win64', 'Windows x64 (-Px86_64 -Twin64)', '64-bit x86 Windows target.');
-    AddE('aarch64-win64', 'Windows ARM64 (-Paarch64 -Twin64)', '64-bit ARM Windows target.');
-    AddE('x86_64-linux', 'Linux x64 (-Px86_64 -Tlinux)', '64-bit x86 Linux target.');
-    AddE('aarch64-linux', 'Linux ARM64 (-Paarch64 -Tlinux)', '64-bit ARM Linux target.');
-    AddE('x86_64-darwin', 'macOS Intel (-Px86_64 -Tdarwin)', '64-bit x86 macOS target.');
-    AddE('aarch64-darwin', 'macOS Apple Silicon (-Paarch64 -Tdarwin)', '64-bit ARM macOS target.');
-    Exit;
-  end;
-
-  if ACanonicalField = 'build.mode' then
-  begin
-    AddE('objfpc', '-Mobjfpc (default)', 'Object Pascal mode with strict Free Pascal extensions (`@` proc pointers, `specialize`/`generic`).');
-    AddE('delphi', '-Mdelphi', 'Delphi-compatible Object Pascal syntax mode.');
-    AddE('delphiunicode', '-Mdelphiunicode', 'Delphi mode where `string` defaults to `UnicodeString`.');
-    AddE('fpc', '-Mfpc', 'Classic Free Pascal dialect mode (without classes/exceptions by default).');
-    AddE('tp', '-Mtp', 'Turbo Pascal 7 compatibility mode.');
-    AddE('macpas', '-Mmacpas', 'Macintosh Pascal dialect compatibility mode.');
-    AddE('iso', '-Miso', 'ISO 7185 Standard Pascal mode.');
-    AddE('extendedpascal', '-Mextendedpascal', 'ISO 10206 Extended Pascal mode.');
-    Exit;
-  end;
-
-  if ACanonicalField = 'build.subsystem' then
-  begin
-    AddE('console', 'Console application (default)', 'Standard terminal application with `stdin`/`stdout`/`stderr` streams.');
-    AddE('gui', 'GUI application (-WG on Windows)', 'Graphical Windows subsystem application without an attached console window (`-WG`).');
-    Exit;
-  end;
-
-  if ACanonicalField = 'build.pic' then
-  begin
-    AddE('auto', 'Automatic PIC (default)', 'Enables `-Cg` automatically for `library` targets on Unix platforms.');
-    AddE('true', 'Force PIC (-Cg)', 'Always generate position-independent code (`-Cg`).');
-    AddE('false', 'Disable PIC (-Cg-)', 'Explicitly disable position-independent code (`-Cg-`).');
-    Exit;
-  end;
-
-  if ACanonicalField = 'build.debugInfo' then
-  begin
-    AddE('dwarf2', '-gl -gw2 (debug default)', 'DWARF v2 debug symbols with `lineinfo` backtraces (broadest LLDB/GDB compatibility).');
-    AddE('dwarf3', '-gl -gw3', 'DWARF v3 debug symbols with `lineinfo` backtraces (improved dynamic array/string inspection).');
-    AddE('lineinfo', '-gl', 'Lightweight line-number backtrace info without full DWARF type tables.');
-    AddE('external', '-gl -gw2 -Xg', 'Emit debug symbols into an external `.dbg` companion file (`-Xg`).');
-    AddE('stabs', '-gl -gs', 'Legacy Stabs debug symbol format (`-gs`).');
-    AddE('none', '-g- (release default)', 'Omit debug symbol generation.');
-    Exit;
-  end;
-
-  if ACanonicalField = 'build.optimization' then
-  begin
-    AddE('0', '-O- (no optimization)', 'Fastest compilation and most accurate step-by-step debugging.');
-    AddE('1', '-O1 (level 1)', 'Debugger-friendly basic optimizations.');
-    AddE('2', '-O2 (release default)', 'Standard production optimizations (`-O2`).');
-    AddE('3', '-O3 (aggressive)', 'Aggressive loop/register optimizations (`-O3`).');
-    AddE('4', '-O4 (maximum)', 'Maximum optimization level (`-O4`; may reorder/inline aggressively).');
-    AddE('none', '-O- (alias for 0)', 'Disable compiler optimizations.');
-    AddE('default', '-O2 (alias for 2)', 'Use standard level 2 optimizations.');
-    Exit;
-  end;
-
-  if (ACanonicalField = 'build.longStrings') or
-     (ACanonicalField = 'build.cOperators') or
-     (ACanonicalField = 'build.heaptrc') or
-     (ACanonicalField = 'build.assertions') or
-     (ACanonicalField = 'build.smartLink') or
-     (ACanonicalField = 'build.stripSymbols') or
-     (ACanonicalField = 'warnings.asErrors') or
-     (ACanonicalField = 'warnings.hints') or
-     (ACanonicalField = 'warnings.notes') then
-  begin
-    AddE('true', 'boolean', 'Enable this option.');
-    AddE('false', 'boolean', 'Disable this option.');
-    Exit;
-  end;
-
-  if ACanonicalField = 'build.checks' then
-  begin
-    if AAllowReset then
-      AddE('$reset', 'Overlay list reset', 'Clears inherited `checks` from base/target layers before applying the remaining items.');
-    AddE('range', '-Cr (range checking)', 'Verify array, string, and subrange bounds at runtime (`-Cr`).');
-    AddE('overflow', '-Co (integer overflow)', 'Detect integer arithmetic overflows at runtime (`-Co`).');
-    AddE('io', '-Ci (I/O checking)', 'Check `IOResult` automatically after standard file I/O operations (`-Ci`).');
-    AddE('stack', '-Ct (stack checking)', 'Check for stack overflow on routine entry (`-Ct`).');
-    AddE('object', '-CR (method/object verification)', 'Verify virtual method calls and `as`/`is` object casts (`-CR`).');
-    AddE('all', '-Cr -Co -Ci -Ct -CR', 'Enable all runtime safety checks.');
-    AddE('none', 'Disable runtime checks', 'Clear and disable runtime safety checks.');
-    Exit;
-  end;
-
-  if ACanonicalField = 'build.modeSwitches' then
-  begin
-    if AAllowReset then
-      AddE('$reset', 'Overlay list reset', 'Clears inherited `modeSwitches` before applying the remaining switches.');
-    AddE('advancedRecords', '-MadvancedRecords', 'Allow methods, properties, class operators, and visibility sections on `record` types.');
-    AddE('typeHelpers', '-MtypeHelpers', 'Allow `record helper` / `type helper` extensions on primitive and structured types.');
-    AddE('functionReferences', '-MfunctionReferences', 'Enable `reference to procedure/function` closure types (FPC 3.3.1+).');
-    AddE('anonymousFunctions', '-ManonymousFunctions', 'Enable inline anonymous `procedure`/`function` expressions (FPC 3.3.1+).');
-    AddE('managementOperators', '-MmanagementOperators', 'Enable `Initialize`, `Finalize`, `Copy`, and `AddRef` record operators.');
-    AddE('implicitFunctionSpecialization', '-MimplicitFunctionSpecialization', 'Infer generic routine type parameters without explicit `specialize` (FPC 3.3.1+).');
-    AddE('prefixedAttributes', '-MprefixedAttributes', 'Enable `[Attribute]` syntax before types, methods, and properties.');
-    AddE('multiHelpers', '-MmultiHelpers', 'Allow multiple active helpers on the same target type simultaneously.');
-    AddE('arrayOperators', '-MarrayOperators', 'Enable `+` concatenation operator on dynamic arrays.');
-    AddE('nestedProcVars', '-MnestedProcVars', 'Allow passing nested local procedures as `is nested` procedural values.');
-    AddE('autoderef', '-Mautoderef', 'Automatically dereference typed pointers on field/element access.');
-    AddE('unicodestrings', '-Municodestrings', 'Map `string` to UTF-16 `UnicodeString` (`{$H+}`).');
-    AddE('defaultParameters', '-MdefaultParameters', 'Allow default parameter values in routine declarations.');
-    AddE('out', '-Mout', 'Enable the `out` parameter modifier.');
-    AddE('result', '-Mresult', 'Enable the implicit `Result` variable inside functions.');
-    Exit;
-  end;
-
-  if AAllowReset and IsAdditiveOverlayListField(ACanonicalField) then
-  begin
-    AddE('$reset', 'Overlay list reset', 'Clears inherited list items from earlier layers before appending subsequent items.');
-  end;
+  SetLength(Result, Count);
 end;
 
 function FormatKeyHoverMarkdown(const ASpec: TManifestKeySpec): string;
@@ -1972,7 +1486,7 @@ function ResolveManifestHover(const AManifestPath: string; ADoc: TLspDocument;
 var
   Ctx: TYamlCursorContext;
   KeySpecs: TManifestKeySpecArray;
-  EnumSpecs: array[0..23] of TManifestEnumSpec;
+  EnumSpecs: TManifestEnumSpecArray;
   KeyCount, EnumCount, I: Integer;
   DynamicExtra, ProjDir, ResolvedPath: string;
 begin
@@ -2082,7 +1596,8 @@ begin
     end;
 
     // 4. Static Enum / ModeSwitch / Check value hover
-    EnumCount := GetEnumSpecsForField(Ctx.CanonicalField, True, EnumSpecs);
+    EnumSpecs := ManifestFieldEnumSpecs(Ctx.CanonicalField, True);
+    EnumCount := Length(EnumSpecs);
     for I := 0 to EnumCount - 1 do
       if SameText(EnumSpecs[I].Value, Ctx.TokenText) then
       begin
@@ -2206,7 +1721,7 @@ function ResolveManifestCompletions(const AManifestPath: string; ADoc: TLspDocum
 var
   Ctx: TYamlCursorContext;
   KeySpecs: TManifestKeySpecArray;
-  EnumSpecs: array[0..23] of TManifestEnumSpec;
+  EnumSpecs: TManifestEnumSpecArray;
   SdkCands: TSdkVersionCandidateArray;
   KeyCount, EnumCount, I, OutCount: Integer;
   Item: TLspCompletionItem;
@@ -2251,7 +1766,7 @@ begin
 
       Item := Default(TLspCompletionItem);
       Item.LabelText := KeySpecs[I].Name;
-      if KeySpecs[I].ValueKind = yvkMapping then
+      if KeySpecs[I].ValueKind = mvkMapping then
         Item.Kind := lcikModule
       else
         Item.Kind := lcikProperty;
@@ -2267,7 +1782,7 @@ begin
 
       if Ctx.HasColonOnLine or Ctx.IsQuotedToken then
         NewVal := KeySpecs[I].Name
-      else if KeySpecs[I].ValueKind = yvkScalar then
+      else if KeySpecs[I].ValueKind = mvkScalar then
         NewVal := KeySpecs[I].Name + ': '
       else
         NewVal := KeySpecs[I].Name + ':';
@@ -2372,7 +1887,8 @@ begin
       Exit;
 
     // 2c. Static Enum / ModeSwitch / Check / Boolean completions
-    EnumCount := GetEnumSpecsForField(Ctx.CanonicalField, Ctx.IsOverlay and Ctx.IsFirstListElement, EnumSpecs);
+    EnumSpecs := ManifestFieldEnumSpecs(Ctx.CanonicalField, Ctx.IsOverlay and Ctx.IsFirstListElement);
+    EnumCount := Length(EnumSpecs);
     if EnumCount > 0 then
     begin
       OutCount := 0;

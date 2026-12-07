@@ -48,6 +48,18 @@ type
     procedure TestErrorWithoutJsonRaises;
   end;
 
+  TSchemaCommandTests = class(TTestCase)
+  private
+    function RunCommand(const Args: array of string; out Output: string): Integer;
+    function RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+  published
+    procedure TestCommandAndFlags;
+    procedure TestJsonAllSections;
+    procedure TestJsonSectionFilter;
+    procedure TestHumanOutput;
+    procedure TestUnknownSectionError;
+  end;
+
 implementation
 
 uses
@@ -505,6 +517,219 @@ begin
   end;
 end;
 
+{ TSchemaCommandTests }
+
+function TSchemaCommandTests.RunCommand(const Args: array of string; out Output: string): Integer;
+var
+  Root: TCommand;
+  Parsed: TParseResult;
+  Sink: TBufferSink;
+  SinkRef: ICliSink;
+  Context: TCommandContext;
+  Options: TRenderOptions;
+begin
+  Output := '';
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TInspectCommand.Create);
+    Parsed := ParseArgs(Root, Args);
+    try
+      AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      Sink := TBufferSink.Create;
+      SinkRef := Sink;
+      Options := Default(TRenderOptions);
+      Options.Width := 80;
+      Context := TCommandContext.Create(Parsed, SinkRef, PlainTheme, Options);
+      try
+        Result := Parsed.Command.Handler(Context);
+        Output := Sink.Output;
+      finally
+        Context.Free;
+      end;
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+function TSchemaCommandTests.RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+var
+  Output: string;
+  Data: TJSONData;
+begin
+  ExitCode := RunCommand(Args, Output);
+  Data := GetJSON(Output);
+  AssertTrue('a JSON object: ' + Output, Data is TJSONObject);
+  Result := TJSONObject(Data);
+end;
+
+procedure TSchemaCommandTests.TestCommandAndFlags;
+var
+  Root, Inspect, Schema: TCommand;
+  Flag: TFlagSpec;
+  Parsed: TParseResult;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TInspectCommand.Create);
+    Inspect := Root.FindChild('inspect');
+    AssertNotNull(Inspect);
+    Schema := Inspect.FindChild('schema');
+    AssertNotNull(Schema);
+    AssertTrue('the handler is set', Assigned(Schema.Handler));
+    AssertTrue(Schema.FindFlag('json', Flag));
+    AssertTrue(Schema.FindShortFlag('s', Flag));
+    AssertEquals('section', Flag.Name);
+    AssertTrue('documented', Schema.Description <> '');
+    AssertTrue('with examples', Pos('nik inspect schema --json', Schema.Examples) > 0);
+
+    Parsed := ParseArgs(Root, ['inspect', 'schema', 'extra']);
+    try
+      AssertTrue('no arguments', Parsed.Error = peTooManyArguments);
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TSchemaCommandTests.TestJsonAllSections;
+var
+  Root, SecObj, KeyObj: TJSONObject;
+  Sections, Keys, Values, Disallowed: TJSONArray;
+  ExitCode, I: Integer;
+  FoundObjFpc, FoundPerMonitorV2: Boolean;
+
+  function FindByName(Arr: TJSONArray; const NameVal, FieldName: string): TJSONObject;
+  var
+    Idx: Integer;
+    Item: TJSONObject;
+  begin
+    for Idx := 0 to Arr.Count - 1 do
+    begin
+      Item := Arr.Objects[Idx];
+      if Item.Strings[FieldName] = NameVal then
+        Exit(Item);
+    end;
+    Result := nil;
+  end;
+
+begin
+  Root := RunJson(['inspect', 'schema', '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Root.Booleans['success']);
+    AssertEquals(1, Root.Integers['schemaVersion']);
+    Sections := Root.Arrays['sections'];
+    AssertEquals(13, Sections.Count);
+
+    SecObj := FindByName(Sections, 'artifact', 'name');
+    AssertNotNull(SecObj);
+    KeyObj := FindByName(SecObj.Arrays['keys'], 'entry', 'name');
+    AssertNotNull(KeyObj);
+    Disallowed := KeyObj.Arrays['disallowedOn'];
+    AssertEquals(1, Disallowed.Count);
+    AssertEquals('package', Disallowed.Strings[0]);
+
+    SecObj := FindByName(Sections, 'build', 'name');
+    AssertNotNull(SecObj);
+    Keys := SecObj.Arrays['keys'];
+    KeyObj := FindByName(Keys, 'mode', 'name');
+    AssertNotNull(KeyObj);
+    Values := KeyObj.Arrays['values'];
+    FoundObjFpc := False;
+    for I := 0 to Values.Count - 1 do
+      if Values.Objects[I].Strings['value'] = 'objfpc' then
+        FoundObjFpc := True;
+    AssertTrue('build.mode has objfpc', FoundObjFpc);
+
+    KeyObj := FindByName(Keys, 'defines', 'name');
+    AssertNotNull(KeyObj);
+    AssertTrue('defines is additive', KeyObj.Booleans['additive']);
+
+    SecObj := FindByName(Sections, 'windows.manifest', 'name');
+    AssertNotNull(SecObj);
+    KeyObj := FindByName(SecObj.Arrays['keys'], 'dpiAwareness', 'name');
+    AssertNotNull(KeyObj);
+    Values := KeyObj.Arrays['values'];
+    FoundPerMonitorV2 := False;
+    for I := 0 to Values.Count - 1 do
+      if Values.Objects[I].Strings['value'] = 'perMonitorV2' then
+        FoundPerMonitorV2 := True;
+    AssertTrue('dpiAwareness has perMonitorV2', FoundPerMonitorV2);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TSchemaCommandTests.TestJsonSectionFilter;
+var
+  Root: TJSONObject;
+  Sections: TJSONArray;
+  ExitCode: Integer;
+begin
+  Root := RunJson(['inspect', 'schema', '--section', 'build', '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    Sections := Root.Arrays['sections'];
+    AssertEquals(1, Sections.Count);
+    AssertEquals('build', Sections.Objects[0].Strings['name']);
+  finally
+    Root.Free;
+  end;
+
+  Root := RunJson(['inspect', 'schema', '-s', 'WINDOWS.MANIFEST', '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    Sections := Root.Arrays['sections'];
+    AssertEquals(1, Sections.Count);
+    AssertEquals('windows.manifest', Sections.Objects[0].Strings['name']);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TSchemaCommandTests.TestHumanOutput;
+var
+  Output: string;
+begin
+  AssertEquals(0, RunCommand(['inspect', 'schema', '--section', 'windows.manifest'], Output));
+  AssertTrue(Output, Pos('[windows.manifest]', Output) > 0);
+  AssertTrue(Output, Pos('dpiAwareness', Output) > 0);
+  AssertTrue(Output, Pos('perMonitorV2', Output) > 0);
+  AssertEquals('no JSON', 0, Pos('{', Output));
+end;
+
+procedure TSchemaCommandTests.TestUnknownSectionError;
+var
+  Root: TJSONObject;
+  ExitCode: Integer;
+  Output: string;
+begin
+  Root := RunJson(['inspect', 'schema', '--section', 'bogus', '--json'], ExitCode);
+  try
+    AssertEquals(1, ExitCode);
+    AssertFalse(Root.Booleans['success']);
+    AssertEquals(1, Root.Integers['exitCode']);
+    AssertTrue(Root.Strings['error'], Pos('Unknown schema section ''bogus''', Root.Strings['error']) > 0);
+    AssertTrue(Root.Strings['error'], Pos('windows.manifest', Root.Strings['error']) > 0);
+  finally
+    Root.Free;
+  end;
+
+  try
+    RunCommand(['inspect', 'schema', '--section', 'bogus'], Output);
+    Fail('Expected ENikError for unknown schema section');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('Unknown schema section ''bogus''', E.Message) > 0);
+  end;
+end;
+
 initialization
   RegisterTest(TManifestCommandTests);
+  RegisterTest(TSchemaCommandTests);
 end.
