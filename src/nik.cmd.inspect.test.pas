@@ -60,6 +60,24 @@ type
     procedure TestUnknownSectionError;
   end;
 
+  TOutlineCommandTests = class(TTestCase)
+  private
+    FRoot: string;
+    FHome: string;
+    FProject: string;
+    FUnitPath: string;
+    function RunCommand(const Args: array of string; out Output: string): Integer;
+    function RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestCommandAndFlags;
+    procedure TestJsonFullAndInterfaceOnly;
+    procedure TestHumanOutput;
+    procedure TestMissingFileError;
+  end;
+
 implementation
 
 uses
@@ -729,7 +747,222 @@ begin
   end;
 end;
 
+{ TOutlineCommandTests }
+
+procedure TOutlineCommandTests.SetUp;
+begin
+  FRoot := UniqueTempDir('nik-cmd-outline-test');
+  FHome := JoinPath(FRoot, 'home');
+  FProject := JoinPath(FRoot, 'proj');
+  SetNikrunHomeOverride(FHome);
+  EnsureDirExists(JoinPath(FProject, 'src'));
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'),
+    'library:' + LineEnding +
+    '  name: demo' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src]' + LineEnding);
+  FUnitPath := JoinPath(FProject, 'src/Outline.Demo.pas');
+  WriteFileTextUtf8(FUnitPath,
+    'unit Outline.Demo;' + LineEnding +
+    'interface' + LineEnding +
+    'uses SysUtils;' + LineEnding +
+    'type' + LineEnding +
+    '  TBox = class' + LineEnding +
+    '    Value: Integer;' + LineEnding +
+    '  end;' + LineEnding +
+    'implementation' + LineEnding +
+    'uses Classes;' + LineEnding +
+    'procedure Hidden;' + LineEnding +
+    'begin' + LineEnding +
+    'end;' + LineEnding +
+    'end.' + LineEnding);
+end;
+
+procedure TOutlineCommandTests.TearDown;
+begin
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+function TOutlineCommandTests.RunCommand(const Args: array of string; out Output: string): Integer;
+var
+  Root: TCommand;
+  Parsed: TParseResult;
+  Sink: TBufferSink;
+  SinkRef: ICliSink;
+  Context: TCommandContext;
+  Options: TRenderOptions;
+begin
+  Output := '';
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TInspectCommand.Create);
+    Parsed := ParseArgs(Root, Args);
+    try
+      AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      Sink := TBufferSink.Create;
+      SinkRef := Sink;
+      Options := Default(TRenderOptions);
+      Options.Width := 80;
+      Context := TCommandContext.Create(Parsed, SinkRef, PlainTheme, Options);
+      try
+        Result := Parsed.Command.Handler(Context);
+        Output := Sink.Output;
+      finally
+        Context.Free;
+      end;
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+function TOutlineCommandTests.RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+var
+  Output: string;
+  ParsedJson: TJSONData;
+begin
+  ExitCode := RunCommand(Args, Output);
+  ParsedJson := GetJSON(Output);
+  AssertNotNull('valid JSON output', ParsedJson);
+  AssertTrue('a JSON object: ' + Output, ParsedJson is TJSONObject);
+  Result := TJSONObject(ParsedJson);
+end;
+
+procedure TOutlineCommandTests.TestCommandAndFlags;
+var
+  Root, InspectCmd, OutlineCmd: TCommand;
+  Flag: TFlagSpec;
+  Parsed: TParseResult;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TInspectCommand.Create);
+    InspectCmd := Root.FindChild('inspect');
+    AssertNotNull('inspect command', InspectCmd);
+    OutlineCmd := InspectCmd.FindChild('outline');
+    AssertNotNull('outline subcommand', OutlineCmd);
+    AssertTrue('interface-only flag', OutlineCmd.FindFlag('interface-only', Flag));
+    AssertTrue('profile flag', OutlineCmd.FindFlag('profile', Flag));
+    AssertTrue('profile short flag', OutlineCmd.FindShortFlag('p', Flag));
+    AssertTrue('manifest flag', OutlineCmd.FindFlag('manifest', Flag));
+    AssertTrue('manifest short flag', OutlineCmd.FindShortFlag('m', Flag));
+    AssertTrue('test flag', OutlineCmd.FindFlag('test', Flag));
+    AssertTrue('json flag', OutlineCmd.FindFlag('json', Flag));
+
+    Parsed := ParseArgs(Root, ['inspect', 'outline']);
+    try
+      AssertTrue('missing file fails', Parsed.Error <> peNone);
+    finally
+      Parsed.Free;
+    end;
+
+    Parsed := ParseArgs(Root, ['inspect', 'outline', 'foo.pas']);
+    try
+      AssertTrue('file arg parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertEquals('debug', Parsed.GetString('profile'));
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TOutlineCommandTests.TestJsonFullAndInterfaceOnly;
+var
+  Root, UsesObj, BoxObj: TJSONObject;
+  SymsArr, ChildrenArr: TJSONArray;
+  ExitCode: Integer;
+begin
+  Root := RunJson(['inspect', 'outline', FUnitPath, '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Root.Booleans['success']);
+    AssertEquals(1, Root.Integers['schemaVersion']);
+    AssertEquals('unit', Root.Strings['moduleKind']);
+    AssertEquals('Outline.Demo', Root.Strings['moduleName']);
+    AssertFalse(Root.Booleans['interfaceOnly']);
+
+    UsesObj := Root.Objects['uses'];
+    AssertEquals(1, UsesObj.Arrays['interface'].Count);
+    AssertEquals('SysUtils', UsesObj.Arrays['interface'].Strings[0]);
+    AssertEquals(1, UsesObj.Arrays['implementation'].Count);
+    AssertEquals('Classes', UsesObj.Arrays['implementation'].Strings[0]);
+
+    SymsArr := Root.Arrays['symbols'];
+    AssertEquals('TBox + Hidden', 2, SymsArr.Count);
+    BoxObj := SymsArr.Objects[0];
+    AssertEquals('TBox', BoxObj.Strings['name']);
+    AssertEquals('class', BoxObj.Strings['kind']);
+    AssertEquals('interface', BoxObj.Strings['section']);
+    ChildrenArr := BoxObj.Arrays['children'];
+    AssertEquals(1, ChildrenArr.Count);
+    AssertEquals('Value', ChildrenArr.Objects[0].Strings['name']);
+  finally
+    Root.Free;
+  end;
+
+  Root := RunJson(['inspect', 'outline', FUnitPath, '--interface-only', '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Root.Booleans['interfaceOnly']);
+    UsesObj := Root.Objects['uses'];
+    AssertEquals(1, UsesObj.Arrays['interface'].Count);
+    AssertEquals(0, UsesObj.Arrays['implementation'].Count);
+    SymsArr := Root.Arrays['symbols'];
+    AssertEquals('only TBox at root', 1, SymsArr.Count);
+    AssertEquals('TBox', SymsArr.Objects[0].Strings['name']);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TOutlineCommandTests.TestHumanOutput;
+var
+  Output: string;
+begin
+  AssertEquals(0, RunCommand(['inspect', 'outline', FUnitPath, '--interface-only'], Output));
+  AssertTrue(Output, Pos('unit Outline.Demo', Output) > 0);
+  AssertTrue(Output, Pos('[interface only]', Output) > 0);
+  AssertTrue(Output, Pos('Uses (interface): SysUtils', Output) > 0);
+  AssertTrue(Output, Pos('[interface] class TBox', Output) > 0);
+  AssertEquals('Hidden excluded', 0, Pos('Hidden', Output));
+  AssertEquals('no JSON', 0, Pos('{', Output));
+end;
+
+procedure TOutlineCommandTests.TestMissingFileError;
+var
+  Root: TJSONObject;
+  ExitCode: Integer;
+  Output, Missing: string;
+begin
+  Missing := JoinPath(FProject, 'src/missing.pas');
+  Root := RunJson(['inspect', 'outline', Missing, '--json'], ExitCode);
+  try
+    AssertEquals(1, ExitCode);
+    AssertFalse(Root.Booleans['success']);
+    AssertEquals(1, Root.Integers['exitCode']);
+    AssertTrue(Root.Strings['error'], Pos('Source file not found', Root.Strings['error']) > 0);
+  finally
+    Root.Free;
+  end;
+
+  try
+    RunCommand(['inspect', 'outline', Missing], Output);
+    Fail('Expected ENikError for missing source file');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('Source file not found', E.Message) > 0);
+  end;
+end;
+
 initialization
   RegisterTest(TManifestCommandTests);
   RegisterTest(TSchemaCommandTests);
+  RegisterTest(TOutlineCommandTests);
 end.

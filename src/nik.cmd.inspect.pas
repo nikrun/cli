@@ -3,12 +3,12 @@ unit nik.cmd.inspect;
 {$mode objfpc}{$H+}
 
 { 'nik inspect': read-only inspection of project configuration and source code without compiling.
-  Subcommands: 'nik inspect manifest', 'nik inspect schema'. }
+  Subcommands: 'nik inspect manifest', 'nik inspect schema', 'nik inspect outline'. }
 
 interface
 
 uses
-  SysUtils, fpjson, Pascaline.Cli.Command, nik.cmd;
+  SysUtils, fpjson, Pascaline.Cli.Command, nik.cmd, nik.inspect;
 
 type
   { What 'nik inspect manifest' reports. Empty strings stand for values that do not exist (JSON null). }
@@ -49,6 +49,12 @@ function ManifestSchemaToJson(const SectionFilter: string): TJSONObject;
 { The human-readable nik.yaml schema summary, optionally filtered to one section. }
 function FormatManifestSchema(const SectionFilter: string): string;
 
+{ The JSON result of 'nik inspect outline <file> --json'; the caller frees it. }
+function InspectOutlineToJson(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): TJSONObject;
+
+{ The human-readable summary of a Pascal file's outline. }
+function FormatInspectOutline(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): string;
+
 type
   { 'nik inspect manifest': the resolved facts of nik.yaml, as text or JSON. }
   TManifestCommand = class(TReportingCommand)
@@ -68,7 +74,16 @@ type
     constructor Create;
   end;
 
-  { Parent command grouping read-only inspection subcommands (manifest, ...). }
+  { 'nik inspect outline': structural symbol and uses-clause outline of a Pascal source file. }
+  TOutlineCommand = class(TReportingCommand)
+  protected
+    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
+
+  { Parent command grouping read-only inspection subcommands (manifest, schema, outline). }
   TInspectCommand = class(TCommand)
   public
     constructor Create;
@@ -621,6 +636,238 @@ begin
   Result := 0;
 end;
 
+{ Inspect outline formatting & reporting }
+
+function PosObj(Line, Col: Integer): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('line', Line);
+  Result.Add('column', Col);
+end;
+
+function InspectOutlineToJson(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): TJSONObject;
+var
+  UsesObj, SymObj, RangeObj: TJSONObject;
+  IfaceArr, ImplArr, RootSyms, ChildrenArr: TJSONArray;
+  NodeObjs: array of TJSONObject;
+  NodeChildren: array of TJSONArray;
+  I, ParentIdx: Integer;
+begin
+  Result := TJSONObject.Create;
+  try
+    Result.Add('success', True);
+    Result.Add('schemaVersion', 1);
+    Result.Add('file', Outline.FilePath);
+    Result.Add('moduleKind', Outline.ModuleKind);
+    Result.Add('moduleName', Outline.ModuleName);
+    Result.Add('manifestPath', StringOrNull(Outline.ManifestPath));
+    Result.Add('profile', StringOrNull(Outline.Profile));
+    Result.Add('interfaceOnly', InterfaceOnly);
+    Result.Add('workspaceReady', Outline.WorkspaceReady);
+
+    UsesObj := TJSONObject.Create;
+    IfaceArr := TJSONArray.Create;
+    for I := 0 to High(Outline.InterfaceUses) do
+      IfaceArr.Add(Outline.InterfaceUses[I]);
+    ImplArr := TJSONArray.Create;
+    for I := 0 to High(Outline.ImplementationUses) do
+      ImplArr.Add(Outline.ImplementationUses[I]);
+    UsesObj.Add('interface', IfaceArr);
+    UsesObj.Add('implementation', ImplArr);
+    Result.Add('uses', UsesObj);
+
+    RootSyms := TJSONArray.Create;
+    SetLength(NodeObjs, Length(Outline.Symbols));
+    SetLength(NodeChildren, Length(Outline.Symbols));
+    for I := 0 to High(Outline.Symbols) do
+    begin
+      SymObj := TJSONObject.Create;
+      SymObj.Add('name', Outline.Symbols[I].Name);
+      SymObj.Add('kind', Outline.Symbols[I].Kind);
+      SymObj.Add('detail', StringOrNull(Outline.Symbols[I].Detail));
+      SymObj.Add('section', StringOrNull(Outline.Symbols[I].Section));
+
+      RangeObj := TJSONObject.Create;
+      RangeObj.Add('start', PosObj(Outline.Symbols[I].StartLine, Outline.Symbols[I].StartColumn));
+      RangeObj.Add('end', PosObj(Outline.Symbols[I].EndLine, Outline.Symbols[I].EndColumn));
+      SymObj.Add('range', RangeObj);
+      SymObj.Add('selection', PosObj(Outline.Symbols[I].SelectionLine, Outline.Symbols[I].SelectionColumn));
+
+      ChildrenArr := TJSONArray.Create;
+      SymObj.Add('children', ChildrenArr);
+      NodeObjs[I] := SymObj;
+      NodeChildren[I] := ChildrenArr;
+
+      ParentIdx := Outline.Symbols[I].ParentIndex;
+      if (ParentIdx >= 0) and (ParentIdx < I) then
+        NodeChildren[ParentIdx].Add(SymObj)
+      else
+        RootSyms.Add(SymObj);
+    end;
+    Result.Add('symbols', RootSyms);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function JoinCommaStrings(const Items: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Items) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + Items[I];
+  end;
+end;
+
+function FormatInspectOutline(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): string;
+var
+  Header, Line, DetailPart, SecPart: string;
+  Depths: array of Integer;
+  I, ParentIdx, Depth: Integer;
+begin
+  Header := Outline.ModuleKind + ' ' + Outline.ModuleName + ' (' + Outline.FilePath + ')';
+  if InterfaceOnly then
+    Header := Header + ' [interface only]';
+
+  Result := Header;
+  if Outline.ManifestPath <> '' then
+    Result := Result + LineEnding + 'Manifest: ' + Outline.ManifestPath + ' (profile ' + Outline.Profile + ')'
+  else
+    Result := Result + LineEnding + 'Manifest: none (standalone)';
+
+  if Length(Outline.InterfaceUses) > 0 then
+    Result := Result + LineEnding + 'Uses (interface): ' + JoinCommaStrings(Outline.InterfaceUses);
+  if (not InterfaceOnly) and (Length(Outline.ImplementationUses) > 0) then
+    Result := Result + LineEnding + 'Uses (implementation): ' + JoinCommaStrings(Outline.ImplementationUses);
+
+  if Length(Outline.Symbols) = 0 then
+  begin
+    Result := Result + LineEnding + '(no symbols)';
+    Exit;
+  end;
+
+  SetLength(Depths, Length(Outline.Symbols));
+  for I := 0 to High(Outline.Symbols) do
+  begin
+    ParentIdx := Outline.Symbols[I].ParentIndex;
+    if (ParentIdx >= 0) and (ParentIdx < I) then
+      Depth := Depths[ParentIdx] + 1
+    else
+      Depth := 0;
+    Depths[I] := Depth;
+
+    if Outline.Symbols[I].Section <> '' then
+      SecPart := '[' + Outline.Symbols[I].Section + '] '
+    else
+      SecPart := '';
+
+    if Outline.Symbols[I].Detail <> '' then
+      DetailPart := ' : ' + Outline.Symbols[I].Detail
+    else
+      DetailPart := '';
+
+    Line := StringOfChar(' ', (Depth + 1) * 2) + SecPart +
+      Outline.Symbols[I].Kind + ' ' + Outline.Symbols[I].Name + DetailPart +
+      Format('  (L%d-%d)', [Outline.Symbols[I].StartLine, Outline.Symbols[I].EndLine]);
+    Result := Result + LineEnding + Line;
+  end;
+end;
+
+type
+  { What 'nik inspect outline' reports. }
+  TOutlineReporter = class(TReporter)
+  public
+    procedure Queried(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean); virtual; abstract;
+  end;
+
+  TOutlineTextReporter = class(TOutlineReporter)
+  public
+    procedure Queried(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean); override;
+  end;
+
+  TOutlineJsonReporter = class(TOutlineReporter)
+  public
+    function IsJson: Boolean; override;
+    procedure Queried(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean); override;
+  end;
+
+procedure TOutlineTextReporter.Queried(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean);
+begin
+  Context.WriteLine(FormatInspectOutline(Outline, InterfaceOnly));
+end;
+
+function TOutlineJsonReporter.IsJson: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TOutlineJsonReporter.Queried(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean);
+var
+  Root: TJSONObject;
+begin
+  Root := InspectOutlineToJson(Outline, InterfaceOnly);
+  try
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
+{ TOutlineCommand }
+
+constructor TOutlineCommand.Create;
+var
+  Flag: TFlagSpec;
+begin
+  inherited Create('outline', 'Show symbols, sections and uses clauses of a Pascal source file');
+  Description := 'Parses a Pascal source file using CodeTools and nik.yaml defines without compiling, ' +
+    'and prints its uses clauses and hierarchical symbols with 1-based line ranges.';
+  Examples :=
+    '```'#10 +
+    'nik inspect outline src/app.pas'#10 +
+    'nik inspect outline src/app.pas --interface-only --json'#10 +
+    'nik inspect outline src/app.pas --profile release --manifest ../nik.yaml'#10 +
+    '```';
+  AddArgument('file', 'Pascal source file to inspect (.pas, .pp, .dpr, .lpr, .inc)', True, False);
+  AddFlag(BoolFlag('interface-only', #0, 'Include only the unit interface section and interface uses'));
+  Flag := StringFlag('profile', 'p', 'name', 'Resolve nik.yaml with the named profile');
+  Flag.Default := 'debug';
+  AddFlag(Flag);
+  AddFlag(ManifestFlag);
+  AddFlag(BoolFlag('test', #0, 'Include the test overlay when resolving nik.yaml'));
+  AddFlag(JsonFlag);
+end;
+
+function TOutlineCommand.CreateReporter(Context: TCommandContext): TReporter;
+begin
+  if JsonRequested(Context) then
+    Result := TOutlineJsonReporter.Create
+  else
+    Result := TOutlineTextReporter.Create;
+end;
+
+function TOutlineCommand.Execute(Context: TCommandContext): Integer;
+var
+  InterfaceOnly: Boolean;
+  Outline: TInspectOutlineResult;
+begin
+  InterfaceOnly := Context.FlagBool('interface-only');
+  Outline := InspectFileOutline(
+    Context.Args[0],
+    Context.FlagString('manifest'),
+    Context.FlagString('profile'),
+    Context.FlagBool('test'),
+    InterfaceOnly
+  );
+  (Reporter as TOutlineReporter).Queried(Outline, InterfaceOnly);
+  Result := 0;
+end;
+
 { TInspectCommand }
 
 constructor TInspectCommand.Create;
@@ -636,9 +883,11 @@ begin
     'nik inspect manifest --json --profile release --manifest ../app'#10 +
     'nik inspect schema'#10 +
     'nik inspect schema --section build --json'#10 +
+    'nik inspect outline src/app.pas --interface-only --json'#10 +
     '```';
   AddCommand(TManifestCommand.Create);
   AddCommand(TSchemaCommand.Create);
+  AddCommand(TOutlineCommand.Create);
 end;
 
 end.

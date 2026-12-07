@@ -50,7 +50,8 @@ type
 
     procedure Clear;
     procedure ConfigureWorkspace(const AContext: TNikWorkspaceContext;
-      AWorkspaceReady: Boolean; const AFallbackRootDir: string);
+      AWorkspaceReady: Boolean; const AFallbackRootDir: string;
+      AIndexWorkspaceFiles: Boolean = True);
 
     function SyncOpenDocument(const AUri, AFilePath, ASourceText: string): TPasIndexedFile;
     procedure CloseOpenDocument(const AUri, AFilePath: string);
@@ -1348,7 +1349,8 @@ begin
 end;
 
 procedure TNikSymbolIndex.ConfigureWorkspace(const AContext: TNikWorkspaceContext;
-  AWorkspaceReady: Boolean; const AFallbackRootDir: string);
+  AWorkspaceReady: Boolean; const AFallbackRootDir: string;
+  AIndexWorkspaceFiles: Boolean);
 var
   Opts: TCodeToolsOptions;
   InstalledSdks: TInstalledSdkArray;
@@ -1499,14 +1501,18 @@ begin
       ScopeDirs, EffUnitPaths, EffIncPaths,
       AContext.CompileSpec.Defines, AContext.CompileSpec.Undefines
     );
-    IndexProjectDirectories(EffUnitPaths);
-    if (AContext.CompileSpec.EntryPath <> '') and FileExists(AContext.CompileSpec.EntryPath) then
-      RefreshDiskFile(AContext.CompileSpec.EntryPath);
+    if AIndexWorkspaceFiles then
+    begin
+      IndexProjectDirectories(EffUnitPaths);
+      if (AContext.CompileSpec.EntryPath <> '') and FileExists(AContext.CompileSpec.EntryPath) then
+        RefreshDiskFile(AContext.CompileSpec.EntryPath);
+    end;
   end
   else
   begin
     ApplyWorkspaceDefineTemplates(ScopeDirs, EffUnitPaths, EffIncPaths, [], []);
-    IndexProjectDirectories(EffUnitPaths);
+    if AIndexWorkspaceFiles then
+      IndexProjectDirectories(EffUnitPaths);
   end;
 end;
 
