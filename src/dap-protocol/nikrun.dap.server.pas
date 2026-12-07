@@ -355,16 +355,19 @@ begin
   Result := EncodeCapabilities(FCapabilities);
 end;
 
+{ Answers Msg exactly once: the try block only builds the answer, which is written after it, so a write that
+  fails (the client has gone) is neither reported as a failed request nor written again. }
 procedure TDapServer.DispatchRequest(Msg: TDapMessage);
 var
-  BodyObj: TJSONObject;
-  Cmd: string;
-  Handled, EmitInitialized: Boolean;
+  BodyObj, OwnedBody: TJSONObject;
+  Cmd, Answer: string;
+  Handled, EmitInitialized, Succeeded: Boolean;
   ErrorId: Integer;
 begin
   Cmd := Msg.Command;
   BodyObj := nil;
   EmitInitialized := False;
+  Succeeded := False;
 
   try
     if (FState = dlsUninitialized) and (Cmd <> 'initialize') and (Cmd <> 'disconnect') then
@@ -430,21 +433,16 @@ begin
           'Unsupported DAP command: ' + Cmd);
     end;
 
-    WriteWire(BuildDapResponseJson(AllocSeq, Msg.Seq, Cmd, BodyObj));
+    // From here on the body belongs to BuildDapResponseJson, which frees it with the answer
+    OwnedBody := BodyObj;
     BodyObj := nil;
-
-    if EmitInitialized then
-    begin
-      SendInitializedEvent;
-      DoAfterInitialize;
-    end
-    else if Cmd = 'initialize' then
-      DoAfterInitialize;
+    Answer := BuildDapResponseJson(AllocSeq, Msg.Seq, Cmd, OwnedBody);
+    Succeeded := True;
   except
     on E: EDapProtocolError do
     begin
       FreeAndNil(BodyObj);
-      WriteWire(BuildDapErrorResponseJson(AllocSeq, Msg.Seq, Cmd, E.Message, E.Code));
+      Answer := BuildDapErrorResponseJson(AllocSeq, Msg.Seq, Cmd, E.Message, E.Code);
     end;
     on E: Exception do
     begin
@@ -453,9 +451,17 @@ begin
         ErrorId := DAP_ERR_LAUNCH_FAILED
       else
         ErrorId := DAP_ERR_REQUEST_FAILED;
-      WriteWire(BuildDapErrorResponseJson(AllocSeq, Msg.Seq, Cmd, E.Message, ErrorId));
+      Answer := BuildDapErrorResponseJson(AllocSeq, Msg.Seq, Cmd, E.Message, ErrorId);
     end;
   end;
+
+  WriteWire(Answer);
+  if not Succeeded then
+    Exit;
+  if EmitInitialized then
+    SendInitializedEvent;
+  if Cmd = 'initialize' then
+    DoAfterInitialize;
 end;
 
 {$push}{$warn 6018 off}

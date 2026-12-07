@@ -21,6 +21,7 @@ type
     procedure TestFailedRequestKeepsItsOwnErrorCode;
     procedure TestLogRecordsTheTraffic;
     procedure TestExceptionInfoDispatch;
+    procedure TestFailedWriteFreesTheBodyOnce;
   end;
 
 implementation
@@ -713,6 +714,114 @@ begin
     AssertEquals('always', Msg.BodyAsObject.Strings['breakMode']);
   finally
     FreeDapMessageList(OutMsgs);
+  end;
+end;
+
+var
+  GTrackedBodyDestroyed: Integer;
+
+type
+  { An output stream that accepts nothing once Failing is set, like a pipe whose client has gone. }
+  TFailingWriteStream = class(TMemoryStream)
+  public
+    Failing: Boolean;
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+  end;
+
+  { A response body that counts how often it is destroyed. It keeps its memory, so that a second Free is
+    counted instead of corrupting the heap; ReleaseMemory frees it. }
+  TTrackedBody = class(TJSONObject)
+  public
+    destructor Destroy; override;
+    procedure FreeInstance; override;
+    procedure ReleaseMemory;
+  end;
+
+  { Answers the custom request 'probe' with a TTrackedBody and lets the output fail before the answer is
+    written. }
+  TWriteFailureDapServer = class(TMockDapServer)
+  protected
+    function DoCustomRequest(const CmdName: string; ArgsObj: TJSONObject;
+      out Handled: Boolean): TJSONObject; override;
+  public
+    Output: TFailingWriteStream;
+    Body: TTrackedBody;
+  end;
+
+function TFailingWriteStream.Write(const Buffer; Count: LongInt): LongInt;
+begin
+  if Failing then
+    Exit(0);
+  Result := inherited Write(Buffer, Count);
+end;
+
+destructor TTrackedBody.Destroy;
+begin
+  Inc(GTrackedBodyDestroyed);
+  if GTrackedBodyDestroyed = 1 then
+    inherited Destroy;
+end;
+
+procedure TTrackedBody.FreeInstance;
+begin
+end;
+
+procedure TTrackedBody.ReleaseMemory;
+begin
+  inherited FreeInstance;
+end;
+
+function TWriteFailureDapServer.DoCustomRequest(const CmdName: string; ArgsObj: TJSONObject;
+  out Handled: Boolean): TJSONObject;
+begin
+  Handled := CmdName = 'probe';
+  Result := nil;
+  if not Handled then
+    Exit;
+  Body := TTrackedBody.Create;
+  Output.Failing := True;
+  Result := Body;
+end;
+
+procedure TDapServerLifecycleTests.TestFailedWriteFreesTheBodyOnce;
+var
+  InStream: TMemoryStream;
+  OutStream: TFailingWriteStream;
+  Transport: TRpcStreamTransport;
+  Server: TWriteFailureDapServer;
+  Body: TTrackedBody;
+begin
+  GTrackedBodyDestroyed := 0;
+  Body := nil;
+  InStream := TMemoryStream.Create;
+  OutStream := TFailingWriteStream.Create;
+  try
+    WriteReqFrame(InStream, 1, 'initialize');
+    WriteReqFrame(InStream, 2, 'probe');
+    WriteReqFrame(InStream, 3, 'disconnect');
+    InStream.Position := 0;
+
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
+    Server := TWriteFailureDapServer.Create(Transport, True);
+    try
+      Server.Output := OutStream;
+      try
+        Server.Run;
+      except
+        // A write to a client that has gone may end the session
+      end;
+      Body := Server.Body;
+    finally
+      Server.Free;
+    end;
+
+    AssertNotNull('the probe was answered', Body);
+    AssertEquals('the body of the answer that could not be written is freed once', 1, GTrackedBodyDestroyed);
+  finally
+    if Body <> nil then
+      Body.ReleaseMemory;
+    OutStream.Free;
+    InStream.Free;
   end;
 end;
 
