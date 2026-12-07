@@ -1,15 +1,15 @@
-unit nik.cmd.manifest.test;
+unit nik.cmd.inspect.test;
 
 {$mode objfpc}{$H+}
 
-{ fpcunit tests for 'nik manifest': the resolved facts of nik.yaml (profiles, toolchain, target, entry and
-  the installed SDK) as JSON and as text, and its errors. A fake SDK in a temporary nikrun home stands for
-  the installed one; nothing may be downloaded or installed. }
+{ fpcunit tests for 'nik inspect manifest': the resolved facts of nik.yaml (profiles, toolchain, target,
+  entry and the installed SDK) as JSON and as text, and its errors. A fake SDK in a temporary nikrun home
+  stands for the installed one; nothing may be downloaded or installed. }
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, fpjson, nik.cmd.manifest;
+  SysUtils, fpcunit, testregistry, fpjson, nik.cmd.inspect;
 
 type
   TManifestCommandTests = class(TTestCase)
@@ -121,7 +121,7 @@ begin
   Output := '';
   Root := TCommand.Create('nik', '');
   try
-    Root.AddCommand(TManifestCommand.Create);
+    Root.AddCommand(TInspectCommand.Create);
     Parsed := ParseArgs(Root, Args);
     try
       AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
@@ -157,14 +157,18 @@ end;
 
 procedure TManifestCommandTests.TestCommandAndFlags;
 var
-  Root, Manifest: TCommand;
+  Root, Inspect, Manifest: TCommand;
   Flag: TFlagSpec;
   Parsed: TParseResult;
 begin
   Root := TCommand.Create('nik', '');
   try
-    Root.AddCommand(TManifestCommand.Create);
-    Manifest := Root.FindChild('manifest');
+    Root.AddCommand(TInspectCommand.Create);
+    AssertNull(Root.FindChild('manifest'));
+    Inspect := Root.FindChild('inspect');
+    AssertNotNull(Inspect);
+    AssertEquals('Project commands', Inspect.Group);
+    Manifest := Inspect.FindChild('manifest');
     AssertNotNull(Manifest);
     AssertTrue('the handler is set', Assigned(Manifest.Handler));
     AssertTrue(Manifest.FindFlag('json', Flag));
@@ -173,16 +177,16 @@ begin
     AssertTrue(Manifest.FindShortFlag('p', Flag));
     AssertEquals('profile', Flag.Name);
     AssertTrue('documented', Manifest.Description <> '');
-    AssertTrue('with examples', Pos('nik manifest --json', Manifest.Examples) > 0);
+    AssertTrue('with examples', Pos('nik inspect manifest --json', Manifest.Examples) > 0);
 
-    Parsed := ParseArgs(Root, ['manifest']);
+    Parsed := ParseArgs(Root, ['inspect', 'manifest']);
     try
       AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
       AssertEquals('the debug profile', 'debug', Parsed.GetString('profile'));
     finally
       Parsed.Free;
     end;
-    Parsed := ParseArgs(Root, ['manifest', 'extra']);
+    Parsed := ParseArgs(Root, ['inspect', 'manifest', 'extra']);
     try
       AssertTrue('no arguments', Parsed.Error = peTooManyArguments);
     finally
@@ -357,7 +361,7 @@ var
   Profiles: TJSONArray;
   ExitCode: Integer;
 begin
-  Root := RunJson(['manifest', '--json', '--manifest', FProject, '--profile', 'release'], ExitCode);
+  Root := RunJson(['inspect', 'manifest', '--json', '--manifest', FProject, '--profile', 'release'], ExitCode);
   try
     AssertEquals(0, ExitCode);
     AssertTrue(Root.Booleans['success']);
@@ -388,7 +392,7 @@ var
   ExitCode: Integer;
 begin
   WriteProject(FProject, 'package:' + LineEnding + '  name: lib' + LineEnding);
-  Root := RunJson(['manifest', '--json', '-m', ManifestPath], ExitCode);
+  Root := RunJson(['inspect', 'manifest', '--json', '-m', ManifestPath], ExitCode);
   try
     AssertEquals(0, ExitCode);
     AssertEquals('package', Root.Strings['kind']);
@@ -407,7 +411,7 @@ procedure TManifestCommandTests.TestHumanOutput;
 var
   Output: string;
 begin
-  AssertEquals(0, RunCommand(['manifest', '-m', FProject], Output));
+  AssertEquals(0, RunCommand(['inspect', 'manifest', '-m', FProject], Output));
   AssertTrue(Output, Pos('demo (program)', Output) > 0);
   AssertTrue(Output, Pos(ManifestPath, Output) > 0);
   AssertTrue(Output, Pos('debug (available: debug, release, fpc331, ci)', Output) > 0);
@@ -443,7 +447,7 @@ var
 begin
   Empty := JoinPath(FRoot, 'empty');
   EnsureDirExists(Empty);
-  Root := RunJson(['manifest', '--json', '--manifest', Empty], ExitCode);
+  Root := RunJson(['inspect', 'manifest', '--json', '--manifest', Empty], ExitCode);
   try
     AssertEquals(1, ExitCode);
     AssertFalse(Root.Booleans['success']);
@@ -460,7 +464,7 @@ var
   ExitCode: Integer;
 begin
   WriteProject(FProject, 'program:' + LineEnding + '  entry: [unclosed' + LineEnding);
-  Root := RunJson(['manifest', '--json', '--manifest', FProject], ExitCode);
+  Root := RunJson(['inspect', 'manifest', '--json', '--manifest', FProject], ExitCode);
   try
     AssertTrue('fails', ExitCode <> 0);
     AssertFalse(Root.Booleans['success']);
@@ -476,7 +480,7 @@ var
   Root: TJSONObject;
   ExitCode: Integer;
 begin
-  Root := RunJson(['manifest', '--json', '--manifest', FProject, '--profile', 'nope'], ExitCode);
+  Root := RunJson(['inspect', 'manifest', '--json', '--manifest', FProject, '--profile', 'nope'], ExitCode);
   try
     AssertEquals(1, ExitCode);
     AssertFalse(Root.Booleans['success']);
@@ -493,7 +497,7 @@ var
   Output: string;
 begin
   try
-    RunCommand(['manifest', '--manifest', FProject, '--profile', 'nope'], Output);
+    RunCommand(['inspect', 'manifest', '--manifest', FProject, '--profile', 'nope'], Output);
     Fail('Expected ENikError for an unknown profile');
   except
     on E: ENikError do

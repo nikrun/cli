@@ -1,9 +1,9 @@
-unit nik.cmd.manifest;
+unit nik.cmd.inspect;
 
 {$mode objfpc}{$H+}
 
-{ 'nik manifest': the resolved facts of a project (nik.yaml) for editors and scripts. It reads and resolves
-  the manifest like 'nik build', but never compiles and never downloads or installs an SDK. }
+{ 'nik inspect': read-only inspection of project configuration and source code without compiling.
+  Subcommands: 'nik inspect manifest'. }
 
 interface
 
@@ -11,7 +11,7 @@ uses
   SysUtils, fpjson, Pascaline.Cli.Command, nik.cmd;
 
 type
-  { What 'nik manifest' reports. Empty strings stand for values that do not exist (JSON null). }
+  { What 'nik inspect manifest' reports. Empty strings stand for values that do not exist (JSON null). }
   TManifestFacts = record
     ManifestPath: string;
     ProjectDir: string;
@@ -37,18 +37,24 @@ type
   manifest and an unknown profile; a missing SDK is a fact (SdkInstalled = False), not an error. }
 function QueryManifestFacts(const ManifestOverride, ProfileName: string): TManifestFacts;
 
-{ The JSON result of 'nik manifest --json'; the caller frees it. }
+{ The JSON result of 'nik inspect manifest --json'; the caller frees it. }
 function ManifestFactsToJson(const Facts: TManifestFacts): TJSONObject;
 
 { The human-readable summary, one line per fact. }
 function FormatManifestFacts(const Facts: TManifestFacts): string;
 
 type
-  { 'nik manifest': the resolved facts of nik.yaml, as text or JSON. }
+  { 'nik inspect manifest': the resolved facts of nik.yaml, as text or JSON. }
   TManifestCommand = class(TReportingCommand)
   protected
     function CreateReporter(Context: TCommandContext): TReporter; override;
     function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
+
+  { Parent command grouping read-only inspection subcommands (manifest, ...). }
+  TInspectCommand = class(TCommand)
   public
     constructor Create;
   end;
@@ -222,7 +228,7 @@ begin
 end;
 
 type
-  { What 'nik manifest' reports: the facts of the project. }
+  { What 'nik inspect manifest' reports: the facts of the project. }
   TManifestReporter = class(TReporter)
   public
     procedure Queried(const Facts: TManifestFacts); virtual; abstract;
@@ -269,16 +275,15 @@ var
   Flag: TFlagSpec;
 begin
   inherited Create('manifest', 'Show the resolved project settings of nik.yaml');
-  Group := 'Project commands';
   Description := 'Reads and resolves `nik.yaml` like `nik build` and shows the result: kind and name, ' +
     'the profiles, and for the chosen profile the Free Pascal version, target, entry and whether its SDK is ' +
     'installed. It never compiles and never downloads or installs an SDK, so editors such as Nikrun for ' +
     'VS Code can ask it at any time.';
   Examples :=
     '```'#10 +
-    'nik manifest'#10 +
-    'nik manifest --json'#10 +
-    'nik manifest --json --profile release --manifest ../app'#10 +
+    'nik inspect manifest'#10 +
+    'nik inspect manifest --json'#10 +
+    'nik inspect manifest --json --profile release --manifest ../app'#10 +
     '```';
   Flag := StringFlag('profile', 'p', 'name', 'Resolve nik.yaml with the named profile');
   Flag.Default := 'debug';
@@ -300,6 +305,23 @@ begin
   (Reporter as TManifestReporter).Queried(
     QueryManifestFacts(Context.FlagString('manifest'), Context.FlagString('profile')));
   Result := 0;
+end;
+
+{ TInspectCommand }
+
+constructor TInspectCommand.Create;
+begin
+  inherited Create('inspect', 'Inspect project configuration and source code without compiling');
+  Group := 'Project commands';
+  Description := 'Read-only inspection of `nik.yaml` and project sources for editors, scripts and AI agents. ' +
+    'Never compiles and never downloads or installs an SDK.';
+  Examples :=
+    '```'#10 +
+    'nik inspect manifest'#10 +
+    'nik inspect manifest --json'#10 +
+    'nik inspect manifest --json --profile release --manifest ../app'#10 +
+    '```';
+  AddCommand(TManifestCommand.Create);
 end;
 
 end.

@@ -27,7 +27,7 @@ uses
   nik.cmd.run,
   nik.cmd.tests,
   nik.cmd.clean,
-  nik.cmd.manifest,
+  nik.cmd.inspect,
   nik.cmd.lsp,
   nik.cmd.dap;
 
@@ -165,7 +165,7 @@ begin
   Result.AddCommand(TRunCommand.Create);
   Result.AddCommand(TTestCommand.Create);
   Result.AddCommand(TCleanCommand.Create);
-  Result.AddCommand(TManifestCommand.Create);
+  Result.AddCommand(TInspectCommand.Create);
   Result.AddCommand(TPkgCommand.Create);
   Result.AddCommand(TSdkCommand.Create);
   Result.AddCommand(TLspCommand.Create);

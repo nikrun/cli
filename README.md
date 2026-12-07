@@ -108,7 +108,7 @@ nik build --locked --offline     # Hermetic CI/offline build using only local SD
 nik build --clean --json         # Clean checkout cache and emit structured JSON diagnostics
 nik run -- --port 8080           # Build and start the program, passing arguments after --
 nik test                         # Compile and run the fpcunit test units (*.test.pas) with a leak check
-nik manifest --json -p release   # Resolved nik.yaml facts (profiles, FPC, target, entry, SDK) without compiling or installing
+nik inspect manifest --json -p release   # Resolved nik.yaml facts (profiles, FPC, target, entry, SDK) without compiling or installing
 
 # Inspect, fetch & update decentralized URL/path dependencies (declared in nik.yaml)
 nik pkg info https://github.com/nikrun/cli  # Inspect SemVer tags & HEAD commit of any Git URL
