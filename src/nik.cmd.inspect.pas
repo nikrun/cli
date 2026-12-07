@@ -3,7 +3,8 @@ unit nik.cmd.inspect;
 {$mode objfpc}{$H+}
 
 { 'nik inspect': read-only inspection of project configuration and source code without compiling.
-  Subcommands: 'nik inspect manifest', 'nik inspect schema', 'nik inspect outline', 'nik inspect unit'. }
+  Subcommands: 'nik inspect manifest', 'nik inspect schema', 'nik inspect outline', 'nik inspect unit',
+  'nik inspect symbol'. }
 
 interface
 
@@ -12,25 +13,7 @@ uses
 
 type
   { What 'nik inspect manifest' reports. Empty strings stand for values that do not exist (JSON null). }
-  TManifestFacts = record
-    ManifestPath: string;
-    ProjectDir: string;
-    Kind: string;
-    Name: string;
-    { debug and release first, then the profiles of nik.yaml in file order, each name once. }
-    Profiles: TStringArray;
-    ActiveProfile: string;
-    { toolchain.fpc after the overlays; '' when nik.yaml names none (a package may omit it). }
-    FpcVersion: string;
-    { The target the build compiles for: the installed SDK's, else toolchain.target or the host. }
-    TargetTriplet: string;
-    { The target nik installs SDKs for on this machine. }
-    HostTriplet: string;
-    { Absolute path of the entry; '' for a package or a manifest without entry. }
-    EntryPath: string;
-    SdkInstalled: Boolean;
-    SdkId: string;
-  end;
+  TManifestFacts = nik.inspect.TManifestFacts;
 
 { Finds nik.yaml (ManifestOverride or upwards from the current directory, like 'nik build'), resolves it for
   ProfileName and looks up the installed SDK the build would use. Raises ENikError for a missing or invalid
@@ -60,6 +43,12 @@ function InspectUnitToJson(const UnitRes: TInspectUnitResult; IncludeSource: Boo
 
 { The human-readable summary of a resolved unit's interface, uses and optional symbols. }
 function FormatInspectUnit(const UnitRes: TInspectUnitResult; IncludeSource, IncludeOutline: Boolean): string;
+
+{ The JSON result of 'nik inspect symbol <query> --json'; the caller frees it. }
+function InspectSymbolToJson(const SymRes: TInspectSymbolResult): TJSONObject;
+
+{ The human-readable summary of matched symbols with signatures and PasDoc comments. }
+function FormatInspectSymbol(const SymRes: TInspectSymbolResult): string;
 
 type
   { 'nik inspect manifest': the resolved facts of nik.yaml, as text or JSON. }
@@ -98,7 +87,16 @@ type
     constructor Create;
   end;
 
-  { Parent command grouping read-only inspection subcommands (manifest, schema, outline, unit). }
+  { 'nik inspect symbol': search symbols with signatures and PasDoc documentation. }
+  TSymbolCommand = class(TReportingCommand)
+  protected
+    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
+
+  { Parent command grouping read-only inspection subcommands (manifest, schema, outline, unit, symbol). }
   TInspectCommand = class(TCommand)
   public
     constructor Create;
@@ -110,137 +108,14 @@ uses
   nik.types, nik.term, nik.cli, nik.paths, nik.platform, nik.manifest.types, nik.manifest.kind,
   nik.manifest.schema, nik.manifest.io, nik.manifest.resolve, nik.project, nik.pkg.lock;
 
-const
-  BuiltInProfiles: array[0..1] of string = ('debug', 'release');
-
-function ListProfiles(const Manifest: TParsedManifest): TStringArray;
-var
-  I, J: Integer;
-  Known: Boolean;
-begin
-  Result := nil;
-  SetLength(Result, Length(BuiltInProfiles));
-  for I := 0 to High(BuiltInProfiles) do
-    Result[I] := BuiltInProfiles[I];
-  for I := 0 to High(Manifest.Profiles) do
-  begin
-    Known := False;
-    for J := 0 to High(Result) do
-      if SameText(Result[J], Manifest.Profiles[I].Name) then
-        Known := True;
-    if not Known then
-    begin
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := Manifest.Profiles[I].Name;
-    end;
-  end;
-end;
-
-{ The SDK pins of nik.lock; a broken nik.lock pins nothing here (nik build and nik pkg report it). }
-function LoadPins(const ProjectDir: string): TSdkPinArray;
-begin
-  try
-    Result := LoadLockFile(ProjectDir).Toolchain;
-  except
-    on ENikError do
-      Result := nil;
-  end;
-end;
-
-{ The installed SDK 'nik build --offline' would use; False when none fits. Never downloads anything. }
-function TryFindBuildSdk(const FpcVersion, TargetSpec: string; const Pins: TSdkPinArray;
-  out Sdk: TInstalledSdk): Boolean;
-var
-  AutoInstalled: Boolean;
-begin
-  Sdk := Default(TInstalledSdk);
-  try
-    // Without auto-install and offline the lookup only reads the installed SDKs and raises when none fits.
-    Sdk := ResolveProjectSdk(FpcVersion, TargetSpec, False, True, True, False, Pins, AutoInstalled);
-    Result := True;
-  except
-    on ENikError do
-      Result := False;
-  end;
-end;
-
 function QueryManifestFacts(const ManifestOverride, ProfileName: string): TManifestFacts;
-var
-  Parsed: TParsedManifest;
-  Resolved: TResolvedManifest;
-  TargetCpu, TargetOs: string;
-  Sdk: TInstalledSdk;
 begin
-  Result := Default(TManifestFacts);
-  Parsed := LoadManifestFile(FindManifestFile(ManifestOverride));
-  Result.HostTriplet := GetHostTriplet;
-
-  // First pass for the toolchain, as in 'nik build'; it also rejects an unknown profile. Unlike the build,
-  // a missing entry or toolchain.fpc is reported as a fact, not as an error.
-  SplitTripletSpec(ResolveEffectiveTargetSpec(Parsed, ProfileName, False), TargetCpu, TargetOs);
-  Resolved := ResolveManifestConfig(Parsed, ProfileName, TargetCpu, TargetOs, False, False, False);
-
-  Result.FpcVersion := Trim(Resolved.FpcSpec);
-  if (Result.FpcVersion <> '') and
-     TryFindBuildSdk(Result.FpcVersion, Resolved.TargetSpec, LoadPins(Parsed.ProjectDir), Sdk) then
-  begin
-    Result.SdkInstalled := True;
-    Result.SdkId := Sdk.Manifest.SdkId;
-    Result.TargetTriplet := LowerCase(Sdk.Manifest.TargetTriplet);
-  end
-  else if SameText(Resolved.TargetSpec, 'native') then
-    Result.TargetTriplet := Result.HostTriplet
-  else
-    Result.TargetTriplet := LowerCase(Resolved.TargetSpec);
-
-  // Second pass for the exact target, so that its 'targets' overlays apply as in the build.
-  SplitTripletSpec(Result.TargetTriplet, TargetCpu, TargetOs);
-  Resolved := ResolveManifestConfig(Parsed, ProfileName, TargetCpu, TargetOs, False, False, False);
-
-  Result.ManifestPath := Resolved.ManifestPath;
-  Result.ProjectDir := Resolved.ProjectDir;
-  Result.Kind := ArtifactKindOf(Resolved.Kind).Name;
-  Result.Name := Resolved.ProjectName;
-  Result.Profiles := ListProfiles(Parsed);
-  Result.ActiveProfile := Resolved.ProfileName;
-  if Trim(Resolved.Entry) <> '' then
-    Result.EntryPath := ResolveRelativePath(Resolved.ProjectDir, Resolved.Entry);
-end;
-
-function StringOrNull(const Value: string): TJSONData;
-begin
-  if Value = '' then
-    Result := TJSONNull.Create
-  else
-    Result := TJSONString.Create(Value);
+  Result := nik.inspect.QueryManifestFacts(ManifestOverride, ProfileName);
 end;
 
 function ManifestFactsToJson(const Facts: TManifestFacts): TJSONObject;
-var
-  Profiles: TJSONArray;
-  Resolved: TJSONObject;
-  I: Integer;
 begin
-  Result := TJSONObject.Create;
-  Result.Add('success', True);
-  Result.Add('manifestPath', Facts.ManifestPath);
-  Result.Add('projectDir', Facts.ProjectDir);
-  Result.Add('kind', Facts.Kind);
-  Result.Add('name', Facts.Name);
-  Profiles := TJSONArray.Create;
-  for I := 0 to High(Facts.Profiles) do
-    Profiles.Add(Facts.Profiles[I]);
-  Result.Add('profiles', Profiles);
-  Result.Add('activeProfile', Facts.ActiveProfile);
-
-  Resolved := TJSONObject.Create;
-  Resolved.Add('fpcVersion', StringOrNull(Facts.FpcVersion));
-  Resolved.Add('targetTriplet', Facts.TargetTriplet);
-  Resolved.Add('hostTriplet', Facts.HostTriplet);
-  Resolved.Add('entryPath', StringOrNull(Facts.EntryPath));
-  Resolved.Add('sdkInstalled', Facts.SdkInstalled);
-  Resolved.Add('sdkId', StringOrNull(Facts.SdkId));
-  Result.Add('resolved', Resolved);
+  Result := nik.inspect.ManifestFactsToJson(Facts);
 end;
 
 function ValueOr(const Value, Missing: string): string;
@@ -354,172 +229,9 @@ end;
 
 { TSchemaCommand & helpers }
 
-type
-  TSchemaSectionEntry = record
-    Name: string;
-    Description: string;
-    FieldPrefix: string;
-    UseScope: Boolean;
-    Scope: TManifestScope;
-    CheckPackageAllowed: Boolean;
-  end;
-  TSchemaSectionEntryArray = array of TSchemaSectionEntry;
-
-function SchemaSections: TSchemaSectionEntryArray;
-
-  procedure AddSection(const Name, Description, FieldPrefix: string; UseScope: Boolean;
-    Scope: TManifestScope; CheckPackageAllowed: Boolean);
-  var
-    N: Integer;
-  begin
-    N := Length(Result);
-    SetLength(Result, N + 1);
-    Result[N].Name := Name;
-    Result[N].Description := Description;
-    Result[N].FieldPrefix := FieldPrefix;
-    Result[N].UseScope := UseScope;
-    Result[N].Scope := Scope;
-    Result[N].CheckPackageAllowed := CheckPackageAllowed;
-  end;
-
-begin
-  Result := nil;
-  AddSection('root', 'Top-level keys of nik.yaml (choose one of program, library, or package)',
-    'root', True, msDocRoot, False);
-  AddSection('artifact', 'Metadata and sections below program, library, or package',
-    'artifact', True, msArtifact, True);
-  AddSection('toolchain', 'Free Pascal SDK version and target triplet selection',
-    'toolchain', True, msToolchain, False);
-  AddSection('build', 'Compiler dialect, search paths, defines, checks, warnings and optimization',
-    'build', True, msBuild, False);
-  AddSection('warnings', 'Compiler warning, hint, note and message suppression settings (build.warnings)',
-    'warnings', True, msWarnings, False);
-  AddSection('dependencies', 'Mapping keys below dependencies.<alias> (paths, URLs, constraints)',
-    'dependencies', True, msDependency, False);
-  AddSection('test', 'Test build overlay (test.*); tests are auto-discovered',
-    'test', True, msTest, False);
-  AddSection('targets', 'Platform selectors below targets.<selector>',
-    'targets', True, msTargets, False);
-  AddSection('profiles', 'Built-in profiles below profiles.<name> (custom names are also allowed)',
-    'profiles', False, msDocRoot, False);
-  AddSection('overlay', 'Keys allowed inside targets.<selector> and profiles.<name>',
-    'overlay', True, msSubOverlay, True);
-  AddSection('windows', 'Windows icon, version properties and application manifest (windows.*)',
-    'windows', True, msWindows, False);
-  AddSection('windows.info', 'Windows VERSIONINFO string properties (windows.info.*)',
-    'windows.info', True, msWindowsInfo, False);
-  AddSection('windows.manifest', 'Embedded Windows application manifest settings (windows.manifest.*)',
-    'windows.manifest', True, msWindowsManifest, False);
-end;
-
-function SelectSchemaSections(const SectionFilter: string): TSchemaSectionEntryArray;
-var
-  All: TSchemaSectionEntryArray;
-  Wanted, ValidNames: string;
-  I: Integer;
-begin
-  All := SchemaSections;
-  Wanted := Trim(SectionFilter);
-  if Wanted = '' then
-    Exit(All);
-
-  ValidNames := '';
-  for I := 0 to High(All) do
-  begin
-    if I > 0 then
-      ValidNames := ValidNames + ', ';
-    ValidNames := ValidNames + All[I].Name;
-    if SameText(All[I].Name, Wanted) then
-    begin
-      Result := nil;
-      SetLength(Result, 1);
-      Result[0] := All[I];
-      Exit;
-    end;
-  end;
-
-  raise ENikError.CreateFmt('Unknown schema section ''%s'' (available: %s).', [Wanted, ValidNames]);
-end;
-
-function KeysForSchemaSection(const Section: TSchemaSectionEntry): TManifestKeySpecArray;
-begin
-  if Section.UseScope then
-    Result := ManifestScopeKeySpecs(Section.Scope)
-  else
-    Result := ManifestBuiltInProfileSpecs;
-end;
-
 function ManifestSchemaToJson(const SectionFilter: string): TJSONObject;
-var
-  Selected: TSchemaSectionEntryArray;
-  SectionsArr, KeysArr, ValuesArr, DisallowedArr: TJSONArray;
-  SecObj, KeyObj, ValObj: TJSONObject;
-  Keys: TManifestKeySpecArray;
-  Enums: TManifestEnumSpecArray;
-  I, J, K: Integer;
-  FieldPath: string;
 begin
-  Selected := SelectSchemaSections(SectionFilter);
-  Result := TJSONObject.Create;
-  try
-    Result.Add('success', True);
-    Result.Add('schemaVersion', 1);
-    SectionsArr := TJSONArray.Create;
-    for I := 0 to High(Selected) do
-    begin
-      SecObj := TJSONObject.Create;
-      SecObj.Add('name', Selected[I].Name);
-      SecObj.Add('description', Selected[I].Description);
-      KeysArr := TJSONArray.Create;
-      Keys := KeysForSchemaSection(Selected[I]);
-      for J := 0 to High(Keys) do
-      begin
-        KeyObj := TJSONObject.Create;
-        KeyObj.Add('name', Keys[J].Name);
-        KeyObj.Add('kind', ManifestValueKindName(Keys[J].ValueKind));
-        KeyObj.Add('type', Keys[J].TypeLabel);
-        KeyObj.Add('summary', Keys[J].Summary);
-        if Keys[J].DefaultLabel <> '' then
-          KeyObj.Add('default', Keys[J].DefaultLabel);
-        if Keys[J].FpcFlagLabel <> '' then
-          KeyObj.Add('fpcFlag', Keys[J].FpcFlagLabel);
-        if Keys[J].DetailsMarkdown <> '' then
-          KeyObj.Add('details', Keys[J].DetailsMarkdown);
-        if Selected[I].CheckPackageAllowed and (not TPackageKind.AllowsKey(Keys[J].Name)) then
-        begin
-          DisallowedArr := TJSONArray.Create;
-          DisallowedArr.Add(TPackageKind.Name);
-          KeyObj.Add('disallowedOn', DisallowedArr);
-        end;
-
-        FieldPath := Selected[I].FieldPrefix + '.' + Keys[J].Name;
-        if IsAdditiveManifestListField(FieldPath) then
-          KeyObj.Add('additive', True);
-
-        Enums := ManifestFieldEnumSpecs(FieldPath, False);
-        if Length(Enums) > 0 then
-        begin
-          ValuesArr := TJSONArray.Create;
-          for K := 0 to High(Enums) do
-          begin
-            ValObj := TJSONObject.Create;
-            ValObj.Add('value', Enums[K].Value);
-            ValObj.Add('detail', Enums[K].Detail);
-            ValObj.Add('description', Enums[K].Documentation);
-            ValuesArr.Add(ValObj);
-          end;
-          KeyObj.Add('values', ValuesArr);
-        end;
-        KeysArr.Add(KeyObj);
-      end;
-      SecObj.Add('keys', KeysArr);
-      SectionsArr.Add(SecObj);
-    end;
-    Result.Add('sections', SectionsArr);
-  except
-    Result.Free;
-    raise;
-  end;
+  Result := nik.inspect.ManifestSchemaToJson(SectionFilter);
 end;
 
 function FormatManifestSchema(const SectionFilter: string): string;
@@ -653,82 +365,9 @@ end;
 
 { Inspect outline formatting & reporting }
 
-function PosObj(Line, Col: Integer): TJSONObject;
-begin
-  Result := TJSONObject.Create;
-  Result.Add('line', Line);
-  Result.Add('column', Col);
-end;
-
-function SymbolsToJsonArray(const Symbols: TInspectSymbolArray): TJSONArray;
-var
-  SymObj, RangeObj: TJSONObject;
-  ChildrenArr: TJSONArray;
-  NodeChildren: array of TJSONArray;
-  I, ParentIdx: Integer;
-begin
-  Result := TJSONArray.Create;
-  SetLength(NodeChildren, Length(Symbols));
-  for I := 0 to High(Symbols) do
-  begin
-    SymObj := TJSONObject.Create;
-    SymObj.Add('name', Symbols[I].Name);
-    SymObj.Add('kind', Symbols[I].Kind);
-    SymObj.Add('detail', StringOrNull(Symbols[I].Detail));
-    SymObj.Add('section', StringOrNull(Symbols[I].Section));
-
-    RangeObj := TJSONObject.Create;
-    RangeObj.Add('start', PosObj(Symbols[I].StartLine, Symbols[I].StartColumn));
-    RangeObj.Add('end', PosObj(Symbols[I].EndLine, Symbols[I].EndColumn));
-    SymObj.Add('range', RangeObj);
-    SymObj.Add('selection', PosObj(Symbols[I].SelectionLine, Symbols[I].SelectionColumn));
-
-    ChildrenArr := TJSONArray.Create;
-    SymObj.Add('children', ChildrenArr);
-    NodeChildren[I] := ChildrenArr;
-
-    ParentIdx := Symbols[I].ParentIndex;
-    if (ParentIdx >= 0) and (ParentIdx < I) then
-      NodeChildren[ParentIdx].Add(SymObj)
-    else
-      Result.Add(SymObj);
-  end;
-end;
-
 function InspectOutlineToJson(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): TJSONObject;
-var
-  UsesObj: TJSONObject;
-  IfaceArr, ImplArr: TJSONArray;
-  I: Integer;
 begin
-  Result := TJSONObject.Create;
-  try
-    Result.Add('success', True);
-    Result.Add('schemaVersion', 1);
-    Result.Add('file', Outline.FilePath);
-    Result.Add('moduleKind', Outline.ModuleKind);
-    Result.Add('moduleName', Outline.ModuleName);
-    Result.Add('manifestPath', StringOrNull(Outline.ManifestPath));
-    Result.Add('profile', StringOrNull(Outline.Profile));
-    Result.Add('interfaceOnly', InterfaceOnly);
-    Result.Add('workspaceReady', Outline.WorkspaceReady);
-
-    UsesObj := TJSONObject.Create;
-    IfaceArr := TJSONArray.Create;
-    for I := 0 to High(Outline.InterfaceUses) do
-      IfaceArr.Add(Outline.InterfaceUses[I]);
-    ImplArr := TJSONArray.Create;
-    for I := 0 to High(Outline.ImplementationUses) do
-      ImplArr.Add(Outline.ImplementationUses[I]);
-    UsesObj.Add('interface', IfaceArr);
-    UsesObj.Add('implementation', ImplArr);
-    Result.Add('uses', UsesObj);
-
-    Result.Add('symbols', SymbolsToJsonArray(Outline.Symbols));
-  except
-    Result.Free;
-    raise;
-  end;
+  Result := nik.inspect.InspectOutlineToJson(Outline, InterfaceOnly);
 end;
 
 function JoinCommaStrings(const Items: TStringArray): string;
@@ -900,41 +539,8 @@ end;
 { Inspect unit formatting & reporting }
 
 function InspectUnitToJson(const UnitRes: TInspectUnitResult; IncludeSource: Boolean): TJSONObject;
-var
-  UsesArr: TJSONArray;
-  IfaceObj: TJSONObject;
-  I: Integer;
 begin
-  Result := TJSONObject.Create;
-  try
-    Result.Add('success', True);
-    Result.Add('schemaVersion', 1);
-    Result.Add('unit', UnitRes.UnitName);
-    Result.Add('origin', UnitRes.Origin);
-    Result.Add('packageName', StringOrNull(UnitRes.PackageName));
-    Result.Add('file', UnitRes.FilePath);
-    Result.Add('manifestPath', StringOrNull(UnitRes.ManifestPath));
-    Result.Add('profile', StringOrNull(UnitRes.Profile));
-
-    UsesArr := TJSONArray.Create;
-    for I := 0 to High(UnitRes.UsesUnits) do
-      UsesArr.Add(UnitRes.UsesUnits[I]);
-    Result.Add('uses', UsesArr);
-
-    IfaceObj := TJSONObject.Create;
-    IfaceObj.Add('startLine', UnitRes.InterfaceStartLine);
-    IfaceObj.Add('endLine', UnitRes.InterfaceEndLine);
-    if IncludeSource then
-      IfaceObj.Add('source', StringOrNull(UnitRes.InterfaceSource))
-    else
-      IfaceObj.Add('source', TJSONNull.Create);
-    Result.Add('interface', IfaceObj);
-
-    Result.Add('symbols', SymbolsToJsonArray(UnitRes.Symbols));
-  except
-    Result.Free;
-    raise;
-  end;
+  Result := nik.inspect.InspectUnitToJson(UnitRes, IncludeSource);
 end;
 
 function FormatInspectUnit(const UnitRes: TInspectUnitResult; IncludeSource, IncludeOutline: Boolean): string;
@@ -1061,6 +667,182 @@ begin
   Result := 0;
 end;
 
+{ Inspect symbol formatting & reporting }
+
+function InspectSymbolToJson(const SymRes: TInspectSymbolResult): TJSONObject;
+begin
+  Result := nik.inspect.InspectSymbolToJson(SymRes);
+end;
+
+function FormatInspectSymbol(const SymRes: TInspectSymbolResult): string;
+var
+  I, LineIdx: Integer;
+  Qualified, OriginMeta, Header: string;
+  DocLines: TStringArray;
+  M: TInspectSymbolMatch;
+begin
+  if Length(SymRes.Matches) = 0 then
+    Exit('No symbols matched "' + SymRes.Query + '" in scope ' + SymRes.EffectiveScope + '.');
+
+  Header := Format('Matches for "%s" (scope: %s, %d match(es)',
+    [SymRes.Query, SymRes.EffectiveScope, Length(SymRes.Matches)]);
+  if SymRes.Truncated then
+    Header := Header + Format(', truncated at %d)', [SymRes.Limit])
+  else
+    Header := Header + ')';
+  Result := Header;
+
+  for I := 0 to High(SymRes.Matches) do
+  begin
+    M := SymRes.Matches[I];
+    if M.Container <> '' then
+      Qualified := M.UnitName + '.' + M.Container + '.' + M.Name
+    else
+      Qualified := M.UnitName + '.' + M.Name;
+
+    OriginMeta := M.Kind + ', ' + M.Origin;
+    if M.PackageName <> '' then
+      OriginMeta := OriginMeta + ': ' + M.PackageName;
+    if M.Section <> '' then
+      OriginMeta := OriginMeta + ', ' + M.Section;
+
+    Result := Result + LineEnding + LineEnding +
+      Qualified + ' [' + OriginMeta + ']' + LineEnding +
+      Format('  %s:%d:%d', [M.FilePath, M.Line, M.Column]);
+    if M.Signature <> '' then
+      Result := Result + LineEnding + '  ' + M.Signature;
+    if M.Doc <> '' then
+    begin
+      DocLines := nil;
+      LineIdx := 1;
+      { Split multi-line PasDoc text on #10 cleanly. }
+      while LineIdx <= Length(M.Doc) do
+      begin
+        SetLength(DocLines, Length(DocLines) + 1);
+        DocLines[High(DocLines)] := '';
+        while (LineIdx <= Length(M.Doc)) and (M.Doc[LineIdx] <> #10) do
+        begin
+          if M.Doc[LineIdx] <> #13 then
+            DocLines[High(DocLines)] := DocLines[High(DocLines)] + M.Doc[LineIdx];
+          Inc(LineIdx);
+        end;
+        Inc(LineIdx);
+      end;
+      for LineIdx := 0 to High(DocLines) do
+        if DocLines[LineIdx] <> '' then
+          Result := Result + LineEnding + '  /// ' + DocLines[LineIdx];
+    end;
+  end;
+end;
+
+type
+  { What 'nik inspect symbol' reports. }
+  TSymbolReporter = class(TReporter)
+  public
+    procedure Queried(const SymRes: TInspectSymbolResult); virtual; abstract;
+  end;
+
+  TSymbolTextReporter = class(TSymbolReporter)
+  public
+    procedure Queried(const SymRes: TInspectSymbolResult); override;
+  end;
+
+  TSymbolJsonReporter = class(TSymbolReporter)
+  public
+    function IsJson: Boolean; override;
+    procedure Queried(const SymRes: TInspectSymbolResult); override;
+  end;
+
+procedure TSymbolTextReporter.Queried(const SymRes: TInspectSymbolResult);
+begin
+  Context.WriteLine(FormatInspectSymbol(SymRes));
+end;
+
+function TSymbolJsonReporter.IsJson: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TSymbolJsonReporter.Queried(const SymRes: TInspectSymbolResult);
+var
+  Root: TJSONObject;
+begin
+  Root := InspectSymbolToJson(SymRes);
+  try
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
+{ TSymbolCommand }
+
+constructor TSymbolCommand.Create;
+var
+  Flag: TFlagSpec;
+begin
+  inherited Create('symbol', 'Search Pascal symbols with full signatures and PasDoc comments');
+  Description := 'Searches Pascal symbols across the project, dependencies or pinned Free Pascal SDK without ' +
+    'compiling, returning declaration coordinates, full Pascal signatures and PasDoc comments.';
+  Examples :=
+    '```'#10 +
+    'nik inspect symbol QueryManifestFacts --json'#10 +
+    'nik inspect symbol TJSONObject.FindPath --unit fpjson --json'#10 +
+    'nik inspect symbol fpjson.TJSONObject --exact --json'#10 +
+    'nik inspect symbol FormatDateTime --scope sdk --json'#10 +
+    '```';
+  AddArgument('query', 'Symbol name, TClass.Method, or Unit.Symbol', True, False);
+  AddFlag(StringFlag('unit', 'u', 'name', 'Search only inside the named Pascal unit'));
+  Flag := StringFlag('scope', 's', 'name', 'Search scope: project, deps, sdk, or all');
+  Flag.Default := 'project';
+  AddFlag(Flag);
+  AddFlag(BoolFlag('exact', #0, 'Match symbol names exactly (case-insensitive)'));
+  Flag := StringFlag('limit', 'n', 'count', 'Maximum number of matches to return');
+  Flag.Default := '25';
+  AddFlag(Flag);
+  AddFlag(BoolFlag('all-sections', #0, 'Include implementation-section symbols in addition to interface symbols'));
+  Flag := StringFlag('profile', 'p', 'name', 'Resolve nik.yaml with the named profile');
+  Flag.Default := 'debug';
+  AddFlag(Flag);
+  AddFlag(ManifestFlag);
+  AddFlag(BoolFlag('test', #0, 'Include test unitPaths and test dependencies when searching'));
+  AddFlag(JsonFlag);
+end;
+
+function TSymbolCommand.CreateReporter(Context: TCommandContext): TReporter;
+begin
+  if JsonRequested(Context) then
+    Result := TSymbolJsonReporter.Create
+  else
+    Result := TSymbolTextReporter.Create;
+end;
+
+function TSymbolCommand.Execute(Context: TCommandContext): Integer;
+var
+  LimitStr: string;
+  LimitVal, ErrCode: Integer;
+  SymRes: TInspectSymbolResult;
+begin
+  LimitStr := Trim(Context.FlagString('limit'));
+  System.Val(LimitStr, LimitVal, ErrCode);
+  if (ErrCode <> 0) or (LimitVal <= 0) then
+    raise ENikError.CreateFmt('Invalid --limit value ''%s'' (expected a positive integer).', [LimitStr]);
+
+  SymRes := InspectSymbol(
+    Context.Args[0],
+    Context.FlagString('unit'),
+    Context.FlagString('scope'),
+    Context.FlagString('manifest'),
+    Context.FlagString('profile'),
+    Context.FlagBool('test'),
+    Context.FlagBool('exact'),
+    Context.FlagBool('all-sections'),
+    LimitVal
+  );
+  (Reporter as TSymbolReporter).Queried(SymRes);
+  Result := 0;
+end;
+
 { TInspectCommand }
 
 constructor TInspectCommand.Create;
@@ -1078,11 +860,13 @@ begin
     'nik inspect schema --section build --json'#10 +
     'nik inspect outline src/app.pas --interface-only --json'#10 +
     'nik inspect unit SysUtils --no-source --outline --json'#10 +
+    'nik inspect symbol TJSONObject.FindPath --unit fpjson --json'#10 +
     '```';
   AddCommand(TManifestCommand.Create);
   AddCommand(TSchemaCommand.Create);
   AddCommand(TOutlineCommand.Create);
   AddCommand(TUnitCommand.Create);
+  AddCommand(TSymbolCommand.Create);
 end;
 
 end.

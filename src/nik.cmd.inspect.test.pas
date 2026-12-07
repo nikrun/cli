@@ -95,6 +95,23 @@ type
     procedure TestMissingUnitError;
   end;
 
+  TSymbolCommandTests = class(TTestCase)
+  private
+    FRoot: string;
+    FHome: string;
+    FProject: string;
+    function RunCommand(const Args: array of string; out Output: string): Integer;
+    function RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestCommandAndFlags;
+    procedure TestJsonOutputAndEmptyMatches;
+    procedure TestHumanOutput;
+    procedure TestInvalidScopeAndLimitErrors;
+  end;
+
 implementation
 
 uses
@@ -1174,9 +1191,207 @@ begin
   end;
 end;
 
+{ TSymbolCommandTests }
+
+procedure TSymbolCommandTests.SetUp;
+begin
+  FRoot := UniqueTempDir('nik-cmd-symbol-test');
+  FHome := JoinPath(FRoot, 'home');
+  FProject := JoinPath(FRoot, 'proj');
+  SetNikrunHomeOverride(FHome);
+  EnsureDirExists(JoinPath(FProject, 'src'));
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'),
+    'library:' + LineEnding +
+    '  name: demo' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src]' + LineEnding);
+  WriteFileTextUtf8(JoinPath(FProject, 'src/Symbol.Demo.pas'),
+    'unit Symbol.Demo;' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TWidget = class' + LineEnding +
+    '    { Renders the widget. }' + LineEnding +
+    '    procedure Render(Width: Integer);' + LineEnding +
+    '  end;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure TWidget.Render(Width: Integer); begin end;' + LineEnding +
+    'end.' + LineEnding);
+end;
+
+procedure TSymbolCommandTests.TearDown;
+begin
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+function TSymbolCommandTests.RunCommand(const Args: array of string; out Output: string): Integer;
+var
+  Root: TCommand;
+  Parsed: TParseResult;
+  Sink: TBufferSink;
+  SinkRef: ICliSink;
+  Context: TCommandContext;
+  Options: TRenderOptions;
+begin
+  Output := '';
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TInspectCommand.Create);
+    Parsed := ParseArgs(Root, Args);
+    try
+      AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      Sink := TBufferSink.Create;
+      SinkRef := Sink;
+      Options := Default(TRenderOptions);
+      Options.Width := 80;
+      Context := TCommandContext.Create(Parsed, SinkRef, PlainTheme, Options);
+      try
+        Result := Parsed.Command.Handler(Context);
+        Output := Sink.Output;
+      finally
+        Context.Free;
+      end;
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+function TSymbolCommandTests.RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+var
+  Output: string;
+  ParsedJson: TJSONData;
+begin
+  ExitCode := RunCommand(Args, Output);
+  ParsedJson := GetJSON(Output);
+  AssertNotNull('valid JSON output', ParsedJson);
+  AssertTrue('a JSON object: ' + Output, ParsedJson is TJSONObject);
+  Result := TJSONObject(ParsedJson);
+end;
+
+procedure TSymbolCommandTests.TestCommandAndFlags;
+var
+  Root, InspectCmd, SymCmd: TCommand;
+  Flag: TFlagSpec;
+  Parsed: TParseResult;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TInspectCommand.Create);
+    InspectCmd := Root.FindChild('inspect');
+    AssertNotNull('inspect command', InspectCmd);
+    SymCmd := InspectCmd.FindChild('symbol');
+    AssertNotNull('symbol subcommand', SymCmd);
+    AssertTrue('unit flag', SymCmd.FindFlag('unit', Flag));
+    AssertTrue('unit short flag', SymCmd.FindShortFlag('u', Flag));
+    AssertTrue('scope flag', SymCmd.FindFlag('scope', Flag));
+    AssertTrue('scope short flag', SymCmd.FindShortFlag('s', Flag));
+    AssertTrue('exact flag', SymCmd.FindFlag('exact', Flag));
+    AssertTrue('limit flag', SymCmd.FindFlag('limit', Flag));
+    AssertTrue('limit short flag', SymCmd.FindShortFlag('n', Flag));
+    AssertTrue('all-sections flag', SymCmd.FindFlag('all-sections', Flag));
+    AssertTrue('profile flag', SymCmd.FindFlag('profile', Flag));
+    AssertTrue('manifest flag', SymCmd.FindFlag('manifest', Flag));
+    AssertTrue('test flag', SymCmd.FindFlag('test', Flag));
+    AssertTrue('json flag', SymCmd.FindFlag('json', Flag));
+
+    Parsed := ParseArgs(Root, ['inspect', 'symbol']);
+    try
+      AssertTrue('missing query fails', Parsed.Error <> peNone);
+    finally
+      Parsed.Free;
+    end;
+
+    Parsed := ParseArgs(Root, ['inspect', 'symbol', 'Render']);
+    try
+      AssertTrue('query parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertEquals('project', Parsed.GetString('scope'));
+      AssertEquals('25', Parsed.GetString('limit'));
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TSymbolCommandTests.TestJsonOutputAndEmptyMatches;
+var
+  Root, MatchObj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Root := RunJson(['inspect', 'symbol', 'TWidget.Render', '-m', FProject, '--exact', '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Root.Booleans['success']);
+    AssertEquals(1, Root.Integers['schemaVersion']);
+    AssertEquals('project', Root.Strings['scope']);
+    AssertEquals(1, Root.Arrays['matches'].Count);
+    MatchObj := Root.Arrays['matches'].Objects[0];
+    AssertEquals('Render', MatchObj.Strings['name']);
+    AssertEquals('TWidget', MatchObj.Strings['container']);
+    AssertEquals('Symbol.Demo', MatchObj.Strings['unit']);
+    AssertEquals('project', MatchObj.Strings['origin']);
+    AssertEquals('method', MatchObj.Strings['kind']);
+    AssertTrue(MatchObj.Strings['signature'], Pos('procedure Render(Width: Integer);', MatchObj.Strings['signature']) > 0);
+    AssertTrue(MatchObj.Strings['doc'], Pos('Renders the widget.', MatchObj.Strings['doc']) > 0);
+  finally
+    Root.Free;
+  end;
+
+  Root := RunJson(['inspect', 'symbol', 'NeverFoundSymbolXYZ', '-m', FProject, '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Root.Booleans['success']);
+    AssertEquals(0, Root.Arrays['matches'].Count);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TSymbolCommandTests.TestHumanOutput;
+var
+  Output: string;
+begin
+  AssertEquals(0, RunCommand(['inspect', 'symbol', 'TWidget.Render', '-m', FProject], Output));
+  AssertTrue(Output, Pos('Symbol.Demo.TWidget.Render', Output) > 0);
+  AssertTrue(Output, Pos('procedure Render(Width: Integer);', Output) > 0);
+  AssertTrue(Output, Pos('Renders the widget.', Output) > 0);
+  AssertEquals('no JSON', 0, Pos('{', Output));
+end;
+
+procedure TSymbolCommandTests.TestInvalidScopeAndLimitErrors;
+var
+  Root: TJSONObject;
+  ExitCode: Integer;
+  Output: string;
+begin
+  Root := RunJson(['inspect', 'symbol', 'Render', '-m', FProject, '--scope', 'badscope', '--json'], ExitCode);
+  try
+    AssertEquals(1, ExitCode);
+    AssertFalse(Root.Booleans['success']);
+    AssertTrue(Root.Strings['error'], Pos('Unknown scope', Root.Strings['error']) > 0);
+  finally
+    Root.Free;
+  end;
+
+  try
+    RunCommand(['inspect', 'symbol', 'Render', '-m', FProject, '--limit', '0'], Output);
+    Fail('Expected ENikError for invalid limit');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('Invalid --limit value', E.Message) > 0);
+  end;
+end;
+
 initialization
   RegisterTest(TManifestCommandTests);
   RegisterTest(TSchemaCommandTests);
   RegisterTest(TOutlineCommandTests);
   RegisterTest(TUnitCommandTests);
+  RegisterTest(TSymbolCommandTests);
 end.

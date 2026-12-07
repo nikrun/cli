@@ -74,6 +74,12 @@ type
       const APos: TLspPosition): TLspSignatureHelp;
   end;
 
+{ Formats the Pascal declaration signature and extracts the PasDoc comment for the symbol declared at
+  1-based (Line, Column) in DeclFilePath, explored via MainFilePath (same as DeclFilePath, or the unit
+  that includes DeclFilePath via $I). Returns True when a signature was extracted. }
+function ExtractPascalSymbolSignatureAndDoc(const MainFilePath, DeclFilePath: string;
+  Line, Column: Integer; out Signature, DocComment: string): Boolean;
+
 implementation
 
 uses
@@ -1946,17 +1952,97 @@ begin
   end;
 end;
 
+function FormatSymbolDeclarationFromTool(DeclTool: TCodeTool; DeclBuf: TCodeBuffer;
+  DeclX, DeclY: Integer): string;
+var
+  DeclCaret: TCodeXYPosition;
+  CleanPos: Integer;
+  DeclNode: TCodeTreeNode;
+begin
+  Result := '';
+  if (DeclTool = nil) or (DeclBuf = nil) then
+    Exit;
+
+  DeclCaret.Code := DeclBuf;
+  DeclCaret.X := DeclX;
+  DeclCaret.Y := DeclY;
+  if DeclTool.CaretToCleanPos(DeclCaret, CleanPos) <> 0 then
+    Exit;
+
+  DeclNode := DeclTool.FindDeepestNodeAtPos(CleanPos, False);
+  while (DeclNode <> nil) and
+        not (DeclNode.Desc in [ctnProcedure, ctnProperty, ctnGlobalProperty,
+                               ctnTypeDefinition, ctnGenericType,
+                               ctnVarDefinition, ctnConstDefinition, ctnEnumIdentifier]) do
+    DeclNode := DeclNode.Parent;
+
+  if DeclNode = nil then
+    Exit;
+
+  case DeclNode.Desc of
+    ctnProcedure:
+      Result := FormatPascalDeclaration(DeclTool.ExtractProcHead(DeclNode,
+        [phpWithStart, phpWithVarModifiers, phpWithParameterNames,
+         phpWithDefaultValues, phpWithResultType]));
+    ctnProperty, ctnGlobalProperty:
+      Result := FormatPascalDeclaration('property ' + Trim(DeclTool.ExtractProperty(DeclNode,
+        [phpWithVarModifiers, phpWithParameterNames, phpWithResultType])));
+    ctnVarDefinition:
+      Result := FormatPascalDeclaration(
+        Trim(DeclTool.ExtractDefinitionName(DeclNode)) + ': ' +
+        Trim(DeclTool.ExtractDefinitionNodeType(DeclNode)) + ';'
+      );
+    ctnTypeDefinition, ctnGenericType:
+      Result := FormatTypeHoverDeclaration(DeclTool, DeclNode);
+    ctnConstDefinition:
+      Result := FormatPascalDeclaration('const ' + Trim(DeclTool.ExtractNode(DeclNode, [])));
+    ctnEnumIdentifier:
+      Result := GetIdentifier(@DeclTool.Src[DeclNode.StartPos]);
+  else
+    Result := '';
+  end;
+end;
+
+function ExtractPascalSymbolSignatureAndDoc(const MainFilePath, DeclFilePath: string;
+  Line, Column: Integer; out Signature, DocComment: string): Boolean;
+var
+  EffDeclPath: string;
+  MainBuf, DeclBuf: TCodeBuffer;
+  DeclTool: TCodeTool;
+begin
+  Signature := '';
+  DocComment := '';
+  Result := False;
+  if (Trim(MainFilePath) = '') or (Line < 1) or (Column < 1) then
+    Exit;
+
+  if Trim(DeclFilePath) <> '' then
+    EffDeclPath := DeclFilePath
+  else
+    EffDeclPath := MainFilePath;
+
+  MainBuf := ObtainCodeBuffer(MainFilePath, True);
+  DeclBuf := ObtainCodeBuffer(EffDeclPath, True);
+  if (MainBuf = nil) or (DeclBuf = nil) then
+    Exit;
+
+  DeclTool := nil;
+  if CodeToolBoss.Explore(MainBuf, DeclTool, False, False) and (DeclTool <> nil) then
+    Signature := FormatSymbolDeclarationFromTool(DeclTool, DeclBuf, Column, Line);
+
+  DocComment := ExtractPasDocForCodeXY(DeclBuf, Column, Line);
+  Result := Signature <> '';
+end;
+
 function TNikSymbolIndex.ResolveHover(const AUri, AFilePath: string;
   ADoc: TLspDocument; const APos: TLspPosition): TLspHover;
 var
   ExpPath, SmartHint, SigLine, DocComment, ModUnitName, Md, Ident: string;
   Buf, DeclBuf: TCodeBuffer;
-  X, Y, DeclX, DeclY, DeclTop, CleanPos: Integer;
+  X, Y, DeclX, DeclY, DeclTop: Integer;
   WordRange: TLspRange;
   HasWordRange: Boolean;
   DeclTool: TCodeTool;
-  DeclNode: TCodeTreeNode;
-  DeclCaret: TCodeXYPosition;
 begin
   Result := Default(TLspHover);
   EnsureCodeToolsBaseInitialized;
@@ -1997,46 +2083,7 @@ begin
   SigLine := '';
   DeclTool := nil;
   if CodeToolBoss.Explore(DeclBuf, DeclTool, False, False) and (DeclTool <> nil) then
-  begin
-    DeclCaret.Code := DeclBuf;
-    DeclCaret.X := DeclX;
-    DeclCaret.Y := DeclY;
-    if DeclTool.CaretToCleanPos(DeclCaret, CleanPos) = 0 then
-    begin
-      DeclNode := DeclTool.FindDeepestNodeAtPos(CleanPos, False);
-      while (DeclNode <> nil) and
-            not (DeclNode.Desc in [ctnProcedure, ctnProperty, ctnGlobalProperty,
-                                   ctnTypeDefinition, ctnGenericType,
-                                   ctnVarDefinition, ctnConstDefinition, ctnEnumIdentifier]) do
-        DeclNode := DeclNode.Parent;
-
-      if DeclNode <> nil then
-      begin
-        case DeclNode.Desc of
-          ctnProcedure:
-            SigLine := FormatPascalDeclaration(DeclTool.ExtractProcHead(DeclNode,
-              [phpWithStart, phpWithVarModifiers, phpWithParameterNames,
-               phpWithDefaultValues, phpWithResultType]));
-          ctnProperty, ctnGlobalProperty:
-            SigLine := FormatPascalDeclaration('property ' + Trim(DeclTool.ExtractProperty(DeclNode,
-              [phpWithVarModifiers, phpWithParameterNames, phpWithResultType])));
-          ctnVarDefinition:
-            SigLine := FormatPascalDeclaration(
-              Trim(DeclTool.ExtractDefinitionName(DeclNode)) + ': ' +
-              Trim(DeclTool.ExtractDefinitionNodeType(DeclNode)) + ';'
-            );
-          ctnTypeDefinition, ctnGenericType:
-            SigLine := FormatTypeHoverDeclaration(DeclTool, DeclNode);
-          ctnConstDefinition:
-            SigLine := FormatPascalDeclaration('const ' + Trim(DeclTool.ExtractNode(DeclNode, [])));
-          ctnEnumIdentifier:
-            SigLine := GetIdentifier(@DeclTool.Src[DeclNode.StartPos]);
-        else
-          SigLine := '';
-        end;
-      end;
-    end;
-  end;
+    SigLine := FormatSymbolDeclarationFromTool(DeclTool, DeclBuf, DeclX, DeclY);
 
   if SigLine = '' then
   begin

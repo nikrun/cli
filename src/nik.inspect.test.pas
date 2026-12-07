@@ -45,6 +45,24 @@ type
     procedure TestRejectsFilePathAndMissingUnit;
   end;
 
+  TInspectSymbolTests = class(TTestCase)
+  private
+    FRoot: string;
+    FHome: string;
+    FProject: string;
+    FSavedDir: string;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestSearchProjectSymbolWithSignatureAndPasDoc;
+    procedure TestQualifiedUnitSymbolAndUnitFlag;
+    procedure TestExactAndLimitTruncation;
+    procedure TestAllSectionsFindsImplementationHelper;
+    procedure TestSearchDepsAndFakeSdkScopes;
+    procedure TestInvalidScopeAndLimitRaise;
+  end;
+
 implementation
 
 uses
@@ -468,7 +486,227 @@ begin
   end;
 end;
 
+{ TInspectSymbolTests }
+
+const
+  RichSymbolUnitSource =
+    'unit Demo.Sample;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    'uses' + LineEnding +
+    '  SysUtils;' + LineEnding +
+    'type' + LineEnding +
+    '  { Main gadget container. }' + LineEnding +
+    '  TGadget = class' + LineEnding +
+    '  private' + LineEnding +
+    '    FValue: Integer;' + LineEnding +
+    '  public' + LineEnding +
+    '    { Computes a weighted score from X. }' + LineEnding +
+    '    function Compute(X: Integer): Integer;' + LineEnding +
+    '    function ComputeExact(X: Integer): Integer;' + LineEnding +
+    '  end;' + LineEnding +
+    '{ Creates a default gadget. }' + LineEnding +
+    'function MakeGadget: TGadget;' + LineEnding +
+    'implementation' + LineEnding +
+    'function InternalHelper(V: Integer): Integer;' + LineEnding +
+    'begin' + LineEnding +
+    '  Result := V + 1;' + LineEnding +
+    'end;' + LineEnding +
+    'function TGadget.Compute(X: Integer): Integer;' + LineEnding +
+    'begin' + LineEnding +
+    '  Result := InternalHelper(X + FValue);' + LineEnding +
+    'end;' + LineEnding +
+    'function TGadget.ComputeExact(X: Integer): Integer;' + LineEnding +
+    'begin' + LineEnding +
+    '  Result := X;' + LineEnding +
+    'end;' + LineEnding +
+    'function MakeGadget: TGadget;' + LineEnding +
+    'begin' + LineEnding +
+    '  Result := TGadget.Create;' + LineEnding +
+    'end;' + LineEnding +
+    'end.' + LineEnding;
+
+procedure TInspectSymbolTests.SetUp;
+begin
+  FSavedDir := GetCurrentDir;
+  FRoot := UniqueTempDir('nik-inspect-symbol-test');
+  FHome := JoinPath(FRoot, 'home');
+  FProject := JoinPath(FRoot, 'proj');
+  SetNikrunHomeOverride(FHome);
+  EnsureDirExists(JoinPath(FProject, 'src'));
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'), SampleManifest);
+  WriteFileTextUtf8(JoinPath(FProject, 'src/Demo.Sample.pas'), RichSymbolUnitSource);
+  SetCurrentDir(FProject);
+end;
+
+procedure TInspectSymbolTests.TearDown;
+begin
+  SetCurrentDir(FSavedDir);
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+procedure TInspectSymbolTests.TestSearchProjectSymbolWithSignatureAndPasDoc;
+var
+  Res: TInspectSymbolResult;
+begin
+  Res := InspectSymbol('TGadget.Compute', '', 'project', FProject, 'debug', False, True, False, 25);
+  AssertEquals('project', Res.EffectiveScope);
+  AssertEquals(1, Length(Res.Matches));
+  AssertEquals('Compute', Res.Matches[0].Name);
+  AssertEquals('TGadget', Res.Matches[0].Container);
+  AssertEquals('Demo.Sample', Res.Matches[0].UnitName);
+  AssertEquals('project', Res.Matches[0].Origin);
+  AssertEquals('', Res.Matches[0].PackageName);
+  AssertEquals('method', Res.Matches[0].Kind);
+  AssertEquals('interface', Res.Matches[0].Section);
+  AssertEquals(13, Res.Matches[0].Line);
+  AssertTrue(Res.Matches[0].Signature, Pos('function Compute(X: Integer): Integer;', Res.Matches[0].Signature) > 0);
+  AssertTrue(Res.Matches[0].Doc, Pos('Computes a weighted score from X.', Res.Matches[0].Doc) > 0);
+
+  Res := InspectSymbol('MakeGadget', '', 'project', FProject, 'debug', False, True, False, 25);
+  AssertEquals(1, Length(Res.Matches));
+  AssertEquals('function', Res.Matches[0].Kind);
+  AssertTrue(Res.Matches[0].Doc, Pos('Creates a default gadget.', Res.Matches[0].Doc) > 0);
+end;
+
+procedure TInspectSymbolTests.TestQualifiedUnitSymbolAndUnitFlag;
+var
+  Res: TInspectSymbolResult;
+begin
+  Res := InspectSymbol('Demo.Sample.TGadget', '', 'project', FProject, 'debug', False, True, False, 25);
+  AssertEquals('unit:Demo.Sample', Res.EffectiveScope);
+  AssertEquals(1, Length(Res.Matches));
+  AssertEquals('TGadget', Res.Matches[0].Name);
+  AssertEquals('class', Res.Matches[0].Kind);
+
+  Res := InspectSymbol('TGadget.Compute', 'Demo.Sample', 'project', FProject, 'debug', False, True, False, 25);
+  AssertEquals('unit:Demo.Sample', Res.EffectiveScope);
+  AssertEquals(1, Length(Res.Matches));
+  AssertEquals('Compute', Res.Matches[0].Name);
+  AssertEquals('TGadget', Res.Matches[0].Container);
+end;
+
+procedure TInspectSymbolTests.TestExactAndLimitTruncation;
+var
+  Res: TInspectSymbolResult;
+begin
+  Res := InspectSymbol('Compute', '', 'project', FProject, 'debug', False, False, False, 25);
+  AssertEquals('substring matches Compute + ComputeExact', 2, Length(Res.Matches));
+  AssertFalse(Res.Truncated);
+
+  Res := InspectSymbol('Compute', '', 'project', FProject, 'debug', False, True, False, 25);
+  AssertEquals('exact matches only Compute', 1, Length(Res.Matches));
+  AssertEquals('Compute', Res.Matches[0].Name);
+
+  Res := InspectSymbol('Compute', '', 'project', FProject, 'debug', False, False, False, 1);
+  AssertEquals(1, Length(Res.Matches));
+  AssertTrue('truncated at limit=1', Res.Truncated);
+end;
+
+procedure TInspectSymbolTests.TestAllSectionsFindsImplementationHelper;
+var
+  Res: TInspectSymbolResult;
+begin
+  Res := InspectSymbol('InternalHelper', '', 'project', FProject, 'debug', False, True, False, 25);
+  AssertEquals('excluded without AllSections', 0, Length(Res.Matches));
+
+  Res := InspectSymbol('InternalHelper', '', 'project', FProject, 'debug', False, True, True, 25);
+  AssertEquals('found with AllSections', 1, Length(Res.Matches));
+  AssertEquals('implementation', Res.Matches[0].Section);
+  AssertEquals('function', Res.Matches[0].Kind);
+end;
+
+procedure TInspectSymbolTests.TestSearchDepsAndFakeSdkScopes;
+var
+  DepDir, SdkPath, RtlFile, PkgFile: string;
+  DepRes, SdkRtlRes, SdkPkgRes: TInspectSymbolResult;
+begin
+  DepDir := JoinPath(FRoot, 'mylib');
+  EnsureDirExists(JoinPath(DepDir, 'src'));
+  WriteFileTextUtf8(JoinPath(DepDir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: mylib' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src]' + LineEnding);
+  WriteFileTextUtf8(JoinPath(DepDir, 'src/Dep.Helper.pas'),
+    'unit Dep.Helper;' + LineEnding +
+    'interface' + LineEnding +
+    '{ Pings the dependency. }' + LineEnding +
+    'function DepPing: Integer;' + LineEnding +
+    'implementation' + LineEnding +
+    'function DepPing: Integer; begin Result := 7; end;' + LineEnding +
+    'end.' + LineEnding);
+
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'),
+    'library:' + LineEnding +
+    '  name: demo' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src]' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    mylib: ../mylib' + LineEnding);
+
+  DepRes := InspectSymbol('DepPing', '', 'deps', FProject, 'debug', False, True, False, 25);
+  AssertEquals(1, Length(DepRes.Matches));
+  AssertEquals('dependency', DepRes.Matches[0].Origin);
+  AssertEquals('mylib', DepRes.Matches[0].PackageName);
+  AssertTrue(DepRes.Matches[0].Signature, Pos('function DepPing: Integer;', DepRes.Matches[0].Signature) > 0);
+
+  WriteFakeSdk(FHome, '3.2.2');
+  SdkPath := JoinPath(JoinPath(FHome, 'sdks'), 'fake-sdk');
+  RtlFile := JoinPath(SdkPath, 'source' + PathDelim + 'rtl' + PathDelim + 'objpas' + PathDelim + 'fakesys.pp');
+  EnsureDirExists(ExtractFileDir(RtlFile));
+  WriteFileTextUtf8(RtlFile,
+    'unit FakeSys;' + LineEnding +
+    'interface' + LineEnding +
+    'procedure FakeSysProc;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure FakeSysProc; begin end;' + LineEnding +
+    'end.' + LineEnding);
+
+  PkgFile := JoinPath(SdkPath, 'source' + PathDelim + 'packages' + PathDelim + 'fcl-demo' + PathDelim +
+    'src' + PathDelim + 'fakedemo.pp');
+  EnsureDirExists(ExtractFileDir(PkgFile));
+  WriteFileTextUtf8(PkgFile,
+    'unit FakeDemo;' + LineEnding +
+    'interface' + LineEnding +
+    'function FakePkgFn: Boolean;' + LineEnding +
+    'implementation' + LineEnding +
+    'function FakePkgFn: Boolean; begin Result := True; end;' + LineEnding +
+    'end.' + LineEnding);
+
+  SdkRtlRes := InspectSymbol('FakeSysProc', '', 'sdk', FProject, 'debug', False, True, False, 25);
+  AssertEquals(1, Length(SdkRtlRes.Matches));
+  AssertEquals('sdk-rtl', SdkRtlRes.Matches[0].Origin);
+
+  SdkPkgRes := InspectSymbol('FakePkgFn', '', 'sdk', FProject, 'debug', False, True, False, 25);
+  AssertEquals(1, Length(SdkPkgRes.Matches));
+  AssertEquals('sdk-packages', SdkPkgRes.Matches[0].Origin);
+end;
+
+procedure TInspectSymbolTests.TestInvalidScopeAndLimitRaise;
+begin
+  try
+    InspectSymbol('MakeGadget', '', 'invalid', FProject, 'debug', False, False, False, 25);
+    Fail('Expected ENikError for invalid scope');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('Unknown scope', E.Message) > 0);
+  end;
+
+  try
+    InspectSymbol('MakeGadget', '', 'project', FProject, 'debug', False, False, False, 0);
+    Fail('Expected ENikError for zero limit');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('positive integer', E.Message) > 0);
+  end;
+end;
+
 initialization
   RegisterTest(TInspectOutlineTests);
   RegisterTest(TInspectUnitTests);
+  RegisterTest(TInspectSymbolTests);
 end.
