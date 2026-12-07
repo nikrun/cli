@@ -3,7 +3,7 @@ unit nik.cmd.inspect;
 {$mode objfpc}{$H+}
 
 { 'nik inspect': read-only inspection of project configuration and source code without compiling.
-  Subcommands: 'nik inspect manifest', 'nik inspect schema', 'nik inspect outline'. }
+  Subcommands: 'nik inspect manifest', 'nik inspect schema', 'nik inspect outline', 'nik inspect unit'. }
 
 interface
 
@@ -55,6 +55,12 @@ function InspectOutlineToJson(const Outline: TInspectOutlineResult; InterfaceOnl
 { The human-readable summary of a Pascal file's outline. }
 function FormatInspectOutline(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): string;
 
+{ The JSON result of 'nik inspect unit <unit> --json'; the caller frees it. }
+function InspectUnitToJson(const UnitRes: TInspectUnitResult; IncludeSource: Boolean): TJSONObject;
+
+{ The human-readable summary of a resolved unit's interface, uses and optional symbols. }
+function FormatInspectUnit(const UnitRes: TInspectUnitResult; IncludeSource, IncludeOutline: Boolean): string;
+
 type
   { 'nik inspect manifest': the resolved facts of nik.yaml, as text or JSON. }
   TManifestCommand = class(TReportingCommand)
@@ -83,7 +89,16 @@ type
     constructor Create;
   end;
 
-  { Parent command grouping read-only inspection subcommands (manifest, schema, outline). }
+  { 'nik inspect unit': resolve a unit name and inspect its interface source, uses and symbols. }
+  TUnitCommand = class(TReportingCommand)
+  protected
+    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
+
+  { Parent command grouping read-only inspection subcommands (manifest, schema, outline, unit). }
   TInspectCommand = class(TCommand)
   public
     constructor Create;
@@ -645,13 +660,46 @@ begin
   Result.Add('column', Col);
 end;
 
-function InspectOutlineToJson(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): TJSONObject;
+function SymbolsToJsonArray(const Symbols: TInspectSymbolArray): TJSONArray;
 var
-  UsesObj, SymObj, RangeObj: TJSONObject;
-  IfaceArr, ImplArr, RootSyms, ChildrenArr: TJSONArray;
-  NodeObjs: array of TJSONObject;
+  SymObj, RangeObj: TJSONObject;
+  ChildrenArr: TJSONArray;
   NodeChildren: array of TJSONArray;
   I, ParentIdx: Integer;
+begin
+  Result := TJSONArray.Create;
+  SetLength(NodeChildren, Length(Symbols));
+  for I := 0 to High(Symbols) do
+  begin
+    SymObj := TJSONObject.Create;
+    SymObj.Add('name', Symbols[I].Name);
+    SymObj.Add('kind', Symbols[I].Kind);
+    SymObj.Add('detail', StringOrNull(Symbols[I].Detail));
+    SymObj.Add('section', StringOrNull(Symbols[I].Section));
+
+    RangeObj := TJSONObject.Create;
+    RangeObj.Add('start', PosObj(Symbols[I].StartLine, Symbols[I].StartColumn));
+    RangeObj.Add('end', PosObj(Symbols[I].EndLine, Symbols[I].EndColumn));
+    SymObj.Add('range', RangeObj);
+    SymObj.Add('selection', PosObj(Symbols[I].SelectionLine, Symbols[I].SelectionColumn));
+
+    ChildrenArr := TJSONArray.Create;
+    SymObj.Add('children', ChildrenArr);
+    NodeChildren[I] := ChildrenArr;
+
+    ParentIdx := Symbols[I].ParentIndex;
+    if (ParentIdx >= 0) and (ParentIdx < I) then
+      NodeChildren[ParentIdx].Add(SymObj)
+    else
+      Result.Add(SymObj);
+  end;
+end;
+
+function InspectOutlineToJson(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): TJSONObject;
+var
+  UsesObj: TJSONObject;
+  IfaceArr, ImplArr: TJSONArray;
+  I: Integer;
 begin
   Result := TJSONObject.Create;
   try
@@ -676,35 +724,7 @@ begin
     UsesObj.Add('implementation', ImplArr);
     Result.Add('uses', UsesObj);
 
-    RootSyms := TJSONArray.Create;
-    SetLength(NodeObjs, Length(Outline.Symbols));
-    SetLength(NodeChildren, Length(Outline.Symbols));
-    for I := 0 to High(Outline.Symbols) do
-    begin
-      SymObj := TJSONObject.Create;
-      SymObj.Add('name', Outline.Symbols[I].Name);
-      SymObj.Add('kind', Outline.Symbols[I].Kind);
-      SymObj.Add('detail', StringOrNull(Outline.Symbols[I].Detail));
-      SymObj.Add('section', StringOrNull(Outline.Symbols[I].Section));
-
-      RangeObj := TJSONObject.Create;
-      RangeObj.Add('start', PosObj(Outline.Symbols[I].StartLine, Outline.Symbols[I].StartColumn));
-      RangeObj.Add('end', PosObj(Outline.Symbols[I].EndLine, Outline.Symbols[I].EndColumn));
-      SymObj.Add('range', RangeObj);
-      SymObj.Add('selection', PosObj(Outline.Symbols[I].SelectionLine, Outline.Symbols[I].SelectionColumn));
-
-      ChildrenArr := TJSONArray.Create;
-      SymObj.Add('children', ChildrenArr);
-      NodeObjs[I] := SymObj;
-      NodeChildren[I] := ChildrenArr;
-
-      ParentIdx := Outline.Symbols[I].ParentIndex;
-      if (ParentIdx >= 0) and (ParentIdx < I) then
-        NodeChildren[ParentIdx].Add(SymObj)
-      else
-        RootSyms.Add(SymObj);
-    end;
-    Result.Add('symbols', RootSyms);
+    Result.Add('symbols', SymbolsToJsonArray(Outline.Symbols));
   except
     Result.Free;
     raise;
@@ -724,11 +744,50 @@ begin
   end;
 end;
 
-function FormatInspectOutline(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): string;
+function AppendFormattedSymbols(const PrefixText: string; const Symbols: TInspectSymbolArray;
+  const EmptyLabel: string): string;
 var
-  Header, Line, DetailPart, SecPart: string;
+  Line, DetailPart, SecPart: string;
   Depths: array of Integer;
   I, ParentIdx, Depth: Integer;
+begin
+  Result := PrefixText;
+  if Length(Symbols) = 0 then
+  begin
+    Result := Result + LineEnding + EmptyLabel;
+    Exit;
+  end;
+
+  SetLength(Depths, Length(Symbols));
+  for I := 0 to High(Symbols) do
+  begin
+    ParentIdx := Symbols[I].ParentIndex;
+    if (ParentIdx >= 0) and (ParentIdx < I) then
+      Depth := Depths[ParentIdx] + 1
+    else
+      Depth := 0;
+    Depths[I] := Depth;
+
+    if Symbols[I].Section <> '' then
+      SecPart := '[' + Symbols[I].Section + '] '
+    else
+      SecPart := '';
+
+    if Symbols[I].Detail <> '' then
+      DetailPart := ' : ' + Symbols[I].Detail
+    else
+      DetailPart := '';
+
+    Line := StringOfChar(' ', (Depth + 1) * 2) + SecPart +
+      Symbols[I].Kind + ' ' + Symbols[I].Name + DetailPart +
+      Format('  (L%d-%d)', [Symbols[I].StartLine, Symbols[I].EndLine]);
+    Result := Result + LineEnding + Line;
+  end;
+end;
+
+function FormatInspectOutline(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): string;
+var
+  Header: string;
 begin
   Header := Outline.ModuleKind + ' ' + Outline.ModuleName + ' (' + Outline.FilePath + ')';
   if InterfaceOnly then
@@ -745,37 +804,7 @@ begin
   if (not InterfaceOnly) and (Length(Outline.ImplementationUses) > 0) then
     Result := Result + LineEnding + 'Uses (implementation): ' + JoinCommaStrings(Outline.ImplementationUses);
 
-  if Length(Outline.Symbols) = 0 then
-  begin
-    Result := Result + LineEnding + '(no symbols)';
-    Exit;
-  end;
-
-  SetLength(Depths, Length(Outline.Symbols));
-  for I := 0 to High(Outline.Symbols) do
-  begin
-    ParentIdx := Outline.Symbols[I].ParentIndex;
-    if (ParentIdx >= 0) and (ParentIdx < I) then
-      Depth := Depths[ParentIdx] + 1
-    else
-      Depth := 0;
-    Depths[I] := Depth;
-
-    if Outline.Symbols[I].Section <> '' then
-      SecPart := '[' + Outline.Symbols[I].Section + '] '
-    else
-      SecPart := '';
-
-    if Outline.Symbols[I].Detail <> '' then
-      DetailPart := ' : ' + Outline.Symbols[I].Detail
-    else
-      DetailPart := '';
-
-    Line := StringOfChar(' ', (Depth + 1) * 2) + SecPart +
-      Outline.Symbols[I].Kind + ' ' + Outline.Symbols[I].Name + DetailPart +
-      Format('  (L%d-%d)', [Outline.Symbols[I].StartLine, Outline.Symbols[I].EndLine]);
-    Result := Result + LineEnding + Line;
-  end;
+  Result := AppendFormattedSymbols(Result, Outline.Symbols, '(no symbols)');
 end;
 
 type
@@ -868,6 +897,170 @@ begin
   Result := 0;
 end;
 
+{ Inspect unit formatting & reporting }
+
+function InspectUnitToJson(const UnitRes: TInspectUnitResult; IncludeSource: Boolean): TJSONObject;
+var
+  UsesArr: TJSONArray;
+  IfaceObj: TJSONObject;
+  I: Integer;
+begin
+  Result := TJSONObject.Create;
+  try
+    Result.Add('success', True);
+    Result.Add('schemaVersion', 1);
+    Result.Add('unit', UnitRes.UnitName);
+    Result.Add('origin', UnitRes.Origin);
+    Result.Add('packageName', StringOrNull(UnitRes.PackageName));
+    Result.Add('file', UnitRes.FilePath);
+    Result.Add('manifestPath', StringOrNull(UnitRes.ManifestPath));
+    Result.Add('profile', StringOrNull(UnitRes.Profile));
+
+    UsesArr := TJSONArray.Create;
+    for I := 0 to High(UnitRes.UsesUnits) do
+      UsesArr.Add(UnitRes.UsesUnits[I]);
+    Result.Add('uses', UsesArr);
+
+    IfaceObj := TJSONObject.Create;
+    IfaceObj.Add('startLine', UnitRes.InterfaceStartLine);
+    IfaceObj.Add('endLine', UnitRes.InterfaceEndLine);
+    if IncludeSource then
+      IfaceObj.Add('source', StringOrNull(UnitRes.InterfaceSource))
+    else
+      IfaceObj.Add('source', TJSONNull.Create);
+    Result.Add('interface', IfaceObj);
+
+    Result.Add('symbols', SymbolsToJsonArray(UnitRes.Symbols));
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function FormatInspectUnit(const UnitRes: TInspectUnitResult; IncludeSource, IncludeOutline: Boolean): string;
+var
+  OriginLabel: string;
+begin
+  OriginLabel := UnitRes.Origin;
+  if UnitRes.PackageName <> '' then
+    OriginLabel := OriginLabel + ': ' + UnitRes.PackageName;
+
+  Result := 'unit ' + UnitRes.UnitName + ' [' + OriginLabel + '] (' + UnitRes.FilePath + ')';
+  if UnitRes.ManifestPath <> '' then
+    Result := Result + LineEnding + 'Manifest: ' + UnitRes.ManifestPath + ' (profile ' + UnitRes.Profile + ')'
+  else
+    Result := Result + LineEnding + 'Manifest: none (standalone)';
+
+  if Length(UnitRes.UsesUnits) > 0 then
+    Result := Result + LineEnding + 'Uses: ' + JoinCommaStrings(UnitRes.UsesUnits);
+
+  if UnitRes.InterfaceStartLine > 0 then
+    Result := Result + LineEnding +
+      Format('Interface: L%d-%d', [UnitRes.InterfaceStartLine, UnitRes.InterfaceEndLine]);
+
+  if IncludeOutline then
+    Result := AppendFormattedSymbols(Result, UnitRes.Symbols, '  (no interface symbols)');
+
+  if IncludeSource and (UnitRes.InterfaceSource <> '') then
+    Result := Result + LineEnding + LineEnding + UnitRes.InterfaceSource;
+end;
+
+type
+  { What 'nik inspect unit' reports. }
+  TUnitReporter = class(TReporter)
+  public
+    procedure Queried(const UnitRes: TInspectUnitResult; IncludeSource, IncludeOutline: Boolean); virtual; abstract;
+  end;
+
+  TUnitTextReporter = class(TUnitReporter)
+  public
+    procedure Queried(const UnitRes: TInspectUnitResult; IncludeSource, IncludeOutline: Boolean); override;
+  end;
+
+  TUnitJsonReporter = class(TUnitReporter)
+  public
+    function IsJson: Boolean; override;
+    procedure Queried(const UnitRes: TInspectUnitResult; IncludeSource, IncludeOutline: Boolean); override;
+  end;
+
+procedure TUnitTextReporter.Queried(const UnitRes: TInspectUnitResult; IncludeSource, IncludeOutline: Boolean);
+begin
+  Context.WriteLine(FormatInspectUnit(UnitRes, IncludeSource, IncludeOutline));
+end;
+
+function TUnitJsonReporter.IsJson: Boolean;
+begin
+  Result := True;
+end;
+
+{$push}{$warn 5024 off}
+procedure TUnitJsonReporter.Queried(const UnitRes: TInspectUnitResult; IncludeSource, IncludeOutline: Boolean);
+var
+  Root: TJSONObject;
+begin
+  Root := InspectUnitToJson(UnitRes, IncludeSource);
+  try
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
+  end;
+end;
+{$pop}
+
+{ TUnitCommand }
+
+constructor TUnitCommand.Create;
+var
+  Flag: TFlagSpec;
+begin
+  inherited Create('unit', 'Resolve a Pascal unit and inspect its interface source, uses and symbols');
+  Description := 'Resolves a unit name across project unitPaths, dependencies and the pinned Free Pascal SDK ' +
+    '(source/rtl and source/packages) without compiling, and prints its interface section, uses clause and ' +
+    'optional symbol outline.';
+  Examples :=
+    '```'#10 +
+    'nik inspect unit SysUtils --json'#10 +
+    'nik inspect unit fpjson --no-source --outline --json'#10 +
+    'nik inspect unit nik.pkg.semver --no-source'#10 +
+    '```';
+  AddArgument('unit', 'Pascal unit name (e.g. SysUtils, fpjson, nik.pkg.semver)', True, False);
+  AddFlag(BoolFlag('outline', #0, 'Include parsed interface symbols in the output'));
+  AddFlag(BoolFlag('no-source', #0, 'Omit the interface source code and return metadata only'));
+  Flag := StringFlag('profile', 'p', 'name', 'Resolve nik.yaml with the named profile');
+  Flag.Default := 'debug';
+  AddFlag(Flag);
+  AddFlag(ManifestFlag);
+  AddFlag(BoolFlag('test', #0, 'Include test unitPaths and test dependencies when resolving'));
+  AddFlag(JsonFlag);
+end;
+
+function TUnitCommand.CreateReporter(Context: TCommandContext): TReporter;
+begin
+  if JsonRequested(Context) then
+    Result := TUnitJsonReporter.Create
+  else
+    Result := TUnitTextReporter.Create;
+end;
+
+function TUnitCommand.Execute(Context: TCommandContext): Integer;
+var
+  IncludeSource, IncludeOutline: Boolean;
+  UnitRes: TInspectUnitResult;
+begin
+  IncludeSource := not Context.FlagBool('no-source');
+  IncludeOutline := Context.FlagBool('outline');
+  UnitRes := InspectUnit(
+    Context.Args[0],
+    Context.FlagString('manifest'),
+    Context.FlagString('profile'),
+    Context.FlagBool('test'),
+    IncludeSource,
+    IncludeOutline
+  );
+  (Reporter as TUnitReporter).Queried(UnitRes, IncludeSource, IncludeOutline);
+  Result := 0;
+end;
+
 { TInspectCommand }
 
 constructor TInspectCommand.Create;
@@ -884,10 +1077,12 @@ begin
     'nik inspect schema'#10 +
     'nik inspect schema --section build --json'#10 +
     'nik inspect outline src/app.pas --interface-only --json'#10 +
+    'nik inspect unit SysUtils --no-source --outline --json'#10 +
     '```';
   AddCommand(TManifestCommand.Create);
   AddCommand(TSchemaCommand.Create);
   AddCommand(TOutlineCommand.Create);
+  AddCommand(TUnitCommand.Create);
 end;
 
 end.

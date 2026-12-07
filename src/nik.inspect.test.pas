@@ -27,6 +27,24 @@ type
     procedure TestDirectoryPathRaises;
   end;
 
+  TInspectUnitTests = class(TTestCase)
+  private
+    FRoot: string;
+    FHome: string;
+    FProject: string;
+    FSavedDir: string;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestResolveProjectUnitWithInterfaceSlice;
+    procedure TestResolveNoSourceOmitsSource;
+    procedure TestResolveDependencyUnitWithPackageName;
+    procedure TestResolveSdkRtlAndPackagesUnits;
+    procedure TestResolveTestUnitRequiresTestFlag;
+    procedure TestRejectsFilePathAndMissingUnit;
+  end;
+
 implementation
 
 uses
@@ -264,6 +282,193 @@ begin
   end;
 end;
 
+{ TInspectUnitTests }
+
+procedure TInspectUnitTests.SetUp;
+begin
+  FSavedDir := GetCurrentDir;
+  FRoot := UniqueTempDir('nik-inspect-unit-test');
+  FHome := JoinPath(FRoot, 'home');
+  FProject := JoinPath(FRoot, 'proj');
+  SetNikrunHomeOverride(FHome);
+  EnsureDirExists(JoinPath(FProject, 'src'));
+  EnsureDirExists(JoinPath(FProject, 'tests'));
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'), SampleManifest);
+  WriteFileTextUtf8(JoinPath(FProject, 'src/Demo.Sample.pas'), SampleUnitSource);
+  SetCurrentDir(FProject);
+end;
+
+procedure TInspectUnitTests.TearDown;
+begin
+  SetCurrentDir(FSavedDir);
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+procedure TInspectUnitTests.TestResolveProjectUnitWithInterfaceSlice;
+var
+  Res: TInspectUnitResult;
+begin
+  Res := InspectUnit('demo.sample', FProject, 'debug', False, True, True);
+  AssertEquals('Demo.Sample', Res.UnitName);
+  AssertEquals('project', Res.Origin);
+  AssertEquals('', Res.PackageName);
+  AssertEquals(ExpandFileName(JoinPath(FProject, 'src/Demo.Sample.pas')), Res.FilePath);
+  AssertEquals(1, Length(Res.UsesUnits));
+  AssertEquals('SysUtils', Res.UsesUnits[0]);
+  AssertEquals(3, Res.InterfaceStartLine);
+  AssertEquals(13, Res.InterfaceEndLine);
+  AssertTrue('contains interface keyword', Pos('interface', Res.InterfaceSource) > 0);
+  AssertTrue('contains TGadget', Pos('TGadget', Res.InterfaceSource) > 0);
+  AssertEquals('excludes implementation body', 0, Pos('InternalHelper', Res.InterfaceSource));
+  AssertTrue('symbols populated', Length(Res.Symbols) > 0);
+end;
+
+procedure TInspectUnitTests.TestResolveNoSourceOmitsSource;
+var
+  Res: TInspectUnitResult;
+begin
+  Res := InspectUnit('Demo.Sample', FProject, 'debug', False, False, False);
+  AssertEquals('project', Res.Origin);
+  AssertEquals(3, Res.InterfaceStartLine);
+  AssertEquals(13, Res.InterfaceEndLine);
+  AssertEquals('no source', '', Res.InterfaceSource);
+  AssertEquals('no outline', 0, Length(Res.Symbols));
+end;
+
+procedure TInspectUnitTests.TestResolveDependencyUnitWithPackageName;
+var
+  DepDir: string;
+  Res: TInspectUnitResult;
+begin
+  DepDir := JoinPath(FRoot, 'mylib');
+  EnsureDirExists(JoinPath(DepDir, 'src'));
+  WriteFileTextUtf8(JoinPath(DepDir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: mylib' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src]' + LineEnding);
+  WriteFileTextUtf8(JoinPath(DepDir, 'src/Dep.Helper.pas'),
+    'unit Dep.Helper;' + LineEnding +
+    'interface' + LineEnding +
+    'function DepPing: Integer;' + LineEnding +
+    'implementation' + LineEnding +
+    'function DepPing: Integer; begin Result := 7; end;' + LineEnding +
+    'end.' + LineEnding);
+
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'),
+    'library:' + LineEnding +
+    '  name: demo' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src]' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    mylib: ../mylib' + LineEnding);
+
+  Res := InspectUnit('Dep.Helper', FProject, 'debug', False, True, True);
+  AssertEquals('dependency', Res.Origin);
+  AssertEquals('mylib', Res.PackageName);
+  AssertEquals('Dep.Helper', Res.UnitName);
+  AssertTrue('contains DepPing', Pos('function DepPing: Integer;', Res.InterfaceSource) > 0);
+  AssertEquals(1, Length(Res.Symbols));
+  AssertEquals('DepPing', Res.Symbols[0].Name);
+end;
+
+procedure TInspectUnitTests.TestResolveSdkRtlAndPackagesUnits;
+var
+  SdkPath, RtlFile, PkgFile: string;
+  RtlRes, PkgRes: TInspectUnitResult;
+begin
+  WriteFakeSdk(FHome, '3.2.2');
+  SdkPath := JoinPath(JoinPath(FHome, 'sdks'), 'fake-sdk');
+  RtlFile := JoinPath(SdkPath, 'source' + PathDelim + 'rtl' + PathDelim + 'objpas' + PathDelim + 'fakesys.pp');
+  EnsureDirExists(ExtractFileDir(RtlFile));
+  WriteFileTextUtf8(RtlFile,
+    'unit FakeSys;' + LineEnding +
+    'interface' + LineEnding +
+    'procedure FakeSysProc;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure FakeSysProc; begin end;' + LineEnding +
+    'end.' + LineEnding);
+
+  PkgFile := JoinPath(SdkPath, 'source' + PathDelim + 'packages' + PathDelim + 'fcl-demo' + PathDelim +
+    'src' + PathDelim + 'fakedemo.pp');
+  EnsureDirExists(ExtractFileDir(PkgFile));
+  WriteFileTextUtf8(PkgFile,
+    'unit FakeDemo;' + LineEnding +
+    'interface' + LineEnding +
+    'type TFakeDemo = class end;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding);
+
+  RtlRes := InspectUnit('fakesys', FProject, 'debug', False, False, False);
+  AssertEquals('sdk-rtl', RtlRes.Origin);
+  AssertEquals('', RtlRes.PackageName);
+  AssertEquals('FakeSys', RtlRes.UnitName);
+
+  PkgRes := InspectUnit('FakeDemo', FProject, 'debug', False, True, False);
+  AssertEquals('sdk-packages', PkgRes.Origin);
+  AssertEquals('', PkgRes.PackageName);
+  AssertTrue('TFakeDemo in source', Pos('TFakeDemo', PkgRes.InterfaceSource) > 0);
+end;
+
+procedure TInspectUnitTests.TestResolveTestUnitRequiresTestFlag;
+var
+  Res: TInspectUnitResult;
+begin
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'),
+    'program:' + LineEnding +
+    '  name: demo' + LineEnding +
+    '  entry: src/app.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src]' + LineEnding +
+    '  test:' + LineEnding +
+    '    build:' + LineEnding +
+    '      unitPaths: [tests]' + LineEnding);
+  WriteFileTextUtf8(JoinPath(FProject, 'tests/Suite.Helper.pas'),
+    'unit Suite.Helper;' + LineEnding +
+    'interface' + LineEnding +
+    'procedure RunSuiteHelper;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure RunSuiteHelper; begin end;' + LineEnding +
+    'end.' + LineEnding);
+
+  try
+    InspectUnit('Suite.Helper', FProject, 'debug', False, False, False);
+    Fail('Expected ENikError without --test');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('Unit not found: Suite.Helper', E.Message) > 0);
+  end;
+
+  Res := InspectUnit('Suite.Helper', FProject, 'debug', True, True, False);
+  AssertEquals('project', Res.Origin);
+  AssertTrue('contains RunSuiteHelper', Pos('RunSuiteHelper', Res.InterfaceSource) > 0);
+end;
+
+procedure TInspectUnitTests.TestRejectsFilePathAndMissingUnit;
+begin
+  try
+    InspectUnit('src/Demo.Sample.pas', FProject, 'debug', False, False, False);
+    Fail('Expected ENikError for path input');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('nik inspect outline', E.Message) > 0);
+  end;
+
+  try
+    InspectUnit('NoSuchUnit', FProject, 'debug', False, False, False);
+    Fail('Expected ENikError for missing unit');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('Unit not found: NoSuchUnit', E.Message) > 0);
+  end;
+end;
+
 initialization
   RegisterTest(TInspectOutlineTests);
+  RegisterTest(TInspectUnitTests);
 end.

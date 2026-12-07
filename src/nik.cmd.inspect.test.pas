@@ -78,6 +78,23 @@ type
     procedure TestMissingFileError;
   end;
 
+  TUnitCommandTests = class(TTestCase)
+  private
+    FRoot: string;
+    FHome: string;
+    FProject: string;
+    function RunCommand(const Args: array of string; out Output: string): Integer;
+    function RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestCommandAndFlags;
+    procedure TestJsonOutputSourceOutlineAndNoSource;
+    procedure TestHumanOutput;
+    procedure TestMissingUnitError;
+  end;
+
 implementation
 
 uses
@@ -961,8 +978,205 @@ begin
   end;
 end;
 
+{ TUnitCommandTests }
+
+procedure TUnitCommandTests.SetUp;
+begin
+  FRoot := UniqueTempDir('nik-cmd-unit-test');
+  FHome := JoinPath(FRoot, 'home');
+  FProject := JoinPath(FRoot, 'proj');
+  SetNikrunHomeOverride(FHome);
+  EnsureDirExists(JoinPath(FProject, 'src'));
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'),
+    'library:' + LineEnding +
+    '  name: demo' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src]' + LineEnding);
+  WriteFileTextUtf8(JoinPath(FProject, 'src/Sample.Demo.pas'),
+    'unit Sample.Demo;' + LineEnding +
+    'interface' + LineEnding +
+    'uses SysUtils;' + LineEnding +
+    'function Ping: Integer;' + LineEnding +
+    'implementation' + LineEnding +
+    'function Ping: Integer;' + LineEnding +
+    'begin' + LineEnding +
+    '  Result := 42;' + LineEnding +
+    'end;' + LineEnding +
+    'end.' + LineEnding);
+end;
+
+procedure TUnitCommandTests.TearDown;
+begin
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+function TUnitCommandTests.RunCommand(const Args: array of string; out Output: string): Integer;
+var
+  Root: TCommand;
+  Parsed: TParseResult;
+  Sink: TBufferSink;
+  SinkRef: ICliSink;
+  Context: TCommandContext;
+  Options: TRenderOptions;
+begin
+  Output := '';
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TInspectCommand.Create);
+    Parsed := ParseArgs(Root, Args);
+    try
+      AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      Sink := TBufferSink.Create;
+      SinkRef := Sink;
+      Options := Default(TRenderOptions);
+      Options.Width := 80;
+      Context := TCommandContext.Create(Parsed, SinkRef, PlainTheme, Options);
+      try
+        Result := Parsed.Command.Handler(Context);
+        Output := Sink.Output;
+      finally
+        Context.Free;
+      end;
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+function TUnitCommandTests.RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+var
+  Output: string;
+  ParsedJson: TJSONData;
+begin
+  ExitCode := RunCommand(Args, Output);
+  ParsedJson := GetJSON(Output);
+  AssertNotNull('valid JSON output', ParsedJson);
+  AssertTrue('a JSON object: ' + Output, ParsedJson is TJSONObject);
+  Result := TJSONObject(ParsedJson);
+end;
+
+procedure TUnitCommandTests.TestCommandAndFlags;
+var
+  Root, InspectCmd, UnitCmd: TCommand;
+  Flag: TFlagSpec;
+  Parsed: TParseResult;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TInspectCommand.Create);
+    InspectCmd := Root.FindChild('inspect');
+    AssertNotNull('inspect command', InspectCmd);
+    UnitCmd := InspectCmd.FindChild('unit');
+    AssertNotNull('unit subcommand', UnitCmd);
+    AssertTrue('outline flag', UnitCmd.FindFlag('outline', Flag));
+    AssertTrue('no-source flag', UnitCmd.FindFlag('no-source', Flag));
+    AssertTrue('profile flag', UnitCmd.FindFlag('profile', Flag));
+    AssertTrue('profile short flag', UnitCmd.FindShortFlag('p', Flag));
+    AssertTrue('manifest flag', UnitCmd.FindFlag('manifest', Flag));
+    AssertTrue('manifest short flag', UnitCmd.FindShortFlag('m', Flag));
+    AssertTrue('test flag', UnitCmd.FindFlag('test', Flag));
+    AssertTrue('json flag', UnitCmd.FindFlag('json', Flag));
+
+    Parsed := ParseArgs(Root, ['inspect', 'unit']);
+    try
+      AssertTrue('missing unit fails', Parsed.Error <> peNone);
+    finally
+      Parsed.Free;
+    end;
+
+    Parsed := ParseArgs(Root, ['inspect', 'unit', 'SysUtils']);
+    try
+      AssertTrue('unit arg parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertEquals('debug', Parsed.GetString('profile'));
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TUnitCommandTests.TestJsonOutputSourceOutlineAndNoSource;
+var
+  Root, IfaceObj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Root := RunJson(['inspect', 'unit', 'Sample.Demo', '-m', FProject, '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Root.Booleans['success']);
+    AssertEquals(1, Root.Integers['schemaVersion']);
+    AssertEquals('Sample.Demo', Root.Strings['unit']);
+    AssertEquals('project', Root.Strings['origin']);
+    AssertTrue('packageName null', Root.Nulls['packageName']);
+    AssertEquals(1, Root.Arrays['uses'].Count);
+    AssertEquals('SysUtils', Root.Arrays['uses'].Strings[0]);
+    IfaceObj := Root.Objects['interface'];
+    AssertEquals(2, IfaceObj.Integers['startLine']);
+    AssertEquals(4, IfaceObj.Integers['endLine']);
+    AssertTrue('source included', Pos('function Ping: Integer;', IfaceObj.Strings['source']) > 0);
+    AssertEquals('symbols empty by default', 0, Root.Arrays['symbols'].Count);
+  finally
+    Root.Free;
+  end;
+
+  Root := RunJson(['inspect', 'unit', 'Sample.Demo', '-m', FProject, '--outline', '--no-source', '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    IfaceObj := Root.Objects['interface'];
+    AssertTrue('source null when --no-source', IfaceObj.Nulls['source']);
+    AssertEquals(1, Root.Arrays['symbols'].Count);
+    AssertEquals('Ping', Root.Arrays['symbols'].Objects[0].Strings['name']);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TUnitCommandTests.TestHumanOutput;
+var
+  Output: string;
+begin
+  AssertEquals(0, RunCommand(['inspect', 'unit', 'Sample.Demo', '-m', FProject, '--no-source', '--outline'], Output));
+  AssertTrue(Output, Pos('unit Sample.Demo [project]', Output) > 0);
+  AssertTrue(Output, Pos('Uses: SysUtils', Output) > 0);
+  AssertTrue(Output, Pos('Interface: L2-4', Output) > 0);
+  AssertTrue(Output, Pos('[interface] function Ping', Output) > 0);
+  AssertEquals('no JSON', 0, Pos('{', Output));
+end;
+
+procedure TUnitCommandTests.TestMissingUnitError;
+var
+  Root: TJSONObject;
+  ExitCode: Integer;
+  Output: string;
+begin
+  Root := RunJson(['inspect', 'unit', 'DoesNotExist', '-m', FProject, '--json'], ExitCode);
+  try
+    AssertEquals(1, ExitCode);
+    AssertFalse(Root.Booleans['success']);
+    AssertEquals(1, Root.Integers['exitCode']);
+    AssertTrue(Root.Strings['error'], Pos('Unit not found: DoesNotExist', Root.Strings['error']) > 0);
+  finally
+    Root.Free;
+  end;
+
+  try
+    RunCommand(['inspect', 'unit', 'DoesNotExist', '-m', FProject], Output);
+    Fail('Expected ENikError for missing unit');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('Unit not found: DoesNotExist', E.Message) > 0);
+  end;
+end;
+
 initialization
   RegisterTest(TManifestCommandTests);
   RegisterTest(TSchemaCommandTests);
   RegisterTest(TOutlineCommandTests);
+  RegisterTest(TUnitCommandTests);
 end.
