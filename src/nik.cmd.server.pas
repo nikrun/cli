@@ -30,6 +30,7 @@ type
       is nil without --log-file. }
     function RunServer(Context: TCommandContext; Transport: TRpcTransport;
       LogFile: TServerLogFile): Integer; virtual; abstract;
+    function TransportFraming: TRpcFraming; virtual;
     function Execute(Context: TCommandContext): Integer; override;
   public
     { Adds --stdio, --socket, --profile, --manifest and --log-file; Protocol names the protocol in the help
@@ -95,6 +96,11 @@ begin
   AddFlag(StringFlag('log-file', #0, 'path', LogText));
 end;
 
+function TProtocolServerCommand.TransportFraming: TRpcFraming;
+begin
+  Result := rfContentLength;
+end;
+
 function TProtocolServerCommand.Execute(Context: TCommandContext): Integer;
 var
   LogFilePath: string;
@@ -120,9 +126,9 @@ begin
       LogFile := TServerLogFile.Create(LogFilePath);
 
     if UseSocket then
-      Transport := TRpcTcpServerTransport.Create(SocketPort)
+      Transport := TRpcTcpServerTransport.Create(SocketPort, TransportFraming)
     else
-      Transport := TRpcStdioTransport.Create(True);
+      Transport := TRpcStdioTransport.Create(True, TransportFraming);
 
     Result := RunServer(Context, Transport, LogFile);
   finally

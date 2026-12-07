@@ -29,7 +29,8 @@ uses
   nik.cmd.clean,
   nik.cmd.inspect,
   nik.cmd.lsp,
-  nik.cmd.dap;
+  nik.cmd.dap,
+  nik.cmd.mcp;
 
 { The version line; on an interactive terminal it is shown next to the logo. Piped output stays a single
   line, because scripts parse it. }
@@ -170,6 +171,7 @@ begin
   Result.AddCommand(TSdkCommand.Create);
   Result.AddCommand(TLspCommand.Create);
   Result.AddCommand(TDapCommand.Create);
+  Result.AddCommand(TMcpCommand.Create);
 
   Result.AddCommand(TVersionCommand.Create);
 end;

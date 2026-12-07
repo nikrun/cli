@@ -15,6 +15,8 @@ uses
   nikrun.rpc.types;
 
 type
+  TRpcFraming = (rfContentLength, rfNewline);
+
   TRpcTransport = class
   private
     FWriteLock: TRTLCriticalSection;
@@ -37,14 +39,19 @@ type
     FInput: TStream;
     FOutput: TStream;
     FOwnsStreams: Boolean;
+    FFraming: TRpcFraming;
     function ReadByte(out B: Byte): Boolean;
-    function ReadHeaderLine(out Line: string; out ReachedEof: Boolean): Boolean;
+    function ReadLine(out Line: string; out ReachedEof: Boolean; MaxBytes: Integer;
+      const TooLongMsg: string): Boolean;
     procedure ReadExactBytes(Buffer: PByte; ByteCount: Integer);
     procedure WriteAllBytes(Buffer: PByte; ByteCount: Integer);
+    function ReadContentLengthMessage(out Payload: string): Boolean;
+    function ReadNewlineMessage(out Payload: string): Boolean;
   protected
     procedure DoWriteMessage(const Payload: string); override;
   public
-    constructor Create(Input, Output: TStream; OwnsStreams: Boolean = False);
+    constructor Create(Input, Output: TStream; OwnsStreams: Boolean = False;
+      Framing: TRpcFraming = rfContentLength);
     destructor Destroy; override;
     function ReadMessage(out Payload: string): Boolean; override;
   end;
@@ -64,7 +71,7 @@ type
   protected
     procedure DoWriteMessage(const Payload: string); override;
   public
-    constructor Create(GuardStdout: Boolean = True);
+    constructor Create(GuardStdout: Boolean = True; Framing: TRpcFraming = rfContentLength);
     destructor Destroy; override;
     function WaitForInput(TimeoutMs: Integer): Boolean; override;
     function ReadMessage(out Payload: string): Boolean; override;
@@ -75,6 +82,7 @@ type
   TRpcTcpServerTransport = class(TRpcTransport)
   private
     FPort: Word;
+    FFraming: TRpcFraming;
     FServer: TInetServer;
     FClientStream: TSocketStream;
     FInner: TRpcStreamTransport;
@@ -82,7 +90,7 @@ type
   protected
     procedure DoWriteMessage(const Payload: string); override;
   public
-    constructor Create(ListenPort: Word);
+    constructor Create(ListenPort: Word; Framing: TRpcFraming = rfContentLength);
     destructor Destroy; override;
     function WaitForInput(TimeoutMs: Integer): Boolean; override;
     function ReadMessage(out Payload: string): Boolean; override;
@@ -122,7 +130,8 @@ end;
 
 { TRpcStreamTransport }
 
-constructor TRpcStreamTransport.Create(Input, Output: TStream; OwnsStreams: Boolean);
+constructor TRpcStreamTransport.Create(Input, Output: TStream; OwnsStreams: Boolean;
+  Framing: TRpcFraming);
 begin
   inherited Create;
   if (Input = nil) and (Output = nil) then
@@ -130,6 +139,7 @@ begin
   FInput := Input;
   FOutput := Output;
   FOwnsStreams := OwnsStreams;
+  FFraming := Framing;
 end;
 
 destructor TRpcStreamTransport.Destroy;
@@ -155,10 +165,11 @@ begin
   Result := N = 1;
 end;
 
-function TRpcStreamTransport.ReadHeaderLine(out Line: string; out ReachedEof: Boolean): Boolean;
+function TRpcStreamTransport.ReadLine(out Line: string; out ReachedEof: Boolean;
+  MaxBytes: Integer; const TooLongMsg: string): Boolean;
 var
   B: Byte;
-  Len, Cap: Integer;
+  Len, Cap, Step: Integer;
 begin
   Line := '';
   ReachedEof := False;
@@ -187,11 +198,17 @@ begin
     end;
 
     Inc(Len);
-    if Len > 8192 then
-      raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR, 'RPC header line exceeds 8192 bytes.');
+    if Len > MaxBytes then
+      raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR, TooLongMsg);
     if Len > Cap then
     begin
-      Cap := Cap + 128;
+      if Cap < 128 then
+        Step := 128
+      else if Cap < 4096 then
+        Step := Cap
+      else
+        Step := 4096;
+      Cap := Cap + Step;
       SetLength(Line, Cap);
     end;
     Line[Len] := Char(B);
@@ -230,7 +247,7 @@ begin
   end;
 end;
 
-function TRpcStreamTransport.ReadMessage(out Payload: string): Boolean;
+function TRpcStreamTransport.ReadContentLengthMessage(out Payload: string): Boolean;
 var
   Line, HeaderName, HeaderVal: string;
   ReachedEof, SawAnyHeader: Boolean;
@@ -242,7 +259,7 @@ begin
 
   while True do
   begin
-    if not ReadHeaderLine(Line, ReachedEof) then
+    if not ReadLine(Line, ReachedEof, 8192, 'RPC header line exceeds 8192 bytes.') then
     begin
       if ReachedEof and (not SawAnyHeader) then
         Exit(False);
@@ -286,17 +303,59 @@ begin
   Result := True;
 end;
 
+function TRpcStreamTransport.ReadNewlineMessage(out Payload: string): Boolean;
+var
+  Line: string;
+  ReachedEof: Boolean;
+begin
+  Payload := '';
+  while True do
+  begin
+    if not ReadLine(Line, ReachedEof, RPC_MAX_FRAME_BYTES,
+      'NDJSON message line exceeds maximum frame size.') then
+    begin
+      if ReachedEof then
+        Exit(False);
+    end;
+
+    if (Length(Line) >= 3) and
+       (Line[1] = #$EF) and (Line[2] = #$BB) and (Line[3] = #$BF) then
+      Delete(Line, 1, 3);
+
+    if Trim(Line) = '' then
+      Continue;
+
+    Payload := Line;
+    Exit(True);
+  end;
+end;
+
+function TRpcStreamTransport.ReadMessage(out Payload: string): Boolean;
+begin
+  if FFraming = rfNewline then
+    Result := ReadNewlineMessage(Payload)
+  else
+    Result := ReadContentLengthMessage(Payload);
+end;
+
 procedure TRpcStreamTransport.DoWriteMessage(const Payload: string);
 var
-  Frame: string;
+  Clean, Frame: string;
 begin
-  Frame := 'Content-Length: ' + IntToStr(Length(Payload)) + #13#10#13#10 + Payload;
+  if FFraming = rfNewline then
+  begin
+    Clean := StringReplace(Payload, #13, ' ', [rfReplaceAll]);
+    Clean := StringReplace(Clean, #10, ' ', [rfReplaceAll]);
+    Frame := Clean + #10;
+  end
+  else
+    Frame := 'Content-Length: ' + IntToStr(Length(Payload)) + #13#10#13#10 + Payload;
   WriteAllBytes(PByte(@Frame[1]), Length(Frame));
 end;
 
 { TRpcStdioTransport }
 
-constructor TRpcStdioTransport.Create(GuardStdout: Boolean);
+constructor TRpcStdioTransport.Create(GuardStdout: Boolean; Framing: TRpcFraming);
 begin
   inherited Create;
   FInHandle := StdInputHandle;
@@ -314,7 +373,7 @@ begin
 
   FInStream := THandleStream.Create(FInHandle);
   FOutStream := THandleStream.Create(FOutHandle);
-  FInner := TRpcStreamTransport.Create(FInStream, FOutStream, False);
+  FInner := TRpcStreamTransport.Create(FInStream, FOutStream, False, Framing);
 end;
 
 destructor TRpcStdioTransport.Destroy;
@@ -425,12 +484,13 @@ begin
   Result := FAcceptedStream;
 end;
 
-constructor TRpcTcpServerTransport.Create(ListenPort: Word);
+constructor TRpcTcpServerTransport.Create(ListenPort: Word; Framing: TRpcFraming);
 begin
   inherited Create;
   if ListenPort = 0 then
     raise ERpcError.Create('TCP server transport requires a non-zero port.');
   FPort := ListenPort;
+  FFraming := Framing;
   FServer := TSingleClientInetServer.CreateBound('127.0.0.1', FPort);
 end;
 
@@ -449,7 +509,7 @@ begin
   FClientStream := TSingleClientInetServer(FServer).AcceptSingleClient;
   if FClientStream = nil then
     raise ERpcError.CreateFmt('Failed to accept RPC client connection on 127.0.0.1:%d.', [FPort]);
-  FInner := TRpcStreamTransport.Create(FClientStream, FClientStream, False);
+  FInner := TRpcStreamTransport.Create(FClientStream, FClientStream, False, FFraming);
 end;
 
 function TRpcTcpServerTransport.WaitForInput(TimeoutMs: Integer): Boolean;

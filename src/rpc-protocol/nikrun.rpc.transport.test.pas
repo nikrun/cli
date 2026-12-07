@@ -23,6 +23,9 @@ type
     procedure TestCleanEndOfInput;
     procedure TestMalformedFrames;
     procedure TestWriteWithoutOutput;
+    procedure TestNewlineFramingRoundTrip;
+    procedure TestNewlineFramingSkipsEmptyLinesAndBom;
+    procedure TestNewlineFramingReadsFinalLineWithoutLf;
   end;
 
   TRpcStdioTransportTests = class(TTestCase)
@@ -516,6 +519,78 @@ begin
     // The server goes first so a client still waiting for a reply sees the end.
     Server.Free;
     Client.Free;
+  end;
+end;
+
+procedure TRpcStreamTransportTests.TestNewlineFramingRoundTrip;
+var
+  InStream, OutStream: TStringStream;
+  Writer, Reader: TRpcStreamTransport;
+  Payload: string;
+begin
+  OutStream := TStringStream.Create('');
+  Writer := nil;
+  InStream := nil;
+  Reader := nil;
+  try
+    Writer := TRpcStreamTransport.Create(nil, OutStream, False, rfNewline);
+    Writer.WriteMessage('{"id":1,"method":"initialize"}');
+    Writer.WriteMessage('{"id":2,"line":' + #13#10 + '"sanitized"}');
+    AssertEquals(
+      '{"id":1,"method":"initialize"}' + #10 + '{"id":2,"line":  "sanitized"}' + #10,
+      OutStream.DataString);
+
+    InStream := TStringStream.Create(OutStream.DataString);
+    Reader := TRpcStreamTransport.Create(InStream, nil, False, rfNewline);
+    AssertTrue('first NDJSON message', Reader.ReadMessage(Payload));
+    AssertEquals('{"id":1,"method":"initialize"}', Payload);
+    AssertTrue('second NDJSON message', Reader.ReadMessage(Payload));
+    AssertEquals('{"id":2,"line":  "sanitized"}', Payload);
+    AssertFalse('clean EOF after last newline', Reader.ReadMessage(Payload));
+  finally
+    Reader.Free;
+    InStream.Free;
+    Writer.Free;
+    OutStream.Free;
+  end;
+end;
+
+procedure TRpcStreamTransportTests.TestNewlineFramingSkipsEmptyLinesAndBom;
+var
+  InStream: TChunkedStream;
+  Reader: TRpcStreamTransport;
+  Payload: string;
+begin
+  InStream := TChunkedStream.Create(
+    #$EF#$BB#$BF + '{"a":1}' + #13#10 + #10 + '   ' + #13#10 + '{"b":2}' + #13#10#10, 3);
+  Reader := TRpcStreamTransport.Create(InStream, nil, False, rfNewline);
+  try
+    AssertTrue('first message after BOM', Reader.ReadMessage(Payload));
+    AssertEquals('{"a":1}', Payload);
+    AssertTrue('second message after blank lines', Reader.ReadMessage(Payload));
+    AssertEquals('{"b":2}', Payload);
+    AssertFalse('EOF after trailing blank line', Reader.ReadMessage(Payload));
+  finally
+    Reader.Free;
+    InStream.Free;
+  end;
+end;
+
+procedure TRpcStreamTransportTests.TestNewlineFramingReadsFinalLineWithoutLf;
+var
+  InStream: TStringStream;
+  Reader: TRpcStreamTransport;
+  Payload: string;
+begin
+  InStream := TStringStream.Create('{"last":true}');
+  Reader := TRpcStreamTransport.Create(InStream, nil, False, rfNewline);
+  try
+    AssertTrue('final line without trailing LF', Reader.ReadMessage(Payload));
+    AssertEquals('{"last":true}', Payload);
+    AssertFalse('EOF after final line', Reader.ReadMessage(Payload));
+  finally
+    Reader.Free;
+    InStream.Free;
   end;
 end;
 
