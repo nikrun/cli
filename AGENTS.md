@@ -32,7 +32,7 @@ Before designing new CLI subcommands, flags, manifests, documentation, or archit
 Run commands from the repository root (`pwsh` / Windows PowerShell). The CLI is compiled with `nik` only (`nik build`, also inside `build.ps1`), so a released `nik` that understands the `windows` section of `nik.yaml` must be installed first (found via `-NikPath`, `PATH` or `~/.nikrun/bin`); `nik` installs the Free Pascal SDK pinned in `nik.yaml` itself. The icon and file properties of `nik.exe` come from the `windows` section, the version from the generated unit `nikmanifest` (`NIK_VERSION` in `nik.version`). `version.txt` is the only source of the version (the release workflow bumps it), `nik.yaml` has no `version`: a plain `nik build` therefore reports `0.1.0`, and `test.ps1 -SkipBuild` rejects such a binary. `build.ps1` passes `version.txt` or the release tag with `--build-version`; by hand use `nik build --build-version (Get-Content version.txt)`. `build.ps1` builds and tests with `--locked`, so a stale `nik.lock` fails the build. The profile `fpc322` builds with Free Pascal 3.2.2 (CI job `fpc322`; there is no 3.2.2 SDK for `aarch64-win64`).
 
 ```powershell
-# Full build, test & package pipeline (outputs ZIP, release-notes.json & manifest.json to .nik/bin/)
+# Full build, test & package pipeline (outputs ZIP, release-notes.md & manifest.json to .nik/bin/)
 .\build.ps1
 
 # Fast local compile only (skips test suites) -> .nik/bin/nik[.exe]

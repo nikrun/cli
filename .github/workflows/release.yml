@@ -142,6 +142,8 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+          fetch-tags: true
           submodules: recursive
           token: ${{ secrets.NIKRUN_PAT || github.token }}
 
@@ -170,15 +172,10 @@ jobs:
 
           gh release delete "${VERSION_TAG}" --repo "${{ github.repository }}" --yes 2>/dev/null || true
 
-          NOTES_ARGS=(--notes "Automatically generated release.")
-          if [ -f .work/release-notes.md ]; then
-            NOTES_ARGS=(--notes-file .work/release-notes.md)
-          fi
-
           gh release create "${VERSION_TAG}" \
             --repo "${{ github.repository }}" \
             --title "${VERSION_TAG}" \
-            "${NOTES_ARGS[@]}" \
+            --notes-file "./artifacts/nik-${VERSION_TAG}-release-notes.md" \
             $PRERELEASE_FLAG \
             ./artifacts/*
 

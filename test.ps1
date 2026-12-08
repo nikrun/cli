@@ -4477,7 +4477,7 @@ end.
 
     $buildPs1Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $CliRoot 'build.ps1'), [ref]$null, [ref]$null)
     $outDirParam = @($buildPs1Ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'OutDir' })[0]
-    Assert-True ($null -ne $outDirParam -and $outDirParam.DefaultValue.Value -eq '.nik/bin') 'build.ps1 stages ZIP, release-notes.json and manifest.json in .nik/bin/ by default (no separate .out/)'
+    Assert-True ($null -ne $outDirParam -and $outDirParam.DefaultValue.Value -eq '.nik/bin') 'build.ps1 stages ZIP, release-notes.md and manifest.json in .nik/bin/ by default (no separate .out/)'
 
     # CI builds with the checked-in nik.lock, runs nik test --locked, and checks the oldest supported compiler
     # (AGENTS.md: Free Pascal 3.2.2 and 3.3.1).

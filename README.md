@@ -186,7 +186,6 @@ cli/
 ├── vendor/lazarus/     # Lazarus CodeTools & LazUtils (shallow Git submodule)
 ├── nik.yaml, nik.lock  # Manifest & lock file of the nik CLI itself
 ├── version.txt         # The version of nik
-├── changelog.yml       # Release history
 ├── build.ps1           # Build, test & package pipeline
 └── test.ps1            # End-to-end test suite
 ```
@@ -200,7 +199,7 @@ cli/
 #    it installs the Free Pascal SDK pinned in nik.yaml into ~/.nikrun on demand.
 git submodule update --init --recursive --depth 1
 
-# 2. Full build, test & package pipeline (outputs ZIP, release-notes.json & manifest.json to .nik/bin/)
+# 2. Full build, test & package pipeline (outputs ZIP, release-notes.md & manifest.json to .nik/bin/)
 .\build.ps1
 
 # 3. Fast local compile without running test suites -> .nik/bin/nik(.exe)

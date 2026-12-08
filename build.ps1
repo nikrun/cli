@@ -14,7 +14,7 @@
     - Builds and tests with --locked: the checked-in nik.lock must be up to date.
     - Runs build-lib Pester tests, nik unit tests (including src/rpc-protocol, src/lsp-protocol, and
       src/dap-protocol), and the nik CLI E2E tests (test.ps1) when -RunTests is active.
-    - Packages nik-<VersionTag>-<targetTriplet>.zip (+ .sha256), release-notes.json, and manifest.json into -OutDir
+    - Packages nik-<VersionTag>-<targetTriplet>.zip (+ .sha256), release-notes.md, and manifest.json into -OutDir
       (default: .nik/bin/, next to the compiled nik binary; CI passes -OutDir artifacts).
     - Supports -ManifestOnly to assemble a unified multi-platform manifest.json from prebuilt CI matrix artifacts.
 
@@ -362,24 +362,16 @@ foreach ($triplet in $knownTriplets) {
 
 $releaseNotesFile = $null
 if ($GenerateSpecs) {
-    Write-Host "  -> Generating release-notes.json and manifest.json..."
-    $changelogPath = Join-Path $RootDir "changelog.yml"
-    $releaseNotesFile = New-ReleaseNotesSpec `
-        -ChangelogPath $changelogPath `
-        -CleanVersion $CleanVersion `
+    Write-Host "  -> Generating release-notes.md and manifest.json..."
+    $repoSlug = if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { "nikrun/cli" }
+    $releaseNotesFile = New-GitReleaseNotesMarkdown `
+        -RepoDir $RootDir `
         -ProductKey "nik" `
         -VersionTag $VersionTag `
-        -OutDir $ResolvedOutDir
-
-    $mdOutPath = Join-Path (Join-Path $RootDir ".work") "release-notes.md"
-    New-ReleaseNotesMarkdown `
-        -ChangelogPath $changelogPath `
-        -CleanVersion $CleanVersion `
-        -ProductName "Nikrun CLI (nik)" `
-        -VersionTag $VersionTag `
-        -OutputPath $mdOutPath | Out-Null
+        -OutDir $ResolvedOutDir `
+        -Repository $repoSlug
 } else {
-    Write-Host "  -> Skipping release-notes.json generation (GenerateSpecs = false); generating manifest.json..."
+    Write-Host "  -> Skipping release-notes.md generation (GenerateSpecs = false); generating manifest.json..."
 }
 
 $specs = [ordered]@{}
