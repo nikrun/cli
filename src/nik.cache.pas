@@ -103,7 +103,7 @@ function MaybeAutoPruneProjectCache(const ProjectDir: string; NowTime: TDateTime
 implementation
 
 uses
-  nik.types, nik.paths, nik.log, nik.sdk.manager;
+  nik.types, nik.sdk.manifest, nik.paths, nik.log, nik.sdk.manager;
 
 function SanitizeCacheKey(const Raw: string): string;
 var

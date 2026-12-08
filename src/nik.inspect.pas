@@ -144,7 +144,7 @@ implementation
 
 uses
   Classes, Contnrs, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
-  nik.types, nik.paths, nik.fs, nik.platform, nik.manifest.types, nik.manifest.kind,
+  nik.types, nik.sdk.manifest, nik.paths, nik.fs, nik.platform, nik.manifest.types, nik.manifest.kind,
   nik.manifest.io, nik.manifest.resolve, nik.pkg.types, nik.pkg.lock, nik.pkg.resolve,
   nik.project, nik.sdk.manager, nik.test.discovery, nik.lsp.check, nik.lsp.index, nikrun.lsp.uri;
 
@@ -647,7 +647,7 @@ begin
   end;
 end;
 
-function FindUnitInSdkFilesystem(const SdkInstallPath, TargetOs, TargetCpu, UnitName: string;
+function FindUnitInSdkFilesystem(const SdkPaths: TSdkResolvedPaths; const TargetOs, TargetCpu, UnitName: string;
   out Origin: string): string;
 var
   RtlDir, PkgDir, PkgSubDir, OsLower, CpuLower: string;
@@ -657,14 +657,12 @@ var
 begin
   Result := '';
   Origin := '';
-  if (Trim(SdkInstallPath) = '') or (not DirectoryExists(SdkInstallPath)) then
-    Exit;
 
   OsLower := LowerCase(Trim(TargetOs));
   CpuLower := LowerCase(Trim(TargetCpu));
 
-  RtlDir := JoinPath(SdkInstallPath, 'source' + PathDelim + 'rtl');
-  if DirectoryExists(RtlDir) then
+  RtlDir := SdkPaths.RtlSourceDir;
+  if (RtlDir <> '') and DirectoryExists(RtlDir) then
   begin
     PriorityDirs := nil;
     if OsLower <> '' then
@@ -702,8 +700,8 @@ begin
     end;
   end;
 
-  PkgDir := JoinPath(SdkInstallPath, 'source' + PathDelim + 'packages');
-  if DirectoryExists(PkgDir) then
+  PkgDir := SdkPaths.PackagesSourceDir;
+  if (PkgDir <> '') and DirectoryExists(PkgDir) then
   begin
     PriorityDirs := nil;
     if FindFirst(JoinPath(PkgDir, '*'), faDirectory, SR) = 0 then
@@ -867,6 +865,7 @@ type
     Profile: string;
     SearchBaseDir: string;
     SdkInstallPath: string;
+    SdkPaths: TSdkResolvedPaths;
     TargetOs: string;
     TargetCpu: string;
     WorkspaceReady: Boolean;
@@ -922,6 +921,7 @@ begin
     if Env.Context.Sdk.InstallPath <> '' then
     begin
       Env.SdkInstallPath := Env.Context.Sdk.InstallPath;
+      Env.SdkPaths := ResolveSdkPaths(Env.Context.Sdk);
       if Env.Context.Sdk.Manifest.TargetOs <> '' then
         Env.TargetOs := Env.Context.Sdk.Manifest.TargetOs;
       if Env.Context.Sdk.Manifest.TargetCpu <> '' then
@@ -933,6 +933,7 @@ begin
        TryResolveInstalledSdkOffline(Parsed.ProjectDir, Resolved, Env.Context.Sdk) then
     begin
       Env.SdkInstallPath := Env.Context.Sdk.InstallPath;
+      Env.SdkPaths := ResolveSdkPaths(Env.Context.Sdk);
       if Env.Context.Sdk.Manifest.TargetOs <> '' then
         Env.TargetOs := Env.Context.Sdk.Manifest.TargetOs;
       if Env.Context.Sdk.Manifest.TargetCpu <> '' then
@@ -970,6 +971,7 @@ begin
     if SelectStandaloneSdk(StandaloneSdk) then
     begin
       Env.SdkInstallPath := StandaloneSdk.InstallPath;
+      Env.SdkPaths := ResolveSdkPaths(StandaloneSdk);
       if StandaloneSdk.Manifest.TargetOs <> '' then
         Env.TargetOs := StandaloneSdk.Manifest.TargetOs;
       if StandaloneSdk.Manifest.TargetCpu <> '' then
@@ -1022,14 +1024,15 @@ begin
     if (Candidate <> '') and FileExists(Candidate) and IsPathUnderDir(Candidate, Env.SdkInstallPath) then
     begin
       FoundFile := ExpandFileName(NormalizeNativeSeparators(Candidate));
-      if IsPathUnderDir(FoundFile, JoinPath(Env.SdkInstallPath, 'source' + PathDelim + 'packages')) then
+      if (Env.SdkPaths.PackagesSourceDir <> '') and
+         IsPathUnderDir(FoundFile, Env.SdkPaths.PackagesSourceDir) then
         Origin := 'sdk-packages'
       else
         Origin := 'sdk-rtl';
       Exit(True);
     end;
 
-    FoundFile := FindUnitInSdkFilesystem(Env.SdkInstallPath, Env.TargetOs, Env.TargetCpu, UnitName, Origin);
+    FoundFile := FindUnitInSdkFilesystem(Env.SdkPaths, Env.TargetOs, Env.TargetCpu, UnitName, Origin);
     if FoundFile <> '' then
     begin
       FoundFile := ExpandFileName(NormalizeNativeSeparators(FoundFile));
@@ -1379,9 +1382,9 @@ begin
     if Candidate <> '' then
       Exit(Candidate);
   end;
-  if Env.SdkInstallPath <> '' then
+  RtlRoot := Env.SdkPaths.RtlSourceDir;
+  if RtlRoot <> '' then
   begin
-    RtlRoot := JoinPath(Env.SdkInstallPath, 'source' + PathDelim + 'rtl');
     Candidate := Trim(CodeToolBoss.FindUnitInUnitSet(Env.SearchBaseDir, UnitName));
     if (Candidate <> '') and FileExists(Candidate) and IsPathUnderDir(Candidate, RtlRoot) then
       Exit(ExpandFileName(NormalizeNativeSeparators(Candidate)));
@@ -1454,8 +1457,8 @@ begin
   OsLower := LowerCase(Trim(Env.TargetOs));
   CpuLower := LowerCase(Trim(Env.TargetCpu));
 
-  RtlDir := JoinPath(Env.SdkInstallPath, 'source' + PathDelim + 'rtl');
-  if DirectoryExists(RtlDir) then
+  RtlDir := Env.SdkPaths.RtlSourceDir;
+  if (RtlDir <> '') and DirectoryExists(RtlDir) then
   begin
     RtlDirs := nil;
     PendingIncUnits := nil;
@@ -1500,11 +1503,11 @@ begin
     );
   end;
 
-  PkgDir := JoinPath(Env.SdkInstallPath, 'source' + PathDelim + 'packages');
-  if DirectoryExists(PkgDir) then
+  PkgDir := Env.SdkPaths.PackagesSourceDir;
+  if (PkgDir <> '') and DirectoryExists(PkgDir) then
   begin
-    TargetUnitsDir := JoinPath(Env.SdkInstallPath, 'units' + PathDelim + CpuLower + '-' + OsLower);
-    HasTargetUnits := (CpuLower <> '') and (OsLower <> '') and DirectoryExists(TargetUnitsDir);
+    TargetUnitsDir := Env.SdkPaths.UnitsDir;
+    HasTargetUnits := (TargetUnitsDir <> '') and DirectoryExists(TargetUnitsDir);
     PkgDirs := nil;
     if FindFirst(JoinPath(PkgDir, '*'), faDirectory, SR) = 0 then
     try

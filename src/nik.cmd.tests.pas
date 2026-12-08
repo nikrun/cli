@@ -11,8 +11,8 @@ unit nik.cmd.tests;
 interface
 
 uses
-  SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.fs, nik.cache, nik.cmd, nik.manifest.types,
-  nik.compiler.diag, nik.project, nik.test.discovery, nik.test.protocol, nik.test.runner;
+  SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.sdk.manifest, nik.fs, nik.cache, nik.cmd,
+  nik.manifest.types, nik.compiler.diag, nik.project, nik.test.discovery, nik.test.protocol, nik.test.runner;
 
 type
   { The state of one 'nik test' run, read by the reporters. }

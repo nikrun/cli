@@ -7,7 +7,7 @@ unit nik.project.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.fs, nik.manifest.types, nik.project;
+  SysUtils, fpcunit, testregistry, nik.types, nik.sdk.manifest, nik.fs, nik.manifest.types, nik.project;
 
 type
   TUnitCacheLockTests = class(TTestCase)

@@ -5,7 +5,7 @@ unit nik.sdk.manager;
 interface
 
 uses
-  SysUtils, Classes, nik.types;
+  SysUtils, Classes, nik.types, nik.sdk.manifest;
 
 function BuildTargetTripletFilter(const ATargetOs, ATargetCpu: string): string;
 
@@ -533,7 +533,7 @@ var
   SingleDir: string;
   SubDirCount, FileCount: Integer;
 begin
-  if FileExists(JoinPath(AStagingDir, 'sdk-manifest.json')) then
+  if HasSdkManifest(AStagingDir) then
     Exit(AStagingDir);
 
   SubDirCount := 0;
@@ -558,7 +558,7 @@ begin
     end;
   end;
 
-  if (FileCount = 0) and (SubDirCount = 1) and FileExists(JoinPath(SingleDir, 'sdk-manifest.json')) then
+  if (FileCount = 0) and (SubDirCount = 1) and HasSdkManifest(SingleDir) then
     Exit(SingleDir);
 
   raise ENikError.Create('Invalid FPC SDK archive: sdk-manifest.json missing at archive root.');
@@ -567,7 +567,7 @@ end;
 function IsValidInstalledSdkDir(const ASdkDir: string; out AManifest: TSdkManifest): Boolean;
 begin
   Result := TryLoadSdkManifest(ASdkDir, AManifest) and
-            FileExists(JoinPath(ASdkDir, AManifest.Paths.FpcBinary));
+            FileExists(ResolveSdkPaths(ASdkDir, AManifest).FpcBinary);
 end;
 
 function IsExactRemoteSdkMatch(const AManifest: TSdkManifest; const ARemote: TRemoteSdkEntry): Boolean;
@@ -693,7 +693,7 @@ begin
     if Expected.SdkId <> '' then
       CheckSdkManifestMatchesEntry(Manifest, Expected);
 
-    FpcBinPath := JoinPath(ExtractedRoot, Manifest.Paths.FpcBinary);
+    FpcBinPath := ResolveSdkPaths(ExtractedRoot, Manifest).FpcBinary;
     if not FileExists(FpcBinPath) then
       raise ENikError.CreateFmt('Corrupted SDK archive: compiler binary missing (%s).', [Manifest.Paths.FpcBinary]);
 
@@ -719,7 +719,7 @@ begin
     SwapInSdkDirectory(ExtractedRoot, DestDir);
 
     if not SameText(Manifest.TargetOs, 'win64') then
-      EnsureBinariesExecutable(JoinPath(DestDir, Manifest.Paths.BinDir));
+      EnsureBinariesExecutable(ResolveSdkPaths(DestDir, Manifest).BinDir);
 
     CfgPath := GenerateFpcCfgForSdk(DestDir, Manifest);
     if not AQuiet then
@@ -746,7 +746,7 @@ begin
     raise ENikError.CreateFmt('Local SDK directory not found: %s', [ASourceDir]);
 
   Manifest := LoadSdkManifest(ASourceDir);
-  FpcBinPath := JoinPath(ASourceDir, Manifest.Paths.FpcBinary);
+  FpcBinPath := ResolveSdkPaths(ASourceDir, Manifest).FpcBinary;
   if not FileExists(FpcBinPath) then
     raise ENikError.CreateFmt('Invalid local SDK directory: compiler binary missing (%s).', [Manifest.Paths.FpcBinary]);
 
@@ -789,7 +789,7 @@ begin
   end;
 
   if not SameText(Manifest.TargetOs, 'win64') then
-    EnsureBinariesExecutable(JoinPath(DestDir, Manifest.Paths.BinDir));
+    EnsureBinariesExecutable(ResolveSdkPaths(DestDir, Manifest).BinDir);
 
   CfgPath := GenerateFpcCfgForSdk(DestDir, Manifest);
   if not AQuiet then
@@ -822,7 +822,7 @@ begin
   if FileExists(Norm) then
     Exit(True);
 
-  if DirectoryExists(Norm) and FileExists(JoinPath(Norm, 'sdk-manifest.json')) then
+  if DirectoryExists(Norm) and HasSdkManifest(Norm) then
     Exit(True);
 
   Result := False;
@@ -932,7 +932,7 @@ begin
   DestDir := JoinPath(GetNikrunSdksDir, Entry.SdkId);
   if (not Force) and DirectoryExists(DestDir) and IsValidInstalledSdkDir(DestDir, ExistingManifest) then
   begin
-    CfgPath := JoinPath(JoinPath(DestDir, ExistingManifest.Paths.BinDir), 'fpc.cfg');
+    CfgPath := ResolveSdkPaths(DestDir, ExistingManifest).FpcCfg;
     if not FileExists(CfgPath) then
       GenerateFpcCfgForSdk(DestDir, ExistingManifest);
 
@@ -1202,7 +1202,7 @@ begin
     begin
       CurrentSdk.InstallPath := Groups[I].Snapshots[ExactIdx].InstallPath;
       CurrentSdk.Manifest := LoadSdkManifest(CurrentSdk.InstallPath);
-      CfgPath := JoinPath(JoinPath(CurrentSdk.InstallPath, CurrentSdk.Manifest.Paths.BinDir), 'fpc.cfg');
+      CfgPath := ResolveSdkPaths(CurrentSdk).FpcCfg;
       if not FileExists(CfgPath) then
         GenerateFpcCfgForSdk(CurrentSdk.InstallPath, CurrentSdk.Manifest);
     end

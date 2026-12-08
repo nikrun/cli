@@ -23,7 +23,7 @@ implementation
 
 uses
   nik.types, nik.platform, nik.paths, nik.fs, nik.archive,
-  nik.sdk.config, nik.sdk.manager, nik.pkg.types, nik.pkg.lock, nik.pkg.fetch, nik.manifest.types,
+  nik.sdk.manifest, nik.sdk.config, nik.sdk.manager, nik.pkg.types, nik.pkg.lock, nik.pkg.fetch, nik.manifest.types,
   nik.manifest.schema, nik.manifest.kind;
 
 type

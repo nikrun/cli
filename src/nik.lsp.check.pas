@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, Classes, Process,
-  nik.types, nik.cache, nik.manifest.types, nik.compiler.types, nik.compiler.diag,
+  nik.types, nik.sdk.manifest, nik.cache, nik.manifest.types, nik.compiler.types, nik.compiler.diag,
   nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.documents;
 
 type

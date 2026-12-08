@@ -5,7 +5,7 @@ unit nik.test.runner.test;
 interface
 
 uses
-  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.test.discovery, nik.test.runner;
+  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.sdk.manifest, nik.test.discovery, nik.test.runner;
 
 type
   TTestRunnerTests = class(TTestCase)

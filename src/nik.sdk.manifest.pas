@@ -1,0 +1,380 @@
+unit nik.sdk.manifest;
+
+{$mode objfpc}{$H+}
+
+{ Reading, validating, serializing and resolving paths of a portable Free Pascal SDK's sdk-manifest.json. }
+
+interface
+
+uses
+  SysUtils, nik.types;
+
+const
+  SDK_MANIFEST_FILENAME       = 'sdk-manifest.json';
+  SDK_MANIFEST_SCHEMA_VERSION = 1;
+
+type
+  TSdkPaths = record
+    BinDir: string;
+    FpcBinary: string;
+    PpcBinary: string;
+    FpcmkcfgBinary: string;
+    UnitsDir: string;
+    RtlSourceDir: string;
+    PackagesSourceDir: string;
+  end;
+
+  TSdkManifest = record
+    SchemaVersion: Integer;
+    SdkId: string;
+    FpcVersion: string;
+    GitRepo: string;
+    GitRef: string;
+    GitCommit: string;
+    TargetOs: string;
+    TargetCpu: string;
+    TargetTriplet: string;
+    BuiltAtUtc: string;
+    Paths: TSdkPaths;
+  end;
+
+  TInstalledSdk = record
+    Manifest: TSdkManifest;
+    InstallPath: string;
+  end;
+  TInstalledSdkArray = array of TInstalledSdk;
+
+  { Absolute paths resolved from an SDK directory and its TSdkManifest.Paths. Undeclared relative
+    paths resolve to '' (no fallback to SdkDir or hardcoded subdirectories). }
+  TSdkResolvedPaths = record
+    BinDir: string;
+    FpcBinary: string;
+    PpcBinary: string;
+    FpcmkcfgBinary: string;
+    FpcCfg: string;
+    UnitsDir: string;
+    SourceRoot: string;
+    RtlSourceDir: string;
+    PackagesSourceDir: string;
+  end;
+
+function SdkManifestPath(const SdkDir: string): string;
+function HasSdkManifest(const SdkDir: string): Boolean;
+
+procedure ValidateSdkManifest(const Manifest: TSdkManifest; const SourceLabel: string = SDK_MANIFEST_FILENAME);
+function ParseSdkManifestJson(const JsonText: string; const SourceLabel: string = SDK_MANIFEST_FILENAME): TSdkManifest;
+function LoadSdkManifest(const SdkDir: string): TSdkManifest;
+function TryLoadSdkManifest(const SdkDir: string; out Manifest: TSdkManifest): Boolean;
+
+function FormatSdkManifestJson(const Manifest: TSdkManifest; Pretty: Boolean = True): string;
+procedure WriteSdkManifest(const SdkDir: string; const Manifest: TSdkManifest);
+
+{ Refuses an archive downloaded for Entry whose sdk-manifest.json describes another SDK (id, FPC
+  version, target or, when both name one, Git commit); a wrong archive must never be installed under the
+  version that was asked for. }
+procedure CheckSdkManifestMatchesEntry(const Manifest: TSdkManifest; const Entry: TRemoteSdkEntry);
+
+function ResolveSdkPaths(const SdkDir: string; const Manifest: TSdkManifest): TSdkResolvedPaths; overload;
+function ResolveSdkPaths(const Sdk: TInstalledSdk): TSdkResolvedPaths; overload;
+
+{ True when the SDK's compiler binary, fpc.cfg, units, RTL source and packages source exist on disk. }
+function IsSdkHealthy(const Paths: TSdkResolvedPaths): Boolean; overload;
+function IsSdkHealthy(const Sdk: TInstalledSdk): Boolean; overload;
+
+{ Returns the absolute path to the SDK's compiler backend binary (paths.ppc); raises ENikError when
+  paths.ppc is undeclared or the file is missing. }
+function RequireSdkPpcBinary(const Sdk: TInstalledSdk): string;
+
+implementation
+
+uses
+  fpjson, jsonparser, nik.paths, nik.fs;
+
+function GetJsonStr(Obj: TJSONObject; const Key: string; const DefaultVal: string = ''): string;
+var
+  Item: TJSONData;
+begin
+  Result := DefaultVal;
+  if Obj = nil then
+    Exit;
+  Item := Obj.Find(Key);
+  if (Item <> nil) and (not Item.IsNull) then
+    Result := Item.AsString;
+end;
+
+function GetJsonInt(Obj: TJSONObject; const Key: string; DefaultVal: Integer = 0): Integer;
+var
+  Item: TJSONData;
+begin
+  Result := DefaultVal;
+  if Obj = nil then
+    Exit;
+  Item := Obj.Find(Key);
+  if (Item <> nil) and (Item.JSONType = jtNumber) then
+    Result := Item.AsInteger;
+end;
+
+function GetJsonObj(Obj: TJSONObject; const Key: string): TJSONObject;
+var
+  Item: TJSONData;
+begin
+  Result := nil;
+  if Obj = nil then
+    Exit;
+  Item := Obj.Find(Key);
+  if (Item <> nil) and (Item is TJSONObject) then
+    Result := TJSONObject(Item);
+end;
+
+procedure CheckManifestPath(const SourceLabel, Field, Value: string);
+begin
+  if (Value <> '') and (not IsSafeRelativePath(Value)) then
+    raise ENikError.CreateFmt('Invalid ''paths.%s'' in %s (''%s'' must be a relative path inside the SDK).',
+      [Field, SourceLabel, Value]);
+end;
+
+function SdkManifestPath(const SdkDir: string): string;
+begin
+  Result := JoinPath(SdkDir, SDK_MANIFEST_FILENAME);
+end;
+
+function HasSdkManifest(const SdkDir: string): Boolean;
+begin
+  Result := FileExists(SdkManifestPath(SdkDir));
+end;
+
+procedure ValidateSdkManifest(const Manifest: TSdkManifest; const SourceLabel: string);
+begin
+  if (Manifest.SdkId = '') or (Manifest.Paths.FpcBinary = '') then
+    raise ENikError.CreateFmt('Incomplete SDK manifest in %s.', [SourceLabel]);
+
+  // The id names the install directory below ~/.nikrun/sdks and every path is joined onto
+  // the SDK directory, so none of them may point elsewhere.
+  if not IsSafePathSegment(Manifest.SdkId) then
+    raise ENikError.CreateFmt('Invalid id ''%s'' in %s (must be a plain directory name).',
+      [Manifest.SdkId, SourceLabel]);
+
+  CheckManifestPath(SourceLabel, 'bin', Manifest.Paths.BinDir);
+  CheckManifestPath(SourceLabel, 'fpc', Manifest.Paths.FpcBinary);
+  CheckManifestPath(SourceLabel, 'ppc', Manifest.Paths.PpcBinary);
+  CheckManifestPath(SourceLabel, 'fpcmkcfg', Manifest.Paths.FpcmkcfgBinary);
+  CheckManifestPath(SourceLabel, 'units', Manifest.Paths.UnitsDir);
+  CheckManifestPath(SourceLabel, 'rtlSource', Manifest.Paths.RtlSourceDir);
+  CheckManifestPath(SourceLabel, 'packagesSource', Manifest.Paths.PackagesSourceDir);
+end;
+
+function ParseSdkManifestJson(const JsonText: string; const SourceLabel: string): TSdkManifest;
+var
+  Data: TJSONData;
+  Root, FpcObj, GitObj, TargetObj, PathsObj: TJSONObject;
+begin
+  Result := Default(TSdkManifest);
+  try
+    Data := GetJSON(StripUtf8Bom(JsonText));
+  except
+    on E: Exception do
+      raise ENikError.CreateFmt('Failed to parse %s: %s', [SourceLabel, E.Message]);
+  end;
+
+  try
+    if not (Data is TJSONObject) then
+      raise ENikError.CreateFmt('Invalid JSON root in %s (expected object).', [SourceLabel]);
+
+    Root := TJSONObject(Data);
+    FpcObj := GetJsonObj(Root, 'fpc');
+    GitObj := GetJsonObj(Root, 'git');
+    TargetObj := GetJsonObj(Root, 'target');
+    PathsObj := GetJsonObj(Root, 'paths');
+
+    Result.SchemaVersion := GetJsonInt(Root, 'schemaVersion', SDK_MANIFEST_SCHEMA_VERSION);
+    Result.SdkId         := GetJsonStr(Root, 'id');
+    Result.FpcVersion    := GetJsonStr(FpcObj, 'version');
+    Result.GitRepo       := GetJsonStr(GitObj, 'repo');
+    Result.GitRef        := GetJsonStr(GitObj, 'ref');
+    Result.GitCommit     := GetJsonStr(GitObj, 'commit');
+    Result.TargetOs      := GetJsonStr(TargetObj, 'os');
+    Result.TargetCpu     := GetJsonStr(TargetObj, 'cpu');
+    Result.TargetTriplet := GetJsonStr(TargetObj, 'triplet');
+    Result.BuiltAtUtc    := GetJsonStr(Root, 'builtAtUtc');
+
+    if PathsObj <> nil then
+    begin
+      Result.Paths.BinDir            := GetJsonStr(PathsObj, 'bin');
+      Result.Paths.FpcBinary         := GetJsonStr(PathsObj, 'fpc');
+      Result.Paths.PpcBinary         := GetJsonStr(PathsObj, 'ppc');
+      Result.Paths.FpcmkcfgBinary    := GetJsonStr(PathsObj, 'fpcmkcfg');
+      Result.Paths.UnitsDir          := GetJsonStr(PathsObj, 'units');
+      Result.Paths.RtlSourceDir      := GetJsonStr(PathsObj, 'rtlSource');
+      Result.Paths.PackagesSourceDir := GetJsonStr(PathsObj, 'packagesSource');
+    end;
+
+    ValidateSdkManifest(Result, SourceLabel);
+  finally
+    Data.Free;
+  end;
+end;
+
+function LoadSdkManifest(const SdkDir: string): TSdkManifest;
+var
+  ManifestFile: string;
+begin
+  ManifestFile := SdkManifestPath(SdkDir);
+  if not FileExists(ManifestFile) then
+    raise ENikError.CreateFmt('Invalid SDK directory (sdk-manifest.json missing): %s', [SdkDir]);
+
+  Result := ParseSdkManifestJson(ReadFileTextUtf8(ManifestFile), ManifestFile);
+end;
+
+function TryLoadSdkManifest(const SdkDir: string; out Manifest: TSdkManifest): Boolean;
+begin
+  Result := False;
+  Manifest := Default(TSdkManifest);
+  if not HasSdkManifest(SdkDir) then
+    Exit;
+  try
+    Manifest := LoadSdkManifest(SdkDir);
+    Result := True;
+  except
+    Result := False;
+  end;
+end;
+
+function FormatSdkManifestJson(const Manifest: TSdkManifest; Pretty: Boolean): string;
+var
+  Root, FpcObj, GitObj, TargetObj, PathsObj: TJSONObject;
+  SchemaVer: Integer;
+begin
+  SchemaVer := Manifest.SchemaVersion;
+  if SchemaVer <= 0 then
+    SchemaVer := SDK_MANIFEST_SCHEMA_VERSION;
+
+  Root := TJSONObject.Create;
+  try
+    Root.Add('schemaVersion', SchemaVer);
+    Root.Add('id', Manifest.SdkId);
+
+    FpcObj := TJSONObject.Create;
+    FpcObj.Add('version', Manifest.FpcVersion);
+    Root.Add('fpc', FpcObj);
+
+    GitObj := TJSONObject.Create;
+    GitObj.Add('repo', Manifest.GitRepo);
+    GitObj.Add('ref', Manifest.GitRef);
+    GitObj.Add('commit', Manifest.GitCommit);
+    Root.Add('git', GitObj);
+
+    TargetObj := TJSONObject.Create;
+    TargetObj.Add('os', Manifest.TargetOs);
+    TargetObj.Add('cpu', Manifest.TargetCpu);
+    TargetObj.Add('triplet', Manifest.TargetTriplet);
+    Root.Add('target', TargetObj);
+
+    Root.Add('builtAtUtc', Manifest.BuiltAtUtc);
+
+    PathsObj := TJSONObject.Create;
+    PathsObj.Add('bin', Manifest.Paths.BinDir);
+    PathsObj.Add('fpc', Manifest.Paths.FpcBinary);
+    PathsObj.Add('ppc', Manifest.Paths.PpcBinary);
+    PathsObj.Add('fpcmkcfg', Manifest.Paths.FpcmkcfgBinary);
+    PathsObj.Add('units', Manifest.Paths.UnitsDir);
+    PathsObj.Add('rtlSource', Manifest.Paths.RtlSourceDir);
+    PathsObj.Add('packagesSource', Manifest.Paths.PackagesSourceDir);
+    Root.Add('paths', PathsObj);
+
+    if Pretty then
+      Result := Root.FormatJSON
+    else
+      Result := Root.AsJSON;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure WriteSdkManifest(const SdkDir: string; const Manifest: TSdkManifest);
+var
+  ManifestFile: string;
+begin
+  ManifestFile := SdkManifestPath(SdkDir);
+  ValidateSdkManifest(Manifest, ManifestFile);
+  EnsureDirExists(SdkDir);
+  WriteFileTextUtf8(ManifestFile, FormatSdkManifestJson(Manifest, True) + LineEnding);
+end;
+
+procedure CheckSdkManifestMatchesEntry(const Manifest: TSdkManifest; const Entry: TRemoteSdkEntry);
+
+  procedure Mismatch(const Field, Expected, Actual: string);
+  begin
+    raise ENikError.CreateFmt(
+      'SDK archive %s does not match the SDK index: %s is ''%s'' in its sdk-manifest.json, the index says ''%s''.',
+      [Entry.FileName, Field, Actual, Expected]);
+  end;
+
+begin
+  if not SameText(Manifest.SdkId, Entry.SdkId) then
+    Mismatch('id', Entry.SdkId, Manifest.SdkId);
+  if not SameText(Manifest.FpcVersion, Entry.FpcVersion) then
+    Mismatch('fpc.version', Entry.FpcVersion, Manifest.FpcVersion);
+  if not SameText(Manifest.TargetTriplet, Entry.TargetTriplet) then
+    Mismatch('target.triplet', Entry.TargetTriplet, Manifest.TargetTriplet);
+  if (Trim(Entry.GitCommit) <> '') and (Trim(Manifest.GitCommit) <> '') and
+     (not SameText(Trim(Manifest.GitCommit), Trim(Entry.GitCommit))) then
+    Mismatch('git.commit', Entry.GitCommit, Manifest.GitCommit);
+end;
+
+function JoinOptionalSdkPath(const SdkDir, RelPath: string): string;
+begin
+  if (Trim(SdkDir) = '') or (Trim(RelPath) = '') then
+    Exit('');
+  Result := JoinPath(SdkDir, RelPath);
+end;
+
+function ResolveSdkPaths(const SdkDir: string; const Manifest: TSdkManifest): TSdkResolvedPaths;
+begin
+  Result := Default(TSdkResolvedPaths);
+  Result.BinDir            := JoinOptionalSdkPath(SdkDir, Manifest.Paths.BinDir);
+  Result.FpcBinary         := JoinOptionalSdkPath(SdkDir, Manifest.Paths.FpcBinary);
+  Result.PpcBinary         := JoinOptionalSdkPath(SdkDir, Manifest.Paths.PpcBinary);
+  Result.FpcmkcfgBinary    := JoinOptionalSdkPath(SdkDir, Manifest.Paths.FpcmkcfgBinary);
+  if Result.BinDir <> '' then
+    Result.FpcCfg          := JoinPath(Result.BinDir, 'fpc.cfg');
+  Result.UnitsDir          := JoinOptionalSdkPath(SdkDir, Manifest.Paths.UnitsDir);
+  Result.RtlSourceDir      := JoinOptionalSdkPath(SdkDir, Manifest.Paths.RtlSourceDir);
+  Result.PackagesSourceDir := JoinOptionalSdkPath(SdkDir, Manifest.Paths.PackagesSourceDir);
+  if Result.RtlSourceDir <> '' then
+    Result.SourceRoot := ExtractFileDir(ExcludeTrailingPathDelimiter(Result.RtlSourceDir))
+  else if Result.PackagesSourceDir <> '' then
+    Result.SourceRoot := ExtractFileDir(ExcludeTrailingPathDelimiter(Result.PackagesSourceDir));
+end;
+
+function ResolveSdkPaths(const Sdk: TInstalledSdk): TSdkResolvedPaths;
+begin
+  Result := ResolveSdkPaths(Sdk.InstallPath, Sdk.Manifest);
+end;
+
+function IsSdkHealthy(const Paths: TSdkResolvedPaths): Boolean;
+begin
+  Result := (Paths.FpcBinary <> '') and FileExists(Paths.FpcBinary) and
+            (Paths.FpcCfg <> '') and FileExists(Paths.FpcCfg) and
+            (Paths.UnitsDir <> '') and DirectoryExists(Paths.UnitsDir) and
+            (Paths.RtlSourceDir <> '') and DirectoryExists(Paths.RtlSourceDir) and
+            (Paths.PackagesSourceDir <> '') and DirectoryExists(Paths.PackagesSourceDir);
+end;
+
+function IsSdkHealthy(const Sdk: TInstalledSdk): Boolean;
+begin
+  Result := IsSdkHealthy(ResolveSdkPaths(Sdk));
+end;
+
+function RequireSdkPpcBinary(const Sdk: TInstalledSdk): string;
+begin
+  if Trim(Sdk.Manifest.Paths.PpcBinary) = '' then
+    raise ENikError.CreateFmt('SDK ''%s'' does not declare paths.ppc in sdk-manifest.json.',
+      [Sdk.Manifest.SdkId]);
+
+  Result := ResolveSdkPaths(Sdk).PpcBinary;
+  if not FileExists(Result) then
+    raise ENikError.CreateFmt('Compiler backend binary missing in SDK ''%s'': %s',
+      [Sdk.Manifest.SdkId, Result]);
+end;
+
+end.

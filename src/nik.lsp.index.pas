@@ -87,7 +87,7 @@ uses
   CodeToolManager, CodeToolsConfig, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, FindDeclarationTool, IdentCompletionTool,
   DefineTemplates, BasicCodeTools, LinkScanner, SourceChanger,
-  nik.types, nik.paths, nik.fs, nik.cache, nik.sdk.manager;
+  nik.types, nik.paths, nik.fs, nik.cache, nik.sdk.manifest, nik.sdk.manager;
 
 const
   NIK_WORKSPACE_TEMPLATE_NAME = 'NikrunWorkspace';
@@ -1361,6 +1361,7 @@ var
   Opts: TCodeToolsOptions;
   InstalledSdks: TInstalledSdkArray;
   FallbackSdk: TInstalledSdk;
+  FallbackPaths: TSdkResolvedPaths;
   HasSdk: Boolean;
   CompilerBin, FpcSrcRoot, TargetOs, TargetCpu, ProjDir, CacheDir: string;
   ConfigXmlPath, TestUnitPath, FpcOpts: string;
@@ -1395,7 +1396,7 @@ begin
   if AWorkspaceReady then
   begin
     CompilerBin := AContext.CompileSpec.CompilerBinary;
-    FpcSrcRoot  := JoinPath(AContext.Sdk.InstallPath, 'source');
+    FpcSrcRoot  := ResolveSdkPaths(AContext.Sdk).SourceRoot;
     TargetOs    := AContext.Sdk.Manifest.TargetOs;
     TargetCpu   := AContext.Sdk.Manifest.TargetCpu;
     ProjDir     := AContext.ProjectDir;
@@ -1436,10 +1437,11 @@ begin
       for I := High(InstalledSdks) downto 0 do
       begin
         FallbackSdk := InstalledSdks[I];
-        CompilerBin := JoinPath(FallbackSdk.InstallPath, FallbackSdk.Manifest.Paths.PpcBinary);
-        if FileExists(CompilerBin) then
+        FallbackPaths := ResolveSdkPaths(FallbackSdk);
+        if (FallbackPaths.PpcBinary <> '') and FileExists(FallbackPaths.PpcBinary) then
         begin
-          FpcSrcRoot := JoinPath(FallbackSdk.InstallPath, 'source');
+          CompilerBin := FallbackPaths.PpcBinary;
+          FpcSrcRoot := FallbackPaths.SourceRoot;
           TargetOs   := FallbackSdk.Manifest.TargetOs;
           TargetCpu  := FallbackSdk.Manifest.TargetCpu;
           HasSdk     := True;

@@ -5,7 +5,7 @@ unit nik.gen.test;
 interface
 
 uses
-  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.manifest.types, nik.gen;
+  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.sdk.manifest, nik.manifest.types, nik.gen;
 
 type
   TGenTests = class(TTestCase)

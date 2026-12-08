@@ -8,34 +8,25 @@ unit nik.sdk.config.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.sdk.config;
+  SysUtils, fpcunit, testregistry, nik.types, nik.sdk.manifest, nik.sdk.config;
 
 type
   TSdkConfigTests = class(TTestCase)
-  private
-    function MatchingManifest(const Entry: TRemoteSdkEntry): TSdkManifest;
-    procedure AssertMismatch(const Manifest: TSdkManifest; const Entry: TRemoteSdkEntry; const Field: string);
   published
     procedure TestExactFpcVersions;
     procedure TestShortCommit;
-    procedure TestArchiveMatchingItsIndexEntryPasses;
-    procedure TestArchiveForAnotherSdkIsRejected;
   end;
 
-  { Unsafe names and paths in the SDK index and in sdk-manifest.json, checksums of index entries. }
+  { Unsafe names and paths in the SDK index, checksums of index entries, and generated fpc.cfg. }
   TSdkIndexAndManifestTests = class(TTestCase)
   private
     FDir: string;
-    procedure WriteManifest(const SdkId, BinDir, FpcBinary: string);
-    function LoadManifestError: string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
     procedure TestSdkIndexRejectsUnsafeNames;
     procedure TestRemoteEntryNeedsChecksum;
-    procedure TestSdkManifestRejectsEscapingPaths;
-    procedure TestTryLoadSdkManifest;
     procedure TestGeneratedFpcCfgPointsIntoTheSdk;
   end;
 
@@ -43,44 +34,6 @@ implementation
 
 uses
   nik.paths, nik.fs, nik.testkit;
-
-function SampleEntry: TRemoteSdkEntry;
-begin
-  Result := Default(TRemoteSdkEntry);
-  Result.SdkId := 'nikrun-fpc-sdk-3.2.2-0d122c49-x86_64-win64';
-  Result.FpcVersion := '3.2.2';
-  Result.GitCommit := '0d122c49534b480be9284c21bd60b53d99904346';
-  Result.TargetOs := 'win64';
-  Result.TargetCpu := 'x86_64';
-  Result.TargetTriplet := 'x86_64-win64';
-  Result.FileName := Result.SdkId + '.zip';
-end;
-
-function TSdkConfigTests.MatchingManifest(const Entry: TRemoteSdkEntry): TSdkManifest;
-begin
-  Result := Default(TSdkManifest);
-  Result.SdkId := Entry.SdkId;
-  Result.FpcVersion := Entry.FpcVersion;
-  Result.GitCommit := Entry.GitCommit;
-  Result.TargetOs := Entry.TargetOs;
-  Result.TargetCpu := Entry.TargetCpu;
-  Result.TargetTriplet := Entry.TargetTriplet;
-end;
-
-procedure TSdkConfigTests.AssertMismatch(const Manifest: TSdkManifest; const Entry: TRemoteSdkEntry;
-  const Field: string);
-begin
-  try
-    CheckSdkManifestMatchesEntry(Manifest, Entry);
-    Fail('an archive with another ' + Field + ' must be rejected');
-  except
-    on E: ENikError do
-    begin
-      AssertTrue(E.Message, Pos('does not match the SDK index', E.Message) > 0);
-      AssertTrue(E.Message, Pos(Field, E.Message) > 0);
-    end;
-  end;
-end;
 
 procedure TSdkConfigTests.TestExactFpcVersions;
 var
@@ -104,43 +57,6 @@ begin
   AssertEquals('0d122c49', ShortCommitOrUnknown(' 0D122C49534B480BE9284C21BD60B53D99904346 '));
   AssertEquals('abc', ShortCommitOrUnknown('abc'));
   AssertEquals('unknown', ShortCommitOrUnknown(''));
-end;
-
-procedure TSdkConfigTests.TestArchiveMatchingItsIndexEntryPasses;
-var
-  Entry: TRemoteSdkEntry;
-  Manifest: TSdkManifest;
-begin
-  Entry := SampleEntry;
-  CheckSdkManifestMatchesEntry(MatchingManifest(Entry), Entry);
-  // An SDK built without Git information (legacy manifest) is not compared by commit.
-  Manifest := MatchingManifest(Entry);
-  Manifest.GitCommit := '';
-  CheckSdkManifestMatchesEntry(Manifest, Entry);
-end;
-
-procedure TSdkConfigTests.TestArchiveForAnotherSdkIsRejected;
-var
-  Entry: TRemoteSdkEntry;
-  Manifest: TSdkManifest;
-begin
-  Entry := SampleEntry;
-
-  Manifest := MatchingManifest(Entry);
-  Manifest.SdkId := 'nikrun-fpc-sdk-3.2.2-11112222-x86_64-win64';
-  AssertMismatch(Manifest, Entry, 'id');
-
-  Manifest := MatchingManifest(Entry);
-  Manifest.FpcVersion := '3.2.4';
-  AssertMismatch(Manifest, Entry, 'fpc.version');
-
-  Manifest := MatchingManifest(Entry);
-  Manifest.TargetTriplet := 'aarch64-win64';
-  AssertMismatch(Manifest, Entry, 'target.triplet');
-
-  Manifest := MatchingManifest(Entry);
-  Manifest.GitCommit := '1111222233334444555566667777888899990000';
-  AssertMismatch(Manifest, Entry, 'git.commit');
 end;
 
 { TSdkIndexAndManifestTests }
@@ -233,61 +149,24 @@ begin
   AssertMessageContains('traversing file name', 'no valid fileName', ValidateEntryError(Entry, False));
 end;
 
-procedure TSdkIndexAndManifestTests.WriteManifest(const SdkId, BinDir, FpcBinary: string);
-begin
-  WriteFileTextUtf8(JoinPath(FDir, 'sdk-manifest.json'),
-    '{"schemaVersion":1,"id":"' + SdkId + '","fpc":{"version":"3.2.2"},' +
-    '"target":{"os":"win64","cpu":"x86_64","triplet":"x86_64-win64"},' +
-    '"paths":{"bin":"' + BinDir + '","fpc":"' + FpcBinary + '",' +
-    '"units":"units/x86_64-win64","rtlSource":"source/rtl"}}');
-end;
-
-function TSdkIndexAndManifestTests.LoadManifestError: string;
-begin
-  Result := '';
-  try
-    LoadSdkManifest(FDir);
-  except
-    on E: ENikError do
-      Result := E.Message;
-  end;
-end;
-
-procedure TSdkIndexAndManifestTests.TestSdkManifestRejectsEscapingPaths;
-begin
-  WriteManifest('nikrun-fpc-sdk-3.2.2-x86_64-win64', 'bin/x86_64-win64', 'bin/x86_64-win64/fpc.exe');
-  AssertEquals('valid manifest loads', 'nikrun-fpc-sdk-3.2.2-x86_64-win64', LoadSdkManifest(FDir).SdkId);
-
-  WriteManifest('..', 'bin/x86_64-win64', 'bin/x86_64-win64/fpc.exe');
-  AssertMessageContains('id ..', 'Invalid id', LoadManifestError);
-  WriteManifest('.', 'bin/x86_64-win64', 'bin/x86_64-win64/fpc.exe');
-  AssertMessageContains('id .', 'Invalid id', LoadManifestError);
-  WriteManifest('good-id', '../outside', 'bin/x86_64-win64/fpc.exe');
-  AssertMessageContains('bin traversal', 'paths.bin', LoadManifestError);
-  WriteManifest('good-id', 'bin/x86_64-win64', '/usr/bin/fpc');
-  AssertMessageContains('rooted fpc', 'paths.fpc', LoadManifestError);
-end;
-
-procedure TSdkIndexAndManifestTests.TestTryLoadSdkManifest;
-var
-  Manifest: TSdkManifest;
-begin
-  AssertFalse('no manifest file', TryLoadSdkManifest(FDir, Manifest));
-  WriteFileTextUtf8(JoinPath(FDir, 'sdk-manifest.json'), '{ not json');
-  AssertFalse('broken manifest', TryLoadSdkManifest(FDir, Manifest));
-  AssertEquals('a failed load leaves an empty manifest', '', Manifest.SdkId);
-  WriteManifest('good-id', 'bin/x86_64-win64', 'bin/x86_64-win64/fpc.exe');
-  AssertTrue('valid manifest', TryLoadSdkManifest(FDir, Manifest));
-  AssertEquals('good-id', Manifest.SdkId);
-  AssertEquals('x86_64-win64', Manifest.TargetTriplet);
-end;
-
 procedure TSdkIndexAndManifestTests.TestGeneratedFpcCfgPointsIntoTheSdk;
 var
   Manifest: TSdkManifest;
   CfgPath, Cfg: string;
 begin
-  WriteManifest('good-id', 'bin/x86_64-win64', 'bin/x86_64-win64/fpc.exe');
+  Manifest := Default(TSdkManifest);
+  Manifest.SchemaVersion := SDK_MANIFEST_SCHEMA_VERSION;
+  Manifest.SdkId := 'good-id';
+  Manifest.FpcVersion := '3.2.2';
+  Manifest.TargetOs := 'win64';
+  Manifest.TargetCpu := 'x86_64';
+  Manifest.TargetTriplet := 'x86_64-win64';
+  Manifest.Paths.BinDir := 'bin/x86_64-win64';
+  Manifest.Paths.FpcBinary := 'bin/x86_64-win64/fpc.exe';
+  Manifest.Paths.UnitsDir := 'units/x86_64-win64';
+  Manifest.Paths.RtlSourceDir := 'source/rtl';
+  WriteSdkManifest(FDir, Manifest);
+
   Manifest := LoadSdkManifest(FDir);
   CfgPath := GenerateFpcCfgForSdk(FDir, Manifest);
   AssertEquals('fpc.cfg is written next to the compiler',

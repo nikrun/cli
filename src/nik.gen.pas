@@ -9,7 +9,7 @@ unit nik.gen;
 interface
 
 uses
-  SysUtils, nik.types, nik.manifest.types;
+  SysUtils, nik.types, nik.sdk.manifest, nik.manifest.types;
 
 type
   { Compiles the .rc/.res inputs into AOutputRes; the default runs the SDK's fpcres. Tests inject a stub. }
@@ -230,7 +230,7 @@ end;
 
 function FpcresPath(const ASdk: TInstalledSdk): string;
 begin
-  Result := JoinPath(JoinPath(ASdk.InstallPath, ASdk.Manifest.Paths.BinDir),
+  Result := JoinPath(ResolveSdkPaths(ASdk).BinDir,
     {$IFDEF WINDOWS}'fpcres.exe'{$ELSE}'fpcres'{$ENDIF});
   if not FileExists(Result) then
     raise ENikError.CreateFmt('SDK ''%s'' does not contain fpcres (%s), which is needed to build the ''windows'' resource.',

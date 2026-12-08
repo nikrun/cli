@@ -5,7 +5,8 @@ unit nik.project;
 interface
 
 uses
-  SysUtils, nik.types, nik.fs, nik.cache, nik.manifest.types, nik.compiler.types, nik.compiler.diag, nik.pkg.types;
+  SysUtils, nik.types, nik.sdk.manifest, nik.fs, nik.cache, nik.manifest.types, nik.compiler.types,
+  nik.compiler.diag, nik.pkg.types;
 
 type
   TProjectTargetRole = (ptrMainArtifact, ptrTestRunner);
@@ -305,15 +306,8 @@ var
 begin
   Result := Default(TCompileSpec);
 
-  if Trim(ASdk.Manifest.Paths.PpcBinary) = '' then
-    raise ENikError.CreateFmt('SDK ''%s'' does not declare paths.ppc in sdk-manifest.json.',
-      [ASdk.Manifest.SdkId]);
-
-  Result.CompilerBinDir := JoinPath(ASdk.InstallPath, ASdk.Manifest.Paths.BinDir);
-  Result.CompilerBinary := JoinPath(ASdk.InstallPath, ASdk.Manifest.Paths.PpcBinary);
-  if not FileExists(Result.CompilerBinary) then
-    raise ENikError.CreateFmt('Compiler backend binary missing in SDK ''%s'': %s',
-      [ASdk.Manifest.SdkId, Result.CompilerBinary]);
+  Result.CompilerBinary := RequireSdkPpcBinary(ASdk);
+  Result.CompilerBinDir := ResolveSdkPaths(ASdk).BinDir;
 
   Result.FpcCfgPath := AFpcCfgPath;
   Result.TargetCpu := ASdk.Manifest.TargetCpu;
@@ -539,7 +533,7 @@ end;
 
 function ResolveSdkFpcCfgPath(const ASdk: TInstalledSdk): string;
 begin
-  Result := JoinPath(JoinPath(ASdk.InstallPath, ASdk.Manifest.Paths.BinDir), 'fpc.cfg');
+  Result := ResolveSdkPaths(ASdk).FpcCfg;
   if not FileExists(Result) then
     Result := GenerateFpcCfgForSdk(ASdk.InstallPath, ASdk.Manifest);
 end;

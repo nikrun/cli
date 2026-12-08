@@ -80,7 +80,7 @@ implementation
 
 uses
   Classes, Process, Pascaline.Text, Pascaline.Core.Render, Pascaline.Style.Theme,
-  jsonparser, Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.platform;
+  jsonparser, Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.platform, nik.sdk.manifest;
 
 function UniqueTempDir(const Prefix: string): string;
 var
@@ -154,6 +154,7 @@ end;
 procedure WriteFakeSdkBuild(const Home, SdkId, FpcVersion, GitCommit, BuiltAtUtc: string);
 var
   SdkDir, PpcRel: string;
+  Manifest: TSdkManifest;
 begin
   SdkDir := JoinPath(JoinPath(Home, 'sdks'), SdkId);
   {$IFDEF WINDOWS}
@@ -162,11 +163,22 @@ begin
   PpcRel := 'bin/ppcfake';
   {$ENDIF}
   EnsureDirExists(JoinPath(SdkDir, 'bin'));
-  WriteFileTextUtf8(JoinPath(SdkDir, 'sdk-manifest.json'),
-    '{"schemaVersion":1,"id":"' + SdkId + '","fpc":{"version":"' + FpcVersion + '"},' +
-    '"git":{"commit":"' + GitCommit + '"},"builtAtUtc":"' + BuiltAtUtc + '",' +
-    '"target":{"os":"' + GetHostOs + '","cpu":"' + GetHostCpu + '","triplet":"' + GetHostCpu + '-' + GetHostOs + '"},' +
-    '"paths":{"bin":"bin","fpc":"' + PpcRel + '","ppc":"' + PpcRel + '"}}');
+  Manifest := Default(TSdkManifest);
+  Manifest.SchemaVersion := SDK_MANIFEST_SCHEMA_VERSION;
+  Manifest.SdkId := SdkId;
+  Manifest.FpcVersion := FpcVersion;
+  Manifest.GitCommit := GitCommit;
+  Manifest.BuiltAtUtc := BuiltAtUtc;
+  Manifest.TargetOs := GetHostOs;
+  Manifest.TargetCpu := GetHostCpu;
+  Manifest.TargetTriplet := GetHostCpu + '-' + GetHostOs;
+  Manifest.Paths.BinDir := 'bin';
+  Manifest.Paths.FpcBinary := PpcRel;
+  Manifest.Paths.PpcBinary := PpcRel;
+  Manifest.Paths.UnitsDir := 'units/' + GetHostCpu + '-' + GetHostOs;
+  Manifest.Paths.RtlSourceDir := 'source/rtl';
+  Manifest.Paths.PackagesSourceDir := 'source/packages';
+  WriteSdkManifest(SdkDir, Manifest);
   WriteFileTextUtf8(JoinPath(SdkDir, NormalizeNativeSeparators(PpcRel)), 'not a compiler');
   WriteFileTextUtf8(JoinPath(JoinPath(SdkDir, 'bin'), 'fpc.cfg'), '# fake' + LineEnding);
 end;

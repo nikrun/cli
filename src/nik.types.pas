@@ -23,36 +23,6 @@ type
     property ExitCode: Integer read FExitCode write FExitCode;
   end;
 
-  TSdkPaths = record
-    BinDir: string;
-    FpcBinary: string;
-    PpcBinary: string;
-    FpcmkcfgBinary: string;
-    UnitsDir: string;
-    RtlSourceDir: string;
-    PackagesSourceDir: string;
-  end;
-
-  TSdkManifest = record
-    SchemaVersion: Integer;
-    SdkId: string;
-    FpcVersion: string;
-    GitRepo: string;
-    GitRef: string;
-    GitCommit: string;
-    TargetOs: string;
-    TargetCpu: string;
-    TargetTriplet: string;
-    BuiltAtUtc: string;
-    Paths: TSdkPaths;
-  end;
-
-  TInstalledSdk = record
-    Manifest: TSdkManifest;
-    InstallPath: string;
-  end;
-  TInstalledSdkArray = array of TInstalledSdk;
-
   TRemoteSdkEntry = record
     SdkId: string;
     FpcVersion: string;

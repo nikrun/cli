@@ -9,7 +9,7 @@ unit nik.test.runner;
 interface
 
 uses
-  SysUtils, nik.types, nik.test.discovery, nik.gen;
+  SysUtils, nik.types, nik.sdk.manifest, nik.test.discovery, nik.gen;
 
 type
   TGeneratedRunner = record

@@ -5,7 +5,7 @@ unit nik.sdk.config;
 interface
 
 uses
-  SysUtils, Classes, fpjson, jsonparser, nik.types;
+  SysUtils, Classes, fpjson, jsonparser, nik.types, nik.sdk.manifest;
 
 function UtcNowIso8601: string;
 
@@ -16,19 +16,11 @@ function TryParseExactVersionParts(const Raw: string; out Major, Minor, Patch: I
 { The first 8 characters of a Git commit in lower case, 'unknown' when there is none. }
 function ShortCommitOrUnknown(const GitCommit: string): string;
 
-function LoadSdkManifest(const ASdkDir: string): TSdkManifest;
-function TryLoadSdkManifest(const ASdkDir: string; out AManifest: TSdkManifest): Boolean;
-
 function ParseSdkIndexJson(const AJsonText: string): TSdkIndex;
 
 { Refuses an index entry that cannot be installed safely: it needs a download URL, a plain
   archive file name and, unless ASkipVerify is set, a SHA-256 checksum to verify against. }
 procedure ValidateRemoteSdkEntryForInstall(const AEntry: TRemoteSdkEntry; ASkipVerify: Boolean);
-
-{ Refuses an archive downloaded for Entry whose sdk-manifest.json describes another SDK (sdkId, FPC
-  version, target or, when both name one, Git commit); a wrong archive must never be installed under the
-  version that was asked for. }
-procedure CheckSdkManifestMatchesEntry(const Manifest: TSdkManifest; const Entry: TRemoteSdkEntry);
 
 function GenerateFpcCfgForSdk(const ASdkPath: string; const AManifest: TSdkManifest): string;
 
@@ -102,27 +94,6 @@ begin
     Result := 'unknown';
 end;
 
-procedure CheckSdkManifestMatchesEntry(const Manifest: TSdkManifest; const Entry: TRemoteSdkEntry);
-
-  procedure Mismatch(const Field, Expected, Actual: string);
-  begin
-    raise ENikError.CreateFmt(
-      'SDK archive %s does not match the SDK index: %s is ''%s'' in its sdk-manifest.json, the index says ''%s''.',
-      [Entry.FileName, Field, Actual, Expected]);
-  end;
-
-begin
-  if not SameText(Manifest.SdkId, Entry.SdkId) then
-    Mismatch('id', Entry.SdkId, Manifest.SdkId);
-  if not SameText(Manifest.FpcVersion, Entry.FpcVersion) then
-    Mismatch('fpc.version', Entry.FpcVersion, Manifest.FpcVersion);
-  if not SameText(Manifest.TargetTriplet, Entry.TargetTriplet) then
-    Mismatch('target.triplet', Entry.TargetTriplet, Manifest.TargetTriplet);
-  if (Trim(Entry.GitCommit) <> '') and (Trim(Manifest.GitCommit) <> '') and
-     (not SameText(Trim(Manifest.GitCommit), Trim(Entry.GitCommit))) then
-    Mismatch('git.commit', Entry.GitCommit, Manifest.GitCommit);
-end;
-
 function UtcNowIso8601: string;
 var
   UtcDt: TDateTime;
@@ -177,97 +148,6 @@ begin
   Item := AObj.Find(AKey);
   if (Item <> nil) and (Item.JSONType = jtNumber) then
     Result := Item.AsInt64;
-end;
-
-procedure CheckManifestPath(const AManifestFile, AField, AValue: string);
-begin
-  if (AValue <> '') and (not IsSafeRelativePath(AValue)) then
-    raise ENikError.CreateFmt('Invalid ''paths.%s'' in %s (''%s'' must be a relative path inside the SDK).',
-      [AField, AManifestFile, AValue]);
-end;
-
-function LoadSdkManifest(const ASdkDir: string): TSdkManifest;
-var
-  ManifestFile: string;
-  Data: TJSONData;
-  Root, FpcObj, GitObj, TargetObj, PathsObj: TJSONObject;
-begin
-  Result := Default(TSdkManifest);
-  ManifestFile := JoinPath(ASdkDir, 'sdk-manifest.json');
-  if not FileExists(ManifestFile) then
-    raise ENikError.CreateFmt('Invalid SDK directory (sdk-manifest.json missing): %s', [ASdkDir]);
-
-  try
-    Data := GetJSON(ReadFileTextUtf8(ManifestFile));
-  except
-    on E: Exception do
-      raise ENikError.CreateFmt('Failed to parse %s: %s', [ManifestFile, E.Message]);
-  end;
-
-  try
-    if not (Data is TJSONObject) then
-      raise ENikError.CreateFmt('Invalid JSON root in %s (expected object).', [ManifestFile]);
-
-    Root := TJSONObject(Data);
-    FpcObj := GetJsonObj(Root, 'fpc');
-    GitObj := GetJsonObj(Root, 'git');
-    TargetObj := GetJsonObj(Root, 'target');
-    PathsObj := GetJsonObj(Root, 'paths');
-
-    Result.SchemaVersion := GetJsonInt(Root, 'schemaVersion', 1);
-    Result.SdkId         := GetJsonStr(Root, 'id');
-    Result.FpcVersion    := GetJsonStr(FpcObj, 'version');
-    Result.GitRepo       := GetJsonStr(GitObj, 'repo');
-    Result.GitRef        := GetJsonStr(GitObj, 'ref');
-    Result.GitCommit     := GetJsonStr(GitObj, 'commit');
-    Result.TargetOs      := GetJsonStr(TargetObj, 'os');
-    Result.TargetCpu     := GetJsonStr(TargetObj, 'cpu');
-    Result.TargetTriplet := GetJsonStr(TargetObj, 'triplet');
-    Result.BuiltAtUtc    := GetJsonStr(Root, 'builtAtUtc');
-
-    if PathsObj <> nil then
-    begin
-      Result.Paths.BinDir            := GetJsonStr(PathsObj, 'bin');
-      Result.Paths.FpcBinary         := GetJsonStr(PathsObj, 'fpc');
-      Result.Paths.PpcBinary         := GetJsonStr(PathsObj, 'ppc');
-      Result.Paths.FpcmkcfgBinary    := GetJsonStr(PathsObj, 'fpcmkcfg');
-      Result.Paths.UnitsDir          := GetJsonStr(PathsObj, 'units');
-      Result.Paths.RtlSourceDir      := GetJsonStr(PathsObj, 'rtlSource');
-      Result.Paths.PackagesSourceDir := GetJsonStr(PathsObj, 'packagesSource');
-    end;
-
-    if (Result.SdkId = '') or (Result.Paths.FpcBinary = '') then
-      raise ENikError.CreateFmt('Incomplete SDK manifest in %s.', [ManifestFile]);
-
-    // The id names the install directory below ~/.nikrun/sdks and every path is joined onto
-    // the SDK directory, so none of them may point elsewhere.
-    if not IsSafePathSegment(Result.SdkId) then
-      raise ENikError.CreateFmt('Invalid id ''%s'' in %s (must be a plain directory name).',
-        [Result.SdkId, ManifestFile]);
-    CheckManifestPath(ManifestFile, 'bin', Result.Paths.BinDir);
-    CheckManifestPath(ManifestFile, 'fpc', Result.Paths.FpcBinary);
-    CheckManifestPath(ManifestFile, 'ppc', Result.Paths.PpcBinary);
-    CheckManifestPath(ManifestFile, 'fpcmkcfg', Result.Paths.FpcmkcfgBinary);
-    CheckManifestPath(ManifestFile, 'units', Result.Paths.UnitsDir);
-    CheckManifestPath(ManifestFile, 'rtlSource', Result.Paths.RtlSourceDir);
-    CheckManifestPath(ManifestFile, 'packagesSource', Result.Paths.PackagesSourceDir);
-  finally
-    Data.Free;
-  end;
-end;
-
-function TryLoadSdkManifest(const ASdkDir: string; out AManifest: TSdkManifest): Boolean;
-begin
-  Result := False;
-  AManifest := Default(TSdkManifest);
-  if not FileExists(JoinPath(ASdkDir, 'sdk-manifest.json')) then
-    Exit;
-  try
-    AManifest := LoadSdkManifest(ASdkDir);
-    Result := True;
-  except
-    Result := False;
-  end;
 end;
 
 function CompareRemoteEntry(const A, B: TRemoteSdkEntry): Integer;
@@ -491,13 +371,13 @@ end;
 
 function GenerateFpcCfgForSdk(const ASdkPath: string; const AManifest: TSdkManifest): string;
 var
-  BinDir, UnitsDir, NormalizedBin, NormalizedUnits, ExtraCfg, CfgPath, UnixEtcDir: string;
+  Paths: TSdkResolvedPaths;
+  NormalizedBin, NormalizedUnits, ExtraCfg, UnixEtcDir: string;
   SL: TStringList;
 begin
-  BinDir := JoinPath(ASdkPath, AManifest.Paths.BinDir);
-  UnitsDir := JoinPath(ASdkPath, AManifest.Paths.UnitsDir);
-  NormalizedBin := NormalizeForwardSlashes(BinDir);
-  NormalizedUnits := NormalizeForwardSlashes(UnitsDir);
+  Paths := ResolveSdkPaths(ASdkPath, AManifest);
+  NormalizedBin := NormalizeForwardSlashes(Paths.BinDir);
+  NormalizedUnits := NormalizeForwardSlashes(Paths.UnitsDir);
   ExtraCfg := BuildExtraPlatformFpcCfg(AManifest);
 
   SL := TStringList.Create;
@@ -545,15 +425,14 @@ begin
     SL.Add('-vb');
     SL.Add('-l-');
 
-    CfgPath := JoinPath(BinDir, 'fpc.cfg');
-    WriteFileTextUtf8(CfgPath, SL.Text);
+    WriteFileTextUtf8(Paths.FpcCfg, SL.Text);
 
     // Also populate bin/etc/fpc.cfg so Unix FPC resolves ../etc/fpc.cfg automatically
-    UnixEtcDir := JoinPath(ExtractFileDir(ExcludeTrailingPathDelimiter(BinDir)), 'etc');
+    UnixEtcDir := JoinPath(ExtractFileDir(ExcludeTrailingPathDelimiter(Paths.BinDir)), 'etc');
     EnsureDirExists(UnixEtcDir);
     WriteFileTextUtf8(JoinPath(UnixEtcDir, 'fpc.cfg'), SL.Text);
 
-    Result := CfgPath;
+    Result := Paths.FpcCfg;
   finally
     SL.Free;
   end;

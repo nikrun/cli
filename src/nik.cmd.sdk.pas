@@ -7,7 +7,7 @@ unit nik.cmd.sdk;
 interface
 
 uses
-  Pascaline.Cli.Command, nik.types, nik.cmd;
+  Pascaline.Cli.Command, nik.types, nik.sdk.manifest, nik.cmd;
 
 type
   TSdkUpdateCommits = array of string;
@@ -87,11 +87,6 @@ uses
 type
   TInt64Array = array of Int64;
 
-  { The files of an installed SDK that 'nik sdk info' checks. }
-  TSdkInfoPaths = record
-    BinDir, FpcBin, PpcBin, FpcCfg, UnitsDir, RtlDir, PkgDir: string;
-  end;
-
   { What the 'nik sdk' subcommands report. }
   TSdkReporter = class(TReporter)
   public
@@ -101,7 +96,7 @@ type
       const Installed: TInstalledSdkArray); virtual; abstract;
     procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); virtual; abstract;
     procedure Uninstalled(const Res: TSdkUninstallResult); virtual; abstract;
-    procedure Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkInfoPaths); virtual; abstract;
+    procedure Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkResolvedPaths); virtual; abstract;
   end;
 
   TSdkTextReporter = class(TSdkReporter)
@@ -112,7 +107,7 @@ type
       const Installed: TInstalledSdkArray); override;
     procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
     procedure Uninstalled(const Res: TSdkUninstallResult); override;
-    procedure Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkInfoPaths); override;
+    procedure Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkResolvedPaths); override;
   end;
 
   TSdkJsonReporter = class(TSdkReporter)
@@ -124,7 +119,7 @@ type
       const Installed: TInstalledSdkArray); override;
     procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
     procedure Uninstalled(const Res: TSdkUninstallResult); override;
-    procedure Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkInfoPaths); override;
+    procedure Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkResolvedPaths); override;
   end;
 
 { The index `nik sdk list` compares the installed SDKs with. It does not go to the network on its own:
@@ -370,7 +365,7 @@ begin
        StyleStrong('nik sdk uninstall ' + Res.Remaining[I].Manifest.FpcVersion)]));
 end;
 
-procedure TSdkTextReporter.Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkInfoPaths);
+procedure TSdkTextReporter.Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkResolvedPaths);
 var
   Details: ITable;
   Stack: IStack;
@@ -390,11 +385,11 @@ begin
     Details.AddRow(['Built at (UTC)', Sdk.Manifest.BuiltAtUtc]);
   Details.AddRow(['Install size', FormatByteSize(SizeBytes)]);
   Details.AddRow(['Install path', FormatPathStatus(Sdk.InstallPath, True)]);
-  Details.AddRow(['Compiler binary', FormatPathStatus(Paths.FpcBin, False)]);
+  Details.AddRow(['Compiler binary', FormatPathStatus(Paths.FpcBinary, False)]);
   Details.AddRow(['Compiler config', FormatPathStatus(Paths.FpcCfg, False)]);
   Details.AddRow(['Units directory', FormatPathStatus(Paths.UnitsDir, True)]);
-  Details.AddRow(['RTL sources', FormatPathStatus(Paths.RtlDir, True)]);
-  Details.AddRow(['Package sources', FormatPathStatus(Paths.PkgDir, True)]);
+  Details.AddRow(['RTL sources', FormatPathStatus(Paths.RtlSourceDir, True)]);
+  Details.AddRow(['Package sources', FormatPathStatus(Paths.PackagesSourceDir, True)]);
 
   Stack := NewStack(1);
   Stack.Add(NewStyledText(Sdk.Manifest.SdkId, ThemeStyle(CurrentTheme, trHeading)));
@@ -565,7 +560,7 @@ begin
   end;
 end;
 
-procedure TSdkJsonReporter.Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkInfoPaths);
+procedure TSdkJsonReporter.Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkResolvedPaths);
 var
   Root, PathsObj: TJSONObject;
 begin
@@ -582,17 +577,15 @@ begin
     Root.Add('sizeBytes', SizeBytes);
 
     PathsObj.Add('bin', Paths.BinDir);
-    PathsObj.Add('fpc', Paths.FpcBin);
-    PathsObj.Add('ppc', Paths.PpcBin);
+    PathsObj.Add('fpc', Paths.FpcBinary);
+    PathsObj.Add('ppc', Paths.PpcBinary);
     PathsObj.Add('fpcCfg', Paths.FpcCfg);
     PathsObj.Add('units', Paths.UnitsDir);
-    PathsObj.Add('rtlSource', Paths.RtlDir);
-    PathsObj.Add('packagesSource', Paths.PkgDir);
+    PathsObj.Add('rtlSource', Paths.RtlSourceDir);
+    PathsObj.Add('packagesSource', Paths.PackagesSourceDir);
     Root.Add('paths', PathsObj);
 
-    Root.Add('healthy',
-      FileExists(Paths.FpcBin) and FileExists(Paths.FpcCfg) and
-      DirectoryExists(Paths.UnitsDir) and DirectoryExists(Paths.RtlDir) and DirectoryExists(Paths.PkgDir));
+    Root.Add('healthy', IsSdkHealthy(Paths));
 
     WriteJsonObject(Root);
   finally
@@ -829,17 +822,11 @@ end;
 function TSdkInfoCommand.Execute(Context: TCommandContext): Integer;
 var
   Sdk: TInstalledSdk;
-  Paths: TSdkInfoPaths;
+  Paths: TSdkResolvedPaths;
 begin
   Sdk := RequireInstalledSdkForTarget(Context.Args[0],
     BuildTargetTripletFilter(Context.FlagString('os'), Context.FlagString('arch')));
-  Paths.BinDir   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.BinDir);
-  Paths.FpcBin   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.FpcBinary);
-  Paths.PpcBin   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.PpcBinary);
-  Paths.FpcCfg   := JoinPath(Paths.BinDir, 'fpc.cfg');
-  Paths.UnitsDir := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.UnitsDir);
-  Paths.RtlDir   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.RtlSourceDir);
-  Paths.PkgDir   := JoinPath(Sdk.InstallPath, Sdk.Manifest.Paths.PackagesSourceDir);
+  Paths := ResolveSdkPaths(Sdk);
   (Reporter as TSdkReporter).Described(Sdk, GetDirectorySizeSafe(Sdk.InstallPath), Paths);
   Result := 0;
 end;

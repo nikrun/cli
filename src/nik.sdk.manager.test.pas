@@ -9,7 +9,7 @@ unit nik.sdk.manager.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types;
+  SysUtils, fpcunit, testregistry, nik.types, nik.sdk.manifest;
 
 type
   TSdkSelectionTests = class(TTestCase)
@@ -442,14 +442,24 @@ begin
 end;
 
 function TSdkStoreTests.BuildSdkDir(const Dir, SdkId, Version, Os, Cpu, Commit, BuiltAt: string): string;
+var
+  Manifest: TSdkManifest;
 begin
   Result := Dir;
   EnsureDirExists(JoinPath(Dir, 'bin'));
-  WriteFileTextUtf8(JoinPath(Dir, 'sdk-manifest.json'),
-    '{"schemaVersion":1,"id":"' + SdkId + '","fpc":{"version":"' + Version + '"},' +
-    '"git":{"commit":"' + Commit + '"},"builtAtUtc":"' + BuiltAt + '",' +
-    '"target":{"os":"' + Os + '","cpu":"' + Cpu + '","triplet":"' + Cpu + '-' + Os + '"},' +
-    '"paths":{"bin":"bin","fpc":"' + CompilerRelPath + '","units":"units"}}');
+  Manifest := Default(TSdkManifest);
+  Manifest.SchemaVersion := SDK_MANIFEST_SCHEMA_VERSION;
+  Manifest.SdkId := SdkId;
+  Manifest.FpcVersion := Version;
+  Manifest.GitCommit := Commit;
+  Manifest.BuiltAtUtc := BuiltAt;
+  Manifest.TargetOs := Os;
+  Manifest.TargetCpu := Cpu;
+  Manifest.TargetTriplet := Cpu + '-' + Os;
+  Manifest.Paths.BinDir := 'bin';
+  Manifest.Paths.FpcBinary := CompilerRelPath;
+  Manifest.Paths.UnitsDir := 'units';
+  WriteSdkManifest(Dir, Manifest);
   WriteFileTextUtf8(JoinPath(Dir, NormalizeNativeSeparators(CompilerRelPath)), 'not a compiler');
 end;
 
@@ -470,7 +480,7 @@ begin
   Zip := TZipper.Create;
   try
     Zip.FileName := Result;
-    Zip.Entries.AddFileEntry(JoinPath(Src, 'sdk-manifest.json'), SdkId + '/sdk-manifest.json');
+    Zip.Entries.AddFileEntry(SdkManifestPath(Src), SdkId + '/' + SDK_MANIFEST_FILENAME);
     Zip.Entries.AddFileEntry(JoinPath(Src, NormalizeNativeSeparators(CompilerRelPath)), SdkId + '/' + CompilerRelPath);
     Zip.ZipAllFiles;
   finally
@@ -546,7 +556,7 @@ begin
   InstallFake('z-322', '3.2.2', 'linux', 'x86_64', 'cccc', '2025-01-01T00:00:00Z');
   InstallFake('.staging-1-2', '3.3.1', GetHostOs, GetHostCpu, 'dddd', '2026-12-01T00:00:00Z');
   EnsureDirExists(JoinPath(GetNikrunSdksDir, 'no-manifest'));
-  WriteFileTextUtf8(JoinPath(JoinPath(GetNikrunSdksDir, 'broken'), 'sdk-manifest.json'), '{ broken');
+  WriteFileTextUtf8(SdkManifestPath(JoinPath(GetNikrunSdksDir, 'broken')), '{ broken');
   WriteFileTextUtf8(JoinPath(GetNikrunSdksDir, 'stray-file.zip'), 'x');
 
   List := ListInstalledSdks;
@@ -671,7 +681,7 @@ begin
   WriteFileTextUtf8(Zip + '.sha256', UpperCase(Sha256FileHex(Zip)) + ' *' + ExtractFileName(Zip) + LineEnding);
   Sdk := InstallSdk(Zip, '', '', '', False, False, False, True);
   AssertEquals('zip-331', Sdk.Manifest.SdkId);
-  AssertTrue(FileExists(JoinPath(Sdk.InstallPath, 'sdk-manifest.json')));
+  AssertTrue(HasSdkManifest(Sdk.InstallPath));
   AssertEquals('no staging directory is left', 1, Length(ListInstalledSdks));
 end;
 
