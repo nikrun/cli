@@ -4477,7 +4477,7 @@ end.
 
     $buildPs1Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $CliRoot 'build.ps1'), [ref]$null, [ref]$null)
     $outDirParam = @($buildPs1Ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'OutDir' })[0]
-    Assert-True ($null -ne $outDirParam -and $outDirParam.DefaultValue.Value -eq '.nik/bin') 'build.ps1 stages ZIP, release-notes.md and manifest.json in .nik/bin/ by default (no separate .out/)'
+    Assert-True ($null -ne $outDirParam -and $outDirParam.DefaultValue.Value -eq '.out') 'build.ps1 stages ZIP, release-notes.md and manifest.json in .out/ by default (separate from .nik/bin/)'
 
     # CI builds with the checked-in nik.lock, runs nik test --locked, and checks the oldest supported compiler
     # (AGENTS.md: Free Pascal 3.2.2 and 3.3.1).
@@ -4488,6 +4488,35 @@ end.
     Assert-True ($unitTestCmd.Count -eq 1 -and (@($unitTestCmd[0].CommandElements | ForEach-Object { $_.Extent.Text }) -contains '--locked')) 'build.ps1 runs nik test --locked'
     $buildPs1Text = Get-Content -Path (Join-Path $CliRoot 'build.ps1') -Raw
     Assert-True ($buildPs1Text -notmatch 'lsp-protocol[\\/]test\.ps1') 'build.ps1 runs unit tests via nik test --locked without separate protocol test scripts'
+    Assert-True ($buildPs1Text -match '\$ProductKey\s*=\s*["'']nikrun-cli["'']') 'build.ps1 uses nikrun-cli as ProductKey'
+    $zipCall = @($buildPs1Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and (@($n.CommandElements | ForEach-Object { $_.Extent.Text }) -contains 'New-ZipArchive') }, $true))
+    Assert-True ($zipCall.Count -eq 1 -and ($zipCall[0].Extent.Text -notmatch 'LicenseFile|LICENSE')) 'build.ps1 packages only the CLI binary in the ZIP without LICENSE'
+
+    $buildActionText = Get-Content -Path ([System.IO.Path]::Combine($CliRoot, '.github', 'actions', 'build', 'action.yml')) -Raw
+    $releaseYmlText  = Get-Content -Path ([System.IO.Path]::Combine($CliRoot, '.github', 'workflows', 'release.yml')) -Raw
+    Assert-True ($buildActionText -match 'nikrun-cli-\$\(\$env:VERSION_TAG\)-\*\.zip' -and $buildActionText -match 'name:\s*nikrun-cli-') 'CI build action uses nikrun-cli-* artifact naming'
+    Assert-True ($releaseYmlText -match 'pattern:\s*nikrun-cli-\*' -and $releaseYmlText -match 'nikrun-cli-\$\{VERSION_TAG\}-release-notes\.md') 'Release workflow downloads nikrun-cli-* artifacts and reads nikrun-cli-*-release-notes.md'
+
+    $manifestStagingDir = Join-Path $WorkDir 'build-manifest-only'
+    New-Item -ItemType Directory -Force -Path $manifestStagingDir | Out-Null
+    try {
+        $dummyZipName = 'nikrun-cli-v0.0.0-test-x86_64-win64.zip'
+        [System.IO.File]::WriteAllBytes((Join-Path $manifestStagingDir $dummyZipName), [byte[]]@(80, 75, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        $null = & (Join-Path $CliRoot 'build.ps1') -OutDir $manifestStagingDir -Version 'v0.0.0-test' -ManifestOnly
+        Assert-True ($LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) 'build.ps1 -ManifestOnly completes cleanly'
+        $stagingManifestPath = Join-Path $manifestStagingDir 'manifest.json'
+        $stagingNotesPath = Join-Path $manifestStagingDir 'nikrun-cli-v0.0.0-test-release-notes.md'
+        Assert-True ((Test-Path $stagingManifestPath) -and (Test-Path $stagingNotesPath)) 'build.ps1 -ManifestOnly writes manifest.json and nikrun-cli-*-release-notes.md into -OutDir'
+        $stagingManifest = Get-Content -Path $stagingManifestPath -Raw | ConvertFrom-Json
+        Assert-True (
+            ($null -ne $stagingManifest.PSObject.Properties['nikrun-cli']) -and
+            ($null -eq $stagingManifest.PSObject.Properties['nik']) -and
+            ($stagingManifest.'nikrun-cli'.downloads.'x86_64-win64'.url -eq $dummyZipName) -and
+            ($stagingManifest.'nikrun-cli'.specs.'release-notes' -eq 'nikrun-cli-v0.0.0-test-release-notes.md')
+        ) 'build.ps1 -ManifestOnly writes nikrun-cli product key, download entry, and release-notes spec'
+    } finally {
+        Remove-Item -Path $manifestStagingDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 
     $buildYmlText = Get-Content -Path ([System.IO.Path]::Combine($CliRoot, '.github', 'workflows', 'build.yml')) -Raw
     Assert-True ($buildYmlText -match "(?m)^\s+two-stage:\s*'true'\s*$") 'CI builds in two stages like the release workflow'

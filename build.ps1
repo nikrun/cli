@@ -5,7 +5,7 @@
 .DESCRIPTION
     Unified build script aligned with the Nikrun/Niksphere CI & Release pipeline:
     - Resolves CleanVersion and VersionTag from version.txt (or -Version).
-    - Compiles bin/nik(.exe) with `nik build` (bootstrap nik from -NikPath, PATH or ~/.nikrun/bin; the Free Pascal
+    - Compiles .nik/bin/nik(.exe) with `nik build` (bootstrap nik from -NikPath, PATH or ~/.nikrun/bin; the Free Pascal
       SDK comes from nik.yaml and is installed by nik on demand). The version tag is passed with
       `--build-version` (without modifying tracked sources); the bootstrap nik must understand the `windows`
       section of nik.yaml, i.e. be a release that contains it.
@@ -14,8 +14,8 @@
     - Builds and tests with --locked: the checked-in nik.lock must be up to date.
     - Runs build-lib Pester tests, nik unit tests (including src/rpc-protocol, src/lsp-protocol, and
       src/dap-protocol), and the nik CLI E2E tests (test.ps1) when -RunTests is active.
-    - Packages nik-<VersionTag>-<targetTriplet>.zip (+ .sha256), release-notes.md, and manifest.json into -OutDir
-      (default: .nik/bin/, next to the compiled nik binary; CI passes -OutDir artifacts).
+    - Packages nikrun-cli-<VersionTag>-<targetTriplet>.zip, nikrun-cli-<VersionTag>-release-notes.md, and manifest.json into -OutDir
+      (default: .out; compiled binary stays in .nik/bin/; CI passes -OutDir artifacts).
     - Supports -ManifestOnly to assemble a unified multi-platform manifest.json from prebuilt CI matrix artifacts.
 
 .EXAMPLE
@@ -29,7 +29,7 @@
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param (
-    [string]$OutDir = ".nik/bin",
+    [string]$OutDir = ".out",
     [string]$Version = "",
     [ValidateSet('debug', 'release')]
     [string]$Profile = "release",
@@ -47,6 +47,7 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 $RootDir = $PSScriptRoot
+$ProductKey = "nikrun-cli"
 Import-Module (Join-Path $RootDir "build-lib/ps-modules/Common/Common.psd1") -Force
 
 $resolvedVersion = Resolve-BuildVersion -RootDir $RootDir -Version $Version
@@ -306,11 +307,10 @@ if (-not $ManifestOnly) {
         if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { throw "nik CLI integration tests failed" }
     }
 
-    $ZipName    = "nik-${VersionTag}-$($Toolchain.TargetTriplet).zip"
+    $ZipName    = "${ProductKey}-${VersionTag}-$($Toolchain.TargetTriplet).zip"
     $ZipOutPath = Join-Path $ResolvedOutDir $ZipName
     Write-Host "  -> Packaging archive: $ZipOutPath"
-    $LicenseFile = Join-Path $RootDir "LICENSE"
-    New-ZipArchive -SourceFiles @($BuiltExe, $LicenseFile) -DestinationZipPath $ZipOutPath | Out-Null
+    New-ZipArchive -SourceFiles @($BuiltExe) -DestinationZipPath $ZipOutPath | Out-Null
     $ZipSha256  = Get-FileSha256 -FilePath $ZipOutPath
 
     if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
@@ -348,7 +348,7 @@ $knownTriplets = @(
 )
 
 foreach ($triplet in $knownTriplets) {
-    $zipName = "nik-${VersionTag}-${triplet}.zip"
+    $zipName = "${ProductKey}-${VersionTag}-${triplet}.zip"
     $zipPath = Join-Path $ResolvedOutDir $zipName
     if (Test-Path $zipPath) {
         $sha256 = Get-FileSha256 -FilePath $zipPath
@@ -366,7 +366,7 @@ if ($GenerateSpecs) {
     $repoSlug = if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { "nikrun/cli" }
     $releaseNotesFile = New-GitReleaseNotesMarkdown `
         -RepoDir $RootDir `
-        -ProductKey "nik" `
+        -ProductKey $ProductKey `
         -VersionTag $VersionTag `
         -OutDir $ResolvedOutDir `
         -Repository $repoSlug
@@ -380,7 +380,7 @@ if ($releaseNotesFile) {
 }
 
 New-Manifest `
-    -ProductKey "nik" `
+    -ProductKey $ProductKey `
     -ProductName "Nikrun CLI" `
     -VersionTag $VersionTag `
     -OutDir $ResolvedOutDir `

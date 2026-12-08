@@ -96,17 +96,17 @@ runs:
         $twoStage = ("$env:INPUT_TWO_STAGE".Trim().ToLowerInvariant() -eq 'true')
         ./build.ps1 -OutDir artifacts -Version $env:VERSION_TAG -Profile release -Clean -RunTests:$runTests -TwoStage:$twoStage | Out-Null
 
-        $zip = Get-ChildItem -Path 'artifacts' -Filter "nik-$($env:VERSION_TAG)-*.zip" | Select-Object -First 1
+        $zip = Get-ChildItem -Path 'artifacts' -Filter "nikrun-cli-$($env:VERSION_TAG)-*.zip" | Select-Object -First 1
         if (-not $zip) {
           throw "Expected CLI ZIP archive was not produced in artifacts/"
         }
-        $triplet = $zip.BaseName -replace ("^nik-" + [regex]::Escape($env:VERSION_TAG) + "-"), ''
+        $triplet = $zip.BaseName -replace ("^nikrun-cli-" + [regex]::Escape($env:VERSION_TAG) + "-"), ''
         [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "triplet=$triplet`n", [System.Text.UTF8Encoding]::new($false))
 
     - name: Upload Build Artifacts
       uses: actions/upload-artifact@v7
       with:
-        name: nik-${{ steps.build.outputs.triplet }}
-        path: ${{ inputs.working-directory }}/artifacts/nik-*.zip
+        name: nikrun-cli-${{ steps.build.outputs.triplet }}
+        path: ${{ inputs.working-directory }}/artifacts/nikrun-cli-*.zip
         if-no-files-found: error
         retention-days: 1

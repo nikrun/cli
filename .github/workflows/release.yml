@@ -151,7 +151,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: artifacts
-          pattern: nik-*
+          pattern: nikrun-cli-*
           merge-multiple: true
 
       - name: Assemble Unified Release Manifest & Release Notes
@@ -175,7 +175,7 @@ jobs:
           gh release create "${VERSION_TAG}" \
             --repo "${{ github.repository }}" \
             --title "${VERSION_TAG}" \
-            --notes-file "./artifacts/nik-${VERSION_TAG}-release-notes.md" \
+            --notes-file "./artifacts/nikrun-cli-${VERSION_TAG}-release-notes.md" \
             $PRERELEASE_FLAG \
             ./artifacts/*
 

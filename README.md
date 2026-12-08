@@ -199,7 +199,7 @@ cli/
 #    it installs the Free Pascal SDK pinned in nik.yaml into ~/.nikrun on demand.
 git submodule update --init --recursive --depth 1
 
-# 2. Full build, test & package pipeline (outputs ZIP, release-notes.md & manifest.json to .nik/bin/)
+# 2. Full build, test & package pipeline (outputs ZIP, release-notes.md & manifest.json to .out/)
 .\build.ps1
 
 # 3. Fast local compile without running test suites -> .nik/bin/nik(.exe)
