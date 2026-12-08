@@ -13,7 +13,12 @@ uses
 type
   TNikMcpServerTests = class(TTestCase)
   private
+    FRoot: string;
+    FHome: string;
     function CallTool(Server: TObject; Id: Integer; const Name, ArgsJson: string): TJSONObject;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
   published
     procedure TestRegistersAllSixTools;
     procedure TestManifestSchemaAndProjectOverview;
@@ -23,11 +28,11 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.mcp.server;
+  nik.paths, nik.fs, nik.mcp.server, nik.testkit;
 
-function CreateTempMcpProject(out ProjectDir, MainPasPath, HelperPasPath: string): string;
+function CreateTempMcpProject(const BaseDir: string; out ProjectDir, MainPasPath, HelperPasPath: string): string;
 begin
-  ProjectDir := JoinPath(GetTempDir(False), 'nik_mcp_test_' + IntToStr(GetTickCount64));
+  ProjectDir := JoinPath(BaseDir, 'proj');
   EnsureDirExists(JoinPath(ProjectDir, 'src'));
   Result := JoinPath(ProjectDir, 'nik.yaml');
   MainPasPath := JoinPath(JoinPath(ProjectDir, 'src'), 'app.pas');
@@ -64,6 +69,20 @@ begin
     'begin' + LineEnding +
     '  WriteLn(BuildGreeting(''Nikrun''));' + LineEnding +
     'end.' + LineEnding);
+end;
+
+procedure TNikMcpServerTests.SetUp;
+begin
+  FRoot := UniqueTempDir('nik-mcp-server-test');
+  FHome := JoinPath(FRoot, 'home');
+  EnsureDirExists(FHome);
+  SetNikrunHomeOverride(FHome);
+end;
+
+procedure TNikMcpServerTests.TearDown;
+begin
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
 end;
 
 function TNikMcpServerTests.CallTool(Server: TObject; Id: Integer;
@@ -118,7 +137,7 @@ var
   RespObj, PayloadObj: TJSONObject;
   TextStr: string;
 begin
-  ManifestPath := CreateTempMcpProject(ProjectDir, MainPas, HelperPas);
+  ManifestPath := CreateTempMcpProject(FRoot, ProjectDir, MainPas, HelperPas);
   Server := TNikMcpServer.Create(nil, ManifestPath, 'debug', False);
   try
     Server.HandleRawPayload('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}');
@@ -155,7 +174,6 @@ begin
     end;
   finally
     Server.Free;
-    DeleteDirectoryRecursive(ProjectDir);
   end;
 end;
 
@@ -166,7 +184,7 @@ var
   RespObj, PayloadObj: TJSONObject;
   TextStr: string;
 begin
-  ManifestPath := CreateTempMcpProject(ProjectDir, MainPas, HelperPas);
+  ManifestPath := CreateTempMcpProject(FRoot, ProjectDir, MainPas, HelperPas);
   HelperEscaped := StringReplace(HelperPas, '\', '\\', [rfReplaceAll]);
   Server := TNikMcpServer.Create(nil, ManifestPath, 'debug', False);
   try
@@ -222,7 +240,6 @@ begin
     end;
   finally
     Server.Free;
-    DeleteDirectoryRecursive(ProjectDir);
   end;
 end;
 
