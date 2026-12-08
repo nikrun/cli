@@ -446,10 +446,10 @@ begin
   Result := Dir;
   EnsureDirExists(JoinPath(Dir, 'bin'));
   WriteFileTextUtf8(JoinPath(Dir, 'sdk-manifest.json'),
-    '{"schemaVersion":1,"sdkId":"' + SdkId + '","fpcVersion":"' + Version + '",' +
-    '"gitCommit":"' + Commit + '","builtAtUtc":"' + BuiltAt + '",' +
-    '"targetOs":"' + Os + '","targetCpu":"' + Cpu + '","targetTriplet":"' + Cpu + '-' + Os + '",' +
-    '"paths":{"binDir":"bin","fpcBinary":"' + CompilerRelPath + '","unitsDir":"units"}}');
+    '{"schemaVersion":1,"id":"' + SdkId + '","fpc":{"version":"' + Version + '"},' +
+    '"git":{"commit":"' + Commit + '"},"builtAtUtc":"' + BuiltAt + '",' +
+    '"target":{"os":"' + Os + '","cpu":"' + Cpu + '","triplet":"' + Cpu + '-' + Os + '"},' +
+    '"paths":{"bin":"bin","fpc":"' + CompilerRelPath + '","units":"units"}}');
   WriteFileTextUtf8(JoinPath(Dir, NormalizeNativeSeparators(CompilerRelPath)), 'not a compiler');
 end;
 
@@ -503,10 +503,10 @@ begin
   begin
     if I > Low(Entries) then
       Json := Json + ',';
-    Json := Json + '{"sdkId":"' + Entries[I].SdkId + '","fpcVersion":"' + Entries[I].FpcVersion + '",' +
-      '"gitCommit":"' + Entries[I].GitCommit + '",' +
-      '"targetOs":"' + Entries[I].TargetOs + '","targetCpu":"' + Entries[I].TargetCpu + '",' +
-      '"targetTriplet":"' + Entries[I].TargetTriplet + '","fileName":"' + Entries[I].FileName + '",' +
+    Json := Json + '{"id":"' + Entries[I].SdkId + '","fpc":{"version":"' + Entries[I].FpcVersion + '"},' +
+      '"git":{"commit":"' + Entries[I].GitCommit + '"},' +
+      '"target":{"os":"' + Entries[I].TargetOs + '","cpu":"' + Entries[I].TargetCpu + '",' +
+      '"triplet":"' + Entries[I].TargetTriplet + '"},"fileName":"' + Entries[I].FileName + '",' +
       '"sizeBytes":' + IntToStr(Entries[I].SizeBytes) + ',"sha256":"' + Entries[I].Sha256 + '",' +
       '"downloadUrl":"' + Entries[I].DownloadUrl + '"}';
   end;

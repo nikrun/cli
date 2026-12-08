@@ -306,7 +306,7 @@ begin
   Result := Default(TCompileSpec);
 
   if Trim(ASdk.Manifest.Paths.PpcBinary) = '' then
-    raise ENikError.CreateFmt('SDK ''%s'' does not declare paths.ppcBinary in sdk-manifest.json.',
+    raise ENikError.CreateFmt('SDK ''%s'' does not declare paths.ppc in sdk-manifest.json.',
       [ASdk.Manifest.SdkId]);
 
   Result.CompilerBinDir := JoinPath(ASdk.InstallPath, ASdk.Manifest.Paths.BinDir);

@@ -113,14 +113,14 @@ procedure CheckSdkManifestMatchesEntry(const Manifest: TSdkManifest; const Entry
 
 begin
   if not SameText(Manifest.SdkId, Entry.SdkId) then
-    Mismatch('sdkId', Entry.SdkId, Manifest.SdkId);
+    Mismatch('id', Entry.SdkId, Manifest.SdkId);
   if not SameText(Manifest.FpcVersion, Entry.FpcVersion) then
-    Mismatch('fpcVersion', Entry.FpcVersion, Manifest.FpcVersion);
+    Mismatch('fpc.version', Entry.FpcVersion, Manifest.FpcVersion);
   if not SameText(Manifest.TargetTriplet, Entry.TargetTriplet) then
-    Mismatch('targetTriplet', Entry.TargetTriplet, Manifest.TargetTriplet);
+    Mismatch('target.triplet', Entry.TargetTriplet, Manifest.TargetTriplet);
   if (Trim(Entry.GitCommit) <> '') and (Trim(Manifest.GitCommit) <> '') and
      (not SameText(Trim(Manifest.GitCommit), Trim(Entry.GitCommit))) then
-    Mismatch('gitCommit', Entry.GitCommit, Manifest.GitCommit);
+    Mismatch('git.commit', Entry.GitCommit, Manifest.GitCommit);
 end;
 
 function UtcNowIso8601: string;
@@ -155,6 +155,18 @@ begin
     Result := Item.AsInteger;
 end;
 
+function GetJsonObj(Obj: TJSONObject; const Key: string): TJSONObject;
+var
+  Item: TJSONData;
+begin
+  Result := nil;
+  if Obj = nil then
+    Exit;
+  Item := Obj.Find(Key);
+  if (Item <> nil) and (Item is TJSONObject) then
+    Result := TJSONObject(Item);
+end;
+
 function GetJsonInt64(AObj: TJSONObject; const AKey: string; ADefault: Int64 = 0): Int64;
 var
   Item: TJSONData;
@@ -178,8 +190,7 @@ function LoadSdkManifest(const ASdkDir: string): TSdkManifest;
 var
   ManifestFile: string;
   Data: TJSONData;
-  Root, PathsObj: TJSONObject;
-  PathsNode: TJSONData;
+  Root, FpcObj, GitObj, TargetObj, PathsObj: TJSONObject;
 begin
   Result := Default(TSdkManifest);
   ManifestFile := JoinPath(ASdkDir, 'sdk-manifest.json');
@@ -198,28 +209,31 @@ begin
       raise ENikError.CreateFmt('Invalid JSON root in %s (expected object).', [ManifestFile]);
 
     Root := TJSONObject(Data);
+    FpcObj := GetJsonObj(Root, 'fpc');
+    GitObj := GetJsonObj(Root, 'git');
+    TargetObj := GetJsonObj(Root, 'target');
+    PathsObj := GetJsonObj(Root, 'paths');
+
     Result.SchemaVersion := GetJsonInt(Root, 'schemaVersion', 1);
-    Result.SdkId         := GetJsonStr(Root, 'sdkId');
-    Result.FpcVersion    := GetJsonStr(Root, 'fpcVersion');
-    Result.GitRepo       := GetJsonStr(Root, 'gitRepo');
-    Result.GitRef        := GetJsonStr(Root, 'gitRef');
-    Result.GitCommit     := GetJsonStr(Root, 'gitCommit');
-    Result.TargetOs      := GetJsonStr(Root, 'targetOs');
-    Result.TargetCpu     := GetJsonStr(Root, 'targetCpu');
-    Result.TargetTriplet := GetJsonStr(Root, 'targetTriplet');
+    Result.SdkId         := GetJsonStr(Root, 'id');
+    Result.FpcVersion    := GetJsonStr(FpcObj, 'version');
+    Result.GitRepo       := GetJsonStr(GitObj, 'repo');
+    Result.GitRef        := GetJsonStr(GitObj, 'ref');
+    Result.GitCommit     := GetJsonStr(GitObj, 'commit');
+    Result.TargetOs      := GetJsonStr(TargetObj, 'os');
+    Result.TargetCpu     := GetJsonStr(TargetObj, 'cpu');
+    Result.TargetTriplet := GetJsonStr(TargetObj, 'triplet');
     Result.BuiltAtUtc    := GetJsonStr(Root, 'builtAtUtc');
 
-    PathsNode := Root.Find('paths');
-    if (PathsNode <> nil) and (PathsNode is TJSONObject) then
+    if PathsObj <> nil then
     begin
-      PathsObj := TJSONObject(PathsNode);
-      Result.Paths.BinDir            := GetJsonStr(PathsObj, 'binDir');
-      Result.Paths.FpcBinary         := GetJsonStr(PathsObj, 'fpcBinary');
-      Result.Paths.PpcBinary         := GetJsonStr(PathsObj, 'ppcBinary');
-      Result.Paths.FpcmkcfgBinary    := GetJsonStr(PathsObj, 'fpcmkcfgBinary');
-      Result.Paths.UnitsDir          := GetJsonStr(PathsObj, 'unitsDir');
-      Result.Paths.RtlSourceDir      := GetJsonStr(PathsObj, 'rtlSourceDir');
-      Result.Paths.PackagesSourceDir := GetJsonStr(PathsObj, 'packagesSourceDir');
+      Result.Paths.BinDir            := GetJsonStr(PathsObj, 'bin');
+      Result.Paths.FpcBinary         := GetJsonStr(PathsObj, 'fpc');
+      Result.Paths.PpcBinary         := GetJsonStr(PathsObj, 'ppc');
+      Result.Paths.FpcmkcfgBinary    := GetJsonStr(PathsObj, 'fpcmkcfg');
+      Result.Paths.UnitsDir          := GetJsonStr(PathsObj, 'units');
+      Result.Paths.RtlSourceDir      := GetJsonStr(PathsObj, 'rtlSource');
+      Result.Paths.PackagesSourceDir := GetJsonStr(PathsObj, 'packagesSource');
     end;
 
     if (Result.SdkId = '') or (Result.Paths.FpcBinary = '') then
@@ -228,15 +242,15 @@ begin
     // The id names the install directory below ~/.nikrun/sdks and every path is joined onto
     // the SDK directory, so none of them may point elsewhere.
     if not IsSafePathSegment(Result.SdkId) then
-      raise ENikError.CreateFmt('Invalid sdkId ''%s'' in %s (must be a plain directory name).',
+      raise ENikError.CreateFmt('Invalid id ''%s'' in %s (must be a plain directory name).',
         [Result.SdkId, ManifestFile]);
-    CheckManifestPath(ManifestFile, 'binDir', Result.Paths.BinDir);
-    CheckManifestPath(ManifestFile, 'fpcBinary', Result.Paths.FpcBinary);
-    CheckManifestPath(ManifestFile, 'ppcBinary', Result.Paths.PpcBinary);
-    CheckManifestPath(ManifestFile, 'fpcmkcfgBinary', Result.Paths.FpcmkcfgBinary);
-    CheckManifestPath(ManifestFile, 'unitsDir', Result.Paths.UnitsDir);
-    CheckManifestPath(ManifestFile, 'rtlSourceDir', Result.Paths.RtlSourceDir);
-    CheckManifestPath(ManifestFile, 'packagesSourceDir', Result.Paths.PackagesSourceDir);
+    CheckManifestPath(ManifestFile, 'bin', Result.Paths.BinDir);
+    CheckManifestPath(ManifestFile, 'fpc', Result.Paths.FpcBinary);
+    CheckManifestPath(ManifestFile, 'ppc', Result.Paths.PpcBinary);
+    CheckManifestPath(ManifestFile, 'fpcmkcfg', Result.Paths.FpcmkcfgBinary);
+    CheckManifestPath(ManifestFile, 'units', Result.Paths.UnitsDir);
+    CheckManifestPath(ManifestFile, 'rtlSource', Result.Paths.RtlSourceDir);
+    CheckManifestPath(ManifestFile, 'packagesSource', Result.Paths.PackagesSourceDir);
   finally
     Data.Free;
   end;
@@ -288,7 +302,7 @@ end;
 function ParseSdkIndexJson(const AJsonText: string): TSdkIndex;
 var
   Data, SdksNode, ItemNode: TJSONData;
-  Root, ItemObj: TJSONObject;
+  Root, ItemObj, FpcObj, GitObj, TargetObj: TJSONObject;
   Arr: TJSONArray;
   I, Count: Integer;
 begin
@@ -322,14 +336,18 @@ begin
       if not (ItemNode is TJSONObject) then
         Continue;
       ItemObj := TJSONObject(ItemNode);
-      Result.Sdks[Count].SdkId         := GetJsonStr(ItemObj, 'sdkId');
-      Result.Sdks[Count].FpcVersion    := GetJsonStr(ItemObj, 'fpcVersion');
-      Result.Sdks[Count].GitRepo       := GetJsonStr(ItemObj, 'gitRepo');
-      Result.Sdks[Count].GitRef        := GetJsonStr(ItemObj, 'gitRef');
-      Result.Sdks[Count].GitCommit     := LowerCase(Trim(GetJsonStr(ItemObj, 'gitCommit')));
-      Result.Sdks[Count].TargetOs      := GetJsonStr(ItemObj, 'targetOs');
-      Result.Sdks[Count].TargetCpu     := GetJsonStr(ItemObj, 'targetCpu');
-      Result.Sdks[Count].TargetTriplet := GetJsonStr(ItemObj, 'targetTriplet');
+      FpcObj := GetJsonObj(ItemObj, 'fpc');
+      GitObj := GetJsonObj(ItemObj, 'git');
+      TargetObj := GetJsonObj(ItemObj, 'target');
+
+      Result.Sdks[Count].SdkId         := GetJsonStr(ItemObj, 'id');
+      Result.Sdks[Count].FpcVersion    := GetJsonStr(FpcObj, 'version');
+      Result.Sdks[Count].GitRepo       := GetJsonStr(GitObj, 'repo');
+      Result.Sdks[Count].GitRef        := GetJsonStr(GitObj, 'ref');
+      Result.Sdks[Count].GitCommit     := LowerCase(Trim(GetJsonStr(GitObj, 'commit')));
+      Result.Sdks[Count].TargetOs      := GetJsonStr(TargetObj, 'os');
+      Result.Sdks[Count].TargetCpu     := GetJsonStr(TargetObj, 'cpu');
+      Result.Sdks[Count].TargetTriplet := GetJsonStr(TargetObj, 'triplet');
       Result.Sdks[Count].BuiltAtUtc    := GetJsonStr(ItemObj, 'builtAtUtc');
       Result.Sdks[Count].FileName      := GetJsonStr(ItemObj, 'fileName');
       Result.Sdks[Count].SizeBytes     := GetJsonInt64(ItemObj, 'sizeBytes', 0);
@@ -337,9 +355,9 @@ begin
       Result.Sdks[Count].DownloadUrl   := GetJsonStr(ItemObj, 'downloadUrl');
       if Result.Sdks[Count].SdkId <> '' then
       begin
-        // sdkId and fileName become directory and file names below ~/.nikrun.
+        // id and fileName become directory and file names below ~/.nikrun.
         if not IsSafePathSegment(Result.Sdks[Count].SdkId) then
-          raise ENikError.CreateFmt('Invalid index.json: sdkId ''%s'' is not a plain directory name.',
+          raise ENikError.CreateFmt('Invalid index.json: id ''%s'' is not a plain directory name.',
             [Result.Sdks[Count].SdkId]);
         if (Result.Sdks[Count].FileName <> '') and (not IsSafePathSegment(Result.Sdks[Count].FileName)) then
           raise ENikError.CreateFmt('Invalid index.json: fileName ''%s'' of SDK ''%s'' is not a plain file name.',

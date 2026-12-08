@@ -44,7 +44,7 @@ type
 implementation
 
 uses
-  Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.term, nik.paths, nik.fs, nik.cmd.sdk, nik.testkit;
+  Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.term, nik.platform, nik.paths, nik.fs, nik.cmd.sdk, nik.testkit;
 
 function TSdkCommandTests.Installed(const SdkId, Version, Triplet, Commit: string): TInstalledSdk;
 begin
@@ -286,8 +286,10 @@ begin
     AssertEquals(GetNikrunHomeDir, Obj.Strings['nikrunHome']);
     AssertEquals(1, Obj.Arrays['sdks'].Count);
     Sdk := Obj.Arrays['sdks'].Objects[0];
-    AssertEquals('fake-sdk', Sdk.Strings['sdkId']);
-    AssertEquals('3.2.2', Sdk.Strings['fpcVersion']);
+    AssertEquals('fake-sdk', Sdk.Strings['id']);
+    AssertEquals('3.2.2', Sdk.Objects['fpc'].Strings['version']);
+    AssertTrue('git object', Sdk.Find('git') is TJSONObject);
+    AssertEquals(GetHostTriplet, Sdk.Objects['target'].Strings['triplet']);
     AssertFalse('--no-check', Sdk.Booleans['updateAvailable']);
     AssertTrue(Sdk.Nulls['latestCommit']);
     AssertEquals('the total of all SDKs', Sdk.Int64s['sizeBytes'], Obj.Int64s['totalSizeBytes']);
@@ -320,8 +322,12 @@ begin
   try
     AssertEquals(0, ExitCode);
     AssertTrue(Obj.Booleans['success']);
-    AssertEquals('fake-sdk', Obj.Strings['sdkId']);
+    AssertEquals('fake-sdk', Obj.Strings['id']);
+    AssertEquals('3.2.2', Obj.Objects['fpc'].Strings['version']);
     AssertEquals(JoinPath(FHome, JoinPath('sdks', 'fake-sdk')), Obj.Strings['installPath']);
+    AssertTrue(Obj.Objects['paths'].Strings['bin'] <> '');
+    AssertTrue(Obj.Objects['paths'].Strings['fpc'] <> '');
+    AssertTrue(Obj.Objects['paths'].Strings['ppc'] <> '');
     AssertTrue(Obj.Objects['paths'].Strings['fpcCfg'] <> '');
     AssertTrue('the health check', Obj.Find('healthy') is TJSONBoolean);
   finally
@@ -355,7 +361,10 @@ begin
     AssertEquals(0, ExitCode);
     AssertTrue(Obj.Booleans['success']);
     AssertEquals(1, Obj.Arrays['removed'].Count);
-    AssertEquals('fake-sdk', Obj.Arrays['removed'].Objects[0].Strings['sdkId']);
+    AssertEquals('fake-sdk', Obj.Arrays['removed'].Objects[0].Strings['id']);
+    AssertEquals('3.2.2', Obj.Arrays['removed'].Objects[0].Objects['fpc'].Strings['version']);
+    AssertEquals(GetHostTriplet, Obj.Arrays['removed'].Objects[0].Objects['target'].Strings['triplet']);
+    AssertTrue('git object', Obj.Arrays['removed'].Objects[0].Find('git') is TJSONObject);
     AssertEquals(0, Obj.Arrays['remaining'].Count);
   finally
     Obj.Free;

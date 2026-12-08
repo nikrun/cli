@@ -203,25 +203,31 @@ function New-MockSdkZip {
     "unit fpjson; interface implementation end." | Set-Content -Path (Join-Path $pkgSrc 'fpjson.pp') -Encoding ASCII
 
     $manifest = [ordered]@{
-        schemaVersion  = 1
-        sdkId          = $sdkId
-        fpcVersion     = $Version
-        gitRepo        = 'https://gitlab.com/freepascal.org/fpc/source.git'
-        gitRef         = $GitRef
-        gitCommit      = $GitCommit.ToLowerInvariant()
-        gitCommitShort = $shortSha
-        targetOs       = $TargetOs
-        targetCpu      = $TargetCpu
-        targetTriplet  = $triplet
-        builtAtUtc     = '2026-11-10T12:00:00Z'
-        paths          = [ordered]@{
-            binDir            = "bin/$triplet"
-            fpcBinary         = "bin/$triplet/$fpcName"
-            ppcBinary         = "bin/$triplet/$ppcName"
-            fpcmkcfgBinary    = "bin/$triplet/fpcmkcfg"
-            unitsDir          = "units/$triplet"
-            rtlSourceDir      = "source/rtl"
-            packagesSourceDir = "source/packages"
+        schemaVersion = 1
+        id            = $sdkId
+        fpc           = [ordered]@{
+            version = $Version
+        }
+        git           = [ordered]@{
+            repo        = 'https://gitlab.com/freepascal.org/fpc/source.git'
+            ref         = $GitRef
+            commit      = $GitCommit.ToLowerInvariant()
+            commitShort = $shortSha
+        }
+        target        = [ordered]@{
+            os      = $TargetOs
+            cpu     = $TargetCpu
+            triplet = $triplet
+        }
+        builtAtUtc    = '2026-11-10T12:00:00Z'
+        paths         = [ordered]@{
+            bin            = "bin/$triplet"
+            fpc            = "bin/$triplet/$fpcName"
+            ppc            = "bin/$triplet/$ppcName"
+            fpcmkcfg       = "bin/$triplet/fpcmkcfg"
+            units          = "units/$triplet"
+            rtlSource      = "source/rtl"
+            packagesSource = "source/packages"
         }
     }
     $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $dir 'sdk-manifest.json') -Encoding UTF8
@@ -339,46 +345,37 @@ $IndexObj = [ordered]@{
     updatedAtUtc  = '2026-11-10T12:00:00Z'
     sdks          = @(
         [ordered]@{
-            sdkId         = $Mock322.SdkId
-            fpcVersion    = $Mock322.FpcVersion
-            gitRef        = $Mock322.GitRef
-            gitCommit     = $Mock322.GitCommit
-            targetOs      = $Mock322.TargetOs
-            targetCpu     = $Mock322.TargetCpu
-            targetTriplet = $Mock322.TargetTriplet
-            builtAtUtc    = '2026-11-10T12:00:00Z'
-            fileName      = $Mock322.FileName
-            sizeBytes     = $Mock322.SizeBytes
-            sha256        = $Mock322.Sha256
-            downloadUrl   = "$BaseUrl/$($Mock322.FileName)"
+            id          = $Mock322.SdkId
+            fpc         = [ordered]@{ version = $Mock322.FpcVersion }
+            git         = [ordered]@{ ref = $Mock322.GitRef; commit = $Mock322.GitCommit }
+            target      = [ordered]@{ os = $Mock322.TargetOs; cpu = $Mock322.TargetCpu; triplet = $Mock322.TargetTriplet }
+            builtAtUtc  = '2026-11-10T12:00:00Z'
+            fileName    = $Mock322.FileName
+            sizeBytes   = $Mock322.SizeBytes
+            sha256      = $Mock322.Sha256
+            downloadUrl = "$BaseUrl/$($Mock322.FileName)"
         },
         [ordered]@{
-            sdkId         = $Mock331.SdkId
-            fpcVersion    = $Mock331.FpcVersion
-            gitRef        = $Mock331.GitRef
-            gitCommit     = $Mock331.GitCommit
-            targetOs      = $Mock331.TargetOs
-            targetCpu     = $Mock331.TargetCpu
-            targetTriplet = $Mock331.TargetTriplet
-            builtAtUtc    = '2026-11-10T12:00:00Z'
-            fileName      = $Mock331.FileName
-            sizeBytes     = $Mock331.SizeBytes
-            sha256        = $Mock331.Sha256
-            downloadUrl   = "$BaseUrl/$($Mock331.FileName)"
+            id          = $Mock331.SdkId
+            fpc         = [ordered]@{ version = $Mock331.FpcVersion }
+            git         = [ordered]@{ ref = $Mock331.GitRef; commit = $Mock331.GitCommit }
+            target      = [ordered]@{ os = $Mock331.TargetOs; cpu = $Mock331.TargetCpu; triplet = $Mock331.TargetTriplet }
+            builtAtUtc  = '2026-11-10T12:00:00Z'
+            fileName    = $Mock331.FileName
+            sizeBytes   = $Mock331.SizeBytes
+            sha256      = $Mock331.Sha256
+            downloadUrl = "$BaseUrl/$($Mock331.FileName)"
         },
         [ordered]@{
-            sdkId         = $MockBad.SdkId
-            fpcVersion    = '9.9.9'
-            gitRef        = 'corrupt'
-            gitCommit     = $MockBad.GitCommit
-            targetOs      = $MockBad.TargetOs
-            targetCpu     = $MockBad.TargetCpu
-            targetTriplet = $MockBad.TargetTriplet
-            builtAtUtc    = '2026-11-10T12:00:00Z'
-            fileName      = $MockBad.FileName
-            sizeBytes     = $MockBad.SizeBytes
-            sha256        = ('0' * 64)
-            downloadUrl   = "$BaseUrl/$($MockBad.FileName)"
+            id          = $MockBad.SdkId
+            fpc         = [ordered]@{ version = '9.9.9' }
+            git         = [ordered]@{ ref = 'corrupt'; commit = $MockBad.GitCommit }
+            target      = [ordered]@{ os = $MockBad.TargetOs; cpu = $MockBad.TargetCpu; triplet = $MockBad.TargetTriplet }
+            builtAtUtc  = '2026-11-10T12:00:00Z'
+            fileName    = $MockBad.FileName
+            sizeBytes   = $MockBad.SizeBytes
+            sha256      = ('0' * 64)
+            downloadUrl = "$BaseUrl/$($MockBad.FileName)"
         }
     )
 }
@@ -492,7 +489,7 @@ try {
     Assert-True ($null -eq $remJson.sdks[0].PSObject.Properties['channel'] -and $null -eq $remJson.sdks[0].PSObject.Properties['default']) 'nik sdk list --remote --json omits removed channel and default properties'
 
     $rem322 = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--remote', '--version', '3.2.2', '--index-url', $IndexUrl, '--json')).Output | ConvertFrom-Json
-    Assert-True ($rem322.sdks.Count -eq 1 -and $rem322.sdks[0].fpcVersion -eq '3.2.2') 'nik sdk list --remote --version 3.2.2 filters properly'
+    Assert-True ($rem322.sdks.Count -eq 1 -and $rem322.sdks[0].fpc.version -eq '3.2.2') 'nik sdk list --remote --version 3.2.2 filters properly'
 
     # 4. Install 3.2.2 over HTTP (stateless: no config.json written)
     $inst322 = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'install', '3.2.2', '--index-url', $IndexUrl)
@@ -512,7 +509,7 @@ try {
     #     'nik sdk install' instead of being reported as "already installed" with exit code 0.
     $sdkDir322 = Join-Path (Join-Path $TestHome 'sdks') $Mock322.SdkId
     $sdkManifest322 = Get-Content (Join-Path $sdkDir322 'sdk-manifest.json') -Raw | ConvertFrom-Json
-    $fpcBin322 = Join-Path $sdkDir322 (([string]$sdkManifest322.paths.fpcBinary) -replace '[/\\]', [System.IO.Path]::DirectorySeparatorChar)
+    $fpcBin322 = Join-Path $sdkDir322 (([string]$sdkManifest322.paths.fpc) -replace '[/\\]', [System.IO.Path]::DirectorySeparatorChar)
     Remove-Item -Force $fpcBin322
     Assert-True (-not (Test-Path $fpcBin322)) 'Test setup removed the compiler binary of the installed SDK'
     $repairInst = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'install', '3.2.2', '--index-url', $IndexUrl)
@@ -561,9 +558,9 @@ try {
     Copy-Item -Recurse -Force (Join-Path $StageRoot $Mock322.SdkId) $LegacyDir
     $LegacyManifestPath = Join-Path $LegacyDir 'sdk-manifest.json'
     $LegacyManifest = Get-Content -Path $LegacyManifestPath -Raw | ConvertFrom-Json
-    $LegacyManifest.sdkId = $LegacySdkId
-    $LegacyManifest.PSObject.Properties.Remove('gitCommit')
-    $LegacyManifest.PSObject.Properties.Remove('gitCommitShort')
+    $LegacyManifest.id = $LegacySdkId
+    $LegacyManifest.git.PSObject.Properties.Remove('commit')
+    $LegacyManifest.git.PSObject.Properties.Remove('commitShort')
     $LegacyManifest | ConvertTo-Json -Depth 5 | Set-Content -Path $LegacyManifestPath -Encoding UTF8
 
     # Also seed an older commit of 3.3.1
@@ -577,8 +574,8 @@ try {
     Assert-True ($updRemOut -match '(?m)^3\.2\.2\s+\S+\s+0d122c49\s+unknown\s+->\s+0d122c49\s' -and $updRemOut -match '(?m)^3\.3\.1\s+\S+\s+4774b8cd\s+11112222\s+->\s+4774b8cd\s') 'nik sdk list --remote flags both legacy unknown and older commit SDKs in the UPDATE column'
 
     $updRemJson = (Invoke-Nik -NikHome $UpdateHome -Arguments @('sdk', 'list', '--remote', '--index-url', $IndexUrl, '--json')).Output | ConvertFrom-Json
-    $rem322Item = $updRemJson.sdks | Where-Object { $_.fpcVersion -eq '3.2.2' }
-    $rem331Item = $updRemJson.sdks | Where-Object { $_.fpcVersion -eq '3.3.1' }
+    $rem322Item = $updRemJson.sdks | Where-Object { $_.fpc.version -eq '3.2.2' }
+    $rem331Item = $updRemJson.sdks | Where-Object { $_.fpc.version -eq '3.3.1' }
     Assert-True ($rem322Item.installed -eq $true -and $rem322Item.updateAvailable -eq $true -and $null -eq $rem322Item.installedCommit -and $rem331Item.installed -eq $true -and $rem331Item.updateAvailable -eq $true -and $rem331Item.installedCommit -eq $Mock331Old.GitCommit) 'nik sdk list --remote --json reports installed, updateAvailable, and installedCommit accurately'
 
     # Verify nik sdk install leaves existing older snapshot directory intact
@@ -622,12 +619,12 @@ try {
     Assert-True ($infoById.ExitCode -ne 0 -and $infoById.Output -match 'Invalid Free Pascal SDK version') 'nik sdk info rejects SDK IDs and only accepts exact versions'
 
     $info322 = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'info', '3.2.2', '--json')).Output | ConvertFrom-Json
-    Assert-True (($info322.PSObject.Properties.Name -contains 'success') -and $info322.success -eq $true -and $info322.sdkId -eq $Mock322.SdkId -and $info322.gitCommit -eq $Mock322.GitCommit -and $info322.sizeBytes -gt 0 -and $null -eq $info322.PSObject.Properties['default'] -and $info322.healthy -eq $true) 'nik sdk info 3.2.2 inspects SDK, gitCommit, sizeBytes, and verifies health'
+    Assert-True (($info322.PSObject.Properties.Name -contains 'success') -and $info322.success -eq $true -and $info322.id -eq $Mock322.SdkId -and $info322.git.commit -eq $Mock322.GitCommit -and $info322.sizeBytes -gt 0 -and $null -eq $info322.PSObject.Properties['default'] -and $info322.healthy -eq $true) 'nik sdk info 3.2.2 inspects SDK, git.commit, sizeBytes, and verifies health'
     $info322Human = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'info', '3.2.2')).Output
     Assert-True ($info322Human -match 'Install size\s+\d+') 'nik sdk info human output displays Install Size'
 
     $info331 = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'info', '3.3.1', '--json')).Output | ConvertFrom-Json
-    Assert-True ($info331.sdkId -eq $Mock331.SdkId -and $info331.gitRef -eq 'main' -and $info331.gitCommit -eq $Mock331.GitCommit -and $info331.healthy -eq $true) 'nik sdk info 3.3.1 inspects installed 3.3.1 SDK'
+    Assert-True ($info331.id -eq $Mock331.SdkId -and $info331.git.ref -eq 'main' -and $info331.git.commit -eq $Mock331.GitCommit -and $info331.healthy -eq $true) 'nik sdk info 3.3.1 inspects installed 3.3.1 SDK'
 
     # 9. Corrupted SHA-256 checksum rejection
     $badRes = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'install', '9.9.9', '--index-url', $IndexUrl) -AllowFailure
@@ -641,18 +638,15 @@ try {
         updatedAtUtc  = '2026-11-10T12:00:00Z'
         sdks          = @(
             [ordered]@{
-                sdkId         = "nikrun-fpc-sdk-3.2.9-0d122c49-$($Mock322.TargetTriplet)"
-                fpcVersion    = '3.2.9'
-                gitRef        = $Mock322.GitRef
-                gitCommit     = $Mock322.GitCommit
-                targetOs      = $Mock322.TargetOs
-                targetCpu     = $Mock322.TargetCpu
-                targetTriplet = $Mock322.TargetTriplet
-                builtAtUtc    = '2026-11-10T12:00:00Z'
-                fileName      = $Mock322.FileName
-                sizeBytes     = $Mock322.SizeBytes
-                sha256        = $Mock322.Sha256
-                downloadUrl   = "$BaseUrl/$($Mock322.FileName)"
+                id          = "nikrun-fpc-sdk-3.2.9-0d122c49-$($Mock322.TargetTriplet)"
+                fpc         = [ordered]@{ version = '3.2.9' }
+                git         = [ordered]@{ ref = $Mock322.GitRef; commit = $Mock322.GitCommit }
+                target      = [ordered]@{ os = $Mock322.TargetOs; cpu = $Mock322.TargetCpu; triplet = $Mock322.TargetTriplet }
+                builtAtUtc  = '2026-11-10T12:00:00Z'
+                fileName    = $Mock322.FileName
+                sizeBytes   = $Mock322.SizeBytes
+                sha256      = $Mock322.Sha256
+                downloadUrl = "$BaseUrl/$($Mock322.FileName)"
             }
         )
     }
@@ -777,15 +771,15 @@ template:
     Copy-Item -Recurse -Force (Join-Path $StageRoot $Mock331.SdkId) $OwnSdkDir
     $ownManifestPath = Join-Path $OwnSdkDir 'sdk-manifest.json'
     $ownManifest = Get-Content -Raw -Path $ownManifestPath | ConvertFrom-Json
-    $ownManifest.sdkId = 'own-fpc-3.3.1'
-    $ownManifest.gitCommit = 'abcdefabcdefabcdefabcdefabcdefabcdefabcd'
+    $ownManifest.id = 'own-fpc-3.3.1'
+    $ownManifest.git.commit = 'abcdefabcdefabcdefabcdefabcdefabcdefabcd'
     $ownManifest.builtAtUtc = '2026-01-01T00:00:00Z'
     $ownManifest | ConvertTo-Json -Depth 5 | Set-Content -Path $ownManifestPath -Encoding UTF8
     $null = Invoke-Nik -NikHome $UninstHome -Arguments @('sdk', 'install', $OwnSdkDir)
     $uninstOne = Invoke-NikSplitStreams -NikHome $UninstHome -Arguments @('sdk', 'uninstall', '3.3.1', '--json') -AllowFailure
     $uninstOneObj = $null
     try { $uninstOneObj = $uninstOne.StdOut.Trim() | ConvertFrom-Json } catch { }
-    Assert-True ($uninstOne.ExitCode -eq 0 -and $null -ne $uninstOneObj -and $uninstOneObj.success -eq $true -and @($uninstOneObj.removed).Count -eq 1 -and @($uninstOneObj.removed)[0].sdkId -eq $Mock331.SdkId -and @($uninstOneObj.remaining).Count -eq 1 -and @($uninstOneObj.remaining)[0].sdkId -eq 'own-fpc-3.3.1') 'nik sdk uninstall --json reports the removed SDK and the SDKs of that version that remain'
+    Assert-True ($uninstOne.ExitCode -eq 0 -and $null -ne $uninstOneObj -and $uninstOneObj.success -eq $true -and @($uninstOneObj.removed).Count -eq 1 -and @($uninstOneObj.removed)[0].id -eq $Mock331.SdkId -and @($uninstOneObj.remaining).Count -eq 1 -and @($uninstOneObj.remaining)[0].id -eq 'own-fpc-3.3.1') 'nik sdk uninstall --json reports the removed SDK and the SDKs of that version that remain'
     Assert-True ((-not (Test-Path (Join-Path $UninstSdks $Mock331.SdkId))) -and (Test-Path (Join-Path $UninstSdks 'own-fpc-3.3.1'))) 'nik sdk uninstall keeps an own SDK of the same version and target'
     $uninstOwn = Invoke-Nik -NikHome $UninstHome -Arguments @('sdk', 'uninstall', '3.3.1')
     Assert-True ($uninstOwn.ExitCode -eq 0 -and -not (Test-Path (Join-Path $UninstSdks 'own-fpc-3.3.1'))) 'A second nik sdk uninstall removes the remaining SDK of that version'
@@ -951,9 +945,15 @@ program:
     foreach ($pinMock in @(@($Mock331, '2026-11-10T12:00:00Z'), @($Mock331New, '2026-11-20T12:00:00Z'))) {
         $m = $pinMock[0]
         $pinIndexEntries += [ordered]@{
-            sdkId = $m.SdkId; fpcVersion = $m.FpcVersion; gitRef = $m.GitRef; gitCommit = $m.GitCommit
-            targetOs = $m.TargetOs; targetCpu = $m.TargetCpu; targetTriplet = $m.TargetTriplet; builtAtUtc = $pinMock[1]
-            fileName = $m.FileName; sizeBytes = $m.SizeBytes; sha256 = $m.Sha256; downloadUrl = "$BaseUrl/$($m.FileName)"
+            id          = $m.SdkId
+            fpc         = [ordered]@{ version = $m.FpcVersion }
+            git         = [ordered]@{ ref = $m.GitRef; commit = $m.GitCommit }
+            target      = [ordered]@{ os = $m.TargetOs; cpu = $m.TargetCpu; triplet = $m.TargetTriplet }
+            builtAtUtc  = $pinMock[1]
+            fileName    = $m.FileName
+            sizeBytes   = $m.SizeBytes
+            sha256      = $m.Sha256
+            downloadUrl = "$BaseUrl/$($m.FileName)"
         }
     }
     [ordered]@{ schemaVersion = 1; releaseTag = 'fpc-sdk-pin-test'; updatedAtUtc = '2026-11-20T12:00:00Z'; sdks = $pinIndexEntries } |
@@ -1155,7 +1155,7 @@ program:
             Assert-True ($realInst.ExitCode -eq 0) "Installed real FPC SDK archive via 'nik sdk install <zip>'"
 
             $realList = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--json')).Output | ConvertFrom-Json
-            $realFpcVersion = [string]$realList.sdks[0].fpcVersion
+            $realFpcVersion = [string]$realList.sdks[0].fpc.version
             $realInfo = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'info', $realFpcVersion, '--json')).Output | ConvertFrom-Json
             Assert-True ($realInfo.healthy -eq $true) 'Real FPC SDK passes nik sdk info <version> health check'
 
@@ -1238,7 +1238,7 @@ program:
   description: first
   entry: cacheapp.pas
   toolchain:
-    fpc: $($realInfo.fpcVersion)
+    fpc: $($realInfo.fpc.version)
 "@
             $cacheYaml | Set-Content -Path (Join-Path $CacheAppDir 'nik.yaml') -Encoding UTF8
             $cacheFirst = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $CacheAppDir, '--json')).Output | ConvertFrom-Json
@@ -1300,7 +1300,7 @@ program:
   description: "Metadata demo"
   entry: src/meta.pas
   toolchain:
-    fpc: $($realInfo.fpcVersion)
+    fpc: $($realInfo.fpc.version)
   build:
     unitPaths: [src]
   windows:
@@ -1346,7 +1346,7 @@ program:
   authors: [J$([char]0x00FC)rgen]
   entry: meta.pas
   toolchain:
-    fpc: $($realInfo.fpcVersion)
+    fpc: $($realInfo.fpc.version)
 "@ | Set-Content -Path (Join-Path $Utf8MetaDir 'nik.yaml') -Encoding UTF8
             @'
 program meta;
@@ -1412,7 +1412,7 @@ program:
   name: update
   entry: update.pas
   toolchain:
-    fpc: $($realInfo.fpcVersion)
+    fpc: $($realInfo.fpc.version)
   windows:
     info:
       company: Beispiel GmbH
@@ -1432,7 +1432,7 @@ program:
   name: patch
   entry: patch.pas
   toolchain:
-    fpc: $($realInfo.fpcVersion)
+    fpc: $($realInfo.fpc.version)
 "@ | Set-Content -Path (Join-Path $PatchDir 'nik.yaml') -Encoding UTF8
                 "program patch;`nbegin`n  WriteLn('patch runs');`nend." | Set-Content -Path (Join-Path $PatchDir 'patch.pas') -Encoding ASCII
                 $patchRun = Invoke-Nik -NikHome $TestHome -Arguments @('run', '-m', $PatchDir, '--quiet') -AllowFailure
@@ -1453,18 +1453,15 @@ program:
                 updatedAtUtc  = '2026-11-19T12:00:00Z'
                 sdks          = @(
                     [ordered]@{
-                        sdkId         = [string]$realInfo.sdkId
-                        fpcVersion    = [string]$realInfo.fpcVersion
-                        gitRef        = [string]$realInfo.gitRef
-                        gitCommit     = [string]$realInfo.gitCommit
-                        targetOs      = [string]$realInfo.targetOs
-                        targetCpu     = [string]$realInfo.targetCpu
-                        targetTriplet = [string]$realInfo.targetTriplet
-                        builtAtUtc    = '2026-11-19T12:00:00Z'
-                        fileName      = $RealZip.Name
-                        sizeBytes     = $RealZipLen
-                        sha256        = $RealZipSha
-                        downloadUrl   = "$BaseUrl/$($RealZip.Name)"
+                        id          = [string]$realInfo.id
+                        fpc         = [ordered]@{ version = [string]$realInfo.fpc.version }
+                        git         = [ordered]@{ ref = [string]$realInfo.git.ref; commit = [string]$realInfo.git.commit }
+                        target      = [ordered]@{ os = [string]$realInfo.target.os; cpu = [string]$realInfo.target.cpu; triplet = [string]$realInfo.target.triplet }
+                        builtAtUtc  = '2026-11-19T12:00:00Z'
+                        fileName    = $RealZip.Name
+                        sizeBytes   = $RealZipLen
+                        sha256      = $RealZipSha
+                        downloadUrl = "$BaseUrl/$($RealZip.Name)"
                     }
                 )
             }
@@ -1505,7 +1502,7 @@ package:
   description: "Sample local unit package"
   license: MIT
   toolchain:
-    fpc: $($realInfo.fpcVersion)
+    fpc: $($realInfo.fpc.version)
   build:
     mode: objfpc
     unitPaths: [src]
@@ -1591,7 +1588,7 @@ program:
   output: out/custom-binary
 
   toolchain:
-    fpc: $($realInfo.fpcVersion)
+    fpc: $($realInfo.fpc.version)
 
   build:
     mode: objfpc
@@ -1624,7 +1621,7 @@ program:
     unix:
       build:
         defines: [TARGET_OS_OK]
-    "$($realInfo.targetTriplet.Split('-')[0])":
+    "$($realInfo.target.triplet.Split('-')[0])":
       build:
         defines: [TARGET_CPU_OK]
 
@@ -1701,7 +1698,7 @@ library:
   entry: src/SampleLib.pas
   output: out/samplemath
   toolchain:
-    fpc: $($realInfo.fpcVersion)
+    fpc: $($realInfo.fpc.version)
 "@ | Set-Content -Path (Join-Path $LibDir 'nik.yaml') -Encoding UTF8
 
             $libBuild = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $LibDir, '-p', 'release', '--json')).Output | ConvertFrom-Json
@@ -1716,7 +1713,7 @@ program:
   name: broken-app
   entry: broken.pas
   toolchain:
-    fpc: $($realInfo.fpcVersion)
+    fpc: $($realInfo.fpc.version)
 "@ | Set-Content -Path (Join-Path $BrokenDir 'nik.yaml') -Encoding UTF8
             @"
 program broken;
@@ -1745,7 +1742,7 @@ package:
     unitPaths: [src]
   test:
     toolchain:
-      fpc: $($realInfo.fpcVersion)
+      fpc: $($realInfo.fpc.version)
 "@ | Set-Content -Path (Join-Path $dir 'nik.yaml') -Encoding UTF8
                 $UnitSource | Set-Content -Path (Join-Path $src "$UnitName.pas") -Encoding UTF8
                 foreach ($extra in $ExtraFiles.GetEnumerator()) {
@@ -2179,7 +2176,7 @@ package:
   name: nik-test-rootpkg
   test:
     toolchain:
-      fpc: $($realInfo.fpcVersion)
+      fpc: $($realInfo.fpc.version)
 "@ | Set-Content -Path (Join-Path $RootPkgDir 'nik.yaml') -Encoding UTF8
             @'
 unit calc;
@@ -2592,13 +2589,17 @@ end.
                 $mf = [System.IO.Path]::Combine($sd.FullName, 'sdk-manifest.json')
                 if (Test-Path $mf) {
                     $mObj = Get-Content $mf -Raw | ConvertFrom-Json
-                    $ppcRel = [string]$mObj.paths.ppcBinary
+                    $ppcRel = if (($null -ne $mObj.PSObject.Properties['paths']) -and ($null -ne $mObj.paths) -and ($null -ne $mObj.paths.PSObject.Properties['ppc'])) {
+                        [string]$mObj.paths.ppc
+                    } else {
+                        ''
+                    }
                     if ($ppcRel -and (Test-Path ([System.IO.Path]::Combine($sd.FullName, ($ppcRel -replace '[/\\]', [System.IO.Path]::DirectorySeparatorChar))))) {
-                        # Skip tiny mock SDKs whose ppcBinary is just a dummy file (< 100 KB)
+                        # Skip tiny mock SDKs whose ppc is just a dummy file (< 100 KB)
                         $ppcFull = [System.IO.Path]::Combine($sd.FullName, ($ppcRel -replace '[/\\]', [System.IO.Path]::DirectorySeparatorChar))
                         if ((Get-Item $ppcFull).Length -gt 102400) {
                             $CandidateLspHome = $candHome
-                            $CandidateLspFpcVersion = [string]$mObj.fpcVersion
+                            $CandidateLspFpcVersion = [string]$mObj.fpc.version
                             break
                         }
                     }
@@ -3384,15 +3385,13 @@ end.
         Set-Content -Path ([System.IO.Path]::Combine($LspSlowSdkDir, 'bin', 'fpc.cfg')) -Value '# mock' -Encoding ASCII
         ([ordered]@{
             schemaVersion = 1
-            sdkId         = "nikrun-fpc-sdk-3.2.2-slow-$slowTriplet"
-            fpcVersion    = '3.2.2'
-            targetOs      = $HostOs
-            targetCpu     = $HostCpu
-            targetTriplet = $slowTriplet
+            id            = "nikrun-fpc-sdk-3.2.2-slow-$slowTriplet"
+            fpc           = [ordered]@{ version = '3.2.2' }
+            target        = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $slowTriplet }
             paths         = [ordered]@{
-                binDir    = 'bin'
-                fpcBinary = "bin/ppcslow$slowExeSuffix"
-                ppcBinary = "bin/ppcslow$slowExeSuffix"
+                bin = 'bin'
+                fpc = "bin/ppcslow$slowExeSuffix"
+                ppc = "bin/ppcslow$slowExeSuffix"
             }
         } | ConvertTo-Json -Depth 5) | Set-Content -Path (Join-Path $LspSlowSdkDir 'sdk-manifest.json') -Encoding UTF8
         $LspSlowProj = Join-Path $WorkDir 'lsp-slow-proj'
@@ -3712,17 +3711,15 @@ end.
         Set-Content -Path (Join-Path $LspYamlSdkDir 'bin\fpc.cfg') -Value '# stub' -Encoding ASCII
         ([ordered]@{
             schemaVersion = 1
-            sdkId         = "nikrun-fpc-sdk-3.2.2-test-$HostTriplet"
-            fpcVersion    = '3.2.2'
-            gitCommit     = 'abcdef1234567890'
-            targetOs      = $HostOs
-            targetCpu     = $HostCpu
-            targetTriplet = $HostTriplet
+            id            = "nikrun-fpc-sdk-3.2.2-test-$HostTriplet"
+            fpc           = [ordered]@{ version = '3.2.2' }
+            git           = [ordered]@{ commit = 'abcdef1234567890' }
+            target        = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $HostTriplet }
             builtAtUtc    = '2026-11-19T12:00:00Z'
             paths         = [ordered]@{
-                binDir    = 'bin'
-                fpcBinary = "bin/fpc$exeSuffix"
-                ppcBinary = $ppcDummyRel
+                bin = 'bin'
+                fpc = "bin/fpc$exeSuffix"
+                ppc = $ppcDummyRel
             }
         } | ConvertTo-Json -Depth 5) | Set-Content -Path (Join-Path $LspYamlSdkDir 'sdk-manifest.json') -Encoding UTF8
 
@@ -3734,30 +3731,26 @@ end.
             updatedAtUtc  = '2026-11-19T12:00:00Z'
             sdks          = @(
                 [ordered]@{
-                    sdkId         = "nikrun-fpc-sdk-3.2.2-test-$HostTriplet"
-                    fpcVersion    = '3.2.2'
-                    gitCommit     = 'abcdef1234567890'
-                    targetOs      = $HostOs
-                    targetCpu     = $HostCpu
-                    targetTriplet = $HostTriplet
-                    builtAtUtc    = '2026-11-19T12:00:00Z'
-                    fileName      = "nikrun-fpc-sdk-3.2.2-$HostTriplet.zip"
-                    sizeBytes     = 41943040
-                    sha256        = ('a' * 64)
-                    downloadUrl   = "$BaseUrl/nikrun-fpc-sdk-3.2.2-$HostTriplet.zip"
+                    id          = "nikrun-fpc-sdk-3.2.2-test-$HostTriplet"
+                    fpc         = [ordered]@{ version = '3.2.2' }
+                    git         = [ordered]@{ commit = 'abcdef1234567890' }
+                    target      = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $HostTriplet }
+                    builtAtUtc  = '2026-11-19T12:00:00Z'
+                    fileName    = "nikrun-fpc-sdk-3.2.2-$HostTriplet.zip"
+                    sizeBytes   = 41943040
+                    sha256      = ('a' * 64)
+                    downloadUrl = "$BaseUrl/nikrun-fpc-sdk-3.2.2-$HostTriplet.zip"
                 },
                 [ordered]@{
-                    sdkId         = "nikrun-fpc-sdk-3.99.0-online-$HostTriplet"
-                    fpcVersion    = '3.99.0'
-                    gitCommit     = '9999999911111111'
-                    targetOs      = $HostOs
-                    targetCpu     = $HostCpu
-                    targetTriplet = $HostTriplet
-                    builtAtUtc    = '2026-11-19T12:00:00Z'
-                    fileName      = "nikrun-fpc-sdk-3.99.0-$HostTriplet.zip"
-                    sizeBytes     = 52428800
-                    sha256        = ('b' * 64)
-                    downloadUrl   = "$BaseUrl/nikrun-fpc-sdk-3.99.0-$HostTriplet.zip"
+                    id          = "nikrun-fpc-sdk-3.99.0-online-$HostTriplet"
+                    fpc         = [ordered]@{ version = '3.99.0' }
+                    git         = [ordered]@{ commit = '9999999911111111' }
+                    target      = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $HostTriplet }
+                    builtAtUtc  = '2026-11-19T12:00:00Z'
+                    fileName    = "nikrun-fpc-sdk-3.99.0-$HostTriplet.zip"
+                    sizeBytes   = 52428800
+                    sha256      = ('b' * 64)
+                    downloadUrl = "$BaseUrl/nikrun-fpc-sdk-3.99.0-$HostTriplet.zip"
                 }
             )
         } | ConvertTo-Json -Depth 6) | Set-Content -Path $LspYamlRemoteIndexFile -Encoding UTF8
@@ -4894,7 +4887,7 @@ end.
         # 3c2. nik.lock pins the Free Pascal SDK build of the build (toolchain section, one entry per target and FPC version)
         $ConsumerLockPath = Join-Path $ConsumerDir 'nik.lock'
         $usedSdkManifest = Get-Content -Raw -Path (Join-Path $e2eBuild.toolchain.installPath 'sdk-manifest.json') | ConvertFrom-Json
-        $usedCommit = ([string]$usedSdkManifest.gitCommit).ToLowerInvariant()
+        $usedCommit = ([string]$usedSdkManifest.git.commit).ToLowerInvariant()
         $usedTriplet = [string]$e2eBuild.toolchain.targetTriplet
         $consumerLock = [System.IO.File]::ReadAllText($ConsumerLockPath)
         Assert-True ($consumerLock -match '(?m)^toolchain:' -and

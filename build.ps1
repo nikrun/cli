@@ -243,8 +243,10 @@ if (-not $ManifestOnly) {
     $SdkManifestPath = Join-Path ([string]$Report.toolchain.installPath) 'sdk-manifest.json'
     if (Test-Path $SdkManifestPath) {
         $sdkManifest = Get-Content $SdkManifestPath -Raw | ConvertFrom-Json
-        if ($null -ne $sdkManifest.PSObject.Properties['gitCommit']) {
-            $SdkCommit = [string]$sdkManifest.gitCommit
+        if ($null -ne $sdkManifest.PSObject.Properties['git'] -and
+            $null -ne $sdkManifest.git -and
+            $null -ne $sdkManifest.git.PSObject.Properties['commit']) {
+            $SdkCommit = [string]$sdkManifest.git.commit
         }
     }
     $Toolchain = [PSCustomObject]@{

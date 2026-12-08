@@ -163,11 +163,10 @@ begin
   {$ENDIF}
   EnsureDirExists(JoinPath(SdkDir, 'bin'));
   WriteFileTextUtf8(JoinPath(SdkDir, 'sdk-manifest.json'),
-    '{"schemaVersion":1,"sdkId":"' + SdkId + '","fpcVersion":"' + FpcVersion + '",' +
-    '"gitCommit":"' + GitCommit + '","builtAtUtc":"' + BuiltAtUtc + '",' +
-    '"targetOs":"' + GetHostOs + '","targetCpu":"' + GetHostCpu + '",' +
-    '"targetTriplet":"' + GetHostCpu + '-' + GetHostOs + '",' +
-    '"paths":{"binDir":"bin","fpcBinary":"' + PpcRel + '","ppcBinary":"' + PpcRel + '"}}');
+    '{"schemaVersion":1,"id":"' + SdkId + '","fpc":{"version":"' + FpcVersion + '"},' +
+    '"git":{"commit":"' + GitCommit + '"},"builtAtUtc":"' + BuiltAtUtc + '",' +
+    '"target":{"os":"' + GetHostOs + '","cpu":"' + GetHostCpu + '","triplet":"' + GetHostCpu + '-' + GetHostOs + '"},' +
+    '"paths":{"bin":"bin","fpc":"' + PpcRel + '","ppc":"' + PpcRel + '"}}');
   WriteFileTextUtf8(JoinPath(SdkDir, NormalizeNativeSeparators(PpcRel)), 'not a compiler');
   WriteFileTextUtf8(JoinPath(JoinPath(SdkDir, 'bin'), 'fpc.cfg'), '# fake' + LineEnding);
 end;

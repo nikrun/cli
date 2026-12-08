@@ -128,19 +128,19 @@ begin
 
   Manifest := MatchingManifest(Entry);
   Manifest.SdkId := 'nikrun-fpc-sdk-3.2.2-11112222-x86_64-win64';
-  AssertMismatch(Manifest, Entry, 'sdkId');
+  AssertMismatch(Manifest, Entry, 'id');
 
   Manifest := MatchingManifest(Entry);
   Manifest.FpcVersion := '3.2.4';
-  AssertMismatch(Manifest, Entry, 'fpcVersion');
+  AssertMismatch(Manifest, Entry, 'fpc.version');
 
   Manifest := MatchingManifest(Entry);
   Manifest.TargetTriplet := 'aarch64-win64';
-  AssertMismatch(Manifest, Entry, 'targetTriplet');
+  AssertMismatch(Manifest, Entry, 'target.triplet');
 
   Manifest := MatchingManifest(Entry);
   Manifest.GitCommit := '1111222233334444555566667777888899990000';
-  AssertMismatch(Manifest, Entry, 'gitCommit');
+  AssertMismatch(Manifest, Entry, 'git.commit');
 end;
 
 { TSdkIndexAndManifestTests }
@@ -158,8 +158,8 @@ end;
 
 function SdkIndexJson(const SdkId, FileName: string): string;
 begin
-  Result := '{"schemaVersion":1,"sdks":[{"sdkId":"' + SdkId + '","fpcVersion":"3.2.2",' +
-    '"targetOs":"win64","targetCpu":"x86_64","targetTriplet":"x86_64-win64",' +
+  Result := '{"schemaVersion":1,"sdks":[{"id":"' + SdkId + '","fpc":{"version":"3.2.2"},' +
+    '"target":{"os":"win64","cpu":"x86_64","triplet":"x86_64-win64"},' +
     '"fileName":"' + FileName + '","sha256":"' + StringOfChar('A', 64) + '",' +
     '"downloadUrl":"https://example.com/sdk.zip"}]}';
 end;
@@ -200,8 +200,8 @@ begin
   AssertEquals('valid index entry parses', 1, Length(Index.Sdks));
   AssertEquals('sha256 is normalized to lower case', StringOfChar('a', 64), Index.Sdks[0].Sha256);
 
-  AssertMessageContains('sdkId ..', 'sdkId', ParseIndexError(SdkIndexJson('..', 'sdk.zip')));
-  AssertMessageContains('sdkId with slash', 'sdkId', ParseIndexError(SdkIndexJson('a/b', 'sdk.zip')));
+  AssertMessageContains('id ..', 'id', ParseIndexError(SdkIndexJson('..', 'sdk.zip')));
+  AssertMessageContains('id with slash', 'id', ParseIndexError(SdkIndexJson('a/b', 'sdk.zip')));
   AssertMessageContains('fileName traversal', 'fileName', ParseIndexError(SdkIndexJson('good-id', '../../x')));
   AssertMessageContains('fileName with drive', 'fileName', ParseIndexError(SdkIndexJson('good-id', 'C:/x.zip')));
 end;
@@ -236,10 +236,10 @@ end;
 procedure TSdkIndexAndManifestTests.WriteManifest(const SdkId, BinDir, FpcBinary: string);
 begin
   WriteFileTextUtf8(JoinPath(FDir, 'sdk-manifest.json'),
-    '{"schemaVersion":1,"sdkId":"' + SdkId + '","fpcVersion":"3.2.2",' +
-    '"targetOs":"win64","targetCpu":"x86_64","targetTriplet":"x86_64-win64",' +
-    '"paths":{"binDir":"' + BinDir + '","fpcBinary":"' + FpcBinary + '",' +
-    '"unitsDir":"units/x86_64-win64","rtlSourceDir":"source/rtl"}}');
+    '{"schemaVersion":1,"id":"' + SdkId + '","fpc":{"version":"3.2.2"},' +
+    '"target":{"os":"win64","cpu":"x86_64","triplet":"x86_64-win64"},' +
+    '"paths":{"bin":"' + BinDir + '","fpc":"' + FpcBinary + '",' +
+    '"units":"units/x86_64-win64","rtlSource":"source/rtl"}}');
 end;
 
 function TSdkIndexAndManifestTests.LoadManifestError: string;
@@ -259,13 +259,13 @@ begin
   AssertEquals('valid manifest loads', 'nikrun-fpc-sdk-3.2.2-x86_64-win64', LoadSdkManifest(FDir).SdkId);
 
   WriteManifest('..', 'bin/x86_64-win64', 'bin/x86_64-win64/fpc.exe');
-  AssertMessageContains('sdkId ..', 'Invalid sdkId', LoadManifestError);
+  AssertMessageContains('id ..', 'Invalid id', LoadManifestError);
   WriteManifest('.', 'bin/x86_64-win64', 'bin/x86_64-win64/fpc.exe');
-  AssertMessageContains('sdkId .', 'Invalid sdkId', LoadManifestError);
+  AssertMessageContains('id .', 'Invalid id', LoadManifestError);
   WriteManifest('good-id', '../outside', 'bin/x86_64-win64/fpc.exe');
-  AssertMessageContains('binDir traversal', 'paths.binDir', LoadManifestError);
+  AssertMessageContains('bin traversal', 'paths.bin', LoadManifestError);
   WriteManifest('good-id', 'bin/x86_64-win64', '/usr/bin/fpc');
-  AssertMessageContains('rooted fpcBinary', 'paths.fpcBinary', LoadManifestError);
+  AssertMessageContains('rooted fpc', 'paths.fpc', LoadManifestError);
 end;
 
 procedure TSdkIndexAndManifestTests.TestTryLoadSdkManifest;

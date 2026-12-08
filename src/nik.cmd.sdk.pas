@@ -201,16 +201,38 @@ begin
 end;
 {$pop}
 
+function FpcJson(const Version: string): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('version', Version);
+end;
+
+function TargetJson(const Os, Cpu, Triplet: string): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('os', Os);
+  Result.Add('cpu', Cpu);
+  Result.Add('triplet', Triplet);
+end;
+
+function GitJson(const Ref, Commit: string; IncludeRef: Boolean = True): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  if IncludeRef then
+    Result.Add('ref', Ref);
+  if Trim(Commit) <> '' then
+    Result.Add('commit', Commit)
+  else
+    Result.Add('commit', TJSONNull.Create);
+end;
+
 function SdkJson(const Sdk: TInstalledSdk): TJSONObject;
 begin
   Result := TJSONObject.Create;
-  Result.Add('sdkId', Sdk.Manifest.SdkId);
-  Result.Add('fpcVersion', Sdk.Manifest.FpcVersion);
-  Result.Add('targetTriplet', Sdk.Manifest.TargetTriplet);
-  if Trim(Sdk.Manifest.GitCommit) <> '' then
-    Result.Add('gitCommit', Sdk.Manifest.GitCommit)
-  else
-    Result.Add('gitCommit', TJSONNull.Create);
+  Result.Add('id', Sdk.Manifest.SdkId);
+  Result.Add('fpc', FpcJson(Sdk.Manifest.FpcVersion));
+  Result.Add('git', GitJson('', Sdk.Manifest.GitCommit, False));
+  Result.Add('target', TargetJson(Sdk.Manifest.TargetOs, Sdk.Manifest.TargetCpu, Sdk.Manifest.TargetTriplet));
   Result.Add('installPath', Sdk.InstallPath);
 end;
 
@@ -403,13 +425,10 @@ begin
     for I := 0 to High(Sdks) do
     begin
       ItemObj := TJSONObject.Create;
-      ItemObj.Add('sdkId', Sdks[I].Manifest.SdkId);
-      ItemObj.Add('fpcVersion', Sdks[I].Manifest.FpcVersion);
-      ItemObj.Add('gitRef', Sdks[I].Manifest.GitRef);
-      ItemObj.Add('gitCommit', Sdks[I].Manifest.GitCommit);
-      ItemObj.Add('targetOs', Sdks[I].Manifest.TargetOs);
-      ItemObj.Add('targetCpu', Sdks[I].Manifest.TargetCpu);
-      ItemObj.Add('targetTriplet', Sdks[I].Manifest.TargetTriplet);
+      ItemObj.Add('id', Sdks[I].Manifest.SdkId);
+      ItemObj.Add('fpc', FpcJson(Sdks[I].Manifest.FpcVersion));
+      ItemObj.Add('git', GitJson(Sdks[I].Manifest.GitRef, Sdks[I].Manifest.GitCommit));
+      ItemObj.Add('target', TargetJson(Sdks[I].Manifest.TargetOs, Sdks[I].Manifest.TargetCpu, Sdks[I].Manifest.TargetTriplet));
       ItemObj.Add('builtAtUtc', Sdks[I].Manifest.BuiltAtUtc);
       ItemObj.Add('installPath', Sdks[I].InstallPath);
       ItemObj.Add('sizeBytes', Sizes[I]);
@@ -447,13 +466,10 @@ begin
     begin
       HasInst := MatchRemoteSdkInstallState(Installed, Sdks[I], MatchedSdk, UpdateAvail);
       ItemObj := TJSONObject.Create;
-      ItemObj.Add('sdkId', Sdks[I].SdkId);
-      ItemObj.Add('fpcVersion', Sdks[I].FpcVersion);
-      ItemObj.Add('gitRef', Sdks[I].GitRef);
-      ItemObj.Add('gitCommit', Sdks[I].GitCommit);
-      ItemObj.Add('targetOs', Sdks[I].TargetOs);
-      ItemObj.Add('targetCpu', Sdks[I].TargetCpu);
-      ItemObj.Add('targetTriplet', Sdks[I].TargetTriplet);
+      ItemObj.Add('id', Sdks[I].SdkId);
+      ItemObj.Add('fpc', FpcJson(Sdks[I].FpcVersion));
+      ItemObj.Add('git', GitJson(Sdks[I].GitRef, Sdks[I].GitCommit));
+      ItemObj.Add('target', TargetJson(Sdks[I].TargetOs, Sdks[I].TargetCpu, Sdks[I].TargetTriplet));
       ItemObj.Add('builtAtUtc', Sdks[I].BuiltAtUtc);
       ItemObj.Add('fileName', Sdks[I].FileName);
       ItemObj.Add('sizeBytes', Sdks[I].SizeBytes);
@@ -463,7 +479,7 @@ begin
       ItemObj.Add('updateAvailable', UpdateAvail);
       if HasInst then
       begin
-        ItemObj.Add('installedSdkId', MatchedSdk.Manifest.SdkId);
+        ItemObj.Add('installedId', MatchedSdk.Manifest.SdkId);
         if Trim(MatchedSdk.Manifest.GitCommit) <> '' then
           ItemObj.Add('installedCommit', MatchedSdk.Manifest.GitCommit)
         else
@@ -471,7 +487,7 @@ begin
       end
       else
       begin
-        ItemObj.Add('installedSdkId', TJSONNull.Create);
+        ItemObj.Add('installedId', TJSONNull.Create);
         ItemObj.Add('installedCommit', TJSONNull.Create);
       end;
       Arr.Add(ItemObj);
@@ -499,17 +515,15 @@ begin
     for I := 0 to High(Items) do
     begin
       ItemObj := TJSONObject.Create;
-      ItemObj.Add('fpcVersion', Items[I].FpcVersion);
-      ItemObj.Add('targetOs', Items[I].TargetOs);
-      ItemObj.Add('targetCpu', Items[I].TargetCpu);
-      ItemObj.Add('targetTriplet', Items[I].TargetTriplet);
+      ItemObj.Add('fpc', FpcJson(Items[I].FpcVersion));
+      ItemObj.Add('target', TargetJson(Items[I].TargetOs, Items[I].TargetCpu, Items[I].TargetTriplet));
       ItemObj.Add('action', UpdateActionToString(Items[I].Action));
-      ItemObj.Add('previousSdkId', Items[I].PreviousSdkId);
+      ItemObj.Add('previousId', Items[I].PreviousSdkId);
       if Trim(Items[I].PreviousCommit) <> '' then
         ItemObj.Add('previousCommit', Items[I].PreviousCommit)
       else
         ItemObj.Add('previousCommit', TJSONNull.Create);
-      ItemObj.Add('currentSdkId', Items[I].CurrentSdkId);
+      ItemObj.Add('currentId', Items[I].CurrentSdkId);
       if Trim(Items[I].CurrentCommit) <> '' then
         ItemObj.Add('currentCommit', Items[I].CurrentCommit)
       else
@@ -559,24 +573,21 @@ begin
   PathsObj := TJSONObject.Create;
   try
     Root.Add('success', True);
-    Root.Add('sdkId', Sdk.Manifest.SdkId);
-    Root.Add('fpcVersion', Sdk.Manifest.FpcVersion);
-    Root.Add('gitRef', Sdk.Manifest.GitRef);
-    Root.Add('gitCommit', Sdk.Manifest.GitCommit);
-    Root.Add('targetOs', Sdk.Manifest.TargetOs);
-    Root.Add('targetCpu', Sdk.Manifest.TargetCpu);
-    Root.Add('targetTriplet', Sdk.Manifest.TargetTriplet);
+    Root.Add('id', Sdk.Manifest.SdkId);
+    Root.Add('fpc', FpcJson(Sdk.Manifest.FpcVersion));
+    Root.Add('git', GitJson(Sdk.Manifest.GitRef, Sdk.Manifest.GitCommit));
+    Root.Add('target', TargetJson(Sdk.Manifest.TargetOs, Sdk.Manifest.TargetCpu, Sdk.Manifest.TargetTriplet));
     Root.Add('builtAtUtc', Sdk.Manifest.BuiltAtUtc);
     Root.Add('installPath', Sdk.InstallPath);
     Root.Add('sizeBytes', SizeBytes);
 
-    PathsObj.Add('binDir', Paths.BinDir);
-    PathsObj.Add('fpcBinary', Paths.FpcBin);
-    PathsObj.Add('ppcBinary', Paths.PpcBin);
+    PathsObj.Add('bin', Paths.BinDir);
+    PathsObj.Add('fpc', Paths.FpcBin);
+    PathsObj.Add('ppc', Paths.PpcBin);
     PathsObj.Add('fpcCfg', Paths.FpcCfg);
-    PathsObj.Add('unitsDir', Paths.UnitsDir);
-    PathsObj.Add('rtlSourceDir', Paths.RtlDir);
-    PathsObj.Add('packagesSourceDir', Paths.PkgDir);
+    PathsObj.Add('units', Paths.UnitsDir);
+    PathsObj.Add('rtlSource', Paths.RtlDir);
+    PathsObj.Add('packagesSource', Paths.PkgDir);
     Root.Add('paths', PathsObj);
 
     Root.Add('healthy',
