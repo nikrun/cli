@@ -470,6 +470,8 @@ begin
   Alias := JoinPath(Dest, 'alias');
   AssertFalse('a regular file, not a link', IsLinkOnDisk(Alias));
   AssertEquals('a.txt', ReadFileTextUtf8(Alias));
+  AssertEquals('alpha', ReadFileTextUtf8(JoinPath(Dest, 'a.txt')));
+  AssertEquals('unpacked macOS link entry stays writable', 0, FileGetAttr(Alias) and faReadOnly);
 end;
 
 initialization

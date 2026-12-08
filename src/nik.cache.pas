@@ -275,9 +275,24 @@ begin
 end;
 
 function TryGetFileMTime(const FilePath: string; out MTime: TDateTime): Boolean;
+var
+  CleanPath: string;
+  SR: TSearchRec;
 begin
-  Result := (FilePath <> '') and (FileExists(FilePath) or DirectoryExists(FilePath)) and
-            SysUtils.FileAge(FilePath, MTime);
+  Result := False;
+  MTime := 0;
+  CleanPath := ExcludeTrailingPathDelimiter(FilePath);
+  if (CleanPath = '') or (Pos('*', CleanPath) > 0) or (Pos('?', CleanPath) > 0) then
+    Exit;
+  { SysUtils.FileAge(Path, MTime) uses FindFirst(Path, 0, ...), which skips faHidden
+    (all Unix dotfiles such as .last-used and .nik-prune-stamp) and faDirectory. }
+  if FindFirst(CleanPath, faAnyFile, SR) = 0 then
+  try
+    MTime := SR.TimeStamp;
+    Result := True;
+  finally
+    SysUtils.FindClose(SR);
+  end;
 end;
 
 function TryGetSlotLastUsedTime(const SlotDir: string; out LastUsed: TDateTime): Boolean;
@@ -633,7 +648,7 @@ begin
       EffNow := Now;
 
     StampPath := JoinPath(CacheDir, PruneStampFileName);
-    if FileExists(StampPath) and SysUtils.FileAge(StampPath, StampTime) and
+    if FileExists(StampPath) and TryGetFileMTime(StampPath, StampTime) and
        ((EffNow - StampTime) < (AutoPruneIntervalHours / 24.0)) then
       Exit(False);
 

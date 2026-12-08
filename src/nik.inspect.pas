@@ -545,7 +545,11 @@ const
 var
   CleanDir: string;
   {$IFNDEF WINDOWS}
+  {$IFNDEF DARWIN}
   Candidate: string;
+  {$ENDIF}
+  BestIdx: Integer;
+  BestName: string;
   {$ENDIF}
   I: Integer;
   SR: TSearchRec;
@@ -569,6 +573,10 @@ begin
     end;
   end;
   {$ELSE}
+  {$IFNDEF DARWIN}
+  // On case-sensitive Unix filesystems, FileExists only succeeds on exact on-disk casing.
+  // On macOS (typically case-insensitive APFS), scan the directory so CodeTools receives
+  // the exact on-disk filename casing.
   for I := Low(Exts) to High(Exts) do
   begin
     Candidate := JoinPath(CleanDir, UnitName + Exts[I]);
@@ -578,19 +586,28 @@ begin
     if FileExists(Candidate) then
       Exit(Candidate);
   end;
+  {$ENDIF}
 
+  BestIdx := High(Exts) + 1;
+  BestName := '';
   if FindFirst(JoinPath(CleanDir, '*'), faAnyFile, SR) = 0 then
   try
     repeat
       if (SR.Attr and faDirectory) <> 0 then
         Continue;
-      for I := Low(Exts) to High(Exts) do
+      for I := Low(Exts) to BestIdx - 1 do
         if SameText(SR.Name, UnitName + Exts[I]) then
-          Exit(JoinPath(CleanDir, SR.Name));
-    until FindNext(SR) <> 0;
+        begin
+          BestIdx := I;
+          BestName := SR.Name;
+          Break;
+        end;
+    until (BestIdx = Low(Exts)) or (FindNext(SR) <> 0);
   finally
     FindClose(SR);
   end;
+  if BestName <> '' then
+    Result := JoinPath(CleanDir, BestName);
   {$ENDIF}
 end;
 

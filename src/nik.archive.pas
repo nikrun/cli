@@ -123,7 +123,7 @@ begin
     ((Entry.OS <> OS_UNIX) and (((Entry.Attributes shr 16) and UNIX_MASK) = UNIX_LINK));
 end;
 
-procedure ValidateZipEntriesSafe(const AZipPath: string; out AHasLinks: Boolean);
+procedure ValidateZipEntriesSafe(const AZipPath: string; out AHasLinks, HasOsx: Boolean);
 var
   UnZipper: TUnZipper;
   I: Integer;
@@ -131,6 +131,7 @@ var
   Total: Int64;
 begin
   AHasLinks := False;
+  HasOsx := False;
   UnZipper := TUnZipper.Create;
   try
     UnZipper.FileName := AZipPath;
@@ -140,6 +141,8 @@ begin
     begin
       if IsZipLinkEntry(UnZipper.Entries[I]) then
         AHasLinks := True;
+      if UnZipper.Entries[I].OS = OS_OSX then
+        HasOsx := True;
       if not SanitizeRelativeArchiveEntry(UnZipper.Entries[I].ArchiveFileName, CleanRel) then
         raise ENikError.CreateFmt('Unsafe archive entry ''%s'' in %s.',
           [UnZipper.Entries[I].ArchiveFileName, AZipPath]);
@@ -154,7 +157,8 @@ begin
 end;
 
 { Marks every symbolic link in the central directory of the zip file at APath as a regular file, so that it
-  unpacks to a file that holds the link target. Handles Zip64 archives. }
+  unpacks to a file that holds the link target, and normalizes OS_OSX entries to OS_UNIX to work around
+  FPC TUnZipper not shifting External_Attributes for OS_OSX. Handles Zip64 archives. }
 {$PUSH}
 {$WARN SYMBOL_PLATFORM OFF}
 procedure TurnZipLinksIntoFiles(const APath: string);
@@ -170,6 +174,7 @@ var
   TailStart, EndPos, CentralPos, Zip64EndPos, Count, I: Int64;
   P: Integer;
   Header: array[0..45] of Byte;
+  Host: Byte;
   Attrs, Patched: LongWord;
 
   function U16(const Buf: array of Byte; At: Integer): Word;
@@ -242,11 +247,18 @@ begin
       if U32(Header, 0) <> CentralSig then
         Malformed;
       // Byte 5 names the host of the entry, bytes 38-41 hold its attributes (Unix mode in the upper half)
+      Host := Header[5];
+      if Host = OS_OSX then
+      begin
+        Host := OS_UNIX;
+        Stream.Position := CentralPos + 5;
+        Stream.WriteBuffer(Host, 1);
+      end;
       Attrs := U32(Header, 38);
       Patched := Attrs;
       if ((Patched shr 16) and UNIX_MASK) = UNIX_LINK then
         Patched := (Patched and $0FFFFFFF) or (LongWord(UNIX_FILE) shl 16);
-      if (Header[5] <> OS_UNIX) and ((Patched and LongWord(faSymLink)) <> 0) then
+      if (Host <> OS_UNIX) and ((Patched and LongWord(faSymLink)) <> 0) then
         Patched := Patched and not LongWord(faSymLink);
       if Patched <> Attrs then
       begin
@@ -408,12 +420,12 @@ end;
 procedure ExtractZipArchive(const AZipPath, ADestDir: string);
 var
   ToolBin: string;
-  HasLinks: Boolean;
+  HasLinks, HasOsx: Boolean;
 begin
   if not FileExists(AZipPath) then
     raise ENikError.CreateFmt('ZIP archive not found: %s', [AZipPath]);
 
-  ValidateZipEntriesSafe(AZipPath, HasLinks);
+  ValidateZipEntriesSafe(AZipPath, HasLinks, HasOsx);
   EnsureDirExists(ADestDir);
   // unzip and tar would create the links: only the built-in extractor turns them into files
   if HasLinks then
@@ -443,7 +455,7 @@ begin
     Exit;
 {$ENDIF}
 
-  ExtractBuiltIn(AZipPath, ADestDir, False);
+  ExtractBuiltIn(AZipPath, ADestDir, HasOsx);
 end;
 
 procedure ExtractTarGzArchive(const ATarGzPath, ADestDir: string);
