@@ -51,6 +51,16 @@ type
     procedure TestNestedClassHover;
     procedure TestShortAndLongEnumHover;
     procedure TestMetaclassAliasAndProceduralHover;
+    procedure TestMarkdownBlockCommentHoverPreservesStructureAndEscapesTags;
+    procedure TestSlashDocCommentHoverPreservesParagraphsAndIndentation;
+  end;
+
+  TLspDocCommentTests = class(TTestCase)
+  published
+    procedure TestCleanCommentBodyPreservesParagraphsListsAndCodeIndent;
+    procedure TestCleanCommentBodyHandlesLeadingNewlineAndParenStarMargins;
+    procedure TestCleanCommentBodySkipsCompilerDirectives;
+    procedure TestEscapeHtmlTagsInMarkdown;
   end;
 
 implementation
@@ -276,7 +286,32 @@ begin
     '    AliasVal: TMyAlias;' + LineEnding +
     '    Cb: TMyCallback;' + LineEnding +
     '  end;' + LineEnding +
+    '' + LineEnding +
+    '{ Resolves path under `<slot>/` for <sdkId>/<profile>.' + LineEnding +
+    '' + LineEnding +
+    '  Key parts:' + LineEnding +
+    '  * `SlotDir`: main folder' + LineEnding +
+    '  * `LockPath`: lock file' + LineEnding +
+    '' + LineEnding +
+    '  ```pascal' + LineEnding +
+    '  if Ready then' + LineEnding +
+    '  begin' + LineEnding +
+    '    DoWork;' + LineEnding +
+    '  end;' + LineEnding +
+    '  ``` }' + LineEnding +
+    'procedure DocumentedBraceProc(Slot: Integer);' + LineEnding +
+    '' + LineEnding +
+    '/// First paragraph with <placeholder>.' + LineEnding +
+    '///' + LineEnding +
+    '/// ```pascal' + LineEnding +
+    '/// begin' + LineEnding +
+    '///   Ping;' + LineEnding +
+    '/// end;' + LineEnding +
+    '/// ```' + LineEnding +
+    'procedure DocumentedSlashProc;' + LineEnding +
     'implementation' + LineEnding +
+    'procedure DocumentedBraceProc(Slot: Integer); begin end;' + LineEnding +
+    'procedure DocumentedSlashProc; begin end;' + LineEnding +
     'end.' + LineEnding;
 
   WriteFileTextUtf8(FDemoPath, FDemoSource);
@@ -447,7 +482,141 @@ begin
     ExtractFirstCodeLine(HoverAtToken('TMyCallback;')));
 end;
 
+procedure TLspTypeHoverTests.TestMarkdownBlockCommentHoverPreservesStructureAndEscapesTags;
+var
+  Md: string;
+begin
+  Md := HoverAtToken('DocumentedBraceProc(Slot');
+  AssertTrue('escapes <sdkId>/<profile>: ' + Md, System.Pos('&lt;sdkId>/&lt;profile>', Md) > 0);
+  AssertTrue('keeps `<slot>/` inside backticks: ' + Md, System.Pos('`<slot>/`', Md) > 0);
+  AssertTrue('preserves blank line before list: ' + Md, System.Pos('&lt;sdkId>/&lt;profile>.' + #10#10 + 'Key parts:', Md) > 0);
+  AssertTrue('preserves * bullets in brace comment: ' + Md, System.Pos('* `SlotDir`: main folder' + #10 + '* `LockPath`: lock file', Md) > 0);
+  AssertTrue('preserves code block indentation: ' + Md,
+    System.Pos('```pascal' + #10 + 'if Ready then' + #10 + 'begin' + #10 + '  DoWork;' + #10 + 'end;' + #10 + '```', Md) > 0);
+end;
+
+procedure TLspTypeHoverTests.TestSlashDocCommentHoverPreservesParagraphsAndIndentation;
+var
+  Md: string;
+begin
+  Md := HoverAtToken('DocumentedSlashProc;');
+  AssertTrue('escapes placeholder outside backticks: ' + Md,
+    System.Pos('First paragraph with &lt;placeholder>.', Md) > 0);
+  AssertTrue('preserves blank /// paragraph separator: ' + Md,
+    System.Pos('First paragraph with &lt;placeholder>.' + #10#10 + '```pascal', Md) > 0);
+  AssertTrue('preserves /// code block indentation: ' + Md,
+    System.Pos('```pascal' + #10 + 'begin' + #10 + '  Ping;' + #10 + 'end;' + #10 + '```', Md) > 0);
+end;
+
+procedure TLspDocCommentTests.TestCleanCommentBodyPreservesParagraphsListsAndCodeIndent;
+var
+  Raw, Expected: string;
+begin
+  Raw :=
+    '{ First paragraph.' + LineEnding +
+    '' + LineEnding +
+    '  Second paragraph:' + LineEnding +
+    '  * item one' + LineEnding +
+    '  * *italic* item two' + LineEnding +
+    '' + LineEnding +
+    '  ```pascal' + LineEnding +
+    '  begin' + LineEnding +
+    '    WriteLn(1);' + LineEnding +
+    '  end;' + LineEnding +
+    '  ``` }';
+  Expected :=
+    'First paragraph.' + #10 +
+    '' + #10 +
+    'Second paragraph:' + #10 +
+    '* item one' + #10 +
+    '* *italic* item two' + #10 +
+    '' + #10 +
+    '```pascal' + #10 +
+    'begin' + #10 +
+    '  WriteLn(1);' + #10 +
+    'end;' + #10 +
+    '```';
+  AssertEquals(Expected, CleanCommentBody(Raw));
+end;
+
+procedure TLspDocCommentTests.TestCleanCommentBodyHandlesLeadingNewlineAndParenStarMargins;
+var
+  BraceRaw, ParenRaw, Expected: string;
+begin
+  BraceRaw :=
+    '{' + LineEnding +
+    '    Indented line' + LineEnding +
+    '' + LineEnding +
+    '      Nested line' + LineEnding +
+    '}';
+  AssertEquals('Indented line' + #10#10 + '  Nested line', CleanCommentBody(BraceRaw));
+
+  ParenRaw :=
+    '(**' + LineEnding +
+    ' * Summary line.' + LineEnding +
+    ' *' + LineEnding +
+    ' * ```pascal' + LineEnding +
+    ' * if True then' + LineEnding +
+    ' *   Exit;' + LineEnding +
+    ' * ```' + LineEnding +
+    ' *)';
+  Expected :=
+    'Summary line.' + #10 +
+    '' + #10 +
+    '```pascal' + #10 +
+    'if True then' + #10 +
+    '  Exit;' + #10 +
+    '```';
+  AssertEquals(Expected, CleanCommentBody(ParenRaw));
+end;
+
+procedure TLspDocCommentTests.TestCleanCommentBodySkipsCompilerDirectives;
+begin
+  AssertEquals('', CleanCommentBody('{$mode objfpc}'));
+  AssertEquals('', CleanCommentBody('(*$H+*)'));
+end;
+
+procedure TLspDocCommentTests.TestEscapeHtmlTagsInMarkdown;
+var
+  Input, Expected: string;
+begin
+  AssertEquals('under &lt;sdkId>/&lt;profile> and TArray&lt;string>',
+    EscapeHtmlTagsInMarkdown('under <sdkId>/<profile> and TArray<string>'));
+  AssertEquals('&lt;b>bold&lt;/b> and &lt;!-- note --> and &lt;?xml?>',
+    EscapeHtmlTagsInMarkdown('<b>bold</b> and <!-- note --> and <?xml?>'));
+
+  AssertEquals('a < b and x <> y and a <= 10 and \<sdkId>',
+    EscapeHtmlTagsInMarkdown('a < b and x <> y and a <= 10 and \<sdkId>'));
+
+  AssertEquals('<https://nikrun.dev> and <mailto:info@nikrun.dev> and <team@nikrun.dev>',
+    EscapeHtmlTagsInMarkdown('<https://nikrun.dev> and <mailto:info@nikrun.dev> and <team@nikrun.dev>'));
+
+  AssertEquals('inline `<sdkId>` and `` `TList<T>` `` and ```code <T>``` plus &lt;tag>',
+    EscapeHtmlTagsInMarkdown('inline `<sdkId>` and `` `TList<T>` `` and ```code <T>``` plus <tag>'));
+
+  Input :=
+    'Before <tag>' + #10 +
+    '```pascal' + #10 +
+    'var X: TArray<string>;' + #10 +
+    '```' + #10 +
+    '~~~' + #10 +
+    '<inside-tilde>' + #10 +
+    '~~~' + #10 +
+    'After <other>';
+  Expected :=
+    'Before &lt;tag>' + #10 +
+    '```pascal' + #10 +
+    'var X: TArray<string>;' + #10 +
+    '```' + #10 +
+    '~~~' + #10 +
+    '<inside-tilde>' + #10 +
+    '~~~' + #10 +
+    'After &lt;other>';
+  AssertEquals(Expected, EscapeHtmlTagsInMarkdown(Input));
+end;
+
 initialization
   RegisterTest(TLspIndexTests);
   RegisterTest(TLspTypeHoverTests);
+  RegisterTest(TLspDocCommentTests);
 end.
