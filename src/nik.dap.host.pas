@@ -355,6 +355,7 @@ type
       const Specs: TDapSourceBreakpointArray): TDapBreakpointArray; virtual; abstract;
 
     procedure ContinueExecution; virtual; abstract;
+    procedure SelectThread(ThreadId: Integer); virtual;
     procedure StepOver; virtual; abstract;
     procedure StepInto; virtual; abstract;
     procedure StepOut; virtual; abstract;
@@ -466,6 +467,7 @@ type
       const Specs: TDapSourceBreakpointArray): TDapBreakpointArray; override;
 
     procedure ContinueExecution; override;
+    procedure SelectThread(ThreadId: Integer); override;
     procedure StepOver; override;
     procedure StepInto; override;
     procedure StepOut; override;
@@ -1804,6 +1806,15 @@ begin
   RegistersList.Clear;
 end;
 
+{ TDebugHost }
+
+procedure TDebugHost.SelectThread(ThreadId: Integer);
+begin
+  // Default no-op for test doubles that do not track thread switching.
+  if ThreadId = 0 then
+    ;
+end;
+
 { TNikDapHost }
 
 constructor TNikDapHost.Create;
@@ -2404,6 +2415,18 @@ begin
   FPendingStopText := '';
   FRequestedStopReason := dsrPause;
   FDbg.Run;
+end;
+
+procedure TNikDapHost.SelectThread(ThreadId: Integer);
+var
+  ThrList: TNikThreads;
+begin
+  if (FDbg = nil) or (FDbg.State <> dsPause) or (ThreadId <= 0) then
+    Exit;
+  ThrList := TNikThreads(FThrMon.Threads);
+  if (ThrList <> nil) and (ThrList.CurrentThreadId = ThreadId) then
+    Exit;
+  FDbg.Threads.ChangeCurrentThread(ThreadId);
 end;
 
 procedure TNikDapHost.StepOver;

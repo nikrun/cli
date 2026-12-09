@@ -719,18 +719,21 @@ end;
 procedure TNikDapSession.DoNext(const Args: TDapStepArgs);
 begin
   ClearPauseHandles;
+  FHost.SelectThread(Args.ThreadId);
   FHost.StepOver;
 end;
 
 procedure TNikDapSession.DoStepIn(const Args: TDapStepArgs);
 begin
   ClearPauseHandles;
+  FHost.SelectThread(Args.ThreadId);
   FHost.StepInto;
 end;
 
 procedure TNikDapSession.DoStepOut(const Args: TDapStepArgs);
 begin
   ClearPauseHandles;
+  FHost.SelectThread(Args.ThreadId);
   FHost.StepOut;
 end;
 

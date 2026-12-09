@@ -35,6 +35,7 @@ type
     procedure TestLaunchStopContinueAndExit;
     procedure TestNoDebugReachesTheHost;
     procedure TestTerminateStopsTheProgram;
+    procedure TestStepSelectsRequestedThread;
   end;
 
   TDapSessionLocalsTests = class(TTestCase)
@@ -77,6 +78,7 @@ type
     function SetFileBreakpoints(const EditorKey, DbgSource: string;
       const Specs: TDapSourceBreakpointArray): TDapBreakpointArray; override;
     procedure ContinueExecution; override;
+    procedure SelectThread(ThreadId: Integer); override;
     procedure StepOver; override;
     procedure StepInto; override;
     procedure StepOut; override;
@@ -190,6 +192,11 @@ end;
 procedure TFakeDebugHost.StepOver;
 begin
   Calls.Add('StepOver');
+end;
+
+procedure TFakeDebugHost.SelectThread(ThreadId: Integer);
+begin
+  Calls.Add('SelectThread ' + IntToStr(ThreadId));
 end;
 
 procedure TFakeDebugHost.StepInto;
@@ -686,6 +693,34 @@ begin
     Sent := RunFakeSession(Host, Requests, Calls);
     AssertTrue('terminate is answered: ' + Sent.Text, FindLine(Sent, 'response terminate True') >= 0);
     AssertTrue('the host stops the program: ' + Calls, Pos('StopExecution', Calls) > 0);
+  finally
+    Sent.Free;
+    Requests.Free;
+  end;
+end;
+
+procedure TDapSessionFakeHostTests.TestStepSelectsRequestedThread;
+var
+  Requests: TMemoryStream;
+  Host: TFakeDebugHost;
+  Sent: TStringList;
+  Calls: string;
+begin
+  Host := TFakeDebugHost.Create(JoinPath(FRoot, 'hello.pas'));
+  Requests := TMemoryStream.Create;
+  Sent := nil;
+  try
+    WriteRequest(Requests, 1, 'initialize', TJSONObject.Create(['adapterID', 'nik']));
+    WriteRequest(Requests, 2, 'launch', TJSONObject.Create(['program', JoinPath(FRoot, 'hello.exe')]));
+    WriteRequest(Requests, 3, 'configurationDone');
+    WriteRequest(Requests, 4, 'next', TJSONObject.Create(['threadId', 7]));
+    WriteRequest(Requests, 5, 'stepIn', TJSONObject.Create(['threadId', 8]));
+    WriteRequest(Requests, 6, 'stepOut', TJSONObject.Create(['threadId', 9]));
+    WriteRequest(Requests, 7, 'disconnect');
+    Sent := RunFakeSession(Host, Requests, Calls);
+    AssertTrue('next selects thread 7: ' + Calls, Pos('SelectThread 7' + LineEnding + 'StepOver', Calls) > 0);
+    AssertTrue('stepIn selects thread 8: ' + Calls, Pos('SelectThread 8' + LineEnding + 'StepInto', Calls) > 0);
+    AssertTrue('stepOut selects thread 9: ' + Calls, Pos('SelectThread 9' + LineEnding + 'StepOut', Calls) > 0);
   finally
     Sent.Free;
     Requests.Free;
