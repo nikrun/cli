@@ -35,14 +35,9 @@ uses
 { The version line; on an interactive terminal it is shown next to the logo. Piped output stays a single
   line, because scripts parse it. }
 function BuildVersionText(Root: TCommand): string;
-const
-  Gap = '   ';
-  FirstTextRow = 3;
 var
   Logo: TLogoLines;
   Text: TTextLines;
-  I: Integer;
-  Line: string;
 begin
   Result := Root.Name + ' ' + Root.Version;
   if not IsInteractiveOutput then
@@ -55,16 +50,7 @@ begin
   Text[1] := StyleMuted('Zero-config toolchain for Free Pascal');
   Text[2] := StyleMuted('https://nikrun.dev');
 
-  Result := '';
-  for I := 0 to High(Logo) do
-  begin
-    Line := Logo[I];
-    if (I >= FirstTextRow) and (I - FirstTextRow <= High(Text)) then
-      Line := Line + Gap + Text[I - FirstTextRow];
-    if I > 0 then
-      Result := Result + LineEnding;
-    Result := Result + Line;
-  end;
+  Result := FormatLogoBanner(Logo, Text);
 end;
 
 type

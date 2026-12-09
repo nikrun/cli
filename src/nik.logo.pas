@@ -18,10 +18,16 @@ type
 
 const
   LogoWidth = 22;
+  LogoMarginLeft = '  ';
+  LogoGap = '   ';
 
 { Renders the logo. UseUnicode selects half blocks (needs a color profile other than cpNone to look right);
   otherwise plain ASCII is returned. Every line is LogoWidth visible columns wide. }
 function RenderLogo(Profile: TColorProfile; UseUnicode: Boolean): TLogoLines;
+
+{ Places Info lines to the right of the logo with a small blank frame around the graphic: one blank line
+  above and below, and LogoMarginLeft on the left. }
+function FormatLogoBanner(const Logo: TLogoLines; const Info: array of string): string;
 
 implementation
 
@@ -161,6 +167,23 @@ begin
       else
         Line := Line + PlainCell(Upper[Col], Lower[Col]);
     Result[Row] := Line;
+  end;
+end;
+
+function FormatLogoBanner(const Logo: TLogoLines; const Info: array of string): string;
+const
+  FirstTextRow = 3;
+var
+  I: Integer;
+  Line: string;
+begin
+  Result := LineEnding;
+  for I := 0 to High(Logo) do
+  begin
+    Line := LogoMarginLeft + Logo[I];
+    if (I >= FirstTextRow) and (I - FirstTextRow <= High(Info)) then
+      Line := Line + LogoGap + Info[I - FirstTextRow];
+    Result := Result + Line + LineEnding;
   end;
 end;
 

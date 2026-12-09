@@ -16,6 +16,7 @@ type
     procedure TestPlainLogoIsAscii;
     procedure TestColoredLogoUsesAnsi;
     procedure TestNoColorProfileFallsBackToPlain;
+    procedure TestBannerAddsFrameAroundLogo;
   end;
 
 implementation
@@ -60,6 +61,60 @@ begin
   Lines := RenderLogo(cpNone, True);
   AssertEquals(LogoWidth, Length(Lines[0]));
   AssertEquals(0, Pos(#27, Lines[2]));
+end;
+
+procedure TLogoTests.TestBannerAddsFrameAroundLogo;
+var
+  Logo: TLogoLines;
+  Info: array[0..2] of string;
+  Banner, Rest, Row: string;
+  Rows: array of string;
+  P, Count, I: Integer;
+begin
+  Logo := RenderLogo(cpNone, False);
+  Info[0] := 'nik 1.0';
+  Info[1] := 'tagline';
+  Info[2] := 'https://nikrun.dev';
+
+  Banner := FormatLogoBanner(Logo, Info);
+
+  AssertTrue('blank line above', Copy(Banner, 1, Length(LineEnding)) = LineEnding);
+  AssertTrue('blank line below',
+    Copy(Banner, Length(Banner) - Length(LineEnding) + 1, Length(LineEnding)) = LineEnding);
+
+  Rest := Copy(Banner, Length(LineEnding) + 1, Length(Banner) - 2 * Length(LineEnding));
+  Rows := nil;
+  Count := 0;
+  while Rest <> '' do
+  begin
+    P := Pos(LineEnding, Rest);
+    if P = 0 then
+    begin
+      Row := Rest;
+      Rest := '';
+    end
+    else
+    begin
+      Row := Copy(Rest, 1, P - 1);
+      Delete(Rest, 1, P + Length(LineEnding) - 1);
+    end;
+    SetLength(Rows, Count + 1);
+    Rows[Count] := Row;
+    Inc(Count);
+  end;
+
+  AssertEquals(Length(Logo), Length(Rows));
+  for I := 0 to High(Logo) do
+  begin
+    AssertTrue('left margin on row ' + IntToStr(I),
+      Copy(Rows[I], 1, Length(LogoMarginLeft) + Length(Logo[I])) = LogoMarginLeft + Logo[I]);
+    if (I >= 3) and (I <= 5) then
+      AssertEquals('info row ' + IntToStr(I),
+        LogoMarginLeft + Logo[I] + LogoGap + Info[I - 3], Rows[I])
+    else
+      AssertEquals('logo-only row ' + IntToStr(I),
+        LogoMarginLeft + Logo[I], Rows[I]);
+  end;
 end;
 
 initialization
