@@ -1904,17 +1904,25 @@ function TNikDapHost.ResolveActiveThreadId: Integer;
 var
   ThrList: TNikThreads;
   StartTick: QWord;
+  SavedCurrentTid: Integer;
 begin
   Result := 1;
   if FDbg = nil then
     Exit;
   ThrList := TNikThreads(FThrMon.Threads);
+  // TFpDebugDebugger sets CurrentThreadId when entering dsPause, whereas RequestMasterData
+  // (TFpThreadWorkerThreadsUpdate) populates entries without setting CurrentThreadId again.
+  // Preserve it across Clear so worker-thread stops do not fall back to Entries[0] (main thread).
+  SavedCurrentTid := ThrList.CurrentThreadId;
   ThrList.Clear;
   FDbg.Threads.RequestMasterData;
   StartTick := GetTickCount64;
   while (ThrList.Validity in [ddsUnknown, ddsRequested, ddsEvaluating]) and
         (GetTickCount64 - StartTick < 5000) do
     PumpDebugger(5);
+
+  if (ThrList.CurrentThreadId = 0) and (SavedCurrentTid <> 0) then
+    ThrList.CurrentThreadId := SavedCurrentTid;
 
   if ThrList.CurrentThreadId <> 0 then
     Result := ThrList.CurrentThreadId
@@ -2595,7 +2603,7 @@ function TNikDapHost.QueryThreads(out ActiveThreadId: Integer): TDapThreadArray;
 var
   ThrList: TNikThreads;
   StartTick: QWord;
-  I, Tid: Integer;
+  I, Tid, SavedCurrentTid: Integer;
   TEntry: TThreadEntry;
   ThrName: string;
 begin
@@ -2611,12 +2619,16 @@ begin
   Inc(FInSyncRequest);
   try
     ThrList := TNikThreads(FThrMon.Threads);
+    SavedCurrentTid := ThrList.CurrentThreadId;
     ThrList.Clear;
     FDbg.Threads.RequestMasterData;
     StartTick := GetTickCount64;
     while (ThrList.Validity in [ddsUnknown, ddsRequested, ddsEvaluating]) and
           (GetTickCount64 - StartTick < RequestTimeoutMs) do
       PumpDebugger(5);
+
+    if (ThrList.CurrentThreadId = 0) and (SavedCurrentTid <> 0) then
+      ThrList.CurrentThreadId := SavedCurrentTid;
 
     ActiveThreadId := ThrList.CurrentThreadId;
     if (ActiveThreadId = 0) and (ThrList.Count > 0) then
