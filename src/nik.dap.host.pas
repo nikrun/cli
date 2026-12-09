@@ -327,12 +327,15 @@ type
   TNikHostLogEvent = procedure(const Msg: string) of object;
   TNikBreakpointChangedEvent = procedure(const Bp: TDapBreakpoint) of object;
 
+  TNikDapConsoleMode = (dcmInternalConsole, dcmExternalTerminal);
+
   { What a DAP session needs of a debugger. TNikDapHost drives the Lazarus backends; the session tests
     drive a session with a fake host. The host calls the events from PumpAndDrainEvents. }
   TDebugHost = class
   protected
     FBreakOnExceptions: Boolean;
     FNoDebug: Boolean;
+    FConsoleMode: TNikDapConsoleMode;
     FLastExceptionClass: string;
     FLastExceptionMessage: string;
     FOnPaused: TNikPausedEvent;
@@ -378,6 +381,8 @@ type
     property LastExceptionMessage: string read FLastExceptionMessage;
     { Run without debugging (DAP launch "noDebug"): no breakpoints, no stop on entry or exceptions. }
     property NoDebug: Boolean read FNoDebug write FNoDebug;
+    { Where standard I/O of the debugged program goes (DAP launch "console"). }
+    property ConsoleMode: TNikDapConsoleMode read FConsoleMode write FConsoleMode;
     property OnPaused: TNikPausedEvent read FOnPaused write FOnPaused;
     property OnTerminated: TNikTerminatedEvent read FOnTerminated write FOnTerminated;
     property OnTargetOutput: TNikTargetOutputEvent read FOnTargetOutput write FOnTargetOutput;
@@ -530,7 +535,7 @@ uses
   {$IFDEF DARWIN}
   LldbDebugger, FpLldbDebugger,
   {$ELSE}
-  FpDebugDebugger,
+  FpDebugDebugger, FpDebugDebuggerUtils,
   {$ENDIF}
   nik.paths;
 
@@ -2242,12 +2247,37 @@ begin
   {$IFDEF DARWIN}
   FDbg := TFpLldbDebugger.Create(ResolveLldbExecutable);
   if FDbg.GetProperties is TLldbDebuggerProperties then
+  begin
     TLldbDebuggerProperties(FDbg.GetProperties).IgnoreLaunchWarnings := True;
+    TLldbDebuggerProperties(FDbg.GetProperties).LaunchNewTerminal :=
+      (FConsoleMode = dcmExternalTerminal);
+  end;
   {$ELSE}
   FDbg := TFpDebugDebugger.Create('');
+  {$IFDEF WINDOWS}
+  if FConsoleMode = dcmExternalTerminal then
+  begin
+    FDbg.TargetIoStdInMode := diomDefault;
+    FDbg.TargetIoStdOutMode := diomDefault;
+    FDbg.TargetIoStdErrMode := diomDefault;
+    if FDbg.GetProperties is TFpDebugDebuggerProperties then
+      TFpDebugDebuggerProperties(FDbg.GetProperties).ForceNewConsole := True;
+  end
+  else
+  begin
+    FDbg.TargetIoStdInMode := diomCaptureInternal;
+    FDbg.TargetIoStdOutMode := diomCaptureInternal;
+    FDbg.TargetIoStdErrMode := diomCaptureInternal;
+    if FDbg.GetProperties is TFpDebugDebuggerProperties then
+      TFpDebugDebuggerProperties(FDbg.GetProperties).ForceNewConsole := False;
+  end;
+  {$ELSE}
   FDbg.TargetIoStdInMode := diomCaptureInternal;
   FDbg.TargetIoStdOutMode := diomCaptureInternal;
   FDbg.TargetIoStdErrMode := diomCaptureInternal;
+  if FConsoleMode = dcmExternalTerminal then
+    EnqueueOutput('Note: console "externalTerminal" is not yet supported on Linux; using the debug console.' + LineEnding);
+  {$ENDIF}
   {$ENDIF}
 
   FThrMon.Supplier := FDbg.Threads;
@@ -2448,6 +2478,10 @@ end;
 
 function TNikDapHost.SendProgramInput(const Text: string): Boolean;
 begin
+  {$IF defined(WINDOWS) or defined(DARWIN)}
+  if FConsoleMode = dcmExternalTerminal then
+    Exit(False);
+  {$ENDIF}
   Result := (FDbg <> nil) and (FDbg.State = dsRun) and (dcSendConsoleInput in FDbg.Commands);
   if Result then
     FDbg.SendConsoleInput(Text);

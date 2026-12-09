@@ -21,6 +21,7 @@ type
   published
     procedure TestPackageIsNoProgram;
     procedure TestProgramWithoutExtensionIsFoundOnWindows;
+    procedure TestParseConsoleMode;
   end;
 
   // A whole session against TFakeDebugHost: launch, breakpoints, a stop, the stack and the end of the program.
@@ -642,6 +643,28 @@ begin
     Sent.Free;
     Requests.Free;
   end;
+end;
+
+procedure TDapSessionLaunchTests.TestParseConsoleMode;
+var
+  Failed: Boolean;
+begin
+  AssertTrue(ParseConsoleMode('') = dcmInternalConsole);
+  AssertTrue(ParseConsoleMode('internalConsole') = dcmInternalConsole);
+  AssertTrue(ParseConsoleMode('externalTerminal') = dcmExternalTerminal);
+  AssertTrue(ParseConsoleMode(' externalTerminal ') = dcmExternalTerminal);
+
+  Failed := False;
+  try
+    ParseConsoleMode('integratedTerminal');
+  except
+    on E: EDapProtocolError do
+    begin
+      Failed := True;
+      AssertEquals(DAP_ERR_INVALID_ARGS, E.Code);
+    end;
+  end;
+  AssertTrue('Unsupported console mode must raise EDapProtocolError', Failed);
 end;
 
 procedure TDapSessionFakeHostTests.TestTerminateStopsTheProgram;

@@ -171,7 +171,7 @@ var
 begin
   Obj := TJSONObject(GetJSON(
     '{"program":"bin/app.exe","profile":"debug","cwd":"C:/proj","args":["--fast","1"],' +
-    '"env":{"FOO":"bar","NUM":42},"stopOnEntry":true,"buildBeforeLaunch":false}'));
+    '"env":{"FOO":"bar","NUM":42},"stopOnEntry":true,"buildBeforeLaunch":false,"console":"externalTerminal"}'));
   try
     Launch := DecodeLaunchArgs(Obj);
     AssertEquals('bin/app.exe', Launch.ProgramPath);
@@ -187,6 +187,7 @@ begin
     AssertTrue(Launch.StopOnEntry);
     AssertTrue(Launch.HasBuildBeforeLaunch);
     AssertFalse(Launch.BuildBeforeLaunch);
+    AssertEquals('externalTerminal', Launch.Console);
   finally
     Obj.Free;
   end;

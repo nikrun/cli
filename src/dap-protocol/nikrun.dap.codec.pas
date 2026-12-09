@@ -377,6 +377,7 @@ begin
   Result.Args := DecodeStringArray(JsonGetArr(Obj, 'args'));
   Result.NoDebug := JsonGetBool(Obj, 'noDebug', False);
   Result.StopOnEntry := JsonGetBool(Obj, 'stopOnEntry', False);
+  Result.Console := JsonGetStr(Obj, 'console');
 
   BuildData := Obj.Find('buildBeforeLaunch');
   if (BuildData <> nil) and (BuildData.JSONType = jtBoolean) then

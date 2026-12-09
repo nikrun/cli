@@ -110,6 +110,7 @@ type
     StopOnEntry: Boolean;
     HasBuildBeforeLaunch: Boolean;
     BuildBeforeLaunch: Boolean;
+    Console: string;
   end;
 
   TDapSource = record

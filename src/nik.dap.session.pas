@@ -125,10 +125,25 @@ function ResolveProgramFile(const Path: string): string;
   such as TGreeter.CreateFor('World'). }
 function ShownLocals(const Names: TStringArray; const FrameName: string): TNikIndexArray;
 
+function ParseConsoleMode(const Raw: string): TNikDapConsoleMode;
+
 implementation
 
 uses
   nik.paths, nik.manifest.types, nik.manifest.kind;
+
+function ParseConsoleMode(const Raw: string): TNikDapConsoleMode;
+var
+  Trimmed: string;
+begin
+  Trimmed := Trim(Raw);
+  if (Trimmed = '') or (Trimmed = 'internalConsole') then
+    Exit(dcmInternalConsole);
+  if Trimmed = 'externalTerminal' then
+    Exit(dcmExternalTerminal);
+  raise EDapProtocolError.Create(DAP_ERR_INVALID_ARGS,
+    Format('Unsupported "console" mode "%s": expected "internalConsole" or "externalTerminal".', [Trimmed]));
+end;
 
 function ResolveProgramFile(const Path: string): string;
 begin
@@ -423,6 +438,7 @@ begin
       EffCwd := ExtractFileDir(ExePath);
   end;
 
+  FHost.ConsoleMode := ParseConsoleMode(Args.Console);
   FHost.NoDebug := Args.NoDebug;
   FHost.LaunchConfigure(ExePath, Args.Args, EffCwd, Args.EnvKeys, Args.EnvValues);
   FLaunched := True;
