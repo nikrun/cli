@@ -89,7 +89,7 @@ jobs:
         id: setup-nik
         uses: nikrun/github-setup@v1
         with:
-          channel: insider
+          channel: stable
           github-token: ${{ secrets.NIKRUN_PAT || github.token }}
 
       # The bootstrap nik compiles the CLI with 3.2.2; that binary runs the unit and end-to-end tests.
