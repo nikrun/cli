@@ -80,7 +80,7 @@ runs:
     - name: Install Bootstrap nik
       uses: nikrun/github-setup@v1
       with:
-        channel: stable
+        channel: insider
         github-token: ${{ inputs.github-token || github.token }}
 
     - name: Build and Test Artifacts
