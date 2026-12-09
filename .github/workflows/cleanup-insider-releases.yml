@@ -1,0 +1,177 @@
+name: Cleanup Insider Releases
+
+on:
+  schedule:
+    - cron: '17 2 * * *' # 02:17 UTC = 04:17 CEST / 03:17 CET (runs daily after nightly release)
+  workflow_dispatch:
+    inputs:
+      retention_days:
+        description: 'Delete Insider releases older than this many days (latest Insider release is always kept)'
+        required: false
+        type: string
+        default: '7'
+      dry_run:
+        description: 'List releases that would be deleted without deleting anything'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: cleanup-insider-releases
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    name: Cleanup Old Insider Releases
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete Expired Insider Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.NIKRUN_PAT || github.token }}
+          RETENTION_DAYS_INPUT: ${{ inputs.retention_days }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+
+          REPO="${GITHUB_REPOSITORY}"
+          RETENTION_DAYS="${RETENTION_DAYS_INPUT:-7}"
+          DRY_RUN="${DRY_RUN_INPUT:-false}"
+
+          if ! [[ "$RETENTION_DAYS" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid retention_days '$RETENTION_DAYS' (expected a non-negative integer)."
+            exit 1
+          fi
+
+          NOW_EPOCH=$(date -u +%s)
+          CUTOFF_EPOCH=$(( NOW_EPOCH - RETENTION_DAYS * 86400 ))
+          CUTOFF_ISO=$(date -u -d "@${CUTOFF_EPOCH}" +"%Y-%m-%dT%H:%M:%SZ")
+
+          echo "Repository:     ${REPO}"
+          echo "Retention days: ${RETENTION_DAYS}"
+          echo "Cutoff (UTC):   ${CUTOFF_ISO}"
+          echo "Dry run:        ${DRY_RUN}"
+
+          TMP_RELEASES=$(mktemp)
+          trap 'rm -f "$TMP_RELEASES"' EXIT
+
+          gh api --paginate --slurp "repos/${REPO}/releases?per_page=100" > "$TMP_RELEASES"
+
+          INSIDER_JSON=$(jq -c '
+            (add // [])
+            | map(select(
+                .draft == false
+                and .prerelease == true
+                and (.tag_name | endswith("-channel.insider"))
+              ))
+            | sort_by([(.published_at // .created_at), .id])
+            | reverse
+            | map({
+                tag: .tag_name,
+                timestamp: (.published_at // .created_at),
+                epoch: ((.published_at // .created_at) | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)
+              })
+          ' "$TMP_RELEASES")
+
+          TOTAL_INSIDER=$(jq 'length' <<< "$INSIDER_JSON")
+
+          if [ "$TOTAL_INSIDER" -eq 0 ]; then
+            echo "No Insider releases found. Nothing to clean up."
+            {
+              echo "## Insider Release Cleanup"
+              echo ""
+              echo "- **Repository:** \`${REPO}\`"
+              echo "- **Mode:** \`$([ "$DRY_RUN" = "true" ] && echo "dry-run" || echo "live")\`"
+              echo "- **Cutoff (UTC):** \`${CUTOFF_ISO}\` (${RETENTION_DAYS} days)"
+              echo "- **Result:** No Insider releases found."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          LATEST_TAG=$(jq -r '.[0].tag' <<< "$INSIDER_JSON")
+          LATEST_TS=$(jq -r '.[0].timestamp' <<< "$INSIDER_JSON")
+          echo "Keeping latest Insider release (always protected): ${LATEST_TAG} (${LATEST_TS})"
+
+          KEPT_WITHIN_RETENTION=$(jq -r --argjson cutoff "$CUTOFF_EPOCH" '
+            .[1:][] | select(.epoch >= $cutoff) | "\(.tag)\t\(.timestamp)"
+          ' <<< "$INSIDER_JSON")
+
+          TO_DELETE=$(jq -r --argjson cutoff "$CUTOFF_EPOCH" '
+            .[1:][] | select(.epoch < $cutoff) | "\(.tag)\t\(.timestamp)"
+          ' <<< "$INSIDER_JSON")
+
+          DELETED_COUNT=0
+          KEPT_EXTRA_COUNT=0
+          FAILED_COUNT=0
+
+          if [ -n "$KEPT_WITHIN_RETENTION" ]; then
+            while IFS=$'\t' read -r tag ts; do
+              [ -z "$tag" ] && continue
+              echo "Keeping Insider release (within ${RETENTION_DAYS}d): ${tag} (${ts})"
+              KEPT_EXTRA_COUNT=$((KEPT_EXTRA_COUNT + 1))
+            done <<< "$KEPT_WITHIN_RETENTION"
+          fi
+
+          DELETED_LINES=""
+          FAILED_LINES=""
+          if [ -n "$TO_DELETE" ]; then
+            while IFS=$'\t' read -r tag ts; do
+              [ -z "$tag" ] && continue
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "[dry-run] Would delete Insider release and tag: ${tag} (${ts})"
+                DELETED_LINES+="- \`${tag}\` (${ts}) *(dry-run)*"$'\n'
+                DELETED_COUNT=$((DELETED_COUNT + 1))
+              else
+                echo "Deleting Insider release and tag: ${tag} (${ts})"
+                if gh release delete "$tag" --repo "$REPO" --yes --cleanup-tag; then
+                  DELETED_LINES+="- \`${tag}\` (${ts})"$'\n'
+                  DELETED_COUNT=$((DELETED_COUNT + 1))
+                else
+                  echo "::error::Failed to delete Insider release or tag: ${tag} (${ts})"
+                  FAILED_LINES+="- \`${tag}\` (${ts})"$'\n'
+                  FAILED_COUNT=$((FAILED_COUNT + 1))
+                fi
+              fi
+            done <<< "$TO_DELETE"
+          else
+            echo "No Insider releases older than ${RETENTION_DAYS} days to delete."
+          fi
+
+          {
+            echo "## Insider Release Cleanup"
+            echo ""
+            echo "- **Repository:** \`${REPO}\`"
+            echo "- **Mode:** \`$([ "$DRY_RUN" = "true" ] && echo "dry-run" || echo "live")\`"
+            echo "- **Cutoff (UTC):** \`${CUTOFF_ISO}\` (${RETENTION_DAYS} days)"
+            echo "- **Latest kept (always protected):** \`${LATEST_TAG}\` (${LATEST_TS})"
+            echo "- **Additional kept (within retention):** ${KEPT_EXTRA_COUNT}"
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "- **Would delete:** ${DELETED_COUNT}"
+            else
+              echo "- **Deleted:** ${DELETED_COUNT}"
+              if [ "$FAILED_COUNT" -gt 0 ]; then
+                echo "- **Failed:** ${FAILED_COUNT}"
+              fi
+            fi
+            if [ -n "$DELETED_LINES" ]; then
+              echo ""
+              echo "### $([ "$DRY_RUN" = "true" ] && echo "Releases That Would Be Deleted" || echo "Deleted Releases")"
+              echo ""
+              printf '%s' "$DELETED_LINES"
+            fi
+            if [ -n "$FAILED_LINES" ]; then
+              echo ""
+              echo "### Failed Deletions"
+              echo ""
+              printf '%s' "$FAILED_LINES"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$FAILED_COUNT" -gt 0 ]; then
+            echo "::error::Failed to delete ${FAILED_COUNT} Insider release(s)."
+            exit 1
+          fi
