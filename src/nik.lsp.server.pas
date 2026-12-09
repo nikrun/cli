@@ -14,6 +14,7 @@ uses
 const
   LSP_CHANGE_DEBOUNCE_MS = 250;
   LSP_ASYNC_POLL_MS      = 15;
+  LSP_METHOD_INACTIVE_REGIONS = 'nikrun/inactiveRegions';
 
 { True when Executable is the `nik` binary, which the server starts to refresh the SDK index in the
   background. A program that embeds the server (such as a test runner) is never started again. }
@@ -131,6 +132,16 @@ type
     procedure ForgetClosedDocument(const AUri, AFilePath: string);
     { Locations point to a document open in the editor with the URI the editor gave it. }
     procedure UseOpenDocumentUris(var Locations: TLspLocationArray);
+
+    procedure ResolveExtraTestDefines(const FilePath: string;
+      out ExtraDefines, ExtraUndefines: TStringArray);
+    procedure SendInactiveRegionsNotification(const Uri: string;
+      const Ranges: TLspRangeArray);
+    procedure PublishInactiveRegions(const Uri, FilePath: string;
+      ClearOnScanFailure: Boolean = False);
+    procedure PublishInactiveRegionsForAllOpenPascalDocs(ClearOnScanFailure: Boolean;
+      const SkipKey: string = '');
+    procedure ClearInactiveRegions(const Uri: string);
   protected
     procedure ConfigureCapabilities(const AParams: TLspInitializeParams;
       var ACaps: TLspServerCapabilities); override;
@@ -274,6 +285,7 @@ function ShownDiagnosticsOfFile(Reports: TFPList; const ProjectTargets: TNikFile
 implementation
 
 uses
+  fpjson,
   nik.process, nik.version, nik.manifest.types, nik.manifest.kind, nik.pkg.lock;
 
 { TNikDocDiagReport }
@@ -1367,6 +1379,140 @@ begin
 
   EnqueueUsersOfUnit(AUri, AFilePath);
   StartNextQueuedCheck;
+
+  if IsPascalDocFilePath(AFilePath) then
+    ClearInactiveRegions(AUri);
+end;
+
+function ExtractDefineName(const Entry: string): string;
+var
+  EqPos: Integer;
+begin
+  Result := Trim(Entry);
+  EqPos := Pos('=', Result);
+  if EqPos > 0 then
+    Result := Trim(Copy(Result, 1, EqPos - 1));
+end;
+
+function ContainsDefineEntry(const Arr: array of string; const Entry: string): Boolean;
+var
+  I: Integer;
+  Trimmed: string;
+begin
+  Trimmed := Trim(Entry);
+  for I := Low(Arr) to High(Arr) do
+    if SameText(Trim(Arr[I]), Trimmed) then
+      Exit(True);
+  Result := False;
+end;
+
+function ContainsDefineName(const Arr: array of string; const DefineName: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := Low(Arr) to High(Arr) do
+    if SameText(ExtractDefineName(Arr[I]), DefineName) then
+      Exit(True);
+  Result := False;
+end;
+
+procedure AppendStringItem(var Arr: TStringArray; const Item: string);
+var
+  N: Integer;
+begin
+  if Trim(Item) = '' then
+    Exit;
+  N := Length(Arr);
+  SetLength(Arr, N + 1);
+  Arr[N] := Item;
+end;
+
+procedure TNikPascalLspServer.ResolveExtraTestDefines(const FilePath: string;
+  out ExtraDefines, ExtraUndefines: TStringArray);
+var
+  I: Integer;
+  DefName: string;
+begin
+  ExtraDefines := nil;
+  ExtraUndefines := nil;
+  if not (FWorkspaceReady and IsLspTestDocument(FilePath) and EnsureTestWorkspace) then
+    Exit;
+
+  for I := 0 to High(FTestWorkspace.CompileSpec.Defines) do
+    if not ContainsDefineEntry(FWorkspace.CompileSpec.Defines, FTestWorkspace.CompileSpec.Defines[I]) then
+      AppendStringItem(ExtraDefines, FTestWorkspace.CompileSpec.Defines[I]);
+
+  for I := 0 to High(FWorkspace.CompileSpec.Defines) do
+  begin
+    DefName := ExtractDefineName(FWorkspace.CompileSpec.Defines[I]);
+    if (DefName <> '') and (not ContainsDefineName(FTestWorkspace.CompileSpec.Defines, DefName)) then
+      AppendStringItem(ExtraUndefines, DefName);
+  end;
+
+  for I := 0 to High(FTestWorkspace.CompileSpec.Undefines) do
+    if not ContainsDefineEntry(FWorkspace.CompileSpec.Undefines, FTestWorkspace.CompileSpec.Undefines[I]) then
+      AppendStringItem(ExtraUndefines, FTestWorkspace.CompileSpec.Undefines[I]);
+end;
+
+procedure TNikPascalLspServer.SendInactiveRegionsNotification(const Uri: string;
+  const Ranges: TLspRangeArray);
+var
+  Params: TJSONObject;
+  RangesArr: TJSONArray;
+  I: Integer;
+begin
+  if Uri = '' then
+    Exit;
+  Params := TJSONObject.Create;
+  Params.Add('uri', Uri);
+  RangesArr := TJSONArray.Create;
+  for I := 0 to High(Ranges) do
+    RangesArr.Add(RangeToJson(Ranges[I]));
+  Params.Add('ranges', RangesArr);
+  SendNotification(LSP_METHOD_INACTIVE_REGIONS, Params);
+end;
+
+procedure TNikPascalLspServer.PublishInactiveRegions(const Uri, FilePath: string;
+  ClearOnScanFailure: Boolean);
+var
+  ExtraDefs, ExtraUndefs: TStringArray;
+  Ranges: TLspRangeArray;
+begin
+  if not IsPascalDocFilePath(FilePath) then
+    Exit;
+  ResolveExtraTestDefines(FilePath, ExtraDefs, ExtraUndefs);
+  if FIndex.CollectInactiveRegions(Uri, FilePath, ExtraDefs, ExtraUndefs, Ranges) then
+    SendInactiveRegionsNotification(Uri, Ranges)
+  else if ClearOnScanFailure then
+  begin
+    Ranges := nil;
+    SendInactiveRegionsNotification(Uri, Ranges);
+  end;
+end;
+
+procedure TNikPascalLspServer.PublishInactiveRegionsForAllOpenPascalDocs(
+  ClearOnScanFailure: Boolean; const SkipKey: string);
+var
+  I: Integer;
+  Doc: TLspDocument;
+begin
+  for I := 0 to Documents.Count - 1 do
+  begin
+    Doc := Documents[I];
+    if (Doc = nil) or (not IsPascalDocFilePath(Doc.FilePath)) then
+      Continue;
+    if (SkipKey <> '') and (Doc.NormalizedKey = SkipKey) then
+      Continue;
+    PublishInactiveRegions(Doc.Uri, Doc.FilePath, ClearOnScanFailure);
+  end;
+end;
+
+procedure TNikPascalLspServer.ClearInactiveRegions(const Uri: string);
+var
+  EmptyRanges: TLspRangeArray;
+begin
+  EmptyRanges := nil;
+  SendInactiveRegionsNotification(Uri, EmptyRanges);
 end;
 
 procedure TNikPascalLspServer.DoDidChangeWatchedFiles(const AChanges: TLspFileEventArray);
@@ -1374,10 +1520,11 @@ var
   I: Integer;
   LocalPath: string;
   Effect: TFileChangeEffect;
-  WorkspaceTouched, SourceTouched: Boolean;
+  WorkspaceTouched, SourceTouched, IncTouched: Boolean;
 begin
   WorkspaceTouched := False;
   SourceTouched := False;
+  IncTouched := False;
 
   for I := 0 to High(AChanges) do
   begin
@@ -1388,7 +1535,11 @@ begin
     if Effect = fceWorkspace then
       WorkspaceTouched := True
     else if Effect = fceSources then
+    begin
       SourceTouched := True;
+      if SameText(ExtractFileExt(LocalPath), '.inc') then
+        IncTouched := True;
+    end;
   end;
 
   if WorkspaceTouched then
@@ -1399,6 +1550,8 @@ begin
   end
   else if SourceTouched then
   begin
+    if IncTouched then
+      PublishInactiveRegionsForAllOpenPascalDocs(False);
     EnqueueAllOpenPascalDocuments;
     StartNextQueuedCheck;
   end;
@@ -1731,6 +1884,7 @@ end;
 procedure TPascalHandler.DidOpen(Doc: TLspDocument);
 begin
   FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
+  FServer.PublishInactiveRegions(Doc.Uri, Doc.FilePath, True);
   if FServer.IsPascalDocFilePath(Doc.FilePath) then
   begin
     FServer.ScheduleImmediateValidation(Doc.Uri, Doc.FilePath);
@@ -1741,6 +1895,9 @@ end;
 procedure TPascalHandler.DidChange(Doc: TLspDocument);
 begin
   FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
+  FServer.PublishInactiveRegions(Doc.Uri, Doc.FilePath, False);
+  if SameText(ExtractFileExt(Doc.FilePath), '.inc') then
+    FServer.PublishInactiveRegionsForAllOpenPascalDocs(False, Doc.NormalizedKey);
   if FServer.IsPascalDocFilePath(Doc.FilePath) then
   begin
     FServer.ScheduleDebouncedValidation(Doc.Uri, Doc.FilePath);
@@ -1751,6 +1908,9 @@ end;
 procedure TPascalHandler.DidSave(Doc: TLspDocument);
 begin
   FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
+  FServer.PublishInactiveRegions(Doc.Uri, Doc.FilePath, False);
+  if SameText(ExtractFileExt(Doc.FilePath), '.inc') then
+    FServer.PublishInactiveRegionsForAllOpenPascalDocs(False, Doc.NormalizedKey);
   if FServer.IsPascalDocFilePath(Doc.FilePath) then
   begin
     FServer.ScheduleImmediateValidation(Doc.Uri, Doc.FilePath);
@@ -1786,6 +1946,7 @@ end;
 procedure TPascalHandler.WorkspaceReloaded(Doc: TLspDocument);
 begin
   FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
+  FServer.PublishInactiveRegions(Doc.Uri, Doc.FilePath, True);
 end;
 
 function TPascalHandler.DocumentSymbols(const Uri, FilePath: string;

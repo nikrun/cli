@@ -72,6 +72,14 @@ type
       const APos: TLspPosition): TLspCompletionList;
     function ResolveSignatureHelp(const AUri, AFilePath: string; ADoc: TLspDocument;
       const APos: TLspPosition): TLspSignatureHelp;
+
+    { Evaluates conditional compiler directives (using CodeTools and workspace/profile defines)
+      and returns inactive source ranges in Uri/FilePath. Directive lines themselves are excluded. }
+    function CollectInactiveRegions(const Uri, FilePath: string;
+      out Ranges: TLspRangeArray): Boolean; overload;
+    function CollectInactiveRegions(const Uri, FilePath: string;
+      const ExtraDefines, ExtraUndefines: array of string;
+      out Ranges: TLspRangeArray): Boolean; overload;
   end;
 
 { Formats the Pascal declaration signature and extracts the PasDoc comment for the symbol declared at
@@ -98,7 +106,7 @@ uses
   LazLoggerBase,
   CodeToolManager, CodeToolsConfig, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, FindDeclarationTool, IdentCompletionTool,
-  DefineTemplates, BasicCodeTools, LinkScanner, SourceChanger,
+  DefineTemplates, BasicCodeTools, LinkScanner, SourceChanger, ExprEval, SourceLog,
   nik.types, nik.paths, nik.fs, nik.cache, nik.sdk.manifest, nik.sdk.manager;
 
 const
@@ -2749,6 +2757,397 @@ begin
     end;
   finally
     Contexts.Free;
+  end;
+end;
+
+type
+  { Wraps CodeTools' scanner init-values callback to overlay test-specific defines/undefines
+    on top of the workspace's resolved TExpressionEvaluator without mutating DefineTree. }
+  TExtraDefinesInitProvider = class
+  private
+    FBaseHandler: TOnGetInitValues;
+    FEval: TExpressionEvaluator;
+    FDefines: TStringArray;
+    FUndefines: TStringArray;
+  public
+    constructor Create(BaseHandler: TOnGetInitValues;
+      const Defines, Undefines: array of string);
+    destructor Destroy; override;
+    function GetInitValues(Scanner: TLinkScanner; Code: TSourceLog;
+      out ChangeStep: Integer): TExpressionEvaluator;
+  end;
+
+  TMergedCondDirective = record
+    SrcPos: Integer;
+    Kind: TLSDirectiveKind;
+    IsActive: Boolean;
+  end;
+
+  TCondFrame = record
+    ParentActive: Boolean;
+    BranchActive: Boolean;
+    InactiveStartAfterDir: Integer;
+  end;
+
+constructor TExtraDefinesInitProvider.Create(BaseHandler: TOnGetInitValues;
+  const Defines, Undefines: array of string);
+var
+  I: Integer;
+begin
+  inherited Create;
+  FBaseHandler := BaseHandler;
+  FEval := TExpressionEvaluator.Create;
+  SetLength(FDefines, Length(Defines));
+  for I := 0 to High(Defines) do
+    FDefines[I] := Defines[I];
+  SetLength(FUndefines, Length(Undefines));
+  for I := 0 to High(Undefines) do
+    FUndefines[I] := Undefines[I];
+end;
+
+destructor TExtraDefinesInitProvider.Destroy;
+begin
+  FEval.Free;
+  inherited Destroy;
+end;
+
+function TExtraDefinesInitProvider.GetInitValues(Scanner: TLinkScanner; Code: TSourceLog;
+  out ChangeStep: Integer): TExpressionEvaluator;
+var
+  Base: TExpressionEvaluator;
+  BaseStep, I, EqPos: Integer;
+  Entry, DefName, DefVal: string;
+begin
+  BaseStep := 0;
+  Base := nil;
+  if Assigned(FBaseHandler) then
+    Base := FBaseHandler(Scanner, Code, BaseStep);
+
+  FEval.Clear;
+  if Base <> nil then
+    FEval.Assign(Base);
+
+  for I := 0 to High(FDefines) do
+  begin
+    Entry := Trim(FDefines[I]);
+    if Entry = '' then
+      Continue;
+    EqPos := Pos('=', Entry);
+    if EqPos > 1 then
+    begin
+      DefName := Trim(Copy(Entry, 1, EqPos - 1));
+      DefVal := Copy(Entry, EqPos + 1, MaxInt);
+    end
+    else
+    begin
+      DefName := Entry;
+      DefVal := '1';
+    end;
+    if DefName <> '' then
+      FEval.Variables[DefName] := DefVal;
+  end;
+
+  for I := 0 to High(FUndefines) do
+  begin
+    DefName := Trim(FUndefines[I]);
+    if DefName <> '' then
+      FEval.Undefine(DefName);
+  end;
+
+  ChangeStep := BaseStep xor $5A5A5A5A;
+  Result := FEval;
+end;
+
+function DirectiveEndPos(const Source: string; StartPos: Integer;
+  NestedComments: Boolean): Integer;
+var
+  I, Len, Depth: Integer;
+begin
+  Len := Length(Source);
+  if (StartPos < 1) or (StartPos > Len) then
+    Exit(Len + 1);
+
+  if Source[StartPos] = '{' then
+  begin
+    Depth := 1;
+    I := StartPos + 1;
+    while I <= Len do
+    begin
+      if NestedComments and (Source[I] = '{') then
+        Inc(Depth)
+      else if Source[I] = '}' then
+      begin
+        Dec(Depth);
+        if Depth = 0 then
+          Exit(I + 1);
+      end;
+      Inc(I);
+    end;
+    Exit(Len + 1);
+  end;
+
+  if (Source[StartPos] = '(') and (StartPos + 1 <= Len) and (Source[StartPos + 1] = '*') then
+  begin
+    I := StartPos + 2;
+    while I < Len do
+    begin
+      if (Source[I] = '*') and (Source[I + 1] = ')') then
+        Exit(I + 2);
+      Inc(I);
+    end;
+    Exit(Len + 1);
+  end;
+
+  Result := StartPos;
+end;
+
+function TrimInactiveSpanToLspRange(Buf: TCodeBuffer; StartAfterDir, ClosingDirSrcPos: Integer;
+  out OutRange: TLspRange): Boolean;
+var
+  Source, StartLineStr, EndLineStr: string;
+  SrcLen, S, E, Scan: Integer;
+  StartY, StartX, EndY, EndX: Integer;
+  StartCol, EndCol: Integer;
+begin
+  OutRange := Default(TLspRange);
+  if Buf = nil then
+    Exit(False);
+
+  Source := Buf.Source;
+  SrcLen := Length(Source);
+  S := StartAfterDir;
+  if S < 1 then
+    S := 1;
+
+  // Multi-line blocks start cleanly at column 0 of the line following the directive;
+  // inline blocks start immediately after the closing brace of the directive.
+  Scan := S;
+  while (Scan <= SrcLen) and (Source[Scan] in [' ', #9]) do
+    Inc(Scan);
+  if (Scan <= SrcLen) and (Source[Scan] in [#13, #10]) then
+  begin
+    if (Source[Scan] = #13) and (Scan + 1 <= SrcLen) and (Source[Scan + 1] = #10) then
+      Inc(Scan, 2)
+    else
+      Inc(Scan);
+    S := Scan;
+  end;
+
+  E := ClosingDirSrcPos;
+  if E > SrcLen + 1 then
+    E := SrcLen + 1;
+
+  // Multi-line blocks end at the end of the last inactive line so the closing directive line stays undimmed.
+  Scan := E - 1;
+  while (Scan >= 1) and (Source[Scan] in [' ', #9]) do
+    Dec(Scan);
+  if (Scan >= 1) and (Source[Scan] in [#10, #13]) then
+  begin
+    if (Source[Scan] = #10) and (Scan > 1) and (Source[Scan - 1] = #13) then
+      E := Scan - 1
+    else
+      E := Scan;
+  end;
+
+  if (S < 1) or (E > SrcLen + 1) or (S >= E) then
+    Exit(False);
+
+  Buf.AbsoluteToLineCol(S, StartY, StartX);
+  Buf.AbsoluteToLineCol(E, EndY, EndX);
+  if (StartY < 1) or (EndY < 1) or (StartY - 1 >= Buf.LineCount) or (EndY - 1 >= Buf.LineCount) then
+    Exit(False);
+
+  StartLineStr := Buf.GetLine(StartY - 1, False);
+  EndLineStr := Buf.GetLine(EndY - 1, False);
+  StartCol := ByteIndexToUtf16Col(StartLineStr, StartX);
+  EndCol := ByteIndexToUtf16Col(EndLineStr, EndX);
+
+  OutRange := TLspRange.Create(
+    TLspPosition.Create(StartY - 1, StartCol),
+    TLspPosition.Create(EndY - 1, EndCol)
+  );
+  Result := True;
+end;
+
+function ExtractInactiveRegionsFromScanner(Buf: TCodeBuffer; Scanner: TLinkScanner): TLspRangeArray;
+var
+  Merged: array of TMergedCondDirective;
+  MergedCount, I, Depth, OutCount: Integer;
+  Dir: PLSDirective;
+  Stack: array of TCondFrame;
+  FramePtr: ^TCondFrame;
+  Source: string;
+  Nested, ParentAct: Boolean;
+  Candidate: TLspRange;
+
+  procedure EmitSpan(StartAfterDir, ClosingDirSrcPos: Integer);
+  begin
+    if TrimInactiveSpanToLspRange(Buf, StartAfterDir, ClosingDirSrcPos, Candidate) then
+    begin
+      SetLength(Result, OutCount + 1);
+      Result[OutCount] := Candidate;
+      Inc(OutCount);
+    end;
+  end;
+
+begin
+  Result := nil;
+  if (Buf = nil) or (Scanner = nil) or (Scanner.DirectiveCount <= 0) then
+    Exit;
+
+  // DirectivesSorted is ordered by (Code, SrcPos); merge repeated entries (multi-included .inc files)
+  // so a branch is active if at least one inclusion executed it.
+  Merged := nil;
+  MergedCount := 0;
+  for I := 0 to Scanner.DirectiveCount - 1 do
+  begin
+    Dir := Scanner.DirectivesSorted[I];
+    if (Dir = nil) or (TCodeBuffer(Dir^.Code) <> Buf) then
+      Continue;
+    if not (Dir^.Kind in (lsdkAllIf + lsdkAllElse + lsdkAllEnd)) then
+      Continue;
+
+    if (MergedCount > 0) and (Merged[MergedCount - 1].SrcPos = Dir^.SrcPos) then
+    begin
+      if Dir^.State = lsdsActive then
+        Merged[MergedCount - 1].IsActive := True;
+    end
+    else
+    begin
+      SetLength(Merged, MergedCount + 1);
+      Merged[MergedCount].SrcPos := Dir^.SrcPos;
+      Merged[MergedCount].Kind := Dir^.Kind;
+      Merged[MergedCount].IsActive := (Dir^.State = lsdsActive);
+      Inc(MergedCount);
+    end;
+  end;
+
+  if MergedCount = 0 then
+    Exit;
+
+  Source := Buf.Source;
+  Nested := Scanner.NestedComments;
+  Stack := nil;
+  Depth := 0;
+  OutCount := 0;
+
+  for I := 0 to MergedCount - 1 do
+  begin
+    if Merged[I].Kind in lsdkAllIf then
+    begin
+      ParentAct := (Depth = 0) or Stack[Depth - 1].BranchActive;
+      if Depth >= Length(Stack) then
+        SetLength(Stack, Depth + 8);
+      Stack[Depth].ParentActive := ParentAct;
+      Stack[Depth].BranchActive := ParentAct and Merged[I].IsActive;
+      if ParentAct and (not Merged[I].IsActive) then
+        Stack[Depth].InactiveStartAfterDir := DirectiveEndPos(Source, Merged[I].SrcPos, Nested)
+      else
+        Stack[Depth].InactiveStartAfterDir := 0;
+      Inc(Depth);
+    end
+    else if Merged[I].Kind in lsdkAllElse then
+    begin
+      if Depth = 0 then
+        Continue;
+      FramePtr := @Stack[Depth - 1];
+      if FramePtr^.ParentActive then
+      begin
+        if FramePtr^.InactiveStartAfterDir > 0 then
+        begin
+          EmitSpan(FramePtr^.InactiveStartAfterDir, Merged[I].SrcPos);
+          FramePtr^.InactiveStartAfterDir := 0;
+        end;
+        FramePtr^.BranchActive := Merged[I].IsActive;
+        if not Merged[I].IsActive then
+          FramePtr^.InactiveStartAfterDir := DirectiveEndPos(Source, Merged[I].SrcPos, Nested);
+      end;
+    end
+    else if Merged[I].Kind in lsdkAllEnd then
+    begin
+      if Depth = 0 then
+        Continue;
+      FramePtr := @Stack[Depth - 1];
+      if FramePtr^.InactiveStartAfterDir > 0 then
+        EmitSpan(FramePtr^.InactiveStartAfterDir, Merged[I].SrcPos);
+      Dec(Depth);
+    end;
+  end;
+end;
+
+function TNikSymbolIndex.CollectInactiveRegions(const Uri, FilePath: string;
+  out Ranges: TLspRangeArray): Boolean;
+begin
+  Result := CollectInactiveRegions(Uri, FilePath, [], [], Ranges);
+end;
+
+function TNikSymbolIndex.CollectInactiveRegions(const Uri, FilePath: string;
+  const ExtraDefines, ExtraUndefines: array of string;
+  out Ranges: TLspRangeArray): Boolean;
+var
+  ExpPath: string;
+  Buf: TCodeBuffer;
+  Scanner: TLinkScanner;
+  OldIgnoreMissing, HasExtra: Boolean;
+  OldInitHandler: TOnGetInitValues;
+  Provider: TExtraDefinesInitProvider;
+begin
+  Ranges := nil;
+  Result := False;
+  EnsureCodeToolsBaseInitialized;
+
+  if Trim(FilePath) <> '' then
+    ExpPath := ExpandFileName(NormalizeNativeSeparators(FilePath))
+  else
+    ExpPath := ExpandFileName(NormalizeNativeSeparators(UriToFilePath(Uri)));
+
+  Buf := ObtainCodeBuffer(ExpPath, True);
+  if Buf = nil then
+    Exit(False);
+
+  if (not CodeToolBoss.InitCurCodeTool(Buf)) or
+     (CodeToolBoss.CurCodeTool = nil) or
+     (CodeToolBoss.CurCodeTool.Scanner = nil) then
+    Exit(False);
+
+  Scanner := CodeToolBoss.CurCodeTool.Scanner;
+  OldIgnoreMissing := Scanner.IgnoreMissingIncludeFiles;
+  OldInitHandler := Scanner.OnGetInitValues;
+  HasExtra := (Length(ExtraDefines) > 0) or (Length(ExtraUndefines) > 0);
+  Provider := nil;
+
+  try
+    Scanner.IgnoreMissingIncludeFiles := True;
+    if not Scanner.StoreDirectives then
+      Scanner.DemandStoreDirectives;
+
+    if HasExtra then
+    begin
+      Provider := TExtraDefinesInitProvider.Create(OldInitHandler, ExtraDefines, ExtraUndefines);
+      Scanner.OnGetInitValues := @Provider.GetInitValues;
+      Scanner.Clear;
+      Scanner.ScannedRange := lsrNone;
+    end;
+
+    try
+      // CheckFilesOnDisk must be False so unsaved open editor buffers in TCodeBuffer are never reverted.
+      Scanner.Scan(lsrEnd, False);
+    except
+      on E: Exception do
+        Exit(False);
+    end;
+
+    Ranges := ExtractInactiveRegionsFromScanner(Buf, Scanner);
+    Result := True;
+  finally
+    Scanner.IgnoreMissingIncludeFiles := OldIgnoreMissing;
+    if HasExtra then
+    begin
+      Scanner.OnGetInitValues := OldInitHandler;
+      Scanner.Clear;
+      Scanner.ScannedRange := lsrNone;
+      Provider.Free;
+    end;
   end;
 end;
 

@@ -10,7 +10,7 @@ unit nik.lsp.server.test;
 interface
 
 uses
-  SysUtils, Classes, fpcunit, testregistry;
+  SysUtils, Classes, fpjson, fpcunit, testregistry;
 
 type
   TDiagReportTests = class(TTestCase)
@@ -53,6 +53,8 @@ type
     function OtherManifestUri: string;
     function LastDiagnosticCount(const Uri: string): Integer;
     function DiagnosticCounts(const Uri: string): string;
+    function InactiveRegionCounts(const Uri: string): string;
+    function LastInactiveRegionRangesJson(const Uri: string): TJSONArray;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -69,12 +71,14 @@ type
     procedure TestManifestDeclarationFromTheFileOnDisk;
     procedure TestSavingTheLockLoadsTheWorkspaceAgain;
     procedure TestChangedLockOnDiskLoadsTheWorkspaceAgain;
+    procedure TestPascalOpenChangeAndCloseEmitInactiveRegions;
+    procedure TestSavingManifestUpdatesInactiveRegions;
   end;
 
 implementation
 
 uses
-  fpjson, jsonparser, nik.paths, nik.fs, nik.testkit, nik.lsp.check, nik.lsp.server,
+  jsonparser, nik.paths, nik.fs, nik.testkit, nik.lsp.check, nik.lsp.server,
   nikrun.lsp.types, nikrun.lsp.transport;
 
 { TDiagReportTests }
@@ -535,6 +539,53 @@ begin
       Inc(Result);
 end;
 
+function TLspSessionTests.InactiveRegionCounts(const Uri: string): string;
+var
+  I: Integer;
+  Data: TJSONData;
+  Params: TJSONObject;
+begin
+  Result := '';
+  for I := 0 to FFrames.Count - 1 do
+  begin
+    Data := GetJSON(FFrames[I]);
+    try
+      if TJSONObject(Data).Get('method', '') <> LSP_METHOD_INACTIVE_REGIONS then
+        Continue;
+      Params := TJSONObject(Data).Objects['params'];
+      if Params.Get('uri', '') = Uri then
+        Result := Trim(Result + ' ' + IntToStr(Params.Arrays['ranges'].Count));
+    finally
+      Data.Free;
+    end;
+  end;
+end;
+
+function TLspSessionTests.LastInactiveRegionRangesJson(const Uri: string): TJSONArray;
+var
+  I: Integer;
+  Data: TJSONData;
+  Params: TJSONObject;
+begin
+  Result := nil;
+  for I := 0 to FFrames.Count - 1 do
+  begin
+    Data := GetJSON(FFrames[I]);
+    try
+      if TJSONObject(Data).Get('method', '') <> LSP_METHOD_INACTIVE_REGIONS then
+        Continue;
+      Params := TJSONObject(Data).Objects['params'];
+      if Params.Get('uri', '') = Uri then
+      begin
+        Result.Free;
+        Result := TJSONArray(Params.Extract('ranges'));
+      end;
+    finally
+      Data.Free;
+    end;
+  end;
+end;
+
 function ResultOf(const Frame: string): TJSONData;
 var
   Data: TJSONData;
@@ -847,6 +898,132 @@ begin
       '{"uri":' + JsonString(LockUri) + ',"type":1}]}}'
   ]);
   AssertEquals('once on initialized, once for the change: ' + LogMessages, 2, WorkspaceLoads);
+end;
+
+procedure TLspSessionTests.TestPascalOpenChangeAndCloseEmitInactiveRegions;
+var
+  InitialSrc, UpdatedSrc: string;
+  Ranges: TJSONArray;
+  RangeObj: TJSONObject;
+begin
+  InitialSrc :=
+    'program main;' + #10 +
+    '{$IFDEF TOGGLED}' + #10 +
+    'const X = 1;' + #10 +
+    '{$ENDIF}' + #10 +
+    'begin' + #10 +
+    'end.' + #10;
+  UpdatedSrc :=
+    'program main;' + #10 +
+    '{$DEFINE TOGGLED}' + #10 +
+    '{$IFDEF TOGGLED}' + #10 +
+    'const X = 1;' + #10 +
+    '{$ENDIF}' + #10 +
+    'begin' + #10 +
+    'end.' + #10;
+
+  RunSession([
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+      JsonString(MainUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(InitialSrc) + '}}}',
+    '{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":' +
+      JsonString(MainUri) + ',"version":2},"contentChanges":[{"text":' + JsonString(UpdatedSrc) + '}]}}',
+    '{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":' +
+      JsonString(MainUri) + '}}}'
+  ]);
+  // didOpen -> 1 inactive range; didChange -> 0 inactive ranges; didClose -> 0 (clear)
+  AssertEquals('1 0 0', InactiveRegionCounts(MainUri));
+
+  // Verify open-only emits the exact line 2 inactive span
+  FFrames.Clear;
+  RunSession([
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+      JsonString(MainUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(InitialSrc) + '}}}'
+  ]);
+  Ranges := LastInactiveRegionRangesJson(MainUri);
+  try
+    AssertNotNull(Ranges);
+    AssertEquals(1, Ranges.Count);
+    RangeObj := Ranges.Objects[0];
+    AssertEquals(2, RangeObj.Objects['start'].Get('line', -1));
+    AssertEquals(2, RangeObj.Objects['end'].Get('line', -1));
+  finally
+    Ranges.Free;
+  end;
+end;
+
+procedure TLspSessionTests.TestSavingManifestUpdatesInactiveRegions;
+var
+  PasSrc, UpdatedManifest, Frame: string;
+  InStream, OutStream: TMemoryStream;
+  Writer, Reader, Transport: TLspStreamTransport;
+  Server: TNikPascalLspServer;
+  SavedPos: Int64;
+begin
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  PasSrc :=
+    'program main;' + #10 +
+    '{$IFDEF FROM_MANIFEST}' + #10 +
+    'const M = 1;' + #10 +
+    '{$ENDIF}' + #10 +
+    'begin' + #10 +
+    'end.' + #10;
+  UpdatedManifest := ManifestText +
+    '  build:' + #10 +
+    '    defines: [FROM_MANIFEST]' + #10;
+
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    try
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
+        '"rootUri":' + JsonString(FileUrl(FProject)) + ',"capabilities":{}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+        JsonString(MainUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(PasSrc) + '}}}');
+
+      InStream.Position := 0;
+      Transport := TLspStreamTransport.Create(InStream, OutStream, False);
+      Server := TNikPascalLspServer.Create(Transport, '', 'debug', True);
+      try
+        Server.CheckProjectOnSave := False;
+        AssertTrue(Server.ProcessSingleMessage); // initialize
+        AssertTrue(Server.ProcessSingleMessage); // initialized
+        AssertTrue(Server.ProcessSingleMessage); // didOpen(main.pas) -> 1 inactive region
+
+        WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'), UpdatedManifest);
+        SavedPos := InStream.Position;
+        InStream.Position := InStream.Size;
+        Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+          JsonString(ManifestUri) + ',"languageId":"yaml","version":1,"text":' + JsonString(UpdatedManifest) + '}}}');
+        Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":' +
+          JsonString(ManifestUri) + '}}}');
+        Writer.WriteMessage('{"jsonrpc":"2.0","id":99,"method":"shutdown"}');
+        Writer.WriteMessage('{"jsonrpc":"2.0","method":"exit"}');
+        InStream.Position := SavedPos;
+
+        AssertEquals(0, Server.Run);
+      finally
+        Server.Free;
+      end;
+    finally
+      Writer.Free;
+    end;
+
+    OutStream.Position := 0;
+    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    try
+      while Reader.ReadMessage(Frame) do
+        FFrames.Add(Frame);
+    finally
+      Reader.Free;
+    end;
+  finally
+    OutStream.Free;
+    InStream.Free;
+  end;
+
+  AssertEquals('1 0', InactiveRegionCounts(MainUri));
 end;
 
 initialization

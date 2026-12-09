@@ -55,6 +55,7 @@ type
     class function Create(const AStart, AEnd: TLspPosition): TLspRange; static;
     class function SingleLine(ALine, AStartChar, AEndChar: Integer): TLspRange; static;
   end;
+  TLspRangeArray = array of TLspRange;
 
   TLspLocation = record
     Uri: string;

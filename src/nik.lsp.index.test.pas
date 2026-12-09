@@ -63,6 +63,25 @@ type
     procedure TestEscapeHtmlTagsInMarkdown;
   end;
 
+  TLspInactiveRegionsTests = class(TTestCase)
+  private
+    FRoot: string;
+    FProj: string;
+    FIndex: TNikSymbolIndex;
+    procedure ConfigureManifest(const ManifestBody: string);
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestIfdefIfndefElseAndDirectiveLinesExcluded;
+    procedure TestIfElseIfElseChain;
+    procedure TestNestedActiveAndInactiveBlocks;
+    procedure TestInlineParenStarEmptyAndUnclosed;
+    procedure TestUtf16ColumnMappingInInactiveRegion;
+    procedure TestExtraDefinesAndUndefinesIsolation;
+    procedure TestIncludeFileInactiveRegionsAndMultiInclude;
+  end;
+
 implementation
 
 uses
@@ -615,8 +634,303 @@ begin
   AssertEquals(Expected, EscapeHtmlTagsInMarkdown(Input));
 end;
 
+{ TLspInactiveRegionsTests }
+
+procedure TLspInactiveRegionsTests.ConfigureManifest(const ManifestBody: string);
+var
+  Ctx: TNikWorkspaceContext;
+  Warning: string;
+begin
+  WriteFileTextUtf8(JoinPath(FProj, 'nik.yaml'), ManifestBody);
+  AssertTrue('workspace resolves', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
+  FIndex.ConfigureWorkspace(Ctx, True, FProj, False);
+end;
+
+procedure TLspInactiveRegionsTests.SetUp;
+var
+  Home: string;
+begin
+  FRoot := UniqueTempDir('nik-lsp-inactive-test');
+  Home := JoinPath(FRoot, 'home');
+  WriteFakeSdk(Home, '3.2.2');
+  SetNikrunHomeOverride(Home);
+
+  FProj := JoinPath(FRoot, 'proj');
+  EnsureDirExists(JoinPath(FProj, 'src'));
+  WriteFileTextUtf8(JoinPath(JoinPath(FProj, 'src'), 'main.pas'),
+    'program main;' + LineEnding + 'begin' + LineEnding + 'end.' + LineEnding);
+  FIndex := TNikSymbolIndex.Create;
+  ConfigureManifest(
+    'program:' + #10 +
+    '  name: app' + #10 +
+    '  entry: src/main.pas' + #10 +
+    '  toolchain:' + #10 +
+    '    fpc: 3.2.2' + #10 +
+    '  build:' + #10 +
+    '    unitPaths: [src]' + #10 +
+    '    includePaths: [src]' + #10 +
+    '    defines: [FEATURE_ON]' + #10
+  );
+end;
+
+procedure TLspInactiveRegionsTests.TearDown;
+begin
+  FIndex.Free;
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+procedure TLspInactiveRegionsTests.TestIfdefIfndefElseAndDirectiveLinesExcluded;
+var
+  Path, Uri, Src: string;
+  Ranges: TLspRangeArray;
+begin
+  Path := JoinPath(JoinPath(FProj, 'src'), 'u_ifdef.pas');
+  Uri := FilePathToUri(Path);
+  Src :=
+    'unit u_ifdef;' + #10 +        // line 0
+    'interface' + #10 +            // line 1
+    '{$IFDEF FEATURE_ON}' + #10 +   // line 2
+    'const ActiveVal = 1;' + #10 + // line 3
+    '{$ELSE}' + #10 +              // line 4
+    'const DeadVal = 2;' + #10 +   // line 5
+    '{$ENDIF}' + #10 +             // line 6
+    '{$IFNDEF FEATURE_ON}' + #10 + // line 7
+    'const AlsoDead = 3;' + #10 +  // line 8
+    '{$ENDIF}' + #10 +             // line 9
+    'implementation' + #10 +       // line 10
+    'end.' + #10;
+  FIndex.SyncOpenDocument(Uri, Path, Src);
+  AssertTrue(FIndex.CollectInactiveRegions(Uri, Path, Ranges));
+  AssertEquals(2, Length(Ranges));
+  AssertEquals(5, Ranges[0].StartPos.Line);
+  AssertEquals(0, Ranges[0].StartPos.Character);
+  AssertEquals(5, Ranges[0].EndPos.Line);
+  AssertEquals(Length('const DeadVal = 2;'), Ranges[0].EndPos.Character);
+  AssertEquals(8, Ranges[1].StartPos.Line);
+  AssertEquals(0, Ranges[1].StartPos.Character);
+  AssertEquals(8, Ranges[1].EndPos.Line);
+  AssertEquals(Length('const AlsoDead = 3;'), Ranges[1].EndPos.Character);
+end;
+
+procedure TLspInactiveRegionsTests.TestIfElseIfElseChain;
+var
+  Path, Uri, Src: string;
+  Ranges: TLspRangeArray;
+begin
+  Path := JoinPath(JoinPath(FProj, 'src'), 'u_elseif.pas');
+  Uri := FilePathToUri(Path);
+  Src :=
+    'unit u_elseif;' + #10 +                 // line 0
+    'interface' + #10 +                      // line 1
+    '{$IF defined(OPT_B)}' + #10 +           // line 2
+    'const B = 1;' + #10 +                   // line 3
+    '{$ELSEIF defined(FEATURE_ON)}' + #10 +  // line 4
+    'const A = 2;' + #10 +                   // line 5
+    '{$ELSE}' + #10 +                        // line 6
+    'const C = 3;' + #10 +                   // line 7
+    '{$IFEND}' + #10 +                       // line 8
+    'implementation' + #10 +                 // line 9
+    'end.' + #10;
+  FIndex.SyncOpenDocument(Uri, Path, Src);
+  AssertTrue(FIndex.CollectInactiveRegions(Uri, Path, Ranges));
+  AssertEquals(2, Length(Ranges));
+  AssertEquals(3, Ranges[0].StartPos.Line);
+  AssertEquals(3, Ranges[0].EndPos.Line);
+  AssertEquals(7, Ranges[1].StartPos.Line);
+  AssertEquals(7, Ranges[1].EndPos.Line);
+end;
+
+procedure TLspInactiveRegionsTests.TestNestedActiveAndInactiveBlocks;
+var
+  Path, Uri, Src: string;
+  Ranges: TLspRangeArray;
+begin
+  Path := JoinPath(JoinPath(FProj, 'src'), 'u_nested.pas');
+  Uri := FilePathToUri(Path);
+  Src :=
+    'unit u_nested;' + #10 +        // line 0
+    'interface' + #10 +             // line 1
+    '{$IFDEF FEATURE_ON}' + #10 +   // line 2 (active outer)
+    '  {$IFDEF MISSING_INNER}' + #10 + // line 3 (inactive inner)
+    '  const InnerDead = 1;' + #10 +   // line 4
+    '  {$ENDIF}' + #10 +               // line 5
+    '{$ELSE}' + #10 +               // line 6 (inactive outer)
+    '  {$IFDEF FEATURE_ON}' + #10 + // line 7 (skipped nested inside inactive outer)
+    '  const OuterDead1 = 2;' + #10 +  // line 8
+    '  {$ELSE}' + #10 +                // line 9
+    '  const OuterDead2 = 3;' + #10 +  // line 10
+    '  {$ENDIF}' + #10 +               // line 11
+    '{$ENDIF}' + #10 +              // line 12
+    'implementation' + #10 +        // line 13
+    'end.' + #10;
+  FIndex.SyncOpenDocument(Uri, Path, Src);
+  AssertTrue(FIndex.CollectInactiveRegions(Uri, Path, Ranges));
+  AssertEquals(2, Length(Ranges));
+  AssertEquals(4, Ranges[0].StartPos.Line);
+  AssertEquals(4, Ranges[0].EndPos.Line);
+  // Outer inactive block must stay one contiguous span from line 7 through line 11.
+  AssertEquals(7, Ranges[1].StartPos.Line);
+  AssertEquals(0, Ranges[1].StartPos.Character);
+  AssertEquals(11, Ranges[1].EndPos.Line);
+  AssertEquals(Length('  {$ENDIF}'), Ranges[1].EndPos.Character);
+end;
+
+procedure TLspInactiveRegionsTests.TestInlineParenStarEmptyAndUnclosed;
+var
+  Path, Uri, Src: string;
+  Ranges: TLspRangeArray;
+begin
+  Path := JoinPath(JoinPath(FProj, 'src'), 'u_misc.pas');
+  Uri := FilePathToUri(Path);
+  Src :=
+    'unit u_misc;' + #10 +
+    'interface' + #10 +
+    'const X = {$IFDEF MISSING}1{$ELSE}2{$ENDIF};' + #10 + // line 2: '1' at cols 26..27
+    '(*$IFDEF MISSING*)' + #10 +                            // line 3
+    'const Y = 3;' + #10 +                                  // line 4
+    '(*$ENDIF*)' + #10 +                                    // line 5
+    '{$IFDEF MISSING}' + #10 +                              // line 6 (empty multi-line)
+    '{$ENDIF}' + #10 +                                      // line 7
+    '{$IFDEF MISSING}{$ENDIF}' + #10 +                      // line 8 (empty inline)
+    'implementation' + #10 +
+    'end.' + #10;
+  FIndex.SyncOpenDocument(Uri, Path, Src);
+  AssertTrue(FIndex.CollectInactiveRegions(Uri, Path, Ranges));
+  AssertEquals(2, Length(Ranges));
+  AssertEquals(2, Ranges[0].StartPos.Line);
+  AssertEquals(26, Ranges[0].StartPos.Character);
+  AssertEquals(2, Ranges[0].EndPos.Line);
+  AssertEquals(27, Ranges[0].EndPos.Character);
+  AssertEquals(4, Ranges[1].StartPos.Line);
+  AssertEquals(4, Ranges[1].EndPos.Line);
+
+  // Unclosed {$IFDEF MISSING} while typing must emit 0 ranges rather than dimming the rest of the file.
+  Src :=
+    'unit u_misc;' + #10 +
+    'interface' + #10 +
+    '{$IFDEF MISSING}' + #10 +
+    'const Unclosed = 1;' + #10 +
+    'implementation' + #10 +
+    'end.' + #10;
+  FIndex.SyncOpenDocument(Uri, Path, Src);
+  AssertTrue(FIndex.CollectInactiveRegions(Uri, Path, Ranges));
+  AssertEquals(0, Length(Ranges));
+end;
+
+procedure TLspInactiveRegionsTests.TestUtf16ColumnMappingInInactiveRegion;
+var
+  Path, Uri, Src, Line2: string;
+  Ranges: TLspRangeArray;
+begin
+  Path := JoinPath(JoinPath(FProj, 'src'), 'u_utf16.pas');
+  Uri := FilePathToUri(Path);
+  // 'äöü' (3 BMP chars, 6 UTF-8 bytes) and emoji (1 non-BMP char, 2 UTF-16 code units, 4 UTF-8 bytes)
+  Line2 := 'const S = ''' + #$C3#$A4#$C3#$B6#$C3#$BC#$F0#$9F#$9A#$80 + ''';';
+  Src :=
+    'unit u_utf16;' + #10 +
+    'interface' + #10 +
+    '{$IFDEF MISSING}' + #10 +
+    Line2 + #10 +
+    '{$ENDIF}' + #10 +
+    'implementation' + #10 +
+    'end.' + #10;
+  FIndex.SyncOpenDocument(Uri, Path, Src);
+  AssertTrue(FIndex.CollectInactiveRegions(Uri, Path, Ranges));
+  AssertEquals(1, Length(Ranges));
+  AssertEquals(3, Ranges[0].StartPos.Line);
+  AssertEquals(0, Ranges[0].StartPos.Character);
+  AssertEquals(3, Ranges[0].EndPos.Line);
+  // "const S = '" (11) + 3 BMP (3) + 1 surrogate pair (2) + "';" (2) = 18 UTF-16 code units
+  AssertEquals(18, Ranges[0].EndPos.Character);
+end;
+
+procedure TLspInactiveRegionsTests.TestExtraDefinesAndUndefinesIsolation;
+var
+  Path, Uri, Src: string;
+  Ranges: TLspRangeArray;
+begin
+  Path := JoinPath(JoinPath(FProj, 'src'), 'u_test_extra.pas');
+  Uri := FilePathToUri(Path);
+  Src :=
+    'unit u_test_extra;' + #10 +
+    'interface' + #10 +
+    '{$IFDEF FEATURE_ON}' + #10 +  // line 2
+    'const ProdOnly = 1;' + #10 +  // line 3
+    '{$ENDIF}' + #10 +             // line 4
+    '{$IFDEF TEST_ONLY}' + #10 +   // line 5
+    'const TestOnly = 2;' + #10 +  // line 6
+    '{$ENDIF}' + #10 +             // line 7
+    'implementation' + #10 +
+    'end.' + #10;
+  FIndex.SyncOpenDocument(Uri, Path, Src);
+
+  // With ExtraDefines=['TEST_ONLY'] and ExtraUndefines=['FEATURE_ON'], ProdOnly becomes inactive.
+  AssertTrue(FIndex.CollectInactiveRegions(Uri, Path, ['TEST_ONLY'], ['FEATURE_ON'], Ranges));
+  AssertEquals(1, Length(Ranges));
+  AssertEquals(3, Ranges[0].StartPos.Line);
+  AssertEquals(3, Ranges[0].EndPos.Line);
+
+  // Subsequent normal call must not retain ExtraDefines/ExtraUndefines.
+  AssertTrue(FIndex.CollectInactiveRegions(Uri, Path, Ranges));
+  AssertEquals(1, Length(Ranges));
+  AssertEquals(6, Ranges[0].StartPos.Line);
+  AssertEquals(6, Ranges[0].EndPos.Line);
+end;
+
+procedure TLspInactiveRegionsTests.TestIncludeFileInactiveRegionsAndMultiInclude;
+var
+  IncPath, IncUri, UnitPath, UnitUri, IncSrc, UnitSrc: string;
+  Ranges: TLspRangeArray;
+begin
+  IncPath := JoinPath(JoinPath(FProj, 'src'), 'helper.inc');
+  IncUri := FilePathToUri(IncPath);
+  UnitPath := JoinPath(JoinPath(FProj, 'src'), 'u_host.pas');
+  UnitUri := FilePathToUri(UnitPath);
+
+  IncSrc :=
+    '{$IFDEF INC_BRANCH}' + #10 + // line 0
+    'const IncA = 1;' + #10 +     // line 1
+    '{$ELSE}' + #10 +             // line 2
+    'const IncB = 2;' + #10 +     // line 3
+    '{$ENDIF}' + #10;             // line 4
+
+  UnitSrc :=
+    'unit u_host;' + #10 +
+    'interface' + #10 +
+    '{$I helper.inc}' + #10 +
+    'implementation' + #10 +
+    'end.' + #10;
+
+  WriteFileTextUtf8(IncPath, IncSrc);
+  WriteFileTextUtf8(UnitPath, UnitSrc);
+  FIndex.SyncOpenDocument(UnitUri, UnitPath, UnitSrc);
+  FIndex.SyncOpenDocument(IncUri, IncPath, IncSrc);
+
+  // First inclusion: INC_BRANCH is undefined, so line 1 is inactive.
+  AssertTrue(FIndex.CollectInactiveRegions(IncUri, IncPath, Ranges));
+  AssertEquals(1, Length(Ranges));
+  AssertEquals(1, Ranges[0].StartPos.Line);
+  AssertEquals(1, Ranges[0].EndPos.Line);
+
+  // Multi-inclusion: included once without INC_BRANCH and once with INC_BRANCH defined.
+  // Both branches executed at least once, so neither branch should be dimmed.
+  UnitSrc :=
+    'unit u_host;' + #10 +
+    'interface' + #10 +
+    '{$I helper.inc}' + #10 +
+    'implementation' + #10 +
+    '{$DEFINE INC_BRANCH}' + #10 +
+    '{$I helper.inc}' + #10 +
+    'end.' + #10;
+  FIndex.SyncOpenDocument(UnitUri, UnitPath, UnitSrc);
+  AssertTrue(FIndex.CollectInactiveRegions(IncUri, IncPath, Ranges));
+  AssertEquals(0, Length(Ranges));
+end;
+
 initialization
   RegisterTest(TLspIndexTests);
   RegisterTest(TLspTypeHoverTests);
   RegisterTest(TLspDocCommentTests);
+  RegisterTest(TLspInactiveRegionsTests);
 end.
