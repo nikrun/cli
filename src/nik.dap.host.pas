@@ -1922,8 +1922,9 @@ begin
     Exit;
   ThrList := TNikThreads(FThrMon.Threads);
   // TFpDebugDebugger sets CurrentThreadId when entering dsPause, whereas RequestMasterData
-  // (TFpThreadWorkerThreadsUpdate) populates entries without setting CurrentThreadId again.
-  // Preserve it across Clear so worker-thread stops do not fall back to Entries[0] (main thread).
+  // (TFpThreadWorkerThreadsUpdate) populates entries via TThreads.Add, which overwrites
+  // FCurrentThreadId with Entries[0] (the main thread) when FList.Count becomes 1.
+  // Restore SavedCurrentTid whenever that thread is still present in the refreshed list.
   SavedCurrentTid := ThrList.CurrentThreadId;
   ThrList.Clear;
   FDbg.Threads.RequestMasterData;
@@ -1932,7 +1933,7 @@ begin
         (GetTickCount64 - StartTick < 5000) do
     PumpDebugger(5);
 
-  if (ThrList.CurrentThreadId = 0) and (SavedCurrentTid <> 0) then
+  if (SavedCurrentTid <> 0) and (ThrList.EntryById[SavedCurrentTid] <> nil) then
     ThrList.CurrentThreadId := SavedCurrentTid;
 
   if ThrList.CurrentThreadId <> 0 then
@@ -2650,7 +2651,7 @@ begin
           (GetTickCount64 - StartTick < RequestTimeoutMs) do
       PumpDebugger(5);
 
-    if (ThrList.CurrentThreadId = 0) and (SavedCurrentTid <> 0) then
+    if (SavedCurrentTid <> 0) and (ThrList.EntryById[SavedCurrentTid] <> nil) then
       ThrList.CurrentThreadId := SavedCurrentTid;
 
     ActiveThreadId := ThrList.CurrentThreadId;
