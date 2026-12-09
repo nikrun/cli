@@ -2709,9 +2709,13 @@ begin
           [phpWithoutName, phpWithoutBrackets, phpWithoutSemicolon,
            phpWithVarModifiers, phpWithParameterNames, phpWithDefaultValues]));
         RetRaw := FormatPascalDeclaration(ProcTool.ExtractFuncResultType(ProcNode, [phpWithoutSemicolon]));
-        if (Length(RetRaw) > 0) and (RetRaw[1] = ':') and
-           (Length(RetRaw) >= 2) and (RetRaw[2] <> ' ') then
-          RetRaw := ': ' + Trim(Copy(RetRaw, 2, MaxInt));
+        if RetRaw <> '' then
+        begin
+          if RetRaw[1] = ':' then
+            RetRaw := ': ' + Trim(Copy(RetRaw, 2, MaxInt))
+          else
+            RetRaw := ': ' + RetRaw;
+        end;
 
         SplitParameterStrings(ParamsRaw, ParamParts);
         LabelStr := FormatPascalDeclaration(ProcName + '(' + ParamsRaw + ')' + RetRaw);

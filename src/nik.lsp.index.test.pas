@@ -10,7 +10,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry,
-  nik.lsp.index, nikrun.lsp.documents;
+  nik.lsp.index, nikrun.lsp.documents, nikrun.lsp.types;
 
 type
   TLspIndexTests = class(TTestCase)
@@ -82,12 +82,31 @@ type
     procedure TestIncludeFileInactiveRegionsAndMultiInclude;
   end;
 
+  TLspSignatureHelpTests = class(TTestCase)
+  private
+    FRoot: string;
+    FProj: string;
+    FDemoPath: string;
+    FDemoUri: string;
+    FDemoSource: string;
+    FIndex: TNikSymbolIndex;
+    FDoc: TLspDocument;
+    function SignatureHelpInsideCall(const CallToken, OpenParenPrefix: string): TLspSignatureHelp;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestMethodFunctionReturnTypeHasColon;
+    procedure TestStandaloneFunctionReturnTypeHasColon;
+    procedure TestProcedureHasNoTrailingColon;
+  end;
+
 implementation
 
 uses
   CodeToolManager, DefineTemplates,
   nik.paths, nik.fs, nik.lsp.check, nik.testkit,
-  nikrun.lsp.types, nikrun.lsp.uri;
+  nikrun.lsp.uri;
 
 function CountRootTemplates(const Name: string): Integer;
 var
@@ -928,9 +947,145 @@ begin
   AssertEquals(0, Length(Ranges));
 end;
 
+{ TLspSignatureHelpTests }
+
+procedure TLspSignatureHelpTests.SetUp;
+var
+  Home: string;
+  Ctx: TNikWorkspaceContext;
+  Warning: string;
+begin
+  FRoot := UniqueTempDir('nik-lsp-sighelp-test');
+  Home := JoinPath(FRoot, 'home');
+  WriteFakeSdk(Home, '3.2.2');
+  SetNikrunHomeOverride(Home);
+
+  FProj := JoinPath(FRoot, 'proj');
+  EnsureDirExists(JoinPath(FProj, 'src'));
+  EnsureDirExists(JoinPath(FProj, 'stubs'));
+  WriteFileTextUtf8(JoinPath(JoinPath(FProj, 'stubs'), 'objpas.pas'),
+    'unit objpas;' + LineEnding + 'interface' + LineEnding + 'implementation' + LineEnding + 'end.' + LineEnding);
+  WriteFileTextUtf8(JoinPath(JoinPath(FProj, 'stubs'), 'system.pas'),
+    'unit system;' + LineEnding + 'interface' + LineEnding + 'implementation' + LineEnding + 'end.' + LineEnding);
+  FDemoPath := JoinPath(JoinPath(FProj, 'src'), 'demo.pas');
+  FDemoSource :=
+    'unit demo;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    '{$modeswitch advancedrecords}' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TBuildBanner = record' + LineEnding +
+    '    Subject: string;' + LineEnding +
+    '    { Creates a build banner with target, compiler, and profile metadata. }' + LineEnding +
+    '    class function CreateFor(const Name: string): TBuildBanner; static;' + LineEnding +
+    '  end;' + LineEnding +
+    '' + LineEnding +
+    'implementation' + LineEnding +
+    'class function TBuildBanner.CreateFor(const Name: string): TBuildBanner;' + LineEnding +
+    'begin' + LineEnding +
+    '  Result := Default(TBuildBanner);' + LineEnding +
+    '  Result.Subject := Name;' + LineEnding +
+    'end;' + LineEnding +
+    '' + LineEnding +
+    'function Add(Left, Right: Integer): Integer;' + LineEnding +
+    'begin' + LineEnding +
+    '  Result := Left + Right;' + LineEnding +
+    'end;' + LineEnding +
+    '' + LineEnding +
+    'procedure Notify(const Msg: string);' + LineEnding +
+    'begin' + LineEnding +
+    'end;' + LineEnding +
+    '' + LineEnding +
+    'procedure Run;' + LineEnding +
+    'var' + LineEnding +
+    '  Banner: TBuildBanner;' + LineEnding +
+    '  Sum: Integer;' + LineEnding +
+    'begin' + LineEnding +
+    '  Banner := TBuildBanner.CreateFor();' + LineEnding +
+    '  Sum := Add(1, 2);' + LineEnding +
+    '  Notify('''');' + LineEnding +
+    'end;' + LineEnding +
+    'end.' + LineEnding;
+
+  WriteFileTextUtf8(FDemoPath, FDemoSource);
+  WriteFileTextUtf8(JoinPath(FProj, 'nik.yaml'),
+    'program:' + LineEnding +
+    '  name: app' + LineEnding +
+    '  entry: src/demo.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src, stubs]' + LineEnding);
+
+  AssertTrue('workspace resolves', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
+  FIndex := TNikSymbolIndex.Create;
+  FIndex.ConfigureWorkspace(Ctx, True, FProj);
+  FDemoUri := FilePathToUri(FDemoPath);
+  FDoc := TLspDocument.Create(FDemoUri, 'pascal', 1, FDemoSource);
+  FIndex.SyncOpenDocument(FDemoUri, FDemoPath, FDemoSource);
+end;
+
+procedure TLspSignatureHelpTests.TearDown;
+begin
+  FreeAndNil(FDoc);
+  FreeAndNil(FIndex);
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+function TLspSignatureHelpTests.SignatureHelpInsideCall(
+  const CallToken, OpenParenPrefix: string): TLspSignatureHelp;
+var
+  Idx: Integer;
+  Pos: TLspPosition;
+begin
+  Idx := System.Pos(CallToken, FDemoSource);
+  AssertTrue('call token found: ' + CallToken, Idx > 0);
+  Pos := FDoc.ByteIndexToPosition(Idx + Length(OpenParenPrefix));
+  Result := FIndex.ResolveSignatureHelp(FDemoUri, FDemoPath, FDoc, Pos);
+  AssertTrue('signature help returned for ' + CallToken + ' (' + CodeToolBoss.ErrorMessage + ')',
+    Length(Result.Signatures) > 0);
+end;
+
+procedure TLspSignatureHelpTests.TestMethodFunctionReturnTypeHasColon;
+var
+  SigHelp: TLspSignatureHelp;
+begin
+  SigHelp := SignatureHelpInsideCall('TBuildBanner.CreateFor()', 'TBuildBanner.CreateFor(');
+  AssertEquals(1, Length(SigHelp.Signatures));
+  AssertEquals('CreateFor(const Name: string): TBuildBanner', SigHelp.Signatures[0].LabelText);
+  AssertEquals(1, Length(SigHelp.Signatures[0].Parameters));
+  AssertEquals('const Name: string', SigHelp.Signatures[0].Parameters[0].LabelText);
+  AssertTrue('contains doc comment',
+    System.Pos('Creates a build banner', SigHelp.Signatures[0].DocumentationMarkdown) > 0);
+end;
+
+procedure TLspSignatureHelpTests.TestStandaloneFunctionReturnTypeHasColon;
+var
+  SigHelp: TLspSignatureHelp;
+begin
+  SigHelp := SignatureHelpInsideCall('Add(1, 2)', 'Add(');
+  AssertEquals(1, Length(SigHelp.Signatures));
+  AssertEquals('Add(Left, Right: Integer): Integer', SigHelp.Signatures[0].LabelText);
+  AssertEquals(1, Length(SigHelp.Signatures[0].Parameters));
+  AssertEquals('Left, Right: Integer', SigHelp.Signatures[0].Parameters[0].LabelText);
+end;
+
+procedure TLspSignatureHelpTests.TestProcedureHasNoTrailingColon;
+var
+  SigHelp: TLspSignatureHelp;
+begin
+  SigHelp := SignatureHelpInsideCall('Notify('''')', 'Notify(');
+  AssertEquals(1, Length(SigHelp.Signatures));
+  AssertEquals('Notify(const Msg: string)', SigHelp.Signatures[0].LabelText);
+  AssertEquals(1, Length(SigHelp.Signatures[0].Parameters));
+  AssertEquals('const Msg: string', SigHelp.Signatures[0].Parameters[0].LabelText);
+end;
+
 initialization
   RegisterTest(TLspIndexTests);
   RegisterTest(TLspTypeHoverTests);
   RegisterTest(TLspDocCommentTests);
   RegisterTest(TLspInactiveRegionsTests);
+  RegisterTest(TLspSignatureHelpTests);
 end.
