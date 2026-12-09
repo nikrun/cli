@@ -66,6 +66,8 @@ begin
       Result.Rev := Field
     else if Key = 'branch' then
       Result.Branch := Field
+    else if Key = 'tag' then
+      Result.Tag := Field
     else if Key = 'subpath' then
       Result.Subpath := Field
     else if Key = 'sha256' then
@@ -125,7 +127,12 @@ begin
   AssertEquals('commit in lower case', 'abcdef1', Dep.Rev);
 
   Dep := DependencyOf('https://github.com/o/r@feature/x');
-  AssertEquals('branch', 'feature/x', Dep.Branch);
+  AssertEquals('compact branch/tag ref', 'feature/x', Dep.Ref);
+  AssertEquals('', Dep.Branch);
+  AssertEquals('', Dep.Tag);
+
+  Dep := DependencyOf('https://github.com/o/r@2.4-stable');
+  AssertEquals('compact non-SemVer tag ref', '2.4-stable', Dep.Ref);
 
   Dep := DependencyOf('https://example.com/pkg-1.0.tar.gz');
   AssertTrue('archive URL', Dep.Kind = dskArchiveUrl);
@@ -139,7 +146,7 @@ begin
   ExpectScalarError('owner/repo', 'nik.yaml:7: Ambiguous dependency');
   ExpectScalarError('https://github.com/o/r', 'must include ''@<version>''');
   ExpectScalarError('https://github.com/o/r@', 'empty version/commit specifier');
-  ExpectScalarError('https://github.com/o/r@a..b', 'Invalid version, commit or branch');
+  ExpectScalarError('https://github.com/o/r@a..b', 'Invalid version, commit, branch or tag');
   ExpectScalarError('ssh://git@example.com/a.zip', 'nik.yaml:7: Archive dependency ''lib'' uses ssh://');
 end;
 
@@ -166,6 +173,12 @@ begin
   Dep := MappedOf(['url=https://github.com/o/r', 'branch=main']);
   AssertEquals('main', Dep.Branch);
 
+  Dep := MappedOf(['url=https://github.com/o/r', 'tag=2.4-stable']);
+  AssertTrue('git with tag', Dep.Kind = dskGitRepo);
+  AssertEquals('2.4-stable', Dep.Tag);
+  AssertEquals('', Dep.Branch);
+  AssertEquals('', Dep.VersionSpec);
+
   Dep := MappedOf(['url=https://example.com/pkg-1.0.tgz', 'sha256=' + StringOfChar('b', 64)]);
   AssertTrue('archive URL', Dep.Kind = dskArchiveUrl);
 
@@ -182,13 +195,22 @@ begin
     'nik.yaml:11: Invalid SHA-256 hex digest ''123'' in ''program.dependencies.lib.sha256''');
   ExpectMappedError(['url=https://github.com/o/r', 'version=^1.0.0', 'branch=main'],
     'nik.yaml:7: Dependency ''lib'' can specify only one of');
+  ExpectMappedError(['url=https://github.com/o/r', 'version=^1.0.0', 'tag=2.4-stable'],
+    'nik.yaml:7: Dependency ''lib'' can specify only one of');
+  ExpectMappedError(['url=https://github.com/o/r', 'branch=main', 'tag=2.4-stable'],
+    'nik.yaml:7: Dependency ''lib'' can specify only one of');
+  ExpectMappedError(['url=https://github.com/o/r', 'rev=abcdef1', 'tag=2.4-stable'],
+    'nik.yaml:7: Dependency ''lib'' can specify only one of');
   ExpectMappedError(['url=https://github.com/o/r', 'version=^^1'], 'nik.yaml:11:');
   ExpectMappedError(['url=https://github.com/o/r', 'rev=xyz'], 'nik.yaml:11: Invalid commit hash ''xyz''');
   ExpectMappedError(['url=https://github.com/o/r', 'branch=a..b'], 'nik.yaml:11: Invalid branch name ''a..b''');
+  ExpectMappedError(['url=https://github.com/o/r', 'tag=a..b'], 'nik.yaml:11: Invalid tag name ''a..b''');
+  ExpectMappedError(['url=https://github.com/o/r', 'tag=-flag'], 'nik.yaml:11: Invalid tag name ''-flag''');
   ExpectMappedError(['subpath=src'], 'nik.yaml:7: Dependency ''lib'' must specify ''path'' or ''url''.');
   ExpectMappedError(['path=https://github.com/o/r'], 'nik.yaml:10: ''program.dependencies.lib.path'' must be a local filesystem path');
   ExpectMappedError(['url=https://github.com/o/r@^1.0.0'], 'nik.yaml:10: In mapping form, specify ''version''');
   ExpectMappedError(['path=./x', 'version=^1.0.0'], 'nik.yaml:7: Local dependency ''lib'' cannot specify');
+  ExpectMappedError(['path=./x', 'tag=2.4-stable'], 'nik.yaml:7: Local dependency ''lib'' cannot specify');
   ExpectMappedError(['path=./x', 'sha256=' + StringOfChar('a', 64)], 'nik.yaml:11: ''program.dependencies.lib.sha256'' is only valid on archive');
   ExpectMappedError(['url=ssh://git@example.com/v.zip'], 'nik.yaml:10: Archive dependency ''lib'' uses ssh://');
   ExpectMappedError(['url=https://github.com/o/r'], 'nik.yaml:7: Git dependency ''lib'' with ''url'' must specify');

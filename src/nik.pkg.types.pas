@@ -18,6 +18,7 @@ type
     Subpath: string;
     Version: string;
     Branch: string;    // lpkGit tracking a branch: the branch `Rev` was resolved from
+    Tag: string;       // lpkGit pinned to an exact Git tag: the tag `Rev` was resolved from
     Rev: string;
     Integrity: string; // 'sha256-<64hex>' for lpkGit directory tree
     Sha256: string;    // '<64hex>' for lpkArchive file bytes

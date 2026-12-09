@@ -164,6 +164,9 @@ const
     '      url: https://github.com/acme/mono'#10 +
     '      branch: main'#10 +
     '      subpath: pkgs/sub'#10 +
+    '    legacy:'#10 +
+    '      url: https://github.com/acme/legacy'#10 +
+    '      tag: 2.4-stable'#10 +
     '  profiles:'#10 +
     '    release:'#10 +
     '      build:'#10 +
@@ -218,7 +221,7 @@ begin
   AssertEquals(3, Build.Optimization);
   AssertEquals('-Sic', Build.FpcArgs[0]);
 
-  AssertEquals(3, Length(Parsed.Base.Dependencies));
+  AssertEquals(4, Length(Parsed.Base.Dependencies));
   Dep := FindDependency(Parsed.Base.Dependencies, 'core');
   AssertTrue(Dep.Kind = dskGitRepo);
   AssertEquals('^1.2.0', Dep.VersionSpec);
@@ -229,6 +232,9 @@ begin
   AssertEquals('https://github.com/acme/mono', Dep.Url);
   AssertEquals('main', Dep.Branch);
   AssertEquals('pkgs/sub', Dep.Subpath);
+  Dep := FindDependency(Parsed.Base.Dependencies, 'legacy');
+  AssertEquals('https://github.com/acme/legacy', Dep.Url);
+  AssertEquals('2.4-stable', Dep.Tag);
 
   AssertEquals(1, Length(Parsed.Profiles));
   AssertEquals('release', Parsed.Profiles[0].Name);

@@ -35,6 +35,7 @@ type
     Url: string;
     Version: string;
     Branch: string;
+    Tag: string;
     Rev: string;
     Integrity: string;
     CacheDir: string;
@@ -479,8 +480,12 @@ class function TGitRepoSource.CompactSpec(const Dep: TDependencySpec): string;
 begin
   if Dep.Rev <> '' then
     Result := Dep.Url + '@' + Dep.Rev
+  else if Dep.Ref <> '' then
+    Result := Dep.Url + '@' + Dep.Ref
   else if Dep.Branch <> '' then
     Result := Dep.Url + '@' + Dep.Branch
+  else if Dep.Tag <> '' then
+    Result := ''
   else
     Result := Dep.Url + '@' + Dep.VersionSpec;
 end;
@@ -516,6 +521,7 @@ begin
   Lock.Subpath := Edge.Dep.Subpath;
   Lock.Version := Selection.Version;
   Lock.Branch := Selection.Branch;
+  Lock.Tag := Selection.Tag;
   Lock.Rev := Selection.Rev;
   Lock.Integrity := Selection.Integrity;
   Graph.RecordLock(Lock);

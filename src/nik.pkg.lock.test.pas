@@ -21,6 +21,7 @@ type
     procedure TestToolchainPinsRoundTrip;
     procedure TestToolchainPinsAreValidated;
     procedure TestMergeSdkPinKeepsOtherTargets;
+    procedure TestTagFieldRoundTripsAndIsValidated;
   end;
 
 implementation
@@ -475,6 +476,49 @@ begin
   AssertFalse('truncated buffer rejected', TryParseWindowsReparseTarget(@Buf[0], 10, Target));
   Buf := BuildReparseBuffer($12345678, True, 0, 'a.pas', 'a.pas');
   AssertFalse('unknown tag rejected', TryParseWindowsReparseTarget(@Buf[0], Length(Buf), Target));
+end;
+
+procedure TPkgLockTests.TestTagFieldRoundTripsAndIsValidated;
+var
+  Dir, Text, Msg: string;
+  Pkgs: TLockedPackageArray;
+  Loaded: TLockFile;
+begin
+  Dir := UniqueTempDir('nik-unit-lock-tag');
+  EnsureDirExists(Dir);
+  try
+    SetLength(Pkgs, 1);
+    Pkgs[0] := Default(TLockedPackage);
+    Pkgs[0].Id := 'https://github.com/synopse/mormot2';
+    Pkgs[0].Kind := lpkGit;
+    Pkgs[0].Url := 'https://github.com/synopse/mORMot2';
+    Pkgs[0].Tag := '2.4-stable';
+    Pkgs[0].Rev := StringOfChar('a', 40);
+    Pkgs[0].Integrity := 'sha256-' + StringOfChar('b', 64);
+
+    Text := FormatLockFileText(Pkgs, nil);
+    AssertTrue('tag field written: ' + Text, Pos('    tag: 2.4-stable' + #10, Text) > 0);
+    WriteFileTextUtf8(JoinPath(Dir, NIK_LOCK_FILENAME), Text);
+
+    Loaded := LoadLockFile(Dir);
+    AssertEquals(1, Length(Loaded.Packages));
+    AssertEquals('2.4-stable', Loaded.Packages[0].Tag);
+    AssertTrue('loaded lock matches written tag entry', LockedPackageSetsMatch(Loaded.Packages, Pkgs));
+
+    WriteFileTextUtf8(JoinPath(Dir, NIK_LOCK_FILENAME),
+      'lockVersion: 1'#10 +
+      'packages:'#10 +
+      '  - id: https://example.com/lib'#10 +
+      '    kind: git'#10 +
+      '    url: https://example.com/lib'#10 +
+      '    tag: a..b'#10 +
+      '    rev: ' + StringOfChar('a', 40) + #10 +
+      '    integrity: sha256-' + StringOfChar('b', 64) + #10);
+    Msg := LoadLockError(Dir);
+    AssertTrue('invalid tag rejected: ' + Msg, Pos('Invalid ''tag''', Msg) > 0);
+  finally
+    DeleteDirectoryRecursive(Dir);
+  end;
 end;
 
 initialization

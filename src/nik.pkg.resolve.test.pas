@@ -29,6 +29,8 @@ type
     procedure TestUpdateRefreshesArchiveUrl;
     procedure TestRepositoryOfPathDependencyIsNoOverride;
     procedure TestVersionLikeBranchSuggestsConstraint;
+    procedure TestExactTagResolvesAnnotatedAndLightweight;
+    procedure TestExactTagHintsAndConflicts;
   end;
 
 implementation
@@ -502,8 +504,240 @@ begin
     on E: ENikError do
       Msg := E.Message;
   end;
-  AssertTrue('fetch fails: ' + Msg, Pos('has no branch ''v1.2''', Msg) > 0);
+  AssertTrue('fetch fails: ' + Msg, Pos('has no branch or tag ''v1.2''', Msg) > 0);
   AssertTrue('the error suggests a version constraint: ' + Msg, Pos('^1.2.0', Msg) > 0);
+end;
+
+procedure TPkgResolveTests.TestExactTagResolvesAnnotatedAndLightweight;
+var
+  Repo, Dir, FirstCommit, SecondCommit: string;
+  RepoUrl: string;
+  Lock: TLockFile;
+  Parsed: TParsedManifest;
+  Opts: TPackageResolveOptions;
+begin
+  Repo := NewRepo('nonsemver');
+  WritePackage(Repo, 'nonsemver', '');
+  WriteFileTextUtf8(JoinPath(Repo, 'lib.pas'), 'unit lib; interface implementation end. // v1');
+  RunGit(Repo, ['add', '.']);
+  RunGit(Repo, ['commit', '-q', '-m', 'First']);
+  FirstCommit := Trim(RunGit(Repo, ['rev-parse', 'HEAD']));
+  RunGit(Repo, ['tag', 'light-rel']);
+
+  WriteFileTextUtf8(JoinPath(Repo, 'lib.pas'), 'unit lib; interface implementation end. // v2');
+  RunGit(Repo, ['add', '.']);
+  RunGit(Repo, ['commit', '-q', '-m', 'Second']);
+  SecondCommit := Trim(RunGit(Repo, ['rev-parse', 'HEAD']));
+  RunGit(Repo, ['tag', '-a', '2.4-stable', '-m', 'Release 2.4']);
+  RepoUrl := FileUrl(Repo);
+
+  // 1. Annotated non-SemVer tag resolves to its peeled commit and records tag: in nik.lock
+  Dir := NewProjectDir('tag-annotated',
+    'package:' + LineEnding +
+    '  name: tag-annotated' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    nonsemver:' + LineEnding +
+    '      url: ' + RepoUrl + LineEnding +
+    '      tag: 2.4-stable' + LineEnding);
+  AssertTrue('initial fetch writes nik.lock', Fetch(Dir, False, '', False));
+  Lock := LoadLockFile(Dir);
+  AssertEquals(1, Length(Lock.Packages));
+  AssertEquals('2.4-stable', Lock.Packages[0].Tag);
+  AssertEquals('', Lock.Packages[0].Version);
+  AssertEquals('', Lock.Packages[0].Branch);
+  AssertEquals('peeled annotated tag commit', SecondCommit, Lock.Packages[0].Rev);
+
+  // 2. Locked & offline reuse succeed
+  AssertFalse('second fetch keeps lock', Fetch(Dir, False, '', False));
+  AssertFalse('locked fetch succeeds', Fetch(Dir, True, '', False));
+  Parsed := LoadManifestFile(JoinPath(Dir, 'nik.yaml'));
+  Opts := Default(TPackageResolveOptions);
+  Opts.Locked := True;
+  Opts.Offline := True;
+  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'debug', 'x86_64', HostOs, False, False),
+    'x86_64', HostOs, Opts);
+
+  // 3. Changing tag in nik.yaml fails in --locked mode, and unlocked fetch switches to lightweight tag
+  WriteFileTextUtf8(JoinPath(Dir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: tag-annotated' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    nonsemver:' + LineEnding +
+    '      url: ' + RepoUrl + LineEnding +
+    '      tag: light-rel' + LineEnding);
+  try
+    Fetch(Dir, True, '', False);
+    Fail('changed tag must fail with --locked');
+  except
+    on E: ENikError do
+      AssertTrue(Pos('out of sync', E.Message) > 0);
+  end;
+  AssertTrue('unlocked fetch resolves lightweight tag', Fetch(Dir, False, '', False));
+  Lock := LoadLockFile(Dir);
+  AssertEquals('light-rel', Lock.Packages[0].Tag);
+  AssertEquals(FirstCommit, Lock.Packages[0].Rev);
+
+  // 4. Force-moving a tag upstream is picked up by 'nik pkg update'
+  WriteFileTextUtf8(JoinPath(Repo, 'lib.pas'), 'unit lib; interface implementation end. // v3');
+  RunGit(Repo, ['add', '.']);
+  RunGit(Repo, ['commit', '-q', '-m', 'Third']);
+  RunGit(Repo, ['tag', '-f', 'light-rel']);
+  AssertTrue('update moves tag to new commit', Fetch(Dir, False, '', True));
+  Lock := LoadLockFile(Dir);
+  AssertEquals(Trim(RunGit(Repo, ['rev-parse', 'HEAD'])), Lock.Packages[0].Rev);
+end;
+
+procedure TPkgResolveTests.TestExactTagHintsAndConflicts;
+var
+  Dir, Msg, SharedRepo, SharedUrl, BranchSha, TagSha: string;
+  Lock: TLockFile;
+  Parsed: TParsedManifest;
+  Opts: TPackageResolveOptions;
+begin
+  // 1. Compact @2.4-stable resolves directly to tag: 2.4-stable in nik.lock and passes --locked --offline
+  RunGit(JoinPath(JoinPath(GFixtureDir, 'repos'), 'core'), ['tag', '2.4-stable']);
+  Dir := NewProjectDir('compact-ref-tag',
+    'package:' + LineEnding +
+    '  name: compact-ref-tag' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    core: ' + GCoreUrl + '@2.4-stable' + LineEnding);
+  AssertTrue('compact @tag writes nik.lock', Fetch(Dir, False, '', False));
+  Lock := LoadLockFile(Dir);
+  AssertEquals('2.4-stable', Lock.Packages[0].Tag);
+  AssertEquals('', Lock.Packages[0].Branch);
+  AssertFalse('locked fetch succeeds', Fetch(Dir, True, '', False));
+  Parsed := LoadManifestFile(JoinPath(Dir, 'nik.yaml'));
+  Opts := Default(TPackageResolveOptions);
+  Opts.Locked := True;
+  Opts.Offline := True;
+  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'debug', 'x86_64', HostOs, False, False),
+    'x86_64', HostOs, Opts);
+
+  // 2. Compact @main resolves directly to branch: main in nik.lock and passes --locked --offline
+  Dir := NewProjectDir('compact-ref-branch',
+    'package:' + LineEnding +
+    '  name: compact-ref-branch' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    core: ' + GCoreUrl + '@main' + LineEnding);
+  AssertTrue('compact @branch writes nik.lock', Fetch(Dir, False, '', False));
+  Lock := LoadLockFile(Dir);
+  AssertEquals('main', Lock.Packages[0].Branch);
+  AssertEquals('', Lock.Packages[0].Tag);
+  AssertFalse('locked fetch succeeds for compact @branch', Fetch(Dir, True, '', False));
+
+  // 3. Ambiguous ref (both branch and tag share the same name) rejects compact @<ref>,
+  //    while explicit branch: and tag: disambiguate cleanly.
+  SharedRepo := NewRepo('ambig');
+  WritePackage(SharedRepo, 'ambig', '');
+  WriteFileTextUtf8(JoinPath(SharedRepo, 'ambig.pas'), 'unit ambig; interface implementation end. // tag');
+  RunGit(SharedRepo, ['add', '.']);
+  RunGit(SharedRepo, ['commit', '-q', '-m', 'Tag commit']);
+  TagSha := Trim(RunGit(SharedRepo, ['rev-parse', 'HEAD']));
+  RunGit(SharedRepo, ['tag', 'shared-ref']);
+  RunGit(SharedRepo, ['checkout', '-q', '-b', 'shared-ref']);
+  WriteFileTextUtf8(JoinPath(SharedRepo, 'ambig.pas'), 'unit ambig; interface implementation end. // branch');
+  RunGit(SharedRepo, ['add', '.']);
+  RunGit(SharedRepo, ['commit', '-q', '-m', 'Branch commit']);
+  BranchSha := Trim(RunGit(SharedRepo, ['rev-parse', 'HEAD']));
+  RunGit(SharedRepo, ['checkout', '-q', 'main']);
+  SharedUrl := FileUrl(SharedRepo);
+
+  Dir := NewProjectDir('ambig-compact',
+    'package:' + LineEnding +
+    '  name: ambig-compact' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    ambig: ' + SharedUrl + '@shared-ref' + LineEnding);
+  Msg := '';
+  try
+    Fetch(Dir, False, '', False);
+    Fail('ambiguous compact @shared-ref must fail');
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  AssertTrue('reports ambiguity: ' + Msg, Pos('matches both a branch and a tag', Msg) > 0);
+
+  Dir := NewProjectDir('ambig-explicit-branch',
+    'package:' + LineEnding +
+    '  name: ambig-explicit-branch' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    ambig:' + LineEnding +
+    '      url: ' + SharedUrl + LineEnding +
+    '      branch: shared-ref' + LineEnding);
+  Fetch(Dir, False, '', False);
+  Lock := LoadLockFile(Dir);
+  AssertEquals('shared-ref', Lock.Packages[0].Branch);
+  AssertEquals(BranchSha, Lock.Packages[0].Rev);
+
+  Dir := NewProjectDir('ambig-explicit-tag',
+    'package:' + LineEnding +
+    '  name: ambig-explicit-tag' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    ambig:' + LineEnding +
+    '      url: ' + SharedUrl + LineEnding +
+    '      tag: shared-ref' + LineEnding);
+  Fetch(Dir, False, '', False);
+  Lock := LoadLockFile(Dir);
+  AssertEquals('shared-ref', Lock.Packages[0].Tag);
+  AssertEquals(TagSha, Lock.Packages[0].Rev);
+
+  // 4. Explicit branch: 2.4-stable when only a tag exists hints at tag:
+  WriteFileTextUtf8(JoinPath(Dir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: tag-as-branch' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    core:' + LineEnding +
+    '      url: ' + GCoreUrl + LineEnding +
+    '      branch: 2.4-stable' + LineEnding);
+  Msg := '';
+  try
+    Fetch(Dir, False, '', False);
+    Fail('explicit branch: 2.4-stable must fail when 2.4-stable is only a tag');
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  AssertTrue('hints tag mapping: ' + Msg, Pos('is a tag, not a branch', Msg) > 0);
+  AssertTrue('mentions tag: 2.4-stable: ' + Msg, Pos('tag: 2.4-stable', Msg) > 0);
+
+  // 5. Explicit tag: main when main is only a branch hints that it is a branch
+  WriteFileTextUtf8(JoinPath(Dir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: tag-as-branch' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    core:' + LineEnding +
+    '      url: ' + GCoreUrl + LineEnding +
+    '      tag: main' + LineEnding);
+  Msg := '';
+  try
+    Fetch(Dir, False, '', False);
+    Fail('tag: main must fail when main is only a branch');
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  AssertTrue('hints branch: ' + Msg, Pos('is a branch, not a tag', Msg) > 0);
+
+  // 6. Conflicting tags fail cleanly
+  WriteFileTextUtf8(JoinPath(Dir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: tag-as-branch' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    a:' + LineEnding +
+    '      url: ' + GCoreUrl + LineEnding +
+    '      tag: 2.4-stable' + LineEnding +
+    '    b:' + LineEnding +
+    '      url: ' + GCoreUrl + LineEnding +
+    '      tag: v1.0.0' + LineEnding);
+  Msg := '';
+  try
+    Fetch(Dir, False, '', False);
+    Fail('conflicting tags must fail');
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  AssertTrue('reports conflicting tags: ' + Msg, Pos('Conflicting tags', Msg) > 0);
 end;
 
 initialization

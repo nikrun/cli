@@ -1214,6 +1214,10 @@ begin
             Result := Result + #10;
           if Lock.Packages[I].Version <> '' then
             Result := Result + '- **Locked (`nik.lock`):** `' + Lock.Packages[I].Version + '`'
+          else if Lock.Packages[I].Tag <> '' then
+            Result := Result + '- **Locked (`nik.lock`):** `tag: ' + Lock.Packages[I].Tag + '`'
+          else if Lock.Packages[I].Branch <> '' then
+            Result := Result + '- **Locked (`nik.lock`):** `branch: ' + Lock.Packages[I].Branch + '`'
           else
             Result := Result + '- **Locked (`nik.lock`):**';
           if Lock.Packages[I].Rev <> '' then
@@ -1505,7 +1509,7 @@ begin
       Result.Markdown :=
         '**`' + Ctx.TokenText + '`** — *dependency alias*' + #10#10 +
         'Local dependency identifier in `nik.yaml`. Maps to a `./` / `../` local path/archive, ' +
-        'a `https://...@<semver|commit|branch>` Git repository, or a `{ url, version, rev, path, subpath }` mapping.';
+        'a `https://...@<semver|commit|branch|tag>` Git repository, or a `{ url, version, rev, branch, tag, path, subpath }` mapping.';
       DynamicExtra := DescribeDependencyLockStatus(AManifestPath, Ctx.TokenText, Ctx.InlineScalarValue, ADoc, APos.Line);
       if DynamicExtra <> '' then
         Result.Markdown := Result.Markdown + #10#10 + DynamicExtra;

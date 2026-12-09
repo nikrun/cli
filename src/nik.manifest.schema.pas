@@ -91,8 +91,8 @@ const
     'warnings',
     'optimization', 'smartLink', 'stripSymbols', 'linkLibraries', 'linkerArgs', 'fpcArgs');
   WarningsKeys: array[0..3] of string = ('asErrors', 'hints', 'notes', 'suppress');
-  DependencyKeys: array[0..8] of string = (
-    'path', 'url', 'version', 'rev', 'branch', 'subpath', 'sha256', 'unitPaths', 'includePaths');
+  DependencyKeys: array[0..9] of string = (
+    'path', 'url', 'version', 'rev', 'branch', 'tag', 'subpath', 'sha256', 'unitPaths', 'includePaths');
   TargetKeys: array[0..13] of string = (
     'unix', 'windows', 'win64', 'linux', 'darwin', 'macos',
     'x86_64', 'aarch64',
@@ -247,7 +247,7 @@ begin
     'Declarative compiler and linker configuration translated deterministically into `ppc*` arguments.'));
   AppendKeySpec(Result, MakeKeySpec('dependencies', mvkMapping, 'mapping', '', '',
     'Local path/archive and remote Git/archive package dependencies.',
-    'Maps local dependency aliases to `./` / `../` local paths or `https://...@<semver|commit|branch>` remote packages. Resolved via MVS and locked in `nik.lock`.'));
+    'Maps local dependency aliases to `./` / `../` local paths or `https://...@<semver|commit|branch|tag>` remote packages. Resolved via MVS and locked in `nik.lock`.'));
   AppendKeySpec(Result, MakeKeySpec('windows', mvkMapping, 'mapping', '', '',
     'Icon, version information and application manifest of the Windows binary.',
     'Embedded into the `.exe` or `.dll` as a Windows resource when targeting `win64` (linked through the generated unit `nikmanifest`). Not available on `package`.'));
@@ -420,16 +420,19 @@ begin
     'Points to a local package directory or `.zip`/`.tar.gz` archive. When combined with `url`, overrides that remote URL locally across the entire dependency graph.'));
   AppendKeySpec(Result, MakeKeySpec('url', mvkScalar, 'string (URL)', '', '',
     'Remote Git repository root URL or direct archive URL.',
-    'Canonical `https://` / `ssh://` Git repository URL (paired with `version`, `rev`, or `branch`) or direct `.zip`/`.tar.gz`/`.tgz` URL.'));
+    'Canonical `https://` / `ssh://` Git repository URL (paired with `version`, `rev`, `branch`, or `tag`) or direct `.zip`/`.tar.gz`/`.tgz` URL.'));
   AppendKeySpec(Result, MakeKeySpec('version', mvkScalar, 'string (SemVer constraint)', '', '',
     'SemVer constraint for Git tag resolution (e.g. `^0.2.0`, `~1.4.0`, `1.2.3`).',
-    'Resolved deterministically via Minimal Version Selection (MVS) and pinned in `nik.lock`. Mutually exclusive with `rev` and `branch`.'));
+    'Resolved deterministically via Minimal Version Selection (MVS) and pinned in `nik.lock`. Mutually exclusive with `rev`, `branch`, and `tag`.'));
   AppendKeySpec(Result, MakeKeySpec('rev', mvkScalar, 'string (commit SHA)', '', '',
     'Exact Git commit hash (7..40 hex characters).',
-    'Pins an immutable Git commit hash. Mutually exclusive with `version` and `branch`.'));
+    'Pins an immutable Git commit hash. Mutually exclusive with `version`, `branch`, and `tag`.'));
   AppendKeySpec(Result, MakeKeySpec('branch', mvkScalar, 'string (branch name)', '', '',
     'Tracks a Git branch (e.g. `main`).',
-    '`nik.lock` pins the branch to the commit it resolved to; `nik pkg update` advances it. Mutually exclusive with `version` and `rev`.'));
+    '`nik.lock` pins the branch to the commit it resolved to; `nik pkg update` advances it. Mutually exclusive with `version`, `rev`, and `tag`.'));
+  AppendKeySpec(Result, MakeKeySpec('tag', mvkScalar, 'string (tag name)', '', '',
+    'Pins an exact Git tag (e.g. `2.4-stable`).',
+    'Resolves `refs/tags/<tag>` without SemVer/MVS comparison and pins the commit in `nik.lock`. Mutually exclusive with `version`, `rev`, and `branch`.'));
   AppendKeySpec(Result, MakeKeySpec('subpath', mvkScalar, 'string (relative dir)', '', '',
     'Relative subdirectory inside a multi-package repository or archive.',
     'Selects a nested package folder inside a monorepo or archive (e.g. `lsp-protocol`).'));

@@ -32,6 +32,8 @@ type
     RawSpec: string;
     RevPin: string;
     Branch: string;
+    Tag: string;
+    Ref: string;
     Chain: string;
   end;
   TConstraintOriginArray = array of TConstraintOrigin;
@@ -45,6 +47,7 @@ type
     HasChosen: Boolean;
     ChosenVersion: string;
     ChosenBranch: string;
+    ChosenTag: string;
     ChosenRev40: string;
     ChosenIntegrity: string;
     ChosenCacheDir: string;
@@ -358,6 +361,8 @@ begin
     if (AReq.Origins[I].RawSpec = ADep.VersionSpec) and
        (AReq.Origins[I].RevPin = ADep.Rev) and
        (AReq.Origins[I].Branch = ADep.Branch) and
+       (AReq.Origins[I].Tag = ADep.Tag) and
+       (AReq.Origins[I].Ref = ADep.Ref) and
        (AReq.Origins[I].Chain = AChain) then
       Exit(False);
 
@@ -370,6 +375,10 @@ begin
     AReq.Origins[N].RevPin := ADep.Rev
   else if ADep.Branch <> '' then
     AReq.Origins[N].Branch := ADep.Branch
+  else if ADep.Tag <> '' then
+    AReq.Origins[N].Tag := ADep.Tag
+  else if ADep.Ref <> '' then
+    AReq.Origins[N].Ref := ADep.Ref
   else
   begin
     if not TryParseSemVerConstraint(ADep.VersionSpec, ParsedCon, ErrMsg) then
@@ -394,6 +403,10 @@ begin
       Piece := Format('@%s (required by %s)', [AOrigins[I].RevPin, AOrigins[I].Chain])
     else if AOrigins[I].Branch <> '' then
       Piece := Format('@%s [branch] (required by %s)', [AOrigins[I].Branch, AOrigins[I].Chain])
+    else if AOrigins[I].Tag <> '' then
+      Piece := Format('tag:%s (required by %s)', [AOrigins[I].Tag, AOrigins[I].Chain])
+    else if AOrigins[I].Ref <> '' then
+      Piece := Format('@%s (required by %s)', [AOrigins[I].Ref, AOrigins[I].Chain])
     else
       Piece := Format('%s (required by %s)', [AOrigins[I].RawSpec, AOrigins[I].Chain]);
     if Result <> '' then
@@ -403,19 +416,26 @@ begin
 end;
 
 function SelectionSatisfiesAllOrigins(const AReq: TAccumulatedGitReq;
-  const AVerStr, ABranch, ARev40: string): Boolean;
+  const AVerStr, ABranch, ATag, ARev40: string): Boolean;
 var
   I: Integer;
   ParsedVer: TSemVer;
-  HasVer, HasBranchOrigin: Boolean;
+  HasVer, HasBranchOrRef, HasTagOrRef: Boolean;
 begin
   HasVer := (AVerStr <> '') and TryParseSemVer(AVerStr, ParsedVer, True);
-  HasBranchOrigin := False;
+  HasBranchOrRef := False;
+  HasTagOrRef := False;
   for I := 0 to High(AReq.Origins) do
-    if AReq.Origins[I].Branch <> '' then
-      HasBranchOrigin := True;
-  if (ABranch <> '') and (not HasBranchOrigin) then
+  begin
+    if (AReq.Origins[I].Branch <> '') or (AReq.Origins[I].Ref <> '') then
+      HasBranchOrRef := True;
+    if (AReq.Origins[I].Tag <> '') or (AReq.Origins[I].Ref <> '') then
+      HasTagOrRef := True;
+  end;
+  if (ABranch <> '') and (not HasBranchOrRef) then
     Exit(False); // lock entry tracked a branch the manifest no longer asks for
+  if (ATag <> '') and (not HasTagOrRef) then
+    Exit(False); // lock entry tracked an exact tag the manifest no longer asks for
   for I := 0 to High(AReq.Origins) do
   begin
     if AReq.Origins[I].RevPin <> '' then
@@ -426,6 +446,17 @@ begin
     else if AReq.Origins[I].Branch <> '' then
     begin
       if not SameText(ABranch, AReq.Origins[I].Branch) then
+        Exit(False);
+    end
+    else if AReq.Origins[I].Tag <> '' then
+    begin
+      if ATag <> AReq.Origins[I].Tag then
+        Exit(False);
+    end
+    else if AReq.Origins[I].Ref <> '' then
+    begin
+      if not (((ABranch <> '') and SameText(ABranch, AReq.Origins[I].Ref)) or
+              ((ATag <> '') and (ATag = AReq.Origins[I].Ref))) then
         Exit(False);
     end
     else if AReq.Origins[I].HasSemVer then
@@ -485,7 +516,7 @@ begin
   for I := 0 to High(ALock) do
   begin
     if (ALock[I].Id <> AReq.PkgId) or (ALock[I].Kind <> lpkGit) or
-       (not SelectionSatisfiesAllOrigins(AReq, ALock[I].Version, ALock[I].Branch, ALock[I].Rev)) then
+       (not SelectionSatisfiesAllOrigins(AReq, ALock[I].Version, ALock[I].Branch, ALock[I].Tag, ALock[I].Rev)) then
       Continue;
     if Result and
        not (TryParseSemVer(ALock[I].Version, NewVer, True) and TryParseSemVer(AEntry.Version, BestVer, True) and
@@ -496,15 +527,33 @@ begin
   end;
 end;
 
+procedure CacheResolvedGitCommit(Session: TResolveSession; var Req: TAccumulatedGitReq;
+  const CommitSpec, ChosenVersion, ChosenBranch, ChosenTag: string);
+var
+  SameRevEntry: TLockedPackage;
+  ExpectedIntegrity: string;
+begin
+  ExpectedIntegrity := '';
+  if FindLockedGitRev(Session.LockView, Req.PkgId, CommitSpec, SameRevEntry) then
+    ExpectedIntegrity := SameRevEntry.Integrity;
+  EnsureGitPackageCached(Req.NormUrl, CommitSpec, ExpectedIntegrity,
+    Req.ChosenRev40, Req.ChosenCacheDir, Req.ChosenIntegrity);
+  Req.ChosenVersion := ChosenVersion;
+  Req.ChosenBranch := ChosenBranch;
+  Req.ChosenTag := ChosenTag;
+  Req.HasChosen := True;
+end;
+
 function ResolveGitRequirement(var AReq: TAccumulatedGitReq;
   Session: TResolveSession;
   const AOptions: TPackageResolveOptions;
   var AMissingList: TStringArray): Boolean;
 var
   I: Integer;
-  PinnedPrefix, PinnedBranch, CandidateCommit, ExpectedIntegrity: string;
+  PinnedPrefix, PinnedBranch, PinnedTag, PinnedRef: string;
+  BranchCommit, TagCommit, CandidateCommit, HintText: string;
   Constraints: TSemVerConstraintArray;
-  LockedEntry, SameRevEntry: TLockedPackage;
+  LockedEntry: TLockedPackage;
   HasLock, Updating: Boolean;
   RepoInfo: TGitRepoInspection;
   TagVers: TSemVerArray;
@@ -514,6 +563,8 @@ begin
   Result := False;
   PinnedPrefix := '';
   PinnedBranch := '';
+  PinnedTag := '';
+  PinnedRef := '';
   Constraints := nil;
 
   // Validate compatibility of accumulated rev pins & collect SemVer constraints
@@ -538,12 +589,57 @@ begin
           [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
       PinnedBranch := AReq.Origins[I].Branch;
     end
+    else if AReq.Origins[I].Tag <> '' then
+    begin
+      if (PinnedTag <> '') and (PinnedTag <> AReq.Origins[I].Tag) then
+        raise ENikError.CreateFmt('Conflicting tags for ''%s'': %s',
+          [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
+      PinnedTag := AReq.Origins[I].Tag;
+    end
+    else if AReq.Origins[I].Ref <> '' then
+    begin
+      if (PinnedRef <> '') and (PinnedRef <> AReq.Origins[I].Ref) then
+        raise ENikError.CreateFmt('Conflicting refs for ''%s'': %s',
+          [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
+      PinnedRef := AReq.Origins[I].Ref;
+    end
     else if AReq.Origins[I].HasSemVer then
     begin
       SetLength(Constraints, Length(Constraints) + 1);
       Constraints[High(Constraints)] := AReq.Origins[I].Constraint;
     end;
   end;
+
+  if PinnedRef <> '' then
+  begin
+    if PinnedBranch <> '' then
+    begin
+      if PinnedRef = PinnedBranch then
+        PinnedRef := ''
+      else
+        raise ENikError.CreateFmt(
+          'Conflicting branch and ref requirements for ''%s'': %s',
+          [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
+    end;
+    if PinnedTag <> '' then
+    begin
+      if PinnedRef = PinnedTag then
+        PinnedRef := ''
+      else
+        raise ENikError.CreateFmt(
+          'Conflicting tag and ref requirements for ''%s'': %s',
+          [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
+    end;
+    if (PinnedPrefix <> '') or (Length(Constraints) > 0) then
+      raise ENikError.CreateFmt(
+        'Conflicting ref and commit/SemVer requirements for ''%s'': %s',
+        [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
+  end;
+
+  if (PinnedTag <> '') and ((PinnedBranch <> '') or (PinnedPrefix <> '') or (Length(Constraints) > 0)) then
+    raise ENikError.CreateFmt(
+      'Conflicting tag and branch/commit/SemVer requirements for ''%s'': %s',
+      [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
 
   if (PinnedBranch <> '') and ((PinnedPrefix <> '') or (Length(Constraints) > 0)) then
     raise ENikError.CreateFmt(
@@ -572,6 +668,7 @@ begin
             [AReq.PkgId, LockedEntry.Integrity, AReq.ChosenIntegrity]);
         AReq.ChosenVersion := LockedEntry.Version;
         AReq.ChosenBranch := LockedEntry.Branch;
+        AReq.ChosenTag := LockedEntry.Tag;
         AReq.HasChosen := True;
         Exit(True);
       end;
@@ -591,6 +688,7 @@ begin
       AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity);
     AReq.ChosenVersion := LockedEntry.Version;
     AReq.ChosenBranch := LockedEntry.Branch;
+    AReq.ChosenTag := LockedEntry.Tag;
     AReq.HasChosen := True;
     Exit(True);
   end;
@@ -624,19 +722,12 @@ begin
       [AReq.DisplayName, AReq.PkgId]);
   end;
 
-  // 3. Online resolution: commit pin vs. SemVer tag resolution
-  ExpectedIntegrity := '';
+  // 3. Online resolution: commit pin vs. branch/tag vs. SemVer tag resolution
   if PinnedPrefix <> '' then
   begin
     // A pin names an immutable commit: when nik.lock already records that commit, the tree must still
     // hash to the recorded integrity, otherwise `nik pkg update` would silently overwrite it.
-    if FindLockedGitRev(Session.LockView, AReq.PkgId, PinnedPrefix, SameRevEntry) then
-      ExpectedIntegrity := SameRevEntry.Integrity;
-    EnsureGitPackageCached(AReq.NormUrl, PinnedPrefix, ExpectedIntegrity,
-      AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity);
-    AReq.ChosenVersion := '';
-    AReq.ChosenBranch := '';
-    AReq.HasChosen := True;
+    CacheResolvedGitCommit(Session, AReq, PinnedPrefix, '', '', '');
     Exit(True);
   end;
 
@@ -653,17 +744,80 @@ begin
         Break;
       end;
     if CandidateCommit = '' then
+    begin
+      HintText := '';
+      for I := 0 to High(RepoInfo.Refs) do
+        if RepoInfo.Refs[I].IsTag and (RepoInfo.Refs[I].ShortName = PinnedBranch) then
+        begin
+          HintText := Format(' ''%s'' is a tag, not a branch. Use the mapping form with ''tag: %s''.',
+            [PinnedBranch, PinnedBranch]);
+          Break;
+        end;
+      if HintText = '' then
+        HintText := VersionLikeBranchHint(PinnedBranch);
       raise ENikError.CreateFmt(
         'Repository ''%s'' has no branch ''%s'' (run ''nik pkg info %s'' to list branches).%s',
-        [AReq.NormUrl, PinnedBranch, AReq.NormUrl, VersionLikeBranchHint(PinnedBranch)]);
-    if FindLockedGitRev(Session.LockView, AReq.PkgId, CandidateCommit, SameRevEntry) then
-      ExpectedIntegrity := SameRevEntry.Integrity;
-    EnsureGitPackageCached(AReq.NormUrl, CandidateCommit, ExpectedIntegrity,
-      AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity);
-    AReq.ChosenVersion := '';
-    AReq.ChosenBranch := PinnedBranch;
-    AReq.HasChosen := True;
+        [AReq.NormUrl, PinnedBranch, AReq.NormUrl, HintText]);
+    end;
+    CacheResolvedGitCommit(Session, AReq, CandidateCommit, '', PinnedBranch, '');
     Exit(True);
+  end;
+
+  if PinnedTag <> '' then
+  begin
+    CandidateCommit := '';
+    for I := 0 to High(RepoInfo.Refs) do
+      if RepoInfo.Refs[I].IsTag and (RepoInfo.Refs[I].ShortName = PinnedTag) then
+      begin
+        CandidateCommit := RepoInfo.Refs[I].CommitSha;
+        Break;
+      end;
+    if CandidateCommit = '' then
+    begin
+      HintText := '';
+      for I := 0 to High(RepoInfo.Refs) do
+        if RepoInfo.Refs[I].IsBranch and (RepoInfo.Refs[I].ShortName = PinnedTag) then
+        begin
+          HintText := Format(' ''%s'' is a branch, not a tag.', [PinnedTag]);
+          Break;
+        end;
+      raise ENikError.CreateFmt(
+        'Repository ''%s'' has no tag ''%s'' (run ''nik pkg info %s'' to list tags).%s',
+        [AReq.NormUrl, PinnedTag, AReq.NormUrl, HintText]);
+    end;
+    CacheResolvedGitCommit(Session, AReq, CandidateCommit, '', '', PinnedTag);
+    Exit(True);
+  end;
+
+  if PinnedRef <> '' then
+  begin
+    // Compact @<ref> accepts either a branch or an exact tag, and rejects ambiguity if both exist.
+    BranchCommit := '';
+    TagCommit := '';
+    for I := 0 to High(RepoInfo.Refs) do
+    begin
+      if RepoInfo.Refs[I].IsBranch and (RepoInfo.Refs[I].ShortName = PinnedRef) then
+        BranchCommit := RepoInfo.Refs[I].CommitSha;
+      if RepoInfo.Refs[I].IsTag and (RepoInfo.Refs[I].ShortName = PinnedRef) then
+        TagCommit := RepoInfo.Refs[I].CommitSha;
+    end;
+    if (BranchCommit <> '') and (TagCommit <> '') then
+      raise ENikError.CreateFmt(
+        'Ref ''%s'' in ''%s'' matches both a branch and a tag. Use the mapping form with ''branch: %s'' or ''tag: %s'' to disambiguate.',
+        [PinnedRef, AReq.NormUrl, PinnedRef, PinnedRef]);
+    if BranchCommit <> '' then
+    begin
+      CacheResolvedGitCommit(Session, AReq, BranchCommit, '', PinnedRef, '');
+      Exit(True);
+    end;
+    if TagCommit <> '' then
+    begin
+      CacheResolvedGitCommit(Session, AReq, TagCommit, '', '', PinnedRef);
+      Exit(True);
+    end;
+    raise ENikError.CreateFmt(
+      'Repository ''%s'' has no branch or tag ''%s'' (run ''nik pkg info %s'' to list tags and branches).%s',
+      [AReq.NormUrl, PinnedRef, AReq.NormUrl, VersionLikeBranchHint(PinnedRef)]);
   end;
 
   TagVers := nil;
@@ -715,14 +869,7 @@ begin
     raise ENikError.CreateFmt('Internal error: failed to locate commit SHA for tag %s in %s.',
       [ChosenVer.RawTag, AReq.NormUrl]);
 
-  if FindLockedGitRev(Session.LockView, AReq.PkgId, CandidateCommit, SameRevEntry) then
-    ExpectedIntegrity := SameRevEntry.Integrity;
-
-  EnsureGitPackageCached(AReq.NormUrl, CandidateCommit, ExpectedIntegrity,
-    AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity);
-  AReq.ChosenVersion := FormatSemVer(ChosenVer);
-  AReq.ChosenBranch := '';
-  AReq.HasChosen := True;
+  CacheResolvedGitCommit(Session, AReq, CandidateCommit, FormatSemVer(ChosenVer), '', '');
   Result := True;
 end;
 
@@ -990,7 +1137,7 @@ begin
   PrevRev := FGitTable[Idx].ChosenRev40;
   if (not WasChosen) or
      (not SelectionSatisfiesAllOrigins(FGitTable[Idx], FGitTable[Idx].ChosenVersion,
-            FGitTable[Idx].ChosenBranch, FGitTable[Idx].ChosenRev40)) then
+            FGitTable[Idx].ChosenBranch, FGitTable[Idx].ChosenTag, FGitTable[Idx].ChosenRev40)) then
   begin
     if not ResolveGitRequirement(FGitTable[Idx], FSession, FOptions, FResult.MissingPackages) then
       Exit(False); // SoftMissingForLsp recorded the missing package
@@ -1008,6 +1155,7 @@ begin
   Selection.Url := FGitTable[Idx].NormUrl;
   Selection.Version := FGitTable[Idx].ChosenVersion;
   Selection.Branch := FGitTable[Idx].ChosenBranch;
+  Selection.Tag := FGitTable[Idx].ChosenTag;
   Selection.Rev := FGitTable[Idx].ChosenRev40;
   Selection.Integrity := FGitTable[Idx].ChosenIntegrity;
   Selection.CacheDir := FGitTable[Idx].ChosenCacheDir;

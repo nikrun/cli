@@ -21,6 +21,8 @@ type
     VersionSpec: string;
     Rev: string;
     Branch: string;
+    Tag: string;
+    Ref: string;
     Subpath: string;
     Sha256: string;
     UnitPaths: TStringArray;

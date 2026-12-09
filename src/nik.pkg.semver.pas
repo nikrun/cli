@@ -35,6 +35,7 @@ type
 function IsHexCommitSpecifier(const ASpec: string): Boolean;
 function NormalizeHexCommit(const ASpec: string): string;
 function IsValidBranchName(const AName: string): Boolean;
+function IsValidTagName(const Name: string): Boolean;
 
 function TryParseSemVer(const ARaw: string; out AVer: TSemVer; AAllowLeadingV: Boolean = True): Boolean;
 function FormatSemVer(const AVer: TSemVer): string;
@@ -92,13 +93,13 @@ begin
   Result := LowerCase(Trim(ASpec));
 end;
 
-function IsValidBranchName(const AName: string): Boolean;
+function IsValidGitRefSegmentName(const Name: string): Boolean;
 var
   S: string;
   I: Integer;
   Ch: Char;
 begin
-  S := Trim(AName);
+  S := Trim(Name);
   // The name reaches `git ls-remote` / `git fetch`: it must never look like an option, a path escape
   // or a revision expression.
   if (S = '') or (S[1] = '-') or (S[1] = '/') or (S[1] = '.') or
@@ -114,6 +115,16 @@ begin
       Exit(False);
   end;
   Result := True;
+end;
+
+function IsValidBranchName(const AName: string): Boolean;
+begin
+  Result := IsValidGitRefSegmentName(AName);
+end;
+
+function IsValidTagName(const Name: string): Boolean;
+begin
+  Result := IsValidGitRefSegmentName(Name);
 end;
 
 function ParseStrictNonNegInt(const S: string; out AVal: Int64): Boolean;

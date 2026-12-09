@@ -24,6 +24,7 @@ type
     Version: TDependencyField;
     Rev: TDependencyField;
     Branch: TDependencyField;
+    Tag: TDependencyField;
     Subpath: TDependencyField;
     Sha256: TDependencyField;
   end;
@@ -118,10 +119,10 @@ begin
       else if TryParseSemVerConstraint(SpecPart, DummyConstraint, ErrMsg) then
         ASpec.VersionSpec := SpecPart
       else if IsValidBranchName(SpecPart) then
-        ASpec.Branch := SpecPart
+        ASpec.Ref := SpecPart
       else
         RaiseManifestError(AManifestPath, ALine,
-          Format('Invalid version, commit or branch specifier ''%s'' for dependency ''%s'' (SemVer such as ^0.1.0, a 7..40 char commit hash, or a branch name).', [SpecPart, AName]));
+          Format('Invalid version, commit, branch or tag specifier ''%s'' for dependency ''%s'' (SemVer such as ^0.1.0, a 7..40 char commit hash, or a branch/tag name).', [SpecPart, AName]));
 
       ASpec.Kind := dskGitRepo;
       Exit;
@@ -140,7 +141,7 @@ begin
       RaiseManifestError(AManifestPath, ALine, ErrMsg);
 
     RaiseManifestError(AManifestPath, ALine,
-      Format('Git dependency ''%s'' URL ''%s'' must include ''@<version>'', ''@<commit>'' or ''@<branch>'' (e.g. %s@^0.1.0), or end in .zip/.tar.gz/.tgz.',
+      Format('Git dependency ''%s'' URL ''%s'' must include ''@<version>'', ''@<commit>'', ''@<branch>'' or ''@<tag>'' (e.g. %s@^0.1.0), or end in .zip/.tar.gz/.tgz.',
         [AName, Raw, ASpec.Url]));
   end;
 
@@ -168,9 +169,10 @@ begin
         Format('Invalid SHA-256 hex digest ''%s'' in ''%s.sha256'' (expected 64 hex characters).', [Fields.Sha256.Value, Context]));
   end;
 
-  if (Ord(Fields.Version.Value <> '') + Ord(Fields.Rev.Value <> '') + Ord(Fields.Branch.Value <> '')) > 1 then
+  if (Ord(Fields.Version.Value <> '') + Ord(Fields.Rev.Value <> '') +
+      Ord(Fields.Branch.Value <> '') + Ord(Fields.Tag.Value <> '')) > 1 then
     RaiseManifestError(ManifestPath, KeyLine,
-      Format('Dependency ''%s'' can specify only one of ''version'', ''rev'' and ''branch''.', [Name]));
+      Format('Dependency ''%s'' can specify only one of ''version'', ''rev'', ''branch'' and ''tag''.', [Name]));
 
   if Fields.Version.Value <> '' then
   begin
@@ -183,7 +185,7 @@ begin
   begin
     if not IsHexCommitSpecifier(Fields.Rev.Value) then
       RaiseManifestError(ManifestPath, Fields.Rev.Line,
-        Format('Invalid commit hash ''%s'' in ''%s.rev''. Use a 7..40 char hex commit hash (or the ''branch'' key to track a branch).',
+        Format('Invalid commit hash ''%s'' in ''%s.rev''. Use a 7..40 char hex commit hash (or the ''branch'' or ''tag'' key).',
           [Fields.Rev.Value, Context]));
     Spec.Rev := NormalizeHexCommit(Fields.Rev.Value);
   end;
@@ -194,6 +196,14 @@ begin
       RaiseManifestError(ManifestPath, Fields.Branch.Line,
         Format('Invalid branch name ''%s'' in ''%s.branch''.', [Fields.Branch.Value, Context]));
     Spec.Branch := Trim(Fields.Branch.Value);
+  end;
+
+  if Fields.Tag.Value <> '' then
+  begin
+    if not IsValidTagName(Fields.Tag.Value) then
+      RaiseManifestError(ManifestPath, Fields.Tag.Line,
+        Format('Invalid tag name ''%s'' in ''%s.tag''.', [Fields.Tag.Value, Context]));
+    Spec.Tag := Trim(Fields.Tag.Value);
   end;
 
   if (Fields.Path.Value = '') and (Fields.Url.Value = '') then
@@ -212,14 +222,14 @@ begin
   begin
     if FindUrlPathAtSeparator(Fields.Url.Value) > 0 then
       RaiseManifestError(ManifestPath, Fields.Url.Line,
-        Format('In mapping form, specify ''version'' or ''rev'' as separate keys instead of ''@...'' inside ''%s.url''.', [Context]));
+        Format('In mapping form, specify ''version'', ''rev'', ''branch'' or ''tag'' as separate keys instead of ''@...'' inside ''%s.url''.', [Context]));
   end;
 
   if (Fields.Path.Value <> '') and (Fields.Url.Value = '') then
   begin
-    if (Spec.VersionSpec <> '') or (Spec.Rev <> '') or (Spec.Branch <> '') then
+    if (Spec.VersionSpec <> '') or (Spec.Rev <> '') or (Spec.Branch <> '') or (Spec.Tag <> '') then
       RaiseManifestError(ManifestPath, KeyLine,
-        Format('Local dependency ''%s'' cannot specify ''version'', ''rev'' or ''branch'' without ''url''.', [Name]));
+        Format('Local dependency ''%s'' cannot specify ''version'', ''rev'', ''branch'' or ''tag'' without ''url''.', [Name]));
 
     if IsSupportedArchivePath(Spec.Path) then
       Spec.Kind := dskLocalArchive
@@ -233,7 +243,8 @@ begin
   end
   else if (Fields.Url.Value <> '') and (Fields.Path.Value = '') then
   begin
-    if IsSupportedArchivePath(Fields.Url.Value) and (Spec.VersionSpec = '') and (Spec.Rev = '') and (Spec.Branch = '') then
+    if IsSupportedArchivePath(Fields.Url.Value) and (Spec.VersionSpec = '') and (Spec.Rev = '') and
+       (Spec.Branch = '') and (Spec.Tag = '') then
     begin
       if not NormalizeRemoteUrlBase(Fields.Url.Value, False, Spec.Url, ErrMsg) then
         RaiseManifestError(ManifestPath, Fields.Url.Line, ErrMsg);
@@ -244,9 +255,9 @@ begin
     begin
       if not NormalizeRemoteUrlBase(Fields.Url.Value, True, Spec.Url, ErrMsg) then
         RaiseManifestError(ManifestPath, Fields.Url.Line, ErrMsg);
-      if (Spec.VersionSpec = '') and (Spec.Rev = '') and (Spec.Branch = '') then
+      if (Spec.VersionSpec = '') and (Spec.Rev = '') and (Spec.Branch = '') and (Spec.Tag = '') then
         RaiseManifestError(ManifestPath, KeyLine,
-          Format('Git dependency ''%s'' with ''url'' must specify ''version'', ''rev'' or ''branch''.', [Name]));
+          Format('Git dependency ''%s'' with ''url'' must specify ''version'', ''rev'', ''branch'' or ''tag''.', [Name]));
       if Spec.Sha256 <> '' then
         RaiseManifestError(ManifestPath, Fields.Sha256.Line,
           Format('''%s.sha256'' is only supported on direct archive dependencies (Git dependencies verify tree integrity via nik.lock).', [Context]));

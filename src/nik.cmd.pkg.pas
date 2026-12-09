@@ -69,23 +69,23 @@ type
   end;
 
   { What 'nik pkg info' reports about a Git repository. TagIndices are the SemVer tags of Info.Refs,
-    newest first. }
+    newest first; OtherTagIndices are non-SemVer tags, sorted descending by name. }
   TPkgInfoReporter = class(TReporter)
   public
-    procedure Inspected(const Info: TGitRepoInspection; const TagIndices: array of Integer;
+    procedure Inspected(const Info: TGitRepoInspection; const TagIndices, OtherTagIndices: array of Integer;
       const SuggestedYaml: string); virtual; abstract;
   end;
 
   TPkgInfoTextReporter = class(TPkgInfoReporter)
   public
-    procedure Inspected(const Info: TGitRepoInspection; const TagIndices: array of Integer;
+    procedure Inspected(const Info: TGitRepoInspection; const TagIndices, OtherTagIndices: array of Integer;
       const SuggestedYaml: string); override;
   end;
 
   TPkgInfoJsonReporter = class(TPkgInfoReporter)
   public
     function IsJson: Boolean; override;
-    procedure Inspected(const Info: TGitRepoInspection; const TagIndices: array of Integer;
+    procedure Inspected(const Info: TGitRepoInspection; const TagIndices, OtherTagIndices: array of Integer;
       const SuggestedYaml: string); override;
   end;
 
@@ -445,11 +445,11 @@ end;
 
 { TPkgInfoTextReporter }
 
-procedure TPkgInfoTextReporter.Inspected(const Info: TGitRepoInspection; const TagIndices: array of Integer;
-  const SuggestedYaml: string);
+procedure TPkgInfoTextReporter.Inspected(const Info: TGitRepoInspection;
+  const TagIndices, OtherTagIndices: array of Integer; const SuggestedYaml: string);
 var
   I, Limit: Integer;
-  Details, Tags: ITable;
+  Details, Tags, OtherTags: ITable;
   Stack: IStack;
 begin
   Stack := NewStack(1);
@@ -490,9 +490,32 @@ begin
       Stack.Add(NewStyledText(Format('... (%d more tags)', [Length(TagIndices) - Limit]),
         ThemeStyle(CurrentTheme, trMuted)));
   end
+  else if Length(OtherTagIndices) > 0 then
+    Stack.Add(NewStyledText('No SemVer tags found; pin a tag (tag: <name>) or commit hash in nik.yaml.',
+      ThemeStyle(CurrentTheme, trWarning)))
   else
     Stack.Add(NewStyledText('No SemVer tags found; pin a commit hash in nik.yaml.',
       ThemeStyle(CurrentTheme, trWarning)));
+
+  if Length(OtherTagIndices) > 0 then
+  begin
+    Limit := Length(OtherTagIndices);
+    if Limit > 15 then
+      Limit := 15;
+    OtherTags := NewTable;
+    OtherTags.AddColumn('TAG', caLeft);
+    OtherTags.AddColumn('COMMIT', caLeft);
+    OtherTags.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
+    OtherTags.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
+    OtherTags.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
+    for I := 0 to Limit - 1 do
+      OtherTags.AddRow([Info.Refs[OtherTagIndices[I]].ShortName,
+        Copy(Info.Refs[OtherTagIndices[I]].CommitSha, 1, 12)]);
+    Stack.Add(OtherTags);
+    if Length(OtherTagIndices) > Limit then
+      Stack.Add(NewStyledText(Format('... (%d more non-SemVer tags)', [Length(OtherTagIndices) - Limit]),
+        ThemeStyle(CurrentTheme, trMuted)));
+  end;
 
   if SuggestedYaml <> '' then
   begin
@@ -509,12 +532,12 @@ begin
   Result := True;
 end;
 
-procedure TPkgInfoJsonReporter.Inspected(const Info: TGitRepoInspection; const TagIndices: array of Integer;
-  const SuggestedYaml: string);
+procedure TPkgInfoJsonReporter.Inspected(const Info: TGitRepoInspection;
+  const TagIndices, OtherTagIndices: array of Integer; const SuggestedYaml: string);
 var
   I: Integer;
   Root, TagObj, BranchObj: TJSONObject;
-  TagsArr, BranchesArr: TJSONArray;
+  TagsArr, OtherTagsArr, BranchesArr: TJSONArray;
 begin
   Root := TJSONObject.Create;
   try
@@ -547,6 +570,16 @@ begin
       TagsArr.Add(TagObj);
     end;
     Root.Add('tags', TagsArr);
+
+    OtherTagsArr := TJSONArray.Create;
+    for I := 0 to High(OtherTagIndices) do
+    begin
+      TagObj := TJSONObject.Create;
+      TagObj.Add('tag', Info.Refs[OtherTagIndices[I]].ShortName);
+      TagObj.Add('rev', Info.Refs[OtherTagIndices[I]].CommitSha);
+      OtherTagsArr.Add(TagObj);
+    end;
+    Root.Add('otherTags', OtherTagsArr);
 
     BranchesArr := TJSONArray.Create;
     for I := 0 to High(Info.Refs) do
@@ -587,18 +620,27 @@ var
   I, J, TmpIdx: Integer;
   NormUrl, ErrMsg, SuggestedName, SuggestedYaml: string;
   Info: TGitRepoInspection;
-  TagIndices: array of Integer;
+  TagIndices, OtherTagIndices: array of Integer;
 begin
   if not NormalizeRemoteUrlBase(Trim(Context.Args[0]), True, NormUrl, ErrMsg) then
     raise ENikError.Create(ErrMsg);
   Info := InspectGitRepository(NormUrl);
 
   TagIndices := nil;
+  OtherTagIndices := nil;
   for I := 0 to High(Info.Refs) do
-    if Info.Refs[I].IsTag and Info.Refs[I].HasSemVer then
+    if Info.Refs[I].IsTag then
     begin
-      SetLength(TagIndices, Length(TagIndices) + 1);
-      TagIndices[High(TagIndices)] := I;
+      if Info.Refs[I].HasSemVer then
+      begin
+        SetLength(TagIndices, Length(TagIndices) + 1);
+        TagIndices[High(TagIndices)] := I;
+      end
+      else
+      begin
+        SetLength(OtherTagIndices, Length(OtherTagIndices) + 1);
+        OtherTagIndices[High(OtherTagIndices)] := I;
+      end;
     end;
 
   // Sort SemVer tags descending (newest first)
@@ -611,6 +653,16 @@ begin
         TagIndices[J] := TmpIdx;
       end;
 
+  // Sort non-SemVer tags descending by name
+  for I := 0 to High(OtherTagIndices) - 1 do
+    for J := I + 1 to High(OtherTagIndices) do
+      if CompareText(Info.Refs[OtherTagIndices[J]].ShortName, Info.Refs[OtherTagIndices[I]].ShortName) > 0 then
+      begin
+        TmpIdx := OtherTagIndices[I];
+        OtherTagIndices[I] := OtherTagIndices[J];
+        OtherTagIndices[J] := TmpIdx;
+      end;
+
   SuggestedName := DeriveSuggestedPkgName(Info.NormalizedUrl, '');
   if Info.HasLatestSemVer then
     SuggestedYaml := Format('%s: %s@^%s', [SuggestedName, Info.NormalizedUrl, FormatSemVer(Info.LatestSemVer)])
@@ -619,7 +671,7 @@ begin
   else
     SuggestedYaml := '';
 
-  (Reporter as TPkgInfoReporter).Inspected(Info, TagIndices, SuggestedYaml);
+  (Reporter as TPkgInfoReporter).Inspected(Info, TagIndices, OtherTagIndices, SuggestedYaml);
   Result := 0;
 end;
 

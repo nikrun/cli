@@ -546,6 +546,7 @@ begin
       ReadDependencyField(ValNode, 'version', DepCtx, AManifestPath, Fields.Version);
       ReadDependencyField(ValNode, 'rev', DepCtx, AManifestPath, Fields.Rev);
       ReadDependencyField(ValNode, 'branch', DepCtx, AManifestPath, Fields.Branch);
+      ReadDependencyField(ValNode, 'tag', DepCtx, AManifestPath, Fields.Tag);
       ReadDependencyField(ValNode, 'subpath', DepCtx, AManifestPath, Fields.Subpath);
       ReadDependencyField(ValNode, 'sha256', DepCtx, AManifestPath, Fields.Sha256);
       ReadOptStrList(ValNode, 'unitPaths', DepCtx, AManifestPath, DummyHas, Spec.UnitPaths);

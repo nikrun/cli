@@ -362,7 +362,8 @@ begin
   SubIndent := DepIndent + '  ';
   for I := 0 to High(ADeps) do
   begin
-    HasExtraFields := (ADeps[I].Subpath <> '') or
+    HasExtraFields := (ADeps[I].Tag <> '') or
+                      (ADeps[I].Subpath <> '') or
                       (ADeps[I].Sha256 <> '') or
                       (Length(ADeps[I].UnitPaths) > 0) or
                       (Length(ADeps[I].IncludePaths) > 0) or
@@ -387,6 +388,8 @@ begin
         ALines.Add(SubIndent + 'rev: ' + FormatYamlScalar(ADeps[I].Rev));
       if ADeps[I].Branch <> '' then
         ALines.Add(SubIndent + 'branch: ' + FormatYamlScalar(ADeps[I].Branch));
+      if ADeps[I].Tag <> '' then
+        ALines.Add(SubIndent + 'tag: ' + FormatYamlScalar(ADeps[I].Tag));
       if ADeps[I].Subpath <> '' then
         ALines.Add(SubIndent + 'subpath: ' + FormatYamlScalar(ADeps[I].Subpath));
       if ADeps[I].Sha256 <> '' then

@@ -454,6 +454,9 @@ begin
       Pkg.Branch := ExpectLockStr(ItemNode, 'branch', LockPath, False);
       if (Pkg.Branch <> '') and (not IsValidBranchName(Pkg.Branch)) then
         raise ENikError.CreateFmt('%s:%d: Invalid ''branch'' in nik.lock entry ''%s''.', [LockPath, ItemNode.Line, Pkg.Id]);
+      Pkg.Tag := ExpectLockStr(ItemNode, 'tag', LockPath, False);
+      if (Pkg.Tag <> '') and (not IsValidTagName(Pkg.Tag)) then
+        raise ENikError.CreateFmt('%s:%d: Invalid ''tag'' in nik.lock entry ''%s''.', [LockPath, ItemNode.Line, Pkg.Id]);
       Pkg.Rev := LowerCase(ExpectLockStr(ItemNode, 'rev', LockPath, False));
       Pkg.Integrity := LowerCase(ExpectLockStr(ItemNode, 'integrity', LockPath, False));
       Pkg.Sha256 := LowerCase(ExpectLockStr(ItemNode, 'sha256', LockPath, False));
@@ -502,6 +505,8 @@ begin
   if Result = 0 then
     Result := CompareAscii(A.Branch, B.Branch);
   if Result = 0 then
+    Result := CompareAscii(A.Tag, B.Tag);
+  if Result = 0 then
     Result := CompareAscii(A.Rev, B.Rev);
   if Result = 0 then
     Result := CompareAscii(A.Sha256, B.Sha256);
@@ -539,6 +544,7 @@ begin
             (A.Subpath = B.Subpath) and
             (A.Version = B.Version) and
             (A.Branch = B.Branch) and
+            (A.Tag = B.Tag) and
             (A.Rev = B.Rev) and
             (A.Integrity = B.Integrity) and
             (A.Sha256 = B.Sha256);
@@ -670,6 +676,8 @@ begin
                 SB.Add('    version: ' + QuoteYamlScalarIfNeeded(P.Version));
               if P.Branch <> '' then
                 SB.Add('    branch: ' + QuoteYamlScalarIfNeeded(P.Branch));
+              if P.Tag <> '' then
+                SB.Add('    tag: ' + QuoteYamlScalarIfNeeded(P.Tag));
               SB.Add('    rev: ' + P.Rev);
               SB.Add('    integrity: ' + P.Integrity);
             end;
