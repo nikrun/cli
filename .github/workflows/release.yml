@@ -24,6 +24,10 @@ on:
   schedule:
     - cron: '47 23 * * *' # 23:47 UTC = 01:47 CEST / 00:47 CET
 
+concurrency:
+  group: release-cli
+  cancel-in-progress: false
+
 permissions:
   contents: write
   pull-requests: write
@@ -66,7 +70,7 @@ jobs:
 
           if [ "${{ github.event_name }}" = "schedule" ] && [ "$CHANNEL" = "insider" ]; then
             echo "Automated scheduled run for Insider channel detected. Checking last Insider release in ${{ github.repository }}..."
-            LAST_RELEASE_DATE=$(gh release list --repo "${{ github.repository }}" --limit 50 --json tagName,publishedAt,isPrerelease --jq '[.[] | select(.isPrerelease == true)][0].publishedAt' 2>/dev/null || true)
+            LAST_RELEASE_DATE=$(gh release list --repo "${{ github.repository }}" --limit 50 --json tagName,publishedAt,isPrerelease --jq '[.[] | select(.isPrerelease == true and (.tagName | endswith("-channel.insider")))][0].publishedAt' 2>/dev/null || true)
 
             if [ -n "$LAST_RELEASE_DATE" ] && [ "$LAST_RELEASE_DATE" != "null" ]; then
               echo "Last Insider release published at: $LAST_RELEASE_DATE"
@@ -178,6 +182,13 @@ jobs:
             --notes-file "./artifacts/nikrun-cli-${VERSION_TAG}-release-notes.md" \
             $PRERELEASE_FLAG \
             ./artifacts/*
+
+      - name: Update Channel Index
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.NIKRUN_PAT || github.token }}
+        run: |
+          ./scripts/update-channel-index.ps1 -Repository "${{ github.repository }}"
 
       - name: Auto-Increment Version
         uses: ./build-lib/github-actions/bump-version

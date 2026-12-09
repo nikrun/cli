@@ -81,7 +81,6 @@ runs:
       uses: nikrun/github-setup@v1
       with:
         channel: stable
-        github-token: ${{ inputs.github-token || github.token }}
 
     - name: Build and Test Artifacts
       id: build
