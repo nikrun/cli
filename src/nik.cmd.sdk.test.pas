@@ -51,7 +51,7 @@ begin
   Result := Default(TInstalledSdk);
   Result.Manifest.SdkId := SdkId;
   Result.Manifest.FpcVersion := Version;
-  Result.Manifest.TargetTriplet := Triplet;
+  Result.Manifest.HostTriplet := Triplet;
   Result.Manifest.GitCommit := Commit;
 end;
 
@@ -60,7 +60,7 @@ begin
   Result := Default(TRemoteSdkEntry);
   Result.SdkId := SdkId;
   Result.FpcVersion := Version;
-  Result.TargetTriplet := Triplet;
+  Result.HostTriplet := Triplet;
   Result.GitCommit := Commit;
 end;
 
@@ -289,7 +289,9 @@ begin
     AssertEquals('fake-sdk', Sdk.Strings['id']);
     AssertEquals('3.2.2', Sdk.Objects['fpc'].Strings['version']);
     AssertTrue('git object', Sdk.Find('git') is TJSONObject);
-    AssertEquals(GetHostTriplet, Sdk.Objects['target'].Strings['triplet']);
+    AssertEquals(GetHostTriplet, Sdk.Objects['host'].Strings['triplet']);
+    AssertTrue('targets array', Sdk.Find('crossCpus') is TJSONArray);
+    AssertTrue('targets list', Obj.Find('targets') is TJSONArray);
     AssertFalse('--no-check', Sdk.Booleans['updateAvailable']);
     AssertTrue(Sdk.Nulls['latestCommit']);
     AssertEquals('the total of all SDKs', Sdk.Int64s['sizeBytes'], Obj.Int64s['totalSizeBytes']);
@@ -363,7 +365,7 @@ begin
     AssertEquals(1, Obj.Arrays['removed'].Count);
     AssertEquals('fake-sdk', Obj.Arrays['removed'].Objects[0].Strings['id']);
     AssertEquals('3.2.2', Obj.Arrays['removed'].Objects[0].Objects['fpc'].Strings['version']);
-    AssertEquals(GetHostTriplet, Obj.Arrays['removed'].Objects[0].Objects['target'].Strings['triplet']);
+    AssertEquals(GetHostTriplet, Obj.Arrays['removed'].Objects[0].Objects['host'].Strings['triplet']);
     AssertTrue('git object', Obj.Arrays['removed'].Objects[0].Find('git') is TJSONObject);
     AssertEquals(0, Obj.Arrays['remaining'].Count);
   finally

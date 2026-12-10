@@ -5,19 +5,20 @@ unit nik.project;
 interface
 
 uses
-  SysUtils, nik.types, nik.sdk.manifest, nik.fs, nik.cache, nik.manifest.types, nik.compiler.types,
-  nik.compiler.diag, nik.pkg.types;
+  SysUtils, nik.types, nik.sdk.manifest, nik.target.manifest, nik.fs, nik.cache, nik.manifest.types,
+  nik.compiler.types, nik.compiler.diag, nik.pkg.types;
 
 type
   TProjectTargetRole = (ptrMainArtifact, ptrTestRunner);
 
   { Callback to materialize a generated entry (e.g. test runner) under the slot lock. }
-  TPrepareTargetEntryProc = procedure(const Sdk: TInstalledSdk; const SlotPaths: TCacheSlotPaths;
+  TPrepareTargetEntryProc = procedure(const HostSdk: TInstalledSdk; const SlotPaths: TCacheSlotPaths;
     out EntryPath: string; out ExtraUnitPaths: TStringArray) of object;
 
   TProjectTargetOptions = record
     ManifestOverride: string;
     ProfileName: string;
+    TargetOverride: string;
     Role: TProjectTargetRole;
     EntryOverride: string;
     OutputOverride: string;
@@ -37,8 +38,15 @@ type
   TPreparedProjectTarget = record
     Options: TProjectTargetOptions;
     Manifest: TResolvedManifest;
-    Sdk: TInstalledSdk;
+    HostSdk: TInstalledSdk;
     SdkAutoInstalled: Boolean;
+    TargetCpu: string;
+    TargetOs: string;
+    TargetTriplet: string;
+    IsCrossBuild: Boolean;
+    HasTargetPack: Boolean;
+    TargetPack: TInstalledTargetPack;
+    TargetPackAutoInstalled: Boolean;
     Packages: TPackageResolutionResult;
     Compile: TPreparedCompile;
     // Hints about the generated files (e.g. 'windows' section without 'uses nikmanifest') and SdkPinWarning
@@ -51,8 +59,15 @@ type
 
   TProjectCompileResult = record
     Manifest: TResolvedManifest;
-    Sdk: TInstalledSdk;
+    HostSdk: TInstalledSdk;
     SdkAutoInstalled: Boolean;
+    TargetCpu: string;
+    TargetOs: string;
+    TargetTriplet: string;
+    IsCrossBuild: Boolean;
+    HasTargetPack: Boolean;
+    TargetPack: TInstalledTargetPack;
+    TargetPackAutoInstalled: Boolean;
     Packages: TPackageResolutionResult;
     Compile: TCompileResult;
   end;
@@ -67,15 +82,16 @@ const
 function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
 
 function SanitizeCacheKey(const ARaw: string): string;
-{ Checkout-local directory for the unit/object files of one SDK + profile (+ '-test' for test runners). }
-function ResolveUnitOutputDir(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk): string;
+{ Checkout-local directory for the unit/object files of one Host SDK + profile (+ target when cross) (+ '-test'). }
+function ResolveUnitOutputDir(const AManifest: TResolvedManifest; const HostSdk: TInstalledSdk;
+  const TargetTriplet: string = ''; IsCrossBuild: Boolean = False): string;
 procedure SplitTripletSpec(const ATriplet: string; out ACpu, AOs: string);
 function ResolveOutputBinaryPath(const AProjectDir, ARawOutput, ATargetOs: string;
   AArtifactKind: TCompileArtifactKind): string;
 
-{ The SDK of a build: the build APins (toolchain section of nik.lock) names for the FPC version and target
-  when it is installed, else the newest installed one; ALocked requires the pinned build. A missing SDK
-  is installed when AAutoInstall is set and AOffline is not: the pinned build, else the newest. }
+{ The Host SDK of a build: the build APins (toolchain section of nik.lock) names for the FPC version
+  and host triplet when it is installed, else the newest installed one; ALocked requires the pinned build.
+  A missing Host SDK is installed when AAutoInstall is set and AOffline is not: the pinned build, else the newest. }
 function ResolveProjectSdk(const AFpcSpec, ATargetSpec: string;
   AAutoInstall, AOffline, AQuietInstall, ALocked: Boolean; const APins: TSdkPinArray;
   out AAutoInstalled: Boolean): TInstalledSdk;
@@ -83,19 +99,24 @@ function ResolveProjectSdk(const AFpcSpec, ATargetSpec: string;
 { Compiler invocation of 'nik build' / 'nik test' for a resolved manifest. A check-only spec (the language
   server) may lack an entry: each check names the file it compiles. }
 function BuildCompileSpecFromManifest(const AManifest: TResolvedManifest;
-  const ASdk: TInstalledSdk; const AFpcCfgPath: string;
+  const HostSdk: TInstalledSdk; const AFpcCfgPath: string;
   const APackages: TPackageResolutionResult;
   AArtifactKind: TCompileArtifactKind; AClean: Boolean;
-  const AExtraUnitPaths: TStringArray = nil): TCompileSpec;
+  const AExtraUnitPaths: TStringArray = nil;
+  const TargetCpuOverride: string = ''; const TargetOsOverride: string = '';
+  IsCrossBuild: Boolean = False): TCompileSpec;
 
-{ fpc.cfg of an SDK, generated into the SDK when it ships none. }
+{ fpc.cfg of a Host SDK, generated into the SDK when it ships none. }
 function ResolveSdkFpcCfgPath(const ASdk: TInstalledSdk): string;
 
 { The part of PrepareProjectTarget the language server shares: resolves the manifest for the target triplet,
-  finds (or installs) the SDK and resolves the manifest again for the SDK's CPU and OS, then applies the
-  overrides of AOptions. }
+  finds (or installs) the Host SDK and resolves the manifest again for the effective Target CPU and OS, then
+  applies the overrides of AOptions. }
 function ResolveProjectTargetManifest(const AParsed: TParsedManifest; const AOptions: TProjectTargetOptions;
-  out ASdk: TInstalledSdk; out ASdkAutoInstalled: Boolean): TResolvedManifest;
+  out HostSdk: TInstalledSdk; out SdkAutoInstalled: Boolean): TResolvedManifest; overload;
+function ResolveProjectTargetManifest(const AParsed: TParsedManifest; const AOptions: TProjectTargetOptions;
+  out HostSdk: TInstalledSdk; out SdkAutoInstalled: Boolean;
+  out TargetCpu, TargetOs: string; out IsCrossBuild: Boolean): TResolvedManifest; overload;
 
 function PrepareProjectTarget(const AOptions: TProjectTargetOptions): TPreparedProjectTarget; overload;
 function PrepareProjectTarget(const AOptions: TProjectTargetOptions;
@@ -107,7 +128,7 @@ function CompileProjectTarget(const AOptions: TProjectTargetOptions): TProjectCo
 implementation
 
 uses
-  nik.platform, nik.paths, nik.log, nik.sdk.config, nik.sdk.manager,
+  nik.platform, nik.paths, nik.log, nik.sdk.config, nik.sdk.manager, nik.target.manager, nik.cross,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler, nik.pkg.semver, nik.pkg.lock, nik.pkg.resolve, nik.gen;
 
 function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
@@ -254,19 +275,8 @@ begin
 end;
 
 procedure SplitTripletSpec(const ATriplet: string; out ACpu, AOs: string);
-var
-  DashPos: Integer;
 begin
-  ACpu := GetHostCpu;
-  AOs := GetHostOs;
-  if (ATriplet = '') or SameText(ATriplet, 'native') then
-    Exit;
-  DashPos := Pos('-', ATriplet);
-  if DashPos > 1 then
-  begin
-    ACpu := Copy(ATriplet, 1, DashPos - 1);
-    AOs := Copy(ATriplet, DashPos + 1, MaxInt);
-  end;
+  SplitPlatformTriplet(ATriplet, ACpu, AOs);
 end;
 
 {$push}{$warn 6018 off}
@@ -283,35 +293,54 @@ begin
 end;
 {$pop}
 
-function ResolveUnitOutputDir(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk): string;
+function ResolveUnitOutputDir(const AManifest: TResolvedManifest; const HostSdk: TInstalledSdk;
+  const TargetTriplet: string; IsCrossBuild: Boolean): string;
 var
   Slot: TCacheSlot;
+  EffTriplet: string;
 begin
   if AManifest.ForTest then
     Slot := csCliTest
   else
     Slot := csCliBuild;
-  Result := ResolveCacheSlotPaths(AManifest.ProjectDir, ASdk.Manifest.SdkId,
-    AManifest.ProfileName, Slot).UnitsDir;
+  EffTriplet := Trim(TargetTriplet);
+  if EffTriplet = '' then
+    EffTriplet := HostSdk.Manifest.HostTriplet;
+  Result := ResolveCacheSlotPathsForTarget(AManifest.ProjectDir, HostSdk.Manifest.SdkId,
+    AManifest.ProfileName, EffTriplet, IsCrossBuild, Slot).UnitsDir;
 end;
 
 function BuildCompileSpecFromManifest(const AManifest: TResolvedManifest;
-  const ASdk: TInstalledSdk; const AFpcCfgPath: string;
+  const HostSdk: TInstalledSdk; const AFpcCfgPath: string;
   const APackages: TPackageResolutionResult;
   AArtifactKind: TCompileArtifactKind; AClean: Boolean;
-  const AExtraUnitPaths: TStringArray): TCompileSpec;
+  const AExtraUnitPaths: TStringArray;
+  const TargetCpuOverride: string; const TargetOsOverride: string;
+  IsCrossBuild: Boolean): TCompileSpec;
 var
   I: Integer;
   EffUnitPaths, EffIncludePaths, EffLibPaths, EffObjPaths, EffLinkLibs: TStringArray;
+  EffTargetCpu, EffTargetOs, EffTargetTriplet: string;
 begin
   Result := Default(TCompileSpec);
 
-  Result.CompilerBinary := RequireSdkPpcBinary(ASdk);
-  Result.CompilerBinDir := ResolveSdkPaths(ASdk).BinDir;
+  EffTargetCpu := Trim(TargetCpuOverride);
+  if EffTargetCpu = '' then
+    EffTargetCpu := HostSdk.Manifest.HostCpu;
+  EffTargetOs := Trim(TargetOsOverride);
+  if EffTargetOs = '' then
+    EffTargetOs := HostSdk.Manifest.HostOs;
+  EffTargetTriplet := LowerCase(EffTargetCpu + '-' + EffTargetOs);
+
+  Result.CompilerBinary := RequireSdkCompilerForTargetCpu(HostSdk, EffTargetCpu);
+  Result.CompilerBinDir := ResolveSdkPaths(HostSdk).BinDir;
 
   Result.FpcCfgPath := AFpcCfgPath;
-  Result.TargetCpu := ASdk.Manifest.TargetCpu;
-  Result.TargetOs := ASdk.Manifest.TargetOs;
+  Result.HostCpu := HostSdk.Manifest.HostCpu;
+  Result.HostOs := HostSdk.Manifest.HostOs;
+  Result.TargetCpu := EffTargetCpu;
+  Result.TargetOs := EffTargetOs;
+  Result.IsCrossBuild := IsCrossBuild;
   Result.WorkingDir := AManifest.ProjectDir;
 
   Result.ArtifactKind := AArtifactKind;
@@ -365,7 +394,7 @@ begin
   Result.LibraryPaths := EffLibPaths;
   Result.ObjectPaths := EffObjPaths;
 
-  Result.UnitOutputDir := ResolveUnitOutputDir(AManifest, ASdk);
+  Result.UnitOutputDir := ResolveUnitOutputDir(AManifest, HostSdk, EffTargetTriplet, IsCrossBuild);
 
   Result.OutputBinaryPath := '';
   if (AManifest.ForTest) and (Trim(AManifest.Output) = '') and (AArtifactKind = cakExecutable) then
@@ -373,10 +402,10 @@ begin
     Result.OutputBinaryPath := ResolveOutputBinaryPath(
       Result.UnitOutputDir,
       SanitizeCacheKey(StringReplace(AManifest.ProjectName, '.', '_', [rfReplaceAll])) + '-test',
-      ASdk.Manifest.TargetOs, AArtifactKind)
+      EffTargetOs, AArtifactKind)
   else
     Result.OutputBinaryPath := ResolveOutputBinaryPath(
-      AManifest.ProjectDir, AManifest.Output, ASdk.Manifest.TargetOs, AArtifactKind);
+      AManifest.ProjectDir, AManifest.Output, EffTargetOs, AArtifactKind);
 
   // Dialect & syntax
   Result.Mode := AManifest.Mode;
@@ -448,7 +477,7 @@ end;
 function LockedSdkMismatchMessage(const Pin: TSdkPin; const Installed: TInstalledSdk; IndexChecked: Boolean): string;
 begin
   Result := Format('nik.lock pins Free Pascal SDK %s for %s to commit %s, but the installed SDK %s is commit %s (--locked).',
-    [Pin.FpcVersion, Pin.TargetTriplet, ShortCommitOrUnknown(Pin.GitCommit), Installed.Manifest.SdkId,
+    [Pin.FpcVersion, Pin.HostTriplet, ShortCommitOrUnknown(Pin.GitCommit), Installed.Manifest.SdkId,
      ShortCommitOrUnknown(Installed.Manifest.GitCommit)]);
   if IndexChecked then
     Result := Result + Format(' The SDK index does not offer %s: install it from its archive with ' +
@@ -538,19 +567,67 @@ begin
     Result := GenerateFpcCfgForSdk(ASdk.InstallPath, ASdk.Manifest);
 end;
 
-function ResolveTargetManifestWithPins(const AParsed: TParsedManifest; const AOptions: TProjectTargetOptions;
-  const APins: TSdkPinArray; out ASdk: TInstalledSdk; out ASdkAutoInstalled: Boolean): TResolvedManifest;
+function HasRemoteCrossSupportForArm64Win64X64(const FpcVersion: string): Boolean;
 var
-  PreCpu, PreOs: string;
-  ForTest, RequireManifestEntry: Boolean;
+  Index: TSdkIndex;
+  HostEntry: TRemoteSdkEntry;
+  I: Integer;
+  HasCrossCpu: Boolean;
 begin
-  ASdkAutoInstalled := False;
+  Result := False;
+  try
+    Index := FetchRemoteSdkIndex('');
+  except
+    Exit(False);
+  end;
+  if not TryFindHostSdkInIndex(Index, FpcVersion, 'aarch64-win64', HostEntry) then
+    Exit(False);
+  HasCrossCpu := False;
+  for I := 0 to High(HostEntry.CrossCpus) do
+    if SameText(HostEntry.CrossCpus[I], 'x86_64') then
+    begin
+      HasCrossCpu := True;
+      Break;
+    end;
+  if not HasCrossCpu then
+    Exit(False);
+  Result := FindRemoteTargetPack(Index, FpcVersion, 'x86_64-win64', HostEntry.GitCommit, False) >= 0;
+end;
+
+function ResolveTargetManifestWithPins(const AParsed: TParsedManifest; const AOptions: TProjectTargetOptions;
+  const APins: TSdkPinArray; out HostSdk: TInstalledSdk; out SdkAutoInstalled: Boolean;
+  out TargetCpu, TargetOs: string; out IsCrossBuild: Boolean): TResolvedManifest;
+var
+  EffTargetSpec, NormTarget, ReqCpu, ReqOs, ReqTriplet: string;
+  MachineCpu, MachineOs, MachineTriplet, DummyPath: string;
+  ForTest, RequireManifestEntry: Boolean;
+  InstalledSdks: TInstalledSdkArray;
+  InstalledPacks: TInstalledTargetPackArray;
+  DummyPack: TInstalledTargetPack;
+  DummyArmSdk: TInstalledSdk;
+  HasNativeArmWithCross, HasEmulatedX64, HasX64TargetPackLocal: Boolean;
+begin
+  SdkAutoInstalled := False;
+  TargetCpu := '';
+  TargetOs := '';
+  IsCrossBuild := False;
   ForTest := (AOptions.Role = ptrTestRunner);
   RequireManifestEntry := (Trim(AOptions.EntryOverride) = '') and (not Assigned(AOptions.PrepareEntry));
 
+  if Trim(AOptions.TargetOverride) <> '' then
+    EffTargetSpec := Trim(AOptions.TargetOverride)
+  else
+    EffTargetSpec := ResolveEffectiveTargetSpec(AParsed, AOptions.ProfileName, ForTest);
+
+  NormTarget := RequireValidTargetTriplet(EffTargetSpec);
+  SplitPlatformTriplet(NormTarget, ReqCpu, ReqOs);
+  ReqTriplet := LowerCase(ReqCpu + '-' + ReqOs);
+  MachineCpu := GetHostCpu;
+  MachineOs := GetHostOs;
+  MachineTriplet := LowerCase(MachineCpu + '-' + MachineOs);
+
   // Pre-validate manifest resolution (catches missing entry / missing toolchain.fpc / unknown profile before SDK lookup)
-  SplitTripletSpec(ResolveEffectiveTargetSpec(AParsed, AOptions.ProfileName, ForTest), PreCpu, PreOs);
-  Result := ResolveManifestConfig(AParsed, AOptions.ProfileName, PreCpu, PreOs, ForTest, RequireManifestEntry);
+  Result := ResolveManifestConfig(AParsed, AOptions.ProfileName, ReqCpu, ReqOs, ForTest, RequireManifestEntry);
 
   // Resolve required SDK (auto-installing when enabled & online)
   // A package needs toolchain.fpc only here: 'nik test' builds it, ResolveManifestConfig does not require it.
@@ -561,23 +638,113 @@ begin
         [AParsed.ManifestPath, AParsed.RootLine, ArtifactKindOf(AParsed.Kind).Name]);
     Result.FpcSpec := Trim(AOptions.UnpinnedFpcVersion);
   end;
-  ASdk := ResolveProjectSdk(Result.FpcSpec, Result.TargetSpec, AOptions.AutoInstallSdk, AOptions.Offline,
-    AOptions.QuietSdkInstall, AOptions.Locked, APins, ASdkAutoInstalled);
 
-  // Re-resolve manifest against exact SDK target (CPU + OS)
+  if NormTarget = 'native' then
+  begin
+    HostSdk := ResolveProjectSdk(Result.FpcSpec, 'native', AOptions.AutoInstallSdk, AOptions.Offline,
+      AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+    TargetCpu := HostSdk.Manifest.HostCpu;
+    TargetOs := HostSdk.Manifest.HostOs;
+    IsCrossBuild := False;
+  end
+  else if SameText(ReqTriplet, MachineTriplet) then
+  begin
+    HostSdk := ResolveProjectSdk(Result.FpcSpec, ReqTriplet, AOptions.AutoInstallSdk, AOptions.Offline,
+      AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+    TargetCpu := HostSdk.Manifest.HostCpu;
+    TargetOs := HostSdk.Manifest.HostOs;
+    IsCrossBuild := False;
+  end
+  else if SameText(MachineTriplet, 'aarch64-win64') and SameText(ReqTriplet, 'x86_64-win64') then
+  begin
+    // On Windows ARM64 targeting x86_64-win64: prefer native ARM64 Host SDK + ppcrossx64 + Target Pack;
+    // fall back to emulated x86_64-win64 Host SDK for older FPC versions (e.g. 3.2.x) or when offline with x64 SDK.
+    InstalledSdks := ListInstalledSdks;
+    HasNativeArmWithCross := TryFindInstalledSdkBuild(InstalledSdks, Result.FpcSpec, 'aarch64-win64', '', DummyArmSdk) and
+      FindSdkCrossCompiler(DummyArmSdk, 'x86_64', DummyPath);
+    HasEmulatedX64 := TryFindInstalledSdkBuild(InstalledSdks, Result.FpcSpec, 'x86_64-win64', '', DummyArmSdk);
+    InstalledPacks := ListInstalledTargetPacks;
+    HasX64TargetPackLocal := TryFindInstalledTargetPack(InstalledPacks, Result.FpcSpec, 'x86_64-win64', '', DummyPack);
+
+    if HasNativeArmWithCross and ((AOptions.AutoInstallSdk and (not AOptions.Offline)) or HasX64TargetPackLocal) then
+    begin
+      HostSdk := ResolveProjectSdk(Result.FpcSpec, 'aarch64-win64', AOptions.AutoInstallSdk, AOptions.Offline,
+        AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+      TargetCpu := 'x86_64';
+      TargetOs := 'win64';
+      IsCrossBuild := True;
+    end
+    else if HasEmulatedX64 then
+    begin
+      HostSdk := ResolveProjectSdk(Result.FpcSpec, 'x86_64-win64', AOptions.AutoInstallSdk, AOptions.Offline,
+        AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+      TargetCpu := HostSdk.Manifest.HostCpu;
+      TargetOs := HostSdk.Manifest.HostOs;
+      IsCrossBuild := False;
+    end
+    else if AOptions.AutoInstallSdk and (not AOptions.Offline) and
+            HasRemoteCrossSupportForArm64Win64X64(Result.FpcSpec) then
+    begin
+      HostSdk := ResolveProjectSdk(Result.FpcSpec, 'aarch64-win64', AOptions.AutoInstallSdk, AOptions.Offline,
+        AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+      TargetCpu := 'x86_64';
+      TargetOs := 'win64';
+      IsCrossBuild := True;
+    end
+    else
+    begin
+      HostSdk := ResolveProjectSdk(Result.FpcSpec, 'x86_64-win64', AOptions.AutoInstallSdk, AOptions.Offline,
+        AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+      TargetCpu := HostSdk.Manifest.HostCpu;
+      TargetOs := HostSdk.Manifest.HostOs;
+      IsCrossBuild := False;
+    end;
+  end
+  else
+  begin
+    if ClassifyCrossBuild(MachineCpu, MachineOs, ReqCpu, ReqOs) = cbmUnsupported then
+      raise ENikError.Create(DescribeUnsupportedCrossBuild(MachineTriplet, ReqTriplet));
+
+    HostSdk := ResolveProjectSdk(Result.FpcSpec, MachineTriplet, AOptions.AutoInstallSdk, AOptions.Offline,
+      AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+    TargetCpu := ReqCpu;
+    TargetOs := ReqOs;
+    IsCrossBuild := True;
+  end;
+
+  // Re-resolve manifest against exact effective target (CPU + OS)
   Result := ResolveManifestConfig(AParsed, AOptions.ProfileName,
-    ASdk.Manifest.TargetCpu, ASdk.Manifest.TargetOs, ForTest, RequireManifestEntry);
+    TargetCpu, TargetOs, ForTest, RequireManifestEntry);
 
   if Trim(AOptions.EntryOverride) <> '' then
     Result.Entry := Trim(AOptions.EntryOverride);
   if Trim(AOptions.OutputOverride) <> '' then
+  begin
+    Result.HasExplicitOutput := True;
     Result.Output := Trim(AOptions.OutputOverride);
+  end
+  else if IsCrossBuild and (not ForTest) and (not Result.HasExplicitOutput) and
+          ArtifactKindOf(Result.Kind).ProducesBinary then
+    Result.Output := JoinPath(JoinPath(JoinPath('.nik', 'bin'), LowerCase(TargetCpu + '-' + TargetOs)),
+      Result.ProjectName);
+
   if Trim(AOptions.BuildVersion) <> '' then
     Result.ProjectVersion := Trim(AOptions.BuildVersion);
 end;
 
 function ResolveProjectTargetManifest(const AParsed: TParsedManifest; const AOptions: TProjectTargetOptions;
-  out ASdk: TInstalledSdk; out ASdkAutoInstalled: Boolean): TResolvedManifest;
+  out HostSdk: TInstalledSdk; out SdkAutoInstalled: Boolean): TResolvedManifest;
+var
+  DummyCpu, DummyOs: string;
+  DummyCross: Boolean;
+begin
+  Result := ResolveProjectTargetManifest(AParsed, AOptions, HostSdk, SdkAutoInstalled,
+    DummyCpu, DummyOs, DummyCross);
+end;
+
+function ResolveProjectTargetManifest(const AParsed: TParsedManifest; const AOptions: TProjectTargetOptions;
+  out HostSdk: TInstalledSdk; out SdkAutoInstalled: Boolean;
+  out TargetCpu, TargetOs: string; out IsCrossBuild: Boolean): TResolvedManifest;
 var
   Pins: TSdkPinArray;
 begin
@@ -588,25 +755,26 @@ begin
     on ENikError do
       Pins := nil;
   end;
-  Result := ResolveTargetManifestWithPins(AParsed, AOptions, Pins, ASdk, ASdkAutoInstalled);
+  Result := ResolveTargetManifestWithPins(AParsed, AOptions, Pins, HostSdk, SdkAutoInstalled,
+    TargetCpu, TargetOs, IsCrossBuild);
 end;
 
 function IsPinnableSdk(const Pin: TSdkPin): Boolean;
 begin
   Result := (Length(Pin.GitCommit) = 40) and IsHexCommitSpecifier(Pin.GitCommit) and
-            IsSafePathSegment(Pin.SdkId) and IsExactFpcVersion(Pin.FpcVersion) and (Pos('-', Pin.TargetTriplet) > 1);
+            IsSafePathSegment(Pin.SdkId) and IsExactFpcVersion(Pin.FpcVersion) and (Pos('-', Pin.HostTriplet) > 1);
 end;
 
-{ The pin of this build's SDK for nik.lock, and a warning when nik.lock pins another build. }
-function PinUsedSdk(const Sdk: TInstalledSdk; const Pins: TSdkPinArray; Offline: Boolean;
+{ The pin of this build's Host SDK for nik.lock, and a warning when nik.lock pins another build. }
+function PinUsedSdk(const HostSdk: TInstalledSdk; const Pins: TSdkPinArray; Offline: Boolean;
   out Pin: TSdkPin; out Warning: string): Boolean;
 var
   Old: TSdkPin;
 begin
   Warning := '';
-  Pin := SdkPinOfInstalled(Sdk);
+  Pin := SdkPinOfInstalled(HostSdk);
   Result := IsPinnableSdk(Pin);
-  if not FindSdkPin(Pins, Pin.FpcVersion, Pin.TargetTriplet, Old) then
+  if not FindSdkPin(Pins, Pin.FpcVersion, Pin.HostTriplet, Old) then
     Exit;
   if SameText(Old.GitCommit, Pin.GitCommit) then
   begin
@@ -615,8 +783,8 @@ begin
     Exit;
   end;
   Warning := Format('nik.lock pins Free Pascal SDK %s for %s to commit %s, but this build uses %s (commit %s)',
-    [Old.FpcVersion, Old.TargetTriplet, ShortCommitOrUnknown(Old.GitCommit), Sdk.Manifest.SdkId,
-     ShortCommitOrUnknown(Sdk.Manifest.GitCommit)]);
+    [Old.FpcVersion, Old.HostTriplet, ShortCommitOrUnknown(Old.GitCommit), HostSdk.Manifest.SdkId,
+     ShortCommitOrUnknown(HostSdk.Manifest.GitCommit)]);
   if Offline then
     Warning := Warning + '; nik.lock is not updated with --offline.'
   else if Result then
@@ -628,7 +796,7 @@ end;
 function PrepareProjectTarget(const AOptions: TProjectTargetOptions;
   out ASdkAutoInstalled: Boolean): TPreparedProjectTarget;
 var
-  ManifestFile, FpcCfgPath: string;
+  ManifestFile, FpcCfgPath, TargetPackWarn: string;
   ParsedManifest: TParsedManifest;
   ForTest: Boolean;
   ArtifactKind: TCompileArtifactKind;
@@ -657,11 +825,24 @@ begin
       '%s:%d: ''package'' defines a source unit package without a binary target (build a consuming ''program'' or ''library'' instead).',
       [ParsedManifest.ManifestPath, ParsedManifest.RootLine]);
 
-  // 2.-3. Manifest for the SDK target (the build nik.lock pins, if any) & isolated fpc.cfg
+  // 2.-3. Manifest for the effective target + Host SDK (and Target Pack when cross-compiling)
   Pins := LoadLockFile(ParsedManifest.ProjectDir).Toolchain;
-  Result.Manifest := ResolveTargetManifestWithPins(ParsedManifest, AOptions, Pins, Result.Sdk, ASdkAutoInstalled);
+  Result.Manifest := ResolveTargetManifestWithPins(ParsedManifest, AOptions, Pins,
+    Result.HostSdk, ASdkAutoInstalled, Result.TargetCpu, Result.TargetOs, Result.IsCrossBuild);
   Result.SdkAutoInstalled := ASdkAutoInstalled;
-  FpcCfgPath := ResolveSdkFpcCfgPath(Result.Sdk);
+  Result.TargetTriplet := LowerCase(Result.TargetCpu + '-' + Result.TargetOs);
+
+  if Result.IsCrossBuild then
+  begin
+    // Fail fast if Host SDK lacks the companion cross-compiler before fetching Target Pack
+    RequireSdkCompilerForTargetCpu(Result.HostSdk, Result.TargetCpu);
+    Result.TargetPack := ResolveOrInstallTargetPackForHostSdk(
+      Result.HostSdk, Result.TargetTriplet, AOptions.AutoInstallSdk, AOptions.Offline,
+      AOptions.QuietSdkInstall, AOptions.Locked, Result.TargetPackAutoInstalled, TargetPackWarn);
+    Result.HasTargetPack := True;
+  end
+  else
+    TargetPackWarn := '';
 
   // 4. Resolve direct & transitive local/remote/archive dependencies (auto-hydrating cache & nik.lock)
   PkgOpts := Default(TPackageResolveOptions);
@@ -669,11 +850,11 @@ begin
   PkgOpts.Offline := AOptions.Offline;
   PkgOpts.AllowLockWrite := (not AOptions.Locked) and (not AOptions.Offline);
   PkgOpts.IncludeTestDeps := ForTest;
-  PkgOpts.HasUsedSdk := PinUsedSdk(Result.Sdk, Pins, AOptions.Offline, PkgOpts.UsedSdk, Result.SdkPinWarning);
+  PkgOpts.HasUsedSdk := PinUsedSdk(Result.HostSdk, Pins, AOptions.Offline, PkgOpts.UsedSdk, Result.SdkPinWarning);
   Result.Packages := ResolveProjectPackages(ParsedManifest, Result.Manifest,
-    Result.Sdk.Manifest.TargetCpu, Result.Sdk.Manifest.TargetOs, PkgOpts);
+    Result.TargetCpu, Result.TargetOs, PkgOpts);
 
-  // 5. Translate resolved manifest + SDK + packages into neutral TCompileSpec & prepare compiler invocation
+  // 5. Translate resolved manifest + Host SDK + Target Pack + packages into neutral TCompileSpec
   ArtifactKind := ResolveTargetArtifactKind(AOptions.Role, Result.Manifest.Kind);
 
   // Another nik process that uses the same cache (second checkout window, agent) must not empty it or
@@ -682,28 +863,40 @@ begin
     Slot := csCliTest
   else
     Slot := csCliBuild;
-  SlotPaths := ResolveCacheSlotPaths(Result.Manifest.ProjectDir, Result.Sdk.Manifest.SdkId,
-    Result.Manifest.ProfileName, Slot);
+  SlotPaths := ResolveCacheSlotPathsForTarget(Result.Manifest.ProjectDir, Result.HostSdk.Manifest.SdkId,
+    Result.Manifest.ProfileName, Result.TargetTriplet, Result.IsCrossBuild, Slot);
   Result.CacheLock := AcquireSlotLock(SlotPaths.LockPath, SlotPaths.SlotDir, UnitCacheLockTimeoutMs, False);
   TouchCacheSlotUsed(SlotPaths);
+
+  if Result.IsCrossBuild then
+    FpcCfgPath := GenerateCrossFpcCfg(Result.HostSdk, Result.TargetPack, Result.TargetCpu, Result.TargetOs,
+      JoinPath(SlotPaths.GenDir, 'fpc-cross-' + Result.TargetTriplet + '.cfg'))
+  else
+    FpcCfgPath := ResolveSdkFpcCfgPath(Result.HostSdk);
 
   ExtraUnitPaths := Copy(AOptions.ExtraUnitPaths);
   if Assigned(AOptions.PrepareEntry) then
   begin
     DynEntry := '';
     DynExtraPaths := nil;
-    AOptions.PrepareEntry(Result.Sdk, SlotPaths, DynEntry, DynExtraPaths);
+    AOptions.PrepareEntry(Result.HostSdk, SlotPaths, DynEntry, DynExtraPaths);
     if Trim(DynEntry) <> '' then
       Result.Manifest.Entry := DynEntry;
     for I := 0 to High(DynExtraPaths) do
       AppendUniquePath(ExtraUnitPaths, DynExtraPaths[I]);
   end;
 
-  // Generated files (unit nikmanifest, Windows resource) live in gen/ beside units/, so units/
+  // Generated files (unit nikmanifest, Windows resource, cross fpc.cfg) live in gen/ beside units/, so units/
   // can be emptied when its fingerprint changes; --clean regenerates them as well.
   if AOptions.Clean then
+  begin
     DeleteDirectoryRecursive(SlotPaths.GenDir);
-  Generated := GenerateProjectFiles(Result.Manifest, Result.Sdk, SlotPaths.GenDir);
+    if Result.IsCrossBuild then
+      FpcCfgPath := GenerateCrossFpcCfg(Result.HostSdk, Result.TargetPack, Result.TargetCpu, Result.TargetOs,
+        JoinPath(SlotPaths.GenDir, 'fpc-cross-' + Result.TargetTriplet + '.cfg'));
+  end;
+  Generated := GenerateProjectFiles(Result.Manifest, Result.HostSdk,
+    Result.TargetOs, Result.TargetTriplet, SlotPaths.GenDir);
   if Generated.UnitChanged then
     DiscardCompiledNikManifest(SlotPaths.UnitsDir);
   if Generated.HasResource then
@@ -714,14 +907,20 @@ begin
     SetLength(Result.Warnings, Length(Result.Warnings) + 1);
     Result.Warnings[High(Result.Warnings)] := Result.SdkPinWarning;
   end;
+  if TargetPackWarn <> '' then
+  begin
+    SetLength(Result.Warnings, Length(Result.Warnings) + 1);
+    Result.Warnings[High(Result.Warnings)] := TargetPackWarn;
+  end;
   if Generated.Generated then
   begin
     SetLength(ExtraUnitPaths, Length(ExtraUnitPaths) + 1);
     ExtraUnitPaths[High(ExtraUnitPaths)] := Generated.Dir;
   end;
 
-  Spec := BuildCompileSpecFromManifest(Result.Manifest, Result.Sdk, FpcCfgPath,
-    Result.Packages, ArtifactKind, AOptions.Clean, ExtraUnitPaths);
+  Spec := BuildCompileSpecFromManifest(Result.Manifest, Result.HostSdk, FpcCfgPath,
+    Result.Packages, ArtifactKind, AOptions.Clean, ExtraUnitPaths,
+    Result.TargetCpu, Result.TargetOs, Result.IsCrossBuild);
 
   Result.Compile := PrepareCompile(Spec);
 end;
@@ -738,8 +937,15 @@ function ExecuteProjectTarget(const APrepared: TPreparedProjectTarget;
 begin
   Result := Default(TProjectCompileResult);
   Result.Manifest := APrepared.Manifest;
-  Result.Sdk := APrepared.Sdk;
+  Result.HostSdk := APrepared.HostSdk;
   Result.SdkAutoInstalled := APrepared.SdkAutoInstalled;
+  Result.TargetCpu := APrepared.TargetCpu;
+  Result.TargetOs := APrepared.TargetOs;
+  Result.TargetTriplet := APrepared.TargetTriplet;
+  Result.IsCrossBuild := APrepared.IsCrossBuild;
+  Result.HasTargetPack := APrepared.HasTargetPack;
+  Result.TargetPack := APrepared.TargetPack;
+  Result.TargetPackAutoInstalled := APrepared.TargetPackAutoInstalled;
   Result.Packages := APrepared.Packages;
   Result.Compile := ExecuteCompile(APrepared.Compile, OnCompilerEvent);
 end;

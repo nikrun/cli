@@ -29,6 +29,24 @@ type
     GitRepo: string;
     GitRef: string;
     GitCommit: string;
+    HostOs: string;
+    HostCpu: string;
+    HostTriplet: string;
+    CrossCpus: TStringArray;
+    BuiltAtUtc: string;
+    FileName: string;
+    SizeBytes: Int64;
+    Sha256: string;
+    DownloadUrl: string;
+  end;
+  TRemoteSdkArray = array of TRemoteSdkEntry;
+
+  TRemoteTargetPackEntry = record
+    TargetPackId: string;
+    FpcVersion: string;
+    GitRepo: string;
+    GitRef: string;
+    GitCommit: string;
     TargetOs: string;
     TargetCpu: string;
     TargetTriplet: string;
@@ -38,12 +56,13 @@ type
     Sha256: string;
     DownloadUrl: string;
   end;
-  TRemoteSdkArray = array of TRemoteSdkEntry;
+  TRemoteTargetPackArray = array of TRemoteTargetPackEntry;
 
-  { The Free Pascal SDK build nik.lock pins for one FPC version and target triplet. }
+  { The Host Free Pascal SDK build nik.lock pins for one FPC version and host triplet.
+    Note: serialized under the YAML key 'target:' in lockVersion: 1 for toolchain compatibility. }
   TSdkPin = record
     FpcVersion: string;
-    TargetTriplet: string;
+    HostTriplet: string;
     SdkId: string;
     GitCommit: string; // 40 hex digits, lower case
     Sha256: string;    // archive checksum, '' when unknown
@@ -55,15 +74,16 @@ type
     ReleaseTag: string;
     UpdatedAtUtc: string;
     Sdks: TRemoteSdkArray;
+    Targets: TRemoteTargetPackArray;
   end;
 
   TSdkUpdateAction = (suaUpToDate, suaUpdated);
 
   TSdkUpdateItem = record
     FpcVersion: string;
-    TargetOs: string;
-    TargetCpu: string;
-    TargetTriplet: string;
+    HostOs: string;
+    HostCpu: string;
+    HostTriplet: string;
     Action: TSdkUpdateAction;
     PreviousSdkId: string;
     PreviousCommit: string;

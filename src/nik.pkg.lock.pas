@@ -338,9 +338,9 @@ begin
             (LowerCase(Triplet) = Triplet);
 end;
 
-function SameSdkPinKey(const A, B: TSdkPin): Boolean;
+function SameSdkPinKey(const Left, Right: TSdkPin): Boolean;
 begin
-  Result := (A.FpcVersion = B.FpcVersion) and (A.TargetTriplet = B.TargetTriplet);
+  Result := (Left.FpcVersion = Right.FpcVersion) and (Left.HostTriplet = Right.HostTriplet);
 end;
 
 function LoadToolchainPins(Root: TYamlNode; const LockPath: string): TSdkPinArray;
@@ -364,14 +364,14 @@ begin
     if Item.Kind <> ynkMapping then
       raise ENikError.CreateFmt('%s:%d: Toolchain entry in nik.lock must be a mapping.', [LockPath, Item.Line]);
     Pin := Default(TSdkPin);
-    Pin.TargetTriplet := LowerCase(ExpectLockStr(Item, 'target', LockPath, True));
+    Pin.HostTriplet := LowerCase(ExpectLockStr(Item, 'target', LockPath, True));
     Pin.FpcVersion := ExpectLockStr(Item, 'fpc', LockPath, True);
     Pin.SdkId := ExpectLockStr(Item, 'sdkId', LockPath, True);
     Pin.GitCommit := LowerCase(ExpectLockStr(Item, 'gitCommit', LockPath, True));
     Pin.Sha256 := ExpectLockStr(Item, 'sha256', LockPath, False);
-    if not IsValidTargetTriplet(Pin.TargetTriplet) then
+    if not IsValidTargetTriplet(Pin.HostTriplet) then
       raise ENikError.CreateFmt('%s:%d: Invalid ''target'' ''%s'' in nik.lock (expected <cpu>-<os>, e.g. x86_64-linux).',
-        [LockPath, Item.Line, Pin.TargetTriplet]);
+        [LockPath, Item.Line, Pin.HostTriplet]);
     if not IsExactFpcVersion(Pin.FpcVersion) then
       raise ENikError.CreateFmt('%s:%d: Invalid ''fpc'' ''%s'' in nik.lock (expected an exact version such as 3.2.2).',
         [LockPath, Item.Line, Pin.FpcVersion]);
@@ -390,7 +390,7 @@ begin
     for J := 0 to I - 1 do
       if SameSdkPinKey(Result[J], Pin) then
         raise ENikError.CreateFmt('%s:%d: nik.lock pins Free Pascal %s for %s twice.',
-          [LockPath, Item.Line, Pin.FpcVersion, Pin.TargetTriplet]);
+          [LockPath, Item.Line, Pin.FpcVersion, Pin.HostTriplet]);
     Result[I] := Pin;
   end;
 end;
@@ -598,11 +598,11 @@ begin
   Result[High(Result)] := Pin;
 end;
 
-function CompareSdkPins(const A, B: TSdkPin): Integer;
+function CompareSdkPins(const Left, Right: TSdkPin): Integer;
 begin
-  Result := CompareAscii(A.TargetTriplet, B.TargetTriplet);
+  Result := CompareAscii(Left.HostTriplet, Right.HostTriplet);
   if Result = 0 then
-    Result := CompareAscii(A.FpcVersion, B.FpcVersion);
+    Result := CompareAscii(Left.FpcVersion, Right.FpcVersion);
 end;
 
 procedure AddToolchainLines(SB: TStringList; const Toolchain: TSdkPinArray);
@@ -626,7 +626,7 @@ begin
   SB.Add('toolchain:');
   for I := 0 to High(Sorted) do
   begin
-    SB.Add('  - target: ' + Sorted[I].TargetTriplet);
+    SB.Add('  - target: ' + Sorted[I].HostTriplet);
     SB.Add('    fpc: ' + Sorted[I].FpcVersion);
     SB.Add('    sdkId: ' + QuoteYamlScalarIfNeeded(Sorted[I].SdkId));
     SB.Add('    gitCommit: ' + Sorted[I].GitCommit);

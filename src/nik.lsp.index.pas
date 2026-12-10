@@ -1799,9 +1799,13 @@ begin
   if AWorkspaceReady then
   begin
     CompilerBin := AContext.CompileSpec.CompilerBinary;
-    FpcSrcRoot  := ResolveSdkPaths(AContext.Sdk).SourceRoot;
-    TargetOs    := AContext.Sdk.Manifest.TargetOs;
-    TargetCpu   := AContext.Sdk.Manifest.TargetCpu;
+    FpcSrcRoot  := ResolveSdkPaths(AContext.HostSdk).SourceRoot;
+    TargetOs    := AContext.TargetOs;
+    if TargetOs = '' then
+      TargetOs := AContext.HostSdk.Manifest.HostOs;
+    TargetCpu   := AContext.TargetCpu;
+    if TargetCpu = '' then
+      TargetCpu := AContext.HostSdk.Manifest.HostCpu;
     ProjDir     := AContext.ProjectDir;
     CacheDir    := AContext.CacheSlot.CodeToolsDir;
     if CacheDir = '' then
@@ -1845,8 +1849,8 @@ begin
         begin
           CompilerBin := FallbackPaths.PpcBinary;
           FpcSrcRoot := FallbackPaths.SourceRoot;
-          TargetOs   := FallbackSdk.Manifest.TargetOs;
-          TargetCpu  := FallbackSdk.Manifest.TargetCpu;
+          TargetOs   := FallbackSdk.Manifest.HostOs;
+          TargetCpu  := FallbackSdk.Manifest.HostCpu;
           HasSdk     := True;
           Break;
         end;

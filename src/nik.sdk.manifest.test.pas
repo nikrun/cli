@@ -45,9 +45,9 @@ begin
   Result.SdkId := 'nikrun-fpc-sdk-3.2.2-0d122c49-x86_64-win64';
   Result.FpcVersion := '3.2.2';
   Result.GitCommit := '0d122c49534b480be9284c21bd60b53d99904346';
-  Result.TargetOs := 'win64';
-  Result.TargetCpu := 'x86_64';
-  Result.TargetTriplet := 'x86_64-win64';
+  Result.HostOs := 'win64';
+  Result.HostCpu := 'x86_64';
+  Result.HostTriplet := 'x86_64-win64';
   Result.FileName := Result.SdkId + '.zip';
 end;
 
@@ -63,9 +63,9 @@ begin
   Result.SdkId := Entry.SdkId;
   Result.FpcVersion := Entry.FpcVersion;
   Result.GitCommit := Entry.GitCommit;
-  Result.TargetOs := Entry.TargetOs;
-  Result.TargetCpu := Entry.TargetCpu;
-  Result.TargetTriplet := Entry.TargetTriplet;
+  Result.HostOs := Entry.HostOs;
+  Result.HostCpu := Entry.HostCpu;
+  Result.HostTriplet := Entry.HostTriplet;
 end;
 
 procedure TSdkManifestTests.AssertMismatch(const Manifest: TSdkManifest; const Entry: TRemoteSdkEntry;
@@ -87,7 +87,7 @@ procedure TSdkManifestTests.WriteRawManifest(const SdkId, BinDir, FpcBinary: str
 begin
   WriteFileTextUtf8(SdkManifestPath(FDir),
     '{"schemaVersion":1,"id":"' + SdkId + '","fpc":{"version":"3.2.2"},' +
-    '"target":{"os":"win64","cpu":"x86_64","triplet":"x86_64-win64"},' +
+    '"host":{"os":"win64","cpu":"x86_64","triplet":"x86_64-win64"},' +
     '"paths":{"bin":"' + BinDir + '","fpc":"' + FpcBinary + '",' +
     '"units":"units/x86_64-win64","rtlSource":"source/rtl"}}');
 end;
@@ -143,8 +143,8 @@ begin
   AssertMismatch(Manifest, Entry, 'fpc.version');
 
   Manifest := MatchingManifest(Entry);
-  Manifest.TargetTriplet := 'aarch64-win64';
-  AssertMismatch(Manifest, Entry, 'target.triplet');
+  Manifest.HostTriplet := 'aarch64-win64';
+  AssertMismatch(Manifest, Entry, 'host.triplet');
 
   Manifest := MatchingManifest(Entry);
   Manifest.GitCommit := '1111222233334444555566667777888899990000';
@@ -177,7 +177,7 @@ begin
   WriteRawManifest('good-id', 'bin/x86_64-win64', 'bin/x86_64-win64/fpc.exe');
   AssertTrue('valid manifest', TryLoadSdkManifest(FDir, Manifest));
   AssertEquals('good-id', Manifest.SdkId);
-  AssertEquals('x86_64-win64', Manifest.TargetTriplet);
+  AssertEquals('x86_64-win64', Manifest.HostTriplet);
 end;
 
 procedure TSdkManifestTests.TestSdkManifestPathAndHasSdkManifest;
@@ -209,7 +209,7 @@ var
 begin
   Json := UTF8_BOM +
     '{' +
-    '  "schemaVersion": 2,' +
+    '  "schemaVersion": 1,' +
     '  "id": "nikrun-fpc-sdk-3.3.1-4f025e77-aarch64-win64",' +
     '  "fpc": { "version": "3.3.1" },' +
     '  "git": {' +
@@ -217,7 +217,7 @@ begin
     '    "ref": "main",' +
     '    "commit": "4f025e7732d73e3681acd994fe96c95a990bc873"' +
     '  },' +
-    '  "target": { "os": "win64", "cpu": "aarch64", "triplet": "aarch64-win64" },' +
+    '  "host": { "os": "win64", "cpu": "aarch64", "triplet": "aarch64-win64" },' +
     '  "builtAtUtc": "2026-11-13T15:55:43Z",' +
     '  "paths": {' +
     '    "bin": "bin/aarch64-win64",' +
@@ -226,20 +226,21 @@ begin
     '    "fpcmkcfg": "bin/aarch64-win64/fpcmkcfg.exe",' +
     '    "units": "units/aarch64-win64",' +
     '    "rtlSource": "source/rtl",' +
-    '    "packagesSource": "source/packages"' +
+    '    "packagesSource": "source/packages",' +
+    '    "crossCompilers": { "x86_64": "bin/aarch64-win64/ppcrossx64.exe" }' +
     '  }' +
     '}';
 
   Manifest := ParseSdkManifestJson(Json);
-  AssertEquals(2, Manifest.SchemaVersion);
+  AssertEquals(1, Manifest.SchemaVersion);
   AssertEquals('nikrun-fpc-sdk-3.3.1-4f025e77-aarch64-win64', Manifest.SdkId);
   AssertEquals('3.3.1', Manifest.FpcVersion);
   AssertEquals('https://gitlab.com/freepascal.org/fpc/source.git', Manifest.GitRepo);
   AssertEquals('main', Manifest.GitRef);
   AssertEquals('4f025e7732d73e3681acd994fe96c95a990bc873', Manifest.GitCommit);
-  AssertEquals('win64', Manifest.TargetOs);
-  AssertEquals('aarch64', Manifest.TargetCpu);
-  AssertEquals('aarch64-win64', Manifest.TargetTriplet);
+  AssertEquals('win64', Manifest.HostOs);
+  AssertEquals('aarch64', Manifest.HostCpu);
+  AssertEquals('aarch64-win64', Manifest.HostTriplet);
   AssertEquals('2026-11-13T15:55:43Z', Manifest.BuiltAtUtc);
   AssertEquals('bin/aarch64-win64', Manifest.Paths.BinDir);
   AssertEquals('bin/aarch64-win64/fpc.exe', Manifest.Paths.FpcBinary);
@@ -248,6 +249,9 @@ begin
   AssertEquals('units/aarch64-win64', Manifest.Paths.UnitsDir);
   AssertEquals('source/rtl', Manifest.Paths.RtlSourceDir);
   AssertEquals('source/packages', Manifest.Paths.PackagesSourceDir);
+  AssertEquals(1, Length(Manifest.Paths.CrossCompilers));
+  AssertEquals('x86_64', Manifest.Paths.CrossCompilers[0].TargetCpu);
+  AssertEquals('bin/aarch64-win64/ppcrossx64.exe', Manifest.Paths.CrossCompilers[0].BinaryPath);
 
   ErrMsg := ParseError('[]');
   AssertMessageContains('non-object root', 'expected object', ErrMsg);
@@ -272,9 +276,9 @@ begin
   Written.GitRepo := 'https://gitlab.com/freepascal.org/fpc/source.git';
   Written.GitRef := 'fixes_3_2';
   Written.GitCommit := 'deadbeefcafebabe';
-  Written.TargetOs := 'linux';
-  Written.TargetCpu := 'x86_64';
-  Written.TargetTriplet := 'x86_64-linux';
+  Written.HostOs := 'linux';
+  Written.HostCpu := 'x86_64';
+  Written.HostTriplet := 'x86_64-linux';
   Written.BuiltAtUtc := '2026-12-01T12:00:00Z';
   Written.Paths.BinDir := 'bin/x86_64-linux';
   Written.Paths.FpcBinary := 'bin/x86_64-linux/fpc';
@@ -283,6 +287,9 @@ begin
   Written.Paths.UnitsDir := 'units/x86_64-linux';
   Written.Paths.RtlSourceDir := 'source/rtl';
   Written.Paths.PackagesSourceDir := 'source/packages';
+  SetLength(Written.Paths.CrossCompilers, 1);
+  Written.Paths.CrossCompilers[0].TargetCpu := 'aarch64';
+  Written.Paths.CrossCompilers[0].BinaryPath := 'bin/x86_64-linux/ppcrossa64';
 
   WriteSdkManifest(OutDir, Written);
   AssertTrue(HasSdkManifest(OutDir));
@@ -294,9 +301,12 @@ begin
   AssertEquals(Written.GitRepo, Loaded.GitRepo);
   AssertEquals(Written.GitRef, Loaded.GitRef);
   AssertEquals(Written.GitCommit, Loaded.GitCommit);
-  AssertEquals(Written.TargetOs, Loaded.TargetOs);
-  AssertEquals(Written.TargetCpu, Loaded.TargetCpu);
-  AssertEquals(Written.TargetTriplet, Loaded.TargetTriplet);
+  AssertEquals(Written.HostOs, Loaded.HostOs);
+  AssertEquals(Written.HostCpu, Loaded.HostCpu);
+  AssertEquals(Written.HostTriplet, Loaded.HostTriplet);
+  AssertEquals(1, Length(Loaded.Paths.CrossCompilers));
+  AssertEquals('aarch64', Loaded.Paths.CrossCompilers[0].TargetCpu);
+  AssertEquals('bin/x86_64-linux/ppcrossa64', Loaded.Paths.CrossCompilers[0].BinaryPath);
   AssertEquals(Written.BuiltAtUtc, Loaded.BuiltAtUtc);
   AssertEquals(Written.Paths.BinDir, Loaded.Paths.BinDir);
   AssertEquals(Written.Paths.FpcBinary, Loaded.Paths.FpcBinary);
@@ -420,6 +430,14 @@ begin
   EnsureDirExists(JoinPath(Sdk.InstallPath, 'bin'));
   WriteFileTextUtf8(JoinPath(Sdk.InstallPath, 'bin/ppcx64'), 'ppc');
   AssertEquals(JoinPath(Sdk.InstallPath, 'bin/ppcx64'), RequireSdkPpcBinary(Sdk));
+
+  Sdk.Manifest.HostCpu := 'x86_64';
+  SetLength(Sdk.Manifest.Paths.CrossCompilers, 1);
+  Sdk.Manifest.Paths.CrossCompilers[0].TargetCpu := 'aarch64';
+  Sdk.Manifest.Paths.CrossCompilers[0].BinaryPath := 'bin/ppcrossa64';
+  AssertEquals(JoinPath(Sdk.InstallPath, 'bin/ppcx64'), RequireSdkCompilerForTargetCpu(Sdk, 'x86_64'));
+  WriteFileTextUtf8(JoinPath(Sdk.InstallPath, 'bin/ppcrossa64'), 'ppcross');
+  AssertEquals(JoinPath(Sdk.InstallPath, 'bin/ppcrossa64'), RequireSdkCompilerForTargetCpu(Sdk, 'aarch64'));
 end;
 
 initialization

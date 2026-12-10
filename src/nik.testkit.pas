@@ -169,9 +169,9 @@ begin
   Manifest.FpcVersion := FpcVersion;
   Manifest.GitCommit := GitCommit;
   Manifest.BuiltAtUtc := BuiltAtUtc;
-  Manifest.TargetOs := GetHostOs;
-  Manifest.TargetCpu := GetHostCpu;
-  Manifest.TargetTriplet := GetHostCpu + '-' + GetHostOs;
+  Manifest.HostOs := GetHostOs;
+  Manifest.HostCpu := GetHostCpu;
+  Manifest.HostTriplet := GetHostCpu + '-' + GetHostOs;
   Manifest.Paths.BinDir := 'bin';
   Manifest.Paths.FpcBinary := PpcRel;
   Manifest.Paths.PpcBinary := PpcRel;

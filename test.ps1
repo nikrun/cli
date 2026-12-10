@@ -19,7 +19,10 @@ param(
     [string]$NikBinaryPath = '',
 
     [Parameter()]
-    [string]$RealSdkZipPath = ''
+    [string]$RealSdkZipPath = '',
+
+    [Parameter()]
+    [string]$RealTargetPackZipPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -214,7 +217,7 @@ function New-MockSdkZip {
             commit      = $GitCommit.ToLowerInvariant()
             commitShort = $shortSha
         }
-        target        = [ordered]@{
+        host          = [ordered]@{
             os      = $TargetOs
             cpu     = $TargetCpu
             triplet = $triplet
@@ -252,6 +255,74 @@ function New-MockSdkZip {
         TargetCpu     = $TargetCpu
         TargetTriplet = $triplet
         FileName      = "$sdkId.zip"
+        ZipPath       = $zipPath
+        SizeBytes     = $len
+        Sha256        = $sha
+    }
+}
+
+function New-MockTargetPackZip {
+    param(
+        [string]$Version,
+        [string]$GitRef,
+        [string]$GitCommit,
+        [string]$TargetOs,
+        [string]$TargetCpu
+    )
+
+    $shortSha     = $GitCommit.Substring(0, 8).ToLowerInvariant()
+    $triplet      = "$TargetCpu-$TargetOs"
+    $targetPackId = "nikrun-fpc-target-$Version-$shortSha-$triplet"
+    $dir          = Join-Path $StageRoot $targetPackId
+    $unitDir      = [System.IO.Path]::Combine($dir, 'units', $triplet, 'rtl')
+    New-Item -ItemType Directory -Force -Path $unitDir | Out-Null
+    'mock-ppu' | Set-Content -Path (Join-Path $unitDir 'system.ppu') -Encoding ASCII
+
+    $manifest = [ordered]@{
+        schemaVersion = 1
+        kind          = 'fpc-target'
+        id            = $targetPackId
+        fpc           = [ordered]@{
+            version = $Version
+        }
+        git           = [ordered]@{
+            repo        = 'https://gitlab.com/freepascal.org/fpc/source.git'
+            ref         = $GitRef
+            commit      = $GitCommit.ToLowerInvariant()
+            commitShort = $shortSha
+        }
+        target        = [ordered]@{
+            os      = $TargetOs
+            cpu     = $TargetCpu
+            triplet = $triplet
+        }
+        builtAtUtc    = '2026-11-10T12:00:00Z'
+        paths         = [ordered]@{
+            units = "units/$triplet"
+        }
+    }
+    $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $dir 'target-manifest.json') -Encoding UTF8
+
+    $zipPath = Join-Path $ServerDir "$targetPackId.zip"
+    if ($IsWin -and (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
+        Push-Location $dir
+        try { & tar.exe -a -cf $zipPath * | Out-Null } finally { Pop-Location }
+    } else {
+        Compress-Archive -Path (Join-Path $dir '*') -DestinationPath $zipPath -Force
+    }
+
+    $sha = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $len = (Get-Item $zipPath).Length
+
+    return [PSCustomObject]@{
+        TargetPackId  = $targetPackId
+        FpcVersion    = $Version
+        GitRef        = $GitRef
+        GitCommit     = $GitCommit.ToLowerInvariant()
+        TargetOs      = $TargetOs
+        TargetCpu     = $TargetCpu
+        TargetTriplet = $triplet
+        FileName      = "$targetPackId.zip"
         ZipPath       = $zipPath
         SizeBytes     = $len
         Sha256        = $sha
@@ -348,7 +419,7 @@ $IndexObj = [ordered]@{
             id          = $Mock322.SdkId
             fpc         = [ordered]@{ version = $Mock322.FpcVersion }
             git         = [ordered]@{ ref = $Mock322.GitRef; commit = $Mock322.GitCommit }
-            target      = [ordered]@{ os = $Mock322.TargetOs; cpu = $Mock322.TargetCpu; triplet = $Mock322.TargetTriplet }
+            host        = [ordered]@{ os = $Mock322.TargetOs; cpu = $Mock322.TargetCpu; triplet = $Mock322.TargetTriplet }
             builtAtUtc  = '2026-11-10T12:00:00Z'
             fileName    = $Mock322.FileName
             sizeBytes   = $Mock322.SizeBytes
@@ -359,7 +430,7 @@ $IndexObj = [ordered]@{
             id          = $Mock331.SdkId
             fpc         = [ordered]@{ version = $Mock331.FpcVersion }
             git         = [ordered]@{ ref = $Mock331.GitRef; commit = $Mock331.GitCommit }
-            target      = [ordered]@{ os = $Mock331.TargetOs; cpu = $Mock331.TargetCpu; triplet = $Mock331.TargetTriplet }
+            host        = [ordered]@{ os = $Mock331.TargetOs; cpu = $Mock331.TargetCpu; triplet = $Mock331.TargetTriplet }
             builtAtUtc  = '2026-11-10T12:00:00Z'
             fileName    = $Mock331.FileName
             sizeBytes   = $Mock331.SizeBytes
@@ -370,7 +441,7 @@ $IndexObj = [ordered]@{
             id          = $MockBad.SdkId
             fpc         = [ordered]@{ version = '9.9.9' }
             git         = [ordered]@{ ref = 'corrupt'; commit = $MockBad.GitCommit }
-            target      = [ordered]@{ os = $MockBad.TargetOs; cpu = $MockBad.TargetCpu; triplet = $MockBad.TargetTriplet }
+            host        = [ordered]@{ os = $MockBad.TargetOs; cpu = $MockBad.TargetCpu; triplet = $MockBad.TargetTriplet }
             builtAtUtc  = '2026-11-10T12:00:00Z'
             fileName    = $MockBad.FileName
             sizeBytes   = $MockBad.SizeBytes
@@ -378,6 +449,7 @@ $IndexObj = [ordered]@{
             downloadUrl = "$BaseUrl/$($MockBad.FileName)"
         }
     )
+    targets       = @()
 }
 $IndexPath = Join-Path $ServerDir 'index.json'
 $IndexObj | ConvertTo-Json -Depth 6 | Set-Content -Path $IndexPath -Encoding UTF8
@@ -537,14 +609,14 @@ try {
     Assert-True ($listTwo.sdks.Count -eq 2 -and $null -eq $listTwo.PSObject.Properties['defaultSdkId'] -and $null -eq $listTwo.sdks[0].PSObject.Properties['default']) 'nik sdk list --json lists both installed SDKs cleanly without default properties'
     Assert-True ($listTwo.sdks[0].sizeBytes -gt 0 -and $listTwo.sdks[1].sizeBytes -gt 0 -and $listTwo.totalSizeBytes -eq ($listTwo.sdks[0].sizeBytes + $listTwo.sdks[1].sizeBytes)) 'nik sdk list --json reports positive sizeBytes per SDK and accurate totalSizeBytes'
 
-    # 7b. Human table layout checks (VERSION TARGET COMMIT UPDATE SIZE PATH, total summary & INSTALLED commit column)
+    # 7b. Human table layout checks (VERSION HOST COMMIT UPDATE SIZE PATH, total summary & INSTALLED commit column)
     $localHuman = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list')).Output
-    Assert-True ($localHuman -match '(?m)^VERSION\s+TARGET\s+COMMIT\s+UPDATE\s+SIZE\s+PATH\r?$' -and $localHuman -match '0d122c49' -and $localHuman -match '(?m)^2 SDKs installed \(.+ total\)\r?$' -and $localHuman -cnotmatch 'DEFAULT' -and $localHuman -cnotmatch 'SDK ID') 'nik sdk list displays VERSION TARGET COMMIT UPDATE SIZE PATH header and total size summary without DEFAULT or SDK ID'
+    Assert-True ($localHuman -match '(?m)^VERSION\s+HOST\s+COMMIT\s+UPDATE\s+SIZE\s+PATH\r?$' -and $localHuman -match '0d122c49' -and $localHuman -match '(?m)^2 SDKs installed \(.+ total\)\r?$' -and $localHuman -cnotmatch 'DEFAULT' -and $localHuman -cnotmatch 'SDK ID') 'nik sdk list displays VERSION HOST COMMIT UPDATE SIZE PATH header and total size summary without DEFAULT or SDK ID'
     $localOneHuman = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--version', '3.2.2')).Output
     Assert-True ($localOneHuman -match '(?m)^1 SDK installed \(.+ total\)\r?$') 'nik sdk list uses singular SDK noun when 1 SDK matches'
 
     $remoteHuman = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--remote', '--index-url', $IndexUrl)).Output
-    Assert-True ($remoteHuman -match '(?m)^VERSION\s+TARGET\s+COMMIT\s+INSTALLED\s+UPDATE\s+SIZE\r?$' -and $remoteHuman -notmatch 'SDK ID') 'nik sdk list --remote displays clean VERSION TARGET COMMIT INSTALLED UPDATE SIZE header'
+    Assert-True ($remoteHuman -match '(?m)^VERSION\s+HOST\s+COMMIT\s+INSTALLED\s+UPDATE\s+SIZE\r?$' -and $remoteHuman -notmatch 'SDK ID') 'nik sdk list --remote displays clean VERSION HOST COMMIT INSTALLED UPDATE SIZE header'
     Assert-True ($remoteHuman -match '(?m)^3\.2\.2\s+\S+\s+0d122c49\s+0d122c49\s+\S+\s+\S+\r?$' -and $remoteHuman -match '(?m)^9\.9\.9\s+\S+\s+deadbeef\s+\d+\.\d+\s+\S+\r?$') 'nik sdk list --remote shows installed commit in INSTALLED column and leaves uninstalled blank'
 
     # 7c. Outdated / legacy commit detection & nik sdk update lifecycle
@@ -631,7 +703,7 @@ try {
     Assert-True ($badRes.ExitCode -ne 0 -and $badRes.Output -match 'SHA-256 checksum mismatch') 'nik sdk install rejects archive with invalid SHA-256 checksum'
     Assert-True (-not (Test-Path (Join-Path (Join-Path $TestHome 'sdks') $MockBad.SdkId))) 'Rejected archive leaves no partial SDK directory behind'
 
-    # 9b. An archive whose sdk-manifest.json does not match its index entry (sdkId, FPC version, target) is rejected
+    # 9b. An archive whose sdk-manifest.json does not match its index entry (sdkId, FPC version, host) is rejected
     $MismatchIndex = [ordered]@{
         schemaVersion = 1
         releaseTag    = 'fpc-sdk-test'
@@ -641,7 +713,7 @@ try {
                 id          = "nikrun-fpc-sdk-3.2.9-0d122c49-$($Mock322.TargetTriplet)"
                 fpc         = [ordered]@{ version = '3.2.9' }
                 git         = [ordered]@{ ref = $Mock322.GitRef; commit = $Mock322.GitCommit }
-                target      = [ordered]@{ os = $Mock322.TargetOs; cpu = $Mock322.TargetCpu; triplet = $Mock322.TargetTriplet }
+                host        = [ordered]@{ os = $Mock322.TargetOs; cpu = $Mock322.TargetCpu; triplet = $Mock322.TargetTriplet }
                 builtAtUtc  = '2026-11-10T12:00:00Z'
                 fileName    = $Mock322.FileName
                 sizeBytes   = $Mock322.SizeBytes
@@ -649,6 +721,7 @@ try {
                 downloadUrl = "$BaseUrl/$($Mock322.FileName)"
             }
         )
+        targets       = @()
     }
     $MismatchIndex | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $ServerDir 'index-mismatch.json') -Encoding UTF8
     $MismatchHome = Join-Path $WorkDir 'nikrun-mismatch-home'
@@ -948,7 +1021,7 @@ program:
             id          = $m.SdkId
             fpc         = [ordered]@{ version = $m.FpcVersion }
             git         = [ordered]@{ ref = $m.GitRef; commit = $m.GitCommit }
-            target      = [ordered]@{ os = $m.TargetOs; cpu = $m.TargetCpu; triplet = $m.TargetTriplet }
+            host        = [ordered]@{ os = $m.TargetOs; cpu = $m.TargetCpu; triplet = $m.TargetTriplet }
             builtAtUtc  = $pinMock[1]
             fileName    = $m.FileName
             sizeBytes   = $m.SizeBytes
@@ -956,7 +1029,7 @@ program:
             downloadUrl = "$BaseUrl/$($m.FileName)"
         }
     }
-    [ordered]@{ schemaVersion = 1; releaseTag = 'fpc-sdk-pin-test'; updatedAtUtc = '2026-11-20T12:00:00Z'; sdks = $pinIndexEntries } |
+    [ordered]@{ schemaVersion = 1; releaseTag = 'fpc-sdk-pin-test'; updatedAtUtc = '2026-11-20T12:00:00Z'; sdks = $pinIndexEntries; targets = @() } |
         ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $ServerDir 'pin-index.json') -Encoding UTF8
     $PinIndexEnv = @{ NIKRUN_SDK_INDEX_URL = "$BaseUrl/pin-index.json" }
 
@@ -993,6 +1066,77 @@ program:
     Set-PinMockLock 'nikrun-fpc-sdk-3.3.1-c0ffee00-gone' 'c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00' ''
     $pinGone = (Invoke-NikSplitStreams -NikHome $PinGoneHome -Arguments @('build', '-m', $PinMockProj, '--json') -EnvVars $PinIndexEnv -AllowFailure).StdOut.Trim() | ConvertFrom-Json
     Assert-True ($pinGone.success -eq $false -and $pinGone.error -match 'no longer offers' -and $pinGone.error -match 'c0ffee00' -and -not (Test-Path ([System.IO.Path]::Combine($PinGoneHome, 'sdks', '*')))) 'nik build stops with a clear error when the SDK index no longer lists the pinned build'
+
+    # 13g2. Stage 1 Cross-Compiling Target Units Pack & fast-fail target guards
+    $MockTargetX64Win = New-MockTargetPackZip -Version '3.3.1' -GitRef 'main' -GitCommit $Mock331.GitCommit -TargetOs 'win64' -TargetCpu 'x86_64'
+    $CrossMockIndex = [ordered]@{
+        schemaVersion = 1
+        releaseTag    = 'fpc-cross-test'
+        updatedAtUtc  = '2026-11-10T12:00:00Z'
+        sdks          = @(
+            [ordered]@{
+                id          = $Mock331.SdkId
+                fpc         = [ordered]@{ version = $Mock331.FpcVersion }
+                git         = [ordered]@{ ref = $Mock331.GitRef; commit = $Mock331.GitCommit }
+                host        = [ordered]@{ os = $Mock331.TargetOs; cpu = $Mock331.TargetCpu; triplet = $Mock331.TargetTriplet }
+                crossCpus   = @('x86_64')
+                builtAtUtc  = '2026-11-10T12:00:00Z'
+                fileName    = $Mock331.FileName
+                sizeBytes   = $Mock331.SizeBytes
+                sha256      = $Mock331.Sha256
+                downloadUrl = "$BaseUrl/$($Mock331.FileName)"
+            }
+        )
+        targets       = @(
+            [ordered]@{
+                id          = $MockTargetX64Win.TargetPackId
+                fpc         = [ordered]@{ version = $MockTargetX64Win.FpcVersion }
+                git         = [ordered]@{ ref = $MockTargetX64Win.GitRef; commit = $MockTargetX64Win.GitCommit }
+                target      = [ordered]@{ os = $MockTargetX64Win.TargetOs; cpu = $MockTargetX64Win.TargetCpu; triplet = $MockTargetX64Win.TargetTriplet }
+                builtAtUtc  = '2026-11-10T12:00:00Z'
+                fileName    = $MockTargetX64Win.FileName
+                sizeBytes   = $MockTargetX64Win.SizeBytes
+                sha256      = $MockTargetX64Win.Sha256
+                downloadUrl = "$BaseUrl/$($MockTargetX64Win.FileName)"
+            }
+        )
+    }
+    $CrossIndexUrl = "$BaseUrl/cross-index.json"
+    $CrossMockIndex | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $ServerDir 'cross-index.json') -Encoding UTF8
+
+    $CrossMockHome = Join-Path $WorkDir 'nikrun-cross-mock-home'
+    New-Item -ItemType Directory -Force -Path $CrossMockHome | Out-Null
+    $instTargetLocal = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'install', $MockTargetX64Win.ZipPath)
+    Assert-True ($instTargetLocal.ExitCode -eq 0 -and $instTargetLocal.Output -match 'Installed target units pack') 'nik sdk install <target-pack.zip> installs a local Target Units Pack'
+
+    $crossListJson = (Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'list', '--json')).Output | ConvertFrom-Json
+    Assert-True (@($crossListJson.targets).Count -eq 1 -and @($crossListJson.targets)[0].id -eq $MockTargetX64Win.TargetPackId -and @($crossListJson.targets)[0].target.triplet -eq 'x86_64-win64') 'nik sdk list --json lists installed Target Units Packs cleanly'
+
+    $uninstTarget = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'uninstall', '3.3.1', '--target', 'x86_64-win64', '--json')
+    $uninstTargetObj = $uninstTarget.Output.Trim() | ConvertFrom-Json
+    Assert-True ($uninstTarget.ExitCode -eq 0 -and @($uninstTargetObj.removed).Count -eq 1 -and @($uninstTargetObj.removed)[0].id -eq $MockTargetX64Win.TargetPackId) 'nik sdk uninstall 3.3.1 --target x86_64-win64 removes the Target Units Pack cleanly'
+
+    $remCrossList = (Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'list', '--remote', '--index-url', $CrossIndexUrl, '--json')).Output | ConvertFrom-Json
+    Assert-True (@($remCrossList.targets).Count -eq 1 -and @($remCrossList.targets)[0].target.triplet -eq 'x86_64-win64') 'nik sdk list --remote --json exposes remote targets'
+
+    $instTargetRemote = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'install', '3.3.1', '--target', 'x86_64-win64', '--index-url', $CrossIndexUrl)
+    Assert-True ($instTargetRemote.ExitCode -eq 0 -and (Test-Path ([System.IO.Path]::Combine($CrossMockHome, 'targets', $MockTargetX64Win.TargetPackId, 'target-manifest.json')))) 'nik sdk install 3.3.1 --target x86_64-win64 installs Target Units Pack from index.json'
+
+    $CrossFailProj = Join-Path $WorkDir 'cross-fail-proj'
+    New-Item -ItemType Directory -Force -Path $CrossFailProj | Out-Null
+    @"
+program:
+  name: cross-fail-app
+  entry: main.pas
+  toolchain:
+    fpc: 3.3.1
+"@ | Set-Content -Path (Join-Path $CrossFailProj 'nik.yaml') -Encoding UTF8
+    "program main;`nbegin`nend." | Set-Content -Path (Join-Path $CrossFailProj 'main.pas') -Encoding ASCII
+    $unsupportedBuild = Invoke-Nik -NikHome $CrossMockHome -Arguments @('build', '-m', $CrossFailProj, '--target', 'x86_64-linux', '--offline') -AllowFailure
+    Assert-True ($unsupportedBuild.ExitCode -ne 0 -and $unsupportedBuild.Output -match 'not supported' -and $unsupportedBuild.Output -match 'x86_64-linux') 'nik build --target x86_64-linux fails fast with clear Stage 1 unsupported message before network/SDK download'
+
+    $unsupportedRun = Invoke-Nik -NikHome $CrossMockHome -Arguments @('run', '-m', $CrossFailProj, '--target', 'x86_64-linux', '--offline') -AllowFailure
+    Assert-True ($unsupportedRun.ExitCode -ne 0 -and $unsupportedRun.Output -match 'nik build --target') 'nik run --target fails fast for non-runnable targets and points to nik build --target'
 
     # 13h. nik test: static discovery without a compiler (--list), naming conventions, JSON & error handling
     $TestListDir = Join-Path $WorkDir 'test-list-proj'
@@ -1456,7 +1600,7 @@ program:
                         id          = [string]$realInfo.id
                         fpc         = [ordered]@{ version = [string]$realInfo.fpc.version }
                         git         = [ordered]@{ ref = [string]$realInfo.git.ref; commit = [string]$realInfo.git.commit }
-                        target      = [ordered]@{ os = [string]$realInfo.target.os; cpu = [string]$realInfo.target.cpu; triplet = [string]$realInfo.target.triplet }
+                        host        = [ordered]@{ os = [string]$realInfo.host.os; cpu = [string]$realInfo.host.cpu; triplet = [string]$realInfo.host.triplet }
                         builtAtUtc  = '2026-11-19T12:00:00Z'
                         fileName    = $RealZip.Name
                         sizeBytes   = $RealZipLen
@@ -1464,6 +1608,7 @@ program:
                         downloadUrl = "$BaseUrl/$($RealZip.Name)"
                     }
                 )
+                targets       = @()
             }
             $RealIndexObj | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $ServerDir 'real-sdk-index.json') -Encoding UTF8
             $RealIndexUrl = "$BaseUrl/real-sdk-index.json"
@@ -1621,7 +1766,7 @@ program:
     unix:
       build:
         defines: [TARGET_OS_OK]
-    "$($realInfo.target.triplet.Split('-')[0])":
+    "$($realInfo.host.triplet.Split('-')[0])":
       build:
         defines: [TARGET_CPU_OK]
 
@@ -1704,6 +1849,75 @@ library:
             $libBuild = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $LibDir, '-p', 'release', '--json')).Output | ConvertFrom-Json
             Assert-True ($libBuild.success -eq $true -and $libBuild.project.kind -eq 'library') "nik build compiles 'library:' manifest cleanly"
             Assert-True ((Test-Path $libBuild.output.binaryPath) -and ($libBuild.output.binaryPath -match '\.(dll|so|dylib)$')) "Shared library output automatically uses OS extension ($($libBuild.output.binaryPath))"
+
+            # 14e2. Real Stage 1 Cross-Compile E2E test (when matching Target Pack ZIP is provided or alongside RealZip)
+            $RealCrossZip = if (-not [string]::IsNullOrWhiteSpace($RealTargetPackZipPath) -and (Test-Path $RealTargetPackZipPath)) {
+                Get-Item $RealTargetPackZipPath
+            } elseif ($IsWin) {
+                $RealCrossSearchDir = $RealZip.DirectoryName
+                Get-ChildItem -Path $RealCrossSearchDir -Filter "nikrun-fpc-target-$realFpcVersion-$($realInfo.git.commit.Substring(0, 8))-x86_64-win64.zip" -ErrorAction SilentlyContinue |
+                    Select-Object -First 1
+            } else {
+                $null
+            }
+            if ($null -ne $RealCrossZip) {
+                Write-Host "`n==> Running real Stage 1 cross-compile E2E tests ($($RealCrossZip.Name))..." -ForegroundColor Cyan
+                $instRealTarget = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'install', $RealCrossZip.FullName)
+                Assert-True ($instRealTarget.ExitCode -eq 0) "Installed real Target Units Pack ($($RealCrossZip.Name))"
+
+                $CrossAppDir = Join-Path $WorkDir 'real-cross-win64'
+                $CrossAppSrc = Join-Path $CrossAppDir 'src'
+                New-Item -ItemType Directory -Force -Path $CrossAppSrc | Out-Null
+                @"
+program:
+  name: cross-hello
+  version: 1.0.0
+  description: Stage 1 cross-compile test
+  entry: src/CrossMain.pas
+  toolchain:
+    fpc: $realFpcVersion
+  build:
+    mode: objfpc
+    longStrings: true
+  targets:
+    x86_64:
+      build:
+        defines: [CROSS_X64_OK]
+"@ | Set-Content -Path (Join-Path $CrossAppDir 'nik.yaml') -Encoding UTF8
+                @"
+program cross_hello;
+uses nikmanifest;
+var
+  Out: string;
+begin
+  Out := BuildTarget;
+  {`$IFDEF CROSS_X64_OK}Out := Out + '|CROSS_X64_OK';{`$ENDIF}
+  WriteLn(Out);
+end.
+"@ | Set-Content -Path (Join-Path $CrossAppSrc 'CrossMain.pas') -Encoding UTF8
+
+                $crossBuild = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $CrossAppDir, '--target', 'x86_64-win64', '--json')).Output | ConvertFrom-Json
+                Assert-True ($crossBuild.success -eq $true -and $crossBuild.toolchain.crossBuild -eq $true -and $crossBuild.toolchain.hostTriplet -eq [string]$realInfo.host.triplet -and $crossBuild.toolchain.targetTriplet -eq 'x86_64-win64') 'nik build --target x86_64-win64 reports crossBuild=true, hostTriplet, and targetTriplet'
+                $crossExpectedDir = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($CrossAppDir, '.nik', 'bin', 'x86_64-win64'))
+                $crossActualDir = [System.IO.Path]::GetFullPath([System.IO.Path]::GetDirectoryName($crossBuild.output.binaryPath))
+                Assert-True ($crossActualDir -eq $crossExpectedDir -and (Test-Path $crossBuild.output.binaryPath)) "Cross build places output under .nik/bin/x86_64-win64 ($($crossBuild.output.binaryPath))"
+
+                # Check PE machine header 0x8664 (IMAGE_FILE_MACHINE_AMD64)
+                $peFs = [System.IO.File]::OpenRead($crossBuild.output.binaryPath)
+                try {
+                    $peBr = New-Object System.IO.BinaryReader($peFs)
+                    $peFs.Position = 0x3C
+                    $peOffset = $peBr.ReadInt32()
+                    $peFs.Position = $peOffset + 4
+                    $peMachine = $peBr.ReadUInt16()
+                } finally {
+                    $peFs.Close()
+                }
+                Assert-True ($peMachine -eq 0x8664) "Cross-compiled x86_64-win64 binary has PE machine type 0x8664 (got 0x$($peMachine.ToString('X4')))"
+
+                $crossRunOut = (& $crossBuild.output.binaryPath).Trim()
+                Assert-True ($crossRunOut -eq 'x86_64-win64|CROSS_X64_OK') "Cross-compiled x86_64-win64 executable runs cleanly with nikmanifest BuildTarget + x86_64 defines ($crossRunOut)"
+            }
 
             # 14f. Structured compiler diagnostics on broken source (--json)
             $BrokenDir = Join-Path $WorkDir 'broken-app'
@@ -2589,6 +2803,9 @@ end.
                 $mf = [System.IO.Path]::Combine($sd.FullName, 'sdk-manifest.json')
                 if (Test-Path $mf) {
                     $mObj = Get-Content $mf -Raw | ConvertFrom-Json
+                    if ($null -eq $mObj.PSObject.Properties['host']) {
+                        continue
+                    }
                     $ppcRel = if (($null -ne $mObj.PSObject.Properties['paths']) -and ($null -ne $mObj.paths) -and ($null -ne $mObj.paths.PSObject.Properties['ppc'])) {
                         [string]$mObj.paths.ppc
                     } else {
@@ -3387,7 +3604,7 @@ end.
             schemaVersion = 1
             id            = "nikrun-fpc-sdk-3.2.2-slow-$slowTriplet"
             fpc           = [ordered]@{ version = '3.2.2' }
-            target        = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $slowTriplet }
+            host          = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $slowTriplet }
             paths         = [ordered]@{
                 bin = 'bin'
                 fpc = "bin/ppcslow$slowExeSuffix"
@@ -3714,7 +3931,7 @@ end.
             id            = "nikrun-fpc-sdk-3.2.2-test-$HostTriplet"
             fpc           = [ordered]@{ version = '3.2.2' }
             git           = [ordered]@{ commit = 'abcdef1234567890' }
-            target        = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $HostTriplet }
+            host          = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $HostTriplet }
             builtAtUtc    = '2026-11-19T12:00:00Z'
             paths         = [ordered]@{
                 bin = 'bin'
@@ -3734,7 +3951,7 @@ end.
                     id          = "nikrun-fpc-sdk-3.2.2-test-$HostTriplet"
                     fpc         = [ordered]@{ version = '3.2.2' }
                     git         = [ordered]@{ commit = 'abcdef1234567890' }
-                    target      = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $HostTriplet }
+                    host        = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $HostTriplet }
                     builtAtUtc  = '2026-11-19T12:00:00Z'
                     fileName    = "nikrun-fpc-sdk-3.2.2-$HostTriplet.zip"
                     sizeBytes   = 41943040
@@ -3745,7 +3962,7 @@ end.
                     id          = "nikrun-fpc-sdk-3.99.0-online-$HostTriplet"
                     fpc         = [ordered]@{ version = '3.99.0' }
                     git         = [ordered]@{ commit = '9999999911111111' }
-                    target      = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $HostTriplet }
+                    host        = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $HostTriplet }
                     builtAtUtc  = '2026-11-19T12:00:00Z'
                     fileName    = "nikrun-fpc-sdk-3.99.0-$HostTriplet.zip"
                     sizeBytes   = 52428800
@@ -3753,6 +3970,7 @@ end.
                     downloadUrl = "$BaseUrl/nikrun-fpc-sdk-3.99.0-$HostTriplet.zip"
                 }
             )
+            targets       = @()
         } | ConvertTo-Json -Depth 6) | Set-Content -Path $LspYamlRemoteIndexFile -Encoding UTF8
 
         $appManifestPath = Join-Path $LspAppDir 'nik.yaml'
@@ -4917,7 +5135,7 @@ end.
         $ConsumerLockPath = Join-Path $ConsumerDir 'nik.lock'
         $usedSdkManifest = Get-Content -Raw -Path (Join-Path $e2eBuild.toolchain.installPath 'sdk-manifest.json') | ConvertFrom-Json
         $usedCommit = ([string]$usedSdkManifest.git.commit).ToLowerInvariant()
-        $usedTriplet = [string]$e2eBuild.toolchain.targetTriplet
+        $usedTriplet = [string]$e2eBuild.toolchain.hostTriplet
         $consumerLock = [System.IO.File]::ReadAllText($ConsumerLockPath)
         Assert-True ($consumerLock -match '(?m)^toolchain:' -and
             $consumerLock -match "(?m)^  - target: $([regex]::Escape($usedTriplet))\s*$" -and

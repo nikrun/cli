@@ -111,9 +111,9 @@ begin
   Result := Default(TRemoteSdkEntry);
   Result.SdkId := SdkId;
   Result.FpcVersion := Version;
-  Result.TargetOs := Os;
-  Result.TargetCpu := Cpu;
-  Result.TargetTriplet := Cpu + '-' + Os;
+  Result.HostOs := Os;
+  Result.HostCpu := Cpu;
+  Result.HostTriplet := Cpu + '-' + Os;
 end;
 
 function TSdkSelectionTests.Installed(const SdkId, Version, Triplet, Commit: string): TInstalledSdk;
@@ -121,7 +121,7 @@ begin
   Result := Default(TInstalledSdk);
   Result.Manifest.SdkId := SdkId;
   Result.Manifest.FpcVersion := Version;
-  Result.Manifest.TargetTriplet := Triplet;
+  Result.Manifest.HostTriplet := Triplet;
   Result.Manifest.GitCommit := Commit;
   Result.InstallPath := '/sdks/' + SdkId;
 end;
@@ -296,9 +296,9 @@ begin
   Result := Default(TRemoteSdkEntry);
   Result.SdkId := SdkId;
   Result.FpcVersion := '3.3.1';
-  Result.TargetOs := 'linux';
-  Result.TargetCpu := 'x86_64';
-  Result.TargetTriplet := 'x86_64-linux';
+  Result.HostOs := 'linux';
+  Result.HostCpu := 'x86_64';
+  Result.HostTriplet := 'x86_64-linux';
   Result.GitCommit := StringOfChar(CommitDigit, 40);
   Result.BuiltAtUtc := BuiltAt;
   Result.Sha256 := StringOfChar(CommitDigit, 64);
@@ -308,7 +308,7 @@ function LinuxPin(CommitDigit: Char): TSdkPin;
 begin
   Result := Default(TSdkPin);
   Result.FpcVersion := '3.3.1';
-  Result.TargetTriplet := 'x86_64-linux';
+  Result.HostTriplet := 'x86_64-linux';
   Result.SdkId := 'pinned-' + CommitDigit;
   Result.GitCommit := StringOfChar(CommitDigit, 40);
 end;
@@ -333,7 +333,7 @@ begin
   Pins[0] := LinuxPin('a');
   AssertEquals('the build nik.lock pins, not the newest', 'old',
     SelectBuildSdkEntry(TwoLinuxBuilds, '3.3.1', 'linux', 'x86_64', True, Pins, Used).SdkId);
-  Pins[0].TargetTriplet := 'aarch64-linux';
+  Pins[0].HostTriplet := 'aarch64-linux';
   AssertEquals('a pin for another target does not count', 'new',
     SelectBuildSdkEntry(TwoLinuxBuilds, '3.3.1', 'linux', 'x86_64', True, Pins, Used).SdkId);
   Pins[0] := LinuxPin('a');
@@ -453,9 +453,9 @@ begin
   Manifest.FpcVersion := Version;
   Manifest.GitCommit := Commit;
   Manifest.BuiltAtUtc := BuiltAt;
-  Manifest.TargetOs := Os;
-  Manifest.TargetCpu := Cpu;
-  Manifest.TargetTriplet := Cpu + '-' + Os;
+  Manifest.HostOs := Os;
+  Manifest.HostCpu := Cpu;
+  Manifest.HostTriplet := Cpu + '-' + Os;
   Manifest.Paths.BinDir := 'bin';
   Manifest.Paths.FpcBinary := CompilerRelPath;
   Manifest.Paths.UnitsDir := 'units';
@@ -494,9 +494,9 @@ begin
   Result.SdkId := SdkId;
   Result.FpcVersion := Version;
   Result.GitCommit := Commit;
-  Result.TargetOs := GetHostOs;
-  Result.TargetCpu := GetHostCpu;
-  Result.TargetTriplet := HostTriplet;
+  Result.HostOs := GetHostOs;
+  Result.HostCpu := GetHostCpu;
+  Result.HostTriplet := HostTriplet;
   Result.FileName := ExtractFileName(ZipPath);
   Result.SizeBytes := GetFileSizeSafe(ZipPath);
   Result.Sha256 := Sha256FileHex(ZipPath);
@@ -515,8 +515,8 @@ begin
       Json := Json + ',';
     Json := Json + '{"id":"' + Entries[I].SdkId + '","fpc":{"version":"' + Entries[I].FpcVersion + '"},' +
       '"git":{"commit":"' + Entries[I].GitCommit + '"},' +
-      '"target":{"os":"' + Entries[I].TargetOs + '","cpu":"' + Entries[I].TargetCpu + '",' +
-      '"triplet":"' + Entries[I].TargetTriplet + '"},"fileName":"' + Entries[I].FileName + '",' +
+      '"host":{"os":"' + Entries[I].HostOs + '","cpu":"' + Entries[I].HostCpu + '",' +
+      '"triplet":"' + Entries[I].HostTriplet + '"},"fileName":"' + Entries[I].FileName + '",' +
       '"sizeBytes":' + IntToStr(Entries[I].SizeBytes) + ',"sha256":"' + Entries[I].Sha256 + '",' +
       '"downloadUrl":"' + Entries[I].DownloadUrl + '"}';
   end;

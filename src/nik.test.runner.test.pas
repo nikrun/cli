@@ -112,12 +112,12 @@ begin
   end;
   GStubCalls := 0;
   try
-    Sdk.Manifest.TargetOs := 'linux';
+    Sdk.Manifest.HostOs := 'linux';
     AssertFalse(GenerateTestRunnerResource(Sdk, RunnerDir, @StubCompile));
     AssertEquals(0, GStubCalls);
     AssertFalse(FileExists(Generated[0]));
 
-    Sdk.Manifest.TargetOs := 'win64';
+    Sdk.Manifest.HostOs := 'win64';
     AssertTrue(GenerateTestRunnerResource(Sdk, RunnerDir, @StubCompile));
     AssertEquals(1, GStubCalls);
     AssertTrue(FileExists(Generated[0]));

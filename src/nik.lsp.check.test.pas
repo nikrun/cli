@@ -391,7 +391,7 @@ begin
     '    unitPaths: [src]' + LineEnding);
   // 'nik test' wants toolchain.fpc; the editor still checks with an installed SDK
   AssertTrue('workspace resolves', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
-  AssertEquals('fake-sdk', Ctx.Sdk.Manifest.SdkId);
+  AssertEquals('fake-sdk', Ctx.HostSdk.Manifest.SdkId);
   AssertTrue('unit path of the package', IndexOfArg(Ctx.CompileSpec.UnitPaths, ProjectPath('src')) >= 0);
 end;
 
@@ -525,7 +525,7 @@ begin
   AssertTrue('links the test unit: ' + RunnerSource, Pos('lib.test', RunnerSource) > 0);
   AssertTrue('needs no resource without linking: ' + RunnerSource, Pos('{$R ', RunnerSource) = 0);
   AssertFalse('never writes the runner of nik test',
-    DirectoryExists(ResolveCacheSlotPaths(FProj, Ctx.Sdk.Manifest.SdkId, 'debug', csCliTest).RunnerDir));
+    DirectoryExists(ResolveCacheSlotPaths(FProj, Ctx.HostSdk.Manifest.SdkId, 'debug', csCliTest).RunnerDir));
   AssertEquals('test unit and runner directories', 2, Length(Target.ExtraUnitDirs));
   AssertEquals(ProjectPath('src'), Target.ExtraUnitDirs[0]);
   AssertEquals(RunnerDir, Target.ExtraUnitDirs[1]);

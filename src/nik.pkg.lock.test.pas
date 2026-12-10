@@ -279,7 +279,7 @@ end;
 function Pin(const Triplet, Version: string; CommitDigit: Char; const Sha: string): TSdkPin;
 begin
   Result := Default(TSdkPin);
-  Result.TargetTriplet := Triplet;
+  Result.HostTriplet := Triplet;
   Result.FpcVersion := Version;
   Result.GitCommit := StringOfChar(CommitDigit, 40);
   Result.SdkId := Format('nikrun-fpc-sdk-%s-%s-%s', [Version, StringOfChar(CommitDigit, 8), Triplet]);
@@ -316,7 +316,7 @@ begin
     Loaded := LoadLockFile(Dir);
     AssertEquals('all pins load', 3, Length(Loaded.Toolchain));
     AssertEquals('packages still load', 1, Length(Loaded.Packages));
-    AssertEquals('aarch64-win64', Loaded.Toolchain[0].TargetTriplet);
+    AssertEquals('aarch64-win64', Loaded.Toolchain[0].HostTriplet);
     AssertEquals(StringOfChar('e', 40), Loaded.Toolchain[0].GitCommit);
     AssertEquals('no checksum stays empty', '', Loaded.Toolchain[0].Sha256);
     AssertEquals('3.2.2', Loaded.Toolchain[1].FpcVersion);

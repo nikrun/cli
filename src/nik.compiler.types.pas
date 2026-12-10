@@ -25,8 +25,11 @@ type
     CompilerBinary: string;
     CompilerBinDir: string;
     FpcCfgPath: string;
+    HostCpu: string;
+    HostOs: string;
     TargetCpu: string;
     TargetOs: string;
+    IsCrossBuild: Boolean;
     WorkingDir: string;
 
     // Input, artifact kind, cache & output

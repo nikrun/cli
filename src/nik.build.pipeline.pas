@@ -95,7 +95,7 @@ function FormatCompilerStatus(const Event: TCompilerEvent; const ProjectDir: str
 implementation
 
 uses
-  nik.term, nik.cli, nik.paths, nik.cache, nik.log, nik.manifest.types, nik.manifest.kind,
+  nik.term, nik.cli, nik.paths, nik.cache, nik.log, nik.platform, nik.cross, nik.manifest.types, nik.manifest.kind,
   nik.compiler.types, nik.source, nik.pkg.types, nik.pkg.lock;
 
 function QuoteArgIfNeeded(const Arg: string): string;
@@ -326,13 +326,21 @@ begin
     Flush(StdErr);
   if FQuiet then
     Exit;
-  WriteStep(Format('Building %s [%s] (FPC %s, %s)...',
-    [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
-     Prepared.Sdk.Manifest.FpcVersion, Prepared.Sdk.Manifest.TargetTriplet]));
+  if Prepared.IsCrossBuild then
+    WriteStep(Format('Building %s [%s] (FPC %s, %s -> %s)...',
+      [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
+       Prepared.HostSdk.Manifest.FpcVersion, Prepared.HostSdk.Manifest.HostTriplet,
+       Prepared.TargetTriplet]))
+  else
+    WriteStep(Format('Building %s [%s] (FPC %s, %s)...',
+      [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
+       Prepared.HostSdk.Manifest.FpcVersion, Prepared.TargetTriplet]));
   if FVerbose then
   begin
     WriteLn(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
-    WriteLn(StyleMuted('    SDK      : ' + Prepared.Sdk.Manifest.SdkId));
+    WriteLn(StyleMuted('    Host SDK : ' + Prepared.HostSdk.Manifest.SdkId));
+    if Prepared.HasTargetPack then
+      WriteLn(StyleMuted('    Target   : ' + Prepared.TargetPack.Manifest.TargetPackId));
     WriteLn(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
     WriteLn(StyleMuted('    Command  : ' + FormatCommandLine(
       Prepared.Compile.Spec.CompilerBinary, Prepared.Compile.CompilerArgs)));
@@ -448,10 +456,17 @@ begin
     Root.Add('project', ProjObj);
 
     ToolObj := TJSONObject.Create;
-    ToolObj.Add('sdkId', Res.Sdk.Manifest.SdkId);
-    ToolObj.Add('fpcVersion', Res.Sdk.Manifest.FpcVersion);
-    ToolObj.Add('targetTriplet', Res.Sdk.Manifest.TargetTriplet);
-    ToolObj.Add('installPath', Res.Sdk.InstallPath);
+    ToolObj.Add('sdkId', Res.HostSdk.Manifest.SdkId);
+    ToolObj.Add('fpcVersion', Res.HostSdk.Manifest.FpcVersion);
+    ToolObj.Add('hostTriplet', Res.HostSdk.Manifest.HostTriplet);
+    ToolObj.Add('targetTriplet', Res.TargetTriplet);
+    ToolObj.Add('crossBuild', Res.IsCrossBuild);
+    if Res.HasTargetPack then
+      ToolObj.Add('targetPackId', Res.TargetPack.Manifest.TargetPackId)
+    else
+      ToolObj.Add('targetPackId', TJSONNull.Create);
+    ToolObj.Add('targetPackInstalled', Res.TargetPackAutoInstalled);
+    ToolObj.Add('installPath', Res.HostSdk.InstallPath);
     ToolObj.Add('sdkInstalled', Res.SdkAutoInstalled);
     ToolObj.Add('compilerBinary', Res.Compile.Spec.CompilerBinary);
     ToolObj.Add('fpcCfg', Res.Compile.Spec.FpcCfgPath);
@@ -506,6 +521,8 @@ begin
   Flag := StringFlag('profile', 'p', 'name', 'Build with the named profile from nik.yaml');
   Flag.Default := 'debug';
   AddFlag(Flag);
+  AddFlag(StringFlag('target', #0, 'triplet',
+    'Target platform triplet (e.g. x86_64-win64, aarch64-win64, x86_64-darwin, aarch64-darwin)'));
   AddFlag(ManifestFlag);
   AddFlag(BoolFlag('clean', #0, 'Clean the profile build cache (.nik/cache) and force a rebuild (-B)'));
   AddFlag(StringFlag('build-version', #0, 'version',
@@ -529,6 +546,7 @@ function TBuildPipelineCommand.ReadBuildOptions(Context: TCommandContext): TBuil
 begin
   Result := Default(TBuildPipelineOptions);
   Result.ProfileName := Context.FlagString('profile');
+  Result.Target.TargetOverride := Context.FlagString('target');
   Result.Target.ManifestOverride := Context.FlagString('manifest');
   Result.Clean := Context.FlagBool('clean');
   Result.Target.BuildVersion := Context.FlagString('build-version');
@@ -550,6 +568,7 @@ var
   Res: TProjectCompileResult;
   SrcOpts: TSourceOptions;
   Resolved: TResolvedSource;
+  NormTarget, SingleOutDir: string;
 begin
   Output := Reporter as TBuildReporter;
   SrcOpts := Default(TSourceOptions);
@@ -587,10 +606,18 @@ begin
       Resolved := ResolveSource(Opts.Source, SrcOpts);
       TargetOpts.ManifestOverride := Resolved.ManifestPath;
       TargetOpts.EntryOverride := Resolved.EntryOverride;
-      // 'nik build <file|url>' leaves the binary in ./.nik/bin; 'nik run' keeps it in the cache.
+      // 'nik build <file|url>' leaves the binary in ./.nik/bin (or ./.nik/bin/<target> when cross); 'nik run' keeps it in the cache.
       if (not Opts.ForRun) and (Resolved.DefaultOutputName <> '') then
-        TargetOpts.OutputOverride :=
-          JoinPath(JoinPath(JoinPath(GetCurrentDir, '.nik'), 'bin'), Resolved.DefaultOutputName);
+      begin
+        SingleOutDir := JoinPath(JoinPath(GetCurrentDir, '.nik'), 'bin');
+        if Trim(TargetOpts.TargetOverride) <> '' then
+        begin
+          NormTarget := RequireValidTargetTriplet(TargetOpts.TargetOverride);
+          if (NormTarget <> 'native') and (not SameText(NormTarget, GetHostTriplet)) then
+            SingleOutDir := JoinPath(SingleOutDir, NormTarget);
+        end;
+        TargetOpts.OutputOverride := JoinPath(SingleOutDir, Resolved.DefaultOutputName);
+      end;
     end;
     Prepared := PrepareProjectTarget(TargetOpts, SdkAutoInstalled);
   finally
@@ -600,6 +627,14 @@ begin
   if Resolved.Kind = skUrl then
     RequireDependencyTrust(SrcOpts, Resolved.RepoUrl, Resolved.TreeIntegrity,
       DependencyStates(Prepared.Packages.Packages));
+  if Opts.ForRun and
+     (not IsTargetRunnableOnHost(GetHostCpu, GetHostOs, Prepared.TargetCpu, Prepared.TargetOs)) then
+  begin
+    Prepared.CacheLock := nil;
+    raise ENikError.CreateFmt(
+      'Cannot run a ''%s'' binary on host ''%s''. Use ''nik build --target %s'' to cross-compile without running.',
+      [Prepared.TargetTriplet, GetHostTriplet, Prepared.TargetTriplet]);
+  end;
 
   Output.Starting(Prepared);
   Res := ExecuteProjectTarget(Prepared, @Output.CompilerEvent);

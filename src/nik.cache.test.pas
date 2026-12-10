@@ -84,6 +84,12 @@ begin
   AssertEquals('lsp-test', CacheSlotName(csLspTest));
   AssertEquals(JoinPath(JoinPath(ProjectCacheRoot(FProject), 'lsp-fallback'), 'codetools'),
     LspFallbackCacheDir(FProject));
+
+  Paths := ResolveCacheSlotPathsForTarget(FProject, 'nikrun-fpc-sdk-3.3.1-abc', 'debug',
+    'x86_64-win64', True, csCliBuild);
+  BaseSlot := JoinPath(JoinPath(JoinPath(ProjectCacheRoot(FProject), 'nikrun-fpc-sdk-3.3.1-abc'),
+    'debug-x86_64-win64'), 'cli-build');
+  AssertEquals(BaseSlot, Paths.SlotDir);
 end;
 
 procedure TCacheTests.TestParseCacheMaxAgeDays;

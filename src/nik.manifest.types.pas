@@ -278,6 +278,7 @@ type
     Repository: string;
     Authors: TStringArray;
     Entry: string;
+    HasExplicitOutput: Boolean;
     Output: string;
 
     FpcSpec: string;

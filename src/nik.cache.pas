@@ -80,6 +80,8 @@ function TryParseCacheSlotName(const SlotName: string; out Slot: TCacheSlot): Bo
 function ProjectCacheRoot(const ProjectDir: string): string;
 function LspFallbackCacheDir(const ProjectDir: string): string;
 function ResolveCacheSlotPaths(const ProjectDir, SdkId, ProfileName: string; Slot: TCacheSlot): TCacheSlotPaths;
+function ResolveCacheSlotPathsForTarget(const ProjectDir, HostSdkId, ProfileName, TargetTriplet: string;
+  IsCrossBuild: Boolean; Slot: TCacheSlot): TCacheSlotPaths;
 
 function ParseCacheMaxAgeDays(const Raw: string): Integer;
 function ResolveCacheMaxAgeDays: Integer;
@@ -197,6 +199,18 @@ begin
   Result.ProjectCheckDir := JoinPath(Result.SlotDir, 'project');
   Result.OverlayDir := JoinPath(Result.SlotDir, 'overlay');
   Result.CodeToolsDir := JoinPath(Result.SlotDir, 'codetools');
+end;
+
+function ResolveCacheSlotPathsForTarget(const ProjectDir, HostSdkId, ProfileName, TargetTriplet: string;
+  IsCrossBuild: Boolean; Slot: TCacheSlot): TCacheSlotPaths;
+var
+  EffProfile: string;
+begin
+  if IsCrossBuild and (Trim(TargetTriplet) <> '') then
+    EffProfile := ProfileName + '-' + LowerCase(Trim(TargetTriplet))
+  else
+    EffProfile := ProfileName;
+  Result := ResolveCacheSlotPaths(ProjectDir, HostSdkId, EffProfile, Slot);
 end;
 
 function ParseCacheMaxAgeDays(const Raw: string): Integer;

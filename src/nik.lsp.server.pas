@@ -1255,7 +1255,7 @@ begin
     if WarnMsg <> '' then
       SendLogMessage(lmtWarning, WarnMsg);
     SendLogMessage(lmtInfo, Format('nik lsp ready (SDK: %s, profile: %s, root: %s)',
-      [FWorkspace.Sdk.Manifest.SdkId, FWorkspace.ProfileName, FWorkspace.ProjectDir]));
+      [FWorkspace.HostSdk.Manifest.SdkId, FWorkspace.ProfileName, FWorkspace.ProjectDir]));
   end
   else
   begin

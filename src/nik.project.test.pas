@@ -34,6 +34,7 @@ type
     procedure TestUnpinnedPackageNeedsToolchainFpc;
     procedure TestUnpinnedPackageUsesTheGivenVersion;
     procedure TestCheckOnlySpecNeedsNoEntry;
+    procedure TestCrossTargetResolutionAndUnsupportedFastFail;
   end;
 
   TOutputPathTests = class(TTestCase)
@@ -62,7 +63,7 @@ type
 implementation
 
 uses
-  nik.platform, nik.paths, nik.manifest.io, nik.compiler.types, nik.pkg.types, nik.testkit;
+  nik.platform, nik.paths, nik.manifest.io, nik.compiler.types, nik.pkg.types, nik.target.manifest, nik.testkit;
 
 procedure TUnitCacheLockTests.SetUp;
 begin
@@ -194,6 +195,139 @@ begin
   AssertEquals(JoinPath(JoinPath(FRoot, 'proj'), 'src'), Spec.UnitPaths[0]);
 end;
 
+procedure TProjectTargetManifestTests.TestCrossTargetResolutionAndUnsupportedFastFail;
+var
+  HomeDir, ProjDir, CrossSdkDir, CrossPackDir, CrossBinRel, OtherCpu, TargetTrip, UnsupTrip, ErrMsg: string;
+  SdkManifest: TSdkManifest;
+  PackManifest: TTargetPackManifest;
+  Opts: TProjectTargetOptions;
+  Prepared: TPreparedProjectTarget;
+  AutoInstalled: Boolean;
+begin
+  HomeDir := JoinPath(FRoot, 'cross-home');
+  SetNikrunHomeOverride(HomeDir);
+
+  if SameText(GetHostCpu, 'aarch64') then
+    OtherCpu := 'x86_64'
+  else
+    OtherCpu := 'aarch64';
+
+  // Host SDK with companion cross-compiler
+  CrossSdkDir := JoinPath(JoinPath(HomeDir, 'sdks'), 'cross-host-331');
+  EnsureDirExists(JoinPath(CrossSdkDir, 'bin'));
+  SdkManifest := Default(TSdkManifest);
+  SdkManifest.SchemaVersion := SDK_MANIFEST_SCHEMA_VERSION;
+  SdkManifest.SdkId := 'cross-host-331';
+  SdkManifest.FpcVersion := '3.3.1';
+  SdkManifest.GitCommit := StringOfChar('a', 40);
+  SdkManifest.HostOs := GetHostOs;
+  SdkManifest.HostCpu := GetHostCpu;
+  SdkManifest.HostTriplet := GetHostTriplet;
+  SdkManifest.Paths.BinDir := 'bin';
+  {$IFDEF WINDOWS}
+  SdkManifest.Paths.FpcBinary := 'bin/fpc.exe';
+  SdkManifest.Paths.PpcBinary := 'bin/ppc.exe';
+  CrossBinRel := 'bin/ppcross.exe';
+  {$ELSE}
+  SdkManifest.Paths.FpcBinary := 'bin/fpc';
+  SdkManifest.Paths.PpcBinary := 'bin/ppc';
+  CrossBinRel := 'bin/ppcross';
+  {$ENDIF}
+  SdkManifest.Paths.UnitsDir := 'units/' + GetHostTriplet;
+  SetLength(SdkManifest.Paths.CrossCompilers, 1);
+  SdkManifest.Paths.CrossCompilers[0].TargetCpu := OtherCpu;
+  SdkManifest.Paths.CrossCompilers[0].BinaryPath := CrossBinRel;
+  WriteSdkManifest(CrossSdkDir, SdkManifest);
+  WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.FpcBinary)), 'fpc');
+  WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.PpcBinary)), 'ppc');
+  WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(CrossBinRel)), 'ppcross');
+  WriteFileTextUtf8(JoinPath(JoinPath(CrossSdkDir, 'bin'), 'fpc.cfg'), '# host');
+
+  // Target pack for x86_64-win64 (or aarch64-win64 when host is x86_64-win64, or aarch64-darwin on x86_64-darwin)
+  if SameText(GetHostOs, 'win64') then
+    TargetTrip := OtherCpu + '-win64'
+  else if SameText(GetHostOs, 'darwin') then
+    TargetTrip := OtherCpu + '-darwin'
+  else
+    TargetTrip := 'x86_64-win64';
+
+  CrossPackDir := JoinPath(JoinPath(HomeDir, 'targets'), 'nikrun-fpc-target-3.3.1-aaaaaaaa-' + TargetTrip);
+  PackManifest := Default(TTargetPackManifest);
+  PackManifest.SchemaVersion := TARGET_MANIFEST_SCHEMA_VERSION;
+  PackManifest.TargetPackId := 'nikrun-fpc-target-3.3.1-aaaaaaaa-' + TargetTrip;
+  PackManifest.FpcVersion := '3.3.1';
+  PackManifest.GitCommit := StringOfChar('a', 40);
+  if SameText(GetHostOs, 'darwin') then
+  begin
+    PackManifest.TargetOs := 'darwin';
+    PackManifest.TargetCpu := OtherCpu;
+  end
+  else if SameText(GetHostOs, 'win64') then
+  begin
+    PackManifest.TargetOs := 'win64';
+    PackManifest.TargetCpu := OtherCpu;
+  end
+  else
+  begin
+    PackManifest.TargetOs := 'win64';
+    PackManifest.TargetCpu := 'x86_64';
+  end;
+  PackManifest.TargetTriplet := TargetTrip;
+  PackManifest.Paths.UnitsDir := 'units/' + TargetTrip;
+  WriteTargetPackManifest(CrossPackDir, PackManifest);
+  EnsureDirExists(JoinPath(CrossPackDir, PackManifest.Paths.UnitsDir));
+
+  // If targeting aarch64-win64 from x86_64-win64, stage clang.exe inside HostSdk bin
+  if SameText(TargetTrip, 'aarch64-win64') then
+    WriteFileTextUtf8(JoinPath(JoinPath(CrossSdkDir, 'bin'), 'clang.exe'), 'clang');
+
+  ProjDir := JoinPath(FRoot, 'cross-proj');
+  EnsureDirExists(JoinPath(ProjDir, 'src'));
+  WriteFileTextUtf8(JoinPath(ProjDir, 'src/app.pas'), 'program app; uses nikmanifest; begin end.');
+  WriteFileTextUtf8(JoinPath(ProjDir, 'nik.yaml'),
+    'program:' + LineEnding +
+    '  name: demo' + LineEnding +
+    '  entry: src/app.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.3.1' + LineEnding);
+
+  Opts := Default(TProjectTargetOptions);
+  Opts.ManifestOverride := ProjDir;
+  Opts.ProfileName := 'debug';
+  Opts.TargetOverride := TargetTrip;
+  Opts.Role := ptrMainArtifact;
+  Opts.Offline := True;
+  Opts.AutoInstallSdk := False;
+  Opts.QuietSdkInstall := True;
+
+  Prepared := PrepareProjectTarget(Opts, AutoInstalled);
+  try
+    AssertTrue('marked as cross build', Prepared.IsCrossBuild);
+    AssertEquals(TargetTrip, Prepared.TargetTriplet);
+    AssertTrue('has target pack', Prepared.HasTargetPack);
+    AssertEquals(PackManifest.TargetPackId, Prepared.TargetPack.Manifest.TargetPackId);
+    AssertTrue('default cross output includes target triplet: ' + Prepared.Compile.Spec.OutputBinaryPath,
+      Pos(JoinPath(JoinPath('.nik', 'bin'), TargetTrip), Prepared.Compile.Spec.OutputBinaryPath) > 0);
+  finally
+    Prepared.CacheLock := nil;
+  end;
+
+  // Unsupported pair fails fast before any SDK lookup
+  if SameText(GetHostOs, 'linux') then
+    UnsupTrip := 'aarch64-darwin'
+  else
+    UnsupTrip := 'x86_64-linux';
+  Opts.TargetOverride := UnsupTrip;
+  ErrMsg := '';
+  try
+    PrepareProjectTarget(Opts, AutoInstalled);
+  except
+    on E: ENikError do
+      ErrMsg := E.Message;
+  end;
+  AssertTrue('unsupported target fails fast: ' + ErrMsg, Pos('not supported yet', ErrMsg) > 0);
+end;
+
 procedure TOutputPathTests.TestOutputPathExtensions;
 var
   Dir: string;
@@ -241,7 +375,7 @@ begin
   SetLength(Result, 1);
   Result[0] := Default(TSdkPin);
   Result[0].FpcVersion := '3.3.1';
-  Result[0].TargetTriplet := LowerCase(GetHostCpu + '-' + GetHostOs);
+  Result[0].HostTriplet := LowerCase(GetHostCpu + '-' + GetHostOs);
   Result[0].SdkId := 'sdk-' + CommitDigit;
   Result[0].GitCommit := StringOfChar(CommitDigit, 40);
 end;
@@ -300,7 +434,7 @@ var
 begin
   // Another OS wrote nik.lock: CI on this OS must still build with --locked.
   Pins := HostPin('c');
-  Pins[0].TargetTriplet := 'riscv64-linux';
+  Pins[0].HostTriplet := 'riscv64-linux';
   AssertEquals('sdk-new', Resolve(True, Pins).Manifest.SdkId);
   Pins := HostPin('c');
   Pins[0].FpcVersion := '3.2.2';

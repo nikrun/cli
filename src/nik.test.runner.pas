@@ -42,7 +42,7 @@ function TestRunnerUnitDirs(const RunnerDir: string; const Units: TTestUnitInfoA
 { Compiles the runner's application manifest resource (requestedExecutionLevel asInvoker) into the runner
   directory for Windows targets; without it Windows refuses to start a runner named like an installer
   (setup-test.exe) without administrator rights. Returns False for other targets. }
-function GenerateTestRunnerResource(const Sdk: TInstalledSdk; const RunnerDir: string;
+function GenerateTestRunnerResource(const HostSdk: TInstalledSdk; const RunnerDir: string;
   Compile: TWinResCompileProc = nil): Boolean;
 
 { Writes one lower-case test id per line (read by the runner via --ids-file). }
@@ -154,12 +154,12 @@ begin
   AppendUniqueDir(Result, RunnerDir);
 end;
 
-function GenerateTestRunnerResource(const Sdk: TInstalledSdk; const RunnerDir: string;
+function GenerateTestRunnerResource(const HostSdk: TInstalledSdk; const RunnerDir: string;
   Compile: TWinResCompileProc): Boolean;
 begin
-  Result := IsWindowsTargetOs(Sdk.Manifest.TargetOs);
+  Result := IsWindowsTargetOs(HostSdk.Manifest.HostOs);
   if Result then
-    GenerateManifestResource(Sdk, RunnerDir, RUNNER_RESOURCE_BASE, Compile);
+    GenerateManifestResource(HostSdk, RunnerDir, RUNNER_RESOURCE_BASE, Compile);
 end;
 
 procedure WriteRunnerIdsFile(const APath: string; const AIds: TStringArray);

@@ -23,7 +23,7 @@ type
 implementation
 
 uses
-  SysUtils, Classes, Process, nik.types, nik.process;
+  SysUtils, Classes, Process, nik.types, nik.platform, nik.cross, nik.process;
 
 constructor TRunCommand.Create;
 begin
@@ -61,10 +61,24 @@ end;
 function TRunCommand.Execute(Context: TCommandContext): Integer;
 var
   I: Integer;
-  BinaryPath: string;
+  BinaryPath, TargetFlag, NormTarget, TgtCpu, TgtOs: string;
   IsProgram: Boolean;
   Proc: TProcess;
 begin
+  TargetFlag := Trim(Context.FlagString('target'));
+  if TargetFlag <> '' then
+  begin
+    NormTarget := RequireValidTargetTriplet(TargetFlag);
+    if NormTarget <> 'native' then
+    begin
+      SplitPlatformTriplet(NormTarget, TgtCpu, TgtOs);
+      if not IsTargetRunnableOnHost(GetHostCpu, GetHostOs, TgtCpu, TgtOs) then
+        raise ENikError.CreateFmt(
+          'Cannot run a ''%s'' binary on host ''%s''. Use ''nik build --target %s'' to cross-compile without running.',
+          [NormTarget, GetHostTriplet, NormTarget]);
+    end;
+  end;
+
   Result := RunBuildPipeline(ReadBuildOptions(Context), BinaryPath, IsProgram);
   if Result <> 0 then
     Exit;

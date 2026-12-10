@@ -300,7 +300,7 @@ end;
 function TestPin(const Triplet, Version: string; CommitDigit: Char): TSdkPin;
 begin
   Result := Default(TSdkPin);
-  Result.TargetTriplet := Triplet;
+  Result.HostTriplet := Triplet;
   Result.FpcVersion := Version;
   Result.SdkId := 'sdk-' + StringOfChar(CommitDigit, 8) + '-' + Triplet;
   Result.GitCommit := StringOfChar(CommitDigit, 40);
@@ -320,7 +320,7 @@ var
 begin
   Lock := LoadLockFile(ProjectDir);
   for I := 0 to High(Lock.Toolchain) do
-    if (Lock.Toolchain[I].TargetTriplet = Triplet) and (Lock.Toolchain[I].FpcVersion = Version) then
+    if (Lock.Toolchain[I].HostTriplet = Triplet) and (Lock.Toolchain[I].FpcVersion = Version) then
       Exit(Lock.Toolchain[I].GitCommit);
   Result := '';
 end;

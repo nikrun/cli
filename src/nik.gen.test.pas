@@ -102,9 +102,9 @@ begin
   FSdk.InstallPath := FRoot + PathDelim + 'sdk';
   FSdk.Manifest.SdkId := 'test-sdk';
   FSdk.Manifest.FpcVersion := '3.3.1';
-  FSdk.Manifest.TargetOs := 'win64';
-  FSdk.Manifest.TargetCpu := 'x86_64';
-  FSdk.Manifest.TargetTriplet := 'x86_64-win64';
+  FSdk.Manifest.HostOs := 'win64';
+  FSdk.Manifest.HostCpu := 'x86_64';
+  FSdk.Manifest.HostTriplet := 'x86_64-win64';
   FSdk.Manifest.Paths.BinDir := 'bin';
   ForceDirectories(FSdk.InstallPath + PathDelim + 'bin');
   // The compiler is stubbed, but the SDK must still contain a file called fpcres.
@@ -480,14 +480,21 @@ var
 begin
   M := NewManifest;
   M.Windows.Present := True;
-  FSdk.Manifest.TargetOs := 'linux';
-  FSdk.Manifest.TargetTriplet := 'x86_64-linux';
+  FSdk.Manifest.HostOs := 'linux';
+  FSdk.Manifest.HostTriplet := 'x86_64-linux';
   G := GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
   AssertTrue(G.Generated);
   AssertFalse(G.HasResource);
   AssertEquals(0, GStubCalls);
   AssertFalse(FileExists(FGenDir + PathDelim + 'windows.rc'));
   AssertEquals(0, Length(G.Warnings));
+
+  // Cross-compiling from Linux host to Windows target generates the Windows resource
+  G := GenerateProjectFiles(M, FSdk, 'win64', 'x86_64-win64', FGenDir, @StubCompile);
+  AssertTrue(G.Generated);
+  AssertTrue(G.HasResource);
+  AssertEquals(1, GStubCalls);
+  AssertTrue(Pos('BuildTarget = ''x86_64-win64''', ReadGenFile('nikmanifest.pas')) > 0);
 end;
 
 procedure TGenTests.TestNoResourceForTestBuilds;

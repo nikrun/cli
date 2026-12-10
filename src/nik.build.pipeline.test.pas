@@ -262,6 +262,13 @@ begin
     Probe.Res.Manifest.ProjectName := 'demo';
     Probe.Res.Manifest.ProfileName := 'release';
     Probe.Res.Manifest.ManifestPath := 'app/nik.yaml';
+    Probe.Res.HostSdk.Manifest.SdkId := 'sdk-1';
+    Probe.Res.HostSdk.Manifest.FpcVersion := '3.3.1';
+    Probe.Res.HostSdk.Manifest.HostTriplet := 'aarch64-win64';
+    Probe.Res.TargetTriplet := 'x86_64-win64';
+    Probe.Res.IsCrossBuild := True;
+    Probe.Res.HasTargetPack := True;
+    Probe.Res.TargetPack.Manifest.TargetPackId := 'target-pack-1';
     Probe.Res.Compile.Spec.OutputBinaryPath := 'app/demo.exe';
     Probe.Res.Compile.ParsedOutput.WarningCount := 2;
     SetLength(Probe.Warnings, 1);
@@ -274,6 +281,10 @@ begin
       AssertEquals(42, Obj.Integers['durationMs']);
       AssertEquals('demo', Obj.Objects['project'].Strings['name']);
       AssertEquals('release', Obj.Objects['project'].Strings['profile']);
+      AssertEquals('aarch64-win64', Obj.Objects['toolchain'].Strings['hostTriplet']);
+      AssertEquals('x86_64-win64', Obj.Objects['toolchain'].Strings['targetTriplet']);
+      AssertTrue(Obj.Objects['toolchain'].Booleans['crossBuild']);
+      AssertEquals('target-pack-1', Obj.Objects['toolchain'].Strings['targetPackId']);
       AssertEquals('app/demo.exe', Obj.Objects['output'].Strings['binaryPath']);
       AssertEquals(2, Obj.Objects['counts'].Integers['warnings']);
       AssertEquals(1, Obj.Arrays['warnings'].Count);

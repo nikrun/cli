@@ -75,7 +75,8 @@ end;
 function SdkIndexJson(const SdkId, FileName: string): string;
 begin
   Result := '{"schemaVersion":1,"sdks":[{"id":"' + SdkId + '","fpc":{"version":"3.2.2"},' +
-    '"target":{"os":"win64","cpu":"x86_64","triplet":"x86_64-win64"},' +
+    '"host":{"os":"win64","cpu":"x86_64","triplet":"x86_64-win64"},' +
+    '"crossCpus":["aarch64"],' +
     '"fileName":"' + FileName + '","sha256":"' + StringOfChar('A', 64) + '",' +
     '"downloadUrl":"https://example.com/sdk.zip"}]}';
 end;
@@ -114,6 +115,9 @@ var
 begin
   Index := ParseSdkIndexJson(SdkIndexJson('nikrun-fpc-sdk-3.2.2-x86_64-win64', 'sdk.zip'));
   AssertEquals('valid index entry parses', 1, Length(Index.Sdks));
+  AssertEquals('x86_64-win64', Index.Sdks[0].HostTriplet);
+  AssertEquals(1, Length(Index.Sdks[0].CrossCpus));
+  AssertEquals('aarch64', Index.Sdks[0].CrossCpus[0]);
   AssertEquals('sha256 is normalized to lower case', StringOfChar('a', 64), Index.Sdks[0].Sha256);
 
   AssertMessageContains('id ..', 'id', ParseIndexError(SdkIndexJson('..', 'sdk.zip')));
@@ -158,9 +162,9 @@ begin
   Manifest.SchemaVersion := SDK_MANIFEST_SCHEMA_VERSION;
   Manifest.SdkId := 'good-id';
   Manifest.FpcVersion := '3.2.2';
-  Manifest.TargetOs := 'win64';
-  Manifest.TargetCpu := 'x86_64';
-  Manifest.TargetTriplet := 'x86_64-win64';
+  Manifest.HostOs := 'win64';
+  Manifest.HostCpu := 'x86_64';
+  Manifest.HostTriplet := 'x86_64-win64';
   Manifest.Paths.BinDir := 'bin/x86_64-win64';
   Manifest.Paths.FpcBinary := 'bin/x86_64-win64/fpc.exe';
   Manifest.Paths.UnitsDir := 'units/x86_64-win64';

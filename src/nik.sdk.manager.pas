@@ -28,8 +28,10 @@ function RequireInstalledSdk(const AVersion: string): TInstalledSdk;
 function RequireInstalledSdkForTarget(const AVersion, ATargetSpec: string): TInstalledSdk;
 
 { Index of the newest build (latest builtAtUtc, ISO 8601 UTC; on a tie the first entry) of FpcVersion
-  for TargetTriplet (e.g. 'x86_64-linux') in Index, or -1 when there is none. }
-function FindNewestRemoteSdk(const Index: TSdkIndex; const FpcVersion, TargetTriplet: string): Integer;
+  for HostTriplet (e.g. 'x86_64-linux') in Index, or -1 when there is none. }
+function FindNewestRemoteSdk(const Index: TSdkIndex; const FpcVersion, HostTriplet: string): Integer;
+function TryFindHostSdkInIndex(const Index: TSdkIndex; const FpcVersion, HostTriplet: string;
+  out Entry: TRemoteSdkEntry): Boolean;
 
 function ResolveRemoteSdkSpec(const AIndex: TSdkIndex;
   const AVersion, ATargetOs, ATargetCpu: string;
@@ -301,12 +303,12 @@ end;
 
 function IsHostCompatibleSdk(const AManifest: TSdkManifest): Boolean;
 begin
-  if not SameText(AManifest.TargetOs, GetHostOs) then
+  if not SameText(AManifest.HostOs, GetHostOs) then
     Exit(False);
-  if SameText(AManifest.TargetCpu, GetHostCpu) then
+  if SameText(AManifest.HostCpu, GetHostCpu) then
     Exit(True);
   if SameText(GetHostOs, 'win64') and SameText(GetHostCpu, 'aarch64') and
-     SameText(AManifest.TargetCpu, 'x86_64') then
+     SameText(AManifest.HostCpu, 'x86_64') then
     Exit(True);
   Result := False;
 end;
@@ -326,8 +328,8 @@ begin
   BestIdx := -1;
   for I := 0 to High(Installed) do
   begin
-    if SameText(Installed[I].Manifest.TargetOs, GetHostOs) and
-       SameText(Installed[I].Manifest.TargetCpu, GetHostCpu) and
+    if SameText(Installed[I].Manifest.HostOs, GetHostOs) and
+       SameText(Installed[I].Manifest.HostCpu, GetHostCpu) and
        IsExactFpcVersion(Installed[I].Manifest.FpcVersion) then
     begin
       if (BestIdx < 0) or
@@ -373,12 +375,12 @@ begin
 
   Installed := ListInstalledSdks;
 
-  // Explicit <cpu>-<os> target triplet
+  // Explicit <cpu>-<os> host triplet
   if EffTarget <> '' then
   begin
     for I := 0 to High(Installed) do
       if SameText(Installed[I].Manifest.FpcVersion, TrimmedVer) and
-         SameText(Installed[I].Manifest.TargetTriplet, EffTarget) then
+         SameText(Installed[I].Manifest.HostTriplet, EffTarget) then
       begin
         AFound := Installed[I];
         Exit(True);
@@ -389,8 +391,8 @@ begin
   // 1. Exact host CPU + OS match
   for I := 0 to High(Installed) do
     if SameText(Installed[I].Manifest.FpcVersion, TrimmedVer) and
-       SameText(Installed[I].Manifest.TargetOs, GetHostOs) and
-       SameText(Installed[I].Manifest.TargetCpu, GetHostCpu) then
+       SameText(Installed[I].Manifest.HostOs, GetHostOs) and
+       SameText(Installed[I].Manifest.HostCpu, GetHostCpu) then
     begin
       AFound := Installed[I];
       Exit(True);
@@ -446,16 +448,28 @@ begin
   Result := RequireInstalledSdkForTarget(AVersion, '');
 end;
 
-function FindNewestRemoteSdk(const Index: TSdkIndex; const FpcVersion, TargetTriplet: string): Integer;
+function FindNewestRemoteSdk(const Index: TSdkIndex; const FpcVersion, HostTriplet: string): Integer;
 var
   I: Integer;
 begin
   Result := -1;
   for I := 0 to High(Index.Sdks) do
     if SameText(Index.Sdks[I].FpcVersion, FpcVersion) and
-       SameText(Index.Sdks[I].TargetTriplet, TargetTriplet) and
+       SameText(Index.Sdks[I].HostTriplet, HostTriplet) and
        ((Result < 0) or (CompareStr(Index.Sdks[I].BuiltAtUtc, Index.Sdks[Result].BuiltAtUtc) > 0)) then
       Result := I;
+end;
+
+function TryFindHostSdkInIndex(const Index: TSdkIndex; const FpcVersion, HostTriplet: string;
+  out Entry: TRemoteSdkEntry): Boolean;
+var
+  Idx: Integer;
+begin
+  Entry := Default(TRemoteSdkEntry);
+  Idx := FindNewestRemoteSdk(Index, FpcVersion, HostTriplet);
+  Result := Idx >= 0;
+  if Result then
+    Entry := Index.Sdks[Idx];
 end;
 
 function ResolveRemoteSdkSpec(const AIndex: TSdkIndex;
@@ -576,7 +590,7 @@ begin
     Exit(True);
   if (ARemote.GitCommit <> '') and (AManifest.GitCommit <> '') and
      SameText(AManifest.FpcVersion, ARemote.FpcVersion) and
-     SameText(AManifest.TargetTriplet, ARemote.TargetTriplet) and
+     SameText(AManifest.HostTriplet, ARemote.HostTriplet) and
      SameText(AManifest.GitCommit, ARemote.GitCommit) then
     Exit(True);
   Result := False;
@@ -603,7 +617,7 @@ begin
 
   for I := 0 to High(AInstalled) do
     if SameText(AInstalled[I].Manifest.FpcVersion, ARemote.FpcVersion) and
-       SameText(AInstalled[I].Manifest.TargetTriplet, ARemote.TargetTriplet) then
+       SameText(AInstalled[I].Manifest.HostTriplet, ARemote.HostTriplet) then
     begin
       AMatched := AInstalled[I];
       AUpdateAvailable := True;
@@ -718,7 +732,7 @@ begin
 
     SwapInSdkDirectory(ExtractedRoot, DestDir);
 
-    if not SameText(Manifest.TargetOs, 'win64') then
+    if not SameText(Manifest.HostOs, 'win64') then
       EnsureBinariesExecutable(ResolveSdkPaths(DestDir, Manifest).BinDir);
 
     CfgPath := GenerateFpcCfgForSdk(DestDir, Manifest);
@@ -788,7 +802,7 @@ begin
     end;
   end;
 
-  if not SameText(Manifest.TargetOs, 'win64') then
+  if not SameText(Manifest.HostOs, 'win64') then
     EnsureBinariesExecutable(ResolveSdkPaths(DestDir, Manifest).BinDir);
 
   CfgPath := GenerateFpcCfgForSdk(DestDir, Manifest);
@@ -956,7 +970,7 @@ var
 begin
   Pin := Default(TSdkPin);
   for I := 0 to High(Pins) do
-    if SameText(Pins[I].FpcVersion, FpcVersion) and SameText(Pins[I].TargetTriplet, TargetTriplet) then
+    if SameText(Pins[I].FpcVersion, FpcVersion) and SameText(Pins[I].HostTriplet, TargetTriplet) then
     begin
       Pin := Pins[I];
       Exit(True);
@@ -972,7 +986,7 @@ begin
   Found := Default(TInstalledSdk);
   for I := 0 to High(Installed) do
     if SameText(Installed[I].Manifest.FpcVersion, FpcVersion) and
-       SameText(Installed[I].Manifest.TargetTriplet, TargetTriplet) and
+       SameText(Installed[I].Manifest.HostTriplet, TargetTriplet) and
        ((GitCommit = '') or SameText(Trim(Installed[I].Manifest.GitCommit), GitCommit)) then
     begin
       Found := Installed[I];
@@ -988,7 +1002,7 @@ begin
   Entry := Default(TRemoteSdkEntry);
   for I := 0 to High(Index.Sdks) do
     if SameText(Index.Sdks[I].FpcVersion, Pin.FpcVersion) and
-       SameText(Index.Sdks[I].TargetTriplet, Pin.TargetTriplet) and
+       SameText(Index.Sdks[I].HostTriplet, Pin.HostTriplet) and
        SameText(Index.Sdks[I].GitCommit, Pin.GitCommit) then
     begin
       Entry := Index.Sdks[I];
@@ -1010,7 +1024,7 @@ var
 begin
   Newest := ResolveRemoteSdkSpec(Index, Version, TargetOs, TargetCpu, ExplicitArch, UsedWinArmFallback);
   Result := Newest;
-  if not FindSdkPin(Pins, Newest.FpcVersion, Newest.TargetTriplet, Pin) then
+  if not FindSdkPin(Pins, Newest.FpcVersion, Newest.HostTriplet, Pin) then
     Exit;
   if SameText(Pin.GitCommit, Newest.GitCommit) and
      ((Pin.Sha256 = '') or (Newest.Sha256 = '') or SameText(Pin.Sha256, Newest.Sha256)) then
@@ -1020,7 +1034,7 @@ begin
       'nik.lock pins Free Pascal SDK %s for %s to commit %s (%s), which the SDK index no longer offers ' +
       '(it offers commit %s). Install the pinned SDK from its archive with ''nik sdk install <file.zip>'', ' +
       'or install the offered one with ''nik sdk install %s'' and build without --locked to pin it in nik.lock.',
-      [Pin.FpcVersion, Pin.TargetTriplet, ShortCommitOrUnknown(Pin.GitCommit), Pin.SdkId,
+      [Pin.FpcVersion, Pin.HostTriplet, ShortCommitOrUnknown(Pin.GitCommit), Pin.SdkId,
        ShortCommitOrUnknown(Newest.GitCommit), Pin.FpcVersion]);
 end;
 
@@ -1048,7 +1062,7 @@ var
 begin
   Result := Default(TSdkPin);
   Result.FpcVersion := Sdk.Manifest.FpcVersion;
-  Result.TargetTriplet := LowerCase(Sdk.Manifest.TargetTriplet);
+  Result.HostTriplet := LowerCase(Sdk.Manifest.HostTriplet);
   Result.SdkId := Sdk.Manifest.SdkId;
   Result.GitCommit := LowerCase(Trim(Sdk.Manifest.GitCommit));
   if TryLoadCachedSdkIndex(Index, NeedsRefresh) then
@@ -1061,17 +1075,17 @@ begin
 end;
 
 type
-  TInstalledTargetGroup = record
+  TInstalledHostSdkGroup = record
     FpcVersion: string;
-    TargetOs: string;
-    TargetCpu: string;
-    TargetTriplet: string;
+    HostOs: string;
+    HostCpu: string;
+    HostTriplet: string;
     Snapshots: TInstalledSdkArray;
   end;
-  TInstalledTargetGroupArray = array of TInstalledTargetGroup;
+  TInstalledHostSdkGroupArray = array of TInstalledHostSdkGroup;
 
-function FindExactRemoteEntryForTarget(const AIndex: TSdkIndex;
-  const AFpcVersion, ATargetOs, ATargetCpu: string;
+function FindExactRemoteEntryForHost(const AIndex: TSdkIndex;
+  const AFpcVersion, AHostOs, AHostCpu: string;
   out AEntry: TRemoteSdkEntry): Boolean;
 var
   I: Integer;
@@ -1080,8 +1094,8 @@ begin
   AEntry := Default(TRemoteSdkEntry);
   for I := 0 to High(AIndex.Sdks) do
     if SameText(AIndex.Sdks[I].FpcVersion, AFpcVersion) and
-       SameText(AIndex.Sdks[I].TargetOs, ATargetOs) and
-       SameText(AIndex.Sdks[I].TargetCpu, ATargetCpu) then
+       SameText(AIndex.Sdks[I].HostOs, AHostOs) and
+       SameText(AIndex.Sdks[I].HostCpu, AHostCpu) then
     begin
       AEntry := AIndex.Sdks[I];
       Exit(True);
@@ -1093,7 +1107,7 @@ function UpdateSdks(const AVersion, ATargetOs, ATargetCpu, AIndexUrl: string;
 var
   TrimmedVer, OsFilter, ArchFilter, TargetSpec, CfgPath, NormKeep, NormSnap: string;
   Installed: TInstalledSdkArray;
-  Groups: TInstalledTargetGroupArray;
+  Groups: TInstalledHostSdkGroupArray;
   I, J, GroupIdx, SnapCount, ExactIdx, ResCount, RemCount: Integer;
   Index: TSdkIndex;
   Entry: TRemoteSdkEntry;
@@ -1118,15 +1132,15 @@ begin
   begin
     if (TrimmedVer <> '') and (not SameText(Installed[I].Manifest.FpcVersion, TrimmedVer)) then
       Continue;
-    if (OsFilter <> '') and (not SameText(Installed[I].Manifest.TargetOs, OsFilter)) then
+    if (OsFilter <> '') and (not SameText(Installed[I].Manifest.HostOs, OsFilter)) then
       Continue;
-    if (ArchFilter <> '') and (not SameText(Installed[I].Manifest.TargetCpu, ArchFilter)) then
+    if (ArchFilter <> '') and (not SameText(Installed[I].Manifest.HostCpu, ArchFilter)) then
       Continue;
 
     GroupIdx := -1;
     for J := 0 to High(Groups) do
       if SameText(Groups[J].FpcVersion, Installed[I].Manifest.FpcVersion) and
-         SameText(Groups[J].TargetTriplet, Installed[I].Manifest.TargetTriplet) then
+         SameText(Groups[J].HostTriplet, Installed[I].Manifest.HostTriplet) then
       begin
         GroupIdx := J;
         Break;
@@ -1137,9 +1151,9 @@ begin
       GroupIdx := Length(Groups);
       SetLength(Groups, GroupIdx + 1);
       Groups[GroupIdx].FpcVersion := Installed[I].Manifest.FpcVersion;
-      Groups[GroupIdx].TargetOs := Installed[I].Manifest.TargetOs;
-      Groups[GroupIdx].TargetCpu := Installed[I].Manifest.TargetCpu;
-      Groups[GroupIdx].TargetTriplet := Installed[I].Manifest.TargetTriplet;
+      Groups[GroupIdx].HostOs := Installed[I].Manifest.HostOs;
+      Groups[GroupIdx].HostCpu := Installed[I].Manifest.HostCpu;
+      Groups[GroupIdx].HostTriplet := Installed[I].Manifest.HostTriplet;
       Groups[GroupIdx].Snapshots := nil;
     end;
 
@@ -1155,7 +1169,7 @@ begin
       TargetSpec := BuildTargetTripletFilter(OsFilter, ArchFilter);
       if TargetSpec <> '' then
         raise ENikError.CreateFmt(
-          'Installed Free Pascal SDK ''%s'' for target ''%s'' not found. Run ''nik sdk list'' or install it with ''nik sdk install %s''.',
+          'Installed Free Pascal SDK ''%s'' for host ''%s'' not found. Run ''nik sdk list'' or install it with ''nik sdk install %s''.',
           [TrimmedVer, TargetSpec, TrimmedVer])
       else
         raise ENikError.CreateFmt(
@@ -1172,16 +1186,16 @@ begin
   ResCount := 0;
   for I := 0 to High(Groups) do
   begin
-    if not FindExactRemoteEntryForTarget(Index, Groups[I].FpcVersion,
-      Groups[I].TargetOs, Groups[I].TargetCpu, Entry) then
+    if not FindExactRemoteEntryForHost(Index, Groups[I].FpcVersion,
+      Groups[I].HostOs, Groups[I].HostCpu, Entry) then
     begin
       if TrimmedVer <> '' then
         raise ENikError.CreateFmt(
-          'No prebuilt SDK version ''%s'' found for target %s in remote index. Run ''nik sdk list --remote'' to inspect available versions.',
-          [Groups[I].FpcVersion, Groups[I].TargetTriplet]);
+          'No prebuilt SDK version ''%s'' found for host %s in remote index. Run ''nik sdk list --remote'' to inspect available versions.',
+          [Groups[I].FpcVersion, Groups[I].HostTriplet]);
       if not AQuiet then
         LogWarn(Format('Skipping FPC %s (%s): no matching prebuilt SDK in remote index.',
-          [Groups[I].FpcVersion, Groups[I].TargetTriplet]));
+          [Groups[I].FpcVersion, Groups[I].HostTriplet]));
       Continue;
     end;
 
@@ -1210,7 +1224,7 @@ begin
     begin
       if not AQuiet then
         LogStep(Format('Updating FPC %s (%s): %s -> %s...',
-          [Groups[I].FpcVersion, Groups[I].TargetTriplet,
+          [Groups[I].FpcVersion, Groups[I].HostTriplet,
            ShortCommitOrUnknown(PrevSnap.Manifest.GitCommit),
            ShortCommitOrUnknown(Entry.GitCommit)]));
       CurrentSdk := DownloadAndInstallRemoteEntry(Entry, True, ASkipVerify, AQuiet);
@@ -1235,9 +1249,9 @@ begin
 
     Item := Default(TSdkUpdateItem);
     Item.FpcVersion := Groups[I].FpcVersion;
-    Item.TargetOs := Groups[I].TargetOs;
-    Item.TargetCpu := Groups[I].TargetCpu;
-    Item.TargetTriplet := Groups[I].TargetTriplet;
+    Item.HostOs := Groups[I].HostOs;
+    Item.HostCpu := Groups[I].HostCpu;
+    Item.HostTriplet := Groups[I].HostTriplet;
     Item.PreviousSdkId := PrevSnap.Manifest.SdkId;
     Item.PreviousCommit := PrevSnap.Manifest.GitCommit;
     Item.CurrentSdkId := CurrentSdk.Manifest.SdkId;
@@ -1252,7 +1266,7 @@ begin
       Item.Action := suaUpToDate;
       if not AQuiet then
         LogSuccess(Format('FPC %s (%s) is already up to date (%s).',
-          [Groups[I].FpcVersion, Groups[I].TargetTriplet,
+          [Groups[I].FpcVersion, Groups[I].HostTriplet,
            ShortCommitOrUnknown(CurrentSdk.Manifest.GitCommit)]));
     end;
 
@@ -1280,7 +1294,7 @@ begin
   Installed := ListInstalledSdks;
   for I := 0 to High(Installed) do
     if SameText(Installed[I].Manifest.FpcVersion, Result.Removed.Manifest.FpcVersion) and
-       SameText(Installed[I].Manifest.TargetTriplet, Result.Removed.Manifest.TargetTriplet) then
+       SameText(Installed[I].Manifest.HostTriplet, Result.Removed.Manifest.HostTriplet) then
     begin
       SetLength(Result.Remaining, Count + 1);
       Result.Remaining[Count] := Installed[I];

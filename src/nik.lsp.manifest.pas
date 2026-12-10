@@ -855,56 +855,14 @@ end;
   Dynamic SDK Discovery & Status Helpers (Step 2)
   --------------------------------------------------------------------------- }
 
-function ExtractConfiguredToolchainTarget(ADoc: TLspDocument): string;
-var
-  L: Integer;
-  Parsed: TYamlLogicalLine;
-  RawLine, Val: string;
-  InToolchain: Boolean;
-  ToolchainIndent: Integer;
-  DummyQuoted: Boolean;
+function MatchesHostPlatform(const HostOs, HostCpu: string): Boolean;
 begin
-  Result := '';
-  if ADoc = nil then
-    Exit;
-
-  InToolchain := False;
-  ToolchainIndent := 0;
-  for L := 0 to ADoc.LineCount - 1 do
-  begin
-    RawLine := ADoc.GetLineText(L);
-    Parsed := ParseYamlLogicalLine(RawLine);
-    if Parsed.IsBlank or Parsed.IsSeqItem then
-      Continue;
-    if InToolchain and (Parsed.Indent <= ToolchainIndent) then
-      InToolchain := False;
-
-    if Parsed.HasColon and (Parsed.KeyName = 'toolchain') and (Parsed.ValStartByte = 0) then
-    begin
-      InToolchain := True;
-      ToolchainIndent := Parsed.Indent;
-    end
-    else if InToolchain and Parsed.HasColon and (Parsed.KeyName = 'target') and (Parsed.ValStartByte > 0) then
-    begin
-      Val := LowerCase(Trim(StripQuotes(
-        Copy(RawLine, Parsed.ValStartByte, Parsed.ValEndByte - Parsed.ValStartByte + 1), DummyQuoted)));
-      if (Val <> '') and (Val <> 'native') then
-        Exit(Val);
-    end;
-  end;
-end;
-
-function MatchesTargetOrHost(const ATargetOs, ATargetCpu, ATargetTriplet, AExplicitTriplet: string): Boolean;
-begin
-  if AExplicitTriplet <> '' then
-    Exit(SameText(ATargetTriplet, AExplicitTriplet));
-
-  if not SameText(ATargetOs, GetHostOs) then
+  if not SameText(HostOs, GetHostOs) then
     Exit(False);
-  if SameText(ATargetCpu, GetHostCpu) then
+  if SameText(HostCpu, GetHostCpu) then
     Exit(True);
   // Windows ARM64 can transparently run x86_64-win64 SDKs when native ARM64 is absent
-  if SameText(GetHostOs, 'win64') and SameText(GetHostCpu, 'aarch64') and SameText(ATargetCpu, 'x86_64') then
+  if SameText(GetHostOs, 'win64') and SameText(GetHostCpu, 'aarch64') and SameText(HostCpu, 'x86_64') then
     Exit(True);
   Result := False;
 end;
@@ -965,11 +923,10 @@ begin
   ACands[Result].Version := AVer;
 end;
 
-function CollectSdkVersionCandidates(ADoc: TLspDocument): TSdkVersionCandidateArray;
+function CollectSdkVersionCandidates: TSdkVersionCandidateArray;
 const
   FALLBACK_VERSIONS: array[0..2] of string = ('3.3.1', '3.2.4', '3.2.2');
 var
-  ExplicitTarget: string;
   InstalledList: TInstalledSdkArray;
   RemoteIdx: TSdkIndex;
   HasRemote, DummyNeedsRefresh, UpdAvail: Boolean;
@@ -978,55 +935,46 @@ var
   Tmp: TSdkVersionCandidate;
 begin
   Result := nil;
-  ExplicitTarget := ExtractConfiguredToolchainTarget(ADoc);
-  if ExplicitTarget = 'x86_64-windows' then ExplicitTarget := 'x86_64-win64'
-  else if ExplicitTarget = 'aarch64-windows' then ExplicitTarget := 'aarch64-win64'
-  else if ExplicitTarget = 'x86_64-macos' then ExplicitTarget := 'x86_64-darwin'
-  else if ExplicitTarget = 'aarch64-macos' then ExplicitTarget := 'aarch64-darwin';
 
   InstalledList := ListInstalledSdks;
   HasRemote := TryLoadCachedSdkIndex(RemoteIdx, DummyNeedsRefresh);
 
-  // 1. Installed SDKs matching target/host
+  // 1. Installed SDKs matching host platform
   for I := 0 to High(InstalledList) do
   begin
     if not IsExactFpcVersion(InstalledList[I].Manifest.FpcVersion) then
       Continue;
-    if not MatchesTargetOrHost(
-         InstalledList[I].Manifest.TargetOs,
-         InstalledList[I].Manifest.TargetCpu,
-         InstalledList[I].Manifest.TargetTriplet,
-         ExplicitTarget) then
+    if not MatchesHostPlatform(
+         InstalledList[I].Manifest.HostOs,
+         InstalledList[I].Manifest.HostCpu) then
       Continue;
 
     Idx := FindOrAddSdkVersionCandidate(Result, InstalledList[I].Manifest.FpcVersion);
     // Prefer exact host CPU match over ARM64->x64 fallback
     if (not Result[Idx].HasInstalled) or
-       SameText(InstalledList[I].Manifest.TargetCpu, GetHostCpu) then
+       SameText(InstalledList[I].Manifest.HostCpu, GetHostCpu) then
     begin
       Result[Idx].HasInstalled := True;
       Result[Idx].Installed := InstalledList[I];
     end;
   end;
 
-  // 2. Remote/cached index SDKs matching target/host (or any target if none match host)
+  // 2. Remote/cached index SDKs matching host platform
   if HasRemote then
   begin
     for I := 0 to High(RemoteIdx.Sdks) do
     begin
       if not IsExactFpcVersion(RemoteIdx.Sdks[I].FpcVersion) then
         Continue;
-      if not MatchesTargetOrHost(
-           RemoteIdx.Sdks[I].TargetOs,
-           RemoteIdx.Sdks[I].TargetCpu,
-           RemoteIdx.Sdks[I].TargetTriplet,
-           ExplicitTarget) then
+      if not MatchesHostPlatform(
+           RemoteIdx.Sdks[I].HostOs,
+           RemoteIdx.Sdks[I].HostCpu) then
         Continue;
 
       Idx := FindOrAddSdkVersionCandidate(Result, RemoteIdx.Sdks[I].FpcVersion);
       if (not Result[Idx].HasRemote) or
-         (SameText(RemoteIdx.Sdks[I].TargetCpu, GetHostCpu) and
-          (not SameText(Result[Idx].Remote.TargetCpu, GetHostCpu))) then
+         (SameText(RemoteIdx.Sdks[I].HostCpu, GetHostCpu) and
+          (not SameText(Result[Idx].Remote.HostCpu, GetHostCpu))) then
       begin
         Result[Idx].HasRemote := True;
         Result[Idx].Remote := RemoteIdx.Sdks[I];
@@ -1076,7 +1024,7 @@ begin
   if ACand.HasInstalled then
   begin
     Result :=
-      '**SDK Status:** Installed locally (`' + ACand.Installed.Manifest.TargetTriplet + '`)' + #10 +
+      '**SDK Status:** Installed locally (`' + ACand.Installed.Manifest.HostTriplet + '`)' + #10 +
       '- **SDK ID:** `' + ACand.Installed.Manifest.SdkId + '`';
     if ACand.Installed.Manifest.GitCommit <> '' then
       Result := Result + #10 + '- **Compiler commit:** `' + ShortCommitStr(ACand.Installed.Manifest.GitCommit) + '`';
@@ -1089,7 +1037,7 @@ begin
     SizeStr := FormatSizeMb(ACand.Remote.SizeBytes);
     CommitStr := ShortCommitStr(ACand.Remote.GitCommit);
     Result :=
-      '**SDK Status:** Available online (`' + ACand.Remote.TargetTriplet + '`, not yet installed locally)' + #10 +
+      '**SDK Status:** Available online (`' + ACand.Remote.HostTriplet + '`, not yet installed locally)' + #10 +
       '- **Remote SDK:** `' + ACand.Remote.SdkId + '`';
     if CommitStr <> '' then
       Result := Result + ' (`' + CommitStr + '`)';
@@ -1112,7 +1060,7 @@ begin
   Result := '';
   if not IsExactFpcVersion(AVersion) then
     Exit;
-  Cands := CollectSdkVersionCandidates(ADoc);
+  Cands := CollectSdkVersionCandidates;
   for I := 0 to High(Cands) do
     if SameText(Cands[I].Version, AVersion) then
       Exit(FormatSdkCandidateHoverSection(Cands[I]));
@@ -1808,7 +1756,7 @@ begin
     begin
       if ATriggerChar = '/' then
         Exit;
-      SdkCands := CollectSdkVersionCandidates(ADoc);
+      SdkCands := CollectSdkVersionCandidates;
       SetLength(Result.Items, Length(SdkCands));
       for I := 0 to High(SdkCands) do
       begin
@@ -1819,14 +1767,14 @@ begin
         begin
           if SdkCands[I].UpdateAvailable then
             Item.Detail := Format('Free Pascal %s — installed (%s, update available)',
-              [SdkCands[I].Version, SdkCands[I].Installed.Manifest.TargetTriplet])
+              [SdkCands[I].Version, SdkCands[I].Installed.Manifest.HostTriplet])
           else
             Item.Detail := Format('Free Pascal %s — installed (%s)',
-              [SdkCands[I].Version, SdkCands[I].Installed.Manifest.TargetTriplet]);
+              [SdkCands[I].Version, SdkCands[I].Installed.Manifest.HostTriplet]);
         end
         else if SdkCands[I].HasRemote then
           Item.Detail := Format('Free Pascal %s — available online (%s)',
-            [SdkCands[I].Version, SdkCands[I].Remote.TargetTriplet])
+            [SdkCands[I].Version, SdkCands[I].Remote.HostTriplet])
         else
           Item.Detail := Format('Free Pascal %s', [SdkCands[I].Version]);
 

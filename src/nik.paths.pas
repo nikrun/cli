@@ -11,6 +11,7 @@ procedure SetNikrunHomeOverride(const APath: string);
 function GetUserHomeDir: string;
 function GetNikrunHomeDir: string;
 function GetNikrunSdksDir: string;
+function GetNikrunTargetsDir: string;
 function GetNikrunCacheDir: string;
 function GetNikrunPkgCacheDir: string;
 function GetNikrunSdkIndexCacheFile: string;
@@ -262,6 +263,11 @@ end;
 function GetNikrunSdksDir: string;
 begin
   Result := JoinPath(GetNikrunHomeDir, 'sdks');
+end;
+
+function GetNikrunTargetsDir: string;
+begin
+  Result := JoinPath(GetNikrunHomeDir, 'targets');
 end;
 
 function GetNikrunCacheDir: string;

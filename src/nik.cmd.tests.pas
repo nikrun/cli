@@ -180,7 +180,7 @@ type
     function Output: TTestReporter;
     procedure ReadOptions(Context: TCommandContext);
     procedure LoadDiscovery(Context: TCommandContext);
-    procedure PrepareTestRunnerEntry(const Sdk: TInstalledSdk; const SlotPaths: TCacheSlotPaths;
+    procedure PrepareTestRunnerEntry(const HostSdk: TInstalledSdk; const SlotPaths: TCacheSlotPaths;
       out EntryPath: string; out ExtraUnitPaths: TStringArray);
     { Builds the generated runner; Runner is its program. }
     procedure BuildRunner(Context: TCommandContext; out Runner: TGeneratedRunner);
@@ -203,7 +203,7 @@ function SummaryToJson(const Summary: TTestSummary): TJSONObject;
 implementation
 
 uses
-  Classes, StrUtils, nik.term, nik.cli, nik.paths, nik.platform, nik.manifest.io, nik.manifest.kind,
+  Classes, StrUtils, nik.term, nik.cli, nik.paths, nik.platform, nik.cross, nik.manifest.io, nik.manifest.kind,
   nik.manifest.resolve, nik.compiler.types, nik.build.pipeline;
 
 procedure AppendStr(var Items: TStringArray; const Value: string);
@@ -537,11 +537,11 @@ begin
   FBuildProjectDir := Prepared.Manifest.ProjectDir;
   WriteStep(Format('Testing %s [%s] (FPC %s, %s)...',
     [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
-     Prepared.Sdk.Manifest.FpcVersion, Prepared.Sdk.Manifest.TargetTriplet]));
+     Prepared.HostSdk.Manifest.FpcVersion, Prepared.TargetTriplet]));
   if Run.Verbose then
   begin
     WriteLn(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
-    WriteLn(StyleMuted('    SDK      : ' + Prepared.Sdk.Manifest.SdkId));
+    WriteLn(StyleMuted('    SDK      : ' + Prepared.HostSdk.Manifest.SdkId));
     WriteLn(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
     Flush(Output);
   end;
@@ -666,9 +666,11 @@ begin
     Root.Add('durationMs', Run.ElapsedMs);
     Root.Add('project', ProjectToJson(Run.BuildRes.Manifest, Run.Profile));
     Tool := TJSONObject.Create;
-    Tool.Add('sdkId', Run.BuildRes.Sdk.Manifest.SdkId);
-    Tool.Add('fpcVersion', Run.BuildRes.Sdk.Manifest.FpcVersion);
-    Tool.Add('targetTriplet', Run.BuildRes.Sdk.Manifest.TargetTriplet);
+    Tool.Add('sdkId', Run.BuildRes.HostSdk.Manifest.SdkId);
+    Tool.Add('fpcVersion', Run.BuildRes.HostSdk.Manifest.FpcVersion);
+    Tool.Add('hostTriplet', Run.BuildRes.HostSdk.Manifest.HostTriplet);
+    Tool.Add('targetTriplet', Run.BuildRes.TargetTriplet);
+    Tool.Add('crossBuild', Run.BuildRes.IsCrossBuild);
     Tool.Add('sdkInstalled', Run.SdkInstalled);
     Root.Add('toolchain', Tool);
     Build := TJSONObject.Create;
@@ -1051,14 +1053,14 @@ begin
   State.Selected := Selected;
 end;
 
-procedure TTestCommand.PrepareTestRunnerEntry(const Sdk: TInstalledSdk; const SlotPaths: TCacheSlotPaths;
+procedure TTestCommand.PrepareTestRunnerEntry(const HostSdk: TInstalledSdk; const SlotPaths: TCacheSlotPaths;
   out EntryPath: string; out ExtraUnitPaths: TStringArray);
 var
   State: TTestRun;
 begin
   State := Output.Run;
   FBuiltRunner := GenerateTestRunnerInDir(SlotPaths.RunnerDir, State.Disc.Units);
-  GenerateTestRunnerResource(Sdk, FBuiltRunner.RunnerDir);
+  GenerateTestRunnerResource(HostSdk, FBuiltRunner.RunnerDir);
   EntryPath := FBuiltRunner.ProgramPath;
   ExtraUnitPaths := TestRunnerUnitDirs(FBuiltRunner.RunnerDir, State.Disc.Units);
 end;
@@ -1090,6 +1092,13 @@ begin
     Prepared := PrepareProjectTarget(TargetOpts, SdkInstalled);
   finally
     State.SdkInstalled := SdkInstalled;
+  end;
+  if not IsTargetRunnableOnHost(GetHostCpu, GetHostOs, Prepared.TargetCpu, Prepared.TargetOs) then
+  begin
+    Prepared.CacheLock := nil;
+    raise ENikError.CreateFmt(
+      'Cannot run ''nik test'' for target ''%s'' on host ''%s'' (cross-compiled test execution requires a compatible host).',
+      [Prepared.TargetTriplet, GetHostTriplet]);
   end;
   State.CacheLock := Prepared.CacheLock;
   Runner := FBuiltRunner;

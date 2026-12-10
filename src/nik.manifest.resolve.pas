@@ -201,7 +201,11 @@ begin
   ApplyOptStr(AOverlay.HasRepository, AOverlay.Repository, AConfig.Repository);
   ApplyOptList(AOverlay.HasAuthors, AOverlay.Authors, AConfig.Authors, False);
   ApplyOptStr(AOverlay.HasEntry, AOverlay.Entry, AConfig.Entry);
-  ApplyOptStr(AOverlay.HasOutput, AOverlay.Output, AConfig.Output);
+  if AOverlay.HasOutput then
+  begin
+    AConfig.HasExplicitOutput := True;
+    AConfig.Output := AOverlay.Output;
+  end;
 
   ApplyOptStr(AOverlay.Toolchain.HasFpcVersion, AOverlay.Toolchain.FpcVersion, AConfig.FpcSpec);
   ApplyOptStr(AOverlay.Toolchain.HasTarget, AOverlay.Toolchain.Target, AConfig.TargetSpec);

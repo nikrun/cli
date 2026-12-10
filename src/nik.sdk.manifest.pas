@@ -14,6 +14,12 @@ const
   SDK_MANIFEST_SCHEMA_VERSION = 1;
 
 type
+  TSdkCrossCompiler = record
+    TargetCpu: string;
+    BinaryPath: string;
+  end;
+  TSdkCrossCompilerArray = array of TSdkCrossCompiler;
+
   TSdkPaths = record
     BinDir: string;
     FpcBinary: string;
@@ -22,6 +28,7 @@ type
     UnitsDir: string;
     RtlSourceDir: string;
     PackagesSourceDir: string;
+    CrossCompilers: TSdkCrossCompilerArray;
   end;
 
   TSdkManifest = record
@@ -31,9 +38,9 @@ type
     GitRepo: string;
     GitRef: string;
     GitCommit: string;
-    TargetOs: string;
-    TargetCpu: string;
-    TargetTriplet: string;
+    HostOs: string;
+    HostCpu: string;
+    HostTriplet: string;
     BuiltAtUtc: string;
     Paths: TSdkPaths;
   end;
@@ -56,6 +63,7 @@ type
     SourceRoot: string;
     RtlSourceDir: string;
     PackagesSourceDir: string;
+    CrossCompilers: TSdkCrossCompilerArray;
   end;
 
 function SdkManifestPath(const SdkDir: string): string;
@@ -84,6 +92,16 @@ function IsSdkHealthy(const Sdk: TInstalledSdk): Boolean; overload;
 { Returns the absolute path to the SDK's compiler backend binary (paths.ppc); raises ENikError when
   paths.ppc is undeclared or the file is missing. }
 function RequireSdkPpcBinary(const Sdk: TInstalledSdk): string;
+
+{ Finds a companion cross-compiler binary declared in paths.crossCompilers for RequestedTargetCpu;
+  sets CompilerPath to the absolute path when declared. }
+function FindSdkCrossCompiler(const HostSdk: TInstalledSdk; const RequestedTargetCpu: string;
+  out CompilerPath: string): Boolean;
+
+{ Returns the compiler binary inside HostSdk to compile for RequestedTargetCpu: paths.ppc when
+  RequestedTargetCpu equals HostSdk.Manifest.HostCpu, otherwise the matching paths.crossCompilers
+  entry. Raises ENikError if missing or undeclared. }
+function RequireSdkCompilerForTargetCpu(const HostSdk: TInstalledSdk; const RequestedTargetCpu: string): string;
 
 implementation
 
@@ -144,6 +162,8 @@ begin
 end;
 
 procedure ValidateSdkManifest(const Manifest: TSdkManifest; const SourceLabel: string);
+var
+  I: Integer;
 begin
   if (Manifest.SdkId = '') or (Manifest.Paths.FpcBinary = '') then
     raise ENikError.CreateFmt('Incomplete SDK manifest in %s.', [SourceLabel]);
@@ -161,12 +181,21 @@ begin
   CheckManifestPath(SourceLabel, 'units', Manifest.Paths.UnitsDir);
   CheckManifestPath(SourceLabel, 'rtlSource', Manifest.Paths.RtlSourceDir);
   CheckManifestPath(SourceLabel, 'packagesSource', Manifest.Paths.PackagesSourceDir);
+  for I := 0 to High(Manifest.Paths.CrossCompilers) do
+  begin
+    if Trim(Manifest.Paths.CrossCompilers[I].TargetCpu) = '' then
+      raise ENikError.CreateFmt('Invalid empty CPU key in ''paths.crossCompilers'' in %s.', [SourceLabel]);
+    CheckManifestPath(SourceLabel, 'crossCompilers.' + Manifest.Paths.CrossCompilers[I].TargetCpu,
+      Manifest.Paths.CrossCompilers[I].BinaryPath);
+  end;
 end;
 
 function ParseSdkManifestJson(const JsonText: string; const SourceLabel: string): TSdkManifest;
 var
-  Data: TJSONData;
-  Root, FpcObj, GitObj, TargetObj, PathsObj: TJSONObject;
+  Data, CcItem: TJSONData;
+  Root, FpcObj, GitObj, HostObj, PathsObj, CcObj: TJSONObject;
+  I, N: Integer;
+  CpuKey: string;
 begin
   Result := Default(TSdkManifest);
   try
@@ -183,7 +212,7 @@ begin
     Root := TJSONObject(Data);
     FpcObj := GetJsonObj(Root, 'fpc');
     GitObj := GetJsonObj(Root, 'git');
-    TargetObj := GetJsonObj(Root, 'target');
+    HostObj := GetJsonObj(Root, 'host');
     PathsObj := GetJsonObj(Root, 'paths');
 
     Result.SchemaVersion := GetJsonInt(Root, 'schemaVersion', SDK_MANIFEST_SCHEMA_VERSION);
@@ -192,9 +221,9 @@ begin
     Result.GitRepo       := GetJsonStr(GitObj, 'repo');
     Result.GitRef        := GetJsonStr(GitObj, 'ref');
     Result.GitCommit     := GetJsonStr(GitObj, 'commit');
-    Result.TargetOs      := GetJsonStr(TargetObj, 'os');
-    Result.TargetCpu     := GetJsonStr(TargetObj, 'cpu');
-    Result.TargetTriplet := GetJsonStr(TargetObj, 'triplet');
+    Result.HostOs        := GetJsonStr(HostObj, 'os');
+    Result.HostCpu       := GetJsonStr(HostObj, 'cpu');
+    Result.HostTriplet   := GetJsonStr(HostObj, 'triplet');
     Result.BuiltAtUtc    := GetJsonStr(Root, 'builtAtUtc');
 
     if PathsObj <> nil then
@@ -206,6 +235,23 @@ begin
       Result.Paths.UnitsDir          := GetJsonStr(PathsObj, 'units');
       Result.Paths.RtlSourceDir      := GetJsonStr(PathsObj, 'rtlSource');
       Result.Paths.PackagesSourceDir := GetJsonStr(PathsObj, 'packagesSource');
+
+      CcObj := GetJsonObj(PathsObj, 'crossCompilers');
+      if CcObj <> nil then
+      begin
+        for I := 0 to CcObj.Count - 1 do
+        begin
+          CpuKey := LowerCase(Trim(CcObj.Names[I]));
+          CcItem := CcObj.Items[I];
+          if (CcItem <> nil) and (not CcItem.IsNull) and (Trim(CcItem.AsString) <> '') then
+          begin
+            N := Length(Result.Paths.CrossCompilers);
+            SetLength(Result.Paths.CrossCompilers, N + 1);
+            Result.Paths.CrossCompilers[N].TargetCpu := CpuKey;
+            Result.Paths.CrossCompilers[N].BinaryPath := Trim(CcItem.AsString);
+          end;
+        end;
+      end;
     end;
 
     ValidateSdkManifest(Result, SourceLabel);
@@ -241,8 +287,8 @@ end;
 
 function FormatSdkManifestJson(const Manifest: TSdkManifest; Pretty: Boolean): string;
 var
-  Root, FpcObj, GitObj, TargetObj, PathsObj: TJSONObject;
-  SchemaVer: Integer;
+  Root, FpcObj, GitObj, HostObj, PathsObj, CcObj: TJSONObject;
+  SchemaVer, I: Integer;
 begin
   SchemaVer := Manifest.SchemaVersion;
   if SchemaVer <= 0 then
@@ -263,11 +309,11 @@ begin
     GitObj.Add('commit', Manifest.GitCommit);
     Root.Add('git', GitObj);
 
-    TargetObj := TJSONObject.Create;
-    TargetObj.Add('os', Manifest.TargetOs);
-    TargetObj.Add('cpu', Manifest.TargetCpu);
-    TargetObj.Add('triplet', Manifest.TargetTriplet);
-    Root.Add('target', TargetObj);
+    HostObj := TJSONObject.Create;
+    HostObj.Add('os', Manifest.HostOs);
+    HostObj.Add('cpu', Manifest.HostCpu);
+    HostObj.Add('triplet', Manifest.HostTriplet);
+    Root.Add('host', HostObj);
 
     Root.Add('builtAtUtc', Manifest.BuiltAtUtc);
 
@@ -279,6 +325,13 @@ begin
     PathsObj.Add('units', Manifest.Paths.UnitsDir);
     PathsObj.Add('rtlSource', Manifest.Paths.RtlSourceDir);
     PathsObj.Add('packagesSource', Manifest.Paths.PackagesSourceDir);
+    if Length(Manifest.Paths.CrossCompilers) > 0 then
+    begin
+      CcObj := TJSONObject.Create;
+      for I := 0 to High(Manifest.Paths.CrossCompilers) do
+        CcObj.Add(Manifest.Paths.CrossCompilers[I].TargetCpu, Manifest.Paths.CrossCompilers[I].BinaryPath);
+      PathsObj.Add('crossCompilers', CcObj);
+    end;
     Root.Add('paths', PathsObj);
 
     if Pretty then
@@ -314,8 +367,8 @@ begin
     Mismatch('id', Entry.SdkId, Manifest.SdkId);
   if not SameText(Manifest.FpcVersion, Entry.FpcVersion) then
     Mismatch('fpc.version', Entry.FpcVersion, Manifest.FpcVersion);
-  if not SameText(Manifest.TargetTriplet, Entry.TargetTriplet) then
-    Mismatch('target.triplet', Entry.TargetTriplet, Manifest.TargetTriplet);
+  if not SameText(Manifest.HostTriplet, Entry.HostTriplet) then
+    Mismatch('host.triplet', Entry.HostTriplet, Manifest.HostTriplet);
   if (Trim(Entry.GitCommit) <> '') and (Trim(Manifest.GitCommit) <> '') and
      (not SameText(Trim(Manifest.GitCommit), Trim(Entry.GitCommit))) then
     Mismatch('git.commit', Entry.GitCommit, Manifest.GitCommit);
@@ -329,6 +382,8 @@ begin
 end;
 
 function ResolveSdkPaths(const SdkDir: string; const Manifest: TSdkManifest): TSdkResolvedPaths;
+var
+  I: Integer;
 begin
   Result := Default(TSdkResolvedPaths);
   Result.BinDir            := JoinOptionalSdkPath(SdkDir, Manifest.Paths.BinDir);
@@ -340,6 +395,12 @@ begin
   Result.UnitsDir          := JoinOptionalSdkPath(SdkDir, Manifest.Paths.UnitsDir);
   Result.RtlSourceDir      := JoinOptionalSdkPath(SdkDir, Manifest.Paths.RtlSourceDir);
   Result.PackagesSourceDir := JoinOptionalSdkPath(SdkDir, Manifest.Paths.PackagesSourceDir);
+  SetLength(Result.CrossCompilers, Length(Manifest.Paths.CrossCompilers));
+  for I := 0 to High(Manifest.Paths.CrossCompilers) do
+  begin
+    Result.CrossCompilers[I].TargetCpu := Manifest.Paths.CrossCompilers[I].TargetCpu;
+    Result.CrossCompilers[I].BinaryPath := JoinOptionalSdkPath(SdkDir, Manifest.Paths.CrossCompilers[I].BinaryPath);
+  end;
   if Result.RtlSourceDir <> '' then
     Result.SourceRoot := ExtractFileDir(ExcludeTrailingPathDelimiter(Result.RtlSourceDir))
   else if Result.PackagesSourceDir <> '' then
@@ -375,6 +436,39 @@ begin
   if not FileExists(Result) then
     raise ENikError.CreateFmt('Compiler backend binary missing in SDK ''%s'': %s',
       [Sdk.Manifest.SdkId, Result]);
+end;
+
+function FindSdkCrossCompiler(const HostSdk: TInstalledSdk; const RequestedTargetCpu: string;
+  out CompilerPath: string): Boolean;
+var
+  Paths: TSdkResolvedPaths;
+  I: Integer;
+begin
+  Result := False;
+  CompilerPath := '';
+  Paths := ResolveSdkPaths(HostSdk);
+  for I := 0 to High(Paths.CrossCompilers) do
+    if SameText(Paths.CrossCompilers[I].TargetCpu, RequestedTargetCpu) and
+       (Paths.CrossCompilers[I].BinaryPath <> '') then
+    begin
+      CompilerPath := Paths.CrossCompilers[I].BinaryPath;
+      Exit(True);
+    end;
+end;
+
+function RequireSdkCompilerForTargetCpu(const HostSdk: TInstalledSdk; const RequestedTargetCpu: string): string;
+begin
+  if (Trim(RequestedTargetCpu) = '') or SameText(RequestedTargetCpu, HostSdk.Manifest.HostCpu) then
+    Exit(RequireSdkPpcBinary(HostSdk));
+
+  if not FindSdkCrossCompiler(HostSdk, RequestedTargetCpu, Result) then
+    raise ENikError.CreateFmt(
+      'Host SDK ''%s'' (%s) does not bundle a cross-compiler for target CPU ''%s'' (paths.crossCompilers.%s missing).',
+      [HostSdk.Manifest.SdkId, HostSdk.Manifest.HostTriplet, RequestedTargetCpu, RequestedTargetCpu]);
+
+  if not FileExists(Result) then
+    raise ENikError.CreateFmt('Cross-compiler binary missing in SDK ''%s'': %s',
+      [HostSdk.Manifest.SdkId, Result]);
 end;
 
 end.

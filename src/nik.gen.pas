@@ -27,12 +27,17 @@ type
   end;
 
 function GenerateProjectFiles(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
-  const AGenDir: string; ACompile: TWinResCompileProc = nil): TGeneratedFiles;
+  const AGenDir: string; ACompile: TWinResCompileProc = nil): TGeneratedFiles; overload;
+function GenerateProjectFiles(const Manifest: TResolvedManifest; const HostSdk: TInstalledSdk;
+  const TargetOs, TargetTriplet, GenDir: string;
+  Compile: TWinResCompileProc = nil): TGeneratedFiles; overload;
 
 // Only the unit nikmanifest, never the Windows resource (for tools that parse the project but do not link it,
 // such as nik lsp). The unit then has no {$R} line.
 function GenerateNikManifestUnit(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
-  const AGenDir: string): TGeneratedFiles;
+  const AGenDir: string): TGeneratedFiles; overload;
+function GenerateNikManifestUnit(const Manifest: TResolvedManifest; const HostSdk: TInstalledSdk;
+  const TargetOs, TargetTriplet, GenDir: string): TGeneratedFiles; overload;
 
 { Puts a copy of windows.res next to the compiled units. A nikmanifest.ppu that is reused from the unit
   cache makes the compiler look for the bare resource file name beside the .ppu, not beside the generated
@@ -401,8 +406,9 @@ begin
   end;
 end;
 
-function GenerateCore(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
-  const AGenDir: string; ABuildResource: Boolean; ACompile: TWinResCompileProc): TGeneratedFiles;
+function GenerateCore(const AManifest: TResolvedManifest; const HostSdk: TInstalledSdk;
+  const TargetOs, TargetTriplet, AGenDir: string; ABuildResource: Boolean;
+  ACompile: TWinResCompileProc): TGeneratedFiles;
 var
   VersionText: string;
 begin
@@ -419,11 +425,11 @@ begin
     VersionText := '0.1.0';
 
   Result.HasResource := ABuildResource and AManifest.Windows.Present
-    and SameText(ASdk.Manifest.TargetOs, 'win64') and (not AManifest.ForTest);
+    and IsWindowsTargetOs(TargetOs) and (not AManifest.ForTest);
 
   if Result.HasResource then
   begin
-    if BuildWindowsResource(AManifest, ASdk, AGenDir, VersionText, ACompile) then
+    if BuildWindowsResource(AManifest, HostSdk, AGenDir, VersionText, ACompile) then
       Result.UnitChanged := True;
     if (Trim(AManifest.Entry) <> '') and (not ProjectUsesNikManifest(AManifest)) then
       AppendStr(Result.Warnings, Format(
@@ -432,15 +438,22 @@ begin
   end;
 
   if WriteTextIfChanged(JoinPath(AGenDir, NIKMANIFEST_UNIT_FILE),
-       BuildNikManifestUnitSource(AManifest, VersionText, ASdk.Manifest.TargetTriplet,
-         ASdk.Manifest.FpcVersion, Result.HasResource)) then
+       BuildNikManifestUnitSource(AManifest, VersionText, TargetTriplet,
+         HostSdk.Manifest.FpcVersion, Result.HasResource)) then
     Result.UnitChanged := True;
 end;
 
 function GenerateProjectFiles(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
   const AGenDir: string; ACompile: TWinResCompileProc): TGeneratedFiles;
 begin
-  Result := GenerateCore(AManifest, ASdk, AGenDir, True, ACompile);
+  Result := GenerateCore(AManifest, ASdk, ASdk.Manifest.HostOs, ASdk.Manifest.HostTriplet,
+    AGenDir, True, ACompile);
+end;
+
+function GenerateProjectFiles(const Manifest: TResolvedManifest; const HostSdk: TInstalledSdk;
+  const TargetOs, TargetTriplet, GenDir: string; Compile: TWinResCompileProc): TGeneratedFiles;
+begin
+  Result := GenerateCore(Manifest, HostSdk, TargetOs, TargetTriplet, GenDir, True, Compile);
 end;
 
 procedure CopyResourceToUnitCache(const AGenDir, AUnitOutputDir: string);
@@ -457,7 +470,14 @@ end;
 function GenerateNikManifestUnit(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
   const AGenDir: string): TGeneratedFiles;
 begin
-  Result := GenerateCore(AManifest, ASdk, AGenDir, False, nil);
+  Result := GenerateCore(AManifest, ASdk, ASdk.Manifest.HostOs, ASdk.Manifest.HostTriplet,
+    AGenDir, False, nil);
+end;
+
+function GenerateNikManifestUnit(const Manifest: TResolvedManifest; const HostSdk: TInstalledSdk;
+  const TargetOs, TargetTriplet, GenDir: string): TGeneratedFiles;
+begin
+  Result := GenerateCore(Manifest, HostSdk, TargetOs, TargetTriplet, GenDir, False, nil);
 end;
 
 end.

@@ -19,7 +19,11 @@ type
     ProjectDir: string;
     ProfileName: string;
     ManifestKind: TManifestKind;
-    Sdk: TInstalledSdk;
+    HostSdk: TInstalledSdk;
+    TargetCpu: string;
+    TargetOs: string;
+    TargetTriplet: string;
+    IsCrossBuild: Boolean;
     // The compiler invocation of 'nik build' / 'nik test' for this context as a check-only run into CacheDir
     // (built by the same code); each check sets the file it compiles and the overlay directories.
     CompileSpec: TCompileSpec;
@@ -169,6 +173,7 @@ implementation
 
 uses
   StrUtils, nik.platform, nik.paths, nik.fs, nik.process, nik.sdk.manager,
+  nik.target.manifest, nik.target.manager, nik.cross,
   nik.test.discovery, nik.test.runner, nik.compiler,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project, nik.gen,
   nik.pkg.types, nik.pkg.resolve, nikrun.lsp.utf16;
@@ -548,10 +553,10 @@ end;
 function ResolveLspWorkspaceCore(const ARootDir, AManifestOverride, AProfileName: string;
   AForTest: Boolean; out AContext: TNikWorkspaceContext; out AWarningMsg: string): Boolean;
 var
-  ManifestFile, EffProfile, CleanErr, FallbackHostVer, EntryFile: string;
+  ManifestFile, EffProfile, CleanErr, FallbackHostVer, EntryFile, EffectiveCfg, CrossCfg: string;
   Parsed: TParsedManifest;
   Manifest: TResolvedManifest;
-  ForTestFlag, LoadedFromManifest, DummyAutoInstalled: Boolean;
+  ForTestFlag, LoadedFromManifest, DummyAutoInstalled, UseCrossCompile: Boolean;
   ErrLine0: Integer;
   TargetOpts: TProjectTargetOptions;
   PkgOpts: TPackageResolveOptions;
@@ -559,6 +564,7 @@ var
   Slot: TCacheSlot;
   Generated: TGeneratedFiles;
   ExtraUnitPaths: TStringArray;
+  CrossPack: TInstalledTargetPack;
 begin
   AContext := Default(TNikWorkspaceContext);
   AWarningMsg := '';
@@ -599,21 +605,24 @@ begin
       TargetOpts.QuietSdkInstall := True;
       if TryDetectInstalledHostVersion(FallbackHostVer) then
         TargetOpts.UnpinnedFpcVersion := FallbackHostVer;
-      Manifest := ResolveProjectTargetManifest(Parsed, TargetOpts, AContext.Sdk, DummyAutoInstalled);
+      Manifest := ResolveProjectTargetManifest(Parsed, TargetOpts, AContext.HostSdk, DummyAutoInstalled,
+        AContext.TargetCpu, AContext.TargetOs, AContext.IsCrossBuild);
+      AContext.TargetTriplet := LowerCase(AContext.TargetCpu + '-' + AContext.TargetOs);
       AContext.TestRoots := TestDiscoveryRoots(AContext.ProjectDir, Manifest.Entry, Manifest.UnitPaths);
 
       if AForTest then
         Slot := csLspTest
       else
         Slot := csLspBuild;
-      AContext.CacheSlot := ResolveCacheSlotPaths(AContext.ProjectDir, AContext.Sdk.Manifest.SdkId,
-        AContext.ProfileName, Slot);
+      AContext.CacheSlot := ResolveCacheSlotPathsForTarget(AContext.ProjectDir, AContext.HostSdk.Manifest.SdkId,
+        AContext.ProfileName, AContext.TargetTriplet, AContext.IsCrossBuild, Slot);
       AContext.CacheDir := AContext.CacheSlot.SlotDir;
 
       // The generated unit 'nikmanifest' (never the Windows resource) keeps 'uses nikmanifest' resolvable
       ExtraUnitPaths := nil;
       try
-        Generated := GenerateNikManifestUnit(Manifest, AContext.Sdk, AContext.CacheSlot.GenDir);
+        Generated := GenerateNikManifestUnit(Manifest, AContext.HostSdk, AContext.TargetOs, AContext.TargetTriplet,
+          AContext.CacheSlot.GenDir);
         if Generated.UnitChanged then
           DiscardCompiledNikManifest(AContext.CacheSlot.UnitsDir);
         if Generated.Generated then
@@ -633,7 +642,7 @@ begin
       try
         PkgRes := ResolveProjectPackages(
           Parsed, Manifest,
-          AContext.Sdk.Manifest.TargetCpu, AContext.Sdk.Manifest.TargetOs,
+          AContext.TargetCpu, AContext.TargetOs,
           PkgOpts
         );
         if Length(PkgRes.MissingPackages) > 0 then
@@ -660,8 +669,32 @@ begin
         end;
       end;
 
-      AContext.CompileSpec := BuildCompileSpecFromManifest(Manifest, AContext.Sdk,
-        ResolveSdkFpcCfgPath(AContext.Sdk), PkgRes, cakCheckOnly, False, ExtraUnitPaths);
+      UseCrossCompile := False;
+      EffectiveCfg := ResolveSdkFpcCfgPath(AContext.HostSdk);
+      if AContext.IsCrossBuild then
+      begin
+        CrossPack := Default(TInstalledTargetPack);
+        if TryFindInstalledTargetPack(ListInstalledTargetPacks, AContext.HostSdk.Manifest.FpcVersion,
+             AContext.HostSdk.Manifest.GitCommit, AContext.TargetTriplet, CrossPack) then
+        begin
+          CrossCfg := JoinPath(AContext.CacheSlot.GenDir, 'fpc-cross-' + AContext.TargetTriplet + '.cfg');
+          EffectiveCfg := GenerateCrossFpcCfg(AContext.HostSdk, CrossPack, AContext.TargetCpu,
+            AContext.TargetOs, AContext.TargetTriplet, CrossCfg);
+          UseCrossCompile := True;
+        end
+        else if AWarningMsg = '' then
+          AWarningMsg := Format(
+            'Cross target pack ''%s'' for Free Pascal %s is not installed locally (run ''nik sdk install %s --target %s'' or ''nik build'').',
+            [AContext.TargetTriplet, AContext.HostSdk.Manifest.FpcVersion, AContext.HostSdk.Manifest.FpcVersion, AContext.TargetTriplet]);
+      end;
+
+      if UseCrossCompile then
+        AContext.CompileSpec := BuildCompileSpecFromManifest(Manifest, AContext.HostSdk,
+          EffectiveCfg, PkgRes, cakCheckOnly, False, ExtraUnitPaths,
+          AContext.TargetCpu, AContext.TargetOs, True)
+      else
+        AContext.CompileSpec := BuildCompileSpecFromManifest(Manifest, AContext.HostSdk,
+          EffectiveCfg, PkgRes, cakCheckOnly, False, ExtraUnitPaths);
       AContext.CompileSpec.UnitOutputDir := AContext.CacheSlot.UnitsDir;
       AContext.ConfigFingerprint := ComputeLspCacheFingerprint(AContext.CompileSpec);
 

@@ -154,11 +154,11 @@ function CompareRemoteEntry(const A, B: TRemoteSdkEntry): Integer;
 begin
   Result := CompareText(A.FpcVersion, B.FpcVersion);
   if Result <> 0 then Exit;
-  Result := CompareText(A.TargetOs, B.TargetOs);
+  Result := CompareText(A.HostOs, B.HostOs);
   if Result <> 0 then Exit;
-  Result := CompareText(A.TargetCpu, B.TargetCpu);
+  Result := CompareText(A.HostCpu, B.HostCpu);
   if Result <> 0 then Exit;
-  // Prefer newer builds first when multiple snapshots exist for the same version/target
+  // Prefer newer builds first when multiple snapshots exist for the same version/host
   Result := CompareText(B.BuiltAtUtc, A.BuiltAtUtc);
   if Result <> 0 then Exit;
   Result := CompareText(A.SdkId, B.SdkId);
@@ -179,10 +179,70 @@ begin
       end;
 end;
 
+function CompareRemoteTargetEntry(const A, B: TRemoteTargetPackEntry): Integer;
+begin
+  Result := CompareText(A.FpcVersion, B.FpcVersion);
+  if Result <> 0 then Exit;
+  Result := CompareText(A.TargetOs, B.TargetOs);
+  if Result <> 0 then Exit;
+  Result := CompareText(A.TargetCpu, B.TargetCpu);
+  if Result <> 0 then Exit;
+  Result := CompareText(B.BuiltAtUtc, A.BuiltAtUtc);
+  if Result <> 0 then Exit;
+  Result := CompareText(A.TargetPackId, B.TargetPackId);
+end;
+
+procedure SortRemoteTargetEntries(var Entries: TRemoteTargetPackArray);
+var
+  I, J: Integer;
+  Tmp: TRemoteTargetPackEntry;
+begin
+  for I := 0 to High(Entries) - 1 do
+    for J := I + 1 to High(Entries) do
+      if CompareRemoteTargetEntry(Entries[J], Entries[I]) < 0 then
+      begin
+        Tmp := Entries[I];
+        Entries[I] := Entries[J];
+        Entries[J] := Tmp;
+      end;
+end;
+
+function ParseStringArrayField(Obj: TJSONObject; const Key: string): TStringArray;
+var
+  Node, Item: TJSONData;
+  Arr: TJSONArray;
+  I, Count: Integer;
+  S: string;
+begin
+  Result := nil;
+  if Obj = nil then
+    Exit;
+  Node := Obj.Find(Key);
+  if (Node = nil) or (not (Node is TJSONArray)) then
+    Exit;
+  Arr := TJSONArray(Node);
+  SetLength(Result, Arr.Count);
+  Count := 0;
+  for I := 0 to Arr.Count - 1 do
+  begin
+    Item := Arr.Items[I];
+    if (Item <> nil) and (not Item.IsNull) then
+    begin
+      S := LowerCase(Trim(Item.AsString));
+      if S <> '' then
+      begin
+        Result[Count] := S;
+        Inc(Count);
+      end;
+    end;
+  end;
+  SetLength(Result, Count);
+end;
+
 function ParseSdkIndexJson(const AJsonText: string): TSdkIndex;
 var
-  Data, SdksNode, ItemNode: TJSONData;
-  Root, ItemObj, FpcObj, GitObj, TargetObj: TJSONObject;
+  Data, SdksNode, TargetsNode, ItemNode: TJSONData;
+  Root, ItemObj, FpcObj, GitObj, HostObj, TargetObj: TJSONObject;
   Arr: TJSONArray;
   I, Count: Integer;
 begin
@@ -218,21 +278,22 @@ begin
       ItemObj := TJSONObject(ItemNode);
       FpcObj := GetJsonObj(ItemObj, 'fpc');
       GitObj := GetJsonObj(ItemObj, 'git');
-      TargetObj := GetJsonObj(ItemObj, 'target');
+      HostObj := GetJsonObj(ItemObj, 'host');
 
-      Result.Sdks[Count].SdkId         := GetJsonStr(ItemObj, 'id');
-      Result.Sdks[Count].FpcVersion    := GetJsonStr(FpcObj, 'version');
-      Result.Sdks[Count].GitRepo       := GetJsonStr(GitObj, 'repo');
-      Result.Sdks[Count].GitRef        := GetJsonStr(GitObj, 'ref');
-      Result.Sdks[Count].GitCommit     := LowerCase(Trim(GetJsonStr(GitObj, 'commit')));
-      Result.Sdks[Count].TargetOs      := GetJsonStr(TargetObj, 'os');
-      Result.Sdks[Count].TargetCpu     := GetJsonStr(TargetObj, 'cpu');
-      Result.Sdks[Count].TargetTriplet := GetJsonStr(TargetObj, 'triplet');
-      Result.Sdks[Count].BuiltAtUtc    := GetJsonStr(ItemObj, 'builtAtUtc');
-      Result.Sdks[Count].FileName      := GetJsonStr(ItemObj, 'fileName');
-      Result.Sdks[Count].SizeBytes     := GetJsonInt64(ItemObj, 'sizeBytes', 0);
-      Result.Sdks[Count].Sha256        := LowerCase(Trim(GetJsonStr(ItemObj, 'sha256')));
-      Result.Sdks[Count].DownloadUrl   := GetJsonStr(ItemObj, 'downloadUrl');
+      Result.Sdks[Count].SdkId       := GetJsonStr(ItemObj, 'id');
+      Result.Sdks[Count].FpcVersion  := GetJsonStr(FpcObj, 'version');
+      Result.Sdks[Count].GitRepo     := GetJsonStr(GitObj, 'repo');
+      Result.Sdks[Count].GitRef      := GetJsonStr(GitObj, 'ref');
+      Result.Sdks[Count].GitCommit   := LowerCase(Trim(GetJsonStr(GitObj, 'commit')));
+      Result.Sdks[Count].HostOs      := GetJsonStr(HostObj, 'os');
+      Result.Sdks[Count].HostCpu     := GetJsonStr(HostObj, 'cpu');
+      Result.Sdks[Count].HostTriplet := GetJsonStr(HostObj, 'triplet');
+      Result.Sdks[Count].CrossCpus   := ParseStringArrayField(ItemObj, 'crossCpus');
+      Result.Sdks[Count].BuiltAtUtc  := GetJsonStr(ItemObj, 'builtAtUtc');
+      Result.Sdks[Count].FileName    := GetJsonStr(ItemObj, 'fileName');
+      Result.Sdks[Count].SizeBytes   := GetJsonInt64(ItemObj, 'sizeBytes', 0);
+      Result.Sdks[Count].Sha256      := LowerCase(Trim(GetJsonStr(ItemObj, 'sha256')));
+      Result.Sdks[Count].DownloadUrl := GetJsonStr(ItemObj, 'downloadUrl');
       if Result.Sdks[Count].SdkId <> '' then
       begin
         // id and fileName become directory and file names below ~/.nikrun.
@@ -247,6 +308,50 @@ begin
     end;
     SetLength(Result.Sdks, Count);
     SortRemoteEntries(Result.Sdks);
+
+    TargetsNode := Root.Find('targets');
+    if (TargetsNode <> nil) and (TargetsNode is TJSONArray) then
+    begin
+      Arr := TJSONArray(TargetsNode);
+      SetLength(Result.Targets, Arr.Count);
+      Count := 0;
+      for I := 0 to Arr.Count - 1 do
+      begin
+        ItemNode := Arr.Items[I];
+        if not (ItemNode is TJSONObject) then
+          Continue;
+        ItemObj := TJSONObject(ItemNode);
+        FpcObj := GetJsonObj(ItemObj, 'fpc');
+        GitObj := GetJsonObj(ItemObj, 'git');
+        TargetObj := GetJsonObj(ItemObj, 'target');
+
+        Result.Targets[Count].TargetPackId  := GetJsonStr(ItemObj, 'id');
+        Result.Targets[Count].FpcVersion    := GetJsonStr(FpcObj, 'version');
+        Result.Targets[Count].GitRepo       := GetJsonStr(GitObj, 'repo');
+        Result.Targets[Count].GitRef        := GetJsonStr(GitObj, 'ref');
+        Result.Targets[Count].GitCommit     := LowerCase(Trim(GetJsonStr(GitObj, 'commit')));
+        Result.Targets[Count].TargetOs      := GetJsonStr(TargetObj, 'os');
+        Result.Targets[Count].TargetCpu     := GetJsonStr(TargetObj, 'cpu');
+        Result.Targets[Count].TargetTriplet := GetJsonStr(TargetObj, 'triplet');
+        Result.Targets[Count].BuiltAtUtc    := GetJsonStr(ItemObj, 'builtAtUtc');
+        Result.Targets[Count].FileName      := GetJsonStr(ItemObj, 'fileName');
+        Result.Targets[Count].SizeBytes     := GetJsonInt64(ItemObj, 'sizeBytes', 0);
+        Result.Targets[Count].Sha256        := LowerCase(Trim(GetJsonStr(ItemObj, 'sha256')));
+        Result.Targets[Count].DownloadUrl   := GetJsonStr(ItemObj, 'downloadUrl');
+        if Result.Targets[Count].TargetPackId <> '' then
+        begin
+          if not IsSafePathSegment(Result.Targets[Count].TargetPackId) then
+            raise ENikError.CreateFmt('Invalid index.json: target id ''%s'' is not a plain directory name.',
+              [Result.Targets[Count].TargetPackId]);
+          if (Result.Targets[Count].FileName <> '') and (not IsSafePathSegment(Result.Targets[Count].FileName)) then
+            raise ENikError.CreateFmt('Invalid index.json: fileName ''%s'' of target pack ''%s'' is not a plain file name.',
+              [Result.Targets[Count].FileName, Result.Targets[Count].TargetPackId]);
+          Inc(Count);
+        end;
+      end;
+      SetLength(Result.Targets, Count);
+      SortRemoteTargetEntries(Result.Targets);
+    end;
   finally
     Data.Free;
   end;
@@ -300,9 +405,9 @@ begin
   Result := '';
   Lines := TStringList.Create;
   try
-    if SameText(AManifest.TargetOs, 'darwin') then
+    if SameText(AManifest.HostOs, 'darwin') then
     begin
-      if SameText(AManifest.TargetCpu, 'aarch64') then
+      if SameText(AManifest.HostCpu, 'aarch64') then
         MinMacOs := '11.0'
       else
         MinMacOs := '10.15';
@@ -327,10 +432,10 @@ begin
         Result := LineEnding + '# macOS SDK sysroot, library stubs, and toolchain paths' +
                   LineEnding + TrimRight(Lines.Text);
     end
-    else if SameText(AManifest.TargetOs, 'linux') then
+    else if SameText(AManifest.HostOs, 'linux') then
     begin
-      LinuxCandidates[0] := '/lib/' + AManifest.TargetCpu + '-linux-gnu';
-      LinuxCandidates[1] := '/usr/lib/' + AManifest.TargetCpu + '-linux-gnu';
+      LinuxCandidates[0] := '/lib/' + AManifest.HostCpu + '-linux-gnu';
+      LinuxCandidates[1] := '/usr/lib/' + AManifest.HostCpu + '-linux-gnu';
       LinuxCandidates[2] := '/lib64';
       LinuxCandidates[3] := '/usr/lib64';
       LinuxCandidates[4] := '/lib';
@@ -354,7 +459,7 @@ begin
         end;
       end;
 
-      if SameText(AManifest.TargetCpu, 'aarch64') then
+      if SameText(AManifest.HostCpu, 'aarch64') then
       begin
         Lines.Add('-k--defsym=__libc_csu_init=0');
         Lines.Add('-k--defsym=__libc_csu_fini=0');
@@ -384,7 +489,7 @@ begin
   try
     SL.Add('# ==============================================================================');
     SL.Add('# Nikrun Portable Free Pascal SDK Configuration (Auto-generated)');
-    SL.Add(Format('# SDK: %s (FPC %s, %s)', [AManifest.SdkId, AManifest.FpcVersion, AManifest.TargetTriplet]));
+    SL.Add(Format('# SDK: %s (FPC %s, %s)', [AManifest.SdkId, AManifest.FpcVersion, AManifest.HostTriplet]));
     SL.Add('# ==============================================================================');
     SL.Add('');
     SL.Add('# Default to Object Pascal mode with AnsiStrings unless overridden in source');

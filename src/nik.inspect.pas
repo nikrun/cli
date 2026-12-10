@@ -144,7 +144,7 @@ implementation
 
 uses
   Classes, Contnrs, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
-  nik.types, nik.sdk.manifest, nik.paths, nik.fs, nik.platform, nik.manifest.types, nik.manifest.kind,
+  nik.types, nik.sdk.manifest, nik.paths, nik.fs, nik.platform, nik.cross, nik.manifest.types, nik.manifest.kind,
   nik.manifest.io, nik.manifest.resolve, nik.pkg.types, nik.pkg.lock, nik.pkg.resolve,
   nik.project, nik.sdk.manager, nik.test.discovery, nik.lsp.check, nik.lsp.index, nikrun.lsp.uri;
 
@@ -814,8 +814,8 @@ begin
   HostCpu := GetHostCpu;
   for I := High(Sdks) downto 0 do
   begin
-    if SameText(Sdks[I].Manifest.TargetOs, HostOs) and
-       SameText(Sdks[I].Manifest.TargetCpu, HostCpu) then
+    if SameText(Sdks[I].Manifest.HostOs, HostOs) and
+       SameText(Sdks[I].Manifest.HostCpu, HostCpu) then
     begin
       Sdk := Sdks[I];
       Exit(True);
@@ -918,26 +918,30 @@ begin
     if not Env.WorkspaceReady then
       Env.WorkspaceReady := ResolveManifestSpecWithoutSdk(ResolvedManifest, EffProfile, ForTest, Env.Context);
 
-    if Env.Context.Sdk.InstallPath <> '' then
+    if Env.Context.HostSdk.InstallPath <> '' then
     begin
-      Env.SdkInstallPath := Env.Context.Sdk.InstallPath;
-      Env.SdkPaths := ResolveSdkPaths(Env.Context.Sdk);
-      if Env.Context.Sdk.Manifest.TargetOs <> '' then
-        Env.TargetOs := Env.Context.Sdk.Manifest.TargetOs;
-      if Env.Context.Sdk.Manifest.TargetCpu <> '' then
-        Env.TargetCpu := Env.Context.Sdk.Manifest.TargetCpu;
+      Env.SdkInstallPath := Env.Context.HostSdk.InstallPath;
+      Env.SdkPaths := ResolveSdkPaths(Env.Context.HostSdk);
+      if Env.Context.TargetOs <> '' then
+        Env.TargetOs := Env.Context.TargetOs
+      else if Env.Context.HostSdk.Manifest.HostOs <> '' then
+        Env.TargetOs := Env.Context.HostSdk.Manifest.HostOs;
+      if Env.Context.TargetCpu <> '' then
+        Env.TargetCpu := Env.Context.TargetCpu
+      else if Env.Context.HostSdk.Manifest.HostCpu <> '' then
+        Env.TargetCpu := Env.Context.HostSdk.Manifest.HostCpu;
     end;
 
     Resolved := ResolveManifestConfig(Parsed, EffProfile, Env.TargetCpu, Env.TargetOs, ForTest, False);
     if (Env.SdkInstallPath = '') and
-       TryResolveInstalledSdkOffline(Parsed.ProjectDir, Resolved, Env.Context.Sdk) then
+       TryResolveInstalledSdkOffline(Parsed.ProjectDir, Resolved, Env.Context.HostSdk) then
     begin
-      Env.SdkInstallPath := Env.Context.Sdk.InstallPath;
-      Env.SdkPaths := ResolveSdkPaths(Env.Context.Sdk);
-      if Env.Context.Sdk.Manifest.TargetOs <> '' then
-        Env.TargetOs := Env.Context.Sdk.Manifest.TargetOs;
-      if Env.Context.Sdk.Manifest.TargetCpu <> '' then
-        Env.TargetCpu := Env.Context.Sdk.Manifest.TargetCpu;
+      Env.SdkInstallPath := Env.Context.HostSdk.InstallPath;
+      Env.SdkPaths := ResolveSdkPaths(Env.Context.HostSdk);
+      if (Env.Context.TargetOs = '') and (Env.Context.HostSdk.Manifest.HostOs <> '') then
+        Env.TargetOs := Env.Context.HostSdk.Manifest.HostOs;
+      if (Env.Context.TargetCpu = '') and (Env.Context.HostSdk.Manifest.HostCpu <> '') then
+        Env.TargetCpu := Env.Context.HostSdk.Manifest.HostCpu;
       Resolved := ResolveManifestConfig(Parsed, EffProfile, Env.TargetCpu, Env.TargetOs, ForTest, False);
     end;
 
@@ -972,10 +976,10 @@ begin
     begin
       Env.SdkInstallPath := StandaloneSdk.InstallPath;
       Env.SdkPaths := ResolveSdkPaths(StandaloneSdk);
-      if StandaloneSdk.Manifest.TargetOs <> '' then
-        Env.TargetOs := StandaloneSdk.Manifest.TargetOs;
-      if StandaloneSdk.Manifest.TargetCpu <> '' then
-        Env.TargetCpu := StandaloneSdk.Manifest.TargetCpu;
+      if StandaloneSdk.Manifest.HostOs <> '' then
+        Env.TargetOs := StandaloneSdk.Manifest.HostOs;
+      if StandaloneSdk.Manifest.HostCpu <> '' then
+        Env.TargetCpu := StandaloneSdk.Manifest.HostCpu;
     end;
     Env.SearchBaseDir := GetCurrentDir;
   end;
@@ -2003,7 +2007,7 @@ function QueryManifestFacts(const ManifestOverride, ProfileName: string): TManif
 var
   Parsed: TParsedManifest;
   Resolved: TResolvedManifest;
-  TargetCpu, TargetOs: string;
+  TargetCpu, TargetOs, NormTargetSpec: string;
   Sdk: TInstalledSdk;
 begin
   Result := Default(TManifestFacts);
@@ -2019,10 +2023,11 @@ begin
   begin
     Result.SdkInstalled := True;
     Result.SdkId := Sdk.Manifest.SdkId;
-    Result.TargetTriplet := LowerCase(Sdk.Manifest.TargetTriplet);
-  end
-  else if SameText(Resolved.TargetSpec, 'native') then
+  end;
+  if SameText(Resolved.TargetSpec, 'native') or (Trim(Resolved.TargetSpec) = '') then
     Result.TargetTriplet := Result.HostTriplet
+  else if NormalizeTargetTriplet(Resolved.TargetSpec, NormTargetSpec) then
+    Result.TargetTriplet := NormTargetSpec
   else
     Result.TargetTriplet := LowerCase(Resolved.TargetSpec);
 
