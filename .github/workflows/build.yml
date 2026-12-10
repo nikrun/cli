@@ -99,9 +99,76 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content version.txt -Raw).Trim()
-          $report = & $env:BOOTSTRAP_NIK --no-color build --profile fpc322 --build-version $version --locked --json | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or -not $report.success) { throw "nik build --profile fpc322 failed: $($report | ConvertTo-Json -Depth 5)" }
-          $nik = [string]$report.output.binaryPath
+          $exeExt = if ($IsWindows) { '.exe' } else { '' }
+
+          # Temporary v0.5.* -> v0.6.0 cutover bridge for fpc322 job (remove once v0.6.0+ is stable).
+          $bootNik = $env:BOOTSTRAP_NIK
+          $bootVerOut = (& $bootNik --version 2>&1) -join ' '
+          $stage1Args = @('--no-color')
+          $cleanBootHome = ''
+          if ($bootVerOut -match 'v?0\.[0-5]\.') {
+            Write-Host "Bootstrap nik ($bootVerOut) predates v0.6.0 host schema; staging 3.2.2 compatibility home..." -ForegroundColor Yellow
+            $archRaw = if ($IsWindows) { "$env:PROCESSOR_ARCHITECTURE" } else { (& uname -m).Trim() }
+            $cpuNorm = if ($archRaw -match 'arm64|aarch64') { 'aarch64' } else { 'x86_64' }
+            $osNorm  = if ($IsWindows) { 'win64' } elseif ($IsMacOS) { 'darwin' } else { 'linux' }
+            $hostTriplet = "$cpuNorm-$osNorm"
+
+            $sdkIndex = Invoke-RestMethod -Uri 'https://github.com/nikrun/sdk/releases/download/latest/index.json'
+            $sdkEntry = @($sdkIndex.sdks | Where-Object { $_.fpc.version -eq '3.2.2' -and $_.host.triplet -eq $hostTriplet } | Sort-Object builtAtUtc -Descending) | Select-Object -First 1
+            if ($null -eq $sdkEntry) { throw "No 3.2.2 SDK found for $hostTriplet in live index.json" }
+
+            $cleanBootHome = Join-Path $PWD '.work/v05-bootstrap-home-322'
+            $sdkDir = [System.IO.Path]::Combine($cleanBootHome, 'sdks', [string]$sdkEntry.id)
+            if (Test-Path $cleanBootHome) { Remove-Item -Recurse -Force $cleanBootHome }
+            New-Item -ItemType Directory -Force -Path $sdkDir | Out-Null
+
+            $sdkZip = Join-Path $cleanBootHome ([string]$sdkEntry.fileName)
+            Invoke-WebRequest -Uri ([string]$sdkEntry.downloadUrl) -OutFile $sdkZip
+            $actualSha = (Get-FileHash -Path $sdkZip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualSha -ne ([string]$sdkEntry.sha256).ToLowerInvariant()) { throw "Checksum mismatch for $($sdkEntry.fileName)" }
+            if ($IsWindows -and (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
+              & tar.exe -xf $sdkZip -C $sdkDir
+            } else {
+              & unzip -q $sdkZip -d $sdkDir
+            }
+            Remove-Item -Force $sdkZip
+
+            $manPath = Join-Path $sdkDir 'sdk-manifest.json'
+            $man = Get-Content $manPath -Raw | ConvertFrom-Json
+            $compatMan = [ordered]@{
+              schemaVersion = $man.schemaVersion
+              id            = $man.id
+              fpc           = $man.fpc
+              git           = $man.git
+              target        = $man.host
+              builtAtUtc    = $man.builtAtUtc
+              paths         = $man.paths
+            }
+            [System.IO.File]::WriteAllText($manPath, ($compatMan | ConvertTo-Json -Depth 6), [System.Text.UTF8Encoding]::new($false))
+            if (-not $IsWindows -and (Get-Command chmod -ErrorAction SilentlyContinue)) {
+              & chmod -R +x (Join-Path $sdkDir ([string]$man.paths.bin))
+            }
+            $stage1Args += @('--nikrun-home', $cleanBootHome)
+          }
+
+          $stage1Report = & $bootNik @stage1Args build --profile fpc322 --build-version $version --locked --json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $stage1Report.success) { throw "Stage 1 nik build --profile fpc322 failed: $($stage1Report | ConvertTo-Json -Depth 5)" }
+          $nik = [string]$stage1Report.output.binaryPath
+          if (-not [string]::IsNullOrWhiteSpace($cleanBootHome)) {
+            $stage1CopyDir = Join-Path $PWD '.work/v06-stage1-322'
+            New-Item -ItemType Directory -Force -Path $stage1CopyDir | Out-Null
+            $stage1Nik = Join-Path $stage1CopyDir "nik$exeExt"
+            Copy-Item -Path $nik -Destination $stage1Nik -Force
+            if (-not $IsWindows -and (Get-Command chmod -ErrorAction SilentlyContinue)) {
+              & chmod +x $stage1Nik
+            }
+            Remove-Item -Recurse -Force $cleanBootHome -ErrorAction SilentlyContinue
+            $report = & $stage1Nik --no-color build --profile fpc322 --build-version $version --clean --locked --json | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or -not $report.success) { throw "nik build --profile fpc322 failed: $($report | ConvertTo-Json -Depth 5)" }
+            $nik = [string]$report.output.binaryPath
+          } else {
+            $report = $stage1Report
+          }
           Write-Host "Built $nik with FPC $($report.toolchain.fpcVersion) ($($report.toolchain.sdkId)), $($report.counts.warnings) warning(s)"
           & $nik --version
           & $nik --no-color test --profile fpc322 --locked
