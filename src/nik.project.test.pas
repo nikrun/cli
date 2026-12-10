@@ -326,7 +326,7 @@ begin
     on E: ENikError do
       ErrMsg := E.Message;
   end;
-  AssertTrue('unsupported target fails fast: ' + ErrMsg, Pos('not supported yet', ErrMsg) > 0);
+  AssertTrue('unsupported target fails fast: ' + ErrMsg, Pos('not supported', ErrMsg) > 0);
 end;
 
 procedure TProjectTargetManifestTests.TestPrepareProjectTargetLinuxCross;
