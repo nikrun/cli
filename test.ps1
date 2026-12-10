@@ -22,7 +22,16 @@ param(
     [string]$RealSdkZipPath = '',
 
     [Parameter()]
-    [string]$RealTargetPackZipPath = ''
+    [string]$RealTargetPackZipPath = '',
+
+    [Parameter()]
+    [string]$RealCrossToolsZipPath = '',
+
+    [Parameter()]
+    [string]$RealLinuxTargetPackZipPath = '',
+
+    [Parameter()]
+    [string]$RealLinuxSysrootZipPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -323,6 +332,130 @@ function New-MockTargetPackZip {
         TargetCpu     = $TargetCpu
         TargetTriplet = $triplet
         FileName      = "$targetPackId.zip"
+        ZipPath       = $zipPath
+        SizeBytes     = $len
+        Sha256        = $sha
+    }
+}
+
+function New-MockCrossToolsZip {
+    param(
+        [string]$ToolsVersion = '2.45.1',
+        [string]$TargetOs = 'linux',
+        [string]$ToolsHostOs = $HostOs,
+        [string]$ToolsHostCpu = $HostCpu
+    )
+
+    $hostTriplet = "$ToolsHostCpu-$ToolsHostOs"
+    $toolsId = "nikrun-cross-tools-$TargetOs-$ToolsVersion-$hostTriplet"
+    $dir = Join-Path $ServerDir "stage-tools-$toolsId"
+    $binDir = Join-Path $dir 'bin'
+    New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+
+    $exeSuffix = if ($ToolsHostOs -eq 'win64') { '.exe' } else { '' }
+    foreach ($tgtTrip in @('x86_64-linux', 'aarch64-linux')) {
+        foreach ($tool in @('as', 'ld', 'ar', 'strip', 'objcopy')) {
+            "mock $tgtTrip-$tool" | Set-Content -Path (Join-Path $binDir "$tgtTrip-$tool$exeSuffix") -Encoding ASCII
+        }
+    }
+
+    $manifest = [ordered]@{
+        schemaVersion = 1
+        kind          = 'cross-tools'
+        id            = $toolsId
+        version       = $ToolsVersion
+        host          = [ordered]@{ os = $ToolsHostOs; cpu = $ToolsHostCpu; triplet = $hostTriplet }
+        targetOs      = $TargetOs
+        targets       = @('x86_64-linux', 'aarch64-linux')
+        builtAtUtc    = '2026-12-10T12:00:00Z'
+        paths         = [ordered]@{
+            bin      = 'bin'
+            prefixes = [ordered]@{
+                'x86_64-linux'  = 'x86_64-linux-'
+                'aarch64-linux' = 'aarch64-linux-'
+            }
+        }
+    }
+    $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $dir 'tools-manifest.json') -Encoding UTF8
+
+    $zipPath = Join-Path $ServerDir "$toolsId.zip"
+    if ($IsWin -and (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
+        Push-Location $dir
+        try { & tar.exe -a -cf $zipPath * | Out-Null } finally { Pop-Location }
+    } else {
+        Compress-Archive -Path (Join-Path $dir '*') -DestinationPath $zipPath -Force
+    }
+    $sha = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $len = (Get-Item $zipPath).Length
+
+    return [PSCustomObject]@{
+        ToolsId     = $toolsId
+        Version     = $ToolsVersion
+        HostOs      = $ToolsHostOs
+        HostCpu     = $ToolsHostCpu
+        HostTriplet = $hostTriplet
+        TargetOs    = $TargetOs
+        Targets     = @('x86_64-linux', 'aarch64-linux')
+        FileName    = "$toolsId.zip"
+        ZipPath     = $zipPath
+        SizeBytes   = $len
+        Sha256      = $sha
+    }
+}
+
+function New-MockSysrootZip {
+    param(
+        [string]$Baseline = 'glibc-2.31',
+        [string]$Distro = 'debian-11',
+        [string]$TargetOs = 'linux',
+        [string]$TargetCpu = 'x86_64'
+    )
+
+    $triplet = "$TargetCpu-$TargetOs"
+    $sysrootId = "nikrun-sysroot-$Baseline-$triplet"
+    $dir = Join-Path $ServerDir "stage-sysroot-$sysrootId"
+    $multiarch = "$TargetCpu-linux-gnu"
+    $usrLib = [System.IO.Path]::Combine($dir, 'sysroot', 'usr', 'lib', $multiarch)
+    $libDir = [System.IO.Path]::Combine($dir, 'sysroot', 'lib', $multiarch)
+    New-Item -ItemType Directory -Force -Path $usrLib, $libDir | Out-Null
+    '/* mock */' | Set-Content -Path (Join-Path $usrLib 'libc.so') -Encoding ASCII
+    'mock'       | Set-Content -Path (Join-Path $libDir 'libc.so.6') -Encoding ASCII
+
+    $dynLinker = if ($TargetCpu -eq 'aarch64') { '/lib/ld-linux-aarch64.so.1' } else { '/lib64/ld-linux-x86-64.so.2' }
+    $manifest = [ordered]@{
+        schemaVersion = 1
+        kind          = 'target-sysroot'
+        id            = $sysrootId
+        baseline      = $Baseline
+        distro        = $Distro
+        target        = [ordered]@{ os = $TargetOs; cpu = $TargetCpu; triplet = $triplet }
+        builtAtUtc    = '2026-12-10T12:00:00Z'
+        paths         = [ordered]@{
+            sysroot       = 'sysroot'
+            dynamicLinker = $dynLinker
+        }
+    }
+    $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $dir 'sysroot-manifest.json') -Encoding UTF8
+
+    $zipPath = Join-Path $ServerDir "$sysrootId.zip"
+    if ($IsWin -and (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
+        Push-Location $dir
+        try { & tar.exe -a -cf $zipPath * | Out-Null } finally { Pop-Location }
+    } else {
+        Compress-Archive -Path (Join-Path $dir '*') -DestinationPath $zipPath -Force
+    }
+    $sha = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $len = (Get-Item $zipPath).Length
+
+    return [PSCustomObject]@{
+        SysrootId     = $sysrootId
+        Baseline      = $Baseline
+        Distro        = $Distro
+        TargetOs      = $TargetOs
+        TargetCpu     = $TargetCpu
+        TargetTriplet = $triplet
+        DynamicLinker = $dynLinker
+        FileName      = "$sysrootId.zip"
         ZipPath       = $zipPath
         SizeBytes     = $len
         Sha256        = $sha
@@ -1067,12 +1200,15 @@ program:
     $pinGone = (Invoke-NikSplitStreams -NikHome $PinGoneHome -Arguments @('build', '-m', $PinMockProj, '--json') -EnvVars $PinIndexEnv -AllowFailure).StdOut.Trim() | ConvertFrom-Json
     Assert-True ($pinGone.success -eq $false -and $pinGone.error -match 'no longer offers' -and $pinGone.error -match 'c0ffee00' -and -not (Test-Path ([System.IO.Path]::Combine($PinGoneHome, 'sdks', '*')))) 'nik build stops with a clear error when the SDK index no longer lists the pinned build'
 
-    # 13g2. Stage 1 Cross-Compiling Target Units Pack & fast-fail target guards
-    $MockTargetX64Win = New-MockTargetPackZip -Version '3.3.1' -GitRef 'main' -GitCommit $Mock331.GitCommit -TargetOs 'win64' -TargetCpu 'x86_64'
+    # 13g2. Stage 1 & Stage 2 Cross-Compiling Packs, Index Entries, & Fast-Fail Guards
+    $MockTargetX64Win   = New-MockTargetPackZip -Version '3.3.1' -GitRef 'main' -GitCommit $Mock331.GitCommit -TargetOs 'win64' -TargetCpu 'x86_64'
+    $MockTargetX64Linux = New-MockTargetPackZip -Version '3.3.1' -GitRef 'main' -GitCommit $Mock331.GitCommit -TargetOs 'linux' -TargetCpu 'x86_64'
+    $MockToolsLinux     = New-MockCrossToolsZip -ToolsVersion '2.45.1' -TargetOs 'linux' -ToolsHostOs $HostOs -ToolsHostCpu $HostCpu
+    $MockSysrootX64Lin  = New-MockSysrootZip -Baseline 'glibc-2.31' -Distro 'debian-11' -TargetOs 'linux' -TargetCpu 'x86_64'
     $CrossMockIndex = [ordered]@{
         schemaVersion = 1
         releaseTag    = 'fpc-cross-test'
-        updatedAtUtc  = '2026-11-10T12:00:00Z'
+        updatedAtUtc  = '2026-12-10T12:00:00Z'
         sdks          = @(
             [ordered]@{
                 id          = $Mock331.SdkId
@@ -1080,7 +1216,7 @@ program:
                 git         = [ordered]@{ ref = $Mock331.GitRef; commit = $Mock331.GitCommit }
                 host        = [ordered]@{ os = $Mock331.TargetOs; cpu = $Mock331.TargetCpu; triplet = $Mock331.TargetTriplet }
                 crossCpus   = @('x86_64')
-                builtAtUtc  = '2026-11-10T12:00:00Z'
+                builtAtUtc  = '2026-12-10T12:00:00Z'
                 fileName    = $Mock331.FileName
                 sizeBytes   = $Mock331.SizeBytes
                 sha256      = $Mock331.Sha256
@@ -1093,11 +1229,50 @@ program:
                 fpc         = [ordered]@{ version = $MockTargetX64Win.FpcVersion }
                 git         = [ordered]@{ ref = $MockTargetX64Win.GitRef; commit = $MockTargetX64Win.GitCommit }
                 target      = [ordered]@{ os = $MockTargetX64Win.TargetOs; cpu = $MockTargetX64Win.TargetCpu; triplet = $MockTargetX64Win.TargetTriplet }
-                builtAtUtc  = '2026-11-10T12:00:00Z'
+                builtAtUtc  = '2026-12-10T12:00:00Z'
                 fileName    = $MockTargetX64Win.FileName
                 sizeBytes   = $MockTargetX64Win.SizeBytes
                 sha256      = $MockTargetX64Win.Sha256
                 downloadUrl = "$BaseUrl/$($MockTargetX64Win.FileName)"
+            },
+            [ordered]@{
+                id          = $MockTargetX64Linux.TargetPackId
+                fpc         = [ordered]@{ version = $MockTargetX64Linux.FpcVersion }
+                git         = [ordered]@{ ref = $MockTargetX64Linux.GitRef; commit = $MockTargetX64Linux.GitCommit }
+                target      = [ordered]@{ os = $MockTargetX64Linux.TargetOs; cpu = $MockTargetX64Linux.TargetCpu; triplet = $MockTargetX64Linux.TargetTriplet }
+                builtAtUtc  = '2026-12-10T12:00:00Z'
+                fileName    = $MockTargetX64Linux.FileName
+                sizeBytes   = $MockTargetX64Linux.SizeBytes
+                sha256      = $MockTargetX64Linux.Sha256
+                downloadUrl = "$BaseUrl/$($MockTargetX64Linux.FileName)"
+            }
+        )
+        crossTools    = @(
+            [ordered]@{
+                id          = $MockToolsLinux.ToolsId
+                version     = $MockToolsLinux.Version
+                host        = [ordered]@{ os = $MockToolsLinux.HostOs; cpu = $MockToolsLinux.HostCpu; triplet = $MockToolsLinux.HostTriplet }
+                targetOs    = $MockToolsLinux.TargetOs
+                targets     = $MockToolsLinux.Targets
+                builtAtUtc  = '2026-12-10T12:00:00Z'
+                fileName    = $MockToolsLinux.FileName
+                sizeBytes   = $MockToolsLinux.SizeBytes
+                sha256      = $MockToolsLinux.Sha256
+                downloadUrl = "$BaseUrl/$($MockToolsLinux.FileName)"
+            }
+        )
+        sysroots      = @(
+            [ordered]@{
+                id            = $MockSysrootX64Lin.SysrootId
+                baseline      = $MockSysrootX64Lin.Baseline
+                distro        = $MockSysrootX64Lin.Distro
+                target        = [ordered]@{ os = $MockSysrootX64Lin.TargetOs; cpu = $MockSysrootX64Lin.TargetCpu; triplet = $MockSysrootX64Lin.TargetTriplet }
+                dynamicLinker = $MockSysrootX64Lin.DynamicLinker
+                builtAtUtc    = '2026-12-10T12:00:00Z'
+                fileName      = $MockSysrootX64Lin.FileName
+                sizeBytes     = $MockSysrootX64Lin.SizeBytes
+                sha256        = $MockSysrootX64Lin.Sha256
+                downloadUrl   = "$BaseUrl/$($MockSysrootX64Lin.FileName)"
             }
         )
     }
@@ -1109,18 +1284,37 @@ program:
     $instTargetLocal = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'install', $MockTargetX64Win.ZipPath)
     Assert-True ($instTargetLocal.ExitCode -eq 0 -and $instTargetLocal.Output -match 'Installed target units pack') 'nik sdk install <target-pack.zip> installs a local Target Units Pack'
 
+    $instToolsLocal = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'install', $MockToolsLinux.ZipPath)
+    Assert-True ($instToolsLocal.ExitCode -eq 0 -and $instToolsLocal.Output -match 'Installed Cross-Tools Pack') 'nik sdk install <cross-tools.zip> auto-detects and installs a local Cross-Tools Pack'
+
+    $instSysrootLocal = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'install', $MockSysrootX64Lin.ZipPath)
+    Assert-True ($instSysrootLocal.ExitCode -eq 0 -and $instSysrootLocal.Output -match 'Installed Target Sysroot Pack') 'nik sdk install <sysroot.zip> auto-detects and installs a local Target Sysroot Pack'
+
     $crossListJson = (Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'list', '--json')).Output | ConvertFrom-Json
     Assert-True (@($crossListJson.targets).Count -eq 1 -and @($crossListJson.targets)[0].id -eq $MockTargetX64Win.TargetPackId -and @($crossListJson.targets)[0].target.triplet -eq 'x86_64-win64') 'nik sdk list --json lists installed Target Units Packs cleanly'
+    Assert-True (@($crossListJson.crossTools).Count -eq 1 -and @($crossListJson.crossTools)[0].id -eq $MockToolsLinux.ToolsId) 'nik sdk list --json lists installed Cross-Tools Packs cleanly'
+    Assert-True (@($crossListJson.sysroots).Count -eq 1 -and @($crossListJson.sysroots)[0].id -eq $MockSysrootX64Lin.SysrootId) 'nik sdk list --json lists installed Target Sysroots cleanly'
 
     $uninstTarget = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'uninstall', '3.3.1', '--target', 'x86_64-win64', '--json')
     $uninstTargetObj = $uninstTarget.Output.Trim() | ConvertFrom-Json
     Assert-True ($uninstTarget.ExitCode -eq 0 -and @($uninstTargetObj.removed).Count -eq 1 -and @($uninstTargetObj.removed)[0].id -eq $MockTargetX64Win.TargetPackId) 'nik sdk uninstall 3.3.1 --target x86_64-win64 removes the Target Units Pack cleanly'
 
-    $remCrossList = (Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'list', '--remote', '--index-url', $CrossIndexUrl, '--json')).Output | ConvertFrom-Json
-    Assert-True (@($remCrossList.targets).Count -eq 1 -and @($remCrossList.targets)[0].target.triplet -eq 'x86_64-win64') 'nik sdk list --remote --json exposes remote targets'
+    $uninstTools = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'uninstall', '--tools', 'linux', '--json')
+    $uninstToolsObj = $uninstTools.Output.Trim() | ConvertFrom-Json
+    Assert-True ($uninstTools.ExitCode -eq 0 -and @($uninstToolsObj.removed).Count -eq 1 -and @($uninstToolsObj.removed)[0].id -eq $MockToolsLinux.ToolsId) 'nik sdk uninstall --tools linux removes Cross-Tools Pack cleanly'
 
-    $instTargetRemote = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'install', '3.3.1', '--target', 'x86_64-win64', '--index-url', $CrossIndexUrl)
-    Assert-True ($instTargetRemote.ExitCode -eq 0 -and (Test-Path ([System.IO.Path]::Combine($CrossMockHome, 'targets', $MockTargetX64Win.TargetPackId, 'target-manifest.json')))) 'nik sdk install 3.3.1 --target x86_64-win64 installs Target Units Pack from index.json'
+    $uninstSysroot = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'uninstall', '--sysroot', 'x86_64-linux', '--json')
+    $uninstSysrootObj = $uninstSysroot.Output.Trim() | ConvertFrom-Json
+    Assert-True ($uninstSysroot.ExitCode -eq 0 -and @($uninstSysrootObj.removed).Count -eq 1 -and @($uninstSysrootObj.removed)[0].id -eq $MockSysrootX64Lin.SysrootId) 'nik sdk uninstall --sysroot x86_64-linux removes Target Sysroot Pack cleanly'
+
+    $remCrossList = (Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'list', '--remote', '--index-url', $CrossIndexUrl, '--json')).Output | ConvertFrom-Json
+    Assert-True (@($remCrossList.targets).Count -eq 2 -and @($remCrossList.crossTools).Count -eq 1 -and @($remCrossList.sysroots).Count -eq 1) 'nik sdk list --remote --json exposes remote targets, crossTools, and sysroots'
+
+    $instLinuxRemote = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'install', '3.3.1', '--target', 'x86_64-linux', '--index-url', $CrossIndexUrl)
+    Assert-True ($instLinuxRemote.ExitCode -eq 0 -and
+        (Test-Path ([System.IO.Path]::Combine($CrossMockHome, 'targets', $MockTargetX64Linux.TargetPackId, 'target-manifest.json'))) -and
+        (Test-Path ([System.IO.Path]::Combine($CrossMockHome, 'tools', $MockToolsLinux.ToolsId, 'tools-manifest.json'))) -and
+        (Test-Path ([System.IO.Path]::Combine($CrossMockHome, 'sysroots', $MockSysrootX64Lin.SysrootId, 'sysroot-manifest.json')))) 'nik sdk install 3.3.1 --target x86_64-linux installs Target Pack, Cross-Tools, and Sysroot together from index.json'
 
     $CrossFailProj = Join-Path $WorkDir 'cross-fail-proj'
     New-Item -ItemType Directory -Force -Path $CrossFailProj | Out-Null
@@ -1132,10 +1326,12 @@ program:
     fpc: 3.3.1
 "@ | Set-Content -Path (Join-Path $CrossFailProj 'nik.yaml') -Encoding UTF8
     "program main;`nbegin`nend." | Set-Content -Path (Join-Path $CrossFailProj 'main.pas') -Encoding ASCII
-    $unsupportedBuild = Invoke-Nik -NikHome $CrossMockHome -Arguments @('build', '-m', $CrossFailProj, '--target', 'x86_64-linux', '--offline') -AllowFailure
-    Assert-True ($unsupportedBuild.ExitCode -ne 0 -and $unsupportedBuild.Output -match 'not supported' -and $unsupportedBuild.Output -match 'x86_64-linux') 'nik build --target x86_64-linux fails fast with clear Stage 1 unsupported message before network/SDK download'
+    $UnsupStage3Target = if ($HostOs -eq 'darwin') { 'aarch64-win64' } else { 'x86_64-darwin' }
+    $unsupportedBuild = Invoke-Nik -NikHome $CrossMockHome -Arguments @('build', '-m', $CrossFailProj, '--target', $UnsupStage3Target, '--offline') -AllowFailure
+    Assert-True ($unsupportedBuild.ExitCode -ne 0 -and $unsupportedBuild.Output -match 'not supported' -and $unsupportedBuild.Output -match $UnsupStage3Target) "nik build --target $UnsupStage3Target fails fast with clear unsupported message before network/SDK download"
 
-    $unsupportedRun = Invoke-Nik -NikHome $CrossMockHome -Arguments @('run', '-m', $CrossFailProj, '--target', 'x86_64-linux', '--offline') -AllowFailure
+    $NonRunTarget = if ($HostOs -eq 'linux') { 'x86_64-darwin' } else { 'x86_64-linux' }
+    $unsupportedRun = Invoke-Nik -NikHome $CrossMockHome -Arguments @('run', '-m', $CrossFailProj, '--target', $NonRunTarget, '--offline') -AllowFailure
     Assert-True ($unsupportedRun.ExitCode -ne 0 -and $unsupportedRun.Output -match 'nik build --target') 'nik run --target fails fast for non-runnable targets and points to nik build --target'
 
     # 13h. nik test: static discovery without a compiler (--list), naming conventions, JSON & error handling
@@ -1917,6 +2113,96 @@ end.
 
                 $crossRunOut = (& $crossBuild.output.binaryPath).Trim()
                 Assert-True ($crossRunOut -eq 'x86_64-win64|CROSS_X64_OK') "Cross-compiled x86_64-win64 executable runs cleanly with nikmanifest BuildTarget + x86_64 defines ($crossRunOut)"
+            }
+
+            # 14e3. Real Stage 2 Linux Cross-Compile E2E test
+            if (-not [string]::IsNullOrWhiteSpace($RealCrossToolsZipPath) -and (Test-Path $RealCrossToolsZipPath) -and
+                -not [string]::IsNullOrWhiteSpace($RealLinuxTargetPackZipPath) -and (Test-Path $RealLinuxTargetPackZipPath) -and
+                -not [string]::IsNullOrWhiteSpace($RealLinuxSysrootZipPath) -and (Test-Path $RealLinuxSysrootZipPath)) {
+                Write-Host "`n==> Running real Stage 2 Linux cross-compile E2E tests..." -ForegroundColor Cyan
+                $instTools = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'install', $RealCrossToolsZipPath)
+                Assert-True ($instTools.ExitCode -eq 0) "Installed real Cross-Tools pack ($RealCrossToolsZipPath)"
+
+                $instLinTgt = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'install', $RealLinuxTargetPackZipPath)
+                Assert-True ($instLinTgt.ExitCode -eq 0) "Installed real Linux Target Pack ($RealLinuxTargetPackZipPath)"
+
+                $instLinSys = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'install', $RealLinuxSysrootZipPath)
+                Assert-True ($instLinSys.ExitCode -eq 0) "Installed real Linux Sysroot ($RealLinuxSysrootZipPath)"
+
+                $linuxSdkList = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--json')).Output | ConvertFrom-Json
+                $linuxSysItem = @($linuxSdkList.sysroots)[0]
+                $linuxTriplet = [string]$linuxSysItem.target.triplet
+                $linuxCpu     = [string]$linuxSysItem.target.cpu
+
+                $LinuxCrossDir = Join-Path $WorkDir 'real-cross-linux'
+                $LinuxCrossSrc = Join-Path $LinuxCrossDir 'src'
+                New-Item -ItemType Directory -Force -Path $LinuxCrossSrc | Out-Null
+                @"
+program:
+  name: cross-linux-hello
+  version: 1.0.0
+  description: Stage 2 Linux cross-compile E2E
+  entry: src/LinuxMain.pas
+  toolchain:
+    fpc: $realFpcVersion
+  build:
+    mode: objfpc
+    longStrings: true
+  targets:
+    linux:
+      build:
+        defines: [CROSS_LINUX_OK]
+"@ | Set-Content -Path (Join-Path $LinuxCrossDir 'nik.yaml') -Encoding UTF8
+                @"
+program cross_linux_hello;
+uses
+  cthreads, cwstring, SysUtils, Classes, nikmanifest;
+var
+  Out: string;
+  SL: TStringList;
+begin
+  SL := TStringList.Create;
+  try
+    SL.Add(BuildTarget);
+    {`$IFDEF CROSS_LINUX_OK}SL.Add('CROSS_LINUX_OK');{`$ENDIF}
+    Out := StringReplace(Trim(SL.Text), LineEnding, '|', [rfReplaceAll]);
+    WriteLn(Out);
+  finally
+    SL.Free;
+  end;
+end.
+"@ | Set-Content -Path (Join-Path $LinuxCrossSrc 'LinuxMain.pas') -Encoding UTF8
+
+                $linBuild = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $LinuxCrossDir, '--target', $linuxTriplet, '--offline', '--json')).Output | ConvertFrom-Json
+                Assert-True ($linBuild.success -eq $true -and $linBuild.toolchain.crossBuild -eq $true -and $linBuild.toolchain.targetTriplet -eq $linuxTriplet -and -not [string]::IsNullOrWhiteSpace($linBuild.toolchain.crossToolsId) -and -not [string]::IsNullOrWhiteSpace($linBuild.toolchain.sysrootId)) "nik build --target $linuxTriplet --offline compiles with CrossTools and Sysroot ($($linBuild.toolchain.crossToolsId), $($linBuild.toolchain.sysrootId))"
+                Assert-True (Test-Path $linBuild.output.binaryPath) "Linux ELF output exists at $($linBuild.output.binaryPath)"
+
+                $elfBytes = [System.IO.File]::ReadAllBytes($linBuild.output.binaryPath)
+                $elfMagicOk = ($elfBytes.Length -ge 20) -and ($elfBytes[0] -eq 0x7F) -and ($elfBytes[1] -eq 0x45) -and ($elfBytes[2] -eq 0x4C) -and ($elfBytes[3] -eq 0x46)
+                $elfMachine = [BitConverter]::ToUInt16($elfBytes, 18)
+                $expectedElfMachine = if ($linuxCpu -eq 'aarch64') { 0x00B7 } else { 0x003E }
+                Assert-True ($elfMagicOk -and $elfMachine -eq $expectedElfMachine) "Cross-compiled $linuxTriplet binary is valid ELF with e_machine=0x$($expectedElfMachine.ToString('X4')) (got 0x$($elfMachine.ToString('X4')))"
+
+                # Verify --sysroot override flag works identically
+                $customSysrootRoot = Join-Path ([string]$linuxSysItem.installPath) 'sysroot'
+                $linOverrideBuild = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $LinuxCrossDir, '--target', $linuxTriplet, '--sysroot', $customSysrootRoot, '--clean', '--offline', '--json')).Output | ConvertFrom-Json
+                Assert-True ($linOverrideBuild.success -eq $true -and $linOverrideBuild.toolchain.sysrootPath -eq $customSysrootRoot -and $null -eq $linOverrideBuild.toolchain.sysrootId) "nik build --target $linuxTriplet --sysroot override links cleanly without managed sysroot lookup"
+
+                if ($IsWin -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+                    $elfFull = [System.IO.Path]::GetFullPath($linBuild.output.binaryPath)
+                    $driveLetter = $elfFull.Substring(0, 1).ToLowerInvariant()
+                    $wslElfPath = '/mnt/' + $driveLetter + $elfFull.Substring(2).Replace('\', '/')
+                    $verOut = (& wsl.exe -- readelf -V $wslElfPath 2>&1) -join "`n"
+                    Assert-True ($LASTEXITCODE -eq 0 -and $verOut -match 'GLIBC_') "readelf -V inspects ELF version table on $wslElfPath"
+                    $higherGlibc = $verOut -match 'GLIBC_2\.(3[2-9]|[4-9][0-9])'
+                    Assert-True (-not $higherGlibc) "ELF requires only <= GLIBC_2.31 symbols (no GLIBC_2.32+ symbols)"
+
+                    $wslArch = (& wsl.exe -- uname -m).Trim()
+                    if (($linuxCpu -eq 'aarch64' -and $wslArch -eq 'aarch64') -or ($linuxCpu -eq 'x86_64' -and $wslArch -eq 'x86_64')) {
+                        $wslRunOut = (& wsl.exe -- $wslElfPath).Trim()
+                        Assert-True ($LASTEXITCODE -eq 0 -and $wslRunOut -eq "$linuxTriplet|CROSS_LINUX_OK") "Cross-compiled $linuxTriplet ELF executes directly in WSL2 with expected output ($wslRunOut)"
+                    }
+                }
             }
 
             # 14f. Structured compiler diagnostics on broken source (--json)

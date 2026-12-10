@@ -30,6 +30,8 @@ type
     TargetCpu: string;
     TargetOs: string;
     IsCrossBuild: Boolean;
+    CrossToolsId: string;
+    SysrootPath: string;
     WorkingDir: string;
 
     // Input, artifact kind, cache & output

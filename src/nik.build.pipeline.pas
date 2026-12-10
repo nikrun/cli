@@ -341,6 +341,10 @@ begin
     WriteLn(StyleMuted('    Host SDK : ' + Prepared.HostSdk.Manifest.SdkId));
     if Prepared.HasTargetPack then
       WriteLn(StyleMuted('    Target   : ' + Prepared.TargetPack.Manifest.TargetPackId));
+    if Prepared.HasCrossTools then
+      WriteLn(StyleMuted('    Tools    : ' + Prepared.CrossTools.Manifest.ToolsId));
+    if Prepared.EffectiveSysrootPath <> '' then
+      WriteLn(StyleMuted('    Sysroot  : ' + Prepared.EffectiveSysrootPath));
     WriteLn(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
     WriteLn(StyleMuted('    Command  : ' + FormatCommandLine(
       Prepared.Compile.Spec.CompilerBinary, Prepared.Compile.CompilerArgs)));
@@ -466,6 +470,20 @@ begin
     else
       ToolObj.Add('targetPackId', TJSONNull.Create);
     ToolObj.Add('targetPackInstalled', Res.TargetPackAutoInstalled);
+    if Res.HasCrossTools then
+      ToolObj.Add('crossToolsId', Res.CrossTools.Manifest.ToolsId)
+    else
+      ToolObj.Add('crossToolsId', TJSONNull.Create);
+    ToolObj.Add('crossToolsInstalled', Res.CrossToolsAutoInstalled);
+    if Res.HasTargetSysroot then
+      ToolObj.Add('sysrootId', Res.TargetSysroot.Manifest.SysrootId)
+    else
+      ToolObj.Add('sysrootId', TJSONNull.Create);
+    ToolObj.Add('sysrootInstalled', Res.TargetSysrootAutoInstalled);
+    if Res.EffectiveSysrootPath <> '' then
+      ToolObj.Add('sysrootPath', Res.EffectiveSysrootPath)
+    else
+      ToolObj.Add('sysrootPath', TJSONNull.Create);
     ToolObj.Add('installPath', Res.HostSdk.InstallPath);
     ToolObj.Add('sdkInstalled', Res.SdkAutoInstalled);
     ToolObj.Add('compilerBinary', Res.Compile.Spec.CompilerBinary);
@@ -522,7 +540,9 @@ begin
   Flag.Default := 'debug';
   AddFlag(Flag);
   AddFlag(StringFlag('target', #0, 'triplet',
-    'Target platform triplet (e.g. x86_64-win64, aarch64-win64, x86_64-darwin, aarch64-darwin)'));
+    'Target platform triplet (e.g. x86_64-win64, aarch64-win64, x86_64-linux, aarch64-linux, x86_64-darwin, aarch64-darwin)'));
+  AddFlag(StringFlag('sysroot', #0, 'dir',
+    'Target sysroot directory override for Linux cross-linking (or set NIKRUN_SYSROOT)'));
   AddFlag(ManifestFlag);
   AddFlag(BoolFlag('clean', #0, 'Clean the profile build cache (.nik/cache) and force a rebuild (-B)'));
   AddFlag(StringFlag('build-version', #0, 'version',
@@ -547,6 +567,7 @@ begin
   Result := Default(TBuildPipelineOptions);
   Result.ProfileName := Context.FlagString('profile');
   Result.Target.TargetOverride := Context.FlagString('target');
+  Result.Target.SysrootOverride := Context.FlagString('sysroot');
   Result.Target.ManifestOverride := Context.FlagString('manifest');
   Result.Clean := Context.FlagBool('clean');
   Result.Target.BuildVersion := Context.FlagString('build-version');

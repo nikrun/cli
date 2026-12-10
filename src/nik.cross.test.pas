@@ -8,7 +8,8 @@ unit nik.cross.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.sdk.manifest, nik.target.manifest, nik.cross;
+  SysUtils, fpcunit, testregistry, nik.types, nik.sdk.manifest, nik.target.manifest,
+  nik.crosstools.manifest, nik.sysroot.manifest, nik.cross;
 
 type
   TCrossTests = class(TTestCase)
@@ -22,6 +23,7 @@ type
     procedure TestClassifyCrossBuildStage1Matrix;
     procedure TestIsTargetRunnableOnHost;
     procedure TestGenerateCrossFpcCfgForWin64AndArm64;
+    procedure TestGenerateCrossFpcCfgForLinux;
   end;
 
 implementation
@@ -84,10 +86,17 @@ begin
   // Windows x64 -> Windows ARM64
   AssertEquals(Ord(cbmCrossWin64Arm64Clang), Ord(ClassifyCrossBuild('x86_64', 'win64', 'aarch64', 'win64')));
 
-  // Stage 2/3 unsupported in Stage 1
-  AssertEquals(Ord(cbmUnsupported), Ord(ClassifyCrossBuild('x86_64', 'win64', 'x86_64', 'linux')));
-  AssertEquals(Ord(cbmUnsupported), Ord(ClassifyCrossBuild('x86_64', 'linux', 'aarch64', 'linux')));
+  // Stage 2: any host -> x86_64-linux or aarch64-linux
+  AssertEquals(Ord(cbmCrossLinuxBinutils), Ord(ClassifyCrossBuild('x86_64', 'win64', 'x86_64', 'linux')));
+  AssertEquals(Ord(cbmCrossLinuxBinutils), Ord(ClassifyCrossBuild('aarch64', 'win64', 'aarch64', 'linux')));
+  AssertEquals(Ord(cbmCrossLinuxBinutils), Ord(ClassifyCrossBuild('aarch64', 'win64', 'x86_64', 'linux')));
+  AssertEquals(Ord(cbmCrossLinuxBinutils), Ord(ClassifyCrossBuild('x86_64', 'linux', 'aarch64', 'linux')));
+  AssertEquals(Ord(cbmCrossLinuxBinutils), Ord(ClassifyCrossBuild('aarch64', 'linux', 'x86_64', 'linux')));
+  AssertEquals(Ord(cbmCrossLinuxBinutils), Ord(ClassifyCrossBuild('aarch64', 'darwin', 'x86_64', 'linux')));
+
+  // Stage 3 unsupported: non-darwin -> darwin
   AssertEquals(Ord(cbmUnsupported), Ord(ClassifyCrossBuild('aarch64', 'win64', 'aarch64', 'darwin')));
+  AssertEquals(Ord(cbmUnsupported), Ord(ClassifyCrossBuild('x86_64', 'linux', 'x86_64', 'darwin')));
 end;
 
 procedure TCrossTests.TestIsTargetRunnableOnHost;
@@ -163,6 +172,96 @@ begin
   AssertTrue('contains -Xi: ' + CfgText, Pos('-Xi', CfgText) > 0);
   AssertTrue('contains extra -FD for clang: ' + CfgText,
     Pos('-FD' + NormalizeForwardSlashes(ExtractFileDir(FakeClang)), CfgText) > 0);
+end;
+
+procedure TCrossTests.TestGenerateCrossFpcCfgForLinux;
+var
+  HostSdk: TInstalledSdk;
+  TargetPack: TInstalledTargetPack;
+  CrossTools: TInstalledCrossTools;
+  TargetSysroot: TInstalledTargetSysroot;
+  Toolchain: TCrossToolchainContext;
+  CfgPath, CfgText, OverrideDir: string;
+begin
+  HostSdk := Default(TInstalledSdk);
+  HostSdk.InstallPath := JoinPath(FDir, 'host-sdk-linux');
+  HostSdk.Manifest.SdkId := 'nikrun-fpc-sdk-3.3.1-09cbedd8-aarch64-win64';
+  HostSdk.Manifest.FpcVersion := '3.3.1';
+  HostSdk.Manifest.HostOs := 'win64';
+  HostSdk.Manifest.HostCpu := 'aarch64';
+  HostSdk.Manifest.HostTriplet := 'aarch64-win64';
+  HostSdk.Manifest.Paths.BinDir := 'bin/aarch64-win64';
+  EnsureDirExists(JoinPath(HostSdk.InstallPath, 'bin/aarch64-win64'));
+
+  TargetPack := Default(TInstalledTargetPack);
+  TargetPack.InstallPath := JoinPath(FDir, 'target-pack-linux');
+  TargetPack.Manifest.TargetPackId := 'nikrun-fpc-target-3.3.1-09cbedd8-aarch64-linux';
+  TargetPack.Manifest.FpcVersion := '3.3.1';
+  TargetPack.Manifest.TargetOs := 'linux';
+  TargetPack.Manifest.TargetCpu := 'aarch64';
+  TargetPack.Manifest.TargetTriplet := 'aarch64-linux';
+  TargetPack.Manifest.Paths.UnitsDir := 'units/aarch64-linux';
+  EnsureDirExists(JoinPath(TargetPack.InstallPath, 'units/aarch64-linux'));
+
+  CrossTools := Default(TInstalledCrossTools);
+  CrossTools.InstallPath := JoinPath(FDir, 'cross-tools');
+  CrossTools.Manifest.ToolsId := 'nikrun-cross-tools-linux-2.45.1-aarch64-win64';
+  CrossTools.Manifest.HostTriplet := 'aarch64-win64';
+  CrossTools.Manifest.TargetOs := 'linux';
+  CrossTools.Manifest.Paths.BinDir := 'bin';
+  SetLength(CrossTools.Manifest.Targets, 2);
+  CrossTools.Manifest.Targets[0] := 'x86_64-linux';
+  CrossTools.Manifest.Targets[1] := 'aarch64-linux';
+  SetLength(CrossTools.Manifest.Paths.Prefixes, 2);
+  CrossTools.Manifest.Paths.Prefixes[0].TargetTriplet := 'x86_64-linux';
+  CrossTools.Manifest.Paths.Prefixes[0].Prefix := 'x86_64-linux-';
+  CrossTools.Manifest.Paths.Prefixes[1].TargetTriplet := 'aarch64-linux';
+  CrossTools.Manifest.Paths.Prefixes[1].Prefix := 'aarch64-linux-';
+  EnsureDirExists(JoinPath(CrossTools.InstallPath, 'bin'));
+
+  TargetSysroot := Default(TInstalledTargetSysroot);
+  TargetSysroot.InstallPath := JoinPath(FDir, 'target-sysroot');
+  TargetSysroot.Manifest.SysrootId := 'nikrun-sysroot-glibc2.31-aarch64-linux';
+  TargetSysroot.Manifest.TargetOs := 'linux';
+  TargetSysroot.Manifest.TargetCpu := 'aarch64';
+  TargetSysroot.Manifest.TargetTriplet := 'aarch64-linux';
+  TargetSysroot.Manifest.Paths.DynamicLinker := '/lib/ld-linux-aarch64.so.1';
+  TargetSysroot.Manifest.Paths.SysrootDir := 'sysroot';
+  EnsureDirExists(JoinPath(TargetSysroot.InstallPath, 'sysroot/usr/lib/aarch64-linux-gnu'));
+
+  Toolchain := Default(TCrossToolchainContext);
+  Toolchain.HasCrossTools := True;
+  Toolchain.CrossTools := CrossTools;
+  Toolchain.HasTargetSysroot := True;
+  Toolchain.TargetSysroot := TargetSysroot;
+
+  CfgPath := GenerateCrossFpcCfg(HostSdk, TargetPack, 'aarch64', 'linux',
+    JoinPath(FDir, 'gen/fpc-cross-aarch64-linux.cfg'), Toolchain);
+  CfgText := ReadFileTextUtf8(CfgPath);
+  AssertTrue('contains -Tlinux: ' + CfgText, Pos('-Tlinux', CfgText) > 0);
+  AssertTrue('contains -XPaarch64-linux-: ' + CfgText, Pos('-XPaarch64-linux-', CfgText) > 0);
+  AssertTrue('contains -Xd: ' + CfgText, Pos('-Xd', CfgText) > 0);
+  AssertTrue('contains -XR sysroot: ' + CfgText,
+    Pos('-XR' + NormalizeForwardSlashes(JoinPath(TargetSysroot.InstallPath, 'sysroot')), CfgText) > 0);
+  AssertTrue('contains -k--sysroot=: ' + CfgText,
+    Pos('-k--sysroot=' + NormalizeForwardSlashes(JoinPath(TargetSysroot.InstallPath, 'sysroot')), CfgText) > 0);
+  AssertTrue('contains -FL/lib/ld-linux-aarch64.so.1: ' + CfgText,
+    Pos('-FL/lib/ld-linux-aarch64.so.1', CfgText) > 0);
+  AssertTrue('contains CrossTools -FD: ' + CfgText,
+    Pos('-FD' + NormalizeForwardSlashes(JoinPath(CrossTools.InstallPath, 'bin')), CfgText) > 0);
+  AssertTrue('HostSdk -FD does not overwrite CrossTools -FD',
+    Pos('-FD' + NormalizeForwardSlashes(JoinPath(HostSdk.InstallPath, 'bin/aarch64-win64')), CfgText) = 0);
+
+  // Verify --sysroot override takes precedence
+  OverrideDir := JoinPath(FDir, 'custom-sysroot');
+  EnsureDirExists(OverrideDir);
+  Toolchain.HasTargetSysroot := False;
+  Toolchain.SysrootPathOverride := OverrideDir + PathDelim;
+  CfgPath := GenerateCrossFpcCfg(HostSdk, TargetPack, 'aarch64', 'linux',
+    JoinPath(FDir, 'gen/fpc-cross-aarch64-linux-override.cfg'), Toolchain);
+  CfgText := ReadFileTextUtf8(CfgPath);
+  AssertTrue('override sysroot reflected in -k--sysroot=',
+    Pos('-k--sysroot=' + NormalizeForwardSlashes(OverrideDir), CfgText) > 0);
 end;
 
 initialization

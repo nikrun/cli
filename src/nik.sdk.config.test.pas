@@ -124,6 +124,21 @@ begin
   AssertMessageContains('id with slash', 'id', ParseIndexError(SdkIndexJson('a/b', 'sdk.zip')));
   AssertMessageContains('fileName traversal', 'fileName', ParseIndexError(SdkIndexJson('good-id', '../../x')));
   AssertMessageContains('fileName with drive', 'fileName', ParseIndexError(SdkIndexJson('good-id', 'C:/x.zip')));
+
+  Index := ParseSdkIndexJson(
+    '{"schemaVersion":1,"sdks":[],"targets":[],' +
+    '"crossTools":[{"id":"nikrun-cross-tools-linux-2.45.1-aarch64-win64","version":"2.45.1",' +
+    '"host":{"os":"win64","cpu":"aarch64","triplet":"aarch64-win64"},"targetOs":"linux",' +
+    '"targets":["x86_64-linux","aarch64-linux"],"fileName":"tools.zip","sha256":"' + StringOfChar('b', 64) + '","downloadUrl":"https://example.com/tools.zip"}],' +
+    '"sysroots":[{"id":"nikrun-sysroot-glibc2.31-x86_64-linux","baseline":"glibc-2.31","distro":"debian-11",' +
+    '"target":{"os":"linux","cpu":"x86_64","triplet":"x86_64-linux"},"dynamicLinker":"/lib64/ld-linux-x86-64.so.2",' +
+    '"fileName":"sysroot.zip","sha256":"' + StringOfChar('c', 64) + '","downloadUrl":"https://example.com/sysroot.zip"}]}');
+  AssertEquals(1, Length(Index.CrossTools));
+  AssertEquals('aarch64-win64', Index.CrossTools[0].HostTriplet);
+  AssertEquals(2, Length(Index.CrossTools[0].Targets));
+  AssertEquals(1, Length(Index.Sysroots));
+  AssertEquals('x86_64-linux', Index.Sysroots[0].TargetTriplet);
+  AssertEquals('/lib64/ld-linux-x86-64.so.2', Index.Sysroots[0].DynamicLinker);
 end;
 
 procedure TSdkIndexAndManifestTests.TestRemoteEntryNeedsChecksum;

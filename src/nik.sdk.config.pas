@@ -241,7 +241,7 @@ end;
 
 function ParseSdkIndexJson(const AJsonText: string): TSdkIndex;
 var
-  Data, SdksNode, TargetsNode, ItemNode: TJSONData;
+  Data, SdksNode, TargetsNode, CrossToolsNode, SysrootsNode, ItemNode: TJSONData;
   Root, ItemObj, FpcObj, GitObj, HostObj, TargetObj: TJSONObject;
   Arr: TJSONArray;
   I, Count: Integer;
@@ -351,6 +351,88 @@ begin
       end;
       SetLength(Result.Targets, Count);
       SortRemoteTargetEntries(Result.Targets);
+    end;
+
+    CrossToolsNode := Root.Find('crossTools');
+    if (CrossToolsNode <> nil) and (CrossToolsNode is TJSONArray) then
+    begin
+      Arr := TJSONArray(CrossToolsNode);
+      SetLength(Result.CrossTools, Arr.Count);
+      Count := 0;
+      for I := 0 to Arr.Count - 1 do
+      begin
+        ItemNode := Arr.Items[I];
+        if not (ItemNode is TJSONObject) then
+          Continue;
+        ItemObj := TJSONObject(ItemNode);
+        HostObj := GetJsonObj(ItemObj, 'host');
+
+        Result.CrossTools[Count].ToolsId     := GetJsonStr(ItemObj, 'id');
+        Result.CrossTools[Count].Version     := GetJsonStr(ItemObj, 'version');
+        Result.CrossTools[Count].HostOs      := GetJsonStr(HostObj, 'os');
+        Result.CrossTools[Count].HostCpu     := GetJsonStr(HostObj, 'cpu');
+        Result.CrossTools[Count].HostTriplet := GetJsonStr(HostObj, 'triplet');
+        Result.CrossTools[Count].TargetOs    := GetJsonStr(ItemObj, 'targetOs');
+        Result.CrossTools[Count].Targets     := ParseStringArrayField(ItemObj, 'targets');
+        Result.CrossTools[Count].BuiltAtUtc  := GetJsonStr(ItemObj, 'builtAtUtc');
+        Result.CrossTools[Count].FileName    := GetJsonStr(ItemObj, 'fileName');
+        Result.CrossTools[Count].SizeBytes   := GetJsonInt64(ItemObj, 'sizeBytes', 0);
+        Result.CrossTools[Count].Sha256      := LowerCase(Trim(GetJsonStr(ItemObj, 'sha256')));
+        Result.CrossTools[Count].DownloadUrl := GetJsonStr(ItemObj, 'downloadUrl');
+        if Result.CrossTools[Count].ToolsId <> '' then
+        begin
+          if not IsSafePathSegment(Result.CrossTools[Count].ToolsId) then
+            raise ENikError.CreateFmt('Invalid index.json: crossTools id ''%s'' is not a plain directory name.',
+              [Result.CrossTools[Count].ToolsId]);
+          if (Result.CrossTools[Count].FileName <> '') and
+             (not IsSafePathSegment(Result.CrossTools[Count].FileName)) then
+            raise ENikError.CreateFmt('Invalid index.json: fileName ''%s'' of cross-tools ''%s'' is not a plain file name.',
+              [Result.CrossTools[Count].FileName, Result.CrossTools[Count].ToolsId]);
+          Inc(Count);
+        end;
+      end;
+      SetLength(Result.CrossTools, Count);
+    end;
+
+    SysrootsNode := Root.Find('sysroots');
+    if (SysrootsNode <> nil) and (SysrootsNode is TJSONArray) then
+    begin
+      Arr := TJSONArray(SysrootsNode);
+      SetLength(Result.Sysroots, Arr.Count);
+      Count := 0;
+      for I := 0 to Arr.Count - 1 do
+      begin
+        ItemNode := Arr.Items[I];
+        if not (ItemNode is TJSONObject) then
+          Continue;
+        ItemObj := TJSONObject(ItemNode);
+        TargetObj := GetJsonObj(ItemObj, 'target');
+
+        Result.Sysroots[Count].SysrootId     := GetJsonStr(ItemObj, 'id');
+        Result.Sysroots[Count].Baseline      := GetJsonStr(ItemObj, 'baseline');
+        Result.Sysroots[Count].Distro        := GetJsonStr(ItemObj, 'distro');
+        Result.Sysroots[Count].TargetOs      := GetJsonStr(TargetObj, 'os');
+        Result.Sysroots[Count].TargetCpu     := GetJsonStr(TargetObj, 'cpu');
+        Result.Sysroots[Count].TargetTriplet := GetJsonStr(TargetObj, 'triplet');
+        Result.Sysroots[Count].DynamicLinker := GetJsonStr(ItemObj, 'dynamicLinker');
+        Result.Sysroots[Count].BuiltAtUtc    := GetJsonStr(ItemObj, 'builtAtUtc');
+        Result.Sysroots[Count].FileName      := GetJsonStr(ItemObj, 'fileName');
+        Result.Sysroots[Count].SizeBytes     := GetJsonInt64(ItemObj, 'sizeBytes', 0);
+        Result.Sysroots[Count].Sha256        := LowerCase(Trim(GetJsonStr(ItemObj, 'sha256')));
+        Result.Sysroots[Count].DownloadUrl   := GetJsonStr(ItemObj, 'downloadUrl');
+        if Result.Sysroots[Count].SysrootId <> '' then
+        begin
+          if not IsSafePathSegment(Result.Sysroots[Count].SysrootId) then
+            raise ENikError.CreateFmt('Invalid index.json: sysroot id ''%s'' is not a plain directory name.',
+              [Result.Sysroots[Count].SysrootId]);
+          if (Result.Sysroots[Count].FileName <> '') and
+             (not IsSafePathSegment(Result.Sysroots[Count].FileName)) then
+            raise ENikError.CreateFmt('Invalid index.json: fileName ''%s'' of sysroot ''%s'' is not a plain file name.',
+              [Result.Sysroots[Count].FileName, Result.Sysroots[Count].SysrootId]);
+          Inc(Count);
+        end;
+      end;
+      SetLength(Result.Sysroots, Count);
     end;
   finally
     Data.Free;

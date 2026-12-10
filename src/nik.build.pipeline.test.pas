@@ -117,6 +117,7 @@ begin
   AssertEquals('the debug profile', 'debug', Opts.ProfileName);
   AssertEquals('the current project', '', Opts.Source);
   AssertEquals('', Opts.Target.ManifestOverride);
+  AssertEquals('', Opts.Target.SysrootOverride);
   AssertEquals('', Opts.Target.BuildVersion);
   AssertFalse(Opts.Clean);
   AssertFalse(Opts.Verbose);
@@ -131,10 +132,13 @@ procedure TBuildPipelineTests.TestOptionsFromTheCommandLine;
 var
   Opts: TBuildPipelineOptions;
 begin
-  Opts := ReadOptions(['build', 'tools/gen.pas', '--profile', 'release', '--manifest', 'sub/nik.yaml', '--clean',
+  Opts := ReadOptions(['build', 'tools/gen.pas', '--profile', 'release', '--target', 'aarch64-linux',
+    '--sysroot', 'custom/sysroot', '--manifest', 'sub/nik.yaml', '--clean',
     '--build-version', '1.2.3', '--locked', '--offline', '--verbose', '--quiet', '--json']);
   AssertEquals('tools/gen.pas', Opts.Source);
   AssertEquals('release', Opts.ProfileName);
+  AssertEquals('aarch64-linux', Opts.Target.TargetOverride);
+  AssertEquals('custom/sysroot', Opts.Target.SysrootOverride);
   AssertEquals('sub/nik.yaml', Opts.Target.ManifestOverride);
   AssertEquals('1.2.3', Opts.Target.BuildVersion);
   AssertTrue(Opts.Clean);

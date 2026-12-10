@@ -12,6 +12,7 @@ const
   DEFAULT_SDK_INDEX_URL = 'https://github.com/nikrun/sdk/releases/download/latest/index.json';
   ENV_NIKRUN_HOME       = 'NIKRUN_HOME';
   ENV_SDK_INDEX_URL     = 'NIKRUN_SDK_INDEX_URL';
+  ENV_SYSROOT           = 'NIKRUN_SYSROOT';
 
 type
   ENikError = class(Exception)
@@ -58,6 +59,38 @@ type
   end;
   TRemoteTargetPackArray = array of TRemoteTargetPackEntry;
 
+  TRemoteCrossToolsEntry = record
+    ToolsId: string;
+    Version: string;
+    HostOs: string;
+    HostCpu: string;
+    HostTriplet: string;
+    TargetOs: string;
+    Targets: TStringArray;
+    BuiltAtUtc: string;
+    FileName: string;
+    SizeBytes: Int64;
+    Sha256: string;
+    DownloadUrl: string;
+  end;
+  TRemoteCrossToolsArray = array of TRemoteCrossToolsEntry;
+
+  TRemoteTargetSysrootEntry = record
+    SysrootId: string;
+    Baseline: string;
+    Distro: string;
+    TargetOs: string;
+    TargetCpu: string;
+    TargetTriplet: string;
+    DynamicLinker: string;
+    BuiltAtUtc: string;
+    FileName: string;
+    SizeBytes: Int64;
+    Sha256: string;
+    DownloadUrl: string;
+  end;
+  TRemoteTargetSysrootArray = array of TRemoteTargetSysrootEntry;
+
   { The Host Free Pascal SDK build nik.lock pins for one FPC version and host triplet.
     Note: serialized under the YAML key 'target:' in lockVersion: 1 for toolchain compatibility. }
   TSdkPin = record
@@ -75,6 +108,8 @@ type
     UpdatedAtUtc: string;
     Sdks: TRemoteSdkArray;
     Targets: TRemoteTargetPackArray;
+    CrossTools: TRemoteCrossToolsArray;
+    Sysroots: TRemoteTargetSysrootArray;
   end;
 
   TSdkUpdateAction = (suaUpToDate, suaUpdated);

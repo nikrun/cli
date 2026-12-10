@@ -12,6 +12,8 @@ function GetUserHomeDir: string;
 function GetNikrunHomeDir: string;
 function GetNikrunSdksDir: string;
 function GetNikrunTargetsDir: string;
+function GetNikrunToolsDir: string;
+function GetNikrunSysrootsDir: string;
 function GetNikrunCacheDir: string;
 function GetNikrunPkgCacheDir: string;
 function GetNikrunSdkIndexCacheFile: string;
@@ -268,6 +270,16 @@ end;
 function GetNikrunTargetsDir: string;
 begin
   Result := JoinPath(GetNikrunHomeDir, 'targets');
+end;
+
+function GetNikrunToolsDir: string;
+begin
+  Result := JoinPath(GetNikrunHomeDir, 'tools');
+end;
+
+function GetNikrunSysrootsDir: string;
+begin
+  Result := JoinPath(GetNikrunHomeDir, 'sysroots');
 end;
 
 function GetNikrunCacheDir: string;

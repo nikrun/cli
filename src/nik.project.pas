@@ -5,7 +5,8 @@ unit nik.project;
 interface
 
 uses
-  SysUtils, nik.types, nik.sdk.manifest, nik.target.manifest, nik.fs, nik.cache, nik.manifest.types,
+  SysUtils, nik.types, nik.sdk.manifest, nik.target.manifest,
+  nik.crosstools.manifest, nik.sysroot.manifest, nik.fs, nik.cache, nik.manifest.types,
   nik.compiler.types, nik.compiler.diag, nik.pkg.types;
 
 type
@@ -19,6 +20,7 @@ type
     ManifestOverride: string;
     ProfileName: string;
     TargetOverride: string;
+    SysrootOverride: string;
     Role: TProjectTargetRole;
     EntryOverride: string;
     OutputOverride: string;
@@ -47,6 +49,13 @@ type
     HasTargetPack: Boolean;
     TargetPack: TInstalledTargetPack;
     TargetPackAutoInstalled: Boolean;
+    HasCrossTools: Boolean;
+    CrossTools: TInstalledCrossTools;
+    CrossToolsAutoInstalled: Boolean;
+    HasTargetSysroot: Boolean;
+    TargetSysroot: TInstalledTargetSysroot;
+    TargetSysrootAutoInstalled: Boolean;
+    EffectiveSysrootPath: string;
     Packages: TPackageResolutionResult;
     Compile: TPreparedCompile;
     // Hints about the generated files (e.g. 'windows' section without 'uses nikmanifest') and SdkPinWarning
@@ -68,6 +77,13 @@ type
     HasTargetPack: Boolean;
     TargetPack: TInstalledTargetPack;
     TargetPackAutoInstalled: Boolean;
+    HasCrossTools: Boolean;
+    CrossTools: TInstalledCrossTools;
+    CrossToolsAutoInstalled: Boolean;
+    HasTargetSysroot: Boolean;
+    TargetSysroot: TInstalledTargetSysroot;
+    TargetSysrootAutoInstalled: Boolean;
+    EffectiveSysrootPath: string;
     Packages: TPackageResolutionResult;
     Compile: TCompileResult;
   end;
@@ -128,7 +144,8 @@ function CompileProjectTarget(const AOptions: TProjectTargetOptions): TProjectCo
 implementation
 
 uses
-  nik.platform, nik.paths, nik.log, nik.sdk.config, nik.sdk.manager, nik.target.manager, nik.cross,
+  nik.platform, nik.paths, nik.log, nik.sdk.config, nik.sdk.manager, nik.target.manager,
+  nik.crosstools.manager, nik.sysroot.manager, nik.cross,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler, nik.pkg.semver, nik.pkg.lock, nik.pkg.resolve, nik.gen;
 
 function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
@@ -796,9 +813,11 @@ end;
 function PrepareProjectTarget(const AOptions: TProjectTargetOptions;
   out ASdkAutoInstalled: Boolean): TPreparedProjectTarget;
 var
-  ManifestFile, FpcCfgPath, TargetPackWarn: string;
+  ManifestFile, FpcCfgPath, TargetPackWarn, EffSysrootOverride: string;
   ParsedManifest: TParsedManifest;
   ForTest: Boolean;
+  CrossMode: TCrossBuildMode;
+  CrossToolchain: TCrossToolchainContext;
   ArtifactKind: TCompileArtifactKind;
   PkgOpts: TPackageResolveOptions;
   Spec: TCompileSpec;
@@ -832,6 +851,8 @@ begin
   Result.SdkAutoInstalled := ASdkAutoInstalled;
   Result.TargetTriplet := LowerCase(Result.TargetCpu + '-' + Result.TargetOs);
 
+  EffSysrootOverride := '';
+  CrossToolchain := Default(TCrossToolchainContext);
   if Result.IsCrossBuild then
   begin
     // Fail fast if Host SDK lacks the companion cross-compiler before fetching Target Pack
@@ -840,6 +861,40 @@ begin
       Result.HostSdk, Result.TargetTriplet, AOptions.AutoInstallSdk, AOptions.Offline,
       AOptions.QuietSdkInstall, AOptions.Locked, Result.TargetPackAutoInstalled, TargetPackWarn);
     Result.HasTargetPack := True;
+
+    CrossMode := ClassifyCrossBuild(Result.HostSdk.Manifest.HostCpu, Result.HostSdk.Manifest.HostOs,
+      Result.TargetCpu, Result.TargetOs);
+    if CrossMode = cbmCrossLinuxBinutils then
+    begin
+      Result.CrossTools := ResolveOrInstallCrossToolsForHost(
+        Result.HostSdk.Manifest.HostTriplet, 'linux', Result.TargetTriplet, AOptions.AutoInstallSdk,
+        AOptions.Offline, AOptions.QuietSdkInstall, Result.CrossToolsAutoInstalled);
+      Result.HasCrossTools := True;
+
+      EffSysrootOverride := Trim(AOptions.SysrootOverride);
+      if EffSysrootOverride = '' then
+        EffSysrootOverride := Trim(GetEnvironmentVariable(ENV_SYSROOT));
+      if EffSysrootOverride <> '' then
+      begin
+        if not DirectoryExists(EffSysrootOverride) then
+          raise ENikError.CreateFmt('Linux target sysroot directory does not exist: %s', [EffSysrootOverride]);
+        Result.EffectiveSysrootPath := EffSysrootOverride;
+      end
+      else
+      begin
+        Result.TargetSysroot := ResolveOrInstallTargetSysrootForTarget(
+          Result.TargetTriplet, AOptions.AutoInstallSdk, AOptions.Offline,
+          AOptions.QuietSdkInstall, Result.TargetSysrootAutoInstalled);
+        Result.HasTargetSysroot := True;
+        Result.EffectiveSysrootPath := ResolveTargetSysrootPaths(Result.TargetSysroot).SysrootDir;
+      end;
+
+      CrossToolchain.HasCrossTools := Result.HasCrossTools;
+      CrossToolchain.CrossTools := Result.CrossTools;
+      CrossToolchain.HasTargetSysroot := Result.HasTargetSysroot;
+      CrossToolchain.TargetSysroot := Result.TargetSysroot;
+      CrossToolchain.SysrootPathOverride := EffSysrootOverride;
+    end;
   end
   else
     TargetPackWarn := '';
@@ -870,7 +925,7 @@ begin
 
   if Result.IsCrossBuild then
     FpcCfgPath := GenerateCrossFpcCfg(Result.HostSdk, Result.TargetPack, Result.TargetCpu, Result.TargetOs,
-      JoinPath(SlotPaths.GenDir, 'fpc-cross-' + Result.TargetTriplet + '.cfg'))
+      JoinPath(SlotPaths.GenDir, 'fpc-cross-' + Result.TargetTriplet + '.cfg'), CrossToolchain)
   else
     FpcCfgPath := ResolveSdkFpcCfgPath(Result.HostSdk);
 
@@ -893,7 +948,7 @@ begin
     DeleteDirectoryRecursive(SlotPaths.GenDir);
     if Result.IsCrossBuild then
       FpcCfgPath := GenerateCrossFpcCfg(Result.HostSdk, Result.TargetPack, Result.TargetCpu, Result.TargetOs,
-        JoinPath(SlotPaths.GenDir, 'fpc-cross-' + Result.TargetTriplet + '.cfg'));
+        JoinPath(SlotPaths.GenDir, 'fpc-cross-' + Result.TargetTriplet + '.cfg'), CrossToolchain);
   end;
   Generated := GenerateProjectFiles(Result.Manifest, Result.HostSdk,
     Result.TargetOs, Result.TargetTriplet, SlotPaths.GenDir);
@@ -921,6 +976,9 @@ begin
   Spec := BuildCompileSpecFromManifest(Result.Manifest, Result.HostSdk, FpcCfgPath,
     Result.Packages, ArtifactKind, AOptions.Clean, ExtraUnitPaths,
     Result.TargetCpu, Result.TargetOs, Result.IsCrossBuild);
+  if Result.HasCrossTools then
+    Spec.CrossToolsId := Result.CrossTools.Manifest.ToolsId;
+  Spec.SysrootPath := Result.EffectiveSysrootPath;
 
   Result.Compile := PrepareCompile(Spec);
 end;
@@ -946,6 +1004,13 @@ begin
   Result.HasTargetPack := APrepared.HasTargetPack;
   Result.TargetPack := APrepared.TargetPack;
   Result.TargetPackAutoInstalled := APrepared.TargetPackAutoInstalled;
+  Result.HasCrossTools := APrepared.HasCrossTools;
+  Result.CrossTools := APrepared.CrossTools;
+  Result.CrossToolsAutoInstalled := APrepared.CrossToolsAutoInstalled;
+  Result.HasTargetSysroot := APrepared.HasTargetSysroot;
+  Result.TargetSysroot := APrepared.TargetSysroot;
+  Result.TargetSysrootAutoInstalled := APrepared.TargetSysrootAutoInstalled;
+  Result.EffectiveSysrootPath := APrepared.EffectiveSysrootPath;
   Result.Packages := APrepared.Packages;
   Result.Compile := ExecuteCompile(APrepared.Compile, OnCompilerEvent);
 end;

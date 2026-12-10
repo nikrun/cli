@@ -491,11 +491,13 @@ begin
     except
       CfgHash := 'unreadable';
     end;
-  Payload := 'nik-compile-cache-v3' + #10 +
+  Payload := 'nik-compile-cache-v4' + #10 +
              'compiler=' + APrepared.Spec.CompilerBinary + #10 +
              'fpccfg=' + APrepared.Spec.FpcCfgPath + '=' + CfgHash + #10 +
              'host=' + APrepared.Spec.HostCpu + '-' + APrepared.Spec.HostOs + #10 +
-             'target=' + APrepared.Spec.TargetCpu + '-' + APrepared.Spec.TargetOs + #10;
+             'target=' + APrepared.Spec.TargetCpu + '-' + APrepared.Spec.TargetOs + #10 +
+             'crossTools=' + APrepared.Spec.CrossToolsId + #10 +
+             'sysroot=' + APrepared.Spec.SysrootPath + #10;
 
   for I := 0 to High(APrepared.CompilerArgs) do
   begin

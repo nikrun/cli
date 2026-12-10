@@ -106,15 +106,31 @@ begin
   Root := TCommand.Create('nik', '');
   try
     Root.AddCommand(TSdkCommand.Create);
-    Parsed := ParseArgs(Root, ['sdk', 'install']);
+    Parsed := ParseArgs(Root, ['sdk', 'install', '--tools', 'linux']);
     try
-      AssertTrue('install needs a version or path', Parsed.Error = peMissingArgument);
+      AssertTrue('install --tools parses without positional arg: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertEquals('linux', Parsed.GetString('tools'));
     finally
       Parsed.Free;
     end;
-    Parsed := ParseArgs(Root, ['sdk', 'uninstall']);
+    Parsed := ParseArgs(Root, ['sdk', 'install', '--sysroot', 'aarch64-linux']);
     try
-      AssertTrue('uninstall needs a version', Parsed.Error = peMissingArgument);
+      AssertTrue('install --sysroot parses without positional arg: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertEquals('aarch64-linux', Parsed.GetString('sysroot'));
+    finally
+      Parsed.Free;
+    end;
+    Parsed := ParseArgs(Root, ['sdk', 'uninstall', '--tools', 'linux']);
+    try
+      AssertTrue('uninstall --tools parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertEquals('linux', Parsed.GetString('tools'));
+    finally
+      Parsed.Free;
+    end;
+    Parsed := ParseArgs(Root, ['sdk', 'uninstall', '--sysroot', 'x86_64-linux']);
+    try
+      AssertTrue('uninstall --sysroot parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertEquals('x86_64-linux', Parsed.GetString('sysroot'));
     finally
       Parsed.Free;
     end;
@@ -292,6 +308,8 @@ begin
     AssertEquals(GetHostTriplet, Sdk.Objects['host'].Strings['triplet']);
     AssertTrue('targets array', Sdk.Find('crossCpus') is TJSONArray);
     AssertTrue('targets list', Obj.Find('targets') is TJSONArray);
+    AssertTrue('crossTools list', Obj.Find('crossTools') is TJSONArray);
+    AssertTrue('sysroots list', Obj.Find('sysroots') is TJSONArray);
     AssertFalse('--no-check', Sdk.Booleans['updateAvailable']);
     AssertTrue(Sdk.Nulls['latestCommit']);
     AssertEquals('the total of all SDKs', Sdk.Int64s['sizeBytes'], Obj.Int64s['totalSizeBytes']);

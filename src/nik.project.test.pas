@@ -35,6 +35,7 @@ type
     procedure TestUnpinnedPackageUsesTheGivenVersion;
     procedure TestCheckOnlySpecNeedsNoEntry;
     procedure TestCrossTargetResolutionAndUnsupportedFastFail;
+    procedure TestPrepareProjectTargetLinuxCross;
   end;
 
   TOutputPathTests = class(TTestCase)
@@ -63,7 +64,8 @@ type
 implementation
 
 uses
-  nik.platform, nik.paths, nik.manifest.io, nik.compiler.types, nik.pkg.types, nik.target.manifest, nik.testkit;
+  nik.platform, nik.paths, nik.manifest.io, nik.compiler.types, nik.pkg.types, nik.target.manifest,
+  nik.crosstools.manifest, nik.sysroot.manifest, nik.testkit;
 
 procedure TUnitCacheLockTests.SetUp;
 begin
@@ -313,10 +315,9 @@ begin
   end;
 
   // Unsupported pair fails fast before any SDK lookup
-  if SameText(GetHostOs, 'linux') then
-    UnsupTrip := 'aarch64-darwin'
-  else
-    UnsupTrip := 'x86_64-linux';
+  UnsupTrip := 'aarch64-darwin';
+  if SameText(GetHostOs, 'darwin') then
+    UnsupTrip := 'aarch64-win64';
   Opts.TargetOverride := UnsupTrip;
   ErrMsg := '';
   try
@@ -326,6 +327,156 @@ begin
       ErrMsg := E.Message;
   end;
   AssertTrue('unsupported target fails fast: ' + ErrMsg, Pos('not supported yet', ErrMsg) > 0);
+end;
+
+procedure TProjectTargetManifestTests.TestPrepareProjectTargetLinuxCross;
+var
+  HomeDir, ProjDir, CrossSdkDir, TargetPackDir, ToolsDir, SysrootDir, OverrideSysrootDir: string;
+  SdkManifest: TSdkManifest;
+  PackManifest: TTargetPackManifest;
+  ToolsManifest: TCrossToolsManifest;
+  SysrootManifest: TTargetSysrootManifest;
+  Opts: TProjectTargetOptions;
+  Prepared: TPreparedProjectTarget;
+  AutoInstalled: Boolean;
+  CfgText: string;
+begin
+  HomeDir := JoinPath(FRoot, 'linux-cross-home');
+  SetNikrunHomeOverride(HomeDir);
+
+  CrossSdkDir := JoinPath(JoinPath(HomeDir, 'sdks'), 'host-sdk-linux-cross');
+  EnsureDirExists(JoinPath(CrossSdkDir, 'bin'));
+  SdkManifest := Default(TSdkManifest);
+  SdkManifest.SchemaVersion := SDK_MANIFEST_SCHEMA_VERSION;
+  SdkManifest.SdkId := 'host-sdk-linux-cross';
+  SdkManifest.FpcVersion := '3.3.1';
+  SdkManifest.GitCommit := StringOfChar('b', 40);
+  SdkManifest.HostOs := 'win64';
+  SdkManifest.HostCpu := 'aarch64';
+  SdkManifest.HostTriplet := 'aarch64-win64';
+  SdkManifest.Paths.BinDir := 'bin';
+  SdkManifest.Paths.FpcBinary := 'bin/fpc.exe';
+  SdkManifest.Paths.PpcBinary := 'bin/ppca64.exe';
+  SdkManifest.Paths.UnitsDir := 'units/aarch64-win64';
+  SetLength(SdkManifest.Paths.CrossCompilers, 1);
+  SdkManifest.Paths.CrossCompilers[0].TargetCpu := 'x86_64';
+  SdkManifest.Paths.CrossCompilers[0].BinaryPath := 'bin/ppcrossx64.exe';
+  if not SameText(GetHostTriplet, 'aarch64-win64') then
+  begin
+    SdkManifest.HostOs := GetHostOs;
+    SdkManifest.HostCpu := GetHostCpu;
+    SdkManifest.HostTriplet := GetHostTriplet;
+    if SameText(GetHostCpu, 'x86_64') then
+    begin
+      SdkManifest.Paths.CrossCompilers[0].TargetCpu := 'aarch64';
+      SdkManifest.Paths.CrossCompilers[0].BinaryPath := 'bin/ppcrossa64';
+    end;
+  end;
+  WriteSdkManifest(CrossSdkDir, SdkManifest);
+  WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.FpcBinary)), 'fpc');
+  WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.PpcBinary)), 'ppc');
+  WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.CrossCompilers[0].BinaryPath)), 'ppcross');
+  WriteFileTextUtf8(JoinPath(JoinPath(CrossSdkDir, 'bin'), 'fpc.cfg'), '# host');
+
+  TargetPackDir := JoinPath(JoinPath(HomeDir, 'targets'), 'nikrun-fpc-target-3.3.1-bbbbbbbb-aarch64-linux');
+  PackManifest := Default(TTargetPackManifest);
+  PackManifest.SchemaVersion := TARGET_MANIFEST_SCHEMA_VERSION;
+  PackManifest.TargetPackId := 'nikrun-fpc-target-3.3.1-bbbbbbbb-aarch64-linux';
+  PackManifest.FpcVersion := '3.3.1';
+  PackManifest.GitCommit := StringOfChar('b', 40);
+  PackManifest.TargetOs := 'linux';
+  PackManifest.TargetCpu := 'aarch64';
+  PackManifest.TargetTriplet := 'aarch64-linux';
+  PackManifest.Paths.UnitsDir := 'units/aarch64-linux';
+  WriteTargetPackManifest(TargetPackDir, PackManifest);
+  EnsureDirExists(JoinPath(TargetPackDir, PackManifest.Paths.UnitsDir));
+
+  ToolsDir := JoinPath(JoinPath(HomeDir, 'tools'), 'nikrun-cross-tools-linux-2.45.1-' + SdkManifest.HostTriplet);
+  ToolsManifest := Default(TCrossToolsManifest);
+  ToolsManifest.SchemaVersion := TOOLS_MANIFEST_SCHEMA_VERSION;
+  ToolsManifest.ToolsId := 'nikrun-cross-tools-linux-2.45.1-' + SdkManifest.HostTriplet;
+  ToolsManifest.HostOs := SdkManifest.HostOs;
+  ToolsManifest.HostCpu := SdkManifest.HostCpu;
+  ToolsManifest.HostTriplet := SdkManifest.HostTriplet;
+  ToolsManifest.TargetOs := 'linux';
+  ToolsManifest.Version := '2.45.1';
+  ToolsManifest.Paths.BinDir := 'bin';
+  SetLength(ToolsManifest.Targets, 1);
+  ToolsManifest.Targets[0] := 'aarch64-linux';
+  SetLength(ToolsManifest.Paths.Prefixes, 1);
+  ToolsManifest.Paths.Prefixes[0].TargetTriplet := 'aarch64-linux';
+  ToolsManifest.Paths.Prefixes[0].Prefix := 'aarch64-linux-';
+  WriteCrossToolsManifest(ToolsDir, ToolsManifest);
+  EnsureDirExists(JoinPath(ToolsDir, 'bin'));
+  {$IFDEF WINDOWS}
+  WriteFileTextUtf8(JoinPath(JoinPath(ToolsDir, 'bin'), 'aarch64-linux-as.exe'), 'as');
+  WriteFileTextUtf8(JoinPath(JoinPath(ToolsDir, 'bin'), 'aarch64-linux-ld.exe'), 'ld');
+  {$ELSE}
+  WriteFileTextUtf8(JoinPath(JoinPath(ToolsDir, 'bin'), 'aarch64-linux-as'), 'as');
+  WriteFileTextUtf8(JoinPath(JoinPath(ToolsDir, 'bin'), 'aarch64-linux-ld'), 'ld');
+  {$ENDIF}
+
+  SysrootDir := JoinPath(JoinPath(HomeDir, 'sysroots'), 'nikrun-sysroot-glibc2.31-aarch64-linux');
+  SysrootManifest := Default(TTargetSysrootManifest);
+  SysrootManifest.SchemaVersion := SYSROOT_MANIFEST_SCHEMA_VERSION;
+  SysrootManifest.SysrootId := 'nikrun-sysroot-glibc2.31-aarch64-linux';
+  SysrootManifest.Baseline := 'glibc-2.31';
+  SysrootManifest.Distro := 'debian-11';
+  SysrootManifest.TargetOs := 'linux';
+  SysrootManifest.TargetCpu := 'aarch64';
+  SysrootManifest.TargetTriplet := 'aarch64-linux';
+  SysrootManifest.Paths.DynamicLinker := '/lib/ld-linux-aarch64.so.1';
+  SysrootManifest.Paths.SysrootDir := 'sysroot';
+  WriteTargetSysrootManifest(SysrootDir, SysrootManifest);
+  EnsureDirExists(JoinPath(SysrootDir, 'sysroot/usr/lib/aarch64-linux-gnu'));
+
+  ProjDir := JoinPath(FRoot, 'linux-cross-proj');
+  EnsureDirExists(JoinPath(ProjDir, 'src'));
+  WriteFileTextUtf8(JoinPath(ProjDir, 'src/app.pas'), 'program app; begin end.');
+  WriteFileTextUtf8(JoinPath(ProjDir, 'nik.yaml'),
+    'program:' + LineEnding +
+    '  name: demo' + LineEnding +
+    '  entry: src/app.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.3.1' + LineEnding);
+
+  if SameText(GetHostTriplet, 'aarch64-linux') then
+    Exit;
+
+  Opts := Default(TProjectTargetOptions);
+  Opts.ManifestOverride := ProjDir;
+  Opts.ProfileName := 'debug';
+  Opts.TargetOverride := 'aarch64-linux';
+  Opts.Role := ptrMainArtifact;
+  Opts.Offline := True;
+  Opts.AutoInstallSdk := False;
+  Opts.QuietSdkInstall := True;
+
+  Prepared := PrepareProjectTarget(Opts, AutoInstalled);
+  try
+    AssertTrue('marked as cross', Prepared.IsCrossBuild);
+    AssertTrue('has cross tools', Prepared.HasCrossTools);
+    AssertTrue('has target sysroot', Prepared.HasTargetSysroot);
+    AssertEquals(ToolsManifest.ToolsId, Prepared.Compile.Spec.CrossToolsId);
+    AssertEquals(JoinPath(SysrootDir, 'sysroot'), Prepared.EffectiveSysrootPath);
+    CfgText := ReadFileTextUtf8(Prepared.Compile.Spec.FpcCfgPath);
+    AssertTrue('fpc.cfg has -XPaarch64-linux-', Pos('-XPaarch64-linux-', CfgText) > 0);
+  finally
+    Prepared.CacheLock := nil;
+  end;
+
+  // Verify --sysroot override replaces managed sysroot
+  OverrideSysrootDir := JoinPath(FRoot, 'manual-sysroot');
+  EnsureDirExists(OverrideSysrootDir);
+  Opts.SysrootOverride := OverrideSysrootDir;
+  Prepared := PrepareProjectTarget(Opts, AutoInstalled);
+  try
+    AssertFalse('override disables managed sysroot lookup', Prepared.HasTargetSysroot);
+    AssertEquals(OverrideSysrootDir, Prepared.EffectiveSysrootPath);
+    AssertEquals(OverrideSysrootDir, Prepared.Compile.Spec.SysrootPath);
+  finally
+    Prepared.CacheLock := nil;
+  end;
 end;
 
 procedure TOutputPathTests.TestOutputPathExtensions;
