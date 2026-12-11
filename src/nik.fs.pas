@@ -50,12 +50,18 @@ const
 {$ENDIF}
 
 procedure EnsureDirExists(const ADir: string);
+var
+  Attempt: Integer;
 begin
-  if (ADir <> '') and (not DirectoryExists(ADir)) then
-  begin
-    if not ForceDirectories(ADir) then
-      raise ENikError.CreateFmt('Failed to create directory: %s', [ADir]);
-  end;
+  if (ADir = '') or DirectoryExists(ADir) then
+    Exit;
+  // ForceDirectories also fails when another process created the directory, or one of its parents, between
+  // its check and its own attempt. The directory is there then, or the next attempt finds the parent and
+  // creates the rest
+  for Attempt := 1 to 3 do
+    if ForceDirectories(ADir) or DirectoryExists(ADir) then
+      Exit;
+  raise ENikError.CreateFmt('Failed to create directory: %s', [ADir]);
 end;
 
 procedure CopyFileBinary(const ASrcFile, ADestFile: string);

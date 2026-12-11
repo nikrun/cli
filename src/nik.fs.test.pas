@@ -49,6 +49,7 @@ type
     procedure TestCopyDirectoryRecursive;
     procedure TestReadStripsUtf8Bom;
     procedure TestFileSizeOfMissingFile;
+    procedure TestEnsureDirExistsTogetherWithOthers;
   end;
 
 implementation
@@ -56,6 +57,38 @@ implementation
 uses
   Process, {$IFDEF UNIX}BaseUnix,{$ENDIF}
   nik.types, nik.paths, nik.testkit;
+
+type
+  { Waits for Go, then creates Dir with EnsureDirExists and keeps the message of a failure. }
+  TEnsureDirThread = class(TThread)
+  private
+    FDir: string;
+    FGo: PBoolean;
+  protected
+    procedure Execute; override;
+  public
+    Error: string;
+    constructor Create(const Dir: string; Go: PBoolean);
+  end;
+
+constructor TEnsureDirThread.Create(const Dir: string; Go: PBoolean);
+begin
+  FDir := Dir;
+  FGo := Go;
+  inherited Create(False);
+end;
+
+procedure TEnsureDirThread.Execute;
+begin
+  while not FGo^ do
+    ThreadSwitch;
+  try
+    EnsureDirExists(FDir);
+  except
+    on E: Exception do
+      Error := E.Message;
+  end;
+end;
 
 procedure TDirectorySizeTests.SetUp;
 begin
@@ -351,6 +384,38 @@ begin
   WriteFileTextUtf8(JoinPath(FRoot, 'five.txt'), '12345');
   AssertEquals(5, GetFileSizeSafe(JoinPath(FRoot, 'five.txt')));
   AssertEquals('missing directory', 0, GetDirectorySizeSafe(JoinPath(FRoot, 'missing')));
+end;
+
+procedure TFileOperationTests.TestEnsureDirExistsTogetherWithOthers;
+const
+  Rounds = 100;
+  Workers = 8;
+var
+  Threads: array[0..Workers - 1] of TEnsureDirThread;
+  Go: Boolean;
+  Round, I: Integer;
+  Dir, Errors: string;
+begin
+  // Two nik processes (or threads) create the same directory at the same time: neither fails because the
+  // other was first
+  Errors := '';
+  for Round := 1 to Rounds do
+  begin
+    Dir := JoinPath(JoinPath(JoinPath(FRoot, 'round' + IntToStr(Round)), 'a'), 'b');
+    Go := False;
+    for I := 0 to Workers - 1 do
+      Threads[I] := TEnsureDirThread.Create(Dir, @Go);
+    Go := True;
+    for I := 0 to Workers - 1 do
+    begin
+      Threads[I].WaitFor;
+      if Threads[I].Error <> '' then
+        Errors := Errors + Threads[I].Error + LineEnding;
+      Threads[I].Free;
+    end;
+    AssertTrue(Dir, DirectoryExists(Dir));
+  end;
+  AssertEquals('failures', '', Errors);
 end;
 
 initialization
