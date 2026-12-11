@@ -341,7 +341,7 @@ procedure AppendKeptOutput(var Target: string; const Text: string);
 var
   Room: Integer;
 begin
-  if Length(Target) >= MaxKeptTestOutput then
+  if (Text = '') or (Length(Target) > MaxKeptTestOutput) then
     Exit;
   Room := MaxKeptTestOutput - Length(Target);
   if Length(Text) <= Room then

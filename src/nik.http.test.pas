@@ -74,19 +74,19 @@ type
     procedure TestFailedDownloadLeavesNoFile;
   end;
 
-  {$IFDEF WINDOWS}
   // TWinInetHttpClient against a server on the loopback interface.
   TWinInetHttpClientTests = class(TTestCase)
+  {$IFDEF WINDOWS}
   private
     FDir: string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
+  {$ENDIF}
   published
     procedure TestDownloadCutShortIsAnError;
     procedure TestCompleteDownload;
   end;
-  {$ENDIF}
 
 implementation
 
@@ -544,8 +544,10 @@ procedure TWinInetHttpClientTests.TearDown;
 begin
   DeleteDirectoryRecursive(FDir);
 end;
+{$ENDIF}
 
 procedure TWinInetHttpClientTests.TestDownloadCutShortIsAnError;
+{$IFDEF WINDOWS}
 var
   Server: TOneShotHttpServer;
   Client: TWinInetHttpClient;
@@ -569,8 +571,14 @@ begin
     Server.Free;
   end;
 end;
+{$ELSE}
+begin
+  Ignore('WinINet exists on Windows only');
+end;
+{$ENDIF}
 
 procedure TWinInetHttpClientTests.TestCompleteDownload;
+{$IFDEF WINDOWS}
 var
   Server: TOneShotHttpServer;
   Client: TWinInetHttpClient;
@@ -585,6 +593,10 @@ begin
     Client.Free;
     Server.Free;
   end;
+end;
+{$ELSE}
+begin
+  Ignore('WinINet exists on Windows only');
 end;
 {$ENDIF}
 
@@ -647,7 +659,5 @@ initialization
   RegisterTest(TLocalTransferTests);
   RegisterTest(TCommandLineHttpClientTests);
   RegisterTest(THttpClientTests);
-  {$IFDEF WINDOWS}
   RegisterTest(TWinInetHttpClientTests);
-  {$ENDIF}
 end.

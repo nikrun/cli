@@ -5011,18 +5011,20 @@ end.
     try {
         $dummyZipName = 'nikrun-cli-v0.0.0-test-x86_64-win64.zip'
         [System.IO.File]::WriteAllBytes((Join-Path $manifestStagingDir $dummyZipName), [byte[]]@(80, 75, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
-        $null = & (Join-Path $CliRoot 'build.ps1') -OutDir $manifestStagingDir -Version 'v0.0.0-test' -ManifestOnly
+        $null = & (Join-Path $CliRoot 'build.ps1') -OutDir $manifestStagingDir -Version 'v0.0.0-test' -ManifestOnly -NikPath $NikExe
         Assert-True ($LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) 'build.ps1 -ManifestOnly completes cleanly'
         $stagingManifestPath = Join-Path $manifestStagingDir 'manifest.json'
         $stagingNotesPath = Join-Path $manifestStagingDir 'nikrun-cli-v0.0.0-test-release-notes.md'
-        Assert-True ((Test-Path $stagingManifestPath) -and (Test-Path $stagingNotesPath)) 'build.ps1 -ManifestOnly writes manifest.json and nikrun-cli-*-release-notes.md into -OutDir'
+        $stagingSchemaPath = Join-Path $manifestStagingDir 'nikrun-cli-v0.0.0-test-nik-yaml-schema.json'
+        Assert-True ((Test-Path $stagingManifestPath) -and (Test-Path $stagingNotesPath) -and (Test-Path $stagingSchemaPath)) 'build.ps1 -ManifestOnly writes manifest.json, nikrun-cli-*-release-notes.md, and nikrun-cli-*-nik-yaml-schema.json into -OutDir'
         $stagingManifest = Get-Content -Path $stagingManifestPath -Raw | ConvertFrom-Json
         Assert-True (
             ($null -ne $stagingManifest.PSObject.Properties['nikrun-cli']) -and
             ($null -eq $stagingManifest.PSObject.Properties['nik']) -and
             ($stagingManifest.'nikrun-cli'.downloads.'x86_64-win64'.url -eq $dummyZipName) -and
-            ($stagingManifest.'nikrun-cli'.specs.'release-notes' -eq 'nikrun-cli-v0.0.0-test-release-notes.md')
-        ) 'build.ps1 -ManifestOnly writes nikrun-cli product key, download entry, and release-notes spec'
+            ($stagingManifest.'nikrun-cli'.specs.'release-notes' -eq 'nikrun-cli-v0.0.0-test-release-notes.md') -and
+            ($stagingManifest.'nikrun-cli'.specs.'nik-yaml-schema' -eq 'nikrun-cli-v0.0.0-test-nik-yaml-schema.json')
+        ) 'build.ps1 -ManifestOnly writes nikrun-cli product key, download entry, release-notes spec, and nik-yaml-schema spec'
     } finally {
         Remove-Item -Path $manifestStagingDir -Recurse -Force -ErrorAction SilentlyContinue
     }

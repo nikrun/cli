@@ -410,6 +410,13 @@ if ($GenerateSpecs) {
         $schemaSpecFile = $SchemaFileName
     } elseif (Test-Path $SchemaOutPath) {
         $schemaSpecFile = $SchemaFileName
+    } elseif (-not [string]::IsNullOrWhiteSpace($NikPath)) {
+        $resolvedNik = Resolve-FullPsPath $NikPath
+        if (-not (Test-Path $resolvedNik)) {
+            throw "Specified -NikPath does not exist: $resolvedNik"
+        }
+        Export-ManifestJsonSchema -NikBinary $resolvedNik -DestinationPath $SchemaOutPath
+        $schemaSpecFile = $SchemaFileName
     } else {
         $isWin = ($env:OS -match 'Windows') -or ((Get-Variable -Name IsWindows -ErrorAction SilentlyContinue) -and [bool]$IsWindows)
         $isMac = (Get-Variable -Name IsMacOS -ErrorAction SilentlyContinue) -and [bool]$IsMacOS

@@ -512,7 +512,8 @@ var
   I: Integer;
 begin
   Names := nil;
-  if FindFirst(IncludeTrailingPathDelimiter(ParentDir) + AllFilesMask, faDirectory, Rec) = 0 then
+  // faAnyFile includes Unix dot-directories (e.g. .staging-*); faDirectory alone skips them.
+  if FindFirst(IncludeTrailingPathDelimiter(ParentDir) + AllFilesMask, faAnyFile, Rec) = 0 then
   try
     repeat
       if ((Rec.Attr and faDirectory) <> 0) and WorkDirOwnerPid(Rec.Name, Marker, Pid) and
@@ -831,6 +832,33 @@ begin
   // Like TProcess when exec fails
   FpExit(127);
 end;
+
+procedure EnsureStandardDescriptors;
+var
+  Fd, NullFd, Res: cint;
+begin
+  // TProcess creates pipes before forking; if 0, 1 or 2 is closed, a pipe gets that descriptor and the
+  // child's dup2/close sequence either closes stdin (FPC 3.2.2) or leaks the write end (FPC 3.3.1).
+  for Fd := 0 to 2 do
+  begin
+    if (fpFcntl(Fd, F_GetFd) <> -1) or (fpgeterrno <> ESysEBADF) then
+      Continue;
+    repeat
+      NullFd := fpOpen('/dev/null', O_RdWr);
+    until (NullFd <> -1) or (fpgeterrno <> ESysEINTR);
+    if NullFd < 0 then
+      Exit;
+    if NullFd <> Fd then
+    begin
+      repeat
+        Res := fpDup2(NullFd, Fd);
+      until (Res <> -1) or (fpgeterrno <> ESysEINTR);
+      repeat
+        Res := fpClose(NullFd);
+      until (Res <> -1) or (fpgeterrno <> ESysEINTR);
+    end;
+  end;
+end;
 {$ENDIF}
 
 procedure StartProcess(Proc: TProcess);
@@ -840,6 +868,7 @@ var
 {$ENDIF}
 begin
   {$IFDEF UNIX}
+  EnsureStandardDescriptors;
   ArgvExec := nil;
   if NeedsArgvExec(Proc) then
     ArgvExec := TArgvExec.Create(Proc);

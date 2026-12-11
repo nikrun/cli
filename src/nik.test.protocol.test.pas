@@ -34,6 +34,7 @@ type
     procedure TestRunnerLeavingAProcessBehindEndsWithTheRunner;
     procedure TestTimeoutEndsARunnerThatWritesWithoutPause;
     procedure TestCollectorKeepsOnlyTheStartOfEndlessOutput;
+    procedure TestCollectorMarksDropWhenOutputHitsTheLimitExactly;
     procedure TestLineWithoutEndIsPassedOnInParts;
     procedure TestMuchOutputArrivesQuickly;
   end;
@@ -476,6 +477,33 @@ begin
   for I := 0 to High(FEvents) do
     Text := Text + FEvents[I].Text;
   AssertEquals('nothing is lost', StringOfChar('y', 409600), TrimRight(Text));
+end;
+
+procedure TTestProtocolTests.TestCollectorMarksDropWhenOutputHitsTheLimitExactly;
+var
+  Collector: TTestRunCollector;
+  Ev: TTestEvent;
+begin
+  Collector := TTestRunCollector.Create(nil);
+  try
+    Ev := Default(TTestEvent);
+    Ev.Kind := tekOutput;
+    Ev.Text := StringOfChar('x', MaxKeptTestOutput);
+    Collector.OnEvent(Ev);
+    AssertEquals('exact limit is kept without drop note', MaxKeptTestOutput, Length(Collector.RunnerOutput));
+    AssertEquals('no drop note at exact limit', 0, Pos('output not kept', Collector.RunnerOutput));
+
+    Ev.Text := 'extra';
+    Collector.OnEvent(Ev);
+    AssertTrue('names the dropped output after exact limit', Pos('output not kept', Collector.RunnerOutput) > 0);
+    AssertTrue('bounded length after drop note', Length(Collector.RunnerOutput) <= MaxKeptTestOutput + 200);
+
+    Ev.Text := 'ignored';
+    Collector.OnEvent(Ev);
+    AssertEquals('later output is ignored', 0, Pos('ignored', Collector.RunnerOutput));
+  finally
+    Collector.Free;
+  end;
 end;
 
 initialization

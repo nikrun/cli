@@ -138,7 +138,8 @@ begin
     AssertTrue(ParseFpcDiagnosticLine('only.pas(1,6) Error: (5000) Identifier not found "x"', Base, D));
     AssertEquals('a file only nik''s directory has is not the one the compiler read', 'only.pas', D.FilePath);
     AssertTrue(ParseFpcDiagnosticLine('only.pas(1,6) Error: (5000) Identifier not found "x"', '', D));
-    AssertEquals('without a base the current directory is the compiler''s', JoinPath(Here, 'only.pas'), D.FilePath);
+    // GetCurrentDir resolves /var -> /private/var on macOS after SetCurrentDir(Here).
+    AssertEquals('without a base the current directory is the compiler''s', JoinPath(GetCurrentDir, 'only.pas'), D.FilePath);
   finally
     SetCurrentDir(OldDir);
     DeleteDirectoryRecursive(Root);

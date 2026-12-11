@@ -154,6 +154,10 @@ type
   protected
     { Whether a check of the document Uri waits in the queue. }
     function IsValidationQueued(const Uri: string): Boolean;
+    { Starts the compiler check for one document; tests override this to record started checks without
+      running the compiler. }
+    function StartDocumentCheck(const Context: TNikWorkspaceContext;
+      const OwnerUri, ActiveFilePath: string): TNikAsyncCompilerCheck; virtual;
 
     procedure ConfigureCapabilities(const AParams: TLspInitializeParams;
       var ACaps: TLspServerCapabilities); override;
@@ -831,6 +835,12 @@ begin
     Result := FWorkspace;
 end;
 
+function TNikPascalLspServer.StartDocumentCheck(const Context: TNikWorkspaceContext;
+  const OwnerUri, ActiveFilePath: string): TNikAsyncCompilerCheck;
+begin
+  Result := StartAsyncLspCompilerCheck(Context, OwnerUri, ActiveFilePath, Documents);
+end;
+
 procedure TNikPascalLspServer.StartNextQueuedCheck;
 var
   NextItem: TNikQueuedValidation;
@@ -856,11 +866,10 @@ begin
     SetLength(FPendingQueue, Length(FPendingQueue) - 1);
 
     try
-      FActiveCheck := StartAsyncLspCompilerCheck(
+      FActiveCheck := StartDocumentCheck(
         ResolveCheckContext(NextItem.FilePath),
         ResolvePreferredClientUri(NextItem.NormalizedKey, NextItem.Uri),
-        NextItem.FilePath,
-        Documents
+        NextItem.FilePath
       );
       if FActiveCheck <> nil then
         Exit;
