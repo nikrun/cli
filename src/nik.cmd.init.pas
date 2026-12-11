@@ -99,6 +99,7 @@ uses
   nik.manifest.io,
   nik.manifest.kind,
   nik.manifest.resolve,
+  nik.manifest.schema,
   nik.pkg.types,
   nik.pkg.source,
   nik.yaml;
@@ -447,6 +448,7 @@ begin
 
   Lines := TStringList.Create;
   try
+    Lines.Add(NIK_MANIFEST_SCHEMA_HEADER);
     Lines.Add('schemaVersion: 1');
     Lines.Add('');
     Lines.Add(RootKey + ':');

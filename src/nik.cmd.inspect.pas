@@ -106,7 +106,7 @@ implementation
 
 uses
   nik.types, nik.term, nik.cli, nik.paths, nik.platform, nik.manifest.types, nik.manifest.kind,
-  nik.manifest.schema, nik.manifest.io, nik.manifest.resolve, nik.project, nik.pkg.lock;
+  nik.manifest.schema, nik.manifest.jsonschema, nik.manifest.io, nik.manifest.resolve, nik.project, nik.pkg.lock;
 
 function QueryManifestFacts(const ManifestOverride, ProfileName: string): TManifestFacts;
 begin
@@ -308,6 +308,11 @@ type
     procedure Queried(const SectionFilter: string); override;
   end;
 
+  TSchemaJsonSchemaReporter = class(TSchemaReporter)
+  public
+    procedure Queried(const SectionFilter: string); override;
+  end;
+
 procedure TSchemaTextReporter.Queried(const SectionFilter: string);
 begin
   Context.WriteLine(FormatManifestSchema(SectionFilter));
@@ -330,6 +335,18 @@ begin
   end;
 end;
 
+procedure TSchemaJsonSchemaReporter.Queried(const SectionFilter: string);
+var
+  Root: TJSONObject;
+begin
+  Root := BuildManifestJsonSchema;
+  try
+    Context.WriteLine(Root.FormatJSON([], 2));
+  finally
+    Root.Free;
+  end;
+end;
+
 { TSchemaCommand }
 
 constructor TSchemaCommand.Create;
@@ -343,22 +360,33 @@ begin
     'nik inspect schema --section build'#10 +
     'nik inspect schema --section build --json'#10 +
     'nik inspect schema --json'#10 +
+    'nik inspect schema --json-schema'#10 +
     '```';
   AddFlag(StringFlag('section', 's', 'name',
     'Show only the named schema section (e.g. build, windows, dependencies)'));
   AddFlag(JsonFlag);
+  AddFlag(BoolFlag('json-schema', #0, 'Output a Draft-07 JSON Schema document for nik.yaml'));
 end;
 
 function TSchemaCommand.CreateReporter(Context: TCommandContext): TReporter;
 begin
   if JsonRequested(Context) then
     Result := TSchemaJsonReporter.Create
+  else if Context.FlagBool('json-schema') then
+    Result := TSchemaJsonSchemaReporter.Create
   else
     Result := TSchemaTextReporter.Create;
 end;
 
 function TSchemaCommand.Execute(Context: TCommandContext): Integer;
 begin
+  if Context.FlagBool('json-schema') then
+  begin
+    if JsonRequested(Context) then
+      raise ENikError.CreateWithCode('Options --json-schema and --json cannot be used together.', 2);
+    if Trim(Context.FlagString('section')) <> '' then
+      raise ENikError.CreateWithCode('Options --json-schema and --section cannot be used together.', 2);
+  end;
   (Reporter as TSchemaReporter).Queried(Context.FlagString('section'));
   Result := 0;
 end;

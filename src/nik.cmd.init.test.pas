@@ -51,7 +51,7 @@ implementation
 
 uses
   Pascaline.Cli.Command, Pascaline.Cli.Parser,
-  nik.types, nik.paths, nik.fs, nik.manifest.types, nik.manifest.io, nik.cmd.init, nik.testkit;
+  nik.types, nik.paths, nik.fs, nik.manifest.types, nik.manifest.io, nik.manifest.schema, nik.cmd.init, nik.testkit;
 
 procedure TInitStarterTests.TestStarterIdentifiers;
 begin
@@ -113,10 +113,13 @@ end;
 
 procedure TInitManifestTests.TestManifestWithoutTemplateReadsBack;
 var
+  Yaml: string;
   Parsed: TParsedManifest;
 begin
-  Parsed := ReadBack(RenderInitializedManifestYaml(mkProgram, 'my app #1, [x]', 'src/my_app.pas', '3.2.2',
-    False, Default(TParsedTemplate)));
+  Yaml := RenderInitializedManifestYaml(mkProgram, 'my app #1, [x]', 'src/my_app.pas', '3.2.2',
+    False, Default(TParsedTemplate));
+  AssertEquals('starts with schema header', 1, Pos(NIK_MANIFEST_SCHEMA_HEADER + LineEnding + 'schemaVersion: 1', Yaml));
+  Parsed := ReadBack(Yaml);
   AssertTrue(Parsed.Kind = mkProgram);
   AssertEquals('name with YAML indicators', 'my app #1, [x]', Parsed.Base.Name);
   AssertEquals('0.1.0', Parsed.Base.Version);

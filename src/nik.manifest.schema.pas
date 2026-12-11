@@ -11,6 +11,10 @@ interface
 uses
   SysUtils, nik.manifest.types;
 
+const
+  NIK_MANIFEST_SCHEMA_URL = 'https://nikrun.dev/schemas/nik-v1.schema.json';
+  NIK_MANIFEST_SCHEMA_HEADER = '# yaml-language-server: $schema=' + NIK_MANIFEST_SCHEMA_URL;
+
 type
   TManifestScope = (
     msDocRoot,          // manifest document root

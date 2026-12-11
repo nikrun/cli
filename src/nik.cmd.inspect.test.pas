@@ -56,6 +56,8 @@ type
     procedure TestCommandAndFlags;
     procedure TestJsonAllSections;
     procedure TestJsonSectionFilter;
+    procedure TestJsonSchemaOutput;
+    procedure TestJsonSchemaConflictErrors;
     procedure TestHumanOutput;
     procedure TestUnknownSectionError;
   end;
@@ -632,10 +634,12 @@ begin
     AssertNotNull(Schema);
     AssertTrue('the handler is set', Assigned(Schema.Handler));
     AssertTrue(Schema.FindFlag('json', Flag));
+    AssertTrue(Schema.FindFlag('json-schema', Flag));
     AssertTrue(Schema.FindShortFlag('s', Flag));
     AssertEquals('section', Flag.Name);
     AssertTrue('documented', Schema.Description <> '');
     AssertTrue('with examples', Pos('nik inspect schema --json', Schema.Examples) > 0);
+    AssertTrue('with json-schema example', Pos('nik inspect schema --json-schema', Schema.Examples) > 0);
 
     Parsed := ParseArgs(Root, ['inspect', 'schema', 'extra']);
     try
@@ -741,6 +745,50 @@ begin
     AssertEquals('windows.manifest', Sections.Objects[0].Strings['name']);
   finally
     Root.Free;
+  end;
+end;
+
+procedure TSchemaCommandTests.TestJsonSchemaOutput;
+var
+  Root: TJSONObject;
+  ExitCode: Integer;
+begin
+  Root := RunJson(['inspect', 'schema', '--json-schema'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertEquals('http://json-schema.org/draft-07/schema#', Root.Strings['$schema']);
+    AssertEquals('https://nikrun.dev/schemas/nik-v1.schema.json', Root.Strings['$id']);
+    AssertTrue('has definitions', Root.IndexOfName('definitions') >= 0);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TSchemaCommandTests.TestJsonSchemaConflictErrors;
+var
+  Root: TJSONObject;
+  ExitCode: Integer;
+  Output: string;
+begin
+  Root := RunJson(['inspect', 'schema', '--json-schema', '--json'], ExitCode);
+  try
+    AssertEquals(2, ExitCode);
+    AssertFalse(Root.Booleans['success']);
+    AssertEquals(2, Root.Integers['exitCode']);
+    AssertTrue(Root.Strings['error'], Pos('--json-schema', Root.Strings['error']) > 0);
+  finally
+    Root.Free;
+  end;
+
+  try
+    RunCommand(['inspect', 'schema', '--json-schema', '--section', 'build'], Output);
+    Fail('Expected ENikError when combining --json-schema and --section');
+  except
+    on E: ENikError do
+    begin
+      AssertEquals(2, E.ExitCode);
+      AssertTrue(E.Message, Pos('--section', E.Message) > 0);
+    end;
   end;
 end;
 

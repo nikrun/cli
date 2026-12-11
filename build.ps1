@@ -14,7 +14,7 @@
     - Builds and tests with --locked: the checked-in nik.lock must be up to date.
     - Runs build-lib Pester tests, nik unit tests (including src/rpc-protocol, src/lsp-protocol, and
       src/dap-protocol), and the nik CLI E2E tests (test.ps1) when -RunTests is active.
-    - Packages nikrun-cli-<VersionTag>-<targetTriplet>.zip, nikrun-cli-<VersionTag>-release-notes.md, and manifest.json into -OutDir
+    - Packages nikrun-cli-<VersionTag>-<targetTriplet>.zip, nikrun-cli-<VersionTag>-release-notes.md, nikrun-cli-<VersionTag>-nik-yaml-schema.json, and manifest.json into -OutDir
       (default: .out; compiled binary stays in .nik/bin/; CI passes -OutDir artifacts).
     - Supports -ManifestOnly to assemble a unified multi-platform manifest.json from prebuilt CI matrix artifacts.
 
@@ -360,9 +360,43 @@ foreach ($triplet in $knownTriplets) {
     }
 }
 
+function Export-ManifestJsonSchema {
+    param(
+        [Parameter(Mandatory)] [string]$NikBinary,
+        [Parameter(Mandatory)] [string]$DestinationPath
+    )
+
+    $prevErr = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $rawLines = & $NikBinary --no-color inspect schema --json-schema 2>&1
+    $exitCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevErr
+
+    $schemaText = (($rawLines | ForEach-Object { "$_" }) -join "`n").TrimEnd("`r", "`n")
+    if ($exitCode -ne 0) {
+        throw "Failed to export nik.yaml JSON schema via '$NikBinary' (exit $exitCode):`n$schemaText"
+    }
+
+    try {
+        $parsed = $schemaText | ConvertFrom-Json
+    } catch {
+        throw "Exported nik.yaml JSON schema is not valid JSON: $($_.Exception.Message)"
+    }
+    if (-not $parsed.PSObject.Properties['$schema'] -or -not $parsed.PSObject.Properties['$id']) {
+        throw "Exported nik.yaml JSON schema is missing expected `$schema or `$id properties."
+    }
+
+    $normalized = ($schemaText -replace "`r`n", "`n") + "`n"
+    [System.IO.File]::WriteAllText($DestinationPath, $normalized, [System.Text.UTF8Encoding]::new($false))
+}
+
+$SchemaFileName = "${ProductKey}-${VersionTag}-nik-yaml-schema.json"
+$SchemaOutPath  = Join-Path $ResolvedOutDir $SchemaFileName
+
 $releaseNotesFile = $null
+$schemaSpecFile   = $null
 if ($GenerateSpecs) {
-    Write-Host "  -> Generating release-notes.md and manifest.json..."
+    Write-Host "  -> Generating release-notes.md, nik-yaml-schema.json, and manifest.json..."
     $repoSlug = if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { "nikrun/cli" }
     $releaseNotesFile = New-GitReleaseNotesMarkdown `
         -RepoDir $RootDir `
@@ -370,13 +404,50 @@ if ($GenerateSpecs) {
         -VersionTag $VersionTag `
         -OutDir $ResolvedOutDir `
         -Repository $repoSlug
+
+    if (-not $ManifestOnly) {
+        Export-ManifestJsonSchema -NikBinary $BuiltExe -DestinationPath $SchemaOutPath
+        $schemaSpecFile = $SchemaFileName
+    } elseif (Test-Path $SchemaOutPath) {
+        $schemaSpecFile = $SchemaFileName
+    } else {
+        $isWin = ($env:OS -match 'Windows') -or ((Get-Variable -Name IsWindows -ErrorAction SilentlyContinue) -and [bool]$IsWindows)
+        $isMac = (Get-Variable -Name IsMacOS -ErrorAction SilentlyContinue) -and [bool]$IsMacOS
+        $hostOsTag = if ($isWin) { 'win64' } elseif ($isMac) { 'darwin' } else { 'linux' }
+        $archStr = try { [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant() } catch { "$env:PROCESSOR_ARCHITECTURE".ToLowerInvariant() }
+        $hostCpuTag = if ($archStr -match 'arm64|aarch64') { 'aarch64' } else { 'x86_64' }
+        $hostZipPath = Join-Path $ResolvedOutDir "${ProductKey}-${VersionTag}-${hostCpuTag}-${hostOsTag}.zip"
+
+        if (Test-Path $hostZipPath) {
+            $extractDir = Join-Path ([System.IO.Path]::GetTempPath()) ("nik-schema-gen-" + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
+            try {
+                Expand-Archive -Path $hostZipPath -DestinationPath $extractDir -Force
+                $exeName = if ($isWin) { 'nik.exe' } else { 'nik' }
+                $extractedExe = Join-Path $extractDir $exeName
+                if (-not (Test-Path $extractedExe)) {
+                    throw "Expected '$exeName' inside '$hostZipPath' to generate '$SchemaFileName'."
+                }
+                if ((-not $isWin) -and (Get-Command chmod -ErrorAction SilentlyContinue)) {
+                    & chmod +x $extractedExe
+                }
+                Export-ManifestJsonSchema -NikBinary $extractedExe -DestinationPath $SchemaOutPath
+                $schemaSpecFile = $SchemaFileName
+            } finally {
+                Remove-Item -Path $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
 } else {
-    Write-Host "  -> Skipping release-notes.md generation (GenerateSpecs = false); generating manifest.json..."
+    Write-Host "  -> Skipping release-notes.md and nik-yaml-schema.json generation (GenerateSpecs = false); generating manifest.json..."
 }
 
 $specs = [ordered]@{}
 if ($releaseNotesFile) {
     $specs["release-notes"] = $releaseNotesFile
+}
+if ($schemaSpecFile) {
+    $specs["nik-yaml-schema"] = $schemaSpecFile
 }
 
 New-Manifest `
