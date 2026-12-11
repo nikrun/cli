@@ -587,6 +587,13 @@ begin
   AssertFalse('noDebug never stops on a raised exception', ExceptionStopsTarget(deInternal, True, True));
   AssertFalse('noDebug never stops on a crash', ExceptionStopsTarget(deExternal, True, True));
   AssertFalse('noDebug never stops on a run error', ExceptionStopsTarget(deRunError, True, True));
+  try
+    ExceptionStopsTarget(TDBGExceptionType(99), False, False);
+    Fail('an exception type outside the enum raises');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('99', E.Message) > 0);
+  end;
 end;
 
 procedure TDapHostNoDebugTests.TestLldbPointerTextIsNoExceptionMessage;

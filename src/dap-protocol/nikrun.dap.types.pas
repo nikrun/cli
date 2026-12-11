@@ -380,7 +380,7 @@ begin
     dsrEntry:      Result := 'entry';
     dsrGoto:       Result := 'goto';
   else
-    Result := 'pause';
+    raise EArgumentOutOfRangeException.CreateFmt('Unsupported TDapStoppedReason ordinal: %d', [Ord(Reason)]);
   end;
 end;
 
@@ -393,7 +393,7 @@ begin
     docStderr:    Result := 'stderr';
     docTelemetry: Result := 'telemetry';
   else
-    Result := 'console';
+    raise EArgumentOutOfRangeException.CreateFmt('Unsupported TDapOutputCategory ordinal: %d', [Ord(Cat)]);
   end;
 end;
 {$pop}

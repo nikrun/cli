@@ -706,7 +706,7 @@ begin
     deExternal, deRunError:
       Result := True;
   else
-    Result := True;
+    raise ENikError.CreateFmt('Unsupported TDBGExceptionType ordinal: %d', [Ord(ExceptionType)]);
   end;
 end;
 {$pop}

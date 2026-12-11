@@ -496,7 +496,7 @@ begin
       dmkResponse: DoClientResponse(Msg);
       dmkEvent:    DoClientEvent(Msg);
     else
-      LogFmt('DAP message of unknown kind %d ignored', [Ord(Msg.Kind)]);
+      raise EArgumentOutOfRangeException.CreateFmt('Unsupported TDapMessageKind ordinal: %d', [Ord(Msg.Kind)]);
     end;
   finally
     Msg.Free;
