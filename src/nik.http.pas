@@ -30,8 +30,8 @@ type
   end;
   {$ENDIF}
 
-  { Fetches through curl, or wget when there is no curl in PATH; the client of nik on Linux and macOS. With a
-    progress callback the tool shows its own progress on the console instead of calling it. }
+  { Fetches through curl, or wget when there is no curl in PATH; the client of nik on Linux and macOS.
+    Runs silently and polls the growing output file so Progress receives uniform byte updates. }
   TCommandLineHttpClient = class(THttpClient)
   public
     function GetText(const Url: string): string; override;
@@ -406,8 +406,7 @@ end;
 { TCommandLineHttpClient }
 
 { The curl or wget command that fetches Url to DestPath, or to stdout when DestPath is empty. }
-function DownloadToolRequest(Runner: TProcessRunner; const Url, DestPath: string;
-  ShowProgress: Boolean): TProcessRequest;
+function DownloadToolRequest(Runner: TProcessRunner; const Url, DestPath: string): TProcessRequest;
 var
   Tool, Agent: string;
 begin
@@ -415,10 +414,7 @@ begin
   Tool := Runner.FindProgram('curl');
   if Tool <> '' then
   begin
-    if ShowProgress then
-      Result := NewProcessRequest(Tool, ['-fSL', '-#', '-A', Agent])
-    else
-      Result := NewProcessRequest(Tool, ['-fSL', '-s', '-A', Agent]);
+    Result := NewProcessRequest(Tool, ['-fSL', '-sS', '-A', Agent]);
     // A redirect may not turn an https download into plain http, as WinInet refuses it on Windows
     if StartsWithIgnoreCase(Url, 'https://') then
       AddProcessArguments(Result, ['--proto-redir', '=https']);
@@ -430,16 +426,71 @@ begin
     Tool := Runner.FindProgram('wget');
     if Tool = '' then
       raise ENikError.Create('Neither ''curl'' nor ''wget'' was found in PATH to perform HTTPS downloads.');
-    Result := NewProcessRequest(Tool, ['-U', Agent]);
-    if not ShowProgress then
-      AddProcessArguments(Result, ['-q']);
+    Result := NewProcessRequest(Tool, ['-U', Agent, '-q']);
     if DestPath <> '' then
       AddProcessArguments(Result, ['-O', DestPath])
     else
       AddProcessArguments(Result, ['-O', '-']);
   end;
   AddProcessArguments(Result, [Url]);
-  Result.ShowOutput := ShowProgress;
+  Result.ShowOutput := False;
+end;
+
+type
+  { Polls a growing download file periodically without opening it exclusively. }
+  TFileSizePoller = class
+  private
+    FPath: string;
+    FExpectedSize: Int64;
+    FLastReported: Int64;
+    FLastTick: QWord;
+    FProgress: TDownloadProgressProc;
+  public
+    constructor Create(const Path: string; ExpectedSize: Int64; Progress: TDownloadProgressProc);
+    procedure Poll;
+    procedure EmitFinal;
+  end;
+
+constructor TFileSizePoller.Create(const Path: string; ExpectedSize: Int64; Progress: TDownloadProgressProc);
+begin
+  inherited Create;
+  FPath := Path;
+  FExpectedSize := ExpectedSize;
+  FLastReported := -1;
+  FLastTick := 0;
+  FProgress := Progress;
+end;
+
+procedure TFileSizePoller.Poll;
+var
+  NowTick: QWord;
+  Size: Int64;
+begin
+  if not Assigned(FProgress) then
+    Exit;
+  NowTick := GetTickCount64;
+  if (FLastTick <> 0) and (NowTick - FLastTick < 60) then
+    Exit;
+  Size := GetFileSizeSafe(FPath);
+  if (Size > FLastReported) or ((FLastTick = 0) and (Size > 0)) then
+  begin
+    FProgress(Size, FExpectedSize);
+    FLastReported := Size;
+  end;
+  FLastTick := NowTick;
+end;
+
+procedure TFileSizePoller.EmitFinal;
+var
+  FinalSize, FinalTotal: Int64;
+begin
+  if not Assigned(FProgress) then
+    Exit;
+  FinalSize := GetFileSizeSafe(FPath);
+  FinalTotal := FExpectedSize;
+  if FinalTotal <= 0 then
+    FinalTotal := FinalSize;
+  FProgress(FinalSize, FinalTotal);
 end;
 
 { Runs the download tool; raises with what it wrote to stderr when it fails. Returns what it wrote to stdout. }
@@ -464,16 +515,31 @@ var
   Runner: TProcessRunner;
 begin
   Runner := ProcessRunner;
-  Result := RunDownloadTool(Runner, DownloadToolRequest(Runner, Url, '', False), Url);
+  Result := RunDownloadTool(Runner, DownloadToolRequest(Runner, Url, ''), Url);
 end;
 
 procedure TCommandLineHttpClient.DownloadFile(const Url, DestPath: string; Progress: TDownloadProgressProc;
   ExpectedSize: Int64);
 var
   Runner: TProcessRunner;
+  Request: TProcessRequest;
+  Poller: TFileSizePoller;
 begin
   Runner := ProcessRunner;
-  RunDownloadTool(Runner, DownloadToolRequest(Runner, Url, DestPath, Assigned(Progress)), Url);
+  Request := DownloadToolRequest(Runner, Url, DestPath);
+  Poller := nil;
+  try
+    if Assigned(Progress) then
+    begin
+      Poller := TFileSizePoller.Create(DestPath, ExpectedSize, Progress);
+      Request.OnPoll := @Poller.Poll;
+    end;
+    RunDownloadTool(Runner, Request, Url);
+    if Poller <> nil then
+      Poller.EmitFinal;
+  finally
+    Poller.Free;
+  end;
 end;
 
 finalization

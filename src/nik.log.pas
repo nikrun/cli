@@ -17,7 +17,20 @@ type
     lkNote      // a plain line on stderr, shown at once (for example while nik waits)
   );
 
+  TLogPhase = (
+    lpGeneral,
+    lpIndex,
+    lpResolve,
+    lpFetch,
+    lpDownload,
+    lpVerify,
+    lpExtract,
+    lpConfigure,
+    lpCleanup
+  );
+
   TLogWriter = procedure(Kind: TLogKind; const Message: string);
+  TLogPhaseStep = procedure(Phase: TLogPhase; const Message: string);
   { Download progress; TotalBytes <= 0 when unknown. }
   TLogProgress = procedure(const Title: string; BytesRead, TotalBytes: Int64);
   { Ends a progress line, if one is shown. }
@@ -27,8 +40,13 @@ type
 procedure SetLogHandlers(Writer: TLogWriter; Progress: TLogProgress; ProgressDone: TLogProgressDone);
 { The handlers in use, for example to restore them after a test. }
 procedure GetLogHandlers(out Writer: TLogWriter; out Progress: TLogProgress; out ProgressDone: TLogProgressDone);
+{ Routes LogPhaseStep calls; nil falls back to LogStep(Message). }
+procedure SetLogPhaseStepHandler(Handler: TLogPhaseStep);
+function GetLogPhaseStepHandler: TLogPhaseStep;
+function LogPhaseToString(Phase: TLogPhase): string;
 
 procedure LogStep(const Message: string);
+procedure LogPhaseStep(Phase: TLogPhase; const Message: string);
 procedure LogInfo(const Message: string);
 procedure LogSuccess(const Message: string);
 procedure LogWarn(const Message: string);
@@ -76,6 +94,7 @@ var
   GWriter: TLogWriter;
   GProgress: TLogProgress;
   GProgressDone: TLogProgressDone;
+  GPhaseStep: TLogPhaseStep = nil;
 
 procedure SetLogHandlers(Writer: TLogWriter; Progress: TLogProgress; ProgressDone: TLogProgressDone);
 begin
@@ -100,9 +119,46 @@ begin
   ProgressDone := GProgressDone;
 end;
 
+procedure SetLogPhaseStepHandler(Handler: TLogPhaseStep);
+begin
+  GPhaseStep := Handler;
+end;
+
+function GetLogPhaseStepHandler: TLogPhaseStep;
+begin
+  Result := GPhaseStep;
+end;
+
+{$push}{$warn 6018 off}
+function LogPhaseToString(Phase: TLogPhase): string;
+begin
+  case Phase of
+    lpGeneral: Result := 'general';
+    lpIndex: Result := 'index';
+    lpResolve: Result := 'resolve';
+    lpFetch: Result := 'fetch';
+    lpDownload: Result := 'download';
+    lpVerify: Result := 'verify';
+    lpExtract: Result := 'extract';
+    lpConfigure: Result := 'configure';
+    lpCleanup: Result := 'cleanup';
+  else
+    raise ENikError.CreateFmt('Unsupported TLogPhase ordinal: %d', [Ord(Phase)]);
+  end;
+end;
+{$pop}
+
 procedure LogStep(const Message: string);
 begin
   GWriter(lkStep, Message);
+end;
+
+procedure LogPhaseStep(Phase: TLogPhase; const Message: string);
+begin
+  if Assigned(GPhaseStep) then
+    GPhaseStep(Phase, Message)
+  else
+    LogStep(Message);
 end;
 
 procedure LogInfo(const Message: string);

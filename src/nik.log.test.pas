@@ -17,11 +17,14 @@ type
     FWriter: Pointer;
     FProgress: Pointer;
     FProgressDone: Pointer;
+    FPhaseStep: Pointer;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
     procedure TestMessagesReachTheWriter;
+    procedure TestPhaseStepsReachHandlerOrFallbackToStep;
+    procedure TestLogPhaseNames;
     procedure TestProgressReachesItsHandlers;
     procedure TestNilHandlersKeepThePlainDefault;
     procedure TestByteSizes;
@@ -57,6 +60,11 @@ begin
   GRecorded := GRecorded + 'done;';
 end;
 
+procedure RecordPhaseStep(Phase: TLogPhase; const Message: string);
+begin
+  GRecorded := GRecorded + LogPhaseToString(Phase) + ':' + Message + ';';
+end;
+
 procedure TLogTests.SetUp;
 var
   Writer: TLogWriter;
@@ -67,12 +75,14 @@ begin
   FWriter := Pointer(Writer);
   FProgress := Pointer(Progress);
   FProgressDone := Pointer(ProgressDone);
+  FPhaseStep := Pointer(GetLogPhaseStepHandler);
   GRecorded := '';
 end;
 
 procedure TLogTests.TearDown;
 begin
   SetLogHandlers(TLogWriter(FWriter), TLogProgress(FProgress), TLogProgressDone(FProgressDone));
+  SetLogPhaseStepHandler(TLogPhaseStep(FPhaseStep));
 end;
 
 procedure TLogTests.TestMessagesReachTheWriter;
@@ -85,6 +95,29 @@ begin
   LogNote('e');
   AssertEquals(Format('%d:a;%d:b;%d:c;%d:d;%d:e;', [Ord(lkStep), Ord(lkInfo), Ord(lkSuccess), Ord(lkWarn), Ord(lkNote)]),
     GRecorded);
+end;
+
+procedure TLogTests.TestPhaseStepsReachHandlerOrFallbackToStep;
+begin
+  SetLogHandlers(@RecordMessage, nil, nil);
+  SetLogPhaseStepHandler(nil);
+  LogPhaseStep(lpDownload, 'dl');
+  SetLogPhaseStepHandler(@RecordPhaseStep);
+  LogPhaseStep(lpVerify, 'chk');
+  AssertEquals(Format('%d:dl;verify:chk;', [Ord(lkStep)]), GRecorded);
+end;
+
+procedure TLogTests.TestLogPhaseNames;
+begin
+  AssertEquals('general', LogPhaseToString(lpGeneral));
+  AssertEquals('index', LogPhaseToString(lpIndex));
+  AssertEquals('resolve', LogPhaseToString(lpResolve));
+  AssertEquals('fetch', LogPhaseToString(lpFetch));
+  AssertEquals('download', LogPhaseToString(lpDownload));
+  AssertEquals('verify', LogPhaseToString(lpVerify));
+  AssertEquals('extract', LogPhaseToString(lpExtract));
+  AssertEquals('configure', LogPhaseToString(lpConfigure));
+  AssertEquals('cleanup', LogPhaseToString(lpCleanup));
 end;
 
 procedure TLogTests.TestProgressReachesItsHandlers;
@@ -143,8 +176,8 @@ end;
 const
   SourceDir = 'src';
   { Units of the command layer besides the commands: they may write to the terminal. }
-  PresentationUnits: array[0..6] of string = ('nik.cli', 'nik.cmd', 'nik.cmd.server', 'nik.term',
-    'nik.logo', 'nik.build.pipeline', 'nik.testkit');
+  PresentationUnits: array[0..7] of string = ('nik.cli', 'nik.cmd', 'nik.cmd.server', 'nik.term',
+    'nik.logo', 'nik.build.pipeline', 'nik.testkit', 'nik.stream');
   { Units below nik.cmd that are base classes shared by commands, not commands. }
   SharedCommandUnits: array[0..0] of string = ('nik.cmd.server');
 

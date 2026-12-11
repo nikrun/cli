@@ -7,7 +7,7 @@ interface
 uses
   SysUtils, Classes, nik.types, nik.pkg.types, nik.pkg.semver;
 
-function InspectGitRepository(const ANormRepoUrl: string): TGitRepoInspection;
+function InspectGitRepository(const ANormRepoUrl: string; Quiet: Boolean = True): TGitRepoInspection;
 
 function IsRepoLocalGitVariable(const EnvEntry: string): Boolean;
 
@@ -18,7 +18,7 @@ function FindCachedGitPackageDir(const ANormRepoUrl, ACommitOrPrefix: string;
   out AResolvedCommit40, ACacheDir, AIntegrity: string): Boolean;
 
 procedure EnsureGitPackageCached(const ANormRepoUrl, ACommitOrPrefix, AExpectedIntegrity: string;
-  out AResolvedCommit40, ACacheDir, AActualIntegrity: string);
+  out AResolvedCommit40, ACacheDir, AActualIntegrity: string; Quiet: Boolean = True);
 
 function FindCachedArchiveDir(const AExpectedSha256: string; out ACacheDir: string): Boolean;
 
@@ -31,13 +31,13 @@ type
 procedure PublishCacheEntry(const StagingDir, FinalDir, Expected: string; IsComplete: TCacheEntryCheck);
 
 procedure EnsureArchivePackageCached(const ASourceUrlOrLocalPath: string; AIsLocalFile: Boolean;
-  const AExpectedSha256: string; out AActualSha256, ACacheDir: string);
+  const AExpectedSha256: string; out AActualSha256, ACacheDir: string; Quiet: Boolean = True);
 
 implementation
 
 uses
   fpjson, jsonparser,
-  nik.paths, nik.process, nik.process.runner, nik.fs, nik.http, nik.sha256, nik.archive, nik.pkg.lock;
+  nik.paths, nik.process, nik.process.runner, nik.fs, nik.http, nik.download, nik.log, nik.sha256, nik.archive, nik.pkg.lock;
 
 var
   GStagingSeq: QWord = 0;
@@ -485,7 +485,7 @@ begin
   Result := True;
 end;
 
-function InspectGitRepository(const ANormRepoUrl: string): TGitRepoInspection;
+function InspectGitRepository(const ANormRepoUrl: string; Quiet: Boolean): TGitRepoInspection;
 var
   SmartBody, FallbackErr, HttpErr: string;
   UsedSmartHttp: Boolean;
@@ -494,6 +494,8 @@ begin
   Result.NormalizedUrl := ANormRepoUrl;
   UsedSmartHttp := False;
   HttpErr := '';
+  if not Quiet then
+    LogPhaseStep(lpResolve, Format('Inspecting %s...', [ANormRepoUrl]));
 
   if StartsWithCI(ANormRepoUrl, 'https://') or StartsWithCI(ANormRepoUrl, 'http://') then
   begin
@@ -674,7 +676,7 @@ end;
 {$POP}
 
 function TryFetchGitViaForgeArchive(const ANormRepoUrl, ACommitOrPrefix, AStagingTreeDir: string;
-  out AFullCommit40: string): Boolean;
+  out AFullCommit40: string; Quiet: Boolean): Boolean;
 var
   ArchiveUrl, TempZipPath, Detected40: string;
 begin
@@ -686,12 +688,15 @@ begin
   TempZipPath := AStagingTreeDir + '.zip';
   try
     try
-      HttpDownloadFile(ArchiveUrl, TempZipPath);
+      DownloadFileWithLog(ArchiveUrl, TempZipPath, 'Downloading', 0, Quiet);
     except
       if FileExists(TempZipPath) then
         SysUtils.DeleteFile(TempZipPath);
       Exit(False);
     end;
+
+    if not Quiet then
+      LogPhaseStep(lpExtract, Format('Extracting %s...', [ANormRepoUrl]));
 
     // Inspect outer <repo>-<40sha>/ folder before unwrapping so short commit prefixes resolve to 40-char SHA.
     // A body that is no archive (an HTML page of a proxy or captive portal) leaves the git CLI fallback.
@@ -853,7 +858,7 @@ begin
 end;
 
 procedure EnsureGitPackageCached(const ANormRepoUrl, ACommitOrPrefix, AExpectedIntegrity: string;
-  out AResolvedCommit40, ACacheDir, AActualIntegrity: string);
+  out AResolvedCommit40, ACacheDir, AActualIntegrity: string; Quiet: Boolean);
 var
   StagingDir, FinalDir: string;
 begin
@@ -871,9 +876,12 @@ begin
     Exit;
   end;
 
+  if not Quiet then
+    LogPhaseStep(lpFetch, Format('Fetching %s (%s)...', [ANormRepoUrl, Copy(ACommitOrPrefix, 1, 8)]));
+
   StagingDir := NextStagingDir('git');
   try
-    if not TryFetchGitViaForgeArchive(ANormRepoUrl, ACommitOrPrefix, StagingDir, AResolvedCommit40) then
+    if not TryFetchGitViaForgeArchive(ANormRepoUrl, ACommitOrPrefix, StagingDir, AResolvedCommit40, Quiet) then
       FetchGitViaCli(ANormRepoUrl, ACommitOrPrefix, StagingDir, AResolvedCommit40);
 
     AActualIntegrity := ComputeDirectoryTreeIntegrity(StagingDir);
@@ -911,7 +919,7 @@ begin
 end;
 
 procedure EnsureArchivePackageCached(const ASourceUrlOrLocalPath: string; AIsLocalFile: Boolean;
-  const AExpectedSha256: string; out AActualSha256, ACacheDir: string);
+  const AExpectedSha256: string; out AActualSha256, ACacheDir: string; Quiet: Boolean);
 var
   StagingRoot, ArchiveFile, ExtractDir, FinalDir, Ext: string;
 begin
@@ -945,7 +953,11 @@ begin
       if Ext = '' then
         Ext := '.zip';
       ArchiveFile := JoinPath(StagingRoot, 'download' + Ext);
-      HttpDownloadFile(ASourceUrlOrLocalPath, ArchiveFile);
+      if not Quiet then
+        LogPhaseStep(lpDownload, Format('Downloading %s...', [ASourceUrlOrLocalPath]));
+      DownloadFileWithLog(ASourceUrlOrLocalPath, ArchiveFile, 'Downloading', 0, Quiet);
+      if not Quiet then
+        LogPhaseStep(lpVerify, 'Verifying archive SHA-256...');
       AActualSha256 := LowerCase(Sha256FileHex(ArchiveFile));
       if (AExpectedSha256 <> '') and (not SameText(AActualSha256, AExpectedSha256)) then
         raise ENikError.CreateFmt(
@@ -957,6 +969,8 @@ begin
 
     ExtractDir := JoinPath(StagingRoot, 'extracted');
     EnsureDirExists(ExtractDir);
+    if not Quiet then
+      LogPhaseStep(lpExtract, 'Extracting package archive...');
     ExtractPackageArchive(ArchiveFile, ExtractDir, True);
     WriteMarkerFile(ExtractDir, '', AActualSha256);
 

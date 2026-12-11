@@ -32,6 +32,10 @@ type
   public
     { True for the JSON variant: messages for people are left out. }
     function IsJson: Boolean; virtual;
+    { True for NDJSON streaming (--json-stream). }
+    function IsJsonStream: Boolean; virtual;
+    { Called right after Context is assigned and before Execute runs. }
+    procedure Start; virtual;
     { Reports an error that ends the command and returns True. The text variant returns False and
       leaves the error to nik's own error report ("error: <message>" on stderr). }
     function ReportError(Error: ENikError): Boolean; virtual;
@@ -58,6 +62,10 @@ type
     function Execute(Context: TCommandContext): Integer; virtual; abstract;
     { True when the command has a --json flag and it was given. }
     function JsonRequested(Context: TCommandContext): Boolean;
+    { True when the command has a --json-stream flag and it was given. }
+    function JsonStreamRequested(Context: TCommandContext): Boolean;
+    { Raises ENikError (exit code 2) if both --json and --json-stream were given. }
+    procedure CheckJsonFlagConflict(Context: TCommandContext);
     { The reporter of the current run (nil outside Run). }
     property Reporter: TReporter read FReporter;
   public
@@ -97,6 +105,15 @@ end;
 function TReporter.IsJson: Boolean;
 begin
   Result := False;
+end;
+
+function TReporter.IsJsonStream: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TReporter.Start;
+begin
 end;
 
 function TReporter.ReportError(Error: ENikError): Boolean;
@@ -144,11 +161,25 @@ begin
   Result := FindFlag('json', Flag) and Context.FlagBool('json');
 end;
 
+function TReportingCommand.JsonStreamRequested(Context: TCommandContext): Boolean;
+var
+  Flag: TFlagSpec;
+begin
+  Result := FindFlag('json-stream', Flag) and Context.FlagBool('json-stream');
+end;
+
+procedure TReportingCommand.CheckJsonFlagConflict(Context: TCommandContext);
+begin
+  if JsonRequested(Context) and JsonStreamRequested(Context) then
+    raise ENikError.CreateWithCode('Options --json and --json-stream cannot be combined.', 2);
+end;
+
 function TReportingCommand.Run(Context: TCommandContext): Integer;
 begin
   FReporter := CreateReporter(Context);
   try
     FReporter.Context := Context;
+    FReporter.Start;
     try
       Result := Execute(Context);
     except

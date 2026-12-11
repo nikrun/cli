@@ -45,7 +45,7 @@ function ResolveOrInstallCrossToolsForHost(const HostTriplet, TargetOs, TargetTr
 implementation
 
 uses
-  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.archive,
+  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive,
   nik.platform, nik.sdk.manager;
 
 const
@@ -230,11 +230,6 @@ begin
   end;
 end;
 
-procedure OnCrossToolsProgress(BytesRead, TotalBytes: Int64);
-begin
-  LogProgress('Downloading', BytesRead, TotalBytes);
-end;
-
 function LocateExtractedToolsRoot(const StagingDir: string): string;
 var
   Rec: TSearchRec;
@@ -331,6 +326,8 @@ begin
 
   if not SkipVerify then
   begin
+    if not Quiet then
+      LogPhaseStep(lpVerify, 'Verifying SHA-256 checksum...');
     ActualHash := Sha256FileHex(ZipPath);
     if ExpectedHash <> '' then
     begin
@@ -354,7 +351,7 @@ begin
 
   try
     if not Quiet then
-      LogStep('Extracting Cross-Tools Pack...');
+      LogPhaseStep(lpExtract, 'Extracting Cross-Tools Pack...');
     ExtractZipArchive(ZipPath, StagingDir);
     ExtractedRoot := LocateExtractedToolsRoot(StagingDir);
     Manifest := LoadCrossToolsManifest(ExtractedRoot);
@@ -425,7 +422,7 @@ begin
       DeleteDirectoryRecursive(StagingDir);
     try
       if not Quiet then
-        LogStep('Copying local Cross-Tools Pack directory...');
+        LogPhaseStep(lpExtract, 'Copying local Cross-Tools Pack directory...');
       CopyDirectoryRecursive(SourceDir, StagingDir);
       SwapInToolsDirectory(StagingDir, DestDir);
     finally
@@ -444,9 +441,8 @@ end;
 function InstallRemoteCrossToolsEntry(const Entry: TRemoteCrossToolsEntry;
   Force, SkipVerify, Quiet: Boolean): TInstalledCrossTools;
 var
-  DestDir, CacheDir, PartFile, DownloadedZip: string;
+  DestDir, CacheDir, DownloadedZip: string;
   ExistingManifest: TCrossToolsManifest;
-  ProgressCb: TDownloadProgressProc;
 begin
   DestDir := JoinPath(GetNikrunToolsDir, Entry.ToolsId);
   if (not Force) and DirectoryExists(DestDir) and IsValidInstalledToolsDir(DestDir, ExistingManifest) then
@@ -466,33 +462,14 @@ begin
   CacheDir := GetNikrunCacheDir;
   EnsureDirExists(CacheDir);
   DownloadedZip := JoinPath(CacheDir, Entry.FileName);
-  PartFile := DownloadedZip + '.part';
-  if FileExists(PartFile) then
-    DeleteFile(PartFile);
 
-  if Quiet then
-    ProgressCb := nil
-  else
-  begin
-    ProgressCb := @OnCrossToolsProgress;
-    LogStep(Format('Downloading %s (%s)...', [Entry.ToolsId, FormatByteSize(Entry.SizeBytes)]));
-  end;
+  if not Quiet then
+    LogPhaseStep(lpDownload, Format('Downloading %s (%s)...', [Entry.ToolsId, FormatByteSize(Entry.SizeBytes)]));
 
   try
-    HttpDownloadFile(Entry.DownloadUrl, PartFile, ProgressCb, Entry.SizeBytes);
-    if not Quiet then
-      LogProgressDone;
-    if FileExists(DownloadedZip) then
-      DeleteFile(DownloadedZip);
-    if not RenameFile(PartFile, DownloadedZip) then
-      raise ENikError.CreateFmt('Failed to finalize downloaded file: %s', [DownloadedZip]);
-
+    DownloadFileWithLog(Entry.DownloadUrl, DownloadedZip, 'Downloading', Entry.SizeBytes, Quiet);
     Result := InstallCrossToolsFromZip(DownloadedZip, Entry.Sha256, Entry, Force, SkipVerify, Quiet);
   finally
-    if not Quiet then
-      LogProgressDone;
-    if FileExists(PartFile) then
-      DeleteFile(PartFile);
     if FileExists(DownloadedZip) then
       DeleteFile(DownloadedZip);
   end;
@@ -522,7 +499,7 @@ begin
     EffHost := GetHostTriplet;
 
   if not Quiet then
-    LogStep('Fetching remote SDK index...');
+    LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex(IndexUrl);
   Idx := FindRemoteCrossTools(Index, EffHost, EffTargetOs, '');
   if Idx < 0 then
@@ -588,7 +565,7 @@ begin
       [TargetTriplet, HostTriplet, GetNikrunToolsDir]));
 
   if not Quiet then
-    LogStep('Fetching remote SDK index...');
+    LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex('');
   RemoteIdx := FindRemoteCrossTools(Index, HostTriplet, TargetOs, TargetTriplet);
   if RemoteIdx < 0 then

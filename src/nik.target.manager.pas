@@ -60,7 +60,7 @@ function ResolveOrInstallTargetPackForHostSdk(const HostSdk: TInstalledSdk;
 implementation
 
 uses
-  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.archive,
+  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive,
   nik.sdk.config, nik.sdk.manager;
 
 const
@@ -267,11 +267,6 @@ begin
   end;
 end;
 
-procedure OnTargetPackDownloadProgress(BytesRead, TotalBytes: Int64);
-begin
-  LogProgress('Downloading', BytesRead, TotalBytes);
-end;
-
 function ReadFirstHexTokenFromShaFile(const ShaFilePath: string): string;
 var
   Raw: string;
@@ -377,6 +372,8 @@ begin
 
   if not SkipVerify then
   begin
+    if not Quiet then
+      LogPhaseStep(lpVerify, 'Verifying SHA-256 checksum...');
     ActualHash := Sha256FileHex(ZipPath);
     if ExpectedHash <> '' then
     begin
@@ -400,7 +397,7 @@ begin
 
   try
     if not Quiet then
-      LogStep('Extracting Target Units Pack...');
+      LogPhaseStep(lpExtract, 'Extracting Target Units Pack...');
     ExtractZipArchive(ZipPath, StagingDir);
     ExtractedRoot := LocateExtractedTargetPackRoot(StagingDir);
     Manifest := LoadTargetPackManifest(ExtractedRoot);
@@ -477,7 +474,7 @@ begin
       DeleteDirectoryRecursive(StagingDir);
     try
       if not Quiet then
-        LogStep('Copying local Target Units Pack directory...');
+        LogPhaseStep(lpExtract, 'Copying local Target Units Pack directory...');
       CopyDirectoryRecursive(SourceDir, StagingDir);
       SwapInTargetDirectory(StagingDir, DestDir);
     finally
@@ -496,42 +493,21 @@ end;
 function DownloadAndInstallRemoteTargetEntry(const Entry: TRemoteTargetPackEntry;
   Force, SkipVerify, Quiet: Boolean): TInstalledTargetPack;
 var
-  CacheDir, PartFile, DownloadedZip: string;
-  ProgressCb: TDownloadProgressProc;
+  CacheDir, DownloadedZip: string;
 begin
   ValidateRemoteTargetPackEntryForInstall(Entry, SkipVerify);
 
   CacheDir := GetNikrunCacheDir;
   EnsureDirExists(CacheDir);
   DownloadedZip := JoinPath(CacheDir, Entry.FileName);
-  PartFile := DownloadedZip + '.part';
-  if FileExists(PartFile) then
-    DeleteFile(PartFile);
 
-  if Quiet then
-    ProgressCb := nil
-  else
-  begin
-    ProgressCb := @OnTargetPackDownloadProgress;
-    LogStep(Format('Downloading %s (%s)...', [Entry.TargetPackId, FormatByteSize(Entry.SizeBytes)]));
-  end;
+  if not Quiet then
+    LogPhaseStep(lpDownload, Format('Downloading %s (%s)...', [Entry.TargetPackId, FormatByteSize(Entry.SizeBytes)]));
 
   try
-    HttpDownloadFile(Entry.DownloadUrl, PartFile, ProgressCb, Entry.SizeBytes);
-    if not Quiet then
-      LogProgressDone;
-
-    if FileExists(DownloadedZip) then
-      DeleteFile(DownloadedZip);
-    if not RenameFile(PartFile, DownloadedZip) then
-      raise ENikError.CreateFmt('Failed to finalize downloaded file: %s', [DownloadedZip]);
-
+    DownloadFileWithLog(Entry.DownloadUrl, DownloadedZip, 'Downloading', Entry.SizeBytes, Quiet);
     Result := InstallTargetPackFromZip(DownloadedZip, Entry.Sha256, Entry, Force, SkipVerify, Quiet);
   finally
-    if not Quiet then
-      LogProgressDone;
-    if FileExists(PartFile) then
-      DeleteFile(PartFile);
     if FileExists(DownloadedZip) then
       DeleteFile(DownloadedZip);
   end;
@@ -590,7 +566,7 @@ begin
     raise ENikError.Create('Target triplet is required to install a Target Units Pack.');
 
   if not Quiet then
-    LogStep('Fetching remote SDK index...');
+    LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex(IndexUrl);
   Idx := FindRemoteTargetPack(Index, TrimmedVer, EffTriplet, '', False);
   if Idx < 0 then
@@ -678,7 +654,7 @@ begin
       [FpcVer, EffTriplet, GetNikrunTargetsDir]));
 
   if not Quiet then
-    LogStep('Fetching remote SDK index...');
+    LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex('');
   RemoteIdx := FindRemoteTargetPack(Index, FpcVer, EffTriplet, HostCommit, Locked);
   if RemoteIdx < 0 then

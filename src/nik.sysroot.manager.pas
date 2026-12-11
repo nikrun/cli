@@ -44,7 +44,7 @@ function ResolveOrInstallTargetSysrootForTarget(const TargetTriplet: string;
 implementation
 
 uses
-  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.archive, nik.sdk.manager;
+  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive, nik.sdk.manager;
 
 const
   SYSROOT_REPLACED_DIR_MARKER = '.old-';
@@ -181,11 +181,6 @@ begin
   end;
 end;
 
-procedure OnSysrootProgress(BytesRead, TotalBytes: Int64);
-begin
-  LogProgress('Downloading', BytesRead, TotalBytes);
-end;
-
 function LocateExtractedSysrootRoot(const StagingDir: string): string;
 var
   Rec: TSearchRec;
@@ -282,6 +277,8 @@ begin
 
   if not SkipVerify then
   begin
+    if not Quiet then
+      LogPhaseStep(lpVerify, 'Verifying SHA-256 checksum...');
     ActualHash := Sha256FileHex(ZipPath);
     if ExpectedHash <> '' then
     begin
@@ -305,7 +302,7 @@ begin
 
   try
     if not Quiet then
-      LogStep('Extracting Target Sysroot Pack...');
+      LogPhaseStep(lpExtract, 'Extracting Target Sysroot Pack...');
     ExtractZipArchive(ZipPath, StagingDir);
     ExtractedRoot := LocateExtractedSysrootRoot(StagingDir);
     Manifest := LoadTargetSysrootManifest(ExtractedRoot);
@@ -376,7 +373,7 @@ begin
       DeleteDirectoryRecursive(StagingDir);
     try
       if not Quiet then
-        LogStep('Copying local Target Sysroot Pack directory...');
+        LogPhaseStep(lpExtract, 'Copying local Target Sysroot Pack directory...');
       CopyDirectoryRecursive(SourceDir, StagingDir);
       SwapInSysrootDirectory(StagingDir, DestDir);
     finally
@@ -395,9 +392,8 @@ end;
 function InstallRemoteTargetSysrootEntry(const Entry: TRemoteTargetSysrootEntry;
   Force, SkipVerify, Quiet: Boolean): TInstalledTargetSysroot;
 var
-  DestDir, CacheDir, PartFile, DownloadedZip: string;
+  DestDir, CacheDir, DownloadedZip: string;
   ExistingManifest: TTargetSysrootManifest;
-  ProgressCb: TDownloadProgressProc;
 begin
   DestDir := JoinPath(GetNikrunSysrootsDir, Entry.SysrootId);
   if (not Force) and DirectoryExists(DestDir) and IsValidInstalledSysrootDir(DestDir, ExistingManifest) then
@@ -417,33 +413,14 @@ begin
   CacheDir := GetNikrunCacheDir;
   EnsureDirExists(CacheDir);
   DownloadedZip := JoinPath(CacheDir, Entry.FileName);
-  PartFile := DownloadedZip + '.part';
-  if FileExists(PartFile) then
-    DeleteFile(PartFile);
 
-  if Quiet then
-    ProgressCb := nil
-  else
-  begin
-    ProgressCb := @OnSysrootProgress;
-    LogStep(Format('Downloading %s (%s)...', [Entry.SysrootId, FormatByteSize(Entry.SizeBytes)]));
-  end;
+  if not Quiet then
+    LogPhaseStep(lpDownload, Format('Downloading %s (%s)...', [Entry.SysrootId, FormatByteSize(Entry.SizeBytes)]));
 
   try
-    HttpDownloadFile(Entry.DownloadUrl, PartFile, ProgressCb, Entry.SizeBytes);
-    if not Quiet then
-      LogProgressDone;
-    if FileExists(DownloadedZip) then
-      DeleteFile(DownloadedZip);
-    if not RenameFile(PartFile, DownloadedZip) then
-      raise ENikError.CreateFmt('Failed to finalize downloaded file: %s', [DownloadedZip]);
-
+    DownloadFileWithLog(Entry.DownloadUrl, DownloadedZip, 'Downloading', Entry.SizeBytes, Quiet);
     Result := InstallTargetSysrootFromZip(DownloadedZip, Entry.Sha256, Entry, Force, SkipVerify, Quiet);
   finally
-    if not Quiet then
-      LogProgressDone;
-    if FileExists(PartFile) then
-      DeleteFile(PartFile);
     if FileExists(DownloadedZip) then
       DeleteFile(DownloadedZip);
   end;
@@ -470,7 +447,7 @@ begin
     raise ENikError.Create('Target triplet is required to install a Target Sysroot Pack.');
 
   if not Quiet then
-    LogStep('Fetching remote SDK index...');
+    LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex(IndexUrl);
   Idx := FindRemoteTargetSysroot(Index, EffTriplet);
   if Idx < 0 then
@@ -533,7 +510,7 @@ begin
       [TargetTriplet, GetNikrunSysrootsDir]));
 
   if not Quiet then
-    LogStep('Fetching remote SDK index...');
+    LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex('');
   RemoteIdx := FindRemoteTargetSysroot(Index, TargetTriplet);
   if RemoteIdx < 0 then

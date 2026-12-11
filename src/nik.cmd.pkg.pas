@@ -7,7 +7,7 @@ unit nik.cmd.pkg;
 interface
 
 uses
-  fpjson, Pascaline.Cli.Command, nik.cmd, nik.manifest.types, nik.pkg.types;
+  fpjson, Pascaline.Cli.Command, nik.types, nik.cmd, nik.manifest.types, nik.pkg.types;
 
 type
   { What 'nik pkg fetch', 'update' and 'list' report: the resolved packages. }
@@ -21,6 +21,20 @@ type
   TPkgJsonReporter = class(TPkgReporter)
   public
     function IsJson: Boolean; override;
+    procedure Resolved(const ManifestPath, ProjectDir: string; const Res: TPackageResolutionResult); override;
+  end;
+
+  { --json-stream: NDJSON progress events followed by a final done event. }
+  TPkgStreamReporter = class(TPkgReporter)
+  private
+    FStream: TObject;
+    procedure WriteStreamLine(const Line: string);
+  public
+    destructor Destroy; override;
+    function IsJson: Boolean; override;
+    function IsJsonStream: Boolean; override;
+    procedure Start; override;
+    function ReportError(Error: ENikError): Boolean; override;
     procedure Resolved(const ManifestPath, ProjectDir: string; const Res: TPackageResolutionResult); override;
   end;
 
@@ -115,7 +129,7 @@ implementation
 uses
   SysUtils, Classes, Pascaline.Core.Style, Pascaline.Core.Render, Pascaline.Style.Theme,
   Pascaline.Style.Table, Pascaline.Style.Layout,
-  nik.types, nik.platform, nik.paths, nik.term, nik.cli, nik.cross,
+  nik.platform, nik.paths, nik.term, nik.cli, nik.cross, nik.stream,
   nik.manifest.io, nik.manifest.resolve,
   nik.pkg.semver, nik.pkg.lock, nik.pkg.fetch, nik.pkg.resolve, nik.pkg.source;
 
@@ -271,6 +285,23 @@ end;
 
 { TPkgJsonReporter }
 
+function BuildPkgResolvedJson(const ManifestPath, ProjectDir: string;
+  const Res: TPackageResolutionResult): TJSONObject;
+var
+  LockPath: string;
+begin
+  LockPath := JoinPath(ProjectDir, NIK_LOCK_FILENAME);
+  Result := TJSONObject.Create;
+  Result.Add('success', True);
+  Result.Add('manifestPath', ManifestPath);
+  if FileExists(LockPath) then
+    Result.Add('lockPath', LockPath)
+  else
+    Result.Add('lockPath', TJSONNull.Create);
+  Result.Add('lockUpdated', Res.LockUpdated);
+  Result.Add('packages', BuildPackagesJsonArray(Res.Packages));
+end;
+
 function TPkgJsonReporter.IsJson: Boolean;
 begin
   Result := True;
@@ -279,22 +310,62 @@ end;
 procedure TPkgJsonReporter.Resolved(const ManifestPath, ProjectDir: string; const Res: TPackageResolutionResult);
 var
   Root: TJSONObject;
-  LockPath: string;
 begin
-  LockPath := JoinPath(ProjectDir, NIK_LOCK_FILENAME);
-  Root := TJSONObject.Create;
+  Root := BuildPkgResolvedJson(ManifestPath, ProjectDir, Res);
   try
-    Root.Add('success', True);
-    Root.Add('manifestPath', ManifestPath);
-    if FileExists(LockPath) then
-      Root.Add('lockPath', LockPath)
-    else
-      Root.Add('lockPath', TJSONNull.Create);
-    Root.Add('lockUpdated', Res.LockUpdated);
-    Root.Add('packages', BuildPackagesJsonArray(Res.Packages));
     WriteJsonObject(Root);
   finally
     Root.Free;
+  end;
+end;
+
+{ TPkgStreamReporter }
+
+destructor TPkgStreamReporter.Destroy;
+begin
+  FreeAndNil(FStream);
+  inherited Destroy;
+end;
+
+function TPkgStreamReporter.IsJson: Boolean;
+begin
+  Result := True;
+end;
+
+function TPkgStreamReporter.IsJsonStream: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TPkgStreamReporter.WriteStreamLine(const Line: string);
+begin
+  Context.WriteLine(Line);
+end;
+
+procedure TPkgStreamReporter.Start;
+begin
+  FreeAndNil(FStream);
+  FStream := TJsonStreamSession.Create(@WriteStreamLine);
+  TJsonStreamSession(FStream).Attach;
+end;
+
+function TPkgStreamReporter.ReportError(Error: ENikError): Boolean;
+begin
+  if FStream <> nil then
+    TJsonStreamSession(FStream).EmitError(Error.Message, Error.ExitCode);
+  Result := True;
+end;
+
+procedure TPkgStreamReporter.Resolved(const ManifestPath, ProjectDir: string;
+  const Res: TPackageResolutionResult);
+var
+  Payload: TJSONObject;
+begin
+  Payload := BuildPkgResolvedJson(ManifestPath, ProjectDir, Res);
+  try
+    TJsonStreamSession(FStream).EmitDone(Payload);
+  finally
+    Payload.Free;
   end;
 end;
 
@@ -369,7 +440,11 @@ end;
 
 function TPkgResolveCommand.CreateReporter(Context: TCommandContext): TReporter;
 begin
-  if JsonRequested(Context) then
+  if JsonRequested(Context) and JsonStreamRequested(Context) then
+    Result := TJsonReporter.Create
+  else if JsonStreamRequested(Context) then
+    Result := TPkgStreamReporter.Create
+  else if JsonRequested(Context) then
     Result := TPkgJsonReporter.Create
   else
     Result := CreateTextReporter;
@@ -381,6 +456,7 @@ var
   Parsed: TParsedManifest;
   Res: TPackageResolutionResult;
 begin
+  CheckJsonFlagConflict(Context);
   ManifestPath := FindManifestFile(Context.FlagString('manifest'));
   Parsed := LoadManifestFile(ManifestPath);
   Res := Resolve(Context, ManifestPath, Parsed);
@@ -395,6 +471,7 @@ begin
   inherited Create('fetch', 'Download and verify all dependencies from nik.yaml and sync nik.lock');
   AddFlag(BoolFlag('locked', #0, 'Require nik.lock to be in sync without modifying it'));
   AddManifestFlags(True, 'Verify strictly against ~/.nikrun/cache/pkg without network');
+  AddFlag(JsonStreamFlag);
 end;
 
 function TPkgFetchCommand.CreateTextReporter: TPkgReporter;
@@ -411,6 +488,7 @@ begin
   Opts.Locked := Context.FlagBool('locked');
   Opts.Offline := Context.FlagBool('offline');
   Opts.AllowLockWrite := not (Opts.Locked or Opts.Offline);
+  Opts.Quiet := Reporter.IsJson and (not Reporter.IsJsonStream);
   Result := FetchAllManifestPackages(Parsed, Opts);
 end;
 
@@ -421,6 +499,7 @@ begin
   inherited Create('update', 'Upgrade locked SemVer versions in nik.lock within nik.yaml ranges');
   AddArgument('name', 'Dependency to update (all when omitted)', False, False);
   AddManifestFlags(False, '');
+  AddFlag(JsonStreamFlag);
 end;
 
 function TPkgUpdateCommand.CreateTextReporter: TPkgReporter;
@@ -442,6 +521,7 @@ begin
 
   Opts := Default(TPackageResolveOptions);
   Opts.AllowLockWrite := True;
+  Opts.Quiet := Reporter.IsJson and (not Reporter.IsJsonStream);
   Opts.UpdateAll := TargetPkg = '';
   Opts.UpdateTargetName := TargetPkg;
   Result := FetchAllManifestPackages(Parsed, Opts);
@@ -483,6 +563,7 @@ begin
   Opts.Offline := Context.FlagBool('offline');
   Opts.SoftMissingForLsp := Opts.Offline;
   Opts.AllowLockWrite := False;
+  Opts.Quiet := True;
   // The dependencies of the system the profile builds for (toolchain.target), as nik build resolves them
   SplitPlatformTriplet(RequireValidTargetTriplet(ResolveEffectiveTargetSpec(Parsed, ProfileName, WithTest)),
     TargetCpu, TargetOs);

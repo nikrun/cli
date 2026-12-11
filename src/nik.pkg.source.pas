@@ -368,7 +368,8 @@ begin
     Exit;
   end;
 
-  EnsureArchivePackageCached(ArchivePath, True, ExpectedSha, ActualSha, CacheDir);
+  EnsureArchivePackageCached(ArchivePath, True, ExpectedSha, ActualSha, CacheDir,
+    Graph.Options.Quiet or Graph.Options.SoftMissingForLsp);
   if Graph.Options.Locked and HasLock and (not SameText(ActualSha, Locked.Sha256)) then
     raise ENikError.CreateFmt('Local archive ''%s'' changed on disk (nik.lock expects %s, found %s).',
       [Edge.Dep.Path, Locked.Sha256, ActualSha]);
@@ -482,11 +483,13 @@ begin
         [Edge.Dep.Name, PkgId]);
   end
   else if ExpectedSha <> '' then
-    EnsureArchivePackageCached(Edge.Dep.Url, False, ExpectedSha, ActualSha, CacheDir)
+    EnsureArchivePackageCached(Edge.Dep.Url, False, ExpectedSha, ActualSha, CacheDir,
+      Options.Quiet or Options.SoftMissingForLsp)
   else if not Graph.FindDownloadedArchive(Edge.Dep.Url, ActualSha, CacheDir) then
   begin
     // Download once per command, even when several targets or rounds need the archive.
-    EnsureArchivePackageCached(Edge.Dep.Url, False, '', ActualSha, CacheDir);
+    EnsureArchivePackageCached(Edge.Dep.Url, False, '', ActualSha, CacheDir,
+      Options.Quiet or Options.SoftMissingForLsp);
     Graph.RememberDownloadedArchive(Edge.Dep.Url, ActualSha, CacheDir);
   end;
 

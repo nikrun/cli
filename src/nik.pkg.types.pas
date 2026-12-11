@@ -76,6 +76,7 @@ type
     Offline: Boolean;
     AllowLockWrite: Boolean;
     SoftMissingForLsp: Boolean;
+    Quiet: Boolean;
     UpdateAll: Boolean;
     UpdateTargetName: string;
     // The SDK of this build, recorded in the toolchain section when nik.lock is written

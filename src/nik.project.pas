@@ -917,6 +917,7 @@ begin
   PkgOpts.Locked := AOptions.Locked;
   PkgOpts.Offline := AOptions.Offline;
   PkgOpts.AllowLockWrite := (not AOptions.Locked) and (not AOptions.Offline);
+  PkgOpts.Quiet := AOptions.QuietSdkInstall;
   PkgOpts.HasUsedSdk := PinUsedSdk(Result.HostSdk, Pins, AOptions.Offline, PkgOpts.UsedSdk, Result.SdkPinWarning);
   Result.Packages := ResolveProjectPackages(ParsedManifest, Result.Manifest,
     Result.TargetCpu, Result.TargetOs, PkgOpts);

@@ -39,12 +39,16 @@ type
     procedure TestInfoJson;
     procedure TestUnknownSdkIsAJsonError;
     procedure TestUninstallJson;
+    procedure TestInstallLocalDirJsonAndJsonStream;
+    procedure TestUpdateJsonStreamAndFlagConflicts;
+    procedure TestInstallStreamErrorEvent;
   end;
 
 implementation
 
 uses
-  Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.term, nik.platform, nik.paths, nik.fs, nik.cmd.sdk, nik.testkit;
+  StrUtils, jsonparser, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.term, nik.platform, nik.paths, nik.fs,
+  nik.cmd.sdk, nik.testkit;
 
 function TSdkCommandTests.Installed(const SdkId, Version, Triplet, Commit: string): TInstalledSdk;
 begin
@@ -159,7 +163,21 @@ begin
     end;
     Parsed := ParseArgs(Root, ['sdk', 'install', '3.3.1', '--json']);
     try
-      AssertTrue('install has no JSON output', Parsed.Error = peUnknownFlag);
+      AssertTrue('install accepts --json: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertTrue(Parsed.GetBool('json'));
+    finally
+      Parsed.Free;
+    end;
+    Parsed := ParseArgs(Root, ['sdk', 'install', '3.3.1', '--json-stream']);
+    try
+      AssertTrue('install accepts --json-stream: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertTrue(Parsed.GetBool('json-stream'));
+    finally
+      Parsed.Free;
+    end;
+    Parsed := ParseArgs(Root, ['sdk', 'list', '--json-stream']);
+    try
+      AssertTrue('list has no streaming output', Parsed.Error = peUnknownFlag);
     finally
       Parsed.Free;
     end;
@@ -390,6 +408,158 @@ begin
     Obj.Free;
   end;
   AssertFalse('removed from disk', DirectoryExists(JoinPath(FHome, JoinPath('sdks', 'fake-sdk'))));
+end;
+
+procedure TSdkCommandRunTests.TestInstallLocalDirJsonAndJsonStream;
+var
+  Root: TCommand;
+  SrcRoot, LocalSdkDir, Output: string;
+  Obj, EventObj, LastDone: TJSONObject;
+  Lines: TStringArray;
+  ExitCode, I: Integer;
+begin
+  SrcRoot := UniqueTempDir('nik-unit-sdk-src');
+  EnsureDirExists(SrcRoot);
+  try
+    WriteFakeSdkBuild(SrcRoot, 'fpc-3.3.1-local', '3.3.1', 'abcdef1234', '2026-12-01T00:00:00Z');
+    LocalSdkDir := JoinPath(SrcRoot, JoinPath('sdks', 'fpc-3.3.1-local'));
+
+    Obj := RunJson(['sdk', 'install', LocalSdkDir, '--json'], ExitCode);
+    try
+      AssertEquals(0, ExitCode);
+      AssertTrue(Obj.Booleans['success']);
+      AssertEquals(1, Obj.Arrays['sdks'].Count);
+      AssertEquals('fpc-3.3.1-local', Obj.Arrays['sdks'].Objects[0].Strings['id']);
+      AssertEquals(0, Obj.Arrays['targets'].Count);
+    finally
+      Obj.Free;
+    end;
+
+    Root := TCommand.Create('nik', '');
+    try
+      Root.AddCommand(TSdkCommand.Create);
+      ExitCode := RunCommandArgs(Root, ['sdk', 'install', LocalSdkDir, '--force', '--json-stream'], Output);
+    finally
+      Root.Free;
+    end;
+    AssertEquals(0, ExitCode);
+    Lines := SplitString(Trim(Output), #10);
+    AssertTrue('at least step + done events', Length(Lines) >= 2);
+    LastDone := nil;
+    for I := 0 to High(Lines) do
+    begin
+      if Trim(Lines[I]) = '' then
+        Continue;
+      EventObj := GetJSON(Trim(Lines[I])) as TJSONObject;
+      if EventObj.Strings['event'] = 'done' then
+      begin
+        FreeAndNil(LastDone);
+        LastDone := EventObj;
+      end
+      else
+        EventObj.Free;
+    end;
+    AssertTrue('received done event', LastDone <> nil);
+    try
+      AssertTrue(LastDone.Booleans['success']);
+      AssertEquals(1, LastDone.Arrays['sdks'].Count);
+      AssertEquals('fpc-3.3.1-local', LastDone.Arrays['sdks'].Objects[0].Strings['id']);
+    finally
+      LastDone.Free;
+    end;
+  finally
+    DeleteDirectoryRecursive(SrcRoot);
+  end;
+end;
+
+procedure TSdkCommandRunTests.TestUpdateJsonStreamAndFlagConflicts;
+var
+  Root: TCommand;
+  Obj, EventObj, DoneObj: TJSONObject;
+  IndexPath, Output: string;
+  Lines: TStringArray;
+  ExitCode, I: Integer;
+begin
+  Obj := RunJson(['sdk', 'install', '3.2.2', '--json', '--json-stream'], ExitCode);
+  try
+    AssertEquals(2, ExitCode);
+    AssertFalse(Obj.Booleans['success']);
+    AssertEquals('Options --json and --json-stream cannot be combined.', Obj.Strings['error']);
+  finally
+    Obj.Free;
+  end;
+
+  Obj := RunJson(['sdk', 'update', '--json', '--json-stream'], ExitCode);
+  try
+    AssertEquals(2, ExitCode);
+    AssertFalse(Obj.Booleans['success']);
+    AssertEquals('Options --json and --json-stream cannot be combined.', Obj.Strings['error']);
+  finally
+    Obj.Free;
+  end;
+
+  IndexPath := JoinPath(FHome, 'empty-index.json');
+  WriteFileTextUtf8(IndexPath, '{"schemaVersion":1,"releaseTag":"test","updatedAtUtc":"2026-12-01T00:00:00Z","sdks":[]}');
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TSdkCommand.Create);
+    ExitCode := RunCommandArgs(Root, ['sdk', 'update', '--index-url', IndexPath, '--json-stream'], Output);
+  finally
+    Root.Free;
+  end;
+  AssertEquals(0, ExitCode);
+  Lines := SplitString(Trim(Output), #10);
+  AssertTrue(Length(Lines) >= 2);
+  DoneObj := nil;
+  for I := 0 to High(Lines) do
+  begin
+    if Trim(Lines[I]) = '' then
+      Continue;
+    EventObj := GetJSON(Trim(Lines[I])) as TJSONObject;
+    if EventObj.Strings['event'] = 'done' then
+    begin
+      FreeAndNil(DoneObj);
+      DoneObj := EventObj;
+    end
+    else
+      EventObj.Free;
+  end;
+  AssertTrue(DoneObj <> nil);
+  try
+    AssertTrue(DoneObj.Booleans['success']);
+    AssertEquals(0, DoneObj.Integers['updatedCount']);
+  finally
+    DoneObj.Free;
+  end;
+end;
+
+procedure TSdkCommandRunTests.TestInstallStreamErrorEvent;
+var
+  Root: TCommand;
+  Output: string;
+  Lines: TStringArray;
+  ErrObj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TSdkCommand.Create);
+    ExitCode := RunCommandArgs(Root, ['sdk', 'install', 'not-a-version', '--json-stream'], Output);
+  finally
+    Root.Free;
+  end;
+  AssertTrue(ExitCode <> 0);
+  Lines := SplitString(Trim(Output), #10);
+  AssertEquals(1, Length(Lines));
+  ErrObj := GetJSON(Trim(Lines[0])) as TJSONObject;
+  try
+    AssertEquals('error', ErrObj.Strings['event']);
+    AssertFalse(ErrObj.Booleans['success']);
+    AssertEquals(ExitCode, ErrObj.Integers['exitCode']);
+    AssertTrue(ErrObj.Strings['error'] <> '');
+  finally
+    ErrObj.Free;
+  end;
 end;
 initialization
   RegisterTest(TSdkCommandTests);

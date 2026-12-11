@@ -14,6 +14,8 @@ uses
   SysUtils;
 
 type
+  TProcessPollEvent = procedure of object;
+
   TProcessRequest = record
     Executable: string;
     Arguments: TStringArray;
@@ -23,6 +25,8 @@ type
     Environment: TStringArray;
     { The program writes to the console of nik (a progress bar) instead of to Output. }
     ShowOutput: Boolean;
+    { Optional callback invoked periodically while the process runs (when ShowOutput is False). }
+    OnPoll: TProcessPollEvent;
   end;
 
   TProcessOutput = record
@@ -176,6 +180,8 @@ begin
         ReadAny := DrainPipe(Proc.Output, OutMem);
         if DrainPipe(Proc.Stderr, ErrMem) then
           ReadAny := True;
+        if Assigned(Request.OnPoll) then
+          Request.OnPoll;
         if not ReadAny then
           Sleep(5);
       end;

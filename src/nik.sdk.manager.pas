@@ -91,7 +91,7 @@ function UninstallSdk(const Version: string; const Target: string = ''): TSdkUni
 implementation
 
 uses
-  nik.platform, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.archive, nik.sdk.config, nik.process;
+  nik.platform, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive, nik.sdk.config, nik.process;
 
 const
   // Suffix of an SDK directory moved aside by an update ('<sdkId>.old-<pid>-<tick>').
@@ -521,11 +521,6 @@ begin
     [TrimmedVer, EffCpu, EffOs]);
 end;
 
-procedure OnSdkDownloadProgress(ABytesRead, ATotalBytes: Int64);
-begin
-  LogProgress('Downloading', ABytesRead, ATotalBytes);
-end;
-
 function ReadFirstHexTokenFromShaFile(const AShaFilePath: string): string;
 var
   Raw: string;
@@ -685,6 +680,8 @@ begin
 
   if not ASkipVerify then
   begin
+    if not AQuiet then
+      LogPhaseStep(lpVerify, 'Verifying SHA-256 checksum...');
     ActualHash := Sha256FileHex(AZipPath);
     if ExpectedHash <> '' then
     begin
@@ -709,7 +706,7 @@ begin
 
   try
     if not AQuiet then
-      LogStep('Extracting SDK archive...');
+      LogPhaseStep(lpExtract, 'Extracting SDK archive...');
     ExtractZipArchive(AZipPath, StagingDir);
     ExtractedRoot := LocateExtractedSdkRoot(StagingDir);
     Manifest := LoadSdkManifest(ExtractedRoot);
@@ -744,6 +741,8 @@ begin
     if not SameText(Manifest.HostOs, 'win64') then
       EnsureBinariesExecutable(ResolveSdkPaths(DestDir, Manifest).BinDir);
 
+    if not AQuiet then
+      LogPhaseStep(lpConfigure, 'Configuring isolated fpc.cfg...');
     CfgPath := GenerateFpcCfgForSdk(DestDir, Manifest);
     if not AQuiet then
     begin
@@ -803,7 +802,7 @@ begin
 
     try
       if not AQuiet then
-        LogStep('Copying local SDK directory...');
+        LogPhaseStep(lpExtract, 'Copying local SDK directory...');
       CopyDirectoryRecursive(ASourceDir, StagingDir);
       SwapInSdkDirectory(StagingDir, DestDir);
     finally
@@ -815,6 +814,8 @@ begin
   if not SameText(Manifest.HostOs, 'win64') then
     EnsureBinariesExecutable(ResolveSdkPaths(DestDir, Manifest).BinDir);
 
+  if not AQuiet then
+    LogPhaseStep(lpConfigure, 'Configuring isolated fpc.cfg...');
   CfgPath := GenerateFpcCfgForSdk(DestDir, Manifest);
   if not AQuiet then
   begin
@@ -855,8 +856,7 @@ end;
 function DownloadAndInstallRemoteEntry(const AEntry: TRemoteSdkEntry;
   AForce, ASkipVerify, AQuiet: Boolean): TInstalledSdk;
 var
-  DownloadDir, PartFile, DownloadedZip: string;
-  ProgressCb: TDownloadProgressProc;
+  DownloadDir, DownloadedZip: string;
 begin
   ValidateRemoteSdkEntryForInstall(AEntry, ASkipVerify);
 
@@ -865,28 +865,14 @@ begin
   DownloadDir := JoinPath(GetNikrunCacheDir, Format('download-%d-%d', [GetProcessID, GetTickCount64]));
   EnsureDirExists(DownloadDir);
   DownloadedZip := JoinPath(DownloadDir, AEntry.FileName);
-  PartFile := DownloadedZip + '.part';
 
-  if AQuiet then
-    ProgressCb := nil
-  else
-  begin
-    ProgressCb := @OnSdkDownloadProgress;
-    LogStep(Format('Downloading %s (%s)...', [AEntry.SdkId, FormatByteSize(AEntry.SizeBytes)]));
-  end;
+  if not AQuiet then
+    LogPhaseStep(lpDownload, Format('Downloading %s (%s)...', [AEntry.SdkId, FormatByteSize(AEntry.SizeBytes)]));
 
   try
-    HttpDownloadFile(AEntry.DownloadUrl, PartFile, ProgressCb, AEntry.SizeBytes);
-    if not AQuiet then
-      LogProgressDone;
-
-    if not RenameFile(PartFile, DownloadedZip) then
-      raise ENikError.CreateFmt('Failed to finalize downloaded file: %s', [DownloadedZip]);
-
+    DownloadFileWithLog(AEntry.DownloadUrl, DownloadedZip, 'Downloading', AEntry.SizeBytes, AQuiet);
     Result := FinalizeSdkFromZip(DownloadedZip, AEntry.Sha256, AEntry, AForce, ASkipVerify, AQuiet);
   finally
-    if not AQuiet then
-      LogProgressDone;
     DeleteDirectoryRecursive(DownloadDir);
   end;
 end;
@@ -909,7 +895,7 @@ begin
     if DirectoryExists(LocalPath) then
     begin
       if not AQuiet then
-        LogStep(Format('Installing Free Pascal SDK from local directory: %s', [LocalPath]));
+        LogPhaseStep(lpExtract, Format('Installing Free Pascal SDK from local directory: %s', [LocalPath]));
       Result := FinalizeSdkFromDirectory(LocalPath, AForce, AQuiet);
       Exit;
     end;
@@ -917,7 +903,7 @@ begin
     if FileExists(LocalPath) then
     begin
       if not AQuiet then
-        LogStep(Format('Installing Free Pascal SDK from local archive: %s', [ExtractFileName(LocalPath)]));
+        LogPhaseStep(lpExtract, Format('Installing Free Pascal SDK from local archive: %s', [ExtractFileName(LocalPath)]));
       Result := FinalizeSdkFromZip(LocalPath, '', Default(TRemoteSdkEntry), AForce, ASkipVerify, AQuiet);
       Exit;
     end;
@@ -933,7 +919,7 @@ begin
 
   // Case 2: Remote resolution by FPC version via index.json
   if not AQuiet then
-    LogStep('Fetching remote SDK index...');
+    LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex(AIndexUrl);
   Entry := ResolveRemoteSdkSpec(Index, ASpec, ATargetOs, ATargetCpu, AExplicitArch, UsedFallback);
 
@@ -1051,7 +1037,7 @@ var
   UsedFallback: Boolean;
 begin
   if not Quiet then
-    LogStep('Fetching remote SDK index...');
+    LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex('');
   Entry := SelectBuildSdkEntry(Index, Version, TargetOs, TargetCpu, ExplicitArch, Pins, UsedFallback);
   if UsedFallback and (not Quiet) then
@@ -1185,7 +1171,7 @@ begin
   end;
 
   if not AQuiet then
-    LogStep('Fetching remote SDK index...');
+    LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex(AIndexUrl);
 
   ResCount := 0;
@@ -1228,7 +1214,7 @@ begin
     else
     begin
       if not AQuiet then
-        LogStep(Format('Updating FPC %s (%s): %s -> %s...',
+        LogPhaseStep(lpResolve, Format('Updating FPC %s (%s): %s -> %s...',
           [Groups[I].FpcVersion, Groups[I].HostTriplet,
            ShortCommitOrUnknown(PrevSnap.Manifest.GitCommit),
            ShortCommitOrUnknown(Entry.GitCommit)]));
@@ -1243,6 +1229,8 @@ begin
       NormSnap := ExcludeTrailingPathDelimiter(ExpandFileName(Groups[I].Snapshots[J].InstallPath));
       if (not SameText(NormSnap, NormKeep)) and DirectoryExists(Groups[I].Snapshots[J].InstallPath) then
       begin
+        if not AQuiet then
+          LogPhaseStep(lpCleanup, 'Removing superseded SDK directory...');
         DeleteDirectoryRecursive(Groups[I].Snapshots[J].InstallPath);
         SetLength(RemovedPaths, RemCount + 1);
         RemovedPaths[RemCount] := Groups[I].Snapshots[J].InstallPath;

@@ -47,8 +47,12 @@ function ErrorDiagnosticsJson(const Message: string): TJSONArray;
 { The summary event that ends a --json-stream run on an error. The caller frees the event. }
 function ErrorSummaryEventJson(const Message: string; ExitCode: Integer): TJSONObject;
 { The lines of a --json-stream run that ends on an error before anything ran: a failed build event naming
-  the error, then the summary. }
+  the error, then the summary (used by `nik test --json-stream`). }
 function ErrorStreamEvents(const Message: string; ExitCode: Integer): TStringArray;
+{ Single NDJSON error event line for non-test `--json-stream` commands. }
+function CommandErrorStreamEvent(const Message: string; ExitCode: Integer): string;
+{ True when the command token before '--' is `test`. }
+function IsTestCommandIn(const Args: array of string): Boolean;
 
 { Reports an error that ends the program: as a JSON object with --json, as the events of ErrorStreamEvents
   with --json-stream, else as "error: <message>". }
@@ -245,6 +249,48 @@ begin
   end;
 end;
 
+function CommandErrorStreamEvent(const Message: string; ExitCode: Integer): string;
+var
+  Event: TJSONObject;
+begin
+  Event := TJSONObject.Create;
+  try
+    Event.Add('event', 'error');
+    Event.Add('success', False);
+    Event.Add('exitCode', ExitCode);
+    Event.Add('error', Message);
+    Result := Event.FormatJSON(AsCompressedJSON, 0);
+  finally
+    Event.Free;
+  end;
+end;
+
+function IsTestCommandIn(const Args: array of string): Boolean;
+var
+  I: Integer;
+  Arg: string;
+begin
+  Result := False;
+  I := 0;
+  while I <= High(Args) do
+  begin
+    Arg := Args[I];
+    if Arg = '--' then
+      Exit(False);
+    if SameText(Arg, '--nikrun-home') then
+    begin
+      Inc(I, 2);
+      Continue;
+    end;
+    if (Length(Arg) > 0) and (Arg[1] = '-') then
+    begin
+      Inc(I);
+      Continue;
+    end;
+    Exit(SameText(Arg, 'test'));
+  end;
+end;
+
 // Last-resort error report. Commands that know their own JSON shape (build, pkg, init) report
 // their errors themselves; everything that still reaches this point (argument errors, unknown
 // commands, unexpected exceptions) must not break `--json` consumers, so it becomes a JSON
@@ -259,9 +305,15 @@ begin
   begin
     // One event per line, also on a terminal, where WriteJson would indent
     FinishProgress;
-    Events := ErrorStreamEvents(Message, ExitCode);
-    for I := 0 to High(Events) do
-      WriteLn(Events[I]);
+    if IsTestCommandIn(ProcessArguments) then
+    begin
+      Events := ErrorStreamEvents(Message, ExitCode);
+      for I := 0 to High(Events) do
+        WriteLn(Events[I]);
+    end
+    else
+      WriteLn(CommandErrorStreamEvent(Message, ExitCode));
+    Flush(Output);
   end
   else if JsonRequested then
   begin

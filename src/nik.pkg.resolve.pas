@@ -21,7 +21,7 @@ function FetchAllManifestPackages(const AParsedRoot: TParsedManifest;
 implementation
 
 uses
-  nik.paths, nik.fs, nik.archive,
+  nik.paths, nik.fs, nik.archive, nik.log,
   nik.manifest.io, nik.manifest.resolve,
   nik.pkg.semver, nik.pkg.lock, nik.pkg.fetch, nik.pkg.source;
 
@@ -78,6 +78,7 @@ type
   { State shared by the resolutions of one command (several targets, profiles and rounds). }
   TResolveSession = class
   private
+    FQuiet: Boolean;
     FLockView: TLockedPackageArray;
     FUpdateIds: TStringArray;
     FInspections: TRepoInspectionCache;
@@ -88,6 +89,7 @@ type
     { An archive URL downloaded without a known SHA-256 earlier in this command. }
     function FindDownloadedArchive(const Url: string; out Sha256, CacheDir: string): Boolean;
     procedure RememberDownloadedArchive(const Url, Sha256, CacheDir: string);
+    property Quiet: Boolean read FQuiet write FQuiet;
     { The nik.lock entries a resolution may reuse. }
     property LockView: TLockedPackageArray read FLockView write FLockView;
     { The package ids named by 'nik pkg update <name>'. }
@@ -297,7 +299,7 @@ begin
     if FInspections[I].NormUrl = NormUrl then
       Exit(FInspections[I].Info);
 
-  Result := InspectGitRepository(NormUrl);
+  Result := InspectGitRepository(NormUrl, FQuiet);
   N := Length(FInspections);
   SetLength(FInspections, N + 1);
   FInspections[N].NormUrl := NormUrl;
@@ -538,7 +540,7 @@ begin
   if FindLockedGitRev(Session.LockView, Req.PkgId, CommitSpec, SameRevEntry) then
     ExpectedIntegrity := SameRevEntry.Integrity;
   EnsureGitPackageCached(Req.NormUrl, CommitSpec, ExpectedIntegrity,
-    Req.ChosenRev40, Req.ChosenCacheDir, Req.ChosenIntegrity);
+    Req.ChosenRev40, Req.ChosenCacheDir, Req.ChosenIntegrity, Session.Quiet);
   Req.ChosenVersion := ChosenVersion;
   Req.ChosenBranch := ChosenBranch;
   Req.ChosenTag := ChosenTag;
@@ -689,7 +691,7 @@ begin
     end;
 
     EnsureGitPackageCached(AReq.NormUrl, LockedEntry.Rev, LockedEntry.Integrity,
-      AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity);
+      AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity, Session.Quiet);
     AReq.ChosenVersion := LockedEntry.Version;
     AReq.ChosenBranch := LockedEntry.Branch;
     AReq.ChosenTag := LockedEntry.Tag;
@@ -1400,6 +1402,7 @@ begin
   Session := TResolveSession.Create;
   Resolver := nil;
   try
+    Session.Quiet := AOptions.Quiet or AOptions.SoftMissingForLsp;
     Session.LockView := ExistingLock.Packages;
     Resolver := TGraphResolver.Create(Session, RootDir, AResolvedRoot.ProfileName, Overrides, ATargetCpu,
       ATargetOs, AOptions);
@@ -1611,6 +1614,9 @@ begin
   ExistingLock := LoadLockFile(AParsedRoot.ProjectDir);
   Session := TResolveSession.Create;
   try
+    Session.Quiet := AOptions.Quiet or AOptions.SoftMissingForLsp;
+    if not Session.Quiet then
+      LogPhaseStep(lpResolve, 'Resolving package dependencies...');
     if not AOptions.UpdateAll then
       Session.UpdateIds := CollectUpdateTargetIds(AParsedRoot, Trim(AOptions.UpdateTargetName));
     RootDependsOnSections := ManifestHasSectionDependencies(AParsedRoot, True);

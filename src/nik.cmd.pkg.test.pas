@@ -34,13 +34,16 @@ type
     procedure TestListTestScope;
     procedure TestFetchJson;
     procedure TestMissingManifestIsAJsonError;
+    procedure TestFetchAndUpdateJsonStream;
+    procedure TestJsonAndJsonStreamConflict;
+    procedure TestStreamErrorEventOnMissingManifest;
   end;
 
 implementation
 
 uses
-  Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.paths, nik.fs, nik.manifest.types, nik.manifest.io,
-  nik.pkg.types, nik.cmd.pkg, nik.testkit;
+  StrUtils, jsonparser, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.paths, nik.fs, nik.manifest.types,
+  nik.manifest.io, nik.pkg.types, nik.cmd.pkg, nik.testkit;
 
 function GitPackage: TResolvedPackage;
 begin
@@ -417,6 +420,117 @@ begin
     AssertTrue(Obj.Strings['error'] <> '');
   finally
     Obj.Free;
+  end;
+end;
+
+procedure TPkgCommandRunTests.TestFetchAndUpdateJsonStream;
+var
+  Root: TCommand;
+  Output: string;
+  Lines: TStringArray;
+  EventObj, DoneObj: TJSONObject;
+  ExitCode, I: Integer;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TPkgCommand.Create);
+    ExitCode := RunCommandArgs(Root, ['pkg', 'fetch', '--offline', '-m', FDir, '--json-stream'], Output);
+  finally
+    Root.Free;
+  end;
+  AssertEquals(0, ExitCode);
+  Lines := SplitString(Trim(Output), #10);
+  AssertTrue('at least step + done', Length(Lines) >= 2);
+  DoneObj := nil;
+  for I := 0 to High(Lines) do
+  begin
+    if Trim(Lines[I]) = '' then
+      Continue;
+    EventObj := GetJSON(Trim(Lines[I])) as TJSONObject;
+    if EventObj.Strings['event'] = 'done' then
+    begin
+      FreeAndNil(DoneObj);
+      DoneObj := EventObj;
+    end
+    else
+      EventObj.Free;
+  end;
+  AssertTrue('done event emitted', DoneObj <> nil);
+  try
+    AssertTrue(DoneObj.Booleans['success']);
+    AssertEquals(0, DoneObj.Arrays['packages'].Count);
+  finally
+    DoneObj.Free;
+  end;
+
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TPkgCommand.Create);
+    ExitCode := RunCommandArgs(Root, ['pkg', 'update', '-m', FDir, '--json-stream'], Output);
+  finally
+    Root.Free;
+  end;
+  AssertEquals(0, ExitCode);
+  Lines := SplitString(Trim(Output), #10);
+  DoneObj := GetJSON(Trim(Lines[High(Lines)])) as TJSONObject;
+  try
+    AssertEquals('done', DoneObj.Strings['event']);
+    AssertTrue(DoneObj.Booleans['success']);
+  finally
+    DoneObj.Free;
+  end;
+end;
+
+procedure TPkgCommandRunTests.TestJsonAndJsonStreamConflict;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Obj := RunJson(['pkg', 'fetch', '-m', FDir, '--json', '--json-stream'], ExitCode);
+  try
+    AssertEquals(2, ExitCode);
+    AssertFalse(Obj.Booleans['success']);
+    AssertEquals('Options --json and --json-stream cannot be combined.', Obj.Strings['error']);
+  finally
+    Obj.Free;
+  end;
+
+  Obj := RunJson(['pkg', 'update', '-m', FDir, '--json', '--json-stream'], ExitCode);
+  try
+    AssertEquals(2, ExitCode);
+    AssertFalse(Obj.Booleans['success']);
+    AssertEquals('Options --json and --json-stream cannot be combined.', Obj.Strings['error']);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TPkgCommandRunTests.TestStreamErrorEventOnMissingManifest;
+var
+  Root: TCommand;
+  Output: string;
+  Lines: TStringArray;
+  ErrObj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TPkgCommand.Create);
+    ExitCode := RunCommandArgs(Root, ['pkg', 'fetch', '-m', JoinPath(FDir, 'nowhere'), '--json-stream'], Output);
+  finally
+    Root.Free;
+  end;
+  AssertTrue(ExitCode <> 0);
+  Lines := SplitString(Trim(Output), #10);
+  AssertEquals(1, Length(Lines));
+  ErrObj := GetJSON(Trim(Lines[0])) as TJSONObject;
+  try
+    AssertEquals('error', ErrObj.Strings['event']);
+    AssertFalse(ErrObj.Booleans['success']);
+    AssertEquals(ExitCode, ErrObj.Integers['exitCode']);
+    AssertTrue(ErrObj.Strings['error'] <> '');
+  finally
+    ErrObj.Free;
   end;
 end;
 

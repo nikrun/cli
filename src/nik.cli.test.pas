@@ -22,6 +22,7 @@ type
     procedure TestJsonIsOnlyDetectedBeforeDoubleDash;
     procedure TestJsonStreamIsOnlyDetectedBeforeDoubleDash;
     procedure TestStreamEventsOfAnError;
+    procedure TestCommandErrorStreamEventAndTestDetection;
   end;
 
 implementation
@@ -135,6 +136,31 @@ begin
   finally
     Build.Free;
     Summary.Free;
+  end;
+end;
+
+procedure TCliGlobalOptionsTests.TestCommandErrorStreamEventAndTestDetection;
+var
+  Line: string;
+  Obj: TJSONObject;
+begin
+  AssertTrue(IsTestCommandIn(['test', '--json-stream']));
+  AssertTrue(IsTestCommandIn(['--no-color', '--nikrun-home', 'C:\tmp', 'test', '--json-stream']));
+  AssertFalse(IsTestCommandIn(['sdk', 'install', '--json-stream']));
+  AssertFalse(IsTestCommandIn(['pkg', 'fetch', '--json-stream']));
+  AssertFalse(IsTestCommandIn(['--help']));
+  AssertFalse(IsTestCommandIn(['--', 'test']));
+
+  Line := CommandErrorStreamEvent('bad flag', 2);
+  AssertEquals(0, Pos(#10, Line));
+  Obj := GetJSON(Line) as TJSONObject;
+  try
+    AssertEquals('error', Obj.Strings['event']);
+    AssertFalse(Obj.Booleans['success']);
+    AssertEquals(2, Obj.Integers['exitCode']);
+    AssertEquals('bad flag', Obj.Strings['error']);
+  finally
+    Obj.Free;
   end;
 end;
 
