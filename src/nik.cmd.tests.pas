@@ -200,6 +200,9 @@ function FormatWarning(const Warning: TTestWarning): string;
 function WarningsToJson(const Warnings: TTestWarningArray): TJSONArray;
 { The `summary` object of `nik test --json`, with `notRun` only when tests did not run; the caller frees it. }
 function SummaryToJson(const Summary: TTestSummary): TJSONObject;
+{ The error of a run that did not succeed, as `nik test` prints it: the failed tests, then what else went
+  wrong, then TotalMs. The exit code of the runner is named unless it is the 1 of failed tests. }
+function FailedRunText(const Outcome: TTestOutcome; TimeoutSeconds: Integer; TotalMs: Int64): string;
 
 implementation
 
@@ -273,6 +276,24 @@ begin
     Result.Add('failure', Fail);
   end;
   Result.Add('output', Item.Output);
+end;
+
+function FailedRunText(const Outcome: TTestOutcome; TimeoutSeconds: Integer; TotalMs: Int64): string;
+var
+  Sum: TTestSummary;
+  // The generated runner ends with exit code 1 when a test failed: that adds nothing to the failed tests
+  RunExitSaysMore: Boolean;
+begin
+  Sum := Outcome.Summary;
+  RunExitSaysMore := (Outcome.RunExit <> 0) and (not Outcome.Crashed) and (not Outcome.TimedOut) and
+    not ((Outcome.RunExit = 1) and (Sum.Failed + Sum.Errors > 0));
+  Result := Format('%d of %d test(s) failed%s%s%s%s (%s)',
+    [Sum.Failed + Sum.Errors, Sum.Total,
+     IfThen(Sum.NotRun > 0, Format(', %d did not run', [Sum.NotRun]), ''),
+     IfThen(Outcome.LeakFail, ', memory leak detected', ''),
+     IfThen(Outcome.TimedOut, Format(', test runner timed out after %d s', [TimeoutSeconds]), ''),
+     IfThen(RunExitSaysMore, Format(', test runner exited with code %d', [Outcome.RunExit]), ''),
+     FormatDuration(TotalMs)]);
 end;
 
 function WarningsToJson(const Warnings: TTestWarningArray): TJSONArray;
@@ -601,16 +622,7 @@ begin
     WriteSuccess(Format('%d test(s) passed%s (%s)', [Sum.Passed,
       IfThen(Sum.Ignored > 0, Format(', %d skipped', [Sum.Ignored]), ''), FormatDuration(TotalMs)]))
   else
-    raise ENikError.CreateWithCode(
-      Format('%d of %d test(s) failed%s%s%s%s (%s)',
-        [Sum.Failed + Sum.Errors, Sum.Total,
-         IfThen(Sum.NotRun > 0, Format(', %d did not run', [Sum.NotRun]), ''),
-         IfThen(Outcome.LeakFail, ', memory leak detected', ''),
-         IfThen(Outcome.TimedOut, Format(', test runner timed out after %d s', [Run.TimeoutSeconds]), ''),
-         IfThen((Outcome.RunExit <> 0) and (not Outcome.Crashed) and (not Outcome.TimedOut),
-           Format(', test runner exited with code %d', [Outcome.RunExit]), ''),
-         FormatDuration(TotalMs)]),
-      1);
+    raise ENikError.CreateWithCode(FailedRunText(Outcome, Run.TimeoutSeconds, TotalMs), 1);
 end;
 
 { TTestJsonReporter }

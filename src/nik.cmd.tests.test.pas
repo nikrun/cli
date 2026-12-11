@@ -20,6 +20,7 @@ type
     procedure TestFiltersAndFlags;
     procedure TestRunHoldsTheCacheLock;
     procedure TestStreamErrorAfterTheBuildKeepsOneBuildEvent;
+    procedure TestFailedRunText;
   end;
 
   { Runs 'nik test' on a project whose tests are only discovered, never compiled. }
@@ -84,6 +85,33 @@ begin
   finally
     Json.Free;
   end;
+end;
+
+procedure TTestCommandTests.TestFailedRunText;
+var
+  Outcome: TTestOutcome;
+begin
+  Outcome := Default(TTestOutcome);
+  Outcome.Summary.Total := 3;
+  Outcome.Summary.Passed := 2;
+  Outcome.Summary.Failed := 1;
+  Outcome.RunExit := 1;
+  AssertEquals('exit code 1 is how the runner reports failed tests', '1 of 3 test(s) failed (5 ms)',
+    FailedRunText(Outcome, 0, 5));
+
+  Outcome.RunExit := 217;
+  AssertEquals('another exit code is named', '1 of 3 test(s) failed, test runner exited with code 217 (5 ms)',
+    FailedRunText(Outcome, 0, 5));
+
+  Outcome.Summary.Passed := 3;
+  Outcome.Summary.Failed := 0;
+  Outcome.RunExit := 1;
+  AssertEquals('exit code 1 without a failed test is named', '0 of 3 test(s) failed, test runner exited with code 1 (5 ms)',
+    FailedRunText(Outcome, 0, 5));
+
+  Outcome.TimedOut := True;
+  AssertEquals('a timeout replaces the exit code', '0 of 3 test(s) failed, test runner timed out after 30 s (5 ms)',
+    FailedRunText(Outcome, 30, 5));
 end;
 
 procedure TTestCommandTests.TestSummaryJson;
