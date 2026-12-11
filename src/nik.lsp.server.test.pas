@@ -42,6 +42,8 @@ type
     FFrames: TStringList;
     FCheckProjectOnSave: Boolean;
     procedure RunSession(const Requests: array of string);
+    procedure RunSessionWithCapabilities(const CapabilitiesJson: string;
+      const Requests: array of string);
     function LogMessages: string;
     procedure SaveManifestOfPackageWithoutTests;
     function FrameById(Id: Integer): string;
@@ -79,6 +81,7 @@ type
     procedure TestSemanticTokensForPascalAndManifest;
     procedure TestSemanticTokensRefreshSentOnWorkspaceReloadWhenSupported;
     procedure TestInlayHintsCapabilitySessionAndConfigChange;
+    procedure TestDottedUsesDefinitionDeclarationAndHover;
   end;
 
 implementation
@@ -418,6 +421,12 @@ end;
 { Runs initialize, initialized, Requests, shutdown and exit through a server and keeps every frame the
   server sent in FFrames. }
 procedure TLspSessionTests.RunSession(const Requests: array of string);
+begin
+  RunSessionWithCapabilities('{}', Requests);
+end;
+
+procedure TLspSessionTests.RunSessionWithCapabilities(const CapabilitiesJson: string;
+  const Requests: array of string);
 var
   InStream, OutStream: TMemoryStream;
   Writer, Reader: TLspStreamTransport;
@@ -426,13 +435,14 @@ var
   Frame: string;
   I: Integer;
 begin
+  FFrames.Clear;
   InStream := TMemoryStream.Create;
   OutStream := TMemoryStream.Create;
   try
     Writer := TLspStreamTransport.Create(nil, InStream, False);
     try
       Writer.WriteMessage('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
-        '"rootUri":' + JsonString(FileUrl(FProject)) + ',"capabilities":{}}}');
+        '"rootUri":' + JsonString(FileUrl(FProject)) + ',"capabilities":' + CapabilitiesJson + '}}');
       Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
       for I := Low(Requests) to High(Requests) do
         Writer.WriteMessage(Requests[I]);
@@ -1347,6 +1357,128 @@ begin
   // Once on initialized (ReloadWorkspaceConfiguration), once on workspace/didChangeConfiguration
   AssertEquals('inlayHint/refresh emitted when refreshSupport=true', 2,
     FramesWithMethod('workspace/inlayHint/refresh'));
+end;
+
+procedure TLspSessionTests.TestDottedUsesDefinitionDeclarationAndHover;
+var
+  TargetPath, TargetUri, ConsumerPath, ConsumerUri, ConsumerSrc: string;
+  DefData, DeclData, HoverData, LocData: TJSONData;
+  DefArr, DeclArr, LocArr: TJSONArray;
+  LinkObj, OriginObj, HoverObj, RangeObj: TJSONObject;
+  Md: string;
+begin
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'),
+    ManifestText + '  build:' + #10 + '    unitPaths: [src]' + #10);
+  TargetPath := JoinPath(JoinPath(FProject, 'src'), 'nik.manifest.types.pas');
+  TargetUri := FileUrl(TargetPath);
+  WriteFileTextUtf8(TargetPath,
+    'unit nik.manifest.types;' + #10 +
+    'interface' + #10 +
+    'implementation' + #10 +
+    'end.' + #10);
+
+  ConsumerPath := JoinPath(JoinPath(FProject, 'src'), 'nik.dap.paths.pas');
+  ConsumerUri := FileUrl(ConsumerPath);
+  ConsumerSrc :=
+    'unit nik.dap.paths;' + #10 +
+    'interface' + #10 +
+    'uses' + #10 +
+    '  SysUtils, nik.manifest.types;' + #10 +
+    'implementation' + #10 +
+    'end.' + #10;
+  WriteFileTextUtf8(ConsumerPath, ConsumerSrc);
+
+  // Line 3: '  SysUtils, nik.manifest.types;' -> 'nik.manifest.types' spans 12..30, 'manifest' starts at 16
+  RunSessionWithCapabilities(
+    '{"textDocument":{"definition":{"linkSupport":true},"declaration":{"linkSupport":true}}}',
+    [
+      '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+        JsonString(ConsumerUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(ConsumerSrc) + '}}}',
+      '{"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":' +
+        JsonString(ConsumerUri) + '},"position":{"line":3,"character":18}}}',
+      '{"jsonrpc":"2.0","id":3,"method":"textDocument/declaration","params":{"textDocument":{"uri":' +
+        JsonString(ConsumerUri) + '},"position":{"line":3,"character":18}}}',
+      '{"jsonrpc":"2.0","id":4,"method":"textDocument/hover","params":{"textDocument":{"uri":' +
+        JsonString(ConsumerUri) + '},"position":{"line":3,"character":18}}}'
+    ]
+  );
+
+  DefData := ResultOf(FrameById(2));
+  try
+    AssertTrue('definition returns array: ' + DefData.AsJSON, DefData.JSONType = jtArray);
+    DefArr := TJSONArray(DefData);
+    AssertEquals(1, DefArr.Count);
+    LinkObj := DefArr.Objects[0];
+    AssertTrue('targetUri points to nik.manifest.types.pas: ' + LinkObj.AsJSON,
+      SameText(TargetUri, LinkObj.Get('targetUri', '')));
+    OriginObj := LinkObj.Objects['originSelectionRange'];
+    AssertEquals(3, OriginObj.Objects['start'].Get('line', -1));
+    AssertEquals(12, OriginObj.Objects['start'].Get('character', -1));
+    AssertEquals(3, OriginObj.Objects['end'].Get('line', -1));
+    AssertEquals(30, OriginObj.Objects['end'].Get('character', -1));
+    AssertNotNull(LinkObj.Find('targetRange'));
+    AssertNotNull(LinkObj.Find('targetSelectionRange'));
+  finally
+    DefData.Free;
+  end;
+
+  DeclData := ResultOf(FrameById(3));
+  try
+    AssertTrue('declaration returns array', DeclData.JSONType = jtArray);
+    DeclArr := TJSONArray(DeclData);
+    AssertEquals(1, DeclArr.Count);
+    LinkObj := DeclArr.Objects[0];
+    AssertTrue('declaration targetUri points to nik.manifest.types.pas',
+      SameText(TargetUri, LinkObj.Get('targetUri', '')));
+    OriginObj := LinkObj.Objects['originSelectionRange'];
+    AssertEquals(12, OriginObj.Objects['start'].Get('character', -1));
+    AssertEquals(30, OriginObj.Objects['end'].Get('character', -1));
+  finally
+    DeclData.Free;
+  end;
+
+  HoverData := ResultOf(FrameById(4));
+  try
+    AssertTrue('hover returns object', HoverData.JSONType = jtObject);
+    HoverObj := TJSONObject(HoverData);
+    RangeObj := HoverObj.Objects['range'];
+    AssertEquals(3, RangeObj.Objects['start'].Get('line', -1));
+    AssertEquals(12, RangeObj.Objects['start'].Get('character', -1));
+    AssertEquals(3, RangeObj.Objects['end'].Get('line', -1));
+    AssertEquals(30, RangeObj.Objects['end'].Get('character', -1));
+    Md := HoverObj.Objects['contents'].Get('value', '');
+    AssertTrue('hover shows unit nik.manifest.types;: ' + Md, Pos('unit nik.manifest.types;', Md) > 0);
+    AssertEquals('hover does not attribute to consumer', 0, Pos('nik.dap.paths', Md));
+  finally
+    HoverData.Free;
+  end;
+
+  // Without linkSupport, textDocument/definition returns standard Location[]
+  RunSessionWithCapabilities(
+    '{}',
+    [
+      '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+        JsonString(ConsumerUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(ConsumerSrc) + '}}}',
+      '{"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":' +
+        JsonString(ConsumerUri) + '},"position":{"line":3,"character":18}}}'
+    ]
+  );
+
+  LocData := ResultOf(FrameById(2));
+  try
+    AssertTrue('definition returns Location[]', LocData.JSONType = jtArray);
+    LocArr := TJSONArray(LocData);
+    AssertEquals(1, LocArr.Count);
+    LinkObj := LocArr.Objects[0];
+    AssertTrue('Location uri points to nik.manifest.types.pas: ' + LinkObj.AsJSON,
+      SameText(TargetUri, LinkObj.Get('uri', '')));
+    AssertNotNull(LinkObj.Find('range'));
+    AssertNull('no targetUri without linkSupport', LinkObj.Find('targetUri'));
+    AssertNull('no originSelectionRange without linkSupport', LinkObj.Find('originSelectionRange'));
+  finally
+    LocData.Free;
+  end;
 end;
 
 initialization

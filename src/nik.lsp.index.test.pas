@@ -103,6 +103,31 @@ type
     procedure TestProcedureHasNoTrailingColon;
   end;
 
+  TLspDottedUsesTests = class(TTestCase)
+  private
+    FRoot: string;
+    FProj: string;
+    FTargetPath: string;
+    FTargetUri: string;
+    FImplTargetPath: string;
+    FImplTargetUri: string;
+    FConsumerPath: string;
+    FConsumerUri: string;
+    FConsumerSource: string;
+    FIndex: TNikSymbolIndex;
+    FDoc: TLspDocument;
+    procedure AssertResolvesFullDottedUnit(Line, CharCol: Integer;
+      const ExpectedUri, ExpectedUnitName, ExpectedPath: string;
+      ExpectedStartChar, ExpectedEndChar: Integer);
+    procedure AssertNoUsesResolutionAt(Line, CharCol: Integer);
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestInterfaceAndImplementationDottedUsesSegmentsAndDots;
+    procedure TestDottedUsesWithInClauseAndUnresolvedOrPunctuation;
+  end;
+
 implementation
 
 uses
@@ -1152,10 +1177,175 @@ begin
   AssertEquals('const Msg: string', SigHelp.Signatures[0].Parameters[0].LabelText);
 end;
 
+{ TLspDottedUsesTests }
+
+procedure TLspDottedUsesTests.SetUp;
+var
+  Home: string;
+  Ctx: TNikWorkspaceContext;
+  Warning, SrcDir: string;
+begin
+  FRoot := UniqueTempDir('nik-lsp-dotted-uses-test');
+  Home := JoinPath(FRoot, 'home');
+  WriteFakeSdk(Home, '3.2.2');
+  SetNikrunHomeOverride(Home);
+
+  FProj := JoinPath(FRoot, 'proj');
+  SrcDir := JoinPath(FProj, 'src');
+  EnsureDirExists(SrcDir);
+
+  FTargetPath := JoinPath(SrcDir, 'foo.bar.baz.pas');
+  FTargetUri := FilePathToUri(FTargetPath);
+  WriteFileTextUtf8(FTargetPath,
+    'unit foo.bar.baz;' + LineEnding +
+    'interface' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding);
+
+  FImplTargetPath := JoinPath(SrcDir, 'alpha.beta.gamma.pas');
+  FImplTargetUri := FilePathToUri(FImplTargetPath);
+  WriteFileTextUtf8(FImplTargetPath,
+    'unit alpha.beta.gamma;' + LineEnding +
+    'interface' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding);
+
+  FConsumerPath := JoinPath(SrcDir, 'consumer.pas');
+  FConsumerUri := FilePathToUri(FConsumerPath);
+  FConsumerSource :=
+    'unit consumer;' + #10 +                                                    // line 0
+    'interface' + #10 +                                                         // line 1
+    'uses' + #10 +                                                              // line 2
+    '  foo.bar.baz, missing.dotted.part;' + #10 +                               // line 3
+    'implementation' + #10 +                                                    // line 4
+    'uses' + #10 +                                                              // line 5
+    '  alpha.beta.gamma in ''alpha.beta.gamma.pas'';' + #10 +                   // line 6
+    'end.' + #10;                                                               // line 7
+  WriteFileTextUtf8(FConsumerPath, FConsumerSource);
+
+  WriteFileTextUtf8(JoinPath(FProj, 'nik.yaml'),
+    'program:' + LineEnding +
+    '  name: app' + LineEnding +
+    '  entry: src/consumer.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src]' + LineEnding);
+
+  AssertTrue('workspace resolves', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
+  FIndex := TNikSymbolIndex.Create;
+  FIndex.ConfigureWorkspace(Ctx, True, FProj);
+  FDoc := TLspDocument.Create(FConsumerUri, 'pascal', 1, FConsumerSource);
+  FIndex.SyncOpenDocument(FConsumerUri, FConsumerPath, FConsumerSource);
+end;
+
+procedure TLspDottedUsesTests.TearDown;
+begin
+  FreeAndNil(FDoc);
+  FreeAndNil(FIndex);
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+procedure TLspDottedUsesTests.AssertResolvesFullDottedUnit(Line, CharCol: Integer;
+  const ExpectedUri, ExpectedUnitName, ExpectedPath: string;
+  ExpectedStartChar, ExpectedEndChar: Integer);
+var
+  Pos: TLspPosition;
+  Defs, Decls: TLspLocationLinkArray;
+  Hover: TLspHover;
+begin
+  Pos := TLspPosition.Create(Line, CharCol);
+
+  Defs := FIndex.ResolveDefinitions(FConsumerUri, FConsumerPath, FDoc, Pos);
+  AssertEquals('definition count at ' + IntToStr(Line) + ':' + IntToStr(CharCol), 1, Length(Defs));
+  AssertTrue('definition targetUri at ' + IntToStr(Line) + ':' + IntToStr(CharCol),
+    SameText(ExpectedUri, Defs[0].TargetUri));
+  AssertTrue('definition HasOriginSelectionRange', Defs[0].HasOriginSelectionRange);
+  AssertEquals(Line, Defs[0].OriginSelectionRange.StartPos.Line);
+  AssertEquals(ExpectedStartChar, Defs[0].OriginSelectionRange.StartPos.Character);
+  AssertEquals(Line, Defs[0].OriginSelectionRange.EndPos.Line);
+  AssertEquals(ExpectedEndChar, Defs[0].OriginSelectionRange.EndPos.Character);
+
+  Decls := FIndex.ResolveDeclarations(FConsumerUri, FConsumerPath, FDoc, Pos);
+  AssertEquals('declaration count at ' + IntToStr(Line) + ':' + IntToStr(CharCol), 1, Length(Decls));
+  AssertTrue('declaration targetUri', SameText(ExpectedUri, Decls[0].TargetUri));
+  AssertTrue('declaration HasOriginSelectionRange', Decls[0].HasOriginSelectionRange);
+  AssertEquals(ExpectedStartChar, Decls[0].OriginSelectionRange.StartPos.Character);
+  AssertEquals(ExpectedEndChar, Decls[0].OriginSelectionRange.EndPos.Character);
+
+  Hover := FIndex.ResolveHover(FConsumerUri, FConsumerPath, FDoc, Pos);
+  AssertTrue('hover HasValue at ' + IntToStr(Line) + ':' + IntToStr(CharCol), Hover.HasValue);
+  AssertTrue('hover HasRange', Hover.HasRange);
+  AssertEquals(Line, Hover.Range.StartPos.Line);
+  AssertEquals(ExpectedStartChar, Hover.Range.StartPos.Character);
+  AssertEquals(Line, Hover.Range.EndPos.Line);
+  AssertEquals(ExpectedEndChar, Hover.Range.EndPos.Character);
+  AssertTrue('hover shows unit header: ' + Hover.Markdown,
+    System.Pos('unit ' + ExpectedUnitName + ';', Hover.Markdown) > 0);
+  AssertTrue('hover shows target path: ' + Hover.Markdown,
+    System.Pos(ExpectedPath, Hover.Markdown) > 0);
+  AssertEquals('hover must not mention consumer unit', 0, System.Pos('consumer', Hover.Markdown));
+end;
+
+procedure TLspDottedUsesTests.AssertNoUsesResolutionAt(Line, CharCol: Integer);
+var
+  Pos: TLspPosition;
+  Defs, Decls: TLspLocationLinkArray;
+  Hover: TLspHover;
+begin
+  Pos := TLspPosition.Create(Line, CharCol);
+  Defs := FIndex.ResolveDefinitions(FConsumerUri, FConsumerPath, FDoc, Pos);
+  AssertEquals('no definition at ' + IntToStr(Line) + ':' + IntToStr(CharCol), 0, Length(Defs));
+  Decls := FIndex.ResolveDeclarations(FConsumerUri, FConsumerPath, FDoc, Pos);
+  AssertEquals('no declaration at ' + IntToStr(Line) + ':' + IntToStr(CharCol), 0, Length(Decls));
+  Hover := FIndex.ResolveHover(FConsumerUri, FConsumerPath, FDoc, Pos);
+  AssertFalse('no hover at ' + IntToStr(Line) + ':' + IntToStr(CharCol), Hover.HasValue);
+end;
+
+procedure TLspDottedUsesTests.TestInterfaceAndImplementationDottedUsesSegmentsAndDots;
+begin
+  // Line 3: '  foo.bar.baz, missing.dotted.part;'
+  //          0123456789012
+  // 'foo.bar.baz' spans columns 2..13; dots at 5 and 9.
+  AssertResolvesFullDottedUnit(3, 2, FTargetUri, 'foo.bar.baz', FTargetPath, 2, 13);
+  AssertResolvesFullDottedUnit(3, 5, FTargetUri, 'foo.bar.baz', FTargetPath, 2, 13);
+  AssertResolvesFullDottedUnit(3, 7, FTargetUri, 'foo.bar.baz', FTargetPath, 2, 13);
+  AssertResolvesFullDottedUnit(3, 9, FTargetUri, 'foo.bar.baz', FTargetPath, 2, 13);
+  AssertResolvesFullDottedUnit(3, 11, FTargetUri, 'foo.bar.baz', FTargetPath, 2, 13);
+
+  // Line 6: '  alpha.beta.gamma in ''alpha.beta.gamma.pas'';'
+  //          012345678901234567
+  // 'alpha.beta.gamma' spans columns 2..18; dots at 7 and 12.
+  AssertResolvesFullDottedUnit(6, 3, FImplTargetUri, 'alpha.beta.gamma', FImplTargetPath, 2, 18);
+  AssertResolvesFullDottedUnit(6, 7, FImplTargetUri, 'alpha.beta.gamma', FImplTargetPath, 2, 18);
+  AssertResolvesFullDottedUnit(6, 9, FImplTargetUri, 'alpha.beta.gamma', FImplTargetPath, 2, 18);
+  AssertResolvesFullDottedUnit(6, 12, FImplTargetUri, 'alpha.beta.gamma', FImplTargetPath, 2, 18);
+  AssertResolvesFullDottedUnit(6, 15, FImplTargetUri, 'alpha.beta.gamma', FImplTargetPath, 2, 18);
+end;
+
+procedure TLspDottedUsesTests.TestDottedUsesWithInClauseAndUnresolvedOrPunctuation;
+begin
+  // Comma after foo.bar.baz (col 13)
+  AssertNoUsesResolutionAt(3, 13);
+  // Unresolved unit: first namespace ('missing' col 15), dot (col 22), middle ('dotted' col 24), clearname ('part' col 31), semicolon (col 34)
+  AssertNoUsesResolutionAt(3, 15);
+  AssertNoUsesResolutionAt(3, 22);
+  AssertNoUsesResolutionAt(3, 24);
+  AssertNoUsesResolutionAt(3, 31);
+  AssertNoUsesResolutionAt(3, 34);
+  // Space after alpha.beta.gamma (col 18), 'in' keyword (col 19), string filename (col 25), semicolon (col 44)
+  AssertNoUsesResolutionAt(6, 18);
+  AssertNoUsesResolutionAt(6, 19);
+  AssertNoUsesResolutionAt(6, 25);
+  AssertNoUsesResolutionAt(6, 44);
+end;
+
 initialization
   RegisterTest(TLspIndexTests);
   RegisterTest(TLspTypeHoverTests);
   RegisterTest(TLspDocCommentTests);
   RegisterTest(TLspInactiveRegionsTests);
   RegisterTest(TLspSignatureHelpTests);
+  RegisterTest(TLspDottedUsesTests);
 end.

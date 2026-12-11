@@ -143,9 +143,9 @@ type
     function BuildDocumentSymbols(const AUri, AFilePath: string): TLspDocumentSymbolArray;
     function SearchWorkspaceSymbols(const AQuery: string; AMaxResults: Integer = 100): TLspSymbolInformationArray;
     function ResolveDefinitions(const AUri, AFilePath: string; ADoc: TLspDocument;
-      const APos: TLspPosition): TLspLocationArray;
+      const APos: TLspPosition): TLspLocationLinkArray;
     function ResolveDeclarations(const AUri, AFilePath: string; ADoc: TLspDocument;
-      const APos: TLspPosition): TLspLocationArray;
+      const APos: TLspPosition): TLspLocationLinkArray;
     function ResolveHover(const AUri, AFilePath: string; ADoc: TLspDocument;
       const APos: TLspPosition): TLspHover;
     function ResolveCompletions(const AUri, AFilePath: string; ADoc: TLspDocument;
@@ -822,7 +822,14 @@ begin
     EndPosAdj := AStartCleanPos;
 
   if (not ATool.CleanPosToCaret(EndPosAdj, EndCaret)) or (EndCaret.Code <> ABuf) then
-    EndCaret := StartCaret;
+  begin
+    if (EndPosAdj > AStartCleanPos) and
+       ATool.CleanPosToCaret(EndPosAdj - 1, EndCaret) and
+       (EndCaret.Code = ABuf) then
+      Inc(EndCaret.X)
+    else
+      EndCaret := StartCaret;
+  end;
 
   if (StartCaret.Y >= 1) and (StartCaret.Y - 1 < ABuf.LineCount) then
     StartLineStr := ABuf.GetLine(StartCaret.Y - 1, False)
@@ -3034,13 +3041,138 @@ begin
   end;
 end;
 
+type
+  TUsesUnitMatch = record
+    UnitName: string;
+    InFilename: string;
+    HasOriginRange: Boolean;
+    OriginRange: TLspRange;
+  end;
+
+function FindUsesUnitAtPos(Buf: TCodeBuffer; X, Y: Integer;
+  out InUsesSection: Boolean; out Match: TUsesUnitMatch): Boolean;
+var
+  Tool: TCodeTool;
+  Caret: TCodeXYPosition;
+  CleanPos, NameStartPos, NameEndPos, CommentStart, CommentEnd: Integer;
+  Node, UseUnitNode, PartNode: TCodeTreeNode;
+begin
+  InUsesSection := False;
+  Match := Default(TUsesUnitMatch);
+  Result := False;
+  if Buf = nil then
+    Exit;
+
+  CodeToolBoss.ClearError;
+  Tool := nil;
+  CodeToolBoss.Explore(Buf, Tool, False, False);
+  if (Tool = nil) or (Tool.Tree = nil) or (Tool.Tree.Root = nil) then
+    Exit;
+
+  Caret.Code := Buf;
+  Caret.X := X;
+  Caret.Y := Y;
+  if Tool.CaretToCleanPos(Caret, CleanPos) <> 0 then
+    Exit;
+
+  Node := Tool.FindDeepestNodeAtPos(CleanPos, False);
+  if Node = nil then
+    Exit;
+
+  if Node.Desc in [ctnUsesSection, ctnContainsSection, ctnUseUnit, ctnUseUnitNamespace, ctnUseUnitClearName] then
+    InUsesSection := True;
+
+  if (Node.Desc in [ctnUseUnitNamespace, ctnUseUnitClearName]) and
+     (Node.Parent <> nil) and (Node.Parent.Desc = ctnUseUnit) then
+    UseUnitNode := Node.Parent
+  else if Node.Desc = ctnUseUnit then
+    UseUnitNode := Node
+  else
+    Exit;
+
+  NameStartPos := 0;
+  NameEndPos := 0;
+  PartNode := UseUnitNode.FirstChild;
+  while PartNode <> nil do
+  begin
+    if PartNode.Desc in [ctnUseUnitNamespace, ctnUseUnitClearName] then
+    begin
+      if NameStartPos = 0 then
+        NameStartPos := PartNode.StartPos;
+      NameEndPos := PartNode.EndPos;
+    end;
+    PartNode := PartNode.NextBrother;
+  end;
+
+  if (NameStartPos < 1) or (NameEndPos <= NameStartPos) then
+    Exit;
+  if (CleanPos < NameStartPos) or (CleanPos >= NameEndPos) then
+    Exit;
+  if Tool.CleanPosIsInComment(CleanPos, NameStartPos, CommentStart, CommentEnd) then
+    Exit;
+  if (Node.Desc = ctnUseUnit) and
+     ((CleanPos > Length(Tool.Src)) or (Tool.Src[CleanPos] <> '.')) then
+    Exit;
+
+  Match.UnitName := Tool.ExtractUsedUnitName(UseUnitNode, @Match.InFilename);
+  if Trim(Match.UnitName) = '' then
+    Exit;
+
+  Match.HasOriginRange := CleanPosSpanToLspRange(Tool, Buf, NameStartPos, NameEndPos, Match.OriginRange);
+  Result := True;
+end;
+
+function ResolveUsesUnitBuffer(Index: TNikSymbolIndex; Buf: TCodeBuffer;
+  const TargetUnitName, InFilename: string): TCodeBuffer;
+var
+  IdxFile: TPasIndexedFile;
+  CandidatePath, TrimmedIn: string;
+begin
+  Result := nil;
+  if (Buf = nil) or (Trim(TargetUnitName) = '') then
+    Exit;
+
+  CodeToolBoss.ClearError;
+  Result := CodeToolBoss.FindUnitSource(Buf, TargetUnitName, InFilename);
+  TrimmedIn := Trim(InFilename);
+  if (Result = nil) and (TrimmedIn <> '') then
+  begin
+    CandidatePath := ResolveRelativePath(ExtractFileDir(Buf.Filename), NormalizeNativeSeparators(TrimmedIn));
+    if FileExists(CandidatePath) then
+      Result := ObtainCodeBuffer(CandidatePath, True);
+  end
+  else if (Result = nil) and (TrimmedIn = '') and (Index <> nil) then
+  begin
+    IdxFile := Index.FindFileByModuleName(LowerCase(TargetUnitName));
+    if IdxFile <> nil then
+      Result := ObtainCodeBuffer(IdxFile.FilePath, True);
+  end;
+
+  if (Result <> nil) and Result.IsDeleted then
+    Result := nil;
+end;
+
+function MakeUsesLocationLink(const Match: TUsesUnitMatch; TargetBuf: TCodeBuffer): TLspLocationLink;
+var
+  TargetRange: TLspRange;
+begin
+  TargetRange := CodeXYIdentifierRange(TargetBuf, 1, 1);
+  if Match.HasOriginRange then
+    Result := TLspLocationLink.CreateWithOrigin(
+      Match.OriginRange, FilePathToUri(TargetBuf.Filename), TargetRange, TargetRange)
+  else
+    Result := TLspLocationLink.Create(FilePathToUri(TargetBuf.Filename), TargetRange, TargetRange);
+end;
+
 function TNikSymbolIndex.ResolveDefinitions(const AUri, AFilePath: string;
-  ADoc: TLspDocument; const APos: TLspPosition): TLspLocationArray;
+  ADoc: TLspDocument; const APos: TLspPosition): TLspLocationLinkArray;
 var
   ExpPath: string;
   Buf, DeclBuf, BodyBuf: TCodeBuffer;
   X, Y, DeclX, DeclY, DeclTop, BodyX, BodyY, BodyTop, BlockTop, BlockBot: Integer;
-  Revertable: Boolean;
+  Revertable, InUsesSection: Boolean;
+  UsesMatch: TUsesUnitMatch;
+  TargetRange: TLspRange;
 begin
   Result := nil;
   EnsureCodeToolsBaseInitialized;
@@ -3051,6 +3183,19 @@ begin
 
   Buf := ObtainCodeBuffer(ExpPath, True);
   if not LspPosToCodeXY(Buf, ADoc, APos, X, Y) then
+    Exit;
+
+  if FindUsesUnitAtPos(Buf, X, Y, InUsesSection, UsesMatch) then
+  begin
+    DeclBuf := ResolveUsesUnitBuffer(Self, Buf, UsesMatch.UnitName, UsesMatch.InFilename);
+    if DeclBuf <> nil then
+    begin
+      SetLength(Result, 1);
+      Result[0] := MakeUsesLocationLink(UsesMatch, DeclBuf);
+    end;
+    Exit;
+  end
+  else if InUsesSection then
     Exit;
 
   CodeToolBoss.ClearError;
@@ -3065,20 +3210,18 @@ begin
       if CodeToolBoss.JumpToMethod(DeclBuf, DeclX, DeclY, BodyBuf, BodyX, BodyY, BodyTop,
            BlockTop, BlockBot, Revertable) and (BodyBuf <> nil) then
       begin
+        TargetRange := CodeXYIdentifierRange(BodyBuf, BodyX, BodyY);
         SetLength(Result, 1);
-        Result[0] := TLspLocation.Create(
-          FilePathToUri(BodyBuf.Filename),
-          CodeXYIdentifierRange(BodyBuf, BodyX, BodyY)
-        );
+        Result[0] := TLspLocationLink.Create(
+          FilePathToUri(BodyBuf.Filename), TargetRange, TargetRange);
         Exit;
       end;
     end;
 
+    TargetRange := CodeXYIdentifierRange(DeclBuf, DeclX, DeclY);
     SetLength(Result, 1);
-    Result[0] := TLspLocation.Create(
-      FilePathToUri(DeclBuf.Filename),
-      CodeXYIdentifierRange(DeclBuf, DeclX, DeclY)
-    );
+    Result[0] := TLspLocationLink.Create(
+      FilePathToUri(DeclBuf.Filename), TargetRange, TargetRange);
     Exit;
   end;
 
@@ -3088,21 +3231,22 @@ begin
   if CodeToolBoss.JumpToMethod(Buf, X, Y, BodyBuf, BodyX, BodyY, BodyTop,
        BlockTop, BlockBot, Revertable) and (BodyBuf <> nil) then
   begin
+    TargetRange := CodeXYIdentifierRange(BodyBuf, BodyX, BodyY);
     SetLength(Result, 1);
-    Result[0] := TLspLocation.Create(
-      FilePathToUri(BodyBuf.Filename),
-      CodeXYIdentifierRange(BodyBuf, BodyX, BodyY)
-    );
+    Result[0] := TLspLocationLink.Create(
+      FilePathToUri(BodyBuf.Filename), TargetRange, TargetRange);
   end;
 end;
 
 function TNikSymbolIndex.ResolveDeclarations(const AUri, AFilePath: string;
-  ADoc: TLspDocument; const APos: TLspPosition): TLspLocationArray;
+  ADoc: TLspDocument; const APos: TLspPosition): TLspLocationLinkArray;
 var
   ExpPath: string;
   Buf, DeclBuf, JumpBuf: TCodeBuffer;
   X, Y, DeclX, DeclY, DeclTop, JumpX, JumpY, JumpTop, BlockTop, BlockBot: Integer;
-  Revertable: Boolean;
+  Revertable, InUsesSection: Boolean;
+  UsesMatch: TUsesUnitMatch;
+  TargetRange: TLspRange;
 begin
   Result := nil;
   EnsureCodeToolsBaseInitialized;
@@ -3115,16 +3259,28 @@ begin
   if not LspPosToCodeXY(Buf, ADoc, APos, X, Y) then
     Exit;
 
+  if FindUsesUnitAtPos(Buf, X, Y, InUsesSection, UsesMatch) then
+  begin
+    DeclBuf := ResolveUsesUnitBuffer(Self, Buf, UsesMatch.UnitName, UsesMatch.InFilename);
+    if DeclBuf <> nil then
+    begin
+      SetLength(Result, 1);
+      Result[0] := MakeUsesLocationLink(UsesMatch, DeclBuf);
+    end;
+    Exit;
+  end
+  else if InUsesSection then
+    Exit;
+
   CodeToolBoss.ClearError;
   DeclBuf := nil;
   if CodeToolBoss.FindMainDeclaration(Buf, X, Y, DeclBuf, DeclX, DeclY, DeclTop) and
      (DeclBuf <> nil) then
   begin
+    TargetRange := CodeXYIdentifierRange(DeclBuf, DeclX, DeclY);
     SetLength(Result, 1);
-    Result[0] := TLspLocation.Create(
-      FilePathToUri(DeclBuf.Filename),
-      CodeXYIdentifierRange(DeclBuf, DeclX, DeclY)
-    );
+    Result[0] := TLspLocationLink.Create(
+      FilePathToUri(DeclBuf.Filename), TargetRange, TargetRange);
     Exit;
   end;
 
@@ -3135,11 +3291,10 @@ begin
        BlockTop, BlockBot, Revertable) and (JumpBuf <> nil) and
      ((JumpBuf <> Buf) or (JumpY < Y)) then
   begin
+    TargetRange := CodeXYIdentifierRange(JumpBuf, JumpX, JumpY);
     SetLength(Result, 1);
-    Result[0] := TLspLocation.Create(
-      FilePathToUri(JumpBuf.Filename),
-      CodeXYIdentifierRange(JumpBuf, JumpX, JumpY)
-    );
+    Result[0] := TLspLocationLink.Create(
+      FilePathToUri(JumpBuf.Filename), TargetRange, TargetRange);
   end;
 end;
 
@@ -3234,8 +3389,9 @@ var
   X, Y, DeclX, DeclY, DeclTop, TargetByte, StartByte, EndByteExcl: Integer;
   StartY, StartX, EndY, EndX, StartCol, EndCol: Integer;
   WordRange: TLspRange;
-  HasWordRange, NestedComments: Boolean;
+  HasWordRange, NestedComments, InUsesSection: Boolean;
   DeclTool: TCodeTool;
+  UsesMatch: TUsesUnitMatch;
 begin
   Result := Default(TLspHover);
   EnsureCodeToolsBaseInitialized;
@@ -3286,6 +3442,24 @@ begin
       Exit;
     end;
   end;
+
+  if FindUsesUnitAtPos(Buf, X, Y, InUsesSection, UsesMatch) then
+  begin
+    DeclBuf := ResolveUsesUnitBuffer(Self, Buf, UsesMatch.UnitName, UsesMatch.InFilename);
+    if DeclBuf = nil then
+      Exit;
+    ModUnitName := CodeToolBoss.GetSourceName(DeclBuf, False);
+    if ModUnitName = '' then
+      ModUnitName := ChangeFileExt(ExtractFileName(DeclBuf.Filename), '');
+    Result.HasValue := True;
+    Result.HasRange := UsesMatch.HasOriginRange;
+    Result.Range    := UsesMatch.OriginRange;
+    Result.Markdown := '```pascal' + #10 + 'unit ' + ModUnitName + ';' + #10 + '```' +
+      #10#10 + '`' + DeclBuf.Filename + '`';
+    Exit;
+  end
+  else if InUsesSection then
+    Exit;
 
   HasWordRange := False;
   if (ADoc <> nil) and ADoc.ExtractIdentifierAt(APos, Ident, WordRange) then

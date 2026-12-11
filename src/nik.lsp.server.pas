@@ -138,7 +138,7 @@ type
       shown again without it, and the documents that use it are checked again. }
     procedure ForgetClosedDocument(const AUri, AFilePath: string);
     { Locations point to a document open in the editor with the URI the editor gave it. }
-    procedure UseOpenDocumentUris(var Locations: TLspLocationArray);
+    procedure UseOpenDocumentUris(var Links: TLspLocationLinkArray);
 
     procedure ResolveExtraTestDefines(const FilePath: string;
       out ExtraDefines, ExtraUndefines: TStringArray);
@@ -167,9 +167,9 @@ type
     function DoDocumentSymbol(const AUri: string; ADoc: TLspDocument): TLspDocumentSymbolArray; override;
     function DoWorkspaceSymbol(const AQuery: string): TLspSymbolInformationArray; override;
     function DoDefinition(const AUri: string; ADoc: TLspDocument;
-      const APos: TLspPosition): TLspLocationArray; override;
+      const APos: TLspPosition): TLspLocationLinkArray; override;
     function DoDeclaration(const AUri: string; ADoc: TLspDocument;
-      const APos: TLspPosition): TLspLocationArray; override;
+      const APos: TLspPosition): TLspLocationLinkArray; override;
     function DoHover(const AUri: string; ADoc: TLspDocument;
       const APos: TLspPosition): TLspHover; override;
     function DoCompletion(const AUri: string; ADoc: TLspDocument;
@@ -212,10 +212,10 @@ type
     { Doc is nil when the editor has the document not open. }
     function DocumentSymbols(const Uri, FilePath: string; Doc: TLspDocument): TLspDocumentSymbolArray; virtual;
     function Definitions(const Uri, FilePath: string; Doc: TLspDocument;
-      const Position: TLspPosition): TLspLocationArray; virtual;
+      const Position: TLspPosition): TLspLocationLinkArray; virtual;
     { Definitions, for a handler that does not tell declarations apart. }
     function Declarations(const Uri, FilePath: string; Doc: TLspDocument;
-      const Position: TLspPosition): TLspLocationArray; virtual;
+      const Position: TLspPosition): TLspLocationLinkArray; virtual;
     function Hover(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition): TLspHover; virtual;
     function Completions(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition;
       const TriggerChar: string): TLspCompletionList; virtual;
@@ -249,7 +249,7 @@ type
     procedure DidClose(const Uri, FilePath: string); override;
     function DocumentSymbols(const Uri, FilePath: string; Doc: TLspDocument): TLspDocumentSymbolArray; override;
     function Definitions(const Uri, FilePath: string; Doc: TLspDocument;
-      const Position: TLspPosition): TLspLocationArray; override;
+      const Position: TLspPosition): TLspLocationLinkArray; override;
     function Hover(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition): TLspHover; override;
     function Completions(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition;
       const TriggerChar: string): TLspCompletionList; override;
@@ -276,9 +276,9 @@ type
     procedure WorkspaceReloaded(Doc: TLspDocument); override;
     function DocumentSymbols(const Uri, FilePath: string; Doc: TLspDocument): TLspDocumentSymbolArray; override;
     function Definitions(const Uri, FilePath: string; Doc: TLspDocument;
-      const Position: TLspPosition): TLspLocationArray; override;
+      const Position: TLspPosition): TLspLocationLinkArray; override;
     function Declarations(const Uri, FilePath: string; Doc: TLspDocument;
-      const Position: TLspPosition): TLspLocationArray; override;
+      const Position: TLspPosition): TLspLocationLinkArray; override;
     function Hover(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition): TLspHover; override;
     function Completions(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition;
       const TriggerChar: string): TLspCompletionList; override;
@@ -1779,21 +1779,21 @@ begin
   Result := FIndex.SearchWorkspaceSymbols(AQuery);
 end;
 
-procedure TNikPascalLspServer.UseOpenDocumentUris(var Locations: TLspLocationArray);
+procedure TNikPascalLspServer.UseOpenDocumentUris(var Links: TLspLocationLinkArray);
 var
   I: Integer;
   OpenDoc: TLspDocument;
 begin
-  for I := 0 to High(Locations) do
+  for I := 0 to High(Links) do
   begin
-    OpenDoc := Documents.FindDocument(Locations[I].Uri);
+    OpenDoc := Documents.FindDocument(Links[I].TargetUri);
     if OpenDoc <> nil then
-      Locations[I].Uri := OpenDoc.Uri;
+      Links[I].TargetUri := OpenDoc.Uri;
   end;
 end;
 
 function TNikPascalLspServer.DoDefinition(const AUri: string; ADoc: TLspDocument;
-  const APos: TLspPosition): TLspLocationArray;
+  const APos: TLspPosition): TLspLocationLinkArray;
 var
   DocPath: string;
 begin
@@ -1803,7 +1803,7 @@ begin
 end;
 
 function TNikPascalLspServer.DoDeclaration(const AUri: string; ADoc: TLspDocument;
-  const APos: TLspPosition): TLspLocationArray;
+  const APos: TLspPosition): TLspLocationLinkArray;
 var
   DocPath: string;
 begin
@@ -1915,13 +1915,13 @@ begin
 end;
 
 function TDocumentHandler.Definitions(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition): TLspLocationArray;
+  const Position: TLspPosition): TLspLocationLinkArray;
 begin
   Result := nil;
 end;
 
 function TDocumentHandler.Declarations(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition): TLspLocationArray;
+  const Position: TLspPosition): TLspLocationLinkArray;
 begin
   Result := Definitions(Uri, FilePath, Doc, Position);
 end;
@@ -2026,7 +2026,7 @@ begin
 end;
 
 function TManifestHandler.Definitions(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition): TLspLocationArray;
+  const Position: TLspPosition): TLspLocationLinkArray;
 var
   Source, Temp: TLspDocument;
 begin
@@ -2034,7 +2034,7 @@ begin
   Source := OpenOrDiskDocument(Uri, FilePath, Doc, Temp);
   try
     if Source <> nil then
-      Result := ResolveManifestDefinitions(FilePath, Source, Position);
+      Result := LocationsToLocationLinks(ResolveManifestDefinitions(FilePath, Source, Position));
   finally
     Temp.Free;
   end;
@@ -2185,14 +2185,14 @@ begin
 end;
 
 function TPascalHandler.Definitions(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition): TLspLocationArray;
+  const Position: TLspPosition): TLspLocationLinkArray;
 begin
   FServer.EnsureIndexedDoc(Uri, Doc);
   Result := FServer.FIndex.ResolveDefinitions(Uri, FilePath, Doc, Position);
 end;
 
 function TPascalHandler.Declarations(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition): TLspLocationArray;
+  const Position: TLspPosition): TLspLocationLinkArray;
 begin
   FServer.EnsureIndexedDoc(Uri, Doc);
   Result := FServer.FIndex.ResolveDeclarations(Uri, FilePath, Doc, Position);

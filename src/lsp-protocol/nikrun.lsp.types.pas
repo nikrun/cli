@@ -64,6 +64,19 @@ type
   end;
   TLspLocationArray = array of TLspLocation;
 
+  TLspLocationLink = record
+    HasOriginSelectionRange: Boolean;
+    OriginSelectionRange: TLspRange;
+    TargetUri: string;
+    TargetRange: TLspRange;
+    TargetSelectionRange: TLspRange;
+    class function Create(const Uri: string; const FullRange, SelRange: TLspRange): TLspLocationLink; static;
+    class function CreateWithOrigin(const OriginRange: TLspRange; const Uri: string;
+      const FullRange, SelRange: TLspRange): TLspLocationLink; static;
+    class function FromLocation(const Loc: TLspLocation): TLspLocationLink; static;
+  end;
+  TLspLocationLinkArray = array of TLspLocationLink;
+
   TLspTextEdit = record
     Range: TLspRange;
     NewText: string;
@@ -340,6 +353,8 @@ type
     InitializationOptionsJson: string;
     SemanticTokensRefreshSupport: Boolean;
     InlayHintRefreshSupport: Boolean;
+    DefinitionLinkSupport: Boolean;
+    DeclarationLinkSupport: Boolean;
   end;
 
   TLspFileChangeType = (
@@ -366,6 +381,10 @@ function JsonToRange(AObj: TJSONObject): TLspRange;
 
 function LocationToJson(const ALoc: TLspLocation): TJSONObject;
 function LocationsToJson(const ALocs: TLspLocationArray): TJSONArray;
+function LocationsToLocationLinks(const Locs: TLspLocationArray): TLspLocationLinkArray;
+function LocationLinkToJson(const Link: TLspLocationLink): TJSONObject;
+function LocationLinksToJson(const Links: TLspLocationLinkArray): TJSONArray;
+function LocationLinksToLocationsJson(const Links: TLspLocationLinkArray): TJSONArray;
 
 function TextEditToJson(const AEdit: TLspTextEdit): TJSONObject;
 function DiagnosticToJson(const ADiag: TLspDiagnostic): TJSONObject;
@@ -422,6 +441,30 @@ class function TLspLocation.Create(const AUri: string; const ARange: TLspRange):
 begin
   Result.Uri := AUri;
   Result.Range := ARange;
+end;
+
+class function TLspLocationLink.Create(const Uri: string; const FullRange, SelRange: TLspRange): TLspLocationLink;
+begin
+  Result.HasOriginSelectionRange := False;
+  Result.OriginSelectionRange := TLspRange.SingleLine(0, 0, 0);
+  Result.TargetUri := Uri;
+  Result.TargetRange := FullRange;
+  Result.TargetSelectionRange := SelRange;
+end;
+
+class function TLspLocationLink.CreateWithOrigin(const OriginRange: TLspRange; const Uri: string;
+  const FullRange, SelRange: TLspRange): TLspLocationLink;
+begin
+  Result.HasOriginSelectionRange := True;
+  Result.OriginSelectionRange := OriginRange;
+  Result.TargetUri := Uri;
+  Result.TargetRange := FullRange;
+  Result.TargetSelectionRange := SelRange;
+end;
+
+class function TLspLocationLink.FromLocation(const Loc: TLspLocation): TLspLocationLink;
+begin
+  Result := TLspLocationLink.Create(Loc.Uri, Loc.Range, Loc.Range);
 end;
 
 class function TLspTextEdit.Create(const ARange: TLspRange; const ANewText: string): TLspTextEdit;
@@ -531,6 +574,44 @@ begin
   Result := TJSONArray.Create;
   for I := 0 to High(ALocs) do
     Result.Add(LocationToJson(ALocs[I]));
+end;
+
+function LocationsToLocationLinks(const Locs: TLspLocationArray): TLspLocationLinkArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(Locs));
+  for I := 0 to High(Locs) do
+    Result[I] := TLspLocationLink.FromLocation(Locs[I]);
+end;
+
+function LocationLinkToJson(const Link: TLspLocationLink): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  if Link.HasOriginSelectionRange then
+    Result.Add('originSelectionRange', RangeToJson(Link.OriginSelectionRange));
+  Result.Add('targetUri', Link.TargetUri);
+  Result.Add('targetRange', RangeToJson(Link.TargetRange));
+  Result.Add('targetSelectionRange', RangeToJson(Link.TargetSelectionRange));
+end;
+
+function LocationLinksToJson(const Links: TLspLocationLinkArray): TJSONArray;
+var
+  I: Integer;
+begin
+  Result := TJSONArray.Create;
+  for I := 0 to High(Links) do
+    Result.Add(LocationLinkToJson(Links[I]));
+end;
+
+function LocationLinksToLocationsJson(const Links: TLspLocationLinkArray): TJSONArray;
+var
+  I: Integer;
+begin
+  Result := TJSONArray.Create;
+  for I := 0 to High(Links) do
+    Result.Add(LocationToJson(TLspLocation.Create(Links[I].TargetUri, Links[I].TargetSelectionRange)));
 end;
 
 function TextEditToJson(const AEdit: TLspTextEdit): TJSONObject;
@@ -931,6 +1012,9 @@ begin
   SemTokObj := JsonGetObj(WorkspaceObj, 'semanticTokens');
   Result.SemanticTokensRefreshSupport := JsonGetBool(SemTokObj, 'refreshSupport', False);
   Result.InlayHintRefreshSupport := JsonGetBool(JsonGetObj(WorkspaceObj, 'inlayHint'), 'refreshSupport', False);
+  ClientObj := JsonGetObj(CapsObj, 'textDocument');
+  Result.DefinitionLinkSupport := JsonGetBool(JsonGetObj(ClientObj, 'definition'), 'linkSupport', False);
+  Result.DeclarationLinkSupport := JsonGetBool(JsonGetObj(ClientObj, 'declaration'), 'linkSupport', False);
 end;
 
 function JsonToContentChanges(AArr: TJSONArray): TLspContentChangeArray;
