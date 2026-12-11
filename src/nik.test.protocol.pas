@@ -603,14 +603,9 @@ begin
       if Proc.Running then
         Sleep(5);
     end;
-    repeat
-      BytesRead := Proc.Output.Read(Buf[0], SizeOf(Buf));
-      if BytesRead > 0 then
-      begin
-        SetString(Chunk, PChar(@Buf[0]), BytesRead);
-        AParser.Feed(string(Chunk));
-      end;
-    until BytesRead <= 0;
+    // All the runner wrote has been read. Processes the tests left running end here: reading until the
+    // pipe closes would wait for them, since they inherited it
+    FreeAndNil(Guard);
 
     Result := ProcessExitCode(Proc);
     AParser.Finish;

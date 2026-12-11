@@ -14,6 +14,7 @@ type
     FTempDir: string;
     procedure CaptureEvent(const Event: TTestEvent);
     function SampleUnits: TTestUnitInfoArray;
+    function WriteRunnerScript(const WindowsBody, UnixBody: string): string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -28,12 +29,27 @@ type
     procedure TestResolvesFailureLocationByUnitName;
     procedure TestFallsBackToTestMethodLocation;
     procedure TestKeepsTheFirstFailureAndAddsLaterOnesToTheOutput;
+    procedure TestRunnerLeavingAProcessBehindEndsWithTheRunner;
   end;
 
 implementation
 
 uses
+  {$IFDEF UNIX}BaseUnix,{$ENDIF}
   nik.paths, nik.fs, nik.testkit;
+
+{ A script that stands in for the test runner: a batch file on Windows, a shell script on Linux and macOS. }
+function TTestProtocolTests.WriteRunnerScript(const WindowsBody, UnixBody: string): string;
+begin
+  {$IFDEF WINDOWS}
+  Result := JoinPath(FTempDir, 'runner.cmd');
+  WriteFileTextUtf8(Result, '@echo off' + LineEnding + WindowsBody + LineEnding);
+  {$ELSE}
+  Result := JoinPath(FTempDir, 'runner.sh');
+  WriteFileTextUtf8(Result, '#!/bin/sh' + LineEnding + UnixBody + LineEnding);
+  fpChmod(Result, &755);
+  {$ENDIF}
+end;
 
 procedure TTestProtocolTests.SetUp;
 begin
@@ -304,6 +320,34 @@ begin
   finally
     Collector.Free;
   end;
+end;
+
+procedure TTestProtocolTests.TestRunnerLeavingAProcessBehindEndsWithTheRunner;
+var
+  Parser: TTestProtocolParser;
+  Script: string;
+  TimedOut: Boolean;
+  ExitCode: Integer;
+  StartTick, Elapsed: QWord;
+begin
+  // A test starts a process that outlives the runner and inherits its output: nik test ends with the
+  // runner instead of waiting for that process to close the pipe
+  Script := WriteRunnerScript('start /b ping -n 6 127.0.0.1 >nul' + LineEnding + 'echo runner done',
+    'sleep 5 &' + LineEnding + 'echo runner done');
+  Parser := TTestProtocolParser.Create(@CaptureEvent);
+  try
+    StartTick := GetTickCount64;
+    // Not FTempDir as working directory: a process still ending would keep TearDown from removing it
+    ExitCode := RunTestBinary(Script, GetTempDir(False), '', Parser, 0, TimedOut);
+    Elapsed := GetTickCount64 - StartTick;
+  finally
+    Parser.Free;
+  end;
+  AssertEquals(0, ExitCode);
+  AssertFalse('timed out', TimedOut);
+  AssertTrue('the runner output arrives', Length(FEvents) > 0);
+  AssertEquals('runner done', Trim(FEvents[0].Text));
+  AssertTrue(Format('nik test ended after %d ms', [Elapsed]), Elapsed < 3000);
 end;
 
 initialization
