@@ -24,8 +24,8 @@ type
     procedure WriteLogLine(const Message: string);
   end;
 
-  { A protocol server command. Execute checks --socket, opens the --log-file and the transport and hands
-    them to RunServer, which subclasses implement for their protocol. }
+  { A protocol server command. Execute checks --stdio and --socket, opens the --log-file and the transport
+    and hands them to RunServer, which subclasses implement for their protocol. }
   TProtocolServerCommand = class(TReportingCommand)
   protected
     { Creates and runs the server on Transport, which the server owns, and returns its exit code. LogFile
@@ -119,6 +119,8 @@ var
 begin
   LogFilePath := Context.FlagString('log-file');
   UseSocket := Context.FlagIsSet('socket');
+  if UseSocket and Context.FlagBool('stdio') then
+    raise ENikError.CreateWithCode('Options --stdio and --socket cannot be combined.', 2);
   SocketPort := 0;
   if UseSocket then
   begin

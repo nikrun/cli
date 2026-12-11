@@ -21,6 +21,7 @@ type
   published
     procedure TestFlags;
     procedure TestInvalidPortsAreRejected;
+    procedure TestStdioAndSocketAreRejectedTogether;
     procedure TestStdioWithoutLogFile;
     procedure TestTheLogFileIsHandedOver;
     procedure TestLogFileAppends;
@@ -130,6 +131,34 @@ begin
         'Invalid TCP port for --socket: ''' + Ports[I] + ''' (expected 1..65535).', Message);
       AssertFalse('no server for port ' + Ports[I], Probe.Called);
     end;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TProtocolServerCommandTests.TestStdioAndSocketAreRejectedTogether;
+var
+  Root: TCommand;
+  Probe: TProbeServerCommand;
+  Output, Message: string;
+  Code: Integer;
+begin
+  Root := NewTree(Probe);
+  try
+    Message := '';
+    Code := 0;
+    try
+      RunCommandArgs(Root, ['probe', '--stdio', '--socket=4711'], Output);
+    except
+      on E: ENikError do
+      begin
+        Message := E.Message;
+        Code := E.ExitCode;
+      end;
+    end;
+    AssertEquals('Options --stdio and --socket cannot be combined.', Message);
+    AssertEquals('a usage error', 2, Code);
+    AssertFalse('no server', Probe.Called);
   finally
     Root.Free;
   end;
