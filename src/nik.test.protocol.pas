@@ -11,6 +11,11 @@ interface
 uses
   SysUtils, Classes, nik.types, nik.test.discovery;
 
+const
+  { The most output nik test keeps of one test, and of the output outside tests; the rest is dropped with a
+    note. }
+  MaxKeptTestOutput = 1024 * 1024;
+
 type
   TTestEventKind = (tekStart, tekPass, tekFail, tekIgnore, tekOutput);
 
@@ -298,6 +303,9 @@ begin
 end;
 
 procedure TTestProtocolParser.Feed(const AChunk: string);
+const
+  // Output without a line end is passed on once this much has piled up
+  MaxPendingLine = 64 * 1024;
 var
   P: Integer;
   Line: string;
@@ -311,6 +319,11 @@ begin
     Delete(FBuffer, 1, P);
     HandleLine(Line);
   until False;
+  if (Length(FBuffer) >= MaxPendingLine) and (not FInHeapReport) then
+  begin
+    EmitOutput(FBuffer);
+    FBuffer := '';
+  end;
 end;
 
 procedure TTestProtocolParser.Finish;
@@ -320,6 +333,28 @@ begin
     HandleLine(FBuffer);
     FBuffer := '';
   end;
+end;
+
+{ Appends Text to Target until Target holds MaxKeptTestOutput bytes, then a note that the rest is not
+  kept; later output is dropped. The cut does not split a UTF-8 sequence. }
+procedure AppendKeptOutput(var Target: string; const Text: string);
+var
+  Room: Integer;
+begin
+  if Length(Target) >= MaxKeptTestOutput then
+    Exit;
+  Room := MaxKeptTestOutput - Length(Target);
+  if Length(Text) <= Room then
+  begin
+    Target := Target + Text;
+    Exit;
+  end;
+  while (Room > 0) and ((Ord(Text[Room + 1]) and $C0) = $80) do
+    Dec(Room);
+  Target := Target + Copy(Text, 1, Room) + LineEnding +
+    Format('nik: further output not kept (more than %d MiB).', [MaxKeptTestOutput div (1024 * 1024)]) +
+    LineEnding;
+  // The note is longer than the at most three bytes cut back above: Target is now over the limit
 end;
 
 { TTestRunCollector }
@@ -415,9 +450,9 @@ begin
   begin
     Idx := IndexOfId(AEvent.Id);
     if (AEvent.Id <> '') and (Idx >= 0) then
-      FItems[Idx].Output := FItems[Idx].Output + AEvent.Text
+      AppendKeptOutput(FItems[Idx].Output, AEvent.Text)
     else
-      FRunnerOutput := FRunnerOutput + AEvent.Text;
+      AppendKeptOutput(FRunnerOutput, AEvent.Text);
     Exit;
   end;
 
@@ -442,7 +477,7 @@ begin
         // The first failure stays the test's failure and status; later ones only go to its output
         if FItems[Idx].Status in [tstFailed, tstError] then
         begin
-          FItems[Idx].Output := FItems[Idx].Output + FurtherFailureText(AEvent);
+          AppendKeptOutput(FItems[Idx].Output, FurtherFailureText(AEvent));
           Exit;
         end;
         FItems[Idx].DurationMs := AEvent.DurationMs;
@@ -583,16 +618,17 @@ begin
 
     while Proc.Running or (Proc.Output.NumBytesAvailable > 0) do
     begin
-      while Proc.Output.NumBytesAvailable > 0 do
-      begin
+      // One chunk per round: a runner that writes faster than the output is handled still meets the
+      // timeout below
+      BytesRead := 0;
+      if Proc.Output.NumBytesAvailable > 0 then
         BytesRead := Proc.Output.Read(Buf[0], SizeOf(Buf));
-        if BytesRead > 0 then
-        begin
-          SetString(Chunk, PChar(@Buf[0]), BytesRead);
-          AParser.Feed(string(Chunk));
-        end;
+      if BytesRead > 0 then
+      begin
+        SetString(Chunk, PChar(@Buf[0]), BytesRead);
+        AParser.Feed(string(Chunk));
       end;
-      if (TimeoutSeconds > 0) and Proc.Running and
+      if (TimeoutSeconds > 0) and (not TimedOut) and Proc.Running and
          (GetTickCount64 - StartTick >= QWord(TimeoutSeconds) * 1000) then
       begin
         TimedOut := True;
@@ -600,7 +636,7 @@ begin
         // Also ends processes the test started, which would otherwise keep the output pipe open
         FreeAndNil(Guard);
       end;
-      if Proc.Running then
+      if Proc.Running and (BytesRead <= 0) then
         Sleep(5);
     end;
     // All the runner wrote has been read. Processes the tests left running end here: reading until the

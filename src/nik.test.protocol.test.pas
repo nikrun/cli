@@ -15,6 +15,8 @@ type
     procedure CaptureEvent(const Event: TTestEvent);
     function SampleUnits: TTestUnitInfoArray;
     function WriteRunnerScript(const WindowsBody, UnixBody: string): string;
+    function WriteFloodScript(MiB: Integer): string;
+    procedure CaptureEventSlowly(const Event: TTestEvent);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -30,13 +32,16 @@ type
     procedure TestFallsBackToTestMethodLocation;
     procedure TestKeepsTheFirstFailureAndAddsLaterOnesToTheOutput;
     procedure TestRunnerLeavingAProcessBehindEndsWithTheRunner;
+    procedure TestTimeoutEndsARunnerThatWritesWithoutPause;
+    procedure TestCollectorKeepsOnlyTheStartOfEndlessOutput;
+    procedure TestLineWithoutEndIsPassedOnInParts;
   end;
 
 implementation
 
 uses
   {$IFDEF UNIX}BaseUnix,{$ENDIF}
-  nik.paths, nik.fs, nik.testkit;
+  Classes, nik.paths, nik.fs, nik.testkit;
 
 { A script that stands in for the test runner: a batch file on Windows, a shell script on Linux and macOS. }
 function TTestProtocolTests.WriteRunnerScript(const WindowsBody, UnixBody: string): string;
@@ -49,6 +54,35 @@ begin
   WriteFileTextUtf8(Result, '#!/bin/sh' + LineEnding + UnixBody + LineEnding);
   fpChmod(Result, &755);
   {$ENDIF}
+end;
+
+{ A runner that writes MiB mebibytes of 1 KiB lines as fast as it can. }
+function TTestProtocolTests.WriteFloodScript(MiB: Integer): string;
+{$IFDEF WINDOWS}
+var
+  Flood: TFileStream;
+  Line: string;
+  I: Integer;
+{$ENDIF}
+begin
+  {$IFDEF WINDOWS}
+  Line := StringOfChar('x', 1023) + #10;
+  Flood := TFileStream.Create(JoinPath(FTempDir, 'flood.txt'), fmCreate);
+  try
+    for I := 1 to MiB * 1024 do
+      Flood.WriteBuffer(Line[1], Length(Line));
+  finally
+    Flood.Free;
+  end;
+  Result := WriteRunnerScript('type "' + JoinPath(FTempDir, 'flood.txt') + '"', '');
+  {$ELSE}
+  Result := WriteRunnerScript('', Format('yes %s | head -c %d', [StringOfChar('x', 1023), MiB * 1024 * 1024]));
+  {$ENDIF}
+end;
+
+procedure TTestProtocolTests.CaptureEventSlowly(const Event: TTestEvent);
+begin
+  Sleep(2);
 end;
 
 procedure TTestProtocolTests.SetUp;
@@ -348,6 +382,74 @@ begin
   AssertTrue('the runner output arrives', Length(FEvents) > 0);
   AssertEquals('runner done', Trim(FEvents[0].Text));
   AssertTrue(Format('nik test ended after %d ms', [Elapsed]), Elapsed < 3000);
+end;
+
+procedure TTestProtocolTests.TestTimeoutEndsARunnerThatWritesWithoutPause;
+var
+  Parser: TTestProtocolParser;
+  Script: string;
+  TimedOut: Boolean;
+  StartTick, Elapsed: QWord;
+begin
+  // The runner writes faster than nik test takes its output (here: 2 ms per line, 8192 lines), so there is
+  // always output waiting: the timeout of 1 s still ends the run
+  Script := WriteFloodScript(8);
+  Parser := TTestProtocolParser.Create(@CaptureEventSlowly);
+  try
+    StartTick := GetTickCount64;
+    RunTestBinary(Script, GetTempDir(False), '', Parser, 1, TimedOut);
+    Elapsed := GetTickCount64 - StartTick;
+  finally
+    Parser.Free;
+  end;
+  AssertTrue(Format('timed out (run ended after %d ms)', [Elapsed]), TimedOut);
+  AssertTrue(Format('the run ended after %d ms', [Elapsed]), Elapsed < 6000);
+end;
+
+procedure TTestProtocolTests.TestCollectorKeepsOnlyTheStartOfEndlessOutput;
+var
+  Collector: TTestRunCollector;
+  Parser: TTestProtocolParser;
+  Script: string;
+  TimedOut: Boolean;
+begin
+  // 4 MiB of output outside any test: nik test keeps the first MiB and says that it dropped the rest
+  Script := WriteFloodScript(4);
+  Collector := TTestRunCollector.Create(nil);
+  Parser := TTestProtocolParser.Create(@Collector.OnEvent);
+  try
+    RunTestBinary(Script, GetTempDir(False), '', Parser, 0, TimedOut);
+    Parser.Finish;
+    AssertTrue(Format('kept %d bytes', [Length(Collector.RunnerOutput)]),
+      Length(Collector.RunnerOutput) <= MaxKeptTestOutput + 200);
+    AssertTrue('the first line is kept', Pos(StringOfChar('x', 1023), Collector.RunnerOutput) = 1);
+    AssertTrue('names the dropped output', Pos('output not kept', Collector.RunnerOutput) > 0);
+  finally
+    Parser.Free;
+    Collector.Free;
+  end;
+end;
+
+procedure TTestProtocolTests.TestLineWithoutEndIsPassedOnInParts;
+var
+  Parser: TTestProtocolParser;
+  Text: string;
+  I: Integer;
+begin
+  // Output without a line end does not pile up until the runner ends: it is passed on in parts
+  Parser := TTestProtocolParser.Create(@CaptureEvent);
+  try
+    for I := 1 to 100 do
+      Parser.Feed(StringOfChar('y', 4096));
+    AssertTrue('output arrived before the end', Length(FEvents) > 0);
+    Parser.Finish;
+  finally
+    Parser.Free;
+  end;
+  Text := '';
+  for I := 0 to High(FEvents) do
+    Text := Text + FEvents[I].Text;
+  AssertEquals('nothing is lost', StringOfChar('y', 409600), TrimRight(Text));
 end;
 
 initialization
