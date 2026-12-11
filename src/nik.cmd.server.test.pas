@@ -24,6 +24,7 @@ type
     procedure TestStdioWithoutLogFile;
     procedure TestTheLogFileIsHandedOver;
     procedure TestLogFileAppends;
+    procedure TestTwoServersShareALogFile;
   end;
 
 implementation
@@ -192,6 +193,36 @@ begin
   AssertTrue('time stamp first: ' + Text, (Length(Text) > 24) and (Text[5] = '-') and (Text[24] = ' '));
   AssertTrue('the first line stays', Pos(' first' + LineEnding, Text) > 0);
   AssertTrue('appended', Pos(' first' + LineEnding, Text) < Pos(' second' + LineEnding, Text));
+end;
+
+procedure TProtocolServerCommandTests.TestTwoServersShareALogFile;
+var
+  LogPath, Text: string;
+  First, Second: TServerLogFile;
+begin
+  // Two servers (two editor windows) write to the same log at the same time: every line is kept
+  LogPath := JoinPath(FDir, 'shared.log');
+  First := TServerLogFile.Create(LogPath);
+  try
+    Second := TServerLogFile.Create(LogPath);
+    try
+      First.WriteLogLine('first server, line 1');
+      Second.WriteLogLine('second server, line 1');
+      First.WriteLogLine('first server, line 2');
+      Second.WriteLogLine('second server, line 2');
+    finally
+      Second.Free;
+    end;
+  finally
+    First.Free;
+  end;
+  Text := ReadFileTextUtf8(LogPath);
+  AssertTrue(Text, Pos(' first server, line 1' + LineEnding, Text) > 0);
+  AssertTrue(Text, Pos(' second server, line 1' + LineEnding, Text) > 0);
+  AssertTrue(Text, Pos(' first server, line 2' + LineEnding, Text) > 0);
+  AssertTrue(Text, Pos(' second server, line 2' + LineEnding, Text) > 0);
+  AssertTrue('in the order written: ' + Text,
+    Pos('second server, line 1', Text) < Pos('first server, line 2', Text));
 end;
 
 initialization

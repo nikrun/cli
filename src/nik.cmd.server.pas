@@ -11,12 +11,14 @@ uses
   SysUtils, Classes, Pascaline.Cli.Command, nikrun.rpc.transport, nik.cmd;
 
 type
-  { Appends time-stamped lines to a trace log file. }
+  { Appends time-stamped lines to a trace log file. The file is opened for appending only, so servers that
+    share it (two editor windows) add their lines instead of writing over each other. }
   TServerLogFile = class
   private
-    FStream: TFileStream;
+    FHandle: THandle;
   public
-    { Opens Path for appending, creating the file and its directory when needed. }
+    { Opens Path for appending, creating the file and its directory when needed. Raises ENikError when the
+      file cannot be opened. }
     constructor Create(const Path: string);
     destructor Destroy; override;
     procedure WriteLogLine(const Message: string);
@@ -41,6 +43,7 @@ type
 implementation
 
 uses
+  {$IFDEF WINDOWS}Windows,{$ENDIF}{$IFDEF UNIX}BaseUnix,{$ENDIF}
   nik.types, nik.paths, nik.fs;
 
 { TServerLogFile }
@@ -48,24 +51,28 @@ uses
 constructor TServerLogFile.Create(const Path: string);
 var
   FullPath, DirPath: string;
-  Mode: Word;
 begin
   inherited Create;
+  FHandle := feInvalidHandle;
   FullPath := ExpandFileName(NormalizeNativeSeparators(Path));
   DirPath := ExtractFileDir(FullPath);
   if DirPath <> '' then
     EnsureDirExists(DirPath);
-  if FileExists(FullPath) then
-    Mode := fmOpenReadWrite or fmShareDenyNone
-  else
-    Mode := fmCreate or fmShareDenyNone;
-  FStream := TFileStream.Create(FullPath, Mode);
-  FStream.Seek(0, soEnd);
+  // Append mode: every write goes to the current end of the file, also when another process wrote last
+  {$IFDEF WINDOWS}
+  FHandle := CreateFileW(PWideChar(UnicodeString(FullPath)), FILE_APPEND_DATA or SYNCHRONIZE,
+    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+  {$ELSE}
+  FHandle := fpOpen(FullPath, O_WRONLY or O_CREAT or O_APPEND, &644);
+  {$ENDIF}
+  if FHandle = feInvalidHandle then
+    raise ENikError.CreateFmt('Cannot open the log file %s.', [FullPath]);
 end;
 
 destructor TServerLogFile.Destroy;
 begin
-  FreeAndNil(FStream);
+  if FHandle <> feInvalidHandle then
+    FileClose(FHandle);
   inherited Destroy;
 end;
 
@@ -73,10 +80,11 @@ procedure TServerLogFile.WriteLogLine(const Message: string);
 var
   Line: string;
 begin
-  if FStream = nil then
+  if FHandle = feInvalidHandle then
     Exit;
   Line := FormatDateTime('yyyy-mm-dd hh:nn:ss.zzz', Now) + ' ' + Message + LineEnding;
-  FStream.WriteBuffer(Line[1], Length(Line));
+  // One write per line, so the lines of two servers do not interleave
+  FileWrite(FHandle, Line[1], Length(Line));
 end;
 
 { TProtocolServerCommand }
