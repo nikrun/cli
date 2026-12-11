@@ -41,7 +41,8 @@ type
   end;
 
   { Starts the program; reads stdout and stderr while it runs, so a program that writes much never blocks
-    on a full pipe. }
+    on a full pipe. The program gets no input: reading stdin sees the end of the input at once. The run
+    ends with the program, even when a process it started outlives it and keeps the pipes open. }
   TSystemProcessRunner = class(TProcessRunner)
   public
     function Run(const Request: TProcessRequest): TProcessOutput; override;
@@ -126,19 +127,6 @@ begin
   end;
 end;
 
-{ Appends the rest of a pipe whose program has ended. }
-procedure DrainEndedPipe(Stream: TInputPipeStream; Target: TMemoryStream);
-var
-  Buf: array[0..8191] of Byte;
-  N: LongInt;
-begin
-  repeat
-    N := Stream.Read(Buf[0], SizeOf(Buf));
-    if N > 0 then
-      Target.WriteBuffer(Buf[0], N);
-  until N <= 0;
-end;
-
 function StreamText(Stream: TMemoryStream): string;
 var
   Raw: RawByteString;
@@ -180,6 +168,9 @@ begin
 
     if not Request.ShowOutput then
     begin
+      // Nothing is ever written to the program: a prompt on stdin sees the end of the input instead of
+      // waiting forever
+      Proc.CloseInput;
       while Proc.Running do
       begin
         ReadAny := DrainPipe(Proc.Output, OutMem);
@@ -188,8 +179,10 @@ begin
         if not ReadAny then
           Sleep(5);
       end;
-      DrainEndedPipe(Proc.Output, OutMem);
-      DrainEndedPipe(Proc.Stderr, ErrMem);
+      // All the program wrote is in the pipes now. A process it started may keep them open: reading until
+      // they close would wait for that process too
+      DrainPipe(Proc.Output, OutMem);
+      DrainPipe(Proc.Stderr, ErrMem);
     end;
 
     Result.ExitCode := ProcessExitCode(Proc);

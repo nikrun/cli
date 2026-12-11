@@ -22,6 +22,8 @@ type
     procedure TestWorkDirAndEnvironment;
     procedure TestMissingProgramNamesThePath;
     procedure TestFindProgram;
+    procedure TestProgramReadingInputSeesEndOfFile;
+    procedure TestProcessKeepingTheOutputOpenDoesNotDelayTheEnd;
   end;
 
   TProcessRunnerTests = class(TTestCase)
@@ -160,6 +162,44 @@ begin
   {$ELSE}
   AssertTrue('sh is in PATH', ProcessRunner.FindProgram('sh') <> '');
   {$ENDIF}
+end;
+
+procedure TSystemProcessRunnerTests.TestProgramReadingInputSeesEndOfFile;
+var
+  Ran: TProcessOutput;
+begin
+  // The child waits at most a few seconds for its input and says whether it saw the end of the input or
+  // still waits: a runner that left the input pipe open would make git or ssh wait for an answer forever
+  {$IFDEF WINDOWS}
+  Ran := ProcessRunner.Run(NewProcessRequest('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    '$b = New-Object byte[] 1; $t = [Console]::OpenStandardInput().ReadAsync($b, 0, 1); ' +
+    'if (-not $t.Wait(3000)) { $r = ''blocked'' } elseif ($t.Result -eq 0) { $r = ''eof'' } ' +
+    'else { $r = ''data'' }; [Console]::Out.WriteLine($r); [Console]::Out.Flush(); [Environment]::Exit(0)']));
+  {$ELSE}
+  Ran := ProcessRunner.Run(ShellRequest(
+    'exec 3<&0; (cat <&3 >/dev/null 2>&1; echo eof) & p=$!; sleep 2; ' +
+    'kill $p 2>/dev/null && echo blocked; wait'));
+  {$ENDIF}
+  AssertEquals(Ran.StdErr, 'eof', Trim(Ran.StdOut));
+end;
+
+procedure TSystemProcessRunnerTests.TestProcessKeepingTheOutputOpenDoesNotDelayTheEnd;
+var
+  Ran: TProcessOutput;
+  StartTick, Elapsed: QWord;
+begin
+  // The child starts a process that outlives it and inherits its output pipes: the runner ends with the
+  // child instead of waiting for that process to close the pipes
+  StartTick := GetTickCount64;
+  {$IFDEF WINDOWS}
+  Ran := ProcessRunner.Run(ShellRequest('start /b ping -n 6 127.0.0.1 >nul& echo started'));
+  {$ELSE}
+  Ran := ProcessRunner.Run(ShellRequest('sleep 5 & echo started'));
+  {$ENDIF}
+  Elapsed := GetTickCount64 - StartTick;
+  AssertEquals(0, Ran.ExitCode);
+  AssertEquals('started', Trim(Ran.StdOut));
+  AssertTrue(Format('the runner ended after %d ms', [Elapsed]), Elapsed < 3000);
 end;
 
 { TProcessRunnerTests }
