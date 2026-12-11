@@ -117,8 +117,13 @@ begin
     AssertTrue('Directive summary', FpcDirectiveInfo(Dir1).Summary <> '');
     if Dir1 < High(TFpcDirective) then
       for Dir2 := Succ(Dir1) to High(TFpcDirective) do
+      begin
         AssertFalse('Duplicate directive ' + FpcDirectiveInfo(Dir1).LongName,
           SameText(FpcDirectiveInfo(Dir1).LongName, FpcDirectiveInfo(Dir2).LongName));
+        if (FpcDirectiveInfo(Dir1).ShortName <> '') and (FpcDirectiveInfo(Dir2).ShortName <> '') then
+          AssertFalse('Duplicate directive shortName ' + FpcDirectiveInfo(Dir1).ShortName,
+            SameText(FpcDirectiveInfo(Dir1).ShortName, FpcDirectiveInfo(Dir2).ShortName));
+      end;
   end;
 end;
 
@@ -263,6 +268,8 @@ begin
   AssertEquals(Ord(ffCheckOverflow), Ord(Flag));
   AssertTrue(TryFindFpcFlagByDirective('WARN', Flag));
   AssertEquals(Ord(ffSuppressMessage), Ord(Flag));
+  AssertTrue(TryFindFpcFlagByDirective('STACKCHECKS', Flag));
+  AssertEquals(Ord(ffCheckStack), Ord(Flag));
   AssertFalse(TryFindFpcFlagByDirective('', Flag));
   AssertFalse(TryFindFpcFlagByDirective('NONEXISTENT', Flag));
 
@@ -274,6 +281,14 @@ begin
   AssertEquals(Ord(fdResource), Ord(Dir));
   AssertTrue(TryFindFpcDirectiveByName('include', Dir));
   AssertEquals(Ord(fdInclude), Ord(Dir));
+  AssertTrue(TryFindFpcDirectiveByName('elseif', Dir));
+  AssertEquals(Ord(fdElseIf), Ord(Dir));
+  AssertTrue(TryFindFpcDirectiveByName('scopedEnums', Dir));
+  AssertEquals(Ord(fdScopedEnums), Ord(Dir));
+  AssertTrue(TryFindFpcDirectiveByName('M', Dir));
+  AssertEquals(Ord(fdTypeInfo), Ord(Dir));
+  AssertTrue(TryFindFpcDirectiveByName('typeinfo', Dir));
+  AssertEquals(Ord(fdTypeInfo), Ord(Dir));
   AssertFalse(TryFindFpcDirectiveByName('', Dir));
 
   // Flag without a directive raises ENikError when formatted as directive toggle

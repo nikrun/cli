@@ -192,7 +192,8 @@ uses
   CodeToolManager, CodeToolsConfig, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, FindDeclarationTool, IdentCompletionTool,
   DefineTemplates, BasicCodeTools, LinkScanner, SourceChanger, ExprEval, SourceLog,
-  nik.types, nik.paths, nik.fs, nik.cache, nik.sdk.manifest, nik.sdk.manager, nik.fpc.catalog;
+  nik.types, nik.paths, nik.fs, nik.cache, nik.sdk.manifest, nik.sdk.manager, nik.fpc.catalog,
+  nik.lsp.directives;
 
 const
   NIK_WORKSPACE_TEMPLATE_NAME = 'NikrunWorkspace';
@@ -3228,10 +3229,12 @@ function TNikSymbolIndex.ResolveHover(const AUri, AFilePath: string;
   ADoc: TLspDocument; const APos: TLspPosition): TLspHover;
 var
   ExpPath, SmartHint, SigLine, DocComment, ModUnitName, Md, Ident: string;
+  StartLineStr, EndLineStr: string;
   Buf, DeclBuf: TCodeBuffer;
-  X, Y, DeclX, DeclY, DeclTop: Integer;
+  X, Y, DeclX, DeclY, DeclTop, TargetByte, StartByte, EndByteExcl: Integer;
+  StartY, StartX, EndY, EndX, StartCol, EndCol: Integer;
   WordRange: TLspRange;
-  HasWordRange: Boolean;
+  HasWordRange, NestedComments: Boolean;
   DeclTool: TCodeTool;
 begin
   Result := Default(TLspHover);
@@ -3244,6 +3247,45 @@ begin
   Buf := ObtainCodeBuffer(ExpPath, True);
   if not LspPosToCodeXY(Buf, ADoc, APos, X, Y) then
     Exit;
+
+  NestedComments := True;
+  if (Buf <> nil) and CodeToolBoss.InitCurCodeTool(Buf) and
+     (CodeToolBoss.CurCodeTool <> nil) and (CodeToolBoss.CurCodeTool.Scanner <> nil) then
+    NestedComments := CodeToolBoss.CurCodeTool.Scanner.NestedComments;
+
+  if ADoc <> nil then
+  begin
+    Result := ResolvePascalDirectiveHover(ADoc, APos, NestedComments);
+    if Result.HasValue then
+      Exit;
+  end
+  else if Buf <> nil then
+  begin
+    TargetByte := 0;
+    Buf.LineColToPosition(Y, X, TargetByte);
+    if (TargetByte > 0) and
+       TryResolvePascalDirectiveHoverAtByte(Buf.Source, TargetByte, NestedComments,
+         StartByte, EndByteExcl, Md) then
+    begin
+      Buf.AbsoluteToLineCol(StartByte, StartY, StartX);
+      Buf.AbsoluteToLineCol(EndByteExcl, EndY, EndX);
+      if (StartY >= 1) and (EndY >= 1) and (StartY - 1 < Buf.LineCount) and (EndY - 1 < Buf.LineCount) then
+      begin
+        StartLineStr := Buf.GetLine(StartY - 1, False);
+        EndLineStr := Buf.GetLine(EndY - 1, False);
+        StartCol := ByteIndexToUtf16Col(StartLineStr, StartX);
+        EndCol := ByteIndexToUtf16Col(EndLineStr, EndX);
+        Result.HasRange := True;
+        Result.Range := TLspRange.Create(
+          TLspPosition.Create(StartY - 1, StartCol),
+          TLspPosition.Create(EndY - 1, EndCol)
+        );
+      end;
+      Result.HasValue := True;
+      Result.Markdown := Md;
+      Exit;
+    end;
+  end;
 
   HasWordRange := False;
   if (ADoc <> nil) and ADoc.ExtractIdentifierAt(APos, Ident, WordRange) then

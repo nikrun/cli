@@ -209,9 +209,37 @@ type
     fdIfNDef,
     fdIf,
     fdElse,
+    fdElseIf,
+    fdIfOpt,
+    fdIfEnd,
     fdEndIf,
     fdPush,
-    fdPop
+    fdPop,
+    // Toggle switches
+    fdBoolEval,
+    fdWriteableConst,
+    fdTypeInfo,
+    fdTypedAddress,
+    fdVarStringChecks,
+    fdExtendedSyntax,
+    fdScopedEnums,
+    fdZeroBasedStrings,
+    fdMacro,
+    fdWarnings,
+    // Value & control directives
+    fdMinEnumSize,
+    fdPackEnum,
+    fdPackRecords,
+    fdAlign,
+    fdInterfaces,
+    fdLinkLib,
+    fdLink,
+    fdHint,
+    fdNote,
+    fdWarning,
+    fdError,
+    fdFatal,
+    fdMessage
   );
 
   TFpcDirectiveInfo = record
@@ -219,6 +247,8 @@ type
     ShortName: string;
     LongName: string;
     Summary: string;
+    OnDescription: string;
+    OffDescription: string;
   end;
 
 function FpcFlagInfo(Flag: TFpcFlag): TFpcFlagInfo;
@@ -770,7 +800,7 @@ const
       CliPrefix: '-Ct';
       ValuePlaceholder: '';
       DirectiveShort: 'S';
-      DirectiveLong: '';
+      DirectiveLong: 'STACKCHECKS';
       ManifestField: 'build.checks';
       Summary: 'Check for stack overflow on routine entry (`-Ct`).';
       OnDescription: 'Enable runtime stack overflow checking on routine entry.';
@@ -1276,73 +1306,307 @@ const
       Directive: fdMode;
       ShortName: '';
       LongName: 'MODE';
-      Summary: 'Set the Pascal syntax dialect for the current unit or program.'
+      Summary: 'Set the Pascal syntax dialect for the current unit or program.';
+      OnDescription: '';
+      OffDescription: ''
     ),
     (
       Directive: fdModeSwitch;
       ShortName: '';
       LongName: 'MODESWITCH';
-      Summary: 'Enable or disable an individual Free Pascal syntax feature switch.'
+      Summary: 'Enable or disable an individual Free Pascal syntax feature switch.';
+      OnDescription: '';
+      OffDescription: ''
     ),
     (
       Directive: fdCodePage;
       ShortName: '';
       LongName: 'CODEPAGE';
-      Summary: 'Specify the character encoding of string literals in the source file.'
+      Summary: 'Specify the character encoding of string literals in the source file.';
+      OnDescription: '';
+      OffDescription: ''
     ),
     (
       Directive: fdResource;
       ShortName: 'R';
       LongName: 'RESOURCE';
-      Summary: 'Link a compiled resource file (`.res`, `.lfm`) into the binary.'
+      Summary: 'Link a compiled resource file (`.res`, `.lfm`) into the binary.';
+      OnDescription: '';
+      OffDescription: ''
     ),
     (
       Directive: fdInclude;
       ShortName: 'I';
       LongName: 'INCLUDE';
-      Summary: 'Include a source fragment or compiler information macro (`%DATE%`, `%FPCVERSION%`).'
+      Summary: 'Include a source fragment or compiler information macro (`%DATE%`, `%FPCVERSION%`).';
+      OnDescription: '';
+      OffDescription: ''
     ),
     (
       Directive: fdIfDef;
       ShortName: '';
       LongName: 'IFDEF';
-      Summary: 'Compile the following block only if the specified symbol is defined.'
+      Summary: 'Compile the following block only if the specified symbol is defined.';
+      OnDescription: '';
+      OffDescription: ''
     ),
     (
       Directive: fdIfNDef;
       ShortName: '';
       LongName: 'IFNDEF';
-      Summary: 'Compile the following block only if the specified symbol is not defined.'
+      Summary: 'Compile the following block only if the specified symbol is not defined.';
+      OnDescription: '';
+      OffDescription: ''
     ),
     (
       Directive: fdIf;
       ShortName: '';
       LongName: 'IF';
-      Summary: 'Compile the following block when a compile-time expression evaluates to true.'
+      Summary: 'Compile the following block when a compile-time expression evaluates to true.';
+      OnDescription: '';
+      OffDescription: ''
     ),
     (
       Directive: fdElse;
       ShortName: '';
       LongName: 'ELSE';
-      Summary: 'Alternative branch for a conditional compilation directive.'
+      Summary: 'Alternative branch for a conditional compilation directive.';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdElseIf;
+      ShortName: '';
+      LongName: 'ELSEIF';
+      Summary: 'Conditional alternative branch evaluated when the preceding `{$IF}` / `{$ELSEIF}` condition is false.';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdIfOpt;
+      ShortName: '';
+      LongName: 'IFOPT';
+      Summary: 'Compile the following block depending on whether a short compiler switch (e.g. `R+`, `H+`) is currently active.';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdIfEnd;
+      ShortName: '';
+      LongName: 'IFEND';
+      Summary: 'Close a conditional compilation block started by `{$IF}` / `{$IFOPT}`.';
+      OnDescription: '';
+      OffDescription: ''
     ),
     (
       Directive: fdEndIf;
       ShortName: '';
       LongName: 'ENDIF';
-      Summary: 'Close a conditional compilation block.'
+      Summary: 'Close a conditional compilation block.';
+      OnDescription: '';
+      OffDescription: ''
     ),
     (
       Directive: fdPush;
       ShortName: '';
       LongName: 'PUSH';
-      Summary: 'Save the current compiler directive and warning settings on a stack.'
+      Summary: 'Save the current compiler directive and warning settings on a stack.';
+      OnDescription: '';
+      OffDescription: ''
     ),
     (
       Directive: fdPop;
       ShortName: '';
       LongName: 'POP';
-      Summary: 'Restore the previously saved compiler directive and warning settings.'
+      Summary: 'Restore the previously saved compiler directive and warning settings.';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    // Toggle switches
+    (
+      Directive: fdBoolEval;
+      ShortName: 'B';
+      LongName: 'BOOLEVAL';
+      Summary: 'Control complete vs. short-circuit boolean expression evaluation.';
+      OnDescription: 'Evaluate all terms of boolean expressions completely (no short-circuiting).';
+      OffDescription: 'Use short-circuit boolean evaluation (stop once the result is known).'
+    ),
+    (
+      Directive: fdWriteableConst;
+      ShortName: 'J';
+      LongName: 'WRITEABLECONST';
+      Summary: 'Allow or disallow assigning new values to typed `const` declarations.';
+      OnDescription: 'Treat typed constants as writable (assignable) static variables.';
+      OffDescription: 'Treat typed constants as read-only (non-assignable).'
+    ),
+    (
+      Directive: fdTypeInfo;
+      ShortName: 'M';
+      LongName: 'TYPEINFO';
+      Summary: 'Control runtime type information (RTTI) generation for `published` sections.';
+      OnDescription: 'Generate RTTI (`{$M+}`) for classes and their `published` members.';
+      OffDescription: 'Do not automatically generate `published` RTTI for declared classes.'
+    ),
+    (
+      Directive: fdTypedAddress;
+      ShortName: 'T';
+      LongName: 'TYPEDADDRESS';
+      Summary: 'Control whether the `@` operator returns a typed pointer or an untyped `Pointer`.';
+      OnDescription: 'The `@` address operator returns a typed pointer (`^T`).';
+      OffDescription: 'The `@` address operator returns an untyped `Pointer`.'
+    ),
+    (
+      Directive: fdVarStringChecks;
+      ShortName: 'V';
+      LongName: 'VARSTRINGCHECKS';
+      Summary: 'Require exact declared string size matching for `ShortString` `var` parameters.';
+      OnDescription: 'Enforce strict declared length matching on `ShortString` `var` parameters.';
+      OffDescription: 'Allow passing any `ShortString` size to `var` `string` parameters.'
+    ),
+    (
+      Directive: fdExtendedSyntax;
+      ShortName: 'X';
+      LongName: 'EXTENDEDSYNTAX';
+      Summary: 'Enable extended Pascal syntax (discarding function return values, `PChar` strings).';
+      OnDescription: 'Allow calling functions as procedures and using null-terminated `PChar` operations.';
+      OffDescription: 'Require strict Pascal syntax (function results cannot be discarded).'
+    ),
+    (
+      Directive: fdScopedEnums;
+      ShortName: '';
+      LongName: 'SCOPEDENUMS';
+      Summary: 'Require enumeration type qualification when referencing enum members (`TEnum.Value`).';
+      OnDescription: 'Require enum members to be qualified with their type name (`TEnum.Value`).';
+      OffDescription: 'Allow referencing enum members without their type prefix.'
+    ),
+    (
+      Directive: fdZeroBasedStrings;
+      ShortName: '';
+      LongName: 'ZEROBASEDSTRINGS';
+      Summary: 'Switch string character indexing between 0-based and 1-based.';
+      OnDescription: 'Index string characters starting at `0` (`S[0]`).';
+      OffDescription: 'Index string characters starting at `1` (`S[1]`, standard Pascal).'
+    ),
+    (
+      Directive: fdMacro;
+      ShortName: '';
+      LongName: 'MACRO';
+      Summary: 'Enable or disable C-style `{$DEFINE}` macro expansion in source code.';
+      OnDescription: 'Enable `{$DEFINE name:=value}` macro substitution.';
+      OffDescription: 'Disable macro substitution (`{$DEFINE}` only sets conditional symbols).'
+    ),
+    (
+      Directive: fdWarnings;
+      ShortName: '';
+      LongName: 'WARNINGS';
+      Summary: 'Enable or disable compiler warnings locally from this point forward.';
+      OnDescription: 'Emit compiler warning messages.';
+      OffDescription: 'Suppress compiler warning messages locally.'
+    ),
+    // Value & control directives
+    (
+      Directive: fdMinEnumSize;
+      ShortName: 'Z';
+      LongName: 'MINENUMSIZE';
+      Summary: 'Set the minimum storage size in bytes for enumeration types (`1`, `2`, or `4`).';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdPackEnum;
+      ShortName: '';
+      LongName: 'PACKENUM';
+      Summary: 'Set the minimum byte size for enumeration types (`1`, `2`, `4`, `NORMAL`, or `DEFAULT`).';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdPackRecords;
+      ShortName: '';
+      LongName: 'PACKRECORDS';
+      Summary: 'Set record field alignment in bytes (`1`, `2`, `4`, `8`, `16`, `C`, or `DEFAULT`).';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdAlign;
+      ShortName: 'A';
+      LongName: 'ALIGN';
+      Summary: 'Control data and record field alignment (`ON`, `OFF`, `1`, `2`, `4`, `8`, `16`, `DEFAULT`).';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdInterfaces;
+      ShortName: '';
+      LongName: 'INTERFACES';
+      Summary: 'Select the default interface model (`COM` reference-counted or `CORBA` raw interfaces).';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdLinkLib;
+      ShortName: '';
+      LongName: 'LINKLIB';
+      Summary: 'Pass an external native library to the linker (e.g. `{$linklib c}`).';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdLink;
+      ShortName: 'L';
+      LongName: 'LINK';
+      Summary: 'Link an external object file (`.o` / `.obj`) into the compiled binary.';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdHint;
+      ShortName: '';
+      LongName: 'HINT';
+      Summary: 'Emit a custom compiler hint message at this location.';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdNote;
+      ShortName: '';
+      LongName: 'NOTE';
+      Summary: 'Emit a custom compiler note message at this location.';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdWarning;
+      ShortName: '';
+      LongName: 'WARNING';
+      Summary: 'Emit a custom compiler warning message at this location.';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdError;
+      ShortName: '';
+      LongName: 'ERROR';
+      Summary: 'Emit a custom compiler error message at this location.';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdFatal;
+      ShortName: '';
+      LongName: 'FATAL';
+      Summary: 'Emit a fatal compiler error message and immediately abort compilation.';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Directive: fdMessage;
+      ShortName: '';
+      LongName: 'MESSAGE';
+      Summary: 'Emit a custom compiler message (`HINT`, `NOTE`, `WARN`, `ERROR`, or `FATAL`).';
+      OnDescription: '';
+      OffDescription: ''
     )
   );
 

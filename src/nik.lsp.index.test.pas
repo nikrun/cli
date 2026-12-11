@@ -54,6 +54,7 @@ type
     procedure TestMetaclassAliasAndProceduralHover;
     procedure TestMarkdownBlockCommentHoverPreservesStructureAndEscapesTags;
     procedure TestSlashDocCommentHoverPreservesParagraphsAndIndentation;
+    procedure TestCompilerDirectiveHoverWithAdjacentDirectivesAndModeswitch;
   end;
 
   TLspDocCommentTests = class(TTestCase)
@@ -580,6 +581,39 @@ begin
     System.Pos('First paragraph with &lt;placeholder>.' + #10#10 + '```pascal', Md) > 0);
   AssertTrue('preserves /// code block indentation: ' + Md,
     System.Pos('```pascal' + #10 + 'begin' + #10 + '  Ping;' + #10 + 'end;' + #10 + '```', Md) > 0);
+end;
+
+procedure TLspTypeHoverTests.TestCompilerDirectiveHoverWithAdjacentDirectivesAndModeswitch;
+var
+  Hover: TLspHover;
+begin
+  // Line 1 in FDemoSource: '{$mode objfpc}{$H+}'
+  Hover := FIndex.ResolveHover(FDemoUri, FDemoPath, FDoc, TLspPosition.Create(1, 3));
+  AssertTrue('hover on {$mode objfpc}', Hover.HasValue);
+  AssertEquals(0, Hover.Range.StartPos.Character);
+  AssertEquals(14, Hover.Range.EndPos.Character);
+  AssertTrue(System.Pos('{$mode objfpc}', Hover.Markdown) > 0);
+  AssertTrue(System.Pos('build.mode: objfpc', Hover.Markdown) > 0);
+
+  Hover := FIndex.ResolveHover(FDemoUri, FDemoPath, FDoc, TLspPosition.Create(1, 16));
+  AssertTrue('hover on {$H+}', Hover.HasValue);
+  AssertEquals(14, Hover.Range.StartPos.Character);
+  AssertEquals(19, Hover.Range.EndPos.Character);
+  AssertTrue(System.Pos('{$H+}', Hover.Markdown) > 0);
+  AssertTrue(System.Pos('AnsiString', Hover.Markdown) > 0);
+
+  // Line 2 in FDemoSource: '{$modeswitch typehelpers}'
+  Hover := FIndex.ResolveHover(FDemoUri, FDemoPath, FDoc, TLspPosition.Create(2, 14));
+  AssertTrue('hover on {$modeswitch typehelpers}', Hover.HasValue);
+  AssertTrue(System.Pos('{$modeswitch typeHelpers}', Hover.Markdown) > 0);
+  AssertTrue(System.Pos('build.modeSwitches: [typeHelpers]', Hover.Markdown) > 0);
+
+  // Disk-only fallback (ADoc = nil) also resolves directive hover
+  Hover := FIndex.ResolveHover(FDemoUri, FDemoPath, nil, TLspPosition.Create(1, 16));
+  AssertTrue('disk fallback hover on {$H+}', Hover.HasValue);
+  AssertEquals(14, Hover.Range.StartPos.Character);
+  AssertEquals(19, Hover.Range.EndPos.Character);
+  AssertTrue(System.Pos('{$H+}', Hover.Markdown) > 0);
 end;
 
 procedure TLspDocCommentTests.TestCleanCommentBodyPreservesParagraphsListsAndCodeIndent;
