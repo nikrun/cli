@@ -12,5 +12,5 @@ packages:
   - id: https://github.com/nikrun/pascaline
     kind: git
     url: https://github.com/nikrun/pascaline
-    rev: f741c8d60f43bf51f6c46a559bd5f07b3c844ca6
-    integrity: sha256-4848bc8aac659b5098a3155659bcd5765043f8dbfad0d08d9b33978c6a80933c
+    rev: 0e480fb6272520e0a8574f7cabcaacd9083283a8
+    integrity: sha256-4549034b5fbe22082b69616ff5ff3c5cef4e12399fa35154f67717203e16927d

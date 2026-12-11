@@ -9,10 +9,14 @@ unit nik.term;
 interface
 
 uses
-  SysUtils, fpjson, Pascaline.Term, Pascaline.Core.Render, Pascaline.Style.Theme;
+  SysUtils, fpjson, Pascaline.Term, Pascaline.Core.Render, Pascaline.Style.Theme,
+  Pascaline.Console;
 
 { Detects the terminal and routes the messages of nik.log to the writers below. }
 procedure InitTerminal(ForceNoColor: Boolean = False);
+{ Deterministic terminal setup backed by a buffer sink; for tests. }
+procedure InitTerminalForTest(IsTty, Unicode: Boolean; Columns: Integer;
+  Profile: TColorProfile; out BufferSink: TConsoleBufferSink);
 function IsInteractiveOutput: Boolean;
 function IsInteractiveInput: Boolean;
 function ColorsEnabled: Boolean;
@@ -56,7 +60,8 @@ function PadRightStr(const Value: string; Width: Integer): string;
 implementation
 
 uses
-  Pascaline.Core.Style, Pascaline.Core.Segment, Pascaline.Text, nik.types, nik.log;
+  Pascaline.Core.Style, Pascaline.Core.Segment, Pascaline.Text,
+  Pascaline.Console.Spinner, Pascaline.Console.Progress, nik.types, nik.log;
 
 const
   // UTF-8 byte sequences, so the source file encoding does not matter.
@@ -71,9 +76,19 @@ var
   GOutOptions: TRenderOptions;
   GErrOptions: TRenderOptions;
   GInteractiveOut: Boolean = False;
-  GProgressActive: Boolean = False;
+  GConsole: TConsole = nil;
+  GSpinner: TSpinner = nil;
+  GProgressBar: IProgressBar = nil;
   GProgressTransient: Boolean = False;
-  GLastProgressLen: Integer = 0;
+  GLastProgressText: string = '';
+
+procedure ResetLiveState;
+begin
+  FreeAndNil(GSpinner);
+  GProgressBar := nil;
+  GProgressTransient := False;
+  GLastProgressText := '';
+end;
 
 function IsCiEnvironment: Boolean;
 var
@@ -104,7 +119,11 @@ end;
 {$pop}
 
 procedure InitTerminal(ForceNoColor: Boolean);
+var
+  ConsoleCaps: TTermCapabilities;
 begin
+  ResetLiveState;
+  FreeAndNil(GConsole);
   EnableUtf8Output;
   GTheme := DefaultTheme;
   GOutCaps := DetectCapabilities(tsStdOut);
@@ -119,6 +138,25 @@ begin
   GOutOptions := RenderOptionsFor(GOutCaps);
   GErrOptions := RenderOptionsFor(GErrCaps);
   GInteractiveOut := (not IsCiEnvironment) and GOutCaps.IsTerminal;
+  ConsoleCaps := GOutCaps;
+  ConsoleCaps.IsTerminal := GInteractiveOut;
+  GConsole := TConsole.Create(ConsoleCaps, GTheme, nil);
+  SetLogHandlers(@WriteLogMessage, @WriteProgress, @FinishProgress);
+end;
+
+procedure InitTerminalForTest(IsTty, Unicode: Boolean; Columns: Integer;
+  Profile: TColorProfile; out BufferSink: TConsoleBufferSink);
+begin
+  ResetLiveState;
+  FreeAndNil(GConsole);
+  GTheme := DefaultTheme;
+  GConsole := NewBufferedConsole(IsTty, Unicode, Columns, Profile, BufferSink);
+  GConsole.Theme := GTheme;
+  GOutCaps := GConsole.Capabilities;
+  GErrCaps := GOutCaps;
+  GOutOptions := GConsole.Options;
+  GErrOptions := GOutOptions;
+  GInteractiveOut := IsTty;
   SetLogHandlers(@WriteLogMessage, @WriteProgress, @FinishProgress);
 end;
 
@@ -284,91 +322,118 @@ end;
 
 procedure WriteProgress(const Title: string; BytesRead, TotalBytes: Int64);
 var
-  Line: string;
-  Pct: Integer;
-  PadCount: Integer;
+  Caption, ReadStr, TotalStr: string;
+  PadWidth: Integer;
+  AtEnd: Boolean;
 begin
-  if not GInteractiveOut then
+  if (not GInteractiveOut) or (GConsole = nil) then
     Exit;
 
   if TotalBytes > 0 then
   begin
-    Pct := Round((BytesRead * 100.0) / TotalBytes);
-    if Pct > 100 then
-      Pct := 100;
-    Line := Format('    %s: %s / %s (%d%%)',
-      [Title, FormatByteSize(BytesRead), FormatByteSize(TotalBytes), Pct]);
+    AtEnd := BytesRead >= TotalBytes;
+    if GConsole.LiveActive and (GProgressBar <> nil) and (not GConsole.ShouldUpdateLive(AtEnd)) then
+      Exit;
+
+    FreeAndNil(GSpinner);
+    ReadStr := FormatByteSize(BytesRead);
+    TotalStr := FormatByteSize(TotalBytes);
+    PadWidth := Length(TotalStr);
+    if PadWidth < 8 then
+      PadWidth := 8;
+    if Length(ReadStr) < PadWidth then
+      ReadStr := StringOfChar(' ', PadWidth - Length(ReadStr)) + ReadStr;
+    Caption := Format('%s (%s / %s)', [Title, ReadStr, TotalStr]);
+    if GProgressBar = nil then
+    begin
+      GProgressBar := NewProgressBar(TotalBytes, Caption);
+      GProgressBar.SetTheme(GTheme);
+      GProgressBar.SetBarWidth(24);
+    end
+    else
+    begin
+      GProgressBar.SetTotal(TotalBytes);
+      GProgressBar.SetLabel(Caption);
+    end;
+    GProgressBar.SetValue(BytesRead);
+    GLastProgressText := RenderToString(GProgressBar, GConsole.Options);
+    GConsole.UpdateLive(GProgressBar, AtEnd);
   end
   else
-    Line := Format('    %s: %s', [Title, FormatByteSize(BytesRead)]);
-
-  PadCount := GLastProgressLen - TextWidth(Line);
-  GLastProgressLen := TextWidth(Line);
-  if PadCount > 0 then
-    Line := Line + StringOfChar(' ', PadCount);
-
-  Write(#13 + StyleRole(trMuted, Line));
-  Flush(Output);
-  GProgressActive := True;
+  begin
+    GProgressBar := nil;
+    if (GSpinner <> nil) and (not GConsole.ShouldUpdateLive) then
+      Exit;
+    Caption := Format('%s: %s', [Title, FormatByteSize(BytesRead)]);
+    if GSpinner = nil then
+    begin
+      GSpinner := TSpinner.Create(GConsole, Caption);
+      GSpinner.Start(Caption);
+    end
+    else
+      GSpinner.Tick(Caption);
+    GLastProgressText := RenderToString(GSpinner.RenderFrame, GConsole.Options);
+  end;
   GProgressTransient := False;
 end;
 
 procedure WriteStatus(const Text: string);
 var
   Line, Ellipsis: string;
-  MaxWidth, CurWidth, PadCount: Integer;
+  MaxWidth: Integer;
 begin
-  if not GInteractiveOut then
+  if (not GInteractiveOut) or (GConsole = nil) then
     Exit;
 
-  Line := '    ' + Text;
-  MaxWidth := GOutCaps.Width - 1;
-  if MaxWidth < 20 then
-    MaxWidth := DefaultTermWidth - 1;
+  GProgressBar := nil;
+  if (GSpinner <> nil) and (not GConsole.ShouldUpdateLive) then
+    Exit;
+
+  MaxWidth := GOutCaps.Width - 4;
+  if MaxWidth < 16 then
+    MaxWidth := DefaultTermWidth - 4;
   if GOutCaps.Unicode then
     Ellipsis := DefaultEllipsis
   else
     Ellipsis := '...';
+  Line := Text;
   if TextWidth(Line) > MaxWidth then
     Line := TruncateText(Line, MaxWidth, Ellipsis);
 
-  CurWidth := TextWidth(Line);
-  PadCount := GLastProgressLen - CurWidth;
-  GLastProgressLen := CurWidth;
-  if PadCount > 0 then
-    Line := Line + StringOfChar(' ', PadCount);
-
-  Write(#13 + StyleRole(trMuted, Line));
-  Flush(Output);
-  GProgressActive := True;
+  if GSpinner = nil then
+  begin
+    GSpinner := TSpinner.Create(GConsole, Line);
+    GSpinner.Start(Line);
+  end
+  else
+    GSpinner.Tick(Line);
   GProgressTransient := True;
 end;
 
 procedure ClearProgress;
 begin
-  if GProgressActive then
-  begin
-    Write(#13 + StringOfChar(' ', GLastProgressLen) + #13);
-    Flush(Output);
-    GProgressActive := False;
-    GLastProgressLen := 0;
-    GProgressTransient := False;
-  end;
+  if (GConsole <> nil) and GConsole.LiveActive then
+    GConsole.EndLive('');
+  ResetLiveState;
 end;
 
 procedure FinishProgress;
+var
+  FinalLine: string;
 begin
-  if GProgressActive then
+  if (GConsole <> nil) and GConsole.LiveActive then
   begin
     if GProgressTransient then
       ClearProgress
     else
     begin
-      WriteLn;
-      GProgressActive := False;
-      GLastProgressLen := 0;
+      FinalLine := GLastProgressText;
+      GConsole.EndLive(FinalLine);
+      ResetLiveState;
     end;
-  end;
+  end
+  else
+    ResetLiveState;
 end;
 
 function PadRightStr(const Value: string; Width: Integer): string;
@@ -384,5 +449,9 @@ initialization
   GErrCaps := GOutCaps;
   GOutOptions := RenderOptionsFor(GOutCaps);
   GErrOptions := GOutOptions;
+
+finalization
+  ResetLiveState;
+  FreeAndNil(GConsole);
 
 end.

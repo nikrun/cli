@@ -14,6 +14,7 @@ type
   TTermTests = class(TTestCase)
   protected
     procedure SetUp; override;
+    procedure TearDown; override;
   published
     procedure TestNoColorGivesPlainText;
     procedure TestOutputIsNotInteractiveInAPipe;
@@ -22,14 +23,22 @@ type
     procedure TestDurations;
     procedure TestPaddingCountsCells;
     procedure TestProgressIsSilentWithoutATerminal;
+    procedure TestWriteProgressRendersProgressBarOnTty;
+    procedure TestWriteProgressUsesSpinnerWhenTotalUnknown;
+    procedure TestWriteStatusAnimatesSpinnerAndClearsOnFinish;
   end;
 
 implementation
 
 uses
-  fpjson, nik.log, nik.term;
+  fpjson, Pascaline.Term, Pascaline.Console, nik.log, nik.term;
 
 procedure TTermTests.SetUp;
+begin
+  InitTerminal(True);
+end;
+
+procedure TTermTests.TearDown;
 begin
   InitTerminal(True);
 end;
@@ -111,6 +120,54 @@ begin
   FinishProgress;
   FinishProgress;
   AssertFalse(IsInteractiveOutput);
+end;
+
+procedure TTermTests.TestWriteProgressRendersProgressBarOnTty;
+var
+  Buf: TConsoleBufferSink;
+  SinkRef: IConsoleSink;
+begin
+  InitTerminalForTest(True, False, 80, cpNone, Buf);
+  SinkRef := Buf;
+  WriteProgress('Downloading', 50, 100);
+  AssertTrue('hides cursor in live mode', Pos(#27'[?25l', Buf.Output) > 0);
+  AssertTrue('renders ASCII bar at 50%', Pos('[############------------]', Buf.Output) > 0);
+  AssertTrue('renders percentage', Pos('50%', Buf.Output) > 0);
+
+  FinishProgress;
+  AssertTrue('restores cursor on finish', Pos(#27'[?25h', Buf.Output) > 0);
+  SinkRef := nil;
+end;
+
+procedure TTermTests.TestWriteProgressUsesSpinnerWhenTotalUnknown;
+var
+  Buf: TConsoleBufferSink;
+  SinkRef: IConsoleSink;
+begin
+  InitTerminalForTest(True, False, 80, cpNone, Buf);
+  SinkRef := Buf;
+  WriteProgress('Downloading', 512, 0);
+  AssertTrue('renders first spinner frame', Pos('| Downloading: 512 B', Buf.Output) > 0);
+  WriteProgress('Downloading', 1024, 0);
+  AssertTrue('ticks to second spinner frame', Pos('/ Downloading:', Buf.Output) > 0);
+  FinishProgress;
+  SinkRef := nil;
+end;
+
+procedure TTermTests.TestWriteStatusAnimatesSpinnerAndClearsOnFinish;
+var
+  Buf: TConsoleBufferSink;
+  SinkRef: IConsoleSink;
+begin
+  InitTerminalForTest(True, False, 80, cpNone, Buf);
+  SinkRef := Buf;
+  WriteStatus('Compiling main.pas');
+  AssertTrue('renders spinner start', Pos('| Compiling main.pas', Buf.Output) > 0);
+  WriteStatus('Linking main');
+  AssertTrue('ticks spinner on next status', Pos('/ Linking main', Buf.Output) > 0);
+  FinishProgress;
+  AssertTrue('clears transient region and restores cursor', Pos(#27'[?25h', Buf.Output) > 0);
+  SinkRef := nil;
 end;
 
 initialization
