@@ -24,6 +24,7 @@ type
     procedure TestRcSourceUsesExplicitValuesAndFlags;
     procedure TestRcSourceForLibrary;
     procedure TestRcSourceWithoutIconAndManifest;
+    procedure TestOriginalFilenameOfADottedName;
   end;
 
 implementation
@@ -270,6 +271,23 @@ begin
   M.Output := 'out\native.dll';
   AssertTrue('an explicit extension is kept',
     Pos('VALUE "OriginalFilename", ' + RcWideString('native.dll'), BuildWindowsRcSource(M, '1.0.0', False, False)) > 0);
+end;
+
+procedure TWinResTests.TestOriginalFilenameOfADottedName;
+var
+  M: TResolvedManifest;
+begin
+  // The dot in "Acme.Tools" is no extension: the file is Acme.Tools.exe, as nik build names it
+  M := Manifest;
+  M.Windows.Present := True;
+  M.Output := 'bin/Acme.Tools';
+  AssertTrue(Pos('VALUE "OriginalFilename", ' + RcWideString('Acme.Tools.exe'),
+    BuildWindowsRcSource(M, '1.0.0', False, False)) > 0);
+  M := Manifest(mkLibrary);
+  M.Windows.Present := True;
+  M.Output := 'bin/Acme.Native';
+  AssertTrue(Pos('VALUE "OriginalFilename", ' + RcWideString('Acme.Native.dll'),
+    BuildWindowsRcSource(M, '1.0.0', False, False)) > 0);
 end;
 
 procedure TWinResTests.TestRcSourceWithoutIconAndManifest;
