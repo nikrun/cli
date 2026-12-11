@@ -434,6 +434,29 @@ begin
   end;
 end;
 
+{ The index of the quote that closes the quoted value S (S[1] is the opening quote): in double quotes the
+  first quote not escaped with a backslash, in single quotes the first apostrophe not doubled. 0 if none. }
+function ClosingQuoteIndex(const S: string): Integer;
+var
+  I: Integer;
+begin
+  I := 2;
+  while I <= Length(S) do
+  begin
+    if (S[1] = '"') and (S[I] = '\') then
+      Inc(I)
+    else if S[I] = S[1] then
+    begin
+      if (S[1] = '''') and (I < Length(S)) and (S[I + 1] = '''') then
+        Inc(I)
+      else
+        Exit(I);
+    end;
+    Inc(I);
+  end;
+  Result := 0;
+end;
+
 function ParseScalarNode(const ARaw: string; ALineNo: Integer; const ASourceName: string): TYamlNode;
 var
   S, Lower: string;
@@ -446,15 +469,19 @@ begin
 
   if (S[1] = '"') then
   begin
-    if (Len < 2) or (S[Len] <> '"') then
-      RaiseYamlError(ASourceName, ALineNo, 'Malformed double-quoted value.');
+    // The value ends at its closing quote: a quote inside must be escaped, nothing may follow
+    if (Len < 2) or (ClosingQuoteIndex(S) <> Len) then
+      RaiseYamlError(ASourceName, ALineNo,
+        'Malformed double-quoted value: escape a quote inside it as \" and put nothing after the closing quote.');
     Exit(TYamlNode.CreateScalar(UnescapeDoubleQuoted(Copy(S, 2, Len - 2), ALineNo, ASourceName), True, ALineNo));
   end;
 
   if (S[1] = '''') then
   begin
-    if (Len < 2) or (S[Len] <> '''') then
-      RaiseYamlError(ASourceName, ALineNo, 'Malformed single-quoted value.');
+    if (Len < 2) or (ClosingQuoteIndex(S) <> Len) then
+      RaiseYamlError(ASourceName, ALineNo,
+        'Malformed single-quoted value: write an apostrophe inside it twice ('''') and put nothing after the ' +
+        'closing quote.');
     Exit(TYamlNode.CreateScalar(StringReplace(Copy(S, 2, Len - 2), '''''', '''', [rfReplaceAll]), True, ALineNo));
   end;
 

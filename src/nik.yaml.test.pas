@@ -406,6 +406,12 @@ begin
   AssertParseErrorWith('k: ''oops', 'Unterminated quoted string', 'unterminated single quote');
   AssertParseErrorWith('k: "oops', 'Unterminated quoted string', 'unterminated double quote');
   AssertParseErrorWith('k: [''oops, b]', 'Unterminated', 'unterminated quote in flow sequence');
+  // Text after the closing quote, or a quote inside that is not escaped, is an error as in YAML
+  AssertParseErrorWith('k: "a"b"', 'quoted', 'unescaped double quote inside');
+  AssertParseErrorWith('k: ''a''b''', 'quoted', 'single apostrophe inside single quotes');
+  AssertParseErrorWith('k: "a" b', 'quoted', 'text after the closing double quote');
+  AssertParseErrorWith('k: ''a'' b', 'quoted', 'text after the closing single quote');
+  AssertEquals('an escaped quote stays', 'a"b', ScalarAt('k: "a\"b"', 'k'));
 end;
 
 procedure TYamlScalarTests.TestTabsOnlyBreakRealContent;
