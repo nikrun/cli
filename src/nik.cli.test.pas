@@ -7,7 +7,7 @@ unit nik.cli.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.cli;
+  SysUtils, fpcunit, testregistry, fpjson, jsonparser, nik.types, nik.cli;
 
 type
   TCliGlobalOptionsTests = class(TTestCase)
@@ -20,6 +20,8 @@ type
     procedure TestNikrunHomeNeedsADirectory;
     procedure TestOptionsAfterDoubleDashBelongToTheCommand;
     procedure TestJsonIsOnlyDetectedBeforeDoubleDash;
+    procedure TestJsonStreamIsOnlyDetectedBeforeDoubleDash;
+    procedure TestStreamEventsOfAnError;
   end;
 
 implementation
@@ -98,6 +100,42 @@ begin
   AssertFalse(JsonRequestedIn(['build', '--json=false']));
   AssertFalse(JsonRequestedIn(['run', 'app.pas', '--', '--json']));
   AssertFalse(JsonRequestedIn([]));
+end;
+
+procedure TCliGlobalOptionsTests.TestJsonStreamIsOnlyDetectedBeforeDoubleDash;
+begin
+  AssertTrue(JsonStreamRequestedIn(['test', '--json-stream']));
+  AssertTrue(JsonStreamRequestedIn(['test', '--json-stream=true']));
+  AssertFalse(JsonStreamRequestedIn(['test', '--json-stream=false']));
+  AssertFalse(JsonStreamRequestedIn(['run', 'app.pas', '--', '--json-stream']));
+  AssertFalse('--json is no stream', JsonStreamRequestedIn(['test', '--json']));
+end;
+
+procedure TCliGlobalOptionsTests.TestStreamEventsOfAnError;
+var
+  Events: TStringArray;
+  Build, Summary: TJSONObject;
+begin
+  // An error before the run, with --json-stream: a failed build event naming it, then the summary
+  Events := ErrorStreamEvents('Unknown option: --bogus', 2);
+  AssertEquals(2, Length(Events));
+  AssertEquals('one line per event', 0, Pos(#10, Events[0] + Events[1]));
+  Build := GetJSON(Events[0]) as TJSONObject;
+  Summary := GetJSON(Events[1]) as TJSONObject;
+  try
+    AssertEquals('build', Build.Strings['event']);
+    AssertFalse(Build.Booleans['success']);
+    AssertEquals(0, Build.Integers['durationMs']);
+    AssertEquals('Unknown option: --bogus', Build.Arrays['diagnostics'].Objects[0].Strings['message']);
+    AssertEquals('error', Build.Arrays['diagnostics'].Objects[0].Strings['severity']);
+    AssertEquals('summary', Summary.Strings['event']);
+    AssertFalse(Summary.Booleans['success']);
+    AssertEquals(2, Summary.Integers['exitCode']);
+    AssertEquals('Unknown option: --bogus', Summary.Strings['error']);
+  finally
+    Build.Free;
+    Summary.Free;
+  end;
 end;
 
 initialization

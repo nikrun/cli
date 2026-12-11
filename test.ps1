@@ -1413,6 +1413,9 @@ end.
     Assert-True ($noMatch.ExitCode -eq 2 -and $noMatch.Output -match 'No tests match') 'nik test exits with 2 when no test matches the filter'
     $badOpt = Invoke-Nik -NikHome $TestHome -Arguments @('test', '--bogus') -AllowFailure
     Assert-True ($badOpt.ExitCode -eq 2 -and $badOpt.Output -match 'unknown flag: --bogus') 'nik test rejects unknown options with exit code 2'
+    $badOptStream = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '--json-stream', '--bogus') -AllowFailure
+    $badOptEvents = @($badOptStream.StdOut -split "`r?`n" | Where-Object { $_.Trim() -ne '' } | ForEach-Object { $_ | ConvertFrom-Json })
+    Assert-True ($badOptStream.ExitCode -eq 2 -and [string]::IsNullOrWhiteSpace($badOptStream.StdErr) -and $badOptEvents.Count -eq 2 -and $badOptEvents[0].event -eq 'build' -and $badOptEvents[0].success -eq $false -and $badOptEvents[1].event -eq 'summary' -and $badOptEvents[1].error -match 'unknown flag: --bogus') 'nik test --json-stream reports an unknown option as build and summary events with empty stderr'
     $bothJson = Invoke-Nik -NikHome $TestHome -Arguments @('test', '--json', '--json-stream') -AllowFailure
     Assert-True ($bothJson.ExitCode -eq 2) 'nik test rejects --json combined with --json-stream'
 

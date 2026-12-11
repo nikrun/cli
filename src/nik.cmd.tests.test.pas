@@ -19,6 +19,7 @@ type
     procedure TestSummaryJson;
     procedure TestFiltersAndFlags;
     procedure TestRunHoldsTheCacheLock;
+    procedure TestStreamErrorAfterTheBuildKeepsOneBuildEvent;
   end;
 
   { Runs 'nik test' on a project whose tests are only discovered, never compiled. }
@@ -43,8 +44,9 @@ type
 implementation
 
 uses
-  Classes, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.types, nik.paths, nik.fs, nik.project,
-  nik.test.discovery, nik.test.protocol, nik.cmd.tests, nik.testkit;
+  Classes, Pascaline.Core.Render, Pascaline.Style.Theme, Pascaline.Cli.App, Pascaline.Cli.Command,
+  Pascaline.Cli.Parser, nik.types, nik.paths, nik.fs, nik.project, nik.test.discovery, nik.test.protocol,
+  nik.cmd.tests, nik.testkit;
 
 function Warning(const FilePath: string; Line: Integer; const Message: string): TTestWarning;
 begin
@@ -250,6 +252,70 @@ begin
 end;
 
 { The NDJSON events of Output, one object per line; the caller frees the list. }
+function ParseEvents(const Output: string): TJSONArray; forward;
+
+procedure TTestCommandTests.TestStreamErrorAfterTheBuildKeepsOneBuildEvent;
+var
+  Root: TCommand;
+  Parsed: TParseResult;
+  Sink: TBufferSink;
+  SinkRef: ICliSink;
+  Options: TRenderOptions;
+  Context: TCommandContext;
+  Reporter: TTestStreamReporter;
+  Error: ENikError;
+  Events: TJSONArray;
+  I, Builds: Integer;
+  BuildRes: TProjectCompileResult;
+begin
+  // The runner built, then running it failed: the stream keeps its single build event and ends with the
+  // summary carrying the error
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TTestCommand.Create);
+    Parsed := ParseArgs(Root, ['test', '--json-stream']);
+    try
+      Sink := TBufferSink.Create;
+      SinkRef := Sink;
+      Options := Default(TRenderOptions);
+      Options.Width := 80;
+      Context := TCommandContext.Create(Parsed, SinkRef, PlainTheme, Options);
+      Reporter := TTestStreamReporter.Create;
+      Error := ENikError.Create('The test runner could not be started.');
+      try
+        Reporter.Context := Context;
+        BuildRes := Default(TProjectCompileResult);
+        BuildRes.Compile.Success := True;
+        Reporter.Run.BuildRes := BuildRes;
+        Reporter.BuildFinished;
+        AssertTrue(Reporter.ReportError(Error));
+        Events := ParseEvents(Sink.Output);
+        try
+          Builds := 0;
+          for I := 0 to Events.Count - 1 do
+            if Events.Objects[I].Strings['event'] = 'build' then
+              Inc(Builds);
+          AssertEquals('build events: ' + Sink.Output, 1, Builds);
+          AssertTrue('the build succeeded', Events.Objects[0].Booleans['success']);
+          AssertEquals('summary', Events.Objects[Events.Count - 1].Strings['event']);
+          AssertEquals('The test runner could not be started.',
+            Events.Objects[Events.Count - 1].Strings['error']);
+        finally
+          Events.Free;
+        end;
+      finally
+        Error.Free;
+        Reporter.Free;
+        Context.Free;
+      end;
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
 function ParseEvents(const Output: string): TJSONArray;
 var
   Lines: TStringList;

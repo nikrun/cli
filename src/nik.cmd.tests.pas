@@ -157,6 +157,7 @@ type
   { NDJSON events while the tests run (--json-stream): build first, then the test events, summary last. }
   TTestStreamReporter = class(TTestJsonReporter)
   private
+    FBuildReported: Boolean;
     procedure WriteEvent(Data: TJSONObject);
     { The build event; Diagnostics is owned by the event. }
     procedure WriteBuildEvent(Success: Boolean; DurationMs: Int64; Diagnostics: TJSONArray);
@@ -221,21 +222,6 @@ begin
     Result := Format('%s(%d): %s', [Warning.FilePath, Warning.Line, Warning.Message])
   else
     Result := Warning.Message;
-end;
-
-function MessageDiagnosticJson(const Message: string): TJSONArray;
-var
-  Obj: TJSONObject;
-begin
-  Result := TJSONArray.Create;
-  Obj := TJSONObject.Create;
-  Obj.Add('file', TJSONNull.Create);
-  Obj.Add('line', 0);
-  Obj.Add('column', 0);
-  Obj.Add('severity', 'error');
-  Obj.Add('code', 0);
-  Obj.Add('message', Message);
-  Result.Add(Obj);
 end;
 
 function LocationJson(const FilePath: string): TJSONData;
@@ -793,13 +779,10 @@ procedure TTestStreamReporter.WriteBuildEvent(Success: Boolean; DurationMs: Int6
 var
   Root: TJSONObject;
 begin
-  Root := TJSONObject.Create;
+  Root := BuildEventJson(Success, DurationMs, Diagnostics);
   try
-    Root.Add('event', 'build');
-    Root.Add('success', Success);
-    Root.Add('durationMs', DurationMs);
-    Root.Add('diagnostics', Diagnostics);
     WriteEvent(Root);
+    FBuildReported := True;
   finally
     Root.Free;
   end;
@@ -809,13 +792,11 @@ function TTestStreamReporter.ReportError(Error: ENikError): Boolean;
 var
   Root: TJSONObject;
 begin
-  WriteBuildEvent(False, 0, MessageDiagnosticJson(Error.Message));
-  Root := TJSONObject.Create;
+  // The stream has one build event: an error after the build (starting the runner) only ends it
+  if not FBuildReported then
+    WriteBuildEvent(False, 0, ErrorDiagnosticsJson(Error.Message));
+  Root := ErrorSummaryEventJson(Error.Message, Error.ExitCode);
   try
-    Root.Add('event', 'summary');
-    Root.Add('success', False);
-    Root.Add('exitCode', Error.ExitCode);
-    Root.Add('error', Error.Message);
     WriteEvent(Root);
   finally
     Root.Free;

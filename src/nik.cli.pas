@@ -8,7 +8,7 @@ unit nik.cli;
 interface
 
 uses
-  SysUtils, Pascaline.Text, Pascaline.Cli.Command;
+  SysUtils, fpjson, Pascaline.Text, Pascaline.Cli.Command;
 
 const
   JsonFlagDescription = 'Output machine-readable JSON';
@@ -37,8 +37,21 @@ function ParseGlobalOptions(const CommandLine: array of string): TGlobalOptions;
 function JsonRequestedIn(const Args: array of string): Boolean;
 { True when the process was started with --json (usable before arguments are parsed). }
 function JsonRequested: Boolean;
+{ True when Args contains --json-stream before a '--'. }
+function JsonStreamRequestedIn(const Args: array of string): Boolean;
 
-{ Reports an error that ends the program: as a JSON object with --json, else as "error: <message>". }
+{ The build event of a --json-stream run; Diagnostics becomes part of it. The caller frees the event. }
+function BuildEventJson(Success: Boolean; DurationMs: Int64; Diagnostics: TJSONArray): TJSONObject;
+{ The diagnostics of a build that did not run because of an error: one diagnostic with Message. }
+function ErrorDiagnosticsJson(const Message: string): TJSONArray;
+{ The summary event that ends a --json-stream run on an error. The caller frees the event. }
+function ErrorSummaryEventJson(const Message: string; ExitCode: Integer): TJSONObject;
+{ The lines of a --json-stream run that ends on an error before anything ran: a failed build event naming
+  the error, then the summary. }
+function ErrorStreamEvents(const Message: string; ExitCode: Integer): TStringArray;
+
+{ Reports an error that ends the program: as a JSON object with --json, as the events of ErrorStreamEvents
+  with --json-stream, else as "error: <message>". }
 procedure ReportFatalError(const Message: string; ExitCode: Integer);
 
 { Runs the command tree with the given arguments on the console; takes ownership of Root. }
@@ -47,7 +60,7 @@ function RunCommandTree(Root: TCommand; const Args: TTextLines): Integer;
 implementation
 
 uses
-  fpjson, Pascaline.Core.Render, Pascaline.Cli.App, nik.types, nik.term, nik.process;
+  Pascaline.Core.Render, Pascaline.Cli.App, nik.types, nik.term, nik.process;
 
 type
   TNikConsoleSink = class(TInterfacedObject, ICliSink)
@@ -165,6 +178,73 @@ begin
   Result := JsonRequestedIn(ProcessArguments);
 end;
 
+function JsonStreamRequestedIn(const Args: array of string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(Args) do
+  begin
+    if Args[I] = '--' then
+      Exit(False);
+    if (Args[I] = '--json-stream') or SameText(Args[I], '--json-stream=true') then
+      Exit(True);
+  end;
+end;
+
+function BuildEventJson(Success: Boolean; DurationMs: Int64; Diagnostics: TJSONArray): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('event', 'build');
+  Result.Add('success', Success);
+  Result.Add('durationMs', DurationMs);
+  Result.Add('diagnostics', Diagnostics);
+end;
+
+function ErrorDiagnosticsJson(const Message: string): TJSONArray;
+var
+  Obj: TJSONObject;
+begin
+  Result := TJSONArray.Create;
+  Obj := TJSONObject.Create;
+  Obj.Add('file', TJSONNull.Create);
+  Obj.Add('line', 0);
+  Obj.Add('column', 0);
+  Obj.Add('severity', 'error');
+  Obj.Add('code', 0);
+  Obj.Add('message', Message);
+  Result.Add(Obj);
+end;
+
+function ErrorSummaryEventJson(const Message: string; ExitCode: Integer): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('event', 'summary');
+  Result.Add('success', False);
+  Result.Add('exitCode', ExitCode);
+  Result.Add('error', Message);
+end;
+
+function ErrorStreamEvents(const Message: string; ExitCode: Integer): TStringArray;
+var
+  Event: TJSONObject;
+begin
+  Result := nil;
+  SetLength(Result, 2);
+  Event := BuildEventJson(False, 0, ErrorDiagnosticsJson(Message));
+  try
+    Result[0] := Event.FormatJSON(AsCompressedJSON, 0);
+  finally
+    Event.Free;
+  end;
+  Event := ErrorSummaryEventJson(Message, ExitCode);
+  try
+    Result[1] := Event.FormatJSON(AsCompressedJSON, 0);
+  finally
+    Event.Free;
+  end;
+end;
+
 // Last-resort error report. Commands that know their own JSON shape (build, pkg, init) report
 // their errors themselves; everything that still reaches this point (argument errors, unknown
 // commands, unexpected exceptions) must not break `--json` consumers, so it becomes a JSON
@@ -172,8 +252,18 @@ end;
 procedure ReportFatalError(const Message: string; ExitCode: Integer);
 var
   Root: TJSONObject;
+  Events: TStringArray;
+  I: Integer;
 begin
-  if JsonRequested then
+  if (not JsonRequested) and JsonStreamRequestedIn(ProcessArguments) then
+  begin
+    // One event per line, also on a terminal, where WriteJson would indent
+    FinishProgress;
+    Events := ErrorStreamEvents(Message, ExitCode);
+    for I := 0 to High(Events) do
+      WriteLn(Events[I]);
+  end
+  else if JsonRequested then
   begin
     Root := TJSONObject.Create;
     try
