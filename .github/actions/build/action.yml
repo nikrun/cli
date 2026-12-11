@@ -91,81 +91,9 @@ runs:
         INPUT_TWO_STAGE: ${{ inputs.two-stage }}
       run: |
         Set-Location "${{ inputs.working-directory }}"
-        $ErrorActionPreference = 'Stop'
         $runTests = ("$env:INPUT_RUN_TESTS".Trim().ToLowerInvariant() -ne 'false')
         $twoStage = ("$env:INPUT_TWO_STAGE".Trim().ToLowerInvariant() -eq 'true')
-        $exeExt = if ($IsWindows) { '.exe' } else { '' }
-
-        # Temporary v0.5.* -> v0.6.0 cutover bridge: v0.5.0 expects 'target' instead of 'host' in nikrun/sdk index.json/sdk-manifest.json.
-        # Remove this block once v0.6.0+ is published as stable in nikrun/cli.
-        $bootVerOut = (& nik --version 2>&1) -join ' '
-        $explicitBootNik = ''
-        if ($bootVerOut -match 'v?0\.[0-5]\.') {
-          Write-Host "Bootstrap nik ($bootVerOut) predates v0.6.0 host schema; staging compatibility Stage 1 compiler..." -ForegroundColor Yellow
-          $archRaw = if ($IsWindows) { "$env:PROCESSOR_ARCHITECTURE" } else { (& uname -m).Trim() }
-          $cpuNorm = if ($archRaw -match 'arm64|aarch64') { 'aarch64' } else { 'x86_64' }
-          $osNorm  = if ($IsWindows) { 'win64' } elseif ($IsMacOS) { 'darwin' } else { 'linux' }
-          $hostTriplet = "$cpuNorm-$osNorm"
-
-          $sdkIndex = Invoke-RestMethod -Uri 'https://github.com/nikrun/sdk/releases/download/latest/index.json'
-          $sdkEntry = @($sdkIndex.sdks | Where-Object { $_.fpc.version -eq '3.3.1' -and $_.host.triplet -eq $hostTriplet } | Sort-Object builtAtUtc -Descending) | Select-Object -First 1
-          if ($null -eq $sdkEntry) { throw "No 3.3.1 SDK found for $hostTriplet in live index.json" }
-
-          $bootHome = Join-Path $PWD '.work/v05-bootstrap-home'
-          $sdkDir   = [System.IO.Path]::Combine($bootHome, 'sdks', [string]$sdkEntry.id)
-          if (Test-Path $bootHome) { Remove-Item -Recurse -Force $bootHome }
-          New-Item -ItemType Directory -Force -Path $sdkDir | Out-Null
-
-          $sdkZip = Join-Path $bootHome ([string]$sdkEntry.fileName)
-          Invoke-WebRequest -Uri ([string]$sdkEntry.downloadUrl) -OutFile $sdkZip
-          $actualSha = (Get-FileHash -Path $sdkZip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actualSha -ne ([string]$sdkEntry.sha256).ToLowerInvariant()) { throw "Checksum mismatch for $($sdkEntry.fileName)" }
-          if ($IsWindows -and (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
-            & tar.exe -xf $sdkZip -C $sdkDir
-          } else {
-            & unzip -q $sdkZip -d $sdkDir
-          }
-          Remove-Item -Force $sdkZip
-
-          $manPath = Join-Path $sdkDir 'sdk-manifest.json'
-          $man = Get-Content $manPath -Raw | ConvertFrom-Json
-          $compatMan = [ordered]@{
-            schemaVersion = $man.schemaVersion
-            id            = $man.id
-            fpc           = $man.fpc
-            git           = $man.git
-            target        = $man.host
-            builtAtUtc    = $man.builtAtUtc
-            paths         = $man.paths
-          }
-          [System.IO.File]::WriteAllText($manPath, ($compatMan | ConvertTo-Json -Depth 6), [System.Text.UTF8Encoding]::new($false))
-          if (-not $IsWindows -and (Get-Command chmod -ErrorAction SilentlyContinue)) {
-            & chmod -R +x (Join-Path $sdkDir ([string]$man.paths.bin))
-          }
-
-          ./build.ps1 -NikrunHome $bootHome -Version $env:VERSION_TAG -Profile release -Clean -RunTests:$false -GenerateSpecs:$false -TwoStage:$false | Out-Null
-          $stage1BinDir = Join-Path $PWD '.work/v06-stage1-bin'
-          New-Item -ItemType Directory -Force -Path $stage1BinDir | Out-Null
-          $explicitBootNik = Join-Path $stage1BinDir "nik$exeExt"
-          Copy-Item -Path (Join-Path $PWD ".nik/bin/nik$exeExt") -Destination $explicitBootNik -Force
-          if (-not $IsWindows -and (Get-Command chmod -ErrorAction SilentlyContinue)) {
-            & chmod +x $explicitBootNik
-          }
-          Remove-Item -Recurse -Force $bootHome -ErrorAction SilentlyContinue
-        }
-
-        $buildParams = @{
-          OutDir     = 'artifacts'
-          Version    = $env:VERSION_TAG
-          Profile    = 'release'
-          Clean      = $true
-          RunTests   = $runTests
-          TwoStage   = $twoStage
-        }
-        if (-not [string]::IsNullOrWhiteSpace($explicitBootNik)) {
-          $buildParams['NikPath'] = $explicitBootNik
-        }
-        ./build.ps1 @buildParams | Out-Null
+        ./build.ps1 -OutDir artifacts -Version $env:VERSION_TAG -Profile release -Clean -RunTests:$runTests -TwoStage:$twoStage | Out-Null
 
         $zip = Get-ChildItem -Path 'artifacts' -Filter "nikrun-cli-$($env:VERSION_TAG)-*.zip" | Select-Object -First 1
         if (-not $zip) {
