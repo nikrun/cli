@@ -76,6 +76,9 @@ type
     Offline: Boolean;
     AllowLockWrite: Boolean;
     SoftMissingForLsp: Boolean;
+    { Hashes the tree of a cached Git package again instead of trusting the hash recorded when it was
+      fetched ('--locked', '--offline'). }
+    VerifyCachedTrees: Boolean;
     Quiet: Boolean;
     UpdateAll: Boolean;
     UpdateTargetName: string;

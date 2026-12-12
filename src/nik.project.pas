@@ -29,6 +29,8 @@ type
     Clean: Boolean;
     Locked: Boolean;
     Offline: Boolean;
+    { See TPackageResolveOptions.VerifyCachedTrees. }
+    VerifyCachedTrees: Boolean;
     AutoInstallSdk: Boolean;
     QuietSdkInstall: Boolean;
     // Replaces 'version' of the manifest for this build (CI tag); feeds nikmanifest and the Windows resource.
@@ -893,6 +895,7 @@ begin
   PkgOpts := Default(TPackageResolveOptions);
   PkgOpts.Locked := AOptions.Locked;
   PkgOpts.Offline := AOptions.Offline;
+  PkgOpts.VerifyCachedTrees := AOptions.VerifyCachedTrees;
   PkgOpts.AllowLockWrite := (not AOptions.Locked) and (not AOptions.Offline);
   PkgOpts.Quiet := AOptions.QuietSdkInstall;
   PkgOpts.HasUsedSdk := PinUsedSdk(Result.HostSdk, Pins, AOptions.Offline, PkgOpts.UsedSdk, Result.SdkPinWarning);

@@ -659,6 +659,8 @@ begin
       if FindCachedGitPackageDir(AReq.NormUrl, LockedEntry.Rev,
            AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity) then
       begin
+        if AOptions.VerifyCachedTrees then
+          AReq.ChosenIntegrity := ComputeDirectoryTreeIntegrity(AReq.ChosenCacheDir);
         if not SameText(AReq.ChosenIntegrity, LockedEntry.Integrity) then
           raise ENikError.CreateFmt(
             'Package integrity mismatch for ''%s'': nik.lock expects %s, cached tree has %s.',
@@ -685,7 +687,7 @@ begin
     end;
 
     EnsureGitPackageCached(AReq.NormUrl, LockedEntry.Rev, LockedEntry.Integrity,
-      AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity, Session.Quiet);
+      AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity, Session.Quiet, AOptions.VerifyCachedTrees);
     AReq.ChosenVersion := LockedEntry.Version;
     AReq.ChosenBranch := LockedEntry.Branch;
     AReq.ChosenTag := LockedEntry.Tag;

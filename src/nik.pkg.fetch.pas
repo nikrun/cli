@@ -17,8 +17,10 @@ function GetGitRepoCacheBaseDir(const ANormRepoUrl: string): string;
 function FindCachedGitPackageDir(const ANormRepoUrl, ACommitOrPrefix: string;
   out AResolvedCommit40, ACacheDir, AIntegrity: string): Boolean;
 
+{ Fetches the commit into the package cache unless it is there. A cached tree counts with the hash recorded
+  when it was fetched, or, with Rehash, with the hash of the tree as it is now. }
 procedure EnsureGitPackageCached(const ANormRepoUrl, ACommitOrPrefix, AExpectedIntegrity: string;
-  out AResolvedCommit40, ACacheDir, AActualIntegrity: string; Quiet: Boolean = True);
+  out AResolvedCommit40, ACacheDir, AActualIntegrity: string; Quiet: Boolean = True; Rehash: Boolean = False);
 
 function FindCachedArchiveDir(const AExpectedSha256: string; out ACacheDir: string): Boolean;
 
@@ -885,7 +887,7 @@ begin
 end;
 
 procedure EnsureGitPackageCached(const ANormRepoUrl, ACommitOrPrefix, AExpectedIntegrity: string;
-  out AResolvedCommit40, ACacheDir, AActualIntegrity: string; Quiet: Boolean);
+  out AResolvedCommit40, ACacheDir, AActualIntegrity: string; Quiet, Rehash: Boolean);
 var
   StagingDir, FinalDir: string;
 begin
@@ -896,6 +898,8 @@ begin
 
   if FindCachedGitPackageDir(ANormRepoUrl, ACommitOrPrefix, AResolvedCommit40, ACacheDir, AActualIntegrity) then
   begin
+    if Rehash then
+      AActualIntegrity := ComputeDirectoryTreeIntegrity(ACacheDir);
     if (AExpectedIntegrity <> '') and (not SameText(AActualIntegrity, AExpectedIntegrity)) then
       raise ENikError.CreateFmt(
         'Package integrity mismatch for ''%s'' (%s): nik.lock expects %s, but cached tree computed %s.',

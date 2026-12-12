@@ -32,6 +32,7 @@ type
     procedure TestExactTagResolvesAnnotatedAndLightweight;
     procedure TestExactTagHintsAndConflicts;
     procedure TestEquivalentTagsOnTwoCommitsWarn;
+    procedure TestChangedCacheFailsLockedAndOfflineRuns;
     procedure TestConsumerUnitPathsKeepTheLinkPathsOfThePackage;
     procedure TestFetchedPackageStaysInsideItsTree;
   end;
@@ -41,7 +42,7 @@ implementation
 uses
   Zipper,
   nik.types, nik.fs, nik.paths, nik.manifest.types, nik.manifest.io, nik.manifest.resolve,
-  nik.pkg.types, nik.pkg.lock, nik.pkg.resolve, nik.log, nik.testkit;
+  nik.pkg.types, nik.pkg.lock, nik.pkg.resolve, nik.pkg.fetch, nik.log, nik.testkit;
 
 const
   {$IFDEF WINDOWS}
@@ -783,6 +784,52 @@ begin
   AssertTrue('tags on one commit need no warning', Pos('sametags', GWarnings) = 0);
   AssertEquals('once per command', Length(GWarnings) - Length(StringReplace(GWarnings, 'different commits', '',
     [rfReplaceAll])), Length('different commits'));
+end;
+
+procedure TPkgResolveTests.TestChangedCacheFailsLockedAndOfflineRuns;
+var
+  Repo, Dir, Rev, CacheDir, Integrity: string;
+  Lock: TLockFile;
+  Options: TPackageResolveOptions;
+
+  function FetchWith(Locked, Offline: Boolean): string;
+  begin
+    Options := Default(TPackageResolveOptions);
+    Options.Locked := Locked;
+    Options.Offline := Offline;
+    Options.VerifyCachedTrees := Locked or Offline;
+    Result := '';
+    try
+      FetchAllManifestPackages(LoadManifestFile(JoinPath(Dir, 'nik.yaml')), Options);
+    except
+      on E: ENikError do
+        Result := E.Message;
+    end;
+  end;
+
+begin
+  Repo := NewRepo('tamper');
+  WritePackage(Repo, 'tamper', '');
+  WriteFileTextUtf8(JoinPath(Repo, 'tamper.pas'), 'unit tamper; interface implementation end.');
+  CommitAndTag(Repo, 'v1.0.0');
+  Dir := NewProjectDir('tamper-use',
+    'package:' + LineEnding +
+    '  name: tamper-use' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    tamper: ' + FileUrl(Repo) + '@^1.0.0' + LineEnding);
+  AssertTrue(Fetch(Dir, False, '', False));
+  Lock := LoadLockFile(Dir);
+  AssertEquals(1, Length(Lock.Packages));
+  AssertTrue('cached', FindCachedGitPackageDir(Lock.Packages[0].Url, Lock.Packages[0].Rev, Rev, CacheDir,
+    Integrity));
+  AssertEquals('', FetchWith(True, False));
+  AssertEquals('', FetchWith(False, True));
+
+  // Changed after the fetch: the marker still holds the hash of the fetched tree
+  WriteFileTextUtf8(JoinPath(CacheDir, 'tamper.pas'), 'unit tamper; interface implementation end. // changed');
+  AssertTrue('--locked: ' + FetchWith(True, False), Pos('integrity mismatch', FetchWith(True, False)) > 0);
+  AssertTrue('--offline: ' + FetchWith(False, True), Pos('integrity mismatch', FetchWith(False, True)) > 0);
+  AssertEquals('a normal run trusts the cache', '', FetchWith(False, False));
 end;
 
 procedure TPkgResolveTests.TestExactTagHintsAndConflicts;

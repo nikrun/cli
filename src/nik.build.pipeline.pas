@@ -613,6 +613,7 @@ begin
   Result.Target.BuildVersion := Context.FlagString('build-version');
   Result.Target.Locked := Context.FlagBool('locked');
   Result.Target.Offline := Context.FlagBool('offline');
+  Result.Target.VerifyCachedTrees := Result.Target.Locked or Result.Target.Offline;
   Result.Verbose := Context.FlagBool('verbose');
   Result.Quiet := Context.FlagBool('quiet');
   if Length(Context.Args) > 0 then
