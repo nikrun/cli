@@ -38,7 +38,7 @@ implementation
 
 uses
   {$IFDEF WINDOWS}Windows,{$ELSE}BaseUnix,{$ENDIF}
-  nik.paths, nik.fs, nik.sha256, nik.yaml, nik.git;
+  nik.paths, nik.fs, nik.sha256, nik.yaml, nik.git, nik.platform;
 
 function TryParseWindowsReparseTarget(Data: Pointer; DataSize: LongWord; out Target: string): Boolean;
 const
@@ -299,15 +299,6 @@ begin
     raise ENikError.CreateFmt('%s:%d: Field ''%s'' in nik.lock cannot be empty.', [ALockPath, Sub.Line, AKey]);
 end;
 
-function IsValidTargetTriplet(const Triplet: string): Boolean;
-var
-  DashPos: Integer;
-begin
-  DashPos := Pos('-', Triplet);
-  Result := (DashPos > 1) and (DashPos < Length(Triplet)) and IsSafePathSegment(Triplet) and
-            (LowerCase(Triplet) = Triplet);
-end;
-
 function LoadToolchainPins(Root: TYamlNode; const LockPath: string): TSdkPinArray;
 var
   Node, Item: TYamlNode;
@@ -334,7 +325,7 @@ begin
     Pin.SdkId := ExpectLockStr(Item, 'sdkId', LockPath, True);
     Pin.GitCommit := LowerCase(ExpectLockStr(Item, 'gitCommit', LockPath, True));
     Pin.Sha256 := ExpectLockStr(Item, 'sha256', LockPath, False);
-    if not IsValidTargetTriplet(Pin.HostTriplet) then
+    if not IsSupportedTargetTriplet(Pin.HostTriplet) then
       raise ENikError.CreateFmt('%s:%d: Invalid ''target'' ''%s'' in nik.lock (expected <cpu>-<os>, e.g. x86_64-linux).',
         [LockPath, Item.Line, Pin.HostTriplet]);
     if not IsExactFpcVersion(Pin.FpcVersion) then

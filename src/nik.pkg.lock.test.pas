@@ -360,6 +360,10 @@ begin
     AssertTrue('non-hex commit: ' + Msg, Pos('40-digit hexadecimal ''gitCommit''', Msg) > 0);
     Msg := ErrorFor(Entry('linux', '3.3.1', 'sdk-a', StringOfChar('a', 40)));
     AssertTrue('target without CPU: ' + Msg, Pos('Invalid ''target''', Msg) > 0);
+    Msg := ErrorFor(Entry('foo-bar', '3.3.1', 'sdk-a', StringOfChar('a', 40)));
+    AssertTrue('a target nik does not know: ' + Msg, Pos('Invalid ''target''', Msg) > 0);
+    Msg := ErrorFor(Entry('native', '3.3.1', 'sdk-a', StringOfChar('a', 40)));
+    AssertTrue('native is no target of a pin: ' + Msg, Pos('Invalid ''target''', Msg) > 0);
     Msg := ErrorFor(Entry('x86_64-linux', '^3.3', 'sdk-a', StringOfChar('a', 40)));
     AssertTrue('a range is no FPC version: ' + Msg, Pos('Invalid ''fpc''', Msg) > 0);
     Msg := ErrorFor(Entry('x86_64-linux', '3.3.1', '../sdk-a', StringOfChar('a', 40)));
