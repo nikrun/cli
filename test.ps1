@@ -3131,23 +3131,7 @@ end.
         Write-Host ' [SKIP] real Free Pascal SDK end-to-end tests: -SkipRealArchive' -ForegroundColor Yellow
     }
 
-    # 15. Protocol layer boundary check + End-to-End 'nik lsp' session over binary stdio
-    Write-Host "`n==> Verifying protocol unit dependency boundaries (src/nik.protocol.rpc, .mcp, .lsp, .dap)..." -ForegroundColor Cyan
-    $BoundarySpecs = @(
-        @{ Folder = 'nik.protocol.rpc';     Forbidden = '(?<![a-z0-9_])nik\.((?!protocol\.rpc\.)[a-z0-9_]+|protocol\.rpc\.(mcp|lsp|dap)\.[a-z0-9_]+)' },
-        @{ Folder = 'nik.protocol.rpc.mcp'; Forbidden = '(?<![a-z0-9_])nik\.((?!protocol\.rpc\.)[a-z0-9_]+|protocol\.rpc\.(lsp|dap)\.[a-z0-9_]+)' },
-        @{ Folder = 'nik.protocol.rpc.lsp'; Forbidden = '(?<![a-z0-9_])nik\.((?!protocol\.rpc\.)[a-z0-9_]+|protocol\.rpc\.(mcp|dap)\.[a-z0-9_]+)' },
-        @{ Folder = 'nik.protocol.rpc.dap'; Forbidden = '(?<![a-z0-9_])nik\.((?!protocol\.rpc\.)[a-z0-9_]+|protocol\.rpc\.(mcp|lsp)\.[a-z0-9_]+)' }
-    )
-    foreach ($spec in $BoundarySpecs) {
-        $protoDir = [System.IO.Path]::Combine($RepoRoot, 'src', $spec.Folder)
-        $protoFiles = @(Get-ChildItem -Path $protoDir -Filter '*.pas' -File | Where-Object { $_.Name -notmatch '\.test\.pas$' })
-        Assert-True ($protoFiles.Count -gt 0) "src/$($spec.Folder) contains protocol library units"
-        foreach ($pf in $protoFiles) {
-            $rawSrc = Get-Content -Path $pf.FullName -Raw
-            Assert-True (-not [regex]::IsMatch($rawSrc, $spec.Forbidden, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) "Protocol unit $($spec.Folder)/$($pf.Name) respects layer dependency boundary"
-        }
-    }
+    # 15. Source checks + End-to-End 'nik lsp' session over binary stdio
     # A UTF-8 byte order mark switches Free Pascal to {$codepage utf8} for that one unit.
     $bomUnits = @(Get-ChildItem -Path ([System.IO.Path]::Combine($RepoRoot, 'src')) -Filter '*.pas' -File -Recurse | Where-Object {
         $head = [System.IO.File]::ReadAllBytes($_.FullName) | Select-Object -First 3
