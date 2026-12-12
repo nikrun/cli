@@ -11,6 +11,8 @@ procedure EnsureDirExists(const ADir: string);
 { Copies the bytes of ASrcFile to ADestFile, creating its directory; others may read ASrcFile meanwhile,
   not write it. }
 procedure CopyFileBinary(const ASrcFile, ADestFile: string);
+{ Copies the tree ASrcDir into ADestDir. A link to a directory (a junction or symbolic link) in it raises
+  ENikError: it is not followed. }
 procedure CopyDirectoryRecursive(const ASrcDir, ADestDir: string);
 procedure MoveDirectoryAtomic(const ASrcDir, ADestDir: string);
 { Renames ASrcFile over ADestFile in one step, replacing an existing file. }
@@ -113,8 +115,12 @@ begin
         SrcEntry := IncludeTrailingPathDelimiter(ASrcDir) + Rec.Name;
         DestEntry := IncludeTrailingPathDelimiter(ADestDir) + Rec.Name;
         IsSymLink := (Rec.Attr and faSymLink) <> 0;
-        IsDir := ((Rec.Attr and faDirectory) <> 0) and (not IsSymLink);
+        IsDir := (Rec.Attr and faDirectory) <> 0;
 
+        // Following it could copy a tree from elsewhere or run in a loop
+        if IsDir and IsSymLink then
+          raise ENikError.CreateFmt('Cannot copy ''%s'': it is a link to a directory (a junction or symbolic ' +
+            'link). Replace it with the directory itself or remove it.', [SrcEntry]);
         if IsDir then
           CopyDirectoryRecursive(SrcEntry, DestEntry)
         else

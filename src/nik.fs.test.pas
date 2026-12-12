@@ -47,6 +47,7 @@ type
     procedure TestMoveDirectoryFailsFastOnPermanentErrors;
     procedure TestDeleteDoesNotFollowDirectoryLinks;
     procedure TestCopyDirectoryRecursive;
+    procedure TestCopyRefusesADirectoryLink;
     procedure TestReadStripsUtf8Bom;
     procedure TestFileSizeOfMissingFile;
     procedure TestEnsureDirExistsTogetherWithOthers;
@@ -302,12 +303,36 @@ begin
   AssertTrue('a normal move still works', FileExists(JoinPath(Dest, 'a.txt')) and (not DirectoryExists(Src)));
 end;
 
+{ A link at Link to the directory Target: a junction on Windows, a symbolic link elsewhere. }
+procedure MakeDirectoryLink(const Link, Target: string);
+{$IFDEF WINDOWS}
+var
+  Proc: TProcess;
+begin
+  Proc := TProcess.Create(nil);
+  try
+    Proc.Executable := 'cmd.exe';
+    Proc.Parameters.Add('/c');
+    Proc.Parameters.Add('mklink');
+    Proc.Parameters.Add('/J');
+    Proc.Parameters.Add(Link);
+    Proc.Parameters.Add(Target);
+    Proc.Options := [poWaitOnExit, poNoConsole];
+    Proc.Execute;
+    TAssert.AssertEquals('junction was created', 0, Proc.ExitStatus);
+  finally
+    Proc.Free;
+  end;
+end;
+{$ELSE}
+begin
+  TAssert.AssertEquals('directory symlink was created', 0, fpSymlink(PChar(Target), PChar(Link)));
+end;
+{$ENDIF}
+
 procedure TFileOperationTests.TestDeleteDoesNotFollowDirectoryLinks;
 var
   Root, Victim, Link: string;
-  {$IFDEF WINDOWS}
-  Proc: TProcess;
-  {$ENDIF}
 begin
   Root := JoinPath(FRoot, 'root');
   Victim := JoinPath(FRoot, 'victim');
@@ -316,25 +341,7 @@ begin
   EnsureDirExists(Victim);
   WriteFileTextUtf8(JoinPath(Victim, 'keep.txt'), 'keep me');
   WriteFileTextUtf8(JoinPath(Root, 'own.txt'), 'own');
-
-  {$IFDEF WINDOWS}
-  Proc := TProcess.Create(nil);
-  try
-    Proc.Executable := 'cmd.exe';
-    Proc.Parameters.Add('/c');
-    Proc.Parameters.Add('mklink');
-    Proc.Parameters.Add('/J');
-    Proc.Parameters.Add(Link);
-    Proc.Parameters.Add(Victim);
-    Proc.Options := [poWaitOnExit, poNoConsole];
-    Proc.Execute;
-    AssertEquals('junction was created', 0, Proc.ExitStatus);
-  finally
-    Proc.Free;
-  end;
-  {$ELSE}
-  AssertEquals('directory symlink was created', 0, fpSymlink(PChar(Victim), PChar(Link)));
-  {$ENDIF}
+  MakeDirectoryLink(Link, Victim);
 
   AssertTrue('the link resolves to the victim directory', DirectoryExists(Link));
   DeleteDirectoryRecursive(Root);
@@ -356,6 +363,27 @@ begin
   AssertEquals('beta', ReadFileTextUtf8(JoinPath(JoinPath(Dest, 'sub'), 'b.txt')));
   AssertTrue('empty directories are copied', DirectoryExists(JoinPath(Dest, 'empty')));
   AssertTrue('the source stays', FileExists(JoinPath(Src, 'a.txt')));
+end;
+
+procedure TFileOperationTests.TestCopyRefusesADirectoryLink;
+var
+  Src, Target, Message: string;
+begin
+  Src := JoinPath(FRoot, 'src');
+  Target := JoinPath(FRoot, 'target');
+  WriteFileTextUtf8(JoinPath(Src, 'a.txt'), 'alpha');
+  WriteFileTextUtf8(JoinPath(Target, 'b.txt'), 'beta');
+  MakeDirectoryLink(JoinPath(Src, 'linked'), Target);
+  Message := '';
+  try
+    CopyDirectoryRecursive(Src, JoinPath(FRoot, 'copy'));
+  except
+    on E: ENikError do
+      Message := E.Message;
+  end;
+  AssertEquals('a clear refusal that names the link',
+    'Cannot copy ''' + JoinPath(Src, 'linked') + ''': it is a link to a directory (a junction or symbolic ' +
+    'link). Replace it with the directory itself or remove it.', Message);
 end;
 
 procedure TFileOperationTests.TestReadStripsUtf8Bom;
