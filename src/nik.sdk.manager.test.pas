@@ -55,6 +55,7 @@ type
     procedure TestInstallFromLocalDirectory;
     procedure TestInstallFromLocalArchiveChecksSidecarHash;
     procedure TestInstallFromIndex;
+    procedure TestInstallLeavesTheDownloadOfAnotherProcess;
     procedure TestInstallRejectsInvalidSpecs;
     procedure TestUpdateReplacesOlderBuild;
     procedure TestUninstallKeepsOtherBuilds;
@@ -713,6 +714,29 @@ begin
   end;
   AssertTrue('checksum mismatch: ' + Msg, Pos('checksum mismatch', Msg) > 0);
   AssertEquals(0, Length(ListInstalledSdks));
+end;
+
+procedure TSdkStoreTests.TestInstallLeavesTheDownloadOfAnotherProcess;
+var
+  Zip, OtherPart, OtherZip: string;
+  Entry: TRemoteSdkEntry;
+  Rec: TSearchRec;
+begin
+  // Another nik downloads the same SDK at the same time (two builds, an agent and a terminal): its partial
+  // and its finished download stay untouched
+  Zip := ZipSdk('remote-331', '3.3.1', 'abcdef12');
+  Entry := IndexEntryFor(Zip, 'remote-331', '3.3.1', 'abcdef12');
+  EnsureDirExists(GetNikrunCacheDir);
+  OtherZip := JoinPath(GetNikrunCacheDir, Entry.FileName);
+  OtherPart := OtherZip + '.part';
+  WriteFileTextUtf8(OtherPart, 'half of it');
+  WriteFileTextUtf8(OtherZip, 'all of it');
+  InstallSdk('3.3.1', '', '', FileUrl(WriteIndex([Entry])), False, False, False, True);
+  AssertEquals('the partial download of the other process', 'half of it', ReadFileTextUtf8(OtherPart));
+  AssertEquals('the finished download of the other process', 'all of it', ReadFileTextUtf8(OtherZip));
+  AssertFalse('the own download folder is gone',
+    FindFirst(JoinPath(GetNikrunCacheDir, 'download-*'), faDirectory, Rec) = 0);
+  SysUtils.FindClose(Rec);
 end;
 
 procedure TSdkStoreTests.TestInstallRejectsInvalidSpecs;

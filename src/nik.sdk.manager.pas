@@ -845,17 +845,16 @@ end;
 function DownloadAndInstallRemoteEntry(const AEntry: TRemoteSdkEntry;
   AForce, ASkipVerify, AQuiet: Boolean): TInstalledSdk;
 var
-  CacheDir, PartFile, DownloadedZip: string;
+  DownloadDir, PartFile, DownloadedZip: string;
   ProgressCb: TDownloadProgressProc;
 begin
   ValidateRemoteSdkEntryForInstall(AEntry, ASkipVerify);
 
-  CacheDir := GetNikrunCacheDir;
-  EnsureDirExists(CacheDir);
-  DownloadedZip := JoinPath(CacheDir, AEntry.FileName);
+  // A folder of this process: another nik downloading the same SDK at the same time keeps its own files
+  DownloadDir := JoinPath(GetNikrunCacheDir, Format('download-%d-%d', [GetProcessID, GetTickCount64]));
+  EnsureDirExists(DownloadDir);
+  DownloadedZip := JoinPath(DownloadDir, AEntry.FileName);
   PartFile := DownloadedZip + '.part';
-  if FileExists(PartFile) then
-    DeleteFile(PartFile);
 
   if AQuiet then
     ProgressCb := nil
@@ -870,8 +869,6 @@ begin
     if not AQuiet then
       LogProgressDone;
 
-    if FileExists(DownloadedZip) then
-      DeleteFile(DownloadedZip);
     if not RenameFile(PartFile, DownloadedZip) then
       raise ENikError.CreateFmt('Failed to finalize downloaded file: %s', [DownloadedZip]);
 
@@ -879,10 +876,7 @@ begin
   finally
     if not AQuiet then
       LogProgressDone;
-    if FileExists(PartFile) then
-      DeleteFile(PartFile);
-    if FileExists(DownloadedZip) then
-      DeleteFile(DownloadedZip);
+    DeleteDirectoryRecursive(DownloadDir);
   end;
 end;
 
