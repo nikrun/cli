@@ -90,8 +90,8 @@ begin
   Payload := 'nik-compile-cache-v4' + #10 +
              'compiler=' + APrepared.Spec.CompilerBinary + #10 +
              'fpccfg=' + APrepared.Spec.FpcCfgPath + '=' + CfgHash + #10 +
-             'host=' + APrepared.Spec.Host.CpuArchName + '-' + APrepared.Spec.Host.OsName + #10 +
-             'target=' + APrepared.Spec.Target.CpuArchName + '-' + APrepared.Spec.Target.OsName + #10 +
+             'host=' + APrepared.Spec.Host.Triplet + #10 +
+             'target=' + APrepared.Spec.Target.Triplet + #10 +
              'crossTools=' + APrepared.Spec.CrossToolsId + #10 +
              'sysroot=' + APrepared.Spec.SysrootPath + #10;
 
