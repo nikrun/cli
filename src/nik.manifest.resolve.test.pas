@@ -4,12 +4,13 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.manifest.types, nik.manifest.io,
-  nik.manifest.resolve;
+  nik.manifest.resolve, nik.manifest.schema;
 
 type
   TManifestResolveTests = class(TTestCase)
   published
     procedure TestDebugProfileDefaults;
+    procedure TestBuiltInProfileDocsNameTheirOptimization;
     procedure TestLibraryDefaultOutputIsNikBin;
     procedure TestExplicitOutputOverridesDefault;
     procedure TestReleaseProfileResetsDefines;
@@ -104,6 +105,33 @@ begin
   AssertFalse(Contains(R.Defines, 'RELEASE'));
   AssertTrue(R.Assertions);
   AssertEquals('.nik/bin/demo', R.Output);
+end;
+
+procedure TManifestResolveTests.TestBuiltInProfileDocsNameTheirOptimization;
+var
+  Specs: TManifestKeySpecArray;
+  R: TResolvedManifest;
+  I: Integer;
+  Claimed: string;
+begin
+  // Hover and schema show the defaults of debug and release: the optimization they name is the one the profile
+  // sets, and a profile without one names none
+  Specs := ManifestBuiltInProfileSpecs;
+  AssertEquals(2, Length(Specs));
+  for I := 0 to High(Specs) do
+  begin
+    R := ResolveManifestConfig(Parse(MANIFEST_TEXT), Specs[I].Name, TPlatform.Create(caX86_64, osWin64));
+    if R.HasOptimization then
+      Claimed := '`optimization: ' + IntToStr(R.Optimization) + '`'
+    else
+      Claimed := '';
+    if Claimed <> '' then
+      AssertTrue(Specs[I].Name + ' names ' + Claimed + ': ' + Specs[I].DetailsMarkdown,
+        Pos(Claimed, Specs[I].DetailsMarkdown) > 0)
+    else
+      AssertEquals(Specs[I].Name + ' names no optimization value: ' + Specs[I].DetailsMarkdown, 0,
+        Pos('`optimization:', Specs[I].DetailsMarkdown));
+  end;
 end;
 
 procedure TManifestResolveTests.TestLibraryDefaultOutputIsNikBin;

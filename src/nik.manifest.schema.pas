@@ -603,7 +603,7 @@ begin
   Result := nil;
   AppendKeySpec(Result, MakeKeySpec('debug', mvkMapping, 'profile overlay', '', '',
     'Default development profile (`-dDEBUG`, `dwarf2`, assertions & runtime checks).',
-    'Built-in defaults: `defines: [DEBUG]`, `debugInfo: dwarf2`, `assertions: true`, `checks: [range, overflow, io]`, `optimization: 0`.'));
+    'Built-in defaults: `defines: [DEBUG]`, `debugInfo: dwarf2`, `assertions: true`, `checks: [range, overflow, io]`; no optimization level (the compiler default).'));
   AppendKeySpec(Result, MakeKeySpec('release', mvkMapping, 'profile overlay', '', '',
     'Optimized production profile (`-dRELEASE`, `-O2`, smart-linking & symbol stripping).',
     'Built-in defaults: `defines: [RELEASE]`, `debugInfo: none`, `assertions: false`, `optimization: 2`, `smartLink: true`, `stripSymbols: true`.'));
