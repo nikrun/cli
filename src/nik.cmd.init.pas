@@ -134,27 +134,6 @@ begin
     Result := 'MainProject';
 end;
 
-function IsReservedPascalWord(const AIdent: string): Boolean;
-const
-  RESERVED: array[0..57] of string = (
-    'and', 'array', 'as', 'asm', 'begin', 'case', 'class', 'const', 'constructor', 'destructor',
-    'div', 'do', 'downto', 'else', 'end', 'except', 'exports', 'file', 'finalization', 'finally',
-    'for', 'function', 'goto', 'if', 'implementation', 'in', 'inherited', 'initialization', 'inline',
-    'interface', 'is', 'label', 'library', 'mod', 'nil', 'not', 'object', 'of', 'on', 'operator', 'or',
-    'packed', 'procedure', 'program', 'property', 'raise', 'record', 'repeat', 'resourcestring', 'set',
-    'shl', 'shr', 'string', 'then', 'threadvar', 'to', 'try', 'type');
-var
-  Lower: string;
-  I: Integer;
-begin
-  Lower := LowerCase(AIdent);
-  for I := Low(RESERVED) to High(RESERVED) do
-    if RESERVED[I] = Lower then
-      Exit(True);
-  Result := (Lower = 'unit') or (Lower = 'uses') or (Lower = 'var') or (Lower = 'while') or
-            (Lower = 'with') or (Lower = 'xor');
-end;
-
 function IsStandardUnitName(const AIdent: string): Boolean;
 const
   UNITS: array[0..23] of string = (

@@ -56,6 +56,14 @@ begin
   AssertEquals('camel case', 'MyApp', TProgramStarter.Identifier('my-app'));
   AssertEquals('reserved word as program name', 'EndApp', TProgramStarter.Identifier('end'));
   AssertEquals('reserved word as library name', 'UnitUnit', TLibraryStarter.Identifier('unit'));
+  // Every word Free Pascal rejects as a program or unit name in one of its modes
+  AssertEquals('UntilApp', TProgramStarter.Identifier('until'));
+  AssertEquals('BitpackedApp', TProgramStarter.Identifier('bitpacked'));
+  AssertEquals('DispinterfaceApp', TProgramStarter.Identifier('dispinterface'));
+  AssertEquals('OtherwiseUnit', TPackageStarter.Identifier('otherwise'));
+  AssertEquals('CppclassUnit', TLibraryStarter.Identifier('cppclass'));
+  AssertEquals('reserved in mode tp', 'InlineApp', TProgramStarter.Identifier('inline'));
+  AssertEquals('on is no reserved word', 'On', TProgramStarter.Identifier('on'));
   AssertEquals('RTL unit name as package unit', 'TypesUnit', TPackageStarter.Identifier('types'));
   AssertEquals('RTL unit name keeps no case', 'MathUnit', TPackageStarter.Identifier('Math'));
   AssertEquals('System as library unit', 'SystemUnit', TLibraryStarter.Identifier('System'));

@@ -45,7 +45,7 @@ function BuildPascalSemanticTokens(SymbolIndex: TNikSymbolIndex; const Uri, File
 implementation
 
 uses
-  nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
+  nik.fpc.catalog, nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, BasicCodeTools, LinkScanner,
   nik.paths, nik.lsp.codetools, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
@@ -360,26 +360,6 @@ begin
       Dec(J);
     end;
     Arr[J + 1] := Key;
-  end;
-end;
-
-function IsStrictPascalKeyword(const IdentLower: string): Boolean;
-begin
-  case IdentLower of
-    'and', 'array', 'as', 'asm', 'begin', 'bitpacked', 'break', 'case',
-    'class', 'const', 'constref', 'constructor', 'continue', 'destructor',
-    'dispinterface', 'div', 'do', 'downto', 'else', 'end', 'except', 'exit',
-    'exports', 'false', 'file', 'finalization', 'finally', 'for', 'function',
-    'generic', 'goto', 'if', 'implementation', 'in', 'inherited',
-    'initialization', 'interface', 'is', 'label', 'library', 'mod', 'nil',
-    'not', 'object', 'of', 'on', 'operator', 'or', 'out', 'package', 'packed',
-    'procedure', 'program', 'property', 'raise', 'record', 'repeat',
-    'resourcestring', 'set', 'shl', 'shr', 'specialize', 'then', 'threadvar',
-    'to', 'true', 'try', 'type', 'unit', 'until', 'uses', 'var', 'while',
-    'with', 'xor':
-      Result := True;
-  else
-    Result := False;
   end;
 end;
 
@@ -2167,7 +2147,7 @@ var
           Continue;
         end;
 
-        if (not Escaped) and IsStrictPascalKeyword(IdentLower) then
+        if (not Escaped) and IsPascalKeyword(IdentLower) then
           Continue;
 
         InCodeBlock := ActiveBlockCount > 0;

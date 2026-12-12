@@ -40,7 +40,7 @@ function BuildPascalInlayHints(SymbolIndex: TNikSymbolIndex; const Uri, FilePath
 implementation
 
 uses
-  nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
+  nik.fpc.catalog, nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, FindDeclarationTool, IdentCompletionTool, BasicCodeTools,
   nik.paths, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
@@ -827,19 +827,10 @@ end;
 
 function IsIgnoredCallKeyword(const IdentLower: string): Boolean;
 begin
+  if IsPascalKeyword(IdentLower) then
+    Exit(True);
+  // Self-explanatory unary intrinsics / query functions
   case IdentLower of
-    'and', 'array', 'as', 'asm', 'begin', 'bitpacked', 'break', 'case',
-    'class', 'const', 'constref', 'constructor', 'continue', 'destructor',
-    'dispinterface', 'div', 'do', 'downto', 'else', 'end', 'except', 'exit',
-    'exports', 'false', 'file', 'finalization', 'finally', 'for', 'function',
-    'generic', 'goto', 'if', 'implementation', 'in', 'inherited',
-    'initialization', 'interface', 'is', 'label', 'library', 'mod', 'nil',
-    'not', 'object', 'of', 'on', 'operator', 'or', 'out', 'package', 'packed',
-    'procedure', 'program', 'property', 'raise', 'record', 'repeat',
-    'resourcestring', 'set', 'shl', 'shr', 'specialize', 'then', 'threadvar',
-    'to', 'true', 'try', 'type', 'unit', 'until', 'uses', 'var', 'while',
-    'with', 'xor',
-    // Self-explanatory unary intrinsics / query functions
     'sizeof', 'bitsizeof', 'typeof', 'assigned', 'ord', 'chr',
     'low', 'high', 'length', 'pred', 'succ', 'default', 'typeinfo',
     'gettypekind', 'ismanagedtype', 'isconstvalue', 'nameof':

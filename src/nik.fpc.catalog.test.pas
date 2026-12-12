@@ -17,6 +17,7 @@ type
     procedure TestArgMatchingAndCodeToolsFilter;
     procedure TestModeSwitchCheckAndDebugInfoParsing;
     procedure TestDirectiveFormattingAndLookup;
+    procedure TestReservedWordsAndKeywords;
   end;
 
 implementation
@@ -298,6 +299,20 @@ begin
       Raised := True;
   end;
   AssertTrue('FpcFlagDirectiveToggle on internal flag raises ENikError', Raised);
+end;
+
+procedure TFpcCatalogTests.TestReservedWordsAndKeywords;
+begin
+  // Checked against ppca64 3.3.1: 'program <word>;' fails in mode objfpc (or tp for inline)
+  AssertTrue(IsReservedPascalWord('until'));
+  AssertTrue('case-insensitive', IsReservedPascalWord('BitPacked'));
+  AssertTrue(IsReservedPascalWord('otherwise'));
+  AssertTrue(IsReservedPascalWord('inline'));
+  AssertFalse('a keyword only in places', IsReservedPascalWord('on'));
+  AssertFalse(IsReservedPascalWord('exit'));
+  AssertTrue(IsPascalKeyword('specialize'));
+  AssertTrue(IsPascalKeyword('until'));
+  AssertFalse('an ordinary identifier', IsPascalKeyword('writeln'));
 end;
 
 initialization

@@ -286,6 +286,13 @@ function FpcDirectiveWithArg(Directive: TFpcDirective; const Arg: string;
 function TryFindFpcFlagByDirective(const Name: string; out Flag: TFpcFlag): Boolean;
 function TryFindFpcDirectiveByName(const Name: string; out Directive: TFpcDirective): Boolean;
 
+{ True for a word that Free Pascal rejects as an identifier (a program, unit or variable name) in at least one of
+  its modes; case-insensitive. These are the reserved words of mode objfpc plus 'inline' of mode tp. }
+function IsReservedPascalWord(const Ident: string): Boolean;
+{ True for a lower-case word that the Pascal source shows as a keyword: the reserved words and the words with a
+  meaning of their own in some places (generic, specialize, out, constref, exit, true, ...). }
+function IsPascalKeyword(const IdentLower: string): Boolean;
+
 implementation
 
 const
@@ -1924,6 +1931,42 @@ begin
       end;
   Directive := Low(TFpcDirective);
   Result := False;
+end;
+
+function IsReservedPascalWord(const Ident: string): Boolean;
+begin
+  case LowerCase(Ident) of
+    'and', 'array', 'as', 'asm', 'begin', 'bitpacked', 'case', 'class', 'const', 'constructor', 'cppclass',
+    'destructor', 'dispinterface', 'div', 'do', 'downto', 'else', 'end', 'except', 'exports', 'file',
+    'finalization', 'finally', 'for', 'function', 'goto', 'if', 'implementation', 'in', 'inherited',
+    'initialization', 'inline', 'interface', 'is', 'label', 'library', 'mod', 'nil', 'not', 'object', 'of',
+    'operator', 'or', 'otherwise', 'packed', 'procedure', 'program', 'property', 'raise', 'record', 'repeat',
+    'resourcestring', 'set', 'shl', 'shr', 'string', 'then', 'threadvar', 'to', 'try', 'type', 'unit', 'until',
+    'uses', 'var', 'while', 'with', 'xor':
+      Result := True;
+  else
+    Result := False;
+  end;
+end;
+
+function IsPascalKeyword(const IdentLower: string): Boolean;
+begin
+  case IdentLower of
+    'and', 'array', 'as', 'asm', 'begin', 'bitpacked', 'break', 'case',
+    'class', 'const', 'constref', 'constructor', 'continue', 'destructor',
+    'dispinterface', 'div', 'do', 'downto', 'else', 'end', 'except', 'exit',
+    'exports', 'false', 'file', 'finalization', 'finally', 'for', 'function',
+    'generic', 'goto', 'if', 'implementation', 'in', 'inherited',
+    'initialization', 'interface', 'is', 'label', 'library', 'mod', 'nil',
+    'not', 'object', 'of', 'on', 'operator', 'or', 'out', 'package', 'packed',
+    'procedure', 'program', 'property', 'raise', 'record', 'repeat',
+    'resourcestring', 'set', 'shl', 'shr', 'specialize', 'then', 'threadvar',
+    'to', 'true', 'try', 'type', 'unit', 'until', 'uses', 'var', 'while',
+    'with', 'xor':
+      Result := True;
+  else
+    Result := False;
+  end;
 end;
 
 end.
