@@ -30,6 +30,11 @@ type
     procedure TestInlayHintRequestConfigAndRefresh;
   end;
 
+  TRenameServerTests = class(TTestCase)
+  published
+    procedure TestReferencesPrepareRenameAndRenameDispatch;
+  end;
+
 implementation
 
 uses
@@ -957,6 +962,199 @@ begin
   Chk(RefreshId.IsEmpty, 'Inlay refresh suppressed when client lacks refreshSupport');
 end;
 
+type
+  TMockRenameServer = class(TLspServer)
+  public
+    LastIncludeDecl: Boolean;
+  protected
+    procedure ConfigureCapabilities(const AParams: TLspInitializeParams;
+      var ACaps: TLspServerCapabilities); override;
+    function DoReferences(const AUri: string; ADoc: TLspDocument;
+      const APos: TLspPosition; AIncludeDeclaration: Boolean): TLspLocationArray; override;
+    function DoPrepareRename(const Uri: string; Doc: TLspDocument;
+      const Pos: TLspPosition): TLspPrepareRenameResult; override;
+    function DoRename(const Uri: string; Doc: TLspDocument;
+      const Pos: TLspPosition; const NewName: string): TLspWorkspaceEdit; override;
+  end;
+
+procedure TMockRenameServer.ConfigureCapabilities(const AParams: TLspInitializeParams;
+  var ACaps: TLspServerCapabilities);
+begin
+  ACaps.ServerName := 'mock-rename-lsp';
+  ACaps.ServerVersion := '0.1.0';
+  ACaps.ReferencesProvider := True;
+  ACaps.RenameProvider := True;
+  ACaps.RenamePrepareProvider := True;
+end;
+
+function TMockRenameServer.DoReferences(const AUri: string; ADoc: TLspDocument;
+  const APos: TLspPosition; AIncludeDeclaration: Boolean): TLspLocationArray;
+begin
+  LastIncludeDecl := AIncludeDeclaration;
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := TLspLocation.Create(AUri, TLspRange.SingleLine(APos.Line, 2, 7));
+end;
+
+function TMockRenameServer.DoPrepareRename(const Uri: string; Doc: TLspDocument;
+  const Pos: TLspPosition): TLspPrepareRenameResult;
+begin
+  Result := Default(TLspPrepareRenameResult);
+  if Pos.Line = 9 then
+    raise ELspProtocolError.Create(LSP_ERR_REQUEST_FAILED, 'Cannot rename outside project.');
+  Result.HasValue := True;
+  Result.Range := TLspRange.SingleLine(Pos.Line, 2, 7);
+  Result.Placeholder := 'Count';
+end;
+
+function TMockRenameServer.DoRename(const Uri: string; Doc: TLspDocument;
+  const Pos: TLspPosition; const NewName: string): TLspWorkspaceEdit;
+begin
+  Result := Default(TLspWorkspaceEdit);
+  if NewName = 'begin' then
+    raise ELspProtocolError.Create(LSP_ERR_REQUEST_FAILED, '"begin" is a reserved Pascal keyword.');
+  Result.HasChanges := True;
+  SetLength(Result.Changes, 1);
+  Result.Changes[0].Uri := Uri;
+  SetLength(Result.Changes[0].Edits, 1);
+  Result.Changes[0].Edits[0] := TLspTextEdit.Create(TLspRange.SingleLine(Pos.Line, 2, 7), NewName);
+end;
+
+procedure TRenameServerTests.TestReferencesPrepareRenameAndRenameDispatch;
+var
+  InStream, OutStream: TMemoryStream;
+  Writer, Reader: TLspStreamTransport;
+  Server: TMockRenameServer;
+  FramePayload: string;
+  Parsed: TJSONData;
+  Obj, ResObj, CapsObj, RenameObj, ErrObj, ChangesObj: TJSONObject;
+  Arr: TJSONArray;
+begin
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    try
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":1,"rootUri":"file:///c:/proj"}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///c:/proj/demo.pas","languageId":"objectpascal","version":1,"text":"unit Demo;"}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":2,"method":"textDocument/references","params":{"textDocument":{"uri":"file:///c:/proj/demo.pas"},"position":{"line":1,"character":3},"context":{"includeDeclaration":false}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":3,"method":"textDocument/prepareRename","params":{"textDocument":{"uri":"file:///c:/proj/demo.pas"},"position":{"line":1,"character":3}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":4,"method":"textDocument/prepareRename","params":{"textDocument":{"uri":"file:///c:/proj/demo.pas"},"position":{"line":9,"character":0}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":5,"method":"textDocument/rename","params":{"textDocument":{"uri":"file:///c:/proj/demo.pas"},"position":{"line":1,"character":3},"newName":"Total"}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":6,"method":"textDocument/rename","params":{"textDocument":{"uri":"file:///c:/proj/demo.pas"},"position":{"line":1,"character":3}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":7,"method":"textDocument/rename","params":{"textDocument":{"uri":"file:///c:/proj/demo.pas"},"position":{"line":1,"character":3},"newName":"begin"}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":8,"method":"shutdown"}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"exit"}');
+    finally
+      Writer.Free;
+    end;
+
+    InStream.Position := 0;
+    Server := TMockRenameServer.Create(TLspStreamTransport.Create(InStream, OutStream, False), True);
+    try
+      ChkEqInt(Server.Run, 0, 'Rename server clean exit');
+      Chk(not Server.LastIncludeDecl, 'includeDeclaration=false passed');
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    try
+      // id=1: initialize
+      Chk(Reader.ReadMessage(FramePayload), 'Read rename frame 1');
+      Parsed := GetJSON(FramePayload);
+      try
+        Obj := TJSONObject(Parsed);
+        CapsObj := JsonGetObj(JsonGetObj(Obj, 'result'), 'capabilities');
+        Chk(JsonGetBool(CapsObj, 'referencesProvider'), 'referencesProvider advertised');
+        RenameObj := JsonGetObj(CapsObj, 'renameProvider');
+        Chk(RenameObj <> nil, 'renameProvider object advertised');
+        Chk(JsonGetBool(RenameObj, 'prepareProvider'), 'prepareProvider advertised');
+      finally
+        Parsed.Free;
+      end;
+
+      // id=2: references
+      Chk(Reader.ReadMessage(FramePayload), 'Read rename frame 2');
+      Parsed := GetJSON(FramePayload);
+      try
+        Arr := JsonGetArr(TJSONObject(Parsed), 'result');
+        Chk(Arr <> nil, 'references returns array');
+        ChkEqInt(Arr.Count, 1, '1 reference');
+      finally
+        Parsed.Free;
+      end;
+
+      // id=3: prepareRename valid
+      Chk(Reader.ReadMessage(FramePayload), 'Read rename frame 3');
+      Parsed := GetJSON(FramePayload);
+      try
+        ResObj := JsonGetObj(TJSONObject(Parsed), 'result');
+        ChkEqStr(JsonGetStr(ResObj, 'placeholder'), 'Count', 'prepareRename placeholder');
+      finally
+        Parsed.Free;
+      end;
+
+      // id=4: prepareRename rejected
+      Chk(Reader.ReadMessage(FramePayload), 'Read rename frame 4');
+      Parsed := GetJSON(FramePayload);
+      try
+        ErrObj := JsonGetObj(TJSONObject(Parsed), 'error');
+        Chk(ErrObj <> nil, 'prepareRename error returned');
+        ChkEqInt(JsonGetInt(ErrObj, 'code'), LSP_ERR_REQUEST_FAILED, 'REQUEST_FAILED code');
+      finally
+        Parsed.Free;
+      end;
+
+      // id=5: rename valid
+      Chk(Reader.ReadMessage(FramePayload), 'Read rename frame 5');
+      Parsed := GetJSON(FramePayload);
+      try
+        ChangesObj := JsonGetObj(JsonGetObj(TJSONObject(Parsed), 'result'), 'changes');
+        Arr := JsonGetArr(ChangesObj, 'file:///c:/proj/demo.pas');
+        Chk(Arr <> nil, 'changes for demo.pas');
+        ChkEqStr(JsonGetStr(TJSONObject(Arr.Items[0]), 'newText'), 'Total', 'newName applied');
+      finally
+        Parsed.Free;
+      end;
+
+      // id=6: rename missing newName
+      Chk(Reader.ReadMessage(FramePayload), 'Read rename frame 6');
+      Parsed := GetJSON(FramePayload);
+      try
+        ErrObj := JsonGetObj(TJSONObject(Parsed), 'error');
+        Chk(ErrObj <> nil, 'missing newName error');
+        ChkEqInt(JsonGetInt(ErrObj, 'code'), LSP_ERR_INVALID_PARAMS, 'INVALID_PARAMS code');
+      finally
+        Parsed.Free;
+      end;
+
+      // id=7: rename reserved keyword rejected
+      Chk(Reader.ReadMessage(FramePayload), 'Read rename frame 7');
+      Parsed := GetJSON(FramePayload);
+      try
+        ErrObj := JsonGetObj(TJSONObject(Parsed), 'error');
+        Chk(ErrObj <> nil, 'keyword rename error');
+        ChkEqInt(JsonGetInt(ErrObj, 'code'), LSP_ERR_REQUEST_FAILED, 'REQUEST_FAILED code');
+      finally
+        Parsed.Free;
+      end;
+
+      // id=8: shutdown
+      Chk(Reader.ReadMessage(FramePayload), 'Read rename shutdown frame');
+      Chk(not Reader.ReadMessage(FramePayload), 'No trailing rename frames');
+    finally
+      Reader.Free;
+    end;
+  finally
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
 initialization
-  RegisterTests([TServerLifecycleTests, TCompletionCodecTests, TSemanticTokensServerTests, TInlayHintServerTests]);
+  RegisterTests([TServerLifecycleTests, TCompletionCodecTests, TSemanticTokensServerTests,
+    TInlayHintServerTests, TRenameServerTests]);
 end.

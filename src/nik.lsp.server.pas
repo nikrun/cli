@@ -137,7 +137,10 @@ type
       shown again without it, and the documents that use it are checked again. }
     procedure ForgetClosedDocument(const AUri, AFilePath: string);
     { Locations point to a document open in the editor with the URI the editor gave it. }
-    procedure UseOpenDocumentUris(var Links: TLspLocationLinkArray);
+    procedure UseOpenDocumentUris(var Links: TLspLocationLinkArray); overload;
+    procedure UseOpenDocumentUris(var Locations: TLspLocationArray); overload;
+    procedure UseOpenDocumentUris(var Edit: TLspWorkspaceEdit); overload;
+    function OpenPascalDocumentPaths: TStringArray;
 
     procedure ResolveExtraTestDefines(const FilePath: string;
       out ExtraDefines, ExtraUndefines: TStringArray);
@@ -176,6 +179,8 @@ type
       const APos: TLspPosition): TLspLocationLinkArray; override;
     function DoDeclaration(const AUri: string; ADoc: TLspDocument;
       const APos: TLspPosition): TLspLocationLinkArray; override;
+    function DoReferences(const AUri: string; ADoc: TLspDocument;
+      const APos: TLspPosition; AIncludeDeclaration: Boolean): TLspLocationArray; override;
     function DoHover(const AUri: string; ADoc: TLspDocument;
       const APos: TLspPosition): TLspHover; override;
     function DoCompletion(const AUri: string; ADoc: TLspDocument;
@@ -185,6 +190,10 @@ type
     function DoSemanticTokensFull(const Uri: string; Doc: TLspDocument): TLspSemanticTokens; override;
     function DoInlayHint(const Uri: string; Doc: TLspDocument;
       const Range: TLspRange): TLspInlayHintArray; override;
+    function DoPrepareRename(const Uri: string; Doc: TLspDocument;
+      const Pos: TLspPosition): TLspPrepareRenameResult; override;
+    function DoRename(const Uri: string; Doc: TLspDocument;
+      const Pos: TLspPosition; const NewName: string): TLspWorkspaceEdit; override;
     procedure DoDidChangeConfiguration(Settings: TJSONData); override;
   public
     constructor Create(ATransport: TLspTransport; const AManifestOverride, AProfileName: string;
@@ -230,6 +239,13 @@ type
     function SemanticTokensFull(const Uri, FilePath: string; Doc: TLspDocument): TLspSemanticTokens; virtual;
     function InlayHints(const Uri, FilePath: string; Doc: TLspDocument;
       const Range: TLspRange): TLspInlayHintArray; virtual;
+    function References(const Uri, FilePath: string; Doc: TLspDocument;
+      const Position: TLspPosition; IncludeDeclaration: Boolean): TLspLocationArray; virtual;
+    function PrepareRename(const Uri, FilePath: string; Doc: TLspDocument;
+      const Position: TLspPosition; out RejectReason: string): TLspPrepareRenameResult; virtual;
+    function Rename(const Uri, FilePath: string; Doc: TLspDocument;
+      const Position: TLspPosition; const NewName: string;
+      out RejectReason: string): TLspWorkspaceEdit; virtual;
   end;
 
   TDocumentHandlerClass = class of TDocumentHandler;
@@ -293,6 +309,13 @@ type
     function SemanticTokensFull(const Uri, FilePath: string; Doc: TLspDocument): TLspSemanticTokens; override;
     function InlayHints(const Uri, FilePath: string; Doc: TLspDocument;
       const Range: TLspRange): TLspInlayHintArray; override;
+    function References(const Uri, FilePath: string; Doc: TLspDocument;
+      const Position: TLspPosition; IncludeDeclaration: Boolean): TLspLocationArray; override;
+    function PrepareRename(const Uri, FilePath: string; Doc: TLspDocument;
+      const Position: TLspPosition; out RejectReason: string): TLspPrepareRenameResult; override;
+    function Rename(const Uri, FilePath: string; Doc: TLspDocument;
+      const Position: TLspPosition; const NewName: string;
+      out RejectReason: string): TLspWorkspaceEdit; override;
   end;
 
 const
@@ -1155,8 +1178,11 @@ begin
   ACaps.HoverProvider := True;
   ACaps.DefinitionProvider := True;
   ACaps.DeclarationProvider := True;
+  ACaps.ReferencesProvider := True;
   ACaps.DocumentSymbolProvider := True;
   ACaps.WorkspaceSymbolProvider := True;
+  ACaps.RenameProvider := True;
+  ACaps.RenamePrepareProvider := True;
 
   ACaps.CompletionProvider := True;
   SetLength(ACaps.CompletionTriggerChars, 5);
@@ -1805,6 +1831,51 @@ begin
   end;
 end;
 
+procedure TNikPascalLspServer.UseOpenDocumentUris(var Locations: TLspLocationArray);
+var
+  I: Integer;
+  OpenDoc: TLspDocument;
+begin
+  for I := 0 to High(Locations) do
+  begin
+    OpenDoc := Documents.FindDocument(Locations[I].Uri);
+    if OpenDoc <> nil then
+      Locations[I].Uri := OpenDoc.Uri;
+  end;
+end;
+
+procedure TNikPascalLspServer.UseOpenDocumentUris(var Edit: TLspWorkspaceEdit);
+var
+  I: Integer;
+  OpenDoc: TLspDocument;
+begin
+  for I := 0 to High(Edit.Changes) do
+  begin
+    OpenDoc := Documents.FindDocument(Edit.Changes[I].Uri);
+    if OpenDoc <> nil then
+      Edit.Changes[I].Uri := OpenDoc.Uri;
+  end;
+end;
+
+function TNikPascalLspServer.OpenPascalDocumentPaths: TStringArray;
+var
+  I, OutCount: Integer;
+  Doc: TLspDocument;
+begin
+  Result := nil;
+  OutCount := 0;
+  for I := 0 to Documents.Count - 1 do
+  begin
+    Doc := Documents[I];
+    if (Doc <> nil) and (Doc.FilePath <> '') and IsPascalDocFilePath(Doc.FilePath) then
+    begin
+      SetLength(Result, OutCount + 1);
+      Result[OutCount] := Doc.FilePath;
+      Inc(OutCount);
+    end;
+  end;
+end;
+
 function TNikPascalLspServer.DoDefinition(const AUri: string; ADoc: TLspDocument;
   const APos: TLspPosition): TLspLocationLinkArray;
 var
@@ -1822,6 +1893,16 @@ var
 begin
   DocPath := ResolveDocFilePath(AUri, ADoc);
   Result := HandlerFor(DocPath).Declarations(AUri, DocPath, ADoc, APos);
+  UseOpenDocumentUris(Result);
+end;
+
+function TNikPascalLspServer.DoReferences(const AUri: string; ADoc: TLspDocument;
+  const APos: TLspPosition; AIncludeDeclaration: Boolean): TLspLocationArray;
+var
+  DocPath: string;
+begin
+  DocPath := ResolveDocFilePath(AUri, ADoc);
+  Result := HandlerFor(DocPath).References(AUri, DocPath, ADoc, APos, AIncludeDeclaration);
   UseOpenDocumentUris(Result);
 end;
 
@@ -1878,6 +1959,31 @@ begin
         if OpenDoc <> nil then
           Result[I].LabelParts[J].Location.Uri := OpenDoc.Uri;
       end;
+end;
+
+function TNikPascalLspServer.DoPrepareRename(const Uri: string; Doc: TLspDocument;
+  const Pos: TLspPosition): TLspPrepareRenameResult;
+var
+  DocPath, RejectReason: string;
+begin
+  DocPath := ResolveDocFilePath(Uri, Doc);
+  RejectReason := '';
+  Result := HandlerFor(DocPath).PrepareRename(Uri, DocPath, Doc, Pos, RejectReason);
+  if (not Result.HasValue) and (RejectReason <> '') then
+    raise ELspProtocolError.Create(LSP_ERR_REQUEST_FAILED, RejectReason);
+end;
+
+function TNikPascalLspServer.DoRename(const Uri: string; Doc: TLspDocument;
+  const Pos: TLspPosition; const NewName: string): TLspWorkspaceEdit;
+var
+  DocPath, RejectReason: string;
+begin
+  DocPath := ResolveDocFilePath(Uri, Doc);
+  RejectReason := '';
+  Result := HandlerFor(DocPath).Rename(Uri, DocPath, Doc, Pos, NewName, RejectReason);
+  if (not Result.HasChanges) and (RejectReason <> '') then
+    raise ELspProtocolError.Create(LSP_ERR_REQUEST_FAILED, RejectReason);
+  UseOpenDocumentUris(Result);
 end;
 
 procedure TNikPascalLspServer.DoDidChangeConfiguration(Settings: TJSONData);
@@ -1967,6 +2073,27 @@ function TDocumentHandler.InlayHints(const Uri, FilePath: string; Doc: TLspDocum
   const Range: TLspRange): TLspInlayHintArray;
 begin
   Result := nil;
+end;
+
+function TDocumentHandler.References(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition; IncludeDeclaration: Boolean): TLspLocationArray;
+begin
+  Result := nil;
+end;
+
+function TDocumentHandler.PrepareRename(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition; out RejectReason: string): TLspPrepareRenameResult;
+begin
+  Result := Default(TLspPrepareRenameResult);
+  RejectReason := '';
+end;
+
+function TDocumentHandler.Rename(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition; const NewName: string;
+  out RejectReason: string): TLspWorkspaceEdit;
+begin
+  Result := Default(TLspWorkspaceEdit);
+  RejectReason := '';
 end;
 
 { TWorkspaceFileHandler }
@@ -2257,6 +2384,40 @@ begin
   Result := BuildPascalInlayHints(
     FServer.FIndex, Uri, FilePath, Doc, Range,
     FServer.FInlaySettings, ExtraDefs, ExtraUndefs
+  );
+end;
+
+function TPascalHandler.References(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition; IncludeDeclaration: Boolean): TLspLocationArray;
+begin
+  if not FServer.IsPascalDocFilePath(FilePath) then
+    Exit(nil);
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.ResolveReferences(
+    Uri, FilePath, Doc, Position, IncludeDeclaration, FServer.OpenPascalDocumentPaths
+  );
+end;
+
+function TPascalHandler.PrepareRename(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition; out RejectReason: string): TLspPrepareRenameResult;
+begin
+  RejectReason := '';
+  if not FServer.IsPascalDocFilePath(FilePath) then
+    Exit(Default(TLspPrepareRenameResult));
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.PrepareRename(Uri, FilePath, Doc, Position, RejectReason);
+end;
+
+function TPascalHandler.Rename(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition; const NewName: string;
+  out RejectReason: string): TLspWorkspaceEdit;
+begin
+  RejectReason := '';
+  if not FServer.IsPascalDocFilePath(FilePath) then
+    Exit(Default(TLspWorkspaceEdit));
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.ResolveRename(
+    Uri, FilePath, Doc, Position, NewName, FServer.OpenPascalDocumentPaths, RejectReason
   );
 end;
 

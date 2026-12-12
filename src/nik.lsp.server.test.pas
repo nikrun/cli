@@ -82,6 +82,7 @@ type
     procedure TestInlayHintsCapabilitySessionAndConfigChange;
     procedure TestDottedUsesDefinitionDeclarationAndHover;
     procedure TestUsersOfAChangedUnitWaitForTheDebounce;
+    procedure TestReferencesPrepareRenameAndRenameSession;
   end;
 
 implementation
@@ -677,8 +678,11 @@ begin
     Caps := TJSONObject(Init).Objects['capabilities'];
     AssertTrue('hover', Caps.Booleans['hoverProvider']);
     AssertTrue('definition', Caps.Booleans['definitionProvider']);
+    AssertTrue('references', Caps.Booleans['referencesProvider']);
     AssertTrue('document symbols', Caps.Booleans['documentSymbolProvider']);
     AssertTrue('workspace symbols', Caps.Booleans['workspaceSymbolProvider']);
+    AssertNotNull('renameProvider', Caps.Find('renameProvider'));
+    AssertTrue('rename prepareProvider', Caps.Objects['renameProvider'].Booleans['prepareProvider']);
     AssertNotNull('completion', Caps.Find('completionProvider'));
     AssertNotNull('signature help', Caps.Find('signatureHelpProvider'));
     AssertNotNull('semanticTokensProvider', Caps.Find('semanticTokensProvider'));
@@ -1606,6 +1610,155 @@ begin
     AssertNull('no originSelectionRange without linkSupport', LinkObj.Find('originSelectionRange'));
   finally
     LocData.Free;
+  end;
+end;
+
+procedure TLspSessionTests.TestReferencesPrepareRenameAndRenameSession;
+var
+  HelperPath, HelperUri, HelperSrc, MainSrc: string;
+  InStream, OutStream: TMemoryStream;
+  Writer, Reader, Transport: TLspStreamTransport;
+  Server: TNikPascalLspServer;
+  Frame: string;
+  RefsData, PrepData, RenameData, ManPrepData, ErrData: TJSONData;
+  RefsArr: TJSONArray;
+  PrepObj, ChangesObj, ErrObj: TJSONObject;
+begin
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  EnsureDirExists(JoinPath(FProject, 'stubs'));
+  WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'stubs'), 'objpas.pas'),
+    'unit objpas;' + #10 + 'interface' + #10 + 'implementation' + #10 + 'end.' + #10);
+  WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'stubs'), 'system.pas'),
+    'unit system;' + #10 + 'interface' + #10 + 'implementation' + #10 + 'end.' + #10);
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'),
+    ManifestText + '  build:' + #10 + '    unitPaths: [src, stubs]' + #10);
+
+  HelperPath := JoinPath(JoinPath(FProject, 'src'), 'u_helper.pas');
+  HelperUri := FileUrl(HelperPath);
+  HelperSrc :=
+    'unit u_helper;' + #10 +
+    '{$mode objfpc}{$H+}' + #10 +
+    'interface' + #10 +
+    'function ComputeVal(X: Integer): Integer;' + #10 +
+    'implementation' + #10 +
+    'function ComputeVal(X: Integer): Integer;' + #10 +
+    'begin' + #10 +
+    '  Result := X + 1;' + #10 +
+    'end;' + #10 +
+    'end.' + #10;
+  WriteFileTextUtf8(HelperPath, HelperSrc);
+
+  MainSrc :=
+    'program main;' + #10 +
+    '{$mode objfpc}{$H+}' + #10 +
+    'uses u_helper;' + #10 +
+    'var' + #10 +
+    '  Val: Integer;' + #10 +
+    'begin' + #10 +
+    '  Val := ComputeVal(41);' + #10 +
+    'end.' + #10;
+  WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'src'), 'main.pas'), MainSrc);
+
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    try
+      Writer.WriteMessage(
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
+        '"rootUri":' + JsonString(FileUrl(FProject)) + '}}'
+      );
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+        JsonString(MainUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(MainSrc) + '}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":2,"method":"textDocument/references","params":{"textDocument":{"uri":' +
+        JsonString(MainUri) + '},"position":{"line":6,"character":11},"context":{"includeDeclaration":true}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":3,"method":"textDocument/prepareRename","params":{"textDocument":{"uri":' +
+        JsonString(MainUri) + '},"position":{"line":6,"character":11}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":4,"method":"textDocument/rename","params":{"textDocument":{"uri":' +
+        JsonString(MainUri) + '},"position":{"line":6,"character":11},"newName":"CalcValue"}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":5,"method":"textDocument/rename","params":{"textDocument":{"uri":' +
+        JsonString(MainUri) + '},"position":{"line":6,"character":11},"newName":"begin"}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":6,"method":"textDocument/prepareRename","params":{"textDocument":{"uri":' +
+        JsonString(ManifestUri) + '},"position":{"line":0,"character":2}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":99,"method":"shutdown"}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"exit"}');
+    finally
+      Writer.Free;
+    end;
+
+    InStream.Position := 0;
+    Transport := TLspStreamTransport.Create(InStream, OutStream, False);
+    Server := TNikPascalLspServer.Create(Transport, '', 'debug', True);
+    try
+      Server.CheckProjectOnSave := False;
+      AssertEquals(0, Server.Run);
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    try
+      while Reader.ReadMessage(Frame) do
+        FFrames.Add(Frame);
+    finally
+      Reader.Free;
+    end;
+  finally
+    OutStream.Free;
+    InStream.Free;
+  end;
+
+  // id=2: references
+  RefsData := ResultOf(FrameById(2));
+  try
+    RefsArr := TJSONArray(RefsData);
+    AssertEquals('decl + impl + call site = 3', 3, RefsArr.Count);
+  finally
+    RefsData.Free;
+  end;
+
+  // id=3: prepareRename on ComputeVal
+  PrepData := ResultOf(FrameById(3));
+  try
+    AssertTrue('prepareRename returns object', PrepData.JSONType = jtObject);
+    PrepObj := TJSONObject(PrepData);
+    AssertEquals('ComputeVal', PrepObj.Strings['placeholder']);
+  finally
+    PrepData.Free;
+  end;
+
+  // id=4: rename ComputeVal -> CalcValue
+  RenameData := ResultOf(FrameById(4));
+  try
+    AssertTrue('rename returns object', RenameData.JSONType = jtObject);
+    ChangesObj := TJSONObject(RenameData).Objects['changes'];
+    AssertNotNull('main.pas open URI in changes', ChangesObj.Find(MainUri));
+    AssertNotNull('u_helper.pas URI in changes', ChangesObj.Find(HelperUri));
+    AssertEquals(1, ChangesObj.Arrays[MainUri].Count);
+    AssertEquals(2, ChangesObj.Arrays[HelperUri].Count);
+    AssertEquals('CalcValue', ChangesObj.Arrays[MainUri].Objects[0].Strings['newText']);
+  finally
+    RenameData.Free;
+  end;
+
+  // id=5: invalid newName ('begin') returns error
+  ErrData := GetJSON(FrameById(5));
+  try
+    ErrObj := TJSONObject(ErrData).Objects['error'];
+    AssertNotNull('keyword rename returns JSON-RPC error', ErrObj);
+    AssertEquals(LSP_ERR_REQUEST_FAILED, ErrObj.Integers['code']);
+  finally
+    ErrData.Free;
+  end;
+
+  // id=6: prepareRename on nik.yaml returns null
+  ManPrepData := ResultOf(FrameById(6));
+  try
+    AssertTrue('manifest prepareRename is null', ManPrepData.JSONType = jtNull);
+  finally
+    ManPrepData.Free;
   end;
 end;
 

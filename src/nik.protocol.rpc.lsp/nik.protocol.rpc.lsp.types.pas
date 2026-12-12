@@ -81,6 +81,23 @@ type
   end;
   TLspTextEditArray = array of TLspTextEdit;
 
+  TLspWorkspaceFileEdits = record
+    Uri: string;
+    Edits: TLspTextEditArray;
+  end;
+  TLspWorkspaceFileEditsArray = array of TLspWorkspaceFileEdits;
+
+  TLspWorkspaceEdit = record
+    HasChanges: Boolean;
+    Changes: TLspWorkspaceFileEditsArray;
+  end;
+
+  TLspPrepareRenameResult = record
+    HasValue: Boolean;
+    Range: TLspRange;
+    Placeholder: string;
+  end;
+
   TLspTextDocumentContentChangeEvent = record
     HasRange: Boolean;
     Range: TLspRange;
@@ -336,6 +353,8 @@ type
     SignatureTriggerChars: TLspStringArray;
     SemanticTokens: TLspSemanticTokensOptions;
     InlayHintProvider: Boolean;
+    RenameProvider: Boolean;
+    RenamePrepareProvider: Boolean;
     class function DefaultCapabilities(const AServerName, AServerVersion: string): TLspServerCapabilities; static;
   end;
 
@@ -384,6 +403,9 @@ function LocationLinksToJson(const Links: TLspLocationLinkArray): TJSONArray;
 function LocationLinksToLocationsJson(const Links: TLspLocationLinkArray): TJSONArray;
 
 function TextEditToJson(const AEdit: TLspTextEdit): TJSONObject;
+function TextEditsToJson(const Edits: TLspTextEditArray): TJSONArray;
+function WorkspaceEditToJson(const Edit: TLspWorkspaceEdit): TJSONData;
+function PrepareRenameResultToJson(const Prep: TLspPrepareRenameResult): TJSONData;
 function DiagnosticToJson(const ADiag: TLspDiagnostic): TJSONObject;
 function DiagnosticsToJson(const ADiags: TLspDiagnosticArray): TJSONArray;
 
@@ -616,6 +638,57 @@ begin
   Result := TJSONObject.Create;
   Result.Add('range', RangeToJson(AEdit.Range));
   Result.Add('newText', AEdit.NewText);
+end;
+
+function TextEditsToJson(const Edits: TLspTextEditArray): TJSONArray;
+var
+  I: Integer;
+begin
+  Result := TJSONArray.Create;
+  for I := 0 to High(Edits) do
+    Result.Add(TextEditToJson(Edits[I]));
+end;
+
+function WorkspaceEditToJson(const Edit: TLspWorkspaceEdit): TJSONData;
+var
+  RootObj, ChangesObj: TJSONObject;
+  Existing: TJSONData;
+  Arr: TJSONArray;
+  I, J: Integer;
+begin
+  if (not Edit.HasChanges) or (Length(Edit.Changes) = 0) then
+    Exit(TJSONNull.Create);
+
+  RootObj := TJSONObject.Create;
+  ChangesObj := TJSONObject.Create;
+  for I := 0 to High(Edit.Changes) do
+  begin
+    if Edit.Changes[I].Uri = '' then
+      Continue;
+    Existing := ChangesObj.Find(Edit.Changes[I].Uri);
+    if (Existing <> nil) and (Existing.JSONType = jtArray) then
+    begin
+      Arr := TJSONArray(Existing);
+      for J := 0 to High(Edit.Changes[I].Edits) do
+        Arr.Add(TextEditToJson(Edit.Changes[I].Edits[J]));
+    end
+    else
+      ChangesObj.Add(Edit.Changes[I].Uri, TextEditsToJson(Edit.Changes[I].Edits));
+  end;
+  RootObj.Add('changes', ChangesObj);
+  Result := RootObj;
+end;
+
+function PrepareRenameResultToJson(const Prep: TLspPrepareRenameResult): TJSONData;
+var
+  Obj: TJSONObject;
+begin
+  if not Prep.HasValue then
+    Exit(TJSONNull.Create);
+  Obj := TJSONObject.Create;
+  Obj.Add('range', RangeToJson(Prep.Range));
+  Obj.Add('placeholder', Prep.Placeholder);
+  Result := Obj;
 end;
 
 function DiagnosticToJson(const ADiag: TLspDiagnostic): TJSONObject;
@@ -943,6 +1016,18 @@ begin
 
   if ACaps.InlayHintProvider then
     CapsObj.Add('inlayHintProvider', True);
+
+  if ACaps.RenameProvider then
+  begin
+    if ACaps.RenamePrepareProvider then
+    begin
+      InfoObj := TJSONObject.Create;
+      InfoObj.Add('prepareProvider', True);
+      CapsObj.Add('renameProvider', InfoObj);
+    end
+    else
+      CapsObj.Add('renameProvider', True);
+  end;
 
   Result.Add('capabilities', CapsObj);
 

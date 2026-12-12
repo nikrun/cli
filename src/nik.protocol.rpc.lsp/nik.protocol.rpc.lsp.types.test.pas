@@ -25,6 +25,8 @@ type
     procedure TestInlayHintCodecs;
     procedure TestInitializeInlayHintCapabilitiesAndRefresh;
     procedure TestLocationLinksAndLinkSupport;
+    procedure TestRenameAndPrepareRenameCodecs;
+    procedure TestInitializeRenameCapabilities;
   end;
 
 implementation
@@ -585,6 +587,113 @@ begin
     AssertFalse(Params.DeclarationLinkSupport);
   finally
     InitObj.Free;
+  end;
+end;
+
+procedure TLspTypesTests.TestRenameAndPrepareRenameCodecs;
+var
+  Prep: TLspPrepareRenameResult;
+  Edit: TLspWorkspaceEdit;
+  Data: TJSONData;
+  Obj, ChangesObj: TJSONObject;
+  Arr: TJSONArray;
+begin
+  Prep := Default(TLspPrepareRenameResult);
+  Data := PrepareRenameResultToJson(Prep);
+  try
+    AssertTrue('empty prepareRename is null', Data.JSONType = jtNull);
+  finally
+    Data.Free;
+  end;
+
+  Prep.HasValue := True;
+  Prep.Range := TLspRange.SingleLine(2, 4, 11);
+  Prep.Placeholder := 'OldName';
+  Data := PrepareRenameResultToJson(Prep);
+  try
+    AssertTrue(Data.JSONType = jtObject);
+    Obj := TJSONObject(Data);
+    AssertEquals('OldName', JsonGetStr(Obj, 'placeholder'));
+    AssertEquals(2, JsonGetInt(JsonGetObj(JsonGetObj(Obj, 'range'), 'start'), 'line'));
+    AssertEquals(4, JsonGetInt(JsonGetObj(JsonGetObj(Obj, 'range'), 'start'), 'character'));
+    AssertEquals(11, JsonGetInt(JsonGetObj(JsonGetObj(Obj, 'range'), 'end'), 'character'));
+  finally
+    Data.Free;
+  end;
+
+  Edit := Default(TLspWorkspaceEdit);
+  Data := WorkspaceEditToJson(Edit);
+  try
+    AssertTrue('empty workspaceEdit is null', Data.JSONType = jtNull);
+  finally
+    Data.Free;
+  end;
+
+  Edit.HasChanges := True;
+  SetLength(Edit.Changes, 3);
+  Edit.Changes[0].Uri := 'file:///c:/a.pas';
+  SetLength(Edit.Changes[0].Edits, 1);
+  Edit.Changes[0].Edits[0] := TLspTextEdit.Create(TLspRange.SingleLine(1, 2, 5), 'NewName');
+
+  Edit.Changes[1].Uri := 'file:///c:/b.pas';
+  SetLength(Edit.Changes[1].Edits, 1);
+  Edit.Changes[1].Edits[0] := TLspTextEdit.Create(TLspRange.SingleLine(3, 0, 3), 'NewName');
+
+  // Duplicate URI entry should merge into the same array
+  Edit.Changes[2].Uri := 'file:///c:/a.pas';
+  SetLength(Edit.Changes[2].Edits, 1);
+  Edit.Changes[2].Edits[0] := TLspTextEdit.Create(TLspRange.SingleLine(4, 1, 4), 'NewName');
+
+  Data := WorkspaceEditToJson(Edit);
+  try
+    AssertTrue(Data.JSONType = jtObject);
+    ChangesObj := JsonGetObj(TJSONObject(Data), 'changes');
+    AssertNotNull(ChangesObj);
+    Arr := JsonGetArr(ChangesObj, 'file:///c:/a.pas');
+    AssertNotNull(Arr);
+    AssertEquals('duplicate URI edits merged', 2, Arr.Count);
+    AssertEquals('NewName', JsonGetStr(TJSONObject(Arr.Items[1]), 'newText'));
+    Arr := JsonGetArr(ChangesObj, 'file:///c:/b.pas');
+    AssertNotNull(Arr);
+    AssertEquals(1, Arr.Count);
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TLspTypesTests.TestInitializeRenameCapabilities;
+var
+  Caps: TLspServerCapabilities;
+  ResObj, CapsObj, RenameObj: TJSONObject;
+begin
+  Caps := TLspServerCapabilities.DefaultCapabilities('nikrun-lsp', '0.5.0');
+  ResObj := CapabilitiesToInitializeResultJson(Caps);
+  try
+    CapsObj := JsonGetObj(ResObj, 'capabilities');
+    AssertNull('disabled renameProvider omitted', CapsObj.Find('renameProvider'));
+  finally
+    ResObj.Free;
+  end;
+
+  Caps.RenameProvider := True;
+  Caps.RenamePrepareProvider := False;
+  ResObj := CapabilitiesToInitializeResultJson(Caps);
+  try
+    CapsObj := JsonGetObj(ResObj, 'capabilities');
+    AssertTrue('boolean renameProvider emitted', JsonGetBool(CapsObj, 'renameProvider'));
+  finally
+    ResObj.Free;
+  end;
+
+  Caps.RenamePrepareProvider := True;
+  ResObj := CapabilitiesToInitializeResultJson(Caps);
+  try
+    CapsObj := JsonGetObj(ResObj, 'capabilities');
+    RenameObj := JsonGetObj(CapsObj, 'renameProvider');
+    AssertNotNull('object renameProvider emitted', RenameObj);
+    AssertTrue('prepareProvider is true', JsonGetBool(RenameObj, 'prepareProvider'));
+  finally
+    ResObj.Free;
   end;
 end;
 

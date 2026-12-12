@@ -92,6 +92,10 @@ type
     function DoSemanticTokensFull(const Uri: string; Doc: TLspDocument): TLspSemanticTokens; virtual;
     function DoInlayHint(const Uri: string; Doc: TLspDocument;
       const Range: TLspRange): TLspInlayHintArray; virtual;
+    function DoPrepareRename(const Uri: string; Doc: TLspDocument;
+      const Pos: TLspPosition): TLspPrepareRenameResult; virtual;
+    function DoRename(const Uri: string; Doc: TLspDocument;
+      const Pos: TLspPosition; const NewName: string): TLspWorkspaceEdit; virtual;
     procedure DoDidChangeConfiguration(Settings: TJSONData); virtual;
 
     // Extensibility hooks for custom requests & notifications
@@ -429,6 +433,7 @@ function TLspServer.DispatchRequest(AMsg: TLspRpcMessage): TJSONData;
 var
   M, Uri, Query, TrigChar: string;
   ParamsObj, ContextObj, RangeObj: TJSONObject;
+  NewNameData: TJSONData;
   Doc: TLspDocument;
   Pos: TLspPosition;
   IncludeDecl, CustomHandled: Boolean;
@@ -543,6 +548,25 @@ begin
       raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS,
         'Missing range in inlayHint request.');
     Exit(InlayHintsToJson(DoInlayHint(Uri, Doc, JsonToRange(RangeObj))));
+  end;
+
+  if M = 'textDocument/prepareRename' then
+  begin
+    if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
+      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Invalid PrepareRenameParams.');
+    Exit(PrepareRenameResultToJson(DoPrepareRename(Uri, Doc, Pos)));
+  end;
+
+  if M = 'textDocument/rename' then
+  begin
+    if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
+      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Invalid RenameParams.');
+    NewNameData := nil;
+    if ParamsObj <> nil then
+      NewNameData := ParamsObj.Find('newName');
+    if (NewNameData = nil) or (NewNameData.JSONType <> jtString) then
+      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Missing newName in rename request.');
+    Exit(WorkspaceEditToJson(DoRename(Uri, Doc, Pos, NewNameData.AsString)));
   end;
 
   CustomHandled := False;
@@ -841,6 +865,18 @@ function TLspServer.DoInlayHint(const Uri: string; Doc: TLspDocument;
   const Range: TLspRange): TLspInlayHintArray;
 begin
   Result := nil;
+end;
+
+function TLspServer.DoPrepareRename(const Uri: string; Doc: TLspDocument;
+  const Pos: TLspPosition): TLspPrepareRenameResult;
+begin
+  Result := Default(TLspPrepareRenameResult);
+end;
+
+function TLspServer.DoRename(const Uri: string; Doc: TLspDocument;
+  const Pos: TLspPosition; const NewName: string): TLspWorkspaceEdit;
+begin
+  Result := Default(TLspWorkspaceEdit);
 end;
 
 procedure TLspServer.DoDidChangeConfiguration(Settings: TJSONData);
