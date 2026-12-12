@@ -42,7 +42,7 @@ jobs:
             runner: macos-latest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Two stages like the release workflow: the nik that was just built compiles the CLI again.
       - name: Run Build and Test Action
@@ -71,7 +71,7 @@ jobs:
             runner: macos-latest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Configure Git Submodule Authentication
         shell: pwsh
@@ -87,7 +87,7 @@ jobs:
 
       - name: Install Bootstrap nik
         id: setup-nik
-        uses: nikrun/github-setup@v1
+        uses: nikrun/github-setup@46e22baa1240605c64c70f1ef85f7ce6bf3af1e3 # v1.0.0
         with:
           channel: stable
 
