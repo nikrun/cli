@@ -318,20 +318,18 @@ end;
 class function TLocalArchiveSource.LockId(const Dep: TDependencySpec;
   const RootProjectDir, OwnerDir: string): string;
 var
-  AbsArchive, RootPrefix: string;
+  AbsArchive, RootPrefix, RelPath: string;
 begin
-  // An archive inside the project gets a relative id, so nik.lock does not depend on the checkout path.
+  // The id is relative to the project, so nik.lock does not depend on the checkout path, and two owners
+  // naming the same archive share it while two archives written alike in different owners do not.
   AbsArchive := ResolveRelativePath(OwnerDir, Dep.Path);
   RootPrefix := IncludeTrailingPathDelimiter(ExpandFileName(RootProjectDir));
-  {$IFDEF WINDOWS}
-  if SameText(Copy(AbsArchive, 1, Length(RootPrefix)), RootPrefix) then
-  {$ELSE}
-  if Copy(AbsArchive, 1, Length(RootPrefix)) = RootPrefix then
-  {$ENDIF}
-    Result := BuildArchivePkgId('./' + NormalizeForwardSlashes(Copy(AbsArchive, Length(RootPrefix) + 1, MaxInt)),
-      Dep.Subpath)
+  if IsPathInside(AbsArchive, RootPrefix) then
+    RelPath := './' + Copy(AbsArchive, Length(RootPrefix) + 1, MaxInt)
   else
-    Result := BuildArchivePkgId(NormalizeForwardSlashes(Dep.Path), Dep.Subpath);
+    // '../' steps, or the full path on another drive
+    RelPath := ExtractRelativePath(RootPrefix, AbsArchive);
+  Result := BuildArchivePkgId(NormalizeForwardSlashes(RelPath), Dep.Subpath);
 end;
 
 class function TLocalArchiveSource.CompactSpec(const Dep: TDependencySpec): string;

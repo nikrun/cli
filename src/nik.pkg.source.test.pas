@@ -234,8 +234,17 @@ begin
   Dep.Subpath := 'src';
   AssertEquals('./vendor/lib.zip#src', TLocalArchiveSource.LockId(Dep, FDir, FDir));
   Dep := Spec(dskLocalArchive, '../shared/lib.zip', '');
-  AssertEquals('outside the project as written', '../shared/lib.zip',
+  AssertEquals('outside the project relative to it', '../shared/lib.zip',
     TLocalArchiveSource.LockId(Dep, FDir, FDir));
+  AssertEquals('the same archive from a deeper owner has the same id', '../shared/lib.zip',
+    TLocalArchiveSource.LockId(Spec(dskLocalArchive, '../../shared/lib.zip', ''), FDir, JoinPath(FDir, 'pkg')));
+  AssertEquals('another archive written alike in an owner outside the project has its own id',
+    '../other/shared/lib.zip',
+    TLocalArchiveSource.LockId(Dep, FDir, JoinPath(JoinPath(ExtractFileDir(FDir), 'other'), 'pkg')));
+  {$IFDEF WINDOWS}
+  AssertEquals('the case of the project directory does not count', './vendor/lib.zip',
+    TLocalArchiveSource.LockId(Spec(dskLocalArchive, './vendor/lib.zip', ''), UpperCase(FDir), FDir));
+  {$ENDIF}
 
   Dep := Spec(dskArchiveUrl, '', 'https://example.com/lib.tar.gz');
   Dep.Subpath := 'src';
