@@ -33,6 +33,14 @@ procedure PublishCacheEntry(const StagingDir, FinalDir, Expected: string; IsComp
 procedure EnsureArchivePackageCached(const ASourceUrlOrLocalPath: string; AIsLocalFile: Boolean;
   const AExpectedSha256: string; out AActualSha256, ACacheDir: string; Quiet: Boolean = True);
 
+type
+  { Unpacks Archive into Dest, as ExtractPackageArchive does. }
+  TArchiveExtractor = procedure(const Archive, Dest: string; StripSingleRoot: Boolean);
+
+{ EnsureArchivePackageCached with the extractor to unpack with. }
+procedure CacheArchivePackage(const Source: string; IsLocalFile: Boolean; const ExpectedSha256: string;
+  Extract: TArchiveExtractor; out ActualSha256, CacheDir: string; Quiet: Boolean = True);
+
 implementation
 
 uses
@@ -920,63 +928,76 @@ end;
 
 procedure EnsureArchivePackageCached(const ASourceUrlOrLocalPath: string; AIsLocalFile: Boolean;
   const AExpectedSha256: string; out AActualSha256, ACacheDir: string; Quiet: Boolean);
+begin
+  CacheArchivePackage(ASourceUrlOrLocalPath, AIsLocalFile, AExpectedSha256, @ExtractPackageArchive,
+    AActualSha256, ACacheDir, Quiet);
+end;
+
+procedure CacheArchivePackage(const Source: string; IsLocalFile: Boolean; const ExpectedSha256: string;
+  Extract: TArchiveExtractor; out ActualSha256, CacheDir: string; Quiet: Boolean);
 var
   StagingRoot, ArchiveFile, ExtractDir, FinalDir, Ext: string;
+
+  procedure CheckExpectedSha256;
+  begin
+    if (ExpectedSha256 <> '') and (not SameText(ActualSha256, ExpectedSha256)) then
+      raise ENikError.CreateFmt('Archive SHA-256 mismatch for ''%s'': expected %s, got %s.',
+        [Source, LowerCase(ExpectedSha256), ActualSha256]);
+  end;
+
 begin
   // Fast cache hit for remote archives when SHA-256 is already pinned in nik.lock / nik.yaml
-  if (not AIsLocalFile) and (AExpectedSha256 <> '') and FindCachedArchiveDir(AExpectedSha256, ACacheDir) then
+  if (not IsLocalFile) and (ExpectedSha256 <> '') and FindCachedArchiveDir(ExpectedSha256, CacheDir) then
   begin
-    AActualSha256 := LowerCase(AExpectedSha256);
+    ActualSha256 := LowerCase(ExpectedSha256);
     Exit;
   end;
 
-  if AIsLocalFile then
+  if IsLocalFile then
   begin
-    if not FileExists(ASourceUrlOrLocalPath) then
-      raise ENikError.CreateFmt('Local dependency archive not found: %s', [ASourceUrlOrLocalPath]);
-    AActualSha256 := LowerCase(Sha256FileHex(ASourceUrlOrLocalPath));
-    if (AExpectedSha256 <> '') and (not SameText(AActualSha256, AExpectedSha256)) then
-      raise ENikError.CreateFmt(
-        'Archive SHA-256 mismatch for ''%s'': expected %s, got %s.',
-        [ASourceUrlOrLocalPath, LowerCase(AExpectedSha256), AActualSha256]);
-    if FindCachedArchiveDir(AActualSha256, ACacheDir) then
+    if not FileExists(Source) then
+      raise ENikError.CreateFmt('Local dependency archive not found: %s', [Source]);
+    ActualSha256 := LowerCase(Sha256FileHex(Source));
+    CheckExpectedSha256;
+    if FindCachedArchiveDir(ActualSha256, CacheDir) then
       Exit;
   end;
 
   StagingRoot := NextStagingDir('archive');
   try
-    if AIsLocalFile then
-      ArchiveFile := ASourceUrlOrLocalPath
+    if IsLocalFile then
+    begin
+      // The file may change between its hash and the unpacking: unpack a copy and hash that one
+      ArchiveFile := JoinPath(StagingRoot, ExtractFileName(Source));
+      CopyFileBinary(Source, ArchiveFile);
+    end
     else
     begin
-      Ext := GetSupportedArchiveExt(ASourceUrlOrLocalPath);
+      Ext := GetSupportedArchiveExt(Source);
       if Ext = '' then
         Ext := '.zip';
       ArchiveFile := JoinPath(StagingRoot, 'download' + Ext);
       if not Quiet then
-        LogPhaseStep(lpDownload, Format('Downloading %s...', [ASourceUrlOrLocalPath]));
-      DownloadFileWithLog(ASourceUrlOrLocalPath, ArchiveFile, 'Downloading', 0, Quiet);
+        LogPhaseStep(lpDownload, Format('Downloading %s...', [Source]));
+      DownloadFileWithLog(Source, ArchiveFile, 'Downloading', 0, Quiet);
       if not Quiet then
         LogPhaseStep(lpVerify, 'Verifying archive SHA-256...');
-      AActualSha256 := LowerCase(Sha256FileHex(ArchiveFile));
-      if (AExpectedSha256 <> '') and (not SameText(AActualSha256, AExpectedSha256)) then
-        raise ENikError.CreateFmt(
-          'Archive SHA-256 mismatch for ''%s'': expected %s, got %s.',
-          [ASourceUrlOrLocalPath, LowerCase(AExpectedSha256), AActualSha256]);
-      if FindCachedArchiveDir(AActualSha256, ACacheDir) then
-        Exit;
     end;
+    ActualSha256 := LowerCase(Sha256FileHex(ArchiveFile));
+    CheckExpectedSha256;
+    if FindCachedArchiveDir(ActualSha256, CacheDir) then
+      Exit;
 
     ExtractDir := JoinPath(StagingRoot, 'extracted');
     EnsureDirExists(ExtractDir);
     if not Quiet then
       LogPhaseStep(lpExtract, 'Extracting package archive...');
-    ExtractPackageArchive(ArchiveFile, ExtractDir, True);
-    WriteMarkerFile(ExtractDir, '', AActualSha256);
+    Extract(ArchiveFile, ExtractDir, True);
+    WriteMarkerFile(ExtractDir, '', ActualSha256);
 
-    FinalDir := JoinPath(JoinPath(GetNikrunPkgCacheDir, 'archive'), AActualSha256);
-    PublishCacheEntry(ExtractDir, FinalDir, AActualSha256, @ArchiveCacheEntryIsComplete);
-    ACacheDir := FinalDir;
+    FinalDir := JoinPath(JoinPath(GetNikrunPkgCacheDir, 'archive'), ActualSha256);
+    PublishCacheEntry(ExtractDir, FinalDir, ActualSha256, @ArchiveCacheEntryIsComplete);
+    CacheDir := FinalDir;
   finally
     if DirectoryExists(StagingRoot) then
       DeleteDirectoryRecursive(StagingRoot);

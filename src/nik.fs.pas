@@ -8,6 +8,9 @@ uses
   SysUtils, Classes;
 
 procedure EnsureDirExists(const ADir: string);
+{ Copies the bytes of ASrcFile to ADestFile, creating its directory; others may read ASrcFile meanwhile,
+  not write it. }
+procedure CopyFileBinary(const ASrcFile, ADestFile: string);
 procedure CopyDirectoryRecursive(const ASrcDir, ADestDir: string);
 procedure MoveDirectoryAtomic(const ASrcDir, ADestDir: string);
 { Renames ASrcFile over ADestFile in one step, replacing an existing file. }

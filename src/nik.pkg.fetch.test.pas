@@ -28,6 +28,7 @@ type
     procedure TestBrokenForgeArchiveFallsBackToGit;
     procedure TestEntryFinishedByAnotherProcessMeanwhileIsUsed;
     procedure TestIncompleteRestIsReplaced;
+    procedure TestLocalArchiveChangedWhileCachedKeepsItsHash;
   end;
 
   // InspectGitRepository with a fake HTTP client and a fake process runner: no network and no git.
@@ -50,8 +51,9 @@ implementation
 
 uses
   {$IFDEF WINDOWS}Windows,{$ENDIF}
-  nik.types, nik.fs, nik.paths, nik.process.runner, nik.http, nik.pkg.types, nik.pkg.semver, nik.pkg.lock,
-  nik.pkg.fetch;
+  Zipper,
+  nik.types, nik.fs, nik.paths, nik.process.runner, nik.http, nik.sha256, nik.archive, nik.pkg.types,
+  nik.pkg.semver, nik.pkg.lock, nik.pkg.fetch;
 
 var
   GChecks: Integer;
@@ -466,6 +468,49 @@ begin
   PublishCacheEntry(Staging, Final, '', @HasDoneFile);
   AssertTrue('our entry is in', FileExists(JoinPath(Final, 'done.txt')));
   AssertFalse('the rest is gone', FileExists(JoinPath(Final, 'half.txt')));
+end;
+
+{ A zip at Path with the single file a.txt holding Content. }
+procedure WriteZipWithText(const Path, Content: string);
+var
+  Zip: TZipper;
+  TextFile: string;
+begin
+  TextFile := Path + '.txt';
+  WriteFileTextUtf8(TextFile, Content);
+  Zip := TZipper.Create;
+  try
+    Zip.FileName := Path;
+    Zip.Entries.AddFileEntry(TextFile, 'a.txt');
+    Zip.ZipAllFiles;
+  finally
+    Zip.Free;
+  end;
+  SysUtils.DeleteFile(TextFile);
+end;
+
+var
+  GArchiveToChange: string;
+
+{ Replaces the archive of the dependency right before the unpacking, as an editor or a build may. }
+procedure ChangeSourceThenExtract(const Archive, Dest: string; StripSingleRoot: Boolean);
+begin
+  WriteZipWithText(GArchiveToChange, 'second');
+  ExtractPackageArchive(Archive, Dest, StripSingleRoot);
+end;
+
+procedure TPkgFetchTests.TestLocalArchiveChangedWhileCachedKeepsItsHash;
+var
+  Source, FirstSha, Sha, CacheDir: string;
+begin
+  Source := JoinPath(FRoot, 'lib.zip');
+  WriteZipWithText(Source, 'first');
+  FirstSha := LowerCase(Sha256FileHex(Source));
+  GArchiveToChange := Source;
+  CacheArchivePackage(Source, True, '', @ChangeSourceThenExtract, Sha, CacheDir);
+  AssertEquals('the hash of the archive as it was read', FirstSha, Sha);
+  AssertEquals('the cache holds the content of that archive', 'first',
+    Trim(ReadFileTextUtf8(JoinPath(CacheDir, 'a.txt'))));
 end;
 
 initialization
