@@ -21,12 +21,43 @@ type
     procedure TestRegistersAllSixTools;
     procedure TestManifestSchemaAndProjectOverview;
     procedure TestInspectOutlineUnitAndLookupSymbol;
+    procedure TestCheckDiagnosticsAsBuildJson;
   end;
 
 implementation
 
 uses
-  nik.paths, nik.fs, nik.mcp.server, nik.testkit;
+  nik.paths, nik.fs, nik.compiler.types, nik.compiler.diag, nik.lsp.check, nik.mcp.server, nik.testkit;
+
+procedure TNikMcpServerTests.TestCheckDiagnosticsAsBuildJson;
+var
+  Context: TNikWorkspaceContext;
+  Res: TCompileResult;
+  Obj: TJSONObject;
+  Expected: TJSONArray;
+begin
+  // check_project lists the diagnostics as nik build --json does: a diagnostic without a file has "file": null
+  Context := Default(TNikWorkspaceContext);
+  Res := Default(TCompileResult);
+  SetLength(Res.ParsedOutput.Diagnostics, 2);
+  Res.ParsedOutput.Diagnostics[0].Severity := dsError;
+  Res.ParsedOutput.Diagnostics[0].Code := 10026;
+  Res.ParsedOutput.Diagnostics[0].Message := 'There were 1 errors compiling module, stopping';
+  Res.ParsedOutput.Diagnostics[1].FilePath := 'c:\proj\a.pas';
+  Res.ParsedOutput.Diagnostics[1].Line := 3;
+  Res.ParsedOutput.Diagnostics[1].Column := 7;
+  Res.ParsedOutput.Diagnostics[1].Severity := dsWarning;
+  Res.ParsedOutput.Diagnostics[1].Message := 'unused';
+  Obj := CompileCheckResultToJson(Context, 'c:\proj\a.pas', False, Res);
+  Expected := DiagnosticsToJson(Res.ParsedOutput.Diagnostics);
+  try
+    AssertEquals(Expected.AsJSON, Obj.Arrays['diagnostics'].AsJSON);
+    AssertTrue(Obj.Arrays['diagnostics'].Objects[0].Nulls['file']);
+  finally
+    Expected.Free;
+    Obj.Free;
+  end;
+end;
 
 function CreateTempMcpProject(const BaseDir: string; out ProjectDir, MainPasPath, HelperPasPath: string): string;
 begin

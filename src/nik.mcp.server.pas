@@ -8,7 +8,7 @@ interface
 uses
   SysUtils, Classes, fpjson,
   nik.protocol.rpc.types, nik.protocol.rpc.transport,
-  nik.protocol.rpc.mcp.types, nik.protocol.rpc.mcp.server;
+  nik.protocol.rpc.mcp.types, nik.protocol.rpc.mcp.server, nik.compiler.types, nik.lsp.check;
 
 type
   { Wraps TMcpServer and registers Nikrun's read-only and compiler-check MCP tools.
@@ -42,12 +42,16 @@ type
     property OnLog: TMcpLogProc read GetOnLog write SetOnLog;
   end;
 
+{ The result of the check_project tool: counts and the diagnostics as nik build --json writes them. }
+function CompileCheckResultToJson(const Context: TNikWorkspaceContext;
+  const EntryPath: string; TestContext: Boolean; const Res: TCompileResult): TJSONObject;
+
 implementation
 
 uses
   nik.types, nik.version, nik.paths, nik.fs,
   nik.manifest.io, nik.inspect,
-  nik.compiler.types, nik.compiler.diag, nik.compiler, nik.lsp.check;
+  nik.compiler.diag, nik.compiler;
 
 function ResolveInputPath(const RawPath, ProjectDir: string): string;
 var
@@ -99,11 +103,6 @@ end;
 
 function CompileCheckResultToJson(const Context: TNikWorkspaceContext;
   const EntryPath: string; TestContext: Boolean; const Res: TCompileResult): TJSONObject;
-var
-  DiagsArr: TJSONArray;
-  ItemObj: TJSONObject;
-  D: TCompilerDiagnostic;
-  I: Integer;
 begin
   Result := TJSONObject.Create;
   try
@@ -120,20 +119,7 @@ begin
     Result.Add('noteCount', Res.ParsedOutput.NoteCount);
     Result.Add('hintCount', Res.ParsedOutput.HintCount);
 
-    DiagsArr := TJSONArray.Create;
-    for I := 0 to High(Res.ParsedOutput.Diagnostics) do
-    begin
-      D := Res.ParsedOutput.Diagnostics[I];
-      ItemObj := TJSONObject.Create;
-      ItemObj.Add('file', D.FilePath);
-      ItemObj.Add('line', D.Line);
-      ItemObj.Add('column', D.Column);
-      ItemObj.Add('severity', SeverityToString(D.Severity));
-      ItemObj.Add('code', D.Code);
-      ItemObj.Add('message', D.Message);
-      DiagsArr.Add(ItemObj);
-    end;
-    Result.Add('diagnostics', DiagsArr);
+    Result.Add('diagnostics', DiagnosticsToJson(Res.ParsedOutput.Diagnostics));
   except
     Result.Free;
     raise;
