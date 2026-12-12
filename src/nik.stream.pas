@@ -21,6 +21,9 @@ function StepEventJson(Phase: TLogPhase; const Message: string): TJSONObject;
 function ProgressEventJson(Phase: TLogPhase; const Title: string; BytesRead, TotalBytes: Int64): TJSONObject;
 function LogEventJson(const Level, Message: string): TJSONObject;
 function DoneEventJson(Payload: TJSONObject): TJSONObject;
+{ {"success": false, "exitCode", "error"}: the result of a command that failed, as --json prints it. }
+function ErrorResultJson(const Message: string; ExitCode: Integer): TJSONObject;
+{ The error event of --json-stream: "event": "error" and the fields of ErrorResultJson. }
 function ErrorEventJson(const Message: string; ExitCode: Integer): TJSONObject;
 
 type
@@ -185,13 +188,24 @@ begin
   end;
 end;
 
+procedure AddErrorFields(Obj: TJSONObject; const Message: string; ExitCode: Integer);
+begin
+  Obj.Add('success', False);
+  Obj.Add('exitCode', ExitCode);
+  Obj.Add('error', Message);
+end;
+
+function ErrorResultJson(const Message: string; ExitCode: Integer): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  AddErrorFields(Result, Message, ExitCode);
+end;
+
 function ErrorEventJson(const Message: string; ExitCode: Integer): TJSONObject;
 begin
   Result := TJSONObject.Create;
   Result.Add('event', 'error');
-  Result.Add('success', False);
-  Result.Add('exitCode', ExitCode);
-  Result.Add('error', Message);
+  AddErrorFields(Result, Message, ExitCode);
 end;
 
 { TProgressThrottler }

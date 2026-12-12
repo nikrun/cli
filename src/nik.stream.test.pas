@@ -21,6 +21,7 @@ type
     procedure TearDown; override;
   published
     procedure TestEventJsonBuilders;
+    procedure TestErrorResultAndEvent;
     procedure TestProgressPercentClampingAndUnknownTotal;
     procedure TestProgressThrottlerWithMockClock;
     procedure TestStreamSessionLifecycleAndHandlerRestoration;
@@ -258,6 +259,25 @@ begin
     finally
       Parsed.Free;
     end;
+  end;
+end;
+
+procedure TStreamTests.TestErrorResultAndEvent;
+var
+  Obj: TJSONObject;
+begin
+  Obj := ErrorResultJson('it failed', 3);
+  try
+    AssertEquals('{"success":false,"exitCode":3,"error":"it failed"}', Obj.FormatJSON(AsCompressedJSON, 0));
+  finally
+    Obj.Free;
+  end;
+  Obj := ErrorEventJson('it failed', 3);
+  try
+    AssertEquals('{"event":"error","success":false,"exitCode":3,"error":"it failed"}',
+      Obj.FormatJSON(AsCompressedJSON, 0));
+  finally
+    Obj.Free;
   end;
 end;
 

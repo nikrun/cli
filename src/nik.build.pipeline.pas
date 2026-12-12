@@ -435,11 +435,8 @@ end;
 
 function TBuildJsonReporter.ErrorToJson(Error: ENikError): TJSONObject;
 begin
-  Result := TJSONObject.Create;
-  Result.Add('success', False);
-  Result.Add('exitCode', Error.ExitCode);
+  Result := inherited ErrorToJson(Error);
   Result.Add('sdkInstalled', SdkInstalled);
-  Result.Add('error', Error.Message);
   Result.Add('diagnostics', TJSONArray.Create);
 end;
 

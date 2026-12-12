@@ -79,7 +79,7 @@ type
 implementation
 
 uses
-  nik.term;
+  nik.term, nik.stream;
 
 { The handler of every TReportingCommand: the parsed command is the node itself. }
 function RunReportingCommand(Context: TCommandContext): Integer;
@@ -91,10 +91,7 @@ end;
 
 function TReporter.ErrorToJson(Error: ENikError): TJSONObject;
 begin
-  Result := TJSONObject.Create;
-  Result.Add('success', False);
-  Result.Add('exitCode', Error.ExitCode);
-  Result.Add('error', Error.Message);
+  Result := ErrorResultJson(Error.Message, Error.ExitCode);
 end;
 
 procedure TReporter.WriteJsonObject(Data: TJSONObject);

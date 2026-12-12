@@ -64,7 +64,7 @@ function RunCommandTree(Root: TCommand; const Args: TTextLines): Integer;
 implementation
 
 uses
-  Pascaline.Core.Render, Pascaline.Cli.App, nik.types, nik.term, nik.process;
+  Pascaline.Core.Render, Pascaline.Cli.App, nik.types, nik.term, nik.process, nik.stream;
 
 type
   TNikConsoleSink = class(TInterfacedObject, ICliSink)
@@ -259,12 +259,8 @@ function CommandErrorStreamEvent(const Message: string; ExitCode: Integer): stri
 var
   Event: TJSONObject;
 begin
-  Event := TJSONObject.Create;
+  Event := ErrorEventJson(Message, ExitCode);
   try
-    Event.Add('event', 'error');
-    Event.Add('success', False);
-    Event.Add('exitCode', ExitCode);
-    Event.Add('error', Message);
     Result := Event.FormatJSON(AsCompressedJSON, 0);
   finally
     Event.Free;
@@ -323,11 +319,8 @@ begin
   end
   else if JsonRequested then
   begin
-    Root := TJSONObject.Create;
+    Root := ErrorResultJson(Message, ExitCode);
     try
-      Root.Add('success', False);
-      Root.Add('exitCode', ExitCode);
-      Root.Add('error', Message);
       WriteJson(Root);
     finally
       Root.Free;
