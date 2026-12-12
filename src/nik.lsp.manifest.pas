@@ -1214,6 +1214,18 @@ begin
     SameText(AName, 'dist');
 end;
 
+function HasExtensionOf(const AFileName: string; const AExts: array of string): Boolean;
+var
+  Ext: string;
+  I: Integer;
+begin
+  Ext := LowerCase(ExtractFileExt(AFileName));
+  for I := 0 to High(AExts) do
+    if Ext = AExts[I] then
+      Exit(True);
+  Result := False;
+end;
+
 function HasPascalEntryExtension(const AFileName: string): Boolean;
 var
   Ext: string;
@@ -1224,7 +1236,7 @@ end;
 
 procedure BuildRelativePathCompletions(const AManifestPath: string; const ACtx: TYamlCursorContext;
   AIncludePascalFiles, AIncludeArchives, ARequireDotPrefix: Boolean;
-  var AList: TLspCompletionList);
+  const AFileExts: array of string; var AList: TLspCompletionList);
 const
   MAX_PATH_ITEMS = 80;
 var
@@ -1321,6 +1333,9 @@ begin
             end;
             AddPathItem(DirPrefixSlash + Rec.Name + '/', lcikFolder, 'directory', '02');
           end
+          else if Length(AFileExts) > 0 then
+            // A file is wanted: a directory is a step on the way to it
+            AddPathItem(DirPrefixSlash + Rec.Name + '/', lcikFolder, 'directory', '02')
           else
           begin
             RelCandidate := DirPrefixSlash + Rec.Name;
@@ -1342,7 +1357,9 @@ begin
             if ARequireDotPrefix and (DirPrefixSlash = '') then
               RelCandidate := './' + Rec.Name;
             AddPathItem(RelCandidate, lcikFile, 'package archive', '01');
-          end;
+          end
+          else if HasExtensionOf(Rec.Name, AFileExts) then
+            AddPathItem(DirPrefixSlash + Rec.Name, lcikFile, 'file', '01');
         end;
       until FindNext(Rec) <> 0;
     finally
@@ -1816,13 +1833,13 @@ begin
     // 2b. Relative file/directory path completions
     if (Ctx.Role = ycrScalarValue) and IsEntryFileField(Ctx.CanonicalField) then
     begin
-      BuildRelativePathCompletions(AManifestPath, Ctx, True, False, False, Result);
+      BuildRelativePathCompletions(AManifestPath, Ctx, True, False, False, [], Result);
       Exit;
     end;
 
     if (Ctx.Role = ycrSeqItem) and IsDirectoryListField(Ctx.CanonicalField) then
     begin
-      BuildRelativePathCompletions(AManifestPath, Ctx, False, False, False, Result);
+      BuildRelativePathCompletions(AManifestPath, Ctx, False, False, False, [], Result);
       if Ctx.IsOverlay and Ctx.IsFirstListElement and (ATriggerChar <> '/') then
       begin
         Item := Default(TLspCompletionItem);
@@ -1845,16 +1862,34 @@ begin
       Exit;
     end;
 
+    if (Ctx.Role = ycrScalarValue) and (Ctx.CanonicalField = 'windows.icon') then
+    begin
+      BuildRelativePathCompletions(AManifestPath, Ctx, False, False, False, ['.ico'], Result);
+      Exit;
+    end;
+
+    if (Ctx.Role = ycrScalarValue) and (Ctx.CanonicalField = 'windows.manifest.file') then
+    begin
+      BuildRelativePathCompletions(AManifestPath, Ctx, False, False, False, ['.manifest', '.xml'], Result);
+      Exit;
+    end;
+
+    if (Ctx.Role = ycrSeqItem) and (Ctx.CanonicalField = 'windows.resources') then
+    begin
+      BuildRelativePathCompletions(AManifestPath, Ctx, False, False, False, ['.rc', '.res'], Result);
+      Exit;
+    end;
+
     if (Ctx.Role = ycrScalarValue) and (Ctx.CanonicalField = 'depMapping.path') then
     begin
-      BuildRelativePathCompletions(AManifestPath, Ctx, False, True, False, Result);
+      BuildRelativePathCompletions(AManifestPath, Ctx, False, True, False, [], Result);
       Exit;
     end;
 
     if (Ctx.Role = ycrScalarValue) and (Ctx.CanonicalParent = 'dependencies') and
        ((Ctx.TokenText = '') or (Ctx.TokenText[1] = '.')) then
     begin
-      BuildRelativePathCompletions(AManifestPath, Ctx, False, True, True, Result);
+      BuildRelativePathCompletions(AManifestPath, Ctx, False, True, True, [], Result);
       Exit;
     end;
 

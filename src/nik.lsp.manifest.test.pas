@@ -21,6 +21,7 @@ type
     procedure TestCappedPathCompletionIsMarkedIncomplete;
     procedure TestManifestInlayHintsForSdkLockAndLocalPaths;
     procedure TestWindowsSectionIsCompletedAndDocumented;
+    procedure TestWindowsFilesAreCompletedAsPaths;
   end;
 
 implementation
@@ -183,6 +184,63 @@ begin
   end;
   AssertTrue('hover on a key of windows.manifest', Hover.HasValue);
   AssertTrue(Hover.Markdown, Pos('dpiAware', Hover.Markdown) > 0);
+end;
+
+procedure TLspManifestTests.TestWindowsFilesAreCompletedAsPaths;
+var
+  Root: string;
+
+  function LabelsAt(const Text: string; Line, Character: Integer; const Trigger: string): TStringArray;
+  var
+    Doc: TLspDocument;
+    Path: string;
+    List: TLspCompletionList;
+    I: Integer;
+  begin
+    Path := JoinPath(Root, 'nik.yaml');
+    WriteFileTextUtf8(Path, Text);
+    Doc := TLspDocument.Create(FilePathToUri(Path), 'yaml', 1, Text);
+    try
+      List := ResolveManifestCompletions(Path, Doc, TLspPosition.Create(Line, Character), Trigger);
+    finally
+      Doc.Free;
+    end;
+    Result := nil;
+    SetLength(Result, Length(List.Items));
+    for I := 0 to High(List.Items) do
+      Result[I] := List.Items[I].LabelText;
+  end;
+
+const
+  Head = 'program:' + LineEnding + '  name: app' + LineEnding + '  windows:' + LineEnding;
+var
+  Labels: TStringArray;
+begin
+  Root := UniqueTempDir('nik-lsp-manifest-windows');
+  try
+    WriteFileTextUtf8(JoinPath(Root, 'app.ico'), '');
+    WriteFileTextUtf8(JoinPath(Root, 'app.manifest'), '');
+    WriteFileTextUtf8(JoinPath(Root, 'notes.txt'), '');
+    EnsureDirExists(JoinPath(Root, 'res'));
+    WriteFileTextUtf8(JoinPath(JoinPath(Root, 'res'), 'extra.rc'), '');
+    WriteFileTextUtf8(JoinPath(JoinPath(Root, 'res'), 'data.res'), '');
+
+    Labels := LabelsAt(Head + '    icon: ' + LineEnding, 3, 10, ' ');
+    AssertTrue('the icon' + Joined(Labels), Contains(Labels, 'app.ico'));
+    AssertTrue('a directory to look into' + Joined(Labels), Contains(Labels, 'res/'));
+    AssertFalse('no other file' + Joined(Labels), Contains(Labels, 'notes.txt'));
+    AssertFalse(Joined(Labels), Contains(Labels, 'app.manifest'));
+
+    Labels := LabelsAt(Head + '    manifest:' + LineEnding + '      file: ' + LineEnding, 4, 12, ' ');
+    AssertTrue('the manifest file' + Joined(Labels), Contains(Labels, 'app.manifest'));
+    AssertFalse(Joined(Labels), Contains(Labels, 'app.ico'));
+
+    Labels := LabelsAt(Head + '    resources:' + LineEnding + '      - res/' + LineEnding, 4, 12, '/');
+    AssertTrue('a resource script' + Joined(Labels), Contains(Labels, 'res/extra.rc'));
+    AssertTrue('a compiled resource' + Joined(Labels), Contains(Labels, 'res/data.res'));
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
 end;
 
 procedure TLspManifestTests.TestCappedPathCompletionIsMarkedIncomplete;
