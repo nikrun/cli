@@ -332,6 +332,7 @@ begin
   end;
 end;
 
+{$push}{$warn 6018 off}
 procedure ExtractTarGzViaFcl(const ATarGzPath, ADestDir: string);
 var
   GzStream: TGZFileStream;
@@ -339,8 +340,8 @@ var
   TarPath: string;
   TarArch: TTarArchive;
   DirRec: TTarDirRec;
-  CleanRel, OutPath: string;
-  OutFile: TFileStream;
+  CleanRel, LinkRel, OutPath: string;
+  OutFile, LinkedFile: TFileStream;
   Buf: array[0..65535] of Byte;
   ReadCount: LongInt;
   Total: Int64;
@@ -403,8 +404,46 @@ begin
                 OutFile.Free;
               end;
             end;
+          // A symbolic link becomes a file that holds its target, as with a zip and as a Git checkout without
+          // links writes it (the tree hash counts it so); no link is created that later entries could follow
+          ftSymbolicLink:
+            begin
+              EnsureDirExists(ExtractFileDir(OutPath));
+              OutFile := TFileStream.Create(OutPath, fmCreate);
+              try
+                if DirRec.LinkName <> '' then
+                  OutFile.WriteBuffer(DirRec.LinkName[1], Length(DirRec.LinkName));
+              finally
+                OutFile.Free;
+              end;
+            end;
+          // A hard link names an earlier entry of the archive: its copy
+          ftLink:
+            begin
+              if (not SanitizeRelativeArchiveEntry(DirRec.LinkName, LinkRel)) or (LinkRel = '') or
+                 (not FileExists(JoinPath(ADestDir, LinkRel))) then
+                raise ENikError.CreateFmt('Hard link ''%s'' in %s names no earlier file of the archive (''%s'').',
+                  [DirRec.Name, ATarGzPath, DirRec.LinkName]);
+              EnsureDirExists(ExtractFileDir(OutPath));
+              LinkedFile := TFileStream.Create(JoinPath(ADestDir, LinkRel), fmOpenRead or fmShareDenyWrite);
+              try
+                OutFile := TFileStream.Create(OutPath, fmCreate);
+                try
+                  OutFile.CopyFrom(LinkedFile, 0);
+                finally
+                  OutFile.Free;
+                end;
+              finally
+                LinkedFile.Free;
+              end;
+            end;
+          ftVolumeHeader:
+            ; // The label of the archive, no file
+          ftCharacter, ftBlock, ftFifo, ftDumpDir, ftMultiVolume:
+            raise ENikError.CreateFmt('Tar archive entry ''%s'' in %s is a device, FIFO or multi-volume entry, ' +
+              'which a package cannot contain.', [DirRec.Name, ATarGzPath]);
         else
-          // Ignore symlinks/FIFO/device special entries for cross-platform safety
+          raise ENikError.CreateFmt('Unsupported TFileType ordinal: %d', [Ord(DirRec.FileType)]);
         end;
       end;
     finally
@@ -416,6 +455,7 @@ begin
       SysUtils.DeleteFile(TarPath);
   end;
 end;
+{$pop}
 
 procedure ExtractZipArchive(const AZipPath, ADestDir: string);
 var

@@ -41,6 +41,7 @@ type
     procedure TestZipLinkBecomesAFileWithItsTarget;
     procedure TestZipLinkCannotRedirectLaterEntries;
     procedure TestZipLinkOfAnotherHostBecomesAFile;
+    procedure TestTarLinksBecomeFiles;
   end;
 
 implementation
@@ -438,6 +439,45 @@ begin
   AssertEquals('holding the link target', 'a.txt', ReadFileTextUtf8(Alias));
   AssertEquals('the other files are unpacked as usual', 'alpha', ReadFileTextUtf8(JoinPath(Dest, 'a.txt')));
   AssertFalse('the working copy of the archive is gone', FileExists(Format('%s.%d.zip.tmp', [Dest, GetProcessID])));
+end;
+
+procedure TArchiveExtractionTests.TestTarLinksBecomeFiles;
+var
+  Archive, Dest: string;
+  TarMem: TMemoryStream;
+  Writer: TTarWriter;
+  Gz: TGZFileStream;
+begin
+  // A forge archive (GitHub tarball) of a repository with links: as with a zip, a symbolic link becomes a
+  // file with its target (as a Git checkout without links writes it), a hard link a copy of its file
+  Archive := JoinPath(FDir, 'links.tar.gz');
+  Dest := JoinPath(FDir, 'out');
+  TarMem := TMemoryStream.Create;
+  try
+    Writer := TTarWriter.Create(TarMem);
+    try
+      Writer.AddString('alpha', 'pkg/a.txt', Now);
+      Writer.AddSymbolicLink('pkg/alias', 'a.txt', Now);
+      Writer.AddLink('pkg/same.txt', 'pkg/a.txt', Now);
+    finally
+      Writer.Free;
+    end;
+    Gz := TGZFileStream.Create(Archive, gzOpenWrite);
+    try
+      Gz.WriteBuffer(TarMem.Memory^, TarMem.Size);
+    finally
+      Gz.Free;
+    end;
+  finally
+    TarMem.Free;
+  end;
+  ExtractPackageArchive(Archive, Dest, True);
+  AssertEquals('alpha', ReadFileTextUtf8(JoinPath(Dest, 'a.txt')));
+  AssertTrue('the symbolic link is unpacked', FileExists(JoinPath(Dest, 'alias')));
+  AssertFalse('as a regular file', IsLinkOnDisk(JoinPath(Dest, 'alias')));
+  AssertEquals('holding the link target', 'a.txt', ReadFileTextUtf8(JoinPath(Dest, 'alias')));
+  AssertTrue('the hard link is unpacked', FileExists(JoinPath(Dest, 'same.txt')));
+  AssertEquals('as a copy of its file', 'alpha', ReadFileTextUtf8(JoinPath(Dest, 'same.txt')));
 end;
 
 procedure TArchiveExtractionTests.TestZipLinkCannotRedirectLaterEntries;
