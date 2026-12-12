@@ -261,6 +261,10 @@ begin
 
   ErrMsg := ParseError('{"paths":{"fpc":"bin/fpc"}}');
   AssertMessageContains('missing id', 'Incomplete SDK manifest', ErrMsg);
+
+  // Without bin, fpc.cfg would go to the root of the SDK where fpc does not look for it
+  ErrMsg := ParseError('{"id":"good-id","paths":{"fpc":"bin/fpc","units":"units"}}');
+  AssertMessageContains('missing paths.bin', 'paths.bin', ErrMsg);
 end;
 
 procedure TSdkManifestTests.TestWriteAndLoadSdkManifestRoundTrip;

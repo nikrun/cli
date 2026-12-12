@@ -167,6 +167,9 @@ var
 begin
   if (Manifest.SdkId = '') or (Manifest.Paths.FpcBinary = '') then
     raise ENikError.CreateFmt('Incomplete SDK manifest in %s.', [SourceLabel]);
+  // fpc.cfg goes into the bin directory, where fpc looks for it
+  if Manifest.Paths.BinDir = '' then
+    raise ENikError.CreateFmt('Incomplete SDK manifest in %s: paths.bin is missing.', [SourceLabel]);
 
   // The id names the install directory below ~/.nikrun/sdks and every path is joined onto
   // the SDK directory, so none of them may point elsewhere.
