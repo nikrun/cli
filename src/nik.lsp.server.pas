@@ -1461,10 +1461,32 @@ begin
   FreeAndNil(FActiveCheck);
 end;
 
+function IsUntitledUri(const Uri: string): Boolean;
+begin
+  Result := SameText(Copy(Uri, 1, Length('untitled:')), 'untitled:');
+end;
+
+{ The path under which the index keeps an unsaved document ('untitled:Untitled-1'): a .pas file in a
+  directory that does not exist, so the features come from its text alone and no check compiles it. }
+function UntitledDocPath(const Uri: string): string;
+var
+  Name: string;
+  I: Integer;
+begin
+  Name := Copy(Uri, Length('untitled:') + 1, MaxInt);
+  for I := 1 to Length(Name) do
+    if not (Name[I] in ['A'..'Z', 'a'..'z', '0'..'9', '-', '_']) then
+      Name[I] := '_';
+  Result := JoinPath(JoinPath(GetTempDir(False), 'nik-untitled'), Name + '.pas');
+end;
+
 function TNikPascalLspServer.ResolveDocFilePath(const AUri: string; ADoc: TLspDocument): string;
 begin
   if (ADoc <> nil) and (ADoc.FilePath <> '') then
     Result := ADoc.FilePath
+  else if (ADoc <> nil) and IsUntitledUri(ADoc.Uri) and
+          (SameText(ADoc.LanguageId, 'objectpascal') or SameText(ADoc.LanguageId, 'pascal')) then
+    Result := UntitledDocPath(ADoc.Uri)
   else
     Result := UriToFilePath(AUri);
 end;
@@ -1474,7 +1496,7 @@ var
   LocalPath: string;
 begin
   if ADoc <> nil then
-    FIndex.SyncOpenDocument(ADoc.Uri, ADoc.FilePath, ADoc.Text)
+    FIndex.SyncOpenDocument(ADoc.Uri, ResolveDocFilePath(ADoc.Uri, ADoc), ADoc.Text)
   else if FIndex.FindFileByUri(AUri) = nil then
   begin
     LocalPath := UriToFilePath(AUri);

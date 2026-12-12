@@ -67,6 +67,7 @@ type
     procedure TestClosedManifestLosesItsErrors;
     procedure TestManifestHoverAndSymbols;
     procedure TestSymbolsOfAPascalFileOnDisk;
+    procedure TestUntitledDocumentHasFeatures;
     procedure TestSaveChecksTheProject;
     procedure TestProjectCheckCanBeTurnedOff;
     procedure TestChangeOnDiskChecksTheProject;
@@ -822,6 +823,43 @@ begin
   finally
     Symbols.Free;
   end;
+end;
+
+procedure TLspSessionTests.TestUntitledDocumentHasFeatures;
+const
+  Uri = 'untitled:Untitled-1';
+var
+  Symbols, Hover: TJSONData;
+begin
+  // A new editor tab that was never saved: no file, only the text
+  RunSession([
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' + JsonString(Uri) +
+      ',"languageId":"objectpascal","version":1,"text":' +
+      JsonString('program scratch;' + LineEnding + 'procedure Greet;' + LineEnding + 'begin' + LineEnding +
+        'end;' + LineEnding + 'begin' + LineEnding + '  Greet;' + LineEnding + 'end.' + LineEnding) + '}}}',
+    '{"jsonrpc":"2.0","id":2,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":' +
+      JsonString(Uri) + '}}}',
+    '{"jsonrpc":"2.0","id":3,"method":"textDocument/hover","params":{"textDocument":{"uri":' +
+      JsonString(Uri) + '},"position":{"line":5,"character":3}}}',
+    '{"jsonrpc":"2.0","id":4,"method":"workspace/symbol","params":{"query":"Greet"}}',
+    '{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":' + JsonString(Uri) + '}}}',
+    '{"jsonrpc":"2.0","id":5,"method":"workspace/symbol","params":{"query":"Greet"}}'
+  ]);
+  Symbols := ResultOf(FrameById(2));
+  try
+    AssertTrue('Greet from the text: ' + Symbols.AsJSON, (Symbols.JSONType = jtArray) and
+      ContainsName(TJSONArray(Symbols), 'Greet'));
+  finally
+    Symbols.Free;
+  end;
+  Hover := ResultOf(FrameById(3));
+  try
+    AssertTrue('hover on the call: ' + Hover.AsJSON, Pos('Greet', Hover.AsJSON) > 0);
+  finally
+    Hover.Free;
+  end;
+  AssertTrue('found while open: ' + FrameById(4), Pos('untitled', FrameById(4)) > 0);
+  AssertTrue('gone once closed: ' + FrameById(5), Pos('untitled', FrameById(5)) = 0);
 end;
 
 function TLspSessionTests.LogMessages: string;
