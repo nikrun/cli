@@ -26,6 +26,9 @@ function Sha256BytesHex(const AData; ALen: SizeUInt): string;
 function Sha256StringHex(const AText: RawByteString): string;
 function Sha256StreamHex(AStream: TStream): string;
 function Sha256FileHex(const AFilePath: string): string;
+{ Hex is Raw as 64 lowercase hex digits, without blanks around and without a 'sha256-' or 'sha256:' prefix;
+  False (and Hex '') when Raw is no SHA-256 in hex. }
+function TryNormalizeSha256Hex(const Raw: string; out Hex: string): Boolean;
 { The expected SHA-256 of an archive from the file <ArchivePath>.sha256 next to it, in lowercase, or ''
   when there is no such file. The hash comes first, as sha256sum writes it ("<hash>  <name>" or
   "<hash> *<name>"); whatever follows the first blank is ignored. }
@@ -298,6 +301,25 @@ begin
   while (I <= Length(Raw)) and not (Raw[I] in [' ', #9, #10, #13]) do
     Inc(I);
   Result := LowerCase(Copy(Raw, 1, I - 1));
+end;
+
+function TryNormalizeSha256Hex(const Raw: string; out Hex: string): Boolean;
+var
+  S: string;
+  I: Integer;
+begin
+  Result := False;
+  Hex := '';
+  S := LowerCase(Trim(Raw));
+  if (Copy(S, 1, 7) = 'sha256-') or (Copy(S, 1, 7) = 'sha256:') then
+    Delete(S, 1, 7);
+  if Length(S) <> 64 then
+    Exit;
+  for I := 1 to 64 do
+    if not (S[I] in ['0'..'9', 'a'..'f']) then
+      Exit;
+  Hex := S;
+  Result := True;
 end;
 
 end.

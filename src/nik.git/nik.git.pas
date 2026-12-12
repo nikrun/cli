@@ -8,7 +8,10 @@ interface
 uses
   SysUtils;
 
+{ True for a commit id or a prefix of one: 7 to 40 hex digits, blanks around ignored. }
 function IsHexCommitSpecifier(const Spec: string): Boolean;
+{ True for a whole commit id: exactly 40 hex digits. }
+function IsFullHexCommit(const S: string): Boolean;
 function NormalizeHexCommit(const Spec: string): string;
 function IsValidBranchName(const Name: string): Boolean;
 function IsValidTagName(const Name: string): Boolean;
@@ -34,6 +37,18 @@ begin
   if (Length(S) < 7) or (Length(S) > 40) then
     Exit(False);
   for I := 1 to Length(S) do
+    if not IsHexChar(S[I]) then
+      Exit(False);
+  Result := True;
+end;
+
+function IsFullHexCommit(const S: string): Boolean;
+var
+  I: Integer;
+begin
+  if Length(S) <> 40 then
+    Exit(False);
+  for I := 1 to 40 do
     if not IsHexChar(S[I]) then
       Exit(False);
   Result := True;

@@ -18,6 +18,7 @@ type
     procedure TestStreamAndFile;
     procedure TestMissingFile;
     procedure TestSidecarFile;
+    procedure TestNormalizeSha256Hex;
   end;
 
 implementation
@@ -163,6 +164,22 @@ begin
   finally
     DeleteDirectoryRecursive(Dir);
   end;
+end;
+
+procedure TSha256Tests.TestNormalizeSha256Hex;
+var
+  Hex: string;
+begin
+  AssertTrue(TryNormalizeSha256Hex(' ' + StringOfChar('A', 64) + ' ', Hex));
+  AssertEquals(StringOfChar('a', 64), Hex);
+  AssertTrue('with the prefix of a lock file', TryNormalizeSha256Hex('sha256-' + StringOfChar('b', 64), Hex));
+  AssertEquals(StringOfChar('b', 64), Hex);
+  AssertTrue('with the prefix of an OCI digest',
+    TryNormalizeSha256Hex('SHA256:' + StringOfChar('c', 64), Hex));
+  AssertEquals(StringOfChar('c', 64), Hex);
+  AssertFalse('too short', TryNormalizeSha256Hex(StringOfChar('a', 63), Hex));
+  AssertEquals('', Hex);
+  AssertFalse('not hex', TryNormalizeSha256Hex(StringOfChar('g', 64), Hex));
 end;
 
 initialization

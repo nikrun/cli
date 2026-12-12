@@ -40,28 +40,10 @@ function TryBuildGitHostArchiveUrl(const NormRepoUrl, CommitOrPrefix: string;
 implementation
 
 uses
-  nik.types, nik.fs;
+  nik.git, nik.types, nik.fs;
 
 var
   GRegisteredHosts: array of TGitHostClass = nil;
-
-function IsHex40(const S: string): Boolean;
-var
-  I: Integer;
-  Ch: Char;
-begin
-  if Length(S) <> 40 then
-    Exit(False);
-  for I := 1 to 40 do
-  begin
-    Ch := S[I];
-    if not (((Ch >= '0') and (Ch <= '9')) or
-            ((Ch >= 'a') and (Ch <= 'f')) or
-            ((Ch >= 'A') and (Ch <= 'F'))) then
-      Exit(False);
-  end;
-  Result := True;
-end;
 
 procedure RegisterGitHost(HostClass: TGitHostClass);
 var
@@ -144,7 +126,7 @@ begin
           if DashPos > 0 then
           begin
             Tail := Copy(Rec.Name, DashPos + 1, MaxInt);
-            if IsHex40(Tail) then
+            if IsFullHexCommit(Tail) then
               Exit(LowerCase(Tail));
           end;
         end;

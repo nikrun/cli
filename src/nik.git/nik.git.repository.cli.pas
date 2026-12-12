@@ -49,7 +49,7 @@ begin
     for I := 0 to Lines.Count - 1 do
     begin
       Candidate := LowerCase(Trim(Lines[I]));
-      if (Length(Candidate) <> 40) or (not IsHexCommitSpecifier(Candidate)) then
+      if not IsFullHexCommit(Candidate) then
         Continue;
       Ran := Git.CatFileType(WorkDir, Candidate);
       if (Ran.ExitCode <> 0) or (Trim(Ran.StdOut) <> 'commit') then
@@ -133,7 +133,7 @@ begin
       raise ENikError.CreateFmt('Failed to resolve HEAD commit for ''%s'': %s', [NormRepoUrl, Ran.StdErr]);
 
     FullCommit40 := LowerCase(Trim(Ran.StdOut));
-    if (Length(FullCommit40) <> 40) or (not IsHexCommitSpecifier(FullCommit40)) then
+    if not IsFullHexCommit(FullCommit40) then
       raise ENikError.CreateFmt('Unexpected commit hash ''%s'' resolved from ''%s''.', [FullCommit40, NormRepoUrl]);
     if not StartsWithIgnoreCase(FullCommit40, CommitOrPrefix) then
       raise ENikError.CreateFmt('Commit ''%s'' of ''%s'' resolved to %s, which does not match the pin.',

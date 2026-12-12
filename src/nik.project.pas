@@ -742,7 +742,7 @@ end;
 
 function IsPinnableSdk(const Pin: TSdkPin): Boolean;
 begin
-  Result := (Length(Pin.GitCommit) = 40) and IsHexCommitSpecifier(Pin.GitCommit) and
+  Result := IsFullHexCommit(Pin.GitCommit) and
             IsSafePathSegment(Pin.SdkId) and IsExactFpcVersion(Pin.FpcVersion) and (Pos('-', Pin.HostTriplet) > 1);
 end;
 

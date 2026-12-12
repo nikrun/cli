@@ -78,7 +78,6 @@ type
 
 function HasExplicitUrlScheme(const S: string): Boolean;
 function HasExplicitLocalPathPrefix(const S: string): Boolean;
-function ValidateHexSha256(const ARaw: string; out ANormHex: string): Boolean;
 function ValidateCleanSubpath(const ARaw: string; out AClean: string; out AErrMsg: string): Boolean;
 
 function NormalizeRemoteUrlBase(const ARawUrl: string; AStripDotGit: Boolean;
@@ -121,32 +120,6 @@ begin
      (((T[1] >= 'A') and (T[1] <= 'Z')) or ((T[1] >= 'a') and (T[1] <= 'z'))) then
     Exit(True);
   Result := False;
-end;
-
-function ValidateHexSha256(const ARaw: string; out ANormHex: string): Boolean;
-var
-  S: string;
-  I: Integer;
-  Ch: Char;
-begin
-  Result := False;
-  ANormHex := '';
-  S := LowerCase(Trim(ARaw));
-  if StartsWithIgnoreCase(S, 'sha256-') then
-    Delete(S, 1, 7)
-  else if StartsWithIgnoreCase(S, 'sha256:') then
-    Delete(S, 1, 7);
-
-  if Length(S) <> 64 then
-    Exit;
-  for I := 1 to 64 do
-  begin
-    Ch := S[I];
-    if not (((Ch >= '0') and (Ch <= '9')) or ((Ch >= 'a') and (Ch <= 'f'))) then
-      Exit;
-  end;
-  ANormHex := S;
-  Result := True;
 end;
 
 function ValidateCleanSubpath(const ARaw: string; out AClean: string; out AErrMsg: string): Boolean;

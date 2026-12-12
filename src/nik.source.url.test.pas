@@ -25,7 +25,6 @@ type
     procedure TestGitHubRawKindAndTrailingSlash;
     procedure TestGitLabTreeAndCodebergTag;
     procedure TestRawUrlNeedsRefAndPath;
-    procedure TestHexCommitLike;
     procedure TestSplitOfEmptyInput;
   end;
 
@@ -193,17 +192,6 @@ begin
   AssertTrue('the error shows the expected form: ' + Err, Pos('raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>', Err) > 0);
   AssertFalse(TryParseSourceUrl('https:///o/r', P, Err));
   AssertTrue(Err, Pos('host', Err) > 0);
-end;
-
-procedure TSourceUrlTests.TestHexCommitLike;
-begin
-  AssertTrue(IsHexCommitLike('6800b77'));
-  AssertTrue(IsHexCommitLike('6800B774DD43'));
-  AssertTrue(IsHexCommitLike(StringOfChar('f', 40)));
-  AssertFalse('too short', IsHexCommitLike('6800b7'));
-  AssertFalse('too long', IsHexCommitLike(StringOfChar('f', 41)));
-  AssertFalse('not hex', IsHexCommitLike('main123'));
-  AssertFalse(IsHexCommitLike(''));
 end;
 
 procedure TSourceUrlTests.TestSplitOfEmptyInput;

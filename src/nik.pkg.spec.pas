@@ -43,7 +43,7 @@ procedure ParseMappedDependencySpec(const Fields: TDependencyFields; const Name,
 implementation
 
 uses
-  SysUtils, nik.archive, nik.pkg.types, nik.semver, nik.git;
+  nik.sha256, SysUtils, nik.archive, nik.pkg.types, nik.semver, nik.git;
 
 function FindUrlPathAtSeparator(const ARawUrl: string): Integer;
 var
@@ -162,7 +162,7 @@ begin
 
   if Fields.Sha256.Value <> '' then
   begin
-    if not ValidateHexSha256(Fields.Sha256.Value, Spec.Sha256) then
+    if not TryNormalizeSha256Hex(Fields.Sha256.Value, Spec.Sha256) then
       RaiseManifestError(ManifestPath, Fields.Sha256.Line,
         Format('Invalid SHA-256 hex digest ''%s'' in ''%s.sha256'' (expected 64 hex characters).', [Fields.Sha256.Value, Context]));
   end;

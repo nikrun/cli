@@ -338,7 +338,7 @@ begin
         Continue;
       end;
 
-      if (Length(LeftPart) = 40) and IsHexCommitSpecifier(LeftPart) then
+      if IsFullHexCommit(LeftPart) then
       begin
         Peeled := False;
         if (Length(RightPart) > 3) and (Copy(RightPart, Length(RightPart) - 2, 3) = '^{}') then

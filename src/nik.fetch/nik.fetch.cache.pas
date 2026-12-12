@@ -50,7 +50,7 @@ function DefaultSourceCache: TSourceCache;
 implementation
 
 uses
-  fpjson, jsonparser,
+  nik.git, fpjson, jsonparser,
   nik.types, nik.paths, nik.fs, nik.process, nik.sha256;
 
 const
@@ -66,52 +66,6 @@ begin
   if GDefaultSourceCache = nil then
     GDefaultSourceCache := TSourceCache.Create('');
   Result := GDefaultSourceCache;
-end;
-
-function IsHexCommitSpec(const Spec: string): Boolean;
-var
-  S: string;
-  I: Integer;
-  Ch: Char;
-begin
-  S := Trim(Spec);
-  if (Length(S) < 7) or (Length(S) > 40) then
-    Exit(False);
-  for I := 1 to Length(S) do
-  begin
-    Ch := S[I];
-    if not (((Ch >= '0') and (Ch <= '9')) or
-            ((Ch >= 'a') and (Ch <= 'f')) or
-            ((Ch >= 'A') and (Ch <= 'F'))) then
-      Exit(False);
-  end;
-  Result := True;
-end;
-
-function NormalizeHexSha256(const Raw: string; out NormHex: string): Boolean;
-var
-  S: string;
-  I: Integer;
-  Ch: Char;
-begin
-  Result := False;
-  NormHex := '';
-  S := LowerCase(Trim(Raw));
-  if StartsWithIgnoreCase(S, 'sha256-') then
-    Delete(S, 1, 7)
-  else if StartsWithIgnoreCase(S, 'sha256:') then
-    Delete(S, 1, 7);
-
-  if Length(S) <> 64 then
-    Exit;
-  for I := 1 to 64 do
-  begin
-    Ch := S[I];
-    if not (((Ch >= '0') and (Ch <= '9')) or ((Ch >= 'a') and (Ch <= 'f'))) then
-      Exit;
-  end;
-  NormHex := S;
-  Result := True;
 end;
 
 { TSourceCache }
@@ -297,7 +251,7 @@ begin
   Integrity := '';
 
   PrefixLower := LowerCase(Trim(CommitOrPrefix));
-  if not IsHexCommitSpec(PrefixLower) then
+  if not IsHexCommitSpecifier(PrefixLower) then
     Exit;
 
   RepoCacheBase := GitRepoBaseDir(NormRepoUrl);
@@ -355,7 +309,7 @@ var
 begin
   Result := False;
   CacheDir := '';
-  if not NormalizeHexSha256(ExpectedSha256, NormHex) then
+  if not TryNormalizeSha256Hex(ExpectedSha256, NormHex) then
     Exit;
 
   CandidateDir := ArchiveEntryDir(NormHex);

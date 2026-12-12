@@ -10,6 +10,7 @@ type
   published
     procedure TestBranchAndTagNames;
     procedure TestHexCommitSpecifiers;
+    procedure TestFullHexCommits;
   end;
 
 implementation
@@ -38,7 +39,19 @@ begin
   AssertFalse('too short', IsHexCommitSpecifier('abcdef'));
   AssertFalse('too long', IsHexCommitSpecifier(StringOfChar('a', 41)));
   AssertFalse('not hex', IsHexCommitSpecifier('abcdefg'));
+  AssertFalse('empty', IsHexCommitSpecifier(''));
+  AssertTrue('upper case', IsHexCommitSpecifier('6800B774DD43'));
   AssertEquals('abcdef1', NormalizeHexCommit('ABCDEF1'));
+  AssertTrue('with blanks around', IsHexCommitSpecifier(' abcdef1 '));
+end;
+
+procedure TGitRefValidationTests.TestFullHexCommits;
+begin
+  AssertTrue(IsFullHexCommit(StringOfChar('a', 40)));
+  AssertTrue('upper case', IsFullHexCommit(StringOfChar('F', 40)));
+  AssertFalse('a prefix', IsFullHexCommit('abcdef1'));
+  AssertFalse('blanks count', IsFullHexCommit(' ' + StringOfChar('a', 39)));
+  AssertFalse('not hex', IsFullHexCommit(StringOfChar('g', 40)));
 end;
 
 initialization

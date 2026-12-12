@@ -75,7 +75,7 @@ procedure RequireTrust(const AOpts: TSourceOptions; const ARepoUrl, ARefLabel, A
 implementation
 
 uses
-  Classes, StrUtils, DateUtils, fpjson, jsonparser,
+  nik.git, Classes, StrUtils, DateUtils, fpjson, jsonparser,
   nik.paths, nik.fs, nik.log, nik.sha256, nik.pkg.types, nik.git.repository, nik.fetch.cache, nik.fetch.git,
   nik.sdk.manager, nik.source.url;
 
@@ -429,7 +429,7 @@ begin
     if Parts.RefAndPath <> '' then
       if not TrySplitRefAndPath(Parts.RefAndPath, [], not Parts.IsTree, Ref, SubPath) then
         raise ENikError.CreateFmt('Cannot resolve ''%s'' offline: use a commit id as reference.', [ASource]);
-    if not IsHexCommitLike(Ref) then
+    if not IsHexCommitSpecifier(Ref) then
       raise ENikError.CreateFmt('Cannot resolve ''%s'' offline: only a cached commit id can be used with --offline.', [ASource]);
     Commit := Ref;
     if not DefaultSourceCache.FindGitCommit(Parts.RepoUrl, Commit, Commit40, CacheDir, Integrity) then
@@ -465,7 +465,7 @@ begin
             Found := True;
             Break;
           end;
-        if (not Found) and IsHexCommitLike(Ref) then
+        if (not Found) and IsHexCommitSpecifier(Ref) then
           Commit := Ref
         else if not Found then
           raise ENikError.CreateFmt('Reference ''%s'' not found in %s.', [Ref, Parts.RepoUrl]);

@@ -342,12 +342,12 @@ begin
         [LockPath, Item.Line, Pin.FpcVersion]);
     if not IsSafePathSegment(Pin.SdkId) then
       raise ENikError.CreateFmt('%s:%d: Invalid ''sdkId'' ''%s'' in nik.lock.', [LockPath, Item.Line, Pin.SdkId]);
-    if (Length(Pin.GitCommit) <> 40) or (not IsHexCommitSpecifier(Pin.GitCommit)) then
+    if not IsFullHexCommit(Pin.GitCommit) then
       raise ENikError.CreateFmt('%s:%d: Toolchain entry ''%s'' in nik.lock requires a 40-digit hexadecimal ''gitCommit''.',
         [LockPath, Item.Line, Pin.SdkId]);
     if Pin.Sha256 <> '' then
     begin
-      if not ValidateHexSha256(Pin.Sha256, NormHex) then
+      if not TryNormalizeSha256Hex(Pin.Sha256, NormHex) then
         raise ENikError.CreateFmt('%s:%d: Toolchain entry ''%s'' in nik.lock has an invalid ''sha256''.',
           [LockPath, Item.Line, Pin.SdkId]);
       Pin.Sha256 := NormHex;
@@ -431,17 +431,17 @@ begin
           begin
             // The rev reaches `git fetch`/`git checkout` and names a cache directory, so it must be a
             // plain 40-digit commit hash; anything else could be read as a git option or a path.
-            if (Pkg.Url = '') or (Length(Pkg.Rev) <> 40) or (not IsHexCommitSpecifier(Pkg.Rev)) then
+            if (Pkg.Url = '') or not IsFullHexCommit(Pkg.Rev) then
               raise ENikError.CreateFmt('%s:%d: Git entry ''%s'' in nik.lock requires ''url'' and a 40-digit hexadecimal ''rev''.',
                 [LockPath, ItemNode.Line, Pkg.Id]);
-            if (Pkg.Integrity = '') or (not ValidateHexSha256(Pkg.Integrity, NormHex)) then
+            if (Pkg.Integrity = '') or (not TryNormalizeSha256Hex(Pkg.Integrity, NormHex)) then
               raise ENikError.CreateFmt('%s:%d: Git entry ''%s'' in nik.lock has invalid ''integrity''.',
                 [LockPath, ItemNode.Line, Pkg.Id]);
             Pkg.Integrity := 'sha256-' + NormHex;
           end;
         lpkArchive:
           begin
-            if ((Pkg.Url = '') and (Pkg.Path = '')) or (not ValidateHexSha256(Pkg.Sha256, NormHex)) then
+            if ((Pkg.Url = '') and (Pkg.Path = '')) or (not TryNormalizeSha256Hex(Pkg.Sha256, NormHex)) then
               raise ENikError.CreateFmt('%s:%d: Archive entry ''%s'' in nik.lock requires ''url''/''path'' and 64-char ''sha256''.',
                 [LockPath, ItemNode.Line, Pkg.Id]);
             Pkg.Sha256 := NormHex;

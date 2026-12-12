@@ -32,24 +32,11 @@ function TryParseSourceUrl(const ARaw: string; out AParts: TSourceUrlParts;
 function TrySplitRefAndPath(const ARefAndPath: string; const ARefNames: array of string;
   ARequirePath: Boolean; out ARef, APath: string): Boolean;
 
-function IsHexCommitLike(const S: string): Boolean;
 
 implementation
 
 uses
-  nik.pkg.types;
-
-function IsHexCommitLike(const S: string): Boolean;
-var
-  I: Integer;
-begin
-  Result := (Length(S) >= 7) and (Length(S) <= 40);
-  if not Result then
-    Exit;
-  for I := 1 to Length(S) do
-    if not (S[I] in ['0'..'9', 'a'..'f', 'A'..'F']) then
-      Exit(False);
-end;
+  nik.git, nik.pkg.types;
 
 function SplitSegments(const APath: string): TStringArray;
 var
@@ -229,7 +216,7 @@ begin
           APath := JoinSegments(Segs, K, High(Segs));
         Exit(True);
       end;
-    if (K = 1) and IsHexCommitLike(Cand) then
+    if (K = 1) and IsHexCommitSpecifier(Cand) then
     begin
       ARef := Cand;
       if K <= High(Segs) then
