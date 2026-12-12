@@ -343,7 +343,7 @@ begin
   AssertEquals('5028', B.Warnings.Suppress[1]);
 
   AssertTrue('pic: true is on', BuildOf('    pic: true' + LineEnding).Pic = pmOn);
-  AssertTrue('pic: off', BuildOf('    pic: off' + LineEnding).Pic = pmOff);
+  AssertTrue('pic: off is the YAML boolean false', BuildOf('    pic: off' + LineEnding).Pic = pmOff);
   AssertEquals('debugInfo: true is dwarf2', 'dwarf2', BuildOf('    debugInfo: true' + LineEnding).DebugInfo);
   AssertEquals('debugInfo: false is none', 'none', BuildOf('    debugInfo: false' + LineEnding).DebugInfo);
   AssertEquals('optimization: true is level 2', 2, BuildOf('    optimization: true' + LineEnding).Optimization);
@@ -362,7 +362,10 @@ begin
   Expect('    mode: turbo' + LineEnding, 'Invalid build.mode ''turbo''');
   Expect('    modeSwitches: ["advanced records"]' + LineEnding, 'Invalid modeSwitch ''advanced records''');
   Expect('    subsystem: service' + LineEnding, 'Invalid program.build.subsystem ''service'' (expected console or gui)');
-  Expect('    pic: sometimes' + LineEnding, 'Invalid program.build.pic ''sometimes''');
+  Expect('    pic: sometimes' + LineEnding, 'Invalid program.build.pic ''sometimes'' (expected auto, true, or false)');
+  // Quoted, on is a string like "true": neither is a boolean
+  Expect('    pic: "on"' + LineEnding, 'Invalid program.build.pic ''on''');
+  Expect('    pic: "true"' + LineEnding, 'Invalid program.build.pic ''true''');
   Expect('    stackSize: -1' + LineEnding, 'program.build.stackSize');
   Expect('    debugInfo: dwarf9' + LineEnding, 'Invalid program.build.debugInfo ''dwarf9''');
   Expect('    optimization: 5' + LineEnding, 'program.build.optimization integer level must be between 0 and 4');

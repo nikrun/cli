@@ -320,10 +320,6 @@ begin
   Lower := LowerCase(ExpectScalarString(ANode, AFieldName, AManifestPath));
   if Lower = 'auto' then
     Result := pmAuto
-  else if Lower = 'on' then
-    Result := pmOn
-  else if Lower = 'off' then
-    Result := pmOff
   else
     RaiseManifestError(AManifestPath, ANode.Line,
       Format('Invalid %s ''%s'' (expected auto, true, or false).', [AFieldName, ANode.ScalarValue]));
