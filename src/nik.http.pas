@@ -451,7 +451,6 @@ begin
       AddProcessArguments(Result, ['-O', '-']);
   end;
   AddProcessArguments(Result, [Url]);
-  Result.ShowOutput := False;
 end;
 
 type

@@ -22,6 +22,10 @@ procedure ValidateRemoteSdkEntryForInstall(const AEntry: TRemoteSdkEntry; ASkipV
 
 function GenerateFpcCfgForSdk(const ASdkPath: string; const AManifest: TSdkManifest): string;
 
+{ Appends macOS SDK sysroot (-XR), stub library (-Fl), and Command Line Tools binutils (-FD) flags to
+  Lines, probing the SDK path via 'xcrun --show-sdk-path'. }
+procedure AppendDarwinSysrootFpcCfg(Lines: TStrings);
+
 implementation
 
 uses
@@ -449,37 +453,27 @@ begin
       '(pass --skip-verify to install it anyway).', [AEntry.SdkId]);
 end;
 
-function CaptureCommandFirstLine(const AExe: string; const AArgs: array of string): string;
+procedure AppendDarwinSysrootFpcCfg(Lines: TStrings);
 var
-  Ran: TProcessOutput;
-  Lines: TStringList;
+  MacSdk: string;
 begin
-  Result := '';
-  if (AExe = '') or (not FileExists(AExe)) then
-    Exit;
-  try
-    Ran := ProcessRunner.Run(NewProcessRequest(AExe, AArgs));
-  except
-    // A probe that cannot be started finds nothing
-    Exit;
+  MacSdk := CaptureProgramFirstLine('xcrun', ['--show-sdk-path']);
+  if MacSdk <> '' then
+  begin
+    Lines.Add(FpcFlagValue(ffSysroot, MacSdk));
+    if DirectoryExists(MacSdk + '/usr/lib') then
+      Lines.Add(FpcFlagValue(ffLibraryPath, MacSdk + '/usr/lib'));
   end;
-  if Ran.ExitCode <> 0 then
-    Exit;
-  Lines := TStringList.Create;
-  try
-    Lines.Text := Ran.StdOut;
-    if Lines.Count > 0 then
-      Result := Trim(Lines[0]);
-  finally
-    Lines.Free;
-  end;
+
+  if DirectoryExists('/Library/Developer/CommandLineTools/usr/bin') then
+    Lines.Add(FpcFlagValue(ffBinutilsPath, '/Library/Developer/CommandLineTools/usr/bin'));
 end;
 
 function BuildExtraPlatformFpcCfg(const AManifest: TSdkManifest): string;
 var
   Lines: TStringList;
   HostPlat: TPlatform;
-  Multiarch, MinMacOs, XcrunBin, MacSdk, GccBin, CrtBegin, GccLibDir, Candidate: string;
+  Multiarch, MinMacOs, CrtBegin, GccLibDir, Candidate: string;
   LinuxCandidates: array[0..5] of string;
   I: Integer;
 begin
@@ -494,20 +488,7 @@ begin
         MinMacOs := '10.15';
       Lines.Add(FpcFlagValue(ffMacOsMinVersion, MinMacOs));
 
-      XcrunBin := FindExecutableInPath('xcrun');
-      if XcrunBin <> '' then
-      begin
-        MacSdk := CaptureCommandFirstLine(XcrunBin, ['--show-sdk-path']);
-        if MacSdk <> '' then
-        begin
-          Lines.Add(FpcFlagValue(ffSysroot, MacSdk));
-          if DirectoryExists(MacSdk + '/usr/lib') then
-            Lines.Add(FpcFlagValue(ffLibraryPath, MacSdk + '/usr/lib'));
-        end;
-      end;
-
-      if DirectoryExists('/Library/Developer/CommandLineTools/usr/bin') then
-        Lines.Add(FpcFlagValue(ffBinutilsPath, '/Library/Developer/CommandLineTools/usr/bin'));
+      AppendDarwinSysrootFpcCfg(Lines);
 
       if Lines.Count > 0 then
         Result := LineEnding + '# macOS SDK sysroot, library stubs, and toolchain paths' +
@@ -537,16 +518,12 @@ begin
           Lines.Add(FpcFlagValue(ffLibraryPath, Candidate));
       end;
 
-      GccBin := FindExecutableInPath('gcc');
-      if GccBin <> '' then
+      CrtBegin := CaptureProgramFirstLine('gcc', ['-print-file-name=crtbegin.o']);
+      if (CrtBegin <> '') and FileExists(CrtBegin) then
       begin
-        CrtBegin := CaptureCommandFirstLine(GccBin, ['-print-file-name=crtbegin.o']);
-        if (CrtBegin <> '') and FileExists(CrtBegin) then
-        begin
-          GccLibDir := ExtractFileDir(CrtBegin);
-          if GccLibDir <> '' then
-            Lines.Add(FpcFlagValue(ffLibraryPath, NormalizeForwardSlashes(GccLibDir)));
-        end;
+        GccLibDir := ExtractFileDir(CrtBegin);
+        if GccLibDir <> '' then
+          Lines.Add(FpcFlagValue(ffLibraryPath, NormalizeForwardSlashes(GccLibDir)));
       end;
 
       if HostPlat.CpuArch = caAarch64 then

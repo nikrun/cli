@@ -6,7 +6,7 @@ unit nik.process.test;
 interface
 
 uses
-  {$IFDEF UNIX}BaseUnix,{$ENDIF} SysUtils, Classes, Process, fpcunit, testregistry, nik.types, nik.process;
+  {$IFDEF UNIX}BaseUnix,{$ENDIF} SysUtils, Classes, fpcunit, testregistry, nik.types, nik.process;
 
 type
   TProcessStartTests = class(TTestCase)
@@ -52,6 +52,7 @@ type
     procedure TestTerminationSignalsEndTheGuardedProcesses;
     procedure TestEndGuardedProcessesEndsTheChildAndItsChildren;
     procedure TestStartedProcessGetsTheSignalMaskBack;
+    procedure TestGuardedAndWaitOnStartRaises;
   end;
 
   TLeftoverWorkDirTests = class(TTestCase)
@@ -59,6 +60,13 @@ type
     procedure TestRunningAndEndedProcesses;
     procedure TestOwnerFromTheName;
     procedure TestOnlyFoldersOfEndedProcessesGo;
+  end;
+
+  TProcessHelperTests = class(TTestCase)
+  published
+    procedure TestUseEnvironmentWithBinDir;
+    procedure TestDrainOutputCapturesDiscardsAndStreams;
+    procedure TestReadOutputChunk;
   end;
 
 implementation
@@ -167,30 +175,33 @@ end;
 procedure TWindowsArgumentQuotingTests.TestAddProcessArgument;
 var
   Proc: TProcess;
+  Params: TStringArray;
 begin
-  Proc := TProcess.Create(nil);
+  Proc := TProcess.Create('', aqStandard);
   try
-    AddProcessArgument(Proc, '');
-    AddProcessArgument(Proc, 'a b');
-    AddProcessArgument(Proc, 'x"y');
-    AddFpcProcessArgument(Proc, '');
-    AddFpcProcessArgument(Proc, 'a b');
-    AddFpcProcessArgument(Proc, 'x"y');
-    AssertEquals(6, Proc.Parameters.Count);
+    Proc.AddArg('');
+    Proc.AddArg('a b');
+    Proc.AddArg('x"y');
+    Proc.ArgQuoting := aqFpc;
+    Proc.AddArg('');
+    Proc.AddArg('a b');
+    Proc.AddArg('x"y');
+    Params := Proc.RawParameters;
+    AssertEquals(6, Length(Params));
     {$IFDEF WINDOWS}
-    AssertEquals('""', Proc.Parameters[0]);
-    AssertEquals('"a b"', Proc.Parameters[1]);
-    AssertEquals('x\"y', Proc.Parameters[2]);
-    AssertEquals('""', Proc.Parameters[3]);
-    AssertEquals('"a b"', Proc.Parameters[4]);
-    AssertEquals('"x""y"', Proc.Parameters[5]);
+    AssertEquals('""', Params[0]);
+    AssertEquals('"a b"', Params[1]);
+    AssertEquals('x\"y', Params[2]);
+    AssertEquals('""', Params[3]);
+    AssertEquals('"a b"', Params[4]);
+    AssertEquals('"x""y"', Params[5]);
     {$ELSE}
-    AssertEquals('argv needs no quoting', '', Proc.Parameters[0]);
-    AssertEquals('a b', Proc.Parameters[1]);
-    AssertEquals('x"y', Proc.Parameters[2]);
-    AssertEquals('', Proc.Parameters[3]);
-    AssertEquals('a b', Proc.Parameters[4]);
-    AssertEquals('x"y', Proc.Parameters[5]);
+    AssertEquals('argv needs no quoting', '', Params[0]);
+    AssertEquals('a b', Params[1]);
+    AssertEquals('x"y', Params[2]);
+    AssertEquals('', Params[3]);
+    AssertEquals('a b', Params[4]);
+    AssertEquals('x"y', Params[5]);
     {$ENDIF}
   finally
     Proc.Free;
@@ -234,20 +245,18 @@ procedure TProcessExitCodeTests.TestChildProcessExitCode;
 var
   Proc: TProcess;
 begin
-  Proc := TProcess.Create(nil);
+  {$IFDEF WINDOWS}
+  Proc := TProcess.Create(GetEnvironmentVariable('ComSpec'));
+  Proc.AddArgs(['/c', 'exit 3']);
+  {$ELSE}
+  Proc := TProcess.Create('/bin/sh');
+  Proc.AddArgs(['-c', 'exit 3']);
+  {$ENDIF}
   try
-    {$IFDEF WINDOWS}
-    Proc.Executable := GetEnvironmentVariable('ComSpec');
-    Proc.Parameters.Add('/c');
-    Proc.Parameters.Add('exit 3');
-    {$ELSE}
-    Proc.Executable := '/bin/sh';
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('exit 3');
-    {$ENDIF}
-    Proc.Options := [poNoConsole];
-    Proc.Execute;
-    AssertEquals(3, ProcessExitCode(Proc));
+    Proc.IoMode := pimQuiet;
+    Proc.Guarded := False;
+    Proc.Start;
+    AssertEquals(3, Proc.WaitExitCode);
   finally
     Proc.Free;
   end;
@@ -257,20 +266,19 @@ procedure TProcessExitCodeTests.TestChildProcessExitCodeWithWaitOnExit;
 var
   Proc: TProcess;
 begin
-  Proc := TProcess.Create(nil);
+  {$IFDEF WINDOWS}
+  Proc := TProcess.Create(GetEnvironmentVariable('ComSpec'));
+  Proc.AddArgs(['/c', 'exit 3']);
+  {$ELSE}
+  Proc := TProcess.Create('/bin/sh');
+  Proc.AddArgs(['-c', 'exit 3']);
+  {$ENDIF}
   try
-    {$IFDEF WINDOWS}
-    Proc.Executable := GetEnvironmentVariable('ComSpec');
-    Proc.Parameters.Add('/c');
-    Proc.Parameters.Add('exit 3');
-    {$ELSE}
-    Proc.Executable := '/bin/sh';
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('exit 3');
-    {$ENDIF}
-    Proc.Options := [poNoConsole, poWaitOnExit];
-    Proc.Execute;
-    AssertEquals(3, ProcessExitCode(Proc));
+    Proc.IoMode := pimQuiet;
+    Proc.Guarded := False;
+    Proc.WaitOnStart := True;
+    Proc.Start;
+    AssertEquals(3, Proc.WaitExitCode);
   finally
     Proc.Free;
   end;
@@ -316,12 +324,12 @@ var
 begin
   Missing := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'nik-missing-' + IntToStr(GetTickCount64) +
     {$IFDEF WINDOWS}'.exe'{$ELSE}''{$ENDIF};
-  Proc := TProcess.Create(nil);
+  Proc := TProcess.Create(Missing);
   try
-    Proc.Executable := Missing;
-    Proc.Options := [poNoConsole];
+    Proc.IoMode := pimQuiet;
+    Proc.Guarded := False;
     try
-      StartProcess(Proc);
+      Proc.Start;
       Fail('Expected ENikError for a missing executable');
     except
       on E: ENikError do
@@ -339,13 +347,13 @@ var
 begin
   Missing := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'nik-missing-' + IntToStr(GetTickCount64) +
     {$IFDEF WINDOWS}'.exe'{$ELSE}''{$ENDIF};
-  Proc := TProcess.Create(nil);
+  Proc := TProcess.Create(Missing);
   try
-    Proc.Executable := Missing;
-    AddProcessArgument(Proc, '');
-    Proc.Options := [poNoConsole];
+    Proc.AddArg('');
+    Proc.IoMode := pimQuiet;
+    Proc.Guarded := False;
     try
-      StartProcess(Proc);
+      Proc.Start;
       Fail('Expected ENikError for a missing executable');
     except
       on E: ENikError do
@@ -359,20 +367,28 @@ end;
 { Runs Proc (with pipes) to its end and returns what it wrote to stdout. }
 function OutputOf(Proc: TProcess): string;
 var
-  Buffer: array[0..4095] of Char;
-  Count: Integer;
-  Chunk: string;
+  Mem: TMemoryStream;
+  Raw: RawByteString;
 begin
-  Result := '';
-  repeat
-    Count := Proc.Output.Read(Buffer, SizeOf(Buffer));
-    if Count > 0 then
+  Mem := TMemoryStream.Create;
+  try
+    while Proc.Running do
     begin
-      SetString(Chunk, PChar(@Buffer[0]), Count);
-      Result := Result + Chunk;
+      if not Proc.DrainOutput(Mem) then
+        Sleep(5);
     end;
-  until Count <= 0;
-  Proc.WaitOnExit;
+    Proc.DrainOutput(Mem);
+    Raw := '';
+    SetLength(Raw, Mem.Size);
+    if Mem.Size > 0 then
+    begin
+      Mem.Position := 0;
+      Mem.ReadBuffer(Raw[1], Mem.Size);
+    end;
+    Result := string(Raw);
+  finally
+    Mem.Free;
+  end;
 end;
 
 procedure TProcessStartTests.TestEmptyArgumentsReachTheProgram;
@@ -380,39 +396,35 @@ var
   Proc: TProcess;
   Output: string;
 begin
-  Proc := TProcess.Create(nil);
+  {$IFDEF WINDOWS}
+  // cmd ignores quoting; here only the start with an empty argument matters
+  Proc := TProcess.Create(GetEnvironmentVariable('ComSpec'));
   try
-    {$IFDEF WINDOWS}
-    // cmd ignores quoting; here only the start with an empty argument matters
-    Proc.Executable := GetEnvironmentVariable('ComSpec');
-    Proc.Parameters.Add('/c');
-    Proc.Parameters.Add('echo [x]');
-    AddProcessArgument(Proc, '');
-    Proc.Options := [poUsePipes, poNoConsole];
-    StartProcess(Proc);
+    Proc.AddArgs(['/c', 'echo [x]', '']);
+    Proc.IoMode := pimPipesSeparate;
+    Proc.Guarded := False;
+    Proc.Start;
     Output := OutputOf(Proc);
     AssertTrue(Output, Pos('[x]', Output) > 0);
-    {$ELSE}
-    Proc.Executable := '/bin/sh';
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('printf "[%s]" "$@"');
-    Proc.Parameters.Add('sh');
-    AddProcessArgument(Proc, '');
-    AddProcessArgument(Proc, 'a b');
-    AddProcessArgument(Proc, '');
-    AddProcessArgument(Proc, 'x');
-    AddProcessArgument(Proc, '');
-    Proc.Options := [poUsePipes];
-    StartProcess(Proc);
-    Output := OutputOf(Proc);
-    AssertEquals('[][a b][][x][]', Output);
-    AssertEquals(0, ProcessExitCode(Proc));
-    AssertFalse('the fork hook is removed again', Assigned(Proc.OnForkEvent));
-    AssertEquals('the empty arguments are back', '', Proc.Parameters[3]);
-    {$ENDIF}
+    AssertEquals(0, Proc.WaitExitCode);
   finally
     Proc.Free;
   end;
+  {$ELSE}
+  Proc := TProcess.Create('/bin/sh');
+  try
+    Proc.AddArgs(['-c', 'printf "[%s]" "$@"', 'sh', '', 'a b', '', 'x', '']);
+    Proc.IoMode := pimPipesSeparate;
+    Proc.Guarded := False;
+    Proc.Start;
+    Output := OutputOf(Proc);
+    AssertEquals('[][a b][][x][]', Output);
+    AssertEquals(0, Proc.WaitExitCode);
+    AssertEquals('the empty arguments stay', '', Proc.RawParameters[3]);
+  finally
+    Proc.Free;
+  end;
+  {$ENDIF}
 end;
 
 procedure TProcessStartTests.TestEmptyArgumentsWithOwnEnvironmentAndPathLookup;
@@ -420,19 +432,16 @@ procedure TProcessStartTests.TestEmptyArgumentsWithOwnEnvironmentAndPathLookup;
 var
   Proc: TProcess;
 begin
-  Proc := TProcess.Create(nil);
+  Proc := TProcess.Create('sh');
   try
-    // Found through PATH like TProcess does; the child gets only the given environment
-    Proc.Executable := 'sh';
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('printf "[%s]" "$NIK_ARGV_TEST" "${HOME-unset}" "$@"');
-    Proc.Parameters.Add('sh');
-    AddProcessArgument(Proc, '');
-    AddProcessArgument(Proc, 'y');
-    Proc.Environment.Add('NIK_ARGV_TEST=1');
-    Proc.Options := [poUsePipes];
-    StartProcess(Proc);
+    // Found through PATH like Process.TProcess does; the child gets only the given environment
+    Proc.AddArgs(['-c', 'printf "[%s]" "$NIK_ARGV_TEST" "${HOME-unset}" "$@"', 'sh', '', 'y']);
+    Proc.SetEnvironment(TStringArray.Create('NIK_ARGV_TEST=1'));
+    Proc.IoMode := pimPipesSeparate;
+    Proc.Guarded := False;
+    Proc.Start;
     AssertEquals('[1][unset][][y]', OutputOf(Proc));
+    AssertEquals(0, Proc.WaitExitCode);
   finally
     Proc.Free;
   end;
@@ -446,26 +455,20 @@ end;
 procedure TProcessStartTests.TestEmptyArgumentsThroughTheGuard;
 {$IFDEF UNIX}
 var
-  Guard: TChildProcessGuard;
   Proc: TProcess;
   Output: string;
 begin
-  Proc := TProcess.Create(nil);
-  Guard := TChildProcessGuard.Create;
+  Proc := TProcess.Create('/bin/sh');
   try
     // The guard's own fork hook still runs: the program leads its own process group
-    Proc.Executable := '/bin/sh';
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('printf "[%s]" "$@" $(ps -o pgid= -p $$)');
-    Proc.Parameters.Add('sh');
-    AddProcessArgument(Proc, '');
-    AddProcessArgument(Proc, 'z');
-    Proc.Options := [poUsePipes];
-    Guard.Start(Proc);
+    Proc.AddArgs(['-c', 'printf "[%s]" "$@" $(ps -o pgid= -p $$)', 'sh', '', 'z']);
+    Proc.IoMode := pimPipesSeparate;
+    Proc.Guarded := True;
+    Proc.Start;
     Output := OutputOf(Proc);
-    AssertEquals('[][z][' + IntToStr(Proc.ProcessID) + ']', Output);
+    AssertEquals('[][z][' + IntToStr(Proc.ProcessId) + ']', Output);
+    AssertEquals(0, Proc.WaitExitCode);
   finally
-    Guard.Free;
     Proc.Free;
   end;
 end;
@@ -477,50 +480,43 @@ end;
 
 function TChildProcessGuardTests.NewShellProcess(const Command: string): TProcess;
 begin
-  Result := TProcess.Create(nil);
   {$IFDEF WINDOWS}
-  Result.Executable := GetEnvironmentVariable('ComSpec');
-  Result.Parameters.Add('/c');
+  Result := TProcess.Create(GetEnvironmentVariable('ComSpec'));
+  Result.AddArgs(['/c', Command]);
   {$ELSE}
-  Result.Executable := '/bin/sh';
-  Result.Parameters.Add('-c');
+  Result := TProcess.Create('/bin/sh');
+  Result.AddArgs(['-c', Command]);
   {$ENDIF}
-  Result.Parameters.Add(Command);
-  Result.Options := [poNoConsole];
+  Result.IoMode := pimQuiet;
+  Result.Guarded := True;
 end;
 
 procedure TChildProcessGuardTests.TestStartedProcessRuns;
 var
-  Guard: TChildProcessGuard;
   Proc: TProcess;
 begin
   Proc := NewShellProcess('exit 3');
-  Guard := TChildProcessGuard.Create;
   try
-    Guard.Start(Proc);
+    Proc.Start;
     AssertTrue('the process runs and ends', Proc.WaitOnExit(10000));
-    AssertEquals(3, ProcessExitCode(Proc));
+    AssertEquals(3, Proc.WaitExitCode);
   finally
-    Guard.Free;
     Proc.Free;
   end;
 end;
 
 procedure TChildProcessGuardTests.TestFreeingTheGuardEndsTheProcess;
 var
-  Guard: TChildProcessGuard;
   Proc: TProcess;
 begin
   Proc := NewShellProcess({$IFDEF WINDOWS}'ping -n 30 127.0.0.1'{$ELSE}'sleep 30'{$ENDIF});
-  Proc.Options := Proc.Options + [poUsePipes];
-  Guard := TChildProcessGuard.Create;
+  Proc.IoMode := pimPipesSeparate;
   try
-    Guard.Start(Proc);
+    Proc.Start;
     AssertFalse('still running', Proc.WaitOnExit(200));
-    FreeAndNil(Guard);
+    Proc.ReleaseGuard;
     AssertTrue('ended with the guard', Proc.WaitOnExit(5000));
   finally
-    Guard.Free;
     Proc.Free;
   end;
 end;
@@ -534,15 +530,17 @@ var
   Readable: TFDSet;
   Wait: TTimeVal;
   Buf: array[0..255] of Byte;
+  Fd: THandle;
 begin
+  Fd := Proc.OutputHandle;
   Started := GetTickCount64;
   repeat
     fpFD_ZERO(Readable);
-    fpFD_SET(Proc.Output.Handle, Readable);
+    fpFD_SET(Fd, Readable);
     Wait.tv_sec := 0;
     Wait.tv_usec := 100000;
-    if (fpSelect(Proc.Output.Handle + 1, @Readable, nil, nil, @Wait) > 0) and
-       (fpRead(Proc.Output.Handle, Buf, SizeOf(Buf)) <= 0) then
+    if (fpSelect(Fd + 1, @Readable, nil, nil, @Wait) > 0) and
+       (fpRead(Fd, Buf, SizeOf(Buf)) <= 0) then
       Exit(True);
   until GetTickCount64 - Started > QWord(TimeoutMs);
   Result := False;
@@ -552,21 +550,18 @@ end;
 procedure TChildProcessGuardTests.TestFreeingTheGuardEndsTheProcessesTheChildStarted;
 {$IFDEF UNIX}
 var
-  Guard: TChildProcessGuard;
   Proc: TProcess;
 begin
   // The background sleep keeps the output pipe open after the shell is gone
   Proc := NewShellProcess('sleep 30 & sleep 30');
-  Proc.Options := Proc.Options + [poUsePipes];
-  Guard := TChildProcessGuard.Create;
+  Proc.IoMode := pimPipesSeparate;
   try
-    Guard.Start(Proc);
+    Proc.Start;
     AssertFalse('still running', Proc.WaitOnExit(200));
-    FreeAndNil(Guard);
+    Proc.ReleaseGuard;
     AssertTrue('the shell ended with the guard', Proc.WaitOnExit(5000));
     AssertTrue('the process it started ended as well', OutputEndsWithin(Proc, 5000));
   finally
-    Guard.Free;
     Proc.Free;
   end;
 end;
@@ -579,20 +574,17 @@ end;
 procedure TChildProcessGuardTests.TestStartedProcessEndsWithTheStartingProcess;
 {$IFDEF WINDOWS}
 var
-  Guard: TChildProcessGuard;
   Proc: TProcess;
 begin
   Proc := NewShellProcess('ping -n 30 127.0.0.1');
-  Proc.Options := Proc.Options + [poUsePipes];
-  Guard := TChildProcessGuard.Create;
+  Proc.IoMode := pimPipesSeparate;
   try
-    Guard.Start(Proc);
+    Proc.Start;
     // Inherited from the starting process at creation: no moment in which killing it leaves the child behind
     AssertTrue('in the job of the starting process', EndsWithThisProcess(Proc.ProcessHandle));
-    FreeAndNil(Guard);
+    Proc.ReleaseGuard;
     AssertTrue('ended with the guard', Proc.WaitOnExit(5000));
   finally
-    Guard.Free;
     Proc.Free;
   end;
 end;
@@ -605,13 +597,11 @@ end;
 procedure TChildProcessGuardTests.TestTerminationSignalsEndTheGuardedProcesses;
 {$IFDEF UNIX}
 var
-  Guard: TChildProcessGuard;
   Proc: TProcess;
 begin
   Proc := NewShellProcess('exit 0');
-  Guard := TChildProcessGuard.Create;
   try
-    Guard.Start(Proc);
+    Proc.Start;
     Proc.WaitOnExit(10000);
     // Sending them would end this test process; the handler itself is EndGuardedProcesses (next test)
     AssertTrue('SIGTERM', EndsGuardedProcessesOnSignal(SIGTERM));
@@ -619,7 +609,6 @@ begin
     AssertTrue('SIGHUP', EndsGuardedProcessesOnSignal(SIGHUP));
     AssertFalse('other signals keep their handling', EndsGuardedProcessesOnSignal(SIGUSR1));
   finally
-    Guard.Free;
     Proc.Free;
   end;
 end;
@@ -632,20 +621,17 @@ end;
 procedure TChildProcessGuardTests.TestEndGuardedProcessesEndsTheChildAndItsChildren;
 {$IFDEF UNIX}
 var
-  Guard: TChildProcessGuard;
   Proc: TProcess;
 begin
   Proc := NewShellProcess('sleep 30 & sleep 30');
-  Proc.Options := Proc.Options + [poUsePipes];
-  Guard := TChildProcessGuard.Create;
+  Proc.IoMode := pimPipesSeparate;
   try
-    Guard.Start(Proc);
+    Proc.Start;
     AssertFalse('still running', Proc.WaitOnExit(200));
     EndGuardedProcesses;
     AssertTrue('the shell ended', Proc.WaitOnExit(5000));
     AssertTrue('the process it started ended as well', OutputEndsWithin(Proc, 5000));
   finally
-    Guard.Free;
     Proc.Free;
   end;
 end;
@@ -658,18 +644,15 @@ end;
 procedure TChildProcessGuardTests.TestStartedProcessGetsTheSignalMaskBack;
 {$IFDEF UNIX}
 var
-  Guard: TChildProcessGuard;
   Proc: TProcess;
 begin
   // Start blocks the termination signals while it runs; a child that kept them blocked would survive this
   Proc := NewShellProcess('kill -TERM $$; exit 0');
-  Guard := TChildProcessGuard.Create;
   try
-    Guard.Start(Proc);
+    Proc.Start;
     AssertTrue('ended', Proc.WaitOnExit(10000));
-    AssertEquals('ended by SIGTERM', 128 + SIGTERM, ProcessExitCode(Proc));
+    AssertEquals('ended by SIGTERM', 128 + SIGTERM, Proc.WaitExitCode);
   finally
-    Guard.Free;
     Proc.Free;
   end;
 end;
@@ -678,6 +661,27 @@ begin
   Ignore('signal masks exist on Linux and macOS only');
 end;
 {$ENDIF}
+
+procedure TChildProcessGuardTests.TestGuardedAndWaitOnStartRaises;
+var
+  Proc: TProcess;
+  Msg: string;
+begin
+  Proc := NewShellProcess('exit 0');
+  Proc.WaitOnStart := True;
+  Msg := '';
+  try
+    try
+      Proc.Start;
+    except
+      on E: ENikError do
+        Msg := E.Message;
+    end;
+    AssertTrue('invalid combination raises ENikError: ' + Msg, Pos('Guarded', Msg) > 0);
+  finally
+    Proc.Free;
+  end;
+end;
 
 procedure TLeftoverWorkDirTests.TestRunningAndEndedProcesses;
 begin
@@ -727,8 +731,142 @@ begin
   end;
 end;
 
+type
+  TProcessChunkRecorder = class
+  public
+    Combined: string;
+    procedure OnChunk(const Chunk: string);
+  end;
+
+procedure TProcessChunkRecorder.OnChunk(const Chunk: string);
+begin
+  Combined := Combined + Chunk;
+end;
+
+function FindEnvEntry(const Env: TStringArray; const Key: string): string;
+var
+  I, EqPos: Integer;
+  Entry, EntryKey: string;
+begin
+  Result := '';
+  for I := 0 to High(Env) do
+  begin
+    Entry := Env[I];
+    EqPos := Pos('=', Entry);
+    if EqPos > 1 then
+    begin
+      EntryKey := Copy(Entry, 1, EqPos - 1);
+      if SameText(EntryKey, Key) then
+        Exit(Copy(Entry, EqPos + 1, MaxInt));
+    end;
+  end;
+end;
+
+procedure TProcessHelperTests.TestUseEnvironmentWithBinDir;
+var
+  Proc: TProcess;
+  Sep, PathVal, PlainPath: string;
+begin
+  {$IFDEF WINDOWS}
+  Sep := ';';
+  {$ELSE}
+  Sep := ':';
+  {$ENDIF}
+  Proc := TProcess.Create;
+  try
+    Proc.UseEnvironmentWithBinDir('');
+    PlainPath := FindEnvEntry(Proc.EnvironmentEntries, 'PATH');
+
+    Proc.UseEnvironmentWithBinDir('/custom/sdk/bin');
+    PathVal := FindEnvEntry(Proc.EnvironmentEntries, 'PATH');
+    if PlainPath <> '' then
+      AssertEquals('/custom/sdk/bin' + Sep + PlainPath, PathVal)
+    else
+      AssertEquals('/custom/sdk/bin', PathVal);
+  finally
+    Proc.Free;
+  end;
+end;
+
+procedure TProcessHelperTests.TestDrainOutputCapturesDiscardsAndStreams;
+var
+  Proc: TProcess;
+  Mem: TMemoryStream;
+  Recorder: TProcessChunkRecorder;
+  Raw: RawByteString;
+begin
+  {$IFDEF WINDOWS}
+  Proc := TProcess.Create(GetEnvironmentVariable('ComSpec'));
+  Proc.AddArgs(['/c', 'echo drained-chunk']);
+  {$ELSE}
+  Proc := TProcess.Create('/bin/sh');
+  Proc.AddArgs(['-c', 'echo drained-chunk']);
+  {$ENDIF}
+  Mem := TMemoryStream.Create;
+  Recorder := TProcessChunkRecorder.Create;
+  try
+    Proc.IoMode := pimPipesMerged;
+    Proc.Start;
+    while Proc.Running do
+    begin
+      if not Proc.DrainOutput(Mem, @Recorder.OnChunk) then
+        Sleep(5);
+    end;
+    Proc.DrainOutput(Mem, @Recorder.OnChunk);
+    AssertEquals(0, Proc.WaitExitCode);
+    Raw := '';
+    SetLength(Raw, Mem.Size);
+    if Mem.Size > 0 then
+    begin
+      Mem.Position := 0;
+      Mem.ReadBuffer(Raw[1], Mem.Size);
+    end;
+    AssertEquals('streamed chunks match captured stream', string(Raw), Recorder.Combined);
+    AssertEquals('drained-chunk', Trim(string(Raw)));
+    AssertFalse('empty pipe after drain returns False', Proc.DrainOutput(nil));
+  finally
+    Recorder.Free;
+    Mem.Free;
+    Proc.Free;
+  end;
+end;
+
+procedure TProcessHelperTests.TestReadOutputChunk;
+var
+  Proc: TProcess;
+  Chunk, Combined: string;
+begin
+  {$IFDEF WINDOWS}
+  Proc := TProcess.Create(GetEnvironmentVariable('ComSpec'));
+  Proc.AddArgs(['/c', 'echo chunked-output']);
+  {$ELSE}
+  Proc := TProcess.Create('/bin/sh');
+  Proc.AddArgs(['-c', 'echo chunked-output']);
+  {$ENDIF}
+  try
+    Proc.IoMode := pimPipesMerged;
+    Proc.Start;
+    Combined := '';
+    while Proc.Running or Proc.HasOutput do
+    begin
+      if Proc.ReadOutputChunk(Chunk, 4) then
+      begin
+        AssertTrue('chunk respects MaxBytes', Length(Chunk) <= 4);
+        Combined := Combined + Chunk;
+      end
+      else if Proc.Running then
+        Sleep(5);
+    end;
+    AssertEquals(0, Proc.WaitExitCode);
+    AssertEquals('chunked-output', Trim(Combined));
+  finally
+    Proc.Free;
+  end;
+end;
+
 initialization
   RegisterTest(TLeftoverWorkDirTests);
+  RegisterTest(TProcessHelperTests);
   RegisterTest(TProcessExitCodeTests);
   RegisterTest(TChildProcessGuardTests);
   RegisterTest(TProcessStartTests);

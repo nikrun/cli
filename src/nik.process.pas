@@ -5,20 +5,90 @@ unit nik.process;
 interface
 
 uses
-  {$IFDEF UNIX}BaseUnix,{$ENDIF} SysUtils, Process;
+  {$IFDEF UNIX}BaseUnix,{$ENDIF} SysUtils, Classes, Process;
+
+type
+  TArgQuoting = (aqStandard, aqFpc);
+  TProcessIoMode = (pimPipesSeparate, pimPipesMerged, pimInheritConsole, pimQuiet);
+  TProcessChunkCallback = procedure(const Chunk: string) of object;
+
+  { Child process wrapper over Process.TProcess that handles platform-specific argument quoting,
+    standardized start error reporting, pipe draining without grandchild EOF hangs, exit-code
+    normalization, and lifetime guarding (Windows job objects / Unix process groups). }
+  TProcess = class
+  private
+    FProc: Process.TProcess;
+    FJob: THandle;
+    {$IFDEF UNIX}
+    FParentPid: TPid;
+    FGuardedGroup: TPid;
+    FSavedMask: TSigSet;
+    { Runs in the child between fork and exec. }
+    procedure ChildForked(Sender: TObject);
+    {$ENDIF}
+    FArgQuoting: TArgQuoting;
+    FIoMode: TProcessIoMode;
+    FGuarded: Boolean;
+    FWaitOnStart: Boolean;
+    FHideWindow: Boolean;
+    FPipeBufferSize: Cardinal;
+    function GetExecutable: string;
+    procedure SetExecutable(const Value: string);
+    function GetWorkDir: string;
+    procedure SetWorkDir(const Value: string);
+  public
+    constructor Create(const Executable: string = ''; ArgQuoting: TArgQuoting = aqStandard);
+    destructor Destroy; override;
+
+    procedure AddArg(const Arg: string);
+    procedure AddArgs(const Args: array of string);
+    procedure SetEnvironment(const Entries: TStringArray);
+    { Copies the current environment into the process, prepending BinDir to PATH when BinDir is
+      non-empty (preserving Windows '=X:=...' drive working-directory entries). }
+    procedure UseEnvironmentWithBinDir(const BinDir: string);
+
+    { Starts the process according to IoMode, Guarded, and WaitOnStart; closes stdin automatically
+      for non-waiting piped runs. Raises ENikError on failure. }
+    procedure Start;
+    function Running: Boolean;
+    function WaitOnExit(TimeoutMs: Integer): Boolean;
+    { Appends all currently available stdout bytes to Target (or discards them when Target is nil)
+      and forwards each read chunk to OnChunk when assigned; returns True if anything was read.
+      Never blocks waiting for EOF. }
+    function DrainOutput(Target: TMemoryStream = nil; OnChunk: TProcessChunkCallback = nil): Boolean;
+    { Appends all currently available stderr bytes to Target (or discards them when Target is nil). }
+    function DrainStderr(Target: TMemoryStream = nil): Boolean;
+    function HasOutput: Boolean;
+    { Reads at most one non-blocking chunk up to MaxBytes from stdout; returns False if nothing is
+      available now. }
+    function ReadOutputChunk(out Chunk: string; MaxBytes: Integer): Boolean;
+    { Terminates the process and releases the guard (ending any descendant processes). }
+    procedure Terminate(ExitCode: Integer = 1);
+    { Releases the guard immediately, ending any surviving descendant processes. }
+    procedure ReleaseGuard;
+    { Waits for the process, returns its normalized shell exit code (128 + N on Unix signal N), and
+      releases the guard. }
+    function WaitExitCode: Integer;
+
+    function ProcessId: SizeUInt;
+    function ProcessHandle: THandle;
+    function OutputHandle: THandle;
+    function RawParameters: TStringArray;
+    function EnvironmentEntries: TStringArray;
+
+    property Executable: string read GetExecutable write SetExecutable;
+    property WorkDir: string read GetWorkDir write SetWorkDir;
+    property ArgQuoting: TArgQuoting read FArgQuoting write FArgQuoting;
+    property IoMode: TProcessIoMode read FIoMode write FIoMode;
+    property Guarded: Boolean read FGuarded write FGuarded;
+    property WaitOnStart: Boolean read FWaitOnStart write FWaitOnStart;
+    property HideWindow: Boolean read FHideWindow write FHideWindow;
+    property PipeBufferSize: Cardinal read FPipeBufferSize write FPipeBufferSize;
+  end;
 
 { Translates a POSIX waitpid status into a shell-style exit code:
   normal exit gives its code (0..255), termination by signal N gives 128 + N. }
 function ExitCodeFromWaitStatus(Status: Integer): Integer;
-
-{ Waits for Proc and returns its exit code. On Unix, TProcess.ExitStatus is the raw waitpid status
-  and TProcess.ExitCode is 0 for a process killed by a signal, so neither can be used directly. }
-function ProcessExitCode(Proc: TProcess): Integer;
-
-{ Proc.Execute; a program that cannot be started raises ENikError that names it and explains the OS error.
-  On Unix an empty argument in Proc.Parameters reaches the program as an empty argument; TProcess alone would
-  end the argument list there. }
-procedure StartProcess(Proc: TProcess);
 
 { Windows programs split their command line themselves, and there are two conventions:
 
@@ -30,17 +100,10 @@ procedure StartProcess(Proc: TProcess);
     backslash is an ordinary character (QuoteFpcArgument). The 3.3 runtime never yields an empty argument;
     '""' reads as a single quote there (3.2 reads it as an empty argument).
 
-  TProcess on Windows only adds quotes around arguments with spaces and no quote; an argument quoted here
-  always contains a quote, so TProcess passes it on as it is. }
+  Process.TProcess on Windows only adds quotes around arguments with spaces and no quote; an argument
+  quoted here always contains a quote, so Process.TProcess passes it on as it is. }
 function QuoteWindowsArgument(const Arg: string): string;
 function QuoteFpcArgument(const Arg: string): string;
-
-{ Adds Arg to Proc.Parameters so that a program that reads its command line like CommandLineToArgvW receives
-  it unchanged (on Unix there is nothing to quote). }
-procedure AddProcessArgument(Proc: TProcess; const Arg: string);
-
-{ The same for programs built with Free Pascal. }
-procedure AddFpcProcessArgument(Proc: TProcess; const Arg: string);
 
 { Arguments of the running nik (without the program name). On Windows they are split like
   CommandLineToArgvW does, as the shells and runtimes that start nik expect, not like ParamStr of the
@@ -51,56 +114,20 @@ function ProcessArguments: TStringArray;
   elsewhere it raises ENikError. }
 function SplitWindowsCommandLine(const CommandLine: UnicodeString): TStringArray;
 
-type
-  { Keeps child processes from outliving nik.
-
-    Windows: the processes started through it belong to a job object that ends them (and the processes they
-    start) when the guard is freed or nik exits, also when nik itself is killed. The first Start also puts nik
-    itself into a job that ends every process still in it when nik ends. A child inherits that job as it is
-    created, so it cannot escape when nik is killed while starting it (before the child is in the guard's own
-    job); every process nik starts afterwards ends with nik as well.
-
-    Linux and macOS: every started process leads a session and process group of its own, which the processes
-    it starts join. Freeing the guard ends that group (SIGKILL). SIGTERM, SIGINT and SIGHUP sent to nik end the
-    groups of all living guards before nik ends with that signal; because the group is not nik's own, Ctrl+C in
-    a terminal reaches the child only this way. On Linux the started process is also killed when nik ends in
-    any other way, SIGKILL included (PR_SET_PDEATHSIG; it fires when the thread that called Start ends, so
-    start it from a thread that outlives the child). macOS has no counterpart: a nik killed with SIGKILL
-    leaves the child running. }
-  TChildProcessGuard = class
-  private
-    FJob: THandle;
-    {$IFDEF UNIX}
-    FParentPid: TPid;
-    FGroups: array of TPid;
-    // Signal mask of nik before Start blocked the termination signals; the child gets it back
-    FSavedMask: TSigSet;
-    { Runs in the child between fork and exec. }
-    procedure ChildForked(Sender: TObject);
-    {$ENDIF}
-  public
-    { Raises ENikError if Windows refuses to create the job. }
-    constructor Create;
-    destructor Destroy; override;
-    { StartProcess, with Proc tied to the guard before it runs its first instruction. Raises ENikError (and
-      ends the process before it runs) if the process can be tied neither to the guard nor to nik. }
-    procedure Start(Proc: TProcess);
-  end;
-
-{ Windows: True if the process behind Handle ends when nik ends, because it is in the job nik put itself into
-  (see TChildProcessGuard). False before the first TChildProcessGuard.Start and on other platforms. }
+{ Windows: True if the process behind Handle ends when nik ends, because it is in the job nik put itself into.
+  False before the first guarded TProcess.Start and on other platforms. }
 function EndsWithThisProcess(Handle: THandle): Boolean;
 
-{ Linux and macOS: ends every process started through a living TChildProcessGuard, together with the processes
+{ Linux and macOS: ends every process started through a living guarded TProcess, together with the processes
   it started (SIGKILL), as nik does on SIGTERM, SIGINT and SIGHUP before it ends. Nothing on Windows, where
   the job objects do this. Safe to call from a signal handler. }
 procedure EndGuardedProcesses;
 
-{ Linux and macOS: True once TChildProcessGuard.Start has installed the handler for Sig that ends the guarded
+{ Linux and macOS: True once a guarded TProcess.Start has installed the handler for Sig that ends the guarded
   processes (not for a signal nik was started with ignored, which stays ignored). False on Windows. }
 function EndsGuardedProcessesOnSignal(Sig: Integer): Boolean;
 
-{ OS error code at the end of a TProcess start error ('Failed to execute %s : %d' on Windows); 0 if none. }
+{ OS error code at the end of a Process.TProcess start error ('Failed to execute %s : %d' on Windows); 0 if none. }
 function StartErrorCodeFromMessage(const ErrorText: string): Integer;
 
 { Message for a program at Path that could not be started. Code is the OS error (0 when unknown), Detail the
@@ -120,8 +147,8 @@ procedure DeleteLeftoverWorkDirs(const ParentDir, Marker: string);
 implementation
 
 uses
-  {$IFDEF WINDOWS}Windows,{$ENDIF} {$IFDEF UNIX}Classes, UnixType,{$ENDIF} {$IFDEF LINUX}Syscall,{$ENDIF} nik.types,
-  nik.fs;
+  {$IFDEF WINDOWS}Windows,{$ENDIF} {$IFDEF UNIX}UnixType,{$ENDIF} {$IFDEF LINUX}Syscall,{$ENDIF} Pipes,
+  nik.types, nik.fs;
 
 const
   ErrorElevationRequired = 740;
@@ -342,118 +369,6 @@ begin
 end;
 {$ENDIF}
 
-{ TChildProcessGuard }
-
-constructor TChildProcessGuard.Create;
-{$IFDEF WINDOWS}
-var
-  LastError: DWORD;
-{$ENDIF}
-begin
-  inherited Create;
-  FJob := 0;
-  {$IFDEF WINDOWS}
-  FJob := CreateKillOnCloseJob(LastError);
-  if FJob = 0 then
-    raise ENikError.CreateFmt('Cannot create a job object for child processes: %s (error %d)',
-      [Trim(SysErrorMessage(LastError)), LastError]);
-  {$ENDIF}
-end;
-
-destructor TChildProcessGuard.Destroy;
-{$IFDEF UNIX}
-var
-  I: Integer;
-{$ENDIF}
-begin
-  {$IFDEF WINDOWS}
-  if FJob <> 0 then
-    CloseHandle(FJob);
-  {$ENDIF}
-  {$IFDEF UNIX}
-  // Only the group: the started process itself may already be waited for and its id reused
-  for I := 0 to High(FGroups) do
-  begin
-    FpKill(-FGroups[I], SIGKILL);
-    UnregisterGuardedGroup(FGroups[I]);
-  end;
-  {$ENDIF}
-  inherited Destroy;
-end;
-
-{$IFDEF UNIX}
-procedure TChildProcessGuard.ChildForked(Sender: TObject);
-var
-  I: Integer;
-  Action: SigActionRec;
-begin
-  // nik's handler would end the processes of the other guards; exec only resets it later
-  FillChar(Action, SizeOf(Action), 0);
-  for I := 0 to High(TerminationSignals) do
-    if EndsGuardedProcessesOnSignal(TerminationSignals[I]) then
-      FpSigAction(TerminationSignals[I], @Action, nil);
-  FpSetsid;
-  {$IFDEF LINUX}
-  Do_SysCall(syscall_nr_prctl, PrSetPdeathsig, SIGKILL);
-  // nik ended before the line above, so the kernel will not send the signal any more
-  if FpGetppid <> FParentPid then
-    FpKill(FpGetpid, SIGKILL);
-  {$ENDIF}
-  FpSigProcMask(SIG_SETMASK, @FSavedMask, nil);
-end;
-{$ENDIF}
-
-procedure TChildProcessGuard.Start(Proc: TProcess);
-{$IFDEF WINDOWS}
-var
-  LastError: DWORD;
-begin
-  EnsureProcessJob;
-  Proc.Options := Proc.Options + [poRunSuspended];
-  StartProcess(Proc);
-  // Nested in the job inherited from nik; that one already covers the time until here
-  if AssignProcessToJobObject(FJob, Proc.ProcessHandle) then
-    LastError := 0
-  else
-    LastError := GetLastError;
-  if (LastError <> 0) and not EndsWithThisProcess(Proc.ProcessHandle) then
-  begin
-    Proc.Terminate(1);
-    raise ENikError.CreateFmt('Cannot tie %s to nik (job object): %s (error %d)',
-      [Proc.Executable, Trim(SysErrorMessage(LastError)), LastError]);
-  end;
-  if Proc.Resume = -1 then
-  begin
-    LastError := GetLastError;
-    Proc.Terminate(1);
-    raise ENikError.CreateFmt('Cannot resume %s: %s (error %d)',
-      [Proc.Executable, Trim(SysErrorMessage(LastError)), LastError]);
-  end;
-end;
-{$ELSE}
-var
-  Blocked: TSigSet;
-  I: Integer;
-begin
-  InstallTerminationHandlers;
-  FParentPid := FpGetpid;
-  FpSigEmptySet(Blocked);
-  for I := 0 to High(TerminationSignals) do
-    FpSigAddSet(Blocked, TerminationSignals[I]);
-  // A termination signal before the child is registered would leave it behind: it waits until then
-  FpSigProcMask(SIG_BLOCK, @Blocked, @FSavedMask);
-  try
-    Proc.OnForkEvent := @ChildForked;
-    StartProcess(Proc);
-    SetLength(FGroups, Length(FGroups) + 1);
-    FGroups[High(FGroups)] := Proc.ProcessID;
-    RegisterGuardedGroup(Proc.ProcessID);
-  finally
-    FpSigProcMask(SIG_SETMASK, @FSavedMask, nil);
-  end;
-end;
-{$ENDIF}
-
 function ExitCodeFromWaitStatus(Status: Integer): Integer;
 begin
   if (Status and $7F) = 0 then
@@ -533,7 +448,7 @@ begin
     end;
 end;
 
-function ProcessExitCode(Proc: TProcess): Integer;
+function RawProcessExitCode(Proc: Process.TProcess): Integer;
 {$IF defined(UNIX) and (FPC_FULLVERSION < 30300)}
 var
   UsedWaitProcess: Boolean;
@@ -652,24 +567,6 @@ begin
   Result := '"' + StringReplace(Arg, '"', '""', [rfReplaceAll]) + '"';
 end;
 
-procedure AddProcessArgument(Proc: TProcess; const Arg: string);
-begin
-  {$IFDEF WINDOWS}
-  Proc.Parameters.Add(QuoteWindowsArgument(Arg));
-  {$ELSE}
-  Proc.Parameters.Add(Arg);
-  {$ENDIF}
-end;
-
-procedure AddFpcProcessArgument(Proc: TProcess; const Arg: string);
-begin
-  {$IFDEF WINDOWS}
-  Proc.Parameters.Add(QuoteFpcArgument(Arg));
-  {$ELSE}
-  Proc.Parameters.Add(Arg);
-  {$ENDIF}
-end;
-
 {$IFDEF WINDOWS}
 function CommandLineToArgvW(CmdLine: PWideChar; out NumArgs: Integer): PPWideChar; stdcall;
   external 'shell32' name 'CommandLineToArgvW';
@@ -727,7 +624,7 @@ type
     TProcess builds is never used, but it frees only the entries before the first nil. }
   TArgvExec = class
   private
-    FProc: TProcess;
+    FProc: Process.TProcess;
     FPrevious: TNotifyEvent;
     FPath: AnsiString;
     FArgs: array of AnsiString;
@@ -737,14 +634,14 @@ type
     FEmpty: array of Integer;
     procedure Forked(Sender: TObject);
   public
-    constructor Create(Proc: TProcess);
+    constructor Create(Proc: Process.TProcess);
     destructor Destroy; override;
   end;
 
 const
   EmptyArgument: AnsiChar = #0;
 
-function NeedsArgvExec(Proc: TProcess): Boolean;
+function NeedsArgvExec(Proc: Process.TProcess): Boolean;
 var
   I: Integer;
 begin
@@ -756,7 +653,7 @@ begin
       Exit(True);
 end;
 
-constructor TArgvExec.Create(Proc: TProcess);
+constructor TArgvExec.Create(Proc: Process.TProcess);
 var
   I: Integer;
   Found: string;
@@ -859,7 +756,7 @@ begin
 end;
 {$ENDIF}
 
-procedure StartProcess(Proc: TProcess);
+procedure StartRawProcess(Proc: Process.TProcess);
 {$IFDEF UNIX}
 var
   ArgvExec: TArgvExec;
@@ -884,6 +781,416 @@ begin
     ArgvExec.Free;
   end;
   {$ENDIF}
+end;
+
+function DrainRawPipe(Stream: TInputPipeStream; Target: TMemoryStream;
+  OnChunk: TProcessChunkCallback): Boolean;
+var
+  Buf: array[0..8191] of Byte;
+  Avail: DWord;
+  ToRead, N: LongInt;
+  Chunk: RawByteString;
+begin
+  Result := False;
+  if Stream = nil then
+    Exit;
+  Avail := Stream.NumBytesAvailable;
+  while Avail > 0 do
+  begin
+    if Avail > DWord(SizeOf(Buf)) then
+      ToRead := SizeOf(Buf)
+    else
+      ToRead := LongInt(Avail);
+    N := Stream.Read(Buf[0], ToRead);
+    if N <= 0 then
+      Break;
+    if Target <> nil then
+      Target.WriteBuffer(Buf[0], N);
+    if Assigned(OnChunk) then
+    begin
+      SetString(Chunk, PAnsiChar(@Buf[0]), N);
+      OnChunk(string(Chunk));
+    end;
+    Result := True;
+    Avail := Stream.NumBytesAvailable;
+  end;
+end;
+
+{ TProcess }
+
+constructor TProcess.Create(const Executable: string; ArgQuoting: TArgQuoting);
+begin
+  inherited Create;
+  FArgQuoting := ArgQuoting;
+  FIoMode := pimPipesSeparate;
+  FGuarded := True;
+  FWaitOnStart := False;
+  FHideWindow := False;
+  FPipeBufferSize := 0;
+  FJob := 0;
+  {$IFDEF UNIX}
+  FGuardedGroup := 0;
+  {$ENDIF}
+  FProc := Process.TProcess.Create(nil);
+  FProc.Executable := Executable;
+end;
+
+destructor TProcess.Destroy;
+begin
+  ReleaseGuard;
+  FProc.Free;
+  inherited Destroy;
+end;
+
+function TProcess.GetExecutable: string;
+begin
+  Result := FProc.Executable;
+end;
+
+procedure TProcess.SetExecutable(const Value: string);
+begin
+  FProc.Executable := Value;
+end;
+
+function TProcess.GetWorkDir: string;
+begin
+  Result := FProc.CurrentDirectory;
+end;
+
+procedure TProcess.SetWorkDir(const Value: string);
+begin
+  FProc.CurrentDirectory := Value;
+end;
+
+{$push}{$warn 6018 off}
+procedure TProcess.AddArg(const Arg: string);
+begin
+  {$IFDEF WINDOWS}
+  case FArgQuoting of
+    aqStandard: FProc.Parameters.Add(QuoteWindowsArgument(Arg));
+    aqFpc:      FProc.Parameters.Add(QuoteFpcArgument(Arg));
+  else
+    raise ENikError.CreateFmt('Unsupported TArgQuoting ordinal: %d', [Ord(FArgQuoting)]);
+  end;
+  {$ELSE}
+  FProc.Parameters.Add(Arg);
+  {$ENDIF}
+end;
+{$pop}
+
+procedure TProcess.AddArgs(const Args: array of string);
+var
+  I: Integer;
+begin
+  for I := Low(Args) to High(Args) do
+    AddArg(Args[I]);
+end;
+
+procedure TProcess.SetEnvironment(const Entries: TStringArray);
+var
+  I: Integer;
+begin
+  FProc.Environment.Clear;
+  for I := 0 to High(Entries) do
+    FProc.Environment.Add(Entries[I]);
+end;
+
+procedure TProcess.UseEnvironmentWithBinDir(const BinDir: string);
+var
+  Count, I, EqPos: Integer;
+  Entry, Key, CurPath, Sep: string;
+  PathUpdated: Boolean;
+begin
+  {$IFDEF WINDOWS}
+  Sep := ';';
+  {$ELSE}
+  Sep := ':';
+  {$ENDIF}
+
+  FProc.Environment.Clear;
+  PathUpdated := False;
+  Count := GetEnvironmentVariableCount;
+  for I := 1 to Count do
+  begin
+    Entry := GetEnvironmentString(I);
+    if Entry = '' then
+      Continue;
+    // Preserve Windows drive working-directory pseudo-vars like '=C:=C:\...'
+    if Entry[1] = '=' then
+    begin
+      FProc.Environment.Add(Entry);
+      Continue;
+    end;
+    EqPos := Pos('=', Entry);
+    if EqPos > 1 then
+    begin
+      Key := Copy(Entry, 1, EqPos - 1);
+      if (BinDir <> '') and SameText(Key, 'PATH') then
+      begin
+        CurPath := Copy(Entry, EqPos + 1, MaxInt);
+        if CurPath <> '' then
+          FProc.Environment.Add(Key + '=' + BinDir + Sep + CurPath)
+        else
+          FProc.Environment.Add(Key + '=' + BinDir);
+        PathUpdated := True;
+        Continue;
+      end;
+    end;
+    FProc.Environment.Add(Entry);
+  end;
+
+  if (BinDir <> '') and (not PathUpdated) then
+    FProc.Environment.Add('PATH=' + BinDir);
+end;
+
+{$IFDEF UNIX}
+procedure TProcess.ChildForked(Sender: TObject);
+var
+  I: Integer;
+  Action: SigActionRec;
+begin
+  // nik's handler would end the processes of the other guards; exec only resets it later
+  FillChar(Action, SizeOf(Action), 0);
+  for I := 0 to High(TerminationSignals) do
+    if EndsGuardedProcessesOnSignal(TerminationSignals[I]) then
+      FpSigAction(TerminationSignals[I], @Action, nil);
+  FpSetsid;
+  {$IFDEF LINUX}
+  Do_SysCall(syscall_nr_prctl, PrSetPdeathsig, SIGKILL);
+  // nik ended before the line above, so the kernel will not send the signal any more
+  if FpGetppid <> FParentPid then
+    FpKill(FpGetpid, SIGKILL);
+  {$ENDIF}
+  FpSigProcMask(SIG_SETMASK, @FSavedMask, nil);
+end;
+{$ENDIF}
+
+{$push}{$warn 6018 off}
+procedure TProcess.Start;
+var
+  Opts: TProcessOptions;
+  {$IFDEF WINDOWS}
+  LastError: DWORD;
+  {$ELSE}
+  Blocked: TSigSet;
+  I: Integer;
+  {$ENDIF}
+begin
+  ReleaseGuard;
+  if FGuarded and FWaitOnStart then
+    raise ENikError.Create('Cannot combine Guarded and WaitOnStart on TProcess.');
+
+  case FIoMode of
+    pimPipesSeparate:  Opts := [poUsePipes, poNoConsole];
+    pimPipesMerged:    Opts := [poUsePipes, poStderrToOutPut, poNoConsole];
+    pimInheritConsole: Opts := [];
+    pimQuiet:          Opts := [poNoConsole];
+  else
+    raise ENikError.CreateFmt('Unsupported TProcessIoMode ordinal: %d', [Ord(FIoMode)]);
+  end;
+  if FWaitOnStart then
+    Opts := Opts + [poWaitOnExit];
+  FProc.Options := Opts;
+
+  if FPipeBufferSize > 0 then
+    FProc.PipeBufferSize := FPipeBufferSize;
+  if FHideWindow then
+    FProc.ShowWindow := swoHIDE;
+
+  if FGuarded then
+  begin
+    {$IFDEF WINDOWS}
+    EnsureProcessJob;
+    FJob := CreateKillOnCloseJob(LastError);
+    if FJob = 0 then
+      raise ENikError.CreateFmt('Cannot create a job object for child processes: %s (error %d)',
+        [Trim(SysErrorMessage(LastError)), LastError]);
+    FProc.Options := FProc.Options + [poRunSuspended];
+    try
+      StartRawProcess(FProc);
+    except
+      ReleaseGuard;
+      raise;
+    end;
+    // Nested in the job inherited from nik; that one already covers the time until here
+    if AssignProcessToJobObject(FJob, FProc.ProcessHandle) then
+      LastError := 0
+    else
+      LastError := GetLastError;
+    if (LastError <> 0) and not EndsWithThisProcess(FProc.ProcessHandle) then
+    begin
+      FProc.Terminate(1);
+      ReleaseGuard;
+      raise ENikError.CreateFmt('Cannot tie %s to nik (job object): %s (error %d)',
+        [FProc.Executable, Trim(SysErrorMessage(LastError)), LastError]);
+    end;
+    if FProc.Resume = -1 then
+    begin
+      LastError := GetLastError;
+      FProc.Terminate(1);
+      ReleaseGuard;
+      raise ENikError.CreateFmt('Cannot resume %s: %s (error %d)',
+        [FProc.Executable, Trim(SysErrorMessage(LastError)), LastError]);
+    end;
+    {$ELSE}
+    InstallTerminationHandlers;
+    FParentPid := FpGetpid;
+    FpSigEmptySet(Blocked);
+    for I := 0 to High(TerminationSignals) do
+      FpSigAddSet(Blocked, TerminationSignals[I]);
+    // A termination signal before the child is registered would leave it behind: it waits until then
+    FpSigProcMask(SIG_BLOCK, @Blocked, @FSavedMask);
+    try
+      FProc.OnForkEvent := @ChildForked;
+      try
+        StartRawProcess(FProc);
+      finally
+        FProc.OnForkEvent := nil;
+      end;
+      FGuardedGroup := FProc.ProcessID;
+      RegisterGuardedGroup(FGuardedGroup);
+    finally
+      FpSigProcMask(SIG_SETMASK, @FSavedMask, nil);
+    end;
+    {$ENDIF}
+  end
+  else
+    StartRawProcess(FProc);
+
+  if (FIoMode in [pimPipesSeparate, pimPipesMerged]) and (not FWaitOnStart) then
+    FProc.CloseInput;
+end;
+{$pop}
+
+function TProcess.Running: Boolean;
+begin
+  Result := FProc.Running;
+end;
+
+function TProcess.WaitOnExit(TimeoutMs: Integer): Boolean;
+begin
+  if TimeoutMs < 0 then
+    TimeoutMs := 0;
+  Result := FProc.WaitOnExit(DWord(TimeoutMs));
+end;
+
+function TProcess.DrainOutput(Target: TMemoryStream; OnChunk: TProcessChunkCallback): Boolean;
+begin
+  Result := DrainRawPipe(FProc.Output, Target, OnChunk);
+end;
+
+function TProcess.DrainStderr(Target: TMemoryStream): Boolean;
+begin
+  Result := DrainRawPipe(FProc.Stderr, Target, nil);
+end;
+
+function TProcess.HasOutput: Boolean;
+begin
+  Result := (FProc.Output <> nil) and (FProc.Output.NumBytesAvailable > 0);
+end;
+
+function TProcess.ReadOutputChunk(out Chunk: string; MaxBytes: Integer): Boolean;
+var
+  Buf: RawByteString;
+  Avail: DWord;
+  ToRead, N: LongInt;
+begin
+  Chunk := '';
+  Result := False;
+  if (FProc.Output = nil) or (MaxBytes <= 0) then
+    Exit;
+  Avail := FProc.Output.NumBytesAvailable;
+  if Avail = 0 then
+    Exit;
+  if Avail > DWord(MaxBytes) then
+    ToRead := MaxBytes
+  else
+    ToRead := LongInt(Avail);
+  Buf := '';
+  SetLength(Buf, ToRead);
+  N := FProc.Output.Read(Buf[1], ToRead);
+  if N <= 0 then
+    Exit;
+  SetLength(Buf, N);
+  Chunk := string(Buf);
+  Result := True;
+end;
+
+procedure TProcess.Terminate(ExitCode: Integer);
+begin
+  if FProc.Running then
+  begin
+    try
+      FProc.Terminate(ExitCode);
+    except
+      // Ignore termination errors if child already exited concurrently
+    end;
+  end;
+  ReleaseGuard;
+end;
+
+procedure TProcess.ReleaseGuard;
+begin
+  {$IFDEF WINDOWS}
+  if FJob <> 0 then
+  begin
+    CloseHandle(FJob);
+    FJob := 0;
+  end;
+  {$ENDIF}
+  {$IFDEF UNIX}
+  // Only the group: the started process itself may already be waited for and its id reused
+  if FGuardedGroup <> 0 then
+  begin
+    FpKill(-FGuardedGroup, SIGKILL);
+    UnregisterGuardedGroup(FGuardedGroup);
+    FGuardedGroup := 0;
+  end;
+  {$ENDIF}
+end;
+
+function TProcess.WaitExitCode: Integer;
+begin
+  Result := RawProcessExitCode(FProc);
+  ReleaseGuard;
+end;
+
+function TProcess.ProcessId: SizeUInt;
+begin
+  Result := FProc.ProcessID;
+end;
+
+function TProcess.ProcessHandle: THandle;
+begin
+  Result := FProc.ProcessHandle;
+end;
+
+function TProcess.OutputHandle: THandle;
+begin
+  if FProc.Output <> nil then
+    Result := FProc.Output.Handle
+  else
+    Result := THandle(-1);
+end;
+
+function TProcess.RawParameters: TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, FProc.Parameters.Count);
+  for I := 0 to FProc.Parameters.Count - 1 do
+    Result[I] := FProc.Parameters[I];
+end;
+
+function TProcess.EnvironmentEntries: TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, FProc.Environment.Count);
+  for I := 0 to FProc.Environment.Count - 1 do
+    Result[I] := FProc.Environment[I];
 end;
 
 end.

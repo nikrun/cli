@@ -324,7 +324,6 @@ begin
   AssertArguments(['-fSL', '-sS', '-A', 'nik-cli/' + NIK_VERSION, '--connect-timeout', '30', '--speed-limit', '1',
     '--speed-time', '60', '--proto-redir', '=https',
     'https://example.com/index.json'], FRunner.Requests[0].Arguments);
-  AssertFalse('the output is read', FRunner.Requests[0].ShowOutput);
 end;
 
 procedure TCommandLineHttpClientTests.TestDownloadThroughCurl;
@@ -334,7 +333,6 @@ begin
   AssertArguments(['-fSL', '-sS', '-A', 'nik-cli/' + NIK_VERSION, '--connect-timeout', '30', '--speed-limit', '1',
     '--speed-time', '60', '--proto-redir', '=https', '-o', '/tmp/sdk.zip',
     'https://example.com/sdk.zip'], FRunner.Requests[0].Arguments);
-  AssertFalse(FRunner.Requests[0].ShowOutput);
   AssertFalse(Assigned(FRunner.Requests[0].OnPoll));
   // A redirect may not turn an https download into a plain http one (as WinInet refuses it); an http
   // mirror the user named stays allowed
@@ -342,7 +340,6 @@ begin
   AssertArguments(['-fSL', '-sS', '-A', 'nik-cli/' + NIK_VERSION, '--connect-timeout', '30', '--speed-limit', '1',
     '--speed-time', '60', '-o', '/tmp/sdk.zip',
     'http://mirror.local/sdk.zip'], FRunner.Requests[1].Arguments);
-  AssertFalse(FRunner.Requests[1].ShowOutput);
   AssertFalse(Assigned(FRunner.Requests[1].OnPoll));
 end;
 
@@ -374,7 +371,6 @@ begin
     AssertArguments(['-fSL', '-sS', '-A', 'nik-cli/' + NIK_VERSION, '--connect-timeout', '30', '--speed-limit', '1',
     '--speed-time', '60', '--proto-redir', '=https', '-o', Target,
       'https://example.com/sdk.zip'], FRunner.Requests[0].Arguments);
-    AssertFalse('curl runs silently while nik polls progress', FRunner.Requests[0].ShowOutput);
     AssertTrue('poll handler attached', Assigned(FRunner.Requests[0].OnPoll));
     AssertTrue('progress callback fired', GCliProgressCalls >= 1);
     AssertEquals(10, GCliLastRead);
@@ -396,7 +392,6 @@ begin
   FClient.DownloadFile('https://example.com/sdk.zip', '/tmp/sdk.zip', @RecordCliProgress, 0);
   AssertArguments(['-U', 'nik-cli/' + NIK_VERSION, '-q', '-T', '60', '-t', '3', '-O', '/tmp/sdk.zip', 'https://example.com/sdk.zip'],
     FRunner.Requests[1].Arguments);
-  AssertFalse(FRunner.Requests[1].ShowOutput);
 end;
 
 procedure TCommandLineHttpClientTests.TestNeitherCurlNorWget;

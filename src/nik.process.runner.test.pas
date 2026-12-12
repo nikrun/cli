@@ -23,6 +23,7 @@ type
     procedure TestProgramReadingInputSeesEndOfFile;
     procedure TestProcessKeepingTheOutputOpenDoesNotDelayTheEnd;
     procedure TestProgramOverItsTimeIsStopped;
+    procedure TestTimeoutStopsGrandchildrenToo;
   end;
 
   TProcessRunnerTests = class(TTestCase)
@@ -32,6 +33,7 @@ type
     procedure TestNewProcessRequest;
     procedure TestAddProcessArguments;
     procedure TestSetProcessRunner;
+    procedure TestCaptureProgramFirstLine;
   end;
 
 implementation
@@ -226,6 +228,31 @@ begin
   AssertTrue(Format('the runner ended after %d ms', [Elapsed]), Elapsed < 5000);
 end;
 
+procedure TSystemProcessRunnerTests.TestTimeoutStopsGrandchildrenToo;
+var
+  Request: TProcessRequest;
+  Msg: string;
+  StartTick, Elapsed: QWord;
+begin
+  {$IFDEF WINDOWS}
+  Request := ShellRequest('start /b ping -n 30 127.0.0.1 >nul& ping -n 30 127.0.0.1 >nul');
+  {$ELSE}
+  Request := ShellRequest('sleep 30 & wait');
+  {$ENDIF}
+  Request.TimeoutMs := 300;
+  Msg := '';
+  StartTick := GetTickCount64;
+  try
+    ProcessRunner.Run(Request);
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  Elapsed := GetTickCount64 - StartTick;
+  AssertTrue('stopped: ' + Msg, Pos('did not finish within 300 ms and was stopped', Msg) > 0);
+  AssertTrue(Format('the runner ended after %d ms', [Elapsed]), Elapsed < 5000);
+end;
+
 { TProcessRunnerTests }
 
 procedure TProcessRunnerTests.TearDown;
@@ -244,7 +271,6 @@ begin
   AssertEquals('an empty argument stays', '', Request.Arguments[1]);
   AssertEquals('', Request.WorkDir);
   AssertEquals('the environment of nik', 0, Length(Request.Environment));
-  AssertFalse(Request.ShowOutput);
 end;
 
 procedure TProcessRunnerTests.TestAddProcessArguments;
@@ -273,6 +299,32 @@ begin
     AssertEquals('tool', Fake.Requests[0].Executable);
     SetProcessRunner(nil);
     AssertTrue('nil brings the system runner back', ProcessRunner is TSystemProcessRunner);
+  finally
+    SetProcessRunner(nil);
+    Fake.Free;
+  end;
+end;
+
+procedure TProcessRunnerTests.TestCaptureProgramFirstLine;
+var
+  Fake: TFakeProcessRunner;
+begin
+  Fake := TFakeProcessRunner.Create;
+  try
+    SetProcessRunner(Fake);
+    AssertEquals('missing program yields empty', '', CaptureProgramFirstLine('probe', ['--arg']));
+    AssertEquals(0, Length(Fake.Requests));
+
+    Fake.AddProgram('probe');
+    Fake.QueueOutput(0, '  /first/line  ' + LineEnding + '/second/line', '');
+    AssertEquals('/first/line', CaptureProgramFirstLine('probe', ['--arg']));
+    AssertEquals(1, Length(Fake.Requests));
+    AssertEquals(FAKE_BIN_DIR + '/probe', Fake.Requests[0].Executable);
+    AssertEquals(1, Length(Fake.Requests[0].Arguments));
+    AssertEquals('--arg', Fake.Requests[0].Arguments[0]);
+
+    Fake.QueueOutput(2, '/ignored', 'err');
+    AssertEquals('non-zero exit yields empty', '', CaptureProgramFirstLine('probe', ['--fail']));
   finally
     SetProcessRunner(nil);
     Fake.Free;

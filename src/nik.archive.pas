@@ -105,7 +105,7 @@ end;
 function TryRunExtractor(const AExe: string; const AArgs: array of string): Boolean;
 begin
   Result := False;
-  if (AExe = '') or (not FileExists(AExe)) then
+  if AExe = '' then
     Exit;
   try
     Result := ProcessRunner.Run(NewProcessRequest(AExe, AArgs)).ExitCode = 0;
@@ -589,16 +589,16 @@ begin
   if SysUtils.GetEnvironmentVariable('SystemRoot') <> '' then
     ToolBin := JoinPath(JoinPath(SysUtils.GetEnvironmentVariable('SystemRoot'), 'System32'), 'tar.exe');
   if (ToolBin = '') or (not FileExists(ToolBin)) then
-    ToolBin := FindExecutableInPath('tar.exe');
+    ToolBin := ProcessRunner.FindProgram('tar.exe');
 
   if (ToolBin <> '') and TryRunExtractor(ToolBin, ['-xf', AZipPath, '-C', ADestDir]) then
     Exit;
 {$ELSE}
-  ToolBin := FindExecutableInPath('unzip');
+  ToolBin := ProcessRunner.FindProgram('unzip');
   if (ToolBin <> '') and TryRunExtractor(ToolBin, ['-q', '-o', AZipPath, '-d', ADestDir]) then
     Exit;
 
-  ToolBin := FindExecutableInPath('tar');
+  ToolBin := ProcessRunner.FindProgram('tar');
   if (ToolBin <> '') and TryRunExtractor(ToolBin, ['-xf', AZipPath, '-C', ADestDir]) then
     Exit;
 {$ENDIF}

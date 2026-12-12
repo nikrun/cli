@@ -21,7 +21,7 @@ type
 implementation
 
 uses
-  SysUtils, Classes, Process, nik.types, nik.host, nik.platform, nik.cross, nik.process;
+  SysUtils, Classes, nik.types, nik.host, nik.platform, nik.cross, nik.process;
 
 constructor TRunCommand.Create;
 begin
@@ -58,7 +58,6 @@ end;
 
 function TRunCommand.Execute(Context: TCommandContext): Integer;
 var
-  I: Integer;
   BinaryPath, TargetFlag: string;
   Target, HostPlat: TPlatform;
   IsProgram: Boolean;
@@ -83,14 +82,14 @@ begin
   if not FileExists(BinaryPath) then
     raise ENikError.CreateFmt('Built binary not found: %s', [BinaryPath]);
 
-  Proc := TProcess.Create(nil);
+  Proc := TProcess.Create(BinaryPath, aqFpc);
   try
-    Proc.Executable := BinaryPath;
-    for I := 0 to High(Context.PassThroughArgs) do
-      AddFpcProcessArgument(Proc, Context.PassThroughArgs[I]);
-    Proc.Options := [poWaitOnExit];
-    StartProcess(Proc);
-    Result := ProcessExitCode(Proc);
+    Proc.AddArgs(Context.PassThroughArgs);
+    Proc.IoMode := pimInheritConsole;
+    Proc.Guarded := False;
+    Proc.WaitOnStart := True;
+    Proc.Start;
+    Result := Proc.WaitExitCode;
   finally
     Proc.Free;
   end;

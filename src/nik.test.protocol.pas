@@ -132,14 +132,14 @@ function CollectDiscoveredTests(const AUnits: TTestUnitInfoArray): TTestResultIt
 
 { Runs the compiled test binary, streaming its combined stdout/stderr into AParser. Its standard input is
   closed, so a test reading from it sees end of file. With TimeoutSeconds > 0 a binary still running after
-  that time is terminated (TimedOut). The binary does not outlive nik on Windows (TChildProcessGuard). }
+  that time is terminated (TimedOut). The binary and its children do not outlive nik (guarded TProcess). }
 function RunTestBinary(const ABinaryPath, AWorkDir, AIdsFile: string;
   AParser: TTestProtocolParser; TimeoutSeconds: Integer; out TimedOut: Boolean): Integer;
 
 implementation
 
 uses
-  fpjson, jsonparser, Process, nik.process;
+  fpjson, jsonparser, nik.process;
 
 const
   EVENT_MARKER = '@@nik-test ';
@@ -587,66 +587,45 @@ end;
 
 function RunTestBinary(const ABinaryPath, AWorkDir, AIdsFile: string;
   AParser: TTestProtocolParser; TimeoutSeconds: Integer; out TimedOut: Boolean): Integer;
+const
+  ChunkLimit = 65536;
 var
   Proc: TProcess;
-  Guard: TChildProcessGuard;
-  Buf: array[0..65535] of Byte;
-  BytesRead: LongInt;
-  Chunk: RawByteString;
+  Chunk: string;
   StartTick: QWord;
 begin
   TimedOut := False;
-  Guard := nil;
-  Proc := TProcess.Create(nil);
+  Proc := TProcess.Create(ABinaryPath, aqFpc);
   try
-    Proc.Executable := ABinaryPath;
     if AWorkDir <> '' then
-      Proc.CurrentDirectory := AWorkDir;
+      Proc.WorkDir := AWorkDir;
     if AIdsFile <> '' then
-    begin
-      AddFpcProcessArgument(Proc, '--ids-file');
-      AddFpcProcessArgument(Proc, AIdsFile);
-    end;
-    Proc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
+      Proc.AddArgs(['--ids-file', AIdsFile]);
+    Proc.IoMode := pimPipesMerged;
     // The default pipe of 1 KiB held back a runner that writes much: it waited for every short pause below
-    Proc.PipeBufferSize := SizeOf(Buf);
-    Guard := TChildProcessGuard.Create;
-    Guard.Start(Proc);
-    // Nothing is ever written to the test: ReadLn sees end of file instead of waiting forever
-    Proc.CloseInput;
+    Proc.PipeBufferSize := ChunkLimit;
+    Proc.Start;
     StartTick := GetTickCount64;
 
-    while Proc.Running or (Proc.Output.NumBytesAvailable > 0) do
+    while Proc.Running or Proc.HasOutput do
     begin
       // One chunk per round: a runner that writes faster than the output is handled still meets the
       // timeout below
-      BytesRead := 0;
-      if Proc.Output.NumBytesAvailable > 0 then
-        BytesRead := Proc.Output.Read(Buf[0], SizeOf(Buf));
-      if BytesRead > 0 then
-      begin
-        SetString(Chunk, PChar(@Buf[0]), BytesRead);
-        AParser.Feed(string(Chunk));
-      end;
+      if Proc.ReadOutputChunk(Chunk, ChunkLimit) then
+        AParser.Feed(Chunk)
+      else if Proc.Running then
+        Sleep(5);
       if (TimeoutSeconds > 0) and (not TimedOut) and Proc.Running and
          (GetTickCount64 - StartTick >= QWord(TimeoutSeconds) * 1000) then
       begin
         TimedOut := True;
         Proc.Terminate(1);
-        // Also ends processes the test started, which would otherwise keep the output pipe open
-        FreeAndNil(Guard);
       end;
-      if Proc.Running and (BytesRead <= 0) then
-        Sleep(5);
     end;
-    // All the runner wrote has been read. Processes the tests left running end here: reading until the
-    // pipe closes would wait for them, since they inherited it
-    FreeAndNil(Guard);
 
-    Result := ProcessExitCode(Proc);
+    Result := Proc.WaitExitCode;
     AParser.Finish;
   finally
-    Guard.Free;
     Proc.Free;
   end;
 end;

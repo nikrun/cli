@@ -80,8 +80,9 @@ const
 implementation
 
 uses
-  Classes, Process, Pascaline.Text, Pascaline.Core.Render, Pascaline.Style.Theme,
-  jsonparser, Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.host, nik.sdk.manifest;
+  Classes, Pascaline.Text, Pascaline.Core.Render, Pascaline.Style.Theme,
+  jsonparser, Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.host, nik.process,
+  nik.sdk.manifest;
 
 function UniqueTempDir(const Prefix: string): string;
 var
@@ -100,19 +101,20 @@ function EndedProcessId: SizeUInt;
 var
   Proc: TProcess;
 begin
-  Proc := TProcess.Create(nil);
+  {$IFDEF WINDOWS}
+  Proc := TProcess.Create(GetEnvironmentVariable('ComSpec'));
+  Proc.AddArgs(['/c', 'exit 0']);
+  {$ELSE}
+  Proc := TProcess.Create('/bin/sh');
+  Proc.AddArgs(['-c', 'exit 0']);
+  {$ENDIF}
   try
-    {$IFDEF WINDOWS}
-    Proc.Executable := GetEnvironmentVariable('ComSpec');
-    Proc.Parameters.Add('/c');
-    {$ELSE}
-    Proc.Executable := '/bin/sh';
-    Proc.Parameters.Add('-c');
-    {$ENDIF}
-    Proc.Parameters.Add('exit 0');
-    Proc.Options := [poNoConsole, poWaitOnExit];
-    Proc.Execute;
-    Result := Proc.ProcessID;
+    Proc.IoMode := pimQuiet;
+    Proc.Guarded := False;
+    Proc.WaitOnStart := True;
+    Proc.Start;
+    Proc.WaitExitCode;
+    Result := Proc.ProcessId;
   finally
     Proc.Free;
   end;
@@ -132,39 +134,40 @@ end;
 function RunGit(const Dir: string; const Args: array of string): string;
 var
   Proc: TProcess;
-  Output: TStringStream;
-  Buf: array[0..4095] of Byte;
-  N, I: Integer;
+  OutMem: TMemoryStream;
+  Raw: RawByteString;
 begin
-  Proc := TProcess.Create(nil);
-  Output := TStringStream.Create('');
+  Proc := TProcess.Create(FindExecutableInPath('git'), aqStandard);
+  OutMem := TMemoryStream.Create;
   try
-    Proc.Executable := FindExecutableInPath('git');
-    Proc.Parameters.Add('-C');
-    Proc.Parameters.Add(Dir);
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('user.name=NikTest');
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('user.email=test@nikrun.dev');
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('commit.gpgsign=false');
-    Proc.Parameters.Add('-c');
-    Proc.Parameters.Add('tag.gpgSign=false');
-    for I := Low(Args) to High(Args) do
-      Proc.Parameters.Add(Args[I]);
-    Proc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
-    Proc.Execute;
-    repeat
-      N := Proc.Output.Read(Buf[0], SizeOf(Buf));
-      if N > 0 then
-        Output.WriteBuffer(Buf[0], N);
-    until (N <= 0) and (not Proc.Running);
-    Proc.WaitOnExit;
-    Result := Output.DataString;
-    if Proc.ExitStatus <> 0 then
+    Proc.AddArgs([
+      '-C', Dir,
+      '-c', 'user.name=NikTest',
+      '-c', 'user.email=test@nikrun.dev',
+      '-c', 'commit.gpgsign=false',
+      '-c', 'tag.gpgSign=false'
+    ]);
+    Proc.AddArgs(Args);
+    Proc.IoMode := pimPipesMerged;
+    Proc.Start;
+    while Proc.Running do
+    begin
+      if not Proc.DrainOutput(OutMem) then
+        Sleep(5);
+    end;
+    Proc.DrainOutput(OutMem);
+    Raw := '';
+    SetLength(Raw, OutMem.Size);
+    if OutMem.Size > 0 then
+    begin
+      OutMem.Position := 0;
+      OutMem.ReadBuffer(Raw[1], OutMem.Size);
+    end;
+    Result := string(Raw);
+    if Proc.WaitExitCode <> 0 then
       raise Exception.CreateFmt('git %s failed in %s: %s', [Args[0], Dir, Result]);
   finally
-    Output.Free;
+    OutMem.Free;
     Proc.Free;
   end;
 end;

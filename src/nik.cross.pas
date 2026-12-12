@@ -47,7 +47,7 @@ function GenerateCrossFpcCfg(const HostSdk: TInstalledSdk; const TargetPack: TIn
 implementation
 
 uses
-  nik.paths, nik.fs, nik.host, nik.process.runner, nik.fpc.catalog;
+  nik.paths, nik.fs, nik.host, nik.sdk.config, nik.fpc.catalog;
 
 function NormalizeTargetTriplet(const Raw: string; out Canonical: string): Boolean;
 begin
@@ -110,31 +110,6 @@ begin
       [Host.Triplet, Target.Triplet]);
 end;
 
-function CaptureCommandFirstLine(const Exe: string; const Args: array of string): string;
-var
-  Ran: TProcessOutput;
-  Lines: TStringList;
-begin
-  Result := '';
-  if (Exe = '') or (not FileExists(Exe)) then
-    Exit;
-  try
-    Ran := ProcessRunner.Run(NewProcessRequest(Exe, Args));
-  except
-    Exit;
-  end;
-  if Ran.ExitCode <> 0 then
-    Exit;
-  Lines := TStringList.Create;
-  try
-    Lines.Text := Ran.StdOut;
-    if Lines.Count > 0 then
-      Result := Trim(Lines[0]);
-  finally
-    Lines.Free;
-  end;
-end;
-
 function TrimTrailingForwardSlash(const RawPath: string): string;
 begin
   Result := NormalizeForwardSlashes(RawPath);
@@ -154,7 +129,7 @@ var
   Mode: TCrossBuildMode;
   NormalizedHostBin, NormalizedTargetUnits: string;
   NormalizedCrossBin, CrossPrefix, SysrootDir, NormalizedSysroot, DynLinker: string;
-  MinMacOs, XcrunBin, MacSdk, ClangBin, ClangDir: string;
+  MinMacOs, ClangBin, ClangDir: string;
   SL: TStringList;
 begin
   HostPlat := SdkHostPlatform(HostSdk);
@@ -317,19 +292,7 @@ begin
           MinMacOs := Target.DefaultMacOsMinVersion;
           SL.Add(FpcFlagValue(ffMacOsMinVersion, MinMacOs));
           SL.Add(FpcFlagOn(ffBinutilsPrefix));
-          XcrunBin := FindExecutableInPath('xcrun');
-          if XcrunBin <> '' then
-          begin
-            MacSdk := CaptureCommandFirstLine(XcrunBin, ['--show-sdk-path']);
-            if MacSdk <> '' then
-            begin
-              SL.Add(FpcFlagValue(ffSysroot, MacSdk));
-              if DirectoryExists(MacSdk + '/usr/lib') then
-                SL.Add(FpcFlagValue(ffLibraryPath, MacSdk + '/usr/lib'));
-            end;
-          end;
-          if DirectoryExists('/Library/Developer/CommandLineTools/usr/bin') then
-            SL.Add(FpcFlagValue(ffBinutilsPath, '/Library/Developer/CommandLineTools/usr/bin'));
+          AppendDarwinSysrootFpcCfg(SL);
         end;
       cbmCrossLinuxBinutils:
         begin

@@ -56,8 +56,8 @@ type
 implementation
 
 uses
-  Process, {$IFDEF UNIX}BaseUnix,{$ENDIF}{$IFDEF WINDOWS}Windows,{$ENDIF}
-  nik.types, nik.paths, nik.testkit;
+  {$IFDEF UNIX}BaseUnix,{$ENDIF}{$IFDEF WINDOWS}Windows,{$ENDIF}
+  nik.types, nik.paths, nik.process, nik.testkit;
 
 type
   { Waits for Go, then creates Dir with EnsureDirExists and keeps the message of a failure. }
@@ -198,19 +198,17 @@ begin
   Path := FRoot + PathDelim + 'cache.lock';
   Lock := TryLockFile(Path);
   AssertTrue('lock', Lock <> nil);
-  Child := TProcess.Create(nil);
+  {$IFDEF WINDOWS}
+  Child := TProcess.Create(SysUtils.GetEnvironmentVariable('SystemRoot') + '\System32\PING.EXE');
+  Child.AddArgs(['-n', '30', '127.0.0.1']);
+  {$ELSE}
+  Child := TProcess.Create('/bin/sleep');
+  Child.AddArg('30');
+  {$ENDIF}
   try
-    {$IFDEF WINDOWS}
-    Child.Executable := SysUtils.GetEnvironmentVariable('SystemRoot') + '\System32\PING.EXE';
-    Child.Parameters.Add('-n');
-    Child.Parameters.Add('30');
-    Child.Parameters.Add('127.0.0.1');
-    {$ELSE}
-    Child.Executable := '/bin/sleep';
-    Child.Parameters.Add('30');
-    {$ENDIF}
-    Child.Options := [poNoConsole, poUsePipes];
-    Child.Execute;
+    Child.IoMode := pimPipesSeparate;
+    Child.Guarded := False;
+    Child.Start;
     Lock := nil;
     // Until the child has replaced itself with the program it still shares the descriptor
     Started := GetTickCount64;
@@ -308,17 +306,14 @@ procedure MakeDirectoryLink(const Link, Target: string);
 var
   Proc: TProcess;
 begin
-  Proc := TProcess.Create(nil);
+  Proc := TProcess.Create('cmd.exe');
   try
-    Proc.Executable := 'cmd.exe';
-    Proc.Parameters.Add('/c');
-    Proc.Parameters.Add('mklink');
-    Proc.Parameters.Add('/J');
-    Proc.Parameters.Add(Link);
-    Proc.Parameters.Add(Target);
-    Proc.Options := [poWaitOnExit, poNoConsole];
-    Proc.Execute;
-    TAssert.AssertEquals('junction was created', 0, Proc.ExitStatus);
+    Proc.AddArgs(['/c', 'mklink', '/J', Link, Target]);
+    Proc.IoMode := pimQuiet;
+    Proc.Guarded := False;
+    Proc.WaitOnStart := True;
+    Proc.Start;
+    TAssert.AssertEquals('junction was created', 0, Proc.WaitExitCode);
   finally
     Proc.Free;
   end;

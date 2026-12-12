@@ -22,12 +22,13 @@ type
     procedure TestHostCanRunTarget;
     procedure TestGenerateCrossFpcCfgForWin64AndArm64;
     procedure TestGenerateCrossFpcCfgForLinux;
+    procedure TestGenerateCrossFpcCfgForDarwinUsesProcessRunner;
   end;
 
 implementation
 
 uses
-  nik.paths, nik.fs, nik.testkit;
+  nik.paths, nik.fs, nik.process.runner, nik.testkit;
 
 procedure TCrossTests.SetUp;
 begin
@@ -262,6 +263,53 @@ begin
   CfgText := ReadFileTextUtf8(CfgPath);
   AssertTrue('override sysroot reflected in -k--sysroot=',
     Pos('-k--sysroot=' + NormalizeForwardSlashes(OverrideDir), CfgText) > 0);
+end;
+
+procedure TCrossTests.TestGenerateCrossFpcCfgForDarwinUsesProcessRunner;
+var
+  Fake: TFakeProcessRunner;
+  HostSdk: TInstalledSdk;
+  TargetPack: TInstalledTargetPack;
+  CfgPath, CfgText: string;
+begin
+  HostSdk := Default(TInstalledSdk);
+  HostSdk.InstallPath := JoinPath(FDir, 'host-sdk-darwin');
+  HostSdk.Manifest.SdkId := 'nikrun-fpc-sdk-3.3.1-aarch64-darwin';
+  HostSdk.Manifest.FpcVersion := '3.3.1';
+  HostSdk.Manifest.HostOs := 'darwin';
+  HostSdk.Manifest.HostCpuArch := 'aarch64';
+  HostSdk.Manifest.HostTriplet := 'aarch64-darwin';
+  HostSdk.Manifest.Paths.BinDir := 'bin/aarch64-darwin';
+  EnsureDirExists(JoinPath(HostSdk.InstallPath, 'bin/aarch64-darwin'));
+
+  TargetPack := Default(TInstalledTargetPack);
+  TargetPack.InstallPath := JoinPath(FDir, 'target-pack-darwin');
+  TargetPack.Manifest.TargetPackId := 'nikrun-fpc-target-3.3.1-x86_64-darwin';
+  TargetPack.Manifest.FpcVersion := '3.3.1';
+  TargetPack.Manifest.TargetOs := 'darwin';
+  TargetPack.Manifest.TargetCpuArch := 'x86_64';
+  TargetPack.Manifest.TargetTriplet := 'x86_64-darwin';
+  TargetPack.Manifest.Paths.UnitsDir := 'units/x86_64-darwin';
+  EnsureDirExists(JoinPath(TargetPack.InstallPath, 'units/x86_64-darwin'));
+
+  Fake := TFakeProcessRunner.Create;
+  try
+    SetProcessRunner(Fake);
+    Fake.AddProgram('xcrun');
+    Fake.QueueOutput(0, '/fake/MacOSX.sdk' + LineEnding, '');
+
+    CfgPath := GenerateCrossFpcCfg(HostSdk, TargetPack, TPlatform.Create(caX86_64, osDarwin),
+      JoinPath(FDir, 'gen/fpc-cross-x86_64-darwin.cfg'));
+    CfgText := ReadFileTextUtf8(CfgPath);
+    AssertEquals(1, Length(Fake.Requests));
+    AssertEquals(FAKE_BIN_DIR + '/xcrun', Fake.Requests[0].Executable);
+    AssertEquals(1, Length(Fake.Requests[0].Arguments));
+    AssertEquals('--show-sdk-path', Fake.Requests[0].Arguments[0]);
+    AssertTrue('contains -XR/fake/MacOSX.sdk: ' + CfgText, Pos('-XR/fake/MacOSX.sdk', CfgText) > 0);
+  finally
+    SetProcessRunner(nil);
+    Fake.Free;
+  end;
 end;
 
 initialization

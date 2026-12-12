@@ -3,8 +3,8 @@ unit nik.lsp.server;
 interface
 
 uses
-  SysUtils, Classes, Process, fpjson,
-  nik.types, nik.paths, nik.fs, nik.cache, nik.sdk.manager,
+  SysUtils, Classes, fpjson,
+  nik.types, nik.paths, nik.fs, nik.process, nik.cache, nik.sdk.manager,
   nik.lsp.index, nik.lsp.check, nik.lsp.manifest, nik.lsp.inlay,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.utf16,
   nik.protocol.rpc.lsp.transport, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server;
@@ -312,7 +312,7 @@ implementation
 
 uses
   jsonparser,
-  nik.process, nik.version, nik.manifest.types, nik.manifest.kind, nik.pkg.lock, nik.sha256,
+  nik.version, nik.manifest.types, nik.manifest.kind, nik.pkg.lock, nik.sha256,
   nik.lsp.semantic;
 
 { TNikDocDiagReport }
@@ -450,11 +450,7 @@ procedure TNikPascalLspServer.StopSdkIndexRefreshProcess;
 begin
   if FSdkIndexRefreshProc = nil then
     Exit;
-  try
-    if FSdkIndexRefreshProc.Running then
-      FSdkIndexRefreshProc.Terminate(1);
-  except
-  end;
+  FSdkIndexRefreshProc.Terminate(1);
   FreeAndNil(FSdkIndexRefreshProc);
 end;
 
@@ -491,19 +487,16 @@ begin
     Exit;
 
   FLastSdkIndexRefreshAttemptMs := NowMs;
-  FSdkIndexRefreshProc := TProcess.Create(nil);
+  FSdkIndexRefreshProc := TProcess.Create(SelfExe, aqStandard);
   try
-    FSdkIndexRefreshProc.Executable := SelfExe;
-    AddProcessArgument(FSdkIndexRefreshProc, '--no-color');
-    AddProcessArgument(FSdkIndexRefreshProc, '--nikrun-home');
-    AddProcessArgument(FSdkIndexRefreshProc, GetNikrunHomeDir);
-    AddProcessArgument(FSdkIndexRefreshProc, 'sdk');
-    AddProcessArgument(FSdkIndexRefreshProc, 'list');
-    AddProcessArgument(FSdkIndexRefreshProc, '--remote');
-    AddProcessArgument(FSdkIndexRefreshProc, '--json');
-    FSdkIndexRefreshProc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
-    FSdkIndexRefreshProc.ShowWindow := swoHIDE;
-    FSdkIndexRefreshProc.Execute;
+    FSdkIndexRefreshProc.AddArgs([
+      '--no-color',
+      '--nikrun-home', GetNikrunHomeDir,
+      'sdk', 'list', '--remote', '--json'
+    ]);
+    FSdkIndexRefreshProc.IoMode := pimPipesMerged;
+    FSdkIndexRefreshProc.HideWindow := True;
+    FSdkIndexRefreshProc.Start;
     FSdkIndexRefreshStartedMs := NowMs;
   except
     FreeAndNil(FSdkIndexRefreshProc);
@@ -513,29 +506,15 @@ end;
 procedure TNikPascalLspServer.PollSdkIndexRefreshProcess;
 const
   MAX_SDK_INDEX_REFRESH_MS = 15000;
-var
-  Buf: array[0..4095] of Byte;
-  Avail: LongInt;
 begin
   if FSdkIndexRefreshProc = nil then
     Exit;
 
   try
-    if FSdkIndexRefreshProc.Output <> nil then
-    begin
-      Avail := FSdkIndexRefreshProc.Output.NumBytesAvailable;
-      while Avail > 0 do
-      begin
-        if Avail > SizeOf(Buf) then
-          Avail := SizeOf(Buf);
-        if FSdkIndexRefreshProc.Output.Read(Buf[0], Avail) <= 0 then
-          Break;
-        Avail := FSdkIndexRefreshProc.Output.NumBytesAvailable;
-      end;
-    end;
+    FSdkIndexRefreshProc.DrainOutput;
 
     if not FSdkIndexRefreshProc.Running then
-      FreeAndNil(FSdkIndexRefreshProc)
+      StopSdkIndexRefreshProcess
     else if (GetTickCount64 - FSdkIndexRefreshStartedMs) > MAX_SDK_INDEX_REFRESH_MS then
       StopSdkIndexRefreshProcess;
   except

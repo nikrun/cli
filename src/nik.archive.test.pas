@@ -41,13 +41,14 @@ type
     procedure TestZipLinkOfAnotherHostBecomesAFile;
     procedure TestTarLinksBecomeFiles;
     procedure TestTarLongPathsInAllThreeForms;
+    procedure TestExtractZipArchiveUsesProcessRunnerAndFallsBack;
   end;
 
 implementation
 
 uses
   Contnrs, Zipper, zstream, libtar, {$IFDEF UNIX}BaseUnix,{$ENDIF}
-  nik.types, nik.paths, nik.fs, nik.archive, nik.testkit;
+  nik.types, nik.paths, nik.fs, nik.archive, nik.process.runner, nik.testkit;
 
 procedure TArchiveFormatTests.TestSupportedArchiveExtensions;
 begin
@@ -600,6 +601,32 @@ begin
   AssertEquals('a.txt', ReadFileTextUtf8(Alias));
   AssertEquals('alpha', ReadFileTextUtf8(JoinPath(Dest, 'a.txt')));
   AssertEquals('unpacked macOS link entry stays writable', 0, FileGetAttr(Alias) and faReadOnly);
+end;
+
+procedure TArchiveExtractionTests.TestExtractZipArchiveUsesProcessRunnerAndFallsBack;
+var
+  Fake: TFakeProcessRunner;
+  Archive, Dest: string;
+begin
+  Archive := JoinPath(FDir, 'pkg.zip');
+  Dest := JoinPath(FDir, 'out-runner');
+  BuildZip(Archive, ['pkg-1.0/a.txt', 'pkg-1.0/sub/b.txt'], ['alpha', 'beta']);
+
+  Fake := TFakeProcessRunner.Create;
+  try
+    SetProcessRunner(Fake);
+    Fake.AddProgram('unzip');
+    Fake.AddProgram('tar');
+    Fake.AddProgram('tar.exe');
+    Fake.QueueOutput(1, '', 'fake unzip failure');
+    Fake.QueueOutput(1, '', 'fake tar failure');
+
+    AssertPackageExtracts(Archive, Dest, 'fallback after runner extractor failure');
+    AssertTrue('external extractor went through ProcessRunner', Length(Fake.Requests) >= 1);
+  finally
+    SetProcessRunner(nil);
+    Fake.Free;
+  end;
 end;
 
 initialization

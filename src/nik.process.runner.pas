@@ -21,12 +21,9 @@ type
     WorkDir: string;
     { The environment of the program as NAME=VALUE entries; nil passes on the environment of nik. }
     Environment: TStringArray;
-    { The program writes to the console of nik (a progress bar) instead of to Output. }
-    ShowOutput: Boolean;
-    { Optional callback invoked periodically while the process runs (when ShowOutput is False). }
+    { Optional callback invoked periodically while the process runs. }
     OnPoll: TProcessPollEvent;
-    { When above 0 and ShowOutput is False: a program still running after this many milliseconds is
-      stopped, and Run raises ENikError. }
+    { When above 0: a program still running after this many milliseconds is stopped, and Run raises ENikError. }
     TimeoutMs: Int64;
   end;
 
@@ -66,10 +63,14 @@ function ProcessRunner: TProcessRunner;
   Runner and must bring the system runner back before it frees Runner. }
 procedure SetProcessRunner(Runner: TProcessRunner);
 
+{ Resolves ProgramName via ProcessRunner.FindProgram, runs it with Arguments, and returns the first trimmed
+  line of stdout when it exits with code 0; '' when missing, on start failure, or on non-zero exit. }
+function CaptureProgramFirstLine(const ProgramName: string; const Arguments: array of string): string;
+
 implementation
 
 uses
-  Classes, Pipes, Process, nik.types, nik.paths, nik.process;
+  Classes, nik.types, nik.paths, nik.process;
 
 var
   GSystemRunner: TProcessRunner = nil;
@@ -113,24 +114,37 @@ begin
   Result := FindExecutableInPath(Name);
 end;
 
-{ TSystemProcessRunner }
-
-{ Appends what Stream holds now to Target; True if it read anything. }
-function DrainPipe(Stream: TInputPipeStream; Target: TMemoryStream): Boolean;
+function CaptureProgramFirstLine(const ProgramName: string; const Arguments: array of string): string;
 var
-  Buf: array[0..8191] of Byte;
-  N: LongInt;
+  Runner: TProcessRunner;
+  Exe: string;
+  Ran: TProcessOutput;
+  Lines: TStringList;
 begin
-  Result := False;
-  while Stream.NumBytesAvailable > 0 do
-  begin
-    N := Stream.Read(Buf[0], SizeOf(Buf));
-    if N <= 0 then
-      Break;
-    Target.WriteBuffer(Buf[0], N);
-    Result := True;
+  Result := '';
+  Runner := ProcessRunner;
+  Exe := Runner.FindProgram(ProgramName);
+  if Exe = '' then
+    Exit;
+  try
+    Ran := Runner.Run(NewProcessRequest(Exe, Arguments));
+  except
+    // A probe that cannot be started finds nothing
+    Exit;
+  end;
+  if Ran.ExitCode <> 0 then
+    Exit;
+  Lines := TStringList.Create;
+  try
+    Lines.Text := Ran.StdOut;
+    if Lines.Count > 0 then
+      Result := Trim(Lines[0]);
+  finally
+    Lines.Free;
   end;
 end;
+
+{ TSystemProcessRunner }
 
 function StreamText(Stream: TMemoryStream): string;
 var
@@ -161,57 +175,45 @@ function TSystemProcessRunner.Run(const Request: TProcessRequest): TProcessOutpu
 var
   Proc: TProcess;
   OutMem, ErrMem: TMemoryStream;
-  I: Integer;
   ReadAny: Boolean;
   StartTick: QWord;
 begin
   Result := Default(TProcessOutput);
-  Proc := TProcess.Create(nil);
+  Proc := TProcess.Create(Request.Executable, aqStandard);
   OutMem := TMemoryStream.Create;
   ErrMem := TMemoryStream.Create;
   try
-    Proc.Executable := Request.Executable;
-    for I := 0 to High(Request.Arguments) do
-      AddProcessArgument(Proc, Request.Arguments[I]);
+    Proc.AddArgs(Request.Arguments);
     if Request.WorkDir <> '' then
-      Proc.CurrentDirectory := Request.WorkDir;
-    for I := 0 to High(Request.Environment) do
-      Proc.Environment.Add(Request.Environment[I]);
-    if Request.ShowOutput then
-      Proc.Options := []
-    else
-      Proc.Options := [poUsePipes, poNoConsole];
-    StartProcess(Proc);
+      Proc.WorkDir := Request.WorkDir;
+    if Length(Request.Environment) > 0 then
+      Proc.SetEnvironment(Request.Environment);
+    Proc.IoMode := pimPipesSeparate;
+    Proc.Start;
 
-    if not Request.ShowOutput then
+    StartTick := GetTickCount64;
+    while Proc.Running do
     begin
-      // Nothing is ever written to the program: a prompt on stdin sees the end of the input instead of
-      // waiting forever
-      Proc.CloseInput;
-      StartTick := GetTickCount64;
-      while Proc.Running do
+      if (Request.TimeoutMs > 0) and (GetTickCount64 - StartTick >= QWord(Request.TimeoutMs)) then
       begin
-        if (Request.TimeoutMs > 0) and (GetTickCount64 - StartTick >= QWord(Request.TimeoutMs)) then
-        begin
-          Proc.Terminate(1);
-          raise ENikError.CreateFmt('''%s'' did not finish within %s and was stopped.',
-            [ExtractFileName(Request.Executable), DurationText(Request.TimeoutMs)]);
-        end;
-        ReadAny := DrainPipe(Proc.Output, OutMem);
-        if DrainPipe(Proc.Stderr, ErrMem) then
-          ReadAny := True;
-        if Assigned(Request.OnPoll) then
-          Request.OnPoll;
-        if not ReadAny then
-          Sleep(5);
+        Proc.Terminate(1);
+        raise ENikError.CreateFmt('''%s'' did not finish within %s and was stopped.',
+          [ExtractFileName(Request.Executable), DurationText(Request.TimeoutMs)]);
       end;
-      // All the program wrote is in the pipes now. A process it started may keep them open: reading until
-      // they close would wait for that process too
-      DrainPipe(Proc.Output, OutMem);
-      DrainPipe(Proc.Stderr, ErrMem);
+      ReadAny := Proc.DrainOutput(OutMem);
+      if Proc.DrainStderr(ErrMem) then
+        ReadAny := True;
+      if Assigned(Request.OnPoll) then
+        Request.OnPoll;
+      if not ReadAny then
+        Sleep(5);
     end;
+    // All the program wrote is in the pipes now. A process it started may keep them open: reading until
+    // they close would wait for that process too
+    Proc.DrainOutput(OutMem);
+    Proc.DrainStderr(ErrMem);
 
-    Result.ExitCode := ProcessExitCode(Proc);
+    Result.ExitCode := Proc.WaitExitCode;
     Result.StdOut := StreamText(OutMem);
     Result.StdErr := StreamText(ErrMem);
   finally

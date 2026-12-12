@@ -3,8 +3,9 @@ unit nik.lsp.check;
 interface
 
 uses
-  SysUtils, Classes, Process,
-  nik.types, nik.platform, nik.fs, nik.sdk.manifest, nik.cache, nik.manifest.types, nik.compiler.types, nik.compiler.diag,
+  SysUtils, Classes,
+  nik.types, nik.platform, nik.fs, nik.process, nik.sdk.manifest, nik.cache, nik.manifest.types,
+  nik.compiler.types, nik.compiler.diag,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.documents;
 
 type
@@ -173,7 +174,7 @@ function MergeLspDiagnostics(const Shown, Added: TLspDiagnosticArray): TLspDiagn
 implementation
 
 uses
-  StrUtils, nik.host, nik.paths, nik.process, nik.sdk.manager,
+  StrUtils, nik.host, nik.paths, nik.sdk.manager,
   nik.target.manifest, nik.target.manager,
   nik.crosstools.manifest, nik.crosstools.manager,
   nik.sysroot.manifest, nik.sysroot.manager, nik.cross,
@@ -829,58 +830,15 @@ end;
 
 function SpawnCompilerProcess(const ACompilerBin, ASdkBinDir, AWorkDir: string;
   const AArgs: TStringArray): TProcess;
-var
-  I, EnvCount, EqPos: Integer;
-  Entry, Key, CurPath, Sep: string;
-  PathUpdated: Boolean;
 begin
-  {$IFDEF WINDOWS}
-  Sep := ';';
-  {$ELSE}
-  Sep := ':';
-  {$ENDIF}
-
-  Result := TProcess.Create(nil);
+  Result := TProcess.Create(ACompilerBin, aqFpc);
   try
-    Result.Executable := ACompilerBin;
-    Result.CurrentDirectory := AWorkDir;
-    for I := 0 to High(AArgs) do
-      AddFpcProcessArgument(Result, AArgs[I]);
-
-    PathUpdated := False;
-    EnvCount := GetEnvironmentVariableCount;
-    for I := 1 to EnvCount do
-    begin
-      Entry := GetEnvironmentString(I);
-      if Entry = '' then
-        Continue;
-      if Entry[1] = '=' then
-      begin
-        Result.Environment.Add(Entry);
-        Continue;
-      end;
-      EqPos := Pos('=', Entry);
-      if EqPos > 1 then
-      begin
-        Key := Copy(Entry, 1, EqPos - 1);
-        if SameText(Key, 'PATH') then
-        begin
-          CurPath := Copy(Entry, EqPos + 1, MaxInt);
-          if CurPath <> '' then
-            Result.Environment.Add(Key + '=' + ASdkBinDir + Sep + CurPath)
-          else
-            Result.Environment.Add(Key + '=' + ASdkBinDir);
-          PathUpdated := True;
-          Continue;
-        end;
-      end;
-      Result.Environment.Add(Entry);
-    end;
-    if not PathUpdated then
-      Result.Environment.Add('PATH=' + ASdkBinDir);
-
-    Result.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
-    Result.Execute;
+    if AWorkDir <> '' then
+      Result.WorkDir := AWorkDir;
+    Result.AddArgs(AArgs);
+    Result.UseEnvironmentWithBinDir(ASdkBinDir);
+    Result.IoMode := pimPipesMerged;
+    Result.Start;
   except
     FreeAndNil(Result);
     raise;
@@ -946,27 +904,12 @@ begin
 end;
 
 procedure TNikAsyncCompilerCheck.DrainAvailableOutput;
-var
-  Buf: array[0..4095] of Byte;
-  BytesRead: LongInt;
 begin
-  if (FProc = nil) or (FProc.Output = nil) then
-    Exit;
-
-  while FProc.Output.NumBytesAvailable > 0 do
-  begin
-    BytesRead := FProc.Output.Read(Buf[0], SizeOf(Buf));
-    if BytesRead > 0 then
-      FOutStream.WriteBuffer(Buf[0], BytesRead)
-    else
-      Break;
-  end;
+  if FProc <> nil then
+    FProc.DrainOutput(FOutStream);
 end;
 
 function TNikAsyncCompilerCheck.PollFinished: Boolean;
-var
-  Buf: array[0..4095] of Byte;
-  BytesRead: LongInt;
 begin
   if FProc = nil then
     Exit(True);
@@ -975,28 +918,15 @@ begin
   if FProc.Running then
     Exit(False);
 
-  // Process has exited: drain any final buffered bytes from stdout/stderr pipe
-  if FProc.Output <> nil then
-  begin
-    repeat
-      BytesRead := FProc.Output.Read(Buf[0], SizeOf(Buf));
-      if BytesRead > 0 then
-        FOutStream.WriteBuffer(Buf[0], BytesRead);
-    until BytesRead <= 0;
-  end;
+  DrainAvailableOutput;
+  FProc.WaitExitCode;
   Result := True;
 end;
 
 procedure TNikAsyncCompilerCheck.Abort;
 begin
-  if (FProc <> nil) and FProc.Running then
-  begin
-    try
-      FProc.Terminate(0);
-    except
-      // Ignore termination errors if child already exited concurrently
-    end;
-  end;
+  if FProc <> nil then
+    FProc.Terminate(0);
 end;
 
 function TNikAsyncCompilerCheck.MapOverlayPathToRealPath(const ADiagFilePath: string;

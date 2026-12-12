@@ -28,12 +28,13 @@ type
     procedure TestGeneratedFpcCfgPointsIntoTheSdk;
     procedure TestUnchangedFpcCfgIsNotWrittenAgain;
     procedure TestFpcCfgOfATrunkSdkCompilesResourcesWithFpcres;
+    procedure TestDarwinAndLinuxProbesUseProcessRunner;
   end;
 
 implementation
 
 uses
-  nik.paths, nik.fs, nik.testkit;
+  Classes, nik.paths, nik.fs, nik.process.runner, nik.testkit;
 
 procedure TSdkConfigTests.TestExactFpcVersions;
 var
@@ -251,6 +252,57 @@ begin
   WriteFileTextUtf8(CfgPath, '-Fuother');
   GenerateFpcCfgForSdk(FDir, Manifest);
   AssertTrue('a changed file is written again', Pos('good-id', ReadFileTextUtf8(CfgPath)) > 0);
+end;
+
+procedure TSdkIndexAndManifestTests.TestDarwinAndLinuxProbesUseProcessRunner;
+var
+  Fake: TFakeProcessRunner;
+  Lines: TStringList;
+  Manifest: TSdkManifest;
+  CrtObj, CfgPath, Cfg: string;
+begin
+  Fake := TFakeProcessRunner.Create;
+  Lines := TStringList.Create;
+  try
+    SetProcessRunner(Fake);
+    Fake.AddProgram('xcrun');
+    Fake.AddProgram('gcc');
+
+    Fake.QueueOutput(0, '/fake/MacOSX.sdk' + LineEnding, '');
+    AppendDarwinSysrootFpcCfg(Lines);
+    AssertEquals(1, Length(Fake.Requests));
+    AssertEquals(FAKE_BIN_DIR + '/xcrun', Fake.Requests[0].Executable);
+    AssertEquals(1, Length(Fake.Requests[0].Arguments));
+    AssertEquals('--show-sdk-path', Fake.Requests[0].Arguments[0]);
+    AssertTrue('emits -XR from xcrun: ' + Lines.Text, Pos('-XR/fake/MacOSX.sdk', Lines.Text) > 0);
+
+    CrtObj := JoinPath(FDir, 'crtbegin.o');
+    WriteFileTextUtf8(CrtObj, '');
+    Fake.QueueOutput(0, CrtObj + LineEnding, '');
+
+    Manifest := Default(TSdkManifest);
+    Manifest.SchemaVersion := SDK_MANIFEST_SCHEMA_VERSION;
+    Manifest.SdkId := 'linux-sdk';
+    Manifest.FpcVersion := '3.2.2';
+    Manifest.HostOs := 'linux';
+    Manifest.HostCpuArch := 'x86_64';
+    Manifest.HostTriplet := 'x86_64-linux';
+    Manifest.Paths.BinDir := 'bin/x86_64-linux';
+    Manifest.Paths.FpcBinary := 'bin/x86_64-linux/fpc';
+    Manifest.Paths.UnitsDir := 'units/x86_64-linux';
+    WriteSdkManifest(FDir, Manifest);
+    CfgPath := GenerateFpcCfgForSdk(FDir, LoadSdkManifest(FDir));
+    Cfg := ReadFileTextUtf8(CfgPath);
+    AssertEquals(2, Length(Fake.Requests));
+    AssertEquals(FAKE_BIN_DIR + '/gcc', Fake.Requests[1].Executable);
+    AssertEquals(1, Length(Fake.Requests[1].Arguments));
+    AssertEquals('-print-file-name=crtbegin.o', Fake.Requests[1].Arguments[0]);
+    AssertTrue('emits gcc lib dir: ' + Cfg, Pos('-Fl' + NormalizeForwardSlashes(FDir), Cfg) > 0);
+  finally
+    SetProcessRunner(nil);
+    Lines.Free;
+    Fake.Free;
+  end;
 end;
 
 initialization

@@ -6,7 +6,7 @@ unit nik.lsp.check.test;
 interface
 
 uses
-  SysUtils, Classes, Process, fpcunit, testregistry, nik.types, nik.lsp.check;
+  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.lsp.check;
 
 type
   TLspCheckTests = class(TTestCase)
@@ -58,7 +58,7 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.cache, nik.host, nik.platform, nik.project,
+  nik.paths, nik.fs, nik.process, nik.cache, nik.host, nik.platform, nik.project,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.documents, nik.testkit;
 
 const
@@ -673,17 +673,16 @@ var
 begin
   OutFile := JoinPath(FRoot, 'compiler-output.txt');
   WriteFileTextUtf8(OutFile, Output);
-  Proc := TProcess.Create(nil);
   {$IFDEF WINDOWS}
-  Proc.Executable := GetEnvironmentVariable('ComSpec');
-  Proc.Parameters.Add('/c');
-  Proc.Parameters.Add('type');
+  Proc := TProcess.Create(GetEnvironmentVariable('ComSpec'));
+  Proc.AddArgs(['/c', 'type', OutFile]);
   {$ELSE}
-  Proc.Executable := '/bin/cat';
+  Proc := TProcess.Create('/bin/cat');
+  Proc.AddArg(OutFile);
   {$ENDIF}
-  Proc.Parameters.Add(OutFile);
-  Proc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
-  Proc.Execute;
+  Proc.IoMode := pimPipesMerged;
+  Proc.Guarded := False;
+  Proc.Start;
   Result := TNikAsyncCompilerCheck.Create(LspProjectCheckOwnerKey, '', '', FProj, Entries, Proc);
   while not Result.PollFinished do
     Sleep(10);

@@ -3,10 +3,10 @@ unit nik.compiler;
 interface
 
 uses
-  SysUtils, Classes, nik.types, nik.compiler.types, nik.compiler.diag;
+  SysUtils, Classes, nik.types, nik.process, nik.compiler.types, nik.compiler.diag;
 
 type
-  TProcessOutputChunkCallback = procedure(const Chunk: string) of object;
+  TProcessOutputChunkCallback = TProcessChunkCallback;
 
 procedure AssembleCompilerArgs(const ASpec: TCompileSpec; out AArgs: TStringArray);
 function PrepareCompile(const ASpec: TCompileSpec): TPreparedCompile;
@@ -29,7 +29,7 @@ procedure AppendArg(var AArgs: TStringArray; const AArg: string);
 implementation
 
 uses
-  Process, nik.fs, nik.paths, nik.platform, nik.sha256, nik.process, nik.fpc.catalog;
+  nik.fs, nik.paths, nik.platform, nik.sha256, nik.fpc.catalog;
 
 procedure AppendArg(var AArgs: TStringArray; const AArg: string);
 var
@@ -40,114 +40,35 @@ begin
   AArgs[N] := AArg;
 end;
 
-procedure ConfigureProcessEnvironmentWithBinDir(AProc: TProcess; const ABinDir: string);
-var
-  Count, I, EqPos: Integer;
-  Entry, Key, CurPath, Sep: string;
-  PathUpdated: Boolean;
-begin
-  {$IFDEF WINDOWS}
-  Sep := ';';
-  {$ELSE}
-  Sep := ':';
-  {$ENDIF}
-
-  AProc.Environment.Clear;
-  PathUpdated := False;
-  Count := GetEnvironmentVariableCount;
-  for I := 1 to Count do
-  begin
-    Entry := GetEnvironmentString(I);
-    if Entry = '' then
-      Continue;
-    // Preserve Windows drive working-directory pseudo-vars like '=C:=C:\...'
-    if Entry[1] = '=' then
-    begin
-      AProc.Environment.Add(Entry);
-      Continue;
-    end;
-    EqPos := Pos('=', Entry);
-    if EqPos > 1 then
-    begin
-      Key := Copy(Entry, 1, EqPos - 1);
-      if (ABinDir <> '') and SameText(Key, 'PATH') then
-      begin
-        CurPath := Copy(Entry, EqPos + 1, MaxInt);
-        if CurPath <> '' then
-          AProc.Environment.Add(Key + '=' + ABinDir + Sep + CurPath)
-        else
-          AProc.Environment.Add(Key + '=' + ABinDir);
-        PathUpdated := True;
-        Continue;
-      end;
-    end;
-    AProc.Environment.Add(Entry);
-  end;
-
-  if (ABinDir <> '') and (not PathUpdated) then
-    AProc.Environment.Add('PATH=' + ABinDir);
-end;
-
 function ExecuteCompilerProcess(const ACompilerBin, ACompilerBinDir, AWorkDir: string;
   const AArgs: TStringArray; out ARawOutput: string; out ADurationMs: Int64;
   OnOutputChunk: TProcessOutputChunkCallback): Integer;
 var
   Proc: TProcess;
   OutStream: TMemoryStream;
-  Buf: array[0..4095] of Byte;
-  BytesRead: LongInt;
-  I: Integer;
   StartTick, EndTick: QWord;
-  RawBytes, Chunk: RawByteString;
+  RawBytes: RawByteString;
 begin
   ARawOutput := '';
   StartTick := GetTickCount64;
-  Proc := TProcess.Create(nil);
+  Proc := TProcess.Create(ACompilerBin, aqFpc);
   OutStream := TMemoryStream.Create;
   try
-    Proc.Executable := ACompilerBin;
     if AWorkDir <> '' then
-      Proc.CurrentDirectory := AWorkDir;
-    for I := 0 to High(AArgs) do
-      AddFpcProcessArgument(Proc, AArgs[I]);
+      Proc.WorkDir := AWorkDir;
+    Proc.AddArgs(AArgs);
+    Proc.UseEnvironmentWithBinDir(ACompilerBinDir);
+    Proc.IoMode := pimPipesMerged;
+    Proc.Start;
 
-    ConfigureProcessEnvironmentWithBinDir(Proc, ACompilerBinDir);
-    Proc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
-    Proc.Execute;
-
-    while Proc.Running or (Proc.Output.NumBytesAvailable > 0) do
+    while Proc.Running do
     begin
-      while Proc.Output.NumBytesAvailable > 0 do
-      begin
-        BytesRead := Proc.Output.Read(Buf[0], SizeOf(Buf));
-        if BytesRead > 0 then
-        begin
-          OutStream.WriteBuffer(Buf[0], BytesRead);
-          if Assigned(OnOutputChunk) then
-          begin
-            SetString(Chunk, PAnsiChar(@Buf[0]), BytesRead);
-            OnOutputChunk(string(Chunk));
-          end;
-        end;
-      end;
-      if Proc.Running then
+      if not Proc.DrainOutput(OutStream, OnOutputChunk) then
         Sleep(5);
     end;
+    Proc.DrainOutput(OutStream, OnOutputChunk);
 
-    repeat
-      BytesRead := Proc.Output.Read(Buf[0], SizeOf(Buf));
-      if BytesRead > 0 then
-      begin
-        OutStream.WriteBuffer(Buf[0], BytesRead);
-        if Assigned(OnOutputChunk) then
-        begin
-          SetString(Chunk, PAnsiChar(@Buf[0]), BytesRead);
-          OnOutputChunk(string(Chunk));
-        end;
-      end;
-    until BytesRead <= 0;
-
-    Result := ProcessExitCode(Proc);
+    Result := Proc.WaitExitCode;
     EndTick := GetTickCount64;
     ADurationMs := Int64(EndTick - StartTick);
 
