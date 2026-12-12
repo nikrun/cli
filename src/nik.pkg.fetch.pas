@@ -237,14 +237,20 @@ begin
   ADefaultBranch := Copy(Sub, 1, EndPos - 1);
 end;
 
+{ Reads the ref advertisement of a smart HTTP server into AInfo. Only a complete answer counts: the service
+  line, its flush, the refs and a closing flush that ends the body. Anything else (an answer that breaks off,
+  a lone flush from a proxy) returns False and leaves AInfo as it was, so no half-read ref stays behind. }
 function ParseGitSmartHttpRefs(const ABody: string; var AInfo: TGitRepoInspection): Boolean;
 var
-  PosIdx, BodyLen, PktLen, Code, SpacePos, NulPos: Integer;
+  PosIdx, BodyLen, PktLen, Code, SpacePos, NulPos, Flushes: Integer;
   HexLen, Payload, ShaStr, Rest, RefPart, CapsPart: string;
-  SawAnyPacket, Peeled: Boolean;
+  SawService, Peeled: Boolean;
+  Parsed: TGitRepoInspection;
 begin
   Result := False;
-  SawAnyPacket := False;
+  Parsed := AInfo;
+  SawService := False;
+  Flushes := 0;
   BodyLen := Length(ABody);
   PosIdx := 1;
 
@@ -257,29 +263,41 @@ begin
 
     if PktLen = 0 then
     begin
-      SawAnyPacket := True;
+      if not SawService then
+        Exit(False);
+      Inc(Flushes);
       Inc(PosIdx, 4);
       Continue;
     end;
 
-    if (PktLen < 4) or (PosIdx + PktLen - 1 > BodyLen) then
+    if (PktLen < 4) or (PosIdx + PktLen - 1 > BodyLen) or (Flushes > 1) then
       Exit(False);
 
-    SawAnyPacket := True;
     Payload := Copy(ABody, PosIdx + 4, PktLen - 4);
     Inc(PosIdx, PktLen);
 
     while (Length(Payload) > 0) and ((Payload[Length(Payload)] = #10) or (Payload[Length(Payload)] = #13)) do
       Delete(Payload, Length(Payload), 1);
 
-    if (Payload = '') or (Payload[1] = '#') then
+    if not SawService then
+    begin
+      if Payload <> '# service=git-upload-pack' then
+        Exit(False);
+      SawService := True;
+      Continue;
+    end;
+
+    if Flushes = 0 then
+      Exit(False);
+
+    if Payload = '' then
       Continue;
 
     NulPos := Pos(#0, Payload);
     if NulPos > 0 then
     begin
       CapsPart := Copy(Payload, NulPos + 1, MaxInt);
-      ExtractSymrefDefaultBranch(CapsPart, AInfo.DefaultBranch);
+      ExtractSymrefDefaultBranch(CapsPart, Parsed.DefaultBranch);
       Payload := Copy(Payload, 1, NulPos - 1);
     end;
 
@@ -301,10 +319,14 @@ begin
     else
       RefPart := Rest;
 
-    UpsertRemoteRef(AInfo.Refs, ShaStr, RefPart, Peeled);
+    UpsertRemoteRef(Parsed.Refs, ShaStr, RefPart, Peeled);
   end;
 
-  Result := SawAnyPacket;
+  // Complete: the refs closed with a flush, and nothing (not even a broken length) after it
+  if (Flushes <> 2) or (PosIdx <> BodyLen + 1) then
+    Exit(False);
+  AInfo := Parsed;
+  Result := True;
 end;
 
 // Variables that bind git to one repository ('git rev-parse --local-env-vars'). Inherited from a Git hook

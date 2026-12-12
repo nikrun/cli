@@ -39,6 +39,7 @@ type
     procedure TestGitCliWhenSmartHttpFails;
     procedure TestHttpErrorWhenBothFail;
     procedure TestGitErrorForOtherUrls;
+    procedure TestIncompleteSmartHttpAnswersLeaveNoRefs;
   end;
 
 implementation
@@ -290,6 +291,29 @@ begin
         '''https://example.com/lib'': HTTP 404 while fetching ' +
         'https://example.com/lib.git/info/refs?service=git-upload-pack', E.Message);
   end;
+end;
+
+procedure TGitInspectionTests.TestIncompleteSmartHttpAnswersLeaveNoRefs;
+var
+  Info: TGitRepoInspection;
+  I: Integer;
+begin
+  // The first answer breaks off inside a packet, the second is only a flush without the service line (a proxy
+  // or a dumb server): neither is a ref list, so git answers, and no ref of the broken answer stays behind
+  FClient.AddBody('https://example.com/lib.git/info/refs?service=git-upload-pack',
+    PktLine('# service=git-upload-pack'#10) + '0000' +
+    PktLine(ShaOld + ' HEAD'#0'symref=HEAD:refs/heads/broken'#10) +
+    PktLine(ShaOld + ' refs/tags/v9.0.0'#10) + '00ff' + ShaNew);
+  FClient.AddBody('https://example.com/lib/info/refs?service=git-upload-pack', '0000');
+  FRunner.AddProgram('git');
+  FRunner.QueueOutput(0, 'ref: refs/heads/main'#9'HEAD'#10 + ShaMain + #9'HEAD'#10 +
+    ShaNew + #9'refs/tags/v2.0.0'#10, '');
+  Info := InspectGitRepository('https://example.com/lib');
+  AssertEquals('git was asked', 1, Length(FRunner.Requests));
+  AssertEquals('main', Info.DefaultBranch);
+  AssertEquals('2.0.0', FormatSemVer(Info.LatestSemVer));
+  for I := 0 to High(Info.Refs) do
+    AssertFalse('no ref of the broken answer: ' + Info.Refs[I].RefName, Pos('v9.0.0', Info.Refs[I].RefName) > 0);
 end;
 
 procedure TGitInspectionTests.TestGitErrorForOtherUrls;
