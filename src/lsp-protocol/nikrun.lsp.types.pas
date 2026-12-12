@@ -86,6 +86,12 @@ type
     ldsHint        = 4
   );
 
+  TLspDiagnosticTag = (
+    ldtUnnecessary = 1,
+    ldtDeprecated  = 2
+  );
+  TLspDiagnosticTagSet = set of TLspDiagnosticTag;
+
   TLspDiagnostic = record
     Range: TLspRange;
     Severity: TLspDiagnosticSeverity;
@@ -94,6 +100,7 @@ type
     StrCode: string;
     Source: string;
     Message: string;
+    Tags: TLspDiagnosticTagSet;
   end;
   TLspDiagnosticArray = array of TLspDiagnostic;
 
@@ -247,6 +254,34 @@ type
   end;
   TLspWorkspaceFolderArray = array of TLspWorkspaceFolder;
 
+  TLspUIntArray = array of Cardinal;
+
+  TLspSemanticTokensLegend = record
+    TokenTypes: TLspStringArray;
+    TokenModifiers: TLspStringArray;
+  end;
+
+  TLspSemanticTokensOptions = record
+    Enabled: Boolean;
+    Legend: TLspSemanticTokensLegend;
+    Full: Boolean;
+    Range: Boolean;
+  end;
+
+  TLspSemanticToken = record
+    Line: Integer;
+    StartChar: Integer;
+    Length: Integer;
+    TokenType: Integer;
+    TokenModifiers: Cardinal;
+  end;
+  TLspSemanticTokenArray = array of TLspSemanticToken;
+
+  TLspSemanticTokens = record
+    ResultId: string;
+    Data: TLspUIntArray;
+  end;
+
   TLspServerCapabilities = record
     ServerName: string;
     ServerVersion: string;
@@ -264,6 +299,7 @@ type
     CompletionTriggerChars: TLspStringArray;
     SignatureHelpProvider: Boolean;
     SignatureTriggerChars: TLspStringArray;
+    SemanticTokens: TLspSemanticTokensOptions;
     class function DefaultCapabilities(const AServerName, AServerVersion: string): TLspServerCapabilities; static;
   end;
 
@@ -276,6 +312,7 @@ type
     WorkspaceFolders: TLspWorkspaceFolderArray;
     Trace: string;
     InitializationOptionsJson: string;
+    SemanticTokensRefreshSupport: Boolean;
   end;
 
   TLspFileChangeType = (
@@ -315,6 +352,8 @@ function CompletionListToJson(const AList: TLspCompletionList): TJSONObject;
 
 function HoverToJson(const AHover: TLspHover): TJSONData;
 function SignatureHelpToJson(const AHelp: TLspSignatureHelp): TJSONData;
+function SemanticTokensLegendToJson(const Legend: TLspSemanticTokensLegend): TJSONObject;
+function SemanticTokensToJson(const Tokens: TLspSemanticTokens): TJSONObject;
 
 function CapabilitiesToInitializeResultJson(const ACaps: TLspServerCapabilities): TJSONObject;
 function JsonToInitializeParams(AObj: TJSONObject): TLspInitializeParams;
@@ -473,6 +512,8 @@ begin
 end;
 
 function DiagnosticToJson(const ADiag: TLspDiagnostic): TJSONObject;
+var
+  TagsArr: TJSONArray;
 begin
   Result := TJSONObject.Create;
   Result.Add('range', RangeToJson(ADiag.Range));
@@ -488,6 +529,15 @@ begin
   if ADiag.Source <> '' then
     Result.Add('source', ADiag.Source);
   Result.Add('message', ADiag.Message);
+  if ADiag.Tags <> [] then
+  begin
+    TagsArr := TJSONArray.Create;
+    if ldtUnnecessary in ADiag.Tags then
+      TagsArr.Add(Ord(ldtUnnecessary));
+    if ldtDeprecated in ADiag.Tags then
+      TagsArr.Add(Ord(ldtDeprecated));
+    Result.Add('tags', TagsArr);
+  end;
 end;
 
 function DiagnosticsToJson(const ADiags: TLspDiagnosticArray): TJSONArray;
@@ -660,9 +710,30 @@ begin
     Result.Add(AItems[I]);
 end;
 
+function SemanticTokensLegendToJson(const Legend: TLspSemanticTokensLegend): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('tokenTypes', StringArrayToJson(Legend.TokenTypes));
+  Result.Add('tokenModifiers', StringArrayToJson(Legend.TokenModifiers));
+end;
+
+function SemanticTokensToJson(const Tokens: TLspSemanticTokens): TJSONObject;
+var
+  DataArr: TJSONArray;
+  I: Integer;
+begin
+  Result := TJSONObject.Create;
+  if Tokens.ResultId <> '' then
+    Result.Add('resultId', Tokens.ResultId);
+  DataArr := TJSONArray.Create;
+  for I := 0 to High(Tokens.Data) do
+    DataArr.Add(Int64(Tokens.Data[I]));
+  Result.Add('data', DataArr);
+end;
+
 function CapabilitiesToInitializeResultJson(const ACaps: TLspServerCapabilities): TJSONObject;
 var
-  CapsObj, SyncObj, SaveObj, CompObj, SigObj, InfoObj: TJSONObject;
+  CapsObj, SyncObj, SaveObj, CompObj, SigObj, SemObj, InfoObj: TJSONObject;
 begin
   Result := TJSONObject.Create;
   CapsObj := TJSONObject.Create;
@@ -707,6 +778,17 @@ begin
     CapsObj.Add('signatureHelpProvider', SigObj);
   end;
 
+  if ACaps.SemanticTokens.Enabled then
+  begin
+    SemObj := TJSONObject.Create;
+    SemObj.Add('legend', SemanticTokensLegendToJson(ACaps.SemanticTokens.Legend));
+    if ACaps.SemanticTokens.Full then
+      SemObj.Add('full', True);
+    if ACaps.SemanticTokens.Range then
+      SemObj.Add('range', True);
+    CapsObj.Add('semanticTokensProvider', SemObj);
+  end;
+
   Result.Add('capabilities', CapsObj);
 
   if ACaps.ServerName <> '' then
@@ -722,7 +804,7 @@ end;
 function JsonToInitializeParams(AObj: TJSONObject): TLspInitializeParams;
 var
   PidData, InitOptData: TJSONData;
-  ClientObj, FolderObj: TJSONObject;
+  ClientObj, FolderObj, CapsObj, WorkspaceObj, SemTokObj: TJSONObject;
   FoldersArr: TJSONArray;
   I, OutIdx: Integer;
 begin
@@ -766,6 +848,11 @@ begin
   InitOptData := AObj.Find('initializationOptions');
   if (InitOptData <> nil) and (InitOptData.JSONType <> jtNull) then
     Result.InitializationOptionsJson := InitOptData.AsJSON;
+
+  CapsObj := JsonGetObj(AObj, 'capabilities');
+  WorkspaceObj := JsonGetObj(CapsObj, 'workspace');
+  SemTokObj := JsonGetObj(WorkspaceObj, 'semanticTokens');
+  Result.SemanticTokensRefreshSupport := JsonGetBool(SemTokObj, 'refreshSupport', False);
 end;
 
 function JsonToContentChanges(AArr: TJSONArray): TLspContentChangeArray;

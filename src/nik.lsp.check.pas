@@ -1055,6 +1055,18 @@ begin
   end;
 end;
 
+function DiagnosticTagsForFpcCode(Code: Integer): TLspDiagnosticTagSet;
+begin
+  case Code of
+    5043, 5066, 5075, 5076:
+      Result := [ldtDeprecated];
+    5023, 5024, 5025, 5026, 5027, 5028, 6018:
+      Result := [ldtUnnecessary];
+  else
+    Result := [];
+  end;
+end;
+
 function TNikAsyncCompilerCheck.CollectDiagnostics(ADocStore: TLspDocumentStore;
   IncludeCompiledFiles: Boolean): TNikFileDiagnosticsArray;
 var
@@ -1203,6 +1215,7 @@ begin
       end;
       LspD.Source := 'fpc';
       LspD.Message := D.Message;
+      LspD.Tags := DiagnosticTagsForFpcCode(D.Code);
 
       BucketIdx := FindOrAddBucket(DiagKey, DiagUri);
       SetLength(Buckets[BucketIdx].Diagnostics, Length(Buckets[BucketIdx].Diagnostics) + 1);
@@ -1520,7 +1533,7 @@ begin
             (A.Range.StartPos.Character = B.Range.StartPos.Character) and
             (A.Range.EndPos.Line = B.Range.EndPos.Line) and
             (A.Range.EndPos.Character = B.Range.EndPos.Character) and
-            (A.Severity = B.Severity) and (A.Message = B.Message);
+            (A.Severity = B.Severity) and (A.Message = B.Message) and (A.Tags = B.Tags);
 end;
 
 function MergeLspDiagnostics(const Shown, Added: TLspDiagnosticArray): TLspDiagnosticArray;

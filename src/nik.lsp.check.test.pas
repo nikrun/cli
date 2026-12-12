@@ -49,6 +49,7 @@ type
     procedure TestCompiledFilesWithoutDiagnosticsAreListedWhenAsked;
     procedure TestStoreKeepsFilesTheRunDidNotCompile;
     procedure TestStoreDropsChangedAndDeletedFiles;
+    procedure TestDiagnosticTagsForFpcCodes;
   end;
 
 implementation
@@ -819,6 +820,40 @@ begin
   finally
     Store.Free;
   end;
+end;
+
+procedure TLspCheckTests.TestDiagnosticTagsForFpcCodes;
+var
+  CompilerCheck: TNikAsyncCompilerCheck;
+  Batches: TNikFileDiagnosticsArray;
+  UnitPath: string;
+  Idx: Integer;
+begin
+  WriteProjectFile('src/u.pas',
+    'unit u;' + LineEnding +
+    'procedure P(UnusedParam: Integer);' + LineEnding);
+  UnitPath := ProjectPath('src/u.pas');
+  CompilerCheck := CheckPrinting(
+    UnitPath + '(2,1) Warning: (5043) Symbol "OldSym" is deprecated' + LineEnding +
+    UnitPath + '(2,1) Warning: (5066) Symbol "OldMsg" is deprecated: "use new"' + LineEnding +
+    UnitPath + '(2,13) Hint: (5024) Parameter "UnusedParam" not used' + LineEnding +
+    UnitPath + '(1,6) Note: (5023) Unit "Classes" not used in u' + LineEnding +
+    UnitPath + '(2,1) Warning: (6018) Unreachable code' + LineEnding +
+    UnitPath + '(2,1) Error: (5000) Identifier not found "Missing"' + LineEnding);
+  try
+    Batches := CompilerCheck.CollectDiagnostics(nil);
+  finally
+    CompilerCheck.Free;
+  end;
+  Idx := FindBatch(Batches, UnitPath);
+  AssertTrue(Idx >= 0);
+  AssertEquals(6, Length(Batches[Idx].Diagnostics));
+  AssertTrue('5043 -> deprecated', Batches[Idx].Diagnostics[0].Tags = [ldtDeprecated]);
+  AssertTrue('5066 -> deprecated', Batches[Idx].Diagnostics[1].Tags = [ldtDeprecated]);
+  AssertTrue('5024 -> unnecessary', Batches[Idx].Diagnostics[2].Tags = [ldtUnnecessary]);
+  AssertTrue('5023 -> unnecessary', Batches[Idx].Diagnostics[3].Tags = [ldtUnnecessary]);
+  AssertTrue('6018 -> unnecessary', Batches[Idx].Diagnostics[4].Tags = [ldtUnnecessary]);
+  AssertTrue('5000 -> no tags', Batches[Idx].Diagnostics[5].Tags = []);
 end;
 
 initialization

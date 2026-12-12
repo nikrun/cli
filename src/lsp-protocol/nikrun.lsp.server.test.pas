@@ -18,12 +18,18 @@ type
     procedure TestCompletionItemTextEditCodec;
   end;
 
+  TSemanticTokensServerTests = class(TTestCase)
+  published
+    procedure TestSemanticTokensRequestAndRefresh;
+  end;
+
 implementation
 
 uses
   SysUtils, Classes, fpjson, jsonparser,
   nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.utf16, nikrun.lsp.transport,
-  nikrun.lsp.jsonrpc, nikrun.lsp.documents, nikrun.lsp.server;
+  nikrun.lsp.jsonrpc, nikrun.lsp.documents, nikrun.lsp.server,
+  nikrun.lsp.semantictokens;
 
 procedure Chk(ACondition: Boolean; const AMessage: string);
 begin
@@ -360,6 +366,186 @@ begin
   end;
 end;
 
+type
+  TMockSemanticServer = class(TLspServer)
+  public
+    EmitRefreshOnDidOpen: Boolean;
+    LastRefreshId: TLspId;
+  protected
+    procedure ConfigureCapabilities(const AParams: TLspInitializeParams;
+      var ACaps: TLspServerCapabilities); override;
+    procedure DoDidOpen(ADoc: TLspDocument); override;
+    function DoSemanticTokensFull(const Uri: string; Doc: TLspDocument): TLspSemanticTokens; override;
+  end;
+
+procedure TMockSemanticServer.ConfigureCapabilities(const AParams: TLspInitializeParams;
+  var ACaps: TLspServerCapabilities);
+begin
+  ACaps.ServerName := 'mock-semantic-lsp';
+  ACaps.ServerVersion := '0.1.0';
+  ACaps.SemanticTokens.Enabled := True;
+  ACaps.SemanticTokens.Full := True;
+  ACaps.SemanticTokens.Legend.TokenTypes := TLspStringArray.Create('keyword', 'type');
+  ACaps.SemanticTokens.Legend.TokenModifiers := TLspStringArray.Create('declaration');
+end;
+
+procedure TMockSemanticServer.DoDidOpen(ADoc: TLspDocument);
+begin
+  if EmitRefreshOnDidOpen then
+    LastRefreshId := SendSemanticTokensRefresh
+  else
+    LastRefreshId := TLspId.NullId;
+end;
+
+function TMockSemanticServer.DoSemanticTokensFull(const Uri: string;
+  Doc: TLspDocument): TLspSemanticTokens;
+var
+  Builder: TLspSemanticTokensBuilder;
+begin
+  Builder := Default(TLspSemanticTokensBuilder);
+  if Doc <> nil then
+    Builder.Add(0, 0, 4, 0, 1);
+  Result := Builder.Build('tok-1');
+end;
+
+procedure RunSemanticServerTranscript(RefreshSupport: Boolean; out RefreshReqId: TLspId);
+var
+  InStream, OutStream: TMemoryStream;
+  Writer, Reader: TLspStreamTransport;
+  Server: TMockSemanticServer;
+  FramePayload, RefreshJson: string;
+  Parsed: TJSONData;
+  Obj, ResObj, CapsObj, SemObj, ErrObj: TJSONObject;
+  DataArr: TJSONArray;
+begin
+  RefreshReqId := TLspId.NullId;
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    try
+      if RefreshSupport then
+        RefreshJson := 'true'
+      else
+        RefreshJson := 'false';
+
+      Writer.WriteMessage(
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{' +
+        '"processId":1,"rootUri":"file:///c:/proj",' +
+        '"capabilities":{"workspace":{"semanticTokens":{"refreshSupport":' + RefreshJson + '}}}}}'
+      );
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
+      Writer.WriteMessage(
+        '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{' +
+        '"uri":"file:///c:/proj/demo.pas","languageId":"objectpascal","version":1,' +
+        '"text":"unit Demo;"}}}'
+      );
+      Writer.WriteMessage(
+        '{"jsonrpc":"2.0","id":2,"method":"textDocument/semanticTokens/full",' +
+        '"params":{"textDocument":{"uri":"file:///c:/proj/demo.pas"}}}'
+      );
+      Writer.WriteMessage(
+        '{"jsonrpc":"2.0","id":3,"method":"textDocument/semanticTokens/full","params":{}}'
+      );
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":4,"method":"shutdown"}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"exit"}');
+    finally
+      Writer.Free;
+    end;
+
+    InStream.Position := 0;
+    Server := TMockSemanticServer.Create(TLspStreamTransport.Create(InStream, OutStream, False), True);
+    try
+      Server.EmitRefreshOnDidOpen := True;
+      ChkEqInt(Server.Run, 0, 'Semantic server clean exit');
+      RefreshReqId := Server.LastRefreshId;
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    try
+      // Frame 1: initialize result with semanticTokensProvider
+      Chk(Reader.ReadMessage(FramePayload), 'Read semantic frame 1');
+      Parsed := GetJSON(FramePayload);
+      try
+        Obj := TJSONObject(Parsed);
+        ResObj := JsonGetObj(Obj, 'result');
+        CapsObj := JsonGetObj(ResObj, 'capabilities');
+        SemObj := JsonGetObj(CapsObj, 'semanticTokensProvider');
+        Chk(SemObj <> nil, 'semanticTokensProvider advertised');
+        Chk(JsonGetBool(SemObj, 'full'), 'semanticTokensProvider.full is true');
+        ChkEqInt(JsonGetArr(JsonGetObj(SemObj, 'legend'), 'tokenTypes').Count, 2, 'legend tokenTypes count');
+      finally
+        Parsed.Free;
+      end;
+
+      // Frame 2 (only when RefreshSupport = True): workspace/semanticTokens/refresh
+      if RefreshSupport then
+      begin
+        Chk(Reader.ReadMessage(FramePayload), 'Read refresh request frame');
+        Parsed := GetJSON(FramePayload);
+        try
+          Obj := TJSONObject(Parsed);
+          ChkEqStr(JsonGetStr(Obj, 'method'), 'workspace/semanticTokens/refresh', 'refresh method');
+          Chk(Obj.Find('params') = nil, 'refresh omits params');
+        finally
+          Parsed.Free;
+        end;
+      end;
+
+      // Frame 3 (or 2): semanticTokens/full response for id=2
+      Chk(Reader.ReadMessage(FramePayload), 'Read semanticTokens/full frame');
+      Parsed := GetJSON(FramePayload);
+      try
+        Obj := TJSONObject(Parsed);
+        ResObj := JsonGetObj(Obj, 'result');
+        ChkEqStr(JsonGetStr(ResObj, 'resultId'), 'tok-1', 'resultId matches');
+        DataArr := JsonGetArr(ResObj, 'data');
+        Chk(DataArr <> nil, 'data array present');
+        ChkEqInt(DataArr.Count, 5, '1 token = 5 ints');
+        ChkEqInt(DataArr.Integers[2], 4, 'token length = 4');
+        ChkEqInt(DataArr.Integers[4], 1, 'token modifiers = 1');
+      finally
+        Parsed.Free;
+      end;
+
+      // Frame 4 (or 3): invalid params for missing textDocument.uri (id=3)
+      Chk(Reader.ReadMessage(FramePayload), 'Read invalid params frame');
+      Parsed := GetJSON(FramePayload);
+      try
+        Obj := TJSONObject(Parsed);
+        ErrObj := JsonGetObj(Obj, 'error');
+        Chk(ErrObj <> nil, 'error returned for missing textDocument.uri');
+        ChkEqInt(JsonGetInt(ErrObj, 'code'), LSP_ERR_INVALID_PARAMS, 'INVALID_PARAMS code');
+      finally
+        Parsed.Free;
+      end;
+
+      // Shutdown response (id=4)
+      Chk(Reader.ReadMessage(FramePayload), 'Read shutdown frame');
+      Chk(not Reader.ReadMessage(FramePayload), 'No trailing semantic frames');
+    finally
+      Reader.Free;
+    end;
+  finally
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
+procedure TSemanticTokensServerTests.TestSemanticTokensRequestAndRefresh;
+var
+  RefreshId: TLspId;
+begin
+  RunSemanticServerTranscript(True, RefreshId);
+  Chk(not RefreshId.IsEmpty, 'Refresh request sent when client supports refreshSupport');
+
+  RunSemanticServerTranscript(False, RefreshId);
+  Chk(RefreshId.IsEmpty, 'Refresh request suppressed when client lacks refreshSupport');
+end;
+
 initialization
-  RegisterTests([TServerLifecycleTests, TCompletionCodecTests]);
+  RegisterTests([TServerLifecycleTests, TCompletionCodecTests, TSemanticTokensServerTests]);
 end.

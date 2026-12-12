@@ -30,10 +30,80 @@ type
     Symbols: TPasWorkspaceSymbolArray;
   end;
 
+  TPasInterfaceSymbolKind = (
+    piskType,
+    piskClass,
+    piskInterface,
+    piskStruct,
+    piskEnum,
+    piskEnumMember,
+    piskConstant,
+    piskVariable,
+    piskField,
+    piskProperty,
+    piskFunction,
+    piskMethod
+  );
+
+  TPasInterfaceSymbol = record
+    NameLower: string;
+    Kind: TPasInterfaceSymbolKind;
+    TypeNameLower: string;
+    IsReadOnly: Boolean;
+    IsStatic: Boolean;
+    IsDeprecated: Boolean;
+  end;
+
+  { O(1) lowercased symbol table backed by TFPHashList (using PtrUInt 1-based indices). }
+  TPasInterfaceSymbolTable = class
+  private
+    FHash: TFPHashList;
+    FItems: array of TPasInterfaceSymbol;
+    FCount: Integer;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure AddOrKeep(const Sym: TPasInterfaceSymbol);
+    function Find(const NameLower: string; out Sym: TPasInterfaceSymbol): Boolean;
+  end;
+
+  TPasInterfaceType = class
+  private
+    FMembers: TPasInterfaceSymbolTable;
+  public
+    NameLower: string;
+    ParentNameLower: string;
+    Kind: TPasInterfaceSymbolKind;
+    constructor Create(const TypeNameLower: string; TypeKind: TPasInterfaceSymbolKind);
+    destructor Destroy; override;
+    procedure AddMember(const Sym: TPasInterfaceSymbol);
+    function FindMember(const MemberLower: string; out Sym: TPasInterfaceSymbol): Boolean;
+  end;
+
+  TPasInterfaceUnit = class
+  private
+    FTopSymbols: TPasInterfaceSymbolTable;
+    FTypes: TFPList;      // Owns TPasInterfaceType
+    FTypeHash: TFPHashList;
+  public
+    ModuleNameLower: string;
+    FilePath: string;
+    constructor Create(const ModLower, Path: string);
+    destructor Destroy; override;
+    procedure AddTopSymbol(const Sym: TPasInterfaceSymbol);
+    function FindOrCreateType(const TypeNameLower: string; TypeKind: TPasInterfaceSymbolKind): TPasInterfaceType;
+    function FindTopSymbol(const NameLower: string; out Sym: TPasInterfaceSymbol): Boolean;
+    function FindType(const TypeNameLower: string): TPasInterfaceType;
+  end;
+
   TNikSymbolIndex = class
   private
     FFiles: TFPList;           // Owns TPasIndexedFile (workspace symbol & uses cache)
-    FFileKeyHash: TFPHashList; // O(1) NormalizedKey -> Pointer(PtrInt(FileIndex + 1))
+    FFileKeyHash: TFPHashList; // O(1) NormalizedKey -> Pointer(PtrUInt(FileIndex + 1))
+    FFileModuleHash: TFPHashList;        // O(1) ModuleNameLower -> TPasIndexedFile
+    FInterfaceUnits: TFPList;            // Owns TPasInterfaceUnit (on-demand interface cache)
+    FInterfaceUnitHash: TFPHashList;     // O(1) ModuleNameLower -> TPasInterfaceUnit
+    FMissingInterfaceUnits: TFPHashList; // Negative cache for unresolvable units
 
     procedure EnsureCodeToolsBaseInitialized;
     procedure HandleCodeCacheDecodeLoaded(ACode: TObject; const AFilename: string;
@@ -41,6 +111,9 @@ type
     procedure ApplyWorkspaceDefineTemplates(const ADirs, AUnitPaths, AIncludePaths,
       ADefines, AUndefines: array of string);
     function FindIndexedByKey(const ANormalizedKey: string): Integer;
+    procedure RebuildFileModuleHash;
+    procedure InvalidateInterfaceUnit(const ModuleNameLower: string);
+    procedure InvalidateAllInterfaceUnits;
     procedure StoreIndexedFile(AParsed: TPasIndexedFile);
     procedure RemoveIndexedByKey(const ANormalizedKey: string);
     procedure IndexProjectDirectories(const AProjectUnitDirs: array of string);
@@ -58,6 +131,11 @@ type
     function RefreshDiskFile(const AFilePath: string): TPasIndexedFile;
 
     function FindFileByUri(const AUri: string): TPasIndexedFile;
+    function FindFileByModuleName(const ModuleNameLower: string): TPasIndexedFile;
+    { Resolves UnitName from FromFilePath (workspace files, dependencies, or FPC SDK), parses its
+      interface section only (including $I include files), and caches it in RAM for O(1) lookups. }
+    function ResolveInterfaceUnit(const FromFilePath, TargetUnitName: string): TPasInterfaceUnit;
+    procedure EnsureCodeToolsReady;
     function DoesFileUseUnit(const AUri, AFilePath, AUnitNameLower: string): Boolean;
 
     function BuildDocumentSymbols(const AUri, AFilePath: string): TLspDocumentSymbolArray;
@@ -99,6 +177,11 @@ function CleanCommentBody(const RawComment: string): string;
   URL/email autolinks so placeholders like <sdkId> or generics like TArray<string> are not
   stripped by Markdown HTML sanitizers. }
 function EscapeHtmlTagsInMarkdown(const Markdown: string): string;
+
+{ Extracts the simple lowercased type identifier from a Pascal type declaration string (stripping
+  parameter modifiers, generic specialization arguments, and unit qualifiers), or '' for anonymous
+  inline types such as arrays, records, or procedural types. }
+function ExtractSimpleTypeNameLower(const RawType: string): string;
 
 implementation
 
@@ -208,6 +291,403 @@ begin
     ((ACh >= 'a') and (ACh <= 'z')) or
     ((ACh >= '0') and (ACh <= '9')) or
     (ACh = '_');
+end;
+
+function IsIdentStartByte(Ch: Char): Boolean; inline;
+begin
+  Result :=
+    ((Ch >= 'A') and (Ch <= 'Z')) or
+    ((Ch >= 'a') and (Ch <= 'z')) or
+    (Ch = '_');
+end;
+
+function ExtractSimpleTypeNameLower(const RawType: string): string;
+var
+  S, LowerPrefix: string;
+  P, Len, StartIdx, EndIdx: Integer;
+begin
+  Result := '';
+  S := Trim(RawType);
+  if (Length(S) > 0) and (S[1] = ':') then
+    S := Trim(Copy(S, 2, MaxInt));
+  if S = '' then
+    Exit;
+
+  repeat
+    LowerPrefix := LowerCase(S);
+    if Pos('constref ', LowerPrefix) = 1 then
+      S := Trim(Copy(S, 10, MaxInt))
+    else if Pos('const ', LowerPrefix) = 1 then
+      S := Trim(Copy(S, 7, MaxInt))
+    else if Pos('var ', LowerPrefix) = 1 then
+      S := Trim(Copy(S, 5, MaxInt))
+    else if Pos('out ', LowerPrefix) = 1 then
+      S := Trim(Copy(S, 5, MaxInt))
+    else if Pos('specialize ', LowerPrefix) = 1 then
+      S := Trim(Copy(S, 12, MaxInt))
+    else
+      Break;
+  until S = '';
+
+  if S = '' then
+    Exit;
+
+  LowerPrefix := LowerCase(S);
+  if (Pos('array', LowerPrefix) = 1) or
+     (Pos('set ', LowerPrefix) = 1) or
+     (Pos('record', LowerPrefix) = 1) or
+     (Pos('procedure', LowerPrefix) = 1) or
+     (Pos('function', LowerPrefix) = 1) or
+     (Pos('class of ', LowerPrefix) = 1) or
+     (Pos('file ', LowerPrefix) = 1) then
+    Exit;
+
+  P := Pos('<', S);
+  if P > 0 then
+    S := Trim(Copy(S, 1, P - 1));
+  P := Pos('[', S);
+  if P > 0 then
+    S := Trim(Copy(S, 1, P - 1));
+
+  Len := Length(S);
+  if Len = 0 then
+    Exit;
+  EndIdx := Len;
+  while (EndIdx >= 1) and not IsIdentByte(S[EndIdx]) do
+    Dec(EndIdx);
+  if EndIdx < 1 then
+    Exit;
+  StartIdx := EndIdx;
+  while (StartIdx > 1) and IsIdentByte(S[StartIdx - 1]) do
+    Dec(StartIdx);
+  if not IsIdentStartByte(S[StartIdx]) then
+    Exit;
+  Result := LowerCase(Copy(S, StartIdx, EndIdx - StartIdx + 1));
+end;
+
+function ToolPropertyIsReadOnly(Tool: TCodeTool; PropNode: TCodeTreeNode): Boolean;
+var
+  HasRead, HasWrite: Boolean;
+begin
+  HasRead := False;
+  HasWrite := False;
+  if (Tool = nil) or (PropNode = nil) then
+    Exit(False);
+  Tool.MoveCursorToNodeStart(PropNode);
+  Tool.ReadNextAtom;
+  while (Tool.CurPos.StartPos > 0) and (Tool.CurPos.StartPos < PropNode.EndPos) do
+  begin
+    if Tool.UpAtomIs('READ') then
+      HasRead := True
+    else if Tool.UpAtomIs('WRITE') then
+      HasWrite := True;
+    Tool.ReadNextAtom;
+  end;
+  Result := HasRead and (not HasWrite);
+end;
+
+function ToolNodeHasDeprecatedHint(Tool: TCodeTool; Node: TCodeTreeNode): Boolean;
+var
+  Child, HintNode: TCodeTreeNode;
+begin
+  Result := False;
+  if (Tool = nil) or (Node = nil) then
+    Exit;
+  if phmDeprecated in Tool.GetHintModifiers(Node) then
+    Exit(True);
+
+  Child := Node.FirstChild;
+  while Child <> nil do
+  begin
+    if Child.Desc = ctnHintModifier then
+    begin
+      Tool.MoveCursorToNodeStart(Child);
+      Tool.ReadNextAtom;
+      if Tool.UpAtomIs('DEPRECATED') then
+        Exit(True);
+    end
+    else if (Child.LastChild <> nil) and (Child.LastChild.Desc = ctnHintModifier) then
+    begin
+      HintNode := Child.LastChild;
+      while (HintNode <> nil) and (HintNode.Desc = ctnHintModifier) do
+      begin
+        Tool.MoveCursorToNodeStart(HintNode);
+        Tool.ReadNextAtom;
+        if Tool.UpAtomIs('DEPRECATED') then
+          Exit(True);
+        HintNode := HintNode.PriorBrother;
+      end;
+    end;
+    Child := Child.NextBrother;
+  end;
+
+  if (Node.LastChild <> nil) and (Node.LastChild.EndPos > 0) and (Node.LastChild.EndPos < Node.EndPos) then
+  begin
+    Tool.MoveCursorToCleanPos(Node.LastChild.EndPos);
+    Tool.ReadNextAtom;
+    while (Tool.CurPos.StartPos > 0) and (Tool.CurPos.StartPos < Node.EndPos) do
+    begin
+      if Tool.UpAtomIs('DEPRECATED') then
+        Exit(True);
+      Tool.ReadNextAtom;
+    end;
+  end;
+end;
+
+function ToolProcIsClassMethod(Tool: TCodeTool; ProcNode: TCodeTreeNode): Boolean;
+begin
+  Result := False;
+  if (Tool = nil) or (ProcNode = nil) or (ProcNode.Desc <> ctnProcedure) then
+    Exit;
+  Tool.MoveCursorToNodeStart(ProcNode);
+  Tool.ReadNextAtom;
+  if Tool.UpAtomIs('CLASS') then
+    Exit(True);
+  Result := Tool.NodeIsClassMethod(ProcNode);
+end;
+
+function ToolFindClassHeritageNameLower(Tool: TCodeTool; StructNode: TCodeTreeNode): string;
+var
+  Child: TCodeTreeNode;
+begin
+  Result := '';
+  if (Tool = nil) or (StructNode = nil) then
+    Exit;
+  Child := StructNode.FirstChild;
+  while Child <> nil do
+  begin
+    if Child.Desc = ctnClassInheritance then
+    begin
+      Tool.MoveCursorToNodeStart(Child);
+      Tool.ReadNextAtom;
+      if Tool.AtomIsChar('(') then
+        Tool.ReadNextAtom;
+      if Tool.AtomIsIdentifier then
+        Result := LowerCase(Tool.GetAtom);
+      Exit;
+    end;
+    Child := Child.NextBrother;
+  end;
+end;
+
+procedure ExtractInterfaceUnitFromBuffer(Buf: TCodeBuffer; UnitInfo: TPasInterfaceUnit);
+var
+  Tool: TCodeTool;
+
+  procedure WalkNodes(FirstNode: TCodeTreeNode; EnclosingType: TPasInterfaceType;
+    InClassVar: Boolean); forward;
+
+  procedure HandleTypeNode(TypeDefNode: TCodeTreeNode; EnclosingType: TPasInterfaceType);
+  var
+    TypeNameLower, EnumNameLower: string;
+    SubNode, MemberChild: TCodeTreeNode;
+    SymKind: TPasInterfaceSymbolKind;
+    Sym: TPasInterfaceSymbol;
+    TypeObj: TPasInterfaceType;
+  begin
+    TypeNameLower := LowerCase(Trim(Tool.ExtractDefinitionName(TypeDefNode)));
+    if TypeNameLower = '' then
+      Exit;
+
+    SubNode := TypeDefNode.FirstChild;
+    while (SubNode <> nil) and
+          (SubNode.Desc in [ctnGenericName, ctnGenericParams, ctnAttribute]) do
+      SubNode := SubNode.NextBrother;
+
+    SymKind := piskType;
+    if SubNode <> nil then
+    begin
+      case SubNode.Desc of
+        ctnRecordType, ctnRecordHelper:
+          SymKind := piskStruct;
+        ctnClassInterface, ctnDispinterface, ctnObjCProtocol:
+          SymKind := piskInterface;
+        ctnClass, ctnObject, ctnObjCClass, ctnCPPClass, ctnClassHelper, ctnTypeHelper:
+          SymKind := piskClass;
+        ctnEnumerationType:
+          SymKind := piskEnum;
+      else
+        SymKind := piskType;
+      end;
+    end;
+
+    Sym := Default(TPasInterfaceSymbol);
+    Sym.NameLower := TypeNameLower;
+    Sym.Kind := SymKind;
+    Sym.TypeNameLower := TypeNameLower;
+    Sym.IsDeprecated := ToolNodeHasDeprecatedHint(Tool, TypeDefNode);
+
+    if EnclosingType <> nil then
+      EnclosingType.AddMember(Sym)
+    else
+      UnitInfo.AddTopSymbol(Sym);
+
+    if SubNode = nil then
+      Exit;
+
+    case SubNode.Desc of
+      ctnClass, ctnObject, ctnObjCClass, ctnCPPClass,
+      ctnClassHelper, ctnRecordHelper, ctnTypeHelper,
+      ctnRecordType, ctnClassInterface, ctnDispinterface, ctnObjCProtocol:
+        begin
+          TypeObj := UnitInfo.FindOrCreateType(TypeNameLower, SymKind);
+          if (SubNode.SubDesc and ctnsForwardDeclaration) <> 0 then
+            Exit;
+          if (TypeObj <> nil) and (TypeObj.ParentNameLower = '') then
+            TypeObj.ParentNameLower := ToolFindClassHeritageNameLower(Tool, SubNode);
+          WalkNodes(SubNode.FirstChild, TypeObj, False);
+        end;
+
+      ctnEnumerationType:
+        begin
+          TypeObj := UnitInfo.FindOrCreateType(TypeNameLower, piskEnum);
+          MemberChild := SubNode.FirstChild;
+          while MemberChild <> nil do
+          begin
+            if MemberChild.Desc = ctnEnumIdentifier then
+            begin
+              EnumNameLower := LowerCase(GetIdentifier(@Tool.Src[MemberChild.StartPos]));
+              if EnumNameLower <> '' then
+              begin
+                Sym := Default(TPasInterfaceSymbol);
+                Sym.NameLower := EnumNameLower;
+                Sym.Kind := piskEnumMember;
+                Sym.TypeNameLower := TypeNameLower;
+                Sym.IsReadOnly := True;
+                if TypeObj <> nil then
+                  TypeObj.AddMember(Sym);
+                UnitInfo.AddTopSymbol(Sym);
+              end;
+            end;
+            MemberChild := MemberChild.NextBrother;
+          end;
+        end;
+    else
+      // Alias / subrange / pointer / set / proc type already registered
+    end;
+  end;
+
+  procedure WalkNodes(FirstNode: TCodeTreeNode; EnclosingType: TPasInterfaceType;
+    InClassVar: Boolean);
+  var
+    Node: TCodeTreeNode;
+    Sym: TPasInterfaceSymbol;
+    NameLower, RetLower: string;
+  begin
+    Node := FirstNode;
+    while Node <> nil do
+    begin
+      case Node.Desc of
+        ctnProgram, ctnUnit, ctnLibrary, ctnPackage, ctnInterface,
+        ctnTypeSection, ctnVarSection, ctnConstSection, ctnResStrSection,
+        ctnPropertySection,
+        ctnClassPrivate, ctnClassProtected, ctnClassPublic, ctnClassPublished,
+        ctnClassRequired, ctnClassOptional,
+        ctnRecordCase, ctnRecordVariant:
+          WalkNodes(Node.FirstChild, EnclosingType, False);
+
+        ctnClassClassVar:
+          WalkNodes(Node.FirstChild, EnclosingType, True);
+
+        ctnTypeDefinition, ctnGenericType:
+          HandleTypeNode(Node, EnclosingType);
+
+        ctnProperty, ctnGlobalProperty:
+          begin
+            NameLower := LowerCase(Trim(Tool.ExtractPropName(Node, False)));
+            if NameLower <> '' then
+            begin
+              Sym := Default(TPasInterfaceSymbol);
+              Sym.NameLower := NameLower;
+              Sym.Kind := piskProperty;
+              Sym.TypeNameLower := ExtractSimpleTypeNameLower(Tool.ExtractPropType(Node, False, False));
+              Sym.IsReadOnly := ToolPropertyIsReadOnly(Tool, Node);
+              Sym.IsDeprecated := ToolNodeHasDeprecatedHint(Tool, Node);
+              if EnclosingType <> nil then
+                EnclosingType.AddMember(Sym)
+              else
+                UnitInfo.AddTopSymbol(Sym);
+            end;
+          end;
+
+        ctnVarDefinition:
+          begin
+            NameLower := LowerCase(Trim(Tool.ExtractDefinitionName(Node)));
+            if NameLower <> '' then
+            begin
+              Sym := Default(TPasInterfaceSymbol);
+              Sym.NameLower := NameLower;
+              if EnclosingType <> nil then
+                Sym.Kind := piskField
+              else
+                Sym.Kind := piskVariable;
+              Sym.TypeNameLower := ExtractSimpleTypeNameLower(Tool.ExtractDefinitionNodeType(Node));
+              Sym.IsStatic := InClassVar;
+              Sym.IsDeprecated := ToolNodeHasDeprecatedHint(Tool, Node);
+              if EnclosingType <> nil then
+                EnclosingType.AddMember(Sym)
+              else
+                UnitInfo.AddTopSymbol(Sym);
+            end;
+          end;
+
+        ctnConstDefinition:
+          begin
+            NameLower := LowerCase(Trim(Tool.ExtractDefinitionName(Node)));
+            if NameLower <> '' then
+            begin
+              Sym := Default(TPasInterfaceSymbol);
+              Sym.NameLower := NameLower;
+              Sym.Kind := piskConstant;
+              Sym.TypeNameLower := ExtractSimpleTypeNameLower(Tool.ExtractDefinitionNodeType(Node));
+              Sym.IsReadOnly := True;
+              Sym.IsStatic := (EnclosingType <> nil);
+              Sym.IsDeprecated := ToolNodeHasDeprecatedHint(Tool, Node);
+              if EnclosingType <> nil then
+                EnclosingType.AddMember(Sym)
+              else
+                UnitInfo.AddTopSymbol(Sym);
+            end;
+          end;
+
+        ctnProcedure:
+          begin
+            NameLower := LowerCase(Trim(Tool.ExtractProcName(Node, [phpWithoutClassName])));
+            if NameLower <> '' then
+            begin
+              Sym := Default(TPasInterfaceSymbol);
+              Sym.NameLower := NameLower;
+              if EnclosingType <> nil then
+                Sym.Kind := piskMethod
+              else
+                Sym.Kind := piskFunction;
+              RetLower := ExtractSimpleTypeNameLower(Tool.ExtractFuncResultType(Node, [phpWithoutSemicolon]));
+              if (RetLower = '') and (EnclosingType <> nil) and Tool.NodeIsConstructor(Node) then
+                RetLower := EnclosingType.NameLower;
+              Sym.TypeNameLower := RetLower;
+              Sym.IsStatic := ToolProcIsClassMethod(Tool, Node);
+              Sym.IsDeprecated := Tool.ProcNodeHasSpecifier(Node, psDeprecated);
+              if EnclosingType <> nil then
+                EnclosingType.AddMember(Sym)
+              else
+                UnitInfo.AddTopSymbol(Sym);
+            end;
+          end;
+      else
+        // Skip implementation, uses, attributes, statements
+      end;
+      Node := Node.NextBrother;
+    end;
+  end;
+
+begin
+  if (Buf = nil) or (UnitInfo = nil) then
+    Exit;
+  Tool := nil;
+  CodeToolBoss.Explore(Buf, Tool, False, True);
+  if (Tool = nil) or (Tool.Tree = nil) or (Tool.Tree.Root = nil) then
+    Exit;
+  WalkNodes(Tool.Tree.Root, nil, False);
 end;
 
 function IsPosBefore(const A, B: TLspPosition): Boolean; inline;
@@ -1603,6 +2083,155 @@ begin
   end;
 end;
 
+{ TPasInterfaceSymbolTable }
+
+constructor TPasInterfaceSymbolTable.Create;
+begin
+  inherited Create;
+  FHash := TFPHashList.Create;
+  FCount := 0;
+end;
+
+destructor TPasInterfaceSymbolTable.Destroy;
+begin
+  FreeAndNil(FHash);
+  FItems := nil;
+  inherited Destroy;
+end;
+
+procedure TPasInterfaceSymbolTable.AddOrKeep(const Sym: TPasInterfaceSymbol);
+var
+  RawPtr: Pointer;
+  Idx, Cap: Integer;
+begin
+  if Sym.NameLower = '' then
+    Exit;
+  RawPtr := FHash.Find(Sym.NameLower);
+  if RawPtr <> nil then
+  begin
+    Idx := Integer(PtrUInt(RawPtr) - 1);
+    if Idx >= 0 then
+      Exit;
+  end;
+
+  Cap := Length(FItems);
+  if FCount >= Cap then
+  begin
+    if Cap = 0 then
+      Cap := 16
+    else
+      Cap := Cap * 2;
+    SetLength(FItems, Cap);
+  end;
+  FItems[FCount] := Sym;
+  FHash.Add(Sym.NameLower, Pointer(PtrUInt(FCount + 1)));
+  Inc(FCount);
+end;
+
+function TPasInterfaceSymbolTable.Find(const NameLower: string; out Sym: TPasInterfaceSymbol): Boolean;
+var
+  RawPtr: Pointer;
+  Idx: Integer;
+begin
+  Sym := Default(TPasInterfaceSymbol);
+  if NameLower = '' then
+    Exit(False);
+  RawPtr := FHash.Find(NameLower);
+  if RawPtr = nil then
+    Exit(False);
+  Idx := Integer(PtrUInt(RawPtr) - 1);
+  if (Idx >= 0) and (Idx < FCount) then
+  begin
+    Sym := FItems[Idx];
+    Exit(True);
+  end;
+  Result := False;
+end;
+
+{ TPasInterfaceType }
+
+constructor TPasInterfaceType.Create(const TypeNameLower: string; TypeKind: TPasInterfaceSymbolKind);
+begin
+  inherited Create;
+  NameLower := TypeNameLower;
+  Kind := TypeKind;
+  FMembers := TPasInterfaceSymbolTable.Create;
+end;
+
+destructor TPasInterfaceType.Destroy;
+begin
+  FreeAndNil(FMembers);
+  inherited Destroy;
+end;
+
+procedure TPasInterfaceType.AddMember(const Sym: TPasInterfaceSymbol);
+begin
+  FMembers.AddOrKeep(Sym);
+end;
+
+function TPasInterfaceType.FindMember(const MemberLower: string; out Sym: TPasInterfaceSymbol): Boolean;
+begin
+  Result := FMembers.Find(MemberLower, Sym);
+end;
+
+{ TPasInterfaceUnit }
+
+constructor TPasInterfaceUnit.Create(const ModLower, Path: string);
+begin
+  inherited Create;
+  ModuleNameLower := ModLower;
+  FilePath := Path;
+  FTopSymbols := TPasInterfaceSymbolTable.Create;
+  FTypes := TFPList.Create;
+  FTypeHash := TFPHashList.Create;
+end;
+
+destructor TPasInterfaceUnit.Destroy;
+var
+  I: Integer;
+begin
+  for I := 0 to FTypes.Count - 1 do
+    TObject(FTypes[I]).Free;
+  FreeAndNil(FTypes);
+  FreeAndNil(FTypeHash);
+  FreeAndNil(FTopSymbols);
+  inherited Destroy;
+end;
+
+procedure TPasInterfaceUnit.AddTopSymbol(const Sym: TPasInterfaceSymbol);
+begin
+  FTopSymbols.AddOrKeep(Sym);
+end;
+
+function TPasInterfaceUnit.FindOrCreateType(const TypeNameLower: string;
+  TypeKind: TPasInterfaceSymbolKind): TPasInterfaceType;
+begin
+  if TypeNameLower = '' then
+    Exit(nil);
+  Result := TPasInterfaceType(FTypeHash.Find(TypeNameLower));
+  if Result = nil then
+  begin
+    Result := TPasInterfaceType.Create(TypeNameLower, TypeKind);
+    FTypes.Add(Result);
+    FTypeHash.Add(TypeNameLower, Result);
+  end
+  else if (Result.Kind = piskType) and (TypeKind <> piskType) then
+    Result.Kind := TypeKind;
+end;
+
+function TPasInterfaceUnit.FindTopSymbol(const NameLower: string; out Sym: TPasInterfaceSymbol): Boolean;
+begin
+  Result := FTopSymbols.Find(NameLower, Sym);
+end;
+
+function TPasInterfaceUnit.FindType(const TypeNameLower: string): TPasInterfaceType;
+begin
+  if TypeNameLower = '' then
+    Result := nil
+  else
+    Result := TPasInterfaceType(FTypeHash.Find(TypeNameLower));
+end;
+
 { TNikSymbolIndex }
 
 constructor TNikSymbolIndex.Create;
@@ -1611,6 +2240,10 @@ begin
   SilenceCodeToolsLogger;
   FFiles := TFPList.Create;
   FFileKeyHash := TFPHashList.Create;
+  FFileModuleHash := TFPHashList.Create;
+  FInterfaceUnits := TFPList.Create;
+  FInterfaceUnitHash := TFPHashList.Create;
+  FMissingInterfaceUnits := TFPHashList.Create;
 end;
 
 destructor TNikSymbolIndex.Destroy;
@@ -1618,6 +2251,10 @@ begin
   if (CodeToolBoss <> nil) and (CodeToolBoss.SourceCache <> nil) then
     CodeToolBoss.SourceCache.OnDecodeLoaded := nil;
   Clear;
+  FreeAndNil(FMissingInterfaceUnits);
+  FreeAndNil(FInterfaceUnitHash);
+  FreeAndNil(FInterfaceUnits);
+  FreeAndNil(FFileModuleHash);
   FreeAndNil(FFileKeyHash);
   FreeAndNil(FFiles);
   inherited Destroy;
@@ -1657,6 +2294,8 @@ begin
     TObject(FFiles[I]).Free;
   FFiles.Clear;
   FFileKeyHash.Clear;
+  FFileModuleHash.Clear;
+  InvalidateAllInterfaceUnits;
 end;
 
 procedure TNikSymbolIndex.ApplyWorkspaceDefineTemplates(const ADirs, AUnitPaths,
@@ -1933,34 +2572,102 @@ end;
 
 function TNikSymbolIndex.FindIndexedByKey(const ANormalizedKey: string): Integer;
 var
-  FoundIdx: PtrInt;
+  RawPtr: Pointer;
+  FoundIdx: PtrUInt;
 begin
   if ANormalizedKey = '' then
     Exit(-1);
-  FoundIdx := PtrInt(FFileKeyHash.Find(ANormalizedKey));
-  if (FoundIdx > 0) and (FoundIdx <= FFiles.Count) then
+  RawPtr := FFileKeyHash.Find(ANormalizedKey);
+  if RawPtr = nil then
+    Exit(-1);
+  FoundIdx := PtrUInt(RawPtr);
+  if (FoundIdx > 0) and (FoundIdx <= PtrUInt(FFiles.Count)) then
     Result := Integer(FoundIdx - 1)
   else
     Result := -1;
 end;
 
+procedure TNikSymbolIndex.RebuildFileModuleHash;
+var
+  I: Integer;
+  Item: TPasIndexedFile;
+begin
+  FFileModuleHash.Clear;
+  for I := 0 to FFiles.Count - 1 do
+  begin
+    Item := TPasIndexedFile(FFiles[I]);
+    if (Item <> nil) and (Item.ModuleNameLower <> '') and
+       (FFileModuleHash.Find(Item.ModuleNameLower) = nil) then
+      FFileModuleHash.Add(Item.ModuleNameLower, Item);
+  end;
+end;
+
+procedure TNikSymbolIndex.InvalidateAllInterfaceUnits;
+var
+  I: Integer;
+begin
+  for I := 0 to FInterfaceUnits.Count - 1 do
+    TObject(FInterfaceUnits[I]).Free;
+  FInterfaceUnits.Clear;
+  FInterfaceUnitHash.Clear;
+  FMissingInterfaceUnits.Clear;
+end;
+
+procedure TNikSymbolIndex.InvalidateInterfaceUnit(const ModuleNameLower: string);
+var
+  I: Integer;
+  Changed: Boolean;
+  Item: TPasInterfaceUnit;
+begin
+  if ModuleNameLower = '' then
+    Exit;
+  Changed := False;
+  for I := FInterfaceUnits.Count - 1 downto 0 do
+  begin
+    Item := TPasInterfaceUnit(FInterfaceUnits[I]);
+    if (Item <> nil) and (Item.ModuleNameLower = ModuleNameLower) then
+    begin
+      Item.Free;
+      FInterfaceUnits.Delete(I);
+      Changed := True;
+    end;
+  end;
+  if Changed then
+  begin
+    FInterfaceUnitHash.Clear;
+    for I := 0 to FInterfaceUnits.Count - 1 do
+    begin
+      Item := TPasInterfaceUnit(FInterfaceUnits[I]);
+      if (Item <> nil) and (Item.ModuleNameLower <> '') then
+        FInterfaceUnitHash.Add(Item.ModuleNameLower, Item);
+    end;
+  end;
+end;
+
 procedure TNikSymbolIndex.StoreIndexedFile(AParsed: TPasIndexedFile);
 var
   ExistingIdx: Integer;
+  OldMod: string;
 begin
   if AParsed = nil then
     Exit;
   ExistingIdx := FindIndexedByKey(AParsed.NormalizedKey);
   if ExistingIdx >= 0 then
   begin
+    OldMod := TPasIndexedFile(FFiles[ExistingIdx]).ModuleNameLower;
+    InvalidateInterfaceUnit(OldMod);
     TObject(FFiles[ExistingIdx]).Free;
     FFiles[ExistingIdx] := AParsed;
+    RebuildFileModuleHash;
   end
   else
   begin
     ExistingIdx := FFiles.Add(AParsed);
-    FFileKeyHash.Add(AParsed.NormalizedKey, Pointer(PtrInt(ExistingIdx + 1)));
+    FFileKeyHash.Add(AParsed.NormalizedKey, Pointer(PtrUInt(ExistingIdx + 1)));
+    if (AParsed.ModuleNameLower <> '') and (FFileModuleHash.Find(AParsed.ModuleNameLower) = nil) then
+      FFileModuleHash.Add(AParsed.ModuleNameLower, AParsed);
   end;
+  InvalidateInterfaceUnit(AParsed.ModuleNameLower);
 end;
 
 procedure TNikSymbolIndex.RemoveIndexedByKey(const ANormalizedKey: string);
@@ -1971,11 +2678,13 @@ begin
   if Idx < 0 then
     Exit;
 
+  InvalidateInterfaceUnit(TPasIndexedFile(FFiles[Idx]).ModuleNameLower);
   TObject(FFiles[Idx]).Free;
   FFiles.Delete(Idx);
   FFileKeyHash.Clear;
   for I := 0 to FFiles.Count - 1 do
-    FFileKeyHash.Add(TPasIndexedFile(FFiles[I]).NormalizedKey, Pointer(PtrInt(I + 1)));
+    FFileKeyHash.Add(TPasIndexedFile(FFiles[I]).NormalizedKey, Pointer(PtrUInt(I + 1)));
+  RebuildFileModuleHash;
 end;
 
 procedure TNikSymbolIndex.IndexProjectDirectories(const AProjectUnitDirs: array of string);
@@ -2068,6 +2777,9 @@ begin
   Result.UsedUnits       := UsedArr;
   Result.Symbols         := WsSyms;
   StoreIndexedFile(Result);
+  FMissingInterfaceUnits.Clear;
+  if SameText(ExtractFileExt(ExpPath), '.inc') then
+    InvalidateAllInterfaceUnits;
 end;
 
 procedure TNikSymbolIndex.CloseOpenDocument(const AUri, AFilePath: string);
@@ -2096,6 +2808,9 @@ begin
     if CodeToolBoss.DirectoryCachePool <> nil then
       CodeToolBoss.DirectoryCachePool.IncreaseFileTimeStamp;
   end;
+
+  if SameText(ExtractFileExt(ExpPath), '.inc') then
+    InvalidateAllInterfaceUnits;
 
   if FileExists(ExpPath) then
     RefreshDiskFile(ExpPath)
@@ -2142,6 +2857,9 @@ begin
   Result.UsedUnits       := UsedArr;
   Result.Symbols         := WsSyms;
   StoreIndexedFile(Result);
+  FMissingInterfaceUnits.Clear;
+  if SameText(ExtractFileExt(ExpPath), '.inc') then
+    InvalidateAllInterfaceUnits;
 end;
 
 function TNikSymbolIndex.FindFileByUri(const AUri: string): TPasIndexedFile;
@@ -2153,6 +2871,63 @@ begin
     Result := TPasIndexedFile(FFiles[Idx])
   else
     Result := nil;
+end;
+
+function TNikSymbolIndex.FindFileByModuleName(const ModuleNameLower: string): TPasIndexedFile;
+begin
+  if ModuleNameLower = '' then
+    Result := nil
+  else
+    Result := TPasIndexedFile(FFileModuleHash.Find(ModuleNameLower));
+end;
+
+function TNikSymbolIndex.ResolveInterfaceUnit(const FromFilePath, TargetUnitName: string): TPasInterfaceUnit;
+var
+  UnitLower, ExpFrom: string;
+  IdxFile: TPasIndexedFile;
+  FromBuf, UnitBuf: TCodeBuffer;
+begin
+  Result := nil;
+  UnitLower := LowerCase(Trim(TargetUnitName));
+  if UnitLower = '' then
+    Exit;
+
+  Result := TPasInterfaceUnit(FInterfaceUnitHash.Find(UnitLower));
+  if Result <> nil then
+    Exit;
+
+  if FMissingInterfaceUnits.Find(UnitLower) <> nil then
+    Exit(nil);
+
+  EnsureCodeToolsBaseInitialized;
+  UnitBuf := nil;
+  IdxFile := FindFileByModuleName(UnitLower);
+  if IdxFile <> nil then
+    UnitBuf := ObtainCodeBuffer(IdxFile.FilePath, True);
+
+  if (UnitBuf = nil) and (Trim(FromFilePath) <> '') then
+  begin
+    ExpFrom := ExpandFileName(NormalizeNativeSeparators(FromFilePath));
+    FromBuf := ObtainCodeBuffer(ExpFrom, True);
+    if FromBuf <> nil then
+      UnitBuf := CodeToolBoss.FindUnitSource(FromBuf, TargetUnitName, '');
+  end;
+
+  if (UnitBuf = nil) or UnitBuf.IsDeleted then
+  begin
+    FMissingInterfaceUnits.Add(UnitLower, Pointer(1));
+    Exit(nil);
+  end;
+
+  Result := TPasInterfaceUnit.Create(UnitLower, UnitBuf.Filename);
+  ExtractInterfaceUnitFromBuffer(UnitBuf, Result);
+  FInterfaceUnits.Add(Result);
+  FInterfaceUnitHash.Add(UnitLower, Result);
+end;
+
+procedure TNikSymbolIndex.EnsureCodeToolsReady;
+begin
+  EnsureCodeToolsBaseInitialized;
 end;
 
 function TNikSymbolIndex.DoesFileUseUnit(const AUri, AFilePath, AUnitNameLower: string): Boolean;

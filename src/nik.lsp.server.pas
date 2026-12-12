@@ -169,6 +169,7 @@ type
       const APos: TLspPosition; const ATriggerChar: string): TLspCompletionList; override;
     function DoSignatureHelp(const AUri: string; ADoc: TLspDocument;
       const APos: TLspPosition; const ATriggerChar: string): TLspSignatureHelp; override;
+    function DoSemanticTokensFull(const Uri: string; Doc: TLspDocument): TLspSemanticTokens; override;
   public
     constructor Create(ATransport: TLspTransport; const AManifestOverride, AProfileName: string;
       AOwnsTransport: Boolean = True);
@@ -210,6 +211,7 @@ type
       const TriggerChar: string): TLspCompletionList; virtual;
     function SignatureHelp(const Uri, FilePath: string; Doc: TLspDocument;
       const Position: TLspPosition): TLspSignatureHelp; virtual;
+    function SemanticTokensFull(const Uri, FilePath: string; Doc: TLspDocument): TLspSemanticTokens; virtual;
   end;
 
   TDocumentHandlerClass = class of TDocumentHandler;
@@ -268,6 +270,7 @@ type
       const TriggerChar: string): TLspCompletionList; override;
     function SignatureHelp(const Uri, FilePath: string; Doc: TLspDocument;
       const Position: TLspPosition): TLspSignatureHelp; override;
+    function SemanticTokensFull(const Uri, FilePath: string; Doc: TLspDocument): TLspSemanticTokens; override;
   end;
 
 const
@@ -286,7 +289,8 @@ implementation
 
 uses
   fpjson,
-  nik.process, nik.version, nik.manifest.types, nik.manifest.kind, nik.pkg.lock;
+  nik.process, nik.version, nik.manifest.types, nik.manifest.kind, nik.pkg.lock,
+  nik.lsp.semantic;
 
 { TNikDocDiagReport }
 
@@ -1084,6 +1088,10 @@ begin
   SetLength(ACaps.SignatureTriggerChars, 2);
   ACaps.SignatureTriggerChars[0] := '(';
   ACaps.SignatureTriggerChars[1] := ',';
+
+  ACaps.SemanticTokens.Enabled := True;
+  ACaps.SemanticTokens.Legend := PascalSemanticTokensLegend;
+  ACaps.SemanticTokens.Full := True;
 end;
 
 function TNikPascalLspServer.HandlerFor(const FilePath: string): TDocumentHandler;
@@ -1266,6 +1274,8 @@ begin
 
   if (DroppedUri <> '') and (Documents.FindDocument(DroppedUri) <> nil) then
     EnqueueValidation(DroppedUri, DroppedFilePath, True);
+
+  SendSemanticTokensRefresh;
 end;
 
 procedure TNikPascalLspServer.DoInitialized;
@@ -1683,6 +1693,15 @@ begin
   Result := HandlerFor(DocPath).SignatureHelp(AUri, DocPath, ADoc, APos);
 end;
 
+function TNikPascalLspServer.DoSemanticTokensFull(const Uri: string;
+  Doc: TLspDocument): TLspSemanticTokens;
+var
+  DocPath: string;
+begin
+  DocPath := ResolveDocFilePath(Uri, Doc);
+  Result := HandlerFor(DocPath).SemanticTokensFull(Uri, DocPath, Doc);
+end;
+
 
 { TDocumentHandler }
 
@@ -1751,6 +1770,12 @@ function TDocumentHandler.SignatureHelp(const Uri, FilePath: string; Doc: TLspDo
   const Position: TLspPosition): TLspSignatureHelp;
 begin
   Result := Default(TLspSignatureHelp);
+end;
+
+function TDocumentHandler.SemanticTokensFull(const Uri, FilePath: string;
+  Doc: TLspDocument): TLspSemanticTokens;
+begin
+  Result := Default(TLspSemanticTokens);
 end;
 
 { TWorkspaceFileHandler }
@@ -1897,7 +1922,10 @@ begin
   FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
   FServer.PublishInactiveRegions(Doc.Uri, Doc.FilePath, False);
   if SameText(ExtractFileExt(Doc.FilePath), '.inc') then
+  begin
     FServer.PublishInactiveRegionsForAllOpenPascalDocs(False, Doc.NormalizedKey);
+    FServer.SendSemanticTokensRefresh;
+  end;
   if FServer.IsPascalDocFilePath(Doc.FilePath) then
   begin
     FServer.ScheduleDebouncedValidation(Doc.Uri, Doc.FilePath);
@@ -1910,7 +1938,10 @@ begin
   FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
   FServer.PublishInactiveRegions(Doc.Uri, Doc.FilePath, False);
   if SameText(ExtractFileExt(Doc.FilePath), '.inc') then
+  begin
     FServer.PublishInactiveRegionsForAllOpenPascalDocs(False, Doc.NormalizedKey);
+    FServer.SendSemanticTokensRefresh;
+  end;
   if FServer.IsPascalDocFilePath(Doc.FilePath) then
   begin
     FServer.ScheduleImmediateValidation(Doc.Uri, Doc.FilePath);
@@ -1992,6 +2023,18 @@ function TPascalHandler.SignatureHelp(const Uri, FilePath: string; Doc: TLspDocu
 begin
   FServer.EnsureIndexedDoc(Uri, Doc);
   Result := FServer.FIndex.ResolveSignatureHelp(Uri, FilePath, Doc, Position);
+end;
+
+function TPascalHandler.SemanticTokensFull(const Uri, FilePath: string;
+  Doc: TLspDocument): TLspSemanticTokens;
+var
+  ExtraDefs, ExtraUndefs: TStringArray;
+begin
+  if not FServer.IsPascalDocFilePath(FilePath) then
+    Exit(Default(TLspSemanticTokens));
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  FServer.ResolveExtraTestDefines(FilePath, ExtraDefs, ExtraUndefs);
+  Result := BuildPascalSemanticTokens(FServer.FIndex, Uri, FilePath, Doc, ExtraDefs, ExtraUndefs);
 end;
 
 end.

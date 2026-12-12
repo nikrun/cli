@@ -82,6 +82,7 @@ type
       const APos: TLspPosition; const ATriggerChar: string): TLspCompletionList; virtual;
     function DoSignatureHelp(const AUri: string; ADoc: TLspDocument;
       const APos: TLspPosition; const ATriggerChar: string): TLspSignatureHelp; virtual;
+    function DoSemanticTokensFull(const Uri: string; Doc: TLspDocument): TLspSemanticTokens; virtual;
 
     // Extensibility hooks for custom requests & notifications
     function DoCustomRequest(const AMethod: string; AParams: TJSONData;
@@ -107,6 +108,7 @@ type
     procedure SendShowMessage(AType: TLspMessageType; const AMessage: string);
     procedure SendNotification(const AMethod: string; AParams: TJSONData);
     function SendServerRequest(const AMethod: string; AParams: TJSONData): TLspId;
+    function SendSemanticTokensRefresh: TLspId;
 
     property Transport: TLspTransport read FTransport;
     property Documents: TLspDocumentStore read FDocuments;
@@ -417,6 +419,14 @@ begin
     Exit(SignatureHelpToJson(DoSignatureHelp(Uri, Doc, Pos, TrigChar)));
   end;
 
+  if M = 'textDocument/semanticTokens/full' then
+  begin
+    if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
+      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS,
+        'Missing textDocument.uri in semanticTokens/full request.');
+    Exit(SemanticTokensToJson(DoSemanticTokensFull(Uri, Doc)));
+  end;
+
   CustomHandled := False;
   Result := DoCustomRequest(M, AMsg.Params, CustomHandled);
   if CustomHandled then
@@ -701,6 +711,11 @@ begin
   Result := Default(TLspSignatureHelp);
 end;
 
+function TLspServer.DoSemanticTokensFull(const Uri: string; Doc: TLspDocument): TLspSemanticTokens;
+begin
+  Result := Default(TLspSemanticTokens);
+end;
+
 function TLspServer.DoCustomRequest(const AMethod: string; AParams: TJSONData;
   out AHandled: Boolean): TJSONData;
 begin
@@ -771,6 +786,13 @@ begin
   Inc(FNextServerRequestId);
   LogFmt('<-- Server request [%s] %s', [Result.ToKeyString, AMethod]);
   FTransport.WriteMessage(BuildRpcRequestJson(Result, AMethod, AParams));
+end;
+
+function TLspServer.SendSemanticTokensRefresh: TLspId;
+begin
+  if (FState <> llsInitialized) or (not FInitParams.SemanticTokensRefreshSupport) then
+    Exit(TLspId.NullId);
+  Result := SendServerRequest('workspace/semanticTokens/refresh', nil);
 end;
 
 end.

@@ -22,6 +22,8 @@ type
     procedure TestContentChanges;
     procedure TestFileEvents;
     procedure TestLenientGetters;
+    procedure TestSemanticTokensCodecs;
+    procedure TestInitializeSemanticTokensCapabilitiesAndRefresh;
   end;
 
 implementation
@@ -137,6 +139,32 @@ begin
   Obj := DiagnosticToJson(Diag);
   try
     AssertEquals('a text code wins', 'E1', Obj.Strings['code']);
+    AssertNull('empty tags omitted', Obj.Find('tags'));
+  finally
+    Obj.Free;
+  end;
+  Diag.Tags := [ldtUnnecessary];
+  Obj := DiagnosticToJson(Diag);
+  try
+    AssertEquals(1, Obj.Arrays['tags'].Count);
+    AssertEquals(1, Obj.Arrays['tags'].Integers[0]);
+  finally
+    Obj.Free;
+  end;
+  Diag.Tags := [ldtDeprecated];
+  Obj := DiagnosticToJson(Diag);
+  try
+    AssertEquals(1, Obj.Arrays['tags'].Count);
+    AssertEquals(2, Obj.Arrays['tags'].Integers[0]);
+  finally
+    Obj.Free;
+  end;
+  Diag.Tags := [ldtUnnecessary, ldtDeprecated];
+  Obj := DiagnosticToJson(Diag);
+  try
+    AssertEquals(2, Obj.Arrays['tags'].Count);
+    AssertEquals(1, Obj.Arrays['tags'].Integers[0]);
+    AssertEquals(2, Obj.Arrays['tags'].Integers[1]);
   finally
     Obj.Free;
   end;
@@ -257,6 +285,118 @@ begin
     AssertNull(JsonGetArr(Obj, 'o'));
     AssertEquals('a nil object gives the default', 'd', JsonGetStr(nil, 's', 'd'));
     AssertNull(JsonGetObj(nil, 'o'));
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TLspTypesTests.TestSemanticTokensCodecs;
+var
+  Legend: TLspSemanticTokensLegend;
+  Tokens: TLspSemanticTokens;
+  Obj, LegendObj: TJSONObject;
+  Arr: TJSONArray;
+begin
+  Legend.TokenTypes := TLspStringArray.Create('type', 'function', 'variable');
+  Legend.TokenModifiers := TLspStringArray.Create('declaration', 'readonly');
+  LegendObj := SemanticTokensLegendToJson(Legend);
+  try
+    Arr := JsonGetArr(LegendObj, 'tokenTypes');
+    AssertNotNull(Arr);
+    AssertEquals(3, Arr.Count);
+    AssertEquals('type', Arr.Strings[0]);
+    AssertEquals('variable', Arr.Strings[2]);
+    Arr := JsonGetArr(LegendObj, 'tokenModifiers');
+    AssertNotNull(Arr);
+    AssertEquals(2, Arr.Count);
+    AssertEquals('readonly', Arr.Strings[1]);
+  finally
+    LegendObj.Free;
+  end;
+
+  Tokens := Default(TLspSemanticTokens);
+  Obj := SemanticTokensToJson(Tokens);
+  try
+    AssertNull('empty ResultId is omitted', Obj.Find('resultId'));
+    Arr := JsonGetArr(Obj, 'data');
+    AssertNotNull(Arr);
+    AssertEquals(0, Arr.Count);
+  finally
+    Obj.Free;
+  end;
+
+  Tokens.ResultId := 'rev-1';
+  Tokens.Data := TLspUIntArray.Create(0, 2, 5, 1, $80000003);
+  Obj := SemanticTokensToJson(Tokens);
+  try
+    AssertEquals('rev-1', JsonGetStr(Obj, 'resultId'));
+    Arr := JsonGetArr(Obj, 'data');
+    AssertNotNull(Arr);
+    AssertEquals(5, Arr.Count);
+    AssertEquals(0, Arr.Integers[0]);
+    AssertEquals(2, Arr.Integers[1]);
+    AssertEquals(5, Arr.Integers[2]);
+    AssertEquals(1, Arr.Integers[3]);
+    AssertEquals(Int64($80000003), Arr.Int64s[4]);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TLspTypesTests.TestInitializeSemanticTokensCapabilitiesAndRefresh;
+var
+  Caps: TLspServerCapabilities;
+  ResObj, CapsObj, SemObj, Obj: TJSONObject;
+  Params: TLspInitializeParams;
+begin
+  Caps := TLspServerCapabilities.DefaultCapabilities('nikrun-lsp', '0.5.0');
+  ResObj := CapabilitiesToInitializeResultJson(Caps);
+  try
+    CapsObj := JsonGetObj(ResObj, 'capabilities');
+    AssertNotNull(CapsObj);
+    AssertNull('disabled semanticTokensProvider omitted', CapsObj.Find('semanticTokensProvider'));
+  finally
+    ResObj.Free;
+  end;
+
+  Caps.SemanticTokens.Enabled := True;
+  Caps.SemanticTokens.Legend.TokenTypes := TLspStringArray.Create('keyword', 'comment');
+  Caps.SemanticTokens.Legend.TokenModifiers := TLspStringArray.Create('declaration');
+  Caps.SemanticTokens.Full := True;
+  Caps.SemanticTokens.Range := True;
+  ResObj := CapabilitiesToInitializeResultJson(Caps);
+  try
+    CapsObj := JsonGetObj(ResObj, 'capabilities');
+    SemObj := JsonGetObj(CapsObj, 'semanticTokensProvider');
+    AssertNotNull(SemObj);
+    AssertTrue(JsonGetBool(SemObj, 'full'));
+    AssertTrue(JsonGetBool(SemObj, 'range'));
+    AssertNotNull(JsonGetObj(SemObj, 'legend'));
+    AssertEquals(2, JsonGetArr(JsonGetObj(SemObj, 'legend'), 'tokenTypes').Count);
+  finally
+    ResObj.Free;
+  end;
+
+  Obj := ParseObject('{"capabilities":{"workspace":{"semanticTokens":{"refreshSupport":true}}}}');
+  try
+    Params := JsonToInitializeParams(Obj);
+    AssertTrue(Params.SemanticTokensRefreshSupport);
+  finally
+    Obj.Free;
+  end;
+
+  Obj := ParseObject('{"capabilities":{"workspace":{"semanticTokens":{"refreshSupport":false}}}}');
+  try
+    Params := JsonToInitializeParams(Obj);
+    AssertFalse(Params.SemanticTokensRefreshSupport);
+  finally
+    Obj.Free;
+  end;
+
+  Obj := ParseObject('{"capabilities":{}}');
+  try
+    Params := JsonToInitializeParams(Obj);
+    AssertFalse(Params.SemanticTokensRefreshSupport);
   finally
     Obj.Free;
   end;

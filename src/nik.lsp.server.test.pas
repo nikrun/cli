@@ -73,6 +73,8 @@ type
     procedure TestChangedLockOnDiskLoadsTheWorkspaceAgain;
     procedure TestPascalOpenChangeAndCloseEmitInactiveRegions;
     procedure TestSavingManifestUpdatesInactiveRegions;
+    procedure TestSemanticTokensForPascalAndManifest;
+    procedure TestSemanticTokensRefreshSentOnWorkspaceReloadWhenSupported;
   end;
 
 implementation
@@ -633,7 +635,12 @@ begin
     AssertTrue('workspace symbols', Caps.Booleans['workspaceSymbolProvider']);
     AssertNotNull('completion', Caps.Find('completionProvider'));
     AssertNotNull('signature help', Caps.Find('signatureHelpProvider'));
+    AssertNotNull('semanticTokensProvider', Caps.Find('semanticTokensProvider'));
+    AssertTrue('semanticTokens full', Caps.Objects['semanticTokensProvider'].Booleans['full']);
+    AssertTrue('semanticTokens legend tokenTypes',
+      Caps.Objects['semanticTokensProvider'].Objects['legend'].Arrays['tokenTypes'].Count > 0);
     AssertEquals('nik lsp', TJSONObject(Init).Objects['serverInfo'].Strings['name']);
+    AssertEquals('no refresh without refreshSupport', 0, FramesWithMethod('workspace/semanticTokens/refresh'));
   finally
     Init.Free;
   end;
@@ -1024,6 +1031,104 @@ begin
   end;
 
   AssertEquals('1 0', InactiveRegionCounts(MainUri));
+end;
+
+procedure TLspSessionTests.TestSemanticTokensForPascalAndManifest;
+var
+  PasSrc: string;
+  PasRes, ManRes: TJSONData;
+  PasArr, ManArr: TJSONArray;
+begin
+  PasSrc :=
+    'program main;' + #10 +
+    'const C = 42;' + #10 +
+    'begin' + #10 +
+    '  WriteLn(C);' + #10 +
+    'end.' + #10;
+
+  RunSession([
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+      JsonString(MainUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(PasSrc) + '}}}',
+    '{"jsonrpc":"2.0","id":2,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":' +
+      JsonString(MainUri) + '}}}',
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+      JsonString(ManifestUri) + ',"languageId":"yaml","version":1,"text":' + JsonString(ManifestText) + '}}}',
+    '{"jsonrpc":"2.0","id":3,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":' +
+      JsonString(ManifestUri) + '}}}'
+  ]);
+
+  PasRes := ResultOf(FrameById(2));
+  try
+    PasArr := TJSONObject(PasRes).Arrays['data'];
+    AssertTrue('Pascal file returns semantic tokens', PasArr.Count > 0);
+    AssertEquals('token tuple length divisible by 5', 0, PasArr.Count mod 5);
+  finally
+    PasRes.Free;
+  end;
+
+  ManRes := ResultOf(FrameById(3));
+  try
+    ManArr := TJSONObject(ManRes).Arrays['data'];
+    AssertEquals('nik.yaml returns empty semantic tokens', 0, ManArr.Count);
+  finally
+    ManRes.Free;
+  end;
+end;
+
+procedure TLspSessionTests.TestSemanticTokensRefreshSentOnWorkspaceReloadWhenSupported;
+var
+  InStream, OutStream: TMemoryStream;
+  Writer, Reader, Transport: TLspStreamTransport;
+  Server: TNikPascalLspServer;
+  Frame: string;
+begin
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    try
+      Writer.WriteMessage(
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
+        '"rootUri":' + JsonString(FileUrl(FProject)) + ',' +
+        '"capabilities":{"workspace":{"semanticTokens":{"refreshSupport":true}}}}}'
+      );
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+        JsonString(LockUri) + ',"languageId":"yaml","version":1,"text":"lockVersion: 1\n"}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":' +
+        JsonString(LockUri) + '}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":99,"method":"shutdown"}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"exit"}');
+    finally
+      Writer.Free;
+    end;
+
+    InStream.Position := 0;
+    Transport := TLspStreamTransport.Create(InStream, OutStream, False);
+    Server := TNikPascalLspServer.Create(Transport, '', 'debug', True);
+    try
+      Server.CheckProjectOnSave := False;
+      AssertEquals(0, Server.Run);
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    try
+      while Reader.ReadMessage(Frame) do
+        FFrames.Add(Frame);
+    finally
+      Reader.Free;
+    end;
+  finally
+    OutStream.Free;
+    InStream.Free;
+  end;
+
+  // Once on initialized (ReloadWorkspaceConfiguration), once on saving nik.lock
+  AssertEquals('refresh emitted when refreshSupport=true', 2,
+    FramesWithMethod('workspace/semanticTokens/refresh'));
 end;
 
 initialization
