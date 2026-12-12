@@ -14,6 +14,9 @@ uses
 type
   { What 'nik inspect manifest' reports. Empty strings stand for values that do not exist (JSON null). }
   TManifestFacts = nik.inspect.TManifestFacts;
+  TManifestEntry = nik.inspect.TManifestEntry;
+  TManifestEntryArray = nik.inspect.TManifestEntryArray;
+  TRecursiveManifestResult = nik.inspect.TRecursiveManifestResult;
 
 { Finds nik.yaml (ManifestOverride or upwards from the current directory, like 'nik build'), resolves it for
   ProfileName and looks up the installed SDK the build would use. Raises ENikError for a missing or invalid
@@ -25,6 +28,15 @@ function ManifestFactsToJson(const Facts: TManifestFacts): TJSONObject;
 
 { The human-readable summary, one line per fact. }
 function FormatManifestFacts(const Facts: TManifestFacts): string;
+
+{ Discovers and inspects all nik.yaml/nik.yml manifests under RootDir (skipping .nik, .git, node_modules). }
+function QueryManifestFactsRecursive(const RootDir, ProfileName: string): TRecursiveManifestResult;
+
+{ The JSON result of 'nik inspect manifest --recursive --json'; the caller frees it. }
+function RecursiveManifestResultToJson(const Res: TRecursiveManifestResult): TJSONObject;
+
+{ The human-readable summary of a recursive manifest scan. }
+function FormatRecursiveManifestFacts(const Res: TRecursiveManifestResult): string;
 
 { The JSON result of 'nik inspect schema [--section <name>] --json'; the caller frees it. }
 function ManifestSchemaToJson(const SectionFilter: string): TJSONObject;
@@ -147,16 +159,79 @@ begin
     '  SDK      : ' + ValueOr(Facts.SdkId, 'not installed');
 end;
 
+function QueryManifestFactsRecursive(const RootDir, ProfileName: string): TRecursiveManifestResult;
+begin
+  Result := nik.inspect.QueryManifestFactsRecursive(RootDir, ProfileName);
+end;
+
+function RecursiveManifestResultToJson(const Res: TRecursiveManifestResult): TJSONObject;
+begin
+  Result := nik.inspect.RecursiveManifestResultToJson(Res);
+end;
+
+function RelativeProjectDir(const RootDir, ProjectDir: string): string;
+var
+  RootPrefix: string;
+begin
+  RootPrefix := IncludeTrailingPathDelimiter(RootDir);
+  {$IFDEF WINDOWS}
+  if SameText(ProjectDir, RootDir) then
+    Exit('.');
+  if SameText(Copy(ProjectDir, 1, Length(RootPrefix)), RootPrefix) then
+    Exit(NormalizeForwardSlashes(Copy(ProjectDir, Length(RootPrefix) + 1, MaxInt)));
+  {$ELSE}
+  if ProjectDir = RootDir then
+    Exit('.');
+  if Copy(ProjectDir, 1, Length(RootPrefix)) = RootPrefix then
+    Exit(NormalizeForwardSlashes(Copy(ProjectDir, Length(RootPrefix) + 1, MaxInt)));
+  {$ENDIF}
+  Result := NormalizeForwardSlashes(ProjectDir);
+end;
+
+function FormatRecursiveManifestFacts(const Res: TRecursiveManifestResult): string;
+var
+  I: Integer;
+  Entry: TManifestEntry;
+  RelDir, SdkState, Line: string;
+begin
+  if Length(Res.Manifests) = 0 then
+    Exit('No nik.yaml manifests found under ' + Res.RootDir + '.');
+  Result := '';
+  for I := 0 to High(Res.Manifests) do
+  begin
+    Entry := Res.Manifests[I];
+    RelDir := RelativeProjectDir(Res.RootDir, Entry.ProjectDir);
+    if Entry.Success then
+    begin
+      if Entry.Facts.SdkInstalled then
+        SdkState := Entry.Facts.SdkId
+      else
+        SdkState := 'not installed';
+      Line := Entry.Facts.Name + ' (' + Entry.Facts.Kind + ')  ' + RelDir +
+        '  fpc=' + ValueOr(Entry.Facts.FpcVersion, 'none') +
+        '  profile=' + Entry.Facts.ActiveProfile +
+        '  sdk=' + SdkState;
+    end
+    else
+      Line := RelDir + '  error: ' + Entry.ErrorMessage;
+    if I > 0 then
+      Result := Result + LineEnding;
+    Result := Result + Line;
+  end;
+end;
+
 type
   { What 'nik inspect manifest' reports: the facts of the project. }
   TManifestReporter = class(TReporter)
   public
     procedure Queried(const Facts: TManifestFacts); virtual; abstract;
+    procedure QueriedRecursive(const Res: TRecursiveManifestResult); virtual; abstract;
   end;
 
   TManifestTextReporter = class(TManifestReporter)
   public
     procedure Queried(const Facts: TManifestFacts); override;
+    procedure QueriedRecursive(const Res: TRecursiveManifestResult); override;
   end;
 
   { --json: errors are a JSON object on stdout as well, like those of the other commands. }
@@ -164,11 +239,17 @@ type
   public
     function IsJson: Boolean; override;
     procedure Queried(const Facts: TManifestFacts); override;
+    procedure QueriedRecursive(const Res: TRecursiveManifestResult); override;
   end;
 
 procedure TManifestTextReporter.Queried(const Facts: TManifestFacts);
 begin
   Context.WriteLine(FormatManifestFacts(Facts));
+end;
+
+procedure TManifestTextReporter.QueriedRecursive(const Res: TRecursiveManifestResult);
+begin
+  Context.WriteLine(FormatRecursiveManifestFacts(Res));
 end;
 
 function TManifestJsonReporter.IsJson: Boolean;
@@ -181,6 +262,18 @@ var
   Root: TJSONObject;
 begin
   Root := ManifestFactsToJson(Facts);
+  try
+    WriteJsonObject(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TManifestJsonReporter.QueriedRecursive(const Res: TRecursiveManifestResult);
+var
+  Root: TJSONObject;
+begin
+  Root := RecursiveManifestResultToJson(Res);
   try
     WriteJsonObject(Root);
   finally
@@ -208,6 +301,7 @@ begin
   Flag := StringFlag('profile', 'p', 'name', 'Resolve nik.yaml with the named profile');
   Flag.Default := 'debug';
   AddFlag(Flag);
+  AddFlag(BoolFlag('recursive', 'r', 'Find and inspect all nik.yaml manifests under a directory'));
   AddFlag(ManifestFlag);
   AddFlag(JsonFlag);
 end;
@@ -221,9 +315,20 @@ begin
 end;
 
 function TManifestCommand.Execute(Context: TCommandContext): Integer;
+var
+  TargetDir: string;
 begin
-  (Reporter as TManifestReporter).Queried(
-    QueryManifestFacts(Context.FlagString('manifest'), Context.FlagString('profile')));
+  if Context.FlagBool('recursive') then
+  begin
+    TargetDir := Trim(Context.FlagString('manifest'));
+    if TargetDir = '' then
+      TargetDir := GetCurrentDir;
+    (Reporter as TManifestReporter).QueriedRecursive(
+      QueryManifestFactsRecursive(TargetDir, Context.FlagString('profile')));
+  end
+  else
+    (Reporter as TManifestReporter).Queried(
+      QueryManifestFacts(Context.FlagString('manifest'), Context.FlagString('profile')));
   Result := 0;
 end;
 

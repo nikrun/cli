@@ -116,6 +116,22 @@ type
     SdkId: string;
   end;
 
+  { One entry of 'nik inspect manifest --recursive'. }
+  TManifestEntry = record
+    Success: Boolean;
+    ManifestPath: string;
+    ProjectDir: string;
+    ErrorMessage: string;
+    ProfileUndefined: Boolean;
+    Facts: TManifestFacts;
+  end;
+  TManifestEntryArray = array of TManifestEntry;
+
+  TRecursiveManifestResult = record
+    RootDir: string;
+    Manifests: TManifestEntryArray;
+  end;
+
   TSchemaSectionEntry = record
     Name: string;
     Description: string;
@@ -128,6 +144,9 @@ type
 
 function QueryManifestFacts(const ManifestOverride, ProfileName: string): TManifestFacts;
 function ManifestFactsToJson(const Facts: TManifestFacts): TJSONObject;
+function FindManifestFilesRecursive(const RootDir: string): TStringArray;
+function QueryManifestFactsRecursive(const RootDir, ProfileName: string): TRecursiveManifestResult;
+function RecursiveManifestResultToJson(const Res: TRecursiveManifestResult): TJSONObject;
 function SelectSchemaSections(const SectionFilter: string): TSchemaSectionEntryArray;
 function KeysForSchemaSection(const Section: TSchemaSectionEntry): TManifestKeySpecArray;
 function ManifestSchemaToJson(const SectionFilter: string): TJSONObject;
@@ -2043,6 +2062,154 @@ begin
     Result.EntryPath := ResolveRelativePath(Resolved.ProjectDir, Resolved.Entry);
 end;
 
+function IsIgnoredManifestDir(const Name: string): Boolean;
+begin
+  Result := SameText(Name, '.nik') or SameText(Name, '.git') or SameText(Name, 'node_modules');
+end;
+
+function ProfileListContains(const Profiles: TStringArray; const Target: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Profiles) do
+    if SameText(Profiles[I], Target) then
+      Exit(True);
+  Result := False;
+end;
+
+function FindManifestFilesRecursive(const RootDir: string): TStringArray;
+var
+  AbsRoot: string;
+
+  procedure ScanDir(const Dir: string);
+  var
+    Candidate, Tmp: string;
+    SR: TSearchRec;
+    SubDirs: TStringArray;
+    IsSymLink, IsDir: Boolean;
+    I, J, N: Integer;
+  begin
+    Candidate := ManifestInDir(Dir);
+    if Candidate <> '' then
+    begin
+      N := Length(Result);
+      SetLength(Result, N + 1);
+      Result[N] := ExpandFileName(Candidate);
+    end;
+
+    SubDirs := nil;
+    if FindFirst(JoinPath(Dir, AllFilesMask), faAnyFile or faSymLink, SR) = 0 then
+    begin
+      try
+        repeat
+          if (SR.Name = '.') or (SR.Name = '..') then
+            Continue;
+          IsSymLink := (SR.Attr and faSymLink) <> 0;
+          IsDir := ((SR.Attr and faDirectory) <> 0) and (not IsSymLink);
+          if IsDir and (not IsIgnoredManifestDir(SR.Name)) then
+          begin
+            N := Length(SubDirs);
+            SetLength(SubDirs, N + 1);
+            SubDirs[N] := SR.Name;
+          end;
+        until FindNext(SR) <> 0;
+      finally
+        FindClose(SR);
+      end;
+    end;
+
+    for I := 0 to High(SubDirs) - 1 do
+      for J := I + 1 to High(SubDirs) do
+        if CompareText(SubDirs[J], SubDirs[I]) < 0 then
+        begin
+          Tmp := SubDirs[I];
+          SubDirs[I] := SubDirs[J];
+          SubDirs[J] := Tmp;
+        end;
+
+    for I := 0 to High(SubDirs) do
+      ScanDir(JoinPath(Dir, SubDirs[I]));
+  end;
+
+begin
+  Result := nil;
+  if Trim(RootDir) = '' then
+    AbsRoot := GetCurrentDir
+  else
+    AbsRoot := ExpandFileName(NormalizeNativeSeparators(RootDir));
+  AbsRoot := ExcludeTrailingPathDelimiter(AbsRoot);
+  if not DirectoryExists(AbsRoot) then
+    raise ENikError.CreateFmt('Directory not found: %s', [RootDir]);
+  ScanDir(AbsRoot);
+end;
+
+function TryQueryManifestFacts(const ManifestPath, ProfileName: string;
+  out Facts: TManifestFacts; out ErrMsg: string): Boolean;
+begin
+  Facts := Default(TManifestFacts);
+  ErrMsg := '';
+  try
+    Facts := QueryManifestFacts(ManifestPath, ProfileName);
+    Result := True;
+  except
+    on E: ENikError do
+    begin
+      ErrMsg := E.Message;
+      Result := False;
+    end;
+  end;
+end;
+
+function QueryManifestFactsRecursive(const RootDir, ProfileName: string): TRecursiveManifestResult;
+var
+  Paths: TStringArray;
+  AbsRoot, ErrMsg, FallbackErr: string;
+  Entry: TManifestEntry;
+  FallbackFacts: TManifestFacts;
+  I: Integer;
+begin
+  if Trim(RootDir) = '' then
+    AbsRoot := GetCurrentDir
+  else
+    AbsRoot := ExpandFileName(NormalizeNativeSeparators(RootDir));
+  AbsRoot := ExcludeTrailingPathDelimiter(AbsRoot);
+
+  Result := Default(TRecursiveManifestResult);
+  Result.RootDir := AbsRoot;
+  Paths := FindManifestFilesRecursive(AbsRoot);
+  SetLength(Result.Manifests, Length(Paths));
+  for I := 0 to High(Paths) do
+  begin
+    Entry := Default(TManifestEntry);
+    if TryQueryManifestFacts(Paths[I], ProfileName, Entry.Facts, ErrMsg) then
+    begin
+      Entry.Success := True;
+      Entry.ProfileUndefined := False;
+      Entry.ManifestPath := Entry.Facts.ManifestPath;
+      Entry.ProjectDir := Entry.Facts.ProjectDir;
+    end
+    else if (not SameText(ProfileName, 'debug')) and
+            TryQueryManifestFacts(Paths[I], 'debug', FallbackFacts, FallbackErr) and
+            (not ProfileListContains(FallbackFacts.Profiles, ProfileName)) then
+    begin
+      Entry.Success := True;
+      Entry.ProfileUndefined := True;
+      Entry.ErrorMessage := ErrMsg;
+      Entry.Facts := FallbackFacts;
+      Entry.ManifestPath := FallbackFacts.ManifestPath;
+      Entry.ProjectDir := FallbackFacts.ProjectDir;
+    end
+    else
+    begin
+      Entry.Success := False;
+      Entry.ManifestPath := Paths[I];
+      Entry.ProjectDir := ExtractFileDir(Paths[I]);
+      Entry.ErrorMessage := ErrMsg;
+    end;
+    Result.Manifests[I] := Entry;
+  end;
+end;
+
 function StringOrNull(const Value: string): TJSONData;
 begin
   if Value = '' then
@@ -2119,6 +2286,36 @@ begin
   Resolved.Add('sdkInstalled', Facts.SdkInstalled);
   Resolved.Add('sdkId', StringOrNull(Facts.SdkId));
   Result.Add('resolved', Resolved);
+end;
+
+function RecursiveManifestResultToJson(const Res: TRecursiveManifestResult): TJSONObject;
+var
+  Arr: TJSONArray;
+  Item: TJSONObject;
+  I: Integer;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('success', True);
+  Result.Add('rootDir', Res.RootDir);
+  Arr := TJSONArray.Create;
+  for I := 0 to High(Res.Manifests) do
+  begin
+    if Res.Manifests[I].Success then
+    begin
+      Item := ManifestFactsToJson(Res.Manifests[I].Facts);
+      Item.Add('profileUndefined', Res.Manifests[I].ProfileUndefined);
+    end
+    else
+    begin
+      Item := TJSONObject.Create;
+      Item.Add('success', False);
+      Item.Add('manifestPath', Res.Manifests[I].ManifestPath);
+      Item.Add('projectDir', Res.Manifests[I].ProjectDir);
+      Item.Add('error', Res.Manifests[I].ErrorMessage);
+    end;
+    Arr.Add(Item);
+  end;
+  Result.Add('manifests', Arr);
 end;
 
 function SchemaSections: TSchemaSectionEntryArray;

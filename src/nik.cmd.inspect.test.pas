@@ -46,6 +46,9 @@ type
     procedure TestJsonErrorInvalidYaml;
     procedure TestJsonErrorUnknownProfile;
     procedure TestErrorWithoutJsonRaises;
+    procedure TestRecursiveManifestJson;
+    procedure TestRecursiveManifestHumanOutput;
+    procedure TestRecursiveMissingDirError;
   end;
 
   TSchemaCommandTests = class(TTestCase)
@@ -568,6 +571,122 @@ begin
   except
     on E: ENikError do
       AssertTrue(E.Message, Pos('Profile ''nope'' is not defined', E.Message) > 0);
+  end;
+end;
+
+procedure TManifestCommandTests.TestRecursiveManifestJson;
+var
+  ScanRoot, DemoDir, BrokenDir: string;
+  Root, Item: TJSONObject;
+  Manifests: TJSONArray;
+  ExitCode: Integer;
+begin
+  ScanRoot := JoinPath(FRoot, 'scan');
+  DemoDir := JoinPath(JoinPath(ScanRoot, 'examples'), 'demo');
+  BrokenDir := JoinPath(JoinPath(ScanRoot, 'examples'), 'broken');
+  WriteProject(ScanRoot,
+    'package:' + LineEnding +
+    '  name: root-pkg' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding);
+  WriteProject(DemoDir,
+    'program:' + LineEnding +
+    '  name: demo-app' + LineEnding +
+    '  entry: src/main.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.3.1' + LineEnding +
+    '  profiles:' + LineEnding +
+    '    fpc322:' + LineEnding +
+    '      toolchain:' + LineEnding +
+    '        fpc: 3.2.2' + LineEnding);
+  WriteProject(BrokenDir, 'program:' + LineEnding + '  entry: [unclosed' + LineEnding);
+  WriteProject(JoinPath(JoinPath(ScanRoot, '.nik'), 'ignored'),
+    'package:' + LineEnding + '  name: ignored-nik' + LineEnding);
+  WriteProject(JoinPath(JoinPath(ScanRoot, 'node_modules'), 'ignored'),
+    'package:' + LineEnding + '  name: ignored-node' + LineEnding);
+
+  Root := RunJson(['inspect', 'manifest', '--recursive', '--json', '-m', ScanRoot], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Root.Booleans['success']);
+    AssertEquals(ScanRoot, Root.Strings['rootDir']);
+    Manifests := Root.Arrays['manifests'];
+    AssertEquals(3, Manifests.Count);
+
+    Item := Manifests.Objects[0];
+    AssertTrue(Item.Booleans['success']);
+    AssertEquals('root-pkg', Item.Strings['name']);
+    AssertEquals('package', Item.Strings['kind']);
+    AssertFalse(Item.Booleans['profileUndefined']);
+
+    Item := Manifests.Objects[1];
+    AssertFalse(Item.Booleans['success']);
+    AssertEquals(JoinPath(BrokenDir, 'nik.yaml'), Item.Strings['manifestPath']);
+    AssertEquals(BrokenDir, Item.Strings['projectDir']);
+    AssertTrue(Item.Strings['error'] <> '');
+
+    Item := Manifests.Objects[2];
+    AssertTrue(Item.Booleans['success']);
+    AssertEquals('demo-app', Item.Strings['name']);
+    AssertEquals('program', Item.Strings['kind']);
+    AssertFalse(Item.Booleans['profileUndefined']);
+  finally
+    Root.Free;
+  end;
+
+  Root := RunJson(['inspect', 'manifest', '--recursive', '--profile', 'fpc322', '--json', '-m', ScanRoot], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    Manifests := Root.Arrays['manifests'];
+    AssertEquals(3, Manifests.Count);
+
+    Item := Manifests.Objects[0];
+    AssertTrue('falls back to debug for root-pkg', Item.Booleans['success']);
+    AssertEquals('root-pkg', Item.Strings['name']);
+    AssertEquals('debug', Item.Strings['activeProfile']);
+    AssertTrue('reports undefined profile', Item.Booleans['profileUndefined']);
+
+    Item := Manifests.Objects[2];
+    AssertTrue(Item.Booleans['success']);
+    AssertEquals('fpc322', Item.Strings['activeProfile']);
+    AssertEquals('3.2.2', Item.Objects['resolved'].Strings['fpcVersion']);
+    AssertFalse(Item.Booleans['profileUndefined']);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TManifestCommandTests.TestRecursiveManifestHumanOutput;
+var
+  ScanRoot, DemoDir, BrokenDir, Output: string;
+  ExitCode: Integer;
+begin
+  ScanRoot := JoinPath(FRoot, 'scan-text');
+  DemoDir := JoinPath(JoinPath(ScanRoot, 'examples'), 'demo');
+  BrokenDir := JoinPath(JoinPath(ScanRoot, 'examples'), 'broken');
+  WriteProject(ScanRoot, 'package:' + LineEnding + '  name: root-pkg' + LineEnding);
+  WriteProject(DemoDir, 'program:' + LineEnding + '  name: demo-app' + LineEnding + '  entry: main.pas' + LineEnding);
+  WriteProject(BrokenDir, 'program:' + LineEnding + '  entry: [unclosed' + LineEnding);
+
+  ExitCode := RunCommand(['inspect', 'manifest', '--recursive', '-m', ScanRoot], Output);
+  AssertEquals(0, ExitCode);
+  AssertTrue(Output, Pos('root-pkg (package)', Output) > 0);
+  AssertTrue(Output, Pos('demo-app (program)', Output) > 0);
+  AssertTrue(Output, Pos('error:', Output) > 0);
+end;
+
+procedure TManifestCommandTests.TestRecursiveMissingDirError;
+var
+  Root: TJSONObject;
+  ExitCode: Integer;
+begin
+  Root := RunJson(['inspect', 'manifest', '--recursive', '--json', '-m', JoinPath(FRoot, 'does-not-exist')], ExitCode);
+  try
+    AssertTrue('fails', ExitCode <> 0);
+    AssertFalse(Root.Booleans['success']);
+    AssertTrue(Root.Strings['error'] <> '');
+  finally
+    Root.Free;
   end;
 end;
 
