@@ -17,6 +17,7 @@ type
     procedure TestInitializeAndToolsList;
     procedure TestRejectsToolsBeforeInitialize;
     procedure TestToolsCallSuccessAndError;
+    procedure TestFailingToolIsAToolError;
     procedure TestUnknownMethodAndUnknownTool;
     procedure TestRunLoopOverNewlineTransport;
     procedure TestBrokenTransportEndsTheServerWithAnError;
@@ -53,6 +54,10 @@ begin
   Text := JsonGetStr(Args, 'text', '');
   if Text = '' then
     Exit(McpTextResult('missing text', True));
+  if Text = 'fail' then
+    raise Exception.Create('the tool failed');
+  if Text = 'bad-params' then
+    raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS, 'bad params');
   if JsonGetBool(Args, 'as_json', False) then
     Exit(McpJsonResult(TJSONObject.Create(['echoed', Text])));
   Result := McpTextResult('echo:' + Text);
@@ -126,6 +131,38 @@ begin
     Obj := TJSONObject(GetJSON(RawReply));
     try
       AssertEquals(RPC_ERR_INVALID_REQUEST, Obj.Objects['error'].Get('code', 0));
+    finally
+      Obj.Free;
+    end;
+  finally
+    Server.Free;
+  end;
+end;
+
+procedure TMcpServerTests.TestFailingToolIsAToolError;
+var
+  Server: TMcpServer;
+  Obj: TJSONObject;
+begin
+  Server := MakeServer(nil, @HandleEcho);
+  try
+    Server.HandleRawPayload('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}');
+    Obj := TJSONObject(GetJSON(Server.HandleRawPayload(
+      '{"jsonrpc":"2.0","id":2,"method":"tools/call",' +
+      '"params":{"name":"echo","arguments":{"text":"fail"}}}')));
+    try
+      AssertNull('a failing tool is no protocol error', Obj.Find('error'));
+      AssertTrue(Obj.Objects['result'].Get('isError', False));
+      AssertEquals('the tool failed', Obj.Objects['result'].Arrays['content'].Objects[0].Get('text', ''));
+    finally
+      Obj.Free;
+    end;
+    Obj := TJSONObject(GetJSON(Server.HandleRawPayload(
+      '{"jsonrpc":"2.0","id":3,"method":"tools/call",' +
+      '"params":{"name":"echo","arguments":{"text":"bad-params"}}}')));
+    try
+      AssertEquals('wrong arguments stay a protocol error', RPC_ERR_INVALID_PARAMS,
+        Obj.Objects['error'].Get('code', 0));
     finally
       Obj.Free;
     end;

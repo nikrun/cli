@@ -232,23 +232,13 @@ function TNikMcpServer.HandleProjectOverview(Args: TJSONObject): TMcpToolResult;
 var
   Facts: TManifestFacts;
 begin
-  try
-    Facts := QueryManifestFacts(EffectiveManifest(Args), EffectiveProfile(Args));
-    Result := McpJsonResult(ManifestFactsToJson(Facts));
-  except
-    on E: ENikError do
-      Result := McpTextResult(E.Message, True);
-  end;
+  Facts := QueryManifestFacts(EffectiveManifest(Args), EffectiveProfile(Args));
+  Result := McpJsonResult(ManifestFactsToJson(Facts));
 end;
 
 function TNikMcpServer.HandleManifestSchema(Args: TJSONObject): TMcpToolResult;
 begin
-  try
-    Result := McpJsonResult(ManifestSchemaToJson(JsonGetStr(Args, 'section', '')));
-  except
-    on E: ENikError do
-      Result := McpTextResult(E.Message, True);
-  end;
+  Result := McpJsonResult(ManifestSchemaToJson(JsonGetStr(Args, 'section', '')));
 end;
 
 function TNikMcpServer.HandleInspectOutline(Args: TJSONObject): TMcpToolResult;
@@ -278,13 +268,8 @@ begin
   end;
   FilePath := ResolveInputPath(FilePath, ProjectDir);
 
-  try
-    Outline := InspectFileOutline(FilePath, ManifestArg, ProfileArg, TestCtx, InterfaceOnly);
-    Result := McpJsonResult(InspectOutlineToJson(Outline, InterfaceOnly));
-  except
-    on E: ENikError do
-      Result := McpTextResult(E.Message, True);
-  end;
+  Outline := InspectFileOutline(FilePath, ManifestArg, ProfileArg, TestCtx, InterfaceOnly);
+  Result := McpJsonResult(InspectOutlineToJson(Outline, InterfaceOnly));
 end;
 
 function TNikMcpServer.HandleInspectUnit(Args: TJSONObject): TMcpToolResult;
@@ -303,14 +288,9 @@ begin
   else
     IncludeOutline := True;
 
-  try
-    UnitRes := InspectUnit(TargetUnit, EffectiveManifest(Args), EffectiveProfile(Args),
-      JsonGetBool(Args, 'test_context', False), IncludeSource, IncludeOutline);
-    Result := McpJsonResult(InspectUnitToJson(UnitRes, IncludeSource));
-  except
-    on E: ENikError do
-      Result := McpTextResult(E.Message, True);
-  end;
+  UnitRes := InspectUnit(TargetUnit, EffectiveManifest(Args), EffectiveProfile(Args),
+    JsonGetBool(Args, 'test_context', False), IncludeSource, IncludeOutline);
+  Result := McpJsonResult(InspectUnitToJson(UnitRes, IncludeSource));
 end;
 
 function TNikMcpServer.HandleLookupSymbol(Args: TJSONObject): TMcpToolResult;
@@ -324,21 +304,16 @@ begin
     Exit(McpTextResult('Parameter "query" is required and must be non-empty.', True));
 
   Limit := JsonGetInt(Args, 'limit', 25);
-  try
-    SymRes := InspectSymbol(Query,
-      JsonGetStr(Args, 'unit', ''),
-      JsonGetStr(Args, 'scope', ''),
-      EffectiveManifest(Args),
-      EffectiveProfile(Args),
-      JsonGetBool(Args, 'test_context', False),
-      JsonGetBool(Args, 'exact', False),
-      JsonGetBool(Args, 'all_sections', False),
-      Limit);
-    Result := McpJsonResult(InspectSymbolToJson(SymRes));
-  except
-    on E: ENikError do
-      Result := McpTextResult(E.Message, True);
-  end;
+  SymRes := InspectSymbol(Query,
+    JsonGetStr(Args, 'unit', ''),
+    JsonGetStr(Args, 'scope', ''),
+    EffectiveManifest(Args),
+    EffectiveProfile(Args),
+    JsonGetBool(Args, 'test_context', False),
+    JsonGetBool(Args, 'exact', False),
+    JsonGetBool(Args, 'all_sections', False),
+    Limit);
+  Result := McpJsonResult(InspectSymbolToJson(SymRes));
 end;
 
 function TNikMcpServer.HandleCheckProject(Args: TJSONObject): TMcpToolResult;
@@ -365,24 +340,12 @@ begin
 
   RootDir := GetCurrentDir;
   if ManifestArg <> '' then
-  begin
-    try
-      RootDir := ExtractFileDir(FindManifestFile(ManifestArg));
-    except
-      on E: ENikError do
-        Exit(McpTextResult(E.Message, True));
-    end;
-  end;
+    RootDir := ExtractFileDir(FindManifestFile(ManifestArg));
 
-  try
-    if UseTestCtx then
-      Ready := ResolveLspTestWorkspace(RootDir, ManifestArg, ProfileArg, Context, WarningMsg)
-    else
-      Ready := ResolveLspWorkspace(RootDir, ManifestArg, ProfileArg, Context, WarningMsg);
-  except
-    on E: ENikError do
-      Exit(McpTextResult(E.Message, True));
-  end;
+  if UseTestCtx then
+    Ready := ResolveLspTestWorkspace(RootDir, ManifestArg, ProfileArg, Context, WarningMsg)
+  else
+    Ready := ResolveLspWorkspace(RootDir, ManifestArg, ProfileArg, Context, WarningMsg);
 
   if not Ready then
   begin
@@ -427,13 +390,8 @@ begin
   Spec.UnitOutputDir := CheckDir;
   Spec.CleanRebuild := Clean;
 
-  try
-    CompRes := RunCompile(Spec);
-    Result := McpJsonResult(CompileCheckResultToJson(Context, Spec.EntryPath, UseTestCtx, CompRes));
-  except
-    on E: ENikError do
-      Result := McpTextResult(E.Message, True);
-  end;
+  CompRes := RunCompile(Spec);
+  Result := McpJsonResult(CompileCheckResultToJson(Context, Spec.EntryPath, UseTestCtx, CompRes));
 end;
 
 function TNikMcpServer.HandleRawPayload(const Payload: string): string;

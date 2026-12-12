@@ -142,15 +142,22 @@ begin
       'tools/call "arguments" field must be a JSON object when provided.');
 
   if ArgsData is TJSONObject then
-  begin
-    ToolRes := FTools[Idx].Handler(TJSONObject(ArgsData));
-    Result := BuildMcpToolCallResultJson(ToolRes);
-    Exit;
-  end;
-
-  ArgsObj := TJSONObject.Create;
+    ArgsObj := nil
+  else
+    ArgsObj := TJSONObject.Create;
   try
-    ToolRes := FTools[Idx].Handler(ArgsObj);
+    try
+      if ArgsObj = nil then
+        ToolRes := FTools[Idx].Handler(TJSONObject(ArgsData))
+      else
+        ToolRes := FTools[Idx].Handler(ArgsObj);
+    except
+      on ERpcProtocolError do
+        raise;
+      // A tool that fails reports it in its result, so the client can show it (MCP: tool execution errors)
+      on E: Exception do
+        ToolRes := McpTextResult(E.Message, True);
+    end;
     Result := BuildMcpToolCallResultJson(ToolRes);
   finally
     ArgsObj.Free;
