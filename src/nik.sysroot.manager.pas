@@ -362,7 +362,7 @@ end;
 function InstallRemoteTargetSysrootEntry(const Entry: TRemoteTargetSysrootEntry;
   Force, SkipVerify, Quiet: Boolean): TInstalledTargetSysroot;
 var
-  DestDir, CacheDir, DownloadedZip: string;
+  DestDir, DownloadDir, DownloadedZip: string;
   ExistingManifest: TTargetSysrootManifest;
 begin
   DestDir := JoinPath(GetNikrunSysrootsDir, Entry.SysrootId);
@@ -380,9 +380,8 @@ begin
 
   Entry.ValidateForInstall(SkipVerify);
 
-  CacheDir := GetNikrunCacheDir;
-  EnsureDirExists(CacheDir);
-  DownloadedZip := JoinPath(CacheDir, Entry.FileName);
+  DownloadDir := CreateDownloadWorkDir;
+  DownloadedZip := JoinPath(DownloadDir, Entry.FileName);
 
   if not Quiet then
     LogPhaseStep(lpDownload, Format('Downloading %s (%s)...', [Entry.SysrootId, FormatByteSize(Entry.SizeBytes)]));
@@ -391,8 +390,7 @@ begin
     DownloadFileWithLog(Entry.DownloadUrl, DownloadedZip, 'Downloading', Entry.SizeBytes, Quiet);
     Result := InstallTargetSysrootFromZip(DownloadedZip, Entry.Sha256, Entry, Force, SkipVerify, Quiet);
   finally
-    if FileExists(DownloadedZip) then
-      DeleteFile(DownloadedZip);
+    DeleteDirectoryRecursive(DownloadDir);
   end;
 end;
 

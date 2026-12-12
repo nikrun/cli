@@ -25,6 +25,7 @@ type
     procedure TestRemoteDownloadViaFakeClientFinalizesAndFiresDone;
     procedure TestFailedDownloadCleansUpPartFileAndStillFiresDone;
     procedure TestDownloadFileWithLogRespectsQuietFlag;
+    procedure TestDownloadWorkDirsOfThisProcess;
   end;
 
 implementation
@@ -191,6 +192,31 @@ begin
   DownloadFileWithLog('https://example.com/pkg.zip', Dest, 'Downloading', 5, False);
   AssertEquals(1, GLogCalls);
   AssertEquals(1, GLogDoneCalls);
+end;
+
+procedure TDownloadTests.TestDownloadWorkDirsOfThisProcess;
+var
+  Home, Leftover, First, Second: string;
+begin
+  Home := JoinPath(FDir, 'home');
+  SetNikrunHomeOverride(Home);
+  try
+    Leftover := JoinPath(GetNikrunCacheDir, 'download-' + IntToStr(EndedProcessId) + '-1');
+    EnsureDirExists(JoinPath(Leftover, 'inner'));
+    First := CreateDownloadWorkDir;
+    Sleep(20);
+    Second := CreateDownloadWorkDir;
+    AssertTrue('a folder below the cache', DirectoryExists(First));
+    AssertEquals('below the cache', IncludeTrailingPathDelimiter(GetNikrunCacheDir),
+      IncludeTrailingPathDelimiter(ExtractFileDir(First)));
+    AssertTrue('named after this process: ' + First,
+      Pos('download-' + IntToStr(GetProcessID) + '-', ExtractFileName(First)) = 1);
+    AssertTrue('each download its own folder', First <> Second);
+    AssertTrue('the folder of a running download stays', DirectoryExists(First));
+    AssertFalse('the folder of an ended nik goes', DirectoryExists(Leftover));
+  finally
+    SetNikrunHomeOverride('');
+  end;
 end;
 
 initialization

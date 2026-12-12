@@ -19,6 +19,7 @@ type
     procedure TestInstallListFindAndUninstallFromDirectory;
     procedure TestZipContainsSysrootManifestAndOfflineError;
     procedure TestInstallFromZipReadsSha256sumSidecar;
+    procedure TestInstallLeavesTheDownloadOfAnotherProcess;
   end;
 
 implementation
@@ -168,6 +169,37 @@ begin
   WriteFileTextUtf8(ZipPath + '.sha256', UpperCase(Sha256FileHex(ZipPath)) + ' *' + ExtractFileName(ZipPath) + LineEnding);
   Inst := InstallTargetSysrootFromZip(ZipPath, '', Default(TRemoteTargetSysrootEntry), False, False, True);
   AssertEquals('nikrun-sysroot-glibc2.31-aarch64-linux', Inst.Manifest.SysrootId);
+end;
+
+procedure TTargetSysrootManagerTests.TestInstallLeavesTheDownloadOfAnotherProcess;
+var
+  ZipPath, OtherZip: string;
+  Entry: TRemoteTargetSysrootEntry;
+  Rec: TSearchRec;
+begin
+  // Another nik downloads the same pack at the same time: its partial and its finished download stay
+  // untouched
+  ZipPath := ZipFakeSysroot('remote', 'aarch64-linux');
+  Entry := Default(TRemoteTargetSysrootEntry);
+  Entry.SysrootId := 'nikrun-sysroot-glibc2.31-aarch64-linux';
+  Entry.Baseline := 'glibc-2.31';
+  Entry.TargetOs := 'linux';
+  Entry.TargetCpuArch := 'aarch64';
+  Entry.TargetTriplet := 'aarch64-linux';
+  Entry.FileName := 'nikrun-sysroot-aarch64-linux.zip';
+  Entry.Sha256 := Sha256FileHex(ZipPath);
+  Entry.DownloadUrl := FileUrl(ZipPath);
+  EnsureDirExists(GetNikrunCacheDir);
+  OtherZip := JoinPath(GetNikrunCacheDir, Entry.FileName);
+  WriteFileTextUtf8(OtherZip + '.part', 'half of it');
+  WriteFileTextUtf8(OtherZip, 'all of it');
+  InstallRemoteTargetSysrootEntry(Entry, False, False, True);
+  AssertEquals('the partial download of the other process', 'half of it', ReadFileTextUtf8(OtherZip + '.part'));
+  AssertEquals('the finished download of the other process', 'all of it', ReadFileTextUtf8(OtherZip));
+  AssertFalse('the own download folder is gone',
+    FindFirst(JoinPath(GetNikrunCacheDir, 'download-*'), faDirectory, Rec) = 0);
+  SysUtils.FindClose(Rec);
+  AssertEquals(1, Length(ListInstalledTargetSysroots));
 end;
 
 initialization

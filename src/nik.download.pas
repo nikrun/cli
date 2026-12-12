@@ -37,10 +37,18 @@ type
 procedure DownloadFileWithLog(const Url, DestPath, Title: string; ExpectedSize: Int64 = 0;
   Quiet: Boolean = False);
 
+{ Creates a new folder of this process below the nik cache for one download and returns its path; the
+  caller deletes it when done. Another nik downloading the same file at the same time keeps its own
+  files. Folders left behind by nik processes that no longer run are removed first. }
+function CreateDownloadWorkDir: string;
+
 implementation
 
 uses
-  nik.fs, nik.http, nik.log;
+  nik.fs, nik.http, nik.log, nik.paths, nik.process;
+
+const
+  DOWNLOAD_WORK_DIR_MARKER = 'download-';
 
 var
   GActiveDownloader: TFileDownloader = nil;
@@ -147,6 +155,14 @@ begin
     Downloader.Free;
     Adapter.Free;
   end;
+end;
+
+function CreateDownloadWorkDir: string;
+begin
+  DeleteLeftoverWorkDirs(GetNikrunCacheDir, DOWNLOAD_WORK_DIR_MARKER);
+  Result := JoinPath(GetNikrunCacheDir,
+    Format('%s%d-%d', [DOWNLOAD_WORK_DIR_MARKER, GetProcessID, GetTickCount64]));
+  EnsureDirExists(Result);
 end;
 
 end.

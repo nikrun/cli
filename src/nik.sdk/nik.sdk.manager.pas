@@ -446,7 +446,6 @@ procedure DeleteLeftoversOfEndedInstalls;
 begin
   DeleteLeftoverWorkDirs(GetNikrunSdksDir, '.staging-');
   DeleteLeftoverWorkDirs(GetNikrunSdksDir, SDK_REPLACED_DIR_MARKER);
-  DeleteLeftoverWorkDirs(GetNikrunCacheDir, 'download-');
 end;
 
 // Puts ANewDir at ADestDir. An existing ADestDir is moved aside first and removed only after the
@@ -677,10 +676,8 @@ var
 begin
   AEntry.ValidateForInstall(ASkipVerify);
 
-  // A folder of this process: another nik downloading the same SDK at the same time keeps its own files
   DeleteLeftoversOfEndedInstalls;
-  DownloadDir := JoinPath(GetNikrunCacheDir, Format('download-%d-%d', [GetProcessID, GetTickCount64]));
-  EnsureDirExists(DownloadDir);
+  DownloadDir := CreateDownloadWorkDir;
   DownloadedZip := JoinPath(DownloadDir, AEntry.FileName);
 
   if not AQuiet then

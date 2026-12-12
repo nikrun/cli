@@ -400,13 +400,12 @@ end;
 function DownloadAndInstallRemoteTargetEntry(const Entry: TRemoteTargetPackEntry;
   Force, SkipVerify, Quiet: Boolean): TInstalledTargetPack;
 var
-  CacheDir, DownloadedZip: string;
+  DownloadDir, DownloadedZip: string;
 begin
   Entry.ValidateForInstall(SkipVerify);
 
-  CacheDir := GetNikrunCacheDir;
-  EnsureDirExists(CacheDir);
-  DownloadedZip := JoinPath(CacheDir, Entry.FileName);
+  DownloadDir := CreateDownloadWorkDir;
+  DownloadedZip := JoinPath(DownloadDir, Entry.FileName);
 
   if not Quiet then
     LogPhaseStep(lpDownload, Format('Downloading %s (%s)...', [Entry.TargetPackId, FormatByteSize(Entry.SizeBytes)]));
@@ -415,8 +414,7 @@ begin
     DownloadFileWithLog(Entry.DownloadUrl, DownloadedZip, 'Downloading', Entry.SizeBytes, Quiet);
     Result := InstallTargetPackFromZip(DownloadedZip, Entry.Sha256, Entry, Force, SkipVerify, Quiet);
   finally
-    if FileExists(DownloadedZip) then
-      DeleteFile(DownloadedZip);
+    DeleteDirectoryRecursive(DownloadDir);
   end;
 end;
 

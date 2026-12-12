@@ -11,6 +11,7 @@ type
     FRoot: string;
     FHome: string;
     procedure CreateFakeCrossToolsDir(const Dir, HostTriplet: string);
+    function ZipFakeCrossTools(const Name, HostTriplet: string): string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -18,6 +19,7 @@ type
     procedure TestInstallListFindAndUninstallFromDirectory;
     procedure TestZipContainsToolsManifestAndOfflineResolution;
     procedure TestInstallFromZipReadsSha256sumSidecar;
+    procedure TestInstallLeavesTheDownloadOfAnotherProcess;
   end;
 
 implementation
@@ -75,6 +77,28 @@ begin
   WriteFileTextUtf8(JoinPath(Dir, 'bin/aarch64-linux-ld' + Ext), 'ld');
   WriteFileTextUtf8(JoinPath(Dir, 'bin/aarch64-linux-as' + Ext), 'as');
   WriteCrossToolsManifest(Dir, Manifest);
+end;
+
+function TCrossToolsManagerTests.ZipFakeCrossTools(const Name, HostTriplet: string): string;
+var
+  SrcDir: string;
+  Zipper: TZipper;
+begin
+  SrcDir := JoinPath(FRoot, Name + '-src');
+  CreateFakeCrossToolsDir(SrcDir, HostTriplet);
+  Result := JoinPath(FRoot, Name + '.zip');
+  Zipper := TZipper.Create;
+  try
+    Zipper.FileName := Result;
+    Zipper.Entries.AddFileEntry(ToolsManifestPath(SrcDir), TOOLS_MANIFEST_FILENAME);
+    Zipper.Entries.AddFileEntry(JoinPath(SrcDir, 'bin/x86_64-linux-ld'), 'bin/x86_64-linux-ld');
+    Zipper.Entries.AddFileEntry(JoinPath(SrcDir, 'bin/x86_64-linux-as'), 'bin/x86_64-linux-as');
+    Zipper.Entries.AddFileEntry(JoinPath(SrcDir, 'bin/aarch64-linux-ld'), 'bin/aarch64-linux-ld');
+    Zipper.Entries.AddFileEntry(JoinPath(SrcDir, 'bin/aarch64-linux-as'), 'bin/aarch64-linux-as');
+    Zipper.ZipAllFiles;
+  finally
+    Zipper.Free;
+  end;
 end;
 
 procedure TCrossToolsManagerTests.TestInstallListFindAndUninstallFromDirectory;
@@ -144,25 +168,10 @@ end;
 
 procedure TCrossToolsManagerTests.TestInstallFromZipReadsSha256sumSidecar;
 var
-  SrcDir, ZipPath, Msg: string;
-  Zipper: TZipper;
+  ZipPath, Msg: string;
   Inst: TInstalledCrossTools;
 begin
-  SrcDir := JoinPath(FRoot, 'sidecar-src');
-  CreateFakeCrossToolsDir(SrcDir, 'x86_64-linux');
-  ZipPath := JoinPath(FRoot, 'sidecar.zip');
-  Zipper := TZipper.Create;
-  try
-    Zipper.FileName := ZipPath;
-    Zipper.Entries.AddFileEntry(ToolsManifestPath(SrcDir), TOOLS_MANIFEST_FILENAME);
-    Zipper.Entries.AddFileEntry(JoinPath(SrcDir, 'bin/x86_64-linux-ld'), 'bin/x86_64-linux-ld');
-    Zipper.Entries.AddFileEntry(JoinPath(SrcDir, 'bin/x86_64-linux-as'), 'bin/x86_64-linux-as');
-    Zipper.Entries.AddFileEntry(JoinPath(SrcDir, 'bin/aarch64-linux-ld'), 'bin/aarch64-linux-ld');
-    Zipper.Entries.AddFileEntry(JoinPath(SrcDir, 'bin/aarch64-linux-as'), 'bin/aarch64-linux-as');
-    Zipper.ZipAllFiles;
-  finally
-    Zipper.Free;
-  end;
+  ZipPath := ZipFakeCrossTools('sidecar', 'x86_64-linux');
 
   WriteFileTextUtf8(ZipPath + '.sha256', StringOfChar('0', 64) + '  ' + ExtractFileName(ZipPath) + LineEnding);
   Msg := '';
@@ -179,6 +188,38 @@ begin
   WriteFileTextUtf8(ZipPath + '.sha256', UpperCase(Sha256FileHex(ZipPath)) + '  ' + ExtractFileName(ZipPath) + LineEnding);
   Inst := InstallCrossToolsFromZip(ZipPath, '', Default(TRemoteCrossToolsEntry), False, False, True);
   AssertEquals('nikrun-cross-tools-linux-2.45.1-x86_64-linux', Inst.Manifest.ToolsId);
+end;
+
+procedure TCrossToolsManagerTests.TestInstallLeavesTheDownloadOfAnotherProcess;
+var
+  ZipPath, OtherZip: string;
+  Entry: TRemoteCrossToolsEntry;
+  Rec: TSearchRec;
+begin
+  // Another nik downloads the same pack at the same time: its partial and its finished download stay
+  // untouched
+  ZipPath := ZipFakeCrossTools('remote', 'x86_64-linux');
+  Entry := Default(TRemoteCrossToolsEntry);
+  Entry.ToolsId := 'nikrun-cross-tools-linux-2.45.1-x86_64-linux';
+  Entry.Version := '2.45.1';
+  Entry.HostOs := 'linux';
+  Entry.HostCpuArch := 'x86_64';
+  Entry.HostTriplet := 'x86_64-linux';
+  Entry.TargetOs := 'linux';
+  Entry.FileName := 'nikrun-cross-tools-x86_64-linux.zip';
+  Entry.Sha256 := Sha256FileHex(ZipPath);
+  Entry.DownloadUrl := FileUrl(ZipPath);
+  EnsureDirExists(GetNikrunCacheDir);
+  OtherZip := JoinPath(GetNikrunCacheDir, Entry.FileName);
+  WriteFileTextUtf8(OtherZip + '.part', 'half of it');
+  WriteFileTextUtf8(OtherZip, 'all of it');
+  InstallRemoteCrossToolsEntry(Entry, False, False, True);
+  AssertEquals('the partial download of the other process', 'half of it', ReadFileTextUtf8(OtherZip + '.part'));
+  AssertEquals('the finished download of the other process', 'all of it', ReadFileTextUtf8(OtherZip));
+  AssertFalse('the own download folder is gone',
+    FindFirst(JoinPath(GetNikrunCacheDir, 'download-*'), faDirectory, Rec) = 0);
+  SysUtils.FindClose(Rec);
+  AssertEquals(1, Length(ListInstalledCrossTools));
 end;
 
 initialization
