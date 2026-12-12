@@ -112,6 +112,8 @@ type
     procedure CompleteActiveCheck;
     procedure ScheduleImmediateValidation(const AUri, AFilePath: string);
     procedure ScheduleDebouncedValidation(const AUri, AFilePath: string);
+    { Queues the check of the document whose debounce runs, and the checks of the documents that use it. }
+    procedure FlushDebouncedValidation(Front: Boolean);
 
     function IsProjectCheckActive: Boolean;
     function ProjectCheckContext(out Context: TNikWorkspaceContext): Boolean;
@@ -150,6 +152,9 @@ type
       const SkipKey: string = '');
     procedure ClearInactiveRegions(const Uri: string);
   protected
+    { Whether a check of the document Uri waits in the queue. }
+    function IsValidationQueued(const Uri: string): Boolean;
+
     procedure ConfigureCapabilities(const AParams: TLspInitializeParams;
       var ACaps: TLspServerCapabilities); override;
     procedure DoInitialized; override;
@@ -747,6 +752,18 @@ begin
     FPendingQueue[N] := Item;
 end;
 
+function TNikPascalLspServer.IsValidationQueued(const Uri: string): Boolean;
+var
+  Key: string;
+  I: Integer;
+begin
+  Key := DocumentUriKey(Uri);
+  for I := 0 to High(FPendingQueue) do
+    if FPendingQueue[I].NormalizedKey = Key then
+      Exit(True);
+  Result := False;
+end;
+
 procedure TNikPascalLspServer.EnqueueUsersOfUnit(const AModifiedUri, AModifiedFilePath: string);
 var
   ModKey, UnitLower, Ext: string;
@@ -1056,17 +1073,24 @@ begin
   if (FActiveCheck <> nil) and (FActiveCheck.OwnerKey = Key) then
     FreeAndNil(FActiveCheck);
 
-  RemoveFromPendingQueue(Key);
-
-  // Preserve any pending debounced check from another tab before retargeting the timer
+  // Preserve any pending debounced check from another tab before retargeting the timer; this document,
+  // when it uses the other one, waits for its own debounce
   if FHasPendingDebounce and (FDebounceKey <> '') and (FDebounceKey <> Key) then
-    EnqueueValidation(FDebounceUri, FDebounceFilePath, False);
+    FlushDebouncedValidation(False);
+  RemoveFromPendingQueue(Key);
 
   FHasPendingDebounce := True;
   FDebounceKey := Key;
   FDebounceUri := AUri;
   FDebounceFilePath := AFilePath;
   FDebounceDeadlineMs := GetTickCount64 + LSP_CHANGE_DEBOUNCE_MS;
+end;
+
+procedure TNikPascalLspServer.FlushDebouncedValidation(Front: Boolean);
+begin
+  FHasPendingDebounce := False;
+  EnqueueValidation(FDebounceUri, FDebounceFilePath, Front);
+  EnqueueUsersOfUnit(FDebounceUri, FDebounceFilePath);
 end;
 
 function TNikPascalLspServer.DetermineWorkspaceRootDir: string;
@@ -1745,8 +1769,6 @@ begin
 end;
 
 procedure TNikPascalLspServer.DoIdleTick;
-var
-  DebUri, DebPath: string;
 begin
   PollSdkIndexRefreshProcess;
 
@@ -1754,12 +1776,7 @@ begin
     CompleteActiveCheck;
 
   if FHasPendingDebounce and (GetTickCount64 >= FDebounceDeadlineMs) then
-  begin
-    DebUri := FDebounceUri;
-    DebPath := FDebounceFilePath;
-    FHasPendingDebounce := False;
-    EnqueueValidation(DebUri, DebPath, True);
-  end;
+    FlushDebouncedValidation(True);
 
   // Also while the project check runs: it gives way to a queued check of an open document
   if (Length(FPendingQueue) > 0) or ((FActiveCheck = nil) and FProjectCheckPending) then
@@ -2122,11 +2139,9 @@ begin
     FServer.SendSemanticTokensRefresh;
     FServer.SendInlayHintRefresh;
   end;
+  // The documents that use it are checked with it when the typing pauses
   if FServer.IsPascalDocFilePath(Doc.FilePath) then
-  begin
     FServer.ScheduleDebouncedValidation(Doc.Uri, Doc.FilePath);
-    FServer.EnqueueUsersOfUnit(Doc.Uri, Doc.FilePath);
-  end;
 end;
 
 procedure TPascalHandler.DidSave(Doc: TLspDocument);

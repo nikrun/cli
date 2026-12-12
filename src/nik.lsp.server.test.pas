@@ -4,8 +4,8 @@ unit nik.lsp.server.test;
 
 { fpcunit tests for the nik language server: a whole session over an in-memory transport (initialize,
   nik.yaml diagnostics and hover, symbols of a Pascal file on disk, nik.lock, shutdown), which document
-  handler takes which file, and the bookkeeping of diagnostics per file. No compiler runs: no Pascal
-  document is opened, so no check is started. }
+  handler takes which file, and the bookkeeping of diagnostics per file. No compiler runs: the compiler of the
+  fake SDK is no program, so a check that is started is logged as failed. }
 
 interface
 
@@ -82,6 +82,7 @@ type
     procedure TestSemanticTokensRefreshSentOnWorkspaceReloadWhenSupported;
     procedure TestInlayHintsCapabilitySessionAndConfigChange;
     procedure TestDottedUsesDefinitionDeclarationAndHover;
+    procedure TestUsersOfAChangedUnitWaitForTheDebounce;
   end;
 
 implementation
@@ -89,6 +90,40 @@ implementation
 uses
   jsonparser, nik.paths, nik.fs, nik.testkit, nik.lsp.check, nik.lsp.server,
   nikrun.lsp.types, nikrun.lsp.transport;
+
+type
+  { Reaches the protected queue and idle tick of the server. }
+  TQueueAccess = class(TNikPascalLspServer);
+
+{ The window/logMessage texts in Stream that contain Text; the position of Stream stays. }
+function CountLogMessages(Stream: TMemoryStream; const Text: string): Integer;
+var
+  Reader: TLspStreamTransport;
+  Frame: string;
+  Saved: Int64;
+  Data: TJSONData;
+begin
+  Result := 0;
+  Saved := Stream.Position;
+  Stream.Position := 0;
+  Reader := TLspStreamTransport.Create(Stream, nil, False);
+  try
+    while Reader.ReadMessage(Frame) do
+    begin
+      Data := GetJSON(Frame);
+      try
+        if (TJSONObject(Data).Get('method', '') = 'window/logMessage') and
+           (Pos(Text, TJSONObject(Data).Objects['params'].Get('message', '')) > 0) then
+          Inc(Result);
+      finally
+        Data.Free;
+      end;
+    end;
+  finally
+    Reader.Free;
+    Stream.Position := Saved;
+  end;
+end;
 
 { TDiagReportTests }
 
@@ -1211,6 +1246,68 @@ begin
   // Once on initialized (ReloadWorkspaceConfiguration), once on saving nik.lock
   AssertEquals('refresh emitted when refreshSupport=true', 2,
     FramesWithMethod('workspace/semanticTokens/refresh'));
+end;
+
+procedure TLspSessionTests.TestUsersOfAChangedUnitWaitForTheDebounce;
+const
+  // The compiler of the fake SDK is no program: every check that is started is logged as failed
+  StartFailed = 'Background compiler check failed to start';
+  LibText = 'unit lib;'#10'interface'#10'procedure P;'#10'implementation'#10'procedure P;'#10'begin'#10'end;'#10'end.'#10;
+  UserText = 'program main;'#10'uses lib;'#10'begin'#10'  P;'#10'end.'#10;
+var
+  LibUri: string;
+  InStream, OutStream: TMemoryStream;
+  Writer, Transport: TLspStreamTransport;
+  Server: TNikPascalLspServer;
+  Started: Integer;
+begin
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'src'), 'lib.pas'), LibText);
+  WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'src'), 'main.pas'), UserText);
+  LibUri := FileUrl(JoinPath(JoinPath(FProject, 'src'), 'lib.pas'));
+
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  Writer := TLspStreamTransport.Create(nil, InStream, False);
+  try
+    Writer.WriteMessage('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
+      '"rootUri":' + JsonString(FileUrl(FProject)) + ',"capabilities":{}}}');
+    Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
+    Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+      JsonString(LibUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(LibText) + '}}}');
+    Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+      JsonString(MainUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(UserText) + '}}}');
+    Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":' +
+      JsonString(LibUri) + ',"version":2},"contentChanges":[{"text":' + JsonString(LibText + '// x'#10) + '}]}}');
+    InStream.Position := 0;
+    Transport := TLspStreamTransport.Create(InStream, OutStream, False);
+    Server := TNikPascalLspServer.Create(Transport, '', 'debug', True);
+    try
+      Server.CheckProjectOnSave := False;
+      AssertTrue(Server.ProcessSingleMessage); // initialize
+      AssertTrue(Server.ProcessSingleMessage); // initialized
+      AssertTrue(Server.ProcessSingleMessage); // didOpen(lib.pas): checked at once
+      AssertTrue(Server.ProcessSingleMessage); // didOpen(main.pas): checked at once
+      Started := CountLogMessages(OutStream, StartFailed);
+      AssertEquals('each opened document is checked', 2, Started);
+
+      AssertTrue(Server.ProcessSingleMessage); // didChange(lib.pas): a keystroke
+      AssertFalse('the user of the changed unit waits for the debounce as well',
+        TQueueAccess(Server).IsValidationQueued(MainUri));
+      AssertEquals('nothing is checked during the debounce', Started, CountLogMessages(OutStream, StartFailed));
+
+      Sleep(LSP_CHANGE_DEBOUNCE_MS + 50);
+      TQueueAccess(Server).DoIdleTick;
+      AssertEquals('after the debounce the unit and its user are checked', Started + 2,
+        CountLogMessages(OutStream, StartFailed));
+    finally
+      Server.Free;
+    end;
+  finally
+    Writer.Free;
+    OutStream.Free;
+    InStream.Free;
+  end;
 end;
 
 procedure TLspSessionTests.TestInlayHintsCapabilitySessionAndConfigChange;
