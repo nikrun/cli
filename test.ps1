@@ -651,7 +651,7 @@ try {
     #     one JSON object on stdout, empty stderr, non-zero exit code.
     foreach ($jsonErrCase in @(
         @{ Name = 'unknown option'; Args = @('build', '--json', '--bogus'); Pattern = 'unknown flag: --bogus' },
-        @{ Name = 'option not supported by the subcommand'; Args = @('sdk', 'install', '3.2.2', '--json'); Pattern = 'unknown flag: --json' },
+        @{ Name = 'option not supported by the subcommand'; Args = @('run', '--json'); Pattern = 'unknown flag: --json' },
         @{ Name = 'unknown command'; Args = @('frobnicate', '--json'); Pattern = 'unknown command "frobnicate"' }
     )) {
         $jsonErrRaw = Invoke-NikSplitStreams -NikHome $TestHome -Arguments $jsonErrCase.Args -AllowFailure
