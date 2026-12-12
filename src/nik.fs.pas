@@ -12,9 +12,9 @@ procedure EnsureDirExists(const ADir: string);
   not write it. }
 { Copies the bytes of ASrcFile to ADestFile; on Unix also its permission bits (without setuid, setgid, sticky). }
 procedure CopyFileBinary(const ASrcFile, ADestFile: string);
-{ Copies the tree ASrcDir into ADestDir. A link to a directory (a junction or symbolic link) in it raises
-  ENikError: it is not followed. On Unix a symbolic link to a file, or to nothing, is copied as a link with
-  the same target; on Windows the file it points to is copied. }
+{ Copies the tree ASrcDir into ADestDir without following links. On Unix a symbolic link is copied as a link
+  with the same target. On Windows a link to a directory (a junction or symbolic link) raises ENikError, and
+  for a symbolic link to a file the file it points to is copied. }
 procedure CopyDirectoryRecursive(const ASrcDir, ADestDir: string);
 procedure MoveDirectoryAtomic(const ASrcDir, ADestDir: string);
 { Renames ASrcFile over ADestFile in one step, replacing an existing file. }
@@ -143,16 +143,17 @@ begin
         IsSymLink := (Rec.Attr and faSymLink) <> 0;
         IsDir := (Rec.Attr and faDirectory) <> 0;
 
+        {$IFDEF UNIX}
+        if IsSymLink then
+          CopySymbolicLink(SrcEntry, DestEntry)
+        {$ELSE}
         // Following it could copy a tree from elsewhere or run in a loop
         if IsDir and IsSymLink then
           raise ENikError.CreateFmt('Cannot copy ''%s'': it is a link to a directory (a junction or symbolic ' +
-            'link). Replace it with the directory itself or remove it.', [SrcEntry]);
-        if IsDir then
-          CopyDirectoryRecursive(SrcEntry, DestEntry)
-        {$IFDEF UNIX}
-        else if IsSymLink then
-          CopySymbolicLink(SrcEntry, DestEntry)
+            'link). Replace it with the directory itself or remove it.', [SrcEntry])
         {$ENDIF}
+        else if IsDir then
+          CopyDirectoryRecursive(SrcEntry, DestEntry)
         else
           CopyFileBinary(SrcEntry, DestEntry);
       until SysUtils.FindNext(Rec) <> 0;
