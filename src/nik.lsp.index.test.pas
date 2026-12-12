@@ -23,6 +23,7 @@ type
   published
     procedure TestReloadKeepsOneSetOfCompilerTemplates;
     procedure TestReloadWithoutSdkDropsOldCompilerTemplates;
+    procedure TestLongDocumentUrisStayApart;
   end;
 
   TLspTypeHoverTests = class(TTestCase)
@@ -192,6 +193,41 @@ begin
     AssertFalse('workspace without SDK', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
     Index.ConfigureWorkspace(Ctx, False, FProj);
     AssertEquals('no compiler settings of the removed SDK', 0, CountRootTemplates(StdDefTemplFPC));
+  finally
+    Index.Free;
+  end;
+end;
+
+procedure TLspIndexTests.TestLongDocumentUrisStayApart;
+var
+  Index: TNikSymbolIndex;
+  Dir, UriA, UriB, PathA, PathB: string;
+begin
+  // A key of more than 255 characters: the hash list of Free Pascal 3.2.2 cut it to a shortstring
+  Dir := 'file:///C:/' + StringOfChar('d', 300);
+  UriA := Dir + '/a.pas';
+  UriB := Dir + '/b.pas';
+  PathA := JoinPath(JoinPath(FProj, 'src'), 'a.pas');
+  PathB := JoinPath(JoinPath(FProj, 'src'), 'b.pas');
+  Index := TNikSymbolIndex.Create;
+  try
+    Index.SyncOpenDocument(UriA, PathA, 'unit a;' + LineEnding + 'interface' + LineEnding +
+      'implementation' + LineEnding + 'end.' + LineEnding);
+    Index.SyncOpenDocument(UriB, PathB, 'unit b;' + LineEnding + 'interface' + LineEnding +
+      'implementation' + LineEnding + 'end.' + LineEnding);
+    AssertNotNull('the first document', Index.FindFileByUri(UriA));
+    AssertNotNull('the second document', Index.FindFileByUri(UriB));
+    AssertEquals('the first stays itself', 'a', Index.FindFileByUri(UriA).ModuleNameLower);
+    AssertEquals('b', Index.FindFileByUri(UriB).ModuleNameLower);
+    Index.SyncOpenDocument(Dir + '/c.pas', JoinPath(JoinPath(FProj, 'src'), 'c.pas'), 'unit c;' + LineEnding +
+      'interface' + LineEnding + 'implementation' + LineEnding + 'end.' + LineEnding);
+    // Not on disk: closing removes the file from the index, the files after it move up
+    Index.CloseOpenDocument(UriA, PathA);
+    AssertNull('the closed document is gone', Index.FindFileByUri(UriA));
+    AssertEquals('closing one leaves the others', 'b', Index.FindFileByUri(UriB).ModuleNameLower);
+    AssertEquals('c', Index.FindFileByUri(Dir + '/c.pas').ModuleNameLower);
+    Index.CloseOpenDocument(UriB, PathB);
+    AssertEquals('c', Index.FindFileByUri(Dir + '/c.pas').ModuleNameLower);
   finally
     Index.Free;
   end;

@@ -99,7 +99,9 @@ type
   TNikSymbolIndex = class
   private
     FFiles: TFPList;           // Owns TPasIndexedFile (workspace symbol & uses cache)
-    FFileKeyHash: TFPHashList; // O(1) NormalizedKey -> Pointer(PtrUInt(FileIndex + 1))
+    { NormalizedKey -> TObject(PtrUInt(FileIndex + 1)), sorted, compared byte by byte. Not a TFPHashList:
+      its keys are shortstrings in Free Pascal 3.2.2, and URIs longer than 255 characters would collide. }
+    FFileKeys: TStringList;
     FFileModuleHash: TFPHashList;        // O(1) ModuleNameLower -> TPasIndexedFile
     FInterfaceUnits: TFPList;            // Owns TPasInterfaceUnit (on-demand interface cache)
     FInterfaceUnitHash: TFPHashList;     // O(1) ModuleNameLower -> TPasInterfaceUnit
@@ -2239,7 +2241,11 @@ begin
   inherited Create;
   SilenceCodeToolsLogger;
   FFiles := TFPList.Create;
-  FFileKeyHash := TFPHashList.Create;
+  FFileKeys := TStringList.Create;
+  FFileKeys.CaseSensitive := True;
+  FFileKeys.UseLocale := False;
+  FFileKeys.Sorted := True;
+  FFileKeys.Duplicates := dupError;
   FFileModuleHash := TFPHashList.Create;
   FInterfaceUnits := TFPList.Create;
   FInterfaceUnitHash := TFPHashList.Create;
@@ -2255,7 +2261,7 @@ begin
   FreeAndNil(FInterfaceUnitHash);
   FreeAndNil(FInterfaceUnits);
   FreeAndNil(FFileModuleHash);
-  FreeAndNil(FFileKeyHash);
+  FreeAndNil(FFileKeys);
   FreeAndNil(FFiles);
   inherited Destroy;
 end;
@@ -2293,7 +2299,7 @@ begin
   for I := 0 to FFiles.Count - 1 do
     TObject(FFiles[I]).Free;
   FFiles.Clear;
-  FFileKeyHash.Clear;
+  FFileKeys.Clear;
   FFileModuleHash.Clear;
   InvalidateAllInterfaceUnits;
 end;
@@ -2572,15 +2578,12 @@ end;
 
 function TNikSymbolIndex.FindIndexedByKey(const ANormalizedKey: string): Integer;
 var
-  RawPtr: Pointer;
+  KeyIdx: Integer;
   FoundIdx: PtrUInt;
 begin
-  if ANormalizedKey = '' then
+  if (ANormalizedKey = '') or (not FFileKeys.Find(ANormalizedKey, KeyIdx)) then
     Exit(-1);
-  RawPtr := FFileKeyHash.Find(ANormalizedKey);
-  if RawPtr = nil then
-    Exit(-1);
-  FoundIdx := PtrUInt(RawPtr);
+  FoundIdx := PtrUInt(FFileKeys.Objects[KeyIdx]);
   if (FoundIdx > 0) and (FoundIdx <= PtrUInt(FFiles.Count)) then
     Result := Integer(FoundIdx - 1)
   else
@@ -2663,7 +2666,7 @@ begin
   else
   begin
     ExistingIdx := FFiles.Add(AParsed);
-    FFileKeyHash.Add(AParsed.NormalizedKey, Pointer(PtrUInt(ExistingIdx + 1)));
+    FFileKeys.AddObject(AParsed.NormalizedKey, TObject(PtrUInt(ExistingIdx + 1)));
     if (AParsed.ModuleNameLower <> '') and (FFileModuleHash.Find(AParsed.ModuleNameLower) = nil) then
       FFileModuleHash.Add(AParsed.ModuleNameLower, AParsed);
   end;
@@ -2672,7 +2675,7 @@ end;
 
 procedure TNikSymbolIndex.RemoveIndexedByKey(const ANormalizedKey: string);
 var
-  Idx, I: Integer;
+  Idx, KeyIdx, I: Integer;
 begin
   Idx := FindIndexedByKey(ANormalizedKey);
   if Idx < 0 then
@@ -2681,9 +2684,12 @@ begin
   InvalidateInterfaceUnit(TPasIndexedFile(FFiles[Idx]).ModuleNameLower);
   TObject(FFiles[Idx]).Free;
   FFiles.Delete(Idx);
-  FFileKeyHash.Clear;
-  for I := 0 to FFiles.Count - 1 do
-    FFileKeyHash.Add(TPasIndexedFile(FFiles[I]).NormalizedKey, Pointer(PtrUInt(I + 1)));
+  if FFileKeys.Find(ANormalizedKey, KeyIdx) then
+    FFileKeys.Delete(KeyIdx);
+  // The files after the removed one moved up by one
+  for I := 0 to FFileKeys.Count - 1 do
+    if PtrUInt(FFileKeys.Objects[I]) > PtrUInt(Idx + 1) then
+      FFileKeys.Objects[I] := TObject(PtrUInt(FFileKeys.Objects[I]) - 1);
   RebuildFileModuleHash;
 end;
 
