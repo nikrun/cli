@@ -7,7 +7,7 @@ unit nik.cmd.inspect.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, fpjson, nik.cmd.inspect;
+  SysUtils, fpcunit, testregistry, fpjson, nik.inspect, nik.cmd.inspect;
 
 type
   TManifestCommandTests = class(TTestCase)

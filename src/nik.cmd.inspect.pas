@@ -9,53 +9,20 @@ interface
 uses
   SysUtils, fpjson, Pascaline.Cli.Command, nik.cmd, nik.inspect;
 
-type
-  { What 'nik inspect manifest' reports. Empty strings stand for values that do not exist (JSON null). }
-  TManifestFacts = nik.inspect.TManifestFacts;
-  TManifestEntry = nik.inspect.TManifestEntry;
-  TManifestEntryArray = nik.inspect.TManifestEntryArray;
-  TRecursiveManifestResult = nik.inspect.TRecursiveManifestResult;
-
-{ Finds nik.yaml (ManifestOverride or upwards from the current directory, like 'nik build'), resolves it for
-  ProfileName and looks up the installed SDK the build would use. Raises ENikError for a missing or invalid
-  manifest and an unknown profile; a missing SDK is a fact (SdkInstalled = False), not an error. }
-function QueryManifestFacts(const ManifestOverride, ProfileName: string): TManifestFacts;
-
-{ The JSON result of 'nik inspect manifest --json'; the caller frees it. }
-function ManifestFactsToJson(const Facts: TManifestFacts): TJSONObject;
-
 { The human-readable summary, one line per fact. }
 function FormatManifestFacts(const Facts: TManifestFacts): string;
-
-{ Discovers and inspects all nik.yaml/nik.yml manifests under RootDir (skipping .nik, .git, node_modules). }
-function QueryManifestFactsRecursive(const RootDir, ProfileName: string): TRecursiveManifestResult;
-
-{ The JSON result of 'nik inspect manifest --recursive --json'; the caller frees it. }
-function RecursiveManifestResultToJson(const Res: TRecursiveManifestResult): TJSONObject;
 
 { The human-readable summary of a recursive manifest scan. }
 function FormatRecursiveManifestFacts(const Res: TRecursiveManifestResult): string;
 
-{ The JSON result of 'nik inspect schema [--section <name>] --json'; the caller frees it. }
-function ManifestSchemaToJson(const SectionFilter: string): TJSONObject;
-
 { The human-readable nik.yaml schema summary, optionally filtered to one section. }
 function FormatManifestSchema(const SectionFilter: string): string;
-
-{ The JSON result of 'nik inspect outline <file> --json'; the caller frees it. }
-function InspectOutlineToJson(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): TJSONObject;
 
 { The human-readable summary of a Pascal file's outline. }
 function FormatInspectOutline(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): string;
 
-{ The JSON result of 'nik inspect unit <unit> --json'; the caller frees it. }
-function InspectUnitToJson(const UnitRes: TInspectUnitResult; IncludeSource: Boolean): TJSONObject;
-
 { The human-readable summary of a resolved unit's interface, uses and optional symbols. }
 function FormatInspectUnit(const UnitRes: TInspectUnitResult; IncludeSource, IncludeOutline: Boolean): string;
-
-{ The JSON result of 'nik inspect symbol <query> --json'; the caller frees it. }
-function InspectSymbolToJson(const SymRes: TInspectSymbolResult): TJSONObject;
 
 { The human-readable summary of matched symbols with signatures and PasDoc comments. }
 function FormatInspectSymbol(const SymRes: TInspectSymbolResult): string;
@@ -118,16 +85,6 @@ uses
   nik.types, nik.term, nik.cli, nik.paths, nik.manifest.types, nik.manifest.kind,
   nik.manifest.schema, nik.manifest.jsonschema, nik.manifest.io, nik.manifest.resolve, nik.project, nik.pkg.lock;
 
-function QueryManifestFacts(const ManifestOverride, ProfileName: string): TManifestFacts;
-begin
-  Result := nik.inspect.QueryManifestFacts(ManifestOverride, ProfileName);
-end;
-
-function ManifestFactsToJson(const Facts: TManifestFacts): TJSONObject;
-begin
-  Result := nik.inspect.ManifestFactsToJson(Facts);
-end;
-
 function ValueOr(const Value, Missing: string): string;
 begin
   if Value = '' then
@@ -155,16 +112,6 @@ begin
     '  Target   : ' + Facts.Target.Triplet + ' (host ' + Facts.Host.Triplet + ')' + LineEnding +
     '  Entry    : ' + ValueOr(Facts.EntryPath, 'none') + LineEnding +
     '  SDK      : ' + ValueOr(Facts.SdkId, 'not installed');
-end;
-
-function QueryManifestFactsRecursive(const RootDir, ProfileName: string): TRecursiveManifestResult;
-begin
-  Result := nik.inspect.QueryManifestFactsRecursive(RootDir, ProfileName);
-end;
-
-function RecursiveManifestResultToJson(const Res: TRecursiveManifestResult): TJSONObject;
-begin
-  Result := nik.inspect.RecursiveManifestResultToJson(Res);
 end;
 
 function RelativeProjectDir(const RootDir, ProjectDir: string): string;
@@ -332,11 +279,6 @@ end;
 
 { TSchemaCommand & helpers }
 
-function ManifestSchemaToJson(const SectionFilter: string): TJSONObject;
-begin
-  Result := nik.inspect.ManifestSchemaToJson(SectionFilter);
-end;
-
 function FormatManifestSchema(const SectionFilter: string): string;
 var
   Selected: TSchemaSectionEntryArray;
@@ -495,11 +437,6 @@ begin
 end;
 
 { Inspect outline formatting & reporting }
-
-function InspectOutlineToJson(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): TJSONObject;
-begin
-  Result := nik.inspect.InspectOutlineToJson(Outline, InterfaceOnly);
-end;
 
 function JoinCommaStrings(const Items: TStringArray): string;
 var
@@ -669,11 +606,6 @@ end;
 
 { Inspect unit formatting & reporting }
 
-function InspectUnitToJson(const UnitRes: TInspectUnitResult; IncludeSource: Boolean): TJSONObject;
-begin
-  Result := nik.inspect.InspectUnitToJson(UnitRes, IncludeSource);
-end;
-
 function FormatInspectUnit(const UnitRes: TInspectUnitResult; IncludeSource, IncludeOutline: Boolean): string;
 var
   OriginLabel: string;
@@ -799,11 +731,6 @@ begin
 end;
 
 { Inspect symbol formatting & reporting }
-
-function InspectSymbolToJson(const SymRes: TInspectSymbolResult): TJSONObject;
-begin
-  Result := nik.inspect.InspectSymbolToJson(SymRes);
-end;
 
 function FormatInspectSymbol(const SymRes: TInspectSymbolResult): string;
 var
