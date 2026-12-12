@@ -20,6 +20,7 @@ type
     procedure TestEveryOfferedKeyIsDocumented;
     procedure TestCappedPathCompletionIsMarkedIncomplete;
     procedure TestManifestInlayHintsForSdkLockAndLocalPaths;
+    procedure TestWindowsSectionIsCompletedAndDocumented;
   end;
 
 implementation
@@ -132,6 +133,56 @@ begin
   AssertFalse('no entry:' + Joined(Labels), Contains(Labels, 'entry'));
   AssertFalse('no output:' + Joined(Labels), Contains(Labels, 'output'));
   AssertFalse('no windows:' + Joined(Labels), Contains(Labels, 'windows'));
+end;
+
+procedure TLspManifestTests.TestWindowsSectionIsCompletedAndDocumented;
+const
+  Head = 'program:' + LineEnding + '  name: app' + LineEnding + '  windows:' + LineEnding;
+var
+  Labels: TStringArray;
+  Doc: TLspDocument;
+  Hover: TLspHover;
+begin
+  Labels := KeyCompletions(Head + '    ' + LineEnding, 3, 4);
+  AssertTrue('windows: icon' + Joined(Labels), Contains(Labels, 'icon'));
+  AssertTrue('windows: info' + Joined(Labels), Contains(Labels, 'info'));
+  AssertTrue('windows: manifest' + Joined(Labels), Contains(Labels, 'manifest'));
+  AssertFalse('no build key in windows' + Joined(Labels), Contains(Labels, 'unitPaths'));
+
+  Labels := KeyCompletions(Head + '    info:' + LineEnding + '      ' + LineEnding, 4, 6);
+  AssertTrue('windows.info: company' + Joined(Labels), Contains(Labels, 'company'));
+  AssertTrue('windows.info: flags' + Joined(Labels), Contains(Labels, 'flags'));
+
+  Labels := KeyCompletions(Head + '    manifest:' + LineEnding + '      ' + LineEnding, 4, 6);
+  AssertTrue('windows.manifest: executionLevel' + Joined(Labels), Contains(Labels, 'executionLevel'));
+  AssertTrue('windows.manifest: dpiAwareness' + Joined(Labels), Contains(Labels, 'dpiAwareness'));
+  AssertTrue('windows.manifest: supportedOS' + Joined(Labels), Contains(Labels, 'supportedOS'));
+
+  Labels := KeyCompletions(Head + '    manifest:' + LineEnding + '      executionLevel: ' + LineEnding, 4, 22);
+  AssertTrue('the levels' + Joined(Labels), Contains(Labels, 'requireAdministrator'));
+  AssertTrue(Joined(Labels), Contains(Labels, 'asInvoker'));
+  Labels := KeyCompletions(Head + '    manifest:' + LineEnding + '      dpiAwareness: ' + LineEnding, 4, 20);
+  AssertTrue('the DPI modes' + Joined(Labels), Contains(Labels, 'perMonitorV2'));
+  Labels := KeyCompletions(Head + '    manifest:' + LineEnding + '      supportedOS:' + LineEnding + '        - ' +
+    LineEnding, 5, 10);
+  AssertTrue('the Windows versions' + Joined(Labels), Contains(Labels, 'win10'));
+  Labels := KeyCompletions(Head + '    info:' + LineEnding + '      flags:' + LineEnding + '        - ' +
+    LineEnding, 5, 10);
+  AssertTrue('the version flags' + Joined(Labels), Contains(Labels, 'privateBuild'));
+  Labels := KeyCompletions('program:' + LineEnding + '  name: app' + LineEnding + '  targets:' + LineEnding +
+    '    win64:' + LineEnding + '      windows:' + LineEnding + '        manifest:' + LineEnding + '          ' +
+    LineEnding, 6, 10);
+  AssertTrue('also in a target overlay' + Joined(Labels), Contains(Labels, 'executionLevel'));
+
+  Doc := TLspDocument.Create('file:///c:/nik-lsp-manifest-test/nik.yaml', 'yaml', 1,
+    Head + '    manifest:' + LineEnding + '      dpiAwareness: system' + LineEnding);
+  try
+    Hover := ResolveManifestHover(ManifestPath, Doc, TLspPosition.Create(4, 8));
+  finally
+    Doc.Free;
+  end;
+  AssertTrue('hover on a key of windows.manifest', Hover.HasValue);
+  AssertTrue(Hover.Markdown, Pos('dpiAware', Hover.Markdown) > 0);
 end;
 
 procedure TLspManifestTests.TestCappedPathCompletionIsMarkedIncomplete;

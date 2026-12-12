@@ -68,7 +68,7 @@ type
     RootArtifact: string;     // 'program', 'library', 'package', 'template', or ''
     IsOverlay: Boolean;       // True inside test, targets.*, or profiles.*
     ParentPath: string;       // Raw dot-separated ancestor keys
-    CanonicalParent: string;  // Normalized scope ('root', 'artifact', 'test', 'targets', 'profiles', 'subOverlay', 'toolchain', 'build', 'warnings', 'dependencies', 'depMapping')
+    CanonicalParent: string;  // Normalized scope ('root', 'artifact', 'test', 'targets', 'profiles', 'subOverlay', 'toolchain', 'build', 'warnings', 'dependencies', 'depMapping', 'windows', 'windows.info', 'windows.manifest')
     CurrentKey: string;       // Key on current line (for ycrKey or ycrScalarValue)
     InlineScalarValue: string; // Unquoted scalar value on current line when HasColonOnLine is True
     CanonicalField: string;   // Normalized field identifier (e.g. 'toolchain.fpc', 'build.mode', 'root.program')
@@ -292,7 +292,10 @@ begin
     (AKey = 'suppress') or
     (AKey = 'linkLibraries') or
     (AKey = 'linkerArgs') or
-    (AKey = 'fpcArgs');
+    (AKey = 'fpcArgs') or
+    (AKey = 'resources') or
+    (AKey = 'flags') or
+    (AKey = 'supportedOS');
 end;
 
 function IsEntryFileField(const ACanonicalField: string): Boolean;
@@ -319,9 +322,11 @@ begin
     Exit(True);
   if ((ACanonicalParent = 'artifact') or (ACanonicalParent = 'test') or (ACanonicalParent = 'subOverlay')) and
      ((AKey = 'toolchain') or (AKey = 'build') or (AKey = 'dependencies') or
-      (AKey = 'test') or (AKey = 'targets') or (AKey = 'profiles')) then
+      (AKey = 'test') or (AKey = 'targets') or (AKey = 'profiles') or (AKey = 'windows')) then
     Exit(True);
   if (ACanonicalParent = 'build') and (AKey = 'warnings') then
+    Exit(True);
+  if (ACanonicalParent = 'windows') and ((AKey = 'info') or (AKey = 'manifest')) then
     Exit(True);
   if (ACanonicalParent = 'targets') or (ACanonicalParent = 'profiles') then
     Exit(True);
@@ -419,6 +424,8 @@ begin
       ACanonicalParent := 'build'
     else if Segs[Idx] = 'dependencies' then
       ACanonicalParent := 'dependencies'
+    else if Segs[Idx] = 'windows' then
+      ACanonicalParent := 'windows'
     else if IsSequenceFieldKey(Segs[Idx]) then
       ACanonicalParent := 'artifact.' + Segs[Idx];
   end
@@ -429,7 +436,10 @@ begin
     else if (Segs[Idx] = 'build') and IsSequenceFieldKey(Segs[Idx + 1]) then
       ACanonicalParent := 'build.' + Segs[Idx + 1]
     else if Segs[Idx] = 'dependencies' then
-      ACanonicalParent := 'depMapping';
+      ACanonicalParent := 'depMapping'
+    else if (Segs[Idx] = 'windows') and
+            ((Segs[Idx + 1] = 'info') or (Segs[Idx + 1] = 'manifest') or (Segs[Idx + 1] = 'resources')) then
+      ACanonicalParent := 'windows.' + Segs[Idx + 1];
   end
   else if Rem = 3 then
   begin
@@ -437,16 +447,26 @@ begin
       ACanonicalParent := 'warnings.suppress'
     else if (Segs[Idx] = 'dependencies') and
             ((Segs[Idx + 2] = 'unitPaths') or (Segs[Idx + 2] = 'includePaths')) then
-      ACanonicalParent := 'depMapping.' + Segs[Idx + 2];
+      ACanonicalParent := 'depMapping.' + Segs[Idx + 2]
+    else if (Segs[Idx] = 'windows') and
+            (((Segs[Idx + 1] = 'info') and (Segs[Idx + 2] = 'flags')) or
+             ((Segs[Idx + 1] = 'manifest') and (Segs[Idx + 2] = 'supportedOS'))) then
+      ACanonicalParent := 'windows.' + Segs[Idx + 1] + '.' + Segs[Idx + 2];
   end;
+end;
+
+{ A scope that is a list ('build.unitPaths', 'windows.manifest.supportedOS'): its lines have no keys. The
+  other scopes with a dot, 'windows.info' and 'windows.manifest', are mappings. }
+function IsSequenceScope(const ACanonicalParent: string): Boolean;
+begin
+  Result := (Pos('.', ACanonicalParent) > 0) and
+    (ACanonicalParent <> 'windows.info') and (ACanonicalParent <> 'windows.manifest');
 end;
 
 function MakeCanonicalField(const ACanonicalParent, AKey: string): string;
 begin
   if ACanonicalParent = '' then
     Exit('');
-  if (Pos('.', ACanonicalParent) > 0) and (AKey = '') then
-    Exit(ACanonicalParent);
   if AKey = '' then
     Exit(ACanonicalParent);
   Result := ACanonicalParent + '.' + AKey;
@@ -828,7 +848,7 @@ begin
     Exit;
   end;
 
-  if (Pos('.', Result.CanonicalParent) > 0) then
+  if IsSequenceScope(Result.CanonicalParent) then
   begin
     Result.Valid := False;
     Exit;
