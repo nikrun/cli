@@ -670,6 +670,24 @@ try {
     $sdkHelp = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', '--help')
     Assert-True ($sdkHelp.Output -match 'install' -and $sdkHelp.Output -match 'update' -and $sdkHelp.Output -notmatch '(?m)^\s+default\s' -and $sdkHelp.Output -match 'uninstall' -and $sdkHelp.Output -match 'info') 'nik sdk --help lists subcommands including update without removed default command'
 
+    $cliHelpJsonRes = Invoke-Nik -NikHome $TestHome -Arguments @('help', '--json')
+    $cliHelpJson = $cliHelpJsonRes.Output | ConvertFrom-Json
+    $rootCommandNames = @($cliHelpJson.command.commands | ForEach-Object { $_.name })
+    $expectedCommands = @('init', 'build', 'run', 'test', 'clean', 'inspect', 'pkg', 'sdk', 'lsp', 'dap', 'mcp', 'version', 'help', 'completion')
+    $hasAllCommands = @($expectedCommands | Where-Object { $rootCommandNames -notcontains $_ }).Count -eq 0
+    $rootFlagsByName = @{}
+    foreach ($f in @($cliHelpJson.command.flags)) { $rootFlagsByName[$f.name] = $f }
+    $hasRootFlags = ($rootFlagsByName.ContainsKey('nikrun-home') -and [bool]$rootFlagsByName['nikrun-home'].persistent) -and
+                    ($rootFlagsByName.ContainsKey('no-color') -and [bool]$rootFlagsByName['no-color'].persistent) -and
+                    ($rootFlagsByName.ContainsKey('help') -and [bool]$rootFlagsByName['help'].builtIn) -and
+                    ($rootFlagsByName.ContainsKey('version') -and [bool]$rootFlagsByName['version'].builtIn)
+    Assert-True ($cliHelpJsonRes.ExitCode -eq 0 -and $cliHelpJson.schemaVersion -eq 1 -and $cliHelpJson.command.name -eq 'nik' -and $hasAllCommands -and $hasRootFlags) 'nik help --json exports complete root command tree, persistent flags, and built-in flags'
+
+    $sdkInstallHelpJsonRes = Invoke-Nik -NikHome $TestHome -Arguments @('help', 'sdk', 'install', '--json')
+    $sdkInstallHelpJson = $sdkInstallHelpJsonRes.Output | ConvertFrom-Json
+    $inheritedFlagNames = @($sdkInstallHelpJson.command.inheritedFlags | ForEach-Object { $_.name })
+    Assert-True ($sdkInstallHelpJsonRes.ExitCode -eq 0 -and $sdkInstallHelpJson.command.path -eq 'nik sdk install' -and @($sdkInstallHelpJson.command.arguments).Count -ge 1 -and ($inheritedFlagNames -contains 'nikrun-home') -and ($inheritedFlagNames -contains 'no-color')) 'nik help sdk install --json exports subcommand path, arguments, and inherited global flags'
+
     # 2. Empty local list & verify nik sdk default is removed
     $emptyJson = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--json')).Output | ConvertFrom-Json
     Assert-True ($null -eq $emptyJson.PSObject.Properties['defaultSdkId'] -and $emptyJson.sdks.Count -eq 0 -and $emptyJson.totalSizeBytes -eq 0) 'nik sdk list --json reports empty state with totalSizeBytes = 0 and without defaultSdkId'
@@ -5067,15 +5085,17 @@ end.
         $stagingManifestPath = Join-Path $manifestStagingDir 'manifest.json'
         $stagingNotesPath = Join-Path $manifestStagingDir 'nikrun-cli-v0.0.0-test-release-notes.md'
         $stagingSchemaPath = Join-Path $manifestStagingDir 'nikrun-cli-v0.0.0-test-nik-yaml-schema.json'
-        Assert-True ((Test-Path $stagingManifestPath) -and (Test-Path $stagingNotesPath) -and (Test-Path $stagingSchemaPath)) 'build.ps1 -ManifestOnly writes manifest.json, nikrun-cli-*-release-notes.md, and nikrun-cli-*-nik-yaml-schema.json into -OutDir'
+        $stagingCliRefPath = Join-Path $manifestStagingDir 'nikrun-cli-v0.0.0-test-cli-reference.json'
+        Assert-True ((Test-Path $stagingManifestPath) -and (Test-Path $stagingNotesPath) -and (Test-Path $stagingSchemaPath) -and (Test-Path $stagingCliRefPath)) 'build.ps1 -ManifestOnly writes manifest.json, release-notes.md, nik-yaml-schema.json, and cli-reference.json into -OutDir'
         $stagingManifest = Get-Content -Path $stagingManifestPath -Raw | ConvertFrom-Json
         Assert-True (
             ($null -ne $stagingManifest.PSObject.Properties['nikrun-cli']) -and
             ($null -eq $stagingManifest.PSObject.Properties['nik']) -and
             ($stagingManifest.'nikrun-cli'.downloads.'x86_64-win64'.url -eq $dummyZipName) -and
             ($stagingManifest.'nikrun-cli'.specs.'release-notes' -eq 'nikrun-cli-v0.0.0-test-release-notes.md') -and
-            ($stagingManifest.'nikrun-cli'.specs.'nik-yaml-schema' -eq 'nikrun-cli-v0.0.0-test-nik-yaml-schema.json')
-        ) 'build.ps1 -ManifestOnly writes nikrun-cli product key, download entry, release-notes spec, and nik-yaml-schema spec'
+            ($stagingManifest.'nikrun-cli'.specs.'nik-yaml-schema' -eq 'nikrun-cli-v0.0.0-test-nik-yaml-schema.json') -and
+            ($stagingManifest.'nikrun-cli'.specs.'cli-reference' -eq 'nikrun-cli-v0.0.0-test-cli-reference.json')
+        ) 'build.ps1 -ManifestOnly writes nikrun-cli product key, download entry, release-notes, nik-yaml-schema, and cli-reference specs'
     } finally {
         Remove-Item -Path $manifestStagingDir -Recurse -Force -ErrorAction SilentlyContinue
     }
