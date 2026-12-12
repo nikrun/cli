@@ -15,6 +15,7 @@ type
     procedure TestRemoteEntryPlatformAndCrossHelpers;
     procedure TestIndexUrlOverrideAndLocalUrls;
     procedure TestIndexLookupMethods;
+    procedure TestIndexListsVersionsInNumericOrder;
   end;
 
 implementation
@@ -328,6 +329,32 @@ begin
   Index.Sysroots[0].TargetTriplet := 'x86_64-linux';
   AssertEquals(0, Index.FindTargetSysroot(PlatformX86_64Linux));
   AssertEquals(-1, Index.FindTargetSysroot(PlatformAarch64Linux));
+end;
+
+function VersionEntryJson(const Kind, Version: string): string;
+begin
+  Result := '{"id":"nikrun-fpc-' + Kind + '-' + Version + '-x86_64-linux","fpc":{"version":"' + Version + '"},' +
+    '"host":{"os":"linux","cpu":"x86_64","triplet":"x86_64-linux"},' +
+    '"target":{"os":"linux","cpu":"x86_64","triplet":"x86_64-linux"},' +
+    '"fileName":"' + Kind + '-' + Version + '.zip","sha256":"' + StringOfChar('a', 64) + '",' +
+    '"downloadUrl":"https://example.com/' + Kind + '-' + Version + '.zip"}';
+end;
+
+procedure TSdkRemoteTests.TestIndexListsVersionsInNumericOrder;
+var
+  Index: TSdkIndex;
+begin
+  Index := TSdkIndex.ParseJson('{"schemaVersion":1,' +
+    '"sdks":[' + VersionEntryJson('sdk', '3.10.0') + ',' + VersionEntryJson('sdk', '3.2.2') + ',' +
+      VersionEntryJson('sdk', '3.3.1') + '],' +
+    '"targets":[' + VersionEntryJson('target', '3.10.0') + ',' + VersionEntryJson('target', '3.2.2') + ']}');
+  AssertEquals(3, Length(Index.Sdks));
+  AssertEquals('3.2.2', Index.Sdks[0].FpcVersion);
+  AssertEquals('3.3.1', Index.Sdks[1].FpcVersion);
+  AssertEquals('3.10.0 is the newest, not between 3.2 and 3.3', '3.10.0', Index.Sdks[2].FpcVersion);
+  AssertEquals(2, Length(Index.Targets));
+  AssertEquals('3.2.2', Index.Targets[0].FpcVersion);
+  AssertEquals('3.10.0', Index.Targets[1].FpcVersion);
 end;
 
 initialization

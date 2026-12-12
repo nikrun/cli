@@ -216,7 +216,8 @@ end;
 
 function CompareRemoteEntry(const Left, Right: TRemoteSdkEntry): Integer;
 begin
-  Result := CompareText(Left.FpcVersion, Right.FpcVersion);
+  // Oldest version first, compared by number (3.2.2 before 3.10.0)
+  Result := CompareFpcVersionDesc(Right.FpcVersion, Left.FpcVersion);
   if Result <> 0 then Exit;
   Result := CompareText(Left.HostOs, Right.HostOs);
   if Result <> 0 then Exit;
@@ -245,7 +246,7 @@ end;
 
 function CompareRemoteTargetEntry(const Left, Right: TRemoteTargetPackEntry): Integer;
 begin
-  Result := CompareText(Left.FpcVersion, Right.FpcVersion);
+  Result := CompareFpcVersionDesc(Right.FpcVersion, Left.FpcVersion);
   if Result <> 0 then Exit;
   Result := CompareText(Left.TargetOs, Right.TargetOs);
   if Result <> 0 then Exit;
