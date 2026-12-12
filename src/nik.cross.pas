@@ -48,7 +48,7 @@ function GenerateCrossFpcCfg(const HostSdk: TInstalledSdk; const TargetPack: TIn
 implementation
 
 uses
-  nik.paths, nik.fs, nik.platform, nik.process.runner;
+  nik.paths, nik.fs, nik.platform, nik.process.runner, nik.fpc.catalog;
 
 function NormalizeTargetTriplet(const Raw: string; out Canonical: string): Boolean;
 var
@@ -321,59 +321,59 @@ begin
     SL.Add('# ==============================================================================');
     SL.Add('');
     SL.Add('# Target operating system');
-    SL.Add('-T' + LowerCase(Trim(TargetOs)));
+    SL.Add(FpcFlagValue(ffTargetOs, LowerCase(Trim(TargetOs))));
     SL.Add('');
     SL.Add('# Default to Object Pascal mode with AnsiStrings unless overridden in source');
-    SL.Add('-Mobjfpc');
-    SL.Add('-Sh');
-    SL.Add('-Sc');
-    SL.Add('-Si');
+    SL.Add(FpcModeArg(fmObjFpc));
+    SL.Add(FpcFlagOn(ffLongStrings));
+    SL.Add(FpcFlagOn(ffCOperators));
+    SL.Add(FpcFlagOn(ffInline));
     SL.Add('');
     SL.Add('# Enable DWARF debug info & line info when -dDEBUG is passed, strip in -dRELEASE');
     SL.Add('#IFDEF DEBUG');
-    SL.Add('-gl');
-    SL.Add('-gw2');
-    SL.Add('-Cr');
-    SL.Add('-Ci');
-    SL.Add('-Co');
+    SL.Add(FpcFlagOn(ffDebugLineInfo));
+    SL.Add(FpcFlagOn(ffDebugDwarf2));
+    SL.Add(FpcFlagOn(ffCheckRange));
+    SL.Add(FpcFlagOn(ffCheckIo));
+    SL.Add(FpcFlagOn(ffCheckOverflow));
     SL.Add('#ENDIF');
     SL.Add('');
     SL.Add('#IFDEF RELEASE');
-    SL.Add('-O2');
-    SL.Add('-Xs');
-    SL.Add('-CX');
-    SL.Add('-XX');
+    SL.Add(FpcFlagValue(ffOptimization, '2'));
+    SL.Add(FpcFlagOn(ffStripSymbols));
+    SL.Add(FpcFlagOn(ffCreateSmartLink));
+    SL.Add(FpcFlagOn(ffLinkSmart));
     SL.Add('#ENDIF');
     SL.Add('');
     SL.Add('# Target unit search paths (RTL & Packages)');
-    SL.Add('-Fu' + NormalizedTargetUnits);
-    SL.Add('-Fu' + NormalizedTargetUnits + '/*');
-    SL.Add('-Fu' + NormalizedTargetUnits + '/rtl');
+    SL.Add(FpcFlagValue(ffUnitPath, NormalizedTargetUnits));
+    SL.Add(FpcFlagValue(ffUnitPath, NormalizedTargetUnits + '/*'));
+    SL.Add(FpcFlagValue(ffUnitPath, NormalizedTargetUnits + '/rtl'));
     SL.Add('');
     SL.Add('# Cross/Host binutils search path');
     if NormalizedCrossBin <> '' then
-      SL.Add('-FD' + NormalizedCrossBin)
+      SL.Add(FpcFlagValue(ffBinutilsPath, NormalizedCrossBin))
     else if ClangDir <> '' then
-      SL.Add('-FD' + ClangDir)
+      SL.Add(FpcFlagValue(ffBinutilsPath, ClangDir))
     else
-      SL.Add('-FD' + NormalizedHostBin);
+      SL.Add(FpcFlagValue(ffBinutilsPath, NormalizedHostBin));
     SL.Add('');
     SL.Add('# Target library search path');
-    SL.Add('-Fl' + NormalizedTargetUnits);
+    SL.Add(FpcFlagValue(ffLibraryPath, NormalizedTargetUnits));
 
     case Mode of
       cbmCrossInternalWin64:
         begin
           SL.Add('');
           SL.Add('# Internal PE/COFF assembler and linker');
-          SL.Add('-Xi');
+          SL.Add(FpcFlagOn(ffInternalLinker));
         end;
       cbmCrossWin64Arm64Clang:
         begin
           SL.Add('');
           SL.Add('# Internal PE/COFF linker + external LLVM clang assembler (unprefixed)');
-          SL.Add('-Xi');
-          SL.Add('-XP');
+          SL.Add(FpcFlagOn(ffInternalLinker));
+          SL.Add(FpcFlagOn(ffBinutilsPrefix));
         end;
       cbmCrossDarwinSameOs:
         begin
@@ -383,46 +383,46 @@ begin
             MinMacOs := '11.0'
           else
             MinMacOs := '10.15';
-          SL.Add('-WM' + MinMacOs);
-          SL.Add('-XP');
+          SL.Add(FpcFlagValue(ffMacOsMinVersion, MinMacOs));
+          SL.Add(FpcFlagOn(ffBinutilsPrefix));
           XcrunBin := FindExecutableInPath('xcrun');
           if XcrunBin <> '' then
           begin
             MacSdk := CaptureCommandFirstLine(XcrunBin, ['--show-sdk-path']);
             if MacSdk <> '' then
             begin
-              SL.Add('-XR' + MacSdk);
+              SL.Add(FpcFlagValue(ffSysroot, MacSdk));
               if DirectoryExists(MacSdk + '/usr/lib') then
-                SL.Add('-Fl' + MacSdk + '/usr/lib');
+                SL.Add(FpcFlagValue(ffLibraryPath, MacSdk + '/usr/lib'));
             end;
           end;
           if DirectoryExists('/Library/Developer/CommandLineTools/usr/bin') then
-            SL.Add('-FD/Library/Developer/CommandLineTools/usr/bin');
+            SL.Add(FpcFlagValue(ffBinutilsPath, '/Library/Developer/CommandLineTools/usr/bin'));
         end;
       cbmCrossLinuxBinutils:
         begin
           SL.Add('');
           SL.Add('# Linux external GNU cross-binutils and target sysroot');
-          SL.Add('-XP' + CrossPrefix);
-          SL.Add('-Xd');
-          SL.Add('-XR' + NormalizedSysroot);
-          SL.Add('-k--sysroot=' + NormalizedSysroot);
-          SL.Add('-Fl' + NormalizedSysroot + '/usr/lib/' + LowerCase(Trim(TargetCpu)) + '-linux-gnu');
-          SL.Add('-Fl' + NormalizedSysroot + '/lib/' + LowerCase(Trim(TargetCpu)) + '-linux-gnu');
+          SL.Add(FpcFlagValue(ffBinutilsPrefix, CrossPrefix));
+          SL.Add(FpcFlagOn(ffNoStandardLibPaths));
+          SL.Add(FpcFlagValue(ffSysroot, NormalizedSysroot));
+          SL.Add(FpcFlagValue(ffLinkerArg, '--sysroot=' + NormalizedSysroot));
+          SL.Add(FpcFlagValue(ffLibraryPath, NormalizedSysroot + '/usr/lib/' + LowerCase(Trim(TargetCpu)) + '-linux-gnu'));
+          SL.Add(FpcFlagValue(ffLibraryPath, NormalizedSysroot + '/lib/' + LowerCase(Trim(TargetCpu)) + '-linux-gnu'));
           if SameText(TargetCpu, 'x86_64') then
-            SL.Add('-Fl' + NormalizedSysroot + '/lib64')
+            SL.Add(FpcFlagValue(ffLibraryPath, NormalizedSysroot + '/lib64'))
           else
-            SL.Add('-Fl' + NormalizedSysroot + '/lib');
+            SL.Add(FpcFlagValue(ffLibraryPath, NormalizedSysroot + '/lib'));
           if DynLinker <> '' then
-            SL.Add('-FL' + DynLinker);
+            SL.Add(FpcFlagValue(ffDynamicLinker, DynLinker));
         end;
     end;
 
     SL.Add('');
     SL.Add('# Display errors, warnings, and notes with full file paths');
-    SL.Add('-viwn');
-    SL.Add('-vb');
-    SL.Add('-l-');
+    SL.Add(FpcFlagOn(ffVerboseInfoWarnNote));
+    SL.Add(FpcFlagOn(ffFullPaths));
+    SL.Add(FpcFlagOff(ffLogo));
 
     WriteFileTextUtf8(OutputCfgPath, SL.Text);
     Result := OutputCfgPath;

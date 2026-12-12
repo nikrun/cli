@@ -178,7 +178,7 @@ uses
   nik.sysroot.manifest, nik.sysroot.manager, nik.cross,
   nik.test.discovery, nik.test.runner, nik.compiler,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project, nik.gen,
-  nik.pkg.types, nik.pkg.resolve, nikrun.lsp.utf16;
+  nik.pkg.types, nik.pkg.resolve, nikrun.lsp.utf16, nik.fpc.catalog;
 
 function SameFilePathNative(const A, B: string): Boolean;
 begin
@@ -1571,9 +1571,7 @@ begin
   AssembleCompilerArgs(Spec, Args);
   // Dialect, defines and search paths; CodeTools reads fpc.cfg itself and compiles nothing
   for I := 0 to High(Args) do
-    if (Copy(Args[I], 1, 2) = '-M') or (Copy(Args[I], 1, 2) = '-S') or
-       (Copy(Args[I], 1, 2) = '-d') or (Copy(Args[I], 1, 2) = '-u') or
-       (Copy(Args[I], 1, 3) = '-Fu') or (Copy(Args[I], 1, 3) = '-Fi') then
+    if FpcArgIsCodeToolsRelevant(Args[I]) then
       AppendArg(Result, Args[I]);
 end;
 

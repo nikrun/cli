@@ -190,7 +190,7 @@ uses
   CodeToolManager, CodeToolsConfig, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, FindDeclarationTool, IdentCompletionTool,
   DefineTemplates, BasicCodeTools, LinkScanner, SourceChanger, ExprEval, SourceLog,
-  nik.types, nik.paths, nik.fs, nik.cache, nik.sdk.manifest, nik.sdk.manager;
+  nik.types, nik.paths, nik.fs, nik.cache, nik.sdk.manifest, nik.sdk.manager, nik.fpc.catalog;
 
 const
   NIK_WORKSPACE_TEMPLATE_NAME = 'NikrunWorkspace';
@@ -2497,8 +2497,8 @@ begin
     except
       HasSdk := False;
     end;
-    AddFpcOpt('-Mobjfpc');
-    AddFpcOpt('-Sh');
+    AddFpcOpt(FpcModeArg(fmObjFpc));
+    AddFpcOpt(FpcFlagOn(ffLongStrings));
   end;
 
   // CodeToolBoss.Init appends its compiler and source templates; drop those of the previous configuration

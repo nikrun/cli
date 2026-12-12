@@ -18,7 +18,7 @@ implementation
 
 uses
   nik.types, nik.paths, nik.fs, nik.yaml, nik.sdk.config, nik.pkg.semver, nik.pkg.spec,
-  nik.manifest.schema, nik.manifest.kind;
+  nik.manifest.schema, nik.manifest.kind, nik.fpc.catalog;
 
 type
   TOverlayScope = (osRoot, osTest, osTarget, osProfile, osTemplateRoot, osTemplateSub);
@@ -250,13 +250,10 @@ end;
 
 function NormalizeMode(const ARaw: string; ALine: Integer; const AManifestPath: string): string;
 var
-  Lower: string;
+  Mode: TFpcMode;
 begin
-  Lower := LowerCase(Trim(ARaw));
-  if (Lower = 'objfpc') or (Lower = 'delphi') or (Lower = 'delphiunicode') or
-     (Lower = 'fpc') or (Lower = 'tp') or (Lower = 'macpas') or (Lower = 'iso') or
-     (Lower = 'extendedpascal') then
-    Result := Lower
+  if TryParseFpcMode(ARaw, Mode) then
+    Result := FpcModeInfo(Mode).Name
   else
     RaiseManifestError(AManifestPath, ALine,
       Format('Invalid build.mode ''%s'' (expected objfpc, delphi, delphiunicode, fpc, tp, macpas, iso, or extendedpascal).',
@@ -395,29 +392,20 @@ end;
 function NormalizeDebugInfo(ANode: TYamlNode; const AFieldName, AManifestPath: string): string;
 var
   B: Boolean;
-  Lower: string;
+  Raw: string;
+  DbgFmt: TFpcDebugInfoFormat;
 begin
   if ANode.AsBoolean(B) then
   begin
     if B then
-      Exit('dwarf2')
+      Exit(FpcDebugInfoSpec(fdiDwarf2).Name)
     else
-      Exit('none');
+      Exit(FpcDebugInfoSpec(fdiNone).Name);
   end;
 
-  Lower := LowerCase(ExpectScalarString(ANode, AFieldName, AManifestPath));
-  if (Lower = 'none') or (Lower = 'off') then
-    Result := 'none'
-  else if (Lower = 'dwarf') or (Lower = 'dwarf2') then
-    Result := 'dwarf2'
-  else if Lower = 'dwarf3' then
-    Result := 'dwarf3'
-  else if Lower = 'stabs' then
-    Result := 'stabs'
-  else if Lower = 'lineinfo' then
-    Result := 'lineinfo'
-  else if Lower = 'external' then
-    Result := 'external'
+  Raw := ExpectScalarString(ANode, AFieldName, AManifestPath);
+  if TryParseFpcDebugInfoFormat(Raw, DbgFmt, True) then
+    Result := FpcDebugInfoSpec(DbgFmt).Name
   else
     RaiseManifestError(AManifestPath, ANode.Line,
       Format('Invalid %s ''%s'' (expected none, lineinfo, dwarf2, dwarf3, stabs, or external).',
@@ -467,13 +455,13 @@ procedure ValidateChecksList(const AChecks: TStringArray; ALine: Integer;
 var
   I: Integer;
   Lower: string;
+  Chk: TFpcRuntimeCheck;
 begin
   for I := 0 to High(AChecks) do
   begin
     Lower := LowerCase(AChecks[I]);
-    if (Lower <> 'range') and (Lower <> 'overflow') and (Lower <> 'io') and
-       (Lower <> 'stack') and (Lower <> 'object') and (Lower <> 'all') and
-       (Lower <> 'none') and (Lower <> '$reset') then
+    if (not TryParseFpcRuntimeCheck(Lower, Chk)) and
+       (Lower <> 'all') and (Lower <> 'none') and (Lower <> '$reset') then
       RaiseManifestError(AManifestPath, ALine,
         Format('Invalid check ''%s'' in %s (expected range, overflow, io, stack, object, all, or none).',
           [AChecks[I], AFieldName]));

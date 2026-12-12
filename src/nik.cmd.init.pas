@@ -102,7 +102,8 @@ uses
   nik.manifest.schema,
   nik.pkg.types,
   nik.pkg.source,
-  nik.yaml;
+  nik.yaml,
+  nik.fpc.catalog;
 
 function SanitizePascalIdentifier(const ARawName: string): string;
 var
@@ -250,7 +251,7 @@ begin
   if ABuild.HasMode then
     ALines.Add(SubIndent + 'mode: ' + FormatYamlScalar(ABuild.Mode))
   else if AForceDefaultModeAndSrc then
-    ALines.Add(SubIndent + 'mode: objfpc');
+    ALines.Add(SubIndent + 'mode: ' + FpcModeInfo(fmObjFpc).Name);
 
   if ABuild.HasLongStrings then
     ALines.Add(SubIndent + 'longStrings: ' + FormatYamlBool(ABuild.LongStrings));
@@ -516,13 +517,17 @@ end;
 function StarterModeDirective(const Mode: string): string;
 var
   Lower: string;
+  ParsedMode: TFpcMode;
 begin
   Lower := LowerCase(Trim(Mode));
   if Lower = '' then
-    Lower := 'objfpc';
-  Result := '{$mode ' + Lower + '}';
-  if (Lower = 'objfpc') or (Lower = 'delphi') then
-    Result := Result + '{$H+}';
+    ParsedMode := fmObjFpc
+  else if not TryParseFpcMode(Lower, ParsedMode) then
+    Exit(FpcDirectiveWithArg(fdMode, Lower, True));
+
+  Result := FpcModeDirective(ParsedMode);
+  if FpcModeInfo(ParsedMode).StarterNeedsLongStrings then
+    Result := Result + FpcFlagDirectiveToggle(ffLongStrings, True);
 end;
 
 { TStarter }
@@ -657,11 +662,12 @@ var
   procedure CheckMode(const Build: TBuildOverlay; const Where: string);
   var
     Lower: string;
+    ParsedMode: TFpcMode;
   begin
     if not Build.HasMode then
       Exit;
     Lower := LowerCase(Trim(Build.Mode));
-    if (Lower = 'iso') or (Lower = 'extendedpascal') then
+    if TryParseFpcMode(Lower, ParsedMode) and (not FpcModeInfo(ParsedMode).SupportsUnitsAndLibraries) then
       raise ENikError.CreateWithCode(Format(
         'Mode ''%s'' (%s in %s) cannot be used with %s: Free Pascal supports libraries and units only in the other modes. Choose another mode or create a program.',
         [Lower, Where, Template.TemplatePath, KindFlag]), 2);
@@ -945,7 +951,7 @@ begin
   if HasTemplate and Template.Base.Build.HasMode then
     EffMode := Template.Base.Build.Mode
   else
-    EffMode := 'objfpc';
+    EffMode := FpcModeInfo(fmObjFpc).Name;
 
   if not FileExists(StarterPath) then
   begin

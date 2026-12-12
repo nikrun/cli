@@ -69,7 +69,7 @@ function ManifestFieldEnumSpecs(const FieldPath: string; AllowReset: Boolean): T
 implementation
 
 uses
-  nik.types;
+  nik.types, nik.fpc.catalog;
 
 const
   DocRootKeys: array[0..3] of string = ('schemaVersion', 'program', 'library', 'package');
@@ -240,7 +240,8 @@ begin
   AppendKeySpec(Result, MakeKeySpec('entry', mvkScalar, 'string (path)', '', '<entry.pas>',
     'Main Free Pascal entry source file (`.pas` / `.lpr` / `.dpr`).',
     'Relative path to the main program or library source file passed to `ppc*`. **Required** on `program` and `library`.'));
-  AppendKeySpec(Result, MakeKeySpec('output', mvkScalar, 'string (path)', '.nik/bin/<name>', '-FE / -o',
+  AppendKeySpec(Result, MakeKeySpec('output', mvkScalar, 'string (path)', '.nik/bin/<name>',
+    FpcFlagOn(ffExeOutputDir) + ' / ' + FpcFlagOn(ffOutputName),
     'Output binary path (OS file extension added automatically).',
     'Relative output path for the compiled executable or shared library. Platform extensions (`.exe`, `.dll`, `.so`, `.dylib`) are appended automatically if omitted.'));
   AppendKeySpec(Result, MakeKeySpec('toolchain', mvkMapping, 'mapping', '', '',
@@ -305,7 +306,8 @@ begin
   AppendKeySpec(Result, MakeKeySpec('fpc', mvkScalar, 'string (exact version)', '', '',
     'Required exact Free Pascal SDK version (e.g. `3.2.2`, `3.2.4`, `3.3.1`).',
     'Pins the exact Free Pascal compiler & RTL version from `~/.nikrun/sdks/`. Automatically provisioned on `nik build` when missing locally.'));
-  AppendKeySpec(Result, MakeKeySpec('target', mvkScalar, 'string (triplet)', 'native', '-P<cpu> -T<os>',
+  AppendKeySpec(Result, MakeKeySpec('target', mvkScalar, 'string (triplet)', 'native',
+    FpcFlagLabel(ffTargetCpu) + ' ' + FpcFlagLabel(ffTargetOs),
     'Target CPU-OS triplet or `native`.',
     'Selects the target platform (`native`, `x86_64-win64`, `aarch64-win64`, `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, `aarch64-darwin`).'));
 end;
@@ -313,86 +315,93 @@ end;
 function BuildKeySpecs: TManifestKeySpecArray;
 begin
   Result := nil;
-  AppendKeySpec(Result, MakeKeySpec('mode', mvkScalar, 'enum', 'objfpc', '-M<mode>',
-    'Default Object Pascal syntax mode (`objfpc`, `delphi`, …).',
+  AppendKeySpec(Result, MakeKeySpec('mode', mvkScalar, 'enum', FpcModeInfo(fmObjFpc).Name, FpcFlagLabel(ffModeOrSwitch),
+    FpcFlagInfo(ffModeOrSwitch).Summary,
     'Sets the project-wide Free Pascal syntax mode (`objfpc`, `delphi`, `delphiunicode`, `fpc`, `tp`, `macpas`, `iso`, `extendedpascal`). Individual units may still override via `{$mode ...}`.'));
-  AppendKeySpec(Result, MakeKeySpec('longStrings', mvkScalar, 'boolean', 'true', '-Sh / -Sh-',
-    'Enable `AnsiString` (`{$H+}`) for `string` by default.',
+  AppendKeySpec(Result, MakeKeySpec('longStrings', mvkScalar, 'boolean', 'true', FpcFlagLabel(ffLongStrings),
+    FpcFlagInfo(ffLongStrings).Summary,
     'When `true` (default), `string` maps to dynamically managed `AnsiString` (`-Sh`). When `false`, `string` defaults to `ShortString` (`-Sh-`).'));
-  AppendKeySpec(Result, MakeKeySpec('cOperators', mvkScalar, 'boolean', 'false', '-Sc / -Sc-',
-    'Enable C-style assignment operators (`+=`, `-=`, `*=`, `/=`).',
+  AppendKeySpec(Result, MakeKeySpec('cOperators', mvkScalar, 'boolean', 'false', FpcFlagLabel(ffCOperators),
+    FpcFlagInfo(ffCOperators).Summary,
     'Passes `-Sc` when `true` or `-Sc-` when `false`.'));
-  AppendKeySpec(Result, MakeKeySpec('modeSwitches', mvkSequence, 'string[]', '[]', '-M<switch>',
+  AppendKeySpec(Result, MakeKeySpec('modeSwitches', mvkSequence, 'string[]', '[]', FpcFlagValue(ffModeOrSwitch, '<switch>'),
     'Project-wide Free Pascal modeswitches (e.g. `advancedRecords`, `typeHelpers`).',
     'Passes `-M<switch>` for each item. Merges **additively** across overlays (place `"$reset"` first to clear inherited items).'));
-  AppendKeySpec(Result, MakeKeySpec('subsystem', mvkScalar, 'enum', 'console', '-WG (Windows)',
-    'Application subsystem (`console` or `gui`).',
+  AppendKeySpec(Result, MakeKeySpec('subsystem', mvkScalar, 'enum', 'console', FpcFlagOn(ffWinGuiApp) + ' (Windows)',
+    FpcFlagInfo(ffWinGuiApp).Summary,
     '`gui` passes `-WG` on Windows targets to omit the console window; ignored on Unix targets.'));
-  AppendKeySpec(Result, MakeKeySpec('pic', mvkScalar, 'auto | boolean', 'auto', '-Cg / -Cg-',
-    'Position-independent code generation (`auto`, `true`, `false`).',
+  AppendKeySpec(Result, MakeKeySpec('pic', mvkScalar, 'auto | boolean', 'auto', FpcFlagLabel(ffPic),
+    FpcFlagInfo(ffPic).Summary,
     '`auto` enables `-Cg` automatically for `library` targets on Unix. `true` forces `-Cg`; `false` passes `-Cg-`.'));
-  AppendKeySpec(Result, MakeKeySpec('cpuType', mvkScalar, 'string', '', '-Cp<cpu>',
-    'Target CPU instruction set (e.g. `COREAVX2`, `ARMV8`).',
+  AppendKeySpec(Result, MakeKeySpec('cpuType', mvkScalar, 'string', '', FpcFlagLabel(ffCpuType),
+    FpcFlagInfo(ffCpuType).Summary,
     'Forwards `-Cp<cpuType>` to `ppc*` for target-specific instruction scheduling.'));
-  AppendKeySpec(Result, MakeKeySpec('fpuType', mvkScalar, 'string', '', '-Cf<fpu>',
-    'Target FPU / vector instruction set (e.g. `AVX2`, `VFPv4`).',
+  AppendKeySpec(Result, MakeKeySpec('fpuType', mvkScalar, 'string', '', FpcFlagLabel(ffFpuType),
+    FpcFlagInfo(ffFpuType).Summary,
     'Forwards `-Cf<fpuType>` to `ppc*`.'));
-  AppendKeySpec(Result, MakeKeySpec('stackSize', mvkScalar, 'integer', '', '-Cs<bytes>',
-    'Explicit stack size in bytes.',
+  AppendKeySpec(Result, MakeKeySpec('stackSize', mvkScalar, 'integer', '', FpcFlagLabel(ffStackSize),
+    FpcFlagInfo(ffStackSize).Summary,
     'Passes `-Cs<bytes>` to configure the stack size limit.'));
-  AppendKeySpec(Result, MakeKeySpec('unitPaths', mvkSequence, 'string[]', '[]', '-Fu<dir>',
-    'Unit search directories relative to `nik.yaml`.',
+  AppendKeySpec(Result, MakeKeySpec('unitPaths', mvkSequence, 'string[]', '[]', FpcFlagLabel(ffUnitPath),
+    FpcFlagInfo(ffUnitPath).Summary,
     'Adds `-Fu<dir>` for `.pas` / `.pp` unit discovery. Merges **additively** across overlays (`"$reset"` first clears inherited paths).'));
-  AppendKeySpec(Result, MakeKeySpec('includePaths', mvkSequence, 'string[]', '[]', '-Fi<dir>',
-    'Include file (`{$I ...}`) search directories.',
+  AppendKeySpec(Result, MakeKeySpec('includePaths', mvkSequence, 'string[]', '[]', FpcFlagLabel(ffIncludePath),
+    FpcFlagInfo(ffIncludePath).Summary,
     'Adds `-Fi<dir>` for include files. Merges **additively** across overlays (`"$reset"` first clears inherited paths).'));
-  AppendKeySpec(Result, MakeKeySpec('includePathsFromUnitPaths', mvkScalar, 'boolean', 'true', '-Fi<dir>',
+  AppendKeySpec(Result, MakeKeySpec('includePathsFromUnitPaths', mvkScalar, 'boolean', 'true', FpcFlagLabel(ffIncludePath),
     'Also use all `unitPaths` as include file search directories.',
     'Default `true`: every resolved `unitPaths` entry is also passed as `-Fi<dir>` before `includePaths` (duplicates removed). Set `false` to use only `includePaths`.'));
-  AppendKeySpec(Result, MakeKeySpec('libraryPaths', mvkSequence, 'string[]', '[]', '-Fl<dir>',
-    'Native linker library search directories.',
+  AppendKeySpec(Result, MakeKeySpec('libraryPaths', mvkSequence, 'string[]', '[]', FpcFlagLabel(ffLibraryPath),
+    FpcFlagInfo(ffLibraryPath).Summary,
     'Adds `-Fl<dir>` so the linker can locate static/shared native libraries. Merges **additively** across overlays.'));
-  AppendKeySpec(Result, MakeKeySpec('objectPaths', mvkSequence, 'string[]', '[]', '-Fo<dir>',
-    'Object file (`.o` / `.obj`) search directories.',
+  AppendKeySpec(Result, MakeKeySpec('objectPaths', mvkSequence, 'string[]', '[]', FpcFlagLabel(ffObjectPath),
+    FpcFlagInfo(ffObjectPath).Summary,
     'Adds `-Fo<dir>`. Merges **additively** across overlays.'));
-  AppendKeySpec(Result, MakeKeySpec('resourcePaths', mvkSequence, 'string[]', '[]', '-Fi<dir> -Fo<dir>',
+  AppendKeySpec(Result, MakeKeySpec('resourcePaths', mvkSequence, 'string[]', '[]',
+    FpcFlagLabel(ffIncludePath) + ' ' + FpcFlagLabel(ffObjectPath),
     'Resource (`.res` / `.rc` / `.lfm`) search directories.',
     'Registers each directory in both `-Fi` and `-Fo` for resource lookup. Merges **additively** across overlays.'));
-  AppendKeySpec(Result, MakeKeySpec('defines', mvkSequence, 'string[]', '[DEBUG] / [RELEASE]', '-d<SYMBOL>',
-    'Conditional compilation symbols (`{$IFDEF SYMBOL}`).',
+  AppendKeySpec(Result, MakeKeySpec('defines', mvkSequence, 'string[]', '[DEBUG] / [RELEASE]', FpcFlagLabel(ffDefine),
+    FpcFlagInfo(ffDefine).Summary,
     'Passes `-d<SYMBOL>` to both `ppc*` and `nik lsp` CodeTools indexing. Merges **additively** across overlays (`"$reset"` first replaces inherited symbols).'));
-  AppendKeySpec(Result, MakeKeySpec('undefines', mvkSequence, 'string[]', '[]', '-u<SYMBOL>',
-    'Conditional symbols to undefine (emitted before `defines`).',
+  AppendKeySpec(Result, MakeKeySpec('undefines', mvkSequence, 'string[]', '[]', FpcFlagLabel(ffUndefine),
+    FpcFlagInfo(ffUndefine).Summary,
     'Passes `-u<SYMBOL>` prior to `-d` flags. Merges **additively** across overlays.'));
-  AppendKeySpec(Result, MakeKeySpec('debugInfo', mvkScalar, 'enum | boolean', 'dwarf2 (debug) / none (release)', '-gl -gw2 / -gw3 / -gs / -Xg',
+  AppendKeySpec(Result, MakeKeySpec('debugInfo', mvkScalar, 'enum | boolean', 'dwarf2 (debug) / none (release)',
+    FpcDebugInfoSpec(fdiDwarf2).FlagLabel + ' / ' + FpcFlagOn(ffDebugDwarf3) + ' / ' + FpcFlagOn(ffDebugStabs) + ' / ' + FpcFlagOn(ffDebugExternal),
     'Debug symbol format (`dwarf2`, `dwarf3`, `lineinfo`, `external`, `stabs`, `none`).',
     'Controls debug info generation: `dwarf2` (`-gl -gw2`), `dwarf3` (`-gl -gw3`), `lineinfo` (`-gl`), `external` (`-gl -gw2 -Xg`), `stabs` (`-gl -gs`), or `none` (`-g-`).'));
-  AppendKeySpec(Result, MakeKeySpec('heaptrc', mvkScalar, 'boolean', 'false (true in test)', '-gh -gl',
+  AppendKeySpec(Result, MakeKeySpec('heaptrc', mvkScalar, 'boolean', 'false (true in test)',
+    FpcFlagOn(ffDebugHeaptrc) + ' ' + FpcFlagOn(ffDebugLineInfo),
     'Link the Free Pascal `heaptrc` memory-leak detector.',
     'Passes `-gh -gl` when `true` (enabled by default in the `test` overlay).'));
-  AppendKeySpec(Result, MakeKeySpec('assertions', mvkScalar, 'boolean', 'true (debug/test) / false (release)', '-Sa / -Sa-',
-    'Compile `Assert(...)` runtime checks.',
+  AppendKeySpec(Result, MakeKeySpec('assertions', mvkScalar, 'boolean', 'true (debug/test) / false (release)', FpcFlagLabel(ffAssertions),
+    FpcFlagInfo(ffAssertions).Summary,
     'Passes `-Sa` when `true` or `-Sa-` when `false`.'));
-  AppendKeySpec(Result, MakeKeySpec('checks', mvkSequence, 'string[]', '[range, overflow, io] (debug)', '-Cr -Co -Ci -Ct -CR',
+  AppendKeySpec(Result, MakeKeySpec('checks', mvkSequence, 'string[]', '[range, overflow, io] (debug)',
+    FpcFlagOn(ffCheckRange) + ' ' + FpcFlagOn(ffCheckOverflow) + ' ' + FpcFlagOn(ffCheckIo) + ' ' + FpcFlagOn(ffCheckStack) + ' ' + FpcFlagOn(ffCheckObject),
     'Runtime safety checks (`range`, `overflow`, `io`, `stack`, `object`, `all`, `none`).',
     'Maps items to Free Pascal check switches: `range` (`-Cr`), `overflow` (`-Co`), `io` (`-Ci`), `stack` (`-Ct`), `object` (`-CR`). Merges **additively** across overlays (`"$reset"` or `none` resets).'));
-  AppendKeySpec(Result, MakeKeySpec('warnings', mvkMapping, 'mapping', '', '-Sew / -vh / -vn / -vm',
+  AppendKeySpec(Result, MakeKeySpec('warnings', mvkMapping, 'mapping', '',
+    FpcFlagOn(ffWarningsAsErrors) + ' / ' + FpcFlagOn(ffShowHints) + ' / ' + FpcFlagOn(ffShowNotes) + ' / ' + FpcFlagOn(ffSuppressMessage),
     'Compiler warning, hint, note, and message suppression controls.',
     'Configures `asErrors` (`-Sew`), `hints` (`-vh`), `notes` (`-vn`), and `suppress` (`-vm<code>`).'));
-  AppendKeySpec(Result, MakeKeySpec('optimization', mvkScalar, '0..4 | none | default | boolean', '0 (debug) / 2 (release)', '-O- / -O1..4',
-    'Compiler optimization level (`0`..`4`, `none`, `default`).',
+  AppendKeySpec(Result, MakeKeySpec('optimization', mvkScalar, '0..4 | none | default | boolean', '0 (debug) / 2 (release)',
+    FpcFlagOff(ffOptimization) + ' / ' + FpcFlagValue(ffOptimization, '1..4'),
+    FpcFlagInfo(ffOptimization).Summary,
     '`0` / `none` / `false` disables optimizations (`-O-`); `1`..`4` passes `-O1`..`-O4`; `default` / `true` selects `-O2`.'));
-  AppendKeySpec(Result, MakeKeySpec('smartLink', mvkScalar, 'boolean', 'false (true in release)', '-CX -XX',
+  AppendKeySpec(Result, MakeKeySpec('smartLink', mvkScalar, 'boolean', 'false (true in release)',
+    FpcFlagOn(ffCreateSmartLink) + ' ' + FpcFlagOn(ffLinkSmart),
     'Create smartlinkable units and strip unused code/data.',
     'Passes `-CX -XX` when `true` to dead-strip unreferenced procedures and symbols at link time.'));
-  AppendKeySpec(Result, MakeKeySpec('stripSymbols', mvkScalar, 'boolean', 'false (true in release)', '-Xs',
-    'Strip debug/symbol tables from the linked binary.',
+  AppendKeySpec(Result, MakeKeySpec('stripSymbols', mvkScalar, 'boolean', 'false (true in release)', FpcFlagOn(ffStripSymbols),
+    FpcFlagInfo(ffStripSymbols).Summary,
     'Passes `-Xs` when `true` to reduce final executable or library size.'));
-  AppendKeySpec(Result, MakeKeySpec('linkLibraries', mvkSequence, 'string[]', '[]', '-k-l<lib>',
+  AppendKeySpec(Result, MakeKeySpec('linkLibraries', mvkSequence, 'string[]', '[]', FpcFlagValue(ffLinkerArg, '-l<lib>'),
     'Native system/C libraries to link (e.g. `[pthread, dl, sqlite3]`).',
     'Forwards `-k-l<lib>` for each library name. Merges **additively** across overlays.'));
-  AppendKeySpec(Result, MakeKeySpec('linkerArgs', mvkSequence, 'string[]', '[]', '-k<arg>',
-    'Raw flags forwarded directly to the linker.',
+  AppendKeySpec(Result, MakeKeySpec('linkerArgs', mvkSequence, 'string[]', '[]', FpcFlagLabel(ffLinkerArg),
+    FpcFlagInfo(ffLinkerArg).Summary,
     'Passes `-k<arg>` for each item. Merges **additively** across overlays.'));
   AppendKeySpec(Result, MakeKeySpec('fpcArgs', mvkSequence, 'string[]', '[]', '<raw arg>',
     'Escape-hatch compiler flags appended verbatim to `ppc*`.',
@@ -402,17 +411,17 @@ end;
 function WarningsKeySpecs: TManifestKeySpecArray;
 begin
   Result := nil;
-  AppendKeySpec(Result, MakeKeySpec('asErrors', mvkScalar, 'boolean', 'false', '-Sew',
-    'Treat compiler warnings as fatal errors.',
+  AppendKeySpec(Result, MakeKeySpec('asErrors', mvkScalar, 'boolean', 'false', FpcFlagLabel(ffWarningsAsErrors),
+    FpcFlagInfo(ffWarningsAsErrors).Summary,
     'Passes `-Sew` when `true` so any compiler warning fails the build.'));
-  AppendKeySpec(Result, MakeKeySpec('hints', mvkScalar, 'boolean', 'false', '-vh / -vh-',
-    'Enable or disable Free Pascal compiler hints.',
+  AppendKeySpec(Result, MakeKeySpec('hints', mvkScalar, 'boolean', 'false', FpcFlagLabel(ffShowHints),
+    FpcFlagInfo(ffShowHints).Summary,
     'Passes `-vh` when `true` or `-vh-` when `false`.'));
-  AppendKeySpec(Result, MakeKeySpec('notes', mvkScalar, 'boolean', 'true', '-vn / -vn-',
-    'Enable or disable Free Pascal compiler notes.',
+  AppendKeySpec(Result, MakeKeySpec('notes', mvkScalar, 'boolean', 'true', FpcFlagLabel(ffShowNotes),
+    FpcFlagInfo(ffShowNotes).Summary,
     'Passes `-vn` when `true` or `-vn-` when `false`.'));
-  AppendKeySpec(Result, MakeKeySpec('suppress', mvkSequence, 'integer[]', '[]', '-vm<id>',
-    'Specific Free Pascal message numbers to suppress (e.g. `[5024]`).',
+  AppendKeySpec(Result, MakeKeySpec('suppress', mvkSequence, 'integer[]', '[]', FpcFlagLabel(ffSuppressMessage),
+    FpcFlagInfo(ffSuppressMessage).Summary,
     'Passes `-vm<id>` for each positive message ID (for example `5024` for *Parameter not used*). Merges **additively** across overlays.'));
 end;
 
@@ -443,10 +452,10 @@ begin
   AppendKeySpec(Result, MakeKeySpec('sha256', mvkScalar, 'string (64 hex chars)', '', '',
     'Expected SHA-256 hex digest for direct `.zip`/`.tar.gz` archive dependencies.',
     'Verifies archive integrity on fetch (Git repository dependencies verify directory-tree SHA-256 automatically in `nik.lock`).'));
-  AppendKeySpec(Result, MakeKeySpec('unitPaths', mvkSequence, 'string[]', '[]', '-Fu<dir>',
+  AppendKeySpec(Result, MakeKeySpec('unitPaths', mvkSequence, 'string[]', '[]', FpcFlagLabel(ffUnitPath),
     'Explicit unit search paths for legacy packages without a `nik.yaml`.',
     'Provides `-Fu` directories relative to the dependency root when consuming third-party repositories that do not yet ship a `nik.yaml`.'));
-  AppendKeySpec(Result, MakeKeySpec('includePaths', mvkSequence, 'string[]', '[]', '-Fi<dir>',
+  AppendKeySpec(Result, MakeKeySpec('includePaths', mvkSequence, 'string[]', '[]', FpcFlagLabel(ffIncludePath),
     'Explicit include search paths for legacy packages without a `nik.yaml`.',
     'Provides `-Fi` directories relative to the dependency root when consuming legacy repositories without a `nik.yaml`.'));
 end;
@@ -617,6 +626,16 @@ begin
 end;
 
 function ManifestFieldEnumSpecs(const FieldPath: string; AllowReset: Boolean): TManifestEnumSpecArray;
+var
+  Mode: TFpcMode;
+  ModeInfo: TFpcModeInfo;
+  ModeDetail: string;
+  DbgFmt: TFpcDebugInfoFormat;
+  DbgSpec: TFpcDebugInfoSpec;
+  Chk: TFpcRuntimeCheck;
+  ChkInfo: TFpcRuntimeCheckInfo;
+  Sw: TFpcModeSwitch;
+  SwInfo: TFpcModeSwitchInfo;
 begin
   Result := nil;
 
@@ -629,63 +648,78 @@ begin
   if FieldPath = 'toolchain.target' then
   begin
     AppendEnumSpec(Result, 'native', 'Host CPU & OS (default)', 'Targets the current host machine architecture and operating system.');
-    AppendEnumSpec(Result, 'x86_64-win64', 'Windows x64 (-Px86_64 -Twin64)', '64-bit x86 Windows target.');
-    AppendEnumSpec(Result, 'aarch64-win64', 'Windows ARM64 (-Paarch64 -Twin64)', '64-bit ARM Windows target.');
-    AppendEnumSpec(Result, 'x86_64-linux', 'Linux x64 (-Px86_64 -Tlinux)', '64-bit x86 Linux target.');
-    AppendEnumSpec(Result, 'aarch64-linux', 'Linux ARM64 (-Paarch64 -Tlinux)', '64-bit ARM Linux target.');
-    AppendEnumSpec(Result, 'x86_64-darwin', 'macOS Intel (-Px86_64 -Tdarwin)', '64-bit x86 macOS target.');
-    AppendEnumSpec(Result, 'aarch64-darwin', 'macOS Apple Silicon (-Paarch64 -Tdarwin)', '64-bit ARM macOS target.');
+    AppendEnumSpec(Result, 'x86_64-win64',
+      'Windows x64 (' + FpcFlagValue(ffTargetCpu, 'x86_64') + ' ' + FpcFlagValue(ffTargetOs, 'win64') + ')',
+      '64-bit x86 Windows target.');
+    AppendEnumSpec(Result, 'aarch64-win64',
+      'Windows ARM64 (' + FpcFlagValue(ffTargetCpu, 'aarch64') + ' ' + FpcFlagValue(ffTargetOs, 'win64') + ')',
+      '64-bit ARM Windows target.');
+    AppendEnumSpec(Result, 'x86_64-linux',
+      'Linux x64 (' + FpcFlagValue(ffTargetCpu, 'x86_64') + ' ' + FpcFlagValue(ffTargetOs, 'linux') + ')',
+      '64-bit x86 Linux target.');
+    AppendEnumSpec(Result, 'aarch64-linux',
+      'Linux ARM64 (' + FpcFlagValue(ffTargetCpu, 'aarch64') + ' ' + FpcFlagValue(ffTargetOs, 'linux') + ')',
+      '64-bit ARM Linux target.');
+    AppendEnumSpec(Result, 'x86_64-darwin',
+      'macOS Intel (' + FpcFlagValue(ffTargetCpu, 'x86_64') + ' ' + FpcFlagValue(ffTargetOs, 'darwin') + ')',
+      '64-bit x86 macOS target.');
+    AppendEnumSpec(Result, 'aarch64-darwin',
+      'macOS Apple Silicon (' + FpcFlagValue(ffTargetCpu, 'aarch64') + ' ' + FpcFlagValue(ffTargetOs, 'darwin') + ')',
+      '64-bit ARM macOS target.');
     Exit;
   end;
 
   if FieldPath = 'build.mode' then
   begin
-    AppendEnumSpec(Result, 'objfpc', '-Mobjfpc (default)', 'Object Pascal mode with strict Free Pascal extensions (`@` proc pointers, `specialize`/`generic`).');
-    AppendEnumSpec(Result, 'delphi', '-Mdelphi', 'Delphi-compatible Object Pascal syntax mode.');
-    AppendEnumSpec(Result, 'delphiunicode', '-Mdelphiunicode', 'Delphi mode where `string` defaults to `UnicodeString`.');
-    AppendEnumSpec(Result, 'fpc', '-Mfpc', 'Classic Free Pascal dialect mode (without classes/exceptions by default).');
-    AppendEnumSpec(Result, 'tp', '-Mtp', 'Turbo Pascal 7 compatibility mode.');
-    AppendEnumSpec(Result, 'macpas', '-Mmacpas', 'Macintosh Pascal dialect compatibility mode.');
-    AppendEnumSpec(Result, 'iso', '-Miso', 'ISO 7185 Standard Pascal mode.');
-    AppendEnumSpec(Result, 'extendedpascal', '-Mextendedpascal', 'ISO 10206 Extended Pascal mode.');
+    for Mode := Low(TFpcMode) to High(TFpcMode) do
+    begin
+      ModeInfo := FpcModeInfo(Mode);
+      ModeDetail := FpcModeArg(Mode);
+      if ModeInfo.IsDefault then
+        ModeDetail := ModeDetail + ' (default)';
+      AppendEnumSpec(Result, ModeInfo.Name, ModeDetail, ModeInfo.Summary);
+    end;
     Exit;
   end;
 
   if FieldPath = 'build.subsystem' then
   begin
     AppendEnumSpec(Result, 'console', 'Console application (default)', 'Standard terminal application with `stdin`/`stdout`/`stderr` streams.');
-    AppendEnumSpec(Result, 'gui', 'GUI application (-WG on Windows)', 'Graphical Windows subsystem application without an attached console window (`-WG`).');
+    AppendEnumSpec(Result, 'gui', 'GUI application (' + FpcFlagOn(ffWinGuiApp) + ' on Windows)',
+      'Graphical Windows subsystem application without an attached console window (`' + FpcFlagOn(ffWinGuiApp) + '`).');
     Exit;
   end;
 
   if FieldPath = 'build.pic' then
   begin
-    AppendEnumSpec(Result, 'auto', 'Automatic PIC (default)', 'Enables `-Cg` automatically for `library` targets on Unix platforms.');
-    AppendEnumSpec(Result, 'true', 'Force PIC (-Cg)', 'Always generate position-independent code (`-Cg`).');
-    AppendEnumSpec(Result, 'false', 'Disable PIC (-Cg-)', 'Explicitly disable position-independent code (`-Cg-`).');
+    AppendEnumSpec(Result, 'auto', 'Automatic PIC (default)',
+      'Enables `' + FpcFlagOn(ffPic) + '` automatically for `library` targets on Unix platforms.');
+    AppendEnumSpec(Result, 'true', 'Force PIC (' + FpcFlagOn(ffPic) + ')',
+      'Always generate position-independent code (`' + FpcFlagOn(ffPic) + '`).');
+    AppendEnumSpec(Result, 'false', 'Disable PIC (' + FpcFlagOff(ffPic) + ')',
+      'Explicitly disable position-independent code (`' + FpcFlagOff(ffPic) + '`).');
     Exit;
   end;
 
   if FieldPath = 'build.debugInfo' then
   begin
-    AppendEnumSpec(Result, 'dwarf2', '-gl -gw2 (debug default)', 'DWARF v2 debug symbols with `lineinfo` backtraces (broadest LLDB/GDB compatibility).');
-    AppendEnumSpec(Result, 'dwarf3', '-gl -gw3', 'DWARF v3 debug symbols with `lineinfo` backtraces (improved dynamic array/string inspection).');
-    AppendEnumSpec(Result, 'lineinfo', '-gl', 'Lightweight line-number backtrace info without full DWARF type tables.');
-    AppendEnumSpec(Result, 'external', '-gl -gw2 -Xg', 'Emit debug symbols into an external `.dbg` companion file (`-Xg`).');
-    AppendEnumSpec(Result, 'stabs', '-gl -gs', 'Legacy Stabs debug symbol format (`-gs`).');
-    AppendEnumSpec(Result, 'none', '-g- (release default)', 'Omit debug symbol generation.');
+    for DbgFmt := Low(TFpcDebugInfoFormat) to High(TFpcDebugInfoFormat) do
+    begin
+      DbgSpec := FpcDebugInfoSpec(DbgFmt);
+      AppendEnumSpec(Result, DbgSpec.Name, DbgSpec.FlagLabel + DbgSpec.DetailSuffix, DbgSpec.Summary);
+    end;
     Exit;
   end;
 
   if FieldPath = 'build.optimization' then
   begin
-    AppendEnumSpec(Result, '0', '-O- (no optimization)', 'Fastest compilation and most accurate step-by-step debugging.');
-    AppendEnumSpec(Result, '1', '-O1 (level 1)', 'Debugger-friendly basic optimizations.');
-    AppendEnumSpec(Result, '2', '-O2 (release default)', 'Standard production optimizations (`-O2`).');
-    AppendEnumSpec(Result, '3', '-O3 (aggressive)', 'Aggressive loop/register optimizations (`-O3`).');
-    AppendEnumSpec(Result, '4', '-O4 (maximum)', 'Maximum optimization level (`-O4`; may reorder/inline aggressively).');
-    AppendEnumSpec(Result, 'none', '-O- (alias for 0)', 'Disable compiler optimizations.');
-    AppendEnumSpec(Result, 'default', '-O2 (alias for 2)', 'Use standard level 2 optimizations.');
+    AppendEnumSpec(Result, '0', FpcFlagOff(ffOptimization) + ' (no optimization)', 'Fastest compilation and most accurate step-by-step debugging.');
+    AppendEnumSpec(Result, '1', FpcFlagValue(ffOptimization, '1') + ' (level 1)', 'Debugger-friendly basic optimizations.');
+    AppendEnumSpec(Result, '2', FpcFlagValue(ffOptimization, '2') + ' (release default)', 'Standard production optimizations (`-O2`).');
+    AppendEnumSpec(Result, '3', FpcFlagValue(ffOptimization, '3') + ' (aggressive)', 'Aggressive loop/register optimizations (`-O3`).');
+    AppendEnumSpec(Result, '4', FpcFlagValue(ffOptimization, '4') + ' (maximum)', 'Maximum optimization level (`-O4`; may reorder/inline aggressively).');
+    AppendEnumSpec(Result, 'none', FpcFlagOff(ffOptimization) + ' (alias for 0)', 'Disable compiler optimizations.');
+    AppendEnumSpec(Result, 'default', FpcFlagValue(ffOptimization, '2') + ' (alias for 2)', 'Use standard level 2 optimizations.');
     Exit;
   end;
 
@@ -711,12 +745,14 @@ begin
   begin
     if AllowReset then
       AppendEnumSpec(Result, '$reset', 'Overlay list reset', 'Clears inherited `checks` from base/target layers before applying the remaining items.');
-    AppendEnumSpec(Result, 'range', '-Cr (range checking)', 'Verify array, string, and subrange bounds at runtime (`-Cr`).');
-    AppendEnumSpec(Result, 'overflow', '-Co (integer overflow)', 'Detect integer arithmetic overflows at runtime (`-Co`).');
-    AppendEnumSpec(Result, 'io', '-Ci (I/O checking)', 'Check `IOResult` automatically after standard file I/O operations (`-Ci`).');
-    AppendEnumSpec(Result, 'stack', '-Ct (stack checking)', 'Check for stack overflow on routine entry (`-Ct`).');
-    AppendEnumSpec(Result, 'object', '-CR (method/object verification)', 'Verify virtual method calls and `as`/`is` object casts (`-CR`).');
-    AppendEnumSpec(Result, 'all', '-Cr -Co -Ci -Ct -CR', 'Enable all runtime safety checks.');
+    for Chk := Low(TFpcRuntimeCheck) to High(TFpcRuntimeCheck) do
+    begin
+      ChkInfo := FpcRuntimeCheckInfo(Chk);
+      AppendEnumSpec(Result, ChkInfo.Name, FpcFlagOn(ChkInfo.Flag) + ' (' + ChkInfo.ShortLabel + ')', ChkInfo.Summary);
+    end;
+    AppendEnumSpec(Result, 'all',
+      FpcFlagOn(ffCheckRange) + ' ' + FpcFlagOn(ffCheckOverflow) + ' ' + FpcFlagOn(ffCheckIo) + ' ' + FpcFlagOn(ffCheckStack) + ' ' + FpcFlagOn(ffCheckObject),
+      'Enable all runtime safety checks.');
     AppendEnumSpec(Result, 'none', 'Disable runtime checks', 'Clear and disable runtime safety checks.');
     Exit;
   end;
@@ -725,21 +761,11 @@ begin
   begin
     if AllowReset then
       AppendEnumSpec(Result, '$reset', 'Overlay list reset', 'Clears inherited `modeSwitches` before applying the remaining switches.');
-    AppendEnumSpec(Result, 'advancedRecords', '-MadvancedRecords', 'Allow methods, properties, class operators, and visibility sections on `record` types.');
-    AppendEnumSpec(Result, 'typeHelpers', '-MtypeHelpers', 'Allow `record helper` / `type helper` extensions on primitive and structured types.');
-    AppendEnumSpec(Result, 'functionReferences', '-MfunctionReferences', 'Enable `reference to procedure/function` closure types (FPC 3.3.1+).');
-    AppendEnumSpec(Result, 'anonymousFunctions', '-ManonymousFunctions', 'Enable inline anonymous `procedure`/`function` expressions (FPC 3.3.1+).');
-    AppendEnumSpec(Result, 'managementOperators', '-MmanagementOperators', 'Enable `Initialize`, `Finalize`, `Copy`, and `AddRef` record operators.');
-    AppendEnumSpec(Result, 'implicitFunctionSpecialization', '-MimplicitFunctionSpecialization', 'Infer generic routine type parameters without explicit `specialize` (FPC 3.3.1+).');
-    AppendEnumSpec(Result, 'prefixedAttributes', '-MprefixedAttributes', 'Enable `[Attribute]` syntax before types, methods, and properties.');
-    AppendEnumSpec(Result, 'multiHelpers', '-MmultiHelpers', 'Allow multiple active helpers on the same target type simultaneously.');
-    AppendEnumSpec(Result, 'arrayOperators', '-MarrayOperators', 'Enable `+` concatenation operator on dynamic arrays.');
-    AppendEnumSpec(Result, 'nestedProcVars', '-MnestedProcVars', 'Allow passing nested local procedures as `is nested` procedural values.');
-    AppendEnumSpec(Result, 'autoderef', '-Mautoderef', 'Automatically dereference typed pointers on field/element access.');
-    AppendEnumSpec(Result, 'unicodestrings', '-Municodestrings', 'Map `string` to UTF-16 `UnicodeString` (`{$H+}`).');
-    AppendEnumSpec(Result, 'defaultParameters', '-MdefaultParameters', 'Allow default parameter values in routine declarations.');
-    AppendEnumSpec(Result, 'out', '-Mout', 'Enable the `out` parameter modifier.');
-    AppendEnumSpec(Result, 'result', '-Mresult', 'Enable the implicit `Result` variable inside functions.');
+    for Sw := Low(TFpcModeSwitch) to High(TFpcModeSwitch) do
+    begin
+      SwInfo := FpcModeSwitchInfo(Sw);
+      AppendEnumSpec(Result, SwInfo.Name, FpcModeSwitchArg(Sw), SwInfo.Summary);
+    end;
     Exit;
   end;
 

@@ -27,7 +27,7 @@ function GenerateFpcCfgForSdk(const ASdkPath: string; const AManifest: TSdkManif
 implementation
 
 uses
-  DateUtils, nik.paths, nik.fs, nik.process.runner;
+  DateUtils, nik.paths, nik.fs, nik.process.runner, nik.fpc.catalog;
 
 function IsAllAsciiDigits(const S: string): Boolean;
 var
@@ -493,7 +493,7 @@ begin
         MinMacOs := '11.0'
       else
         MinMacOs := '10.15';
-      Lines.Add('-WM' + MinMacOs);
+      Lines.Add(FpcFlagValue(ffMacOsMinVersion, MinMacOs));
 
       XcrunBin := FindExecutableInPath('xcrun');
       if XcrunBin <> '' then
@@ -501,14 +501,14 @@ begin
         MacSdk := CaptureCommandFirstLine(XcrunBin, ['--show-sdk-path']);
         if MacSdk <> '' then
         begin
-          Lines.Add('-XR' + MacSdk);
+          Lines.Add(FpcFlagValue(ffSysroot, MacSdk));
           if DirectoryExists(MacSdk + '/usr/lib') then
-            Lines.Add('-Fl' + MacSdk + '/usr/lib');
+            Lines.Add(FpcFlagValue(ffLibraryPath, MacSdk + '/usr/lib'));
         end;
       end;
 
       if DirectoryExists('/Library/Developer/CommandLineTools/usr/bin') then
-        Lines.Add('-FD/Library/Developer/CommandLineTools/usr/bin');
+        Lines.Add(FpcFlagValue(ffBinutilsPath, '/Library/Developer/CommandLineTools/usr/bin'));
 
       if Lines.Count > 0 then
         Result := LineEnding + '# macOS SDK sysroot, library stubs, and toolchain paths' +
@@ -526,7 +526,7 @@ begin
       begin
         Candidate := LinuxCandidates[I];
         if DirectoryExists(Candidate) then
-          Lines.Add('-Fl' + Candidate);
+          Lines.Add(FpcFlagValue(ffLibraryPath, Candidate));
       end;
 
       GccBin := FindExecutableInPath('gcc');
@@ -537,14 +537,14 @@ begin
         begin
           GccLibDir := ExtractFileDir(CrtBegin);
           if GccLibDir <> '' then
-            Lines.Add('-Fl' + NormalizeForwardSlashes(GccLibDir));
+            Lines.Add(FpcFlagValue(ffLibraryPath, NormalizeForwardSlashes(GccLibDir)));
         end;
       end;
 
       if SameText(AManifest.HostCpu, 'aarch64') then
       begin
-        Lines.Add('-k--defsym=__libc_csu_init=0');
-        Lines.Add('-k--defsym=__libc_csu_fini=0');
+        Lines.Add(FpcFlagValue(ffLinkerArg, '--defsym=__libc_csu_init=0'));
+        Lines.Add(FpcFlagValue(ffLinkerArg, '--defsym=__libc_csu_fini=0'));
       end;
 
       if Lines.Count > 0 then
@@ -575,42 +575,42 @@ begin
     SL.Add('# ==============================================================================');
     SL.Add('');
     SL.Add('# Default to Object Pascal mode with AnsiStrings unless overridden in source');
-    SL.Add('-Mobjfpc');
-    SL.Add('-Sh');
-    SL.Add('-Sc');
-    SL.Add('-Si');
+    SL.Add(FpcModeArg(fmObjFpc));
+    SL.Add(FpcFlagOn(ffLongStrings));
+    SL.Add(FpcFlagOn(ffCOperators));
+    SL.Add(FpcFlagOn(ffInline));
     SL.Add('');
     SL.Add('# Enable DWARF debug info & line info when -dDEBUG is passed, strip in -dRELEASE');
     SL.Add('#IFDEF DEBUG');
-    SL.Add('-gl');
-    SL.Add('-gw2');
-    SL.Add('-Cr');
-    SL.Add('-Ci');
-    SL.Add('-Co');
+    SL.Add(FpcFlagOn(ffDebugLineInfo));
+    SL.Add(FpcFlagOn(ffDebugDwarf2));
+    SL.Add(FpcFlagOn(ffCheckRange));
+    SL.Add(FpcFlagOn(ffCheckIo));
+    SL.Add(FpcFlagOn(ffCheckOverflow));
     SL.Add('#ENDIF');
     SL.Add('');
     SL.Add('#IFDEF RELEASE');
-    SL.Add('-O2');
-    SL.Add('-Xs');
-    SL.Add('-CX');
-    SL.Add('-XX');
+    SL.Add(FpcFlagValue(ffOptimization, '2'));
+    SL.Add(FpcFlagOn(ffStripSymbols));
+    SL.Add(FpcFlagOn(ffCreateSmartLink));
+    SL.Add(FpcFlagOn(ffLinkSmart));
     SL.Add('#ENDIF');
     SL.Add('');
     SL.Add('# Unit search paths (RTL & Packages)');
-    SL.Add('-Fu' + NormalizedUnits);
-    SL.Add('-Fu' + NormalizedUnits + '/*');
-    SL.Add('-Fu' + NormalizedUnits + '/rtl');
+    SL.Add(FpcFlagValue(ffUnitPath, NormalizedUnits));
+    SL.Add(FpcFlagValue(ffUnitPath, NormalizedUnits + '/*'));
+    SL.Add(FpcFlagValue(ffUnitPath, NormalizedUnits + '/rtl'));
     SL.Add('');
     SL.Add('# Binary & Binutils search path (ld, as, ar, windres)');
-    SL.Add('-FD' + NormalizedBin);
+    SL.Add(FpcFlagValue(ffBinutilsPath, NormalizedBin));
     SL.Add('');
     SL.Add('# Library search path');
-    SL.Add('-Fl' + NormalizedUnits + ExtraCfg);
+    SL.Add(FpcFlagValue(ffLibraryPath, NormalizedUnits) + ExtraCfg);
     SL.Add('');
     SL.Add('# Display errors, warnings, and notes with full file paths for IDE Problem Matchers');
-    SL.Add('-viwn');
-    SL.Add('-vb');
-    SL.Add('-l-');
+    SL.Add(FpcFlagOn(ffVerboseInfoWarnNote));
+    SL.Add(FpcFlagOn(ffFullPaths));
+    SL.Add(FpcFlagOff(ffLogo));
 
     WriteFileTextUtf8(Paths.FpcCfg, SL.Text);
 

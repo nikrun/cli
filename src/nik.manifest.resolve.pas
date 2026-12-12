@@ -26,7 +26,7 @@ function ResolveManifestProfile(const AManifest: TParsedManifest;
 implementation
 
 uses
-  nik.types, nik.paths, nik.manifest.kind;
+  nik.types, nik.paths, nik.manifest.kind, nik.fpc.catalog;
 
 procedure AppendUniqueString(var ATarget: TStringArray; const AValue: string; ACaseInsensitive: Boolean);
 var
@@ -413,7 +413,7 @@ begin
   Result.ProjectName := ExtractFileName(ExcludeTrailingPathDelimiter(AManifest.ProjectDir));
   Result.ProjectVersion := '0.1.0';
   Result.TargetSpec := 'native';
-  Result.Mode := 'objfpc';
+  Result.Mode := FpcModeInfo(fmObjFpc).Name;
   Result.LongStrings := True;
   Result.IncludePathsFromUnitPaths := True;
   Result.Subsystem := asConsole;
@@ -425,18 +425,18 @@ begin
   if SameText(EffProfile, 'debug') then
   begin
     AppendUniqueString(Result.Defines, 'DEBUG', True);
-    Result.DebugInfo := 'dwarf2';
+    Result.DebugInfo := FpcDebugInfoSpec(fdiDwarf2).Name;
     Result.HasAssertions := True;
     Result.Assertions := True;
     Result.HasExplicitChecks := True;
-    AppendUniqueString(Result.Checks, 'range', True);
-    AppendUniqueString(Result.Checks, 'overflow', True);
-    AppendUniqueString(Result.Checks, 'io', True);
+    AppendUniqueString(Result.Checks, FpcRuntimeCheckInfo(frcRange).Name, True);
+    AppendUniqueString(Result.Checks, FpcRuntimeCheckInfo(frcOverflow).Name, True);
+    AppendUniqueString(Result.Checks, FpcRuntimeCheckInfo(frcIo).Name, True);
   end
   else if SameText(EffProfile, 'release') then
   begin
     AppendUniqueString(Result.Defines, 'RELEASE', True);
-    Result.DebugInfo := 'none';
+    Result.DebugInfo := FpcDebugInfoSpec(fdiNone).Name;
     Result.HasAssertions := True;
     Result.Assertions := False;
     Result.HasOptimization := True;
