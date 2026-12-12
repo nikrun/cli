@@ -39,6 +39,8 @@ type
     procedure TestTerminateStopsTheProgram;
     procedure TestStepSelectsRequestedThread;
     procedure TestVariablesOfAnEarlierStopAreRefused;
+    procedure TestPauseReachesTheHost;
+    procedure TestExceptionInfoOnlyWhileStoppedAtTheException;
   end;
 
   TDapSessionLocalsTests = class(TTestCase)
@@ -74,8 +76,11 @@ type
     Calls: TStringList;
     { A step pauses the program again at the next PumpAndDrainEvents (off by default). }
     PauseAfterStep: Boolean;
+    { Why the program pauses: a breakpoint by default. }
+    PauseReason: TDapStoppedReason;
     { What QueryCallStack reports as the depth of the stack: 1 by default, -1 for a depth it does not know. }
     TotalFrames: Integer;
+    procedure RaiseAtPause(const ExceptionClass, ExceptionMessage: string);
     constructor Create(const SourceFile: string);
     destructor Destroy; override;
     procedure PumpAndDrainEvents(TimeoutMs: Cardinal); override;
@@ -131,6 +136,14 @@ begin
   Calls := TStringList.Create;
   FSourceFile := SourceFile;
   TotalFrames := 1;
+  PauseReason := dsrBreakpoint;
+end;
+
+procedure TFakeDebugHost.RaiseAtPause(const ExceptionClass, ExceptionMessage: string);
+begin
+  PauseReason := dsrException;
+  FLastExceptionClass := ExceptionClass;
+  FLastExceptionMessage := ExceptionMessage;
 end;
 
 destructor TFakeDebugHost.Destroy;
@@ -146,7 +159,7 @@ begin
     FPauseDue := False;
     FPaused := True;
     if Assigned(FOnPaused) then
-      FOnPaused(dsrBreakpoint, 1, TDapIntArray.Create(1), '');
+      FOnPaused(PauseReason, 1, TDapIntArray.Create(1), '');
   end
   else if FExitDue then
   begin
@@ -676,6 +689,66 @@ begin
     AssertEquals('the step stopped again: ' + Sent.Text, 2, Stops);
     After := FindLine(Sent, 'response variables False');
     AssertTrue('the old handle is refused after the step: ' + Sent.Text, After > Before);
+  finally
+    Sent.Free;
+    Requests.Free;
+  end;
+end;
+
+procedure TDapSessionFakeHostTests.TestPauseReachesTheHost;
+var
+  Requests: TMemoryStream;
+  Host: TFakeDebugHost;
+  Sent: TStringList;
+  Calls: string;
+begin
+  Host := TFakeDebugHost.Create(JoinPath(FRoot, 'hello.pas'));
+  Requests := TMemoryStream.Create;
+  Sent := nil;
+  try
+    WriteRequest(Requests, 1, 'initialize', TJSONObject.Create(['adapterID', 'nik']));
+    WriteRequest(Requests, 2, 'launch', TJSONObject.Create(['program', JoinPath(FRoot, 'hello.exe'), 'cwd', FRoot]));
+    WriteRequest(Requests, 3, 'configurationDone');
+    WriteRequest(Requests, 4, 'pause', TJSONObject.Create(['threadId', 1]));
+    WriteRequest(Requests, 5, 'disconnect');
+    Sent := RunFakeSession(Host, Requests, Calls);
+    AssertTrue('the host pauses the program: ' + Calls, Pos('PauseExecution', Calls) > 0);
+    AssertTrue('pause is answered: ' + Sent.Text, FindLine(Sent, 'response pause True') >= 0);
+  finally
+    Sent.Free;
+    Requests.Free;
+  end;
+end;
+
+procedure TDapSessionFakeHostTests.TestExceptionInfoOnlyWhileStoppedAtTheException;
+var
+  Requests: TMemoryStream;
+  Host: TFakeDebugHost;
+  Sent: TStringList;
+  Calls: string;
+  Info, Refused: Integer;
+begin
+  Host := TFakeDebugHost.Create(JoinPath(FRoot, 'hello.pas'));
+  Host.RaiseAtPause('EDivByZero', 'Division by zero');
+  Requests := TMemoryStream.Create;
+  Sent := nil;
+  try
+    WriteRequest(Requests, 1, 'initialize', TJSONObject.Create(['adapterID', 'nik']));
+    WriteRequest(Requests, 2, 'launch', TJSONObject.Create(['program', JoinPath(FRoot, 'hello.exe'), 'cwd', FRoot]));
+    WriteRequest(Requests, 3, 'configurationDone');
+    WriteRequest(Requests, 4, 'exceptionInfo', TJSONObject.Create(['threadId', 1]));
+    WriteRequest(Requests, 5, 'continue', TJSONObject.Create(['threadId', 1]));
+    WriteRequest(Requests, 6, 'exceptionInfo', TJSONObject.Create(['threadId', 1]));
+    WriteRequest(Requests, 7, 'disconnect');
+    Sent := RunFakeSession(Host, Requests, Calls);
+    AssertTrue('stopped at the exception: ' + Sent.Text, FindLine(Sent, 'event stopped { "reason" : "exception"') >= 0);
+    Info := FindLine(Sent, 'response exceptionInfo True');
+    AssertTrue('the exception of the stop: ' + Sent.Text, Info >= 0);
+    AssertTrue(Sent[Info], Pos('"exceptionId" : "EDivByZero"', Sent[Info]) > 0);
+    AssertTrue(Sent[Info], Pos('"description" : "Division by zero"', Sent[Info]) > 0);
+    Refused := FindLine(Sent, 'response exceptionInfo False');
+    AssertTrue('no exception once the program ran on: ' + Sent.Text, Refused > Info);
+    AssertTrue(Sent[Refused], Pos('not stopped at an exception', Sent[Refused]) > 0);
   finally
     Sent.Free;
     Requests.Free;
