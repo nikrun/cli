@@ -70,12 +70,6 @@ begin
   EnsureDirExists(Result);
 end;
 
-function StartsWithCI(const AText, APrefix: string): Boolean;
-begin
-  Result := (Length(AText) >= Length(APrefix)) and
-            SameText(Copy(AText, 1, Length(APrefix)), APrefix);
-end;
-
 function MakeRepoSlug(const ANormRepoUrl: string): string;
 var
   Clean, HashPart: string;

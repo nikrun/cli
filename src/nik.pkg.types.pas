@@ -96,6 +96,8 @@ type
     LockUpdated: Boolean;
   end;
 
+{ Whether AText starts with APrefix, ignoring ASCII case. }
+function StartsWithCI(const AText, APrefix: string): Boolean;
 function HasExplicitUrlScheme(const S: string): Boolean;
 function HasExplicitLocalPathPrefix(const S: string): Boolean;
 function ValidateHexSha256(const ARaw: string; out ANormHex: string): Boolean;

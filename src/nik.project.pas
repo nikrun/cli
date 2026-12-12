@@ -159,29 +159,6 @@ begin
   Result := nik.cache.SanitizeCacheKey(ARaw);
 end;
 
-procedure AppendUniquePath(var APaths: TStringArray; const APath: string);
-var
-  Clean: string;
-  I, N: Integer;
-begin
-  Clean := ExcludeTrailingPathDelimiter(APath);
-  if Clean = '' then
-    Exit;
-  for I := 0 to High(APaths) do
-  begin
-    {$IFDEF WINDOWS}
-    if SameText(APaths[I], Clean) then
-      Exit;
-    {$ELSE}
-    if APaths[I] = Clean then
-      Exit;
-    {$ENDIF}
-  end;
-  N := Length(APaths);
-  SetLength(APaths, N + 1);
-  APaths[N] := Clean;
-end;
-
 procedure AppendUniqueLinkLib(var ALibs: TStringArray; const ALib: string);
 var
   I, N: Integer;
@@ -379,32 +356,32 @@ begin
 
   // Always include entry file's directory so sibling units next to entry are found naturally
   if Result.EntryPath <> '' then
-    AppendUniquePath(EffUnitPaths, ExtractFileDir(Result.EntryPath));
+    AppendUniqueDir(EffUnitPaths, ExtractFileDir(Result.EntryPath));
 
   for I := 0 to High(AManifest.UnitPaths) do
-    AppendUniquePath(EffUnitPaths, ResolveRelativePath(AManifest.ProjectDir, AManifest.UnitPaths[I]));
+    AppendUniqueDir(EffUnitPaths, ResolveRelativePath(AManifest.ProjectDir, AManifest.UnitPaths[I]));
   for I := 0 to High(AManifest.IncludePaths) do
-    AppendUniquePath(EffIncludePaths, ResolveRelativePath(AManifest.ProjectDir, AManifest.IncludePaths[I]));
+    AppendUniqueDir(EffIncludePaths, ResolveRelativePath(AManifest.ProjectDir, AManifest.IncludePaths[I]));
   for I := 0 to High(AManifest.LibraryPaths) do
-    AppendUniquePath(EffLibPaths, ResolveRelativePath(AManifest.ProjectDir, AManifest.LibraryPaths[I]));
+    AppendUniqueDir(EffLibPaths, ResolveRelativePath(AManifest.ProjectDir, AManifest.LibraryPaths[I]));
   for I := 0 to High(AManifest.ObjectPaths) do
-    AppendUniquePath(EffObjPaths, ResolveRelativePath(AManifest.ProjectDir, AManifest.ObjectPaths[I]));
+    AppendUniqueDir(EffObjPaths, ResolveRelativePath(AManifest.ProjectDir, AManifest.ObjectPaths[I]));
   for I := 0 to High(AManifest.ResourcePaths) do
   begin
-    AppendUniquePath(EffIncludePaths, ResolveRelativePath(AManifest.ProjectDir, AManifest.ResourcePaths[I]));
-    AppendUniquePath(EffObjPaths, ResolveRelativePath(AManifest.ProjectDir, AManifest.ResourcePaths[I]));
+    AppendUniqueDir(EffIncludePaths, ResolveRelativePath(AManifest.ProjectDir, AManifest.ResourcePaths[I]));
+    AppendUniqueDir(EffObjPaths, ResolveRelativePath(AManifest.ProjectDir, AManifest.ResourcePaths[I]));
   end;
 
   for I := 0 to High(AExtraUnitPaths) do
-    AppendUniquePath(EffUnitPaths, AExtraUnitPaths[I]);
+    AppendUniqueDir(EffUnitPaths, AExtraUnitPaths[I]);
   for I := 0 to High(APackages.UnitPaths) do
-    AppendUniquePath(EffUnitPaths, APackages.UnitPaths[I]);
+    AppendUniqueDir(EffUnitPaths, APackages.UnitPaths[I]);
   for I := 0 to High(APackages.IncludePaths) do
-    AppendUniquePath(EffIncludePaths, APackages.IncludePaths[I]);
+    AppendUniqueDir(EffIncludePaths, APackages.IncludePaths[I]);
   for I := 0 to High(APackages.LibraryPaths) do
-    AppendUniquePath(EffLibPaths, APackages.LibraryPaths[I]);
+    AppendUniqueDir(EffLibPaths, APackages.LibraryPaths[I]);
   for I := 0 to High(APackages.ObjectPaths) do
-    AppendUniquePath(EffObjPaths, APackages.ObjectPaths[I]);
+    AppendUniqueDir(EffObjPaths, APackages.ObjectPaths[I]);
 
   Result.UnitPaths := EffUnitPaths;
   Result.IncludePaths := EffIncludePaths;
@@ -951,7 +928,7 @@ begin
     if Trim(DynEntry) <> '' then
       Result.Manifest.Entry := DynEntry;
     for I := 0 to High(DynExtraPaths) do
-      AppendUniquePath(ExtraUnitPaths, DynExtraPaths[I]);
+      AppendUniqueDir(ExtraUnitPaths, DynExtraPaths[I]);
   end;
 
   // Generated files (unit nikmanifest, Windows resource, cross fpc.cfg) live in gen/ beside units/, so units/

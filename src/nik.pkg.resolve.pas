@@ -154,29 +154,6 @@ const
   FETCH_TARGET_CPUS: array[0..5] of string = ('x86_64', 'aarch64', 'x86_64', 'aarch64', 'x86_64', 'aarch64');
   FETCH_TARGET_OSES: array[0..5] of string = ('win64', 'win64', 'linux', 'linux', 'darwin', 'darwin');
 
-procedure AppendUniquePath(var APaths: TStringArray; const APath: string);
-var
-  Clean: string;
-  I, N: Integer;
-begin
-  Clean := ExcludeTrailingPathDelimiter(APath);
-  if Clean = '' then
-    Exit;
-  for I := 0 to High(APaths) do
-  begin
-    {$IFDEF WINDOWS}
-    if SameText(APaths[I], Clean) then
-      Exit;
-    {$ELSE}
-    if APaths[I] = Clean then
-      Exit;
-    {$ENDIF}
-  end;
-  N := Length(APaths);
-  SetLength(APaths, N + 1);
-  APaths[N] := Clean;
-end;
-
 procedure AppendUniqueStr(var AList: TStringArray; const AVal: string; ACaseInsensitive: Boolean);
 var
   I, N: Integer;
@@ -1296,7 +1273,7 @@ begin
   ManifestPath := ManifestInDir(Dir);
   if ManifestPath = '' then
     Exit(False);
-  AppendUniquePath(FResult.ManifestFiles, ExpandFileName(ManifestPath));
+  AppendUniqueDir(FResult.ManifestFiles, ExpandFileName(ManifestPath));
   try
     Parsed := LoadManifestFile(ManifestPath);
     Config := ResolveManifestConfig(Parsed, DependencyProfileName(Parsed, FProfileName), FTargetCpu, FTargetOs,
@@ -1331,9 +1308,9 @@ begin
   begin
     // The source paths the consumer names win over the manifest of the package; its link paths stay
     for I := 0 to High(ConsumerDep.UnitPaths) do
-      AppendUniquePath(FResult.UnitPaths, PackagePath(ConsumerDep.UnitPaths[I]));
+      AppendUniqueDir(FResult.UnitPaths, PackagePath(ConsumerDep.UnitPaths[I]));
     for I := 0 to High(ConsumerDep.IncludePaths) do
-      AppendUniquePath(FResult.IncludePaths, PackagePath(ConsumerDep.IncludePaths[I]));
+      AppendUniqueDir(FResult.IncludePaths, PackagePath(ConsumerDep.IncludePaths[I]));
   end
   else if HasManifest and
           ((Length(Config.UnitPaths) > 0) or (Length(Config.IncludePaths) > 0) or
@@ -1341,26 +1318,26 @@ begin
            (Length(Config.ResourcePaths) > 0)) then
   begin
     for I := 0 to High(Config.UnitPaths) do
-      AppendUniquePath(FResult.UnitPaths, PackagePath(Config.UnitPaths[I]));
+      AppendUniqueDir(FResult.UnitPaths, PackagePath(Config.UnitPaths[I]));
     for I := 0 to High(Config.IncludePaths) do
-      AppendUniquePath(FResult.IncludePaths, PackagePath(Config.IncludePaths[I]));
+      AppendUniqueDir(FResult.IncludePaths, PackagePath(Config.IncludePaths[I]));
   end
   else
   begin
-    AppendUniquePath(FResult.UnitPaths, Node.Dir);
-    AppendUniquePath(FResult.IncludePaths, Node.Dir);
+    AppendUniqueDir(FResult.UnitPaths, Node.Dir);
+    AppendUniqueDir(FResult.IncludePaths, Node.Dir);
   end;
 
   if HasManifest then
   begin
     for I := 0 to High(Config.LibraryPaths) do
-      AppendUniquePath(FResult.LibraryPaths, PackagePath(Config.LibraryPaths[I]));
+      AppendUniqueDir(FResult.LibraryPaths, PackagePath(Config.LibraryPaths[I]));
     for I := 0 to High(Config.ObjectPaths) do
-      AppendUniquePath(FResult.ObjectPaths, PackagePath(Config.ObjectPaths[I]));
+      AppendUniqueDir(FResult.ObjectPaths, PackagePath(Config.ObjectPaths[I]));
     for I := 0 to High(Config.ResourcePaths) do
     begin
-      AppendUniquePath(FResult.IncludePaths, PackagePath(Config.ResourcePaths[I]));
-      AppendUniquePath(FResult.ObjectPaths, PackagePath(Config.ResourcePaths[I]));
+      AppendUniqueDir(FResult.IncludePaths, PackagePath(Config.ResourcePaths[I]));
+      AppendUniqueDir(FResult.ObjectPaths, PackagePath(Config.ResourcePaths[I]));
     end;
     for I := 0 to High(Config.LinkLibraries) do
       AppendUniqueStr(FResult.LinkLibraries, Config.LinkLibraries[I], False);
@@ -1486,7 +1463,7 @@ begin
   end;
 
   if FileExists(JoinPath(RootDir, NIK_LOCK_FILENAME)) then
-    AppendUniquePath(Result.ManifestFiles, ExpandFileName(JoinPath(RootDir, NIK_LOCK_FILENAME)));
+    AppendUniqueDir(Result.ManifestFiles, ExpandFileName(JoinPath(RootDir, NIK_LOCK_FILENAME)));
 end;
 
 // Package ids of the root dependencies (any section) that 'nik pkg update <name>' names, by alias, URL or id.
@@ -1616,7 +1593,7 @@ var
     for K := 0 to High(Res.MissingPackages) do
       AppendUniqueStr(Result.MissingPackages, Res.MissingPackages[K], False);
     for K := 0 to High(Res.ManifestFiles) do
-      AppendUniquePath(Result.ManifestFiles, Res.ManifestFiles[K]);
+      AppendUniqueDir(Result.ManifestFiles, Res.ManifestFiles[K]);
   end;
 
 begin
@@ -1688,7 +1665,7 @@ begin
       Result.LockUpdated := SyncLockFileOnDisk(AParsedRoot.ProjectDir, Union, ExistingLock.Toolchain);
 
     if FileExists(JoinPath(AParsedRoot.ProjectDir, NIK_LOCK_FILENAME)) then
-      AppendUniquePath(Result.ManifestFiles, ExpandFileName(JoinPath(AParsedRoot.ProjectDir, NIK_LOCK_FILENAME)));
+      AppendUniqueDir(Result.ManifestFiles, ExpandFileName(JoinPath(AParsedRoot.ProjectDir, NIK_LOCK_FILENAME)));
   finally
     Session.Free;
   end;
