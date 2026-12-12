@@ -473,7 +473,7 @@ function GenerateCore(const AManifest: TResolvedManifest; const HostSdk: TInstal
   const TargetOs, TargetTriplet, AGenDir: string; ABuildResource: Boolean;
   ACompile: TWinResCompileProc): TGeneratedFiles;
 var
-  VersionText: string;
+  VersionText, VersionWarning: string;
 begin
   Result := Default(TGeneratedFiles);
   Result.Dir := AGenDir;
@@ -494,6 +494,9 @@ begin
   begin
     if BuildWindowsResource(AManifest, HostSdk, AGenDir, VersionText, ACompile) then
       Result.UnitChanged := True;
+    VersionWarning := WindowsVersionWarning(AManifest.Windows, VersionText);
+    if VersionWarning <> '' then
+      AppendStr(Result.Warnings, VersionWarning);
     if (Trim(AManifest.Entry) <> '') and (not ProjectUsesNikManifest(AManifest)) then
       AppendStr(Result.Warnings, Format(
         'windows section is set, but no source of this project uses the unit ''%s'': the Windows resource is only linked when a unit named %s is used (add ''uses %s;'' to the program).',

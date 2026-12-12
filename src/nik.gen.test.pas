@@ -43,6 +43,7 @@ type
     procedure TestMissingFilesAreReported;
     procedure TestMissingFpcresIsReported;
     procedure TestWarnsWhenNikManifestIsNotUsed;
+    procedure TestWarnsWhenTheVersionDoesNotFit;
     procedure TestNoWarningWhenEntryOrSiblingUsesNikManifest;
     procedure TestOnlyAUsesClauseCountsAsUsingNikManifest;
     procedure TestResourceIsCopiedNextToTheUnitCache;
@@ -572,6 +573,20 @@ begin
   G := GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
   AssertEquals(1, Length(G.Warnings));
   AssertTrue(G.Warnings[0], Pos('uses nikmanifest', G.Warnings[0]) > 0);
+end;
+
+procedure TGenTests.TestWarnsWhenTheVersionDoesNotFit;
+var
+  M: TResolvedManifest;
+  G: TGeneratedFiles;
+begin
+  WriteProjectFile('src/demo.pas', 'program demo; uses nikmanifest; begin end.');
+  M := NewManifest;
+  M.Windows.Present := True;
+  M.ProjectVersion := '1.0.0-build.70000';
+  G := GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
+  AssertEquals(1, Length(G.Warnings));
+  AssertTrue(G.Warnings[0], Pos('does not fit a Windows version', G.Warnings[0]) > 0);
 end;
 
 procedure TGenTests.TestNoWarningWhenEntryOrSiblingUsesNikManifest;
