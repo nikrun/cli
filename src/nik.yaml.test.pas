@@ -229,10 +229,7 @@ begin
       Value := Alphabet[J + 1] + Alphabet[K div Len + 1] + Alphabet[K mod Len + 1];
     end;
 
-    if YamlPlainScalarSafe(Value) then
-      Written := Value
-    else
-      Written := YamlQuoteDouble(Value);
+    Written := YamlScalar(Value);
     Root := nil;
     Msg := '';
     try
@@ -479,11 +476,10 @@ const
   var
     Written: string;
   begin
-    if YamlPlainScalarSafe(Value) then
-      Written := Value
-    else
-      Written := YamlQuoteDouble(Value);
+    Written := YamlScalar(Value);
     TAssert.AssertEquals('round trip of ' + Written, Value, ScalarAt('k: ' + Written, 'k'));
+    TAssert.AssertEquals('forced quotes of ' + Written, Value,
+      ScalarAt('k: ' + YamlScalar(Value, True), 'k'));
   end;
 
 var

@@ -75,7 +75,7 @@ procedure RequireTrust(const AOpts: TSourceOptions; const ARepoUrl, ARefLabel, A
 implementation
 
 uses
-  nik.git, Classes, StrUtils, DateUtils, fpjson, jsonparser,
+  nik.git, Classes, StrUtils, DateUtils, fpjson, jsonparser, nik.yaml,
   nik.paths, nik.fs, nik.log, nik.sha256, nik.pkg.types, nik.git.repository, nik.fetch.cache, nik.fetch.git,
   nik.sdk.manager, nik.source.url;
 
@@ -128,10 +128,10 @@ begin
     Result := 'app';
 end;
 
-function YamlQuote(const S: string): string;
+{ A path for the synthetic nik.yaml, with forward slashes and always quoted. }
+function YamlPath(const Path: string): string;
 begin
-  Result := '"' + StringReplace(StringReplace(NormalizeForwardSlashes(S), '\', '\\', [rfReplaceAll]),
-    '"', '\"', [rfReplaceAll]) + '"';
+  Result := YamlScalar(NormalizeForwardSlashes(Path), True);
 end;
 
 function BuildSyntheticManifestText(const AName, AEntryAbs, AFpcVersion: string;
@@ -143,13 +143,13 @@ begin
     'schemaVersion: 1' + LineEnding + LineEnding +
     'program:' + LineEnding +
     '  name: ' + AName + LineEnding +
-    '  entry: ' + YamlQuote(AEntryAbs) + LineEnding +
+    '  entry: ' + YamlPath(AEntryAbs) + LineEnding +
     '  toolchain:' + LineEnding +
     '    fpc: ' + AFpcVersion + LineEnding +
     '  build:' + LineEnding +
     '    unitPaths:' + LineEnding;
   for I := 0 to High(AUnitDirsAbs) do
-    Result := Result + '      - ' + YamlQuote(AUnitDirsAbs[I]) + LineEnding;
+    Result := Result + '      - ' + YamlPath(AUnitDirsAbs[I]) + LineEnding;
 end;
 
 // ---------------------------------------------------------------- trust store

@@ -16,6 +16,7 @@ type
     procedure TestClassifyRejectsUnknown;
     procedure TestSanitizeProgramName;
     procedure TestSyntheticManifest;
+    procedure TestSyntheticManifestKeepsAnyPath;
     procedure TestTrustStoreRemembersSeveralVersions;
     procedure TestChangedDependenciesAskAgain;
     procedure TestChangedDependenciesWithoutTerminal;
@@ -25,7 +26,7 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.testkit;
+  nik.paths, nik.fs, nik.testkit, nik.manifest.types, nik.manifest.io;
 
 procedure TSourceTests.TestClassifyUrl;
 begin
@@ -108,6 +109,20 @@ begin
   AssertTrue(Pos('entry: "C:/x/hello.pas"', Text) > 0);
   AssertTrue(Pos('fpc: 3.2.2', Text) > 0);
   AssertTrue(Pos('- "C:/x/repo"', Text) > 0);
+end;
+
+procedure TSourceTests.TestSyntheticManifestKeepsAnyPath;
+const
+  // Linux allows every byte but '/' and NUL in a file name
+  Odd = '/tmp/a "q" b\c'#9'tab'#10'line/app.pas';
+var
+  Parsed: TParsedManifest;
+begin
+  Parsed := ParseManifestText(BuildSyntheticManifestText('app', Odd, '3.2.2', ['/tmp/x'#10'y']),
+    '/tmp/nik.yaml', '/tmp');
+  AssertEquals('the entry reads back unchanged', '/tmp/a "q" b/c'#9'tab'#10'line/app.pas', Parsed.Base.Entry);
+  AssertEquals(1, Length(Parsed.Base.Build.UnitPaths));
+  AssertEquals('/tmp/x'#10'y', Parsed.Base.Build.UnitPaths[0]);
 end;
 
 procedure TSourceTests.TestTrustStoreRemembersSeveralVersions;

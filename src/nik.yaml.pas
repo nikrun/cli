@@ -60,6 +60,9 @@ function ParseYamlFile(const AFilePath: string): TYamlNode;
 function YamlPlainScalarSafe(const AValue: string): Boolean;
 { Writes AValue as a double-quoted scalar that ParseYamlText reads back unchanged. }
 function YamlQuoteDouble(const AValue: string): string;
+{ Writes Value as a scalar that ParseYamlText reads back unchanged: plain when that is safe and ForceQuote is
+  not set, else double-quoted. }
+function YamlScalar(const Value: string; ForceQuote: Boolean = False): string;
 
 implementation
 
@@ -1034,6 +1037,14 @@ begin
     end;
   end;
   Result := '"' + Result + '"';
+end;
+
+function YamlScalar(const Value: string; ForceQuote: Boolean): string;
+begin
+  if (not ForceQuote) and YamlPlainScalarSafe(Value) then
+    Result := Value
+  else
+    Result := YamlQuoteDouble(Value);
 end;
 
 end.

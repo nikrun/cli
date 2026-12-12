@@ -540,14 +540,6 @@ begin
   Result := True;
 end;
 
-function QuoteYamlScalarIfNeeded(const S: string): string;
-begin
-  if YamlPlainScalarSafe(S) then
-    Result := S
-  else
-    Result := YamlQuoteDouble(S);
-end;
-
 procedure AddToolchainLines(SB: TStringList; const Toolchain: TSdkPinArray);
 var
   Sorted: TSdkPinArray;
@@ -571,7 +563,7 @@ begin
   begin
     SB.Add('  - target: ' + Sorted[I].HostTriplet);
     SB.Add('    fpc: ' + Sorted[I].FpcVersion);
-    SB.Add('    sdkId: ' + QuoteYamlScalarIfNeeded(Sorted[I].SdkId));
+    SB.Add('    sdkId: ' + YamlScalar(Sorted[I].SdkId));
     SB.Add('    gitCommit: ' + Sorted[I].GitCommit);
     if Sorted[I].Sha256 <> '' then
       SB.Add('    sha256: ' + Sorted[I].Sha256);
@@ -607,20 +599,20 @@ begin
       for I := 0 to High(Sorted) do
       begin
         P := Sorted[I];
-        SB.Add('  - id: ' + QuoteYamlScalarIfNeeded(P.Id));
+        SB.Add('  - id: ' + YamlScalar(P.Id));
         case P.Kind of
           lpkGit:
             begin
               SB.Add('    kind: git');
-              SB.Add('    url: ' + QuoteYamlScalarIfNeeded(P.Url));
+              SB.Add('    url: ' + YamlScalar(P.Url));
               if P.Subpath <> '' then
-                SB.Add('    subpath: ' + QuoteYamlScalarIfNeeded(P.Subpath));
+                SB.Add('    subpath: ' + YamlScalar(P.Subpath));
               if P.Version <> '' then
-                SB.Add('    version: ' + QuoteYamlScalarIfNeeded(P.Version));
+                SB.Add('    version: ' + YamlScalar(P.Version));
               if P.Branch <> '' then
-                SB.Add('    branch: ' + QuoteYamlScalarIfNeeded(P.Branch));
+                SB.Add('    branch: ' + YamlScalar(P.Branch));
               if P.Tag <> '' then
-                SB.Add('    tag: ' + QuoteYamlScalarIfNeeded(P.Tag));
+                SB.Add('    tag: ' + YamlScalar(P.Tag));
               SB.Add('    rev: ' + P.Rev);
               SB.Add('    integrity: ' + P.Integrity);
             end;
@@ -628,11 +620,11 @@ begin
             begin
               SB.Add('    kind: archive');
               if P.Url <> '' then
-                SB.Add('    url: ' + QuoteYamlScalarIfNeeded(P.Url));
+                SB.Add('    url: ' + YamlScalar(P.Url));
               if P.Path <> '' then
-                SB.Add('    path: ' + QuoteYamlScalarIfNeeded(P.Path));
+                SB.Add('    path: ' + YamlScalar(P.Path));
               if P.Subpath <> '' then
-                SB.Add('    subpath: ' + QuoteYamlScalarIfNeeded(P.Subpath));
+                SB.Add('    subpath: ' + YamlScalar(P.Subpath));
               SB.Add('    sha256: ' + P.Sha256);
             end;
         else

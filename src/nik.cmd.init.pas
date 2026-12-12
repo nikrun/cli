@@ -152,13 +152,6 @@ begin
   Result := False;
 end;
 
-function FormatYamlScalar(const S: string; AForceQuote: Boolean = False): string;
-begin
-  if (not AForceQuote) and YamlPlainScalarSafe(S) then
-    Exit(S);
-  Result := YamlQuoteDouble(S);
-end;
-
 function FormatYamlBool(B: Boolean): string;
 begin
   if B then
@@ -177,7 +170,7 @@ begin
     if I > 0 then
       Result := Result + ', ';
     // Inside [...] the flow indicators end a plain scalar.
-    Result := Result + FormatYamlScalar(AItems[I], LastDelimiter(',[]{}', AItems[I]) > 0);
+    Result := Result + YamlScalar(AItems[I], LastDelimiter(',[]{}', AItems[I]) > 0);
   end;
   Result := Result + ']';
 end;
@@ -228,7 +221,7 @@ begin
   SubIndent := AIndent + '  ';
 
   if ABuild.HasMode then
-    ALines.Add(SubIndent + 'mode: ' + FormatYamlScalar(ABuild.Mode))
+    ALines.Add(SubIndent + 'mode: ' + YamlScalar(ABuild.Mode))
   else if AForceDefaultModeAndSrc then
     ALines.Add(SubIndent + 'mode: ' + FpcModeInfo(fmObjFpc).Name);
 
@@ -263,9 +256,9 @@ begin
   end;
 
   if ABuild.HasCpuType then
-    ALines.Add(SubIndent + 'cpuType: ' + FormatYamlScalar(ABuild.CpuType));
+    ALines.Add(SubIndent + 'cpuType: ' + YamlScalar(ABuild.CpuType));
   if ABuild.HasFpuType then
-    ALines.Add(SubIndent + 'fpuType: ' + FormatYamlScalar(ABuild.FpuType));
+    ALines.Add(SubIndent + 'fpuType: ' + YamlScalar(ABuild.FpuType));
   if ABuild.HasStackSize then
     ALines.Add(SubIndent + 'stackSize: ' + IntToStr(ABuild.StackSize));
 
@@ -291,7 +284,7 @@ begin
     ALines.Add(SubIndent + 'undefines: ' + FormatYamlInlineList(ABuild.Undefines));
 
   if ABuild.HasDebugInfo then
-    ALines.Add(SubIndent + 'debugInfo: ' + FormatYamlScalar(ABuild.DebugInfo));
+    ALines.Add(SubIndent + 'debugInfo: ' + YamlScalar(ABuild.DebugInfo));
   if ABuild.HasHeaptrc then
     ALines.Add(SubIndent + 'heaptrc: ' + FormatYamlBool(ABuild.Heaptrc));
   if ABuild.HasAssertions then
@@ -355,26 +348,26 @@ begin
       CompactVal := DependencySourceOf(ADeps[I].Kind).CompactSpec(ADeps[I]);
 
     if CompactVal <> '' then
-      ALines.Add(DepIndent + FormatYamlScalar(ADeps[I].Name) + ': ' + FormatYamlScalar(CompactVal))
+      ALines.Add(DepIndent + YamlScalar(ADeps[I].Name) + ': ' + YamlScalar(CompactVal))
     else
     begin
-      ALines.Add(DepIndent + FormatYamlScalar(ADeps[I].Name) + ':');
+      ALines.Add(DepIndent + YamlScalar(ADeps[I].Name) + ':');
       if ADeps[I].Url <> '' then
-        ALines.Add(SubIndent + 'url: ' + FormatYamlScalar(ADeps[I].Url));
+        ALines.Add(SubIndent + 'url: ' + YamlScalar(ADeps[I].Url));
       if ADeps[I].Path <> '' then
-        ALines.Add(SubIndent + 'path: ' + FormatYamlScalar(ADeps[I].Path));
+        ALines.Add(SubIndent + 'path: ' + YamlScalar(ADeps[I].Path));
       if ADeps[I].VersionSpec <> '' then
-        ALines.Add(SubIndent + 'version: ' + FormatYamlScalar(ADeps[I].VersionSpec, True));
+        ALines.Add(SubIndent + 'version: ' + YamlScalar(ADeps[I].VersionSpec, True));
       if ADeps[I].Rev <> '' then
-        ALines.Add(SubIndent + 'rev: ' + FormatYamlScalar(ADeps[I].Rev));
+        ALines.Add(SubIndent + 'rev: ' + YamlScalar(ADeps[I].Rev));
       if ADeps[I].Branch <> '' then
-        ALines.Add(SubIndent + 'branch: ' + FormatYamlScalar(ADeps[I].Branch));
+        ALines.Add(SubIndent + 'branch: ' + YamlScalar(ADeps[I].Branch));
       if ADeps[I].Tag <> '' then
-        ALines.Add(SubIndent + 'tag: ' + FormatYamlScalar(ADeps[I].Tag));
+        ALines.Add(SubIndent + 'tag: ' + YamlScalar(ADeps[I].Tag));
       if ADeps[I].Subpath <> '' then
-        ALines.Add(SubIndent + 'subpath: ' + FormatYamlScalar(ADeps[I].Subpath));
+        ALines.Add(SubIndent + 'subpath: ' + YamlScalar(ADeps[I].Subpath));
       if ADeps[I].Sha256 <> '' then
-        ALines.Add(SubIndent + 'sha256: ' + FormatYamlScalar(ADeps[I].Sha256));
+        ALines.Add(SubIndent + 'sha256: ' + YamlScalar(ADeps[I].Sha256));
       if Length(ADeps[I].UnitPaths) > 0 then
         ALines.Add(SubIndent + 'unitPaths: ' + FormatYamlInlineList(ADeps[I].UnitPaths));
       if Length(ADeps[I].IncludePaths) > 0 then
@@ -389,16 +382,16 @@ var
   HasTc: Boolean;
 begin
   if AOverlay.HasVersion then
-    ALines.Add(AIndent + 'version: ' + FormatYamlScalar(AOverlay.Version));
+    ALines.Add(AIndent + 'version: ' + YamlScalar(AOverlay.Version));
 
   HasTc := AOverlay.Toolchain.HasFpcVersion or AOverlay.Toolchain.HasTarget;
   if HasTc then
   begin
     ALines.Add(AIndent + 'toolchain:');
     if AOverlay.Toolchain.HasFpcVersion then
-      ALines.Add(AIndent + '  fpc: ' + FormatYamlScalar(AOverlay.Toolchain.FpcVersion));
+      ALines.Add(AIndent + '  fpc: ' + YamlScalar(AOverlay.Toolchain.FpcVersion));
     if AOverlay.Toolchain.HasTarget then
-      ALines.Add(AIndent + '  target: ' + FormatYamlScalar(AOverlay.Toolchain.Target));
+      ALines.Add(AIndent + '  target: ' + YamlScalar(AOverlay.Toolchain.Target));
   end;
 
   EmitBuildSectionLines(ALines, AIndent, AOverlay.Build, False);
@@ -432,27 +425,27 @@ begin
     Lines.Add('schemaVersion: 1');
     Lines.Add('');
     Lines.Add(RootKey + ':');
-    Lines.Add('  name: ' + FormatYamlScalar(AProjectName));
-    Lines.Add('  version: ' + FormatYamlScalar(ProjVer));
+    Lines.Add('  name: ' + YamlScalar(AProjectName));
+    Lines.Add('  version: ' + YamlScalar(ProjVer));
 
     if Base.HasDescription and (Trim(Base.Description) <> '') then
-      Lines.Add('  description: ' + FormatYamlScalar(Base.Description, True));
+      Lines.Add('  description: ' + YamlScalar(Base.Description, True));
     if Base.HasLicense and (Trim(Base.License) <> '') then
-      Lines.Add('  license: ' + FormatYamlScalar(Base.License));
+      Lines.Add('  license: ' + YamlScalar(Base.License));
     if Base.HasRepository and (Trim(Base.Repository) <> '') then
-      Lines.Add('  repository: ' + FormatYamlScalar(Base.Repository, True));
+      Lines.Add('  repository: ' + YamlScalar(Base.Repository, True));
     if Base.HasAuthors and (Length(Base.Authors) > 0) then
       Lines.Add('  authors: ' + FormatYamlInlineList(Base.Authors));
 
     if ArtifactKindOf(AKind).ProducesBinary then
-      Lines.Add('  entry: ' + FormatYamlScalar(AEntryRelPath));
+      Lines.Add('  entry: ' + YamlScalar(AEntryRelPath));
 
     Lines.Add('');
     Lines.Add('  toolchain:');
-    Lines.Add('    fpc: ' + FormatYamlScalar(AFpcVersion));
+    Lines.Add('    fpc: ' + YamlScalar(AFpcVersion));
     if Base.Toolchain.HasTarget and (Trim(Base.Toolchain.Target) <> '') and
        (not SameText(Base.Toolchain.Target, TargetNative)) then
-      Lines.Add('    target: ' + FormatYamlScalar(Base.Toolchain.Target));
+      Lines.Add('    target: ' + YamlScalar(Base.Toolchain.Target));
 
     Lines.Add('');
     EmitBuildSectionLines(Lines, '  ', Base.Build, True);
@@ -469,7 +462,7 @@ begin
       Lines.Add('  targets:');
       for I := 0 to High(ATemplate.Targets) do
       begin
-        Lines.Add('    ' + FormatYamlScalar(ATemplate.Targets[I].Name) + ':');
+        Lines.Add('    ' + YamlScalar(ATemplate.Targets[I].Name) + ':');
         EmitSubOverlayLines(Lines, '      ', ATemplate.Targets[I].Overlay);
       end;
     end;
@@ -480,7 +473,7 @@ begin
       Lines.Add('  profiles:');
       for I := 0 to High(ATemplate.Profiles) do
       begin
-        Lines.Add('    ' + FormatYamlScalar(ATemplate.Profiles[I].Name) + ':');
+        Lines.Add('    ' + YamlScalar(ATemplate.Profiles[I].Name) + ':');
         EmitSubOverlayLines(Lines, '      ', ATemplate.Profiles[I].Overlay);
       end;
     end;
