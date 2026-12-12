@@ -21,6 +21,10 @@ param(
     [Parameter()]
     [string]$RealSdkZipPath = '',
 
+    # Without -RealSdkZipPath: the id of an SDK in the remote index whose archive section 14 downloads (CI)
+    [Parameter()]
+    [string]$RealSdkId = '',
+
     [Parameter()]
     [string]$RealTargetPackZipPath = '',
 
@@ -65,6 +69,31 @@ if (-not [string]::IsNullOrWhiteSpace($NikBinaryPath)) {
 
 if (-not (Test-Path $NikExe)) {
     throw "nik CLI binary not found at $NikExe"
+}
+
+# The archive of SDK SdkId from the remote index, in .work/sdk-cache, downloaded unless it is there already.
+function Save-RealSdkArchive([string]$SdkId) {
+    $listJson = (& $NikExe --no-color sdk list --remote --json) | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "nik sdk list --remote --json failed: $listJson" }
+    $entry = @(($listJson | ConvertFrom-Json).sdks | Where-Object { $_.id -eq $SdkId }) | Select-Object -First 1
+    if (-not $entry) { throw "SDK $SdkId is not in the remote index; the end-to-end tests need its archive" }
+    $cacheDir = [System.IO.Path]::Combine($RepoRoot, '.work', 'sdk-cache')
+    New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+    $zipPath = Join-Path $cacheDir $entry.fileName
+    if ((-not (Test-Path $zipPath)) -or ((Get-FileHash -Algorithm SHA256 $zipPath).Hash -ne $entry.sha256)) {
+        Write-Host "Downloading $($entry.fileName) for the end-to-end tests..."
+        Invoke-WebRequest -Uri $entry.downloadUrl -OutFile $zipPath
+        $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash
+        if ($hash -ne $entry.sha256) {
+            Remove-Item $zipPath -Force
+            throw "SHA-256 of $($entry.downloadUrl) is $hash, the index says $($entry.sha256)"
+        }
+    }
+    return $zipPath
+}
+
+if ([string]::IsNullOrWhiteSpace($RealSdkZipPath) -and (-not [string]::IsNullOrWhiteSpace($RealSdkId)) -and (-not $SkipRealArchive)) {
+    $RealSdkZipPath = Save-RealSdkArchive -SdkId $RealSdkId
 }
 
 function Assert-True {

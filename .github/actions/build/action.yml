@@ -93,7 +93,7 @@ runs:
         Set-Location "${{ inputs.working-directory }}"
         $runTests = ("$env:INPUT_RUN_TESTS".Trim().ToLowerInvariant() -ne 'false')
         $twoStage = ("$env:INPUT_TWO_STAGE".Trim().ToLowerInvariant() -eq 'true')
-        ./build.ps1 -OutDir artifacts -Version $env:VERSION_TAG -Profile release -Clean -RunTests:$runTests -TwoStage:$twoStage | Out-Null
+        ./build.ps1 -OutDir artifacts -Version $env:VERSION_TAG -Profile release -Clean -RunTests:$runTests -TwoStage:$twoStage -FetchRealSdk | Out-Null
 
         $zip = Get-ChildItem -Path 'artifacts' -Filter "nikrun-cli-$($env:VERSION_TAG)-*.zip" | Select-Object -First 1
         if (-not $zip) {

@@ -106,5 +106,6 @@ jobs:
           & $nik --version
           & $nik --no-color test --profile fpc322 --locked
           if ($LASTEXITCODE -ne 0) { throw "nik test --profile fpc322 failed" }
-          ./test.ps1 -SkipBuild -NikBinaryPath $nik
+          # The end-to-end tests compile real programs with the SDK of this build
+          ./test.ps1 -SkipBuild -NikBinaryPath $nik -RealSdkId ([string]$report.toolchain.sdkId)
           if ($LASTEXITCODE -ne 0) { throw "nik CLI integration tests failed" }
