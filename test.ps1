@@ -5505,7 +5505,9 @@ end.
         # 3c3. --locked refuses another SDK build than the pinned one; without --locked nik warns, pins the SDK it
         #      used and keeps the pins of other targets and FPC versions.
         $otherCommit = 'feedfacefeedfacefeedfacefeedfacefeedface'
-        $otherPins = "toolchain:`n  - target: riscv64-linux`n    fpc: $CandidateLspFpcVersion`n    sdkId: nikrun-fpc-sdk-other-riscv64-linux`n    gitCommit: $otherCommit`n" +
+        # A pin may only name a target nik supports: take one that is not the host
+        $otherTarget = @('x86_64-darwin', 'aarch64-darwin', 'x86_64-linux') | Where-Object { $_ -ne $usedTriplet } | Select-Object -First 1
+        $otherPins = "toolchain:`n  - target: $otherTarget`n    fpc: $CandidateLspFpcVersion`n    sdkId: nikrun-fpc-sdk-other-$otherTarget`n    gitCommit: $otherCommit`n" +
             "  - target: $usedTriplet`n    fpc: 9.9.9`n    sdkId: nikrun-fpc-sdk-9.9.9-other`n    gitCommit: $otherCommit`n"
         $tamperedConsumerLock = $consumerLock.Replace("gitCommit: $usedCommit", "gitCommit: $otherCommit").Replace("toolchain:`n", $otherPins)
         [System.IO.File]::WriteAllText($ConsumerLockPath, $tamperedConsumerLock)
@@ -5518,7 +5520,7 @@ end.
         $pinWarnings = @($pinWarnBuild.warnings | ForEach-Object { [string]$_.message } | Where-Object { $_ -match 'nik\.lock pins Free Pascal SDK' -and $_ -match 'feedface' })
         Assert-True ($pinWarnBuild.success -eq $true -and $pinWarnings.Count -eq 1) 'nik build without --locked warns when it uses another SDK build than nik.lock pins'
         $relockedConsumer = [System.IO.File]::ReadAllText($ConsumerLockPath)
-        Assert-True ($relockedConsumer -match "(?m)^    gitCommit: $usedCommit\s*$" -and $relockedConsumer -match '(?m)^  - target: riscv64-linux\s*$' -and
+        Assert-True ($relockedConsumer -match "(?m)^    gitCommit: $usedCommit\s*$" -and $relockedConsumer -match "(?m)^  - target: $([regex]::Escape($otherTarget))\s*$" -and
             $relockedConsumer -match '(?m)^    fpc: 9\.9\.9\s*$' -and ([regex]::Matches($relockedConsumer, "gitCommit: $otherCommit")).Count -eq 2) 'nik build pins the SDK it used and keeps the pins of other targets and FPC versions'
         $pinLockedAgain = Invoke-Nik -NikHome $PkgTestHome -Arguments @('build', '-m', $ConsumerDir, '--locked', '--offline')
         Assert-True ($pinLockedAgain.ExitCode -eq 0) 'nik build --locked accepts the SDK pin it wrote'
