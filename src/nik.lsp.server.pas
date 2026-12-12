@@ -1563,6 +1563,10 @@ begin
     EnqueueAllOpenPascalDocuments;
     StartNextQueuedCheck;
   end;
+  // Changes outside the editor (git checkout, a generator) also reach files no document has open: their
+  // diagnostics come from the project check, as after a save
+  if WorkspaceTouched or SourceTouched then
+    RequestProjectCheck;
 end;
 
 function TNikPascalLspServer.GetIdleTickTimeoutMs: Integer;

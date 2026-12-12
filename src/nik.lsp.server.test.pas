@@ -67,6 +67,7 @@ type
     procedure TestSymbolsOfAPascalFileOnDisk;
     procedure TestSaveChecksTheProject;
     procedure TestProjectCheckCanBeTurnedOff;
+    procedure TestChangeOnDiskChecksTheProject;
     procedure TestProjectCheckThatCannotStartIsLogged;
     procedure TestManifestDeclarationFromTheFileOnDisk;
     procedure TestSavingTheLockLoadsTheWorkspaceAgain;
@@ -841,6 +842,31 @@ begin
   FCheckProjectOnSave := False;
   SaveManifestOfPackageWithoutTests;
   AssertEquals('no project check: ' + LogMessages, 0, Pos('Project check', LogMessages));
+end;
+
+procedure TLspSessionTests.TestChangeOnDiskChecksTheProject;
+const
+  PackageText =
+    'package:'#10 +
+    '  name: demo'#10 +
+    '  toolchain:'#10 +
+    '    fpc: 3.3.1'#10 +
+    '  build:'#10 +
+    '    unitPaths: [src]'#10;
+var
+  LibPath: string;
+begin
+  // A git checkout changes files no editor has open: the project check runs again, so their old
+  // diagnostics do not stay behind (a package without tests says why it has none in the log)
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'), PackageText);
+  LibPath := JoinPath(JoinPath(FProject, 'src'), 'lib.pas');
+  WriteFileTextUtf8(LibPath, 'unit lib;'#10'interface'#10'implementation'#10'end.'#10);
+  RunSession([
+    '{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[' +
+      '{"uri":' + JsonString(FileUrl(LibPath)) + ',"type":2}]}}'
+  ]);
+  AssertTrue('the change asks for a project check: ' + LogMessages, Pos('Project check skipped', LogMessages) > 0);
 end;
 
 procedure TLspSessionTests.TestProjectCheckThatCannotStartIsLogged;
