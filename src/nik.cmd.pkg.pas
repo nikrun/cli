@@ -132,7 +132,7 @@ uses
   Pascaline.Style.Table, Pascaline.Style.Layout,
   nik.platform, nik.paths, nik.term, nik.cli, nik.cross, nik.stream,
   nik.manifest.io, nik.manifest.resolve,
-  nik.semver, nik.pkg.lock, nik.pkg.resolve, nik.pkg.source;
+  nik.semver, nik.pkg.lock, nik.pkg.resolve, nik.pkg.source, nik.sort;
 
 type
   TPkgFetchTextReporter = class(TPkgReporter)
@@ -793,94 +793,37 @@ begin
     Result := TPkgInfoTextReporter.Create;
 end;
 
-{ Sorts Indices descending by pre-parsed SemVer versions (bottom-up merge sort, keeps relative order). }
-procedure SortSemVerIndicesDescending(const Vers: array of TSemVer; var Indices: TIntegerDynArray);
+type
+  PSemVerArray = ^TSemVerArray;
+  PGitRemoteRefArray = ^TGitRemoteRefArray;
+
+{ Newer version first. }
+function CompareSemVerDescending(Context: Pointer; Left, Right: Integer): Integer;
 var
-  Merged, Swap: TIntegerDynArray;
-  Count, Width, Lo, Mid, Hi, L, R, K: Integer;
+  Vers: PSemVerArray;
 begin
-  Count := Length(Indices);
-  SetLength(Merged, Count);
-  Width := 1;
-  while Width < Count do
-  begin
-    Lo := 0;
-    while Lo < Count do
-    begin
-      Mid := Lo + Width;
-      if Mid > Count then
-        Mid := Count;
-      Hi := Mid + Width;
-      if Hi > Count then
-        Hi := Count;
-      L := Lo;
-      R := Mid;
-      for K := Lo to Hi - 1 do
-        if (L < Mid) and ((R >= Hi) or (Vers[Indices[L]] >= Vers[Indices[R]])) then
-        begin
-          Merged[K] := Indices[L];
-          Inc(L);
-        end
-        else
-        begin
-          Merged[K] := Indices[R];
-          Inc(R);
-        end;
-      Lo := Hi;
-    end;
-    Swap := Indices;
-    Indices := Merged;
-    Merged := Swap;
-    Width := Width * 2;
-  end;
+  Vers := PSemVerArray(Context);
+  if Vers^[Left] = Vers^[Right] then
+    Result := 0
+  else if Vers^[Left] > Vers^[Right] then
+    Result := -1
+  else
+    Result := 1;
 end;
 
-{ Sorts Indices descending by tag short name (bottom-up merge sort, keeps relative order). }
-procedure SortNameIndicesDescending(const Refs: TGitRemoteRefArray; var Indices: TIntegerDynArray);
+{ Last tag name first. }
+function CompareTagNameDescending(Context: Pointer; Left, Right: Integer): Integer;
 var
-  Merged, Swap: TIntegerDynArray;
-  Count, Width, Lo, Mid, Hi, L, R, K: Integer;
+  Refs: PGitRemoteRefArray;
 begin
-  Count := Length(Indices);
-  SetLength(Merged, Count);
-  Width := 1;
-  while Width < Count do
-  begin
-    Lo := 0;
-    while Lo < Count do
-    begin
-      Mid := Lo + Width;
-      if Mid > Count then
-        Mid := Count;
-      Hi := Mid + Width;
-      if Hi > Count then
-        Hi := Count;
-      L := Lo;
-      R := Mid;
-      for K := Lo to Hi - 1 do
-        if (L < Mid) and ((R >= Hi) or (CompareText(Refs[Indices[L]].ShortName, Refs[Indices[R]].ShortName) >= 0)) then
-        begin
-          Merged[K] := Indices[L];
-          Inc(L);
-        end
-        else
-        begin
-          Merged[K] := Indices[R];
-          Inc(R);
-        end;
-      Lo := Hi;
-    end;
-    Swap := Indices;
-    Indices := Merged;
-    Merged := Swap;
-    Width := Width * 2;
-  end;
+  Refs := PGitRemoteRefArray(Context);
+  Result := CompareText(Refs^[Right].ShortName, Refs^[Left].ShortName);
 end;
 
 procedure SortTagsNewestFirst(const Refs: TGitRemoteRefArray; out SemVerTags, OtherTags: TIntegerDynArray);
 var
   I, SemVerCount, OtherCount: Integer;
-  ParsedVers: array of TSemVer;
+  ParsedVers: TSemVerArray;
 begin
   SetLength(ParsedVers, Length(Refs));
   SetLength(SemVerTags, Length(Refs));
@@ -901,8 +844,8 @@ begin
       end;
   SetLength(SemVerTags, SemVerCount);
   SetLength(OtherTags, OtherCount);
-  SortSemVerIndicesDescending(ParsedVers, SemVerTags);
-  SortNameIndicesDescending(Refs, OtherTags);
+  StableSortIndices(SemVerTags, @CompareSemVerDescending, @ParsedVers);
+  StableSortIndices(OtherTags, @CompareTagNameDescending, @Refs);
 end;
 
 function TPkgInfoCommand.Execute(Context: TCommandContext): Integer;

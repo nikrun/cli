@@ -40,7 +40,7 @@ function BuildPascalInlayHints(SymbolIndex: TNikSymbolIndex; const Uri, FilePath
 implementation
 
 uses
-  nik.fpc.catalog, nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
+  nik.lsp.intervals, nik.fpc.catalog, nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, FindDeclarationTool, IdentCompletionTool, BasicCodeTools,
   nik.paths, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
@@ -50,11 +50,6 @@ const
   INLAY_ENDIF_MIN_LINES = 5;
 
 type
-  TByteInterval = record
-    StartByte: Integer;
-    EndByte: Integer;
-  end;
-  TByteIntervalArray = array of TByteInterval;
 
   TBodySpan = record
     StartByte: Integer;
@@ -162,25 +157,6 @@ end;
 function LineSpanOverlapsRange(StartLine0, EndLine0: Integer; const R: TLspRange): Boolean; inline;
 begin
   Result := (EndLine0 >= R.StartPos.Line) and (StartLine0 <= R.EndPos.Line);
-end;
-
-procedure SortIntervals(var Arr: TByteIntervalArray);
-var
-  I, J, N: Integer;
-  Key: TByteInterval;
-begin
-  N := Length(Arr);
-  for I := 1 to N - 1 do
-  begin
-    Key := Arr[I];
-    J := I - 1;
-    while (J >= 0) and (Arr[J].StartByte > Key.StartByte) do
-    begin
-      Arr[J + 1] := Arr[J];
-      Dec(J);
-    end;
-    Arr[J + 1] := Key;
-  end;
 end;
 
 procedure SortBodySpans(var Spans: TBodySpanArray);
@@ -333,27 +309,6 @@ begin
   if (P - 3 >= 1) and (IsPascalIdentChar(Src[P - 3]) or (Src[P - 3] = '&')) then
     Exit;
   Result := True;
-end;
-
-function ByteInIntervals(BytePos: Integer; const Spans: TByteIntervalArray): Boolean;
-var
-  Lo, Hi, Mid: Integer;
-begin
-  if Length(Spans) = 0 then
-    Exit(False);
-  Lo := 0;
-  Hi := High(Spans);
-  while Lo <= Hi do
-  begin
-    Mid := (Lo + Hi) div 2;
-    if BytePos < Spans[Mid].StartByte then
-      Hi := Mid - 1
-    else if BytePos >= Spans[Mid].EndByte then
-      Lo := Mid + 1
-    else
-      Exit(True);
-  end;
-  Result := False;
 end;
 
 procedure SortHints(var Hints: TLspInlayHintArray);

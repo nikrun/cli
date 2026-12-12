@@ -45,7 +45,7 @@ function BuildPascalSemanticTokens(SymbolIndex: TNikSymbolIndex; const Uri, File
 implementation
 
 uses
-  nik.fpc.catalog, nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
+  nik.lsp.intervals, nik.fpc.catalog, nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, BasicCodeTools, LinkScanner,
   nik.paths, nik.lsp.codetools, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
@@ -103,11 +103,6 @@ type
     destructor Destroy; override;
   end;
 
-  TByteInterval = record
-    StartByte: Integer;
-    EndByte: Integer;
-  end;
-  TByteIntervalArray = array of TByteInterval;
 
 function PascalSemanticTokensLegend: TLspSemanticTokensLegend;
 begin
@@ -341,25 +336,6 @@ begin
         Break;
     end;
     List[J + 1] := Key;
-  end;
-end;
-
-procedure SortIntervals(var Arr: TByteIntervalArray);
-var
-  I, J, N: Integer;
-  Key: TByteInterval;
-begin
-  N := Length(Arr);
-  for I := 1 to N - 1 do
-  begin
-    Key := Arr[I];
-    J := I - 1;
-    while (J >= 0) and (Arr[J].StartByte > Key.StartByte) do
-    begin
-      Arr[J + 1] := Arr[J];
-      Dec(J);
-    end;
-    Arr[J + 1] := Key;
   end;
 end;
 

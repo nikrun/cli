@@ -132,7 +132,11 @@ type
 implementation
 
 uses
-  fpjson, jsonparser, nik.types, nik.paths, nik.fs, nik.http;
+  Types, fpjson, jsonparser, nik.types, nik.paths, nik.fs, nik.http, nik.sort;
+
+type
+  PRemoteSdkArray = ^TRemoteSdkArray;
+  PRemoteTargetPackArray = ^TRemoteTargetPackArray;
 
 function GetJsonStr(Obj: TJSONObject; const Key: string; const DefaultVal: string = ''): string;
 var
@@ -229,19 +233,24 @@ begin
   Result := CompareText(Left.SdkId, Right.SdkId);
 end;
 
+function CompareRemoteEntryAt(Context: Pointer; Left, Right: Integer): Integer;
+begin
+  Result := CompareRemoteEntry(PRemoteSdkArray(Context)^[Left], PRemoteSdkArray(Context)^[Right]);
+end;
+
 procedure SortRemoteEntries(var Entries: TRemoteSdkArray);
 var
-  I, J: Integer;
-  Tmp: TRemoteSdkEntry;
+  Order: TIntegerDynArray;
+  Sorted: TRemoteSdkArray;
+  I: Integer;
 begin
-  for I := 0 to High(Entries) - 1 do
-    for J := I + 1 to High(Entries) do
-      if CompareRemoteEntry(Entries[J], Entries[I]) < 0 then
-      begin
-        Tmp := Entries[I];
-        Entries[I] := Entries[J];
-        Entries[J] := Tmp;
-      end;
+  Order := IdentityIndices(Length(Entries));
+  StableSortIndices(Order, @CompareRemoteEntryAt, @Entries);
+  Sorted := nil;
+  SetLength(Sorted, Length(Entries));
+  for I := 0 to High(Order) do
+    Sorted[I] := Entries[Order[I]];
+  Entries := Sorted;
 end;
 
 function CompareRemoteTargetEntry(const Left, Right: TRemoteTargetPackEntry): Integer;
@@ -257,19 +266,24 @@ begin
   Result := CompareText(Left.TargetPackId, Right.TargetPackId);
 end;
 
+function CompareRemoteTargetEntryAt(Context: Pointer; Left, Right: Integer): Integer;
+begin
+  Result := CompareRemoteTargetEntry(PRemoteTargetPackArray(Context)^[Left], PRemoteTargetPackArray(Context)^[Right]);
+end;
+
 procedure SortRemoteTargetEntries(var Entries: TRemoteTargetPackArray);
 var
-  I, J: Integer;
-  Tmp: TRemoteTargetPackEntry;
+  Order: TIntegerDynArray;
+  Sorted: TRemoteTargetPackArray;
+  I: Integer;
 begin
-  for I := 0 to High(Entries) - 1 do
-    for J := I + 1 to High(Entries) do
-      if CompareRemoteTargetEntry(Entries[J], Entries[I]) < 0 then
-      begin
-        Tmp := Entries[I];
-        Entries[I] := Entries[J];
-        Entries[J] := Tmp;
-      end;
+  Order := IdentityIndices(Length(Entries));
+  StableSortIndices(Order, @CompareRemoteTargetEntryAt, @Entries);
+  Sorted := nil;
+  SetLength(Sorted, Length(Entries));
+  for I := 0 to High(Order) do
+    Sorted[I] := Entries[Order[I]];
+  Entries := Sorted;
 end;
 
 procedure ValidateRemoteArchiveForInstall(const KindLabel, EntryId, DownloadUrl, FileName, Sha256: string;
