@@ -29,25 +29,6 @@ implementation
 uses
   nik.types, nik.paths, nik.manifest.kind, nik.fpc.catalog;
 
-procedure AppendUniqueString(var ATarget: TStringArray; const AValue: string; ACaseInsensitive: Boolean);
-var
-  I, N: Integer;
-begin
-  for I := 0 to High(ATarget) do
-  begin
-    if ACaseInsensitive then
-    begin
-      if SameText(ATarget[I], AValue) then
-        Exit;
-    end
-    else if ATarget[I] = AValue then
-      Exit;
-  end;
-  N := Length(ATarget);
-  SetLength(ATarget, N + 1);
-  ATarget[N] := AValue;
-end;
-
 procedure MergeAdditiveList(var ATarget: TStringArray; const ASource: TStringArray;
   ACaseInsensitive: Boolean);
 var

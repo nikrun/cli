@@ -10,9 +10,11 @@ uses
 procedure EnsureDirExists(const ADir: string);
 { Copies the bytes of ASrcFile to ADestFile, creating its directory; others may read ASrcFile meanwhile,
   not write it. }
+{ Copies the bytes of ASrcFile to ADestFile; on Unix also its permission bits (without setuid, setgid, sticky). }
 procedure CopyFileBinary(const ASrcFile, ADestFile: string);
-{ Copies the tree ASrcDir into ADestDir. A link to a directory (a junction or symbolic link) in it raises
-  ENikError: it is not followed. }
+{ Copies the tree ASrcDir into ADestDir without following links. On Unix a symbolic link is copied as a link
+  with the same target. On Windows a link to a directory (a junction or symbolic link) raises ENikError, and
+  for a symbolic link to a file the file it points to is copied. }
 procedure CopyDirectoryRecursive(const ASrcDir, ADestDir: string);
 procedure MoveDirectoryAtomic(const ASrcDir, ADestDir: string);
 { Renames ASrcFile over ADestFile in one step, replacing an existing file. }
@@ -76,6 +78,9 @@ end;
 procedure CopyFileBinary(const ASrcFile, ADestFile: string);
 var
   InStream, OutStream: TFileStream;
+  {$IFDEF UNIX}
+  Info: Stat;
+  {$ENDIF}
 begin
   EnsureDirExists(ExtractFileDir(ADestFile));
   InStream := TFileStream.Create(ASrcFile, fmOpenRead or fmShareDenyWrite);
@@ -90,7 +95,28 @@ begin
   finally
     InStream.Free;
   end;
+  {$IFDEF UNIX}
+  // A copied program or script must stay executable
+  if fpStat(ASrcFile, Info) = 0 then
+    fpChmod(ADestFile, Info.st_mode and &777);
+  {$ENDIF}
 end;
+
+{$IFDEF UNIX}
+{ Creates DestLink as a symbolic link with the target of SrcLink, also when that target does not exist. }
+procedure CopySymbolicLink(const SrcLink, DestLink: string);
+var
+  Target: RawByteString;
+begin
+  Target := fpReadLink(RawByteString(SrcLink));
+  if Target = '' then
+    raise ENikError.CreateFmt('Cannot read the link ''%s''.', [SrcLink]);
+  EnsureDirExists(ExtractFileDir(DestLink));
+  fpUnlink(DestLink);
+  if fpSymlink(PChar(Target), PChar(DestLink)) <> 0 then
+    raise ENikError.CreateFmt('Cannot create the link ''%s'' (error %d).', [DestLink, fpGetErrno]);
+end;
+{$ENDIF}
 
 {$PUSH}
 {$WARN SYMBOL_PLATFORM OFF}
@@ -117,11 +143,16 @@ begin
         IsSymLink := (Rec.Attr and faSymLink) <> 0;
         IsDir := (Rec.Attr and faDirectory) <> 0;
 
+        {$IFDEF UNIX}
+        if IsSymLink then
+          CopySymbolicLink(SrcEntry, DestEntry)
+        {$ELSE}
         // Following it could copy a tree from elsewhere or run in a loop
         if IsDir and IsSymLink then
           raise ENikError.CreateFmt('Cannot copy ''%s'': it is a link to a directory (a junction or symbolic ' +
-            'link). Replace it with the directory itself or remove it.', [SrcEntry]);
-        if IsDir then
+            'link). Replace it with the directory itself or remove it.', [SrcEntry])
+        {$ENDIF}
+        else if IsDir then
           CopyDirectoryRecursive(SrcEntry, DestEntry)
         else
           CopyFileBinary(SrcEntry, DestEntry);

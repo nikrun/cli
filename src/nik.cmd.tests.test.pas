@@ -20,6 +20,7 @@ type
     procedure TestFiltersAndFlags;
     procedure TestRunHoldsTheCacheLock;
     procedure TestStreamErrorAfterTheBuildKeepsOneBuildEvent;
+    procedure TestFailedRunnerBuildCarriesCompilerOutput;
     procedure TestFailedRunText;
   end;
 
@@ -341,6 +342,79 @@ begin
     end;
   finally
     Root.Free;
+  end;
+end;
+
+procedure TTestCommandTests.TestFailedRunnerBuildCarriesCompilerOutput;
+const
+  Printed = 'Linking nik_test_runner'#10'ld: cannot find -lfoo';
+var
+  Root: TCommand;
+  Parsed: TParseResult;
+  Sink: TBufferSink;
+  SinkRef: ICliSink;
+  Options: TRenderOptions;
+  Context: TCommandContext;
+  Reporter: TTestJsonReporter;
+  Final, Events: TJSONArray;
+  BuildRes: TProjectCompileResult;
+  Stream: Boolean;
+begin
+  BuildRes := Default(TProjectCompileResult);
+  BuildRes.Compile.ExitCode := 1;
+  BuildRes.Compile.RawCompilerOutput := Printed + #10;
+  for Stream := False to True do
+  begin
+    Root := TCommand.Create('nik', '');
+    try
+      Root.AddCommand(TTestCommand.Create);
+      if Stream then
+        Parsed := ParseArgs(Root, ['test', '--json-stream'])
+      else
+        Parsed := ParseArgs(Root, ['test', '--json']);
+      try
+        Sink := TBufferSink.Create;
+        SinkRef := Sink;
+        Options := Default(TRenderOptions);
+        Options.Width := 80;
+        Context := TCommandContext.Create(Parsed, SinkRef, PlainTheme, Options);
+        if Stream then
+          Reporter := TTestStreamReporter.Create
+        else
+          Reporter := TTestJsonReporter.Create;
+        try
+          Reporter.Context := Context;
+          Reporter.Run.BuildRes := BuildRes;
+          Reporter.BuildFinished;
+          AssertEquals(1, Reporter.BuildFailed);
+          Events := ParseEvents(Sink.Output);
+          try
+            if Stream then
+            begin
+              AssertEquals('build', Events.Objects[0].Strings['event']);
+              AssertFalse(Events.Objects[0].Booleans['success']);
+              AssertEquals('the build event', Printed, Events.Objects[0].Strings['compilerOutput']);
+            end
+            else
+            begin
+              AssertEquals('one result object: ' + Sink.Output, 1, Events.Count);
+              AssertFalse(Events.Objects[0].Objects['build'].Booleans['success']);
+              AssertEquals('the build object', Printed,
+                Events.Objects[0].Objects['build'].Strings['compilerOutput']);
+            end;
+          finally
+            Events.Free;
+          end;
+        finally
+          Reporter.Free;
+          Context.Free;
+        end;
+      finally
+        Parsed.Free;
+      end;
+    finally
+      Root.Free;
+    end;
   end;
 end;
 

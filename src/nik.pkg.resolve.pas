@@ -154,27 +154,6 @@ const
   MAX_MVS_PASSES = 64;
   MAX_LOCK_ROUNDS = 16;
 
-procedure AppendUniqueStr(var AList: TStringArray; const AVal: string; ACaseInsensitive: Boolean);
-var
-  I, N: Integer;
-begin
-  if AVal = '' then
-    Exit;
-  for I := 0 to High(AList) do
-  begin
-    if ACaseInsensitive then
-    begin
-      if SameText(AList[I], AVal) then
-        Exit;
-    end
-    else if AList[I] = AVal then
-      Exit;
-  end;
-  N := Length(AList);
-  SetLength(AList, N + 1);
-  AList[N] := AVal;
-end;
-
 function SameNodeKey(const A, B: string): Boolean;
 begin
   if (Pos('://', A) > 0) or (Pos('://', B) > 0) then
@@ -687,7 +666,7 @@ begin
         AReq.ChosenVersion := LockedEntry.Version;
         AReq.ChosenRev40 := LockedEntry.Rev;
         AReq.ChosenIntegrity := LockedEntry.Integrity;
-        AppendUniqueStr(AMissingList, AReq.PkgId, False);
+        AppendUniqueString(AMissingList, AReq.PkgId, False);
         Exit(False);
       end;
 
@@ -733,7 +712,7 @@ begin
       AReq.ChosenVersion := '';
       AReq.ChosenRev40 := PinnedPrefix;
       AReq.ChosenIntegrity := '';
-      AppendUniqueStr(AMissingList, AReq.PkgId, False);
+      AppendUniqueString(AMissingList, AReq.PkgId, False);
       Exit(False);
     end;
 
@@ -914,7 +893,7 @@ begin
   begin
     Dep := AOverlay.Dependencies[I];
     // Local directories have no id: nik.lock does not record them.
-    AppendUniqueStr(AIds, DependencySourceOf(Dep.Kind).LockId(Dep, AProjectDir, AProjectDir), False);
+    AppendUniqueString(AIds, DependencySourceOf(Dep.Kind).LockId(Dep, AProjectDir, AProjectDir), False);
   end;
 end;
 
@@ -1098,7 +1077,7 @@ end;
 
 procedure TGraphResolver.AddMissing(const What: string);
 begin
-  AppendUniqueStr(FResult.MissingPackages, What, False);
+  AppendUniqueString(FResult.MissingPackages, What, False);
 end;
 
 procedure TGraphResolver.RecordMissingPackage(const Pkg: TResolvedPackage);
@@ -1382,7 +1361,7 @@ begin
       AppendUniqueDir(FResult.ObjectPaths, PackagePath(Config.ResourcePaths[I]));
     end;
     for I := 0 to High(Config.LinkLibraries) do
-      AppendUniqueStr(FResult.LinkLibraries, Config.LinkLibraries[I], False);
+      AppendUniqueString(FResult.LinkLibraries, Config.LinkLibraries[I], False);
   end;
 end;
 
@@ -1526,7 +1505,7 @@ function CollectUpdateTargetIds(const AParsed: TParsedManifest; const AName: str
       Id := DependencySourceOf(Dep.Kind).LockId(Dep, AParsed.ProjectDir, AParsed.ProjectDir);
       if (Id <> '') and (SameText(Dep.Name, AName) or ((Dep.Url <> '') and SameText(Dep.Url, AName)) or
          SameText(Id, AName)) then
-        AppendUniqueStr(Result, Id, False);
+        AppendUniqueString(Result, Id, False);
     end;
   end;
 
@@ -1634,7 +1613,7 @@ var
       end;
     end;
     for K := 0 to High(Res.MissingPackages) do
-      AppendUniqueStr(Result.MissingPackages, Res.MissingPackages[K], False);
+      AppendUniqueString(Result.MissingPackages, Res.MissingPackages[K], False);
     for K := 0 to High(Res.ManifestFiles) do
       AppendUniqueDir(Result.ManifestFiles, Res.ManifestFiles[K]);
   end;
@@ -1657,10 +1636,10 @@ begin
     RootDependsOnSections := ManifestHasSectionDependencies(AParsedRoot, True);
 
     Profiles := nil;
-    AppendUniqueStr(Profiles, 'debug', True);
-    AppendUniqueStr(Profiles, 'release', True);
+    AppendUniqueString(Profiles, 'debug', True);
+    AppendUniqueString(Profiles, 'release', True);
     for I := 0 to High(AParsedRoot.Profiles) do
-      AppendUniqueStr(Profiles, AParsedRoot.Profiles[I].Name, True);
+      AppendUniqueString(Profiles, AParsedRoot.Profiles[I].Name, True);
 
     View := ExistingLock.Packages;
     Union := nil;

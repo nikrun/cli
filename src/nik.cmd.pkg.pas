@@ -7,7 +7,7 @@ unit nik.cmd.pkg;
 interface
 
 uses
-  fpjson, Pascaline.Cli.Command, nik.types, nik.cmd, nik.manifest.types, nik.pkg.types, nik.git.repository;
+  Types, fpjson, Pascaline.Cli.Command, nik.types, nik.cmd, nik.manifest.types, nik.pkg.types, nik.git.repository;
 
 type
   { What 'nik pkg fetch', 'update' and 'list' report: the resolved packages. }
@@ -123,6 +123,9 @@ function BuildPackagesJsonArray(const Pkgs: TResolvedPackageArray): TJSONArray;
 { True when nik.yaml (top level, test section, targets or profiles) declares a dependency with this name,
   URL or package id: the names `nik pkg update <name>` accepts. }
 function ManifestDeclaresDepNameOrId(const Parsed: TParsedManifest; const Target: string): Boolean;
+{ The tags among Refs for 'nik pkg info', as indices into Refs: SemVer tags newest first,
+  the other tags by name, last name first. }
+procedure SortTagsNewestFirst(const Refs: TGitRemoteRefArray; out SemVerTags, OtherTags: TIntegerDynArray);
 
 implementation
 
@@ -792,14 +795,125 @@ begin
     Result := TPkgInfoTextReporter.Create;
 end;
 
+{ Sorts Indices descending by pre-parsed SemVer versions (bottom-up merge sort, keeps relative order). }
+procedure SortSemVerIndicesDescending(const Vers: array of TSemVer; var Indices: TIntegerDynArray);
+var
+  Merged, Swap: TIntegerDynArray;
+  Count, Width, Lo, Mid, Hi, L, R, K: Integer;
+begin
+  Count := Length(Indices);
+  SetLength(Merged, Count);
+  Width := 1;
+  while Width < Count do
+  begin
+    Lo := 0;
+    while Lo < Count do
+    begin
+      Mid := Lo + Width;
+      if Mid > Count then
+        Mid := Count;
+      Hi := Mid + Width;
+      if Hi > Count then
+        Hi := Count;
+      L := Lo;
+      R := Mid;
+      for K := Lo to Hi - 1 do
+        if (L < Mid) and ((R >= Hi) or (Vers[Indices[L]] >= Vers[Indices[R]])) then
+        begin
+          Merged[K] := Indices[L];
+          Inc(L);
+        end
+        else
+        begin
+          Merged[K] := Indices[R];
+          Inc(R);
+        end;
+      Lo := Hi;
+    end;
+    Swap := Indices;
+    Indices := Merged;
+    Merged := Swap;
+    Width := Width * 2;
+  end;
+end;
+
+{ Sorts Indices descending by tag short name (bottom-up merge sort, keeps relative order). }
+procedure SortNameIndicesDescending(const Refs: TGitRemoteRefArray; var Indices: TIntegerDynArray);
+var
+  Merged, Swap: TIntegerDynArray;
+  Count, Width, Lo, Mid, Hi, L, R, K: Integer;
+begin
+  Count := Length(Indices);
+  SetLength(Merged, Count);
+  Width := 1;
+  while Width < Count do
+  begin
+    Lo := 0;
+    while Lo < Count do
+    begin
+      Mid := Lo + Width;
+      if Mid > Count then
+        Mid := Count;
+      Hi := Mid + Width;
+      if Hi > Count then
+        Hi := Count;
+      L := Lo;
+      R := Mid;
+      for K := Lo to Hi - 1 do
+        if (L < Mid) and ((R >= Hi) or (CompareText(Refs[Indices[L]].ShortName, Refs[Indices[R]].ShortName) >= 0)) then
+        begin
+          Merged[K] := Indices[L];
+          Inc(L);
+        end
+        else
+        begin
+          Merged[K] := Indices[R];
+          Inc(R);
+        end;
+      Lo := Hi;
+    end;
+    Swap := Indices;
+    Indices := Merged;
+    Merged := Swap;
+    Width := Width * 2;
+  end;
+end;
+
+procedure SortTagsNewestFirst(const Refs: TGitRemoteRefArray; out SemVerTags, OtherTags: TIntegerDynArray);
+var
+  I, SemVerCount, OtherCount: Integer;
+  ParsedVers: array of TSemVer;
+begin
+  SetLength(ParsedVers, Length(Refs));
+  SetLength(SemVerTags, Length(Refs));
+  SetLength(OtherTags, Length(Refs));
+  SemVerCount := 0;
+  OtherCount := 0;
+  for I := 0 to High(Refs) do
+    if Refs[I].IsTag then
+      if TSemVer.TryParse(Refs[I].ShortName, ParsedVers[I], True) then
+      begin
+        SemVerTags[SemVerCount] := I;
+        Inc(SemVerCount);
+      end
+      else
+      begin
+        OtherTags[OtherCount] := I;
+        Inc(OtherCount);
+      end;
+  SetLength(SemVerTags, SemVerCount);
+  SetLength(OtherTags, OtherCount);
+  SortSemVerIndicesDescending(ParsedVers, SemVerTags);
+  SortNameIndicesDescending(Refs, OtherTags);
+end;
+
 function TPkgInfoCommand.Execute(Context: TCommandContext): Integer;
 var
-  I, J, TmpIdx: Integer;
   NormUrl, ErrMsg, SuggestedName, SuggestedYaml, LatestCommit: string;
   Info: TGitRepoInspection;
   Repo: TGitRepository;
-  TagIndices, OtherTagIndices: array of Integer;
-  TagVer, VerI, VerJ, LatestVer: TSemVer;
+  TagIndices, OtherTagIndices: TIntegerDynArray;
+  LatestVer: TSemVer;
 begin
   if not NormalizeRemoteUrlBase(Trim(Context.Args[0]), True, NormUrl, ErrMsg) then
     raise ENikError.Create(ErrMsg);
@@ -809,45 +923,7 @@ begin
   finally
     Repo.Free;
   end;
-
-  TagIndices := nil;
-  OtherTagIndices := nil;
-  for I := 0 to High(Info.Refs) do
-    if Info.Refs[I].IsTag then
-    begin
-      if TSemVer.TryParse(Info.Refs[I].ShortName, TagVer, True) then
-      begin
-        SetLength(TagIndices, Length(TagIndices) + 1);
-        TagIndices[High(TagIndices)] := I;
-      end
-      else
-      begin
-        SetLength(OtherTagIndices, Length(OtherTagIndices) + 1);
-        OtherTagIndices[High(OtherTagIndices)] := I;
-      end;
-    end;
-
-  // Sort SemVer tags descending (newest first)
-  for I := 0 to High(TagIndices) - 1 do
-    for J := I + 1 to High(TagIndices) do
-      if TSemVer.TryParse(Info.Refs[TagIndices[J]].ShortName, VerJ, True) and
-         TSemVer.TryParse(Info.Refs[TagIndices[I]].ShortName, VerI, True) and
-         (VerJ > VerI) then
-      begin
-        TmpIdx := TagIndices[I];
-        TagIndices[I] := TagIndices[J];
-        TagIndices[J] := TmpIdx;
-      end;
-
-  // Sort non-SemVer tags descending by name
-  for I := 0 to High(OtherTagIndices) - 1 do
-    for J := I + 1 to High(OtherTagIndices) do
-      if CompareText(Info.Refs[OtherTagIndices[J]].ShortName, Info.Refs[OtherTagIndices[I]].ShortName) > 0 then
-      begin
-        TmpIdx := OtherTagIndices[I];
-        OtherTagIndices[I] := OtherTagIndices[J];
-        OtherTagIndices[J] := TmpIdx;
-      end;
+  SortTagsNewestFirst(Info.Refs, TagIndices, OtherTagIndices);
 
   SuggestedName := DeriveSuggestedPkgName(Info.NormalizedUrl, '');
   if TryFindLatestStableSemVer(Info, LatestVer, LatestCommit) then

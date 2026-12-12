@@ -160,7 +160,8 @@ type
     FBuildReported: Boolean;
     procedure WriteEvent(Data: TJSONObject);
     { The build event; Diagnostics is owned by the event. }
-    procedure WriteBuildEvent(Success: Boolean; DurationMs: Int64; Diagnostics: TJSONArray);
+    { Writes Event (the stream's one build event) and frees it. }
+    procedure WriteBuildEvent(Event: TJSONObject);
   protected
     procedure EventReported(const Event: TTestEvent; const Item: TTestResultItem;
       AlreadyFailed: Boolean); override;
@@ -677,6 +678,8 @@ begin
     begin
       Build.Add('durationMs', Res.Compile.DurationMs);
       Build.Add('diagnostics', DiagnosticsToJson(Res.Compile.ParsedOutput.Diagnostics));
+      if not BuildOk then
+        Build.Add('compilerOutput', TrimRight(Res.Compile.RawCompilerOutput));
       // The compiled runner, for IDEs that start it themselves (debugging a test, --no-run)
       if BuildOk and (Res.Compile.Spec.OutputBinaryPath <> '') then
         Build.Add('binaryPath', Res.Compile.Spec.OutputBinaryPath);
@@ -787,16 +790,13 @@ begin
   Flush(Output);
 end;
 
-procedure TTestStreamReporter.WriteBuildEvent(Success: Boolean; DurationMs: Int64; Diagnostics: TJSONArray);
-var
-  Root: TJSONObject;
+procedure TTestStreamReporter.WriteBuildEvent(Event: TJSONObject);
 begin
-  Root := BuildEventJson(Success, DurationMs, Diagnostics);
   try
-    WriteEvent(Root);
+    WriteEvent(Event);
     FBuildReported := True;
   finally
-    Root.Free;
+    Event.Free;
   end;
 end;
 
@@ -806,7 +806,7 @@ var
 begin
   // The stream has one build event: an error after the build (starting the runner) only ends it
   if not FBuildReported then
-    WriteBuildEvent(False, 0, ErrorDiagnosticsJson(Error.Message));
+    WriteBuildEvent(BuildEventJson(False, 0, ErrorDiagnosticsJson(Error.Message)));
   Root := ErrorSummaryEventJson(Error.Message, Error.ExitCode);
   try
     WriteEvent(Root);
@@ -906,14 +906,19 @@ end;
 procedure TTestStreamReporter.NothingToRun;
 begin
   // Nothing to compile, but the stream keeps its shape: build first, summary last
-  WriteBuildEvent(True, 0, TJSONArray.Create);
+  WriteBuildEvent(BuildEventJson(True, 0, TJSONArray.Create));
   WriteFinal(True, Default(TProjectCompileResult), False, EmptyOutcome(True, 0));
 end;
 
 procedure TTestStreamReporter.BuildFinished;
+var
+  Event: TJSONObject;
 begin
-  WriteBuildEvent(Run.BuildRes.Compile.Success, Run.BuildRes.Compile.DurationMs,
+  Event := BuildEventJson(Run.BuildRes.Compile.Success, Run.BuildRes.Compile.DurationMs,
     DiagnosticsToJson(Run.BuildRes.Compile.ParsedOutput.Diagnostics));
+  if not Run.BuildRes.Compile.Success then
+    Event.Add('compilerOutput', TrimRight(Run.BuildRes.Compile.RawCompilerOutput));
+  WriteBuildEvent(Event);
 end;
 
 { TTestCommand }

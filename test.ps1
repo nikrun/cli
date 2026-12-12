@@ -491,6 +491,16 @@ function New-MockSysrootZip {
     }
 }
 
+Write-Host "`n==> Checking the GitHub workflows..." -ForegroundColor Cyan
+# The release workflow can write to the repository: an action from outside it runs at a fixed commit, since a
+# tag can be moved to other code
+$unpinnedActions = @(Get-ChildItem -Path (Join-Path $CliRoot '.github') -Recurse -File -Include '*.yml', '*.yaml' |
+    Select-String -Pattern '^\s*(-\s*)?uses:\s*([^\s#]+)' |
+    Where-Object { $_.Matches[0].Groups[2].Value -notmatch '^\./' -and $_.Matches[0].Groups[2].Value -notmatch '@[0-9a-f]{40}$' } |
+    ForEach-Object { "$($_.Path):$($_.LineNumber) $($_.Matches[0].Groups[2].Value)" })
+Assert-True ($unpinnedActions.Count -eq 0) ("Every action from outside the repository is pinned to a commit SHA" +
+    $(if ($unpinnedActions.Count -gt 0) { ': ' + ($unpinnedActions -join '; ') } else { '' }))
+
 Write-Host "`n==> Preparing mock SDK archives and local HTTP test server..." -ForegroundColor Cyan
 $Arch322 = if ($HostOs -eq 'win64' -and $HostCpu -eq 'aarch64') { 'x86_64' } else { $HostCpu }
 $Mock322 = New-MockSdkZip -Version '3.2.2' -GitRef 'release_3_2_2' -GitCommit '0d122c49534b480be9284c21bd60b53d99904346' -TargetOs $HostOs -TargetCpu $Arch322
