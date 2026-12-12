@@ -28,6 +28,8 @@ type
     procedure TestMappedDependencyReadsEveryField;
     procedure TestCrlfLineEndings;
     procedure TestResetOnlyAsFirstItem;
+    procedure TestBuildValuesAreNormalized;
+    procedure TestBuildValuesAreValidated;
   end;
 
 implementation
@@ -307,6 +309,71 @@ begin
   AssertEquals('demo', Parsed.Base.Name);
   AssertEquals('no carriage return in values', 'src/main.pas', Parsed.Base.Entry);
   AssertEquals('Windows line ends', Parsed.Base.Description);
+end;
+
+procedure TManifestIoTests.TestBuildValuesAreNormalized;
+var
+  B: TBuildOverlay;
+
+  function BuildOf(const Lines: string): TBuildOverlay;
+  begin
+    Result := Parse(HEAD + '  build:' + LineEnding + Lines).Base.Build;
+  end;
+
+begin
+  B := BuildOf(
+    '    mode: Delphi' + LineEnding +
+    '    modeSwitches: [advancedRecords, type_helpers-2]' + LineEnding +
+    '    subsystem: GUI' + LineEnding +
+    '    pic: auto' + LineEnding +
+    '    stackSize: 0' + LineEnding +
+    '    debugInfo: LineInfo' + LineEnding +
+    '    optimization: 3' + LineEnding +
+    '    checks: [Range, io, all, none]' + LineEnding +
+    '    warnings:' + LineEnding +
+    '      suppress: [5024, 5028]' + LineEnding);
+  AssertEquals('the mode in its canonical spelling', 'delphi', B.Mode);
+  AssertEquals(2, Length(B.ModeSwitches));
+  AssertTrue('subsystem in any case', B.HasSubsystem and (B.Subsystem = asGui));
+  AssertTrue(B.HasPic and (B.Pic = pmAuto));
+  AssertTrue('zero is a stack size', B.HasStackSize and (B.StackSize = 0));
+  AssertEquals('lineinfo', B.DebugInfo);
+  AssertEquals(3, B.Optimization);
+  AssertEquals(4, Length(B.Checks));
+  AssertEquals('5028', B.Warnings.Suppress[1]);
+
+  AssertTrue('pic: true is on', BuildOf('    pic: true' + LineEnding).Pic = pmOn);
+  AssertTrue('pic: off', BuildOf('    pic: off' + LineEnding).Pic = pmOff);
+  AssertEquals('debugInfo: true is dwarf2', 'dwarf2', BuildOf('    debugInfo: true' + LineEnding).DebugInfo);
+  AssertEquals('debugInfo: false is none', 'none', BuildOf('    debugInfo: false' + LineEnding).DebugInfo);
+  AssertEquals('optimization: true is level 2', 2, BuildOf('    optimization: true' + LineEnding).Optimization);
+  AssertEquals('optimization: none', 0, BuildOf('    optimization: none' + LineEnding).Optimization);
+  AssertEquals('optimization: default', 2, BuildOf('    optimization: default' + LineEnding).Optimization);
+end;
+
+procedure TManifestIoTests.TestBuildValuesAreValidated;
+
+  procedure Expect(const Lines, Fragment: string);
+  begin
+    ExpectManifestError(HEAD + '  build:' + LineEnding + Lines, Fragment);
+  end;
+
+begin
+  Expect('    mode: turbo' + LineEnding, 'Invalid build.mode ''turbo''');
+  Expect('    modeSwitches: ["advanced records"]' + LineEnding, 'Invalid modeSwitch ''advanced records''');
+  Expect('    subsystem: service' + LineEnding, 'Invalid program.build.subsystem ''service'' (expected console or gui)');
+  Expect('    pic: sometimes' + LineEnding, 'Invalid program.build.pic ''sometimes''');
+  Expect('    stackSize: -1' + LineEnding, 'program.build.stackSize');
+  Expect('    debugInfo: dwarf9' + LineEnding, 'Invalid program.build.debugInfo ''dwarf9''');
+  Expect('    optimization: 5' + LineEnding, 'program.build.optimization integer level must be between 0 and 4');
+  Expect('    optimization: fast' + LineEnding, 'Invalid program.build.optimization ''fast''');
+  Expect('    checks: [range, bounds]' + LineEnding, 'Invalid check ''bounds''');
+  Expect('    warnings:' + LineEnding + '      suppress: [5024, abc]' + LineEnding, 'Invalid FPC message number ''abc''');
+  Expect('    warnings:' + LineEnding + '      suppress: [0]' + LineEnding, 'Invalid FPC message number ''0''');
+  Expect('    warnings: [5024]' + LineEnding, '''program.build.warnings'' must be a mapping');
+  Expect('    smartLink: maybe' + LineEnding, 'program.build.smartLink');
+  Expect('    unitPaths: src' + LineEnding, 'program.build.unitPaths');
+  Expect('    optimisation: 2' + LineEnding, 'optimisation');
 end;
 
 procedure TManifestIoTests.TestResetOnlyAsFirstItem;
