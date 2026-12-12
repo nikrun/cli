@@ -322,8 +322,8 @@ begin
   AssertEquals('the body', FClient.GetText('https://example.com/index.json'));
   AssertEquals(1, Length(FRunner.Requests));
   AssertEquals('curl wins over wget', FAKE_BIN_DIR + '/curl', FRunner.Requests[0].Executable);
-  AssertArguments(['-fSL', '-s', '-A', 'nik-cli/' + NIK_VERSION, 'https://example.com/index.json'],
-    FRunner.Requests[0].Arguments);
+  AssertArguments(['-fSL', '-s', '-A', 'nik-cli/' + NIK_VERSION, '--proto-redir', '=https',
+    'https://example.com/index.json'], FRunner.Requests[0].Arguments);
   AssertFalse('the output is read', FRunner.Requests[0].ShowOutput);
 end;
 
@@ -331,9 +331,14 @@ procedure TCommandLineHttpClientTests.TestDownloadThroughCurl;
 begin
   FRunner.AddProgram('curl');
   FClient.DownloadFile('https://example.com/sdk.zip', '/tmp/sdk.zip', nil, 0);
-  AssertArguments(['-fSL', '-s', '-A', 'nik-cli/' + NIK_VERSION, '-o', '/tmp/sdk.zip',
+  AssertArguments(['-fSL', '-s', '-A', 'nik-cli/' + NIK_VERSION, '--proto-redir', '=https', '-o', '/tmp/sdk.zip',
     'https://example.com/sdk.zip'], FRunner.Requests[0].Arguments);
   AssertFalse(FRunner.Requests[0].ShowOutput);
+  // A redirect may not turn an https download into a plain http one (as WinInet refuses it); an http
+  // mirror the user named stays allowed
+  FClient.DownloadFile('http://mirror.local/sdk.zip', '/tmp/sdk.zip', nil, 0);
+  AssertArguments(['-fSL', '-s', '-A', 'nik-cli/' + NIK_VERSION, '-o', '/tmp/sdk.zip',
+    'http://mirror.local/sdk.zip'], FRunner.Requests[1].Arguments);
 end;
 
 procedure IgnoreProgress(ABytesRead, ATotalBytes: Int64);
@@ -344,7 +349,7 @@ procedure TCommandLineHttpClientTests.TestDownloadThroughCurlShowsItsProgress;
 begin
   FRunner.AddProgram('curl');
   FClient.DownloadFile('https://example.com/sdk.zip', '/tmp/sdk.zip', @IgnoreProgress, 0);
-  AssertArguments(['-fSL', '-#', '-A', 'nik-cli/' + NIK_VERSION, '-o', '/tmp/sdk.zip',
+  AssertArguments(['-fSL', '-#', '-A', 'nik-cli/' + NIK_VERSION, '--proto-redir', '=https', '-o', '/tmp/sdk.zip',
     'https://example.com/sdk.zip'], FRunner.Requests[0].Arguments);
   AssertTrue('curl draws its progress bar on the console', FRunner.Requests[0].ShowOutput);
 end;

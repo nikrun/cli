@@ -419,6 +419,9 @@ begin
       Result := NewProcessRequest(Tool, ['-fSL', '-#', '-A', Agent])
     else
       Result := NewProcessRequest(Tool, ['-fSL', '-s', '-A', Agent]);
+    // A redirect may not turn an https download into plain http, as WinInet refuses it on Windows
+    if StartsWithIgnoreCase(Url, 'https://') then
+      AddProcessArguments(Result, ['--proto-redir', '=https']);
     if DestPath <> '' then
       AddProcessArguments(Result, ['-o', DestPath]);
   end
