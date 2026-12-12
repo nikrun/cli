@@ -357,7 +357,7 @@ end;
 
 procedure EnsureFreshLspCompilerCache(const AContext: TNikWorkspaceContext);
 var
-  UnitsDir, ExpectedFp, FingerprintPath, ExistingFp: string;
+  UnitsDir, ExpectedFp: string;
 begin
   UnitsDir := AContext.CacheSlot.UnitsDir;
   if UnitsDir = '' then
@@ -369,32 +369,7 @@ begin
   if ExpectedFp = '' then
     ExpectedFp := ComputeLspCacheFingerprint(AContext.CompileSpec);
 
-  EnsureDirExists(UnitsDir);
-  FingerprintPath := JoinPath(UnitsDir, '.nik-cache-fingerprint');
-  ExistingFp := '';
-  if FileExists(FingerprintPath) then
-  begin
-    try
-      ExistingFp := Trim(ReadFileTextUtf8(FingerprintPath));
-    except
-      ExistingFp := '';
-    end;
-  end;
-
-  if ExistingFp = ExpectedFp then
-  begin
-    TouchCacheSlotUsed(AContext.CacheSlot);
-    Exit;
-  end;
-
-  if DirectoryExists(UnitsDir) then
-    DeleteDirectoryRecursive(UnitsDir);
-  EnsureDirExists(UnitsDir);
-  try
-    WriteFileTextUtf8(FingerprintPath, ExpectedFp + LineEnding);
-  except
-    // Non-fatal if fingerprint metadata cannot be written
-  end;
+  EnsureUnitCacheFingerprint(UnitsDir, ExpectedFp, False);
   TouchCacheSlotUsed(AContext.CacheSlot);
 end;
 

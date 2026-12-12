@@ -19,6 +19,7 @@ type
     procedure TearDown; override;
   published
     procedure TestSameInputsGiveTheSameFingerprint;
+    procedure TestUnitCacheKeepsOnlyAMatchingFingerprint;
     procedure TestCompilerArgumentsChangeTheFingerprint;
     procedure TestCleanRebuildFlagIsIgnored;
     procedure TestLinkerArgumentsLeaveTheFingerprint;
@@ -98,6 +99,29 @@ begin
   Result.CompilerArgs[0] := '-dDEBUG';
   Result.CompilerArgs[1] := '-Fu' + FDir;
   Result.CompilerArgs[2] := 'main.pas';
+end;
+
+procedure TCompileFingerprintTests.TestUnitCacheKeepsOnlyAMatchingFingerprint;
+var
+  Units, Cached: string;
+begin
+  Units := JoinPath(FDir, 'units');
+  Cached := JoinPath(Units, 'a.ppu');
+  AssertFalse('a new cache', EnsureUnitCacheFingerprint(Units, 'one', False));
+  AssertEquals('one', Trim(ReadFileTextUtf8(JoinPath(Units, UnitCacheFingerprintFileName))));
+  WriteText(Cached, 'x');
+  AssertFalse('the same fingerprint keeps the units', EnsureUnitCacheFingerprint(Units, 'one', False));
+  AssertTrue(FileExists(Cached));
+  AssertTrue('another fingerprint empties the cache', EnsureUnitCacheFingerprint(Units, 'two', False));
+  AssertFalse(FileExists(Cached));
+  AssertEquals('two', Trim(ReadFileTextUtf8(JoinPath(Units, UnitCacheFingerprintFileName))));
+  WriteText(Cached, 'x');
+  AssertTrue('a clean build empties it', EnsureUnitCacheFingerprint(Units, 'two', True));
+  AssertFalse(FileExists(Cached));
+  WriteText(Cached, 'x');
+  DeleteFile(JoinPath(Units, UnitCacheFingerprintFileName));
+  AssertTrue('units without a fingerprint are emptied', EnsureUnitCacheFingerprint(Units, 'two', False));
+  AssertFalse(FileExists(Cached));
 end;
 
 procedure TCompileFingerprintTests.TestSameInputsGiveTheSameFingerprint;
@@ -624,7 +648,8 @@ begin
 
   Compiled := RunCompile(Spec);
   AssertFalse('a cache without fingerprint is emptied', FileExists(Stale));
-  AssertTrue('the fingerprint is written', FileExists(JoinPath(Spec.UnitOutputDir, '.nik-cache-fingerprint')));
+  AssertTrue('the fingerprint is written',
+    FileExists(JoinPath(Spec.UnitOutputDir, UnitCacheFingerprintFileName)));
   AssertFalse('git is no compiler', Compiled.Success);
   AssertTrue('a failed run has a non-zero exit code', Compiled.ExitCode <> 0);
   AssertTrue('the output directory is created', DirectoryExists(ExtractFileDir(Spec.OutputBinaryPath)));

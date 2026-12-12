@@ -14,6 +14,10 @@ function RunCompile(const ASpec: TCompileSpec): TCompileResult;
 { Identifies the inputs that compiled units depend on (compiler, its configuration, target, compiler
   arguments); a different value empties the unit cache before compiling. }
 function ComputeCompileCacheFingerprint(const APrepared: TPreparedCompile): string;
+{ Keeps the unit cache UnitsDir when its fingerprint file holds Fingerprint; empties it when the file is
+  missing or different, or with Clean. Then creates the directory and writes Fingerprint. True when the
+  cache was emptied. }
+function EnsureUnitCacheFingerprint(const UnitsDir, Fingerprint: string; Clean: Boolean): Boolean;
 
 procedure AppendArg(var AArgs: TStringArray; const AArg: string);
 
@@ -102,12 +106,37 @@ begin
   Result := Sha256StringHex(RawByteString(Payload));
 end;
 
+function EnsureUnitCacheFingerprint(const UnitsDir, Fingerprint: string; Clean: Boolean): Boolean;
+var
+  FingerprintPath, Existing: string;
+begin
+  FingerprintPath := JoinPath(UnitsDir, UnitCacheFingerprintFileName);
+  Result := False;
+  if DirectoryExists(UnitsDir) then
+  begin
+    Existing := '';
+    if FileExists(FingerprintPath) then
+      try
+        Existing := Trim(ReadFileTextUtf8(FingerprintPath));
+      except
+        Existing := '';
+      end;
+    Result := Clean or (Existing <> Fingerprint);
+    if Result then
+      DeleteDirectoryRecursive(UnitsDir);
+  end;
+  EnsureDirExists(UnitsDir);
+  try
+    WriteFileTextUtf8(FingerprintPath, Fingerprint + LineEnding);
+  except
+    // The cache works without the file; the next run empties it once more
+  end;
+end;
+
 {$push}{$warn 6018 off}
 function ExecuteCompile(const APrepared: TPreparedCompile;
   OnEvent: TCompilerEventCallback): TCompileResult;
 var
-  NeedPurge: Boolean;
-  Fingerprint, FingerprintPath, ExistingFp: string;
   Parser: TCompilerOutputParser;
   Fpc: TFpcClient;
   Ran: TProcessOutput;
@@ -117,37 +146,8 @@ begin
   Result.CompilerArgs := APrepared.CompilerArgs;
 
   if Result.Spec.UnitOutputDir <> '' then
-  begin
-    Fingerprint := ComputeCompileCacheFingerprint(APrepared);
-    FingerprintPath := JoinPath(Result.Spec.UnitOutputDir, '.nik-cache-fingerprint');
-    NeedPurge := Result.Spec.CleanRebuild;
-
-    if (not NeedPurge) and DirectoryExists(Result.Spec.UnitOutputDir) then
-    begin
-      if not FileExists(FingerprintPath) then
-        NeedPurge := True
-      else
-      begin
-        try
-          ExistingFp := Trim(ReadFileTextUtf8(FingerprintPath));
-        except
-          ExistingFp := '';
-        end;
-        if ExistingFp <> Fingerprint then
-          NeedPurge := True;
-      end;
-    end;
-
-    if NeedPurge and DirectoryExists(Result.Spec.UnitOutputDir) then
-      DeleteDirectoryRecursive(Result.Spec.UnitOutputDir);
-
-    EnsureDirExists(Result.Spec.UnitOutputDir);
-    try
-      WriteFileTextUtf8(FingerprintPath, Fingerprint + LineEnding);
-    except
-      // Non-fatal if cache metadata cannot be persisted
-    end;
-  end;
+    EnsureUnitCacheFingerprint(Result.Spec.UnitOutputDir, ComputeCompileCacheFingerprint(APrepared),
+      Result.Spec.CleanRebuild);
 
   if (Result.Spec.ArtifactKind <> cakCheckOnly) and (Result.Spec.OutputBinaryPath <> '') then
   begin

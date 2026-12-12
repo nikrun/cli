@@ -106,7 +106,7 @@ function MaybeAutoPruneProjectCache(const ProjectDir: string; NowTime: TDateTime
 implementation
 
 uses
-  nik.types, nik.sdk.local, nik.paths, nik.log, nik.sdk.manager;
+  nik.types, nik.sdk.local, nik.paths, nik.log, nik.sdk.manager, nik.compiler.types;
 
 function SanitizeCacheKey(const Raw: string): string;
 var
@@ -340,7 +340,7 @@ function TryGetSlotLastUsedTime(const SlotDir: string; out LastUsed: TDateTime):
 begin
   if TryGetFileMTime(JoinPath(SlotDir, SlotLastUsedFileName), LastUsed) then
     Exit(True);
-  if TryGetFileMTime(JoinPath(JoinPath(SlotDir, 'units'), '.nik-cache-fingerprint'), LastUsed) then
+  if TryGetFileMTime(JoinPath(JoinPath(SlotDir, 'units'), UnitCacheFingerprintFileName), LastUsed) then
     Exit(True);
   if TryGetFileMTime(JoinPath(JoinPath(SlotDir, 'codetools'), 'codetools-config.xml'), LastUsed) then
     Exit(True);

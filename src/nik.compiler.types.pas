@@ -5,6 +5,10 @@ interface
 uses
   SysUtils, nik.types, nik.platform, nik.compiler.diag;
 
+const
+  { The file in a unit cache that holds the fingerprint of the compiler arguments the units were built with. }
+  UnitCacheFingerprintFileName = '.nik-cache-fingerprint';
+
 type
   TCompileArtifactKind = (cakExecutable, cakSharedLibrary, cakCheckOnly);
   TCompileSubsystem = (csConsole, csGui);
