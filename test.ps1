@@ -1577,8 +1577,15 @@ program:
             # 'nik run' hands arguments with spaces, quotes, apostrophes and backslashes over unchanged. nik reads
             # its own command line like CommandLineToArgvW and quotes for the Free Pascal runtime of the program.
             # An empty argument cannot be tested here: the runtime of Free Pascal 3.3 never yields one on Windows.
+            # Embedded double quotes cannot be tested on Windows with Free Pascal 3.2: its setup_arguments skips
+            # doubled '""' without emitting '"' (fixed in Free Pascal 3.3).
             Set-Content -Path (Join-Path $SingleFileDir 'args.pas') -Value "program args;`nvar`n  I: Integer;`nbegin`n  WriteLn(ParamCount);`n  for I := 1 to ParamCount do`n    WriteLn('[', ParamStr(I), ']');`nend." -Encoding ASCII
-            $runArgs = @('a b', 'x"y', "it's", 'C:\dir with space\', 'a\\"b', 'plain')
+            $fpcSupportsWindowsDoubleQuotes = (-not $IsWin) -or ($realFpcVersion -match '^(\d+)\.(\d+)' -and (([int]$Matches[1] -gt 3) -or (([int]$Matches[1] -eq 3) -and ([int]$Matches[2] -ge 3))))
+            if ($fpcSupportsWindowsDoubleQuotes) {
+                $runArgs = @('a b', 'x"y', "it's", 'C:\dir with space\', 'a\\"b', 'plain')
+            } else {
+                $runArgs = @('a b', "it's", 'C:\dir with space\', 'a\\b', 'plain')
+            }
             if (-not $IsWin) {
                 $runArgs = @('') + $runArgs
             }

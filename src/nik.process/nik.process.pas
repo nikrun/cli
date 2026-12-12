@@ -98,7 +98,8 @@ function ExitCodeFromWaitStatus(Status: Integer): Integer;
   - The Free Pascal runtime (ParamStr; compiler, fpcres, test runners and the programs 'nik run' starts):
     '"' and '''' both start and end a quoted part, a doubled quote character stands for itself and a
     backslash is an ordinary character (QuoteFpcArgument). The 3.3 runtime never yields an empty argument;
-    '""' reads as a single quote there (3.2 reads it as an empty argument).
+    '""' reads as a single quote there (3.2 reads it as an empty argument, and drops doubled '""' inside
+    quotes without emitting '"').
 
   Process.TProcess on Windows only adds quotes around arguments with spaces and no quote; an argument
   quoted here always contains a quote, so Process.TProcess passes it on as it is. }

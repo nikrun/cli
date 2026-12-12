@@ -19,10 +19,10 @@ function GetCompileTimePlatform: TPlatform;
 
 implementation
 
+{$IFDEF WINDOWS}
 uses
-  {$IFDEF WINDOWS}
-  Windows
-  {$ENDIF};
+  Windows;
+{$ENDIF}
 
 procedure HardenHostProcess;
 {$IFDEF WINDOWS}
