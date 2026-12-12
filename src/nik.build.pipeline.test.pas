@@ -169,8 +169,24 @@ begin
   Args[0] := '-Fusrc';
   Args[1] := '-FuC:\My Units';
   Args[2] := 'tab'#9'arg';
+  {$IFDEF WINDOWS}
   AssertEquals('"C:\Program Files\fpc.exe" -Fusrc "-FuC:\My Units" "tab'#9'arg"',
     FormatCommandLine('C:\Program Files\fpc.exe', Args));
+  {$ELSE}
+  AssertEquals('''/opt/my fpc/fpc'' -Fusrc ''-FuC:\My Units'' ''tab'#9'arg''',
+    FormatCommandLine('/opt/my fpc/fpc', Args));
+  {$ENDIF}
+  // The command line is shown to be copied: quotes, a trailing backslash and empty arguments survive the copy
+  SetLength(Args, 4);
+  Args[0] := '-dMSG="a b"';
+  Args[1] := '-FuC:\My Units\';
+  Args[2] := '';
+  Args[3] := 'it''s';
+  {$IFDEF WINDOWS}
+  AssertEquals('fpc "-dMSG=\"a b\"" "-FuC:\My Units\\" "" it''s', FormatCommandLine('fpc', Args));
+  {$ELSE}
+  AssertEquals('fpc ''-dMSG="a b"'' ''-FuC:\My Units\'' '''' ''it''\''''s''', FormatCommandLine('fpc', Args));
+  {$ENDIF}
 end;
 
 procedure TBuildPipelineTests.TestTheReporterFollowsJson;
