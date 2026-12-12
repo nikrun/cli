@@ -40,16 +40,10 @@ function TryBuildGitHostArchiveUrl(const NormRepoUrl, CommitOrPrefix: string;
 implementation
 
 uses
-  nik.fs;
+  nik.types, nik.fs;
 
 var
   GRegisteredHosts: array of TGitHostClass = nil;
-
-function StartsWithCI(const Text, Prefix: string): Boolean;
-begin
-  Result := (Length(Text) >= Length(Prefix)) and
-            SameText(Copy(Text, 1, Length(Prefix)), Prefix);
-end;
 
 function IsHex40(const S: string): Boolean;
 var
@@ -183,7 +177,7 @@ begin
   Detected40 := InspectSingleTopFolderSuffix40(StagingTreeDir);
   if (Length(CommitOrPrefix) = 40) and ((Detected40 = '') or SameText(Detected40, CommitOrPrefix)) then
     FullCommit40 := LowerCase(CommitOrPrefix)
-  else if (Length(Detected40) = 40) and StartsWithCI(Detected40, CommitOrPrefix) then
+  else if (Length(Detected40) = 40) and StartsWithIgnoreCase(Detected40, CommitOrPrefix) then
     FullCommit40 := Detected40
   else
   begin

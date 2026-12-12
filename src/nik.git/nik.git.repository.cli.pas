@@ -20,16 +20,10 @@ implementation
 uses
   Classes, nik.types, nik.fs, nik.paths, nik.http, nik.process.runner, nik.process.git, nik.git;
 
-function StartsWithCI(const Text, Prefix: string): Boolean;
-begin
-  Result := (Length(Text) >= Length(Prefix)) and
-            SameText(Copy(Text, 1, Length(Prefix)), Prefix);
-end;
-
 function ResolveFileUrlToGitPath(const NormRepoUrl: string): string;
 begin
   Result := NormRepoUrl;
-  if not StartsWithCI(NormRepoUrl, 'file://') then
+  if not StartsWithIgnoreCase(NormRepoUrl, 'file://') then
     Exit;
   TryResolveLocalFileUrl(NormRepoUrl, Result);
   if (not DirectoryExists(Result)) and DirectoryExists(Result + '.git') then
@@ -141,7 +135,7 @@ begin
     FullCommit40 := LowerCase(Trim(Ran.StdOut));
     if (Length(FullCommit40) <> 40) or (not IsHexCommitSpecifier(FullCommit40)) then
       raise ENikError.CreateFmt('Unexpected commit hash ''%s'' resolved from ''%s''.', [FullCommit40, NormRepoUrl]);
-    if not StartsWithCI(FullCommit40, CommitOrPrefix) then
+    if not StartsWithIgnoreCase(FullCommit40, CommitOrPrefix) then
       raise ENikError.CreateFmt('Commit ''%s'' of ''%s'' resolved to %s, which does not match the pin.',
         [CommitOrPrefix, NormRepoUrl, FullCommit40]);
 

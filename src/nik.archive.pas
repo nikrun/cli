@@ -39,12 +39,6 @@ begin
     Result := Copy(Result, 1, P - 1);
 end;
 
-function EndsWithIgnoreCase(const AText, ASuffix: string): Boolean;
-begin
-  Result := (Length(AText) >= Length(ASuffix)) and
-            SameText(Copy(AText, Length(AText) - Length(ASuffix) + 1, Length(ASuffix)), ASuffix);
-end;
-
 function GetSupportedArchiveExt(const APathOrUrl: string): string;
 var
   Clean: string;

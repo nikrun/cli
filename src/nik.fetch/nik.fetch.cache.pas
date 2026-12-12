@@ -68,12 +68,6 @@ begin
   Result := GDefaultSourceCache;
 end;
 
-function StartsWithCI(const Text, Prefix: string): Boolean;
-begin
-  Result := (Length(Text) >= Length(Prefix)) and
-            SameText(Copy(Text, 1, Length(Prefix)), Prefix);
-end;
-
 function IsHexCommitSpec(const Spec: string): Boolean;
 var
   S: string;
@@ -103,9 +97,9 @@ begin
   Result := False;
   NormHex := '';
   S := LowerCase(Trim(Raw));
-  if StartsWithCI(S, 'sha256-') then
+  if StartsWithIgnoreCase(S, 'sha256-') then
     Delete(S, 1, 7)
-  else if StartsWithCI(S, 'sha256:') then
+  else if StartsWithIgnoreCase(S, 'sha256:') then
     Delete(S, 1, 7);
 
   if Length(S) <> 64 then
@@ -331,7 +325,7 @@ begin
         if (Rec.Name = '.') or (Rec.Name = '..') then
           Continue;
         if ((Rec.Attr and faDirectory) <> 0) and (Length(Rec.Name) = 40) and
-           StartsWithCI(Rec.Name, PrefixLower) then
+           StartsWithIgnoreCase(Rec.Name, PrefixLower) then
         begin
           CandidateDir := IncludeTrailingPathDelimiter(RepoCacheBase) + Rec.Name;
           MarkerIntegrity := ReadMarkerField(CandidateDir, 'integrity');

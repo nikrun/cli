@@ -263,26 +263,20 @@ var
   Old: TJSONObject;
   OldVersion: string;
 
-  procedure AppendStr(var List: TStringArray; const Value: string);
-  begin
-    SetLength(List, Length(List) + 1);
-    List[High(List)] := Value;
-  end;
-
 begin
   Result := nil;
   for I := 0 to High(ADeps) do
   begin
     Old := Saved.Find(ADeps[I].Id, jtObject) as TJSONObject;
     if Old = nil then
-      AppendStr(Result, Format('%s %s (new)', [ADeps[I].Id, ADeps[I].Version]))
+      AppendString(Result, Format('%s %s (new)', [ADeps[I].Id, ADeps[I].Version]))
     else if not SameText(Old.Get('state', ''), ADeps[I].State) then
     begin
       OldVersion := Old.Get('version', '');
       if OldVersion = ADeps[I].Version then
-        AppendStr(Result, Format('%s %s (other content)', [ADeps[I].Id, ADeps[I].Version]))
+        AppendString(Result, Format('%s %s (other content)', [ADeps[I].Id, ADeps[I].Version]))
       else
-        AppendStr(Result, Format('%s %s -> %s', [ADeps[I].Id, OldVersion, ADeps[I].Version]));
+        AppendString(Result, Format('%s %s -> %s', [ADeps[I].Id, OldVersion, ADeps[I].Version]));
     end;
   end;
 end;

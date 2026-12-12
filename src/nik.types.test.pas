@@ -23,6 +23,13 @@ type
     procedure TestCaseCountsOnlyWhenAsked;
   end;
 
+  TStringHelperTests = class(TTestCase)
+  published
+    procedure TestStartsAndEndsWithIgnoreCase;
+    procedure TestJoinCommaSeparated;
+    procedure TestAppendStringKeepsEveryValue;
+  end;
+
 implementation
 
 uses
@@ -108,7 +115,42 @@ begin
   AssertEquals('DEBUG', Items[1]);
 end;
 
+procedure TStringHelperTests.TestStartsAndEndsWithIgnoreCase;
+begin
+  AssertTrue(StartsWithIgnoreCase('HTTPS://example.com', 'https://'));
+  AssertTrue(StartsWithIgnoreCase('Refs/Tags/v1', 'refs/tags/'));
+  AssertTrue('the whole text', StartsWithIgnoreCase('abc', 'ABC'));
+  AssertTrue('an empty prefix', StartsWithIgnoreCase('abc', ''));
+  AssertFalse('text shorter than the prefix', StartsWithIgnoreCase('ht', 'http'));
+  AssertFalse(StartsWithIgnoreCase('file:///c:/x', 'http'));
+  AssertTrue(EndsWithIgnoreCase('SDK.ZIP', '.zip'));
+  AssertFalse('text shorter than the suffix', EndsWithIgnoreCase('ip', '.zip'));
+  AssertFalse(EndsWithIgnoreCase('sdk.tar.gz', '.zip'));
+end;
+
+procedure TStringHelperTests.TestJoinCommaSeparated;
+begin
+  AssertEquals('', JoinCommaSeparated([]));
+  AssertEquals('a', JoinCommaSeparated(['a']));
+  AssertEquals('a, , c', JoinCommaSeparated(['a', '', 'c']));
+end;
+
+procedure TStringHelperTests.TestAppendStringKeepsEveryValue;
+var
+  Items: TStringArray;
+begin
+  Items := nil;
+  AppendString(Items, 'a');
+  AppendString(Items, '');
+  AppendString(Items, 'a');
+  AssertEquals(3, Length(Items));
+  AssertEquals('a', Items[0]);
+  AssertEquals('', Items[1]);
+  AssertEquals('a', Items[2]);
+end;
+
 initialization
   RegisterTest(TNikErrorTests);
   RegisterTest(TAppendUniqueStringTests);
+  RegisterTest(TStringHelperTests);
 end.

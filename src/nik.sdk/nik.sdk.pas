@@ -65,32 +65,6 @@ implementation
 uses
   nik.types;
 
-function CompareAscii(const Left, Right: string): Integer;
-var
-  I, MinLen: Integer;
-begin
-  if Length(Left) < Length(Right) then
-    MinLen := Length(Left)
-  else
-    MinLen := Length(Right);
-
-  for I := 1 to MinLen do
-    if Byte(Left[I]) <> Byte(Right[I]) then
-    begin
-      if Byte(Left[I]) < Byte(Right[I]) then
-        Exit(-1)
-      else
-        Exit(1);
-    end;
-
-  if Length(Left) < Length(Right) then
-    Result := -1
-  else if Length(Left) > Length(Right) then
-    Result := 1
-  else
-    Result := 0;
-end;
-
 function IsAllAsciiDigits(const S: string): Boolean;
 var
   I: Integer;
@@ -171,9 +145,9 @@ end;
 
 function CompareSdkPins(const Left, Right: TSdkPin): Integer;
 begin
-  Result := CompareAscii(Left.HostTriplet, Right.HostTriplet);
+  Result := CompareStr(Left.HostTriplet, Right.HostTriplet);
   if Result = 0 then
-    Result := CompareAscii(Left.FpcVersion, Right.FpcVersion);
+    Result := CompareStr(Left.FpcVersion, Right.FpcVersion);
 end;
 
 { Version and commit helpers }

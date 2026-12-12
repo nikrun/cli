@@ -69,12 +69,6 @@ uses
   , Windows, WinInet
   {$ENDIF};
 
-function StartsWithIgnoreCase(const AText, APrefix: string): Boolean;
-begin
-  Result := (Length(AText) >= Length(APrefix)) and
-            SameText(Copy(AText, 1, Length(APrefix)), APrefix);
-end;
-
 function DecodePercentUri(const AValue: string): string;
 var
   I, HexVal, Code: Integer;

@@ -38,12 +38,6 @@ implementation
 uses
   nik.types;
 
-function StartsWithCI(const Text, Prefix: string): Boolean;
-begin
-  Result := (Length(Text) >= Length(Prefix)) and
-            SameText(Copy(Text, 1, Length(Prefix)), Prefix);
-end;
-
 function DefaultCurlOptions(const Url, UserAgent: string): TCurlOptions;
 begin
   Result := Default(TCurlOptions);
@@ -52,7 +46,7 @@ begin
   Result.ConnectTimeoutSec := 30;
   Result.SpeedLimitBytesPerSec := 1;
   Result.SpeedTimeSec := 60;
-  Result.RestrictHttpsRedirect := StartsWithCI(Url, 'https://');
+  Result.RestrictHttpsRedirect := StartsWithIgnoreCase(Url, 'https://');
 end;
 
 { TCurlClient }

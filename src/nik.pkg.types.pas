@@ -76,8 +76,6 @@ type
     LockUpdated: Boolean;
   end;
 
-{ Whether AText starts with APrefix, ignoring ASCII case. }
-function StartsWithCI(const AText, APrefix: string): Boolean;
 function HasExplicitUrlScheme(const S: string): Boolean;
 function HasExplicitLocalPathPrefix(const S: string): Boolean;
 function ValidateHexSha256(const ARaw: string; out ANormHex: string): Boolean;
@@ -94,27 +92,15 @@ implementation
 uses
   nik.paths;
 
-function StartsWithCI(const AText, APrefix: string): Boolean;
-begin
-  Result := (Length(AText) >= Length(APrefix)) and
-            SameText(Copy(AText, 1, Length(APrefix)), APrefix);
-end;
-
-function EndsWithCI(const AText, ASuffix: string): Boolean;
-begin
-  Result := (Length(AText) >= Length(ASuffix)) and
-            SameText(Copy(AText, Length(AText) - Length(ASuffix) + 1, Length(ASuffix)), ASuffix);
-end;
-
 function HasExplicitUrlScheme(const S: string): Boolean;
 var
   T: string;
 begin
   T := Trim(S);
-  Result := StartsWithCI(T, 'https://') or
-            StartsWithCI(T, 'http://') or
-            StartsWithCI(T, 'ssh://') or
-            StartsWithCI(T, 'file://');
+  Result := StartsWithIgnoreCase(T, 'https://') or
+            StartsWithIgnoreCase(T, 'http://') or
+            StartsWithIgnoreCase(T, 'ssh://') or
+            StartsWithIgnoreCase(T, 'file://');
 end;
 
 function HasExplicitLocalPathPrefix(const S: string): Boolean;
@@ -146,9 +132,9 @@ begin
   Result := False;
   ANormHex := '';
   S := LowerCase(Trim(ARaw));
-  if StartsWithCI(S, 'sha256-') then
+  if StartsWithIgnoreCase(S, 'sha256-') then
     Delete(S, 1, 7)
-  else if StartsWithCI(S, 'sha256:') then
+  else if StartsWithIgnoreCase(S, 'sha256:') then
     Delete(S, 1, 7);
 
   if Length(S) <> 64 then
@@ -250,7 +236,7 @@ begin
   if Scheme = 'file' then
   begin
     // RFC 8089: file:///abs/path or file://localhost/abs/path; reject relative file://../foo
-    if (Rest = '') or ((Rest[1] <> '/') and (not StartsWithCI(Rest, 'localhost/'))) then
+    if (Rest = '') or ((Rest[1] <> '/') and (not StartsWithIgnoreCase(Rest, 'localhost/'))) then
     begin
       AErrMsg := Format(
         'Relative file:// URLs (''%s'') are invalid. Use ''./'' or ''../'' directly for local paths.',
@@ -260,7 +246,7 @@ begin
     PathPart := NormalizeForwardSlashes(Rest);
     while (Length(PathPart) > 1) and (PathPart[Length(PathPart)] = '/') do
       Delete(PathPart, Length(PathPart), 1);
-    if AStripDotGit and EndsWithCI(PathPart, '.git') and (Length(PathPart) > 4) then
+    if AStripDotGit and EndsWithIgnoreCase(PathPart, '.git') and (Length(PathPart) > 4) then
       Delete(PathPart, Length(PathPart) - 3, 4);
     ANormUrl := 'file://' + PathPart;
     Exit(True);
@@ -298,7 +284,7 @@ begin
     Exit;
   end;
 
-  if AStripDotGit and EndsWithCI(PathPart, '.git') and (Length(PathPart) > 5) then
+  if AStripDotGit and EndsWithIgnoreCase(PathPart, '.git') and (Length(PathPart) > 5) then
     Delete(PathPart, Length(PathPart) - 3, 4);
 
   ANormUrl := Scheme + '://' + Authority + PathPart;
@@ -370,9 +356,10 @@ begin
   if SlashPos > 0 then
     Candidate := Copy(Candidate, SlashPos + 1, MaxInt);
 
-  if EndsWithCI(Candidate, '.tar.gz') then
+  if EndsWithIgnoreCase(Candidate, '.tar.gz') then
     Delete(Candidate, Length(Candidate) - 6, 7)
-  else if EndsWithCI(Candidate, '.tgz') or EndsWithCI(Candidate, '.zip') or EndsWithCI(Candidate, '.git') then
+  else if EndsWithIgnoreCase(Candidate, '.tgz') or EndsWithIgnoreCase(Candidate, '.zip') or
+    EndsWithIgnoreCase(Candidate, '.git') then
     Delete(Candidate, Length(Candidate) - 3, 4);
 
   if Candidate = '' then

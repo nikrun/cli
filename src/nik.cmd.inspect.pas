@@ -438,19 +438,6 @@ end;
 
 { Inspect outline formatting & reporting }
 
-function JoinCommaStrings(const Items: TStringArray): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to High(Items) do
-  begin
-    if I > 0 then
-      Result := Result + ', ';
-    Result := Result + Items[I];
-  end;
-end;
-
 function AppendFormattedSymbols(const PrefixText: string; const Symbols: TInspectSymbolArray;
   const EmptyLabel: string): string;
 var
@@ -507,9 +494,9 @@ begin
     Result := Result + LineEnding + 'Manifest: none (standalone)';
 
   if Length(Outline.InterfaceUses) > 0 then
-    Result := Result + LineEnding + 'Uses (interface): ' + JoinCommaStrings(Outline.InterfaceUses);
+    Result := Result + LineEnding + 'Uses (interface): ' + JoinCommaSeparated(Outline.InterfaceUses);
   if (not InterfaceOnly) and (Length(Outline.ImplementationUses) > 0) then
-    Result := Result + LineEnding + 'Uses (implementation): ' + JoinCommaStrings(Outline.ImplementationUses);
+    Result := Result + LineEnding + 'Uses (implementation): ' + JoinCommaSeparated(Outline.ImplementationUses);
 
   Result := AppendFormattedSymbols(Result, Outline.Symbols, '(no symbols)');
 end;
@@ -621,7 +608,7 @@ begin
     Result := Result + LineEnding + 'Manifest: none (standalone)';
 
   if Length(UnitRes.UsesUnits) > 0 then
-    Result := Result + LineEnding + 'Uses: ' + JoinCommaStrings(UnitRes.UsesUnits);
+    Result := Result + LineEnding + 'Uses: ' + JoinCommaSeparated(UnitRes.UsesUnits);
 
   if UnitRes.InterfaceStartLine > 0 then
     Result := Result + LineEnding +

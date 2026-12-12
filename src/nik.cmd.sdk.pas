@@ -312,19 +312,6 @@ begin
   Result.Add('installPath', Pack.InstallPath);
 end;
 
-function JoinCommaSeparated(const Items: TStringArray): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to High(Items) do
-  begin
-    if I > 0 then
-      Result := Result + ', ';
-    Result := Result + Items[I];
-  end;
-end;
-
 function CrossToolsJson(const Tools: TInstalledCrossTools): TJSONObject;
 begin
   Result := TJSONObject.Create;

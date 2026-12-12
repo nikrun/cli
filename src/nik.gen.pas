@@ -63,15 +63,6 @@ const
   // The fpcres inputs of the last compile of windows.res, one per line
   WINDOWS_INPUTS_FILE = 'windows.inputs';
 
-procedure AppendStr(var AList: TStringArray; const AValue: string);
-var
-  N: Integer;
-begin
-  N := Length(AList);
-  SetLength(AList, N + 1);
-  AList[N] := AValue;
-end;
-
 function JoinStrings(const AList: TStringArray): string;
 var
   I: Integer;
@@ -204,7 +195,7 @@ begin
       Continue;
     Candidate := ResolveRelativePath(ExtractFileDir(ARcPath), Token);
     if FileExists(Candidate) and not DirectoryExists(Candidate) then
-      AppendStr(AFiles, Candidate);
+      AppendString(AFiles, Candidate);
   end;
 end;
 
@@ -266,7 +257,7 @@ begin
     IconDst := JoinPath(AGenDir, WINRES_ICON_FILE);
     if CopyFileIfChanged(IconSrc, IconDst) then
       Rewritten := True;
-    AppendStr(Dependencies, IconDst);
+    AppendString(Dependencies, IconDst);
   end;
 
   // Without an own manifest a program gets the default one, unless an extra resource may bring its own
@@ -291,21 +282,21 @@ begin
     end
     else if WriteTextIfChanged(ManifestDst, BuildWindowsManifestXml(Win)) then
       Rewritten := True;
-    AppendStr(Dependencies, ManifestDst);
+    AppendString(Dependencies, ManifestDst);
   end;
 
   if WriteTextIfChanged(RcPath, BuildWindowsRcSource(AManifest, AVersionText, HasIcon, HasManifest)) then
     Rewritten := True;
-  AppendStr(Dependencies, RcPath);
-  AppendStr(Inputs, WINDOWS_RC_FILE);
+  AppendString(Dependencies, RcPath);
+  AppendString(Inputs, WINDOWS_RC_FILE);
 
   for I := 0 to High(Win.Resources) do
   begin
     Extra := ResolveRelativePath(AManifest.ProjectDir, Win.Resources[I]);
     if not FileExists(Extra) then
       raise ENikError.CreateFmt('%s: windows.resources file not found: %s', [AManifest.ManifestPath, Extra]);
-    AppendStr(Inputs, Extra);
-    AppendStr(Dependencies, Extra);
+    AppendString(Inputs, Extra);
+    AppendString(Dependencies, Extra);
     if SameText(ExtractFileExt(Extra), '.rc') then
       AppendRcReferencedFiles(Extra, Dependencies);
   end;
@@ -352,7 +343,7 @@ begin
   if not Result then
     Exit;
   Inputs := nil;
-  AppendStr(Inputs, RcName);
+  AppendString(Inputs, RcName);
   if Assigned(Compile) then
     Compile(FpcresPath(Sdk), Dir, Inputs, ResName)
   else
@@ -439,9 +430,9 @@ begin
     Exit(True);
 
   Dirs := nil;
-  AppendStr(Dirs, ExtractFileDir(EntryPath));
+  AppendString(Dirs, ExtractFileDir(EntryPath));
   for I := 0 to High(AManifest.UnitPaths) do
-    AppendStr(Dirs, ResolveRelativePath(AManifest.ProjectDir, AManifest.UnitPaths[I]));
+    AppendString(Dirs, ResolveRelativePath(AManifest.ProjectDir, AManifest.UnitPaths[I]));
 
   for I := 0 to High(Dirs) do
   begin
@@ -495,9 +486,9 @@ begin
       Result.UnitChanged := True;
     VersionWarning := WindowsVersionWarning(AManifest.Windows, VersionText);
     if VersionWarning <> '' then
-      AppendStr(Result.Warnings, VersionWarning);
+      AppendString(Result.Warnings, VersionWarning);
     if (Trim(AManifest.Entry) <> '') and (not ProjectUsesNikManifest(AManifest)) then
-      AppendStr(Result.Warnings, Format(
+      AppendString(Result.Warnings, Format(
         'windows section is set, but no source of this project uses the unit ''%s'': the Windows resource is only linked when a unit named %s is used (add ''uses %s;'' to the program).',
         [NIKMANIFEST_UNIT_NAME, NIKMANIFEST_UNIT_NAME, NIKMANIFEST_UNIT_NAME]));
   end;

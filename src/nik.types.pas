@@ -23,6 +23,15 @@ type
 
 { Appends Value to Items unless it is empty or already there (compared with or without case). }
 procedure AppendUniqueString(var Items: TStringArray; const Value: string; IgnoreCase: Boolean);
+{ Appends Value to Items, also when it is empty or already there. }
+procedure AppendString(var Items: TStringArray; const Value: string);
+
+{ True when Text begins (ends) with Prefix (Suffix), ASCII letters compared without case. }
+function StartsWithIgnoreCase(const Text, Prefix: string): Boolean;
+function EndsWithIgnoreCase(const Text, Suffix: string): Boolean;
+
+{ The items joined with ', '. }
+function JoinCommaSeparated(const Items: array of string): string;
 
 implementation
 
@@ -59,6 +68,39 @@ begin
     FExitCode := AExitCode
   else
     FExitCode := 1;
+end;
+
+procedure AppendString(var Items: TStringArray; const Value: string);
+var
+  N: Integer;
+begin
+  N := Length(Items);
+  SetLength(Items, N + 1);
+  Items[N] := Value;
+end;
+
+function StartsWithIgnoreCase(const Text, Prefix: string): Boolean;
+begin
+  Result := (Length(Text) >= Length(Prefix)) and SameText(Copy(Text, 1, Length(Prefix)), Prefix);
+end;
+
+function EndsWithIgnoreCase(const Text, Suffix: string): Boolean;
+begin
+  Result := (Length(Text) >= Length(Suffix)) and
+    SameText(Copy(Text, Length(Text) - Length(Suffix) + 1, Length(Suffix)), Suffix);
+end;
+
+function JoinCommaSeparated(const Items: array of string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Items) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + Items[I];
+  end;
 end;
 
 end.

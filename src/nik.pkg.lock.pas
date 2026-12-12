@@ -40,32 +40,6 @@ uses
   {$IFDEF WINDOWS}Windows,{$ELSE}BaseUnix,{$ENDIF}
   nik.paths, nik.fs, nik.sha256, nik.yaml, nik.git;
 
-function CompareAscii(const A, B: string): Integer;
-var
-  I, MinLen: Integer;
-begin
-  if Length(A) < Length(B) then
-    MinLen := Length(A)
-  else
-    MinLen := Length(B);
-
-  for I := 1 to MinLen do
-    if Byte(A[I]) <> Byte(B[I]) then
-    begin
-      if Byte(A[I]) < Byte(B[I]) then
-        Exit(-1)
-      else
-        Exit(1);
-    end;
-
-  if Length(A) < Length(B) then
-    Result := -1
-  else if Length(A) > Length(B) then
-    Result := 1
-  else
-    Result := 0;
-end;
-
 function TryParseWindowsReparseTarget(Data: Pointer; DataSize: LongWord; out Target: string): Boolean;
 const
   IO_REPARSE_TAG_MOUNT_POINT = $A0000003;
@@ -237,7 +211,7 @@ var
 begin
   for I := 0 to High(AEntries) - 1 do
     for J := I + 1 to High(AEntries) do
-      if CompareAscii(AEntries[J].RelSlashPath, AEntries[I].RelSlashPath) < 0 then
+      if CompareStr(AEntries[J].RelSlashPath, AEntries[I].RelSlashPath) < 0 then
       begin
         Tmp := AEntries[I];
         AEntries[I] := AEntries[J];
@@ -488,27 +462,27 @@ end;
 // so the order uses every field and does not depend on the order the entries were found in.
 function CompareLockedPackages(const A, B: TLockedPackage): Integer;
 begin
-  Result := CompareAscii(A.Id, B.Id);
+  Result := CompareStr(A.Id, B.Id);
   if Result = 0 then
     Result := Ord(A.Kind) - Ord(B.Kind);
   if Result = 0 then
-    Result := CompareAscii(A.Version, B.Version);
+    Result := CompareStr(A.Version, B.Version);
   if Result = 0 then
-    Result := CompareAscii(A.Branch, B.Branch);
+    Result := CompareStr(A.Branch, B.Branch);
   if Result = 0 then
-    Result := CompareAscii(A.Tag, B.Tag);
+    Result := CompareStr(A.Tag, B.Tag);
   if Result = 0 then
-    Result := CompareAscii(A.Rev, B.Rev);
+    Result := CompareStr(A.Rev, B.Rev);
   if Result = 0 then
-    Result := CompareAscii(A.Sha256, B.Sha256);
+    Result := CompareStr(A.Sha256, B.Sha256);
   if Result = 0 then
-    Result := CompareAscii(A.Integrity, B.Integrity);
+    Result := CompareStr(A.Integrity, B.Integrity);
   if Result = 0 then
-    Result := CompareAscii(A.Url, B.Url);
+    Result := CompareStr(A.Url, B.Url);
   if Result = 0 then
-    Result := CompareAscii(A.Path, B.Path);
+    Result := CompareStr(A.Path, B.Path);
   if Result = 0 then
-    Result := CompareAscii(A.Subpath, B.Subpath);
+    Result := CompareStr(A.Subpath, B.Subpath);
 end;
 
 procedure SortLockedPackages(var APackages: TLockedPackageArray);

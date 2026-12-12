@@ -216,15 +216,6 @@ uses
   Classes, StrUtils, nik.term, nik.cli, nik.paths, nik.host, nik.platform, nik.cross, nik.manifest.io, nik.manifest.kind,
   nik.manifest.resolve, nik.compiler.types, nik.build.pipeline;
 
-procedure AppendStr(var Items: TStringArray; const Value: string);
-var
-  N: Integer;
-begin
-  N := Length(Items);
-  SetLength(Items, N + 1);
-  Items[N] := Value;
-end;
-
 function FormatWarning(const Warning: TTestWarning): string;
 begin
   if Warning.Line > 0 then
@@ -1012,7 +1003,7 @@ var
 begin
   FFilters := nil;
   for I := 0 to High(Context.Args) do
-    AppendStr(FFilters, Context.Args[I]);
+    AppendString(FFilters, Context.Args[I]);
   TimeoutSeconds := 0;
   if Context.FlagIsSet('timeout') then
   begin
@@ -1067,7 +1058,7 @@ begin
     begin
       SetLength(Selected, Length(Selected) + 1);
       Selected[High(Selected)] := AllItems[K];
-      AppendStr(FSelectedIds, AllItems[K].Id);
+      AppendString(FSelectedIds, AllItems[K].Id);
     end;
   State.Selected := Selected;
 end;

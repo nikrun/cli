@@ -61,12 +61,6 @@ uses
   nik.git, nik.git.host, nik.git.host.github, nik.git.host.gitlab, nik.git.host.gitea,
   nik.git.repository.cli;
 
-function StartsWithCI(const Text, Prefix: string): Boolean;
-begin
-  Result := (Length(Text) >= Length(Prefix)) and
-            SameText(Copy(Text, 1, Length(Prefix)), Prefix);
-end;
-
 { TGitRepoInspection }
 
 procedure TGitRepoInspection.UpsertRef(const Sha, RefName: string; Peeled: Boolean);
@@ -93,8 +87,8 @@ begin
     if Refs[I].RefName = CleanRef then
       Exit;
 
-  TagFlag := StartsWithCI(CleanRef, 'refs/tags/');
-  BranchFlag := StartsWithCI(CleanRef, 'refs/heads/');
+  TagFlag := StartsWithIgnoreCase(CleanRef, 'refs/tags/');
+  BranchFlag := StartsWithIgnoreCase(CleanRef, 'refs/heads/');
   if TagFlag then
     ShortStr := Copy(CleanRef, Length('refs/tags/') + 1, MaxInt)
   else if BranchFlag then
@@ -251,7 +245,7 @@ var
 begin
   Result := False;
   HttpErr := '';
-  if not (StartsWithCI(NormRepoUrl, 'https://') or StartsWithCI(NormRepoUrl, 'http://')) then
+  if not (StartsWithIgnoreCase(NormRepoUrl, 'https://') or StartsWithIgnoreCase(NormRepoUrl, 'http://')) then
     Exit;
 
   try
@@ -338,7 +332,7 @@ begin
       LeftPart := Trim(Copy(Line, 1, TabPos - 1));
       RightPart := Trim(Copy(Line, TabPos + 1, MaxInt));
 
-      if StartsWithCI(LeftPart, 'ref: refs/heads/') and (RightPart = 'HEAD') then
+      if StartsWithIgnoreCase(LeftPart, 'ref: refs/heads/') and (RightPart = 'HEAD') then
       begin
         Info.DefaultBranch := Copy(LeftPart, Length('ref: refs/heads/') + 1, MaxInt);
         Continue;
