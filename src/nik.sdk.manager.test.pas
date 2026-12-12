@@ -56,6 +56,7 @@ type
     procedure TestInstallFromLocalArchiveChecksSidecarHash;
     procedure TestInstallFromIndex;
     procedure TestInstallLeavesTheDownloadOfAnotherProcess;
+    procedure TestInstallClearsTheRestsOfAnAbortedNik;
     procedure TestInstallRejectsInvalidSpecs;
     procedure TestUpdateReplacesOlderBuild;
     procedure TestUninstallKeepsOtherBuilds;
@@ -737,6 +738,29 @@ begin
   AssertFalse('the own download folder is gone',
     FindFirst(JoinPath(GetNikrunCacheDir, 'download-*'), faDirectory, Rec) = 0);
   SysUtils.FindClose(Rec);
+end;
+
+procedure TSdkStoreTests.TestInstallClearsTheRestsOfAnAbortedNik;
+var
+  Zip, Dead, Staging, Download, Live: string;
+  Entry: TRemoteSdkEntry;
+begin
+  // Ctrl+C or a kill during an install left the unpacked SDK and the download behind (hundreds of MB
+  // each time); the next install clears what belongs to processes that no longer run
+  Zip := ZipSdk('remote-331', '3.3.1', 'abcdef12');
+  Entry := IndexEntryFor(Zip, 'remote-331', '3.3.1', 'abcdef12');
+  Dead := IntToStr(EndedProcessId);
+  Staging := JoinPath(GetNikrunSdksDir, '.staging-' + Dead + '-1');
+  Download := JoinPath(GetNikrunCacheDir, 'download-' + Dead + '-1');
+  Live := JoinPath(GetNikrunSdksDir, '.staging-' + IntToStr(GetProcessID) + '-1');
+  EnsureDirExists(Staging);
+  EnsureDirExists(Download);
+  EnsureDirExists(Live);
+  WriteFileTextUtf8(JoinPath(Staging, 'fpc.exe'), 'x');
+  InstallSdk('3.3.1', '', '', FileUrl(WriteIndex([Entry])), False, False, False, True);
+  AssertFalse('the unpacked rest is gone', DirectoryExists(Staging));
+  AssertFalse('the download rest is gone', DirectoryExists(Download));
+  AssertTrue('the folder of a running process stays', DirectoryExists(Live));
 end;
 
 procedure TSdkStoreTests.TestInstallRejectsInvalidSpecs;

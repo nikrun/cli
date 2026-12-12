@@ -109,10 +109,21 @@ function StartErrorCodeFromMessage(const ErrorText: string): Integer;
   original error text, used when there is no code. }
 function StartFailureMessage(const Path: string; Code: Integer; const Detail: string): string;
 
+{ Whether a process with this id runs (also one of another user). }
+function IsProcessRunning(Pid: SizeUInt): Boolean;
+
+{ The owner of a work folder named '<...><Marker><pid>-<...>' (False when the name has no such part). }
+function WorkDirOwnerPid(const Name, Marker: string; out Pid: SizeUInt): Boolean;
+
+{ Deletes the work folders in ParentDir whose name holds Marker and the id of a process that no longer runs:
+  the rests of a nik ended by Ctrl+C or a kill. A folder that cannot be deleted now is tried again next time. }
+procedure DeleteLeftoverWorkDirs(const ParentDir, Marker: string);
+
 implementation
 
 uses
-  {$IFDEF WINDOWS}Windows,{$ENDIF} {$IFDEF UNIX}Classes, UnixType,{$ENDIF} {$IFDEF LINUX}Syscall,{$ENDIF} nik.types;
+  {$IFDEF WINDOWS}Windows,{$ENDIF} {$IFDEF UNIX}Classes, UnixType,{$ENDIF} {$IFDEF LINUX}Syscall,{$ENDIF} nik.types,
+  nik.fs;
 
 const
   ErrorElevationRequired = 740;
@@ -451,6 +462,76 @@ begin
     Result := (Status shr 8) and $FF
   else
     Result := 128 + (Status and $7F);
+end;
+
+function IsProcessRunning(Pid: SizeUInt): Boolean;
+{$IFDEF WINDOWS}
+var
+  Handle: THandle;
+begin
+  Handle := OpenProcess(SYNCHRONIZE, False, DWORD(Pid));
+  if Handle = 0 then
+    // A process of another user cannot be opened, but it runs
+    Exit(GetLastError = ERROR_ACCESS_DENIED);
+  try
+    Result := WaitForSingleObject(Handle, 0) = WAIT_TIMEOUT;
+  finally
+    CloseHandle(Handle);
+  end;
+end;
+{$ELSE}
+begin
+  Result := (fpKill(TPid(Pid), 0) = 0) or (fpgeterrno = ESysEPERM);
+end;
+{$ENDIF}
+
+function WorkDirOwnerPid(const Name, Marker: string; out Pid: SizeUInt): Boolean;
+var
+  Start, Stop: Integer;
+  Value: QWord;
+begin
+  Pid := 0;
+  Start := Pos(Marker, Name);
+  if (Marker = '') or (Start = 0) then
+    Exit(False);
+  Inc(Start, Length(Marker));
+  Stop := Start;
+  while (Stop <= Length(Name)) and (Name[Stop] in ['0'..'9']) do
+    Inc(Stop);
+  Result := (Stop > Start) and (Stop <= Length(Name)) and (Name[Stop] = '-') and
+    TryStrToQWord(Copy(Name, Start, Stop - Start), Value) and (Value <= High(SizeUInt));
+  if Result then
+    Pid := SizeUInt(Value);
+end;
+
+procedure DeleteLeftoverWorkDirs(const ParentDir, Marker: string);
+var
+  Rec: TSearchRec;
+  Names: TStringArray;
+  Pid: SizeUInt;
+  I: Integer;
+begin
+  Names := nil;
+  if FindFirst(IncludeTrailingPathDelimiter(ParentDir) + AllFilesMask, faDirectory, Rec) = 0 then
+  try
+    repeat
+      if ((Rec.Attr and faDirectory) <> 0) and WorkDirOwnerPid(Rec.Name, Marker, Pid) and
+         (Pid <> GetProcessID) and (not IsProcessRunning(Pid)) then
+      begin
+        SetLength(Names, Length(Names) + 1);
+        Names[High(Names)] := Rec.Name;
+      end;
+    until FindNext(Rec) <> 0;
+  finally
+    SysUtils.FindClose(Rec);
+  end;
+  for I := 0 to High(Names) do
+    try
+      DeleteDirectoryRecursive(IncludeTrailingPathDelimiter(ParentDir) + Names[I]);
+    except
+      // A file still held (a virus scanner, an open shell) keeps the rest until the next try
+      on Exception do;
+    end;
 end;
 
 function ProcessExitCode(Proc: TProcess): Integer;

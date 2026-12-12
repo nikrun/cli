@@ -91,7 +91,7 @@ function UninstallSdk(const Version: string; const Target: string = ''): TSdkUni
 implementation
 
 uses
-  nik.platform, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.archive, nik.sdk.config;
+  nik.platform, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.archive, nik.sdk.config, nik.process;
 
 const
   // Suffix of an SDK directory moved aside by an update ('<sdkId>.old-<pid>-<tick>').
@@ -627,6 +627,14 @@ end;
 
 // Puts ANewDir at ADestDir. An existing ADestDir is moved aside first and removed only after the
 // new directory is in place, so a failing move (antivirus lock, full disk) leaves the old SDK intact.
+{ Unpacked SDKs, SDKs moved aside and downloads of nik processes that ended without clearing them up. }
+procedure DeleteLeftoversOfEndedInstalls;
+begin
+  DeleteLeftoverWorkDirs(GetNikrunSdksDir, '.staging-');
+  DeleteLeftoverWorkDirs(GetNikrunSdksDir, SDK_REPLACED_DIR_MARKER);
+  DeleteLeftoverWorkDirs(GetNikrunCacheDir, 'download-');
+end;
+
 procedure SwapInSdkDirectory(const ANewDir, ADestDir: string);
 var
   OldDir: string;
@@ -651,7 +659,7 @@ begin
   try
     DeleteDirectoryRecursive(OldDir);
   except
-    // The new SDK is installed; a leftover '.old-' directory is harmless (never listed).
+    // The new SDK is installed; a leftover '.old-' directory is never listed and the next install clears it.
     on E: Exception do ;
   end;
 end;
@@ -694,6 +702,7 @@ begin
   end;
 
   EnsureDirExists(GetNikrunSdksDir);
+  DeleteLeftoversOfEndedInstalls;
   StagingDir := JoinPath(GetNikrunSdksDir, Format('.staging-%d-%d', [GetProcessID, GetTickCount64]));
   if DirectoryExists(StagingDir) then
     DeleteDirectoryRecursive(StagingDir);
@@ -787,6 +796,7 @@ begin
         LogInfo(Format('Replacing the damaged SDK installation at %s.', [DestDir]));
     end;
 
+    DeleteLeftoversOfEndedInstalls;
     StagingDir := JoinPath(GetNikrunSdksDir, Format('.staging-%d-%d', [GetProcessID, GetTickCount64]));
     if DirectoryExists(StagingDir) then
       DeleteDirectoryRecursive(StagingDir);
@@ -851,6 +861,7 @@ begin
   ValidateRemoteSdkEntryForInstall(AEntry, ASkipVerify);
 
   // A folder of this process: another nik downloading the same SDK at the same time keeps its own files
+  DeleteLeftoversOfEndedInstalls;
   DownloadDir := JoinPath(GetNikrunCacheDir, Format('download-%d-%d', [GetProcessID, GetTickCount64]));
   EnsureDirExists(DownloadDir);
   DownloadedZip := JoinPath(DownloadDir, AEntry.FileName);

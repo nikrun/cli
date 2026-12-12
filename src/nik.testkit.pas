@@ -13,6 +13,9 @@ uses
   parallel test runs never share a directory. }
 function UniqueTempDir(const Prefix: string): string;
 
+{ Id of a child process that has already ended, as a work folder of an aborted nik names it. }
+function EndedProcessId: SizeUInt;
+
 { file:// URL of a local directory or file, in the form nik.yaml accepts (file:///c:/... on Windows). }
 function FileUrl(const Path: string): string;
 
@@ -93,6 +96,28 @@ begin
   // '{xxxxxxxx-...}' without the braces
   Text := Copy(Text, 2, Length(Text) - 2);
   Result := IncludeTrailingPathDelimiter(GetTempDir(False)) + Prefix + '-' + Text;
+end;
+
+function EndedProcessId: SizeUInt;
+var
+  Proc: TProcess;
+begin
+  Proc := TProcess.Create(nil);
+  try
+    {$IFDEF WINDOWS}
+    Proc.Executable := GetEnvironmentVariable('ComSpec');
+    Proc.Parameters.Add('/c');
+    {$ELSE}
+    Proc.Executable := '/bin/sh';
+    Proc.Parameters.Add('-c');
+    {$ENDIF}
+    Proc.Parameters.Add('exit 0');
+    Proc.Options := [poNoConsole, poWaitOnExit];
+    Proc.Execute;
+    Result := Proc.ProcessID;
+  finally
+    Proc.Free;
+  end;
 end;
 
 function FileUrl(const Path: string): string;

@@ -37,16 +37,20 @@ implementation
 
 uses
   fpjson, jsonparser,
-  nik.paths, nik.process.runner, nik.fs, nik.http, nik.sha256, nik.archive, nik.pkg.lock;
+  nik.paths, nik.process, nik.process.runner, nik.fs, nik.http, nik.sha256, nik.archive, nik.pkg.lock;
 
 var
   GStagingSeq: QWord = 0;
 
 function NextStagingDir(const APrefix: string): string;
 begin
+  // The rests of nik processes ended by Ctrl+C or a kill go once per process
+  if GStagingSeq = 0 then
+    DeleteLeftoverWorkDirs(GetNikrunPkgCacheDir, '.staging-');
   Inc(GStagingSeq);
+  // The process id right after the marker, as DeleteLeftoverWorkDirs reads it
   Result := JoinPath(GetNikrunPkgCacheDir,
-    Format('.staging-%s-%d-%d-%d', [APrefix, GetProcessID, GetTickCount64, GStagingSeq]));
+    Format('.staging-%d-%d-%d-%s', [GetProcessID, GetTickCount64, GStagingSeq, APrefix]));
   if DirectoryExists(Result) then
     DeleteDirectoryRecursive(Result);
   EnsureDirExists(Result);

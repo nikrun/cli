@@ -56,7 +56,17 @@ type
     procedure TestStartedProcessGetsTheSignalMaskBack;
   end;
 
+  TLeftoverWorkDirTests = class(TTestCase)
+  published
+    procedure TestRunningAndEndedProcesses;
+    procedure TestOwnerFromTheName;
+    procedure TestOnlyFoldersOfEndedProcessesGo;
+  end;
+
 implementation
+
+uses
+  nik.fs, nik.testkit;
 
 type
   TQuoteCase = record
@@ -671,7 +681,49 @@ begin
 end;
 {$ENDIF}
 
+procedure TLeftoverWorkDirTests.TestRunningAndEndedProcesses;
+begin
+  AssertTrue('this process runs', IsProcessRunning(GetProcessID));
+  AssertFalse('an ended child does not', IsProcessRunning(EndedProcessId));
+end;
+
+procedure TLeftoverWorkDirTests.TestOwnerFromTheName;
+var
+  Pid: SizeUInt;
+begin
+  AssertTrue(WorkDirOwnerPid('.staging-1234-99', '.staging-', Pid));
+  AssertEquals(1234, Pid);
+  AssertTrue('the marker inside the name', WorkDirOwnerPid('my-sdk.old-77-5', '.old-', Pid));
+  AssertEquals(77, Pid);
+  AssertFalse('no dash after the id', WorkDirOwnerPid('.staging-1234', '.staging-', Pid));
+  AssertFalse('no id', WorkDirOwnerPid('.staging--1', '.staging-', Pid));
+  AssertFalse('no marker', WorkDirOwnerPid('download', 'download-', Pid));
+  AssertFalse('letters instead of the id', WorkDirOwnerPid('download-abc-1', 'download-', Pid));
+end;
+
+procedure TLeftoverWorkDirTests.TestOnlyFoldersOfEndedProcessesGo;
+var
+  Root, Dead: string;
+begin
+  Root := UniqueTempDir('nik-unit-leftovers');
+  try
+    Dead := IntToStr(EndedProcessId);
+    EnsureDirExists(Root + PathDelim + 'download-' + Dead + '-1' + PathDelim + 'inner');
+    EnsureDirExists(Root + PathDelim + 'download-' + IntToStr(GetProcessID) + '-1');
+    EnsureDirExists(Root + PathDelim + 'units');
+    WriteFileTextUtf8(Root + PathDelim + 'download-' + Dead + '-2', 'a file, no folder');
+    DeleteLeftoverWorkDirs(Root, 'download-');
+    AssertFalse('the folder of the ended process', DirectoryExists(Root + PathDelim + 'download-' + Dead + '-1'));
+    AssertTrue('the own folder', DirectoryExists(Root + PathDelim + 'download-' + IntToStr(GetProcessID) + '-1'));
+    AssertTrue('another folder', DirectoryExists(Root + PathDelim + 'units'));
+    AssertTrue('a file', FileExists(Root + PathDelim + 'download-' + Dead + '-2'));
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
 initialization
+  RegisterTest(TLeftoverWorkDirTests);
   RegisterTest(TProcessExitCodeTests);
   RegisterTest(TChildProcessGuardTests);
   RegisterTest(TProcessStartTests);
