@@ -79,12 +79,6 @@ uses
   nik.paths, nik.fs, nik.log, nik.sha256, nik.pkg.types, nik.git.repository, nik.fetch.cache, nik.fetch.git,
   nik.sdk.manager, nik.source.url;
 
-function IsPascalSourceExt(const AExt: string): Boolean;
-begin
-  Result := SameText(AExt, '.pas') or SameText(AExt, '.pp') or
-            SameText(AExt, '.lpr') or SameText(AExt, '.dpr');
-end;
-
 function ClassifySource(const ASource: string): TSourceKind;
 var
   S, Ext: string;
@@ -104,7 +98,7 @@ begin
     Ext := ExtractFileExt(S);
     if SameText(Ext, '.yaml') or SameText(Ext, '.yml') then
       Exit(skProject);
-    if IsPascalSourceExt(Ext) then
+    if IsPascalSourceFile(S) then
       Exit(skFile);
     raise ENikError.CreateFmt(
       'Cannot use ''%s'' as a source: expected a directory, nik.yaml, a Pascal file (.pas, .pp, .lpr, .dpr) or an https:// URL.', [S]);
@@ -518,7 +512,7 @@ begin
 
   if IsFile then
   begin
-    if not IsPascalSourceExt(ExtractFileExt(FullPath)) then
+    if not IsPascalSourceFile(FullPath) then
       raise ENikError.CreateFmt('''%s'' is not a Pascal source file (.pas, .pp, .lpr, .dpr).', [SubPath]);
     Result.DefaultOutputName := SanitizeProgramName(ChangeFileExt(ExtractFileName(FullPath), ''));
     What := SubPath;

@@ -16,6 +16,7 @@ type
     procedure TearDown; override;
   published
     procedure TestNoManifest;
+    procedure TestPascalSourceFiles;
     procedure TestYmlOnly;
     procedure TestYamlWinsOverYml;
     procedure TestSearchUpwardsStopsBelowTheHomeDirectory;
@@ -299,6 +300,20 @@ begin
   AssertTrue('the SDK index cache lives below the nikrun home',
     Pos(ExpandFileName(Home), GetNikrunSdkIndexCacheFile) = 1);
   AssertFalse('nothing is created', DirectoryExists(Home));
+end;
+
+procedure TManifestInDirTests.TestPascalSourceFiles;
+begin
+  AssertTrue(IsPascalSourceFile('a/b.pas'));
+  AssertTrue(IsPascalSourceFile('B.PP'));
+  AssertTrue(IsPascalSourceFile('app.lpr'));
+  AssertTrue(IsPascalSourceFile('app.dpr'));
+  AssertFalse(IsPascalSourceFile('defs.inc'));
+  AssertFalse(IsPascalSourceFile('nik.yaml'));
+  AssertFalse(IsPascalSourceFile('a.p'));
+  AssertTrue(IsPascalSourceOrIncludeFile('defs.INC'));
+  AssertTrue(IsPascalSourceOrIncludeFile('a.pas'));
+  AssertFalse(IsPascalSourceOrIncludeFile('a.lfm'));
 end;
 
 initialization

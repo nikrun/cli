@@ -1230,11 +1230,8 @@ begin
 end;
 
 function TNikPascalLspServer.IsPascalDocFilePath(const AFilePath: string): Boolean;
-var
-  Ext: string;
 begin
-  Ext := LowerCase(ExtractFileExt(AFilePath));
-  Result := (Ext = '.pas') or (Ext = '.pp') or (Ext = '.dpr') or (Ext = '.lpr') or (Ext = '.inc');
+  Result := IsPascalSourceOrIncludeFile(AFilePath);
 end;
 
 procedure TNikPascalLspServer.PublishManifestDiagnostics(const Uri: string; const Diags: TLspDiagnosticArray);

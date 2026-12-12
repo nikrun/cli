@@ -199,22 +199,6 @@ begin
       Result[I] := '/';
 end;
 
-function IsPascalOrIncludeExt(const AFilePath: string): Boolean;
-var
-  Ext: string;
-begin
-  Ext := LowerCase(ExtractFileExt(AFilePath));
-  Result := (Ext = '.pas') or (Ext = '.pp') or (Ext = '.dpr') or (Ext = '.lpr') or (Ext = '.inc');
-end;
-
-function IsCompilableMainOrUnitExt(const AFilePath: string): Boolean;
-var
-  Ext: string;
-begin
-  Ext := LowerCase(ExtractFileExt(AFilePath));
-  Result := (Ext = '.pas') or (Ext = '.pp') or (Ext = '.dpr') or (Ext = '.lpr');
-end;
-
 function Fnv1aHex32(const AText: string): string;
 var
   H: Cardinal;
@@ -398,7 +382,7 @@ begin
     for I := 0 to ADocStore.Count - 1 do
     begin
       Doc := ADocStore[I];
-      if (Doc = nil) or (Trim(Doc.FilePath) = '') or (not IsPascalOrIncludeExt(Doc.FilePath)) then
+      if (Doc = nil) or (Trim(Doc.FilePath) = '') or (not IsPascalSourceOrIncludeFile(Doc.FilePath)) then
         Continue;
 
       OrigPath := ExpandFileName(NormalizeNativeSeparators(Doc.FilePath));
@@ -1147,7 +1131,7 @@ begin
     ActiveOrigPath := ExpandFileName(NormalizeNativeSeparators(AActiveFilePath));
 
   // 1. Prefer checking the active compilable Pascal unit/program (using its live overlay buffer if open)
-  if (ActiveOrigPath <> '') and IsCompilableMainOrUnitExt(ActiveOrigPath) then
+  if (ActiveOrigPath <> '') and IsPascalSourceFile(ActiveOrigPath) then
   begin
     TargetFile := OverlayCopyOrFile(ActiveOrigPath, OverlayEntries);
     if TargetFile <> '' then

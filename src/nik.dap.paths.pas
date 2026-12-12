@@ -54,15 +54,6 @@ uses
   nik.paths, nik.host, nik.compiler.types,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project;
 
-function IsIndexedPascalExt(const FileName: string): Boolean;
-var
-  Ext: string;
-begin
-  Ext := LowerCase(ExtractFileExt(FileName));
-  Result := (Ext = '.pas') or (Ext = '.pp') or (Ext = '.lpr') or
-    (Ext = '.dpr') or (Ext = '.inc');
-end;
-
 { TNikDapPathResolver }
 
 constructor TNikDapPathResolver.Create;
@@ -234,7 +225,7 @@ begin
     begin
       try
         repeat
-          if IsIndexedPascalExt(SR.Name) then
+          if IsPascalSourceOrIncludeFile(SR.Name) then
           begin
             N := Length(FIndexedFiles);
             SetLength(FIndexedFiles, N + 1);

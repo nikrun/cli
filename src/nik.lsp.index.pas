@@ -2869,7 +2869,7 @@ const
 var
   I, EagerCount: Integer;
   SR: TSearchRec;
-  CleanDir, Ext: string;
+  CleanDir: string;
 begin
   EagerCount := 0;
   for I := Low(AProjectUnitDirs) to High(AProjectUnitDirs) do
@@ -2885,8 +2885,7 @@ begin
         repeat
           if (SR.Attr and faDirectory) <> 0 then
             Continue;
-          Ext := LowerCase(ExtractFileExt(SR.Name));
-          if (Ext = '.pas') or (Ext = '.pp') or (Ext = '.lpr') or (Ext = '.dpr') then
+          if IsPascalSourceFile(SR.Name) then
           begin
             RefreshDiskFile(CleanDir + SR.Name);
             Inc(EagerCount);

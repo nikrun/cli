@@ -58,6 +58,11 @@ function IsSafePathSegment(const AName: string): Boolean;
 { True for a relative path that stays below its base directory: not rooted, no drive,
   no '..' segment. Both '/' and '\' count as separators. }
 function IsSafeRelativePath(const APath: string): Boolean;
+{ True for a Pascal source file by its extension: .pas, .pp, .lpr or .dpr, in any case. }
+function IsPascalSourceFile(const Path: string): Boolean;
+{ True for a Pascal source file or an include file (.inc), the files the language server and the
+  debugger open. }
+function IsPascalSourceOrIncludeFile(const Path: string): Boolean;
 
 implementation
 
@@ -407,6 +412,19 @@ end;
 function GetNikrunTemplateFile: string;
 begin
   Result := JoinPath(GetNikrunHomeDir, 'template.yaml');
+end;
+
+function IsPascalSourceFile(const Path: string): Boolean;
+var
+  Ext: string;
+begin
+  Ext := LowerCase(ExtractFileExt(Path));
+  Result := (Ext = '.pas') or (Ext = '.pp') or (Ext = '.lpr') or (Ext = '.dpr');
+end;
+
+function IsPascalSourceOrIncludeFile(const Path: string): Boolean;
+begin
+  Result := IsPascalSourceFile(Path) or SameText(ExtractFileExt(Path), '.inc');
 end;
 
 end.

@@ -1217,14 +1217,6 @@ begin
   Result := False;
 end;
 
-function HasPascalEntryExtension(const AFileName: string): Boolean;
-var
-  Ext: string;
-begin
-  Ext := LowerCase(ExtractFileExt(AFileName));
-  Result := (Ext = '.pas') or (Ext = '.pp') or (Ext = '.lpr') or (Ext = '.dpr');
-end;
-
 procedure BuildRelativePathCompletions(const AManifestPath: string; const ACtx: TYamlCursorContext;
   AIncludePascalFiles, AIncludeArchives, ARequireDotPrefix: Boolean;
   const AFileExts: array of string; var AList: TLspCompletionList);
@@ -1312,7 +1304,7 @@ begin
             begin
               try
                 repeat
-                  if ((SubRec.Attr and faDirectory) = 0) and HasPascalEntryExtension(SubRec.Name) then
+                  if ((SubRec.Attr and faDirectory) = 0) and IsPascalSourceFile(SubRec.Name) then
                   begin
                     SubEntryPath := Rec.Name + '/' + SubRec.Name;
                     AddPathItem(SubEntryPath, lcikFile, 'Pascal entry source', '00');
@@ -1340,7 +1332,7 @@ begin
         end
         else
         begin
-          if AIncludePascalFiles and HasPascalEntryExtension(Rec.Name) then
+          if AIncludePascalFiles and IsPascalSourceFile(Rec.Name) then
             AddPathItem(DirPrefixSlash + Rec.Name, lcikFile, 'Pascal entry source', '01')
           else if AIncludeArchives and IsSupportedArchivePath(Rec.Name) then
           begin
