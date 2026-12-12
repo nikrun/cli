@@ -42,7 +42,7 @@ implementation
 
 uses
   {$IFDEF WINDOWS}Windows,{$ENDIF}{$IFDEF UNIX}BaseUnix,{$ENDIF}
-  nik.types, nik.paths, nik.fs;
+  nik.types, nik.paths, nik.fs, nik.cli;
 
 { TServerLogFile }
 
@@ -88,17 +88,13 @@ end;
 { TProtocolServerCommand }
 
 constructor TProtocolServerCommand.Create(const CommandName, CommandSummary, Protocol, LogText: string);
-var
-  Flag: TFlagSpec;
 begin
   inherited Create(CommandName, CommandSummary);
   Group := 'Integration commands';
   AddFlag(BoolFlag('stdio', #0, 'Communicate over standard input/output (default)'));
   AddFlag(IntegerFlag('socket', #0, 'port', 'Listen for a single ' + Protocol + ' client on 127.0.0.1:<port>'));
-  Flag := StringFlag('profile', 'p', 'name', 'Resolve nik.yaml using the named profile');
-  Flag.Default := 'debug';
-  AddFlag(Flag);
-  AddFlag(StringFlag('manifest', 'm', 'path', 'Explicit path to nik.yaml or the project directory'));
+  AddFlag(ProfileFlag('Resolve nik.yaml using the named profile'));
+  AddFlag(ManifestFlag);
   AddFlag(StringFlag('log-file', #0, 'path', LogText));
 end;
 

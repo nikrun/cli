@@ -15,6 +15,8 @@ const
 function JsonFlag: TFlagSpec;
 { The --manifest/-m flag shared by commands working on a project. }
 function ManifestFlag: TFlagSpec;
+{ --profile (-p) with the default profile and the given help text. }
+function ProfileFlag(const Description: string): TFlagSpec;
 
 type
   { The options of nik itself, valid for every command. }
@@ -89,6 +91,12 @@ end;
 function ManifestFlag: TFlagSpec;
 begin
   Result := StringFlag('manifest', 'm', 'path', 'Path to nik.yaml or the project directory');
+end;
+
+function ProfileFlag(const Description: string): TFlagSpec;
+begin
+  Result := StringFlag('profile', 'p', 'name', Description);
+  Result.Default := DefaultProfileName;
 end;
 
 function ParseGlobalOptions(const CommandLine: array of string): TGlobalOptions;

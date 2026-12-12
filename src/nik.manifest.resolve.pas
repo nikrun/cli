@@ -271,7 +271,7 @@ var
 begin
   EffProfile := Trim(AProfileName);
   if EffProfile = '' then
-    EffProfile := 'debug';
+    EffProfile := DefaultProfileName;
   AResolvedProfileName := EffProfile;
 
   for I := 0 to High(AManifest.Profiles) do

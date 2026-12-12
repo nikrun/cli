@@ -917,7 +917,7 @@ begin
 
   // Self-verify generated nik.yaml against strict manifest schema + resolver before writing
   Validated := ParseManifestText(YamlText, Project.ManifestPath, Project.ProjectDir);
-  ResolveManifestConfig(Validated, 'debug', GetHostPlatform, False,
+  ResolveManifestConfig(Validated, DefaultProfileName, GetHostPlatform, False,
     ArtifactKindOf(Project.Kind).ProducesBinary);
 
   // Everything is validated: only now touch the file system.

@@ -445,7 +445,7 @@ begin
 
   EffProfile := Trim(ProfileName);
   if EffProfile = '' then
-    EffProfile := 'debug';
+    EffProfile := DefaultProfileName;
 
   Context := Default(TNikWorkspaceContext);
   Ready := False;
@@ -890,7 +890,7 @@ begin
 
   EffProfile := Trim(ProfileName);
   if EffProfile = '' then
-    EffProfile := 'debug';
+    EffProfile := DefaultProfileName;
 
   Env.TargetOs := GetHostOs;
   Env.TargetCpuArch := GetHostCpu;

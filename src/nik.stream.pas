@@ -11,7 +11,7 @@ uses
 const
   JsonStreamFlagDescription = 'Output NDJSON progress events as lines on stdout';
 
-function JsonStreamFlag: TFlagSpec;
+function JsonStreamFlag(const Description: string = JsonStreamFlagDescription): TFlagSpec;
 
 { Computes integer percent 0..100 for known TotalBytes > 0, or -1 when unknown. }
 function ComputeProgressPercent(BytesRead, TotalBytes: Int64): Integer;
@@ -110,9 +110,9 @@ begin
     GActiveStreamSession.HandleProgressDone;
 end;
 
-function JsonStreamFlag: TFlagSpec;
+function JsonStreamFlag(const Description: string = JsonStreamFlagDescription): TFlagSpec;
 begin
-  Result := BoolFlag('json-stream', #0, JsonStreamFlagDescription);
+  Result := BoolFlag('json-stream', #0, Description);
 end;
 
 function ComputeProgressPercent(BytesRead, TotalBytes: Int64): Integer;

@@ -229,7 +229,7 @@ begin
   FManifestOverride := Trim(ManifestOverridePath);
   FDefaultProfile := Trim(DefaultProfileName);
   if FDefaultProfile = '' then
-    FDefaultProfile := 'debug';
+    FDefaultProfile := DefaultProfileName;
   FActiveThreadId := 1;
   FPathResolver := TNikDapPathResolver.Create;
   FOwnedWatchTrees := TObjectList.Create(True);

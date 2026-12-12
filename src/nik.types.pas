@@ -8,6 +8,8 @@ uses
 const
   ENV_NIKRUN_HOME = 'NIKRUN_HOME';
   ENV_SYSROOT     = 'NIKRUN_SYSROOT';
+  { The profile a project is built with when no other is named. }
+  DefaultProfileName = 'debug';
 
 type
   ENikError = class(Exception)

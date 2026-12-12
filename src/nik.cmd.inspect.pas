@@ -229,8 +229,6 @@ end;
 { TManifestCommand }
 
 constructor TManifestCommand.Create;
-var
-  Flag: TFlagSpec;
 begin
   inherited Create('manifest', 'Show the resolved project settings of nik.yaml');
   Description := 'Reads and resolves `nik.yaml` like `nik build` and shows the result: kind and name, ' +
@@ -243,9 +241,7 @@ begin
     'nik inspect manifest --json'#10 +
     'nik inspect manifest --json --profile release --manifest ../app'#10 +
     '```';
-  Flag := StringFlag('profile', 'p', 'name', 'Resolve nik.yaml with the named profile');
-  Flag.Default := 'debug';
-  AddFlag(Flag);
+  AddFlag(ProfileFlag('Resolve nik.yaml with the named profile'));
   AddFlag(BoolFlag('recursive', 'r', 'Find and inspect all nik.yaml manifests under a directory'));
   AddFlag(ManifestFlag);
   AddFlag(JsonFlag);
@@ -544,8 +540,6 @@ end;
 { TOutlineCommand }
 
 constructor TOutlineCommand.Create;
-var
-  Flag: TFlagSpec;
 begin
   inherited Create('outline', 'Show symbols, sections and uses clauses of a Pascal source file');
   Description := 'Parses a Pascal source file using CodeTools and nik.yaml defines without compiling, ' +
@@ -558,9 +552,7 @@ begin
     '```';
   AddArgument('file', 'Pascal source file to inspect (.pas, .pp, .dpr, .lpr, .inc)', True, False);
   AddFlag(BoolFlag('interface-only', #0, 'Include only the unit interface section and interface uses'));
-  Flag := StringFlag('profile', 'p', 'name', 'Resolve nik.yaml with the named profile');
-  Flag.Default := 'debug';
-  AddFlag(Flag);
+  AddFlag(ProfileFlag('Resolve nik.yaml with the named profile'));
   AddFlag(ManifestFlag);
   AddFlag(BoolFlag('test', #0, 'Include the test overlay when resolving nik.yaml'));
   AddFlag(JsonFlag);
@@ -666,8 +658,6 @@ end;
 { TUnitCommand }
 
 constructor TUnitCommand.Create;
-var
-  Flag: TFlagSpec;
 begin
   inherited Create('unit', 'Resolve a Pascal unit and inspect its interface source, uses and symbols');
   Description := 'Resolves a unit name across project unitPaths, dependencies and the pinned Free Pascal SDK ' +
@@ -682,9 +672,7 @@ begin
   AddArgument('unit', 'Pascal unit name (e.g. SysUtils, fpjson, nik.semver)', True, False);
   AddFlag(BoolFlag('outline', #0, 'Include parsed interface symbols in the output'));
   AddFlag(BoolFlag('no-source', #0, 'Omit the interface source code and return metadata only'));
-  Flag := StringFlag('profile', 'p', 'name', 'Resolve nik.yaml with the named profile');
-  Flag.Default := 'debug';
-  AddFlag(Flag);
+  AddFlag(ProfileFlag('Resolve nik.yaml with the named profile'));
   AddFlag(ManifestFlag);
   AddFlag(BoolFlag('test', #0, 'Include test unitPaths and test dependencies when resolving'));
   AddFlag(JsonFlag);
@@ -846,9 +834,7 @@ begin
   Flag.Default := '25';
   AddFlag(Flag);
   AddFlag(BoolFlag('all-sections', #0, 'Include implementation-section symbols in addition to interface symbols'));
-  Flag := StringFlag('profile', 'p', 'name', 'Resolve nik.yaml with the named profile');
-  Flag.Default := 'debug';
-  AddFlag(Flag);
+  AddFlag(ProfileFlag('Resolve nik.yaml with the named profile'));
   AddFlag(ManifestFlag);
   AddFlag(BoolFlag('test', #0, 'Include test unitPaths and test dependencies when searching'));
   AddFlag(JsonFlag);

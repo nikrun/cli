@@ -542,14 +542,10 @@ end;
 { TBuildPipelineCommand }
 
 constructor TBuildPipelineCommand.Create(const CommandName, CommandSummary, QuietText: string);
-var
-  Flag: TFlagSpec;
 begin
   inherited Create(CommandName, CommandSummary);
   AddArgument('source', 'Directory, nik.yaml, Pascal file or URL (default: the current project)', False, False);
-  Flag := StringFlag('profile', 'p', 'name', 'Build with the named profile from nik.yaml');
-  Flag.Default := 'debug';
-  AddFlag(Flag);
+  AddFlag(ProfileFlag('Build with the named profile from nik.yaml'));
   AddFlag(StringFlag('target', #0, 'triplet',
     'Target platform triplet (e.g. x86_64-win64, aarch64-win64, x86_64-linux, aarch64-linux, x86_64-darwin, aarch64-darwin)'));
   AddFlag(StringFlag('sysroot', #0, 'dir',
@@ -616,7 +612,7 @@ begin
   if Opts.ProfileName <> '' then
     TargetOpts.ProfileName := Opts.ProfileName
   else
-    TargetOpts.ProfileName := 'debug';
+    TargetOpts.ProfileName := DefaultProfileName;
 
   TargetOpts.Clean := Opts.Clean;
   TargetOpts.AutoInstallSdk := not TargetOpts.Offline;

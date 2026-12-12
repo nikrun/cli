@@ -144,7 +144,7 @@ begin
   FDefaultManifest := Trim(ManifestOverride);
   FDefaultProfile := Trim(ProfileName);
   if FDefaultProfile = '' then
-    FDefaultProfile := 'debug';
+    FDefaultProfile := DefaultProfileName;
 
   Info.Name := 'nik';
   Info.Version := NIK_VERSION;

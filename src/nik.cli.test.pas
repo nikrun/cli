@@ -5,7 +5,7 @@ unit nik.cli.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, fpjson, jsonparser, nik.types, nik.cli;
+  SysUtils, fpcunit, testregistry, fpjson, jsonparser, Pascaline.Cli.Command, nik.types, nik.cli;
 
 type
   TCliGlobalOptionsTests = class(TTestCase)
@@ -21,6 +21,7 @@ type
     procedure TestJsonStreamIsOnlyDetectedBeforeDoubleDash;
     procedure TestStreamEventsOfAnError;
     procedure TestCommandErrorStreamEventAndTestDetection;
+    procedure TestProfileFlag;
   end;
 
 implementation
@@ -160,6 +161,18 @@ begin
   finally
     Obj.Free;
   end;
+end;
+
+procedure TCliGlobalOptionsTests.TestProfileFlag;
+var
+  Flag: TFlagSpec;
+begin
+  Flag := ProfileFlag('Build with it');
+  AssertEquals('profile', Flag.Name);
+  AssertEquals('p', Flag.Short);
+  AssertEquals(DefaultProfileName, Flag.Default);
+  AssertEquals('debug', DefaultProfileName);
+  AssertEquals('Build with it', Flag.Description);
 end;
 
 initialization

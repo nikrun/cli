@@ -921,8 +921,6 @@ end;
 { TTestCommand }
 
 constructor TTestCommand.Create;
-var
-  Flag: TFlagSpec;
 begin
   inherited Create('test', 'Discover, compile and run fpcunit tests');
   Group := 'Project commands';
@@ -940,9 +938,7 @@ begin
     'nik test --list --json'#10 +
     '```';
   AddArgument('filter', 'Test id, prefix or wildcard pattern (all tests when omitted)', False, True);
-  Flag := StringFlag('profile', 'p', 'name', 'Build with the named profile from nik.yaml');
-  Flag.Default := 'debug';
-  AddFlag(Flag);
+  AddFlag(ProfileFlag('Build with the named profile from nik.yaml'));
   AddFlag(ManifestFlag);
   AddFlag(BoolFlag('list', #0, 'List discovered tests without compiling (static scan)'));
   AddFlag(BoolFlag('no-run', #0, 'Compile the test runner only'));
@@ -955,7 +951,7 @@ begin
     'Stop the test process after this many seconds and report the running test as an error (default: no limit)'));
   AddFlag(BoolFlag('verbose', 'v', 'Show the compiler invocation and full test output'));
   AddFlag(JsonFlag);
-  AddFlag(BoolFlag('json-stream', #0, 'Output NDJSON events while the tests run (IDE integration)'));
+  AddFlag(JsonStreamFlag('Output NDJSON events while the tests run (IDE integration)'));
 end;
 
 function TTestCommand.CreateReporter(Context: TCommandContext): TReporter;
@@ -999,8 +995,7 @@ begin
         [Context.FlagString('timeout')]), 2);
   end;
 
-  if Context.FlagBool('json') and Context.FlagBool('json-stream') then
-    raise ENikError.CreateWithCode('Options --json and --json-stream cannot be combined.', 2);
+  CheckJsonFlagConflict(Context);
   if Context.FlagBool('json-stream') and Context.FlagBool('list') then
     raise ENikError.CreateWithCode('Option --json-stream cannot be combined with --list (use --list --json).', 2);
 
@@ -1009,7 +1004,7 @@ begin
   if Context.FlagString('profile') <> '' then
     Output.Run.Profile := Context.FlagString('profile')
   else
-    Output.Run.Profile := 'debug';
+    Output.Run.Profile := DefaultProfileName;
 end;
 
 procedure TTestCommand.LoadDiscovery(Context: TCommandContext);

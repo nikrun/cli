@@ -420,7 +420,7 @@ begin
   FManifestOverride := AManifestOverride;
   FProfileName := Trim(AProfileName);
   if FProfileName = '' then
-    FProfileName := 'debug';
+    FProfileName := DefaultProfileName;
   FWorkspaceReady := False;
   FIndex := TNikSymbolIndex.Create;
   FReports := TFPList.Create;

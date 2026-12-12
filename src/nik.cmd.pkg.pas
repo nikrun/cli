@@ -514,13 +514,9 @@ end;
 { TPkgListCommand }
 
 constructor TPkgListCommand.Create;
-var
-  Flag: TFlagSpec;
 begin
   inherited Create('list', 'Display resolved direct and transitive dependencies');
-  Flag := StringFlag('profile', 'p', 'name', 'Resolve for the named profile');
-  Flag.Default := 'debug';
-  AddFlag(Flag);
+  AddFlag(ProfileFlag('Resolve for the named profile'));
   AddFlag(BoolFlag('test', #0, 'Include the test.dependencies overlay'));
   AddManifestFlags(True, 'Resolve strictly from ~/.nikrun/cache/pkg without network');
 end;

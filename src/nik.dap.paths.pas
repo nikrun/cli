@@ -173,7 +173,7 @@ begin
       Parsed := LoadManifestFile(ManifestPath);
       EffProfile := Trim(ProfileName);
       if EffProfile = '' then
-        EffProfile := 'debug';
+        EffProfile := DefaultProfileName;
       Resolved := ResolveManifestConfig(Parsed, EffProfile,
         GetCompileTimePlatform, False, False, False);
       FProjectDir := Resolved.ProjectDir;

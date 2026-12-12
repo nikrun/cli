@@ -940,13 +940,13 @@ begin
   if (Result = '') or SameText(Result, 'debug') or SameText(Result, 'release') then
   begin
     if Result = '' then
-      Result := 'debug';
+      Result := DefaultProfileName;
     Exit;
   end;
   for I := 0 to High(AParsed.Profiles) do
     if SameText(AParsed.Profiles[I].Name, Result) then
       Exit(AParsed.Profiles[I].Name);
-  Result := 'debug';
+  Result := DefaultProfileName;
 end;
 
 function SameLockKey(const A, B: TLockedPackage): Boolean;

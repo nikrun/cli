@@ -530,7 +530,7 @@ begin
   ProjDir := ExcludeTrailingPathDelimiter(ExtractFileDir(ExpandFileName(AManifestPath)));
   EffProfile := Trim(AProfileName);
   if EffProfile = '' then
-    EffProfile := 'debug';
+    EffProfile := DefaultProfileName;
 
   try
     Parsed := ParseManifestText(AText, AManifestPath, ProjDir);
@@ -577,7 +577,7 @@ begin
   AWarningMsg := '';
   EffProfile := Trim(AProfileName);
   if EffProfile = '' then
-    EffProfile := 'debug';
+    EffProfile := DefaultProfileName;
   AContext.ProfileName := EffProfile;
 
   ManifestFile := '';
