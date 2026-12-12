@@ -837,6 +837,21 @@ begin
 end;
 
 {$push}{$warn 6018 off}
+{ Free Pascal compiles units and libraries in all modes but iso and extendedpascal: a library or a package (and
+  its tests, which compile its units) cannot use them. }
+procedure CheckModeForKind(Kind: TManifestKind; const Mode: string; Line: Integer;
+  const Context, ManifestPath: string);
+var
+  Parsed: TFpcMode;
+begin
+  if ArtifactKindOf(Kind).SupportsIsoModes then
+    Exit;
+  if TryParseFpcMode(Mode, Parsed) and (not FpcModeInfo(Parsed).SupportsUnitsAndLibraries) then
+    RaiseManifestError(ManifestPath, Line, Format(
+      'Mode ''%s'' (%s) cannot be used with a %s: Free Pascal supports libraries and units only in the other modes.',
+      [Mode, Context, ArtifactKindOf(Kind).Name]));
+end;
+
 procedure ParseOverlayNode(AMap: TYamlNode; AKind: TManifestKind; AScope: TOverlayScope;
   const AContextPrefix, AManifestPath: string; out AOverlay: TManifestOverlay);
 var
@@ -959,7 +974,12 @@ begin
   // build
   Sec := AMap.Find('build');
   if (Sec <> nil) and (Sec.Kind <> ynkNull) then
+  begin
     ParseBuildSection(Sec, AContextPrefix + '.build', AManifestPath, AOverlay.Build);
+    if AOverlay.Build.HasMode then
+      CheckModeForKind(AKind, AOverlay.Build.Mode, Sec.Find('mode').Line, AContextPrefix + '.build.mode',
+        AManifestPath);
+  end;
 
   // windows
   Sec := AMap.Find('windows');

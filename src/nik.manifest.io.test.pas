@@ -29,6 +29,7 @@ type
     procedure TestResetOnlyAsFirstItem;
     procedure TestBuildValuesAreNormalized;
     procedure TestBuildValuesAreValidated;
+    procedure TestIsoModesOnlyForPrograms;
   end;
 
 implementation
@@ -415,6 +416,32 @@ begin
   ExpectManifestError(HEAD + '  windows:' + LineEnding + '    manifest:' + LineEnding +
     '      supportedOS: [win10, "$reset"]' + LineEnding,
     '''$reset'' must be the first item of ''program.windows.manifest.supportedOS''');
+end;
+
+procedure TManifestIoTests.TestIsoModesOnlyForPrograms;
+const
+  LIBRARY_HEAD =
+    'library:' + LineEnding +
+    '  name: demo' + LineEnding +
+    '  entry: src/demo.pas' + LineEnding;
+  PACKAGE_HEAD =
+    'package:' + LineEnding +
+    '  name: demo' + LineEnding;
+var
+  M: TParsedManifest;
+begin
+  // Free Pascal compiles no units and no libraries in the modes iso and extendedpascal
+  M := Parse(HEAD + '  build:' + LineEnding + '    mode: iso' + LineEnding);
+  AssertEquals('a program may use them', 'iso', M.Base.Build.Mode);
+  ExpectManifestError(LIBRARY_HEAD + '  build:' + LineEnding + '    mode: iso' + LineEnding,
+    'nik.yaml:5: Mode ''iso'' (library.build.mode) cannot be used with a library');
+  ExpectManifestError(PACKAGE_HEAD + '  build:' + LineEnding + '    mode: extendedpascal' + LineEnding,
+    'nik.yaml:4: Mode ''extendedpascal'' (package.build.mode) cannot be used with a package');
+  ExpectManifestError(PACKAGE_HEAD + '  profiles:' + LineEnding + '    classic:' + LineEnding +
+    '      build:' + LineEnding + '        mode: iso' + LineEnding,
+    'nik.yaml:6: Mode ''iso'' (package.profiles.classic.build.mode) cannot be used with a package');
+  ExpectManifestError(PACKAGE_HEAD + '  test:' + LineEnding + '    build:' + LineEnding + '      mode: iso' +
+    LineEnding, 'nik.yaml:5: Mode ''iso'' (package.test.build.mode) cannot be used with a package');
 end;
 
 initialization
