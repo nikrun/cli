@@ -76,7 +76,6 @@ type
     SoftMissingForLsp: Boolean;
     UpdateAll: Boolean;
     UpdateTargetName: string;
-    IncludeTestDeps: Boolean;
     // The SDK of this build, recorded in the toolchain section when nik.lock is written
     HasUsedSdk: Boolean;
     UsedSdk: TSdkPin;

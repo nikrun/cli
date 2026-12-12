@@ -440,7 +440,6 @@ begin
   Opts := Default(TPackageResolveOptions);
   Opts.Offline := Context.FlagBool('offline');
   Opts.AllowLockWrite := False;
-  Opts.IncludeTestDeps := WithTest;
   // The dependencies of the system the profile builds for (toolchain.target), as nik build resolves them
   SplitPlatformTriplet(RequireValidTargetTriplet(ResolveEffectiveTargetSpec(Parsed, ProfileName, WithTest)),
     TargetCpu, TargetOs);

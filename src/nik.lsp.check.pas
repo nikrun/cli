@@ -648,7 +648,6 @@ begin
       PkgOpts.Offline := True;
       PkgOpts.AllowLockWrite := False;
       PkgOpts.SoftMissingForLsp := True;
-      PkgOpts.IncludeTestDeps := ForTestFlag;
       try
         PkgRes := ResolveProjectPackages(
           Parsed, Manifest,

@@ -960,7 +960,6 @@ begin
     PkgOpts.Offline := True;
     PkgOpts.AllowLockWrite := False;
     PkgOpts.SoftMissingForLsp := True;
-    PkgOpts.IncludeTestDeps := ForTest;
     try
       Env.PkgRes := ResolveProjectPackages(Parsed, Resolved, Env.TargetCpu, Env.TargetOs, PkgOpts);
     except
