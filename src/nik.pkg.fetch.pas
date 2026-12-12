@@ -22,6 +22,14 @@ procedure EnsureGitPackageCached(const ANormRepoUrl, ACommitOrPrefix, AExpectedI
 
 function FindCachedArchiveDir(const AExpectedSha256: string; out ACacheDir: string): Boolean;
 
+type
+  { Whether Dir holds a complete cache entry (its marker names Expected, where that matters). }
+  TCacheEntryCheck = function(const Dir, Expected: string): Boolean;
+
+{ Moves the filled StagingDir to FinalDir, unless FinalDir already holds a complete entry, also one another
+  nik process finished meanwhile. }
+procedure PublishCacheEntry(const StagingDir, FinalDir, Expected: string; IsComplete: TCacheEntryCheck);
+
 procedure EnsureArchivePackageCached(const ASourceUrlOrLocalPath: string; AIsLocalFile: Boolean;
   const AExpectedSha256: string; out AActualSha256, ACacheDir: string);
 
@@ -798,10 +806,52 @@ begin
   DeleteDirectoryRecursive(JoinPath(AStagingTreeDir, '.git'));
 end;
 
+const
+  // Moving a staged entry in takes a moment; a process that waits longer is stuck.
+  PublishLockTimeoutMs = 60000;
+
+procedure PublishCacheEntry(const StagingDir, FinalDir, Expected: string; IsComplete: TCacheEntryCheck);
+var
+  Lock: IFileLock;
+  Started: QWord;
+begin
+  EnsureDirExists(ExtractFileDir(FinalDir));
+  if IsComplete(FinalDir, Expected) then
+    Exit;
+  // Another nik process may fetch the same entry: one at a time looks again, clears an incomplete rest and
+  // moves its entry in, so that no process deletes an entry another one has just finished.
+  Started := GetTickCount64;
+  repeat
+    Lock := TryLockFile(FinalDir + '.lock');
+    if Lock = nil then
+    begin
+      if GetTickCount64 - Started >= PublishLockTimeoutMs then
+        raise ENikError.CreateFmt('Gave up after %d s waiting for another nik process that writes %s.',
+          [PublishLockTimeoutMs div 1000, FinalDir]);
+      Sleep(50);
+    end;
+  until Lock <> nil;
+  if IsComplete(FinalDir, Expected) then
+    Exit;
+  if DirectoryExists(FinalDir) then
+    DeleteDirectoryRecursive(FinalDir);
+  MoveDirectoryAtomic(StagingDir, FinalDir);
+end;
+
+function GitCacheEntryIsComplete(const Dir, Expected: string): Boolean;
+begin
+  Result := ReadMarkerField(Dir, 'integrity') <> '';
+end;
+
+function ArchiveCacheEntryIsComplete(const Dir, Expected: string): Boolean;
+begin
+  Result := SameText(ReadMarkerField(Dir, 'sha256'), Expected);
+end;
+
 procedure EnsureGitPackageCached(const ANormRepoUrl, ACommitOrPrefix, AExpectedIntegrity: string;
   out AResolvedCommit40, ACacheDir, AActualIntegrity: string);
 var
-  StagingDir, FinalDir, ExistingIntegrity: string;
+  StagingDir, FinalDir: string;
 begin
   // Last line of defence before the value is handed to git or used as a cache directory name.
   if not IsHexCommitSpecifier(ACommitOrPrefix) then
@@ -831,20 +881,7 @@ begin
     WriteMarkerFile(StagingDir, AActualIntegrity, '');
 
     FinalDir := JoinPath(GetGitRepoCacheBaseDir(ANormRepoUrl), AResolvedCommit40);
-    EnsureDirExists(ExtractFileDir(FinalDir));
-
-    if DirectoryExists(FinalDir) then
-    begin
-      ExistingIntegrity := ReadMarkerField(FinalDir, 'integrity');
-      if ExistingIntegrity <> '' then
-      begin
-        ACacheDir := FinalDir;
-        Exit;
-      end;
-      DeleteDirectoryRecursive(FinalDir);
-    end;
-
-    MoveDirectoryAtomic(StagingDir, FinalDir);
+    PublishCacheEntry(StagingDir, FinalDir, '', @GitCacheEntryIsComplete);
     ACacheDir := FinalDir;
   finally
     if DirectoryExists(StagingDir) then
@@ -920,18 +957,7 @@ begin
     WriteMarkerFile(ExtractDir, '', AActualSha256);
 
     FinalDir := JoinPath(JoinPath(GetNikrunPkgCacheDir, 'archive'), AActualSha256);
-    EnsureDirExists(ExtractFileDir(FinalDir));
-    if DirectoryExists(FinalDir) then
-    begin
-      if SameText(ReadMarkerField(FinalDir, 'sha256'), AActualSha256) then
-      begin
-        ACacheDir := FinalDir;
-        Exit;
-      end;
-      DeleteDirectoryRecursive(FinalDir);
-    end;
-
-    MoveDirectoryAtomic(ExtractDir, FinalDir);
+    PublishCacheEntry(ExtractDir, FinalDir, AActualSha256, @ArchiveCacheEntryIsComplete);
     ACacheDir := FinalDir;
   finally
     if DirectoryExists(StagingRoot) then

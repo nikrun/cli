@@ -26,6 +26,8 @@ type
     procedure TestShortCommitPinMatchingTwoCachedCommitsIsAnError;
     procedure TestFileUrlWithEscapedCharacters;
     procedure TestBrokenForgeArchiveFallsBackToGit;
+    procedure TestEntryFinishedByAnotherProcessMeanwhileIsUsed;
+    procedure TestIncompleteRestIsReplaced;
   end;
 
   // InspectGitRepository with a fake HTTP client and a fake process runner: no network and no git.
@@ -50,6 +52,22 @@ uses
   {$IFDEF WINDOWS}Windows,{$ENDIF}
   nik.types, nik.fs, nik.paths, nik.process.runner, nik.http, nik.pkg.types, nik.pkg.semver, nik.pkg.lock,
   nik.pkg.fetch;
+
+var
+  GChecks: Integer;
+
+// Plays another nik process that finishes the same cache entry right after the first look
+function CompletedByAnotherProcess(const Dir, Expected: string): Boolean;
+begin
+  Inc(GChecks);
+  if GChecks = 1 then
+  begin
+    EnsureDirExists(Dir);
+    WriteFileTextUtf8(JoinPath(Dir, 'theirs.txt'), Expected);
+    Exit(False);
+  end;
+  Result := FileExists(JoinPath(Dir, 'theirs.txt'));
+end;
 
 procedure TPkgFetchTests.SetUp;
 begin
@@ -414,6 +432,40 @@ begin
   AssertTrue('the full commit is unique', FindCachedGitPackageDir(Url, Second, Resolved, CacheDir,
     Integrity));
   AssertEquals(Second, Resolved);
+end;
+
+procedure TPkgFetchTests.TestEntryFinishedByAnotherProcessMeanwhileIsUsed;
+var
+  Staging, Final: string;
+begin
+  Staging := JoinPath(FRoot, 'staging');
+  Final := JoinPath(JoinPath(FRoot, 'cache'), 'entry');
+  EnsureDirExists(Staging);
+  WriteFileTextUtf8(JoinPath(Staging, 'mine.txt'), 'x');
+  GChecks := 0;
+  PublishCacheEntry(Staging, Final, 'done', @CompletedByAnotherProcess);
+  AssertTrue('the entry of the other process stays', FileExists(JoinPath(Final, 'theirs.txt')));
+  AssertFalse('nothing of ours mixed in', FileExists(JoinPath(Final, 'mine.txt')));
+end;
+
+function HasDoneFile(const Dir, Expected: string): Boolean;
+begin
+  Result := FileExists(JoinPath(Dir, 'done.txt'));
+end;
+
+procedure TPkgFetchTests.TestIncompleteRestIsReplaced;
+var
+  Staging, Final: string;
+begin
+  Staging := JoinPath(FRoot, 'staging');
+  Final := JoinPath(JoinPath(FRoot, 'cache'), 'entry');
+  EnsureDirExists(Staging);
+  WriteFileTextUtf8(JoinPath(Staging, 'done.txt'), 'x');
+  EnsureDirExists(Final);
+  WriteFileTextUtf8(JoinPath(Final, 'half.txt'), 'x');
+  PublishCacheEntry(Staging, Final, '', @HasDoneFile);
+  AssertTrue('our entry is in', FileExists(JoinPath(Final, 'done.txt')));
+  AssertFalse('the rest is gone', FileExists(JoinPath(Final, 'half.txt')));
 end;
 
 initialization
