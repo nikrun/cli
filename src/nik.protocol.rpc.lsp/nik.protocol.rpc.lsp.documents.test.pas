@@ -16,8 +16,8 @@ implementation
 
 uses
   SysUtils, Classes, fpjson, jsonparser,
-  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.utf16, nik.protocol.rpc.lsp.transport,
-  nik.protocol.rpc.lsp.jsonrpc, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16, nik.protocol.rpc.transport,
+  nik.protocol.rpc.jsonrpc, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server;
 
 procedure Chk(ACondition: Boolean; const AMessage: string);
 begin

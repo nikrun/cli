@@ -3,7 +3,7 @@ unit nik.protocol.rpc.lsp.documents;
 interface
 
 uses
-  SysUtils, Classes, nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.utf16;
+  SysUtils, Classes, nik.protocol.rpc.lsp.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
 type
   TLspLineSpan = record

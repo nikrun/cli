@@ -5,7 +5,8 @@ interface
 uses
   SysUtils, Classes, Contnrs,
   nik.lsp.check,
-  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.utf16, nik.protocol.rpc.lsp.documents;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
+  nik.protocol.rpc.lsp.documents;
 
 type
   TPasWorkspaceSymbolEntry = record
@@ -24,7 +25,7 @@ type
     FilePath: string;
     ModuleName: string;
     ModuleNameLower: string;
-    UsedUnits: TLspStringArray;
+    UsedUnits: TRpcStringArray;
     Symbols: TPasWorkspaceSymbolArray;
   end;
 
@@ -249,7 +250,7 @@ begin
     Result := AOpt;
 end;
 
-procedure AppendUniqueStr(var AArr: TLspStringArray; const AVal: string);
+procedure AppendUniqueStr(var AArr: TRpcStringArray; const AVal: string);
 var
   I, N: Integer;
 begin
@@ -1353,7 +1354,7 @@ begin
   end;
 end;
 
-procedure SplitParameterStrings(const AParamsText: string; out AParams: TLspStringArray);
+procedure SplitParameterStrings(const AParamsText: string; out AParams: TRpcStringArray);
 var
   I, ParenDepth, StartIdx: Integer;
   Ch: Char;
@@ -1406,7 +1407,7 @@ procedure ExtractDocumentSymbolsFromBuffer(ABuf: TCodeBuffer;
   out ADocSymbols: TLspDocumentSymbolArray;
   out AWorkspaceSymbols: TPasWorkspaceSymbolArray;
   out AModuleName: string;
-  out AUsedUnits: TLspStringArray);
+  out AUsedUnits: TRpcStringArray);
 var
   Tool: TCodeTool;
   DocSymCount, WsSymCount: Integer;
@@ -2923,7 +2924,7 @@ var
   Buf: TCodeBuffer;
   DummyDocSyms: TLspDocumentSymbolArray;
   WsSyms: TPasWorkspaceSymbolArray;
-  UsedArr: TLspStringArray;
+  UsedArr: TRpcStringArray;
 begin
   EnsureCodeToolsBaseInitialized;
   if Trim(AFilePath) <> '' then
@@ -3016,7 +3017,7 @@ var
   Buf: TCodeBuffer;
   DummyDocSyms: TLspDocumentSymbolArray;
   WsSyms: TPasWorkspaceSymbolArray;
-  UsedArr: TLspStringArray;
+  UsedArr: TRpcStringArray;
 begin
   Result := nil;
   if (Trim(AFilePath) = '') or (not FileExists(AFilePath)) then
@@ -3170,7 +3171,7 @@ var
   ExpPath, ModName: string;
   Buf: TCodeBuffer;
   WsSyms: TPasWorkspaceSymbolArray;
-  UsedArr: TLspStringArray;
+  UsedArr: TRpcStringArray;
 begin
   Result := nil;
   EnsureCodeToolsBaseInitialized;
@@ -4461,7 +4462,7 @@ var
   CtxItem: TCodeContextInfoItem;
   ProcNode: TCodeTreeNode;
   ProcTool: TFindDeclarationTool;
-  ParamParts: TLspStringArray;
+  ParamParts: TRpcStringArray;
   Caret: TCodeXYPosition;
 begin
   Result := Default(TLspSignatureHelp);

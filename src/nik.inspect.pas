@@ -163,7 +163,7 @@ uses
   Classes, Contnrs, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
   nik.types, nik.sdk, nik.sdk.local, nik.paths, nik.fs, nik.host, nik.cross, nik.manifest.types, nik.manifest.kind,
   nik.manifest.io, nik.manifest.resolve, nik.pkg.types, nik.pkg.lock, nik.pkg.resolve,
-  nik.project, nik.sdk.manager, nik.test.discovery, nik.lsp.check, nik.lsp.index, nik.protocol.rpc.lsp.uri;
+  nik.project, nik.sdk.manager, nik.test.discovery, nik.lsp.check, nik.lsp.index, nik.protocol.rpc.uri;
 
 function ResolveManifestSpecWithoutSdk(const ManifestPath, ProfileName: string;
   ForTest: Boolean; var Context: TNikWorkspaceContext): Boolean;

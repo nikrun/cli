@@ -32,7 +32,7 @@ type
 implementation
 
 uses
-  fpjson, jsonparser, nik.protocol.rpc.lsp.types;
+  fpjson, jsonparser, nik.protocol.rpc.lsp.types, nik.protocol.rpc.types;
 
 function ParseObject(const Text: string): TJSONObject;
 begin
@@ -46,23 +46,23 @@ end;
 
 procedure TLspTypesTests.TestIds;
 begin
-  AssertTrue(TLspId.NullId.IsEmpty);
-  AssertFalse(TLspId.FromInt(0).IsEmpty);
-  AssertEquals('null', TLspId.NullId.ToKeyString);
-  AssertEquals('i:42', TLspId.FromInt(42).ToKeyString);
-  AssertEquals('s:42', TLspId.FromString('42').ToKeyString);
-  AssertTrue(TLspId.FromInt(42).EqualsId(TLspId.FromInt(42)));
-  AssertFalse('an integer is no string', TLspId.FromInt(42).EqualsId(TLspId.FromString('42')));
-  AssertFalse(TLspId.FromString('a').EqualsId(TLspId.FromString('A')));
-  AssertTrue(TLspId.NullId.EqualsId(TLspId.NullId));
+  AssertTrue(TRpcId.NullId.IsEmpty);
+  AssertFalse(TRpcId.FromInt(0).IsEmpty);
+  AssertEquals('null', TRpcId.NullId.ToKeyString);
+  AssertEquals('i:42', TRpcId.FromInt(42).ToKeyString);
+  AssertEquals('s:42', TRpcId.FromString('42').ToKeyString);
+  AssertTrue(TRpcId.FromInt(42).EqualsId(TRpcId.FromInt(42)));
+  AssertFalse('an integer is no string', TRpcId.FromInt(42).EqualsId(TRpcId.FromString('42')));
+  AssertFalse(TRpcId.FromString('a').EqualsId(TRpcId.FromString('A')));
+  AssertTrue(TRpcId.NullId.EqualsId(TRpcId.NullId));
 end;
 
 procedure TLspTypesTests.TestIdJson;
 var
   Data: TJSONData;
-  Id: TLspId;
+  Id: TRpcId;
 begin
-  Data := LspIdToJson(TLspId.FromInt(9007199254740993));
+  Data := LspIdToJson(TRpcId.FromInt(9007199254740993));
   try
     AssertEquals('64-bit ids survive', '9007199254740993', Data.AsJSON);
     Id := JsonToLspId(Data);
@@ -70,13 +70,13 @@ begin
   finally
     Data.Free;
   end;
-  Data := LspIdToJson(TLspId.FromString('x'));
+  Data := LspIdToJson(TRpcId.FromString('x'));
   try
     AssertEquals('"x"', Data.AsJSON);
   finally
     Data.Free;
   end;
-  Data := LspIdToJson(TLspId.NullId);
+  Data := LspIdToJson(TRpcId.NullId);
   try
     AssertEquals('null', Data.AsJSON);
     AssertTrue(JsonToLspId(Data).IsEmpty);
@@ -300,8 +300,8 @@ var
   Obj, LegendObj: TJSONObject;
   Arr: TJSONArray;
 begin
-  Legend.TokenTypes := TLspStringArray.Create('type', 'function', 'variable');
-  Legend.TokenModifiers := TLspStringArray.Create('declaration', 'readonly');
+  Legend.TokenTypes := TRpcStringArray.Create('type', 'function', 'variable');
+  Legend.TokenModifiers := TRpcStringArray.Create('declaration', 'readonly');
   LegendObj := SemanticTokensLegendToJson(Legend);
   try
     Arr := JsonGetArr(LegendObj, 'tokenTypes');
@@ -363,8 +363,8 @@ begin
   end;
 
   Caps.SemanticTokens.Enabled := True;
-  Caps.SemanticTokens.Legend.TokenTypes := TLspStringArray.Create('keyword', 'comment');
-  Caps.SemanticTokens.Legend.TokenModifiers := TLspStringArray.Create('declaration');
+  Caps.SemanticTokens.Legend.TokenTypes := TRpcStringArray.Create('keyword', 'comment');
+  Caps.SemanticTokens.Legend.TokenModifiers := TRpcStringArray.Create('declaration');
   Caps.SemanticTokens.Full := True;
   Caps.SemanticTokens.Range := True;
   ResObj := CapabilitiesToInitializeResultJson(Caps);

@@ -89,7 +89,7 @@ implementation
 
 uses
   jsonparser, nik.paths, nik.fs, nik.testkit, nik.lsp.check, nik.lsp.server,
-  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.transport;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.transport;
 
 type
   { Records started document checks instead of running a compiler, and reaches the protected queue and idle
@@ -462,8 +462,8 @@ procedure TLspSessionTests.RunSessionWithCapabilities(const CapabilitiesJson: st
   const Requests: array of string);
 var
   InStream, OutStream: TMemoryStream;
-  Writer, Reader: TLspStreamTransport;
-  Transport: TLspStreamTransport;
+  Writer, Reader: TRpcStreamTransport;
+  Transport: TRpcStreamTransport;
   Server: TNikPascalLspServer;
   Frame: string;
   I: Integer;
@@ -472,7 +472,7 @@ begin
   InStream := TMemoryStream.Create;
   OutStream := TMemoryStream.Create;
   try
-    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    Writer := TRpcStreamTransport.Create(nil, InStream, False);
     try
       Writer.WriteMessage('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
         '"rootUri":' + JsonString(FileUrl(FProject)) + ',"capabilities":' + CapabilitiesJson + '}}');
@@ -486,7 +486,7 @@ begin
     end;
 
     InStream.Position := 0;
-    Transport := TLspStreamTransport.Create(InStream, OutStream, False);
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
     Server := TNikPascalLspServer.Create(Transport, '', 'debug', True);
     try
       AssertTrue('checks the project on save unless turned off', Server.CheckProjectOnSave);
@@ -497,7 +497,7 @@ begin
     end;
 
     OutStream.Position := 0;
-    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
     try
       while Reader.ReadMessage(Frame) do
         FFrames.Add(Frame);
@@ -1117,7 +1117,7 @@ procedure TLspSessionTests.TestSavingManifestUpdatesInactiveRegions;
 var
   PasSrc, UpdatedManifest, Frame: string;
   InStream, OutStream: TMemoryStream;
-  Writer, Reader, Transport: TLspStreamTransport;
+  Writer, Reader, Transport: TRpcStreamTransport;
   Server: TNikPascalLspServer;
   SavedPos: Int64;
 begin
@@ -1136,7 +1136,7 @@ begin
   InStream := TMemoryStream.Create;
   OutStream := TMemoryStream.Create;
   try
-    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    Writer := TRpcStreamTransport.Create(nil, InStream, False);
     try
       Writer.WriteMessage('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
         '"rootUri":' + JsonString(FileUrl(FProject)) + ',"capabilities":{}}}');
@@ -1145,7 +1145,7 @@ begin
         JsonString(MainUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(PasSrc) + '}}}');
 
       InStream.Position := 0;
-      Transport := TLspStreamTransport.Create(InStream, OutStream, False);
+      Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
       Server := TNikPascalLspServer.Create(Transport, '', 'debug', True);
       try
         Server.CheckProjectOnSave := False;
@@ -1173,7 +1173,7 @@ begin
     end;
 
     OutStream.Position := 0;
-    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
     try
       while Reader.ReadMessage(Frame) do
         FFrames.Add(Frame);
@@ -1233,14 +1233,14 @@ end;
 procedure TLspSessionTests.TestSemanticTokensRefreshSentOnWorkspaceReloadWhenSupported;
 var
   InStream, OutStream: TMemoryStream;
-  Writer, Reader, Transport: TLspStreamTransport;
+  Writer, Reader, Transport: TRpcStreamTransport;
   Server: TNikPascalLspServer;
   Frame: string;
 begin
   InStream := TMemoryStream.Create;
   OutStream := TMemoryStream.Create;
   try
-    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    Writer := TRpcStreamTransport.Create(nil, InStream, False);
     try
       Writer.WriteMessage(
         '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
@@ -1259,7 +1259,7 @@ begin
     end;
 
     InStream.Position := 0;
-    Transport := TLspStreamTransport.Create(InStream, OutStream, False);
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
     Server := TNikPascalLspServer.Create(Transport, '', 'debug', True);
     try
       Server.CheckProjectOnSave := False;
@@ -1269,7 +1269,7 @@ begin
     end;
 
     OutStream.Position := 0;
-    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
     try
       while Reader.ReadMessage(Frame) do
         FFrames.Add(Frame);
@@ -1293,7 +1293,7 @@ const
 var
   LibUri: string;
   InStream, OutStream: TMemoryStream;
-  Writer, Transport: TLspStreamTransport;
+  Writer, Transport: TRpcStreamTransport;
   Server: TRecordingLspServer;
 begin
   WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
@@ -1303,7 +1303,7 @@ begin
 
   InStream := TMemoryStream.Create;
   OutStream := TMemoryStream.Create;
-  Writer := TLspStreamTransport.Create(nil, InStream, False);
+  Writer := TRpcStreamTransport.Create(nil, InStream, False);
   try
     Writer.WriteMessage('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
       '"rootUri":' + JsonString(FileUrl(FProject)) + ',"capabilities":{}}}');
@@ -1315,7 +1315,7 @@ begin
     Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":' +
       JsonString(LibUri) + ',"version":2},"contentChanges":[{"text":' + JsonString(LibText + '// x'#10) + '}]}}');
     InStream.Position := 0;
-    Transport := TLspStreamTransport.Create(InStream, OutStream, False);
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
     Server := TRecordingLspServer.Create(Transport, '', 'debug', True);
     try
       Server.CheckProjectOnSave := False;
@@ -1349,7 +1349,7 @@ procedure TLspSessionTests.TestInlayHintsCapabilitySessionAndConfigChange;
 var
   PasSrc: string;
   InStream, OutStream: TMemoryStream;
-  Writer, Reader, Transport: TLspStreamTransport;
+  Writer, Reader, Transport: TRpcStreamTransport;
   Server: TNikPascalLspServer;
   Frame: string;
   InitRes, CapsObj, HintObj: TJSONObject;
@@ -1382,7 +1382,7 @@ begin
   InStream := TMemoryStream.Create;
   OutStream := TMemoryStream.Create;
   try
-    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    Writer := TRpcStreamTransport.Create(nil, InStream, False);
     try
       Writer.WriteMessage(
         '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
@@ -1409,7 +1409,7 @@ begin
     end;
 
     InStream.Position := 0;
-    Transport := TLspStreamTransport.Create(InStream, OutStream, False);
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
     Server := TNikPascalLspServer.Create(Transport, '', 'debug', True);
     try
       Server.CheckProjectOnSave := False;
@@ -1419,7 +1419,7 @@ begin
     end;
 
     OutStream.Position := 0;
-    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
     try
       while Reader.ReadMessage(Frame) do
         FFrames.Add(Frame);
@@ -1617,7 +1617,7 @@ procedure TLspSessionTests.TestReferencesPrepareRenameAndRenameSession;
 var
   HelperPath, HelperUri, HelperSrc, MainSrc: string;
   InStream, OutStream: TMemoryStream;
-  Writer, Reader, Transport: TLspStreamTransport;
+  Writer, Reader, Transport: TRpcStreamTransport;
   Server: TNikPascalLspServer;
   Frame: string;
   RefsData, PrepData, RenameData, ManPrepData, ErrData: TJSONData;
@@ -1662,7 +1662,7 @@ begin
   InStream := TMemoryStream.Create;
   OutStream := TMemoryStream.Create;
   try
-    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    Writer := TRpcStreamTransport.Create(nil, InStream, False);
     try
       Writer.WriteMessage(
         '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
@@ -1688,7 +1688,7 @@ begin
     end;
 
     InStream.Position := 0;
-    Transport := TLspStreamTransport.Create(InStream, OutStream, False);
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
     Server := TNikPascalLspServer.Create(Transport, '', 'debug', True);
     try
       Server.CheckProjectOnSave := False;
@@ -1698,7 +1698,7 @@ begin
     end;
 
     OutStream.Position := 0;
-    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
     try
       while Reader.ReadMessage(Frame) do
         FFrames.Add(Frame);

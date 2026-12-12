@@ -9,7 +9,8 @@ interface
 uses
   SysUtils, Classes, Contnrs,
   nik.lsp.index,
-  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.semantictokens;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.lsp.documents,
+  nik.protocol.rpc.lsp.semantictokens;
 
 const
   SEM_TOK_NAMESPACE     = 0;
@@ -46,7 +47,7 @@ implementation
 uses
   CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, BasicCodeTools, LinkScanner,
-  nik.paths, nik.lsp.codetools, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.utf16;
+  nik.paths, nik.lsp.codetools, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
 type
   TSemSymbol = record
@@ -110,7 +111,7 @@ type
 
 function PascalSemanticTokensLegend: TLspSemanticTokensLegend;
 begin
-  Result.TokenTypes := TLspStringArray.Create(
+  Result.TokenTypes := TRpcStringArray.Create(
     'namespace',
     'type',
     'class',
@@ -126,7 +127,7 @@ begin
     'method',
     'keyword'
   );
-  Result.TokenModifiers := TLspStringArray.Create(
+  Result.TokenModifiers := TRpcStringArray.Create(
     'declaration',
     'readonly',
     'static',

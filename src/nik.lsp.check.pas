@@ -6,7 +6,7 @@ uses
   SysUtils, Classes,
   nik.types, nik.platform, nik.fs, nik.process.fpc, nik.sdk.local, nik.cache, nik.manifest.types,
   nik.compiler.types, nik.compiler.diag,
-  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.documents;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.uri, nik.protocol.rpc.lsp.documents;
 
 type
   TNikWorkspaceContext = record
@@ -178,7 +178,7 @@ uses
   nik.sysroot.manifest, nik.sysroot.manager, nik.cross,
   nik.test.discovery, nik.test.runner, nik.compiler,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project, nik.gen,
-  nik.pkg.types, nik.pkg.resolve, nik.protocol.rpc.lsp.utf16, nik.fpc.catalog;
+  nik.pkg.types, nik.pkg.resolve, nik.protocol.rpc.utf16, nik.fpc.catalog;
 
 function SameFilePathNative(const A, B: string): Boolean;
 begin

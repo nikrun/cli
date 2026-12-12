@@ -6,8 +6,8 @@ uses
   SysUtils, Classes, fpjson,
   nik.types, nik.paths, nik.fs, nik.process.nik, nik.cache, nik.sdk.remote, nik.sdk.manager,
   nik.lsp.index, nik.lsp.check, nik.lsp.manifest, nik.lsp.inlay,
-  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.utf16,
-  nik.protocol.rpc.lsp.transport, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
+  nik.protocol.rpc.transport, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server;
 
 const
   LSP_CHANGE_DEBOUNCE_MS = 250;
@@ -196,7 +196,7 @@ type
       const Pos: TLspPosition; const NewName: string): TLspWorkspaceEdit; override;
     procedure DoDidChangeConfiguration(Settings: TJSONData); override;
   public
-    constructor Create(ATransport: TLspTransport; const AManifestOverride, AProfileName: string;
+    constructor Create(ATransport: TRpcTransport; const AManifestOverride, AProfileName: string;
       AOwnsTransport: Boolean = True);
     destructor Destroy; override;
 
@@ -411,7 +411,7 @@ end;
 
 { TNikPascalLspServer }
 
-constructor TNikPascalLspServer.Create(ATransport: TLspTransport;
+constructor TNikPascalLspServer.Create(ATransport: TRpcTransport;
   const AManifestOverride, AProfileName: string; AOwnsTransport: Boolean);
 var
   I: Integer;
@@ -1970,7 +1970,7 @@ begin
   RejectReason := '';
   Result := HandlerFor(DocPath).PrepareRename(Uri, DocPath, Doc, Pos, RejectReason);
   if (not Result.HasValue) and (RejectReason <> '') then
-    raise ELspProtocolError.Create(LSP_ERR_REQUEST_FAILED, RejectReason);
+    raise ERpcProtocolError.Create(LSP_ERR_REQUEST_FAILED, RejectReason);
 end;
 
 function TNikPascalLspServer.DoRename(const Uri: string; Doc: TLspDocument;
@@ -1982,7 +1982,7 @@ begin
   RejectReason := '';
   Result := HandlerFor(DocPath).Rename(Uri, DocPath, Doc, Pos, NewName, RejectReason);
   if (not Result.HasChanges) and (RejectReason <> '') then
-    raise ELspProtocolError.Create(LSP_ERR_REQUEST_FAILED, RejectReason);
+    raise ERpcProtocolError.Create(LSP_ERR_REQUEST_FAILED, RejectReason);
   UseOpenDocumentUris(Result);
 end;
 

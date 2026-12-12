@@ -170,7 +170,7 @@ implementation
 uses
   CodeToolManager, DefineTemplates,
   nik.paths, nik.fs, nik.lsp.check, nik.testkit,
-  nik.protocol.rpc.lsp.uri;
+  nik.protocol.rpc.uri;
 
 function SymbolNames(Indexed: TPasIndexedFile): string;
 var

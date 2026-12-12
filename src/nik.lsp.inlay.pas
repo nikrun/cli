@@ -42,7 +42,7 @@ implementation
 uses
   CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, FindDeclarationTool, IdentCompletionTool, BasicCodeTools,
-  nik.paths, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.utf16;
+  nik.paths, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
 const
   INLAY_CALL_BUDGET_MS = 120;

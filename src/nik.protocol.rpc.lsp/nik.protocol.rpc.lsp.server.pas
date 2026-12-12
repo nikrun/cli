@@ -4,8 +4,8 @@ interface
 
 uses
   SysUtils, Classes, contnrs, fpjson,
-  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.transport,
-  nik.protocol.rpc.lsp.jsonrpc, nik.protocol.rpc.lsp.documents;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.uri, nik.protocol.rpc.transport,
+  nik.protocol.rpc.jsonrpc, nik.protocol.rpc.lsp.documents;
 
 type
   TLspLifecycleState = (
@@ -19,10 +19,10 @@ type
 
   TLspServer = class
   private
-    FTransport: TLspTransport;
+    FTransport: TRpcTransport;
     FOwnsTransport: Boolean;
     FDocuments: TLspDocumentStore;
-    FCancellations: TLspCancellationTracker;
+    FCancellations: TRpcCancellationTracker;
     FState: TLspLifecycleState;
     FExitCode: Integer;
     FNextServerRequestId: Int64;
@@ -34,12 +34,12 @@ type
     { Keys of the requests read and not answered yet: only a cancel for one of them counts. }
     FOpenRequests: TStringList;
 
-    function ReadNextMessage(out Msg: TLspRpcMessage): Boolean;
+    function ReadNextMessage(out Msg: TRpcMessage): Boolean;
     procedure ReadAhead;
     procedure CancelOpenRequest(Params: TJSONData);
-    procedure HandleMessage(Msg: TLspRpcMessage);
-    function DispatchRequest(AMsg: TLspRpcMessage): TJSONData;
-    procedure DispatchNotification(AMsg: TLspRpcMessage);
+    procedure HandleMessage(Msg: TRpcMessage);
+    function DispatchRequest(AMsg: TRpcMessage): TJSONData;
+    procedure DispatchNotification(AMsg: TRpcMessage);
 
     function HandleInitialize(AParamsObj: TJSONObject): TJSONData;
     procedure HandleDidOpen(AParamsObj: TJSONObject);
@@ -55,7 +55,7 @@ type
     procedure LogFmt(const AFmt: string; const AArgs: array of const);
     { Whether the client cancelled the request AId; reads the frames already waiting first, so a long request
       can stop early. }
-    function IsRequestCancelled(const AId: TLspId): Boolean;
+    function IsRequestCancelled(const AId: TRpcId): Boolean;
 
     // Virtual lifecycle & document hooks for concrete language server subclasses
     procedure ConfigureCapabilities(const AParams: TLspInitializeParams;
@@ -102,9 +102,9 @@ type
     function DoCustomRequest(const AMethod: string; AParams: TJSONData;
       out AHandled: Boolean): TJSONData; virtual;
     procedure DoCustomNotification(const AMethod: string; AParams: TJSONData); virtual;
-    procedure DoClientResponse(AMsg: TLspRpcMessage); virtual;
+    procedure DoClientResponse(AMsg: TRpcMessage); virtual;
   public
-    constructor Create(ATransport: TLspTransport; AOwnsTransport: Boolean = True);
+    constructor Create(ATransport: TRpcTransport; AOwnsTransport: Boolean = True);
     destructor Destroy; override;
 
     { Runs the blocking JSON-RPC message loop until EOF or 'exit' notification.
@@ -121,11 +121,11 @@ type
     procedure SendLogMessage(AType: TLspMessageType; const AMessage: string);
     procedure SendShowMessage(AType: TLspMessageType; const AMessage: string);
     procedure SendNotification(const AMethod: string; AParams: TJSONData);
-    function SendServerRequest(const AMethod: string; AParams: TJSONData): TLspId;
-    function SendSemanticTokensRefresh: TLspId;
-    function SendInlayHintRefresh: TLspId;
+    function SendServerRequest(const AMethod: string; AParams: TJSONData): TRpcId;
+    function SendSemanticTokensRefresh: TRpcId;
+    function SendInlayHintRefresh: TRpcId;
 
-    property Transport: TLspTransport read FTransport;
+    property Transport: TRpcTransport read FTransport;
     property Documents: TLspDocumentStore read FDocuments;
     property State: TLspLifecycleState read FState;
     property ExitCode: Integer read FExitCode;
@@ -136,15 +136,15 @@ type
 
 implementation
 
-constructor TLspServer.Create(ATransport: TLspTransport; AOwnsTransport: Boolean);
+constructor TLspServer.Create(ATransport: TRpcTransport; AOwnsTransport: Boolean);
 begin
   inherited Create;
   if ATransport = nil then
-    raise ELspError.Create('TLspServer requires a non-nil TLspTransport instance.');
+    raise ERpcError.Create('TLspServer requires a non-nil TRpcTransport instance.');
   FTransport := ATransport;
   FOwnsTransport := AOwnsTransport;
   FDocuments := TLspDocumentStore.Create;
-  FCancellations := TLspCancellationTracker.Create;
+  FCancellations := TRpcCancellationTracker.Create;
   FQueue := TFPObjectList.Create(True);
   FOpenRequests := TStringList.Create;
   FOpenRequests.Sorted := True;
@@ -177,7 +177,7 @@ begin
     FOnLog(Format(AFmt, AArgs));
 end;
 
-function TLspServer.IsRequestCancelled(const AId: TLspId): Boolean;
+function TLspServer.IsRequestCancelled(const AId: TRpcId): Boolean;
 begin
   ReadAhead;
   Result := FCancellations.IsCancelled(AId);
@@ -229,13 +229,13 @@ end;
 
 function TLspServer.ProcessSingleMessage: Boolean;
 var
-  Msg: TLspRpcMessage;
+  Msg: TRpcMessage;
 begin
   if FState = llsExited then
     Exit(False);
 
   if FQueue.Count > 0 then
-    Msg := TLspRpcMessage(FQueue.Extract(FQueue.First))
+    Msg := TRpcMessage(FQueue.Extract(FQueue.First))
   else if not ReadNextMessage(Msg) then
     Exit(False);
   if Msg <> nil then
@@ -245,7 +245,7 @@ end;
 
 { Reads the next frame into Msg: nil for a frame answered with an error at once. False at the end of the
   input. }
-function TLspServer.ReadNextMessage(out Msg: TLspRpcMessage): Boolean;
+function TLspServer.ReadNextMessage(out Msg: TRpcMessage): Boolean;
 var
   Payload: string;
 begin
@@ -254,10 +254,10 @@ begin
     if not FTransport.ReadMessage(Payload) then
       Exit(False);
   except
-    on E: ELspProtocolError do
+    on E: ERpcProtocolError do
     begin
       LogFmt('Framing error (%d): %s', [E.Code, E.Message]);
-      FTransport.WriteMessage(BuildRpcErrorJson(TLspId.NullId, E.Code, E.Message));
+      FTransport.WriteMessage(BuildRpcErrorJson(TRpcId.NullId, E.Code, E.Message));
       Exit(True);
     end;
   end;
@@ -265,13 +265,13 @@ begin
   try
     Msg := ParseRpcMessage(Payload);
   except
-    on E: ELspProtocolError do
+    on E: ERpcProtocolError do
     begin
       LogFmt('JSON-RPC parse/validation error (%d): %s', [E.Code, E.Message]);
-      FTransport.WriteMessage(BuildRpcErrorJson(TLspId.NullId, E.Code, E.Message));
+      FTransport.WriteMessage(BuildRpcErrorJson(TRpcId.NullId, E.Code, E.Message));
     end;
   end;
-  if (Msg <> nil) and (Msg.Kind = lrmkRequest) then
+  if (Msg <> nil) and (Msg.Kind = rmkRequest) then
     FOpenRequests.Add(Msg.Id.ToKeyString);
   Result := True;
 end;
@@ -280,7 +280,7 @@ end;
   behind its request in the input and would otherwise come only after the answer. }
 procedure TLspServer.ReadAhead;
 var
-  Msg: TLspRpcMessage;
+  Msg: TRpcMessage;
   Cancels: TFPObjectList;
   I: Integer;
 begin
@@ -292,14 +292,14 @@ begin
         Break;
       if Msg = nil then
         Continue;
-      if (Msg.Kind = lrmkNotification) and (Msg.Method = '$/cancelRequest') then
+      if (Msg.Kind = rmkNotification) and (Msg.Method = '$/cancelRequest') then
         Cancels.Add(Msg)
       else
         FQueue.Add(Msg);
     end;
     // After the whole batch, so a cancel right in front of its own request counts as well
     for I := 0 to Cancels.Count - 1 do
-      CancelOpenRequest(TLspRpcMessage(Cancels[I]).Params);
+      CancelOpenRequest(TRpcMessage(Cancels[I]).Params);
   finally
     Cancels.Free;
   end;
@@ -308,7 +308,7 @@ end;
 procedure TLspServer.CancelOpenRequest(Params: TJSONData);
 var
   IdData: TJSONData;
-  Id: TLspId;
+  Id: TRpcId;
   Idx: Integer;
 begin
   if not (Params is TJSONObject) then
@@ -323,32 +323,32 @@ begin
 end;
 
 {$push}{$warn 6018 off}
-procedure TLspServer.HandleMessage(Msg: TLspRpcMessage);
+procedure TLspServer.HandleMessage(Msg: TRpcMessage);
 var
   ResData: TJSONData;
   Idx: Integer;
 begin
   try
     case Msg.Kind of
-      lrmkRequest:
+      rmkRequest:
         begin
           LogFmt('--> Request [%s] %s', [Msg.Id.ToKeyString, Msg.Method]);
           ReadAhead;
           try
             if FCancellations.IsCancelled(Msg.Id) then
-              raise ELspProtocolError.Create(LSP_ERR_REQUEST_CANCELLED, 'Request cancelled by client.');
+              raise ERpcProtocolError.Create(LSP_ERR_REQUEST_CANCELLED, 'Request cancelled by client.');
 
             ResData := DispatchRequest(Msg);
 
             if FCancellations.IsCancelled(Msg.Id) then
             begin
               FreeAndNil(ResData);
-              raise ELspProtocolError.Create(LSP_ERR_REQUEST_CANCELLED, 'Request cancelled by client.');
+              raise ERpcProtocolError.Create(LSP_ERR_REQUEST_CANCELLED, 'Request cancelled by client.');
             end;
 
             FTransport.WriteMessage(BuildRpcResultJson(Msg.Id, ResData));
           except
-            on E: ELspProtocolError do
+            on E: ERpcProtocolError do
             begin
               LogFmt('<-- Error [%s] (%d): %s', [Msg.Id.ToKeyString, E.Code, E.Message]);
               FTransport.WriteMessage(BuildRpcErrorJson(Msg.Id, E.Code, E.Message));
@@ -356,7 +356,7 @@ begin
             on E: Exception do
             begin
               LogFmt('<-- Internal error [%s]: %s', [Msg.Id.ToKeyString, E.Message]);
-              FTransport.WriteMessage(BuildRpcErrorJson(Msg.Id, LSP_ERR_INTERNAL_ERROR, E.Message));
+              FTransport.WriteMessage(BuildRpcErrorJson(Msg.Id, RPC_ERR_INTERNAL_ERROR, E.Message));
             end;
           end;
           FCancellations.ClearId(Msg.Id);
@@ -364,7 +364,7 @@ begin
             FOpenRequests.Delete(Idx);
         end;
 
-      lrmkNotification:
+      rmkNotification:
         begin
           LogFmt('--> Notification %s', [Msg.Method]);
           try
@@ -375,13 +375,13 @@ begin
           end;
         end;
 
-      lrmkResponse:
+      rmkResponse:
         begin
           LogFmt('--> Client response [%s]', [Msg.Id.ToKeyString]);
           DoClientResponse(Msg);
         end;
     else
-      raise ELspError.CreateFmt('Unexpected TLspRpcMessageKind ordinal: %d', [Ord(Msg.Kind)]);
+      raise ERpcError.CreateFmt('Unexpected TRpcMessageKind ordinal: %d', [Ord(Msg.Kind)]);
     end;
   finally
     Msg.Free;
@@ -418,7 +418,7 @@ end;
 function TLspServer.HandleInitialize(AParamsObj: TJSONObject): TJSONData;
 begin
   if FState <> llsUninitialized then
-    raise ELspProtocolError.Create(LSP_ERR_INVALID_REQUEST,
+    raise ERpcProtocolError.Create(RPC_ERR_INVALID_REQUEST,
       'LSP server has already been initialized.');
 
   FInitParams := JsonToInitializeParams(AParamsObj);
@@ -429,7 +429,7 @@ begin
   Result := CapabilitiesToInitializeResultJson(FCapabilities);
 end;
 
-function TLspServer.DispatchRequest(AMsg: TLspRpcMessage): TJSONData;
+function TLspServer.DispatchRequest(AMsg: TRpcMessage): TJSONData;
 var
   M, Uri, Query, TrigChar: string;
   ParamsObj, ContextObj, RangeObj: TJSONObject;
@@ -445,12 +445,12 @@ begin
   begin
     if M = 'initialize' then
       Exit(HandleInitialize(ParamsObj));
-    raise ELspProtocolError.Create(LSP_ERR_SERVER_NOT_INITIALIZED,
+    raise ERpcProtocolError.Create(LSP_ERR_SERVER_NOT_INITIALIZED,
       'Server has not received an "initialize" request yet.');
   end;
 
   if FState = llsShutDown then
-    raise ELspProtocolError.Create(LSP_ERR_INVALID_REQUEST,
+    raise ERpcProtocolError.Create(RPC_ERR_INVALID_REQUEST,
       'Server is shutting down and cannot accept new requests.');
 
   if M = 'initialize' then
@@ -466,7 +466,7 @@ begin
   if M = 'textDocument/documentSymbol' then
   begin
     if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
-      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Missing textDocument.uri in documentSymbol request.');
+      raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS, 'Missing textDocument.uri in documentSymbol request.');
     Exit(DocumentSymbolsToJson(DoDocumentSymbol(Uri, Doc)));
   end;
 
@@ -479,7 +479,7 @@ begin
   if M = 'textDocument/definition' then
   begin
     if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
-      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Invalid textDocumentPositionParams.');
+      raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS, 'Invalid textDocumentPositionParams.');
     if FInitParams.DefinitionLinkSupport then
       Exit(LocationLinksToJson(DoDefinition(Uri, Doc, Pos)))
     else
@@ -489,7 +489,7 @@ begin
   if M = 'textDocument/declaration' then
   begin
     if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
-      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Invalid textDocumentPositionParams.');
+      raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS, 'Invalid textDocumentPositionParams.');
     if FInitParams.DeclarationLinkSupport then
       Exit(LocationLinksToJson(DoDeclaration(Uri, Doc, Pos)))
     else
@@ -499,7 +499,7 @@ begin
   if M = 'textDocument/references' then
   begin
     if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
-      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Invalid ReferenceParams.');
+      raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS, 'Invalid ReferenceParams.');
     ContextObj := JsonGetObj(ParamsObj, 'context');
     IncludeDecl := JsonGetBool(ContextObj, 'includeDeclaration', True);
     Exit(LocationsToJson(DoReferences(Uri, Doc, Pos, IncludeDecl)));
@@ -508,14 +508,14 @@ begin
   if M = 'textDocument/hover' then
   begin
     if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
-      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Invalid HoverParams.');
+      raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS, 'Invalid HoverParams.');
     Exit(HoverToJson(DoHover(Uri, Doc, Pos)));
   end;
 
   if M = 'textDocument/completion' then
   begin
     if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
-      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Invalid CompletionParams.');
+      raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS, 'Invalid CompletionParams.');
     ContextObj := JsonGetObj(ParamsObj, 'context');
     TrigChar := JsonGetStr(ContextObj, 'triggerCharacter');
     Exit(CompletionListToJson(DoCompletion(Uri, Doc, Pos, TrigChar)));
@@ -524,7 +524,7 @@ begin
   if M = 'textDocument/signatureHelp' then
   begin
     if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
-      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Invalid SignatureHelpParams.');
+      raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS, 'Invalid SignatureHelpParams.');
     ContextObj := JsonGetObj(ParamsObj, 'context');
     TrigChar := JsonGetStr(ContextObj, 'triggerCharacter');
     Exit(SignatureHelpToJson(DoSignatureHelp(Uri, Doc, Pos, TrigChar)));
@@ -533,7 +533,7 @@ begin
   if M = 'textDocument/semanticTokens/full' then
   begin
     if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
-      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS,
+      raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS,
         'Missing textDocument.uri in semanticTokens/full request.');
     Exit(SemanticTokensToJson(DoSemanticTokensFull(Uri, Doc)));
   end;
@@ -541,11 +541,11 @@ begin
   if M = 'textDocument/inlayHint' then
   begin
     if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
-      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS,
+      raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS,
         'Missing textDocument.uri in inlayHint request.');
     RangeObj := JsonGetObj(ParamsObj, 'range');
     if RangeObj = nil then
-      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS,
+      raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS,
         'Missing range in inlayHint request.');
     Exit(InlayHintsToJson(DoInlayHint(Uri, Doc, JsonToRange(RangeObj))));
   end;
@@ -553,19 +553,19 @@ begin
   if M = 'textDocument/prepareRename' then
   begin
     if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
-      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Invalid PrepareRenameParams.');
+      raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS, 'Invalid PrepareRenameParams.');
     Exit(PrepareRenameResultToJson(DoPrepareRename(Uri, Doc, Pos)));
   end;
 
   if M = 'textDocument/rename' then
   begin
     if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
-      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Invalid RenameParams.');
+      raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS, 'Invalid RenameParams.');
     NewNameData := nil;
     if ParamsObj <> nil then
       NewNameData := ParamsObj.Find('newName');
     if (NewNameData = nil) or (NewNameData.JSONType <> jtString) then
-      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Missing newName in rename request.');
+      raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS, 'Missing newName in rename request.');
     Exit(WorkspaceEditToJson(DoRename(Uri, Doc, Pos, NewNameData.AsString)));
   end;
 
@@ -575,7 +575,7 @@ begin
     Exit;
 
   FreeAndNil(Result);
-  raise ELspProtocolError.Create(LSP_ERR_METHOD_NOT_FOUND,
+  raise ERpcProtocolError.Create(RPC_ERR_METHOD_NOT_FOUND,
     Format('Unsupported LSP request method: ''%s''', [M]));
 end;
 
@@ -681,7 +681,7 @@ begin
     DoDidChangeWatchedFiles(Events);
 end;
 
-procedure TLspServer.DispatchNotification(AMsg: TLspRpcMessage);
+procedure TLspServer.DispatchNotification(AMsg: TRpcMessage);
 var
   M: string;
   ParamsObj: TJSONObject;
@@ -894,7 +894,7 @@ procedure TLspServer.DoCustomNotification(const AMethod: string; AParams: TJSOND
 begin
 end;
 
-procedure TLspServer.DoClientResponse(AMsg: TLspRpcMessage);
+procedure TLspServer.DoClientResponse(AMsg: TRpcMessage);
 begin
 end;
 
@@ -947,25 +947,25 @@ begin
   FTransport.WriteMessage(BuildRpcNotificationJson(AMethod, AParams));
 end;
 
-function TLspServer.SendServerRequest(const AMethod: string; AParams: TJSONData): TLspId;
+function TLspServer.SendServerRequest(const AMethod: string; AParams: TJSONData): TRpcId;
 begin
-  Result := TLspId.FromInt(FNextServerRequestId);
+  Result := TRpcId.FromInt(FNextServerRequestId);
   Inc(FNextServerRequestId);
   LogFmt('<-- Server request [%s] %s', [Result.ToKeyString, AMethod]);
   FTransport.WriteMessage(BuildRpcRequestJson(Result, AMethod, AParams));
 end;
 
-function TLspServer.SendSemanticTokensRefresh: TLspId;
+function TLspServer.SendSemanticTokensRefresh: TRpcId;
 begin
   if (FState <> llsInitialized) or (not FInitParams.SemanticTokensRefreshSupport) then
-    Exit(TLspId.NullId);
+    Exit(TRpcId.NullId);
   Result := SendServerRequest('workspace/semanticTokens/refresh', nil);
 end;
 
-function TLspServer.SendInlayHintRefresh: TLspId;
+function TLspServer.SendInlayHintRefresh: TRpcId;
 begin
   if (FState <> llsInitialized) or (not FInitParams.InlayHintRefreshSupport) then
-    Exit(TLspId.NullId);
+    Exit(TRpcId.NullId);
   Result := SendServerRequest('workspace/inlayHint/refresh', nil);
 end;
 

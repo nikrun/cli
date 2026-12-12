@@ -39,8 +39,9 @@ implementation
 
 uses
   SysUtils, Classes, fpjson, jsonparser,
-  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.utf16, nik.protocol.rpc.lsp.transport,
-  nik.protocol.rpc.lsp.jsonrpc, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server,
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
+  nik.protocol.rpc.transport,
+  nik.protocol.rpc.jsonrpc, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server,
   nik.protocol.rpc.lsp.semantictokens;
 
 procedure Chk(ACondition: Boolean; const AMessage: string);
@@ -172,9 +173,9 @@ end;
 
 procedure WriteClientFrame(AStream: TStream; const AJson: string);
 var
-  Writer: TLspStreamTransport;
+  Writer: TRpcStreamTransport;
 begin
-  Writer := TLspStreamTransport.Create(nil, AStream, False);
+  Writer := TRpcStreamTransport.Create(nil, AStream, False);
   try
     Writer.WriteMessage(AJson);
   finally
@@ -198,7 +199,7 @@ procedure TServerLifecycleTests.TestEndOfInputWithoutShutdownIsAnError;
       if WithShutdown then
         WriteClientFrame(InStream, '{"jsonrpc":"2.0","id":2,"method":"shutdown"}');
       InStream.Position := 0;
-      Server := TMockPascalServer.Create(TLspStreamTransport.Create(InStream, OutStream, False), True);
+      Server := TMockPascalServer.Create(TRpcStreamTransport.Create(InStream, OutStream, False), True);
       try
         Result := Server.Run;
       finally
@@ -236,14 +237,14 @@ end;
 { The error codes of the answers to Id in Output, in order; 0 for an answer with a result. }
 function AnswerCodes(Output: TStream; Id: Integer): string;
 var
-  Reader: TLspStreamTransport;
+  Reader: TRpcStreamTransport;
   Payload: string;
   Parsed: TJSONData;
   IdData, ErrData: TJSONData;
 begin
   Result := '';
   Output.Position := 0;
-  Reader := TLspStreamTransport.Create(Output, nil, False);
+  Reader := TRpcStreamTransport.Create(Output, nil, False);
   try
     while Reader.ReadMessage(Payload) do
     begin
@@ -288,7 +289,7 @@ begin
     WriteClientFrame(InStream, '{"jsonrpc":"2.0","id":5,"method":"shutdown"}');
     WriteClientFrame(InStream, '{"jsonrpc":"2.0","method":"exit"}');
     InStream.Position := 0;
-    Server := TMockPascalServer.Create(TLspStreamTransport.Create(InStream, OutStream, False), True);
+    Server := TMockPascalServer.Create(TRpcStreamTransport.Create(InStream, OutStream, False), True);
     try
       ChkEqInt(Server.Run, 0, 'clean shutdown and exit');
       ChkEqInt(Server.HoverCalls, 1, 'the cancelled hover is not computed');
@@ -322,7 +323,7 @@ begin
   InStream := TMemoryStream.Create;
   OutStream := TMemoryStream.Create;
   try
-    Server := TMockPascalServer.Create(TLspStreamTransport.Create(InStream, OutStream, False), True);
+    Server := TMockPascalServer.Create(TRpcStreamTransport.Create(InStream, OutStream, False), True);
     try
       Send(InitializeFrame);
       Send(InitializedFrame);
@@ -349,7 +350,7 @@ procedure TServerLifecycleTests.TestFailingIdleTickKeepsTheServerRunning;
 var
   InStream, OutStream: TMemoryStream;
   Server: TMockPascalServer;
-  Reader: TLspStreamTransport;
+  Reader: TRpcStreamTransport;
   Payload, Logged: string;
   Answered: Boolean;
 begin
@@ -362,7 +363,7 @@ begin
     WriteClientFrame(InStream, '{"jsonrpc":"2.0","id":2,"method":"shutdown"}');
     WriteClientFrame(InStream, '{"jsonrpc":"2.0","method":"exit"}');
     InStream.Position := 0;
-    Server := TMockPascalServer.Create(TLspStreamTransport.Create(InStream, OutStream, False), True);
+    Server := TMockPascalServer.Create(TRpcStreamTransport.Create(InStream, OutStream, False), True);
     try
       Server.FailIdleTicks := True;
       ChkEqInt(Server.Run, 0, 'shutdown and exit still end the server cleanly');
@@ -372,7 +373,7 @@ begin
     end;
 
     OutStream.Position := 0;
-    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
     try
       Logged := '';
       Answered := False;
@@ -397,7 +398,7 @@ end;
 procedure TServerLifecycleTests.TestFullServerLifecycleAndDispatch;
 var
   InStream, OutStream: TMemoryStream;
-  Transport, Reader: TLspStreamTransport;
+  Transport, Reader: TRpcStreamTransport;
   Server: TMockPascalServer;
   RunExitCode: Integer;
   FramePayload: string;
@@ -449,7 +450,7 @@ begin
     WriteClientFrame(InStream, '{"jsonrpc":"2.0","method":"exit"}');
 
     InStream.Position := 0;
-    Transport := TLspStreamTransport.Create(InStream, OutStream, False);
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
     Server := TMockPascalServer.Create(Transport, True);
     try
       RunExitCode := Server.Run;
@@ -463,7 +464,7 @@ begin
 
     // Inspect recorded server output frames
     OutStream.Position := 0;
-    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
     try
       // Frame 1: Error -32002 for id=1
       Chk(Reader.ReadMessage(FramePayload), 'Read frame 1');
@@ -599,7 +600,7 @@ type
   TMockSemanticServer = class(TLspServer)
   public
     EmitRefreshOnDidOpen: Boolean;
-    LastRefreshId: TLspId;
+    LastRefreshId: TRpcId;
   protected
     procedure ConfigureCapabilities(const AParams: TLspInitializeParams;
       var ACaps: TLspServerCapabilities); override;
@@ -614,8 +615,8 @@ begin
   ACaps.ServerVersion := '0.1.0';
   ACaps.SemanticTokens.Enabled := True;
   ACaps.SemanticTokens.Full := True;
-  ACaps.SemanticTokens.Legend.TokenTypes := TLspStringArray.Create('keyword', 'type');
-  ACaps.SemanticTokens.Legend.TokenModifiers := TLspStringArray.Create('declaration');
+  ACaps.SemanticTokens.Legend.TokenTypes := TRpcStringArray.Create('keyword', 'type');
+  ACaps.SemanticTokens.Legend.TokenModifiers := TRpcStringArray.Create('declaration');
 end;
 
 procedure TMockSemanticServer.DoDidOpen(ADoc: TLspDocument);
@@ -623,7 +624,7 @@ begin
   if EmitRefreshOnDidOpen then
     LastRefreshId := SendSemanticTokensRefresh
   else
-    LastRefreshId := TLspId.NullId;
+    LastRefreshId := TRpcId.NullId;
 end;
 
 function TMockSemanticServer.DoSemanticTokensFull(const Uri: string;
@@ -637,21 +638,21 @@ begin
   Result := Builder.Build('tok-1');
 end;
 
-procedure RunSemanticServerTranscript(RefreshSupport: Boolean; out RefreshReqId: TLspId);
+procedure RunSemanticServerTranscript(RefreshSupport: Boolean; out RefreshReqId: TRpcId);
 var
   InStream, OutStream: TMemoryStream;
-  Writer, Reader: TLspStreamTransport;
+  Writer, Reader: TRpcStreamTransport;
   Server: TMockSemanticServer;
   FramePayload, RefreshJson: string;
   Parsed: TJSONData;
   Obj, ResObj, CapsObj, SemObj, ErrObj: TJSONObject;
   DataArr: TJSONArray;
 begin
-  RefreshReqId := TLspId.NullId;
+  RefreshReqId := TRpcId.NullId;
   InStream := TMemoryStream.Create;
   OutStream := TMemoryStream.Create;
   try
-    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    Writer := TRpcStreamTransport.Create(nil, InStream, False);
     try
       if RefreshSupport then
         RefreshJson := 'true'
@@ -683,7 +684,7 @@ begin
     end;
 
     InStream.Position := 0;
-    Server := TMockSemanticServer.Create(TLspStreamTransport.Create(InStream, OutStream, False), True);
+    Server := TMockSemanticServer.Create(TRpcStreamTransport.Create(InStream, OutStream, False), True);
     try
       Server.EmitRefreshOnDidOpen := True;
       ChkEqInt(Server.Run, 0, 'Semantic server clean exit');
@@ -693,7 +694,7 @@ begin
     end;
 
     OutStream.Position := 0;
-    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
     try
       // Frame 1: initialize result with semanticTokensProvider
       Chk(Reader.ReadMessage(FramePayload), 'Read semantic frame 1');
@@ -747,7 +748,7 @@ begin
         Obj := TJSONObject(Parsed);
         ErrObj := JsonGetObj(Obj, 'error');
         Chk(ErrObj <> nil, 'error returned for missing textDocument.uri');
-        ChkEqInt(JsonGetInt(ErrObj, 'code'), LSP_ERR_INVALID_PARAMS, 'INVALID_PARAMS code');
+        ChkEqInt(JsonGetInt(ErrObj, 'code'), RPC_ERR_INVALID_PARAMS, 'INVALID_PARAMS code');
       finally
         Parsed.Free;
       end;
@@ -766,7 +767,7 @@ end;
 
 procedure TSemanticTokensServerTests.TestSemanticTokensRequestAndRefresh;
 var
-  RefreshId: TLspId;
+  RefreshId: TRpcId;
 begin
   RunSemanticServerTranscript(True, RefreshId);
   Chk(not RefreshId.IsEmpty, 'Refresh request sent when client supports refreshSupport');
@@ -780,7 +781,7 @@ type
   public
     ConfigChangeCount: Integer;
     LastRange: TLspRange;
-    LastRefreshId: TLspId;
+    LastRefreshId: TRpcId;
   protected
     procedure ConfigureCapabilities(const AParams: TLspInitializeParams;
       var ACaps: TLspServerCapabilities); override;
@@ -816,21 +817,21 @@ begin
   LastRefreshId := SendInlayHintRefresh;
 end;
 
-procedure RunInlayServerTranscript(RefreshSupport: Boolean; out RefreshReqId: TLspId);
+procedure RunInlayServerTranscript(RefreshSupport: Boolean; out RefreshReqId: TRpcId);
 var
   InStream, OutStream: TMemoryStream;
-  Writer, Reader: TLspStreamTransport;
+  Writer, Reader: TRpcStreamTransport;
   Server: TMockInlayServer;
   FramePayload, RefreshJson: string;
   Parsed: TJSONData;
   Obj, ResObj, CapsObj, ErrObj, HintObj: TJSONObject;
   Arr: TJSONArray;
 begin
-  RefreshReqId := TLspId.NullId;
+  RefreshReqId := TRpcId.NullId;
   InStream := TMemoryStream.Create;
   OutStream := TMemoryStream.Create;
   try
-    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    Writer := TRpcStreamTransport.Create(nil, InStream, False);
     try
       if RefreshSupport then
         RefreshJson := 'true'
@@ -868,7 +869,7 @@ begin
     end;
 
     InStream.Position := 0;
-    Server := TMockInlayServer.Create(TLspStreamTransport.Create(InStream, OutStream, False), True);
+    Server := TMockInlayServer.Create(TRpcStreamTransport.Create(InStream, OutStream, False), True);
     try
       ChkEqInt(Server.Run, 0, 'Inlay server clean exit');
       ChkEqInt(Server.ConfigChangeCount, 1, 'DoDidChangeConfiguration called once');
@@ -880,7 +881,7 @@ begin
     end;
 
     OutStream.Position := 0;
-    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
     try
       // Frame 1: initialize result
       Chk(Reader.ReadMessage(FramePayload), 'Read inlay frame 1');
@@ -915,7 +916,7 @@ begin
         Obj := TJSONObject(Parsed);
         ErrObj := JsonGetObj(Obj, 'error');
         Chk(ErrObj <> nil, 'missing range returns error');
-        ChkEqInt(JsonGetInt(ErrObj, 'code'), LSP_ERR_INVALID_PARAMS, 'INVALID_PARAMS code');
+        ChkEqInt(JsonGetInt(ErrObj, 'code'), RPC_ERR_INVALID_PARAMS, 'INVALID_PARAMS code');
       finally
         Parsed.Free;
       end;
@@ -953,7 +954,7 @@ end;
 
 procedure TInlayHintServerTests.TestInlayHintRequestConfigAndRefresh;
 var
-  RefreshId: TLspId;
+  RefreshId: TRpcId;
 begin
   RunInlayServerTranscript(True, RefreshId);
   Chk(not RefreshId.IsEmpty, 'Inlay refresh sent when client supports refreshSupport');
@@ -1001,7 +1002,7 @@ function TMockRenameServer.DoPrepareRename(const Uri: string; Doc: TLspDocument;
 begin
   Result := Default(TLspPrepareRenameResult);
   if Pos.Line = 9 then
-    raise ELspProtocolError.Create(LSP_ERR_REQUEST_FAILED, 'Cannot rename outside project.');
+    raise ERpcProtocolError.Create(LSP_ERR_REQUEST_FAILED, 'Cannot rename outside project.');
   Result.HasValue := True;
   Result.Range := TLspRange.SingleLine(Pos.Line, 2, 7);
   Result.Placeholder := 'Count';
@@ -1012,7 +1013,7 @@ function TMockRenameServer.DoRename(const Uri: string; Doc: TLspDocument;
 begin
   Result := Default(TLspWorkspaceEdit);
   if NewName = 'begin' then
-    raise ELspProtocolError.Create(LSP_ERR_REQUEST_FAILED, '"begin" is a reserved Pascal keyword.');
+    raise ERpcProtocolError.Create(LSP_ERR_REQUEST_FAILED, '"begin" is a reserved Pascal keyword.');
   Result.HasChanges := True;
   SetLength(Result.Changes, 1);
   Result.Changes[0].Uri := Uri;
@@ -1023,7 +1024,7 @@ end;
 procedure TRenameServerTests.TestReferencesPrepareRenameAndRenameDispatch;
 var
   InStream, OutStream: TMemoryStream;
-  Writer, Reader: TLspStreamTransport;
+  Writer, Reader: TRpcStreamTransport;
   Server: TMockRenameServer;
   FramePayload: string;
   Parsed: TJSONData;
@@ -1033,7 +1034,7 @@ begin
   InStream := TMemoryStream.Create;
   OutStream := TMemoryStream.Create;
   try
-    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    Writer := TRpcStreamTransport.Create(nil, InStream, False);
     try
       Writer.WriteMessage('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":1,"rootUri":"file:///c:/proj"}}');
       Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
@@ -1051,7 +1052,7 @@ begin
     end;
 
     InStream.Position := 0;
-    Server := TMockRenameServer.Create(TLspStreamTransport.Create(InStream, OutStream, False), True);
+    Server := TMockRenameServer.Create(TRpcStreamTransport.Create(InStream, OutStream, False), True);
     try
       ChkEqInt(Server.Run, 0, 'Rename server clean exit');
       Chk(not Server.LastIncludeDecl, 'includeDeclaration=false passed');
@@ -1060,7 +1061,7 @@ begin
     end;
 
     OutStream.Position := 0;
-    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
     try
       // id=1: initialize
       Chk(Reader.ReadMessage(FramePayload), 'Read rename frame 1');
@@ -1126,7 +1127,7 @@ begin
       try
         ErrObj := JsonGetObj(TJSONObject(Parsed), 'error');
         Chk(ErrObj <> nil, 'missing newName error');
-        ChkEqInt(JsonGetInt(ErrObj, 'code'), LSP_ERR_INVALID_PARAMS, 'INVALID_PARAMS code');
+        ChkEqInt(JsonGetInt(ErrObj, 'code'), RPC_ERR_INVALID_PARAMS, 'INVALID_PARAMS code');
       finally
         Parsed.Free;
       end;

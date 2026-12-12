@@ -6,14 +6,7 @@ uses
   SysUtils, fpjson, nik.protocol.rpc.types;
 
 const
-  LSP_JSONRPC_VERSION = RPC_JSONRPC_VERSION;
-
-  // Standard JSON-RPC 2.0 & LSP 3.17 Error Codes
-  LSP_ERR_PARSE_ERROR            = RPC_ERR_PARSE_ERROR;
-  LSP_ERR_INVALID_REQUEST        = RPC_ERR_INVALID_REQUEST;
-  LSP_ERR_METHOD_NOT_FOUND       = RPC_ERR_METHOD_NOT_FOUND;
-  LSP_ERR_INVALID_PARAMS         = RPC_ERR_INVALID_PARAMS;
-  LSP_ERR_INTERNAL_ERROR         = RPC_ERR_INTERNAL_ERROR;
+  // LSP 3.17 error codes beyond JSON-RPC 2.0 (those are RPC_ERR_* in nik.protocol.rpc.types)
   LSP_ERR_SERVER_NOT_INITIALIZED = -32002;
   LSP_ERR_UNKNOWN_ERROR_CODE     = -32001;
   LSP_ERR_REQUEST_FAILED         = -32803;
@@ -22,24 +15,6 @@ const
   LSP_ERR_REQUEST_CANCELLED      = -32800;
 
 type
-  ELspError = ERpcError;
-  ELspProtocolError = ERpcProtocolError;
-
-  TLspStringArray = TRpcStringArray;
-  TLspOptionalInt = TRpcOptionalInt;
-  TLspOptionalBool = TRpcOptionalBool;
-  TLspOptionalString = TRpcOptionalString;
-
-  TLspIdKind = TRpcIdKind;
-
-const
-  likNull   = rikNull;
-  likInt    = rikInt;
-  likString = rikString;
-
-type
-  TLspId = TRpcId;
-
   TLspPosition = record
     Line: Integer;      // 0-based line index
     Character: Integer; // 0-based UTF-16 character offset
@@ -284,8 +259,8 @@ type
   TLspUIntArray = array of Cardinal;
 
   TLspSemanticTokensLegend = record
-    TokenTypes: TLspStringArray;
-    TokenModifiers: TLspStringArray;
+    TokenTypes: TRpcStringArray;
+    TokenModifiers: TRpcStringArray;
   end;
 
   TLspSemanticTokensOptions = record
@@ -348,9 +323,9 @@ type
     DocumentSymbolProvider: Boolean;
     WorkspaceSymbolProvider: Boolean;
     CompletionProvider: Boolean;
-    CompletionTriggerChars: TLspStringArray;
+    CompletionTriggerChars: TRpcStringArray;
     SignatureHelpProvider: Boolean;
-    SignatureTriggerChars: TLspStringArray;
+    SignatureTriggerChars: TRpcStringArray;
     SemanticTokens: TLspSemanticTokensOptions;
     InlayHintProvider: Boolean;
     RenameProvider: Boolean;
@@ -359,7 +334,7 @@ type
   end;
 
   TLspInitializeParams = record
-    ProcessId: TLspOptionalInt;
+    ProcessId: TRpcOptionalInt;
     ClientName: string;
     ClientVersion: string;
     RootUri: string;
@@ -386,8 +361,8 @@ type
   TLspFileEventArray = array of TLspFileEvent;
 
 // JSON Codec Functions (pure fpjson, zero RTTI)
-function LspIdToJson(const AId: TLspId): TJSONData;
-function JsonToLspId(AData: TJSONData): TLspId;
+function LspIdToJson(const AId: TRpcId): TJSONData;
+function JsonToLspId(AData: TJSONData): TRpcId;
 
 function PositionToJson(const APos: TLspPosition): TJSONObject;
 function JsonToPosition(AObj: TJSONObject): TLspPosition;
@@ -426,13 +401,6 @@ function CapabilitiesToInitializeResultJson(const ACaps: TLspServerCapabilities)
 function JsonToInitializeParams(AObj: TJSONObject): TLspInitializeParams;
 function JsonToContentChanges(AArr: TJSONArray): TLspContentChangeArray;
 function JsonToFileEvents(AArr: TJSONArray): TLspFileEventArray;
-
-// Safe JSON lookup helpers
-function JsonGetStr(AObj: TJSONObject; const AKey: string; const ADefault: string = ''): string;
-function JsonGetInt(AObj: TJSONObject; const AKey: string; ADefault: Integer = 0): Integer;
-function JsonGetBool(AObj: TJSONObject; const AKey: string; ADefault: Boolean = False): Boolean;
-function JsonGetObj(AObj: TJSONObject; const AKey: string): TJSONObject;
-function JsonGetArr(AObj: TJSONObject; const AKey: string): TJSONArray;
 
 implementation
 
@@ -507,39 +475,14 @@ end;
 
 { Safe JSON Helpers (delegated to nik.protocol.rpc.types) }
 
-function JsonGetStr(AObj: TJSONObject; const AKey: string; const ADefault: string): string;
-begin
-  Result := nik.protocol.rpc.types.JsonGetStr(AObj, AKey, ADefault);
-end;
-
-function JsonGetInt(AObj: TJSONObject; const AKey: string; ADefault: Integer): Integer;
-begin
-  Result := nik.protocol.rpc.types.JsonGetInt(AObj, AKey, ADefault);
-end;
-
-function JsonGetBool(AObj: TJSONObject; const AKey: string; ADefault: Boolean): Boolean;
-begin
-  Result := nik.protocol.rpc.types.JsonGetBool(AObj, AKey, ADefault);
-end;
-
-function JsonGetObj(AObj: TJSONObject; const AKey: string): TJSONObject;
-begin
-  Result := nik.protocol.rpc.types.JsonGetObj(AObj, AKey);
-end;
-
-function JsonGetArr(AObj: TJSONObject; const AKey: string): TJSONArray;
-begin
-  Result := nik.protocol.rpc.types.JsonGetArr(AObj, AKey);
-end;
-
 { JSON Codecs }
 
-function LspIdToJson(const AId: TLspId): TJSONData;
+function LspIdToJson(const AId: TRpcId): TJSONData;
 begin
   Result := RpcIdToJson(AId);
 end;
 
-function JsonToLspId(AData: TJSONData): TLspId;
+function JsonToLspId(AData: TJSONData): TRpcId;
 begin
   Result := JsonToRpcId(AData);
 end;
@@ -881,7 +824,7 @@ begin
   Result := Obj;
 end;
 
-function StringArrayToJson(const AItems: TLspStringArray): TJSONArray;
+function StringArrayToJson(const AItems: TRpcStringArray): TJSONArray;
 var
   I: Integer;
 begin

@@ -6,7 +6,7 @@ unit nik.protocol.rpc.lsp.semantictokens;
 interface
 
 uses
-  SysUtils, nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.utf16, nik.protocol.rpc.lsp.documents;
+  SysUtils, nik.protocol.rpc.lsp.types, nik.protocol.rpc.utf16, nik.protocol.rpc.lsp.documents;
 
 type
   TLspSemanticTokenEntry = record
