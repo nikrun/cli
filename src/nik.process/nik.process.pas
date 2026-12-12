@@ -23,8 +23,6 @@ type
     FParentPid: TPid;
     FGuardedGroup: TPid;
     FSavedMask: TSigSet;
-    { Runs in the child between fork and exec. }
-    procedure ChildForked(Sender: TObject);
     {$ENDIF}
     FArgQuoting: TArgQuoting;
     FIoMode: TProcessIoMode;
@@ -32,6 +30,10 @@ type
     FWaitOnStart: Boolean;
     FHideWindow: Boolean;
     FPipeBufferSize: Cardinal;
+    {$IFDEF UNIX}
+    { Runs in the child between fork and exec. }
+    procedure ChildForked(Sender: TObject);
+    {$ENDIF}
     function GetExecutable: string;
     procedure SetExecutable(const Value: string);
     function GetWorkDir: string;

@@ -1850,10 +1850,11 @@ program:
             }
 
             # End-to-end nik build auto-install of a real missing FPC SDK via local HTTP index (--offline vs --json vs cached second run)
-            $RealServerZipPath = Join-Path $ServerDir $RealZip.Name
-            if (-not (Test-Path $RealServerZipPath)) {
-                Copy-Item -Force $RealZip.FullName $RealServerZipPath
-            }
+            # Serve from a subdirectory so a real 3.2.2 archive with the same commit hash as $Mock322 never collides with the mock zip.
+            $RealServerSubDir = Join-Path $ServerDir 'real-sdk'
+            New-Item -ItemType Directory -Force -Path $RealServerSubDir | Out-Null
+            $RealServerZipPath = Join-Path $RealServerSubDir $RealZip.Name
+            Copy-Item -Force $RealZip.FullName $RealServerZipPath
             $RealZipSha = (Get-FileHash -Path $RealServerZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
             $RealZipLen = (Get-Item $RealServerZipPath).Length
             $RealIndexObj = [ordered]@{
@@ -1870,7 +1871,7 @@ program:
                         fileName    = $RealZip.Name
                         sizeBytes   = $RealZipLen
                         sha256      = $RealZipSha
-                        downloadUrl = "$BaseUrl/$($RealZip.Name)"
+                        downloadUrl = "$BaseUrl/real-sdk/$($RealZip.Name)"
                     }
                 )
                 targets       = @()
