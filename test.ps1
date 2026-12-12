@@ -3051,7 +3051,11 @@ end.
             $twiceJson = (Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $TwiceDir, '--json') -AllowFailure).StdOut.Trim() | ConvertFrom-Json
             $twiceItem = $twiceJson.tests | Where-Object { $_.id -eq 'twice_test.TTwice.TestFails' }
             Assert-True ($twiceJson.summary.failed -eq 1 -and $twiceJson.summary.errors -eq 1 -and $twiceItem.failure.message -eq 'twice failure' -and $twiceItem.output -match 'Further failure') 'nik test --json keeps the first failure of a test and adds further ones to its output'
+        } else {
+            Write-Host " [SKIP] real Free Pascal SDK end-to-end tests (nik build, run, test with a compiler): no nikrun-fpc-sdk-*-$HostCpu-$HostOs.zip from -RealSdkZipPath, dist/, .work/sdk-cache/ or ../sdk/dist" -ForegroundColor Yellow
         }
+    } else {
+        Write-Host ' [SKIP] real Free Pascal SDK end-to-end tests: -SkipRealArchive' -ForegroundColor Yellow
     }
 
     # 15. Protocol layer boundary check + End-to-End 'nik lsp' session over binary stdio
