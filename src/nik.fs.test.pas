@@ -48,6 +48,7 @@ type
     procedure TestDeleteDoesNotFollowDirectoryLinks;
     procedure TestCopyDirectoryRecursive;
     procedure TestCopyRefusesADirectoryLink;
+    procedure TestCopyKeepsFileLinksAndModes;
     procedure TestReadStripsUtf8Bom;
     procedure TestFileSizeOfMissingFile;
     procedure TestEnsureDirExistsTogetherWithOthers;
@@ -385,6 +386,39 @@ begin
     'Cannot copy ''' + JoinPath(Src, 'linked') + ''': it is a link to a directory (a junction or symbolic ' +
     'link). Replace it with the directory itself or remove it.', Message);
 end;
+
+procedure TFileOperationTests.TestCopyKeepsFileLinksAndModes;
+{$IFDEF UNIX}
+var
+  Src, Dest: string;
+  Info: Stat;
+begin
+  Src := JoinPath(FRoot, 'src');
+  Dest := JoinPath(FRoot, 'copy');
+  WriteFileTextUtf8(JoinPath(Src, 'tool'), '#!/bin/sh');
+  AssertEquals(0, fpChmod(JoinPath(Src, 'tool'), &755));
+  WriteFileTextUtf8(JoinPath(Src, 'secret'), 'key');
+  AssertEquals(0, fpChmod(JoinPath(Src, 'secret'), &600));
+  AssertEquals(0, fpSymlink('tool', PChar(JoinPath(Src, 'tool-link'))));
+  AssertEquals(0, fpSymlink('missing', PChar(JoinPath(Src, 'dangling'))));
+  CopyDirectoryRecursive(Src, Dest);
+
+  AssertEquals(0, fpStat(JoinPath(Dest, 'tool'), Info));
+  AssertEquals('a program stays executable', &755, Info.st_mode and &777);
+  AssertEquals(0, fpStat(JoinPath(Dest, 'secret'), Info));
+  AssertEquals('a private file stays private', &600, Info.st_mode and &777);
+  AssertEquals(0, fpLStat(JoinPath(Dest, 'tool-link'), Info));
+  AssertTrue('a link to a file stays a link', fpS_ISLNK(Info.st_mode));
+  AssertEquals('with the same target', 'tool', string(fpReadLink(RawByteString(JoinPath(Dest, 'tool-link')))));
+  AssertEquals(0, fpLStat(JoinPath(Dest, 'dangling'), Info));
+  AssertEquals('a link to nothing is copied too', 'missing',
+    string(fpReadLink(RawByteString(JoinPath(Dest, 'dangling')))));
+end;
+{$ELSE}
+begin
+  Ignore('symbolic links and permission bits are tested on Unix');
+end;
+{$ENDIF}
 
 procedure TFileOperationTests.TestReadStripsUtf8Bom;
 var
