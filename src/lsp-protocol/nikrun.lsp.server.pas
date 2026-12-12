@@ -173,7 +173,16 @@ begin
   begin
     if FState = llsInitialized then
     begin
-      DoIdleTick;
+      try
+        DoIdleTick;
+      except
+        on E: Exception do
+        begin
+          // Failed background work must not end the server, as for a notification
+          LogFmt('Unhandled exception in idle tick: %s', [E.Message]);
+          SendLogMessage(lmtError, 'Background work failed: ' + E.Message);
+        end;
+      end;
       if FState = llsExited then
         Break;
       TimeoutMs := GetIdleTickTimeoutMs;

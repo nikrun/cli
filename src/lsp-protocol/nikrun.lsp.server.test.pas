@@ -12,6 +12,7 @@ type
   published
     procedure TestFullServerLifecycleAndDispatch;
     procedure TestEndOfInputWithoutShutdownIsAnError;
+    procedure TestFailingIdleTickKeepsTheServerRunning;
   end;
 
   TCompletionCodecTests = class(TTestCase)
@@ -58,6 +59,7 @@ type
     WatchedEventCount: Integer;
     LastWatchedUri: string;
     IdleTicks: Integer;
+    FailIdleTicks: Boolean;
   protected
     procedure ConfigureCapabilities(const AParams: TLspInitializeParams;
       var ACaps: TLspServerCapabilities); override;
@@ -109,6 +111,8 @@ end;
 procedure TMockPascalServer.DoIdleTick;
 begin
   Inc(IdleTicks);
+  if FailIdleTicks then
+    raise Exception.Create('idle work failed');
 end;
 
 function TMockPascalServer.DoHover(const AUri: string; ADoc: TLspDocument;
@@ -203,6 +207,55 @@ begin
   // The client went away (crashed, pipe closed) without shutdown: an ungraceful end, like exit without shutdown
   ChkEqInt(RunUntilEndOfInput(False), 1, 'end of input without shutdown');
   ChkEqInt(RunUntilEndOfInput(True), 0, 'end of input after shutdown');
+end;
+
+procedure TServerLifecycleTests.TestFailingIdleTickKeepsTheServerRunning;
+var
+  InStream, OutStream: TMemoryStream;
+  Server: TMockPascalServer;
+  Reader: TLspStreamTransport;
+  Payload, Logged: string;
+  Answered: Boolean;
+begin
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    WriteClientFrame(InStream,
+      '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":1234,"rootUri":"file:///c:/proj"}}');
+    WriteClientFrame(InStream, '{"jsonrpc":"2.0","method":"initialized","params":{}}');
+    WriteClientFrame(InStream, '{"jsonrpc":"2.0","id":2,"method":"shutdown"}');
+    WriteClientFrame(InStream, '{"jsonrpc":"2.0","method":"exit"}');
+    InStream.Position := 0;
+    Server := TMockPascalServer.Create(TLspStreamTransport.Create(InStream, OutStream, False), True);
+    try
+      Server.FailIdleTicks := True;
+      ChkEqInt(Server.Run, 0, 'shutdown and exit still end the server cleanly');
+      Chk(Server.IdleTicks > 1, 'the idle tick runs again after it failed');
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    try
+      Logged := '';
+      Answered := False;
+      while Reader.ReadMessage(Payload) do
+      begin
+        if Pos('"window/logMessage"', Payload) > 0 then
+          Logged := Logged + Payload;
+        if Pos('"id" : 2', Payload) + Pos('"id":2', Payload) > 0 then
+          Answered := True;
+      end;
+      Chk(Pos('idle work failed', Logged) > 0, 'the failure goes to the client log: ' + Logged);
+      Chk(Answered, 'the shutdown request after the failure is answered');
+    finally
+      Reader.Free;
+    end;
+  finally
+    OutStream.Free;
+    InStream.Free;
+  end;
 end;
 
 procedure TServerLifecycleTests.TestFullServerLifecycleAndDispatch;
