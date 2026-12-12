@@ -24,7 +24,7 @@ uses
 
 constructor TLspCommand.Create;
 begin
-  inherited Create('lsp', 'Start the Free Pascal Language Server (LSP 3.17)', 'LSP',
+  inherited Create('lsp', 'Start the Language Server (LSP) for code intelligence', 'LSP',
     'Append JSON-RPC and server trace logs to a file');
   Description := 'Starts the Nikrun Free Pascal Language Server. Editors such as Nikrun for VS Code ' +
     'talk to it over standard input/output or a local TCP socket. Besides the open files it checks the whole ' +

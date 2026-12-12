@@ -89,7 +89,7 @@ var
 begin
   Root := NewTree(Probe);
   try
-    AssertEquals('Editor commands', Probe.Group);
+    AssertEquals('Integration commands', Probe.Group);
     AssertTrue(Probe.FindFlag('stdio', Flag));
     AssertTrue(Probe.FindFlag('socket', Flag));
     AssertTrue('the protocol in the help', Pos('single PRB client', Flag.Description) > 0);

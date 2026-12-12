@@ -24,7 +24,7 @@ uses
 
 constructor TDapCommand.Create;
 begin
-  inherited Create('dap', 'Start the Free Pascal Debug Adapter (DAP)', 'DAP',
+  inherited Create('dap', 'Start the Debug Adapter (DAP) for interactive debugging', 'DAP',
     'Append DAP and debugger trace logs to a file');
   Description := 'Starts the Nikrun Free Pascal Debug Adapter Server. Editors such as Nikrun for VS Code ' +
     'talk to it over standard input/output or a local TCP socket.';

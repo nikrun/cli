@@ -92,7 +92,7 @@ var
   Flag: TFlagSpec;
 begin
   inherited Create(CommandName, CommandSummary);
-  Group := 'Editor commands';
+  Group := 'Integration commands';
   AddFlag(BoolFlag('stdio', #0, 'Communicate over standard input/output (default)'));
   AddFlag(IntegerFlag('socket', #0, 'port', 'Listen for a single ' + Protocol + ' client on 127.0.0.1:<port>'));
   Flag := StringFlag('profile', 'p', 'name', 'Resolve nik.yaml using the named profile');
