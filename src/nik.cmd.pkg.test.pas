@@ -9,7 +9,7 @@ unit nik.cmd.pkg.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, fpjson;
+  SysUtils, Types, fpcunit, testregistry, fpjson;
 
 type
   TPkgCommandTests = class(TTestCase)
@@ -17,6 +17,8 @@ type
     procedure TestPackagesJson;
     procedure TestUpdateTargetsDeclaredInAnySection;
     procedure TestSubCommands;
+    procedure TestTagsNewestFirst;
+    procedure TestManyTagsAreSortedQuickly;
   end;
 
   { Runs the commands with --json on a package without dependencies. }
@@ -43,7 +45,16 @@ implementation
 
 uses
   StrUtils, jsonparser, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.paths, nik.fs, nik.manifest.types,
-  nik.manifest.io, nik.pkg.types, nik.cmd.pkg, nik.testkit;
+  nik.manifest.io, nik.pkg.types, nik.pkg.semver, nik.cmd.pkg, nik.testkit;
+
+function TagRef(const Name: string): TGitRemoteRef;
+begin
+  Result := Default(TGitRemoteRef);
+  Result.RefName := 'refs/tags/' + Name;
+  Result.ShortName := Name;
+  Result.IsTag := True;
+  Result.HasSemVer := TryParseSemVer(Name, Result.SemVer);
+end;
 
 function GitPackage: TResolvedPackage;
 begin
@@ -133,6 +144,54 @@ begin
   AssertTrue('in a profile', ManifestDeclaresDepNameOrId(Parsed, 'tuning'));
   AssertFalse('not declared', ManifestDeclaresDepNameOrId(Parsed, 'other'));
   AssertFalse('a transitive package is no target', ManifestDeclaresDepNameOrId(Parsed, 'https://github.com/acme/base'));
+end;
+
+procedure TPkgCommandTests.TestTagsNewestFirst;
+var
+  Refs: TGitRemoteRefArray;
+  SemVerTags, OtherTags: TIntegerDynArray;
+begin
+  SetLength(Refs, 7);
+  Refs[0] := TagRef('v1.2.0');
+  Refs[1] := TagRef('nightly');
+  Refs[2] := TagRef('v2.0.0-rc.1');
+  Refs[3] := Default(TGitRemoteRef);
+  Refs[3].ShortName := 'main';
+  Refs[3].IsBranch := True;
+  Refs[4] := TagRef('v2.0.0');
+  Refs[5] := TagRef('archive');
+  Refs[6] := TagRef('v1.10.0');
+  SortTagsNewestFirst(Refs, SemVerTags, OtherTags);
+  AssertEquals(4, Length(SemVerTags));
+  AssertEquals('v2.0.0', Refs[SemVerTags[0]].ShortName);
+  AssertEquals('v2.0.0-rc.1', Refs[SemVerTags[1]].ShortName);
+  AssertEquals('v1.10.0', Refs[SemVerTags[2]].ShortName);
+  AssertEquals('v1.2.0', Refs[SemVerTags[3]].ShortName);
+  AssertEquals('branches are no tags', 2, Length(OtherTags));
+  AssertEquals('nightly', Refs[OtherTags[0]].ShortName);
+  AssertEquals('archive', Refs[OtherTags[1]].ShortName);
+end;
+
+procedure TPkgCommandTests.TestManyTagsAreSortedQuickly;
+const
+  Count = 20000;
+var
+  Refs: TGitRemoteRefArray;
+  SemVerTags, OtherTags: TIntegerDynArray;
+  I: Integer;
+  Started: QWord;
+begin
+  SetLength(Refs, Count);
+  for I := 0 to Count - 1 do
+    Refs[I] := TagRef(Format('v1.%d.0-beta.%d', [(I * 7919) mod 1000, I]));
+  Started := GetTickCount64;
+  SortTagsNewestFirst(Refs, SemVerTags, OtherTags);
+  AssertTrue(Format('sorting %d tags took %d ms', [Count, GetTickCount64 - Started]),
+    GetTickCount64 - Started < 3000);
+  AssertEquals(Count, Length(SemVerTags));
+  for I := 1 to Count - 1 do
+    AssertTrue('newest first at ' + IntToStr(I),
+      CompareSemVer(Refs[SemVerTags[I - 1]].SemVer, Refs[SemVerTags[I]].SemVer) >= 0);
 end;
 
 procedure TPkgCommandTests.TestSubCommands;
