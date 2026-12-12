@@ -13,6 +13,8 @@ type
     procedure TestFullServerLifecycleAndDispatch;
     procedure TestEndOfInputWithoutShutdownIsAnError;
     procedure TestFailingIdleTickKeepsTheServerRunning;
+    procedure TestCancelBehindARequestCancelsIt;
+    procedure TestLateCancelIsForgotten;
   end;
 
   TCompletionCodecTests = class(TTestCase)
@@ -60,6 +62,7 @@ type
     LastWatchedUri: string;
     IdleTicks: Integer;
     FailIdleTicks: Boolean;
+    HoverCalls: Integer;
   protected
     procedure ConfigureCapabilities(const AParams: TLspInitializeParams;
       var ACaps: TLspServerCapabilities); override;
@@ -121,6 +124,7 @@ var
   Ident: string;
   R: TLspRange;
 begin
+  Inc(HoverCalls);
   Result := Default(TLspHover);
   if (ADoc <> nil) and ADoc.ExtractIdentifierAt(APos, Ident, R) then
   begin
@@ -207,6 +211,135 @@ begin
   // The client went away (crashed, pipe closed) without shutdown: an ungraceful end, like exit without shutdown
   ChkEqInt(RunUntilEndOfInput(False), 1, 'end of input without shutdown');
   ChkEqInt(RunUntilEndOfInput(True), 0, 'end of input after shutdown');
+end;
+
+const
+  InitializeFrame = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":1234,"rootUri":"file:///c:/proj"}}';
+  InitializedFrame = '{"jsonrpc":"2.0","method":"initialized","params":{}}';
+  OpenFrame = '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///c:/proj/main.pas",' +
+    '"languageId":"objectpascal","version":1,"text":"program main;\nbegin\n  WriteLn;\nend."}}}';
+
+function HoverFrame(Id: Integer): string;
+begin
+  Result := Format('{"jsonrpc":"2.0","id":%d,"method":"textDocument/hover","params":{"textDocument":' +
+    '{"uri":"file:///c:/proj/main.pas"},"position":{"line":2,"character":4}}}', [Id]);
+end;
+
+function CancelFrame(Id: Integer): string;
+begin
+  Result := Format('{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":%d}}', [Id]);
+end;
+
+{ The error codes of the answers to Id in Output, in order; 0 for an answer with a result. }
+function AnswerCodes(Output: TStream; Id: Integer): string;
+var
+  Reader: TLspStreamTransport;
+  Payload: string;
+  Parsed: TJSONData;
+  IdData, ErrData: TJSONData;
+begin
+  Result := '';
+  Output.Position := 0;
+  Reader := TLspStreamTransport.Create(Output, nil, False);
+  try
+    while Reader.ReadMessage(Payload) do
+    begin
+      Parsed := GetJSON(Payload);
+      try
+        IdData := TJSONObject(Parsed).Find('id');
+        if (IdData <> nil) and (IdData.JSONType = jtNumber) and (IdData.AsInteger = Id) and
+           (TJSONObject(Parsed).Find('method') = nil) then
+        begin
+          ErrData := TJSONObject(Parsed).Find('error');
+          if Result <> '' then
+            Result := Result + ',';
+          if ErrData <> nil then
+            Result := Result + IntToStr(TJSONObject(ErrData).Get('code', 0))
+          else
+            Result := Result + '0';
+        end;
+      finally
+        Parsed.Free;
+      end;
+    end;
+  finally
+    Reader.Free;
+  end;
+end;
+
+procedure TServerLifecycleTests.TestCancelBehindARequestCancelsIt;
+var
+  InStream, OutStream: TMemoryStream;
+  Server: TMockPascalServer;
+begin
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    WriteClientFrame(InStream, InitializeFrame);
+    WriteClientFrame(InStream, InitializedFrame);
+    WriteClientFrame(InStream, OpenFrame);
+    // The client cancels right after sending, as VS Code does for a completion overtaken by typing
+    WriteClientFrame(InStream, HoverFrame(3));
+    WriteClientFrame(InStream, CancelFrame(3));
+    WriteClientFrame(InStream, HoverFrame(4));
+    WriteClientFrame(InStream, '{"jsonrpc":"2.0","id":5,"method":"shutdown"}');
+    WriteClientFrame(InStream, '{"jsonrpc":"2.0","method":"exit"}');
+    InStream.Position := 0;
+    Server := TMockPascalServer.Create(TLspStreamTransport.Create(InStream, OutStream, False), True);
+    try
+      ChkEqInt(Server.Run, 0, 'clean shutdown and exit');
+      ChkEqInt(Server.HoverCalls, 1, 'the cancelled hover is not computed');
+    finally
+      Server.Free;
+    end;
+    ChkEqStr(AnswerCodes(OutStream, 3), IntToStr(LSP_ERR_REQUEST_CANCELLED), 'the cancelled request');
+    ChkEqStr(AnswerCodes(OutStream, 4), '0', 'the request after it');
+  finally
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
+procedure TServerLifecycleTests.TestLateCancelIsForgotten;
+var
+  InStream, OutStream: TMemoryStream;
+  Server: TMockPascalServer;
+  ReadPos: Int64;
+
+  procedure Send(const Frame: string);
+  begin
+    // Arrives after what the server has read so far
+    ReadPos := InStream.Position;
+    InStream.Seek(0, soEnd);
+    WriteClientFrame(InStream, Frame);
+    InStream.Position := ReadPos;
+  end;
+
+begin
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    Server := TMockPascalServer.Create(TLspStreamTransport.Create(InStream, OutStream, False), True);
+    try
+      Send(InitializeFrame);
+      Send(InitializedFrame);
+      Send(OpenFrame);
+      Send(HoverFrame(3));
+      Chk(Server.ProcessSingleMessage and Server.ProcessSingleMessage and Server.ProcessSingleMessage and
+        Server.ProcessSingleMessage, 'initialize, initialized, didOpen and the hover');
+      // The cancel comes when the answer is already out; a later request with that id is a new one
+      Send(CancelFrame(3));
+      Send(HoverFrame(3));
+      Chk(Server.ProcessSingleMessage and Server.ProcessSingleMessage, 'the cancel and the second hover');
+      ChkEqInt(Server.HoverCalls, 2, 'both hovers are computed');
+    finally
+      Server.Free;
+    end;
+    ChkEqStr(AnswerCodes(OutStream, 3), '0,0', 'both answers have a result');
+  finally
+    OutStream.Free;
+    InStream.Free;
+  end;
 end;
 
 procedure TServerLifecycleTests.TestFailingIdleTickKeepsTheServerRunning;

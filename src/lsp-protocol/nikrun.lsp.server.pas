@@ -5,7 +5,7 @@ unit nikrun.lsp.server;
 interface
 
 uses
-  SysUtils, Classes, fpjson,
+  SysUtils, Classes, contnrs, fpjson,
   nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.transport,
   nikrun.lsp.jsonrpc, nikrun.lsp.documents;
 
@@ -31,8 +31,15 @@ type
     FInitParams: TLspInitializeParams;
     FCapabilities: TLspServerCapabilities;
     FOnLog: TLspLogEvent;
+    { Messages read ahead of the one being handled, in their order; owned. }
+    FQueue: TFPObjectList;
+    { Keys of the requests read and not answered yet: only a cancel for one of them counts. }
+    FOpenRequests: TStringList;
 
-    procedure HandleRawPayload(const APayload: string);
+    function ReadNextMessage(out Msg: TLspRpcMessage): Boolean;
+    procedure ReadAhead;
+    procedure CancelOpenRequest(Params: TJSONData);
+    procedure HandleMessage(Msg: TLspRpcMessage);
     function DispatchRequest(AMsg: TLspRpcMessage): TJSONData;
     procedure DispatchNotification(AMsg: TLspRpcMessage);
 
@@ -48,6 +55,8 @@ type
   protected
     procedure Log(const AMessage: string);
     procedure LogFmt(const AFmt: string; const AArgs: array of const);
+    { Whether the client cancelled the request AId; reads the frames already waiting first, so a long request
+      can stop early. }
     function IsRequestCancelled(const AId: TLspId): Boolean;
 
     // Virtual lifecycle & document hooks for concrete language server subclasses
@@ -134,6 +143,10 @@ begin
   FOwnsTransport := AOwnsTransport;
   FDocuments := TLspDocumentStore.Create;
   FCancellations := TLspCancellationTracker.Create;
+  FQueue := TFPObjectList.Create(True);
+  FOpenRequests := TStringList.Create;
+  FOpenRequests.Sorted := True;
+  FOpenRequests.Duplicates := dupIgnore;
   FState := llsUninitialized;
   FExitCode := 0;
   FNextServerRequestId := 1;
@@ -141,6 +154,8 @@ end;
 
 destructor TLspServer.Destroy;
 begin
+  FreeAndNil(FOpenRequests);
+  FreeAndNil(FQueue);
   FreeAndNil(FCancellations);
   FreeAndNil(FDocuments);
   if FOwnsTransport then
@@ -162,6 +177,7 @@ end;
 
 function TLspServer.IsRequestCancelled(const AId: TLspId): Boolean;
 begin
+  ReadAhead;
   Result := FCancellations.IsCancelled(AId);
 end;
 
@@ -190,7 +206,7 @@ begin
     else
       TimeoutMs := -1;
 
-    if FTransport.WaitForInput(TimeoutMs) then
+    if (FQueue.Count > 0) or FTransport.WaitForInput(TimeoutMs) then
     begin
       if not ProcessSingleMessage then
       begin
@@ -211,11 +227,27 @@ end;
 
 function TLspServer.ProcessSingleMessage: Boolean;
 var
-  Payload: string;
+  Msg: TLspRpcMessage;
 begin
   if FState = llsExited then
     Exit(False);
 
+  if FQueue.Count > 0 then
+    Msg := TLspRpcMessage(FQueue.Extract(FQueue.First))
+  else if not ReadNextMessage(Msg) then
+    Exit(False);
+  if Msg <> nil then
+    HandleMessage(Msg);
+  Result := FState <> llsExited;
+end;
+
+{ Reads the next frame into Msg: nil for a frame answered with an error at once. False at the end of the
+  input. }
+function TLspServer.ReadNextMessage(out Msg: TLspRpcMessage): Boolean;
+var
+  Payload: string;
+begin
+  Msg := nil;
   try
     if not FTransport.ReadMessage(Payload) then
       Exit(False);
@@ -228,33 +260,78 @@ begin
     end;
   end;
 
-  HandleRawPayload(Payload);
-  Result := FState <> llsExited;
+  try
+    Msg := ParseRpcMessage(Payload);
+  except
+    on E: ELspProtocolError do
+    begin
+      LogFmt('JSON-RPC parse/validation error (%d): %s', [E.Code, E.Message]);
+      FTransport.WriteMessage(BuildRpcErrorJson(TLspId.NullId, E.Code, E.Message));
+    end;
+  end;
+  if (Msg <> nil) and (Msg.Kind = lrmkRequest) then
+    FOpenRequests.Add(Msg.Id.ToKeyString);
+  Result := True;
+end;
+
+{ Queues the frames already waiting, without blocking. A cancel among them takes effect at once: it stands
+  behind its request in the input and would otherwise come only after the answer. }
+procedure TLspServer.ReadAhead;
+var
+  Msg: TLspRpcMessage;
+  Cancels: TFPObjectList;
+  I: Integer;
+begin
+  Cancels := TFPObjectList.Create(True);
+  try
+    while FTransport.WaitForInput(0) do
+    begin
+      if not ReadNextMessage(Msg) then
+        Break;
+      if Msg = nil then
+        Continue;
+      if (Msg.Kind = lrmkNotification) and (Msg.Method = '$/cancelRequest') then
+        Cancels.Add(Msg)
+      else
+        FQueue.Add(Msg);
+    end;
+    // After the whole batch, so a cancel right in front of its own request counts as well
+    for I := 0 to Cancels.Count - 1 do
+      CancelOpenRequest(TLspRpcMessage(Cancels[I]).Params);
+  finally
+    Cancels.Free;
+  end;
+end;
+
+procedure TLspServer.CancelOpenRequest(Params: TJSONData);
+var
+  IdData: TJSONData;
+  Id: TLspId;
+  Idx: Integer;
+begin
+  if not (Params is TJSONObject) then
+    Exit;
+  IdData := TJSONObject(Params).Find('id');
+  if IdData = nil then
+    Exit;
+  Id := JsonToLspId(IdData);
+  // A cancel for a request already answered is dropped instead of being kept for ever
+  if FOpenRequests.Find(Id.ToKeyString, Idx) then
+    FCancellations.MarkCancelled(Id);
 end;
 
 {$push}{$warn 6018 off}
-procedure TLspServer.HandleRawPayload(const APayload: string);
+procedure TLspServer.HandleMessage(Msg: TLspRpcMessage);
 var
-  Msg: TLspRpcMessage;
   ResData: TJSONData;
+  Idx: Integer;
 begin
-  Msg := nil;
   try
-    try
-      Msg := ParseRpcMessage(APayload);
-    except
-      on E: ELspProtocolError do
-      begin
-        LogFmt('JSON-RPC parse/validation error (%d): %s', [E.Code, E.Message]);
-        FTransport.WriteMessage(BuildRpcErrorJson(TLspId.NullId, E.Code, E.Message));
-        Exit;
-      end;
-    end;
-
     case Msg.Kind of
       lrmkRequest:
         begin
           LogFmt('--> Request [%s] %s', [Msg.Id.ToKeyString, Msg.Method]);
+          ReadAhead;
           try
             if FCancellations.IsCancelled(Msg.Id) then
               raise ELspProtocolError.Create(LSP_ERR_REQUEST_CANCELLED, 'Request cancelled by client.');
@@ -281,6 +358,8 @@ begin
             end;
           end;
           FCancellations.ClearId(Msg.Id);
+          if FOpenRequests.Find(Msg.Id.ToKeyString, Idx) then
+            FOpenRequests.Delete(Idx);
         end;
 
       lrmkNotification:
@@ -303,7 +382,7 @@ begin
       raise ELspError.CreateFmt('Unexpected TLspRpcMessageKind ordinal: %d', [Ord(Msg.Kind)]);
     end;
   finally
-    FreeAndNil(Msg);
+    Msg.Free;
   end;
 end;
 {$pop}
@@ -578,7 +657,6 @@ procedure TLspServer.DispatchNotification(AMsg: TLspRpcMessage);
 var
   M: string;
   ParamsObj: TJSONObject;
-  CancelIdData: TJSONData;
 begin
   M := AMsg.Method;
   ParamsObj := AMsg.ParamsAsObject;
@@ -598,12 +676,7 @@ begin
 
   if M = '$/cancelRequest' then
   begin
-    if ParamsObj <> nil then
-    begin
-      CancelIdData := ParamsObj.Find('id');
-      if CancelIdData <> nil then
-        FCancellations.MarkCancelled(JsonToLspId(CancelIdData));
-    end;
+    CancelOpenRequest(ParamsObj);
     Exit;
   end;
 
