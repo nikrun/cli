@@ -41,6 +41,12 @@ type
 procedure CacheArchivePackage(const Source: string; IsLocalFile: Boolean; const ExpectedSha256: string;
   Extract: TArchiveExtractor; out ActualSha256, CacheDir: string; Quiet: Boolean = True);
 
+{ Unpacks the forge archive of a commit (one folder <repo>-<40 hex digits>) into StagingTreeDir without that
+  folder. False, with StagingTreeDir left empty, when Archive is no archive or its folder does not confirm the
+  full id of CommitOrPrefix. }
+function UnpackForgeArchive(const Archive, CommitOrPrefix, StagingTreeDir: string; Extract: TArchiveExtractor;
+  out FullCommit40: string): Boolean;
+
 implementation
 
 uses
@@ -683,10 +689,43 @@ begin
 end;
 {$POP}
 
+function UnpackForgeArchive(const Archive, CommitOrPrefix, StagingTreeDir: string; Extract: TArchiveExtractor;
+  out FullCommit40: string): Boolean;
+var
+  Detected40: string;
+begin
+  Result := False;
+  FullCommit40 := '';
+  // Inspect outer <repo>-<40sha>/ folder before unwrapping so short commit prefixes resolve to 40-char SHA.
+  // A body that is no archive (an HTML page of a proxy or captive portal) leaves the git CLI fallback.
+  try
+    Extract(Archive, StagingTreeDir, False);
+  except
+    DeleteDirectoryRecursive(StagingTreeDir);
+    EnsureDirExists(StagingTreeDir);
+    Exit(False);
+  end;
+  Detected40 := InspectSingleTopFolderSuffix40(StagingTreeDir);
+  if (Length(CommitOrPrefix) = 40) and ((Detected40 = '') or SameText(Detected40, CommitOrPrefix)) then
+    FullCommit40 := LowerCase(CommitOrPrefix)
+  else if (Length(Detected40) = 40) and StartsWithCI(Detected40, CommitOrPrefix) then
+    FullCommit40 := Detected40
+  else
+  begin
+    // Cannot confirm full 40-char commit SHA from archive wrapper; let git CLI fallback resolve it
+    DeleteDirectoryRecursive(StagingTreeDir);
+    EnsureDirExists(StagingTreeDir);
+    Exit(False);
+  end;
+
+  UnwrapSingleRootDirectory(StagingTreeDir);
+  Result := True;
+end;
+
 function TryFetchGitViaForgeArchive(const ANormRepoUrl, ACommitOrPrefix, AStagingTreeDir: string;
   out AFullCommit40: string; Quiet: Boolean): Boolean;
 var
-  ArchiveUrl, TempZipPath, Detected40: string;
+  ArchiveUrl, TempZipPath: string;
 begin
   Result := False;
   AFullCommit40 := '';
@@ -705,34 +744,8 @@ begin
 
     if not Quiet then
       LogPhaseStep(lpExtract, Format('Extracting %s...', [ANormRepoUrl]));
-
-    // Inspect outer <repo>-<40sha>/ folder before unwrapping so short commit prefixes resolve to 40-char SHA.
-    // A body that is no archive (an HTML page of a proxy or captive portal) leaves the git CLI fallback.
-    try
-      ExtractPackageArchive(TempZipPath, AStagingTreeDir, False);
-    except
-      DeleteDirectoryRecursive(AStagingTreeDir);
-      EnsureDirExists(AStagingTreeDir);
-      Exit(False);
-    end;
-    Detected40 := InspectSingleTopFolderSuffix40(AStagingTreeDir);
-    if (Length(ACommitOrPrefix) = 40) and ((Detected40 = '') or SameText(Detected40, ACommitOrPrefix)) then
-      AFullCommit40 := LowerCase(ACommitOrPrefix)
-    else if (Length(Detected40) = 40) and StartsWithCI(Detected40, ACommitOrPrefix) then
-      AFullCommit40 := Detected40
-    else
-    begin
-      // Cannot confirm full 40-char commit SHA from archive wrapper; let git CLI fallback resolve it
-      DeleteDirectoryRecursive(AStagingTreeDir);
-      EnsureDirExists(AStagingTreeDir);
-      Exit(False);
-    end;
-
-    // Now unwrap single root folder cleanly
-    DeleteDirectoryRecursive(AStagingTreeDir);
-    EnsureDirExists(AStagingTreeDir);
-    ExtractPackageArchive(TempZipPath, AStagingTreeDir, True);
-    Result := True;
+    Result := UnpackForgeArchive(TempZipPath, ACommitOrPrefix, AStagingTreeDir, @ExtractPackageArchive,
+      AFullCommit40);
   finally
     if FileExists(TempZipPath) then
       SysUtils.DeleteFile(TempZipPath);

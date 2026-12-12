@@ -11,6 +11,9 @@ function IsSupportedArchivePath(const APathOrUrl: string): Boolean;
 function GetSupportedArchiveExt(const APathOrUrl: string): string;
 procedure ExtractZipArchive(const AZipPath, ADestDir: string);
 procedure ExtractPackageArchive(const AArchivePath, ADestDir: string; AStripSingleRoot: Boolean);
+{ Moves the content of the only folder in ADestDir up into ADestDir, as ExtractPackageArchive does with
+  AStripSingleRoot. Leaves ADestDir as it is when it holds anything else. }
+procedure UnwrapSingleRootDirectory(const ADestDir: string);
 procedure EnsureBinariesExecutable(const ABinDir: string);
 
 implementation

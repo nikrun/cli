@@ -29,6 +29,7 @@ type
     procedure TestEntryFinishedByAnotherProcessMeanwhileIsUsed;
     procedure TestIncompleteRestIsReplaced;
     procedure TestLocalArchiveChangedWhileCachedKeepsItsHash;
+    procedure TestForgeArchiveIsUnpackedOnce;
   end;
 
   // InspectGitRepository with a fake HTTP client and a fake process runner: no network and no git.
@@ -511,6 +512,54 @@ begin
   AssertEquals('the hash of the archive as it was read', FirstSha, Sha);
   AssertEquals('the cache holds the content of that archive', 'first',
     Trim(ReadFileTextUtf8(JoinPath(CacheDir, 'a.txt'))));
+end;
+
+var
+  GExtractions: Integer;
+
+procedure CountingExtract(const Archive, Dest: string; StripSingleRoot: Boolean);
+begin
+  Inc(GExtractions);
+  ExtractPackageArchive(Archive, Dest, StripSingleRoot);
+end;
+
+procedure TPkgFetchTests.TestForgeArchiveIsUnpackedOnce;
+const
+  Full = '0123456789abcdef0123456789abcdef01234567';
+var
+  Archive, TextFile, Staging, Resolved: string;
+  Zip: TZipper;
+begin
+  Archive := JoinPath(FRoot, 'forge.zip');
+  TextFile := JoinPath(FRoot, 'a.txt');
+  WriteFileTextUtf8(TextFile, 'content');
+  Zip := TZipper.Create;
+  try
+    Zip.FileName := Archive;
+    Zip.Entries.AddFileEntry(TextFile, 'lib-' + Full + '/src/a.txt');
+    Zip.ZipAllFiles;
+  finally
+    Zip.Free;
+  end;
+
+  Staging := JoinPath(FRoot, 'staging');
+  EnsureDirExists(Staging);
+  GExtractions := 0;
+  AssertTrue('a short prefix is confirmed by the folder',
+    UnpackForgeArchive(Archive, '0123456', Staging, @CountingExtract, Resolved));
+  AssertEquals('the full id', Full, Resolved);
+  AssertTrue('the files without the folder', FileExists(JoinPath(Staging, 'src' + PathDelim + 'a.txt')));
+  AssertFalse('no folder left', DirectoryExists(JoinPath(Staging, 'lib-' + Full)));
+  AssertEquals('unpacked once', 1, GExtractions);
+
+  DeleteDirectoryRecursive(Staging);
+  EnsureDirExists(Staging);
+  AssertFalse('a prefix of another commit', UnpackForgeArchive(Archive, 'fedcba9', Staging, @CountingExtract, Resolved));
+  AssertEquals('', Resolved);
+  AssertFalse('nothing left behind', FileExists(JoinPath(Staging, 'lib-' + Full + PathDelim + 'src' + PathDelim + 'a.txt')));
+
+  WriteFileTextUtf8(Archive, '<html>proxy</html>');
+  AssertFalse('a page that is no archive', UnpackForgeArchive(Archive, Full, Staging, @CountingExtract, Resolved));
 end;
 
 initialization
