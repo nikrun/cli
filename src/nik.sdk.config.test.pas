@@ -29,6 +29,7 @@ type
     procedure TestRemoteEntryNeedsChecksum;
     procedure TestGeneratedFpcCfgPointsIntoTheSdk;
     procedure TestUnchangedFpcCfgIsNotWrittenAgain;
+    procedure TestFpcCfgOfATrunkSdkCompilesResourcesWithFpcres;
   end;
 
 implementation
@@ -195,6 +196,33 @@ begin
   AssertTrue('the configuration names the SDK', Pos('good-id', Cfg) > 0);
   AssertTrue('unit paths point into the SDK: ' + Cfg,
     Pos(NormalizeForwardSlashes(JoinPath(FDir, 'units/x86_64-win64')), Cfg) > 0);
+end;
+
+procedure TSdkIndexAndManifestTests.TestFpcCfgOfATrunkSdkCompilesResourcesWithFpcres;
+
+  function CfgOf(const FpcVersion: string): string;
+  var
+    Manifest: TSdkManifest;
+  begin
+    Manifest := Default(TSdkManifest);
+    Manifest.SchemaVersion := SDK_MANIFEST_SCHEMA_VERSION;
+    Manifest.SdkId := 'good-id';
+    Manifest.FpcVersion := FpcVersion;
+    Manifest.HostOs := 'win64';
+    Manifest.HostCpu := 'aarch64';
+    Manifest.HostTriplet := 'aarch64-win64';
+    Manifest.Paths.BinDir := 'bin/aarch64-win64';
+    Manifest.Paths.FpcBinary := 'bin/aarch64-win64/fpc.exe';
+    Manifest.Paths.UnitsDir := 'units/aarch64-win64';
+    WriteSdkManifest(FDir, Manifest);
+    Result := ReadFileTextUtf8(GenerateFpcCfgForSdk(FDir, LoadSdkManifest(FDir)));
+  end;
+
+begin
+  // {$R x.rc} goes through fpcres, as windres of the trunk SDKs fails when the compiler calls it
+  AssertTrue('3.3.1: ' + CfgOf('3.3.1'), Pos(LineEnding + '-FF' + LineEnding, CfgOf('3.3.1')) > 0);
+  AssertTrue('4.0.0', Pos(LineEnding + '-FF' + LineEnding, CfgOf('4.0.0')) > 0);
+  AssertTrue('3.2.2 does not know -FF', Pos('-FF', CfgOf('3.2.2')) = 0);
 end;
 
 procedure TSdkIndexAndManifestTests.TestUnchangedFpcCfgIsNotWrittenAgain;
