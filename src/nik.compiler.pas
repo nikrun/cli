@@ -457,6 +457,16 @@ begin
   AssembleCompilerArgs(Result.Spec, Result.CompilerArgs);
 end;
 
+{ Whether a compiler argument is used only when linking (output name and directory, linker flags, library
+  paths, stripping, smart linking), so the compiled units do not depend on it. }
+function IsLinkOnlyArg(const Arg: string): Boolean;
+begin
+  Result := FpcFlagStartsArg(ffExeOutputDir, Arg) or FpcFlagStartsArg(ffOutputName, Arg) or
+    FpcFlagStartsArg(ffLinkerArg, Arg) or FpcFlagStartsArg(ffLibraryPath, Arg) or
+    FpcFlagEqualsArg(ffStripSymbols, Arg) or (Arg = FpcFlagOff(ffStripSymbols)) or
+    FpcFlagEqualsArg(ffLinkSmart, Arg) or (Arg = FpcFlagOff(ffLinkSmart));
+end;
+
 function ComputeCompileCacheFingerprint(const APrepared: TPreparedCompile): string;
 var
   Payload, CfgHash: string;
@@ -481,7 +491,8 @@ begin
 
   for I := 0 to High(APrepared.CompilerArgs) do
   begin
-    if FpcFlagEqualsArg(ffCleanRebuild, APrepared.CompilerArgs[I]) then
+    // A new output name or linker flag links again, it does not compile the units again
+    if FpcFlagEqualsArg(ffCleanRebuild, APrepared.CompilerArgs[I]) or IsLinkOnlyArg(APrepared.CompilerArgs[I]) then
       Continue;
     Payload := Payload + 'arg:' + APrepared.CompilerArgs[I] + #10;
   end;

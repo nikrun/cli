@@ -23,6 +23,7 @@ type
     procedure TestSameInputsGiveTheSameFingerprint;
     procedure TestCompilerArgumentsChangeTheFingerprint;
     procedure TestCleanRebuildFlagIsIgnored;
+    procedure TestLinkerArgumentsLeaveTheFingerprint;
     procedure TestCompilerConfigurationContentChangesTheFingerprint;
   end;
 
@@ -132,6 +133,30 @@ begin
   Clean.CompilerArgs[3] := Clean.CompilerArgs[2];
   Clean.CompilerArgs[2] := '-B';
   AssertEquals(ComputeCompileCacheFingerprint(NewPrepared), ComputeCompileCacheFingerprint(Clean));
+end;
+
+procedure TCompileFingerprintTests.TestLinkerArgumentsLeaveTheFingerprint;
+var
+  Linked: TPreparedCompile;
+  I: Integer;
+const
+  // Used only when the program is linked: a new output name or linker flag needs no unit rebuilt
+  LinkOnly: array[0..8] of string = ('-FEbin', '-oapp.exe', '-k-lssl', '-k-z', '-Fllibs', '-Xs', '-Xs-', '-XX', '-XX-');
+begin
+  for I := Low(LinkOnly) to High(LinkOnly) do
+  begin
+    Linked := NewPrepared;
+    SetLength(Linked.CompilerArgs, 4);
+    Linked.CompilerArgs[3] := Linked.CompilerArgs[2];
+    Linked.CompilerArgs[2] := LinkOnly[I];
+    AssertEquals(LinkOnly[I], ComputeCompileCacheFingerprint(NewPrepared), ComputeCompileCacheFingerprint(Linked));
+  end;
+  // Smart-linkable units are compiled differently
+  Linked := NewPrepared;
+  SetLength(Linked.CompilerArgs, 4);
+  Linked.CompilerArgs[3] := Linked.CompilerArgs[2];
+  Linked.CompilerArgs[2] := '-CX';
+  AssertFalse('-CX', ComputeCompileCacheFingerprint(NewPrepared) = ComputeCompileCacheFingerprint(Linked));
 end;
 
 procedure TCompileFingerprintTests.TestCompilerConfigurationContentChangesTheFingerprint;
