@@ -16,6 +16,7 @@ type
     FWorkDir: string;
     function CreateDummyTargetPackDir(const RootDir, PackId, FpcVer, Commit, Triplet, BuiltAt: string): string;
     function MakeHostSdk(const SdkId, FpcVer, Commit, HostTriplet: string): TInstalledSdk;
+    function ZipDummyTargetPack(const Name: string): string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -24,6 +25,7 @@ type
     procedure TestResolveOrInstallTargetPackPrefersHostCommitAndWarnsOnMismatch;
     procedure TestZipContainsTargetManifest;
     procedure TestInstallLeavesTheDownloadOfAnotherProcess;
+    procedure TestInstallClearsTheRestsOfAnAbortedNik;
   end;
 
 implementation
@@ -84,6 +86,26 @@ begin
   Result.Manifest.HostCpuArch := Copy(HostTriplet, 1, DashPos - 1);
   Result.Manifest.HostOs := Copy(HostTriplet, DashPos + 1, MaxInt);
   Result.Manifest.HostTriplet := HostTriplet;
+end;
+
+function TTargetManagerTests.ZipDummyTargetPack(const Name: string): string;
+var
+  PackDir: string;
+  Zipper: TZipper;
+begin
+  PackDir := CreateDummyTargetPackDir(JoinPath(FWorkDir, Name), 'nikrun-fpc-target-3.3.1-abcdef12-x86_64-linux',
+    '3.3.1', 'abcdef12', 'x86_64-linux', '2026-12-10T10:00:00Z');
+  WriteFileTextUtf8(JoinPath(PackDir, 'units/x86_64-linux/system.ppu'), 'ppu');
+  Result := JoinPath(FWorkDir, Name + '.zip');
+  Zipper := TZipper.Create;
+  try
+    Zipper.FileName := Result;
+    Zipper.Entries.AddFileEntry(JoinPath(PackDir, TARGET_MANIFEST_FILENAME), TARGET_MANIFEST_FILENAME);
+    Zipper.Entries.AddFileEntry(JoinPath(PackDir, 'units/x86_64-linux/system.ppu'), 'units/x86_64-linux/system.ppu');
+    Zipper.ZipAllFiles;
+  finally
+    Zipper.Free;
+  end;
 end;
 
 procedure TTargetManagerTests.TestInstallListFindAndUninstallTargetPack;
@@ -190,26 +212,13 @@ end;
 
 procedure TTargetManagerTests.TestInstallLeavesTheDownloadOfAnotherProcess;
 var
-  PackDir, ZipPath, OtherZip: string;
-  Zipper: TZipper;
+  ZipPath, OtherZip: string;
   Entry: TRemoteTargetPackEntry;
   Rec: TSearchRec;
 begin
   // Another nik downloads the same pack at the same time: its partial and its finished download stay
   // untouched
-  PackDir := CreateDummyTargetPackDir(FWorkDir, 'nikrun-fpc-target-3.3.1-abcdef12-x86_64-linux', '3.3.1',
-    'abcdef12', 'x86_64-linux', '2026-12-10T10:00:00Z');
-  WriteFileTextUtf8(JoinPath(PackDir, 'units/x86_64-linux/system.ppu'), 'ppu');
-  ZipPath := JoinPath(FWorkDir, 'target.zip');
-  Zipper := TZipper.Create;
-  try
-    Zipper.FileName := ZipPath;
-    Zipper.Entries.AddFileEntry(JoinPath(PackDir, TARGET_MANIFEST_FILENAME), TARGET_MANIFEST_FILENAME);
-    Zipper.Entries.AddFileEntry(JoinPath(PackDir, 'units/x86_64-linux/system.ppu'), 'units/x86_64-linux/system.ppu');
-    Zipper.ZipAllFiles;
-  finally
-    Zipper.Free;
-  end;
+  ZipPath := ZipDummyTargetPack('remote');
 
   Entry := Default(TRemoteTargetPackEntry);
   Entry.TargetPackId := 'nikrun-fpc-target-3.3.1-abcdef12-x86_64-linux';
@@ -232,6 +241,25 @@ begin
     FindFirst(JoinPath(GetNikrunCacheDir, 'download-*'), faDirectory, Rec) = 0);
   SysUtils.FindClose(Rec);
   AssertEquals(1, Length(ListInstalledTargetPacks));
+end;
+
+procedure TTargetManagerTests.TestInstallClearsTheRestsOfAnAbortedNik;
+var
+  Dead, Staging, Replaced, Live: string;
+begin
+  // Ctrl+C or a kill during an install left the unpacked pack or the replaced one behind; the next install
+  // clears what belongs to processes that no longer run
+  Dead := IntToStr(EndedProcessId);
+  Staging := JoinPath(GetNikrunTargetsDir, '.staging-' + Dead + '-1');
+  Replaced := JoinPath(GetNikrunTargetsDir, 'nikrun-fpc-target-3.3.1-0000-x86_64-linux.old-' + Dead + '-1');
+  Live := JoinPath(GetNikrunTargetsDir, '.staging-' + IntToStr(GetProcessID) + '-1');
+  EnsureDirExists(JoinPath(Staging, 'units'));
+  EnsureDirExists(JoinPath(Replaced, 'units'));
+  EnsureDirExists(Live);
+  InstallTargetPackFromZip(ZipDummyTargetPack('rests'), '', Default(TRemoteTargetPackEntry), False, True, True);
+  AssertFalse('the unpacked rest is gone', DirectoryExists(Staging));
+  AssertFalse('the replaced rest is gone', DirectoryExists(Replaced));
+  AssertTrue('the folder of a running process stays', DirectoryExists(Live));
 end;
 
 initialization

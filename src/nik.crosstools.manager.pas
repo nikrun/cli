@@ -39,7 +39,7 @@ function ResolveOrInstallCrossToolsForHost(Host: TPlatform; TargetOs: TOs; Targe
 implementation
 
 uses
-  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive, nik.host;
+  Zipper, nik.paths, nik.fs, nik.process, nik.log, nik.sha256, nik.http, nik.download, nik.archive, nik.host;
 
 const
   TOOLS_REPLACED_DIR_MARKER = '.old-';
@@ -256,6 +256,15 @@ begin
   end;
 end;
 
+
+{ Removes what installs of cross-tools left behind when nik was ended by Ctrl+C or a kill: unpacked archives
+  and replaced installations of processes that no longer run. }
+procedure DeleteLeftoversOfEndedInstalls;
+begin
+  DeleteLeftoverWorkDirs(GetNikrunToolsDir, '.staging-');
+  DeleteLeftoverWorkDirs(GetNikrunToolsDir, TOOLS_REPLACED_DIR_MARKER);
+end;
+
 function InstallCrossToolsFromZip(const ZipPath, ExpectedSha256: string;
   const Expected: TRemoteCrossToolsEntry; Force, SkipVerify, Quiet: Boolean): TInstalledCrossTools;
 var
@@ -291,6 +300,7 @@ begin
   end;
 
   EnsureDirExists(GetNikrunToolsDir);
+  DeleteLeftoversOfEndedInstalls;
   StagingDir := JoinPath(GetNikrunToolsDir, Format('.staging-%d-%d', [GetProcessID, GetTickCount64]));
   if DirectoryExists(StagingDir) then
     DeleteDirectoryRecursive(StagingDir);
@@ -363,6 +373,7 @@ begin
       Exit;
     end;
 
+    DeleteLeftoversOfEndedInstalls;
     StagingDir := JoinPath(GetNikrunToolsDir, Format('.staging-%d-%d', [GetProcessID, GetTickCount64]));
     if DirectoryExists(StagingDir) then
       DeleteDirectoryRecursive(StagingDir);

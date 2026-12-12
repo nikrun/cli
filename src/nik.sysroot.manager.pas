@@ -38,7 +38,7 @@ function ResolveOrInstallTargetSysrootForTarget(Target: TPlatform;
 implementation
 
 uses
-  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive;
+  Zipper, nik.paths, nik.fs, nik.process, nik.log, nik.sha256, nik.http, nik.download, nik.archive;
 
 const
   SYSROOT_REPLACED_DIR_MARKER = '.old-';
@@ -231,6 +231,15 @@ begin
   end;
 end;
 
+
+{ Removes what installs of target sysroots left behind when nik was ended by Ctrl+C or a kill: unpacked archives
+  and replaced installations of processes that no longer run. }
+procedure DeleteLeftoversOfEndedInstalls;
+begin
+  DeleteLeftoverWorkDirs(GetNikrunSysrootsDir, '.staging-');
+  DeleteLeftoverWorkDirs(GetNikrunSysrootsDir, SYSROOT_REPLACED_DIR_MARKER);
+end;
+
 function InstallTargetSysrootFromZip(const ZipPath, ExpectedSha256: string;
   const Expected: TRemoteTargetSysrootEntry; Force, SkipVerify, Quiet: Boolean): TInstalledTargetSysroot;
 var
@@ -266,6 +275,7 @@ begin
   end;
 
   EnsureDirExists(GetNikrunSysrootsDir);
+  DeleteLeftoversOfEndedInstalls;
   StagingDir := JoinPath(GetNikrunSysrootsDir, Format('.staging-%d-%d', [GetProcessID, GetTickCount64]));
   if DirectoryExists(StagingDir) then
     DeleteDirectoryRecursive(StagingDir);
@@ -338,6 +348,7 @@ begin
       Exit;
     end;
 
+    DeleteLeftoversOfEndedInstalls;
     StagingDir := JoinPath(GetNikrunSysrootsDir, Format('.staging-%d-%d', [GetProcessID, GetTickCount64]));
     if DirectoryExists(StagingDir) then
       DeleteDirectoryRecursive(StagingDir);

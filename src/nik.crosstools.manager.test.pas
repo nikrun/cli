@@ -20,6 +20,7 @@ type
     procedure TestZipContainsToolsManifestAndOfflineResolution;
     procedure TestInstallFromZipReadsSha256sumSidecar;
     procedure TestInstallLeavesTheDownloadOfAnotherProcess;
+    procedure TestInstallClearsTheRestsOfAnAbortedNik;
   end;
 
 implementation
@@ -220,6 +221,25 @@ begin
     FindFirst(JoinPath(GetNikrunCacheDir, 'download-*'), faDirectory, Rec) = 0);
   SysUtils.FindClose(Rec);
   AssertEquals(1, Length(ListInstalledCrossTools));
+end;
+
+procedure TCrossToolsManagerTests.TestInstallClearsTheRestsOfAnAbortedNik;
+var
+  Dead, Staging, Replaced, Live: string;
+begin
+  // Ctrl+C or a kill during an install left the unpacked pack or the replaced one behind; the next install
+  // clears what belongs to processes that no longer run
+  Dead := IntToStr(EndedProcessId);
+  Staging := JoinPath(GetNikrunToolsDir, '.staging-' + Dead + '-1');
+  Replaced := JoinPath(GetNikrunToolsDir, 'nikrun-cross-tools-linux-2.45.1-x86_64-linux.old-' + Dead + '-1');
+  Live := JoinPath(GetNikrunToolsDir, '.staging-' + IntToStr(GetProcessID) + '-1');
+  EnsureDirExists(JoinPath(Staging, 'inner'));
+  EnsureDirExists(JoinPath(Replaced, 'inner'));
+  EnsureDirExists(Live);
+  InstallCrossToolsFromZip(ZipFakeCrossTools('rests', 'x86_64-linux'), '', Default(TRemoteCrossToolsEntry), False, True, True);
+  AssertFalse('the unpacked rest is gone', DirectoryExists(Staging));
+  AssertFalse('the replaced rest is gone', DirectoryExists(Replaced));
+  AssertTrue('the folder of a running process stays', DirectoryExists(Live));
 end;
 
 initialization

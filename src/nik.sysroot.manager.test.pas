@@ -20,6 +20,7 @@ type
     procedure TestZipContainsSysrootManifestAndOfflineError;
     procedure TestInstallFromZipReadsSha256sumSidecar;
     procedure TestInstallLeavesTheDownloadOfAnotherProcess;
+    procedure TestInstallClearsTheRestsOfAnAbortedNik;
   end;
 
 implementation
@@ -200,6 +201,25 @@ begin
     FindFirst(JoinPath(GetNikrunCacheDir, 'download-*'), faDirectory, Rec) = 0);
   SysUtils.FindClose(Rec);
   AssertEquals(1, Length(ListInstalledTargetSysroots));
+end;
+
+procedure TTargetSysrootManagerTests.TestInstallClearsTheRestsOfAnAbortedNik;
+var
+  Dead, Staging, Replaced, Live: string;
+begin
+  // Ctrl+C or a kill during an install left the unpacked pack or the replaced one behind; the next install
+  // clears what belongs to processes that no longer run
+  Dead := IntToStr(EndedProcessId);
+  Staging := JoinPath(GetNikrunSysrootsDir, '.staging-' + Dead + '-1');
+  Replaced := JoinPath(GetNikrunSysrootsDir, 'nikrun-sysroot-glibc2.31-aarch64-linux.old-' + Dead + '-1');
+  Live := JoinPath(GetNikrunSysrootsDir, '.staging-' + IntToStr(GetProcessID) + '-1');
+  EnsureDirExists(JoinPath(Staging, 'inner'));
+  EnsureDirExists(JoinPath(Replaced, 'inner'));
+  EnsureDirExists(Live);
+  InstallTargetSysrootFromZip(ZipFakeSysroot('rests', 'aarch64-linux'), '', Default(TRemoteTargetSysrootEntry), False, True, True);
+  AssertFalse('the unpacked rest is gone', DirectoryExists(Staging));
+  AssertFalse('the replaced rest is gone', DirectoryExists(Replaced));
+  AssertTrue('the folder of a running process stays', DirectoryExists(Live));
 end;
 
 initialization

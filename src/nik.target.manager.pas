@@ -50,7 +50,7 @@ function ResolveOrInstallTargetPackForHostSdk(const HostSdk: TInstalledSdk;
 implementation
 
 uses
-  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive;
+  Zipper, nik.paths, nik.fs, nik.process, nik.log, nik.sha256, nik.http, nik.download, nik.archive;
 
 const
   TARGET_REPLACED_DIR_MARKER = '.old-';
@@ -263,6 +263,15 @@ begin
   end;
 end;
 
+
+{ Removes what installs of target units packs left behind when nik was ended by Ctrl+C or a kill: unpacked archives
+  and replaced installations of processes that no longer run. }
+procedure DeleteLeftoversOfEndedInstalls;
+begin
+  DeleteLeftoverWorkDirs(GetNikrunTargetsDir, '.staging-');
+  DeleteLeftoverWorkDirs(GetNikrunTargetsDir, TARGET_REPLACED_DIR_MARKER);
+end;
+
 function InstallTargetPackFromZip(const ZipPath, ExpectedSha256: string;
   const Expected: TRemoteTargetPackEntry; Force, SkipVerify, Quiet: Boolean): TInstalledTargetPack;
 var
@@ -298,6 +307,7 @@ begin
   end;
 
   EnsureDirExists(GetNikrunTargetsDir);
+  DeleteLeftoversOfEndedInstalls;
   StagingDir := JoinPath(GetNikrunTargetsDir, Format('.staging-%d-%d', [GetProcessID, GetTickCount64]));
   if DirectoryExists(StagingDir) then
     DeleteDirectoryRecursive(StagingDir);
@@ -376,6 +386,7 @@ begin
       end;
     end;
 
+    DeleteLeftoversOfEndedInstalls;
     StagingDir := JoinPath(GetNikrunTargetsDir, Format('.staging-%d-%d', [GetProcessID, GetTickCount64]));
     if DirectoryExists(StagingDir) then
       DeleteDirectoryRecursive(StagingDir);
