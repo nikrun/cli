@@ -850,7 +850,7 @@ begin
   Flag.Default := 'project';
   AddFlag(Flag);
   AddFlag(BoolFlag('exact', #0, 'Match symbol names exactly (case-insensitive)'));
-  Flag := StringFlag('limit', 'n', 'count', 'Maximum number of matches to return');
+  Flag := IntegerFlag('limit', 'n', 'count', 'Maximum number of matches to return');
   Flag.Default := '25';
   AddFlag(Flag);
   AddFlag(BoolFlag('all-sections', #0, 'Include implementation-section symbols in addition to interface symbols'));
@@ -872,14 +872,13 @@ end;
 
 function TSymbolCommand.Execute(Context: TCommandContext): Integer;
 var
-  LimitStr: string;
-  LimitVal, ErrCode: Integer;
+  LimitVal: Integer;
   SymRes: TInspectSymbolResult;
 begin
-  LimitStr := Trim(Context.FlagString('limit'));
-  System.Val(LimitStr, LimitVal, ErrCode);
-  if (ErrCode <> 0) or (LimitVal <= 0) then
-    raise ENikError.CreateFmt('Invalid --limit value ''%s'' (expected a positive integer).', [LimitStr]);
+  LimitVal := Context.FlagInteger('limit');
+  if LimitVal <= 0 then
+    raise ENikError.CreateWithCode(Format('Invalid value for --limit: ''%s'' (expected a positive integer).',
+      [Context.FlagString('limit')]), 2);
 
   SymRes := InspectSymbol(
     Context.Args[0],

@@ -182,7 +182,7 @@ begin
     '```';
   AddFlag(ManifestFlag);
   AddFlag(BoolFlag('stale', #0, 'Remove only orphaned SDK caches and unused slots older than --max-age'));
-  AddFlag(StringFlag('max-age', #0, 'days',
+  AddFlag(IntegerFlag('max-age', #0, 'days',
     'Unused age threshold in days for --stale (default: 14 or $NIKRUN_CACHE_MAX_AGE_DAYS)'));
   AddFlag(BoolFlag('dry-run', #0, 'Show what would be removed without deleting anything'));
   AddFlag(JsonFlag);
@@ -202,7 +202,7 @@ function TCleanCommand.Execute(Context: TCommandContext): Integer;
 var
   Stale: Boolean;
   MaxAge: LongInt;
-  RawMaxAge, ManifestFile, ProjectDir: string;
+  ManifestFile, ProjectDir: string;
   Opts: TCacheCleanOptions;
   Res: TCacheCleanResult;
 begin
@@ -211,8 +211,8 @@ begin
   begin
     if not Stale then
       raise ENikError.CreateWithCode('Option --max-age requires --stale.', 2);
-    RawMaxAge := Trim(Context.FlagString('max-age'));
-    if (not TryStrToInt(RawMaxAge, MaxAge)) or (MaxAge < 0) then
+    MaxAge := Context.FlagInteger('max-age');
+    if MaxAge < 0 then
       raise ENikError.CreateWithCode(
         Format('Invalid value for --max-age: ''%s'' (expected non-negative integer days).',
           [Context.FlagString('max-age')]),

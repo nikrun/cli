@@ -1549,7 +1549,10 @@ begin
     Fail('Expected ENikError for invalid limit');
   except
     on E: ENikError do
-      AssertTrue(E.Message, Pos('Invalid --limit value', E.Message) > 0);
+    begin
+      AssertTrue(E.Message, Pos('Invalid value for --limit', E.Message) > 0);
+      AssertEquals('a usage error, as with --max-age and --timeout', 2, E.ExitCode);
+    end;
   end;
 end;
 
