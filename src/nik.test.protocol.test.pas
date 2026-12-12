@@ -320,6 +320,16 @@ begin
   ResolveFailureLocation(Failure, Items[1], SampleUnits, FilePath, Line);
   AssertEquals('no line', JoinPath(FTempDir, 'calc.testkit.pas'), FilePath);
   AssertEquals('no line', 12, Line);
+
+  // Even if the generated reporter source exists on disk, a stack frame inside it falls back to the test method
+  WriteFileTextUtf8(JoinPath(FTempDir, 'nikrun_test_reporter.pas'), 'unit nikrun_test_reporter;' + LineEnding);
+  Failure := Default(TTestFailureInfo);
+  Failure.SourceFile := JoinPath(FTempDir, 'nikrun_test_reporter.pas');
+  Failure.SourceUnit := 'nikrun_test_reporter';
+  Failure.Line := 265;
+  ResolveFailureLocation(Failure, Items[0], SampleUnits, FilePath, Line);
+  AssertEquals('generated reporter frame falls back', JoinPath(FTempDir, 'calc.test.pas'), FilePath);
+  AssertEquals('generated reporter frame falls back', 20, Line);
 end;
 
 procedure TTestProtocolTests.TestKeepsTheFirstFailureAndAddsLaterOnesToTheOutput;

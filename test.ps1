@@ -2369,7 +2369,7 @@ end.
             $mErr = $mixed.tests | Where-Object { $_.method -eq 'TestError' }
             $mOut = $mixed.tests | Where-Object { $_.method -eq 'TestOutput' }
             $mIgn = $mixed.tests | Where-Object { $_.method -eq 'TestIgnored' }
-            Assert-True ($mFail.status -eq 'failed' -and $mFail.failure.message -match 'values differ' -and $mFail.failure.file -match 'mixed_test\.pas$' -and $mFail.failure.line -gt 0) 'nik test --json reports the failing assertion message, file and line'
+            Assert-True ($mFail.status -eq 'failed' -and $mFail.failure.message -match 'values differ' -and $mFail.failure.file -match 'mixed_test\.pas$' -and $mFail.failure.line -gt 0) "nik test --json reports the failing assertion message, file and line (got: $($mFail | ConvertTo-Json -Compress))"
             Assert-True ($mErr.status -eq 'error' -and $mErr.failure.message -eq 'boom') 'nik test --json reports unexpected exceptions as errors'
             Assert-True ($mIgn.status -eq 'ignored' -and $mOut.status -eq 'passed' -and $mOut.output -match 'hello from test') 'nik test --json marks ignored tests and attributes stdout to the running test'
             Assert-True ($mIgn.failure.kind -eq 'ignored' -and $mIgn.failure.message -eq 'not ready') 'nik test --json carries the Ignore message of an ignored test in failure'
@@ -2501,10 +2501,13 @@ end.
             $lineSrcLines = $LineTestSource -split "`r?`n"
             $assertLine = 1 + @(0..($lineSrcLines.Count - 1) | Where-Object { $lineSrcLines[$_] -match '// failing assertion' })[0]
             $methodLine = 1 + @(0..($lineSrcLines.Count - 1) | Where-Object { $lineSrcLines[$_] -match '^procedure TLine\.TestAssertLine;' })[0]
-            # Free Pascal 3.2's exeinfo.pp has no Mach-O .dSYM loader on macOS (added in 3.3), so runtime line info
-            # is unavailable there and nik test falls back to the discovered test method line.
-            $fpcHasDarwinDsymLineInfo = (-not $IsMac) -or ($realFpcVersion -match '^(\d+)\.(\d+)' -and (([int]$Matches[1] -gt 3) -or (([int]$Matches[1] -eq 3) -and ([int]$Matches[2] -ge 3))))
-            $expectedFailLine = if ($fpcHasDarwinDsymLineInfo) { $assertLine } else { $methodLine }
+            $fpcIs33OrNewer = ($realFpcVersion -match '^(\d+)\.(\d+)' -and (([int]$Matches[1] -gt 3) -or (([int]$Matches[1] -eq 3) -and ([int]$Matches[2] -ge 3))))
+            # fpcunit's AssertEquals uses CallerAddr, which depends on frame pointers inside the SDK's precompiled
+            # fpcunit.o (-O2 omits rbp on x86_64 Unix, so CallerAddr cannot locate the test method there). On macOS
+            # with Free Pascal 3.2, exeinfo.pp also lacks a Mach-O .dSYM loader (added in 3.3). In those cases
+            # nik test falls back cleanly to the discovered test method line.
+            $fpcHasAssertCallSiteLineInfo = $IsWin -or (($HostCpu -ne 'x86_64') -and (($HostOs -ne 'darwin') -or $fpcIs33OrNewer))
+            $expectedFailLine = if ($fpcHasAssertCallSiteLineInfo) { $assertLine } else { $methodLine }
             $lineJson = (Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $LineDir, '--json') -AllowFailure).StdOut.Trim() | ConvertFrom-Json
             $lineItem = $lineJson.tests | Where-Object { $_.method -eq 'TestAssertLine' }
             Assert-True ($lineItem.status -eq 'failed' -and $lineItem.failure.line -eq $expectedFailLine -and $lineItem.failure.file -match 'line_test\.pas$') "nik test --json reports the failure location ($expectedFailLine) (got file=$($lineItem.failure.file) line=$($lineItem.failure.line))"

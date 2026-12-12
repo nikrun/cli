@@ -549,6 +549,19 @@ begin
       end;
 end;
 
+{ True when the runtime backtrace landed in nik's own generated runner instead of user test code
+  (e.g. on x86_64 Unix where fpcunit.o compiled with -O2 omits frame pointers). }
+function IsGeneratedRunnerLocation(const SourceFile, SourceUnit: string): Boolean;
+var
+  Base: string;
+begin
+  Base := ExtractFileName(SourceFile);
+  Result := SameText(Base, 'nikrun_test_reporter.pas') or
+    SameText(Base, 'nik_test_runner.pas') or
+    SameText(SourceUnit, 'nikrun_test_reporter') or
+    SameText(SourceUnit, 'nik_test_runner');
+end;
+
 procedure ResolveFailureLocation(const Failure: TTestFailureInfo; const Item: TTestResultItem;
   const SourceUnits: TTestUnitInfoArray; out FilePath: string; out Line: Integer);
 var
@@ -557,7 +570,7 @@ var
 begin
   FilePath := '';
   Line := Failure.Line;
-  if Line > 0 then
+  if (Line > 0) and (not IsGeneratedRunnerLocation(Failure.SourceFile, Failure.SourceUnit)) then
   begin
     if (Failure.SourceFile <> '') and (ExtractFilePath(Failure.SourceFile) <> '') and
        FileExists(Failure.SourceFile) then
