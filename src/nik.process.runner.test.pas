@@ -24,6 +24,7 @@ type
     procedure TestFindProgram;
     procedure TestProgramReadingInputSeesEndOfFile;
     procedure TestProcessKeepingTheOutputOpenDoesNotDelayTheEnd;
+    procedure TestProgramOverItsTimeIsStopped;
   end;
 
   TProcessRunnerTests = class(TTestCase)
@@ -200,6 +201,31 @@ begin
   AssertEquals(0, Ran.ExitCode);
   AssertEquals('started', Trim(Ran.StdOut));
   AssertTrue(Format('the runner ended after %d ms', [Elapsed]), Elapsed < 3000);
+end;
+
+procedure TSystemProcessRunnerTests.TestProgramOverItsTimeIsStopped;
+var
+  Request: TProcessRequest;
+  Msg: string;
+  StartTick, Elapsed: QWord;
+begin
+  {$IFDEF WINDOWS}
+  Request := ShellRequest('ping -n 30 127.0.0.1 >nul');
+  {$ELSE}
+  Request := ShellRequest('sleep 30');
+  {$ENDIF}
+  Request.TimeoutMs := 500;
+  Msg := '';
+  StartTick := GetTickCount64;
+  try
+    ProcessRunner.Run(Request);
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  Elapsed := GetTickCount64 - StartTick;
+  AssertTrue('stopped: ' + Msg, Pos('did not finish within 500 ms and was stopped', Msg) > 0);
+  AssertTrue(Format('the runner ended after %d ms', [Elapsed]), Elapsed < 5000);
 end;
 
 { TProcessRunnerTests }

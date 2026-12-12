@@ -444,7 +444,7 @@ var
   Info: TGitRepoInspection;
   Request: TProcessRequest;
   I: Integer;
-  NoPrompt: Boolean;
+  NoPrompt, SshBatch: Boolean;
 begin
   FRunner.AddProgram('git');
   FRunner.QueueOutput(0, 'ref: refs/heads/main'#9'HEAD'#10 + ShaMain + #9'HEAD'#10 +
@@ -461,10 +461,19 @@ begin
   AssertEquals('--symref', Request.Arguments[5]);
   AssertEquals('https://example.com/lib', Request.Arguments[6]);
   NoPrompt := False;
+  SshBatch := False;
   for I := 0 to High(Request.Environment) do
+  begin
     if Request.Environment[I] = 'GIT_TERMINAL_PROMPT=0' then
       NoPrompt := True;
+    if Request.Environment[I] = 'GIT_SSH_COMMAND=ssh -o BatchMode=yes' then
+      SshBatch := True;
+  end;
   AssertTrue('git never prompts', NoPrompt);
+  if (SysUtils.GetEnvironmentVariable('GIT_SSH_COMMAND') = '') and
+     (SysUtils.GetEnvironmentVariable('GIT_SSH') = '') then
+    AssertTrue('ssh never prompts either', SshBatch);
+  AssertTrue('git has a time limit', Request.TimeoutMs > 0);
 
   AssertEquals('main', Info.DefaultBranch);
   AssertEquals(ShaMain, Info.HeadCommit);

@@ -379,6 +379,8 @@ end;
 
 function RunGitCapture(const AWorkDir: string; const AArgs: array of string;
   out AStdOut, AStdErr: string): Integer;
+const
+  GitTimeoutMs = 30 * 60 * 1000;
 var
   Runner: TProcessRunner;
   GitBin: string;
@@ -408,6 +410,16 @@ begin
   N := Length(Request.Environment);
   SetLength(Request.Environment, N + 1);
   Request.Environment[N] := 'GIT_TERMINAL_PROMPT=0';
+  // Neither does ssh: a host key or password prompt fails instead of waiting. A command the user set
+  // stays theirs.
+  if (SysUtils.GetEnvironmentVariable('GIT_SSH_COMMAND') = '') and
+     (SysUtils.GetEnvironmentVariable('GIT_SSH') = '') then
+  begin
+    SetLength(Request.Environment, N + 2);
+    Request.Environment[N + 1] := 'GIT_SSH_COMMAND=ssh -o BatchMode=yes';
+  end;
+  // A clone or fetch that hangs (a stalled connection, a prompt nobody sees) ends after all
+  Request.TimeoutMs := GitTimeoutMs;
 
   Ran := Runner.Run(Request);
   AStdOut := Ran.StdOut;
