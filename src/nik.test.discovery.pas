@@ -649,19 +649,6 @@ begin
   end;
 end;
 
-function IsPathInside(const ADir, ABase: string): Boolean;
-var
-  D, B: string;
-begin
-  D := IncludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(ADir)));
-  B := IncludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(ABase)));
-  {$IFDEF WINDOWS}
-  Result := (Length(D) >= Length(B)) and SameText(Copy(D, 1, Length(B)), B);
-  {$ELSE}
-  Result := (Length(D) >= Length(B)) and (Copy(D, 1, Length(B)) = B);
-  {$ENDIF}
-end;
-
 { True for Dir inside an excluded directory of the project. Only the part below ProjectDir counts, so a project
   that itself lives below e.g. node_modules is still searched. Dir must be inside ProjectDir (IsPathInside). }
 function IsExcludedDir(const ProjectDir, Dir: string): Boolean;

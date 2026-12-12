@@ -122,8 +122,8 @@ type
     procedure VisitEdge(const Edge: TDependencyEdge);
     { Reads the manifest of the package in Dir for this target and profile; False without a usable one. }
     function LoadPackageManifest(const Dir: string; out Config: TResolvedManifest): Boolean;
-    { Adds the search paths and link libraries of the package in Dir. }
-    procedure AddSearchPaths(const Dir: string; const ConsumerDep: TDependencySpec; HasManifest: Boolean;
+    { Adds the search paths and link libraries of the package of Node. }
+    procedure AddSearchPaths(const Node: TPackageNode; const ConsumerDep: TDependencySpec; HasManifest: Boolean;
       const Config: TResolvedManifest);
   public
     constructor Create(Session: TResolveSession; const RootDir, ProfileName: string;
@@ -1107,6 +1107,8 @@ begin
     Exit(False);
   Redirected := Edge;
   Redirected.OwnerDir := Hit.BaseDir;
+  // The override is the project's own: its path may point anywhere, also for a dependency of a fetched package
+  Redirected.ConfinedTo := '';
   Redirected.Dep := Hit.OverrideSpec;
   Redirected.Dep.Name := Edge.Dep.Name;
   if (Redirected.Dep.Subpath = '') and (Edge.Dep.Subpath <> '') then
@@ -1255,6 +1257,7 @@ begin
       begin
         Child := Default(TDependencyEdge);
         Child.OwnerDir := Node.Dir;
+        Child.ConfinedTo := Node.ConfinedTo;
         Child.Chain := Edge.Chain + ' -> ' + Config.Dependencies[I].Name;
         Child.Dep := Config.Dependencies[I];
         VisitEdge(Child);
@@ -1262,7 +1265,7 @@ begin
           Exit;
       end;
 
-    AddSearchPaths(Node.Dir, Edge.Dep, HasManifest, Config);
+    AddSearchPaths(Node, Edge.Dep, HasManifest, Config);
 
     Info := Default(TResolvedPackage);
     Info.Id := Node.Id;
@@ -1309,18 +1312,28 @@ begin
   Result := True;
 end;
 
-procedure TGraphResolver.AddSearchPaths(const Dir: string; const ConsumerDep: TDependencySpec;
+procedure TGraphResolver.AddSearchPaths(const Node: TPackageNode; const ConsumerDep: TDependencySpec;
   HasManifest: Boolean; const Config: TResolvedManifest);
 var
   I: Integer;
+
+  { A path of the package, which a fetched package must not leave }
+  function PackagePath(const Path: string): string;
+  begin
+    Result := ResolveRelativePath(Node.Dir, Path);
+    if (Node.ConfinedTo <> '') and not IsPathInside(Result, Node.ConfinedTo) then
+      raise ENikError.CreateFmt('A path of package ''%s'' points outside of the fetched package: %s',
+        [ConsumerDep.Name, Result]);
+  end;
+
 begin
   if (Length(ConsumerDep.UnitPaths) > 0) or (Length(ConsumerDep.IncludePaths) > 0) then
   begin
     // The source paths the consumer names win over the manifest of the package; its link paths stay
     for I := 0 to High(ConsumerDep.UnitPaths) do
-      AppendUniquePath(FResult.UnitPaths, ResolveRelativePath(Dir, ConsumerDep.UnitPaths[I]));
+      AppendUniquePath(FResult.UnitPaths, PackagePath(ConsumerDep.UnitPaths[I]));
     for I := 0 to High(ConsumerDep.IncludePaths) do
-      AppendUniquePath(FResult.IncludePaths, ResolveRelativePath(Dir, ConsumerDep.IncludePaths[I]));
+      AppendUniquePath(FResult.IncludePaths, PackagePath(ConsumerDep.IncludePaths[I]));
   end
   else if HasManifest and
           ((Length(Config.UnitPaths) > 0) or (Length(Config.IncludePaths) > 0) or
@@ -1328,26 +1341,26 @@ begin
            (Length(Config.ResourcePaths) > 0)) then
   begin
     for I := 0 to High(Config.UnitPaths) do
-      AppendUniquePath(FResult.UnitPaths, ResolveRelativePath(Dir, Config.UnitPaths[I]));
+      AppendUniquePath(FResult.UnitPaths, PackagePath(Config.UnitPaths[I]));
     for I := 0 to High(Config.IncludePaths) do
-      AppendUniquePath(FResult.IncludePaths, ResolveRelativePath(Dir, Config.IncludePaths[I]));
+      AppendUniquePath(FResult.IncludePaths, PackagePath(Config.IncludePaths[I]));
   end
   else
   begin
-    AppendUniquePath(FResult.UnitPaths, Dir);
-    AppendUniquePath(FResult.IncludePaths, Dir);
+    AppendUniquePath(FResult.UnitPaths, Node.Dir);
+    AppendUniquePath(FResult.IncludePaths, Node.Dir);
   end;
 
   if HasManifest then
   begin
     for I := 0 to High(Config.LibraryPaths) do
-      AppendUniquePath(FResult.LibraryPaths, ResolveRelativePath(Dir, Config.LibraryPaths[I]));
+      AppendUniquePath(FResult.LibraryPaths, PackagePath(Config.LibraryPaths[I]));
     for I := 0 to High(Config.ObjectPaths) do
-      AppendUniquePath(FResult.ObjectPaths, ResolveRelativePath(Dir, Config.ObjectPaths[I]));
+      AppendUniquePath(FResult.ObjectPaths, PackagePath(Config.ObjectPaths[I]));
     for I := 0 to High(Config.ResourcePaths) do
     begin
-      AppendUniquePath(FResult.IncludePaths, ResolveRelativePath(Dir, Config.ResourcePaths[I]));
-      AppendUniquePath(FResult.ObjectPaths, ResolveRelativePath(Dir, Config.ResourcePaths[I]));
+      AppendUniquePath(FResult.IncludePaths, PackagePath(Config.ResourcePaths[I]));
+      AppendUniquePath(FResult.ObjectPaths, PackagePath(Config.ResourcePaths[I]));
     end;
     for I := 0 to High(Config.LinkLibraries) do
       AppendUniqueStr(FResult.LinkLibraries, Config.LinkLibraries[I], False);

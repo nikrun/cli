@@ -27,6 +27,8 @@ type
     IsDirect: Boolean;
     { Reached through a local override (a root dependency with both url and path). }
     WasOverridden: Boolean;
+    { Declared inside a fetched package: the directory its local paths must not leave; '' in the project. }
+    ConfinedTo: string;
   end;
 
   { The commit the graph chose for a Git package. }
@@ -54,6 +56,9 @@ type
     Rev: string;
     IntegrityOrSha256: string;
     OverriddenLocally: Boolean;
+    { The directory the local paths of the package must not leave: the fetched tree of a Git or archive
+      package, that of the fetched package around it for a local directory; '' otherwise. }
+    ConfinedTo: string;
   end;
 
   { What a dependency source needs from the graph it adds packages to. }
@@ -103,6 +108,9 @@ type
     class function JoinSubpath(const Dir, Subpath: string): string;
     { A node of this kind with the given key, id and directory. }
     class function NewNode(const Key, Id, Dir: string): TPackageNode;
+    { Raises when Path leaves the fetched package Edge is declared in: a package from the net must not
+      reach into other directories of the machine. }
+    class procedure CheckConfined(const Edge: TDependencyEdge; const Path: string);
   end;
 
   TDependencySourceClass = class of TDependencySource;
@@ -203,6 +211,13 @@ begin
   Result.Kind := Kind;
 end;
 
+class procedure TDependencySource.CheckConfined(const Edge: TDependencyEdge; const Path: string);
+begin
+  if (Edge.ConfinedTo <> '') and not IsPathInside(Path, Edge.ConfinedTo) then
+    raise ENikError.CreateFmt('Dependency ''%s'' points outside of the fetched package that declares it: %s (%s)',
+      [Edge.Dep.Name, Path, Edge.Chain]);
+end;
+
 { TDependencyGraph }
 
 procedure TDependencyGraph.RecordMissingPackage(const Pkg: TResolvedPackage);
@@ -259,6 +274,7 @@ var
   MissingPkg: TResolvedPackage;
 begin
   Dir := JoinSubpath(ResolveRelativePath(Edge.OwnerDir, Edge.Dep.Path), Edge.Dep.Subpath);
+  CheckConfined(Edge, Dir);
   if not DirectoryExists(Dir) then
   begin
     if Graph.Options.SoftMissingForLsp then
@@ -283,6 +299,7 @@ begin
   Node := NewNode(Dir, NormalizeForwardSlashes(Dir), Dir);
   Node.Url := Edge.Dep.Url;
   Node.OverriddenLocally := Edge.WasOverridden or (Edge.Dep.Url <> '');
+  Node.ConfinedTo := Edge.ConfinedTo;
   Graph.AddPackage(Node, Edge);
 end;
 
@@ -339,6 +356,7 @@ var
   MissingPkg: TResolvedPackage;
 begin
   ArchivePath := ResolveRelativePath(Edge.OwnerDir, Edge.Dep.Path);
+  CheckConfined(Edge, ArchivePath);
   PkgId := LockId(Edge.Dep, Graph.RootProjectDir, Edge.OwnerDir);
   HasLock := Graph.FindLockedArchive(PkgId, Locked);
 
@@ -385,6 +403,7 @@ begin
   Node := NewNode('archive:' + ActualSha + '#' + Edge.Dep.Subpath, PkgId, Dir);
   Node.IntegrityOrSha256 := ActualSha;
   Node.OverriddenLocally := Edge.WasOverridden or (Edge.Dep.Url <> '');
+  Node.ConfinedTo := CacheDir;
   Graph.AddPackage(Node, Edge);
 end;
 
@@ -504,6 +523,7 @@ begin
   Node := NewNode(PkgId, PkgId, Dir);
   Node.Url := Edge.Dep.Url;
   Node.IntegrityOrSha256 := ActualSha;
+  Node.ConfinedTo := CacheDir;
   Graph.AddPackage(Node, Edge);
 end;
 
@@ -579,6 +599,7 @@ begin
   Node.Version := Selection.Version;
   Node.Rev := Selection.Rev;
   Node.IntegrityOrSha256 := Selection.Integrity;
+  Node.ConfinedTo := Selection.CacheDir;
   Graph.AddPackage(Node, Edge);
 end;
 

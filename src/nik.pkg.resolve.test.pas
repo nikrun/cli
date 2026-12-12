@@ -32,6 +32,7 @@ type
     procedure TestExactTagResolvesAnnotatedAndLightweight;
     procedure TestExactTagHintsAndConflicts;
     procedure TestConsumerUnitPathsKeepTheLinkPathsOfThePackage;
+    procedure TestFetchedPackageStaysInsideItsTree;
   end;
 
 implementation
@@ -466,6 +467,105 @@ begin
   AssertTrue('the library paths of the package stay', HasPath(Res.LibraryPaths, JoinPath(LibDir, 'lib')));
   AssertTrue('the object paths of the package stay', HasPath(Res.ObjectPaths, JoinPath(LibDir, 'obj')));
   AssertTrue('the resource paths of the package stay', HasPath(Res.ObjectPaths, JoinPath(LibDir, 'res')));
+end;
+
+procedure TPkgResolveTests.TestFetchedPackageStaysInsideItsTree;
+var
+  Outside, OutsideSlashes, Repo, Url, Dir: string;
+  Parsed: TParsedManifest;
+  Options: TPackageResolveOptions;
+  Res: TPackageResolutionResult;
+  I: Integer;
+  OverrideUsed: Boolean;
+
+  function ResolveError(const Name: string): string;
+  var
+    Dir: string;
+    Parsed: TParsedManifest;
+    Options: TPackageResolveOptions;
+  begin
+    Result := '';
+    Dir := NewProjectDir('uses-' + Name,
+      'package:' + LineEnding +
+      '  name: uses-' + Name + LineEnding +
+      '  dependencies:' + LineEnding +
+      '    ' + Name + ': ' + Url + '@^1.0.0' + LineEnding);
+    Parsed := LoadManifestFile(JoinPath(Dir, 'nik.yaml'));
+    Options := Default(TPackageResolveOptions);
+    Options.AllowLockWrite := True;
+    try
+      ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, '', 'x86_64', HostOs, False, False),
+        'x86_64', HostOs, Options);
+    except
+      on E: ENikError do
+        Result := E.Message;
+    end;
+  end;
+
+  procedure NewPackage(const Name, Text: string);
+  begin
+    Repo := NewRepo(Name);
+    WritePackage(Repo, Name, Text);
+    EnsureDirExists(JoinPath(Repo, 'inner'));
+    WriteFileTextUtf8(JoinPath(JoinPath(Repo, 'inner'), 'inner.pas'), 'unit inner; interface implementation end.');
+    WriteFileTextUtf8(JoinPath(JoinPath(Repo, 'inner'), 'nik.yaml'), 'package:' + LineEnding + '  name: inner' + LineEnding);
+    CommitAndTag(Repo, 'v1.0.0');
+    Url := FileUrl(Repo);
+  end;
+
+begin
+  Outside := JoinPath(GFixtureDir, 'outside');
+  EnsureDirExists(Outside);
+  OutsideSlashes := NormalizeForwardSlashes(Outside);
+
+  NewPackage('reachesout',
+    '  dependencies:' + LineEnding +
+    '    local:' + LineEnding +
+    '      path: ' + OutsideSlashes + LineEnding);
+  AssertTrue('a path dependency outside the fetched package is refused',
+    Pos('outside of the fetched package', ResolveError('reachesout')) > 0);
+
+  NewPackage('unitsout',
+    '  build:' + LineEnding +
+    '    unitPaths: [' + OutsideSlashes + ']' + LineEnding);
+  AssertTrue('a unit path outside the fetched package is refused',
+    Pos('outside of the fetched package', ResolveError('unitsout')) > 0);
+
+  NewPackage('linksout',
+    '  build:' + LineEnding +
+    '    libraryPaths: [../../..]' + LineEnding);
+  AssertTrue('a library path outside the fetched package is refused',
+    Pos('outside of the fetched package', ResolveError('linksout')) > 0);
+
+  NewPackage('staysin',
+    '  build:' + LineEnding +
+    '    unitPaths: [., inner]' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    inner:' + LineEnding +
+    '      path: inner' + LineEnding);
+  AssertEquals('paths inside the fetched package stay allowed', '', ResolveError('staysin'));
+
+  // The project overrides a dependency of a fetched package with a directory of its own: its own path
+  WriteFileTextUtf8(JoinPath(Outside, 'nik.yaml'), 'package:' + LineEnding + '  name: core' + LineEnding);
+  Dir := NewProjectDir('overrides-core',
+    'package:' + LineEnding +
+    '  name: overrides-core' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    app: ' + GAppUrl + '@1.0.0' + LineEnding +
+    '    core:' + LineEnding +
+    '      url: ' + GCoreUrl + LineEnding +
+    '      path: ' + OutsideSlashes + LineEnding);
+  Parsed := LoadManifestFile(JoinPath(Dir, 'nik.yaml'));
+  Options := Default(TPackageResolveOptions);
+  Options.AllowLockWrite := True;
+  Res := ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, '', 'x86_64', HostOs, False, False),
+    'x86_64', HostOs, Options);
+  OverrideUsed := False;
+  for I := 0 to High(Res.UnitPaths) do
+    if SameFileName(ExcludeTrailingPathDelimiter(Res.UnitPaths[I]), Outside) then
+      OverrideUsed := True;
+  AssertTrue('a local override of the project may point anywhere, also for a dependency of a fetched package',
+    OverrideUsed);
 end;
 
 procedure TPkgResolveTests.TestUpdateByRootNameAfterTransitiveAlias;

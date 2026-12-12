@@ -42,6 +42,7 @@ type
     procedure TestIsAbsolutePath;
     procedure TestExecutableSearchSkipsTheCurrentDirectory;
     procedure TestResolveRelativePath;
+    procedure TestPathInside;
     procedure TestSeparatorNormalization;
     procedure TestHomeOverrideDecidesTheNikrunDirectories;
   end;
@@ -218,6 +219,22 @@ begin
   AssertEquals('absolute paths ignore the base', 'C:\other\x', ResolveRelativePath(Base, 'C:/other/x'));
   {$ELSE}
   AssertEquals('absolute paths ignore the base', '/other/x', ResolveRelativePath(Base, '/other/x'));
+  {$ENDIF}
+end;
+
+procedure TPathHelperTests.TestPathInside;
+var
+  Base: string;
+begin
+  Base := JoinPath(ExpandFileName(GetTempDir(False)), 'pkg');
+  AssertTrue('the base itself', IsPathInside(Base, Base + DirectorySeparator));
+  AssertTrue('a directory below', IsPathInside(JoinPath(Base, 'src/sub'), Base));
+  AssertTrue('".." that stays below', IsPathInside(JoinPath(Base, 'src/../lib'), Base));
+  AssertFalse('".." that leaves', IsPathInside(JoinPath(Base, 'src/../../other'), Base));
+  AssertFalse('a sibling with the base as prefix', IsPathInside(Base + '-other', Base));
+  AssertFalse('the parent', IsPathInside(ExpandFileName(GetTempDir(False)), Base));
+  {$IFDEF WINDOWS}
+  AssertTrue('case does not count on Windows', IsPathInside(UpperCase(JoinPath(Base, 'src')), Base));
   {$ENDIF}
 end;
 

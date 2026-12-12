@@ -23,6 +23,9 @@ function GetNikrunTemplateFile: string;
 function JoinPath(const ABase, ARelative: string): string;
 function IsAbsolutePath(const APath: string): Boolean;
 function ResolveRelativePath(const ABaseDir, APath: string): string;
+{ True for Path equal to Base or below it, after '..' and separators are resolved; case-insensitive on
+  Windows. Links are not followed. }
+function IsPathInside(const Path, Base: string): Boolean;
 function NormalizeForwardSlashes(const APath: string): string;
 function NormalizeNativeSeparators(const APath: string): string;
 function FindExecutableInPath(const AExeName: string): string;
@@ -132,6 +135,19 @@ begin
     Result := ExpandFileName(NormalizeNativeSeparators(Trimmed))
   else
     Result := ExpandFileName(JoinPath(ABaseDir, Trimmed));
+end;
+
+function IsPathInside(const Path, Base: string): Boolean;
+var
+  P, B: string;
+begin
+  P := IncludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Path)));
+  B := IncludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Base)));
+  {$IFDEF WINDOWS}
+  Result := (Length(P) >= Length(B)) and SameText(Copy(P, 1, Length(B)), B);
+  {$ELSE}
+  Result := (Length(P) >= Length(B)) and (Copy(P, 1, Length(B)) = B);
+  {$ENDIF}
 end;
 
 { A directory given from the root: 'C:\x', 'C:/x' or '\\server\share' on Windows ('C:x' and '\x' depend on

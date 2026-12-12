@@ -27,6 +27,7 @@ type
     procedure TestDescriptions;
     procedure TestLocalPathAddsTheDirectory;
     procedure TestMissingLocalPath;
+    procedure TestLocalPathsOfAFetchedPackageStayInside;
     procedure TestLocalArchiveNeedsALockWhenLocked;
     procedure TestMissingLocalArchiveForTheLanguageServer;
     procedure TestRemoteSourcesFollowTheOverride;
@@ -342,6 +343,49 @@ begin
   end;
 end;
 
+procedure TDependencySourceTests.TestLocalPathsOfAFetchedPackageStayInside;
+var
+  Graph: TFakeGraph;
+  Fetched, Outside, Message: string;
+  Edge: TDependencyEdge;
+begin
+  Fetched := JoinPath(FDir, 'fetched');
+  EnsureDirExists(JoinPath(Fetched, 'sub'));
+  Outside := JoinPath(FDir, 'outside');
+  EnsureDirExists(Outside);
+  WriteFileTextUtf8(JoinPath(Outside, 'lib.zip'), 'not read');
+  Graph := TFakeGraph.Create;
+  try
+    Edge := EdgeOf(Fetched, Spec(dskLocalPath, './sub', ''));
+    Edge.ConfinedTo := Fetched;
+    TLocalPathSource.Visit(Graph, Edge);
+    AssertEquals('a directory inside the package is added', 1, Length(Graph.Nodes));
+    AssertEquals('and stays confined to the package', Fetched, Graph.Nodes[0].ConfinedTo);
+
+    Edge := EdgeOf(Fetched, Spec(dskLocalPath, '../outside', ''));
+    Edge.ConfinedTo := Fetched;
+    Message := VisitError(Graph, Edge);
+    AssertTrue('".." out of the package is refused: ' + Message, Pos('outside of the fetched package', Message) > 0);
+
+    Edge := EdgeOf(Fetched, Spec(dskLocalPath, NormalizeForwardSlashes(Outside), ''));
+    Edge.ConfinedTo := Fetched;
+    Message := VisitError(Graph, Edge);
+    AssertTrue('an absolute path is refused: ' + Message, Pos('outside of the fetched package', Message) > 0);
+
+    Edge := EdgeOf(Fetched, Spec(dskLocalArchive, '../outside/lib.zip', ''));
+    Edge.ConfinedTo := Fetched;
+    Message := VisitError(Graph, Edge);
+    AssertTrue('a local archive outside is refused: ' + Message, Pos('outside of the fetched package', Message) > 0);
+    AssertEquals('nothing is added for them', 1, Length(Graph.Nodes));
+
+    TLocalPathSource.Visit(Graph, EdgeOf(FDir, Spec(dskLocalPath, './outside', '')));
+    AssertEquals('the project itself may point anywhere', 2, Length(Graph.Nodes));
+    AssertEquals('', Graph.Nodes[1].ConfinedTo);
+  finally
+    Graph.Free;
+  end;
+end;
+
 procedure TDependencySourceTests.TestLocalArchiveNeedsALockWhenLocked;
 var
   Graph: TFakeGraph;
@@ -510,6 +554,7 @@ begin
     AssertTrue(Graph.Nodes[0].Kind = dskGitRepo);
     AssertEquals('1.2.0', Graph.Nodes[0].Version);
     AssertEquals('sha256-abc', Graph.Nodes[0].IntegrityOrSha256);
+    AssertEquals('the local paths of the package stay in the fetched tree', CacheDir, Graph.Nodes[0].ConfinedTo);
   finally
     Graph.Free;
   end;
