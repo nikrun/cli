@@ -592,7 +592,7 @@ function RunTestBinary(const ABinaryPath, AWorkDir, AIdsFile: string;
 var
   Proc: TProcess;
   Guard: TChildProcessGuard;
-  Buf: array[0..4095] of Byte;
+  Buf: array[0..65535] of Byte;
   BytesRead: LongInt;
   Chunk: RawByteString;
   StartTick: QWord;
@@ -610,6 +610,8 @@ begin
       AddFpcProcessArgument(Proc, AIdsFile);
     end;
     Proc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
+    // The default pipe of 1 KiB held back a runner that writes much: it waited for every short pause below
+    Proc.PipeBufferSize := SizeOf(Buf);
     Guard := TChildProcessGuard.Create;
     Guard.Start(Proc);
     // Nothing is ever written to the test: ReadLn sees end of file instead of waiting forever

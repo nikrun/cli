@@ -35,6 +35,7 @@ type
     procedure TestTimeoutEndsARunnerThatWritesWithoutPause;
     procedure TestCollectorKeepsOnlyTheStartOfEndlessOutput;
     procedure TestLineWithoutEndIsPassedOnInParts;
+    procedure TestMuchOutputArrivesQuickly;
   end;
 
 implementation
@@ -424,6 +425,31 @@ begin
       Length(Collector.RunnerOutput) <= MaxKeptTestOutput + 200);
     AssertTrue('the first line is kept', Pos(StringOfChar('x', 1023), Collector.RunnerOutput) = 1);
     AssertTrue('names the dropped output', Pos('output not kept', Collector.RunnerOutput) > 0);
+  finally
+    Parser.Free;
+    Collector.Free;
+  end;
+end;
+
+procedure TTestProtocolTests.TestMuchOutputArrivesQuickly;
+var
+  Collector: TTestRunCollector;
+  Parser: TTestProtocolParser;
+  Script: string;
+  TimedOut: Boolean;
+  Started, Elapsed: QWord;
+begin
+  // A test that writes a lot (a dump, a long log) must not be slowed down by nik test reading it: 16 MiB
+  // took 16 s through a pipe of 1 KiB read in pieces of 4 KiB with a pause whenever it was empty
+  Script := WriteFloodScript(16);
+  Collector := TTestRunCollector.Create(nil);
+  Parser := TTestProtocolParser.Create(@Collector.OnEvent);
+  try
+    Started := GetTickCount64;
+    RunTestBinary(Script, GetTempDir(False), '', Parser, 0, TimedOut);
+    Elapsed := GetTickCount64 - Started;
+    Parser.Finish;
+    AssertTrue(Format('16 MiB took %d ms', [Elapsed]), Elapsed < 6000);
   finally
     Parser.Free;
     Collector.Free;
