@@ -11,6 +11,7 @@ type
   TServerLifecycleTests = class(TTestCase)
   published
     procedure TestFullServerLifecycleAndDispatch;
+    procedure TestEndOfInputWithoutShutdownIsAnError;
   end;
 
   TCompletionCodecTests = class(TTestCase)
@@ -163,6 +164,40 @@ begin
   finally
     Writer.Free;
   end;
+end;
+
+procedure TServerLifecycleTests.TestEndOfInputWithoutShutdownIsAnError;
+
+  function RunUntilEndOfInput(WithShutdown: Boolean): Integer;
+  var
+    InStream, OutStream: TMemoryStream;
+    Server: TMockPascalServer;
+  begin
+    InStream := TMemoryStream.Create;
+    OutStream := TMemoryStream.Create;
+    try
+      WriteClientFrame(InStream,
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":1234,"rootUri":"file:///c:/proj"}}');
+      WriteClientFrame(InStream, '{"jsonrpc":"2.0","method":"initialized","params":{}}');
+      if WithShutdown then
+        WriteClientFrame(InStream, '{"jsonrpc":"2.0","id":2,"method":"shutdown"}');
+      InStream.Position := 0;
+      Server := TMockPascalServer.Create(TLspStreamTransport.Create(InStream, OutStream, False), True);
+      try
+        Result := Server.Run;
+      finally
+        Server.Free;
+      end;
+    finally
+      OutStream.Free;
+      InStream.Free;
+    end;
+  end;
+
+begin
+  // The client went away (crashed, pipe closed) without shutdown: an ungraceful end, like exit without shutdown
+  ChkEqInt(RunUntilEndOfInput(False), 1, 'end of input without shutdown');
+  ChkEqInt(RunUntilEndOfInput(True), 0, 'end of input after shutdown');
 end;
 
 procedure TServerLifecycleTests.TestFullServerLifecycleAndDispatch;

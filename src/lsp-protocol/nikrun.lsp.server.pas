@@ -180,7 +180,17 @@ begin
     if FTransport.WaitForInput(TimeoutMs) then
     begin
       if not ProcessSingleMessage then
+      begin
+        // End of input: the client went away. Clean only after shutdown, as for the exit notification.
+        if FState <> llsExited then
+        begin
+          if FState = llsShutDown then
+            FExitCode := 0
+          else
+            FExitCode := 1;
+        end;
         Break;
+      end;
     end;
   end;
   Result := FExitCode;
