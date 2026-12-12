@@ -169,7 +169,8 @@ begin
   Result := Options;
 end;
 
-function JsonRequestedIn(const Args: array of string): Boolean;
+{ True when Args contains the bool flag --<Name> or --<Name>=true before a '--'. }
+function BoolFlagRequestedIn(const Args: array of string; const Name: string): Boolean;
 var
   I: Integer;
 begin
@@ -178,9 +179,14 @@ begin
   begin
     if Args[I] = '--' then
       Exit(False);
-    if (Args[I] = '--json') or SameText(Args[I], '--json=true') then
+    if (Args[I] = '--' + Name) or SameText(Args[I], '--' + Name + '=true') then
       Exit(True);
   end;
+end;
+
+function JsonRequestedIn(const Args: array of string): Boolean;
+begin
+  Result := BoolFlagRequestedIn(Args, 'json');
 end;
 
 function JsonRequested: Boolean;
@@ -189,17 +195,8 @@ begin
 end;
 
 function JsonStreamRequestedIn(const Args: array of string): Boolean;
-var
-  I: Integer;
 begin
-  Result := False;
-  for I := 0 to High(Args) do
-  begin
-    if Args[I] = '--' then
-      Exit(False);
-    if (Args[I] = '--json-stream') or SameText(Args[I], '--json-stream=true') then
-      Exit(True);
-  end;
+  Result := BoolFlagRequestedIn(Args, 'json-stream');
 end;
 
 function BuildEventJson(Success: Boolean; DurationMs: Int64; Diagnostics: TJSONArray): TJSONObject;
