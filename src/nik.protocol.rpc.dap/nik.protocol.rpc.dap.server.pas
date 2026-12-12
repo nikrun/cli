@@ -530,8 +530,10 @@ begin
   except
     on E: ERpcProtocolError do
     begin
+      // The transport skips a frame it can measure and reports the end of the input after one it cannot, so
+      // the session goes on as in nik lsp and nik mcp. DAP has no response without a request seq to answer.
       LogFmt('DAP transport error: %s', [E.Message]);
-      Exit(False);
+      Exit(not FStopLoop);
     end;
   end;
 

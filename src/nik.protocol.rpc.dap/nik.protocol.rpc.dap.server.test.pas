@@ -16,6 +16,8 @@ type
     procedure TestFullSessionLifecycleAndMonotonicSeq;
     procedure TestIdleTickFiresOnEmptyPipe;
     procedure TestMalformedRequestGetsErrorResponse;
+    procedure TestFrameWithBadHeaderKeepsTheSession;
+    procedure TestFrameWithoutLengthEndsTheSession;
     procedure TestFailedRequestKeepsItsOwnErrorCode;
     procedure TestLogRecordsTheTraffic;
     procedure TestExceptionInfoDispatch;
@@ -538,6 +540,76 @@ begin
     AssertTrue(Msg.Success);
   finally
     FreeDapMessageList(OutMsgs);
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
+procedure TDapServerLifecycleTests.TestFrameWithBadHeaderKeepsTheSession;
+const
+  BadFrame = 'Content-Length: 2'#13#10'Broken header line'#13#10#13#10'{}';
+var
+  InStream, OutStream: TMemoryStream;
+  Transport: TRpcStreamTransport;
+  Server: TMockDapServer;
+  OutMsgs: TFPList;
+begin
+  // A frame with a bad header line but a usable length is skipped, as in nik lsp and nik mcp: the requests after
+  // it are still answered
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  OutMsgs := nil;
+  try
+    InStream.WriteBuffer(BadFrame[1], Length(BadFrame));
+    WriteReqFrame(InStream, 1, 'threads');
+    WriteReqFrame(InStream, 2, 'disconnect');
+    InStream.Position := 0;
+
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
+    Server := TMockDapServer.Create(Transport, True);
+    try
+      AssertEquals(0, Server.Run);
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    OutMsgs := ReadAllDapMessages(OutStream);
+    AssertEquals('both requests after the bad frame are answered', 2, OutMsgs.Count);
+    AssertEquals('threads', TDapMessage(OutMsgs[0]).Command);
+    AssertEquals('disconnect', TDapMessage(OutMsgs[1]).Command);
+  finally
+    FreeDapMessageList(OutMsgs);
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
+procedure TDapServerLifecycleTests.TestFrameWithoutLengthEndsTheSession;
+const
+  BadFrame = 'Broken header line'#13#10#13#10'{}';
+var
+  InStream, OutStream: TMemoryStream;
+  Transport: TRpcStreamTransport;
+  Server: TMockDapServer;
+begin
+  // Without a length the next frame cannot be found: the session ends and reads nothing after it
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    InStream.WriteBuffer(BadFrame[1], Length(BadFrame));
+    WriteReqFrame(InStream, 1, 'threads');
+    InStream.Position := 0;
+
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
+    Server := TMockDapServer.Create(Transport, True);
+    try
+      AssertEquals(0, Server.Run);
+    finally
+      Server.Free;
+    end;
+    AssertEquals('no answer after the lost framing', 0, OutStream.Size);
+  finally
     OutStream.Free;
     InStream.Free;
   end;
