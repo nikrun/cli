@@ -44,11 +44,11 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Two stages like the release workflow: the nik that was just built compiles the CLI again.
+      # Single-stage in CI for faster feedback; two-stage self-hosting stays enabled in release.yml.
       - name: Run Build and Test Action
         uses: ./.github/actions/build
         with:
-          two-stage: 'true'
+          two-stage: 'false'
           github-token: ${{ secrets.NIKRUN_PAT || github.token }}
 
   # The CLI must compile with Free Pascal 3.2.2 and 3.3.1 (AGENTS.md). nik.yaml uses 3.3.1, the profile

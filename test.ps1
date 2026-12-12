@@ -5110,7 +5110,9 @@ end.
     }
 
     $buildYmlText = Get-Content -Path ([System.IO.Path]::Combine($CliRoot, '.github', 'workflows', 'build.yml')) -Raw
-    Assert-True ($buildYmlText -match "(?m)^\s+two-stage:\s*'true'\s*$") 'CI builds in two stages like the release workflow'
+    Assert-True ($buildYmlText -match "(?m)^\s+two-stage:\s*'false'\s*$") 'CI builds in single stage for fast feedback'
+    Assert-True ($releaseYmlText -match "(?m)^\s+two-stage:\s*'true'\s*$") 'Release workflow builds in two stages'
+    Assert-True ($releaseYmlText -notmatch '(?m)^\s+submodules:\s*recursive\s*$' -and $releaseYmlText -match 'submodule update --init --depth 1 -- build-lib') 'Release publish job checks out only the build-lib submodule shallowly'
     Assert-True ($buildYmlText -match '(?m)--profile fpc322\b') 'CI builds and tests the CLI with the fpc322 profile'
 
     $compatHome = Join-Path $WorkDir 'compat-profile-home'
