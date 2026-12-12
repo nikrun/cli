@@ -333,6 +333,72 @@ begin
 end;
 
 {$push}{$warn 6018 off}
+{ The text of a NUL-padded tar header field. }
+function TarHeaderText(const Header: RawByteString; Offset, Size: Integer): string;
+var
+  Field: RawByteString;
+  Stop: Integer;
+begin
+  Field := Copy(Header, Offset + 1, Size);
+  Stop := Pos(#0, Field);
+  if Stop > 0 then
+    SetLength(Field, Stop - 1);
+  Result := Field;
+end;
+
+{ Type flag, name and ustar prefix of the header at HeaderPos; the stream position stays. }
+procedure ReadTarHeaderFields(Stream: TStream; HeaderPos: Int64; out TypeFlag: Char; out Name, Prefix: string);
+var
+  Header: RawByteString;
+  Here: Int64;
+begin
+  Here := Stream.Position;
+  SetLength(Header, 512);
+  Stream.Position := HeaderPos;
+  Stream.ReadBuffer(Header[1], 512);
+  Stream.Position := Here;
+  TypeFlag := Header[157];
+  Name := TarHeaderText(Header, 0, 100);
+  Prefix := '';
+  if Copy(Header, 258, 5) = 'ustar' then
+    Prefix := TarHeaderText(Header, 345, 155);
+end;
+
+{ The value of Key in PAX extended header records ('<len> <key>=<value>'#10 ...); '' if absent. }
+function PaxValue(const Records, Key: string): string;
+var
+  Start, Space, Len: Integer;
+  Rec: string;
+begin
+  Result := '';
+  Start := 1;
+  while Start <= Length(Records) do
+  begin
+    Space := Start;
+    while (Space <= Length(Records)) and (Records[Space] <> ' ') do
+      Inc(Space);
+    if (not TryStrToInt(Copy(Records, Start, Space - Start), Len)) or (Len <= Space - Start) then
+      Exit;
+    Rec := Copy(Records, Space + 1, Len - (Space - Start) - 2);
+    if Copy(Rec, 1, Length(Key) + 1) = Key + '=' then
+      Result := Copy(Rec, Length(Key) + 2, MaxInt);
+    Inc(Start, Len);
+  end;
+end;
+
+function ReadTarEntryText(TarArch: TTarArchive): string;
+var
+  Mem: TStringStream;
+begin
+  Mem := TStringStream.Create('');
+  try
+    TarArch.ReadFile(Mem);
+    Result := Mem.DataString;
+  finally
+    Mem.Free;
+  end;
+end;
+
 procedure ExtractTarGzViaFcl(const ATarGzPath, ADestDir: string);
 var
   GzStream: TGZFileStream;
@@ -345,6 +411,8 @@ var
   Buf: array[0..65535] of Byte;
   ReadCount: LongInt;
   Total: Int64;
+  TypeFlag: Char;
+  RawName, Prefix, LongPath, LongLink: string;
 begin
   // The tar reader needs a seekable stream, which the gzip stream is not. Unpack to a temporary
   // file rather than into memory, so a large archive costs disk space instead of RAM. The file sits
@@ -379,15 +447,50 @@ begin
     TarArch := TTarArchive.Create(TarFile);
     try
       TarArch.Reset;
+      LongPath := '';
+      LongLink := '';
       while TarArch.FindNext(DirRec) do
       begin
+        // Paths over 100 characters: git archive (every forge tarball) writes a PAX header before the entry,
+        // other writers a GNU long name or the ustar prefix. The libtar of Free Pascal 3.2.2 reads none of them
+        // and that of 3.3 only PAX: the header fields are read here.
+        ReadTarHeaderFields(TarFile, DirRec.FilePos, TypeFlag, RawName, Prefix);
+        if TypeFlag = 'x' then
+        begin
+          LongPath := ReadTarEntryText(TarArch);
+          LongLink := PaxValue(LongPath, 'linkpath');
+          LongPath := PaxValue(LongPath, 'path');
+          Continue;
+        end;
+        if TypeFlag = 'L' then
+        begin
+          LongPath := ReadTarEntryText(TarArch);
+          if Pos(#0, LongPath) > 0 then
+            SetLength(LongPath, Pos(#0, LongPath) - 1);
+          Continue;
+        end;
+        if TypeFlag = 'K' then
+        begin
+          LongLink := ReadTarEntryText(TarArch);
+          if Pos(#0, LongLink) > 0 then
+            SetLength(LongLink, Pos(#0, LongLink) - 1);
+          Continue;
+        end;
+        if TypeFlag = 'g' then
+          Continue;
+        if LongPath <> '' then
+          DirRec.Name := LongPath
+        else if (Prefix <> '') and (DirRec.Name = RawName) then
+          // (not when the libtar of 3.3 has already put in the path of a PAX header)
+          DirRec.Name := Prefix + '/' + RawName;
+        if LongLink <> '' then
+          DirRec.LinkName := LongLink;
+        LongPath := '';
+        LongLink := '';
+
         if not SanitizeRelativeArchiveEntry(DirRec.Name, CleanRel) then
           raise ENikError.CreateFmt('Unsafe tar archive entry ''%s'' in %s.', [DirRec.Name, ATarGzPath]);
         if CleanRel = '' then
-          Continue;
-
-        // Skip PAX global/extended metadata headers ('g' / 'x' mapped to ftNormal or special names)
-        if (CleanRel = 'pax_global_header') or (Pos('/PaxHeaders.', '/' + CleanRel) > 0) then
           Continue;
 
         OutPath := JoinPath(ADestDir, CleanRel);

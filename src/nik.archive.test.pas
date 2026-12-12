@@ -42,6 +42,7 @@ type
     procedure TestZipLinkCannotRedirectLaterEntries;
     procedure TestZipLinkOfAnotherHostBecomesAFile;
     procedure TestTarLinksBecomeFiles;
+    procedure TestTarLongPathsInAllThreeForms;
   end;
 
 implementation
@@ -478,6 +479,95 @@ begin
   AssertEquals('holding the link target', 'a.txt', ReadFileTextUtf8(JoinPath(Dest, 'alias')));
   AssertTrue('the hard link is unpacked', FileExists(JoinPath(Dest, 'same.txt')));
   AssertEquals('as a copy of its file', 'alpha', ReadFileTextUtf8(JoinPath(Dest, 'same.txt')));
+end;
+
+{ One tar header block (ustar) followed by the content in 512-byte records. }
+function TarEntryBytes(const Name, Prefix: string; TypeFlag: Char; const Content: RawByteString): RawByteString;
+var
+  Header: array[0..511] of Char;
+  Sum, I: Integer;
+  Field: string;
+  Padded: RawByteString;
+
+  procedure Put(Offset: Integer; const Text: string);
+  begin
+    if Text <> '' then
+      Move(Text[1], Header[Offset], Length(Text));
+  end;
+
+begin
+  FillChar(Header, SizeOf(Header), 0);
+  Put(0, Name);
+  Put(100, '0000644');
+  Put(108, '0000000');
+  Put(116, '0000000');
+  Put(124, OctStr(Length(Content), 11));
+  Put(136, OctStr(0, 11));
+  Put(148, '        ');
+  Header[156] := TypeFlag;
+  Put(257, 'ustar');
+  Put(263, '00');
+  Put(345, Prefix);
+  Sum := 0;
+  for I := 0 to 511 do
+    Inc(Sum, Ord(Header[I]));
+  Field := OctStr(Sum, 6) + #0' ';
+  Put(148, Field);
+  SetString(Result, PChar(@Header[0]), 512);
+  Padded := Content;
+  if Length(Padded) mod 512 <> 0 then
+    Padded := Padded + StringOfChar(#0, 512 - Length(Padded) mod 512);
+  Result := Result + Padded;
+end;
+
+{ A PAX record 'len key=value'#10, len counting the whole record. }
+function PaxRecord(const Key, Value: string): RawByteString;
+var
+  Body: string;
+  Len: Integer;
+begin
+  Body := ' ' + Key + '=' + Value + #10;
+  Len := Length(Body) + 1;
+  while Length(IntToStr(Len)) + Length(Body) <> Len do
+    Len := Length(IntToStr(Len)) + Length(Body);
+  Result := IntToStr(Len) + Body;
+end;
+
+procedure TArchiveExtractionTests.TestTarLongPathsInAllThreeForms;
+var
+  Archive, Dest, Deep, PaxPath, UstarDir, GnuPath: string;
+  Tar: RawByteString;
+  Gz: TGZFileStream;
+begin
+  // git archive (and so every GitHub tarball) writes a path over 100 characters as a PAX header named
+  // '<sha>.paxheader' and the entry itself as '<sha>.data'; other writers split it into the ustar prefix or
+  // use a GNU long name. All three must unpack to the real path, with no stray header files.
+  Deep := 'pkg/' + StringOfChar('d', 60) + '/' + StringOfChar('e', 60) + '/';
+  PaxPath := Deep + 'pax.txt';
+  UstarDir := 'pkg/' + StringOfChar('u', 90);
+  GnuPath := Deep + 'gnu.txt';
+  Tar := TarEntryBytes('pkg/', '', '5', '') +
+    TarEntryBytes('0123abcd.paxheader', '', 'x', PaxRecord('path', PaxPath)) +
+    TarEntryBytes('0123abcd.data', '', '0', 'pax') +
+    TarEntryBytes('ustar.txt', UstarDir, '0', 'ustar') +
+    TarEntryBytes('././@LongLink', '', 'L', GnuPath + #0) +
+    TarEntryBytes(Copy(GnuPath, 1, 100), '', '0', 'gnu') +
+    StringOfChar(#0, 1024);
+  Archive := JoinPath(FDir, 'long.tar.gz');
+  Dest := JoinPath(FDir, 'out');
+  Gz := TGZFileStream.Create(Archive, gzOpenWrite);
+  try
+    Gz.WriteBuffer(Tar[1], Length(Tar));
+  finally
+    Gz.Free;
+  end;
+  ExtractPackageArchive(Archive, Dest, False);
+  AssertEquals('the PAX path', 'pax', ReadFileTextUtf8(JoinPath(Dest, PaxPath)));
+  AssertEquals('the ustar prefix', 'ustar', ReadFileTextUtf8(JoinPath(Dest, UstarDir + '/ustar.txt')));
+  AssertEquals('the GNU long name', 'gnu', ReadFileTextUtf8(JoinPath(Dest, GnuPath)));
+  AssertFalse('no PAX header as a file', FileExists(JoinPath(Dest, '0123abcd.paxheader')));
+  AssertFalse('no entry under its stand-in name', FileExists(JoinPath(Dest, '0123abcd.data')));
+  AssertFalse('no GNU header as a file', FileExists(JoinPath(Dest, '././@LongLink')));
 end;
 
 procedure TArchiveExtractionTests.TestZipLinkCannotRedirectLaterEntries;
