@@ -23,6 +23,7 @@ type
     procedure TestGitDirOfCallerIsNotUsed;
     procedure TestGitFetchRejectsNonHexCommit;
     procedure TestMarkerIsNotWrittenThroughALink;
+    procedure TestShortCommitPinMatchingTwoCachedCommitsIsAnError;
   end;
 
   // InspectGitRepository with a fake HTTP client and a fake process runner: no network and no git.
@@ -304,6 +305,42 @@ begin
         'fatal: Could not read from remote repository.', E.Message);
   end;
   AssertEquals('no HTTP for ssh://', 0, Length(FClient.Urls));
+end;
+
+procedure TPkgFetchTests.TestShortCommitPinMatchingTwoCachedCommitsIsAnError;
+const
+  Url = 'https://example.com/lib.git';
+  First = 'abcdef1000000000000000000000000000000001';
+  Second = 'abcdef1000000000000000000000000000000002';
+var
+  Base, Resolved, CacheDir, Integrity, Msg: string;
+
+  procedure AddCachedCommit(const Commit: string);
+  begin
+    EnsureDirExists(JoinPath(Base, Commit));
+    WriteFileTextUtf8(JoinPath(JoinPath(Base, Commit), NIK_PKG_MARKER), '{"integrity":"sha256-' + Commit + '"}');
+  end;
+
+begin
+  Base := GetGitRepoCacheBaseDir(Url);
+  AddCachedCommit(First);
+  AssertTrue('one match', FindCachedGitPackageDir(Url, 'abcdef1', Resolved, CacheDir, Integrity));
+  AssertEquals(First, Resolved);
+
+  // A second cached commit with the same prefix: the pin no longer names one commit
+  AddCachedCommit(Second);
+  Msg := '';
+  try
+    FindCachedGitPackageDir(Url, 'abcdef1', Resolved, CacheDir, Integrity);
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  AssertTrue('ambiguous: ' + Msg, Pos('ambiguous', Msg) > 0);
+  AssertTrue('names both: ' + Msg, (Pos(First, Msg) > 0) and (Pos(Second, Msg) > 0));
+  AssertTrue('the full commit is unique', FindCachedGitPackageDir(Url, Second, Resolved, CacheDir,
+    Integrity));
+  AssertEquals(Second, Resolved);
 end;
 
 initialization

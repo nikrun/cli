@@ -11,6 +11,9 @@ function InspectGitRepository(const ANormRepoUrl: string): TGitRepoInspection;
 
 function IsRepoLocalGitVariable(const EnvEntry: string): Boolean;
 
+{ The directory that holds the cached commits of one Git repository, one subdirectory per full commit. }
+function GetGitRepoCacheBaseDir(const ANormRepoUrl: string): string;
+
 function FindCachedGitPackageDir(const ANormRepoUrl, ACommitOrPrefix: string;
   out AResolvedCommit40, ACacheDir, AIntegrity: string): Boolean;
 
@@ -510,6 +513,7 @@ var
   RepoCacheBase, PrefixLower, CandidateDir, MarkerIntegrity: string;
   Rec: TSearchRec;
 begin
+  // A short pin must name one commit: two cached commits with that prefix are an error, as in git itself
   Result := False;
   AResolvedCommit40 := '';
   ACacheDir := '';
@@ -550,10 +554,14 @@ begin
           MarkerIntegrity := ReadMarkerField(CandidateDir, 'integrity');
           if MarkerIntegrity <> '' then
           begin
+            if Result then
+              raise ENikError.CreateFmt('Commit ''%s'' of Git dependency ''%s'' is ambiguous: it matches the ' +
+                'cached commits %s and %s. Pin more digits of the commit.',
+                [ACommitOrPrefix, ANormRepoUrl, AResolvedCommit40, LowerCase(Rec.Name)]);
             AResolvedCommit40 := LowerCase(Rec.Name);
             ACacheDir := CandidateDir;
             AIntegrity := MarkerIntegrity;
-            Exit(True);
+            Result := True;
           end;
         end;
       until SysUtils.FindNext(Rec) <> 0;
