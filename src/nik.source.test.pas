@@ -21,6 +21,7 @@ type
     procedure TestTrustStoreRemembersSeveralVersions;
     procedure TestChangedDependenciesAskAgain;
     procedure TestChangedDependenciesWithoutTerminal;
+    procedure TestUntrustedTreeAsksOnceAndIsRemembered;
   end;
 
 implementation
@@ -261,6 +262,80 @@ begin
 
     Opts.ForRun := False;
     AssertEquals('nik build checks nothing', '', DependencyTrustError(Opts, [Dep('helper', 'v9', 'sha256-x')]));
+  finally
+    SetNikrunHomeOverride('');
+    DeleteDirectoryRecursive(Home);
+  end;
+end;
+
+var
+  GTrustCalls: Integer;
+  GTrustAnswer, GTrustKnownOther: Boolean;
+  GTrustWhat: string;
+
+function RecordingTrustPrompt(const RepoUrl, RefLabel, Commit, What: string; KnownOtherVersion: Boolean): Boolean;
+begin
+  Inc(GTrustCalls);
+  GTrustWhat := What;
+  GTrustKnownOther := KnownOtherVersion;
+  Result := GTrustAnswer;
+end;
+
+{ Raises nothing and returns '' when RequireTrust accepts the tree, else the message. }
+function TrustError(const Opts: TSourceOptions; const Tree: string): string;
+begin
+  Result := '';
+  try
+    RequireTrust(Opts, TrustRepo, 'main', 'c0ffee0123456789', Tree, 'src/tool.pas');
+  except
+    on E: ENikError do
+      Result := E.Message;
+  end;
+end;
+
+procedure TSourceTests.TestUntrustedTreeAsksOnceAndIsRemembered;
+var
+  Home, Msg: string;
+  Opts: TSourceOptions;
+  KnownOther: Boolean;
+begin
+  Home := UniqueTempDir('nik-unit-source-trust');
+  SetNikrunHomeOverride(Home);
+  try
+    Opts := Default(TSourceOptions);
+    Opts.ForRun := False;
+    AssertEquals('nik build runs nothing and asks nothing', '', TrustError(Opts, 'sha256-t1'));
+    AssertFalse('and trusts nothing', IsSourceTrusted(TrustRepo, 'sha256-t1', KnownOther));
+
+    Opts.ForRun := True;
+    Msg := TrustError(Opts, 'sha256-t1');
+    AssertTrue('no terminal: refused with the way out: ' + Msg,
+      (Pos('without a terminal', Msg) > 0) and (Pos('--trust', Msg) > 0));
+
+    Opts.TrustPrompt := @RecordingTrustPrompt;
+    GTrustCalls := 0;
+    GTrustAnswer := False;
+    AssertEquals('a no runs nothing', 'Source not trusted; nothing was run.', TrustError(Opts, 'sha256-t1'));
+    AssertEquals(1, GTrustCalls);
+    AssertEquals('the prompt names what runs', 'src/tool.pas', GTrustWhat);
+    AssertFalse('nothing known before', GTrustKnownOther);
+    AssertFalse('a no is not remembered', IsSourceTrusted(TrustRepo, 'sha256-t1', KnownOther));
+
+    GTrustAnswer := True;
+    AssertEquals('a yes runs', '', TrustError(Opts, 'sha256-t1'));
+    AssertEquals(2, GTrustCalls);
+    AssertEquals('and is remembered: no second question', '', TrustError(Opts, 'sha256-t1'));
+    AssertEquals(2, GTrustCalls);
+
+    GTrustAnswer := False;
+    AssertEquals('another tree asks again', 'Source not trusted; nothing was run.', TrustError(Opts, 'sha256-t2'));
+    AssertEquals(3, GTrustCalls);
+    AssertTrue('and says another state was trusted', GTrustKnownOther);
+
+    Opts.Trust := True;
+    AssertEquals('--trust accepts without asking', '', TrustError(Opts, 'sha256-t2'));
+    AssertEquals(3, GTrustCalls);
+    AssertTrue('and remembers it', IsSourceTrusted(TrustRepo, 'sha256-t2', KnownOther));
   finally
     SetNikrunHomeOverride('');
     DeleteDirectoryRecursive(Home);

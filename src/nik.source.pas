@@ -69,6 +69,10 @@ procedure RememberTrustedSource(const ARepoUrl, ATreeIntegrity, ACommit: string)
   tree: through DependencyPrompt, or raises without Trust. A removed dependency needs no confirmation. }
 procedure RequireDependencyTrust(const AOpts: TSourceOptions; const ARepoUrl, ATreeIntegrity: string;
   const ADeps: TDependencyStateArray);
+{ Before a URL source runs (ForRun): a trusted tree passes; otherwise Trust (--trust) or a yes from
+  TrustPrompt trusts it and remembers it, else it raises. nik build without running checks nothing. }
+procedure RequireTrust(const AOpts: TSourceOptions; const ARepoUrl, ARefLabel, ACommit,
+  AIntegrity, AWhat: string);
 
 implementation
 
