@@ -66,7 +66,14 @@ var
 var
   GWarnings: string = '';
 
-procedure RecordWarning(Kind: TLogKind; const Message: string);
+type
+  { Collects the warnings in GWarnings. }
+  TWarningSink = class(TLogSink)
+  public
+    procedure Log(Kind: TLogKind; const Message: string); override;
+  end;
+
+procedure TWarningSink.Log(Kind: TLogKind; const Message: string);
 begin
   if Kind = lkWarn then
     GWarnings := GWarnings + Message + LineEnding;
@@ -747,9 +754,7 @@ end;
 procedure TPkgResolveTests.TestEquivalentTagsOnTwoCommitsWarn;
 var
   Twin, Same, Dir: string;
-  OldWriter: TLogWriter;
-  OldProgress: TLogProgress;
-  OldDone: TLogProgressDone;
+  Sink: TWarningSink;
 begin
   Twin := NewRepo('twintags');
   WritePackage(Twin, 'twintags', '');
@@ -764,8 +769,8 @@ begin
   CommitAndTag(Same, 'v1.2.0');
   RunGit(Same, ['tag', '1.2.0']);
 
-  GetLogHandlers(OldWriter, OldProgress, OldDone);
-  SetLogHandlers(@RecordWarning, OldProgress, OldDone);
+  Sink := TWarningSink.Create;
+  PushLogSink(Sink);
   try
     GWarnings := '';
     Dir := NewProjectDir('twin-range',
@@ -776,7 +781,8 @@ begin
       '    sametags: ' + FileUrl(Same) + '@^1.2.0' + LineEnding);
     Fetch(Dir, False, '', False);
   finally
-    SetLogHandlers(OldWriter, OldProgress, OldDone);
+    RemoveLogSink(Sink);
+    Sink.Free;
   end;
   AssertTrue('a warning names both tags: ' + GWarnings,
     (Pos('''v1.2.0'' and ''1.2.0''', GWarnings) > 0) or (Pos('''1.2.0'' and ''v1.2.0''', GWarnings) > 0));

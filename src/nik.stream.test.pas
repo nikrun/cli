@@ -11,11 +11,10 @@ type
   TStreamTests = class(TTestCase)
   private
     FLines: TStringArray;
-    FOrigWriter: Pointer;
-    FOrigProgress: Pointer;
-    FOrigProgressDone: Pointer;
-    FOrigPhaseStep: Pointer;
+    FOtherLines: TStringArray;
+    FOrigSink: TLogSink;
     procedure CaptureLine(const Line: string);
+    procedure CaptureOtherLine(const Line: string);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -25,6 +24,7 @@ type
     procedure TestProgressPercentClampingAndUnknownTotal;
     procedure TestProgressThrottlerWithMockClock;
     procedure TestStreamSessionLifecycleAndHandlerRestoration;
+    procedure TestSessionsDetachedOutOfOrder;
   end;
 
 implementation
@@ -46,25 +46,26 @@ begin
   FLines[N] := Line;
 end;
 
-procedure TStreamTests.SetUp;
+procedure TStreamTests.CaptureOtherLine(const Line: string);
 var
-  Writer: TLogWriter;
-  Progress: TLogProgress;
-  ProgressDone: TLogProgressDone;
+  N: Integer;
+begin
+  N := Length(FOtherLines);
+  SetLength(FOtherLines, N + 1);
+  FOtherLines[N] := Line;
+end;
+
+procedure TStreamTests.SetUp;
 begin
   FLines := nil;
+  FOtherLines := nil;
   GMockClock := 0;
-  GetLogHandlers(Writer, Progress, ProgressDone);
-  FOrigWriter := Pointer(Writer);
-  FOrigProgress := Pointer(Progress);
-  FOrigProgressDone := Pointer(ProgressDone);
-  FOrigPhaseStep := Pointer(GetLogPhaseStepHandler);
+  FOrigSink := CurrentLogSink;
 end;
 
 procedure TStreamTests.TearDown;
 begin
-  SetLogHandlers(TLogWriter(FOrigWriter), TLogProgress(FOrigProgress), TLogProgressDone(FOrigProgressDone));
-  SetLogPhaseStepHandler(TLogPhaseStep(FOrigPhaseStep));
+  AssertTrue('every session is detached', CurrentLogSink = FOrigSink);
 end;
 
 procedure TStreamTests.TestEventJsonBuilders;
@@ -178,9 +179,6 @@ procedure TStreamTests.TestStreamSessionLifecycleAndHandlerRestoration;
 var
   Session: TJsonStreamSession;
   Payload, Parsed: TJSONObject;
-  CurWriter: TLogWriter;
-  CurProgress: TLogProgress;
-  CurDone: TLogProgressDone;
   I: Integer;
 begin
   Session := TJsonStreamSession.Create(@CaptureLine, False, 100, @ReadMockClock);
@@ -208,11 +206,7 @@ begin
     Session.Free;
   end;
 
-  GetLogHandlers(CurWriter, CurProgress, CurDone);
-  AssertTrue('writer restored', Pointer(CurWriter) = FOrigWriter);
-  AssertTrue('progress restored', Pointer(CurProgress) = FOrigProgress);
-  AssertTrue('progress done restored', Pointer(CurDone) = FOrigProgressDone);
-  AssertTrue('phase step restored', Pointer(GetLogPhaseStepHandler) = FOrigPhaseStep);
+  AssertTrue('the sink below again', CurrentLogSink = FOrigSink);
 
   AssertEquals(7, Length(FLines));
   for I := 0 to High(FLines) do
@@ -278,6 +272,30 @@ begin
       Obj.FormatJSON(AsCompressedJSON, 0));
   finally
     Obj.Free;
+  end;
+end;
+
+procedure TStreamTests.TestSessionsDetachedOutOfOrder;
+var
+  First, Second: TJsonStreamSession;
+begin
+  First := TJsonStreamSession.Create(@CaptureLine, False);
+  Second := TJsonStreamSession.Create(@CaptureOtherLine, False);
+  try
+    First.Attach;
+    Second.Attach;
+    First.Detach;
+    FreeAndNil(First);
+    LogInfo('still streamed');
+    AssertEquals('the first session is gone', 0, Length(FLines));
+    AssertEquals('the second session still gets the messages', 1, Length(FOtherLines));
+    Second.Detach;
+    FOtherLines := nil;
+    LogProgressDone;
+    AssertEquals('no session after both are detached', 0, Length(FOtherLines));
+  finally
+    First.Free;
+    Second.Free;
   end;
 end;
 

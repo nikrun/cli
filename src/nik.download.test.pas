@@ -12,9 +12,7 @@ type
     FClient: TFakeHttpClient;
     FEvents: array of TDownloadProgress;
     FDoneCount: Integer;
-    FOrigWriter: Pointer;
-    FOrigProgress: Pointer;
-    FOrigProgressDone: Pointer;
+    FSink: TObject;
     procedure RecordEvent(const Progress: TDownloadProgress);
     procedure RecordDone;
   protected
@@ -37,16 +35,27 @@ var
   GLogCalls: Integer;
   GLogDoneCalls: Integer;
 
-procedure RecordLogMsg(Kind: TLogKind; const Message: string);
+type
+  { Counts the progress calls in GLogCalls and GLogDoneCalls. }
+  TCountingSink = class(TLogSink)
+  public
+    procedure Log(Kind: TLogKind; const Message: string); override;
+    procedure Progress(const Title: string; BytesRead, TotalBytes: Int64); override;
+    procedure ProgressDone; override;
+  end;
+
+{$push}{$warn 5024 off}
+procedure TCountingSink.Log(Kind: TLogKind; const Message: string);
 begin
 end;
 
-procedure RecordLogProg(const Title: string; BytesRead, TotalBytes: Int64);
+procedure TCountingSink.Progress(const Title: string; BytesRead, TotalBytes: Int64);
 begin
   Inc(GLogCalls);
 end;
+{$pop}
 
-procedure RecordLogProgDone;
+procedure TCountingSink.ProgressDone;
 begin
   Inc(GLogDoneCalls);
 end;
@@ -66,10 +75,6 @@ begin
 end;
 
 procedure TDownloadTests.SetUp;
-var
-  Writer: TLogWriter;
-  Progress: TLogProgress;
-  ProgressDone: TLogProgressDone;
 begin
   FDir := UniqueTempDir('nik-unit-download');
   EnsureDirExists(FDir);
@@ -77,15 +82,16 @@ begin
   SetHttpClient(FClient);
   FEvents := nil;
   FDoneCount := 0;
-  GetLogHandlers(Writer, Progress, ProgressDone);
-  FOrigWriter := Pointer(Writer);
-  FOrigProgress := Pointer(Progress);
-  FOrigProgressDone := Pointer(ProgressDone);
+  FSink := nil;
 end;
 
 procedure TDownloadTests.TearDown;
 begin
-  SetLogHandlers(TLogWriter(FOrigWriter), TLogProgress(FOrigProgress), TLogProgressDone(FOrigProgressDone));
+  if FSink <> nil then
+  begin
+    RemoveLogSink(TLogSink(FSink));
+    FreeAndNil(FSink);
+  end;
   SetHttpClient(nil);
   FClient.Free;
   DeleteDirectoryRecursive(FDir);
@@ -176,7 +182,8 @@ var
   Dest: string;
 begin
   FClient.AddBody('https://example.com/pkg.zip', 'hello');
-  SetLogHandlers(@RecordLogMsg, @RecordLogProg, @RecordLogProgDone);
+  FSink := TCountingSink.Create;
+  PushLogSink(TLogSink(FSink));
 
   GLogCalls := 0;
   GLogDoneCalls := 0;

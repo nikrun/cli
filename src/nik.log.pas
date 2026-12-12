@@ -1,8 +1,9 @@
 unit nik.log;
 
 { Messages of the domain units (SDK installs, project preparation, sources) without a dependency on the
-  terminal. The command layer routes them: nik.term installs its styled writers in InitTerminal. Until
-  then, and in programs without nik.term, they go to stdout and stderr as plain text. }
+  terminal. The command layer routes them: nik.term sets its terminal as the base sink in InitTerminal, a
+  --json-stream session pushes its own sink. Until then, and in programs without nik.term, they go to
+  stdout and stderr as plain text. }
 
 interface
 
@@ -27,20 +28,29 @@ type
     lpCleanup
   );
 
-  TLogWriter = procedure(Kind: TLogKind; const Message: string);
-  TLogPhaseStep = procedure(Phase: TLogPhase; const Message: string);
-  { Download progress; TotalBytes <= 0 when unknown. }
-  TLogProgress = procedure(const Title: string; BytesRead, TotalBytes: Int64);
-  { Ends a progress line, if one is shown. }
-  TLogProgressDone = procedure;
+  { Receives the messages of the domain units. The sink on top of the stack gets them: a --json-stream
+    session or a test pushes its own; below them lies the base sink (the terminal of nik.term, or the plain
+    default that writes to stdout and stderr). }
+  TLogSink = class
+  public
+    procedure Log(Kind: TLogKind; const Message: string); virtual; abstract;
+    { A step of a phase; the default logs it as lkStep. }
+    procedure PhaseStep(Phase: TLogPhase; const Message: string); virtual;
+    { Download progress; TotalBytes <= 0 when unknown. The default shows nothing. }
+    procedure Progress(const Title: string; BytesRead, TotalBytes: Int64); virtual;
+    { Ends a progress line, if one is shown. }
+    procedure ProgressDone; virtual;
+  end;
 
-{ Routes the messages; a nil handler keeps the plain default for it. }
-procedure SetLogHandlers(Writer: TLogWriter; Progress: TLogProgress; ProgressDone: TLogProgressDone);
-{ The handlers in use, for example to restore them after a test. }
-procedure GetLogHandlers(out Writer: TLogWriter; out Progress: TLogProgress; out ProgressDone: TLogProgressDone);
-{ Routes LogPhaseStep calls; nil falls back to LogStep(Message). }
-procedure SetLogPhaseStepHandler(Handler: TLogPhaseStep);
-function GetLogPhaseStepHandler: TLogPhaseStep;
+{ The sink below all pushed ones; nil restores the plain default. The caller keeps the sink. }
+procedure SetBaseLogSink(Sink: TLogSink);
+{ Puts Sink on top of the stack; the caller keeps it and removes it before freeing it. }
+procedure PushLogSink(Sink: TLogSink);
+{ Takes Sink out of the stack wherever it is; the sinks above it stay. Nothing happens for a sink that is
+  not pushed. }
+procedure RemoveLogSink(Sink: TLogSink);
+{ The sink that gets the messages now. }
+function CurrentLogSink: TLogSink;
 function LogPhaseToString(Phase: TLogPhase): string;
 
 procedure LogStep(const Message: string);
@@ -60,8 +70,34 @@ implementation
 uses
   SysUtils, nik.types;
 
+type
+  { Plain text on stdout and stderr, without a terminal. }
+  TPlainLogSink = class(TLogSink)
+  public
+    procedure Log(Kind: TLogKind; const Message: string); override;
+  end;
+
+{ TLogSink }
+
+procedure TLogSink.PhaseStep(Phase: TLogPhase; const Message: string);
+begin
+  Log(lkStep, Message);
+end;
+
+{$push}{$warn 5024 off}
+procedure TLogSink.Progress(const Title: string; BytesRead, TotalBytes: Int64);
+begin
+end;
+{$pop}
+
+procedure TLogSink.ProgressDone;
+begin
+end;
+
+{ TPlainLogSink }
+
 {$push}{$warn 6018 off}
-procedure PlainWriter(Kind: TLogKind; const Message: string);
+procedure TPlainLogSink.Log(Kind: TLogKind; const Message: string);
 begin
   case Kind of
     lkStep: WriteLn('> ' + Message);
@@ -79,52 +115,51 @@ begin
 end;
 {$pop}
 
-procedure PlainProgress(const Title: string; BytesRead, TotalBytes: Int64);
-begin
-  // No progress line without a terminal.
-end;
-
-procedure PlainProgressDone;
-begin
-end;
-
 var
-  GWriter: TLogWriter;
-  GProgress: TLogProgress;
-  GProgressDone: TLogProgressDone;
-  GPhaseStep: TLogPhaseStep = nil;
+  GPlainSink: TLogSink;
+  GBaseSink: TLogSink;
+  GSinks: array of TLogSink;
 
-procedure SetLogHandlers(Writer: TLogWriter; Progress: TLogProgress; ProgressDone: TLogProgressDone);
+procedure SetBaseLogSink(Sink: TLogSink);
 begin
-  if Assigned(Writer) then
-    GWriter := Writer
+  if Sink <> nil then
+    GBaseSink := Sink
   else
-    GWriter := @PlainWriter;
-  if Assigned(Progress) then
-    GProgress := Progress
-  else
-    GProgress := @PlainProgress;
-  if Assigned(ProgressDone) then
-    GProgressDone := ProgressDone
-  else
-    GProgressDone := @PlainProgressDone;
+    GBaseSink := GPlainSink;
 end;
 
-procedure GetLogHandlers(out Writer: TLogWriter; out Progress: TLogProgress; out ProgressDone: TLogProgressDone);
+procedure PushLogSink(Sink: TLogSink);
+var
+  N: Integer;
 begin
-  Writer := GWriter;
-  Progress := GProgress;
-  ProgressDone := GProgressDone;
+  if Sink = nil then
+    raise ENikError.Create('PushLogSink needs a sink.');
+  RemoveLogSink(Sink);
+  N := Length(GSinks);
+  SetLength(GSinks, N + 1);
+  GSinks[N] := Sink;
 end;
 
-procedure SetLogPhaseStepHandler(Handler: TLogPhaseStep);
+procedure RemoveLogSink(Sink: TLogSink);
+var
+  I, J: Integer;
 begin
-  GPhaseStep := Handler;
+  for I := High(GSinks) downto 0 do
+    if GSinks[I] = Sink then
+    begin
+      for J := I to High(GSinks) - 1 do
+        GSinks[J] := GSinks[J + 1];
+      SetLength(GSinks, Length(GSinks) - 1);
+      Exit;
+    end;
 end;
 
-function GetLogPhaseStepHandler: TLogPhaseStep;
+function CurrentLogSink: TLogSink;
 begin
-  Result := GPhaseStep;
+  if Length(GSinks) > 0 then
+    Result := GSinks[High(GSinks)]
+  else
+    Result := GBaseSink;
 end;
 
 {$push}{$warn 6018 off}
@@ -148,45 +183,42 @@ end;
 
 procedure LogStep(const Message: string);
 begin
-  GWriter(lkStep, Message);
+  CurrentLogSink.Log(lkStep, Message);
 end;
 
 procedure LogPhaseStep(Phase: TLogPhase; const Message: string);
 begin
-  if Assigned(GPhaseStep) then
-    GPhaseStep(Phase, Message)
-  else
-    LogStep(Message);
+  CurrentLogSink.PhaseStep(Phase, Message);
 end;
 
 procedure LogInfo(const Message: string);
 begin
-  GWriter(lkInfo, Message);
+  CurrentLogSink.Log(lkInfo, Message);
 end;
 
 procedure LogSuccess(const Message: string);
 begin
-  GWriter(lkSuccess, Message);
+  CurrentLogSink.Log(lkSuccess, Message);
 end;
 
 procedure LogWarn(const Message: string);
 begin
-  GWriter(lkWarn, Message);
+  CurrentLogSink.Log(lkWarn, Message);
 end;
 
 procedure LogNote(const Message: string);
 begin
-  GWriter(lkNote, Message);
+  CurrentLogSink.Log(lkNote, Message);
 end;
 
 procedure LogProgress(const Title: string; BytesRead, TotalBytes: Int64);
 begin
-  GProgress(Title, BytesRead, TotalBytes);
+  CurrentLogSink.Progress(Title, BytesRead, TotalBytes);
 end;
 
 procedure LogProgressDone;
 begin
-  GProgressDone;
+  CurrentLogSink.ProgressDone;
 end;
 
 function FormatByteSize(Bytes: Int64): string;
@@ -209,6 +241,12 @@ begin
 end;
 
 initialization
-  SetLogHandlers(nil, nil, nil);
+  GPlainSink := TPlainLogSink.Create;
+  GBaseSink := GPlainSink;
+
+finalization
+  GSinks := nil;
+  GBaseSink := nil;
+  FreeAndNil(GPlainSink);
 
 end.

@@ -1,6 +1,6 @@
 unit nik.log.test;
 
-{ fpcunit tests for nik.log: messages reach the installed handlers, byte sizes. TLayerTests reads the
+{ fpcunit tests for nik.log: messages reach the sink on top of the stack, byte sizes. TLayerTests reads the
   uses clauses of src/nik.*.pas: domain units stay off the terminal and the commands, and commands do not
   use each other. }
 
@@ -12,19 +12,18 @@ uses
 type
   TLogTests = class(TTestCase)
   private
-    FWriter: Pointer;
-    FProgress: Pointer;
-    FProgressDone: Pointer;
-    FPhaseStep: Pointer;
+    FSinks: array of TObject;
+    function NewSink(RecordPhases: Boolean): TObject;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
-    procedure TestMessagesReachTheWriter;
-    procedure TestPhaseStepsReachHandlerOrFallbackToStep;
+    procedure TestMessagesReachTheSinkOnTop;
+    procedure TestPhaseStepsReachTheSinkOrFallBackToStep;
     procedure TestLogPhaseNames;
-    procedure TestProgressReachesItsHandlers;
-    procedure TestNilHandlersKeepThePlainDefault;
+    procedure TestProgressReachesTheSink;
+    procedure TestRemovedSinkLeavesTheOneBelow;
+    procedure TestSinksRemovedOutOfOrder;
     procedure TestByteSizes;
     procedure TestByteSizesIgnoreTheLocale;
   end;
@@ -43,49 +42,73 @@ uses
 var
   GRecorded: string;
 
-procedure RecordMessage(Kind: TLogKind; const Message: string);
+type
+  { Records what reaches it in GRecorded; with RecordPhases also the phase of a step. }
+  TRecordingSink = class(TLogSink)
+  public
+    RecordPhases: Boolean;
+    Name: string;
+    procedure Log(Kind: TLogKind; const Message: string); override;
+    procedure PhaseStep(Phase: TLogPhase; const Message: string); override;
+    procedure Progress(const Title: string; BytesRead, TotalBytes: Int64); override;
+    procedure ProgressDone; override;
+  end;
+
+procedure TRecordingSink.Log(Kind: TLogKind; const Message: string);
 begin
-  GRecorded := GRecorded + IntToStr(Ord(Kind)) + ':' + Message + ';';
+  GRecorded := GRecorded + Name + IntToStr(Ord(Kind)) + ':' + Message + ';';
 end;
 
-procedure RecordProgress(const Title: string; BytesRead, TotalBytes: Int64);
+procedure TRecordingSink.PhaseStep(Phase: TLogPhase; const Message: string);
 begin
-  GRecorded := GRecorded + Format('%s %d/%d;', [Title, BytesRead, TotalBytes]);
+  if RecordPhases then
+    GRecorded := GRecorded + Name + LogPhaseToString(Phase) + ':' + Message + ';'
+  else
+    inherited PhaseStep(Phase, Message);
 end;
 
-procedure RecordProgressDone;
+procedure TRecordingSink.Progress(const Title: string; BytesRead, TotalBytes: Int64);
 begin
-  GRecorded := GRecorded + 'done;';
+  GRecorded := GRecorded + Name + Format('%s %d/%d;', [Title, BytesRead, TotalBytes]);
 end;
 
-procedure RecordPhaseStep(Phase: TLogPhase; const Message: string);
+procedure TRecordingSink.ProgressDone;
 begin
-  GRecorded := GRecorded + LogPhaseToString(Phase) + ':' + Message + ';';
+  GRecorded := GRecorded + Name + 'done;';
+end;
+
+function TLogTests.NewSink(RecordPhases: Boolean): TObject;
+var
+  Sink: TRecordingSink;
+begin
+  Sink := TRecordingSink.Create;
+  Sink.RecordPhases := RecordPhases;
+  SetLength(FSinks, Length(FSinks) + 1);
+  FSinks[High(FSinks)] := Sink;
+  Result := Sink;
 end;
 
 procedure TLogTests.SetUp;
-var
-  Writer: TLogWriter;
-  Progress: TLogProgress;
-  ProgressDone: TLogProgressDone;
 begin
-  GetLogHandlers(Writer, Progress, ProgressDone);
-  FWriter := Pointer(Writer);
-  FProgress := Pointer(Progress);
-  FProgressDone := Pointer(ProgressDone);
-  FPhaseStep := Pointer(GetLogPhaseStepHandler);
+  FSinks := nil;
   GRecorded := '';
 end;
 
 procedure TLogTests.TearDown;
+var
+  I: Integer;
 begin
-  SetLogHandlers(TLogWriter(FWriter), TLogProgress(FProgress), TLogProgressDone(FProgressDone));
-  SetLogPhaseStepHandler(TLogPhaseStep(FPhaseStep));
+  for I := 0 to High(FSinks) do
+  begin
+    RemoveLogSink(TLogSink(FSinks[I]));
+    FSinks[I].Free;
+  end;
+  FSinks := nil;
 end;
 
-procedure TLogTests.TestMessagesReachTheWriter;
+procedure TLogTests.TestMessagesReachTheSinkOnTop;
 begin
-  SetLogHandlers(@RecordMessage, nil, nil);
+  PushLogSink(TLogSink(NewSink(False)));
   LogStep('a');
   LogInfo('b');
   LogSuccess('c');
@@ -95,12 +118,15 @@ begin
     GRecorded);
 end;
 
-procedure TLogTests.TestPhaseStepsReachHandlerOrFallbackToStep;
+procedure TLogTests.TestPhaseStepsReachTheSinkOrFallBackToStep;
+var
+  Plain, Phased: TLogSink;
 begin
-  SetLogHandlers(@RecordMessage, nil, nil);
-  SetLogPhaseStepHandler(nil);
+  Plain := TLogSink(NewSink(False));
+  Phased := TLogSink(NewSink(True));
+  PushLogSink(Plain);
   LogPhaseStep(lpDownload, 'dl');
-  SetLogPhaseStepHandler(@RecordPhaseStep);
+  PushLogSink(Phased);
   LogPhaseStep(lpVerify, 'chk');
   AssertEquals(Format('%d:dl;verify:chk;', [Ord(lkStep)]), GRecorded);
 end;
@@ -118,29 +144,46 @@ begin
   AssertEquals('cleanup', LogPhaseToString(lpCleanup));
 end;
 
-procedure TLogTests.TestProgressReachesItsHandlers;
+procedure TLogTests.TestProgressReachesTheSink;
 begin
-  SetLogHandlers(@RecordMessage, @RecordProgress, @RecordProgressDone);
+  PushLogSink(TLogSink(NewSink(False)));
   LogProgress('Downloading', 10, 100);
   LogProgressDone;
   AssertEquals('Downloading 10/100;done;', GRecorded);
 end;
 
-procedure TLogTests.TestNilHandlersKeepThePlainDefault;
+procedure TLogTests.TestRemovedSinkLeavesTheOneBelow;
 var
-  Writer: TLogWriter;
-  Progress: TLogProgress;
-  ProgressDone: TLogProgressDone;
+  Below, Sink: TLogSink;
 begin
-  SetLogHandlers(@RecordMessage, @RecordProgress, @RecordProgressDone);
-  SetLogHandlers(nil, nil, nil);
-  GetLogHandlers(Writer, Progress, ProgressDone);
-  AssertTrue(Assigned(Writer) and Assigned(Progress) and Assigned(ProgressDone));
-  AssertTrue('the recorder is gone', Writer <> @RecordMessage);
-  // The plain progress shows nothing without a terminal.
-  LogProgress('Downloading', 1, 2);
-  LogProgressDone;
-  AssertEquals('', GRecorded);
+  Below := CurrentLogSink;
+  Sink := TLogSink(NewSink(False));
+  PushLogSink(Sink);
+  AssertTrue(CurrentLogSink = Sink);
+  RemoveLogSink(Sink);
+  AssertTrue('the sink below again', CurrentLogSink = Below);
+  RemoveLogSink(Sink);
+  AssertTrue('removing it twice changes nothing', CurrentLogSink = Below);
+end;
+
+procedure TLogTests.TestSinksRemovedOutOfOrder;
+var
+  Below, First, Second: TRecordingSink;
+begin
+  Below := TRecordingSink(NewSink(False));
+  Below.Name := 'below ';
+  First := TRecordingSink(NewSink(False));
+  First.Name := 'first ';
+  Second := TRecordingSink(NewSink(False));
+  Second.Name := 'second ';
+  PushLogSink(Below);
+  PushLogSink(First);
+  PushLogSink(Second);
+  RemoveLogSink(First);
+  LogInfo('x');
+  RemoveLogSink(Second);
+  LogInfo('y');
+  AssertEquals(Format('second %d:x;below %d:y;', [Ord(lkInfo), Ord(lkInfo)]), GRecorded);
 end;
 
 procedure TLogTests.TestByteSizes;

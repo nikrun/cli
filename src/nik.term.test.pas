@@ -72,16 +72,9 @@ begin
 end;
 
 procedure TTermTests.TestLogMessagesGoToTheTerminal;
-var
-  Writer: TLogWriter;
-  Progress: TLogProgress;
-  ProgressDone: TLogProgressDone;
 begin
   // SetUp called InitTerminal.
-  GetLogHandlers(Writer, Progress, ProgressDone);
-  AssertTrue('a writer is set', Assigned(Writer));
-  AssertTrue('the progress line of nik.term', Progress = @WriteProgress);
-  AssertTrue('ends the progress line of nik.term', ProgressDone = @FinishProgress);
+  AssertEquals('the terminal sink of nik.term', 'TTerminalLogSink', CurrentLogSink.ClassName);
 end;
 
 procedure TTermTests.TestDurations;

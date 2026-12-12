@@ -101,8 +101,20 @@ begin
   Result := (Value <> '') and (Value <> '0') and (Value <> 'false');
 end;
 
+type
+  { The messages of nik.log on the terminal, styled like WriteStep and the others, with the progress line. }
+  TTerminalLogSink = class(TLogSink)
+  public
+    procedure Log(Kind: TLogKind; const Message: string); override;
+    procedure Progress(const Title: string; BytesRead, TotalBytes: Int64); override;
+    procedure ProgressDone; override;
+  end;
+
+var
+  GTerminalLogSink: TTerminalLogSink;
+
 {$push}{$warn 6018 off}
-procedure WriteLogMessage(Kind: TLogKind; const Message: string);
+procedure TTerminalLogSink.Log(Kind: TLogKind; const Message: string);
 begin
   case Kind of
     lkStep: WriteStep(Message);
@@ -120,6 +132,24 @@ begin
   end;
 end;
 {$pop}
+
+procedure TTerminalLogSink.Progress(const Title: string; BytesRead, TotalBytes: Int64);
+begin
+  WriteProgress(Title, BytesRead, TotalBytes);
+end;
+
+procedure TTerminalLogSink.ProgressDone;
+begin
+  FinishProgress;
+end;
+
+{ Makes the terminal the base sink of nik.log. }
+procedure UseTerminalLogSink;
+begin
+  if GTerminalLogSink = nil then
+    GTerminalLogSink := TTerminalLogSink.Create;
+  SetBaseLogSink(GTerminalLogSink);
+end;
 
 procedure InitTerminal(ForceNoColor: Boolean);
 var
@@ -144,7 +174,7 @@ begin
   ConsoleCaps := GOutCaps;
   ConsoleCaps.IsTerminal := GInteractiveOut;
   GConsole := TConsole.Create(ConsoleCaps, GTheme, nil);
-  SetLogHandlers(@WriteLogMessage, @WriteProgress, @FinishProgress);
+  UseTerminalLogSink;
 end;
 
 procedure InitTerminalForTest(IsTty, Unicode: Boolean; Columns: Integer;
@@ -160,7 +190,7 @@ begin
   GOutOptions := GConsole.Options;
   GErrOptions := GOutOptions;
   GInteractiveOut := IsTty;
-  SetLogHandlers(@WriteLogMessage, @WriteProgress, @FinishProgress);
+  UseTerminalLogSink;
 end;
 
 function IsInteractiveOutput: Boolean;
@@ -476,5 +506,8 @@ initialization
 finalization
   ResetLiveState;
   FreeAndNil(GConsole);
+  if CurrentLogSink = GTerminalLogSink then
+    SetBaseLogSink(nil);
+  FreeAndNil(GTerminalLogSink);
 
 end.

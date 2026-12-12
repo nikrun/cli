@@ -49,26 +49,23 @@ type
 
   { Captures nik.log messages, phase steps, and download progress and emits one compressed
     NDJSON line per event via WriteLine. Automatically detaches on Destroy. }
-  TJsonStreamSession = class
+  TJsonStreamSession = class(TLogSink)
   private
     FWriteLine: TStreamLineWriter;
     FFlushOutput: Boolean;
     FThrottler: TProgressThrottler;
     FCurrentPhase: TLogPhase;
-    FAttached: Boolean;
-    FPrevWriter: TLogWriter;
-    FPrevProgress: TLogProgress;
-    FPrevProgressDone: TLogProgressDone;
-    FPrevPhaseStep: TLogPhaseStep;
-    FPrevSession: TJsonStreamSession;
-    procedure HandleLog(Kind: TLogKind; const Message: string);
-    procedure HandlePhaseStep(Phase: TLogPhase; const Message: string);
-    procedure HandleProgress(const Title: string; BytesRead, TotalBytes: Int64);
-    procedure HandleProgressDone;
   public
     constructor Create(WriteLine: TStreamLineWriter; FlushOutput: Boolean = True;
       MinIntervalMs: QWord = 100; Clock: TStreamClockFunc = nil);
     destructor Destroy; override;
+    { The events of nik.log while the session is attached. }
+    procedure Log(Kind: TLogKind; const Message: string); override;
+    procedure PhaseStep(Phase: TLogPhase; const Message: string); override;
+    procedure Progress(const Title: string; BytesRead, TotalBytes: Int64); override;
+    procedure ProgressDone; override;
+    { Puts the session on top of the log sinks; Detach (and Destroy) takes it out again, also when other
+      sessions were attached after it. }
     procedure Attach;
     procedure Detach;
     procedure WriteEvent(Data: TJSONObject);
@@ -81,36 +78,9 @@ implementation
 uses
   nik.types;
 
-var
-  GActiveStreamSession: TJsonStreamSession = nil;
-
 function DefaultStreamClock: QWord;
 begin
   Result := GetTickCount64;
-end;
-
-procedure DispatchStreamLog(Kind: TLogKind; const Message: string);
-begin
-  if GActiveStreamSession <> nil then
-    GActiveStreamSession.HandleLog(Kind, Message);
-end;
-
-procedure DispatchStreamPhaseStep(Phase: TLogPhase; const Message: string);
-begin
-  if GActiveStreamSession <> nil then
-    GActiveStreamSession.HandlePhaseStep(Phase, Message);
-end;
-
-procedure DispatchStreamProgress(const Title: string; BytesRead, TotalBytes: Int64);
-begin
-  if GActiveStreamSession <> nil then
-    GActiveStreamSession.HandleProgress(Title, BytesRead, TotalBytes);
-end;
-
-procedure DispatchStreamProgressDone;
-begin
-  if GActiveStreamSession <> nil then
-    GActiveStreamSession.HandleProgressDone;
 end;
 
 function JsonStreamFlag(const Description: string = JsonStreamFlagDescription): TFlagSpec;
@@ -283,7 +253,6 @@ begin
   FFlushOutput := FlushOutput;
   FThrottler := TProgressThrottler.Create(MinIntervalMs, Clock);
   FCurrentPhase := lpGeneral;
-  FAttached := False;
 end;
 
 destructor TJsonStreamSession.Destroy;
@@ -295,27 +264,12 @@ end;
 
 procedure TJsonStreamSession.Attach;
 begin
-  if FAttached then
-    Exit;
-  GetLogHandlers(FPrevWriter, FPrevProgress, FPrevProgressDone);
-  FPrevPhaseStep := GetLogPhaseStepHandler;
-  FPrevSession := GActiveStreamSession;
-
-  GActiveStreamSession := Self;
-  SetLogHandlers(@DispatchStreamLog, @DispatchStreamProgress, @DispatchStreamProgressDone);
-  SetLogPhaseStepHandler(@DispatchStreamPhaseStep);
-  FAttached := True;
+  PushLogSink(Self);
 end;
 
 procedure TJsonStreamSession.Detach;
 begin
-  if not FAttached then
-    Exit;
-  SetLogHandlers(FPrevWriter, FPrevProgress, FPrevProgressDone);
-  SetLogPhaseStepHandler(FPrevPhaseStep);
-  GActiveStreamSession := FPrevSession;
-  FPrevSession := nil;
-  FAttached := False;
+  RemoveLogSink(Self);
 end;
 
 procedure TJsonStreamSession.WriteEvent(Data: TJSONObject);
@@ -328,7 +282,7 @@ begin
 end;
 
 {$push}{$warn 6018 off}
-procedure TJsonStreamSession.HandleLog(Kind: TLogKind; const Message: string);
+procedure TJsonStreamSession.Log(Kind: TLogKind; const Message: string);
 var
   Obj: TJSONObject;
 begin
@@ -354,7 +308,7 @@ begin
 end;
 {$pop}
 
-procedure TJsonStreamSession.HandlePhaseStep(Phase: TLogPhase; const Message: string);
+procedure TJsonStreamSession.PhaseStep(Phase: TLogPhase; const Message: string);
 var
   Obj: TJSONObject;
 begin
@@ -368,7 +322,7 @@ begin
   end;
 end;
 
-procedure TJsonStreamSession.HandleProgress(const Title: string; BytesRead, TotalBytes: Int64);
+procedure TJsonStreamSession.Progress(const Title: string; BytesRead, TotalBytes: Int64);
 var
   Obj: TJSONObject;
 begin
@@ -382,7 +336,7 @@ begin
   end;
 end;
 
-procedure TJsonStreamSession.HandleProgressDone;
+procedure TJsonStreamSession.ProgressDone;
 begin
   FThrottler.Reset;
 end;
