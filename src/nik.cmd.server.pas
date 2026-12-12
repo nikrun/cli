@@ -1,7 +1,7 @@
 unit nik.cmd.server;
 
-{ The base of 'nik lsp' and 'nik dap': a protocol server for editors on standard input/output or a loopback
-  TCP socket, with an optional trace log file. }
+{ The base of 'nik lsp', 'nik dap' and 'nik mcp': a protocol server for editors and agents on standard
+  input/output or a loopback TCP socket, with an optional trace log file. }
 
 interface
 
@@ -34,7 +34,7 @@ type
     function Execute(Context: TCommandContext): Integer; override;
   public
     { Adds --stdio, --socket, --profile, --manifest and --log-file; Protocol names the protocol in the help
-      (LSP, DAP), LogText describes the log file. }
+      (LSP, DAP, MCP), LogText describes the log file. }
     constructor Create(const CommandName, CommandSummary, Protocol, LogText: string);
   end;
 
