@@ -24,6 +24,8 @@ type
     procedure TestProcessKeepingTheOutputOpenDoesNotDelayTheEnd;
     procedure TestProgramOverItsTimeIsStopped;
     procedure TestTimeoutStopsGrandchildrenToo;
+    procedure TestMergeStderrAndOutputChunks;
+    procedure TestPrependBinDir;
   end;
 
   TProcessRunnerTests = class(TTestCase)
@@ -34,11 +36,13 @@ type
     procedure TestAddProcessArguments;
     procedure TestSetProcessRunner;
     procedure TestCaptureProgramFirstLine;
+    procedure TestCaptureFirstLineMethod;
   end;
 
 implementation
 
 uses
+  {$IFDEF UNIX}BaseUnix,{$ENDIF}
   Classes, nik.types, nik.fs, nik.paths, nik.process.runner, nik.testkit;
 
 { A request that runs Script in the shell of the platform. }
@@ -253,6 +257,72 @@ begin
   AssertTrue(Format('the runner ended after %d ms', [Elapsed]), Elapsed < 5000);
 end;
 
+type
+  TRunnerChunkSink = class
+  public
+    ChunkCount: Integer;
+    Combined: string;
+    procedure OnChunk(const Chunk: string);
+  end;
+
+procedure TRunnerChunkSink.OnChunk(const Chunk: string);
+begin
+  Inc(ChunkCount);
+  Combined := Combined + Chunk;
+end;
+
+procedure TSystemProcessRunnerTests.TestMergeStderrAndOutputChunks;
+var
+  Request: TProcessRequest;
+  Ran: TProcessOutput;
+  Sink: TRunnerChunkSink;
+begin
+  Request := ShellRequest('echo out&& echo err 1>&2');
+  Request.MergeStderr := True;
+  Sink := TRunnerChunkSink.Create;
+  try
+    Request.OnOutputChunk := @Sink.OnChunk;
+    Ran := ProcessRunner.Run(Request);
+    AssertEquals(0, Ran.ExitCode);
+    AssertEquals('', Ran.StdErr);
+    AssertTrue('stdout present: ' + Ran.StdOut, Pos('out', Ran.StdOut) > 0);
+    AssertTrue('stderr merged into stdout: ' + Ran.StdOut, Pos('err', Ran.StdOut) > 0);
+    AssertTrue('chunks streamed', Sink.ChunkCount >= 1);
+    AssertEquals(Ran.StdOut, Sink.Combined);
+    AssertTrue('duration recorded', Ran.DurationMs >= 0);
+  finally
+    Sink.Free;
+  end;
+end;
+
+procedure TSystemProcessRunnerTests.TestPrependBinDir;
+var
+  BinDir, ScriptName, ScriptPath: string;
+  Request: TProcessRequest;
+  Ran: TProcessOutput;
+begin
+  BinDir := JoinPath(FDir, 'bin');
+  EnsureDirExists(BinDir);
+  {$IFDEF WINDOWS}
+  ScriptName := 'nik-probe-bin.cmd';
+  ScriptPath := JoinPath(BinDir, ScriptName);
+  WriteFileTextUtf8(ScriptPath, '@echo off' + LineEnding + 'echo ok-from-bindir' + LineEnding);
+  Request := ShellRequest(ScriptName);
+  {$ELSE}
+  ScriptName := 'nik-probe-bin';
+  ScriptPath := JoinPath(BinDir, ScriptName);
+  WriteFileTextUtf8(ScriptPath, '#!/bin/sh' + LineEnding + 'echo ok-from-bindir' + LineEnding);
+  {$IFDEF UNIX}
+  fpChmod(ScriptPath, &755);
+  {$ENDIF}
+  Request := ShellRequest(ScriptName);
+  {$ENDIF}
+  Request.PrependBinDir := BinDir;
+  Ran := ProcessRunner.Run(Request);
+  AssertEquals(Ran.StdErr, 0, Ran.ExitCode);
+  AssertEquals('ok-from-bindir', Trim(Ran.StdOut));
+end;
+
 { TProcessRunnerTests }
 
 procedure TProcessRunnerTests.TearDown;
@@ -327,6 +397,22 @@ begin
     AssertEquals('non-zero exit yields empty', '', CaptureProgramFirstLine('probe', ['--fail']));
   finally
     SetProcessRunner(nil);
+    Fake.Free;
+  end;
+end;
+
+procedure TProcessRunnerTests.TestCaptureFirstLineMethod;
+var
+  Fake: TFakeProcessRunner;
+begin
+  Fake := TFakeProcessRunner.Create;
+  try
+    Fake.AddProgram('tool');
+    Fake.QueueOutput(0, '  first  ' + LineEnding + 'second', '');
+    AssertEquals('first', Fake.CaptureFirstLine('tool', ['--info']));
+    AssertEquals(1, Length(Fake.Requests));
+    AssertEquals('--info', Fake.Requests[0].Arguments[0]);
+  finally
     Fake.Free;
   end;
 end;

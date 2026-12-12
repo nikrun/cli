@@ -57,6 +57,7 @@ implementation
 
 uses
   Classes, nik.types, nik.fs, nik.http, nik.download, nik.log,
+  nik.process.runner, nik.process.git,
   nik.git, nik.git.host, nik.git.host.github, nik.git.host.gitlab, nik.git.host.gitea,
   nik.git.repository.cli;
 
@@ -290,7 +291,9 @@ end;
 
 function TGitRepository.TryInspectViaCli(var Info: TGitRepoInspection; out ErrMsg: string): Boolean;
 var
-  Target, OutText, ErrText, Line, LeftPart, RightPart: string;
+  Git: TGitClient;
+  Ran: TProcessOutput;
+  Target, Line, LeftPart, RightPart: string;
   Lines: TStringList;
   I, TabPos: Integer;
   Peeled: Boolean;
@@ -298,23 +301,29 @@ begin
   Result := False;
   ErrMsg := '';
   Target := ResolveFileUrlToGitPath(FNormRepoUrl);
+  Git := TGitClient.Create;
   try
-    if RunGitCapture('', ['ls-remote', '--symref', Target], OutText, ErrText) <> 0 then
-    begin
-      ErrMsg := ErrText;
-      Exit(False);
+    try
+      Ran := Git.LsRemote(Target, True);
+      if Ran.ExitCode <> 0 then
+      begin
+        ErrMsg := Ran.StdErr;
+        Exit(False);
+      end;
+    except
+      on E: Exception do
+      begin
+        ErrMsg := E.Message;
+        Exit(False);
+      end;
     end;
-  except
-    on E: Exception do
-    begin
-      ErrMsg := E.Message;
-      Exit(False);
-    end;
+  finally
+    Git.Free;
   end;
 
   Lines := TStringList.Create;
   try
-    Lines.Text := OutText;
+    Lines.Text := Ran.StdOut;
     for I := 0 to Lines.Count - 1 do
     begin
       Line := Trim(Lines[I]);

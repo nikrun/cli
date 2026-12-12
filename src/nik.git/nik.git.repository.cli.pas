@@ -9,9 +9,6 @@ interface
 uses
   SysUtils;
 
-function IsRepoLocalGitVariable(const EnvEntry: string): Boolean;
-function RunGitCapture(const WorkDir: string; const Args: array of string;
-  out StdOut, StdErr: string): Integer;
 { The local path of a file:// repository, read as file:// archives are: percent escapes decoded, a host
   (file://server/share) as a network share. }
 function ResolveFileUrlToGitPath(const NormRepoUrl: string): string;
@@ -21,90 +18,12 @@ procedure FetchGitViaCli(const NormRepoUrl, CommitOrPrefix, StagingTreeDir: stri
 implementation
 
 uses
-  Classes, nik.types, nik.fs, nik.paths, nik.http, nik.process.runner, nik.git;
-
-// Variables that bind git to one repository ('git rev-parse --local-env-vars'). Inherited from a Git hook
-// or alias they would make git act on the caller's repository instead of nik's staging directory.
-const
-  RepoLocalGitVariables: array[0..14] of string = (
-    'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
-    'GIT_OBJECT_DIRECTORY', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_IMPLICIT_WORK_TREE', 'GIT_GRAFT_FILE',
-    'GIT_INDEX_FILE', 'GIT_NO_REPLACE_OBJECTS', 'GIT_REPLACE_REF_BASE', 'GIT_PREFIX', 'GIT_SHALLOW_FILE',
-    'GIT_COMMON_DIR');
+  Classes, nik.types, nik.fs, nik.paths, nik.http, nik.process.runner, nik.process.git, nik.git;
 
 function StartsWithCI(const Text, Prefix: string): Boolean;
 begin
   Result := (Length(Text) >= Length(Prefix)) and
             SameText(Copy(Text, 1, Length(Prefix)), Prefix);
-end;
-
-function IsRepoLocalGitVariable(const EnvEntry: string): Boolean;
-var
-  EqPos, I: Integer;
-  VarName: string;
-begin
-  Result := False;
-  EqPos := Pos('=', EnvEntry);
-  if EqPos <= 1 then
-    Exit;
-  VarName := Copy(EnvEntry, 1, EqPos - 1);
-  for I := Low(RepoLocalGitVariables) to High(RepoLocalGitVariables) do
-    {$IFDEF WINDOWS}
-    if SameText(VarName, RepoLocalGitVariables[I]) then
-    {$ELSE}
-    if VarName = RepoLocalGitVariables[I] then
-    {$ENDIF}
-      Exit(True);
-end;
-
-function RunGitCapture(const WorkDir: string; const Args: array of string;
-  out StdOut, StdErr: string): Integer;
-const
-  GitTimeoutMs = 30 * 60 * 1000;
-var
-  Runner: TProcessRunner;
-  GitBin: string;
-  Request: TProcessRequest;
-  Ran: TProcessOutput;
-  I, N: Integer;
-begin
-  StdOut := '';
-  StdErr := '';
-  Runner := ProcessRunner;
-  GitBin := Runner.FindProgram('git');
-  if GitBin = '' then
-    raise ENikError.Create('Git executable not found in PATH (required for non-HTTP or custom Git servers).');
-
-  Request := NewProcessRequest(GitBin, ['-c', 'core.autocrlf=false', '-c', 'credential.interactive=never']);
-  AddProcessArguments(Request, Args);
-  Request.WorkDir := WorkDir;
-
-  // Copy the environment without repository bindings, and never prompt (GIT_TERMINAL_PROMPT=0)
-  for I := 1 to GetEnvironmentVariableCount do
-    if not IsRepoLocalGitVariable(GetEnvironmentString(I)) then
-    begin
-      N := Length(Request.Environment);
-      SetLength(Request.Environment, N + 1);
-      Request.Environment[N] := GetEnvironmentString(I);
-    end;
-  N := Length(Request.Environment);
-  SetLength(Request.Environment, N + 1);
-  Request.Environment[N] := 'GIT_TERMINAL_PROMPT=0';
-  // Neither does ssh: a host key or password prompt fails instead of waiting. A command the user set
-  // stays theirs.
-  if (SysUtils.GetEnvironmentVariable('GIT_SSH_COMMAND') = '') and
-     (SysUtils.GetEnvironmentVariable('GIT_SSH') = '') then
-  begin
-    SetLength(Request.Environment, N + 2);
-    Request.Environment[N + 1] := 'GIT_SSH_COMMAND=ssh -o BatchMode=yes';
-  end;
-  // A clone or fetch that hangs (a stalled connection, a prompt nobody sees) ends after all
-  Request.TimeoutMs := GitTimeoutMs;
-
-  Ran := Runner.Run(Request);
-  StdOut := Ran.StdOut;
-  StdErr := Trim(Ran.StdErr);
-  Result := Ran.ExitCode;
 end;
 
 function ResolveFileUrlToGitPath(const NormRepoUrl: string): string;
@@ -119,25 +38,27 @@ end;
 
 // Full commit id of an abbreviated one, looked up among the objects of the clone in WorkDir. Unlike
 // 'git checkout <prefix>' this never picks a branch or tag that happens to be named like the prefix.
-function ResolveCommitPrefix(const WorkDir, NormRepoUrl, Prefix: string): string;
+function ResolveCommitPrefix(Git: TGitClient; const WorkDir, NormRepoUrl, Prefix: string): string;
 var
-  OutText, ErrText, Candidate, TypeText: string;
+  Ran: TProcessOutput;
+  Candidate: string;
   Lines: TStringList;
   I: Integer;
 begin
   Result := '';
-  if RunGitCapture(WorkDir, ['rev-parse', '--disambiguate=' + Prefix], OutText, ErrText) <> 0 then
-    raise ENikError.CreateFmt('Commit ''%s'' not found in ''%s'': %s', [Prefix, NormRepoUrl, ErrText]);
+  Ran := Git.RevParseDisambiguate(WorkDir, Prefix);
+  if Ran.ExitCode <> 0 then
+    raise ENikError.CreateFmt('Commit ''%s'' not found in ''%s'': %s', [Prefix, NormRepoUrl, Ran.StdErr]);
   Lines := TStringList.Create;
   try
-    Lines.Text := OutText;
+    Lines.Text := Ran.StdOut;
     for I := 0 to Lines.Count - 1 do
     begin
       Candidate := LowerCase(Trim(Lines[I]));
       if (Length(Candidate) <> 40) or (not IsHexCommitSpecifier(Candidate)) then
         Continue;
-      if (RunGitCapture(WorkDir, ['cat-file', '-t', Candidate], TypeText, ErrText) <> 0) or
-         (Trim(TypeText) <> 'commit') then
+      Ran := Git.CatFileType(WorkDir, Candidate);
+      if (Ran.ExitCode <> 0) or (Trim(Ran.StdOut) <> 'commit') then
         Continue;
       if Result <> '' then
         raise ENikError.CreateFmt('Commit ''%s'' is ambiguous in ''%s'' (%s, %s, ...); pin more digits.',
@@ -154,51 +75,80 @@ end;
 procedure FetchGitViaCli(const NormRepoUrl, CommitOrPrefix, StagingTreeDir: string;
   out FullCommit40: string);
 var
-  Target, OutText, ErrText, Commit: string;
+  Git: TGitClient;
+  FetchOpts: TGitFetchOptions;
+  CloneOpts: TGitCloneOptions;
+  CheckoutOpts: TGitCheckoutOptions;
+  Ran: TProcessOutput;
+  Target, Commit: string;
   FetchOk: Boolean;
 begin
   Target := ResolveFileUrlToGitPath(NormRepoUrl);
   FetchOk := False;
-
-  // A shallow fetch needs the full id: an abbreviated one would be taken as a branch or tag name.
-  if Length(CommitOrPrefix) = 40 then
-    if RunGitCapture(StagingTreeDir, ['init', '-q'], OutText, ErrText) = 0 then
-    begin
-      if RunGitCapture(StagingTreeDir, ['remote', 'add', 'origin', Target], OutText, ErrText) = 0 then
+  Git := TGitClient.Create;
+  try
+    // A shallow fetch needs the full id: an abbreviated one would be taken as a branch or tag name.
+    if Length(CommitOrPrefix) = 40 then
+      if Git.Init(StagingTreeDir, True).ExitCode = 0 then
       begin
-        if RunGitCapture(StagingTreeDir, ['fetch', '--depth', '1', 'origin', CommitOrPrefix], OutText, ErrText) = 0 then
+        if Git.RemoteAdd(StagingTreeDir, 'origin', Target).ExitCode = 0 then
         begin
-          if RunGitCapture(StagingTreeDir, ['checkout', '-q', '--detach', 'FETCH_HEAD'], OutText, ErrText) = 0 then
-            FetchOk := True;
+          FetchOpts := Default(TGitFetchOptions);
+          FetchOpts.Remote := 'origin';
+          FetchOpts.RefSpec := CommitOrPrefix;
+          FetchOpts.Depth := 1;
+          if Git.Fetch(StagingTreeDir, FetchOpts).ExitCode = 0 then
+          begin
+            CheckoutOpts := Default(TGitCheckoutOptions);
+            CheckoutOpts.Ref := 'FETCH_HEAD';
+            CheckoutOpts.Quiet := True;
+            CheckoutOpts.Detach := True;
+            if Git.Checkout(StagingTreeDir, CheckoutOpts).ExitCode = 0 then
+              FetchOk := True;
+          end;
         end;
       end;
+
+    if not FetchOk then
+    begin
+      DeleteDirectoryRecursive(StagingTreeDir);
+      EnsureDirExists(StagingTreeDir);
+      CloneOpts := Default(TGitCloneOptions);
+      CloneOpts.Url := Target;
+      CloneOpts.DestDir := StagingTreeDir;
+      CloneOpts.Quiet := True;
+      CloneOpts.NoCheckout := True;
+      Ran := Git.Clone(CloneOpts);
+      if Ran.ExitCode <> 0 then
+        raise ENikError.CreateFmt('Failed to clone Git dependency ''%s'': %s', [NormRepoUrl, Ran.StdErr]);
+      if Length(CommitOrPrefix) = 40 then
+        Commit := LowerCase(CommitOrPrefix)
+      else
+        Commit := ResolveCommitPrefix(Git, StagingTreeDir, NormRepoUrl, LowerCase(CommitOrPrefix));
+      CheckoutOpts := Default(TGitCheckoutOptions);
+      CheckoutOpts.Ref := Commit;
+      CheckoutOpts.Quiet := True;
+      CheckoutOpts.Detach := True;
+      Ran := Git.Checkout(StagingTreeDir, CheckoutOpts);
+      if Ran.ExitCode <> 0 then
+        raise ENikError.CreateFmt('Commit ''%s'' not found in ''%s'': %s', [CommitOrPrefix, NormRepoUrl, Ran.StdErr]);
     end;
 
-  if not FetchOk then
-  begin
-    DeleteDirectoryRecursive(StagingTreeDir);
-    EnsureDirExists(StagingTreeDir);
-    if RunGitCapture('', ['clone', '-q', '--no-checkout', Target, StagingTreeDir], OutText, ErrText) <> 0 then
-      raise ENikError.CreateFmt('Failed to clone Git dependency ''%s'': %s', [NormRepoUrl, ErrText]);
-    if Length(CommitOrPrefix) = 40 then
-      Commit := LowerCase(CommitOrPrefix)
-    else
-      Commit := ResolveCommitPrefix(StagingTreeDir, NormRepoUrl, LowerCase(CommitOrPrefix));
-    if RunGitCapture(StagingTreeDir, ['checkout', '-q', '--detach', Commit], OutText, ErrText) <> 0 then
-      raise ENikError.CreateFmt('Commit ''%s'' not found in ''%s'': %s', [CommitOrPrefix, NormRepoUrl, ErrText]);
+    Ran := Git.RevParse(StagingTreeDir, 'HEAD');
+    if Ran.ExitCode <> 0 then
+      raise ENikError.CreateFmt('Failed to resolve HEAD commit for ''%s'': %s', [NormRepoUrl, Ran.StdErr]);
+
+    FullCommit40 := LowerCase(Trim(Ran.StdOut));
+    if (Length(FullCommit40) <> 40) or (not IsHexCommitSpecifier(FullCommit40)) then
+      raise ENikError.CreateFmt('Unexpected commit hash ''%s'' resolved from ''%s''.', [FullCommit40, NormRepoUrl]);
+    if not StartsWithCI(FullCommit40, CommitOrPrefix) then
+      raise ENikError.CreateFmt('Commit ''%s'' of ''%s'' resolved to %s, which does not match the pin.',
+        [CommitOrPrefix, NormRepoUrl, FullCommit40]);
+
+    DeleteDirectoryRecursive(JoinPath(StagingTreeDir, '.git'));
+  finally
+    Git.Free;
   end;
-
-  if RunGitCapture(StagingTreeDir, ['rev-parse', 'HEAD'], OutText, ErrText) <> 0 then
-    raise ENikError.CreateFmt('Failed to resolve HEAD commit for ''%s'': %s', [NormRepoUrl, ErrText]);
-
-  FullCommit40 := LowerCase(Trim(OutText));
-  if (Length(FullCommit40) <> 40) or (not IsHexCommitSpecifier(FullCommit40)) then
-    raise ENikError.CreateFmt('Unexpected commit hash ''%s'' resolved from ''%s''.', [FullCommit40, NormRepoUrl]);
-  if not StartsWithCI(FullCommit40, CommitOrPrefix) then
-    raise ENikError.CreateFmt('Commit ''%s'' of ''%s'' resolved to %s, which does not match the pin.',
-      [CommitOrPrefix, NormRepoUrl, FullCommit40]);
-
-  DeleteDirectoryRecursive(JoinPath(StagingTreeDir, '.git'));
 end;
 
 end.

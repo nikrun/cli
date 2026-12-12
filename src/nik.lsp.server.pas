@@ -4,7 +4,7 @@ interface
 
 uses
   SysUtils, Classes, fpjson,
-  nik.types, nik.paths, nik.fs, nik.process, nik.cache, nik.sdk.remote, nik.sdk.manager,
+  nik.types, nik.paths, nik.fs, nik.process.nik, nik.cache, nik.sdk.remote, nik.sdk.manager,
   nik.lsp.index, nik.lsp.check, nik.lsp.manifest, nik.lsp.inlay,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.utf16,
   nik.protocol.rpc.lsp.transport, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server;
@@ -60,8 +60,7 @@ type
     FLastReportSeq: QWord;
 
     FActiveCheck: TNikAsyncCompilerCheck;
-    FSdkIndexRefreshProc: TProcess;
-    FSdkIndexRefreshStartedMs: QWord;
+    FSdkIndexRefresh: TNikAsyncRun;
     FLastSdkIndexRefreshAttemptMs: QWord;
     FHasPendingDebounce: Boolean;
     FDebounceKey: string;
@@ -407,8 +406,7 @@ begin
   FLoadedWorkspaceFiles.NameValueSeparator := #1;
   FLastReportSeq := 0;
   FActiveCheck := nil;
-  FSdkIndexRefreshProc := nil;
-  FSdkIndexRefreshStartedMs := 0;
+  FSdkIndexRefresh := nil;
   FLastSdkIndexRefreshAttemptMs := 0;
   FHasPendingDebounce := False;
   FPendingQueue := nil;
@@ -448,17 +446,12 @@ end;
 
 procedure TNikPascalLspServer.StopSdkIndexRefreshProcess;
 begin
-  if FSdkIndexRefreshProc = nil then
-    Exit;
-  FSdkIndexRefreshProc.Terminate(1);
-  FreeAndNil(FSdkIndexRefreshProc);
+  FreeAndNil(FSdkIndexRefresh);
 end;
 
 function CanRefreshSdkIndexWith(const Executable: string): Boolean;
 begin
-  Result := (Executable <> '') and
-            SameText(ChangeFileExt(ExtractFileName(Executable), ''), 'nik') and
-            FileExists(Executable);
+  Result := TNikClient.IsNikExecutable(Executable);
 end;
 
 procedure TNikPascalLspServer.MaybeStartBackgroundSdkIndexRefresh;
@@ -469,8 +462,9 @@ var
   NeedsRefresh: Boolean;
   NowMs: QWord;
   SelfExe: string;
+  Client: TNikClient;
 begin
-  if FSdkIndexRefreshProc <> nil then
+  if FSdkIndexRefresh <> nil then
     Exit;
 
   NowMs := GetTickCount64;
@@ -483,23 +477,19 @@ begin
     Exit;
 
   SelfExe := ParamStr(0);
-  if not CanRefreshSdkIndexWith(SelfExe) then
-    Exit;
-
-  FLastSdkIndexRefreshAttemptMs := NowMs;
-  FSdkIndexRefreshProc := TProcess.Create(SelfExe, aqStandard);
+  Client := TNikClient.Create(SelfExe);
   try
-    FSdkIndexRefreshProc.AddArgs([
-      '--no-color',
-      '--nikrun-home', GetNikrunHomeDir,
-      'sdk', 'list', '--remote', '--json'
-    ]);
-    FSdkIndexRefreshProc.IoMode := pimPipesMerged;
-    FSdkIndexRefreshProc.HideWindow := True;
-    FSdkIndexRefreshProc.Start;
-    FSdkIndexRefreshStartedMs := NowMs;
-  except
-    FreeAndNil(FSdkIndexRefreshProc);
+    if not Client.CanRun then
+      Exit;
+
+    FLastSdkIndexRefreshAttemptMs := NowMs;
+    try
+      FSdkIndexRefresh := Client.StartSdkListRemote(GetNikrunHomeDir);
+    except
+      FreeAndNil(FSdkIndexRefresh);
+    end;
+  finally
+    Client.Free;
   end;
 end;
 
@@ -507,15 +497,13 @@ procedure TNikPascalLspServer.PollSdkIndexRefreshProcess;
 const
   MAX_SDK_INDEX_REFRESH_MS = 15000;
 begin
-  if FSdkIndexRefreshProc = nil then
+  if FSdkIndexRefresh = nil then
     Exit;
 
   try
-    FSdkIndexRefreshProc.DrainOutput;
-
-    if not FSdkIndexRefreshProc.Running then
+    if not FSdkIndexRefresh.DrainAndIsRunning then
       StopSdkIndexRefreshProcess
-    else if (GetTickCount64 - FSdkIndexRefreshStartedMs) > MAX_SDK_INDEX_REFRESH_MS then
+    else if FSdkIndexRefresh.ElapsedMs > MAX_SDK_INDEX_REFRESH_MS then
       StopSdkIndexRefreshProcess;
   except
     StopSdkIndexRefreshProcess;
@@ -1770,7 +1758,7 @@ begin
   if FWorkspaceReady and ((Length(FPendingQueue) > 0) or FProjectCheckPending) then
     Exit(0);
 
-  if FSdkIndexRefreshProc <> nil then
+  if FSdkIndexRefresh <> nil then
     Exit(50);
 
   Result := -1;

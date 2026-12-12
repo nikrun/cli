@@ -17,13 +17,19 @@ procedure AppendDarwinSysrootFpcCfg(Lines: TStrings);
 implementation
 
 uses
-  nik.platform, nik.paths, nik.fs, nik.process.runner, nik.fpc.catalog, nik.sdk;
+  nik.platform, nik.paths, nik.fs, nik.process.xcrun, nik.process.gcc, nik.fpc.catalog, nik.sdk;
 
 procedure AppendDarwinSysrootFpcCfg(Lines: TStrings);
 var
+  Xcrun: TXcrunClient;
   MacSdk: string;
 begin
-  MacSdk := CaptureProgramFirstLine('xcrun', ['--show-sdk-path']);
+  Xcrun := TXcrunClient.Create;
+  try
+    MacSdk := Xcrun.ShowSdkPath;
+  finally
+    Xcrun.Free;
+  end;
   if MacSdk <> '' then
   begin
     Lines.Add(FpcFlagValue(ffSysroot, MacSdk));
@@ -42,6 +48,7 @@ var
   Multiarch, MinMacOs, CrtBegin, GccLibDir, Candidate: string;
   LinuxCandidates: array[0..5] of string;
   I: Integer;
+  Gcc: TGccClient;
 begin
   Result := '';
   HostPlat := Manifest.HostPlatform;
@@ -84,7 +91,12 @@ begin
           Lines.Add(FpcFlagValue(ffLibraryPath, Candidate));
       end;
 
-      CrtBegin := CaptureProgramFirstLine('gcc', ['-print-file-name=crtbegin.o']);
+      Gcc := TGccClient.Create;
+      try
+        CrtBegin := Gcc.PrintFileName('crtbegin.o');
+      finally
+        Gcc.Free;
+      end;
       if (CrtBegin <> '') and FileExists(CrtBegin) then
       begin
         GccLibDir := ExtractFileDir(CrtBegin);

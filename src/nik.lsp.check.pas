@@ -4,7 +4,7 @@ interface
 
 uses
   SysUtils, Classes,
-  nik.types, nik.platform, nik.fs, nik.process, nik.sdk.local, nik.cache, nik.manifest.types,
+  nik.types, nik.platform, nik.fs, nik.process.fpc, nik.sdk.local, nik.cache, nik.manifest.types,
   nik.compiler.types, nik.compiler.diag,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.documents;
 
@@ -67,18 +67,16 @@ type
   { Non-blocking child ppc* -Cn semantic/syntax checker with unsaved editor buffer overlay. }
   TNikAsyncCompilerCheck = class
   private
-    FProc: TProcess;
-    FOutStream: TMemoryStream;
+    FRun: TFpcAsyncRun;
     FProjectDir: string;
     FOwnerKey: string;
     FOwnerUri: string;
     FOwnerFilePath: string;
     FOverlayEntries: TNikOverlayFileEntryArray;
-    procedure DrainAvailableOutput;
     function MapOverlayPathToRealPath(const ADiagFilePath: string; out AClientUri: string): string;
   public
     constructor Create(const AOwnerKey, AOwnerUri, AOwnerFilePath, AProjectDir: string;
-      const AOverlayEntries: TNikOverlayFileEntryArray; AProc: TProcess);
+      const AOverlayEntries: TNikOverlayFileEntryArray; ARun: TFpcAsyncRun);
     destructor Destroy; override;
 
     { Drains pipe output without blocking; returns True once child compiler has exited. }
@@ -828,23 +826,6 @@ begin
 end;
 {$pop}
 
-function SpawnCompilerProcess(const ACompilerBin, ASdkBinDir, AWorkDir: string;
-  const AArgs: TStringArray): TProcess;
-begin
-  Result := TProcess.Create(ACompilerBin, aqFpc);
-  try
-    if AWorkDir <> '' then
-      Result.WorkDir := AWorkDir;
-    Result.AddArgs(AArgs);
-    Result.UseEnvironmentWithBinDir(ASdkBinDir);
-    Result.IoMode := pimPipesMerged;
-    Result.Start;
-  except
-    FreeAndNil(Result);
-    raise;
-  end;
-end;
-
 function IsIdentOrTokenByte(ACh: Char): Boolean; inline;
 begin
   Result :=
@@ -883,7 +864,7 @@ end;
 { TNikAsyncCompilerCheck }
 
 constructor TNikAsyncCompilerCheck.Create(const AOwnerKey, AOwnerUri, AOwnerFilePath, AProjectDir: string;
-  const AOverlayEntries: TNikOverlayFileEntryArray; AProc: TProcess);
+  const AOverlayEntries: TNikOverlayFileEntryArray; ARun: TFpcAsyncRun);
 begin
   inherited Create;
   FOwnerKey := AOwnerKey;
@@ -891,42 +872,27 @@ begin
   FOwnerFilePath := AOwnerFilePath;
   FProjectDir := AProjectDir;
   FOverlayEntries := AOverlayEntries;
-  FProc := AProc;
-  FOutStream := TMemoryStream.Create;
+  FRun := ARun;
 end;
 
 destructor TNikAsyncCompilerCheck.Destroy;
 begin
   Abort;
-  FreeAndNil(FProc);
-  FreeAndNil(FOutStream);
+  FreeAndNil(FRun);
   inherited Destroy;
-end;
-
-procedure TNikAsyncCompilerCheck.DrainAvailableOutput;
-begin
-  if FProc <> nil then
-    FProc.DrainOutput(FOutStream);
 end;
 
 function TNikAsyncCompilerCheck.PollFinished: Boolean;
 begin
-  if FProc = nil then
+  if FRun = nil then
     Exit(True);
-
-  DrainAvailableOutput;
-  if FProc.Running then
-    Exit(False);
-
-  DrainAvailableOutput;
-  FProc.WaitExitCode;
-  Result := True;
+  Result := FRun.PollFinished;
 end;
 
 procedure TNikAsyncCompilerCheck.Abort;
 begin
-  if FProc <> nil then
-    FProc.Terminate(0);
+  if FRun <> nil then
+    FRun.Abort;
 end;
 
 function TNikAsyncCompilerCheck.MapOverlayPathToRealPath(const ADiagFilePath: string;
@@ -1003,7 +969,6 @@ function TNikAsyncCompilerCheck.CollectDiagnostics(ADocStore: TLspDocumentStore;
 var
   Buckets: TNikFileDiagnosticsArray;
   DiskFiles: TStringList; // Lines of the files as the compiler read them, read once per file; owns the lists
-  RawBytes: RawByteString;
   RawOut, DiagUri, DiagKey, LineStr, OverlayUri: string;
   Parsed: TParsedCompilerOutput;
   I, BucketIdx, Line0, Col1Byte, EndByte1, Col0, EndCol0: Integer;
@@ -1095,14 +1060,9 @@ begin
   Result := nil;
   Buckets := nil;
 
-  RawBytes := '';
-  SetLength(RawBytes, FOutStream.Size);
-  if FOutStream.Size > 0 then
-  begin
-    FOutStream.Position := 0;
-    FOutStream.ReadBuffer(RawBytes[1], FOutStream.Size);
-  end;
-  RawOut := string(RawBytes);
+  RawOut := '';
+  if FRun <> nil then
+    RawOut := FRun.OutputText;
 
   Parsed := ParseFpcCompilerOutput(RawOut, FProjectDir);
   DiskFiles := TStringList.Create;
@@ -1193,7 +1153,8 @@ var
   OverlayEntries: TNikOverlayFileEntryArray;
   Args: TStringArray;
   TargetFile, CheckedOrigPath, ActiveOrigPath, EffectiveOwnerUri, OwnerKey: string;
-  Proc: TProcess;
+  Fpc: TFpcClient;
+  Run: TFpcAsyncRun;
 begin
   Result := nil;
   if (AContext.CompileSpec.CompilerBinary = '') or (not FileExists(AContext.CompileSpec.CompilerBinary)) then
@@ -1238,11 +1199,14 @@ begin
     EffectiveOwnerUri := FilePathToUri(TargetFile);
   OwnerKey := DocumentUriKey(EffectiveOwnerUri);
 
-  Proc := SpawnCompilerProcess(
-    AContext.CompileSpec.CompilerBinary, AContext.CompileSpec.CompilerBinDir, AContext.ProjectDir, Args
-  );
+  Fpc := TFpcClient.Create(AContext.CompileSpec.CompilerBinary, AContext.CompileSpec.CompilerBinDir);
+  try
+    Run := Fpc.StartCheck(AContext.ProjectDir, Args);
+  finally
+    Fpc.Free;
+  end;
   Result := TNikAsyncCompilerCheck.Create(
-    OwnerKey, EffectiveOwnerUri, ActiveOrigPath, AContext.ProjectDir, OverlayEntries, Proc
+    OwnerKey, EffectiveOwnerUri, ActiveOrigPath, AContext.ProjectDir, OverlayEntries, Run
   );
 end;
 
@@ -1366,7 +1330,8 @@ var
   Target: TNikProjectCheckTarget;
   OverlayEntries: TNikOverlayFileEntryArray;
   Args: TStringArray;
-  Proc: TProcess;
+  Fpc: TFpcClient;
+  Run: TFpcAsyncRun;
 begin
   Result := nil;
   Reason := '';
@@ -1387,10 +1352,14 @@ begin
   EnsureDirExists(LspProjectCheckCacheDir(Context));
   SyncOpenDocumentsOverlay(Context, DocStore, OverlayEntries);
   Args := BuildLspProjectCheckArgs(Context, Target, OverlayEntries);
-  Proc := SpawnCompilerProcess(Context.CompileSpec.CompilerBinary, Context.CompileSpec.CompilerBinDir,
-    Context.ProjectDir, Args);
+  Fpc := TFpcClient.Create(Context.CompileSpec.CompilerBinary, Context.CompileSpec.CompilerBinDir);
+  try
+    Run := Fpc.StartCheck(Context.ProjectDir, Args);
+  finally
+    Fpc.Free;
+  end;
   Result := TNikAsyncCompilerCheck.Create(LspProjectCheckOwnerKey, '', Target.EntryPath, Context.ProjectDir,
-    OverlayEntries, Proc);
+    OverlayEntries, Run);
 end;
 
 { TNikProjectDiagnosticsStore }

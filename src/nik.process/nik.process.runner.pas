@@ -9,7 +9,7 @@ unit nik.process.runner;
 interface
 
 uses
-  SysUtils;
+  SysUtils, nik.process;
 
 type
   TProcessPollEvent = procedure of object;
@@ -21,8 +21,17 @@ type
     WorkDir: string;
     { The environment of the program as NAME=VALUE entries; nil passes on the environment of nik. }
     Environment: TStringArray;
+    { When non-empty and Environment is empty, inherits the current environment with PrependBinDir
+      prepended to PATH. }
+    PrependBinDir: string;
+    { Quoting convention on Windows; defaults to aqStandard. }
+    ArgQuoting: TArgQuoting;
+    { True merges stderr into stdout (pimPipesMerged); False keeps separate pipes (pimPipesSeparate). }
+    MergeStderr: Boolean;
     { Optional callback invoked periodically while the process runs. }
     OnPoll: TProcessPollEvent;
+    { Optional streaming callback invoked with each stdout (or merged) chunk while running. }
+    OnOutputChunk: TProcessChunkCallback;
     { When above 0: a program still running after this many milliseconds is stopped, and Run raises ENikError. }
     TimeoutMs: Int64;
   end;
@@ -32,6 +41,7 @@ type
     ExitCode: Integer;
     StdOut: string;
     StdErr: string;
+    DurationMs: Int64;
   end;
 
   TProcessRunner = class
@@ -40,6 +50,9 @@ type
     function FindProgram(const Name: string): string; virtual;
     { Runs Request to its end. A program that cannot be started raises ENikError. }
     function Run(const Request: TProcessRequest): TProcessOutput; virtual; abstract;
+    { Resolves ProgramName via FindProgram, runs it with Arguments, and returns the first trimmed
+      line of stdout when it exits with code 0; '' when missing, on start failure, or on non-zero exit. }
+    function CaptureFirstLine(const ProgramName: string; const Arguments: array of string): string;
   end;
 
   { Starts the program; reads stdout and stderr while it runs, so a program that writes much never blocks
@@ -70,7 +83,7 @@ function CaptureProgramFirstLine(const ProgramName: string; const Arguments: arr
 implementation
 
 uses
-  Classes, nik.types, nik.paths, nik.process;
+  Classes, nik.types, nik.paths;
 
 var
   GSystemRunner: TProcessRunner = nil;
@@ -114,20 +127,19 @@ begin
   Result := FindExecutableInPath(Name);
 end;
 
-function CaptureProgramFirstLine(const ProgramName: string; const Arguments: array of string): string;
+function TProcessRunner.CaptureFirstLine(const ProgramName: string;
+  const Arguments: array of string): string;
 var
-  Runner: TProcessRunner;
   Exe: string;
   Ran: TProcessOutput;
   Lines: TStringList;
 begin
   Result := '';
-  Runner := ProcessRunner;
-  Exe := Runner.FindProgram(ProgramName);
+  Exe := FindProgram(ProgramName);
   if Exe = '' then
     Exit;
   try
-    Ran := Runner.Run(NewProcessRequest(Exe, Arguments));
+    Ran := Run(NewProcessRequest(Exe, Arguments));
   except
     // A probe that cannot be started finds nothing
     Exit;
@@ -142,6 +154,11 @@ begin
   finally
     Lines.Free;
   end;
+end;
+
+function CaptureProgramFirstLine(const ProgramName: string; const Arguments: array of string): string;
+begin
+  Result := ProcessRunner.CaptureFirstLine(ProgramName, Arguments);
 end;
 
 { TSystemProcessRunner }
@@ -179,7 +196,8 @@ var
   StartTick: QWord;
 begin
   Result := Default(TProcessOutput);
-  Proc := TProcess.Create(Request.Executable, aqStandard);
+  StartTick := GetTickCount64;
+  Proc := TProcess.Create(Request.Executable, Request.ArgQuoting);
   OutMem := TMemoryStream.Create;
   ErrMem := TMemoryStream.Create;
   try
@@ -187,11 +205,15 @@ begin
     if Request.WorkDir <> '' then
       Proc.WorkDir := Request.WorkDir;
     if Length(Request.Environment) > 0 then
-      Proc.SetEnvironment(Request.Environment);
-    Proc.IoMode := pimPipesSeparate;
+      Proc.SetEnvironment(Request.Environment)
+    else if Request.PrependBinDir <> '' then
+      Proc.UseEnvironmentWithBinDir(Request.PrependBinDir);
+    if Request.MergeStderr then
+      Proc.IoMode := pimPipesMerged
+    else
+      Proc.IoMode := pimPipesSeparate;
     Proc.Start;
 
-    StartTick := GetTickCount64;
     while Proc.Running do
     begin
       if (Request.TimeoutMs > 0) and (GetTickCount64 - StartTick >= QWord(Request.TimeoutMs)) then
@@ -200,8 +222,8 @@ begin
         raise ENikError.CreateFmt('''%s'' did not finish within %s and was stopped.',
           [ExtractFileName(Request.Executable), DurationText(Request.TimeoutMs)]);
       end;
-      ReadAny := Proc.DrainOutput(OutMem);
-      if Proc.DrainStderr(ErrMem) then
+      ReadAny := Proc.DrainOutput(OutMem, Request.OnOutputChunk);
+      if (not Request.MergeStderr) and Proc.DrainStderr(ErrMem) then
         ReadAny := True;
       if Assigned(Request.OnPoll) then
         Request.OnPoll;
@@ -210,10 +232,12 @@ begin
     end;
     // All the program wrote is in the pipes now. A process it started may keep them open: reading until
     // they close would wait for that process too
-    Proc.DrainOutput(OutMem);
-    Proc.DrainStderr(ErrMem);
+    Proc.DrainOutput(OutMem, Request.OnOutputChunk);
+    if not Request.MergeStderr then
+      Proc.DrainStderr(ErrMem);
 
     Result.ExitCode := Proc.WaitExitCode;
+    Result.DurationMs := Int64(GetTickCount64 - StartTick);
     Result.StdOut := StreamText(OutMem);
     Result.StdErr := StreamText(ErrMem);
   finally

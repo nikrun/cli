@@ -21,7 +21,7 @@ procedure EnsureBinariesExecutable(const ABinDir: string);
 implementation
 
 uses
-  Zipper, zstream, libtar, nik.types, nik.paths, nik.fs, nik.process.runner
+  Zipper, zstream, libtar, nik.types, nik.paths, nik.fs, nik.process.tar, nik.process.unzip
   {$IFDEF UNIX}
   , BaseUnix
   {$ENDIF};
@@ -100,19 +100,6 @@ begin
 
   ACleanRel := Norm;
   Result := True;
-end;
-
-function TryRunExtractor(const AExe: string; const AArgs: array of string): Boolean;
-begin
-  Result := False;
-  if AExe = '' then
-    Exit;
-  try
-    Result := ProcessRunner.Run(NewProcessRequest(AExe, AArgs)).ExitCode = 0;
-  except
-    // A tool that cannot be started leaves the archive to the built-in extractor
-    Result := False;
-  end;
 end;
 
 const
@@ -567,8 +554,11 @@ end;
 
 procedure ExtractZipArchive(const AZipPath, ADestDir: string);
 var
-  ToolBin: string;
   HasLinks, HasOsx: Boolean;
+  Tar: TTarClient;
+  {$IFNDEF WINDOWS}
+  Unzip: TUnzipClient;
+  {$ENDIF}
 begin
   if not FileExists(AZipPath) then
     raise ENikError.CreateFmt('ZIP archive not found: %s', [AZipPath]);
@@ -583,24 +573,29 @@ begin
   end;
 
 {$IFDEF WINDOWS}
-  // The bsdtar shipped with Windows reads zip files. A tar.exe earlier in PATH (Git for Windows
-  // ships GNU tar) neither does nor is trustworthy, so the system copy goes first.
-  ToolBin := '';
-  if SysUtils.GetEnvironmentVariable('SystemRoot') <> '' then
-    ToolBin := JoinPath(JoinPath(SysUtils.GetEnvironmentVariable('SystemRoot'), 'System32'), 'tar.exe');
-  if (ToolBin = '') or (not FileExists(ToolBin)) then
-    ToolBin := ProcessRunner.FindProgram('tar.exe');
-
-  if (ToolBin <> '') and TryRunExtractor(ToolBin, ['-xf', AZipPath, '-C', ADestDir]) then
-    Exit;
+  Tar := TTarClient.Create;
+  try
+    if Tar.Extract(AZipPath, ADestDir) then
+      Exit;
+  finally
+    Tar.Free;
+  end;
 {$ELSE}
-  ToolBin := ProcessRunner.FindProgram('unzip');
-  if (ToolBin <> '') and TryRunExtractor(ToolBin, ['-q', '-o', AZipPath, '-d', ADestDir]) then
-    Exit;
+  Unzip := TUnzipClient.Create;
+  try
+    if Unzip.Extract(AZipPath, ADestDir) then
+      Exit;
+  finally
+    Unzip.Free;
+  end;
 
-  ToolBin := ProcessRunner.FindProgram('tar');
-  if (ToolBin <> '') and TryRunExtractor(ToolBin, ['-xf', AZipPath, '-C', ADestDir]) then
-    Exit;
+  Tar := TTarClient.Create;
+  try
+    if Tar.Extract(AZipPath, ADestDir) then
+      Exit;
+  finally
+    Tar.Free;
+  end;
 {$ENDIF}
 
   ExtractBuiltIn(AZipPath, ADestDir, HasOsx);

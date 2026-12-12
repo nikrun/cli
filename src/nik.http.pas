@@ -64,7 +64,7 @@ function TryResolveLocalFileUrl(const AUrl: string; out ALocalPath: string): Boo
 implementation
 
 uses
-  nik.paths, nik.fs, nik.version, nik.process.runner
+  nik.paths, nik.fs, nik.version, nik.process.runner, nik.process.curl, nik.process.wget
   {$IFDEF WINDOWS}
   , Windows, WinInet
   {$ENDIF};
@@ -419,40 +419,6 @@ end;
 
 { TCommandLineHttpClient }
 
-{ The curl or wget command that fetches Url to DestPath, or to stdout when DestPath is empty. }
-function DownloadToolRequest(Runner: TProcessRunner; const Url, DestPath: string): TProcessRequest;
-var
-  Tool, Agent: string;
-begin
-  Agent := 'nik-cli/' + NIK_VERSION;
-  Tool := Runner.FindProgram('curl');
-  if Tool <> '' then
-  begin
-    Result := NewProcessRequest(Tool, ['-fSL', '-sS', '-A', Agent]);
-    // A server that stops sending ends the download: under 1 byte/s for 60 s
-    AddProcessArguments(Result, ['--connect-timeout', '30', '--speed-limit', '1', '--speed-time', '60']);
-    // A redirect may not turn an https download into plain http, as WinInet refuses it on Windows
-    if StartsWithIgnoreCase(Url, 'https://') then
-      AddProcessArguments(Result, ['--proto-redir', '=https']);
-    if DestPath <> '' then
-      AddProcessArguments(Result, ['-o', DestPath]);
-  end
-  else
-  begin
-    Tool := Runner.FindProgram('wget');
-    if Tool = '' then
-      raise ENikError.Create('Neither ''curl'' nor ''wget'' was found in PATH to perform HTTPS downloads.');
-    Result := NewProcessRequest(Tool, ['-U', Agent, '-q']);
-    // 60 s without data ends an attempt (wget waits 900 s and tries 20 times without these)
-    AddProcessArguments(Result, ['-T', '60', '-t', '3']);
-    if DestPath <> '' then
-      AddProcessArguments(Result, ['-O', DestPath])
-    else
-      AddProcessArguments(Result, ['-O', '-']);
-  end;
-  AddProcessArguments(Result, [Url]);
-end;
-
 type
   { Polls a growing download file periodically without opening it exclusively. }
   TFileSizePoller = class
@@ -510,13 +476,48 @@ begin
   FProgress(FinalSize, FinalTotal);
 end;
 
-{ Runs the download tool; raises with what it wrote to stderr when it fails. Returns what it wrote to stdout. }
-function RunDownloadTool(Runner: TProcessRunner; const Request: TProcessRequest; const Url: string): string;
+{ Runs curl or wget; raises with what it wrote to stderr when it fails. Returns what it wrote to stdout. }
+function RunDownloadViaClients(const Url, DestPath: string; Poll: TProcessPollEvent): string;
 var
+  Curl: TCurlClient;
+  Wget: TWgetClient;
+  CurlOpts: TCurlOptions;
+  WgetOpts: TWgetOptions;
   Ran: TProcessOutput;
-  Reason: string;
+  Agent, Reason: string;
 begin
-  Ran := Runner.Run(Request);
+  Agent := 'nik-cli/' + NIK_VERSION;
+  Curl := TCurlClient.Create;
+  try
+    if Curl.IsAvailable then
+    begin
+      CurlOpts := DefaultCurlOptions(Url, Agent);
+      CurlOpts.OnPoll := Poll;
+      if DestPath <> '' then
+        Ran := Curl.DownloadFile(CurlOpts, DestPath)
+      else
+        Ran := Curl.GetText(CurlOpts);
+    end
+    else
+    begin
+      Wget := TWgetClient.Create;
+      try
+        if not Wget.IsAvailable then
+          raise ENikError.Create('Neither ''curl'' nor ''wget'' was found in PATH to perform HTTPS downloads.');
+        WgetOpts := DefaultWgetOptions(Url, Agent);
+        WgetOpts.OnPoll := Poll;
+        if DestPath <> '' then
+          Ran := Wget.DownloadFile(WgetOpts, DestPath)
+        else
+          Ran := Wget.GetText(WgetOpts);
+      finally
+        Wget.Free;
+      end;
+    end;
+  finally
+    Curl.Free;
+  end;
+
   if Ran.ExitCode <> 0 then
   begin
     Reason := Trim(Ran.StdErr);
@@ -528,30 +529,25 @@ begin
 end;
 
 function TCommandLineHttpClient.GetText(const Url: string): string;
-var
-  Runner: TProcessRunner;
 begin
-  Runner := ProcessRunner;
-  Result := RunDownloadTool(Runner, DownloadToolRequest(Runner, Url, ''), Url);
+  Result := RunDownloadViaClients(Url, '', nil);
 end;
 
 procedure TCommandLineHttpClient.DownloadFile(const Url, DestPath: string; Progress: TDownloadProgressProc;
   ExpectedSize: Int64);
 var
-  Runner: TProcessRunner;
-  Request: TProcessRequest;
   Poller: TFileSizePoller;
+  Poll: TProcessPollEvent;
 begin
-  Runner := ProcessRunner;
-  Request := DownloadToolRequest(Runner, Url, DestPath);
   Poller := nil;
+  Poll := nil;
   try
     if Assigned(Progress) then
     begin
       Poller := TFileSizePoller.Create(DestPath, ExpectedSize, Progress);
-      Request.OnPoll := @Poller.Poll;
+      Poll := @Poller.Poll;
     end;
-    RunDownloadTool(Runner, Request, Url);
+    RunDownloadViaClients(Url, DestPath, Poll);
     if Poller <> nil then
       Poller.EmitFinal;
   finally

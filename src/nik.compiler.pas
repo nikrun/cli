@@ -3,10 +3,7 @@ unit nik.compiler;
 interface
 
 uses
-  SysUtils, Classes, nik.types, nik.process, nik.compiler.types, nik.compiler.diag;
-
-type
-  TProcessOutputChunkCallback = TProcessChunkCallback;
+  SysUtils, Classes, nik.types, nik.compiler.types, nik.compiler.diag;
 
 procedure AssembleCompilerArgs(const ASpec: TCompileSpec; out AArgs: TStringArray);
 function PrepareCompile(const ASpec: TCompileSpec): TPreparedCompile;
@@ -18,18 +15,12 @@ function RunCompile(const ASpec: TCompileSpec): TCompileResult;
   arguments); a different value empties the unit cache before compiling. }
 function ComputeCompileCacheFingerprint(const APrepared: TPreparedCompile): string;
 
-{ Runs an SDK tool (compiler, fpcres, ...) with the SDK bin directory on PATH and returns its exit code;
-  stdout and stderr are captured in ARawOutput, and raw chunks are forwarded to OnOutputChunk while running. }
-function ExecuteCompilerProcess(const ACompilerBin, ACompilerBinDir, AWorkDir: string;
-  const AArgs: TStringArray; out ARawOutput: string; out ADurationMs: Int64;
-  OnOutputChunk: TProcessOutputChunkCallback = nil): Integer;
-
 procedure AppendArg(var AArgs: TStringArray; const AArg: string);
 
 implementation
 
 uses
-  nik.fs, nik.paths, nik.platform, nik.sha256, nik.fpc.catalog;
+  nik.fs, nik.paths, nik.platform, nik.sha256, nik.fpc.catalog, nik.process.runner, nik.process.fpc;
 
 procedure AppendArg(var AArgs: TStringArray; const AArg: string);
 var
@@ -40,318 +31,10 @@ begin
   AArgs[N] := AArg;
 end;
 
-function ExecuteCompilerProcess(const ACompilerBin, ACompilerBinDir, AWorkDir: string;
-  const AArgs: TStringArray; out ARawOutput: string; out ADurationMs: Int64;
-  OnOutputChunk: TProcessOutputChunkCallback): Integer;
-var
-  Proc: TProcess;
-  OutStream: TMemoryStream;
-  StartTick, EndTick: QWord;
-  RawBytes: RawByteString;
-begin
-  ARawOutput := '';
-  StartTick := GetTickCount64;
-  Proc := TProcess.Create(ACompilerBin, aqFpc);
-  OutStream := TMemoryStream.Create;
-  try
-    if AWorkDir <> '' then
-      Proc.WorkDir := AWorkDir;
-    Proc.AddArgs(AArgs);
-    Proc.UseEnvironmentWithBinDir(ACompilerBinDir);
-    Proc.IoMode := pimPipesMerged;
-    Proc.Start;
-
-    while Proc.Running do
-    begin
-      if not Proc.DrainOutput(OutStream, OnOutputChunk) then
-        Sleep(5);
-    end;
-    Proc.DrainOutput(OutStream, OnOutputChunk);
-
-    Result := Proc.WaitExitCode;
-    EndTick := GetTickCount64;
-    ADurationMs := Int64(EndTick - StartTick);
-
-    RawBytes := '';
-    SetLength(RawBytes, OutStream.Size);
-    if OutStream.Size > 0 then
-    begin
-      OutStream.Position := 0;
-      OutStream.ReadBuffer(RawBytes[1], OutStream.Size);
-    end;
-    ARawOutput := string(RawBytes);
-  finally
-    OutStream.Free;
-    Proc.Free;
-  end;
-end;
-
-{$push}{$warn 6018 off}
 procedure AssembleCompilerArgs(const ASpec: TCompileSpec; out AArgs: TStringArray);
-var
-  I: Integer;
-  ChkRange, ChkOverflow, ChkIo, ChkStack, ChkObject: Boolean;
-  ChkLower, OutDir, OutName, SuppressCsv, LibItem: string;
-  DebugFmt: TFpcDebugInfoFormat;
-  RuntimeChk: TFpcRuntimeCheck;
 begin
-  AArgs := nil;
-
-  // Hermetic SDK configuration
-  AppendArg(AArgs, FpcFlagOn(ffNoDefaultConfig));
-  if ASpec.FpcCfgPath <> '' then
-    AppendArg(AArgs, FpcFlagValue(ffConfigFile, ASpec.FpcCfgPath));
-
-  // Machine-parseable message numbers + full file paths + quiet banner
-  AppendArg(AArgs, FpcFlagOn(ffShowMessageNumbers));
-  AppendArg(AArgs, FpcFlagOn(ffVerboseInfoWarnNote));
-  AppendArg(AArgs, FpcFlagOn(ffFullPaths));
-  AppendArg(AArgs, FpcFlagOff(ffLogo));
-
-  // Structured warning/hint/note & message suppression controls
-  if ASpec.Warnings.HasHints then
-    AppendArg(AArgs, FpcFlagToggle(ffShowHints, ASpec.Warnings.Hints));
-  if not ASpec.Warnings.Notes then
-    AppendArg(AArgs, FpcFlagOff(ffShowNotes));
-  if ASpec.Warnings.AsErrors then
-    AppendArg(AArgs, FpcFlagOn(ffWarningsAsErrors));
-  if Length(ASpec.Warnings.Suppress) > 0 then
-  begin
-    SuppressCsv := '';
-    for I := 0 to High(ASpec.Warnings.Suppress) do
-    begin
-      if SuppressCsv <> '' then
-        SuppressCsv := SuppressCsv + ',';
-      SuppressCsv := SuppressCsv + ASpec.Warnings.Suppress[I];
-    end;
-    AppendArg(AArgs, FpcFlagValue(ffSuppressMessage, SuppressCsv));
-  end;
-
-  if ASpec.CleanRebuild then
-    AppendArg(AArgs, FpcFlagOn(ffCleanRebuild));
-
-  // Dialect, modeswitches, strings & C-style operators
-  if ASpec.Mode <> '' then
-    AppendArg(AArgs, FpcFlagValue(ffModeOrSwitch, ASpec.Mode));
-  for I := 0 to High(ASpec.ModeSwitches) do
-    AppendArg(AArgs, FpcFlagValue(ffModeOrSwitch, ASpec.ModeSwitches[I]));
-
-  AppendArg(AArgs, FpcFlagToggle(ffLongStrings, ASpec.LongStrings));
-
-  if ASpec.HasCOperators then
-    AppendArg(AArgs, FpcFlagToggle(ffCOperators, ASpec.COperators));
-
-  // Subsystem, PIC, CPU/FPU & stack size
-  if (ASpec.ArtifactKind = cakExecutable) and
-     ASpec.Target.IsWindows and ASpec.HasSubsystem then
-  begin
-    case ASpec.Subsystem of
-      csGui:     AppendArg(AArgs, FpcFlagOn(ffWinGuiApp));
-      csConsole: AppendArg(AArgs, FpcFlagOff(ffWinGuiApp));
-    else
-      raise ENikError.CreateFmt('Unsupported TCompileSubsystem ordinal: %d', [Ord(ASpec.Subsystem)]);
-    end;
-  end;
-
-  case ASpec.Pic of
-    cpmOn:  AppendArg(AArgs, FpcFlagOn(ffPic));
-    cpmOff: AppendArg(AArgs, FpcFlagOff(ffPic));
-    cpmAuto:
-      if (ASpec.ArtifactKind = cakSharedLibrary) and
-         (not ASpec.Target.IsWindows) then
-        AppendArg(AArgs, FpcFlagOn(ffPic));
-  else
-    raise ENikError.CreateFmt('Unsupported TCompilePicMode ordinal: %d', [Ord(ASpec.Pic)]);
-  end;
-
-  if (ASpec.CpuType <> '') and
-     (not SameText(ASpec.CpuType, 'native')) and
-     (not SameText(ASpec.CpuType, 'default')) then
-    AppendArg(AArgs, FpcFlagValue(ffCpuType, ASpec.CpuType));
-
-  if (ASpec.FpuType <> '') and (not SameText(ASpec.FpuType, 'default')) then
-    AppendArg(AArgs, FpcFlagValue(ffFpuType, ASpec.FpuType));
-
-  if ASpec.StackSize > 0 then
-    AppendArg(AArgs, FpcFlagValue(ffStackSize, IntToStr(ASpec.StackSize)));
-
-  // Undefines before defines
-  for I := 0 to High(ASpec.Undefines) do
-    AppendArg(AArgs, FpcFlagValue(ffUndefine, ASpec.Undefines[I]));
-  for I := 0 to High(ASpec.Defines) do
-    AppendArg(AArgs, FpcFlagValue(ffDefine, ASpec.Defines[I]));
-
-  // Debug info (placed after defines so explicit settings override fpc.cfg #IFDEF blocks)
-  if TryParseFpcDebugInfoFormat(ASpec.DebugInfo, DebugFmt) then
-  begin
-    case DebugFmt of
-      fdiNone:
-        AppendArg(AArgs, FpcFlagOff(ffDebugInfo));
-      fdiLineInfo:
-        AppendArg(AArgs, FpcFlagOn(ffDebugLineInfo));
-      fdiStabs:
-        begin
-          AppendArg(AArgs, FpcFlagOn(ffDebugLineInfo));
-          AppendArg(AArgs, FpcFlagOn(ffDebugStabs));
-        end;
-      fdiDwarf2:
-        begin
-          AppendArg(AArgs, FpcFlagOn(ffDebugLineInfo));
-          AppendArg(AArgs, FpcFlagOn(ffDebugDwarf2));
-          AppendArg(AArgs, FpcFlagOn(ffDebugDwarfSets));
-        end;
-      fdiDwarf3:
-        begin
-          AppendArg(AArgs, FpcFlagOn(ffDebugLineInfo));
-          AppendArg(AArgs, FpcFlagOn(ffDebugDwarf3));
-          AppendArg(AArgs, FpcFlagOn(ffDebugDwarfSets));
-        end;
-      fdiExternal:
-        begin
-          AppendArg(AArgs, FpcFlagOn(ffDebugLineInfo));
-          AppendArg(AArgs, FpcFlagOn(ffDebugDwarf2));
-          AppendArg(AArgs, FpcFlagOn(ffDebugDwarfSets));
-          AppendArg(AArgs, FpcFlagOn(ffDebugExternal));
-        end;
-    else
-      raise ENikError.CreateFmt('Unsupported TFpcDebugInfoFormat ordinal: %d', [Ord(DebugFmt)]);
-    end;
-  end;
-
-  if ASpec.Heaptrc then
-  begin
-    AppendArg(AArgs, FpcFlagOn(ffDebugHeaptrc));
-    AppendArg(AArgs, FpcFlagOn(ffDebugLineInfo));
-  end;
-
-  if ASpec.HasAssertions then
-    AppendArg(AArgs, FpcFlagToggle(ffAssertions, ASpec.Assertions));
-
-  // Runtime checks
-  if ASpec.HasExplicitChecks then
-  begin
-    ChkRange := False;
-    ChkOverflow := False;
-    ChkIo := False;
-    ChkStack := False;
-    ChkObject := False;
-
-    for I := 0 to High(ASpec.Checks) do
-    begin
-      ChkLower := LowerCase(ASpec.Checks[I]);
-      if ChkLower = 'none' then
-      begin
-        ChkRange := False;
-        ChkOverflow := False;
-        ChkIo := False;
-        ChkStack := False;
-        ChkObject := False;
-      end
-      else if ChkLower = 'all' then
-      begin
-        ChkRange := True;
-        ChkOverflow := True;
-        ChkIo := True;
-        ChkStack := True;
-      end
-      else if TryParseFpcRuntimeCheck(ChkLower, RuntimeChk) then
-      begin
-        case RuntimeChk of
-          frcRange:    ChkRange := True;
-          frcOverflow: ChkOverflow := True;
-          frcIo:       ChkIo := True;
-          frcStack:    ChkStack := True;
-          frcObject:   ChkObject := True;
-        else
-          raise ENikError.CreateFmt('Unsupported TFpcRuntimeCheck ordinal: %d', [Ord(RuntimeChk)]);
-        end;
-      end;
-    end;
-
-    AppendArg(AArgs, FpcFlagToggle(ffCheckRange, ChkRange));
-    AppendArg(AArgs, FpcFlagToggle(ffCheckOverflow, ChkOverflow));
-    AppendArg(AArgs, FpcFlagToggle(ffCheckIo, ChkIo));
-    AppendArg(AArgs, FpcFlagToggle(ffCheckStack, ChkStack));
-    AppendArg(AArgs, FpcFlagToggle(ffCheckObject, ChkObject));
-  end;
-
-  // Optimization, smart-linking & symbol stripping
-  if ASpec.HasOptimization then
-  begin
-    if ASpec.Optimization <= 0 then
-      AppendArg(AArgs, FpcFlagOff(ffOptimization))
-    else
-      AppendArg(AArgs, FpcFlagValue(ffOptimization, IntToStr(ASpec.Optimization)));
-  end;
-
-  if ASpec.HasSmartLink then
-  begin
-    AppendArg(AArgs, FpcFlagToggle(ffCreateSmartLink, ASpec.SmartLink));
-    AppendArg(AArgs, FpcFlagToggle(ffLinkSmart, ASpec.SmartLink));
-  end;
-
-  if ASpec.HasStripSymbols then
-    AppendArg(AArgs, FpcFlagToggle(ffStripSymbols, ASpec.StripSymbols));
-
-  // Search paths
-  for I := 0 to High(ASpec.IncludePaths) do
-    AppendArg(AArgs, FpcFlagValue(ffIncludePath, ASpec.IncludePaths[I]));
-  for I := 0 to High(ASpec.UnitPaths) do
-    AppendArg(AArgs, FpcFlagValue(ffUnitPath, ASpec.UnitPaths[I]));
-  for I := 0 to High(ASpec.LibraryPaths) do
-    AppendArg(AArgs, FpcFlagValue(ffLibraryPath, ASpec.LibraryPaths[I]));
-  for I := 0 to High(ASpec.ObjectPaths) do
-    AppendArg(AArgs, FpcFlagValue(ffObjectPath, ASpec.ObjectPaths[I]));
-
-  // Unit output directory & binary/check-only output flags
-  if ASpec.UnitOutputDir <> '' then
-    AppendArg(AArgs, FpcFlagValue(ffUnitOutputDir, ASpec.UnitOutputDir));
-
-  case ASpec.ArtifactKind of
-    cakExecutable, cakSharedLibrary:
-      begin
-        OutDir := ExcludeTrailingPathDelimiter(ExtractFileDir(ASpec.OutputBinaryPath));
-        OutName := ExtractFileName(ASpec.OutputBinaryPath);
-        if OutDir <> '' then
-          AppendArg(AArgs, FpcFlagValue(ffExeOutputDir, OutDir));
-        if OutName <> '' then
-          AppendArg(AArgs, FpcFlagValue(ffOutputName, OutName));
-      end;
-    cakCheckOnly:
-      begin
-        AppendArg(AArgs, FpcFlagOn(ffSkipLinking));
-        // Without linking FPC still writes link.res and the ppas script: keep them in the cache
-        if ASpec.UnitOutputDir <> '' then
-          AppendArg(AArgs, FpcFlagValue(ffExeOutputDir, ASpec.UnitOutputDir));
-      end;
-  else
-    raise ENikError.CreateFmt('Unsupported TCompileArtifactKind ordinal: %d', [Ord(ASpec.ArtifactKind)]);
-  end;
-
-  // Linked libraries & explicit linker arguments (when linking)
-  if ASpec.ArtifactKind <> cakCheckOnly then
-  begin
-    for I := 0 to High(ASpec.LinkLibraries) do
-    begin
-      LibItem := ASpec.LinkLibraries[I];
-      if (Length(LibItem) > 0) and (LibItem[1] = '-') then
-        AppendArg(AArgs, FpcFlagValue(ffLinkerArg, LibItem))
-      else
-        AppendArg(AArgs, FpcFlagValue(ffLinkerArg, '-l' + LibItem));
-    end;
-    for I := 0 to High(ASpec.LinkerArgs) do
-      AppendArg(AArgs, FpcFlagValue(ffLinkerArg, ASpec.LinkerArgs[I]));
-  end;
-
-  // Escape-hatch extra compiler arguments
-  for I := 0 to High(ASpec.ExtraArgs) do
-    AppendArg(AArgs, ASpec.ExtraArgs[I]);
-
-  // Entry source file
-  if ASpec.EntryPath <> '' then
-    AppendArg(AArgs, ASpec.EntryPath);
+  AArgs := TFpcClient.BuildArgs(ASpec);
 end;
-{$pop}
 
 function PrepareCompile(const ASpec: TCompileSpec): TPreparedCompile;
 begin
@@ -426,6 +109,8 @@ var
   NeedPurge: Boolean;
   Fingerprint, FingerprintPath, ExistingFp: string;
   Parser: TCompilerOutputParser;
+  Fpc: TFpcClient;
+  Ran: TProcessOutput;
 begin
   Result := Default(TCompileResult);
   Result.Spec := APrepared.Spec;
@@ -472,14 +157,17 @@ begin
   end;
 
   Parser := TCompilerOutputParser.Create(Result.Spec.WorkingDir, OnEvent);
+  Fpc := TFpcClient.Create(Result.Spec.CompilerBinary, Result.Spec.CompilerBinDir);
   try
-    Result.ExitCode := ExecuteCompilerProcess(
-      Result.Spec.CompilerBinary, Result.Spec.CompilerBinDir, Result.Spec.WorkingDir,
-      Result.CompilerArgs, Result.RawCompilerOutput, Result.DurationMs, @Parser.FeedChunk);
+    Ran := Fpc.Compile(Result.Spec.WorkingDir, Result.CompilerArgs, @Parser.FeedChunk);
+    Result.ExitCode := Ran.ExitCode;
+    Result.RawCompilerOutput := Ran.StdOut;
+    Result.DurationMs := Ran.DurationMs;
     Parser.Finish;
     Result.ParsedOutput := Parser.Output;
     Result.RawCompilerOutput := CompilerOutputToUtf8(Result.RawCompilerOutput);
   finally
+    Fpc.Free;
     Parser.Free;
   end;
 

@@ -139,7 +139,7 @@ function RunTestBinary(const ABinaryPath, AWorkDir, AIdsFile: string;
 implementation
 
 uses
-  fpjson, jsonparser, nik.process;
+  fpjson, jsonparser, nik.process.testbinary;
 
 const
   EVENT_MARKER = '@@nik-test ';
@@ -587,46 +587,20 @@ end;
 
 function RunTestBinary(const ABinaryPath, AWorkDir, AIdsFile: string;
   AParser: TTestProtocolParser; TimeoutSeconds: Integer; out TimedOut: Boolean): Integer;
-const
-  ChunkLimit = 65536;
 var
-  Proc: TProcess;
-  Chunk: string;
-  StartTick: QWord;
+  Client: TTestBinaryClient;
+  Opts: TTestBinaryRunOptions;
 begin
-  TimedOut := False;
-  Proc := TProcess.Create(ABinaryPath, aqFpc);
+  Opts := Default(TTestBinaryRunOptions);
+  Opts.WorkDir := AWorkDir;
+  Opts.IdsFile := AIdsFile;
+  Opts.TimeoutSeconds := TimeoutSeconds;
+  Client := TTestBinaryClient.Create(ABinaryPath);
   try
-    if AWorkDir <> '' then
-      Proc.WorkDir := AWorkDir;
-    if AIdsFile <> '' then
-      Proc.AddArgs(['--ids-file', AIdsFile]);
-    Proc.IoMode := pimPipesMerged;
-    // The default pipe of 1 KiB held back a runner that writes much: it waited for every short pause below
-    Proc.PipeBufferSize := ChunkLimit;
-    Proc.Start;
-    StartTick := GetTickCount64;
-
-    while Proc.Running or Proc.HasOutput do
-    begin
-      // One chunk per round: a runner that writes faster than the output is handled still meets the
-      // timeout below
-      if Proc.ReadOutputChunk(Chunk, ChunkLimit) then
-        AParser.Feed(Chunk)
-      else if Proc.Running then
-        Sleep(5);
-      if (TimeoutSeconds > 0) and (not TimedOut) and Proc.Running and
-         (GetTickCount64 - StartTick >= QWord(TimeoutSeconds) * 1000) then
-      begin
-        TimedOut := True;
-        Proc.Terminate(1);
-      end;
-    end;
-
-    Result := Proc.WaitExitCode;
+    Result := Client.Run(Opts, @AParser.Feed, TimedOut);
     AParser.Finish;
   finally
-    Proc.Free;
+    Client.Free;
   end;
 end;
 

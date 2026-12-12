@@ -55,7 +55,8 @@ procedure DiscardCompiledNikManifest(const AUnitOutputDir: string);
 implementation
 
 uses
-  Classes, nik.fs, nik.paths, nik.compiler, nik.gen.manifest, nik.gen.winres, nik.manifest.kind;
+  Classes, nik.fs, nik.paths, nik.process.runner, nik.process.fpcres,
+  nik.gen.manifest, nik.gen.winres, nik.manifest.kind;
 
 const
   WINDOWS_RC_FILE = 'windows.rc';
@@ -210,22 +211,23 @@ end;
 procedure RunFpcres(const AFpcres, AWorkDir: string; const AInputs: TStringArray;
   const AOutputRes: string);
 var
-  Args: TStringArray;
-  I, Code: Integer;
-  Output: string;
-  DurationMs: Int64;
+  Client: TFpcResClient;
+  Opts: TFpcResOptions;
+  Ran: TProcessOutput;
 begin
-  Args := nil;
-  for I := 0 to High(AInputs) do
-    AppendStr(Args, AInputs[I]);
-  AppendStr(Args, '-o');
-  AppendStr(Args, AOutputRes);
-  AppendStr(Args, '-of');
-  AppendStr(Args, 'res');
-  Code := ExecuteCompilerProcess(AFpcres, ExtractFileDir(AFpcres), AWorkDir, Args, Output, DurationMs);
-  if (Code <> 0) or (not FileExists(JoinPath(AWorkDir, AOutputRes))) then
+  Opts := Default(TFpcResOptions);
+  Opts.WorkDir := AWorkDir;
+  Opts.Inputs := Copy(AInputs);
+  Opts.OutputFile := AOutputRes;
+  Client := TFpcResClient.Create(AFpcres);
+  try
+    Ran := Client.Compile(Opts);
+  finally
+    Client.Free;
+  end;
+  if (Ran.ExitCode <> 0) or (not FileExists(JoinPath(AWorkDir, AOutputRes))) then
     raise ENikError.CreateFmt('fpcres failed to compile the Windows resource (exit %d):%s%s',
-      [Code, LineEnding, Trim(Output)]);
+      [Ran.ExitCode, LineEnding, Trim(Ran.StdOut)]);
 end;
 
 function FpcresPath(const ASdk: TInstalledSdk): string;

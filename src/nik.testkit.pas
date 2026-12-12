@@ -298,6 +298,7 @@ var
 begin
   N := Length(FOutputs);
   SetLength(FOutputs, N + 1);
+  FOutputs[N] := Default(TProcessOutput);
   FOutputs[N].ExitCode := ExitCode;
   FOutputs[N].StdOut := StdOut;
   FOutputs[N].StdErr := StdErr;
@@ -326,6 +327,8 @@ begin
     Result := FOutputs[FNextOutput];
     Inc(FNextOutput);
   end;
+  if Assigned(Request.OnOutputChunk) and (Result.StdOut <> '') then
+    Request.OnOutputChunk(Result.StdOut);
 end;
 
 { TFakeHttpClient }

@@ -24,6 +24,7 @@ program:
       - "-Si"
     unitPaths:
       - src
+      - src/nik.process
       - src/nik.git
       - src/nik.fetch
       - src/nik.sdk

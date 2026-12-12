@@ -21,7 +21,7 @@ type
 implementation
 
 uses
-  SysUtils, Classes, nik.types, nik.host, nik.platform, nik.cross, nik.process;
+  SysUtils, Classes, nik.types, nik.host, nik.platform, nik.cross, nik.process.app;
 
 constructor TRunCommand.Create;
 begin
@@ -61,7 +61,7 @@ var
   BinaryPath, TargetFlag: string;
   Target, HostPlat: TPlatform;
   IsProgram: Boolean;
-  Proc: TProcess;
+  Client: TProgramClient;
 begin
   TargetFlag := Trim(Context.FlagString('target'));
   if TargetFlag <> '' then
@@ -82,16 +82,11 @@ begin
   if not FileExists(BinaryPath) then
     raise ENikError.CreateFmt('Built binary not found: %s', [BinaryPath]);
 
-  Proc := TProcess.Create(BinaryPath, aqFpc);
+  Client := TProgramClient.Create(BinaryPath);
   try
-    Proc.AddArgs(Context.PassThroughArgs);
-    Proc.IoMode := pimInheritConsole;
-    Proc.Guarded := False;
-    Proc.WaitOnStart := True;
-    Proc.Start;
-    Result := Proc.WaitExitCode;
+    Result := Client.RunInteractive(Context.PassThroughArgs);
   finally
-    Proc.Free;
+    Client.Free;
   end;
 end;
 

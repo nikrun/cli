@@ -27,7 +27,7 @@ type
 implementation
 
 uses
-  nik.types, nik.process.runner, nik.http,
+  nik.types, nik.process.runner, nik.process.git, nik.http,
   nik.git.repository.cli, nik.git.repository;
 
 const

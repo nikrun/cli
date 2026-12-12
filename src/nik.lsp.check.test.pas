@@ -58,7 +58,7 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.process, nik.cache, nik.host, nik.platform, nik.project,
+  nik.paths, nik.fs, nik.process, nik.process.fpc, nik.cache, nik.host, nik.platform, nik.project,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.documents, nik.testkit;
 
 const
@@ -683,7 +683,8 @@ begin
   Proc.IoMode := pimPipesMerged;
   Proc.Guarded := False;
   Proc.Start;
-  Result := TNikAsyncCompilerCheck.Create(LspProjectCheckOwnerKey, '', '', FProj, Entries, Proc);
+  Result := TNikAsyncCompilerCheck.Create(LspProjectCheckOwnerKey, '', '', FProj, Entries,
+    TFpcAsyncRun.Create(Proc));
   while not Result.PollFinished do
     Sleep(10);
 end;

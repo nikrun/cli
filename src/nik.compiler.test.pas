@@ -56,9 +56,6 @@ type
   published
     procedure TestPrepareChecksTheInputs;
     procedure TestChangedArgumentsEmptyTheUnitCache;
-    procedure TestExecuteCompilerProcessStreamsOutputChunks;
-    procedure TestExecuteCompilerProcessMissingBinaryNamesThePath;
-    procedure TestExecuteCompilerProcessDoesNotHangOnLingeringChild;
   end;
 
 implementation
@@ -646,85 +643,6 @@ begin
   Spec.Defines[0] := 'OTHER';
   RunCompile(Spec);
   AssertFalse('other arguments empty it', FileExists(Stale));
-end;
-
-type
-  TChunkAccumulator = class
-  public
-    ChunkCount: Integer;
-    Combined: string;
-    procedure OnChunk(const Chunk: string);
-  end;
-
-procedure TChunkAccumulator.OnChunk(const Chunk: string);
-begin
-  Inc(ChunkCount);
-  Combined := Combined + Chunk;
-end;
-
-procedure TCompileRunTests.TestExecuteCompilerProcessStreamsOutputChunks;
-var
-  GitBin, RawOut: string;
-  Args: TStringArray;
-  DurationMs: Int64;
-  ExitCode: Integer;
-  Acc: TChunkAccumulator;
-begin
-  GitBin := FindExecutableInPath('git');
-  if GitBin = '' then
-    Ignore('git is not on PATH');
-  Args := nil;
-  SetLength(Args, 1);
-  Args[0] := '--version';
-  Acc := TChunkAccumulator.Create;
-  try
-    ExitCode := ExecuteCompilerProcess(GitBin, '', FDir, Args, RawOut, DurationMs, @Acc.OnChunk);
-    AssertEquals(0, ExitCode);
-    AssertTrue('at least one chunk was streamed', Acc.ChunkCount >= 1);
-    AssertEquals(RawOut, Acc.Combined);
-    AssertTrue('git version output present', Pos('git version', RawOut) > 0);
-  finally
-    Acc.Free;
-  end;
-end;
-
-procedure TCompileRunTests.TestExecuteCompilerProcessMissingBinaryNamesThePath;
-var
-  Missing, RawOut, Msg: string;
-  DurationMs: Int64;
-begin
-  Missing := JoinPath(FDir, 'missing-fpc');
-  Msg := '';
-  try
-    ExecuteCompilerProcess(Missing, '', FDir, nil, RawOut, DurationMs);
-  except
-    on E: ENikError do
-      Msg := E.Message;
-  end;
-  AssertTrue('missing compiler names path: ' + Msg, Pos(Missing, Msg) > 0);
-end;
-
-procedure TCompileRunTests.TestExecuteCompilerProcessDoesNotHangOnLingeringChild;
-var
-  Exe, RawOut: string;
-  Args: TStringArray;
-  DurationMs: Int64;
-  ExitCode: Integer;
-  StartTick, Elapsed: QWord;
-begin
-  {$IFDEF WINDOWS}
-  Exe := GetEnvironmentVariable('ComSpec');
-  Args := TStringArray.Create('/c', 'start /b ping -n 6 127.0.0.1 >nul& echo done');
-  {$ELSE}
-  Exe := '/bin/sh';
-  Args := TStringArray.Create('-c', 'sleep 5 & echo done');
-  {$ENDIF}
-  StartTick := GetTickCount64;
-  ExitCode := ExecuteCompilerProcess(Exe, '', '', Args, RawOut, DurationMs);
-  Elapsed := GetTickCount64 - StartTick;
-  AssertEquals(0, ExitCode);
-  AssertTrue('output captured: ' + RawOut, Pos('done', RawOut) > 0);
-  AssertTrue(Format('finished quickly (%d ms)', [Elapsed]), Elapsed < 3000);
 end;
 
 initialization
