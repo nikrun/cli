@@ -25,6 +25,7 @@ type
     procedure TestMarkerIsNotWrittenThroughALink;
     procedure TestShortCommitPinMatchingTwoCachedCommitsIsAnError;
     procedure TestFileUrlWithEscapedCharacters;
+    procedure TestBrokenForgeArchiveFallsBackToGit;
   end;
 
   // InspectGitRepository with a fake HTTP client and a fake process runner: no network and no git.
@@ -100,6 +101,40 @@ begin
   EnsureGitPackageCached(FileUrl(Repo), Copy(First, 1, 10), '', Rev, CacheDir, Integrity);
   AssertEquals('a pin named like a branch resolves to the commit', First, Rev);
 end;
+
+procedure TPkgFetchTests.TestBrokenForgeArchiveFallsBackToGit;
+{$IFDEF WINDOWS}
+const
+  Forge = 'https://github.com/acme/lib';
+var
+  Repo, First, GlobalConfig, Rev, CacheDir, Integrity: string;
+  Client: TFakeHttpClient;
+begin
+  // A proxy or captive portal answers the archive download with an HTML page: the fetch takes the git way,
+  // here redirected to a local repository through the global git configuration
+  Repo := NewRepo('forge');
+  First := Commit(Repo, 'first');
+  GlobalConfig := JoinPath(FRoot, 'gitconfig');
+  WriteFileTextUtf8(GlobalConfig, '[url "' + FileUrl(Repo) + '"]'#10'  insteadOf = ' + Forge + #10);
+  Client := TFakeHttpClient.Create;
+  SetHttpClient(Client);
+  Windows.SetEnvironmentVariableW('GIT_CONFIG_GLOBAL', PWideChar(UnicodeString(GlobalConfig)));
+  try
+    Client.AddBody(Forge + '/archive/' + First + '.zip', '<html><body>Please sign in</body></html>');
+    EnsureGitPackageCached(Forge, First, '', Rev, CacheDir, Integrity);
+  finally
+    Windows.SetEnvironmentVariableW('GIT_CONFIG_GLOBAL', nil);
+    SetHttpClient(nil);
+    Client.Free;
+  end;
+  AssertEquals(First, Rev);
+  AssertEquals('first', ReadFileTextUtf8(JoinPath(CacheDir, 'a.pas')));
+end;
+{$ELSE}
+begin
+  Ignore('changes the process environment, Windows only');
+end;
+{$ENDIF}
 
 procedure TPkgFetchTests.TestFileUrlWithEscapedCharacters;
 var

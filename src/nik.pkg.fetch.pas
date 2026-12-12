@@ -681,8 +681,15 @@ begin
       Exit(False);
     end;
 
-    // Inspect outer <repo>-<40sha>/ folder before unwrapping so short commit prefixes resolve to 40-char SHA
-    ExtractPackageArchive(TempZipPath, AStagingTreeDir, False);
+    // Inspect outer <repo>-<40sha>/ folder before unwrapping so short commit prefixes resolve to 40-char SHA.
+    // A body that is no archive (an HTML page of a proxy or captive portal) leaves the git CLI fallback.
+    try
+      ExtractPackageArchive(TempZipPath, AStagingTreeDir, False);
+    except
+      DeleteDirectoryRecursive(AStagingTreeDir);
+      EnsureDirExists(AStagingTreeDir);
+      Exit(False);
+    end;
     Detected40 := InspectSingleTopFolderSuffix40(AStagingTreeDir);
     if (Length(ACommitOrPrefix) = 40) and ((Detected40 = '') or SameText(Detected40, ACommitOrPrefix)) then
       AFullCommit40 := LowerCase(ACommitOrPrefix)
