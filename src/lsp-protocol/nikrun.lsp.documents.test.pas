@@ -11,6 +11,7 @@ type
   TDocumentStoreTests = class(TTestCase)
   published
     procedure TestDocumentStoreIncrementalSync;
+    procedure TestNamesDifferingInCaseFollowThePlatform;
   end;
 
 implementation
@@ -33,6 +34,26 @@ end;
 procedure ChkEqInt(AActual, AExpected: Int64; const AContext: string);
 begin
   TAssert.AssertEquals(AContext, AExpected, AActual);
+end;
+
+procedure TDocumentStoreTests.TestNamesDifferingInCaseFollowThePlatform;
+var
+  Store: TLspDocumentStore;
+begin
+  Store := TLspDocumentStore.Create;
+  try
+    Store.OpenDocument('file:///home/dev/proj/A.pas', 'objectpascal', 1, 'unit A;');
+    Store.OpenDocument('file:///home/dev/proj/a.pas', 'objectpascal', 1, 'unit a;');
+    {$IF DEFINED(WINDOWS) or DEFINED(DARWIN)}
+    ChkEqInt(Store.Count, 1, 'file names ignore case here: one document');
+    {$ELSE}
+    ChkEqInt(Store.Count, 2, 'file names differing in case are two files here');
+    ChkEqStr(Store.FindDocument('file:///home/dev/proj/A.pas').Text, 'unit A;', 'A.pas keeps its own text');
+    ChkEqStr(Store.FindDocument('file:///home/dev/proj/a.pas').Text, 'unit a;', 'a.pas keeps its own text');
+    {$ENDIF}
+  finally
+    Store.Free;
+  end;
 end;
 
 procedure TDocumentStoreTests.TestDocumentStoreIncrementalSync;

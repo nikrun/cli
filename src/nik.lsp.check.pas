@@ -1120,7 +1120,7 @@ var
       Uri := OverlayClientUri
     else
       Uri := FilePathToUri(RealPath);
-    Key := LowerCase(NormalizeDocumentUri(Uri));
+    Key := DocumentUriKey(Uri);
   end;
 
   { Line Line0 of a file that is not open, as the compiler read it from disk. }
@@ -1302,7 +1302,7 @@ begin
     EffectiveOwnerUri := FilePathToUri(ActiveOrigPath);
   if EffectiveOwnerUri = '' then
     EffectiveOwnerUri := FilePathToUri(TargetFile);
-  OwnerKey := LowerCase(NormalizeDocumentUri(EffectiveOwnerUri));
+  OwnerKey := DocumentUriKey(EffectiveOwnerUri);
 
   Proc := SpawnCompilerProcess(
     AContext.CompileSpec.CompilerBinary, AContext.CompileSpec.CompilerBinDir, AContext.ProjectDir, Args

@@ -2770,7 +2770,7 @@ begin
 
   Result := TPasIndexedFile.Create;
   Result.Uri             := EffUri;
-  Result.NormalizedKey   := LowerCase(NormalizeDocumentUri(EffUri));
+  Result.NormalizedKey   := DocumentUriKey(EffUri);
   Result.FilePath        := ExpPath;
   Result.ModuleName      := ModName;
   Result.ModuleNameLower := LowerCase(ModName);
@@ -2794,9 +2794,9 @@ begin
     ExpPath := ExpandFileName(NormalizeNativeSeparators(UriToFilePath(AUri)));
 
   if AUri <> '' then
-    NormKey := LowerCase(NormalizeDocumentUri(AUri))
+    NormKey := DocumentUriKey(AUri)
   else
-    NormKey := LowerCase(NormalizeDocumentUri(FilePathToUri(ExpPath)));
+    NormKey := DocumentUriKey(FilePathToUri(ExpPath));
 
   Buf := CodeToolBoss.FindFile(ExpPath);
   if Buf <> nil then
@@ -2850,7 +2850,7 @@ begin
 
   Result := TPasIndexedFile.Create;
   Result.Uri             := EffUri;
-  Result.NormalizedKey   := LowerCase(NormalizeDocumentUri(EffUri));
+  Result.NormalizedKey   := DocumentUriKey(EffUri);
   Result.FilePath        := ExpPath;
   Result.ModuleName      := ModName;
   Result.ModuleNameLower := LowerCase(ModName);
@@ -2866,7 +2866,7 @@ function TNikSymbolIndex.FindFileByUri(const AUri: string): TPasIndexedFile;
 var
   Idx: Integer;
 begin
-  Idx := FindIndexedByKey(LowerCase(NormalizeDocumentUri(AUri)));
+  Idx := FindIndexedByKey(DocumentUriKey(AUri));
   if Idx >= 0 then
     Result := TPasIndexedFile(FFiles[Idx])
   else

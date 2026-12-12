@@ -92,7 +92,7 @@ constructor TLspDocument.Create(const AUri, ALanguageId: string; AVersion: Integ
 begin
   inherited Create;
   FUri := AUri;
-  FNormalizedKey := LowerCase(NormalizeDocumentUri(AUri));
+  FNormalizedKey := DocumentUriKey(AUri);
   FFilePath := UriToFilePath(AUri);
   FLanguageId := ALanguageId;
   FVersion := AVersion;
@@ -343,7 +343,7 @@ var
   Key: string;
   I: Integer;
 begin
-  Key := LowerCase(NormalizeDocumentUri(AUri));
+  Key := DocumentUriKey(AUri);
   for I := 0 to FItems.Count - 1 do
   begin
     if TLspDocument(FItems[I]).NormalizedKey = Key then

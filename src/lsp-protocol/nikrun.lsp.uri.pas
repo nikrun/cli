@@ -11,6 +11,7 @@ function FilePathToUri(const APath: string): string; inline;
 function TryUriToFilePath(const AUri: string; out APath: string): Boolean; inline;
 function UriToFilePath(const AUri: string): string; inline;
 function NormalizeDocumentUri(const AUri: string): string; inline;
+function DocumentUriKey(const Uri: string): string; inline;
 
 implementation
 
@@ -32,6 +33,11 @@ end;
 function NormalizeDocumentUri(const AUri: string): string;
 begin
   Result := nikrun.rpc.uri.NormalizeDocumentUri(AUri);
+end;
+
+function DocumentUriKey(const Uri: string): string;
+begin
+  Result := nikrun.rpc.uri.DocumentUriKey(Uri);
 end;
 
 end.

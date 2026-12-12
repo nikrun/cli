@@ -11,12 +11,26 @@ type
   TRpcUriTests = class(TTestCase)
   published
     procedure TestUriConversion;
+    procedure TestDocumentKeys;
   end;
 
 implementation
 
 uses
   nikrun.rpc.uri;
+
+procedure TRpcUriTests.TestDocumentKeys;
+begin
+  TAssert.AssertEquals('an encoded drive letter and its plain form share one key',
+    DocumentUriKey('file:///c:/Dev/main.pas'), DocumentUriKey('file:///c%3A/Dev/main.pas'));
+  {$IF DEFINED(WINDOWS) or DEFINED(DARWIN)}
+  TAssert.AssertEquals('case does not count where file names ignore it',
+    DocumentUriKey('file:///home/dev/A.pas'), DocumentUriKey('file:///home/dev/a.pas'));
+  {$ELSE}
+  TAssert.AssertFalse('case counts where file names keep it',
+    DocumentUriKey('file:///home/dev/A.pas') = DocumentUriKey('file:///home/dev/a.pas'));
+  {$ENDIF}
+end;
 
 procedure TRpcUriTests.TestUriConversion;
 var

@@ -11,6 +11,9 @@ function FilePathToUri(const FilePath: string): string;
 function TryUriToFilePath(const Uri: string; out FilePath: string): Boolean;
 function UriToFilePath(const Uri: string): string;
 function NormalizeDocumentUri(const Uri: string): string;
+{ The key under which two URIs of one document match: the normalized URI, its case folded only where file
+  names ignore case by default (Windows, macOS), so /A.pas and /a.pas stay two documents on Linux. }
+function DocumentUriKey(const Uri: string): string;
 
 implementation
 
@@ -268,6 +271,14 @@ begin
     Result := FilePathToUri(LocalPath)
   else
     Result := Trim(Uri);
+end;
+
+function DocumentUriKey(const Uri: string): string;
+begin
+  Result := NormalizeDocumentUri(Uri);
+  {$IF DEFINED(WINDOWS) or DEFINED(DARWIN)}
+  Result := LowerCase(Result);
+  {$ENDIF}
 end;
 
 end.

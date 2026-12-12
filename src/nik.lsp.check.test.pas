@@ -784,7 +784,7 @@ var
 begin
   Result := Default(TNikFileDiagnostics);
   Result.Uri := FilePathToUri(Path);
-  Result.NormalizedKey := LowerCase(NormalizeDocumentUri(Result.Uri));
+  Result.NormalizedKey := DocumentUriKey(Result.Uri);
   SetLength(Result.Diagnostics, Count);
   for I := 0 to Count - 1 do
     Result.Diagnostics[I] := Diag(I, 'warning ' + IntToStr(I), ldsWarning);

@@ -722,9 +722,9 @@ begin
   if (AUri = '') and (AFilePath = '') then
     Exit;
   if AUri <> '' then
-    Key := LowerCase(NormalizeDocumentUri(AUri))
+    Key := DocumentUriKey(AUri)
   else
-    Key := LowerCase(NormalizeDocumentUri(FilePathToUri(AFilePath)));
+    Key := DocumentUriKey(FilePathToUri(AFilePath));
 
   RemoveFromPendingQueue(Key);
 
@@ -754,7 +754,7 @@ var
   I: Integer;
   Doc: TLspDocument;
 begin
-  ModKey := LowerCase(NormalizeDocumentUri(AModifiedUri));
+  ModKey := DocumentUriKey(AModifiedUri);
   Ext := LowerCase(ExtractFileExt(AModifiedFilePath));
   UnitLower := '';
   Indexed := FIndex.FindFileByUri(AModifiedUri);
@@ -1032,7 +1032,7 @@ begin
   if not FWorkspaceReady then
     Exit;
 
-  Key := LowerCase(NormalizeDocumentUri(AUri));
+  Key := DocumentUriKey(AUri);
   if FHasPendingDebounce and (FDebounceKey = Key) then
     FHasPendingDebounce := False;
 
@@ -1050,7 +1050,7 @@ begin
   if not FWorkspaceReady then
     Exit;
 
-  Key := LowerCase(NormalizeDocumentUri(AUri));
+  Key := DocumentUriKey(AUri);
 
   // Cancel obsolete in-flight compiler process for this exact document immediately
   if (FActiveCheck <> nil) and (FActiveCheck.OwnerKey = Key) then
@@ -1230,9 +1230,9 @@ var
   Key: string;
   I: Integer;
 begin
-  Key := LowerCase(NormalizeDocumentUri(Uri));
+  Key := DocumentUriKey(Uri);
   for I := 0 to FManifestDiagUris.Count - 1 do
-    if LowerCase(NormalizeDocumentUri(FManifestDiagUris[I])) = Key then
+    if DocumentUriKey(FManifestDiagUris[I]) = Key then
       Exit(I);
   Result := -1;
 end;
@@ -1482,7 +1482,7 @@ var
   OtherTargets: TStringList;
   Diags: TLspDiagnosticArray;
 begin
-  ClosedKey := LowerCase(NormalizeDocumentUri(AUri));
+  ClosedKey := DocumentUriKey(AUri);
   if FHasPendingDebounce and (FDebounceKey = ClosedKey) then
     FHasPendingDebounce := False;
   RemoveFromPendingQueue(ClosedKey);
