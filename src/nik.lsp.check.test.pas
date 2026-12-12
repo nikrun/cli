@@ -59,7 +59,7 @@ implementation
 
 uses
   nik.paths, nik.fs, nik.cache, nik.host, nik.platform, nik.project,
-  nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.documents, nik.testkit;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.documents, nik.testkit;
 
 const
   MainSource = 'program main;' + LineEnding + 'begin' + LineEnding + 'end.' + LineEnding;

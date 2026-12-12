@@ -1,6 +1,6 @@
 # AI Agent Guidelines (`nikrun/cli`)
 
-**Nikrun** is a zero-config, user-scope toolchain for **Free Pascal & Object Pascal**. This repository (`nikrun/cli`) contains the `nik` CLI (`src/nik.*.pas`) alongside its layered protocol units (`src/rpc-protocol/`, `src/lsp-protocol/`, `src/dap-protocol/`). The other repositories (`sdk`, `vscode`, `github-setup`, `web`, `brand`, `build-lib`) are listed at https://github.com/nikrun.
+**Nikrun** is a zero-config, user-scope toolchain for **Free Pascal & Object Pascal**. This repository (`nikrun/cli`) contains the `nik` CLI (`src/nik.*.pas`) alongside its layered protocol units (`src/nik.protocol.rpc/`, `src/nik.protocol.rpc.mcp/`, `src/nik.protocol.rpc.lsp/`, `src/nik.protocol.rpc.dap/`). The other repositories (`sdk`, `vscode`, `github-setup`, `web`, `brand`, `build-lib`) are listed at https://github.com/nikrun.
 
 ---
 
@@ -16,7 +16,7 @@ Before designing new CLI subcommands, flags, manifests, documentation, or archit
 ## Core Engineering Rules
 
 - **Terminology:** Follow the binding rules in `../AGENTS.md` and `../internal-notes/messaging.md` when present locally. In short: **Nikrun** (prose, no backticks) = the ecosystem, `nik` (lowercase, backticks) = the CLI binary; keep technical identifiers (`~/.nikrun`, `NIKRUN_HOME`, `nik.yaml`, `nikrun.vscode`) in exact lowercase.
-- **Pure Object Pascal & Compiler Compatibility:** Write clean `{$mode objfpc}{$H+}` code in `src/` (including `src/rpc-protocol/`, `src/lsp-protocol/`, `src/dap-protocol/`) that compiles cleanly on **both** Free Pascal `3.2.2` and `3.3.1` with zero external runtime library dependencies (`libssl`, `libc` wrappers, etc. must not be required at runtime unless standard on the target OS). Keep `src/rpc-protocol/`, `src/lsp-protocol/`, and `src/dap-protocol/` strictly free of `nik.*` CLI unit imports.
+- **Pure Object Pascal & Compiler Compatibility:** Write clean `{$mode objfpc}{$H+}` code in `src/` (including `src/nik.protocol.rpc/`, `src/nik.protocol.rpc.mcp/`, `src/nik.protocol.rpc.lsp/`, `src/nik.protocol.rpc.dap/`) that compiles cleanly on **both** Free Pascal `3.2.2` and `3.3.1` with zero external runtime library dependencies (`libssl`, `libc` wrappers, etc. must not be required at runtime unless standard on the target OS). Keep `src/nik.protocol.rpc*/` strictly free of non-protocol `nik.*` CLI unit imports.
 - **Defensive `case` Statements:** Never write `case ... of` statements without an `else` branch. Always include an explicit `else` branch (raising an exception such as `ENikError` when an unexpected enum/value is encountered).
   - Free Pascal 3.3.1 reports the `else` of a `case` that lists every value of an enum as warning `6018 Unreachable code`. Keep the `else` and wrap the whole routine in `{$push}{$warn 6018 off}` … `{$pop}` (before the header and after its final `end;`). The switch only takes effect around a top-level routine or method: inside a routine, or around a nested routine, the compiler ignores it. Do not turn 6018 off for a whole unit or project.
 - **Cross-Platform Parity:** Support `win64`, `linux`, and `darwin` (`x86_64` and `aarch64`). Isolate OS-specific APIs cleanly behind `{$IFDEF WINDOWS}` / `{$IFDEF UNIX}` boundaries.

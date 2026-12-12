@@ -21,7 +21,7 @@ type
 implementation
 
 uses
-  Pascaline.Cli.Command, Pascaline.Cli.Parser, nikrun.rpc.transport,
+  Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.protocol.rpc.transport,
   nik.types, nik.cmd.mcp, nik.testkit;
 
 type

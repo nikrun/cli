@@ -5,7 +5,7 @@ unit nik.inspect;
 interface
 
 uses
-  SysUtils, fpjson, nikrun.lsp.types, nik.platform, nik.manifest.schema;
+  SysUtils, fpjson, nik.protocol.rpc.lsp.types, nik.platform, nik.manifest.schema;
 
 type
   { One symbol in a Pascal file's hierarchical outline. All line and column coordinates are 1-based. }
@@ -163,7 +163,7 @@ uses
   Classes, Contnrs, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
   nik.types, nik.sdk.manifest, nik.paths, nik.fs, nik.host, nik.cross, nik.manifest.types, nik.manifest.kind,
   nik.manifest.io, nik.manifest.resolve, nik.pkg.types, nik.pkg.lock, nik.pkg.resolve,
-  nik.project, nik.sdk.manager, nik.test.discovery, nik.lsp.check, nik.lsp.index, nikrun.lsp.uri;
+  nik.project, nik.sdk.manager, nik.test.discovery, nik.lsp.check, nik.lsp.index, nik.protocol.rpc.lsp.uri;
 
 function ResolveManifestSpecWithoutSdk(const ManifestPath, ProfileName: string;
   ForTest: Boolean; var Context: TNikWorkspaceContext): Boolean;

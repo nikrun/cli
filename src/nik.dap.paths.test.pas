@@ -25,7 +25,7 @@ type
 implementation
 
 uses
-  nikrun.rpc.uri,
+  nik.protocol.rpc.uri,
   nik.fs, nik.paths, nik.host, nik.manifest.types, nik.dap.paths, nik.testkit;
 
 procedure TDapPathResolverTests.SetUp;

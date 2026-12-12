@@ -3098,11 +3098,12 @@ end.
     }
 
     # 15. Protocol layer boundary check + End-to-End 'nik lsp' session over binary stdio
-    Write-Host "`n==> Verifying protocol unit dependency boundaries (src/rpc-protocol, lsp-protocol, dap-protocol)..." -ForegroundColor Cyan
+    Write-Host "`n==> Verifying protocol unit dependency boundaries (src/nik.protocol.rpc, .mcp, .lsp, .dap)..." -ForegroundColor Cyan
     $BoundarySpecs = @(
-        @{ Folder = 'rpc-protocol'; Forbidden = '(?<![a-z0-9_])(nik|nikrun\.lsp|nikrun\.dap)\.[a-z0-9_]+' },
-        @{ Folder = 'lsp-protocol'; Forbidden = '(?<![a-z0-9_])(nik|nikrun\.dap)\.[a-z0-9_]+' },
-        @{ Folder = 'dap-protocol'; Forbidden = '(?<![a-z0-9_])(nik|nikrun\.lsp)\.[a-z0-9_]+' }
+        @{ Folder = 'nik.protocol.rpc';     Forbidden = '(?<![a-z0-9_])nik\.((?!protocol\.rpc\.)[a-z0-9_]+|protocol\.rpc\.(mcp|lsp|dap)\.[a-z0-9_]+)' },
+        @{ Folder = 'nik.protocol.rpc.mcp'; Forbidden = '(?<![a-z0-9_])nik\.((?!protocol\.rpc\.)[a-z0-9_]+|protocol\.rpc\.(lsp|dap)\.[a-z0-9_]+)' },
+        @{ Folder = 'nik.protocol.rpc.lsp'; Forbidden = '(?<![a-z0-9_])nik\.((?!protocol\.rpc\.)[a-z0-9_]+|protocol\.rpc\.(mcp|dap)\.[a-z0-9_]+)' },
+        @{ Folder = 'nik.protocol.rpc.dap'; Forbidden = '(?<![a-z0-9_])nik\.((?!protocol\.rpc\.)[a-z0-9_]+|protocol\.rpc\.(mcp|lsp)\.[a-z0-9_]+)' }
     )
     foreach ($spec in $BoundarySpecs) {
         $protoDir = [System.IO.Path]::Combine($RepoRoot, 'src', $spec.Folder)
@@ -5039,7 +5040,7 @@ end.
     $unitTestCmd = @($buildPs1Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and (@($n.CommandElements | ForEach-Object { $_.Extent.Text }) -contains 'test') }, $true))
     Assert-True ($unitTestCmd.Count -eq 1 -and (@($unitTestCmd[0].CommandElements | ForEach-Object { $_.Extent.Text }) -contains '--locked')) 'build.ps1 runs nik test --locked'
     $buildPs1Text = Get-Content -Path (Join-Path $CliRoot 'build.ps1') -Raw
-    Assert-True ($buildPs1Text -notmatch 'lsp-protocol[\\/]test\.ps1') 'build.ps1 runs unit tests via nik test --locked without separate protocol test scripts'
+    Assert-True ($buildPs1Text -notmatch '(nik\.protocol\.rpc(\.\w+)?|lsp-protocol)[\\/]test\.ps1') 'build.ps1 runs unit tests via nik test --locked without separate protocol test scripts'
     Assert-True ($buildPs1Text -match '\$ProductKey\s*=\s*["'']nikrun-cli["'']') 'build.ps1 uses nikrun-cli as ProductKey'
     $zipCall = @($buildPs1Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and (@($n.CommandElements | ForEach-Object { $_.Extent.Text }) -contains 'New-ZipArchive') }, $true))
     Assert-True ($zipCall.Count -eq 1 -and ($zipCall[0].Extent.Text -notmatch 'LicenseFile|LICENSE')) 'build.ps1 packages only the CLI binary in the ZIP without LICENSE'

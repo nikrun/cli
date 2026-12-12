@@ -88,7 +88,7 @@ implementation
 
 uses
   jsonparser, nik.paths, nik.fs, nik.testkit, nik.lsp.check, nik.lsp.server,
-  nikrun.lsp.types, nikrun.lsp.transport;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.transport;
 
 type
   { Records started document checks instead of running a compiler, and reaches the protected queue and idle

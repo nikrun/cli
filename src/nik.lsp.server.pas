@@ -6,8 +6,8 @@ uses
   SysUtils, Classes, Process, fpjson,
   nik.types, nik.paths, nik.fs, nik.cache, nik.sdk.manager,
   nik.lsp.index, nik.lsp.check, nik.lsp.manifest, nik.lsp.inlay,
-  nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.utf16,
-  nikrun.lsp.transport, nikrun.lsp.documents, nikrun.lsp.server;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.utf16,
+  nik.protocol.rpc.lsp.transport, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server;
 
 const
   LSP_CHANGE_DEBOUNCE_MS = 250;

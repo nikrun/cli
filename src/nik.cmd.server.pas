@@ -6,7 +6,7 @@ unit nik.cmd.server;
 interface
 
 uses
-  SysUtils, Classes, Pascaline.Cli.Command, nikrun.rpc.transport, nik.cmd;
+  SysUtils, Classes, Pascaline.Cli.Command, nik.protocol.rpc.transport, nik.cmd;
 
 type
   { Appends time-stamped lines to a trace log file. The file is opened for appending only, so servers that

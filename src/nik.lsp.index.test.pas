@@ -8,7 +8,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry,
-  nik.lsp.index, nikrun.lsp.documents, nikrun.lsp.types;
+  nik.lsp.index, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.types;
 
 type
   TLspIndexTests = class(TTestCase)
@@ -132,7 +132,7 @@ implementation
 uses
   CodeToolManager, DefineTemplates,
   nik.paths, nik.fs, nik.lsp.check, nik.testkit,
-  nikrun.lsp.uri;
+  nik.protocol.rpc.lsp.uri;
 
 function SymbolNames(Indexed: TPasIndexedFile): string;
 var

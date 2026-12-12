@@ -1,13 +1,13 @@
 unit nik.dap.session;
 
-{ Connects nikrun.dap.server (TDapServer) with the Lazarus TDebuggerIntf host
+{ Connects nik.protocol.rpc.dap.server (TDapServer) with the Lazarus TDebuggerIntf host
   (nik.dap.host) and DWARF source path resolver (nik.dap.paths). }
 interface
 
 uses
   SysUtils, Classes, Contnrs,
-  nikrun.rpc.types, nikrun.rpc.transport,
-  nikrun.dap.types, nikrun.dap.server,
+  nik.protocol.rpc.types, nik.protocol.rpc.transport,
+  nik.protocol.rpc.dap.types, nik.protocol.rpc.dap.server,
   nik.types, nik.dap.paths, nik.dap.host;
 
 type

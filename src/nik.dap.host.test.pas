@@ -9,7 +9,7 @@ interface
 uses
   SysUtils, Classes, Contnrs, fpcunit, testregistry,
   LazDebuggerIntf, LazDebuggerIntfBaseTypes, DbgIntfDebuggerBase, DbgIntfBaseTypes,
-  nikrun.dap.types;
+  nik.protocol.rpc.dap.types;
 
 type
   TDapHostRequestTests = class(TTestCase)

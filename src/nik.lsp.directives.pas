@@ -7,7 +7,7 @@ interface
 
 uses
   SysUtils,
-  nikrun.lsp.types, nikrun.lsp.documents;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.documents;
 
 // Resolves a Markdown hover for a Free Pascal compiler directive (`{$...}` or `(*$...*)`)
 // at 1-based byte offset TargetByte in Source using CodeTools' BasicCodeTools scanner.

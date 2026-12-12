@@ -38,7 +38,7 @@ implementation
 
 uses
   nik.paths, nik.fs, nik.testkit, nik.lsp.check, nik.lsp.inlay,
-  nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.documents;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.documents;
 
 function HintLabel(const Hint: TLspInlayHint): string;
 var

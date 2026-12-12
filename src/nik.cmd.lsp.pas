@@ -5,7 +5,7 @@ unit nik.cmd.lsp;
 interface
 
 uses
-  Pascaline.Cli.Command, nikrun.rpc.transport, nik.cmd.server;
+  Pascaline.Cli.Command, nik.protocol.rpc.transport, nik.cmd.server;
 
 type
   { 'nik lsp': runs TNikPascalLspServer. }

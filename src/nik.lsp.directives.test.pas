@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry,
-  nikrun.lsp.types, nikrun.lsp.documents, nik.lsp.directives;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.documents, nik.lsp.directives;
 
 type
   TLspDirectiveHoverTests = class(TTestCase)

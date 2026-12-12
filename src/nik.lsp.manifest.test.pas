@@ -25,7 +25,7 @@ type
 implementation
 
 uses
-  nikrun.lsp.types, nikrun.lsp.documents, nikrun.lsp.uri, nik.manifest.schema, nik.paths, nik.fs, nik.testkit;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.uri, nik.manifest.schema, nik.paths, nik.fs, nik.testkit;
 
 const
   ManifestPath = 'C:/nik-lsp-manifest-test/nik.yaml';

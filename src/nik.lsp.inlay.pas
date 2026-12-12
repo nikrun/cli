@@ -10,7 +10,7 @@ interface
 uses
   SysUtils, Classes,
   nik.lsp.index,
-  nikrun.lsp.types, nikrun.lsp.documents;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.documents;
 
 type
   TNikParameterNameHintsMode = (
@@ -42,7 +42,7 @@ implementation
 uses
   CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, FindDeclarationTool, IdentCompletionTool, BasicCodeTools,
-  nik.paths, nikrun.lsp.uri, nikrun.lsp.utf16;
+  nik.paths, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.utf16;
 
 const
   INLAY_CALL_BUDGET_MS = 120;

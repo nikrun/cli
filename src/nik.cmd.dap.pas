@@ -5,7 +5,7 @@ unit nik.cmd.dap;
 interface
 
 uses
-  Pascaline.Cli.Command, nikrun.rpc.transport, nik.cmd.server;
+  Pascaline.Cli.Command, nik.protocol.rpc.transport, nik.cmd.server;
 
 type
   { 'nik dap': runs TNikDapSession. }

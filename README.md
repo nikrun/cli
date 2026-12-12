@@ -20,7 +20,7 @@
 
 **Nikrun** *(named in tribute to [Niklaus Wirth](https://en.wikipedia.org/wiki/Niklaus_Wirth))* brings the cohesive workflow of modern ecosystems like Rust (`rustup` + `cargo`) and Go to **Free Pascal & Object Pascal**. At its core sits the standalone **`nik` CLI** — a single native binary with zero external runtime dependencies that unites portable compiler SDKs, declarative `nik.yaml` builds, decentralized `nik.lock` packages, and a built-in Language Server strictly in user scope (`~/.nikrun`).
 
-This repository contains the **`nik` CLI** (`src/nik.*.pas`) and its zero-dependency protocol units (`src/rpc-protocol/`, `src/lsp-protocol/`, `src/dap-protocol/`). Command parsing, help and terminal output are built on **[Pascaline](https://github.com/nikrun/pascaline)**, the Nikrun terminal library family for Free Pascal, which `nik build` fetches as a package pinned in `nik.lock`.
+This repository contains the **`nik` CLI** (`src/nik.*.pas`) and its zero-dependency protocol units (`src/nik.protocol.rpc/`, `src/nik.protocol.rpc.mcp/`, `src/nik.protocol.rpc.lsp/`, `src/nik.protocol.rpc.dap/`). Command parsing, help and terminal output are built on **[Pascaline](https://github.com/nikrun/pascaline)**, the Nikrun terminal library family for Free Pascal, which `nik build` fetches as a package pinned in `nik.lock`.
 
 ---
 
@@ -178,9 +178,10 @@ cli/
 ├── src/
 │   ├── nik.*.pas       # The nik CLI: commands, SDK & package management, manifest, build, test runner, LSP & DAP
 │   ├── *.test.pas      # fpcunit tests next to the units they test (run by `nik test`)
-│   ├── rpc-protocol/   # JSON-RPC 2.0 transport shared by the LSP and DAP servers
-│   ├── lsp-protocol/   # Language Server Protocol types & server base
-│   ├── dap-protocol/   # Debug Adapter Protocol types & server base
+│   ├── nik.protocol.rpc/     # JSON-RPC 2.0 transport shared by the MCP, LSP and DAP servers
+│   ├── nik.protocol.rpc.mcp/ # Model Context Protocol types & server base
+│   ├── nik.protocol.rpc.lsp/ # Language Server Protocol types & server base
+│   ├── nik.protocol.rpc.dap/ # Debug Adapter Protocol types & server base
 │   ├── runner/         # Reporter unit linked into every `nik test` runner
 │   └── shims/          # Headless stubs for Lazarus units that CodeTools pulls in
 ├── vendor/lazarus/     # Lazarus CodeTools & LazUtils (shallow Git submodule)

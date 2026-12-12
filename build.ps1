@@ -12,8 +12,8 @@
     - With -TwoStage the nik that was just built compiles the CLI a second time (stage 2) and that binary is
       tested and packaged, so a release comes from the new nik itself (used by the release workflow).
     - Builds and tests with --locked: the checked-in nik.lock must be up to date.
-    - Runs build-lib Pester tests, nik unit tests (including src/rpc-protocol, src/lsp-protocol, and
-      src/dap-protocol), and the nik CLI E2E tests (test.ps1) when -RunTests is active.
+    - Runs build-lib Pester tests, nik unit tests (including src/nik.protocol.rpc, src/nik.protocol.rpc.mcp,
+      src/nik.protocol.rpc.lsp, and src/nik.protocol.rpc.dap), and the nik CLI E2E tests (test.ps1) when -RunTests is active.
     - With -FetchRealSdk the E2E tests download the archive of the SDK this build used from the SDK index,
       so they compile real programs (used by CI).
     - Packages nikrun-cli-<VersionTag>-<targetTriplet>.zip, nikrun-cli-<VersionTag>-release-notes.md, nikrun-cli-<VersionTag>-nik-yaml-schema.json, and manifest.json into -OutDir
@@ -88,7 +88,7 @@ if (-not $ManifestOnly) {
     $CodeToolsDir      = [System.IO.Path]::Combine($RootDir, 'vendor', 'lazarus', 'components', 'codetools')
     $BinOutDir         = [System.IO.Path]::Combine($RootDir, '.nik', 'bin')
 
-    foreach ($protoName in @('rpc-protocol', 'lsp-protocol', 'dap-protocol')) {
+    foreach ($protoName in @('nik.protocol.rpc', 'nik.protocol.rpc.mcp', 'nik.protocol.rpc.lsp', 'nik.protocol.rpc.dap')) {
         $protoDir = [System.IO.Path]::Combine($RootDir, 'src', $protoName)
         if (-not (Test-Path $protoDir)) {
             throw "Protocol source directory not found at: $protoDir"

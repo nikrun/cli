@@ -4,7 +4,7 @@ interface
 
 uses
   SysUtils, Classes,
-  nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.utf16, nikrun.lsp.documents;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.utf16, nik.protocol.rpc.lsp.documents;
 
 function BuildManifestDocumentSymbols(ADoc: TLspDocument): TLspDocumentSymbolArray;
 

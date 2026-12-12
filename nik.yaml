@@ -26,10 +26,10 @@ program:
       - src
       - src/nik.git
       - src/nik.fetch
-      - src/rpc-protocol
-      - src/mcp-protocol
-      - src/lsp-protocol
-      - src/dap-protocol
+      - src/nik.protocol.rpc
+      - src/nik.protocol.rpc.mcp
+      - src/nik.protocol.rpc.lsp
+      - src/nik.protocol.rpc.dap
       - src/shims
       - vendor/lazarus/components/lazutils
       - vendor/lazarus/components/codetools

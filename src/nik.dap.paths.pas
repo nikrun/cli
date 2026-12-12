@@ -50,7 +50,7 @@ implementation
 
 uses
   LazFileUtils,
-  nikrun.rpc.uri,
+  nik.protocol.rpc.uri,
   nik.paths, nik.host, nik.compiler.types,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project;
 

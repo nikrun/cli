@@ -7,8 +7,8 @@ interface
 
 uses
   SysUtils, Classes, fpjson,
-  nikrun.rpc.types, nikrun.rpc.transport,
-  nikrun.mcp.types, nikrun.mcp.server;
+  nik.protocol.rpc.types, nik.protocol.rpc.transport,
+  nik.protocol.rpc.mcp.types, nik.protocol.rpc.mcp.server;
 
 type
   { Wraps TMcpServer and registers Nikrun's read-only and compiler-check MCP tools.

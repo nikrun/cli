@@ -55,7 +55,7 @@ type
 implementation
 
 uses
-  Contnrs, fpjson, nikrun.rpc.transport, nikrun.dap.types, nikrun.dap.codec, nik.fs, nik.paths, nik.testkit,
+  Contnrs, fpjson, nik.protocol.rpc.transport, nik.protocol.rpc.dap.types, nik.protocol.rpc.dap.codec, nik.fs, nik.paths, nik.testkit,
   nik.dap.host, nik.dap.session;
 
 type

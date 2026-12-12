@@ -29,7 +29,7 @@ type
 implementation
 
 uses
-  Classes, Pascaline.Cli.Command, nikrun.rpc.transport, nik.types, nik.fs, nik.paths, nik.cmd.server,
+  Classes, Pascaline.Cli.Command, nik.protocol.rpc.transport, nik.types, nik.fs, nik.paths, nik.cmd.server,
   nik.testkit;
 
 type

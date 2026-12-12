@@ -12,7 +12,7 @@ uses
   DbgIntfBaseTypes, DbgIntfDebuggerBase,
   LazDebuggerIntf, LazDebuggerIntfBaseTypes, LazDebuggerIntfFloatTypes,
   LazDebuggerValueConverter, LazDebuggerTemplate,
-  nikrun.dap.types, nik.types;
+  nik.protocol.rpc.dap.types, nik.types;
 
 type
   TNikWatchKind = (
