@@ -61,11 +61,66 @@ type
     procedure TestLockedAcceptsALockWithoutPinForTheTarget;
   end;
 
+  TSdkFpcCfgTests = class(TTestCase)
+  private
+    FRoot: string;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestMovedSdkGetsItsConfigurationAgain;
+  end;
+
 implementation
 
 uses
   nik.platform, nik.paths, nik.manifest.io, nik.compiler.types, nik.pkg.types, nik.target.manifest,
-  nik.crosstools.manifest, nik.sysroot.manifest, nik.testkit;
+  nik.crosstools.manifest, nik.sysroot.manifest, nik.sdk.config, nik.testkit;
+
+procedure TSdkFpcCfgTests.SetUp;
+begin
+  FRoot := UniqueTempDir('nik-unit-sdk-cfg');
+end;
+
+procedure TSdkFpcCfgTests.TearDown;
+begin
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+procedure TSdkFpcCfgTests.TestMovedSdkGetsItsConfigurationAgain;
+var
+  Manifest: TSdkManifest;
+  OldDir, NewDir, Cfg: string;
+  Sdk: TInstalledSdk;
+begin
+  // NIKRUN_HOME moved or the SDK folder copied elsewhere: fpc.cfg named the unit and binutils paths of the
+  // old place and every build failed with units not found
+  Manifest := Default(TSdkManifest);
+  Manifest.SchemaVersion := SDK_MANIFEST_SCHEMA_VERSION;
+  Manifest.SdkId := 'moved-sdk';
+  Manifest.FpcVersion := '3.3.1';
+  Manifest.HostOs := 'win64';
+  Manifest.HostCpu := 'x86_64';
+  Manifest.HostTriplet := 'x86_64-win64';
+  Manifest.Paths.BinDir := 'bin/x86_64-win64';
+  Manifest.Paths.FpcBinary := 'bin/x86_64-win64/fpc.exe';
+  Manifest.Paths.UnitsDir := 'units/x86_64-win64';
+  Manifest.Paths.RtlSourceDir := 'source/rtl';
+  OldDir := JoinPath(FRoot, 'old-home');
+  NewDir := JoinPath(FRoot, 'new-home');
+  EnsureDirExists(OldDir);
+  WriteSdkManifest(OldDir, Manifest);
+  GenerateFpcCfgForSdk(OldDir, LoadSdkManifest(OldDir));
+  AssertTrue('moved', RenameFile(OldDir, NewDir));
+
+  Sdk := Default(TInstalledSdk);
+  Sdk.InstallPath := NewDir;
+  Sdk.Manifest := LoadSdkManifest(NewDir);
+  Cfg := ReadFileTextUtf8(ResolveSdkFpcCfgPath(Sdk));
+  AssertTrue('the units of the new place: ' + Cfg,
+    Pos(NormalizeForwardSlashes(JoinPath(NewDir, 'units/x86_64-win64')), Cfg) > 0);
+  AssertEquals('nothing of the old place', 0, Pos('old-home', Cfg));
+end;
 
 procedure TUnitCacheLockTests.SetUp;
 begin
@@ -597,4 +652,5 @@ initialization
   RegisterTest(TProjectTargetManifestTests);
   RegisterTest(TOutputPathTests);
   RegisterTest(TSdkPinResolveTests);
+  RegisterTest(TSdkFpcCfgTests);
 end.

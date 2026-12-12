@@ -556,6 +556,13 @@ begin
   end;
 end;
 
+procedure WriteFileIfChanged(const FilePath, Content: string);
+begin
+  if FileExists(FilePath) and (ReadFileTextUtf8(FilePath) = Content) then
+    Exit;
+  WriteFileTextUtf8(FilePath, Content);
+end;
+
 function GenerateFpcCfgForSdk(const ASdkPath: string; const AManifest: TSdkManifest): string;
 var
   Paths: TSdkResolvedPaths;
@@ -612,12 +619,14 @@ begin
     SL.Add(FpcFlagOn(ffFullPaths));
     SL.Add(FpcFlagOff(ffLogo));
 
-    WriteFileTextUtf8(Paths.FpcCfg, SL.Text);
+    // The paths are those of the SDK as it lies now: a moved NIKRUN_HOME or a copied SDK gets them anew.
+    // Unchanged files are not written again, so builds running side by side do not write the same file.
+    WriteFileIfChanged(Paths.FpcCfg, SL.Text);
 
-    // Also populate bin/etc/fpc.cfg so Unix FPC resolves ../etc/fpc.cfg automatically
+    // Also <sdk>/etc/fpc.cfg (beside bin/), which a Unix fpc finds as ../etc/fpc.cfg on its own
     UnixEtcDir := JoinPath(ExtractFileDir(ExcludeTrailingPathDelimiter(Paths.BinDir)), 'etc');
     EnsureDirExists(UnixEtcDir);
-    WriteFileTextUtf8(JoinPath(UnixEtcDir, 'fpc.cfg'), SL.Text);
+    WriteFileIfChanged(JoinPath(UnixEtcDir, 'fpc.cfg'), SL.Text);
 
     Result := Paths.FpcCfg;
   finally

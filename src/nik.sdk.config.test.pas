@@ -28,6 +28,7 @@ type
     procedure TestSdkIndexRejectsUnsafeNames;
     procedure TestRemoteEntryNeedsChecksum;
     procedure TestGeneratedFpcCfgPointsIntoTheSdk;
+    procedure TestUnchangedFpcCfgIsNotWrittenAgain;
   end;
 
 implementation
@@ -194,6 +195,36 @@ begin
   AssertTrue('the configuration names the SDK', Pos('good-id', Cfg) > 0);
   AssertTrue('unit paths point into the SDK: ' + Cfg,
     Pos(NormalizeForwardSlashes(JoinPath(FDir, 'units/x86_64-win64')), Cfg) > 0);
+end;
+
+procedure TSdkIndexAndManifestTests.TestUnchangedFpcCfgIsNotWrittenAgain;
+var
+  Manifest: TSdkManifest;
+  CfgPath: string;
+  Old: LongInt;
+begin
+  // Every build checks the configuration; builds side by side must not all write the same file
+  Manifest := Default(TSdkManifest);
+  Manifest.SchemaVersion := SDK_MANIFEST_SCHEMA_VERSION;
+  Manifest.SdkId := 'good-id';
+  Manifest.FpcVersion := '3.2.2';
+  Manifest.HostOs := 'win64';
+  Manifest.HostCpu := 'x86_64';
+  Manifest.HostTriplet := 'x86_64-win64';
+  Manifest.Paths.BinDir := 'bin/x86_64-win64';
+  Manifest.Paths.FpcBinary := 'bin/x86_64-win64/fpc.exe';
+  Manifest.Paths.UnitsDir := 'units/x86_64-win64';
+  Manifest.Paths.RtlSourceDir := 'source/rtl';
+  WriteSdkManifest(FDir, Manifest);
+  Manifest := LoadSdkManifest(FDir);
+  CfgPath := GenerateFpcCfgForSdk(FDir, Manifest);
+  Old := DateTimeToFileDate(EncodeDate(2020, 1, 1));
+  AssertEquals(0, FileSetDate(CfgPath, Old));
+  GenerateFpcCfgForSdk(FDir, Manifest);
+  AssertEquals('the unchanged file keeps its time', Old, FileAge(CfgPath));
+  WriteFileTextUtf8(CfgPath, '-Fuother');
+  GenerateFpcCfgForSdk(FDir, Manifest);
+  AssertTrue('a changed file is written again', Pos('good-id', ReadFileTextUtf8(CfgPath)) > 0);
 end;
 
 initialization

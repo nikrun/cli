@@ -122,7 +122,7 @@ function BuildCompileSpecFromManifest(const AManifest: TResolvedManifest;
   const TargetCpuOverride: string = ''; const TargetOsOverride: string = '';
   IsCrossBuild: Boolean = False): TCompileSpec;
 
-{ fpc.cfg of a Host SDK, generated into the SDK when it ships none. }
+{ fpc.cfg of a Host SDK, generated into the SDK and kept in line with where the SDK lies. }
 function ResolveSdkFpcCfgPath(const ASdk: TInstalledSdk): string;
 
 { The part of PrepareProjectTarget the language server shares: resolves the manifest for the target triplet,
@@ -577,11 +577,10 @@ begin
   AAutoInstalled := True;
 end;
 
+{ The fpc.cfg of the SDK, brought in line with where the SDK lies now (written only when it changes). }
 function ResolveSdkFpcCfgPath(const ASdk: TInstalledSdk): string;
 begin
-  Result := ResolveSdkPaths(ASdk).FpcCfg;
-  if not FileExists(Result) then
-    Result := GenerateFpcCfgForSdk(ASdk.InstallPath, ASdk.Manifest);
+  Result := GenerateFpcCfgForSdk(ASdk.InstallPath, ASdk.Manifest);
 end;
 
 function HasRemoteCrossSupportForArm64Win64X64(const FpcVersion: string): Boolean;
