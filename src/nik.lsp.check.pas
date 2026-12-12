@@ -56,6 +56,9 @@ type
     OverlayPath: string;
     OrigPath: string;
     ClientUri: string;
+    { The buffer as written into the overlay: the text the compiler reads, while the open document may
+      change meanwhile. }
+    Text: string;
   end;
   TNikOverlayFileEntryArray = array of TNikOverlayFileEntry;
 
@@ -465,6 +468,7 @@ begin
       AEntries[OutCount].OverlayPath := OverlayPath;
       AEntries[OutCount].OrigPath := OrigPath;
       AEntries[OutCount].ClientUri := Doc.Uri;
+      AEntries[OutCount].Text := Doc.Text;
       Inc(OutCount);
     end;
     SetLength(AEntries, OutCount);
@@ -1074,15 +1078,14 @@ function TNikAsyncCompilerCheck.CollectDiagnostics(ADocStore: TLspDocumentStore;
   IncludeCompiledFiles: Boolean): TNikFileDiagnosticsArray;
 var
   Buckets: TNikFileDiagnosticsArray;
-  DiskFiles: TStringList; // Lines of files that are not open, read once per file; owns the lists
+  DiskFiles: TStringList; // Lines of the files as the compiler read them, read once per file; owns the lists
   RawBytes: RawByteString;
-  RawOut, DiagUri, DiagKey, LineStr: string;
+  RawOut, DiagUri, DiagKey, LineStr, OverlayUri: string;
   Parsed: TParsedCompilerOutput;
   I, BucketIdx, Line0, Col1Byte, EndByte1, Col0, EndCol0: Integer;
   D: TCompilerDiagnostic;
   LspD: TLspDiagnostic;
   OpenDoc: TLspDocument;
-  HasLine: Boolean;
 
   function FindOrAddBucket(const ANormKey, AUri: string): Integer;
   var
@@ -1100,9 +1103,8 @@ var
 
   { The URI and key of a file the compiler names (an overlay copy stands for its original), and the open
     document of it, if any. }
-  procedure ResolveFile(const CompilerPath: string; out Uri, Key, RealPath: string; out Doc: TLspDocument);
-  var
-    OverlayClientUri: string;
+  procedure ResolveFile(const CompilerPath: string; out Uri, Key, RealPath, OverlayClientUri: string;
+    out Doc: TLspDocument);
   begin
     RealPath := MapOverlayPathToRealPath(CompilerPath, OverlayClientUri);
     Doc := nil;
@@ -1123,24 +1125,39 @@ var
     Key := DocumentUriKey(Uri);
   end;
 
-  { Line Line0 of a file that is not open, as the compiler read it from disk. }
-  function DiskLine(const Path: string; out Line: string): Boolean;
+  { Line Line0 of a file as the compiler read it: the buffer written into its overlay when the compiler
+    named an overlay copy, the file on disk otherwise. The open document may have changed since. }
+  function CompilerLine(const Path, OverlayClientUri: string; out Line: string): Boolean;
   var
-    Idx: Integer;
+    Idx, K: Integer;
     Lines: TStringList;
+    Key: string;
   begin
     Line := '';
-    Idx := DiskFiles.IndexOf(Path);
+    if OverlayClientUri <> '' then
+      Key := 'overlay:' + OverlayClientUri
+    else
+      Key := Path;
+    Idx := DiskFiles.IndexOf(Key);
     if Idx < 0 then
     begin
       Lines := TStringList.Create;
       try
-        if FileExists(Path) then
+        if OverlayClientUri <> '' then
+        begin
+          for K := 0 to High(FOverlayEntries) do
+            if FOverlayEntries[K].ClientUri = OverlayClientUri then
+            begin
+              Lines.Text := StripUtf8Bom(FOverlayEntries[K].Text);
+              Break;
+            end;
+        end
+        else if FileExists(Path) then
           Lines.Text := StripUtf8Bom(ReadFileTextUtf8(Path));
       except
         Lines.Clear;
       end;
-      Idx := DiskFiles.AddObject(Path, Lines);
+      Idx := DiskFiles.AddObject(Key, Lines);
     end;
     Lines := TStringList(DiskFiles.Objects[Idx]);
     Result := (Line0 >= 0) and (Line0 < Lines.Count);
@@ -1174,7 +1191,7 @@ begin
       if D.FilePath = '' then
         Continue;
 
-      ResolveFile(D.FilePath, DiagUri, DiagKey, RealPath, OpenDoc);
+      ResolveFile(D.FilePath, DiagUri, DiagKey, RealPath, OverlayUri, OpenDoc);
 
       Line0 := D.Line - 1;
       if Line0 < 0 then
@@ -1184,15 +1201,8 @@ begin
       if Col1Byte < 1 then
         Col1Byte := 1;
 
-      // The token at the position, in the text the compiler read: the open buffer or the file on disk
-      if OpenDoc <> nil then
-      begin
-        LineStr := OpenDoc.GetLineText(Line0);
-        HasLine := True;
-      end
-      else
-        HasLine := DiskLine(RealPath, LineStr);
-      if HasLine then
+      // The token at the position, in the text the compiler read
+      if CompilerLine(RealPath, OverlayUri, LineStr) then
       begin
         Col0 := ByteIndexToUtf16Col(LineStr, Col1Byte);
         EndByte1 := ComputeTokenEndByte(LineStr, Col1Byte);
@@ -1231,7 +1241,7 @@ begin
   if IncludeCompiledFiles then
     for I := 0 to High(Parsed.CompiledFiles) do
     begin
-      ResolveFile(Parsed.CompiledFiles[I], DiagUri, DiagKey, RealPath, OpenDoc);
+      ResolveFile(Parsed.CompiledFiles[I], DiagUri, DiagKey, RealPath, OverlayUri, OpenDoc);
       FindOrAddBucket(DiagKey, DiagUri);
     end;
 

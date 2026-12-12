@@ -21,6 +21,8 @@ type
     function ResolveContext: TNikWorkspaceContext;
     function BuildArgs: TStringArray;
     function CheckPrinting(const Output: string): TNikAsyncCompilerCheck;
+    function CheckPrintingWithOverlays(const Output: string;
+      const Entries: TNikOverlayFileEntryArray): TNikAsyncCompilerCheck;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -47,6 +49,7 @@ type
     procedure TestMergeAddsOnlyDiagnosticsNotShownYet;
     procedure TestProjectCheckEmptiesItsUnitDirectoryWhenAsked;
     procedure TestDiagnosticOfAClosedFileCoversTheToken;
+    procedure TestColumnsFollowTheTextTheCompilerRead;
     procedure TestCompiledFilesWithoutDiagnosticsAreListedWhenAsked;
     procedure TestStoreKeepsFilesTheRunDidNotCompile;
     procedure TestStoreDropsChangedAndDeletedFiles;
@@ -660,6 +663,12 @@ end;
 
 { A check whose "compiler" prints Output. }
 function TLspCheckTests.CheckPrinting(const Output: string): TNikAsyncCompilerCheck;
+begin
+  Result := CheckPrintingWithOverlays(Output, nil);
+end;
+
+function TLspCheckTests.CheckPrintingWithOverlays(const Output: string;
+  const Entries: TNikOverlayFileEntryArray): TNikAsyncCompilerCheck;
 var
   OutFile: string;
   Proc: TProcess;
@@ -677,7 +686,7 @@ begin
   Proc.Parameters.Add(OutFile);
   Proc.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
   Proc.Execute;
-  Result := TNikAsyncCompilerCheck.Create(LspProjectCheckOwnerKey, '', '', FProj, nil, Proc);
+  Result := TNikAsyncCompilerCheck.Create(LspProjectCheckOwnerKey, '', '', FProj, Entries, Proc);
   while not Result.PollFinished do
     Sleep(10);
 end;
@@ -751,6 +760,47 @@ begin
   AssertEquals(9, Batches[Idx].Diagnostics[1].Range.EndPos.Character);
   AssertEquals('a line the file does not have: one character', 3, Batches[Idx].Diagnostics[2].Range.StartPos.Character);
   AssertEquals(4, Batches[Idx].Diagnostics[2].Range.EndPos.Character);
+end;
+
+procedure TLspCheckTests.TestColumnsFollowTheTextTheCompilerRead;
+var
+  CompilerCheck: TNikAsyncCompilerCheck;
+  Batches: TNikFileDiagnosticsArray;
+  Entries: TNikOverlayFileEntryArray;
+  Docs: TLspDocumentStore;
+  UnitPath, OverlayPath: string;
+  Idx: Integer;
+begin
+  WriteProjectFile('src/u.pas', 'unit u;' + LineEnding);
+  UnitPath := ProjectPath('src/u.pas');
+  OverlayPath := JoinPath(JoinPath(JoinPath(FRoot, 'overlay'), 'src'), 'u.pas');
+  Entries := nil;
+  SetLength(Entries, 1);
+  Entries[0].RelSlashSuffix := '/overlay/src/u.pas';
+  Entries[0].OverlayPath := OverlayPath;
+  Entries[0].OrigPath := UnitPath;
+  Entries[0].ClientUri := FilePathToUri(UnitPath);
+  // The buffer as the compiler got it through the overlay
+  Entries[0].Text := 'unit u;' + LineEnding + '  count: Integer;' + LineEnding;
+  Docs := TLspDocumentStore.Create;
+  try
+    // Typed while the compiler ran: two characters before the variable
+    Docs.OpenDocument(FilePathToUri(UnitPath), 'objectpascal', 2,
+      'unit u;' + LineEnding + '  '#$C3#$A4#$C3#$A4' count: Integer;' + LineEnding);
+    CompilerCheck := CheckPrintingWithOverlays(
+      OverlayPath + '(2,3) Warning: (5025) Local variable "count" not used' + LineEnding, Entries);
+    try
+      Batches := CompilerCheck.CollectDiagnostics(Docs);
+    finally
+      CompilerCheck.Free;
+    end;
+  finally
+    Docs.Free;
+  end;
+  Idx := FindBatch(Batches, UnitPath);
+  AssertTrue('the diagnostic belongs to the open file', Idx >= 0);
+  AssertEquals(2, Batches[Idx].Diagnostics[0].Range.StartPos.Character);
+  AssertEquals('the token in the text the compiler read', 7, Batches[Idx].Diagnostics[0].Range.EndPos.Character);
 end;
 
 procedure TLspCheckTests.TestCompiledFilesWithoutDiagnosticsAreListedWhenAsked;
