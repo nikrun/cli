@@ -1051,7 +1051,7 @@ end;
 
 function FindManifestFile(const AExplicitPath: string): string;
 var
-  Candidate, CurDir, ParentDir: string;
+  Candidate: string;
 begin
   if Trim(AExplicitPath) <> '' then
   begin
@@ -1068,20 +1068,10 @@ begin
     raise ENikError.CreateFmt('Manifest file not found: %s', [Candidate]);
   end;
 
-  CurDir := ExcludeTrailingPathDelimiter(ExpandFileName(GetCurrentDir));
-  while CurDir <> '' do
-  begin
-    Result := ManifestInDir(CurDir);
-    if Result <> '' then
-      Exit;
-
-    ParentDir := ExcludeTrailingPathDelimiter(ExtractFileDir(CurDir));
-    if (ParentDir = '') or (ParentDir = CurDir) then
-      Break;
-    CurDir := ParentDir;
-  end;
-
-  raise ENikError.Create('No nik.yaml found in the current directory (or any parent directory). Run ''nik init'' to initialize a project.');
+  Result := FindManifestUpwards(GetCurrentDir);
+  if Result = '' then
+    raise ENikError.Create('No nik.yaml found in the current directory or a parent directory below the home ' +
+      'directory. Run ''nik init'' to initialize a project.');
 end;
 
 function ParseManifestText(const AText, AManifestPath, AProjectDir: string): TParsedManifest;
