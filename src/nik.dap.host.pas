@@ -218,6 +218,7 @@ type
     FEntries: TMap;
     FCount: Integer;
     FCountValidity: TDebuggerDataState;
+    FCountIsExact: Boolean;
     FLowestUnknown: Integer;
     FHighestUnknown: Integer;
     FEntriesUpdated: Boolean;
@@ -241,6 +242,9 @@ type
     procedure SetHasAtLeastCountInfo(NewValidity: TDebuggerDataState; MinCount: Integer = -1); override;
     function CountLimited(MaxLimit: Integer): Integer; override;
     property CountValidity: TDebuggerDataState read FCountValidity write FCountValidity;
+    { Whether Count is the depth of the stack: the backend read all frames (SetCountValidity), instead of
+      reporting only that there are at least Count (SetHasAtLeastCountInfo). }
+    property CountIsExact: Boolean read FCountIsExact;
     property EntriesUpdated: Boolean read FEntriesUpdated;
   end;
 
@@ -363,6 +367,8 @@ type
     procedure StopExecution; virtual; abstract;
 
     function QueryThreads(out ActiveThreadId: Integer): TDapThreadArray; virtual; abstract;
+    { The frames StartFrame to StartFrame + Levels - 1 of the stack of ThreadId. TotalCount is the depth of
+      the stack, or -1 when the backend did not reach its end. }
     function QueryCallStack(ThreadId, StartFrame, Levels: Integer;
       out TotalCount: Integer): TNikHostFrameArray; virtual; abstract;
     procedure QueryLocals(ThreadId, FrameIdx: Integer;
@@ -513,6 +519,11 @@ function ExceptionStopsTarget(ExceptionType: TDBGExceptionType; BreakOnRaised, N
 { How many frames from the top of the stack a stackTrace request needs: StartFrame + Levels, at most
   MaxStackFrames. Levels 0 means all frames, as DAP defines it. }
 function StackFramesWanted(StartFrame, Levels: Integer): Integer;
+
+{ The depth of the stack as far as it is known: Count when the backend reached the end of the stack, else
+  -1. It reached the end when the count is exact (not just "at least", CountIsExact) and smaller than the
+  WantCount frames asked for: a backend counts at most the frames it was asked for. }
+function KnownTotalFrames(Count, WantCount: Integer; CountIsExact: Boolean): Integer;
 
 { The exception message as the backend reported it, or '' when it is no message: the LLDB backend
   (macOS) reads it at a fixed offset of the exception object, which does not fit Free Pascal 3.3.1,
@@ -717,6 +728,14 @@ begin
     Result := ''
   else
     Result := Text;
+end;
+
+function KnownTotalFrames(Count, WantCount: Integer; CountIsExact: Boolean): Integer;
+begin
+  if CountIsExact and (Count < WantCount) then
+    Result := Count
+  else
+    Result := -1;
 end;
 
 function StackFramesWanted(StartFrame, Levels: Integer): Integer;
@@ -1617,6 +1636,7 @@ begin
   FEntries.Clear;
   FCount := 0;
   FCountValidity := ddsUnknown;
+  FCountIsExact := False;
   FLowestUnknown := -1;
   FHighestUnknown := -1;
   FEntriesUpdated := False;
@@ -1718,11 +1738,13 @@ end;
 procedure TNikCallStack.SetCountValidity(NewValidity: TDebuggerDataState);
 begin
   FCountValidity := NewValidity;
+  FCountIsExact := NewValidity = ddsValid;
 end;
 
 procedure TNikCallStack.SetHasAtLeastCountInfo(NewValidity: TDebuggerDataState; MinCount: Integer);
 begin
   FCountValidity := NewValidity;
+  FCountIsExact := False;
   if (MinCount >= 0) and (FCount < MinCount) then
     FCount := MinCount;
 end;
@@ -2687,9 +2709,11 @@ var
   StartTick: QWord;
   WantCount, EndIdx, I, OutIdx: Integer;
   Entry: TNikCallStackEntry;
+  EndedAtEmptySlot: Boolean;
 begin
   Result := nil;
   TotalCount := 0;
+  EndedAtEmptySlot := False;
   if (FDbg = nil) or (FDbg.State <> dsPause) then
     Exit;
 
@@ -2723,7 +2747,10 @@ begin
     if EndIdx >= TotalCount then
       EndIdx := TotalCount - 1;
     if EndIdx < StartFrame then
+    begin
+      TotalCount := KnownTotalFrames(TotalCount, WantCount, CS.CountIsExact);
       Exit;
+    end;
 
     SetLength(Result, EndIdx - StartFrame + 1);
     OutIdx := 0;
@@ -2735,6 +2762,7 @@ begin
         // The stack ends here. The LLDB backend (macOS) does not know the depth and reports one frame
         // more than requested, so its count is no total.
         TotalCount := I;
+        EndedAtEmptySlot := True;
         Break;
       end;
       Result[OutIdx].Index := I;
@@ -2748,6 +2776,8 @@ begin
       Inc(OutIdx);
     end;
     SetLength(Result, OutIdx);
+    // The count is the depth only when the backend read all frames, or the stack ended at an empty slot
+    TotalCount := KnownTotalFrames(TotalCount, WantCount, CS.CountIsExact or EndedAtEmptySlot);
   finally
     Dec(FInSyncRequest);
   end;

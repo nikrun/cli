@@ -33,6 +33,7 @@ type
     procedure TearDown; override;
   published
     procedure TestLaunchStopContinueAndExit;
+    procedure TestUnknownStackDepthLeavesOutTotalFrames;
     procedure TestNoDebugReachesTheHost;
     procedure TestTerminateStopsTheProgram;
     procedure TestStepSelectsRequestedThread;
@@ -69,6 +70,8 @@ type
     FSourceFile: string;
   public
     Calls: TStringList;
+    { What QueryCallStack reports as the depth of the stack: 1 by default, -1 for a depth it does not know. }
+    TotalFrames: Integer;
     constructor Create(const SourceFile: string);
     destructor Destroy; override;
     procedure PumpAndDrainEvents(TimeoutMs: Cardinal); override;
@@ -123,6 +126,7 @@ begin
   inherited Create;
   Calls := TStringList.Create;
   FSourceFile := SourceFile;
+  TotalFrames := 1;
 end;
 
 destructor TFakeDebugHost.Destroy;
@@ -234,7 +238,7 @@ end;
 function TFakeDebugHost.QueryCallStack(ThreadId, StartFrame, Levels: Integer;
   out TotalCount: Integer): TNikHostFrameArray;
 begin
-  TotalCount := 1;
+  TotalCount := TotalFrames;
   Result := nil;
   SetLength(Result, 1);
   Result[0] := Default(TNikHostFrameInfo);
@@ -610,6 +614,7 @@ begin
     AssertTrue('the stack comes from the host: ' + Sent.Text, Stack > Stopped);
     AssertTrue(Sent[Stack], Pos('"name" : "MAIN"', Sent[Stack]) > 0);
     AssertTrue(Sent[Stack], Pos('"line" : 7', Sent[Stack]) > 0);
+    AssertTrue('a known depth is reported: ' + Sent[Stack], Pos('"totalFrames" : 1', Sent[Stack]) > 0);
 
     Continued := FindLine(Sent, 'response continue True');
     Exited := FindLine(Sent, 'event exited ');
@@ -617,6 +622,40 @@ begin
     AssertTrue('the program ends after continue: ' + Sent.Text, (Continued >= 0) and (Exited > Continued));
     AssertTrue(Sent[Exited], Pos('"exitCode" : 0', Sent[Exited]) > 0);
     AssertTrue('terminated follows exited', Terminated > Exited);
+  finally
+    Sent.Free;
+    Requests.Free;
+  end;
+end;
+
+procedure TDapSessionFakeHostTests.TestUnknownStackDepthLeavesOutTotalFrames;
+var
+  Requests: TMemoryStream;
+  Host: TFakeDebugHost;
+  Sent: TStringList;
+  Calls: string;
+  Stack: Integer;
+begin
+  // The backend only counted as far as it was asked: no totalFrames, so the client asks on until a request
+  // returns fewer frames (DAP), instead of taking the frames it has for the whole stack
+  Host := TFakeDebugHost.Create(JoinPath(FRoot, 'hello.pas'));
+  Host.TotalFrames := -1;
+  Requests := TMemoryStream.Create;
+  Sent := nil;
+  try
+    WriteRequest(Requests, 1, 'initialize', TJSONObject.Create(['adapterID', 'nik']));
+    WriteRequest(Requests, 2, 'launch', TJSONObject.Create(['program', JoinPath(FRoot, 'hello.exe'), 'cwd', FRoot]));
+    WriteRequest(Requests, 3, 'setBreakpoints', TJSONObject.Create([
+      'source', TJSONObject.Create(['path', JoinPath(FRoot, 'hello.pas')]),
+      'breakpoints', TJSONArray.Create([TJSONObject.Create(['line', 7])])]));
+    WriteRequest(Requests, 4, 'configurationDone');
+    WriteRequest(Requests, 5, 'stackTrace', TJSONObject.Create(['threadId', 1, 'levels', 1]));
+    WriteRequest(Requests, 6, 'disconnect');
+    Sent := RunFakeSession(Host, Requests, Calls);
+    Stack := FindLine(Sent, 'response stackTrace True');
+    AssertTrue('a stack: ' + Sent.Text, Stack >= 0);
+    AssertTrue(Sent[Stack], Pos('"name" : "MAIN"', Sent[Stack]) > 0);
+    AssertEquals('no totalFrames: ' + Sent[Stack], 0, Pos('totalFrames', Sent[Stack]));
   finally
     Sent.Free;
     Requests.Free;

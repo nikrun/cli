@@ -502,7 +502,8 @@ begin
     Tid := FActiveThreadId;
 
   Frames := FHost.QueryCallStack(Tid, Args.StartFrame, Args.Levels, TotalCount);
-  Result.HasTotalFrames := True;
+  // Without a known depth the client asks on until a request returns fewer frames than asked for
+  Result.HasTotalFrames := TotalCount >= 0;
   Result.TotalFrames := TotalCount;
   SetLength(Result.StackFrames, Length(Frames));
 

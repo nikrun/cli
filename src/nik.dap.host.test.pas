@@ -68,6 +68,7 @@ type
   published
     procedure TestZeroLevelsMeansAllFrames;
     procedure TestLevelsCountFromTheStartFrame;
+    procedure TestTotalFramesOnlyWhenTheEndIsKnown;
   end;
 
   TDapHostOutputTests = class(TTestCase)
@@ -564,6 +565,17 @@ begin
   AssertEquals('levels 0 is the whole stack', MaxStackFrames, StackFramesWanted(0, 0));
   AssertEquals('also below a start frame', MaxStackFrames, StackFramesWanted(20, 0));
   AssertEquals('negative levels as well', MaxStackFrames, StackFramesWanted(0, -1));
+end;
+
+procedure TDapHostStackTests.TestTotalFramesOnlyWhenTheEndIsKnown;
+begin
+  // The backend counts at most the frames it was asked for (fpdebug exactly as many, LLDB one more)
+  AssertEquals('fewer frames than asked: the end of the stack', 7, KnownTotalFrames(7, 20, True));
+  AssertEquals('as many as asked: maybe more', -1, KnownTotalFrames(20, 20, True));
+  AssertEquals('one more (LLDB): maybe more', -1, KnownTotalFrames(21, 20, True));
+  AssertEquals('an empty stack', 0, KnownTotalFrames(0, 20, True));
+  // fpdebug reports only "at least" this many when it has not read all frames: no depth
+  AssertEquals('a lower bound is no depth', -1, KnownTotalFrames(7, 20, False));
 end;
 
 procedure TDapHostStackTests.TestLevelsCountFromTheStartFrame;
