@@ -6,7 +6,7 @@ unit nik.target.manifest;
 interface
 
 uses
-  SysUtils, nik.types;
+  SysUtils, nik.types, nik.sdk.remote;
 
 const
   TARGET_MANIFEST_FILENAME       = 'target-manifest.json';

@@ -3,7 +3,7 @@ unit nik.project;
 interface
 
 uses
-  SysUtils, nik.types, nik.platform, nik.sdk.manifest, nik.target.manifest,
+  SysUtils, nik.types, nik.platform, nik.sdk, nik.sdk.local, nik.target.manifest,
   nik.crosstools.manifest, nik.sysroot.manifest, nik.fs, nik.cache, nik.manifest.types,
   nik.compiler.types, nik.compiler.diag, nik.pkg.types;
 
@@ -144,7 +144,7 @@ function CompileProjectTarget(const AOptions: TProjectTargetOptions): TProjectCo
 implementation
 
 uses
-  nik.host, nik.paths, nik.log, nik.sdk.config, nik.sdk.manager, nik.target.manager,
+  nik.host, nik.paths, nik.log, nik.sdk.remote, nik.sdk.local.config, nik.sdk.manager, nik.target.manager,
   nik.crosstools.manager, nik.sysroot.manager, nik.cross,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler, nik.git, nik.pkg.lock, nik.pkg.resolve, nik.gen;
 
@@ -295,7 +295,7 @@ begin
     Slot := csCliTest
   else
     Slot := csCliBuild;
-  EffTarget := Target.WithFallback(SdkHostPlatform(HostSdk));
+  EffTarget := Target.WithFallback(HostSdk.HostPlatform);
   Result := ResolveCacheSlotPathsForTarget(AManifest.ProjectDir, HostSdk.Manifest.SdkId,
     AManifest.ProfileName, EffTarget, IsCrossBuild, Slot).UnitsDir;
 end;
@@ -324,11 +324,11 @@ var
 begin
   Result := Default(TCompileSpec);
 
-  SdkHost := SdkHostPlatform(HostSdk);
+  SdkHost := HostSdk.HostPlatform;
   EffTarget := TargetOverride.WithFallback(SdkHost);
 
-  Result.CompilerBinary := RequireSdkCompilerForTargetCpuArch(HostSdk, EffTarget.CpuArchName);
-  Result.CompilerBinDir := ResolveSdkPaths(HostSdk).BinDir;
+  Result.CompilerBinary := HostSdk.RequireCompilerForTargetCpuArch(EffTarget.CpuArchName);
+  Result.CompilerBinDir := HostSdk.ResolvePaths.BinDir;
 
   Result.FpcCfgPath := AFpcCfgPath;
   Result.Host := SdkHost;
@@ -517,8 +517,8 @@ begin
       raise ENikError.Create(LockedSdkMismatchMessage(Pin, Result, False));
     if not AQuietInstall then
       LogStep('Fetching remote SDK index...');
-    Index := FetchRemoteSdkIndex('');
-    if not TryFindPinnedRemoteSdk(Index, Pin, Entry) then
+    Index := TSdkIndex.Fetch('');
+    if not Index.TryFindPinnedSdk(Pin, Entry) then
       raise ENikError.Create(LockedSdkMismatchMessage(Pin, Result, True));
     if not AQuietInstall then
       LogInfo(Format('Installing the Free Pascal SDK %s that nik.lock pins into %s...',
@@ -564,27 +564,18 @@ function HasRemoteCrossSupportForArm64Win64X64(const FpcVersion: string): Boolea
 var
   Index: TSdkIndex;
   HostEntry: TRemoteSdkEntry;
-  I: Integer;
-  HasCrossCpu: Boolean;
 begin
   Result := False;
   try
-    Index := FetchRemoteSdkIndex('');
+    Index := TSdkIndex.Fetch('');
   except
     Exit(False);
   end;
-  if not TryFindHostSdkInIndex(Index, FpcVersion, PlatformAarch64Win64, HostEntry) then
+  if not Index.TryFindHostSdk(FpcVersion, PlatformAarch64Win64, HostEntry) then
     Exit(False);
-  HasCrossCpu := False;
-  for I := 0 to High(HostEntry.CrossCpus) do
-    if SameText(HostEntry.CrossCpus[I], CpuArchName(caX86_64)) then
-    begin
-      HasCrossCpu := True;
-      Break;
-    end;
-  if not HasCrossCpu then
+  if not HostEntry.SupportsCrossCpu(caX86_64) then
     Exit(False);
-  Result := FindRemoteTargetPack(Index, FpcVersion, PlatformX86_64Win64, HostEntry.GitCommit, False) >= 0;
+  Result := Index.FindTargetPack(FpcVersion, PlatformX86_64Win64, HostEntry.GitCommit, False) >= 0;
 end;
 
 function ResolveTargetManifestWithPins(const AParsed: TParsedManifest; const AOptions: TProjectTargetOptions;
@@ -646,13 +637,13 @@ begin
   if NormTarget = TargetNative then
   begin
     HostSdk := ResolveSdk(Result.FpcSpec, TargetNative, Result.FpcSpecLine);
-    Target := SdkHostPlatform(HostSdk);
+    Target := HostSdk.HostPlatform;
     IsCrossBuild := False;
   end
   else if ReqTarget = MachineTarget then
   begin
     HostSdk := ResolveSdk(Result.FpcSpec, ReqTarget.Triplet, Result.FpcSpecLine);
-    Target := SdkHostPlatform(HostSdk);
+    Target := HostSdk.HostPlatform;
     IsCrossBuild := False;
   end
   else if (MachineTarget = PlatformAarch64Win64) and (ReqTarget = PlatformX86_64Win64) then
@@ -661,7 +652,7 @@ begin
     // fall back to emulated x86_64-win64 Host SDK for older FPC versions (e.g. 3.2.x) or when offline with x64 SDK.
     InstalledSdks := ListInstalledSdks;
     HasNativeArmWithCross := TryFindInstalledSdkBuild(InstalledSdks, Result.FpcSpec, PlatformAarch64Win64, '', DummyArmSdk) and
-      FindSdkCrossCompiler(DummyArmSdk, CpuArchName(caX86_64), DummyPath);
+      DummyArmSdk.FindCrossCompiler(CpuArchName(caX86_64), DummyPath);
     HasEmulatedX64 := TryFindInstalledSdkBuild(InstalledSdks, Result.FpcSpec, PlatformX86_64Win64, '', DummyArmSdk);
     InstalledPacks := ListInstalledTargetPacks;
     HasX64TargetPackLocal := TryFindInstalledTargetPack(InstalledPacks, Result.FpcSpec, PlatformX86_64Win64, '', DummyPack);
@@ -675,7 +666,7 @@ begin
     else if HasEmulatedX64 then
     begin
       HostSdk := ResolveSdk(Result.FpcSpec, PlatformX86_64Win64.Triplet, Result.FpcSpecLine);
-      Target := SdkHostPlatform(HostSdk);
+      Target := HostSdk.HostPlatform;
       IsCrossBuild := False;
     end
     else if AOptions.AutoInstallSdk and (not AOptions.Offline) and
@@ -688,7 +679,7 @@ begin
     else
     begin
       HostSdk := ResolveSdk(Result.FpcSpec, PlatformX86_64Win64.Triplet, Result.FpcSpecLine);
-      Target := SdkHostPlatform(HostSdk);
+      Target := HostSdk.HostPlatform;
       IsCrossBuild := False;
     end;
   end
@@ -770,7 +761,7 @@ begin
   Warning := '';
   Pin := SdkPinOfInstalled(HostSdk);
   Result := IsPinnableSdk(Pin);
-  if not FindSdkPin(Pins, Pin.FpcVersion, SdkHostPlatform(HostSdk), Old) then
+  if not FindSdkPin(Pins, Pin.FpcVersion, HostSdk.HostPlatform, Old) then
     Exit;
   if SameText(Old.GitCommit, Pin.GitCommit) then
   begin
@@ -834,17 +825,17 @@ begin
   if Result.IsCrossBuild then
   begin
     // Fail fast if Host SDK lacks the companion cross-compiler before fetching Target Pack
-    RequireSdkCompilerForTargetCpuArch(Result.HostSdk, Result.Target.CpuArchName);
+    Result.HostSdk.RequireCompilerForTargetCpuArch(Result.Target.CpuArchName);
     Result.TargetPack := ResolveOrInstallTargetPackForHostSdk(
       Result.HostSdk, Result.Target, AOptions.AutoInstallSdk, AOptions.Offline,
       AOptions.QuietSdkInstall, AOptions.Locked, Result.TargetPackAutoInstalled, TargetPackWarn);
     Result.HasTargetPack := True;
 
-    CrossMode := ClassifyCrossBuild(SdkHostPlatform(Result.HostSdk), Result.Target);
+    CrossMode := ClassifyCrossBuild(Result.HostSdk.HostPlatform, Result.Target);
     if CrossMode = cbmCrossLinuxBinutils then
     begin
       Result.CrossTools := ResolveOrInstallCrossToolsForHost(
-        SdkHostPlatform(Result.HostSdk), osLinux, Result.Target, AOptions.AutoInstallSdk,
+        Result.HostSdk.HostPlatform, osLinux, Result.Target, AOptions.AutoInstallSdk,
         AOptions.Offline, AOptions.QuietSdkInstall, Result.CrossToolsAutoInstalled);
       Result.HasCrossTools := True;
 

@@ -7,7 +7,7 @@ unit nik.sdk.manager.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.sdk.manifest;
+  SysUtils, fpcunit, testregistry, nik.types, nik.sdk, nik.sdk.remote, nik.sdk.local.manifest, nik.sdk.local;
 
 type
   TSdkSelectionTests = class(TTestCase)
@@ -16,8 +16,6 @@ type
     function Installed(const SdkId, Version, Triplet, Commit: string): TInstalledSdk;
   published
     procedure TestTargetTripletFilter;
-    procedure TestIndexUrlOverride;
-    procedure TestLocalIndexUrls;
     procedure TestResolveRemoteSpecForHostAndTarget;
     procedure TestResolveRemoteSpecFallsBackToX64OnWindowsArm;
     procedure TestResolveRemoteSpecPicksTheNewestBuild;
@@ -66,8 +64,7 @@ implementation
 
 uses
   {$IFDEF WINDOWS}Windows,{$ENDIF}
-  Zipper, nik.host, nik.platform, nik.paths, nik.fs, nik.sha256, nik.sdk.config, nik.sdk.manager,
-  nik.testkit;
+  Zipper, nik.host, nik.platform, nik.paths, nik.fs, nik.sha256, nik.sdk.manager, nik.testkit;
 
 {$IFDEF WINDOWS}
 procedure SetIndexUrlEnv(const Value: string);
@@ -132,38 +129,6 @@ begin
   AssertEquals('x86_64-linux', BuildTargetTripletFilter(' Linux ', 'X86_64'));
   AssertEquals('missing CPU is the host CPU', GetHostCpu + '-darwin', BuildTargetTripletFilter('darwin', ''));
   AssertEquals('missing OS is the host OS', 'aarch64-' + GetHostOs, BuildTargetTripletFilter('', 'aarch64'));
-end;
-
-procedure TSdkSelectionTests.TestIndexUrlOverride;
-{$IFDEF WINDOWS}
-var
-  Saved: string;
-{$ENDIF}
-begin
-  AssertEquals('an override wins and is trimmed', 'file:///c:/mirror/index.json',
-    GetEffectiveSdkIndexUrl('  file:///c:/mirror/index.json '));
-  {$IFDEF WINDOWS}
-  Saved := SysUtils.GetEnvironmentVariable(ENV_SDK_INDEX_URL);
-  try
-    SetIndexUrlEnv(' https://mirror.example/index.json ');
-    AssertEquals('NIKRUN_SDK_INDEX_URL without override', 'https://mirror.example/index.json', GetEffectiveSdkIndexUrl(''));
-    AssertEquals('an override wins over the variable', 'C:\x.json', GetEffectiveSdkIndexUrl('C:\x.json'));
-    SetIndexUrlEnv('');
-    AssertEquals('default index', DEFAULT_SDK_INDEX_URL, GetEffectiveSdkIndexUrl('   '));
-  finally
-    SetIndexUrlEnv(Saved);
-  end;
-  {$ENDIF}
-end;
-
-procedure TSdkSelectionTests.TestLocalIndexUrls;
-begin
-  AssertFalse('empty', IsLocalSdkIndexUrl('  '));
-  AssertFalse(IsLocalSdkIndexUrl(DEFAULT_SDK_INDEX_URL));
-  AssertFalse('case is ignored', IsLocalSdkIndexUrl('HTTP://mirror/index.json'));
-  AssertTrue(IsLocalSdkIndexUrl('file:///srv/index.json'));
-  AssertTrue(IsLocalSdkIndexUrl('C:\mirror\index.json'));
-  AssertTrue(IsLocalSdkIndexUrl('./index.json'));
 end;
 
 procedure TSdkSelectionTests.TestResolveRemoteSpecForHostAndTarget;
@@ -238,6 +203,7 @@ begin
     ResolveRemoteSdkSpec(Index, '3.2.2', 'win64', 'aarch64', False, Used).SdkId);
   AssertTrue(Used);
 end;
+
 procedure TSdkSelectionTests.TestResolveRemoteSpecErrors;
 
   function ErrorFor(const Version: string): string;
@@ -459,7 +425,7 @@ begin
   Manifest.Paths.BinDir := 'bin';
   Manifest.Paths.FpcBinary := CompilerRelPath;
   Manifest.Paths.UnitsDir := 'units';
-  WriteSdkManifest(Dir, Manifest);
+  Manifest.WriteTo(Dir);
   WriteFileTextUtf8(JoinPath(Dir, NormalizeNativeSeparators(CompilerRelPath)), 'not a compiler');
 end;
 
@@ -480,7 +446,7 @@ begin
   Zip := TZipper.Create;
   try
     Zip.FileName := Result;
-    Zip.Entries.AddFileEntry(SdkManifestPath(Src), SdkId + '/' + SDK_MANIFEST_FILENAME);
+    Zip.Entries.AddFileEntry(TSdkManifest.ManifestPath(Src), SdkId + '/' + SDK_MANIFEST_FILENAME);
     Zip.Entries.AddFileEntry(JoinPath(Src, NormalizeNativeSeparators(CompilerRelPath)), SdkId + '/' + CompilerRelPath);
     Zip.ZipAllFiles;
   finally
@@ -556,7 +522,7 @@ begin
   InstallFake('z-322', '3.2.2', 'linux', 'x86_64', 'cccc', '2025-01-01T00:00:00Z');
   InstallFake('.staging-1-2', '3.3.1', GetHostOs, GetHostCpu, 'dddd', '2026-12-01T00:00:00Z');
   EnsureDirExists(JoinPath(GetNikrunSdksDir, 'no-manifest'));
-  WriteFileTextUtf8(SdkManifestPath(JoinPath(GetNikrunSdksDir, 'broken')), '{ broken');
+  WriteFileTextUtf8(TSdkManifest.ManifestPath(JoinPath(GetNikrunSdksDir, 'broken')), '{ broken');
   WriteFileTextUtf8(JoinPath(GetNikrunSdksDir, 'stray-file.zip'), 'x');
 
   List := ListInstalledSdks;
@@ -681,7 +647,7 @@ begin
   WriteFileTextUtf8(Zip + '.sha256', UpperCase(Sha256FileHex(Zip)) + ' *' + ExtractFileName(Zip) + LineEnding);
   Sdk := InstallSdk(Zip, '', '', '', False, False, False, True);
   AssertEquals('zip-331', Sdk.Manifest.SdkId);
-  AssertTrue(HasSdkManifest(Sdk.InstallPath));
+  AssertTrue(TSdkManifest.ExistsIn(Sdk.InstallPath));
   AssertEquals('no staging directory is left', 1, Length(ListInstalledSdks));
 end;
 
@@ -835,7 +801,7 @@ begin
   Saved := SysUtils.GetEnvironmentVariable(ENV_SDK_INDEX_URL);
   SetIndexUrlEnv(FileUrl(IndexPath));
   try
-    AssertTrue('a local index is read directly', TryLoadCachedSdkIndex(Index, Refresh));
+    AssertTrue('a local index is read directly', TSdkIndex.TryLoadCached(Index, Refresh));
     AssertFalse('a local index never needs a refresh', Refresh);
     AssertEquals(1, Length(Index.Sdks));
     AssertEquals('idx-331', Index.Sdks[0].SdkId);
@@ -859,19 +825,19 @@ begin
   Saved := SysUtils.GetEnvironmentVariable(ENV_SDK_INDEX_URL);
   SetIndexUrlEnv('https://mirror.invalid/index.json');
   try
-    AssertFalse('no cached copy yet', TryLoadCachedSdkIndex(Index, Refresh));
+    AssertFalse('no cached copy yet', TSdkIndex.TryLoadCached(Index, Refresh));
     AssertTrue('a remote index without a copy needs a refresh', Refresh);
 
     WriteFileTextUtf8(GetNikrunSdkIndexCacheFile, '{"schemaVersion":1,"sdks":[]}');
-    AssertTrue(TryLoadCachedSdkIndex(Index, Refresh));
+    AssertTrue(TSdkIndex.TryLoadCached(Index, Refresh));
     AssertFalse('a fresh copy is used as it is', Refresh);
 
     FileSetDate(GetNikrunSdkIndexCacheFile, DateTimeToFileDate(Now - 2 / 24));
-    AssertTrue(TryLoadCachedSdkIndex(Index, Refresh));
+    AssertTrue(TSdkIndex.TryLoadCached(Index, Refresh));
     AssertTrue('a copy older than an hour is refreshed in the background', Refresh);
 
     WriteFileTextUtf8(GetNikrunSdkIndexCacheFile, 'not json');
-    AssertFalse('a broken copy is not used', TryLoadCachedSdkIndex(Index, Refresh));
+    AssertFalse('a broken copy is not used', TSdkIndex.TryLoadCached(Index, Refresh));
     AssertTrue(Refresh);
   finally
     SetIndexUrlEnv(Saved);

@@ -5,7 +5,8 @@ unit nik.project.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.sdk.manifest, nik.fs, nik.manifest.types, nik.project;
+  SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.sdk, nik.sdk.local.manifest, nik.sdk.local,
+  nik.fs, nik.manifest.types, nik.project;
 
 type
   TUnitCacheLockTests = class(TTestCase)
@@ -73,7 +74,7 @@ implementation
 
 uses
   nik.host, nik.paths, nik.manifest.io, nik.compiler.types, nik.pkg.types, nik.target.manifest,
-  nik.crosstools.manifest, nik.sysroot.manifest, nik.sdk.config, nik.testkit;
+  nik.crosstools.manifest, nik.sysroot.manifest, nik.sdk.local.config, nik.testkit;
 
 procedure TSdkFpcCfgTests.SetUp;
 begin
@@ -107,13 +108,13 @@ begin
   OldDir := JoinPath(FRoot, 'old-home');
   NewDir := JoinPath(FRoot, 'new-home');
   EnsureDirExists(OldDir);
-  WriteSdkManifest(OldDir, Manifest);
-  GenerateFpcCfgForSdk(OldDir, LoadSdkManifest(OldDir));
+  Manifest.WriteTo(OldDir);
+  GenerateFpcCfgForSdk(OldDir, TSdkManifest.LoadFrom(OldDir));
   AssertTrue('moved', RenameFile(OldDir, NewDir));
 
   Sdk := Default(TInstalledSdk);
   Sdk.InstallPath := NewDir;
-  Sdk.Manifest := LoadSdkManifest(NewDir);
+  Sdk.Manifest := TSdkManifest.LoadFrom(NewDir);
   Cfg := ReadFileTextUtf8(ResolveSdkFpcCfgPath(Sdk));
   AssertTrue('the units of the new place: ' + Cfg,
     Pos(NormalizeForwardSlashes(JoinPath(NewDir, 'units/x86_64-win64')), Cfg) > 0);
@@ -292,7 +293,7 @@ begin
   SetLength(SdkManifest.Paths.CrossCompilers, 1);
   SdkManifest.Paths.CrossCompilers[0].TargetCpuArch := OtherCpu;
   SdkManifest.Paths.CrossCompilers[0].BinaryPath := CrossBinRel;
-  WriteSdkManifest(CrossSdkDir, SdkManifest);
+  SdkManifest.WriteTo(CrossSdkDir);
   WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.FpcBinary)), 'fpc');
   WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.PpcBinary)), 'ppc');
   WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(CrossBinRel)), 'ppcross');
@@ -425,7 +426,7 @@ begin
       SdkManifest.Paths.CrossCompilers[0].BinaryPath := 'bin/ppcrossa64';
     end;
   end;
-  WriteSdkManifest(CrossSdkDir, SdkManifest);
+  SdkManifest.WriteTo(CrossSdkDir);
   WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.FpcBinary)), 'fpc');
   WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.PpcBinary)), 'ppc');
   WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.CrossCompilers[0].BinaryPath)), 'ppcross');

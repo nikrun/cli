@@ -7,7 +7,7 @@ unit nik.gen;
 interface
 
 uses
-  SysUtils, nik.types, nik.platform, nik.sdk.manifest, nik.manifest.types;
+  SysUtils, nik.types, nik.platform, nik.sdk.local, nik.manifest.types;
 
 type
   { Compiles the .rc/.res inputs into AOutputRes; the default runs the SDK's fpcres. Tests inject a stub. }
@@ -230,7 +230,7 @@ end;
 
 function FpcresPath(const ASdk: TInstalledSdk): string;
 begin
-  Result := JoinPath(ResolveSdkPaths(ASdk).BinDir,
+  Result := JoinPath(ASdk.ResolvePaths.BinDir,
     {$IFDEF WINDOWS}'fpcres.exe'{$ELSE}'fpcres'{$ENDIF});
   if not FileExists(Result) then
     raise ENikError.CreateFmt('SDK ''%s'' does not contain fpcres (%s), which is needed to build the ''windows'' resource.',
@@ -471,7 +471,7 @@ begin
   if not ArtifactKindOf(AManifest.Kind).ProducesBinary then
     Exit;
 
-  EffTarget := Target.WithFallback(SdkHostPlatform(HostSdk));
+  EffTarget := Target.WithFallback(HostSdk.HostPlatform);
   if EffTarget.IsKnown then
     EffTriplet := EffTarget.Triplet
   else
@@ -509,7 +509,7 @@ end;
 function GenerateProjectFiles(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
   const AGenDir: string; ACompile: TWinResCompileProc): TGeneratedFiles;
 begin
-  Result := GenerateCore(AManifest, ASdk, SdkHostPlatform(ASdk), AGenDir, True, ACompile);
+  Result := GenerateCore(AManifest, ASdk, ASdk.HostPlatform, AGenDir, True, ACompile);
 end;
 
 function GenerateProjectFiles(const Manifest: TResolvedManifest; const HostSdk: TInstalledSdk;
@@ -532,7 +532,7 @@ end;
 function GenerateNikManifestUnit(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
   const AGenDir: string): TGeneratedFiles;
 begin
-  Result := GenerateCore(AManifest, ASdk, SdkHostPlatform(ASdk), AGenDir, False, nil);
+  Result := GenerateCore(AManifest, ASdk, ASdk.HostPlatform, AGenDir, False, nil);
 end;
 
 function GenerateNikManifestUnit(const Manifest: TResolvedManifest; const HostSdk: TInstalledSdk;

@@ -7,7 +7,7 @@ unit nik.test.runner;
 interface
 
 uses
-  SysUtils, nik.types, nik.sdk.manifest, nik.test.discovery, nik.gen;
+  SysUtils, nik.types, nik.sdk.local, nik.test.discovery, nik.gen;
 
 type
   TGeneratedRunner = record
@@ -157,7 +157,7 @@ end;
 function GenerateTestRunnerResource(const HostSdk: TInstalledSdk; const RunnerDir: string;
   Compile: TWinResCompileProc): Boolean;
 begin
-  Result := SdkHostPlatform(HostSdk).IsWindows;
+  Result := HostSdk.HostPlatform.IsWindows;
   if Result then
     GenerateManifestResource(HostSdk, RunnerDir, RUNNER_RESOURCE_BASE, Compile);
 end;

@@ -5,7 +5,8 @@ unit nik.target.manager.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.sdk.manifest, nik.target.manifest, nik.target.manager;
+  SysUtils, fpcunit, testregistry, nik.types, nik.sdk.local.manifest, nik.sdk.local, nik.target.manifest,
+  nik.target.manager;
 
 type
   TTargetManagerTests = class(TTestCase)

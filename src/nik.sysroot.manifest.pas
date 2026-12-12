@@ -6,7 +6,7 @@ unit nik.sysroot.manifest;
 interface
 
 uses
-  SysUtils, nik.types;
+  SysUtils, nik.types, nik.sdk.remote;
 
 const
   SYSROOT_MANIFEST_FILENAME       = 'sysroot-manifest.json';

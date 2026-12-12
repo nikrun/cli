@@ -161,7 +161,7 @@ implementation
 
 uses
   Classes, Contnrs, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
-  nik.types, nik.sdk.manifest, nik.paths, nik.fs, nik.host, nik.cross, nik.manifest.types, nik.manifest.kind,
+  nik.types, nik.sdk, nik.sdk.local, nik.paths, nik.fs, nik.host, nik.cross, nik.manifest.types, nik.manifest.kind,
   nik.manifest.io, nik.manifest.resolve, nik.pkg.types, nik.pkg.lock, nik.pkg.resolve,
   nik.project, nik.sdk.manager, nik.test.discovery, nik.lsp.check, nik.lsp.index, nik.protocol.rpc.lsp.uri;
 
@@ -916,7 +916,7 @@ begin
     if Env.Context.HostSdk.InstallPath <> '' then
     begin
       Env.SdkInstallPath := Env.Context.HostSdk.InstallPath;
-      Env.SdkPaths := ResolveSdkPaths(Env.Context.HostSdk);
+      Env.SdkPaths := Env.Context.HostSdk.ResolvePaths;
       if Env.Context.Target.Os <> osUnknown then
         Env.TargetOs := Env.Context.Target.OsName
       else if Env.Context.HostSdk.Manifest.HostOs <> '' then
@@ -933,7 +933,7 @@ begin
        TryResolveInstalledSdkOffline(Parsed.ProjectDir, Resolved, Env.Context.HostSdk) then
     begin
       Env.SdkInstallPath := Env.Context.HostSdk.InstallPath;
-      Env.SdkPaths := ResolveSdkPaths(Env.Context.HostSdk);
+      Env.SdkPaths := Env.Context.HostSdk.ResolvePaths;
       if (Env.Context.Target.Os = osUnknown) and (Env.Context.HostSdk.Manifest.HostOs <> '') then
         Env.TargetOs := Env.Context.HostSdk.Manifest.HostOs;
       if (Env.Context.Target.CpuArch = caUnknown) and (Env.Context.HostSdk.Manifest.HostCpuArch <> '') then
@@ -972,7 +972,7 @@ begin
     if SelectStandaloneSdk(StandaloneSdk) then
     begin
       Env.SdkInstallPath := StandaloneSdk.InstallPath;
-      Env.SdkPaths := ResolveSdkPaths(StandaloneSdk);
+      Env.SdkPaths := StandaloneSdk.ResolvePaths;
       if StandaloneSdk.Manifest.HostOs <> '' then
         Env.TargetOs := StandaloneSdk.Manifest.HostOs;
       if StandaloneSdk.Manifest.HostCpuArch <> '' then

@@ -24,7 +24,7 @@ implementation
 
 uses
   nik.types, nik.host, nik.platform, nik.paths, nik.fs, nik.archive,
-  nik.sdk.manifest, nik.sdk.config, nik.sdk.manager, nik.pkg.types, nik.pkg.lock, nik.fetch.cache, nik.manifest.types,
+  nik.sdk, nik.sdk.remote, nik.sdk.local, nik.sdk.manager, nik.pkg.types, nik.pkg.lock, nik.fetch.cache, nik.manifest.types,
   nik.manifest.schema, nik.manifest.kind;
 
 type
@@ -956,7 +956,7 @@ begin
   Result := nil;
 
   InstalledList := ListInstalledSdks;
-  HasRemote := TryLoadCachedSdkIndex(RemoteIdx, DummyNeedsRefresh);
+  HasRemote := TSdkIndex.TryLoadCached(RemoteIdx, DummyNeedsRefresh);
 
   // 1. Installed SDKs matching host platform
   for I := 0 to High(InstalledList) do

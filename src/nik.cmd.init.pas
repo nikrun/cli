@@ -93,7 +93,7 @@ uses
   nik.fs,
   nik.term,
   nik.cli,
-  nik.sdk.config,
+  nik.sdk,
   nik.sdk.manager,
   nik.manifest.io,
   nik.manifest.kind,

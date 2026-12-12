@@ -3,7 +3,7 @@ unit nik.crosstools.manifest.test;
 interface
 
 uses
-  fpcunit, testregistry, SysUtils, nik.types, nik.platform, nik.crosstools.manifest;
+  fpcunit, testregistry, SysUtils, nik.types, nik.platform, nik.sdk.remote, nik.crosstools.manifest;
 
 type
   TCrossToolsManifestTests = class(TTestCase)

@@ -15,7 +15,7 @@ function ParseTemplateText(const AText, ATemplatePath: string): TParsedTemplate;
 implementation
 
 uses
-  nik.types, nik.paths, nik.fs, nik.yaml, nik.platform, nik.sdk.config, nik.semver, nik.pkg.spec,
+  nik.types, nik.paths, nik.fs, nik.yaml, nik.platform, nik.sdk, nik.semver, nik.pkg.spec,
   nik.manifest.schema, nik.manifest.kind, nik.fpc.catalog;
 
 type

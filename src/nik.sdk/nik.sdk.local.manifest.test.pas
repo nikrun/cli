@@ -1,15 +1,15 @@
-unit nik.sdk.manifest.test;
+unit nik.sdk.local.manifest.test;
 
-{ fpcunit tests for nik.sdk.manifest: parsing, validation, serialization, path resolution, health checks
-  and matching an archive manifest against an SDK index entry. }
+{ fpcunit tests for nik.sdk.local.manifest: parsing, validation, serialization and matching an
+  archive manifest against an SDK index entry. }
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.sdk.manifest;
+  SysUtils, fpcunit, testregistry, nik.types, nik.sdk.remote, nik.sdk.local.manifest;
 
 type
-  TSdkManifestTests = class(TTestCase)
+  TSdkLocalManifestTests = class(TTestCase)
   private
     FDir: string;
     function MatchingManifest(const Entry: TRemoteSdkEntry): TSdkManifest;
@@ -24,12 +24,9 @@ type
     procedure TestArchiveForAnotherSdkIsRejected;
     procedure TestSdkManifestRejectsEscapingPaths;
     procedure TestTryLoadSdkManifest;
-    procedure TestSdkManifestPathAndHasSdkManifest;
+    procedure TestSdkManifestPathAndExistsIn;
     procedure TestParseSdkManifestJsonFullSchemaAndBom;
     procedure TestWriteAndLoadSdkManifestRoundTrip;
-    procedure TestResolveSdkPathsAndHealth;
-    procedure TestResolveSdkPathsLeavesUndeclaredPathsEmpty;
-    procedure TestRequireSdkPpcBinary;
   end;
 
 implementation
@@ -55,7 +52,7 @@ begin
   TAssert.AssertTrue(Context + ': message "' + Msg + '" should contain "' + Part + '"', Pos(Part, Msg) > 0);
 end;
 
-function TSdkManifestTests.MatchingManifest(const Entry: TRemoteSdkEntry): TSdkManifest;
+function TSdkLocalManifestTests.MatchingManifest(const Entry: TRemoteSdkEntry): TSdkManifest;
 begin
   Result := Default(TSdkManifest);
   Result.SdkId := Entry.SdkId;
@@ -66,11 +63,11 @@ begin
   Result.HostTriplet := Entry.HostTriplet;
 end;
 
-procedure TSdkManifestTests.AssertMismatch(const Manifest: TSdkManifest; const Entry: TRemoteSdkEntry;
+procedure TSdkLocalManifestTests.AssertMismatch(const Manifest: TSdkManifest; const Entry: TRemoteSdkEntry;
   const Field: string);
 begin
   try
-    CheckSdkManifestMatchesEntry(Manifest, Entry);
+    Manifest.CheckMatchesEntry(Entry);
     Fail('an archive with another ' + Field + ' must be rejected');
   except
     on E: ENikError do
@@ -81,51 +78,51 @@ begin
   end;
 end;
 
-procedure TSdkManifestTests.WriteRawManifest(const SdkId, BinDir, FpcBinary: string);
+procedure TSdkLocalManifestTests.WriteRawManifest(const SdkId, BinDir, FpcBinary: string);
 begin
-  WriteFileTextUtf8(SdkManifestPath(FDir),
+  WriteFileTextUtf8(TSdkManifest.ManifestPath(FDir),
     '{"schemaVersion":1,"id":"' + SdkId + '","fpc":{"version":"3.2.2"},' +
     '"host":{"os":"win64","cpu":"x86_64","triplet":"x86_64-win64"},' +
     '"paths":{"bin":"' + BinDir + '","fpc":"' + FpcBinary + '",' +
     '"units":"units/x86_64-win64","rtlSource":"source/rtl"}}');
 end;
 
-function TSdkManifestTests.LoadManifestError: string;
+function TSdkLocalManifestTests.LoadManifestError: string;
 begin
   Result := '';
   try
-    LoadSdkManifest(FDir);
+    TSdkManifest.LoadFrom(FDir);
   except
     on E: ENikError do
       Result := E.Message;
   end;
 end;
 
-procedure TSdkManifestTests.SetUp;
+procedure TSdkLocalManifestTests.SetUp;
 begin
   FDir := UniqueTempDir('nik-unit-sdk-manifest');
   EnsureDirExists(FDir);
 end;
 
-procedure TSdkManifestTests.TearDown;
+procedure TSdkLocalManifestTests.TearDown;
 begin
   DeleteDirectoryRecursive(FDir);
 end;
 
-procedure TSdkManifestTests.TestArchiveMatchingItsIndexEntryPasses;
+procedure TSdkLocalManifestTests.TestArchiveMatchingItsIndexEntryPasses;
 var
   Entry: TRemoteSdkEntry;
   Manifest: TSdkManifest;
 begin
   Entry := SampleEntry;
-  CheckSdkManifestMatchesEntry(MatchingManifest(Entry), Entry);
+  MatchingManifest(Entry).CheckMatchesEntry(Entry);
   // An SDK built without Git information (legacy manifest) is not compared by commit.
   Manifest := MatchingManifest(Entry);
   Manifest.GitCommit := '';
-  CheckSdkManifestMatchesEntry(Manifest, Entry);
+  Manifest.CheckMatchesEntry(Entry);
 end;
 
-procedure TSdkManifestTests.TestArchiveForAnotherSdkIsRejected;
+procedure TSdkLocalManifestTests.TestArchiveForAnotherSdkIsRejected;
 var
   Entry: TRemoteSdkEntry;
   Manifest: TSdkManifest;
@@ -149,10 +146,10 @@ begin
   AssertMismatch(Manifest, Entry, 'git.commit');
 end;
 
-procedure TSdkManifestTests.TestSdkManifestRejectsEscapingPaths;
+procedure TSdkLocalManifestTests.TestSdkManifestRejectsEscapingPaths;
 begin
   WriteRawManifest('nikrun-fpc-sdk-3.2.2-x86_64-win64', 'bin/x86_64-win64', 'bin/x86_64-win64/fpc.exe');
-  AssertEquals('valid manifest loads', 'nikrun-fpc-sdk-3.2.2-x86_64-win64', LoadSdkManifest(FDir).SdkId);
+  AssertEquals('valid manifest loads', 'nikrun-fpc-sdk-3.2.2-x86_64-win64', TSdkManifest.LoadFrom(FDir).SdkId);
 
   WriteRawManifest('..', 'bin/x86_64-win64', 'bin/x86_64-win64/fpc.exe');
   AssertMessageContains('id ..', 'Invalid id', LoadManifestError);
@@ -164,29 +161,29 @@ begin
   AssertMessageContains('rooted fpc', 'paths.fpc', LoadManifestError);
 end;
 
-procedure TSdkManifestTests.TestTryLoadSdkManifest;
+procedure TSdkLocalManifestTests.TestTryLoadSdkManifest;
 var
   Manifest: TSdkManifest;
 begin
-  AssertFalse('no manifest file', TryLoadSdkManifest(FDir, Manifest));
-  WriteFileTextUtf8(SdkManifestPath(FDir), '{ not json');
-  AssertFalse('broken manifest', TryLoadSdkManifest(FDir, Manifest));
+  AssertFalse('no manifest file', TSdkManifest.TryLoadFrom(FDir, Manifest));
+  WriteFileTextUtf8(TSdkManifest.ManifestPath(FDir), '{ not json');
+  AssertFalse('broken manifest', TSdkManifest.TryLoadFrom(FDir, Manifest));
   AssertEquals('a failed load leaves an empty manifest', '', Manifest.SdkId);
   WriteRawManifest('good-id', 'bin/x86_64-win64', 'bin/x86_64-win64/fpc.exe');
-  AssertTrue('valid manifest', TryLoadSdkManifest(FDir, Manifest));
+  AssertTrue('valid manifest', TSdkManifest.TryLoadFrom(FDir, Manifest));
   AssertEquals('good-id', Manifest.SdkId);
   AssertEquals('x86_64-win64', Manifest.HostTriplet);
 end;
 
-procedure TSdkManifestTests.TestSdkManifestPathAndHasSdkManifest;
+procedure TSdkLocalManifestTests.TestSdkManifestPathAndExistsIn;
 begin
-  AssertEquals(JoinPath(FDir, SDK_MANIFEST_FILENAME), SdkManifestPath(FDir));
-  AssertFalse('empty dir has no manifest', HasSdkManifest(FDir));
+  AssertEquals(JoinPath(FDir, SDK_MANIFEST_FILENAME), TSdkManifest.ManifestPath(FDir));
+  AssertFalse('empty dir has no manifest', TSdkManifest.ExistsIn(FDir));
   WriteRawManifest('good-id', 'bin', 'bin/fpc');
-  AssertTrue('written manifest is detected', HasSdkManifest(FDir));
+  AssertTrue('written manifest is detected', TSdkManifest.ExistsIn(FDir));
 end;
 
-procedure TSdkManifestTests.TestParseSdkManifestJsonFullSchemaAndBom;
+procedure TSdkLocalManifestTests.TestParseSdkManifestJsonFullSchemaAndBom;
 const
   UTF8_BOM = #$EF#$BB#$BF;
 var
@@ -197,7 +194,7 @@ var
   begin
     Result := '';
     try
-      ParseSdkManifestJson(Raw, 'test-manifest.json');
+      TSdkManifest.ParseJson(Raw, 'test-manifest.json');
     except
       on E: ENikError do
         Result := E.Message;
@@ -229,7 +226,7 @@ begin
     '  }' +
     '}';
 
-  Manifest := ParseSdkManifestJson(Json);
+  Manifest := TSdkManifest.ParseJson(Json);
   AssertEquals(1, Manifest.SchemaVersion);
   AssertEquals('nikrun-fpc-sdk-3.3.1-4f025e77-aarch64-win64', Manifest.SdkId);
   AssertEquals('3.3.1', Manifest.FpcVersion);
@@ -265,7 +262,7 @@ begin
   AssertMessageContains('missing paths.bin', 'paths.bin', ErrMsg);
 end;
 
-procedure TSdkManifestTests.TestWriteAndLoadSdkManifestRoundTrip;
+procedure TSdkLocalManifestTests.TestWriteAndLoadSdkManifestRoundTrip;
 var
   OutDir, BadDir, ErrMsg: string;
   Written, Loaded: TSdkManifest;
@@ -293,10 +290,10 @@ begin
   Written.Paths.CrossCompilers[0].TargetCpuArch := 'aarch64';
   Written.Paths.CrossCompilers[0].BinaryPath := 'bin/x86_64-linux/ppcrossa64';
 
-  WriteSdkManifest(OutDir, Written);
-  AssertTrue(HasSdkManifest(OutDir));
+  Written.WriteTo(OutDir);
+  AssertTrue(TSdkManifest.ExistsIn(OutDir));
 
-  Loaded := LoadSdkManifest(OutDir);
+  Loaded := TSdkManifest.LoadFrom(OutDir);
   AssertEquals(SDK_MANIFEST_SCHEMA_VERSION, Loaded.SchemaVersion);
   AssertEquals(Written.SdkId, Loaded.SdkId);
   AssertEquals(Written.FpcVersion, Loaded.FpcVersion);
@@ -322,127 +319,16 @@ begin
   Written.Paths.UnitsDir := '../outside';
   ErrMsg := '';
   try
-    WriteSdkManifest(BadDir, Written);
+    Written.WriteTo(BadDir);
   except
     on E: ENikError do
       ErrMsg := E.Message;
   end;
-  AssertMessageContains('WriteSdkManifest rejects escaping path', 'paths.units', ErrMsg);
-  AssertFalse('invalid manifest must not be written', HasSdkManifest(BadDir));
-end;
-
-procedure TSdkManifestTests.TestResolveSdkPathsAndHealth;
-var
-  Sdk: TInstalledSdk;
-  Paths: TSdkResolvedPaths;
-begin
-  Sdk := Default(TInstalledSdk);
-  Sdk.InstallPath := JoinPath(FDir, 'sdk-home');
-  Sdk.Manifest.SdkId := 'test-sdk';
-  Sdk.Manifest.Paths.BinDir := 'bin/x86_64-win64';
-  Sdk.Manifest.Paths.FpcBinary := 'bin/x86_64-win64/fpc.exe';
-  Sdk.Manifest.Paths.PpcBinary := 'bin/x86_64-win64/ppcx64.exe';
-  Sdk.Manifest.Paths.FpcmkcfgBinary := 'bin/x86_64-win64/fpcmkcfg.exe';
-  Sdk.Manifest.Paths.UnitsDir := 'units/x86_64-win64';
-  Sdk.Manifest.Paths.RtlSourceDir := 'source/rtl';
-  Sdk.Manifest.Paths.PackagesSourceDir := 'source/packages';
-
-  Paths := ResolveSdkPaths(Sdk);
-  AssertEquals(JoinPath(Sdk.InstallPath, 'bin/x86_64-win64'), Paths.BinDir);
-  AssertEquals(JoinPath(Sdk.InstallPath, 'bin/x86_64-win64/fpc.exe'), Paths.FpcBinary);
-  AssertEquals(JoinPath(Sdk.InstallPath, 'bin/x86_64-win64/ppcx64.exe'), Paths.PpcBinary);
-  AssertEquals(JoinPath(Sdk.InstallPath, 'bin/x86_64-win64/fpcmkcfg.exe'), Paths.FpcmkcfgBinary);
-  AssertEquals(JoinPath(JoinPath(Sdk.InstallPath, 'bin/x86_64-win64'), 'fpc.cfg'), Paths.FpcCfg);
-  AssertEquals(JoinPath(Sdk.InstallPath, 'units/x86_64-win64'), Paths.UnitsDir);
-  AssertEquals(JoinPath(Sdk.InstallPath, 'source'), Paths.SourceRoot);
-  AssertEquals(JoinPath(Sdk.InstallPath, 'source/rtl'), Paths.RtlSourceDir);
-  AssertEquals(JoinPath(Sdk.InstallPath, 'source/packages'), Paths.PackagesSourceDir);
-
-  AssertFalse('missing all files -> unhealthy', IsSdkHealthy(Sdk));
-
-  EnsureDirExists(Paths.BinDir);
-  EnsureDirExists(Paths.UnitsDir);
-  EnsureDirExists(Paths.RtlSourceDir);
-  EnsureDirExists(Paths.PackagesSourceDir);
-  WriteFileTextUtf8(Paths.FpcBinary, 'fpc');
-  AssertFalse('missing fpc.cfg -> unhealthy', IsSdkHealthy(Paths));
-
-  WriteFileTextUtf8(Paths.FpcCfg, '# cfg');
-  AssertTrue('all required files and dirs present -> healthy', IsSdkHealthy(Sdk));
-end;
-
-procedure TSdkManifestTests.TestResolveSdkPathsLeavesUndeclaredPathsEmpty;
-var
-  Sdk: TInstalledSdk;
-  Paths: TSdkResolvedPaths;
-begin
-  Sdk := Default(TInstalledSdk);
-  Sdk.InstallPath := JoinPath(FDir, 'minimal-sdk');
-  Sdk.Manifest.SdkId := 'minimal-sdk';
-  Sdk.Manifest.Paths.FpcBinary := 'bin/fpc';
-
-  Paths := ResolveSdkPaths(Sdk);
-  AssertEquals('', Paths.BinDir);
-  AssertEquals(JoinPath(Sdk.InstallPath, 'bin/fpc'), Paths.FpcBinary);
-  AssertEquals('', Paths.PpcBinary);
-  AssertEquals('', Paths.FpcmkcfgBinary);
-  AssertEquals('', Paths.FpcCfg);
-  AssertEquals('', Paths.UnitsDir);
-  AssertEquals('', Paths.SourceRoot);
-  AssertEquals('', Paths.RtlSourceDir);
-  AssertEquals('', Paths.PackagesSourceDir);
-  AssertFalse('undeclared paths cannot be healthy', IsSdkHealthy(Paths));
-
-  // When only packagesSource is declared, SourceRoot derives from it without falling back to 'source'.
-  Sdk.Manifest.Paths.PackagesSourceDir := 'custom/pkgs';
-  Paths := ResolveSdkPaths(Sdk);
-  AssertEquals(JoinPath(Sdk.InstallPath, 'custom'), Paths.SourceRoot);
-  AssertEquals('', Paths.RtlSourceDir);
-  AssertEquals(JoinPath(Sdk.InstallPath, 'custom/pkgs'), Paths.PackagesSourceDir);
-end;
-
-procedure TSdkManifestTests.TestRequireSdkPpcBinary;
-var
-  Sdk: TInstalledSdk;
-  ErrMsg: string;
-
-  function RequireError: string;
-  begin
-    Result := '';
-    try
-      RequireSdkPpcBinary(Sdk);
-    except
-      on E: ENikError do
-        Result := E.Message;
-    end;
-  end;
-
-begin
-  Sdk := Default(TInstalledSdk);
-  Sdk.InstallPath := JoinPath(FDir, 'ppc-sdk');
-  Sdk.Manifest.SdkId := 'ppc-sdk';
-
-  ErrMsg := RequireError;
-  AssertMessageContains('undeclared paths.ppc', 'does not declare paths.ppc', ErrMsg);
-
-  Sdk.Manifest.Paths.PpcBinary := 'bin/ppcx64';
-  ErrMsg := RequireError;
-  AssertMessageContains('missing ppc file', 'Compiler backend binary missing', ErrMsg);
-
-  EnsureDirExists(JoinPath(Sdk.InstallPath, 'bin'));
-  WriteFileTextUtf8(JoinPath(Sdk.InstallPath, 'bin/ppcx64'), 'ppc');
-  AssertEquals(JoinPath(Sdk.InstallPath, 'bin/ppcx64'), RequireSdkPpcBinary(Sdk));
-
-  Sdk.Manifest.HostCpuArch := 'x86_64';
-  SetLength(Sdk.Manifest.Paths.CrossCompilers, 1);
-  Sdk.Manifest.Paths.CrossCompilers[0].TargetCpuArch := 'aarch64';
-  Sdk.Manifest.Paths.CrossCompilers[0].BinaryPath := 'bin/ppcrossa64';
-  AssertEquals(JoinPath(Sdk.InstallPath, 'bin/ppcx64'), RequireSdkCompilerForTargetCpuArch(Sdk, 'x86_64'));
-  WriteFileTextUtf8(JoinPath(Sdk.InstallPath, 'bin/ppcrossa64'), 'ppcross');
-  AssertEquals(JoinPath(Sdk.InstallPath, 'bin/ppcrossa64'), RequireSdkCompilerForTargetCpuArch(Sdk, 'aarch64'));
+  AssertMessageContains('WriteTo rejects escaping path', 'paths.units', ErrMsg);
+  AssertFalse('invalid manifest must not be written', TSdkManifest.ExistsIn(BadDir));
 end;
 
 initialization
-  RegisterTest(TSdkManifestTests);
+  RegisterTest(TSdkLocalManifestTests);
 
 end.

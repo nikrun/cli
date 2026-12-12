@@ -3,7 +3,7 @@ unit nik.sysroot.manifest.test;
 interface
 
 uses
-  fpcunit, testregistry, SysUtils, nik.types, nik.sysroot.manifest;
+  fpcunit, testregistry, SysUtils, nik.types, nik.sdk.remote, nik.sysroot.manifest;
 
 type
   TTargetSysrootManifestTests = class(TTestCase)

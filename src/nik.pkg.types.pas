@@ -3,7 +3,7 @@ unit nik.pkg.types;
 interface
 
 uses
-  SysUtils, nik.types, nik.manifest.types;
+  SysUtils, nik.types, nik.manifest.types, nik.sdk;
 
 type
   TLockedPackageKind = (lpkGit, lpkArchive);

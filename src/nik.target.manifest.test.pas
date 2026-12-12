@@ -5,7 +5,7 @@ unit nik.target.manifest.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.target.manifest;
+  SysUtils, fpcunit, testregistry, nik.types, nik.sdk.remote, nik.target.manifest;
 
 type
   TTargetManifestTests = class(TTestCase)

@@ -5,7 +5,7 @@ unit nik.target.manager;
 interface
 
 uses
-  SysUtils, Classes, nik.types, nik.platform, nik.sdk.manifest, nik.target.manifest;
+  SysUtils, Classes, nik.types, nik.platform, nik.sdk, nik.sdk.remote, nik.sdk.local, nik.target.manifest;
 
 type
   TTargetPackUninstallResult = record
@@ -20,14 +20,6 @@ function ListInstalledTargetPacks: TInstalledTargetPackArray;
 function TryFindInstalledTargetPack(const Installed: TInstalledTargetPackArray;
   const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
   out Found: TInstalledTargetPack): Boolean;
-
-{ Index of a matching remote target pack in Index.Targets (exact PreferredCommit first when
-  non-empty, or newest build for FpcVersion + Target when ExactCommitOnly is False). }
-function FindRemoteTargetPack(const Index: TSdkIndex;
-  const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
-  ExactCommitOnly: Boolean = False): Integer;
-
-procedure ValidateRemoteTargetPackEntryForInstall(const Entry: TRemoteTargetPackEntry; SkipVerify: Boolean);
 
 { True when ZipPath contains target-manifest.json (either at root or inside a single top-level dir). }
 function ZipContainsTargetManifest(const ZipPath: string): Boolean;
@@ -58,27 +50,10 @@ function ResolveOrInstallTargetPackForHostSdk(const HostSdk: TInstalledSdk;
 implementation
 
 uses
-  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive,
-  nik.sdk.config, nik.sdk.manager;
+  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive;
 
 const
   TARGET_REPLACED_DIR_MARKER = '.old-';
-
-function CompareVersionDesc(const VerA, VerB: string): Integer;
-var
-  MajA, MinA, PatA, MajB, MinB, PatB: Integer;
-begin
-  if TryParseExactVersionParts(VerA, MajA, MinA, PatA) and
-     TryParseExactVersionParts(VerB, MajB, MinB, PatB) then
-  begin
-    if MajA <> MajB then
-      Exit(MajB - MajA);
-    if MinA <> MinB then
-      Exit(MinB - MinA);
-    Exit(PatB - PatA);
-  end;
-  Result := CompareText(VerB, VerA);
-end;
 
 procedure SortInstalledTargetPacks(var List: TInstalledTargetPackArray);
 var
@@ -88,7 +63,7 @@ begin
   for I := 0 to High(List) - 1 do
     for J := I + 1 to High(List) do
     begin
-      Cmp := -CompareVersionDesc(List[I].Manifest.FpcVersion, List[J].Manifest.FpcVersion);
+      Cmp := -CompareFpcVersionDesc(List[I].Manifest.FpcVersion, List[J].Manifest.FpcVersion);
       if Cmp = 0 then
         Cmp := CompareText(List[I].Manifest.TargetTriplet, List[J].Manifest.TargetTriplet);
       if Cmp = 0 then
@@ -182,57 +157,6 @@ begin
     Found := Installed[BestIdx];
     Result := True;
   end;
-end;
-
-function FindRemoteTargetPack(const Index: TSdkIndex;
-  const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
-  ExactCommitOnly: Boolean): Integer;
-var
-  I, NewestIdx: Integer;
-  WantCommit: string;
-begin
-  Result := -1;
-  if not Target.IsKnown then
-    Exit(-1);
-  WantCommit := LowerCase(Trim(PreferredCommit));
-
-  if WantCommit <> '' then
-  begin
-    for I := 0 to High(Index.Targets) do
-      if SameText(Index.Targets[I].FpcVersion, FpcVersion) and
-         Target.MatchesTriplet(Index.Targets[I].TargetTriplet) and
-         SameText(Trim(Index.Targets[I].GitCommit), WantCommit) then
-      begin
-        if (Result < 0) or
-           (CompareStr(Index.Targets[I].BuiltAtUtc, Index.Targets[Result].BuiltAtUtc) > 0) then
-          Result := I;
-      end;
-    if (Result >= 0) or ExactCommitOnly then
-      Exit;
-  end;
-
-  NewestIdx := -1;
-  for I := 0 to High(Index.Targets) do
-    if SameText(Index.Targets[I].FpcVersion, FpcVersion) and
-       Target.MatchesTriplet(Index.Targets[I].TargetTriplet) then
-    begin
-      if (NewestIdx < 0) or
-         (CompareStr(Index.Targets[I].BuiltAtUtc, Index.Targets[NewestIdx].BuiltAtUtc) > 0) then
-        NewestIdx := I;
-    end;
-  Result := NewestIdx;
-end;
-
-procedure ValidateRemoteTargetPackEntryForInstall(const Entry: TRemoteTargetPackEntry; SkipVerify: Boolean);
-begin
-  if Trim(Entry.DownloadUrl) = '' then
-    raise ENikError.CreateFmt('Target pack ''%s'' has no downloadUrl in the SDK index.', [Entry.TargetPackId]);
-  if not IsSafePathSegment(Entry.FileName) then
-    raise ENikError.CreateFmt('Target pack ''%s'' has no valid fileName in the SDK index.', [Entry.TargetPackId]);
-  if (not SkipVerify) and (Trim(Entry.Sha256) = '') then
-    raise ENikError.CreateFmt(
-      'Target pack ''%s'' has no sha256 in the SDK index; refusing to install an unverified archive ' +
-      '(pass --skip-verify to install it anyway).', [Entry.TargetPackId]);
 end;
 
 function ZipContainsTargetManifest(const ZipPath: string): Boolean;
@@ -497,7 +421,7 @@ function DownloadAndInstallRemoteTargetEntry(const Entry: TRemoteTargetPackEntry
 var
   CacheDir, DownloadedZip: string;
 begin
-  ValidateRemoteTargetPackEntryForInstall(Entry, SkipVerify);
+  Entry.ValidateForInstall(SkipVerify);
 
   CacheDir := GetNikrunCacheDir;
   EnsureDirExists(CacheDir);
@@ -568,8 +492,8 @@ begin
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := FetchRemoteSdkIndex(IndexUrl);
-  Idx := FindRemoteTargetPack(Index, TrimmedVer, Target, '', False);
+  Index := TSdkIndex.Fetch(IndexUrl);
+  Idx := Index.FindTargetPack(TrimmedVer, Target);
   if Idx < 0 then
     raise ENikError.CreateFmt(
       'No prebuilt Target Units Pack for Free Pascal ''%s'' (%s) found in remote index. Run ''nik sdk list --remote'' to inspect available targets.',
@@ -654,8 +578,8 @@ begin
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := FetchRemoteSdkIndex('');
-  RemoteIdx := FindRemoteTargetPack(Index, FpcVer, Target, HostCommit, Locked);
+  Index := TSdkIndex.Fetch('');
+  RemoteIdx := Index.FindTargetPack(FpcVer, Target, HostCommit, Locked);
   if RemoteIdx < 0 then
   begin
     // Offline/non-locked local fallback if another commit is already installed locally and remote lacks it

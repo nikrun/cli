@@ -82,7 +82,7 @@ implementation
 uses
   Classes, Pascaline.Text, Pascaline.Core.Render, Pascaline.Style.Theme,
   jsonparser, Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.host, nik.process,
-  nik.sdk.manifest;
+  nik.sdk.local.manifest, nik.sdk.local;
 
 function UniqueTempDir(const Prefix: string): string;
 var
@@ -204,7 +204,7 @@ begin
   Manifest.Paths.UnitsDir := 'units/' + GetHostCpu + '-' + GetHostOs;
   Manifest.Paths.RtlSourceDir := 'source/rtl';
   Manifest.Paths.PackagesSourceDir := 'source/packages';
-  WriteSdkManifest(SdkDir, Manifest);
+  Manifest.WriteTo(SdkDir);
   WriteFileTextUtf8(JoinPath(SdkDir, NormalizeNativeSeparators(PpcRel)), 'not a compiler');
   WriteFileTextUtf8(JoinPath(JoinPath(SdkDir, 'bin'), 'fpc.cfg'), '# fake' + LineEnding);
 end;

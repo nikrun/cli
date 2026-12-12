@@ -3,20 +3,11 @@ unit nik.sdk.manager;
 interface
 
 uses
-  SysUtils, Classes, nik.types, nik.platform, nik.sdk.manifest;
+  SysUtils, Classes, nik.types, nik.platform, nik.sdk, nik.sdk.remote, nik.sdk.local.manifest, nik.sdk.local;
 
 function BuildTargetTripletFilter(const ATargetOs, ATargetCpuArch: string): string;
 
-function GetEffectiveSdkIndexUrl(const AOverrideUrl: string = ''): string;
-
 function ListInstalledSdks: TInstalledSdkArray;
-function FetchRemoteSdkIndex(const AOverrideUrl: string = ''): TSdkIndex;
-function IsLocalSdkIndexUrl(const AUrl: string): Boolean;
-{ The SDK index without network access: the index file when the index URL is a local path, else the
-  copy cached by the last remote lookup. ANeedsBackgroundRefresh is True when that copy is missing or
-  older than an hour. }
-function TryLoadCachedSdkIndex(out AIndex: TSdkIndex;
-  out ANeedsBackgroundRefresh: Boolean): Boolean;
 
 function TryDetectInstalledHostVersion(out AFpcVersion: string): Boolean;
 
@@ -24,12 +15,6 @@ function TryResolveInstalledSdk(const AVersion: string; out AFound: TInstalledSd
 function TryResolveInstalledSdkForTarget(const AVersion, ATargetSpec: string; out AFound: TInstalledSdk): Boolean;
 function RequireInstalledSdk(const AVersion: string): TInstalledSdk;
 function RequireInstalledSdkForTarget(const AVersion, ATargetSpec: string): TInstalledSdk;
-
-{ Index of the newest build (latest builtAtUtc, ISO 8601 UTC; on a tie the first entry) of FpcVersion
-  for Host (e.g. x86_64-linux) in Index, or -1 when there is none. }
-function FindNewestRemoteSdk(const Index: TSdkIndex; const FpcVersion: string; Host: TPlatform): Integer;
-function TryFindHostSdkInIndex(const Index: TSdkIndex; const FpcVersion: string; Host: TPlatform;
-  out Entry: TRemoteSdkEntry): Boolean;
 
 function ResolveRemoteSdkSpec(const AIndex: TSdkIndex;
   const AVersion, ATargetOs, ATargetCpuArch: string;
@@ -44,17 +29,10 @@ function MatchRemoteSdkInstallState(const AInstalled: TInstalledSdkArray;
 function InstallSdk(const ASpec, ATargetOs, ATargetCpuArch, AIndexUrl: string;
   AExplicitArch, AForce, ASkipVerify: Boolean; AQuiet: Boolean = False): TInstalledSdk;
 
-{ The pin of Pins for FpcVersion and Target. }
-function FindSdkPin(const Pins: TSdkPinArray; const FpcVersion: string; Target: TPlatform; out Pin: TSdkPin): Boolean;
-
 { The first SDK of Installed (newest first) with FpcVersion and Target and, unless GitCommit is '',
   that Git commit. }
 function TryFindInstalledSdkBuild(const Installed: TInstalledSdkArray;
   const FpcVersion: string; Target: TPlatform; const GitCommit: string; out Found: TInstalledSdk): Boolean;
-
-{ The index entry of the build Pin names (same FPC version, target and commit); False when the index no
-  longer lists it. Raises when both name an archive checksum and they differ. }
-function TryFindPinnedRemoteSdk(const Index: TSdkIndex; const Pin: TSdkPin; out Entry: TRemoteSdkEntry): Boolean;
 
 { The entry a build installs: the newest build of Version for the target (see ResolveRemoteSdkSpec), or the
   build Pins names for that FPC version and target; raises when the index does not offer the pinned build. }
@@ -89,7 +67,8 @@ function UninstallSdk(const Version: string; const Target: string = ''): TSdkUni
 implementation
 
 uses
-  nik.host, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive, nik.sdk.config, nik.process;
+  nik.host, nik.paths, nik.fs, nik.log, nik.sha256, nik.download, nik.archive,
+  nik.sdk.local.config, nik.process;
 
 const
   // Suffix of an SDK directory moved aside by an update ('<sdkId>.old-<pid>-<tick>').
@@ -115,36 +94,6 @@ begin
   Result := EffCpu + '-' + EffOs;
 end;
 
-function CompareVersionDesc(const AVerA, AVerB: string): Integer;
-var
-  MajA, MinA, PatA, MajB, MinB, PatB: Integer;
-begin
-  if TryParseExactVersionParts(AVerA, MajA, MinA, PatA) and
-     TryParseExactVersionParts(AVerB, MajB, MinB, PatB) then
-  begin
-    if MajA <> MajB then
-      Exit(MajB - MajA);
-    if MinA <> MinB then
-      Exit(MinB - MinA);
-    Exit(PatB - PatA);
-  end;
-  Result := CompareText(AVerB, AVerA);
-end;
-
-function GetEffectiveSdkIndexUrl(const AOverrideUrl: string): string;
-var
-  EnvUrl: string;
-begin
-  if Trim(AOverrideUrl) <> '' then
-    Exit(Trim(AOverrideUrl));
-
-  EnvUrl := Trim(GetEnvironmentVariable(ENV_SDK_INDEX_URL));
-  if EnvUrl <> '' then
-    Exit(EnvUrl);
-
-  Result := DEFAULT_SDK_INDEX_URL;
-end;
-
 procedure SortInstalledSdks(var AList: TInstalledSdkArray);
 var
   I, J, Cmp: Integer;
@@ -154,7 +103,7 @@ begin
   for I := 0 to High(AList) - 1 do
     for J := I + 1 to High(AList) do
     begin
-      Cmp := -CompareVersionDesc(AList[I].Manifest.FpcVersion, AList[J].Manifest.FpcVersion);
+      Cmp := -CompareFpcVersionDesc(AList[I].Manifest.FpcVersion, AList[J].Manifest.FpcVersion);
       if Cmp = 0 then
         Cmp := CompareText(AList[J].Manifest.BuiltAtUtc, AList[I].Manifest.BuiltAtUtc);
       if Cmp = 0 then
@@ -196,7 +145,7 @@ begin
           Continue;
 
         CandidateDir := JoinPath(SdksDir, Rec.Name);
-        if TryLoadSdkManifest(CandidateDir, Manifest) then
+        if TSdkManifest.TryLoadFrom(CandidateDir, Manifest) then
         begin
           SetLength(Result, Count + 1);
           Result[Count].Manifest := Manifest;
@@ -210,93 +159,6 @@ begin
   end;
 
   SortInstalledSdks(Result);
-end;
-
-function IsLocalSdkIndexUrl(const AUrl: string): Boolean;
-var
-  Trimmed: string;
-begin
-  Trimmed := Trim(AUrl);
-  if Trimmed = '' then
-    Exit(False);
-  Result := (not ((Length(Trimmed) >= 7) and SameText(Copy(Trimmed, 1, 7), 'http://'))) and
-            (not ((Length(Trimmed) >= 8) and SameText(Copy(Trimmed, 1, 8), 'https://')));
-end;
-
-procedure BestEffortSaveSdkIndexCache(const AJsonText: string);
-var
-  CacheFile, TmpFile: string;
-begin
-  try
-    CacheFile := GetNikrunSdkIndexCacheFile;
-    EnsureDirExists(ExtractFileDir(CacheFile));
-    TmpFile := Format('%s.tmp.%d.%d', [CacheFile, GetProcessID, GetTickCount64]);
-    WriteFileTextUtf8(TmpFile, AJsonText);
-    if FileExists(CacheFile) then
-      SysUtils.DeleteFile(CacheFile);
-    if not RenameFile(TmpFile, CacheFile) then
-    begin
-      WriteFileTextUtf8(CacheFile, AJsonText);
-      SysUtils.DeleteFile(TmpFile);
-    end;
-  except
-    // Ignore cache write errors (e.g. read-only NIKRUN_HOME)
-  end;
-end;
-
-function FetchRemoteSdkIndex(const AOverrideUrl: string): TSdkIndex;
-var
-  Url, JsonText: string;
-begin
-  Url := GetEffectiveSdkIndexUrl(AOverrideUrl);
-  JsonText := HttpGetText(Url);
-  Result := ParseSdkIndexJson(JsonText);
-  if Trim(AOverrideUrl) = '' then
-    BestEffortSaveSdkIndexCache(JsonText);
-end;
-
-function TryLoadCachedSdkIndex(out AIndex: TSdkIndex;
-  out ANeedsBackgroundRefresh: Boolean): Boolean;
-const
-  SDK_INDEX_CACHE_TTL_DAYS = 1.0 / 24.0; // 60 minutes
-var
-  EffUrl, CacheFile: string;
-  FileDt: TDateTime;
-begin
-  Result := False;
-  AIndex := Default(TSdkIndex);
-  ANeedsBackgroundRefresh := False;
-
-  EffUrl := GetEffectiveSdkIndexUrl('');
-
-  // Fast-path: local file or file:// index URL requires zero network I/O
-  if IsLocalSdkIndexUrl(EffUrl) then
-  begin
-    try
-      AIndex := FetchRemoteSdkIndex('');
-      ANeedsBackgroundRefresh := False;
-      Exit(True);
-    except
-      // Fall through to cached index if local mirror path is temporarily unavailable
-    end;
-  end;
-
-  CacheFile := GetNikrunSdkIndexCacheFile;
-  if not FileExists(CacheFile) then
-  begin
-    ANeedsBackgroundRefresh := not IsLocalSdkIndexUrl(EffUrl);
-    Exit(False);
-  end;
-
-  try
-    AIndex := ParseSdkIndexJson(ReadFileTextUtf8(CacheFile));
-    Result := True;
-    if (not IsLocalSdkIndexUrl(EffUrl)) and FileAge(CacheFile, FileDt) then
-      ANeedsBackgroundRefresh := (Now - FileDt) > SDK_INDEX_CACHE_TTL_DAYS;
-  except
-    ANeedsBackgroundRefresh := not IsLocalSdkIndexUrl(EffUrl);
-    Result := False;
-  end;
 end;
 
 function IsHostCompatibleSdk(const AManifest: TSdkManifest): Boolean;
@@ -331,7 +193,7 @@ begin
        IsExactFpcVersion(Installed[I].Manifest.FpcVersion) then
     begin
       if (BestIdx < 0) or
-         (CompareVersionDesc(Installed[I].Manifest.FpcVersion, Installed[BestIdx].Manifest.FpcVersion) < 0) then
+         (CompareFpcVersionDesc(Installed[I].Manifest.FpcVersion, Installed[BestIdx].Manifest.FpcVersion) < 0) then
         BestIdx := I;
     end;
   end;
@@ -343,7 +205,7 @@ begin
       if IsHostCompatibleSdk(Installed[I].Manifest) and IsExactFpcVersion(Installed[I].Manifest.FpcVersion) then
       begin
         if (BestIdx < 0) or
-           (CompareVersionDesc(Installed[I].Manifest.FpcVersion, Installed[BestIdx].Manifest.FpcVersion) < 0) then
+           (CompareFpcVersionDesc(Installed[I].Manifest.FpcVersion, Installed[BestIdx].Manifest.FpcVersion) < 0) then
           BestIdx := I;
       end;
   end;
@@ -446,32 +308,6 @@ begin
   Result := RequireInstalledSdkForTarget(AVersion, '');
 end;
 
-function FindNewestRemoteSdk(const Index: TSdkIndex; const FpcVersion: string; Host: TPlatform): Integer;
-var
-  I: Integer;
-begin
-  Result := -1;
-  if not Host.IsKnown then
-    Exit(-1);
-  for I := 0 to High(Index.Sdks) do
-    if SameText(Index.Sdks[I].FpcVersion, FpcVersion) and
-       Host.MatchesTriplet(Index.Sdks[I].HostTriplet) and
-       ((Result < 0) or (CompareStr(Index.Sdks[I].BuiltAtUtc, Index.Sdks[Result].BuiltAtUtc) > 0)) then
-      Result := I;
-end;
-
-function TryFindHostSdkInIndex(const Index: TSdkIndex; const FpcVersion: string; Host: TPlatform;
-  out Entry: TRemoteSdkEntry): Boolean;
-var
-  Idx: Integer;
-begin
-  Entry := Default(TRemoteSdkEntry);
-  Idx := FindNewestRemoteSdk(Index, FpcVersion, Host);
-  Result := Idx >= 0;
-  if Result then
-    Entry := Index.Sdks[Idx];
-end;
-
 function ResolveRemoteSdkSpec(const AIndex: TSdkIndex;
   const AVersion, ATargetOs, ATargetCpuArch: string;
   AExplicitArch: Boolean;
@@ -501,14 +337,14 @@ begin
     EffCpu := GetHostCpu;
 
   // 1. The newest build of the FPC version for the target, the one `nik sdk list` reports as update
-  Newest := FindNewestRemoteSdk(AIndex, TrimmedVer, TPlatform.FromParts(EffCpu, EffOs));
+  Newest := AIndex.FindNewestSdk(TrimmedVer, TPlatform.FromParts(EffCpu, EffOs));
   if Newest >= 0 then
     Exit(AIndex.Sdks[Newest]);
 
   // 2. Fallback on Windows ARM64 -> x86_64 when native ARM64 archive is unavailable (e.g. FPC 3.2.x)
   if (not AExplicitArch) and (TPlatform.FromParts(EffCpu, EffOs) = PlatformAarch64Win64) then
   begin
-    Newest := FindNewestRemoteSdk(AIndex, TrimmedVer, PlatformX86_64Win64);
+    Newest := AIndex.FindNewestSdk(TrimmedVer, PlatformX86_64Win64);
     if Newest >= 0 then
     begin
       AUsedWinArmFallback := True;
@@ -542,7 +378,7 @@ var
   SingleDir: string;
   SubDirCount, FileCount: Integer;
 begin
-  if HasSdkManifest(AStagingDir) then
+  if TSdkManifest.ExistsIn(AStagingDir) then
     Exit(AStagingDir);
 
   SubDirCount := 0;
@@ -567,7 +403,7 @@ begin
     end;
   end;
 
-  if (FileCount = 0) and (SubDirCount = 1) and HasSdkManifest(SingleDir) then
+  if (FileCount = 0) and (SubDirCount = 1) and TSdkManifest.ExistsIn(SingleDir) then
     Exit(SingleDir);
 
   raise ENikError.Create('Invalid FPC SDK archive: sdk-manifest.json missing at archive root.');
@@ -575,8 +411,8 @@ end;
 
 function IsValidInstalledSdkDir(const ASdkDir: string; out AManifest: TSdkManifest): Boolean;
 begin
-  Result := TryLoadSdkManifest(ASdkDir, AManifest) and
-            FileExists(ResolveSdkPaths(ASdkDir, AManifest).FpcBinary);
+  Result := TSdkManifest.TryLoadFrom(ASdkDir, AManifest) and
+            FileExists(TSdkResolvedPaths.FromManifest(ASdkDir, AManifest).FpcBinary);
 end;
 
 function IsExactRemoteSdkMatch(const AManifest: TSdkManifest; const ARemote: TRemoteSdkEntry): Boolean;
@@ -620,8 +456,6 @@ begin
     end;
 end;
 
-// Puts ANewDir at ADestDir. An existing ADestDir is moved aside first and removed only after the
-// new directory is in place, so a failing move (antivirus lock, full disk) leaves the old SDK intact.
 { Unpacked SDKs, SDKs moved aside and downloads of nik processes that ended without clearing them up. }
 procedure DeleteLeftoversOfEndedInstalls;
 begin
@@ -630,6 +464,8 @@ begin
   DeleteLeftoverWorkDirs(GetNikrunCacheDir, 'download-');
 end;
 
+// Puts ANewDir at ADestDir. An existing ADestDir is moved aside first and removed only after the
+// new directory is in place, so a failing move (antivirus lock, full disk) leaves the old SDK intact.
 procedure SwapInSdkDirectory(const ANewDir, ADestDir: string);
 var
   OldDir: string;
@@ -709,11 +545,11 @@ begin
       LogPhaseStep(lpExtract, 'Extracting SDK archive...');
     ExtractZipArchive(AZipPath, StagingDir);
     ExtractedRoot := LocateExtractedSdkRoot(StagingDir);
-    Manifest := LoadSdkManifest(ExtractedRoot);
+    Manifest := TSdkManifest.LoadFrom(ExtractedRoot);
     if Expected.SdkId <> '' then
-      CheckSdkManifestMatchesEntry(Manifest, Expected);
+      Manifest.CheckMatchesEntry(Expected);
 
-    FpcBinPath := ResolveSdkPaths(ExtractedRoot, Manifest).FpcBinary;
+    FpcBinPath := TSdkResolvedPaths.FromManifest(ExtractedRoot, Manifest).FpcBinary;
     if not FileExists(FpcBinPath) then
       raise ENikError.CreateFmt('Corrupted SDK archive: compiler binary missing (%s).', [Manifest.Paths.FpcBinary]);
 
@@ -739,7 +575,7 @@ begin
     SwapInSdkDirectory(ExtractedRoot, DestDir);
 
     if not SameText(Manifest.HostOs, OsName(osWin64)) then
-      EnsureBinariesExecutable(ResolveSdkPaths(DestDir, Manifest).BinDir);
+      EnsureBinariesExecutable(TSdkResolvedPaths.FromManifest(DestDir, Manifest).BinDir);
 
     if not AQuiet then
       LogPhaseStep(lpConfigure, 'Configuring isolated fpc.cfg...');
@@ -767,8 +603,8 @@ begin
   if not DirectoryExists(ASourceDir) then
     raise ENikError.CreateFmt('Local SDK directory not found: %s', [ASourceDir]);
 
-  Manifest := LoadSdkManifest(ASourceDir);
-  FpcBinPath := ResolveSdkPaths(ASourceDir, Manifest).FpcBinary;
+  Manifest := TSdkManifest.LoadFrom(ASourceDir);
+  FpcBinPath := TSdkResolvedPaths.FromManifest(ASourceDir, Manifest).FpcBinary;
   if not FileExists(FpcBinPath) then
     raise ENikError.CreateFmt('Invalid local SDK directory: compiler binary missing (%s).', [Manifest.Paths.FpcBinary]);
 
@@ -812,7 +648,7 @@ begin
   end;
 
   if not SameText(Manifest.HostOs, OsName(osWin64)) then
-    EnsureBinariesExecutable(ResolveSdkPaths(DestDir, Manifest).BinDir);
+    EnsureBinariesExecutable(TSdkResolvedPaths.FromManifest(DestDir, Manifest).BinDir);
 
   if not AQuiet then
     LogPhaseStep(lpConfigure, 'Configuring isolated fpc.cfg...');
@@ -847,7 +683,7 @@ begin
   if FileExists(Norm) then
     Exit(True);
 
-  if DirectoryExists(Norm) and HasSdkManifest(Norm) then
+  if DirectoryExists(Norm) and TSdkManifest.ExistsIn(Norm) then
     Exit(True);
 
   Result := False;
@@ -858,7 +694,7 @@ function DownloadAndInstallRemoteEntry(const AEntry: TRemoteSdkEntry;
 var
   DownloadDir, DownloadedZip: string;
 begin
-  ValidateRemoteSdkEntryForInstall(AEntry, ASkipVerify);
+  AEntry.ValidateForInstall(ASkipVerify);
 
   // A folder of this process: another nik downloading the same SDK at the same time keeps its own files
   DeleteLeftoversOfEndedInstalls;
@@ -920,7 +756,7 @@ begin
   // Case 2: Remote resolution by FPC version via index.json
   if not AQuiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := FetchRemoteSdkIndex(AIndexUrl);
+  Index := TSdkIndex.Fetch(AIndexUrl);
   Entry := ResolveRemoteSdkSpec(Index, ASpec, ATargetOs, ATargetCpuArch, AExplicitArch, UsedFallback);
 
   if UsedFallback and (not AQuiet) then
@@ -937,7 +773,7 @@ begin
   DestDir := JoinPath(GetNikrunSdksDir, Entry.SdkId);
   if (not Force) and DirectoryExists(DestDir) and IsValidInstalledSdkDir(DestDir, ExistingManifest) then
   begin
-    CfgPath := ResolveSdkPaths(DestDir, ExistingManifest).FpcCfg;
+    CfgPath := TSdkResolvedPaths.FromManifest(DestDir, ExistingManifest).FpcCfg;
     if not FileExists(CfgPath) then
       GenerateFpcCfgForSdk(DestDir, ExistingManifest);
 
@@ -953,22 +789,6 @@ begin
   end;
 
   Result := DownloadAndInstallRemoteEntry(Entry, Force, SkipVerify, Quiet);
-end;
-
-function FindSdkPin(const Pins: TSdkPinArray; const FpcVersion: string; Target: TPlatform; out Pin: TSdkPin): Boolean;
-var
-  I: Integer;
-begin
-  Pin := Default(TSdkPin);
-  if not Target.IsKnown then
-    Exit(False);
-  for I := 0 to High(Pins) do
-    if SameText(Pins[I].FpcVersion, FpcVersion) and Target.MatchesTriplet(Pins[I].HostTriplet) then
-    begin
-      Pin := Pins[I];
-      Exit(True);
-    end;
-  Result := False;
 end;
 
 function TryFindInstalledSdkBuild(const Installed: TInstalledSdkArray;
@@ -990,27 +810,6 @@ begin
   Result := False;
 end;
 
-function TryFindPinnedRemoteSdk(const Index: TSdkIndex; const Pin: TSdkPin; out Entry: TRemoteSdkEntry): Boolean;
-var
-  I: Integer;
-begin
-  Entry := Default(TRemoteSdkEntry);
-  for I := 0 to High(Index.Sdks) do
-    if SameText(Index.Sdks[I].FpcVersion, Pin.FpcVersion) and
-       SameText(Index.Sdks[I].HostTriplet, Pin.HostTriplet) and
-       SameText(Index.Sdks[I].GitCommit, Pin.GitCommit) then
-    begin
-      Entry := Index.Sdks[I];
-      if (Pin.Sha256 <> '') and (Entry.Sha256 <> '') and (not SameText(Pin.Sha256, Entry.Sha256)) then
-        raise ENikError.CreateFmt(
-          'The SDK index lists %s with SHA-256 %s, but nik.lock pins it with %s. The archive was replaced; ' +
-          'check the SDK index before you update nik.lock.',
-          [Entry.SdkId, Entry.Sha256, Pin.Sha256]);
-      Exit(True);
-    end;
-  Result := False;
-end;
-
 function SelectBuildSdkEntry(const Index: TSdkIndex; const Version, TargetOs, TargetCpuArch: string;
   ExplicitArch: Boolean; const Pins: TSdkPinArray; out UsedWinArmFallback: Boolean): TRemoteSdkEntry;
 var
@@ -1024,7 +823,7 @@ begin
   if SameText(Pin.GitCommit, Newest.GitCommit) and
      ((Pin.Sha256 = '') or (Newest.Sha256 = '') or SameText(Pin.Sha256, Newest.Sha256)) then
     Exit;
-  if not TryFindPinnedRemoteSdk(Index, Pin, Result) then
+  if not Index.TryFindPinnedSdk(Pin, Result) then
     raise ENikError.CreateFmt(
       'nik.lock pins Free Pascal SDK %s for %s to commit %s (%s), which the SDK index no longer offers ' +
       '(it offers commit %s). Install the pinned SDK from its archive with ''nik sdk install <file.zip>'', ' +
@@ -1042,7 +841,7 @@ var
 begin
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := FetchRemoteSdkIndex('');
+  Index := TSdkIndex.Fetch('');
   Entry := SelectBuildSdkEntry(Index, Version, TargetOs, TargetCpuArch, ExplicitArch, Pins, UsedFallback);
   if UsedFallback and (not Quiet) then
     LogInfo('Note: Using x86_64-win64 SDK on Windows ARM64 (runs seamlessly under emulation).');
@@ -1053,20 +852,14 @@ function SdkPinOfInstalled(const Sdk: TInstalledSdk): TSdkPin;
 var
   Index: TSdkIndex;
   NeedsRefresh: Boolean;
-  I: Integer;
 begin
   Result := Default(TSdkPin);
   Result.FpcVersion := Sdk.Manifest.FpcVersion;
   Result.HostTriplet := LowerCase(Sdk.Manifest.HostTriplet);
   Result.SdkId := Sdk.Manifest.SdkId;
   Result.GitCommit := LowerCase(Trim(Sdk.Manifest.GitCommit));
-  if TryLoadCachedSdkIndex(Index, NeedsRefresh) then
-    for I := 0 to High(Index.Sdks) do
-      if SameText(Index.Sdks[I].SdkId, Result.SdkId) and SameText(Index.Sdks[I].GitCommit, Result.GitCommit) then
-      begin
-        Result.Sha256 := LowerCase(Index.Sdks[I].Sha256);
-        Break;
-      end;
+  if TSdkIndex.TryLoadCached(Index, NeedsRefresh) then
+    Result.Sha256 := Index.FindSdkSha256(Result.SdkId, Result.GitCommit);
 end;
 
 type
@@ -1076,24 +869,6 @@ type
     Snapshots: TInstalledSdkArray;
   end;
   TInstalledHostSdkGroupArray = array of TInstalledHostSdkGroup;
-
-function FindExactRemoteEntryForHost(const AIndex: TSdkIndex;
-  const AFpcVersion, AHostOs, AHostCpuArch: string;
-  out AEntry: TRemoteSdkEntry): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  AEntry := Default(TRemoteSdkEntry);
-  for I := 0 to High(AIndex.Sdks) do
-    if SameText(AIndex.Sdks[I].FpcVersion, AFpcVersion) and
-       SameText(AIndex.Sdks[I].HostOs, AHostOs) and
-       SameText(AIndex.Sdks[I].HostCpuArch, AHostCpuArch) then
-    begin
-      AEntry := AIndex.Sdks[I];
-      Exit(True);
-    end;
-end;
 
 function UpdateSdks(const AVersion, ATargetOs, ATargetCpuArch, AIndexUrl: string;
   ASkipVerify, AQuiet: Boolean): TSdkUpdateItemArray;
@@ -1133,7 +908,7 @@ begin
     GroupIdx := -1;
     for J := 0 to High(Groups) do
       if SameText(Groups[J].FpcVersion, Installed[I].Manifest.FpcVersion) and
-         (Groups[J].Host = SdkHostPlatform(Installed[I])) then
+         (Groups[J].Host = Installed[I].HostPlatform) then
       begin
         GroupIdx := J;
         Break;
@@ -1144,7 +919,7 @@ begin
       GroupIdx := Length(Groups);
       SetLength(Groups, GroupIdx + 1);
       Groups[GroupIdx].FpcVersion := Installed[I].Manifest.FpcVersion;
-      Groups[GroupIdx].Host := SdkHostPlatform(Installed[I]);
+      Groups[GroupIdx].Host := Installed[I].HostPlatform;
       Groups[GroupIdx].Snapshots := nil;
     end;
 
@@ -1172,12 +947,12 @@ begin
 
   if not AQuiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := FetchRemoteSdkIndex(AIndexUrl);
+  Index := TSdkIndex.Fetch(AIndexUrl);
 
   ResCount := 0;
   for I := 0 to High(Groups) do
   begin
-    if not FindExactRemoteEntryForHost(Index, Groups[I].FpcVersion,
+    if not Index.TryFindExactHostSdk(Groups[I].FpcVersion,
       Groups[I].Host.OsName, Groups[I].Host.CpuArchName, Entry) then
     begin
       if TrimmedVer <> '' then
@@ -1206,8 +981,8 @@ begin
     if ExactIdx >= 0 then
     begin
       CurrentSdk.InstallPath := Groups[I].Snapshots[ExactIdx].InstallPath;
-      CurrentSdk.Manifest := LoadSdkManifest(CurrentSdk.InstallPath);
-      CfgPath := ResolveSdkPaths(CurrentSdk).FpcCfg;
+      CurrentSdk.Manifest := TSdkManifest.LoadFrom(CurrentSdk.InstallPath);
+      CfgPath := CurrentSdk.ResolvePaths.FpcCfg;
       if not FileExists(CfgPath) then
         GenerateFpcCfgForSdk(CurrentSdk.InstallPath, CurrentSdk.Manifest);
     end

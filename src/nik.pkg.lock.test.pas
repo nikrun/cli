@@ -3,7 +3,7 @@ unit nik.pkg.lock.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.fs, nik.pkg.types, nik.pkg.lock;
+  SysUtils, fpcunit, testregistry, nik.types, nik.fs, nik.sdk, nik.pkg.types, nik.pkg.lock;
 
 type
   TPkgLockTests = class(TTestCase)

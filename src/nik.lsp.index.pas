@@ -190,7 +190,7 @@ uses
   CodeToolManager, CodeToolsConfig, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, FindDeclarationTool, IdentCompletionTool,
   DefineTemplates, BasicCodeTools, LinkScanner, SourceChanger, ExprEval, SourceLog,
-  nik.types, nik.platform, nik.paths, nik.fs, nik.cache, nik.sdk.manifest, nik.sdk.manager, nik.fpc.catalog,
+  nik.types, nik.platform, nik.paths, nik.fs, nik.cache, nik.sdk.local, nik.sdk.manager, nik.fpc.catalog,
   nik.lsp.directives, nik.lsp.codetools;
 
 const
@@ -2450,7 +2450,7 @@ begin
   if AWorkspaceReady then
   begin
     CompilerBin := AContext.CompileSpec.CompilerBinary;
-    FpcSrcRoot  := ResolveSdkPaths(AContext.HostSdk).SourceRoot;
+    FpcSrcRoot  := AContext.HostSdk.ResolvePaths.SourceRoot;
     TargetOs    := AContext.Target.OsName;
     if TargetOs = '' then
       TargetOs := AContext.HostSdk.Manifest.HostOs;
@@ -2495,7 +2495,7 @@ begin
       for I := High(InstalledSdks) downto 0 do
       begin
         FallbackSdk := InstalledSdks[I];
-        FallbackPaths := ResolveSdkPaths(FallbackSdk);
+        FallbackPaths := FallbackSdk.ResolvePaths;
         if (FallbackPaths.PpcBinary <> '') and FileExists(FallbackPaths.PpcBinary) then
         begin
           CompilerBin := FallbackPaths.PpcBinary;

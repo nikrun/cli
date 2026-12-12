@@ -6,7 +6,7 @@ unit nik.cross;
 interface
 
 uses
-  SysUtils, Classes, nik.types, nik.platform, nik.sdk.manifest, nik.target.manifest,
+  SysUtils, Classes, nik.types, nik.platform, nik.sdk.local, nik.target.manifest,
   nik.crosstools.manifest, nik.sysroot.manifest;
 
 type
@@ -47,7 +47,7 @@ function GenerateCrossFpcCfg(const HostSdk: TInstalledSdk; const TargetPack: TIn
 implementation
 
 uses
-  nik.paths, nik.fs, nik.host, nik.sdk.config, nik.fpc.catalog;
+  nik.paths, nik.fs, nik.host, nik.sdk.local.config, nik.fpc.catalog;
 
 function NormalizeTargetTriplet(const Raw: string; out Canonical: string): Boolean;
 begin
@@ -132,14 +132,14 @@ var
   MinMacOs, ClangBin, ClangDir: string;
   SL: TStringList;
 begin
-  HostPlat := SdkHostPlatform(HostSdk);
+  HostPlat := HostSdk.HostPlatform;
   Mode := ClassifyCrossBuild(HostPlat, Target);
   if Mode = cbmUnsupported then
     raise ENikError.Create(DescribeUnsupportedCrossBuild(HostPlat, Target));
   if Mode = cbmNative then
     raise ENikError.CreateFmt('GenerateCrossFpcCfg called for non-cross target %s.', [Target.Triplet]);
 
-  HostPaths := ResolveSdkPaths(HostSdk);
+  HostPaths := HostSdk.ResolvePaths;
   TargetPaths := ResolveTargetPackPaths(TargetPack);
   if TargetPaths.UnitsDir = '' then
     raise ENikError.CreateFmt('Target pack ''%s'' does not declare paths.units.', [TargetPack.Manifest.TargetPackId]);

@@ -6,7 +6,7 @@ unit nik.crosstools.manifest;
 interface
 
 uses
-  SysUtils, nik.types, nik.platform;
+  SysUtils, nik.types, nik.platform, nik.sdk.remote;
 
 const
   TOOLS_MANIFEST_FILENAME       = 'tools-manifest.json';

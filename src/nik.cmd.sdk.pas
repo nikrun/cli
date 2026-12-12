@@ -5,7 +5,7 @@ unit nik.cmd.sdk;
 interface
 
 uses
-  Pascaline.Cli.Command, nik.types, nik.sdk.manifest, nik.target.manifest, nik.target.manager,
+  Pascaline.Cli.Command, nik.types, nik.sdk, nik.sdk.remote, nik.sdk.local, nik.target.manifest, nik.target.manager,
   nik.crosstools.manifest, nik.crosstools.manager, nik.sysroot.manifest, nik.sysroot.manager, nik.cmd;
 
 type
@@ -81,7 +81,7 @@ implementation
 uses
   SysUtils, Classes, fpjson, Pascaline.Core.Style, Pascaline.Core.Render, Pascaline.Style.Theme,
   Pascaline.Style.Table, Pascaline.Style.Layout, nik.paths, nik.fs, nik.term, nik.log, nik.cli,
-  nik.stream, nik.host, nik.platform, nik.cross, nik.sdk.config, nik.sdk.manager;
+  nik.stream, nik.host, nik.platform, nik.cross, nik.sdk.manager;
 
 type
   TInt64Array = array of Int64;
@@ -196,9 +196,9 @@ var
 begin
   Index := Default(TSdkIndex);
   if Trim(IndexUrl) = '' then
-    Exit(TryLoadCachedSdkIndex(Index, NeedsRefresh));
+    Exit(TSdkIndex.TryLoadCached(Index, NeedsRefresh));
   try
-    Index := FetchRemoteSdkIndex(IndexUrl);
+    Index := TSdkIndex.Fetch(IndexUrl);
     Result := True;
   except
     Result := False;
@@ -219,7 +219,7 @@ begin
   for I := 0 to High(Sdks) do
   begin
     // Only the newest build counts, the one `nik sdk update` installs: an older build is no update.
-    Newest := FindNewestRemoteSdk(Index, Sdks[I].Manifest.FpcVersion, SdkHostPlatform(Sdks[I]));
+    Newest := Index.FindNewestSdk(Sdks[I].Manifest.FpcVersion, Sdks[I].HostPlatform);
     if Newest < 0 then
       Continue;
     Single[0] := Sdks[I];
@@ -246,20 +246,6 @@ begin
   else
     Result := Path + ' ' + StyleError('[MISSING]');
 end;
-
-{$push}{$warn 6018 off}
-function UpdateActionToString(Action: TSdkUpdateAction): string;
-begin
-  case Action of
-    suaUpdated:
-      Result := 'updated';
-    suaUpToDate:
-      Result := 'up_to_date';
-  else
-    raise ENikError.Create('Unexpected SDK update action.');
-  end;
-end;
-{$pop}
 
 function FpcJson(const Version: string): TJSONObject;
 begin
@@ -1008,7 +994,7 @@ begin
     ItemObj := TJSONObject.Create;
     ItemObj.Add('fpc', FpcJson(Items[I].FpcVersion));
     ItemObj.Add('host', HostOrTargetJson(Items[I].HostOs, Items[I].HostCpuArch, Items[I].HostTriplet));
-    ItemObj.Add('action', UpdateActionToString(Items[I].Action));
+    ItemObj.Add('action', Items[I].ActionName);
     ItemObj.Add('previousId', Items[I].PreviousSdkId);
     if Trim(Items[I].PreviousCommit) <> '' then
       ItemObj.Add('previousCommit', Items[I].PreviousCommit)
@@ -1176,7 +1162,7 @@ begin
     end;
     Root.Add('paths', PathsObj);
 
-    Root.Add('healthy', IsSdkHealthy(Paths));
+    Root.Add('healthy', Paths.IsHealthy);
 
     WriteJsonObject(Root);
   finally
@@ -1499,7 +1485,7 @@ begin
       TargetFilterPlat := ResolvePlatformTriplet(NormTarget);
   end;
 
-  Index := FetchRemoteSdkIndex(Context.FlagString('index-url'));
+  Index := TSdkIndex.Fetch(Context.FlagString('index-url'));
   Filtered := nil;
   Count := 0;
 
@@ -1628,7 +1614,6 @@ var
   Index: TSdkIndex;
   HostEntry: TRemoteSdkEntry;
   InstallRes: TSdkInstallResult;
-  I: Integer;
 
   procedure AddSdk(const Item: TInstalledSdk);
   begin
@@ -1707,19 +1692,10 @@ begin
       begin
         if not Quiet then
           LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-        Index := FetchRemoteSdkIndex(IndexUrl);
-        HasCrossArmWin := TryFindHostSdkInIndex(Index, Trim(Spec), PlatformAarch64Win64, HostEntry) and
-          (FindRemoteTargetPack(Index, Trim(Spec), PlatformX86_64Win64, HostEntry.GitCommit, False) >= 0);
-        if HasCrossArmWin then
-        begin
-          HasCrossArmWin := False;
-          for I := 0 to High(HostEntry.CrossCpus) do
-            if SameText(HostEntry.CrossCpus[I], CpuArchName(caX86_64)) then
-            begin
-              HasCrossArmWin := True;
-              Break;
-            end;
-        end;
+        Index := TSdkIndex.Fetch(IndexUrl);
+        HasCrossArmWin := Index.TryFindHostSdk(Trim(Spec), PlatformAarch64Win64, HostEntry) and
+          HostEntry.SupportsCrossCpu(caX86_64) and
+          (Index.FindTargetPack(Trim(Spec), PlatformX86_64Win64, HostEntry.GitCommit, False) >= 0);
         if HasCrossArmWin then
         begin
           AddSdk(InstallSdk(Spec, GetHostOs, GetHostCpu, IndexUrl, True, False, SkipVerifyFlag, Quiet));
@@ -1901,7 +1877,7 @@ var
 begin
   Sdk := RequireInstalledSdkForTarget(Context.Args[0],
     BuildTargetTripletFilter(Context.FlagString('os'), Context.FlagString('arch')));
-  Paths := ResolveSdkPaths(Sdk);
+  Paths := Sdk.ResolvePaths;
   (Reporter as TSdkReporter).Described(Sdk, GetDirectorySizeSafe(Sdk.InstallPath), Paths);
   Result := 0;
 end;

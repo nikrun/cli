@@ -6,7 +6,7 @@ unit nik.cross.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.sdk.manifest, nik.target.manifest,
+  SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.sdk.local, nik.target.manifest,
   nik.crosstools.manifest, nik.sysroot.manifest, nik.cross;
 
 type

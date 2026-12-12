@@ -3,7 +3,7 @@ unit nik.pkg.lock;
 interface
 
 uses
-  SysUtils, Classes, nik.types, nik.pkg.types, nik.fetch.cache;
+  SysUtils, Classes, nik.types, nik.sdk, nik.pkg.types, nik.fetch.cache;
 
 const
   NIK_LOCK_FILENAME = 'nik.lock';
@@ -29,8 +29,6 @@ function LoadLockFile(const AProjectDir: string): TLockFile;
 procedure SortLockedPackages(var APackages: TLockedPackageArray);
 function LockedPackageEquals(const A, B: TLockedPackage): Boolean;
 function LockedPackageSetsMatch(const AExisting, ADesired: TLockedPackageArray): Boolean;
-{ Pins with Pin in place of the entry for its FPC version and target triplet; the others stay. }
-function MergeSdkPin(const Pins: TSdkPinArray; const Pin: TSdkPin): TSdkPinArray;
 function FormatLockFileText(const APackages: TLockedPackageArray; const Toolchain: TSdkPinArray): string;
 { Writes nik.lock when its text changes. Without packages there is no nik.lock (the pins go with it). }
 function SyncLockFileOnDisk(const AProjectDir: string; const ADesired: TLockedPackageArray;
@@ -40,7 +38,7 @@ implementation
 
 uses
   {$IFDEF WINDOWS}Windows,{$ELSE}BaseUnix,{$ENDIF}
-  nik.paths, nik.fs, nik.sha256, nik.yaml, nik.git, nik.sdk.config;
+  nik.paths, nik.fs, nik.sha256, nik.yaml, nik.git;
 
 function CompareAscii(const A, B: string): Integer;
 var
@@ -336,11 +334,6 @@ begin
             (LowerCase(Triplet) = Triplet);
 end;
 
-function SameSdkPinKey(const Left, Right: TSdkPin): Boolean;
-begin
-  Result := (Left.FpcVersion = Right.FpcVersion) and (Left.HostTriplet = Right.HostTriplet);
-end;
-
 function LoadToolchainPins(Root: TYamlNode; const LockPath: string): TSdkPinArray;
 var
   Node, Item: TYamlNode;
@@ -386,7 +379,7 @@ begin
       Pin.Sha256 := NormHex;
     end;
     for J := 0 to I - 1 do
-      if SameSdkPinKey(Result[J], Pin) then
+      if Result[J].SameKey(Pin) then
         raise ENikError.CreateFmt('%s:%d: nik.lock pins Free Pascal %s for %s twice.',
           [LockPath, Item.Line, Pin.FpcVersion, Pin.HostTriplet]);
     Result[I] := Pin;
@@ -579,28 +572,6 @@ begin
     Result := S
   else
     Result := YamlQuoteDouble(S);
-end;
-
-function MergeSdkPin(const Pins: TSdkPinArray; const Pin: TSdkPin): TSdkPinArray;
-var
-  I: Integer;
-begin
-  Result := Copy(Pins);
-  for I := 0 to High(Result) do
-    if SameSdkPinKey(Result[I], Pin) then
-    begin
-      Result[I] := Pin;
-      Exit;
-    end;
-  SetLength(Result, Length(Result) + 1);
-  Result[High(Result)] := Pin;
-end;
-
-function CompareSdkPins(const Left, Right: TSdkPin): Integer;
-begin
-  Result := CompareAscii(Left.HostTriplet, Right.HostTriplet);
-  if Result = 0 then
-    Result := CompareAscii(Left.FpcVersion, Right.FpcVersion);
 end;
 
 procedure AddToolchainLines(SB: TStringList; const Toolchain: TSdkPinArray);

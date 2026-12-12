@@ -19,7 +19,7 @@ function FetchAllManifestPackages(const AParsedRoot: TParsedManifest;
 implementation
 
 uses
-  nik.paths, nik.fs, nik.archive, nik.log,
+  nik.paths, nik.fs, nik.archive, nik.log, nik.sdk,
   nik.manifest.io, nik.manifest.resolve,
   nik.semver, nik.pkg.lock, nik.git.repository, nik.fetch.cache, nik.fetch.git, nik.pkg.source;
 

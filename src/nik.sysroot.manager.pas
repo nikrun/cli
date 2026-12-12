@@ -5,7 +5,7 @@ unit nik.sysroot.manager;
 interface
 
 uses
-  SysUtils, Classes, nik.types, nik.platform, nik.sysroot.manifest;
+  SysUtils, Classes, nik.types, nik.platform, nik.sdk.remote, nik.sysroot.manifest;
 
 type
   TTargetSysrootUninstallResult = record
@@ -17,10 +17,6 @@ function ListInstalledTargetSysroots: TInstalledTargetSysrootArray;
 
 function TryFindInstalledTargetSysroot(const Installed: TInstalledTargetSysrootArray;
   Target: TPlatform; out Found: TInstalledTargetSysroot): Boolean;
-
-function FindRemoteTargetSysroot(const Index: TSdkIndex; Target: TPlatform): Integer;
-
-procedure ValidateRemoteTargetSysrootEntryForInstall(const Entry: TRemoteTargetSysrootEntry; SkipVerify: Boolean);
 
 function ZipContainsSysrootManifest(const ZipPath: string): Boolean;
 
@@ -42,7 +38,7 @@ function ResolveOrInstallTargetSysrootForTarget(Target: TPlatform;
 implementation
 
 uses
-  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive, nik.sdk.manager;
+  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive;
 
 const
   SYSROOT_REPLACED_DIR_MARKER = '.old-';
@@ -123,30 +119,6 @@ begin
       Exit(True);
     end;
   Result := False;
-end;
-
-function FindRemoteTargetSysroot(const Index: TSdkIndex; Target: TPlatform): Integer;
-var
-  I: Integer;
-begin
-  Result := -1;
-  if not Target.IsKnown then
-    Exit(-1);
-  for I := 0 to High(Index.Sysroots) do
-    if Target.MatchesTriplet(Index.Sysroots[I].TargetTriplet) then
-      Exit(I);
-end;
-
-procedure ValidateRemoteTargetSysrootEntryForInstall(const Entry: TRemoteTargetSysrootEntry; SkipVerify: Boolean);
-begin
-  if Trim(Entry.DownloadUrl) = '' then
-    raise ENikError.CreateFmt('Target sysroot ''%s'' has no downloadUrl in the SDK index.', [Entry.SysrootId]);
-  if not IsSafePathSegment(Entry.FileName) then
-    raise ENikError.CreateFmt('Target sysroot ''%s'' has no valid fileName in the SDK index.', [Entry.SysrootId]);
-  if (not SkipVerify) and (Trim(Entry.Sha256) = '') then
-    raise ENikError.CreateFmt(
-      'Target sysroot ''%s'' has no sha256 in the SDK index; refusing to install an unverified archive ' +
-      '(pass --skip-verify to install it anyway).', [Entry.SysrootId]);
 end;
 
 function ZipContainsSysrootManifest(const ZipPath: string): Boolean;
@@ -410,7 +382,7 @@ begin
     Exit;
   end;
 
-  ValidateRemoteTargetSysrootEntryForInstall(Entry, SkipVerify);
+  Entry.ValidateForInstall(SkipVerify);
 
   CacheDir := GetNikrunCacheDir;
   EnsureDirExists(CacheDir);
@@ -449,8 +421,8 @@ begin
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := FetchRemoteSdkIndex(IndexUrl);
-  Idx := FindRemoteTargetSysroot(Index, Target);
+  Index := TSdkIndex.Fetch(IndexUrl);
+  Idx := Index.FindTargetSysroot(Target);
   if Idx < 0 then
     raise ENikError.CreateFmt(
       'No prebuilt Target Sysroot pack for ''%s'' found in remote index.',
@@ -510,8 +482,8 @@ begin
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := FetchRemoteSdkIndex('');
-  RemoteIdx := FindRemoteTargetSysroot(Index, Target);
+  Index := TSdkIndex.Fetch('');
+  RemoteIdx := Index.FindTargetSysroot(Target);
   if RemoteIdx < 0 then
     raise ENikError.CreateFmt(
       'No prebuilt Target Sysroot pack for ''%s'' found in the SDK index (pass --sysroot <dir> or set %s).',

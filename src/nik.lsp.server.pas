@@ -4,7 +4,7 @@ interface
 
 uses
   SysUtils, Classes, fpjson,
-  nik.types, nik.paths, nik.fs, nik.process, nik.cache, nik.sdk.manager,
+  nik.types, nik.paths, nik.fs, nik.process, nik.cache, nik.sdk.remote, nik.sdk.manager,
   nik.lsp.index, nik.lsp.check, nik.lsp.manifest, nik.lsp.inlay,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.utf16,
   nik.protocol.rpc.lsp.transport, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server;
@@ -478,7 +478,7 @@ begin
      (NowMs - FLastSdkIndexRefreshAttemptMs < MIN_REFRESH_RETRY_INTERVAL_MS) then
     Exit;
 
-  TryLoadCachedSdkIndex(DummyIndex, NeedsRefresh);
+  TSdkIndex.TryLoadCached(DummyIndex, NeedsRefresh);
   if not NeedsRefresh then
     Exit;
 

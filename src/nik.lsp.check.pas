@@ -4,7 +4,7 @@ interface
 
 uses
   SysUtils, Classes,
-  nik.types, nik.platform, nik.fs, nik.process, nik.sdk.manifest, nik.cache, nik.manifest.types,
+  nik.types, nik.platform, nik.fs, nik.process, nik.sdk.local, nik.cache, nik.manifest.types,
   nik.compiler.types, nik.compiler.diag,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.uri, nik.protocol.rpc.lsp.documents;
 
@@ -691,11 +691,11 @@ begin
              AContext.Target, AContext.HostSdk.Manifest.GitCommit, CrossPack) then
         begin
           LinuxDepsOk := True;
-          CrossMode := ClassifyCrossBuild(SdkHostPlatform(AContext.HostSdk), AContext.Target);
+          CrossMode := ClassifyCrossBuild(AContext.HostSdk.HostPlatform, AContext.Target);
           if CrossMode = cbmCrossLinuxBinutils then
           begin
             if TryFindInstalledCrossTools(ListInstalledCrossTools,
-                 SdkHostPlatform(AContext.HostSdk), osLinux, AContext.Target, CrossTools) then
+                 AContext.HostSdk.HostPlatform, osLinux, AContext.Target, CrossTools) then
             begin
               CrossToolchain.HasCrossTools := True;
               CrossToolchain.CrossTools := CrossTools;

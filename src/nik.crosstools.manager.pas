@@ -5,7 +5,7 @@ unit nik.crosstools.manager;
 interface
 
 uses
-  SysUtils, Classes, nik.types, nik.platform, nik.crosstools.manifest;
+  SysUtils, Classes, nik.types, nik.platform, nik.sdk.remote, nik.crosstools.manifest;
 
 type
   TCrossToolsUninstallResult = record
@@ -17,11 +17,6 @@ function ListInstalledCrossTools: TInstalledCrossToolsArray;
 
 function TryFindInstalledCrossTools(const Installed: TInstalledCrossToolsArray;
   Host: TPlatform; TargetOs: TOs; Target: TPlatform; out Found: TInstalledCrossTools): Boolean;
-
-function FindRemoteCrossTools(const Index: TSdkIndex;
-  Host: TPlatform; TargetOs: TOs; Target: TPlatform): Integer;
-
-procedure ValidateRemoteCrossToolsEntryForInstall(const Entry: TRemoteCrossToolsEntry; SkipVerify: Boolean);
 
 function ZipContainsToolsManifest(const ZipPath: string): Boolean;
 
@@ -44,8 +39,7 @@ function ResolveOrInstallCrossToolsForHost(Host: TPlatform; TargetOs: TOs; Targe
 implementation
 
 uses
-  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive,
-  nik.host, nik.sdk.manager;
+  Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive, nik.host;
 
 const
   TOOLS_REPLACED_DIR_MARKER = '.old-';
@@ -150,53 +144,6 @@ begin
       end;
   end;
   Result := False;
-end;
-
-function RemoteEntryMatchesTarget(const Entry: TRemoteCrossToolsEntry;
-  TargetOs: TOs; Target: TPlatform): Boolean;
-var
-  I: Integer;
-begin
-  if (TargetOs <> osUnknown) and (not SameText(Entry.TargetOs, OsName(TargetOs))) then
-    Exit(False);
-  if not Target.IsKnown then
-    Exit(True);
-  for I := 0 to High(Entry.Targets) do
-    if Target.MatchesTriplet(Entry.Targets[I]) then
-      Exit(True);
-  Result := False;
-end;
-
-function FindRemoteCrossTools(const Index: TSdkIndex;
-  Host: TPlatform; TargetOs: TOs; Target: TPlatform): Integer;
-var
-  I: Integer;
-begin
-  Result := -1;
-  if not Host.IsKnown then
-    Exit(-1);
-  for I := 0 to High(Index.CrossTools) do
-    if Host.MatchesTriplet(Index.CrossTools[I].HostTriplet) and
-       RemoteEntryMatchesTarget(Index.CrossTools[I], TargetOs, Target) then
-      Exit(I);
-
-  if Host = PlatformAarch64Win64 then
-    for I := 0 to High(Index.CrossTools) do
-      if PlatformX86_64Win64.MatchesTriplet(Index.CrossTools[I].HostTriplet) and
-         RemoteEntryMatchesTarget(Index.CrossTools[I], TargetOs, Target) then
-        Exit(I);
-end;
-
-procedure ValidateRemoteCrossToolsEntryForInstall(const Entry: TRemoteCrossToolsEntry; SkipVerify: Boolean);
-begin
-  if Trim(Entry.DownloadUrl) = '' then
-    raise ENikError.CreateFmt('Cross-tools pack ''%s'' has no downloadUrl in the SDK index.', [Entry.ToolsId]);
-  if not IsSafePathSegment(Entry.FileName) then
-    raise ENikError.CreateFmt('Cross-tools pack ''%s'' has no valid fileName in the SDK index.', [Entry.ToolsId]);
-  if (not SkipVerify) and (Trim(Entry.Sha256) = '') then
-    raise ENikError.CreateFmt(
-      'Cross-tools pack ''%s'' has no sha256 in the SDK index; refusing to install an unverified archive ' +
-      '(pass --skip-verify to install it anyway).', [Entry.ToolsId]);
 end;
 
 function ZipContainsToolsManifest(const ZipPath: string): Boolean;
@@ -460,7 +407,7 @@ begin
     Exit;
   end;
 
-  ValidateRemoteCrossToolsEntryForInstall(Entry, SkipVerify);
+  Entry.ValidateForInstall(SkipVerify);
 
   CacheDir := GetNikrunCacheDir;
   EnsureDirExists(CacheDir);
@@ -501,8 +448,8 @@ begin
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := FetchRemoteSdkIndex(IndexUrl);
-  Idx := FindRemoteCrossTools(Index, EffHost, TargetOs, TPlatform.Unknown);
+  Index := TSdkIndex.Fetch(IndexUrl);
+  Idx := Index.FindCrossTools(EffHost, TargetOs, TPlatform.Unknown);
   if Idx < 0 then
     raise ENikError.CreateFmt(
       'No prebuilt Cross-Tools pack for host ''%s'' targeting ''%s'' found in remote index.',
@@ -569,8 +516,8 @@ begin
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := FetchRemoteSdkIndex('');
-  RemoteIdx := FindRemoteCrossTools(Index, Host, TargetOs, Target);
+  Index := TSdkIndex.Fetch('');
+  RemoteIdx := Index.FindCrossTools(Host, TargetOs, Target);
   if RemoteIdx < 0 then
     raise ENikError.CreateFmt(
       'No prebuilt Cross-Tools pack for host ''%s'' targeting ''%s'' found in the SDK index.',

@@ -39,7 +39,7 @@ implementation
 
 uses
   Zipper,
-  nik.types, nik.fs, nik.paths, nik.manifest.types, nik.manifest.io, nik.manifest.resolve,
+  nik.types, nik.fs, nik.paths, nik.sdk, nik.manifest.types, nik.manifest.io, nik.manifest.resolve,
   nik.pkg.types, nik.pkg.lock, nik.pkg.resolve, nik.fetch.cache, nik.log, nik.testkit;
 
 const

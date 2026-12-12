@@ -7,7 +7,7 @@ unit nik.cmd.sdk.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, fpjson, nik.types, nik.sdk.manifest;
+  SysUtils, fpcunit, testregistry, fpjson, nik.types, nik.sdk.remote, nik.sdk.local;
 
 type
   TSdkCommandTests = class(TTestCase)

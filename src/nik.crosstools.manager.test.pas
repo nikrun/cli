@@ -22,7 +22,7 @@ type
 implementation
 
 uses
-  Zipper, nik.platform, nik.paths, nik.fs, nik.testkit;
+  Zipper, nik.platform, nik.paths, nik.fs, nik.sdk.remote, nik.testkit;
 
 procedure TCrossToolsManagerTests.SetUp;
 begin
