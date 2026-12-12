@@ -535,6 +535,13 @@ begin
       LogFmt('DAP transport error: %s', [E.Message]);
       Exit(not FStopLoop);
     end;
+    on E: Exception do
+    begin
+      // The input failed (not just ended): the session ends with an error, as in nik lsp and nik mcp
+      LogFmt('Transport error: %s', [E.Message]);
+      FExitCode := 1;
+      Exit(False);
+    end;
   end;
 
   HandleRawPayload(Payload);

@@ -18,6 +18,7 @@ type
     procedure TestMalformedRequestGetsErrorResponse;
     procedure TestFrameWithBadHeaderKeepsTheSession;
     procedure TestFrameWithoutLengthEndsTheSession;
+    procedure TestBrokenTransportEndsTheSessionWithAnError;
     procedure TestFailedRequestKeepsItsOwnErrorCode;
     procedure TestLogRecordsTheTraffic;
     procedure TestExceptionInfoDispatch;
@@ -34,7 +35,8 @@ uses
   Windows,
   {$ENDIF}
   fpjson, jsonparser, nik.protocol.rpc.types, nik.protocol.rpc.transport,
-  nik.protocol.rpc.dap.types, nik.protocol.rpc.dap.codec, nik.protocol.rpc.dap.server;
+  nik.protocol.rpc.dap.types, nik.protocol.rpc.dap.codec, nik.protocol.rpc.dap.server,
+  nik.protocol.rpc.testkit;
 
 type
   TMockDapServer = class(TDapServer)
@@ -612,6 +614,24 @@ begin
   finally
     OutStream.Free;
     InStream.Free;
+  end;
+end;
+
+procedure TDapServerLifecycleTests.TestBrokenTransportEndsTheSessionWithAnError;
+var
+  Server: TMockDapServer;
+  Log: TLogLines;
+begin
+  Log := TLogLines.Create;
+  Server := TMockDapServer.Create(TBrokenTransport.Create, True);
+  try
+    Server.OnLog := @Log.Add;
+    AssertEquals('a broken input ends the session with an error', 1, Server.Run);
+    AssertTrue('the error is logged: ' + Log.Lines.Text,
+      Log.Contains('Transport error: The pipe is broken.'));
+  finally
+    Server.Free;
+    Log.Free;
   end;
 end;
 

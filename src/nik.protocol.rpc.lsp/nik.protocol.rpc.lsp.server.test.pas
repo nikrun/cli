@@ -10,6 +10,7 @@ type
   published
     procedure TestFullServerLifecycleAndDispatch;
     procedure TestEndOfInputWithoutShutdownIsAnError;
+    procedure TestBrokenTransportEndsTheServerWithAnError;
     procedure TestFailingIdleTickKeepsTheServerRunning;
     procedure TestCancelBehindARequestCancelsIt;
     procedure TestLateCancelIsForgotten;
@@ -42,7 +43,7 @@ uses
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
   nik.protocol.rpc.transport,
   nik.protocol.rpc.jsonrpc, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server,
-  nik.protocol.rpc.lsp.semantictokens, nik.json;
+  nik.protocol.rpc.lsp.semantictokens, nik.protocol.rpc.testkit, nik.json;
 
 procedure Chk(ACondition: Boolean; const AMessage: string);
 begin
@@ -180,6 +181,23 @@ begin
     Writer.WriteMessage(AJson);
   finally
     Writer.Free;
+  end;
+end;
+
+procedure TServerLifecycleTests.TestBrokenTransportEndsTheServerWithAnError;
+var
+  Server: TMockPascalServer;
+  Log: TLogLines;
+begin
+  Log := TLogLines.Create;
+  Server := TMockPascalServer.Create(TBrokenTransport.Create, True);
+  try
+    Server.OnLog := @Log.Add;
+    ChkEqInt(Server.Run, 1, 'a broken input ends the server with an error');
+    Chk(Log.Contains('Transport error: The pipe is broken.'), 'the error is logged: ' + Log.Lines.Text);
+  finally
+    Server.Free;
+    Log.Free;
   end;
 end;
 

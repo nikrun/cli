@@ -19,12 +19,14 @@ type
     procedure TestToolsCallSuccessAndError;
     procedure TestUnknownMethodAndUnknownTool;
     procedure TestRunLoopOverNewlineTransport;
+    procedure TestBrokenTransportEndsTheServerWithAnError;
   end;
 
 implementation
 
 uses
-  nik.protocol.rpc.types, nik.protocol.rpc.transport, nik.protocol.rpc.mcp.server, nik.json;
+  nik.protocol.rpc.types, nik.protocol.rpc.transport, nik.protocol.rpc.mcp.server, nik.protocol.rpc.testkit,
+  nik.json;
 
 function MakeServer(Transport: TRpcTransport; Handler: TMcpToolHandler): TMcpServer;
 var
@@ -249,6 +251,27 @@ begin
     Transport.Free;
     OutStream.Free;
     InStream.Free;
+  end;
+end;
+
+procedure TMcpServerTests.TestBrokenTransportEndsTheServerWithAnError;
+var
+  Transport: TBrokenTransport;
+  Server: TMcpServer;
+  Log: TLogLines;
+begin
+  Log := TLogLines.Create;
+  Transport := TBrokenTransport.Create;
+  Server := MakeServer(Transport, @HandleEcho);
+  try
+    Server.OnLog := @Log.Add;
+    AssertEquals('a broken input ends the server with an error', 1, Server.Run);
+    AssertTrue('the error is logged: ' + Log.Lines.Text,
+      Log.Contains('Transport error: The pipe is broken.'));
+  finally
+    Server.Free;
+    Transport.Free;
+    Log.Free;
   end;
 end;
 

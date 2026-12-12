@@ -29,6 +29,8 @@ type
     FInitParams: TLspInitializeParams;
     FCapabilities: TLspServerCapabilities;
     FOnLog: TLspLogEvent;
+    // The input failed (not just ended): the server ends with an error, as nik mcp does
+    FTransportFailed: Boolean;
     { Messages read ahead of the one being handled, in their order; owned. }
     FQueue: TFPObjectList;
     { Keys of the requests read and not answered yet: only a cancel for one of them counts. }
@@ -218,7 +220,7 @@ begin
         // End of input: the client went away. Clean only after shutdown, as for the exit notification.
         if FState <> llsExited then
         begin
-          if FState = llsShutDown then
+          if (FState = llsShutDown) and not FTransportFailed then
             FExitCode := 0
           else
             FExitCode := 1;
@@ -253,6 +255,8 @@ var
   Payload: string;
 begin
   Msg := nil;
+  if FTransportFailed then
+    Exit(False);
   try
     if not FTransport.ReadMessage(Payload) then
       Exit(False);
@@ -262,6 +266,12 @@ begin
       LogFmt('Framing error (%d): %s', [E.Code, E.Message]);
       FTransport.WriteMessage(BuildRpcErrorJson(TRpcId.NullId, E.Code, E.Message));
       Exit(True);
+    end;
+    on E: Exception do
+    begin
+      LogFmt('Transport error: %s', [E.Message]);
+      FTransportFailed := True;
+      Exit(False);
     end;
   end;
 
