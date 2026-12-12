@@ -28,7 +28,6 @@ type
     ClangPathOverride: string;
   end;
 
-function NormalizeTargetTriplet(const Raw: string; out Canonical: string): Boolean;
 function RequireValidTargetTriplet(const Raw: string): string;
 function ResolvePlatformTriplet(const Triplet: string): TPlatform;
 
@@ -49,14 +48,9 @@ implementation
 uses
   nik.paths, nik.fs, nik.host, nik.sdk.local.config, nik.fpc.catalog;
 
-function NormalizeTargetTriplet(const Raw: string; out Canonical: string): Boolean;
-begin
-  Result := TryNormalizeTargetTriplet(Raw, Canonical);
-end;
-
 function RequireValidTargetTriplet(const Raw: string): string;
 begin
-  if not NormalizeTargetTriplet(Raw, Result) then
+  if not TryNormalizeTargetTriplet(Raw, Result) then
     raise ENikError.CreateFmt(
       'Invalid target ''%s'' (expected %s).',
       [Trim(Raw), FormatSupportedTargetsList(True)]);
@@ -67,7 +61,7 @@ var
   Norm: string;
 begin
   Result := GetHostPlatform;
-  if not NormalizeTargetTriplet(Triplet, Norm) then
+  if not TryNormalizeTargetTriplet(Triplet, Norm) then
     Norm := LowerCase(Trim(Triplet));
   if (Norm = '') or (Norm = TargetNative) then
     Exit;

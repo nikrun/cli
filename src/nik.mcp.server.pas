@@ -68,29 +68,6 @@ begin
   Result := ExpandFileName(ResolveRelativePath(ProjectDir, Normalized));
 end;
 
-procedure AppendUniqueDir(var Dirs: TStringArray; const DirPath: string);
-var
-  Norm, Item: string;
-  I: Integer;
-begin
-  Norm := ExcludeTrailingPathDelimiter(NormalizeNativeSeparators(Trim(DirPath)));
-  if Norm = '' then
-    Exit;
-  for I := 0 to High(Dirs) do
-  begin
-    Item := ExcludeTrailingPathDelimiter(NormalizeNativeSeparators(Dirs[I]));
-    {$IFDEF WINDOWS}
-    if SameText(Item, Norm) then
-      Exit;
-    {$ELSE}
-    if Item = Norm then
-      Exit;
-    {$ENDIF}
-  end;
-  SetLength(Dirs, Length(Dirs) + 1);
-  Dirs[High(Dirs)] := Norm;
-end;
-
 function MakeToolDef(const Name, Description, InputSchemaJson: string;
   Handler: TMcpToolHandler): TMcpToolDef;
 begin

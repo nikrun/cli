@@ -17,7 +17,7 @@ type
     procedure SetUp; override;
     procedure TearDown; override;
   published
-    procedure TestNormalizeTargetTriplet;
+    procedure TestTryNormalizeTargetTriplet;
     procedure TestClassifyCrossBuildStage1Matrix;
     procedure TestHostCanRunTarget;
     procedure TestGenerateCrossFpcCfgForWin64AndArm64;
@@ -41,19 +41,19 @@ begin
   DeleteDirectoryRecursive(FDir);
 end;
 
-procedure TCrossTests.TestNormalizeTargetTriplet;
+procedure TCrossTests.TestTryNormalizeTargetTriplet;
 var
   Canon, ErrMsg: string;
 begin
-  AssertTrue(NormalizeTargetTriplet('', Canon));
+  AssertTrue(TryNormalizeTargetTriplet('', Canon));
   AssertEquals('native', Canon);
-  AssertTrue(NormalizeTargetTriplet('native', Canon));
+  AssertTrue(TryNormalizeTargetTriplet('native', Canon));
   AssertEquals('native', Canon);
-  AssertTrue(NormalizeTargetTriplet('x86_64-windows', Canon));
+  AssertTrue(TryNormalizeTargetTriplet('x86_64-windows', Canon));
   AssertEquals('x86_64-win64', Canon);
-  AssertTrue(NormalizeTargetTriplet('AARCH64-MACOS', Canon));
+  AssertTrue(TryNormalizeTargetTriplet('AARCH64-MACOS', Canon));
   AssertEquals('aarch64-darwin', Canon);
-  AssertFalse(NormalizeTargetTriplet('riscv64-linux', Canon));
+  AssertFalse(TryNormalizeTargetTriplet('riscv64-linux', Canon));
 
   ErrMsg := '';
   try

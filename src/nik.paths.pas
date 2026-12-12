@@ -48,8 +48,8 @@ function ManifestInDir(const Dir: string): string;
 function FindManifestUpwards(const StartDir, HomeDir: string): string; overload;
 function FindManifestUpwards(const StartDir: string): string; overload;
 
-{ Appends Dir (without trailing separator) unless it is empty or already listed; case-insensitive on
-  Windows, exact elsewhere. }
+{ Appends Dir with native separators and without a trailing one unless it is empty or already listed;
+  case-insensitive on Windows, exact elsewhere. }
 procedure AppendUniqueDir(var Dirs: TStringArray; const Dir: string);
 
 { True for a single file or directory name that cannot leave its parent directory:
@@ -383,7 +383,7 @@ var
   Clean: string;
   I, N: Integer;
 begin
-  Clean := ExcludeTrailingPathDelimiter(Trim(Dir));
+  Clean := ExcludeTrailingPathDelimiter(NormalizeNativeSeparators(Trim(Dir)));
   if Clean = '' then
     Exit;
   for I := 0 to High(Dirs) do

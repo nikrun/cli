@@ -26,6 +26,7 @@ type
   published
     procedure TestSkipsEmptyAndRepeatedDirectories;
     procedure TestCaseOfDirectoriesFollowsThePlatform;
+    procedure TestSeparatorsDoNotMakeADirectoryNew;
   end;
 
   TSafePathTests = class(TTestCase)
@@ -121,6 +122,18 @@ begin
   AssertEquals(2, Length(Dirs));
   AssertEquals('src', Dirs[0]);
   AssertEquals('tests', Dirs[1]);
+end;
+
+procedure TAppendUniqueDirTests.TestSeparatorsDoNotMakeADirectoryNew;
+var
+  Dirs: TStringArray;
+begin
+  // A directory written with '/' and with '\' is the same; the list keeps it with native separators
+  Dirs := nil;
+  AppendUniqueDir(Dirs, 'src/win/');
+  AppendUniqueDir(Dirs, 'src\win');
+  AssertEquals(1, Length(Dirs));
+  AssertEquals('src' + DirectorySeparator + 'win', Dirs[0]);
 end;
 
 procedure TAppendUniqueDirTests.TestCaseOfDirectoriesFollowsThePlatform;

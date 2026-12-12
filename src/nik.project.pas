@@ -93,7 +93,6 @@ const
   Quiet, and raises ENikError when the time is up. }
 function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
 
-function SanitizeCacheKey(const ARaw: string): string;
 { Checkout-local directory for the unit/object files of one Host SDK + profile (+ target when cross) (+ '-test'). }
 function ResolveUnitOutputDir(const AManifest: TResolvedManifest; const HostSdk: TInstalledSdk;
   Target: TPlatform; IsCrossBuild: Boolean = False): string;
@@ -152,11 +151,6 @@ function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Qui
 begin
   Result := AcquireSlotLock(ExcludeTrailingPathDelimiter(UnitOutputDir) + '.lock',
     ExcludeTrailingPathDelimiter(UnitOutputDir), TimeoutMs, Quiet);
-end;
-
-function SanitizeCacheKey(const ARaw: string): string;
-begin
-  Result := nik.cache.SanitizeCacheKey(ARaw);
 end;
 
 procedure AppendUniqueLinkLib(var ALibs: TStringArray; const ALib: string);
