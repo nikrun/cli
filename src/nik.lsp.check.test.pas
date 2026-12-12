@@ -60,7 +60,7 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.cache, nik.platform, nik.project,
+  nik.paths, nik.fs, nik.cache, nik.host, nik.platform, nik.project,
   nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.documents, nik.testkit;
 
 const

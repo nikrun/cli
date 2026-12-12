@@ -31,7 +31,7 @@ procedure AppendArg(var AArgs: TStringArray; const AArg: string);
 implementation
 
 uses
-  Process, nik.fs, nik.paths, nik.sha256, nik.process, nik.fpc.catalog;
+  Process, nik.fs, nik.paths, nik.platform, nik.sha256, nik.process, nik.fpc.catalog;
 
 procedure AppendArg(var AArgs: TStringArray; const AArg: string);
 var
@@ -224,7 +224,7 @@ begin
 
   // Subsystem, PIC, CPU/FPU & stack size
   if (ASpec.ArtifactKind = cakExecutable) and
-     SameText(ASpec.TargetOs, 'win64') and ASpec.HasSubsystem then
+     ASpec.Target.IsWindows and ASpec.HasSubsystem then
   begin
     case ASpec.Subsystem of
       csGui:     AppendArg(AArgs, FpcFlagOn(ffWinGuiApp));
@@ -239,7 +239,7 @@ begin
     cpmOff: AppendArg(AArgs, FpcFlagOff(ffPic));
     cpmAuto:
       if (ASpec.ArtifactKind = cakSharedLibrary) and
-         (not SameText(ASpec.TargetOs, 'win64')) then
+         (not ASpec.Target.IsWindows) then
         AppendArg(AArgs, FpcFlagOn(ffPic));
   else
     raise ENikError.CreateFmt('Unsupported TCompilePicMode ordinal: %d', [Ord(ASpec.Pic)]);
@@ -484,8 +484,8 @@ begin
   Payload := 'nik-compile-cache-v4' + #10 +
              'compiler=' + APrepared.Spec.CompilerBinary + #10 +
              'fpccfg=' + APrepared.Spec.FpcCfgPath + '=' + CfgHash + #10 +
-             'host=' + APrepared.Spec.HostCpu + '-' + APrepared.Spec.HostOs + #10 +
-             'target=' + APrepared.Spec.TargetCpu + '-' + APrepared.Spec.TargetOs + #10 +
+             'host=' + APrepared.Spec.Host.CpuArchName + '-' + APrepared.Spec.Host.OsName + #10 +
+             'target=' + APrepared.Spec.Target.CpuArchName + '-' + APrepared.Spec.Target.OsName + #10 +
              'crossTools=' + APrepared.Spec.CrossToolsId + #10 +
              'sysroot=' + APrepared.Spec.SysrootPath + #10;
 

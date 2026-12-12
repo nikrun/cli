@@ -5,7 +5,7 @@ unit nik.pkg.resolve.test;
 interface
 
 uses
-  SysUtils, Classes, fpcunit, testregistry;
+  SysUtils, Classes, fpcunit, testregistry, nik.platform;
 
 type
   // Resolves against local Git repositories (file:// URLs) and a local .zip archive; skipped without git.
@@ -14,7 +14,7 @@ type
     function NewProjectDir(const Name, ManifestText: string): string;
     function Fetch(const ProjectDir: string; Locked: Boolean; const UpdateName: string;
       UpdateAll: Boolean): Boolean;
-    procedure ResolveLocked(const ProjectDir, ProfileName, TargetCpu, TargetOs: string);
+    procedure ResolveLocked(const ProjectDir, ProfileName: string; const Target: TPlatform);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -229,7 +229,8 @@ begin
   Result := FetchAllManifestPackages(LoadManifestFile(JoinPath(ProjectDir, 'nik.yaml')), Options).LockUpdated;
 end;
 
-procedure TPkgResolveTests.ResolveLocked(const ProjectDir, ProfileName, TargetCpu, TargetOs: string);
+procedure TPkgResolveTests.ResolveLocked(const ProjectDir, ProfileName: string;
+  const Target: TPlatform);
 var
   Parsed: TParsedManifest;
   Options: TPackageResolveOptions;
@@ -237,8 +238,8 @@ begin
   Parsed := LoadManifestFile(JoinPath(ProjectDir, 'nik.yaml'));
   Options := Default(TPackageResolveOptions);
   Options.Locked := True;
-  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, ProfileName, TargetCpu, TargetOs, False, False),
-    TargetCpu, TargetOs, Options);
+  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, ProfileName, Target, False, False),
+    Target, Options);
 end;
 
 procedure TPkgResolveTests.TestSupersededVersionDropsItsConstraints;
@@ -278,8 +279,8 @@ begin
   AssertTrue('core 2.x for the other OS', LockHas(Dir, GCoreUrl, '2.0.0'));
   AssertFalse('a second fetch keeps nik.lock', Fetch(Dir, False, '', False));
   Fetch(Dir, True, '', False);
-  ResolveLocked(Dir, 'debug', 'x86_64', HostOs);
-  ResolveLocked(Dir, 'debug', 'x86_64', OtherOs);
+  ResolveLocked(Dir, 'debug', TPlatform.Create(caX86_64, ParseOs(HostOs)));
+  ResolveLocked(Dir, 'debug', TPlatform.Create(caX86_64, ParseOs(OtherOs)));
 end;
 
 procedure TPkgResolveTests.TestFetchLocksTransitiveDependenciesOfOtherTargets;
@@ -295,8 +296,8 @@ begin
   Fetch(Dir, False, '', False);
   AssertTrue('the transitive dependency of the other OS is locked', LockHas(Dir, GCoreUrl, '1.0.0'));
   AssertTrue('the transitive dependency of the release profile is locked', LockHas(Dir, GMidUrl, '1.0.0'));
-  ResolveLocked(Dir, 'debug', 'x86_64', OtherOs);
-  ResolveLocked(Dir, 'release', 'x86_64', HostOs);
+  ResolveLocked(Dir, 'debug', TPlatform.Create(caX86_64, ParseOs(OtherOs)));
+  ResolveLocked(Dir, 'release', TPlatform.Create(caX86_64, ParseOs(HostOs)));
 end;
 
 function TestPin(const Triplet, Version: string; CommitDigit: Char): TSdkPin;
@@ -351,15 +352,16 @@ begin
   Options.HasUsedSdk := True;
   Options.UsedSdk := TestPin('x86_64-' + HostOs, '3.3.1', 'a');
   AssertTrue('a build writes the SDK it used', ResolveProjectPackages(Parsed,
-    ResolveManifestConfig(Parsed, 'debug', 'x86_64', HostOs, False, False), 'x86_64', HostOs, Options).LockUpdated);
+    ResolveManifestConfig(Parsed, 'debug', TPlatform.Create(caX86_64, ParseOs(HostOs)), False, False),
+    TPlatform.Create(caX86_64, ParseOs(HostOs)), Options).LockUpdated);
   AssertEquals('the SDK of this build', StringOfChar('a', 40), LockPinCommit(Dir, 'x86_64-' + HostOs, '3.3.1'));
   AssertEquals('the pin of another target stays', StringOfChar('e', 40), LockPinCommit(Dir, 'x86_64-' + OtherOs, '3.3.1'));
   AssertEquals('the pin of another FPC version stays', StringOfChar('f', 40), LockPinCommit(Dir, 'x86_64-' + HostOs, '3.2.2'));
   AssertTrue('the packages stay', LockHas(Dir, GCoreUrl, '1.0.0'));
 
   Options.UsedSdk := TestPin('x86_64-' + HostOs, '3.3.1', 'b');
-  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'debug', 'x86_64', HostOs, False, False),
-    'x86_64', HostOs, Options);
+  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'debug', TPlatform.Create(caX86_64, ParseOs(HostOs)), False, False),
+    TPlatform.Create(caX86_64, ParseOs(HostOs)), Options);
   AssertEquals('another SDK replaces the pin', StringOfChar('b', 40), LockPinCommit(Dir, 'x86_64-' + HostOs, '3.3.1'));
   AssertEquals(3, Length(LoadLockFile(Dir).Toolchain));
 
@@ -367,8 +369,8 @@ begin
   Options.Locked := True;
   Options.AllowLockWrite := False;
   Options.UsedSdk := TestPin('x86_64-' + HostOs, '3.3.1', 'c');
-  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'debug', 'x86_64', HostOs, False, False),
-    'x86_64', HostOs, Options);
+  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'debug', TPlatform.Create(caX86_64, ParseOs(HostOs)), False, False),
+    TPlatform.Create(caX86_64, ParseOs(HostOs)), Options);
   AssertEquals(StringOfChar('b', 40), LockPinCommit(Dir, 'x86_64-' + HostOs, '3.3.1'));
 end;
 
@@ -415,8 +417,8 @@ begin
   Parsed := LoadManifestFile(JoinPath(Dir, 'nik.yaml'));
   Options := Default(TPackageResolveOptions);
   Options.AllowLockWrite := True;
-  Res := ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'release', 'x86_64', HostOs, False, False),
-    'x86_64', HostOs, Options);
+  Res := ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'release', TPlatform.Create(caX86_64, ParseOs(HostOs)), False, False),
+    TPlatform.Create(caX86_64, ParseOs(HostOs)), Options);
   HasMid := False;
   for I := 0 to High(Res.Packages) do
     if Res.Packages[I].Url = GMidUrl then
@@ -460,8 +462,8 @@ begin
   Parsed := LoadManifestFile(JoinPath(Dir, 'nik.yaml'));
   Options := Default(TPackageResolveOptions);
   Options.AllowLockWrite := True;
-  Res := ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, '', 'x86_64', HostOs, False, False),
-    'x86_64', HostOs, Options);
+  Res := ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, '', TPlatform.Create(caX86_64, ParseOs(HostOs)), False, False),
+    TPlatform.Create(caX86_64, ParseOs(HostOs)), Options);
   AssertTrue('the unit paths of the consumer replace those of the package',
     HasPath(Res.UnitPaths, JoinPath(LibDir, 'other')) and not HasPath(Res.UnitPaths, JoinPath(LibDir, 'src')));
   AssertTrue('the library paths of the package stay', HasPath(Res.LibraryPaths, JoinPath(LibDir, 'lib')));
@@ -494,8 +496,8 @@ var
     Options := Default(TPackageResolveOptions);
     Options.AllowLockWrite := True;
     try
-      ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, '', 'x86_64', HostOs, False, False),
-        'x86_64', HostOs, Options);
+      ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, '', TPlatform.Create(caX86_64, ParseOs(HostOs)), False, False),
+        TPlatform.Create(caX86_64, ParseOs(HostOs)), Options);
     except
       on E: ENikError do
         Result := E.Message;
@@ -558,8 +560,8 @@ begin
   Parsed := LoadManifestFile(JoinPath(Dir, 'nik.yaml'));
   Options := Default(TPackageResolveOptions);
   Options.AllowLockWrite := True;
-  Res := ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, '', 'x86_64', HostOs, False, False),
-    'x86_64', HostOs, Options);
+  Res := ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, '', TPlatform.Create(caX86_64, ParseOs(HostOs)), False, False),
+    TPlatform.Create(caX86_64, ParseOs(HostOs)), Options);
   OverrideUsed := False;
   for I := 0 to High(Res.UnitPaths) do
     if SameFileName(ExcludeTrailingPathDelimiter(Res.UnitPaths[I]), Outside) then
@@ -700,8 +702,8 @@ begin
   Opts := Default(TPackageResolveOptions);
   Opts.Locked := True;
   Opts.Offline := True;
-  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'debug', 'x86_64', HostOs, False, False),
-    'x86_64', HostOs, Opts);
+  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'debug', TPlatform.Create(caX86_64, ParseOs(HostOs)), False, False),
+    TPlatform.Create(caX86_64, ParseOs(HostOs)), Opts);
 
   // 3. Changing tag in nik.yaml fails in --locked mode, and unlocked fetch switches to lightweight tag
   WriteFileTextUtf8(JoinPath(Dir, 'nik.yaml'),
@@ -756,8 +758,8 @@ begin
   Opts := Default(TPackageResolveOptions);
   Opts.Locked := True;
   Opts.Offline := True;
-  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'debug', 'x86_64', HostOs, False, False),
-    'x86_64', HostOs, Opts);
+  ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'debug', TPlatform.Create(caX86_64, ParseOs(HostOs)), False, False),
+    TPlatform.Create(caX86_64, ParseOs(HostOs)), Opts);
 
   // 2. Compact @main resolves directly to branch: main in nik.lock and passes --locked --offline
   Dir := NewProjectDir('compact-ref-branch',

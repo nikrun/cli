@@ -9,7 +9,7 @@ unit nik.gen;
 interface
 
 uses
-  SysUtils, nik.types, nik.sdk.manifest, nik.manifest.types;
+  SysUtils, nik.types, nik.platform, nik.sdk.manifest, nik.manifest.types;
 
 type
   { Compiles the .rc/.res inputs into AOutputRes; the default runs the SDK's fpcres. Tests inject a stub. }
@@ -29,7 +29,7 @@ type
 function GenerateProjectFiles(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
   const AGenDir: string; ACompile: TWinResCompileProc = nil): TGeneratedFiles; overload;
 function GenerateProjectFiles(const Manifest: TResolvedManifest; const HostSdk: TInstalledSdk;
-  const TargetOs, TargetTriplet, GenDir: string;
+  Target: TPlatform; const GenDir: string;
   Compile: TWinResCompileProc = nil): TGeneratedFiles; overload;
 
 // Only the unit nikmanifest, never the Windows resource (for tools that parse the project but do not link it,
@@ -37,15 +37,12 @@ function GenerateProjectFiles(const Manifest: TResolvedManifest; const HostSdk: 
 function GenerateNikManifestUnit(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
   const AGenDir: string): TGeneratedFiles; overload;
 function GenerateNikManifestUnit(const Manifest: TResolvedManifest; const HostSdk: TInstalledSdk;
-  const TargetOs, TargetTriplet, GenDir: string): TGeneratedFiles; overload;
+  Target: TPlatform; const GenDir: string): TGeneratedFiles; overload;
 
 { Puts a copy of windows.res next to the compiled units. A nikmanifest.ppu that is reused from the unit
   cache makes the compiler look for the bare resource file name beside the .ppu, not beside the generated
   source; without the copy the second build of an unchanged project fails with "Can't open file ...windows.res". }
 procedure CopyResourceToUnitCache(const AGenDir, AUnitOutputDir: string);
-
-{ True for the Windows targets whose programs can carry an application manifest (win32, win64). }
-function IsWindowsTargetOs(const TargetOs: string): Boolean;
 
 { Resource with only the default application manifest (requestedExecutionLevel asInvoker) for a program that
   nik generates itself: writes <BaseName>.manifest and <BaseName>.rc into Dir and compiles <BaseName>.res
@@ -336,11 +333,6 @@ begin
   Result := True;
 end;
 
-function IsWindowsTargetOs(const TargetOs: string): Boolean;
-begin
-  Result := SameText(TargetOs, 'win64') or SameText(TargetOs, 'win32');
-end;
-
 function GenerateManifestResource(const Sdk: TInstalledSdk; const Dir, BaseName: string;
   Compile: TWinResCompileProc): Boolean;
 var
@@ -407,15 +399,22 @@ begin
 end;
 
 function GenerateCore(const AManifest: TResolvedManifest; const HostSdk: TInstalledSdk;
-  const TargetOs, TargetTriplet, AGenDir: string; ABuildResource: Boolean;
+  Target: TPlatform; const AGenDir: string; ABuildResource: Boolean;
   ACompile: TWinResCompileProc): TGeneratedFiles;
 var
-  VersionText: string;
+  VersionText, EffTriplet: string;
+  EffTarget: TPlatform;
 begin
   Result := Default(TGeneratedFiles);
   Result.Dir := AGenDir;
   if not ArtifactKindOf(AManifest.Kind).ProducesBinary then
     Exit;
+
+  EffTarget := Target.WithFallback(SdkHostPlatform(HostSdk));
+  if EffTarget.IsKnown then
+    EffTriplet := EffTarget.Triplet
+  else
+    EffTriplet := HostSdk.Manifest.HostTriplet;
 
   Result.Generated := True;
   EnsureDirExists(AGenDir);
@@ -425,7 +424,7 @@ begin
     VersionText := '0.1.0';
 
   Result.HasResource := ABuildResource and AManifest.Windows.Present
-    and IsWindowsTargetOs(TargetOs) and (not AManifest.ForTest);
+    and EffTarget.IsWindows and (not AManifest.ForTest);
 
   if Result.HasResource then
   begin
@@ -438,7 +437,7 @@ begin
   end;
 
   if WriteTextIfChanged(JoinPath(AGenDir, NIKMANIFEST_UNIT_FILE),
-       BuildNikManifestUnitSource(AManifest, VersionText, TargetTriplet,
+       BuildNikManifestUnitSource(AManifest, VersionText, EffTriplet,
          HostSdk.Manifest.FpcVersion, Result.HasResource)) then
     Result.UnitChanged := True;
 end;
@@ -446,14 +445,13 @@ end;
 function GenerateProjectFiles(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
   const AGenDir: string; ACompile: TWinResCompileProc): TGeneratedFiles;
 begin
-  Result := GenerateCore(AManifest, ASdk, ASdk.Manifest.HostOs, ASdk.Manifest.HostTriplet,
-    AGenDir, True, ACompile);
+  Result := GenerateCore(AManifest, ASdk, SdkHostPlatform(ASdk), AGenDir, True, ACompile);
 end;
 
 function GenerateProjectFiles(const Manifest: TResolvedManifest; const HostSdk: TInstalledSdk;
-  const TargetOs, TargetTriplet, GenDir: string; Compile: TWinResCompileProc): TGeneratedFiles;
+  Target: TPlatform; const GenDir: string; Compile: TWinResCompileProc): TGeneratedFiles;
 begin
-  Result := GenerateCore(Manifest, HostSdk, TargetOs, TargetTriplet, GenDir, True, Compile);
+  Result := GenerateCore(Manifest, HostSdk, Target, GenDir, True, Compile);
 end;
 
 procedure CopyResourceToUnitCache(const AGenDir, AUnitOutputDir: string);
@@ -470,14 +468,13 @@ end;
 function GenerateNikManifestUnit(const AManifest: TResolvedManifest; const ASdk: TInstalledSdk;
   const AGenDir: string): TGeneratedFiles;
 begin
-  Result := GenerateCore(AManifest, ASdk, ASdk.Manifest.HostOs, ASdk.Manifest.HostTriplet,
-    AGenDir, False, nil);
+  Result := GenerateCore(AManifest, ASdk, SdkHostPlatform(ASdk), AGenDir, False, nil);
 end;
 
 function GenerateNikManifestUnit(const Manifest: TResolvedManifest; const HostSdk: TInstalledSdk;
-  const TargetOs, TargetTriplet, GenDir: string): TGeneratedFiles;
+  Target: TPlatform; const GenDir: string): TGeneratedFiles;
 begin
-  Result := GenerateCore(Manifest, HostSdk, TargetOs, TargetTriplet, GenDir, False, nil);
+  Result := GenerateCore(Manifest, HostSdk, Target, GenDir, False, nil);
 end;
 
 end.

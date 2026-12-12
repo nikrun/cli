@@ -23,7 +23,7 @@ type
 implementation
 
 uses
-  SysUtils, Classes, Process, nik.types, nik.platform, nik.cross, nik.process;
+  SysUtils, Classes, Process, nik.types, nik.host, nik.platform, nik.cross, nik.process;
 
 constructor TRunCommand.Create;
 begin
@@ -61,22 +61,20 @@ end;
 function TRunCommand.Execute(Context: TCommandContext): Integer;
 var
   I: Integer;
-  BinaryPath, TargetFlag, NormTarget, TgtCpu, TgtOs: string;
+  BinaryPath, TargetFlag: string;
+  Target, HostPlat: TPlatform;
   IsProgram: Boolean;
   Proc: TProcess;
 begin
   TargetFlag := Trim(Context.FlagString('target'));
   if TargetFlag <> '' then
   begin
-    NormTarget := RequireValidTargetTriplet(TargetFlag);
-    if NormTarget <> 'native' then
-    begin
-      SplitPlatformTriplet(NormTarget, TgtCpu, TgtOs);
-      if not IsTargetRunnableOnHost(GetHostCpu, GetHostOs, TgtCpu, TgtOs) then
-        raise ENikError.CreateFmt(
-          'Cannot run a ''%s'' binary on host ''%s''. Use ''nik build --target %s'' to cross-compile without running.',
-          [NormTarget, GetHostTriplet, NormTarget]);
-    end;
+    Target := ResolvePlatformTriplet(RequireValidTargetTriplet(TargetFlag));
+    HostPlat := GetHostPlatform;
+    if not HostPlat.CanRun(Target) then
+      raise ENikError.CreateFmt(
+        'Cannot run a ''%s'' binary on host ''%s''. Use ''nik build --target %s'' to cross-compile without running.',
+        [Target.Triplet, HostPlat.Triplet, Target.Triplet]);
   end;
 
   Result := RunBuildPipeline(ReadBuildOptions(Context), BinaryPath, IsProgram);

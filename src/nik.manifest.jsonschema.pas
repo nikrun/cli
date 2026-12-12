@@ -19,7 +19,7 @@ function FormatManifestJsonSchema: string;
 implementation
 
 uses
-  SysUtils, nik.types, nik.manifest.schema, nik.manifest.kind;
+  SysUtils, nik.types, nik.platform, nik.manifest.schema, nik.manifest.kind;
 
 const
   Draft07SchemaUri = 'http://json-schema.org/draft-07/schema#';
@@ -193,8 +193,7 @@ begin
     begin
       if not AllowTarget then
         Continue;
-      PropObj := NewEnumSchema('toolchain.target', False,
-        ['x86_64-windows', 'aarch64-windows', 'x86_64-macos', 'aarch64-macos']);
+      PropObj := NewEnumSchema('toolchain.target', False, TargetTripletAliasNames);
     end
     else
       raise ENikError.CreateFmt('Unhandled toolchain key "%s" in JSON schema generator.', [Specs[I].Name]);
@@ -774,16 +773,6 @@ begin
 end;
 
 function BuildTargetsDefinition(IsPackage: Boolean): TJSONObject;
-const
-  AliasSelectors: array[0..3] of record
-    Name: string;
-    Canonical: string;
-  end = (
-    (Name: 'x86_64-windows'; Canonical: 'x86_64-win64'),
-    (Name: 'aarch64-windows'; Canonical: 'aarch64-win64'),
-    (Name: 'x86_64-macos'; Canonical: 'x86_64-darwin'),
-    (Name: 'aarch64-macos'; Canonical: 'aarch64-darwin')
-  );
 var
   Specs: TManifestKeySpecArray;
   Props, PropObj: TJSONObject;
@@ -808,12 +797,12 @@ begin
     Props.Add(Specs[I].Name, PropObj);
   end;
 
-  for I := Low(AliasSelectors) to High(AliasSelectors) do
+  for I := Low(TargetTripletAliases) to High(TargetTripletAliases) do
   begin
     PropObj := NewRefObject(OverlayRef);
-    PropObj.Add('description', Format('Alias for `%s` target overlay.', [AliasSelectors[I].Canonical]));
-    PropObj.Add('markdownDescription', Format('Alias for `%s` target overlay.', [AliasSelectors[I].Canonical]));
-    Props.Add(AliasSelectors[I].Name, PropObj);
+    PropObj.Add('description', Format('Alias for `%s` target overlay.', [TargetTripletAliases[I].Canonical]));
+    PropObj.Add('markdownDescription', Format('Alias for `%s` target overlay.', [TargetTripletAliases[I].Canonical]));
+    Props.Add(TargetTripletAliases[I].Alias, PropObj);
   end;
 
   Result.Add('properties', Props);

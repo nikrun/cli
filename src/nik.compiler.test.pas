@@ -8,7 +8,7 @@ unit nik.compiler.test;
 interface
 
 uses
-  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.compiler.types, nik.compiler;
+  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.platform, nik.compiler.types, nik.compiler;
 
 type
   TCompileFingerprintTests = class(TTestCase)
@@ -96,8 +96,7 @@ begin
   Result := Default(TPreparedCompile);
   Result.Spec.CompilerBinary := FDir + PathDelim + 'ppcx64';
   Result.Spec.FpcCfgPath := FDir + PathDelim + 'fpc.cfg';
-  Result.Spec.TargetCpu := 'x86_64';
-  Result.Spec.TargetOs := 'win64';
+  Result.Spec.Target := TPlatform.Create(caX86_64, osWin64);
   SetLength(Result.CompilerArgs, 3);
   Result.CompilerArgs[0] := '-dDEBUG';
   Result.CompilerArgs[1] := '-Fu' + FDir;
@@ -117,7 +116,7 @@ begin
   Changed.CompilerArgs[0] := '-dRELEASE';
   AssertFalse('define', ComputeCompileCacheFingerprint(NewPrepared) = ComputeCompileCacheFingerprint(Changed));
   Changed := NewPrepared;
-  Changed.Spec.TargetCpu := 'aarch64';
+  Changed.Spec.Target := TPlatform.Create(caAarch64, osWin64);
   AssertFalse('target', ComputeCompileCacheFingerprint(NewPrepared) = ComputeCompileCacheFingerprint(Changed));
   Changed := NewPrepared;
   Changed.Spec.CompilerBinary := FDir + PathDelim + 'other' + PathDelim + 'ppcx64';
@@ -216,8 +215,7 @@ function ExeSpec: TCompileSpec;
 begin
   Result := Default(TCompileSpec);
   Result.ArtifactKind := cakExecutable;
-  Result.TargetOs := 'linux';
-  Result.TargetCpu := 'x86_64';
+  Result.Target := TPlatform.Create(caX86_64, osLinux);
   Result.EntryPath := 'main.pas';
   Result.Warnings.Notes := True;
 end;
@@ -338,7 +336,7 @@ begin
   Spec.HasSubsystem := True;
   Spec.Subsystem := csGui;
   AssertHasNot('not on Linux', ArgLine(Spec), '-WG');
-  Spec.TargetOs := 'Win64';
+  Spec.Target.Os := osWin64;
   AssertHas(ArgLine(Spec), '-WG');
   Spec.Subsystem := csConsole;
   AssertHas(ArgLine(Spec), '-WG-');
@@ -358,7 +356,7 @@ begin
   AssertHasNot('no PIC for an executable by default', ArgLine(Spec), '-Cg');
   Spec.ArtifactKind := cakSharedLibrary;
   AssertHas('PIC for a library outside Windows', ArgLine(Spec), '-Cg');
-  Spec.TargetOs := 'win64';
+  Spec.Target.Os := osWin64;
   AssertHasNot('no PIC for a Windows DLL', ArgLine(Spec), '-Cg');
   Spec.Pic := cpmOn;
   AssertHas(ArgLine(Spec), '-Cg');

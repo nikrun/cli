@@ -550,7 +550,8 @@ function TPkgListCommand.Resolve(Context: TCommandContext; const ManifestPath: s
   const Parsed: TParsedManifest): TPackageResolutionResult;
 var
   WithTest: Boolean;
-  ProfileName, TargetCpu, TargetOs: string;
+  ProfileName: string;
+  Target: TPlatform;
   ResolvedCfg: TResolvedManifest;
   Opts: TPackageResolveOptions;
   BuildRes: TPackageResolutionResult;
@@ -565,16 +566,14 @@ begin
   Opts.AllowLockWrite := False;
   Opts.Quiet := True;
   // The dependencies of the system the profile builds for (toolchain.target), as nik build resolves them
-  SplitPlatformTriplet(RequireValidTargetTriplet(ResolveEffectiveTargetSpec(Parsed, ProfileName, WithTest)),
-    TargetCpu, TargetOs);
-  ResolvedCfg := ResolveManifestConfig(Parsed, ProfileName, TargetCpu, TargetOs, WithTest, False);
-  Result := ResolveProjectPackages(Parsed, ResolvedCfg, TargetCpu, TargetOs, Opts);
+  Target := ResolvePlatformTriplet(RequireValidTargetTriplet(ResolveEffectiveTargetSpec(Parsed, ProfileName, WithTest)));
+  ResolvedCfg := ResolveManifestConfig(Parsed, ProfileName, Target, WithTest, False);
+  Result := ResolveProjectPackages(Parsed, ResolvedCfg, Target, Opts);
   if WithTest then
   begin
-    SplitPlatformTriplet(RequireValidTargetTriplet(ResolveEffectiveTargetSpec(Parsed, ProfileName, False)),
-      TargetCpu, TargetOs);
-    ResolvedCfg := ResolveManifestConfig(Parsed, ProfileName, TargetCpu, TargetOs, False, False);
-    BuildRes := ResolveProjectPackages(Parsed, ResolvedCfg, TargetCpu, TargetOs, Opts);
+    Target := ResolvePlatformTriplet(RequireValidTargetTriplet(ResolveEffectiveTargetSpec(Parsed, ProfileName, False)));
+    ResolvedCfg := ResolveManifestConfig(Parsed, ProfileName, Target, False, False);
+    BuildRes := ResolveProjectPackages(Parsed, ResolvedCfg, Target, Opts);
     for I := 0 to High(Result.Packages) do
     begin
       InBuild := False;

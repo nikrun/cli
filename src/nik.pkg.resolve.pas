@@ -6,11 +6,11 @@ interface
 
 uses
   SysUtils, Classes,
-  nik.types, nik.manifest.types, nik.pkg.types;
+  nik.types, nik.platform, nik.manifest.types, nik.pkg.types;
 
 function ResolveProjectPackages(const AParsedRoot: TParsedManifest;
   const AResolvedRoot: TResolvedManifest;
-  const ATargetCpu, ATargetOs: string;
+  Target: TPlatform;
   const AOptions: TPackageResolveOptions): TPackageResolutionResult;
 
 // Resolves every combination of target, profile and test build the manifest can be built for and
@@ -104,8 +104,7 @@ type
     FSession: TResolveSession;
     FRootProjectDir: string;
     FProfileName: string;
-    FTargetCpu: string;
-    FTargetOs: string;
+    FTarget: TPlatform;
     FOverrides: TLocalOverrideArray;
     FOptions: TPackageResolveOptions;
     FGitTable: TAccumulatedGitReqArray;
@@ -127,7 +126,7 @@ type
       const Config: TResolvedManifest);
   public
     constructor Create(Session: TResolveSession; const RootDir, ProfileName: string;
-      const Overrides: TLocalOverrideArray; const TargetCpu, TargetOs: string;
+      const Overrides: TLocalOverrideArray; Target: TPlatform;
       const ResolveOptions: TPackageResolveOptions);
     { Resolves DirectDeps of the root, which dependency chains show as RootName. DesiredLocks are the
       nik.lock entries of the packages; DependsOnSections tells whether the dependencies of a package
@@ -151,8 +150,6 @@ type
 const
   MAX_MVS_PASSES = 64;
   MAX_LOCK_ROUNDS = 16;
-  FETCH_TARGET_CPUS: array[0..5] of string = ('x86_64', 'aarch64', 'x86_64', 'aarch64', 'x86_64', 'aarch64');
-  FETCH_TARGET_OSES: array[0..5] of string = ('win64', 'win64', 'linux', 'linux', 'darwin', 'darwin');
 
 procedure AppendUniquePath(var APaths: TStringArray; const APath: string);
 var
@@ -977,7 +974,7 @@ end;
 { TGraphResolver }
 
 constructor TGraphResolver.Create(Session: TResolveSession; const RootDir, ProfileName: string;
-  const Overrides: TLocalOverrideArray; const TargetCpu, TargetOs: string;
+  const Overrides: TLocalOverrideArray; Target: TPlatform;
   const ResolveOptions: TPackageResolveOptions);
 begin
   inherited Create;
@@ -985,8 +982,7 @@ begin
   FRootProjectDir := RootDir;
   FProfileName := ProfileName;
   FOverrides := Overrides;
-  FTargetCpu := TargetCpu;
-  FTargetOs := TargetOs;
+  FTarget := Target;
   FOptions := ResolveOptions;
 end;
 
@@ -1299,7 +1295,7 @@ begin
   AppendUniquePath(FResult.ManifestFiles, ExpandFileName(ManifestPath));
   try
     Parsed := LoadManifestFile(ManifestPath);
-    Config := ResolveManifestConfig(Parsed, DependencyProfileName(Parsed, FProfileName), FTargetCpu, FTargetOs,
+    Config := ResolveManifestConfig(Parsed, DependencyProfileName(Parsed, FProfileName), FTarget,
       False, False, False);
   except
     // The language server goes on with the package directory; a build reports the broken manifest.
@@ -1378,7 +1374,7 @@ end;
 
 function ResolveProjectPackages(const AParsedRoot: TParsedManifest;
   const AResolvedRoot: TResolvedManifest;
-  const ATargetCpu, ATargetOs: string;
+  Target: TPlatform;
   const AOptions: TPackageResolveOptions): TPackageResolutionResult;
 var
   RootDir: string;
@@ -1419,8 +1415,8 @@ begin
   try
     Session.Quiet := AOptions.Quiet or AOptions.SoftMissingForLsp;
     Session.LockView := ExistingLock.Packages;
-    Resolver := TGraphResolver.Create(Session, RootDir, AResolvedRoot.ProfileName, Overrides, ATargetCpu,
-      ATargetOs, AOptions);
+    Resolver := TGraphResolver.Create(Session, RootDir, AResolvedRoot.ProfileName, Overrides,
+      Target, AOptions);
     Result := Resolver.Resolve(RootDisplayName(AResolvedRoot.ProjectName, RootDir), AResolvedRoot.Dependencies,
       DesiredLocks, DependsOnSections);
   finally
@@ -1548,7 +1544,8 @@ var
   RootDependsOnSections, AllSame: Boolean;
   Round, TestNo, ProfileNo, TargetNo, I: Integer;
 
-  procedure ResolveContext(const AProfileName, ATargetCpu, ATargetOs: string; AForTest: Boolean);
+  procedure ResolveContext(const AProfileName: string; Target: TPlatform;
+    AForTest: Boolean);
   var
     RootCfg: TResolvedManifest;
     Overrides: TLocalOverrideArray;
@@ -1558,7 +1555,7 @@ var
     Dependent, Known: Boolean;
     K, M: Integer;
   begin
-    RootCfg := ResolveManifestConfig(AParsedRoot, AProfileName, ATargetCpu, ATargetOs, AForTest, False, False);
+    RootCfg := ResolveManifestConfig(AParsedRoot, AProfileName, Target, AForTest, False, False);
     if Length(RootCfg.Dependencies) = 0 then
     begin
       AllSame := not RootDependsOnSections;
@@ -1571,8 +1568,8 @@ var
     Session.LockView := LockView;
     Overrides := nil;
     CollectOverridesFromRootDeps(AParsedRoot.ProjectDir, RootCfg.Dependencies, Overrides);
-    Resolver := TGraphResolver.Create(Session, AParsedRoot.ProjectDir, RootCfg.ProfileName, Overrides, ATargetCpu,
-      ATargetOs, AOptions);
+    Resolver := TGraphResolver.Create(Session, AParsedRoot.ProjectDir, RootCfg.ProfileName, Overrides, Target,
+      AOptions);
     try
       Res := Resolver.Resolve(RootName, RootCfg.Dependencies, Desired, Dependent);
     finally
@@ -1655,9 +1652,9 @@ begin
       begin
         for ProfileNo := 0 to High(Profiles) do
         begin
-          for TargetNo := Low(FETCH_TARGET_CPUS) to High(FETCH_TARGET_CPUS) do
+          for TargetNo := Low(SupportedTargets) to High(SupportedTargets) do
           begin
-            ResolveContext(Profiles[ProfileNo], FETCH_TARGET_CPUS[TargetNo], FETCH_TARGET_OSES[TargetNo], TestNo = 1);
+            ResolveContext(Profiles[ProfileNo], SupportedTargets[TargetNo].Platform, TestNo = 1);
             // Without section-specific dependencies anywhere in the graph every build resolves the same
             if AllSame then
               Break;

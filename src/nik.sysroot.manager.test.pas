@@ -24,7 +24,7 @@ type
 implementation
 
 uses
-  Zipper, nik.paths, nik.fs, nik.testkit;
+  Zipper, nik.platform, nik.paths, nik.fs, nik.testkit;
 
 procedure TTargetSysrootManagerTests.SetUp;
 begin
@@ -56,7 +56,7 @@ begin
   Manifest.Baseline := 'glibc-2.31';
   Manifest.Distro := 'debian-11';
   Manifest.TargetOs := Os;
-  Manifest.TargetCpu := Cpu;
+  Manifest.TargetCpuArch := Cpu;
   Manifest.TargetTriplet := TargetTriplet;
   Manifest.BuiltAtUtc := '2026-12-10T10:05:00Z';
   Manifest.Paths.SysrootDir := 'sysroot';
@@ -85,10 +85,10 @@ begin
 
   Listed := ListInstalledTargetSysroots;
   AssertEquals(1, Length(Listed));
-  AssertTrue(TryFindInstalledTargetSysroot(Listed, 'x86_64-linux', Found));
+  AssertTrue(TryFindInstalledTargetSysroot(Listed, TPlatform.Create(caX86_64, osLinux), Found));
   AssertEquals(Inst.Manifest.SysrootId, Found.Manifest.SysrootId);
 
-  Uninst := UninstallTargetSysroot('x86_64-linux');
+  Uninst := UninstallTargetSysroot(TPlatform.Create(caX86_64, osLinux));
   AssertEquals(Inst.Manifest.SysrootId, Uninst.Removed.Manifest.SysrootId);
   AssertEquals(0, Length(ListInstalledTargetSysroots));
 end;
@@ -118,7 +118,7 @@ begin
 
   ErrMsg := '';
   try
-    ResolveOrInstallTargetSysrootForTarget('aarch64-linux', False, True, True, AutoInstalled);
+    ResolveOrInstallTargetSysrootForTarget(TPlatform.Create(caAarch64, osLinux), False, True, True, AutoInstalled);
   except
     on E: ENikError do
       ErrMsg := E.Message;

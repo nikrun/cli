@@ -47,7 +47,7 @@ type
 implementation
 
 uses
-  StrUtils, jsonparser, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.term, nik.platform, nik.paths, nik.fs,
+  StrUtils, jsonparser, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.term, nik.host, nik.paths, nik.fs,
   nik.cmd.sdk, nik.testkit;
 
 function TSdkCommandTests.Installed(const SdkId, Version, Triplet, Commit: string): TInstalledSdk;

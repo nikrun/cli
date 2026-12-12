@@ -162,7 +162,7 @@ function Invoke-NikSplitStreams {
     }
 }
 
-# Detect host OS & CPU matching nik.platform.pas
+# Detect host OS & CPU matching nik.host.pas
 if ($IsWin) {
     $HostOs = 'win64'
     $ArchRaw = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }

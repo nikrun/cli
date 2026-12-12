@@ -5,7 +5,7 @@ unit nik.manifest.resolve.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.manifest.types, nik.manifest.io,
+  SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.manifest.types, nik.manifest.io,
   nik.manifest.resolve;
 
 type
@@ -97,7 +97,7 @@ procedure TManifestResolveTests.TestDebugProfileDefaults;
 var
   R: TResolvedManifest;
 begin
-  R := ResolveManifestConfig(Parse(MANIFEST_TEXT), 'debug', 'x86_64', 'win64');
+  R := ResolveManifestConfig(Parse(MANIFEST_TEXT), 'debug', TPlatform.Create(caX86_64, osWin64));
   AssertEquals('demo', R.ProjectName);
   AssertEquals('3.2.2', R.FpcSpec);
   AssertTrue(Contains(R.Defines, 'DEBUG'));
@@ -114,7 +114,7 @@ begin
   R := ResolveManifestConfig(
     Parse('library:' + LineEnding + '  name: plugin' + LineEnding + '  entry: src/plugin.pas' + LineEnding +
       '  toolchain:' + LineEnding + '    fpc: 3.2.2' + LineEnding),
-    'debug', 'x86_64', 'win64');
+    'debug', TPlatform.Create(caX86_64, osWin64));
   AssertEquals('.nik/bin/plugin', R.Output);
 end;
 
@@ -125,7 +125,7 @@ begin
   R := ResolveManifestConfig(
     Parse('program:' + LineEnding + '  name: demo' + LineEnding + '  entry: src/main.pas' + LineEnding +
       '  output: bin/demo' + LineEnding + '  toolchain:' + LineEnding + '    fpc: 3.2.2' + LineEnding),
-    'debug', 'x86_64', 'win64');
+    'debug', TPlatform.Create(caX86_64, osWin64));
   AssertEquals('bin/demo', R.Output);
 end;
 
@@ -133,7 +133,7 @@ procedure TManifestResolveTests.TestReleaseProfileResetsDefines;
 var
   R: TResolvedManifest;
 begin
-  R := ResolveManifestConfig(Parse(MANIFEST_TEXT), 'release', 'x86_64', 'win64');
+  R := ResolveManifestConfig(Parse(MANIFEST_TEXT), 'release', TPlatform.Create(caX86_64, osWin64));
   AssertEquals(1, Length(R.Defines));
   AssertEquals('ONLY_REL', R.Defines[0]);
   AssertEquals('none', R.DebugInfo);
@@ -143,8 +143,8 @@ procedure TManifestResolveTests.TestTargetOverlaysSelectByOs;
 var
   Win, Lin: TResolvedManifest;
 begin
-  Win := ResolveManifestConfig(Parse(MANIFEST_TEXT), 'debug', 'x86_64', 'win64');
-  Lin := ResolveManifestConfig(Parse(MANIFEST_TEXT), 'debug', 'x86_64', 'linux');
+  Win := ResolveManifestConfig(Parse(MANIFEST_TEXT), 'debug', TPlatform.Create(caX86_64, osWin64));
+  Lin := ResolveManifestConfig(Parse(MANIFEST_TEXT), 'debug', TPlatform.Create(caX86_64, osLinux));
   AssertTrue(Contains(Win.UnitPaths, 'src/win'));
   AssertFalse(Contains(Win.UnitPaths, 'src/unix'));
   AssertTrue(Contains(Lin.UnitPaths, 'src/unix'));
@@ -155,7 +155,7 @@ procedure TManifestResolveTests.TestTestOverlayForcesHeaptrcAndDropsEntry;
 var
   R: TResolvedManifest;
 begin
-  R := ResolveManifestConfig(Parse(MANIFEST_TEXT), 'debug', 'x86_64', 'win64', True, False);
+  R := ResolveManifestConfig(Parse(MANIFEST_TEXT), 'debug', TPlatform.Create(caX86_64, osWin64), True, False);
   AssertTrue(R.ForTest);
   AssertTrue(R.Heaptrc);
   AssertTrue(R.Assertions);
@@ -190,7 +190,7 @@ end;
 procedure TManifestResolveTests.TestUnknownProfileIsRejected;
 begin
   try
-    ResolveManifestConfig(Parse(MANIFEST_TEXT), 'nightly', 'x86_64', 'win64');
+    ResolveManifestConfig(Parse(MANIFEST_TEXT), 'nightly', TPlatform.Create(caX86_64, osWin64));
     Fail('Expected ENikError for an unknown profile');
   except
     on E: ENikError do
@@ -203,7 +203,7 @@ begin
   try
     ResolveManifestConfig(
       Parse('program:' + LineEnding + '  entry: main.pas' + LineEnding),
-      'debug', 'x86_64', 'win64');
+      'debug', TPlatform.Create(caX86_64, osWin64));
     Fail('Expected ENikError for a missing toolchain.fpc');
   except
     on E: ENikError do
@@ -217,7 +217,7 @@ var
 begin
   R := ResolveManifestConfig(Parse(IncludeManifest(
     '    unitPaths: [src, lib]' + LineEnding +
-    '    includePaths: [inc]' + LineEnding, '')), 'debug', 'x86_64', 'win64');
+    '    includePaths: [inc]' + LineEnding, '')), 'debug', TPlatform.Create(caX86_64, osWin64));
   AssertTrue(R.IncludePathsFromUnitPaths);
   AssertEquals(3, Length(R.IncludePaths));
   AssertEquals('src', R.IncludePaths[0]);
@@ -233,7 +233,7 @@ begin
   R := ResolveManifestConfig(Parse(IncludeManifest(
     '    unitPaths: [src, lib]' + LineEnding +
     '    includePathsFromUnitPaths: false' + LineEnding +
-    '    includePaths: [inc]' + LineEnding, '')), 'debug', 'x86_64', 'win64');
+    '    includePaths: [inc]' + LineEnding, '')), 'debug', TPlatform.Create(caX86_64, osWin64));
   AssertFalse(R.IncludePathsFromUnitPaths);
   AssertEquals(1, Length(R.IncludePaths));
   AssertEquals('inc', R.IncludePaths[0]);
@@ -245,7 +245,7 @@ var
 begin
   R := ResolveManifestConfig(Parse(IncludeManifest(
     '    unitPaths: [src, lib]' + LineEnding +
-    '    includePaths: [lib, inc, src]' + LineEnding, '')), 'debug', 'x86_64', 'win64');
+    '    includePaths: [lib, inc, src]' + LineEnding, '')), 'debug', TPlatform.Create(caX86_64, osWin64));
   AssertEquals(3, Length(R.IncludePaths));
   AssertEquals('src', R.IncludePaths[0]);
   AssertEquals('lib', R.IncludePaths[1]);
@@ -264,8 +264,8 @@ begin
     '    release:' + LineEnding +
     '      build:' + LineEnding +
     '        includePathsFromUnitPaths: false' + LineEnding));
-  Dbg := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64');
-  Rel := ResolveManifestConfig(M, 'release', 'x86_64', 'win64');
+  Dbg := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64));
+  Rel := ResolveManifestConfig(M, 'release', TPlatform.Create(caX86_64, osWin64));
   AssertEquals(2, Length(Dbg.IncludePaths));
   AssertEquals(1, Length(Rel.IncludePaths));
   AssertEquals('inc', Rel.IncludePaths[0]);
@@ -285,11 +285,11 @@ begin
     '  test:' + LineEnding +
     '    build:' + LineEnding +
     '      unitPaths: [test-helpers]' + LineEnding));
-  Win := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64');
+  Win := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64));
   AssertTrue(Contains(Win.IncludePaths, 'src'));
   AssertTrue(Contains(Win.IncludePaths, 'src/win'));
   AssertFalse(Contains(Win.IncludePaths, 'test-helpers'));
-  Tst := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64', True, False);
+  Tst := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64), True, False);
   AssertTrue(Contains(Tst.IncludePaths, 'test-helpers'));
   AssertTrue(Contains(Tst.IncludePaths, 'src'));
 end;
@@ -327,7 +327,7 @@ begin
     '  profiles:' + LineEnding +
     '    debug:' + LineEnding +
     '      build:' + LineEnding +
-    '        linkerArgs: [-z, relro, -framework, Cocoa]' + LineEnding)), 'debug', 'aarch64', 'darwin');
+    '        linkerArgs: [-z, relro, -framework, Cocoa]' + LineEnding)), 'debug', TPlatform.Create(caAarch64, osDarwin));
   AssertList(['-framework', 'Cocoa', '-framework', 'AppKit', '-z', 'now', '-z', 'relro',
     '-framework', 'Cocoa'], R.LinkerArgs);
 end;
@@ -340,7 +340,7 @@ begin
     '    fpcArgs: [-Xr, /opt/a, -Xr, /opt/b]' + LineEnding,
     '  test:' + LineEnding +
     '    build:' + LineEnding +
-    '      fpcArgs: [-Xr, /opt/a]' + LineEnding)), 'debug', 'x86_64', 'linux', True, False);
+    '      fpcArgs: [-Xr, /opt/a]' + LineEnding)), 'debug', TPlatform.Create(caX86_64, osLinux), True, False);
   AssertList(['-Xr', '/opt/a', '-Xr', '/opt/b', '-Xr', '/opt/a'], R.FpcArgs);
 end;
 
@@ -355,7 +355,7 @@ begin
     '    release:' + LineEnding +
     '      build:' + LineEnding +
     '        linkerArgs: ["$reset", -z, now, -z, relro]' + LineEnding +
-    '        fpcArgs: ["$reset"]' + LineEnding)), 'release', 'x86_64', 'linux');
+    '        fpcArgs: ["$reset"]' + LineEnding)), 'release', TPlatform.Create(caX86_64, osLinux));
   AssertList(['-z', 'now', '-z', 'relro'], R.LinkerArgs);
   AssertEquals(0, Length(R.FpcArgs));
 end;
@@ -372,7 +372,7 @@ begin
     '    debug:' + LineEnding +
     '      build:' + LineEnding +
     '        unitPaths: [lib]' + LineEnding +
-    '        defines: [foo, BAR]' + LineEnding)), 'debug', 'x86_64', 'win64');
+    '        defines: [foo, BAR]' + LineEnding)), 'debug', TPlatform.Create(caX86_64, osWin64));
   AssertList(['src', 'lib'], R.UnitPaths);
   AssertList(['DEBUG', 'FOO', 'BAR'], R.Defines);
   AssertList(['m'], R.LinkLibraries);
@@ -397,13 +397,13 @@ begin
     '  test:' + LineEnding +
     '    build:' + LineEnding +
     '      defines: [TESTING]' + LineEnding));
-  Build := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64');
+  Build := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64));
   AssertFalse(Build.Heaptrc);
   AssertFalse(Build.Assertions);
-  Tst := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64', True, False);
+  Tst := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64), True, False);
   AssertTrue('heaptrc in test builds', Tst.Heaptrc);
   AssertTrue('assertions in test builds', Tst.HasAssertions and Tst.Assertions);
-  Tst := ResolveManifestConfig(M, 'release', 'x86_64', 'linux', True, False);
+  Tst := ResolveManifestConfig(M, 'release', TPlatform.Create(caX86_64, osLinux), True, False);
   AssertTrue('heaptrc despite targets.linux', Tst.Heaptrc);
   AssertTrue('assertions despite profiles.release', Tst.HasAssertions and Tst.Assertions);
 end;
@@ -417,7 +417,7 @@ begin
     '  test:' + LineEnding +
     '    build:' + LineEnding +
     '      heaptrc: false' + LineEnding +
-    '      assertions: false' + LineEnding)), 'debug', 'x86_64', 'win64', True, False);
+    '      assertions: false' + LineEnding)), 'debug', TPlatform.Create(caX86_64, osWin64), True, False);
   AssertFalse(R.Heaptrc);
   AssertTrue(R.HasAssertions);
   AssertFalse(R.Assertions);
@@ -434,10 +434,10 @@ begin
     '    windows:' + LineEnding +
     '      build:' + LineEnding +
     '        checks: [object, range]' + LineEnding));
-  Dbg := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64');
+  Dbg := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64));
   AssertTrue(Dbg.HasExplicitChecks);
   AssertList(['range', 'overflow', 'io', 'stack', 'object'], Dbg.Checks);
-  Rel := ResolveManifestConfig(M, 'release', 'x86_64', 'win64');
+  Rel := ResolveManifestConfig(M, 'release', TPlatform.Create(caX86_64, osWin64));
   AssertTrue(Rel.HasExplicitChecks);
   AssertList(['stack', 'object', 'range'], Rel.Checks);
 end;
@@ -451,7 +451,7 @@ begin
     '  profiles:' + LineEnding +
     '    debug:' + LineEnding +
     '      build:' + LineEnding +
-    '        checks: ["$reset", io]' + LineEnding)), 'debug', 'x86_64', 'win64');
+    '        checks: ["$reset", io]' + LineEnding)), 'debug', TPlatform.Create(caX86_64, osWin64));
   AssertTrue(R.HasExplicitChecks);
   AssertList(['io'], R.Checks);
 end;
@@ -467,10 +467,10 @@ begin
     '    debug:' + LineEnding +
     '      build:' + LineEnding +
     '        checks: [stack, none, io]' + LineEnding));
-  R := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64');
+  R := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64));
   AssertTrue(R.HasExplicitChecks);
   AssertList(['io'], R.Checks);
-  R := ResolveManifestConfig(M, 'release', 'x86_64', 'win64');
+  R := ResolveManifestConfig(M, 'release', TPlatform.Create(caX86_64, osWin64));
   AssertTrue(R.HasExplicitChecks);
   AssertEquals(0, Length(R.Checks));
 end;
@@ -489,10 +489,10 @@ begin
     '    aarch64-windows:' + LineEnding +
     '      build:' + LineEnding +
     '        defines: [WIN_ARM]' + LineEnding));
-  Mac := ResolveManifestConfig(M, 'debug', 'x86_64', 'darwin');
+  Mac := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osDarwin));
   AssertTrue(Contains(Mac.Defines, 'MAC_INTEL'));
   AssertFalse(Contains(Mac.Defines, 'WIN_ARM'));
-  Win := ResolveManifestConfig(M, 'debug', 'aarch64', 'win64');
+  Win := ResolveManifestConfig(M, 'debug', TPlatform.Create(caAarch64, osWin64));
   AssertTrue(Contains(Win.Defines, 'WIN_ARM'));
   AssertFalse(Contains(Win.Defines, 'MAC_INTEL'));
 end;
@@ -540,22 +540,22 @@ begin
     '      target: aarch64-win64' + LineEnding); // line 18
 
   // Base toolchain
-  R := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64');
+  R := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64));
   AssertEquals(4, R.FpcSpecLine);
   AssertEquals(5, R.TargetSpecLine);
 
   // Matching targets overlay overrides base fpc line, keeps base target line
-  R := ResolveManifestConfig(M, 'debug', 'x86_64', 'linux');
+  R := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osLinux));
   AssertEquals(9, R.FpcSpecLine);
   AssertEquals(5, R.TargetSpecLine);
 
   // Test overlay overrides base for test builds
-  R := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64', True);
+  R := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64), True);
   AssertEquals(17, R.FpcSpecLine);
   AssertEquals(18, R.TargetSpecLine);
 
   // Profile overlay overrides base, test, and targets
-  R := ResolveManifestConfig(M, 'custom', 'x86_64', 'linux', True);
+  R := ResolveManifestConfig(M, 'custom', TPlatform.Create(caX86_64, osLinux), True);
   AssertEquals(13, R.FpcSpecLine);
   AssertEquals(14, R.TargetSpecLine);
 end;

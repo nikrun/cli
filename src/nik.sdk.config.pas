@@ -27,7 +27,7 @@ function GenerateFpcCfgForSdk(const ASdkPath: string; const AManifest: TSdkManif
 implementation
 
 uses
-  DateUtils, nik.paths, nik.fs, nik.process.runner, nik.fpc.catalog;
+  DateUtils, nik.paths, nik.fs, nik.platform, nik.process.runner, nik.fpc.catalog;
 
 function IsAllAsciiDigits(const S: string): Boolean;
 var
@@ -156,7 +156,7 @@ begin
   if Result <> 0 then Exit;
   Result := CompareText(A.HostOs, B.HostOs);
   if Result <> 0 then Exit;
-  Result := CompareText(A.HostCpu, B.HostCpu);
+  Result := CompareText(A.HostCpuArch, B.HostCpuArch);
   if Result <> 0 then Exit;
   // Prefer newer builds first when multiple snapshots exist for the same version/host
   Result := CompareText(B.BuiltAtUtc, A.BuiltAtUtc);
@@ -185,7 +185,7 @@ begin
   if Result <> 0 then Exit;
   Result := CompareText(A.TargetOs, B.TargetOs);
   if Result <> 0 then Exit;
-  Result := CompareText(A.TargetCpu, B.TargetCpu);
+  Result := CompareText(A.TargetCpuArch, B.TargetCpuArch);
   if Result <> 0 then Exit;
   Result := CompareText(B.BuiltAtUtc, A.BuiltAtUtc);
   if Result <> 0 then Exit;
@@ -286,7 +286,7 @@ begin
       Result.Sdks[Count].GitRef      := GetJsonStr(GitObj, 'ref');
       Result.Sdks[Count].GitCommit   := LowerCase(Trim(GetJsonStr(GitObj, 'commit')));
       Result.Sdks[Count].HostOs      := GetJsonStr(HostObj, 'os');
-      Result.Sdks[Count].HostCpu     := GetJsonStr(HostObj, 'cpu');
+      Result.Sdks[Count].HostCpuArch     := GetJsonStr(HostObj, 'cpu');
       Result.Sdks[Count].HostTriplet := GetJsonStr(HostObj, 'triplet');
       Result.Sdks[Count].CrossCpus   := ParseStringArrayField(ItemObj, 'crossCpus');
       Result.Sdks[Count].BuiltAtUtc  := GetJsonStr(ItemObj, 'builtAtUtc');
@@ -331,7 +331,7 @@ begin
         Result.Targets[Count].GitRef        := GetJsonStr(GitObj, 'ref');
         Result.Targets[Count].GitCommit     := LowerCase(Trim(GetJsonStr(GitObj, 'commit')));
         Result.Targets[Count].TargetOs      := GetJsonStr(TargetObj, 'os');
-        Result.Targets[Count].TargetCpu     := GetJsonStr(TargetObj, 'cpu');
+        Result.Targets[Count].TargetCpuArch     := GetJsonStr(TargetObj, 'cpu');
         Result.Targets[Count].TargetTriplet := GetJsonStr(TargetObj, 'triplet');
         Result.Targets[Count].BuiltAtUtc    := GetJsonStr(ItemObj, 'builtAtUtc');
         Result.Targets[Count].FileName      := GetJsonStr(ItemObj, 'fileName');
@@ -370,7 +370,7 @@ begin
         Result.CrossTools[Count].ToolsId     := GetJsonStr(ItemObj, 'id');
         Result.CrossTools[Count].Version     := GetJsonStr(ItemObj, 'version');
         Result.CrossTools[Count].HostOs      := GetJsonStr(HostObj, 'os');
-        Result.CrossTools[Count].HostCpu     := GetJsonStr(HostObj, 'cpu');
+        Result.CrossTools[Count].HostCpuArch     := GetJsonStr(HostObj, 'cpu');
         Result.CrossTools[Count].HostTriplet := GetJsonStr(HostObj, 'triplet');
         Result.CrossTools[Count].TargetOs    := GetJsonStr(ItemObj, 'targetOs');
         Result.CrossTools[Count].Targets     := ParseStringArrayField(ItemObj, 'targets');
@@ -412,7 +412,7 @@ begin
         Result.Sysroots[Count].Baseline      := GetJsonStr(ItemObj, 'baseline');
         Result.Sysroots[Count].Distro        := GetJsonStr(ItemObj, 'distro');
         Result.Sysroots[Count].TargetOs      := GetJsonStr(TargetObj, 'os');
-        Result.Sysroots[Count].TargetCpu     := GetJsonStr(TargetObj, 'cpu');
+        Result.Sysroots[Count].TargetCpuArch     := GetJsonStr(TargetObj, 'cpu');
         Result.Sysroots[Count].TargetTriplet := GetJsonStr(TargetObj, 'triplet');
         Result.Sysroots[Count].DynamicLinker := GetJsonStr(ItemObj, 'dynamicLinker');
         Result.Sysroots[Count].BuiltAtUtc    := GetJsonStr(ItemObj, 'builtAtUtc');
@@ -480,18 +480,19 @@ end;
 function BuildExtraPlatformFpcCfg(const AManifest: TSdkManifest): string;
 var
   Lines: TStringList;
-  MinMacOs, XcrunBin, MacSdk, GccBin, CrtBegin, GccLibDir, Candidate: string;
+  HostPlat: TPlatform;
+  Multiarch, MinMacOs, XcrunBin, MacSdk, GccBin, CrtBegin, GccLibDir, Candidate: string;
   LinuxCandidates: array[0..5] of string;
   I: Integer;
 begin
   Result := '';
+  HostPlat := SdkHostPlatform(AManifest);
   Lines := TStringList.Create;
   try
-    if SameText(AManifest.HostOs, 'darwin') then
+    if HostPlat.IsDarwin then
     begin
-      if SameText(AManifest.HostCpu, 'aarch64') then
-        MinMacOs := '11.0'
-      else
+      MinMacOs := HostPlat.DefaultMacOsMinVersion;
+      if MinMacOs = '' then
         MinMacOs := '10.15';
       Lines.Add(FpcFlagValue(ffMacOsMinVersion, MinMacOs));
 
@@ -514,10 +515,19 @@ begin
         Result := LineEnding + '# macOS SDK sysroot, library stubs, and toolchain paths' +
                   LineEnding + TrimRight(Lines.Text);
     end
-    else if SameText(AManifest.HostOs, 'linux') then
+    else if HostPlat.IsLinux then
     begin
-      LinuxCandidates[0] := '/lib/' + AManifest.HostCpu + '-linux-gnu';
-      LinuxCandidates[1] := '/usr/lib/' + AManifest.HostCpu + '-linux-gnu';
+      Multiarch := HostPlat.LinuxGnuMultiarch;
+      if Multiarch <> '' then
+      begin
+        LinuxCandidates[0] := '/lib/' + Multiarch;
+        LinuxCandidates[1] := '/usr/lib/' + Multiarch;
+      end
+      else
+      begin
+        LinuxCandidates[0] := '';
+        LinuxCandidates[1] := '';
+      end;
       LinuxCandidates[2] := '/lib64';
       LinuxCandidates[3] := '/usr/lib64';
       LinuxCandidates[4] := '/lib';
@@ -525,7 +535,7 @@ begin
       for I := Low(LinuxCandidates) to High(LinuxCandidates) do
       begin
         Candidate := LinuxCandidates[I];
-        if DirectoryExists(Candidate) then
+        if (Candidate <> '') and DirectoryExists(Candidate) then
           Lines.Add(FpcFlagValue(ffLibraryPath, Candidate));
       end;
 
@@ -541,7 +551,7 @@ begin
         end;
       end;
 
-      if SameText(AManifest.HostCpu, 'aarch64') then
+      if HostPlat.CpuArch = caAarch64 then
       begin
         Lines.Add(FpcFlagValue(ffLinkerArg, '--defsym=__libc_csu_init=0'));
         Lines.Add(FpcFlagValue(ffLinkerArg, '--defsym=__libc_csu_fini=0'));

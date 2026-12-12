@@ -13,7 +13,7 @@ uses
   Pascaline.Text, Pascaline.Cli.Command,
   nik.types,
   nik.version,
-  nik.platform,
+  nik.host,
   nik.term,
   nik.logo,
   nik.paths,

@@ -7,7 +7,7 @@ unit nik.inspect;
 interface
 
 uses
-  SysUtils, fpjson, nikrun.lsp.types, nik.manifest.schema;
+  SysUtils, fpjson, nikrun.lsp.types, nik.platform, nik.manifest.schema;
 
 type
   { One symbol in a Pascal file's hierarchical outline. All line and column coordinates are 1-based. }
@@ -109,8 +109,8 @@ type
     Profiles: TStringArray;
     ActiveProfile: string;
     FpcVersion: string;
-    TargetTriplet: string;
-    HostTriplet: string;
+    Target: TPlatform;
+    Host: TPlatform;
     EntryPath: string;
     SdkInstalled: Boolean;
     SdkId: string;
@@ -163,7 +163,7 @@ implementation
 
 uses
   Classes, Contnrs, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
-  nik.types, nik.sdk.manifest, nik.paths, nik.fs, nik.platform, nik.cross, nik.manifest.types, nik.manifest.kind,
+  nik.types, nik.sdk.manifest, nik.paths, nik.fs, nik.host, nik.cross, nik.manifest.types, nik.manifest.kind,
   nik.manifest.io, nik.manifest.resolve, nik.pkg.types, nik.pkg.lock, nik.pkg.resolve,
   nik.project, nik.sdk.manager, nik.test.discovery, nik.lsp.check, nik.lsp.index, nikrun.lsp.uri;
 
@@ -193,14 +193,13 @@ function ResolveManifestSpecWithoutSdk(const ManifestPath, ProfileName: string;
 var
   Parsed: TParsedManifest;
   Resolved: TResolvedManifest;
-  HostCpu, HostOs: string;
+  HostPlat: TPlatform;
   I: Integer;
 begin
   Parsed := LoadManifestFile(ManifestPath);
-  HostCpu := GetHostCpu;
-  HostOs := GetHostOs;
+  HostPlat := GetHostPlatform;
   Resolved := ResolveManifestConfig(
-    Parsed, ProfileName, HostCpu, HostOs,
+    Parsed, ProfileName, HostPlat,
     ForTest or ((not ArtifactKindOf(Parsed.Kind).ProducesBinary) and Parsed.HasTest),
     False
   );
@@ -666,7 +665,7 @@ begin
   end;
 end;
 
-function FindUnitInSdkFilesystem(const SdkPaths: TSdkResolvedPaths; const TargetOs, TargetCpu, UnitName: string;
+function FindUnitInSdkFilesystem(const SdkPaths: TSdkResolvedPaths; const TargetOs, TargetCpuArch, UnitName: string;
   out Origin: string): string;
 var
   RtlDir, PkgDir, PkgSubDir, OsLower, CpuLower: string;
@@ -678,7 +677,7 @@ begin
   Origin := '';
 
   OsLower := LowerCase(Trim(TargetOs));
-  CpuLower := LowerCase(Trim(TargetCpu));
+  CpuLower := LowerCase(Trim(TargetCpuArch));
 
   RtlDir := SdkPaths.RtlSourceDir;
   if (RtlDir <> '') and DirectoryExists(RtlDir) then
@@ -686,9 +685,9 @@ begin
     PriorityDirs := nil;
     if OsLower <> '' then
       AppendUniqueDir(PriorityDirs, JoinPath(RtlDir, OsLower));
-    if (OsLower = 'win32') or (OsLower = 'win64') then
+    if (OsLower = 'win32') or (OsLower = OsName(osWin64)) then
       AppendUniqueDir(PriorityDirs, JoinPath(RtlDir, 'win'))
-    else if (OsLower = 'linux') or (OsLower = 'darwin') or (OsLower = 'freebsd') or
+    else if (OsLower = OsName(osLinux)) or (OsLower = OsName(osDarwin)) or (OsLower = 'freebsd') or
             (OsLower = 'openbsd') or (OsLower = 'netbsd') then
     begin
       AppendUniqueDir(PriorityDirs, JoinPath(RtlDir, 'unix'));
@@ -732,9 +731,9 @@ begin
         AppendUniqueDir(PriorityDirs, JoinPath(PkgSubDir, 'src'));
         if OsLower <> '' then
           AppendUniqueDir(PriorityDirs, JoinPath(PkgSubDir, 'src' + PathDelim + OsLower));
-        if (OsLower = 'win32') or (OsLower = 'win64') then
+        if (OsLower = 'win32') or (OsLower = OsName(osWin64)) then
           AppendUniqueDir(PriorityDirs, JoinPath(PkgSubDir, 'src' + PathDelim + 'win'))
-        else if (OsLower = 'linux') or (OsLower = 'darwin') or (OsLower = 'freebsd') or
+        else if (OsLower = OsName(osLinux)) or (OsLower = OsName(osDarwin)) or (OsLower = 'freebsd') or
                 (OsLower = 'openbsd') or (OsLower = 'netbsd') then
           AppendUniqueDir(PriorityDirs, JoinPath(PkgSubDir, 'src' + PathDelim + 'unix'));
         AppendUniqueDir(PriorityDirs, PkgSubDir);
@@ -816,7 +815,7 @@ end;
 function SelectStandaloneSdk(out Sdk: TInstalledSdk): Boolean;
 var
   Sdks: TInstalledSdkArray;
-  HostOs, HostCpu: string;
+  HostOs, HostCpuArch: string;
   I: Integer;
 begin
   Sdk := Default(TInstalledSdk);
@@ -830,11 +829,11 @@ begin
     Exit(False);
 
   HostOs := GetHostOs;
-  HostCpu := GetHostCpu;
+  HostCpuArch := GetHostCpu;
   for I := High(Sdks) downto 0 do
   begin
     if SameText(Sdks[I].Manifest.HostOs, HostOs) and
-       SameText(Sdks[I].Manifest.HostCpu, HostCpu) then
+       SameText(Sdks[I].Manifest.HostCpuArch, HostCpuArch) then
     begin
       Sdk := Sdks[I];
       Exit(True);
@@ -886,7 +885,7 @@ type
     SdkInstallPath: string;
     SdkPaths: TSdkResolvedPaths;
     TargetOs: string;
-    TargetCpu: string;
+    TargetCpuArch: string;
     WorkspaceReady: Boolean;
     Context: TNikWorkspaceContext;
     ProjectUnitDirs: TStringArray;
@@ -916,7 +915,7 @@ begin
     EffProfile := 'debug';
 
   Env.TargetOs := GetHostOs;
-  Env.TargetCpu := GetHostCpu;
+  Env.TargetCpuArch := GetHostCpu;
 
   if ResolvedManifest <> '' then
   begin
@@ -941,27 +940,29 @@ begin
     begin
       Env.SdkInstallPath := Env.Context.HostSdk.InstallPath;
       Env.SdkPaths := ResolveSdkPaths(Env.Context.HostSdk);
-      if Env.Context.TargetOs <> '' then
-        Env.TargetOs := Env.Context.TargetOs
+      if Env.Context.Target.Os <> osUnknown then
+        Env.TargetOs := Env.Context.Target.OsName
       else if Env.Context.HostSdk.Manifest.HostOs <> '' then
         Env.TargetOs := Env.Context.HostSdk.Manifest.HostOs;
-      if Env.Context.TargetCpu <> '' then
-        Env.TargetCpu := Env.Context.TargetCpu
-      else if Env.Context.HostSdk.Manifest.HostCpu <> '' then
-        Env.TargetCpu := Env.Context.HostSdk.Manifest.HostCpu;
+      if Env.Context.Target.CpuArch <> caUnknown then
+        Env.TargetCpuArch := Env.Context.Target.CpuArchName
+      else if Env.Context.HostSdk.Manifest.HostCpuArch <> '' then
+        Env.TargetCpuArch := Env.Context.HostSdk.Manifest.HostCpuArch;
     end;
 
-    Resolved := ResolveManifestConfig(Parsed, EffProfile, Env.TargetCpu, Env.TargetOs, ForTest, False);
+    Resolved := ResolveManifestConfig(Parsed, EffProfile,
+      TPlatform.FromParts(Env.TargetCpuArch, Env.TargetOs), ForTest, False);
     if (Env.SdkInstallPath = '') and
        TryResolveInstalledSdkOffline(Parsed.ProjectDir, Resolved, Env.Context.HostSdk) then
     begin
       Env.SdkInstallPath := Env.Context.HostSdk.InstallPath;
       Env.SdkPaths := ResolveSdkPaths(Env.Context.HostSdk);
-      if (Env.Context.TargetOs = '') and (Env.Context.HostSdk.Manifest.HostOs <> '') then
+      if (Env.Context.Target.Os = osUnknown) and (Env.Context.HostSdk.Manifest.HostOs <> '') then
         Env.TargetOs := Env.Context.HostSdk.Manifest.HostOs;
-      if (Env.Context.TargetCpu = '') and (Env.Context.HostSdk.Manifest.HostCpu <> '') then
-        Env.TargetCpu := Env.Context.HostSdk.Manifest.HostCpu;
-      Resolved := ResolveManifestConfig(Parsed, EffProfile, Env.TargetCpu, Env.TargetOs, ForTest, False);
+      if (Env.Context.Target.CpuArch = caUnknown) and (Env.Context.HostSdk.Manifest.HostCpuArch <> '') then
+        Env.TargetCpuArch := Env.Context.HostSdk.Manifest.HostCpuArch;
+      Resolved := ResolveManifestConfig(Parsed, EffProfile,
+        TPlatform.FromParts(Env.TargetCpuArch, Env.TargetOs), ForTest, False);
     end;
 
     for I := 0 to High(Resolved.UnitPaths) do
@@ -980,7 +981,8 @@ begin
     PkgOpts.AllowLockWrite := False;
     PkgOpts.SoftMissingForLsp := True;
     try
-      Env.PkgRes := ResolveProjectPackages(Parsed, Resolved, Env.TargetCpu, Env.TargetOs, PkgOpts);
+      Env.PkgRes := ResolveProjectPackages(Parsed, Resolved,
+        TPlatform.FromParts(Env.TargetCpuArch, Env.TargetOs), PkgOpts);
     except
       Env.PkgRes := Default(TPackageResolutionResult);
     end;
@@ -996,8 +998,8 @@ begin
       Env.SdkPaths := ResolveSdkPaths(StandaloneSdk);
       if StandaloneSdk.Manifest.HostOs <> '' then
         Env.TargetOs := StandaloneSdk.Manifest.HostOs;
-      if StandaloneSdk.Manifest.HostCpu <> '' then
-        Env.TargetCpu := StandaloneSdk.Manifest.HostCpu;
+      if StandaloneSdk.Manifest.HostCpuArch <> '' then
+        Env.TargetCpuArch := StandaloneSdk.Manifest.HostCpuArch;
     end;
     Env.SearchBaseDir := GetCurrentDir;
   end;
@@ -1054,7 +1056,7 @@ begin
       Exit(True);
     end;
 
-    FoundFile := FindUnitInSdkFilesystem(Env.SdkPaths, Env.TargetOs, Env.TargetCpu, UnitName, Origin);
+    FoundFile := FindUnitInSdkFilesystem(Env.SdkPaths, Env.TargetOs, Env.TargetCpuArch, UnitName, Origin);
     if FoundFile <> '' then
     begin
       FoundFile := ExpandFileName(NormalizeNativeSeparators(FoundFile));
@@ -1477,7 +1479,7 @@ begin
     Exit;
 
   OsLower := LowerCase(Trim(Env.TargetOs));
-  CpuLower := LowerCase(Trim(Env.TargetCpu));
+  CpuLower := LowerCase(Trim(Env.TargetCpuArch));
 
   RtlDir := Env.SdkPaths.RtlSourceDir;
   if (RtlDir <> '') and DirectoryExists(RtlDir) then
@@ -1486,9 +1488,9 @@ begin
     PendingIncUnits := nil;
     if OsLower <> '' then
       AppendUniqueDir(RtlDirs, JoinPath(RtlDir, OsLower));
-    if (OsLower = 'win32') or (OsLower = 'win64') then
+    if (OsLower = 'win32') or (OsLower = OsName(osWin64)) then
       AppendUniqueDir(RtlDirs, JoinPath(RtlDir, 'win'))
-    else if (OsLower = 'linux') or (OsLower = 'darwin') or (OsLower = 'freebsd') or
+    else if (OsLower = OsName(osLinux)) or (OsLower = OsName(osDarwin)) or (OsLower = 'freebsd') or
             (OsLower = 'openbsd') or (OsLower = 'netbsd') then
     begin
       AppendUniqueDir(RtlDirs, JoinPath(RtlDir, 'unix'));
@@ -1542,9 +1544,9 @@ begin
         AppendUniqueDir(PkgDirs, JoinPath(PkgSubDir, 'src'));
         if OsLower <> '' then
           AppendUniqueDir(PkgDirs, JoinPath(PkgSubDir, 'src' + PathDelim + OsLower));
-        if (OsLower = 'win32') or (OsLower = 'win64') then
+        if (OsLower = 'win32') or (OsLower = OsName(osWin64)) then
           AppendUniqueDir(PkgDirs, JoinPath(PkgSubDir, 'src' + PathDelim + 'win'))
-        else if (OsLower = 'linux') or (OsLower = 'darwin') or (OsLower = 'freebsd') or
+        else if (OsLower = OsName(osLinux)) or (OsLower = OsName(osDarwin)) or (OsLower = 'freebsd') or
                 (OsLower = 'openbsd') or (OsLower = 'netbsd') then
           AppendUniqueDir(PkgDirs, JoinPath(PkgSubDir, 'src' + PathDelim + 'unix'));
         AppendUniqueDir(PkgDirs, PkgSubDir);
@@ -2025,15 +2027,15 @@ function QueryManifestFacts(const ManifestOverride, ProfileName: string): TManif
 var
   Parsed: TParsedManifest;
   Resolved: TResolvedManifest;
-  TargetCpu, TargetOs, NormTargetSpec: string;
+  Target: TPlatform;
   Sdk: TInstalledSdk;
 begin
   Result := Default(TManifestFacts);
   Parsed := LoadManifestFile(FindManifestFile(ManifestOverride));
-  Result.HostTriplet := GetHostTriplet;
+  Result.Host := GetHostPlatform;
 
-  SplitTripletSpec(ResolveEffectiveTargetSpec(Parsed, ProfileName, False), TargetCpu, TargetOs);
-  Resolved := ResolveManifestConfig(Parsed, ProfileName, TargetCpu, TargetOs, False, False, False);
+  Target := ResolvePlatformTriplet(ResolveEffectiveTargetSpec(Parsed, ProfileName, False));
+  Resolved := ResolveManifestConfig(Parsed, ProfileName, Target, False, False, False);
 
   Result.FpcVersion := Trim(Resolved.FpcSpec);
   if (Result.FpcVersion <> '') and
@@ -2042,15 +2044,8 @@ begin
     Result.SdkInstalled := True;
     Result.SdkId := Sdk.Manifest.SdkId;
   end;
-  if SameText(Resolved.TargetSpec, 'native') or (Trim(Resolved.TargetSpec) = '') then
-    Result.TargetTriplet := Result.HostTriplet
-  else if NormalizeTargetTriplet(Resolved.TargetSpec, NormTargetSpec) then
-    Result.TargetTriplet := NormTargetSpec
-  else
-    Result.TargetTriplet := LowerCase(Resolved.TargetSpec);
-
-  SplitTripletSpec(Result.TargetTriplet, TargetCpu, TargetOs);
-  Resolved := ResolveManifestConfig(Parsed, ProfileName, TargetCpu, TargetOs, False, False, False);
+  Result.Target := ResolvePlatformTriplet(Resolved.TargetSpec);
+  Resolved := ResolveManifestConfig(Parsed, ProfileName, Result.Target, False, False, False);
 
   Result.ManifestPath := Resolved.ManifestPath;
   Result.ProjectDir := Resolved.ProjectDir;
@@ -2280,8 +2275,8 @@ begin
 
   Resolved := TJSONObject.Create;
   Resolved.Add('fpcVersion', StringOrNull(Facts.FpcVersion));
-  Resolved.Add('targetTriplet', Facts.TargetTriplet);
-  Resolved.Add('hostTriplet', Facts.HostTriplet);
+  Resolved.Add('targetTriplet', Facts.Target.Triplet);
+  Resolved.Add('hostTriplet', Facts.Host.Triplet);
   Resolved.Add('entryPath', StringOrNull(Facts.EntryPath));
   Resolved.Add('sdkInstalled', Facts.SdkInstalled);
   Resolved.Add('sdkId', StringOrNull(Facts.SdkId));

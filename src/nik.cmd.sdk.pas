@@ -83,7 +83,7 @@ implementation
 uses
   SysUtils, Classes, fpjson, Pascaline.Core.Style, Pascaline.Core.Render, Pascaline.Style.Theme,
   Pascaline.Style.Table, Pascaline.Style.Layout, nik.paths, nik.fs, nik.term, nik.log, nik.cli,
-  nik.stream, nik.platform, nik.cross, nik.sdk.config, nik.sdk.manager;
+  nik.stream, nik.host, nik.platform, nik.cross, nik.sdk.config, nik.sdk.manager;
 
 type
   TInt64Array = array of Int64;
@@ -221,7 +221,7 @@ begin
   for I := 0 to High(Sdks) do
   begin
     // Only the newest build counts, the one `nik sdk update` installs: an older build is no update.
-    Newest := FindNewestRemoteSdk(Index, Sdks[I].Manifest.FpcVersion, Sdks[I].Manifest.HostTriplet);
+    Newest := FindNewestRemoteSdk(Index, Sdks[I].Manifest.FpcVersion, SdkHostPlatform(Sdks[I]));
     if Newest < 0 then
       Continue;
     Single[0] := Sdks[I];
@@ -293,7 +293,7 @@ begin
   Result := nil;
   SetLength(Result, Length(Sdk.Manifest.Paths.CrossCompilers));
   for I := 0 to High(Sdk.Manifest.Paths.CrossCompilers) do
-    Result[I] := Sdk.Manifest.Paths.CrossCompilers[I].TargetCpu;
+    Result[I] := Sdk.Manifest.Paths.CrossCompilers[I].TargetCpuArch;
 end;
 
 function GitJson(const Ref, Commit: string; IncludeRef: Boolean = True): TJSONObject;
@@ -313,7 +313,7 @@ begin
   Result.Add('id', Sdk.Manifest.SdkId);
   Result.Add('fpc', FpcJson(Sdk.Manifest.FpcVersion));
   Result.Add('git', GitJson('', Sdk.Manifest.GitCommit, False));
-  Result.Add('host', HostOrTargetJson(Sdk.Manifest.HostOs, Sdk.Manifest.HostCpu, Sdk.Manifest.HostTriplet));
+  Result.Add('host', HostOrTargetJson(Sdk.Manifest.HostOs, Sdk.Manifest.HostCpuArch, Sdk.Manifest.HostTriplet));
   Result.Add('crossCpus', StringArrayToJson(SdkCrossCpus(Sdk)));
   Result.Add('installPath', Sdk.InstallPath);
 end;
@@ -324,7 +324,7 @@ begin
   Result.Add('id', Pack.Manifest.TargetPackId);
   Result.Add('fpc', FpcJson(Pack.Manifest.FpcVersion));
   Result.Add('git', GitJson('', Pack.Manifest.GitCommit, False));
-  Result.Add('target', HostOrTargetJson(Pack.Manifest.TargetOs, Pack.Manifest.TargetCpu, Pack.Manifest.TargetTriplet));
+  Result.Add('target', HostOrTargetJson(Pack.Manifest.TargetOs, Pack.Manifest.TargetCpuArch, Pack.Manifest.TargetTriplet));
   Result.Add('installPath', Pack.InstallPath);
 end;
 
@@ -346,7 +346,7 @@ begin
   Result := TJSONObject.Create;
   Result.Add('id', Tools.Manifest.ToolsId);
   Result.Add('version', Tools.Manifest.Version);
-  Result.Add('host', HostOrTargetJson(Tools.Manifest.HostOs, Tools.Manifest.HostCpu, Tools.Manifest.HostTriplet));
+  Result.Add('host', HostOrTargetJson(Tools.Manifest.HostOs, Tools.Manifest.HostCpuArch, Tools.Manifest.HostTriplet));
   Result.Add('targetOs', Tools.Manifest.TargetOs);
   Result.Add('targets', StringArrayToJson(Tools.Manifest.Targets));
   Result.Add('builtAtUtc', Tools.Manifest.BuiltAtUtc);
@@ -359,7 +359,7 @@ begin
   Result.Add('id', Sysroot.Manifest.SysrootId);
   Result.Add('baseline', Sysroot.Manifest.Baseline);
   Result.Add('distro', Sysroot.Manifest.Distro);
-  Result.Add('target', HostOrTargetJson(Sysroot.Manifest.TargetOs, Sysroot.Manifest.TargetCpu, Sysroot.Manifest.TargetTriplet));
+  Result.Add('target', HostOrTargetJson(Sysroot.Manifest.TargetOs, Sysroot.Manifest.TargetCpuArch, Sysroot.Manifest.TargetTriplet));
   Result.Add('dynamicLinker', Sysroot.Manifest.Paths.DynamicLinker);
   Result.Add('builtAtUtc', Sysroot.Manifest.BuiltAtUtc);
   Result.Add('installPath', Sysroot.InstallPath);
@@ -585,7 +585,7 @@ begin
     begin
       InstLabel := '';
       if TryFindInstalledTargetPack(InstalledTargets, Targets[I].FpcVersion,
-           Targets[I].TargetTriplet, Targets[I].GitCommit, MatchedTarget) then
+           TPlatform.Parse(Targets[I].TargetTriplet), Targets[I].GitCommit, MatchedTarget) then
         InstLabel := ShortCommitOrUnknown(MatchedTarget.Manifest.GitCommit);
       Table.AddRow([Targets[I].FpcVersion, Targets[I].TargetTriplet,
         ShortCommitOrUnknown(Targets[I].GitCommit), InstLabel,
@@ -612,8 +612,8 @@ begin
     for I := 0 to High(Tools) do
     begin
       InstLabel := '';
-      if TryFindInstalledCrossTools(InstalledTools, Tools[I].HostTriplet,
-           Tools[I].TargetOs, '', MatchedTools) then
+      if TryFindInstalledCrossTools(InstalledTools, TPlatform.Parse(Tools[I].HostTriplet),
+           ParseOs(Tools[I].TargetOs), TPlatform.Unknown, MatchedTools) then
         InstLabel := MatchedTools.Manifest.Version;
       Table.AddRow([Tools[I].TargetOs, Tools[I].HostTriplet,
         Tools[I].Version, InstLabel, FormatByteSize(Tools[I].SizeBytes)]);
@@ -639,7 +639,7 @@ begin
     for I := 0 to High(Sysroots) do
     begin
       InstLabel := '';
-      if TryFindInstalledTargetSysroot(InstalledSysroots, Sysroots[I].TargetTriplet, MatchedSysroot) then
+      if TryFindInstalledTargetSysroot(InstalledSysroots, TPlatform.Parse(Sysroots[I].TargetTriplet), MatchedSysroot) then
         InstLabel := MatchedSysroot.Manifest.Baseline;
       Table.AddRow([Sysroots[I].TargetTriplet, Sysroots[I].Distro,
         Sysroots[I].Baseline, InstLabel, FormatByteSize(Sysroots[I].SizeBytes)]);
@@ -739,7 +739,7 @@ begin
   Details.AddRow(['Compiler binary', FormatPathStatus(Paths.FpcBinary, False)]);
   Details.AddRow(['Compiler backend', FormatPathStatus(Paths.PpcBinary, False)]);
   for I := 0 to High(Paths.CrossCompilers) do
-    Details.AddRow(['Cross-compiler (' + Paths.CrossCompilers[I].TargetCpu + ')',
+    Details.AddRow(['Cross-compiler (' + Paths.CrossCompilers[I].TargetCpuArch + ')',
       FormatPathStatus(Paths.CrossCompilers[I].BinaryPath, False)]);
   Details.AddRow(['Compiler config', FormatPathStatus(Paths.FpcCfg, False)]);
   Details.AddRow(['Units directory', FormatPathStatus(Paths.UnitsDir, True)]);
@@ -783,7 +783,7 @@ begin
       ItemObj.Add('id', Sdks[I].Manifest.SdkId);
       ItemObj.Add('fpc', FpcJson(Sdks[I].Manifest.FpcVersion));
       ItemObj.Add('git', GitJson(Sdks[I].Manifest.GitRef, Sdks[I].Manifest.GitCommit));
-      ItemObj.Add('host', HostOrTargetJson(Sdks[I].Manifest.HostOs, Sdks[I].Manifest.HostCpu, Sdks[I].Manifest.HostTriplet));
+      ItemObj.Add('host', HostOrTargetJson(Sdks[I].Manifest.HostOs, Sdks[I].Manifest.HostCpuArch, Sdks[I].Manifest.HostTriplet));
       ItemObj.Add('crossCpus', StringArrayToJson(SdkCrossCpus(Sdks[I])));
       ItemObj.Add('builtAtUtc', Sdks[I].Manifest.BuiltAtUtc);
       ItemObj.Add('installPath', Sdks[I].InstallPath);
@@ -803,7 +803,7 @@ begin
       ItemObj.Add('id', Targets[I].Manifest.TargetPackId);
       ItemObj.Add('fpc', FpcJson(Targets[I].Manifest.FpcVersion));
       ItemObj.Add('git', GitJson(Targets[I].Manifest.GitRef, Targets[I].Manifest.GitCommit));
-      ItemObj.Add('target', HostOrTargetJson(Targets[I].Manifest.TargetOs, Targets[I].Manifest.TargetCpu, Targets[I].Manifest.TargetTriplet));
+      ItemObj.Add('target', HostOrTargetJson(Targets[I].Manifest.TargetOs, Targets[I].Manifest.TargetCpuArch, Targets[I].Manifest.TargetTriplet));
       ItemObj.Add('builtAtUtc', Targets[I].Manifest.BuiltAtUtc);
       ItemObj.Add('installPath', Targets[I].InstallPath);
       ItemObj.Add('sizeBytes', TargetSizes[I]);
@@ -865,7 +865,7 @@ begin
       ItemObj.Add('id', Sdks[I].SdkId);
       ItemObj.Add('fpc', FpcJson(Sdks[I].FpcVersion));
       ItemObj.Add('git', GitJson(Sdks[I].GitRef, Sdks[I].GitCommit));
-      ItemObj.Add('host', HostOrTargetJson(Sdks[I].HostOs, Sdks[I].HostCpu, Sdks[I].HostTriplet));
+      ItemObj.Add('host', HostOrTargetJson(Sdks[I].HostOs, Sdks[I].HostCpuArch, Sdks[I].HostTriplet));
       ItemObj.Add('crossCpus', StringArrayToJson(Sdks[I].CrossCpus));
       ItemObj.Add('builtAtUtc', Sdks[I].BuiltAtUtc);
       ItemObj.Add('fileName', Sdks[I].FileName);
@@ -894,12 +894,12 @@ begin
     for I := 0 to High(Targets) do
     begin
       HasTargetInst := TryFindInstalledTargetPack(InstalledTargets, Targets[I].FpcVersion,
-        Targets[I].TargetTriplet, Targets[I].GitCommit, MatchedTarget);
+        TPlatform.Parse(Targets[I].TargetTriplet), Targets[I].GitCommit, MatchedTarget);
       ItemObj := TJSONObject.Create;
       ItemObj.Add('id', Targets[I].TargetPackId);
       ItemObj.Add('fpc', FpcJson(Targets[I].FpcVersion));
       ItemObj.Add('git', GitJson(Targets[I].GitRef, Targets[I].GitCommit));
-      ItemObj.Add('target', HostOrTargetJson(Targets[I].TargetOs, Targets[I].TargetCpu, Targets[I].TargetTriplet));
+      ItemObj.Add('target', HostOrTargetJson(Targets[I].TargetOs, Targets[I].TargetCpuArch, Targets[I].TargetTriplet));
       ItemObj.Add('builtAtUtc', Targets[I].BuiltAtUtc);
       ItemObj.Add('fileName', Targets[I].FileName);
       ItemObj.Add('sizeBytes', Targets[I].SizeBytes);
@@ -916,12 +916,12 @@ begin
 
     for I := 0 to High(Tools) do
     begin
-      HasToolsInst := TryFindInstalledCrossTools(InstalledTools, Tools[I].HostTriplet,
-        Tools[I].TargetOs, '', MatchedTools);
+      HasToolsInst := TryFindInstalledCrossTools(InstalledTools, TPlatform.Parse(Tools[I].HostTriplet),
+        ParseOs(Tools[I].TargetOs), TPlatform.Unknown, MatchedTools);
       ItemObj := TJSONObject.Create;
       ItemObj.Add('id', Tools[I].ToolsId);
       ItemObj.Add('version', Tools[I].Version);
-      ItemObj.Add('host', HostOrTargetJson(Tools[I].HostOs, Tools[I].HostCpu, Tools[I].HostTriplet));
+      ItemObj.Add('host', HostOrTargetJson(Tools[I].HostOs, Tools[I].HostCpuArch, Tools[I].HostTriplet));
       ItemObj.Add('targetOs', Tools[I].TargetOs);
       ItemObj.Add('targets', StringArrayToJson(Tools[I].Targets));
       ItemObj.Add('builtAtUtc', Tools[I].BuiltAtUtc);
@@ -940,12 +940,12 @@ begin
 
     for I := 0 to High(Sysroots) do
     begin
-      HasSysrootInst := TryFindInstalledTargetSysroot(InstalledSysroots, Sysroots[I].TargetTriplet, MatchedSysroot);
+      HasSysrootInst := TryFindInstalledTargetSysroot(InstalledSysroots, TPlatform.Parse(Sysroots[I].TargetTriplet), MatchedSysroot);
       ItemObj := TJSONObject.Create;
       ItemObj.Add('id', Sysroots[I].SysrootId);
       ItemObj.Add('baseline', Sysroots[I].Baseline);
       ItemObj.Add('distro', Sysroots[I].Distro);
-      ItemObj.Add('target', HostOrTargetJson(Sysroots[I].TargetOs, Sysroots[I].TargetCpu, Sysroots[I].TargetTriplet));
+      ItemObj.Add('target', HostOrTargetJson(Sysroots[I].TargetOs, Sysroots[I].TargetCpuArch, Sysroots[I].TargetTriplet));
       ItemObj.Add('dynamicLinker', Sysroots[I].DynamicLinker);
       ItemObj.Add('builtAtUtc', Sysroots[I].BuiltAtUtc);
       ItemObj.Add('fileName', Sysroots[I].FileName);
@@ -1009,7 +1009,7 @@ begin
   begin
     ItemObj := TJSONObject.Create;
     ItemObj.Add('fpc', FpcJson(Items[I].FpcVersion));
-    ItemObj.Add('host', HostOrTargetJson(Items[I].HostOs, Items[I].HostCpu, Items[I].HostTriplet));
+    ItemObj.Add('host', HostOrTargetJson(Items[I].HostOs, Items[I].HostCpuArch, Items[I].HostTriplet));
     ItemObj.Add('action', UpdateActionToString(Items[I].Action));
     ItemObj.Add('previousId', Items[I].PreviousSdkId);
     if Trim(Items[I].PreviousCommit) <> '' then
@@ -1156,7 +1156,7 @@ begin
     Root.Add('id', Sdk.Manifest.SdkId);
     Root.Add('fpc', FpcJson(Sdk.Manifest.FpcVersion));
     Root.Add('git', GitJson(Sdk.Manifest.GitRef, Sdk.Manifest.GitCommit));
-    Root.Add('host', HostOrTargetJson(Sdk.Manifest.HostOs, Sdk.Manifest.HostCpu, Sdk.Manifest.HostTriplet));
+    Root.Add('host', HostOrTargetJson(Sdk.Manifest.HostOs, Sdk.Manifest.HostCpuArch, Sdk.Manifest.HostTriplet));
     Root.Add('crossCpus', StringArrayToJson(SdkCrossCpus(Sdk)));
     Root.Add('builtAtUtc', Sdk.Manifest.BuiltAtUtc);
     Root.Add('installPath', Sdk.InstallPath);
@@ -1173,7 +1173,7 @@ begin
     begin
       CcObj := TJSONObject.Create;
       for I := 0 to High(Paths.CrossCompilers) do
-        CcObj.Add(Paths.CrossCompilers[I].TargetCpu, Paths.CrossCompilers[I].BinaryPath);
+        CcObj.Add(Paths.CrossCompilers[I].TargetCpuArch, Paths.CrossCompilers[I].BinaryPath);
       PathsObj.Add('crossCompilers', CcObj);
     end;
     Root.Add('paths', PathsObj);
@@ -1334,7 +1334,8 @@ end;
 
 procedure TSdkListCommand.ListInstalled(Context: TCommandContext);
 var
-  VersionFilter, OsFilter, ArchFilter, TargetFilter: string;
+  VersionFilter, OsFilter, ArchFilter, TargetFilter, NormTarget: string;
+  TargetFilterPlat: TPlatform;
   Updates: TSdkUpdateCommits;
   AllInstalled, Filtered: TInstalledSdkArray;
   AllTargets, FilteredTargets: TInstalledTargetPackArray;
@@ -1349,8 +1350,13 @@ begin
   OsFilter := Context.FlagString('os');
   ArchFilter := Context.FlagString('arch');
   TargetFilter := Trim(Context.FlagString('target'));
+  TargetFilterPlat := TPlatform.Unknown;
   if TargetFilter <> '' then
-    TargetFilter := RequireValidTargetTriplet(TargetFilter);
+  begin
+    NormTarget := RequireValidTargetTriplet(TargetFilter);
+    if NormTarget <> TargetNative then
+      TargetFilterPlat := ResolvePlatformTriplet(NormTarget);
+  end;
 
   AllInstalled := ListInstalledSdks;
   Filtered := nil;
@@ -1364,7 +1370,7 @@ begin
       Continue;
     if (OsFilter <> '') and (not SameText(AllInstalled[I].Manifest.HostOs, OsFilter)) then
       Continue;
-    if (ArchFilter <> '') and (not SameText(AllInstalled[I].Manifest.HostCpu, ArchFilter)) then
+    if (ArchFilter <> '') and (not SameText(AllInstalled[I].Manifest.HostCpuArch, ArchFilter)) then
       Continue;
 
     SetLength(Filtered, Count + 1);
@@ -1381,10 +1387,10 @@ begin
       Continue;
     if (OsFilter <> '') and (not SameText(AllTargets[I].Manifest.TargetOs, OsFilter)) then
       Continue;
-    if (ArchFilter <> '') and (not SameText(AllTargets[I].Manifest.TargetCpu, ArchFilter)) then
+    if (ArchFilter <> '') and (not SameText(AllTargets[I].Manifest.TargetCpuArch, ArchFilter)) then
       Continue;
-    if (TargetFilter <> '') and (TargetFilter <> 'native') and
-       (not SameText(AllTargets[I].Manifest.TargetTriplet, TargetFilter)) then
+    if TargetFilterPlat.IsKnown and
+       (not TargetFilterPlat.MatchesTriplet(AllTargets[I].Manifest.TargetTriplet)) then
       Continue;
 
     SetLength(FilteredTargets, Count + 1);
@@ -1401,10 +1407,10 @@ begin
       Continue;
     if (OsFilter <> '') and (not SameText(AllTools[I].Manifest.TargetOs, OsFilter)) then
       Continue;
-    if (ArchFilter <> '') and (not SameText(AllTools[I].Manifest.HostCpu, ArchFilter)) then
+    if (ArchFilter <> '') and (not SameText(AllTools[I].Manifest.HostCpuArch, ArchFilter)) then
       Continue;
-    if (TargetFilter <> '') and (TargetFilter <> 'native') and
-       (not SupportsCrossToolsTarget(AllTools[I], TargetFilter)) then
+    if TargetFilterPlat.IsKnown and
+       (not SupportsCrossToolsTarget(AllTools[I], TargetFilterPlat)) then
       Continue;
 
     SetLength(FilteredTools, Count + 1);
@@ -1421,10 +1427,10 @@ begin
       Continue;
     if (OsFilter <> '') and (not SameText(AllSysroots[I].Manifest.TargetOs, OsFilter)) then
       Continue;
-    if (ArchFilter <> '') and (not SameText(AllSysroots[I].Manifest.TargetCpu, ArchFilter)) then
+    if (ArchFilter <> '') and (not SameText(AllSysroots[I].Manifest.TargetCpuArch, ArchFilter)) then
       Continue;
-    if (TargetFilter <> '') and (TargetFilter <> 'native') and
-       (not SameText(AllSysroots[I].Manifest.TargetTriplet, TargetFilter)) then
+    if TargetFilterPlat.IsKnown and
+       (not TargetFilterPlat.MatchesTriplet(AllSysroots[I].Manifest.TargetTriplet)) then
       Continue;
 
     SetLength(FilteredSysroots, Count + 1);
@@ -1473,7 +1479,8 @@ end;
 
 procedure TSdkListCommand.ListRemote(Context: TCommandContext);
 var
-  VersionFilter, OsFilter, ArchFilter, TargetFilter: string;
+  VersionFilter, OsFilter, ArchFilter, TargetFilter, NormTarget: string;
+  TargetFilterPlat: TPlatform;
   Index: TSdkIndex;
   Filtered: TRemoteSdkArray;
   FilteredTargets: TRemoteTargetPackArray;
@@ -1486,8 +1493,13 @@ begin
   OsFilter := Context.FlagString('os');
   ArchFilter := Context.FlagString('arch');
   TargetFilter := Trim(Context.FlagString('target'));
+  TargetFilterPlat := TPlatform.Unknown;
   if TargetFilter <> '' then
-    TargetFilter := RequireValidTargetTriplet(TargetFilter);
+  begin
+    NormTarget := RequireValidTargetTriplet(TargetFilter);
+    if NormTarget <> TargetNative then
+      TargetFilterPlat := ResolvePlatformTriplet(NormTarget);
+  end;
 
   Index := FetchRemoteSdkIndex(Context.FlagString('index-url'));
   Filtered := nil;
@@ -1499,7 +1511,7 @@ begin
       Continue;
     if (OsFilter <> '') and (not SameText(Index.Sdks[I].HostOs, OsFilter)) then
       Continue;
-    if (ArchFilter <> '') and (not SameText(Index.Sdks[I].HostCpu, ArchFilter)) then
+    if (ArchFilter <> '') and (not SameText(Index.Sdks[I].HostCpuArch, ArchFilter)) then
       Continue;
 
     SetLength(Filtered, Count + 1);
@@ -1515,10 +1527,10 @@ begin
       Continue;
     if (OsFilter <> '') and (not SameText(Index.Targets[I].TargetOs, OsFilter)) then
       Continue;
-    if (ArchFilter <> '') and (not SameText(Index.Targets[I].TargetCpu, ArchFilter)) then
+    if (ArchFilter <> '') and (not SameText(Index.Targets[I].TargetCpuArch, ArchFilter)) then
       Continue;
-    if (TargetFilter <> '') and (TargetFilter <> 'native') and
-       (not SameText(Index.Targets[I].TargetTriplet, TargetFilter)) then
+    if TargetFilterPlat.IsKnown and
+       (not TargetFilterPlat.MatchesTriplet(Index.Targets[I].TargetTriplet)) then
       Continue;
 
     SetLength(FilteredTargets, Count + 1);
@@ -1534,13 +1546,13 @@ begin
       Continue;
     if (OsFilter <> '') and (not SameText(Index.CrossTools[I].TargetOs, OsFilter)) then
       Continue;
-    if (ArchFilter <> '') and (not SameText(Index.CrossTools[I].HostCpu, ArchFilter)) then
+    if (ArchFilter <> '') and (not SameText(Index.CrossTools[I].HostCpuArch, ArchFilter)) then
       Continue;
-    if (TargetFilter <> '') and (TargetFilter <> 'native') then
+    if TargetFilterPlat.IsKnown then
     begin
       SupportsTarget := False;
       for J := 0 to High(Index.CrossTools[I].Targets) do
-        if SameText(Index.CrossTools[I].Targets[J], TargetFilter) then
+        if TargetFilterPlat.MatchesTriplet(Index.CrossTools[I].Targets[J]) then
         begin
           SupportsTarget := True;
           Break;
@@ -1562,10 +1574,10 @@ begin
       Continue;
     if (OsFilter <> '') and (not SameText(Index.Sysroots[I].TargetOs, OsFilter)) then
       Continue;
-    if (ArchFilter <> '') and (not SameText(Index.Sysroots[I].TargetCpu, ArchFilter)) then
+    if (ArchFilter <> '') and (not SameText(Index.Sysroots[I].TargetCpuArch, ArchFilter)) then
       Continue;
-    if (TargetFilter <> '') and (TargetFilter <> 'native') and
-       (not SameText(Index.Sysroots[I].TargetTriplet, TargetFilter)) then
+    if TargetFilterPlat.IsKnown and
+       (not TargetFilterPlat.MatchesTriplet(Index.Sysroots[I].TargetTriplet)) then
       Continue;
 
     SetLength(FilteredSysroots, Count + 1);
@@ -1610,7 +1622,9 @@ end;
 
 function TSdkInstallCommand.Execute(Context: TCommandContext): Integer;
 var
-  Spec, LocalPath, TargetFlag, ToolsFlag, SysrootFlag, NormTarget, TgtCpu, TgtOs, IndexUrl: string;
+  Spec, LocalPath, TargetFlag, ToolsFlag, SysrootFlag, IndexUrl: string;
+  Target, HostPlat: TPlatform;
+  ToolsOs: TOs;
   ForceFlag, SkipVerifyFlag, HasCrossArmWin, Quiet: Boolean;
   CrossMode: TCrossBuildMode;
   Index: TSdkIndex;
@@ -1664,14 +1678,17 @@ begin
   begin
     if (TargetFlag <> '') or (Context.FlagString('os') <> '') or (Context.FlagString('arch') <> '') then
       raise ENikError.Create('Cannot combine --tools with --target, --os, or --arch.');
-    AddTools(InstallCrossTools(Spec, GetHostTriplet, LowerCase(ToolsFlag), IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
+    ToolsOs := ParseOs(ToolsFlag);
+    if ToolsOs = osUnknown then
+      raise ENikError.CreateFmt('Unsupported target OS ''%s'' for --tools (expected linux).', [ToolsFlag]);
+    AddTools(InstallCrossTools(Spec, GetHostPlatform, ToolsOs, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
   end
   else if SysrootFlag <> '' then
   begin
     if (TargetFlag <> '') or (Context.FlagString('os') <> '') or (Context.FlagString('arch') <> '') then
       raise ENikError.Create('Cannot combine --sysroot with --target, --os, or --arch.');
-    NormTarget := RequireValidTargetTriplet(SysrootFlag);
-    AddSysroot(InstallTargetSysroot(Spec, NormTarget, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
+    Target := ResolvePlatformTriplet(RequireValidTargetTriplet(SysrootFlag));
+    AddSysroot(InstallTargetSysroot(Spec, Target, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
   end
   else
   begin
@@ -1683,23 +1700,23 @@ begin
     begin
       if (Context.FlagString('os') <> '') or (Context.FlagString('arch') <> '') then
         raise ENikError.Create('Cannot combine --target with --os or --arch.');
-      NormTarget := RequireValidTargetTriplet(TargetFlag);
-      SplitPlatformTriplet(NormTarget, TgtCpu, TgtOs);
+      Target := ResolvePlatformTriplet(RequireValidTargetTriplet(TargetFlag));
+      HostPlat := GetHostPlatform;
 
-      if (NormTarget = 'native') or SameText(NormTarget, GetHostTriplet) then
-        AddSdk(InstallSdk(Spec, TgtOs, TgtCpu, IndexUrl, True, ForceFlag, SkipVerifyFlag, Quiet))
-      else if SameText(GetHostTriplet, 'aarch64-win64') and SameText(NormTarget, 'x86_64-win64') then
+      if Target = HostPlat then
+        AddSdk(InstallSdk(Spec, Target.OsName, Target.CpuArchName, IndexUrl, True, ForceFlag, SkipVerifyFlag, Quiet))
+      else if (HostPlat = PlatformAarch64Win64) and (Target = PlatformX86_64Win64) then
       begin
         if not Quiet then
           LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
         Index := FetchRemoteSdkIndex(IndexUrl);
-        HasCrossArmWin := TryFindHostSdkInIndex(Index, Trim(Spec), 'aarch64-win64', HostEntry) and
-          (FindRemoteTargetPack(Index, Trim(Spec), 'x86_64-win64', HostEntry.GitCommit, False) >= 0);
+        HasCrossArmWin := TryFindHostSdkInIndex(Index, Trim(Spec), PlatformAarch64Win64, HostEntry) and
+          (FindRemoteTargetPack(Index, Trim(Spec), PlatformX86_64Win64, HostEntry.GitCommit, False) >= 0);
         if HasCrossArmWin then
         begin
           HasCrossArmWin := False;
           for I := 0 to High(HostEntry.CrossCpus) do
-            if SameText(HostEntry.CrossCpus[I], 'x86_64') then
+            if SameText(HostEntry.CrossCpus[I], CpuArchName(caX86_64)) then
             begin
               HasCrossArmWin := True;
               Break;
@@ -1708,23 +1725,23 @@ begin
         if HasCrossArmWin then
         begin
           AddSdk(InstallSdk(Spec, GetHostOs, GetHostCpu, IndexUrl, True, False, SkipVerifyFlag, Quiet));
-          AddTarget(InstallTargetPack(Spec, NormTarget, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
+          AddTarget(InstallTargetPack(Spec, Target, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
         end
         else
-          AddSdk(InstallSdk(Spec, 'win64', 'x86_64', IndexUrl, True, ForceFlag, SkipVerifyFlag, Quiet));
+          AddSdk(InstallSdk(Spec, OsName(osWin64), CpuArchName(caX86_64), IndexUrl, True, ForceFlag, SkipVerifyFlag, Quiet));
       end
       else
       begin
-        CrossMode := ClassifyCrossBuild(GetHostCpu, GetHostOs, TgtCpu, TgtOs);
+        CrossMode := ClassifyCrossBuild(HostPlat, Target);
         if CrossMode = cbmUnsupported then
-          raise ENikError.Create(DescribeUnsupportedCrossBuild(GetHostTriplet, NormTarget));
+          raise ENikError.Create(DescribeUnsupportedCrossBuild(HostPlat, Target));
 
         AddSdk(InstallSdk(Spec, GetHostOs, GetHostCpu, IndexUrl, True, False, SkipVerifyFlag, Quiet));
-        AddTarget(InstallTargetPack(Spec, NormTarget, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
+        AddTarget(InstallTargetPack(Spec, Target, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
         if CrossMode = cbmCrossLinuxBinutils then
         begin
-          AddTools(InstallCrossTools('', GetHostTriplet, 'linux', IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
-          AddSysroot(InstallTargetSysroot('', NormTarget, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
+          AddTools(InstallCrossTools('', HostPlat, osLinux, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
+          AddSysroot(InstallTargetSysroot('', Target, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
         end;
       end;
     end
@@ -1733,13 +1750,13 @@ begin
       LocalPath := ExpandFileName(NormalizeNativeSeparators(Trim(Spec)));
       if (DirectoryExists(LocalPath) and HasTargetManifest(LocalPath)) or
          (FileExists(LocalPath) and ZipContainsTargetManifest(LocalPath)) then
-        AddTarget(InstallTargetPack(Spec, '', IndexUrl, ForceFlag, SkipVerifyFlag, Quiet))
+        AddTarget(InstallTargetPack(Spec, TPlatform.Unknown, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet))
       else if (DirectoryExists(LocalPath) and HasToolsManifest(LocalPath)) or
               (FileExists(LocalPath) and ZipContainsToolsManifest(LocalPath)) then
-        AddTools(InstallCrossTools(Spec, '', '', IndexUrl, ForceFlag, SkipVerifyFlag, Quiet))
+        AddTools(InstallCrossTools(Spec, TPlatform.Unknown, osUnknown, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet))
       else if (DirectoryExists(LocalPath) and HasSysrootManifest(LocalPath)) or
               (FileExists(LocalPath) and ZipContainsSysrootManifest(LocalPath)) then
-        AddSysroot(InstallTargetSysroot(Spec, '', IndexUrl, ForceFlag, SkipVerifyFlag, Quiet))
+        AddSysroot(InstallTargetSysroot(Spec, TPlatform.Unknown, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet))
       else
         AddSdk(InstallSdk(Spec, Context.FlagString('os'), Context.FlagString('arch'),
           IndexUrl, Context.FlagIsSet('arch'), ForceFlag, SkipVerifyFlag, Quiet));
@@ -1817,7 +1834,9 @@ end;
 
 function TSdkUninstallCommand.Execute(Context: TCommandContext): Integer;
 var
-  TargetFlag, ToolsFlag, SysrootFlag, NormTarget: string;
+  TargetFlag, ToolsFlag, SysrootFlag: string;
+  Target: TPlatform;
+  ToolsOs: TOs;
 begin
   TargetFlag := Trim(Context.FlagString('target'));
   ToolsFlag := Trim(Context.FlagString('tools'));
@@ -1830,9 +1849,12 @@ begin
   begin
     if TargetFlag <> '' then
       raise ENikError.Create('Cannot combine --target with --tools.');
+    ToolsOs := ParseOs(ToolsFlag);
+    if ToolsOs = osUnknown then
+      raise ENikError.CreateFmt('Unsupported target OS ''%s'' for --tools (expected linux).', [ToolsFlag]);
     (Reporter as TSdkReporter).CrossToolsUninstalled(
-      UninstallCrossTools(LowerCase(ToolsFlag),
-        BuildTargetTripletFilter(Context.FlagString('os'), Context.FlagString('arch'))));
+      UninstallCrossTools(ToolsOs,
+        TPlatform.Parse(BuildTargetTripletFilter(Context.FlagString('os'), Context.FlagString('arch')))));
     Exit(0);
   end;
 
@@ -1840,8 +1862,8 @@ begin
   begin
     if (TargetFlag <> '') or (Context.FlagString('os') <> '') or (Context.FlagString('arch') <> '') then
       raise ENikError.Create('Cannot combine --sysroot with --target, --os, or --arch.');
-    NormTarget := RequireValidTargetTriplet(SysrootFlag);
-    (Reporter as TSdkReporter).TargetSysrootUninstalled(UninstallTargetSysroot(NormTarget));
+    Target := ResolvePlatformTriplet(RequireValidTargetTriplet(SysrootFlag));
+    (Reporter as TSdkReporter).TargetSysrootUninstalled(UninstallTargetSysroot(Target));
     Exit(0);
   end;
 
@@ -1851,10 +1873,10 @@ begin
 
   if TargetFlag <> '' then
   begin
-    NormTarget := RequireValidTargetTriplet(TargetFlag);
-    if (NormTarget <> 'native') and (not SameText(NormTarget, GetHostTriplet)) then
+    Target := ResolvePlatformTriplet(RequireValidTargetTriplet(TargetFlag));
+    if Target <> GetHostPlatform then
     begin
-      (Reporter as TSdkReporter).TargetPackUninstalled(UninstallTargetPack(Context.Args[0], NormTarget));
+      (Reporter as TSdkReporter).TargetPackUninstalled(UninstallTargetPack(Context.Args[0], Target));
       Exit(0);
     end;
   end;

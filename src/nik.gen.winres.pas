@@ -40,7 +40,7 @@ function BuildWindowsRcSource(const AManifest: TResolvedManifest; const AVersion
 implementation
 
 uses
-  nik.compiler.types, nik.project;
+  nik.compiler.types, nik.platform, nik.project;
 
 const
   FLAG_DEBUG        = 1;
@@ -255,9 +255,9 @@ begin
     OutputBase := AManifest.ProjectName;
   // The file name nik build gives the output on Windows: a dot inside the name ("Acme.Tools") is no extension
   if IsLibrary then
-    OutputBase := ExtractFileName(ResolveOutputBinaryPath('', OutputBase, 'win64', cakSharedLibrary))
+    OutputBase := ExtractFileName(ResolveOutputBinaryPath('', OutputBase, osWin64, cakSharedLibrary))
   else
-    OutputBase := ExtractFileName(ResolveOutputBinaryPath('', OutputBase, 'win64', cakExecutable));
+    OutputBase := ExtractFileName(ResolveOutputBinaryPath('', OutputBase, osWin64, cakExecutable));
   OriginalName := FirstNonEmpty(W.OriginalFilename, OutputBase);
 
   Result := '';

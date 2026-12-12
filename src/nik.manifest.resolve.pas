@@ -5,7 +5,7 @@ unit nik.manifest.resolve;
 interface
 
 uses
-  SysUtils, nik.manifest.types;
+  SysUtils, nik.platform, nik.manifest.types;
 
 { Target triplet ('native' or <cpu>-<os>) from the base, test (ForTest) and profile overlays. It selects the
   SDK before the targets overlays can be matched, so those cannot set 'toolchain.target'. }
@@ -13,15 +13,16 @@ function ResolveEffectiveTargetSpec(const Manifest: TParsedManifest;
   const ProfileName: string; ForTest: Boolean): string;
 
 function ResolveManifestConfig(const AManifest: TParsedManifest;
-  const AProfileName, ATargetCpu, ATargetOs: string;
+  const AProfileName: string; Target: TPlatform;
   AForTest: Boolean = False;
   ARequireEntry: Boolean = True;
   ARequireToolchain: Boolean = True): TResolvedManifest;
 
 function ResolveManifestProfile(const AManifest: TParsedManifest;
+  const AProfileName: string): TResolvedManifest; overload;
+function ResolveManifestProfile(const AManifest: TParsedManifest;
   const AProfileName: string;
-  const ATargetCpu: string = '';
-  const ATargetOs: string = ''): TResolvedManifest;
+  Target: TPlatform): TResolvedManifest; overload;
 
 implementation
 
@@ -336,43 +337,46 @@ begin
     end;
 end;
 
+{$push}{$warn 6018 off}
 procedure ApplyMatchingTargetOverlays(var AConfig: TResolvedManifest;
-  const ATargets: TNamedOverlayArray; const ATargetCpu, ATargetOs: string);
-var
-  CpuLower, OsLower: string;
+  const ATargets: TNamedOverlayArray; Target: TPlatform);
 begin
   if Length(ATargets) = 0 then
     Exit;
 
-  CpuLower := LowerCase(Trim(ATargetCpu));
-  OsLower := LowerCase(Trim(ATargetOs));
-
-  // 1. OS family
-  if (OsLower = 'linux') or (OsLower = 'darwin') then
-    ApplyNamedTargetIfPresent(AConfig, ATargets, 'unix');
-
-  // 2. OS name & friendly aliases
-  if OsLower = 'win64' then
-  begin
-    ApplyNamedTargetIfPresent(AConfig, ATargets, 'windows');
-    ApplyNamedTargetIfPresent(AConfig, ATargets, 'win64');
-  end
-  else if OsLower = 'linux' then
-    ApplyNamedTargetIfPresent(AConfig, ATargets, 'linux')
-  else if OsLower = 'darwin' then
-  begin
-    ApplyNamedTargetIfPresent(AConfig, ATargets, 'macos');
-    ApplyNamedTargetIfPresent(AConfig, ATargets, 'darwin');
+  // 1-2. OS family, OS name & friendly aliases
+  case Target.Os of
+    osWin64:
+      begin
+        ApplyNamedTargetIfPresent(AConfig, ATargets, OsAliasWindows);
+        ApplyNamedTargetIfPresent(AConfig, ATargets, OsName(osWin64));
+      end;
+    osLinux:
+      begin
+        ApplyNamedTargetIfPresent(AConfig, ATargets, OsFamilyUnix);
+        ApplyNamedTargetIfPresent(AConfig, ATargets, OsName(osLinux));
+      end;
+    osDarwin:
+      begin
+        ApplyNamedTargetIfPresent(AConfig, ATargets, OsFamilyUnix);
+        ApplyNamedTargetIfPresent(AConfig, ATargets, OsAliasMacOs);
+        ApplyNamedTargetIfPresent(AConfig, ATargets, OsName(osDarwin));
+      end;
+    osUnknown:
+      ;
+  else
+    raise ENikError.CreateFmt('Unsupported TOs ordinal: %d', [Ord(Target.Os)]);
   end;
 
   // 3. CPU architecture
-  if CpuLower <> '' then
-    ApplyNamedTargetIfPresent(AConfig, ATargets, CpuLower);
+  if Target.CpuArch <> caUnknown then
+    ApplyNamedTargetIfPresent(AConfig, ATargets, Target.CpuArchName);
 
   // 4. Exact <cpu>-<os> triplet
-  if (CpuLower <> '') and (OsLower <> '') then
-    ApplyNamedTargetIfPresent(AConfig, ATargets, CpuLower + '-' + OsLower);
+  if Target.IsKnown then
+    ApplyNamedTargetIfPresent(AConfig, ATargets, Target.Triplet);
 end;
+{$pop}
 
 function ResolveEffectiveTargetSpec(const Manifest: TParsedManifest;
   const ProfileName: string; ForTest: Boolean): string;
@@ -380,7 +384,7 @@ var
   ProfileIdx: Integer;
   ResolvedProfile: string;
 begin
-  Result := 'native';
+  Result := TargetNative;
   ProfileIdx := FindProfileOverlayIndex(Manifest, ProfileName, ResolvedProfile);
   ApplyOptStr(Manifest.Base.Toolchain.HasTarget, Manifest.Base.Toolchain.Target, Result);
   if ForTest and Manifest.HasTest then
@@ -391,7 +395,7 @@ begin
 end;
 
 function ResolveManifestConfig(const AManifest: TParsedManifest;
-  const AProfileName, ATargetCpu, ATargetOs: string;
+  const AProfileName: string; Target: TPlatform;
   AForTest, ARequireEntry, ARequireToolchain: Boolean): TResolvedManifest;
 const
   PATH_CI = {$IFDEF WINDOWS}True{$ELSE}False{$ENDIF};
@@ -412,7 +416,7 @@ begin
   // 1. Sensible baseline defaults
   Result.ProjectName := ExtractFileName(ExcludeTrailingPathDelimiter(AManifest.ProjectDir));
   Result.ProjectVersion := '0.1.0';
-  Result.TargetSpec := 'native';
+  Result.TargetSpec := TargetNative;
   Result.Mode := FpcModeInfo(fmObjFpc).Name;
   Result.LongStrings := True;
   Result.IncludePathsFromUnitPaths := True;
@@ -460,7 +464,7 @@ begin
   end;
 
   // 4. Apply platform/architecture targets overlays
-  ApplyMatchingTargetOverlays(Result, AManifest.Targets, ATargetCpu, ATargetOs);
+  ApplyMatchingTargetOverlays(Result, AManifest.Targets, Target);
 
   // 5. Apply profile overlay
   if ProfileIdx >= 0 then
@@ -517,11 +521,16 @@ begin
 end;
 
 function ResolveManifestProfile(const AManifest: TParsedManifest;
-  const AProfileName: string;
-  const ATargetCpu: string;
-  const ATargetOs: string): TResolvedManifest;
+  const AProfileName: string): TResolvedManifest;
 begin
-  Result := ResolveManifestConfig(AManifest, AProfileName, ATargetCpu, ATargetOs, False, True);
+  Result := ResolveManifestProfile(AManifest, AProfileName, TPlatform.Unknown);
+end;
+
+function ResolveManifestProfile(const AManifest: TParsedManifest;
+  const AProfileName: string;
+  Target: TPlatform): TResolvedManifest;
+begin
+  Result := ResolveManifestConfig(AManifest, AProfileName, Target, False, True);
 end;
 
 end.

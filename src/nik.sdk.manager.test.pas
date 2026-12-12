@@ -68,7 +68,7 @@ implementation
 
 uses
   {$IFDEF WINDOWS}Windows,{$ENDIF}
-  Zipper, nik.platform, nik.paths, nik.fs, nik.sha256, nik.sdk.config, nik.sdk.manager,
+  Zipper, nik.host, nik.platform, nik.paths, nik.fs, nik.sha256, nik.sdk.config, nik.sdk.manager,
   nik.testkit;
 
 {$IFDEF WINDOWS}
@@ -114,7 +114,7 @@ begin
   Result.SdkId := SdkId;
   Result.FpcVersion := Version;
   Result.HostOs := Os;
-  Result.HostCpu := Cpu;
+  Result.HostCpuArch := Cpu;
   Result.HostTriplet := Cpu + '-' + Os;
 end;
 
@@ -299,7 +299,7 @@ begin
   Result.SdkId := SdkId;
   Result.FpcVersion := '3.3.1';
   Result.HostOs := 'linux';
-  Result.HostCpu := 'x86_64';
+  Result.HostCpuArch := 'x86_64';
   Result.HostTriplet := 'x86_64-linux';
   Result.GitCommit := StringOfChar(CommitDigit, 40);
   Result.BuiltAtUtc := BuiltAt;
@@ -405,12 +405,12 @@ begin
   List[0] := Installed('newer', '3.3.1', 'x86_64-linux', StringOfChar('b', 40));
   List[1] := Installed('older', '3.3.1', 'x86_64-linux', StringOfChar('a', 40));
   List[2] := Installed('arm', '3.3.1', 'aarch64-linux', StringOfChar('a', 40));
-  AssertTrue(TryFindInstalledSdkBuild(List, '3.3.1', 'x86_64-linux', '', Found));
+  AssertTrue(TryFindInstalledSdkBuild(List, '3.3.1', TPlatform.Create(caX86_64, osLinux), '', Found));
   AssertEquals('any commit: the first (newest) one', 'newer', Found.Manifest.SdkId);
-  AssertTrue(TryFindInstalledSdkBuild(List, '3.3.1', 'x86_64-linux', StringOfChar('a', 40), Found));
+  AssertTrue(TryFindInstalledSdkBuild(List, '3.3.1', TPlatform.Create(caX86_64, osLinux), StringOfChar('a', 40), Found));
   AssertEquals('the given commit', 'older', Found.Manifest.SdkId);
-  AssertFalse('commit not installed', TryFindInstalledSdkBuild(List, '3.3.1', 'x86_64-linux', StringOfChar('c', 40), Found));
-  AssertFalse('version not installed', TryFindInstalledSdkBuild(List, '3.2.2', 'x86_64-linux', '', Found));
+  AssertFalse('commit not installed', TryFindInstalledSdkBuild(List, '3.3.1', TPlatform.Create(caX86_64, osLinux), StringOfChar('c', 40), Found));
+  AssertFalse('version not installed', TryFindInstalledSdkBuild(List, '3.2.2', TPlatform.Create(caX86_64, osLinux), '', Found));
 end;
 
 { TSdkStoreTests }
@@ -456,7 +456,7 @@ begin
   Manifest.GitCommit := Commit;
   Manifest.BuiltAtUtc := BuiltAt;
   Manifest.HostOs := Os;
-  Manifest.HostCpu := Cpu;
+  Manifest.HostCpuArch := Cpu;
   Manifest.HostTriplet := Cpu + '-' + Os;
   Manifest.Paths.BinDir := 'bin';
   Manifest.Paths.FpcBinary := CompilerRelPath;
@@ -497,7 +497,7 @@ begin
   Result.FpcVersion := Version;
   Result.GitCommit := Commit;
   Result.HostOs := GetHostOs;
-  Result.HostCpu := GetHostCpu;
+  Result.HostCpuArch := GetHostCpu;
   Result.HostTriplet := HostTriplet;
   Result.FileName := ExtractFileName(ZipPath);
   Result.SizeBytes := GetFileSizeSafe(ZipPath);
@@ -517,7 +517,7 @@ begin
       Json := Json + ',';
     Json := Json + '{"id":"' + Entries[I].SdkId + '","fpc":{"version":"' + Entries[I].FpcVersion + '"},' +
       '"git":{"commit":"' + Entries[I].GitCommit + '"},' +
-      '"host":{"os":"' + Entries[I].HostOs + '","cpu":"' + Entries[I].HostCpu + '",' +
+      '"host":{"os":"' + Entries[I].HostOs + '","cpu":"' + Entries[I].HostCpuArch + '",' +
       '"triplet":"' + Entries[I].HostTriplet + '"},"fileName":"' + Entries[I].FileName + '",' +
       '"sizeBytes":' + IntToStr(Entries[I].SizeBytes) + ',"sha256":"' + Entries[I].Sha256 + '",' +
       '"downloadUrl":"' + Entries[I].DownloadUrl + '"}';

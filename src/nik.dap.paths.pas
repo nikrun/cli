@@ -55,7 +55,7 @@ implementation
 uses
   LazFileUtils,
   nikrun.rpc.uri,
-  nik.paths, nik.platform, nik.compiler.types,
+  nik.paths, nik.host, nik.compiler.types,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project;
 
 function FindManifestAboveDir(const StartDir: string): string;
@@ -200,7 +200,7 @@ begin
       if EffProfile = '' then
         EffProfile := 'debug';
       Resolved := ResolveManifestConfig(Parsed, EffProfile,
-        GetCompileTimeCpu, GetHostOs, False, False, False);
+        GetCompileTimePlatform, False, False, False);
       FProjectDir := Resolved.ProjectDir;
       FHasManifest := True;
       FManifestKind := Resolved.Kind;
@@ -220,7 +220,7 @@ begin
 
       if Trim(Resolved.Output) <> '' then
       begin
-        FResolvedProgramPath := ResolveOutputBinaryPath(Resolved.ProjectDir, Resolved.Output, GetHostOs,
+        FResolvedProgramPath := ResolveOutputBinaryPath(Resolved.ProjectDir, Resolved.Output, GetHostPlatform.Os,
           ArtifactKindOf(Resolved.Kind).BinaryArtifact);
       end;
     except

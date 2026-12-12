@@ -7,7 +7,7 @@ unit nik.sdk.manifest;
 interface
 
 uses
-  SysUtils, nik.types;
+  SysUtils, nik.types, nik.platform;
 
 const
   SDK_MANIFEST_FILENAME       = 'sdk-manifest.json';
@@ -15,7 +15,7 @@ const
 
 type
   TSdkCrossCompiler = record
-    TargetCpu: string;
+    TargetCpuArch: string;
     BinaryPath: string;
   end;
   TSdkCrossCompilerArray = array of TSdkCrossCompiler;
@@ -39,7 +39,7 @@ type
     GitRef: string;
     GitCommit: string;
     HostOs: string;
-    HostCpu: string;
+    HostCpuArch: string;
     HostTriplet: string;
     BuiltAtUtc: string;
     Paths: TSdkPaths;
@@ -93,15 +93,18 @@ function IsSdkHealthy(const Sdk: TInstalledSdk): Boolean; overload;
   paths.ppc is undeclared or the file is missing. }
 function RequireSdkPpcBinary(const Sdk: TInstalledSdk): string;
 
-{ Finds a companion cross-compiler binary declared in paths.crossCompilers for RequestedTargetCpu;
+{ Finds a companion cross-compiler binary declared in paths.crossCompilers for RequestedTargetCpuArch;
   sets CompilerPath to the absolute path when declared. }
-function FindSdkCrossCompiler(const HostSdk: TInstalledSdk; const RequestedTargetCpu: string;
+function FindSdkCrossCompiler(const HostSdk: TInstalledSdk; const RequestedTargetCpuArch: string;
   out CompilerPath: string): Boolean;
 
-{ Returns the compiler binary inside HostSdk to compile for RequestedTargetCpu: paths.ppc when
-  RequestedTargetCpu equals HostSdk.Manifest.HostCpu, otherwise the matching paths.crossCompilers
+{ Returns the compiler binary inside HostSdk to compile for RequestedTargetCpuArch: paths.ppc when
+  RequestedTargetCpuArch equals HostSdk.Manifest.HostCpuArch, otherwise the matching paths.crossCompilers
   entry. Raises ENikError if missing or undeclared. }
-function RequireSdkCompilerForTargetCpu(const HostSdk: TInstalledSdk; const RequestedTargetCpu: string): string;
+function RequireSdkCompilerForTargetCpuArch(const HostSdk: TInstalledSdk; const RequestedTargetCpuArch: string): string;
+
+function SdkHostPlatform(const Manifest: TSdkManifest): TPlatform; overload;
+function SdkHostPlatform(const Sdk: TInstalledSdk): TPlatform; overload;
 
 implementation
 
@@ -186,9 +189,9 @@ begin
   CheckManifestPath(SourceLabel, 'packagesSource', Manifest.Paths.PackagesSourceDir);
   for I := 0 to High(Manifest.Paths.CrossCompilers) do
   begin
-    if Trim(Manifest.Paths.CrossCompilers[I].TargetCpu) = '' then
+    if Trim(Manifest.Paths.CrossCompilers[I].TargetCpuArch) = '' then
       raise ENikError.CreateFmt('Invalid empty CPU key in ''paths.crossCompilers'' in %s.', [SourceLabel]);
-    CheckManifestPath(SourceLabel, 'crossCompilers.' + Manifest.Paths.CrossCompilers[I].TargetCpu,
+    CheckManifestPath(SourceLabel, 'crossCompilers.' + Manifest.Paths.CrossCompilers[I].TargetCpuArch,
       Manifest.Paths.CrossCompilers[I].BinaryPath);
   end;
 end;
@@ -225,7 +228,7 @@ begin
     Result.GitRef        := GetJsonStr(GitObj, 'ref');
     Result.GitCommit     := GetJsonStr(GitObj, 'commit');
     Result.HostOs        := GetJsonStr(HostObj, 'os');
-    Result.HostCpu       := GetJsonStr(HostObj, 'cpu');
+    Result.HostCpuArch       := GetJsonStr(HostObj, 'cpu');
     Result.HostTriplet   := GetJsonStr(HostObj, 'triplet');
     Result.BuiltAtUtc    := GetJsonStr(Root, 'builtAtUtc');
 
@@ -250,7 +253,7 @@ begin
           begin
             N := Length(Result.Paths.CrossCompilers);
             SetLength(Result.Paths.CrossCompilers, N + 1);
-            Result.Paths.CrossCompilers[N].TargetCpu := CpuKey;
+            Result.Paths.CrossCompilers[N].TargetCpuArch := CpuKey;
             Result.Paths.CrossCompilers[N].BinaryPath := Trim(CcItem.AsString);
           end;
         end;
@@ -314,7 +317,7 @@ begin
 
     HostObj := TJSONObject.Create;
     HostObj.Add('os', Manifest.HostOs);
-    HostObj.Add('cpu', Manifest.HostCpu);
+    HostObj.Add('cpu', Manifest.HostCpuArch);
     HostObj.Add('triplet', Manifest.HostTriplet);
     Root.Add('host', HostObj);
 
@@ -332,7 +335,7 @@ begin
     begin
       CcObj := TJSONObject.Create;
       for I := 0 to High(Manifest.Paths.CrossCompilers) do
-        CcObj.Add(Manifest.Paths.CrossCompilers[I].TargetCpu, Manifest.Paths.CrossCompilers[I].BinaryPath);
+        CcObj.Add(Manifest.Paths.CrossCompilers[I].TargetCpuArch, Manifest.Paths.CrossCompilers[I].BinaryPath);
       PathsObj.Add('crossCompilers', CcObj);
     end;
     Root.Add('paths', PathsObj);
@@ -401,7 +404,7 @@ begin
   SetLength(Result.CrossCompilers, Length(Manifest.Paths.CrossCompilers));
   for I := 0 to High(Manifest.Paths.CrossCompilers) do
   begin
-    Result.CrossCompilers[I].TargetCpu := Manifest.Paths.CrossCompilers[I].TargetCpu;
+    Result.CrossCompilers[I].TargetCpuArch := Manifest.Paths.CrossCompilers[I].TargetCpuArch;
     Result.CrossCompilers[I].BinaryPath := JoinOptionalSdkPath(SdkDir, Manifest.Paths.CrossCompilers[I].BinaryPath);
   end;
   if Result.RtlSourceDir <> '' then
@@ -441,7 +444,7 @@ begin
       [Sdk.Manifest.SdkId, Result]);
 end;
 
-function FindSdkCrossCompiler(const HostSdk: TInstalledSdk; const RequestedTargetCpu: string;
+function FindSdkCrossCompiler(const HostSdk: TInstalledSdk; const RequestedTargetCpuArch: string;
   out CompilerPath: string): Boolean;
 var
   Paths: TSdkResolvedPaths;
@@ -451,7 +454,7 @@ begin
   CompilerPath := '';
   Paths := ResolveSdkPaths(HostSdk);
   for I := 0 to High(Paths.CrossCompilers) do
-    if SameText(Paths.CrossCompilers[I].TargetCpu, RequestedTargetCpu) and
+    if SameText(Paths.CrossCompilers[I].TargetCpuArch, RequestedTargetCpuArch) and
        (Paths.CrossCompilers[I].BinaryPath <> '') then
     begin
       CompilerPath := Paths.CrossCompilers[I].BinaryPath;
@@ -459,19 +462,31 @@ begin
     end;
 end;
 
-function RequireSdkCompilerForTargetCpu(const HostSdk: TInstalledSdk; const RequestedTargetCpu: string): string;
+function RequireSdkCompilerForTargetCpuArch(const HostSdk: TInstalledSdk; const RequestedTargetCpuArch: string): string;
 begin
-  if (Trim(RequestedTargetCpu) = '') or SameText(RequestedTargetCpu, HostSdk.Manifest.HostCpu) then
+  if (Trim(RequestedTargetCpuArch) = '') or SameText(RequestedTargetCpuArch, HostSdk.Manifest.HostCpuArch) then
     Exit(RequireSdkPpcBinary(HostSdk));
 
-  if not FindSdkCrossCompiler(HostSdk, RequestedTargetCpu, Result) then
+  if not FindSdkCrossCompiler(HostSdk, RequestedTargetCpuArch, Result) then
     raise ENikError.CreateFmt(
       'Host SDK ''%s'' (%s) does not bundle a cross-compiler for target CPU ''%s'' (paths.crossCompilers.%s missing).',
-      [HostSdk.Manifest.SdkId, HostSdk.Manifest.HostTriplet, RequestedTargetCpu, RequestedTargetCpu]);
+      [HostSdk.Manifest.SdkId, HostSdk.Manifest.HostTriplet, RequestedTargetCpuArch, RequestedTargetCpuArch]);
 
   if not FileExists(Result) then
     raise ENikError.CreateFmt('Cross-compiler binary missing in SDK ''%s'': %s',
       [HostSdk.Manifest.SdkId, Result]);
+end;
+
+function SdkHostPlatform(const Manifest: TSdkManifest): TPlatform;
+begin
+  Result := TPlatform.FromParts(Manifest.HostCpuArch, Manifest.HostOs);
+  if (not Result.IsKnown) and (Trim(Manifest.HostTriplet) <> '') then
+    Result := TPlatform.Parse(Manifest.HostTriplet);
+end;
+
+function SdkHostPlatform(const Sdk: TInstalledSdk): TPlatform;
+begin
+  Result := SdkHostPlatform(Sdk.Manifest);
 end;
 
 end.

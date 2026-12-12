@@ -5,7 +5,7 @@ unit nik.crosstools.manifest.test;
 interface
 
 uses
-  fpcunit, testregistry, SysUtils, nik.types, nik.crosstools.manifest;
+  fpcunit, testregistry, SysUtils, nik.types, nik.platform, nik.crosstools.manifest;
 
 type
   TCrossToolsManifestTests = class(TTestCase)
@@ -33,7 +33,7 @@ begin
     Written.ToolsId := 'nikrun-cross-tools-linux-2.45.1-aarch64-win64';
     Written.Version := '2.45.1';
     Written.HostOs := 'win64';
-    Written.HostCpu := 'aarch64';
+    Written.HostCpuArch := 'aarch64';
     Written.HostTriplet := 'aarch64-win64';
     Written.TargetOs := 'linux';
     SetLength(Written.Targets, 2);
@@ -56,10 +56,10 @@ begin
 
     Installed.Manifest := Loaded;
     Installed.InstallPath := Dir;
-    AssertTrue(FindCrossToolsPrefixForTarget(Installed, 'x86_64-linux', Prefix));
+    AssertTrue(FindCrossToolsPrefixForTarget(Installed, TPlatform.Create(caX86_64, osLinux), Prefix));
     AssertEquals('x86_64-linux-', Prefix);
-    AssertTrue(SupportsCrossToolsTarget(Installed, 'aarch64-linux'));
-    AssertFalse(SupportsCrossToolsTarget(Installed, 'x86_64-darwin'));
+    AssertTrue(SupportsCrossToolsTarget(Installed, TPlatform.Create(caAarch64, osLinux)));
+    AssertFalse(SupportsCrossToolsTarget(Installed, TPlatform.Create(caX86_64, osDarwin)));
 
     EnsureDirExists(JoinPath(Dir, 'bin'));
     WriteFileTextUtf8(JoinPath(Dir, 'bin/x86_64-linux-ld.exe'), 'stub');

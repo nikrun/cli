@@ -7,7 +7,7 @@ unit nik.crosstools.manager;
 interface
 
 uses
-  SysUtils, Classes, nik.types, nik.crosstools.manifest;
+  SysUtils, Classes, nik.types, nik.platform, nik.crosstools.manifest;
 
 type
   TCrossToolsUninstallResult = record
@@ -18,10 +18,10 @@ type
 function ListInstalledCrossTools: TInstalledCrossToolsArray;
 
 function TryFindInstalledCrossTools(const Installed: TInstalledCrossToolsArray;
-  const HostTriplet, TargetOs, TargetTriplet: string; out Found: TInstalledCrossTools): Boolean;
+  Host: TPlatform; TargetOs: TOs; Target: TPlatform; out Found: TInstalledCrossTools): Boolean;
 
 function FindRemoteCrossTools(const Index: TSdkIndex;
-  const HostTriplet, TargetOs, TargetTriplet: string): Integer;
+  Host: TPlatform; TargetOs: TOs; Target: TPlatform): Integer;
 
 procedure ValidateRemoteCrossToolsEntryForInstall(const Entry: TRemoteCrossToolsEntry; SkipVerify: Boolean);
 
@@ -34,19 +34,20 @@ function InstallCrossToolsFromDirectory(const SourceDir: string; Force: Boolean;
   Quiet: Boolean = False): TInstalledCrossTools;
 function InstallRemoteCrossToolsEntry(const Entry: TRemoteCrossToolsEntry;
   Force, SkipVerify, Quiet: Boolean): TInstalledCrossTools;
-function InstallCrossTools(const Spec, HostTriplet, TargetOs, IndexUrl: string;
+function InstallCrossTools(const Spec: string; Host: TPlatform; TargetOs: TOs; const IndexUrl: string;
   Force, SkipVerify: Boolean; Quiet: Boolean = False): TInstalledCrossTools;
 
-function UninstallCrossTools(const TargetOs: string; const HostTriplet: string = ''): TCrossToolsUninstallResult;
+function UninstallCrossTools(TargetOs: TOs; Host: TPlatform): TCrossToolsUninstallResult; overload;
+function UninstallCrossTools(TargetOs: TOs): TCrossToolsUninstallResult; overload;
 
-function ResolveOrInstallCrossToolsForHost(const HostTriplet, TargetOs, TargetTriplet: string;
+function ResolveOrInstallCrossToolsForHost(Host: TPlatform; TargetOs: TOs; Target: TPlatform;
   AutoInstall, Offline, Quiet: Boolean; out AutoInstalled: Boolean): TInstalledCrossTools;
 
 implementation
 
 uses
   Zipper, nik.paths, nik.fs, nik.log, nik.sha256, nik.http, nik.download, nik.archive,
-  nik.platform, nik.sdk.manager;
+  nik.host, nik.sdk.manager;
 
 const
   TOOLS_REPLACED_DIR_MARKER = '.old-';
@@ -115,34 +116,36 @@ begin
 end;
 
 function MatchesCrossToolsTarget(const Tools: TInstalledCrossTools;
-  const TargetOs, TargetTriplet: string): Boolean;
+  TargetOs: TOs; Target: TPlatform): Boolean;
 begin
-  if (TargetOs <> '') and (not SameText(Tools.Manifest.TargetOs, TargetOs)) then
+  if (TargetOs <> osUnknown) and (not SameText(Tools.Manifest.TargetOs, OsName(TargetOs))) then
     Exit(False);
-  if (TargetTriplet <> '') and (not SupportsCrossToolsTarget(Tools, TargetTriplet)) then
+  if Target.IsKnown and (not SupportsCrossToolsTarget(Tools, Target)) then
     Exit(False);
   Result := True;
 end;
 
 function TryFindInstalledCrossTools(const Installed: TInstalledCrossToolsArray;
-  const HostTriplet, TargetOs, TargetTriplet: string; out Found: TInstalledCrossTools): Boolean;
+  Host: TPlatform; TargetOs: TOs; Target: TPlatform; out Found: TInstalledCrossTools): Boolean;
 var
   I: Integer;
 begin
   Found := Default(TInstalledCrossTools);
+  if not Host.IsKnown then
+    Exit(False);
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.HostTriplet, HostTriplet) and
-       MatchesCrossToolsTarget(Installed[I], TargetOs, TargetTriplet) then
+    if Host.MatchesTriplet(Installed[I].Manifest.HostTriplet) and
+       MatchesCrossToolsTarget(Installed[I], TargetOs, Target) then
     begin
       Found := Installed[I];
       Exit(True);
     end;
   // Windows ARM64 can transparently run x86_64-win64 cross-tools under Prism
-  if SameText(HostTriplet, 'aarch64-win64') then
+  if Host = PlatformAarch64Win64 then
   begin
     for I := 0 to High(Installed) do
-      if SameText(Installed[I].Manifest.HostTriplet, 'x86_64-win64') and
-         MatchesCrossToolsTarget(Installed[I], TargetOs, TargetTriplet) then
+      if PlatformX86_64Win64.MatchesTriplet(Installed[I].Manifest.HostTriplet) and
+         MatchesCrossToolsTarget(Installed[I], TargetOs, Target) then
       begin
         Found := Installed[I];
         Exit(True);
@@ -152,35 +155,37 @@ begin
 end;
 
 function RemoteEntryMatchesTarget(const Entry: TRemoteCrossToolsEntry;
-  const TargetOs, TargetTriplet: string): Boolean;
+  TargetOs: TOs; Target: TPlatform): Boolean;
 var
   I: Integer;
 begin
-  if (TargetOs <> '') and (not SameText(Entry.TargetOs, TargetOs)) then
+  if (TargetOs <> osUnknown) and (not SameText(Entry.TargetOs, OsName(TargetOs))) then
     Exit(False);
-  if TargetTriplet = '' then
+  if not Target.IsKnown then
     Exit(True);
   for I := 0 to High(Entry.Targets) do
-    if SameText(Entry.Targets[I], TargetTriplet) then
+    if Target.MatchesTriplet(Entry.Targets[I]) then
       Exit(True);
   Result := False;
 end;
 
 function FindRemoteCrossTools(const Index: TSdkIndex;
-  const HostTriplet, TargetOs, TargetTriplet: string): Integer;
+  Host: TPlatform; TargetOs: TOs; Target: TPlatform): Integer;
 var
   I: Integer;
 begin
   Result := -1;
+  if not Host.IsKnown then
+    Exit(-1);
   for I := 0 to High(Index.CrossTools) do
-    if SameText(Index.CrossTools[I].HostTriplet, HostTriplet) and
-       RemoteEntryMatchesTarget(Index.CrossTools[I], TargetOs, TargetTriplet) then
+    if Host.MatchesTriplet(Index.CrossTools[I].HostTriplet) and
+       RemoteEntryMatchesTarget(Index.CrossTools[I], TargetOs, Target) then
       Exit(I);
 
-  if SameText(HostTriplet, 'aarch64-win64') then
+  if Host = PlatformAarch64Win64 then
     for I := 0 to High(Index.CrossTools) do
-      if SameText(Index.CrossTools[I].HostTriplet, 'x86_64-win64') and
-         RemoteEntryMatchesTarget(Index.CrossTools[I], TargetOs, TargetTriplet) then
+      if PlatformX86_64Win64.MatchesTriplet(Index.CrossTools[I].HostTriplet) and
+         RemoteEntryMatchesTarget(Index.CrossTools[I], TargetOs, Target) then
         Exit(I);
 end;
 
@@ -475,10 +480,11 @@ begin
   end;
 end;
 
-function InstallCrossTools(const Spec, HostTriplet, TargetOs, IndexUrl: string;
+function InstallCrossTools(const Spec: string; Host: TPlatform; TargetOs: TOs; const IndexUrl: string;
   Force, SkipVerify, Quiet: Boolean): TInstalledCrossTools;
 var
-  LocalPath, EffHost, EffTargetOs: string;
+  LocalPath: string;
+  EffHost: TPlatform;
   Index: TSdkIndex;
   Idx: Integer;
 begin
@@ -491,43 +497,37 @@ begin
       Exit(InstallCrossToolsFromZip(LocalPath, '', Default(TRemoteCrossToolsEntry), Force, SkipVerify, Quiet));
   end;
 
-  EffTargetOs := LowerCase(Trim(TargetOs));
-  if EffTargetOs = '' then
+  if TargetOs = osUnknown then
     raise ENikError.Create('Target OS is required to install Cross-Tools (e.g. ''linux'').');
-  EffHost := LowerCase(Trim(HostTriplet));
-  if EffHost = '' then
-    EffHost := GetHostTriplet;
+  EffHost := Host.WithFallback(GetHostPlatform);
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex(IndexUrl);
-  Idx := FindRemoteCrossTools(Index, EffHost, EffTargetOs, '');
+  Idx := FindRemoteCrossTools(Index, EffHost, TargetOs, TPlatform.Unknown);
   if Idx < 0 then
     raise ENikError.CreateFmt(
       'No prebuilt Cross-Tools pack for host ''%s'' targeting ''%s'' found in remote index.',
-      [EffHost, EffTargetOs]);
+      [EffHost.Triplet, OsName(TargetOs)]);
 
   Result := InstallRemoteCrossToolsEntry(Index.CrossTools[Idx], Force, SkipVerify, Quiet);
 end;
 
-function UninstallCrossTools(const TargetOs: string; const HostTriplet: string): TCrossToolsUninstallResult;
+function UninstallCrossTools(TargetOs: TOs; Host: TPlatform): TCrossToolsUninstallResult;
 var
-  EffTargetOs, EffHost: string;
+  EffHost: TPlatform;
   Installed: TInstalledCrossToolsArray;
   I, Count: Integer;
 begin
-  EffTargetOs := LowerCase(Trim(TargetOs));
-  if EffTargetOs = '' then
+  if TargetOs = osUnknown then
     raise ENikError.Create('Missing target OS to uninstall Cross-Tools.');
-  EffHost := LowerCase(Trim(HostTriplet));
-  if EffHost = '' then
-    EffHost := GetHostTriplet;
+  EffHost := Host.WithFallback(GetHostPlatform);
 
   Installed := ListInstalledCrossTools;
-  if not TryFindInstalledCrossTools(Installed, EffHost, EffTargetOs, '', Result.Removed) then
+  if not TryFindInstalledCrossTools(Installed, EffHost, TargetOs, TPlatform.Unknown, Result.Removed) then
     raise ENikError.CreateFmt(
       'Installed Cross-Tools for host ''%s'' targeting ''%s'' not found. Run ''nik sdk list'' to inspect installed tools.',
-      [EffHost, EffTargetOs]);
+      [EffHost.Triplet, OsName(TargetOs)]);
 
   DeleteDirectoryRecursive(Result.Removed.InstallPath);
 
@@ -542,7 +542,12 @@ begin
     end;
 end;
 
-function ResolveOrInstallCrossToolsForHost(const HostTriplet, TargetOs, TargetTriplet: string;
+function UninstallCrossTools(TargetOs: TOs): TCrossToolsUninstallResult;
+begin
+  Result := UninstallCrossTools(TargetOs, TPlatform.Unknown);
+end;
+
+function ResolveOrInstallCrossToolsForHost(Host: TPlatform; TargetOs: TOs; Target: TPlatform;
   AutoInstall, Offline, Quiet: Boolean; out AutoInstalled: Boolean): TInstalledCrossTools;
 var
   Installed: TInstalledCrossToolsArray;
@@ -551,27 +556,27 @@ var
 begin
   AutoInstalled := False;
   Installed := ListInstalledCrossTools;
-  if TryFindInstalledCrossTools(Installed, HostTriplet, TargetOs, TargetTriplet, Result) and
+  if TryFindInstalledCrossTools(Installed, Host, TargetOs, Target, Result) and
      IsCrossToolsHealthy(Result) then
     Exit;
 
   if (not AutoInstall) or Offline then
     raise ENikError.CreateFmt(
       'Required Cross-Tools for host ''%s'' targeting ''%s'' are not installed locally. Run ''nik sdk install --tools %s'' or build without --offline.',
-      [HostTriplet, TargetTriplet, TargetOs]);
+      [Host.Triplet, Target.Triplet, OsName(TargetOs)]);
 
   if not Quiet then
     LogInfo(Format('Required Cross-Tools for %s (%s) are not installed locally — installing into %s...',
-      [TargetTriplet, HostTriplet, GetNikrunToolsDir]));
+      [Target.Triplet, Host.Triplet, GetNikrunToolsDir]));
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex('');
-  RemoteIdx := FindRemoteCrossTools(Index, HostTriplet, TargetOs, TargetTriplet);
+  RemoteIdx := FindRemoteCrossTools(Index, Host, TargetOs, Target);
   if RemoteIdx < 0 then
     raise ENikError.CreateFmt(
       'No prebuilt Cross-Tools pack for host ''%s'' targeting ''%s'' found in the SDK index.',
-      [HostTriplet, TargetTriplet]);
+      [Host.Triplet, Target.Triplet]);
 
   Result := InstallRemoteCrossToolsEntry(Index.CrossTools[RemoteIdx], False, False, Quiet);
   AutoInstalled := True;

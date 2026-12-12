@@ -46,7 +46,7 @@ begin
   Result.FpcVersion := '3.2.2';
   Result.GitCommit := '0d122c49534b480be9284c21bd60b53d99904346';
   Result.HostOs := 'win64';
-  Result.HostCpu := 'x86_64';
+  Result.HostCpuArch := 'x86_64';
   Result.HostTriplet := 'x86_64-win64';
   Result.FileName := Result.SdkId + '.zip';
 end;
@@ -64,7 +64,7 @@ begin
   Result.FpcVersion := Entry.FpcVersion;
   Result.GitCommit := Entry.GitCommit;
   Result.HostOs := Entry.HostOs;
-  Result.HostCpu := Entry.HostCpu;
+  Result.HostCpuArch := Entry.HostCpuArch;
   Result.HostTriplet := Entry.HostTriplet;
 end;
 
@@ -239,7 +239,7 @@ begin
   AssertEquals('main', Manifest.GitRef);
   AssertEquals('4f025e7732d73e3681acd994fe96c95a990bc873', Manifest.GitCommit);
   AssertEquals('win64', Manifest.HostOs);
-  AssertEquals('aarch64', Manifest.HostCpu);
+  AssertEquals('aarch64', Manifest.HostCpuArch);
   AssertEquals('aarch64-win64', Manifest.HostTriplet);
   AssertEquals('2026-11-13T15:55:43Z', Manifest.BuiltAtUtc);
   AssertEquals('bin/aarch64-win64', Manifest.Paths.BinDir);
@@ -250,7 +250,7 @@ begin
   AssertEquals('source/rtl', Manifest.Paths.RtlSourceDir);
   AssertEquals('source/packages', Manifest.Paths.PackagesSourceDir);
   AssertEquals(1, Length(Manifest.Paths.CrossCompilers));
-  AssertEquals('x86_64', Manifest.Paths.CrossCompilers[0].TargetCpu);
+  AssertEquals('x86_64', Manifest.Paths.CrossCompilers[0].TargetCpuArch);
   AssertEquals('bin/aarch64-win64/ppcrossx64.exe', Manifest.Paths.CrossCompilers[0].BinaryPath);
 
   ErrMsg := ParseError('[]');
@@ -281,7 +281,7 @@ begin
   Written.GitRef := 'fixes_3_2';
   Written.GitCommit := 'deadbeefcafebabe';
   Written.HostOs := 'linux';
-  Written.HostCpu := 'x86_64';
+  Written.HostCpuArch := 'x86_64';
   Written.HostTriplet := 'x86_64-linux';
   Written.BuiltAtUtc := '2026-12-01T12:00:00Z';
   Written.Paths.BinDir := 'bin/x86_64-linux';
@@ -292,7 +292,7 @@ begin
   Written.Paths.RtlSourceDir := 'source/rtl';
   Written.Paths.PackagesSourceDir := 'source/packages';
   SetLength(Written.Paths.CrossCompilers, 1);
-  Written.Paths.CrossCompilers[0].TargetCpu := 'aarch64';
+  Written.Paths.CrossCompilers[0].TargetCpuArch := 'aarch64';
   Written.Paths.CrossCompilers[0].BinaryPath := 'bin/x86_64-linux/ppcrossa64';
 
   WriteSdkManifest(OutDir, Written);
@@ -306,10 +306,10 @@ begin
   AssertEquals(Written.GitRef, Loaded.GitRef);
   AssertEquals(Written.GitCommit, Loaded.GitCommit);
   AssertEquals(Written.HostOs, Loaded.HostOs);
-  AssertEquals(Written.HostCpu, Loaded.HostCpu);
+  AssertEquals(Written.HostCpuArch, Loaded.HostCpuArch);
   AssertEquals(Written.HostTriplet, Loaded.HostTriplet);
   AssertEquals(1, Length(Loaded.Paths.CrossCompilers));
-  AssertEquals('aarch64', Loaded.Paths.CrossCompilers[0].TargetCpu);
+  AssertEquals('aarch64', Loaded.Paths.CrossCompilers[0].TargetCpuArch);
   AssertEquals('bin/x86_64-linux/ppcrossa64', Loaded.Paths.CrossCompilers[0].BinaryPath);
   AssertEquals(Written.BuiltAtUtc, Loaded.BuiltAtUtc);
   AssertEquals(Written.Paths.BinDir, Loaded.Paths.BinDir);
@@ -435,13 +435,13 @@ begin
   WriteFileTextUtf8(JoinPath(Sdk.InstallPath, 'bin/ppcx64'), 'ppc');
   AssertEquals(JoinPath(Sdk.InstallPath, 'bin/ppcx64'), RequireSdkPpcBinary(Sdk));
 
-  Sdk.Manifest.HostCpu := 'x86_64';
+  Sdk.Manifest.HostCpuArch := 'x86_64';
   SetLength(Sdk.Manifest.Paths.CrossCompilers, 1);
-  Sdk.Manifest.Paths.CrossCompilers[0].TargetCpu := 'aarch64';
+  Sdk.Manifest.Paths.CrossCompilers[0].TargetCpuArch := 'aarch64';
   Sdk.Manifest.Paths.CrossCompilers[0].BinaryPath := 'bin/ppcrossa64';
-  AssertEquals(JoinPath(Sdk.InstallPath, 'bin/ppcx64'), RequireSdkCompilerForTargetCpu(Sdk, 'x86_64'));
+  AssertEquals(JoinPath(Sdk.InstallPath, 'bin/ppcx64'), RequireSdkCompilerForTargetCpuArch(Sdk, 'x86_64'));
   WriteFileTextUtf8(JoinPath(Sdk.InstallPath, 'bin/ppcrossa64'), 'ppcross');
-  AssertEquals(JoinPath(Sdk.InstallPath, 'bin/ppcrossa64'), RequireSdkCompilerForTargetCpu(Sdk, 'aarch64'));
+  AssertEquals(JoinPath(Sdk.InstallPath, 'bin/ppcrossa64'), RequireSdkCompilerForTargetCpuArch(Sdk, 'aarch64'));
 end;
 
 initialization

@@ -25,7 +25,7 @@ function BuildManifestInlayHints(const ManifestPath: string; Doc: TLspDocument;
 implementation
 
 uses
-  nik.types, nik.platform, nik.paths, nik.fs, nik.archive,
+  nik.types, nik.host, nik.platform, nik.paths, nik.fs, nik.archive,
   nik.sdk.manifest, nik.sdk.config, nik.sdk.manager, nik.pkg.types, nik.pkg.lock, nik.pkg.fetch, nik.manifest.types,
   nik.manifest.schema, nik.manifest.kind;
 
@@ -878,16 +878,14 @@ end;
   Dynamic SDK Discovery & Status Helpers (Step 2)
   --------------------------------------------------------------------------- }
 
-function MatchesHostPlatform(const HostOs, HostCpu: string): Boolean;
+function MatchesHostPlatform(const HostOs, HostCpuArch: string): Boolean;
+var
+  Host, Cand: TPlatform;
 begin
-  if not SameText(HostOs, GetHostOs) then
-    Exit(False);
-  if SameText(HostCpu, GetHostCpu) then
-    Exit(True);
-  // Windows ARM64 can transparently run x86_64-win64 SDKs when native ARM64 is absent
-  if SameText(GetHostOs, 'win64') and SameText(GetHostCpu, 'aarch64') and SameText(HostCpu, 'x86_64') then
-    Exit(True);
-  Result := False;
+  Host := GetHostPlatform;
+  Cand := TPlatform.FromParts(HostCpuArch, HostOs);
+  Result := Cand.IsKnown and
+    ((Cand = Host) or ((Host = PlatformAarch64Win64) and (Cand = PlatformX86_64Win64)));
 end;
 
 function ParseVerSortTuple(const AVer: string; out AMaj, AMin, APat: Integer): Boolean;
@@ -969,13 +967,13 @@ begin
       Continue;
     if not MatchesHostPlatform(
          InstalledList[I].Manifest.HostOs,
-         InstalledList[I].Manifest.HostCpu) then
+         InstalledList[I].Manifest.HostCpuArch) then
       Continue;
 
     Idx := FindOrAddSdkVersionCandidate(Result, InstalledList[I].Manifest.FpcVersion);
     // Prefer exact host CPU match over ARM64->x64 fallback
     if (not Result[Idx].HasInstalled) or
-       SameText(InstalledList[I].Manifest.HostCpu, GetHostCpu) then
+       SameText(InstalledList[I].Manifest.HostCpuArch, GetHostCpu) then
     begin
       Result[Idx].HasInstalled := True;
       Result[Idx].Installed := InstalledList[I];
@@ -991,13 +989,13 @@ begin
         Continue;
       if not MatchesHostPlatform(
            RemoteIdx.Sdks[I].HostOs,
-           RemoteIdx.Sdks[I].HostCpu) then
+           RemoteIdx.Sdks[I].HostCpuArch) then
         Continue;
 
       Idx := FindOrAddSdkVersionCandidate(Result, RemoteIdx.Sdks[I].FpcVersion);
       if (not Result[Idx].HasRemote) or
-         (SameText(RemoteIdx.Sdks[I].HostCpu, GetHostCpu) and
-          (not SameText(Result[Idx].Remote.HostCpu, GetHostCpu))) then
+         (SameText(RemoteIdx.Sdks[I].HostCpuArch, GetHostCpu) and
+          (not SameText(Result[Idx].Remote.HostCpuArch, GetHostCpu))) then
       begin
         Result[Idx].HasRemote := True;
         Result[Idx].Remote := RemoteIdx.Sdks[I];

@@ -24,7 +24,7 @@ type
 implementation
 
 uses
-  Zipper, nik.paths, nik.fs, nik.testkit;
+  Zipper, nik.platform, nik.paths, nik.fs, nik.testkit;
 
 procedure TCrossToolsManagerTests.SetUp;
 begin
@@ -56,7 +56,7 @@ begin
   Manifest.ToolsId := 'nikrun-cross-tools-linux-2.45.1-' + HostTriplet;
   Manifest.Version := '2.45.1';
   Manifest.HostOs := Os;
-  Manifest.HostCpu := Cpu;
+  Manifest.HostCpuArch := Cpu;
   Manifest.HostTriplet := HostTriplet;
   Manifest.TargetOs := 'linux';
   SetLength(Manifest.Targets, 2);
@@ -93,10 +93,10 @@ begin
 
   Listed := ListInstalledCrossTools;
   AssertEquals(1, Length(Listed));
-  AssertTrue(TryFindInstalledCrossTools(Listed, 'aarch64-win64', 'linux', 'x86_64-linux', Found));
+  AssertTrue(TryFindInstalledCrossTools(Listed, TPlatform.Create(caAarch64, osWin64), osLinux, TPlatform.Create(caX86_64, osLinux), Found));
   AssertEquals(Inst.Manifest.ToolsId, Found.Manifest.ToolsId);
 
-  Uninst := UninstallCrossTools('linux', 'aarch64-win64');
+  Uninst := UninstallCrossTools(osLinux, TPlatform.Create(caAarch64, osWin64));
   AssertEquals(Inst.Manifest.ToolsId, Uninst.Removed.Manifest.ToolsId);
   AssertEquals(0, Length(ListInstalledCrossTools));
 end;
@@ -129,7 +129,7 @@ begin
 
   ErrMsg := '';
   try
-    ResolveOrInstallCrossToolsForHost('aarch64-win64', 'linux', 'x86_64-linux', False, True, True, AutoInstalled);
+    ResolveOrInstallCrossToolsForHost(TPlatform.Create(caAarch64, osWin64), osLinux, TPlatform.Create(caX86_64, osLinux), False, True, True, AutoInstalled);
   except
     on E: ENikError do
       ErrMsg := E.Message;
@@ -138,7 +138,7 @@ begin
 
   InstallCrossToolsFromZip(ZipPath, '', Default(TRemoteCrossToolsEntry), False, True, True);
   // Windows ARM64 falls back cleanly to x86_64-win64 cross-tools
-  Resolved := ResolveOrInstallCrossToolsForHost('aarch64-win64', 'linux', 'x86_64-linux', False, True, True, AutoInstalled);
+  Resolved := ResolveOrInstallCrossToolsForHost(TPlatform.Create(caAarch64, osWin64), osLinux, TPlatform.Create(caX86_64, osLinux), False, True, True, AutoInstalled);
   AssertFalse(AutoInstalled);
   AssertEquals('nikrun-cross-tools-linux-2.45.1-x86_64-win64', Resolved.Manifest.ToolsId);
 end;

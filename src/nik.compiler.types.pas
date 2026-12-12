@@ -5,7 +5,7 @@ unit nik.compiler.types;
 interface
 
 uses
-  SysUtils, nik.types, nik.compiler.diag;
+  SysUtils, nik.types, nik.platform, nik.compiler.diag;
 
 type
   TCompileArtifactKind = (cakExecutable, cakSharedLibrary, cakCheckOnly);
@@ -25,10 +25,8 @@ type
     CompilerBinary: string;
     CompilerBinDir: string;
     FpcCfgPath: string;
-    HostCpu: string;
-    HostOs: string;
-    TargetCpu: string;
-    TargetOs: string;
+    Host: TPlatform;
+    Target: TPlatform;
     IsCrossBuild: Boolean;
     CrossToolsId: string;
     SysrootPath: string;

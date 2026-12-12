@@ -8,7 +8,7 @@ unit nik.crosstools.manifest;
 interface
 
 uses
-  SysUtils, nik.types;
+  SysUtils, nik.types, nik.platform;
 
 const
   TOOLS_MANIFEST_FILENAME       = 'tools-manifest.json';
@@ -31,7 +31,7 @@ type
     ToolsId: string;
     Version: string;
     HostOs: string;
-    HostCpu: string;
+    HostCpuArch: string;
     HostTriplet: string;
     TargetOs: string;
     Targets: TStringArray;
@@ -70,8 +70,8 @@ function ResolveCrossToolsPaths(const ToolsDir: string;
 function ResolveCrossToolsPaths(const Tools: TInstalledCrossTools): TCrossToolsResolvedPaths; overload;
 
 function FindCrossToolsPrefixForTarget(const Tools: TInstalledCrossTools;
-  const TargetTriplet: string; out Prefix: string): Boolean;
-function SupportsCrossToolsTarget(const Tools: TInstalledCrossTools; const TargetTriplet: string): Boolean;
+  Target: TPlatform; out Prefix: string): Boolean;
+function SupportsCrossToolsTarget(const Tools: TInstalledCrossTools; Target: TPlatform): Boolean;
 function IsCrossToolsHealthy(const Tools: TInstalledCrossTools): Boolean;
 
 implementation
@@ -168,7 +168,7 @@ begin
     Result.ToolsId       := GetJsonStr(Root, 'id');
     Result.Version       := GetJsonStr(Root, 'version');
     Result.HostOs        := LowerCase(Trim(GetJsonStr(HostObj, 'os')));
-    Result.HostCpu       := LowerCase(Trim(GetJsonStr(HostObj, 'cpu')));
+    Result.HostCpuArch       := LowerCase(Trim(GetJsonStr(HostObj, 'cpu')));
     Result.HostTriplet   := LowerCase(Trim(GetJsonStr(HostObj, 'triplet')));
     Result.TargetOs      := LowerCase(Trim(GetJsonStr(Root, 'targetOs')));
     Result.BuiltAtUtc    := GetJsonStr(Root, 'builtAtUtc');
@@ -261,7 +261,7 @@ begin
 
     HostObj := TJSONObject.Create;
     HostObj.Add('os', Manifest.HostOs);
-    HostObj.Add('cpu', Manifest.HostCpu);
+    HostObj.Add('cpu', Manifest.HostCpuArch);
     HostObj.Add('triplet', Manifest.HostTriplet);
     Root.Add('host', HostObj);
 
@@ -331,13 +331,15 @@ begin
 end;
 
 function FindCrossToolsPrefixForTarget(const Tools: TInstalledCrossTools;
-  const TargetTriplet: string; out Prefix: string): Boolean;
+  Target: TPlatform; out Prefix: string): Boolean;
 var
   I: Integer;
 begin
   Prefix := '';
+  if not Target.IsKnown then
+    Exit(False);
   for I := 0 to High(Tools.Manifest.Paths.Prefixes) do
-    if SameText(Tools.Manifest.Paths.Prefixes[I].TargetTriplet, TargetTriplet) then
+    if SameText(Tools.Manifest.Paths.Prefixes[I].TargetTriplet, Target.Triplet) then
     begin
       Prefix := Tools.Manifest.Paths.Prefixes[I].Prefix;
       Exit(True);
@@ -345,15 +347,17 @@ begin
   Result := False;
 end;
 
-function SupportsCrossToolsTarget(const Tools: TInstalledCrossTools; const TargetTriplet: string): Boolean;
+function SupportsCrossToolsTarget(const Tools: TInstalledCrossTools; Target: TPlatform): Boolean;
 var
   Dummy: string;
   I: Integer;
 begin
-  if FindCrossToolsPrefixForTarget(Tools, TargetTriplet, Dummy) then
+  if not Target.IsKnown then
+    Exit(False);
+  if FindCrossToolsPrefixForTarget(Tools, Target, Dummy) then
     Exit(True);
   for I := 0 to High(Tools.Manifest.Targets) do
-    if SameText(Tools.Manifest.Targets[I], TargetTriplet) then
+    if Target.MatchesTriplet(Tools.Manifest.Targets[I]) then
       Exit(True);
   Result := False;
 end;
@@ -368,10 +372,7 @@ begin
   if (Paths.BinDir = '') or (not DirectoryExists(Paths.BinDir)) then
     Exit(False);
 
-  if SameText(Tools.Manifest.HostOs, 'win64') then
-    Ext := '.exe'
-  else
-    Ext := '';
+  Ext := TPlatform.FromParts('', Tools.Manifest.HostOs).ExecutableExt;
 
   if Length(Tools.Manifest.Paths.Prefixes) = 0 then
     Exit(True);

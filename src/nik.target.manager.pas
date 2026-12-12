@@ -7,7 +7,7 @@ unit nik.target.manager;
 interface
 
 uses
-  SysUtils, Classes, nik.types, nik.sdk.manifest, nik.target.manifest;
+  SysUtils, Classes, nik.types, nik.platform, nik.sdk.manifest, nik.target.manifest;
 
 type
   TTargetPackUninstallResult = record
@@ -20,13 +20,13 @@ function ListInstalledTargetPacks: TInstalledTargetPackArray;
 { Finds an installed target pack for FpcVersion + TargetTriplet; when PreferredCommit <> '' only
   an exact commit match is accepted, otherwise the newest installed build is returned. }
 function TryFindInstalledTargetPack(const Installed: TInstalledTargetPackArray;
-  const FpcVersion, TargetTriplet, PreferredCommit: string;
+  const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
   out Found: TInstalledTargetPack): Boolean;
 
 { Index of a matching remote target pack in Index.Targets (exact PreferredCommit first when
-  non-empty, or newest build for FpcVersion + TargetTriplet when ExactCommitOnly is False). }
+  non-empty, or newest build for FpcVersion + Target when ExactCommitOnly is False). }
 function FindRemoteTargetPack(const Index: TSdkIndex;
-  const FpcVersion, TargetTriplet, PreferredCommit: string;
+  const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
   ExactCommitOnly: Boolean = False): Integer;
 
 procedure ValidateRemoteTargetPackEntryForInstall(const Entry: TRemoteTargetPackEntry; SkipVerify: Boolean);
@@ -44,17 +44,17 @@ function InstallRemoteTargetPackEntry(const Entry: TRemoteTargetPackEntry;
 
 { Installs a target pack by version + TargetTriplet (from IndexUrl or default) or from a local
   .zip / directory path. }
-function InstallTargetPack(const Spec, TargetTriplet, IndexUrl: string;
+function InstallTargetPack(const Spec: string; Target: TPlatform; const IndexUrl: string;
   Force, SkipVerify: Boolean; Quiet: Boolean = False): TInstalledTargetPack;
 
-function UninstallTargetPack(const Version, TargetTriplet: string): TTargetPackUninstallResult;
+function UninstallTargetPack(const Version: string; Target: TPlatform): TTargetPackUninstallResult;
 
-{ Resolves the installed Target Units Pack for HostSdk and TargetTriplet, auto-installing it when
+{ Resolves the installed Target Units Pack for HostSdk and Target, auto-installing it when
   missing and AutoInstall is True (and Offline is False). Prefers an exact GitCommit match to HostSdk;
-  if Locked is False and only another commit of the same FpcVersion + TargetTriplet is available,
+  if Locked is False and only another commit of the same FpcVersion + Target is available,
   falls back to it and emits CommitMismatchWarning. }
 function ResolveOrInstallTargetPackForHostSdk(const HostSdk: TInstalledSdk;
-  const TargetTriplet: string; AutoInstall, Offline, Quiet, Locked: Boolean;
+  Target: TPlatform; AutoInstall, Offline, Quiet, Locked: Boolean;
   out AutoInstalled: Boolean; out CommitMismatchWarning: string): TInstalledTargetPack;
 
 implementation
@@ -150,7 +150,7 @@ begin
 end;
 
 function TryFindInstalledTargetPack(const Installed: TInstalledTargetPackArray;
-  const FpcVersion, TargetTriplet, PreferredCommit: string;
+  const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
   out Found: TInstalledTargetPack): Boolean;
 var
   I, BestIdx: Integer;
@@ -158,6 +158,8 @@ var
 begin
   Result := False;
   Found := Default(TInstalledTargetPack);
+  if not Target.IsKnown then
+    Exit(False);
   WantCommit := LowerCase(Trim(PreferredCommit));
   BestIdx := -1;
 
@@ -165,7 +167,7 @@ begin
   begin
     if not SameText(Installed[I].Manifest.FpcVersion, FpcVersion) then
       Continue;
-    if not SameText(Installed[I].Manifest.TargetTriplet, TargetTriplet) then
+    if not Target.MatchesTriplet(Installed[I].Manifest.TargetTriplet) then
       Continue;
     if not IsTargetPackHealthy(Installed[I]) then
       Continue;
@@ -185,20 +187,22 @@ begin
 end;
 
 function FindRemoteTargetPack(const Index: TSdkIndex;
-  const FpcVersion, TargetTriplet, PreferredCommit: string;
+  const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
   ExactCommitOnly: Boolean): Integer;
 var
   I, NewestIdx: Integer;
   WantCommit: string;
 begin
   Result := -1;
+  if not Target.IsKnown then
+    Exit(-1);
   WantCommit := LowerCase(Trim(PreferredCommit));
 
   if WantCommit <> '' then
   begin
     for I := 0 to High(Index.Targets) do
       if SameText(Index.Targets[I].FpcVersion, FpcVersion) and
-         SameText(Index.Targets[I].TargetTriplet, TargetTriplet) and
+         Target.MatchesTriplet(Index.Targets[I].TargetTriplet) and
          SameText(Trim(Index.Targets[I].GitCommit), WantCommit) then
       begin
         if (Result < 0) or
@@ -212,7 +216,7 @@ begin
   NewestIdx := -1;
   for I := 0 to High(Index.Targets) do
     if SameText(Index.Targets[I].FpcVersion, FpcVersion) and
-       SameText(Index.Targets[I].TargetTriplet, TargetTriplet) then
+       Target.MatchesTriplet(Index.Targets[I].TargetTriplet) then
     begin
       if (NewestIdx < 0) or
          (CompareStr(Index.Targets[I].BuiltAtUtc, Index.Targets[NewestIdx].BuiltAtUtc) > 0) then
@@ -535,10 +539,10 @@ begin
   Result := DownloadAndInstallRemoteTargetEntry(Entry, Force, SkipVerify, Quiet);
 end;
 
-function InstallTargetPack(const Spec, TargetTriplet, IndexUrl: string;
+function InstallTargetPack(const Spec: string; Target: TPlatform; const IndexUrl: string;
   Force, SkipVerify, Quiet: Boolean): TInstalledTargetPack;
 var
-  LocalPath, TrimmedVer, EffTriplet: string;
+  LocalPath, TrimmedVer: string;
   Index: TSdkIndex;
   Idx: Integer;
 begin
@@ -561,40 +565,38 @@ begin
       'Invalid Free Pascal version ''%s'' (expected exact version such as ''3.2.2'' or ''3.3.1'').',
       [TrimmedVer]);
 
-  EffTriplet := LowerCase(Trim(TargetTriplet));
-  if EffTriplet = '' then
+  if not Target.IsKnown then
     raise ENikError.Create('Target triplet is required to install a Target Units Pack.');
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex(IndexUrl);
-  Idx := FindRemoteTargetPack(Index, TrimmedVer, EffTriplet, '', False);
+  Idx := FindRemoteTargetPack(Index, TrimmedVer, Target, '', False);
   if Idx < 0 then
     raise ENikError.CreateFmt(
       'No prebuilt Target Units Pack for Free Pascal ''%s'' (%s) found in remote index. Run ''nik sdk list --remote'' to inspect available targets.',
-      [TrimmedVer, EffTriplet]);
+      [TrimmedVer, Target.Triplet]);
 
   Result := InstallRemoteTargetPackEntry(Index.Targets[Idx], Force, SkipVerify, Quiet);
 end;
 
-function UninstallTargetPack(const Version, TargetTriplet: string): TTargetPackUninstallResult;
+function UninstallTargetPack(const Version: string; Target: TPlatform): TTargetPackUninstallResult;
 var
-  TrimmedVer, EffTriplet: string;
+  TrimmedVer: string;
   Installed: TInstalledTargetPackArray;
   I, Count: Integer;
 begin
   TrimmedVer := Trim(Version);
-  EffTriplet := LowerCase(Trim(TargetTriplet));
   if TrimmedVer = '' then
     raise ENikError.Create('Missing Free Pascal version to uninstall target pack.');
-  if EffTriplet = '' then
+  if not Target.IsKnown then
     raise ENikError.Create('Missing target triplet to uninstall target pack.');
 
   Installed := ListInstalledTargetPacks;
-  if not TryFindInstalledTargetPack(Installed, TrimmedVer, EffTriplet, '', Result.Removed) then
+  if not TryFindInstalledTargetPack(Installed, TrimmedVer, Target, '', Result.Removed) then
     raise ENikError.CreateFmt(
       'Installed Target Units Pack ''%s'' for target ''%s'' not found. Run ''nik sdk list'' to inspect installed targets.',
-      [TrimmedVer, EffTriplet]);
+      [TrimmedVer, Target.Triplet]);
 
   DeleteDirectoryRecursive(Result.Removed.InstallPath);
 
@@ -611,11 +613,11 @@ begin
 end;
 
 function ResolveOrInstallTargetPackForHostSdk(const HostSdk: TInstalledSdk;
-  const TargetTriplet: string; AutoInstall, Offline, Quiet, Locked: Boolean;
+  Target: TPlatform; AutoInstall, Offline, Quiet, Locked: Boolean;
   out AutoInstalled: Boolean; out CommitMismatchWarning: string): TInstalledTargetPack;
 var
   Installed: TInstalledTargetPackArray;
-  HostCommit, FpcVer, EffTriplet: string;
+  HostCommit, FpcVer: string;
   Index: TSdkIndex;
   RemoteIdx: Integer;
 begin
@@ -623,18 +625,17 @@ begin
   CommitMismatchWarning := '';
   FpcVer := HostSdk.Manifest.FpcVersion;
   HostCommit := LowerCase(Trim(HostSdk.Manifest.GitCommit));
-  EffTriplet := LowerCase(Trim(TargetTriplet));
 
   Installed := ListInstalledTargetPacks;
 
   // 1. Exact commit match already installed locally
-  if (HostCommit <> '') and TryFindInstalledTargetPack(Installed, FpcVer, EffTriplet, HostCommit, Result) then
+  if (HostCommit <> '') and TryFindInstalledTargetPack(Installed, FpcVer, Target, HostCommit, Result) then
     Exit;
 
   // 2. When offline or auto-install disabled, allow another installed commit of the same FPC version unless --locked
   if (not AutoInstall) or Offline then
   begin
-    if (not Locked) and TryFindInstalledTargetPack(Installed, FpcVer, EffTriplet, '', Result) then
+    if (not Locked) and TryFindInstalledTargetPack(Installed, FpcVer, Target, '', Result) then
     begin
       if (HostCommit <> '') and (not SameText(Trim(Result.Manifest.GitCommit), HostCommit)) then
         CommitMismatchWarning := Format(
@@ -645,22 +646,22 @@ begin
     end;
     raise ENikError.CreateFmt(
       'Required Target Units Pack for Free Pascal %s (%s) is not installed locally. Run ''nik sdk install %s --target %s'' or build without --offline.',
-      [FpcVer, EffTriplet, FpcVer, EffTriplet]);
+      [FpcVer, Target.Triplet, FpcVer, Target.Triplet]);
   end;
 
   // 3. Auto-install from remote index (prefer exact commit match to HostSdk)
   if not Quiet then
     LogInfo(Format('Required Target Units Pack %s (%s) is not installed locally — installing into %s...',
-      [FpcVer, EffTriplet, GetNikrunTargetsDir]));
+      [FpcVer, Target.Triplet, GetNikrunTargetsDir]));
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex('');
-  RemoteIdx := FindRemoteTargetPack(Index, FpcVer, EffTriplet, HostCommit, Locked);
+  RemoteIdx := FindRemoteTargetPack(Index, FpcVer, Target, HostCommit, Locked);
   if RemoteIdx < 0 then
   begin
     // Offline/non-locked local fallback if another commit is already installed locally and remote lacks it
-    if (not Locked) and TryFindInstalledTargetPack(Installed, FpcVer, EffTriplet, '', Result) then
+    if (not Locked) and TryFindInstalledTargetPack(Installed, FpcVer, Target, '', Result) then
     begin
       CommitMismatchWarning := Format(
         'Target pack ''%s'' is at commit %s while Host SDK ''%s'' is at commit %s.',
@@ -670,7 +671,7 @@ begin
     end;
     raise ENikError.CreateFmt(
       'No prebuilt Target Units Pack for Free Pascal %s (%s) found in the SDK index. Run ''nik sdk list --remote'' to inspect available targets.',
-      [FpcVer, EffTriplet]);
+      [FpcVer, Target.Triplet]);
   end;
 
   if (HostCommit <> '') and (not SameText(Trim(Index.Targets[RemoteIdx].GitCommit), HostCommit)) then

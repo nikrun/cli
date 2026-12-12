@@ -34,7 +34,7 @@ begin
     Written.Baseline := 'glibc-2.31';
     Written.Distro := 'debian-11';
     Written.TargetOs := 'linux';
-    Written.TargetCpu := 'aarch64';
+    Written.TargetCpuArch := 'aarch64';
     Written.TargetTriplet := 'aarch64-linux';
     Written.BuiltAtUtc := '2026-12-10T10:05:00Z';
     Written.Paths.SysrootDir := 'sysroot';

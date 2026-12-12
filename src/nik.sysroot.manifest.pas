@@ -26,7 +26,7 @@ type
     Baseline: string;
     Distro: string;
     TargetOs: string;
-    TargetCpu: string;
+    TargetCpuArch: string;
     TargetTriplet: string;
     BuiltAtUtc: string;
     Paths: TTargetSysrootPaths;
@@ -158,7 +158,7 @@ begin
     Result.Baseline      := GetJsonStr(Root, 'baseline');
     Result.Distro        := GetJsonStr(Root, 'distro');
     Result.TargetOs      := LowerCase(Trim(GetJsonStr(TargetObj, 'os')));
-    Result.TargetCpu     := LowerCase(Trim(GetJsonStr(TargetObj, 'cpu')));
+    Result.TargetCpuArch     := LowerCase(Trim(GetJsonStr(TargetObj, 'cpu')));
     Result.TargetTriplet := LowerCase(Trim(GetJsonStr(TargetObj, 'triplet')));
     Result.BuiltAtUtc    := GetJsonStr(Root, 'builtAtUtc');
 
@@ -219,7 +219,7 @@ begin
 
     TargetObj := TJSONObject.Create;
     TargetObj.Add('os', Manifest.TargetOs);
-    TargetObj.Add('cpu', Manifest.TargetCpu);
+    TargetObj.Add('cpu', Manifest.TargetCpuArch);
     TargetObj.Add('triplet', Manifest.TargetTriplet);
     Root.Add('target', TargetObj);
 

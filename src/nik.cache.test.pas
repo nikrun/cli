@@ -32,7 +32,7 @@ type
 implementation
 
 uses
-  nik.types, nik.paths, nik.fs, nik.testkit;
+  nik.types, nik.platform, nik.paths, nik.fs, nik.testkit;
 
 procedure TCacheTests.SetUp;
 begin
@@ -87,7 +87,7 @@ begin
     LspFallbackCacheDir(FProject));
 
   Paths := ResolveCacheSlotPathsForTarget(FProject, 'nikrun-fpc-sdk-3.3.1-abc', 'debug',
-    'x86_64-win64', True, csCliBuild);
+    TPlatform.Create(caX86_64, osWin64), True, csCliBuild);
   BaseSlot := JoinPath(JoinPath(JoinPath(ProjectCacheRoot(FProject), 'nikrun-fpc-sdk-3.3.1-abc'),
     'debug-x86_64-win64'), 'cli-build');
   AssertEquals(BaseSlot, Paths.SlotDir);

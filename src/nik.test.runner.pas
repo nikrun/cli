@@ -51,7 +51,7 @@ procedure WriteRunnerIdsFile(const APath: string; const AIds: TStringArray);
 implementation
 
 uses
-  nik.paths, nik.fs, nik.fpc.catalog;
+  nik.paths, nik.fs, nik.platform, nik.fpc.catalog;
 
 const
   {$I nik.test.reporter.inc}
@@ -159,7 +159,7 @@ end;
 function GenerateTestRunnerResource(const HostSdk: TInstalledSdk; const RunnerDir: string;
   Compile: TWinResCompileProc): Boolean;
 begin
-  Result := IsWindowsTargetOs(HostSdk.Manifest.HostOs);
+  Result := SdkHostPlatform(HostSdk).IsWindows;
   if Result then
     GenerateManifestResource(HostSdk, RunnerDir, RUNNER_RESOURCE_BASE, Compile);
 end;

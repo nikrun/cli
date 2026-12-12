@@ -69,7 +69,7 @@ function ManifestFieldEnumSpecs(const FieldPath: string; AllowReset: Boolean): T
 implementation
 
 uses
-  nik.types, nik.fpc.catalog;
+  nik.types, nik.platform, nik.fpc.catalog;
 
 const
   DocRootKeys: array[0..3] of string = ('schemaVersion', 'program', 'library', 'package');
@@ -97,12 +97,6 @@ const
   WarningsKeys: array[0..3] of string = ('asErrors', 'hints', 'notes', 'suppress');
   DependencyKeys: array[0..9] of string = (
     'path', 'url', 'version', 'rev', 'branch', 'tag', 'subpath', 'sha256', 'unitPaths', 'includePaths');
-  TargetKeys: array[0..13] of string = (
-    'unix', 'windows', 'win64', 'linux', 'darwin', 'macos',
-    'x86_64', 'aarch64',
-    'x86_64-win64', 'aarch64-win64',
-    'x86_64-linux', 'aarch64-linux',
-    'x86_64-darwin', 'aarch64-darwin');
   WindowsKeys: array[0..4] of string = ('icon', 'version', 'info', 'manifest', 'resources');
   WindowsInfoKeys: array[0..7] of string = (
     'company', 'product', 'description', 'copyright', 'comments',
@@ -120,6 +114,25 @@ begin
     Result[I] := Keys[Low(Keys) + I];
 end;
 
+function BuildTargetOverlayKeys: TStringArray;
+var
+  BaseCount, I: Integer;
+begin
+  Result := nil;
+  BaseCount := 8;
+  SetLength(Result, BaseCount + Length(SupportedTargets));
+  Result[0] := OsFamilyUnix;
+  Result[1] := OsAliasWindows;
+  Result[2] := OsName(osWin64);
+  Result[3] := OsName(osLinux);
+  Result[4] := OsName(osDarwin);
+  Result[5] := OsAliasMacOs;
+  Result[6] := CpuArchName(caX86_64);
+  Result[7] := CpuArchName(caAarch64);
+  for I := Low(SupportedTargets) to High(SupportedTargets) do
+    Result[BaseCount + I] := SupportedTargets[I].Platform.Triplet;
+end;
+
 {$push}{$warn 6018 off}
 function ManifestScopeKeys(Scope: TManifestScope): TStringArray;
 begin
@@ -135,7 +148,7 @@ begin
     msBuild:           Result := ToArray(BuildKeys);
     msWarnings:        Result := ToArray(WarningsKeys);
     msDependency:      Result := ToArray(DependencyKeys);
-    msTargets:         Result := ToArray(TargetKeys);
+    msTargets:         Result := BuildTargetOverlayKeys;
     msWindows:         Result := ToArray(WindowsKeys);
     msWindowsInfo:     Result := ToArray(WindowsInfoKeys);
     msWindowsManifest: Result := ToArray(WindowsManifestKeys);
@@ -268,36 +281,30 @@ begin
 end;
 
 function TargetsKeySpecs: TManifestKeySpecArray;
+var
+  I: Integer;
 begin
   Result := nil;
-  AppendKeySpec(Result, MakeKeySpec('windows', mvkMapping, 'target overlay', '', '',
+  AppendKeySpec(Result, MakeKeySpec(OsAliasWindows, mvkMapping, 'target overlay', '', '',
     'Applied when targeting Windows (`win64`).', 'Alias for `win64`; applied automatically for Windows SDK targets.'));
-  AppendKeySpec(Result, MakeKeySpec('linux', mvkMapping, 'target overlay', '', '',
+  AppendKeySpec(Result, MakeKeySpec(OsName(osLinux), mvkMapping, 'target overlay', '', '',
     'Applied when targeting Linux.', 'Applied automatically for `x86_64-linux` and `aarch64-linux` targets.'));
-  AppendKeySpec(Result, MakeKeySpec('darwin', mvkMapping, 'target overlay', '', '',
+  AppendKeySpec(Result, MakeKeySpec(OsName(osDarwin), mvkMapping, 'target overlay', '', '',
     'Applied when targeting macOS (`darwin`).', 'Applied automatically for `x86_64-darwin` and `aarch64-darwin` targets.'));
-  AppendKeySpec(Result, MakeKeySpec('macos', mvkMapping, 'target overlay', '', '',
+  AppendKeySpec(Result, MakeKeySpec(OsAliasMacOs, mvkMapping, 'target overlay', '', '',
     'Applied when targeting macOS (alias for `darwin`).', 'Alias for `darwin`; applied automatically on macOS targets.'));
-  AppendKeySpec(Result, MakeKeySpec('unix', mvkMapping, 'target overlay', '', '',
+  AppendKeySpec(Result, MakeKeySpec(OsFamilyUnix, mvkMapping, 'target overlay', '', '',
     'Applied on all Unix-family targets (`linux` and `darwin`).', 'OS-family overlay applied before specific `linux` or `darwin` target overlays.'));
-  AppendKeySpec(Result, MakeKeySpec('win64', mvkMapping, 'target overlay', '', '',
+  AppendKeySpec(Result, MakeKeySpec(OsName(osWin64), mvkMapping, 'target overlay', '', '',
     'Applied when targeting 64-bit Windows (`win64`).', 'Canonical Free Pascal OS target overlay for Windows.'));
-  AppendKeySpec(Result, MakeKeySpec('x86_64', mvkMapping, 'target overlay', '', '',
+  AppendKeySpec(Result, MakeKeySpec(CpuArchName(caX86_64), mvkMapping, 'target overlay', '', '',
     'Applied on 64-bit x86 (`x86_64`) targets across all OSes.', 'CPU architecture overlay applied after OS overlays and before exact `<cpu>-<os>` triplets.'));
-  AppendKeySpec(Result, MakeKeySpec('aarch64', mvkMapping, 'target overlay', '', '',
+  AppendKeySpec(Result, MakeKeySpec(CpuArchName(caAarch64), mvkMapping, 'target overlay', '', '',
     'Applied on 64-bit ARM (`aarch64`) targets across all OSes.', 'CPU architecture overlay applied after OS overlays and before exact `<cpu>-<os>` triplets.'));
-  AppendKeySpec(Result, MakeKeySpec('x86_64-win64', mvkMapping, 'target overlay', '', '',
-    'Exact target triplet overlay for Windows x64.', 'Most specific target overlay for `x86_64-win64`.'));
-  AppendKeySpec(Result, MakeKeySpec('aarch64-win64', mvkMapping, 'target overlay', '', '',
-    'Exact target triplet overlay for Windows ARM64.', 'Most specific target overlay for `aarch64-win64`.'));
-  AppendKeySpec(Result, MakeKeySpec('x86_64-linux', mvkMapping, 'target overlay', '', '',
-    'Exact target triplet overlay for Linux x64.', 'Most specific target overlay for `x86_64-linux`.'));
-  AppendKeySpec(Result, MakeKeySpec('aarch64-linux', mvkMapping, 'target overlay', '', '',
-    'Exact target triplet overlay for Linux ARM64.', 'Most specific target overlay for `aarch64-linux`.'));
-  AppendKeySpec(Result, MakeKeySpec('x86_64-darwin', mvkMapping, 'target overlay', '', '',
-    'Exact target triplet overlay for macOS Intel.', 'Most specific target overlay for `x86_64-darwin`.'));
-  AppendKeySpec(Result, MakeKeySpec('aarch64-darwin', mvkMapping, 'target overlay', '', '',
-    'Exact target triplet overlay for macOS Apple Silicon.', 'Most specific target overlay for `aarch64-darwin`.'));
+  for I := Low(SupportedTargets) to High(SupportedTargets) do
+    AppendKeySpec(Result, MakeKeySpec(SupportedTargets[I].Platform.Triplet, mvkMapping, 'target overlay', '', '',
+      'Exact target triplet overlay for ' + SupportedTargets[I].DisplayName + '.',
+      'Most specific target overlay for `' + SupportedTargets[I].Platform.Triplet + '`.'));
 end;
 
 function ToolchainKeySpecs: TManifestKeySpecArray;
@@ -306,7 +313,7 @@ begin
   AppendKeySpec(Result, MakeKeySpec('fpc', mvkScalar, 'string (exact version)', '', '',
     'Required exact Free Pascal SDK version (e.g. `3.2.2`, `3.2.4`, `3.3.1`).',
     'Pins the exact Free Pascal compiler & RTL version from `~/.nikrun/sdks/`. Automatically provisioned on `nik build` when missing locally.'));
-  AppendKeySpec(Result, MakeKeySpec('target', mvkScalar, 'string (triplet)', 'native',
+  AppendKeySpec(Result, MakeKeySpec('target', mvkScalar, 'string (triplet)', TargetNative,
     FpcFlagLabel(ffTargetCpu) + ' ' + FpcFlagLabel(ffTargetOs),
     'Target CPU-OS triplet or `native`.',
     'Selects the target platform (`native`, `x86_64-win64`, `aarch64-win64`, `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, `aarch64-darwin`).'));
@@ -627,6 +634,7 @@ end;
 
 function ManifestFieldEnumSpecs(const FieldPath: string; AllowReset: Boolean): TManifestEnumSpecArray;
 var
+  I: Integer;
   Mode: TFpcMode;
   ModeInfo: TFpcModeInfo;
   ModeDetail: string;
@@ -647,25 +655,13 @@ begin
 
   if FieldPath = 'toolchain.target' then
   begin
-    AppendEnumSpec(Result, 'native', 'Host CPU & OS (default)', 'Targets the current host machine architecture and operating system.');
-    AppendEnumSpec(Result, 'x86_64-win64',
-      'Windows x64 (' + FpcFlagValue(ffTargetCpu, 'x86_64') + ' ' + FpcFlagValue(ffTargetOs, 'win64') + ')',
-      '64-bit x86 Windows target.');
-    AppendEnumSpec(Result, 'aarch64-win64',
-      'Windows ARM64 (' + FpcFlagValue(ffTargetCpu, 'aarch64') + ' ' + FpcFlagValue(ffTargetOs, 'win64') + ')',
-      '64-bit ARM Windows target.');
-    AppendEnumSpec(Result, 'x86_64-linux',
-      'Linux x64 (' + FpcFlagValue(ffTargetCpu, 'x86_64') + ' ' + FpcFlagValue(ffTargetOs, 'linux') + ')',
-      '64-bit x86 Linux target.');
-    AppendEnumSpec(Result, 'aarch64-linux',
-      'Linux ARM64 (' + FpcFlagValue(ffTargetCpu, 'aarch64') + ' ' + FpcFlagValue(ffTargetOs, 'linux') + ')',
-      '64-bit ARM Linux target.');
-    AppendEnumSpec(Result, 'x86_64-darwin',
-      'macOS Intel (' + FpcFlagValue(ffTargetCpu, 'x86_64') + ' ' + FpcFlagValue(ffTargetOs, 'darwin') + ')',
-      '64-bit x86 macOS target.');
-    AppendEnumSpec(Result, 'aarch64-darwin',
-      'macOS Apple Silicon (' + FpcFlagValue(ffTargetCpu, 'aarch64') + ' ' + FpcFlagValue(ffTargetOs, 'darwin') + ')',
-      '64-bit ARM macOS target.');
+    AppendEnumSpec(Result, TargetNative, 'Host CPU & OS (default)', 'Targets the current host machine architecture and operating system.');
+    for I := Low(SupportedTargets) to High(SupportedTargets) do
+      AppendEnumSpec(Result, SupportedTargets[I].Platform.Triplet,
+        SupportedTargets[I].DisplayName + ' (' +
+          FpcFlagValue(ffTargetCpu, SupportedTargets[I].Platform.CpuArchName) + ' ' +
+          FpcFlagValue(ffTargetOs, SupportedTargets[I].Platform.OsName) + ')',
+        SupportedTargets[I].Description);
     Exit;
   end;
 

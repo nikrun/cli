@@ -27,7 +27,7 @@ type
     GitRef: string;
     GitCommit: string;
     TargetOs: string;
-    TargetCpu: string;
+    TargetCpuArch: string;
     TargetTriplet: string;
     BuiltAtUtc: string;
     Paths: TTargetPackPaths;
@@ -167,7 +167,7 @@ begin
     Result.GitRef        := GetJsonStr(GitObj, 'ref');
     Result.GitCommit     := GetJsonStr(GitObj, 'commit');
     Result.TargetOs      := GetJsonStr(TargetObj, 'os');
-    Result.TargetCpu     := GetJsonStr(TargetObj, 'cpu');
+    Result.TargetCpuArch     := GetJsonStr(TargetObj, 'cpu');
     Result.TargetTriplet := GetJsonStr(TargetObj, 'triplet');
     Result.BuiltAtUtc    := GetJsonStr(Root, 'builtAtUtc');
 
@@ -230,7 +230,7 @@ begin
 
     TargetObj := TJSONObject.Create;
     TargetObj.Add('os', Manifest.TargetOs);
-    TargetObj.Add('cpu', Manifest.TargetCpu);
+    TargetObj.Add('cpu', Manifest.TargetCpuArch);
     TargetObj.Add('triplet', Manifest.TargetTriplet);
     Root.Add('target', TargetObj);
 

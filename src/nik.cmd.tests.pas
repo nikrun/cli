@@ -207,7 +207,7 @@ function FailedRunText(const Outcome: TTestOutcome; TimeoutSeconds: Integer; Tot
 implementation
 
 uses
-  Classes, StrUtils, nik.term, nik.cli, nik.paths, nik.platform, nik.cross, nik.manifest.io, nik.manifest.kind,
+  Classes, StrUtils, nik.term, nik.cli, nik.paths, nik.host, nik.platform, nik.cross, nik.manifest.io, nik.manifest.kind,
   nik.manifest.resolve, nik.compiler.types, nik.build.pipeline;
 
 procedure AppendStr(var Items: TStringArray; const Value: string);
@@ -544,7 +544,7 @@ begin
   FBuildProjectDir := Prepared.Manifest.ProjectDir;
   WriteStep(Format('Testing %s [%s] (FPC %s, %s)...',
     [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
-     Prepared.HostSdk.Manifest.FpcVersion, Prepared.TargetTriplet]));
+     Prepared.HostSdk.Manifest.FpcVersion, Prepared.Target.Triplet]));
   if Run.Verbose then
   begin
     WriteLn(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
@@ -667,7 +667,7 @@ begin
     Tool.Add('sdkId', Run.BuildRes.HostSdk.Manifest.SdkId);
     Tool.Add('fpcVersion', Run.BuildRes.HostSdk.Manifest.FpcVersion);
     Tool.Add('hostTriplet', Run.BuildRes.HostSdk.Manifest.HostTriplet);
-    Tool.Add('targetTriplet', Run.BuildRes.TargetTriplet);
+    Tool.Add('targetTriplet', Run.BuildRes.Target.Triplet);
     Tool.Add('crossBuild', Run.BuildRes.IsCrossBuild);
     Tool.Add('sdkInstalled', Run.SdkInstalled);
     Root.Add('toolchain', Tool);
@@ -1013,7 +1013,8 @@ end;
 procedure TTestCommand.LoadDiscovery(Context: TCommandContext);
 var
   K: Integer;
-  ManifestFile, HostCpu, HostOs: string;
+  ManifestFile: string;
+  HostPlat: TPlatform;
   Parsed: TParsedManifest;
   BaseManifest: TResolvedManifest;
   Roots: TStringArray;
@@ -1023,9 +1024,9 @@ begin
   State := Output.Run;
   ManifestFile := FindManifestFile(Context.FlagString('manifest'));
   Parsed := LoadManifestFile(ManifestFile);
-  SplitTripletSpec(ResolveEffectiveTargetSpec(Parsed, State.Profile, True), HostCpu, HostOs);
-  State.TestManifest := ResolveManifestConfig(Parsed, State.Profile, HostCpu, HostOs, True, False, False);
-  BaseManifest := ResolveManifestConfig(Parsed, State.Profile, HostCpu, HostOs, False, False, False);
+  HostPlat := ResolvePlatformTriplet(ResolveEffectiveTargetSpec(Parsed, State.Profile, True));
+  State.TestManifest := ResolveManifestConfig(Parsed, State.Profile, HostPlat, True, False, False);
+  BaseManifest := ResolveManifestConfig(Parsed, State.Profile, HostPlat, False, False, False);
 
   Roots := TestDiscoveryRoots(State.TestManifest.ProjectDir, BaseManifest.Entry, State.TestManifest.UnitPaths);
   State.Disc := DiscoverTestUnits(State.TestManifest.ProjectDir, Roots);
@@ -1086,12 +1087,12 @@ begin
   finally
     State.SdkInstalled := SdkInstalled;
   end;
-  if not IsTargetRunnableOnHost(GetHostCpu, GetHostOs, Prepared.TargetCpu, Prepared.TargetOs) then
+  if not GetHostPlatform.CanRun(Prepared.Target) then
   begin
     Prepared.CacheLock := nil;
     raise ENikError.CreateFmt(
       'Cannot run ''nik test'' for target ''%s'' on host ''%s'' (cross-compiled test execution requires a compatible host).',
-      [Prepared.TargetTriplet, GetHostTriplet]);
+      [Prepared.Target.Triplet, GetHostTriplet]);
   end;
   State.CacheLock := Prepared.CacheLock;
   Runner := FBuiltRunner;

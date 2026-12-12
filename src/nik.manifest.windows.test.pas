@@ -5,7 +5,7 @@ unit nik.manifest.windows.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.manifest.types, nik.manifest.io,
+  SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.manifest.types, nik.manifest.io,
   nik.manifest.resolve;
 
 type
@@ -64,14 +64,14 @@ const
 function Resolve(const AText, AProfile, AOs: string): TResolvedManifest;
 begin
   Result := ResolveManifestConfig(ParseManifestText(AText, 'c:\proj\nik.yaml', 'c:\proj'),
-    AProfile, 'x86_64', AOs);
+    AProfile, TPlatform.Create(caX86_64, ParseOs(AOs)));
 end;
 
 procedure ExpectError(const AText, AFragment: string);
 begin
   try
     ResolveManifestConfig(ParseManifestText(AText, 'c:\proj\nik.yaml', 'c:\proj'),
-      'debug', 'x86_64', 'win64', False, False, False);
+      'debug', TPlatform.Create(caX86_64, osWin64), False, False, False);
     TAssert.Fail('Expected ENikError containing "' + AFragment + '"');
   except
     on E: ENikError do
@@ -163,7 +163,7 @@ begin
   AssertEquals('Base Co', Rel.Company);
 
   Arm := ResolveManifestConfig(ParseManifestText(HEAD + TEXT, 'c:\proj\nik.yaml', 'c:\proj'),
-    'debug', 'aarch64', 'win64').Windows;
+    'debug', TPlatform.Create(caAarch64, osWin64)).Windows;
   AssertEquals('arm64', Arm.Comments);
   AssertEquals('Base Co', Arm.Company);
 

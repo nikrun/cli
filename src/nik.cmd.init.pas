@@ -89,6 +89,7 @@ implementation
 uses
   fpjson,
   nik.types,
+  nik.host,
   nik.platform,
   nik.paths,
   nik.fs,
@@ -472,7 +473,7 @@ begin
     Lines.Add('  toolchain:');
     Lines.Add('    fpc: ' + FormatYamlScalar(AFpcVersion));
     if Base.Toolchain.HasTarget and (Trim(Base.Toolchain.Target) <> '') and
-       (not SameText(Base.Toolchain.Target, 'native')) then
+       (not SameText(Base.Toolchain.Target, TargetNative)) then
       Lines.Add('    target: ' + FormatYamlScalar(Base.Toolchain.Target));
 
     Lines.Add('');
@@ -942,7 +943,7 @@ begin
 
   // Self-verify generated nik.yaml against strict manifest schema + resolver before writing
   Validated := ParseManifestText(YamlText, Project.ManifestPath, Project.ProjectDir);
-  ResolveManifestConfig(Validated, 'debug', GetHostCpu, GetHostOs, False,
+  ResolveManifestConfig(Validated, 'debug', GetHostPlatform, False,
     ArtifactKindOf(Project.Kind).ProducesBinary);
 
   // Everything is validated: only now touch the file system.

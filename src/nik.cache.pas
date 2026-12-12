@@ -8,7 +8,7 @@ unit nik.cache;
 interface
 
 uses
-  SysUtils, nik.fs;
+  SysUtils, nik.fs, nik.platform;
 
 const
   EnvCacheMaxAgeDays = 'NIKRUN_CACHE_MAX_AGE_DAYS';
@@ -80,8 +80,8 @@ function TryParseCacheSlotName(const SlotName: string; out Slot: TCacheSlot): Bo
 function ProjectCacheRoot(const ProjectDir: string): string;
 function LspFallbackCacheDir(const ProjectDir: string): string;
 function ResolveCacheSlotPaths(const ProjectDir, SdkId, ProfileName: string; Slot: TCacheSlot): TCacheSlotPaths;
-function ResolveCacheSlotPathsForTarget(const ProjectDir, HostSdkId, ProfileName, TargetTriplet: string;
-  IsCrossBuild: Boolean; Slot: TCacheSlot): TCacheSlotPaths;
+function ResolveCacheSlotPathsForTarget(const ProjectDir, HostSdkId, ProfileName: string;
+  Target: TPlatform; IsCrossBuild: Boolean; Slot: TCacheSlot): TCacheSlotPaths;
 
 function ParseCacheMaxAgeDays(const Raw: string): Integer;
 function ResolveCacheMaxAgeDays: Integer;
@@ -210,13 +210,13 @@ begin
   SetSlotDir(Result, JoinPath(ProfileDir, SlotDirName));
 end;
 
-function ResolveCacheSlotPathsForTarget(const ProjectDir, HostSdkId, ProfileName, TargetTriplet: string;
-  IsCrossBuild: Boolean; Slot: TCacheSlot): TCacheSlotPaths;
+function ResolveCacheSlotPathsForTarget(const ProjectDir, HostSdkId, ProfileName: string;
+  Target: TPlatform; IsCrossBuild: Boolean; Slot: TCacheSlot): TCacheSlotPaths;
 var
   EffProfile: string;
 begin
-  if IsCrossBuild and (Trim(TargetTriplet) <> '') then
-    EffProfile := ProfileName + '-' + LowerCase(Trim(TargetTriplet))
+  if IsCrossBuild and Target.IsKnown then
+    EffProfile := ProfileName + '-' + Target.Triplet
   else
     EffProfile := ProfileName;
   Result := ResolveCacheSlotPaths(ProjectDir, HostSdkId, EffProfile, Slot);

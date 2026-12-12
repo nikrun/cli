@@ -117,7 +117,7 @@ type
 implementation
 
 uses
-  nik.types, nik.term, nik.cli, nik.paths, nik.platform, nik.manifest.types, nik.manifest.kind,
+  nik.types, nik.term, nik.cli, nik.paths, nik.manifest.types, nik.manifest.kind,
   nik.manifest.schema, nik.manifest.jsonschema, nik.manifest.io, nik.manifest.resolve, nik.project, nik.pkg.lock;
 
 function QueryManifestFacts(const ManifestOverride, ProfileName: string): TManifestFacts;
@@ -154,7 +154,7 @@ begin
     '  Manifest : ' + Facts.ManifestPath + LineEnding +
     '  Profile  : ' + Facts.ActiveProfile + ' (available: ' + Profiles + ')' + LineEnding +
     '  FPC      : ' + ValueOr(Facts.FpcVersion, 'not set (toolchain.fpc)') + LineEnding +
-    '  Target   : ' + Facts.TargetTriplet + ' (host ' + Facts.HostTriplet + ')' + LineEnding +
+    '  Target   : ' + Facts.Target.Triplet + ' (host ' + Facts.Host.Triplet + ')' + LineEnding +
     '  Entry    : ' + ValueOr(Facts.EntryPath, 'none') + LineEnding +
     '  SDK      : ' + ValueOr(Facts.SdkId, 'not installed');
 end;

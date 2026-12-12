@@ -121,7 +121,7 @@ implementation
 
 uses
   jsonparser, Pascaline.Cli.Command, Pascaline.Cli.Parser, Pascaline.Cli.App, Pascaline.Core.Render,
-  Pascaline.Style.Theme, nik.types, nik.paths, nik.fs, nik.platform, nik.testkit;
+  Pascaline.Style.Theme, nik.types, nik.paths, nik.fs, nik.host, nik.testkit;
 
 const
   ProgramManifest =
@@ -277,8 +277,8 @@ begin
   AssertEquals('demo', Facts.Name);
   AssertEquals('debug', Facts.ActiveProfile);
   AssertEquals('3.2.2', Facts.FpcVersion);
-  AssertEquals(GetHostTriplet, Facts.TargetTriplet);
-  AssertEquals(GetHostTriplet, Facts.HostTriplet);
+  AssertEquals(GetHostTriplet, Facts.Target.Triplet);
+  AssertEquals(GetHostTriplet, Facts.Host.Triplet);
   AssertEquals('absolute entry', JoinPath(JoinPath(FProject, 'src'), 'app.pas'), Facts.EntryPath);
   AssertTrue('the fake SDK is installed', Facts.SdkInstalled);
   AssertEquals('fake-sdk', Facts.SdkId);
@@ -304,7 +304,7 @@ begin
   Facts := QueryManifestFacts(FProject, 'fpc331');
   AssertEquals('fpc331', Facts.ActiveProfile);
   AssertEquals('the profile overlay', '3.3.1', Facts.FpcVersion);
-  AssertEquals('the host target', GetHostTriplet, Facts.TargetTriplet);
+  AssertEquals('the host target', GetHostTriplet, Facts.Target.Triplet);
   AssertFalse('3.3.1 is not installed', Facts.SdkInstalled);
   AssertEquals('', Facts.SdkId);
 end;
@@ -333,8 +333,8 @@ begin
     '    ' + OtherTriplet + ':' + LineEnding +
     '      entry: src/other.pas' + LineEnding);
   Facts := QueryManifestFacts(FProject, 'debug');
-  AssertEquals('toolchain.target', OtherTriplet, Facts.TargetTriplet);
-  AssertEquals('the host stays', GetHostTriplet, Facts.HostTriplet);
+  AssertEquals('toolchain.target', OtherTriplet, Facts.Target.Triplet);
+  AssertEquals('the host stays', GetHostTriplet, Facts.Host.Triplet);
   AssertFalse('the fake SDK is for the host only', Facts.SdkInstalled);
   AssertEquals('the targets overlay of that target', JoinPath(JoinPath(FProject, 'src'), 'other.pas'),
     Facts.EntryPath);
@@ -359,7 +359,7 @@ begin
   AssertEquals('no entry', '', Facts.EntryPath);
   AssertFalse(Facts.SdkInstalled);
   AssertEquals('', Facts.SdkId);
-  AssertEquals(GetHostTriplet, Facts.TargetTriplet);
+  AssertEquals(GetHostTriplet, Facts.Target.Triplet);
   AssertEquals('built-ins only', 2, Length(Facts.Profiles));
 end;
 

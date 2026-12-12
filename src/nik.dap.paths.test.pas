@@ -28,7 +28,7 @@ implementation
 
 uses
   nikrun.rpc.uri,
-  nik.fs, nik.paths, nik.platform, nik.manifest.types, nik.dap.paths, nik.testkit;
+  nik.fs, nik.paths, nik.host, nik.manifest.types, nik.dap.paths, nik.testkit;
 
 procedure TDapPathResolverTests.SetUp;
 begin

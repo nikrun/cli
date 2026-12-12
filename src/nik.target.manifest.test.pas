@@ -51,7 +51,7 @@ begin
   Written.GitRef := 'main';
   Written.GitCommit := 'ac8b687c27ed674674383f2dc640b3241f864d59';
   Written.TargetOs := 'win64';
-  Written.TargetCpu := 'x86_64';
+  Written.TargetCpuArch := 'x86_64';
   Written.TargetTriplet := 'x86_64-win64';
   Written.BuiltAtUtc := '2026-12-09T11:39:20Z';
   Written.Paths.UnitsDir := 'units/x86_64-win64';

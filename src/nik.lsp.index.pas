@@ -192,7 +192,7 @@ uses
   CodeToolManager, CodeToolsConfig, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, FindDeclarationTool, IdentCompletionTool,
   DefineTemplates, BasicCodeTools, LinkScanner, SourceChanger, ExprEval, SourceLog,
-  nik.types, nik.paths, nik.fs, nik.cache, nik.sdk.manifest, nik.sdk.manager, nik.fpc.catalog,
+  nik.types, nik.platform, nik.paths, nik.fs, nik.cache, nik.sdk.manifest, nik.sdk.manager, nik.fpc.catalog,
   nik.lsp.directives;
 
 const
@@ -2412,7 +2412,7 @@ var
   FallbackSdk: TInstalledSdk;
   FallbackPaths: TSdkResolvedPaths;
   HasSdk: Boolean;
-  CompilerBin, FpcSrcRoot, TargetOs, TargetCpu, ProjDir, CacheDir: string;
+  CompilerBin, FpcSrcRoot, TargetOs, TargetCpuArch, ProjDir, CacheDir: string;
   ConfigXmlPath, TestUnitPath, FpcOpts: string;
   ScopeDirs, EffUnitPaths, EffIncPaths, CtOpts: TStringArray;
   I: Integer;
@@ -2434,7 +2434,7 @@ begin
   CompilerBin := '';
   FpcSrcRoot := '';
   TargetOs := '';
-  TargetCpu := '';
+  TargetCpuArch := '';
   ProjDir := '';
   CacheDir := '';
   FpcOpts := '';
@@ -2446,12 +2446,12 @@ begin
   begin
     CompilerBin := AContext.CompileSpec.CompilerBinary;
     FpcSrcRoot  := ResolveSdkPaths(AContext.HostSdk).SourceRoot;
-    TargetOs    := AContext.TargetOs;
+    TargetOs    := AContext.Target.OsName;
     if TargetOs = '' then
       TargetOs := AContext.HostSdk.Manifest.HostOs;
-    TargetCpu   := AContext.TargetCpu;
-    if TargetCpu = '' then
-      TargetCpu := AContext.HostSdk.Manifest.HostCpu;
+    TargetCpuArch   := AContext.Target.CpuArchName;
+    if TargetCpuArch = '' then
+      TargetCpuArch := AContext.HostSdk.Manifest.HostCpuArch;
     ProjDir     := AContext.ProjectDir;
     CacheDir    := AContext.CacheSlot.CodeToolsDir;
     if CacheDir = '' then
@@ -2496,7 +2496,7 @@ begin
           CompilerBin := FallbackPaths.PpcBinary;
           FpcSrcRoot := FallbackPaths.SourceRoot;
           TargetOs   := FallbackSdk.Manifest.HostOs;
-          TargetCpu  := FallbackSdk.Manifest.HostCpu;
+          TargetCpuArch  := FallbackSdk.Manifest.HostCpuArch;
           HasSdk     := True;
           Break;
         end;
@@ -2536,7 +2536,7 @@ begin
       if (FpcSrcRoot <> '') and DirectoryExists(FpcSrcRoot) then
         Opts.FPCSrcDir     := FpcSrcRoot;
       Opts.TargetOS        := TargetOs;
-      Opts.TargetProcessor := TargetCpu;
+      Opts.TargetProcessor := TargetCpuArch;
       if ProjDir <> '' then
         Opts.ProjectDir    := ProjDir;
       Opts.FPCOptions      := FpcOpts;

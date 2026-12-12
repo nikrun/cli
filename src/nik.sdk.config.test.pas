@@ -179,7 +179,7 @@ begin
   Manifest.SdkId := 'good-id';
   Manifest.FpcVersion := '3.2.2';
   Manifest.HostOs := 'win64';
-  Manifest.HostCpu := 'x86_64';
+  Manifest.HostCpuArch := 'x86_64';
   Manifest.HostTriplet := 'x86_64-win64';
   Manifest.Paths.BinDir := 'bin/x86_64-win64';
   Manifest.Paths.FpcBinary := 'bin/x86_64-win64/fpc.exe';
@@ -209,7 +209,7 @@ begin
   Manifest.SdkId := 'good-id';
   Manifest.FpcVersion := '3.2.2';
   Manifest.HostOs := 'win64';
-  Manifest.HostCpu := 'x86_64';
+  Manifest.HostCpuArch := 'x86_64';
   Manifest.HostTriplet := 'x86_64-win64';
   Manifest.Paths.BinDir := 'bin/x86_64-win64';
   Manifest.Paths.FpcBinary := 'bin/x86_64-win64/fpc.exe';

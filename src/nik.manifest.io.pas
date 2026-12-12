@@ -17,7 +17,7 @@ function ParseTemplateText(const AText, ATemplatePath: string): TParsedTemplate;
 implementation
 
 uses
-  nik.types, nik.paths, nik.fs, nik.yaml, nik.sdk.config, nik.pkg.semver, nik.pkg.spec,
+  nik.types, nik.paths, nik.fs, nik.yaml, nik.platform, nik.sdk.config, nik.pkg.semver, nik.pkg.spec,
   nik.manifest.schema, nik.manifest.kind, nik.fpc.catalog;
 
 type
@@ -327,43 +327,17 @@ end;
 
 function NormalizeToolchainTarget(const ARaw: string; ALine: Integer;
   const AFieldName, AManifestPath: string): string;
-var
-  Lower: string;
 begin
-  Lower := LowerCase(Trim(ARaw));
-  if (Lower = '') or (Lower = 'native') then
-    Exit('native');
-  if Lower = 'x86_64-windows' then
-    Exit('x86_64-win64');
-  if Lower = 'aarch64-windows' then
-    Exit('aarch64-win64');
-  if Lower = 'x86_64-macos' then
-    Exit('x86_64-darwin');
-  if Lower = 'aarch64-macos' then
-    Exit('aarch64-darwin');
-
-  if (Lower = 'x86_64-win64') or (Lower = 'aarch64-win64') or
-     (Lower = 'x86_64-linux') or (Lower = 'aarch64-linux') or
-     (Lower = 'x86_64-darwin') or (Lower = 'aarch64-darwin') then
-    Result := Lower
-  else
+  if not TryNormalizeTargetTriplet(ARaw, Result) then
     RaiseManifestError(AManifestPath, ALine,
-      Format('Invalid %s ''%s'' (expected native, x86_64-win64, aarch64-win64, x86_64-linux, aarch64-linux, x86_64-darwin, or aarch64-darwin).',
-        [AFieldName, ARaw]));
+      Format('Invalid %s ''%s'' (expected %s).',
+        [AFieldName, ARaw, FormatSupportedTargetsList(True)]));
 end;
 
 // Lower case with the triplet aliases of 'toolchain.target' (x86_64-windows, aarch64-macos, ...) resolved.
 function CanonicalTargetSelector(const Selector: string): string;
 begin
-  Result := LowerCase(Trim(Selector));
-  if Result = 'x86_64-windows' then
-    Result := 'x86_64-win64'
-  else if Result = 'aarch64-windows' then
-    Result := 'aarch64-win64'
-  else if Result = 'x86_64-macos' then
-    Result := 'x86_64-darwin'
-  else if Result = 'aarch64-macos' then
-    Result := 'aarch64-darwin';
+  Result := ResolveTargetTripletAlias(Selector);
 end;
 
 procedure ValidateTargetSelector(const ASelector: string; ALine: Integer;

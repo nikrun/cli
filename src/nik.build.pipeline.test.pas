@@ -32,7 +32,7 @@ type
 implementation
 
 uses
-  fpjson, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.types, nik.cli, nik.cmd,
+  fpjson, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.types, nik.platform, nik.cli, nik.cmd,
   nik.compiler.diag, nik.project, nik.build.pipeline, nik.testkit;
 
 type
@@ -285,7 +285,7 @@ begin
     Probe.Res.HostSdk.Manifest.SdkId := 'sdk-1';
     Probe.Res.HostSdk.Manifest.FpcVersion := '3.3.1';
     Probe.Res.HostSdk.Manifest.HostTriplet := 'aarch64-win64';
-    Probe.Res.TargetTriplet := 'x86_64-win64';
+    Probe.Res.Target := TPlatform.Create(caX86_64, osWin64);
     Probe.Res.IsCrossBuild := True;
     Probe.Res.HasTargetPack := True;
     Probe.Res.TargetPack.Manifest.TargetPackId := 'target-pack-1';

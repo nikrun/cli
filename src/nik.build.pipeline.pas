@@ -95,7 +95,7 @@ function FormatCompilerStatus(const Event: TCompilerEvent; const ProjectDir: str
 implementation
 
 uses
-  nik.term, nik.cli, nik.paths, nik.cache, nik.log, nik.platform, nik.cross, nik.manifest.types, nik.manifest.kind,
+  nik.term, nik.cli, nik.paths, nik.cache, nik.log, nik.host, nik.platform, nik.cross, nik.manifest.types, nik.manifest.kind,
   nik.compiler.types, nik.source, nik.pkg.types, nik.pkg.lock;
 
 { Arg as it is typed in the shell of the platform, so the shown command line can be copied: on Windows quoted
@@ -370,11 +370,11 @@ begin
     WriteStep(Format('Building %s [%s] (FPC %s, %s -> %s)...',
       [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
        Prepared.HostSdk.Manifest.FpcVersion, Prepared.HostSdk.Manifest.HostTriplet,
-       Prepared.TargetTriplet]))
+       Prepared.Target.Triplet]))
   else
     WriteStep(Format('Building %s [%s] (FPC %s, %s)...',
       [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
-       Prepared.HostSdk.Manifest.FpcVersion, Prepared.TargetTriplet]));
+       Prepared.HostSdk.Manifest.FpcVersion, Prepared.Target.Triplet]));
   if FVerbose then
   begin
     WriteLn(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
@@ -503,7 +503,7 @@ begin
     ToolObj.Add('sdkId', Res.HostSdk.Manifest.SdkId);
     ToolObj.Add('fpcVersion', Res.HostSdk.Manifest.FpcVersion);
     ToolObj.Add('hostTriplet', Res.HostSdk.Manifest.HostTriplet);
-    ToolObj.Add('targetTriplet', Res.TargetTriplet);
+    ToolObj.Add('targetTriplet', Res.Target.Triplet);
     ToolObj.Add('crossBuild', Res.IsCrossBuild);
     if Res.HasTargetPack then
       ToolObj.Add('targetPackId', Res.TargetPack.Manifest.TargetPackId)
@@ -629,7 +629,8 @@ var
   Res: TProjectCompileResult;
   SrcOpts: TSourceOptions;
   Resolved: TResolvedSource;
-  NormTarget, SingleOutDir: string;
+  SingleOutDir: string;
+  ReqTarget: TPlatform;
 begin
   Output := Reporter as TBuildReporter;
   SrcOpts := Default(TSourceOptions);
@@ -673,9 +674,9 @@ begin
         SingleOutDir := JoinPath(JoinPath(GetCurrentDir, '.nik'), 'bin');
         if Trim(TargetOpts.TargetOverride) <> '' then
         begin
-          NormTarget := RequireValidTargetTriplet(TargetOpts.TargetOverride);
-          if (NormTarget <> 'native') and (not SameText(NormTarget, GetHostTriplet)) then
-            SingleOutDir := JoinPath(SingleOutDir, NormTarget);
+          ReqTarget := ResolvePlatformTriplet(RequireValidTargetTriplet(TargetOpts.TargetOverride));
+          if ReqTarget <> GetHostPlatform then
+            SingleOutDir := JoinPath(SingleOutDir, ReqTarget.Triplet);
         end;
         TargetOpts.OutputOverride := JoinPath(SingleOutDir, Resolved.DefaultOutputName);
       end;
@@ -689,12 +690,12 @@ begin
     RequireDependencyTrust(SrcOpts, Resolved.RepoUrl, Resolved.TreeIntegrity,
       DependencyStates(Prepared.Packages.Packages));
   if Opts.ForRun and
-     (not IsTargetRunnableOnHost(GetHostCpu, GetHostOs, Prepared.TargetCpu, Prepared.TargetOs)) then
+     (not GetHostPlatform.CanRun(Prepared.Target)) then
   begin
     Prepared.CacheLock := nil;
     raise ENikError.CreateFmt(
       'Cannot run a ''%s'' binary on host ''%s''. Use ''nik build --target %s'' to cross-compile without running.',
-      [Prepared.TargetTriplet, GetHostTriplet, Prepared.TargetTriplet]);
+      [Prepared.Target.Triplet, GetHostTriplet, Prepared.Target.Triplet]);
   end;
 
   Output.Starting(Prepared);

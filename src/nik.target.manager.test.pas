@@ -29,7 +29,7 @@ type
 implementation
 
 uses
-  Zipper, nik.paths, nik.fs, nik.testkit;
+  Zipper, nik.platform, nik.paths, nik.fs, nik.testkit;
 
 procedure TTargetManagerTests.SetUp;
 begin
@@ -61,7 +61,7 @@ begin
   Manifest.TargetPackId := PackId;
   Manifest.FpcVersion := FpcVer;
   Manifest.GitCommit := Commit;
-  Manifest.TargetCpu := Copy(Triplet, 1, DashPos - 1);
+  Manifest.TargetCpuArch := Copy(Triplet, 1, DashPos - 1);
   Manifest.TargetOs := Copy(Triplet, DashPos + 1, MaxInt);
   Manifest.TargetTriplet := Triplet;
   Manifest.BuiltAtUtc := BuiltAt;
@@ -81,7 +81,7 @@ begin
   Result.Manifest.SdkId := SdkId;
   Result.Manifest.FpcVersion := FpcVer;
   Result.Manifest.GitCommit := Commit;
-  Result.Manifest.HostCpu := Copy(HostTriplet, 1, DashPos - 1);
+  Result.Manifest.HostCpuArch := Copy(HostTriplet, 1, DashPos - 1);
   Result.Manifest.HostOs := Copy(HostTriplet, DashPos + 1, MaxInt);
   Result.Manifest.HostTriplet := HostTriplet;
 end;
@@ -101,12 +101,12 @@ begin
 
   Installed := ListInstalledTargetPacks;
   AssertEquals(1, Length(Installed));
-  AssertTrue(TryFindInstalledTargetPack(Installed, '3.3.1', 'x86_64-win64',
+  AssertTrue(TryFindInstalledTargetPack(Installed, '3.3.1', TPlatform.Create(caX86_64, osWin64),
     'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', Found));
-  AssertFalse(TryFindInstalledTargetPack(Installed, '3.3.1', 'x86_64-win64',
+  AssertFalse(TryFindInstalledTargetPack(Installed, '3.3.1', TPlatform.Create(caX86_64, osWin64),
     'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', Found));
 
-  Uninst := UninstallTargetPack('3.3.1', 'x86_64-win64');
+  Uninst := UninstallTargetPack('3.3.1', TPlatform.Create(caX86_64, osWin64));
   AssertEquals('nikrun-fpc-target-3.3.1-aaaaaaaa-x86_64-win64', Uninst.Removed.Manifest.TargetPackId);
   AssertEquals(0, Length(Uninst.Remaining));
   AssertEquals(0, Length(ListInstalledTargetPacks));
@@ -128,7 +128,7 @@ begin
     '2222222222222222222222222222222222222222', 'aarch64-win64');
 
   // Offline + unlocked falls back to installed pack with mismatch warning
-  Resolved := ResolveOrInstallTargetPackForHostSdk(HostSdk, 'x86_64-win64',
+  Resolved := ResolveOrInstallTargetPackForHostSdk(HostSdk, TPlatform.Create(caX86_64, osWin64),
     False, True, True, False, AutoInstalled, Warn);
   AssertFalse(AutoInstalled);
   AssertEquals('nikrun-fpc-target-3.3.1-11111111-x86_64-win64', Resolved.Manifest.TargetPackId);
@@ -137,7 +137,7 @@ begin
   // Offline + locked refuses commit mismatch
   ErrMsg := '';
   try
-    ResolveOrInstallTargetPackForHostSdk(HostSdk, 'x86_64-win64',
+    ResolveOrInstallTargetPackForHostSdk(HostSdk, TPlatform.Create(caX86_64, osWin64),
       False, True, True, True, AutoInstalled, Warn);
   except
     on E: ENikError do
@@ -151,7 +151,7 @@ begin
     '3.3.1', '2222222222222222222222222222222222222222', 'x86_64-win64', '2026-12-09T10:00:00Z');
   InstallTargetPackFromDirectory(SrcMatch, False, True);
 
-  Resolved := ResolveOrInstallTargetPackForHostSdk(HostSdk, 'x86_64-win64',
+  Resolved := ResolveOrInstallTargetPackForHostSdk(HostSdk, TPlatform.Create(caX86_64, osWin64),
     False, True, True, True, AutoInstalled, Warn);
   AssertEquals('nikrun-fpc-target-3.3.1-22222222-x86_64-win64', Resolved.Manifest.TargetPackId);
   AssertEquals('', Warn);

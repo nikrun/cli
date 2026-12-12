@@ -7,7 +7,7 @@ unit nik.project.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.sdk.manifest, nik.fs, nik.manifest.types, nik.project;
+  SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.sdk.manifest, nik.fs, nik.manifest.types, nik.project;
 
 type
   TUnitCacheLockTests = class(TTestCase)
@@ -74,7 +74,7 @@ type
 implementation
 
 uses
-  nik.platform, nik.paths, nik.manifest.io, nik.compiler.types, nik.pkg.types, nik.target.manifest,
+  nik.host, nik.paths, nik.manifest.io, nik.compiler.types, nik.pkg.types, nik.target.manifest,
   nik.crosstools.manifest, nik.sysroot.manifest, nik.sdk.config, nik.testkit;
 
 procedure TSdkFpcCfgTests.SetUp;
@@ -100,7 +100,7 @@ begin
   Manifest.SdkId := 'moved-sdk';
   Manifest.FpcVersion := '3.3.1';
   Manifest.HostOs := 'win64';
-  Manifest.HostCpu := 'x86_64';
+  Manifest.HostCpuArch := 'x86_64';
   Manifest.HostTriplet := 'x86_64-win64';
   Manifest.Paths.BinDir := 'bin/x86_64-win64';
   Manifest.Paths.FpcBinary := 'bin/x86_64-win64/fpc.exe';
@@ -278,7 +278,7 @@ begin
   SdkManifest.FpcVersion := '3.3.1';
   SdkManifest.GitCommit := StringOfChar('a', 40);
   SdkManifest.HostOs := GetHostOs;
-  SdkManifest.HostCpu := GetHostCpu;
+  SdkManifest.HostCpuArch := GetHostCpu;
   SdkManifest.HostTriplet := GetHostTriplet;
   SdkManifest.Paths.BinDir := 'bin';
   {$IFDEF WINDOWS}
@@ -292,7 +292,7 @@ begin
   {$ENDIF}
   SdkManifest.Paths.UnitsDir := 'units/' + GetHostTriplet;
   SetLength(SdkManifest.Paths.CrossCompilers, 1);
-  SdkManifest.Paths.CrossCompilers[0].TargetCpu := OtherCpu;
+  SdkManifest.Paths.CrossCompilers[0].TargetCpuArch := OtherCpu;
   SdkManifest.Paths.CrossCompilers[0].BinaryPath := CrossBinRel;
   WriteSdkManifest(CrossSdkDir, SdkManifest);
   WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.FpcBinary)), 'fpc');
@@ -317,17 +317,17 @@ begin
   if SameText(GetHostOs, 'darwin') then
   begin
     PackManifest.TargetOs := 'darwin';
-    PackManifest.TargetCpu := OtherCpu;
+    PackManifest.TargetCpuArch := OtherCpu;
   end
   else if SameText(GetHostOs, 'win64') then
   begin
     PackManifest.TargetOs := 'win64';
-    PackManifest.TargetCpu := OtherCpu;
+    PackManifest.TargetCpuArch := OtherCpu;
   end
   else
   begin
     PackManifest.TargetOs := 'win64';
-    PackManifest.TargetCpu := 'x86_64';
+    PackManifest.TargetCpuArch := 'x86_64';
   end;
   PackManifest.TargetTriplet := TargetTrip;
   PackManifest.Paths.UnitsDir := 'units/' + TargetTrip;
@@ -360,7 +360,7 @@ begin
   Prepared := PrepareProjectTarget(Opts, AutoInstalled);
   try
     AssertTrue('marked as cross build', Prepared.IsCrossBuild);
-    AssertEquals(TargetTrip, Prepared.TargetTriplet);
+    AssertEquals(TargetTrip, Prepared.Target.Triplet);
     AssertTrue('has target pack', Prepared.HasTargetPack);
     AssertEquals(PackManifest.TargetPackId, Prepared.TargetPack.Manifest.TargetPackId);
     AssertTrue('default cross output includes target triplet: ' + Prepared.Compile.Spec.OutputBinaryPath,
@@ -407,23 +407,23 @@ begin
   SdkManifest.FpcVersion := '3.3.1';
   SdkManifest.GitCommit := StringOfChar('b', 40);
   SdkManifest.HostOs := 'win64';
-  SdkManifest.HostCpu := 'aarch64';
+  SdkManifest.HostCpuArch := 'aarch64';
   SdkManifest.HostTriplet := 'aarch64-win64';
   SdkManifest.Paths.BinDir := 'bin';
   SdkManifest.Paths.FpcBinary := 'bin/fpc.exe';
   SdkManifest.Paths.PpcBinary := 'bin/ppca64.exe';
   SdkManifest.Paths.UnitsDir := 'units/aarch64-win64';
   SetLength(SdkManifest.Paths.CrossCompilers, 1);
-  SdkManifest.Paths.CrossCompilers[0].TargetCpu := 'x86_64';
+  SdkManifest.Paths.CrossCompilers[0].TargetCpuArch := 'x86_64';
   SdkManifest.Paths.CrossCompilers[0].BinaryPath := 'bin/ppcrossx64.exe';
   if not SameText(GetHostTriplet, 'aarch64-win64') then
   begin
     SdkManifest.HostOs := GetHostOs;
-    SdkManifest.HostCpu := GetHostCpu;
+    SdkManifest.HostCpuArch := GetHostCpu;
     SdkManifest.HostTriplet := GetHostTriplet;
     if SameText(GetHostCpu, 'x86_64') then
     begin
-      SdkManifest.Paths.CrossCompilers[0].TargetCpu := 'aarch64';
+      SdkManifest.Paths.CrossCompilers[0].TargetCpuArch := 'aarch64';
       SdkManifest.Paths.CrossCompilers[0].BinaryPath := 'bin/ppcrossa64';
     end;
   end;
@@ -440,7 +440,7 @@ begin
   PackManifest.FpcVersion := '3.3.1';
   PackManifest.GitCommit := StringOfChar('b', 40);
   PackManifest.TargetOs := 'linux';
-  PackManifest.TargetCpu := 'aarch64';
+  PackManifest.TargetCpuArch := 'aarch64';
   PackManifest.TargetTriplet := 'aarch64-linux';
   PackManifest.Paths.UnitsDir := 'units/aarch64-linux';
   WriteTargetPackManifest(TargetPackDir, PackManifest);
@@ -451,7 +451,7 @@ begin
   ToolsManifest.SchemaVersion := TOOLS_MANIFEST_SCHEMA_VERSION;
   ToolsManifest.ToolsId := 'nikrun-cross-tools-linux-2.45.1-' + SdkManifest.HostTriplet;
   ToolsManifest.HostOs := SdkManifest.HostOs;
-  ToolsManifest.HostCpu := SdkManifest.HostCpu;
+  ToolsManifest.HostCpuArch := SdkManifest.HostCpuArch;
   ToolsManifest.HostTriplet := SdkManifest.HostTriplet;
   ToolsManifest.TargetOs := 'linux';
   ToolsManifest.Version := '2.45.1';
@@ -478,7 +478,7 @@ begin
   SysrootManifest.Baseline := 'glibc-2.31';
   SysrootManifest.Distro := 'debian-11';
   SysrootManifest.TargetOs := 'linux';
-  SysrootManifest.TargetCpu := 'aarch64';
+  SysrootManifest.TargetCpuArch := 'aarch64';
   SysrootManifest.TargetTriplet := 'aarch64-linux';
   SysrootManifest.Paths.DynamicLinker := '/lib/ld-linux-aarch64.so.1';
   SysrootManifest.Paths.SysrootDir := 'sysroot';
@@ -538,7 +538,7 @@ procedure TOutputPathTests.TestOutputPathExtensions;
 var
   Dir: string;
 
-  function OutName(const Raw, Os: string; Kind: TCompileArtifactKind): string;
+  function OutName(const Raw: string; Os: TOs; Kind: TCompileArtifactKind): string;
   begin
     Result := ExtractFileName(ResolveOutputBinaryPath(Dir, Raw, Os, Kind));
   end;
@@ -546,20 +546,20 @@ var
 begin
   Dir := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'nik-unit-project';
 
-  AssertEquals('plain executable name gets .exe on Windows', 'app.exe', OutName('bin/app', 'win64', cakExecutable));
-  AssertEquals('an explicit .exe stays', 'app.exe', OutName('bin/app.exe', 'win64', cakExecutable));
-  AssertEquals('a dot inside the name is not an extension (executable)', 'Acme.Tools.exe', OutName('bin/Acme.Tools', 'win64', cakExecutable));
-  AssertEquals('executables on Linux keep their name', 'Acme.Tools', OutName('bin/Acme.Tools', 'linux', cakExecutable));
-  AssertEquals('a known artifact extension stays', 'tool.bin', OutName('bin/tool.bin', 'linux', cakExecutable));
+  AssertEquals('plain executable name gets .exe on Windows', 'app.exe', OutName('bin/app', osWin64, cakExecutable));
+  AssertEquals('an explicit .exe stays', 'app.exe', OutName('bin/app.exe', osWin64, cakExecutable));
+  AssertEquals('a dot inside the name is not an extension (executable)', 'Acme.Tools.exe', OutName('bin/Acme.Tools', osWin64, cakExecutable));
+  AssertEquals('executables on Linux keep their name', 'Acme.Tools', OutName('bin/Acme.Tools', osLinux, cakExecutable));
+  AssertEquals('a known artifact extension stays', 'tool.bin', OutName('bin/tool.bin', osLinux, cakExecutable));
 
-  AssertEquals('library on Windows', 'foo.dll', OutName('bin/foo', 'win64', cakSharedLibrary));
-  AssertEquals('a dot inside a library name is not an extension', 'foo.bar.dll', OutName('bin/foo.bar', 'win64', cakSharedLibrary));
-  AssertEquals('library on Linux gets prefix and suffix', 'libfoo.so', OutName('bin/foo', 'linux', cakSharedLibrary));
-  AssertEquals('dotted library name on Linux', 'libfoo.bar.so', OutName('bin/foo.bar', 'linux', cakSharedLibrary));
-  AssertEquals('an explicit .so stays', 'libfoo.so', OutName('bin/libfoo.so', 'linux', cakSharedLibrary));
-  AssertEquals('library on macOS', 'libfoo.dylib', OutName('bin/foo', 'darwin', cakSharedLibrary));
+  AssertEquals('library on Windows', 'foo.dll', OutName('bin/foo', osWin64, cakSharedLibrary));
+  AssertEquals('a dot inside a library name is not an extension', 'foo.bar.dll', OutName('bin/foo.bar', osWin64, cakSharedLibrary));
+  AssertEquals('library on Linux gets prefix and suffix', 'libfoo.so', OutName('bin/foo', osLinux, cakSharedLibrary));
+  AssertEquals('dotted library name on Linux', 'libfoo.bar.so', OutName('bin/foo.bar', osLinux, cakSharedLibrary));
+  AssertEquals('an explicit .so stays', 'libfoo.so', OutName('bin/libfoo.so', osLinux, cakSharedLibrary));
+  AssertEquals('library on macOS', 'libfoo.dylib', OutName('bin/foo', osDarwin, cakSharedLibrary));
 
-  AssertEquals('check-only without output has no file', '', ResolveOutputBinaryPath(Dir, '', 'win64', cakCheckOnly));
+  AssertEquals('check-only without output has no file', '', ResolveOutputBinaryPath(Dir, '', osWin64, cakCheckOnly));
 end;
 
 procedure TSdkPinResolveTests.SetUp;

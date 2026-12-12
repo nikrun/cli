@@ -31,7 +31,7 @@ type
     GitRef: string;
     GitCommit: string;
     HostOs: string;
-    HostCpu: string;
+    HostCpuArch: string;
     HostTriplet: string;
     CrossCpus: TStringArray;
     BuiltAtUtc: string;
@@ -49,7 +49,7 @@ type
     GitRef: string;
     GitCommit: string;
     TargetOs: string;
-    TargetCpu: string;
+    TargetCpuArch: string;
     TargetTriplet: string;
     BuiltAtUtc: string;
     FileName: string;
@@ -63,7 +63,7 @@ type
     ToolsId: string;
     Version: string;
     HostOs: string;
-    HostCpu: string;
+    HostCpuArch: string;
     HostTriplet: string;
     TargetOs: string;
     Targets: TStringArray;
@@ -80,7 +80,7 @@ type
     Baseline: string;
     Distro: string;
     TargetOs: string;
-    TargetCpu: string;
+    TargetCpuArch: string;
     TargetTriplet: string;
     DynamicLinker: string;
     BuiltAtUtc: string;
@@ -117,7 +117,7 @@ type
   TSdkUpdateItem = record
     FpcVersion: string;
     HostOs: string;
-    HostCpu: string;
+    HostCpuArch: string;
     HostTriplet: string;
     Action: TSdkUpdateAction;
     PreviousSdkId: string;

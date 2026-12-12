@@ -7,7 +7,7 @@ unit nik.sysroot.manager;
 interface
 
 uses
-  SysUtils, Classes, nik.types, nik.sysroot.manifest;
+  SysUtils, Classes, nik.types, nik.platform, nik.sysroot.manifest;
 
 type
   TTargetSysrootUninstallResult = record
@@ -18,9 +18,9 @@ type
 function ListInstalledTargetSysroots: TInstalledTargetSysrootArray;
 
 function TryFindInstalledTargetSysroot(const Installed: TInstalledTargetSysrootArray;
-  const TargetTriplet: string; out Found: TInstalledTargetSysroot): Boolean;
+  Target: TPlatform; out Found: TInstalledTargetSysroot): Boolean;
 
-function FindRemoteTargetSysroot(const Index: TSdkIndex; const TargetTriplet: string): Integer;
+function FindRemoteTargetSysroot(const Index: TSdkIndex; Target: TPlatform): Integer;
 
 procedure ValidateRemoteTargetSysrootEntryForInstall(const Entry: TRemoteTargetSysrootEntry; SkipVerify: Boolean);
 
@@ -33,12 +33,12 @@ function InstallTargetSysrootFromDirectory(const SourceDir: string; Force: Boole
   Quiet: Boolean = False): TInstalledTargetSysroot;
 function InstallRemoteTargetSysrootEntry(const Entry: TRemoteTargetSysrootEntry;
   Force, SkipVerify, Quiet: Boolean): TInstalledTargetSysroot;
-function InstallTargetSysroot(const Spec, TargetTriplet, IndexUrl: string;
+function InstallTargetSysroot(const Spec: string; Target: TPlatform; const IndexUrl: string;
   Force, SkipVerify: Boolean; Quiet: Boolean = False): TInstalledTargetSysroot;
 
-function UninstallTargetSysroot(const TargetTriplet: string): TTargetSysrootUninstallResult;
+function UninstallTargetSysroot(Target: TPlatform): TTargetSysrootUninstallResult;
 
-function ResolveOrInstallTargetSysrootForTarget(const TargetTriplet: string;
+function ResolveOrInstallTargetSysrootForTarget(Target: TPlatform;
   AutoInstall, Offline, Quiet: Boolean; out AutoInstalled: Boolean): TInstalledTargetSysroot;
 
 implementation
@@ -111,13 +111,15 @@ begin
 end;
 
 function TryFindInstalledTargetSysroot(const Installed: TInstalledTargetSysrootArray;
-  const TargetTriplet: string; out Found: TInstalledTargetSysroot): Boolean;
+  Target: TPlatform; out Found: TInstalledTargetSysroot): Boolean;
 var
   I: Integer;
 begin
   Found := Default(TInstalledTargetSysroot);
+  if not Target.IsKnown then
+    Exit(False);
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.TargetTriplet, TargetTriplet) then
+    if Target.MatchesTriplet(Installed[I].Manifest.TargetTriplet) then
     begin
       Found := Installed[I];
       Exit(True);
@@ -125,13 +127,15 @@ begin
   Result := False;
 end;
 
-function FindRemoteTargetSysroot(const Index: TSdkIndex; const TargetTriplet: string): Integer;
+function FindRemoteTargetSysroot(const Index: TSdkIndex; Target: TPlatform): Integer;
 var
   I: Integer;
 begin
   Result := -1;
+  if not Target.IsKnown then
+    Exit(-1);
   for I := 0 to High(Index.Sysroots) do
-    if SameText(Index.Sysroots[I].TargetTriplet, TargetTriplet) then
+    if Target.MatchesTriplet(Index.Sysroots[I].TargetTriplet) then
       Exit(I);
 end;
 
@@ -426,10 +430,10 @@ begin
   end;
 end;
 
-function InstallTargetSysroot(const Spec, TargetTriplet, IndexUrl: string;
+function InstallTargetSysroot(const Spec: string; Target: TPlatform; const IndexUrl: string;
   Force, SkipVerify, Quiet: Boolean): TInstalledTargetSysroot;
 var
-  LocalPath, EffTriplet: string;
+  LocalPath: string;
   Index: TSdkIndex;
   Idx: Integer;
 begin
@@ -442,37 +446,34 @@ begin
       Exit(InstallTargetSysrootFromZip(LocalPath, '', Default(TRemoteTargetSysrootEntry), Force, SkipVerify, Quiet));
   end;
 
-  EffTriplet := LowerCase(Trim(TargetTriplet));
-  if EffTriplet = '' then
+  if not Target.IsKnown then
     raise ENikError.Create('Target triplet is required to install a Target Sysroot Pack.');
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex(IndexUrl);
-  Idx := FindRemoteTargetSysroot(Index, EffTriplet);
+  Idx := FindRemoteTargetSysroot(Index, Target);
   if Idx < 0 then
     raise ENikError.CreateFmt(
       'No prebuilt Target Sysroot pack for ''%s'' found in remote index.',
-      [EffTriplet]);
+      [Target.Triplet]);
 
   Result := InstallRemoteTargetSysrootEntry(Index.Sysroots[Idx], Force, SkipVerify, Quiet);
 end;
 
-function UninstallTargetSysroot(const TargetTriplet: string): TTargetSysrootUninstallResult;
+function UninstallTargetSysroot(Target: TPlatform): TTargetSysrootUninstallResult;
 var
-  EffTriplet: string;
   Installed: TInstalledTargetSysrootArray;
   I, Count: Integer;
 begin
-  EffTriplet := LowerCase(Trim(TargetTriplet));
-  if EffTriplet = '' then
+  if not Target.IsKnown then
     raise ENikError.Create('Missing target triplet to uninstall target sysroot.');
 
   Installed := ListInstalledTargetSysroots;
-  if not TryFindInstalledTargetSysroot(Installed, EffTriplet, Result.Removed) then
+  if not TryFindInstalledTargetSysroot(Installed, Target, Result.Removed) then
     raise ENikError.CreateFmt(
       'Installed Target Sysroot for ''%s'' not found. Run ''nik sdk list'' to inspect installed sysroots.',
-      [EffTriplet]);
+      [Target.Triplet]);
 
   DeleteDirectoryRecursive(Result.Removed.InstallPath);
 
@@ -487,7 +488,7 @@ begin
     end;
 end;
 
-function ResolveOrInstallTargetSysrootForTarget(const TargetTriplet: string;
+function ResolveOrInstallTargetSysrootForTarget(Target: TPlatform;
   AutoInstall, Offline, Quiet: Boolean; out AutoInstalled: Boolean): TInstalledTargetSysroot;
 var
   Installed: TInstalledTargetSysrootArray;
@@ -496,27 +497,27 @@ var
 begin
   AutoInstalled := False;
   Installed := ListInstalledTargetSysroots;
-  if TryFindInstalledTargetSysroot(Installed, TargetTriplet, Result) and
+  if TryFindInstalledTargetSysroot(Installed, Target, Result) and
      IsTargetSysrootHealthy(Result) then
     Exit;
 
   if (not AutoInstall) or Offline then
     raise ENikError.CreateFmt(
       'Required Target Sysroot for ''%s'' is not installed locally. Run ''nik sdk install --sysroot %s'', pass --sysroot <dir>, or build without --offline.',
-      [TargetTriplet, TargetTriplet]);
+      [Target.Triplet, Target.Triplet]);
 
   if not Quiet then
     LogInfo(Format('Required Target Sysroot for %s is not installed locally — installing into %s...',
-      [TargetTriplet, GetNikrunSysrootsDir]));
+      [Target.Triplet, GetNikrunSysrootsDir]));
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := FetchRemoteSdkIndex('');
-  RemoteIdx := FindRemoteTargetSysroot(Index, TargetTriplet);
+  RemoteIdx := FindRemoteTargetSysroot(Index, Target);
   if RemoteIdx < 0 then
     raise ENikError.CreateFmt(
       'No prebuilt Target Sysroot pack for ''%s'' found in the SDK index (pass --sysroot <dir> or set %s).',
-      [TargetTriplet, ENV_SYSROOT]);
+      [Target.Triplet, ENV_SYSROOT]);
 
   Result := InstallRemoteTargetSysrootEntry(Index.Sysroots[RemoteIdx], False, False, Quiet);
   AutoInstalled := True;
