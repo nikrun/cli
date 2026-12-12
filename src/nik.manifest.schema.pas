@@ -233,9 +233,9 @@ begin
   AppendKeySpec(Result, MakeKeySpec('name', mvkScalar, 'string', 'directory name', '',
     'Artifact or package identifier.',
     'Project, library, or package name. Defaults to the containing directory name when omitted.'));
-  AppendKeySpec(Result, MakeKeySpec('version', mvkScalar, 'string (SemVer)', '0.1.0', '',
+  AppendKeySpec(Result, MakeKeySpec('version', mvkScalar, 'string (SemVer)', DefaultProjectVersion, '',
     'Project or package SemVer version.',
-    'Semantic version string (e.g. `0.1.0`, `1.2.0`). Defaults to `0.1.0`.'));
+    'Semantic version string (e.g. `0.1.0`, `1.2.0`). Defaults to `' + DefaultProjectVersion + '`.'));
   AppendKeySpec(Result, MakeKeySpec('description', mvkScalar, 'string', '', '',
     'Short human-readable summary of the project or package.',
     'Optional project or package description metadata.'));

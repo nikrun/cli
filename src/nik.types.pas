@@ -10,6 +10,8 @@ const
   ENV_SYSROOT     = 'NIKRUN_SYSROOT';
   { The profile a project is built with when no other is named. }
   DefaultProfileName = 'debug';
+  { The version of a project whose nik.yaml names none. }
+  DefaultProjectVersion = '0.1.0';
 
 type
   ENikError = class(Exception)

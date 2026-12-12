@@ -417,7 +417,7 @@ begin
   if Base.HasVersion and (Trim(Base.Version) <> '') then
     ProjVer := Base.Version
   else
-    ProjVer := '0.1.0';
+    ProjVer := DefaultProjectVersion;
 
   Lines := TStringList.Create;
   try

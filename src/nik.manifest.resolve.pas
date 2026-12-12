@@ -27,6 +27,10 @@ implementation
 uses
   nik.types, nik.paths, nik.manifest.kind, nik.fpc.catalog;
 
+const
+  // Paths in lists are compared without case where the file system does so (Windows)
+  PathsIgnoreCase = {$IFDEF WINDOWS}True{$ELSE}False{$ENDIF};
+
 procedure MergeAdditiveList(var ATarget: TStringArray; const ASource: TStringArray;
   ACaseInsensitive: Boolean);
 var
@@ -138,8 +142,6 @@ begin
 end;
 
 procedure ApplyWindowsOverlay(var AConfig: TResolvedWindows; const AOverlay: TWindowsOverlay);
-const
-  PATH_CI = {$IFDEF WINDOWS}True{$ELSE}False{$ENDIF};
 begin
   if not AOverlay.Present then
     Exit;
@@ -167,12 +169,10 @@ begin
   ApplyOptList(AOverlay.Manifest.HasSupportedOS, AOverlay.Manifest.SupportedOS, AConfig.SupportedOS, True);
   ApplyOptStr(AOverlay.Manifest.HasManifestFile, AOverlay.Manifest.ManifestFile, AConfig.ManifestFile);
 
-  ApplyOptList(AOverlay.HasResources, AOverlay.Resources, AConfig.Resources, PATH_CI);
+  ApplyOptList(AOverlay.HasResources, AOverlay.Resources, AConfig.Resources, PathsIgnoreCase);
 end;
 
 procedure ApplyOverlayToManifest(var AConfig: TResolvedManifest; const AOverlay: TManifestOverlay);
-const
-  PATH_CI = {$IFDEF WINDOWS}True{$ELSE}False{$ENDIF};
 begin
   ApplyOptStr(AOverlay.HasName, AOverlay.Name, AConfig.ProjectName);
   ApplyOptStr(AOverlay.HasVersion, AOverlay.Version, AConfig.ProjectVersion);
@@ -216,13 +216,17 @@ begin
   if AOverlay.Build.HasStackSize then
     AConfig.StackSize := AOverlay.Build.StackSize;
 
-  ApplyOptList(AOverlay.Build.HasUnitPaths, AOverlay.Build.UnitPaths, AConfig.UnitPaths, PATH_CI);
-  ApplyOptList(AOverlay.Build.HasIncludePaths, AOverlay.Build.IncludePaths, AConfig.IncludePaths, PATH_CI);
+  ApplyOptList(AOverlay.Build.HasUnitPaths, AOverlay.Build.UnitPaths, AConfig.UnitPaths, PathsIgnoreCase);
+  ApplyOptList(AOverlay.Build.HasIncludePaths, AOverlay.Build.IncludePaths, AConfig.IncludePaths,
+    PathsIgnoreCase);
   ApplyOptBool(AOverlay.Build.HasIncludePathsFromUnitPaths, AOverlay.Build.IncludePathsFromUnitPaths,
     AConfig.IncludePathsFromUnitPaths);
-  ApplyOptList(AOverlay.Build.HasLibraryPaths, AOverlay.Build.LibraryPaths, AConfig.LibraryPaths, PATH_CI);
-  ApplyOptList(AOverlay.Build.HasObjectPaths, AOverlay.Build.ObjectPaths, AConfig.ObjectPaths, PATH_CI);
-  ApplyOptList(AOverlay.Build.HasResourcePaths, AOverlay.Build.ResourcePaths, AConfig.ResourcePaths, PATH_CI);
+  ApplyOptList(AOverlay.Build.HasLibraryPaths, AOverlay.Build.LibraryPaths, AConfig.LibraryPaths,
+    PathsIgnoreCase);
+  ApplyOptList(AOverlay.Build.HasObjectPaths, AOverlay.Build.ObjectPaths, AConfig.ObjectPaths,
+    PathsIgnoreCase);
+  ApplyOptList(AOverlay.Build.HasResourcePaths, AOverlay.Build.ResourcePaths, AConfig.ResourcePaths,
+    PathsIgnoreCase);
 
   ApplyOptList(AOverlay.Build.HasDefines, AOverlay.Build.Defines, AConfig.Defines, True);
   ApplyOptList(AOverlay.Build.HasUndefines, AOverlay.Build.Undefines, AConfig.Undefines, True);
@@ -379,8 +383,6 @@ end;
 function ResolveManifestConfig(const AManifest: TParsedManifest;
   const AProfileName: string; Target: TPlatform;
   AForTest, ARequireEntry, ARequireToolchain: Boolean): TResolvedManifest;
-const
-  PATH_CI = {$IFDEF WINDOWS}True{$ELSE}False{$ENDIF};
 var
   ProfileIdx: Integer;
   EffProfile: string;
@@ -397,7 +399,7 @@ begin
 
   // 1. Sensible baseline defaults
   Result.ProjectName := ExtractFileName(ExcludeTrailingPathDelimiter(AManifest.ProjectDir));
-  Result.ProjectVersion := '0.1.0';
+  Result.ProjectVersion := DefaultProjectVersion;
   Result.TargetSpec := TargetNative;
   Result.Mode := FpcModeInfo(fmObjFpc).Name;
   Result.LongStrings := True;
@@ -471,8 +473,8 @@ begin
   begin
     ExplicitIncludes := Result.IncludePaths;
     Result.IncludePaths := nil;
-    MergeAdditiveList(Result.IncludePaths, Result.UnitPaths, PATH_CI);
-    MergeAdditiveList(Result.IncludePaths, ExplicitIncludes, PATH_CI);
+    MergeAdditiveList(Result.IncludePaths, Result.UnitPaths, PathsIgnoreCase);
+    MergeAdditiveList(Result.IncludePaths, ExplicitIncludes, PathsIgnoreCase);
   end;
 
   // 7. Finalize names, entry & output validation

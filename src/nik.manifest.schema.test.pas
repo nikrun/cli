@@ -11,6 +11,7 @@ type
   TManifestSchemaTests = class(TTestCase)
   published
     procedure TestEveryScopeHasDistinctKeys;
+    procedure TestVersionDefaultIsTheProjectDefault;
     procedure TestEveryScopeHasCompleteKeySpecs;
     procedure TestEnumSpecsCoverBuildAndWindows;
     procedure TestReaderAcceptsEveryBuildKey;
@@ -21,6 +22,23 @@ implementation
 
 uses
   nik.types, nik.manifest.io;
+
+procedure TManifestSchemaTests.TestVersionDefaultIsTheProjectDefault;
+var
+  Specs: TManifestKeySpecArray;
+  I: Integer;
+begin
+  AssertEquals('0.1.0', DefaultProjectVersion);
+  Specs := ManifestScopeKeySpecs(msArtifact);
+  for I := 0 to High(Specs) do
+    if Specs[I].Name = 'version' then
+    begin
+      AssertEquals(DefaultProjectVersion, Specs[I].DefaultLabel);
+      AssertTrue(Pos('Defaults to `' + DefaultProjectVersion + '`', Specs[I].DetailsMarkdown) > 0);
+      Exit;
+    end;
+  Fail('no key version');
+end;
 
 procedure TManifestSchemaTests.TestEveryScopeHasDistinctKeys;
 var

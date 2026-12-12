@@ -475,7 +475,7 @@ begin
 
   VersionText := Trim(AManifest.ProjectVersion);
   if VersionText = '' then
-    VersionText := '0.1.0';
+    VersionText := DefaultProjectVersion;
 
   Result.HasResource := ABuildResource and AManifest.Windows.Present
     and EffTarget.IsWindows and (not AManifest.ForTest);

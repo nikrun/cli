@@ -115,7 +115,7 @@ var
 begin
   VersionText := Trim(AVersionText);
   if VersionText = '' then
-    VersionText := '0.1.0';
+    VersionText := DefaultProjectVersion;
   TryDeriveWindowsVersion(VersionText, V);
 
   Result := '';
