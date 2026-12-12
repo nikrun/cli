@@ -181,14 +181,16 @@ begin
   if ARawFile = '' then
     Exit('');
   Norm := NormalizeNativeSeparators(ARawFile);
-  if FileExists(Norm) then
-    Exit(ExpandFileName(Norm));
-  if ABaseDir <> '' then
+  // The compiler ran in ABaseDir: a relative path is relative to it, not to the directory nik runs in
+  if (ABaseDir <> '') and (not IsAbsolutePath(Norm)) then
   begin
     Candidate := JoinPath(ABaseDir, Norm);
     if FileExists(Candidate) then
       Exit(ExpandFileName(Candidate));
+    Exit(Norm);
   end;
+  if FileExists(Norm) then
+    Exit(ExpandFileName(Norm));
   Result := Norm;
 end;
 

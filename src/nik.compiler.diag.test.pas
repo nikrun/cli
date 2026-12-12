@@ -21,6 +21,7 @@ type
     procedure TestCompiledFilesAreListed;
     procedure TestStreamingParserAcrossChunkBoundaries;
     procedure TestLinkerLinesAreDiagnostics;
+    procedure TestRelativePathIsReadInTheCompilerDirectory;
   end;
 
 implementation
@@ -75,6 +76,36 @@ begin
   AssertFalse(ParseFpcDiagnosticLine('Compiling main.pas', '', D));
   AssertFalse(ParseFpcDiagnosticLine('', '', D));
   AssertFalse('a program other than a linker', ParseFpcDiagnosticLine('/usr/bin/gold-star: something', '', D));
+end;
+
+procedure TCompilerDiagTests.TestRelativePathIsReadInTheCompilerDirectory;
+var
+  Root, Here, Base, OldDir: string;
+  D: TCompilerDiagnostic;
+begin
+  Root := UniqueTempDir('nik-diag-relative');
+  OldDir := GetCurrentDir;
+  try
+    Here := JoinPath(Root, 'here');
+    Base := JoinPath(Root, 'base');
+    EnsureDirExists(JoinPath(Here, 'src'));
+    EnsureDirExists(JoinPath(Base, 'src'));
+    WriteFileTextUtf8(JoinPath(JoinPath(Here, 'src'), 'u.pas'), 'unit u;');
+    WriteFileTextUtf8(JoinPath(JoinPath(Base, 'src'), 'u.pas'), 'unit u;');
+    WriteFileTextUtf8(JoinPath(Here, 'only.pas'), 'unit only;');
+    // nik runs elsewhere than the compiler, whose directory is the base
+    SetCurrentDir(Here);
+    AssertTrue(ParseFpcDiagnosticLine('src/u.pas(1,6) Error: (5000) Identifier not found "x"', Base, D));
+    AssertEquals('the file of the compiler''s directory, not of nik''s',
+      JoinPath(JoinPath(Base, 'src'), 'u.pas'), D.FilePath);
+    AssertTrue(ParseFpcDiagnosticLine('only.pas(1,6) Error: (5000) Identifier not found "x"', Base, D));
+    AssertEquals('a file only nik''s directory has is not the one the compiler read', 'only.pas', D.FilePath);
+    AssertTrue(ParseFpcDiagnosticLine('only.pas(1,6) Error: (5000) Identifier not found "x"', '', D));
+    AssertEquals('without a base the current directory is the compiler''s', JoinPath(Here, 'only.pas'), D.FilePath);
+  finally
+    SetCurrentDir(OldDir);
+    DeleteDirectoryRecursive(Root);
+  end;
 end;
 
 procedure TCompilerDiagTests.TestLinkerLinesAreDiagnostics;
