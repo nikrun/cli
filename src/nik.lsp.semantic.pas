@@ -48,7 +48,7 @@ implementation
 uses
   CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, BasicCodeTools, LinkScanner,
-  nik.paths, nikrun.lsp.uri, nikrun.lsp.utf16;
+  nik.paths, nik.lsp.codetools, nikrun.lsp.uri, nikrun.lsp.utf16;
 
 type
   TSemSymbol = record
@@ -1462,7 +1462,7 @@ var
           begin
             SymName := Trim(Tool.ExtractPropName(Node, False));
             SymNameLower := LowerCase(SymName);
-            TypeLower := ExtractSimpleTypeNameLower(Tool.ExtractPropType(Node, False, False));
+            TypeLower := ExtractSimpleTypeNameLower(ToolPropertyType(Tool, Node));
             if Tool.MoveCursorToPropName(Node) then
               NamePos := Tool.CurPos.StartPos
             else

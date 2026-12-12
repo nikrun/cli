@@ -24,6 +24,7 @@ type
     procedure TestReloadKeepsOneSetOfCompilerTemplates;
     procedure TestReloadWithoutSdkDropsOldCompilerTemplates;
     procedure TestLongDocumentUrisStayApart;
+    procedure TestAPropertyWithoutTypeIsIndexed;
   end;
 
   TLspTypeHoverTests = class(TTestCase)
@@ -135,6 +136,15 @@ uses
   nik.paths, nik.fs, nik.lsp.check, nik.testkit,
   nikrun.lsp.uri;
 
+function SymbolNames(Indexed: TPasIndexedFile): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Indexed.Symbols) do
+    Result := Result + Indexed.Symbols[I].Name + ' ';
+end;
+
 function CountRootTemplates(const Name: string): Integer;
 var
   Templ: TDefineTemplate;
@@ -219,6 +229,56 @@ begin
     AssertFalse('workspace without SDK', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
     Index.ConfigureWorkspace(Ctx, False, FProj);
     AssertEquals('no compiler settings of the removed SDK', 0, CountRootTemplates(StdDefTemplFPC));
+  finally
+    Index.Free;
+  end;
+end;
+
+procedure TLspIndexTests.TestAPropertyWithoutTypeIsIndexed;
+const
+  // A descendant that only changes the default value of a property, as often in the LCL
+  Stopping =
+    'unit a_stops;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TBeforeTheStop = Integer;' + LineEnding +
+    '  TControlWithDefault = class(TObject)' + LineEnding +
+    '  published' + LineEnding +
+    '    property AutoSize default True;' + LineEnding +
+    '    property Width: Integer read FWidth;' + LineEnding +
+    '  end;' + LineEnding +
+    '  TBehindTheProperty = Integer;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding;
+var
+  Ctx: TNikWorkspaceContext;
+  Warning, Src, StoppingPath, StoppingUri: string;
+  Index: TNikSymbolIndex;
+  Indexed: TPasIndexedFile;
+begin
+  Src := JoinPath(FProj, 'src');
+  StoppingPath := JoinPath(Src, 'a_stops.pas');
+  WriteFileTextUtf8(StoppingPath, Stopping);
+  WriteFileTextUtf8(JoinPath(Src, 'z_after.pas'),
+    'unit z_after;' + LineEnding + 'interface' + LineEnding + 'type' + LineEnding +
+    '  TAfterTheStop = Integer;' + LineEnding + 'implementation' + LineEnding + 'end.' + LineEnding);
+  AssertTrue('workspace resolves', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
+  Index := TNikSymbolIndex.Create;
+  try
+    Index.ConfigureWorkspace(Ctx, True, FProj);
+    AssertNotNull('the units after it are indexed', Index.FindFileByUri(FilePathToUri(JoinPath(Src, 'z_after.pas'))));
+    StoppingUri := FilePathToUri(StoppingPath);
+    Indexed := Index.FindFileByUri(StoppingUri);
+    AssertNotNull('the unit itself is indexed', Indexed);
+    AssertEquals('a_stops', Indexed.ModuleNameLower);
+    AssertEquals('all its symbols', 'TBeforeTheStop TControlWithDefault AutoSize Width TBehindTheProperty ',
+      SymbolNames(Indexed));
+
+    // The same text open in the editor
+    Indexed := Index.SyncOpenDocument(StoppingUri, StoppingPath, Stopping);
+    AssertNotNull('an open document is indexed', Indexed);
+    AssertEquals('TBeforeTheStop TControlWithDefault AutoSize Width TBehindTheProperty ', SymbolNames(Indexed));
   finally
     Index.Free;
   end;

@@ -193,7 +193,7 @@ uses
   PascalParserTool, PascalReaderTool, FindDeclarationTool, IdentCompletionTool,
   DefineTemplates, BasicCodeTools, LinkScanner, SourceChanger, ExprEval, SourceLog,
   nik.types, nik.paths, nik.fs, nik.cache, nik.sdk.manifest, nik.sdk.manager, nik.fpc.catalog,
-  nik.lsp.directives;
+  nik.lsp.directives, nik.lsp.codetools;
 
 const
   NIK_WORKSPACE_TEMPLATE_NAME = 'NikrunWorkspace';
@@ -603,7 +603,7 @@ var
               Sym := Default(TPasInterfaceSymbol);
               Sym.NameLower := NameLower;
               Sym.Kind := piskProperty;
-              Sym.TypeNameLower := ExtractSimpleTypeNameLower(Tool.ExtractPropType(Node, False, False));
+              Sym.TypeNameLower := ExtractSimpleTypeNameLower(ToolPropertyType(Tool, Node));
               Sym.IsReadOnly := ToolPropertyIsReadOnly(Tool, Node);
               Sym.IsDeprecated := ToolNodeHasDeprecatedHint(Tool, Node);
               if EnclosingType <> nil then
@@ -1626,7 +1626,7 @@ var
             if CleanPosSpanToLspRange(Tool, ABuf, Node.StartPos, Node.EndPos, FullRange) then
             begin
               SymName := Trim(Tool.ExtractPropName(Node, False));
-              SymDetail := Trim(Tool.ExtractPropType(Node, False, False));
+              SymDetail := Trim(ToolPropertyType(Tool, Node));
               if Tool.MoveCursorToPropName(Node) then
                 NamePos := Tool.CurPos.StartPos
               else

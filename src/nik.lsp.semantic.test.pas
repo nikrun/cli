@@ -27,6 +27,7 @@ type
     procedure TestDeclarationsAndReferences;
     procedure TestGenericTypeParameters;
     procedure TestDeprecatedModifier;
+    procedure TestPropertyWithoutType;
     procedure TestCrossUnitLookupViaIndex;
     procedure TestSkipsInactiveRegionsCommentsAndStrings;
     procedure TestContextualKeywordAsParameter;
@@ -407,6 +408,49 @@ begin
     AssertHasToken(Decoded, Src, 'OldProp', 2, SEM_TOK_PROPERTY, SEM_MOD_READONLY or SEM_MOD_DEPRECATED, 'deprecated prop ref');
     AssertHasToken(Decoded, Src, 'OldProc', 1, SEM_TOK_FUNCTION, SEM_MOD_DECLARATION or SEM_MOD_DEPRECATED, 'deprecated proc decl');
     AssertHasToken(Decoded, Src, 'OldProc', 3, SEM_TOK_FUNCTION, SEM_MOD_DEPRECATED, 'deprecated proc ref');
+  finally
+    Doc.Free;
+  end;
+end;
+
+procedure TPascalSemanticTokensTests.TestPropertyWithoutType;
+var
+  FilePath, Uri, Src: string;
+  Doc: TLspDocument;
+  Decoded: TDecodedTokenArray;
+begin
+  FilePath := JoinPath(JoinPath(FProj, 'src'), 'redeclared.pas');
+  Uri := FilePathToUri(FilePath);
+  // A descendant that only changes the default value of a property, as often in the LCL
+  Src :=
+    'unit redeclared;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TBase = class' + LineEnding +
+    '    FAutoSize: Boolean;' + LineEnding +
+    '    property AutoSize: Boolean read FAutoSize write FAutoSize;' + LineEnding +
+    '  end;' + LineEnding +
+    '  TChild = class(TBase)' + LineEnding +
+    '  published' + LineEnding +
+    '    property AutoSize default True;' + LineEnding +
+    '    property Width: Integer read FAutoSize;' + LineEnding +
+    '  end;' + LineEnding +
+    '  TBehind = record' + LineEnding +
+    '    V: Integer;' + LineEnding +
+    '  end;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding;
+
+  WriteFileTextUtf8(FilePath, Src);
+  Doc := TLspDocument.Create(Uri, 'objectpascal', 1, Src);
+  try
+    FIndex.SyncOpenDocument(Uri, FilePath, Src);
+    Decoded := DecodeTokens(BuildPascalSemanticTokens(FIndex, Uri, FilePath, Doc, [], []));
+    AssertHasToken(Decoded, Src, 'AutoSize', 2, SEM_TOK_PROPERTY, SEM_MOD_DECLARATION, 'property without type');
+    AssertHasToken(Decoded, Src, 'Width', 1, SEM_TOK_PROPERTY, SEM_MOD_DECLARATION or SEM_MOD_READONLY,
+      'property behind it');
+    AssertHasToken(Decoded, Src, 'TBehind', 1, SEM_TOK_STRUCT, SEM_MOD_DECLARATION, 'type behind it');
   finally
     Doc.Free;
   end;
