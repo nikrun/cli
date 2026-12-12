@@ -246,6 +246,88 @@ begin
   end;
 end;
 
+{ A linker program by its file name, without directory and .exe: ld, ld.bfd, ld.gold, ld.lld, ld64, ld64.lld,
+  or a cross linker such as x86_64-linux-gnu-ld. }
+function IsLinkerProgram(const Path: string): Boolean;
+var
+  Name: string;
+  I: Integer;
+begin
+  Name := LowerCase(Path);
+  for I := Length(Name) downto 1 do
+    if (Name[I] = '/') or (Name[I] = '\') then
+    begin
+      Name := Copy(Name, I + 1, MaxInt);
+      Break;
+    end;
+  if Copy(Name, Length(Name) - 3, 4) = '.exe' then
+    SetLength(Name, Length(Name) - 4);
+  I := Pos('.', Name);
+  if I > 0 then
+    SetLength(Name, I - 1);
+  Result := (Name = 'ld') or (Name = 'ld64') or
+    ((Length(Name) > 3) and (Copy(Name, Length(Name) - 2, 3) = '-ld'));
+end;
+
+{ A line the linker writes, which Free Pascal passes on unchanged: '<linker>: <message>' ('cannot find -lfoo',
+  'warning: ...', the 'in function' line before an error as a note) or '<object>:<source>:(<section>): <message>'
+  ('undefined reference to ...', 'multiple definition of ...'). Without them a failed link showed only
+  'Error while linking'. }
+function MatchLinkerLine(const ALine, ABaseDir: string; out ADiag: TCompilerDiagnostic): Boolean;
+var
+  SepPos, SecPos, SecEnd, ColonPos, I: Integer;
+  Msg, Head, Source: string;
+  Sev: TDiagSeverity;
+begin
+  Result := False;
+  ADiag := Default(TCompilerDiagnostic);
+  Source := '';
+  SepPos := Pos(': ', ALine);
+  if (SepPos > 1) and IsLinkerProgram(Copy(ALine, 1, SepPos - 1)) then
+  begin
+    Msg := Copy(ALine, SepPos + 2, MaxInt);
+    Sev := dsError;
+    if SameText(Copy(Msg, 1, 9), 'warning: ') then
+    begin
+      Sev := dsWarning;
+      Delete(Msg, 1, 9);
+    end
+    else if SameText(Copy(Msg, 1, 7), 'error: ') then
+      Delete(Msg, 1, 7)
+    else if (Pos(': in function ', Msg) > 0) and (Copy(Msg, Length(Msg) - 1, 2) = ''':') then
+      Sev := dsNote;
+  end
+  else
+  begin
+    SecPos := Pos(':(', ALine);
+    if SecPos <= 1 then
+      Exit;
+    SecEnd := Pos('): ', Copy(ALine, SecPos, MaxInt));
+    if SecEnd = 0 then
+      Exit;
+    Msg := Copy(ALine, SecPos + SecEnd + 2, MaxInt);
+    // '<object>:<source>' - the colon of a drive letter is not the separator
+    Head := Copy(ALine, 1, SecPos - 1);
+    ColonPos := 0;
+    for I := Length(Head) downto 3 do
+      if Head[I] = ':' then
+      begin
+        ColonPos := I;
+        Break;
+      end;
+    if ColonPos > 0 then
+      Source := Copy(Head, ColonPos + 1, MaxInt);
+    Sev := dsError;
+  end;
+  if Trim(Msg) = '' then
+    Exit;
+  ADiag.FilePath := ResolveDiagFilePath(Source, ABaseDir);
+  ADiag.Severity := Sev;
+  ADiag.Message := TrimRight(Msg);
+  ADiag.RawLine := ALine;
+  Result := True;
+end;
+
 function ParseFpcDiagnosticLine(const ARawLine, ABaseDir: string; out ADiag: TCompilerDiagnostic): Boolean;
 var
   Trimmed: string;
@@ -267,7 +349,7 @@ begin
   if MatchHeadlessSeverity(Trimmed, 'Note: ', dsNote, ADiag) then Exit(True);
   if MatchHeadlessSeverity(Trimmed, 'Hint: ', dsHint, ADiag) then Exit(True);
 
-  Result := False;
+  Result := MatchLinkerLine(Trimmed, ABaseDir, ADiag);
 end;
 
 function TryParsePrefixedTarget(const Line, Marker: string; out Target: string): Boolean;

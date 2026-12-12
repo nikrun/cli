@@ -20,12 +20,13 @@ type
     procedure TestStopSummaryAloneStillCountsAsError;
     procedure TestCompiledFilesAreListed;
     procedure TestStreamingParserAcrossChunkBoundaries;
+    procedure TestLinkerLinesAreDiagnostics;
   end;
 
 implementation
 
 uses
-  SysUtils, nik.fs, nik.testkit;
+  SysUtils, nik.fs, nik.paths, nik.testkit;
 
 procedure TCompilerDiagTests.TestLocatedErrorWithLineAndColumn;
 var
@@ -73,6 +74,57 @@ var
 begin
   AssertFalse(ParseFpcDiagnosticLine('Compiling main.pas', '', D));
   AssertFalse(ParseFpcDiagnosticLine('', '', D));
+  AssertFalse('a program other than a linker', ParseFpcDiagnosticLine('/usr/bin/gold-star: something', '', D));
+end;
+
+procedure TCompilerDiagTests.TestLinkerLinesAreDiagnostics;
+var
+  Dir: string;
+  D: TCompilerDiagnostic;
+  Out: TParsedCompilerOutput;
+begin
+  Dir := UniqueTempDir('nik-diag-linker');
+  EnsureDirExists(Dir);
+  try
+    WriteFileTextUtf8(JoinPath(Dir, 'linkfail.pas'), 'program linkfail;');
+    // As GNU ld of the Free Pascal 3.2.2 SDK writes them (-Xe), with Windows paths
+    AssertTrue('a missing library', ParseFpcDiagnosticLine(
+      'C:\sdk\bin\x86_64-win64\ld.exe: cannot find -lnikmissinglib', Dir, D));
+    AssertTrue(D.Severity = dsError);
+    AssertEquals('cannot find -lnikmissinglib', D.Message);
+    AssertEquals('', D.FilePath);
+
+    AssertTrue('a missing symbol', ParseFpcDiagnosticLine(
+      'C:\proj\lib\linkfail.o:linkfail.pas:(.text.n_main+0xf): undefined reference to `nik_missing_symbol''', Dir, D));
+    AssertTrue(D.Severity = dsError);
+    AssertEquals('undefined reference to `nik_missing_symbol''', D.Message);
+    AssertEquals('the source file of the reference', ExpandFileName(JoinPath(Dir, 'linkfail.pas')), D.FilePath);
+
+    // Linux and macOS spellings
+    AssertTrue(ParseFpcDiagnosticLine('/usr/bin/ld: cannot find -lfoo: No such file or directory', '', D));
+    AssertEquals('cannot find -lfoo: No such file or directory', D.Message);
+    AssertTrue(ParseFpcDiagnosticLine('/usr/bin/x86_64-linux-gnu-ld.bfd: warning: libbar.so, needed by x, not found', '', D));
+    AssertTrue('a linker warning', D.Severity = dsWarning);
+    AssertEquals('libbar.so, needed by x, not found', D.Message);
+    AssertTrue(ParseFpcDiagnosticLine('/usr/bin/ld: main.o: in function `PASCALMAIN'':', '', D));
+    AssertTrue('the line naming the function of the next error is a note', D.Severity = dsNote);
+    AssertTrue(ParseFpcDiagnosticLine('ld: library not found for -lfoo', '', D));
+    AssertTrue(ParseFpcDiagnosticLine('ld.lld: error: undefined symbol: foo', '', D));
+    AssertEquals('undefined symbol: foo', D.Message);
+    AssertTrue(ParseFpcDiagnosticLine('main.o:main.pas:(.text+0x1c): multiple definition of `Foo''', '', D));
+    AssertEquals('multiple definition of `Foo''', D.Message);
+    AssertEquals('main.pas', D.FilePath);
+
+    Out := ParseFpcCompilerOutput(
+      'Linking C:\proj\linkfail.exe' + LineEnding +
+      'C:\proj\lib\linkfail.o:linkfail.pas:(.text.n_main+0xf): undefined reference to `nik_missing_symbol''' + LineEnding +
+      'linkfail.pas(6,1) Error: (9013) Error while linking' + LineEnding +
+      'linkfail.pas(6,1) Fatal: (10026) There were 1 errors compiling module, stopping' + LineEnding, Dir);
+    AssertEquals('the reason and the summary of the linker', 2, Out.ErrorCount);
+    AssertEquals('undefined reference to `nik_missing_symbol''', Out.Diagnostics[0].Message);
+  finally
+    DeleteDirectoryRecursive(Dir);
+  end;
 end;
 
 procedure TCompilerDiagTests.TestCompilerOutputCountsAndLinesCompiled;
