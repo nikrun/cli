@@ -155,6 +155,10 @@ begin
     SL.Add('#IFDEF DEBUG');
     SL.Add(FpcFlagOn(ffDebugLineInfo));
     SL.Add(FpcFlagOn(ffDebugDwarf2));
+    // On macOS, Mach-O executables do not embed DWARF: -Xg runs dsymutil to create the .dSYM bundle
+    // that Free Pascal 3.3's lnfodwrf (ReadDebugLink) and debuggers read for line info.
+    if Manifest.HostPlatform.IsDarwin then
+      SL.Add(FpcFlagOn(ffDebugExternal));
     SL.Add(FpcFlagOn(ffCheckRange));
     SL.Add(FpcFlagOn(ffCheckIo));
     SL.Add(FpcFlagOn(ffCheckOverflow));

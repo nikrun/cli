@@ -19,6 +19,7 @@ type
     procedure TestUnchangedFpcCfgIsNotWrittenAgain;
     procedure TestFpcCfgOfATrunkSdkCompilesResourcesWithFpcres;
     procedure TestDarwinAndLinuxProbesUseProcessRunner;
+    procedure TestDarwinFpcCfgEnablesExternalDebugInDebug;
   end;
 
 implementation
@@ -169,6 +170,39 @@ begin
   finally
     SetProcessRunner(nil);
     Lines.Free;
+    Fake.Free;
+  end;
+end;
+
+procedure TSdkLocalConfigTests.TestDarwinFpcCfgEnablesExternalDebugInDebug;
+var
+  Fake: TFakeProcessRunner;
+  Manifest: TSdkManifest;
+  Cfg: string;
+begin
+  Fake := TFakeProcessRunner.Create;
+  try
+    SetProcessRunner(Fake);
+    Fake.AddProgram('xcrun');
+    Fake.QueueOutput(0, '/fake/MacOSX.sdk' + LineEnding, '');
+
+    Manifest := Default(TSdkManifest);
+    Manifest.SchemaVersion := SDK_MANIFEST_SCHEMA_VERSION;
+    Manifest.SdkId := 'darwin-sdk';
+    Manifest.FpcVersion := '3.3.1';
+    Manifest.HostOs := 'darwin';
+    Manifest.HostCpuArch := 'aarch64';
+    Manifest.HostTriplet := 'aarch64-darwin';
+    Manifest.Paths.BinDir := 'bin/aarch64-darwin';
+    Manifest.Paths.FpcBinary := 'bin/aarch64-darwin/fpc';
+    Manifest.Paths.UnitsDir := 'units/aarch64-darwin';
+    Manifest.WriteTo(FDir);
+
+    Cfg := ReadFileTextUtf8(GenerateFpcCfgForSdk(FDir, TSdkManifest.LoadFrom(FDir)));
+    AssertTrue('macOS DEBUG fpc.cfg enables -Xg for .dSYM generation: ' + Cfg,
+      Pos(LineEnding + '-Xg' + LineEnding, Cfg) > 0);
+  finally
+    SetProcessRunner(nil);
     Fake.Free;
   end;
 end;

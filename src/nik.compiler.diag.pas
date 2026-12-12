@@ -351,6 +351,15 @@ begin
       Sev := dsWarning;
       Delete(Msg, 1, 9);
     end
+    else if Pos(': warning: ', LowerCase(Msg)) > 0 then
+      Sev := dsWarning
+    else if SameText(Copy(Msg, 1, 6), 'note: ') then
+    begin
+      Sev := dsNote;
+      Delete(Msg, 1, 6);
+    end
+    else if Pos(': note: ', LowerCase(Msg)) > 0 then
+      Sev := dsNote
     else if SameText(Copy(Msg, 1, 7), 'error: ') then
       Delete(Msg, 1, 7)
     else if (Pos(': in function ', Msg) > 0) and (Copy(Msg, Length(Msg) - 1, 2) = ''':') then

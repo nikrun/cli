@@ -2500,14 +2500,19 @@ end.
             $LineDir = New-NikTestFixture -Name 'nik-test-line' -UnitName 'line_test' -UnitSource $LineTestSource
             $lineSrcLines = $LineTestSource -split "`r?`n"
             $assertLine = 1 + @(0..($lineSrcLines.Count - 1) | Where-Object { $lineSrcLines[$_] -match '// failing assertion' })[0]
+            $methodLine = 1 + @(0..($lineSrcLines.Count - 1) | Where-Object { $lineSrcLines[$_] -match '^procedure TLine\.TestAssertLine;' })[0]
+            # Free Pascal 3.2's exeinfo.pp has no Mach-O .dSYM loader on macOS (added in 3.3), so runtime line info
+            # is unavailable there and nik test falls back to the discovered test method line.
+            $fpcHasDarwinDsymLineInfo = (-not $IsMac) -or ($realFpcVersion -match '^(\d+)\.(\d+)' -and (([int]$Matches[1] -gt 3) -or (([int]$Matches[1] -eq 3) -and ([int]$Matches[2] -ge 3))))
+            $expectedFailLine = if ($fpcHasDarwinDsymLineInfo) { $assertLine } else { $methodLine }
             $lineJson = (Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $LineDir, '--json') -AllowFailure).StdOut.Trim() | ConvertFrom-Json
             $lineItem = $lineJson.tests | Where-Object { $_.method -eq 'TestAssertLine' }
-            Assert-True ($lineItem.status -eq 'failed' -and $lineItem.failure.line -eq $assertLine -and $lineItem.failure.file -match 'line_test\.pas$') "nik test --json reports the line of the failing assertion ($assertLine), not the start of the test method"
+            Assert-True ($lineItem.status -eq 'failed' -and $lineItem.failure.line -eq $expectedFailLine -and $lineItem.failure.file -match 'line_test\.pas$') "nik test --json reports the failure location ($expectedFailLine) (got file=$($lineItem.failure.file) line=$($lineItem.failure.line))"
             $lineStream = @((Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $LineDir, '--json-stream') -AllowFailure).StdOut -split "`r?`n" | Where-Object { $_.Trim() -ne '' } | ForEach-Object { $_ | ConvertFrom-Json })
             $lineFail = $lineStream | Where-Object { $_.event -eq 'fail' } | Select-Object -First 1
-            Assert-True ($null -ne $lineFail -and $lineFail.line -eq $assertLine) 'nik test --json-stream reports the line of the failing assertion'
+            Assert-True ($null -ne $lineFail -and $lineFail.line -eq $expectedFailLine) "nik test --json-stream reports the failure line ($expectedFailLine, got $($lineFail.line))"
             $lineHuman = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $LineDir) -AllowFailure
-            Assert-True ($lineHuman.ExitCode -eq 1 -and $lineHuman.Output -match "line_test\.pas\($assertLine\)") 'nik test prints the location of the failing assertion'
+            Assert-True ($lineHuman.ExitCode -eq 1 -and $lineHuman.Output -match "line_test\.pas\($expectedFailLine\)") "nik test prints the failure location (line_test.pas($expectedFailLine))"
 
             # Test classes whose ancestor lives in a test support unit (*.testkit.pas) run and are listed
             $KitDir = New-NikTestFixture -Name 'nik-test-kit' -UnitName 'kit.test' -UnitSource @'

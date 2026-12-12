@@ -173,6 +173,11 @@ begin
     AssertTrue(ParseFpcDiagnosticLine('/usr/bin/x86_64-linux-gnu-ld.bfd: warning: libbar.so, needed by x, not found', '', D));
     AssertTrue('a linker warning', D.Severity = dsWarning);
     AssertEquals('libbar.so, needed by x, not found', D.Message);
+    AssertTrue(ParseFpcDiagnosticLine(
+      '/sdk/bin/x86_64-linux/ld: /sdk/units/x86_64-linux/rtl/system.o: warning: relocation against `THREADVARLIST_$SYSTEM'' in read-only section', '', D));
+    AssertTrue('an object-scoped linker warning is a warning, not an error', D.Severity = dsWarning);
+    AssertTrue(ParseFpcDiagnosticLine('/usr/bin/ld: main.o: note: expanded from macro', '', D));
+    AssertTrue('an object-scoped linker note is a note', D.Severity = dsNote);
     AssertTrue(ParseFpcDiagnosticLine('/usr/bin/ld: main.o: in function `PASCALMAIN'':', '', D));
     AssertTrue('the line naming the function of the next error is a note', D.Severity = dsNote);
     AssertTrue(ParseFpcDiagnosticLine('ld: library not found for -lfoo', '', D));

@@ -199,6 +199,43 @@ begin
     Emit('{"event":"pass",' + TestHead(ATest) + ',"durationMs":' + IntToStr(ElapsedMs) + '}');
 end;
 
+{$IF FPC_FULLVERSION < 30300}
+var
+  GInnerBackTraceStr: TBacktraceStrFunc = nil;
+
+function CallSiteBackTraceStr(Addr: CodePointer): ShortString;
+begin
+  // Free Pascal 3.2's lnfodwrf looks up the return address directly instead of the call
+  // instruction before it (fixed in 3.3 via CallSiteAddress). Subtracting 1 byte points
+  // back at the failing assertion line.
+  if PtrUInt(Addr) > 0 then
+    Result := GInnerBackTraceStr(CodePointer(PtrUInt(Addr) - 1))
+  else
+    Result := GInnerBackTraceStr(Addr);
+end;
+{$ENDIF}
+
+function FailureLocationInfo(AFailure: TTestFailure): string;
+{$IF FPC_FULLVERSION < 30300}
+var
+  Saved: TBacktraceStrFunc;
+begin
+  Saved := BackTraceStrFunc;
+  GInnerBackTraceStr := Saved;
+  BackTraceStrFunc := @CallSiteBackTraceStr;
+  try
+    Result := AFailure.LocationInfo;
+  finally
+    BackTraceStrFunc := Saved;
+    GInnerBackTraceStr := nil;
+  end;
+end;
+{$ELSE}
+begin
+  Result := AFailure.LocationInfo;
+end;
+{$ENDIF}
+
 procedure TNikTestListener.EmitFailure(ATest: TTest; AFailure: TTestFailure; const Kind: string);
 var
   SourceFile: string;
@@ -207,7 +244,7 @@ begin
   FReported := True;
   Inc(FFailed);
   // fpcunit never fills SourceUnitName/LineNumber; the location comes from the raising address
-  ParseLocation(AFailure.LocationInfo, SourceFile, Line);
+  ParseLocation(FailureLocationInfo(AFailure), SourceFile, Line);
   Emit('{"event":"fail",' + TestHead(ATest) + ',"kind":' + JsonStr(Kind) + ',"message":' +
     JsonStr(AFailure.ExceptionMessage) + ',"exception":' + JsonStr(AFailure.ExceptionClassName) +
     ',"sourceFile":' + JsonStr(SourceFile) +

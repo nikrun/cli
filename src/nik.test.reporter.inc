@@ -201,6 +201,43 @@ TEST_REPORTER_SOURCE =
   '    Emit(''{"event":"pass",'' + TestHead(ATest) + '',"durationMs":'' + IntToStr(ElapsedMs) + ''}'');' + LineEnding +
   'end;' + LineEnding +
   '' + LineEnding +
+  '{$IF FPC_FULLVERSION < 30300}' + LineEnding +
+  'var' + LineEnding +
+  '  GInnerBackTraceStr: TBacktraceStrFunc = nil;' + LineEnding +
+  '' + LineEnding +
+  'function CallSiteBackTraceStr(Addr: CodePointer): ShortString;' + LineEnding +
+  'begin' + LineEnding +
+  '  // Free Pascal 3.2''s lnfodwrf looks up the return address directly instead of the call' + LineEnding +
+  '  // instruction before it (fixed in 3.3 via CallSiteAddress). Subtracting 1 byte points' + LineEnding +
+  '  // back at the failing assertion line.' + LineEnding +
+  '  if PtrUInt(Addr) > 0 then' + LineEnding +
+  '    Result := GInnerBackTraceStr(CodePointer(PtrUInt(Addr) - 1))' + LineEnding +
+  '  else' + LineEnding +
+  '    Result := GInnerBackTraceStr(Addr);' + LineEnding +
+  'end;' + LineEnding +
+  '{$ENDIF}' + LineEnding +
+  '' + LineEnding +
+  'function FailureLocationInfo(AFailure: TTestFailure): string;' + LineEnding +
+  '{$IF FPC_FULLVERSION < 30300}' + LineEnding +
+  'var' + LineEnding +
+  '  Saved: TBacktraceStrFunc;' + LineEnding +
+  'begin' + LineEnding +
+  '  Saved := BackTraceStrFunc;' + LineEnding +
+  '  GInnerBackTraceStr := Saved;' + LineEnding +
+  '  BackTraceStrFunc := @CallSiteBackTraceStr;' + LineEnding +
+  '  try' + LineEnding +
+  '    Result := AFailure.LocationInfo;' + LineEnding +
+  '  finally' + LineEnding +
+  '    BackTraceStrFunc := Saved;' + LineEnding +
+  '    GInnerBackTraceStr := nil;' + LineEnding +
+  '  end;' + LineEnding +
+  'end;' + LineEnding +
+  '{$ELSE}' + LineEnding +
+  'begin' + LineEnding +
+  '  Result := AFailure.LocationInfo;' + LineEnding +
+  'end;' + LineEnding +
+  '{$ENDIF}' + LineEnding +
+  '' + LineEnding +
   'procedure TNikTestListener.EmitFailure(ATest: TTest; AFailure: TTestFailure; const Kind: string);' + LineEnding +
   'var' + LineEnding +
   '  SourceFile: string;' + LineEnding +
@@ -209,7 +246,7 @@ TEST_REPORTER_SOURCE =
   '  FReported := True;' + LineEnding +
   '  Inc(FFailed);' + LineEnding +
   '  // fpcunit never fills SourceUnitName/LineNumber; the location comes from the raising address' + LineEnding +
-  '  ParseLocation(AFailure.LocationInfo, SourceFile, Line);' + LineEnding +
+  '  ParseLocation(FailureLocationInfo(AFailure), SourceFile, Line);' + LineEnding +
   '  Emit(''{"event":"fail",'' + TestHead(ATest) + '',"kind":'' + JsonStr(Kind) + '',"message":'' +' + LineEnding +
   '    JsonStr(AFailure.ExceptionMessage) + '',"exception":'' + JsonStr(AFailure.ExceptionClassName) +' + LineEnding +
   '    '',"sourceFile":'' + JsonStr(SourceFile) +' + LineEnding +
