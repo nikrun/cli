@@ -27,6 +27,7 @@ type
     procedure TestManifestRejectsUnsafeName;
     procedure TestMappedDependencyReadsEveryField;
     procedure TestCrlfLineEndings;
+    procedure TestResetOnlyAsFirstItem;
   end;
 
 implementation
@@ -306,6 +307,25 @@ begin
   AssertEquals('demo', Parsed.Base.Name);
   AssertEquals('no carriage return in values', 'src/main.pas', Parsed.Base.Entry);
   AssertEquals('Windows line ends', Parsed.Base.Description);
+end;
+
+procedure TManifestIoTests.TestResetOnlyAsFirstItem;
+var
+  M: TParsedManifest;
+begin
+  // '$reset' clears the inherited items only as the first item; anywhere else it would be taken as a define,
+  // a check or a linker argument
+  M := Parse(HEAD + '  build:' + LineEnding + '    defines: ["$reset", A]' + LineEnding);
+  AssertEquals('as the first item it is kept', '$reset', M.Base.Build.Defines[0]);
+  ExpectManifestError(HEAD + '  build:' + LineEnding + '    defines: [A, "$reset"]' + LineEnding,
+    '''$reset'' must be the first item of ''program.build.defines''');
+  ExpectManifestError(HEAD + '  build:' + LineEnding + '    checks: [io, "$reset"]' + LineEnding,
+    '''$reset'' must be the first item of ''program.build.checks''');
+  ExpectManifestError(HEAD + '  build:' + LineEnding + '    linkerArgs: [-s, "$reset"]' + LineEnding,
+    '''$reset'' must be the first item of ''program.build.linkerArgs''');
+  ExpectManifestError(HEAD + '  windows:' + LineEnding + '    manifest:' + LineEnding +
+    '      supportedOS: [win10, "$reset"]' + LineEnding,
+    '''$reset'' must be the first item of ''program.windows.manifest.supportedOS''');
 end;
 
 initialization

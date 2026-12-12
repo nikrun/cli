@@ -159,6 +159,11 @@ begin
       RaiseManifestError(AManifestPath, Item.Line,
         Format('All items in ''%s'' must be non-empty strings.', [AFieldName]));
     Result[I] := Trim(Item.ScalarValue);
+    // Only the first item clears the inherited list; later it would be taken as an ordinary item
+    if (I > 0) and SameText(Result[I], '$reset') then
+      RaiseManifestError(AManifestPath, Item.Line,
+        Format('''$reset'' must be the first item of ''%s'': it clears the inherited items before the others ' +
+          'are added.', [AFieldName]));
   end;
 end;
 
