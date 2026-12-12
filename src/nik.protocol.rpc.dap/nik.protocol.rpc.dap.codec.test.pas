@@ -14,6 +14,7 @@ type
     function ParseErrorCode(const Payload: string; out ErrText: string): Integer;
   published
     procedure TestEnvelopeParsing;
+    procedure TestEscapedCharactersBecomeUtf8;
     procedure TestInvalidEnvelopes;
     procedure TestOutgoingEnvelopes;
     procedure TestInitializeAndCapabilities;
@@ -339,6 +340,25 @@ begin
   finally
     Body.Free;
   end;
+end;
+
+procedure TDapCodecTests.TestEscapedCharactersBecomeUtf8;
+var
+  Msg: TDapMessage;
+  Seq: Int64;
+  Command: string;
+begin
+  // A client that escapes non-ASCII text, here a path with an umlaut and U+1F600 as a surrogate pair
+  Msg := ParseDapMessage('{"seq":1,"type":"request","command":"evaluate",' +
+    '"arguments":{"expression":"K\u00e4se \uD83D\uDE00"}}');
+  try
+    AssertEquals('the umlaut and the emoji in UTF-8', 'K'#$C3#$A4'se '#$F0#$9F#$98#$80,
+      JsonGetStr(Msg.Arguments, 'expression'));
+  finally
+    Msg.Free;
+  end;
+  AssertTrue(PeekDapRequest('{"seq":2,"type":"request","command":"\u00e4"}', Seq, Command));
+  AssertEquals('the peeked command in UTF-8', #$C3#$A4, Command);
 end;
 
 initialization
