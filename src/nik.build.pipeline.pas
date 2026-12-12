@@ -545,6 +545,9 @@ begin
     Root.Add('counts', CountsObj);
 
     Root.Add('diagnostics', DiagnosticsToJson(Res.Compile.ParsedOutput.Diagnostics));
+    // What the compiler printed, also when no line of it became a diagnostic
+    if not Res.Compile.Success then
+      Root.Add('compilerOutput', TrimRight(Res.Compile.RawCompilerOutput));
 
     // nik's own warnings from preparing the build (same shape as in 'nik test --json')
     WarnArr := TJSONArray.Create;

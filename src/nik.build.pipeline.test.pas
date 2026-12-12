@@ -310,6 +310,7 @@ begin
       AssertEquals(1, Obj.Arrays['warnings'].Count);
       AssertEquals('pin ignored', Obj.Arrays['warnings'].Objects[0].Strings['message']);
       AssertEquals('app/nik.yaml', Obj.Arrays['warnings'].Objects[0].Strings['file']);
+      AssertNull('no compiler output after a successful build', Obj.Find('compilerOutput'));
     finally
       Obj.Free;
     end;
@@ -331,6 +332,7 @@ begin
     Probe.Action := paFinish;
     Probe.Res.Compile.Success := False;
     Probe.Res.Compile.ExitCode := 1;
+    Probe.Res.Compile.RawCompilerOutput := 'Linking app.exe'#10'ld: cannot find -lfoo'#10;
     Root.AddCommand(Probe);
     Obj := RunCommandJson(Root, ['build', '--json'], ExitCode);
     try
@@ -338,6 +340,8 @@ begin
       AssertFalse(Obj.Booleans['success']);
       AssertEquals(1, Obj.Integers['exitCode']);
       AssertEquals(0, Obj.Arrays['warnings'].Count);
+      AssertEquals('what the compiler printed, also without a diagnostic',
+        'Linking app.exe'#10'ld: cannot find -lfoo', Obj.Strings['compilerOutput']);
     finally
       Obj.Free;
     end;
