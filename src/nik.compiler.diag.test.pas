@@ -22,11 +22,13 @@ type
     procedure TestStreamingParserAcrossChunkBoundaries;
     procedure TestLinkerLinesAreDiagnostics;
     procedure TestRelativePathIsReadInTheCompilerDirectory;
+    procedure TestLinesInTheAnsiCodePageBecomeUtf8;
   end;
 
 implementation
 
 uses
+  {$IFDEF WINDOWS}Windows,{$ENDIF}
   SysUtils, nik.fs, nik.paths, nik.testkit;
 
 procedure TCompilerDiagTests.TestLocatedErrorWithLineAndColumn;
@@ -76,6 +78,36 @@ begin
   AssertFalse(ParseFpcDiagnosticLine('Compiling main.pas', '', D));
   AssertFalse(ParseFpcDiagnosticLine('', '', D));
   AssertFalse('a program other than a linker', ParseFpcDiagnosticLine('/usr/bin/gold-star: something', '', D));
+end;
+
+procedure TCompilerDiagTests.TestLinesInTheAnsiCodePageBecomeUtf8;
+const
+  Utf8Dir = 'pr'#$C3#$BC'f';
+var
+  Output: TParsedCompilerOutput;
+  {$IFDEF WINDOWS}
+  Ansi: RawByteString;
+  Line: string;
+  {$ENDIF}
+begin
+  // UTF-8 stays as it is, on every platform
+  Output := ParseFpcCompilerOutput('C:\' + Utf8Dir + '\p.pas(3,3) Error: Identifier not found "x"', '');
+  AssertEquals(1, Length(Output.Diagnostics));
+  AssertTrue('UTF-8 path kept: ' + Output.Diagnostics[0].FilePath, Pos(Utf8Dir, Output.Diagnostics[0].FilePath) > 0);
+  {$IFDEF WINDOWS}
+  // What Free Pascal writes on Windows: the path in the ANSI code page ($FC for the u with umlaut in 1252)
+  Ansi := UTF8Decode(Utf8Dir);
+  SetCodePage(Ansi, Windows.GetACP, True);
+  if (Windows.GetACP = CP_UTF8) or (Pos('?', Ansi) > 0) then
+    Exit; // the code page of this system has no such character or is UTF-8 already
+  Line := '';
+  SetLength(Line, Length(Ansi));
+  Move(Ansi[1], Line[1], Length(Ansi));
+  Output := ParseFpcCompilerOutput('C:\' + Line + '\p.pas(3,3) Error: Identifier not found "x"', '');
+  AssertEquals(1, Length(Output.Diagnostics));
+  AssertTrue('the path as UTF-8: ' + Output.Diagnostics[0].FilePath, Pos(Utf8Dir, Output.Diagnostics[0].FilePath) > 0);
+  AssertEquals('Identifier not found "x"', Output.Diagnostics[0].Message);
+  {$ENDIF}
 end;
 
 procedure TCompilerDiagTests.TestRelativePathIsReadInTheCompilerDirectory;

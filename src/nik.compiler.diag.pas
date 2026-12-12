@@ -70,7 +70,63 @@ function DiagnosticsToJson(const Diags: TCompilerDiagnosticArray): TJSONArray;
 implementation
 
 uses
+  {$IFDEF WINDOWS}Windows,{$ENDIF}
   nik.types, nik.paths;
+
+{ True when Text is well-formed UTF-8: every lead byte has its continuation bytes. }
+function IsWellFormedUtf8(const Text: string): Boolean;
+var
+  I, Len, Follow, K: Integer;
+  B: Byte;
+begin
+  I := 1;
+  Len := Length(Text);
+  while I <= Len do
+  begin
+    B := Ord(Text[I]);
+    if B < $80 then
+      Follow := 0
+    else if (B >= $C2) and (B <= $DF) then
+      Follow := 1
+    else if (B >= $E0) and (B <= $EF) then
+      Follow := 2
+    else if (B >= $F0) and (B <= $F4) then
+      Follow := 3
+    else
+      Exit(False);
+    if I + Follow > Len then
+      Exit(False);
+    for K := 1 to Follow do
+      if (Ord(Text[I + K]) and $C0) <> $80 then
+        Exit(False);
+    Inc(I, Follow + 1);
+  end;
+  Result := True;
+end;
+
+{ A line of compiler output as UTF-8. On Windows the compiler writes its messages, and the paths in them, in
+  the ANSI code page of the system: a 'prüf' directory arrives as the single byte $FC. A line that is UTF-8
+  already (a system set to UTF-8, text quoted from a UTF-8 source) stays as it is. }
+function CompilerLineToUtf8(const Line: string): string;
+{$IFDEF WINDOWS}
+var
+  Ansi: RawByteString;
+  Utf8: RawByteString;
+{$ENDIF}
+begin
+  Result := Line;
+  {$IFDEF WINDOWS}
+  if IsWellFormedUtf8(Line) then
+    Exit;
+  Ansi := Line;
+  SetCodePage(Ansi, Windows.GetACP, False);
+  Utf8 := UTF8Encode(UnicodeString(Ansi));
+  // The bytes, not a conversion back into the code page of string
+  SetLength(Result, Length(Utf8));
+  if Length(Utf8) > 0 then
+    Move(Utf8[1], Result[1], Length(Utf8));
+  {$ENDIF}
+end;
 
 {$push}{$warn 6018 off}
 function SeverityToString(ASev: TDiagSeverity): string;
@@ -436,7 +492,7 @@ var
   Diag: TCompilerDiagnostic;
   Event: TCompilerEvent;
 begin
-  LineText := RawLine;
+  LineText := CompilerLineToUtf8(RawLine);
   if (Length(LineText) > 0) and (LineText[Length(LineText)] = #13) then
     Delete(LineText, Length(LineText), 1);
 
