@@ -38,6 +38,7 @@ type
     procedure TestNoDebugReachesTheHost;
     procedure TestTerminateStopsTheProgram;
     procedure TestStepSelectsRequestedThread;
+    procedure TestVariablesOfAnEarlierStopAreRefused;
   end;
 
   TDapSessionLocalsTests = class(TTestCase)
@@ -71,6 +72,8 @@ type
     FSourceFile: string;
   public
     Calls: TStringList;
+    { A step pauses the program again at the next PumpAndDrainEvents (off by default). }
+    PauseAfterStep: Boolean;
     { What QueryCallStack reports as the depth of the stack: 1 by default, -1 for a depth it does not know. }
     TotalFrames: Integer;
     constructor Create(const SourceFile: string);
@@ -197,6 +200,11 @@ end;
 procedure TFakeDebugHost.StepOver;
 begin
   Calls.Add('StepOver');
+  if PauseAfterStep then
+  begin
+    FPaused := False;
+    FPauseDue := True;
+  end;
 end;
 
 procedure TFakeDebugHost.SelectThread(ThreadId: Integer);
@@ -623,6 +631,51 @@ begin
     AssertTrue('the program ends after continue: ' + Sent.Text, (Continued >= 0) and (Exited > Continued));
     AssertTrue(Sent[Exited], Pos('"exitCode" : 0', Sent[Exited]) > 0);
     AssertTrue('terminated follows exited', Terminated > Exited);
+  finally
+    Sent.Free;
+    Requests.Free;
+  end;
+end;
+
+procedure TDapSessionFakeHostTests.TestVariablesOfAnEarlierStopAreRefused;
+var
+  Requests: TMemoryStream;
+  Host: TFakeDebugHost;
+  Sent: TStringList;
+  Calls: string;
+  Scopes, Before, After, Stops, I: Integer;
+begin
+  // A handle names the variables of one stop: after the program ran on (here a step), the client must ask
+  // anew and an old handle is refused instead of showing values of another moment
+  Host := TFakeDebugHost.Create(JoinPath(FRoot, 'hello.pas'));
+  Host.PauseAfterStep := True;
+  Requests := TMemoryStream.Create;
+  Sent := nil;
+  try
+    WriteRequest(Requests, 1, 'initialize', TJSONObject.Create(['adapterID', 'nik']));
+    WriteRequest(Requests, 2, 'launch', TJSONObject.Create(['program', JoinPath(FRoot, 'hello.exe'), 'cwd', FRoot]));
+    WriteRequest(Requests, 3, 'configurationDone');
+    WriteRequest(Requests, 4, 'stackTrace', TJSONObject.Create(['threadId', 1]));
+    WriteRequest(Requests, 5, 'scopes', TJSONObject.Create(['frameId', 1]));
+    WriteRequest(Requests, 6, 'variables', TJSONObject.Create(['variablesReference', 1]));
+    WriteRequest(Requests, 7, 'next', TJSONObject.Create(['threadId', 1]));
+    WriteRequest(Requests, 8, 'threads');
+    WriteRequest(Requests, 9, 'variables', TJSONObject.Create(['variablesReference', 1]));
+    WriteRequest(Requests, 10, 'disconnect');
+    Sent := RunFakeSession(Host, Requests, Calls);
+
+    Scopes := FindLine(Sent, 'response scopes True');
+    AssertTrue('scopes of the first stop: ' + Sent.Text, Scopes >= 0);
+    AssertTrue(Sent[Scopes], Pos('"variablesReference" : 1', Sent[Scopes]) > 0);
+    Before := FindLine(Sent, 'response variables True');
+    AssertTrue('the handle works during its stop: ' + Sent.Text, Before > Scopes);
+    Stops := 0;
+    for I := 0 to Sent.Count - 1 do
+      if Pos('event stopped ', Sent[I]) = 1 then
+        Inc(Stops);
+    AssertEquals('the step stopped again: ' + Sent.Text, 2, Stops);
+    After := FindLine(Sent, 'response variables False');
+    AssertTrue('the old handle is refused after the step: ' + Sent.Text, After > Before);
   finally
     Sent.Free;
     Requests.Free;

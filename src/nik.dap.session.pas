@@ -611,8 +611,10 @@ var
 begin
   Result := nil;
   Slot := HandleSlot(Args.VariablesReference, FVarBase, Length(FVarHandles));
+  // An empty answer would show the client a scope without variables; it has to ask anew for this stop
   if Slot < 0 then
-    Exit;
+    raise EDapProtocolError.Create(DAP_ERR_INVALID_ARGS,
+      Format('Unknown variables reference %d: it belongs to an earlier stop.', [Args.VariablesReference]));
 
   H := FVarHandles[Slot];
   case H.Kind of
