@@ -305,7 +305,10 @@ begin
       Exit(I);
     end;
 
-  if (not SameText(EffProfile, 'debug')) and (not SameText(EffProfile, 'release')) then
+  // The built-in profiles by their own name
+  if SameText(EffProfile, 'debug') or SameText(EffProfile, 'release') then
+    AResolvedProfileName := LowerCase(EffProfile)
+  else
   begin
     AvailList := 'debug, release';
     for I := 0 to High(AManifest.Profiles) do
