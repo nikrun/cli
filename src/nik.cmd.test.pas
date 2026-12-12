@@ -18,6 +18,7 @@ type
     procedure TestJsonErrorIsAnObject;
     procedure TestOtherExceptionsPassThrough;
     procedure TestReporterVariants;
+    procedure TestStreamReporterWritesTheErrorAsEvent;
   end;
 
 implementation
@@ -61,6 +62,30 @@ function TProbeCommand.CurrentReporter: TReporter;
 begin
   Result := Reporter;
 end;
+
+type
+  { A reporter that only says it streams: the session, IsJson and the error event come from TReporter. }
+  TStreamOnlyReporter = class(TReporter)
+  public
+    function IsJsonStream: Boolean; override;
+  end;
+
+  TStreamProbeCommand = class(TProbeCommand)
+  protected
+    function CreateReporter(Context: TCommandContext): TReporter; override;
+  end;
+
+function TStreamOnlyReporter.IsJsonStream: Boolean;
+begin
+  Result := True;
+end;
+
+{$push}{$warn 5024 off}
+function TStreamProbeCommand.CreateReporter(Context: TCommandContext): TReporter;
+begin
+  Result := TStreamOnlyReporter.Create;
+end;
+{$pop}
 
 { A tree with the probe as 'probe'; with WithJson the probe has --json. }
 function NewTree(WithJson: Boolean; out Probe: TProbeCommand): TCommand;
@@ -220,6 +245,31 @@ begin
     Error.Free;
     Json.Free;
     Text.Free;
+  end;
+end;
+
+procedure TReportingCommandTests.TestStreamReporterWritesTheErrorAsEvent;
+var
+  Root: TCommand;
+  Probe: TStreamProbeCommand;
+  Output: string;
+  Reporter: TReporter;
+begin
+  Reporter := TStreamOnlyReporter.Create;
+  try
+    AssertTrue('a stream is JSON', Reporter.IsJson);
+  finally
+    Reporter.Free;
+  end;
+  Root := TCommand.Create('nik', '');
+  try
+    Probe := TStreamProbeCommand.Create('probe', 'Probe');
+    Root.AddCommand(Probe);
+    Probe.Action := paRaiseNik;
+    AssertEquals('the exit code of the error', 4, RunCommandArgs(Root, ['probe'], Output));
+    AssertEquals('{"event":"error","success":false,"exitCode":4,"error":"bad input"}', Trim(Output));
+  finally
+    Root.Free;
   end;
 end;
 

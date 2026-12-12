@@ -158,10 +158,7 @@ type
   TTestStreamReporter = class(TTestJsonReporter)
   private
     FBuildReported: Boolean;
-    FSession: TJsonStreamSession;
-    procedure WriteStreamLine(const Line: string);
     procedure WriteEvent(Data: TJSONObject);
-    { The build event; Diagnostics is owned by the event. }
     { Writes Event (the stream's one build event) and frees it. }
     procedure WriteBuildEvent(Event: TJSONObject);
   protected
@@ -170,9 +167,7 @@ type
     procedure WriteFinal(BuildOk: Boolean; const Res: TProjectCompileResult; BuildRan: Boolean;
       const Outcome: TTestOutcome); override;
   public
-    destructor Destroy; override;
     function IsJsonStream: Boolean; override;
-    procedure Start; override;
     function ReportError(Error: ENikError): Boolean; override;
     procedure NothingToRun; override;
     procedure BuildFinished; override;
@@ -760,34 +755,14 @@ end;
 
 { TTestStreamReporter }
 
-destructor TTestStreamReporter.Destroy;
-begin
-  FreeAndNil(FSession);
-  inherited Destroy;
-end;
-
 function TTestStreamReporter.IsJsonStream: Boolean;
 begin
   Result := True;
 end;
 
-procedure TTestStreamReporter.WriteStreamLine(const Line: string);
-begin
-  Context.WriteLine(Line);
-end;
-
-procedure TTestStreamReporter.Start;
-begin
-  inherited Start;
-  FreeAndNil(FSession);
-  FSession := TJsonStreamSession.Create(@WriteStreamLine);
-  FSession.Attach;
-end;
-
 procedure TTestStreamReporter.WriteEvent(Data: TJSONObject);
 begin
-  Context.WriteLine(Data.FormatJSON(AsCompressedJSON, 0));
-  Flush(Output);
+  StreamSession.WriteEvent(Data);
 end;
 
 procedure TTestStreamReporter.WriteBuildEvent(Event: TJSONObject);

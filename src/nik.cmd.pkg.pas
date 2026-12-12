@@ -24,15 +24,8 @@ type
 
   { --json-stream: NDJSON progress events followed by a final done event. }
   TPkgStreamReporter = class(TPkgReporter)
-  private
-    FStream: TObject;
-    procedure WriteStreamLine(const Line: string);
   public
-    destructor Destroy; override;
-    function IsJson: Boolean; override;
     function IsJsonStream: Boolean; override;
-    procedure Start; override;
-    function ReportError(Error: ENikError): Boolean; override;
     procedure Resolved(const ManifestPath, ProjectDir: string; const Res: TPackageResolutionResult); override;
   end;
 
@@ -304,38 +297,8 @@ end;
 
 { TPkgStreamReporter }
 
-destructor TPkgStreamReporter.Destroy;
-begin
-  FreeAndNil(FStream);
-  inherited Destroy;
-end;
-
-function TPkgStreamReporter.IsJson: Boolean;
-begin
-  Result := True;
-end;
-
 function TPkgStreamReporter.IsJsonStream: Boolean;
 begin
-  Result := True;
-end;
-
-procedure TPkgStreamReporter.WriteStreamLine(const Line: string);
-begin
-  Context.WriteLine(Line);
-end;
-
-procedure TPkgStreamReporter.Start;
-begin
-  FreeAndNil(FStream);
-  FStream := TJsonStreamSession.Create(@WriteStreamLine);
-  TJsonStreamSession(FStream).Attach;
-end;
-
-function TPkgStreamReporter.ReportError(Error: ENikError): Boolean;
-begin
-  if FStream <> nil then
-    TJsonStreamSession(FStream).EmitError(Error.Message, Error.ExitCode);
   Result := True;
 end;
 
@@ -346,7 +309,7 @@ var
 begin
   Payload := BuildPkgResolvedJson(ManifestPath, ProjectDir, Res);
   try
-    TJsonStreamSession(FStream).EmitDone(Payload);
+    StreamSession.EmitDone(Payload);
   finally
     Payload.Free;
   end;

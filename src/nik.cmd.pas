@@ -14,31 +14,38 @@ unit nik.cmd;
 interface
 
 uses
-  SysUtils, fpjson, Pascaline.Cli.Command, nik.types;
+  SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.stream;
 
 type
   { Writes what a command reports. The base reports no results of its own, only errors. }
   TReporter = class
   private
     FContext: TCommandContext;
+    FStreamSession: TJsonStreamSession;
+    procedure WriteStreamLine(const Line: string);
   protected
+    { The NDJSON session of a --json-stream run, opened by Start; nil for the other variants. }
+    property StreamSession: TJsonStreamSession read FStreamSession;
     { The object the JSON variant writes for an error: success, exitCode and error. Subclasses add their
       own fields. The caller frees it. }
     function ErrorToJson(Error: ENikError): TJSONObject; virtual;
     { Writes a JSON result to the output of the context (stdout, or a buffer in tests). }
     procedure WriteJsonObject(Data: TJSONObject);
   public
-    { True for the JSON variant: messages for people are left out. }
+    destructor Destroy; override;
+    { True for the JSON variants (--json and --json-stream): messages for people are left out. }
     function IsJson: Boolean; virtual;
     { True for NDJSON streaming (--json-stream). }
     function IsJsonStream: Boolean; virtual;
     { True when the steps and the progress of long work (an SDK install, a download) are shown: on the
       terminal and as events of the NDJSON stream, not with the single JSON object of --json. }
     function ShowsProgress: Boolean;
-    { Called right after Context is assigned and before Execute runs. }
+    { Called right after Context is assigned and before Execute runs; a --json-stream reporter opens its
+      session here. }
     procedure Start; virtual;
-    { Reports an error that ends the command and returns True. The text variant returns False and
-      leaves the error to nik's own error report ("error: <message>" on stderr). }
+    { Reports an error that ends the command and returns True: as an error event in a --json-stream run, as
+      an object with --json. The text variant returns False and leaves the error to nik's own error report
+      ("error: <message>" on stderr). }
     function ReportError(Error: ENikError): Boolean; virtual;
     { The context of the run the reporter belongs to; set by TReportingCommand.Run. }
     property Context: TCommandContext read FContext write FContext;
@@ -79,7 +86,7 @@ type
 implementation
 
 uses
-  nik.term, nik.stream;
+  nik.term;
 
 { The handler of every TReportingCommand: the parsed command is the node itself. }
 function RunReportingCommand(Context: TCommandContext): Integer;
@@ -100,9 +107,20 @@ begin
   FContext.WriteLine(FormatJsonOutput(Data));
 end;
 
+destructor TReporter.Destroy;
+begin
+  FreeAndNil(FStreamSession);
+  inherited Destroy;
+end;
+
+procedure TReporter.WriteStreamLine(const Line: string);
+begin
+  FContext.WriteLine(Line);
+end;
+
 function TReporter.IsJson: Boolean;
 begin
-  Result := False;
+  Result := IsJsonStream;
 end;
 
 function TReporter.IsJsonStream: Boolean;
@@ -117,12 +135,23 @@ end;
 
 procedure TReporter.Start;
 begin
+  FreeAndNil(FStreamSession);
+  if IsJsonStream then
+  begin
+    FStreamSession := TJsonStreamSession.Create(@WriteStreamLine);
+    FStreamSession.Attach;
+  end;
 end;
 
 function TReporter.ReportError(Error: ENikError): Boolean;
 var
   Data: TJSONObject;
 begin
+  if FStreamSession <> nil then
+  begin
+    FStreamSession.EmitError(Error.Message, Error.ExitCode);
+    Exit(True);
+  end;
   Result := IsJson;
   if not Result then
     Exit;

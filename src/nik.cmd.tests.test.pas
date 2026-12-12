@@ -312,6 +312,7 @@ begin
       Error := ENikError.Create('The test runner could not be started.');
       try
         Reporter.Context := Context;
+        Reporter.Start;
         BuildRes := Default(TProjectCompileResult);
         BuildRes.Compile.Success := True;
         Reporter.Run.BuildRes := BuildRes;
@@ -383,6 +384,7 @@ begin
           Reporter := TTestJsonReporter.Create;
         try
           Reporter.Context := Context;
+          Reporter.Start;
           Reporter.Run.BuildRes := BuildRes;
           Reporter.BuildFinished;
           AssertEquals(1, Reporter.BuildFailed);

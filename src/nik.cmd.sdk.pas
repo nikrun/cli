@@ -159,15 +159,8 @@ type
   end;
 
   TSdkStreamReporter = class(TSdkReporter)
-  private
-    FSession: TJsonStreamSession;
-    procedure WriteStreamLine(const Line: string);
   public
-    destructor Destroy; override;
-    function IsJson: Boolean; override;
     function IsJsonStream: Boolean; override;
-    procedure Start; override;
-    function ReportError(Error: ENikError): Boolean; override;
     procedure InstalledListed(const Sdks: TInstalledSdkArray; const Sizes: TInt64Array; TotalSize: Int64;
       const Updates: TSdkUpdateCommits; const Targets: TInstalledTargetPackArray;
       const TargetSizes: TInt64Array; const Tools: TInstalledCrossToolsArray;
@@ -1135,38 +1128,8 @@ end;
 
 { TSdkStreamReporter }
 
-destructor TSdkStreamReporter.Destroy;
-begin
-  FreeAndNil(FSession);
-  inherited Destroy;
-end;
-
-function TSdkStreamReporter.IsJson: Boolean;
-begin
-  Result := True;
-end;
-
 function TSdkStreamReporter.IsJsonStream: Boolean;
 begin
-  Result := True;
-end;
-
-procedure TSdkStreamReporter.WriteStreamLine(const Line: string);
-begin
-  Context.WriteLine(Line);
-end;
-
-procedure TSdkStreamReporter.Start;
-begin
-  FreeAndNil(FSession);
-  FSession := TJsonStreamSession.Create(@WriteStreamLine);
-  FSession.Attach;
-end;
-
-function TSdkStreamReporter.ReportError(Error: ENikError): Boolean;
-begin
-  if FSession <> nil then
-    FSession.EmitError(Error.Message, Error.ExitCode);
   Result := True;
 end;
 
@@ -1193,7 +1156,7 @@ var
 begin
   Payload := BuildInstalledResultJson(Res);
   try
-    FSession.EmitDone(Payload);
+    StreamSession.EmitDone(Payload);
   finally
     Payload.Free;
   end;
@@ -1205,7 +1168,7 @@ var
 begin
   Payload := BuildUpdatedResultJson(Items, UpdatedCount, UpToDateCount);
   try
-    FSession.EmitDone(Payload);
+    StreamSession.EmitDone(Payload);
   finally
     Payload.Free;
   end;
