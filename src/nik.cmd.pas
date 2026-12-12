@@ -32,6 +32,8 @@ type
     { Writes a JSON result to the output of the context (stdout, or a buffer in tests). }
     procedure WriteJsonObject(Data: TJSONObject);
   public
+    { Virtual, so that a command can create its reporters from a TReporterClass. }
+    constructor Create; virtual;
     destructor Destroy; override;
     { True for the JSON variants (--json and --json-stream): messages for people are left out. }
     function IsJson: Boolean; virtual;
@@ -51,6 +53,8 @@ type
     property Context: TCommandContext read FContext write FContext;
   end;
 
+  TReporterClass = class of TReporter;
+
   { The JSON variant of the default reporter. }
   TJsonReporter = class(TReporter)
   public
@@ -62,9 +66,20 @@ type
   TReportingCommand = class(TCommand)
   private
     FReporter: TReporter;
+    { Raises ENikError (exit code 2) if both --json and --json-stream were given. }
+    procedure CheckJsonFlagConflict(Context: TCommandContext);
   protected
-    { The reporter for one run, owned by Run. The default reports only errors, as JSON when --json was
-      given. }
+    { The reporter class of the text variant; TReporter reports only errors. }
+    function TextReporterClass: TReporterClass; virtual;
+    { The reporter class of --json; TJsonReporter reports only errors. }
+    function JsonReporterClass: TReporterClass; virtual;
+    { The reporter class of --json-stream; only asked when the command has that flag. }
+    function StreamReporterClass: TReporterClass; virtual;
+    { The text variant of the reporter, from TextReporterClass; a command whose text reporter needs
+      flags of the run creates it here. }
+    function CreateTextReporter(Context: TCommandContext): TReporter; virtual;
+    { The reporter for one run, owned by Run: the stream, JSON or text variant by the flags. With both
+      --json and --json-stream the plain JSON reporter, which reports the conflict. }
     function CreateReporter(Context: TCommandContext): TReporter; virtual;
     { Does the work of the command and returns its exit code. }
     function Execute(Context: TCommandContext): Integer; virtual; abstract;
@@ -72,14 +87,13 @@ type
     function JsonRequested(Context: TCommandContext): Boolean;
     { True when the command has a --json-stream flag and it was given. }
     function JsonStreamRequested(Context: TCommandContext): Boolean;
-    { Raises ENikError (exit code 2) if both --json and --json-stream were given. }
-    procedure CheckJsonFlagConflict(Context: TCommandContext);
     { The reporter of the current run (nil outside Run). }
     property Reporter: TReporter read FReporter;
   public
     constructor Create(const CommandName, CommandSummary: string);
-    { Runs the command: creates the reporter, calls Execute and reports an ENikError through the
-      reporter. An error the reporter leaves alone is raised again for nik's own error report. }
+    { Runs the command: creates the reporter, rejects --json together with --json-stream, calls Execute
+      and reports an ENikError through the reporter. An error the reporter leaves alone is raised again
+      for nik's own error report. }
     function Run(Context: TCommandContext): Integer;
   end;
 
@@ -95,6 +109,11 @@ begin
 end;
 
 { TReporter }
+
+constructor TReporter.Create;
+begin
+  inherited Create;
+end;
 
 function TReporter.ErrorToJson(Error: ENikError): TJSONObject;
 begin
@@ -178,12 +197,40 @@ begin
   Handler := @RunReportingCommand;
 end;
 
-function TReportingCommand.CreateReporter(Context: TCommandContext): TReporter;
+function TReportingCommand.TextReporterClass: TReporterClass;
 begin
-  if JsonRequested(Context) then
+  Result := TReporter;
+end;
+
+function TReportingCommand.JsonReporterClass: TReporterClass;
+begin
+  Result := TJsonReporter;
+end;
+
+function TReportingCommand.StreamReporterClass: TReporterClass;
+begin
+  Result := TJsonReporter;
+end;
+
+function TReportingCommand.CreateTextReporter(Context: TCommandContext): TReporter;
+begin
+  Result := TextReporterClass.Create;
+end;
+
+function TReportingCommand.CreateReporter(Context: TCommandContext): TReporter;
+var
+  Json, Stream: Boolean;
+begin
+  Json := JsonRequested(Context);
+  Stream := JsonStreamRequested(Context);
+  if Json and Stream then
     Result := TJsonReporter.Create
+  else if Stream then
+    Result := StreamReporterClass.Create
+  else if Json then
+    Result := JsonReporterClass.Create
   else
-    Result := TReporter.Create;
+    Result := CreateTextReporter(Context);
 end;
 
 function TReportingCommand.JsonRequested(Context: TCommandContext): Boolean;
@@ -213,6 +260,7 @@ begin
     FReporter.Context := Context;
     FReporter.Start;
     try
+      CheckJsonFlagConflict(Context);
       Result := Execute(Context);
     except
       on E: ENikError do

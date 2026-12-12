@@ -31,7 +31,8 @@ type
   { 'nik inspect manifest': the resolved facts of nik.yaml, as text or JSON. }
   TManifestCommand = class(TReportingCommand)
   protected
-    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function TextReporterClass: TReporterClass; override;
+    function JsonReporterClass: TReporterClass; override;
     function Execute(Context: TCommandContext): Integer; override;
   public
     constructor Create;
@@ -40,7 +41,9 @@ type
   { 'nik inspect schema': the nik.yaml schema keys, types, defaults and allowed values. }
   TSchemaCommand = class(TReportingCommand)
   protected
-    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function TextReporterClass: TReporterClass; override;
+    function JsonReporterClass: TReporterClass; override;
+    function CreateTextReporter(Context: TCommandContext): TReporter; override;
     function Execute(Context: TCommandContext): Integer; override;
   public
     constructor Create;
@@ -49,7 +52,8 @@ type
   { 'nik inspect outline': structural symbol and uses-clause outline of a Pascal source file. }
   TOutlineCommand = class(TReportingCommand)
   protected
-    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function TextReporterClass: TReporterClass; override;
+    function JsonReporterClass: TReporterClass; override;
     function Execute(Context: TCommandContext): Integer; override;
   public
     constructor Create;
@@ -58,7 +62,8 @@ type
   { 'nik inspect unit': resolve a unit name and inspect its interface source, uses and symbols. }
   TUnitCommand = class(TReportingCommand)
   protected
-    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function TextReporterClass: TReporterClass; override;
+    function JsonReporterClass: TReporterClass; override;
     function Execute(Context: TCommandContext): Integer; override;
   public
     constructor Create;
@@ -67,7 +72,8 @@ type
   { 'nik inspect symbol': search symbols with signatures and PasDoc documentation. }
   TSymbolCommand = class(TReportingCommand)
   protected
-    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function TextReporterClass: TReporterClass; override;
+    function JsonReporterClass: TReporterClass; override;
     function Execute(Context: TCommandContext): Integer; override;
   public
     constructor Create;
@@ -247,12 +253,14 @@ begin
   AddFlag(JsonFlag);
 end;
 
-function TManifestCommand.CreateReporter(Context: TCommandContext): TReporter;
+function TManifestCommand.TextReporterClass: TReporterClass;
 begin
-  if JsonRequested(Context) then
-    Result := TManifestJsonReporter.Create
-  else
-    Result := TManifestTextReporter.Create;
+  Result := TManifestTextReporter;
+end;
+
+function TManifestCommand.JsonReporterClass: TReporterClass;
+begin
+  Result := TManifestJsonReporter;
 end;
 
 function TManifestCommand.Execute(Context: TCommandContext): Integer;
@@ -409,14 +417,22 @@ begin
   AddFlag(BoolFlag('json-schema', #0, 'Output a Draft-07 JSON Schema document for nik.yaml'));
 end;
 
-function TSchemaCommand.CreateReporter(Context: TCommandContext): TReporter;
+function TSchemaCommand.TextReporterClass: TReporterClass;
 begin
-  if JsonRequested(Context) then
-    Result := TSchemaJsonReporter.Create
-  else if Context.FlagBool('json-schema') then
+  Result := TSchemaTextReporter;
+end;
+
+function TSchemaCommand.JsonReporterClass: TReporterClass;
+begin
+  Result := TSchemaJsonReporter;
+end;
+
+function TSchemaCommand.CreateTextReporter(Context: TCommandContext): TReporter;
+begin
+  if Context.FlagBool('json-schema') then
     Result := TSchemaJsonSchemaReporter.Create
   else
-    Result := TSchemaTextReporter.Create;
+    Result := inherited CreateTextReporter(Context);
 end;
 
 function TSchemaCommand.Execute(Context: TCommandContext): Integer;
@@ -558,12 +574,14 @@ begin
   AddFlag(JsonFlag);
 end;
 
-function TOutlineCommand.CreateReporter(Context: TCommandContext): TReporter;
+function TOutlineCommand.TextReporterClass: TReporterClass;
 begin
-  if JsonRequested(Context) then
-    Result := TOutlineJsonReporter.Create
-  else
-    Result := TOutlineTextReporter.Create;
+  Result := TOutlineTextReporter;
+end;
+
+function TOutlineCommand.JsonReporterClass: TReporterClass;
+begin
+  Result := TOutlineJsonReporter;
 end;
 
 function TOutlineCommand.Execute(Context: TCommandContext): Integer;
@@ -678,12 +696,14 @@ begin
   AddFlag(JsonFlag);
 end;
 
-function TUnitCommand.CreateReporter(Context: TCommandContext): TReporter;
+function TUnitCommand.TextReporterClass: TReporterClass;
 begin
-  if JsonRequested(Context) then
-    Result := TUnitJsonReporter.Create
-  else
-    Result := TUnitTextReporter.Create;
+  Result := TUnitTextReporter;
+end;
+
+function TUnitCommand.JsonReporterClass: TReporterClass;
+begin
+  Result := TUnitJsonReporter;
 end;
 
 function TUnitCommand.Execute(Context: TCommandContext): Integer;
@@ -840,12 +860,14 @@ begin
   AddFlag(JsonFlag);
 end;
 
-function TSymbolCommand.CreateReporter(Context: TCommandContext): TReporter;
+function TSymbolCommand.TextReporterClass: TReporterClass;
 begin
-  if JsonRequested(Context) then
-    Result := TSymbolJsonReporter.Create
-  else
-    Result := TSymbolTextReporter.Create;
+  Result := TSymbolTextReporter;
+end;
+
+function TSymbolCommand.JsonReporterClass: TReporterClass;
+begin
+  Result := TSymbolJsonReporter;
 end;
 
 function TSymbolCommand.Execute(Context: TCommandContext): Integer;

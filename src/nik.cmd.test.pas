@@ -19,12 +19,13 @@ type
     procedure TestOtherExceptionsPassThrough;
     procedure TestReporterVariants;
     procedure TestStreamReporterWritesTheErrorAsEvent;
+    procedure TestReporterClassOfEachVariant;
   end;
 
 implementation
 
 uses
-  fpjson, Pascaline.Cli.Command, nik.types, nik.cli, nik.cmd, nik.testkit;
+  fpjson, Pascaline.Cli.Command, nik.types, nik.cli, nik.stream, nik.cmd, nik.testkit;
 
 type
   TProbeAction = (paReturn, paRaiseNik, paRaiseOther);
@@ -70,9 +71,15 @@ type
     function IsJsonStream: Boolean; override;
   end;
 
+  TTextProbeReporter = class(TReporter);
+  TJsonProbeReporter = class(TJsonReporter);
+
+  { A probe with its own reporter class for each variant. }
   TStreamProbeCommand = class(TProbeCommand)
   protected
-    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function TextReporterClass: TReporterClass; override;
+    function JsonReporterClass: TReporterClass; override;
+    function StreamReporterClass: TReporterClass; override;
   end;
 
 function TStreamOnlyReporter.IsJsonStream: Boolean;
@@ -80,12 +87,30 @@ begin
   Result := True;
 end;
 
-{$push}{$warn 5024 off}
-function TStreamProbeCommand.CreateReporter(Context: TCommandContext): TReporter;
+function TStreamProbeCommand.TextReporterClass: TReporterClass;
 begin
-  Result := TStreamOnlyReporter.Create;
+  Result := TTextProbeReporter;
 end;
-{$pop}
+
+function TStreamProbeCommand.JsonReporterClass: TReporterClass;
+begin
+  Result := TJsonProbeReporter;
+end;
+
+function TStreamProbeCommand.StreamReporterClass: TReporterClass;
+begin
+  Result := TStreamOnlyReporter;
+end;
+
+{ The stream probe as 'probe' with --json and --json-stream. }
+function NewStreamTree(out Probe: TStreamProbeCommand): TCommand;
+begin
+  Result := TCommand.Create('nik', '');
+  Probe := TStreamProbeCommand.Create('probe', 'Probe');
+  Probe.AddFlag(JsonFlag);
+  Probe.AddFlag(JsonStreamFlag);
+  Result.AddCommand(Probe);
+end;
 
 { A tree with the probe as 'probe'; with WithJson the probe has --json. }
 function NewTree(WithJson: Boolean; out Probe: TProbeCommand): TCommand;
@@ -261,13 +286,42 @@ begin
   finally
     Reporter.Free;
   end;
-  Root := TCommand.Create('nik', '');
+  Root := NewStreamTree(Probe);
   try
-    Probe := TStreamProbeCommand.Create('probe', 'Probe');
-    Root.AddCommand(Probe);
     Probe.Action := paRaiseNik;
-    AssertEquals('the exit code of the error', 4, RunCommandArgs(Root, ['probe'], Output));
+    AssertEquals('the exit code of the error', 4, RunCommandArgs(Root, ['probe', '--json-stream'], Output));
     AssertEquals('{"event":"error","success":false,"exitCode":4,"error":"bad input"}', Trim(Output));
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TReportingCommandTests.TestReporterClassOfEachVariant;
+var
+  Root: TCommand;
+  Probe: TStreamProbeCommand;
+  Output: string;
+  ExitCode: Integer;
+  Obj: TJSONObject;
+begin
+  Root := NewStreamTree(Probe);
+  try
+    Probe.Action := paReturn;
+    RunCommandArgs(Root, ['probe'], Output);
+    AssertEquals('text', TTextProbeReporter.ClassName, Probe.UsedReporter.ClassName);
+    RunCommandArgs(Root, ['probe', '--json'], Output);
+    AssertEquals('--json', TJsonProbeReporter.ClassName, Probe.UsedReporter.ClassName);
+    RunCommandArgs(Root, ['probe', '--json-stream'], Output);
+    AssertEquals('--json-stream', TStreamOnlyReporter.ClassName, Probe.UsedReporter.ClassName);
+    Probe.UsedReporter := nil;
+    Obj := RunCommandJson(Root, ['probe', '--json', '--json-stream'], ExitCode);
+    try
+      AssertEquals('both flags', 2, ExitCode);
+      AssertNull('Execute does not run', Probe.UsedReporter);
+      AssertEquals('Options --json and --json-stream cannot be combined.', Obj.Strings['error']);
+    finally
+      Obj.Free;
+    end;
   finally
     Root.Free;
   end;

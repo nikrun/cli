@@ -67,7 +67,8 @@ type
   { 'nik version': the version of nik and the target it was built for. }
   TVersionCommand = class(TReportingCommand)
   protected
-    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function TextReporterClass: TReporterClass; override;
+    function JsonReporterClass: TReporterClass; override;
     function Execute(Context: TCommandContext): Integer; override;
   public
     constructor Create;
@@ -107,12 +108,14 @@ begin
   AddFlag(JsonFlag);
 end;
 
-function TVersionCommand.CreateReporter(Context: TCommandContext): TReporter;
+function TVersionCommand.TextReporterClass: TReporterClass;
 begin
-  if JsonRequested(Context) then
-    Result := TVersionJsonReporter.Create
-  else
-    Result := TVersionTextReporter.Create;
+  Result := TVersionTextReporter;
+end;
+
+function TVersionCommand.JsonReporterClass: TReporterClass;
+begin
+  Result := TVersionJsonReporter;
 end;
 
 function TVersionCommand.Execute(Context: TCommandContext): Integer;

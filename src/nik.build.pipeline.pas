@@ -65,7 +65,8 @@ type
   { Base of 'nik build' and 'nik run': the SOURCE argument, the build flags and the build. }
   TBuildPipelineCommand = class(TReportingCommand)
   protected
-    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function JsonReporterClass: TReporterClass; override;
+    function CreateTextReporter(Context: TCommandContext): TReporter; override;
     { Builds and returns the exit code; BinaryPath is the built artifact. }
     function RunBuildPipeline(const Opts: TBuildPipelineOptions; out BinaryPath: string;
       out IsProgram: Boolean): Integer;
@@ -558,12 +559,14 @@ begin
   AddFlag(BoolFlag('quiet', 'q', QuietText));
 end;
 
-function TBuildPipelineCommand.CreateReporter(Context: TCommandContext): TReporter;
+function TBuildPipelineCommand.JsonReporterClass: TReporterClass;
 begin
-  if JsonRequested(Context) then
-    Result := TBuildJsonReporter.Create
-  else
-    Result := TBuildTextReporter.Create(Context.FlagBool('verbose'), Context.FlagBool('quiet'));
+  Result := TBuildJsonReporter;
+end;
+
+function TBuildPipelineCommand.CreateTextReporter(Context: TCommandContext): TReporter;
+begin
+  Result := TBuildTextReporter.Create(Context.FlagBool('verbose'), Context.FlagBool('quiet'));
 end;
 
 function TBuildPipelineCommand.ReadBuildOptions(Context: TCommandContext): TBuildPipelineOptions;

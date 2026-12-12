@@ -18,7 +18,8 @@ type
   { 'nik clean': cleans .nik/cache for the current project. }
   TCleanCommand = class(TReportingCommand)
   protected
-    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function TextReporterClass: TReporterClass; override;
+    function JsonReporterClass: TReporterClass; override;
     function Execute(Context: TCommandContext): Integer; override;
   public
     constructor Create;
@@ -187,12 +188,14 @@ begin
   AddFlag(JsonFlag);
 end;
 
-function TCleanCommand.CreateReporter(Context: TCommandContext): TReporter;
+function TCleanCommand.TextReporterClass: TReporterClass;
 begin
-  if JsonRequested(Context) then
-    Result := TCleanJsonReporter.Create
-  else
-    Result := TCleanTextReporter.Create;
+  Result := TCleanTextReporter;
+end;
+
+function TCleanCommand.JsonReporterClass: TReporterClass;
+begin
+  Result := TCleanJsonReporter;
 end;
 
 function TCleanCommand.Execute(Context: TCommandContext): Integer;

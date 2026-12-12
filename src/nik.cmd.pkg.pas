@@ -34,9 +34,8 @@ type
   protected
     { The --manifest flag, --offline when WithOffline, and --json. }
     procedure AddManifestFlags(WithOffline: Boolean; const OfflineText: string);
-    function CreateReporter(Context: TCommandContext): TReporter; override;
-    { The text variant of the reporter. }
-    function CreateTextReporter: TPkgReporter; virtual; abstract;
+    function JsonReporterClass: TReporterClass; override;
+    function StreamReporterClass: TReporterClass; override;
     { Resolves the packages of the loaded manifest. }
     function Resolve(Context: TCommandContext; const ManifestPath: string;
       const Parsed: TParsedManifest): TPackageResolutionResult; virtual; abstract;
@@ -46,7 +45,7 @@ type
   { 'nik pkg fetch': downloads and verifies all dependencies and syncs nik.lock. }
   TPkgFetchCommand = class(TPkgResolveCommand)
   protected
-    function CreateTextReporter: TPkgReporter; override;
+    function TextReporterClass: TReporterClass; override;
     function Resolve(Context: TCommandContext; const ManifestPath: string;
       const Parsed: TParsedManifest): TPackageResolutionResult; override;
   public
@@ -56,7 +55,7 @@ type
   { 'nik pkg update': upgrades locked SemVer versions within the ranges of nik.yaml. }
   TPkgUpdateCommand = class(TPkgResolveCommand)
   protected
-    function CreateTextReporter: TPkgReporter; override;
+    function TextReporterClass: TReporterClass; override;
     function Resolve(Context: TCommandContext; const ManifestPath: string;
       const Parsed: TParsedManifest): TPackageResolutionResult; override;
   public
@@ -66,7 +65,7 @@ type
   { 'nik pkg list': the resolved direct and transitive dependencies of a profile. }
   TPkgListCommand = class(TPkgResolveCommand)
   protected
-    function CreateTextReporter: TPkgReporter; override;
+    function TextReporterClass: TReporterClass; override;
     function Resolve(Context: TCommandContext; const ManifestPath: string;
       const Parsed: TParsedManifest): TPackageResolutionResult; override;
   public
@@ -97,7 +96,8 @@ type
   { 'nik pkg info': the SemVer tags and the HEAD commit of a Git repository URL. }
   TPkgInfoCommand = class(TReportingCommand)
   protected
-    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function TextReporterClass: TReporterClass; override;
+    function JsonReporterClass: TReporterClass; override;
     function Execute(Context: TCommandContext): Integer; override;
   public
     constructor Create;
@@ -384,16 +384,14 @@ begin
   AddFlag(JsonFlag);
 end;
 
-function TPkgResolveCommand.CreateReporter(Context: TCommandContext): TReporter;
+function TPkgResolveCommand.JsonReporterClass: TReporterClass;
 begin
-  if JsonRequested(Context) and JsonStreamRequested(Context) then
-    Result := TJsonReporter.Create
-  else if JsonStreamRequested(Context) then
-    Result := TPkgStreamReporter.Create
-  else if JsonRequested(Context) then
-    Result := TPkgJsonReporter.Create
-  else
-    Result := CreateTextReporter;
+  Result := TPkgJsonReporter;
+end;
+
+function TPkgResolveCommand.StreamReporterClass: TReporterClass;
+begin
+  Result := TPkgStreamReporter;
 end;
 
 function TPkgResolveCommand.Execute(Context: TCommandContext): Integer;
@@ -402,7 +400,6 @@ var
   Parsed: TParsedManifest;
   Res: TPackageResolutionResult;
 begin
-  CheckJsonFlagConflict(Context);
   ManifestPath := FindManifestFile(Context.FlagString('manifest'));
   Parsed := LoadManifestFile(ManifestPath);
   Res := Resolve(Context, ManifestPath, Parsed);
@@ -420,9 +417,9 @@ begin
   AddFlag(JsonStreamFlag);
 end;
 
-function TPkgFetchCommand.CreateTextReporter: TPkgReporter;
+function TPkgFetchCommand.TextReporterClass: TReporterClass;
 begin
-  Result := TPkgFetchTextReporter.Create;
+  Result := TPkgFetchTextReporter;
 end;
 
 function TPkgFetchCommand.Resolve(Context: TCommandContext; const ManifestPath: string;
@@ -449,9 +446,9 @@ begin
   AddFlag(JsonStreamFlag);
 end;
 
-function TPkgUpdateCommand.CreateTextReporter: TPkgReporter;
+function TPkgUpdateCommand.TextReporterClass: TReporterClass;
 begin
-  Result := TPkgUpdateTextReporter.Create;
+  Result := TPkgUpdateTextReporter;
 end;
 
 function TPkgUpdateCommand.Resolve(Context: TCommandContext; const ManifestPath: string;
@@ -484,9 +481,9 @@ begin
   AddManifestFlags(True, 'Resolve strictly from ~/.nikrun/cache/pkg without network');
 end;
 
-function TPkgListCommand.CreateTextReporter: TPkgReporter;
+function TPkgListCommand.TextReporterClass: TReporterClass;
 begin
-  Result := TPkgListTextReporter.Create;
+  Result := TPkgListTextReporter;
 end;
 
 function TPkgListCommand.Resolve(Context: TCommandContext; const ManifestPath: string;
@@ -717,12 +714,14 @@ begin
   AddFlag(JsonFlag);
 end;
 
-function TPkgInfoCommand.CreateReporter(Context: TCommandContext): TReporter;
+function TPkgInfoCommand.TextReporterClass: TReporterClass;
 begin
-  if JsonRequested(Context) then
-    Result := TPkgInfoJsonReporter.Create
-  else
-    Result := TPkgInfoTextReporter.Create;
+  Result := TPkgInfoTextReporter;
+end;
+
+function TPkgInfoCommand.JsonReporterClass: TReporterClass;
+begin
+  Result := TPkgInfoJsonReporter;
 end;
 
 type

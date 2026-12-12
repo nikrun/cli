@@ -17,7 +17,9 @@ type
     { --os and --arch; Verb says what the target is used for. }
     procedure AddTargetFlags(const Verb: string);
     procedure AddIndexUrlFlag;
-    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function TextReporterClass: TReporterClass; override;
+    function JsonReporterClass: TReporterClass; override;
+    function StreamReporterClass: TReporterClass; override;
   end;
 
   { 'nik sdk list': the installed SDKs, or the remote ones with --remote. }
@@ -1212,16 +1214,19 @@ begin
   AddFlag(StringFlag('index-url', #0, 'url', 'Override remote index.json URL or file path'));
 end;
 
-function TSdkSubcommand.CreateReporter(Context: TCommandContext): TReporter;
+function TSdkSubcommand.TextReporterClass: TReporterClass;
 begin
-  if JsonRequested(Context) and JsonStreamRequested(Context) then
-    Result := TJsonReporter.Create
-  else if JsonStreamRequested(Context) then
-    Result := TSdkStreamReporter.Create
-  else if JsonRequested(Context) then
-    Result := TSdkJsonReporter.Create
-  else
-    Result := TSdkTextReporter.Create;
+  Result := TSdkTextReporter;
+end;
+
+function TSdkSubcommand.JsonReporterClass: TReporterClass;
+begin
+  Result := TSdkJsonReporter;
+end;
+
+function TSdkSubcommand.StreamReporterClass: TReporterClass;
+begin
+  Result := TSdkStreamReporter;
 end;
 
 { TSdkListCommand }
@@ -1566,7 +1571,6 @@ var
   end;
 
 begin
-  CheckJsonFlagConflict(Context);
   Quiet := not Reporter.ShowsProgress;
   InstallRes := Default(TSdkInstallResult);
 
@@ -1689,7 +1693,6 @@ var
   Items: TSdkUpdateItemArray;
   Quiet: Boolean;
 begin
-  CheckJsonFlagConflict(Context);
   Quiet := not Reporter.ShowsProgress;
 
   FpcVersion := '';

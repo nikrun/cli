@@ -14,7 +14,8 @@ type
       same kind. }
     function SelectedKind(Context: TCommandContext): TManifestKind;
   protected
-    function CreateReporter(Context: TCommandContext): TReporter; override;
+    function TextReporterClass: TReporterClass; override;
+    function JsonReporterClass: TReporterClass; override;
     function Execute(Context: TCommandContext): Integer; override;
   public
     constructor Create;
@@ -774,12 +775,14 @@ begin
   AddFlag(Flag);
 end;
 
-function TInitCommand.CreateReporter(Context: TCommandContext): TReporter;
+function TInitCommand.TextReporterClass: TReporterClass;
 begin
-  if JsonRequested(Context) then
-    Result := TInitJsonReporter.Create
-  else
-    Result := TInitTextReporter.Create;
+  Result := TInitTextReporter;
+end;
+
+function TInitCommand.JsonReporterClass: TReporterClass;
+begin
+  Result := TInitJsonReporter;
 end;
 
 function TInitCommand.SelectedKind(Context: TCommandContext): TManifestKind;

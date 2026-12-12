@@ -84,7 +84,7 @@ type
     procedure LocateFailure(const Event: TTestEvent; const Item: TTestResultItem;
       out FilePath: string; out Line: Integer);
   public
-    constructor Create;
+    constructor Create; override;
     destructor Destroy; override;
     { --list: the selected tests without compiling. }
     procedure Listed; virtual; abstract;
@@ -189,6 +189,9 @@ type
     { Runs the built runner and returns the exit code of nik test. }
     function RunTests(const Runner: TGeneratedRunner): Integer;
   protected
+    function TextReporterClass: TReporterClass; override;
+    function JsonReporterClass: TReporterClass; override;
+    function StreamReporterClass: TReporterClass; override;
     function CreateReporter(Context: TCommandContext): TReporter; override;
     function Execute(Context: TCommandContext): Integer; override;
   public
@@ -929,24 +932,28 @@ begin
   AddFlag(JsonStreamFlag('Output NDJSON events while the tests run (IDE integration)'));
 end;
 
-function TTestCommand.CreateReporter(Context: TCommandContext): TReporter;
-var
-  Json, Stream: Boolean;
+function TTestCommand.TextReporterClass: TReporterClass;
 begin
-  Json := Context.FlagBool('json');
-  Stream := Context.FlagBool('json-stream');
-  // ReadOptions rejects both combinations: --json with --json-stream as a JSON error, --json-stream with
-  // --list as a text error.
-  if Json and Stream then
-    Result := TJsonReporter.Create
-  else if Stream and Context.FlagBool('list') then
+  Result := TTestTextReporter;
+end;
+
+function TTestCommand.JsonReporterClass: TReporterClass;
+begin
+  Result := TTestJsonReporter;
+end;
+
+function TTestCommand.StreamReporterClass: TReporterClass;
+begin
+  Result := TTestStreamReporter;
+end;
+
+function TTestCommand.CreateReporter(Context: TCommandContext): TReporter;
+begin
+  // ReadOptions rejects --json-stream with --list, as a text error
+  if JsonStreamRequested(Context) and Context.FlagBool('list') and (not JsonRequested(Context)) then
     Result := TReporter.Create
-  else if Stream then
-    Result := TTestStreamReporter.Create
-  else if Json then
-    Result := TTestJsonReporter.Create
   else
-    Result := TTestTextReporter.Create;
+    Result := inherited CreateReporter(Context);
 end;
 
 function TTestCommand.Output: TTestReporter;
@@ -970,7 +977,6 @@ begin
         [Context.FlagString('timeout')]), 2);
   end;
 
-  CheckJsonFlagConflict(Context);
   if Context.FlagBool('json-stream') and Context.FlagBool('list') then
     raise ENikError.CreateWithCode('Option --json-stream cannot be combined with --list (use --list --json).', 2);
 
