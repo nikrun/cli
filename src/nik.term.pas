@@ -39,6 +39,11 @@ function StyleSuccess(const Value: string): string;
 function StyleWarning(const Value: string): string;
 function StyleError(const Value: string): string;
 
+{ The lines that WriteStep, WriteSuccess, WriteInfo and WriteWarn print: the marker and the message. }
+function StepLine(const Message: string): string;
+function SuccessLine(const Message: string): string;
+function InfoLine(const Message: string): string;
+function WarnLine(const Message: string): string;
 procedure WriteStep(const Message: string);
 procedure WriteSuccess(const Message: string);
 procedure WriteInfo(const Message: string);
@@ -257,29 +262,49 @@ begin
     Result := Ascii;
 end;
 
+function StepLine(const Message: string): string;
+begin
+  Result := StyleRole(trPrimary, Marker(MarkerStepUtf8, '>')) + ' ' + StyleStrong(Message);
+end;
+
+function SuccessLine(const Message: string): string;
+begin
+  Result := StyleRole(trSuccess, Marker(MarkerSuccessUtf8, '[OK]')) + ' ' + Message;
+end;
+
+function InfoLine(const Message: string): string;
+begin
+  Result := StyleRole(trPrimary, Marker(MarkerInfoUtf8, '*')) + ' ' + Message;
+end;
+
+function WarnLine(const Message: string): string;
+begin
+  Result := StyleWith(GErrOptions, trWarning, '!') + ' ' + Message;
+end;
+
 procedure WriteStep(const Message: string);
 begin
   FinishProgress;
-  WriteLn(StyleRole(trPrimary, Marker(MarkerStepUtf8, '>')) + ' ' + StyleStrong(Message));
+  WriteLn(StepLine(Message));
   Flush(Output);
 end;
 
 procedure WriteSuccess(const Message: string);
 begin
   FinishProgress;
-  WriteLn(StyleRole(trSuccess, Marker(MarkerSuccessUtf8, '[OK]')) + ' ' + Message);
+  WriteLn(SuccessLine(Message));
 end;
 
 procedure WriteInfo(const Message: string);
 begin
   FinishProgress;
-  WriteLn(StyleRole(trPrimary, Marker(MarkerInfoUtf8, '*')) + ' ' + Message);
+  WriteLn(InfoLine(Message));
 end;
 
 procedure WriteWarn(const Message: string);
 begin
   FinishProgress;
-  WriteLn(StdErr, StyleWith(GErrOptions, trWarning, '!') + ' ' + Message);
+  WriteLn(StdErr, WarnLine(Message));
 end;
 
 procedure WriteError(const Message: string);

@@ -315,12 +315,12 @@ begin
   // Notes and hints go to stdout unless the build is quiet; everything else to stderr
   if (Diag.Severity in [dsNote, dsHint]) and (not FQuiet) then
   begin
-    WriteLn(CompilerDiagnosticLine(Diag));
+    Context.WriteLine(CompilerDiagnosticLine(Diag));
     Flush(Output);
   end
   else
   begin
-    WriteLn(StdErr, CompilerDiagnosticLine(Diag));
+    Context.WriteErrorLine(CompilerDiagnosticLine(Diag));
     Flush(StdErr);
   end;
 end;
@@ -333,7 +333,7 @@ begin
   FStreamedDiagnostics := False;
   FHiddenNotes := 0;
   for I := 0 to High(Prepared.Warnings) do
-    WriteLn(StdErr, '  ' + StyleWarning('warning:') + ' ' + Prepared.Warnings[I]);
+    Context.WriteErrorLine('  ' + StyleWarning('warning:') + ' ' + Prepared.Warnings[I]);
   if Length(Prepared.Warnings) > 0 then
     Flush(StdErr);
   if FQuiet then
@@ -349,15 +349,15 @@ begin
        Prepared.HostSdk.Manifest.FpcVersion, Prepared.Target.Triplet]));
   if FVerbose then
   begin
-    WriteLn(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
-    WriteLn(StyleMuted('    Host SDK : ' + Prepared.HostSdk.Manifest.SdkId));
+    Context.WriteLine(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
+    Context.WriteLine(StyleMuted('    Host SDK : ' + Prepared.HostSdk.Manifest.SdkId));
     if Prepared.HasTargetPack then
-      WriteLn(StyleMuted('    Target   : ' + Prepared.TargetPack.Manifest.TargetPackId));
+      Context.WriteLine(StyleMuted('    Target   : ' + Prepared.TargetPack.Manifest.TargetPackId));
     if Prepared.HasCrossTools then
-      WriteLn(StyleMuted('    Tools    : ' + Prepared.CrossTools.Manifest.ToolsId));
+      Context.WriteLine(StyleMuted('    Tools    : ' + Prepared.CrossTools.Manifest.ToolsId));
     if Prepared.EffectiveSysrootPath <> '' then
-      WriteLn(StyleMuted('    Sysroot  : ' + Prepared.EffectiveSysrootPath));
-    WriteLn(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
+      Context.WriteLine(StyleMuted('    Sysroot  : ' + Prepared.EffectiveSysrootPath));
+    Context.WriteLine(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
     WriteLn(StyleMuted('    Command  : ' + FormatCommandLine(
       Prepared.Compile.Spec.CompilerBinary, Prepared.Compile.CompilerArgs)));
     Flush(Output);
@@ -405,7 +405,7 @@ begin
   if not Res.Compile.Success then
   begin
     if (Res.Compile.ParsedOutput.ErrorCount = 0) and (Trim(Res.Compile.RawCompilerOutput) <> '') then
-      WriteLn(StdErr, TrimRight(Res.Compile.RawCompilerOutput));
+      Context.WriteErrorLine(TrimRight(Res.Compile.RawCompilerOutput));
 
     raise ENikError.CreateWithCode(
       Format('Build failed for ''%s'' [%s] (%d error(s), %d warning(s)).',

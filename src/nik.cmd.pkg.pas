@@ -325,8 +325,8 @@ begin
     WriteSuccess('No dependencies declared in nik.yaml.');
     Exit;
   end;
-  WriteLn(RenderOut(PackageTable(Res.Packages, False)));
-  WriteLn;
+  Context.WriteLine(RenderOut(PackageTable(Res.Packages, False)));
+  Context.WriteLine('');
   if Res.LockUpdated then
     WriteSuccess(Format('Fetched %d package(s) and updated nik.lock.', [Length(Res.Packages)]))
   else
@@ -358,7 +358,7 @@ begin
     WriteInfo('No dependencies configured for this target/profile.')
   else
   begin
-    WriteLn(RenderOut(PackageTable(Res.Packages, True)));
+    Context.WriteLine(RenderOut(PackageTable(Res.Packages, True)));
     HasUncached := False;
     for I := 0 to High(Res.Packages) do
       if Res.Packages[I].Uncached then
@@ -368,7 +368,7 @@ begin
       end;
     if HasUncached then
     begin
-      WriteLn;
+      Context.WriteLine('');
       WriteInfo('Some dependencies are not cached locally. Run ''nik pkg fetch'' to download them.');
     end;
   end;
@@ -635,7 +635,7 @@ begin
     Stack.Add(NewStyledText('nik.yaml snippet', ThemeStyle(CurrentTheme, trHeading)));
     Stack.Add(NewStyledText('  ' + SuggestedYaml, ThemeStyle(CurrentTheme, trCode)));
   end;
-  WriteLn(RenderOut(Stack));
+  Context.WriteLine(RenderOut(Stack));
 end;
 
 { TPkgInfoJsonReporter }

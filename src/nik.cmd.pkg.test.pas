@@ -29,6 +29,7 @@ type
     procedure TearDown; override;
   published
     procedure TestListJson;
+    procedure TestListTextGoesToTheContext;
     procedure TestListResolvesForTheTargetOfTheProfile;
     procedure TestListOfflineUncachedGitPackage;
     procedure TestListTestScope;
@@ -283,6 +284,21 @@ begin
     AssertEquals(0, Obj.Arrays['packages'].Count);
   finally
     Obj.Free;
+  end;
+end;
+
+procedure TPkgCommandRunTests.TestListTextGoesToTheContext;
+var
+  Root: TCommand;
+  Output: string;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TPkgCommand.Create);
+    AssertEquals(0, RunCommandArgs(Root, ['pkg', 'list', '--offline', '-m', FDir], Output));
+    AssertTrue(Output, Pos('No dependencies configured for this target/profile.', Output) > 0);
+  finally
+    Root.Free;
   end;
 end;
 

@@ -442,10 +442,10 @@ begin
     D := Run.BuildRes.Compile.ParsedOutput.Diagnostics[I];
     if (D.Severity in [dsNote, dsHint]) and (not Run.Verbose) then
       Continue;
-    WriteLn(StdErr, CompilerDiagnosticLine(D));
+    Context.WriteErrorLine(CompilerDiagnosticLine(D));
   end;
   if (Run.BuildRes.Compile.ParsedOutput.ErrorCount = 0) and (Trim(Run.BuildRes.Compile.RawCompilerOutput) <> '') then
-    WriteLn(StdErr, TrimRight(Run.BuildRes.Compile.RawCompilerOutput));
+    Context.WriteErrorLine(TrimRight(Run.BuildRes.Compile.RawCompilerOutput));
 end;
 
 {$push}{$warn 6018 off}
@@ -464,19 +464,20 @@ begin
 
   case Event.Kind of
     tekPass:
-      WriteLn('  ' + StyleSuccess('ok  ') + ' ' + Event.Id + StyleMuted(' (' + FormatDuration(Event.DurationMs) + ')'));
+      Context.WriteLine('  ' + StyleSuccess('ok  ') + ' ' + Event.Id +
+        StyleMuted(' (' + FormatDuration(Event.DurationMs) + ')'));
     tekIgnore:
-      WriteLn('  ' + StyleWarning('skip') + ' ' + Event.Id + StyleMuted(' ' + Event.Message));
+      Context.WriteLine('  ' + StyleWarning('skip') + ' ' + Event.Id + StyleMuted(' ' + Event.Message));
     tekFail:
       begin
         LocateFailure(Event, Item, FailFile, FailLine);
-        WriteLn('  ' + StyleError('FAIL') + ' ' + Event.Id);
+        Context.WriteLine('  ' + StyleError('FAIL') + ' ' + Event.Id);
         Loc := '';
         if FailFile <> '' then
           Loc := Format('%s(%d): ', [FailFile, FailLine]);
-        WriteLn('       ' + Loc + Event.Message);
+        Context.WriteLine('       ' + Loc + Event.Message);
         if Event.ExceptionName <> '' then
-          WriteLn(StyleMuted('       ' + Event.ExceptionName));
+          Context.WriteLine(StyleMuted('       ' + Event.ExceptionName));
       end;
     tekOutput:
       if Run.Verbose then
@@ -495,8 +496,9 @@ var
 begin
   WriteWarnings;
   for I := 0 to High(Run.Selected) do
-    WriteLn(Run.Selected[I].Id);
-  WriteLn(StyleMuted(Format('%d test(s) in %d unit(s)', [Length(Run.Selected), Length(Run.Disc.Units)])));
+    Context.WriteLine(Run.Selected[I].Id);
+  Context.WriteLine(StyleMuted(Format('%d test(s) in %d unit(s)',
+    [Length(Run.Selected), Length(Run.Disc.Units)])));
 end;
 
 procedure TTestTextReporter.NothingToRun;
@@ -522,9 +524,9 @@ begin
      Prepared.HostSdk.Manifest.FpcVersion, Prepared.Target.Triplet]));
   if Run.Verbose then
   begin
-    WriteLn(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
-    WriteLn(StyleMuted('    SDK      : ' + Prepared.HostSdk.Manifest.SdkId));
-    WriteLn(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
+    Context.WriteLine(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
+    Context.WriteLine(StyleMuted('    SDK      : ' + Prepared.HostSdk.Manifest.SdkId));
+    Context.WriteLine(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
     Flush(Output);
   end;
 end;
@@ -577,19 +579,20 @@ begin
   for I := 0 to High(Items) do
     if (Items[I].Status in [tstFailed, tstError]) and (Trim(Items[I].Output) <> '') and (not Run.Verbose) then
     begin
-      WriteLn(StyleMuted('--- output of ' + Items[I].Id + ' ---'));
+      Context.WriteLine(StyleMuted('--- output of ' + Items[I].Id + ' ---'));
       Write(Items[I].Output);
     end;
   // Output outside of any test explains failures such as exceptions in finalization sections
   if (not Outcome.Success) and (not Run.Verbose) and (Trim(Run.Collector.RunnerOutput) <> '') then
   begin
-    WriteLn(StyleMuted('--- test runner output ---'));
+    Context.WriteLine(StyleMuted('--- test runner output ---'));
     Write(Run.Collector.RunnerOutput);
   end;
   if Outcome.LeakFail then
   begin
-    WriteLn(StdErr, StyleError(Format('Memory leak detected: %d unfreed memory block(s).', [Outcome.UnfreedBlocks])));
-    WriteLn(StdErr, TrimRight(Outcome.HeapReport));
+    Context.WriteErrorLine(StyleError(Format('Memory leak detected: %d unfreed memory block(s).',
+      [Outcome.UnfreedBlocks])));
+    Context.WriteErrorLine(TrimRight(Outcome.HeapReport));
   end;
   if Sum.NotRun > 0 then
     WriteWarn(Format('%d test(s) did not run.', [Sum.NotRun]));

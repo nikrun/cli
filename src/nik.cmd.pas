@@ -31,6 +31,13 @@ type
     function ErrorToJson(Error: ENikError): TJSONObject; virtual;
     { Writes a JSON result to the output of the context (stdout, or a buffer in tests). }
     procedure WriteJsonObject(Data: TJSONObject);
+    { The messages of the text variants on the output of the context, as the procedures of the same names
+      in nik.term print them on the terminal; inside a reporter these take their place. WriteWarn writes to
+      the error output. }
+    procedure WriteStep(const Message: string);
+    procedure WriteSuccess(const Message: string);
+    procedure WriteInfo(const Message: string);
+    procedure WriteWarn(const Message: string);
   public
     { Virtual, so that a command can create its reporters from a TReporterClass. }
     constructor Create; virtual;
@@ -135,6 +142,31 @@ end;
 procedure TReporter.WriteStreamLine(const Line: string);
 begin
   FContext.WriteLine(Line);
+end;
+
+procedure TReporter.WriteStep(const Message: string);
+begin
+  FinishProgress;
+  FContext.WriteLine(StepLine(Message));
+  Flush(Output);
+end;
+
+procedure TReporter.WriteSuccess(const Message: string);
+begin
+  FinishProgress;
+  FContext.WriteLine(SuccessLine(Message));
+end;
+
+procedure TReporter.WriteInfo(const Message: string);
+begin
+  FinishProgress;
+  FContext.WriteLine(InfoLine(Message));
+end;
+
+procedure TReporter.WriteWarn(const Message: string);
+begin
+  FinishProgress;
+  FContext.WriteErrorLine(WarnLine(Message));
 end;
 
 function TReporter.IsJson: Boolean;

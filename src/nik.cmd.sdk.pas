@@ -368,13 +368,13 @@ begin
         ShortCommitOrUnknown(Sdks[I].Manifest.GitCommit), UpdLabel, FormatByteSize(Sizes[I]),
         Sdks[I].InstallPath]);
     end;
-    WriteLn(RenderOut(Table));
+    Context.WriteLine(RenderOut(Table));
   end;
 
   if Length(Targets) > 0 then
   begin
     if Length(Sdks) > 0 then
-      WriteLn;
+      Context.WriteLine('');
     WriteInfo('Installed Target Units Packs:');
     Table := NewTable;
     Table.AddColumn('VERSION', caLeft);
@@ -390,13 +390,13 @@ begin
       Table.AddRow([Targets[I].Manifest.FpcVersion, Targets[I].Manifest.TargetTriplet,
         ShortCommitOrUnknown(Targets[I].Manifest.GitCommit), FormatByteSize(TargetSizes[I]),
         Targets[I].InstallPath]);
-    WriteLn(RenderOut(Table));
+    Context.WriteLine(RenderOut(Table));
   end;
 
   if Length(Tools) > 0 then
   begin
     if (Length(Sdks) > 0) or (Length(Targets) > 0) then
-      WriteLn;
+      Context.WriteLine('');
     WriteInfo('Installed Cross-Tools:');
     Table := NewTable;
     Table.AddColumn('TARGET OS', caLeft);
@@ -412,13 +412,13 @@ begin
       Table.AddRow([Tools[I].Manifest.TargetOs, Tools[I].Manifest.HostTriplet,
         Tools[I].Manifest.Version, JoinCommaSeparated(Tools[I].Manifest.Targets),
         FormatByteSize(ToolSizes[I]), Tools[I].InstallPath]);
-    WriteLn(RenderOut(Table));
+    Context.WriteLine(RenderOut(Table));
   end;
 
   if Length(Sysroots) > 0 then
   begin
     if (Length(Sdks) > 0) or (Length(Targets) > 0) or (Length(Tools) > 0) then
-      WriteLn;
+      Context.WriteLine('');
     WriteInfo('Installed Target Sysroots:');
     Table := NewTable;
     Table.AddColumn('TARGET', caLeft);
@@ -433,12 +433,12 @@ begin
       Table.AddRow([Sysroots[I].Manifest.TargetTriplet, Sysroots[I].Manifest.Distro,
         Sysroots[I].Manifest.Baseline, FormatByteSize(SysrootSizes[I]),
         Sysroots[I].InstallPath]);
-    WriteLn(RenderOut(Table));
+    Context.WriteLine(RenderOut(Table));
   end;
 
   if AnyUpdate then
   begin
-    WriteLn;
+    Context.WriteLine('');
     WriteInfo('Updates available. Run ' + StyleStrong('nik sdk update') + ' to install them.');
   end;
 
@@ -460,7 +460,7 @@ begin
   else if Length(Sysroots) > 1 then
     ExtraSummary := ExtraSummary + Format(', %d sysroots', [Length(Sysroots)]);
 
-  WriteLn;
+  Context.WriteLine('');
   WriteLn(StyleMuted(Format('%d %s%s installed (%s total)',
     [Length(Sdks), SdkLabel, ExtraSummary, FormatByteSize(TotalSize)])));
 end;
@@ -516,13 +516,13 @@ begin
         ShortCommitOrUnknown(Sdks[I].GitCommit), InstLabel, UpdLabel,
         FormatByteSize(Sdks[I].SizeBytes)]);
     end;
-    WriteLn(RenderOut(Table));
+    Context.WriteLine(RenderOut(Table));
   end;
 
   if Length(Targets) > 0 then
   begin
     if Length(Sdks) > 0 then
-      WriteLn;
+      Context.WriteLine('');
     WriteInfo('Remote Target Units Packs (for cross-compilation):');
     Table := NewTable;
     Table.AddColumn('VERSION', caLeft);
@@ -545,13 +545,13 @@ begin
         ShortCommitOrUnknown(Targets[I].GitCommit), InstLabel,
         FormatByteSize(Targets[I].SizeBytes)]);
     end;
-    WriteLn(RenderOut(Table));
+    Context.WriteLine(RenderOut(Table));
   end;
 
   if Length(Tools) > 0 then
   begin
     if (Length(Sdks) > 0) or (Length(Targets) > 0) then
-      WriteLn;
+      Context.WriteLine('');
     WriteInfo('Remote Cross-Tools Packs (GNU cross-binutils):');
     Table := NewTable;
     Table.AddColumn('TARGET OS', caLeft);
@@ -572,13 +572,13 @@ begin
       Table.AddRow([Tools[I].TargetOs, Tools[I].HostTriplet,
         Tools[I].Version, InstLabel, FormatByteSize(Tools[I].SizeBytes)]);
     end;
-    WriteLn(RenderOut(Table));
+    Context.WriteLine(RenderOut(Table));
   end;
 
   if Length(Sysroots) > 0 then
   begin
     if (Length(Sdks) > 0) or (Length(Targets) > 0) or (Length(Tools) > 0) then
-      WriteLn;
+      Context.WriteLine('');
     WriteInfo('Remote Target Sysroots (for Linux cross-linking):');
     Table := NewTable;
     Table.AddColumn('TARGET', caLeft);
@@ -598,7 +598,7 @@ begin
       Table.AddRow([Sysroots[I].TargetTriplet, Sysroots[I].Distro,
         Sysroots[I].Baseline, InstLabel, FormatByteSize(Sysroots[I].SizeBytes)]);
     end;
-    WriteLn(RenderOut(Table));
+    Context.WriteLine(RenderOut(Table));
   end;
 end;
 
@@ -615,7 +615,7 @@ begin
   if Length(ListInstalledSdks) = 0 then
   begin
     WriteInfo('No Free Pascal SDKs installed in ' + GetNikrunSdksDir);
-    WriteLn('    Run ' + StyleStrong('nik sdk install 3.2.2') + ' to install an SDK first.');
+    Context.WriteLine('    Run ' + StyleStrong('nik sdk install 3.2.2') + ' to install an SDK first.');
   end
   else
     WriteInfo('No installed Free Pascal SDKs matched the specified filters.');
@@ -703,7 +703,7 @@ begin
   Stack := NewStack(1);
   Stack.Add(NewStyledText(Sdk.Manifest.SdkId, ThemeStyle(CurrentTheme, trHeading)));
   Stack.Add(Details);
-  WriteLn(RenderOut(Stack));
+  Context.WriteLine(RenderOut(Stack));
 end;
 
 { TSdkJsonReporter }
