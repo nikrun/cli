@@ -5,9 +5,9 @@ unit nik.lsp.server;
 interface
 
 uses
-  SysUtils, Classes, Process,
+  SysUtils, Classes, Process, fpjson,
   nik.types, nik.paths, nik.fs, nik.cache, nik.sdk.manager,
-  nik.lsp.index, nik.lsp.check, nik.lsp.manifest,
+  nik.lsp.index, nik.lsp.check, nik.lsp.manifest, nik.lsp.inlay,
   nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.utf16,
   nikrun.lsp.transport, nikrun.lsp.documents, nikrun.lsp.server;
 
@@ -82,6 +82,9 @@ type
     FProjectCacheFresh: Boolean;
     FProjectCacheFingerprint: string;
     FProjectCheckSkipReason: string;
+    FInlaySettings: TNikInlayHintSettings;
+
+    function ApplyInlaySettingsFromJson(RootObj: TJSONObject): Boolean;
 
     procedure StopSdkIndexRefreshProcess;
     function EnsureTestWorkspace: Boolean;
@@ -174,6 +177,9 @@ type
     function DoSignatureHelp(const AUri: string; ADoc: TLspDocument;
       const APos: TLspPosition; const ATriggerChar: string): TLspSignatureHelp; override;
     function DoSemanticTokensFull(const Uri: string; Doc: TLspDocument): TLspSemanticTokens; override;
+    function DoInlayHint(const Uri: string; Doc: TLspDocument;
+      const Range: TLspRange): TLspInlayHintArray; override;
+    procedure DoDidChangeConfiguration(Settings: TJSONData); override;
   public
     constructor Create(ATransport: TLspTransport; const AManifestOverride, AProfileName: string;
       AOwnsTransport: Boolean = True);
@@ -216,6 +222,8 @@ type
     function SignatureHelp(const Uri, FilePath: string; Doc: TLspDocument;
       const Position: TLspPosition): TLspSignatureHelp; virtual;
     function SemanticTokensFull(const Uri, FilePath: string; Doc: TLspDocument): TLspSemanticTokens; virtual;
+    function InlayHints(const Uri, FilePath: string; Doc: TLspDocument;
+      const Range: TLspRange): TLspInlayHintArray; virtual;
   end;
 
   TDocumentHandlerClass = class of TDocumentHandler;
@@ -245,6 +253,8 @@ type
     function Hover(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition): TLspHover; override;
     function Completions(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition;
       const TriggerChar: string): TLspCompletionList; override;
+    function InlayHints(const Uri, FilePath: string; Doc: TLspDocument;
+      const Range: TLspRange): TLspInlayHintArray; override;
   end;
 
   { nik.lock: saving or changing it loads the workspace again. }
@@ -275,6 +285,8 @@ type
     function SignatureHelp(const Uri, FilePath: string; Doc: TLspDocument;
       const Position: TLspPosition): TLspSignatureHelp; override;
     function SemanticTokensFull(const Uri, FilePath: string; Doc: TLspDocument): TLspSemanticTokens; override;
+    function InlayHints(const Uri, FilePath: string; Doc: TLspDocument;
+      const Range: TLspRange): TLspInlayHintArray; override;
   end;
 
 const
@@ -292,7 +304,7 @@ function ShownDiagnosticsOfFile(Reports: TFPList; const ProjectTargets: TNikFile
 implementation
 
 uses
-  fpjson,
+  jsonparser,
   nik.process, nik.version, nik.manifest.types, nik.manifest.kind, nik.pkg.lock, nik.sha256,
   nik.lsp.semantic;
 
@@ -399,6 +411,7 @@ begin
   FProjectStore := TNikProjectDiagnosticsStore.Create;
   FProjectCacheFresh := False;
   FProjectCacheFingerprint := '';
+  FInlaySettings := TNikInlayHintSettings.DefaultSettings;
   FHandlers := TFPList.Create;
   for I := Low(DocumentHandlerClasses) to High(DocumentHandlerClasses) do
     FHandlers.Add(DocumentHandlerClasses[I].Create(Self));
@@ -1067,8 +1080,72 @@ begin
     Result := InitParams.RootPath;
 end;
 
+function TNikPascalLspServer.ApplyInlaySettingsFromJson(RootObj: TJSONObject): Boolean;
+var
+  NikObj, InlayObj: TJSONObject;
+  Next: TNikInlayHintSettings;
+  ParamStr: string;
+  MinLines: Integer;
+begin
+  Result := False;
+  if RootObj = nil then
+    Exit;
+
+  InlayObj := JsonGetObj(RootObj, 'inlayHints');
+  if InlayObj = nil then
+  begin
+    NikObj := JsonGetObj(RootObj, 'nikrun');
+    if NikObj <> nil then
+      InlayObj := JsonGetObj(NikObj, 'inlayHints');
+  end;
+  if InlayObj = nil then
+    Exit;
+
+  Next := FInlaySettings;
+
+  if InlayObj.Find('parameterNames') <> nil then
+  begin
+    ParamStr := LowerCase(Trim(JsonGetStr(InlayObj, 'parameterNames', '')));
+    if (ParamStr = 'none') or (ParamStr = 'off') then
+      Next.ParameterNames := pnhmNone
+    else if ParamStr = 'literals' then
+      Next.ParameterNames := pnhmLiterals
+    else if ParamStr = 'all' then
+      Next.ParameterNames := pnhmAll;
+  end;
+  if InlayObj.Find('parameterPassMode') <> nil then
+    Next.ParameterPassMode := JsonGetBool(InlayObj, 'parameterPassMode', Next.ParameterPassMode);
+  if InlayObj.Find('blockEndings') <> nil then
+    Next.BlockEndings := JsonGetBool(InlayObj, 'blockEndings', Next.BlockEndings);
+  if InlayObj.Find('blockEndingMinLines') <> nil then
+  begin
+    MinLines := JsonGetInt(InlayObj, 'blockEndingMinLines', Next.BlockEndingMinLines);
+    if MinLines < 1 then
+      MinLines := 1;
+    Next.BlockEndingMinLines := MinLines;
+  end;
+  if InlayObj.Find('enumValues') <> nil then
+    Next.EnumValues := JsonGetBool(InlayObj, 'enumValues', Next.EnumValues);
+  if InlayObj.Find('constTypes') <> nil then
+    Next.ConstTypes := JsonGetBool(InlayObj, 'constTypes', Next.ConstTypes);
+  if InlayObj.Find('manifestHints') <> nil then
+    Next.ManifestHints := JsonGetBool(InlayObj, 'manifestHints', Next.ManifestHints);
+
+  Result :=
+    (Next.ParameterNames <> FInlaySettings.ParameterNames) or
+    (Next.ParameterPassMode <> FInlaySettings.ParameterPassMode) or
+    (Next.BlockEndings <> FInlaySettings.BlockEndings) or
+    (Next.BlockEndingMinLines <> FInlaySettings.BlockEndingMinLines) or
+    (Next.EnumValues <> FInlaySettings.EnumValues) or
+    (Next.ConstTypes <> FInlaySettings.ConstTypes) or
+    (Next.ManifestHints <> FInlaySettings.ManifestHints);
+  FInlaySettings := Next;
+end;
+
 procedure TNikPascalLspServer.ConfigureCapabilities(const AParams: TLspInitializeParams;
   var ACaps: TLspServerCapabilities);
+var
+  InitOptsData: TJSONData;
 begin
   ACaps.ServerName := 'nik lsp';
   ACaps.ServerVersion := NIK_VERSION;
@@ -1099,6 +1176,22 @@ begin
   ACaps.SemanticTokens.Enabled := True;
   ACaps.SemanticTokens.Legend := PascalSemanticTokensLegend;
   ACaps.SemanticTokens.Full := True;
+
+  ACaps.InlayHintProvider := True;
+  if AParams.InitializationOptionsJson <> '' then
+  begin
+    try
+      InitOptsData := GetJSON(AParams.InitializationOptionsJson);
+      try
+        if (InitOptsData <> nil) and (InitOptsData.JSONType = jtObject) then
+          ApplyInlaySettingsFromJson(TJSONObject(InitOptsData));
+      finally
+        InitOptsData.Free;
+      end;
+    except
+      // Ignore malformed initializationOptions
+    end;
+  end;
 end;
 
 function TNikPascalLspServer.HandlerFor(const FilePath: string): TDocumentHandler;
@@ -1316,6 +1409,7 @@ begin
     EnqueueValidation(DroppedUri, DroppedFilePath, True);
 
   SendSemanticTokensRefresh;
+  SendInlayHintRefresh;
 end;
 
 procedure TNikPascalLspServer.DoInitialized;
@@ -1611,6 +1705,7 @@ begin
       PublishInactiveRegionsForAllOpenPascalDocs(False);
     EnqueueAllOpenPascalDocuments;
     StartNextQueuedCheck;
+    SendInlayHintRefresh;
   end;
   // Changes outside the editor (git checkout, a generator) also reach files no document has open: their
   // diagnostics come from the project check, as after a save
@@ -1753,6 +1848,32 @@ begin
   Result := HandlerFor(DocPath).SemanticTokensFull(Uri, DocPath, Doc);
 end;
 
+function TNikPascalLspServer.DoInlayHint(const Uri: string; Doc: TLspDocument;
+  const Range: TLspRange): TLspInlayHintArray;
+var
+  DocPath: string;
+  I, J: Integer;
+  OpenDoc: TLspDocument;
+begin
+  DocPath := ResolveDocFilePath(Uri, Doc);
+  Result := HandlerFor(DocPath).InlayHints(Uri, DocPath, Doc, Range);
+  for I := 0 to High(Result) do
+    for J := 0 to High(Result[I].LabelParts) do
+      if Result[I].LabelParts[J].HasLocation then
+      begin
+        OpenDoc := Documents.FindDocument(Result[I].LabelParts[J].Location.Uri);
+        if OpenDoc <> nil then
+          Result[I].LabelParts[J].Location.Uri := OpenDoc.Uri;
+      end;
+end;
+
+procedure TNikPascalLspServer.DoDidChangeConfiguration(Settings: TJSONData);
+begin
+  if (Settings <> nil) and (Settings.JSONType = jtObject) then
+    if ApplyInlaySettingsFromJson(TJSONObject(Settings)) then
+      SendInlayHintRefresh;
+end;
+
 
 { TDocumentHandler }
 
@@ -1827,6 +1948,12 @@ function TDocumentHandler.SemanticTokensFull(const Uri, FilePath: string;
   Doc: TLspDocument): TLspSemanticTokens;
 begin
   Result := Default(TLspSemanticTokens);
+end;
+
+function TDocumentHandler.InlayHints(const Uri, FilePath: string; Doc: TLspDocument;
+  const Range: TLspRange): TLspInlayHintArray;
+begin
+  Result := nil;
 end;
 
 { TWorkspaceFileHandler }
@@ -1943,6 +2070,23 @@ begin
   end;
 end;
 
+function TManifestHandler.InlayHints(const Uri, FilePath: string; Doc: TLspDocument;
+  const Range: TLspRange): TLspInlayHintArray;
+var
+  Source, Temp: TLspDocument;
+begin
+  Result := nil;
+  if not FServer.FInlaySettings.ManifestHints then
+    Exit;
+  Source := OpenOrDiskDocument(Uri, FilePath, Doc, Temp);
+  try
+    if Source <> nil then
+      Result := BuildManifestInlayHints(FilePath, Source, Range);
+  finally
+    Temp.Free;
+  end;
+end;
+
 { TLockFileHandler }
 
 function TLockFileHandler.Handles(const FilePath: string): Boolean;
@@ -1976,6 +2120,7 @@ begin
   begin
     FServer.PublishInactiveRegionsForAllOpenPascalDocs(False, Doc.NormalizedKey);
     FServer.SendSemanticTokensRefresh;
+    FServer.SendInlayHintRefresh;
   end;
   if FServer.IsPascalDocFilePath(Doc.FilePath) then
   begin
@@ -1992,6 +2137,7 @@ begin
   begin
     FServer.PublishInactiveRegionsForAllOpenPascalDocs(False, Doc.NormalizedKey);
     FServer.SendSemanticTokensRefresh;
+    FServer.SendInlayHintRefresh;
   end;
   if FServer.IsPascalDocFilePath(Doc.FilePath) then
   begin
@@ -2086,6 +2232,21 @@ begin
   FServer.EnsureIndexedDoc(Uri, Doc);
   FServer.ResolveExtraTestDefines(FilePath, ExtraDefs, ExtraUndefs);
   Result := BuildPascalSemanticTokens(FServer.FIndex, Uri, FilePath, Doc, ExtraDefs, ExtraUndefs);
+end;
+
+function TPascalHandler.InlayHints(const Uri, FilePath: string; Doc: TLspDocument;
+  const Range: TLspRange): TLspInlayHintArray;
+var
+  ExtraDefs, ExtraUndefs: TStringArray;
+begin
+  if not FServer.IsPascalDocFilePath(FilePath) then
+    Exit(nil);
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  FServer.ResolveExtraTestDefines(FilePath, ExtraDefs, ExtraUndefs);
+  Result := BuildPascalInlayHints(
+    FServer.FIndex, Uri, FilePath, Doc, Range,
+    FServer.FInlaySettings, ExtraDefs, ExtraUndefs
+  );
 end;
 
 end.

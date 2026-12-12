@@ -19,6 +19,9 @@ function ResolveManifestHover(const AManifestPath: string; ADoc: TLspDocument;
 function ResolveManifestCompletions(const AManifestPath: string; ADoc: TLspDocument;
   const APos: TLspPosition; const ATriggerChar: string): TLspCompletionList;
 
+function BuildManifestInlayHints(const ManifestPath: string; Doc: TLspDocument;
+  const Range: TLspRange): TLspInlayHintArray;
+
 implementation
 
 uses
@@ -1953,6 +1956,203 @@ begin
     Frames[FrameCount].SymbolIdx := SymCount;
     Inc(FrameCount);
     Inc(SymCount);
+  end;
+end;
+
+function BuildManifestInlayHints(const ManifestPath: string; Doc: TLspDocument;
+  const Range: TLspRange): TLspInlayHintArray;
+var
+  Stack: array of TYamlStackEntry;
+  StackCount, L, I, HintCount: Integer;
+  RawLine, ParentPath, RootArt, CanonParent, CanonField, ScalarVal: string;
+  TargetUrl, ResolvedLocal, LabelStr, TooltipStr, ProjDir: string;
+  Parsed: TYamlLogicalLine;
+  IsOverlay, DummyQuoted, SdksLoaded, LockLoaded, FoundLock: Boolean;
+  SdkCands: TSdkVersionCandidateArray;
+  Lock: TLockFile;
+  HintPos: TLspPosition;
+  Hint: TLspInlayHint;
+
+  procedure EnsureSdksLoaded;
+  begin
+    if SdksLoaded then
+      Exit;
+    SdksLoaded := True;
+    SdkCands := CollectSdkVersionCandidates;
+  end;
+
+  procedure EnsureLockLoaded;
+  begin
+    if LockLoaded then
+      Exit;
+    LockLoaded := True;
+    Lock := Default(TLockFile);
+    if ProjDir = '' then
+      Exit;
+    try
+      Lock := LoadLockFile(ProjDir);
+    except
+      Lock := Default(TLockFile);
+    end;
+  end;
+
+  procedure EmitHint(const Pos: TLspPosition; const Text, Tooltip: string);
+  begin
+    if (Pos.Line < Range.StartPos.Line) or (Pos.Line > Range.EndPos.Line) then
+      Exit;
+    if (Pos.Line = Range.StartPos.Line) and (Pos.Character < Range.StartPos.Character) then
+      Exit;
+    if (Pos.Line = Range.EndPos.Line) and (Pos.Character > Range.EndPos.Character) then
+      Exit;
+
+    Hint := Default(TLspInlayHint);
+    Hint.Position := Pos;
+    Hint.LabelText := Text;
+    Hint.Kind := lihkUnspecified;
+    Hint.PaddingLeft := True;
+    Hint.TooltipMarkdown := Tooltip;
+    SetLength(Result, HintCount + 1);
+    Result[HintCount] := Hint;
+    Inc(HintCount);
+  end;
+
+begin
+  Result := nil;
+  if (Doc = nil) or (Doc.LineCount <= 0) then
+    Exit;
+
+  ProjDir := ExtractFileDir(ManifestPath);
+  Stack := nil;
+  StackCount := 0;
+  HintCount := 0;
+  SdksLoaded := False;
+  LockLoaded := False;
+  SdkCands := nil;
+  Lock := Default(TLockFile);
+
+  for L := 0 to Doc.LineCount - 1 do
+  begin
+    RawLine := Doc.GetLineText(L);
+    Parsed := ParseYamlLogicalLine(RawLine);
+    if Parsed.IsBlank or Parsed.IsSeqItem or (not Parsed.HasColon) or (Parsed.KeyName = '') then
+      Continue;
+
+    while (StackCount > 0) and (Stack[StackCount - 1].Indent >= Parsed.Indent) do
+      Dec(StackCount);
+
+    ParentPath := '';
+    for I := 0 to StackCount - 1 do
+    begin
+      if ParentPath <> '' then
+        ParentPath := ParentPath + '.';
+      ParentPath := ParentPath + Stack[I].KeyName;
+    end;
+
+    ClassifyManifestScope(ParentPath, RootArt, CanonParent, IsOverlay);
+    CanonField := MakeCanonicalField(CanonParent, Parsed.KeyName);
+
+    if (L >= Range.StartPos.Line) and (L <= Range.EndPos.Line) and (Parsed.ValStartByte > 0) then
+    begin
+      ScalarVal := StripQuotes(
+        Copy(RawLine, Parsed.ValStartByte, Parsed.ValEndByte - Parsed.ValStartByte + 1),
+        DummyQuoted
+      );
+      HintPos := TLspPosition.Create(L, ByteIndexToUtf16Col(RawLine, Parsed.TrimRightEnd + 1));
+
+      if (CanonField = 'toolchain.fpc') and IsExactFpcVersion(ScalarVal) then
+      begin
+        EnsureSdksLoaded;
+        LabelStr := 'not installed';
+        TooltipStr := 'Run `nik sdk install ' + ScalarVal + '` or `nik build`.';
+        for I := 0 to High(SdkCands) do
+        begin
+          if SameText(SdkCands[I].Version, ScalarVal) then
+          begin
+            if SdkCands[I].HasInstalled then
+            begin
+              if SdkCands[I].Installed.Manifest.HostTriplet <> '' then
+                LabelStr := 'installed (' + SdkCands[I].Installed.Manifest.HostTriplet + ')'
+              else
+                LabelStr := 'installed';
+              TooltipStr := FormatSdkCandidateHoverSection(SdkCands[I]);
+            end
+            else
+              TooltipStr := FormatSdkCandidateHoverSection(SdkCands[I]);
+            Break;
+          end;
+        end;
+        EmitHint(HintPos, LabelStr, TooltipStr);
+      end
+      else if (CanonParent = 'dependencies') or
+              ((CanonParent = 'depMapping') and ((Parsed.KeyName = 'url') or (Parsed.KeyName = 'path'))) then
+      begin
+        if Pos('://', ScalarVal) > 0 then
+        begin
+          TargetUrl := ExtractUrlBaseBeforeAt(ScalarVal);
+          while (Length(TargetUrl) > 1) and (TargetUrl[Length(TargetUrl)] = '/') do
+            Delete(TargetUrl, Length(TargetUrl), 1);
+          if (Length(TargetUrl) > 4) and SameText(Copy(TargetUrl, Length(TargetUrl) - 3, 4), '.git') then
+            Delete(TargetUrl, Length(TargetUrl) - 3, 4);
+
+          if TargetUrl <> '' then
+          begin
+            EnsureLockLoaded;
+            FoundLock := False;
+            if Lock.ExistsOnDisk then
+            begin
+              for I := 0 to High(Lock.Packages) do
+              begin
+                if SameText(Lock.Packages[I].Url, TargetUrl) then
+                begin
+                  FoundLock := True;
+                  if Lock.Packages[I].Version <> '' then
+                    LabelStr := 'locked: ' + Lock.Packages[I].Version
+                  else if Lock.Packages[I].Tag <> '' then
+                    LabelStr := 'locked: tag ' + Lock.Packages[I].Tag
+                  else if Lock.Packages[I].Branch <> '' then
+                    LabelStr := 'locked: branch ' + Lock.Packages[I].Branch
+                  else if Lock.Packages[I].Rev <> '' then
+                    LabelStr := 'locked: ' + ShortCommitStr(Lock.Packages[I].Rev)
+                  else
+                    LabelStr := 'locked';
+
+                  TooltipStr := 'Locked in `nik.lock`';
+                  if Lock.Packages[I].Rev <> '' then
+                    TooltipStr := TooltipStr + ' (`' + ShortCommitStr(Lock.Packages[I].Rev) + '`)';
+                  if Lock.Packages[I].Integrity <> '' then
+                    TooltipStr := TooltipStr + #10 + 'Integrity: `' + Lock.Packages[I].Integrity + '`'
+                  else if Lock.Packages[I].Sha256 <> '' then
+                    TooltipStr := TooltipStr + #10 + 'SHA-256: `' + Lock.Packages[I].Sha256 + '`';
+                  EmitHint(HintPos, LabelStr, TooltipStr);
+                  Break;
+                end;
+              end;
+              if not FoundLock then
+                EmitHint(HintPos, 'not locked', 'Not yet recorded in `nik.lock`. Run `nik pkg fetch` or `nik build`.');
+            end;
+          end;
+        end
+        else if (ScalarVal <> '') and (ProjDir <> '') and
+                ((CanonParent = 'dependencies') or (Parsed.KeyName = 'path')) then
+        begin
+          ResolvedLocal := ResolveRelativePath(ProjDir, ScalarVal);
+          if DirectoryExists(ResolvedLocal) or FileExists(ResolvedLocal) then
+            EmitHint(HintPos, 'local', 'Local path: `' + NormalizeForwardSlashes(ResolvedLocal) + '`')
+          else
+            EmitHint(HintPos, 'missing on disk', 'Missing local path: `' + NormalizeForwardSlashes(ResolvedLocal) + '`');
+        end;
+      end;
+    end;
+
+    // Push container key onto stack when it has no inline value (or mapping header)
+    if Parsed.ValStartByte = 0 then
+    begin
+      SetLength(Stack, StackCount + 1);
+      Stack[StackCount].Indent := Parsed.Indent;
+      Stack[StackCount].KeyName := Parsed.KeyName;
+      Stack[StackCount].LineIndex := L;
+      Inc(StackCount);
+    end;
   end;
 end;
 

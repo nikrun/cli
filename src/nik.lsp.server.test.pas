@@ -78,6 +78,7 @@ type
     procedure TestSavingManifestUpdatesInactiveRegions;
     procedure TestSemanticTokensForPascalAndManifest;
     procedure TestSemanticTokensRefreshSentOnWorkspaceReloadWhenSupported;
+    procedure TestInlayHintsCapabilitySessionAndConfigChange;
   end;
 
 implementation
@@ -1200,6 +1201,152 @@ begin
   // Once on initialized (ReloadWorkspaceConfiguration), once on saving nik.lock
   AssertEquals('refresh emitted when refreshSupport=true', 2,
     FramesWithMethod('workspace/semanticTokens/refresh'));
+end;
+
+procedure TLspSessionTests.TestInlayHintsCapabilitySessionAndConfigChange;
+var
+  PasSrc: string;
+  InStream, OutStream: TMemoryStream;
+  Writer, Reader, Transport: TLspStreamTransport;
+  Server: TNikPascalLspServer;
+  Frame: string;
+  InitRes, CapsObj, HintObj: TJSONObject;
+  PasArr1, PasArr2, ManArr: TJSONArray;
+  InitData, PasRes1, PasRes2, ManRes: TJSONData;
+  I: Integer;
+  Labels1, Labels2, ManLabels: string;
+begin
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  EnsureDirExists(JoinPath(FProject, 'stubs'));
+  WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'stubs'), 'objpas.pas'),
+    'unit objpas;' + #10 + 'interface' + #10 + 'implementation' + #10 + 'end.' + #10);
+  WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'stubs'), 'system.pas'),
+    'unit system;' + #10 + 'interface' + #10 + 'implementation' + #10 + 'end.' + #10);
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'),
+    ManifestText + '  build:' + #10 + '    unitPaths: [src, stubs]' + #10);
+  PasSrc :=
+    'program main;' + #10 +
+    '{$mode objfpc}{$H+}' + #10 +
+    'procedure Greet(const Name: string; Count: Integer);' + #10 +
+    'begin' + #10 +
+    'end;' + #10 +
+    'var' + #10 +
+    '  User: string;' + #10 +
+    'begin' + #10 +
+    '  User := ''x'';' + #10 +
+    '  Greet(User, 3);' + #10 +
+    'end.' + #10;
+
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    try
+      Writer.WriteMessage(
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
+        '"rootUri":' + JsonString(FileUrl(FProject)) + ',' +
+        '"initializationOptions":{"inlayHints":{"parameterNames":"literals","constTypes":true}},' +
+        '"capabilities":{"workspace":{"inlayHint":{"refreshSupport":true}}}}}'
+      );
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+        JsonString(MainUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(PasSrc) + '}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":2,"method":"textDocument/inlayHint","params":{"textDocument":{"uri":' +
+        JsonString(MainUri) + '},"range":{"start":{"line":0,"character":0},"end":{"line":12,"character":0}}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+        JsonString(ManifestUri) + ',"languageId":"yaml","version":1,"text":' + JsonString(ManifestText) + '}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":3,"method":"textDocument/inlayHint","params":{"textDocument":{"uri":' +
+        JsonString(ManifestUri) + '},"range":{"start":{"line":0,"character":0},"end":{"line":10,"character":0}}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"workspace/didChangeConfiguration","params":{"settings":{"nikrun":{"inlayHints":{"parameterNames":"all"}}}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":4,"method":"textDocument/inlayHint","params":{"textDocument":{"uri":' +
+        JsonString(MainUri) + '},"range":{"start":{"line":0,"character":0},"end":{"line":12,"character":0}}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":99,"method":"shutdown"}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"exit"}');
+    finally
+      Writer.Free;
+    end;
+
+    InStream.Position := 0;
+    Transport := TLspStreamTransport.Create(InStream, OutStream, False);
+    Server := TNikPascalLspServer.Create(Transport, '', 'debug', True);
+    try
+      Server.CheckProjectOnSave := False;
+      AssertEquals(0, Server.Run);
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    try
+      while Reader.ReadMessage(Frame) do
+        FFrames.Add(Frame);
+    finally
+      Reader.Free;
+    end;
+  finally
+    OutStream.Free;
+    InStream.Free;
+  end;
+
+  InitData := ResultOf(FrameById(1));
+  try
+    InitRes := TJSONObject(InitData);
+    CapsObj := InitRes.Objects['capabilities'];
+    AssertTrue('inlayHintProvider advertised', CapsObj.Get('inlayHintProvider', False));
+  finally
+    InitData.Free;
+  end;
+
+  PasRes1 := ResultOf(FrameById(2));
+  try
+    PasArr1 := TJSONArray(PasRes1);
+    Labels1 := '';
+    for I := 0 to PasArr1.Count - 1 do
+    begin
+      HintObj := PasArr1.Objects[I];
+      if HintObj.Types['label'] = jtArray then
+        Labels1 := Labels1 + ' ' + HintObj.Arrays['label'].Objects[0].Get('value', '')
+      else
+        Labels1 := Labels1 + ' ' + HintObj.Get('label', '');
+    end;
+    AssertTrue('literals mode emits Count:' + Labels1, Pos('Count:', Labels1) > 0);
+    AssertFalse('literals mode omits Name:' + Labels1, Pos('Name:', Labels1) > 0);
+  finally
+    PasRes1.Free;
+  end;
+
+  ManRes := ResultOf(FrameById(3));
+  try
+    ManArr := TJSONArray(ManRes);
+    ManLabels := '';
+    for I := 0 to ManArr.Count - 1 do
+      ManLabels := ManLabels + ' ' + ManArr.Objects[I].Get('label', '');
+    AssertTrue('manifest emits installed SDK hint:' + ManLabels, Pos('installed (', ManLabels) > 0);
+  finally
+    ManRes.Free;
+  end;
+
+  PasRes2 := ResultOf(FrameById(4));
+  try
+    PasArr2 := TJSONArray(PasRes2);
+    Labels2 := '';
+    for I := 0 to PasArr2.Count - 1 do
+    begin
+      HintObj := PasArr2.Objects[I];
+      if HintObj.Types['label'] = jtArray then
+        Labels2 := Labels2 + ' ' + HintObj.Arrays['label'].Objects[0].Get('value', '')
+      else
+        Labels2 := Labels2 + ' ' + HintObj.Get('label', '');
+    end;
+    AssertTrue('didChangeConfiguration switches to all mode (Name:):' + Labels2, Pos('Name:', Labels2) > 0);
+  finally
+    PasRes2.Free;
+  end;
+
+  // Once on initialized (ReloadWorkspaceConfiguration), once on workspace/didChangeConfiguration
+  AssertEquals('inlayHint/refresh emitted when refreshSupport=true', 2,
+    FramesWithMethod('workspace/inlayHint/refresh'));
 end;
 
 initialization

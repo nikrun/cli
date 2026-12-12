@@ -24,6 +24,8 @@ type
     procedure TestLenientGetters;
     procedure TestSemanticTokensCodecs;
     procedure TestInitializeSemanticTokensCapabilitiesAndRefresh;
+    procedure TestInlayHintCodecs;
+    procedure TestInitializeInlayHintCapabilitiesAndRefresh;
   end;
 
 implementation
@@ -397,6 +399,107 @@ begin
   try
     Params := JsonToInitializeParams(Obj);
     AssertFalse(Params.SemanticTokensRefreshSupport);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TLspTypesTests.TestInlayHintCodecs;
+var
+  Hint: TLspInlayHint;
+  Hints: TLspInlayHintArray;
+  Obj, PartObj, LocObj: TJSONObject;
+  Arr, PartsArr: TJSONArray;
+begin
+  Hint := Default(TLspInlayHint);
+  Hint.Position := TLspPosition.Create(3, 12);
+  Hint.LabelText := 'Count:';
+  Hint.Kind := lihkParameter;
+  Hint.PaddingRight := True;
+  Obj := InlayHintToJson(Hint);
+  try
+    AssertEquals(3, JsonGetInt(JsonGetObj(Obj, 'position'), 'line'));
+    AssertEquals(12, JsonGetInt(JsonGetObj(Obj, 'position'), 'character'));
+    AssertEquals('Count:', JsonGetStr(Obj, 'label'));
+    AssertEquals(2, JsonGetInt(Obj, 'kind'));
+    AssertTrue(JsonGetBool(Obj, 'paddingRight'));
+    AssertNull('paddingLeft omitted when false', Obj.Find('paddingLeft'));
+    AssertNull('tooltip omitted when empty', Obj.Find('tooltip'));
+  finally
+    Obj.Free;
+  end;
+
+  Hint := Default(TLspInlayHint);
+  Hint.Position := TLspPosition.Create(10, 4);
+  Hint.Kind := lihkType;
+  Hint.PaddingLeft := True;
+  Hint.TooltipMarkdown := '```pascal'#10'const C: Integer'#10'```';
+  SetLength(Hint.LabelParts, 1);
+  Hint.LabelParts[0].Value := ': Integer';
+  Hint.LabelParts[0].TooltipMarkdown := 'Part tip';
+  Hint.LabelParts[0].HasLocation := True;
+  Hint.LabelParts[0].Location := TLspLocation.Create('file:///c:/a.pas', TLspRange.SingleLine(1, 2, 7));
+
+  Hints := nil;
+  SetLength(Hints, 1);
+  Hints[0] := Hint;
+  Arr := InlayHintsToJson(Hints);
+  try
+    AssertEquals(1, Arr.Count);
+    Obj := TJSONObject(Arr.Items[0]);
+    AssertEquals(1, JsonGetInt(Obj, 'kind'));
+    AssertTrue(JsonGetBool(Obj, 'paddingLeft'));
+    AssertNotNull(JsonGetObj(Obj, 'tooltip'));
+    PartsArr := JsonGetArr(Obj, 'label');
+    AssertNotNull('label serialized as array when LabelParts non-empty', PartsArr);
+    AssertEquals(1, PartsArr.Count);
+    PartObj := TJSONObject(PartsArr.Items[0]);
+    AssertEquals(': Integer', JsonGetStr(PartObj, 'value'));
+    AssertEquals('Part tip', JsonGetStr(JsonGetObj(PartObj, 'tooltip'), 'value'));
+    LocObj := JsonGetObj(PartObj, 'location');
+    AssertNotNull(LocObj);
+    AssertEquals('file:///c:/a.pas', JsonGetStr(LocObj, 'uri'));
+  finally
+    Arr.Free;
+  end;
+end;
+
+procedure TLspTypesTests.TestInitializeInlayHintCapabilitiesAndRefresh;
+var
+  Caps: TLspServerCapabilities;
+  ResObj, CapsObj, Obj: TJSONObject;
+  Params: TLspInitializeParams;
+begin
+  Caps := TLspServerCapabilities.DefaultCapabilities('nikrun-lsp', '0.5.0');
+  ResObj := CapabilitiesToInitializeResultJson(Caps);
+  try
+    CapsObj := JsonGetObj(ResObj, 'capabilities');
+    AssertNull('disabled inlayHintProvider omitted', CapsObj.Find('inlayHintProvider'));
+  finally
+    ResObj.Free;
+  end;
+
+  Caps.InlayHintProvider := True;
+  ResObj := CapabilitiesToInitializeResultJson(Caps);
+  try
+    CapsObj := JsonGetObj(ResObj, 'capabilities');
+    AssertTrue('enabled inlayHintProvider emitted', JsonGetBool(CapsObj, 'inlayHintProvider'));
+  finally
+    ResObj.Free;
+  end;
+
+  Obj := ParseObject('{"capabilities":{"workspace":{"inlayHint":{"refreshSupport":true}}}}');
+  try
+    Params := JsonToInitializeParams(Obj);
+    AssertTrue(Params.InlayHintRefreshSupport);
+  finally
+    Obj.Free;
+  end;
+
+  Obj := ParseObject('{"capabilities":{}}');
+  try
+    Params := JsonToInitializeParams(Obj);
+    AssertFalse(Params.InlayHintRefreshSupport);
   finally
     Obj.Free;
   end;

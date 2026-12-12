@@ -282,6 +282,31 @@ type
     Data: TLspUIntArray;
   end;
 
+  TLspInlayHintKind = (
+    lihkUnspecified = 0,
+    lihkType        = 1,
+    lihkParameter   = 2
+  );
+
+  TLspInlayHintLabelPart = record
+    Value: string;
+    TooltipMarkdown: string;
+    HasLocation: Boolean;
+    Location: TLspLocation;
+  end;
+  TLspInlayHintLabelPartArray = array of TLspInlayHintLabelPart;
+
+  TLspInlayHint = record
+    Position: TLspPosition;
+    LabelText: string;
+    LabelParts: TLspInlayHintLabelPartArray;
+    Kind: TLspInlayHintKind;
+    TooltipMarkdown: string;
+    PaddingLeft: Boolean;
+    PaddingRight: Boolean;
+  end;
+  TLspInlayHintArray = array of TLspInlayHint;
+
   TLspServerCapabilities = record
     ServerName: string;
     ServerVersion: string;
@@ -300,6 +325,7 @@ type
     SignatureHelpProvider: Boolean;
     SignatureTriggerChars: TLspStringArray;
     SemanticTokens: TLspSemanticTokensOptions;
+    InlayHintProvider: Boolean;
     class function DefaultCapabilities(const AServerName, AServerVersion: string): TLspServerCapabilities; static;
   end;
 
@@ -313,6 +339,7 @@ type
     Trace: string;
     InitializationOptionsJson: string;
     SemanticTokensRefreshSupport: Boolean;
+    InlayHintRefreshSupport: Boolean;
   end;
 
   TLspFileChangeType = (
@@ -354,6 +381,8 @@ function HoverToJson(const AHover: TLspHover): TJSONData;
 function SignatureHelpToJson(const AHelp: TLspSignatureHelp): TJSONData;
 function SemanticTokensLegendToJson(const Legend: TLspSemanticTokensLegend): TJSONObject;
 function SemanticTokensToJson(const Tokens: TLspSemanticTokens): TJSONObject;
+function InlayHintToJson(const Hint: TLspInlayHint): TJSONObject;
+function InlayHintsToJson(const Hints: TLspInlayHintArray): TJSONArray;
 
 function CapabilitiesToInitializeResultJson(const ACaps: TLspServerCapabilities): TJSONObject;
 function JsonToInitializeParams(AObj: TJSONObject): TLspInitializeParams;
@@ -731,6 +760,51 @@ begin
   Result.Add('data', DataArr);
 end;
 
+function InlayHintLabelPartToJson(const Part: TLspInlayHintLabelPart): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('value', Part.Value);
+  if Part.TooltipMarkdown <> '' then
+    Result.Add('tooltip', MarkupContentToJson(Part.TooltipMarkdown));
+  if Part.HasLocation then
+    Result.Add('location', LocationToJson(Part.Location));
+end;
+
+function InlayHintToJson(const Hint: TLspInlayHint): TJSONObject;
+var
+  PartsArr: TJSONArray;
+  I: Integer;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('position', PositionToJson(Hint.Position));
+  if Length(Hint.LabelParts) > 0 then
+  begin
+    PartsArr := TJSONArray.Create;
+    for I := 0 to High(Hint.LabelParts) do
+      PartsArr.Add(InlayHintLabelPartToJson(Hint.LabelParts[I]));
+    Result.Add('label', PartsArr);
+  end
+  else
+    Result.Add('label', Hint.LabelText);
+  if Hint.Kind <> lihkUnspecified then
+    Result.Add('kind', Ord(Hint.Kind));
+  if Hint.TooltipMarkdown <> '' then
+    Result.Add('tooltip', MarkupContentToJson(Hint.TooltipMarkdown));
+  if Hint.PaddingLeft then
+    Result.Add('paddingLeft', True);
+  if Hint.PaddingRight then
+    Result.Add('paddingRight', True);
+end;
+
+function InlayHintsToJson(const Hints: TLspInlayHintArray): TJSONArray;
+var
+  I: Integer;
+begin
+  Result := TJSONArray.Create;
+  for I := 0 to High(Hints) do
+    Result.Add(InlayHintToJson(Hints[I]));
+end;
+
 function CapabilitiesToInitializeResultJson(const ACaps: TLspServerCapabilities): TJSONObject;
 var
   CapsObj, SyncObj, SaveObj, CompObj, SigObj, SemObj, InfoObj: TJSONObject;
@@ -788,6 +862,9 @@ begin
       SemObj.Add('range', True);
     CapsObj.Add('semanticTokensProvider', SemObj);
   end;
+
+  if ACaps.InlayHintProvider then
+    CapsObj.Add('inlayHintProvider', True);
 
   Result.Add('capabilities', CapsObj);
 
@@ -853,6 +930,7 @@ begin
   WorkspaceObj := JsonGetObj(CapsObj, 'workspace');
   SemTokObj := JsonGetObj(WorkspaceObj, 'semanticTokens');
   Result.SemanticTokensRefreshSupport := JsonGetBool(SemTokObj, 'refreshSupport', False);
+  Result.InlayHintRefreshSupport := JsonGetBool(JsonGetObj(WorkspaceObj, 'inlayHint'), 'refreshSupport', False);
 end;
 
 function JsonToContentChanges(AArr: TJSONArray): TLspContentChangeArray;

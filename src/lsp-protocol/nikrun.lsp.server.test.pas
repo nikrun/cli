@@ -24,6 +24,11 @@ type
     procedure TestSemanticTokensRequestAndRefresh;
   end;
 
+  TInlayHintServerTests = class(TTestCase)
+  published
+    procedure TestInlayHintRequestConfigAndRefresh;
+  end;
+
 implementation
 
 uses
@@ -581,6 +586,193 @@ begin
   Chk(RefreshId.IsEmpty, 'Refresh request suppressed when client lacks refreshSupport');
 end;
 
+type
+  TMockInlayServer = class(TLspServer)
+  public
+    ConfigChangeCount: Integer;
+    LastRange: TLspRange;
+    LastRefreshId: TLspId;
+  protected
+    procedure ConfigureCapabilities(const AParams: TLspInitializeParams;
+      var ACaps: TLspServerCapabilities); override;
+    function DoInlayHint(const Uri: string; Doc: TLspDocument;
+      const Range: TLspRange): TLspInlayHintArray; override;
+    procedure DoDidChangeConfiguration(Settings: TJSONData); override;
+  end;
+
+procedure TMockInlayServer.ConfigureCapabilities(const AParams: TLspInitializeParams;
+  var ACaps: TLspServerCapabilities);
+begin
+  ACaps.ServerName := 'mock-inlay-lsp';
+  ACaps.ServerVersion := '0.1.0';
+  ACaps.InlayHintProvider := True;
+end;
+
+function TMockInlayServer.DoInlayHint(const Uri: string; Doc: TLspDocument;
+  const Range: TLspRange): TLspInlayHintArray;
+begin
+  LastRange := Range;
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := Default(TLspInlayHint);
+  Result[0].Position := Range.StartPos;
+  Result[0].LabelText := 'Value:';
+  Result[0].Kind := lihkParameter;
+  Result[0].PaddingRight := True;
+end;
+
+procedure TMockInlayServer.DoDidChangeConfiguration(Settings: TJSONData);
+begin
+  Inc(ConfigChangeCount);
+  LastRefreshId := SendInlayHintRefresh;
+end;
+
+procedure RunInlayServerTranscript(RefreshSupport: Boolean; out RefreshReqId: TLspId);
+var
+  InStream, OutStream: TMemoryStream;
+  Writer, Reader: TLspStreamTransport;
+  Server: TMockInlayServer;
+  FramePayload, RefreshJson: string;
+  Parsed: TJSONData;
+  Obj, ResObj, CapsObj, ErrObj, HintObj: TJSONObject;
+  Arr: TJSONArray;
+begin
+  RefreshReqId := TLspId.NullId;
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    Writer := TLspStreamTransport.Create(nil, InStream, False);
+    try
+      if RefreshSupport then
+        RefreshJson := 'true'
+      else
+        RefreshJson := 'false';
+
+      Writer.WriteMessage(
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{' +
+        '"processId":1,"rootUri":"file:///c:/proj",' +
+        '"capabilities":{"workspace":{"inlayHint":{"refreshSupport":' + RefreshJson + '}}}}}'
+      );
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
+      Writer.WriteMessage(
+        '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{' +
+        '"uri":"file:///c:/proj/demo.pas","languageId":"objectpascal","version":1,' +
+        '"text":"unit Demo;"}}}'
+      );
+      Writer.WriteMessage(
+        '{"jsonrpc":"2.0","id":2,"method":"textDocument/inlayHint",' +
+        '"params":{"textDocument":{"uri":"file:///c:/proj/demo.pas"},' +
+        '"range":{"start":{"line":1,"character":2},"end":{"line":5,"character":0}}}}'
+      );
+      Writer.WriteMessage(
+        '{"jsonrpc":"2.0","id":3,"method":"textDocument/inlayHint",' +
+        '"params":{"textDocument":{"uri":"file:///c:/proj/demo.pas"}}}'
+      );
+      Writer.WriteMessage(
+        '{"jsonrpc":"2.0","method":"workspace/didChangeConfiguration",' +
+        '"params":{"settings":{"nikrun":{"inlayHints":{"parameterNames":"all"}}}}}'
+      );
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":4,"method":"shutdown"}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"exit"}');
+    finally
+      Writer.Free;
+    end;
+
+    InStream.Position := 0;
+    Server := TMockInlayServer.Create(TLspStreamTransport.Create(InStream, OutStream, False), True);
+    try
+      ChkEqInt(Server.Run, 0, 'Inlay server clean exit');
+      ChkEqInt(Server.ConfigChangeCount, 1, 'DoDidChangeConfiguration called once');
+      ChkEqInt(Server.LastRange.StartPos.Line, 1, 'Range start line passed');
+      ChkEqInt(Server.LastRange.EndPos.Line, 5, 'Range end line passed');
+      RefreshReqId := Server.LastRefreshId;
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    Reader := TLspStreamTransport.Create(OutStream, nil, False);
+    try
+      // Frame 1: initialize result
+      Chk(Reader.ReadMessage(FramePayload), 'Read inlay frame 1');
+      Parsed := GetJSON(FramePayload);
+      try
+        Obj := TJSONObject(Parsed);
+        CapsObj := JsonGetObj(JsonGetObj(Obj, 'result'), 'capabilities');
+        Chk(JsonGetBool(CapsObj, 'inlayHintProvider'), 'inlayHintProvider advertised');
+      finally
+        Parsed.Free;
+      end;
+
+      // Frame 2: inlayHint response for id=2
+      Chk(Reader.ReadMessage(FramePayload), 'Read inlay frame 2');
+      Parsed := GetJSON(FramePayload);
+      try
+        Obj := TJSONObject(Parsed);
+        Arr := JsonGetArr(Obj, 'result');
+        Chk(Arr <> nil, 'inlayHint returns array');
+        ChkEqInt(Arr.Count, 1, '1 inlay hint returned');
+        HintObj := TJSONObject(Arr.Items[0]);
+        ChkEqStr(JsonGetStr(HintObj, 'label'), 'Value:', 'hint label');
+        ChkEqInt(JsonGetInt(HintObj, 'kind'), 2, 'hint kind');
+      finally
+        Parsed.Free;
+      end;
+
+      // Frame 3: invalid params for missing range (id=3)
+      Chk(Reader.ReadMessage(FramePayload), 'Read inlay frame 3');
+      Parsed := GetJSON(FramePayload);
+      try
+        Obj := TJSONObject(Parsed);
+        ErrObj := JsonGetObj(Obj, 'error');
+        Chk(ErrObj <> nil, 'missing range returns error');
+        ChkEqInt(JsonGetInt(ErrObj, 'code'), LSP_ERR_INVALID_PARAMS, 'INVALID_PARAMS code');
+      finally
+        Parsed.Free;
+      end;
+
+      // Frame 4 (only when RefreshSupport = True): workspace/inlayHint/refresh
+      if RefreshSupport then
+      begin
+        Chk(Reader.ReadMessage(FramePayload), 'Read inlay refresh frame');
+        Parsed := GetJSON(FramePayload);
+        try
+          Obj := TJSONObject(Parsed);
+          ChkEqStr(JsonGetStr(Obj, 'method'), 'workspace/inlayHint/refresh', 'refresh method');
+        finally
+          Parsed.Free;
+        end;
+      end;
+
+      // Shutdown response (id=4)
+      Chk(Reader.ReadMessage(FramePayload), 'Read inlay shutdown frame');
+      ResObj := TJSONObject(GetJSON(FramePayload));
+      try
+        Chk(ResObj.Find('result').JSONType = jtNull, 'shutdown returns null');
+      finally
+        ResObj.Free;
+      end;
+      Chk(not Reader.ReadMessage(FramePayload), 'No trailing inlay frames');
+    finally
+      Reader.Free;
+    end;
+  finally
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
+procedure TInlayHintServerTests.TestInlayHintRequestConfigAndRefresh;
+var
+  RefreshId: TLspId;
+begin
+  RunInlayServerTranscript(True, RefreshId);
+  Chk(not RefreshId.IsEmpty, 'Inlay refresh sent when client supports refreshSupport');
+
+  RunInlayServerTranscript(False, RefreshId);
+  Chk(RefreshId.IsEmpty, 'Inlay refresh suppressed when client lacks refreshSupport');
+end;
+
 initialization
-  RegisterTests([TServerLifecycleTests, TCompletionCodecTests, TSemanticTokensServerTests]);
+  RegisterTests([TServerLifecycleTests, TCompletionCodecTests, TSemanticTokensServerTests, TInlayHintServerTests]);
 end.

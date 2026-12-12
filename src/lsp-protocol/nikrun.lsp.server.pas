@@ -83,6 +83,9 @@ type
     function DoSignatureHelp(const AUri: string; ADoc: TLspDocument;
       const APos: TLspPosition; const ATriggerChar: string): TLspSignatureHelp; virtual;
     function DoSemanticTokensFull(const Uri: string; Doc: TLspDocument): TLspSemanticTokens; virtual;
+    function DoInlayHint(const Uri: string; Doc: TLspDocument;
+      const Range: TLspRange): TLspInlayHintArray; virtual;
+    procedure DoDidChangeConfiguration(Settings: TJSONData); virtual;
 
     // Extensibility hooks for custom requests & notifications
     function DoCustomRequest(const AMethod: string; AParams: TJSONData;
@@ -109,6 +112,7 @@ type
     procedure SendNotification(const AMethod: string; AParams: TJSONData);
     function SendServerRequest(const AMethod: string; AParams: TJSONData): TLspId;
     function SendSemanticTokensRefresh: TLspId;
+    function SendInlayHintRefresh: TLspId;
 
     property Transport: TLspTransport read FTransport;
     property Documents: TLspDocumentStore read FDocuments;
@@ -338,7 +342,7 @@ end;
 function TLspServer.DispatchRequest(AMsg: TLspRpcMessage): TJSONData;
 var
   M, Uri, Query, TrigChar: string;
-  ParamsObj, ContextObj: TJSONObject;
+  ParamsObj, ContextObj, RangeObj: TJSONObject;
   Doc: TLspDocument;
   Pos: TLspPosition;
   IncludeDecl, CustomHandled: Boolean;
@@ -435,6 +439,18 @@ begin
       raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS,
         'Missing textDocument.uri in semanticTokens/full request.');
     Exit(SemanticTokensToJson(DoSemanticTokensFull(Uri, Doc)));
+  end;
+
+  if M = 'textDocument/inlayHint' then
+  begin
+    if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
+      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS,
+        'Missing textDocument.uri in inlayHint request.');
+    RangeObj := JsonGetObj(ParamsObj, 'range');
+    if RangeObj = nil then
+      raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS,
+        'Missing range in inlayHint request.');
+    Exit(InlayHintsToJson(DoInlayHint(Uri, Doc, JsonToRange(RangeObj))));
   end;
 
   CustomHandled := False;
@@ -627,6 +643,15 @@ begin
     Exit;
   end;
 
+  if M = 'workspace/didChangeConfiguration' then
+  begin
+    if ParamsObj <> nil then
+      DoDidChangeConfiguration(ParamsObj.Find('settings'))
+    else
+      DoDidChangeConfiguration(nil);
+    Exit;
+  end;
+
   DoCustomNotification(M, AMsg.Params);
 end;
 
@@ -726,6 +751,16 @@ begin
   Result := Default(TLspSemanticTokens);
 end;
 
+function TLspServer.DoInlayHint(const Uri: string; Doc: TLspDocument;
+  const Range: TLspRange): TLspInlayHintArray;
+begin
+  Result := nil;
+end;
+
+procedure TLspServer.DoDidChangeConfiguration(Settings: TJSONData);
+begin
+end;
+
 function TLspServer.DoCustomRequest(const AMethod: string; AParams: TJSONData;
   out AHandled: Boolean): TJSONData;
 begin
@@ -803,6 +838,13 @@ begin
   if (FState <> llsInitialized) or (not FInitParams.SemanticTokensRefreshSupport) then
     Exit(TLspId.NullId);
   Result := SendServerRequest('workspace/semanticTokens/refresh', nil);
+end;
+
+function TLspServer.SendInlayHintRefresh: TLspId;
+begin
+  if (FState <> llsInitialized) or (not FInitParams.InlayHintRefreshSupport) then
+    Exit(TLspId.NullId);
+  Result := SendServerRequest('workspace/inlayHint/refresh', nil);
 end;
 
 end.
