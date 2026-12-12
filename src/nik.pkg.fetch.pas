@@ -395,21 +395,14 @@ begin
   Result := Ran.ExitCode;
 end;
 
+{ The local path of a file:// repository, read as file:// archives are: percent escapes decoded, a host
+  (file://server/share) as a network share. }
 function ResolveFileUrlToGitPath(const ANormRepoUrl: string): string;
-var
-  Rest: string;
 begin
   Result := ANormRepoUrl;
   if not StartsWithCI(ANormRepoUrl, 'file://') then
     Exit;
-  Rest := Copy(ANormRepoUrl, 8, MaxInt);
-  if StartsWithCI(Rest, 'localhost/') then
-    Delete(Rest, 1, 9);
-  {$IFDEF WINDOWS}
-  if (Length(Rest) >= 3) and (Rest[1] = '/') and (Rest[3] = ':') then
-    Delete(Rest, 1, 1);
-  {$ENDIF}
-  Result := NormalizeNativeSeparators(Rest);
+  TryResolveLocalFileUrl(ANormRepoUrl, Result);
   if (not DirectoryExists(Result)) and DirectoryExists(Result + '.git') then
     Result := Result + '.git';
 end;

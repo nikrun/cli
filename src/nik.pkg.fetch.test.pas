@@ -24,6 +24,7 @@ type
     procedure TestGitFetchRejectsNonHexCommit;
     procedure TestMarkerIsNotWrittenThroughALink;
     procedure TestShortCommitPinMatchingTwoCachedCommitsIsAnError;
+    procedure TestFileUrlWithEscapedCharacters;
   end;
 
   // InspectGitRepository with a fake HTTP client and a fake process runner: no network and no git.
@@ -98,6 +99,19 @@ begin
   SetNikrunHomeOverride(JoinPath(FRoot, 'home-branch'));
   EnsureGitPackageCached(FileUrl(Repo), Copy(First, 1, 10), '', Rev, CacheDir, Integrity);
   AssertEquals('a pin named like a branch resolves to the commit', First, Rev);
+end;
+
+procedure TPkgFetchTests.TestFileUrlWithEscapedCharacters;
+var
+  Repo, First, Rev, CacheDir, Integrity: string;
+begin
+  // A space in the path of a local repository is %20 in its file URL, as for a file:// archive
+  Repo := NewRepo('my repo');
+  First := Commit(Repo, 'first');
+  EnsureGitPackageCached(StringReplace(FileUrl(Repo), ' ', '%20', [rfReplaceAll]), First, '', Rev, CacheDir,
+    Integrity);
+  AssertEquals(First, Rev);
+  AssertEquals('first', ReadFileTextUtf8(JoinPath(CacheDir, 'a.pas')));
 end;
 
 procedure TPkgFetchTests.TestMarkerIsNotWrittenThroughALink;
