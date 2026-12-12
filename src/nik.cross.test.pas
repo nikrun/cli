@@ -20,6 +20,7 @@ type
     procedure TestTryNormalizeTargetTriplet;
     procedure TestClassifyCrossBuildStage1Matrix;
     procedure TestHostCanRunTarget;
+    procedure TestRequireHostCanRun;
     procedure TestGenerateCrossFpcCfgForWin64AndArm64;
     procedure TestGenerateCrossFpcCfgForLinux;
     procedure TestGenerateCrossFpcCfgForDarwinUsesProcessRunner;
@@ -108,6 +109,22 @@ begin
   AssertFalse(PlatformX86_64Linux.CanRun(PlatformX86_64Win64));
   AssertFalse(PlatformX86_64Darwin.CanRun(PlatformAarch64Darwin));
   AssertFalse(TPlatform.Create(caUnknown, osWin64).CanRun(PlatformX86_64Win64));
+end;
+
+procedure TCrossTests.TestRequireHostCanRun;
+begin
+  RequireHostCanRun(PlatformAarch64Win64, PlatformX86_64Win64);
+  try
+    RequireHostCanRun(PlatformX86_64Linux, PlatformX86_64Win64);
+    Fail('a Windows binary does not run on Linux');
+  except
+    on E: ENikError do
+    begin
+      AssertTrue(E.Message,
+        Pos('Cannot run a ''x86_64-win64'' binary on host ''x86_64-linux''', E.Message) > 0);
+      AssertTrue(E.Message, Pos('nik build --target x86_64-win64', E.Message) > 0);
+    end;
+  end;
 end;
 
 procedure TCrossTests.TestGenerateCrossFpcCfgForWin64AndArm64;

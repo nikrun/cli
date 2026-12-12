@@ -510,7 +510,7 @@ begin
   try
     Parsed := ParseManifestText(AText, AManifestPath, ProjDir);
     ResolveManifestConfig(Parsed, EffProfile, GetHostPlatform,
-      (not ArtifactKindOf(Parsed.Kind).ProducesBinary) and Parsed.HasTest,
+      ResolvesForTests(Parsed, False),
       ArtifactKindOf(Parsed.Kind).ProducesBinary);
     Result := True;
   except
@@ -573,7 +573,7 @@ begin
       AContext.HasManifest := True;
       AContext.ManifestKind := Parsed.Kind;
 
-      ForTestFlag := AForTest or ((not ArtifactKindOf(Parsed.Kind).ProducesBinary) and Parsed.HasTest);
+      ForTestFlag := ResolvesForTests(Parsed, AForTest);
 
       // The manifest and SDK resolution of 'nik build' / 'nik test', but never installing an SDK
       TargetOpts := Default(TProjectTargetOptions);

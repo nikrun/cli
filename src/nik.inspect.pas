@@ -178,7 +178,7 @@ begin
   HostPlat := GetHostPlatform;
   Resolved := ResolveManifestConfig(
     Parsed, ProfileName, HostPlat,
-    ForTest or ((not ArtifactKindOf(Parsed.Kind).ProducesBinary) and Parsed.HasTest),
+    ResolvesForTests(Parsed, ForTest),
     False
   );
 
@@ -900,7 +900,7 @@ begin
     Env.ManifestPath := ResolvedManifest;
     Env.Profile := EffProfile;
     Parsed := LoadManifestFile(ResolvedManifest);
-    ForTest := UseTestContext or ((not ArtifactKindOf(Parsed.Kind).ProducesBinary) and Parsed.HasTest);
+    ForTest := ResolvesForTests(Parsed, UseTestContext);
 
     if ForTest then
       Env.WorkspaceReady := ResolveLspTestWorkspace(

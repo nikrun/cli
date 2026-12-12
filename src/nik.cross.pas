@@ -43,6 +43,10 @@ function GenerateCrossFpcCfg(const HostSdk: TInstalledSdk; const TargetPack: TIn
   Target: TPlatform; const OutputCfgPath: string;
   const ClangPathOverride: string = ''): string; overload;
 
+{ Raises ENikError when a binary for Target does not run on Host (not even emulated), pointing to
+  'nik build --target' for a cross build without running. }
+procedure RequireHostCanRun(const Host, Target: TPlatform);
+
 implementation
 
 uses
@@ -331,6 +335,14 @@ begin
   Toolchain := Default(TCrossToolchainContext);
   Toolchain.ClangPathOverride := ClangPathOverride;
   Result := GenerateCrossFpcCfg(HostSdk, TargetPack, Target, OutputCfgPath, Toolchain);
+end;
+
+procedure RequireHostCanRun(const Host, Target: TPlatform);
+begin
+  if not Host.CanRun(Target) then
+    raise ENikError.CreateFmt('Cannot run a ''%s'' binary on host ''%s''. ' +
+      'Use ''nik build --target %s'' to cross-compile without running.',
+      [Target.Triplet, Host.Triplet, Target.Triplet]);
 end;
 
 end.

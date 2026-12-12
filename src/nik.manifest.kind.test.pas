@@ -16,6 +16,7 @@ type
     procedure TestLookupByRootKey;
     procedure TestBinaries;
     procedure TestPackageHasNoBinaryArtifact;
+    procedure TestResolvesForTests;
     procedure TestNameRules;
     procedure TestPackageRejectsBinaryKeys;
     procedure TestIsoModesOnlyForPrograms;
@@ -92,6 +93,24 @@ begin
   AssertFalse(TPackageKind.ProducesBinary);
   AssertTrue(TProgramKind.BinaryArtifact = cakExecutable);
   AssertTrue(TLibraryKind.BinaryArtifact = cakSharedLibrary);
+end;
+
+procedure TArtifactKindTests.TestResolvesForTests;
+var
+  Parsed: TParsedManifest;
+begin
+  Parsed := Default(TParsedManifest);
+  Parsed.Kind := mkProgram;
+  Parsed.HasTest := True;
+  AssertFalse('a program builds its binary', ResolvesForTests(Parsed, False));
+  AssertTrue('unless the tests are asked for', ResolvesForTests(Parsed, True));
+  Parsed.Kind := mkPackage;
+  AssertTrue('a package with tests has nothing else to build', ResolvesForTests(Parsed, False));
+  Parsed.HasTest := False;
+  AssertFalse('a package without tests', ResolvesForTests(Parsed, False));
+  Parsed.Kind := mkLibrary;
+  Parsed.HasTest := True;
+  AssertFalse('a library builds its binary', ResolvesForTests(Parsed, False));
 end;
 
 procedure TArtifactKindTests.TestPackageHasNoBinaryArtifact;

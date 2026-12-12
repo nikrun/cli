@@ -657,13 +657,10 @@ begin
   if Resolved.Kind = skUrl then
     RequireDependencyTrust(SrcOpts, Resolved.RepoUrl, Resolved.TreeIntegrity,
       DependencyStates(Prepared.Packages.Packages));
-  if Opts.ForRun and
-     (not GetHostPlatform.CanRun(Prepared.Target)) then
+  if Opts.ForRun and (not GetHostPlatform.CanRun(Prepared.Target)) then
   begin
     Prepared.CacheLock := nil;
-    raise ENikError.CreateFmt(
-      'Cannot run a ''%s'' binary on host ''%s''. Use ''nik build --target %s'' to cross-compile without running.',
-      [Prepared.Target.Triplet, GetHostTriplet, Prepared.Target.Triplet]);
+    RequireHostCanRun(GetHostPlatform, Prepared.Target);
   end;
 
   Output.Starting(Prepared);

@@ -59,7 +59,7 @@ end;
 function TRunCommand.Execute(Context: TCommandContext): Integer;
 var
   BinaryPath, TargetFlag: string;
-  Target, HostPlat: TPlatform;
+  Target: TPlatform;
   IsProgram: Boolean;
   Client: TProgramClient;
 begin
@@ -67,11 +67,7 @@ begin
   if TargetFlag <> '' then
   begin
     Target := ResolvePlatformTriplet(RequireValidTargetTriplet(TargetFlag));
-    HostPlat := GetHostPlatform;
-    if not HostPlat.CanRun(Target) then
-      raise ENikError.CreateFmt(
-        'Cannot run a ''%s'' binary on host ''%s''. Use ''nik build --target %s'' to cross-compile without running.',
-        [Target.Triplet, HostPlat.Triplet, Target.Triplet]);
+    RequireHostCanRun(GetHostPlatform, Target);
   end;
 
   Result := RunBuildPipeline(ReadBuildOptions(Context), BinaryPath, IsProgram);

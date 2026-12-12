@@ -71,6 +71,9 @@ type
 
 { The rules of Kind. }
 function ArtifactKindOf(Kind: TManifestKind): TArtifactKindClass;
+{ True when the project resolves with its test section: when ForTest asks for the tests, and for a kind
+  without a binary (a package) that has tests, because there is nothing else to build. }
+function ResolvesForTests(const Parsed: TParsedManifest; ForTest: Boolean): Boolean;
 { The kind whose root key is RootKey ('program', 'library', 'package'); False for any other key. }
 function FindArtifactKind(const RootKey: string; out Found: TArtifactKindClass): Boolean;
 
@@ -81,6 +84,11 @@ uses
 
 const
   ArtifactKinds: array[TManifestKind] of TArtifactKindClass = (TProgramKind, TLibraryKind, TPackageKind);
+
+function ResolvesForTests(const Parsed: TParsedManifest; ForTest: Boolean): Boolean;
+begin
+  Result := ForTest or ((not ArtifactKindOf(Parsed.Kind).ProducesBinary) and Parsed.HasTest);
+end;
 
 function ArtifactKindOf(Kind: TManifestKind): TArtifactKindClass;
 begin
