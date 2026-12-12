@@ -1316,7 +1316,7 @@ var
 begin
   if (Length(ConsumerDep.UnitPaths) > 0) or (Length(ConsumerDep.IncludePaths) > 0) then
   begin
-    // The paths the consumer names win over the manifest of the package
+    // The source paths the consumer names win over the manifest of the package; its link paths stay
     for I := 0 to High(ConsumerDep.UnitPaths) do
       AppendUniquePath(FResult.UnitPaths, ResolveRelativePath(Dir, ConsumerDep.UnitPaths[I]));
     for I := 0 to High(ConsumerDep.IncludePaths) do
@@ -1331,6 +1331,15 @@ begin
       AppendUniquePath(FResult.UnitPaths, ResolveRelativePath(Dir, Config.UnitPaths[I]));
     for I := 0 to High(Config.IncludePaths) do
       AppendUniquePath(FResult.IncludePaths, ResolveRelativePath(Dir, Config.IncludePaths[I]));
+  end
+  else
+  begin
+    AppendUniquePath(FResult.UnitPaths, Dir);
+    AppendUniquePath(FResult.IncludePaths, Dir);
+  end;
+
+  if HasManifest then
+  begin
     for I := 0 to High(Config.LibraryPaths) do
       AppendUniquePath(FResult.LibraryPaths, ResolveRelativePath(Dir, Config.LibraryPaths[I]));
     for I := 0 to High(Config.ObjectPaths) do
@@ -1340,16 +1349,9 @@ begin
       AppendUniquePath(FResult.IncludePaths, ResolveRelativePath(Dir, Config.ResourcePaths[I]));
       AppendUniquePath(FResult.ObjectPaths, ResolveRelativePath(Dir, Config.ResourcePaths[I]));
     end;
-  end
-  else
-  begin
-    AppendUniquePath(FResult.UnitPaths, Dir);
-    AppendUniquePath(FResult.IncludePaths, Dir);
-  end;
-
-  if HasManifest then
     for I := 0 to High(Config.LinkLibraries) do
       AppendUniqueStr(FResult.LinkLibraries, Config.LinkLibraries[I], False);
+  end;
 end;
 
 function RootDisplayName(const AName, AProjectDir: string): string;

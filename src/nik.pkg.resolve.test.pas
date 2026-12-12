@@ -31,6 +31,7 @@ type
     procedure TestVersionLikeBranchSuggestsConstraint;
     procedure TestExactTagResolvesAnnotatedAndLightweight;
     procedure TestExactTagHintsAndConflicts;
+    procedure TestConsumerUnitPathsKeepTheLinkPathsOfThePackage;
   end;
 
 implementation
@@ -420,6 +421,51 @@ begin
     if Res.Packages[I].Url = GMidUrl then
       HasMid := True;
   AssertTrue('a release build applies the release profile of a dependency', HasMid);
+end;
+
+procedure TPkgResolveTests.TestConsumerUnitPathsKeepTheLinkPathsOfThePackage;
+var
+  LibDir, Dir: string;
+  Parsed: TParsedManifest;
+  Options: TPackageResolveOptions;
+  Res: TPackageResolutionResult;
+
+  function HasPath(const Paths: TStringArray; const Path: string): Boolean;
+  var
+    I: Integer;
+  begin
+    Result := False;
+    for I := 0 to High(Paths) do
+      if SameFileName(ExcludeTrailingPathDelimiter(Paths[I]), ExcludeTrailingPathDelimiter(Path)) then
+        Exit(True);
+  end;
+
+begin
+  LibDir := NewProjectDir('linklib',
+    'package:' + LineEnding +
+    '  name: linklib' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src]' + LineEnding +
+    '    libraryPaths: [lib]' + LineEnding +
+    '    objectPaths: [obj]' + LineEnding +
+    '    resourcePaths: [res]' + LineEnding);
+  Dir := NewProjectDir('consumer-paths',
+    'package:' + LineEnding +
+    '  name: consumer-paths' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    linklib:' + LineEnding +
+    '      path: ' + StringReplace(LibDir, '\', '/', [rfReplaceAll]) + LineEnding +
+    '      unitPaths: [other]' + LineEnding);
+  Parsed := LoadManifestFile(JoinPath(Dir, 'nik.yaml'));
+  Options := Default(TPackageResolveOptions);
+  Options.AllowLockWrite := True;
+  Res := ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, '', 'x86_64', HostOs, False, False),
+    'x86_64', HostOs, Options);
+  AssertTrue('the unit paths of the consumer replace those of the package',
+    HasPath(Res.UnitPaths, JoinPath(LibDir, 'other')) and not HasPath(Res.UnitPaths, JoinPath(LibDir, 'src')));
+  AssertTrue('the library paths of the package stay', HasPath(Res.LibraryPaths, JoinPath(LibDir, 'lib')));
+  AssertTrue('the object paths of the package stay', HasPath(Res.ObjectPaths, JoinPath(LibDir, 'obj')));
+  AssertTrue('the resource paths of the package stay', HasPath(Res.ObjectPaths, JoinPath(LibDir, 'res')));
 end;
 
 procedure TPkgResolveTests.TestUpdateByRootNameAfterTransitiveAlias;
