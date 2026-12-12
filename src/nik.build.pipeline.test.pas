@@ -12,6 +12,7 @@ uses
 type
   TBuildPipelineTests = class(TTestCase)
   published
+    procedure TestDiagnosticLine;
     procedure TestDefaultOptions;
     procedure TestOptionsFromTheCommandLine;
     procedure TestShortFlags;
@@ -31,7 +32,34 @@ implementation
 
 uses
   fpjson, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.types, nik.platform, nik.cli, nik.cmd,
-  nik.compiler.diag, nik.project, nik.build.pipeline, nik.testkit;
+  nik.compiler.diag, nik.project, nik.term, nik.build.pipeline,
+  nik.testkit;
+
+function Diag(const FilePath: string; Line, Column: Integer; Severity: TDiagSeverity; Code: Integer;
+  const Message: string): TCompilerDiagnostic;
+begin
+  Result := Default(TCompilerDiagnostic);
+  Result.FilePath := FilePath;
+  Result.Line := Line;
+  Result.Column := Column;
+  Result.Severity := Severity;
+  Result.Code := Code;
+  Result.Message := Message;
+end;
+
+procedure TBuildPipelineTests.TestDiagnosticLine;
+begin
+  // nik build and nik test print a compiler diagnostic as one line: location, severity with its code, message
+  InitTerminal(True);
+  AssertEquals('  src\a.pas(3,7): error [5000]: Identifier not found "x"',
+    CompilerDiagnosticLine(Diag('src\a.pas', 3, 7, dsError, 5000, 'Identifier not found "x"')));
+  AssertEquals('without a column', '  src\a.pas(3): warning [5025]: Local variable "y" not used',
+    CompilerDiagnosticLine(Diag('src\a.pas', 3, 0, dsWarning, 5025, 'Local variable "y" not used')));
+  AssertEquals('without a line', '  src\a.pas: fatal: Can''t open file',
+    CompilerDiagnosticLine(Diag('src\a.pas', 0, 0, dsFatal, 0, 'Can''t open file')));
+  AssertEquals('without a file', '  hint [3104]: Compiling a.pas',
+    CompilerDiagnosticLine(Diag('', 0, 0, dsHint, 3104, 'Compiling a.pas')));
+end;
 
 type
   TProbeAction = (paNothing, paRaise, paFinish, paStreamFinish);
@@ -197,11 +225,11 @@ begin
   try
     Probe := TProbeBuildCommand.Create;
     Root.AddCommand(Probe);
-    AssertEquals(0, RunCommandArgs(Root, ['build'], Output));
-    AssertEquals('text', TBuildTextReporter.ClassName, Probe.UsedReporter.ClassName);
-    AssertEquals(0, RunCommandArgs(Root, ['build', '--json'], Output));
-    AssertEquals('JSON', TBuildJsonReporter.ClassName, Probe.UsedReporter.ClassName);
-    AssertEquals('nothing reported', '', Output);
+  AssertEquals(0, RunCommandArgs(Root, ['build'], Output));
+  AssertEquals('text', TBuildTextReporter.ClassName, Probe.UsedReporter.ClassName);
+  AssertEquals(0, RunCommandArgs(Root, ['build', '--json'], Output));
+  AssertEquals('JSON', TBuildJsonReporter.ClassName, Probe.UsedReporter.ClassName);
+  AssertEquals('nothing reported', '', Output);
   finally
     Root.Free;
   end;
@@ -483,7 +511,7 @@ begin
     SetLength(Res.Compile.ParsedOutput.Diagnostics, 1);
     Res.Compile.ParsedOutput.Diagnostics[0].Severity := dsNote;
     Res.Compile.ParsedOutput.Diagnostics[0].Message := 'unstreamed duplicate check';
-    AssertEquals(0, Rep.Finished(Res, nil));
+  AssertEquals(0, Rep.Finished(Res, nil));
 
     // Also verify failed build still raises ENikError after streaming
     Rep.Starting(Prepared);

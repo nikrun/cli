@@ -89,6 +89,9 @@ const
 function FormatCommandLine(const Exe: string; const Args: TStringArray): string;
 { Short one-line label for an active compiler progress event (empty for diagnostics). }
 function FormatCompilerStatus(const Event: TCompilerEvent; const ProjectDir: string): string;
+{ A compiler diagnostic as nik build and nik test print it, indented and styled for the terminal:
+  'file(line,col): error [code]: message'; notes and hints muted. }
+function CompilerDiagnosticLine(const Diag: TCompilerDiagnostic): string;
 
 implementation
 
@@ -273,83 +276,53 @@ begin
 end;
 
 {$push}{$warn 6018 off}
-procedure TBuildTextReporter.WriteDiagnostic(const Diag: TCompilerDiagnostic);
+function CompilerDiagnosticLine(const Diag: TCompilerDiagnostic): string;
 var
-  Loc, SevLabel, CodePart: string;
+  Loc, SevLabel: string;
 begin
-  ClearProgress;
   Loc := '';
   if Diag.FilePath <> '' then
   begin
-    Loc := Diag.FilePath;
-    if Diag.Line > 0 then
-    begin
-      if Diag.Column > 0 then
-        Loc := Format('%s(%d,%d): ', [Diag.FilePath, Diag.Line, Diag.Column])
-      else
-        Loc := Format('%s(%d): ', [Diag.FilePath, Diag.Line]);
-    end
+    if Diag.Line <= 0 then
+      Loc := Diag.FilePath + ': '
+    else if Diag.Column > 0 then
+      Loc := Format('%s(%d,%d): ', [Diag.FilePath, Diag.Line, Diag.Column])
     else
-      Loc := Loc + ': ';
+      Loc := Format('%s(%d): ', [Diag.FilePath, Diag.Line]);
   end;
-
+  SevLabel := SeverityToString(Diag.Severity);
   if Diag.Code > 0 then
-    CodePart := Format(' [%d]', [Diag.Code])
-  else
-    CodePart := '';
-
+    SevLabel := SevLabel + Format(' [%d]', [Diag.Code]);
+  SevLabel := SevLabel + ':';
   case Diag.Severity of
-    dsFatal:
-      begin
-        SevLabel := StyleError('fatal' + CodePart + ':');
-        WriteLn(StdErr, '  ' + StyleStrong(Loc) + SevLabel + ' ' + Diag.Message);
-        Flush(StdErr);
-      end;
-    dsError:
-      begin
-        SevLabel := StyleError('error' + CodePart + ':');
-        WriteLn(StdErr, '  ' + StyleStrong(Loc) + SevLabel + ' ' + Diag.Message);
-        Flush(StdErr);
-      end;
+    dsFatal, dsError:
+      Result := StyleStrong(Loc) + StyleError(SevLabel) + ' ' + Diag.Message;
     dsWarning:
-      begin
-        SevLabel := StyleWarning('warning' + CodePart + ':');
-        WriteLn(StdErr, '  ' + Loc + SevLabel + ' ' + Diag.Message);
-        Flush(StdErr);
-      end;
-    dsNote:
-      begin
-        SevLabel := StyleMuted('note' + CodePart + ':');
-        if FQuiet then
-        begin
-          WriteLn(StdErr, '  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(Diag.Message));
-          Flush(StdErr);
-        end
-        else
-        begin
-          WriteLn('  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(Diag.Message));
-          Flush(Output);
-        end;
-      end;
-    dsHint:
-      begin
-        SevLabel := StyleMuted('hint' + CodePart + ':');
-        if FQuiet then
-        begin
-          WriteLn(StdErr, '  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(Diag.Message));
-          Flush(StdErr);
-        end
-        else
-        begin
-          WriteLn('  ' + StyleMuted(Loc) + SevLabel + ' ' + StyleMuted(Diag.Message));
-          Flush(Output);
-        end;
-      end;
+      Result := Loc + StyleWarning(SevLabel) + ' ' + Diag.Message;
+    dsNote, dsHint:
+      Result := StyleMuted(Loc) + StyleMuted(SevLabel) + ' ' + StyleMuted(Diag.Message);
   else
     raise ENikError.CreateFmt('Unsupported TDiagSeverity ordinal: %d', [Ord(Diag.Severity)]);
   end;
+  Result := '  ' + Result;
 end;
 {$pop}
+
+procedure TBuildTextReporter.WriteDiagnostic(const Diag: TCompilerDiagnostic);
+begin
+  ClearProgress;
+  // Notes and hints go to stdout unless the build is quiet; everything else to stderr
+  if (Diag.Severity in [dsNote, dsHint]) and (not FQuiet) then
+  begin
+    WriteLn(CompilerDiagnosticLine(Diag));
+    Flush(Output);
+  end
+  else
+  begin
+    WriteLn(StdErr, CompilerDiagnosticLine(Diag));
+    Flush(StdErr);
+  end;
+end;
 
 procedure TBuildTextReporter.Starting(const Prepared: TPreparedProjectTarget);
 var

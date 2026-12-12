@@ -458,22 +458,13 @@ procedure TTestTextReporter.WriteBuildDiagnostics;
 var
   I: Integer;
   D: TCompilerDiagnostic;
-  Loc: string;
 begin
   for I := 0 to High(Run.BuildRes.Compile.ParsedOutput.Diagnostics) do
   begin
     D := Run.BuildRes.Compile.ParsedOutput.Diagnostics[I];
     if (D.Severity in [dsNote, dsHint]) and (not Run.Verbose) then
       Continue;
-    Loc := '';
-    if D.FilePath <> '' then
-    begin
-      if D.Line > 0 then
-        Loc := Format('%s(%d,%d): ', [D.FilePath, D.Line, D.Column])
-      else
-        Loc := D.FilePath + ': ';
-    end;
-    WriteLn(StdErr, '  ' + Loc + SeverityToString(D.Severity) + ': ' + D.Message);
+    WriteLn(StdErr, CompilerDiagnosticLine(D));
   end;
   if (Run.BuildRes.Compile.ParsedOutput.ErrorCount = 0) and (Trim(Run.BuildRes.Compile.RawCompilerOutput) <> '') then
     WriteLn(StdErr, TrimRight(Run.BuildRes.Compile.RawCompilerOutput));
