@@ -29,6 +29,7 @@ type
     procedure TearDown; override;
   published
     procedure TestListJson;
+    procedure TestListResolvesForTheTargetOfTheProfile;
     procedure TestFetchJson;
     procedure TestMissingManifestIsAJsonError;
   end;
@@ -213,6 +214,59 @@ begin
     AssertTrue('no nik.lock yet', Obj.Nulls['lockPath']);
     AssertFalse('list never writes nik.lock', Obj.Booleans['lockUpdated']);
     AssertEquals(0, Obj.Arrays['packages'].Count);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TPkgCommandRunTests.TestListResolvesForTheTargetOfTheProfile;
+var
+  Obj: TJSONObject;
+  ExitCode: Integer;
+  Target, Wanted, Unwanted: string;
+
+  procedure WriteLocalPackage(const Name: string);
+  begin
+    EnsureDirExists(JoinPath(FDir, Name));
+    WriteFileTextUtf8(JoinPath(JoinPath(FDir, Name), 'nik.yaml'), 'package:' + LineEnding + '  name: ' + Name +
+      LineEnding);
+  end;
+
+begin
+  // The profile builds for another system than the host: its dependencies are those of that system
+  {$IFDEF LINUX}
+  Target := 'x86_64-win64';
+  Wanted := 'winlib';
+  Unwanted := 'linlib';
+  {$ELSE}
+  Target := 'x86_64-linux';
+  Wanted := 'linlib';
+  Unwanted := 'winlib';
+  {$ENDIF}
+  WriteLocalPackage('linlib');
+  WriteLocalPackage('winlib');
+  WriteFileTextUtf8(JoinPath(FDir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: lonely' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  targets:' + LineEnding +
+    '    linux:' + LineEnding +
+    '      dependencies:' + LineEnding +
+    '        linlib: ./linlib' + LineEnding +
+    '    windows:' + LineEnding +
+    '      dependencies:' + LineEnding +
+    '        winlib: ./winlib' + LineEnding +
+    '  profiles:' + LineEnding +
+    '    cross:' + LineEnding +
+    '      toolchain:' + LineEnding +
+    '        target: ' + Target + LineEnding);
+  Obj := RunJson(['pkg', 'list', '--json', '--offline', '-p', 'cross', '-m', FDir], ExitCode);
+  try
+    AssertEquals(Obj.AsJSON, 0, ExitCode);
+    AssertEquals(Obj.AsJSON, 1, Obj.Arrays['packages'].Count);
+    AssertEquals(Obj.AsJSON, Wanted, Obj.Arrays['packages'].Objects[0].Strings['name']);
+    AssertEquals(Obj.AsJSON, 0, Pos(Unwanted, Obj.AsJSON));
   finally
     Obj.Free;
   end;

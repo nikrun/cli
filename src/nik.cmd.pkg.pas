@@ -115,7 +115,7 @@ implementation
 uses
   SysUtils, Classes, Pascaline.Core.Style, Pascaline.Core.Render, Pascaline.Style.Theme,
   Pascaline.Style.Table, Pascaline.Style.Layout,
-  nik.types, nik.platform, nik.paths, nik.term, nik.cli,
+  nik.types, nik.platform, nik.paths, nik.term, nik.cli, nik.cross,
   nik.manifest.io, nik.manifest.resolve,
   nik.pkg.semver, nik.pkg.lock, nik.pkg.fetch, nik.pkg.resolve, nik.pkg.source;
 
@@ -431,16 +431,21 @@ function TPkgListCommand.Resolve(Context: TCommandContext; const ManifestPath: s
   const Parsed: TParsedManifest): TPackageResolutionResult;
 var
   WithTest: Boolean;
+  ProfileName, TargetCpu, TargetOs: string;
   ResolvedCfg: TResolvedManifest;
   Opts: TPackageResolveOptions;
 begin
   WithTest := Context.FlagBool('test');
+  ProfileName := Context.FlagString('profile');
   Opts := Default(TPackageResolveOptions);
   Opts.Offline := Context.FlagBool('offline');
   Opts.AllowLockWrite := False;
   Opts.IncludeTestDeps := WithTest;
-  ResolvedCfg := ResolveManifestConfig(Parsed, Context.FlagString('profile'), GetHostCpu, GetHostOs, WithTest, False);
-  Result := ResolveProjectPackages(Parsed, ResolvedCfg, GetHostCpu, GetHostOs, Opts);
+  // The dependencies of the system the profile builds for (toolchain.target), as nik build resolves them
+  SplitPlatformTriplet(RequireValidTargetTriplet(ResolveEffectiveTargetSpec(Parsed, ProfileName, WithTest)),
+    TargetCpu, TargetOs);
+  ResolvedCfg := ResolveManifestConfig(Parsed, ProfileName, TargetCpu, TargetOs, WithTest, False);
+  Result := ResolveProjectPackages(Parsed, ResolvedCfg, TargetCpu, TargetOs, Opts);
 end;
 
 { TPkgInfoTextReporter }
