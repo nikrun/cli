@@ -31,6 +31,7 @@ type
     procedure TestVersionLikeBranchSuggestsConstraint;
     procedure TestExactTagResolvesAnnotatedAndLightweight;
     procedure TestExactTagHintsAndConflicts;
+    procedure TestEquivalentTagsOnTwoCommitsWarn;
     procedure TestConsumerUnitPathsKeepTheLinkPathsOfThePackage;
     procedure TestFetchedPackageStaysInsideItsTree;
   end;
@@ -40,7 +41,7 @@ implementation
 uses
   Zipper,
   nik.types, nik.fs, nik.paths, nik.manifest.types, nik.manifest.io, nik.manifest.resolve,
-  nik.pkg.types, nik.pkg.lock, nik.pkg.resolve, nik.testkit;
+  nik.pkg.types, nik.pkg.lock, nik.pkg.resolve, nik.log, nik.testkit;
 
 const
   {$IFDEF WINDOWS}
@@ -62,6 +63,15 @@ var
   GGitMissing: Boolean = False;
   GCoreUrl, GAppUrl, GBumpUrl, GMidUrl, GPlatUrl: string;
   GProjectCounter: Integer = 0;
+
+var
+  GWarnings: string = '';
+
+procedure RecordWarning(Kind: TLogKind; const Message: string);
+begin
+  if Kind = lkWarn then
+    GWarnings := GWarnings + Message + LineEnding;
+end;
 
 procedure CommitAndTag(const Dir, Tag: string);
 begin
@@ -731,6 +741,48 @@ begin
   AssertTrue('update moves tag to new commit', Fetch(Dir, False, '', True));
   Lock := LoadLockFile(Dir);
   AssertEquals(Trim(RunGit(Repo, ['rev-parse', 'HEAD'])), Lock.Packages[0].Rev);
+end;
+
+procedure TPkgResolveTests.TestEquivalentTagsOnTwoCommitsWarn;
+var
+  Twin, Same, Dir: string;
+  OldWriter: TLogWriter;
+  OldProgress: TLogProgress;
+  OldDone: TLogProgressDone;
+begin
+  Twin := NewRepo('twintags');
+  WritePackage(Twin, 'twintags', '');
+  WriteFileTextUtf8(JoinPath(Twin, 'twin.pas'), 'unit twin; interface implementation end. // a');
+  CommitAndTag(Twin, 'v1.2.0');
+  WriteFileTextUtf8(JoinPath(Twin, 'twin.pas'), 'unit twin; interface implementation end. // b');
+  CommitAndTag(Twin, '1.2.0');
+
+  Same := NewRepo('sametags');
+  WritePackage(Same, 'sametags', '');
+  WriteFileTextUtf8(JoinPath(Same, 'same.pas'), 'unit same; interface implementation end.');
+  CommitAndTag(Same, 'v1.2.0');
+  RunGit(Same, ['tag', '1.2.0']);
+
+  GetLogHandlers(OldWriter, OldProgress, OldDone);
+  SetLogHandlers(@RecordWarning, OldProgress, OldDone);
+  try
+    GWarnings := '';
+    Dir := NewProjectDir('twin-range',
+      'package:' + LineEnding +
+      '  name: twin-range' + LineEnding +
+      '  dependencies:' + LineEnding +
+      '    twintags: ' + FileUrl(Twin) + '@^1.2.0' + LineEnding +
+      '    sametags: ' + FileUrl(Same) + '@^1.2.0' + LineEnding);
+    Fetch(Dir, False, '', False);
+  finally
+    SetLogHandlers(OldWriter, OldProgress, OldDone);
+  end;
+  AssertTrue('a warning names both tags: ' + GWarnings,
+    (Pos('''v1.2.0'' and ''1.2.0''', GWarnings) > 0) or (Pos('''1.2.0'' and ''v1.2.0''', GWarnings) > 0));
+  AssertTrue('it names the package', Pos('twintags', GWarnings) > 0);
+  AssertTrue('tags on one commit need no warning', Pos('sametags', GWarnings) = 0);
+  AssertEquals('once per command', Length(GWarnings) - Length(StringReplace(GWarnings, 'different commits', '',
+    [rfReplaceAll])), Length('different commits'));
 end;
 
 procedure TPkgResolveTests.TestExactTagHintsAndConflicts;

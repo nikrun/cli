@@ -83,7 +83,10 @@ type
     FUpdateIds: TStringArray;
     FInspections: TRepoInspectionCache;
     FArchives: TDownloadedArchiveArray;
+    FWarned: TStringArray;
   public
+    { Logs Message as a warning unless Quiet, once per command for the same Message. }
+    procedure WarnOnce(const Message: string);
     { The inspection of the repository at NormUrl, asked once per command. }
     function Inspect(const NormUrl: string): TGitRepoInspection;
     { An archive URL downloaded without a known SHA-256 earlier in this command. }
@@ -267,6 +270,20 @@ begin
 end;
 
 { TResolveSession }
+
+procedure TResolveSession.WarnOnce(const Message: string);
+var
+  I: Integer;
+begin
+  if FQuiet then
+    Exit;
+  for I := 0 to High(FWarned) do
+    if FWarned[I] = Message then
+      Exit;
+  SetLength(FWarned, Length(FWarned) + 1);
+  FWarned[High(FWarned)] := Message;
+  LogWarn(Message);
+end;
 
 function TResolveSession.Inspect(const NormUrl: string): TGitRepoInspection;
 var
@@ -531,7 +548,7 @@ function ResolveGitRequirement(var AReq: TAccumulatedGitReq;
 var
   I: Integer;
   PinnedPrefix, PinnedBranch, PinnedTag, PinnedRef: string;
-  BranchCommit, TagCommit, CandidateCommit, HintText: string;
+  BranchCommit, TagCommit, CandidateCommit, CandidateTag, HintText: string;
   Constraints: TSemVerConstraintArray;
   LockedEntry: TLockedPackage;
   HasLock, Updating: Boolean;
@@ -846,9 +863,18 @@ begin
     if RepoInfo.Refs[I].IsTag and RepoInfo.Refs[I].HasSemVer and
        (CompareSemVer(RepoInfo.Refs[I].SemVer, ChosenVer) = 0) then
     begin
-      CandidateCommit := RepoInfo.Refs[I].CommitSha;
-      FoundCommit := True;
-      Break;
+      if not FoundCommit then
+      begin
+        CandidateCommit := RepoInfo.Refs[I].CommitSha;
+        CandidateTag := RepoInfo.Refs[I].ShortName;
+        FoundCommit := True;
+      end
+      // Equivalent tags such as 'v1.2.0' and '1.2.0' on two commits: the first one wins, but say so
+      else if not SameText(RepoInfo.Refs[I].CommitSha, CandidateCommit) then
+        Session.WarnOnce(Format('''%s'': the tags ''%s'' and ''%s'' both name version %s but are on different ' +
+          'commits; nik uses ''%s'' (%s). Pin one with ''tag:'' to choose.',
+          [AReq.DisplayName, CandidateTag, RepoInfo.Refs[I].ShortName, FormatSemVer(ChosenVer), CandidateTag,
+           Copy(CandidateCommit, 1, 8)]));
     end;
 
   if not FoundCommit then
