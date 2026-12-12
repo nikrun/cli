@@ -15,6 +15,9 @@ function DocumentUriKey(const Uri: string): string;
 
 implementation
 
+uses
+  nik.types;
+
 function IsUnreservedUriChar(Ch: Char): Boolean; inline;
 begin
   Result :=
@@ -98,11 +101,6 @@ begin
   SetLength(Result, OutLen);
 end;
 
-function IsAsciiAlpha(Ch: Char): Boolean; inline;
-begin
-  Result := ((Ch >= 'A') and (Ch <= 'Z')) or ((Ch >= 'a') and (Ch <= 'z'));
-end;
-
 function FilePathToUri(const FilePath: string): string;
 var
   Normalized, Authority, PathPart: string;
@@ -137,7 +135,7 @@ begin
   end;
 
   // Windows drive path: C:/dir/file.pas -> file:///c:/dir/file.pas
-  if (Length(Normalized) >= 2) and IsAsciiAlpha(Normalized[1]) and (Normalized[2] = ':') then
+  if (Length(Normalized) >= 2) and IsAsciiLetter(Normalized[1]) and (Normalized[2] = ':') then
   begin
     DriveLetter := LowerCase(Normalized[1]);
     PathPart := Copy(Normalized, 3, MaxInt);
@@ -214,7 +212,7 @@ begin
   IsWinStylePath := False;
   {$ENDIF}
   if (Authority = '') and (Length(Decoded) >= 3) and (Decoded[1] = '/') and
-     IsAsciiAlpha(Decoded[2]) and (Decoded[3] = ':') then
+     IsAsciiLetter(Decoded[2]) and (Decoded[3] = ':') then
   begin
     Delete(Decoded, 1, 1);
     Decoded[1] := UpCase(Decoded[1]);

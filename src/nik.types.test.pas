@@ -30,6 +30,13 @@ type
     procedure TestAppendStringKeepsEveryValue;
   end;
 
+  TCharClassTests = class(TTestCase)
+  published
+    procedure TestAsciiDigitsAndLetters;
+    procedure TestPascalIdentifierCharacters;
+    procedure TestSpaceOrTab;
+  end;
+
 implementation
 
 uses
@@ -149,8 +156,40 @@ begin
   AssertEquals('a', Items[2]);
 end;
 
+procedure TCharClassTests.TestAsciiDigitsAndLetters;
+begin
+  AssertTrue(IsAsciiDigit('0'));
+  AssertTrue(IsAsciiDigit('9'));
+  AssertFalse(IsAsciiDigit('a'));
+  AssertTrue(IsAsciiLetter('a'));
+  AssertTrue(IsAsciiLetter('Z'));
+  AssertFalse(IsAsciiLetter('_'));
+  AssertFalse('a UTF-8 lead byte', IsAsciiLetter(#$C3));
+end;
+
+procedure TCharClassTests.TestPascalIdentifierCharacters;
+begin
+  AssertTrue(IsPascalIdentStart('_'));
+  AssertTrue(IsPascalIdentStart('x'));
+  AssertFalse('a digit continues an identifier only', IsPascalIdentStart('1'));
+  AssertTrue(IsPascalIdentChar('1'));
+  AssertTrue(IsPascalIdentChar('_'));
+  AssertFalse(IsPascalIdentChar('.'));
+  AssertFalse(IsPascalIdentChar('&'));
+  AssertFalse('a UTF-8 lead byte', IsPascalIdentChar(#$C3));
+end;
+
+procedure TCharClassTests.TestSpaceOrTab;
+begin
+  AssertTrue(IsSpaceOrTab(' '));
+  AssertTrue(IsSpaceOrTab(#9));
+  AssertFalse('a line break is no blank of the line', IsSpaceOrTab(#10));
+  AssertFalse(IsSpaceOrTab(#13));
+end;
+
 initialization
   RegisterTest(TNikErrorTests);
   RegisterTest(TAppendUniqueStringTests);
   RegisterTest(TStringHelperTests);
+  RegisterTest(TCharClassTests);
 end.

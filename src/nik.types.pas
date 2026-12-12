@@ -33,6 +33,15 @@ function EndsWithIgnoreCase(const Text, Suffix: string): Boolean;
 { The items joined with ', '. }
 function JoinCommaSeparated(const Items: array of string): string;
 
+{ Character classes of ASCII text; bytes of UTF-8 sequences are in none of them. }
+function IsAsciiDigit(Ch: Char): Boolean; inline;
+function IsAsciiLetter(Ch: Char): Boolean; inline;
+{ A Pascal identifier starts with a letter or '_' and goes on with letters, digits and '_'. }
+function IsPascalIdentStart(Ch: Char): Boolean; inline;
+function IsPascalIdentChar(Ch: Char): Boolean; inline;
+{ A blank inside a line: space or tab. }
+function IsSpaceOrTab(Ch: Char): Boolean; inline;
+
 implementation
 
 procedure AppendUniqueString(var Items: TStringArray; const Value: string; IgnoreCase: Boolean);
@@ -101,6 +110,31 @@ begin
       Result := Result + ', ';
     Result := Result + Items[I];
   end;
+end;
+
+function IsAsciiDigit(Ch: Char): Boolean;
+begin
+  Result := (Ch >= '0') and (Ch <= '9');
+end;
+
+function IsAsciiLetter(Ch: Char): Boolean;
+begin
+  Result := ((Ch >= 'A') and (Ch <= 'Z')) or ((Ch >= 'a') and (Ch <= 'z'));
+end;
+
+function IsPascalIdentStart(Ch: Char): Boolean;
+begin
+  Result := IsAsciiLetter(Ch) or (Ch = '_');
+end;
+
+function IsPascalIdentChar(Ch: Char): Boolean;
+begin
+  Result := IsAsciiLetter(Ch) or IsAsciiDigit(Ch) or (Ch = '_');
+end;
+
+function IsSpaceOrTab(Ch: Char): Boolean;
+begin
+  Result := (Ch = ' ') or (Ch = #9);
 end;
 
 end.

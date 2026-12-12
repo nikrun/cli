@@ -23,7 +23,7 @@ function ResolvePascalDirectiveHover(Doc: TLspDocument; const Position: TLspPosi
 implementation
 
 uses
-  BasicCodeTools, nik.fpc.catalog;
+  nik.types, BasicCodeTools, nik.fpc.catalog;
 
 type
   TDirectiveToggleState = (dtsNone, dtsOn, dtsOff, dtsDefault);
@@ -35,22 +35,9 @@ type
   end;
   TShortSwitchSpanArray = array of TShortSwitchSpan;
 
-function IsSpaceOrTab(Ch: Char): Boolean; inline;
+function IsBlankOrLineBreak(Ch: Char): Boolean; inline;
 begin
   Result := (Ch = ' ') or (Ch = #9) or (Ch = #10) or (Ch = #13);
-end;
-
-function IsAsciiLetter(Ch: Char): Boolean; inline;
-begin
-  Result := ((Ch >= 'A') and (Ch <= 'Z')) or ((Ch >= 'a') and (Ch <= 'z'));
-end;
-
-function IsIdentChar(Ch: Char): Boolean; inline;
-begin
-  Result :=
-    IsAsciiLetter(Ch) or
-    ((Ch >= '0') and (Ch <= '9')) or
-    (Ch = '_');
 end;
 
 function IsDigitsOnly(const S: string): Boolean;
@@ -165,9 +152,9 @@ var
   begin
     S := RawStart;
     E := RawEnd;
-    while (S <= E) and IsSpaceOrTab(Source[S]) do
+    while (S <= E) and IsBlankOrLineBreak(Source[S]) do
       Inc(S);
-    while (E >= S) and IsSpaceOrTab(Source[E]) do
+    while (E >= S) and IsBlankOrLineBreak(Source[E]) do
       Dec(E);
     if S > E then
       Exit(False);
@@ -250,7 +237,7 @@ begin
   end;
 
   I := 1;
-  while (I <= Len) and IsIdentChar(InnerText[I]) do
+  while (I <= Len) and IsPascalIdentChar(InnerText[I]) do
     Inc(I);
   if I = 1 then
     Exit(False);
@@ -269,7 +256,7 @@ begin
   Trimmed := Trim(S);
   Len := Length(Trimmed);
   I := 1;
-  while (I <= Len) and (not IsSpaceOrTab(Trimmed[I])) do
+  while (I <= Len) and (not IsBlankOrLineBreak(Trimmed[I])) do
     Inc(I);
   FirstWord := Copy(Trimmed, 1, I - 1);
   Remainder := Trim(Copy(Trimmed, I, MaxInt));
@@ -686,9 +673,9 @@ begin
 
       TrimStart := InnerStart;
       TrimEnd := InnerEnd;
-      while (TrimStart <= TrimEnd) and IsSpaceOrTab(Source[TrimStart]) do
+      while (TrimStart <= TrimEnd) and IsBlankOrLineBreak(Source[TrimStart]) do
         Inc(TrimStart);
-      while (TrimEnd >= TrimStart) and IsSpaceOrTab(Source[TrimEnd]) do
+      while (TrimEnd >= TrimStart) and IsBlankOrLineBreak(Source[TrimEnd]) do
         Dec(TrimEnd);
       if TrimStart > TrimEnd then
         Exit(False);

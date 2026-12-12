@@ -90,11 +90,6 @@ type
   end;
   TSdkVersionCandidateArray = array of TSdkVersionCandidate;
 
-function IsSpaceOrTab(ACh: Char): Boolean; inline;
-begin
-  Result := (ACh = ' ') or (ACh = #9);
-end;
-
 function StripQuotes(const ARaw: string; out AWasQuoted: Boolean): string;
 var
   S: string;

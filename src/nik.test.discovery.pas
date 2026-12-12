@@ -121,16 +121,6 @@ begin
   Result := AUnitName + '.' + AClassName + '.' + AMethodName;
 end;
 
-function IsIdentStart(Ch: Char): Boolean; inline;
-begin
-  Result := (Ch in ['A'..'Z', 'a'..'z', '_']);
-end;
-
-function IsIdentChar(Ch: Char): Boolean; inline;
-begin
-  Result := (Ch in ['A'..'Z', 'a'..'z', '_', '0'..'9']);
-end;
-
 procedure AddTok(var AToks: TTokArray; var ACount: Integer; const AText: string;
   ALine: Integer; AIsIdent: Boolean);
 begin
@@ -213,10 +203,10 @@ begin
       end;
       AddTok(Result, Count, '''''', Line, False);
     end
-    else if IsIdentStart(Ch) then
+    else if IsPascalIdentStart(Ch) then
     begin
       Start := I;
-      while (I <= N) and IsIdentChar(ASource[I]) do
+      while (I <= N) and IsPascalIdentChar(ASource[I]) do
         Inc(I);
       AddTok(Result, Count, Copy(ASource, Start, I - Start), Line, True);
     end

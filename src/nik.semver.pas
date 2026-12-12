@@ -70,11 +70,6 @@ type
 
 implementation
 
-function IsAsciiDigit(Ch: Char): Boolean; inline;
-begin
-  Result := (Ch >= '0') and (Ch <= '9');
-end;
-
 function IsIdentChar(Ch: Char): Boolean; inline;
 begin
   Result := IsAsciiDigit(Ch) or

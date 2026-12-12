@@ -45,7 +45,7 @@ function BuildPascalSemanticTokens(SymbolIndex: TNikSymbolIndex; const Uri, File
 implementation
 
 uses
-  CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
+  nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, BasicCodeTools, LinkScanner,
   nik.paths, nik.lsp.codetools, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
@@ -258,23 +258,6 @@ begin
 end;
 
 { Identifier, Mapping & Sorting Helpers }
-
-function IsIdentStartCh(Ch: Char): Boolean; inline;
-begin
-  Result :=
-    ((Ch >= 'A') and (Ch <= 'Z')) or
-    ((Ch >= 'a') and (Ch <= 'z')) or
-    (Ch = '_');
-end;
-
-function IsIdentContCh(Ch: Char): Boolean; inline;
-begin
-  Result :=
-    ((Ch >= 'A') and (Ch <= 'Z')) or
-    ((Ch >= 'a') and (Ch <= 'z')) or
-    ((Ch >= '0') and (Ch <= '9')) or
-    (Ch = '_');
-end;
 
 {$push}{$warn 6018 off}
 procedure InterfaceSymbolToSemSymbol(const ISym: TPasInterfaceSymbol; out Sym: TSemSymbol);
@@ -549,11 +532,11 @@ var
       Exit;
 
     EndIdx := StartIdx;
-    if (LineStr[EndIdx] = '&') and (EndIdx < LineLen) and IsIdentStartCh(LineStr[EndIdx + 1]) then
+    if (LineStr[EndIdx] = '&') and (EndIdx < LineLen) and IsPascalIdentStart(LineStr[EndIdx + 1]) then
       Inc(EndIdx);
-    if (EndIdx > LineLen) or not IsIdentStartCh(LineStr[EndIdx]) then
+    if (EndIdx > LineLen) or not IsPascalIdentStart(LineStr[EndIdx]) then
       Exit;
-    while (EndIdx <= LineLen) and IsIdentContCh(LineStr[EndIdx]) do
+    while (EndIdx <= LineLen) and IsPascalIdentChar(LineStr[EndIdx]) do
       Inc(EndIdx);
 
     StartCol := ByteIndexToUtf16Col(LineStr, StartIdx);
@@ -2096,13 +2079,13 @@ var
         Continue;
       end;
 
-      if IsIdentStartCh(Ch) or ((Ch = '&') and (I < Len) and IsIdentStartCh(Source[I + 1])) then
+      if IsPascalIdentStart(Ch) or ((Ch = '&') and (I < Len) and IsPascalIdentStart(Source[I + 1])) then
       begin
         StartByte := I;
         Escaped := (Ch = '&');
         if Escaped then
           Inc(I);
-        while (I <= Len) and IsIdentContCh(Source[I]) do
+        while (I <= Len) and IsPascalIdentChar(Source[I]) do
           Inc(I);
         ByteLen := I - StartByte;
         if Escaped then

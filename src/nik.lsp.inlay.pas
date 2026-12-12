@@ -40,7 +40,7 @@ function BuildPascalInlayHints(SymbolIndex: TNikSymbolIndex; const Uri, FilePath
 implementation
 
 uses
-  CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
+  nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, FindDeclarationTool, IdentCompletionTool, BasicCodeTools,
   nik.paths, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
@@ -148,28 +148,6 @@ begin
 end;
 
 { Character & Range Helpers }
-
-function IsIdentStartCh(Ch: Char): Boolean; inline;
-begin
-  Result :=
-    ((Ch >= 'A') and (Ch <= 'Z')) or
-    ((Ch >= 'a') and (Ch <= 'z')) or
-    (Ch = '_');
-end;
-
-function IsIdentContCh(Ch: Char): Boolean; inline;
-begin
-  Result :=
-    ((Ch >= 'A') and (Ch <= 'Z')) or
-    ((Ch >= 'a') and (Ch <= 'z')) or
-    ((Ch >= '0') and (Ch <= '9')) or
-    (Ch = '_');
-end;
-
-function IsSpaceOrTabCh(Ch: Char): Boolean; inline;
-begin
-  Result := (Ch = ' ') or (Ch = #9);
-end;
 
 function IsPosBeforeOrEqual(const A, B: TLspPosition): Boolean; inline;
 begin
@@ -352,7 +330,7 @@ begin
     Exit;
   if not SameText(Copy(Src, P - 2, 3), 'end') then
     Exit;
-  if (P - 3 >= 1) and (IsIdentContCh(Src[P - 3]) or (Src[P - 3] = '&')) then
+  if (P - 3 >= 1) and (IsPascalIdentChar(Src[P - 3]) or (Src[P - 3] = '&')) then
     Exit;
   Result := True;
 end;
@@ -567,7 +545,7 @@ begin
   if (S[I] = '+') or (S[I] = '-') then
   begin
     Inc(I);
-    while (I <= Len) and IsSpaceOrTabCh(S[I]) do
+    while (I <= Len) and IsSpaceOrTab(S[I]) do
       Inc(I);
   end;
   if I > Len then
@@ -668,7 +646,7 @@ begin
   SawPart := False;
   while I <= Len do
   begin
-    while (I <= Len) and IsSpaceOrTabCh(S[I]) do
+    while (I <= Len) and IsSpaceOrTab(S[I]) do
       Inc(I);
     if I > Len then
       Break;
@@ -708,7 +686,7 @@ begin
     else
       Exit(False);
 
-    while (I <= Len) and IsSpaceOrTabCh(S[I]) do
+    while (I <= Len) and IsSpaceOrTab(S[I]) do
       Inc(I);
     if (I <= Len) and (S[I] = '+') then
     begin
@@ -805,12 +783,12 @@ begin
   Len := Length(S);
   while I <= Len do
   begin
-    if (S[I] = '&') and (I < Len) and IsIdentStartCh(S[I + 1]) then
+    if (S[I] = '&') and (I < Len) and IsPascalIdentStart(S[I + 1]) then
       Inc(I);
-    if (I > Len) or (not IsIdentStartCh(S[I])) then
+    if (I > Len) or (not IsPascalIdentStart(S[I])) then
       Exit('');
     Seg := '';
-    while (I <= Len) and IsIdentContCh(S[I]) do
+    while (I <= Len) and IsPascalIdentChar(S[I]) do
     begin
       Seg := Seg + S[I];
       Inc(I);
@@ -989,9 +967,9 @@ begin
     Exit;
   Len := Length(Text);
   I := 1;
-  while (I <= Len) and IsIdentContCh(Text[I]) do
+  while (I <= Len) and IsPascalIdentChar(Text[I]) do
     Inc(I);
-  if (I <= Len) and IsSpaceOrTabCh(Text[I]) then
+  if (I <= Len) and IsSpaceOrTab(Text[I]) then
   begin
     WordLower := LowerCase(Copy(Text, 1, I - 1));
     if (WordLower = 'var') or (WordLower = 'out') or
@@ -1408,7 +1386,7 @@ var
     if RelCol < 1 then
       RelCol := 1;
     P := RelCol;
-    while (P <= Len) and IsSpaceOrTabCh(LineText[P]) do
+    while (P <= Len) and IsSpaceOrTab(LineText[P]) do
       Inc(P);
     if P > Len then
       Exit(False);
@@ -1436,7 +1414,7 @@ var
     if RelCol < 1 then
       RelCol := 1;
     P := RelCol;
-    while (P <= Len) and IsSpaceOrTabCh(LineText[P]) do
+    while (P <= Len) and IsSpaceOrTab(LineText[P]) do
       Inc(P);
     Result := P <= Len;
   end;
@@ -1562,7 +1540,7 @@ var
       if Trimmed = '' then
         Exit(False);
       SpaceIdx := 1;
-      while (SpaceIdx <= Length(Trimmed)) and IsIdentContCh(Trimmed[SpaceIdx]) do
+      while (SpaceIdx <= Length(Trimmed)) and IsPascalIdentChar(Trimmed[SpaceIdx]) do
         Inc(SpaceIdx);
       FirstWordLen := SpaceIdx - 1;
       if FirstWordLen <= 0 then
@@ -1823,7 +1801,7 @@ var
           StartPos := WorkDoc.ByteIndexToPosition(ProcStartByte);
           // Advance past optional trailing ';' on the closing `end` line
           AfterSemiByte := BeginEndByte;
-          while (AfterSemiByte <= SrcLen) and IsSpaceOrTabCh(Source[AfterSemiByte]) do
+          while (AfterSemiByte <= SrcLen) and IsSpaceOrTab(Source[AfterSemiByte]) do
             Inc(AfterSemiByte);
           if (AfterSemiByte <= SrcLen) and (Source[AfterSemiByte] = ';') then
             Inc(AfterSemiByte)
@@ -1909,7 +1887,7 @@ var
       if Frame.IsRoot or (Frame.LabelText = '') then
         Exit;
       AfterSemiByte := EndTokByte;
-      while (AfterSemiByte <= SrcLen) and IsSpaceOrTabCh(Source[AfterSemiByte]) do
+      while (AfterSemiByte <= SrcLen) and IsSpaceOrTab(Source[AfterSemiByte]) do
         Inc(AfterSemiByte);
       if (AfterSemiByte <= SrcLen) and (Source[AfterSemiByte] = ';') then
         Inc(AfterSemiByte)
@@ -2003,14 +1981,14 @@ var
             Continue;
           end;
 
-          if ((Source[I] = '&') and (I < Len) and IsIdentStartCh(Source[I + 1])) or
-             IsIdentStartCh(Source[I]) then
+          if ((Source[I] = '&') and (I < Len) and IsPascalIdentStart(Source[I + 1])) or
+             IsPascalIdentStart(Source[I]) then
           begin
             TokStart := I;
             IsEscaped := Source[I] = '&';
             if IsEscaped then
               Inc(I);
-            while (I <= Len) and IsIdentContCh(Source[I]) do
+            while (I <= Len) and IsPascalIdentChar(Source[I]) do
               Inc(I);
             TokEnd := I;
             WasDot := PrevWasDot;
@@ -2083,14 +2061,14 @@ var
           Continue;
         end;
 
-        if ((Source[I] = '&') and (I < Len) and IsIdentStartCh(Source[I + 1])) or
-           IsIdentStartCh(Source[I]) then
+        if ((Source[I] = '&') and (I < Len) and IsPascalIdentStart(Source[I + 1])) or
+           IsPascalIdentStart(Source[I]) then
         begin
           TokStart := I;
           IsEscaped := Source[I] = '&';
           if IsEscaped then
             Inc(I);
-          while (I <= Len) and IsIdentContCh(Source[I]) do
+          while (I <= Len) and IsPascalIdentChar(Source[I]) do
             Inc(I);
           TokEnd := I;
           WasDot := PrevWasDot;
@@ -2354,7 +2332,7 @@ var
           AfterSemiByte := StructEndByte;
           if (AfterSemiByte <= 1) or (Source[AfterSemiByte - 1] <> ';') then
           begin
-            while (AfterSemiByte <= SrcLen) and IsSpaceOrTabCh(Source[AfterSemiByte]) do
+            while (AfterSemiByte <= SrcLen) and IsSpaceOrTab(Source[AfterSemiByte]) do
               Inc(AfterSemiByte);
             if (AfterSemiByte <= SrcLen) and (Source[AfterSemiByte] = ';') then
               Inc(AfterSemiByte)
@@ -2520,9 +2498,9 @@ var
       I := SB;
       if (I <= Length(Source)) and (Source[I] = '&') then
         Inc(I);
-      if (I > Length(Source)) or (not IsIdentStartCh(Source[I])) then
+      if (I > Length(Source)) or (not IsPascalIdentStart(Source[I])) then
         Exit;
-      while (I <= Length(Source)) and IsIdentContCh(Source[I]) do
+      while (I <= Length(Source)) and IsPascalIdentChar(Source[I]) do
         Inc(I);
       NameEndByte := I;
 
@@ -2890,13 +2868,13 @@ var
           Continue;
         end;
 
-        if ((Source[I] = '&') and (I < Len) and IsIdentStartCh(Source[I + 1])) or
-           IsIdentStartCh(Source[I]) then
+        if ((Source[I] = '&') and (I < Len) and IsPascalIdentStart(Source[I + 1])) or
+           IsPascalIdentStart(Source[I]) then
         begin
           IdentStart := I;
           if Source[I] = '&' then
             Inc(I);
-          while (I <= Len) and IsIdentContCh(Source[I]) do
+          while (I <= Len) and IsPascalIdentChar(Source[I]) do
             Inc(I);
           IdentEnd := I;
           if Source[IdentStart] = '&' then
@@ -2907,7 +2885,7 @@ var
 
           // Skip optional horizontal whitespace between identifier and '('
           BraceDepth := I;
-          while (BraceDepth <= Len) and IsSpaceOrTabCh(Source[BraceDepth]) do
+          while (BraceDepth <= Len) and IsSpaceOrTab(Source[BraceDepth]) do
             Inc(BraceDepth);
 
           if (BraceDepth <= Len) and (Source[BraceDepth] = '(') and

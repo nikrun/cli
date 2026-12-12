@@ -67,14 +67,8 @@ type
 
 implementation
 
-function IsIdentChar(ACh: Char): Boolean; inline;
-begin
-  Result :=
-    ((ACh >= 'A') and (ACh <= 'Z')) or
-    ((ACh >= 'a') and (ACh <= 'z')) or
-    ((ACh >= '0') and (ACh <= '9')) or
-    (ACh = '_');
-end;
+uses
+  nik.types;
 
 function IsIdentStartChar(ACh: Char): Boolean; inline;
 begin
@@ -269,16 +263,16 @@ begin
     Exit;
 
   ColByte := Utf16ColToByteIndex(LineText, APos.Character);
-  if (ColByte > Length(LineText)) or (not IsIdentChar(LineText[ColByte])) then
+  if (ColByte > Length(LineText)) or (not IsPascalIdentChar(LineText[ColByte])) then
   begin
-    if (ColByte > 1) and (ColByte - 1 <= Length(LineText)) and IsIdentChar(LineText[ColByte - 1]) then
+    if (ColByte > 1) and (ColByte - 1 <= Length(LineText)) and IsPascalIdentChar(LineText[ColByte - 1]) then
       Dec(ColByte)
     else
       Exit;
   end;
 
   StartByte := ColByte;
-  while (StartByte > 1) and IsIdentChar(LineText[StartByte - 1]) do
+  while (StartByte > 1) and IsPascalIdentChar(LineText[StartByte - 1]) do
     Dec(StartByte);
   if (StartByte > 1) and (LineText[StartByte - 1] = '&') then
     Dec(StartByte);
@@ -287,7 +281,7 @@ begin
     Exit;
 
   EndByte := ColByte;
-  while (EndByte <= Length(LineText)) and IsIdentChar(LineText[EndByte]) do
+  while (EndByte <= Length(LineText)) and IsPascalIdentChar(LineText[EndByte]) do
     Inc(EndByte);
 
   AIdent := Copy(LineText, StartByte, EndByte - StartByte);

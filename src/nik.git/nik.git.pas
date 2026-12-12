@@ -15,10 +15,8 @@ function IsValidTagName(const Name: string): Boolean;
 
 implementation
 
-function IsAsciiDigit(Ch: Char): Boolean; inline;
-begin
-  Result := (Ch >= '0') and (Ch <= '9');
-end;
+uses
+  nik.types;
 
 function IsHexChar(Ch: Char): Boolean; inline;
 begin

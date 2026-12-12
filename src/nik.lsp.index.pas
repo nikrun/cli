@@ -305,23 +305,6 @@ begin
   end;
 end;
 
-function IsIdentByte(ACh: Char): Boolean; inline;
-begin
-  Result :=
-    ((ACh >= 'A') and (ACh <= 'Z')) or
-    ((ACh >= 'a') and (ACh <= 'z')) or
-    ((ACh >= '0') and (ACh <= '9')) or
-    (ACh = '_');
-end;
-
-function IsIdentStartByte(Ch: Char): Boolean; inline;
-begin
-  Result :=
-    ((Ch >= 'A') and (Ch <= 'Z')) or
-    ((Ch >= 'a') and (Ch <= 'z')) or
-    (Ch = '_');
-end;
-
 function ExtractSimpleTypeNameLower(const RawType: string): string;
 var
   S, LowerPrefix: string;
@@ -374,14 +357,14 @@ begin
   if Len = 0 then
     Exit;
   EndIdx := Len;
-  while (EndIdx >= 1) and not IsIdentByte(S[EndIdx]) do
+  while (EndIdx >= 1) and not IsPascalIdentChar(S[EndIdx]) do
     Dec(EndIdx);
   if EndIdx < 1 then
     Exit;
   StartIdx := EndIdx;
-  while (StartIdx > 1) and IsIdentByte(S[StartIdx - 1]) do
+  while (StartIdx > 1) and IsPascalIdentChar(S[StartIdx - 1]) do
     Dec(StartIdx);
-  if not IsIdentStartByte(S[StartIdx]) then
+  if not IsPascalIdentStart(S[StartIdx]) then
     Exit;
   Result := LowerCase(Copy(S, StartIdx, EndIdx - StartIdx + 1));
 end;
@@ -804,12 +787,12 @@ begin
 
   // Skip leading '&' on escaped Pascal identifiers
   if (StartByte <= Len) and (LineStr[StartByte] = '&') and
-     (StartByte + 1 <= Len) and IsIdentByte(LineStr[StartByte + 1]) then
+     (StartByte + 1 <= Len) and IsPascalIdentChar(LineStr[StartByte + 1]) then
     EndByte := StartByte + 1
   else
     EndByte := StartByte;
 
-  while (EndByte <= Len) and IsIdentByte(LineStr[EndByte]) do
+  while (EndByte <= Len) and IsPascalIdentChar(LineStr[EndByte]) do
     Inc(EndByte);
 
   Result := TLspRange.SingleLine(
@@ -3515,14 +3498,14 @@ begin
   else
     StartIdx := 1;
 
-  if not IsIdentStartByte(NewName[StartIdx]) then
+  if not IsPascalIdentStart(NewName[StartIdx]) then
   begin
     Reason := 'New identifier "' + NewName + '" is not a valid Pascal identifier.';
     Exit(False);
   end;
 
   for I := StartIdx + 1 to Length(NewName) do
-    if not IsIdentByte(NewName[I]) then
+    if not IsPascalIdentChar(NewName[I]) then
     begin
       Reason := 'New identifier "' + NewName + '" is not a valid Pascal identifier.';
       Exit(False);
@@ -3573,34 +3556,34 @@ begin
 
   ProbeByte := RawX;
   if (ProbeByte < 1) or (ProbeByte > Len) or
-     ((not IsIdentByte(LineStr[ProbeByte])) and
-      (not ((LineStr[ProbeByte] = '&') and (ProbeByte < Len) and IsIdentStartByte(LineStr[ProbeByte + 1])))) then
+     ((not IsPascalIdentChar(LineStr[ProbeByte])) and
+      (not ((LineStr[ProbeByte] = '&') and (ProbeByte < Len) and IsPascalIdentStart(LineStr[ProbeByte + 1])))) then
   begin
-    if (ProbeByte > 1) and (ProbeByte - 1 <= Len) and IsIdentByte(LineStr[ProbeByte - 1]) then
+    if (ProbeByte > 1) and (ProbeByte - 1 <= Len) and IsPascalIdentChar(LineStr[ProbeByte - 1]) then
       Dec(ProbeByte)
     else
       Exit;
   end;
 
   StartByte := ProbeByte;
-  while (StartByte > 1) and IsIdentByte(LineStr[StartByte - 1]) do
+  while (StartByte > 1) and IsPascalIdentChar(LineStr[StartByte - 1]) do
     Dec(StartByte);
 
   if (StartByte > 1) and (LineStr[StartByte - 1] = '&') then
   begin
-    if not IsIdentStartByte(LineStr[StartByte]) then
+    if not IsPascalIdentStart(LineStr[StartByte]) then
       Exit;
     Dec(StartByte);
     EndByte := StartByte + 1;
   end
   else
   begin
-    if not IsIdentStartByte(LineStr[StartByte]) then
+    if not IsPascalIdentStart(LineStr[StartByte]) then
       Exit;
     EndByte := StartByte;
   end;
 
-  while (EndByte <= Len) and IsIdentByte(LineStr[EndByte]) do
+  while (EndByte <= Len) and IsPascalIdentChar(LineStr[EndByte]) do
     Inc(EndByte);
 
   StartX := StartByte;
@@ -4361,7 +4344,7 @@ begin
   StartByte := X - 1;
   if StartByte > Length(LineStr) then
     StartByte := Length(LineStr);
-  while (StartByte >= 1) and IsIdentByte(LineStr[StartByte]) do
+  while (StartByte >= 1) and IsPascalIdentChar(LineStr[StartByte]) do
     Dec(StartByte);
   if StartByte + 1 <= X - 1 then
     Prefix := Copy(LineStr, StartByte + 1, (X - 1) - StartByte);
