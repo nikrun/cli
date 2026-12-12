@@ -132,59 +132,11 @@ type
 implementation
 
 uses
-  Types, fpjson, jsonparser, nik.types, nik.paths, nik.fs, nik.http, nik.sort;
+  Types, fpjson, jsonparser, nik.types, nik.paths, nik.fs, nik.http, nik.sort, nik.json;
 
 type
   PRemoteSdkArray = ^TRemoteSdkArray;
   PRemoteTargetPackArray = ^TRemoteTargetPackArray;
-
-function GetJsonStr(Obj: TJSONObject; const Key: string; const DefaultVal: string = ''): string;
-var
-  Item: TJSONData;
-begin
-  Result := DefaultVal;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (not Item.IsNull) then
-    Result := Item.AsString;
-end;
-
-function GetJsonInt(Obj: TJSONObject; const Key: string; DefaultVal: Integer = 0): Integer;
-var
-  Item: TJSONData;
-begin
-  Result := DefaultVal;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (Item.JSONType = jtNumber) then
-    Result := Item.AsInteger;
-end;
-
-function GetJsonObj(Obj: TJSONObject; const Key: string): TJSONObject;
-var
-  Item: TJSONData;
-begin
-  Result := nil;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (Item is TJSONObject) then
-    Result := TJSONObject(Item);
-end;
-
-function GetJsonInt64(Obj: TJSONObject; const Key: string; DefaultVal: Int64 = 0): Int64;
-var
-  Item: TJSONData;
-begin
-  Result := DefaultVal;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (Item.JSONType = jtNumber) then
-    Result := Item.AsInt64;
-end;
 
 function ParseStringArrayField(Obj: TJSONObject; const Key: string): TStringArray;
 var
@@ -450,9 +402,9 @@ begin
       raise ENikError.Create('Invalid index.json format (expected JSON object).');
 
     Root := TJSONObject(Data);
-    Result.SchemaVersion := GetJsonInt(Root, 'schemaVersion', SDK_INDEX_SCHEMA_VERSION);
-    Result.ReleaseTag    := GetJsonStr(Root, 'releaseTag');
-    Result.UpdatedAtUtc  := GetJsonStr(Root, 'updatedAtUtc');
+    Result.SchemaVersion := JsonGetInt(Root, 'schemaVersion', SDK_INDEX_SCHEMA_VERSION);
+    Result.ReleaseTag    := JsonGetStr(Root, 'releaseTag');
+    Result.UpdatedAtUtc  := JsonGetStr(Root, 'updatedAtUtc');
 
     SdksNode := Root.Find('sdks');
     if (SdksNode = nil) or (not (SdksNode is TJSONArray)) then
@@ -467,24 +419,24 @@ begin
       if not (ItemNode is TJSONObject) then
         Continue;
       ItemObj := TJSONObject(ItemNode);
-      FpcObj := GetJsonObj(ItemObj, 'fpc');
-      GitObj := GetJsonObj(ItemObj, 'git');
-      HostObj := GetJsonObj(ItemObj, 'host');
+      FpcObj := JsonGetObj(ItemObj, 'fpc');
+      GitObj := JsonGetObj(ItemObj, 'git');
+      HostObj := JsonGetObj(ItemObj, 'host');
 
-      Result.Sdks[Count].SdkId       := GetJsonStr(ItemObj, 'id');
-      Result.Sdks[Count].FpcVersion  := GetJsonStr(FpcObj, 'version');
-      Result.Sdks[Count].GitRepo     := GetJsonStr(GitObj, 'repo');
-      Result.Sdks[Count].GitRef      := GetJsonStr(GitObj, 'ref');
-      Result.Sdks[Count].GitCommit   := LowerCase(Trim(GetJsonStr(GitObj, 'commit')));
-      Result.Sdks[Count].HostOs      := GetJsonStr(HostObj, 'os');
-      Result.Sdks[Count].HostCpuArch := GetJsonStr(HostObj, 'cpu');
-      Result.Sdks[Count].HostTriplet := GetJsonStr(HostObj, 'triplet');
+      Result.Sdks[Count].SdkId       := JsonGetStr(ItemObj, 'id');
+      Result.Sdks[Count].FpcVersion  := JsonGetStr(FpcObj, 'version');
+      Result.Sdks[Count].GitRepo     := JsonGetStr(GitObj, 'repo');
+      Result.Sdks[Count].GitRef      := JsonGetStr(GitObj, 'ref');
+      Result.Sdks[Count].GitCommit   := LowerCase(Trim(JsonGetStr(GitObj, 'commit')));
+      Result.Sdks[Count].HostOs      := JsonGetStr(HostObj, 'os');
+      Result.Sdks[Count].HostCpuArch := JsonGetStr(HostObj, 'cpu');
+      Result.Sdks[Count].HostTriplet := JsonGetStr(HostObj, 'triplet');
       Result.Sdks[Count].CrossCpus   := ParseStringArrayField(ItemObj, 'crossCpus');
-      Result.Sdks[Count].BuiltAtUtc  := GetJsonStr(ItemObj, 'builtAtUtc');
-      Result.Sdks[Count].FileName    := GetJsonStr(ItemObj, 'fileName');
-      Result.Sdks[Count].SizeBytes   := GetJsonInt64(ItemObj, 'sizeBytes', 0);
-      Result.Sdks[Count].Sha256      := LowerCase(Trim(GetJsonStr(ItemObj, 'sha256')));
-      Result.Sdks[Count].DownloadUrl := GetJsonStr(ItemObj, 'downloadUrl');
+      Result.Sdks[Count].BuiltAtUtc  := JsonGetStr(ItemObj, 'builtAtUtc');
+      Result.Sdks[Count].FileName    := JsonGetStr(ItemObj, 'fileName');
+      Result.Sdks[Count].SizeBytes   := JsonGetInt64(ItemObj, 'sizeBytes', 0);
+      Result.Sdks[Count].Sha256      := LowerCase(Trim(JsonGetStr(ItemObj, 'sha256')));
+      Result.Sdks[Count].DownloadUrl := JsonGetStr(ItemObj, 'downloadUrl');
       if Result.Sdks[Count].SdkId <> '' then
       begin
         // id and fileName become directory and file names below ~/.nikrun.
@@ -512,23 +464,23 @@ begin
         if not (ItemNode is TJSONObject) then
           Continue;
         ItemObj := TJSONObject(ItemNode);
-        FpcObj := GetJsonObj(ItemObj, 'fpc');
-        GitObj := GetJsonObj(ItemObj, 'git');
-        TargetObj := GetJsonObj(ItemObj, 'target');
+        FpcObj := JsonGetObj(ItemObj, 'fpc');
+        GitObj := JsonGetObj(ItemObj, 'git');
+        TargetObj := JsonGetObj(ItemObj, 'target');
 
-        Result.Targets[Count].TargetPackId  := GetJsonStr(ItemObj, 'id');
-        Result.Targets[Count].FpcVersion    := GetJsonStr(FpcObj, 'version');
-        Result.Targets[Count].GitRepo       := GetJsonStr(GitObj, 'repo');
-        Result.Targets[Count].GitRef        := GetJsonStr(GitObj, 'ref');
-        Result.Targets[Count].GitCommit     := LowerCase(Trim(GetJsonStr(GitObj, 'commit')));
-        Result.Targets[Count].TargetOs      := GetJsonStr(TargetObj, 'os');
-        Result.Targets[Count].TargetCpuArch := GetJsonStr(TargetObj, 'cpu');
-        Result.Targets[Count].TargetTriplet := GetJsonStr(TargetObj, 'triplet');
-        Result.Targets[Count].BuiltAtUtc    := GetJsonStr(ItemObj, 'builtAtUtc');
-        Result.Targets[Count].FileName      := GetJsonStr(ItemObj, 'fileName');
-        Result.Targets[Count].SizeBytes     := GetJsonInt64(ItemObj, 'sizeBytes', 0);
-        Result.Targets[Count].Sha256        := LowerCase(Trim(GetJsonStr(ItemObj, 'sha256')));
-        Result.Targets[Count].DownloadUrl   := GetJsonStr(ItemObj, 'downloadUrl');
+        Result.Targets[Count].TargetPackId  := JsonGetStr(ItemObj, 'id');
+        Result.Targets[Count].FpcVersion    := JsonGetStr(FpcObj, 'version');
+        Result.Targets[Count].GitRepo       := JsonGetStr(GitObj, 'repo');
+        Result.Targets[Count].GitRef        := JsonGetStr(GitObj, 'ref');
+        Result.Targets[Count].GitCommit     := LowerCase(Trim(JsonGetStr(GitObj, 'commit')));
+        Result.Targets[Count].TargetOs      := JsonGetStr(TargetObj, 'os');
+        Result.Targets[Count].TargetCpuArch := JsonGetStr(TargetObj, 'cpu');
+        Result.Targets[Count].TargetTriplet := JsonGetStr(TargetObj, 'triplet');
+        Result.Targets[Count].BuiltAtUtc    := JsonGetStr(ItemObj, 'builtAtUtc');
+        Result.Targets[Count].FileName      := JsonGetStr(ItemObj, 'fileName');
+        Result.Targets[Count].SizeBytes     := JsonGetInt64(ItemObj, 'sizeBytes', 0);
+        Result.Targets[Count].Sha256        := LowerCase(Trim(JsonGetStr(ItemObj, 'sha256')));
+        Result.Targets[Count].DownloadUrl   := JsonGetStr(ItemObj, 'downloadUrl');
         if Result.Targets[Count].TargetPackId <> '' then
         begin
           if not IsSafePathSegment(Result.Targets[Count].TargetPackId) then
@@ -556,20 +508,20 @@ begin
         if not (ItemNode is TJSONObject) then
           Continue;
         ItemObj := TJSONObject(ItemNode);
-        HostObj := GetJsonObj(ItemObj, 'host');
+        HostObj := JsonGetObj(ItemObj, 'host');
 
-        Result.CrossTools[Count].ToolsId     := GetJsonStr(ItemObj, 'id');
-        Result.CrossTools[Count].Version     := GetJsonStr(ItemObj, 'version');
-        Result.CrossTools[Count].HostOs      := GetJsonStr(HostObj, 'os');
-        Result.CrossTools[Count].HostCpuArch := GetJsonStr(HostObj, 'cpu');
-        Result.CrossTools[Count].HostTriplet := GetJsonStr(HostObj, 'triplet');
-        Result.CrossTools[Count].TargetOs    := GetJsonStr(ItemObj, 'targetOs');
+        Result.CrossTools[Count].ToolsId     := JsonGetStr(ItemObj, 'id');
+        Result.CrossTools[Count].Version     := JsonGetStr(ItemObj, 'version');
+        Result.CrossTools[Count].HostOs      := JsonGetStr(HostObj, 'os');
+        Result.CrossTools[Count].HostCpuArch := JsonGetStr(HostObj, 'cpu');
+        Result.CrossTools[Count].HostTriplet := JsonGetStr(HostObj, 'triplet');
+        Result.CrossTools[Count].TargetOs    := JsonGetStr(ItemObj, 'targetOs');
         Result.CrossTools[Count].Targets     := ParseStringArrayField(ItemObj, 'targets');
-        Result.CrossTools[Count].BuiltAtUtc  := GetJsonStr(ItemObj, 'builtAtUtc');
-        Result.CrossTools[Count].FileName    := GetJsonStr(ItemObj, 'fileName');
-        Result.CrossTools[Count].SizeBytes   := GetJsonInt64(ItemObj, 'sizeBytes', 0);
-        Result.CrossTools[Count].Sha256      := LowerCase(Trim(GetJsonStr(ItemObj, 'sha256')));
-        Result.CrossTools[Count].DownloadUrl := GetJsonStr(ItemObj, 'downloadUrl');
+        Result.CrossTools[Count].BuiltAtUtc  := JsonGetStr(ItemObj, 'builtAtUtc');
+        Result.CrossTools[Count].FileName    := JsonGetStr(ItemObj, 'fileName');
+        Result.CrossTools[Count].SizeBytes   := JsonGetInt64(ItemObj, 'sizeBytes', 0);
+        Result.CrossTools[Count].Sha256      := LowerCase(Trim(JsonGetStr(ItemObj, 'sha256')));
+        Result.CrossTools[Count].DownloadUrl := JsonGetStr(ItemObj, 'downloadUrl');
         if Result.CrossTools[Count].ToolsId <> '' then
         begin
           if not IsSafePathSegment(Result.CrossTools[Count].ToolsId) then
@@ -597,20 +549,20 @@ begin
         if not (ItemNode is TJSONObject) then
           Continue;
         ItemObj := TJSONObject(ItemNode);
-        TargetObj := GetJsonObj(ItemObj, 'target');
+        TargetObj := JsonGetObj(ItemObj, 'target');
 
-        Result.Sysroots[Count].SysrootId     := GetJsonStr(ItemObj, 'id');
-        Result.Sysroots[Count].Baseline      := GetJsonStr(ItemObj, 'baseline');
-        Result.Sysroots[Count].Distro        := GetJsonStr(ItemObj, 'distro');
-        Result.Sysroots[Count].TargetOs      := GetJsonStr(TargetObj, 'os');
-        Result.Sysroots[Count].TargetCpuArch := GetJsonStr(TargetObj, 'cpu');
-        Result.Sysroots[Count].TargetTriplet := GetJsonStr(TargetObj, 'triplet');
-        Result.Sysroots[Count].DynamicLinker := GetJsonStr(ItemObj, 'dynamicLinker');
-        Result.Sysroots[Count].BuiltAtUtc    := GetJsonStr(ItemObj, 'builtAtUtc');
-        Result.Sysroots[Count].FileName      := GetJsonStr(ItemObj, 'fileName');
-        Result.Sysroots[Count].SizeBytes     := GetJsonInt64(ItemObj, 'sizeBytes', 0);
-        Result.Sysroots[Count].Sha256        := LowerCase(Trim(GetJsonStr(ItemObj, 'sha256')));
-        Result.Sysroots[Count].DownloadUrl   := GetJsonStr(ItemObj, 'downloadUrl');
+        Result.Sysroots[Count].SysrootId     := JsonGetStr(ItemObj, 'id');
+        Result.Sysroots[Count].Baseline      := JsonGetStr(ItemObj, 'baseline');
+        Result.Sysroots[Count].Distro        := JsonGetStr(ItemObj, 'distro');
+        Result.Sysroots[Count].TargetOs      := JsonGetStr(TargetObj, 'os');
+        Result.Sysroots[Count].TargetCpuArch := JsonGetStr(TargetObj, 'cpu');
+        Result.Sysroots[Count].TargetTriplet := JsonGetStr(TargetObj, 'triplet');
+        Result.Sysroots[Count].DynamicLinker := JsonGetStr(ItemObj, 'dynamicLinker');
+        Result.Sysroots[Count].BuiltAtUtc    := JsonGetStr(ItemObj, 'builtAtUtc');
+        Result.Sysroots[Count].FileName      := JsonGetStr(ItemObj, 'fileName');
+        Result.Sysroots[Count].SizeBytes     := JsonGetInt64(ItemObj, 'sizeBytes', 0);
+        Result.Sysroots[Count].Sha256        := LowerCase(Trim(JsonGetStr(ItemObj, 'sha256')));
+        Result.Sysroots[Count].DownloadUrl   := JsonGetStr(ItemObj, 'downloadUrl');
         if Result.Sysroots[Count].SysrootId <> '' then
         begin
           if not IsSafePathSegment(Result.Sysroots[Count].SysrootId) then

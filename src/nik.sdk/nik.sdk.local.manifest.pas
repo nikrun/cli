@@ -60,43 +60,7 @@ type
 implementation
 
 uses
-  fpjson, jsonparser, nik.types, nik.paths, nik.fs;
-
-function GetJsonStr(Obj: TJSONObject; const Key: string; const DefaultVal: string = ''): string;
-var
-  Item: TJSONData;
-begin
-  Result := DefaultVal;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (not Item.IsNull) then
-    Result := Item.AsString;
-end;
-
-function GetJsonInt(Obj: TJSONObject; const Key: string; DefaultVal: Integer = 0): Integer;
-var
-  Item: TJSONData;
-begin
-  Result := DefaultVal;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (Item.JSONType = jtNumber) then
-    Result := Item.AsInteger;
-end;
-
-function GetJsonObj(Obj: TJSONObject; const Key: string): TJSONObject;
-var
-  Item: TJSONData;
-begin
-  Result := nil;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (Item is TJSONObject) then
-    Result := TJSONObject(Item);
-end;
+  fpjson, jsonparser, nik.types, nik.paths, nik.fs, nik.json;
 
 procedure CheckManifestPath(const SourceLabel, Field, Value: string);
 begin
@@ -169,33 +133,33 @@ begin
       raise ENikError.CreateFmt('Invalid JSON root in %s (expected object).', [SourceLabel]);
 
     Root := TJSONObject(Data);
-    FpcObj := GetJsonObj(Root, 'fpc');
-    GitObj := GetJsonObj(Root, 'git');
-    HostObj := GetJsonObj(Root, 'host');
-    PathsObj := GetJsonObj(Root, 'paths');
+    FpcObj := JsonGetObj(Root, 'fpc');
+    GitObj := JsonGetObj(Root, 'git');
+    HostObj := JsonGetObj(Root, 'host');
+    PathsObj := JsonGetObj(Root, 'paths');
 
-    Result.SchemaVersion := GetJsonInt(Root, 'schemaVersion', SDK_MANIFEST_SCHEMA_VERSION);
-    Result.SdkId         := GetJsonStr(Root, 'id');
-    Result.FpcVersion    := GetJsonStr(FpcObj, 'version');
-    Result.GitRepo       := GetJsonStr(GitObj, 'repo');
-    Result.GitRef        := GetJsonStr(GitObj, 'ref');
-    Result.GitCommit     := GetJsonStr(GitObj, 'commit');
-    Result.HostOs        := GetJsonStr(HostObj, 'os');
-    Result.HostCpuArch   := GetJsonStr(HostObj, 'cpu');
-    Result.HostTriplet   := GetJsonStr(HostObj, 'triplet');
-    Result.BuiltAtUtc    := GetJsonStr(Root, 'builtAtUtc');
+    Result.SchemaVersion := JsonGetInt(Root, 'schemaVersion', SDK_MANIFEST_SCHEMA_VERSION);
+    Result.SdkId         := JsonGetStr(Root, 'id');
+    Result.FpcVersion    := JsonGetStr(FpcObj, 'version');
+    Result.GitRepo       := JsonGetStr(GitObj, 'repo');
+    Result.GitRef        := JsonGetStr(GitObj, 'ref');
+    Result.GitCommit     := JsonGetStr(GitObj, 'commit');
+    Result.HostOs        := JsonGetStr(HostObj, 'os');
+    Result.HostCpuArch   := JsonGetStr(HostObj, 'cpu');
+    Result.HostTriplet   := JsonGetStr(HostObj, 'triplet');
+    Result.BuiltAtUtc    := JsonGetStr(Root, 'builtAtUtc');
 
     if PathsObj <> nil then
     begin
-      Result.Paths.BinDir            := GetJsonStr(PathsObj, 'bin');
-      Result.Paths.FpcBinary         := GetJsonStr(PathsObj, 'fpc');
-      Result.Paths.PpcBinary         := GetJsonStr(PathsObj, 'ppc');
-      Result.Paths.FpcmkcfgBinary    := GetJsonStr(PathsObj, 'fpcmkcfg');
-      Result.Paths.UnitsDir          := GetJsonStr(PathsObj, 'units');
-      Result.Paths.RtlSourceDir      := GetJsonStr(PathsObj, 'rtlSource');
-      Result.Paths.PackagesSourceDir := GetJsonStr(PathsObj, 'packagesSource');
+      Result.Paths.BinDir            := JsonGetStr(PathsObj, 'bin');
+      Result.Paths.FpcBinary         := JsonGetStr(PathsObj, 'fpc');
+      Result.Paths.PpcBinary         := JsonGetStr(PathsObj, 'ppc');
+      Result.Paths.FpcmkcfgBinary    := JsonGetStr(PathsObj, 'fpcmkcfg');
+      Result.Paths.UnitsDir          := JsonGetStr(PathsObj, 'units');
+      Result.Paths.RtlSourceDir      := JsonGetStr(PathsObj, 'rtlSource');
+      Result.Paths.PackagesSourceDir := JsonGetStr(PathsObj, 'packagesSource');
 
-      CcObj := GetJsonObj(PathsObj, 'crossCompilers');
+      CcObj := JsonGetObj(PathsObj, 'crossCompilers');
       if CcObj <> nil then
       begin
         for I := 0 to CcObj.Count - 1 do

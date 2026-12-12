@@ -404,6 +404,9 @@ function JsonToFileEvents(AArr: TJSONArray): TLspFileEventArray;
 
 implementation
 
+uses
+  nik.json;
+
 { TLspPosition / TLspRange / TLspLocation / TLspTextEdit }
 
 class function TLspPosition.Create(ALine, ACharacter: Integer): TLspPosition;

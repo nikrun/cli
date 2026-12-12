@@ -75,43 +75,7 @@ function IsCrossToolsHealthy(const Tools: TInstalledCrossTools): Boolean;
 implementation
 
 uses
-  fpjson, jsonparser, nik.paths, nik.fs;
-
-function GetJsonStr(Obj: TJSONObject; const Key: string; const DefaultVal: string = ''): string;
-var
-  Item: TJSONData;
-begin
-  Result := DefaultVal;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (not Item.IsNull) then
-    Result := Item.AsString;
-end;
-
-function GetJsonInt(Obj: TJSONObject; const Key: string; DefaultVal: Integer = 0): Integer;
-var
-  Item: TJSONData;
-begin
-  Result := DefaultVal;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (Item.JSONType = jtNumber) then
-    Result := Item.AsInteger;
-end;
-
-function GetJsonObj(Obj: TJSONObject; const Key: string): TJSONObject;
-var
-  Item: TJSONData;
-begin
-  Result := nil;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (Item is TJSONObject) then
-    Result := TJSONObject(Item);
-end;
+  fpjson, jsonparser, nik.paths, nik.fs, nik.json;
 
 function ToolsManifestPath(const ToolsDir: string): string;
 begin
@@ -159,17 +123,17 @@ begin
       raise ENikError.CreateFmt('Invalid JSON root in %s (expected object).', [SourceLabel]);
 
     Root := TJSONObject(Data);
-    HostObj := GetJsonObj(Root, 'host');
-    PathsObj := GetJsonObj(Root, 'paths');
+    HostObj := JsonGetObj(Root, 'host');
+    PathsObj := JsonGetObj(Root, 'paths');
 
-    Result.SchemaVersion := GetJsonInt(Root, 'schemaVersion', TOOLS_MANIFEST_SCHEMA_VERSION);
-    Result.ToolsId       := GetJsonStr(Root, 'id');
-    Result.Version       := GetJsonStr(Root, 'version');
-    Result.HostOs        := LowerCase(Trim(GetJsonStr(HostObj, 'os')));
-    Result.HostCpuArch       := LowerCase(Trim(GetJsonStr(HostObj, 'cpu')));
-    Result.HostTriplet   := LowerCase(Trim(GetJsonStr(HostObj, 'triplet')));
-    Result.TargetOs      := LowerCase(Trim(GetJsonStr(Root, 'targetOs')));
-    Result.BuiltAtUtc    := GetJsonStr(Root, 'builtAtUtc');
+    Result.SchemaVersion := JsonGetInt(Root, 'schemaVersion', TOOLS_MANIFEST_SCHEMA_VERSION);
+    Result.ToolsId       := JsonGetStr(Root, 'id');
+    Result.Version       := JsonGetStr(Root, 'version');
+    Result.HostOs        := LowerCase(Trim(JsonGetStr(HostObj, 'os')));
+    Result.HostCpuArch       := LowerCase(Trim(JsonGetStr(HostObj, 'cpu')));
+    Result.HostTriplet   := LowerCase(Trim(JsonGetStr(HostObj, 'triplet')));
+    Result.TargetOs      := LowerCase(Trim(JsonGetStr(Root, 'targetOs')));
+    Result.BuiltAtUtc    := JsonGetStr(Root, 'builtAtUtc');
 
     Node := Root.Find('targets');
     if (Node <> nil) and (Node is TJSONArray) then
@@ -191,8 +155,8 @@ begin
 
     if PathsObj <> nil then
     begin
-      Result.Paths.BinDir := GetJsonStr(PathsObj, 'bin');
-      PrefixesObj := GetJsonObj(PathsObj, 'prefixes');
+      Result.Paths.BinDir := JsonGetStr(PathsObj, 'bin');
+      PrefixesObj := JsonGetObj(PathsObj, 'prefixes');
       if PrefixesObj <> nil then
       begin
         SetLength(Result.Paths.Prefixes, PrefixesObj.Count);

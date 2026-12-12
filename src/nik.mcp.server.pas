@@ -51,7 +51,7 @@ implementation
 uses
   nik.types, nik.version, nik.paths, nik.fs,
   nik.manifest.io, nik.inspect,
-  nik.compiler.diag, nik.compiler;
+  nik.compiler.diag, nik.compiler, nik.json;
 
 function ResolveInputPath(const RawPath, ProjectDir: string): string;
 var

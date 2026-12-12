@@ -335,7 +335,7 @@ implementation
 uses
   jsonparser,
   nik.version, nik.manifest.types, nik.manifest.kind, nik.pkg.lock, nik.sha256,
-  nik.lsp.semantic;
+  nik.lsp.semantic, nik.json;
 
 { TNikDocDiagReport }
 

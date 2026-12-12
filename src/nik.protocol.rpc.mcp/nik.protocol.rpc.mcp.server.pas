@@ -44,6 +44,9 @@ type
 
 implementation
 
+uses
+  nik.json;
+
 function TMcpServer.FindToolIndex(const ToolName: string): Integer;
 var
   I: Integer;

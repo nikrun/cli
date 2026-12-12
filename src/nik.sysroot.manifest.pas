@@ -67,43 +67,7 @@ function IsTargetSysrootHealthy(const Pack: TInstalledTargetSysroot): Boolean;
 implementation
 
 uses
-  fpjson, jsonparser, nik.paths, nik.fs;
-
-function GetJsonStr(Obj: TJSONObject; const Key: string; const DefaultVal: string = ''): string;
-var
-  Item: TJSONData;
-begin
-  Result := DefaultVal;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (not Item.IsNull) then
-    Result := Item.AsString;
-end;
-
-function GetJsonInt(Obj: TJSONObject; const Key: string; DefaultVal: Integer = 0): Integer;
-var
-  Item: TJSONData;
-begin
-  Result := DefaultVal;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (Item.JSONType = jtNumber) then
-    Result := Item.AsInteger;
-end;
-
-function GetJsonObj(Obj: TJSONObject; const Key: string): TJSONObject;
-var
-  Item: TJSONData;
-begin
-  Result := nil;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (Item is TJSONObject) then
-    Result := TJSONObject(Item);
-end;
+  fpjson, jsonparser, nik.paths, nik.fs, nik.json;
 
 function SysrootManifestPath(const SysrootPackDir: string): string;
 begin
@@ -148,22 +112,22 @@ begin
       raise ENikError.CreateFmt('Invalid JSON root in %s (expected object).', [SourceLabel]);
 
     Root := TJSONObject(Data);
-    TargetObj := GetJsonObj(Root, 'target');
-    PathsObj := GetJsonObj(Root, 'paths');
+    TargetObj := JsonGetObj(Root, 'target');
+    PathsObj := JsonGetObj(Root, 'paths');
 
-    Result.SchemaVersion := GetJsonInt(Root, 'schemaVersion', SYSROOT_MANIFEST_SCHEMA_VERSION);
-    Result.SysrootId     := GetJsonStr(Root, 'id');
-    Result.Baseline      := GetJsonStr(Root, 'baseline');
-    Result.Distro        := GetJsonStr(Root, 'distro');
-    Result.TargetOs      := LowerCase(Trim(GetJsonStr(TargetObj, 'os')));
-    Result.TargetCpuArch     := LowerCase(Trim(GetJsonStr(TargetObj, 'cpu')));
-    Result.TargetTriplet := LowerCase(Trim(GetJsonStr(TargetObj, 'triplet')));
-    Result.BuiltAtUtc    := GetJsonStr(Root, 'builtAtUtc');
+    Result.SchemaVersion := JsonGetInt(Root, 'schemaVersion', SYSROOT_MANIFEST_SCHEMA_VERSION);
+    Result.SysrootId     := JsonGetStr(Root, 'id');
+    Result.Baseline      := JsonGetStr(Root, 'baseline');
+    Result.Distro        := JsonGetStr(Root, 'distro');
+    Result.TargetOs      := LowerCase(Trim(JsonGetStr(TargetObj, 'os')));
+    Result.TargetCpuArch     := LowerCase(Trim(JsonGetStr(TargetObj, 'cpu')));
+    Result.TargetTriplet := LowerCase(Trim(JsonGetStr(TargetObj, 'triplet')));
+    Result.BuiltAtUtc    := JsonGetStr(Root, 'builtAtUtc');
 
     if PathsObj <> nil then
     begin
-      Result.Paths.SysrootDir := GetJsonStr(PathsObj, 'sysroot');
-      Result.Paths.DynamicLinker := GetJsonStr(PathsObj, 'dynamicLinker');
+      Result.Paths.SysrootDir := JsonGetStr(PathsObj, 'sysroot');
+      Result.Paths.DynamicLinker := JsonGetStr(PathsObj, 'dynamicLinker');
     end;
 
     ValidateTargetSysrootManifest(Result, SourceLabel);

@@ -14,7 +14,6 @@ type
     function ParseErrorCode(const Payload: string; out MsgText: string): Integer;
   published
     procedure TestIdsAndJson;
-    procedure TestLenientGetters;
     procedure TestRequestWithIntegerId;
     procedure TestNotificationAndStringId;
     procedure TestResponses;
@@ -108,31 +107,6 @@ begin
     Data.Free;
   end;
   AssertTrue('a missing id is null', JsonToRpcId(nil).IsEmpty);
-end;
-
-procedure TRpcMessageTests.TestLenientGetters;
-var
-  Obj: TJSONObject;
-begin
-  Obj := TJSONObject(GetJSON('{"s":"x","n":5,"big":9007199254740993,"b":true,"o":{},"a":[],"z":null}'));
-  try
-    AssertEquals('x', JsonGetStr(Obj, 's'));
-    AssertEquals('a number is no string', 'def', JsonGetStr(Obj, 'n', 'def'));
-    AssertEquals('null gives the default', 'def', JsonGetStr(Obj, 'z', 'def'));
-    AssertEquals(5, JsonGetInt(Obj, 'n'));
-    AssertEquals(-1, JsonGetInt(Obj, 's', -1));
-    AssertEquals(9007199254740993, JsonGetInt64(Obj, 'big'));
-    AssertTrue(JsonGetBool(Obj, 'b'));
-    AssertTrue(JsonGetBool(Obj, 'missing', True));
-    AssertNotNull(JsonGetObj(Obj, 'o'));
-    AssertNull(JsonGetObj(Obj, 'a'));
-    AssertNotNull(JsonGetArr(Obj, 'a'));
-    AssertNull(JsonGetArr(Obj, 'o'));
-    AssertEquals('a nil object gives the default', 'd', JsonGetStr(nil, 's', 'd'));
-    AssertNull(JsonGetObj(nil, 'o'));
-  finally
-    Obj.Free;
-  end;
 end;
 
 procedure TRpcMessageTests.TestRequestWithIntegerId;

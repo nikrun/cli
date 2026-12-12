@@ -62,6 +62,9 @@ function EncodeBreakpointEventBody(const Reason: string; const Bp: TDapBreakpoin
 
 implementation
 
+uses
+  nik.json;
+
 { Envelope parsing & serialization }
 
 function PeekDapRequest(const Payload: string; out Seq: Int64; out Command: string): Boolean;

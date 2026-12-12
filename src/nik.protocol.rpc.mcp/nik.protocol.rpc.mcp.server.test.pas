@@ -24,7 +24,7 @@ type
 implementation
 
 uses
-  nik.protocol.rpc.types, nik.protocol.rpc.transport, nik.protocol.rpc.mcp.server;
+  nik.protocol.rpc.types, nik.protocol.rpc.transport, nik.protocol.rpc.mcp.server, nik.json;
 
 function MakeServer(Transport: TRpcTransport; Handler: TMcpToolHandler): TMcpServer;
 var

@@ -26,7 +26,8 @@ type
 implementation
 
 uses
-  fpjson, jsonparser, nik.protocol.rpc.types, nik.protocol.rpc.dap.types, nik.protocol.rpc.dap.codec;
+  fpjson, jsonparser, nik.json, nik.protocol.rpc.types, nik.protocol.rpc.dap.types,
+  nik.protocol.rpc.dap.codec;
 
 function TDapCodecTests.ParseErrorCode(const Payload: string; out ErrText: string): Integer;
 var

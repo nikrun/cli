@@ -136,6 +136,9 @@ type
 
 implementation
 
+uses
+  nik.json;
+
 constructor TLspServer.Create(ATransport: TRpcTransport; AOwnsTransport: Boolean);
 begin
   inherited Create;

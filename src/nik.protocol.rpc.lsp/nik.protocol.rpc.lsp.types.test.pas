@@ -32,7 +32,7 @@ type
 implementation
 
 uses
-  fpjson, jsonparser, nik.protocol.rpc.lsp.types, nik.protocol.rpc.types;
+  fpjson, jsonparser, nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.json;
 
 function ParseObject(const Text: string): TJSONObject;
 begin

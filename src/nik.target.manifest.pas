@@ -67,43 +67,7 @@ function IsTargetPackHealthy(const Pack: TInstalledTargetPack): Boolean; overloa
 implementation
 
 uses
-  fpjson, jsonparser, nik.paths, nik.fs;
-
-function GetJsonStr(Obj: TJSONObject; const Key: string; const DefaultVal: string = ''): string;
-var
-  Item: TJSONData;
-begin
-  Result := DefaultVal;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (not Item.IsNull) then
-    Result := Item.AsString;
-end;
-
-function GetJsonInt(Obj: TJSONObject; const Key: string; DefaultVal: Integer = 0): Integer;
-var
-  Item: TJSONData;
-begin
-  Result := DefaultVal;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (Item.JSONType = jtNumber) then
-    Result := Item.AsInteger;
-end;
-
-function GetJsonObj(Obj: TJSONObject; const Key: string): TJSONObject;
-var
-  Item: TJSONData;
-begin
-  Result := nil;
-  if Obj = nil then
-    Exit;
-  Item := Obj.Find(Key);
-  if (Item <> nil) and (Item is TJSONObject) then
-    Result := TJSONObject(Item);
-end;
+  fpjson, jsonparser, nik.paths, nik.fs, nik.json;
 
 procedure CheckManifestPath(const SourceLabel, Field, Value: string);
 begin
@@ -153,24 +117,24 @@ begin
       raise ENikError.CreateFmt('Invalid JSON root in %s (expected object).', [SourceLabel]);
 
     Root := TJSONObject(Data);
-    FpcObj := GetJsonObj(Root, 'fpc');
-    GitObj := GetJsonObj(Root, 'git');
-    TargetObj := GetJsonObj(Root, 'target');
-    PathsObj := GetJsonObj(Root, 'paths');
+    FpcObj := JsonGetObj(Root, 'fpc');
+    GitObj := JsonGetObj(Root, 'git');
+    TargetObj := JsonGetObj(Root, 'target');
+    PathsObj := JsonGetObj(Root, 'paths');
 
-    Result.SchemaVersion := GetJsonInt(Root, 'schemaVersion', TARGET_MANIFEST_SCHEMA_VERSION);
-    Result.TargetPackId  := GetJsonStr(Root, 'id');
-    Result.FpcVersion    := GetJsonStr(FpcObj, 'version');
-    Result.GitRepo       := GetJsonStr(GitObj, 'repo');
-    Result.GitRef        := GetJsonStr(GitObj, 'ref');
-    Result.GitCommit     := GetJsonStr(GitObj, 'commit');
-    Result.TargetOs      := GetJsonStr(TargetObj, 'os');
-    Result.TargetCpuArch     := GetJsonStr(TargetObj, 'cpu');
-    Result.TargetTriplet := GetJsonStr(TargetObj, 'triplet');
-    Result.BuiltAtUtc    := GetJsonStr(Root, 'builtAtUtc');
+    Result.SchemaVersion := JsonGetInt(Root, 'schemaVersion', TARGET_MANIFEST_SCHEMA_VERSION);
+    Result.TargetPackId  := JsonGetStr(Root, 'id');
+    Result.FpcVersion    := JsonGetStr(FpcObj, 'version');
+    Result.GitRepo       := JsonGetStr(GitObj, 'repo');
+    Result.GitRef        := JsonGetStr(GitObj, 'ref');
+    Result.GitCommit     := JsonGetStr(GitObj, 'commit');
+    Result.TargetOs      := JsonGetStr(TargetObj, 'os');
+    Result.TargetCpuArch     := JsonGetStr(TargetObj, 'cpu');
+    Result.TargetTriplet := JsonGetStr(TargetObj, 'triplet');
+    Result.BuiltAtUtc    := JsonGetStr(Root, 'builtAtUtc');
 
     if PathsObj <> nil then
-      Result.Paths.UnitsDir := GetJsonStr(PathsObj, 'units');
+      Result.Paths.UnitsDir := JsonGetStr(PathsObj, 'units');
 
     ValidateTargetPackManifest(Result, SourceLabel);
   finally

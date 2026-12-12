@@ -16,6 +16,7 @@ type
     procedure TestIndexUrlOverrideAndLocalUrls;
     procedure TestIndexLookupMethods;
     procedure TestIndexListsVersionsInNumericOrder;
+    procedure TestIndexFieldOfAnotherTypeCountsAsMissing;
   end;
 
 implementation
@@ -355,6 +356,16 @@ begin
   AssertEquals(2, Length(Index.Targets));
   AssertEquals('3.2.2', Index.Targets[0].FpcVersion);
   AssertEquals('3.10.0', Index.Targets[1].FpcVersion);
+end;
+
+procedure TSdkRemoteTests.TestIndexFieldOfAnotherTypeCountsAsMissing;
+var
+  Index: TSdkIndex;
+begin
+  Index := TSdkIndex.ParseJson(StringReplace(SdkIndexJson('nikrun-fpc-sdk-3.2.2-x86_64-win64', 'sdk.zip'),
+    '"fileName":"sdk.zip"', '"fileName":{"name":"sdk.zip"}', []));
+  AssertEquals(1, Length(Index.Sdks));
+  AssertEquals('an object is no file name', '', Index.Sdks[0].FileName);
 end;
 
 initialization

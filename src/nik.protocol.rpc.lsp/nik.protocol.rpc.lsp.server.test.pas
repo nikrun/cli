@@ -42,7 +42,7 @@ uses
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
   nik.protocol.rpc.transport,
   nik.protocol.rpc.jsonrpc, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server,
-  nik.protocol.rpc.lsp.semantictokens;
+  nik.protocol.rpc.lsp.semantictokens, nik.json;
 
 procedure Chk(ACondition: Boolean; const AMessage: string);
 begin
