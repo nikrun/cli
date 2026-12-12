@@ -40,10 +40,13 @@ type
     FOutput: TStream;
     FOwnsStreams: Boolean;
     FFraming: TRpcFraming;
+    // A frame without a usable length leaves no way to find the next one: the input counts as ended
+    FFramingLost: Boolean;
     function ReadByte(out B: Byte): Boolean;
     function ReadLine(out Line: string; out ReachedEof: Boolean; MaxBytes: Integer;
       const TooLongMsg: string): Boolean;
     procedure ReadExactBytes(Buffer: PByte; ByteCount: Integer);
+    procedure SkipBytes(ByteCount: Int64);
     procedure WriteAllBytes(Buffer: PByte; ByteCount: Integer);
     function ReadContentLengthMessage(out Payload: string): Boolean;
     function ReadNewlineMessage(out Payload: string): Boolean;
@@ -54,6 +57,8 @@ type
       Framing: TRpcFraming = rfContentLength);
     destructor Destroy; override;
     function ReadMessage(out Payload: string): Boolean; override;
+    { True after a frame without a usable length: ReadMessage reads nothing more and returns False. }
+    property FramingLost: Boolean read FFramingLost;
   end;
 
   { Binary stdio transport that reads/writes OS handles directly and optionally
@@ -231,6 +236,22 @@ begin
   end;
 end;
 
+procedure TRpcStreamTransport.SkipBytes(ByteCount: Int64);
+var
+  Buf: array[0..65535] of Byte;
+  Chunk: Integer;
+begin
+  while ByteCount > 0 do
+  begin
+    if ByteCount > SizeOf(Buf) then
+      Chunk := SizeOf(Buf)
+    else
+      Chunk := ByteCount;
+    ReadExactBytes(@Buf[0], Chunk);
+    Dec(ByteCount, Chunk);
+  end;
+end;
+
 procedure TRpcStreamTransport.WriteAllBytes(Buffer: PByte; ByteCount: Integer);
 var
   TotalWritten, N: LongInt;
@@ -247,23 +268,34 @@ begin
   end;
 end;
 
+{ Reads the header block to its end before it reports a bad header, and then skips the body its length names,
+  so the next frame is read as usual. Without a usable length the input counts as ended after the error. }
 function TRpcStreamTransport.ReadContentLengthMessage(out Payload: string): Boolean;
 var
-  Line, HeaderName, HeaderVal: string;
+  Line, HeaderName, HeaderVal, HeaderError: string;
   ReachedEof, SawAnyHeader: Boolean;
-  ColonPos, ContentLen, ErrCode: Integer;
+  ColonPos, ErrCode: Integer;
+  ContentLen: Int64;
 begin
   Payload := '';
+  if FFramingLost then
+    Exit(False);
   ContentLen := -1;
+  HeaderError := '';
   SawAnyHeader := False;
 
   while True do
   begin
-    if not ReadLine(Line, ReachedEof, 8192, 'RPC header line exceeds 8192 bytes.') then
-    begin
-      if ReachedEof and (not SawAnyHeader) then
-        Exit(False);
-      raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR, 'Incomplete JSON-RPC header block.');
+    try
+      if not ReadLine(Line, ReachedEof, 8192, 'RPC header line exceeds 8192 bytes.') then
+      begin
+        if ReachedEof and (not SawAnyHeader) then
+          Exit(False);
+        raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR, 'Incomplete JSON-RPC header block.');
+      end;
+    except
+      FFramingLost := True;
+      raise;
     end;
 
     if (not SawAnyHeader) and (Length(Line) >= 3) and
@@ -280,22 +312,42 @@ begin
     SawAnyHeader := True;
     ColonPos := Pos(':', Line);
     if ColonPos <= 1 then
-      raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR,
-        Format('Malformed JSON-RPC header line: ''%s''', [Line]));
+    begin
+      if HeaderError = '' then
+        HeaderError := Format('Malformed JSON-RPC header line: ''%s''', [Line]);
+      Continue;
+    end;
 
     HeaderName := LowerCase(Trim(Copy(Line, 1, ColonPos - 1)));
     HeaderVal := Trim(Copy(Line, ColonPos + 1, MaxInt));
     if HeaderName = 'content-length' then
     begin
       Val(HeaderVal, ContentLen, ErrCode);
-      if (ErrCode <> 0) or (ContentLen < 0) or (ContentLen > RPC_MAX_FRAME_BYTES) then
-        raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR,
-          Format('Invalid Content-Length value: ''%s''', [HeaderVal]));
+      if (ErrCode <> 0) or (ContentLen < 0) then
+      begin
+        ContentLen := -1;
+        if HeaderError = '' then
+          HeaderError := Format('Invalid Content-Length value: ''%s''', [HeaderVal]);
+      end
+      else if (ContentLen > RPC_MAX_FRAME_BYTES) and (HeaderError = '') then
+        HeaderError := Format('Invalid Content-Length value: ''%s'' (larger than %d bytes)',
+          [HeaderVal, RPC_MAX_FRAME_BYTES]);
     end;
   end;
 
   if ContentLen < 0 then
-    raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR, 'Missing Content-Length header in JSON-RPC frame.');
+  begin
+    FFramingLost := True;
+    if HeaderError = '' then
+      HeaderError := 'Missing Content-Length header in JSON-RPC frame.';
+    raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR,
+      HeaderError + ' Without a length the next frame cannot be found: the rest of the input is not read.');
+  end;
+  if HeaderError <> '' then
+  begin
+    SkipBytes(ContentLen);
+    raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR, HeaderError);
+  end;
 
   SetLength(Payload, ContentLen);
   if ContentLen > 0 then
@@ -395,7 +447,8 @@ var
   StartTick, Elapsed, Remain: QWord;
   TotalAvail: DWORD;
 begin
-  if TimeoutMs < 0 then
+  // Nothing more is read after a frame without a usable length: ReadMessage reports the end at once
+  if (TimeoutMs < 0) or FInner.FramingLost then
     Exit(True);
 
   StartTick := GetTickCount64;
@@ -424,7 +477,7 @@ var
   TimeVal: TTimeVal;
   SelRes: cint;
 begin
-  if TimeoutMs < 0 then
+  if (TimeoutMs < 0) or FInner.FramingLost then
     Exit(True);
 
   fpFD_ZERO(FDSet);
@@ -519,7 +572,7 @@ var
   TimeVal: Winsock2.TTimeVal;
   SelRes: LongInt;
 begin
-  if (FInner = nil) or (FClientStream = nil) or (TimeoutMs < 0) then
+  if (FInner = nil) or (FClientStream = nil) or (TimeoutMs < 0) or FInner.FramingLost then
     Exit(True);
 
   Winsock2.FD_ZERO(FDSet);
@@ -535,7 +588,7 @@ var
   TimeVal: TTimeVal;
   SelRes: cint;
 begin
-  if (FInner = nil) or (FClientStream = nil) or (TimeoutMs < 0) then
+  if (FInner = nil) or (FClientStream = nil) or (TimeoutMs < 0) or FInner.FramingLost then
     Exit(True);
 
   fpFD_ZERO(FDSet);

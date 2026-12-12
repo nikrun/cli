@@ -22,6 +22,7 @@ type
     procedure TestPartialReads;
     procedure TestCleanEndOfInput;
     procedure TestMalformedFrames;
+    procedure TestBadFrameDoesNotSpoilTheNext;
     procedure TestWriteWithoutOutput;
     procedure TestNewlineFramingRoundTrip;
     procedure TestNewlineFramingSkipsEmptyLinesAndBom;
@@ -31,6 +32,7 @@ type
   TRpcStdioTransportTests = class(TTestCase)
   published
     procedure TestFrameThroughPipe;
+    procedure TestFrameWithoutLengthEndsTheInputAtOnce;
   end;
 
   TRpcTcpServerTransportTests = class(TTestCase)
@@ -267,13 +269,75 @@ begin
   end;
 end;
 
+{ Reads every message of Raw; an error is listed as 'error: <message>' and the reading goes on. }
+function ReadThroughErrors(const Raw: string): TStringList;
+var
+  Input: TStringStream;
+  Reader: TRpcStreamTransport;
+  Payload: string;
+  Round: Integer;
+begin
+  Result := TStringList.Create;
+  Input := TStringStream.Create(Raw);
+  Reader := TRpcStreamTransport.Create(Input, nil, False);
+  try
+    for Round := 1 to 20 do
+      try
+        if not Reader.ReadMessage(Payload) then
+          Break;
+        Result.Add(Payload);
+      except
+        on E: ERpcProtocolError do
+          Result.Add('error: ' + E.Message);
+      end;
+  finally
+    Reader.Free;
+    Input.Free;
+  end;
+end;
+
+procedure TRpcStreamTransportTests.TestBadFrameDoesNotSpoilTheNext;
+var
+  Read: TStringList;
+begin
+  // A bad header with a known length: that frame is answered with an error, the next one is read as usual
+  Read := ReadThroughErrors(Framed('{"a":1}') + 'Content-Length: 7'#13#10': x'#13#10#13#10'{"b":2}' +
+    Framed('{"c":3}'));
+  try
+    AssertEquals(Read.Text, 3, Read.Count);
+    AssertEquals('{"a":1}', Read[0]);
+    AssertTrue(Read[1], Pos('error: Malformed JSON-RPC header line', Read[1]) = 1);
+    AssertEquals('{"c":3}', Read[2]);
+  finally
+    Read.Free;
+  end;
+  // Longer than the cap: the frame is skipped, not read as headers
+  Read := ReadThroughErrors('Content-Length: ' + IntToStr(RPC_MAX_FRAME_BYTES + 1) + #13#10#13#10 +
+    StringOfChar('x', RPC_MAX_FRAME_BYTES + 1) + Framed('{"c":3}'));
+  try
+    AssertEquals(2, Read.Count);
+    AssertTrue(Read[0], Pos('error: Invalid Content-Length', Read[0]) = 1);
+    AssertEquals('{"c":3}', Read[1]);
+  finally
+    Read.Free;
+  end;
+  // Without a length nothing tells where the next frame starts: one error, then the input counts as ended
+  // instead of a reply to every piece of the body read as a header
+  Read := ReadThroughErrors('Content-Length: abc'#13#10#13#10'{"jsonrpc":"2.0","id":1}' + Framed('{"c":3}') +
+    Framed('{"d":4}'));
+  try
+    AssertEquals(Read.Text, 1, Read.Count);
+    AssertTrue(Read[0], Pos('error: Invalid Content-Length value: ''abc''', Read[0]) = 1);
+  finally
+    Read.Free;
+  end;
+end;
+
 procedure TRpcStreamTransportTests.TestMalformedFrames;
 begin
   AssertTrue(Pos('Missing Content-Length', ReadError('Content-Type: x'#13#10#13#10'{}')) > 0);
   AssertTrue(Pos('Invalid Content-Length value: ''abc''', ReadError('Content-Length: abc'#13#10#13#10)) > 0);
   AssertTrue(Pos('Invalid Content-Length value: ''-1''', ReadError('Content-Length: -1'#13#10#13#10)) > 0);
-  AssertTrue('above the 64 MiB cap', Pos('Invalid Content-Length',
-    ReadError('Content-Length: ' + IntToStr(RPC_MAX_FRAME_BYTES + 1) + #13#10#13#10)) > 0);
   AssertTrue(Pos('Malformed JSON-RPC header line: '': x''', ReadError(': x'#13#10#13#10)) > 0);
   AssertTrue(Pos('Malformed JSON-RPC header line', ReadError('Content-Length 2'#13#10#13#10'{}')) > 0);
   AssertTrue('headers without the blank line', Pos('Incomplete JSON-RPC header block',
@@ -396,6 +460,42 @@ begin
     RestoreStdInput(SavedIn);
     if WriterOpen then
       FileClose(WriteEnd);
+    FileClose(ReadEnd);
+  end;
+end;
+
+procedure TRpcStdioTransportTests.TestFrameWithoutLengthEndsTheInputAtOnce;
+var
+  ReadEnd, WriteEnd, SavedIn: THandle;
+  Transport: TRpcStdioTransport;
+  Payload, Raw: string;
+  Failed: Boolean;
+begin
+  // The client keeps the pipe open after a frame without a usable length: the server must not wait for more
+  // input it cannot read anyway, it learns at once that the input has ended
+  CreateTestPipe(ReadEnd, WriteEnd);
+  SavedIn := RedirectStdInput(ReadEnd);
+  try
+    Transport := TRpcStdioTransport.Create(False);
+    try
+      Raw := 'Content-Length: abc'#13#10#13#10;
+      FileWrite(WriteEnd, Raw[1], Length(Raw));
+      Failed := False;
+      try
+        Transport.ReadMessage(Payload);
+      except
+        on E: ERpcProtocolError do
+          Failed := True;
+      end;
+      AssertTrue('the bad frame is an error', Failed);
+      AssertTrue('the end of the input is there at once', Transport.WaitForInput(0));
+      AssertFalse('and reads as the end', Transport.ReadMessage(Payload));
+    finally
+      Transport.Free;
+    end;
+  finally
+    RestoreStdInput(SavedIn);
+    FileClose(WriteEnd);
     FileClose(ReadEnd);
   end;
 end;
