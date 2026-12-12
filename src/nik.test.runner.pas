@@ -1,7 +1,5 @@
 unit nik.test.runner;
 
-{$mode objfpc}{$H+}
-
 { Generates the fpcunit runner program and reporter unit used by 'nik test' (see
   internal-notes/specs/nik-test.md). Files are only rewritten when their content changes so that
   compiled units in the checkout-local cache keep their timestamps. }

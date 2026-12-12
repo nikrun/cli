@@ -1,7 +1,5 @@
 unit nik.test.discovery;
 
-{$mode objfpc}{$H+}
-
 { Test unit discovery & static scanning for 'nik test' (see internal-notes/specs/nik-test.md).
   A test unit is a unit whose file name ends in _test.pas/_test.pp/.test.pas/.test.pp.
   The scanner is a lightweight tokenizer (comments, strings and directives are skipped) that

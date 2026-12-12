@@ -1,7 +1,5 @@
 unit nikrun.rpc.jsonrpc.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for JSON-RPC 2.0 messages, request ids, lenient JSON getters,
   outgoing envelopes, and cancellation tracking. }
 

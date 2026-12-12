@@ -1,7 +1,5 @@
 unit nik.target.manager.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for nik.target.manager. }
 
 interface

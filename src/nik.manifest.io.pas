@@ -1,7 +1,5 @@
 unit nik.manifest.io;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

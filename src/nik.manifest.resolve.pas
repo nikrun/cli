@@ -1,7 +1,5 @@
 unit nik.manifest.resolve;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

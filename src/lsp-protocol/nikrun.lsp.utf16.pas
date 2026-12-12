@@ -1,7 +1,5 @@
 unit nikrun.lsp.utf16;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

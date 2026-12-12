@@ -1,7 +1,5 @@
 unit nikrun.dap.codec;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

@@ -1,7 +1,5 @@
 unit nik.crosstools.manifest;
 
-{$mode objfpc}{$H+}
-
 { Reading, validating, serializing and resolving paths of a host-specific Cross-Tools Pack's
   tools-manifest.json (installed under ~/.nikrun/tools/<id>). }
 

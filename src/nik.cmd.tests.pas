@@ -1,7 +1,5 @@
 unit nik.cmd.tests;
 
-{$mode objfpc}{$H+}
-
 { 'nik test': discovers, compiles and runs fpcunit test units (see internal-notes/specs/nik-test.md).
 
   TTestCommand runs the phases (discovery, runner build, run); TTestRun holds what they find. What a run

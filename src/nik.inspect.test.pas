@@ -1,7 +1,5 @@
 unit nik.inspect.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

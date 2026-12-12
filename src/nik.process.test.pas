@@ -1,7 +1,5 @@
 unit nik.process.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for starting child processes: exit statuses, start errors, argument quoting, job objects and
   process groups. }
 

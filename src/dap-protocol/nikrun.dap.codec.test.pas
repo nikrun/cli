@@ -1,7 +1,5 @@
 unit nikrun.dap.codec.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for DAP message envelopes, typed argument decoders, and
   response/event body encoders. Verifies error handling and zero memory leaks. }
 

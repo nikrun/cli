@@ -1,7 +1,5 @@
 unit nik.target.manager;
 
-{$mode objfpc}{$H+}
-
 { Managing host-independent Free Pascal Target Units Packs under ~/.nikrun/targets/. }
 
 interface

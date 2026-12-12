@@ -1,7 +1,5 @@
 unit nik.mcp.server;
 
-{$mode objfpc}{$H+}
-
 { Nikrun domain Model Context Protocol (MCP) server exposing read-only project
   inspection, manifest schema discovery, unit/symbol lookup, and fast -Cn checks. }
 

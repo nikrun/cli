@@ -1,7 +1,5 @@
 unit nik.stream.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for nik.stream: NDJSON event builders, progress throttling, and TJsonStreamSession. }
 
 interface

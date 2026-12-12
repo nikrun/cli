@@ -1,7 +1,5 @@
 unit nik.cmd.dap.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the command line of 'nik dap': its flags and the --socket port
   range check before opening any transport. }
 interface

@@ -1,7 +1,5 @@
 unit nik.archive;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

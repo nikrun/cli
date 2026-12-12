@@ -1,7 +1,5 @@
 unit nikrun.rpc.utf16;
 
-{$mode objfpc}{$H+}
-
 interface
 
 { Converts a 0-based UTF-16 code unit column into a 1-based UTF-8 byte index

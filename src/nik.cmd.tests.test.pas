@@ -1,7 +1,5 @@
 unit nik.cmd.tests.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the pure parts of 'nik test': the discovery warnings, the JSON summary, the
   command line with its test filters, and the JSON output of runs that compile nothing (list, no tests,
   usage errors). Running tests is covered by test.ps1 and by this very test run. }

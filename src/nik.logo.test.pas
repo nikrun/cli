@@ -1,7 +1,5 @@
 unit nik.logo.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the logo shown by `nik version`. }
 
 interface

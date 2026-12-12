@@ -1,7 +1,5 @@
 unit nik.log;
 
-{$mode objfpc}{$H+}
-
 { Messages of the domain units (SDK installs, project preparation, sources) without a dependency on the
   terminal. The command layer routes them: nik.term installs its styled writers in InitTerminal. Until
   then, and in programs without nik.term, they go to stdout and stderr as plain text. }

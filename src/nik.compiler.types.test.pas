@@ -1,7 +1,5 @@
 unit nik.compiler.types.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the names of compile artifact kinds (used in JSON output and messages). }
 
 interface

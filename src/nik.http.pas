@@ -1,7 +1,5 @@
 unit nik.http;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

@@ -1,7 +1,5 @@
 unit nik.fs.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for directory sizes and lock files. }
 
 interface

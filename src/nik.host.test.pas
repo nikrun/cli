@@ -1,7 +1,5 @@
 unit nik.host.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for host OS/CPU detection and process hardening of the nik process. }
 
 interface

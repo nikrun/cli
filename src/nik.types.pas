@@ -1,7 +1,5 @@
 unit nik.types;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

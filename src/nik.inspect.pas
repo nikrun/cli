@@ -1,7 +1,5 @@
 unit nik.inspect;
 
-{$mode objfpc}{$H+}
-
 { Read-only Pascal source inspection built on the same workspace and CodeTools model as 'nik lsp'. }
 
 interface

@@ -1,7 +1,5 @@
 unit nik.manifest.kind;
 
-{$mode objfpc}{$H+}
-
 { The rules of the three artifact kinds of nik.yaml: program, library and package.
 
   A manifest record keeps its kind as the value TManifestKind; ArtifactKindOf gives the class with the

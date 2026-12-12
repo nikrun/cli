@@ -1,7 +1,5 @@
 unit nik.cli;
 
-{$mode objfpc}{$H+}
-
 { Glue between the nik command tree (Pascaline.Cli) and the conventions of nik: the exit codes of
   ENikError, errors as JSON objects for --json, and the console sinks. }
 

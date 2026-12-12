@@ -1,7 +1,5 @@
 unit nik.sdk.manager.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the SDK manager without network: fake SDKs below a temporary nikrun home, SDK
   archives and an SDK index on the local disk (file:// URLs), so install, update and uninstall run the
   same code as with the remote index. }

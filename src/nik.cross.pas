@@ -1,7 +1,5 @@
 unit nik.cross;
 
-{$mode objfpc}{$H+}
-
 { Cross-compilation planner, target triplet validation, host-runnability checks,
   and deterministic cross fpc.cfg generation with strict Host vs. Target separation. }
 

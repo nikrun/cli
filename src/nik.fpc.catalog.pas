@@ -1,7 +1,5 @@
 unit nik.fpc.catalog;
 
-{$mode objfpc}{$H+}
-
 { Single source of truth for all Free Pascal compiler flags, syntax modes, modeswitches,
   runtime safety checks, debug symbol formats, and Pascal compiler directives used by `nik`
   (CLI arg assembly, fpc.cfg generation, manifest schema/validation, CodeTools integration,

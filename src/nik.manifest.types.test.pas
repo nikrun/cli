@@ -1,7 +1,5 @@
 unit nik.manifest.types.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

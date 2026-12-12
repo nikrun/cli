@@ -1,7 +1,5 @@
 unit nikrun.rpc.uri.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

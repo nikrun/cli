@@ -1,7 +1,5 @@
 unit nik.lsp.manifest.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the nik.yaml intelligence of the language server: completion and hover offer exactly the
   keys the manifest reader accepts. }
 

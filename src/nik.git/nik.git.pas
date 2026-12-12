@@ -1,7 +1,5 @@
 unit nik.git;
 
-{$mode objfpc}{$H+}
-
 { Pure Git commit-hash and ref-name validation primitives, independent of repositories, caches,
   and packages. }
 

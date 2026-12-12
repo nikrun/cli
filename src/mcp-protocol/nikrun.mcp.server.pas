@@ -1,7 +1,5 @@
 unit nikrun.mcp.server;
 
-{$mode objfpc}{$H+}
-
 { Generic Model Context Protocol (MCP) JSON-RPC 2.0 server loop and tool dispatcher.
   Depends only on RTL/FCL and nikrun.rpc.* / nikrun.mcp.types. }
 

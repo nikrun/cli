@@ -1,7 +1,5 @@
 unit nik.cmd.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for nik.cmd: the shared handler runs the parsed command, Run picks the reporter from
   --json, and an error ends up as JSON or is raised again for nik's own error report. }
 

@@ -1,8 +1,5 @@
 unit nikrun.lsp.semantictokens;
 
-{$mode objfpc}{$H+}
-{$modeswitch advancedrecords}
-
 { Builder for LSP 3.17 semantic tokens: collects, line-splits, sorts, deduplicates overlapping spans,
   and encodes tokens into the 5-integer relative delta array expected by textDocument/semanticTokens/*. }
 

@@ -1,7 +1,5 @@
 unit nik.cmd.pkg;
 
-{$mode objfpc}{$H+}
-
 { 'nik pkg': fetch, update, list and inspect the dependencies of nik.yaml. }
 
 interface

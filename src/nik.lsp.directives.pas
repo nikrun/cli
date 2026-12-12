@@ -1,7 +1,5 @@
 unit nik.lsp.directives;
 
-{$mode objfpc}{$H+}
-
 // Hover documentation for Free Pascal compiler directives (`{$...}` and `(*$...*)`),
 // scanned using CodeTools' BasicCodeTools and resolved from `nik.fpc.catalog`.
 

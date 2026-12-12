@@ -1,7 +1,5 @@
 unit nik.sdk.manifest;
 
-{$mode objfpc}{$H+}
-
 { Reading, validating, serializing and resolving paths of a portable Free Pascal SDK's sdk-manifest.json. }
 
 interface

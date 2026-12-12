@@ -1,7 +1,5 @@
 unit nik.cmd.mcp.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for 'nik mcp' CLI flags, NDJSON transport framing selection, and --socket validation. }
 
 interface

@@ -1,8 +1,5 @@
 unit nikrun.dap.types;
 
-{$mode objfpc}{$H+}
-{$modeswitch advancedrecords}
-
 interface
 
 uses

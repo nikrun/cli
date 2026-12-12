@@ -1,7 +1,5 @@
 unit nik.cmd.init;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

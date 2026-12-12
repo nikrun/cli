@@ -1,7 +1,5 @@
 unit nik.sysroot.manager.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

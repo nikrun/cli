@@ -1,7 +1,5 @@
 unit nik.fetch.cache;
 
-{$mode objfpc}{$H+}
-
 { Content-addressed local source tree cache for fetched Git commits and archives, independent of
   nik.yaml and dependency graphs. }
 

@@ -1,7 +1,5 @@
 unit nik.gen.winres;
 
-{$mode objfpc}{$H+}
-
 { Pure text generators for the Windows resource of a program/library: the .rc script (icon, VERSIONINFO,
   manifest reference) and the application manifest XML. Nothing here touches the file system. }
 

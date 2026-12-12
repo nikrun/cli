@@ -1,7 +1,5 @@
 unit nik.lsp.server.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the nik language server: a whole session over an in-memory transport (initialize,
   nik.yaml diagnostics and hover, symbols of a Pascal file on disk, nik.lock, shutdown), which document
   handler takes which file, and the bookkeeping of diagnostics per file. No compiler runs: the compiler of the

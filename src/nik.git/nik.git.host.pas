@@ -1,7 +1,5 @@
 unit nik.git.host;
 
-{$mode objfpc}{$H+}
-
 { Abstraction for Git hosting platforms (forges) and their non-Git HTTP archive conventions,
   independent of caching and dependency resolution. Concrete hosts (GitHub, GitLab, Gitea/Forgejo)
   register their class via RegisterGitHost so TGitRepository can download commit archives without

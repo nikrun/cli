@@ -1,7 +1,5 @@
 unit nik.target.manifest;
 
-{$mode objfpc}{$H+}
-
 { Reading, validating, serializing and resolving paths of a host-independent Free Pascal
   Target Units Pack's target-manifest.json (installed under ~/.nikrun/targets/<id>). }
 

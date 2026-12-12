@@ -6,8 +6,6 @@ unit nik.logo;
   become one text row with half block characters, so the result is 22 columns wide and 10 rows high.
   Without colors or Unicode a plain ASCII variant is rendered instead. }
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

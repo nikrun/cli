@@ -1,7 +1,5 @@
 unit nik.pkg.lock;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

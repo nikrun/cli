@@ -1,7 +1,5 @@
 unit nik.git.host.gitea;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

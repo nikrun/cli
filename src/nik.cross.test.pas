@@ -1,7 +1,5 @@
 unit nik.cross.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for nik.cross: target triplet normalization, Stage 1 matrix classification,
   host runnability, and cross fpc.cfg generation. }
 

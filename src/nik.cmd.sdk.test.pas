@@ -1,7 +1,5 @@
 unit nik.cmd.sdk.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for 'nik sdk': the sub commands and their aliases, which installed SDKs have a newer build
   in the index, the path status of 'nik sdk info', and the JSON output of list, info and uninstall against a
   fake nikrun home. Installing is covered by test.ps1, the SDK store by nik.sdk.manager.test. }

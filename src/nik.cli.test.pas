@@ -1,7 +1,5 @@
 unit nik.cli.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the global options of nik (--no-color, --nikrun-home) and the --json detection. }
 
 interface

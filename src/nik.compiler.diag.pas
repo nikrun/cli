@@ -1,7 +1,5 @@
 unit nik.compiler.diag;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

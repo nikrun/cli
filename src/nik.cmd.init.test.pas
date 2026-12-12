@@ -1,7 +1,5 @@
 unit nik.cmd.init.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the pure parts of `nik init`: starter identifiers, the generated nik.yaml (read back
   with the manifest reader), the starter source, the command line and the JSON result of a run against a
   fake nikrun home. Templates on disk are covered by test.ps1. }

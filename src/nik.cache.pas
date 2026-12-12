@@ -1,7 +1,5 @@
 unit nik.cache;
 
-{$mode objfpc}{$H+}
-
 { Checkout-local build and language-server cache layout (.nik/cache), slot locking,
   usage timestamp tracking, throttled automatic pruning, and explicit cache cleanup. }
 

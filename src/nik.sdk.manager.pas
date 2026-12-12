@@ -1,7 +1,5 @@
 unit nik.sdk.manager;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

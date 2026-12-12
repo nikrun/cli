@@ -1,7 +1,5 @@
 unit nik.cmd.clean.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

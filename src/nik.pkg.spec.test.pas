@@ -1,7 +1,5 @@
 unit nik.pkg.spec.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the syntax of dependency entries: the compact string form and the values of the
   mapping form. Reading them from nik.yaml is tested in nik.manifest.io.test. }
 

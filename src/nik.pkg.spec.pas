@@ -1,7 +1,5 @@
 unit nik.pkg.spec;
 
-{$mode objfpc}{$H+}
-
 { Syntax of the entries under 'dependencies' in nik.yaml: the compact string form ('./libs/core',
   'https://host/owner/repo@^1.2.0', archive URLs) and the values of the mapping form, turned into a
   TDependencySpec. Reading the YAML stays in nik.manifest.io; errors name the manifest file and line. }

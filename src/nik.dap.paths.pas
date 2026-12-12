@@ -1,7 +1,5 @@
 unit nik.dap.paths;
 
-{$mode objfpc}{$H+}
-
 { Bidirectional source path resolution between DAP clients (VS Code) and debuggee DWARF
   information produced by Free Pascal (-gw2 / -gw3). Keeps nik dap free of broken
   relative paths and maps workspace paths <-> DWARF file names cleanly. }

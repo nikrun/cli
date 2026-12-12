@@ -1,7 +1,5 @@
 unit nikrun.lsp.semantictokens.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for TLspSemanticTokensBuilder: delta encoding, sorting, overlap filtering,
   multi-line range splitting, invalid span filtering, and UTF-8 -> UTF-16 byte span mapping. }
 

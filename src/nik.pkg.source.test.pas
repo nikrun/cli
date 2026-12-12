@@ -1,7 +1,5 @@
 unit nik.pkg.source.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for nik.pkg.source: the id, compact form and description of each dependency source, and
   what Visit hands to the graph, run against a fake graph without network or git. Downloads and the
   resolution of real packages are covered by nik.pkg.resolve.test and test.ps1. }

@@ -1,7 +1,5 @@
 unit nik.process;
 
-{$mode objfpc}{$H+}
-
 { Starting child processes and reading their exit codes, the same on every platform. }
 
 interface

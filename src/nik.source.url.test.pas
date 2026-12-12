@@ -1,7 +1,5 @@
 unit nik.source.url.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the network-free parsing of web source URLs ('nik run' / 'nik build'): forge URL
   forms, '@<ref>' pins, query and fragment, and the split of '<ref>/<path>' against known refs. }
 

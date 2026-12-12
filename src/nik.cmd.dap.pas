@@ -1,7 +1,5 @@
 unit nik.cmd.dap;
 
-{$mode objfpc}{$H+}
-
 { 'nik dap': the Debug Adapter Protocol server over stdio or loopback TCP. }
 
 interface

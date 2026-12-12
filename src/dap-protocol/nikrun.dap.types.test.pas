@@ -1,7 +1,5 @@
 unit nikrun.dap.types.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the conversions of nikrun.dap.types: every value of the DAP enums has its protocol name,
   and a value outside the enum is an error instead of a silent default. }
 

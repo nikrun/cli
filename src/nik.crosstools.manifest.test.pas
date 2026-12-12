@@ -1,7 +1,5 @@
 unit nik.crosstools.manifest.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

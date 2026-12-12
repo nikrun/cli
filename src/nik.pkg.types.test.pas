@@ -1,7 +1,5 @@
 unit nik.pkg.types.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

@@ -1,7 +1,5 @@
 unit nik.fetch.cache.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

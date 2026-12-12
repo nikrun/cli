@@ -1,7 +1,5 @@
 unit nikrun.dap.server.test;
 
-{$mode objfpc}{$H+}
-
 { End-to-end tests for TDapServer over in-memory TRpcStreamTransport:
   pre-initialize rejection, full debug session lifecycle, monotonic seq numbers,
   error handling, and idle-tick callbacks. }

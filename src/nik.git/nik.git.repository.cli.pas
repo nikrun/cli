@@ -1,7 +1,5 @@
 unit nik.git.repository.cli;
 
-{$mode objfpc}{$H+}
-
 { Sanitized git CLI transport: drops repo-local environment variables (so hooks cannot hijack nik's
   staging clone), runs git commands with timeouts, disambiguates abbreviated commit prefixes, and
   performs shallow or full checkouts. }

@@ -1,7 +1,5 @@
 unit nik.semver.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

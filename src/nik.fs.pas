@@ -1,7 +1,5 @@
 unit nik.fs;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

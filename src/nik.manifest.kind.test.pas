@@ -1,7 +1,5 @@
 unit nik.manifest.kind.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for nik.manifest.kind: the rules of program, library and package and how a kind is found
   from TManifestKind or from the root key of nik.yaml. }
 

@@ -1,7 +1,5 @@
 unit nik.cmd.inspect;
 
-{$mode objfpc}{$H+}
-
 { 'nik inspect': read-only inspection of project configuration and source code without compiling.
   Subcommands: 'nik inspect manifest', 'nik inspect schema', 'nik inspect outline', 'nik inspect unit',
   'nik inspect symbol'. }

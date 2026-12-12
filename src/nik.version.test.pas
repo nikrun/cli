@@ -1,7 +1,5 @@
 unit nik.version.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the version of nik, which comes from the generated unit nikmanifest. }
 
 interface

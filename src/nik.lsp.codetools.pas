@@ -1,7 +1,5 @@
 unit nik.lsp.codetools;
 
-{$mode objfpc}{$H+}
-
 { Reading helpers on top of the Lazarus code tools, for cases their own functions do not cover. }
 
 interface

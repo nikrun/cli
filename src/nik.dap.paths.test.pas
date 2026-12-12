@@ -1,7 +1,5 @@
 unit nik.dap.paths.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for TNikDapPathResolver: mapping between DAP client URIs/paths,
   nik.yaml unitPaths/includePaths, and DWARF relative/basename source references. }
 interface

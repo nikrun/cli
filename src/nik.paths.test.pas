@@ -1,7 +1,5 @@
 unit nik.paths.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the manifest lookup in a directory and the list of unique directories. }
 
 interface

@@ -1,7 +1,5 @@
 unit nik.cmd.run;
 
-{$mode objfpc}{$H+}
-
 { 'nik run': builds a project, a single Pascal file or a web URL like 'nik build' and starts the result. }
 
 interface

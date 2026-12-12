@@ -1,7 +1,5 @@
 unit nik.project.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the lock that keeps parallel builds out of the same unit cache. }
 
 interface

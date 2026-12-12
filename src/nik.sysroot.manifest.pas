@@ -1,7 +1,5 @@
 unit nik.sysroot.manifest;
 
-{$mode objfpc}{$H+}
-
 { Reading, validating, serializing and resolving paths of a host-independent Target Sysroot Pack's
   sysroot-manifest.json (installed under ~/.nikrun/sysroots/<id>). }
 

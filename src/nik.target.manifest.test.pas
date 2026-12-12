@@ -1,7 +1,5 @@
 unit nik.target.manifest.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for nik.target.manifest. }
 
 interface

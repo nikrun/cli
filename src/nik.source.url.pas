@@ -1,7 +1,5 @@
 unit nik.source.url;
 
-{$mode objfpc}{$H+}
-
 { Pure (network-free) parsing of web source URLs accepted by 'nik run' / 'nik build':
     https://github.com/owner/repo                      repository (default branch)
     https://github.com/owner/repo@v1.2.0               repository pinned to a tag, branch or commit

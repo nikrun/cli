@@ -1,7 +1,5 @@
 unit nik.fetch.source;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

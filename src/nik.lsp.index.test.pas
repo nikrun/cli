@@ -1,7 +1,5 @@
 unit nik.lsp.index.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the CodeTools setup of the language server: reloading the workspace (after a change of
   nik.yaml) must replace the compiler settings, not pile up a second set next to the first. A fake SDK (a
   dummy compiler binary) is enough; CodeTools cannot run it and works without compiler output. }

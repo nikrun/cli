@@ -1,7 +1,5 @@
 unit nikrun.lsp.jsonrpc;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

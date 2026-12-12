@@ -1,7 +1,5 @@
 unit nik.test.discovery.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

@@ -1,7 +1,5 @@
 unit nik.cmd.clean;
 
-{$mode objfpc}{$H+}
-
 { 'nik clean': removes checkout-local build cache files (.nik/cache), either completely
   (default, like 'cargo clean') or selectively with --stale. }
 

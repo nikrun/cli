@@ -1,7 +1,5 @@
 unit nik.gen.manifest;
 
-{$mode objfpc}{$H+}
-
 { Source text of the generated unit 'nikmanifest' (see internal-notes/specs/nik-yaml.md, section 6).
   Pure text generation; the caller writes the file into the project build cache. }
 

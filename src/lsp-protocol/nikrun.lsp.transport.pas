@@ -1,7 +1,5 @@
 unit nikrun.lsp.transport;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

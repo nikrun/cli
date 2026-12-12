@@ -1,7 +1,5 @@
 unit nik.paths;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

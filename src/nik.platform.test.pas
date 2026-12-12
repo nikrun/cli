@@ -1,7 +1,5 @@
 unit nik.platform.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for supported platforms, target catalog, triplet aliases, and TPlatform helpers. }
 
 interface

@@ -1,7 +1,5 @@
 unit nik.process.runner;
 
-{$mode objfpc}{$H+}
-
 { Runs a program to its end and hands back what it wrote: git, the download tools, the archive tools and
   the platform probes of the SDK setup go through it.
 

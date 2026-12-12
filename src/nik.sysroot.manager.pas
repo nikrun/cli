@@ -1,7 +1,5 @@
 unit nik.sysroot.manager;
 
-{$mode objfpc}{$H+}
-
 { Managing host-independent Target Sysroot Packs (e.g. Debian 11 glibc 2.31) under ~/.nikrun/sysroots/. }
 
 interface

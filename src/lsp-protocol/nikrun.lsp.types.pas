@@ -1,8 +1,5 @@
 unit nikrun.lsp.types;
 
-{$mode objfpc}{$H+}
-{$modeswitch advancedrecords}
-
 interface
 
 uses

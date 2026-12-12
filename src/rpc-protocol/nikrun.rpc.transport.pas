@@ -1,7 +1,5 @@
 unit nikrun.rpc.transport;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

@@ -1,7 +1,5 @@
 unit nik.cmd.lsp;
 
-{$mode objfpc}{$H+}
-
 { 'nik lsp': the Free Pascal Language Server (LSP 3.17) over stdio or loopback TCP. }
 
 interface

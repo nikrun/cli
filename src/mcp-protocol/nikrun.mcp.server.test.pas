@@ -1,7 +1,5 @@
 unit nikrun.mcp.server.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for TMcpServer: handshake negotiation, initialization gate,
   tools/list schemas, tools/call dispatch, isError reporting, and NDJSON Run loop. }
 

@@ -1,7 +1,5 @@
 unit nik.cmd.build.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the command line of 'nik build'. The shared build flags are tested in
   nik.build.pipeline.test, the build itself in test.ps1. }
 

@@ -1,7 +1,5 @@
 unit nik.sdk.config.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for FPC version checks, short commits and the check of an SDK archive against its
   index entry. }
 

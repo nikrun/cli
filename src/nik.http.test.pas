@@ -1,7 +1,5 @@
 unit nik.http.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for nik.http without network: which URLs name local files, how file:// URLs map to
   paths, reading and copying local files (SDK index mirrors, local SDK archives), the curl and wget
   commands of TCommandLineHttpClient (with a fake process runner) and the hand-over to HttpClient. }

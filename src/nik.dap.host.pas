@@ -1,6 +1,5 @@
 unit nik.dap.host;
 
-{$mode objfpc}{$H+}
 {$INTERFACES CORBA}
 
 { Headless Lazarus Level-2 (TDebuggerIntf / LazDebuggerIntf) host adapter for 'nik dap'.

@@ -1,7 +1,5 @@
 unit nik.lsp.directives.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for Pascal compiler directive hover (`nik.lsp.directives`). }
 
 interface

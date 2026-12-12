@@ -1,7 +1,5 @@
 unit nik.manifest.jsonschema;
 
-{$mode objfpc}{$H+}
-
 { Generates a JSON Schema Draft-07 document for nik.yaml directly from the single source of truth in
   nik.manifest.schema (keys, types, defaults, FPC flags, enums, package exclusions, and overlay rules). }
 

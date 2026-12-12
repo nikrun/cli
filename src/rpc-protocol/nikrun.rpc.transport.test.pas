@@ -1,7 +1,5 @@
 unit nikrun.rpc.transport.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the Content-Length framing of the stream transport: round trips, header variants,
   streams that deliver only a few bytes per read, and malformed or truncated frames. The stdio and
   TCP transports are tested end to end through a pipe and a loopback socket. }

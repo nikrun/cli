@@ -1,7 +1,5 @@
 unit nikrun.rpc.utf16.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

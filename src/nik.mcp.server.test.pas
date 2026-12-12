@@ -1,7 +1,5 @@
 unit nik.mcp.server.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for TNikMcpServer: initialization, 6-tool registration, schema and
   project_overview/inspect_outline/inspect_unit/lookup_symbol execution against a temp project. }
 

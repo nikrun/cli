@@ -1,7 +1,5 @@
 unit nik.cmd.pkg.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the pure parts of 'nik pkg': the JSON of resolved packages, which names
   'nik pkg update <name>' accepts, and the JSON of list and fetch on a package without dependencies.
   Fetching is covered by nik.fetch.git.test, nik.fetch.archive.test, and test.ps1. }

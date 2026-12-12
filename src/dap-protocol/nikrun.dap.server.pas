@@ -1,7 +1,5 @@
 unit nikrun.dap.server;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

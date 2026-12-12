@@ -1,7 +1,5 @@
 unit nik.gen.winres.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

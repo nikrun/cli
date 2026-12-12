@@ -1,7 +1,5 @@
 unit nik.project;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

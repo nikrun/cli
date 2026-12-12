@@ -1,7 +1,5 @@
 unit nik.host;
 
-{$mode objfpc}{$H+}
-
 { Host runtime environment for the running nik process: process hardening
   and detection of the current host OS and CPU architecture. }
 

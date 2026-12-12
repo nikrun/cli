@@ -1,8 +1,5 @@
 unit nik.lsp.inlay;
 
-{$mode objfpc}{$H+}
-{$modeswitch advancedrecords}
-
 { LSP 3.17 inlay hint engine for Free Pascal & Object Pascal units, programs, libraries,
   and include files. Combines Lazarus CodeTools AST/context resolution with a fast,
   viewport-scoped linear scanner that respects active profile/test defines and skips

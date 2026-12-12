@@ -1,7 +1,5 @@
 unit nik.cmd.sdk;
 
-{$mode objfpc}{$H+}
-
 { 'nik sdk': discover, install, inspect and remove Free Pascal SDKs. }
 
 interface

@@ -1,7 +1,5 @@
 unit nik.lsp.check.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the compiler checks of the language server: they must compile with the arguments and
   search paths of 'nik build' / 'nik test'. A fake SDK (a dummy compiler binary) is enough, nothing runs. }
 

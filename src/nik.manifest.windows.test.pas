@@ -1,7 +1,5 @@
 unit nik.manifest.windows.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

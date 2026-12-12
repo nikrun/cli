@@ -1,7 +1,5 @@
 unit nik.lsp.codetools.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

@@ -1,7 +1,5 @@
 unit nik.sdk.manifest.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for nik.sdk.manifest: parsing, validation, serialization, path resolution, health checks
   and matching an archive manifest against an SDK index entry. }
 

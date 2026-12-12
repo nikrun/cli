@@ -1,7 +1,5 @@
 unit nik.build.pipeline;
 
-{$mode objfpc}{$H+}
-
 { The part of 'nik build' and 'nik run' they have in common: TBuildPipelineCommand with the build flags, the
   SOURCE argument and the build itself, and TBuildReporter with its text and JSON output. }
 

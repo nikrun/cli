@@ -1,7 +1,5 @@
 unit nik.cmd.inspect.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for 'nik inspect manifest': the resolved facts of nik.yaml (profiles, toolchain, target,
   entry and the installed SDK) as JSON and as text, and its errors. A fake SDK in a temporary nikrun home
   stands for the installed one; nothing may be downloaded or installed. }

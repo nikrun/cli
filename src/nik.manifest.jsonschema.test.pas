@@ -1,7 +1,5 @@
 unit nik.manifest.jsonschema.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the Draft-07 JSON Schema generator (nik.manifest.jsonschema). }
 
 interface

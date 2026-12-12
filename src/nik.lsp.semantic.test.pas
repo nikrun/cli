@@ -1,7 +1,5 @@
 unit nik.lsp.semantic.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for AST-backed Free Pascal semantic tokens (nik.lsp.semantic):
   declarations & references, generic type parameters, deprecated modifiers, cross-unit
   index lookups, inactive regions / comments / strings exclusion, contextual keywords,

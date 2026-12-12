@@ -1,7 +1,5 @@
 unit nik.cmd.server;
 
-{$mode objfpc}{$H+}
-
 { The base of 'nik lsp' and 'nik dap': a protocol server for editors on standard input/output or a loopback
   TCP socket, with an optional trace log file. }
 

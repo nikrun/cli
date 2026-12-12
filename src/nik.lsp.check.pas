@@ -1,7 +1,5 @@
 unit nik.lsp.check;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

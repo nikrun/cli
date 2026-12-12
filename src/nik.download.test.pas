@@ -1,7 +1,5 @@
 unit nik.download.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

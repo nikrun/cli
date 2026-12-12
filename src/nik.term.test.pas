@@ -1,7 +1,5 @@
 unit nik.term.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the terminal output helpers of nik without a terminal (the test runner's output is
   a pipe): plain styles with --no-color, compact JSON, durations, padding and the routing of nik.log. }
 

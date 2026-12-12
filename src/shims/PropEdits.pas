@@ -1,7 +1,5 @@
 unit PropEdits;
 
-{$mode objfpc}{$H+}
-
 { Minimal headless stub for Lazarus debuggerpropertiesbase.pas, which only registers
   an IDE Object Inspector property editor for TXmlConfStringList. }
 interface

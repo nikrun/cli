@@ -1,7 +1,5 @@
 unit nik.manifest.schema.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the key table of nik.yaml that the manifest reader and the language server share. }
 
 interface

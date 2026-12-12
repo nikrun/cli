@@ -1,7 +1,5 @@
 unit nikrun.lsp.documents.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

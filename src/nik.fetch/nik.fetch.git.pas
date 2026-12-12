@@ -1,7 +1,5 @@
 unit nik.fetch.git;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

@@ -1,7 +1,5 @@
 unit nik.cmd;
 
-{$mode objfpc}{$H+}
-
 { The base classes of the nik commands.
 
   A command is a node of the Pascaline command tree that runs itself: TReportingCommand derives from TCommand,

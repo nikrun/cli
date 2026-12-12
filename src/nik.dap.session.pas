@@ -1,7 +1,5 @@
 unit nik.dap.session;
 
-{$mode objfpc}{$H+}
-
 { Connects nikrun.dap.server (TDapServer) with the Lazarus TDebuggerIntf host
   (nik.dap.host) and DWARF source path resolver (nik.dap.paths). }
 interface

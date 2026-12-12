@@ -1,6 +1,5 @@
 unit nik.sha256;
 
-{$mode objfpc}{$H+}
 {$R-}{$Q-}
 
 interface

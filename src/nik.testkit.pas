@@ -1,7 +1,5 @@
 unit nik.testkit;
 
-{$mode objfpc}{$H+}
-
 { Helpers shared by the unit tests (not part of nik). }
 
 interface

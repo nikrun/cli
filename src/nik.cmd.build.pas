@@ -1,7 +1,5 @@
 unit nik.cmd.build;
 
-{$mode objfpc}{$H+}
-
 { 'nik build': compiles a project, a single Pascal file or a web URL (nik.build.pipeline). }
 
 interface

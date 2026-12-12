@@ -1,7 +1,5 @@
 unit nik.source;
 
-{$mode objfpc}{$H+}
-
 { Resolves the optional SOURCE argument of 'nik build' / 'nik run' into a manifest the project
   pipeline can compile:
     - project  : a directory or nik.yaml path (same as --manifest)

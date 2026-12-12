@@ -1,7 +1,5 @@
 unit nik.fpc.catalog.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the central Free Pascal flag, mode, modeswitch, check, debug-info,
   and directive catalog (nik.fpc.catalog). }
 

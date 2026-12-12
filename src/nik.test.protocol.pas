@@ -1,7 +1,5 @@
 unit nik.test.protocol;
 
-{$mode objfpc}{$H+}
-
 { Runner protocol for 'nik test' (see internal-notes/specs/nik-test.md, section 3): parses the
   event lines (prefix @@nik-test followed by one JSON object) emitted by the generated runner, attributes
   all other output to the running test, recognizes the heaptrc leak report and executes the test binary. }

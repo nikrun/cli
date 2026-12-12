@@ -1,7 +1,5 @@
 unit nik.git.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

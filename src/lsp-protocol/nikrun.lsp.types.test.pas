@@ -1,7 +1,5 @@
 unit nikrun.lsp.types.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the LSP value types and their JSON codecs: request ids, positions and ranges,
   diagnostics, hover, initialize parameters, content changes, file events and the lenient getters. }
 

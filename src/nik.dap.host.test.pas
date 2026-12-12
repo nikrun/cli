@@ -1,6 +1,5 @@
 unit nik.dap.host.test;
 
-{$mode objfpc}{$H+}
 {$INTERFACES CORBA}
 
 { fpcunit tests for the nik dap debugger host: lifetime of watch and locals requests that the

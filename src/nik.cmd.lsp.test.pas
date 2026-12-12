@@ -1,7 +1,5 @@
 unit nik.cmd.lsp.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the command line of 'nik lsp': its flags and the check of the --socket port, which
   happens before any transport is opened. The server itself is tested in nik.lsp.server.test. }
 

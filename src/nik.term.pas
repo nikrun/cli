@@ -1,7 +1,5 @@
 unit nik.term;
 
-{$mode objfpc}{$H+}
-
 { Terminal output of nik, built on Pascaline: capabilities, theme and styled text come from the
   library. This unit adds what is specific to nik: --no-color, CI, the progress line, JSON output
   and the markers of steps and messages. }

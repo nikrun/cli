@@ -1,7 +1,5 @@
 unit nik.archive.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for package and SDK archives: supported formats, extraction with the single root
   directory removed, Zip-Slip/Tar-Slip protection and the size limit. }
 

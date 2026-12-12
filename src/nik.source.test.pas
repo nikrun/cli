@@ -1,7 +1,5 @@
 unit nik.source.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for SOURCE handling of 'nik run' / 'nik build' (classification, program names,
   synthetic manifest, trust store). Network-free; the URL parsing is tested in nik.source.url.test. }
 

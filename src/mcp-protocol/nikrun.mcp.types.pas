@@ -1,8 +1,5 @@
 unit nikrun.mcp.types;
 
-{$mode objfpc}{$H+}
-{$modeswitch advancedrecords}
-
 { Pure Model Context Protocol (MCP) constants, tool descriptors, and JSON builders.
   Depends only on RTL/FCL and nikrun.rpc.* so any Free Pascal project can reuse it. }
 

@@ -1,7 +1,5 @@
 unit nik.sha256.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for SHA-256 with the test vectors of FIPS 180-2 and incremental hashing across block
   boundaries. }
 

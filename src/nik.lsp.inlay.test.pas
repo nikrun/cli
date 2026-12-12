@@ -1,7 +1,5 @@
 unit nik.lsp.inlay.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for Free Pascal inlay hints (nik.lsp.inlay):
   call-site parameter names & var/out/constref pass modes, noise suppression,
   overloads & typecasts, $ENDIF & long procedure end; hints, enum ordinals,

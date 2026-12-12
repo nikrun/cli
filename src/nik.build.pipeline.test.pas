@@ -1,7 +1,5 @@
 unit nik.build.pipeline.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the pure parts of the build pipeline: the build flags 'nik build' and 'nik run' share,
   how they are read back, the reporter --json selects, the JSON results and errors, and the compiler call
   shown with --verbose. The build itself is covered by test.ps1. }

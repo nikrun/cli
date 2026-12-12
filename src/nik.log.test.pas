@@ -1,7 +1,5 @@
 unit nik.log.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for nik.log: messages reach the installed handlers, byte sizes. TLayerTests reads the
   uses clauses of src/nik.*.pas: domain units stay off the terminal and the commands, and commands do not
   use each other. }

@@ -1,7 +1,5 @@
 unit nik.cmd.server.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for nik.cmd.server: the flags of the protocol server commands, the check of --socket,
   the transport and log file handed to RunServer, and TServerLogFile. The servers themselves are covered by
   the tests of nik lsp and nik dap and by test.ps1. }

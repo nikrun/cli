@@ -1,7 +1,5 @@
 unit nik.cmd.mcp;
 
-{$mode objfpc}{$H+}
-
 { 'nik mcp': Model Context Protocol (MCP) JSON-RPC 2.0 server over NDJSON stdio or loopback TCP. }
 
 interface

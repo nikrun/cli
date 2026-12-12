@@ -1,7 +1,5 @@
 unit nik.compiler.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the compiler arguments nik derives from a compile spec, the checks before a compile,
   and the unit cache fingerprint that decides when cached units are thrown away. }
 

@@ -1,7 +1,5 @@
 unit nik.cmd.run.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for the command line of 'nik run': the build flags it shares with 'nik build', --trust,
   and the program arguments after "--". Building and starting the program is covered by test.ps1. }
 

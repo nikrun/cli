@@ -1,7 +1,5 @@
 unit nik.types.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for ENikError (every error ends the program with a non-zero exit code)
   and for AppendUniqueString. }
 

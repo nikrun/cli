@@ -1,7 +1,5 @@
 unit nik.yaml;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

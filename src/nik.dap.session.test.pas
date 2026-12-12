@@ -1,7 +1,5 @@
 unit nik.dap.session.test;
 
-{$mode objfpc}{$H+}
-
 { fpcunit tests for TNikDapSession without a debugged program: handle numbering across stops, requests
   that name frames the session does not know, and the course of a session with a fake debug host. }
 interface

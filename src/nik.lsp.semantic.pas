@@ -1,7 +1,5 @@
 unit nik.lsp.semantic;
 
-{$mode objfpc}{$H+}
-
 { Fast AST-backed semantic token analyzer for Free Pascal & Object Pascal units, programs,
   libraries, and include files. Uses CodeTools' parsed TCodeTree + TNikSymbolIndex's on-demand
   interface unit cache for O(1) scope/cross-unit resolution and a zero-allocation linear scanner. }

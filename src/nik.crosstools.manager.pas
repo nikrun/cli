@@ -1,7 +1,5 @@
 unit nik.crosstools.manager;
 
-{$mode objfpc}{$H+}
-
 { Managing host Cross-Tools Packs (e.g. GNU Binutils for Linux) under ~/.nikrun/tools/. }
 
 interface

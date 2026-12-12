@@ -1,7 +1,5 @@
 unit nik.pkg.source;
 
-{$mode objfpc}{$H+}
-
 { The four kinds of dependency source in nik.yaml: a local directory, a local archive, an archive URL and a
   Git repository.
 

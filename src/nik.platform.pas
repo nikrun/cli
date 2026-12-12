@@ -1,8 +1,5 @@
 unit nik.platform;
 
-{$mode objfpc}{$H+}
-{$modeswitch advancedrecords}
-
 { Neutral platform model: canonical target/alias constants, typed CPU architecture
   and OS enums, supported target catalog, alias normalization, and TPlatform. }
 

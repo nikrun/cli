@@ -1,7 +1,5 @@
 unit nik.stream;
 
-{$mode objfpc}{$H+}
-
 { NDJSON (--json-stream) progress event encoding, throttling, and log-hook session management
   for long-running CLI operations such as `nik sdk install/update` and `nik pkg fetch/update`. }
 

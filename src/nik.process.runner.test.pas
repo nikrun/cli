@@ -1,7 +1,5 @@
 unit nik.process.runner.test;
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

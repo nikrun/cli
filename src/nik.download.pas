@@ -1,7 +1,5 @@
 unit nik.download;
 
-{$mode objfpc}{$H+}
-
 { Platform-independent file download abstraction with staging (.part), atomic finalization,
   cleanup on failure, and uniform progress callbacks across Windows, Linux, macOS, and local files. }
 
