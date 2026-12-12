@@ -135,6 +135,117 @@ end;
 
 { JSON-RPC Parsing & Serialization }
 
+{ Payload with each escape \uXXXX of a non-ASCII character inside a string replaced by its UTF-8 bytes: a
+  surrogate pair by its character, a lone surrogate by U+FFFD. The fpjson of Free Pascal 3.2.2 decodes these
+  escapes into the ANSI code page, so the text would depend on the compiler and on Windows settings; raw UTF-8
+  passes every version unchanged. The result is never longer than Payload. }
+function DecodeNonAsciiEscapes(const Payload: string): string;
+var
+  Output: string;
+  I, O, N: Integer;
+  InString: Boolean;
+  Code, Low: Cardinal;
+
+  function HexAt(P: Integer; out Value: Cardinal): Boolean;
+  var
+    K: Integer;
+    C: Char;
+  begin
+    Value := 0;
+    if P + 3 > N then
+      Exit(False);
+    for K := P to P + 3 do
+    begin
+      C := Payload[K];
+      if (C >= '0') and (C <= '9') then
+        Value := Value * 16 + Cardinal(Ord(C) - Ord('0'))
+      else if (C >= 'a') and (C <= 'f') then
+        Value := Value * 16 + Cardinal(Ord(C) - Ord('a') + 10)
+      else if (C >= 'A') and (C <= 'F') then
+        Value := Value * 16 + Cardinal(Ord(C) - Ord('A') + 10)
+      else
+        Exit(False);
+    end;
+    Result := True;
+  end;
+
+  procedure Put(B: Cardinal);
+  begin
+    Inc(O);
+    Output[O] := Chr(B);
+  end;
+
+  procedure PutUtf8(C: Cardinal);
+  begin
+    if C < $800 then
+    begin
+      Put($C0 or (C shr 6));
+      Put($80 or (C and $3F));
+    end
+    else if C < $10000 then
+    begin
+      Put($E0 or (C shr 12));
+      Put($80 or ((C shr 6) and $3F));
+      Put($80 or (C and $3F));
+    end
+    else
+    begin
+      Put($F0 or (C shr 18));
+      Put($80 or ((C shr 12) and $3F));
+      Put($80 or ((C shr 6) and $3F));
+      Put($80 or (C and $3F));
+    end;
+  end;
+
+begin
+  if Pos('\u', Payload) = 0 then
+    Exit(Payload);
+  N := Length(Payload);
+  SetLength(Output, N);
+  O := 0;
+  I := 1;
+  InString := False;
+  while I <= N do
+  begin
+    if (not InString) or (Payload[I] = '"') then
+    begin
+      if Payload[I] = '"' then
+        InString := not InString;
+      Put(Ord(Payload[I]));
+      Inc(I);
+    end
+    else if Payload[I] <> '\' then
+    begin
+      Put(Ord(Payload[I]));
+      Inc(I);
+    end
+    else if (I < N) and (Payload[I + 1] = 'u') and HexAt(I + 2, Code) and (Code >= $80) then
+    begin
+      Inc(I, 6);
+      if (Code >= $D800) and (Code <= $DBFF) and (I + 5 <= N) and (Payload[I] = '\') and
+         (Payload[I + 1] = 'u') and HexAt(I + 2, Low) and (Low >= $DC00) and (Low <= $DFFF) then
+      begin
+        PutUtf8($10000 + ((Code - $D800) shl 10) + (Low - $DC00));
+        Inc(I, 6);
+      end
+      else if (Code >= $D800) and (Code <= $DFFF) then
+        PutUtf8($FFFD)
+      else
+        PutUtf8(Code);
+    end
+    else
+    begin
+      // Any other escape, \u of an ASCII character included, stays for the parser
+      Put(Ord(Payload[I]));
+      if I < N then
+        Put(Ord(Payload[I + 1]));
+      Inc(I, 2);
+    end;
+  end;
+  SetLength(Output, O);
+  Result := Output;
+end;
+
 function ParseRpcMessage(const Payload: string): TRpcMessage;
 var
   Raw: TJSONData;
@@ -147,7 +258,7 @@ var
 begin
   Raw := nil;
   try
-    Raw := GetJSON(Payload);
+    Raw := GetJSON(DecodeNonAsciiEscapes(Payload));
   except
     on E: Exception do
       raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR,

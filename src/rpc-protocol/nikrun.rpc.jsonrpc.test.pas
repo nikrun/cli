@@ -23,12 +23,37 @@ type
     procedure TestInvalidMessages;
     procedure TestOutgoingEnvelopes;
     procedure TestCancellationTracker;
+    procedure TestSurrogatePairsBecomeUtf8;
   end;
 
 implementation
 
 uses
   fpjson, jsonparser, nikrun.rpc.types, nikrun.rpc.jsonrpc;
+
+procedure TRpcMessageTests.TestSurrogatePairsBecomeUtf8;
+var
+  Msg: TRpcMessage;
+  Text: string;
+begin
+  // U+1F600 as an escaped surrogate pair, as JSON writers outside VS Code send it
+  Msg := ParseRpcMessage('{"jsonrpc":"2.0","method":"m","params":{"text":"a\uD83D\uDE00b \u00e4 \\uD83D"}}');
+  try
+    Text := TJSONObject(Msg.Params).Get('text', '');
+    AssertEquals('one character of four UTF-8 bytes, the umlaut in UTF-8, an escaped backslash as it is',
+      'a'#$F0#$9F#$98#$80'b '#$C3#$A4' \uD83D', Text);
+  finally
+    Msg.Free;
+  end;
+  Msg := ParseRpcMessage('{"jsonrpc":"2.0","method":"m","params":{"text":"\uDE00x\uD83D\u0041\"\u00e4\u20AC"}}');
+  try
+    Text := TJSONObject(Msg.Params).Get('text', '');
+    AssertEquals('lone surrogates become U+FFFD, ASCII escapes stay for the parser',
+      #$EF#$BF#$BD'x'#$EF#$BF#$BD'A"'#$C3#$A4#$E2#$82#$AC, Text);
+  finally
+    Msg.Free;
+  end;
+end;
 
 function TRpcMessageTests.ParseErrorCode(const Payload: string; out MsgText: string): Integer;
 var
