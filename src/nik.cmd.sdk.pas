@@ -1641,7 +1641,7 @@ var
 
 begin
   CheckJsonFlagConflict(Context);
-  Quiet := Reporter.IsJson and (not Reporter.IsJsonStream);
+  Quiet := not Reporter.ShowsProgress;
   InstallRes := Default(TSdkInstallResult);
 
   Spec := '';
@@ -1764,7 +1764,7 @@ var
   Quiet: Boolean;
 begin
   CheckJsonFlagConflict(Context);
-  Quiet := Reporter.IsJson and (not Reporter.IsJsonStream);
+  Quiet := not Reporter.ShowsProgress;
 
   FpcVersion := '';
   if Length(Context.Args) > 0 then

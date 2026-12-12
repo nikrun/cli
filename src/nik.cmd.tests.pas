@@ -10,7 +10,7 @@ interface
 
 uses
   SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.sdk.local, nik.fs, nik.cache, nik.cmd,
-  nik.manifest.types, nik.compiler.diag, nik.project, nik.test.discovery, nik.test.protocol, nik.test.runner;
+  nik.manifest.types, nik.compiler.diag, nik.project, nik.test.discovery, nik.test.protocol, nik.test.runner, nik.stream;
 
 type
   { The state of one 'nik test' run, read by the reporters. }
@@ -152,10 +152,14 @@ type
     procedure RunFinished(const Outcome: TTestOutcome); override;
   end;
 
-  { NDJSON events while the tests run (--json-stream): build first, then the test events, summary last. }
+  { NDJSON events while the tests run (--json-stream): build first, then the test events, summary last. Before
+    the build, the steps and the progress of preparing the toolchain (an SDK install) arrive as step, progress
+    and log events, as with nik sdk --json-stream. }
   TTestStreamReporter = class(TTestJsonReporter)
   private
     FBuildReported: Boolean;
+    FSession: TJsonStreamSession;
+    procedure WriteStreamLine(const Line: string);
     procedure WriteEvent(Data: TJSONObject);
     { The build event; Diagnostics is owned by the event. }
     { Writes Event (the stream's one build event) and frees it. }
@@ -166,6 +170,9 @@ type
     procedure WriteFinal(BuildOk: Boolean; const Res: TProjectCompileResult; BuildRan: Boolean;
       const Outcome: TTestOutcome); override;
   public
+    destructor Destroy; override;
+    function IsJsonStream: Boolean; override;
+    procedure Start; override;
     function ReportError(Error: ENikError): Boolean; override;
     procedure NothingToRun; override;
     procedure BuildFinished; override;
@@ -782,6 +789,30 @@ end;
 
 { TTestStreamReporter }
 
+destructor TTestStreamReporter.Destroy;
+begin
+  FreeAndNil(FSession);
+  inherited Destroy;
+end;
+
+function TTestStreamReporter.IsJsonStream: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TTestStreamReporter.WriteStreamLine(const Line: string);
+begin
+  Context.WriteLine(Line);
+end;
+
+procedure TTestStreamReporter.Start;
+begin
+  inherited Start;
+  FreeAndNil(FSession);
+  FSession := TJsonStreamSession.Create(@WriteStreamLine);
+  FSession.Attach;
+end;
+
 procedure TTestStreamReporter.WriteEvent(Data: TJSONObject);
 begin
   Context.WriteLine(Data.FormatJSON(AsCompressedJSON, 0));
@@ -1083,7 +1114,7 @@ begin
   TargetOpts.Offline := Context.FlagBool('offline');
   TargetOpts.VerifyCachedTrees := TargetOpts.Locked or TargetOpts.Offline;
   TargetOpts.AutoInstallSdk := not TargetOpts.Offline;
-  TargetOpts.QuietSdkInstall := Output.IsJson;
+  TargetOpts.QuietSdkInstall := not Output.ShowsProgress;
 
   SdkInstalled := False;
   try

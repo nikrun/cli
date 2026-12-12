@@ -490,7 +490,7 @@ begin
   Opts.Offline := Context.FlagBool('offline');
   Opts.VerifyCachedTrees := Opts.Locked or Opts.Offline;
   Opts.AllowLockWrite := not (Opts.Locked or Opts.Offline);
-  Opts.Quiet := Reporter.IsJson and (not Reporter.IsJsonStream);
+  Opts.Quiet := not Reporter.ShowsProgress;
   Result := FetchAllManifestPackages(Parsed, Opts);
 end;
 
@@ -523,7 +523,7 @@ begin
 
   Opts := Default(TPackageResolveOptions);
   Opts.AllowLockWrite := True;
-  Opts.Quiet := Reporter.IsJson and (not Reporter.IsJsonStream);
+  Opts.Quiet := not Reporter.ShowsProgress;
   Opts.UpdateAll := TargetPkg = '';
   Opts.UpdateTargetName := TargetPkg;
   Result := FetchAllManifestPackages(Parsed, Opts);

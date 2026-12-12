@@ -650,7 +650,7 @@ begin
 
   TargetOpts.Clean := Opts.Clean;
   TargetOpts.AutoInstallSdk := not TargetOpts.Offline;
-  TargetOpts.QuietSdkInstall := Output.IsJson or Opts.Quiet;
+  TargetOpts.QuietSdkInstall := (not Output.ShowsProgress) or Opts.Quiet;
 
   try
     if Opts.Source <> '' then
@@ -661,7 +661,7 @@ begin
       SrcOpts.Offline := TargetOpts.Offline;
       SrcOpts.Trust := Opts.Trust;
       SrcOpts.ForRun := Opts.ForRun;
-      SrcOpts.Quiet := Output.IsJson or Opts.Quiet;
+      SrcOpts.Quiet := (not Output.ShowsProgress) or Opts.Quiet;
       if IsInteractiveInput then
       begin
         SrcOpts.TrustPrompt := @AskTrustInTerminal;

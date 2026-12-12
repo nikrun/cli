@@ -36,6 +36,7 @@ type
     procedure TestListJson;
     procedure TestNothingToRunJson;
     procedure TestNothingToRunStream;
+    procedure TestSdkInstallReportsProgressInTheStream;
     procedure TestFilterWithoutMatchIsAJsonError;
     procedure TestFilterWithoutMatchIsAStreamError;
     procedure TestUsageErrors;
@@ -45,8 +46,8 @@ implementation
 
 uses
   Classes, Pascaline.Core.Render, Pascaline.Style.Theme, Pascaline.Cli.App, Pascaline.Cli.Command,
-  Pascaline.Cli.Parser, nik.types, nik.paths, nik.fs, nik.project, nik.test.discovery, nik.test.protocol,
-  nik.cmd.tests, nik.testkit;
+  Pascaline.Cli.Parser, Zipper, nik.types, nik.paths, nik.fs, nik.host, nik.http, nik.sha256, nik.sdk.remote,
+  nik.project, nik.test.discovery, nik.test.protocol, nik.cmd.tests, nik.testkit;
 
 function Warning(const FilePath: string; Line: Integer; const Message: string): TTestWarning;
 begin
@@ -485,6 +486,64 @@ begin
     AssertTrue(Events.Objects[0].Booleans['success']);
     AssertEquals('summary', Events.Objects[1].Strings['event']);
     AssertEquals(0, Events.Objects[1].Objects['summary'].Integers['total']);
+  finally
+    Events.Free;
+  end;
+end;
+
+procedure TTestCommandRunTests.TestSdkInstallReportsProgressInTheStream;
+var
+  Build, Sdk, ZipPath, Output: string;
+  Zip: TZipper;
+  Client: TFakeHttpClient;
+  Events: TJSONArray;
+  I, Steps: Integer;
+begin
+  // The project needs Free Pascal 3.2.2 and the home has no SDK: nik test installs it from the index. With
+  // --json-stream the steps of the install reach the IDE as events, as with nik sdk install --json-stream.
+  Build := JoinPath(FDir, 'build');
+  WriteFakeSdkBuild(Build, 'remote-322', '3.2.2', 'abcdef12', '2026-12-01T00:00:00Z');
+  Sdk := JoinPath(JoinPath(Build, 'sdks'), 'remote-322');
+  ZipPath := JoinPath(FDir, 'remote-322.zip');
+  Zip := TZipper.Create;
+  try
+    Zip.FileName := ZipPath;
+    Zip.Entries.AddFileEntry(JoinPath(Sdk, 'sdk-manifest.json'), 'remote-322/sdk-manifest.json');
+    {$IFDEF WINDOWS}
+    Zip.Entries.AddFileEntry(JoinPath(Sdk, 'bin/ppcfake.exe'), 'remote-322/bin/ppcfake.exe');
+    {$ELSE}
+    Zip.Entries.AddFileEntry(JoinPath(Sdk, 'bin/ppcfake'), 'remote-322/bin/ppcfake');
+    {$ENDIF}
+    Zip.Entries.AddFileEntry(JoinPath(Sdk, 'bin/fpc.cfg'), 'remote-322/bin/fpc.cfg');
+    Zip.ZipAllFiles;
+  finally
+    Zip.Free;
+  end;
+
+  Client := TFakeHttpClient.Create;
+  SetNikrunHomeOverride(JoinPath(FDir, 'home'));
+  SetHttpClient(Client);
+  try
+    Client.AddBody(TSdkIndex.EffectiveUrl(''), '{"schemaVersion":1,"sdks":[{"id":"remote-322",' +
+      '"fpc":{"version":"3.2.2"},"git":{"commit":"abcdef12"},"builtAtUtc":"2026-12-01T00:00:00Z",' +
+      '"host":{"os":"' + GetHostOs + '","cpu":"' + GetHostCpu + '","triplet":"' + GetHostTriplet + '"},' +
+      '"fileName":"remote-322.zip","sizeBytes":' + IntToStr(GetFileSizeSafe(ZipPath)) + ',' +
+      '"sha256":"' + Sha256FileHex(ZipPath) + '","downloadUrl":"' + FileUrl(ZipPath) + '"}]}');
+    AddTestUnit;
+    RunText(['test', '--json-stream', '--manifest', FDir], Output);
+  finally
+    SetHttpClient(nil);
+    SetNikrunHomeOverride('');
+    Client.Free;
+  end;
+
+  Events := ParseEvents(Output);
+  try
+    Steps := 0;
+    for I := 0 to Events.Count - 1 do
+      if Events.Objects[I].Strings['event'] = 'step' then
+        Inc(Steps);
+    AssertTrue('the install reports its steps: ' + Output, Steps > 0);
   finally
     Events.Free;
   end;

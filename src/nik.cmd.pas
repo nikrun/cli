@@ -32,6 +32,9 @@ type
     function IsJson: Boolean; virtual;
     { True for NDJSON streaming (--json-stream). }
     function IsJsonStream: Boolean; virtual;
+    { True when the steps and the progress of long work (an SDK install, a download) are shown: on the
+      terminal and as events of the NDJSON stream, not with the single JSON object of --json. }
+    function ShowsProgress: Boolean;
     { Called right after Context is assigned and before Execute runs. }
     procedure Start; virtual;
     { Reports an error that ends the command and returns True. The text variant returns False and
@@ -108,6 +111,11 @@ end;
 function TReporter.IsJsonStream: Boolean;
 begin
   Result := False;
+end;
+
+function TReporter.ShowsProgress: Boolean;
+begin
+  Result := (not IsJson) or IsJsonStream;
 end;
 
 procedure TReporter.Start;
