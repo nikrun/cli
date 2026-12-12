@@ -22,6 +22,7 @@ type
     procedure TestGitErrorForOtherUrls;
     procedure TestIncompleteSmartHttpAnswersLeaveNoRefs;
     procedure TestRepoLocalGitVariablesAreDropped;
+    procedure TestFindBranchAndTag;
   end;
 
 implementation
@@ -242,6 +243,26 @@ begin
   {$IFDEF WINDOWS}
   AssertTrue('Windows variable names ignore case', IsRepoLocalGitVariable('Git_Dir=C:\p\.git'));
   {$ENDIF}
+end;
+
+procedure TGitRepositoryTests.TestFindBranchAndTag;
+var
+  Info: TGitRepoInspection;
+  Commit: string;
+begin
+  Info := Default(TGitRepoInspection);
+  Info.UpsertRef(StringOfChar('a', 40), 'refs/heads/main', False);
+  Info.UpsertRef(StringOfChar('b', 40), 'refs/tags/v1', False);
+  Info.UpsertRef(StringOfChar('c', 40), 'refs/heads/v1', False);
+  AssertTrue(Info.FindBranch('main', Commit));
+  AssertEquals(StringOfChar('a', 40), Commit);
+  AssertFalse('main is no tag', Info.FindTag('main', Commit));
+  AssertEquals('', Commit);
+  AssertTrue(Info.FindTag('v1', Commit));
+  AssertEquals('the tag, not the branch of the same name', StringOfChar('b', 40), Commit);
+  AssertTrue(Info.FindBranch('v1', Commit));
+  AssertEquals(StringOfChar('c', 40), Commit);
+  AssertFalse(Info.FindBranch('dev', Commit));
 end;
 
 initialization

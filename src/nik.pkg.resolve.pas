@@ -733,23 +733,12 @@ begin
   if PinnedBranch <> '' then
   begin
     // A branch moves: nik.lock records the commit it resolved to; only 'nik pkg update' advances it.
-    CandidateCommit := '';
-    for I := 0 to High(RepoInfo.Refs) do
-      if RepoInfo.Refs[I].IsBranch and (RepoInfo.Refs[I].ShortName = PinnedBranch) then
-      begin
-        CandidateCommit := RepoInfo.Refs[I].CommitSha;
-        Break;
-      end;
-    if CandidateCommit = '' then
+    if not RepoInfo.FindBranch(PinnedBranch, CandidateCommit) then
     begin
       HintText := '';
-      for I := 0 to High(RepoInfo.Refs) do
-        if RepoInfo.Refs[I].IsTag and (RepoInfo.Refs[I].ShortName = PinnedBranch) then
-        begin
-          HintText := Format(' ''%s'' is a tag, not a branch. Use the mapping form with ''tag: %s''.',
-            [PinnedBranch, PinnedBranch]);
-          Break;
-        end;
+      if RepoInfo.FindTag(PinnedBranch, TagCommit) then
+        HintText := Format(' ''%s'' is a tag, not a branch. Use the mapping form with ''tag: %s''.',
+          [PinnedBranch, PinnedBranch]);
       if HintText = '' then
         HintText := VersionLikeBranchHint(PinnedBranch);
       raise ENikError.CreateFmt(
@@ -762,22 +751,11 @@ begin
 
   if PinnedTag <> '' then
   begin
-    CandidateCommit := '';
-    for I := 0 to High(RepoInfo.Refs) do
-      if RepoInfo.Refs[I].IsTag and (RepoInfo.Refs[I].ShortName = PinnedTag) then
-      begin
-        CandidateCommit := RepoInfo.Refs[I].CommitSha;
-        Break;
-      end;
-    if CandidateCommit = '' then
+    if not RepoInfo.FindTag(PinnedTag, CandidateCommit) then
     begin
       HintText := '';
-      for I := 0 to High(RepoInfo.Refs) do
-        if RepoInfo.Refs[I].IsBranch and (RepoInfo.Refs[I].ShortName = PinnedTag) then
-        begin
-          HintText := Format(' ''%s'' is a branch, not a tag.', [PinnedTag]);
-          Break;
-        end;
+      if RepoInfo.FindBranch(PinnedTag, BranchCommit) then
+        HintText := Format(' ''%s'' is a branch, not a tag.', [PinnedTag]);
       raise ENikError.CreateFmt(
         'Repository ''%s'' has no tag ''%s'' (run ''nik pkg info %s'' to list tags).%s',
         [AReq.NormUrl, PinnedTag, AReq.NormUrl, HintText]);
@@ -789,15 +767,8 @@ begin
   if PinnedRef <> '' then
   begin
     // Compact @<ref> accepts either a branch or an exact tag, and rejects ambiguity if both exist.
-    BranchCommit := '';
-    TagCommit := '';
-    for I := 0 to High(RepoInfo.Refs) do
-    begin
-      if RepoInfo.Refs[I].IsBranch and (RepoInfo.Refs[I].ShortName = PinnedRef) then
-        BranchCommit := RepoInfo.Refs[I].CommitSha;
-      if RepoInfo.Refs[I].IsTag and (RepoInfo.Refs[I].ShortName = PinnedRef) then
-        TagCommit := RepoInfo.Refs[I].CommitSha;
-    end;
+    RepoInfo.FindBranch(PinnedRef, BranchCommit);
+    RepoInfo.FindTag(PinnedRef, TagCommit);
     if (BranchCommit <> '') and (TagCommit <> '') then
       raise ENikError.CreateFmt(
         'Ref ''%s'' in ''%s'' matches both a branch and a tag. Use the mapping form with ''branch: %s'' or ''tag: %s'' to disambiguate.',

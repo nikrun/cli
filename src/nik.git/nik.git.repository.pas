@@ -32,6 +32,10 @@ type
     procedure UpsertRef(const Sha, RefName: string; Peeled: Boolean);
     { Derives HeadCommit (via HEAD or DefaultBranch) once all refs are loaded. }
     procedure Finalize;
+    { The commit of the branch Name; False when the repository has no such branch. }
+    function FindBranch(const Name: string; out Commit: string): Boolean;
+    { The commit of the tag Name; False when the repository has no such tag. }
+    function FindTag(const Name: string; out Commit: string): Boolean;
   end;
 
   { Represents a single Git repository at NormRepoUrl. Inspects its advertised refs (Smart-HTTP first,
@@ -104,6 +108,34 @@ begin
   Refs[N].CommitSha := LowerCase(Sha);
   Refs[N].IsTag := TagFlag;
   Refs[N].IsBranch := BranchFlag;
+end;
+
+function TGitRepoInspection.FindBranch(const Name: string; out Commit: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Refs) do
+    if Refs[I].IsBranch and (Refs[I].ShortName = Name) then
+    begin
+      Commit := Refs[I].CommitSha;
+      Exit(True);
+    end;
+  Commit := '';
+  Result := False;
+end;
+
+function TGitRepoInspection.FindTag(const Name: string; out Commit: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Refs) do
+    if Refs[I].IsTag and (Refs[I].ShortName = Name) then
+    begin
+      Commit := Refs[I].CommitSha;
+      Exit(True);
+    end;
+  Commit := '';
+  Result := False;
 end;
 
 procedure TGitRepoInspection.Finalize;
