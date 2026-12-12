@@ -207,8 +207,16 @@ begin
     AConfig.Output := AOverlay.Output;
   end;
 
-  ApplyOptStr(AOverlay.Toolchain.HasFpcVersion, AOverlay.Toolchain.FpcVersion, AConfig.FpcSpec);
-  ApplyOptStr(AOverlay.Toolchain.HasTarget, AOverlay.Toolchain.Target, AConfig.TargetSpec);
+  if AOverlay.Toolchain.HasFpcVersion then
+  begin
+    AConfig.FpcSpec := AOverlay.Toolchain.FpcVersion;
+    AConfig.FpcSpecLine := AOverlay.Toolchain.FpcVersionLine;
+  end;
+  if AOverlay.Toolchain.HasTarget then
+  begin
+    AConfig.TargetSpec := AOverlay.Toolchain.Target;
+    AConfig.TargetSpecLine := AOverlay.Toolchain.TargetLine;
+  end;
 
   ApplyOptStr(AOverlay.Build.HasMode, AOverlay.Build.Mode, AConfig.Mode);
   ApplyOptBool(AOverlay.Build.HasLongStrings, AOverlay.Build.LongStrings, AConfig.LongStrings);

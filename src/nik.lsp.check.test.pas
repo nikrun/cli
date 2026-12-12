@@ -50,6 +50,7 @@ type
     procedure TestStoreKeepsFilesTheRunDidNotCompile;
     procedure TestStoreDropsChangedAndDeletedFiles;
     procedure TestDiagnosticTagsForFpcCodes;
+    procedure TestMissingSdkErrorPointsToToolchainFpcLine;
   end;
 
 implementation
@@ -854,6 +855,40 @@ begin
   AssertTrue('5023 -> unnecessary', Batches[Idx].Diagnostics[3].Tags = [ldtUnnecessary]);
   AssertTrue('6018 -> unnecessary', Batches[Idx].Diagnostics[4].Tags = [ldtUnnecessary]);
   AssertTrue('5000 -> no tags', Batches[Idx].Diagnostics[5].Tags = []);
+end;
+
+procedure TLspCheckTests.TestMissingSdkErrorPointsToToolchainFpcLine;
+var
+  Ctx: TNikWorkspaceContext;
+  Warning: string;
+begin
+  WriteProjectFile('nik.yaml',
+    '# comment' + LineEnding +                     // line 1 (0-based 0)
+    'schemaVersion: 1' + LineEnding +              // line 2 (0-based 1)
+    LineEnding +                                   // line 3 (0-based 2)
+    'program:' + LineEnding +                      // line 4 (0-based 3)
+    '  name: app' + LineEnding +                   // line 5 (0-based 4)
+    '  entry: src/main.pas' + LineEnding +         // line 6 (0-based 5)
+    '  toolchain:' + LineEnding +                  // line 7 (0-based 6)
+    '    fpc: 3.3.1' + LineEnding +                // line 8 (0-based 7)
+    '  profiles:' + LineEnding +                   // line 9 (0-based 8)
+    '    experimental:' + LineEnding +             // line 10 (0-based 9)
+    '      toolchain:' + LineEnding +              // line 11 (0-based 10)
+    '        fpc: 3.9.9' + LineEnding);            // line 12 (0-based 11)
+
+  AssertFalse('missing base SDK fails workspace resolution',
+    ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
+  AssertTrue('base missing SDK sets HasManifestError', Ctx.HasManifestError);
+  AssertEquals('base missing SDK points to fpc line (0-based)', 7, Ctx.ManifestErrorLine);
+  AssertTrue('clean message without path prefix: ' + Ctx.ManifestErrorMessage,
+    Pos('Installed Free Pascal SDK ''3.3.1'' not found', Ctx.ManifestErrorMessage) = 1);
+
+  AssertFalse('missing profile SDK fails workspace resolution',
+    ResolveLspWorkspace(FProj, '', 'experimental', Ctx, Warning));
+  AssertTrue('profile missing SDK sets HasManifestError', Ctx.HasManifestError);
+  AssertEquals('profile missing SDK points to profile fpc line (0-based)', 11, Ctx.ManifestErrorLine);
+  AssertTrue('clean profile message without path prefix: ' + Ctx.ManifestErrorMessage,
+    Pos('Installed Free Pascal SDK ''3.9.9'' not found', Ctx.ManifestErrorMessage) = 1);
 end;
 
 initialization

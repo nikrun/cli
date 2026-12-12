@@ -3620,7 +3620,7 @@ end.
             Assert-True ($sessNoAuto.Exited -and $sessNoAuto.ExitCode -eq 0) 'nik lsp starts and shuts down cleanly when required SDK is missing locally'
             Assert-True (-not (Test-Path (Join-Path $LspNoAutoHome 'sdks'))) 'nik lsp never downloads missing SDKs silently in the background'
             $noAutoYmlDiag = @($sessNoAuto.Frames | Where-Object { $_.PSObject.Properties['method'] -and $_.method -eq 'textDocument/publishDiagnostics' -and $_.params.uri -match 'nik\.yaml$' })[0]
-            Assert-True ($null -ne $noAutoYmlDiag -and $noAutoYmlDiag.params.diagnostics[0].message -match "Installed Free Pascal SDK '3\.2\.2' not found") 'nik lsp reports missing SDK diagnostic on nik.yaml instead of blocking on network download'
+            Assert-True ($null -ne $noAutoYmlDiag -and $noAutoYmlDiag.params.diagnostics[0].message -match "Installed Free Pascal SDK '3\.2\.2' not found" -and $noAutoYmlDiag.params.diagnostics[0].range.start.line -eq 4) 'nik lsp reports missing SDK diagnostic on toolchain.fpc line of nik.yaml instead of blocking on network download'
             $noAutoSymResp = @($sessNoAuto.Frames | Where-Object { $_.PSObject.Properties['id'] -and $_.id -eq 36 })[0]
             Assert-True ($null -ne $noAutoSymResp -and @($noAutoSymResp.result | Where-Object { $_.name -eq 'LocalHelperValue' }).Count -eq 1) 'nik lsp still provides local AST document symbols via CodeTools even without an installed SDK'
 

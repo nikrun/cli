@@ -657,14 +657,17 @@ procedure TLspSessionTests.TestMissingSdkIsShownOnTheOpenManifest;
 var
   I: Integer;
   Data: TJSONData;
-  Params: TJSONObject;
+  Params, DiagObj, RangeObj: TJSONObject;
   Found: Boolean;
+  StartLine, EndLine: Integer;
 begin
   RunSession([
     '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' + JsonString(ManifestUri) +
       ',"languageId":"yaml","version":1,"text":' + JsonString(ManifestText) + '}}}'
   ]);
   Found := False;
+  StartLine := -1;
+  EndLine := -1;
   for I := 0 to FFrames.Count - 1 do
   begin
     Data := GetJSON(FFrames[I]);
@@ -672,14 +675,24 @@ begin
       if TJSONObject(Data).Get('method', '') <> 'textDocument/publishDiagnostics' then
         Continue;
       Params := TJSONObject(Data).Objects['params'];
-      if (Params.Get('uri', '') = ManifestUri) and (Params.Arrays['diagnostics'].Count > 0) and
-         (Pos('3.3.1', Params.Arrays['diagnostics'].Objects[0].Get('message', '')) > 0) then
-        Found := True;
+      if (Params.Get('uri', '') = ManifestUri) and (Params.Arrays['diagnostics'].Count > 0) then
+      begin
+        DiagObj := Params.Arrays['diagnostics'].Objects[0];
+        if Pos('3.3.1', DiagObj.Get('message', '')) > 0 then
+        begin
+          Found := True;
+          RangeObj := DiagObj.Objects['range'];
+          StartLine := RangeObj.Objects['start'].Get('line', -1);
+          EndLine := RangeObj.Objects['end'].Get('line', -1);
+        end;
+      end;
     finally
       Data.Free;
     end;
   end;
   AssertTrue('the SDK FPC 3.3.1 is not installed: shown on nik.yaml although its text is valid', Found);
+  AssertEquals('missing SDK diagnostic starts on toolchain.fpc line (0-based)', 4, StartLine);
+  AssertEquals('missing SDK diagnostic ends on toolchain.fpc line (0-based)', 4, EndLine);
 end;
 
 const

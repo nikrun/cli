@@ -38,6 +38,7 @@ type
     procedure TestChecksNoneClearsEarlierChecks;
     procedure TestTargetSelectorAliasesApply;
     procedure TestEffectiveTargetSpecFollowsTestAndProfile;
+    procedure TestToolchainLinesFollowWinningOverlay;
   end;
 
 implementation
@@ -511,6 +512,52 @@ begin
   AssertEquals('native', ResolveEffectiveTargetSpec(M, 'debug', False));
   AssertEquals('x86_64-linux', ResolveEffectiveTargetSpec(M, 'debug', True));
   AssertEquals('aarch64-linux', ResolveEffectiveTargetSpec(M, 'cross', True));
+end;
+
+procedure TManifestResolveTests.TestToolchainLinesFollowWinningOverlay;
+var
+  M: TParsedManifest;
+  R: TResolvedManifest;
+begin
+  M := Parse(
+    'program:' + LineEnding +               // line 1
+    '  entry: src/main.pas' + LineEnding +  // line 2
+    '  toolchain:' + LineEnding +           // line 3
+    '    fpc: 3.2.2' + LineEnding +         // line 4
+    '    target: x86_64-linux' + LineEnding + // line 5
+    '  targets:' + LineEnding +             // line 6
+    '    linux:' + LineEnding +             // line 7
+    '      toolchain:' + LineEnding +       // line 8
+    '        fpc: 3.2.4' + LineEnding +     // line 9
+    '  profiles:' + LineEnding +            // line 10
+    '    custom:' + LineEnding +            // line 11
+    '      toolchain:' + LineEnding +       // line 12
+    '        fpc: 3.3.1' + LineEnding +     // line 13
+    '        target: aarch64-linux' + LineEnding + // line 14
+    '  test:' + LineEnding +                // line 15
+    '    toolchain:' + LineEnding +         // line 16
+    '      fpc: 3.2.3' + LineEnding +       // line 17
+    '      target: aarch64-win64' + LineEnding); // line 18
+
+  // Base toolchain
+  R := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64');
+  AssertEquals(4, R.FpcSpecLine);
+  AssertEquals(5, R.TargetSpecLine);
+
+  // Matching targets overlay overrides base fpc line, keeps base target line
+  R := ResolveManifestConfig(M, 'debug', 'x86_64', 'linux');
+  AssertEquals(9, R.FpcSpecLine);
+  AssertEquals(5, R.TargetSpecLine);
+
+  // Test overlay overrides base for test builds
+  R := ResolveManifestConfig(M, 'debug', 'x86_64', 'win64', True);
+  AssertEquals(17, R.FpcSpecLine);
+  AssertEquals(18, R.TargetSpecLine);
+
+  // Profile overlay overrides base, test, and targets
+  R := ResolveManifestConfig(M, 'custom', 'x86_64', 'linux', True);
+  AssertEquals(13, R.FpcSpecLine);
+  AssertEquals(14, R.TargetSpecLine);
 end;
 
 initialization

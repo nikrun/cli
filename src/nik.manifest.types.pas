@@ -34,8 +34,10 @@ type
   TToolchainOverlay = record
     HasFpcVersion: Boolean;
     FpcVersion: string;
+    FpcVersionLine: Integer;
     HasTarget: Boolean;
     Target: string;
+    TargetLine: Integer;
   end;
 
   TWarningsOverlay = record
@@ -282,7 +284,9 @@ type
     Output: string;
 
     FpcSpec: string;
+    FpcSpecLine: Integer;
     TargetSpec: string;
+    TargetSpecLine: Integer;
 
     Mode: string;
     LongStrings: Boolean;

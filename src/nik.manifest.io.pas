@@ -962,6 +962,7 @@ begin
     if Sub <> nil then
     begin
       AOverlay.Toolchain.HasFpcVersion := True;
+      AOverlay.Toolchain.FpcVersionLine := Sub.Line;
       AOverlay.Toolchain.FpcVersion := ExpectScalarString(Sub, AContextPrefix + '.toolchain.fpc', AManifestPath, False);
       if not IsExactFpcVersion(AOverlay.Toolchain.FpcVersion) then
         RaiseManifestError(AManifestPath, Sub.Line,
@@ -973,6 +974,7 @@ begin
     if Sub <> nil then
     begin
       AOverlay.Toolchain.HasTarget := True;
+      AOverlay.Toolchain.TargetLine := Sub.Line;
       AOverlay.Toolchain.Target := NormalizeToolchainTarget(
         ExpectScalarString(Sub, AContextPrefix + '.toolchain.target', AManifestPath, True),
         Sub.Line, AContextPrefix + '.toolchain.target', AManifestPath);

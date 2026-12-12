@@ -623,6 +623,21 @@ var
   DummyPack: TInstalledTargetPack;
   DummyArmSdk: TInstalledSdk;
   HasNativeArmWithCross, HasEmulatedX64, HasX64TargetPackLocal: Boolean;
+
+  function ResolveSdk(const FpcSpec, TargetSpec: string; FpcLine: Integer): TInstalledSdk;
+  begin
+    try
+      Result := ResolveProjectSdk(FpcSpec, TargetSpec, AOptions.AutoInstallSdk, AOptions.Offline,
+        AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+    except
+      on E: ENikError do
+        if FpcLine > 0 then
+          RaiseManifestError(AParsed.ManifestPath, FpcLine, E.Message)
+        else
+          raise;
+    end;
+  end;
+
 begin
   SdkAutoInstalled := False;
   TargetCpu := '';
@@ -658,16 +673,14 @@ begin
 
   if NormTarget = 'native' then
   begin
-    HostSdk := ResolveProjectSdk(Result.FpcSpec, 'native', AOptions.AutoInstallSdk, AOptions.Offline,
-      AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+    HostSdk := ResolveSdk(Result.FpcSpec, 'native', Result.FpcSpecLine);
     TargetCpu := HostSdk.Manifest.HostCpu;
     TargetOs := HostSdk.Manifest.HostOs;
     IsCrossBuild := False;
   end
   else if SameText(ReqTriplet, MachineTriplet) then
   begin
-    HostSdk := ResolveProjectSdk(Result.FpcSpec, ReqTriplet, AOptions.AutoInstallSdk, AOptions.Offline,
-      AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+    HostSdk := ResolveSdk(Result.FpcSpec, ReqTriplet, Result.FpcSpecLine);
     TargetCpu := HostSdk.Manifest.HostCpu;
     TargetOs := HostSdk.Manifest.HostOs;
     IsCrossBuild := False;
@@ -685,16 +698,14 @@ begin
 
     if HasNativeArmWithCross and ((AOptions.AutoInstallSdk and (not AOptions.Offline)) or HasX64TargetPackLocal) then
     begin
-      HostSdk := ResolveProjectSdk(Result.FpcSpec, 'aarch64-win64', AOptions.AutoInstallSdk, AOptions.Offline,
-        AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+      HostSdk := ResolveSdk(Result.FpcSpec, 'aarch64-win64', Result.FpcSpecLine);
       TargetCpu := 'x86_64';
       TargetOs := 'win64';
       IsCrossBuild := True;
     end
     else if HasEmulatedX64 then
     begin
-      HostSdk := ResolveProjectSdk(Result.FpcSpec, 'x86_64-win64', AOptions.AutoInstallSdk, AOptions.Offline,
-        AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+      HostSdk := ResolveSdk(Result.FpcSpec, 'x86_64-win64', Result.FpcSpecLine);
       TargetCpu := HostSdk.Manifest.HostCpu;
       TargetOs := HostSdk.Manifest.HostOs;
       IsCrossBuild := False;
@@ -702,16 +713,14 @@ begin
     else if AOptions.AutoInstallSdk and (not AOptions.Offline) and
             HasRemoteCrossSupportForArm64Win64X64(Result.FpcSpec) then
     begin
-      HostSdk := ResolveProjectSdk(Result.FpcSpec, 'aarch64-win64', AOptions.AutoInstallSdk, AOptions.Offline,
-        AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+      HostSdk := ResolveSdk(Result.FpcSpec, 'aarch64-win64', Result.FpcSpecLine);
       TargetCpu := 'x86_64';
       TargetOs := 'win64';
       IsCrossBuild := True;
     end
     else
     begin
-      HostSdk := ResolveProjectSdk(Result.FpcSpec, 'x86_64-win64', AOptions.AutoInstallSdk, AOptions.Offline,
-        AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+      HostSdk := ResolveSdk(Result.FpcSpec, 'x86_64-win64', Result.FpcSpecLine);
       TargetCpu := HostSdk.Manifest.HostCpu;
       TargetOs := HostSdk.Manifest.HostOs;
       IsCrossBuild := False;
@@ -720,10 +729,15 @@ begin
   else
   begin
     if ClassifyCrossBuild(MachineCpu, MachineOs, ReqCpu, ReqOs) = cbmUnsupported then
-      raise ENikError.Create(DescribeUnsupportedCrossBuild(MachineTriplet, ReqTriplet));
+    begin
+      if (Trim(AOptions.TargetOverride) = '') and (Result.TargetSpecLine > 0) then
+        RaiseManifestError(AParsed.ManifestPath, Result.TargetSpecLine,
+          DescribeUnsupportedCrossBuild(MachineTriplet, ReqTriplet))
+      else
+        raise ENikError.Create(DescribeUnsupportedCrossBuild(MachineTriplet, ReqTriplet));
+    end;
 
-    HostSdk := ResolveProjectSdk(Result.FpcSpec, MachineTriplet, AOptions.AutoInstallSdk, AOptions.Offline,
-      AOptions.QuietSdkInstall, AOptions.Locked, APins, SdkAutoInstalled);
+    HostSdk := ResolveSdk(Result.FpcSpec, MachineTriplet, Result.FpcSpecLine);
     TargetCpu := ReqCpu;
     TargetOs := ReqOs;
     IsCrossBuild := True;
