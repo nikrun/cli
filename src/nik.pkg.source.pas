@@ -179,7 +179,7 @@ function DependencySourceOf(Kind: TDependencySourceKind): TDependencySourceClass
 implementation
 
 uses
-  nik.types, nik.paths, nik.pkg.fetch;
+  nik.types, nik.paths, nik.fetch.cache, nik.fetch.archive;
 
 const
   Sources: array[TDependencySourceKind] of TDependencySourceClass =
@@ -352,6 +352,7 @@ var
   HasLock: Boolean;
   Node: TPackageNode;
   MissingPkg: TResolvedPackage;
+  Fetcher: TLocalArchiveSourceFetcher;
 begin
   ArchivePath := ResolveRelativePath(Edge.OwnerDir, Edge.Dep.Path);
   CheckConfined(Edge, ArchivePath);
@@ -384,8 +385,13 @@ begin
     Exit;
   end;
 
-  EnsureArchivePackageCached(ArchivePath, True, ExpectedSha, ActualSha, CacheDir,
+  Fetcher := TLocalArchiveSourceFetcher.Create(ArchivePath, nil,
     Graph.Options.Quiet or Graph.Options.SoftMissingForLsp);
+  try
+    Fetcher.EnsureCached(ExpectedSha, ActualSha, CacheDir);
+  finally
+    Fetcher.Free;
+  end;
   if Graph.Options.Locked and HasLock and (not SameText(ActualSha, Locked.Sha256)) then
     raise ENikError.CreateFmt('Local archive ''%s'' changed on disk (nik.lock expects %s, found %s).',
       [Edge.Dep.Path, Locked.Sha256, ActualSha]);
@@ -453,6 +459,7 @@ var
   HasLock: Boolean;
   Node: TPackageNode;
   MissingPkg: TResolvedPackage;
+  Fetcher: TRemoteArchiveSourceFetcher;
 begin
   Options := Graph.Options;
   HasLock := Graph.FindLockedArchive(PkgId, Locked);
@@ -475,7 +482,7 @@ begin
 
   if Options.Offline then
   begin
-    if (ExpectedSha <> '') and FindCachedArchiveDir(ExpectedSha, CacheDir) then
+    if (ExpectedSha <> '') and DefaultSourceCache.FindArchive(ExpectedSha, CacheDir) then
       ActualSha := LowerCase(ExpectedSha)
     else if Options.SoftMissingForLsp then
     begin
@@ -500,13 +507,25 @@ begin
         [Edge.Dep.Name, PkgId]);
   end
   else if ExpectedSha <> '' then
-    EnsureArchivePackageCached(Edge.Dep.Url, False, ExpectedSha, ActualSha, CacheDir,
-      Options.Quiet or Options.SoftMissingForLsp)
+  begin
+    Fetcher := TRemoteArchiveSourceFetcher.Create(Edge.Dep.Url, nil,
+      Options.Quiet or Options.SoftMissingForLsp);
+    try
+      Fetcher.EnsureCached(ExpectedSha, ActualSha, CacheDir);
+    finally
+      Fetcher.Free;
+    end;
+  end
   else if not Graph.FindDownloadedArchive(Edge.Dep.Url, ActualSha, CacheDir) then
   begin
     // Download once per command, even when several targets or rounds need the archive.
-    EnsureArchivePackageCached(Edge.Dep.Url, False, '', ActualSha, CacheDir,
+    Fetcher := TRemoteArchiveSourceFetcher.Create(Edge.Dep.Url, nil,
       Options.Quiet or Options.SoftMissingForLsp);
+    try
+      Fetcher.EnsureCached('', ActualSha, CacheDir);
+    finally
+      Fetcher.Free;
+    end;
     Graph.RememberDownloadedArchive(Edge.Dep.Url, ActualSha, CacheDir);
   end;
 

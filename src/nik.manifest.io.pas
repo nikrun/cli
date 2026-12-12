@@ -17,7 +17,7 @@ function ParseTemplateText(const AText, ATemplatePath: string): TParsedTemplate;
 implementation
 
 uses
-  nik.types, nik.paths, nik.fs, nik.yaml, nik.platform, nik.sdk.config, nik.pkg.semver, nik.pkg.spec,
+  nik.types, nik.paths, nik.fs, nik.yaml, nik.platform, nik.sdk.config, nik.semver, nik.pkg.spec,
   nik.manifest.schema, nik.manifest.kind, nik.fpc.catalog;
 
 type
@@ -895,7 +895,7 @@ begin
       Format('Invalid ''%s.name'' ''%s'': use a plain name without path separators, ''..'', '':'' or wildcard characters.',
         [AContextPrefix, AOverlay.Name]));
   ReadOptStr(AMap, 'version', AContextPrefix, AManifestPath, False, AOverlay.HasVersion, AOverlay.Version);
-  if AOverlay.HasVersion and (not TryParseSemVer(AOverlay.Version, ParsedVersion, False)) then
+  if AOverlay.HasVersion and (not TSemVer.TryParse(AOverlay.Version, ParsedVersion, False)) then
     RaiseManifestError(AManifestPath, AMap.Find('version').Line,
       Format('Invalid ''%s.version'' ''%s'' (expected a SemVer version MAJOR.MINOR.PATCH such as ''1.0.0'', optionally with a pre-release or build suffix such as ''1.0.0-beta.1'').',
         [AContextPrefix, AOverlay.Version]));

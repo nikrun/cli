@@ -45,7 +45,7 @@ procedure ParseMappedDependencySpec(const Fields: TDependencyFields; const Name,
 implementation
 
 uses
-  SysUtils, nik.archive, nik.pkg.types, nik.pkg.semver;
+  SysUtils, nik.archive, nik.pkg.types, nik.semver, nik.git;
 
 function FindUrlPathAtSeparator(const ARawUrl: string): Integer;
 var
@@ -116,7 +116,7 @@ begin
 
       if IsHexCommitSpecifier(SpecPart) then
         ASpec.Rev := NormalizeHexCommit(SpecPart)
-      else if TryParseSemVerConstraint(SpecPart, DummyConstraint, ErrMsg) then
+      else if TSemVerConstraint.TryParse(SpecPart, DummyConstraint, ErrMsg) then
         ASpec.VersionSpec := SpecPart
       else if IsValidBranchName(SpecPart) then
         ASpec.Ref := SpecPart
@@ -176,7 +176,7 @@ begin
 
   if Fields.Version.Value <> '' then
   begin
-    if not TryParseSemVerConstraint(Fields.Version.Value, DummyConstraint, ErrMsg) then
+    if not TSemVerConstraint.TryParse(Fields.Version.Value, DummyConstraint, ErrMsg) then
       RaiseManifestError(ManifestPath, Fields.Version.Line, ErrMsg);
     Spec.VersionSpec := Trim(Fields.Version.Value);
   end;

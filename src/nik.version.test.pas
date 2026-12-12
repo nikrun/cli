@@ -18,13 +18,13 @@ type
 implementation
 
 uses
-  nik.pkg.semver, nik.version;
+  nik.semver, nik.version;
 
 procedure TVersionTests.TestVersionIsSemVer;
 var
   Ver: TSemVer;
 begin
-  AssertTrue('NIK_VERSION "' + NIK_VERSION + '" is a SemVer version', TryParseSemVer(NIK_VERSION, Ver, True));
+  AssertTrue('NIK_VERSION "' + NIK_VERSION + '" is a SemVer version', TSemVer.TryParse(NIK_VERSION, Ver, True));
 end;
 
 initialization

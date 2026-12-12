@@ -78,7 +78,7 @@ implementation
 
 uses
   Classes, StrUtils, DateUtils, fpjson, jsonparser,
-  nik.paths, nik.fs, nik.log, nik.sha256, nik.pkg.types, nik.pkg.fetch,
+  nik.paths, nik.fs, nik.log, nik.sha256, nik.pkg.types, nik.git.repository, nik.fetch.cache, nik.fetch.git,
   nik.sdk.manager, nik.source.url;
 
 function IsPascalSourceExt(const AExt: string): Boolean;
@@ -422,6 +422,7 @@ var
   Found: Boolean;
   FullPath, Manifest, RepoName, What: string;
   IsFile: Boolean;
+  Fetcher: TGitSourceFetcher;
 begin
   if not TryParseSourceUrl(ASource, Parts, Err) then
     raise ENikError.Create(Err);
@@ -439,53 +440,58 @@ begin
     if not IsHexCommitLike(Ref) then
       raise ENikError.CreateFmt('Cannot resolve ''%s'' offline: only a cached commit id can be used with --offline.', [ASource]);
     Commit := Ref;
-    if not FindCachedGitPackageDir(Parts.RepoUrl, Commit, Commit40, CacheDir, Integrity) then
+    if not DefaultSourceCache.FindGitCommit(Parts.RepoUrl, Commit, Commit40, CacheDir, Integrity) then
       raise ENikError.CreateFmt('%s @ %s is not in the local package cache (offline mode).', [Parts.RepoUrl, Commit]);
   end
   else
   begin
-    Insp := InspectGitRepository(Parts.RepoUrl);
-    SetLength(Names, Length(Insp.Refs));
-    for I := 0 to High(Insp.Refs) do
-      Names[I] := Insp.Refs[I].ShortName;
-
-    if Parts.RefAndPath <> '' then
-    begin
-      if not TrySplitRefAndPath(Parts.RefAndPath, Names, not Parts.IsTree, Ref, SubPath) then
-        raise ENikError.CreateFmt('Cannot find a branch, tag or commit at the start of ''%s'' in %s.',
-          [Parts.RefAndPath, Parts.RepoUrl]);
-    end
-    else
-      Ref := Parts.ExplicitRef;
-
-    if Ref = '' then
-      Commit := Insp.HeadCommit
-    else
-    begin
-      Found := False;
+    Fetcher := TGitSourceFetcher.Create(Parts.RepoUrl);
+    try
+      Insp := Fetcher.Inspect;
+      SetLength(Names, Length(Insp.Refs));
       for I := 0 to High(Insp.Refs) do
-        if Insp.Refs[I].ShortName = Ref then
-        begin
-          Commit := Insp.Refs[I].CommitSha;
-          Found := True;
-          Break;
-        end;
-      if (not Found) and IsHexCommitLike(Ref) then
-        Commit := Ref
-      else if not Found then
-        raise ENikError.CreateFmt('Reference ''%s'' not found in %s.', [Ref, Parts.RepoUrl]);
+        Names[I] := Insp.Refs[I].ShortName;
+
+      if Parts.RefAndPath <> '' then
+      begin
+        if not TrySplitRefAndPath(Parts.RefAndPath, Names, not Parts.IsTree, Ref, SubPath) then
+          raise ENikError.CreateFmt('Cannot find a branch, tag or commit at the start of ''%s'' in %s.',
+            [Parts.RefAndPath, Parts.RepoUrl]);
+      end
+      else
+        Ref := Parts.ExplicitRef;
+
+      if Ref = '' then
+        Commit := Insp.HeadCommit
+      else
+      begin
+        Found := False;
+        for I := 0 to High(Insp.Refs) do
+          if Insp.Refs[I].ShortName = Ref then
+          begin
+            Commit := Insp.Refs[I].CommitSha;
+            Found := True;
+            Break;
+          end;
+        if (not Found) and IsHexCommitLike(Ref) then
+          Commit := Ref
+        else if not Found then
+          raise ENikError.CreateFmt('Reference ''%s'' not found in %s.', [Ref, Parts.RepoUrl]);
+      end;
+
+      if (SubPath <> '') and (not IsSafeRelativePath(NormalizeForwardSlashes(SubPath))) then
+        raise ENikError.CreateFmt('Unsafe path ''%s'' in source URL.', [SubPath]);
+
+      if not AOpts.Quiet then
+        LogInfo(Format('Fetching %s @ %s...', [Parts.RepoUrl, Copy(Commit, 1, 12)]));
+      Fetcher.EnsureCached(Commit, '', Commit40, CacheDir, Integrity);
+    finally
+      Fetcher.Free;
     end;
   end;
 
-  if (SubPath <> '') and (not IsSafeRelativePath(NormalizeForwardSlashes(SubPath))) then
+  if AOpts.Offline and (SubPath <> '') and (not IsSafeRelativePath(NormalizeForwardSlashes(SubPath))) then
     raise ENikError.CreateFmt('Unsafe path ''%s'' in source URL.', [SubPath]);
-
-  if not AOpts.Offline then
-  begin
-    if not AOpts.Quiet then
-      LogInfo(Format('Fetching %s @ %s...', [Parts.RepoUrl, Copy(Commit, 1, 12)]));
-    EnsureGitPackageCached(Parts.RepoUrl, Commit, '', Commit40, CacheDir, Integrity);
-  end;
 
   // Work copy: the package cache stays immutable, builds write .nik/ (cache and binaries) elsewhere.
   KeyDir := JoinPath(RunCacheRoot, 'url-' + Copy(Sha256StringHex(Parts.RepoUrl), 1, 10) + '-' + Copy(Commit40, 1, 12));

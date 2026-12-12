@@ -7,6 +7,10 @@ interface
 uses
   SysUtils, Classes;
 
+type
+  { Unpacks Archive into Dest, as ExtractPackageArchive does. }
+  TArchiveExtractor = procedure(const Archive, Dest: string; StripSingleRoot: Boolean);
+
 function IsSupportedArchivePath(const APathOrUrl: string): Boolean;
 function GetSupportedArchiveExt(const APathOrUrl: string): string;
 procedure ExtractZipArchive(const AZipPath, ADestDir: string);

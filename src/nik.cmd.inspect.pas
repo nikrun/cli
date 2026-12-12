@@ -760,9 +760,9 @@ begin
     '```'#10 +
     'nik inspect unit SysUtils --json'#10 +
     'nik inspect unit fpjson --no-source --outline --json'#10 +
-    'nik inspect unit nik.pkg.semver --no-source'#10 +
+    'nik inspect unit nik.semver --no-source'#10 +
     '```';
-  AddArgument('unit', 'Pascal unit name (e.g. SysUtils, fpjson, nik.pkg.semver)', True, False);
+  AddArgument('unit', 'Pascal unit name (e.g. SysUtils, fpjson, nik.semver)', True, False);
   AddFlag(BoolFlag('outline', #0, 'Include parsed interface symbols in the output'));
   AddFlag(BoolFlag('no-source', #0, 'Omit the interface source code and return metadata only'));
   Flag := StringFlag('profile', 'p', 'name', 'Resolve nik.yaml with the named profile');

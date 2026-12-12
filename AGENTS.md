@@ -47,7 +47,7 @@ Run commands from the repository root (`pwsh` / Windows PowerShell). The CLI is 
 # Run the `nik` unit tests (fpcunit `*.test.pas` units next to the code, heaptrc leak check)
 .\.nik\bin\nik test
 .\.nik\bin\nik test --list --json
-.\.nik\bin\nik test nik.pkg.semver.test
+.\.nik\bin\nik test nik.semver.test
 
 # Build and test with the oldest supported compiler, Free Pascal 3.2.2 (x86_64 or Linux/macOS hosts)
 nik build --profile fpc322 --build-version (Get-Content version.txt)

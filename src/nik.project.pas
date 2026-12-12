@@ -148,7 +148,7 @@ implementation
 uses
   nik.host, nik.paths, nik.log, nik.sdk.config, nik.sdk.manager, nik.target.manager,
   nik.crosstools.manager, nik.sysroot.manager, nik.cross,
-  nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler, nik.pkg.semver, nik.pkg.lock, nik.pkg.resolve, nik.gen;
+  nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler, nik.git, nik.pkg.lock, nik.pkg.resolve, nik.gen;
 
 function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
 begin

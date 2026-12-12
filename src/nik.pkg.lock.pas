@@ -5,11 +5,11 @@ unit nik.pkg.lock;
 interface
 
 uses
-  SysUtils, Classes, nik.types, nik.pkg.types;
+  SysUtils, Classes, nik.types, nik.pkg.types, nik.fetch.cache;
 
 const
   NIK_LOCK_FILENAME = 'nik.lock';
-  NIK_PKG_MARKER    = '.nik-pkg.json';
+  NIK_PKG_MARKER    = SOURCE_CACHE_MARKER;
 
 type
   { One file of a package tree. A symbolic link counts like Git stores it: as a file whose content is
@@ -42,7 +42,7 @@ implementation
 
 uses
   {$IFDEF WINDOWS}Windows,{$ELSE}BaseUnix,{$ENDIF}
-  nik.paths, nik.fs, nik.sha256, nik.yaml, nik.pkg.semver, nik.sdk.config;
+  nik.paths, nik.fs, nik.sha256, nik.yaml, nik.git, nik.sdk.config;
 
 function CompareAscii(const A, B: string): Integer;
 var

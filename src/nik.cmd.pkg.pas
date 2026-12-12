@@ -7,7 +7,7 @@ unit nik.cmd.pkg;
 interface
 
 uses
-  fpjson, Pascaline.Cli.Command, nik.types, nik.cmd, nik.manifest.types, nik.pkg.types;
+  fpjson, Pascaline.Cli.Command, nik.types, nik.cmd, nik.manifest.types, nik.pkg.types, nik.git.repository;
 
 type
   { What 'nik pkg fetch', 'update' and 'list' report: the resolved packages. }
@@ -131,7 +131,7 @@ uses
   Pascaline.Style.Table, Pascaline.Style.Layout,
   nik.platform, nik.paths, nik.term, nik.cli, nik.cross, nik.stream,
   nik.manifest.io, nik.manifest.resolve,
-  nik.pkg.semver, nik.pkg.lock, nik.pkg.fetch, nik.pkg.resolve, nik.pkg.source;
+  nik.semver, nik.pkg.lock, nik.pkg.resolve, nik.pkg.source;
 
 type
   TPkgFetchTextReporter = class(TPkgReporter)
@@ -592,12 +592,36 @@ end;
 
 { TPkgInfoTextReporter }
 
+function TryFindLatestStableSemVer(const Info: TGitRepoInspection; out LatestVer: TSemVer;
+  out LatestCommit: string): Boolean;
+var
+  I: Integer;
+  CandidateVer: TSemVer;
+begin
+  Result := False;
+  LatestVer := Default(TSemVer);
+  LatestCommit := '';
+  for I := 0 to High(Info.Refs) do
+    if Info.Refs[I].IsTag and TSemVer.TryParse(Info.Refs[I].ShortName, CandidateVer, True) and
+       (not CandidateVer.IsPreRelease) then
+    begin
+      if (not Result) or (CandidateVer > LatestVer) then
+      begin
+        Result := True;
+        LatestVer := CandidateVer;
+        LatestCommit := Info.Refs[I].CommitSha;
+      end;
+    end;
+end;
+
 procedure TPkgInfoTextReporter.Inspected(const Info: TGitRepoInspection;
   const TagIndices, OtherTagIndices: array of Integer; const SuggestedYaml: string);
 var
   I, Limit: Integer;
   Details, Tags, OtherTags: ITable;
   Stack: IStack;
+  LatestVer, TagVer: TSemVer;
+  LatestCommit: string;
 begin
   Stack := NewStack(1);
 
@@ -611,9 +635,9 @@ begin
     Details.AddRow(['Branch', Info.DefaultBranch]);
   if Info.HeadCommit <> '' then
     Details.AddRow(['HEAD', Info.HeadCommit]);
-  if Info.HasLatestSemVer then
-    Details.AddRow(['Latest', FormatSemVer(Info.LatestSemVer) + ' (' +
-      Copy(Info.LatestSemVerCommit, 1, 8) + ')']);
+  if TryFindLatestStableSemVer(Info, LatestVer, LatestCommit) then
+    Details.AddRow(['Latest', LatestVer.ToString + ' (' +
+      Copy(LatestCommit, 1, 8) + ')']);
   Stack.Add(Details);
 
   if Length(TagIndices) > 0 then
@@ -630,8 +654,11 @@ begin
     Tags.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
     Tags.SetColumnStyle(2, ThemeStyle(CurrentTheme, trMuted));
     for I := 0 to Limit - 1 do
-      Tags.AddRow([FormatSemVer(Info.Refs[TagIndices[I]].SemVer),
+    begin
+      TSemVer.TryParse(Info.Refs[TagIndices[I]].ShortName, TagVer, True);
+      Tags.AddRow([TagVer.ToString,
         Copy(Info.Refs[TagIndices[I]].CommitSha, 1, 12), Info.Refs[TagIndices[I]].ShortName]);
+    end;
     Stack.Add(Tags);
     if Length(TagIndices) > Limit then
       Stack.Add(NewStyledText(Format('... (%d more tags)', [Length(TagIndices) - Limit]),
@@ -685,6 +712,8 @@ var
   I: Integer;
   Root, TagObj, BranchObj: TJSONObject;
   TagsArr, OtherTagsArr, BranchesArr: TJSONArray;
+  LatestVer, TagVer: TSemVer;
+  LatestCommit: string;
 begin
   Root := TJSONObject.Create;
   try
@@ -698,8 +727,8 @@ begin
       Root.Add('headCommit', Info.HeadCommit)
     else
       Root.Add('headCommit', TJSONNull.Create);
-    if Info.HasLatestSemVer then
-      Root.Add('latestVersion', FormatSemVer(Info.LatestSemVer))
+    if TryFindLatestStableSemVer(Info, LatestVer, LatestCommit) then
+      Root.Add('latestVersion', LatestVer.ToString)
     else
       Root.Add('latestVersion', TJSONNull.Create);
     if SuggestedYaml <> '' then
@@ -710,9 +739,10 @@ begin
     TagsArr := TJSONArray.Create;
     for I := 0 to High(TagIndices) do
     begin
+      TSemVer.TryParse(Info.Refs[TagIndices[I]].ShortName, TagVer, True);
       TagObj := TJSONObject.Create;
       TagObj.Add('tag', Info.Refs[TagIndices[I]].ShortName);
-      TagObj.Add('version', FormatSemVer(Info.Refs[TagIndices[I]].SemVer));
+      TagObj.Add('version', TagVer.ToString);
       TagObj.Add('rev', Info.Refs[TagIndices[I]].CommitSha);
       TagsArr.Add(TagObj);
     end;
@@ -765,20 +795,27 @@ end;
 function TPkgInfoCommand.Execute(Context: TCommandContext): Integer;
 var
   I, J, TmpIdx: Integer;
-  NormUrl, ErrMsg, SuggestedName, SuggestedYaml: string;
+  NormUrl, ErrMsg, SuggestedName, SuggestedYaml, LatestCommit: string;
   Info: TGitRepoInspection;
+  Repo: TGitRepository;
   TagIndices, OtherTagIndices: array of Integer;
+  TagVer, VerI, VerJ, LatestVer: TSemVer;
 begin
   if not NormalizeRemoteUrlBase(Trim(Context.Args[0]), True, NormUrl, ErrMsg) then
     raise ENikError.Create(ErrMsg);
-  Info := InspectGitRepository(NormUrl);
+  Repo := TGitRepository.Create(NormUrl);
+  try
+    Info := Repo.Inspect;
+  finally
+    Repo.Free;
+  end;
 
   TagIndices := nil;
   OtherTagIndices := nil;
   for I := 0 to High(Info.Refs) do
     if Info.Refs[I].IsTag then
     begin
-      if Info.Refs[I].HasSemVer then
+      if TSemVer.TryParse(Info.Refs[I].ShortName, TagVer, True) then
       begin
         SetLength(TagIndices, Length(TagIndices) + 1);
         TagIndices[High(TagIndices)] := I;
@@ -793,7 +830,9 @@ begin
   // Sort SemVer tags descending (newest first)
   for I := 0 to High(TagIndices) - 1 do
     for J := I + 1 to High(TagIndices) do
-      if CompareSemVer(Info.Refs[TagIndices[J]].SemVer, Info.Refs[TagIndices[I]].SemVer) > 0 then
+      if TSemVer.TryParse(Info.Refs[TagIndices[J]].ShortName, VerJ, True) and
+         TSemVer.TryParse(Info.Refs[TagIndices[I]].ShortName, VerI, True) and
+         (VerJ > VerI) then
       begin
         TmpIdx := TagIndices[I];
         TagIndices[I] := TagIndices[J];
@@ -811,8 +850,8 @@ begin
       end;
 
   SuggestedName := DeriveSuggestedPkgName(Info.NormalizedUrl, '');
-  if Info.HasLatestSemVer then
-    SuggestedYaml := Format('%s: %s@^%s', [SuggestedName, Info.NormalizedUrl, FormatSemVer(Info.LatestSemVer)])
+  if TryFindLatestStableSemVer(Info, LatestVer, LatestCommit) then
+    SuggestedYaml := Format('%s: %s@^%s', [SuggestedName, Info.NormalizedUrl, LatestVer.ToString])
   else if Info.HeadCommit <> '' then
     SuggestedYaml := Format('%s: %s@%s', [SuggestedName, Info.NormalizedUrl, Copy(Info.HeadCommit, 1, 8)])
   else

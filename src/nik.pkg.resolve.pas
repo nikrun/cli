@@ -23,7 +23,7 @@ implementation
 uses
   nik.paths, nik.fs, nik.archive, nik.log,
   nik.manifest.io, nik.manifest.resolve,
-  nik.pkg.semver, nik.pkg.lock, nik.pkg.fetch, nik.pkg.source;
+  nik.semver, nik.pkg.lock, nik.git.repository, nik.fetch.cache, nik.fetch.git, nik.pkg.source;
 
 type
   TConstraintOrigin = record
@@ -285,12 +285,18 @@ end;
 function TResolveSession.Inspect(const NormUrl: string): TGitRepoInspection;
 var
   I, N: Integer;
+  Fetcher: TGitSourceFetcher;
 begin
   for I := 0 to High(FInspections) do
     if FInspections[I].NormUrl = NormUrl then
       Exit(FInspections[I].Info);
 
-  Result := InspectGitRepository(NormUrl, FQuiet);
+  Fetcher := TGitSourceFetcher.Create(NormUrl, nil, FQuiet);
+  try
+    Result := Fetcher.Inspect;
+  finally
+    Fetcher.Free;
+  end;
   N := Length(FInspections);
   SetLength(FInspections, N + 1);
   FInspections[N].NormUrl := NormUrl;
@@ -375,7 +381,7 @@ begin
     AReq.Origins[N].Ref := ADep.Ref
   else
   begin
-    if not TryParseSemVerConstraint(ADep.VersionSpec, ParsedCon, ErrMsg) then
+    if not TSemVerConstraint.TryParse(ADep.VersionSpec, ParsedCon, ErrMsg) then
       raise ENikError.CreateFmt('Invalid version constraint ''%s'' for ''%s'': %s',
         [ADep.VersionSpec, AReq.PkgId, ErrMsg]);
     AReq.Origins[N].HasSemVer := True;
@@ -416,7 +422,7 @@ var
   ParsedVer: TSemVer;
   HasVer, HasBranchOrRef, HasTagOrRef: Boolean;
 begin
-  HasVer := (AVerStr <> '') and TryParseSemVer(AVerStr, ParsedVer, True);
+  HasVer := (AVerStr <> '') and TSemVer.TryParse(AVerStr, ParsedVer, True);
   HasBranchOrRef := False;
   HasTagOrRef := False;
   for I := 0 to High(AReq.Origins) do
@@ -455,7 +461,7 @@ begin
     end
     else if AReq.Origins[I].HasSemVer then
     begin
-      if (not HasVer) or (not SemVerSatisfiesConstraint(ParsedVer, AReq.Origins[I].Constraint)) then
+      if (not HasVer) or (not AReq.Origins[I].Constraint.Matches(ParsedVer)) then
         Exit(False);
     end;
   end;
@@ -513,8 +519,8 @@ begin
        (not SelectionSatisfiesAllOrigins(AReq, ALock[I].Version, ALock[I].Branch, ALock[I].Tag, ALock[I].Rev)) then
       Continue;
     if Result and
-       not (TryParseSemVer(ALock[I].Version, NewVer, True) and TryParseSemVer(AEntry.Version, BestVer, True) and
-            (CompareSemVer(NewVer, BestVer) > 0)) then
+       not (TSemVer.TryParse(ALock[I].Version, NewVer, True) and TSemVer.TryParse(AEntry.Version, BestVer, True) and
+            (NewVer > BestVer)) then
       Continue;
     AEntry := ALock[I];
     Result := True;
@@ -526,12 +532,18 @@ procedure CacheResolvedGitCommit(Session: TResolveSession; var Req: TAccumulated
 var
   SameRevEntry: TLockedPackage;
   ExpectedIntegrity: string;
+  Fetcher: TGitSourceFetcher;
 begin
   ExpectedIntegrity := '';
   if FindLockedGitRev(Session.LockView, Req.PkgId, CommitSpec, SameRevEntry) then
     ExpectedIntegrity := SameRevEntry.Integrity;
-  EnsureGitPackageCached(Req.NormUrl, CommitSpec, ExpectedIntegrity,
-    Req.ChosenRev40, Req.ChosenCacheDir, Req.ChosenIntegrity, Session.Quiet);
+  Fetcher := TGitSourceFetcher.Create(Req.NormUrl, nil, Session.Quiet);
+  try
+    Fetcher.EnsureCached(CommitSpec, ExpectedIntegrity,
+      Req.ChosenRev40, Req.ChosenCacheDir, Req.ChosenIntegrity);
+  finally
+    Fetcher.Free;
+  end;
   Req.ChosenVersion := ChosenVersion;
   Req.ChosenBranch := ChosenBranch;
   Req.ChosenTag := ChosenTag;
@@ -551,8 +563,9 @@ var
   HasLock, Updating: Boolean;
   RepoInfo: TGitRepoInspection;
   TagVers: TSemVerArray;
-  ChosenVer: TSemVer;
+  ChosenVer, TagVer: TSemVer;
   FoundCommit: Boolean;
+  Fetcher: TGitSourceFetcher;
 begin
   Result := False;
   PinnedPrefix := '';
@@ -653,7 +666,7 @@ begin
   begin
     if AOptions.Offline then
     begin
-      if FindCachedGitPackageDir(AReq.NormUrl, LockedEntry.Rev,
+      if DefaultSourceCache.FindGitCommit(AReq.NormUrl, LockedEntry.Rev,
            AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity) then
       begin
         if AOptions.VerifyCachedTrees then
@@ -683,8 +696,13 @@ begin
         [AReq.DisplayName, AReq.PkgId]);
     end;
 
-    EnsureGitPackageCached(AReq.NormUrl, LockedEntry.Rev, LockedEntry.Integrity,
-      AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity, Session.Quiet, AOptions.VerifyCachedTrees);
+    Fetcher := TGitSourceFetcher.Create(AReq.NormUrl, nil, Session.Quiet);
+    try
+      Fetcher.EnsureCached(LockedEntry.Rev, LockedEntry.Integrity,
+        AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity, AOptions.VerifyCachedTrees);
+    finally
+      Fetcher.Free;
+    end;
     AReq.ChosenVersion := LockedEntry.Version;
     AReq.ChosenBranch := LockedEntry.Branch;
     AReq.ChosenTag := LockedEntry.Tag;
@@ -702,7 +720,7 @@ begin
   if AOptions.Offline then
   begin
     if (PinnedPrefix <> '') and
-       FindCachedGitPackageDir(AReq.NormUrl, PinnedPrefix,
+       DefaultSourceCache.FindGitCommit(AReq.NormUrl, PinnedPrefix,
          AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity) then
     begin
       AReq.ChosenVersion := '';
@@ -824,10 +842,10 @@ begin
 
   TagVers := nil;
   for I := 0 to High(RepoInfo.Refs) do
-    if RepoInfo.Refs[I].IsTag and RepoInfo.Refs[I].HasSemVer then
+    if RepoInfo.Refs[I].IsTag and TSemVer.TryParse(RepoInfo.Refs[I].ShortName, TagVer, True) then
     begin
       SetLength(TagVers, Length(TagVers) + 1);
-      TagVers[High(TagVers)] := RepoInfo.Refs[I].SemVer;
+      TagVers[High(TagVers)] := TagVer;
     end;
 
   if Length(TagVers) = 0 then
@@ -843,14 +861,14 @@ begin
   // On 'nik pkg update' pick latest matching tag; on normal MVS resolution pick minimal version satisfying all constraints
   if Updating then
   begin
-    if not SelectLatestMatchingVersion(TagVers, Constraints, ChosenVer) then
+    if not TSemVerConstraint.SelectLatest(TagVers, Constraints, ChosenVer) then
       raise ENikError.CreateFmt(
         'No SemVer tag in ''%s'' satisfies constraints: %s',
         [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
   end
   else
   begin
-    if not SelectMinimalMatchingVersion(TagVers, Constraints, ChosenVer) then
+    if not TSemVerConstraint.SelectMinimal(TagVers, Constraints, ChosenVer) then
       raise ENikError.CreateFmt(
         'No SemVer tag in ''%s'' satisfies constraints: %s',
         [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
@@ -859,8 +877,8 @@ begin
   CandidateCommit := '';
   FoundCommit := False;
   for I := 0 to High(RepoInfo.Refs) do
-    if RepoInfo.Refs[I].IsTag and RepoInfo.Refs[I].HasSemVer and
-       (CompareSemVer(RepoInfo.Refs[I].SemVer, ChosenVer) = 0) then
+    if RepoInfo.Refs[I].IsTag and TSemVer.TryParse(RepoInfo.Refs[I].ShortName, TagVer, True) and
+       (TagVer = ChosenVer) then
     begin
       if not FoundCommit then
       begin
@@ -872,7 +890,7 @@ begin
       else if not SameText(RepoInfo.Refs[I].CommitSha, CandidateCommit) then
         Session.WarnOnce(Format('''%s'': the tags ''%s'' and ''%s'' both name version %s but are on different ' +
           'commits; nik uses ''%s'' (%s). Pin one with ''tag:'' to choose.',
-          [AReq.DisplayName, CandidateTag, RepoInfo.Refs[I].ShortName, FormatSemVer(ChosenVer), CandidateTag,
+          [AReq.DisplayName, CandidateTag, RepoInfo.Refs[I].ShortName, ChosenVer.ToString, CandidateTag,
            Copy(CandidateCommit, 1, 8)]));
     end;
 
@@ -880,7 +898,7 @@ begin
     raise ENikError.CreateFmt('Internal error: failed to locate commit SHA for tag %s in %s.',
       [ChosenVer.RawTag, AReq.NormUrl]);
 
-  CacheResolvedGitCommit(Session, AReq, CandidateCommit, FormatSemVer(ChosenVer), '', '');
+  CacheResolvedGitCommit(Session, AReq, CandidateCommit, ChosenVer.ToString, '', '');
   Result := True;
 end;
 

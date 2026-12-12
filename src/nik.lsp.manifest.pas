@@ -26,7 +26,7 @@ implementation
 
 uses
   nik.types, nik.host, nik.platform, nik.paths, nik.fs, nik.archive,
-  nik.sdk.manifest, nik.sdk.config, nik.sdk.manager, nik.pkg.types, nik.pkg.lock, nik.pkg.fetch, nik.manifest.types,
+  nik.sdk.manifest, nik.sdk.config, nik.sdk.manager, nik.pkg.types, nik.pkg.lock, nik.fetch.cache, nik.manifest.types,
   nik.manifest.schema, nik.manifest.kind;
 
 type
@@ -1675,9 +1675,9 @@ begin
           begin
             CacheDir := '';
             if (Lock.Packages[I].Kind = lpkGit) and (Lock.Packages[I].Rev <> '') then
-              FindCachedGitPackageDir(Lock.Packages[I].Url, Lock.Packages[I].Rev, DummyCommit, CacheDir, DummyIntegrity)
+              DefaultSourceCache.FindGitCommit(Lock.Packages[I].Url, Lock.Packages[I].Rev, DummyCommit, CacheDir, DummyIntegrity)
             else if (Lock.Packages[I].Kind = lpkArchive) and (Lock.Packages[I].Sha256 <> '') then
-              FindCachedArchiveDir(Lock.Packages[I].Sha256, CacheDir);
+              DefaultSourceCache.FindArchive(Lock.Packages[I].Sha256, CacheDir);
 
             if CacheDir <> '' then
             begin

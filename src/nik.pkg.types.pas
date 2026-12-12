@@ -5,7 +5,7 @@ unit nik.pkg.types;
 interface
 
 uses
-  SysUtils, nik.types, nik.manifest.types, nik.pkg.semver;
+  SysUtils, nik.types, nik.manifest.types;
 
 type
   TLockedPackageKind = (lpkGit, lpkArchive);
@@ -31,27 +31,6 @@ type
     FilePath: string;
     Packages: TLockedPackageArray;
     Toolchain: TSdkPinArray;
-  end;
-
-  TGitRemoteRef = record
-    RefName: string;
-    ShortName: string;
-    CommitSha: string;
-    IsTag: Boolean;
-    IsBranch: Boolean;
-    HasSemVer: Boolean;
-    SemVer: TSemVer;
-  end;
-  TGitRemoteRefArray = array of TGitRemoteRef;
-
-  TGitRepoInspection = record
-    NormalizedUrl: string;
-    HeadCommit: string;
-    DefaultBranch: string;
-    Refs: TGitRemoteRefArray;
-    HasLatestSemVer: Boolean;
-    LatestSemVer: TSemVer;
-    LatestSemVerCommit: string;
   end;
 
   TResolvedPackage = record

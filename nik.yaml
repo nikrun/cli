@@ -15,6 +15,8 @@ program:
     mode: objfpc
     longStrings: true
     cOperators: true
+    modeSwitches:
+      - advancedRecords
     defines:
       - LCL
       - LCLnogui
@@ -22,6 +24,8 @@ program:
       - "-Si"
     unitPaths:
       - src
+      - src/nik.git
+      - src/nik.fetch
       - src/rpc-protocol
       - src/mcp-protocol
       - src/lsp-protocol

@@ -42,7 +42,7 @@ implementation
 uses
   Zipper,
   nik.types, nik.fs, nik.paths, nik.manifest.types, nik.manifest.io, nik.manifest.resolve,
-  nik.pkg.types, nik.pkg.lock, nik.pkg.resolve, nik.pkg.fetch, nik.log, nik.testkit;
+  nik.pkg.types, nik.pkg.lock, nik.pkg.resolve, nik.fetch.cache, nik.log, nik.testkit;
 
 const
   {$IFDEF WINDOWS}
@@ -822,7 +822,7 @@ begin
   AssertTrue(Fetch(Dir, False, '', False));
   Lock := LoadLockFile(Dir);
   AssertEquals(1, Length(Lock.Packages));
-  AssertTrue('cached', FindCachedGitPackageDir(Lock.Packages[0].Url, Lock.Packages[0].Rev, Rev, CacheDir,
+  AssertTrue('cached', DefaultSourceCache.FindGitCommit(Lock.Packages[0].Url, Lock.Packages[0].Rev, Rev, CacheDir,
     Integrity));
   AssertEquals('', FetchWith(True, False));
   AssertEquals('', FetchWith(False, True));

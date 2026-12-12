@@ -933,7 +933,7 @@ begin
   Examples :=
     '```'#10 +
     'nik test'#10 +
-    'nik test nik.pkg.semver.test'#10 +
+    'nik test nik.semver.test'#10 +
     'nik test "*.TSemVerTests.TestCaret*" --json'#10 +
     'nik test --list --json'#10 +
     '```';
