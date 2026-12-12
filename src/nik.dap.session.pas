@@ -355,6 +355,15 @@ end;
 procedure TNikDapSession.ConfigureCapabilities(const Args: TDapInitializeArgs;
   var Caps: TDapCapabilities);
 begin
+  // Lines, columns and sources go to the client as the debugger reports them: 1-based, as file paths. A client
+  // that asks for another form is refused here instead of seeing every breakpoint and frame one line off.
+  if (not Args.LinesStartAt1) or (not Args.ColumnsStartAt1) then
+    raise EDapProtocolError.Create(DAP_ERR_INVALID_ARGS,
+      'nik dap counts lines and columns from 1: start the client with linesStartAt1 and columnsStartAt1 true.');
+  if not SameText(Args.PathFormat, 'path') then
+    raise EDapProtocolError.Create(DAP_ERR_INVALID_ARGS,
+      Format('nik dap names sources by file path: start the client with pathFormat "path" (not "%s").',
+        [Args.PathFormat]));
   Caps.SupportsConfigurationDoneRequest := True;
   Caps.SupportsConditionalBreakpoints := True;
   Caps.SupportsHitConditionalBreakpoints := True;

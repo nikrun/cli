@@ -34,6 +34,7 @@ type
   published
     procedure TestLaunchStopContinueAndExit;
     procedure TestUnknownStackDepthLeavesOutTotalFrames;
+    procedure TestOtherLineAndPathFormatsAreRefused;
     procedure TestNoDebugReachesTheHost;
     procedure TestTerminateStopsTheProgram;
     procedure TestStepSelectsRequestedThread;
@@ -660,6 +661,48 @@ begin
     Sent.Free;
     Requests.Free;
   end;
+end;
+
+procedure TDapSessionFakeHostTests.TestOtherLineAndPathFormatsAreRefused;
+
+  function InitializeAnswer(Args: TJSONObject): string;
+  var
+    Requests: TMemoryStream;
+    Sent: TStringList;
+    Calls: string;
+    Line: Integer;
+  begin
+    Requests := TMemoryStream.Create;
+    Sent := nil;
+    try
+      WriteRequest(Requests, 1, 'initialize', Args);
+      WriteRequest(Requests, 2, 'disconnect');
+      Sent := RunFakeSession(TFakeDebugHost.Create(JoinPath(FRoot, 'hello.pas')), Requests, Calls);
+      Line := FindLine(Sent, 'response initialize ');
+      AssertTrue('an answer: ' + Sent.Text, Line >= 0);
+      Result := Sent[Line];
+    finally
+      Sent.Free;
+      Requests.Free;
+    end;
+  end;
+
+var
+  Answer: string;
+begin
+  // nik dap counts lines and columns from 1 and names sources by path: a client that asks for something else
+  // learns it at once instead of seeing every breakpoint and frame one line off
+  AssertTrue(InitializeAnswer(TJSONObject.Create(['adapterID', 'nik'])),
+    Pos('response initialize True', InitializeAnswer(TJSONObject.Create(['adapterID', 'nik']))) = 1);
+  Answer := InitializeAnswer(TJSONObject.Create(['adapterID', 'nik', 'linesStartAt1', False]));
+  AssertTrue(Answer, Pos('response initialize False', Answer) = 1);
+  AssertTrue(Answer, Pos('linesStartAt1', Answer) > 0);
+  Answer := InitializeAnswer(TJSONObject.Create(['adapterID', 'nik', 'columnsStartAt1', False]));
+  AssertTrue(Answer, Pos('response initialize False', Answer) = 1);
+  AssertTrue(Answer, Pos('columnsStartAt1', Answer) > 0);
+  Answer := InitializeAnswer(TJSONObject.Create(['adapterID', 'nik', 'pathFormat', 'uri']));
+  AssertTrue(Answer, Pos('response initialize False', Answer) = 1);
+  AssertTrue(Answer, Pos('pathFormat', Answer) > 0);
 end;
 
 procedure TDapSessionFakeHostTests.TestNoDebugReachesTheHost;
