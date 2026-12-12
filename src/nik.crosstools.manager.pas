@@ -259,7 +259,7 @@ end;
 function InstallCrossToolsFromZip(const ZipPath, ExpectedSha256: string;
   const Expected: TRemoteCrossToolsEntry; Force, SkipVerify, Quiet: Boolean): TInstalledCrossTools;
 var
-  ExpectedHash, ActualHash, SidecarShaFile: string;
+  ExpectedHash, ActualHash: string;
   StagingDir, ExtractedRoot, DestDir, BinDir: string;
   Manifest, ExistingManifest: TCrossToolsManifest;
 begin
@@ -268,11 +268,7 @@ begin
 
   ExpectedHash := LowerCase(Trim(ExpectedSha256));
   if (ExpectedHash = '') and (not SkipVerify) then
-  begin
-    SidecarShaFile := ZipPath + '.sha256';
-    if FileExists(SidecarShaFile) then
-      ExpectedHash := LowerCase(Trim(ReadFileTextUtf8(SidecarShaFile)));
-  end;
+    ExpectedHash := ReadSha256SidecarFile(ZipPath);
 
   if not SkipVerify then
   begin

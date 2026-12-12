@@ -17,6 +17,7 @@ type
     procedure TestPaddingBoundaries;
     procedure TestStreamAndFile;
     procedure TestMissingFile;
+    procedure TestSidecarFile;
   end;
 
 implementation
@@ -137,6 +138,30 @@ begin
   except
     on E: ENikError do
       AssertTrue(E.Message, Pos('file not found', E.Message) > 0);
+  end;
+end;
+
+procedure TSha256Tests.TestSidecarFile;
+var
+  Dir, Archive, Hash: string;
+begin
+  Dir := UniqueTempDir('nik-sha-sidecar');
+  try
+    Archive := JoinPath(Dir, 'pack.zip');
+    Hash := 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+    AssertEquals('no sidecar file', '', ReadSha256SidecarFile(Archive));
+    WriteFileTextUtf8(Archive + '.sha256', Hash);
+    AssertEquals('only the hash', Hash, ReadSha256SidecarFile(Archive));
+    WriteFileTextUtf8(Archive + '.sha256', UpperCase(Hash) + '  pack.zip' + LineEnding);
+    AssertEquals('text mode of sha256sum, upper case', Hash, ReadSha256SidecarFile(Archive));
+    WriteFileTextUtf8(Archive + '.sha256', LineEnding + Hash + ' *pack.zip' + LineEnding);
+    AssertEquals('binary mode of sha256sum after a blank line', Hash, ReadSha256SidecarFile(Archive));
+    WriteFileTextUtf8(Archive + '.sha256', Hash + #9'pack.zip');
+    AssertEquals('tab as separator', Hash, ReadSha256SidecarFile(Archive));
+    WriteFileTextUtf8(Archive + '.sha256', '');
+    AssertEquals('empty file', '', ReadSha256SidecarFile(Archive));
+  finally
+    DeleteDirectoryRecursive(Dir);
   end;
 end;
 

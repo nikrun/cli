@@ -234,7 +234,7 @@ end;
 function InstallTargetSysrootFromZip(const ZipPath, ExpectedSha256: string;
   const Expected: TRemoteTargetSysrootEntry; Force, SkipVerify, Quiet: Boolean): TInstalledTargetSysroot;
 var
-  ExpectedHash, ActualHash, SidecarShaFile: string;
+  ExpectedHash, ActualHash: string;
   StagingDir, ExtractedRoot, DestDir, SysDir: string;
   Manifest, ExistingManifest: TTargetSysrootManifest;
 begin
@@ -243,11 +243,7 @@ begin
 
   ExpectedHash := LowerCase(Trim(ExpectedSha256));
   if (ExpectedHash = '') and (not SkipVerify) then
-  begin
-    SidecarShaFile := ZipPath + '.sha256';
-    if FileExists(SidecarShaFile) then
-      ExpectedHash := LowerCase(Trim(ReadFileTextUtf8(SidecarShaFile)));
-  end;
+    ExpectedHash := ReadSha256SidecarFile(ZipPath);
 
   if not SkipVerify then
   begin

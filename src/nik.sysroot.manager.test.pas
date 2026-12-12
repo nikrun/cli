@@ -11,18 +11,20 @@ type
     FRoot: string;
     FHome: string;
     procedure CreateFakeSysrootDir(const Dir, TargetTriplet: string);
+    function ZipFakeSysroot(const Name, TargetTriplet: string): string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
     procedure TestInstallListFindAndUninstallFromDirectory;
     procedure TestZipContainsSysrootManifestAndOfflineError;
+    procedure TestInstallFromZipReadsSha256sumSidecar;
   end;
 
 implementation
 
 uses
-  Zipper, nik.platform, nik.paths, nik.fs, nik.sdk.remote, nik.testkit;
+  Zipper, nik.platform, nik.paths, nik.fs, nik.sha256, nik.sdk.remote, nik.testkit;
 
 procedure TTargetSysrootManagerTests.SetUp;
 begin
@@ -66,6 +68,27 @@ begin
   EnsureDirExists(JoinPath(Dir, 'sysroot/usr/lib/' + Cpu + '-linux-gnu'));
   WriteFileTextUtf8(JoinPath(Dir, 'sysroot/usr/lib/' + Cpu + '-linux-gnu/crti.o'), 'crti');
   WriteTargetSysrootManifest(Dir, Manifest);
+end;
+
+function TTargetSysrootManagerTests.ZipFakeSysroot(const Name, TargetTriplet: string): string;
+var
+  SrcDir, Cpu: string;
+  Zipper: TZipper;
+begin
+  SrcDir := JoinPath(FRoot, Name + '-src');
+  CreateFakeSysrootDir(SrcDir, TargetTriplet);
+  Cpu := Copy(TargetTriplet, 1, Pos('-', TargetTriplet) - 1);
+  Result := JoinPath(FRoot, Name + '.zip');
+  Zipper := TZipper.Create;
+  try
+    Zipper.FileName := Result;
+    Zipper.Entries.AddFileEntry(SysrootManifestPath(SrcDir), SYSROOT_MANIFEST_FILENAME);
+    Zipper.Entries.AddFileEntry(JoinPath(SrcDir, 'sysroot/usr/lib/' + Cpu + '-linux-gnu/crti.o'),
+      'sysroot/usr/lib/' + Cpu + '-linux-gnu/crti.o');
+    Zipper.ZipAllFiles;
+  finally
+    Zipper.Free;
+  end;
 end;
 
 procedure TTargetSysrootManagerTests.TestInstallListFindAndUninstallFromDirectory;
@@ -122,6 +145,29 @@ begin
       ErrMsg := E.Message;
   end;
   AssertTrue(ErrMsg, Pos('nik sdk install --sysroot aarch64-linux', ErrMsg) > 0);
+end;
+
+procedure TTargetSysrootManagerTests.TestInstallFromZipReadsSha256sumSidecar;
+var
+  ZipPath, Msg: string;
+  Inst: TInstalledTargetSysroot;
+begin
+  ZipPath := ZipFakeSysroot('sidecar', 'aarch64-linux');
+  WriteFileTextUtf8(ZipPath + '.sha256', StringOfChar('0', 64) + '  ' + ExtractFileName(ZipPath) + LineEnding);
+  Msg := '';
+  try
+    InstallTargetSysrootFromZip(ZipPath, '', Default(TRemoteTargetSysrootEntry), False, False, True);
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  AssertTrue('a wrong .sha256 file stops the install: ' + Msg, Pos('checksum mismatch', Msg) > 0);
+  AssertEquals('nothing is installed', 0, Length(ListInstalledTargetSysroots));
+
+  // The format of sha256sum: the hash, two spaces (or space and *), the file name.
+  WriteFileTextUtf8(ZipPath + '.sha256', UpperCase(Sha256FileHex(ZipPath)) + ' *' + ExtractFileName(ZipPath) + LineEnding);
+  Inst := InstallTargetSysrootFromZip(ZipPath, '', Default(TRemoteTargetSysrootEntry), False, False, True);
+  AssertEquals('nikrun-sysroot-glibc2.31-aarch64-linux', Inst.Manifest.SysrootId);
 end;
 
 initialization

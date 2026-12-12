@@ -17,12 +17,13 @@ type
   published
     procedure TestInstallListFindAndUninstallFromDirectory;
     procedure TestZipContainsToolsManifestAndOfflineResolution;
+    procedure TestInstallFromZipReadsSha256sumSidecar;
   end;
 
 implementation
 
 uses
-  Zipper, nik.platform, nik.paths, nik.fs, nik.sdk.remote, nik.testkit;
+  Zipper, nik.platform, nik.paths, nik.fs, nik.sha256, nik.sdk.remote, nik.testkit;
 
 procedure TCrossToolsManagerTests.SetUp;
 begin
@@ -139,6 +140,45 @@ begin
   Resolved := ResolveOrInstallCrossToolsForHost(TPlatform.Create(caAarch64, osWin64), osLinux, TPlatform.Create(caX86_64, osLinux), False, True, True, AutoInstalled);
   AssertFalse(AutoInstalled);
   AssertEquals('nikrun-cross-tools-linux-2.45.1-x86_64-win64', Resolved.Manifest.ToolsId);
+end;
+
+procedure TCrossToolsManagerTests.TestInstallFromZipReadsSha256sumSidecar;
+var
+  SrcDir, ZipPath, Msg: string;
+  Zipper: TZipper;
+  Inst: TInstalledCrossTools;
+begin
+  SrcDir := JoinPath(FRoot, 'sidecar-src');
+  CreateFakeCrossToolsDir(SrcDir, 'x86_64-linux');
+  ZipPath := JoinPath(FRoot, 'sidecar.zip');
+  Zipper := TZipper.Create;
+  try
+    Zipper.FileName := ZipPath;
+    Zipper.Entries.AddFileEntry(ToolsManifestPath(SrcDir), TOOLS_MANIFEST_FILENAME);
+    Zipper.Entries.AddFileEntry(JoinPath(SrcDir, 'bin/x86_64-linux-ld'), 'bin/x86_64-linux-ld');
+    Zipper.Entries.AddFileEntry(JoinPath(SrcDir, 'bin/x86_64-linux-as'), 'bin/x86_64-linux-as');
+    Zipper.Entries.AddFileEntry(JoinPath(SrcDir, 'bin/aarch64-linux-ld'), 'bin/aarch64-linux-ld');
+    Zipper.Entries.AddFileEntry(JoinPath(SrcDir, 'bin/aarch64-linux-as'), 'bin/aarch64-linux-as');
+    Zipper.ZipAllFiles;
+  finally
+    Zipper.Free;
+  end;
+
+  WriteFileTextUtf8(ZipPath + '.sha256', StringOfChar('0', 64) + '  ' + ExtractFileName(ZipPath) + LineEnding);
+  Msg := '';
+  try
+    InstallCrossToolsFromZip(ZipPath, '', Default(TRemoteCrossToolsEntry), False, False, True);
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  AssertTrue('a wrong .sha256 file stops the install: ' + Msg, Pos('checksum mismatch', Msg) > 0);
+  AssertEquals('nothing is installed', 0, Length(ListInstalledCrossTools));
+
+  // The format of sha256sum: the hash, two spaces (or space and *), the file name.
+  WriteFileTextUtf8(ZipPath + '.sha256', UpperCase(Sha256FileHex(ZipPath)) + '  ' + ExtractFileName(ZipPath) + LineEnding);
+  Inst := InstallCrossToolsFromZip(ZipPath, '', Default(TRemoteCrossToolsEntry), False, False, True);
+  AssertEquals('nikrun-cross-tools-linux-2.45.1-x86_64-linux', Inst.Manifest.ToolsId);
 end;
 
 initialization

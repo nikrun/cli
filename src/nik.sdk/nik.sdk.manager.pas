@@ -357,21 +357,6 @@ begin
     [TrimmedVer, EffCpu, EffOs]);
 end;
 
-function ReadFirstHexTokenFromShaFile(const AShaFilePath: string): string;
-var
-  Raw: string;
-  I: Integer;
-begin
-  Raw := Trim(ReadFileTextUtf8(AShaFilePath));
-  Result := '';
-  for I := 1 to Length(Raw) do
-  begin
-    if Raw[I] in [' ', #9, #10, #13] then
-      Break;
-    Result := Result + LowerCase(Raw[I]);
-  end;
-end;
-
 function LocateExtractedSdkRoot(const AStagingDir: string): string;
 var
   Rec: TSearchRec;
@@ -499,7 +484,7 @@ end;
 function FinalizeSdkFromZip(const AZipPath, AExpectedSha256: string; const Expected: TRemoteSdkEntry;
   AForce, ASkipVerify: Boolean; AQuiet: Boolean = False): TInstalledSdk;
 var
-  ExpectedHash, ActualHash, SidecarShaFile: string;
+  ExpectedHash, ActualHash: string;
   StagingDir, ExtractedRoot, DestDir, FpcBinPath, CfgPath: string;
   Manifest, ExistingManifest: TSdkManifest;
 begin
@@ -508,11 +493,7 @@ begin
 
   ExpectedHash := LowerCase(Trim(AExpectedSha256));
   if (ExpectedHash = '') and (not ASkipVerify) then
-  begin
-    SidecarShaFile := AZipPath + '.sha256';
-    if FileExists(SidecarShaFile) then
-      ExpectedHash := ReadFirstHexTokenFromShaFile(SidecarShaFile);
-  end;
+    ExpectedHash := ReadSha256SidecarFile(AZipPath);
 
   if not ASkipVerify then
   begin

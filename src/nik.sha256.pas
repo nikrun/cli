@@ -26,6 +26,10 @@ function Sha256BytesHex(const AData; ALen: SizeUInt): string;
 function Sha256StringHex(const AText: RawByteString): string;
 function Sha256StreamHex(AStream: TStream): string;
 function Sha256FileHex(const AFilePath: string): string;
+{ The expected SHA-256 of an archive from the file <ArchivePath>.sha256 next to it, in lowercase, or ''
+  when there is no such file. The hash comes first, as sha256sum writes it ("<hash>  <name>" or
+  "<hash> *<name>"); whatever follows the first blank is ignored. }
+function ReadSha256SidecarFile(const ArchivePath: string): string;
 
 implementation
 
@@ -269,6 +273,31 @@ begin
   finally
     FS.Free;
   end;
+end;
+
+function ReadSha256SidecarFile(const ArchivePath: string): string;
+var
+  FS: TFileStream;
+  Raw: RawByteString;
+  I: Integer;
+begin
+  Result := '';
+  if not FileExists(ArchivePath + '.sha256') then
+    Exit;
+  FS := TFileStream.Create(ArchivePath + '.sha256', fmOpenRead or fmShareDenyWrite);
+  try
+    Raw := '';
+    SetLength(Raw, FS.Size);
+    if Length(Raw) > 0 then
+      FS.ReadBuffer(Raw[1], Length(Raw));
+  finally
+    FS.Free;
+  end;
+  Raw := Trim(Raw);
+  I := 1;
+  while (I <= Length(Raw)) and not (Raw[I] in [' ', #9, #10, #13]) do
+    Inc(I);
+  Result := LowerCase(Copy(Raw, 1, I - 1));
 end;
 
 end.

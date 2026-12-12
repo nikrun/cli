@@ -193,21 +193,6 @@ begin
   end;
 end;
 
-function ReadFirstHexTokenFromShaFile(const ShaFilePath: string): string;
-var
-  Raw: string;
-  I: Integer;
-begin
-  Raw := Trim(ReadFileTextUtf8(ShaFilePath));
-  Result := '';
-  for I := 1 to Length(Raw) do
-  begin
-    if Raw[I] in [' ', #9, #10, #13] then
-      Break;
-    Result := Result + LowerCase(Raw[I]);
-  end;
-end;
-
 function LocateExtractedTargetPackRoot(const StagingDir: string): string;
 var
   Rec: TSearchRec;
@@ -281,7 +266,7 @@ end;
 function InstallTargetPackFromZip(const ZipPath, ExpectedSha256: string;
   const Expected: TRemoteTargetPackEntry; Force, SkipVerify, Quiet: Boolean): TInstalledTargetPack;
 var
-  ExpectedHash, ActualHash, SidecarShaFile: string;
+  ExpectedHash, ActualHash: string;
   StagingDir, ExtractedRoot, DestDir, UnitsDir: string;
   Manifest, ExistingManifest: TTargetPackManifest;
 begin
@@ -290,11 +275,7 @@ begin
 
   ExpectedHash := LowerCase(Trim(ExpectedSha256));
   if (ExpectedHash = '') and (not SkipVerify) then
-  begin
-    SidecarShaFile := ZipPath + '.sha256';
-    if FileExists(SidecarShaFile) then
-      ExpectedHash := ReadFirstHexTokenFromShaFile(SidecarShaFile);
-  end;
+    ExpectedHash := ReadSha256SidecarFile(ZipPath);
 
   if not SkipVerify then
   begin
