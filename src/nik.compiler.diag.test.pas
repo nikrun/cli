@@ -107,7 +107,12 @@ begin
   AssertEquals(1, Length(Output.Diagnostics));
   AssertTrue('the path as UTF-8: ' + Output.Diagnostics[0].FilePath, Pos(Utf8Dir, Output.Diagnostics[0].FilePath) > 0);
   AssertEquals('Identifier not found "x"', Output.Diagnostics[0].Message);
+  // The raw output, as nik build prints it when no error was recognised
+  AssertEquals('each line on its own, line ends kept',
+    'Compiling C:\' + Utf8Dir + '\p.pas'#13#10'ok '#$C3#$A4#10,
+    CompilerOutputToUtf8('Compiling C:\' + Line + '\p.pas'#13#10'ok '#$C3#$A4#10));
   {$ENDIF}
+  AssertEquals('UTF-8 stays', 'a'#$C3#$BC#10'b', CompilerOutputToUtf8('a'#$C3#$BC#10'b'));
 end;
 
 procedure TCompilerDiagTests.TestRelativePathIsReadInTheCompilerDirectory;

@@ -62,6 +62,9 @@ type
 function SeverityToString(ASev: TDiagSeverity): string;
 function ParseFpcDiagnosticLine(const ARawLine, ABaseDir: string; out ADiag: TCompilerDiagnostic): Boolean;
 function ParseFpcCompilerOutput(const ARawOutput, ABaseDir: string): TParsedCompilerOutput;
+{ Compiler output as UTF-8, line by line: on Windows a line in the ANSI code page of the system is converted,
+  a line that is UTF-8 already stays as it is. Line ends are kept. }
+function CompilerOutputToUtf8(const RawOutput: string): string;
 
 { The diagnostics as the JSON array of `nik build --json` and `nik test --json`
   (file, line, column, severity, code, message). }
@@ -598,6 +601,21 @@ begin
     FeedLine(FPartial);
     FPartial := '';
   end;
+end;
+
+function CompilerOutputToUtf8(const RawOutput: string): string;
+var
+  Start, I: Integer;
+begin
+  Result := '';
+  Start := 1;
+  for I := 1 to Length(RawOutput) do
+    if RawOutput[I] = #10 then
+    begin
+      Result := Result + CompilerLineToUtf8(Copy(RawOutput, Start, I - Start)) + #10;
+      Start := I + 1;
+    end;
+  Result := Result + CompilerLineToUtf8(Copy(RawOutput, Start, MaxInt));
 end;
 
 function ParseFpcCompilerOutput(const ARawOutput, ABaseDir: string): TParsedCompilerOutput;

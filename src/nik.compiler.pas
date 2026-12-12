@@ -555,6 +555,7 @@ begin
       Result.CompilerArgs, Result.RawCompilerOutput, Result.DurationMs, @Parser.FeedChunk);
     Parser.Finish;
     Result.ParsedOutput := Parser.Output;
+    Result.RawCompilerOutput := CompilerOutputToUtf8(Result.RawCompilerOutput);
   finally
     Parser.Free;
   end;
