@@ -66,6 +66,8 @@ type
     RootDir: string;
     Direct: Boolean;
     OverriddenLocally: Boolean;
+    TestOnly: Boolean;
+    Uncached: Boolean;
   end;
   TResolvedPackageArray = array of TResolvedPackage;
 

@@ -63,6 +63,8 @@ type
     function RootProjectDir: string; virtual; abstract;
     { Records a package that cannot be found; only with Options.SoftMissingForLsp. }
     procedure AddMissing(const What: string); virtual; abstract;
+    { Records an uncached or missing package for read-only inspection; only with Options.SoftMissingForLsp. }
+    procedure RecordMissingPackage(const Pkg: TResolvedPackage); virtual;
     { Follows the local override of PkgId (or of the URL of Edge) instead of Edge; False without one. }
     function FollowOverride(const Edge: TDependencyEdge; const PkgId: string): Boolean; virtual; abstract;
     function FindLockedArchive(const PkgId: string; out Entry: TLockedPackage): Boolean; virtual; abstract;
@@ -201,6 +203,12 @@ begin
   Result.Kind := Kind;
 end;
 
+{ TDependencyGraph }
+
+procedure TDependencyGraph.RecordMissingPackage(const Pkg: TResolvedPackage);
+begin
+end;
+
 { An archive lock entry with the id, subpath and hash; the caller adds the path or URL. }
 function NewArchiveLock(const PkgId, Subpath, Sha256: string): TLockedPackage;
 begin
@@ -248,6 +256,7 @@ class procedure TLocalPathSource.Visit(Graph: TDependencyGraph; const Edge: TDep
 var
   Dir: string;
   Node: TPackageNode;
+  MissingPkg: TResolvedPackage;
 begin
   Dir := JoinSubpath(ResolveRelativePath(Edge.OwnerDir, Edge.Dep.Path), Edge.Dep.Subpath);
   if not DirectoryExists(Dir) then
@@ -255,6 +264,17 @@ begin
     if Graph.Options.SoftMissingForLsp then
     begin
       Graph.AddMissing(Edge.Dep.Name + ' (' + Dir + ')');
+      MissingPkg := Default(TResolvedPackage);
+      MissingPkg.Id := NormalizeForwardSlashes(Dir);
+      MissingPkg.Name := Edge.Dep.Name;
+      MissingPkg.SourceKind := dskLocalPath;
+      MissingPkg.Url := Edge.Dep.Url;
+      MissingPkg.Subpath := Edge.Dep.Subpath;
+      MissingPkg.RootDir := '';
+      MissingPkg.Direct := Edge.IsDirect;
+      MissingPkg.OverriddenLocally := Edge.WasOverridden or (Edge.Dep.Url <> '');
+      MissingPkg.Uncached := True;
+      Graph.RecordMissingPackage(MissingPkg);
       Exit;
     end;
     raise ENikError.CreateFmt('Path for dependency ''%s'' does not exist: %s', [Edge.Dep.Name, Dir]);
@@ -316,6 +336,7 @@ var
   Locked, Lock: TLockedPackage;
   HasLock: Boolean;
   Node: TPackageNode;
+  MissingPkg: TResolvedPackage;
 begin
   ArchivePath := ResolveRelativePath(Edge.OwnerDir, Edge.Dep.Path);
   PkgId := LockId(Edge.Dep, Graph.RootProjectDir, Edge.OwnerDir);
@@ -333,6 +354,17 @@ begin
   if (not FileExists(ArchivePath)) and Graph.Options.SoftMissingForLsp then
   begin
     Graph.AddMissing(Edge.Dep.Name + ' (' + ArchivePath + ')');
+    MissingPkg := Default(TResolvedPackage);
+    MissingPkg.Id := PkgId;
+    MissingPkg.Name := Edge.Dep.Name;
+    MissingPkg.SourceKind := dskLocalArchive;
+    MissingPkg.Subpath := Edge.Dep.Subpath;
+    MissingPkg.IntegrityOrSha256 := ExpectedSha;
+    MissingPkg.RootDir := '';
+    MissingPkg.Direct := Edge.IsDirect;
+    MissingPkg.OverriddenLocally := Edge.WasOverridden or (Edge.Dep.Url <> '');
+    MissingPkg.Uncached := True;
+    Graph.RecordMissingPackage(MissingPkg);
     Exit;
   end;
 
@@ -402,6 +434,7 @@ var
   Locked, Lock: TLockedPackage;
   HasLock: Boolean;
   Node: TPackageNode;
+  MissingPkg: TResolvedPackage;
 begin
   Options := Graph.Options;
   HasLock := Graph.FindLockedArchive(PkgId, Locked);
@@ -429,6 +462,18 @@ begin
     else if Options.SoftMissingForLsp then
     begin
       Graph.AddMissing(PkgId);
+      MissingPkg := Default(TResolvedPackage);
+      MissingPkg.Id := PkgId;
+      MissingPkg.Name := Edge.Dep.Name;
+      MissingPkg.SourceKind := dskArchiveUrl;
+      MissingPkg.Url := Edge.Dep.Url;
+      MissingPkg.Subpath := Edge.Dep.Subpath;
+      MissingPkg.IntegrityOrSha256 := ExpectedSha;
+      MissingPkg.RootDir := '';
+      MissingPkg.Direct := Edge.IsDirect;
+      MissingPkg.OverriddenLocally := Edge.WasOverridden;
+      MissingPkg.Uncached := True;
+      Graph.RecordMissingPackage(MissingPkg);
       Exit;
     end
     else

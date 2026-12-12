@@ -135,6 +135,7 @@ type
     function Options: TPackageResolveOptions; override;
     function RootProjectDir: string; override;
     procedure AddMissing(const What: string); override;
+    procedure RecordMissingPackage(const Pkg: TResolvedPackage); override;
     function FollowOverride(const Edge: TDependencyEdge; const PkgId: string): Boolean; override;
     function FindLockedArchive(const PkgId: string; out Entry: TLockedPackage): Boolean; override;
     function ShouldUpdate(const PkgId: string): Boolean; override;
@@ -675,6 +676,9 @@ begin
 
       if AOptions.SoftMissingForLsp then
       begin
+        AReq.ChosenVersion := LockedEntry.Version;
+        AReq.ChosenRev40 := LockedEntry.Rev;
+        AReq.ChosenIntegrity := LockedEntry.Integrity;
         AppendUniqueStr(AMissingList, AReq.PkgId, False);
         Exit(False);
       end;
@@ -713,6 +717,9 @@ begin
 
     if AOptions.SoftMissingForLsp then
     begin
+      AReq.ChosenVersion := '';
+      AReq.ChosenRev40 := PinnedPrefix;
+      AReq.ChosenIntegrity := '';
       AppendUniqueStr(AMissingList, AReq.PkgId, False);
       Exit(False);
     end;
@@ -1073,6 +1080,22 @@ begin
   AppendUniqueStr(FResult.MissingPackages, What, False);
 end;
 
+procedure TGraphResolver.RecordMissingPackage(const Pkg: TResolvedPackage);
+var
+  I, N: Integer;
+begin
+  for I := 0 to High(FResolved) do
+    if SameNodeKey(FResolved[I].Id, Pkg.Id) then
+    begin
+      if Pkg.Direct then
+        FResolved[I].Direct := True;
+      Exit;
+    end;
+  N := Length(FResolved);
+  SetLength(FResolved, N + 1);
+  FResolved[N] := Pkg;
+end;
+
 function TGraphResolver.FollowOverride(const Edge: TDependencyEdge; const PkgId: string): Boolean;
 var
   Hit: TLocalOverrideEntry;
@@ -1128,6 +1151,7 @@ var
   Idx: Integer;
   WasChosen: Boolean;
   PrevRev: string;
+  MissingPkg: TResolvedPackage;
 begin
   Selection := Default(TGitSelection);
   Idx := FindOrCreateGitReq(FGitTable, PkgId, Edge.Dep.Url, Edge.Dep.Subpath, Edge.Dep.Name);
@@ -1140,7 +1164,23 @@ begin
             FGitTable[Idx].ChosenBranch, FGitTable[Idx].ChosenTag, FGitTable[Idx].ChosenRev40)) then
   begin
     if not ResolveGitRequirement(FGitTable[Idx], FSession, FOptions, FResult.MissingPackages) then
+    begin
+      MissingPkg := Default(TResolvedPackage);
+      MissingPkg.Id := PkgId;
+      MissingPkg.Name := Edge.Dep.Name;
+      MissingPkg.SourceKind := dskGitRepo;
+      MissingPkg.Url := FGitTable[Idx].NormUrl;
+      MissingPkg.Subpath := Edge.Dep.Subpath;
+      MissingPkg.Version := FGitTable[Idx].ChosenVersion;
+      MissingPkg.Rev := FGitTable[Idx].ChosenRev40;
+      MissingPkg.IntegrityOrSha256 := FGitTable[Idx].ChosenIntegrity;
+      MissingPkg.RootDir := '';
+      MissingPkg.Direct := Edge.IsDirect;
+      MissingPkg.OverriddenLocally := Edge.WasOverridden;
+      MissingPkg.Uncached := True;
+      RecordMissingPackage(MissingPkg);
       Exit(False); // SoftMissingForLsp recorded the missing package
+    end;
 
     if WasChosen and (FGitTable[Idx].ChosenRev40 <> PrevRev) and VisitedContains(PkgId) then
     begin
@@ -1544,12 +1584,15 @@ var
           Known := True;
           if Res.Packages[K].Direct then
             Result.Packages[M].Direct := True;
+          if not AForTest then
+            Result.Packages[M].TestOnly := False;
           Break;
         end;
       if not Known then
       begin
         SetLength(Result.Packages, Length(Result.Packages) + 1);
         Result.Packages[High(Result.Packages)] := Res.Packages[K];
+        Result.Packages[High(Result.Packages)].TestOnly := AForTest;
       end;
     end;
     for K := 0 to High(Res.MissingPackages) do

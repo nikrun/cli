@@ -149,6 +149,11 @@ begin
     Obj.Add('id', P.Id);
     Obj.Add('name', P.Name);
     Obj.Add('kind', DependencySourceOf(P.SourceKind).Name);
+    if P.TestOnly then
+      Obj.Add('scope', 'test')
+    else
+      Obj.Add('scope', 'build');
+    Obj.Add('cached', not P.Uncached);
     Obj.Add('direct', P.Direct);
     Obj.Add('overriddenLocally', P.OverriddenLocally);
     if P.Url <> '' then
@@ -171,7 +176,10 @@ begin
       Obj.Add('integrity', P.IntegrityOrSha256)
     else
       Obj.Add('integrity', TJSONNull.Create);
-    Obj.Add('rootDir', P.RootDir);
+    if P.RootDir <> '' then
+      Obj.Add('rootDir', P.RootDir)
+    else
+      Obj.Add('rootDir', TJSONNull.Create);
     Result.Add(Obj);
   end;
 end;
@@ -239,7 +247,21 @@ begin
       ScopeTag := 'direct'
     else
       ScopeTag := 'transitive';
-    Origin := DependencySourceOf(Pkgs[I].SourceKind).Describe(Pkgs[I]);
+    if Pkgs[I].TestOnly then
+      ScopeTag := ScopeTag + ' (test)';
+    if Pkgs[I].Uncached then
+    begin
+      if Pkgs[I].Version <> '' then
+        Origin := 'v' + Pkgs[I].Version + ' (not cached)'
+      else if Pkgs[I].Rev <> '' then
+        Origin := '@' + Copy(Pkgs[I].Rev, 1, 8) + ' (not cached)'
+      else if Pkgs[I].SourceKind in [dskLocalPath, dskLocalArchive] then
+        Origin := 'missing'
+      else
+        Origin := 'not cached';
+    end
+    else
+      Origin := DependencySourceOf(Pkgs[I].SourceKind).Describe(Pkgs[I]);
     if WithScope then
       Result.AddRow([Pkgs[I].Name, Origin, ScopeTag, Pkgs[I].Id])
     else
@@ -311,11 +333,28 @@ end;
 
 procedure TPkgListTextReporter.Resolved(const ManifestPath, ProjectDir: string;
   const Res: TPackageResolutionResult);
+var
+  I: Integer;
+  HasUncached: Boolean;
 begin
   if Length(Res.Packages) = 0 then
     WriteInfo('No dependencies configured for this target/profile.')
   else
+  begin
     WriteLn(RenderOut(PackageTable(Res.Packages, True)));
+    HasUncached := False;
+    for I := 0 to High(Res.Packages) do
+      if Res.Packages[I].Uncached then
+      begin
+        HasUncached := True;
+        Break;
+      end;
+    if HasUncached then
+    begin
+      WriteLn;
+      WriteInfo('Some dependencies are not cached locally. Run ''nik pkg fetch'' to download them.');
+    end;
+  end;
 end;
 
 { TPkgResolveCommand }
@@ -434,17 +473,40 @@ var
   ProfileName, TargetCpu, TargetOs: string;
   ResolvedCfg: TResolvedManifest;
   Opts: TPackageResolveOptions;
+  BuildRes: TPackageResolutionResult;
+  I, J: Integer;
+  InBuild: Boolean;
 begin
   WithTest := Context.FlagBool('test');
   ProfileName := Context.FlagString('profile');
   Opts := Default(TPackageResolveOptions);
   Opts.Offline := Context.FlagBool('offline');
+  Opts.SoftMissingForLsp := Opts.Offline;
   Opts.AllowLockWrite := False;
   // The dependencies of the system the profile builds for (toolchain.target), as nik build resolves them
   SplitPlatformTriplet(RequireValidTargetTriplet(ResolveEffectiveTargetSpec(Parsed, ProfileName, WithTest)),
     TargetCpu, TargetOs);
   ResolvedCfg := ResolveManifestConfig(Parsed, ProfileName, TargetCpu, TargetOs, WithTest, False);
   Result := ResolveProjectPackages(Parsed, ResolvedCfg, TargetCpu, TargetOs, Opts);
+  if WithTest then
+  begin
+    SplitPlatformTriplet(RequireValidTargetTriplet(ResolveEffectiveTargetSpec(Parsed, ProfileName, False)),
+      TargetCpu, TargetOs);
+    ResolvedCfg := ResolveManifestConfig(Parsed, ProfileName, TargetCpu, TargetOs, False, False);
+    BuildRes := ResolveProjectPackages(Parsed, ResolvedCfg, TargetCpu, TargetOs, Opts);
+    for I := 0 to High(Result.Packages) do
+    begin
+      InBuild := False;
+      for J := 0 to High(BuildRes.Packages) do
+        if SameText(BuildRes.Packages[J].Id, Result.Packages[I].Id) then
+        begin
+          InBuild := True;
+          Break;
+        end;
+      if not InBuild then
+        Result.Packages[I].TestOnly := True;
+    end;
+  end;
 end;
 
 { TPkgInfoTextReporter }

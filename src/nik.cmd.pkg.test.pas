@@ -30,6 +30,8 @@ type
   published
     procedure TestListJson;
     procedure TestListResolvesForTheTargetOfTheProfile;
+    procedure TestListOfflineUncachedGitPackage;
+    procedure TestListTestScope;
     procedure TestFetchJson;
     procedure TestMissingManifestIsAJsonError;
   end;
@@ -72,18 +74,20 @@ begin
   Pkgs[1].Id := 'path:../lib';
   Pkgs[1].Name := 'lib';
   Pkgs[1].SourceKind := dskLocalPath;
-  Pkgs[1].RootDir := '../lib';
+  Pkgs[1].RootDir := '';
   Pkgs[1].OverriddenLocally := True;
+  Pkgs[1].TestOnly := True;
+  Pkgs[1].Uncached := True;
   Json := BuildPackagesJsonArray(Pkgs);
   try
     AssertEquals(
-      '[{ "id" : "github.com/nikrun/pascaline", "name" : "pascaline", "kind" : "git", "direct" : true, ' +
-      '"overriddenLocally" : false, "url" : "https://github.com/nikrun/pascaline", "subpath" : "src/core", ' +
-      '"version" : "1.2.0", "rev" : "f741c8d60f43aabbccdd", "integrity" : "sha256-abc", ' +
+      '[{ "id" : "github.com/nikrun/pascaline", "name" : "pascaline", "kind" : "git", "scope" : "build", ' +
+      '"cached" : true, "direct" : true, "overriddenLocally" : false, "url" : "https://github.com/nikrun/pascaline", ' +
+      '"subpath" : "src/core", "version" : "1.2.0", "rev" : "f741c8d60f43aabbccdd", "integrity" : "sha256-abc", ' +
       '"rootDir" : "/cache/pascaline" }, ' +
-      '{ "id" : "path:../lib", "name" : "lib", "kind" : "path", "direct" : false, ' +
-      '"overriddenLocally" : true, "url" : null, "subpath" : null, "version" : null, "rev" : null, ' +
-      '"integrity" : null, "rootDir" : "../lib" }]',
+      '{ "id" : "path:../lib", "name" : "lib", "kind" : "path", "scope" : "test", "cached" : false, ' +
+      '"direct" : false, "overriddenLocally" : true, "url" : null, "subpath" : null, "version" : null, "rev" : null, ' +
+      '"integrity" : null, "rootDir" : null }]',
       Json.AsJSON);
   finally
     Json.Free;
@@ -267,6 +271,119 @@ begin
     AssertEquals(Obj.AsJSON, 1, Obj.Arrays['packages'].Count);
     AssertEquals(Obj.AsJSON, Wanted, Obj.Arrays['packages'].Objects[0].Strings['name']);
     AssertEquals(Obj.AsJSON, 0, Pos(Unwanted, Obj.AsJSON));
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TPkgCommandRunTests.TestListOfflineUncachedGitPackage;
+var
+  Obj, Pkg: TJSONObject;
+  ExitCode: Integer;
+begin
+  WriteFileTextUtf8(JoinPath(FDir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: lonely' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    core: https://github.com/acme/core@^1.0.0' + LineEnding);
+  Obj := RunJson(['pkg', 'list', '--json', '--offline', '-m', FDir], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Obj.Booleans['success']);
+    AssertEquals(1, Obj.Arrays['packages'].Count);
+    Pkg := Obj.Arrays['packages'].Objects[0];
+    AssertEquals('core', Pkg.Strings['name']);
+    AssertEquals('git', Pkg.Strings['kind']);
+    AssertEquals('build', Pkg.Strings['scope']);
+    AssertFalse(Pkg.Booleans['cached']);
+    AssertTrue(Pkg.Booleans['direct']);
+    AssertTrue(Pkg.Nulls['rootDir']);
+  finally
+    Obj.Free;
+  end;
+
+  WriteFileTextUtf8(JoinPath(FDir, 'nik.lock'),
+    'lockVersion: 1' + LineEnding +
+    'packages:' + LineEnding +
+    '  - id: https://github.com/acme/core' + LineEnding +
+    '    kind: git' + LineEnding +
+    '    url: https://github.com/acme/core' + LineEnding +
+    '    version: 1.2.3' + LineEnding +
+    '    rev: aabbccddeeff00112233445566778899aabbccdd' + LineEnding +
+    '    integrity: sha256-0000000000000000000000000000000000000000000000000000000000000000' + LineEnding);
+  Obj := RunJson(['pkg', 'list', '--json', '--offline', '-m', FDir], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Obj.Booleans['success']);
+    AssertEquals(1, Obj.Arrays['packages'].Count);
+    Pkg := Obj.Arrays['packages'].Objects[0];
+    AssertEquals('core', Pkg.Strings['name']);
+    AssertEquals('build', Pkg.Strings['scope']);
+    AssertFalse(Pkg.Booleans['cached']);
+    AssertEquals('1.2.3', Pkg.Strings['version']);
+    AssertEquals('aabbccddeeff00112233445566778899aabbccdd', Pkg.Strings['rev']);
+    AssertEquals('sha256-0000000000000000000000000000000000000000000000000000000000000000', Pkg.Strings['integrity']);
+    AssertTrue(Pkg.Nulls['rootDir']);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TPkgCommandRunTests.TestListTestScope;
+var
+  Obj, Pkg: TJSONObject;
+  ExitCode, I: Integer;
+  SawBuild, SawLocalTest, SawUncachedTest: Boolean;
+begin
+  EnsureDirExists(JoinPath(FDir, 'deps/core'));
+  EnsureDirExists(JoinPath(FDir, 'deps/helpers'));
+  WriteFileTextUtf8(JoinPath(FDir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: lonely' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    core: ./deps/core' + LineEnding +
+    '  test:' + LineEnding +
+    '    dependencies:' + LineEnding +
+    '      helpers: ./deps/helpers' + LineEnding +
+    '      mocks: https://github.com/acme/mocks@^2.0.0' + LineEnding);
+  Obj := RunJson(['pkg', 'list', '--json', '--offline', '--test', '-m', FDir], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue(Obj.Booleans['success']);
+    AssertEquals(3, Obj.Arrays['packages'].Count);
+    SawBuild := False;
+    SawLocalTest := False;
+    SawUncachedTest := False;
+    for I := 0 to Obj.Arrays['packages'].Count - 1 do
+    begin
+      Pkg := Obj.Arrays['packages'].Objects[I];
+      if Pkg.Strings['name'] = 'core' then
+      begin
+        SawBuild := True;
+        AssertEquals('build', Pkg.Strings['scope']);
+        AssertTrue(Pkg.Booleans['cached']);
+        AssertFalse(Pkg.Nulls['rootDir']);
+      end
+      else if Pkg.Strings['name'] = 'helpers' then
+      begin
+        SawLocalTest := True;
+        AssertEquals('test', Pkg.Strings['scope']);
+        AssertTrue(Pkg.Booleans['cached']);
+        AssertFalse(Pkg.Nulls['rootDir']);
+      end
+      else if Pkg.Strings['name'] = 'mocks' then
+      begin
+        SawUncachedTest := True;
+        AssertEquals('test', Pkg.Strings['scope']);
+        AssertFalse(Pkg.Booleans['cached']);
+        AssertTrue(Pkg.Nulls['rootDir']);
+      end;
+    end;
+    AssertTrue(SawBuild and SawLocalTest and SawUncachedTest);
   finally
     Obj.Free;
   end;
