@@ -15,7 +15,6 @@ type
     llsExited
   );
 
-  TLspLogEvent = procedure(const AMessage: string) of object;
 
   TLspServer = class
   private
@@ -28,7 +27,7 @@ type
     FNextServerRequestId: Int64;
     FInitParams: TLspInitializeParams;
     FCapabilities: TLspServerCapabilities;
-    FOnLog: TLspLogEvent;
+    FOnLog: TRpcLogEvent;
     // The input failed (not just ended): the server ends with an error, as nik mcp does
     FTransportFailed: Boolean;
     { Messages read ahead of the one being handled, in their order; owned. }
@@ -133,7 +132,7 @@ type
     property ExitCode: Integer read FExitCode;
     property InitParams: TLspInitializeParams read FInitParams;
     property Capabilities: TLspServerCapabilities read FCapabilities;
-    property OnLog: TLspLogEvent read FOnLog write FOnLog;
+    property OnLog: TRpcLogEvent read FOnLog write FOnLog;
   end;
 
 implementation

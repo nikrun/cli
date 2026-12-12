@@ -20,8 +20,8 @@ type
     FServer: TMcpServer;
     FDefaultManifest: string;
     FDefaultProfile: string;
-    function GetOnLog: TMcpLogProc;
-    procedure SetOnLog(const Value: TMcpLogProc);
+    function GetOnLog: TRpcLogEvent;
+    procedure SetOnLog(const Value: TRpcLogEvent);
     function EffectiveManifest(Args: TJSONObject): string;
     function EffectiveProfile(Args: TJSONObject): string;
     procedure RegisterNikrunTools;
@@ -39,7 +39,7 @@ type
     function HandleRawPayload(const Payload: string): string;
     function Run: Integer;
     property Server: TMcpServer read FServer;
-    property OnLog: TMcpLogProc read GetOnLog write SetOnLog;
+    property OnLog: TRpcLogEvent read GetOnLog write SetOnLog;
   end;
 
 { The result of the check_project tool: counts and the diagnostics as nik build --json writes them. }
@@ -165,12 +165,12 @@ begin
   inherited Destroy;
 end;
 
-function TNikMcpServer.GetOnLog: TMcpLogProc;
+function TNikMcpServer.GetOnLog: TRpcLogEvent;
 begin
   Result := FServer.OnLog;
 end;
 
-procedure TNikMcpServer.SetOnLog(const Value: TMcpLogProc);
+procedure TNikMcpServer.SetOnLog(const Value: TRpcLogEvent);
 begin
   FServer.OnLog := Value;
 end;

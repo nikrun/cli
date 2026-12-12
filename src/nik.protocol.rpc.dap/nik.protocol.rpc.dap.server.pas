@@ -14,7 +14,6 @@ type
     dlsTerminated
   );
 
-  TDapLogEvent = procedure(const LogMsg: string) of object;
 
   { Base Debug Adapter Protocol server over Content-Length framed TRpcTransport.
     Drives the request/response/event loop and delegates debug operations to
@@ -30,7 +29,7 @@ type
     FAutoSendInitializedEvent: Boolean;
     FInitArgs: TDapInitializeArgs;
     FCapabilities: TDapCapabilities;
-    FOnLog: TDapLogEvent;
+    FOnLog: TRpcLogEvent;
 
     function AllocSeq: Int64;
     { Writes a message to the client; the log, when there is one, records it. }
@@ -105,7 +104,7 @@ type
     property AutoSendInitializedEvent: Boolean read FAutoSendInitializedEvent write FAutoSendInitializedEvent;
     property InitArgs: TDapInitializeArgs read FInitArgs;
     property Capabilities: TDapCapabilities read FCapabilities;
-    property OnLog: TDapLogEvent read FOnLog write FOnLog;
+    property OnLog: TRpcLogEvent read FOnLog write FOnLog;
   end;
 
 implementation

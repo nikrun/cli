@@ -11,14 +11,12 @@ uses
   nik.protocol.rpc.mcp.types;
 
 type
-  TMcpLogProc = procedure(const Msg: string) of object;
-
   TMcpServer = class
   private
     FTransport: TRpcTransport;
     FInfo: TMcpServerInfo;
     FTools: array of TMcpToolDef;
-    FOnLog: TMcpLogProc;
+    FOnLog: TRpcLogEvent;
     FInitializeReceived: Boolean;
     FClientInitialized: Boolean;
     FStopRequested: Boolean;
@@ -36,7 +34,7 @@ type
     function HandleRawPayload(const Payload: string): string;
     function Run: Integer;
     procedure RequestStop;
-    property OnLog: TMcpLogProc read FOnLog write FOnLog;
+    property OnLog: TRpcLogEvent read FOnLog write FOnLog;
     property InitializeReceived: Boolean read FInitializeReceived;
     property ClientInitialized: Boolean read FClientInitialized;
     property ToolCount: Integer read GetToolCount;

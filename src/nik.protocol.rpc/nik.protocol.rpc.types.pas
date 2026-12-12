@@ -17,6 +17,9 @@ const
   RPC_ERR_INTERNAL_ERROR   = -32603;
 
 type
+  { Receives the trace lines of a protocol server (nik lsp, nik dap, nik mcp), for --log-file. }
+  TRpcLogEvent = procedure(const Message: string) of object;
+
   ERpcError = class(Exception);
 
   ERpcProtocolError = class(ERpcError)
