@@ -72,7 +72,7 @@ implementation
 
 uses
   {$IFDEF WINDOWS}Windows,{$ENDIF}
-  nik.types, nik.paths;
+  nik.types, nik.paths, nik.json;
 
 { True when Text is well-formed UTF-8: every lead byte has its continuation bytes. }
 function IsWellFormedUtf8(const Text: string): Boolean;
@@ -154,10 +154,7 @@ begin
   begin
     Obj := TJSONObject.Create;
     Result.Add(Obj);
-    if Diags[I].FilePath <> '' then
-      Obj.Add('file', Diags[I].FilePath)
-    else
-      Obj.Add('file', TJSONNull.Create);
+    Obj.Add('file', StringOrNull(Diags[I].FilePath));
     Obj.Add('line', Diags[I].Line);
     Obj.Add('column', Diags[I].Column);
     Obj.Add('severity', SeverityToString(Diags[I].Severity));

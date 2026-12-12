@@ -97,7 +97,7 @@ implementation
 
 uses
   nik.term, nik.cli, nik.paths, nik.cache, nik.log, nik.host, nik.platform, nik.cross, nik.manifest.types, nik.manifest.kind,
-  nik.compiler.types, nik.source, nik.pkg.types, nik.pkg.lock;
+  nik.compiler.types, nik.source, nik.pkg.types, nik.pkg.lock, nik.json;
 
 { Arg as it is typed in the shell of the platform, so the shown command line can be copied: on Windows quoted
   by the rules of CommandLineToArgvW (backslashes before a quote doubled, quotes escaped), elsewhere in single
@@ -491,10 +491,7 @@ begin
     else
       ToolObj.Add('sysrootId', TJSONNull.Create);
     ToolObj.Add('sysrootInstalled', Res.TargetSysrootAutoInstalled);
-    if Res.EffectiveSysrootPath <> '' then
-      ToolObj.Add('sysrootPath', Res.EffectiveSysrootPath)
-    else
-      ToolObj.Add('sysrootPath', TJSONNull.Create);
+    ToolObj.Add('sysrootPath', StringOrNull(Res.EffectiveSysrootPath));
     ToolObj.Add('installPath', Res.HostSdk.InstallPath);
     ToolObj.Add('sdkInstalled', Res.SdkAutoInstalled);
     ToolObj.Add('compilerBinary', Res.Compile.Spec.CompilerBinary);

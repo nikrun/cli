@@ -102,7 +102,7 @@ uses
   nik.pkg.types,
   nik.pkg.source,
   nik.yaml,
-  nik.fpc.catalog;
+  nik.fpc.catalog, nik.json;
 
 function SanitizePascalIdentifier(const ARawName: string): string;
 var
@@ -726,10 +726,7 @@ begin
     Root.Add('name', Project.Name);
     Root.Add('fpcVersion', Project.FpcVersion);
     Root.Add('usedTemplate', Project.TemplatePath <> '');
-    if Project.TemplatePath <> '' then
-      Root.Add('templatePath', Project.TemplatePath)
-    else
-      Root.Add('templatePath', TJSONNull.Create);
+    Root.Add('templatePath', StringOrNull(Project.TemplatePath));
     for I := 0 to High(Project.CreatedFiles) do
       CreatedArr.Add(Project.CreatedFiles[I]);
     Root.Add('createdFiles', CreatedArr);

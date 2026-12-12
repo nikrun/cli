@@ -132,7 +132,7 @@ uses
   Pascaline.Style.Table, Pascaline.Style.Layout,
   nik.platform, nik.paths, nik.term, nik.cli, nik.cross, nik.stream,
   nik.manifest.io, nik.manifest.resolve,
-  nik.semver, nik.pkg.lock, nik.pkg.resolve, nik.pkg.source, nik.sort;
+  nik.semver, nik.pkg.lock, nik.pkg.resolve, nik.pkg.source, nik.sort, nik.json;
 
 type
   TPkgFetchTextReporter = class(TPkgReporter)
@@ -171,30 +171,12 @@ begin
     Obj.Add('cached', not P.Uncached);
     Obj.Add('direct', P.Direct);
     Obj.Add('overriddenLocally', P.OverriddenLocally);
-    if P.Url <> '' then
-      Obj.Add('url', P.Url)
-    else
-      Obj.Add('url', TJSONNull.Create);
-    if P.Subpath <> '' then
-      Obj.Add('subpath', P.Subpath)
-    else
-      Obj.Add('subpath', TJSONNull.Create);
-    if P.Version <> '' then
-      Obj.Add('version', P.Version)
-    else
-      Obj.Add('version', TJSONNull.Create);
-    if P.Rev <> '' then
-      Obj.Add('rev', P.Rev)
-    else
-      Obj.Add('rev', TJSONNull.Create);
-    if P.IntegrityOrSha256 <> '' then
-      Obj.Add('integrity', P.IntegrityOrSha256)
-    else
-      Obj.Add('integrity', TJSONNull.Create);
-    if P.RootDir <> '' then
-      Obj.Add('rootDir', P.RootDir)
-    else
-      Obj.Add('rootDir', TJSONNull.Create);
+    Obj.Add('url', StringOrNull(P.Url));
+    Obj.Add('subpath', StringOrNull(P.Subpath));
+    Obj.Add('version', StringOrNull(P.Version));
+    Obj.Add('rev', StringOrNull(P.Rev));
+    Obj.Add('integrity', StringOrNull(P.IntegrityOrSha256));
+    Obj.Add('rootDir', StringOrNull(P.RootDir));
     Result.Add(Obj);
   end;
 end;
@@ -720,22 +702,13 @@ begin
   try
     Root.Add('success', True);
     Root.Add('url', Info.NormalizedUrl);
-    if Info.DefaultBranch <> '' then
-      Root.Add('defaultBranch', Info.DefaultBranch)
-    else
-      Root.Add('defaultBranch', TJSONNull.Create);
-    if Info.HeadCommit <> '' then
-      Root.Add('headCommit', Info.HeadCommit)
-    else
-      Root.Add('headCommit', TJSONNull.Create);
+    Root.Add('defaultBranch', StringOrNull(Info.DefaultBranch));
+    Root.Add('headCommit', StringOrNull(Info.HeadCommit));
     if TryFindLatestStableSemVer(Info, LatestVer, LatestCommit) then
       Root.Add('latestVersion', LatestVer.ToString)
     else
       Root.Add('latestVersion', TJSONNull.Create);
-    if SuggestedYaml <> '' then
-      Root.Add('suggestedYaml', SuggestedYaml)
-    else
-      Root.Add('suggestedYaml', TJSONNull.Create);
+    Root.Add('suggestedYaml', StringOrNull(SuggestedYaml));
 
     TagsArr := TJSONArray.Create;
     for I := 0 to High(TagIndices) do

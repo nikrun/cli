@@ -827,15 +827,6 @@ begin
   Result := Obj;
 end;
 
-function StringArrayToJson(const AItems: TRpcStringArray): TJSONArray;
-var
-  I: Integer;
-begin
-  Result := TJSONArray.Create;
-  for I := 0 to High(AItems) do
-    Result.Add(AItems[I]);
-end;
-
 function SemanticTokensLegendToJson(const Legend: TLspSemanticTokensLegend): TJSONObject;
 begin
   Result := TJSONObject.Create;

@@ -214,7 +214,7 @@ implementation
 
 uses
   Classes, StrUtils, nik.term, nik.cli, nik.paths, nik.host, nik.platform, nik.cross, nik.manifest.io, nik.manifest.kind,
-  nik.manifest.resolve, nik.compiler.types, nik.build.pipeline;
+  nik.manifest.resolve, nik.compiler.types, nik.build.pipeline, nik.json;
 
 function FormatWarning(const Warning: TTestWarning): string;
 begin
@@ -222,14 +222,6 @@ begin
     Result := Format('%s(%d): %s', [Warning.FilePath, Warning.Line, Warning.Message])
   else
     Result := Warning.Message;
-end;
-
-function LocationJson(const FilePath: string): TJSONData;
-begin
-  if FilePath = '' then
-    Result := TJSONNull.Create
-  else
-    Result := TJSONString.Create(FilePath);
 end;
 
 function ItemToJson(const Item: TTestResultItem; const Units: TTestUnitInfoArray;
@@ -244,10 +236,7 @@ begin
   Result.Add('unit', Item.UnitName);
   Result.Add('class', Item.ClassName);
   Result.Add('method', Item.MethodName);
-  if Item.FilePath <> '' then
-    Result.Add('file', Item.FilePath)
-  else
-    Result.Add('file', TJSONNull.Create);
+  Result.Add('file', StringOrNull(Item.FilePath));
   Result.Add('line', Item.Line);
   if not WithStatus then
     Exit;
@@ -259,7 +248,7 @@ begin
     Fail := TJSONObject.Create;
     Fail.Add('kind', Item.Failure.Kind);
     Fail.Add('message', Item.Failure.Message);
-    Fail.Add('file', LocationJson(FailFile));
+    Fail.Add('file', StringOrNull(FailFile));
     Fail.Add('line', FailLine);
     Fail.Add('exception', Item.Failure.ExceptionName);
     Fail.Add('sourceUnit', Item.Failure.SourceUnit);
@@ -869,7 +858,7 @@ begin
             Obj.Add('id', Event.Id);
             Obj.Add('kind', Event.FailKind);
             Obj.Add('message', Event.Message);
-            Obj.Add('file', LocationJson(FailFile));
+            Obj.Add('file', StringOrNull(FailFile));
             Obj.Add('line', FailLine);
             Obj.Add('exception', Event.ExceptionName);
             Obj.Add('durationMs', Event.DurationMs);
@@ -877,10 +866,7 @@ begin
         tekOutput:
           begin
             Obj.Add('event', 'output');
-            if Event.Id <> '' then
-              Obj.Add('id', Event.Id)
-            else
-              Obj.Add('id', TJSONNull.Create);
+            Obj.Add('id', StringOrNull(Event.Id));
             Obj.Add('text', Event.Text);
           end;
       else

@@ -15,6 +15,11 @@ function JsonGetBool(Obj: TJSONObject; const Key: string; DefaultVal: Boolean = 
 function JsonGetObj(Obj: TJSONObject; const Key: string): TJSONObject;
 function JsonGetArr(Obj: TJSONObject; const Key: string): TJSONArray;
 
+{ Value as a JSON string, or JSON null when it is empty. }
+function StringOrNull(const Value: string): TJSONData;
+{ Items as a JSON array of strings. }
+function StringArrayToJson(const Items: array of string): TJSONArray;
+
 implementation
 
 function JsonGetStr(Obj: TJSONObject; const Key: string; const DefaultVal: string): string;
@@ -101,6 +106,23 @@ begin
     Result := TJSONArray(D)
   else
     Result := nil;
+end;
+
+function StringOrNull(const Value: string): TJSONData;
+begin
+  if Value = '' then
+    Result := TJSONNull.Create
+  else
+    Result := TJSONString.Create(Value);
+end;
+
+function StringArrayToJson(const Items: array of string): TJSONArray;
+var
+  I: Integer;
+begin
+  Result := TJSONArray.Create;
+  for I := 0 to High(Items) do
+    Result.Add(Items[I]);
 end;
 
 end.

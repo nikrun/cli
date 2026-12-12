@@ -81,7 +81,7 @@ implementation
 uses
   SysUtils, Classes, fpjson, Pascaline.Core.Style, Pascaline.Core.Render, Pascaline.Style.Theme,
   Pascaline.Style.Table, Pascaline.Style.Layout, nik.paths, nik.fs, nik.term, nik.log, nik.cli,
-  nik.stream, nik.host, nik.platform, nik.cross, nik.sdk.manager;
+  nik.stream, nik.host, nik.platform, nik.cross, nik.sdk.manager, nik.json;
 
 type
   TInt64Array = array of Int64;
@@ -261,15 +261,6 @@ begin
   Result.Add('triplet', Triplet);
 end;
 
-function StringArrayToJson(const Items: TStringArray): TJSONArray;
-var
-  I: Integer;
-begin
-  Result := TJSONArray.Create;
-  for I := 0 to High(Items) do
-    Result.Add(Items[I]);
-end;
-
 function SdkCrossCpus(const Sdk: TInstalledSdk): TStringArray;
 var
   I: Integer;
@@ -285,10 +276,7 @@ begin
   Result := TJSONObject.Create;
   if IncludeRef then
     Result.Add('ref', Ref);
-  if Trim(Commit) <> '' then
-    Result.Add('commit', Commit)
-  else
-    Result.Add('commit', TJSONNull.Create);
+  Result.Add('commit', StringOrNull(Trim(Commit)));
 end;
 
 function SdkJson(const Sdk: TInstalledSdk): TJSONObject;
@@ -760,10 +748,7 @@ begin
       ItemObj.Add('installPath', Sdks[I].InstallPath);
       ItemObj.Add('sizeBytes', Sizes[I]);
       ItemObj.Add('updateAvailable', Updates[I] <> '');
-      if Updates[I] <> '' then
-        ItemObj.Add('latestCommit', Updates[I])
-      else
-        ItemObj.Add('latestCommit', TJSONNull.Create);
+      ItemObj.Add('latestCommit', StringOrNull(Updates[I]));
       Arr.Add(ItemObj);
     end;
     Root.Add('sdks', Arr);
@@ -848,10 +833,7 @@ begin
       if HasInst then
       begin
         ItemObj.Add('installedId', MatchedSdk.Manifest.SdkId);
-        if Trim(MatchedSdk.Manifest.GitCommit) <> '' then
-          ItemObj.Add('installedCommit', MatchedSdk.Manifest.GitCommit)
-        else
-          ItemObj.Add('installedCommit', TJSONNull.Create);
+        ItemObj.Add('installedCommit', StringOrNull(Trim(MatchedSdk.Manifest.GitCommit)));
       end
       else
       begin
@@ -983,15 +965,9 @@ begin
     ItemObj.Add('host', HostOrTargetJson(Items[I].HostOs, Items[I].HostCpuArch, Items[I].HostTriplet));
     ItemObj.Add('action', Items[I].ActionName);
     ItemObj.Add('previousId', Items[I].PreviousSdkId);
-    if Trim(Items[I].PreviousCommit) <> '' then
-      ItemObj.Add('previousCommit', Items[I].PreviousCommit)
-    else
-      ItemObj.Add('previousCommit', TJSONNull.Create);
+    ItemObj.Add('previousCommit', StringOrNull(Trim(Items[I].PreviousCommit)));
     ItemObj.Add('currentId', Items[I].CurrentSdkId);
-    if Trim(Items[I].CurrentCommit) <> '' then
-      ItemObj.Add('currentCommit', Items[I].CurrentCommit)
-    else
-      ItemObj.Add('currentCommit', TJSONNull.Create);
+    ItemObj.Add('currentCommit', StringOrNull(Trim(Items[I].CurrentCommit)));
     ItemObj.Add('installPath', Items[I].InstallPath);
 
     RemArr := TJSONArray.Create;

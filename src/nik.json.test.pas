@@ -11,6 +11,8 @@ type
   TJsonHelperTests = class(TTestCase)
   published
     procedure TestLenientGetters;
+    procedure TestStringOrNull;
+    procedure TestStringArrayToJson;
   end;
 
 implementation
@@ -41,6 +43,45 @@ begin
     AssertNull(JsonGetObj(nil, 'o'));
   finally
     Obj.Free;
+  end;
+end;
+
+procedure TJsonHelperTests.TestStringOrNull;
+var
+  Data: TJSONData;
+begin
+  Data := StringOrNull('');
+  try
+    AssertTrue('empty becomes null', Data.JSONType = jtNull);
+  finally
+    Data.Free;
+  end;
+  Data := StringOrNull(' x');
+  try
+    AssertTrue(Data.JSONType = jtString);
+    AssertEquals(' x', Data.AsString);
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TJsonHelperTests.TestStringArrayToJson;
+var
+  Arr: TJSONArray;
+  Items: array of string;
+begin
+  Arr := StringArrayToJson([]);
+  try
+    AssertEquals('[]', Arr.AsJSON);
+  finally
+    Arr.Free;
+  end;
+  Items := ['a', '', 'c'];
+  Arr := StringArrayToJson(Items);
+  try
+    AssertEquals('["a", "", "c"]', Arr.AsJSON);
+  finally
+    Arr.Free;
   end;
 end;
 

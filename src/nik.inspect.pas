@@ -163,7 +163,8 @@ uses
   Classes, Contnrs, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
   nik.types, nik.sdk, nik.sdk.local, nik.paths, nik.fs, nik.host, nik.cross, nik.manifest.types, nik.manifest.kind,
   nik.manifest.io, nik.manifest.resolve, nik.pkg.types, nik.pkg.lock, nik.pkg.resolve,
-  nik.project, nik.sdk.manager, nik.test.discovery, nik.lsp.check, nik.lsp.index, nik.protocol.rpc.uri;
+  nik.project, nik.sdk.manager, nik.test.discovery, nik.lsp.check, nik.lsp.index, nik.protocol.rpc.uri,
+  nik.json;
 
 function ResolveManifestSpecWithoutSdk(const ManifestPath, ProfileName: string;
   ForTest: Boolean; var Context: TNikWorkspaceContext): Boolean;
@@ -2180,14 +2181,6 @@ begin
     end;
     Result.Manifests[I] := Entry;
   end;
-end;
-
-function StringOrNull(const Value: string): TJSONData;
-begin
-  if Value = '' then
-    Result := TJSONNull.Create
-  else
-    Result := TJSONString.Create(Value);
 end;
 
 function PosObj(Line, Col: Integer): TJSONObject;
