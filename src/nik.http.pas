@@ -201,7 +201,7 @@ var
   StatusCode, StatusSize, HeaderIdx: DWORD;
   LenBuf: array[0..63] of WideChar;
   LenBufSize: DWORD;
-  TotalBytes, TotalRead: Int64;
+  TotalBytes, TotalRead, AnnouncedBytes: Int64;
   Buf: array[0..BUF_SIZE - 1] of Byte;
   ChunkRead: DWORD;
   LastTick, NowTick: QWord;
@@ -239,11 +239,16 @@ begin
       end;
 
       TotalBytes := AExpectedSize;
+      AnnouncedBytes := -1;
       FillChar(LenBuf, SizeOf(LenBuf), 0);
       LenBufSize := SizeOf(LenBuf) - SizeOf(WideChar);
       HeaderIdx := 0;
       if HttpQueryInfoW(HUrl, HTTP_QUERY_CONTENT_LENGTH, @LenBuf[0], @LenBufSize, @HeaderIdx) then
-        TotalBytes := StrToInt64Def(Trim(UTF8Encode(UnicodeString(PWideChar(@LenBuf[0])))), AExpectedSize);
+      begin
+        AnnouncedBytes := StrToInt64Def(Trim(UTF8Encode(UnicodeString(PWideChar(@LenBuf[0])))), -1);
+        if AnnouncedBytes >= 0 then
+          TotalBytes := AnnouncedBytes;
+      end;
 
       TotalRead := 0;
       LastTick := 0;
@@ -270,6 +275,10 @@ begin
           end;
         end;
       end;
+
+      // WinInet ends the body without an error when the connection breaks: a cut-off file is not a download
+      if (AnnouncedBytes >= 0) and (TotalRead <> AnnouncedBytes) then
+        raise ENikError.CreateFmt('Download of %s ended after %d of %d bytes.', [AUrl, TotalRead, AnnouncedBytes]);
 
       if Assigned(AProgress) then
         AProgress(TotalRead, TotalBytes);

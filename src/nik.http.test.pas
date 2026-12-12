@@ -74,10 +74,24 @@ type
     procedure TestFailedDownloadLeavesNoFile;
   end;
 
+  {$IFDEF WINDOWS}
+  // TWinInetHttpClient against a server on the loopback interface.
+  TWinInetHttpClientTests = class(TTestCase)
+  private
+    FDir: string;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestDownloadCutShortIsAnError;
+    procedure TestCompleteDownload;
+  end;
+  {$ENDIF}
+
 implementation
 
 uses
-  Classes, nik.types, nik.paths, nik.fs, nik.version, nik.process.runner;
+  Classes, {$IFDEF WINDOWS}sockets, ssockets,{$ENDIF} nik.types, nik.paths, nik.fs, nik.version, nik.process.runner;
 
 function TFileUrlTests.LocalPath(const Url: string): string;
 begin
@@ -406,6 +420,142 @@ begin
   DeleteDirectoryRecursive(FDir);
 end;
 
+{$IFDEF WINDOWS}
+type
+  { Answers one HTTP request on 127.0.0.1 with Response and closes the connection. }
+  TOneShotHttpServer = class(TThread)
+  private
+    FServer: TInetServer;
+    FResponse: string;
+    FPort: Word;
+    procedure HandleConnect(Sender: TObject; Data: TSocketStream);
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(const Response: string);
+    destructor Destroy; override;
+    property Port: Word read FPort;
+  end;
+
+function FreeLoopbackPort: Word;
+var
+  Handle: sockets.TSocket;
+  Addr: TInetSockAddr;
+  Len: TSockLen;
+begin
+  Handle := fpSocket(AF_INET, SOCK_STREAM, 0);
+  try
+    FillChar(Addr, SizeOf(Addr), 0);
+    Addr.sin_family := AF_INET;
+    Addr.sin_port := 0;
+    Addr.sin_addr := StrToNetAddr('127.0.0.1');
+    if fpBind(Handle, @Addr, SizeOf(Addr)) <> 0 then
+      raise Exception.Create('Cannot bind a loopback socket.');
+    Len := SizeOf(Addr);
+    if fpGetSockName(Handle, @Addr, @Len) <> 0 then
+      raise Exception.Create('Cannot read the bound port.');
+    Result := NToHs(Addr.sin_port);
+  finally
+    CloseSocket(Handle);
+  end;
+end;
+
+constructor TOneShotHttpServer.Create(const Response: string);
+begin
+  FResponse := Response;
+  FPort := FreeLoopbackPort;
+  FServer := TInetServer.Create('127.0.0.1', FPort);
+  FServer.ReuseAddress := True;
+  FServer.MaxConnections := 1;
+  FServer.OnConnect := @HandleConnect;
+  // Listening before the thread runs: the client may connect at once
+  FServer.Bind;
+  FServer.Listen;
+  inherited Create(False);
+end;
+
+destructor TOneShotHttpServer.Destroy;
+begin
+  WaitFor;
+  FServer.Free;
+  inherited Destroy;
+end;
+
+procedure TOneShotHttpServer.HandleConnect(Sender: TObject; Data: TSocketStream);
+var
+  Request: string;
+  Ch: Char;
+begin
+  try
+    Request := '';
+    while (Pos(#13#10#13#10, Request) = 0) and (Data.Read(Ch, 1) = 1) do
+      Request := Request + Ch;
+    Data.WriteBuffer(FResponse[1], Length(FResponse));
+  finally
+    Data.Free;
+  end;
+  FServer.StopAccepting(False);
+end;
+
+procedure TOneShotHttpServer.Execute;
+begin
+  FServer.StartAccepting;
+end;
+
+procedure TWinInetHttpClientTests.SetUp;
+begin
+  FDir := UniqueTempDir('nik-unit-wininet');
+  EnsureDirExists(FDir);
+end;
+
+procedure TWinInetHttpClientTests.TearDown;
+begin
+  DeleteDirectoryRecursive(FDir);
+end;
+
+procedure TWinInetHttpClientTests.TestDownloadCutShortIsAnError;
+var
+  Server: TOneShotHttpServer;
+  Client: TWinInetHttpClient;
+  Failed: string;
+begin
+  // The connection breaks after 5 of 100 announced bytes: a truncated file must not count as downloaded
+  Server := TOneShotHttpServer.Create('HTTP/1.1 200 OK'#13#10'Content-Length: 100'#13#10 +
+    'Connection: close'#13#10#13#10'short');
+  Client := TWinInetHttpClient.Create;
+  try
+    Failed := '';
+    try
+      Client.DownloadFile(Format('http://127.0.0.1:%d/sdk.zip', [Server.Port]), JoinPath(FDir, 'sdk.zip'), nil, 0);
+    except
+      on E: ENikError do
+        Failed := E.Message;
+    end;
+    AssertTrue('a short body is an error: ' + Failed, Pos('5 of 100 bytes', Failed) > 0);
+  finally
+    Client.Free;
+    Server.Free;
+  end;
+end;
+
+procedure TWinInetHttpClientTests.TestCompleteDownload;
+var
+  Server: TOneShotHttpServer;
+  Client: TWinInetHttpClient;
+begin
+  Server := TOneShotHttpServer.Create('HTTP/1.1 200 OK'#13#10'Content-Length: 5'#13#10 +
+    'Connection: close'#13#10#13#10'whole');
+  Client := TWinInetHttpClient.Create;
+  try
+    Client.DownloadFile(Format('http://127.0.0.1:%d/sdk.zip', [Server.Port]), JoinPath(FDir, 'sdk.zip'), nil, 0);
+    AssertEquals('whole', ReadFileTextUtf8(JoinPath(FDir, 'sdk.zip')));
+  finally
+    Client.Free;
+    Server.Free;
+  end;
+end;
+{$ENDIF}
+
 procedure THttpClientTests.TestPlatformClient;
 begin
   SetHttpClient(nil);
@@ -465,4 +615,7 @@ initialization
   RegisterTest(TLocalTransferTests);
   RegisterTest(TCommandLineHttpClientTests);
   RegisterTest(THttpClientTests);
+  {$IFDEF WINDOWS}
+  RegisterTest(TWinInetHttpClientTests);
+  {$ENDIF}
 end.
