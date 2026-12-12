@@ -6,7 +6,8 @@ unit nik.build.pipeline;
 interface
 
 uses
-  SysUtils, Classes, fpjson, Pascaline.Cli.Command, nik.types, nik.compiler.diag, nik.cmd, nik.project;
+  SysUtils, Classes, fpjson, Pascaline.Cli.Command, nik.types, nik.compiler.diag, nik.cmd, nik.project,
+  nik.manifest.types;
 
 type
   TBuildPipelineOptions = record
@@ -91,6 +92,13 @@ procedure AddProjectFlags(Command: TCommand; const CleanText, BuildVersionText: 
 { The project options of the flags of AddProjectFlags; without network nothing is installed. }
 function ReadProjectTargetOptions(Context: TCommandContext): TProjectTargetOptions;
 
+{ The 'project' object of nik build --json and nik test --json: kind, name, profile, manifestPath and
+  projectDir. The caller frees it. }
+function ProjectJson(const Manifest: TResolvedManifest; const Profile: string): TJSONObject;
+{ The 'toolchain' object of nik build --json and nik test --json: the SDK, host and target of Res and
+  whether the SDK was installed for this run. The caller frees it. }
+function ToolchainJson(const Res: TProjectCompileResult; SdkInstalled: Boolean): TJSONObject;
+
 { The compiler call as `nik build --verbose` shows it: arguments with blanks or tabs in double quotes. }
 function FormatCommandLine(const Exe: string; const Args: TStringArray): string;
 { Short one-line label for an active compiler progress event (empty for diagnostics). }
@@ -102,7 +110,7 @@ function CompilerDiagnosticLine(const Diag: TCompilerDiagnostic): string;
 implementation
 
 uses
-  nik.term, nik.cli, nik.paths, nik.cache, nik.log, nik.host, nik.platform, nik.cross, nik.manifest.types, nik.manifest.kind,
+  nik.term, nik.cli, nik.paths, nik.cache, nik.log, nik.host, nik.platform, nik.cross, nik.manifest.kind,
   nik.compiler.types, nik.source, nik.pkg.types, nik.pkg.lock, nik.json;
 
 { Arg as it is typed in the shell of the platform, so the shown command line can be copied: on Windows quoted
@@ -463,22 +471,12 @@ begin
     Root.Add('exitCode', Res.Compile.ExitCode);
     Root.Add('durationMs', Res.Compile.DurationMs);
 
-    ProjObj := TJSONObject.Create;
-    ProjObj.Add('kind', ArtifactKindOf(Res.Manifest.Kind).Name);
-    ProjObj.Add('name', Res.Manifest.ProjectName);
+    ProjObj := ProjectJson(Res.Manifest, Res.Manifest.ProfileName);
     ProjObj.Add('version', Res.Manifest.ProjectVersion);
-    ProjObj.Add('profile', Res.Manifest.ProfileName);
-    ProjObj.Add('manifestPath', Res.Manifest.ManifestPath);
-    ProjObj.Add('projectDir', Res.Manifest.ProjectDir);
     ProjObj.Add('entryPath', Res.Compile.Spec.EntryPath);
     Root.Add('project', ProjObj);
 
-    ToolObj := TJSONObject.Create;
-    ToolObj.Add('sdkId', Res.HostSdk.Manifest.SdkId);
-    ToolObj.Add('fpcVersion', Res.HostSdk.Manifest.FpcVersion);
-    ToolObj.Add('hostTriplet', Res.HostSdk.Manifest.HostTriplet);
-    ToolObj.Add('targetTriplet', Res.Target.Triplet);
-    ToolObj.Add('crossBuild', Res.IsCrossBuild);
+    ToolObj := ToolchainJson(Res, Res.SdkAutoInstalled);
     if Res.HasTargetPack then
       ToolObj.Add('targetPackId', Res.TargetPack.Manifest.TargetPackId)
     else
@@ -496,7 +494,6 @@ begin
     ToolObj.Add('sysrootInstalled', Res.TargetSysrootAutoInstalled);
     ToolObj.Add('sysrootPath', StringOrNull(Res.EffectiveSysrootPath));
     ToolObj.Add('installPath', Res.HostSdk.InstallPath);
-    ToolObj.Add('sdkInstalled', Res.SdkAutoInstalled);
     ToolObj.Add('compilerBinary', Res.Compile.Spec.CompilerBinary);
     ToolObj.Add('fpcCfg', Res.Compile.Spec.FpcCfgPath);
     Root.Add('toolchain', ToolObj);
@@ -540,6 +537,27 @@ begin
     Result := 0
   else
     Result := Res.Compile.ExitCode;
+end;
+
+function ProjectJson(const Manifest: TResolvedManifest; const Profile: string): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('kind', ArtifactKindOf(Manifest.Kind).Name);
+  Result.Add('name', Manifest.ProjectName);
+  Result.Add('profile', Profile);
+  Result.Add('manifestPath', Manifest.ManifestPath);
+  Result.Add('projectDir', Manifest.ProjectDir);
+end;
+
+function ToolchainJson(const Res: TProjectCompileResult; SdkInstalled: Boolean): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('sdkId', Res.HostSdk.Manifest.SdkId);
+  Result.Add('fpcVersion', Res.HostSdk.Manifest.FpcVersion);
+  Result.Add('hostTriplet', Res.HostSdk.Manifest.HostTriplet);
+  Result.Add('targetTriplet', Res.Target.Triplet);
+  Result.Add('crossBuild', Res.IsCrossBuild);
+  Result.Add('sdkInstalled', SdkInstalled);
 end;
 
 procedure AddProjectFlags(Command: TCommand; const CleanText, BuildVersionText: string);

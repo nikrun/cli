@@ -308,16 +308,6 @@ begin
     Result.Add('notRun', Summary.NotRun);
 end;
 
-function ProjectToJson(const Manifest: TResolvedManifest; const Profile: string): TJSONObject;
-begin
-  Result := TJSONObject.Create;
-  Result.Add('kind', ArtifactKindOf(Manifest.Kind).Name);
-  Result.Add('name', Manifest.ProjectName);
-  Result.Add('profile', Profile);
-  Result.Add('manifestPath', Manifest.ManifestPath);
-  Result.Add('projectDir', Manifest.ProjectDir);
-end;
-
 { An outcome without a test run: nothing failed, Success and ExitCode as given. }
 function EmptyOutcome(Success: Boolean; ExitCode: Integer): TTestOutcome;
 begin
@@ -629,7 +619,7 @@ end;
 procedure TTestJsonReporter.WriteFinal(BuildOk: Boolean; const Res: TProjectCompileResult; BuildRan: Boolean;
   const Outcome: TTestOutcome);
 var
-  Root, Build, Leaks, Tool: TJSONObject;
+  Root, Build, Leaks: TJSONObject;
   Arr: TJSONArray;
   I: Integer;
   Items: TTestResultItemArray;
@@ -640,15 +630,8 @@ begin
     Root.Add('exitCode', Outcome.ExitCode);
     Root.Add('mode', 'run');
     Root.Add('durationMs', Run.ElapsedMs);
-    Root.Add('project', ProjectToJson(Run.BuildRes.Manifest, Run.Profile));
-    Tool := TJSONObject.Create;
-    Tool.Add('sdkId', Run.BuildRes.HostSdk.Manifest.SdkId);
-    Tool.Add('fpcVersion', Run.BuildRes.HostSdk.Manifest.FpcVersion);
-    Tool.Add('hostTriplet', Run.BuildRes.HostSdk.Manifest.HostTriplet);
-    Tool.Add('targetTriplet', Run.BuildRes.Target.Triplet);
-    Tool.Add('crossBuild', Run.BuildRes.IsCrossBuild);
-    Tool.Add('sdkInstalled', Run.SdkInstalled);
-    Root.Add('toolchain', Tool);
+    Root.Add('project', ProjectJson(Run.BuildRes.Manifest, Run.Profile));
+    Root.Add('toolchain', ToolchainJson(Run.BuildRes, Run.SdkInstalled));
     Build := TJSONObject.Create;
     Build.Add('success', BuildOk);
     if BuildRan then
@@ -697,7 +680,7 @@ begin
   try
     Root.Add('success', True);
     Root.Add('mode', 'list');
-    Root.Add('project', ProjectToJson(Run.TestManifest, Run.Profile));
+    Root.Add('project', ProjectJson(Run.TestManifest, Run.Profile));
     Root.Add('warnings', WarningsToJson(Run.Disc.Warnings));
     Arr := TJSONArray.Create;
     for I := 0 to High(Run.Selected) do

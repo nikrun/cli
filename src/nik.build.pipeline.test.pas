@@ -22,6 +22,7 @@ type
     procedure TestJsonErrorCarriesSdkInstalled;
     procedure TestTextErrorIsRaised;
     procedure TestJsonResult;
+    procedure TestProjectAndToolchainJson;
     procedure TestJsonResultOfAFailedBuild;
     procedure TestTextResultOfAFailedBuildRaises;
     procedure TestFormatCompilerStatus;
@@ -33,7 +34,7 @@ implementation
 
 uses
   fpjson, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.types, nik.platform, nik.cli, nik.cmd,
-  nik.compiler.diag, nik.project, nik.term, nik.build.pipeline, nik.cmd.tests,
+  nik.compiler.diag, nik.project, nik.term, nik.build.pipeline, nik.cmd.tests, nik.manifest.types,
   nik.testkit;
 
 function Diag(const FilePath: string; Line, Column: Integer; Severity: TDiagSeverity; Code: Integer;
@@ -328,6 +329,39 @@ begin
     AssertTrue('the text reporter leaves the error to nik', Raised);
   finally
     Root.Free;
+  end;
+end;
+
+procedure TBuildPipelineTests.TestProjectAndToolchainJson;
+var
+  Manifest: TResolvedManifest;
+  Res: TProjectCompileResult;
+  Obj: TJSONObject;
+begin
+  Manifest := Default(TResolvedManifest);
+  Manifest.Kind := mkPackage;
+  Manifest.ProjectName := 'demo';
+  Manifest.ManifestPath := 'app/nik.yaml';
+  Manifest.ProjectDir := 'app';
+  Obj := ProjectJson(Manifest, 'release');
+  try
+    AssertEquals('{ "kind" : "package", "name" : "demo", "profile" : "release", ' +
+      '"manifestPath" : "app/nik.yaml", "projectDir" : "app" }', Obj.AsJSON);
+  finally
+    Obj.Free;
+  end;
+  Res := Default(TProjectCompileResult);
+  Res.HostSdk.Manifest.SdkId := 'sdk-1';
+  Res.HostSdk.Manifest.FpcVersion := '3.3.1';
+  Res.HostSdk.Manifest.HostTriplet := 'aarch64-win64';
+  Res.Target := TPlatform.Create(caX86_64, osWin64);
+  Res.IsCrossBuild := True;
+  Obj := ToolchainJson(Res, True);
+  try
+    AssertEquals('{ "sdkId" : "sdk-1", "fpcVersion" : "3.3.1", "hostTriplet" : "aarch64-win64", ' +
+      '"targetTriplet" : "x86_64-win64", "crossBuild" : true, "sdkInstalled" : true }', Obj.AsJSON);
+  finally
+    Obj.Free;
   end;
 end;
 
