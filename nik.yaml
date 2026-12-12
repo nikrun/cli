@@ -62,7 +62,7 @@ program:
       product: Nikrun CLI
 
   dependencies:
-    pascaline: https://github.com/nikrun/pascaline@58b6f9f44e6a
+    pascaline: https://github.com/nikrun/pascaline@e60d39fa7e42
 
   # Oldest supported compiler: the CLI must also compile with Free Pascal 3.2.2 (CI: --profile fpc322).
   # There is no 3.2.2 SDK for aarch64-win64; build it on x86_64 or on Linux/macOS.
