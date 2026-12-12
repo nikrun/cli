@@ -50,12 +50,13 @@ type
     procedure TestReadStripsUtf8Bom;
     procedure TestFileSizeOfMissingFile;
     procedure TestEnsureDirExistsTogetherWithOthers;
+    procedure TestFileOfARunningProgramIsMovedAside;
   end;
 
 implementation
 
 uses
-  Process, {$IFDEF UNIX}BaseUnix,{$ENDIF}
+  Process, {$IFDEF UNIX}BaseUnix,{$ENDIF}{$IFDEF WINDOWS}Windows,{$ENDIF}
   nik.types, nik.paths, nik.testkit;
 
 type
@@ -200,7 +201,7 @@ begin
   Child := TProcess.Create(nil);
   try
     {$IFDEF WINDOWS}
-    Child.Executable := GetEnvironmentVariable('SystemRoot') + '\System32\PING.EXE';
+    Child.Executable := SysUtils.GetEnvironmentVariable('SystemRoot') + '\System32\PING.EXE';
     Child.Parameters.Add('-n');
     Child.Parameters.Add('30');
     Child.Parameters.Add('127.0.0.1');
@@ -249,7 +250,7 @@ begin
       if (Rec.Name <> '.') and (Rec.Name <> '..') then
         Inc(Result);
     until FindNext(Rec) <> 0;
-    FindClose(Rec);
+    SysUtils.FindClose(Rec);
   end;
 end;
 
@@ -417,6 +418,54 @@ begin
   end;
   AssertEquals('failures', '', Errors);
 end;
+
+procedure TFileOperationTests.TestFileOfARunningProgramIsMovedAside;
+{$IFDEF WINDOWS}
+const
+  SecImage = $1000000;
+  GenericExecute = $20000000;
+var
+  Path: string;
+  FileHandle, Section: THandle;
+begin
+  Path := JoinPath(FRoot, 'held.exe');
+  MoveAsideIfLocked(Path);
+  AssertFalse('a missing file is left alone', FileExists(Path + '.old-1'));
+  WriteFileTextUtf8(Path, 'free');
+  MoveAsideIfLocked(Path);
+  AssertEquals('a writable file stays', 'free', ReadFileTextUtf8(Path));
+
+  // A program (this test runner) mapped as the loader maps a running one: it can be renamed, not written
+  // or deleted
+  CopyFileBinary(ParamStr(0), Path);
+  FileHandle := CreateFileW(PWideChar(UnicodeString(Path)), GENERIC_READ or GenericExecute,
+    FILE_SHARE_READ or FILE_SHARE_DELETE, nil, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  AssertTrue('the file is open', FileHandle <> INVALID_HANDLE_VALUE);
+  Section := CreateFileMappingW(FileHandle, nil, PAGE_READONLY or SecImage, 0, 0, nil);
+  CloseHandle(FileHandle);
+  AssertTrue('the image is mapped', Section <> 0);
+  try
+    AssertFalse('a running image cannot be deleted', SysUtils.DeleteFile(Path));
+    MoveAsideIfLocked(Path);
+    AssertFalse('the path is free', FileExists(Path));
+    AssertTrue('the running image moved aside', FileExists(Path + '.old-1'));
+    WriteFileTextUtf8(Path, 'new build');
+    AssertEquals('new build', ReadFileTextUtf8(Path));
+
+    MoveAsideIfLocked(Path);
+    AssertTrue('a copy still running stays', FileExists(Path + '.old-1'));
+    AssertEquals('the new build stays', 'new build', ReadFileTextUtf8(Path));
+  finally
+    CloseHandle(Section);
+  end;
+  MoveAsideIfLocked(Path);
+  AssertFalse('the copy goes once its program has ended', FileExists(Path + '.old-1'));
+end;
+{$ELSE}
+begin
+  Ignore('Only Windows locks the image of a running program.');
+end;
+{$ENDIF}
 
 initialization
   RegisterTest(TDirectorySizeTests);
