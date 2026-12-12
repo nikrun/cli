@@ -367,21 +367,83 @@ begin
     RunFpcres(FpcresPath(Sdk), Dir, Inputs, ResName);
 end;
 
-function SourceMentionsNikManifest(const APath: string): Boolean;
+{ True when a uses clause of Text names the unit UnitName. Comments, compiler directives and string
+  literals are skipped, so a mention there does not count. }
+function SourceUsesUnit(const Text, UnitName: string): Boolean;
+var
+  I, N, Start: Integer;
+  InUses: Boolean;
+  Word: string;
 begin
-  Result := FileExists(APath) and (Pos(NIKMANIFEST_UNIT_NAME, LowerCase(ReadFileTextUtf8(APath))) > 0);
+  Result := False;
+  InUses := False;
+  N := Length(Text);
+  I := 1;
+  while I <= N do
+  begin
+    if Text[I] = '{' then
+    begin
+      while (I <= N) and (Text[I] <> '}') do
+        Inc(I);
+      Inc(I);
+    end
+    else if (Text[I] = '(') and (I < N) and (Text[I + 1] = '*') then
+    begin
+      Inc(I, 2);
+      while (I < N) and not ((Text[I] = '*') and (Text[I + 1] = ')')) do
+        Inc(I);
+      Inc(I, 2);
+    end
+    else if (Text[I] = '/') and (I < N) and (Text[I + 1] = '/') then
+    begin
+      while (I <= N) and not (Text[I] in [#10, #13]) do
+        Inc(I);
+    end
+    else if Text[I] = '''' then
+    begin
+      Inc(I);
+      while (I <= N) and (Text[I] <> '''') do
+        Inc(I);
+      Inc(I);
+    end
+    else if Text[I] = ';' then
+    begin
+      InUses := False;
+      Inc(I);
+    end
+    else if Text[I] in ['A'..'Z', 'a'..'z', '_'] then
+    begin
+      Start := I;
+      while (I <= N) and (Text[I] in ['A'..'Z', 'a'..'z', '0'..'9', '_', '.']) do
+        Inc(I);
+      Word := Copy(Text, Start, I - Start);
+      if SameText(Word, 'uses') then
+        InUses := True
+      else if InUses and SameText(Word, UnitName) then
+        Exit(True);
+    end
+    else
+      Inc(I);
+  end;
+end;
+
+function SourceUsesNikManifest(const Path: string): Boolean;
+begin
+  Result := FileExists(Path) and SourceUsesUnit(ReadFileTextUtf8(Path), NIKMANIFEST_UNIT_NAME);
 end;
 
 function ProjectUsesNikManifest(const AManifest: TResolvedManifest): Boolean;
+const
+  SourcePatterns: array[0..3] of string = ('*.pas', '*.pp', '*.inc', '*.lpr');
 var
-  I: Integer;
+  I, P: Integer;
   Dir, EntryPath: string;
   SR: TSearchRec;
   Dirs: TStringArray;
 begin
   Result := False;
   EntryPath := ResolveRelativePath(AManifest.ProjectDir, AManifest.Entry);
-  if SourceMentionsNikManifest(EntryPath) then
+  if SourceUsesNikManifest(EntryPath) then
     Exit(True);
 
   Dirs := nil;
@@ -394,15 +456,16 @@ begin
     Dir := Dirs[I];
     if (Dir = '') or (not DirectoryExists(Dir)) then
       Continue;
-    if FindFirst(JoinPath(Dir, '*.pas'), faAnyFile and (not faDirectory), SR) = 0 then
-    try
-      repeat
-        if SourceMentionsNikManifest(JoinPath(Dir, SR.Name)) then
-          Exit(True);
-      until FindNext(SR) <> 0;
-    finally
-      FindClose(SR);
-    end;
+    for P := 0 to High(SourcePatterns) do
+      if FindFirst(JoinPath(Dir, SourcePatterns[P]), faAnyFile and (not faDirectory), SR) = 0 then
+      try
+        repeat
+          if SourceUsesNikManifest(JoinPath(Dir, SR.Name)) then
+            Exit(True);
+        until FindNext(SR) <> 0;
+      finally
+        FindClose(SR);
+      end;
   end;
 end;
 
@@ -433,7 +496,7 @@ begin
       Result.UnitChanged := True;
     if (Trim(AManifest.Entry) <> '') and (not ProjectUsesNikManifest(AManifest)) then
       AppendStr(Result.Warnings, Format(
-        'windows section is set, but no source of this project mentions the unit ''%s'': the Windows resource is only linked when a unit named %s is used (add ''uses %s;'' to the program).',
+        'windows section is set, but no source of this project uses the unit ''%s'': the Windows resource is only linked when a unit named %s is used (add ''uses %s;'' to the program).',
         [NIKMANIFEST_UNIT_NAME, NIKMANIFEST_UNIT_NAME, NIKMANIFEST_UNIT_NAME]));
   end;
 

@@ -44,6 +44,7 @@ type
     procedure TestMissingFpcresIsReported;
     procedure TestWarnsWhenNikManifestIsNotUsed;
     procedure TestNoWarningWhenEntryOrSiblingUsesNikManifest;
+    procedure TestOnlyAUsesClauseCountsAsUsingNikManifest;
     procedure TestResourceIsCopiedNextToTheUnitCache;
     procedure TestDiscardCompiledNikManifest;
   end;
@@ -596,6 +597,47 @@ begin
   M.UnitPaths[0] := 'lib';
   AssertEquals('a unit path of the manifest mentions it', 0,
     Length(GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile).Warnings));
+end;
+
+procedure TGenTests.TestOnlyAUsesClauseCountsAsUsingNikManifest;
+var
+  M: TResolvedManifest;
+
+  function WarningCount: Integer;
+  begin
+    Result := Length(GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile).Warnings);
+  end;
+
+begin
+  M := NewManifest;
+  M.Windows.Present := True;
+
+  WriteProjectFile('src/demo.pas',
+    'program demo; { uses nikmanifest; } (* nikmanifest *)' + LineEnding +
+    '// uses nikmanifest;' + LineEnding +
+    'begin WriteLn(''nikmanifest''); end.');
+  AssertEquals('comments and strings do not use the unit', 1, WarningCount);
+
+  WriteProjectFile('src/demo.pas', 'program demo; uses nikmanifestx; begin end.');
+  AssertEquals('a longer name is another unit', 1, WarningCount);
+
+  WriteProjectFile('src/demo.pas', 'program demo; var nikmanifest: Integer; begin end.');
+  AssertEquals('an identifier outside a uses clause', 1, WarningCount);
+
+  WriteProjectFile('src/demo.pas',
+    'program demo;' + LineEnding +
+    'uses SysUtils, { the resource } (* unit *) NikManifest in ''gen/nikmanifest.pas'';' + LineEnding +
+    'begin end.');
+  AssertEquals('a uses clause with comments and in', 0, WarningCount);
+
+  WriteProjectFile('src/demo.pas', 'program demo; uses helper; begin end.');
+  WriteProjectFile('src/helper.pp', 'unit helper; interface implementation uses nikmanifest; end.');
+  AssertEquals('a .pp unit next to the entry', 0, WarningCount);
+  DeleteFile(FProjectDir + PathDelim + 'src' + PathDelim + 'helper.pp');
+
+  WriteProjectFile('src/demo.pas', 'program demo; {$I uses.inc} begin end.');
+  WriteProjectFile('src/uses.inc', 'uses nikmanifest;');
+  AssertEquals('an include file next to the entry', 0, WarningCount);
 end;
 
 procedure TGenTests.TestResourceIsCopiedNextToTheUnitCache;
