@@ -12,7 +12,6 @@ type
   TBuildPipelineOptions = record
     ProfileName: string;
     Source: string;     // optional: directory, nik.yaml, Pascal file or https:// URL
-    Clean: Boolean;
     Verbose: Boolean;
     Trust: Boolean;     // accept untrusted URL sources without prompting (run only)
     Quiet: Boolean;     // keep stdout free of nik messages (build progress goes away, details to stderr)
@@ -85,6 +84,12 @@ const
     '- a `.pas` file: a single Pascal file (uses the newest installed SDK)'#10 +
     '- an `https://` URL: a Git repository, or a file or directory inside one, for example ' +
     '`https://github.com/owner/repo/blob/main/app.pas` or `...repo@v1.2.0`';
+
+{ Adds the project flags that nik build, nik run and nik test share: --manifest, --clean, --build-version,
+  --locked and --offline; CleanText and BuildVersionText describe the first two for the command. }
+procedure AddProjectFlags(Command: TCommand; const CleanText, BuildVersionText: string);
+{ The project options of the flags of AddProjectFlags; without network nothing is installed. }
+function ReadProjectTargetOptions(Context: TCommandContext): TProjectTargetOptions;
 
 { The compiler call as `nik build --verbose` shows it: arguments with blanks or tabs in double quotes. }
 function FormatCommandLine(const Exe: string; const Args: TStringArray): string;
@@ -537,6 +542,28 @@ begin
     Result := Res.Compile.ExitCode;
 end;
 
+procedure AddProjectFlags(Command: TCommand; const CleanText, BuildVersionText: string);
+begin
+  Command.AddFlag(ManifestFlag);
+  Command.AddFlag(BoolFlag('clean', #0, CleanText));
+  Command.AddFlag(StringFlag('build-version', #0, 'version', BuildVersionText));
+  Command.AddFlag(BoolFlag('locked', #0, 'Require nik.lock to be up to date without modifying it'));
+  Command.AddFlag(BoolFlag('offline', #0,
+    'Use only locally installed SDKs and cached packages without network'));
+end;
+
+function ReadProjectTargetOptions(Context: TCommandContext): TProjectTargetOptions;
+begin
+  Result := Default(TProjectTargetOptions);
+  Result.ManifestOverride := Context.FlagString('manifest');
+  Result.Clean := Context.FlagBool('clean');
+  Result.BuildVersion := Context.FlagString('build-version');
+  Result.Locked := Context.FlagBool('locked');
+  Result.Offline := Context.FlagBool('offline');
+  Result.VerifyCachedTrees := Result.Locked or Result.Offline;
+  Result.AutoInstallSdk := not Result.Offline;
+end;
+
 { TBuildPipelineCommand }
 
 constructor TBuildPipelineCommand.Create(const CommandName, CommandSummary, QuietText: string);
@@ -548,13 +575,9 @@ begin
     'Target platform triplet (e.g. x86_64-win64, aarch64-win64, x86_64-linux, aarch64-linux, x86_64-darwin, aarch64-darwin)'));
   AddFlag(StringFlag('sysroot', #0, 'dir',
     'Target sysroot directory override for Linux cross-linking (or set NIKRUN_SYSROOT)'));
-  AddFlag(ManifestFlag);
-  AddFlag(BoolFlag('clean', #0, 'Clean the profile build cache (.nik/cache) and force a rebuild (-B)'));
-  AddFlag(StringFlag('build-version', #0, 'version',
+  AddProjectFlags(Self, 'Clean the profile build cache (.nik/cache) and force a rebuild (-B)',
     'Use this version instead of ''version'' from nik.yaml for this build (e.g. a CI tag); ' +
-    'it feeds the generated unit nikmanifest and the Windows resource'));
-  AddFlag(BoolFlag('locked', #0, 'Require nik.lock to be up to date without modifying it'));
-  AddFlag(BoolFlag('offline', #0, 'Use only locally installed SDKs and cached packages without network'));
+    'it feeds the generated unit nikmanifest and the Windows resource');
   AddFlag(BoolFlag('verbose', 'v', 'Show the full compiler invocation and note/hint diagnostics'));
   AddFlag(BoolFlag('quiet', 'q', QuietText));
 end;
@@ -573,14 +596,9 @@ function TBuildPipelineCommand.ReadBuildOptions(Context: TCommandContext): TBuil
 begin
   Result := Default(TBuildPipelineOptions);
   Result.ProfileName := Context.FlagString('profile');
+  Result.Target := ReadProjectTargetOptions(Context);
   Result.Target.TargetOverride := Context.FlagString('target');
   Result.Target.SysrootOverride := Context.FlagString('sysroot');
-  Result.Target.ManifestOverride := Context.FlagString('manifest');
-  Result.Clean := Context.FlagBool('clean');
-  Result.Target.BuildVersion := Context.FlagString('build-version');
-  Result.Target.Locked := Context.FlagBool('locked');
-  Result.Target.Offline := Context.FlagBool('offline');
-  Result.Target.VerifyCachedTrees := Result.Target.Locked or Result.Target.Offline;
   Result.Verbose := Context.FlagBool('verbose');
   Result.Quiet := Context.FlagBool('quiet');
   if Length(Context.Args) > 0 then
@@ -614,8 +632,6 @@ begin
   else
     TargetOpts.ProfileName := DefaultProfileName;
 
-  TargetOpts.Clean := Opts.Clean;
-  TargetOpts.AutoInstallSdk := not TargetOpts.Offline;
   TargetOpts.QuietSdkInstall := (not Output.ShowsProgress) or Opts.Quiet;
 
   try

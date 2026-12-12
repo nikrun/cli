@@ -15,6 +15,7 @@ type
     procedure TestDiagnosticLine;
     procedure TestDefaultOptions;
     procedure TestOptionsFromTheCommandLine;
+    procedure TestTestCommandReadsTheSameProjectFlags;
     procedure TestShortFlags;
     procedure TestCommandLineQuoting;
     procedure TestTheReporterFollowsJson;
@@ -32,7 +33,7 @@ implementation
 
 uses
   fpjson, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.types, nik.platform, nik.cli, nik.cmd,
-  nik.compiler.diag, nik.project, nik.term, nik.build.pipeline,
+  nik.compiler.diag, nik.project, nik.term, nik.build.pipeline, nik.cmd.tests,
   nik.testkit;
 
 function Diag(const FilePath: string; Line, Column: Integer; Severity: TDiagSeverity; Code: Integer;
@@ -145,7 +146,8 @@ begin
   AssertEquals('', Opts.Target.ManifestOverride);
   AssertEquals('', Opts.Target.SysrootOverride);
   AssertEquals('', Opts.Target.BuildVersion);
-  AssertFalse(Opts.Clean);
+  AssertFalse(Opts.Target.Clean);
+  AssertTrue('without --offline an SDK may be installed', Opts.Target.AutoInstallSdk);
   AssertFalse(Opts.Verbose);
   AssertFalse(Opts.Quiet);
   AssertFalse(Opts.Target.Locked);
@@ -167,11 +169,48 @@ begin
   AssertEquals('custom/sysroot', Opts.Target.SysrootOverride);
   AssertEquals('sub/nik.yaml', Opts.Target.ManifestOverride);
   AssertEquals('1.2.3', Opts.Target.BuildVersion);
-  AssertTrue(Opts.Clean);
+  AssertTrue(Opts.Target.Clean);
+  AssertTrue('--offline installs nothing', not Opts.Target.AutoInstallSdk);
+  AssertTrue(Opts.Target.VerifyCachedTrees);
   AssertTrue(Opts.Target.Locked);
   AssertTrue(Opts.Target.Offline);
   AssertTrue(Opts.Verbose);
   AssertTrue(Opts.Quiet);
+end;
+
+procedure TBuildPipelineTests.TestTestCommandReadsTheSameProjectFlags;
+var
+  Root: TCommand;
+  Parsed: TParseResult;
+  Context: TCommandContext;
+  Opts: TProjectTargetOptions;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TTestCommand.Create);
+    Parsed := ParseArgs(Root, ['test', '--manifest', 'sub/nik.yaml', '--clean', '--build-version', '1.2.3',
+      '--locked', '--offline']);
+    try
+      AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      Context := NewTestContext(Parsed);
+      try
+        Opts := ReadProjectTargetOptions(Context);
+      finally
+        Context.Free;
+      end;
+    finally
+      Parsed.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+  AssertEquals('sub/nik.yaml', Opts.ManifestOverride);
+  AssertEquals('1.2.3', Opts.BuildVersion);
+  AssertTrue(Opts.Clean);
+  AssertTrue(Opts.Locked);
+  AssertTrue(Opts.Offline);
+  AssertTrue(Opts.VerifyCachedTrees);
+  AssertFalse(Opts.AutoInstallSdk);
 end;
 
 procedure TBuildPipelineTests.TestShortFlags;

@@ -920,14 +920,10 @@ begin
     '```';
   AddArgument('filter', 'Test id, prefix or wildcard pattern (all tests when omitted)', False, True);
   AddFlag(ProfileFlag('Build with the named profile from nik.yaml'));
-  AddFlag(ManifestFlag);
+  AddProjectFlags(Self, 'Clean the test build cache (.nik/cache) and force a rebuild',
+    'Use this version instead of ''version'' from nik.yaml (feeds the generated unit nikmanifest)');
   AddFlag(BoolFlag('list', #0, 'List discovered tests without compiling (static scan)'));
   AddFlag(BoolFlag('no-run', #0, 'Compile the test runner only'));
-  AddFlag(BoolFlag('clean', #0, 'Clean the test build cache (.nik/cache) and force a rebuild'));
-  AddFlag(StringFlag('build-version', #0, 'version',
-    'Use this version instead of ''version'' from nik.yaml (feeds the generated unit nikmanifest)'));
-  AddFlag(BoolFlag('locked', #0, 'Require nik.lock to be up to date without modifying it'));
-  AddFlag(BoolFlag('offline', #0, 'Use only locally installed SDKs and cached packages'));
   AddFlag(IntegerFlag('timeout', #0, 'seconds',
     'Stop the test process after this many seconds and report the running test as an error (default: no limit)'));
   AddFlag(BoolFlag('verbose', 'v', 'Show the compiler invocation and full test output'));
@@ -1050,17 +1046,10 @@ begin
   State := Output.Run;
   FBuiltRunner := Default(TGeneratedRunner);
 
-  TargetOpts := Default(TProjectTargetOptions);
+  TargetOpts := ReadProjectTargetOptions(Context);
   TargetOpts.Role := ptrTestRunner;
-  TargetOpts.ManifestOverride := Context.FlagString('manifest');
   TargetOpts.ProfileName := State.Profile;
   TargetOpts.PrepareEntry := @PrepareTestRunnerEntry;
-  TargetOpts.Clean := Context.FlagBool('clean');
-  TargetOpts.BuildVersion := Context.FlagString('build-version');
-  TargetOpts.Locked := Context.FlagBool('locked');
-  TargetOpts.Offline := Context.FlagBool('offline');
-  TargetOpts.VerifyCachedTrees := TargetOpts.Locked or TargetOpts.Offline;
-  TargetOpts.AutoInstallSdk := not TargetOpts.Offline;
   TargetOpts.QuietSdkInstall := not Output.ShowsProgress;
 
   SdkInstalled := False;
