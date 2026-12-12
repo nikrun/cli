@@ -131,7 +131,29 @@ type
 
   TDownloadProgressProc = procedure(ABytesRead, ATotalBytes: Int64);
 
+{ Appends Value to Items unless it is empty or already there (compared with or without case). }
+procedure AppendUniqueString(var Items: TStringArray; const Value: string; IgnoreCase: Boolean);
+
 implementation
+
+procedure AppendUniqueString(var Items: TStringArray; const Value: string; IgnoreCase: Boolean);
+var
+  I, N: Integer;
+begin
+  if Value = '' then
+    Exit;
+  for I := 0 to High(Items) do
+    if IgnoreCase then
+    begin
+      if SameText(Items[I], Value) then
+        Exit;
+    end
+    else if Items[I] = Value then
+      Exit;
+  N := Length(Items);
+  SetLength(Items, N + 1);
+  Items[N] := Value;
+end;
 
 procedure ENikError.AfterConstruction;
 begin
