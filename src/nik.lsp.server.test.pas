@@ -72,6 +72,8 @@ type
     procedure TestManifestDeclarationFromTheFileOnDisk;
     procedure TestSavingTheLockLoadsTheWorkspaceAgain;
     procedure TestChangedLockOnDiskLoadsTheWorkspaceAgain;
+    procedure TestSavedManifestIsLoadedOnce;
+    procedure TestOtherWorkspaceFileAfterASaveLoadsAgain;
     procedure TestPascalOpenChangeAndCloseEmitInactiveRegions;
     procedure TestSavingManifestUpdatesInactiveRegions;
     procedure TestSemanticTokensForPascalAndManifest;
@@ -944,6 +946,36 @@ begin
       '{"uri":' + JsonString(LockUri) + ',"type":1}]}}'
   ]);
   AssertEquals('once on initialized, once for the change: ' + LogMessages, 2, WorkspaceLoads);
+end;
+
+procedure TLspSessionTests.TestSavedManifestIsLoadedOnce;
+var
+  SaveManifest, Changed: string;
+begin
+  // An editor that saves nik.yaml sends didSave and, from its file watcher, a change of the same file: the
+  // workspace is loaded once for that content, a later real change loads it again
+  SaveManifest := '{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":' +
+    JsonString(ManifestUri) + '}}}';
+  Changed := '{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[' +
+    '{"uri":' + JsonString(ManifestUri) + ',"type":2}]}}';
+  RunSession([
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' + JsonString(ManifestUri) +
+      ',"languageId":"yaml","version":1,"text":' + JsonString(ManifestText) + '}}}',
+    SaveManifest, Changed]);
+  AssertEquals('once on initialized, once on save: ' + LogMessages, 2, WorkspaceLoads);
+end;
+
+procedure TLspSessionTests.TestOtherWorkspaceFileAfterASaveLoadsAgain;
+begin
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.lock'), 'lockfileVersion: 1'#10);
+  RunSession([
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' + JsonString(ManifestUri) +
+      ',"languageId":"yaml","version":1,"text":' + JsonString(ManifestText) + '}}}',
+    '{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":' + JsonString(ManifestUri) + '}}}',
+    '{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[' +
+      '{"uri":' + JsonString(ManifestUri) + ',"type":2},{"uri":' + JsonString(LockUri) + ',"type":2}]}}'
+  ]);
+  AssertEquals('on initialized, on save and for the lock: ' + LogMessages, 3, WorkspaceLoads);
 end;
 
 procedure TLspSessionTests.TestPascalOpenChangeAndCloseEmitInactiveRegions;

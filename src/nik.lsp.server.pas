@@ -56,6 +56,8 @@ type
     // Workspace error the text of nik.yaml does not explain (a missing SDK); shown with the open document's
     // own diagnostics until the next reload
     FManifestWorkspaceDiags: TLspDiagnosticArray;
+    // nik.yaml and nik.lock files as the last load of the workspace read them: path (lower case) and content hash
+    FLoadedWorkspaceFiles: TStringList;
     FReports: TFPList; // Owns TNikDocDiagReport instances
     FLastReportSeq: QWord;
 
@@ -117,6 +119,10 @@ type
     procedure StopProjectCheck;
 
     procedure ReloadWorkspaceConfiguration;
+    { Loads the workspace again because of the files in Paths and remembers their content. }
+    procedure ReloadWorkspaceConfigurationFor(const Paths: TStringArray);
+    { Whether the workspace was loaded with the file at FilePath as it is now. }
+    function IsLoadedWorkspaceFile(const FilePath: string): Boolean;
     { Shows Diags on the nik.yaml of Uri; the diagnostics of other nik.yaml files stay. }
     procedure PublishManifestDiagnostics(const Uri: string; const Diags: TLspDiagnosticArray);
     function IndexOfManifestDiagUri(const Uri: string): Integer;
@@ -287,7 +293,7 @@ implementation
 
 uses
   fpjson,
-  nik.process, nik.version, nik.manifest.types, nik.manifest.kind, nik.pkg.lock,
+  nik.process, nik.version, nik.manifest.types, nik.manifest.kind, nik.pkg.lock, nik.sha256,
   nik.lsp.semantic;
 
 { TNikDocDiagReport }
@@ -378,6 +384,8 @@ begin
   FIndex := TNikSymbolIndex.Create;
   FReports := TFPList.Create;
   FManifestDiagUris := TStringList.Create;
+  FLoadedWorkspaceFiles := TStringList.Create;
+  FLoadedWorkspaceFiles.NameValueSeparator := #1;
   FLastReportSeq := 0;
   FActiveCheck := nil;
   FSdkIndexRefreshProc := nil;
@@ -408,6 +416,7 @@ begin
   ClearReports;
   FreeAndNil(FReports);
   FreeAndNil(FManifestDiagUris);
+  FreeAndNil(FLoadedWorkspaceFiles);
   FreeAndNil(FIndex);
   FreeAndNil(FProjectStore);
   if FHandlers <> nil then
@@ -1173,6 +1182,37 @@ begin
   PublishManifestDiagnostics(Doc.Uri, Diags);
 end;
 
+function WorkspaceFileStamp(const FilePath: string): string;
+begin
+  if FileExists(FilePath) then
+    Result := Sha256FileHex(FilePath)
+  else
+    Result := '-';
+end;
+
+procedure TNikPascalLspServer.ReloadWorkspaceConfigurationFor(const Paths: TStringArray);
+var
+  Stamps: TStringArray;
+  I: Integer;
+begin
+  // Taken before the load: a change while it runs makes the stamp differ, and its event loads again
+  Stamps := nil;
+  SetLength(Stamps, Length(Paths));
+  for I := 0 to High(Paths) do
+    Stamps[I] := WorkspaceFileStamp(Paths[I]);
+  ReloadWorkspaceConfiguration;
+  for I := 0 to High(Paths) do
+    FLoadedWorkspaceFiles.Values[LowerCase(Paths[I])] := Stamps[I];
+end;
+
+function TNikPascalLspServer.IsLoadedWorkspaceFile(const FilePath: string): Boolean;
+var
+  Index: Integer;
+begin
+  Index := FLoadedWorkspaceFiles.IndexOfName(LowerCase(FilePath));
+  Result := (Index >= 0) and (FLoadedWorkspaceFiles.ValueFromIndex[Index] = WorkspaceFileStamp(FilePath));
+end;
+
 procedure TNikPascalLspServer.ReloadWorkspaceConfiguration;
 var
   RootDir, WarnMsg, DroppedUri, DroppedFilePath, KeepUri: string;
@@ -1181,6 +1221,8 @@ var
   ExplainedByText: Boolean;
   I: Integer;
 begin
+  // Every load forgets what the earlier ones read; the caller that knows the files names them again
+  FLoadedWorkspaceFiles.Clear;
   // A running check belongs to the old configuration; it runs again with the new one
   DroppedUri := '';
   DroppedFilePath := '';
@@ -1529,7 +1571,9 @@ var
   LocalPath: string;
   Effect: TFileChangeEffect;
   WorkspaceTouched, SourceTouched, IncTouched: Boolean;
+  WorkspacePaths: TStringArray;
 begin
+  WorkspacePaths := nil;
   WorkspaceTouched := False;
   SourceTouched := False;
   IncTouched := False;
@@ -1540,8 +1584,13 @@ begin
     if LocalPath = '' then
       Continue;
     Effect := HandlerFor(LocalPath).FileChanged(AChanges[I], LocalPath);
-    if Effect = fceWorkspace then
-      WorkspaceTouched := True
+    // The file watcher also reports a save the server has just loaded the workspace for
+    if (Effect = fceWorkspace) and (not IsLoadedWorkspaceFile(LocalPath)) then
+    begin
+      WorkspaceTouched := True;
+      SetLength(WorkspacePaths, Length(WorkspacePaths) + 1);
+      WorkspacePaths[High(WorkspacePaths)] := LocalPath;
+    end
     else if Effect = fceSources then
     begin
       SourceTouched := True;
@@ -1552,7 +1601,7 @@ begin
 
   if WorkspaceTouched then
   begin
-    ReloadWorkspaceConfiguration;
+    ReloadWorkspaceConfigurationFor(WorkspacePaths);
     EnqueueAllOpenPascalDocuments;
     StartNextQueuedCheck;
   end
@@ -1784,7 +1833,7 @@ end;
 
 procedure TWorkspaceFileHandler.DidSave(Doc: TLspDocument);
 begin
-  FServer.ReloadWorkspaceConfiguration;
+  FServer.ReloadWorkspaceConfigurationFor(TStringArray.Create(UriToFilePath(Doc.Uri)));
   FServer.EnqueueAllOpenPascalDocuments;
   FServer.StartNextQueuedCheck;
   FServer.RequestProjectCheck;
