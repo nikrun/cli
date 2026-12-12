@@ -32,6 +32,7 @@ type
     procedure TestOverlayOfFileOutsideSearchPathsIsNotSearched;
     procedure TestOverlayOfOtherTargetDirIsNotSearched;
     procedure TestOverlayDirPrecedesItsOriginal;
+    procedure TestTwoServersOnOneCheckoutKeepTheirOverlays;
     procedure TestCodeToolsOptionsCarryDialectSettings;
     procedure TestCacheFingerprintFollowsCompilerArguments;
     procedure TestPackageWithoutPinnedCompilerUsesInstalledSdk;
@@ -270,6 +271,45 @@ begin
   // 'nik build' cannot find unit helper either
   AssertEquals('tools overlay is no unit path:' + ArgsText(CheckArgs), -1, IndexOfArg(CheckArgs, '-Fu' + ToolsOverlay));
   AssertEquals('tools overlay is no include path:' + ArgsText(CheckArgs), -1, IndexOfArg(CheckArgs, '-Fi' + ToolsOverlay));
+end;
+
+procedure TLspCheckTests.TestTwoServersOnOneCheckoutKeepTheirOverlays;
+var
+  First, Second: TNikWorkspaceContext;
+  FirstDocs, SecondDocs: TLspDocumentStore;
+  FirstEntries, SecondEntries: TNikOverlayFileEntryArray;
+  Main, Helper, Warning: string;
+begin
+  // Two editor windows on one checkout: each server keeps the overlays of its own open documents
+  WriteManifest('');
+  WriteProjectFile('src/helper.pas', 'unit helper;' + LineEnding + 'interface' + LineEnding +
+    'implementation' + LineEnding + 'end.' + LineEnding);
+  Main := ProjectPath('src/main.pas');
+  Helper := ProjectPath('src/helper.pas');
+  FirstDocs := TLspDocumentStore.Create;
+  SecondDocs := TLspDocumentStore.Create;
+  try
+    AssertTrue(ResolveLspWorkspace(FProj, '', 'debug', First, Warning));
+    FirstDocs.OpenDocument(FilePathToUri(Main), 'objectpascal', 1, MainSource);
+    SyncOpenDocumentsOverlay(First, FirstDocs, FirstEntries);
+    AssertEquals(1, Length(FirstEntries));
+
+    AssertTrue(ResolveLspWorkspace(FProj, '', 'debug', Second, Warning));
+    SecondDocs.OpenDocument(FilePathToUri(Helper), 'objectpascal', 1, ReadFileTextUtf8(Helper));
+    SyncOpenDocumentsOverlay(Second, SecondDocs, SecondEntries);
+
+    AssertTrue('the overlay of the first server is kept', FileExists(FirstEntries[0].OverlayPath));
+    AssertFalse('each server has its own cache', SameText(First.CacheSlot.SlotDir, Second.CacheSlot.SlotDir));
+    AssertEquals('its units as well', Second.CacheSlot.UnitsDir, Second.CompileSpec.UnitOutputDir);
+  finally
+    SecondDocs.Free;
+    FirstDocs.Free;
+  end;
+  // Once the first server is gone, the next one takes the usual slot again
+  First := Default(TNikWorkspaceContext);
+  Second := Default(TNikWorkspaceContext);
+  AssertTrue(ResolveLspWorkspace(FProj, '', 'debug', Second, Warning));
+  AssertEquals('lsp-build', ExtractFileName(ExcludeTrailingPathDelimiter(Second.CacheSlot.SlotDir)));
 end;
 
 procedure TLspCheckTests.TestOverlayOfOtherTargetDirIsNotSearched;

@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, Classes, Process,
-  nik.types, nik.sdk.manifest, nik.cache, nik.manifest.types, nik.compiler.types, nik.compiler.diag,
+  nik.types, nik.fs, nik.sdk.manifest, nik.cache, nik.manifest.types, nik.compiler.types, nik.compiler.diag,
   nikrun.lsp.types, nikrun.lsp.uri, nikrun.lsp.documents;
 
 type
@@ -30,6 +30,8 @@ type
     // Fingerprint of the compiler arguments, as 'nik build' keeps for its unit cache
     ConfigFingerprint: string;
     CacheSlot: TCacheSlotPaths;
+    // Holds CacheSlot while the context lives, so that a second server on the checkout takes another slot
+    CacheLock: IFileLock;
     CacheDir: string;
     // Directories in which 'nik test' looks for test units
     TestRoots: TStringArray;
@@ -172,7 +174,7 @@ function MergeLspDiagnostics(const Shown, Added: TLspDiagnosticArray): TLspDiagn
 implementation
 
 uses
-  StrUtils, nik.platform, nik.paths, nik.fs, nik.process, nik.sdk.manager,
+  StrUtils, nik.platform, nik.paths, nik.process, nik.sdk.manager,
   nik.target.manifest, nik.target.manager,
   nik.crosstools.manifest, nik.crosstools.manager,
   nik.sysroot.manifest, nik.sysroot.manager, nik.cross,
@@ -622,6 +624,8 @@ begin
         Slot := csLspBuild;
       AContext.CacheSlot := ResolveCacheSlotPathsForTarget(AContext.ProjectDir, AContext.HostSdk.Manifest.SdkId,
         AContext.ProfileName, AContext.TargetTriplet, AContext.IsCrossBuild, Slot);
+      // Before any path of the slot is used: another server on this checkout may hold it
+      AContext.CacheLock := AcquireFreeSlot(AContext.CacheSlot);
       AContext.CacheDir := AContext.CacheSlot.SlotDir;
 
       // The generated unit 'nikmanifest' (never the Windows resource) keeps 'uses nikmanifest' resolvable

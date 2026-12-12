@@ -24,6 +24,7 @@ type
     procedure TestCleanStaleRemovesOrphanedSdkAndExpiredSlots;
     procedure TestCleanStaleMaxAgeZeroKeepsAllInstalledSdkSlots;
     procedure TestCleanSkipsLockedSlotAndDeletesUnlockedSiblings;
+    procedure TestSecondHolderTakesTheSlotBeside;
     procedure TestDryRunLeavesDiskUntouchedAndCreatesNoLockFiles;
     procedure TestMaybeAutoPruneThrottlesToOncePerDay;
   end;
@@ -197,6 +198,34 @@ begin
   AssertTrue('MaxAgeDays=0 keeps old slot of installed SDK', DirectoryExists(OldInstalled.SlotDir));
 end;
 
+procedure TCacheTests.TestSecondHolderTakesTheSlotBeside;
+var
+  Base, First, Second, Third: TCacheSlotPaths;
+  FirstLock, SecondLock, ThirdLock: IFileLock;
+begin
+  Base := ResolveCacheSlotPaths(FProject, 'sdk-a', 'debug', csLspBuild);
+  First := Base;
+  FirstLock := AcquireFreeSlot(First);
+  AssertTrue('the first holder gets the slot', FirstLock <> nil);
+  AssertEquals(Base.SlotDir, First.SlotDir);
+
+  // A second language server on the checkout: its own slot beside, with every path inside it
+  Second := Base;
+  SecondLock := AcquireFreeSlot(Second);
+  AssertTrue(SecondLock <> nil);
+  AssertEquals(ExcludeTrailingPathDelimiter(Base.SlotDir) + '-2', Second.SlotDir);
+  AssertEquals(JoinPath(Second.SlotDir, 'units'), Second.UnitsDir);
+  AssertEquals(JoinPath(Second.SlotDir, 'overlay'), Second.OverlayDir);
+  AssertEquals(Second.SlotDir + '.lock', Second.LockPath);
+
+  // Once the first is gone, the usual slot is free again
+  FirstLock := nil;
+  Third := Base;
+  ThirdLock := AcquireFreeSlot(Third);
+  AssertTrue(ThirdLock <> nil);
+  AssertEquals(Base.SlotDir, Third.SlotDir);
+end;
+
 procedure TCacheTests.TestCleanSkipsLockedSlotAndDeletesUnlockedSiblings;
 var
   LockedPaths, UnlockedPaths: TCacheSlotPaths;
@@ -209,7 +238,7 @@ begin
   LockedPaths := ResolveCacheSlotPaths(FProject, 'sdk-a', 'debug', csLspBuild);
   UnlockedPaths := ResolveCacheSlotPaths(FProject, 'sdk-a', 'debug', csCliBuild);
 
-  Lock := TryAcquireSlotLock(LockedPaths);
+  Lock := AcquireFreeSlot(LockedPaths);
   AssertTrue('acquired slot lock', Lock <> nil);
   try
     Opts := Default(TCacheCleanOptions);

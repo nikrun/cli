@@ -90,8 +90,11 @@ function ResolveCacheMaxAgeDays: Integer;
   empty the directory). Waits up to TimeoutMs while another nik process holds it, logging a note
   to stderr once unless Quiet, and raises ENikError when the time is up. }
 function AcquireSlotLock(const LockPath, DisplayDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
-{ Non-blocking slot lock; returns nil when SlotPaths.LockPath is empty or held by another process. }
-function TryAcquireSlotLock(const SlotPaths: TCacheSlotPaths): IFileLock;
+{ Locks the slot SlotPaths without waiting. When another process holds it (a second language server on the
+  same checkout), takes the first free slot beside it (<slot>-2 up to <slot>-9) and changes SlotPaths to it,
+  so the two never share units or overlay files. Returns nil when SlotPaths.LockPath is empty or no slot is
+  free; SlotPaths then stays as it was. }
+function AcquireFreeSlot(var SlotPaths: TCacheSlotPaths): IFileLock;
 
 { Best-effort update of <SlotDir>/.last-used mtime so cache hits still count as recent usage on Windows
   where NTFS access time tracking is normally disabled. }
@@ -177,6 +180,20 @@ begin
   Result := JoinPath(JoinPath(ProjectCacheRoot(ProjectDir), LspFallbackDirName), 'codetools');
 end;
 
+{ Sets the directory of a slot and the paths inside it. }
+procedure SetSlotDir(var Paths: TCacheSlotPaths; const SlotDir: string);
+begin
+  Paths.SlotDir := SlotDir;
+  Paths.LockPath := ExcludeTrailingPathDelimiter(SlotDir) + '.lock';
+  Paths.LastUsedPath := JoinPath(SlotDir, SlotLastUsedFileName);
+  Paths.UnitsDir := JoinPath(SlotDir, 'units');
+  Paths.GenDir := JoinPath(SlotDir, 'gen');
+  Paths.RunnerDir := JoinPath(SlotDir, 'runner');
+  Paths.ProjectCheckDir := JoinPath(SlotDir, 'project');
+  Paths.OverlayDir := JoinPath(SlotDir, 'overlay');
+  Paths.CodeToolsDir := JoinPath(SlotDir, 'codetools');
+end;
+
 function ResolveCacheSlotPaths(const ProjectDir, SdkId, ProfileName: string; Slot: TCacheSlot): TCacheSlotPaths;
 var
   SlotDirName, ProfileDir: string;
@@ -190,15 +207,7 @@ begin
   SlotDirName := CacheSlotName(Slot);
   ProfileDir := JoinPath(JoinPath(ProjectCacheRoot(ProjectDir), SanitizeCacheKey(SdkId)),
     SanitizeCacheKey(ProfileName));
-  Result.SlotDir := JoinPath(ProfileDir, SlotDirName);
-  Result.LockPath := ExcludeTrailingPathDelimiter(Result.SlotDir) + '.lock';
-  Result.LastUsedPath := JoinPath(Result.SlotDir, SlotLastUsedFileName);
-  Result.UnitsDir := JoinPath(Result.SlotDir, 'units');
-  Result.GenDir := JoinPath(Result.SlotDir, 'gen');
-  Result.RunnerDir := JoinPath(Result.SlotDir, 'runner');
-  Result.ProjectCheckDir := JoinPath(Result.SlotDir, 'project');
-  Result.OverlayDir := JoinPath(Result.SlotDir, 'overlay');
-  Result.CodeToolsDir := JoinPath(Result.SlotDir, 'codetools');
+  SetSlotDir(Result, JoinPath(ProfileDir, SlotDirName));
 end;
 
 function ResolveCacheSlotPathsForTarget(const ProjectDir, HostSdkId, ProfileName, TargetTriplet: string;
@@ -259,14 +268,33 @@ begin
   until False;
 end;
 
-function TryAcquireSlotLock(const SlotPaths: TCacheSlotPaths): IFileLock;
+function AcquireFreeSlot(var SlotPaths: TCacheSlotPaths): IFileLock;
+const
+  MaxSlotsBeside = 9;
+var
+  Candidate: TCacheSlotPaths;
+  BaseDir: string;
+  N: Integer;
 begin
+  Result := nil;
   if SlotPaths.LockPath = '' then
-    Exit(nil);
-  try
-    Result := TryLockFile(SlotPaths.LockPath);
-  except
-    Result := nil;
+    Exit;
+  BaseDir := ExcludeTrailingPathDelimiter(SlotPaths.SlotDir);
+  Candidate := SlotPaths;
+  for N := 1 to MaxSlotsBeside do
+  begin
+    if N > 1 then
+      SetSlotDir(Candidate, BaseDir + '-' + IntToStr(N));
+    try
+      Result := TryLockFile(Candidate.LockPath);
+    except
+      Result := nil;
+    end;
+    if Result <> nil then
+    begin
+      SlotPaths := Candidate;
+      Exit;
+    end;
   end;
 end;
 

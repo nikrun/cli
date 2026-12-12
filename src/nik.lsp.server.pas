@@ -44,11 +44,9 @@ type
     FProfileName: string;
     FWorkspaceReady: Boolean;
     FWorkspace: TNikWorkspaceContext;
-    FWorkspaceCacheLock: IFileLock;
     FTestWorkspaceTried: Boolean;
     FTestWorkspaceReady: Boolean;
     FTestWorkspace: TNikWorkspaceContext;
-    FTestWorkspaceCacheLock: IFileLock;
     FIndex: TNikSymbolIndex;
     // Owns the TDocumentHandler instances; HandlerFor asks them in this order
     FHandlers: TFPList;
@@ -404,8 +402,9 @@ var
 begin
   StopSdkIndexRefreshProcess;
   FreeAndNil(FActiveCheck);
-  FWorkspaceCacheLock := nil;
-  FTestWorkspaceCacheLock := nil;
+  // Releases the cache slots of both contexts
+  FWorkspace := Default(TNikWorkspaceContext);
+  FTestWorkspace := Default(TNikWorkspaceContext);
   ClearReports;
   FreeAndNil(FReports);
   FreeAndNil(FManifestDiagUris);
@@ -778,7 +777,6 @@ begin
       FProfileName, FTestWorkspace, WarnMsg);
     if FTestWorkspaceReady then
     begin
-      FTestWorkspaceCacheLock := TryAcquireSlotLock(FTestWorkspace.CacheSlot);
       EnsureFreshLspCompilerCache(FTestWorkspace);
       TouchCacheSlotUsed(FTestWorkspace.CacheSlot);
     end;
@@ -1196,14 +1194,14 @@ begin
   FreeAndNil(FActiveCheck);
 
   RootDir := DetermineWorkspaceRootDir;
-  FWorkspaceCacheLock := nil;
-  FTestWorkspaceCacheLock := nil;
+  // Releases the cache slots, so the contexts resolved next take the same ones again
+  FWorkspace := Default(TNikWorkspaceContext);
+  FTestWorkspace := Default(TNikWorkspaceContext);
   FTestWorkspaceTried := False;
   FTestWorkspaceReady := False;
   FWorkspaceReady := ResolveLspWorkspace(RootDir, FManifestOverride, FProfileName, FWorkspace, WarnMsg);
   if FWorkspaceReady then
   begin
-    FWorkspaceCacheLock := TryAcquireSlotLock(FWorkspace.CacheSlot);
     EnsureFreshLspCompilerCache(FWorkspace);
     TouchCacheSlotUsed(FWorkspace.CacheSlot);
   end;
