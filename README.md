@@ -28,9 +28,9 @@ This repository contains the **`nik` CLI** (`src/nik.*.pas`) and its zero-depend
 
 - **Zero System Pollution:** Everything lives cleanly in user scope (`~/.nikrun`) — no administrator/root privileges, no global `PATH` conflicts, and no broken system-wide `/etc/fpc.cfg` files.
 - **Instant Multi-Version & Multi-Arch SDKs:** Switch in seconds between Free Pascal `3.2.2`, `3.2.4`, `fixes_3_2`, and nightly `3.3.1` natively across Windows, Linux, and macOS (`x86_64` & `aarch64`) without compiling the compiler yourself.
-- **Declarative Projects & Packages (`nik.yaml`):** One clean manifest replaces brittle build scripts, flag chains, and opaque XML project files — complete with profiles, OS/CPU overlays, and SHA-256 lockfile-pinned packages (`nik.lock`).
+- **Declarative Projects & Packages (`nik.yaml`):** One clean manifest replaces brittle build scripts, flag chains, and opaque XML project files — complete with profiles, OS/CPU overlays, cross-compiling (`--target`), and SHA-256 lockfile-pinned packages (`nik.lock`).
 - **One Binary, Zero Bloat:** SDK management (`nik sdk`), scaffolding (`nik init`), package resolution (`nik pkg`), hermetic direct-`ppc*` compilation (`nik build`), and the built-in Language Server (`nik lsp`) ship inside one native Object Pascal binary.
-- **Built for CI/CD & AI Agents:** Deterministic `--json` output, isolated worktree-safe build caches (`.nik/cache/`), and automatic TTY/`NO_COLOR`/`CI` detection make automation effortless.
+- **Built for CI/CD & AI Agents:** Deterministic `--json` output, live `--json-stream` NDJSON progress, read-only `nik inspect` code/schema queries, isolated worktree-safe build caches (`.nik/cache/`), and automatic TTY/`NO_COLOR`/`CI` detection make automation effortless.
 
 ### How Nikrun Compares
 
@@ -94,7 +94,8 @@ nik sdk list                     # List locally installed SDKs
 nik sdk list --remote            # Browse available prebuilt SDKs across versions & architectures
 nik sdk install 3.2.4            # Download, SHA-256 verify, and configure Free Pascal 3.2.4
 nik sdk install 3.3.1            # Install Free Pascal 3.3.1 alongside 3.2.4
-nik sdk update                   # Update installed SDKs to the newest prebuilt commits
+nik sdk install 3.3.1 --target x86_64-linux  # Install Host SDK + Linux cross-compile packs
+nik sdk update                   # Update installed SDKs to the newest prebuilt commits (--json-stream supported)
 nik sdk info 3.3.1               # Inspect SDK health and verified toolchain paths (--json supported)
 nik sdk uninstall 3.3.1          # Remove the installed SDK that 3.3.1 resolves to
 
@@ -104,22 +105,27 @@ nik init my-lib --lib            # Scaffold a shared library (.dll / .so / .dyli
 nik init my-units --pkg          # Scaffold a source-first Object Pascal package
 nik build                        # Compile using nik.yaml (auto-installs missing SDK & hydrates dependencies)
 nik build -p release             # Optimized release build (--profile release)
+nik build --target x86_64-linux  # Cross-compile for another CPU/OS using managed target packs
 nik build --locked --offline     # Hermetic CI/offline build using only local SDKs, nik.lock & cached packages
 nik build --clean --json         # Clean checkout cache and emit structured JSON diagnostics
 nik run -- --port 8080           # Build and start the program, passing arguments after --
 nik test                         # Compile and run the fpcunit test units (*.test.pas) with a leak check
+nik clean --stale                # Prune orphaned SDK caches and unused build cache slots
 nik inspect manifest --json -p release   # Resolved nik.yaml facts (profiles, FPC, target, entry, SDK) without compiling or installing
+nik inspect manifest --recursive --json  # Discover & inspect all nik.yaml manifests under a directory
+nik inspect schema --json-schema         # Export the Draft-07 JSON Schema for nik.yaml
 
 # Inspect, fetch & update decentralized URL/path dependencies (declared in nik.yaml)
 nik pkg info https://github.com/nikrun/cli  # Inspect SemVer tags & HEAD commit of any Git URL
-nik pkg fetch                    # Pre-fetch all nik.yaml dependencies into ~/.nikrun/cache/pkg/ & sync nik.lock
-nik pkg update                   # Upgrade locked SemVer versions in nik.lock within nik.yaml constraints
-nik pkg list --json              # Inspect resolved direct & transitive dependency graph
+nik pkg fetch                    # Pre-fetch all nik.yaml dependencies into ~/.nikrun/cache/pkg/ & sync nik.lock (--json-stream supported)
+nik pkg update                   # Upgrade locked SemVer versions in nik.lock within nik.yaml constraints (--json-stream supported)
+nik pkg list --test --offline --json        # Inspect resolved direct, transitive & test dependencies and cache status
 ```
 
 ### Declarative Project Manifest (`nik.yaml`)
 
 ```yaml
+# yaml-language-server: $schema=https://nikrun.dev/schemas/nik-v1.schema.json
 schemaVersion: 1
 
 program:
