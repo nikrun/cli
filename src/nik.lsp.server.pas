@@ -112,6 +112,8 @@ type
     procedure CompleteActiveCheck;
     procedure ScheduleImmediateValidation(const AUri, AFilePath: string);
     procedure ScheduleDebouncedValidation(const AUri, AFilePath: string);
+    { Queues the check of the document whose debounce runs, and the checks of the documents that use it. }
+    procedure FlushDebouncedValidation(Front: Boolean);
 
     function IsProjectCheckActive: Boolean;
     function ProjectCheckContext(out Context: TNikWorkspaceContext): Boolean;
@@ -138,7 +140,7 @@ type
       shown again without it, and the documents that use it are checked again. }
     procedure ForgetClosedDocument(const AUri, AFilePath: string);
     { Locations point to a document open in the editor with the URI the editor gave it. }
-    procedure UseOpenDocumentUris(var Locations: TLspLocationArray);
+    procedure UseOpenDocumentUris(var Links: TLspLocationLinkArray);
 
     procedure ResolveExtraTestDefines(const FilePath: string;
       out ExtraDefines, ExtraUndefines: TStringArray);
@@ -150,6 +152,13 @@ type
       const SkipKey: string = '');
     procedure ClearInactiveRegions(const Uri: string);
   protected
+    { Whether a check of the document Uri waits in the queue. }
+    function IsValidationQueued(const Uri: string): Boolean;
+    { Starts the compiler check for one document; tests override this to record started checks without
+      running the compiler. }
+    function StartDocumentCheck(const Context: TNikWorkspaceContext;
+      const OwnerUri, ActiveFilePath: string): TNikAsyncCompilerCheck; virtual;
+
     procedure ConfigureCapabilities(const AParams: TLspInitializeParams;
       var ACaps: TLspServerCapabilities); override;
     procedure DoInitialized; override;
@@ -167,9 +176,9 @@ type
     function DoDocumentSymbol(const AUri: string; ADoc: TLspDocument): TLspDocumentSymbolArray; override;
     function DoWorkspaceSymbol(const AQuery: string): TLspSymbolInformationArray; override;
     function DoDefinition(const AUri: string; ADoc: TLspDocument;
-      const APos: TLspPosition): TLspLocationArray; override;
+      const APos: TLspPosition): TLspLocationLinkArray; override;
     function DoDeclaration(const AUri: string; ADoc: TLspDocument;
-      const APos: TLspPosition): TLspLocationArray; override;
+      const APos: TLspPosition): TLspLocationLinkArray; override;
     function DoHover(const AUri: string; ADoc: TLspDocument;
       const APos: TLspPosition): TLspHover; override;
     function DoCompletion(const AUri: string; ADoc: TLspDocument;
@@ -212,10 +221,10 @@ type
     { Doc is nil when the editor has the document not open. }
     function DocumentSymbols(const Uri, FilePath: string; Doc: TLspDocument): TLspDocumentSymbolArray; virtual;
     function Definitions(const Uri, FilePath: string; Doc: TLspDocument;
-      const Position: TLspPosition): TLspLocationArray; virtual;
+      const Position: TLspPosition): TLspLocationLinkArray; virtual;
     { Definitions, for a handler that does not tell declarations apart. }
     function Declarations(const Uri, FilePath: string; Doc: TLspDocument;
-      const Position: TLspPosition): TLspLocationArray; virtual;
+      const Position: TLspPosition): TLspLocationLinkArray; virtual;
     function Hover(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition): TLspHover; virtual;
     function Completions(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition;
       const TriggerChar: string): TLspCompletionList; virtual;
@@ -249,7 +258,7 @@ type
     procedure DidClose(const Uri, FilePath: string); override;
     function DocumentSymbols(const Uri, FilePath: string; Doc: TLspDocument): TLspDocumentSymbolArray; override;
     function Definitions(const Uri, FilePath: string; Doc: TLspDocument;
-      const Position: TLspPosition): TLspLocationArray; override;
+      const Position: TLspPosition): TLspLocationLinkArray; override;
     function Hover(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition): TLspHover; override;
     function Completions(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition;
       const TriggerChar: string): TLspCompletionList; override;
@@ -276,9 +285,9 @@ type
     procedure WorkspaceReloaded(Doc: TLspDocument); override;
     function DocumentSymbols(const Uri, FilePath: string; Doc: TLspDocument): TLspDocumentSymbolArray; override;
     function Definitions(const Uri, FilePath: string; Doc: TLspDocument;
-      const Position: TLspPosition): TLspLocationArray; override;
+      const Position: TLspPosition): TLspLocationLinkArray; override;
     function Declarations(const Uri, FilePath: string; Doc: TLspDocument;
-      const Position: TLspPosition): TLspLocationArray; override;
+      const Position: TLspPosition): TLspLocationLinkArray; override;
     function Hover(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition): TLspHover; override;
     function Completions(const Uri, FilePath: string; Doc: TLspDocument; const Position: TLspPosition;
       const TriggerChar: string): TLspCompletionList; override;
@@ -747,6 +756,18 @@ begin
     FPendingQueue[N] := Item;
 end;
 
+function TNikPascalLspServer.IsValidationQueued(const Uri: string): Boolean;
+var
+  Key: string;
+  I: Integer;
+begin
+  Key := DocumentUriKey(Uri);
+  for I := 0 to High(FPendingQueue) do
+    if FPendingQueue[I].NormalizedKey = Key then
+      Exit(True);
+  Result := False;
+end;
+
 procedure TNikPascalLspServer.EnqueueUsersOfUnit(const AModifiedUri, AModifiedFilePath: string);
 var
   ModKey, UnitLower, Ext: string;
@@ -814,6 +835,12 @@ begin
     Result := FWorkspace;
 end;
 
+function TNikPascalLspServer.StartDocumentCheck(const Context: TNikWorkspaceContext;
+  const OwnerUri, ActiveFilePath: string): TNikAsyncCompilerCheck;
+begin
+  Result := StartAsyncLspCompilerCheck(Context, OwnerUri, ActiveFilePath, Documents);
+end;
+
 procedure TNikPascalLspServer.StartNextQueuedCheck;
 var
   NextItem: TNikQueuedValidation;
@@ -839,11 +866,10 @@ begin
     SetLength(FPendingQueue, Length(FPendingQueue) - 1);
 
     try
-      FActiveCheck := StartAsyncLspCompilerCheck(
+      FActiveCheck := StartDocumentCheck(
         ResolveCheckContext(NextItem.FilePath),
         ResolvePreferredClientUri(NextItem.NormalizedKey, NextItem.Uri),
-        NextItem.FilePath,
-        Documents
+        NextItem.FilePath
       );
       if FActiveCheck <> nil then
         Exit;
@@ -1056,17 +1082,24 @@ begin
   if (FActiveCheck <> nil) and (FActiveCheck.OwnerKey = Key) then
     FreeAndNil(FActiveCheck);
 
-  RemoveFromPendingQueue(Key);
-
-  // Preserve any pending debounced check from another tab before retargeting the timer
+  // Preserve any pending debounced check from another tab before retargeting the timer; this document,
+  // when it uses the other one, waits for its own debounce
   if FHasPendingDebounce and (FDebounceKey <> '') and (FDebounceKey <> Key) then
-    EnqueueValidation(FDebounceUri, FDebounceFilePath, False);
+    FlushDebouncedValidation(False);
+  RemoveFromPendingQueue(Key);
 
   FHasPendingDebounce := True;
   FDebounceKey := Key;
   FDebounceUri := AUri;
   FDebounceFilePath := AFilePath;
   FDebounceDeadlineMs := GetTickCount64 + LSP_CHANGE_DEBOUNCE_MS;
+end;
+
+procedure TNikPascalLspServer.FlushDebouncedValidation(Front: Boolean);
+begin
+  FHasPendingDebounce := False;
+  EnqueueValidation(FDebounceUri, FDebounceFilePath, Front);
+  EnqueueUsersOfUnit(FDebounceUri, FDebounceFilePath);
 end;
 
 function TNikPascalLspServer.DetermineWorkspaceRootDir: string;
@@ -1428,10 +1461,32 @@ begin
   FreeAndNil(FActiveCheck);
 end;
 
+function IsUntitledUri(const Uri: string): Boolean;
+begin
+  Result := SameText(Copy(Uri, 1, Length('untitled:')), 'untitled:');
+end;
+
+{ The path under which the index keeps an unsaved document ('untitled:Untitled-1'): a .pas file in a
+  directory that does not exist, so the features come from its text alone and no check compiles it. }
+function UntitledDocPath(const Uri: string): string;
+var
+  Name: string;
+  I: Integer;
+begin
+  Name := Copy(Uri, Length('untitled:') + 1, MaxInt);
+  for I := 1 to Length(Name) do
+    if not (Name[I] in ['A'..'Z', 'a'..'z', '0'..'9', '-', '_']) then
+      Name[I] := '_';
+  Result := JoinPath(JoinPath(GetTempDir(False), 'nik-untitled'), Name + '.pas');
+end;
+
 function TNikPascalLspServer.ResolveDocFilePath(const AUri: string; ADoc: TLspDocument): string;
 begin
   if (ADoc <> nil) and (ADoc.FilePath <> '') then
     Result := ADoc.FilePath
+  else if (ADoc <> nil) and IsUntitledUri(ADoc.Uri) and
+          (SameText(ADoc.LanguageId, 'objectpascal') or SameText(ADoc.LanguageId, 'pascal')) then
+    Result := UntitledDocPath(ADoc.Uri)
   else
     Result := UriToFilePath(AUri);
 end;
@@ -1441,7 +1496,7 @@ var
   LocalPath: string;
 begin
   if ADoc <> nil then
-    FIndex.SyncOpenDocument(ADoc.Uri, ADoc.FilePath, ADoc.Text)
+    FIndex.SyncOpenDocument(ADoc.Uri, ResolveDocFilePath(ADoc.Uri, ADoc), ADoc.Text)
   else if FIndex.FindFileByUri(AUri) = nil then
   begin
     LocalPath := UriToFilePath(AUri);
@@ -1745,8 +1800,6 @@ begin
 end;
 
 procedure TNikPascalLspServer.DoIdleTick;
-var
-  DebUri, DebPath: string;
 begin
   PollSdkIndexRefreshProcess;
 
@@ -1754,12 +1807,7 @@ begin
     CompleteActiveCheck;
 
   if FHasPendingDebounce and (GetTickCount64 >= FDebounceDeadlineMs) then
-  begin
-    DebUri := FDebounceUri;
-    DebPath := FDebounceFilePath;
-    FHasPendingDebounce := False;
-    EnqueueValidation(DebUri, DebPath, True);
-  end;
+    FlushDebouncedValidation(True);
 
   // Also while the project check runs: it gives way to a queued check of an open document
   if (Length(FPendingQueue) > 0) or ((FActiveCheck = nil) and FProjectCheckPending) then
@@ -1779,21 +1827,21 @@ begin
   Result := FIndex.SearchWorkspaceSymbols(AQuery);
 end;
 
-procedure TNikPascalLspServer.UseOpenDocumentUris(var Locations: TLspLocationArray);
+procedure TNikPascalLspServer.UseOpenDocumentUris(var Links: TLspLocationLinkArray);
 var
   I: Integer;
   OpenDoc: TLspDocument;
 begin
-  for I := 0 to High(Locations) do
+  for I := 0 to High(Links) do
   begin
-    OpenDoc := Documents.FindDocument(Locations[I].Uri);
+    OpenDoc := Documents.FindDocument(Links[I].TargetUri);
     if OpenDoc <> nil then
-      Locations[I].Uri := OpenDoc.Uri;
+      Links[I].TargetUri := OpenDoc.Uri;
   end;
 end;
 
 function TNikPascalLspServer.DoDefinition(const AUri: string; ADoc: TLspDocument;
-  const APos: TLspPosition): TLspLocationArray;
+  const APos: TLspPosition): TLspLocationLinkArray;
 var
   DocPath: string;
 begin
@@ -1803,7 +1851,7 @@ begin
 end;
 
 function TNikPascalLspServer.DoDeclaration(const AUri: string; ADoc: TLspDocument;
-  const APos: TLspPosition): TLspLocationArray;
+  const APos: TLspPosition): TLspLocationLinkArray;
 var
   DocPath: string;
 begin
@@ -1915,13 +1963,13 @@ begin
 end;
 
 function TDocumentHandler.Definitions(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition): TLspLocationArray;
+  const Position: TLspPosition): TLspLocationLinkArray;
 begin
   Result := nil;
 end;
 
 function TDocumentHandler.Declarations(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition): TLspLocationArray;
+  const Position: TLspPosition): TLspLocationLinkArray;
 begin
   Result := Definitions(Uri, FilePath, Doc, Position);
 end;
@@ -2026,7 +2074,7 @@ begin
 end;
 
 function TManifestHandler.Definitions(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition): TLspLocationArray;
+  const Position: TLspPosition): TLspLocationLinkArray;
 var
   Source, Temp: TLspDocument;
 begin
@@ -2034,7 +2082,7 @@ begin
   Source := OpenOrDiskDocument(Uri, FilePath, Doc, Temp);
   try
     if Source <> nil then
-      Result := ResolveManifestDefinitions(FilePath, Source, Position);
+      Result := LocationsToLocationLinks(ResolveManifestDefinitions(FilePath, Source, Position));
   finally
     Temp.Free;
   end;
@@ -2122,11 +2170,9 @@ begin
     FServer.SendSemanticTokensRefresh;
     FServer.SendInlayHintRefresh;
   end;
+  // The documents that use it are checked with it when the typing pauses
   if FServer.IsPascalDocFilePath(Doc.FilePath) then
-  begin
     FServer.ScheduleDebouncedValidation(Doc.Uri, Doc.FilePath);
-    FServer.EnqueueUsersOfUnit(Doc.Uri, Doc.FilePath);
-  end;
 end;
 
 procedure TPascalHandler.DidSave(Doc: TLspDocument);
@@ -2185,14 +2231,14 @@ begin
 end;
 
 function TPascalHandler.Definitions(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition): TLspLocationArray;
+  const Position: TLspPosition): TLspLocationLinkArray;
 begin
   FServer.EnsureIndexedDoc(Uri, Doc);
   Result := FServer.FIndex.ResolveDefinitions(Uri, FilePath, Doc, Position);
 end;
 
 function TPascalHandler.Declarations(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition): TLspLocationArray;
+  const Position: TLspPosition): TLspLocationLinkArray;
 begin
   FServer.EnsureIndexedDoc(Uri, Doc);
   Result := FServer.FIndex.ResolveDeclarations(Uri, FilePath, Doc, Position);

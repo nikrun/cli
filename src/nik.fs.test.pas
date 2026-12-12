@@ -47,15 +47,17 @@ type
     procedure TestMoveDirectoryFailsFastOnPermanentErrors;
     procedure TestDeleteDoesNotFollowDirectoryLinks;
     procedure TestCopyDirectoryRecursive;
+    procedure TestCopyRefusesADirectoryLink;
     procedure TestReadStripsUtf8Bom;
     procedure TestFileSizeOfMissingFile;
     procedure TestEnsureDirExistsTogetherWithOthers;
+    procedure TestFileOfARunningProgramIsMovedAside;
   end;
 
 implementation
 
 uses
-  Process, {$IFDEF UNIX}BaseUnix,{$ENDIF}
+  Process, {$IFDEF UNIX}BaseUnix,{$ENDIF}{$IFDEF WINDOWS}Windows,{$ENDIF}
   nik.types, nik.paths, nik.testkit;
 
 type
@@ -200,7 +202,7 @@ begin
   Child := TProcess.Create(nil);
   try
     {$IFDEF WINDOWS}
-    Child.Executable := GetEnvironmentVariable('SystemRoot') + '\System32\PING.EXE';
+    Child.Executable := SysUtils.GetEnvironmentVariable('SystemRoot') + '\System32\PING.EXE';
     Child.Parameters.Add('-n');
     Child.Parameters.Add('30');
     Child.Parameters.Add('127.0.0.1');
@@ -249,7 +251,7 @@ begin
       if (Rec.Name <> '.') and (Rec.Name <> '..') then
         Inc(Result);
     until FindNext(Rec) <> 0;
-    FindClose(Rec);
+    SysUtils.FindClose(Rec);
   end;
 end;
 
@@ -301,12 +303,36 @@ begin
   AssertTrue('a normal move still works', FileExists(JoinPath(Dest, 'a.txt')) and (not DirectoryExists(Src)));
 end;
 
+{ A link at Link to the directory Target: a junction on Windows, a symbolic link elsewhere. }
+procedure MakeDirectoryLink(const Link, Target: string);
+{$IFDEF WINDOWS}
+var
+  Proc: TProcess;
+begin
+  Proc := TProcess.Create(nil);
+  try
+    Proc.Executable := 'cmd.exe';
+    Proc.Parameters.Add('/c');
+    Proc.Parameters.Add('mklink');
+    Proc.Parameters.Add('/J');
+    Proc.Parameters.Add(Link);
+    Proc.Parameters.Add(Target);
+    Proc.Options := [poWaitOnExit, poNoConsole];
+    Proc.Execute;
+    TAssert.AssertEquals('junction was created', 0, Proc.ExitStatus);
+  finally
+    Proc.Free;
+  end;
+end;
+{$ELSE}
+begin
+  TAssert.AssertEquals('directory symlink was created', 0, fpSymlink(PChar(Target), PChar(Link)));
+end;
+{$ENDIF}
+
 procedure TFileOperationTests.TestDeleteDoesNotFollowDirectoryLinks;
 var
   Root, Victim, Link: string;
-  {$IFDEF WINDOWS}
-  Proc: TProcess;
-  {$ENDIF}
 begin
   Root := JoinPath(FRoot, 'root');
   Victim := JoinPath(FRoot, 'victim');
@@ -315,25 +341,7 @@ begin
   EnsureDirExists(Victim);
   WriteFileTextUtf8(JoinPath(Victim, 'keep.txt'), 'keep me');
   WriteFileTextUtf8(JoinPath(Root, 'own.txt'), 'own');
-
-  {$IFDEF WINDOWS}
-  Proc := TProcess.Create(nil);
-  try
-    Proc.Executable := 'cmd.exe';
-    Proc.Parameters.Add('/c');
-    Proc.Parameters.Add('mklink');
-    Proc.Parameters.Add('/J');
-    Proc.Parameters.Add(Link);
-    Proc.Parameters.Add(Victim);
-    Proc.Options := [poWaitOnExit, poNoConsole];
-    Proc.Execute;
-    AssertEquals('junction was created', 0, Proc.ExitStatus);
-  finally
-    Proc.Free;
-  end;
-  {$ELSE}
-  AssertEquals('directory symlink was created', 0, fpSymlink(PChar(Victim), PChar(Link)));
-  {$ENDIF}
+  MakeDirectoryLink(Link, Victim);
 
   AssertTrue('the link resolves to the victim directory', DirectoryExists(Link));
   DeleteDirectoryRecursive(Root);
@@ -355,6 +363,27 @@ begin
   AssertEquals('beta', ReadFileTextUtf8(JoinPath(JoinPath(Dest, 'sub'), 'b.txt')));
   AssertTrue('empty directories are copied', DirectoryExists(JoinPath(Dest, 'empty')));
   AssertTrue('the source stays', FileExists(JoinPath(Src, 'a.txt')));
+end;
+
+procedure TFileOperationTests.TestCopyRefusesADirectoryLink;
+var
+  Src, Target, Message: string;
+begin
+  Src := JoinPath(FRoot, 'src');
+  Target := JoinPath(FRoot, 'target');
+  WriteFileTextUtf8(JoinPath(Src, 'a.txt'), 'alpha');
+  WriteFileTextUtf8(JoinPath(Target, 'b.txt'), 'beta');
+  MakeDirectoryLink(JoinPath(Src, 'linked'), Target);
+  Message := '';
+  try
+    CopyDirectoryRecursive(Src, JoinPath(FRoot, 'copy'));
+  except
+    on E: ENikError do
+      Message := E.Message;
+  end;
+  AssertEquals('a clear refusal that names the link',
+    'Cannot copy ''' + JoinPath(Src, 'linked') + ''': it is a link to a directory (a junction or symbolic ' +
+    'link). Replace it with the directory itself or remove it.', Message);
 end;
 
 procedure TFileOperationTests.TestReadStripsUtf8Bom;
@@ -417,6 +446,54 @@ begin
   end;
   AssertEquals('failures', '', Errors);
 end;
+
+procedure TFileOperationTests.TestFileOfARunningProgramIsMovedAside;
+{$IFDEF WINDOWS}
+const
+  SecImage = $1000000;
+  GenericExecute = $20000000;
+var
+  Path: string;
+  FileHandle, Section: THandle;
+begin
+  Path := JoinPath(FRoot, 'held.exe');
+  MoveAsideIfLocked(Path);
+  AssertFalse('a missing file is left alone', FileExists(Path + '.old-1'));
+  WriteFileTextUtf8(Path, 'free');
+  MoveAsideIfLocked(Path);
+  AssertEquals('a writable file stays', 'free', ReadFileTextUtf8(Path));
+
+  // A program (this test runner) mapped as the loader maps a running one: it can be renamed, not written
+  // or deleted
+  CopyFileBinary(ParamStr(0), Path);
+  FileHandle := CreateFileW(PWideChar(UnicodeString(Path)), GENERIC_READ or GenericExecute,
+    FILE_SHARE_READ or FILE_SHARE_DELETE, nil, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  AssertTrue('the file is open', FileHandle <> INVALID_HANDLE_VALUE);
+  Section := CreateFileMappingW(FileHandle, nil, PAGE_READONLY or SecImage, 0, 0, nil);
+  CloseHandle(FileHandle);
+  AssertTrue('the image is mapped', Section <> 0);
+  try
+    AssertFalse('a running image cannot be deleted', SysUtils.DeleteFile(Path));
+    MoveAsideIfLocked(Path);
+    AssertFalse('the path is free', FileExists(Path));
+    AssertTrue('the running image moved aside', FileExists(Path + '.old-1'));
+    WriteFileTextUtf8(Path, 'new build');
+    AssertEquals('new build', ReadFileTextUtf8(Path));
+
+    MoveAsideIfLocked(Path);
+    AssertTrue('a copy still running stays', FileExists(Path + '.old-1'));
+    AssertEquals('the new build stays', 'new build', ReadFileTextUtf8(Path));
+  finally
+    CloseHandle(Section);
+  end;
+  MoveAsideIfLocked(Path);
+  AssertFalse('the copy goes once its program has ended', FileExists(Path + '.old-1'));
+end;
+{$ELSE}
+begin
+  Ignore('Only Windows locks the image of a running program.');
+end;
+{$ENDIF}
 
 initialization
   RegisterTest(TDirectorySizeTests);

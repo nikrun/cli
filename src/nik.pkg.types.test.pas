@@ -11,6 +11,7 @@ type
   TPkgTypesTests = class(TTestCase)
   published
     procedure TestGitIdIgnoresTransportUserAndCase;
+    procedure TestStartsWithIgnoresCase;
     procedure TestGitIdKeepsFileUrlsAndArchives;
   end;
 
@@ -23,6 +24,15 @@ begin
   if not NormalizeRemoteUrlBase(Url, True, Norm, Err) then
     raise Exception.Create(Err);
   Result := BuildGitPkgId(Norm, Subpath);
+end;
+
+procedure TPkgTypesTests.TestStartsWithIgnoresCase;
+begin
+  AssertTrue(StartsWithCI('Refs/Tags/v1', 'refs/tags/'));
+  AssertTrue('the whole text', StartsWithCI('abc', 'ABC'));
+  AssertTrue('an empty prefix', StartsWithCI('abc', ''));
+  AssertFalse('longer than the text', StartsWithCI('ab', 'abc'));
+  AssertFalse(StartsWithCI('refs/heads/x', 'refs/tags/'));
 end;
 
 procedure TPkgTypesTests.TestGitIdIgnoresTransportUserAndCase;

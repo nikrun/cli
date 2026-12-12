@@ -17,8 +17,10 @@ function GetGitRepoCacheBaseDir(const ANormRepoUrl: string): string;
 function FindCachedGitPackageDir(const ANormRepoUrl, ACommitOrPrefix: string;
   out AResolvedCommit40, ACacheDir, AIntegrity: string): Boolean;
 
+{ Fetches the commit into the package cache unless it is there. A cached tree counts with the hash recorded
+  when it was fetched, or, with Rehash, with the hash of the tree as it is now. }
 procedure EnsureGitPackageCached(const ANormRepoUrl, ACommitOrPrefix, AExpectedIntegrity: string;
-  out AResolvedCommit40, ACacheDir, AActualIntegrity: string; Quiet: Boolean = True);
+  out AResolvedCommit40, ACacheDir, AActualIntegrity: string; Quiet: Boolean = True; Rehash: Boolean = False);
 
 function FindCachedArchiveDir(const AExpectedSha256: string; out ACacheDir: string): Boolean;
 
@@ -41,6 +43,12 @@ type
 procedure CacheArchivePackage(const Source: string; IsLocalFile: Boolean; const ExpectedSha256: string;
   Extract: TArchiveExtractor; out ActualSha256, CacheDir: string; Quiet: Boolean = True);
 
+{ Unpacks the forge archive of a commit (one folder <repo>-<40 hex digits>) into StagingTreeDir without that
+  folder. False, with StagingTreeDir left empty, when Archive is no archive or its folder does not confirm the
+  full id of CommitOrPrefix. }
+function UnpackForgeArchive(const Archive, CommitOrPrefix, StagingTreeDir: string; Extract: TArchiveExtractor;
+  out FullCommit40: string): Boolean;
+
 implementation
 
 uses
@@ -62,12 +70,6 @@ begin
   if DirectoryExists(Result) then
     DeleteDirectoryRecursive(Result);
   EnsureDirExists(Result);
-end;
-
-function StartsWithCI(const AText, APrefix: string): Boolean;
-begin
-  Result := (Length(AText) >= Length(APrefix)) and
-            SameText(Copy(AText, 1, Length(APrefix)), APrefix);
 end;
 
 function MakeRepoSlug(const ANormRepoUrl: string): string;
@@ -379,6 +381,8 @@ end;
 
 function RunGitCapture(const AWorkDir: string; const AArgs: array of string;
   out AStdOut, AStdErr: string): Integer;
+const
+  GitTimeoutMs = 30 * 60 * 1000;
 var
   Runner: TProcessRunner;
   GitBin: string;
@@ -408,6 +412,16 @@ begin
   N := Length(Request.Environment);
   SetLength(Request.Environment, N + 1);
   Request.Environment[N] := 'GIT_TERMINAL_PROMPT=0';
+  // Neither does ssh: a host key or password prompt fails instead of waiting. A command the user set
+  // stays theirs.
+  if (SysUtils.GetEnvironmentVariable('GIT_SSH_COMMAND') = '') and
+     (SysUtils.GetEnvironmentVariable('GIT_SSH') = '') then
+  begin
+    SetLength(Request.Environment, N + 2);
+    Request.Environment[N + 1] := 'GIT_SSH_COMMAND=ssh -o BatchMode=yes';
+  end;
+  // A clone or fetch that hangs (a stalled connection, a prompt nobody sees) ends after all
+  Request.TimeoutMs := GitTimeoutMs;
 
   Ran := Runner.Run(Request);
   AStdOut := Ran.StdOut;
@@ -683,10 +697,43 @@ begin
 end;
 {$POP}
 
+function UnpackForgeArchive(const Archive, CommitOrPrefix, StagingTreeDir: string; Extract: TArchiveExtractor;
+  out FullCommit40: string): Boolean;
+var
+  Detected40: string;
+begin
+  Result := False;
+  FullCommit40 := '';
+  // Inspect outer <repo>-<40sha>/ folder before unwrapping so short commit prefixes resolve to 40-char SHA.
+  // A body that is no archive (an HTML page of a proxy or captive portal) leaves the git CLI fallback.
+  try
+    Extract(Archive, StagingTreeDir, False);
+  except
+    DeleteDirectoryRecursive(StagingTreeDir);
+    EnsureDirExists(StagingTreeDir);
+    Exit(False);
+  end;
+  Detected40 := InspectSingleTopFolderSuffix40(StagingTreeDir);
+  if (Length(CommitOrPrefix) = 40) and ((Detected40 = '') or SameText(Detected40, CommitOrPrefix)) then
+    FullCommit40 := LowerCase(CommitOrPrefix)
+  else if (Length(Detected40) = 40) and StartsWithCI(Detected40, CommitOrPrefix) then
+    FullCommit40 := Detected40
+  else
+  begin
+    // Cannot confirm full 40-char commit SHA from archive wrapper; let git CLI fallback resolve it
+    DeleteDirectoryRecursive(StagingTreeDir);
+    EnsureDirExists(StagingTreeDir);
+    Exit(False);
+  end;
+
+  UnwrapSingleRootDirectory(StagingTreeDir);
+  Result := True;
+end;
+
 function TryFetchGitViaForgeArchive(const ANormRepoUrl, ACommitOrPrefix, AStagingTreeDir: string;
   out AFullCommit40: string; Quiet: Boolean): Boolean;
 var
-  ArchiveUrl, TempZipPath, Detected40: string;
+  ArchiveUrl, TempZipPath: string;
 begin
   Result := False;
   AFullCommit40 := '';
@@ -705,34 +752,8 @@ begin
 
     if not Quiet then
       LogPhaseStep(lpExtract, Format('Extracting %s...', [ANormRepoUrl]));
-
-    // Inspect outer <repo>-<40sha>/ folder before unwrapping so short commit prefixes resolve to 40-char SHA.
-    // A body that is no archive (an HTML page of a proxy or captive portal) leaves the git CLI fallback.
-    try
-      ExtractPackageArchive(TempZipPath, AStagingTreeDir, False);
-    except
-      DeleteDirectoryRecursive(AStagingTreeDir);
-      EnsureDirExists(AStagingTreeDir);
-      Exit(False);
-    end;
-    Detected40 := InspectSingleTopFolderSuffix40(AStagingTreeDir);
-    if (Length(ACommitOrPrefix) = 40) and ((Detected40 = '') or SameText(Detected40, ACommitOrPrefix)) then
-      AFullCommit40 := LowerCase(ACommitOrPrefix)
-    else if (Length(Detected40) = 40) and StartsWithCI(Detected40, ACommitOrPrefix) then
-      AFullCommit40 := Detected40
-    else
-    begin
-      // Cannot confirm full 40-char commit SHA from archive wrapper; let git CLI fallback resolve it
-      DeleteDirectoryRecursive(AStagingTreeDir);
-      EnsureDirExists(AStagingTreeDir);
-      Exit(False);
-    end;
-
-    // Now unwrap single root folder cleanly
-    DeleteDirectoryRecursive(AStagingTreeDir);
-    EnsureDirExists(AStagingTreeDir);
-    ExtractPackageArchive(TempZipPath, AStagingTreeDir, True);
-    Result := True;
+    Result := UnpackForgeArchive(TempZipPath, ACommitOrPrefix, AStagingTreeDir, @ExtractPackageArchive,
+      AFullCommit40);
   finally
     if FileExists(TempZipPath) then
       SysUtils.DeleteFile(TempZipPath);
@@ -866,7 +887,7 @@ begin
 end;
 
 procedure EnsureGitPackageCached(const ANormRepoUrl, ACommitOrPrefix, AExpectedIntegrity: string;
-  out AResolvedCommit40, ACacheDir, AActualIntegrity: string; Quiet: Boolean);
+  out AResolvedCommit40, ACacheDir, AActualIntegrity: string; Quiet, Rehash: Boolean);
 var
   StagingDir, FinalDir: string;
 begin
@@ -877,6 +898,8 @@ begin
 
   if FindCachedGitPackageDir(ANormRepoUrl, ACommitOrPrefix, AResolvedCommit40, ACacheDir, AActualIntegrity) then
   begin
+    if Rehash then
+      AActualIntegrity := ComputeDirectoryTreeIntegrity(ACacheDir);
     if (AExpectedIntegrity <> '') and (not SameText(AActualIntegrity, AExpectedIntegrity)) then
       raise ENikError.CreateFmt(
         'Package integrity mismatch for ''%s'' (%s): nik.lock expects %s, but cached tree computed %s.',

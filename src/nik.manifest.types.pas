@@ -346,7 +346,8 @@ function TryParseWindowsVersion(const AText: string; out AVersion: TWindowsVersi
 
 { Derives the numeric version from a version string such as '1.4.2' (-> 1.4.2.0) or a CI tag such as
   'v0.2.0-build.16-channel.stable' (-> 0.2.0.16). Returns False (and 0.0.0.0) when no
-  MAJOR.MINOR.PATCH prefix can be read. }
+  MAJOR.MINOR.PATCH prefix can be read or a part of it is over 65535, and False with the build number
+  left out when that is over 65535. }
 function TryDeriveWindowsVersion(const AVersionText: string; out AVersion: TWindowsVersion): Boolean;
 
 implementation
@@ -441,8 +442,12 @@ begin
     begin
       BuildNumber := StrToInt64(Digits);
       if BuildNumber <= High(Word) then
-        AVersion[3] := Word(BuildNumber);
-    end;
+        AVersion[3] := Word(BuildNumber)
+      else
+        Result := False;
+    end
+    else if Digits <> '' then
+      Result := False;
   end;
 end;
 

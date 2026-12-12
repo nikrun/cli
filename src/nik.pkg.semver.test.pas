@@ -24,6 +24,7 @@ type
     procedure TestInvalidConstraintsAreRejected;
     procedure TestHexCommitSpecifiers;
     procedure TestPreReleasesMatchOnlyWhenNamed;
+    procedure TestManyTagsAreChosenQuickly;
   end;
 
 implementation
@@ -103,6 +104,38 @@ begin
   AssertEquals('1.2.5', FormatSemVer(Chosen));
   AssertTrue(SelectLatestMatchingVersion(Candidates, [C], Chosen));
   AssertEquals('1.3.0', FormatSemVer(Chosen));
+end;
+
+procedure TSemVerTests.TestManyTagsAreChosenQuickly;
+const
+  Count = 20000;
+var
+  C: TSemVerConstraint;
+  Err: string;
+  Chosen: TSemVer;
+  Candidates: array of TSemVer;
+  I: Integer;
+  Started: QWord;
+begin
+  // A repository with nightly tags: a quarter of them pre-releases of one version.
+  Candidates := nil;
+  SetLength(Candidates, Count);
+  for I := 0 to Count - 1 do
+    if I mod 4 = 0 then
+      Candidates[I] := Ver(Format('2.0.0-nightly.%d', [I]))
+    else
+      Candidates[I] := Ver(Format('1.%d.%d', [I mod 50, I div 50]));
+  AssertTrue(TryParseSemVerConstraint('^1.0.0', C, Err));
+
+  Started := GetTickCount64;
+  AssertTrue(SelectLatestMatchingVersion(Candidates, [C], Chosen));
+  AssertEquals('1.49.399', FormatSemVer(Chosen));
+  AssertTrue(SelectMinimalMatchingVersion(Candidates, [C], Chosen));
+  AssertEquals('1.0.1', FormatSemVer(Chosen));
+  AssertTrue(TryParseSemVerConstraint('>=2.0.0-nightly.0', C, Err));
+  AssertTrue(SelectLatestMatchingVersion(Candidates, [C], Chosen));
+  AssertEquals('2.0.0-nightly.19996', FormatSemVer(Chosen));
+  AssertTrue(Format('took %d ms', [GetTickCount64 - Started]), GetTickCount64 - Started < 2000);
 end;
 
 procedure TSemVerTests.TestBranchNames;

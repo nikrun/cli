@@ -710,11 +710,18 @@ begin
     Dead := IntToStr(EndedProcessId);
     EnsureDirExists(Root + PathDelim + 'download-' + Dead + '-1' + PathDelim + 'inner');
     EnsureDirExists(Root + PathDelim + 'download-' + IntToStr(GetProcessID) + '-1');
+    EnsureDirExists(Root + PathDelim + '.staging-' + Dead + '-1' + PathDelim + 'inner');
+    EnsureDirExists(Root + PathDelim + '.staging-' + IntToStr(GetProcessID) + '-1');
     EnsureDirExists(Root + PathDelim + 'units');
     WriteFileTextUtf8(Root + PathDelim + 'download-' + Dead + '-2', 'a file, no folder');
     DeleteLeftoverWorkDirs(Root, 'download-');
+    DeleteLeftoverWorkDirs(Root, '.staging-');
     AssertFalse('the folder of the ended process', DirectoryExists(Root + PathDelim + 'download-' + Dead + '-1'));
     AssertTrue('the own folder', DirectoryExists(Root + PathDelim + 'download-' + IntToStr(GetProcessID) + '-1'));
+    AssertFalse('the hidden staging folder of the ended process',
+      DirectoryExists(Root + PathDelim + '.staging-' + Dead + '-1'));
+    AssertTrue('the own hidden staging folder',
+      DirectoryExists(Root + PathDelim + '.staging-' + IntToStr(GetProcessID) + '-1'));
     AssertTrue('another folder', DirectoryExists(Root + PathDelim + 'units'));
     AssertTrue('a file', FileExists(Root + PathDelim + 'download-' + Dead + '-2'));
   finally

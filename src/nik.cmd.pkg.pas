@@ -487,6 +487,7 @@ begin
   Opts := Default(TPackageResolveOptions);
   Opts.Locked := Context.FlagBool('locked');
   Opts.Offline := Context.FlagBool('offline');
+  Opts.VerifyCachedTrees := Opts.Locked or Opts.Offline;
   Opts.AllowLockWrite := not (Opts.Locked or Opts.Offline);
   Opts.Quiet := Reporter.IsJson and (not Reporter.IsJsonStream);
   Result := FetchAllManifestPackages(Parsed, Opts);

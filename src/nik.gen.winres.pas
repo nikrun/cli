@@ -24,6 +24,10 @@ function RcWideString(const AUtf8: string): string;
   else 0.0.0.0. }
 function EffectiveWindowsVersion(const AWin: TResolvedWindows; const AVersionText: string): TWindowsVersion;
 
+{ A warning when windows.version is not set and AVersionText does not fit a Windows version, so the
+  resource gets less than it says; '' otherwise. }
+function WindowsVersionWarning(const AWin: TResolvedWindows; const AVersionText: string): string;
+
 { Application manifest XML generated from the 'manifest' switches (not used when manifest.file is set). }
 function BuildWindowsManifestXml(const AWin: TResolvedWindows): string;
 
@@ -84,6 +88,20 @@ begin
   if (Trim(AWin.Version) <> '') and TryParseWindowsVersion(Trim(AWin.Version), Result) then
     Exit;
   TryDeriveWindowsVersion(AVersionText, Result);
+end;
+
+function WindowsVersionWarning(const AWin: TResolvedWindows; const AVersionText: string): string;
+var
+  V: TWindowsVersion;
+begin
+  Result := '';
+  if (Trim(AWin.Version) <> '') and TryParseWindowsVersion(Trim(AWin.Version), V) then
+    Exit;
+  if TryDeriveWindowsVersion(AVersionText, V) then
+    Exit;
+  Result := Format('windows: the package version ''%s'' does not fit a Windows version (up to four numbers ' +
+    'from 0 to 65535); the version resource says %d.%d.%d.%d. Set windows.version to choose it.',
+    [Trim(AVersionText), V[0], V[1], V[2], V[3]]);
 end;
 
 function OsGuid(const AName: string): string;

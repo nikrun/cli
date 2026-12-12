@@ -1078,6 +1078,7 @@ begin
   TargetOpts.BuildVersion := Context.FlagString('build-version');
   TargetOpts.Locked := Context.FlagBool('locked');
   TargetOpts.Offline := Context.FlagBool('offline');
+  TargetOpts.VerifyCachedTrees := TargetOpts.Locked or TargetOpts.Offline;
   TargetOpts.AutoInstallSdk := not TargetOpts.Offline;
   TargetOpts.QuietSdkInstall := Output.IsJson;
 

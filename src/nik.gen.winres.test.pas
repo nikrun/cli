@@ -16,6 +16,7 @@ type
     procedure TestEffectiveVersionPrefersExplicitWindowsVersion;
     procedure TestEffectiveVersionDerivesFromVersionText;
     procedure TestEffectiveVersionFallsBackToZero;
+    procedure TestWarningWhenTheVersionDoesNotFit;
     procedure TestManifestXmlDefaults;
     procedure TestDefaultManifestXmlOnlyRequestsAsInvoker;
     procedure TestManifestXmlDpiAndSwitches;
@@ -90,6 +91,22 @@ var
 begin
   V := EffectiveWindowsVersion(Default(TResolvedWindows), 'latest');
   AssertEquals(0, V[0] + V[1] + V[2] + V[3]);
+end;
+
+procedure TWinResTests.TestWarningWhenTheVersionDoesNotFit;
+var
+  W: TResolvedWindows;
+begin
+  W := Default(TResolvedWindows);
+  AssertEquals('a version that fits', '', WindowsVersionWarning(W, '1.2.3-build.16'));
+  AssertEquals('windows: the package version ''1.0.0-build.70000'' does not fit a Windows version (up to four ' +
+    'numbers from 0 to 65535); the version resource says 1.0.0.0. Set windows.version to choose it.',
+    WindowsVersionWarning(W, '1.0.0-build.70000'));
+  AssertEquals('windows: the package version ''70000.1.0'' does not fit a Windows version (up to four ' +
+    'numbers from 0 to 65535); the version resource says 0.0.0.0. Set windows.version to choose it.',
+    WindowsVersionWarning(W, '70000.1.0'));
+  W.Version := '7.0.0.1';
+  AssertEquals('windows.version is set', '', WindowsVersionWarning(W, '70000.1.0'));
 end;
 
 procedure TWinResTests.TestManifestXmlDefaults;

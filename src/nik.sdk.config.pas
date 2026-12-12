@@ -578,6 +578,7 @@ var
   Paths: TSdkResolvedPaths;
   NormalizedBin, NormalizedUnits, ExtraCfg, UnixEtcDir: string;
   SL: TStringList;
+  Major, Minor, Patch: Integer;
 begin
   Paths := ResolveSdkPaths(ASdkPath, AManifest);
   NormalizedBin := NormalizeForwardSlashes(Paths.BinDir);
@@ -623,6 +624,13 @@ begin
     SL.Add('');
     SL.Add('# Library search path');
     SL.Add(FpcFlagValue(ffLibraryPath, NormalizedUnits) + ExtraCfg);
+    if TryParseExactVersionParts(AManifest.FpcVersion, Major, Minor, Patch) and
+       ((Major > 3) or ((Major = 3) and (Minor >= 3))) then
+    begin
+      SL.Add('');
+      SL.Add('# Compile {$R x.rc} with fpcres: windres fails on the include path the compiler passes it');
+      SL.Add(FpcFlagOn(ffFpcresResources));
+    end;
     SL.Add('');
     SL.Add('# Display errors, warnings, and notes with full file paths for IDE Problem Matchers');
     SL.Add(FpcFlagOn(ffVerboseInfoWarnNote));

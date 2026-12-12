@@ -83,7 +83,10 @@ type
     FUpdateIds: TStringArray;
     FInspections: TRepoInspectionCache;
     FArchives: TDownloadedArchiveArray;
+    FWarned: TStringArray;
   public
+    { Logs Message as a warning unless Quiet, once per command for the same Message. }
+    procedure WarnOnce(const Message: string);
     { The inspection of the repository at NormUrl, asked once per command. }
     function Inspect(const NormUrl: string): TGitRepoInspection;
     { An archive URL downloaded without a known SHA-256 earlier in this command. }
@@ -150,29 +153,6 @@ type
 const
   MAX_MVS_PASSES = 64;
   MAX_LOCK_ROUNDS = 16;
-
-procedure AppendUniquePath(var APaths: TStringArray; const APath: string);
-var
-  Clean: string;
-  I, N: Integer;
-begin
-  Clean := ExcludeTrailingPathDelimiter(APath);
-  if Clean = '' then
-    Exit;
-  for I := 0 to High(APaths) do
-  begin
-    {$IFDEF WINDOWS}
-    if SameText(APaths[I], Clean) then
-      Exit;
-    {$ELSE}
-    if APaths[I] = Clean then
-      Exit;
-    {$ENDIF}
-  end;
-  N := Length(APaths);
-  SetLength(APaths, N + 1);
-  APaths[N] := Clean;
-end;
 
 procedure AppendUniqueStr(var AList: TStringArray; const AVal: string; ACaseInsensitive: Boolean);
 var
@@ -287,6 +267,20 @@ begin
 end;
 
 { TResolveSession }
+
+procedure TResolveSession.WarnOnce(const Message: string);
+var
+  I: Integer;
+begin
+  if FQuiet then
+    Exit;
+  for I := 0 to High(FWarned) do
+    if FWarned[I] = Message then
+      Exit;
+  SetLength(FWarned, Length(FWarned) + 1);
+  FWarned[High(FWarned)] := Message;
+  LogWarn(Message);
+end;
 
 function TResolveSession.Inspect(const NormUrl: string): TGitRepoInspection;
 var
@@ -551,7 +545,7 @@ function ResolveGitRequirement(var AReq: TAccumulatedGitReq;
 var
   I: Integer;
   PinnedPrefix, PinnedBranch, PinnedTag, PinnedRef: string;
-  BranchCommit, TagCommit, CandidateCommit, HintText: string;
+  BranchCommit, TagCommit, CandidateCommit, CandidateTag, HintText: string;
   Constraints: TSemVerConstraintArray;
   LockedEntry: TLockedPackage;
   HasLock, Updating: Boolean;
@@ -662,6 +656,8 @@ begin
       if FindCachedGitPackageDir(AReq.NormUrl, LockedEntry.Rev,
            AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity) then
       begin
+        if AOptions.VerifyCachedTrees then
+          AReq.ChosenIntegrity := ComputeDirectoryTreeIntegrity(AReq.ChosenCacheDir);
         if not SameText(AReq.ChosenIntegrity, LockedEntry.Integrity) then
           raise ENikError.CreateFmt(
             'Package integrity mismatch for ''%s'': nik.lock expects %s, cached tree has %s.',
@@ -688,7 +684,7 @@ begin
     end;
 
     EnsureGitPackageCached(AReq.NormUrl, LockedEntry.Rev, LockedEntry.Integrity,
-      AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity, Session.Quiet);
+      AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity, Session.Quiet, AOptions.VerifyCachedTrees);
     AReq.ChosenVersion := LockedEntry.Version;
     AReq.ChosenBranch := LockedEntry.Branch;
     AReq.ChosenTag := LockedEntry.Tag;
@@ -866,9 +862,18 @@ begin
     if RepoInfo.Refs[I].IsTag and RepoInfo.Refs[I].HasSemVer and
        (CompareSemVer(RepoInfo.Refs[I].SemVer, ChosenVer) = 0) then
     begin
-      CandidateCommit := RepoInfo.Refs[I].CommitSha;
-      FoundCommit := True;
-      Break;
+      if not FoundCommit then
+      begin
+        CandidateCommit := RepoInfo.Refs[I].CommitSha;
+        CandidateTag := RepoInfo.Refs[I].ShortName;
+        FoundCommit := True;
+      end
+      // Equivalent tags such as 'v1.2.0' and '1.2.0' on two commits: the first one wins, but say so
+      else if not SameText(RepoInfo.Refs[I].CommitSha, CandidateCommit) then
+        Session.WarnOnce(Format('''%s'': the tags ''%s'' and ''%s'' both name version %s but are on different ' +
+          'commits; nik uses ''%s'' (%s). Pin one with ''tag:'' to choose.',
+          [AReq.DisplayName, CandidateTag, RepoInfo.Refs[I].ShortName, FormatSemVer(ChosenVer), CandidateTag,
+           Copy(CandidateCommit, 1, 8)]));
     end;
 
   if not FoundCommit then
@@ -1292,7 +1297,7 @@ begin
   ManifestPath := ManifestInDir(Dir);
   if ManifestPath = '' then
     Exit(False);
-  AppendUniquePath(FResult.ManifestFiles, ExpandFileName(ManifestPath));
+  AppendUniqueDir(FResult.ManifestFiles, ExpandFileName(ManifestPath));
   try
     Parsed := LoadManifestFile(ManifestPath);
     Config := ResolveManifestConfig(Parsed, DependencyProfileName(Parsed, FProfileName), FTarget,
@@ -1327,9 +1332,9 @@ begin
   begin
     // The source paths the consumer names win over the manifest of the package; its link paths stay
     for I := 0 to High(ConsumerDep.UnitPaths) do
-      AppendUniquePath(FResult.UnitPaths, PackagePath(ConsumerDep.UnitPaths[I]));
+      AppendUniqueDir(FResult.UnitPaths, PackagePath(ConsumerDep.UnitPaths[I]));
     for I := 0 to High(ConsumerDep.IncludePaths) do
-      AppendUniquePath(FResult.IncludePaths, PackagePath(ConsumerDep.IncludePaths[I]));
+      AppendUniqueDir(FResult.IncludePaths, PackagePath(ConsumerDep.IncludePaths[I]));
   end
   else if HasManifest and
           ((Length(Config.UnitPaths) > 0) or (Length(Config.IncludePaths) > 0) or
@@ -1337,26 +1342,26 @@ begin
            (Length(Config.ResourcePaths) > 0)) then
   begin
     for I := 0 to High(Config.UnitPaths) do
-      AppendUniquePath(FResult.UnitPaths, PackagePath(Config.UnitPaths[I]));
+      AppendUniqueDir(FResult.UnitPaths, PackagePath(Config.UnitPaths[I]));
     for I := 0 to High(Config.IncludePaths) do
-      AppendUniquePath(FResult.IncludePaths, PackagePath(Config.IncludePaths[I]));
+      AppendUniqueDir(FResult.IncludePaths, PackagePath(Config.IncludePaths[I]));
   end
   else
   begin
-    AppendUniquePath(FResult.UnitPaths, Node.Dir);
-    AppendUniquePath(FResult.IncludePaths, Node.Dir);
+    AppendUniqueDir(FResult.UnitPaths, Node.Dir);
+    AppendUniqueDir(FResult.IncludePaths, Node.Dir);
   end;
 
   if HasManifest then
   begin
     for I := 0 to High(Config.LibraryPaths) do
-      AppendUniquePath(FResult.LibraryPaths, PackagePath(Config.LibraryPaths[I]));
+      AppendUniqueDir(FResult.LibraryPaths, PackagePath(Config.LibraryPaths[I]));
     for I := 0 to High(Config.ObjectPaths) do
-      AppendUniquePath(FResult.ObjectPaths, PackagePath(Config.ObjectPaths[I]));
+      AppendUniqueDir(FResult.ObjectPaths, PackagePath(Config.ObjectPaths[I]));
     for I := 0 to High(Config.ResourcePaths) do
     begin
-      AppendUniquePath(FResult.IncludePaths, PackagePath(Config.ResourcePaths[I]));
-      AppendUniquePath(FResult.ObjectPaths, PackagePath(Config.ResourcePaths[I]));
+      AppendUniqueDir(FResult.IncludePaths, PackagePath(Config.ResourcePaths[I]));
+      AppendUniqueDir(FResult.ObjectPaths, PackagePath(Config.ResourcePaths[I]));
     end;
     for I := 0 to High(Config.LinkLibraries) do
       AppendUniqueStr(FResult.LinkLibraries, Config.LinkLibraries[I], False);
@@ -1482,7 +1487,7 @@ begin
   end;
 
   if FileExists(JoinPath(RootDir, NIK_LOCK_FILENAME)) then
-    AppendUniquePath(Result.ManifestFiles, ExpandFileName(JoinPath(RootDir, NIK_LOCK_FILENAME)));
+    AppendUniqueDir(Result.ManifestFiles, ExpandFileName(JoinPath(RootDir, NIK_LOCK_FILENAME)));
 end;
 
 // Package ids of the root dependencies (any section) that 'nik pkg update <name>' names, by alias, URL or id.
@@ -1613,7 +1618,7 @@ var
     for K := 0 to High(Res.MissingPackages) do
       AppendUniqueStr(Result.MissingPackages, Res.MissingPackages[K], False);
     for K := 0 to High(Res.ManifestFiles) do
-      AppendUniquePath(Result.ManifestFiles, Res.ManifestFiles[K]);
+      AppendUniqueDir(Result.ManifestFiles, Res.ManifestFiles[K]);
   end;
 
 begin
@@ -1685,7 +1690,7 @@ begin
       Result.LockUpdated := SyncLockFileOnDisk(AParsedRoot.ProjectDir, Union, ExistingLock.Toolchain);
 
     if FileExists(JoinPath(AParsedRoot.ProjectDir, NIK_LOCK_FILENAME)) then
-      AppendUniquePath(Result.ManifestFiles, ExpandFileName(JoinPath(AParsedRoot.ProjectDir, NIK_LOCK_FILENAME)));
+      AppendUniqueDir(Result.ManifestFiles, ExpandFileName(JoinPath(AParsedRoot.ProjectDir, NIK_LOCK_FILENAME)));
   finally
     Session.Free;
   end;

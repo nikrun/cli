@@ -27,6 +27,9 @@ type
     ShowOutput: Boolean;
     { Optional callback invoked periodically while the process runs (when ShowOutput is False). }
     OnPoll: TProcessPollEvent;
+    { When above 0 and ShowOutput is False: a program still running after this many milliseconds is
+      stopped, and Run raises ENikError. }
+    TimeoutMs: Int64;
   end;
 
   TProcessOutput = record
@@ -68,7 +71,7 @@ procedure SetProcessRunner(Runner: TProcessRunner);
 implementation
 
 uses
-  Classes, Pipes, Process, nik.paths, nik.process;
+  Classes, Pipes, Process, nik.types, nik.paths, nik.process;
 
 var
   GSystemRunner: TProcessRunner = nil;
@@ -145,12 +148,24 @@ begin
   Result := string(Raw);
 end;
 
+{ Milliseconds as the largest whole unit: '30 minutes', '90 s', '500 ms'. }
+function DurationText(Ms: Int64): string;
+begin
+  if (Ms >= 60000) and (Ms mod 60000 = 0) then
+    Result := Format('%d minutes', [Ms div 60000])
+  else if (Ms >= 1000) and (Ms mod 1000 = 0) then
+    Result := Format('%d s', [Ms div 1000])
+  else
+    Result := Format('%d ms', [Ms]);
+end;
+
 function TSystemProcessRunner.Run(const Request: TProcessRequest): TProcessOutput;
 var
   Proc: TProcess;
   OutMem, ErrMem: TMemoryStream;
   I: Integer;
   ReadAny: Boolean;
+  StartTick: QWord;
 begin
   Result := Default(TProcessOutput);
   Proc := TProcess.Create(nil);
@@ -175,8 +190,15 @@ begin
       // Nothing is ever written to the program: a prompt on stdin sees the end of the input instead of
       // waiting forever
       Proc.CloseInput;
+      StartTick := GetTickCount64;
       while Proc.Running do
       begin
+        if (Request.TimeoutMs > 0) and (GetTickCount64 - StartTick >= QWord(Request.TimeoutMs)) then
+        begin
+          Proc.Terminate(1);
+          raise ENikError.CreateFmt('''%s'' did not finish within %s and was stopped.',
+            [ExtractFileName(Request.Executable), DurationText(Request.TimeoutMs)]);
+        end;
         ReadAny := DrainPipe(Proc.Output, OutMem);
         if DrainPipe(Proc.Stderr, ErrMem) then
           ReadAny := True;

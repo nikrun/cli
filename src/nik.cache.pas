@@ -216,7 +216,8 @@ var
   EffProfile: string;
 begin
   if IsCrossBuild and Target.IsKnown then
-    EffProfile := ProfileName + '-' + Target.Triplet
+    // A profile name has no '_' (see the manifest): no native profile can take this directory
+    EffProfile := ProfileName + '_' + Target.Triplet
   else
     EffProfile := ProfileName;
   Result := ResolveCacheSlotPaths(ProjectDir, HostSdkId, EffProfile, Slot);

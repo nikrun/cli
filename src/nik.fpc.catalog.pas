@@ -104,7 +104,8 @@ type
     ffBinutilsPrefix,
     ffSysroot,
     ffNoStandardLibPaths,
-    ffInternalLinker
+    ffInternalLinker,
+    ffFpcresResources
   );
 
   TFpcFlagInfo = record
@@ -1048,6 +1049,19 @@ const
       Category: ffcLinkerCross;
       Syntax: ffsPlain;
       CliPrefix: '-Xi';
+      ValuePlaceholder: '';
+      DirectiveShort: '';
+      DirectiveLong: '';
+      ManifestField: '';
+      Summary: '';
+      OnDescription: '';
+      OffDescription: ''
+    ),
+    (
+      Flag: ffFpcresResources;
+      Category: ffcLinkerCross;
+      Syntax: ffsPlain;
+      CliPrefix: '-FF';
       ValuePlaceholder: '';
       DirectiveShort: '';
       DirectiveLong: '';

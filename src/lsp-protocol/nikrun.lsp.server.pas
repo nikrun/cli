@@ -80,9 +80,9 @@ type
     function DoDocumentSymbol(const AUri: string; ADoc: TLspDocument): TLspDocumentSymbolArray; virtual;
     function DoWorkspaceSymbol(const AQuery: string): TLspSymbolInformationArray; virtual;
     function DoDefinition(const AUri: string; ADoc: TLspDocument;
-      const APos: TLspPosition): TLspLocationArray; virtual;
+      const APos: TLspPosition): TLspLocationLinkArray; virtual;
     function DoDeclaration(const AUri: string; ADoc: TLspDocument;
-      const APos: TLspPosition): TLspLocationArray; virtual;
+      const APos: TLspPosition): TLspLocationLinkArray; virtual;
     function DoReferences(const AUri: string; ADoc: TLspDocument;
       const APos: TLspPosition; AIncludeDeclaration: Boolean): TLspLocationArray; virtual;
     function DoHover(const AUri: string; ADoc: TLspDocument;
@@ -477,14 +477,20 @@ begin
   begin
     if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
       raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Invalid textDocumentPositionParams.');
-    Exit(LocationsToJson(DoDefinition(Uri, Doc, Pos)));
+    if FInitParams.DefinitionLinkSupport then
+      Exit(LocationLinksToJson(DoDefinition(Uri, Doc, Pos)))
+    else
+      Exit(LocationLinksToLocationsJson(DoDefinition(Uri, Doc, Pos)));
   end;
 
   if M = 'textDocument/declaration' then
   begin
     if not ExtractDocAndPos(ParamsObj, Uri, Doc, Pos) then
       raise ELspProtocolError.Create(LSP_ERR_INVALID_PARAMS, 'Invalid textDocumentPositionParams.');
-    Exit(LocationsToJson(DoDeclaration(Uri, Doc, Pos)));
+    if FInitParams.DeclarationLinkSupport then
+      Exit(LocationLinksToJson(DoDeclaration(Uri, Doc, Pos)))
+    else
+      Exit(LocationLinksToLocationsJson(DoDeclaration(Uri, Doc, Pos)));
   end;
 
   if M = 'textDocument/references' then
@@ -793,13 +799,13 @@ begin
 end;
 
 function TLspServer.DoDefinition(const AUri: string; ADoc: TLspDocument;
-  const APos: TLspPosition): TLspLocationArray;
+  const APos: TLspPosition): TLspLocationLinkArray;
 begin
   Result := nil;
 end;
 
 function TLspServer.DoDeclaration(const AUri: string; ADoc: TLspDocument;
-  const APos: TLspPosition): TLspLocationArray;
+  const APos: TLspPosition): TLspLocationLinkArray;
 begin
   Result := DoDefinition(AUri, ADoc, APos);
 end;

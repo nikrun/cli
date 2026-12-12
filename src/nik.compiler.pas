@@ -546,7 +546,11 @@ begin
   end;
 
   if (Result.Spec.ArtifactKind <> cakCheckOnly) and (Result.Spec.OutputBinaryPath <> '') then
+  begin
     EnsureDirExists(ExtractFileDir(Result.Spec.OutputBinaryPath));
+    // A program still running from the last build would make the linker fail with error code 5 on Windows
+    MoveAsideIfLocked(Result.Spec.OutputBinaryPath);
+  end;
 
   Parser := TCompilerOutputParser.Create(Result.Spec.WorkingDir, OnEvent);
   try

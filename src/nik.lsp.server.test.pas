@@ -4,8 +4,8 @@ unit nik.lsp.server.test;
 
 { fpcunit tests for the nik language server: a whole session over an in-memory transport (initialize,
   nik.yaml diagnostics and hover, symbols of a Pascal file on disk, nik.lock, shutdown), which document
-  handler takes which file, and the bookkeeping of diagnostics per file. No compiler runs: no Pascal
-  document is opened, so no check is started. }
+  handler takes which file, and the bookkeeping of diagnostics per file. No compiler runs: the compiler of the
+  fake SDK is no program, so a check that is started is logged as failed. }
 
 interface
 
@@ -42,6 +42,8 @@ type
     FFrames: TStringList;
     FCheckProjectOnSave: Boolean;
     procedure RunSession(const Requests: array of string);
+    procedure RunSessionWithCapabilities(const CapabilitiesJson: string;
+      const Requests: array of string);
     function LogMessages: string;
     procedure SaveManifestOfPackageWithoutTests;
     function FrameById(Id: Integer): string;
@@ -65,6 +67,7 @@ type
     procedure TestClosedManifestLosesItsErrors;
     procedure TestManifestHoverAndSymbols;
     procedure TestSymbolsOfAPascalFileOnDisk;
+    procedure TestUntitledDocumentHasFeatures;
     procedure TestSaveChecksTheProject;
     procedure TestProjectCheckCanBeTurnedOff;
     procedure TestChangeOnDiskChecksTheProject;
@@ -79,6 +82,8 @@ type
     procedure TestSemanticTokensForPascalAndManifest;
     procedure TestSemanticTokensRefreshSentOnWorkspaceReloadWhenSupported;
     procedure TestInlayHintsCapabilitySessionAndConfigChange;
+    procedure TestDottedUsesDefinitionDeclarationAndHover;
+    procedure TestUsersOfAChangedUnitWaitForTheDebounce;
   end;
 
 implementation
@@ -86,6 +91,38 @@ implementation
 uses
   jsonparser, nik.paths, nik.fs, nik.testkit, nik.lsp.check, nik.lsp.server,
   nikrun.lsp.types, nikrun.lsp.transport;
+
+type
+  { Records started document checks instead of running a compiler, and reaches the protected queue and idle
+    tick of the server. }
+  TRecordingLspServer = class(TNikPascalLspServer)
+  protected
+    function StartDocumentCheck(const Context: TNikWorkspaceContext;
+      const OwnerUri, ActiveFilePath: string): TNikAsyncCompilerCheck; override;
+  public
+    StartedChecks: TStringList;
+    procedure AfterConstruction; override;
+    destructor Destroy; override;
+  end;
+
+procedure TRecordingLspServer.AfterConstruction;
+begin
+  inherited AfterConstruction;
+  StartedChecks := TStringList.Create;
+end;
+
+destructor TRecordingLspServer.Destroy;
+begin
+  StartedChecks.Free;
+  inherited Destroy;
+end;
+
+function TRecordingLspServer.StartDocumentCheck(const Context: TNikWorkspaceContext;
+  const OwnerUri, ActiveFilePath: string): TNikAsyncCompilerCheck;
+begin
+  StartedChecks.Add(OwnerUri);
+  Result := nil;
+end;
 
 { TDiagReportTests }
 
@@ -418,6 +455,12 @@ end;
 { Runs initialize, initialized, Requests, shutdown and exit through a server and keeps every frame the
   server sent in FFrames. }
 procedure TLspSessionTests.RunSession(const Requests: array of string);
+begin
+  RunSessionWithCapabilities('{}', Requests);
+end;
+
+procedure TLspSessionTests.RunSessionWithCapabilities(const CapabilitiesJson: string;
+  const Requests: array of string);
 var
   InStream, OutStream: TMemoryStream;
   Writer, Reader: TLspStreamTransport;
@@ -426,13 +469,14 @@ var
   Frame: string;
   I: Integer;
 begin
+  FFrames.Clear;
   InStream := TMemoryStream.Create;
   OutStream := TMemoryStream.Create;
   try
     Writer := TLspStreamTransport.Create(nil, InStream, False);
     try
       Writer.WriteMessage('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
-        '"rootUri":' + JsonString(FileUrl(FProject)) + ',"capabilities":{}}}');
+        '"rootUri":' + JsonString(FileUrl(FProject)) + ',"capabilities":' + CapabilitiesJson + '}}');
       Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
       for I := Low(Requests) to High(Requests) do
         Writer.WriteMessage(Requests[I]);
@@ -779,6 +823,43 @@ begin
   finally
     Symbols.Free;
   end;
+end;
+
+procedure TLspSessionTests.TestUntitledDocumentHasFeatures;
+const
+  Uri = 'untitled:Untitled-1';
+var
+  Symbols, Hover: TJSONData;
+begin
+  // A new editor tab that was never saved: no file, only the text
+  RunSession([
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' + JsonString(Uri) +
+      ',"languageId":"objectpascal","version":1,"text":' +
+      JsonString('program scratch;' + LineEnding + 'procedure Greet;' + LineEnding + 'begin' + LineEnding +
+        'end;' + LineEnding + 'begin' + LineEnding + '  Greet;' + LineEnding + 'end.' + LineEnding) + '}}}',
+    '{"jsonrpc":"2.0","id":2,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":' +
+      JsonString(Uri) + '}}}',
+    '{"jsonrpc":"2.0","id":3,"method":"textDocument/hover","params":{"textDocument":{"uri":' +
+      JsonString(Uri) + '},"position":{"line":5,"character":3}}}',
+    '{"jsonrpc":"2.0","id":4,"method":"workspace/symbol","params":{"query":"Greet"}}',
+    '{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":' + JsonString(Uri) + '}}}',
+    '{"jsonrpc":"2.0","id":5,"method":"workspace/symbol","params":{"query":"Greet"}}'
+  ]);
+  Symbols := ResultOf(FrameById(2));
+  try
+    AssertTrue('Greet from the text: ' + Symbols.AsJSON, (Symbols.JSONType = jtArray) and
+      ContainsName(TJSONArray(Symbols), 'Greet'));
+  finally
+    Symbols.Free;
+  end;
+  Hover := ResultOf(FrameById(3));
+  try
+    AssertTrue('hover on the call: ' + Hover.AsJSON, Pos('Greet', Hover.AsJSON) > 0);
+  finally
+    Hover.Free;
+  end;
+  AssertTrue('found while open: ' + FrameById(4), Pos('untitled', FrameById(4)) > 0);
+  AssertTrue('gone once closed: ' + FrameById(5), Pos('untitled', FrameById(5)) = 0);
 end;
 
 function TLspSessionTests.LogMessages: string;
@@ -1203,6 +1284,65 @@ begin
     FramesWithMethod('workspace/semanticTokens/refresh'));
 end;
 
+procedure TLspSessionTests.TestUsersOfAChangedUnitWaitForTheDebounce;
+const
+  LibText = 'unit lib;'#10'interface'#10'procedure P;'#10'implementation'#10'procedure P;'#10'begin'#10'end;'#10'end.'#10;
+  UserText = 'program main;'#10'uses lib;'#10'begin'#10'  P;'#10'end.'#10;
+var
+  LibUri: string;
+  InStream, OutStream: TMemoryStream;
+  Writer, Transport: TLspStreamTransport;
+  Server: TRecordingLspServer;
+begin
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'src'), 'lib.pas'), LibText);
+  WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'src'), 'main.pas'), UserText);
+  LibUri := FileUrl(JoinPath(JoinPath(FProject, 'src'), 'lib.pas'));
+
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  Writer := TLspStreamTransport.Create(nil, InStream, False);
+  try
+    Writer.WriteMessage('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
+      '"rootUri":' + JsonString(FileUrl(FProject)) + ',"capabilities":{}}}');
+    Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
+    Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+      JsonString(LibUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(LibText) + '}}}');
+    Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+      JsonString(MainUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(UserText) + '}}}');
+    Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":' +
+      JsonString(LibUri) + ',"version":2},"contentChanges":[{"text":' + JsonString(LibText + '// x'#10) + '}]}}');
+    InStream.Position := 0;
+    Transport := TLspStreamTransport.Create(InStream, OutStream, False);
+    Server := TRecordingLspServer.Create(Transport, '', 'debug', True);
+    try
+      Server.CheckProjectOnSave := False;
+      AssertTrue(Server.ProcessSingleMessage); // initialize
+      AssertTrue(Server.ProcessSingleMessage); // initialized
+      AssertTrue(Server.ProcessSingleMessage); // didOpen(lib.pas): checked at once
+      AssertTrue(Server.ProcessSingleMessage); // didOpen(main.pas): checked at once
+      AssertEquals('each opened document is checked', 2, Server.StartedChecks.Count);
+
+      AssertTrue(Server.ProcessSingleMessage); // didChange(lib.pas): a keystroke
+      AssertFalse('the user of the changed unit waits for the debounce as well',
+        Server.IsValidationQueued(MainUri));
+      AssertEquals('nothing is checked during the debounce', 2, Server.StartedChecks.Count);
+
+      Sleep(LSP_CHANGE_DEBOUNCE_MS + 50);
+      Server.DoIdleTick;
+      AssertEquals('after the debounce the unit and its user are checked', 4, Server.StartedChecks.Count);
+      AssertEquals('changed unit is checked first', LibUri, Server.StartedChecks[2]);
+      AssertEquals('user of the changed unit is checked after it', MainUri, Server.StartedChecks[3]);
+    finally
+      Server.Free;
+    end;
+  finally
+    Writer.Free;
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
 procedure TLspSessionTests.TestInlayHintsCapabilitySessionAndConfigChange;
 var
   PasSrc: string;
@@ -1347,6 +1487,128 @@ begin
   // Once on initialized (ReloadWorkspaceConfiguration), once on workspace/didChangeConfiguration
   AssertEquals('inlayHint/refresh emitted when refreshSupport=true', 2,
     FramesWithMethod('workspace/inlayHint/refresh'));
+end;
+
+procedure TLspSessionTests.TestDottedUsesDefinitionDeclarationAndHover;
+var
+  TargetPath, TargetUri, ConsumerPath, ConsumerUri, ConsumerSrc: string;
+  DefData, DeclData, HoverData, LocData: TJSONData;
+  DefArr, DeclArr, LocArr: TJSONArray;
+  LinkObj, OriginObj, HoverObj, RangeObj: TJSONObject;
+  Md: string;
+begin
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'),
+    ManifestText + '  build:' + #10 + '    unitPaths: [src]' + #10);
+  TargetPath := JoinPath(JoinPath(FProject, 'src'), 'nik.manifest.types.pas');
+  TargetUri := FileUrl(TargetPath);
+  WriteFileTextUtf8(TargetPath,
+    'unit nik.manifest.types;' + #10 +
+    'interface' + #10 +
+    'implementation' + #10 +
+    'end.' + #10);
+
+  ConsumerPath := JoinPath(JoinPath(FProject, 'src'), 'nik.dap.paths.pas');
+  ConsumerUri := FileUrl(ConsumerPath);
+  ConsumerSrc :=
+    'unit nik.dap.paths;' + #10 +
+    'interface' + #10 +
+    'uses' + #10 +
+    '  SysUtils, nik.manifest.types;' + #10 +
+    'implementation' + #10 +
+    'end.' + #10;
+  WriteFileTextUtf8(ConsumerPath, ConsumerSrc);
+
+  // Line 3: '  SysUtils, nik.manifest.types;' -> 'nik.manifest.types' spans 12..30, 'manifest' starts at 16
+  RunSessionWithCapabilities(
+    '{"textDocument":{"definition":{"linkSupport":true},"declaration":{"linkSupport":true}}}',
+    [
+      '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+        JsonString(ConsumerUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(ConsumerSrc) + '}}}',
+      '{"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":' +
+        JsonString(ConsumerUri) + '},"position":{"line":3,"character":18}}}',
+      '{"jsonrpc":"2.0","id":3,"method":"textDocument/declaration","params":{"textDocument":{"uri":' +
+        JsonString(ConsumerUri) + '},"position":{"line":3,"character":18}}}',
+      '{"jsonrpc":"2.0","id":4,"method":"textDocument/hover","params":{"textDocument":{"uri":' +
+        JsonString(ConsumerUri) + '},"position":{"line":3,"character":18}}}'
+    ]
+  );
+
+  DefData := ResultOf(FrameById(2));
+  try
+    AssertTrue('definition returns array: ' + DefData.AsJSON, DefData.JSONType = jtArray);
+    DefArr := TJSONArray(DefData);
+    AssertEquals(1, DefArr.Count);
+    LinkObj := DefArr.Objects[0];
+    AssertTrue('targetUri points to nik.manifest.types.pas: ' + LinkObj.AsJSON,
+      SameText(TargetUri, LinkObj.Get('targetUri', '')));
+    OriginObj := LinkObj.Objects['originSelectionRange'];
+    AssertEquals(3, OriginObj.Objects['start'].Get('line', -1));
+    AssertEquals(12, OriginObj.Objects['start'].Get('character', -1));
+    AssertEquals(3, OriginObj.Objects['end'].Get('line', -1));
+    AssertEquals(30, OriginObj.Objects['end'].Get('character', -1));
+    AssertNotNull(LinkObj.Find('targetRange'));
+    AssertNotNull(LinkObj.Find('targetSelectionRange'));
+  finally
+    DefData.Free;
+  end;
+
+  DeclData := ResultOf(FrameById(3));
+  try
+    AssertTrue('declaration returns array', DeclData.JSONType = jtArray);
+    DeclArr := TJSONArray(DeclData);
+    AssertEquals(1, DeclArr.Count);
+    LinkObj := DeclArr.Objects[0];
+    AssertTrue('declaration targetUri points to nik.manifest.types.pas',
+      SameText(TargetUri, LinkObj.Get('targetUri', '')));
+    OriginObj := LinkObj.Objects['originSelectionRange'];
+    AssertEquals(12, OriginObj.Objects['start'].Get('character', -1));
+    AssertEquals(30, OriginObj.Objects['end'].Get('character', -1));
+  finally
+    DeclData.Free;
+  end;
+
+  HoverData := ResultOf(FrameById(4));
+  try
+    AssertTrue('hover returns object', HoverData.JSONType = jtObject);
+    HoverObj := TJSONObject(HoverData);
+    RangeObj := HoverObj.Objects['range'];
+    AssertEquals(3, RangeObj.Objects['start'].Get('line', -1));
+    AssertEquals(12, RangeObj.Objects['start'].Get('character', -1));
+    AssertEquals(3, RangeObj.Objects['end'].Get('line', -1));
+    AssertEquals(30, RangeObj.Objects['end'].Get('character', -1));
+    Md := HoverObj.Objects['contents'].Get('value', '');
+    AssertTrue('hover shows unit nik.manifest.types;: ' + Md, Pos('unit nik.manifest.types;', Md) > 0);
+    AssertEquals('hover does not attribute to consumer', 0, Pos('nik.dap.paths', Md));
+  finally
+    HoverData.Free;
+  end;
+
+  // Without linkSupport, textDocument/definition returns standard Location[]
+  RunSessionWithCapabilities(
+    '{}',
+    [
+      '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+        JsonString(ConsumerUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(ConsumerSrc) + '}}}',
+      '{"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":' +
+        JsonString(ConsumerUri) + '},"position":{"line":3,"character":18}}}'
+    ]
+  );
+
+  LocData := ResultOf(FrameById(2));
+  try
+    AssertTrue('definition returns Location[]', LocData.JSONType = jtArray);
+    LocArr := TJSONArray(LocData);
+    AssertEquals(1, LocArr.Count);
+    LinkObj := LocArr.Objects[0];
+    AssertTrue('Location uri points to nik.manifest.types.pas: ' + LinkObj.AsJSON,
+      SameText(TargetUri, LinkObj.Get('uri', '')));
+    AssertNotNull(LinkObj.Find('range'));
+    AssertNull('no targetUri without linkSupport', LinkObj.Find('targetUri'));
+    AssertNull('no originSelectionRange without linkSupport', LinkObj.Find('originSelectionRange'));
+  finally
+    LocData.Free;
+  end;
 end;
 
 initialization

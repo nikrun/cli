@@ -74,19 +74,20 @@ type
     procedure TestFailedDownloadLeavesNoFile;
   end;
 
-  {$IFDEF WINDOWS}
   // TWinInetHttpClient against a server on the loopback interface.
   TWinInetHttpClientTests = class(TTestCase)
+  {$IFDEF WINDOWS}
   private
     FDir: string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
+  {$ENDIF}
   published
     procedure TestDownloadCutShortIsAnError;
     procedure TestCompleteDownload;
+    procedure TestStalledDownloadIsAnError;
   end;
-  {$ENDIF}
 
 implementation
 
@@ -322,7 +323,8 @@ begin
   AssertEquals('the body', FClient.GetText('https://example.com/index.json'));
   AssertEquals(1, Length(FRunner.Requests));
   AssertEquals('curl wins over wget', FAKE_BIN_DIR + '/curl', FRunner.Requests[0].Executable);
-  AssertArguments(['-fSL', '-sS', '-A', 'nik-cli/' + NIK_VERSION, '--proto-redir', '=https',
+  AssertArguments(['-fSL', '-sS', '-A', 'nik-cli/' + NIK_VERSION, '--connect-timeout', '30', '--speed-limit', '1',
+    '--speed-time', '60', '--proto-redir', '=https',
     'https://example.com/index.json'], FRunner.Requests[0].Arguments);
   AssertFalse('the output is read', FRunner.Requests[0].ShowOutput);
 end;
@@ -331,14 +333,16 @@ procedure TCommandLineHttpClientTests.TestDownloadThroughCurl;
 begin
   FRunner.AddProgram('curl');
   FClient.DownloadFile('https://example.com/sdk.zip', '/tmp/sdk.zip', nil, 0);
-  AssertArguments(['-fSL', '-sS', '-A', 'nik-cli/' + NIK_VERSION, '--proto-redir', '=https', '-o', '/tmp/sdk.zip',
+  AssertArguments(['-fSL', '-sS', '-A', 'nik-cli/' + NIK_VERSION, '--connect-timeout', '30', '--speed-limit', '1',
+    '--speed-time', '60', '--proto-redir', '=https', '-o', '/tmp/sdk.zip',
     'https://example.com/sdk.zip'], FRunner.Requests[0].Arguments);
   AssertFalse(FRunner.Requests[0].ShowOutput);
   AssertFalse(Assigned(FRunner.Requests[0].OnPoll));
   // A redirect may not turn an https download into a plain http one (as WinInet refuses it); an http
   // mirror the user named stays allowed
   FClient.DownloadFile('http://mirror.local/sdk.zip', '/tmp/sdk.zip', nil, 0);
-  AssertArguments(['-fSL', '-sS', '-A', 'nik-cli/' + NIK_VERSION, '-o', '/tmp/sdk.zip',
+  AssertArguments(['-fSL', '-sS', '-A', 'nik-cli/' + NIK_VERSION, '--connect-timeout', '30', '--speed-limit', '1',
+    '--speed-time', '60', '-o', '/tmp/sdk.zip',
     'http://mirror.local/sdk.zip'], FRunner.Requests[1].Arguments);
   AssertFalse(FRunner.Requests[1].ShowOutput);
   AssertFalse(Assigned(FRunner.Requests[1].OnPoll));
@@ -369,7 +373,8 @@ begin
     GCliLastTotal := -1;
     FRunner.AddProgram('curl');
     FClient.DownloadFile('https://example.com/sdk.zip', Target, @RecordCliProgress, 100);
-    AssertArguments(['-fSL', '-sS', '-A', 'nik-cli/' + NIK_VERSION, '--proto-redir', '=https', '-o', Target,
+    AssertArguments(['-fSL', '-sS', '-A', 'nik-cli/' + NIK_VERSION, '--connect-timeout', '30', '--speed-limit', '1',
+    '--speed-time', '60', '--proto-redir', '=https', '-o', Target,
       'https://example.com/sdk.zip'], FRunner.Requests[0].Arguments);
     AssertFalse('curl runs silently while nik polls progress', FRunner.Requests[0].ShowOutput);
     AssertTrue('poll handler attached', Assigned(FRunner.Requests[0].OnPoll));
@@ -387,11 +392,11 @@ begin
   FRunner.QueueOutput(0, 'the body', '');
   AssertEquals('the body', FClient.GetText('https://example.com/index.json'));
   AssertEquals(FAKE_BIN_DIR + '/wget', FRunner.Requests[0].Executable);
-  AssertArguments(['-U', 'nik-cli/' + NIK_VERSION, '-q', '-O', '-', 'https://example.com/index.json'],
+  AssertArguments(['-U', 'nik-cli/' + NIK_VERSION, '-q', '-T', '60', '-t', '3', '-O', '-', 'https://example.com/index.json'],
     FRunner.Requests[0].Arguments);
 
   FClient.DownloadFile('https://example.com/sdk.zip', '/tmp/sdk.zip', @RecordCliProgress, 0);
-  AssertArguments(['-U', 'nik-cli/' + NIK_VERSION, '-q', '-O', '/tmp/sdk.zip', 'https://example.com/sdk.zip'],
+  AssertArguments(['-U', 'nik-cli/' + NIK_VERSION, '-q', '-T', '60', '-t', '3', '-O', '/tmp/sdk.zip', 'https://example.com/sdk.zip'],
     FRunner.Requests[1].Arguments);
   AssertFalse(FRunner.Requests[1].ShowOutput);
 end;
@@ -459,12 +464,14 @@ type
   private
     FServer: TInetServer;
     FResponse: string;
+    FStallMs: Integer;
     FPort: Word;
     procedure HandleConnect(Sender: TObject; Data: TSocketStream);
   protected
     procedure Execute; override;
   public
-    constructor Create(const Response: string);
+    { Answers one request with Response, then keeps the connection open for StallMs. }
+    constructor Create(const Response: string; StallMs: Integer = 0);
     destructor Destroy; override;
     property Port: Word read FPort;
   end;
@@ -492,9 +499,10 @@ begin
   end;
 end;
 
-constructor TOneShotHttpServer.Create(const Response: string);
+constructor TOneShotHttpServer.Create(const Response: string; StallMs: Integer);
 begin
   FResponse := Response;
+  FStallMs := StallMs;
   FPort := FreeLoopbackPort;
   FServer := TInetServer.Create('127.0.0.1', FPort);
   FServer.ReuseAddress := True;
@@ -523,6 +531,8 @@ begin
     while (Pos(#13#10#13#10, Request) = 0) and (Data.Read(Ch, 1) = 1) do
       Request := Request + Ch;
     Data.WriteBuffer(FResponse[1], Length(FResponse));
+    if FStallMs > 0 then
+      Sleep(FStallMs);
   finally
     Data.Free;
   end;
@@ -544,8 +554,10 @@ procedure TWinInetHttpClientTests.TearDown;
 begin
   DeleteDirectoryRecursive(FDir);
 end;
+{$ENDIF}
 
 procedure TWinInetHttpClientTests.TestDownloadCutShortIsAnError;
+{$IFDEF WINDOWS}
 var
   Server: TOneShotHttpServer;
   Client: TWinInetHttpClient;
@@ -569,8 +581,50 @@ begin
     Server.Free;
   end;
 end;
+{$ELSE}
+begin
+  Ignore('WinINet exists on Windows only');
+end;
+{$ENDIF}
+
+procedure TWinInetHttpClientTests.TestStalledDownloadIsAnError;
+{$IFDEF WINDOWS}
+var
+  Server: TOneShotHttpServer;
+  Client: TWinInetHttpClient;
+  Failed: string;
+  StartTick, Elapsed: QWord;
+begin
+  // The server sends 5 of 100 bytes and then nothing for 10 s while keeping the connection open
+  Server := TOneShotHttpServer.Create('HTTP/1.1 200 OK'#13#10'Content-Length: 100'#13#10#13#10'short', 10000);
+  Client := TWinInetHttpClient.Create;
+  try
+    // WinInet waits about 4 s at least, however short the limit
+    Client.TimeoutMs := 500;
+    Failed := '';
+    StartTick := GetTickCount64;
+    try
+      Client.DownloadFile(Format('http://127.0.0.1:%d/sdk.zip', [Server.Port]), JoinPath(FDir, 'sdk.zip'), nil, 0);
+    except
+      on E: ENikError do
+        Failed := E.Message;
+    end;
+    Elapsed := GetTickCount64 - StartTick;
+    AssertTrue('a stalled download is an error: ' + Failed, Failed <> '');
+    AssertTrue(Format('it ended after %d ms, before the server: %s', [Elapsed, Failed]), Elapsed < 8000);
+  finally
+    Client.Free;
+    Server.Free;
+  end;
+end;
+{$ELSE}
+begin
+  Ignore('WinINet exists on Windows only');
+end;
+{$ENDIF}
 
 procedure TWinInetHttpClientTests.TestCompleteDownload;
+{$IFDEF WINDOWS}
 var
   Server: TOneShotHttpServer;
   Client: TWinInetHttpClient;
@@ -585,6 +639,10 @@ begin
     Client.Free;
     Server.Free;
   end;
+end;
+{$ELSE}
+begin
+  Ignore('WinINet exists on Windows only');
 end;
 {$ENDIF}
 
@@ -647,7 +705,5 @@ initialization
   RegisterTest(TLocalTransferTests);
   RegisterTest(TCommandLineHttpClientTests);
   RegisterTest(THttpClientTests);
-  {$IFDEF WINDOWS}
   RegisterTest(TWinInetHttpClientTests);
-  {$ENDIF}
 end.

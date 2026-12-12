@@ -14,6 +14,8 @@
     - Builds and tests with --locked: the checked-in nik.lock must be up to date.
     - Runs build-lib Pester tests, nik unit tests (including src/rpc-protocol, src/lsp-protocol, and
       src/dap-protocol), and the nik CLI E2E tests (test.ps1) when -RunTests is active.
+    - With -FetchRealSdk the E2E tests download the archive of the SDK this build used from the SDK index,
+      so they compile real programs (used by CI).
     - Packages nikrun-cli-<VersionTag>-<targetTriplet>.zip, nikrun-cli-<VersionTag>-release-notes.md, nikrun-cli-<VersionTag>-nik-yaml-schema.json, and manifest.json into -OutDir
       (default: .out; compiled binary stays in .nik/bin/; CI passes -OutDir artifacts).
     - Supports -ManifestOnly to assemble a unified multi-platform manifest.json from prebuilt CI matrix artifacts.
@@ -40,7 +42,9 @@ param (
     [string]$NikrunHome = "",
     [switch]$Install,
     [switch]$Clean,
-    [switch]$TwoStage
+    [switch]$TwoStage,
+    # With -RunTests: the end-to-end tests download the archive of the SDK this build used (CI)
+    [switch]$FetchRealSdk
 )
 
 $ErrorActionPreference = "Stop"
@@ -303,7 +307,8 @@ if (-not $ManifestOnly) {
 
         # nik test --locked already covers src/{rpc,lsp,dap}-protocol; test.ps1 checks layer boundaries and E2E flows.
         Write-Host "  -> Running nik CLI & LSP integration tests..."
-        & (Join-Path $RootDir "test.ps1") -SkipBuild -NikBinaryPath $BuiltExe | Out-Host
+        $realSdkId = if ($FetchRealSdk) { $Toolchain.SdkId } else { '' }
+        & (Join-Path $RootDir "test.ps1") -SkipBuild -NikBinaryPath $BuiltExe -RealSdkId $realSdkId | Out-Host
         if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { throw "nik CLI integration tests failed" }
     }
 
@@ -409,6 +414,13 @@ if ($GenerateSpecs) {
         Export-ManifestJsonSchema -NikBinary $BuiltExe -DestinationPath $SchemaOutPath
         $schemaSpecFile = $SchemaFileName
     } elseif (Test-Path $SchemaOutPath) {
+        $schemaSpecFile = $SchemaFileName
+    } elseif (-not [string]::IsNullOrWhiteSpace($NikPath)) {
+        $resolvedNik = Resolve-FullPsPath $NikPath
+        if (-not (Test-Path $resolvedNik)) {
+            throw "Specified -NikPath does not exist: $resolvedNik"
+        }
+        Export-ManifestJsonSchema -NikBinary $resolvedNik -DestinationPath $SchemaOutPath
         $schemaSpecFile = $SchemaFileName
     } else {
         $isWin = ($env:OS -match 'Windows') -or ((Get-Variable -Name IsWindows -ErrorAction SilentlyContinue) -and [bool]$IsWindows)

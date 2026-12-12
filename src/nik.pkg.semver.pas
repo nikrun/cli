@@ -40,7 +40,6 @@ function IsValidTagName(const Name: string): Boolean;
 function TryParseSemVer(const ARaw: string; out AVer: TSemVer; AAllowLeadingV: Boolean = True): Boolean;
 function FormatSemVer(const AVer: TSemVer): string;
 function CompareSemVer(const A, B: TSemVer): Integer;
-procedure SortSemVersAscending(var AVersions: TSemVerArray);
 
 function TryParseSemVerConstraint(const ARawSpec: string; out AConstraint: TSemVerConstraint;
   out AErrMsg: string): Boolean;
@@ -372,21 +371,6 @@ begin
   Result := ComparePreRelease(A.PreRelease, B.PreRelease);
 end;
 
-procedure SortSemVersAscending(var AVersions: TSemVerArray);
-var
-  I, J: Integer;
-  Tmp: TSemVer;
-begin
-  for I := 0 to High(AVersions) - 1 do
-    for J := I + 1 to High(AVersions) do
-      if CompareSemVer(AVersions[J], AVersions[I]) < 0 then
-      begin
-        Tmp := AVersions[I];
-        AVersions[I] := AVersions[J];
-        AVersions[J] := Tmp;
-      end;
-end;
-
 procedure AppendComparator(var AList: TSemVerComparatorArray; AOp: TSemVerOp; const ATarget: TSemVer);
 var
   N: Integer;
@@ -647,52 +631,33 @@ begin
   Result := True;
 end;
 
+{ The matching candidate that Direction (-1 lowest, 1 highest) prefers; one pass over the candidates. }
+function SelectMatchingVersion(const Candidates: array of TSemVer; const Constraints: array of TSemVerConstraint;
+  Direction: Integer; out Chosen: TSemVer): Boolean;
+var
+  I, Best: Integer;
+begin
+  Chosen := Default(TSemVer);
+  Best := -1;
+  for I := 0 to High(Candidates) do
+    if ((Best < 0) or (CompareSemVer(Candidates[I], Candidates[Best]) * Direction > 0)) and
+       SemVerSatisfiesAll(Candidates[I], Constraints) then
+      Best := I;
+  Result := Best >= 0;
+  if Result then
+    Chosen := Candidates[Best];
+end;
+
 function SelectMinimalMatchingVersion(const ACandidates: array of TSemVer;
   const AConstraints: array of TSemVerConstraint; out AChosen: TSemVer): Boolean;
-var
-  Sorted: TSemVerArray;
-  I: Integer;
 begin
-  Result := False;
-  AChosen := Default(TSemVer);
-  if Length(ACandidates) = 0 then
-    Exit;
-
-  SetLength(Sorted, Length(ACandidates));
-  for I := 0 to High(ACandidates) do
-    Sorted[I] := ACandidates[I];
-  SortSemVersAscending(Sorted);
-
-  for I := 0 to High(Sorted) do
-    if SemVerSatisfiesAll(Sorted[I], AConstraints) then
-    begin
-      AChosen := Sorted[I];
-      Exit(True);
-    end;
+  Result := SelectMatchingVersion(ACandidates, AConstraints, -1, AChosen);
 end;
 
 function SelectLatestMatchingVersion(const ACandidates: array of TSemVer;
   const AConstraints: array of TSemVerConstraint; out AChosen: TSemVer): Boolean;
-var
-  Sorted: TSemVerArray;
-  I: Integer;
 begin
-  Result := False;
-  AChosen := Default(TSemVer);
-  if Length(ACandidates) = 0 then
-    Exit;
-
-  SetLength(Sorted, Length(ACandidates));
-  for I := 0 to High(ACandidates) do
-    Sorted[I] := ACandidates[I];
-  SortSemVersAscending(Sorted);
-
-  for I := High(Sorted) downto 0 do
-    if SemVerSatisfiesAll(Sorted[I], AConstraints) then
-    begin
-      AChosen := Sorted[I];
-      Exit(True);
-    end;
+  Result := SelectMatchingVersion(ACandidates, AConstraints, 1, AChosen);
 end;
 
 end.

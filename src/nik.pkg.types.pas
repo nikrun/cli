@@ -76,6 +76,9 @@ type
     Offline: Boolean;
     AllowLockWrite: Boolean;
     SoftMissingForLsp: Boolean;
+    { Hashes the tree of a cached Git package again instead of trusting the hash recorded when it was
+      fetched ('--locked', '--offline'). }
+    VerifyCachedTrees: Boolean;
     Quiet: Boolean;
     UpdateAll: Boolean;
     UpdateTargetName: string;
@@ -96,6 +99,8 @@ type
     LockUpdated: Boolean;
   end;
 
+{ Whether AText starts with APrefix, ignoring ASCII case. }
+function StartsWithCI(const AText, APrefix: string): Boolean;
 function HasExplicitUrlScheme(const S: string): Boolean;
 function HasExplicitLocalPathPrefix(const S: string): Boolean;
 function ValidateHexSha256(const ARaw: string; out ANormHex: string): Boolean;

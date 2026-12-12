@@ -167,27 +167,6 @@ uses
   nik.manifest.io, nik.manifest.resolve, nik.pkg.types, nik.pkg.lock, nik.pkg.resolve,
   nik.project, nik.sdk.manager, nik.test.discovery, nik.lsp.check, nik.lsp.index, nikrun.lsp.uri;
 
-function FindNearestManifestUpwards(const StartDir: string): string;
-var
-  CurDir, ParentDir, Candidate: string;
-begin
-  Result := '';
-  CurDir := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(StartDir)));
-  while CurDir <> '' do
-  begin
-    if DirectoryExists(CurDir) then
-    begin
-      Candidate := ManifestInDir(CurDir);
-      if Candidate <> '' then
-        Exit(Candidate);
-    end;
-    ParentDir := ExcludeTrailingPathDelimiter(ExtractFileDir(CurDir));
-    if (ParentDir = '') or (ParentDir = CurDir) then
-      Break;
-    CurDir := ParentDir;
-  end;
-end;
-
 function ResolveManifestSpecWithoutSdk(const ManifestPath, ProfileName: string;
   ForTest: Boolean; var Context: TNikWorkspaceContext): Boolean;
 var
@@ -463,7 +442,7 @@ begin
   if Trim(ManifestOverride) <> '' then
     ResolvedManifest := FindManifestFile(ManifestOverride)
   else
-    ResolvedManifest := FindNearestManifestUpwards(ExtractFileDir(ExpFile));
+    ResolvedManifest := FindManifestUpwards(ExtractFileDir(ExpFile));
 
   EffProfile := Trim(ProfileName);
   if EffProfile = '' then
@@ -908,7 +887,7 @@ begin
   if Trim(ManifestOverride) <> '' then
     ResolvedManifest := FindManifestFile(ManifestOverride)
   else
-    ResolvedManifest := FindNearestManifestUpwards(GetCurrentDir);
+    ResolvedManifest := FindManifestUpwards(GetCurrentDir);
 
   EffProfile := Trim(ProfileName);
   if EffProfile = '' then

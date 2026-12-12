@@ -20,6 +20,8 @@ type
     procedure TestNoManifest;
     procedure TestYmlOnly;
     procedure TestYamlWinsOverYml;
+    procedure TestSearchUpwardsStopsBelowTheHomeDirectory;
+    procedure TestSearchUpwardsOutsideTheHomeDirectory;
   end;
 
   TAppendUniqueDirTests = class(TTestCase)
@@ -77,6 +79,35 @@ begin
   WriteFileTextUtf8(JoinPath(FRoot, 'nik.yml'), 'schemaVersion: 1');
   WriteFileTextUtf8(JoinPath(FRoot, 'nik.yaml'), 'schemaVersion: 1');
   AssertEquals(JoinPath(FRoot, ManifestFileName), ManifestInDir(FRoot));
+end;
+
+procedure TManifestInDirTests.TestSearchUpwardsStopsBelowTheHomeDirectory;
+var
+  Home, Sub: string;
+begin
+  Home := JoinPath(FRoot, 'home');
+  Sub := JoinPath(JoinPath(Home, 'proj'), 'src');
+  ForceDirectories(Sub);
+  // A stray manifest in the home directory or above it belongs to no project below
+  WriteFileTextUtf8(JoinPath(FRoot, 'nik.yaml'), 'schemaVersion: 1');
+  WriteFileTextUtf8(JoinPath(Home, 'nik.yaml'), 'schemaVersion: 1');
+  AssertEquals('nothing below the home directory', '', FindManifestUpwards(Sub, Home));
+  AssertEquals('the home directory itself as start', JoinPath(Home, 'nik.yaml'), FindManifestUpwards(Home, Home));
+  WriteFileTextUtf8(JoinPath(JoinPath(Home, 'proj'), 'nik.yml'), 'schemaVersion: 1');
+  AssertEquals('the nearest one', JoinPath(JoinPath(Home, 'proj'), 'nik.yml'),
+    FindManifestUpwards(Sub + DirectorySeparator, Home));
+end;
+
+procedure TManifestInDirTests.TestSearchUpwardsOutsideTheHomeDirectory;
+var
+  Sub: string;
+begin
+  Sub := JoinPath(JoinPath(FRoot, 'work'), 'src');
+  ForceDirectories(Sub);
+  AssertEquals('none', '', FindManifestUpwards(Sub, JoinPath(FRoot, 'home')));
+  WriteFileTextUtf8(JoinPath(FRoot, 'nik.yaml'), 'schemaVersion: 1');
+  AssertEquals('up to the root', JoinPath(FRoot, 'nik.yaml'), FindManifestUpwards(Sub, JoinPath(FRoot, 'home')));
+  AssertEquals('without a home directory', JoinPath(FRoot, 'nik.yaml'), FindManifestUpwards(Sub, ''));
 end;
 
 procedure TAppendUniqueDirTests.TestSkipsEmptyAndRepeatedDirectories;

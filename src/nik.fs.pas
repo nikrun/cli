@@ -11,6 +11,8 @@ procedure EnsureDirExists(const ADir: string);
 { Copies the bytes of ASrcFile to ADestFile, creating its directory; others may read ASrcFile meanwhile,
   not write it. }
 procedure CopyFileBinary(const ASrcFile, ADestFile: string);
+{ Copies the tree ASrcDir into ADestDir. A link to a directory (a junction or symbolic link) in it raises
+  ENikError: it is not followed. }
 procedure CopyDirectoryRecursive(const ASrcDir, ADestDir: string);
 procedure MoveDirectoryAtomic(const ASrcDir, ADestDir: string);
 { Renames ASrcFile over ADestFile in one step, replacing an existing file. }
@@ -22,6 +24,10 @@ function ReadFileTextUtf8(const AFilePath: string): string;
 procedure WriteFileTextUtf8(const AFilePath, AContent: string);
 function GetFileSizeSafe(const AFilePath: string): Int64;
 function GetDirectorySizeSafe(const ADir: string): Int64;
+{ Frees Path for a new file while a running program holds it open: Windows keeps the image of a running
+  program locked against writing but lets it be renamed, so it becomes <Path>.old-<n>. Copies left by
+  earlier calls are deleted once their program has ended. Does nothing when Path is missing or writable. }
+procedure MoveAsideIfLocked(const Path: string);
 
 type
   { A lock file held open exclusively; the lock ends when the last reference goes away or the process ends. }
@@ -109,8 +115,12 @@ begin
         SrcEntry := IncludeTrailingPathDelimiter(ASrcDir) + Rec.Name;
         DestEntry := IncludeTrailingPathDelimiter(ADestDir) + Rec.Name;
         IsSymLink := (Rec.Attr and faSymLink) <> 0;
-        IsDir := ((Rec.Attr and faDirectory) <> 0) and (not IsSymLink);
+        IsDir := (Rec.Attr and faDirectory) <> 0;
 
+        // Following it could copy a tree from elsewhere or run in a loop
+        if IsDir and IsSymLink then
+          raise ENikError.CreateFmt('Cannot copy ''%s'': it is a link to a directory (a junction or symbolic ' +
+            'link). Replace it with the directory itself or remove it.', [SrcEntry]);
         if IsDir then
           CopyDirectoryRecursive(SrcEntry, DestEntry)
         else
@@ -452,6 +462,40 @@ end;
 function TFileLock.LockPath: string;
 begin
   Result := FPath;
+end;
+
+procedure MoveAsideIfLocked(const Path: string);
+var
+  Rec: TSearchRec;
+  Handle: THandle;
+  Aside: string;
+  N: Integer;
+begin
+  if SysUtils.FindFirst(Path + '.old-*', faAnyFile and (not faDirectory), Rec) = 0 then
+  try
+    repeat
+      // Still running: it stays until a later call
+      SysUtils.DeleteFile(ExtractFilePath(Path) + Rec.Name);
+    until SysUtils.FindNext(Rec) <> 0;
+  finally
+    SysUtils.FindClose(Rec);
+  end;
+
+  if not FileExists(Path) then
+    Exit;
+  Handle := FileOpen(Path, fmOpenReadWrite or fmShareDenyNone);
+  if Handle <> THandle(-1) then
+  begin
+    FileClose(Handle);
+    Exit;
+  end;
+  N := 1;
+  repeat
+    Aside := Format('%s.old-%d', [Path, N]);
+    Inc(N);
+  until not FileExists(Aside);
+  // When even the rename fails, the file stays and the writer reports why
+  RenameFile(Path, Aside);
 end;
 
 function TryLockFile(const Path: string): IFileLock;

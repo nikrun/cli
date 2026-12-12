@@ -29,6 +29,9 @@ type
     procedure TestEntryFinishedByAnotherProcessMeanwhileIsUsed;
     procedure TestIncompleteRestIsReplaced;
     procedure TestLocalArchiveChangedWhileCachedKeepsItsHash;
+    procedure TestForgeArchiveIsUnpackedOnce;
+    procedure TestForgeArchivesOfTheKnownHosts;
+    procedure TestMissingForgeArchiveFallsBackToGit;
   end;
 
   // InspectGitRepository with a fake HTTP client and a fake process runner: no network and no git.
@@ -51,7 +54,7 @@ implementation
 
 uses
   {$IFDEF WINDOWS}Windows,{$ENDIF}
-  Zipper,
+  Classes, Zipper,
   nik.types, nik.fs, nik.paths, nik.process.runner, nik.http, nik.sha256, nik.archive, nik.pkg.types,
   nik.pkg.semver, nik.pkg.lock, nik.pkg.fetch;
 
@@ -100,6 +103,127 @@ begin
   RunGit(Repo, ['commit', '-q', '-m', Content]);
   Result := LowerCase(Trim(RunGit(Repo, ['rev-parse', 'HEAD'])));
 end;
+
+{ The bytes of a zip with the single file <Folder>/a.pas holding Content, as a forge serves a commit. }
+function ForgeZipBody(const Dir, Folder, Content: string): RawByteString;
+var
+  Zip: TZipper;
+  Archive, TextFile: string;
+  Stream: TFileStream;
+begin
+  Archive := JoinPath(Dir, 'forge-body.zip');
+  TextFile := JoinPath(Dir, 'forge-body.txt');
+  WriteFileTextUtf8(TextFile, Content);
+  Zip := TZipper.Create;
+  try
+    Zip.FileName := Archive;
+    Zip.Entries.AddFileEntry(TextFile, Folder + '/a.pas');
+    Zip.ZipAllFiles;
+  finally
+    Zip.Free;
+  end;
+  Stream := TFileStream.Create(Archive, fmOpenRead or fmShareDenyWrite);
+  try
+    SetLength(Result, Stream.Size);
+    if Stream.Size > 0 then
+      Stream.ReadBuffer(Result[1], Stream.Size);
+  finally
+    Stream.Free;
+  end;
+  SysUtils.DeleteFile(Archive);
+  SysUtils.DeleteFile(TextFile);
+end;
+
+procedure TPkgFetchTests.TestForgeArchivesOfTheKnownHosts;
+{$IFDEF WINDOWS}
+const
+  Full = '0123456789abcdef0123456789abcdef01234567';
+var
+  GlobalConfig, Rev, CacheDir, Integrity: string;
+  Client: TFakeHttpClient;
+
+  procedure Check(const Repo, Pin, ArchiveUrl, Folder: string);
+  begin
+    Client.AddBody(ArchiveUrl, ForgeZipBody(FRoot, Folder, 'from ' + Repo));
+    EnsureGitPackageCached(Repo, Pin, '', Rev, CacheDir, Integrity);
+    AssertEquals('the full id for ' + Repo, Full, Rev);
+    AssertEquals('the files of the archive for ' + Repo, 'from ' + Repo,
+      ReadFileTextUtf8(JoinPath(CacheDir, 'a.pas')));
+    AssertEquals('the archive is asked for ' + Repo, ArchiveUrl, Client.Urls[High(Client.Urls)]);
+  end;
+
+begin
+  // git would only find a missing local repository: each fetch must come from the archive
+  GlobalConfig := JoinPath(FRoot, 'gitconfig');
+  WriteFileTextUtf8(GlobalConfig, '[url "' + FileUrl(JoinPath(FRoot, 'no-repo')) + '/"]'#10 +
+    '  insteadOf = https://'#10);
+  Client := TFakeHttpClient.Create;
+  SetHttpClient(Client);
+  Windows.SetEnvironmentVariableW('GIT_CONFIG_GLOBAL', PWideChar(UnicodeString(GlobalConfig)));
+  try
+    // GitHub names the folder after the full id, so a short pin is confirmed by it
+    Check('https://github.com/acme/lib', Copy(Full, 1, 10), 'https://github.com/acme/lib/archive/0123456789.zip',
+      'lib-' + Full);
+    Check('https://gitlab.com/acme/lib', Full, 'https://gitlab.com/acme/lib/-/archive/' + Full + '/archive.zip',
+      'lib-' + Full + '-' + Full);
+    // Gitea and Forgejo name the folder after the repository only
+    Check('https://codeberg.org/acme/lib', Full, 'https://codeberg.org/acme/lib/archive/' + Full + '.zip', 'lib');
+  finally
+    Windows.SetEnvironmentVariableW('GIT_CONFIG_GLOBAL', nil);
+    SetHttpClient(nil);
+    Client.Free;
+  end;
+end;
+{$ELSE}
+begin
+  Ignore('changes the process environment, Windows only');
+end;
+{$ENDIF}
+
+procedure TPkgFetchTests.TestMissingForgeArchiveFallsBackToGit;
+{$IFDEF WINDOWS}
+const
+  Forge = 'https://github.com/acme/missing';
+var
+  Repo, First, GlobalConfig, Rev, CacheDir, Integrity: string;
+  Client: TFakeHttpClient;
+  Rec: TSearchRec;
+  Left: string;
+begin
+  // The archive download fails (HTTP 404 after a partial file): the fetch takes the git way
+  Repo := NewRepo('missing');
+  First := Commit(Repo, 'first');
+  GlobalConfig := JoinPath(FRoot, 'gitconfig');
+  WriteFileTextUtf8(GlobalConfig, '[url "' + FileUrl(Repo) + '"]'#10'  insteadOf = ' + Forge + #10);
+  Client := TFakeHttpClient.Create;
+  SetHttpClient(Client);
+  Windows.SetEnvironmentVariableW('GIT_CONFIG_GLOBAL', PWideChar(UnicodeString(GlobalConfig)));
+  try
+    EnsureGitPackageCached(Forge, First, '', Rev, CacheDir, Integrity);
+    AssertEquals('the archive was asked for', Forge + '/archive/' + First + '.zip', Client.Urls[0]);
+  finally
+    Windows.SetEnvironmentVariableW('GIT_CONFIG_GLOBAL', nil);
+    SetHttpClient(nil);
+    Client.Free;
+  end;
+  AssertEquals(First, Rev);
+  AssertEquals('first', ReadFileTextUtf8(JoinPath(CacheDir, 'a.pas')));
+  Left := '';
+  if SysUtils.FindFirst(JoinPath(GetNikrunPkgCacheDir, '*'), faAnyFile, Rec) = 0 then
+  begin
+    repeat
+      if Pos('.staging-', Rec.Name) = 1 then
+        Left := Left + Rec.Name + ' ';
+    until SysUtils.FindNext(Rec) <> 0;
+    SysUtils.FindClose(Rec);
+  end;
+  AssertEquals('no partial download or staging is left', '', Left);
+end;
+{$ELSE}
+begin
+  Ignore('changes the process environment, Windows only');
+end;
+{$ENDIF}
 
 procedure TPkgFetchTests.TestShortCommitPinIgnoresRefOfThatName;
 var
@@ -320,7 +444,7 @@ var
   Info: TGitRepoInspection;
   Request: TProcessRequest;
   I: Integer;
-  NoPrompt: Boolean;
+  NoPrompt, SshBatch: Boolean;
 begin
   FRunner.AddProgram('git');
   FRunner.QueueOutput(0, 'ref: refs/heads/main'#9'HEAD'#10 + ShaMain + #9'HEAD'#10 +
@@ -337,10 +461,19 @@ begin
   AssertEquals('--symref', Request.Arguments[5]);
   AssertEquals('https://example.com/lib', Request.Arguments[6]);
   NoPrompt := False;
+  SshBatch := False;
   for I := 0 to High(Request.Environment) do
+  begin
     if Request.Environment[I] = 'GIT_TERMINAL_PROMPT=0' then
       NoPrompt := True;
+    if Request.Environment[I] = 'GIT_SSH_COMMAND=ssh -o BatchMode=yes' then
+      SshBatch := True;
+  end;
   AssertTrue('git never prompts', NoPrompt);
+  if (SysUtils.GetEnvironmentVariable('GIT_SSH_COMMAND') = '') and
+     (SysUtils.GetEnvironmentVariable('GIT_SSH') = '') then
+    AssertTrue('ssh never prompts either', SshBatch);
+  AssertTrue('git has a time limit', Request.TimeoutMs > 0);
 
   AssertEquals('main', Info.DefaultBranch);
   AssertEquals(ShaMain, Info.HeadCommit);
@@ -511,6 +644,54 @@ begin
   AssertEquals('the hash of the archive as it was read', FirstSha, Sha);
   AssertEquals('the cache holds the content of that archive', 'first',
     Trim(ReadFileTextUtf8(JoinPath(CacheDir, 'a.txt'))));
+end;
+
+var
+  GExtractions: Integer;
+
+procedure CountingExtract(const Archive, Dest: string; StripSingleRoot: Boolean);
+begin
+  Inc(GExtractions);
+  ExtractPackageArchive(Archive, Dest, StripSingleRoot);
+end;
+
+procedure TPkgFetchTests.TestForgeArchiveIsUnpackedOnce;
+const
+  Full = '0123456789abcdef0123456789abcdef01234567';
+var
+  Archive, TextFile, Staging, Resolved: string;
+  Zip: TZipper;
+begin
+  Archive := JoinPath(FRoot, 'forge.zip');
+  TextFile := JoinPath(FRoot, 'a.txt');
+  WriteFileTextUtf8(TextFile, 'content');
+  Zip := TZipper.Create;
+  try
+    Zip.FileName := Archive;
+    Zip.Entries.AddFileEntry(TextFile, 'lib-' + Full + '/src/a.txt');
+    Zip.ZipAllFiles;
+  finally
+    Zip.Free;
+  end;
+
+  Staging := JoinPath(FRoot, 'staging');
+  EnsureDirExists(Staging);
+  GExtractions := 0;
+  AssertTrue('a short prefix is confirmed by the folder',
+    UnpackForgeArchive(Archive, '0123456', Staging, @CountingExtract, Resolved));
+  AssertEquals('the full id', Full, Resolved);
+  AssertTrue('the files without the folder', FileExists(JoinPath(Staging, 'src' + PathDelim + 'a.txt')));
+  AssertFalse('no folder left', DirectoryExists(JoinPath(Staging, 'lib-' + Full)));
+  AssertEquals('unpacked once', 1, GExtractions);
+
+  DeleteDirectoryRecursive(Staging);
+  EnsureDirExists(Staging);
+  AssertFalse('a prefix of another commit', UnpackForgeArchive(Archive, 'fedcba9', Staging, @CountingExtract, Resolved));
+  AssertEquals('', Resolved);
+  AssertFalse('nothing left behind', FileExists(JoinPath(Staging, 'lib-' + Full + PathDelim + 'src' + PathDelim + 'a.txt')));
+
+  WriteFileTextUtf8(Archive, '<html>proxy</html>');
+  AssertFalse('a page that is no archive', UnpackForgeArchive(Archive, Full, Staging, @CountingExtract, Resolved));
 end;
 
 initialization

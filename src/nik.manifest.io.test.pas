@@ -21,6 +21,7 @@ type
     procedure TestVersionAcceptsSemVer;
     procedure TestVersionWithoutPatchIsRejected;
     procedure TestVersionInProfileIsValidated;
+    procedure TestProfileNamesAreLowerCaseDigitsAndHyphens;
     procedure TestTemplateVersionIsValidated;
     procedure TestTemplateRootLineIsTemplateKey;
     procedure TestSshArchiveUrlIsRejected;
@@ -192,6 +193,26 @@ begin
     '    release:' + LineEnding +
     '      version: 2' + LineEnding,
     'Invalid ''program.profiles.release.version'' ''2''');
+end;
+
+procedure TManifestIoTests.TestProfileNamesAreLowerCaseDigitsAndHyphens;
+const
+  Rule = 'use lowercase letters, digits and ''-''.';
+begin
+  Parse(HEAD + '  profiles:' + LineEnding + '    release-aarch64-linux:' + LineEnding + '      build:' + LineEnding +
+    '        optimization: 2' + LineEnding);
+  ExpectManifestError(HEAD + '  profiles:' + LineEnding + '    Fast:' + LineEnding + '      build:' + LineEnding +
+    '        optimization: 2' + LineEnding, 'nik.yaml:7: Invalid profile name ''Fast'' in ''program.profiles'': ' + Rule);
+  ExpectManifestError(HEAD + '  profiles:' + LineEnding + '    my_profile:' + LineEnding +
+    '      build:' + LineEnding +
+    '        optimization: 2' + LineEnding, 'Invalid profile name ''my_profile''');
+  ExpectTemplateError(
+    'template:' + LineEnding +
+    '  profiles:' + LineEnding +
+    '    fast.build:' + LineEnding +
+    '      build:' + LineEnding +
+    '        optimization: 2' + LineEnding,
+    'template.yaml:3: Invalid profile name ''fast.build'' in ''template.profiles'': ' + Rule);
 end;
 
 procedure TManifestIoTests.TestTemplateVersionIsValidated;

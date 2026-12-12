@@ -21,6 +21,10 @@ param(
     [Parameter()]
     [string]$RealSdkZipPath = '',
 
+    # Without -RealSdkZipPath: the id of an SDK in the remote index whose archive section 14 downloads (CI)
+    [Parameter()]
+    [string]$RealSdkId = '',
+
     [Parameter()]
     [string]$RealTargetPackZipPath = '',
 
@@ -65,6 +69,31 @@ if (-not [string]::IsNullOrWhiteSpace($NikBinaryPath)) {
 
 if (-not (Test-Path $NikExe)) {
     throw "nik CLI binary not found at $NikExe"
+}
+
+# The archive of SDK SdkId from the remote index, in .work/sdk-cache, downloaded unless it is there already.
+function Save-RealSdkArchive([string]$SdkId) {
+    $listJson = (& $NikExe --no-color sdk list --remote --json) | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "nik sdk list --remote --json failed: $listJson" }
+    $entry = @(($listJson | ConvertFrom-Json).sdks | Where-Object { $_.id -eq $SdkId }) | Select-Object -First 1
+    if (-not $entry) { throw "SDK $SdkId is not in the remote index; the end-to-end tests need its archive" }
+    $cacheDir = [System.IO.Path]::Combine($RepoRoot, '.work', 'sdk-cache')
+    New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+    $zipPath = Join-Path $cacheDir $entry.fileName
+    if ((-not (Test-Path $zipPath)) -or ((Get-FileHash -Algorithm SHA256 $zipPath).Hash -ne $entry.sha256)) {
+        Write-Host "Downloading $($entry.fileName) for the end-to-end tests..."
+        Invoke-WebRequest -Uri $entry.downloadUrl -OutFile $zipPath
+        $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash
+        if ($hash -ne $entry.sha256) {
+            Remove-Item $zipPath -Force
+            throw "SHA-256 of $($entry.downloadUrl) is $hash, the index says $($entry.sha256)"
+        }
+    }
+    return $zipPath
+}
+
+if ([string]::IsNullOrWhiteSpace($RealSdkZipPath) -and (-not [string]::IsNullOrWhiteSpace($RealSdkId)) -and (-not $SkipRealArchive)) {
+    $RealSdkZipPath = Save-RealSdkArchive -SdkId $RealSdkId
 }
 
 function Assert-True {
@@ -3051,7 +3080,11 @@ end.
             $twiceJson = (Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $TwiceDir, '--json') -AllowFailure).StdOut.Trim() | ConvertFrom-Json
             $twiceItem = $twiceJson.tests | Where-Object { $_.id -eq 'twice_test.TTwice.TestFails' }
             Assert-True ($twiceJson.summary.failed -eq 1 -and $twiceJson.summary.errors -eq 1 -and $twiceItem.failure.message -eq 'twice failure' -and $twiceItem.output -match 'Further failure') 'nik test --json keeps the first failure of a test and adds further ones to its output'
+        } else {
+            Write-Host " [SKIP] real Free Pascal SDK end-to-end tests (nik build, run, test with a compiler): no nikrun-fpc-sdk-*-$HostCpu-$HostOs.zip from -RealSdkZipPath, dist/, .work/sdk-cache/ or ../sdk/dist" -ForegroundColor Yellow
         }
+    } else {
+        Write-Host ' [SKIP] real Free Pascal SDK end-to-end tests: -SkipRealArchive' -ForegroundColor Yellow
     }
 
     # 15. Protocol layer boundary check + End-to-End 'nik lsp' session over binary stdio
@@ -5011,18 +5044,20 @@ end.
     try {
         $dummyZipName = 'nikrun-cli-v0.0.0-test-x86_64-win64.zip'
         [System.IO.File]::WriteAllBytes((Join-Path $manifestStagingDir $dummyZipName), [byte[]]@(80, 75, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
-        $null = & (Join-Path $CliRoot 'build.ps1') -OutDir $manifestStagingDir -Version 'v0.0.0-test' -ManifestOnly
+        $null = & (Join-Path $CliRoot 'build.ps1') -OutDir $manifestStagingDir -Version 'v0.0.0-test' -ManifestOnly -NikPath $NikExe
         Assert-True ($LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) 'build.ps1 -ManifestOnly completes cleanly'
         $stagingManifestPath = Join-Path $manifestStagingDir 'manifest.json'
         $stagingNotesPath = Join-Path $manifestStagingDir 'nikrun-cli-v0.0.0-test-release-notes.md'
-        Assert-True ((Test-Path $stagingManifestPath) -and (Test-Path $stagingNotesPath)) 'build.ps1 -ManifestOnly writes manifest.json and nikrun-cli-*-release-notes.md into -OutDir'
+        $stagingSchemaPath = Join-Path $manifestStagingDir 'nikrun-cli-v0.0.0-test-nik-yaml-schema.json'
+        Assert-True ((Test-Path $stagingManifestPath) -and (Test-Path $stagingNotesPath) -and (Test-Path $stagingSchemaPath)) 'build.ps1 -ManifestOnly writes manifest.json, nikrun-cli-*-release-notes.md, and nikrun-cli-*-nik-yaml-schema.json into -OutDir'
         $stagingManifest = Get-Content -Path $stagingManifestPath -Raw | ConvertFrom-Json
         Assert-True (
             ($null -ne $stagingManifest.PSObject.Properties['nikrun-cli']) -and
             ($null -eq $stagingManifest.PSObject.Properties['nik']) -and
             ($stagingManifest.'nikrun-cli'.downloads.'x86_64-win64'.url -eq $dummyZipName) -and
-            ($stagingManifest.'nikrun-cli'.specs.'release-notes' -eq 'nikrun-cli-v0.0.0-test-release-notes.md')
-        ) 'build.ps1 -ManifestOnly writes nikrun-cli product key, download entry, and release-notes spec'
+            ($stagingManifest.'nikrun-cli'.specs.'release-notes' -eq 'nikrun-cli-v0.0.0-test-release-notes.md') -and
+            ($stagingManifest.'nikrun-cli'.specs.'nik-yaml-schema' -eq 'nikrun-cli-v0.0.0-test-nik-yaml-schema.json')
+        ) 'build.ps1 -ManifestOnly writes nikrun-cli product key, download entry, release-notes spec, and nik-yaml-schema spec'
     } finally {
         Remove-Item -Path $manifestStagingDir -Recurse -Force -ErrorAction SilentlyContinue
     }

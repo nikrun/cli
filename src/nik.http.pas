@@ -24,6 +24,10 @@ type
   { Fetches through WinInet; the client of nik on Windows. }
   TWinInetHttpClient = class(THttpClient)
   public
+    { Connecting, and every wait for more data, fails after this many milliseconds: a stalled server ends
+      the download. 60 seconds unless set. }
+    TimeoutMs: Cardinal;
+    constructor Create;
     function GetText(const Url: string): string; override;
     procedure DownloadFile(const Url, DestPath: string; Progress: TDownloadProgressProc;
       ExpectedSize: Int64); override;
@@ -191,7 +195,7 @@ const
   WININET_FLAG_NO_UI          = DWORD($00000200);
 
 procedure WinInetDownloadToStream(const AUrl: string; AOutStream: TStream;
-  AProgress: TDownloadProgressProc; AExpectedSize: Int64);
+  AProgress: TDownloadProgressProc; AExpectedSize: Int64; ATimeoutMs: Cardinal);
 const
   BUF_SIZE = 65536;
 var
@@ -215,6 +219,10 @@ begin
     raise ENikError.CreateFmt('Failed to initialize HTTP client (WinInet error %d).', [GetLastError]);
 
   try
+    // Without them WinInet may wait for a silent server for a long time
+    InternetSetOptionW(HInet, INTERNET_OPTION_CONNECT_TIMEOUT, @ATimeoutMs, SizeOf(ATimeoutMs));
+    InternetSetOptionW(HInet, INTERNET_OPTION_SEND_TIMEOUT, @ATimeoutMs, SizeOf(ATimeoutMs));
+    InternetSetOptionW(HInet, INTERNET_OPTION_RECEIVE_TIMEOUT, @ATimeoutMs, SizeOf(ATimeoutMs));
     Flags := WININET_FLAG_RELOAD or WININET_FLAG_NO_CACHE_WRITE or
              WININET_FLAG_NO_COOKIES or WININET_FLAG_NO_UI;
     if StartsWithIgnoreCase(AUrl, 'https://') then
@@ -226,6 +234,8 @@ begin
       WinErr := GetLastError;
       raise ENikError.CreateFmt('Network request failed for %s (WinInet error %d).', [AUrl, WinErr]);
     end;
+    // Also on the request: the one of the session does not always reach the reads
+    InternetSetOptionW(HUrl, INTERNET_OPTION_RECEIVE_TIMEOUT, @ATimeoutMs, SizeOf(ATimeoutMs));
 
     try
       StatusCode := 0;
@@ -368,6 +378,12 @@ end;
 {$IFDEF WINDOWS}
 { TWinInetHttpClient }
 
+constructor TWinInetHttpClient.Create;
+begin
+  inherited Create;
+  TimeoutMs := 60000;
+end;
+
 function TWinInetHttpClient.GetText(const Url: string): string;
 var
   Body: TMemoryStream;
@@ -376,7 +392,7 @@ begin
   Raw := '';
   Body := TMemoryStream.Create;
   try
-    WinInetDownloadToStream(Url, Body, nil, 0);
+    WinInetDownloadToStream(Url, Body, nil, 0, TimeoutMs);
     SetLength(Raw, Body.Size);
     if Body.Size > 0 then
     begin
@@ -396,7 +412,7 @@ var
 begin
   Target := TFileStream.Create(DestPath, fmCreate);
   try
-    WinInetDownloadToStream(Url, Target, Progress, ExpectedSize);
+    WinInetDownloadToStream(Url, Target, Progress, ExpectedSize, TimeoutMs);
   finally
     Target.Free;
   end;
@@ -415,6 +431,8 @@ begin
   if Tool <> '' then
   begin
     Result := NewProcessRequest(Tool, ['-fSL', '-sS', '-A', Agent]);
+    // A server that stops sending ends the download: under 1 byte/s for 60 s
+    AddProcessArguments(Result, ['--connect-timeout', '30', '--speed-limit', '1', '--speed-time', '60']);
     // A redirect may not turn an https download into plain http, as WinInet refuses it on Windows
     if StartsWithIgnoreCase(Url, 'https://') then
       AddProcessArguments(Result, ['--proto-redir', '=https']);
@@ -427,6 +445,8 @@ begin
     if Tool = '' then
       raise ENikError.Create('Neither ''curl'' nor ''wget'' was found in PATH to perform HTTPS downloads.');
     Result := NewProcessRequest(Tool, ['-U', Agent, '-q']);
+    // 60 s without data ends an attempt (wget waits 900 s and tries 20 times without these)
+    AddProcessArguments(Result, ['-T', '60', '-t', '3']);
     if DestPath <> '' then
       AddProcessArguments(Result, ['-O', DestPath])
     else

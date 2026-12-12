@@ -48,8 +48,6 @@ type
     property SearchDirs: TStringArray read FSearchDirs;
   end;
 
-function FindManifestAboveDir(const StartDir: string): string;
-
 implementation
 
 uses
@@ -57,27 +55,6 @@ uses
   nikrun.rpc.uri,
   nik.paths, nik.host, nik.compiler.types,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project;
-
-function FindManifestAboveDir(const StartDir: string): string;
-var
-  Dir, Parent, Found: string;
-begin
-  Result := '';
-  Dir := Trim(StartDir);
-  if Dir = '' then
-    Exit;
-  Dir := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Dir)));
-  while Dir <> '' do
-  begin
-    Found := ManifestInDir(Dir);
-    if Found <> '' then
-      Exit(Found);
-    Parent := ExcludeTrailingPathDelimiter(ExtractFileDir(Dir));
-    if (Parent = '') or (Parent = Dir) then
-      Break;
-    Dir := Parent;
-  end;
-end;
 
 function IsIndexedPascalExt(const FileName: string): Boolean;
 var
@@ -188,9 +165,9 @@ begin
     end;
   end;
   if (ManifestPath = '') and (EffectiveWorkDir <> '') then
-    ManifestPath := FindManifestAboveDir(EffectiveWorkDir);
+    ManifestPath := FindManifestUpwards(EffectiveWorkDir);
   if (ManifestPath = '') and (ExeDir <> '') then
-    ManifestPath := FindManifestAboveDir(ExeDir);
+    ManifestPath := FindManifestUpwards(ExeDir);
 
   if (ManifestPath <> '') and FileExists(ManifestPath) then
   begin

@@ -20,6 +20,7 @@ type
     procedure TestTestOverlayEntryIsRejected;
     procedure TestTestOverlayOutputIsRejected;
     procedure TestUnknownProfileIsRejected;
+    procedure TestProfileNameIsCanonical;
     procedure TestMissingToolchainIsRejected;
     procedure TestIncludePathsDefaultToUnitPathsPlusExplicit;
     procedure TestIncludePathsFromUnitPathsFalseKeepsOnlyExplicit;
@@ -196,6 +197,13 @@ begin
     on E: ENikError do
       AssertTrue(E.Message, Pos('nightly', E.Message) > 0);
   end;
+end;
+
+procedure TManifestResolveTests.TestProfileNameIsCanonical;
+begin
+  // One cache directory per profile, whatever case the command line used
+  AssertEquals('debug', ResolveManifestConfig(Parse(MANIFEST_TEXT), 'Debug', PlatformX86_64Win64).ProfileName);
+  AssertEquals('release', ResolveManifestConfig(Parse(MANIFEST_TEXT), 'RELEASE', PlatformX86_64Win64).ProfileName);
 end;
 
 procedure TManifestResolveTests.TestMissingToolchainIsRejected;

@@ -26,6 +26,7 @@ type
     procedure TestInitializeSemanticTokensCapabilitiesAndRefresh;
     procedure TestInlayHintCodecs;
     procedure TestInitializeInlayHintCapabilitiesAndRefresh;
+    procedure TestLocationLinksAndLinkSupport;
   end;
 
 implementation
@@ -502,6 +503,90 @@ begin
     AssertFalse(Params.InlayHintRefreshSupport);
   finally
     Obj.Free;
+  end;
+end;
+
+procedure TLspTypesTests.TestLocationLinksAndLinkSupport;
+var
+  OriginR, TargetR, SelR: TLspRange;
+  LinkNoOrigin, LinkWithOrigin: TLspLocationLink;
+  Links: TLspLocationLinkArray;
+  Locs: TLspLocationArray;
+  Arr: TJSONArray;
+  Obj: TJSONObject;
+  InitObj: TJSONObject;
+  Params: TLspInitializeParams;
+begin
+  OriginR := TLspRange.SingleLine(10, 29, 47);
+  TargetR := TLspRange.SingleLine(0, 0, 4);
+  SelR := TLspRange.SingleLine(0, 0, 4);
+
+  LinkNoOrigin := TLspLocationLink.Create('file:///c:/u.pas', TargetR, SelR);
+  Obj := LocationLinkToJson(LinkNoOrigin);
+  try
+    AssertNull('originSelectionRange omitted when HasOriginSelectionRange is False', Obj.Find('originSelectionRange'));
+    AssertEquals('file:///c:/u.pas', JsonGetStr(Obj, 'targetUri'));
+    AssertNotNull(JsonGetObj(Obj, 'targetRange'));
+    AssertNotNull(JsonGetObj(Obj, 'targetSelectionRange'));
+  finally
+    Obj.Free;
+  end;
+
+  LinkWithOrigin := TLspLocationLink.CreateWithOrigin(OriginR, 'file:///c:/u.pas', TargetR, SelR);
+  SetLength(Links, 2);
+  Links[0] := LinkWithOrigin;
+  Links[1] := LinkNoOrigin;
+
+  Arr := LocationLinksToJson(Links);
+  try
+    AssertEquals(2, Arr.Count);
+    Obj := TJSONObject(Arr.Items[0]);
+    AssertEquals(29, JsonGetObj(JsonGetObj(Obj, 'originSelectionRange'), 'start').Get('character', -1));
+    AssertEquals(47, JsonGetObj(JsonGetObj(Obj, 'originSelectionRange'), 'end').Get('character', -1));
+    AssertEquals('file:///c:/u.pas', JsonGetStr(Obj, 'targetUri'));
+  finally
+    Arr.Free;
+  end;
+
+  Arr := LocationLinksToLocationsJson(Links);
+  try
+    AssertEquals(2, Arr.Count);
+    Obj := TJSONObject(Arr.Items[0]);
+    AssertEquals('file:///c:/u.pas', JsonGetStr(Obj, 'uri'));
+    AssertNotNull(JsonGetObj(Obj, 'range'));
+    AssertNull('Location fallback has no targetUri', Obj.Find('targetUri'));
+    AssertNull('Location fallback has no originSelectionRange', Obj.Find('originSelectionRange'));
+  finally
+    Arr.Free;
+  end;
+
+  SetLength(Locs, 1);
+  Locs[0] := TLspLocation.Create('file:///c:/a.pas', TLspRange.SingleLine(3, 1, 5));
+  Links := LocationsToLocationLinks(Locs);
+  AssertEquals(1, Length(Links));
+  AssertFalse(Links[0].HasOriginSelectionRange);
+  AssertEquals('file:///c:/a.pas', Links[0].TargetUri);
+  AssertEquals(3, Links[0].TargetSelectionRange.StartPos.Line);
+  AssertEquals(5, Links[0].TargetSelectionRange.EndPos.Character);
+
+  InitObj := ParseObject(
+    '{"capabilities":{"textDocument":{"definition":{"linkSupport":true},"declaration":{"linkSupport":true}}}}'
+  );
+  try
+    Params := JsonToInitializeParams(InitObj);
+    AssertTrue(Params.DefinitionLinkSupport);
+    AssertTrue(Params.DeclarationLinkSupport);
+  finally
+    InitObj.Free;
+  end;
+
+  InitObj := ParseObject('{"capabilities":{"textDocument":{}}}');
+  try
+    Params := JsonToInitializeParams(InitObj);
+    AssertFalse(Params.DefinitionLinkSupport);
+    AssertFalse(Params.DeclarationLinkSupport);
+  finally
+    InitObj.Free;
   end;
 end;
 

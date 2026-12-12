@@ -89,8 +89,12 @@ begin
   Paths := ResolveCacheSlotPathsForTarget(FProject, 'nikrun-fpc-sdk-3.3.1-abc', 'debug',
     TPlatform.Create(caX86_64, osWin64), True, csCliBuild);
   BaseSlot := JoinPath(JoinPath(JoinPath(ProjectCacheRoot(FProject), 'nikrun-fpc-sdk-3.3.1-abc'),
-    'debug-x86_64-win64'), 'cli-build');
+    'debug_x86_64-win64'), 'cli-build');
   AssertEquals(BaseSlot, Paths.SlotDir);
+  // A profile name has no '_': a cross build never shares the directory of a native profile
+  AssertFalse('apart from a profile named like profile and target',
+    ResolveCacheSlotPathsForTarget(FProject, 'sdk', 'release', PlatformAarch64Linux, True, csCliBuild).SlotDir =
+    ResolveCacheSlotPathsForTarget(FProject, 'sdk', 'release-aarch64-linux', TPlatform.Unknown, False, csCliBuild).SlotDir);
 end;
 
 procedure TCacheTests.TestParseCacheMaxAgeDays;

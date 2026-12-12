@@ -44,6 +44,12 @@ const
 { The manifest of the project in Dir: nik.yaml, else nik.yml, else ''. }
 function ManifestInDir(const Dir: string): string;
 
+{ The manifest of the nearest directory from StartDir upwards, '' when there is none. The search does not
+  go up into HomeDir (the user's home directory when not given) or above it: a stray nik.yaml there
+  belongs to no project below it. It does check StartDir itself and, outside the home directory, the root. }
+function FindManifestUpwards(const StartDir, HomeDir: string): string; overload;
+function FindManifestUpwards(const StartDir: string): string; overload;
+
 { Appends Dir (without trailing separator) unless it is empty or already listed; case-insensitive on
   Windows, exact elsewhere. }
 procedure AppendUniqueDir(var Dirs: TStringArray; const Dir: string);
@@ -326,6 +332,52 @@ begin
   {$ELSE}
   Result := A = B;
   {$ENDIF}
+end;
+
+{ Dir without a trailing separator, except for a root such as '/' or 'C:\'. }
+function DirWithoutTrailingSeparator(const Dir: string): string;
+begin
+  Result := ExcludeTrailingPathDelimiter(Dir);
+  if (Result = '') or (Result[Length(Result)] = DriveSeparator) then
+    Result := IncludeTrailingPathDelimiter(Result);
+end;
+
+function FindManifestUpwards(const StartDir, HomeDir: string): string;
+var
+  Dir, Parent, Home: string;
+begin
+  Result := '';
+  if Trim(StartDir) = '' then
+    Exit;
+  Dir := DirWithoutTrailingSeparator(ExpandFileName(NormalizeNativeSeparators(Trim(StartDir))));
+  Home := '';
+  if Trim(HomeDir) <> '' then
+    Home := DirWithoutTrailingSeparator(ExpandFileName(NormalizeNativeSeparators(Trim(HomeDir))));
+  while True do
+  begin
+    Result := ManifestInDir(Dir);
+    if Result <> '' then
+      Exit;
+    if (Home <> '') and SamePathText(Dir, Home) then
+      Exit;
+    Parent := DirWithoutTrailingSeparator(ExtractFileDir(ExcludeTrailingPathDelimiter(Dir)));
+    if (Parent = '') or SamePathText(Parent, Dir) or ((Home <> '') and SamePathText(Parent, Home)) then
+      Exit;
+    Dir := Parent;
+  end;
+end;
+
+function FindManifestUpwards(const StartDir: string): string;
+var
+  Home: string;
+begin
+  try
+    Home := GetUserHomeDir;
+  except
+    on ENikError do
+      Home := '';
+  end;
+  Result := FindManifestUpwards(StartDir, Home);
 end;
 
 procedure AppendUniqueDir(var Dirs: TStringArray; const Dir: string);

@@ -88,8 +88,8 @@ begin
   AssertVersion('ci tag', V, 0, 2, 0, 16);
   AssertTrue(TryDeriveWindowsVersion('0.2.0-BUILD.7', V));
   AssertVersion('upper-case marker', V, 0, 2, 0, 7);
-  AssertTrue(TryDeriveWindowsVersion('1.0.0-build.70000', V));
-  AssertVersion('build number out of range is ignored', V, 1, 0, 0, 0);
+  AssertFalse('a build number over 65535 does not fit', TryDeriveWindowsVersion('1.0.0-build.70000', V));
+  AssertVersion('build number out of range is left out', V, 1, 0, 0, 0);
   AssertTrue(TryDeriveWindowsVersion('1.0.0-build.', V));
   AssertVersion('missing build digits', V, 1, 0, 0, 0);
   AssertTrue(TryDeriveWindowsVersion('1.0.0-beta', V));
@@ -111,6 +111,8 @@ begin
   AssertFalse(TryDeriveWindowsVersion('', V));
   AssertFalse(TryDeriveWindowsVersion('latest', V));
   AssertFalse(TryDeriveWindowsVersion('1.2', V));
+  AssertVersion('reset', V, 0, 0, 0, 0);
+  AssertFalse('a part over 65535 does not fit', TryDeriveWindowsVersion('70000.1.0', V));
   AssertVersion('reset', V, 0, 0, 0, 0);
 end;
 
