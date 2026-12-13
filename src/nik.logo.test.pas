@@ -1,6 +1,6 @@
 unit nik.logo.test;
 
-{ fpcunit tests for the logo shown by `nik version`. }
+{ fpcunit tests for the ':=>' logo shown by `nik version`. }
 
 interface
 
@@ -10,7 +10,7 @@ uses
 type
   TLogoTests = class(TTestCase)
   published
-    procedure TestPlainLogoHasTenEqualRows;
+    procedure TestPlainLogoHasSevenEqualRows;
     procedure TestPlainLogoIsAscii;
     procedure TestColoredLogoUsesAnsi;
     procedure TestNoColorProfileFallsBackToPlain;
@@ -19,13 +19,13 @@ type
 
 implementation
 
-procedure TLogoTests.TestPlainLogoHasTenEqualRows;
+procedure TLogoTests.TestPlainLogoHasSevenEqualRows;
 var
   Lines: TLogoLines;
   I: Integer;
 begin
   Lines := RenderLogo(cpNone, False);
-  AssertEquals(10, Length(Lines));
+  AssertEquals(LogoRows, Length(Lines));
   for I := 0 to High(Lines) do
     AssertEquals('width of row ' + IntToStr(I), LogoWidth, Length(Lines[I]));
 end;
@@ -45,11 +45,14 @@ procedure TLogoTests.TestColoredLogoUsesAnsi;
 var
   Lines: TLogoLines;
 begin
+  Lines := RenderLogo(cpTrueColor, True);
+  AssertEquals(LogoRows, Length(Lines));
+  AssertTrue(Pos(#27'[38;2;250;204;21m', Lines[0]) > 0);
+  AssertTrue(Pos(#27'[1m', Lines[2]) > 0);
   Lines := RenderLogo(cpAnsi256, True);
-  AssertEquals(10, Length(Lines));
-  AssertTrue(Pos(#27'[', Lines[2]) > 0);
+  AssertTrue(Pos(#27'[38;5;220m', Lines[0]) > 0);
   Lines := RenderLogo(cpAnsi16, True);
-  AssertTrue(Pos(#27'[', Lines[2]) > 0);
+  AssertTrue(Pos(#27'[93m', Lines[0]) > 0);
 end;
 
 procedure TLogoTests.TestNoColorProfileFallsBackToPlain;
@@ -106,9 +109,9 @@ begin
   begin
     AssertTrue('left margin on row ' + IntToStr(I),
       Copy(Rows[I], 1, Length(LogoMarginLeft) + Length(Logo[I])) = LogoMarginLeft + Logo[I]);
-    if (I >= 3) and (I <= 5) then
+    if (I >= 2) and (I <= 4) then
       AssertEquals('info row ' + IntToStr(I),
-        LogoMarginLeft + Logo[I] + LogoGap + Info[I - 3], Rows[I])
+        LogoMarginLeft + Logo[I] + LogoGap + Info[I - 2], Rows[I])
     else
       AssertEquals('logo-only row ' + IntToStr(I),
         LogoMarginLeft + Logo[I], Rows[I]);

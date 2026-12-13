@@ -1,10 +1,12 @@
 unit nik.logo;
 
-{ The Nikrun logo mark (the cheetah head) as terminal art, shown by `nik version` and `nik --version`.
+{ The Nikrun logo mark (the ':=>' Pascal prompt emblem) as terminal art, shown by `nik version`
+  and `nik --version`.
 
-  The mark is stored as a 22 x 20 pixel bitmap (left half only, mirrored when rendered). Two pixel rows
-  become one text row with half block characters, so the result is 22 columns wide and 10 rows high.
-  Without colors or Unicode a plain ASCII variant is rendered instead. }
+  The mark fuses Niklaus Wirth's Pascal assignment operator ':=' with a forward CLI chevron '>'
+  and renders on a 20 x 14 pixel grid (20 columns wide by 7 text rows high) using Unicode half
+  blocks, with the colon in Turbo Yellow and the chevron in bold foreground. Without colors or
+  Unicode a crisp 7-bit ASCII variant of identical dimensions is rendered instead. }
 
 interface
 
@@ -15,7 +17,8 @@ type
   TLogoLines = array of string;
 
 const
-  LogoWidth = 22;
+  LogoRows = 7;
+  LogoWidth = 20;
   LogoMarginLeft = '  ';
   LogoGap = '   ';
 
@@ -32,31 +35,9 @@ implementation
 uses
   SysUtils;
 
-const
-  // '.' = transparent, 'B' = body, 'M' = marking. Left half; the right half is the mirror image.
-  LogoHalf: array[0..19] of string = (
-    '..BBB......',
-    'BBBMBB.....',
-    'BBBBMBBBBBB',
-    'BBBBBBBBBMB',
-    'BBBBBBBBBBB',
-    'BBBBBBBBBMB',
-    'BBBBBBBBBBB',
-    'BBBBBBBBBBB',
-    'BBBBBMMMMBB',
-    'BBBBMBBBBMB',
-    'BBBBBBBBMBB',
-    'BBBBBBBMBBB',
-    '.BBBBBBMBBB',
-    '..BBBBBMMMB',
-    '...BBBBBMMM',
-    '....BBBBMMB',
-    '.....BBBBBB',
-    '......BBBBB',
-    '.......BBBB',
-    '.........BB'
-  );
+{$I nikrun-logo.inc}
 
+const
   // UTF-8 byte sequences, so the source file encoding does not matter.
   UpperHalfBlock = #$E2#$96#$80;  // U+2580
   LowerHalfBlock = #$E2#$96#$84;  // U+2584
@@ -65,51 +46,22 @@ const
   Esc = #27;
   Reset = Esc + '[0m';
 
-function PixelRow(Row: Integer): string;
-var
-  Half: string;
-  I: Integer;
+// SGR parameters for a foreground pixel class.
+function ColorCode(Pixel: Char; Profile: TColorProfile): string;
 begin
-  Half := LogoHalf[Row];
-  SetLength(Result, LogoWidth);
-  for I := 1 to Length(Half) do
-  begin
-    Result[I] := Half[I];
-    Result[LogoWidth + 1 - I] := Half[I];
-  end;
-end;
-
-// SGR parameters for a pixel class (foreground when Foreground is True, background otherwise).
-function ColorCode(Pixel: Char; Profile: TColorProfile; Foreground: Boolean): string;
-var
-  Index: Integer;
-begin
-  if Profile = cpAnsi16 then
-  begin
-    // Body in yellow, markings in black.
-    case Pixel of
-      'B': Index := 33;
-      'M': Index := 30;
-    else
-      raise Exception.Create('Unexpected logo pixel');
-    end;
-    if not Foreground then
-      Inc(Index, 10);
-    Result := IntToStr(Index);
-  end
+  case Pixel of
+    'C':
+      case Profile of
+        cpAnsi16: Result := '93';
+        cpAnsi256: Result := '38;5;220';
+        cpTrueColor: Result := '38;2;250;204;21';
+      else
+        raise Exception.Create('Unexpected color profile for logo');
+      end;
+    'A':
+      Result := '1';
   else
-  begin
-    // Body in cheetah gold, markings in dark gray.
-    case Pixel of
-      'B': Index := 178;
-      'M': Index := 235;
-    else
-      raise Exception.Create('Unexpected logo pixel');
-    end;
-    if Foreground then
-      Result := '38;5;' + IntToStr(Index)
-    else
-      Result := '48;5;' + IntToStr(Index);
+    raise Exception.Create('Unexpected logo pixel');
   end;
 end;
 
@@ -118,31 +70,12 @@ begin
   if (Top = '.') and (Bottom = '.') then
     Exit(' ');
   if Top = '.' then
-    Exit(Esc + '[' + ColorCode(Bottom, Profile, True) + 'm' + LowerHalfBlock + Reset);
+    Exit(Esc + '[' + ColorCode(Bottom, Profile) + 'm' + LowerHalfBlock + Reset);
   if Bottom = '.' then
-    Exit(Esc + '[' + ColorCode(Top, Profile, True) + 'm' + UpperHalfBlock + Reset);
+    Exit(Esc + '[' + ColorCode(Top, Profile) + 'm' + UpperHalfBlock + Reset);
   if Top = Bottom then
-    Exit(Esc + '[' + ColorCode(Top, Profile, True) + 'm' + FullBlock + Reset);
-  Result := Esc + '[' + ColorCode(Top, Profile, True) + ';' + ColorCode(Bottom, Profile, False) + 'm' +
-    UpperHalfBlock + Reset;
-end;
-
-function PlainCell(Top, Bottom: Char): string;
-var
-  BodyCount: Integer;
-begin
-  BodyCount := 0;
-  if Top = 'B' then
-    Inc(BodyCount);
-  if Bottom = 'B' then
-    Inc(BodyCount);
-  case BodyCount of
-    0: Result := ' ';
-    1: Result := '+';
-    2: Result := '#';
-  else
-    raise Exception.Create('Unexpected logo pixel count');
-  end;
+    Exit(Esc + '[' + ColorCode(Top, Profile) + 'm' + FullBlock + Reset);
+  raise Exception.Create('Unexpected overlapping logo classes');
 end;
 
 function RenderLogo(Profile: TColorProfile; UseUnicode: Boolean): TLogoLines;
@@ -153,24 +86,26 @@ var
 begin
   Colored := UseUnicode and (Profile <> cpNone);
   Result := nil;
-  SetLength(Result, Length(LogoHalf) div 2);
-  for Row := 0 to High(Result) do
+  SetLength(Result, LogoRows);
+  for Row := 0 to LogoRows - 1 do
   begin
-    Upper := PixelRow(Row * 2);
-    Lower := PixelRow(Row * 2 + 1);
+    if not Colored then
+    begin
+      Result[Row] := PlainRows[Row];
+      Continue;
+    end;
+    Upper := PixelRows[Row * 2];
+    Lower := PixelRows[Row * 2 + 1];
     Line := '';
     for Col := 1 to LogoWidth do
-      if Colored then
-        Line := Line + ColoredCell(Upper[Col], Lower[Col], Profile)
-      else
-        Line := Line + PlainCell(Upper[Col], Lower[Col]);
+      Line := Line + ColoredCell(Upper[Col], Lower[Col], Profile);
     Result[Row] := Line;
   end;
 end;
 
 function FormatLogoBanner(const Logo: TLogoLines; const Info: array of string): string;
 const
-  FirstTextRow = 3;
+  FirstTextRow = 2;
 var
   I: Integer;
   Line: string;

@@ -50,6 +50,7 @@ program:
       - vendor/lazarus/lcl/interfaces/base
       - vendor/lazarus/lcl/widgetset
     includePaths:
+      - brand/ascii
       - vendor/lazarus/components/lazutils
       - vendor/lazarus/components/codetools
       - vendor/lazarus/lcl/include
