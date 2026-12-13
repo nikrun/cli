@@ -1,14 +1,14 @@
-unit nik.sdk.local.config;
+unit nik.sdk.component.compiler.config;
 
-{ Isolated fpc.cfg generation for a locally installed Free Pascal SDK. }
+{ Isolated fpc.cfg generation for a locally installed Free Pascal Compiler component. }
 
 interface
 
 uses
-  SysUtils, Classes, nik.sdk.local.manifest, nik.sdk.local;
+  SysUtils, Classes, nik.sdk.component.compiler;
 
-function GenerateFpcCfgForSdk(const SdkPath: string; const Manifest: TSdkManifest): string; overload;
-function GenerateFpcCfgForSdk(const Sdk: TInstalledSdk): string; overload;
+function GenerateFpcCfgForCompiler(const CompilerPath: string; const Manifest: TCompilerManifest): string; overload;
+function GenerateFpcCfgForCompiler(const Compiler: TInstalledCompiler): string; overload;
 
 { Appends macOS SDK sysroot (-XR), stub library (-Fl), and Command Line Tools binutils (-FD) flags
   to Lines, probing the SDK path via 'xcrun --show-sdk-path'. }
@@ -41,7 +41,7 @@ begin
     Lines.Add(FpcFlagValue(ffBinutilsPath, '/Library/Developer/CommandLineTools/usr/bin'));
 end;
 
-function BuildExtraPlatformFpcCfg(const Manifest: TSdkManifest): string;
+function BuildExtraPlatformFpcCfg(const Manifest: TCompilerManifest): string;
 var
   Lines: TStringList;
   HostPlat: TPlatform;
@@ -126,14 +126,14 @@ begin
   WriteFileTextUtf8(FilePath, Content);
 end;
 
-function GenerateFpcCfgForSdk(const SdkPath: string; const Manifest: TSdkManifest): string;
+function GenerateFpcCfgForCompiler(const CompilerPath: string; const Manifest: TCompilerManifest): string;
 var
-  Paths: TSdkResolvedPaths;
+  Paths: TCompilerResolvedPaths;
   NormalizedBin, NormalizedUnits, ExtraCfg, UnixEtcDir: string;
   SL: TStringList;
   Major, Minor, Patch: Integer;
 begin
-  Paths := TSdkResolvedPaths.FromManifest(SdkPath, Manifest);
+  Paths := TCompilerResolvedPaths.FromManifest(CompilerPath, Manifest);
   NormalizedBin := NormalizeForwardSlashes(Paths.BinDir);
   NormalizedUnits := NormalizeForwardSlashes(Paths.UnitsDir);
   ExtraCfg := BuildExtraPlatformFpcCfg(Manifest);
@@ -141,8 +141,8 @@ begin
   SL := TStringList.Create;
   try
     SL.Add('# ==============================================================================');
-    SL.Add('# Nikrun Portable Free Pascal SDK Configuration (Auto-generated)');
-    SL.Add(Format('# SDK: %s (FPC %s, %s)', [Manifest.SdkId, Manifest.FpcVersion, Manifest.HostTriplet]));
+    SL.Add('# Nikrun Portable Free Pascal Compiler Configuration (Auto-generated)');
+    SL.Add(Format('# Compiler: %s (FPC %s, %s)', [Manifest.Id, Manifest.FpcVersion, Manifest.HostTriplet]));
     SL.Add('# ==============================================================================');
     SL.Add('');
     SL.Add('# Default to Object Pascal mode with AnsiStrings unless overridden in source');
@@ -194,11 +194,11 @@ begin
     SL.Add(FpcFlagOn(ffFullPaths));
     SL.Add(FpcFlagOff(ffLogo));
 
-    // The paths are those of the SDK as it lies now: a moved NIKRUN_HOME or a copied SDK gets them anew.
+    // The paths are those of the Compiler as it lies now: a moved NIKRUN_HOME or a copied folder gets them anew.
     // Unchanged files are not written again, so builds running side by side do not write the same file.
     WriteFileIfChanged(Paths.FpcCfg, SL.Text);
 
-    // Also <sdk>/etc/fpc.cfg (beside bin/), which a Unix fpc finds as ../etc/fpc.cfg on its own
+    // Also <compiler>/etc/fpc.cfg (beside bin/), which a Unix fpc finds as ../etc/fpc.cfg on its own
     UnixEtcDir := JoinPath(ExtractFileDir(ExcludeTrailingPathDelimiter(Paths.BinDir)), 'etc');
     EnsureDirExists(UnixEtcDir);
     WriteFileIfChanged(JoinPath(UnixEtcDir, 'fpc.cfg'), SL.Text);
@@ -209,9 +209,9 @@ begin
   end;
 end;
 
-function GenerateFpcCfgForSdk(const Sdk: TInstalledSdk): string;
+function GenerateFpcCfgForCompiler(const Compiler: TInstalledCompiler): string;
 begin
-  Result := GenerateFpcCfgForSdk(Sdk.InstallPath, Sdk.Manifest);
+  Result := GenerateFpcCfgForCompiler(Compiler.InstallPath, Compiler.Manifest);
 end;
 
 end.

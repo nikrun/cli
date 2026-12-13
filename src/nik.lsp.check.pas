@@ -4,7 +4,7 @@ interface
 
 uses
   SysUtils, Classes,
-  nik.types, nik.platform, nik.fs, nik.process.fpc, nik.sdk.local, nik.cache, nik.manifest.types,
+  nik.types, nik.platform, nik.fs, nik.process.fpc, nik.sdk.component.compiler, nik.cache, nik.manifest.types,
   nik.compiler.types, nik.compiler.diag,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.uri, nik.protocol.rpc.lsp.documents;
 
@@ -18,7 +18,7 @@ type
     ProjectDir: string;
     ProfileName: string;
     ManifestKind: TManifestKind;
-    HostSdk: TInstalledSdk;
+    HostSdk: TInstalledCompiler;
     Target: TPlatform;
     IsCrossBuild: Boolean;
     // The compiler invocation of 'nik build' / 'nik test' for this context as a check-only run into CacheDir
@@ -172,10 +172,10 @@ function MergeLspDiagnostics(const Shown, Added: TLspDiagnosticArray): TLspDiagn
 implementation
 
 uses
-  StrUtils, nik.host, nik.paths, nik.sdk.manager,
-  nik.target.manifest, nik.target.manager,
-  nik.crosstools.manifest, nik.crosstools.manager,
-  nik.sysroot.manifest, nik.sysroot.manager, nik.cross,
+  StrUtils, nik.host, nik.paths, nik.sdk.resolve,
+  nik.sdk.component.targetunits,
+  nik.sdk.component.crosstools,
+  nik.sdk.component.sysroot, nik.cross,
   nik.test.discovery, nik.test.runner, nik.compiler,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project, nik.gen,
   nik.pkg.types, nik.pkg.resolve, nik.protocol.rpc.utf16, nik.fpc.catalog;
@@ -526,9 +526,9 @@ var
   Slot: TCacheSlot;
   Generated: TGeneratedFiles;
   ExtraUnitPaths: TStringArray;
-  CrossPack: TInstalledTargetPack;
+  CrossUnits: TInstalledTargetUnits;
   CrossTools: TInstalledCrossTools;
-  CrossSysroot: TInstalledTargetSysroot;
+  CrossSysroot: TInstalledSysroot;
   CrossToolchain: TCrossToolchainContext;
   CrossMode: TCrossBuildMode;
 begin
@@ -579,7 +579,7 @@ begin
         Slot := csLspTest
       else
         Slot := csLspBuild;
-      AContext.CacheSlot := ResolveCacheSlotPathsForTarget(AContext.ProjectDir, AContext.HostSdk.Manifest.SdkId,
+      AContext.CacheSlot := ResolveCacheSlotPathsForTarget(AContext.ProjectDir, AContext.HostSdk.Manifest.Id,
         AContext.ProfileName, AContext.Target, AContext.IsCrossBuild, Slot);
       // Before any path of the slot is used: another server on this checkout may hold it
       AContext.CacheLock := AcquireFreeSlot(AContext.CacheSlot);
@@ -637,15 +637,15 @@ begin
 
       UseCrossCompile := False;
       CrossTools := Default(TInstalledCrossTools);
-      CrossSysroot := Default(TInstalledTargetSysroot);
+      CrossSysroot := Default(TInstalledSysroot);
       CrossToolchain := Default(TCrossToolchainContext);
       EffSysrootPath := '';
       EffectiveCfg := ResolveSdkFpcCfgPath(AContext.HostSdk);
       if AContext.IsCrossBuild then
       begin
-        CrossPack := Default(TInstalledTargetPack);
-        if TryFindInstalledTargetPack(ListInstalledTargetPacks, AContext.HostSdk.Manifest.FpcVersion,
-             AContext.Target, AContext.HostSdk.Manifest.GitCommit, CrossPack) then
+        CrossUnits := Default(TInstalledTargetUnits);
+        if TryFindInstalledTargetUnits(ListInstalledTargetUnits, AContext.HostSdk.Manifest.FpcVersion,
+             AContext.Target, AContext.HostSdk.Manifest.GitCommit, CrossUnits) then
         begin
           LinuxDepsOk := True;
           CrossMode := ClassifyCrossBuild(AContext.HostSdk.HostPlatform, AContext.Target);
@@ -662,7 +662,7 @@ begin
               LinuxDepsOk := False;
               if AWarningMsg = '' then
                 AWarningMsg := Format(
-                  'Linux cross-tools pack for host ''%s'' is not installed locally (run ''nik sdk install --tools linux'' or ''nik build'').',
+                  'Cross-Tools for host ''%s'' targeting ''linux'' are not installed locally (run ''nik sdk install --tools linux'' or ''nik build'').',
                   [AContext.HostSdk.Manifest.HostTriplet]);
             end;
 
@@ -680,23 +680,23 @@ begin
                 begin
                   LinuxDepsOk := False;
                   if AWarningMsg = '' then
-                    AWarningMsg := Format('Linux target sysroot directory in %s does not exist: %s',
+                    AWarningMsg := Format('Linux Sysroot directory in %s does not exist: %s',
                       [ENV_SYSROOT, EnvSysroot]);
                 end;
               end
-              else if TryFindInstalledTargetSysroot(ListInstalledTargetSysroots,
+              else if TryFindInstalledSysroot(ListInstalledSysroots,
                         AContext.Target, CrossSysroot) then
               begin
-                CrossToolchain.HasTargetSysroot := True;
-                CrossToolchain.TargetSysroot := CrossSysroot;
-                EffSysrootPath := ResolveTargetSysrootPaths(CrossSysroot).SysrootDir;
+                CrossToolchain.HasSysroot := True;
+                CrossToolchain.Sysroot := CrossSysroot;
+                EffSysrootPath := CrossSysroot.ResolvePaths.SysrootDir;
               end
               else
               begin
                 LinuxDepsOk := False;
                 if AWarningMsg = '' then
                   AWarningMsg := Format(
-                    'Target sysroot ''%s'' is not installed locally (run ''nik sdk install --sysroot %s'' or ''nik build'').',
+                    'Sysroot ''%s'' is not installed locally (run ''nik sdk install --sysroot %s'' or ''nik build'').',
                     [AContext.Target.Triplet, AContext.Target.Triplet]);
               end;
             end;
@@ -705,14 +705,14 @@ begin
           if LinuxDepsOk then
           begin
             CrossCfg := JoinPath(AContext.CacheSlot.GenDir, 'fpc-cross-' + AContext.Target.Triplet + '.cfg');
-            EffectiveCfg := GenerateCrossFpcCfg(AContext.HostSdk, CrossPack, AContext.Target,
+            EffectiveCfg := GenerateCrossFpcCfg(AContext.HostSdk, CrossUnits, AContext.Target,
               CrossCfg, CrossToolchain);
             UseCrossCompile := True;
           end;
         end
         else if AWarningMsg = '' then
           AWarningMsg := Format(
-            'Cross target pack ''%s'' for Free Pascal %s is not installed locally (run ''nik sdk install %s --target %s'' or ''nik build'').',
+            'Target Units ''%s'' for Free Pascal %s are not installed locally (run ''nik sdk install %s --target %s'' or ''nik build'').',
             [AContext.Target.Triplet, AContext.HostSdk.Manifest.FpcVersion, AContext.HostSdk.Manifest.FpcVersion, AContext.Target.Triplet]);
       end;
 
@@ -722,7 +722,7 @@ begin
           EffectiveCfg, PkgRes, cakCheckOnly, False, ExtraUnitPaths,
           AContext.Target, True);
         if CrossToolchain.HasCrossTools then
-          AContext.CompileSpec.CrossToolsId := CrossTools.Manifest.ToolsId;
+          AContext.CompileSpec.CrossToolsId := CrossTools.Manifest.Id;
         AContext.CompileSpec.SysrootPath := EffSysrootPath;
       end
       else

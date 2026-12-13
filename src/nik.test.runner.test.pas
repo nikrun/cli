@@ -3,7 +3,7 @@ unit nik.test.runner.test;
 interface
 
 uses
-  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.sdk.local, nik.test.discovery, nik.test.runner;
+  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.sdk.component.compiler, nik.test.discovery, nik.test.runner;
 
 type
   TTestRunnerTests = class(TTestCase)
@@ -84,15 +84,15 @@ end;
 procedure TTestRunnerTests.TestManifestResourceOnlyForWindowsTargets;
 var
   Root, RunnerDir, BinDir, FpcresFile, Manifest: string;
-  Sdk: TInstalledSdk;
+  Sdk: TInstalledCompiler;
   I: Integer;
   Generated: array[0..2] of string;
 begin
   Root := UniqueTempDir('nik-runner-test');
   RunnerDir := Root + PathDelim + 'runner';
-  Sdk := Default(TInstalledSdk);
+  Sdk := Default(TInstalledCompiler);
   Sdk.InstallPath := Root + PathDelim + 'sdk';
-  Sdk.Manifest.SdkId := 'test-sdk';
+  Sdk.Manifest.Id := 'test-sdk';
   Sdk.Manifest.Paths.BinDir := 'bin';
   BinDir := Sdk.InstallPath + PathDelim + 'bin';
   FpcresFile := BinDir + PathDelim + {$IFDEF WINDOWS}'fpcres.exe'{$ELSE}'fpcres'{$ENDIF};

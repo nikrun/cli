@@ -434,7 +434,7 @@ begin
     '    unitPaths: [src]' + LineEnding);
   // 'nik test' wants toolchain.fpc; the editor still checks with an installed SDK
   AssertTrue('workspace resolves', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
-  AssertEquals('fake-sdk', Ctx.HostSdk.Manifest.SdkId);
+  AssertEquals('fake-sdk', Ctx.HostSdk.Manifest.Id);
   AssertTrue('unit path of the package', IndexOfArg(Ctx.CompileSpec.UnitPaths, ProjectPath('src')) >= 0);
 end;
 
@@ -568,7 +568,7 @@ begin
   AssertTrue('links the test unit: ' + RunnerSource, Pos('lib.test', RunnerSource) > 0);
   AssertTrue('needs no resource without linking: ' + RunnerSource, Pos('{$R ', RunnerSource) = 0);
   AssertFalse('never writes the runner of nik test',
-    DirectoryExists(ResolveCacheSlotPaths(FProj, Ctx.HostSdk.Manifest.SdkId, 'debug', csCliTest).RunnerDir));
+    DirectoryExists(ResolveCacheSlotPaths(FProj, Ctx.HostSdk.Manifest.Id, 'debug', csCliTest).RunnerDir));
   AssertEquals('test unit and runner directories', 2, Length(Target.ExtraUnitDirs));
   AssertEquals(ProjectPath('src'), Target.ExtraUnitDirs[0]);
   AssertEquals(RunnerDir, Target.ExtraUnitDirs[1]);
@@ -969,14 +969,14 @@ begin
   AssertTrue('base missing SDK sets HasManifestError', Ctx.HasManifestError);
   AssertEquals('base missing SDK points to fpc line (0-based)', 7, Ctx.ManifestErrorLine);
   AssertTrue('clean message without path prefix: ' + Ctx.ManifestErrorMessage,
-    Pos('Installed Free Pascal SDK ''3.3.1'' not found', Ctx.ManifestErrorMessage) = 1);
+    Pos('Installed Free Pascal Compiler ''3.3.1'' not found', Ctx.ManifestErrorMessage) = 1);
 
   AssertFalse('missing profile SDK fails workspace resolution',
     ResolveLspWorkspace(FProj, '', 'experimental', Ctx, Warning));
   AssertTrue('profile missing SDK sets HasManifestError', Ctx.HasManifestError);
   AssertEquals('profile missing SDK points to profile fpc line (0-based)', 11, Ctx.ManifestErrorLine);
   AssertTrue('clean profile message without path prefix: ' + Ctx.ManifestErrorMessage,
-    Pos('Installed Free Pascal SDK ''3.9.9'' not found', Ctx.ManifestErrorMessage) = 1);
+    Pos('Installed Free Pascal Compiler ''3.9.9'' not found', Ctx.ManifestErrorMessage) = 1);
 end;
 
 initialization

@@ -1,12 +1,12 @@
 unit nik.sdk.remote;
 
-{ Remote Free Pascal SDK index (index.json): remote entry models, JSON parsing, validation,
-  lookup helpers, HTTP fetching, and local index caching. }
+{ Remote Free Pascal SDK index (index.json): remote component entry models, JSON parsing,
+  validation, lookup helpers, HTTP fetching, and local index caching. }
 
 interface
 
 uses
-  SysUtils, nik.platform, nik.sdk;
+  SysUtils, nik.platform, nik.sdk, nik.sdk.component;
 
 const
   SDK_INDEX_SCHEMA_VERSION = 1;
@@ -14,8 +14,19 @@ const
   ENV_SDK_INDEX_URL        = 'NIKRUN_SDK_INDEX_URL';
 
 type
-  TRemoteSdkEntry = record
-    SdkId: string;
+  { Common archive metadata shared by every remote SDK component entry in index.json. }
+  TRemoteComponentArchive = record
+    Kind: TSdkComponentKind;
+    Id: string;
+    FileName: string;
+    SizeBytes: Int64;
+    Sha256: string;
+    DownloadUrl: string;
+    procedure ValidateForInstall(SkipVerify: Boolean);
+  end;
+
+  TRemoteCompilerEntry = record
+    Id: string;
     FpcVersion: string;
     GitRepo: string;
     GitRef: string;
@@ -29,16 +40,15 @@ type
     SizeBytes: Int64;
     Sha256: string;
     DownloadUrl: string;
-    { Refuses an index entry that cannot be installed safely (needs downloadUrl, plain fileName,
-      and sha256 unless SkipVerify is set). }
+    function Archive: TRemoteComponentArchive;
     procedure ValidateForInstall(SkipVerify: Boolean);
     function HostPlatform: TPlatform;
     function SupportsCrossCpu(Cpu: TCpuArch): Boolean;
   end;
-  TRemoteSdkArray = array of TRemoteSdkEntry;
+  TRemoteCompilerArray = array of TRemoteCompilerEntry;
 
-  TRemoteTargetPackEntry = record
-    TargetPackId: string;
+  TRemoteTargetUnitsEntry = record
+    Id: string;
     FpcVersion: string;
     GitRepo: string;
     GitRef: string;
@@ -51,13 +61,14 @@ type
     SizeBytes: Int64;
     Sha256: string;
     DownloadUrl: string;
+    function Archive: TRemoteComponentArchive;
     procedure ValidateForInstall(SkipVerify: Boolean);
     function TargetPlatform: TPlatform;
   end;
-  TRemoteTargetPackArray = array of TRemoteTargetPackEntry;
+  TRemoteTargetUnitsArray = array of TRemoteTargetUnitsEntry;
 
   TRemoteCrossToolsEntry = record
-    ToolsId: string;
+    Id: string;
     Version: string;
     HostOs: string;
     HostCpuArch: string;
@@ -69,14 +80,15 @@ type
     SizeBytes: Int64;
     Sha256: string;
     DownloadUrl: string;
+    function Archive: TRemoteComponentArchive;
     procedure ValidateForInstall(SkipVerify: Boolean);
     function HostPlatform: TPlatform;
     function SupportsTarget(WantedOs: TOs; Target: TPlatform): Boolean;
   end;
   TRemoteCrossToolsArray = array of TRemoteCrossToolsEntry;
 
-  TRemoteTargetSysrootEntry = record
-    SysrootId: string;
+  TRemoteSysrootEntry = record
+    Id: string;
     Baseline: string;
     Distro: string;
     TargetOs: string;
@@ -88,19 +100,20 @@ type
     SizeBytes: Int64;
     Sha256: string;
     DownloadUrl: string;
+    function Archive: TRemoteComponentArchive;
     procedure ValidateForInstall(SkipVerify: Boolean);
     function TargetPlatform: TPlatform;
   end;
-  TRemoteTargetSysrootArray = array of TRemoteTargetSysrootEntry;
+  TRemoteSysrootArray = array of TRemoteSysrootEntry;
 
   TSdkIndex = record
     SchemaVersion: Integer;
     ReleaseTag: string;
     UpdatedAtUtc: string;
-    Sdks: TRemoteSdkArray;
-    Targets: TRemoteTargetPackArray;
+    Compilers: TRemoteCompilerArray;
+    TargetUnits: TRemoteTargetUnitsArray;
     CrossTools: TRemoteCrossToolsArray;
-    Sysroots: TRemoteTargetSysrootArray;
+    Sysroots: TRemoteSysrootArray;
     class function EffectiveUrl(const OverrideUrl: string = ''): string; static;
     class function IsLocalUrl(const Url: string): Boolean; static;
     class function ParseJson(const JsonText: string): TSdkIndex; static;
@@ -110,23 +123,23 @@ type
       copy is missing or older than an hour. }
     class function TryLoadCached(out Index: TSdkIndex;
       out NeedsBackgroundRefresh: Boolean): Boolean; static;
-    { Index of the newest build (latest builtAtUtc, ISO 8601 UTC; on a tie the first entry) of
+    { Index of the newest compiler build (latest builtAtUtc, ISO 8601 UTC; on a tie the first entry) of
       FpcVersion for Host (e.g. x86_64-linux), or -1 when there is none. }
-    function FindNewestSdk(const FpcVersion: string; Host: TPlatform): Integer;
-    function TryFindHostSdk(const FpcVersion: string; Host: TPlatform;
-      out Entry: TRemoteSdkEntry): Boolean;
-    function TryFindExactHostSdk(const FpcVersion, HostOs, HostCpuArch: string;
-      out Entry: TRemoteSdkEntry): Boolean;
-    { The index entry of the build Pin names (same FPC version, target and commit); False when
-      the index no longer lists it. Raises when both name an archive checksum and they differ. }
-    function TryFindPinnedSdk(const Pin: TSdkPin; out Entry: TRemoteSdkEntry): Boolean;
-    function FindSdkSha256(const SdkId, GitCommit: string): string;
-    { Index of a matching remote target pack in Targets (exact PreferredCommit first when
+    function FindNewestCompiler(const FpcVersion: string; Host: TPlatform): Integer;
+    function TryFindHostCompiler(const FpcVersion: string; Host: TPlatform;
+      out Entry: TRemoteCompilerEntry): Boolean;
+    function TryFindExactHostCompiler(const FpcVersion, HostOs, HostCpuArch: string;
+      out Entry: TRemoteCompilerEntry): Boolean;
+    { The index entry of the compiler build Pin names (same FPC version, host triplet and commit);
+      False when the index no longer lists it. Raises when both name an archive checksum and they differ. }
+    function TryFindPinnedCompiler(const Pin: TSdkPin; out Entry: TRemoteCompilerEntry): Boolean;
+    function FindCompilerSha256(const CompilerId, GitCommit: string): string;
+    { Index of matching remote Target Units in TargetUnits (exact PreferredCommit first when
       non-empty, or newest build for FpcVersion + Target when ExactCommitOnly is False). }
-    function FindTargetPack(const FpcVersion: string; Target: TPlatform;
+    function FindTargetUnits(const FpcVersion: string; Target: TPlatform;
       const PreferredCommit: string = ''; ExactCommitOnly: Boolean = False): Integer;
     function FindCrossTools(Host: TPlatform; WantedOs: TOs; Target: TPlatform): Integer;
-    function FindTargetSysroot(Target: TPlatform): Integer;
+    function FindSysroot(Target: TPlatform): Integer;
   end;
 
 implementation
@@ -135,8 +148,8 @@ uses
   Types, fpjson, jsonparser, nik.types, nik.paths, nik.fs, nik.http, nik.sort, nik.json;
 
 type
-  PRemoteSdkArray = ^TRemoteSdkArray;
-  PRemoteTargetPackArray = ^TRemoteTargetPackArray;
+  PRemoteCompilerArray = ^TRemoteCompilerArray;
+  PRemoteTargetUnitsArray = ^TRemoteTargetUnitsArray;
 
 function ParseStringArrayField(Obj: TJSONObject; const Key: string): TStringArray;
 var
@@ -170,7 +183,30 @@ begin
   SetLength(Result, Count);
 end;
 
-function CompareRemoteEntry(const Left, Right: TRemoteSdkEntry): Integer;
+function ParseArchiveFields(Kind: TSdkComponentKind; ItemObj: TJSONObject;
+  out Archive: TRemoteComponentArchive): Boolean;
+begin
+  Archive := Default(TRemoteComponentArchive);
+  Archive.Kind := Kind;
+  Archive.Id := JsonGetStr(ItemObj, 'id');
+  Archive.FileName := JsonGetStr(ItemObj, 'fileName');
+  Archive.SizeBytes := JsonGetInt64(ItemObj, 'sizeBytes', 0);
+  Archive.Sha256 := LowerCase(Trim(JsonGetStr(ItemObj, 'sha256')));
+  Archive.DownloadUrl := JsonGetStr(ItemObj, 'downloadUrl');
+  Result := Archive.Id <> '';
+  if not Result then
+    Exit;
+
+  // id and fileName become directory and file names below ~/.nikrun/sdk/<kind>/.
+  if not IsSafePathSegment(Archive.Id) then
+    raise ENikError.CreateFmt('Invalid index.json: %s id ''%s'' is not a plain directory name.',
+      [SdkComponentKindName(Kind), Archive.Id]);
+  if (Archive.FileName <> '') and (not IsSafePathSegment(Archive.FileName)) then
+    raise ENikError.CreateFmt('Invalid index.json: fileName ''%s'' of %s ''%s'' is not a plain file name.',
+      [Archive.FileName, SdkComponentKindLabel(Kind), Archive.Id]);
+end;
+
+function CompareRemoteCompiler(const Left, Right: TRemoteCompilerEntry): Integer;
 begin
   // Oldest version first, compared by number (3.2.2 before 3.10.0)
   Result := CompareFpcVersionDesc(Right.FpcVersion, Left.FpcVersion);
@@ -182,22 +218,22 @@ begin
   // Prefer newer builds first when multiple snapshots exist for the same version/host
   Result := CompareText(Right.BuiltAtUtc, Left.BuiltAtUtc);
   if Result <> 0 then Exit;
-  Result := CompareText(Left.SdkId, Right.SdkId);
+  Result := CompareText(Left.Id, Right.Id);
 end;
 
-function CompareRemoteEntryAt(Context: Pointer; Left, Right: Integer): Integer;
+function CompareRemoteCompilerAt(Context: Pointer; Left, Right: Integer): Integer;
 begin
-  Result := CompareRemoteEntry(PRemoteSdkArray(Context)^[Left], PRemoteSdkArray(Context)^[Right]);
+  Result := CompareRemoteCompiler(PRemoteCompilerArray(Context)^[Left], PRemoteCompilerArray(Context)^[Right]);
 end;
 
-procedure SortRemoteEntries(var Entries: TRemoteSdkArray);
+procedure SortRemoteCompilers(var Entries: TRemoteCompilerArray);
 var
   Order: TIntegerDynArray;
-  Sorted: TRemoteSdkArray;
+  Sorted: TRemoteCompilerArray;
   I: Integer;
 begin
   Order := IdentityIndices(Length(Entries));
-  StableSortIndices(Order, @CompareRemoteEntryAt, @Entries);
+  StableSortIndices(Order, @CompareRemoteCompilerAt, @Entries);
   Sorted := nil;
   SetLength(Sorted, Length(Entries));
   for I := 0 to High(Order) do
@@ -205,7 +241,7 @@ begin
   Entries := Sorted;
 end;
 
-function CompareRemoteTargetEntry(const Left, Right: TRemoteTargetPackEntry): Integer;
+function CompareRemoteTargetUnits(const Left, Right: TRemoteTargetUnitsEntry): Integer;
 begin
   Result := CompareFpcVersionDesc(Right.FpcVersion, Left.FpcVersion);
   if Result <> 0 then Exit;
@@ -215,40 +251,27 @@ begin
   if Result <> 0 then Exit;
   Result := CompareText(Right.BuiltAtUtc, Left.BuiltAtUtc);
   if Result <> 0 then Exit;
-  Result := CompareText(Left.TargetPackId, Right.TargetPackId);
+  Result := CompareText(Left.Id, Right.Id);
 end;
 
-function CompareRemoteTargetEntryAt(Context: Pointer; Left, Right: Integer): Integer;
+function CompareRemoteTargetUnitsAt(Context: Pointer; Left, Right: Integer): Integer;
 begin
-  Result := CompareRemoteTargetEntry(PRemoteTargetPackArray(Context)^[Left], PRemoteTargetPackArray(Context)^[Right]);
+  Result := CompareRemoteTargetUnits(PRemoteTargetUnitsArray(Context)^[Left], PRemoteTargetUnitsArray(Context)^[Right]);
 end;
 
-procedure SortRemoteTargetEntries(var Entries: TRemoteTargetPackArray);
+procedure SortRemoteTargetUnits(var Entries: TRemoteTargetUnitsArray);
 var
   Order: TIntegerDynArray;
-  Sorted: TRemoteTargetPackArray;
+  Sorted: TRemoteTargetUnitsArray;
   I: Integer;
 begin
   Order := IdentityIndices(Length(Entries));
-  StableSortIndices(Order, @CompareRemoteTargetEntryAt, @Entries);
+  StableSortIndices(Order, @CompareRemoteTargetUnitsAt, @Entries);
   Sorted := nil;
   SetLength(Sorted, Length(Entries));
   for I := 0 to High(Order) do
     Sorted[I] := Entries[Order[I]];
   Entries := Sorted;
-end;
-
-procedure ValidateRemoteArchiveForInstall(const KindLabel, EntryId, DownloadUrl, FileName, Sha256: string;
-  SkipVerify: Boolean);
-begin
-  if Trim(DownloadUrl) = '' then
-    raise ENikError.CreateFmt('%s ''%s'' has no downloadUrl in the SDK index.', [KindLabel, EntryId]);
-  if not IsSafePathSegment(FileName) then
-    raise ENikError.CreateFmt('%s ''%s'' has no valid fileName in the SDK index.', [KindLabel, EntryId]);
-  if (not SkipVerify) and (Trim(Sha256) = '') then
-    raise ENikError.CreateFmt(
-      '%s ''%s'' has no sha256 in the SDK index; refusing to install an unverified archive ' +
-      '(pass --skip-verify to install it anyway).', [KindLabel, EntryId]);
 end;
 
 function ResolvePlatformFromFields(const CpuRaw, OsRaw, TripletRaw: string): TPlatform;
@@ -279,19 +302,47 @@ begin
   end;
 end;
 
-{ TRemoteSdkEntry }
+{ TRemoteComponentArchive }
 
-procedure TRemoteSdkEntry.ValidateForInstall(SkipVerify: Boolean);
+procedure TRemoteComponentArchive.ValidateForInstall(SkipVerify: Boolean);
+var
+  LabelText: string;
 begin
-  ValidateRemoteArchiveForInstall('SDK', SdkId, DownloadUrl, FileName, Sha256, SkipVerify);
+  LabelText := SdkComponentKindLabel(Kind);
+  if Trim(DownloadUrl) = '' then
+    raise ENikError.CreateFmt('%s ''%s'' has no downloadUrl in the SDK index.', [LabelText, Id]);
+  if not IsSafePathSegment(FileName) then
+    raise ENikError.CreateFmt('%s ''%s'' has no valid fileName in the SDK index.', [LabelText, Id]);
+  if (not SkipVerify) and (Trim(Sha256) = '') then
+    raise ENikError.CreateFmt(
+      '%s ''%s'' has no sha256 in the SDK index; refusing to install an unverified archive ' +
+      '(pass --skip-verify to install it anyway).', [LabelText, Id]);
 end;
 
-function TRemoteSdkEntry.HostPlatform: TPlatform;
+{ TRemoteCompilerEntry }
+
+function TRemoteCompilerEntry.Archive: TRemoteComponentArchive;
+begin
+  Result := Default(TRemoteComponentArchive);
+  Result.Kind := sckCompiler;
+  Result.Id := Id;
+  Result.FileName := FileName;
+  Result.SizeBytes := SizeBytes;
+  Result.Sha256 := Sha256;
+  Result.DownloadUrl := DownloadUrl;
+end;
+
+procedure TRemoteCompilerEntry.ValidateForInstall(SkipVerify: Boolean);
+begin
+  Archive.ValidateForInstall(SkipVerify);
+end;
+
+function TRemoteCompilerEntry.HostPlatform: TPlatform;
 begin
   Result := ResolvePlatformFromFields(HostCpuArch, HostOs, HostTriplet);
 end;
 
-function TRemoteSdkEntry.SupportsCrossCpu(Cpu: TCpuArch): Boolean;
+function TRemoteCompilerEntry.SupportsCrossCpu(Cpu: TCpuArch): Boolean;
 var
   I: Integer;
   CpuText: string;
@@ -305,23 +356,45 @@ begin
   Result := False;
 end;
 
-{ TRemoteTargetPackEntry }
+{ TRemoteTargetUnitsEntry }
 
-procedure TRemoteTargetPackEntry.ValidateForInstall(SkipVerify: Boolean);
+function TRemoteTargetUnitsEntry.Archive: TRemoteComponentArchive;
 begin
-  ValidateRemoteArchiveForInstall('Target pack', TargetPackId, DownloadUrl, FileName, Sha256, SkipVerify);
+  Result := Default(TRemoteComponentArchive);
+  Result.Kind := sckTargetUnits;
+  Result.Id := Id;
+  Result.FileName := FileName;
+  Result.SizeBytes := SizeBytes;
+  Result.Sha256 := Sha256;
+  Result.DownloadUrl := DownloadUrl;
 end;
 
-function TRemoteTargetPackEntry.TargetPlatform: TPlatform;
+procedure TRemoteTargetUnitsEntry.ValidateForInstall(SkipVerify: Boolean);
+begin
+  Archive.ValidateForInstall(SkipVerify);
+end;
+
+function TRemoteTargetUnitsEntry.TargetPlatform: TPlatform;
 begin
   Result := ResolvePlatformFromFields(TargetCpuArch, TargetOs, TargetTriplet);
 end;
 
 { TRemoteCrossToolsEntry }
 
+function TRemoteCrossToolsEntry.Archive: TRemoteComponentArchive;
+begin
+  Result := Default(TRemoteComponentArchive);
+  Result.Kind := sckCrossTools;
+  Result.Id := Id;
+  Result.FileName := FileName;
+  Result.SizeBytes := SizeBytes;
+  Result.Sha256 := Sha256;
+  Result.DownloadUrl := DownloadUrl;
+end;
+
 procedure TRemoteCrossToolsEntry.ValidateForInstall(SkipVerify: Boolean);
 begin
-  ValidateRemoteArchiveForInstall('Cross-tools pack', ToolsId, DownloadUrl, FileName, Sha256, SkipVerify);
+  Archive.ValidateForInstall(SkipVerify);
 end;
 
 function TRemoteCrossToolsEntry.HostPlatform: TPlatform;
@@ -343,14 +416,25 @@ begin
   Result := False;
 end;
 
-{ TRemoteTargetSysrootEntry }
+{ TRemoteSysrootEntry }
 
-procedure TRemoteTargetSysrootEntry.ValidateForInstall(SkipVerify: Boolean);
+function TRemoteSysrootEntry.Archive: TRemoteComponentArchive;
 begin
-  ValidateRemoteArchiveForInstall('Target sysroot', SysrootId, DownloadUrl, FileName, Sha256, SkipVerify);
+  Result := Default(TRemoteComponentArchive);
+  Result.Kind := sckSysroot;
+  Result.Id := Id;
+  Result.FileName := FileName;
+  Result.SizeBytes := SizeBytes;
+  Result.Sha256 := Sha256;
+  Result.DownloadUrl := DownloadUrl;
 end;
 
-function TRemoteTargetSysrootEntry.TargetPlatform: TPlatform;
+procedure TRemoteSysrootEntry.ValidateForInstall(SkipVerify: Boolean);
+begin
+  Archive.ValidateForInstall(SkipVerify);
+end;
+
+function TRemoteSysrootEntry.TargetPlatform: TPlatform;
 begin
   Result := ResolvePlatformFromFields(TargetCpuArch, TargetOs, TargetTriplet);
 end;
@@ -384,9 +468,10 @@ end;
 
 class function TSdkIndex.ParseJson(const JsonText: string): TSdkIndex;
 var
-  Data, SdksNode, TargetsNode, CrossToolsNode, SysrootsNode, ItemNode: TJSONData;
+  Data, CompilersNode, TargetUnitsNode, CrossToolsNode, SysrootsNode, ItemNode: TJSONData;
   Root, ItemObj, FpcObj, GitObj, HostObj, TargetObj: TJSONObject;
   Arr: TJSONArray;
+  Arch: TRemoteComponentArchive;
   I, Count: Integer;
 begin
   Result := Default(TSdkIndex);
@@ -406,12 +491,12 @@ begin
     Result.ReleaseTag    := JsonGetStr(Root, 'releaseTag');
     Result.UpdatedAtUtc  := JsonGetStr(Root, 'updatedAtUtc');
 
-    SdksNode := Root.Find('sdks');
-    if (SdksNode = nil) or (not (SdksNode is TJSONArray)) then
-      raise ENikError.Create('Invalid index.json format (missing "sdks" array).');
+    CompilersNode := Root.Find('compilers');
+    if (CompilersNode = nil) or (not (CompilersNode is TJSONArray)) then
+      raise ENikError.Create('Invalid index.json format (missing "compilers" array).');
 
-    Arr := TJSONArray(SdksNode);
-    SetLength(Result.Sdks, Arr.Count);
+    Arr := TJSONArray(CompilersNode);
+    SetLength(Result.Compilers, Arr.Count);
     Count := 0;
     for I := 0 to Arr.Count - 1 do
     begin
@@ -419,44 +504,36 @@ begin
       if not (ItemNode is TJSONObject) then
         Continue;
       ItemObj := TJSONObject(ItemNode);
+      if not ParseArchiveFields(sckCompiler, ItemObj, Arch) then
+        Continue;
       FpcObj := JsonGetObj(ItemObj, 'fpc');
       GitObj := JsonGetObj(ItemObj, 'git');
       HostObj := JsonGetObj(ItemObj, 'host');
 
-      Result.Sdks[Count].SdkId       := JsonGetStr(ItemObj, 'id');
-      Result.Sdks[Count].FpcVersion  := JsonGetStr(FpcObj, 'version');
-      Result.Sdks[Count].GitRepo     := JsonGetStr(GitObj, 'repo');
-      Result.Sdks[Count].GitRef      := JsonGetStr(GitObj, 'ref');
-      Result.Sdks[Count].GitCommit   := LowerCase(Trim(JsonGetStr(GitObj, 'commit')));
-      Result.Sdks[Count].HostOs      := JsonGetStr(HostObj, 'os');
-      Result.Sdks[Count].HostCpuArch := JsonGetStr(HostObj, 'cpu');
-      Result.Sdks[Count].HostTriplet := JsonGetStr(HostObj, 'triplet');
-      Result.Sdks[Count].CrossCpus   := ParseStringArrayField(ItemObj, 'crossCpus');
-      Result.Sdks[Count].BuiltAtUtc  := JsonGetStr(ItemObj, 'builtAtUtc');
-      Result.Sdks[Count].FileName    := JsonGetStr(ItemObj, 'fileName');
-      Result.Sdks[Count].SizeBytes   := JsonGetInt64(ItemObj, 'sizeBytes', 0);
-      Result.Sdks[Count].Sha256      := LowerCase(Trim(JsonGetStr(ItemObj, 'sha256')));
-      Result.Sdks[Count].DownloadUrl := JsonGetStr(ItemObj, 'downloadUrl');
-      if Result.Sdks[Count].SdkId <> '' then
-      begin
-        // id and fileName become directory and file names below ~/.nikrun.
-        if not IsSafePathSegment(Result.Sdks[Count].SdkId) then
-          raise ENikError.CreateFmt('Invalid index.json: id ''%s'' is not a plain directory name.',
-            [Result.Sdks[Count].SdkId]);
-        if (Result.Sdks[Count].FileName <> '') and (not IsSafePathSegment(Result.Sdks[Count].FileName)) then
-          raise ENikError.CreateFmt('Invalid index.json: fileName ''%s'' of SDK ''%s'' is not a plain file name.',
-            [Result.Sdks[Count].FileName, Result.Sdks[Count].SdkId]);
-        Inc(Count);
-      end;
+      Result.Compilers[Count].Id          := Arch.Id;
+      Result.Compilers[Count].FpcVersion  := JsonGetStr(FpcObj, 'version');
+      Result.Compilers[Count].GitRepo     := JsonGetStr(GitObj, 'repo');
+      Result.Compilers[Count].GitRef      := JsonGetStr(GitObj, 'ref');
+      Result.Compilers[Count].GitCommit   := LowerCase(Trim(JsonGetStr(GitObj, 'commit')));
+      Result.Compilers[Count].HostOs      := JsonGetStr(HostObj, 'os');
+      Result.Compilers[Count].HostCpuArch := JsonGetStr(HostObj, 'cpu');
+      Result.Compilers[Count].HostTriplet := JsonGetStr(HostObj, 'triplet');
+      Result.Compilers[Count].CrossCpus   := ParseStringArrayField(ItemObj, 'crossCpus');
+      Result.Compilers[Count].BuiltAtUtc  := JsonGetStr(ItemObj, 'builtAtUtc');
+      Result.Compilers[Count].FileName    := Arch.FileName;
+      Result.Compilers[Count].SizeBytes   := Arch.SizeBytes;
+      Result.Compilers[Count].Sha256      := Arch.Sha256;
+      Result.Compilers[Count].DownloadUrl := Arch.DownloadUrl;
+      Inc(Count);
     end;
-    SetLength(Result.Sdks, Count);
-    SortRemoteEntries(Result.Sdks);
+    SetLength(Result.Compilers, Count);
+    SortRemoteCompilers(Result.Compilers);
 
-    TargetsNode := Root.Find('targets');
-    if (TargetsNode <> nil) and (TargetsNode is TJSONArray) then
+    TargetUnitsNode := Root.Find('targetUnits');
+    if (TargetUnitsNode <> nil) and (TargetUnitsNode is TJSONArray) then
     begin
-      Arr := TJSONArray(TargetsNode);
-      SetLength(Result.Targets, Arr.Count);
+      Arr := TJSONArray(TargetUnitsNode);
+      SetLength(Result.TargetUnits, Arr.Count);
       Count := 0;
       for I := 0 to Arr.Count - 1 do
       begin
@@ -464,36 +541,29 @@ begin
         if not (ItemNode is TJSONObject) then
           Continue;
         ItemObj := TJSONObject(ItemNode);
+        if not ParseArchiveFields(sckTargetUnits, ItemObj, Arch) then
+          Continue;
         FpcObj := JsonGetObj(ItemObj, 'fpc');
         GitObj := JsonGetObj(ItemObj, 'git');
         TargetObj := JsonGetObj(ItemObj, 'target');
 
-        Result.Targets[Count].TargetPackId  := JsonGetStr(ItemObj, 'id');
-        Result.Targets[Count].FpcVersion    := JsonGetStr(FpcObj, 'version');
-        Result.Targets[Count].GitRepo       := JsonGetStr(GitObj, 'repo');
-        Result.Targets[Count].GitRef        := JsonGetStr(GitObj, 'ref');
-        Result.Targets[Count].GitCommit     := LowerCase(Trim(JsonGetStr(GitObj, 'commit')));
-        Result.Targets[Count].TargetOs      := JsonGetStr(TargetObj, 'os');
-        Result.Targets[Count].TargetCpuArch := JsonGetStr(TargetObj, 'cpu');
-        Result.Targets[Count].TargetTriplet := JsonGetStr(TargetObj, 'triplet');
-        Result.Targets[Count].BuiltAtUtc    := JsonGetStr(ItemObj, 'builtAtUtc');
-        Result.Targets[Count].FileName      := JsonGetStr(ItemObj, 'fileName');
-        Result.Targets[Count].SizeBytes     := JsonGetInt64(ItemObj, 'sizeBytes', 0);
-        Result.Targets[Count].Sha256        := LowerCase(Trim(JsonGetStr(ItemObj, 'sha256')));
-        Result.Targets[Count].DownloadUrl   := JsonGetStr(ItemObj, 'downloadUrl');
-        if Result.Targets[Count].TargetPackId <> '' then
-        begin
-          if not IsSafePathSegment(Result.Targets[Count].TargetPackId) then
-            raise ENikError.CreateFmt('Invalid index.json: target id ''%s'' is not a plain directory name.',
-              [Result.Targets[Count].TargetPackId]);
-          if (Result.Targets[Count].FileName <> '') and (not IsSafePathSegment(Result.Targets[Count].FileName)) then
-            raise ENikError.CreateFmt('Invalid index.json: fileName ''%s'' of target pack ''%s'' is not a plain file name.',
-              [Result.Targets[Count].FileName, Result.Targets[Count].TargetPackId]);
-          Inc(Count);
-        end;
+        Result.TargetUnits[Count].Id            := Arch.Id;
+        Result.TargetUnits[Count].FpcVersion    := JsonGetStr(FpcObj, 'version');
+        Result.TargetUnits[Count].GitRepo       := JsonGetStr(GitObj, 'repo');
+        Result.TargetUnits[Count].GitRef        := JsonGetStr(GitObj, 'ref');
+        Result.TargetUnits[Count].GitCommit     := LowerCase(Trim(JsonGetStr(GitObj, 'commit')));
+        Result.TargetUnits[Count].TargetOs      := JsonGetStr(TargetObj, 'os');
+        Result.TargetUnits[Count].TargetCpuArch := JsonGetStr(TargetObj, 'cpu');
+        Result.TargetUnits[Count].TargetTriplet := JsonGetStr(TargetObj, 'triplet');
+        Result.TargetUnits[Count].BuiltAtUtc    := JsonGetStr(ItemObj, 'builtAtUtc');
+        Result.TargetUnits[Count].FileName      := Arch.FileName;
+        Result.TargetUnits[Count].SizeBytes     := Arch.SizeBytes;
+        Result.TargetUnits[Count].Sha256        := Arch.Sha256;
+        Result.TargetUnits[Count].DownloadUrl   := Arch.DownloadUrl;
+        Inc(Count);
       end;
-      SetLength(Result.Targets, Count);
-      SortRemoteTargetEntries(Result.Targets);
+      SetLength(Result.TargetUnits, Count);
+      SortRemoteTargetUnits(Result.TargetUnits);
     end;
 
     CrossToolsNode := Root.Find('crossTools');
@@ -508,9 +578,11 @@ begin
         if not (ItemNode is TJSONObject) then
           Continue;
         ItemObj := TJSONObject(ItemNode);
+        if not ParseArchiveFields(sckCrossTools, ItemObj, Arch) then
+          Continue;
         HostObj := JsonGetObj(ItemObj, 'host');
 
-        Result.CrossTools[Count].ToolsId     := JsonGetStr(ItemObj, 'id');
+        Result.CrossTools[Count].Id          := Arch.Id;
         Result.CrossTools[Count].Version     := JsonGetStr(ItemObj, 'version');
         Result.CrossTools[Count].HostOs      := JsonGetStr(HostObj, 'os');
         Result.CrossTools[Count].HostCpuArch := JsonGetStr(HostObj, 'cpu');
@@ -518,21 +590,11 @@ begin
         Result.CrossTools[Count].TargetOs    := JsonGetStr(ItemObj, 'targetOs');
         Result.CrossTools[Count].Targets     := ParseStringArrayField(ItemObj, 'targets');
         Result.CrossTools[Count].BuiltAtUtc  := JsonGetStr(ItemObj, 'builtAtUtc');
-        Result.CrossTools[Count].FileName    := JsonGetStr(ItemObj, 'fileName');
-        Result.CrossTools[Count].SizeBytes   := JsonGetInt64(ItemObj, 'sizeBytes', 0);
-        Result.CrossTools[Count].Sha256      := LowerCase(Trim(JsonGetStr(ItemObj, 'sha256')));
-        Result.CrossTools[Count].DownloadUrl := JsonGetStr(ItemObj, 'downloadUrl');
-        if Result.CrossTools[Count].ToolsId <> '' then
-        begin
-          if not IsSafePathSegment(Result.CrossTools[Count].ToolsId) then
-            raise ENikError.CreateFmt('Invalid index.json: crossTools id ''%s'' is not a plain directory name.',
-              [Result.CrossTools[Count].ToolsId]);
-          if (Result.CrossTools[Count].FileName <> '') and
-             (not IsSafePathSegment(Result.CrossTools[Count].FileName)) then
-            raise ENikError.CreateFmt('Invalid index.json: fileName ''%s'' of cross-tools ''%s'' is not a plain file name.',
-              [Result.CrossTools[Count].FileName, Result.CrossTools[Count].ToolsId]);
-          Inc(Count);
-        end;
+        Result.CrossTools[Count].FileName    := Arch.FileName;
+        Result.CrossTools[Count].SizeBytes   := Arch.SizeBytes;
+        Result.CrossTools[Count].Sha256      := Arch.Sha256;
+        Result.CrossTools[Count].DownloadUrl := Arch.DownloadUrl;
+        Inc(Count);
       end;
       SetLength(Result.CrossTools, Count);
     end;
@@ -549,9 +611,11 @@ begin
         if not (ItemNode is TJSONObject) then
           Continue;
         ItemObj := TJSONObject(ItemNode);
+        if not ParseArchiveFields(sckSysroot, ItemObj, Arch) then
+          Continue;
         TargetObj := JsonGetObj(ItemObj, 'target');
 
-        Result.Sysroots[Count].SysrootId     := JsonGetStr(ItemObj, 'id');
+        Result.Sysroots[Count].Id            := Arch.Id;
         Result.Sysroots[Count].Baseline      := JsonGetStr(ItemObj, 'baseline');
         Result.Sysroots[Count].Distro        := JsonGetStr(ItemObj, 'distro');
         Result.Sysroots[Count].TargetOs      := JsonGetStr(TargetObj, 'os');
@@ -559,21 +623,11 @@ begin
         Result.Sysroots[Count].TargetTriplet := JsonGetStr(TargetObj, 'triplet');
         Result.Sysroots[Count].DynamicLinker := JsonGetStr(ItemObj, 'dynamicLinker');
         Result.Sysroots[Count].BuiltAtUtc    := JsonGetStr(ItemObj, 'builtAtUtc');
-        Result.Sysroots[Count].FileName      := JsonGetStr(ItemObj, 'fileName');
-        Result.Sysroots[Count].SizeBytes     := JsonGetInt64(ItemObj, 'sizeBytes', 0);
-        Result.Sysroots[Count].Sha256        := LowerCase(Trim(JsonGetStr(ItemObj, 'sha256')));
-        Result.Sysroots[Count].DownloadUrl   := JsonGetStr(ItemObj, 'downloadUrl');
-        if Result.Sysroots[Count].SysrootId <> '' then
-        begin
-          if not IsSafePathSegment(Result.Sysroots[Count].SysrootId) then
-            raise ENikError.CreateFmt('Invalid index.json: sysroot id ''%s'' is not a plain directory name.',
-              [Result.Sysroots[Count].SysrootId]);
-          if (Result.Sysroots[Count].FileName <> '') and
-             (not IsSafePathSegment(Result.Sysroots[Count].FileName)) then
-            raise ENikError.CreateFmt('Invalid index.json: fileName ''%s'' of sysroot ''%s'' is not a plain file name.',
-              [Result.Sysroots[Count].FileName, Result.Sysroots[Count].SysrootId]);
-          Inc(Count);
-        end;
+        Result.Sysroots[Count].FileName      := Arch.FileName;
+        Result.Sysroots[Count].SizeBytes     := Arch.SizeBytes;
+        Result.Sysroots[Count].Sha256        := Arch.Sha256;
+        Result.Sysroots[Count].DownloadUrl   := Arch.DownloadUrl;
+        Inc(Count);
       end;
       SetLength(Result.Sysroots, Count);
     end;
@@ -637,81 +691,81 @@ begin
   end;
 end;
 
-function TSdkIndex.FindNewestSdk(const FpcVersion: string; Host: TPlatform): Integer;
+function TSdkIndex.FindNewestCompiler(const FpcVersion: string; Host: TPlatform): Integer;
 var
   I: Integer;
 begin
   Result := -1;
   if not Host.IsKnown then
     Exit(-1);
-  for I := 0 to High(Sdks) do
-    if SameText(Sdks[I].FpcVersion, FpcVersion) and
-       Host.MatchesTriplet(Sdks[I].HostTriplet) and
-       ((Result < 0) or (CompareStr(Sdks[I].BuiltAtUtc, Sdks[Result].BuiltAtUtc) > 0)) then
+  for I := 0 to High(Compilers) do
+    if SameText(Compilers[I].FpcVersion, FpcVersion) and
+       Host.MatchesTriplet(Compilers[I].HostTriplet) and
+       ((Result < 0) or (CompareStr(Compilers[I].BuiltAtUtc, Compilers[Result].BuiltAtUtc) > 0)) then
       Result := I;
 end;
 
-function TSdkIndex.TryFindHostSdk(const FpcVersion: string; Host: TPlatform;
-  out Entry: TRemoteSdkEntry): Boolean;
+function TSdkIndex.TryFindHostCompiler(const FpcVersion: string; Host: TPlatform;
+  out Entry: TRemoteCompilerEntry): Boolean;
 var
   Idx: Integer;
 begin
-  Entry := Default(TRemoteSdkEntry);
-  Idx := FindNewestSdk(FpcVersion, Host);
+  Entry := Default(TRemoteCompilerEntry);
+  Idx := FindNewestCompiler(FpcVersion, Host);
   Result := Idx >= 0;
   if Result then
-    Entry := Sdks[Idx];
+    Entry := Compilers[Idx];
 end;
 
-function TSdkIndex.TryFindExactHostSdk(const FpcVersion, HostOs, HostCpuArch: string;
-  out Entry: TRemoteSdkEntry): Boolean;
+function TSdkIndex.TryFindExactHostCompiler(const FpcVersion, HostOs, HostCpuArch: string;
+  out Entry: TRemoteCompilerEntry): Boolean;
 var
   I: Integer;
 begin
   Result := False;
-  Entry := Default(TRemoteSdkEntry);
-  for I := 0 to High(Sdks) do
-    if SameText(Sdks[I].FpcVersion, FpcVersion) and
-       SameText(Sdks[I].HostOs, HostOs) and
-       SameText(Sdks[I].HostCpuArch, HostCpuArch) then
+  Entry := Default(TRemoteCompilerEntry);
+  for I := 0 to High(Compilers) do
+    if SameText(Compilers[I].FpcVersion, FpcVersion) and
+       SameText(Compilers[I].HostOs, HostOs) and
+       SameText(Compilers[I].HostCpuArch, HostCpuArch) then
     begin
-      Entry := Sdks[I];
+      Entry := Compilers[I];
       Exit(True);
     end;
 end;
 
-function TSdkIndex.TryFindPinnedSdk(const Pin: TSdkPin; out Entry: TRemoteSdkEntry): Boolean;
+function TSdkIndex.TryFindPinnedCompiler(const Pin: TSdkPin; out Entry: TRemoteCompilerEntry): Boolean;
 var
   I: Integer;
 begin
-  Entry := Default(TRemoteSdkEntry);
-  for I := 0 to High(Sdks) do
-    if SameText(Sdks[I].FpcVersion, Pin.FpcVersion) and
-       SameText(Sdks[I].HostTriplet, Pin.HostTriplet) and
-       SameText(Sdks[I].GitCommit, Pin.GitCommit) then
+  Entry := Default(TRemoteCompilerEntry);
+  for I := 0 to High(Compilers) do
+    if SameText(Compilers[I].FpcVersion, Pin.FpcVersion) and
+       SameText(Compilers[I].HostTriplet, Pin.HostTriplet) and
+       SameText(Compilers[I].GitCommit, Pin.GitCommit) then
     begin
-      Entry := Sdks[I];
+      Entry := Compilers[I];
       if (Pin.Sha256 <> '') and (Entry.Sha256 <> '') and (not SameText(Pin.Sha256, Entry.Sha256)) then
         raise ENikError.CreateFmt(
           'The SDK index lists %s with SHA-256 %s, but nik.lock pins it with %s. The archive was replaced; ' +
           'check the SDK index before you update nik.lock.',
-          [Entry.SdkId, Entry.Sha256, Pin.Sha256]);
+          [Entry.Id, Entry.Sha256, Pin.Sha256]);
       Exit(True);
     end;
   Result := False;
 end;
 
-function TSdkIndex.FindSdkSha256(const SdkId, GitCommit: string): string;
+function TSdkIndex.FindCompilerSha256(const CompilerId, GitCommit: string): string;
 var
   I: Integer;
 begin
   Result := '';
-  for I := 0 to High(Sdks) do
-    if SameText(Sdks[I].SdkId, SdkId) and SameText(Sdks[I].GitCommit, GitCommit) then
-      Exit(LowerCase(Sdks[I].Sha256));
+  for I := 0 to High(Compilers) do
+    if SameText(Compilers[I].Id, CompilerId) and SameText(Compilers[I].GitCommit, GitCommit) then
+      Exit(LowerCase(Compilers[I].Sha256));
 end;
 
-function TSdkIndex.FindTargetPack(const FpcVersion: string; Target: TPlatform;
+function TSdkIndex.FindTargetUnits(const FpcVersion: string; Target: TPlatform;
   const PreferredCommit: string; ExactCommitOnly: Boolean): Integer;
 var
   I, NewestIdx: Integer;
@@ -724,13 +778,13 @@ begin
 
   if WantCommit <> '' then
   begin
-    for I := 0 to High(Targets) do
-      if SameText(Targets[I].FpcVersion, FpcVersion) and
-         Target.MatchesTriplet(Targets[I].TargetTriplet) and
-         SameText(Trim(Targets[I].GitCommit), WantCommit) then
+    for I := 0 to High(TargetUnits) do
+      if SameText(TargetUnits[I].FpcVersion, FpcVersion) and
+         Target.MatchesTriplet(TargetUnits[I].TargetTriplet) and
+         SameText(Trim(TargetUnits[I].GitCommit), WantCommit) then
       begin
         if (Result < 0) or
-           (CompareStr(Targets[I].BuiltAtUtc, Targets[Result].BuiltAtUtc) > 0) then
+           (CompareStr(TargetUnits[I].BuiltAtUtc, TargetUnits[Result].BuiltAtUtc) > 0) then
           Result := I;
       end;
     if (Result >= 0) or ExactCommitOnly then
@@ -738,12 +792,12 @@ begin
   end;
 
   NewestIdx := -1;
-  for I := 0 to High(Targets) do
-    if SameText(Targets[I].FpcVersion, FpcVersion) and
-       Target.MatchesTriplet(Targets[I].TargetTriplet) then
+  for I := 0 to High(TargetUnits) do
+    if SameText(TargetUnits[I].FpcVersion, FpcVersion) and
+       Target.MatchesTriplet(TargetUnits[I].TargetTriplet) then
     begin
       if (NewestIdx < 0) or
-         (CompareStr(Targets[I].BuiltAtUtc, Targets[NewestIdx].BuiltAtUtc) > 0) then
+         (CompareStr(TargetUnits[I].BuiltAtUtc, TargetUnits[NewestIdx].BuiltAtUtc) > 0) then
         NewestIdx := I;
     end;
   Result := NewestIdx;
@@ -768,7 +822,7 @@ begin
         Exit(I);
 end;
 
-function TSdkIndex.FindTargetSysroot(Target: TPlatform): Integer;
+function TSdkIndex.FindSysroot(Target: TPlatform): Integer;
 var
   I: Integer;
 begin

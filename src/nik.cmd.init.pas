@@ -95,7 +95,7 @@ uses
   nik.term,
   nik.cli,
   nik.sdk,
-  nik.sdk.manager,
+  nik.sdk.resolve,
   nik.manifest.io,
   nik.manifest.kind,
   nik.manifest.resolve,
@@ -898,8 +898,8 @@ begin
     Project.FpcVersion := Template.Base.Toolchain.FpcVersion
   else if not TryDetectInstalledHostVersion(Project.FpcVersion) then
     raise ENikError.CreateFmt(
-      'Cannot determine Free Pascal version for nik.yaml (no SDK installed in %s and no toolchain.fpc in %s). Run ''nik sdk install 3.2.2'' first or pass ''--fpc <version>''.',
-      [GetNikrunSdksDir, GetNikrunTemplateFile]);
+      'Cannot determine Free Pascal version for nik.yaml (no Compiler installed in %s and no toolchain.fpc in %s). Run ''nik sdk install 3.2.2'' first or pass ''--fpc <version>''.',
+      [GetNikrunCompilersDir, GetNikrunTemplateFile]);
 
   Starter := StarterFor(Project.Kind);
   PasIdent := Starter.Identifier(Project.Name);

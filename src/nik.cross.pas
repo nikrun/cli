@@ -6,8 +6,8 @@ unit nik.cross;
 interface
 
 uses
-  SysUtils, Classes, nik.types, nik.platform, nik.sdk.local, nik.target.manifest,
-  nik.crosstools.manifest, nik.sysroot.manifest;
+  SysUtils, Classes, nik.types, nik.platform, nik.sdk.component.compiler, nik.sdk.component.targetunits,
+  nik.sdk.component.crosstools, nik.sdk.component.sysroot;
 
 type
   TCrossBuildMode = (
@@ -22,8 +22,8 @@ type
   TCrossToolchainContext = record
     HasCrossTools: Boolean;
     CrossTools: TInstalledCrossTools;
-    HasTargetSysroot: Boolean;
-    TargetSysroot: TInstalledTargetSysroot;
+    HasSysroot: Boolean;
+    Sysroot: TInstalledSysroot;
     SysrootPathOverride: string;
     ClangPathOverride: string;
   end;
@@ -35,11 +35,11 @@ function ClassifyCrossBuild(Host, Target: TPlatform): TCrossBuildMode;
 function DescribeUnsupportedCrossBuild(Host, Target: TPlatform): string;
 
 { Writes a self-contained cross fpc.cfg into OutputCfgPath (inside checkout-local gen/)
-  referencing HostSdk, TargetPack, and any required CrossTools or TargetSysroot. }
-function GenerateCrossFpcCfg(const HostSdk: TInstalledSdk; const TargetPack: TInstalledTargetPack;
+  referencing Compiler, TargetUnits, and any required CrossTools or Sysroot. }
+function GenerateCrossFpcCfg(const Compiler: TInstalledCompiler; const TargetUnits: TInstalledTargetUnits;
   Target: TPlatform; const OutputCfgPath: string;
   const Toolchain: TCrossToolchainContext): string; overload;
-function GenerateCrossFpcCfg(const HostSdk: TInstalledSdk; const TargetPack: TInstalledTargetPack;
+function GenerateCrossFpcCfg(const Compiler: TInstalledCompiler; const TargetUnits: TInstalledTargetUnits;
   Target: TPlatform; const OutputCfgPath: string;
   const ClangPathOverride: string = ''): string; overload;
 
@@ -50,7 +50,7 @@ procedure RequireHostCanRun(const Host, Target: TPlatform);
 implementation
 
 uses
-  nik.paths, nik.fs, nik.host, nik.sdk.local.config, nik.fpc.catalog;
+  nik.paths, nik.fs, nik.host, nik.sdk.component.compiler.config, nik.fpc.catalog;
 
 function RequireValidTargetTriplet(const Raw: string): string;
 begin
@@ -115,14 +115,14 @@ begin
     Delete(Result, Length(Result), 1);
 end;
 
-function GenerateCrossFpcCfg(const HostSdk: TInstalledSdk; const TargetPack: TInstalledTargetPack;
+function GenerateCrossFpcCfg(const Compiler: TInstalledCompiler; const TargetUnits: TInstalledTargetUnits;
   Target: TPlatform; const OutputCfgPath: string;
   const Toolchain: TCrossToolchainContext): string;
 var
-  HostPaths: TSdkResolvedPaths;
-  TargetPaths: TTargetPackResolvedPaths;
+  HostPaths: TCompilerResolvedPaths;
+  TargetPaths: TTargetUnitsResolvedPaths;
   CrossToolsPaths: TCrossToolsResolvedPaths;
-  SysrootPaths: TTargetSysrootResolvedPaths;
+  SysrootPaths: TSysrootResolvedPaths;
   HostPlat: TPlatform;
   Mode: TCrossBuildMode;
   NormalizedHostBin, NormalizedTargetUnits: string;
@@ -130,17 +130,17 @@ var
   MinMacOs, ClangBin, ClangDir: string;
   SL: TStringList;
 begin
-  HostPlat := HostSdk.HostPlatform;
+  HostPlat := Compiler.HostPlatform;
   Mode := ClassifyCrossBuild(HostPlat, Target);
   if Mode = cbmUnsupported then
     raise ENikError.Create(DescribeUnsupportedCrossBuild(HostPlat, Target));
   if Mode = cbmNative then
     raise ENikError.CreateFmt('GenerateCrossFpcCfg called for non-cross target %s.', [Target.Triplet]);
 
-  HostPaths := HostSdk.ResolvePaths;
-  TargetPaths := ResolveTargetPackPaths(TargetPack);
+  HostPaths := Compiler.ResolvePaths;
+  TargetPaths := TargetUnits.ResolvePaths;
   if TargetPaths.UnitsDir = '' then
-    raise ENikError.CreateFmt('Target pack ''%s'' does not declare paths.units.', [TargetPack.Manifest.TargetPackId]);
+    raise ENikError.CreateFmt('Target Units ''%s'' does not declare paths.units.', [TargetUnits.Manifest.Id]);
 
   NormalizedHostBin := NormalizeForwardSlashes(HostPaths.BinDir);
   NormalizedTargetUnits := NormalizeForwardSlashes(TargetPaths.UnitsDir);
@@ -164,8 +164,8 @@ begin
     if (ClangBin = '') or (not FileExists(ClangBin)) then
       raise ENikError.CreateFmt(
         'Cross-compiling from %s to %s requires LLVM clang (clang.exe) as the ARM64 Windows assembler, ' +
-        'but neither the Host SDK (%s) nor PATH contains clang.exe. Install LLVM/clang or llvm-mingw and ensure clang.exe is on PATH.',
-        [HostPlat.Triplet, Target.Triplet, HostSdk.Manifest.SdkId]);
+        'but neither the Compiler (%s) nor PATH contains clang.exe. Install LLVM/clang or llvm-mingw and ensure clang.exe is on PATH.',
+        [HostPlat.Triplet, Target.Triplet, Compiler.Manifest.Id]);
     ClangDir := NormalizeForwardSlashes(ExtractFileDir(ClangBin));
   end
   else if Mode = cbmCrossLinuxBinutils then
@@ -174,36 +174,36 @@ begin
       raise ENikError.CreateFmt(
         'Cross-compiling from %s to %s requires Linux GNU cross-binutils. Install with: nik sdk install --tools linux',
         [HostPlat.Triplet, Target.Triplet]);
-    CrossToolsPaths := ResolveCrossToolsPaths(Toolchain.CrossTools);
+    CrossToolsPaths := Toolchain.CrossTools.ResolvePaths;
     CrossPrefix := '';
-    if (not FindCrossToolsPrefixForTarget(Toolchain.CrossTools, Target, CrossPrefix)) or
+    if (not Toolchain.CrossTools.FindPrefixForTarget(Target, CrossPrefix)) or
        (CrossToolsPaths.BinDir = '') or (not DirectoryExists(CrossToolsPaths.BinDir)) or (CrossPrefix = '') then
       raise ENikError.CreateFmt(
-        'Installed cross-tools pack ''%s'' is missing bin directory or tool prefix for %s.',
-        [Toolchain.CrossTools.Manifest.ToolsId, Target.Triplet]);
+        'Installed Cross-Tools ''%s'' is missing bin directory or tool prefix for %s.',
+        [Toolchain.CrossTools.Manifest.Id, Target.Triplet]);
     NormalizedCrossBin := TrimTrailingForwardSlash(CrossToolsPaths.BinDir);
 
     if Trim(Toolchain.SysrootPathOverride) <> '' then
     begin
       SysrootDir := Trim(Toolchain.SysrootPathOverride);
       if not DirectoryExists(SysrootDir) then
-        raise ENikError.CreateFmt('Linux target sysroot directory does not exist: %s', [SysrootDir]);
-      if Toolchain.HasTargetSysroot then
-        DynLinker := Trim(Toolchain.TargetSysroot.Manifest.Paths.DynamicLinker);
+        raise ENikError.CreateFmt('Linux Sysroot directory does not exist: %s', [SysrootDir]);
+      if Toolchain.HasSysroot then
+        DynLinker := Trim(Toolchain.Sysroot.Manifest.Paths.DynamicLinker);
     end
-    else if Toolchain.HasTargetSysroot then
+    else if Toolchain.HasSysroot then
     begin
-      SysrootPaths := ResolveTargetSysrootPaths(Toolchain.TargetSysroot);
+      SysrootPaths := Toolchain.Sysroot.ResolvePaths;
       SysrootDir := SysrootPaths.SysrootDir;
       if (SysrootDir = '') or (not DirectoryExists(SysrootDir)) then
         raise ENikError.CreateFmt(
-          'Installed target sysroot ''%s'' is missing its sysroot directory (%s).',
-          [Toolchain.TargetSysroot.Manifest.SysrootId, SysrootDir]);
+          'Installed Sysroot ''%s'' is missing its sysroot directory (%s).',
+          [Toolchain.Sysroot.Manifest.Id, SysrootDir]);
       DynLinker := Trim(SysrootPaths.DynamicLinker);
     end
     else
       raise ENikError.CreateFmt(
-        'Cross-compiling from %s to %s requires a Linux target sysroot. Install with: nik sdk install --sysroot %s (or pass --sysroot <dir>).',
+        'Cross-compiling from %s to %s requires a Linux Sysroot. Install with: nik sdk install --sysroot %s (or pass --sysroot <dir>).',
         [HostPlat.Triplet, Target.Triplet, Target.Triplet]);
 
     NormalizedSysroot := TrimTrailingForwardSlash(SysrootDir);
@@ -216,15 +216,15 @@ begin
   try
     SL.Add('# ==============================================================================');
     SL.Add('# Nikrun Portable Free Pascal Cross-Compilation Configuration (Auto-generated)');
-    SL.Add(Format('# Host SDK    : %s (FPC %s, %s)',
-      [HostSdk.Manifest.SdkId, HostSdk.Manifest.FpcVersion, HostPlat.Triplet]));
-    SL.Add(Format('# Target Pack : %s (%s)',
-      [TargetPack.Manifest.TargetPackId, Target.Triplet]));
+    SL.Add(Format('# Compiler     : %s (FPC %s, %s)',
+      [Compiler.Manifest.Id, Compiler.Manifest.FpcVersion, HostPlat.Triplet]));
+    SL.Add(Format('# Target Units : %s (%s)',
+      [TargetUnits.Manifest.Id, Target.Triplet]));
     if Mode = cbmCrossLinuxBinutils then
     begin
-      SL.Add(Format('# Cross-Tools : %s (%s)',
-        [Toolchain.CrossTools.Manifest.ToolsId, Toolchain.CrossTools.Manifest.HostTriplet]));
-      SL.Add('# Sysroot     : ' + NormalizedSysroot);
+      SL.Add(Format('# Cross-Tools  : %s (%s)',
+        [Toolchain.CrossTools.Manifest.Id, Toolchain.CrossTools.Manifest.HostTriplet]));
+      SL.Add('# Sysroot      : ' + NormalizedSysroot);
     end;
     SL.Add('# ==============================================================================');
     SL.Add('');
@@ -326,7 +326,7 @@ begin
   end;
 end;
 
-function GenerateCrossFpcCfg(const HostSdk: TInstalledSdk; const TargetPack: TInstalledTargetPack;
+function GenerateCrossFpcCfg(const Compiler: TInstalledCompiler; const TargetUnits: TInstalledTargetUnits;
   Target: TPlatform; const OutputCfgPath: string;
   const ClangPathOverride: string): string;
 var
@@ -334,7 +334,7 @@ var
 begin
   Toolchain := Default(TCrossToolchainContext);
   Toolchain.ClangPathOverride := ClangPathOverride;
-  Result := GenerateCrossFpcCfg(HostSdk, TargetPack, Target, OutputCfgPath, Toolchain);
+  Result := GenerateCrossFpcCfg(Compiler, TargetUnits, Target, OutputCfgPath, Toolchain);
 end;
 
 procedure RequireHostCanRun(const Host, Target: TPlatform);

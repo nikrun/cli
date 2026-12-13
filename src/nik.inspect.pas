@@ -161,9 +161,9 @@ implementation
 
 uses
   Classes, Contnrs, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
-  nik.types, nik.sdk, nik.sdk.local, nik.paths, nik.fs, nik.host, nik.cross, nik.manifest.types, nik.manifest.kind,
+  nik.types, nik.sdk, nik.sdk.component.compiler, nik.paths, nik.fs, nik.host, nik.cross, nik.manifest.types, nik.manifest.kind,
   nik.manifest.io, nik.manifest.resolve, nik.pkg.types, nik.pkg.lock, nik.pkg.resolve,
-  nik.project, nik.sdk.manager, nik.test.discovery, nik.lsp.check, nik.lsp.index, nik.protocol.rpc.uri,
+  nik.project, nik.sdk.resolve, nik.test.discovery, nik.lsp.check, nik.lsp.index, nik.protocol.rpc.uri,
   nik.json;
 
 function ResolveManifestSpecWithoutSdk(const ManifestPath, ProfileName: string;
@@ -643,7 +643,7 @@ begin
   end;
 end;
 
-function FindUnitInSdkFilesystem(const SdkPaths: TSdkResolvedPaths; const TargetOs, TargetCpuArch, UnitName: string;
+function FindUnitInSdkFilesystem(const SdkPaths: TCompilerResolvedPaths; const TargetOs, TargetCpuArch, UnitName: string;
   out Origin: string): string;
 var
   RtlDir, PkgDir, PkgSubDir, OsLower, CpuLower: string;
@@ -790,16 +790,16 @@ begin
   end;
 end;
 
-function SelectStandaloneSdk(out Sdk: TInstalledSdk): Boolean;
+function SelectStandaloneSdk(out Sdk: TInstalledCompiler): Boolean;
 var
-  Sdks: TInstalledSdkArray;
+  Sdks: TInstalledCompilerArray;
   HostOs, HostCpuArch: string;
   I: Integer;
 begin
-  Sdk := Default(TInstalledSdk);
+  Sdk := Default(TInstalledCompiler);
   Result := False;
   try
-    Sdks := ListInstalledSdks;
+    Sdks := ListInstalledCompilers;
   except
     Exit(False);
   end;
@@ -822,13 +822,13 @@ begin
 end;
 
 function TryResolveInstalledSdkOffline(const ProjectDir: string;
-  const Resolved: TResolvedManifest; out Sdk: TInstalledSdk): Boolean;
+  const Resolved: TResolvedManifest; out Sdk: TInstalledCompiler): Boolean;
 var
   Pins: TSdkPinArray;
   EffFpcSpec: string;
   DummyAutoInstalled: Boolean;
 begin
-  Sdk := Default(TInstalledSdk);
+  Sdk := Default(TInstalledCompiler);
   Result := False;
   try
     Pins := LoadLockFile(ProjectDir).Toolchain;
@@ -861,7 +861,7 @@ type
     Profile: string;
     SearchBaseDir: string;
     SdkInstallPath: string;
-    SdkPaths: TSdkResolvedPaths;
+    SdkPaths: TCompilerResolvedPaths;
     TargetOs: string;
     TargetCpuArch: string;
     WorkspaceReady: Boolean;
@@ -879,7 +879,7 @@ var
   ForTest: Boolean;
   PkgOpts: TPackageResolveOptions;
   TestRoots: TStringArray;
-  StandaloneSdk: TInstalledSdk;
+  StandaloneSdk: TInstalledCompiler;
   I: Integer;
 begin
   Env := Default(TInspectWorkspaceEnv);
@@ -1987,11 +1987,11 @@ begin
 end;
 
 function TryFindBuildSdk(const FpcVersion, TargetSpec: string; const Pins: TSdkPinArray;
-  out Sdk: TInstalledSdk): Boolean;
+  out Sdk: TInstalledCompiler): Boolean;
 var
   AutoInstalled: Boolean;
 begin
-  Sdk := Default(TInstalledSdk);
+  Sdk := Default(TInstalledCompiler);
   try
     Sdk := ResolveProjectSdk(FpcVersion, TargetSpec, False, True, True, False, Pins, AutoInstalled);
     Result := True;
@@ -2006,7 +2006,7 @@ var
   Parsed: TParsedManifest;
   Resolved: TResolvedManifest;
   Target: TPlatform;
-  Sdk: TInstalledSdk;
+  Sdk: TInstalledCompiler;
 begin
   Result := Default(TManifestFacts);
   Parsed := LoadManifestFile(FindManifestFile(ManifestOverride));
@@ -2020,7 +2020,7 @@ begin
      TryFindBuildSdk(Result.FpcVersion, Resolved.TargetSpec, LoadPins(Parsed.ProjectDir), Sdk) then
   begin
     Result.SdkInstalled := True;
-    Result.SdkId := Sdk.Manifest.SdkId;
+    Result.SdkId := Sdk.Manifest.Id;
   end;
   Result.Target := ResolvePlatformTriplet(Resolved.TargetSpec);
   Resolved := ResolveManifestConfig(Parsed, ProfileName, Result.Target, False, False, False);

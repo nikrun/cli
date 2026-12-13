@@ -4,7 +4,7 @@ interface
 
 uses
   SysUtils, Classes, fpjson,
-  nik.types, nik.paths, nik.fs, nik.process.nik, nik.cache, nik.sdk.remote, nik.sdk.manager,
+  nik.types, nik.paths, nik.fs, nik.process.nik, nik.cache, nik.sdk.remote,
   nik.lsp.index, nik.lsp.check, nik.lsp.manifest, nik.lsp.inlay,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
   nik.protocol.rpc.transport, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server;
@@ -1416,8 +1416,8 @@ begin
   begin
     if WarnMsg <> '' then
       SendLogMessage(lmtWarning, WarnMsg);
-    SendLogMessage(lmtInfo, Format('nik lsp ready (SDK: %s, profile: %s, root: %s)',
-      [FWorkspace.HostSdk.Manifest.SdkId, FWorkspace.ProfileName, FWorkspace.ProjectDir]));
+    SendLogMessage(lmtInfo, Format('nik lsp ready (Compiler: %s, profile: %s, root: %s)',
+      [FWorkspace.HostSdk.Manifest.Id, FWorkspace.ProfileName, FWorkspace.ProjectDir]));
   end
   else
   begin

@@ -505,12 +505,12 @@ begin
   // --json-stream the steps of the install reach the IDE as events, as with nik sdk install --json-stream.
   Build := JoinPath(FDir, 'build');
   WriteFakeSdkBuild(Build, 'remote-322', '3.2.2', 'abcdef12', '2026-12-01T00:00:00Z');
-  Sdk := JoinPath(JoinPath(Build, 'sdks'), 'remote-322');
+  Sdk := JoinPath(JoinPath(JoinPath(Build, 'sdk'), 'compilers'), 'remote-322');
   ZipPath := JoinPath(FDir, 'remote-322.zip');
   Zip := TZipper.Create;
   try
     Zip.FileName := ZipPath;
-    Zip.Entries.AddFileEntry(JoinPath(Sdk, 'sdk-manifest.json'), 'remote-322/sdk-manifest.json');
+    Zip.Entries.AddFileEntry(JoinPath(Sdk, 'component.json'), 'remote-322/component.json');
     {$IFDEF WINDOWS}
     Zip.Entries.AddFileEntry(JoinPath(Sdk, 'bin/ppcfake.exe'), 'remote-322/bin/ppcfake.exe');
     {$ELSE}
@@ -526,7 +526,7 @@ begin
   SetNikrunHomeOverride(JoinPath(FDir, 'home'));
   SetHttpClient(Client);
   try
-    Client.AddBody(TSdkIndex.EffectiveUrl(''), '{"schemaVersion":1,"sdks":[{"id":"remote-322",' +
+    Client.AddBody(TSdkIndex.EffectiveUrl(''), '{"schemaVersion":1,"compilers":[{"id":"remote-322",' +
       '"fpc":{"version":"3.2.2"},"git":{"commit":"abcdef12"},"builtAtUtc":"2026-12-01T00:00:00Z",' +
       '"host":{"os":"' + GetHostOs + '","cpu":"' + GetHostCpu + '","triplet":"' + GetHostTriplet + '"},' +
       '"fileName":"remote-322.zip","sizeBytes":' + IntToStr(GetFileSizeSafe(ZipPath)) + ',' +

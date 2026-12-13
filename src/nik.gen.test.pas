@@ -3,7 +3,7 @@ unit nik.gen.test;
 interface
 
 uses
-  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.platform, nik.sdk.local, nik.manifest.types, nik.gen;
+  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.platform, nik.sdk.component.compiler, nik.manifest.types, nik.gen;
 
 type
   TGenTests = class(TTestCase)
@@ -11,7 +11,7 @@ type
     FRoot: string;
     FProjectDir: string;
     FGenDir: string;
-    FSdk: TInstalledSdk;
+    FSdk: TInstalledCompiler;
     function NewManifest: TResolvedManifest;
     function FpcresStubPath: string;
     procedure WriteProjectFile(const ARelPath, AContent: string);
@@ -98,9 +98,9 @@ begin
   GStubCalls := 0;
   GStubInputs := nil;
 
-  FSdk := Default(TInstalledSdk);
+  FSdk := Default(TInstalledCompiler);
   FSdk.InstallPath := FRoot + PathDelim + 'sdk';
-  FSdk.Manifest.SdkId := 'test-sdk';
+  FSdk.Manifest.Id := 'test-sdk';
   FSdk.Manifest.FpcVersion := '3.3.1';
   FSdk.Manifest.HostOs := 'win64';
   FSdk.Manifest.HostCpuArch := 'x86_64';

@@ -245,7 +245,7 @@ if (-not $ManifestOnly) {
     }
 
     $SdkCommit = ''
-    $SdkManifestPath = Join-Path ([string]$Report.toolchain.installPath) 'sdk-manifest.json'
+    $SdkManifestPath = Join-Path ([string]$Report.toolchain.installPath) 'component.json'
     if (Test-Path $SdkManifestPath) {
         $sdkManifest = Get-Content $SdkManifestPath -Raw | ConvertFrom-Json
         if ($null -ne $sdkManifest.PSObject.Properties['git'] -and
@@ -335,7 +335,7 @@ if (-not $ManifestOnly) {
             "| **Target** | ``$($Toolchain.TargetTriplet)`` |"
             "| **Archive** | ``$ZipName`` |"
             "| **SHA-256** | ``$ZipSha256`` |"
-            "| **Compiler SDK** | $sdkDisplay |"
+            "| **Compiler** | $sdkDisplay |"
             ""
         ) -join "`n"
         [System.IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, $summaryMd, [System.Text.UTF8Encoding]::new($false))

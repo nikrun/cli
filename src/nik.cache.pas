@@ -45,7 +45,7 @@ type
     DryRun: Boolean;
     { Reference timestamp; 0 uses Now. }
     NowTime: TDateTime;
-    { Optional SDK list override for deterministic tests without reading ~/.nikrun/sdks. }
+    { Optional compiler list override for deterministic tests without reading ~/.nikrun/sdk/compilers. }
     HasInstalledSdksOverride: Boolean;
     InstalledSdkIds: TStringArray;
   end;
@@ -106,7 +106,7 @@ function MaybeAutoPruneProjectCache(const ProjectDir: string; NowTime: TDateTime
 implementation
 
 uses
-  nik.types, nik.sdk.local, nik.paths, nik.log, nik.sdk.manager, nik.compiler.types;
+  nik.types, nik.sdk.component.compiler, nik.paths, nik.log, nik.sdk.resolve, nik.compiler.types;
 
 function SanitizeCacheKey(const Raw: string): string;
 var
@@ -444,7 +444,7 @@ function CleanProjectCache(const ProjectDir: string; const Options: TCacheCleanO
 var
   EffNow, LastUsed: TDateTime;
   InstalledIds: TStringArray;
-  InstalledSdks: TInstalledSdkArray;
+  InstalledCompilers: TInstalledCompilerArray;
   TopDirs, ProfileDirs, SlotDirs, LockFiles, UnusedLocks: TStringArray;
   I, J, K, SdkSkipped: Integer;
   SdkName, SdkDir, ProfName, ProfDir, SlotName, SlotDir, LockPath, LockBase: string;
@@ -476,10 +476,10 @@ begin
     else
     begin
       try
-        InstalledSdks := ListInstalledSdks;
-        SetLength(InstalledIds, Length(InstalledSdks));
-        for I := 0 to High(InstalledSdks) do
-          InstalledIds[I] := InstalledSdks[I].Manifest.SdkId;
+        InstalledCompilers := ListInstalledCompilers;
+        SetLength(InstalledIds, Length(InstalledCompilers));
+        for I := 0 to High(InstalledCompilers) do
+          InstalledIds[I] := InstalledCompilers[I].Manifest.Id;
       except
         InstalledIds := nil;
       end;

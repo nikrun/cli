@@ -24,7 +24,7 @@ implementation
 
 uses
   nik.types, nik.host, nik.platform, nik.paths, nik.fs, nik.archive,
-  nik.sdk, nik.sdk.remote, nik.sdk.local, nik.sdk.manager, nik.pkg.types, nik.pkg.lock, nik.fetch.cache, nik.manifest.types,
+  nik.sdk, nik.sdk.remote, nik.sdk.component.compiler, nik.sdk.resolve, nik.pkg.types, nik.pkg.lock, nik.fetch.cache, nik.manifest.types,
   nik.manifest.schema, nik.manifest.kind;
 
 type
@@ -83,9 +83,9 @@ type
   TSdkVersionCandidate = record
     Version: string;
     HasInstalled: Boolean;
-    Installed: TInstalledSdk;
+    Installed: TInstalledCompiler;
     HasRemote: Boolean;
-    Remote: TRemoteSdkEntry;
+    Remote: TRemoteCompilerEntry;
     UpdateAvailable: Boolean;
   end;
   TSdkVersionCandidateArray = array of TSdkVersionCandidate;
@@ -941,19 +941,19 @@ function CollectSdkVersionCandidates: TSdkVersionCandidateArray;
 const
   FALLBACK_VERSIONS: array[0..2] of string = ('3.3.1', '3.2.4', '3.2.2');
 var
-  InstalledList: TInstalledSdkArray;
+  InstalledList: TInstalledCompilerArray;
   RemoteIdx: TSdkIndex;
   HasRemote, DummyNeedsRefresh, UpdAvail: Boolean;
   I, J, Idx: Integer;
-  MatchedInst: TInstalledSdk;
+  MatchedInst: TInstalledCompiler;
   Tmp: TSdkVersionCandidate;
 begin
   Result := nil;
 
-  InstalledList := ListInstalledSdks;
+  InstalledList := ListInstalledCompilers;
   HasRemote := TSdkIndex.TryLoadCached(RemoteIdx, DummyNeedsRefresh);
 
-  // 1. Installed SDKs matching host platform
+  // 1. Installed Compilers matching host platform
   for I := 0 to High(InstalledList) do
   begin
     if not IsExactFpcVersion(InstalledList[I].Manifest.FpcVersion) then
@@ -973,26 +973,26 @@ begin
     end;
   end;
 
-  // 2. Remote/cached index SDKs matching host platform
+  // 2. Remote/cached index Compilers matching host platform
   if HasRemote then
   begin
-    for I := 0 to High(RemoteIdx.Sdks) do
+    for I := 0 to High(RemoteIdx.Compilers) do
     begin
-      if not IsExactFpcVersion(RemoteIdx.Sdks[I].FpcVersion) then
+      if not IsExactFpcVersion(RemoteIdx.Compilers[I].FpcVersion) then
         Continue;
       if not MatchesHostPlatform(
-           RemoteIdx.Sdks[I].HostOs,
-           RemoteIdx.Sdks[I].HostCpuArch) then
+           RemoteIdx.Compilers[I].HostOs,
+           RemoteIdx.Compilers[I].HostCpuArch) then
         Continue;
 
-      Idx := FindOrAddSdkVersionCandidate(Result, RemoteIdx.Sdks[I].FpcVersion);
+      Idx := FindOrAddSdkVersionCandidate(Result, RemoteIdx.Compilers[I].FpcVersion);
       if (not Result[Idx].HasRemote) or
-         (SameText(RemoteIdx.Sdks[I].HostCpuArch, GetHostCpu) and
+         (SameText(RemoteIdx.Compilers[I].HostCpuArch, GetHostCpu) and
           (not SameText(Result[Idx].Remote.HostCpuArch, GetHostCpu))) then
       begin
         Result[Idx].HasRemote := True;
-        Result[Idx].Remote := RemoteIdx.Sdks[I];
-        if MatchRemoteSdkInstallState(InstalledList, RemoteIdx.Sdks[I], MatchedInst, UpdAvail) then
+        Result[Idx].Remote := RemoteIdx.Compilers[I];
+        if MatchRemoteCompilerInstallState(InstalledList, RemoteIdx.Compilers[I], MatchedInst, UpdAvail) then
           Result[Idx].UpdateAvailable := UpdAvail;
       end;
     end;
@@ -1031,38 +1031,38 @@ begin
     Result := ACommit;
 end;
 
-function FormatSdkCandidateHoverSection(const ACand: TSdkVersionCandidate): string;
+function FormatSdkCandidateHoverSection(const Cand: TSdkVersionCandidate): string;
 var
   SizeStr, CommitStr: string;
 begin
-  if ACand.HasInstalled then
+  if Cand.HasInstalled then
   begin
     Result :=
-      '**SDK Status:** Installed locally (`' + ACand.Installed.Manifest.HostTriplet + '`)' + #10 +
-      '- **SDK ID:** `' + ACand.Installed.Manifest.SdkId + '`';
-    if ACand.Installed.Manifest.GitCommit <> '' then
-      Result := Result + #10 + '- **Compiler commit:** `' + ShortCommitStr(ACand.Installed.Manifest.GitCommit) + '`';
-    Result := Result + #10 + '- **Path:** `' + NormalizeForwardSlashes(ACand.Installed.InstallPath) + '`';
-    if ACand.UpdateAvailable and ACand.HasRemote then
-      Result := Result + #10 + '- **Update available:** `' + ACand.Remote.SdkId + '` (run `nik sdk update ' + ACand.Version + '`)';
+      '**Compiler Status:** Installed locally (`' + Cand.Installed.Manifest.HostTriplet + '`)' + #10 +
+      '- **Compiler ID:** `' + Cand.Installed.Manifest.Id + '`';
+    if Cand.Installed.Manifest.GitCommit <> '' then
+      Result := Result + #10 + '- **Compiler commit:** `' + ShortCommitStr(Cand.Installed.Manifest.GitCommit) + '`';
+    Result := Result + #10 + '- **Path:** `' + NormalizeForwardSlashes(Cand.Installed.InstallPath) + '`';
+    if Cand.UpdateAvailable and Cand.HasRemote then
+      Result := Result + #10 + '- **Update available:** `' + Cand.Remote.Id + '` (run `nik sdk update ' + Cand.Version + '`)';
   end
-  else if ACand.HasRemote then
+  else if Cand.HasRemote then
   begin
-    SizeStr := FormatSizeMb(ACand.Remote.SizeBytes);
-    CommitStr := ShortCommitStr(ACand.Remote.GitCommit);
+    SizeStr := FormatSizeMb(Cand.Remote.SizeBytes);
+    CommitStr := ShortCommitStr(Cand.Remote.GitCommit);
     Result :=
-      '**SDK Status:** Available online (`' + ACand.Remote.HostTriplet + '`, not yet installed locally)' + #10 +
-      '- **Remote SDK:** `' + ACand.Remote.SdkId + '`';
+      '**Compiler Status:** Available online (`' + Cand.Remote.HostTriplet + '`, not yet installed locally)' + #10 +
+      '- **Remote Compiler:** `' + Cand.Remote.Id + '`';
     if CommitStr <> '' then
       Result := Result + ' (`' + CommitStr + '`)';
     if SizeStr <> '' then
       Result := Result + ' — ' + SizeStr;
-    Result := Result + #10 + '- **Provisioning:** Installed automatically on `nik build`, or via `nik sdk install ' + ACand.Version + '`.';
+    Result := Result + #10 + '- **Provisioning:** Installed automatically on `nik build`, or via `nik sdk install ' + Cand.Version + '`.';
   end
   else
     Result :=
-      '**SDK Status:** Not installed locally (`~/.nikrun/sdks/`).' + #10 +
-      '- Run `nik sdk install ' + ACand.Version + '` or `nik build` to download and verify this SDK.';
+      '**Compiler Status:** Not installed locally (`~/.nikrun/sdk/compilers/`).' + #10 +
+      '- Run `nik sdk install ' + Cand.Version + '` or `nik build` to download and verify this Compiler.';
 end;
 
 function DescribeSdkVersionForHover(ADoc: TLspDocument; const AVersion: string): string;

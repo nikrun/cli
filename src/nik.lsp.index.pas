@@ -210,7 +210,7 @@ uses
   PascalParserTool, PascalReaderTool, FindDeclarationTool, IdentCompletionTool,
   DefineTemplates, BasicCodeTools, LinkScanner, SourceChanger, ExprEval, SourceLog,
   CTUnitGraph, KeywordFuncLists,
-  nik.types, nik.platform, nik.paths, nik.fs, nik.cache, nik.sdk.local, nik.sdk.manager, nik.fpc.catalog,
+  nik.types, nik.platform, nik.paths, nik.fs, nik.cache, nik.sdk.component.compiler, nik.sdk.resolve, nik.fpc.catalog,
   nik.lsp.directives, nik.lsp.codetools;
 
 const
@@ -2419,9 +2419,9 @@ procedure TNikSymbolIndex.ConfigureWorkspace(const AContext: TNikWorkspaceContex
   AIndexWorkspaceFiles: Boolean);
 var
   Opts: TCodeToolsOptions;
-  InstalledSdks: TInstalledSdkArray;
-  FallbackSdk: TInstalledSdk;
-  FallbackPaths: TSdkResolvedPaths;
+  InstalledCompilers: TInstalledCompilerArray;
+  FallbackCompiler: TInstalledCompiler;
+  FallbackPaths: TCompilerResolvedPaths;
   HasSdk: Boolean;
   CompilerBin, FpcSrcRoot, TargetOs, TargetCpuArch, ProjDir, CacheDir: string;
   ConfigXmlPath, TestUnitPath, FpcOpts: string;
@@ -2497,17 +2497,17 @@ begin
     end;
 
     try
-      InstalledSdks := ListInstalledSdks;
-      for I := High(InstalledSdks) downto 0 do
+      InstalledCompilers := ListInstalledCompilers;
+      for I := High(InstalledCompilers) downto 0 do
       begin
-        FallbackSdk := InstalledSdks[I];
-        FallbackPaths := FallbackSdk.ResolvePaths;
+        FallbackCompiler := InstalledCompilers[I];
+        FallbackPaths := FallbackCompiler.ResolvePaths;
         if (FallbackPaths.PpcBinary <> '') and FileExists(FallbackPaths.PpcBinary) then
         begin
           CompilerBin := FallbackPaths.PpcBinary;
           FpcSrcRoot := FallbackPaths.SourceRoot;
-          TargetOs   := FallbackSdk.Manifest.HostOs;
-          TargetCpuArch  := FallbackSdk.Manifest.HostCpuArch;
+          TargetOs   := FallbackCompiler.Manifest.HostOs;
+          TargetCpuArch  := FallbackCompiler.Manifest.HostCpuArch;
           HasSdk     := True;
           Break;
         end;

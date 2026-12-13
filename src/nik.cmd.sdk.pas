@@ -1,12 +1,14 @@
 unit nik.cmd.sdk;
 
-{ 'nik sdk': discover, install, inspect and remove Free Pascal SDKs. }
+{ 'nik sdk': discover, install, inspect and remove Free Pascal SDK components. }
 
 interface
 
 uses
-  Pascaline.Cli.Command, nik.types, nik.sdk, nik.sdk.remote, nik.sdk.local, nik.target.manifest, nik.target.manager,
-  nik.crosstools.manifest, nik.crosstools.manager, nik.sysroot.manifest, nik.sysroot.manager, nik.cmd;
+  Pascaline.Cli.Command, nik.types, nik.sdk, nik.sdk.component, nik.sdk.remote,
+  nik.sdk.component.compiler, nik.sdk.component.targetunits,
+  nik.sdk.component.crosstools, nik.sdk.component.sysroot,
+  nik.sdk.resolve, nik.cmd;
 
 type
   TSdkUpdateCommits = array of string;
@@ -22,7 +24,7 @@ type
     function StreamReporterClass: TReporterClass; override;
   end;
 
-  { 'nik sdk list': the installed SDKs, or the remote ones with --remote. }
+  { 'nik sdk list': the installed SDK components, or the remote ones with --remote. }
   TSdkListCommand = class(TSdkSubcommand)
   private
     procedure ListInstalled(Context: TCommandContext);
@@ -33,7 +35,7 @@ type
     constructor Create;
   end;
 
-  { 'nik sdk install': downloads, verifies and installs an SDK. }
+  { 'nik sdk install': downloads, verifies and installs SDK components. }
   TSdkInstallCommand = class(TSdkSubcommand)
   protected
     function Execute(Context: TCommandContext): Integer; override;
@@ -41,7 +43,7 @@ type
     constructor Create;
   end;
 
-  { 'nik sdk update': installs the latest remote build of installed SDKs. }
+  { 'nik sdk update': installs the latest remote build of installed Compilers. }
   TSdkUpdateCommand = class(TSdkSubcommand)
   protected
     function Execute(Context: TCommandContext): Integer; override;
@@ -49,7 +51,7 @@ type
     constructor Create;
   end;
 
-  { 'nik sdk uninstall': removes the SDK a version resolves to. }
+  { 'nik sdk uninstall': removes a locally installed SDK component. }
   TSdkUninstallCommand = class(TSdkSubcommand)
   protected
     function Execute(Context: TCommandContext): Integer; override;
@@ -57,7 +59,7 @@ type
     constructor Create;
   end;
 
-  { 'nik sdk info': details and verified paths of an installed SDK. }
+  { 'nik sdk info': details and verified paths of an installed Compiler. }
   TSdkInfoCommand = class(TSdkSubcommand)
   protected
     function Execute(Context: TCommandContext): Integer; override;
@@ -71,11 +73,11 @@ type
     constructor Create;
   end;
 
-{ For each installed SDK the commit (or, without one, the sdkId) of the newest build of the same FPC
-  version and target in Index when that is a different build, or '' otherwise: the 'update available'
+{ For each installed Compiler the commit (or, without one, the id) of the newest build of the same FPC
+  version and host in Index when that is a different build, or '' otherwise: the 'update available'
   column of `nik sdk list`. }
-function DetectSdkUpdates(const Sdks: TInstalledSdkArray; const Index: TSdkIndex): TSdkUpdateCommits;
-{ Path followed by [OK] or [MISSING], as `nik sdk info` lists the SDK files. }
+function DetectCompilerUpdates(const Compilers: TInstalledCompilerArray; const Index: TSdkIndex): TSdkUpdateCommits;
+{ Path followed by [OK] or [MISSING], as `nik sdk info` lists the Compiler files. }
 function FormatPathStatus(const Path: string; IsDir: Boolean): string;
 
 implementation
@@ -83,106 +85,106 @@ implementation
 uses
   SysUtils, Classes, fpjson, Pascaline.Core.Style, Pascaline.Core.Render, Pascaline.Style.Theme,
   Pascaline.Style.Table, Pascaline.Style.Layout, nik.paths, nik.fs, nik.term, nik.log, nik.cli,
-  nik.stream, nik.host, nik.platform, nik.cross, nik.sdk.manager, nik.json;
+  nik.stream, nik.host, nik.platform, nik.cross, nik.json;
 
 type
   TInt64Array = array of Int64;
 
   TSdkInstallResult = record
-    Sdks: TInstalledSdkArray;
-    Targets: TInstalledTargetPackArray;
+    Compilers: TInstalledCompilerArray;
+    TargetUnits: TInstalledTargetUnitsArray;
     CrossTools: TInstalledCrossToolsArray;
-    Sysroots: TInstalledTargetSysrootArray;
+    Sysroots: TInstalledSysrootArray;
   end;
 
   { What the 'nik sdk' subcommands report. }
   TSdkReporter = class(TReporter)
   public
-    procedure InstalledListed(const Sdks: TInstalledSdkArray; const Sizes: TInt64Array; TotalSize: Int64;
-      const Updates: TSdkUpdateCommits; const Targets: TInstalledTargetPackArray;
+    procedure InstalledListed(const Compilers: TInstalledCompilerArray; const Sizes: TInt64Array; TotalSize: Int64;
+      const Updates: TSdkUpdateCommits; const TargetUnits: TInstalledTargetUnitsArray;
       const TargetSizes: TInt64Array; const Tools: TInstalledCrossToolsArray;
-      const ToolSizes: TInt64Array; const Sysroots: TInstalledTargetSysrootArray;
+      const ToolSizes: TInt64Array; const Sysroots: TInstalledSysrootArray;
       const SysrootSizes: TInt64Array); virtual; abstract;
-    procedure RemoteListed(const Index: TSdkIndex; const Sdks: TRemoteSdkArray;
-      const Installed: TInstalledSdkArray; const Targets: TRemoteTargetPackArray;
-      const InstalledTargets: TInstalledTargetPackArray; const Tools: TRemoteCrossToolsArray;
-      const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteTargetSysrootArray;
-      const InstalledSysroots: TInstalledTargetSysrootArray); virtual; abstract;
+    procedure RemoteListed(const Index: TSdkIndex; const Compilers: TRemoteCompilerArray;
+      const Installed: TInstalledCompilerArray; const TargetUnits: TRemoteTargetUnitsArray;
+      const InstalledTargetUnits: TInstalledTargetUnitsArray; const Tools: TRemoteCrossToolsArray;
+      const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteSysrootArray;
+      const InstalledSysroots: TInstalledSysrootArray); virtual; abstract;
     procedure SdkInstalled(const Res: TSdkInstallResult); virtual; abstract;
     procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); virtual; abstract;
-    procedure Uninstalled(const Res: TSdkUninstallResult); virtual; abstract;
-    procedure TargetPackUninstalled(const Res: TTargetPackUninstallResult); virtual; abstract;
+    procedure CompilerUninstalled(const Res: TCompilerUninstallResult); virtual; abstract;
+    procedure TargetUnitsUninstalled(const Res: TTargetUnitsUninstallResult); virtual; abstract;
     procedure CrossToolsUninstalled(const Res: TCrossToolsUninstallResult); virtual; abstract;
-    procedure TargetSysrootUninstalled(const Res: TTargetSysrootUninstallResult); virtual; abstract;
-    procedure Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkResolvedPaths); virtual; abstract;
+    procedure SysrootUninstalled(const Res: TSysrootUninstallResult); virtual; abstract;
+    procedure Described(const Compiler: TInstalledCompiler; SizeBytes: Int64; const Paths: TCompilerResolvedPaths); virtual; abstract;
   end;
 
   TSdkTextReporter = class(TSdkReporter)
   public
-    procedure InstalledListed(const Sdks: TInstalledSdkArray; const Sizes: TInt64Array; TotalSize: Int64;
-      const Updates: TSdkUpdateCommits; const Targets: TInstalledTargetPackArray;
+    procedure InstalledListed(const Compilers: TInstalledCompilerArray; const Sizes: TInt64Array; TotalSize: Int64;
+      const Updates: TSdkUpdateCommits; const TargetUnits: TInstalledTargetUnitsArray;
       const TargetSizes: TInt64Array; const Tools: TInstalledCrossToolsArray;
-      const ToolSizes: TInt64Array; const Sysroots: TInstalledTargetSysrootArray;
+      const ToolSizes: TInt64Array; const Sysroots: TInstalledSysrootArray;
       const SysrootSizes: TInt64Array); override;
-    procedure RemoteListed(const Index: TSdkIndex; const Sdks: TRemoteSdkArray;
-      const Installed: TInstalledSdkArray; const Targets: TRemoteTargetPackArray;
-      const InstalledTargets: TInstalledTargetPackArray; const Tools: TRemoteCrossToolsArray;
-      const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteTargetSysrootArray;
-      const InstalledSysroots: TInstalledTargetSysrootArray); override;
+    procedure RemoteListed(const Index: TSdkIndex; const Compilers: TRemoteCompilerArray;
+      const Installed: TInstalledCompilerArray; const TargetUnits: TRemoteTargetUnitsArray;
+      const InstalledTargetUnits: TInstalledTargetUnitsArray; const Tools: TRemoteCrossToolsArray;
+      const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteSysrootArray;
+      const InstalledSysroots: TInstalledSysrootArray); override;
     procedure SdkInstalled(const Res: TSdkInstallResult); override;
     procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
-    procedure Uninstalled(const Res: TSdkUninstallResult); override;
-    procedure TargetPackUninstalled(const Res: TTargetPackUninstallResult); override;
+    procedure CompilerUninstalled(const Res: TCompilerUninstallResult); override;
+    procedure TargetUnitsUninstalled(const Res: TTargetUnitsUninstallResult); override;
     procedure CrossToolsUninstalled(const Res: TCrossToolsUninstallResult); override;
-    procedure TargetSysrootUninstalled(const Res: TTargetSysrootUninstallResult); override;
-    procedure Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkResolvedPaths); override;
+    procedure SysrootUninstalled(const Res: TSysrootUninstallResult); override;
+    procedure Described(const Compiler: TInstalledCompiler; SizeBytes: Int64; const Paths: TCompilerResolvedPaths); override;
   end;
 
   TSdkJsonReporter = class(TSdkReporter)
   public
     function IsJson: Boolean; override;
-    procedure InstalledListed(const Sdks: TInstalledSdkArray; const Sizes: TInt64Array; TotalSize: Int64;
-      const Updates: TSdkUpdateCommits; const Targets: TInstalledTargetPackArray;
+    procedure InstalledListed(const Compilers: TInstalledCompilerArray; const Sizes: TInt64Array; TotalSize: Int64;
+      const Updates: TSdkUpdateCommits; const TargetUnits: TInstalledTargetUnitsArray;
       const TargetSizes: TInt64Array; const Tools: TInstalledCrossToolsArray;
-      const ToolSizes: TInt64Array; const Sysroots: TInstalledTargetSysrootArray;
+      const ToolSizes: TInt64Array; const Sysroots: TInstalledSysrootArray;
       const SysrootSizes: TInt64Array); override;
-    procedure RemoteListed(const Index: TSdkIndex; const Sdks: TRemoteSdkArray;
-      const Installed: TInstalledSdkArray; const Targets: TRemoteTargetPackArray;
-      const InstalledTargets: TInstalledTargetPackArray; const Tools: TRemoteCrossToolsArray;
-      const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteTargetSysrootArray;
-      const InstalledSysroots: TInstalledTargetSysrootArray); override;
+    procedure RemoteListed(const Index: TSdkIndex; const Compilers: TRemoteCompilerArray;
+      const Installed: TInstalledCompilerArray; const TargetUnits: TRemoteTargetUnitsArray;
+      const InstalledTargetUnits: TInstalledTargetUnitsArray; const Tools: TRemoteCrossToolsArray;
+      const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteSysrootArray;
+      const InstalledSysroots: TInstalledSysrootArray); override;
     procedure SdkInstalled(const Res: TSdkInstallResult); override;
     procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
-    procedure Uninstalled(const Res: TSdkUninstallResult); override;
-    procedure TargetPackUninstalled(const Res: TTargetPackUninstallResult); override;
+    procedure CompilerUninstalled(const Res: TCompilerUninstallResult); override;
+    procedure TargetUnitsUninstalled(const Res: TTargetUnitsUninstallResult); override;
     procedure CrossToolsUninstalled(const Res: TCrossToolsUninstallResult); override;
-    procedure TargetSysrootUninstalled(const Res: TTargetSysrootUninstallResult); override;
-    procedure Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkResolvedPaths); override;
+    procedure SysrootUninstalled(const Res: TSysrootUninstallResult); override;
+    procedure Described(const Compiler: TInstalledCompiler; SizeBytes: Int64; const Paths: TCompilerResolvedPaths); override;
   end;
 
   TSdkStreamReporter = class(TSdkReporter)
   public
     function IsJsonStream: Boolean; override;
-    procedure InstalledListed(const Sdks: TInstalledSdkArray; const Sizes: TInt64Array; TotalSize: Int64;
-      const Updates: TSdkUpdateCommits; const Targets: TInstalledTargetPackArray;
+    procedure InstalledListed(const Compilers: TInstalledCompilerArray; const Sizes: TInt64Array; TotalSize: Int64;
+      const Updates: TSdkUpdateCommits; const TargetUnits: TInstalledTargetUnitsArray;
       const TargetSizes: TInt64Array; const Tools: TInstalledCrossToolsArray;
-      const ToolSizes: TInt64Array; const Sysroots: TInstalledTargetSysrootArray;
+      const ToolSizes: TInt64Array; const Sysroots: TInstalledSysrootArray;
       const SysrootSizes: TInt64Array); override;
-    procedure RemoteListed(const Index: TSdkIndex; const Sdks: TRemoteSdkArray;
-      const Installed: TInstalledSdkArray; const Targets: TRemoteTargetPackArray;
-      const InstalledTargets: TInstalledTargetPackArray; const Tools: TRemoteCrossToolsArray;
-      const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteTargetSysrootArray;
-      const InstalledSysroots: TInstalledTargetSysrootArray); override;
+    procedure RemoteListed(const Index: TSdkIndex; const Compilers: TRemoteCompilerArray;
+      const Installed: TInstalledCompilerArray; const TargetUnits: TRemoteTargetUnitsArray;
+      const InstalledTargetUnits: TInstalledTargetUnitsArray; const Tools: TRemoteCrossToolsArray;
+      const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteSysrootArray;
+      const InstalledSysroots: TInstalledSysrootArray); override;
     procedure SdkInstalled(const Res: TSdkInstallResult); override;
     procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
-    procedure Uninstalled(const Res: TSdkUninstallResult); override;
-    procedure TargetPackUninstalled(const Res: TTargetPackUninstallResult); override;
+    procedure CompilerUninstalled(const Res: TCompilerUninstallResult); override;
+    procedure TargetUnitsUninstalled(const Res: TTargetUnitsUninstallResult); override;
     procedure CrossToolsUninstalled(const Res: TCrossToolsUninstallResult); override;
-    procedure TargetSysrootUninstalled(const Res: TTargetSysrootUninstallResult); override;
-    procedure Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkResolvedPaths); override;
+    procedure SysrootUninstalled(const Res: TSysrootUninstallResult); override;
+    procedure Described(const Compiler: TInstalledCompiler; SizeBytes: Int64; const Paths: TCompilerResolvedPaths); override;
   end;
 
-{ The index `nik sdk list` compares the installed SDKs with. It does not go to the network on its own:
+{ The index `nik sdk list` compares installed Compilers with. It does not go to the network on its own:
   an --index-url is read as given, otherwise the local index file or the copy cached by the last remote
   lookup (`nik sdk list --remote`, `install`, `update`) is used. False when there is none. }
 function TryLoadIndexForUpdateCheck(const IndexUrl: string; out Index: TSdkIndex): Boolean;
@@ -200,29 +202,28 @@ begin
   end;
 end;
 
-function DetectSdkUpdates(const Sdks: TInstalledSdkArray; const Index: TSdkIndex): TSdkUpdateCommits;
+function DetectCompilerUpdates(const Compilers: TInstalledCompilerArray; const Index: TSdkIndex): TSdkUpdateCommits;
 var
-  Single: TInstalledSdkArray;
-  Matched: TInstalledSdk;
+  Single: TInstalledCompilerArray;
+  Matched: TInstalledCompiler;
   I, Newest: Integer;
   UpdAvail: Boolean;
 begin
   Result := nil;
-  SetLength(Result, Length(Sdks));
+  SetLength(Result, Length(Compilers));
   Single := nil;
   SetLength(Single, 1);
-  for I := 0 to High(Sdks) do
+  for I := 0 to High(Compilers) do
   begin
-    // Only the newest build counts, the one `nik sdk update` installs: an older build is no update.
-    Newest := Index.FindNewestSdk(Sdks[I].Manifest.FpcVersion, Sdks[I].HostPlatform);
+    Newest := Index.FindNewestCompiler(Compilers[I].Manifest.FpcVersion, Compilers[I].HostPlatform);
     if Newest < 0 then
       Continue;
-    Single[0] := Sdks[I];
-    if MatchRemoteSdkInstallState(Single, Index.Sdks[Newest], Matched, UpdAvail) and UpdAvail then
+    Single[0] := Compilers[I];
+    if MatchRemoteCompilerInstallState(Single, Index.Compilers[Newest], Matched, UpdAvail) and UpdAvail then
     begin
-      Result[I] := Index.Sdks[Newest].GitCommit;
+      Result[I] := Index.Compilers[Newest].GitCommit;
       if Result[I] = '' then
-        Result[I] := Index.Sdks[Newest].SdkId;
+        Result[I] := Index.Compilers[Newest].Id;
     end;
   end;
 end;
@@ -256,14 +257,14 @@ begin
   Result.Add('triplet', Triplet);
 end;
 
-function SdkCrossCpus(const Sdk: TInstalledSdk): TStringArray;
+function CompilerCrossCpus(const Compiler: TInstalledCompiler): TStringArray;
 var
   I: Integer;
 begin
   Result := nil;
-  SetLength(Result, Length(Sdk.Manifest.Paths.CrossCompilers));
-  for I := 0 to High(Sdk.Manifest.Paths.CrossCompilers) do
-    Result[I] := Sdk.Manifest.Paths.CrossCompilers[I].TargetCpuArch;
+  SetLength(Result, Length(Compiler.Manifest.Paths.CrossCompilers));
+  for I := 0 to High(Compiler.Manifest.Paths.CrossCompilers) do
+    Result[I] := Compiler.Manifest.Paths.CrossCompilers[I].TargetCpuArch;
 end;
 
 function GitJson(const Ref, Commit: string; IncludeRef: Boolean = True): TJSONObject;
@@ -274,43 +275,44 @@ begin
   Result.Add('commit', StringOrNull(Trim(Commit)));
 end;
 
-function SdkJson(const Sdk: TInstalledSdk): TJSONObject;
+function CompilerJson(const Compiler: TInstalledCompiler): TJSONObject;
 begin
   Result := TJSONObject.Create;
-  Result.Add('id', Sdk.Manifest.SdkId);
-  Result.Add('fpc', FpcJson(Sdk.Manifest.FpcVersion));
-  Result.Add('git', GitJson('', Sdk.Manifest.GitCommit, False));
-  Result.Add('host', HostOrTargetJson(Sdk.Manifest.HostOs, Sdk.Manifest.HostCpuArch, Sdk.Manifest.HostTriplet));
-  Result.Add('crossCpus', StringArrayToJson(SdkCrossCpus(Sdk)));
-  Result.Add('installPath', Sdk.InstallPath);
+  Result.Add('id', Compiler.Manifest.Id);
+  Result.Add('fpc', FpcJson(Compiler.Manifest.FpcVersion));
+  Result.Add('git', GitJson('', Compiler.Manifest.GitCommit, False));
+  Result.Add('host', HostOrTargetJson(Compiler.Manifest.HostOs, Compiler.Manifest.HostCpuArch, Compiler.Manifest.HostTriplet));
+  Result.Add('crossCpus', StringArrayToJson(CompilerCrossCpus(Compiler)));
+  Result.Add('installPath', Compiler.InstallPath);
 end;
 
-function TargetPackJson(const Pack: TInstalledTargetPack): TJSONObject;
+function TargetUnitsJson(const Units: TInstalledTargetUnits): TJSONObject;
 begin
   Result := TJSONObject.Create;
-  Result.Add('id', Pack.Manifest.TargetPackId);
-  Result.Add('fpc', FpcJson(Pack.Manifest.FpcVersion));
-  Result.Add('git', GitJson('', Pack.Manifest.GitCommit, False));
-  Result.Add('target', HostOrTargetJson(Pack.Manifest.TargetOs, Pack.Manifest.TargetCpuArch, Pack.Manifest.TargetTriplet));
-  Result.Add('installPath', Pack.InstallPath);
+  Result.Add('id', Units.Manifest.Id);
+  Result.Add('fpc', FpcJson(Units.Manifest.FpcVersion));
+  Result.Add('git', GitJson('', Units.Manifest.GitCommit, False));
+  Result.Add('target', HostOrTargetJson(Units.Manifest.TargetOs, Units.Manifest.TargetCpuArch, Units.Manifest.TargetTriplet));
+  Result.Add('installPath', Units.InstallPath);
 end;
 
 function CrossToolsJson(const Tools: TInstalledCrossTools): TJSONObject;
 begin
   Result := TJSONObject.Create;
-  Result.Add('id', Tools.Manifest.ToolsId);
+  Result.Add('id', Tools.Manifest.Id);
   Result.Add('version', Tools.Manifest.Version);
   Result.Add('host', HostOrTargetJson(Tools.Manifest.HostOs, Tools.Manifest.HostCpuArch, Tools.Manifest.HostTriplet));
   Result.Add('targetOs', Tools.Manifest.TargetOs);
+  // Note: 'targets' inside a Cross-Tools entry lists supported target triplets (not a collection key).
   Result.Add('targets', StringArrayToJson(Tools.Manifest.Targets));
   Result.Add('builtAtUtc', Tools.Manifest.BuiltAtUtc);
   Result.Add('installPath', Tools.InstallPath);
 end;
 
-function TargetSysrootJson(const Sysroot: TInstalledTargetSysroot): TJSONObject;
+function SysrootJson(const Sysroot: TInstalledSysroot): TJSONObject;
 begin
   Result := TJSONObject.Create;
-  Result.Add('id', Sysroot.Manifest.SysrootId);
+  Result.Add('id', Sysroot.Manifest.Id);
   Result.Add('baseline', Sysroot.Manifest.Baseline);
   Result.Add('distro', Sysroot.Manifest.Distro);
   Result.Add('target', HostOrTargetJson(Sysroot.Manifest.TargetOs, Sysroot.Manifest.TargetCpuArch, Sysroot.Manifest.TargetTriplet));
@@ -321,26 +323,26 @@ end;
 
 { TSdkTextReporter }
 
-procedure TSdkTextReporter.InstalledListed(const Sdks: TInstalledSdkArray; const Sizes: TInt64Array;
-  TotalSize: Int64; const Updates: TSdkUpdateCommits; const Targets: TInstalledTargetPackArray;
+procedure TSdkTextReporter.InstalledListed(const Compilers: TInstalledCompilerArray; const Sizes: TInt64Array;
+  TotalSize: Int64; const Updates: TSdkUpdateCommits; const TargetUnits: TInstalledTargetUnitsArray;
   const TargetSizes: TInt64Array; const Tools: TInstalledCrossToolsArray; const ToolSizes: TInt64Array;
-  const Sysroots: TInstalledTargetSysrootArray; const SysrootSizes: TInt64Array);
+  const Sysroots: TInstalledSysrootArray; const SysrootSizes: TInt64Array);
 var
   Table: ITable;
-  UpdLabel, SdkLabel, ExtraSummary: string;
+  UpdLabel, CompilerLabel, ExtraSummary: string;
   I: Integer;
   AnyUpdate: Boolean;
 begin
-  if (Length(Sdks) = 0) and (Length(Targets) = 0) and (Length(Tools) = 0) and (Length(Sysroots) = 0) then
+  if (Length(Compilers) = 0) and (Length(TargetUnits) = 0) and (Length(Tools) = 0) and (Length(Sysroots) = 0) then
   begin
-    WriteInfo('No Free Pascal SDKs installed in ' + GetNikrunSdksDir);
-    WriteLn('    Run ' + StyleStrong('nik sdk install 3.2.2') + ' to install FPC 3.2.2, or ' +
-            StyleStrong('nik sdk list --remote') + ' to browse all versions.');
+    WriteInfo('No SDK components installed in ' + GetNikrunSdkDir);
+    WriteLn('    Run ' + StyleStrong('nik sdk install 3.2.2') + ' to install Free Pascal 3.2.2, or ' +
+            StyleStrong('nik sdk list --remote') + ' to browse available components.');
     Exit;
   end;
 
   AnyUpdate := False;
-  if Length(Sdks) > 0 then
+  if Length(Compilers) > 0 then
   begin
     Table := NewTable;
     Table.AddColumn('VERSION', caLeft);
@@ -355,7 +357,7 @@ begin
     Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trWarning));
     Table.SetColumnStyle(5, ThemeStyle(CurrentTheme, trMuted));
 
-    for I := 0 to High(Sdks) do
+    for I := 0 to High(Compilers) do
     begin
       if Updates[I] <> '' then
       begin
@@ -364,18 +366,18 @@ begin
       end
       else
         UpdLabel := '';
-      Table.AddRow([Sdks[I].Manifest.FpcVersion, Sdks[I].Manifest.HostTriplet,
-        ShortCommitOrUnknown(Sdks[I].Manifest.GitCommit), UpdLabel, FormatByteSize(Sizes[I]),
-        Sdks[I].InstallPath]);
+      Table.AddRow([Compilers[I].Manifest.FpcVersion, Compilers[I].Manifest.HostTriplet,
+        ShortCommitOrUnknown(Compilers[I].Manifest.GitCommit), UpdLabel, FormatByteSize(Sizes[I]),
+        Compilers[I].InstallPath]);
     end;
     Context.WriteLine(RenderOut(Table));
   end;
 
-  if Length(Targets) > 0 then
+  if Length(TargetUnits) > 0 then
   begin
-    if Length(Sdks) > 0 then
+    if Length(Compilers) > 0 then
       Context.WriteLine('');
-    WriteInfo('Installed Target Units Packs:');
+    WriteInfo('Installed Target Units:');
     Table := NewTable;
     Table.AddColumn('VERSION', caLeft);
     Table.AddColumn('TARGET', caLeft);
@@ -386,16 +388,16 @@ begin
     Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
     Table.SetColumnStyle(2, ThemeStyle(CurrentTheme, trMuted));
     Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trMuted));
-    for I := 0 to High(Targets) do
-      Table.AddRow([Targets[I].Manifest.FpcVersion, Targets[I].Manifest.TargetTriplet,
-        ShortCommitOrUnknown(Targets[I].Manifest.GitCommit), FormatByteSize(TargetSizes[I]),
-        Targets[I].InstallPath]);
+    for I := 0 to High(TargetUnits) do
+      Table.AddRow([TargetUnits[I].Manifest.FpcVersion, TargetUnits[I].Manifest.TargetTriplet,
+        ShortCommitOrUnknown(TargetUnits[I].Manifest.GitCommit), FormatByteSize(TargetSizes[I]),
+        TargetUnits[I].InstallPath]);
     Context.WriteLine(RenderOut(Table));
   end;
 
   if Length(Tools) > 0 then
   begin
-    if (Length(Sdks) > 0) or (Length(Targets) > 0) then
+    if (Length(Compilers) > 0) or (Length(TargetUnits) > 0) then
       Context.WriteLine('');
     WriteInfo('Installed Cross-Tools:');
     Table := NewTable;
@@ -417,9 +419,9 @@ begin
 
   if Length(Sysroots) > 0 then
   begin
-    if (Length(Sdks) > 0) or (Length(Targets) > 0) or (Length(Tools) > 0) then
+    if (Length(Compilers) > 0) or (Length(TargetUnits) > 0) or (Length(Tools) > 0) then
       Context.WriteLine('');
-    WriteInfo('Installed Target Sysroots:');
+    WriteInfo('Installed Sysroots:');
     Table := NewTable;
     Table.AddColumn('TARGET', caLeft);
     Table.AddColumn('DISTRO', caLeft);
@@ -442,51 +444,47 @@ begin
     WriteInfo('Updates available. Run ' + StyleStrong('nik sdk update') + ' to install them.');
   end;
 
-  if Length(Sdks) = 1 then
-    SdkLabel := 'SDK'
+  if Length(Compilers) = 1 then
+    CompilerLabel := 'Compiler'
   else
-    SdkLabel := 'SDKs';
+    CompilerLabel := 'Compilers';
   ExtraSummary := '';
-  if Length(Targets) = 1 then
-    ExtraSummary := ExtraSummary + ', 1 target pack'
-  else if Length(Targets) > 1 then
-    ExtraSummary := ExtraSummary + Format(', %d target packs', [Length(Targets)]);
-  if Length(Tools) = 1 then
-    ExtraSummary := ExtraSummary + ', 1 cross-tools pack'
-  else if Length(Tools) > 1 then
-    ExtraSummary := ExtraSummary + Format(', %d cross-tools packs', [Length(Tools)]);
+  if Length(TargetUnits) > 0 then
+    ExtraSummary := ExtraSummary + Format(', %d Target Units', [Length(TargetUnits)]);
+  if Length(Tools) > 0 then
+    ExtraSummary := ExtraSummary + Format(', %d Cross-Tools', [Length(Tools)]);
   if Length(Sysroots) = 1 then
-    ExtraSummary := ExtraSummary + ', 1 sysroot'
+    ExtraSummary := ExtraSummary + ', 1 Sysroot'
   else if Length(Sysroots) > 1 then
-    ExtraSummary := ExtraSummary + Format(', %d sysroots', [Length(Sysroots)]);
+    ExtraSummary := ExtraSummary + Format(', %d Sysroots', [Length(Sysroots)]);
 
   Context.WriteLine('');
   WriteLn(StyleMuted(Format('%d %s%s installed (%s total)',
-    [Length(Sdks), SdkLabel, ExtraSummary, FormatByteSize(TotalSize)])));
+    [Length(Compilers), CompilerLabel, ExtraSummary, FormatByteSize(TotalSize)])));
 end;
 
-procedure TSdkTextReporter.RemoteListed(const Index: TSdkIndex; const Sdks: TRemoteSdkArray;
-  const Installed: TInstalledSdkArray; const Targets: TRemoteTargetPackArray;
-  const InstalledTargets: TInstalledTargetPackArray; const Tools: TRemoteCrossToolsArray;
-  const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteTargetSysrootArray;
-  const InstalledSysroots: TInstalledTargetSysrootArray);
+procedure TSdkTextReporter.RemoteListed(const Index: TSdkIndex; const Compilers: TRemoteCompilerArray;
+  const Installed: TInstalledCompilerArray; const TargetUnits: TRemoteTargetUnitsArray;
+  const InstalledTargetUnits: TInstalledTargetUnitsArray; const Tools: TRemoteCrossToolsArray;
+  const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteSysrootArray;
+  const InstalledSysroots: TInstalledSysrootArray);
 var
-  MatchedSdk: TInstalledSdk;
-  MatchedTarget: TInstalledTargetPack;
+  MatchedCompiler: TInstalledCompiler;
+  MatchedTargetUnits: TInstalledTargetUnits;
   MatchedTools: TInstalledCrossTools;
-  MatchedSysroot: TInstalledTargetSysroot;
+  MatchedSysroot: TInstalledSysroot;
   I: Integer;
   HasInst, UpdateAvail: Boolean;
   InstLabel, UpdLabel: string;
   Table: ITable;
 begin
-  if (Length(Sdks) = 0) and (Length(Targets) = 0) and (Length(Tools) = 0) and (Length(Sysroots) = 0) then
+  if (Length(Compilers) = 0) and (Length(TargetUnits) = 0) and (Length(Tools) = 0) and (Length(Sysroots) = 0) then
   begin
-    WriteInfo('No remote SDKs, target packs, cross-tools, or sysroots matched the specified filters.');
+    WriteInfo('No remote SDK components matched the specified filters.');
     Exit;
   end;
 
-  if Length(Sdks) > 0 then
+  if Length(Compilers) > 0 then
   begin
     Table := NewTable;
     Table.AddColumn('VERSION', caLeft);
@@ -501,29 +499,29 @@ begin
     Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trSuccess));
     Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trWarning));
 
-    for I := 0 to High(Sdks) do
+    for I := 0 to High(Compilers) do
     begin
-      HasInst := MatchRemoteSdkInstallState(Installed, Sdks[I], MatchedSdk, UpdateAvail);
+      HasInst := MatchRemoteCompilerInstallState(Installed, Compilers[I], MatchedCompiler, UpdateAvail);
       InstLabel := '';
       UpdLabel := '';
       if HasInst then
       begin
-        InstLabel := ShortCommitOrUnknown(MatchedSdk.Manifest.GitCommit);
+        InstLabel := ShortCommitOrUnknown(MatchedCompiler.Manifest.GitCommit);
         if UpdateAvail then
-          UpdLabel := '-> ' + ShortCommitOrUnknown(Sdks[I].GitCommit);
+          UpdLabel := '-> ' + ShortCommitOrUnknown(Compilers[I].GitCommit);
       end;
-      Table.AddRow([Sdks[I].FpcVersion, Sdks[I].HostTriplet,
-        ShortCommitOrUnknown(Sdks[I].GitCommit), InstLabel, UpdLabel,
-        FormatByteSize(Sdks[I].SizeBytes)]);
+      Table.AddRow([Compilers[I].FpcVersion, Compilers[I].HostTriplet,
+        ShortCommitOrUnknown(Compilers[I].GitCommit), InstLabel, UpdLabel,
+        FormatByteSize(Compilers[I].SizeBytes)]);
     end;
     Context.WriteLine(RenderOut(Table));
   end;
 
-  if Length(Targets) > 0 then
+  if Length(TargetUnits) > 0 then
   begin
-    if Length(Sdks) > 0 then
+    if Length(Compilers) > 0 then
       Context.WriteLine('');
-    WriteInfo('Remote Target Units Packs (for cross-compilation):');
+    WriteInfo('Remote Target Units (for cross-compilation):');
     Table := NewTable;
     Table.AddColumn('VERSION', caLeft);
     Table.AddColumn('TARGET', caLeft);
@@ -535,24 +533,24 @@ begin
     Table.SetColumnStyle(2, ThemeStyle(CurrentTheme, trMuted));
     Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trSuccess));
 
-    for I := 0 to High(Targets) do
+    for I := 0 to High(TargetUnits) do
     begin
       InstLabel := '';
-      if TryFindInstalledTargetPack(InstalledTargets, Targets[I].FpcVersion,
-           TPlatform.Parse(Targets[I].TargetTriplet), Targets[I].GitCommit, MatchedTarget) then
-        InstLabel := ShortCommitOrUnknown(MatchedTarget.Manifest.GitCommit);
-      Table.AddRow([Targets[I].FpcVersion, Targets[I].TargetTriplet,
-        ShortCommitOrUnknown(Targets[I].GitCommit), InstLabel,
-        FormatByteSize(Targets[I].SizeBytes)]);
+      if TryFindInstalledTargetUnits(InstalledTargetUnits, TargetUnits[I].FpcVersion,
+           TPlatform.Parse(TargetUnits[I].TargetTriplet), TargetUnits[I].GitCommit, MatchedTargetUnits) then
+        InstLabel := ShortCommitOrUnknown(MatchedTargetUnits.Manifest.GitCommit);
+      Table.AddRow([TargetUnits[I].FpcVersion, TargetUnits[I].TargetTriplet,
+        ShortCommitOrUnknown(TargetUnits[I].GitCommit), InstLabel,
+        FormatByteSize(TargetUnits[I].SizeBytes)]);
     end;
     Context.WriteLine(RenderOut(Table));
   end;
 
   if Length(Tools) > 0 then
   begin
-    if (Length(Sdks) > 0) or (Length(Targets) > 0) then
+    if (Length(Compilers) > 0) or (Length(TargetUnits) > 0) then
       Context.WriteLine('');
-    WriteInfo('Remote Cross-Tools Packs (GNU cross-binutils):');
+    WriteInfo('Remote Cross-Tools (GNU cross-binutils):');
     Table := NewTable;
     Table.AddColumn('TARGET OS', caLeft);
     Table.AddColumn('HOST', caLeft);
@@ -577,9 +575,9 @@ begin
 
   if Length(Sysroots) > 0 then
   begin
-    if (Length(Sdks) > 0) or (Length(Targets) > 0) or (Length(Tools) > 0) then
+    if (Length(Compilers) > 0) or (Length(TargetUnits) > 0) or (Length(Tools) > 0) then
       Context.WriteLine('');
-    WriteInfo('Remote Target Sysroots (for Linux cross-linking):');
+    WriteInfo('Remote Sysroots (for Linux cross-linking):');
     Table := NewTable;
     Table.AddColumn('TARGET', caLeft);
     Table.AddColumn('DISTRO', caLeft);
@@ -593,7 +591,7 @@ begin
     for I := 0 to High(Sysroots) do
     begin
       InstLabel := '';
-      if TryFindInstalledTargetSysroot(InstalledSysroots, TPlatform.Parse(Sysroots[I].TargetTriplet), MatchedSysroot) then
+      if TryFindInstalledSysroot(InstalledSysroots, TPlatform.Parse(Sysroots[I].TargetTriplet), MatchedSysroot) then
         InstLabel := MatchedSysroot.Manifest.Baseline;
       Table.AddRow([Sysroots[I].TargetTriplet, Sysroots[I].Distro,
         Sysroots[I].Baseline, InstLabel, FormatByteSize(Sysroots[I].SizeBytes)]);
@@ -609,67 +607,68 @@ end;
 
 procedure TSdkTextReporter.Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer);
 begin
-  // Every SDK reported its own progress while it was updated.
+  // Every Compiler reported its own progress while it was updated.
   if Length(Items) > 0 then
     Exit;
-  if Length(ListInstalledSdks) = 0 then
+  if Length(ListInstalledCompilers) = 0 then
   begin
-    WriteInfo('No Free Pascal SDKs installed in ' + GetNikrunSdksDir);
-    Context.WriteLine('    Run ' + StyleStrong('nik sdk install 3.2.2') + ' to install an SDK first.');
+    WriteInfo('No Compilers installed in ' + GetNikrunCompilersDir);
+    Context.WriteLine('    Run ' + StyleStrong('nik sdk install 3.2.2') + ' to install a Compiler first.');
   end
   else
-    WriteInfo('No installed Free Pascal SDKs matched the specified filters.');
+    WriteInfo('No installed Compilers matched the specified filters.');
 end;
 
-procedure TSdkTextReporter.Uninstalled(const Res: TSdkUninstallResult);
+procedure TSdkTextReporter.CompilerUninstalled(const Res: TCompilerUninstallResult);
 var
   I: Integer;
 begin
-  WriteSuccess(Format('Removed SDK ''%s'' (%s)', [Res.Removed.Manifest.SdkId, Res.Removed.InstallPath]));
+  WriteSuccess(Format('Removed Compiler ''%s'' (%s)', [Res.Removed.Manifest.Id, Res.Removed.InstallPath]));
   for I := 0 to High(Res.Remaining) do
-    WriteInfo(Format('FPC %s (%s) stays installed as ''%s''. Run %s again to remove it too.',
+    WriteInfo(Format('Compiler %s (%s) stays installed as ''%s''. Run %s again to remove it too.',
       [Res.Remaining[I].Manifest.FpcVersion, Res.Remaining[I].Manifest.HostTriplet,
-       Res.Remaining[I].Manifest.SdkId,
+       Res.Remaining[I].Manifest.Id,
        StyleStrong('nik sdk uninstall ' + Res.Remaining[I].Manifest.FpcVersion)]));
 end;
 
-procedure TSdkTextReporter.TargetPackUninstalled(const Res: TTargetPackUninstallResult);
+procedure TSdkTextReporter.TargetUnitsUninstalled(const Res: TTargetUnitsUninstallResult);
 var
   I: Integer;
 begin
-  WriteSuccess(Format('Removed Target Pack ''%s'' (%s)',
-    [Res.Removed.Manifest.TargetPackId, Res.Removed.InstallPath]));
+  WriteSuccess(Format('Removed Target Units ''%s'' (%s)',
+    [Res.Removed.Manifest.Id, Res.Removed.InstallPath]));
   for I := 0 to High(Res.Remaining) do
-    WriteInfo(Format('Target Pack %s (%s) stays installed as ''%s''.',
+    WriteInfo(Format('Target Units %s (%s) stays installed as ''%s''.',
       [Res.Remaining[I].Manifest.FpcVersion, Res.Remaining[I].Manifest.TargetTriplet,
-       Res.Remaining[I].Manifest.TargetPackId]));
+       Res.Remaining[I].Manifest.Id]));
 end;
 
 procedure TSdkTextReporter.CrossToolsUninstalled(const Res: TCrossToolsUninstallResult);
 var
   I: Integer;
 begin
-  WriteSuccess(Format('Removed Cross-Tools Pack ''%s'' (%s)',
-    [Res.Removed.Manifest.ToolsId, Res.Removed.InstallPath]));
+  WriteSuccess(Format('Removed Cross-Tools ''%s'' (%s)',
+    [Res.Removed.Manifest.Id, Res.Removed.InstallPath]));
   for I := 0 to High(Res.Remaining) do
     WriteInfo(Format('Cross-Tools %s (%s) stays installed as ''%s''.',
       [Res.Remaining[I].Manifest.TargetOs, Res.Remaining[I].Manifest.HostTriplet,
-       Res.Remaining[I].Manifest.ToolsId]));
+       Res.Remaining[I].Manifest.Id]));
 end;
 
-procedure TSdkTextReporter.TargetSysrootUninstalled(const Res: TTargetSysrootUninstallResult);
+procedure TSdkTextReporter.SysrootUninstalled(const Res: TSysrootUninstallResult);
 var
   I: Integer;
 begin
-  WriteSuccess(Format('Removed Target Sysroot ''%s'' (%s)',
-    [Res.Removed.Manifest.SysrootId, Res.Removed.InstallPath]));
+  WriteSuccess(Format('Removed Sysroot ''%s'' (%s)',
+    [Res.Removed.Manifest.Id, Res.Removed.InstallPath]));
   for I := 0 to High(Res.Remaining) do
-    WriteInfo(Format('Target Sysroot %s (%s) stays installed as ''%s''.',
+    WriteInfo(Format('Sysroot %s (%s) stays installed as ''%s''.',
       [Res.Remaining[I].Manifest.TargetTriplet, Res.Remaining[I].Manifest.Baseline,
-       Res.Remaining[I].Manifest.SysrootId]));
+       Res.Remaining[I].Manifest.Id]));
 end;
 
-procedure TSdkTextReporter.Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkResolvedPaths);
+procedure TSdkTextReporter.Described(const Compiler: TInstalledCompiler; SizeBytes: Int64;
+  const Paths: TCompilerResolvedPaths);
 var
   Details: ITable;
   Stack: IStack;
@@ -680,16 +679,16 @@ begin
   Details.AddColumn('', caLeft);
   Details.SetShowHeader(False);
   Details.SetColumnStyle(0, ThemeStyle(CurrentTheme, trMuted));
-  Details.AddRow(['FPC version', Sdk.Manifest.FpcVersion]);
-  Details.AddRow(['Host', Sdk.Manifest.HostTriplet]);
-  if Sdk.Manifest.GitRef <> '' then
-    Details.AddRow(['Git reference', Sdk.Manifest.GitRef]);
-  if Sdk.Manifest.GitCommit <> '' then
-    Details.AddRow(['Git commit', Sdk.Manifest.GitCommit]);
-  if Sdk.Manifest.BuiltAtUtc <> '' then
-    Details.AddRow(['Built at (UTC)', Sdk.Manifest.BuiltAtUtc]);
+  Details.AddRow(['FPC version', Compiler.Manifest.FpcVersion]);
+  Details.AddRow(['Host', Compiler.Manifest.HostTriplet]);
+  if Compiler.Manifest.GitRef <> '' then
+    Details.AddRow(['Git reference', Compiler.Manifest.GitRef]);
+  if Compiler.Manifest.GitCommit <> '' then
+    Details.AddRow(['Git commit', Compiler.Manifest.GitCommit]);
+  if Compiler.Manifest.BuiltAtUtc <> '' then
+    Details.AddRow(['Built at (UTC)', Compiler.Manifest.BuiltAtUtc]);
   Details.AddRow(['Install size', FormatByteSize(SizeBytes)]);
-  Details.AddRow(['Install path', FormatPathStatus(Sdk.InstallPath, True)]);
+  Details.AddRow(['Install path', FormatPathStatus(Compiler.InstallPath, True)]);
   Details.AddRow(['Compiler binary', FormatPathStatus(Paths.FpcBinary, False)]);
   Details.AddRow(['Compiler backend', FormatPathStatus(Paths.PpcBinary, False)]);
   for I := 0 to High(Paths.CrossCompilers) do
@@ -701,7 +700,7 @@ begin
   Details.AddRow(['Package sources', FormatPathStatus(Paths.PackagesSourceDir, True)]);
 
   Stack := NewStack(1);
-  Stack.Add(NewStyledText(Sdk.Manifest.SdkId, ThemeStyle(CurrentTheme, trHeading)));
+  Stack.Add(NewStyledText(Compiler.Manifest.Id, ThemeStyle(CurrentTheme, trHeading)));
   Stack.Add(Details);
   Context.WriteLine(RenderOut(Stack));
 end;
@@ -713,70 +712,71 @@ begin
   Result := True;
 end;
 
-procedure TSdkJsonReporter.InstalledListed(const Sdks: TInstalledSdkArray; const Sizes: TInt64Array;
-  TotalSize: Int64; const Updates: TSdkUpdateCommits; const Targets: TInstalledTargetPackArray;
+procedure TSdkJsonReporter.InstalledListed(const Compilers: TInstalledCompilerArray; const Sizes: TInt64Array;
+  TotalSize: Int64; const Updates: TSdkUpdateCommits; const TargetUnits: TInstalledTargetUnitsArray;
   const TargetSizes: TInt64Array; const Tools: TInstalledCrossToolsArray; const ToolSizes: TInt64Array;
-  const Sysroots: TInstalledTargetSysrootArray; const SysrootSizes: TInt64Array);
+  const Sysroots: TInstalledSysrootArray; const SysrootSizes: TInt64Array);
 var
   Root, ItemObj: TJSONObject;
-  Arr, TargetsArr, ToolsArr, SysrootsArr: TJSONArray;
+  CompilersArr, TargetUnitsArr, ToolsArr, SysrootsArr: TJSONArray;
   I: Integer;
 begin
   Root := TJSONObject.Create;
-  Arr := TJSONArray.Create;
-  TargetsArr := TJSONArray.Create;
-  ToolsArr := TJSONArray.Create;
-  SysrootsArr := TJSONArray.Create;
   try
     Root.Add('success', True);
     Root.Add('nikrunHome', GetNikrunHomeDir);
     Root.Add('totalSizeBytes', TotalSize);
-    for I := 0 to High(Sdks) do
+
+    CompilersArr := TJSONArray.Create;
+    Root.Add('compilers', CompilersArr);
+    for I := 0 to High(Compilers) do
     begin
       ItemObj := TJSONObject.Create;
-      ItemObj.Add('id', Sdks[I].Manifest.SdkId);
-      ItemObj.Add('fpc', FpcJson(Sdks[I].Manifest.FpcVersion));
-      ItemObj.Add('git', GitJson(Sdks[I].Manifest.GitRef, Sdks[I].Manifest.GitCommit));
-      ItemObj.Add('host', HostOrTargetJson(Sdks[I].Manifest.HostOs, Sdks[I].Manifest.HostCpuArch, Sdks[I].Manifest.HostTriplet));
-      ItemObj.Add('crossCpus', StringArrayToJson(SdkCrossCpus(Sdks[I])));
-      ItemObj.Add('builtAtUtc', Sdks[I].Manifest.BuiltAtUtc);
-      ItemObj.Add('installPath', Sdks[I].InstallPath);
+      CompilersArr.Add(ItemObj);
+      ItemObj.Add('id', Compilers[I].Manifest.Id);
+      ItemObj.Add('fpc', FpcJson(Compilers[I].Manifest.FpcVersion));
+      ItemObj.Add('git', GitJson(Compilers[I].Manifest.GitRef, Compilers[I].Manifest.GitCommit));
+      ItemObj.Add('host', HostOrTargetJson(Compilers[I].Manifest.HostOs, Compilers[I].Manifest.HostCpuArch, Compilers[I].Manifest.HostTriplet));
+      ItemObj.Add('crossCpus', StringArrayToJson(CompilerCrossCpus(Compilers[I])));
+      ItemObj.Add('builtAtUtc', Compilers[I].Manifest.BuiltAtUtc);
+      ItemObj.Add('installPath', Compilers[I].InstallPath);
       ItemObj.Add('sizeBytes', Sizes[I]);
       ItemObj.Add('updateAvailable', Updates[I] <> '');
       ItemObj.Add('latestCommit', StringOrNull(Updates[I]));
-      Arr.Add(ItemObj);
     end;
-    Root.Add('sdks', Arr);
 
-    for I := 0 to High(Targets) do
+    TargetUnitsArr := TJSONArray.Create;
+    Root.Add('targetUnits', TargetUnitsArr);
+    for I := 0 to High(TargetUnits) do
     begin
       ItemObj := TJSONObject.Create;
-      ItemObj.Add('id', Targets[I].Manifest.TargetPackId);
-      ItemObj.Add('fpc', FpcJson(Targets[I].Manifest.FpcVersion));
-      ItemObj.Add('git', GitJson(Targets[I].Manifest.GitRef, Targets[I].Manifest.GitCommit));
-      ItemObj.Add('target', HostOrTargetJson(Targets[I].Manifest.TargetOs, Targets[I].Manifest.TargetCpuArch, Targets[I].Manifest.TargetTriplet));
-      ItemObj.Add('builtAtUtc', Targets[I].Manifest.BuiltAtUtc);
-      ItemObj.Add('installPath', Targets[I].InstallPath);
+      TargetUnitsArr.Add(ItemObj);
+      ItemObj.Add('id', TargetUnits[I].Manifest.Id);
+      ItemObj.Add('fpc', FpcJson(TargetUnits[I].Manifest.FpcVersion));
+      ItemObj.Add('git', GitJson(TargetUnits[I].Manifest.GitRef, TargetUnits[I].Manifest.GitCommit));
+      ItemObj.Add('target', HostOrTargetJson(TargetUnits[I].Manifest.TargetOs, TargetUnits[I].Manifest.TargetCpuArch, TargetUnits[I].Manifest.TargetTriplet));
+      ItemObj.Add('builtAtUtc', TargetUnits[I].Manifest.BuiltAtUtc);
+      ItemObj.Add('installPath', TargetUnits[I].InstallPath);
       ItemObj.Add('sizeBytes', TargetSizes[I]);
-      TargetsArr.Add(ItemObj);
     end;
-    Root.Add('targets', TargetsArr);
 
+    ToolsArr := TJSONArray.Create;
+    Root.Add('crossTools', ToolsArr);
     for I := 0 to High(Tools) do
     begin
       ItemObj := CrossToolsJson(Tools[I]);
-      ItemObj.Add('sizeBytes', ToolSizes[I]);
       ToolsArr.Add(ItemObj);
+      ItemObj.Add('sizeBytes', ToolSizes[I]);
     end;
-    Root.Add('crossTools', ToolsArr);
 
+    SysrootsArr := TJSONArray.Create;
+    Root.Add('sysroots', SysrootsArr);
     for I := 0 to High(Sysroots) do
     begin
-      ItemObj := TargetSysrootJson(Sysroots[I]);
-      ItemObj.Add('sizeBytes', SysrootSizes[I]);
+      ItemObj := SysrootJson(Sysroots[I]);
       SysrootsArr.Add(ItemObj);
+      ItemObj.Add('sizeBytes', SysrootSizes[I]);
     end;
-    Root.Add('sysroots', SysrootsArr);
 
     WriteJsonObject(Root);
   finally
@@ -784,90 +784,92 @@ begin
   end;
 end;
 
-procedure TSdkJsonReporter.RemoteListed(const Index: TSdkIndex; const Sdks: TRemoteSdkArray;
-  const Installed: TInstalledSdkArray; const Targets: TRemoteTargetPackArray;
-  const InstalledTargets: TInstalledTargetPackArray; const Tools: TRemoteCrossToolsArray;
-  const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteTargetSysrootArray;
-  const InstalledSysroots: TInstalledTargetSysrootArray);
+procedure TSdkJsonReporter.RemoteListed(const Index: TSdkIndex; const Compilers: TRemoteCompilerArray;
+  const Installed: TInstalledCompilerArray; const TargetUnits: TRemoteTargetUnitsArray;
+  const InstalledTargetUnits: TInstalledTargetUnitsArray; const Tools: TRemoteCrossToolsArray;
+  const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteSysrootArray;
+  const InstalledSysroots: TInstalledSysrootArray);
 var
-  MatchedSdk: TInstalledSdk;
-  MatchedTarget: TInstalledTargetPack;
+  MatchedCompiler: TInstalledCompiler;
+  MatchedTargetUnits: TInstalledTargetUnits;
   MatchedTools: TInstalledCrossTools;
-  MatchedSysroot: TInstalledTargetSysroot;
+  MatchedSysroot: TInstalledSysroot;
   I: Integer;
   HasInst, UpdateAvail, HasTargetInst, HasToolsInst, HasSysrootInst: Boolean;
   Root, ItemObj: TJSONObject;
-  Arr, TargetsArr, ToolsArr, SysrootsArr: TJSONArray;
+  CompilersArr, TargetUnitsArr, ToolsArr, SysrootsArr: TJSONArray;
 begin
   Root := TJSONObject.Create;
-  Arr := TJSONArray.Create;
-  TargetsArr := TJSONArray.Create;
-  ToolsArr := TJSONArray.Create;
-  SysrootsArr := TJSONArray.Create;
   try
     Root.Add('success', True);
     Root.Add('schemaVersion', Index.SchemaVersion);
     Root.Add('releaseTag', Index.ReleaseTag);
     Root.Add('updatedAtUtc', Index.UpdatedAtUtc);
-    for I := 0 to High(Sdks) do
+
+    CompilersArr := TJSONArray.Create;
+    Root.Add('compilers', CompilersArr);
+    for I := 0 to High(Compilers) do
     begin
-      HasInst := MatchRemoteSdkInstallState(Installed, Sdks[I], MatchedSdk, UpdateAvail);
+      HasInst := MatchRemoteCompilerInstallState(Installed, Compilers[I], MatchedCompiler, UpdateAvail);
       ItemObj := TJSONObject.Create;
-      ItemObj.Add('id', Sdks[I].SdkId);
-      ItemObj.Add('fpc', FpcJson(Sdks[I].FpcVersion));
-      ItemObj.Add('git', GitJson(Sdks[I].GitRef, Sdks[I].GitCommit));
-      ItemObj.Add('host', HostOrTargetJson(Sdks[I].HostOs, Sdks[I].HostCpuArch, Sdks[I].HostTriplet));
-      ItemObj.Add('crossCpus', StringArrayToJson(Sdks[I].CrossCpus));
-      ItemObj.Add('builtAtUtc', Sdks[I].BuiltAtUtc);
-      ItemObj.Add('fileName', Sdks[I].FileName);
-      ItemObj.Add('sizeBytes', Sdks[I].SizeBytes);
-      ItemObj.Add('sha256', Sdks[I].Sha256);
-      ItemObj.Add('downloadUrl', Sdks[I].DownloadUrl);
+      CompilersArr.Add(ItemObj);
+      ItemObj.Add('id', Compilers[I].Id);
+      ItemObj.Add('fpc', FpcJson(Compilers[I].FpcVersion));
+      ItemObj.Add('git', GitJson(Compilers[I].GitRef, Compilers[I].GitCommit));
+      ItemObj.Add('host', HostOrTargetJson(Compilers[I].HostOs, Compilers[I].HostCpuArch, Compilers[I].HostTriplet));
+      ItemObj.Add('crossCpus', StringArrayToJson(Compilers[I].CrossCpus));
+      ItemObj.Add('builtAtUtc', Compilers[I].BuiltAtUtc);
+      ItemObj.Add('fileName', Compilers[I].FileName);
+      ItemObj.Add('sizeBytes', Compilers[I].SizeBytes);
+      ItemObj.Add('sha256', Compilers[I].Sha256);
+      ItemObj.Add('downloadUrl', Compilers[I].DownloadUrl);
       ItemObj.Add('installed', HasInst);
       ItemObj.Add('updateAvailable', UpdateAvail);
       if HasInst then
       begin
-        ItemObj.Add('installedId', MatchedSdk.Manifest.SdkId);
-        ItemObj.Add('installedCommit', StringOrNull(Trim(MatchedSdk.Manifest.GitCommit)));
+        ItemObj.Add('installedId', MatchedCompiler.Manifest.Id);
+        ItemObj.Add('installedCommit', StringOrNull(Trim(MatchedCompiler.Manifest.GitCommit)));
       end
       else
       begin
         ItemObj.Add('installedId', TJSONNull.Create);
         ItemObj.Add('installedCommit', TJSONNull.Create);
       end;
-      Arr.Add(ItemObj);
     end;
-    Root.Add('sdks', Arr);
 
-    for I := 0 to High(Targets) do
+    TargetUnitsArr := TJSONArray.Create;
+    Root.Add('targetUnits', TargetUnitsArr);
+    for I := 0 to High(TargetUnits) do
     begin
-      HasTargetInst := TryFindInstalledTargetPack(InstalledTargets, Targets[I].FpcVersion,
-        TPlatform.Parse(Targets[I].TargetTriplet), Targets[I].GitCommit, MatchedTarget);
+      HasTargetInst := TryFindInstalledTargetUnits(InstalledTargetUnits, TargetUnits[I].FpcVersion,
+        TPlatform.Parse(TargetUnits[I].TargetTriplet), TargetUnits[I].GitCommit, MatchedTargetUnits);
       ItemObj := TJSONObject.Create;
-      ItemObj.Add('id', Targets[I].TargetPackId);
-      ItemObj.Add('fpc', FpcJson(Targets[I].FpcVersion));
-      ItemObj.Add('git', GitJson(Targets[I].GitRef, Targets[I].GitCommit));
-      ItemObj.Add('target', HostOrTargetJson(Targets[I].TargetOs, Targets[I].TargetCpuArch, Targets[I].TargetTriplet));
-      ItemObj.Add('builtAtUtc', Targets[I].BuiltAtUtc);
-      ItemObj.Add('fileName', Targets[I].FileName);
-      ItemObj.Add('sizeBytes', Targets[I].SizeBytes);
-      ItemObj.Add('sha256', Targets[I].Sha256);
-      ItemObj.Add('downloadUrl', Targets[I].DownloadUrl);
+      TargetUnitsArr.Add(ItemObj);
+      ItemObj.Add('id', TargetUnits[I].Id);
+      ItemObj.Add('fpc', FpcJson(TargetUnits[I].FpcVersion));
+      ItemObj.Add('git', GitJson(TargetUnits[I].GitRef, TargetUnits[I].GitCommit));
+      ItemObj.Add('target', HostOrTargetJson(TargetUnits[I].TargetOs, TargetUnits[I].TargetCpuArch, TargetUnits[I].TargetTriplet));
+      ItemObj.Add('builtAtUtc', TargetUnits[I].BuiltAtUtc);
+      ItemObj.Add('fileName', TargetUnits[I].FileName);
+      ItemObj.Add('sizeBytes', TargetUnits[I].SizeBytes);
+      ItemObj.Add('sha256', TargetUnits[I].Sha256);
+      ItemObj.Add('downloadUrl', TargetUnits[I].DownloadUrl);
       ItemObj.Add('installed', HasTargetInst);
       if HasTargetInst then
-        ItemObj.Add('installedId', MatchedTarget.Manifest.TargetPackId)
+        ItemObj.Add('installedId', MatchedTargetUnits.Manifest.Id)
       else
         ItemObj.Add('installedId', TJSONNull.Create);
-      TargetsArr.Add(ItemObj);
     end;
-    Root.Add('targets', TargetsArr);
 
+    ToolsArr := TJSONArray.Create;
+    Root.Add('crossTools', ToolsArr);
     for I := 0 to High(Tools) do
     begin
       HasToolsInst := TryFindInstalledCrossTools(InstalledTools, TPlatform.Parse(Tools[I].HostTriplet),
         ParseOs(Tools[I].TargetOs), TPlatform.Unknown, MatchedTools);
       ItemObj := TJSONObject.Create;
-      ItemObj.Add('id', Tools[I].ToolsId);
+      ToolsArr.Add(ItemObj);
+      ItemObj.Add('id', Tools[I].Id);
       ItemObj.Add('version', Tools[I].Version);
       ItemObj.Add('host', HostOrTargetJson(Tools[I].HostOs, Tools[I].HostCpuArch, Tools[I].HostTriplet));
       ItemObj.Add('targetOs', Tools[I].TargetOs);
@@ -879,18 +881,19 @@ begin
       ItemObj.Add('downloadUrl', Tools[I].DownloadUrl);
       ItemObj.Add('installed', HasToolsInst);
       if HasToolsInst then
-        ItemObj.Add('installedId', MatchedTools.Manifest.ToolsId)
+        ItemObj.Add('installedId', MatchedTools.Manifest.Id)
       else
         ItemObj.Add('installedId', TJSONNull.Create);
-      ToolsArr.Add(ItemObj);
     end;
-    Root.Add('crossTools', ToolsArr);
 
+    SysrootsArr := TJSONArray.Create;
+    Root.Add('sysroots', SysrootsArr);
     for I := 0 to High(Sysroots) do
     begin
-      HasSysrootInst := TryFindInstalledTargetSysroot(InstalledSysroots, TPlatform.Parse(Sysroots[I].TargetTriplet), MatchedSysroot);
+      HasSysrootInst := TryFindInstalledSysroot(InstalledSysroots, TPlatform.Parse(Sysroots[I].TargetTriplet), MatchedSysroot);
       ItemObj := TJSONObject.Create;
-      ItemObj.Add('id', Sysroots[I].SysrootId);
+      SysrootsArr.Add(ItemObj);
+      ItemObj.Add('id', Sysroots[I].Id);
       ItemObj.Add('baseline', Sysroots[I].Baseline);
       ItemObj.Add('distro', Sysroots[I].Distro);
       ItemObj.Add('target', HostOrTargetJson(Sysroots[I].TargetOs, Sysroots[I].TargetCpuArch, Sysroots[I].TargetTriplet));
@@ -902,12 +905,10 @@ begin
       ItemObj.Add('downloadUrl', Sysroots[I].DownloadUrl);
       ItemObj.Add('installed', HasSysrootInst);
       if HasSysrootInst then
-        ItemObj.Add('installedId', MatchedSysroot.Manifest.SysrootId)
+        ItemObj.Add('installedId', MatchedSysroot.Manifest.Id)
       else
         ItemObj.Add('installedId', TJSONNull.Create);
-      SysrootsArr.Add(ItemObj);
     end;
-    Root.Add('sysroots', SysrootsArr);
 
     WriteJsonObject(Root);
   finally
@@ -917,28 +918,37 @@ end;
 
 function BuildInstalledResultJson(const Res: TSdkInstallResult): TJSONObject;
 var
-  SdksArr, TargetsArr, ToolsArr, SysrootsArr: TJSONArray;
+  CompilersArr, TargetUnitsArr, ToolsArr, SysrootsArr: TJSONArray;
   I: Integer;
 begin
   Result := TJSONObject.Create;
-  SdksArr := TJSONArray.Create;
-  TargetsArr := TJSONArray.Create;
-  ToolsArr := TJSONArray.Create;
-  SysrootsArr := TJSONArray.Create;
-  Result.Add('success', True);
-  Result.Add('nikrunHome', GetNikrunHomeDir);
-  for I := 0 to High(Res.Sdks) do
-    SdksArr.Add(SdkJson(Res.Sdks[I]));
-  Result.Add('sdks', SdksArr);
-  for I := 0 to High(Res.Targets) do
-    TargetsArr.Add(TargetPackJson(Res.Targets[I]));
-  Result.Add('targets', TargetsArr);
-  for I := 0 to High(Res.CrossTools) do
-    ToolsArr.Add(CrossToolsJson(Res.CrossTools[I]));
-  Result.Add('crossTools', ToolsArr);
-  for I := 0 to High(Res.Sysroots) do
-    SysrootsArr.Add(TargetSysrootJson(Res.Sysroots[I]));
-  Result.Add('sysroots', SysrootsArr);
+  try
+    Result.Add('success', True);
+    Result.Add('nikrunHome', GetNikrunHomeDir);
+
+    CompilersArr := TJSONArray.Create;
+    Result.Add('compilers', CompilersArr);
+    for I := 0 to High(Res.Compilers) do
+      CompilersArr.Add(CompilerJson(Res.Compilers[I]));
+
+    TargetUnitsArr := TJSONArray.Create;
+    Result.Add('targetUnits', TargetUnitsArr);
+    for I := 0 to High(Res.TargetUnits) do
+      TargetUnitsArr.Add(TargetUnitsJson(Res.TargetUnits[I]));
+
+    ToolsArr := TJSONArray.Create;
+    Result.Add('crossTools', ToolsArr);
+    for I := 0 to High(Res.CrossTools) do
+      ToolsArr.Add(CrossToolsJson(Res.CrossTools[I]));
+
+    SysrootsArr := TJSONArray.Create;
+    Result.Add('sysroots', SysrootsArr);
+    for I := 0 to High(Res.Sysroots) do
+      SysrootsArr.Add(SysrootJson(Res.Sysroots[I]));
+  except
+    Result.Free;
+    raise;
+  end;
 end;
 
 function BuildUpdatedResultJson(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer): TJSONObject;
@@ -948,30 +958,36 @@ var
   Arr, RemArr: TJSONArray;
 begin
   Result := TJSONObject.Create;
-  Arr := TJSONArray.Create;
-  Result.Add('success', True);
-  Result.Add('nikrunHome', GetNikrunHomeDir);
-  Result.Add('updatedCount', UpdatedCount);
-  Result.Add('upToDateCount', UpToDateCount);
-  for I := 0 to High(Items) do
-  begin
-    ItemObj := TJSONObject.Create;
-    ItemObj.Add('fpc', FpcJson(Items[I].FpcVersion));
-    ItemObj.Add('host', HostOrTargetJson(Items[I].HostOs, Items[I].HostCpuArch, Items[I].HostTriplet));
-    ItemObj.Add('action', Items[I].ActionName);
-    ItemObj.Add('previousId', Items[I].PreviousSdkId);
-    ItemObj.Add('previousCommit', StringOrNull(Trim(Items[I].PreviousCommit)));
-    ItemObj.Add('currentId', Items[I].CurrentSdkId);
-    ItemObj.Add('currentCommit', StringOrNull(Trim(Items[I].CurrentCommit)));
-    ItemObj.Add('installPath', Items[I].InstallPath);
+  try
+    Result.Add('success', True);
+    Result.Add('nikrunHome', GetNikrunHomeDir);
+    Result.Add('updatedCount', UpdatedCount);
+    Result.Add('upToDateCount', UpToDateCount);
 
-    RemArr := TJSONArray.Create;
-    for J := 0 to High(Items[I].RemovedPaths) do
-      RemArr.Add(Items[I].RemovedPaths[J]);
-    ItemObj.Add('removedPaths', RemArr);
-    Arr.Add(ItemObj);
+    Arr := TJSONArray.Create;
+    Result.Add('compilers', Arr);
+    for I := 0 to High(Items) do
+    begin
+      ItemObj := TJSONObject.Create;
+      Arr.Add(ItemObj);
+      ItemObj.Add('fpc', FpcJson(Items[I].FpcVersion));
+      ItemObj.Add('host', HostOrTargetJson(Items[I].HostOs, Items[I].HostCpuArch, Items[I].HostTriplet));
+      ItemObj.Add('action', Items[I].ActionName);
+      ItemObj.Add('previousId', Items[I].PreviousSdkId);
+      ItemObj.Add('previousCommit', StringOrNull(Trim(Items[I].PreviousCommit)));
+      ItemObj.Add('currentId', Items[I].CurrentSdkId);
+      ItemObj.Add('currentCommit', StringOrNull(Trim(Items[I].CurrentCommit)));
+      ItemObj.Add('installPath', Items[I].InstallPath);
+
+      RemArr := TJSONArray.Create;
+      ItemObj.Add('removedPaths', RemArr);
+      for J := 0 to High(Items[I].RemovedPaths) do
+        RemArr.Add(Items[I].RemovedPaths[J]);
+    end;
+  except
+    Result.Free;
+    raise;
   end;
-  Result.Add('sdks', Arr);
 end;
 
 procedure TSdkJsonReporter.SdkInstalled(const Res: TSdkInstallResult);
@@ -998,7 +1014,7 @@ begin
   end;
 end;
 
-procedure TSdkJsonReporter.Uninstalled(const Res: TSdkUninstallResult);
+procedure TSdkJsonReporter.CompilerUninstalled(const Res: TCompilerUninstallResult);
 var
   Root: TJSONObject;
   Removed, Remaining: TJSONArray;
@@ -1009,18 +1025,18 @@ begin
     Root.Add('success', True);
     Removed := TJSONArray.Create;
     Root.Add('removed', Removed);
-    Removed.Add(SdkJson(Res.Removed));
+    Removed.Add(CompilerJson(Res.Removed));
     Remaining := TJSONArray.Create;
     Root.Add('remaining', Remaining);
     for I := 0 to High(Res.Remaining) do
-      Remaining.Add(SdkJson(Res.Remaining[I]));
+      Remaining.Add(CompilerJson(Res.Remaining[I]));
     WriteJsonObject(Root);
   finally
     Root.Free;
   end;
 end;
 
-procedure TSdkJsonReporter.TargetPackUninstalled(const Res: TTargetPackUninstallResult);
+procedure TSdkJsonReporter.TargetUnitsUninstalled(const Res: TTargetUnitsUninstallResult);
 var
   Root: TJSONObject;
   Removed, Remaining: TJSONArray;
@@ -1031,11 +1047,11 @@ begin
     Root.Add('success', True);
     Removed := TJSONArray.Create;
     Root.Add('removed', Removed);
-    Removed.Add(TargetPackJson(Res.Removed));
+    Removed.Add(TargetUnitsJson(Res.Removed));
     Remaining := TJSONArray.Create;
     Root.Add('remaining', Remaining);
     for I := 0 to High(Res.Remaining) do
-      Remaining.Add(TargetPackJson(Res.Remaining[I]));
+      Remaining.Add(TargetUnitsJson(Res.Remaining[I]));
     WriteJsonObject(Root);
   finally
     Root.Free;
@@ -1064,7 +1080,7 @@ begin
   end;
 end;
 
-procedure TSdkJsonReporter.TargetSysrootUninstalled(const Res: TTargetSysrootUninstallResult);
+procedure TSdkJsonReporter.SysrootUninstalled(const Res: TSysrootUninstallResult);
 var
   Root: TJSONObject;
   Removed, Remaining: TJSONArray;
@@ -1075,35 +1091,37 @@ begin
     Root.Add('success', True);
     Removed := TJSONArray.Create;
     Root.Add('removed', Removed);
-    Removed.Add(TargetSysrootJson(Res.Removed));
+    Removed.Add(SysrootJson(Res.Removed));
     Remaining := TJSONArray.Create;
     Root.Add('remaining', Remaining);
     for I := 0 to High(Res.Remaining) do
-      Remaining.Add(TargetSysrootJson(Res.Remaining[I]));
+      Remaining.Add(SysrootJson(Res.Remaining[I]));
     WriteJsonObject(Root);
   finally
     Root.Free;
   end;
 end;
 
-procedure TSdkJsonReporter.Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkResolvedPaths);
+procedure TSdkJsonReporter.Described(const Compiler: TInstalledCompiler; SizeBytes: Int64;
+  const Paths: TCompilerResolvedPaths);
 var
   Root, PathsObj, CcObj: TJSONObject;
   I: Integer;
 begin
   Root := TJSONObject.Create;
-  PathsObj := TJSONObject.Create;
   try
     Root.Add('success', True);
-    Root.Add('id', Sdk.Manifest.SdkId);
-    Root.Add('fpc', FpcJson(Sdk.Manifest.FpcVersion));
-    Root.Add('git', GitJson(Sdk.Manifest.GitRef, Sdk.Manifest.GitCommit));
-    Root.Add('host', HostOrTargetJson(Sdk.Manifest.HostOs, Sdk.Manifest.HostCpuArch, Sdk.Manifest.HostTriplet));
-    Root.Add('crossCpus', StringArrayToJson(SdkCrossCpus(Sdk)));
-    Root.Add('builtAtUtc', Sdk.Manifest.BuiltAtUtc);
-    Root.Add('installPath', Sdk.InstallPath);
+    Root.Add('id', Compiler.Manifest.Id);
+    Root.Add('fpc', FpcJson(Compiler.Manifest.FpcVersion));
+    Root.Add('git', GitJson(Compiler.Manifest.GitRef, Compiler.Manifest.GitCommit));
+    Root.Add('host', HostOrTargetJson(Compiler.Manifest.HostOs, Compiler.Manifest.HostCpuArch, Compiler.Manifest.HostTriplet));
+    Root.Add('crossCpus', StringArrayToJson(CompilerCrossCpus(Compiler)));
+    Root.Add('builtAtUtc', Compiler.Manifest.BuiltAtUtc);
+    Root.Add('installPath', Compiler.InstallPath);
     Root.Add('sizeBytes', SizeBytes);
 
+    PathsObj := TJSONObject.Create;
+    Root.Add('paths', PathsObj);
     PathsObj.Add('bin', Paths.BinDir);
     PathsObj.Add('fpc', Paths.FpcBinary);
     PathsObj.Add('ppc', Paths.PpcBinary);
@@ -1114,11 +1132,10 @@ begin
     if Length(Paths.CrossCompilers) > 0 then
     begin
       CcObj := TJSONObject.Create;
+      PathsObj.Add('crossCompilers', CcObj);
       for I := 0 to High(Paths.CrossCompilers) do
         CcObj.Add(Paths.CrossCompilers[I].TargetCpuArch, Paths.CrossCompilers[I].BinaryPath);
-      PathsObj.Add('crossCompilers', CcObj);
     end;
-    Root.Add('paths', PathsObj);
 
     Root.Add('healthy', Paths.IsHealthy);
 
@@ -1135,19 +1152,19 @@ begin
   Result := True;
 end;
 
-procedure TSdkStreamReporter.InstalledListed(const Sdks: TInstalledSdkArray; const Sizes: TInt64Array;
-  TotalSize: Int64; const Updates: TSdkUpdateCommits; const Targets: TInstalledTargetPackArray;
+procedure TSdkStreamReporter.InstalledListed(const Compilers: TInstalledCompilerArray; const Sizes: TInt64Array;
+  TotalSize: Int64; const Updates: TSdkUpdateCommits; const TargetUnits: TInstalledTargetUnitsArray;
   const TargetSizes: TInt64Array; const Tools: TInstalledCrossToolsArray; const ToolSizes: TInt64Array;
-  const Sysroots: TInstalledTargetSysrootArray; const SysrootSizes: TInt64Array);
+  const Sysroots: TInstalledSysrootArray; const SysrootSizes: TInt64Array);
 begin
   raise ENikError.Create('Streaming output is not supported for this subcommand.');
 end;
 
-procedure TSdkStreamReporter.RemoteListed(const Index: TSdkIndex; const Sdks: TRemoteSdkArray;
-  const Installed: TInstalledSdkArray; const Targets: TRemoteTargetPackArray;
-  const InstalledTargets: TInstalledTargetPackArray; const Tools: TRemoteCrossToolsArray;
-  const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteTargetSysrootArray;
-  const InstalledSysroots: TInstalledTargetSysrootArray);
+procedure TSdkStreamReporter.RemoteListed(const Index: TSdkIndex; const Compilers: TRemoteCompilerArray;
+  const Installed: TInstalledCompilerArray; const TargetUnits: TRemoteTargetUnitsArray;
+  const InstalledTargetUnits: TInstalledTargetUnitsArray; const Tools: TRemoteCrossToolsArray;
+  const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteSysrootArray;
+  const InstalledSysroots: TInstalledSysrootArray);
 begin
   raise ENikError.Create('Streaming output is not supported for this subcommand.');
 end;
@@ -1176,12 +1193,12 @@ begin
   end;
 end;
 
-procedure TSdkStreamReporter.Uninstalled(const Res: TSdkUninstallResult);
+procedure TSdkStreamReporter.CompilerUninstalled(const Res: TCompilerUninstallResult);
 begin
   raise ENikError.Create('Streaming output is not supported for this subcommand.');
 end;
 
-procedure TSdkStreamReporter.TargetPackUninstalled(const Res: TTargetPackUninstallResult);
+procedure TSdkStreamReporter.TargetUnitsUninstalled(const Res: TTargetUnitsUninstallResult);
 begin
   raise ENikError.Create('Streaming output is not supported for this subcommand.');
 end;
@@ -1191,12 +1208,13 @@ begin
   raise ENikError.Create('Streaming output is not supported for this subcommand.');
 end;
 
-procedure TSdkStreamReporter.TargetSysrootUninstalled(const Res: TTargetSysrootUninstallResult);
+procedure TSdkStreamReporter.SysrootUninstalled(const Res: TSysrootUninstallResult);
 begin
   raise ENikError.Create('Streaming output is not supported for this subcommand.');
 end;
 
-procedure TSdkStreamReporter.Described(const Sdk: TInstalledSdk; SizeBytes: Int64; const Paths: TSdkResolvedPaths);
+procedure TSdkStreamReporter.Described(const Compiler: TInstalledCompiler; SizeBytes: Int64;
+  const Paths: TCompilerResolvedPaths);
 begin
   raise ENikError.Create('Streaming output is not supported for this subcommand.');
 end;
@@ -1233,17 +1251,17 @@ end;
 
 constructor TSdkListCommand.Create;
 begin
-  inherited Create('list', 'List installed SDKs (or remote SDKs with --remote)');
+  inherited Create('list', 'List installed SDK components (or remote ones with --remote)');
   SetAliases(['ls']);
-  Description := 'Lists the locally installed SDKs and whether a newer build is available, ' +
+  Description := 'Lists the locally installed SDK components and whether a newer Compiler build is available, ' +
     'according to the SDK index cached by the last remote lookup (no network access). ' +
-    'With `--remote` it fetches the index and lists the prebuilt SDKs that can be installed instead.';
-  AddFlag(BoolFlag('remote', 'r', 'Fetch and list available prebuilt SDKs from index.json'));
+    'With `--remote` it fetches the index and lists the prebuilt SDK components that can be installed instead.';
+  AddFlag(BoolFlag('remote', 'r', 'Fetch and list available prebuilt SDK components from index.json'));
   AddFlag(StringFlag('version', #0, 'ver', 'Filter by FPC version (e.g. 3.2.2, 3.3.1)'));
   AddTargetFlags('filter');
-  AddFlag(StringFlag('target', #0, 'triplet', 'Filter target packs by <cpu>-<os> triplet'));
+  AddFlag(StringFlag('target', #0, 'triplet', 'Filter Target Units, Cross-Tools, and Sysroots by <cpu>-<os> triplet'));
   AddIndexUrlFlag;
-  AddFlag(BoolFlag('no-check', #0, 'Do not compare the installed SDKs with the cached SDK index'));
+  AddFlag(BoolFlag('no-check', #0, 'Do not compare installed Compilers with the cached SDK index'));
   AddFlag(JsonFlag);
 end;
 
@@ -1252,10 +1270,10 @@ var
   VersionFilter, OsFilter, ArchFilter, TargetFilter, NormTarget: string;
   TargetFilterPlat: TPlatform;
   Updates: TSdkUpdateCommits;
-  AllInstalled, Filtered: TInstalledSdkArray;
-  AllTargets, FilteredTargets: TInstalledTargetPackArray;
+  AllCompilers, FilteredCompilers: TInstalledCompilerArray;
+  AllTargetUnits, FilteredTargetUnits: TInstalledTargetUnitsArray;
   AllTools, FilteredTools: TInstalledCrossToolsArray;
-  AllSysroots, FilteredSysroots: TInstalledTargetSysrootArray;
+  AllSysroots, FilteredSysroots: TInstalledSysrootArray;
   Sizes, TargetSizes, ToolSizes, SysrootSizes: TInt64Array;
   TotalSizeBytes: Int64;
   I, Count: Integer;
@@ -1273,43 +1291,43 @@ begin
       TargetFilterPlat := ResolvePlatformTriplet(NormTarget);
   end;
 
-  AllInstalled := ListInstalledSdks;
-  Filtered := nil;
+  AllCompilers := ListInstalledCompilers;
+  FilteredCompilers := nil;
   Sizes := nil;
   TotalSizeBytes := 0;
   Count := 0;
 
-  for I := 0 to High(AllInstalled) do
+  for I := 0 to High(AllCompilers) do
   begin
-    if (VersionFilter <> '') and (not SameText(AllInstalled[I].Manifest.FpcVersion, VersionFilter)) then
+    if (VersionFilter <> '') and (not SameText(AllCompilers[I].Manifest.FpcVersion, VersionFilter)) then
       Continue;
-    if (OsFilter <> '') and (not SameText(AllInstalled[I].Manifest.HostOs, OsFilter)) then
+    if (OsFilter <> '') and (not SameText(AllCompilers[I].Manifest.HostOs, OsFilter)) then
       Continue;
-    if (ArchFilter <> '') and (not SameText(AllInstalled[I].Manifest.HostCpuArch, ArchFilter)) then
+    if (ArchFilter <> '') and (not SameText(AllCompilers[I].Manifest.HostCpuArch, ArchFilter)) then
       Continue;
 
-    SetLength(Filtered, Count + 1);
-    Filtered[Count] := AllInstalled[I];
+    SetLength(FilteredCompilers, Count + 1);
+    FilteredCompilers[Count] := AllCompilers[I];
     Inc(Count);
   end;
 
-  AllTargets := ListInstalledTargetPacks;
-  FilteredTargets := nil;
+  AllTargetUnits := ListInstalledTargetUnits;
+  FilteredTargetUnits := nil;
   Count := 0;
-  for I := 0 to High(AllTargets) do
+  for I := 0 to High(AllTargetUnits) do
   begin
-    if (VersionFilter <> '') and (not SameText(AllTargets[I].Manifest.FpcVersion, VersionFilter)) then
+    if (VersionFilter <> '') and (not SameText(AllTargetUnits[I].Manifest.FpcVersion, VersionFilter)) then
       Continue;
-    if (OsFilter <> '') and (not SameText(AllTargets[I].Manifest.TargetOs, OsFilter)) then
+    if (OsFilter <> '') and (not SameText(AllTargetUnits[I].Manifest.TargetOs, OsFilter)) then
       Continue;
-    if (ArchFilter <> '') and (not SameText(AllTargets[I].Manifest.TargetCpuArch, ArchFilter)) then
+    if (ArchFilter <> '') and (not SameText(AllTargetUnits[I].Manifest.TargetCpuArch, ArchFilter)) then
       Continue;
     if TargetFilterPlat.IsKnown and
-       (not TargetFilterPlat.MatchesTriplet(AllTargets[I].Manifest.TargetTriplet)) then
+       (not TargetFilterPlat.MatchesTriplet(AllTargetUnits[I].Manifest.TargetTriplet)) then
       Continue;
 
-    SetLength(FilteredTargets, Count + 1);
-    FilteredTargets[Count] := AllTargets[I];
+    SetLength(FilteredTargetUnits, Count + 1);
+    FilteredTargetUnits[Count] := AllTargetUnits[I];
     Inc(Count);
   end;
 
@@ -1325,7 +1343,7 @@ begin
     if (ArchFilter <> '') and (not SameText(AllTools[I].Manifest.HostCpuArch, ArchFilter)) then
       Continue;
     if TargetFilterPlat.IsKnown and
-       (not SupportsCrossToolsTarget(AllTools[I], TargetFilterPlat)) then
+       (not AllTools[I].SupportsTarget(TargetFilterPlat)) then
       Continue;
 
     SetLength(FilteredTools, Count + 1);
@@ -1333,7 +1351,7 @@ begin
     Inc(Count);
   end;
 
-  AllSysroots := ListInstalledTargetSysroots;
+  AllSysroots := ListInstalledSysroots;
   FilteredSysroots := nil;
   Count := 0;
   for I := 0 to High(AllSysroots) do
@@ -1354,23 +1372,23 @@ begin
   end;
 
   Updates := nil;
-  if (not Context.FlagBool('no-check')) and (Length(Filtered) > 0) and
+  if (not Context.FlagBool('no-check')) and (Length(FilteredCompilers) > 0) and
      TryLoadIndexForUpdateCheck(Context.FlagString('index-url'), Index) then
-    Updates := DetectSdkUpdates(Filtered, Index)
+    Updates := DetectCompilerUpdates(FilteredCompilers, Index)
   else
-    SetLength(Updates, Length(Filtered));
+    SetLength(Updates, Length(FilteredCompilers));
 
-  SetLength(Sizes, Length(Filtered));
-  for I := 0 to High(Filtered) do
+  SetLength(Sizes, Length(FilteredCompilers));
+  for I := 0 to High(FilteredCompilers) do
   begin
-    Sizes[I] := GetDirectorySizeSafe(Filtered[I].InstallPath);
+    Sizes[I] := GetDirectorySizeSafe(FilteredCompilers[I].InstallPath);
     Inc(TotalSizeBytes, Sizes[I]);
   end;
 
-  SetLength(TargetSizes, Length(FilteredTargets));
-  for I := 0 to High(FilteredTargets) do
+  SetLength(TargetSizes, Length(FilteredTargetUnits));
+  for I := 0 to High(FilteredTargetUnits) do
   begin
-    TargetSizes[I] := GetDirectorySizeSafe(FilteredTargets[I].InstallPath);
+    TargetSizes[I] := GetDirectorySizeSafe(FilteredTargetUnits[I].InstallPath);
     Inc(TotalSizeBytes, TargetSizes[I]);
   end;
 
@@ -1388,8 +1406,8 @@ begin
     Inc(TotalSizeBytes, SysrootSizes[I]);
   end;
 
-  (Reporter as TSdkReporter).InstalledListed(Filtered, Sizes, TotalSizeBytes, Updates,
-    FilteredTargets, TargetSizes, FilteredTools, ToolSizes, FilteredSysroots, SysrootSizes);
+  (Reporter as TSdkReporter).InstalledListed(FilteredCompilers, Sizes, TotalSizeBytes, Updates,
+    FilteredTargetUnits, TargetSizes, FilteredTools, ToolSizes, FilteredSysroots, SysrootSizes);
 end;
 
 procedure TSdkListCommand.ListRemote(Context: TCommandContext);
@@ -1397,10 +1415,10 @@ var
   VersionFilter, OsFilter, ArchFilter, TargetFilter, NormTarget: string;
   TargetFilterPlat: TPlatform;
   Index: TSdkIndex;
-  Filtered: TRemoteSdkArray;
-  FilteredTargets: TRemoteTargetPackArray;
+  FilteredCompilers: TRemoteCompilerArray;
+  FilteredTargetUnits: TRemoteTargetUnitsArray;
   FilteredTools: TRemoteCrossToolsArray;
-  FilteredSysroots: TRemoteTargetSysrootArray;
+  FilteredSysroots: TRemoteSysrootArray;
   I, J, Count: Integer;
   SupportsTarget: Boolean;
 begin
@@ -1417,39 +1435,39 @@ begin
   end;
 
   Index := TSdkIndex.Fetch(Context.FlagString('index-url'));
-  Filtered := nil;
+  FilteredCompilers := nil;
   Count := 0;
 
-  for I := 0 to High(Index.Sdks) do
+  for I := 0 to High(Index.Compilers) do
   begin
-    if (VersionFilter <> '') and (not SameText(Index.Sdks[I].FpcVersion, VersionFilter)) then
+    if (VersionFilter <> '') and (not SameText(Index.Compilers[I].FpcVersion, VersionFilter)) then
       Continue;
-    if (OsFilter <> '') and (not SameText(Index.Sdks[I].HostOs, OsFilter)) then
+    if (OsFilter <> '') and (not SameText(Index.Compilers[I].HostOs, OsFilter)) then
       Continue;
-    if (ArchFilter <> '') and (not SameText(Index.Sdks[I].HostCpuArch, ArchFilter)) then
+    if (ArchFilter <> '') and (not SameText(Index.Compilers[I].HostCpuArch, ArchFilter)) then
       Continue;
 
-    SetLength(Filtered, Count + 1);
-    Filtered[Count] := Index.Sdks[I];
+    SetLength(FilteredCompilers, Count + 1);
+    FilteredCompilers[Count] := Index.Compilers[I];
     Inc(Count);
   end;
 
-  FilteredTargets := nil;
+  FilteredTargetUnits := nil;
   Count := 0;
-  for I := 0 to High(Index.Targets) do
+  for I := 0 to High(Index.TargetUnits) do
   begin
-    if (VersionFilter <> '') and (not SameText(Index.Targets[I].FpcVersion, VersionFilter)) then
+    if (VersionFilter <> '') and (not SameText(Index.TargetUnits[I].FpcVersion, VersionFilter)) then
       Continue;
-    if (OsFilter <> '') and (not SameText(Index.Targets[I].TargetOs, OsFilter)) then
+    if (OsFilter <> '') and (not SameText(Index.TargetUnits[I].TargetOs, OsFilter)) then
       Continue;
-    if (ArchFilter <> '') and (not SameText(Index.Targets[I].TargetCpuArch, ArchFilter)) then
+    if (ArchFilter <> '') and (not SameText(Index.TargetUnits[I].TargetCpuArch, ArchFilter)) then
       Continue;
     if TargetFilterPlat.IsKnown and
-       (not TargetFilterPlat.MatchesTriplet(Index.Targets[I].TargetTriplet)) then
+       (not TargetFilterPlat.MatchesTriplet(Index.TargetUnits[I].TargetTriplet)) then
       Continue;
 
-    SetLength(FilteredTargets, Count + 1);
-    FilteredTargets[Count] := Index.Targets[I];
+    SetLength(FilteredTargetUnits, Count + 1);
+    FilteredTargetUnits[Count] := Index.TargetUnits[I];
     Inc(Count);
   end;
 
@@ -1500,10 +1518,10 @@ begin
     Inc(Count);
   end;
 
-  (Reporter as TSdkReporter).RemoteListed(Index, Filtered, ListInstalledSdks,
-    FilteredTargets, ListInstalledTargetPacks,
+  (Reporter as TSdkReporter).RemoteListed(Index, FilteredCompilers, ListInstalledCompilers,
+    FilteredTargetUnits, ListInstalledTargetUnits,
     FilteredTools, ListInstalledCrossTools,
-    FilteredSysroots, ListInstalledTargetSysroots);
+    FilteredSysroots, ListInstalledSysroots);
 end;
 
 function TSdkListCommand.Execute(Context: TCommandContext): Integer;
@@ -1519,43 +1537,46 @@ end;
 
 constructor TSdkInstallCommand.Create;
 begin
-  inherited Create('install', 'Download, verify and install an SDK');
+  inherited Create('install', 'Download, verify and install SDK components');
   SetAliases(['i', 'add']);
-  Description := 'Downloads an SDK, verifies its SHA-256 checksum and configures it. ' +
-    'Takes an exact FPC version or a local SDK, Target Pack, Cross-Tools, or Sysroot (`.zip` or directory).';
-  AddArgument('version|path', 'Exact FPC version (e.g. 3.2.2, 3.3.1) or local pack (.zip / directory)', False, False);
-  AddFlag(BoolFlag('force', 'f', 'Reinstall even if the pack is already installed'));
+  Description := 'Downloads an SDK component, verifies its SHA-256 checksum and configures it. ' +
+    'Takes an exact FPC version or a local Compiler, Target Units, Cross-Tools, or Sysroot (`.zip` or directory).';
+  AddArgument('version|path', 'Exact FPC version (e.g. 3.2.2, 3.3.1) or local component (.zip / directory)', False, False);
+  AddFlag(BoolFlag('force', 'f', 'Reinstall even if the component is already installed'));
   AddFlag(BoolFlag('skip-verify', #0, 'Skip SHA-256 checksum verification'));
   AddTargetFlags('to use when resolving the version');
-  AddFlag(StringFlag('target', #0, 'triplet', 'Also install cross-compilation toolchain packs for <cpu>-<os>'));
-  AddFlag(StringFlag('tools', #0, 'os', 'Install GNU cross-tools pack for a target OS (e.g. linux)'));
-  AddFlag(StringFlag('sysroot', #0, 'triplet', 'Install target sysroot pack for <cpu>-<os> (e.g. x86_64-linux)'));
+  AddFlag(StringFlag('target', #0, 'triplet', 'Also install cross-compilation SDK components for <cpu>-<os>'));
+  AddFlag(StringFlag('tools', #0, 'os', 'Install Cross-Tools for a target OS (e.g. linux)'));
+  AddFlag(StringFlag('sysroot', #0, 'triplet', 'Install Sysroot for <cpu>-<os> (e.g. x86_64-linux)'));
   AddIndexUrlFlag;
   AddFlag(JsonFlag);
   AddFlag(JsonStreamFlag);
 end;
 
+{$push}{$warn 6018 off}
 function TSdkInstallCommand.Execute(Context: TCommandContext): Integer;
 var
   Spec, LocalPath, TargetFlag, ToolsFlag, SysrootFlag, IndexUrl: string;
   Target, HostPlat: TPlatform;
   ToolsOs: TOs;
-  ForceFlag, SkipVerifyFlag, HasCrossArmWin, Quiet: Boolean;
+  HasCrossArmWin: Boolean;
+  Opts, HostCompilerOpts: TSdkInstallOptions;
+  LocalKind: TSdkComponentKind;
   CrossMode: TCrossBuildMode;
   Index: TSdkIndex;
-  HostEntry: TRemoteSdkEntry;
+  HostEntry: TRemoteCompilerEntry;
   InstallRes: TSdkInstallResult;
 
-  procedure AddSdk(const Item: TInstalledSdk);
+  procedure AddCompiler(const Item: TInstalledCompiler);
   begin
-    SetLength(InstallRes.Sdks, Length(InstallRes.Sdks) + 1);
-    InstallRes.Sdks[High(InstallRes.Sdks)] := Item;
+    SetLength(InstallRes.Compilers, Length(InstallRes.Compilers) + 1);
+    InstallRes.Compilers[High(InstallRes.Compilers)] := Item;
   end;
 
-  procedure AddTarget(const Item: TInstalledTargetPack);
+  procedure AddTargetUnits(const Item: TInstalledTargetUnits);
   begin
-    SetLength(InstallRes.Targets, Length(InstallRes.Targets) + 1);
-    InstallRes.Targets[High(InstallRes.Targets)] := Item;
+    SetLength(InstallRes.TargetUnits, Length(InstallRes.TargetUnits) + 1);
+    InstallRes.TargetUnits[High(InstallRes.TargetUnits)] := Item;
   end;
 
   procedure AddTools(const Item: TInstalledCrossTools);
@@ -1564,22 +1585,25 @@ var
     InstallRes.CrossTools[High(InstallRes.CrossTools)] := Item;
   end;
 
-  procedure AddSysroot(const Item: TInstalledTargetSysroot);
+  procedure AddSysroot(const Item: TInstalledSysroot);
   begin
     SetLength(InstallRes.Sysroots, Length(InstallRes.Sysroots) + 1);
     InstallRes.Sysroots[High(InstallRes.Sysroots)] := Item;
   end;
 
 begin
-  Quiet := not Reporter.ShowsProgress;
   InstallRes := Default(TSdkInstallResult);
 
   Spec := '';
   if Length(Context.Args) > 0 then
     Spec := Context.Args[0];
   IndexUrl := Context.FlagString('index-url');
-  ForceFlag := Context.FlagBool('force');
-  SkipVerifyFlag := Context.FlagBool('skip-verify');
+  Opts := TSdkInstallOptions.Create(
+    Context.FlagBool('force'),
+    Context.FlagBool('skip-verify'),
+    not Reporter.ShowsProgress
+  );
+  HostCompilerOpts := TSdkInstallOptions.Create(False, Opts.SkipVerify, Opts.Quiet);
   TargetFlag := Trim(Context.FlagString('target'));
   ToolsFlag := Trim(Context.FlagString('tools'));
   SysrootFlag := Trim(Context.FlagString('sysroot'));
@@ -1594,14 +1618,14 @@ begin
     ToolsOs := ParseOs(ToolsFlag);
     if ToolsOs = osUnknown then
       raise ENikError.CreateFmt('Unsupported target OS ''%s'' for --tools (expected linux).', [ToolsFlag]);
-    AddTools(InstallCrossTools(Spec, GetHostPlatform, ToolsOs, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
+    AddTools(InstallCrossTools(Spec, GetHostPlatform, ToolsOs, IndexUrl, Opts));
   end
   else if SysrootFlag <> '' then
   begin
     if (TargetFlag <> '') or (Context.FlagString('os') <> '') or (Context.FlagString('arch') <> '') then
       raise ENikError.Create('Cannot combine --sysroot with --target, --os, or --arch.');
     Target := ResolvePlatformTriplet(RequireValidTargetTriplet(SysrootFlag));
-    AddSysroot(InstallTargetSysroot(Spec, Target, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
+    AddSysroot(InstallSysroot(Spec, Target, IndexUrl, Opts));
   end
   else
   begin
@@ -1617,22 +1641,22 @@ begin
       HostPlat := GetHostPlatform;
 
       if Target = HostPlat then
-        AddSdk(InstallSdk(Spec, Target.OsName, Target.CpuArchName, IndexUrl, True, ForceFlag, SkipVerifyFlag, Quiet))
+        AddCompiler(InstallCompiler(Spec, Target.OsName, Target.CpuArchName, IndexUrl, True, Opts))
       else if (HostPlat = PlatformAarch64Win64) and (Target = PlatformX86_64Win64) then
       begin
-        if not Quiet then
+        if not Opts.Quiet then
           LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
         Index := TSdkIndex.Fetch(IndexUrl);
-        HasCrossArmWin := Index.TryFindHostSdk(Trim(Spec), PlatformAarch64Win64, HostEntry) and
+        HasCrossArmWin := Index.TryFindHostCompiler(Trim(Spec), PlatformAarch64Win64, HostEntry) and
           HostEntry.SupportsCrossCpu(caX86_64) and
-          (Index.FindTargetPack(Trim(Spec), PlatformX86_64Win64, HostEntry.GitCommit, False) >= 0);
+          (Index.FindTargetUnits(Trim(Spec), PlatformX86_64Win64, HostEntry.GitCommit, False) >= 0);
         if HasCrossArmWin then
         begin
-          AddSdk(InstallSdk(Spec, GetHostOs, GetHostCpu, IndexUrl, True, False, SkipVerifyFlag, Quiet));
-          AddTarget(InstallTargetPack(Spec, Target, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
+          AddCompiler(InstallCompiler(Spec, GetHostOs, GetHostCpu, IndexUrl, True, HostCompilerOpts));
+          AddTargetUnits(InstallTargetUnits(Spec, Target, IndexUrl, Opts));
         end
         else
-          AddSdk(InstallSdk(Spec, OsName(osWin64), CpuArchName(caX86_64), IndexUrl, True, ForceFlag, SkipVerifyFlag, Quiet));
+          AddCompiler(InstallCompiler(Spec, OsName(osWin64), CpuArchName(caX86_64), IndexUrl, True, Opts));
       end
       else
       begin
@@ -1640,44 +1664,49 @@ begin
         if CrossMode = cbmUnsupported then
           raise ENikError.Create(DescribeUnsupportedCrossBuild(HostPlat, Target));
 
-        AddSdk(InstallSdk(Spec, GetHostOs, GetHostCpu, IndexUrl, True, False, SkipVerifyFlag, Quiet));
-        AddTarget(InstallTargetPack(Spec, Target, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
+        AddCompiler(InstallCompiler(Spec, GetHostOs, GetHostCpu, IndexUrl, True, HostCompilerOpts));
+        AddTargetUnits(InstallTargetUnits(Spec, Target, IndexUrl, Opts));
         if CrossMode = cbmCrossLinuxBinutils then
         begin
-          AddTools(InstallCrossTools('', HostPlat, osLinux, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
-          AddSysroot(InstallTargetSysroot('', Target, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet));
+          AddTools(InstallCrossTools('', HostPlat, osLinux, IndexUrl, Opts));
+          AddSysroot(InstallSysroot('', Target, IndexUrl, Opts));
         end;
       end;
     end
-    else
+    else if LooksLikeLocalComponentSpec(Spec) then
     begin
       LocalPath := ExpandFileName(NormalizeNativeSeparators(Trim(Spec)));
-      if (DirectoryExists(LocalPath) and HasTargetManifest(LocalPath)) or
-         (FileExists(LocalPath) and ZipContainsTargetManifest(LocalPath)) then
-        AddTarget(InstallTargetPack(Spec, TPlatform.Unknown, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet))
-      else if (DirectoryExists(LocalPath) and HasToolsManifest(LocalPath)) or
-              (FileExists(LocalPath) and ZipContainsToolsManifest(LocalPath)) then
-        AddTools(InstallCrossTools(Spec, TPlatform.Unknown, osUnknown, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet))
-      else if (DirectoryExists(LocalPath) and HasSysrootManifest(LocalPath)) or
-              (FileExists(LocalPath) and ZipContainsSysrootManifest(LocalPath)) then
-        AddSysroot(InstallTargetSysroot(Spec, TPlatform.Unknown, IndexUrl, ForceFlag, SkipVerifyFlag, Quiet))
+      LocalKind := DetectLocalComponentKind(LocalPath);
+      case LocalKind of
+        sckCompiler:
+          AddCompiler(InstallCompiler(LocalPath, '', '', '', False, Opts));
+        sckTargetUnits:
+          AddTargetUnits(InstallTargetUnits(LocalPath, TPlatform.Unknown, '', Opts));
+        sckCrossTools:
+          AddTools(InstallCrossTools(LocalPath, TPlatform.Unknown, osUnknown, '', Opts));
+        sckSysroot:
+          AddSysroot(InstallSysroot(LocalPath, TPlatform.Unknown, '', Opts));
       else
-        AddSdk(InstallSdk(Spec, Context.FlagString('os'), Context.FlagString('arch'),
-          IndexUrl, Context.FlagIsSet('arch'), ForceFlag, SkipVerifyFlag, Quiet));
-    end;
+        raise ENikError.CreateFmt('Unsupported TSdkComponentKind ordinal: %d', [Ord(LocalKind)]);
+      end;
+    end
+    else
+      AddCompiler(InstallCompiler(Spec, Context.FlagString('os'), Context.FlagString('arch'),
+        IndexUrl, Context.FlagIsSet('arch'), Opts));
   end;
 
   (Reporter as TSdkReporter).SdkInstalled(InstallRes);
   Result := 0;
 end;
+{$pop}
 
 { TSdkUpdateCommand }
 
 constructor TSdkUpdateCommand.Create;
 begin
-  inherited Create('update', 'Update installed SDKs to the latest remote build');
+  inherited Create('update', 'Update installed Compilers to the latest remote build');
   SetAliases(['upgrade', 'up']);
-  AddArgument('version', 'Installed FPC version to update (all installed SDKs when omitted)', False, False);
+  AddArgument('version', 'Installed FPC version to update (all installed Compilers when omitted)', False, False);
   AddFlag(BoolFlag('skip-verify', #0, 'Skip SHA-256 checksum verification'));
   AddTargetFlags('to update');
   AddIndexUrlFlag;
@@ -1691,16 +1720,15 @@ var
   I, UpdatedCount, UpToDateCount: Integer;
   FpcVersion: string;
   Items: TSdkUpdateItemArray;
-  Quiet: Boolean;
+  Opts: TSdkInstallOptions;
 begin
-  Quiet := not Reporter.ShowsProgress;
-
   FpcVersion := '';
   if Length(Context.Args) > 0 then
     FpcVersion := Context.Args[0];
 
-  Items := UpdateSdks(FpcVersion, Context.FlagString('os'), Context.FlagString('arch'),
-    Context.FlagString('index-url'), Context.FlagBool('skip-verify'), Quiet);
+  Opts := TSdkInstallOptions.Create(False, Context.FlagBool('skip-verify'), not Reporter.ShowsProgress);
+  Items := UpdateCompilers(FpcVersion, Context.FlagString('os'), Context.FlagString('arch'),
+    Context.FlagString('index-url'), Opts);
 
   UpdatedCount := 0;
   UpToDateCount := 0;
@@ -1723,15 +1751,15 @@ end;
 
 constructor TSdkUninstallCommand.Create;
 begin
-  inherited Create('uninstall', 'Remove a locally installed SDK by version');
+  inherited Create('uninstall', 'Remove a locally installed SDK component');
   SetAliases(['remove', 'rm']);
-  Description := 'Removes the SDK that the version resolves to, the one `nik build` uses. ' +
-    'Other SDKs of the same version and target (for example an own build) stay installed.';
+  Description := 'Removes the Compiler that the version resolves to (the one `nik build` uses), ' +
+    'or removes Target Units, Cross-Tools, or a Sysroot. Other builds of the same version and target stay installed.';
   AddArgument('version', 'Installed FPC version (e.g. 3.2.2, 3.3.1)', False, False);
   AddTargetFlags('when several targets are installed');
-  AddFlag(StringFlag('target', #0, 'triplet', 'Uninstall a cross-compilation Target Units Pack (<cpu>-<os>)'));
-  AddFlag(StringFlag('tools', #0, 'os', 'Uninstall a Cross-Tools Pack (e.g. linux)'));
-  AddFlag(StringFlag('sysroot', #0, 'triplet', 'Uninstall a Target Sysroot Pack (<cpu>-<os>)'));
+  AddFlag(StringFlag('target', #0, 'triplet', 'Uninstall cross-compilation Target Units (<cpu>-<os>)'));
+  AddFlag(StringFlag('tools', #0, 'os', 'Uninstall Cross-Tools for a target OS (e.g. linux)'));
+  AddFlag(StringFlag('sysroot', #0, 'triplet', 'Uninstall Sysroot for <cpu>-<os>'));
   AddFlag(JsonFlag);
 end;
 
@@ -1766,7 +1794,7 @@ begin
     if (TargetFlag <> '') or (Context.FlagString('os') <> '') or (Context.FlagString('arch') <> '') then
       raise ENikError.Create('Cannot combine --sysroot with --target, --os, or --arch.');
     Target := ResolvePlatformTriplet(RequireValidTargetTriplet(SysrootFlag));
-    (Reporter as TSdkReporter).TargetSysrootUninstalled(UninstallTargetSysroot(Target));
+    (Reporter as TSdkReporter).SysrootUninstalled(UninstallSysroot(Target));
     Exit(0);
   end;
 
@@ -1779,11 +1807,11 @@ begin
     Target := ResolvePlatformTriplet(RequireValidTargetTriplet(TargetFlag));
     if Target <> GetHostPlatform then
     begin
-      (Reporter as TSdkReporter).TargetPackUninstalled(UninstallTargetPack(Context.Args[0], Target));
+      (Reporter as TSdkReporter).TargetUnitsUninstalled(UninstallTargetUnits(Context.Args[0], Target));
       Exit(0);
     end;
   end;
-  (Reporter as TSdkReporter).Uninstalled(UninstallSdk(Context.Args[0],
+  (Reporter as TSdkReporter).CompilerUninstalled(UninstallCompiler(Context.Args[0],
     BuildTargetTripletFilter(Context.FlagString('os'), Context.FlagString('arch'))));
   Result := 0;
 end;
@@ -1792,7 +1820,7 @@ end;
 
 constructor TSdkInfoCommand.Create;
 begin
-  inherited Create('info', 'Display details and verified paths of an installed SDK');
+  inherited Create('info', 'Display details and verified paths of an installed Compiler');
   SetAliases(['status']);
   AddArgument('version', 'Installed FPC version (e.g. 3.2.2, 3.3.1)', True, False);
   AddTargetFlags('when several targets are installed');
@@ -1801,13 +1829,13 @@ end;
 
 function TSdkInfoCommand.Execute(Context: TCommandContext): Integer;
 var
-  Sdk: TInstalledSdk;
-  Paths: TSdkResolvedPaths;
+  Compiler: TInstalledCompiler;
+  Paths: TCompilerResolvedPaths;
 begin
-  Sdk := RequireInstalledSdkForTarget(Context.Args[0],
+  Compiler := RequireInstalledCompilerForTarget(Context.Args[0],
     BuildTargetTripletFilter(Context.FlagString('os'), Context.FlagString('arch')));
-  Paths := Sdk.ResolvePaths;
-  (Reporter as TSdkReporter).Described(Sdk, GetDirectorySizeSafe(Sdk.InstallPath), Paths);
+  Paths := Compiler.ResolvePaths;
+  (Reporter as TSdkReporter).Described(Compiler, GetDirectorySizeSafe(Compiler.InstallPath), Paths);
   Result := 0;
 end;
 
@@ -1815,10 +1843,11 @@ end;
 
 constructor TSdkCommand.Create;
 begin
-  inherited Create('sdk', 'Discover, install, inspect and remove Free Pascal SDKs');
+  inherited Create('sdk', 'Discover, install, inspect and remove Free Pascal SDK components');
   Group := 'Toolchain commands';
-  Description := 'Manage the portable Free Pascal SDKs that `nik` builds with. They live in ' +
-    '`~/.nikrun` (or `NIKRUN_HOME`) and are installed on demand.';
+  Description := 'Manage the portable Free Pascal SDK components (Compilers, Target Units, ' +
+    'Cross-Tools, and Sysroots) that `nik` builds with. They live in `~/.nikrun/sdk` ' +
+    '(or `NIKRUN_HOME`) and are installed on demand.';
   Examples :=
     '```'#10 +
     'nik sdk list'#10 +

@@ -397,7 +397,7 @@ var
   RtlRes, PkgRes: TInspectUnitResult;
 begin
   WriteFakeSdk(FHome, '3.2.2');
-  SdkPath := JoinPath(JoinPath(FHome, 'sdks'), 'fake-sdk');
+  SdkPath := JoinPath(JoinPath(JoinPath(FHome, 'sdk'), 'compilers'), 'fake-sdk');
   RtlFile := JoinPath(SdkPath, 'source' + PathDelim + 'rtl' + PathDelim + 'objpas' + PathDelim + 'fakesys.pp');
   EnsureDirExists(ExtractFileDir(RtlFile));
   WriteFileTextUtf8(RtlFile,
@@ -653,7 +653,7 @@ begin
   AssertTrue(DepRes.Matches[0].Signature, Pos('function DepPing: Integer;', DepRes.Matches[0].Signature) > 0);
 
   WriteFakeSdk(FHome, '3.2.2');
-  SdkPath := JoinPath(JoinPath(FHome, 'sdks'), 'fake-sdk');
+  SdkPath := JoinPath(JoinPath(JoinPath(FHome, 'sdk'), 'compilers'), 'fake-sdk');
   RtlFile := JoinPath(SdkPath, 'source' + PathDelim + 'rtl' + PathDelim + 'objpas' + PathDelim + 'fakesys.pp');
   EnsureDirExists(ExtractFileDir(RtlFile));
   WriteFileTextUtf8(RtlFile,

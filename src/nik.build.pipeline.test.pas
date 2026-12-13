@@ -351,7 +351,7 @@ begin
     Obj.Free;
   end;
   Res := Default(TProjectCompileResult);
-  Res.HostSdk.Manifest.SdkId := 'sdk-1';
+  Res.HostSdk.Manifest.Id := 'sdk-1';
   Res.HostSdk.Manifest.FpcVersion := '3.3.1';
   Res.HostSdk.Manifest.HostTriplet := 'aarch64-win64';
   Res.Target := TPlatform.Create(caX86_64, osWin64);
@@ -381,13 +381,13 @@ begin
     Probe.Res.Manifest.ProjectName := 'demo';
     Probe.Res.Manifest.ProfileName := 'release';
     Probe.Res.Manifest.ManifestPath := 'app/nik.yaml';
-    Probe.Res.HostSdk.Manifest.SdkId := 'sdk-1';
+    Probe.Res.HostSdk.Manifest.Id := 'sdk-1';
     Probe.Res.HostSdk.Manifest.FpcVersion := '3.3.1';
     Probe.Res.HostSdk.Manifest.HostTriplet := 'aarch64-win64';
     Probe.Res.Target := TPlatform.Create(caX86_64, osWin64);
     Probe.Res.IsCrossBuild := True;
-    Probe.Res.HasTargetPack := True;
-    Probe.Res.TargetPack.Manifest.TargetPackId := 'target-pack-1';
+    Probe.Res.HasTargetUnits := True;
+    Probe.Res.TargetUnits.Manifest.Id := 'target-pack-1';
     Probe.Res.Compile.Spec.OutputBinaryPath := 'app/demo.exe';
     Probe.Res.Compile.ParsedOutput.WarningCount := 2;
     SetLength(Probe.Warnings, 1);

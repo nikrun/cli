@@ -294,7 +294,11 @@ begin
   Home := UniqueTempDir('nik-paths-home');
   SetNikrunHomeOverride('  ' + Home + '  ');
   AssertEquals(ExpandFileName(Home), GetNikrunHomeDir);
-  AssertEquals(JoinPath(ExpandFileName(Home), 'sdks'), GetNikrunSdksDir);
+  AssertEquals(JoinPath(ExpandFileName(Home), 'sdk'), GetNikrunSdkDir);
+  AssertEquals(JoinPath(JoinPath(ExpandFileName(Home), 'sdk'), 'compilers'), GetNikrunCompilersDir);
+  AssertEquals(JoinPath(JoinPath(ExpandFileName(Home), 'sdk'), 'targetunits'), GetNikrunTargetUnitsDir);
+  AssertEquals(JoinPath(JoinPath(ExpandFileName(Home), 'sdk'), 'crosstools'), GetNikrunCrossToolsDir);
+  AssertEquals(JoinPath(JoinPath(ExpandFileName(Home), 'sdk'), 'sysroots'), GetNikrunSysrootsDir);
   AssertEquals(JoinPath(ExpandFileName(Home), 'cache'), GetNikrunCacheDir);
   AssertEquals(JoinPath(JoinPath(ExpandFileName(Home), 'cache'), 'pkg'), GetNikrunPkgCacheDir);
   AssertTrue('the SDK index cache lives below the nikrun home',

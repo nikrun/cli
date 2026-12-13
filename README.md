@@ -59,10 +59,10 @@ flowchart TB
         LSP["Language Server (nik lsp)"]
     end
 
-    subgraph SDKS["Portable Free Pascal SDKs (~/.nikrun/sdks)"]
+    subgraph SDKS["Portable Free Pascal SDK Components (~/.nikrun/sdk)"]
         FPC["ppc* Compiler + Platform Binutils"]
-        PPU["Precompiled Units (.ppu)"]
-        SRC["Clean RTL & Packages Sources"]
+        PPU["Precompiled Units (.ppu) & Cross Target Units"]
+        SRC["Clean RTL & Packages Sources + Cross-Tools & Sysroots"]
     end
 
     REG["nikrun/sdk Releases (index.json)"]
@@ -89,15 +89,15 @@ flowchart TB
 ## Quick Start
 
 ```bash
-# Discover & manage Free Pascal SDKs (published by nikrun/sdk)
-nik sdk list                     # List locally installed SDKs
-nik sdk list --remote            # Browse available prebuilt SDKs across versions & architectures
-nik sdk install 3.2.4            # Download, SHA-256 verify, and configure Free Pascal 3.2.4
-nik sdk install 3.3.1            # Install Free Pascal 3.3.1 alongside 3.2.4
-nik sdk install 3.3.1 --target x86_64-linux  # Install Host SDK + Linux cross-compile packs
-nik sdk update                   # Update installed SDKs to the newest prebuilt commits (--json-stream supported)
-nik sdk info 3.3.1               # Inspect SDK health and verified toolchain paths (--json supported)
-nik sdk uninstall 3.3.1          # Remove the installed SDK that 3.3.1 resolves to
+# Discover & manage Free Pascal SDK components (published by nikrun/sdk)
+nik sdk list                     # List locally installed SDK components (Compilers, Target Units, Cross-Tools, Sysroots)
+nik sdk list --remote            # Browse available prebuilt SDK components across versions & architectures
+nik sdk install 3.2.4            # Download, SHA-256 verify, and configure Free Pascal Compiler 3.2.4
+nik sdk install 3.3.1            # Install Free Pascal Compiler 3.3.1 alongside 3.2.4
+nik sdk install 3.3.1 --target x86_64-linux  # Install Compiler + Linux cross-compile components (Target Units, Cross-Tools, Sysroot)
+nik sdk update                   # Update installed Compilers to the newest prebuilt commits (--json-stream supported)
+nik sdk info 3.3.1               # Inspect Compiler health and verified toolchain paths (--json supported)
+nik sdk uninstall 3.3.1          # Remove the installed Compiler that 3.3.1 resolves to
 
 # Scaffold and build Object Pascal projects
 nik init my-app                  # Scaffold a program project (applies ~/.nikrun/template.yaml if present)
@@ -105,7 +105,7 @@ nik init my-lib --lib            # Scaffold a shared library (.dll / .so / .dyli
 nik init my-units --pkg          # Scaffold a source-first Object Pascal package
 nik build                        # Compile using nik.yaml (auto-installs missing SDK & hydrates dependencies)
 nik build -p release             # Optimized release build (--profile release)
-nik build --target x86_64-linux  # Cross-compile for another CPU/OS using managed target packs
+nik build --target x86_64-linux  # Cross-compile for another CPU/OS using managed Target Units, Cross-Tools & Sysroot
 nik build --locked --offline     # Hermetic CI/offline build using only local SDKs, nik.lock & cached packages
 nik build --clean --json         # Clean checkout cache and emit structured JSON diagnostics
 nik run -- --port 8080           # Build and start the program, passing arguments after --
@@ -182,8 +182,9 @@ cli/
 ├── build-lib/          # Shared Nikrun build & release library (Git submodule)
 ├── scripts/            # Helper scripts for tasks nik does not cover
 ├── src/
-│   ├── nik.*.pas       # The nik CLI: commands, SDK & package management, manifest, build, test runner, LSP & DAP
+│   ├── nik.*.pas       # The nik CLI: commands, manifest, package management, build, test runner, LSP & DAP
 │   ├── *.test.pas      # fpcunit tests next to the units they test (run by `nik test`)
+│   ├── nik.sdk/        # SDK components (Compiler, Target Units, Cross-Tools, Sysroot), store, remote index & resolver
 │   ├── nik.protocol.rpc/     # JSON-RPC 2.0 transport shared by the MCP, LSP and DAP servers
 │   ├── nik.protocol.rpc.mcp/ # Model Context Protocol types & server base
 │   ├── nik.protocol.rpc.lsp/ # Language Server Protocol types & server base

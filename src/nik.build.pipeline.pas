@@ -363,11 +363,11 @@ begin
   if FVerbose then
   begin
     Context.WriteLine(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
-    Context.WriteLine(StyleMuted('    Host SDK : ' + Prepared.HostSdk.Manifest.SdkId));
-    if Prepared.HasTargetPack then
-      Context.WriteLine(StyleMuted('    Target   : ' + Prepared.TargetPack.Manifest.TargetPackId));
+    Context.WriteLine(StyleMuted('    Compiler : ' + Prepared.HostSdk.Manifest.Id));
+    if Prepared.HasTargetUnits then
+      Context.WriteLine(StyleMuted('    Target   : ' + Prepared.TargetUnits.Manifest.Id));
     if Prepared.HasCrossTools then
-      Context.WriteLine(StyleMuted('    Tools    : ' + Prepared.CrossTools.Manifest.ToolsId));
+      Context.WriteLine(StyleMuted('    Tools    : ' + Prepared.CrossTools.Manifest.Id));
     if Prepared.EffectiveSysrootPath <> '' then
       Context.WriteLine(StyleMuted('    Sysroot  : ' + Prepared.EffectiveSysrootPath));
     Context.WriteLine(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
@@ -477,21 +477,21 @@ begin
     Root.Add('project', ProjObj);
 
     ToolObj := ToolchainJson(Res, Res.SdkAutoInstalled);
-    if Res.HasTargetPack then
-      ToolObj.Add('targetPackId', Res.TargetPack.Manifest.TargetPackId)
+    if Res.HasTargetUnits then
+      ToolObj.Add('targetPackId', Res.TargetUnits.Manifest.Id)
     else
       ToolObj.Add('targetPackId', TJSONNull.Create);
-    ToolObj.Add('targetPackInstalled', Res.TargetPackAutoInstalled);
+    ToolObj.Add('targetPackInstalled', Res.TargetUnitsAutoInstalled);
     if Res.HasCrossTools then
-      ToolObj.Add('crossToolsId', Res.CrossTools.Manifest.ToolsId)
+      ToolObj.Add('crossToolsId', Res.CrossTools.Manifest.Id)
     else
       ToolObj.Add('crossToolsId', TJSONNull.Create);
     ToolObj.Add('crossToolsInstalled', Res.CrossToolsAutoInstalled);
-    if Res.HasTargetSysroot then
-      ToolObj.Add('sysrootId', Res.TargetSysroot.Manifest.SysrootId)
+    if Res.HasSysroot then
+      ToolObj.Add('sysrootId', Res.Sysroot.Manifest.Id)
     else
       ToolObj.Add('sysrootId', TJSONNull.Create);
-    ToolObj.Add('sysrootInstalled', Res.TargetSysrootAutoInstalled);
+    ToolObj.Add('sysrootInstalled', Res.SysrootAutoInstalled);
     ToolObj.Add('sysrootPath', StringOrNull(Res.EffectiveSysrootPath));
     ToolObj.Add('installPath', Res.HostSdk.InstallPath);
     ToolObj.Add('compilerBinary', Res.Compile.Spec.CompilerBinary);
@@ -552,7 +552,7 @@ end;
 function ToolchainJson(const Res: TProjectCompileResult; SdkInstalled: Boolean): TJSONObject;
 begin
   Result := TJSONObject.Create;
-  Result.Add('sdkId', Res.HostSdk.Manifest.SdkId);
+  Result.Add('sdkId', Res.HostSdk.Manifest.Id);
   Result.Add('fpcVersion', Res.HostSdk.Manifest.FpcVersion);
   Result.Add('hostTriplet', Res.HostSdk.Manifest.HostTriplet);
   Result.Add('targetTriplet', Res.Target.Triplet);
@@ -592,7 +592,7 @@ begin
   AddFlag(StringFlag('target', #0, 'triplet',
     'Target platform triplet (e.g. x86_64-win64, aarch64-win64, x86_64-linux, aarch64-linux, x86_64-darwin, aarch64-darwin)'));
   AddFlag(StringFlag('sysroot', #0, 'dir',
-    'Target sysroot directory override for Linux cross-linking (or set NIKRUN_SYSROOT)'));
+    'Sysroot directory override for Linux cross-linking (or set NIKRUN_SYSROOT)'));
   AddProjectFlags(Self, 'Clean the profile build cache (.nik/cache) and force a rebuild (-B)',
     'Use this version instead of ''version'' from nik.yaml for this build (e.g. a CI tag); ' +
     'it feeds the generated unit nikmanifest and the Windows resource');

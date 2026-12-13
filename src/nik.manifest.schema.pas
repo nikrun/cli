@@ -309,8 +309,8 @@ function ToolchainKeySpecs: TManifestKeySpecArray;
 begin
   Result := nil;
   AppendKeySpec(Result, MakeKeySpec('fpc', mvkScalar, 'string (exact version)', '', '',
-    'Required exact Free Pascal SDK version (e.g. `3.2.2`, `3.2.4`, `3.3.1`).',
-    'Pins the exact Free Pascal compiler & RTL version from `~/.nikrun/sdks/`. Automatically provisioned on `nik build` when missing locally.'));
+    'Required exact Free Pascal Compiler version (e.g. `3.2.2`, `3.2.4`, `3.3.1`).',
+    'Pins the exact Free Pascal Compiler & RTL version from `~/.nikrun/sdk/compilers/`. Automatically provisioned on `nik build` when missing locally.'));
   AppendKeySpec(Result, MakeKeySpec('target', mvkScalar, 'string (triplet)', TargetNative,
     FpcFlagLabel(ffTargetCpu) + ' ' + FpcFlagLabel(ffTargetOs),
     'Target CPU-OS triplet or `native`.',

@@ -403,7 +403,7 @@ begin
   EnsureDirExists(Home);
   SetNikrunHomeOverride(Home);
   // A fresh SDK index copy: opening nik.yaml then starts no background refresh process.
-  WriteFileTextUtf8(GetNikrunSdkIndexCacheFile, '{"schemaVersion":1,"sdks":[]}');
+  WriteFileTextUtf8(GetNikrunSdkIndexCacheFile, '{"schemaVersion":1,"compilers":[]}');
   FProject := JoinPath(FRoot, 'proj');
   WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'), ManifestText);
   WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'src'), 'main.pas'), MainText);

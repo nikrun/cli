@@ -77,7 +77,7 @@ implementation
 uses
   nik.git, Classes, StrUtils, DateUtils, fpjson, jsonparser, nik.yaml,
   nik.paths, nik.fs, nik.log, nik.sha256, nik.pkg.types, nik.git.repository, nik.fetch.cache, nik.fetch.git,
-  nik.sdk.manager, nik.source.url;
+  nik.sdk.resolve, nik.source.url;
 
 function ClassifySource(const ASource: string): TSourceKind;
 var

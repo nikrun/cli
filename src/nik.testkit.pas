@@ -21,11 +21,11 @@ function FileUrl(const Path: string): string;
   Returns stdout and stderr together. }
 function RunGit(const Dir: string; const Args: array of string): string;
 
-{ Installs a fake Free Pascal SDK (FpcVersion, host target, a dummy compiler binary and fpc.cfg) below
-  Home/sdks/fake-sdk, for code that resolves an SDK but runs no compiler. }
+{ Installs a fake Free Pascal Compiler (FpcVersion, host target, a dummy compiler binary and fpc.cfg) below
+  Home/sdk/compilers/fake-sdk, for code that resolves a Compiler but runs no compiler. }
 procedure WriteFakeSdk(const Home, FpcVersion: string);
-{ Like WriteFakeSdk for one build: Home/sdks/SdkId with GitCommit and BuiltAtUtc in sdk-manifest.json. }
-procedure WriteFakeSdkBuild(const Home, SdkId, FpcVersion, GitCommit, BuiltAtUtc: string);
+{ Like WriteFakeSdk for one build: Home/sdk/compilers/CompilerId with GitCommit and BuiltAtUtc in component.json. }
+procedure WriteFakeSdkBuild(const Home, CompilerId, FpcVersion, GitCommit, BuiltAtUtc: string);
 
 { Parses Args (without the program name) against the commands below Root. The caller frees the result. }
 function ParseArgs(Root: TCommand; const Args: array of string): TParseResult;
@@ -82,7 +82,7 @@ implementation
 uses
   Classes, Pascaline.Text, Pascaline.Core.Render, Pascaline.Style.Theme,
   jsonparser, Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.host, nik.process,
-  nik.sdk.local.manifest, nik.sdk.local;
+  nik.sdk.component, nik.sdk.component.compiler;
 
 function UniqueTempDir(const Prefix: string): string;
 var
@@ -177,21 +177,21 @@ begin
   WriteFakeSdkBuild(Home, 'fake-sdk', FpcVersion, '', '');
 end;
 
-procedure WriteFakeSdkBuild(const Home, SdkId, FpcVersion, GitCommit, BuiltAtUtc: string);
+procedure WriteFakeSdkBuild(const Home, CompilerId, FpcVersion, GitCommit, BuiltAtUtc: string);
 var
-  SdkDir, PpcRel: string;
-  Manifest: TSdkManifest;
+  CompilerDir, PpcRel: string;
+  Manifest: TCompilerManifest;
 begin
-  SdkDir := JoinPath(JoinPath(Home, 'sdks'), SdkId);
+  CompilerDir := JoinPath(JoinPath(JoinPath(Home, 'sdk'), 'compilers'), CompilerId);
   {$IFDEF WINDOWS}
   PpcRel := 'bin/ppcfake.exe';
   {$ELSE}
   PpcRel := 'bin/ppcfake';
   {$ENDIF}
-  EnsureDirExists(JoinPath(SdkDir, 'bin'));
-  Manifest := Default(TSdkManifest);
-  Manifest.SchemaVersion := SDK_MANIFEST_SCHEMA_VERSION;
-  Manifest.SdkId := SdkId;
+  EnsureDirExists(JoinPath(CompilerDir, 'bin'));
+  Manifest := Default(TCompilerManifest);
+  Manifest.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
+  Manifest.Id := CompilerId;
   Manifest.FpcVersion := FpcVersion;
   Manifest.GitCommit := GitCommit;
   Manifest.BuiltAtUtc := BuiltAtUtc;
@@ -204,9 +204,9 @@ begin
   Manifest.Paths.UnitsDir := 'units/' + GetHostCpu + '-' + GetHostOs;
   Manifest.Paths.RtlSourceDir := 'source/rtl';
   Manifest.Paths.PackagesSourceDir := 'source/packages';
-  Manifest.WriteTo(SdkDir);
-  WriteFileTextUtf8(JoinPath(SdkDir, NormalizeNativeSeparators(PpcRel)), 'not a compiler');
-  WriteFileTextUtf8(JoinPath(JoinPath(SdkDir, 'bin'), 'fpc.cfg'), '# fake' + LineEnding);
+  Manifest.WriteTo(CompilerDir);
+  WriteFileTextUtf8(JoinPath(CompilerDir, NormalizeNativeSeparators(PpcRel)), 'not a compiler');
+  WriteFileTextUtf8(JoinPath(JoinPath(CompilerDir, 'bin'), 'fpc.cfg'), '# fake' + LineEnding);
 end;
 
 function ParseArgs(Root: TCommand; const Args: array of string): TParseResult;

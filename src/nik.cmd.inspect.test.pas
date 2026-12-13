@@ -378,7 +378,7 @@ var
   Info: TSearchRec;
 begin
   Result := 0;
-  if FindFirst(JoinPath(JoinPath(FHome, 'sdks'), '*'), faDirectory, Info) = 0 then
+  if FindFirst(JoinPath(JoinPath(JoinPath(FHome, 'sdk'), 'compilers'), '*'), faDirectory, Info) = 0 then
   try
     repeat
       if (Info.Name <> '.') and (Info.Name <> '..') then

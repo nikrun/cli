@@ -5,12 +5,13 @@ interface
 uses
   SysUtils;
 
-procedure SetNikrunHomeOverride(const APath: string);
+procedure SetNikrunHomeOverride(const Path: string);
 function GetUserHomeDir: string;
 function GetNikrunHomeDir: string;
-function GetNikrunSdksDir: string;
-function GetNikrunTargetsDir: string;
-function GetNikrunToolsDir: string;
+function GetNikrunSdkDir: string;
+function GetNikrunCompilersDir: string;
+function GetNikrunTargetUnitsDir: string;
+function GetNikrunCrossToolsDir: string;
 function GetNikrunSysrootsDir: string;
 function GetNikrunCacheDir: string;
 function GetNikrunPkgCacheDir: string;
@@ -72,9 +73,9 @@ uses
 var
   GNikrunHomeOverride: string = '';
 
-procedure SetNikrunHomeOverride(const APath: string);
+procedure SetNikrunHomeOverride(const Path: string);
 begin
-  GNikrunHomeOverride := Trim(APath);
+  GNikrunHomeOverride := Trim(Path);
 end;
 
 function NormalizeNativeSeparators(const APath: string): string;
@@ -287,24 +288,29 @@ begin
   Result := JoinPath(GetUserHomeDir, '.nikrun');
 end;
 
-function GetNikrunSdksDir: string;
+function GetNikrunSdkDir: string;
 begin
-  Result := JoinPath(GetNikrunHomeDir, 'sdks');
+  Result := JoinPath(GetNikrunHomeDir, 'sdk');
 end;
 
-function GetNikrunTargetsDir: string;
+function GetNikrunCompilersDir: string;
 begin
-  Result := JoinPath(GetNikrunHomeDir, 'targets');
+  Result := JoinPath(GetNikrunSdkDir, 'compilers');
 end;
 
-function GetNikrunToolsDir: string;
+function GetNikrunTargetUnitsDir: string;
 begin
-  Result := JoinPath(GetNikrunHomeDir, 'tools');
+  Result := JoinPath(GetNikrunSdkDir, 'targetunits');
+end;
+
+function GetNikrunCrossToolsDir: string;
+begin
+  Result := JoinPath(GetNikrunSdkDir, 'crosstools');
 end;
 
 function GetNikrunSysrootsDir: string;
 begin
-  Result := JoinPath(GetNikrunHomeDir, 'sysroots');
+  Result := JoinPath(GetNikrunSdkDir, 'sysroots');
 end;
 
 function GetNikrunCacheDir: string;
