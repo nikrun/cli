@@ -26,6 +26,7 @@ type
     procedure TestParameterNamesAndPassModesInLiteralsAndAllModes;
     procedure TestNoiseSuppressionAndPrefixMatching;
     procedure TestOverloadDisambiguationAndTypecasts;
+    procedure TestOverloadResolutionForVariablesAndClasses;
     procedure TestNestedCallsAndInactiveRegionsSkipped;
     procedure TestEndIfAndProcedureEndBlockHints;
     procedure TestControlFlowBlockEndings;
@@ -143,9 +144,22 @@ var
 begin
   EnsureDirExists(JoinPath(FProj, 'stubs'));
   WriteFileTextUtf8(JoinPath(JoinPath(FProj, 'stubs'), 'objpas.pas'),
-    'unit objpas;' + LineEnding + 'interface' + LineEnding + 'implementation' + LineEnding + 'end.' + LineEnding);
+    'unit objpas;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  Integer = LongInt;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding);
   WriteFileTextUtf8(JoinPath(JoinPath(FProj, 'stubs'), 'system.pas'),
-    'unit system;' + LineEnding + 'interface' + LineEnding + 'implementation' + LineEnding + 'end.' + LineEnding);
+    'unit system;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TObject = class' + LineEnding +
+    '  end;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding);
   WriteFileTextUtf8(JoinPath(FProj, 'nik.yaml'),
     'program:' + LineEnding +
     '  name: inlaytest' + LineEnding +
@@ -306,6 +320,107 @@ begin
     AssertTrue('string overload matched TextValue: ' + JoinedHints(Hints), HasHintLabel(Hints, 'TextValue:'));
     AssertFalse('ambiguous overload Alpha suppressed: ' + JoinedHints(Hints), HasHintLabel(Hints, 'Alpha:'));
     AssertFalse('ambiguous overload Gamma suppressed: ' + JoinedHints(Hints), HasHintLabel(Hints, 'Gamma:'));
+  finally
+    Doc.Free;
+  end;
+end;
+
+procedure TPascalInlayHintsTests.TestOverloadResolutionForVariablesAndClasses;
+var
+  FilePath, Uri, Src: string;
+  Doc: TLspDocument;
+  Settings: TNikInlayHintSettings;
+  Hints: TLspInlayHintArray;
+  H: TLspInlayHint;
+begin
+  FilePath := JoinPath(JoinPath(FProj, 'src'), 'ovlvars.pas');
+  Uri := FilePathToUri(FilePath);
+  Src :=
+    'program ovlvars;' + LineEnding +                              // 0
+    '{$mode objfpc}{$H+}' + LineEnding +                           // 1
+    'type' + LineEnding +                                          // 2
+    '  TBaseItem = class' + LineEnding +                           // 3
+    '  public' + LineEnding +                                      // 4
+    '    constructor Create;' + LineEnding +                       // 5
+    '  end;' + LineEnding +                                        // 6
+    '  TSubObj = class(TBaseItem)' + LineEnding +                  // 7
+    '  end;' + LineEnding +                                        // 8
+    '  TSubArr = class(TBaseItem)' + LineEnding +                  // 9
+    '  end;' + LineEnding +                                        // 10
+    '  TSubOther = class(TBaseItem)' + LineEnding +                // 11
+    '  end;' + LineEnding +                                        // 12
+    '  TItemList = class' + LineEnding +                           // 13
+    '  public' + LineEnding +                                      // 14
+    '    function Add(Item: TBaseItem): Integer; overload;' + LineEnding + // 15
+    '    function Add(I: Integer): Integer; overload;' + LineEnding +      // 16
+    '    function Add(F: Double): Integer; overload;' + LineEnding +       // 17
+    '    function Add(const S: string): Integer; overload;' + LineEnding + // 18
+    '    function Add(AnArray: TSubArr): Integer; overload;' + LineEnding + // 19
+    '    function Add(AnObject: TSubObj): Integer; overload;' + LineEnding + // 20
+    '  end;' + LineEnding +                                        // 21
+    'constructor TBaseItem.Create; begin end;' + LineEnding +      // 22
+    'function TItemList.Add(Item: TBaseItem): Integer; begin Result := 0; end;' + LineEnding +
+    'function TItemList.Add(I: Integer): Integer; begin Result := 0; end;' + LineEnding +
+    'function TItemList.Add(F: Double): Integer; begin Result := 0; end;' + LineEnding +
+    'function TItemList.Add(const S: string): Integer; begin Result := 0; end;' + LineEnding +
+    'function TItemList.Add(AnArray: TSubArr): Integer; begin Result := 0; end;' + LineEnding +
+    'function TItemList.Add(AnObject: TSubObj): Integer; begin Result := 0; end;' + LineEnding +
+    'procedure ParseVal(NumValue: Integer); overload; begin end;' + LineEnding +
+    'procedure ParseVal(TextValue: string); overload; begin end;' + LineEnding +
+    'procedure ReadVal(var Target: Integer); overload; begin end;' + LineEnding +
+    'procedure ReadVal(const Source: string); overload; begin end;' + LineEnding +
+    'procedure SameSig(Alpha: Integer); overload; begin end;' + LineEnding +
+    'procedure SameSig(Beta: Integer); overload; begin end;' + LineEnding +
+    'var' + LineEnding +                                           // 35
+    '  N: Integer;' + LineEnding +                                 // 36
+    '  S: string;' + LineEnding +                                  // 37
+    '  List: TItemList;' + LineEnding +                            // 38
+    '  Obj: TSubObj;' + LineEnding +                               // 39
+    '  Arr: TSubArr;' + LineEnding +                               // 40
+    '  Other: TSubOther;' + LineEnding +                           // 41
+    'begin' + LineEnding +                                         // 42
+    '  List.Add(Obj);' + LineEnding +                              // 43
+    '  List.Add(Arr);' + LineEnding +                              // 44
+    '  List.Add(Other);' + LineEnding +                            // 45
+    '  List.Add(TSubObj.Create);' + LineEnding +                   // 46
+    '  List.Add(N);' + LineEnding +                                // 47
+    '  List.Add(0);' + LineEnding +                                // 48
+    '  ParseVal(N);' + LineEnding +                                // 49
+    '  ParseVal(S);' + LineEnding +                                // 50
+    '  ReadVal(N);' + LineEnding +                                 // 51
+    '  SameSig(N);' + LineEnding +                                 // 52
+    '  ParseVal(UnknownVar);' + LineEnding +                       // 53
+    'end.' + LineEnding;
+
+  FIndex.SyncOpenDocument(Uri, FilePath, Src);
+  Doc := TLspDocument.Create(Uri, 'objectpascal', 1, Src);
+  try
+    // In literals mode: ReadVal(N) still resolves `var` pass-mode; List.Add(0) resolves `I:` over `F: Double`
+    Settings := TNikInlayHintSettings.DefaultSettings;
+    Hints := BuildPascalInlayHints(FIndex, Uri, FilePath, Doc, FullDocRange(Src), Settings, [], []);
+    AssertTrue('literals mode: ReadVal(N) emits var pass mode: ' + JoinedHints(Hints),
+      HasHintLabel(Hints, 'var'));
+    AssertTrue('literals mode: List.Add(0) resolves Integer overload I:: ' + JoinedHints(Hints),
+      HasHintLabel(Hints, 'I:'));
+
+    // In all mode: every variable, class hierarchy & constructor overload resolves cleanly
+    Settings.ParameterNames := pnhmAll;
+    Hints := BuildPascalInlayHints(FIndex, Uri, FilePath, Doc, FullDocRange(Src), Settings, [], []);
+    AssertTrue('List.Add(Obj) -> AnObject:: ' + JoinedHints(Hints), HasHintLabel(Hints, 'AnObject:'));
+    AssertTrue('List.Add(Arr) -> AnArray:: ' + JoinedHints(Hints), HasHintLabel(Hints, 'AnArray:'));
+    AssertTrue('List.Add(Other) -> Item: (inherited): ' + JoinedHints(Hints), HasHintLabel(Hints, 'Item:'));
+    AssertTrue('List.Add(TSubObj.Create) -> AnObject: (2 hits): ' + JoinedHints(Hints),
+      CountHintsWithLabel(Hints, 'AnObject:') = 2);
+    AssertTrue('List.Add(N) -> I: (2 hits with 0): ' + JoinedHints(Hints),
+      CountHintsWithLabel(Hints, 'I:') = 2);
+    AssertTrue('ParseVal(N) -> NumValue:: ' + JoinedHints(Hints), HasHintLabel(Hints, 'NumValue:'));
+    AssertTrue('ParseVal(S) -> TextValue:: ' + JoinedHints(Hints), HasHintLabel(Hints, 'TextValue:'));
+    AssertTrue('ReadVal(N) -> var Target:: ' + JoinedHints(Hints), HasHintLabel(Hints, 'var Target:'));
+    AssertFalse('SameSig(N) with identical types stays suppressed: ' + JoinedHints(Hints),
+      HasHintLabel(Hints, 'Alpha:') or HasHintLabel(Hints, 'Beta:'));
+    for H in Hints do
+      if H.Position.Line = 53 then
+        Fail('undeclared ParseVal(UnknownVar) must not emit hint: ' + HintLabel(H));
   finally
     Doc.Free;
   end;

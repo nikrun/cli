@@ -45,7 +45,7 @@ uses
   nik.paths, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
 const
-  INLAY_CALL_BUDGET_MS = 120;
+  INLAY_CALL_BUDGET_MS = 250;
   INLAY_MAX_COND_LABEL_LEN = 48;
   INLAY_ENDIF_MIN_LINES = 5;
 
@@ -126,6 +126,10 @@ type
     MinRequired: Integer;
     IsOpenArgs: Boolean;
     DisplayName: string;
+    HasDeclCaret: Boolean;
+    DeclCaret: TCodeXYPosition;
+    HasMainCaret: Boolean;
+    MainCaret: TCodeXYPosition;
   end;
   TPasCalleeCandidateArray = array of TPasCalleeCandidate;
 
@@ -1047,6 +1051,37 @@ begin
     Result := True;
   end;
 end;
+
+function IsStrictTypeMatchForLiteral(const TypeLower: string; Kind: TLiteralKind): Boolean;
+begin
+  if (TypeLower = '') or (Kind = lkNone) then
+    Exit(True);
+
+  case Kind of
+    lkInt:
+      Result := (Pos('int', TypeLower) > 0) or (Pos('word', TypeLower) > 0) or
+                (Pos('byte', TypeLower) > 0) or (Pos('cardinal', TypeLower) > 0) or
+                (Pos('size', TypeLower) > 0) or (Pos('ptruint', TypeLower) > 0) or
+                (Pos('ptrint', TypeLower) > 0) or (Pos('native', TypeLower) > 0) or
+                (Pos('dword', TypeLower) > 0) or (Pos('uint', TypeLower) > 0);
+    lkFloat:
+      Result := (Pos('double', TypeLower) > 0) or (Pos('single', TypeLower) > 0) or
+                (Pos('extended', TypeLower) > 0) or (Pos('real', TypeLower) > 0) or
+                (Pos('float', TypeLower) > 0) or (Pos('currency', TypeLower) > 0);
+    lkString:
+      Result := (Pos('string', TypeLower) > 0) or (Pos('tfilename', TypeLower) > 0);
+    lkChar:
+      Result := (Pos('char', TypeLower) > 0) and (Pos('pchar', TypeLower) = 0) and
+                (Pos('pwidechar', TypeLower) = 0) and (Pos('pansichar', TypeLower) = 0) and
+                (Pos('punicodechar', TypeLower) = 0);
+    lkBool:
+      Result := Pos('bool', TypeLower) > 0;
+    lkNil, lkSet:
+      Result := IsTypeCompatibleWithLiteral(TypeLower, Kind);
+  else
+    Result := True;
+  end;
+end;
 {$pop}
 
 function ParamNodeHasDefaultValue(ProcTool: TFindDeclarationTool;
@@ -1074,8 +1109,9 @@ var
   ProcTool: TFindDeclarationTool;
   RawParams, GroupPassMode, GroupType, CleanDecl, DeclLineText: string;
   Parts: TStringArray;
-  I, MinReq, StartColUtf16, EndColUtf16: Integer;
+  I, MinReq, StartColUtf16, EndColUtf16, DeclCleanPos, MainCleanPos: Integer;
   Caret: TCodeXYPosition;
+  MainCtx: TFindContext;
   ParamLoc: TLspLocation;
   HasLoc: Boolean;
 begin
@@ -1096,6 +1132,23 @@ begin
       HeadNode := HeadNode.NextBrother;
     if HeadNode <> nil then
     begin
+      DeclCleanPos := ProcTool.GetNodeMainPos(HeadNode);
+      if (DeclCleanPos > 0) and ProcTool.CleanPosToCaret(DeclCleanPos, Caret) then
+      begin
+        Cand.HasDeclCaret := True;
+        Cand.DeclCaret := Caret;
+      end;
+      MainCtx := ProcTool.FindMainDeclarationNode(HeadNode, False);
+      if (MainCtx.Tool <> nil) and (MainCtx.Node <> nil) then
+      begin
+        MainCleanPos := MainCtx.Tool.GetNodeMainPos(MainCtx.Node);
+        if (MainCleanPos > 0) and MainCtx.Tool.CleanPosToCaret(MainCleanPos, Caret) then
+        begin
+          Cand.HasMainCaret := True;
+          Cand.MainCaret := Caret;
+        end;
+      end;
+
       ParamListNode := HeadNode.FirstChild;
       while (ParamListNode <> nil) and (ParamListNode.Desc <> ctnParameterList) do
         ParamListNode := ParamListNode.NextBrother;
@@ -1219,6 +1272,59 @@ begin
     if not Cand.Params[I].HasDefault then
       Inc(MinReq);
   Cand.MinRequired := MinReq;
+  Result := True;
+end;
+
+function CandidatesDisagree(const Cands: TPasCalleeCandidateArray; ArgCount: Integer): Boolean;
+var
+  K, CIdx: Integer;
+  FirstPass, FirstNameLower: string;
+begin
+  if Length(Cands) <= 1 then
+    Exit(False);
+  for K := 0 to ArgCount - 1 do
+  begin
+    if K >= Length(Cands[0].Params) then
+      Exit(True);
+    FirstPass := Cands[0].Params[K].PassMode;
+    FirstNameLower := Cands[0].Params[K].NameLower;
+    for CIdx := 1 to High(Cands) do
+    begin
+      if (K >= Length(Cands[CIdx].Params)) or
+         (Cands[CIdx].Params[K].PassMode <> FirstPass) or
+         (Cands[CIdx].Params[K].NameLower <> FirstNameLower) then
+        Exit(True);
+    end;
+  end;
+  Result := False;
+end;
+
+function CandidateMatchesCaret(const Cand: TPasCalleeCandidate;
+  Code: TCodeBuffer; X, Y: Integer): Boolean;
+begin
+  Result :=
+    (Cand.HasMainCaret and (Cand.MainCaret.Code = Code) and (Cand.MainCaret.Y = Y) and (Cand.MainCaret.X = X)) or
+    (Cand.HasDeclCaret and (Cand.DeclCaret.Code = Code) and (Cand.DeclCaret.Y = Y) and (Cand.DeclCaret.X = X));
+end;
+
+function CandidateMatchesLine(const Cand: TPasCalleeCandidate;
+  Code: TCodeBuffer; Y: Integer): Boolean;
+begin
+  Result :=
+    (Cand.HasMainCaret and (Cand.MainCaret.Code = Code) and (Cand.MainCaret.Y = Y)) or
+    (Cand.HasDeclCaret and (Cand.DeclCaret.Code = Code) and (Cand.DeclCaret.Y = Y));
+end;
+
+function SameParamTypeSignature(const First, Second: TPasCalleeCandidate; ArgCount: Integer): Boolean;
+var
+  K: Integer;
+begin
+  for K := 0 to ArgCount - 1 do
+  begin
+    if (K >= Length(First.Params)) or (K >= Length(Second.Params)) or
+       (First.Params[K].TypeLower <> Second.Params[K].TypeLower) then
+      Exit(False);
+  end;
   Result := True;
 end;
 
@@ -2632,14 +2738,17 @@ var
       end;
     end;
 
-    procedure EmitHintsForCall(ParenByte: Integer; const CallArgs: TCallArgSpanArray);
+    procedure EmitHintsForCall(IdentByte, ParenByte: Integer; const CallArgs: TCallArgSpanArray);
     var
-      ParenPos: TLspPosition;
-      X, Y, CIdx, K, RemCount: Integer;
+      ParenPos, IdentPos: TLspPosition;
+      X, Y, IdentX, IdentY, CIdx, K, RemCount: Integer;
+      DeclX, DeclY, DeclTopLine, BlockTopLine, BlockBottomLine, MatchIdx, LineMatchCount: Integer;
+      DeclCode: TCodeBuffer;
       Contexts: TCodeContextInfo;
       Cands, Filtered: TPasCalleeCandidateArray;
       Cand: TPasCalleeCandidate;
-      LiteralMatch, AgreePass, AgreeName, ShowPass, ShowName: Boolean;
+      LiteralMatch, AnyLiteralArg, LiteralFilterEmpty, DuplicateSig: Boolean;
+      AgreePass, AgreeName, ShowPass, ShowName: Boolean;
       FirstPass, FirstNameLower, FirstDisplayName, LabelStr: string;
       ChosenParam: TPasFormalParam;
       ArgPos: TLspPosition;
@@ -2677,9 +2786,18 @@ var
         if Length(Cands) = 0 then
           Exit;
 
-        // Filter overloaded candidates by literal-kind compatibility when > 1 remain
+        // Pass 1: Filter overloaded candidates by literal-kind compatibility when > 1 remain
+        LiteralFilterEmpty := False;
         if Length(Cands) > 1 then
         begin
+          AnyLiteralArg := False;
+          for K := 0 to High(CallArgs) do
+            if CallArgs[K].IsLiteral then
+            begin
+              AnyLiteralArg := True;
+              Break;
+            end;
+
           Filtered := nil;
           for CIdx := 0 to High(Cands) do
           begin
@@ -2702,7 +2820,102 @@ var
             end;
           end;
           if Length(Filtered) > 0 then
-            Cands := Filtered;
+            Cands := Filtered
+          else if AnyLiteralArg then
+            LiteralFilterEmpty := True;
+
+          if (Length(Cands) > 1) and AnyLiteralArg and (not LiteralFilterEmpty) then
+          begin
+            Filtered := nil;
+            for CIdx := 0 to High(Cands) do
+            begin
+              LiteralMatch := True;
+              for K := 0 to High(CallArgs) do
+              begin
+                if K >= Length(Cands[CIdx].Params) then
+                  Break;
+                if CallArgs[K].IsLiteral and
+                   (not IsStrictTypeMatchForLiteral(Cands[CIdx].Params[K].TypeLower, CallArgs[K].LitKind)) then
+                begin
+                  LiteralMatch := False;
+                  Break;
+                end;
+              end;
+              if LiteralMatch then
+              begin
+                SetLength(Filtered, Length(Filtered) + 1);
+                Filtered[High(Filtered)] := Cands[CIdx];
+              end;
+            end;
+            if Length(Filtered) > 0 then
+              Cands := Filtered;
+          end;
+        end;
+
+        // Pass 2: Ask CodeTools FindDeclaration to resolve variable/expression argument overloads
+        if (Length(Cands) > 1) and (not LiteralFilterEmpty) and
+           CandidatesDisagree(Cands, Length(CallArgs)) then
+        begin
+          IdentPos := WorkDoc.ByteIndexToPosition(IdentByte);
+          IdentY := IdentPos.Line + 1;
+          IdentX := Utf16ColToByteIndex(WorkDoc.GetLineText(IdentPos.Line), IdentPos.Character);
+          if IdentX < 1 then
+            IdentX := 1;
+
+          CodeToolBoss.ClearError;
+          DeclCode := nil;
+          DeclX := 0;
+          DeclY := 0;
+          if CodeToolBoss.FindDeclaration(Buf, IdentX, IdentY, DeclCode, DeclX, DeclY,
+               DeclTopLine, BlockTopLine, BlockBottomLine, [fsfFindMainDeclaration]) and
+             (DeclCode <> nil) then
+          begin
+            MatchIdx := -1;
+            for CIdx := 0 to High(Cands) do
+            begin
+              if CandidateMatchesCaret(Cands[CIdx], DeclCode, DeclX, DeclY) then
+              begin
+                MatchIdx := CIdx;
+                Break;
+              end;
+            end;
+
+            if MatchIdx < 0 then
+            begin
+              LineMatchCount := 0;
+              for CIdx := 0 to High(Cands) do
+              begin
+                if CandidateMatchesLine(Cands[CIdx], DeclCode, DeclY) then
+                begin
+                  MatchIdx := CIdx;
+                  Inc(LineMatchCount);
+                end;
+              end;
+              if LineMatchCount <> 1 then
+                MatchIdx := -1;
+            end;
+
+            if MatchIdx >= 0 then
+            begin
+              DuplicateSig := False;
+              for CIdx := 0 to High(Cands) do
+              begin
+                if (CIdx <> MatchIdx) and
+                   SameParamTypeSignature(Cands[MatchIdx], Cands[CIdx], Length(CallArgs)) then
+                begin
+                  DuplicateSig := True;
+                  Break;
+                end;
+              end;
+              if not DuplicateSig then
+              begin
+                Filtered := nil;
+                SetLength(Filtered, 1);
+                Filtered[0] := Cands[MatchIdx];
+                Cands := Filtered;
+              end;
+            end;
+          end;
         end;
 
         RemCount := Length(Cands);
@@ -2785,8 +2998,9 @@ var
 
   var
     ArgStartPos, ArgEndPos: TLspPosition;
-    K: Integer;
+    K, CallIdentByte: Integer;
   begin
+    StartMs := GetTickCount64;
     for SpanIdx := 0 to High(BodySpans) do
     begin
       I := BodySpans[SpanIdx].StartByte;
@@ -2852,7 +3066,12 @@ var
                 end;
               end;
               if CallInRange then
-                EmitHintsForCall(OpenParenByte, Args);
+              begin
+                CallIdentByte := IdentStart;
+                if Source[CallIdentByte] = '&' then
+                  Inc(CallIdentByte);
+                EmitHintsForCall(CallIdentByte, OpenParenByte, Args);
+              end;
             end;
             // Continue scanning right after '(' so nested calls inside arguments are visited
             I := OpenParenByte + 1;
@@ -2872,7 +3091,6 @@ begin
   if SymbolIndex = nil then
     Exit;
 
-  StartMs := GetTickCount64;
   SymbolIndex.EnsureCodeToolsReady;
   if Trim(FilePath) <> '' then
     ExpPath := ExpandFileName(NormalizeNativeSeparators(FilePath))
