@@ -63,7 +63,7 @@ function EncodeBreakpointEventBody(const Reason: string; const Bp: TDapBreakpoin
 implementation
 
 uses
-  nik.json;
+  nik.json, nik.protocol.rpc.jsonrpc;
 
 { Envelope parsing & serialization }
 
@@ -76,7 +76,7 @@ begin
   Seq := 0;
   Command := '';
   try
-    Raw := GetJSON(Payload);
+    Raw := ParseRpcJson(Payload);
   except
     Exit;
   end;
@@ -111,7 +111,7 @@ var
 begin
   Raw := nil;
   try
-    Raw := GetJSON(Payload);
+    Raw := ParseRpcJson(Payload);
   except
     on E: Exception do
       raise EDapProtocolError.Create(DAP_ERR_PARSE,

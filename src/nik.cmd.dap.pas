@@ -39,9 +39,17 @@ end;
 function TDapCommand.RunServer(Context: TCommandContext; Transport: TRpcTransport;
   LogFile: TServerLogFile): Integer;
 var
+  Host: TNikDapHost;
   Session: TNikDapSession;
 begin
-  Session := TNikDapSession.Create(Transport, TNikDapHost.Create, Context.FlagString('manifest'), Context.FlagString('profile'), True);
+  Host := TNikDapHost.Create;
+  try
+    Session := TNikDapSession.Create(Transport, Host, Context.FlagString('manifest'), Context.FlagString('profile'), True);
+    Host := nil;
+  except
+    Host.Free;
+    raise;
+  end;
   try
     if LogFile <> nil then
     begin

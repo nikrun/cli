@@ -12,11 +12,9 @@ uses
 
 type
   { Wraps TMcpServer and registers Nikrun's read-only and compiler-check MCP tools.
-    Owns Transport when OwnsTransport is True (the default for protocol commands). }
+    Delegates transport ownership directly to TMcpServer (TRpcServerBase). }
   TNikMcpServer = class
   private
-    FTransport: TRpcTransport;
-    FOwnsTransport: Boolean;
     FServer: TMcpServer;
     FDefaultManifest: string;
     FDefaultProfile: string;
@@ -139,8 +137,6 @@ var
   Info: TMcpServerInfo;
 begin
   inherited Create;
-  FTransport := Transport;
-  FOwnsTransport := OwnsTransport;
   FDefaultManifest := Trim(ManifestOverride);
   FDefaultProfile := Trim(ProfileName);
   if FDefaultProfile = '' then
@@ -153,15 +149,13 @@ begin
     'inspect_unit, lookup_symbol, and check_project to inspect manifests, Pascal APIs, SDK/RTL ' +
     'definitions, and compiler diagnostics without shelling out to build artifacts.';
 
-  FServer := TMcpServer.Create(FTransport, Info);
+  FServer := TMcpServer.Create(Transport, Info, OwnsTransport);
   RegisterNikrunTools;
 end;
 
 destructor TNikMcpServer.Destroy;
 begin
   FreeAndNil(FServer);
-  if FOwnsTransport then
-    FreeAndNil(FTransport);
   inherited Destroy;
 end;
 

@@ -4,7 +4,8 @@ interface
 
 uses
   SysUtils, Classes, fpjson,
-  nik.protocol.rpc.types, nik.protocol.rpc.transport, nik.protocol.rpc.dap.types, nik.protocol.rpc.dap.codec;
+  nik.protocol.rpc.types, nik.protocol.rpc.transport, nik.protocol.rpc.server,
+  nik.protocol.rpc.dap.types, nik.protocol.rpc.dap.codec;
 
 type
   TDapLifecycleState = (
@@ -18,18 +19,14 @@ type
   { Base Debug Adapter Protocol server over Content-Length framed TRpcTransport.
     Drives the request/response/event loop and delegates debug operations to
     virtual hooks overridden by concrete adapter implementations. }
-  TDapServer = class
+  TDapServer = class(TRpcServerBase)
   private
-    FTransport: TRpcTransport;
-    FOwnsTransport: Boolean;
     FState: TDapLifecycleState;
     FNextSeq: Int64;
-    FExitCode: Integer;
     FStopLoop: Boolean;
     FAutoSendInitializedEvent: Boolean;
     FInitArgs: TDapInitializeArgs;
     FCapabilities: TDapCapabilities;
-    FOnLog: TRpcLogEvent;
 
     function AllocSeq: Int64;
     { Writes a message to the client; the log, when there is one, records it. }
@@ -38,8 +35,7 @@ type
     procedure DispatchRequest(Msg: TDapMessage);
     function HandleInitialize(ArgsObj: TJSONObject): TJSONObject;
   protected
-    procedure Log(const LogMsg: string);
-    procedure LogFmt(const Fmt: string; const FmtArgs: array of const);
+    function IsLoopStopped: Boolean; override;
 
     // Lifecycle & event-loop hooks
     procedure ConfigureCapabilities(const Args: TDapInitializeArgs;
@@ -50,11 +46,6 @@ type
     procedure DoConfigurationDone; virtual;
     procedure DoTerminate; virtual;
     procedure DoDisconnect(const Args: TDapDisconnectArgs); virtual;
-
-    { Non-blocking event loop hooks: return < 0 to block until next incoming message,
-      or >= 0 (ms) when the backend needs periodic polling on the main thread. }
-    function GetIdleTickTimeoutMs: Integer; virtual;
-    procedure DoIdleTick; virtual;
 
     // Debug feature hooks
     function DoSetBreakpoints(const Args: TDapSetBreakpointsArgs): TDapBreakpointArray; virtual;
@@ -79,13 +70,9 @@ type
     procedure DoClientEvent(Msg: TDapMessage); virtual;
   public
     constructor Create(WireTransport: TRpcTransport; OwnsWireTransport: Boolean = True);
-    destructor Destroy; override;
-
-    { Runs the message loop until disconnect or clean EOF. Returns ExitCode (0 on clean end). }
-    function Run: Integer;
 
     { Reads and processes one incoming frame. Returns False on EOF or disconnect. }
-    function ProcessSingleMessage: Boolean;
+    function ProcessSingleMessage: Boolean; override;
 
     // Adapter -> Client events
     procedure SendEvent(const EventName: string; Body: TJSONObject = nil);
@@ -98,36 +85,28 @@ type
     procedure SendTerminatedEvent(Restart: Boolean = False);
     procedure SendBreakpointEvent(const Reason: string; const Bp: TDapBreakpoint);
 
-    property Transport: TRpcTransport read FTransport;
     property State: TDapLifecycleState read FState;
-    property ExitCode: Integer read FExitCode write FExitCode;
     property AutoSendInitializedEvent: Boolean read FAutoSendInitializedEvent write FAutoSendInitializedEvent;
     property InitArgs: TDapInitializeArgs read FInitArgs;
     property Capabilities: TDapCapabilities read FCapabilities;
-    property OnLog: TRpcLogEvent read FOnLog write FOnLog;
   end;
 
 implementation
 
 constructor TDapServer.Create(WireTransport: TRpcTransport; OwnsWireTransport: Boolean);
 begin
-  inherited Create;
   if WireTransport = nil then
     raise EDapError.Create('TDapServer requires a non-nil TRpcTransport instance.');
-  FTransport := WireTransport;
-  FOwnsTransport := OwnsWireTransport;
+  inherited Create(WireTransport, OwnsWireTransport);
   FState := dlsUninitialized;
   FNextSeq := 1;
-  FExitCode := 0;
   FStopLoop := False;
   FAutoSendInitializedEvent := True;
 end;
 
-destructor TDapServer.Destroy;
+function TDapServer.IsLoopStopped: Boolean;
 begin
-  if FOwnsTransport then
-    FreeAndNil(FTransport);
-  inherited Destroy;
+  Result := FStopLoop;
 end;
 
 function TDapServer.AllocSeq: Int64;
@@ -138,30 +117,8 @@ end;
 
 procedure TDapServer.WriteWire(const Payload: string);
 begin
-  if Assigned(FOnLog) then
-    FOnLog('-> ' + Payload);
-  FTransport.WriteMessage(Payload);
-end;
-
-procedure TDapServer.Log(const LogMsg: string);
-begin
-  if Assigned(FOnLog) then
-    FOnLog(LogMsg);
-end;
-
-procedure TDapServer.LogFmt(const Fmt: string; const FmtArgs: array of const);
-begin
-  if Assigned(FOnLog) then
-    FOnLog(Format(Fmt, FmtArgs));
-end;
-
-function TDapServer.GetIdleTickTimeoutMs: Integer;
-begin
-  Result := -1;
-end;
-
-procedure TDapServer.DoIdleTick;
-begin
+  Log('-> ' + Payload);
+  Transport.WriteMessage(Payload);
 end;
 
 procedure TDapServer.ConfigureCapabilities(const Args: TDapInitializeArgs;
@@ -470,8 +427,7 @@ var
 begin
   if Trim(Payload) = '' then
     Exit;
-  if Assigned(FOnLog) then
-    FOnLog('<- ' + Payload);
+  Log('<- ' + Payload);
 
   Msg := nil;
   try
@@ -504,27 +460,12 @@ end;
 function TDapServer.ProcessSingleMessage: Boolean;
 var
   Payload: string;
-  TickMs: Integer;
 begin
-  if FStopLoop then
+  if not WaitWithIdleTicks then
     Exit(False);
 
-  TickMs := GetIdleTickTimeoutMs;
-  if TickMs >= 0 then
-  begin
-    while not FTransport.WaitForInput(TickMs) do
-    begin
-      DoIdleTick;
-      if FStopLoop then
-        Exit(False);
-      TickMs := GetIdleTickTimeoutMs;
-      if TickMs < 0 then
-        Break;
-    end;
-  end;
-
   try
-    if not FTransport.ReadMessage(Payload) then
+    if not Transport.ReadMessage(Payload) then
       Exit(False);
   except
     on E: ERpcProtocolError do
@@ -538,20 +479,13 @@ begin
     begin
       // The input failed (not just ended): the session ends with an error, as in nik lsp and nik mcp
       LogFmt('Transport error: %s', [E.Message]);
-      FExitCode := 1;
+      ExitCode := 1;
       Exit(False);
     end;
   end;
 
   HandleRawPayload(Payload);
   Result := not FStopLoop;
-end;
-
-function TDapServer.Run: Integer;
-begin
-  while ProcessSingleMessage do
-    ;
-  Result := FExitCode;
 end;
 
 end.

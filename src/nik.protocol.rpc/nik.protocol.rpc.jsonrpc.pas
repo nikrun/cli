@@ -51,6 +51,11 @@ type
 
 function ParseRpcMessage(const Payload: string): TRpcMessage;
 
+{ Decodes non-ASCII \uXXXX escapes (including UTF-16 surrogate pairs) into raw UTF-8 bytes
+  before handing Payload to fpjson, so Free Pascal 3.2.2 does not convert them to the local ANSI code page. }
+function DecodeNonAsciiEscapes(const Payload: string): string;
+function ParseRpcJson(const Payload: string): TJSONData;
+
 { Outgoing JSON-RPC 2.0 builders (take ownership of ResData / ParamsData / ErrorData) }
 function BuildRpcResultJson(const MsgId: TRpcId; ResData: TJSONData): string;
 function BuildRpcErrorJson(const MsgId: TRpcId; ErrCode: Integer; const Msg: string;
@@ -244,6 +249,11 @@ begin
   Result := Output;
 end;
 
+function ParseRpcJson(const Payload: string): TJSONData;
+begin
+  Result := GetJSON(DecodeNonAsciiEscapes(Payload));
+end;
+
 function ParseRpcMessage(const Payload: string): TRpcMessage;
 var
   Raw: TJSONData;
@@ -256,7 +266,7 @@ var
 begin
   Raw := nil;
   try
-    Raw := GetJSON(DecodeNonAsciiEscapes(Payload));
+    Raw := ParseRpcJson(Payload);
   except
     on E: Exception do
       raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR,

@@ -36,6 +36,11 @@ type
     procedure TestReferencesPrepareRenameAndRenameDispatch;
   end;
 
+  TRouteTableServerTests = class(TTestCase)
+  published
+    procedure TestCustomRoutesAndUnconfiguredServerIdentity;
+  end;
+
 implementation
 
 uses
@@ -1173,7 +1178,128 @@ begin
   end;
 end;
 
+type
+  TMockCustomRouteServer = class(TLspServer)
+  private
+    function HandleInspectDocRoute(const Params: TLspRequestParams): TJSONData;
+    procedure HandlePingNotifyRoute(ParamsObj: TJSONObject; RawParams: TJSONData);
+  public
+    PingNotes: Integer;
+    LastNoteTag: string;
+    constructor Create(WireTransport: TRpcTransport; OwnsWireTransport: Boolean = True);
+  end;
+
+constructor TMockCustomRouteServer.Create(WireTransport: TRpcTransport; OwnsWireTransport: Boolean);
+begin
+  inherited Create(WireTransport, OwnsWireTransport);
+  RegisterRoute('nikrun/inspectDoc', True, @HandleInspectDocRoute);
+  RegisterNotificationRoute('nikrun/pingNote', @HandlePingNotifyRoute);
+end;
+
+function TMockCustomRouteServer.HandleInspectDocRoute(const Params: TLspRequestParams): TJSONData;
+var
+  Obj: TJSONObject;
+begin
+  Obj := TJSONObject.Create;
+  Obj.Add('uri', Params.Uri);
+  Obj.Add('isOpen', Params.Doc <> nil);
+  Obj.Add('line', Params.Pos.Line);
+  Result := Obj;
+end;
+
+procedure TMockCustomRouteServer.HandlePingNotifyRoute(ParamsObj: TJSONObject; RawParams: TJSONData);
+begin
+  Inc(PingNotes);
+  LastNoteTag := JsonGetStr(ParamsObj, 'tag');
+end;
+
+procedure TRouteTableServerTests.TestCustomRoutesAndUnconfiguredServerIdentity;
+var
+  InStream, OutStream: TMemoryStream;
+  Writer, Reader: TRpcStreamTransport;
+  Server: TMockCustomRouteServer;
+  FramePayload: string;
+  Parsed: TJSONData;
+  ResObj, ErrObj: TJSONObject;
+begin
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    Writer := TRpcStreamTransport.Create(nil, InStream, False);
+    try
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":1,"rootUri":"file:///c:/proj"}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///c:/proj/a.pas","languageId":"objectpascal","version":1,"text":"unit a;"}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"nikrun/pingNote","params":{"tag":"ready"}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":2,"method":"nikrun/inspectDoc","params":{"textDocument":{"uri":"file:///c:/proj/a.pas"},"position":{"line":7,"character":2}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":3,"method":"nikrun/inspectDoc","params":{}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":4,"method":"shutdown"}');
+      // After shutdown, normal notification routes without AllowAfterShutdown are ignored
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"nikrun/pingNote","params":{"tag":"late"}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"exit"}');
+    finally
+      Writer.Free;
+    end;
+
+    InStream.Position := 0;
+    Server := TMockCustomRouteServer.Create(TRpcStreamTransport.Create(InStream, OutStream, False), True);
+    try
+      ChkEqInt(Server.Run, 0, 'Custom route server clean exit');
+      ChkEqInt(Server.PingNotes, 1, 'Notification route called before shutdown and ignored after shutdown');
+      ChkEqStr(Server.LastNoteTag, 'ready', 'Notification route payload parsed');
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
+    try
+      // id=1: initialize omits serverInfo when ConfigureCapabilities leaves ServerName empty
+      Chk(Reader.ReadMessage(FramePayload), 'Read initialize frame');
+      Parsed := GetJSON(FramePayload);
+      try
+        ResObj := JsonGetObj(TJSONObject(Parsed), 'result');
+        Chk(ResObj.Find('serverInfo') = nil, 'Base TLspServer does not invent dummy serverInfo');
+      finally
+        Parsed.Free;
+      end;
+
+      // id=2: custom route with NeedsDoc=True extracts uri, open document, and position
+      Chk(Reader.ReadMessage(FramePayload), 'Read custom route success frame');
+      Parsed := GetJSON(FramePayload);
+      try
+        ResObj := JsonGetObj(TJSONObject(Parsed), 'result');
+        ChkEqStr(JsonGetStr(ResObj, 'uri'), 'file:///c:/proj/a.pas', 'Extracted URI');
+        Chk(JsonGetBool(ResObj, 'isOpen'), 'Resolved open document');
+        ChkEqInt(JsonGetInt(ResObj, 'line'), 7, 'Extracted position line');
+      finally
+        Parsed.Free;
+      end;
+
+      // id=3: custom route with NeedsDoc=True automatically rejects missing textDocument.uri
+      Chk(Reader.ReadMessage(FramePayload), 'Read custom route error frame');
+      Parsed := GetJSON(FramePayload);
+      try
+        ErrObj := JsonGetObj(TJSONObject(Parsed), 'error');
+        Chk(ErrObj <> nil, 'Missing textDocument.uri returns error');
+        ChkEqInt(JsonGetInt(ErrObj, 'code'), RPC_ERR_INVALID_PARAMS, 'INVALID_PARAMS code');
+      finally
+        Parsed.Free;
+      end;
+
+      // id=4: shutdown
+      Chk(Reader.ReadMessage(FramePayload), 'Read shutdown frame');
+      Chk(not Reader.ReadMessage(FramePayload), 'No trailing frames');
+    finally
+      Reader.Free;
+    end;
+  finally
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
 initialization
   RegisterTests([TServerLifecycleTests, TCompletionCodecTests, TSemanticTokensServerTests,
-    TInlayHintServerTests, TRenameServerTests]);
+    TInlayHintServerTests, TRenameServerTests, TRouteTableServerTests]);
 end.

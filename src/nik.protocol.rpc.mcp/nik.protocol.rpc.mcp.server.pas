@@ -7,20 +7,17 @@ interface
 
 uses
   SysUtils, Classes, fpjson,
-  nik.protocol.rpc.types, nik.protocol.rpc.jsonrpc, nik.protocol.rpc.transport,
+  nik.protocol.rpc.types, nik.protocol.rpc.jsonrpc, nik.protocol.rpc.transport, nik.protocol.rpc.server,
   nik.protocol.rpc.mcp.types;
 
 type
-  TMcpServer = class
+  TMcpServer = class(TRpcServerBase)
   private
-    FTransport: TRpcTransport;
     FInfo: TMcpServerInfo;
     FTools: array of TMcpToolDef;
-    FOnLog: TRpcLogEvent;
     FInitializeReceived: Boolean;
     FClientInitialized: Boolean;
     FStopRequested: Boolean;
-    procedure Log(const Msg: string);
     function FindToolIndex(const ToolName: string): Integer;
     function GetToolCount: Integer;
     function DispatchRequest(Msg: TRpcMessage): string;
@@ -28,13 +25,15 @@ type
     function HandleInitialize(Params: TJSONObject): TJSONData;
     function HandleToolsList: TJSONData;
     function HandleToolsCall(Params: TJSONObject): TJSONData;
+  protected
+    function IsLoopStopped: Boolean; override;
   public
-    constructor Create(Transport: TRpcTransport; const Info: TMcpServerInfo);
+    constructor Create(WireTransport: TRpcTransport; const Info: TMcpServerInfo;
+      OwnsWireTransport: Boolean = False);
     procedure RegisterTool(const ToolDef: TMcpToolDef);
     function HandleRawPayload(const Payload: string): string;
-    function Run: Integer;
+    function ProcessSingleMessage: Boolean; override;
     procedure RequestStop;
-    property OnLog: TRpcLogEvent read FOnLog write FOnLog;
     property InitializeReceived: Boolean read FInitializeReceived;
     property ClientInitialized: Boolean read FClientInitialized;
     property ToolCount: Integer read GetToolCount;
@@ -60,15 +59,20 @@ begin
   Result := Length(FTools);
 end;
 
-constructor TMcpServer.Create(Transport: TRpcTransport; const Info: TMcpServerInfo);
+constructor TMcpServer.Create(WireTransport: TRpcTransport; const Info: TMcpServerInfo;
+  OwnsWireTransport: Boolean);
 begin
-  inherited Create;
-  FTransport := Transport;
+  inherited Create(WireTransport, OwnsWireTransport, True);
   FInfo := Info;
   SetLength(FTools, 0);
   FInitializeReceived := False;
   FClientInitialized := False;
   FStopRequested := False;
+end;
+
+function TMcpServer.IsLoopStopped: Boolean;
+begin
+  Result := FStopRequested;
 end;
 
 procedure TMcpServer.RegisterTool(const ToolDef: TMcpToolDef);
@@ -82,12 +86,6 @@ begin
     SetLength(FTools, Idx + 1);
   end;
   FTools[Idx] := ToolDef;
-end;
-
-procedure TMcpServer.Log(const Msg: string);
-begin
-  if Assigned(FOnLog) then
-    FOnLog(Msg);
 end;
 
 function TMcpServer.HandleInitialize(Params: TJSONObject): TJSONData;
@@ -244,37 +242,35 @@ begin
   FStopRequested := True;
 end;
 
-function TMcpServer.Run: Integer;
+function TMcpServer.ProcessSingleMessage: Boolean;
 var
   Payload, Response: string;
 begin
-  Result := 0;
-  if FTransport = nil then
-    raise ERpcError.Create('TMcpServer.Run requires a non-nil transport.');
+  if not WaitWithIdleTicks then
+    Exit(False);
 
-  while not FStopRequested do
-  begin
-    try
-      if not FTransport.ReadMessage(Payload) then
-        Break;
-    except
-      on E: ERpcProtocolError do
-      begin
-        Log('Frame error: ' + E.Message);
-        FTransport.WriteMessage(BuildRpcErrorJson(TRpcId.NullId, E.Code, E.Message));
-        Continue;
-      end;
-      on E: Exception do
-      begin
-        Log('Transport error: ' + E.Message);
-        Exit(1);
-      end;
+  try
+    if not Transport.ReadMessage(Payload) then
+      Exit(False);
+  except
+    on E: ERpcProtocolError do
+    begin
+      Log('Frame error: ' + E.Message);
+      Transport.WriteMessage(BuildRpcErrorJson(TRpcId.NullId, E.Code, E.Message));
+      Exit(not FStopRequested);
     end;
-
-    Response := HandleRawPayload(Payload);
-    if Response <> '' then
-      FTransport.WriteMessage(Response);
+    on E: Exception do
+    begin
+      Log('Transport error: ' + E.Message);
+      ExitCode := 1;
+      Exit(False);
+    end;
   end;
+
+  Response := HandleRawPayload(Payload);
+  if Response <> '' then
+    Transport.WriteMessage(Response);
+  Result := not FStopRequested;
 end;
 
 end.
