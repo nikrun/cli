@@ -60,6 +60,7 @@ type
   published
     procedure TestExceptionsStopOnlyWhenDebugging;
     procedure TestLldbPointerTextIsNoExceptionMessage;
+    procedure TestParsesLldbExitStatusLine;
     procedure TestBreakpointsAreUnverifiedWithoutDebugging;
   end;
 
@@ -613,6 +614,22 @@ begin
   AssertEquals('', CleanExceptionMessage('(char *) 0x0000000000000000'));
   AssertEquals('', CleanExceptionMessage('(char * ) 0x005c18d0'));
   AssertEquals('', CleanExceptionMessage(''));
+end;
+
+procedure TDapHostNoDebugTests.TestParsesLldbExitStatusLine;
+var
+  Code: Integer;
+begin
+  AssertTrue(TryParseLldbExitStatus('Process 8888 exited with status = 0 (0x00000000)', Code));
+  AssertEquals(0, Code);
+  AssertTrue(TryParseLldbExitStatus('(lldb) Process 12345 exited with status = 42 (0x0000002a)', Code));
+  AssertEquals(42, Code);
+  AssertTrue(TryParseLldbExitStatus('(lldb) (lldb) Process 9 exited with status = -1', Code));
+  AssertEquals(-1, Code);
+  AssertFalse(TryParseLldbExitStatus('Process 12345 launched: ''/tmp/dapapp'' (arm64)', Code));
+  AssertFalse(TryParseLldbExitStatus('>> process launch -n', Code));
+  AssertFalse(TryParseLldbExitStatus('Process abc exited with status = 0', Code));
+  AssertFalse(TryParseLldbExitStatus('Process 123 exited with status = 0x0', Code));
 end;
 
 procedure TDapHostNoDebugTests.TestBreakpointsAreUnverifiedWithoutDebugging;

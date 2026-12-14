@@ -413,6 +413,8 @@ type
     FTerminatedDelivered: Boolean;
     FPausePending: Boolean;
     FTerminatePending: Boolean;
+    FBackendExitSeen: Boolean;
+    FBackendExitCode: Integer;
     FInSyncRequest: Integer;
 
     FRequestedStopReason: TDapStoppedReason;
@@ -528,6 +530,11 @@ function KnownTotalFrames(Count, WantCount: Integer; CountIsExact: Boolean): Int
   (macOS) reads it at a fixed offset of the exception object, which does not fit Free Pascal 3.3.1,
   and then reports lldb's text for the pointer it found, such as '(char *) 0x0000000000000000'. }
 function CleanExceptionMessage(const Text: string): string;
+
+{ Parses LLDB's raw 'Process <pid> exited with status = <code>' line (with optional '(lldb) ' prompt
+  prefix), which TLldbInstructionProcessLaunch otherwise swallows when a fast target exits before
+  the launch instruction finishes. }
+function TryParseLldbExitStatus(const Text: string; out StatusCode: Integer): Boolean;
 
 { Splits program output at the end of its last complete UTF-8 sequence: Rest receives the bytes of a
   character that the next chunk completes. Invalid bytes are never held back. }
@@ -727,6 +734,42 @@ begin
     Result := ''
   else
     Result := Text;
+end;
+
+function TryParseLldbExitStatus(const Text: string; out StatusCode: Integer): Boolean;
+const
+  ProcessPrefix = 'Process ';
+  ExitedInfix   = ' exited with status = ';
+var
+  LineText, NumStr: string;
+  PosIdx, StartNum: Integer;
+begin
+  Result := False;
+  StatusCode := 0;
+  LineText := TrimLeft(Text);
+  while Copy(LineText, 1, 7) = '(lldb) ' do
+    LineText := TrimLeft(Copy(LineText, 8, MaxInt));
+  if Copy(LineText, 1, Length(ProcessPrefix)) <> ProcessPrefix then
+    Exit;
+  PosIdx := Length(ProcessPrefix) + 1;
+  if (PosIdx > Length(LineText)) or (not (LineText[PosIdx] in ['0'..'9'])) then
+    Exit;
+  while (PosIdx <= Length(LineText)) and (LineText[PosIdx] in ['0'..'9']) do
+    Inc(PosIdx);
+  if Copy(LineText, PosIdx, Length(ExitedInfix)) <> ExitedInfix then
+    Exit;
+  Inc(PosIdx, Length(ExitedInfix));
+  StartNum := PosIdx;
+  if (PosIdx <= Length(LineText)) and (LineText[PosIdx] in ['+', '-']) then
+    Inc(PosIdx);
+  if (PosIdx > Length(LineText)) or (not (LineText[PosIdx] in ['0'..'9'])) then
+    Exit;
+  while (PosIdx <= Length(LineText)) and (LineText[PosIdx] in ['0'..'9']) do
+    Inc(PosIdx);
+  if (PosIdx <= Length(LineText)) and (not (LineText[PosIdx] in [' ', '(', #9, #13, #10])) then
+    Exit;
+  NumStr := Copy(LineText, StartNum, PosIdx - StartNum);
+  Result := TryStrToInt(NumStr, StatusCode);
 end;
 
 function KnownTotalFrames(Count, WantCount: Integer; CountIsExact: Boolean): Integer;
@@ -1889,7 +1932,7 @@ begin
     FDbg.OnException := nil;
     FDbg.OnCurrent := nil;
     FDbg.OnFeedback := nil;
-    if FDbg.State in [dsRun, dsPause, dsInternalPause, dsInit] then
+    if (not FBackendExitSeen) and (FDbg.State in [dsRun, dsPause, dsInternalPause, dsInit]) then
     begin
       FDbg.Stop;
       PumpDebugger(15);
@@ -2016,17 +2059,22 @@ begin
       FOnPaused(Reason, ActiveTid, HitIds, StopText);
   end;
 
-  if FTerminatePending and (FDbg <> nil) and (FDbg.State in [dsStop, dsError, dsIdle, dsNone]) then
+  if (FDbg <> nil) and
+     ((FTerminatePending and (FDbg.State in [dsStop, dsError, dsIdle, dsNone])) or
+      FBackendExitSeen) then
   begin
     FTerminatePending := False;
     if not FTerminatedDelivered then
     begin
       FTerminatedDelivered := True;
       ErrMsg := FLastErrorMsg;
-      if (FDbg.State = dsError) and (ErrMsg = '') then
+      if (not FBackendExitSeen) and (FDbg.State = dsError) and (ErrMsg = '') then
         ErrMsg := Trim(FDbg.ErrorStateMessage + ' ' + FDbg.ErrorStateInfo);
       FlushOutputQueue(True);
-      ExitCode := FDbg.ExitCode;
+      if FBackendExitSeen then
+        ExitCode := FBackendExitCode
+      else
+        ExitCode := FDbg.ExitCode;
       // A target that failed to start or run reports no exit code of its own.
       if (ErrMsg <> '') and (ExitCode = 0) then
         ExitCode := 1;
@@ -2277,6 +2325,8 @@ begin
   FTerminatedDelivered := False;
   FPausePending := False;
   FTerminatePending := False;
+  FBackendExitSeen := False;
+  FBackendExitCode := 0;
   FHasPendingEventReason := False;
   FPendingHitBpIds := nil;
   FPendingConditionBps := nil;
@@ -2406,6 +2456,8 @@ begin
   if FDbg = nil then
     raise ENikError.Create('Debugger backend is not initialized.');
   FExecutionStarted := True;
+  FBackendExitSeen := False;
+  FBackendExitCode := 0;
   FStopDeliveredForPause := False;
   FHasPendingEventReason := False;
   FPendingHitBpIds := nil;
@@ -2508,7 +2560,7 @@ var
 begin
   if FDbg = nil then
     Exit;
-  if FDbg.State in [dsRun, dsPause, dsInternalPause, dsInit] then
+  if (not FBackendExitSeen) and (FDbg.State in [dsRun, dsPause, dsInternalPause, dsInit]) then
   begin
     FDbg.Stop;
     StartTick := GetTickCount64;
@@ -2521,7 +2573,8 @@ end;
 
 function TNikDapHost.IsRunningOrPaused: Boolean;
 begin
-  Result := (FDbg <> nil) and (FDbg.State in [dsRun, dsPause, dsInternalPause, dsInit]);
+  Result := (not FBackendExitSeen) and (FDbg <> nil) and
+            (FDbg.State in [dsRun, dsPause, dsInternalPause, dsInit]);
 end;
 
 function TNikDapHost.IsPaused: Boolean;
@@ -2618,7 +2671,15 @@ begin
 end;
 
 procedure TNikDapHost.HandleDbgOutput(Sender: TObject; const TextChunk: string);
+var
+  ParsedCode: Integer;
 begin
+  if FExecutionStarted and (not FBackendExitSeen) and
+     TryParseLldbExitStatus(TextChunk, ParsedCode) then
+  begin
+    FBackendExitSeen := True;
+    FBackendExitCode := ParsedCode;
+  end;
   if Assigned(FOnLog) and (Trim(TextChunk) <> '') then
     FOnLog('[dbg] ' + TrimRight(TextChunk));
 end;
