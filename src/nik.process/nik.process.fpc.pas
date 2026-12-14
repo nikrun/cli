@@ -28,12 +28,10 @@ type
   end;
 
   { Process client for invoking the Free Pascal compiler (synchronously or asynchronously). }
-  TFpcClient = class
+  TFpcClient = class(TProcessClient)
   private
     FCompilerBin: string;
     FCompilerBinDir: string;
-    FRunner: TProcessRunner;
-    function Runner: TProcessRunner;
   public
     constructor Create(const CompilerBin, CompilerBinDir: string; CustomRunner: TProcessRunner = nil);
 
@@ -132,18 +130,9 @@ end;
 constructor TFpcClient.Create(const CompilerBin, CompilerBinDir: string;
   CustomRunner: TProcessRunner);
 begin
-  inherited Create;
+  inherited Create(CustomRunner);
   FCompilerBin := CompilerBin;
   FCompilerBinDir := CompilerBinDir;
-  FRunner := CustomRunner;
-end;
-
-function TFpcClient.Runner: TProcessRunner;
-begin
-  if FRunner <> nil then
-    Result := FRunner
-  else
-    Result := ProcessRunner;
 end;
 
 {$push}{$warn 6018 off}

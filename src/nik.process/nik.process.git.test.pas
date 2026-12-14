@@ -11,6 +11,7 @@ type
     procedure TestIsRepoLocalGitVariable;
     procedure TestMissingGitRaises;
     procedure TestCommandsAndSanitizedEnvironment;
+    procedure TestAddConfigAndMergedRun;
   end;
 
 implementation
@@ -145,6 +146,37 @@ begin
     AssertEquals('cat-file', Fake.Requests[9].Arguments[4]);
     AssertEquals('-t', Fake.Requests[9].Arguments[5]);
     AssertEquals('0123456789', Fake.Requests[9].Arguments[6]);
+  finally
+    Client.Free;
+    Fake.Free;
+  end;
+end;
+
+procedure TGitClientTests.TestAddConfigAndMergedRun;
+var
+  Fake: TFakeProcessRunner;
+  Client: TGitClient;
+  Req: TProcessRequest;
+begin
+  Fake := TFakeProcessRunner.Create;
+  Client := TGitClient.Create(Fake);
+  try
+    Fake.AddProgram('git');
+    Client.AddConfig('user.name=NikTest');
+    Client.AddConfig('commit.gpgsign=false');
+    Client.Run('/tmp/repo', ['status', '--short'], True);
+
+    AssertEquals(1, Length(Fake.Requests));
+    Req := Fake.Requests[0];
+    AssertEquals('/tmp/repo', Req.WorkDir);
+    AssertTrue('MergeStderr forwarded', Req.MergeStderr);
+    AssertEquals(10, Length(Req.Arguments));
+    AssertEquals('-c', Req.Arguments[4]);
+    AssertEquals('user.name=NikTest', Req.Arguments[5]);
+    AssertEquals('-c', Req.Arguments[6]);
+    AssertEquals('commit.gpgsign=false', Req.Arguments[7]);
+    AssertEquals('status', Req.Arguments[8]);
+    AssertEquals('--short', Req.Arguments[9]);
   finally
     Client.Free;
     Fake.Free;

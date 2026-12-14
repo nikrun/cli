@@ -35,8 +35,7 @@ type
     procedure TestNewProcessRequest;
     procedure TestAddProcessArguments;
     procedure TestSetProcessRunner;
-    procedure TestCaptureProgramFirstLine;
-    procedure TestCaptureFirstLineMethod;
+    procedure TestCaptureFirstLine;
   end;
 
 implementation
@@ -375,44 +374,32 @@ begin
   end;
 end;
 
-procedure TProcessRunnerTests.TestCaptureProgramFirstLine;
+procedure TProcessRunnerTests.TestCaptureFirstLine;
 var
   Fake: TFakeProcessRunner;
 begin
   Fake := TFakeProcessRunner.Create;
   try
     SetProcessRunner(Fake);
-    AssertEquals('missing program yields empty', '', CaptureProgramFirstLine('probe', ['--arg']));
+    AssertEquals('missing program yields empty', '', ProcessRunner.CaptureFirstLine('probe', ['--arg']));
     AssertEquals(0, Length(Fake.Requests));
 
     Fake.AddProgram('probe');
     Fake.QueueOutput(0, '  /first/line  ' + LineEnding + '/second/line', '');
-    AssertEquals('/first/line', CaptureProgramFirstLine('probe', ['--arg']));
+    AssertEquals('/first/line', ProcessRunner.CaptureFirstLine('probe', ['--arg']));
     AssertEquals(1, Length(Fake.Requests));
     AssertEquals(FAKE_BIN_DIR + '/probe', Fake.Requests[0].Executable);
     AssertEquals(1, Length(Fake.Requests[0].Arguments));
     AssertEquals('--arg', Fake.Requests[0].Arguments[0]);
 
     Fake.QueueOutput(2, '/ignored', 'err');
-    AssertEquals('non-zero exit yields empty', '', CaptureProgramFirstLine('probe', ['--fail']));
+    AssertEquals('non-zero exit yields empty', '', ProcessRunner.CaptureFirstLine('probe', ['--fail']));
+
+    Fake.QueueOutput(0, '  first  ' + LineEnding + 'second', '');
+    AssertEquals('first', Fake.CaptureFirstLine('probe', ['--info']));
+    AssertEquals('--info', Fake.Requests[2].Arguments[0]);
   finally
     SetProcessRunner(nil);
-    Fake.Free;
-  end;
-end;
-
-procedure TProcessRunnerTests.TestCaptureFirstLineMethod;
-var
-  Fake: TFakeProcessRunner;
-begin
-  Fake := TFakeProcessRunner.Create;
-  try
-    Fake.AddProgram('tool');
-    Fake.QueueOutput(0, '  first  ' + LineEnding + 'second', '');
-    AssertEquals('first', Fake.CaptureFirstLine('tool', ['--info']));
-    AssertEquals(1, Length(Fake.Requests));
-    AssertEquals('--info', Fake.Requests[0].Arguments[0]);
-  finally
     Fake.Free;
   end;
 end;

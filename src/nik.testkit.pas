@@ -81,7 +81,8 @@ implementation
 
 uses
   Classes, Pascaline.Text, Pascaline.Core.Render, Pascaline.Style.Theme,
-  jsonparser, Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.host, nik.process,
+  jsonparser, Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.host,
+  nik.process, nik.process.git,
   nik.sdk.component, nik.sdk.component.compiler;
 
 function UniqueTempDir(const Prefix: string): string;
@@ -133,42 +134,24 @@ end;
 
 function RunGit(const Dir: string; const Args: array of string): string;
 var
-  Proc: TProcess;
-  OutMem: TMemoryStream;
-  Raw: RawByteString;
+  SysRunner: TSystemProcessRunner;
+  Git: TGitClient;
+  Ran: TProcessOutput;
 begin
-  Proc := TProcess.Create(FindExecutableInPath('git'), aqStandard);
-  OutMem := TMemoryStream.Create;
+  SysRunner := TSystemProcessRunner.Create;
+  Git := TGitClient.Create(SysRunner);
   try
-    Proc.AddArgs([
-      '-C', Dir,
-      '-c', 'user.name=NikTest',
-      '-c', 'user.email=test@nikrun.dev',
-      '-c', 'commit.gpgsign=false',
-      '-c', 'tag.gpgSign=false'
-    ]);
-    Proc.AddArgs(Args);
-    Proc.IoMode := pimPipesMerged;
-    Proc.Start;
-    while Proc.Running do
-    begin
-      if not Proc.DrainOutput(OutMem) then
-        Sleep(5);
-    end;
-    Proc.DrainOutput(OutMem);
-    Raw := '';
-    SetLength(Raw, OutMem.Size);
-    if OutMem.Size > 0 then
-    begin
-      OutMem.Position := 0;
-      OutMem.ReadBuffer(Raw[1], OutMem.Size);
-    end;
-    Result := string(Raw);
-    if Proc.WaitExitCode <> 0 then
+    Git.AddConfig('user.name=NikTest');
+    Git.AddConfig('user.email=test@nikrun.dev');
+    Git.AddConfig('commit.gpgsign=false');
+    Git.AddConfig('tag.gpgSign=false');
+    Ran := Git.Run(Dir, Args, True);
+    Result := Ran.StdOut;
+    if Ran.ExitCode <> 0 then
       raise Exception.CreateFmt('git %s failed in %s: %s', [Args[0], Dir, Result]);
   finally
-    OutMem.Free;
-    Proc.Free;
+    Git.Free;
+    SysRunner.Free;
   end;
 end;
 

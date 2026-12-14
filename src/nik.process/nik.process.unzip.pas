@@ -8,33 +8,14 @@ uses
   SysUtils, nik.process.runner;
 
 type
-  TUnzipClient = class
-  private
-    FRunner: TProcessRunner;
-    function Runner: TProcessRunner;
+  TUnzipClient = class(TProcessClient)
   public
-    constructor Create(CustomRunner: TProcessRunner = nil);
-
     function IsAvailable: Boolean;
     function Extract(const ArchivePath, DestDir: string;
       Quiet: Boolean = True; Overwrite: Boolean = True): Boolean;
   end;
 
 implementation
-
-constructor TUnzipClient.Create(CustomRunner: TProcessRunner);
-begin
-  inherited Create;
-  FRunner := CustomRunner;
-end;
-
-function TUnzipClient.Runner: TProcessRunner;
-begin
-  if FRunner <> nil then
-    Result := FRunner
-  else
-    Result := ProcessRunner;
-end;
 
 function TUnzipClient.IsAvailable: Boolean;
 begin

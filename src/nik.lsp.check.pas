@@ -335,7 +335,7 @@ var
 begin
   Prepared := Default(TPreparedCompile);
   Prepared.Spec := ASpec;
-  AssembleCompilerArgs(Prepared.Spec, Prepared.CompilerArgs);
+  Prepared.CompilerArgs := TFpcClient.BuildArgs(Prepared.Spec);
   Result := ComputeCompileCacheFingerprint(Prepared);
 end;
 
@@ -1209,7 +1209,7 @@ begin
   Spec.UnitPaths := WithOverlayDirs(UnitDirs, OverlayEntries);
   Spec.IncludePaths := WithOverlayDirs(IncludeDirs, OverlayEntries);
 
-  AssembleCompilerArgs(Spec, Result);
+  Result := TFpcClient.BuildArgs(Spec);
 end;
 
 function ResolveLspProjectCheckTarget(const Context: TNikWorkspaceContext;
@@ -1433,7 +1433,7 @@ begin
   Result := nil;
   Spec := AContext.CompileSpec;
   Spec.EntryPath := '';
-  AssembleCompilerArgs(Spec, Args);
+  Args := TFpcClient.BuildArgs(Spec);
   // Dialect, defines and search paths; CodeTools reads fpc.cfg itself and compiles nothing
   for I := 0 to High(Args) do
     if FpcArgIsCodeToolsRelevant(Args[I]) then

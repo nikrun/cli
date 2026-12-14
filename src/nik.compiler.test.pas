@@ -62,7 +62,7 @@ type
 implementation
 
 uses
-  nik.fs, nik.paths, nik.testkit;
+  nik.fs, nik.paths, nik.process.fpc, nik.testkit;
 
 procedure TCompileFingerprintTests.SetUp;
 begin
@@ -211,7 +211,7 @@ procedure TCheckOnlyArgsTests.TestCheckOnlyKeepsLinkFilesInTheUnitCache;
 var
   Args: TStringArray;
 begin
-  AssembleCompilerArgs(CheckOnlySpec, Args);
+  Args := TFpcClient.BuildArgs(CheckOnlySpec);
   AssertTrue('no linking', HasArg(Args, '-Cn'));
   AssertTrue('link.res and ppas into the cache', HasArg(Args, '-FEcache'));
   AssertFalse('no binary name', HasArg(Args, '-oapp.exe'));
@@ -225,7 +225,7 @@ var
 begin
   Spec := CheckOnlySpec;
   Spec.EntryPath := '';
-  AssembleCompilerArgs(Spec, Args);
+  Args := TFpcClient.BuildArgs(Spec);
   AssertFalse('no empty argument', HasArg(Args, ''));
 end;
 
@@ -247,7 +247,7 @@ var
   Args: TStringArray;
   I: Integer;
 begin
-  AssembleCompilerArgs(Spec, Args);
+  Args := TFpcClient.BuildArgs(Spec);
   Result := ' ';
   for I := 0 to High(Args) do
     Result := Result + Args[I] + ' ';
@@ -293,7 +293,7 @@ var
 begin
   Spec := ExeSpec;
   Spec.FpcCfgPath := 'sdk/bin/fpc.cfg';
-  AssembleCompilerArgs(Spec, Args);
+  Args := TFpcClient.BuildArgs(Spec);
   AssertEquals('no fpc.cfg of the system', '-n', Args[0]);
   AssertEquals('only the SDK configuration', '@sdk/bin/fpc.cfg', Args[1]);
   AssertEquals('-vq', Args[2]);
@@ -536,7 +536,7 @@ begin
   AssertBefore(Line, '-FU.nik/cache/debug', '-FE.nik/bin');
   AssertBefore(Line, '-FE.nik/bin', '-oapp');
   AssertBefore('extra arguments come last but one', Line, '-oapp', '-Xi');
-  AssembleCompilerArgs(Spec, Args);
+  Args := TFpcClient.BuildArgs(Spec);
   AssertEquals('the entry file comes last', 'main.pas', Args[High(Args)]);
   AssertHasNot(Line, '-Cn');
 

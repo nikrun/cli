@@ -8,13 +8,8 @@ uses
   SysUtils, nik.process.runner;
 
 type
-  TTarClient = class
-  private
-    FRunner: TProcessRunner;
-    function Runner: TProcessRunner;
+  TTarClient = class(TProcessClient)
   public
-    constructor Create(CustomRunner: TProcessRunner = nil);
-
     function ResolveExecutable: string;
     function IsAvailable: Boolean;
     function Extract(const ArchivePath, DestDir: string): Boolean;
@@ -24,20 +19,6 @@ implementation
 
 uses
   nik.paths;
-
-constructor TTarClient.Create(CustomRunner: TProcessRunner);
-begin
-  inherited Create;
-  FRunner := CustomRunner;
-end;
-
-function TTarClient.Runner: TProcessRunner;
-begin
-  if FRunner <> nil then
-    Result := FRunner
-  else
-    Result := ProcessRunner;
-end;
 
 function TTarClient.ResolveExecutable: string;
 {$IFDEF WINDOWS}

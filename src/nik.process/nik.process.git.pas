@@ -30,13 +30,13 @@ type
     Detach: Boolean;
   end;
 
-  TGitClient = class
+  TGitClient = class(TProcessClient)
   private
-    FRunner: TProcessRunner;
-    function Runner: TProcessRunner;
-    function RunCommand(const WorkDir: string; const Args: array of string): TProcessOutput;
+    FExtraConfig: TStringArray;
   public
-    constructor Create(CustomRunner: TProcessRunner = nil);
+    procedure AddConfig(const Entry: string);
+    function Run(const WorkDir: string; const Args: array of string;
+      MergeStderr: Boolean = False): TProcessOutput;
 
     function LsRemote(const Url: string; SymRef: Boolean = True): TProcessOutput;
     function Init(const WorkDir: string; Quiet: Boolean = True): TProcessOutput;
@@ -86,21 +86,17 @@ end;
 
 { TGitClient }
 
-constructor TGitClient.Create(CustomRunner: TProcessRunner);
+procedure TGitClient.AddConfig(const Entry: string);
+var
+  N: Integer;
 begin
-  inherited Create;
-  FRunner := CustomRunner;
+  N := Length(FExtraConfig);
+  SetLength(FExtraConfig, N + 1);
+  FExtraConfig[N] := Entry;
 end;
 
-function TGitClient.Runner: TProcessRunner;
-begin
-  if FRunner <> nil then
-    Result := FRunner
-  else
-    Result := ProcessRunner;
-end;
-
-function TGitClient.RunCommand(const WorkDir: string; const Args: array of string): TProcessOutput;
+function TGitClient.Run(const WorkDir: string; const Args: array of string;
+  MergeStderr: Boolean): TProcessOutput;
 const
   GitTimeoutMs = 30 * 60 * 1000;
 var
@@ -115,8 +111,11 @@ begin
     raise ENikError.Create('Git executable not found in PATH (required for non-HTTP or custom Git servers).');
 
   Request := NewProcessRequest(GitBin, ['-c', 'core.autocrlf=false', '-c', 'credential.interactive=never']);
+  for I := 0 to High(FExtraConfig) do
+    AddProcessArguments(Request, ['-c', FExtraConfig[I]]);
   AddProcessArguments(Request, Args);
   Request.WorkDir := WorkDir;
+  Request.MergeStderr := MergeStderr;
 
   // Copy the environment without repository bindings, and never prompt (GIT_TERMINAL_PROMPT=0)
   for I := 1 to GetEnvironmentVariableCount do
@@ -147,30 +146,30 @@ end;
 function TGitClient.LsRemote(const Url: string; SymRef: Boolean): TProcessOutput;
 begin
   if SymRef then
-    Result := RunCommand('', ['ls-remote', '--symref', Url])
+    Result := Run('', ['ls-remote', '--symref', Url])
   else
-    Result := RunCommand('', ['ls-remote', Url]);
+    Result := Run('', ['ls-remote', Url]);
 end;
 
 function TGitClient.Init(const WorkDir: string; Quiet: Boolean): TProcessOutput;
 begin
   if Quiet then
-    Result := RunCommand(WorkDir, ['init', '-q'])
+    Result := Run(WorkDir, ['init', '-q'])
   else
-    Result := RunCommand(WorkDir, ['init']);
+    Result := Run(WorkDir, ['init']);
 end;
 
 function TGitClient.RemoteAdd(const WorkDir, Name, Url: string): TProcessOutput;
 begin
-  Result := RunCommand(WorkDir, ['remote', 'add', Name, Url]);
+  Result := Run(WorkDir, ['remote', 'add', Name, Url]);
 end;
 
 function TGitClient.Fetch(const WorkDir: string; const Options: TGitFetchOptions): TProcessOutput;
 begin
   if Options.Depth > 0 then
-    Result := RunCommand(WorkDir, ['fetch', '--depth', IntToStr(Options.Depth), Options.Remote, Options.RefSpec])
+    Result := Run(WorkDir, ['fetch', '--depth', IntToStr(Options.Depth), Options.Remote, Options.RefSpec])
   else
-    Result := RunCommand(WorkDir, ['fetch', Options.Remote, Options.RefSpec]);
+    Result := Run(WorkDir, ['fetch', Options.Remote, Options.RefSpec]);
 end;
 
 function TGitClient.Clone(const Options: TGitCloneOptions): TProcessOutput;
@@ -195,7 +194,7 @@ begin
     Append('--no-checkout');
   Append(Options.Url);
   Append(Options.DestDir);
-  Result := RunCommand('', Args);
+  Result := Run('', Args);
 end;
 
 function TGitClient.Checkout(const WorkDir: string; const Options: TGitCheckoutOptions): TProcessOutput;
@@ -219,22 +218,22 @@ begin
   if Options.Detach then
     Append('--detach');
   Append(Options.Ref);
-  Result := RunCommand(WorkDir, Args);
+  Result := Run(WorkDir, Args);
 end;
 
 function TGitClient.RevParse(const WorkDir, Rev: string): TProcessOutput;
 begin
-  Result := RunCommand(WorkDir, ['rev-parse', Rev]);
+  Result := Run(WorkDir, ['rev-parse', Rev]);
 end;
 
 function TGitClient.RevParseDisambiguate(const WorkDir, Prefix: string): TProcessOutput;
 begin
-  Result := RunCommand(WorkDir, ['rev-parse', '--disambiguate=' + Prefix]);
+  Result := Run(WorkDir, ['rev-parse', '--disambiguate=' + Prefix]);
 end;
 
 function TGitClient.CatFileType(const WorkDir, ObjectId: string): TProcessOutput;
 begin
-  Result := RunCommand(WorkDir, ['cat-file', '-t', ObjectId]);
+  Result := Run(WorkDir, ['cat-file', '-t', ObjectId]);
 end;
 
 end.

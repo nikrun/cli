@@ -16,11 +16,9 @@ type
     OutputFormat: string;
   end;
 
-  TFpcResClient = class
+  TFpcResClient = class(TProcessClient)
   private
     FBinaryPath: string;
-    FRunner: TProcessRunner;
-    function Runner: TProcessRunner;
   public
     constructor Create(const BinaryPath: string; CustomRunner: TProcessRunner = nil);
 
@@ -33,17 +31,8 @@ implementation
 
 constructor TFpcResClient.Create(const BinaryPath: string; CustomRunner: TProcessRunner);
 begin
-  inherited Create;
+  inherited Create(CustomRunner);
   FBinaryPath := BinaryPath;
-  FRunner := CustomRunner;
-end;
-
-function TFpcResClient.Runner: TProcessRunner;
-begin
-  if FRunner <> nil then
-    Result := FRunner
-  else
-    Result := ProcessRunner;
 end;
 
 function TFpcResClient.Compile(const Options: TFpcResOptions): TProcessOutput;

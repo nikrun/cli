@@ -18,14 +18,10 @@ type
     OnPoll: TProcessPollEvent;
   end;
 
-  TCurlClient = class
+  TCurlClient = class(TProcessClient)
   private
-    FRunner: TProcessRunner;
-    function Runner: TProcessRunner;
     function RunRequest(const Options: TCurlOptions; const DestPath: string): TProcessOutput;
   public
-    constructor Create(CustomRunner: TProcessRunner = nil);
-
     function IsAvailable: Boolean;
     function GetText(const Options: TCurlOptions): TProcessOutput;
     function DownloadFile(const Options: TCurlOptions; const DestPath: string): TProcessOutput;
@@ -50,20 +46,6 @@ begin
 end;
 
 { TCurlClient }
-
-constructor TCurlClient.Create(CustomRunner: TProcessRunner);
-begin
-  inherited Create;
-  FRunner := CustomRunner;
-end;
-
-function TCurlClient.Runner: TProcessRunner;
-begin
-  if FRunner <> nil then
-    Result := FRunner
-  else
-    Result := ProcessRunner;
-end;
 
 function TCurlClient.IsAvailable: Boolean;
 begin

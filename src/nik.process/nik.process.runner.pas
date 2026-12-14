@@ -63,6 +63,16 @@ type
     function Run(const Request: TProcessRequest): TProcessOutput; override;
   end;
 
+  { Base class for 1:1 process clients that execute synchronous commands through a TProcessRunner. }
+  TProcessClient = class
+  private
+    FRunner: TProcessRunner;
+  protected
+    function Runner: TProcessRunner;
+  public
+    constructor Create(CustomRunner: TProcessRunner = nil);
+  end;
+
 { A request for Executable with Arguments; the rest stays empty. }
 function NewProcessRequest(const Executable: string; const Arguments: array of string): TProcessRequest;
 
@@ -75,10 +85,6 @@ function ProcessRunner: TProcessRunner;
 { Puts Runner in place of the system runner; nil brings the system runner back. The caller keeps owning
   Runner and must bring the system runner back before it frees Runner. }
 procedure SetProcessRunner(Runner: TProcessRunner);
-
-{ Resolves ProgramName via ProcessRunner.FindProgram, runs it with Arguments, and returns the first trimmed
-  line of stdout when it exits with code 0; '' when missing, on start failure, or on non-zero exit. }
-function CaptureProgramFirstLine(const ProgramName: string; const Arguments: array of string): string;
 
 implementation
 
@@ -156,9 +162,20 @@ begin
   end;
 end;
 
-function CaptureProgramFirstLine(const ProgramName: string; const Arguments: array of string): string;
+{ TProcessClient }
+
+constructor TProcessClient.Create(CustomRunner: TProcessRunner);
 begin
-  Result := ProcessRunner.CaptureFirstLine(ProgramName, Arguments);
+  inherited Create;
+  FRunner := CustomRunner;
+end;
+
+function TProcessClient.Runner: TProcessRunner;
+begin
+  if FRunner <> nil then
+    Result := FRunner
+  else
+    Result := ProcessRunner;
 end;
 
 { TSystemProcessRunner }

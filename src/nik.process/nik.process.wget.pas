@@ -17,14 +17,10 @@ type
     OnPoll: TProcessPollEvent;
   end;
 
-  TWgetClient = class
+  TWgetClient = class(TProcessClient)
   private
-    FRunner: TProcessRunner;
-    function Runner: TProcessRunner;
     function RunRequest(const Options: TWgetOptions; const DestPath: string): TProcessOutput;
   public
-    constructor Create(CustomRunner: TProcessRunner = nil);
-
     function IsAvailable: Boolean;
     function GetText(const Options: TWgetOptions): TProcessOutput;
     function DownloadFile(const Options: TWgetOptions; const DestPath: string): TProcessOutput;
@@ -48,20 +44,6 @@ begin
 end;
 
 { TWgetClient }
-
-constructor TWgetClient.Create(CustomRunner: TProcessRunner);
-begin
-  inherited Create;
-  FRunner := CustomRunner;
-end;
-
-function TWgetClient.Runner: TProcessRunner;
-begin
-  if FRunner <> nil then
-    Result := FRunner
-  else
-    Result := ProcessRunner;
-end;
 
 function TWgetClient.IsAvailable: Boolean;
 begin

@@ -5,7 +5,6 @@ interface
 uses
   SysUtils, Classes, nik.types, nik.compiler.types, nik.compiler.diag;
 
-procedure AssembleCompilerArgs(const ASpec: TCompileSpec; out AArgs: TStringArray);
 function PrepareCompile(const ASpec: TCompileSpec): TPreparedCompile;
 function ExecuteCompile(const APrepared: TPreparedCompile;
   OnEvent: TCompilerEventCallback = nil): TCompileResult;
@@ -35,11 +34,6 @@ begin
   AArgs[N] := AArg;
 end;
 
-procedure AssembleCompilerArgs(const ASpec: TCompileSpec; out AArgs: TStringArray);
-begin
-  AArgs := TFpcClient.BuildArgs(ASpec);
-end;
-
 function PrepareCompile(const ASpec: TCompileSpec): TPreparedCompile;
 begin
   if Trim(ASpec.CompilerBinary) = '' then
@@ -60,7 +54,7 @@ begin
 
   Result := Default(TPreparedCompile);
   Result.Spec := ASpec;
-  AssembleCompilerArgs(Result.Spec, Result.CompilerArgs);
+  Result.CompilerArgs := TFpcClient.BuildArgs(Result.Spec);
 end;
 
 { Whether a compiler argument is used only when linking (output name and directory, linker flags, library

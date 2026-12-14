@@ -14,10 +14,6 @@ const
   LSP_ASYNC_POLL_MS      = 15;
   LSP_METHOD_INACTIVE_REGIONS = 'nikrun/inactiveRegions';
 
-{ True when Executable is the `nik` binary, which the server starts to refresh the SDK index in the
-  background. A program that embeds the server (such as a test runner) is never started again. }
-function CanRefreshSdkIndexWith(const Executable: string): Boolean;
-
 type
   TNikQueuedValidation = record
     NormalizedKey: string;
@@ -470,11 +466,6 @@ end;
 procedure TNikPascalLspServer.StopSdkIndexRefreshProcess;
 begin
   FreeAndNil(FSdkIndexRefresh);
-end;
-
-function CanRefreshSdkIndexWith(const Executable: string): Boolean;
-begin
-  Result := TNikClient.IsNikExecutable(Executable);
 end;
 
 procedure TNikPascalLspServer.MaybeStartBackgroundSdkIndexRefresh;

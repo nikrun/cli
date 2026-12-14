@@ -88,7 +88,7 @@ type
 implementation
 
 uses
-  jsonparser, nik.paths, nik.fs, nik.testkit, nik.lsp.check, nik.lsp.server,
+  jsonparser, nik.paths, nik.fs, nik.process.nik, nik.testkit, nik.lsp.check, nik.lsp.server,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.transport;
 
 type
@@ -301,10 +301,10 @@ begin
     {$ENDIF}
     WriteFileTextUtf8(Nik, 'x');
     WriteFileTextUtf8(Runner, 'x');
-    AssertTrue('the nik binary', CanRefreshSdkIndexWith(Nik));
-    AssertFalse('a program that embeds the server', CanRefreshSdkIndexWith(Runner));
-    AssertFalse('a missing file', CanRefreshSdkIndexWith(JoinPath(JoinPath(Dir, 'gone'), ExtractFileName(Nik))));
-    AssertFalse('no path', CanRefreshSdkIndexWith(''));
+    AssertTrue('the nik binary', TNikClient.IsNikExecutable(Nik));
+    AssertFalse('a program that embeds the server', TNikClient.IsNikExecutable(Runner));
+    AssertFalse('a missing file', TNikClient.IsNikExecutable(JoinPath(JoinPath(Dir, 'gone'), ExtractFileName(Nik))));
+    AssertFalse('no path', TNikClient.IsNikExecutable(''));
   finally
     DeleteDirectoryRecursive(Dir);
   end;
