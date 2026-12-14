@@ -319,6 +319,7 @@ begin
     AssertEquals(1, Obj.Arrays['compilers'].Count);
     Sdk := Obj.Arrays['compilers'].Objects[0];
     AssertEquals('fake-sdk', Sdk.Strings['id']);
+    AssertEquals('stable', Sdk.Strings['channel']);
     AssertEquals('3.2.2', Sdk.Objects['fpc'].Strings['version']);
     AssertTrue('git object', Sdk.Find('git') is TJSONObject);
     AssertEquals(GetHostTriplet, Sdk.Objects['host'].Strings['triplet']);
@@ -347,6 +348,31 @@ begin
   finally
     Obj.Free;
   end;
+
+  Obj := RunJson(['sdk', 'list', '--json', '--no-check', '--channel', 'stable'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertEquals(1, Obj.Arrays['compilers'].Count);
+  finally
+    Obj.Free;
+  end;
+
+  Obj := RunJson(['sdk', 'list', '--json', '--no-check', '--channel', 'insider'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertEquals(0, Obj.Arrays['compilers'].Count);
+  finally
+    Obj.Free;
+  end;
+
+  Obj := RunJson(['sdk', 'list', '--json', '--no-check', '--channel', 'nightly'], ExitCode);
+  try
+    AssertEquals(2, ExitCode);
+    AssertFalse(Obj.Booleans['success']);
+    AssertTrue(Pos('Invalid --channel', Obj.Strings['error']) > 0);
+  finally
+    Obj.Free;
+  end;
 end;
 
 procedure TSdkCommandRunTests.TestInfoJson;
@@ -359,6 +385,7 @@ begin
     AssertEquals(0, ExitCode);
     AssertTrue(Obj.Booleans['success']);
     AssertEquals('fake-sdk', Obj.Strings['id']);
+    AssertEquals('stable', Obj.Strings['channel']);
     AssertEquals('3.2.2', Obj.Objects['fpc'].Strings['version']);
     AssertEquals(JoinPath(JoinPath(JoinPath(FHome, 'sdk'), 'compilers'), 'fake-sdk'), Obj.Strings['installPath']);
     AssertTrue(Obj.Objects['paths'].Strings['bin'] <> '');
@@ -398,6 +425,7 @@ begin
     AssertTrue(Obj.Booleans['success']);
     AssertEquals(1, Obj.Arrays['removed'].Count);
     AssertEquals('fake-sdk', Obj.Arrays['removed'].Objects[0].Strings['id']);
+    AssertEquals('stable', Obj.Arrays['removed'].Objects[0].Strings['channel']);
     AssertEquals('3.2.2', Obj.Arrays['removed'].Objects[0].Objects['fpc'].Strings['version']);
     AssertEquals(GetHostTriplet, Obj.Arrays['removed'].Objects[0].Objects['host'].Strings['triplet']);
     AssertTrue('git object', Obj.Arrays['removed'].Objects[0].Find('git') is TJSONObject);
@@ -428,6 +456,7 @@ begin
       AssertTrue(Obj.Booleans['success']);
       AssertEquals(1, Obj.Arrays['compilers'].Count);
       AssertEquals('fpc-3.3.1-local', Obj.Arrays['compilers'].Objects[0].Strings['id']);
+      AssertEquals('insider', Obj.Arrays['compilers'].Objects[0].Strings['channel']);
       AssertEquals(0, Obj.Arrays['targetUnits'].Count);
     finally
       Obj.Free;
@@ -437,7 +466,7 @@ begin
     LocalTargetDir := JoinPath(SrcRoot, 'nikrun-fpc-target-3.3.1-x86_64-linux');
     EnsureDirExists(JoinPath(LocalTargetDir, 'units/x86_64-linux'));
     WriteFileTextUtf8(JoinPath(LocalTargetDir, 'component.json'),
-      '{"schemaVersion":1,"kind":"targetunits","id":"nikrun-fpc-target-3.3.1-x86_64-linux",' +
+      '{"schemaVersion":1,"kind":"targetunits","id":"nikrun-fpc-target-3.3.1-x86_64-linux","channel":"insider",' +
       '"fpc":{"version":"3.3.1"},"target":{"os":"linux","cpu":"x86_64","triplet":"x86_64-linux"},' +
       '"paths":{"units":"units/x86_64-linux"}}');
     Obj := RunJson(['sdk', 'install', LocalTargetDir, '--json'], ExitCode);
@@ -447,6 +476,7 @@ begin
       AssertEquals(0, Obj.Arrays['compilers'].Count);
       AssertEquals(1, Obj.Arrays['targetUnits'].Count);
       AssertEquals('nikrun-fpc-target-3.3.1-x86_64-linux', Obj.Arrays['targetUnits'].Objects[0].Strings['id']);
+      AssertEquals('insider', Obj.Arrays['targetUnits'].Objects[0].Strings['channel']);
     finally
       Obj.Free;
     end;

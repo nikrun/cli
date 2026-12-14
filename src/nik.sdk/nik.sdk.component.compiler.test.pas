@@ -6,7 +6,7 @@ unit nik.sdk.component.compiler.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.platform,
+  SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.sdk,
   nik.sdk.component, nik.sdk.remote.index, nik.sdk.component.compiler;
 
 type
@@ -43,6 +43,7 @@ begin
   Result := Default(TCompilerManifest);
   Result.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
   Result.Id := 'nikrun-fpc-sdk-3.3.1-x86_64-win64';
+  Result.Channel := scInsider;
   Result.FpcVersion := '3.3.1';
   Result.GitRepo := 'https://gitlab.com/freepascal.org/fpc/source.git';
   Result.GitRef := 'main';
@@ -76,6 +77,7 @@ begin
 
   Loaded := TCompilerManifest.LoadFrom(SubDir);
   AssertEquals(M.Id, Loaded.Id);
+  AssertTrue(Loaded.Channel = scInsider);
   AssertEquals('3.3.1', Loaded.FpcVersion);
   AssertEquals('1234567890abcdef', Loaded.GitCommit);
   AssertTrue(Loaded.HostPlatform = PlatformX86_64Win64);
@@ -92,6 +94,28 @@ begin
       Err := E.Message;
   end;
   AssertTrue('escaping ppc path rejected', Pos('ppc', Err) > 0);
+
+  M := SampleCompilerManifest;
+  M.Channel := scUnknown;
+  Err := '';
+  try
+    M.Validate('component.json');
+  except
+    on E: ENikError do
+      Err := E.Message;
+  end;
+  AssertTrue('unset channel rejected', Pos('Missing channel', Err) > 0);
+
+  WriteFileTextUtf8(JoinPath(SubDir, 'component.json'),
+    '{"schemaVersion":1,"kind":"compiler","id":"x","channel":"nightly","paths":{"bin":"bin","fpc":"bin/fpc"}}');
+  Err := '';
+  try
+    TCompilerManifest.LoadFrom(SubDir);
+  except
+    on E: ENikError do
+      Err := E.Message;
+  end;
+  AssertTrue('unknown channel in JSON rejected', Pos('Invalid channel', Err) > 0);
 
   WriteFileTextUtf8(JoinPath(SubDir, 'component.json'),
     '{"schemaVersion":1,"kind":"targetunits","id":"x","target":{"triplet":"x86_64-linux"},"paths":{"units":"units"}}');
@@ -114,10 +138,22 @@ begin
   M := SampleCompilerManifest;
   Entry := Default(TRemoteCompilerEntry);
   Entry.Id := M.Id;
+  Entry.Channel := scInsider;
   Entry.FpcVersion := '3.3.1';
   Entry.HostTriplet := 'x86_64-win64';
   Entry.GitCommit := M.GitCommit;
   M.CheckMatchesEntry(Entry);
+
+  Entry.Channel := scStable;
+  Err := '';
+  try
+    M.CheckMatchesEntry(Entry);
+  except
+    on E: ENikError do
+      Err := E.Message;
+  end;
+  AssertTrue('channel mismatch rejected', Pos('channel', Err) > 0);
+  Entry.Channel := scInsider;
 
   Entry.GitCommit := 'deadbeef';
   Err := '';

@@ -5,7 +5,7 @@ unit nik.testkit;
 interface
 
 uses
-  SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.process.runner, nik.http;
+  SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.process.runner, nik.http, nik.sdk;
 
 { Path of a new, not yet existing directory in the system temp directory: Prefix plus a GUID, so that
   parallel test runs never share a directory. }
@@ -25,7 +25,8 @@ function RunGit(const Dir: string; const Args: array of string): string;
   Home/sdk/compilers/fake-sdk, for code that resolves a Compiler but runs no compiler. }
 procedure WriteFakeSdk(const Home, FpcVersion: string);
 { Like WriteFakeSdk for one build: Home/sdk/compilers/CompilerId with GitCommit and BuiltAtUtc in component.json. }
-procedure WriteFakeSdkBuild(const Home, CompilerId, FpcVersion, GitCommit, BuiltAtUtc: string);
+procedure WriteFakeSdkBuild(const Home, CompilerId, FpcVersion, GitCommit, BuiltAtUtc: string;
+  Channel: TSdkChannel = scUnknown);
 
 { Parses Args (without the program name) against the commands below Root. The caller frees the result. }
 function ParseArgs(Root: TCommand; const Args: array of string): TParseResult;
@@ -160,7 +161,18 @@ begin
   WriteFakeSdkBuild(Home, 'fake-sdk', FpcVersion, '', '');
 end;
 
-procedure WriteFakeSdkBuild(const Home, CompilerId, FpcVersion, GitCommit, BuiltAtUtc: string);
+function DefaultTestChannel(const FpcVersion: string): TSdkChannel;
+var
+  Maj, Min, Pat: Integer;
+begin
+  if TryParseExactVersionParts(FpcVersion, Maj, Min, Pat) and Odd(Pat) then
+    Result := scInsider
+  else
+    Result := scStable;
+end;
+
+procedure WriteFakeSdkBuild(const Home, CompilerId, FpcVersion, GitCommit, BuiltAtUtc: string;
+  Channel: TSdkChannel);
 var
   CompilerDir, PpcRel: string;
   Manifest: TCompilerManifest;
@@ -175,6 +187,10 @@ begin
   Manifest := Default(TCompilerManifest);
   Manifest.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
   Manifest.Id := CompilerId;
+  if Channel <> scUnknown then
+    Manifest.Channel := Channel
+  else
+    Manifest.Channel := DefaultTestChannel(FpcVersion);
   Manifest.FpcVersion := FpcVersion;
   Manifest.GitCommit := GitCommit;
   Manifest.BuiltAtUtc := BuiltAtUtc;

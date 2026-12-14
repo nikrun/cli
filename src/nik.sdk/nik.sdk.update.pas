@@ -179,6 +179,7 @@ begin
       end;
 
       Item := Default(TCompilerUpdateItem);
+      Item.Channel := CurrentCompiler.Manifest.Channel;
       Item.FpcVersion := Groups[I].FpcVersion;
       Item.HostOs := Groups[I].Host.OsName;
       Item.HostCpuArch := Groups[I].Host.CpuArchName;

@@ -8,7 +8,14 @@ interface
 uses
   SysUtils, nik.platform;
 
+const
+  SDK_CHANNEL_STABLE  = 'stable';
+  SDK_CHANNEL_INSIDER = 'insider';
+
 type
+  { Release channel of a Free Pascal Compiler or Target Units SDK component (scUnknown = unset). }
+  TSdkChannel = (scUnknown, scStable, scInsider);
+
   { The Host Free Pascal SDK build nik.lock pins for one FPC version and host triplet.
     Note: serialized under the YAML key 'target:' in lockVersion: 1 for toolchain compatibility. }
   TSdkPin = record
@@ -26,6 +33,7 @@ type
   TCompilerUpdateAction = (cuaUpToDate, cuaUpdated);
 
   TCompilerUpdateItem = record
+    Channel: TSdkChannel;
     FpcVersion: string;
     HostOs: string;
     HostCpuArch: string;
@@ -59,6 +67,12 @@ function CompareFpcVersionDesc(const VerA, VerB: string): Integer;
 
 { The first 8 characters of a Git commit in lower case, 'unknown' when there is none. }
 function ShortCommitOrUnknown(const GitCommit: string): string;
+
+{ Release channel ('stable' or 'insider') helpers for Free Pascal Compilers and Target Units. }
+function SdkChannelName(Channel: TSdkChannel): string;
+function TryParseSdkChannel(const Raw: string; out Channel: TSdkChannel): Boolean;
+function ParseSdkChannel(const Raw, SourceLabel: string): TSdkChannel;
+procedure RequireKnownSdkChannel(Channel: TSdkChannel; const SourceLabel: string);
 
 implementation
 
@@ -220,5 +234,60 @@ begin
   else
     Result := 'unknown';
 end;
+
+{$push}{$warn 6018 off}
+function SdkChannelName(Channel: TSdkChannel): string;
+begin
+  case Channel of
+    scStable:  Result := SDK_CHANNEL_STABLE;
+    scInsider: Result := SDK_CHANNEL_INSIDER;
+    scUnknown: Result := '';
+  else
+    raise ENikError.CreateFmt('Unsupported TSdkChannel ordinal: %d', [Ord(Channel)]);
+  end;
+end;
+{$pop}
+
+function TryParseSdkChannel(const Raw: string; out Channel: TSdkChannel): Boolean;
+var
+  Norm: string;
+begin
+  Norm := LowerCase(Trim(Raw));
+  if Norm = SDK_CHANNEL_STABLE then
+  begin
+    Channel := scStable;
+    Exit(True);
+  end;
+  if Norm = SDK_CHANNEL_INSIDER then
+  begin
+    Channel := scInsider;
+    Exit(True);
+  end;
+  Channel := scUnknown;
+  Result := False;
+end;
+
+function ParseSdkChannel(const Raw, SourceLabel: string): TSdkChannel;
+begin
+  if Trim(Raw) = '' then
+    raise ENikError.CreateFmt('Missing channel in %s (expected ''stable'' or ''insider'').', [SourceLabel]);
+  if not TryParseSdkChannel(Raw, Result) then
+    raise ENikError.CreateFmt('Invalid channel ''%s'' in %s (expected ''stable'' or ''insider'').',
+      [Trim(Raw), SourceLabel]);
+end;
+
+{$push}{$warn 6018 off}
+procedure RequireKnownSdkChannel(Channel: TSdkChannel; const SourceLabel: string);
+begin
+  case Channel of
+    scStable, scInsider:
+      ;
+    scUnknown:
+      raise ENikError.CreateFmt('Missing channel in %s (expected ''stable'' or ''insider'').', [SourceLabel]);
+  else
+    raise ENikError.CreateFmt('Unsupported TSdkChannel ordinal: %d', [Ord(Channel)]);
+  end;
+end;
+{$pop}
 
 end.

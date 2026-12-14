@@ -98,6 +98,7 @@ begin
   Manifest := Default(TCompilerManifest);
   Manifest.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
   Manifest.Id := 'moved-sdk';
+  Manifest.Channel := scInsider;
   Manifest.FpcVersion := '3.3.1';
   Manifest.HostOs := 'win64';
   Manifest.HostCpuArch := 'x86_64';
@@ -276,6 +277,7 @@ begin
   SdkManifest := Default(TCompilerManifest);
   SdkManifest.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
   SdkManifest.Id := 'cross-host-331';
+  SdkManifest.Channel := scInsider;
   SdkManifest.FpcVersion := '3.3.1';
   SdkManifest.GitCommit := StringOfChar('a', 40);
   SdkManifest.HostOs := GetHostOs;
@@ -318,6 +320,7 @@ begin
   PackManifest := Default(TTargetUnitsManifest);
   PackManifest.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
   PackManifest.Id := 'nikrun-fpc-target-3.3.1-aaaaaaaa-' + TargetTrip;
+  PackManifest.Channel := scInsider;
   PackManifest.FpcVersion := '3.3.1';
   PackManifest.GitCommit := StringOfChar('a', 40);
   if SameText(GetHostOs, 'darwin') then
@@ -410,6 +413,7 @@ begin
   SdkManifest := Default(TCompilerManifest);
   SdkManifest.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
   SdkManifest.Id := 'host-sdk-linux-cross';
+  SdkManifest.Channel := scInsider;
   SdkManifest.FpcVersion := '3.3.1';
   SdkManifest.GitCommit := StringOfChar('b', 40);
   SdkManifest.HostOs := 'win64';
@@ -449,6 +453,7 @@ begin
   PackManifest := Default(TTargetUnitsManifest);
   PackManifest.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
   PackManifest.Id := 'nikrun-fpc-target-3.3.1-bbbbbbbb-aarch64-linux';
+  PackManifest.Channel := scInsider;
   PackManifest.FpcVersion := '3.3.1';
   PackManifest.GitCommit := StringOfChar('b', 40);
   PackManifest.TargetOs := 'linux';

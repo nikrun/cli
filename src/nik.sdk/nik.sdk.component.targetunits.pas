@@ -16,6 +16,7 @@ type
   TTargetUnitsManifest = record
     SchemaVersion: Integer;
     Id: string;
+    Channel: TSdkChannel;
     FpcVersion: string;
     GitRepo: string;
     GitRef: string;
@@ -96,6 +97,8 @@ begin
     raise ENikError.CreateFmt('Invalid id ''%s'' in %s (must be a plain directory name).',
       [Id, SourceLabel]);
 
+  RequireKnownSdkChannel(Channel, SourceLabel);
+
   CheckComponentRelativePath(sckTargetUnits, SourceLabel, 'units', Paths.UnitsDir);
 end;
 
@@ -115,6 +118,7 @@ begin
 
     Result.SchemaVersion := SchemaVer;
     Result.Id            := JsonGetStr(Root, 'id');
+    Result.Channel       := ParseSdkChannel(JsonGetStr(Root, 'channel'), SourceLabel);
     Result.FpcVersion    := JsonGetStr(FpcObj, 'version');
     Result.GitRepo       := JsonGetStr(GitObj, 'repo');
     Result.GitRef        := JsonGetStr(GitObj, 'ref');
@@ -167,6 +171,8 @@ var
 begin
   Root := NewComponentJsonRoot(SchemaVersion, sckTargetUnits, Id);
   try
+    Root.Add('channel', SdkChannelName(Channel));
+
     FpcObj := TJSONObject.Create;
     FpcObj.Add('version', FpcVersion);
     Root.Add('fpc', FpcObj);
@@ -220,6 +226,8 @@ procedure TTargetUnitsManifest.CheckMatchesEntry(const Entry: TRemoteTargetUnits
 begin
   if not SameText(Id, Entry.Id) then
     Mismatch('id', Entry.Id, Id);
+  if (Entry.Channel <> scUnknown) and (Channel <> Entry.Channel) then
+    Mismatch('channel', SdkChannelName(Entry.Channel), SdkChannelName(Channel));
   if not SameText(FpcVersion, Entry.FpcVersion) then
     Mismatch('fpc.version', Entry.FpcVersion, FpcVersion);
   if not SameText(TargetTriplet, Entry.TargetTriplet) then

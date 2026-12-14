@@ -5,7 +5,7 @@ unit nik.sdk.component.targetunits.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.platform,
+  SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.sdk,
   nik.sdk.component, nik.sdk.remote.index, nik.sdk.component.targetunits;
 
 type
@@ -46,6 +46,7 @@ begin
   M := Default(TTargetUnitsManifest);
   M.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
   M.Id := 'nikrun-fpc-target-3.3.1-x86_64-linux';
+  M.Channel := scInsider;
   M.FpcVersion := '3.3.1';
   M.GitCommit := 'abcdef01';
   M.TargetOs := 'linux';
@@ -60,6 +61,7 @@ begin
 
   Loaded := TTargetUnitsManifest.LoadFrom(SubDir);
   AssertEquals(M.Id, Loaded.Id);
+  AssertTrue(Loaded.Channel = scInsider);
   AssertEquals('3.3.1', Loaded.FpcVersion);
   AssertEquals('abcdef01', Loaded.GitCommit);
   AssertTrue(Loaded.TargetPlatform = PlatformX86_64Linux);
@@ -67,6 +69,7 @@ begin
 
   Entry := Default(TRemoteTargetUnitsEntry);
   Entry.Id := M.Id;
+  Entry.Channel := scInsider;
   Entry.FpcVersion := '3.3.1';
   Entry.TargetTriplet := 'x86_64-linux';
   Entry.GitCommit := 'abcdef01';

@@ -218,8 +218,13 @@ function New-MockSdkZip {
         [string]$GitRef,
         [string]$GitCommit,
         [string]$TargetOs,
-        [string]$TargetCpu
+        [string]$TargetCpu,
+        [string]$Channel = ''
     )
+
+    if ([string]::IsNullOrWhiteSpace($Channel)) {
+        $Channel = if ($Version -match '^\d+\.\d+\.(\d+)$' -and ([int]$Matches[1] % 2 -eq 1)) { 'insider' } else { 'stable' }
+    }
 
     $shortSha = $GitCommit.Substring(0, 8).ToLowerInvariant()
     $triplet  = "$TargetCpu-$TargetOs"
@@ -247,6 +252,7 @@ function New-MockSdkZip {
         schemaVersion = 1
         kind          = 'compiler'
         id            = $sdkId
+        channel       = $Channel
         fpc           = [ordered]@{
             version = $Version
         }
@@ -287,6 +293,7 @@ function New-MockSdkZip {
 
     return [PSCustomObject]@{
         SdkId         = $sdkId
+        Channel       = $Channel
         FpcVersion    = $Version
         GitRef        = $GitRef
         GitCommit     = $GitCommit.ToLowerInvariant()
@@ -306,8 +313,13 @@ function New-MockTargetPackZip {
         [string]$GitRef,
         [string]$GitCommit,
         [string]$TargetOs,
-        [string]$TargetCpu
+        [string]$TargetCpu,
+        [string]$Channel = ''
     )
+
+    if ([string]::IsNullOrWhiteSpace($Channel)) {
+        $Channel = if ($Version -match '^\d+\.\d+\.(\d+)$' -and ([int]$Matches[1] % 2 -eq 1)) { 'insider' } else { 'stable' }
+    }
 
     $shortSha     = $GitCommit.Substring(0, 8).ToLowerInvariant()
     $triplet      = "$TargetCpu-$TargetOs"
@@ -321,6 +333,7 @@ function New-MockTargetPackZip {
         schemaVersion = 1
         kind          = 'targetunits'
         id            = $targetPackId
+        channel       = $Channel
         fpc           = [ordered]@{
             version = $Version
         }
@@ -355,6 +368,7 @@ function New-MockTargetPackZip {
 
     return [PSCustomObject]@{
         TargetPackId  = $targetPackId
+        Channel       = $Channel
         FpcVersion    = $Version
         GitRef        = $GitRef
         GitCommit     = $GitCommit.ToLowerInvariant()
@@ -590,6 +604,7 @@ $IndexObj = [ordered]@{
     compilers     = @(
         [ordered]@{
             id          = $Mock322.SdkId
+            channel     = $Mock322.Channel
             fpc         = [ordered]@{ version = $Mock322.FpcVersion }
             git         = [ordered]@{ ref = $Mock322.GitRef; commit = $Mock322.GitCommit }
             host        = [ordered]@{ os = $Mock322.TargetOs; cpu = $Mock322.TargetCpu; triplet = $Mock322.TargetTriplet }
@@ -601,6 +616,7 @@ $IndexObj = [ordered]@{
         },
         [ordered]@{
             id          = $Mock331.SdkId
+            channel     = $Mock331.Channel
             fpc         = [ordered]@{ version = $Mock331.FpcVersion }
             git         = [ordered]@{ ref = $Mock331.GitRef; commit = $Mock331.GitCommit }
             host        = [ordered]@{ os = $Mock331.TargetOs; cpu = $Mock331.TargetCpu; triplet = $Mock331.TargetTriplet }
@@ -612,6 +628,7 @@ $IndexObj = [ordered]@{
         },
         [ordered]@{
             id          = $MockBad.SdkId
+            channel     = $MockBad.Channel
             fpc         = [ordered]@{ version = '9.9.9' }
             git         = [ordered]@{ ref = 'corrupt'; commit = $MockBad.GitCommit }
             host        = [ordered]@{ os = $MockBad.TargetOs; cpu = $MockBad.TargetCpu; triplet = $MockBad.TargetTriplet }
@@ -831,10 +848,10 @@ try {
     $null = Invoke-Nik -NikHome $UpdateHome -Arguments @('sdk', 'install', $Mock331Old.ZipPath)
 
     $updLocalOut = (Invoke-Nik -NikHome $UpdateHome -Arguments @('sdk', 'list')).Output
-    Assert-True ($updLocalOut -match '(?m)^3\.2\.2\s+\S+\s+unknown\s+' -and $updLocalOut -match '(?m)^3\.3\.1\s+\S+\s+11112222\s+') 'nik sdk list shows unknown for legacy manifest without gitCommit and short SHA for commit-tracked SDK'
+    Assert-True ($updLocalOut -match '(?m)^3\.2\.2\s+stable\s+\S+\s+unknown\s+' -and $updLocalOut -match '(?m)^3\.3\.1\s+insider\s+\S+\s+11112222\s+') 'nik sdk list shows channel, unknown for legacy manifest without gitCommit, and short SHA for commit-tracked SDK'
 
     $updRemOut = (Invoke-Nik -NikHome $UpdateHome -Arguments @('sdk', 'list', '--remote', '--index-url', $IndexUrl)).Output
-    Assert-True ($updRemOut -match '(?m)^3\.2\.2\s+\S+\s+0d122c49\s+unknown\s+->\s+0d122c49\s' -and $updRemOut -match '(?m)^3\.3\.1\s+\S+\s+4774b8cd\s+11112222\s+->\s+4774b8cd\s') 'nik sdk list --remote flags both legacy unknown and older commit SDKs in the UPDATE column'
+    Assert-True ($updRemOut -match '(?m)^3\.2\.2\s+stable\s+\S+\s+0d122c49\s+unknown\s+->\s+0d122c49\s' -and $updRemOut -match '(?m)^3\.3\.1\s+insider\s+\S+\s+4774b8cd\s+11112222\s+->\s+4774b8cd\s') 'nik sdk list --remote flags both legacy unknown and older commit SDKs in the UPDATE column'
 
     $updRemJson = (Invoke-Nik -NikHome $UpdateHome -Arguments @('sdk', 'list', '--remote', '--index-url', $IndexUrl, '--json')).Output | ConvertFrom-Json
     $rem322Item = $updRemJson.compilers | Where-Object { $_.fpc.version -eq '3.2.2' }
@@ -902,6 +919,7 @@ try {
         compilers     = @(
             [ordered]@{
                 id          = "nikrun-fpc-sdk-3.2.9-0d122c49-$($Mock322.TargetTriplet)"
+                channel     = 'stable'
                 fpc         = [ordered]@{ version = '3.2.9' }
                 git         = [ordered]@{ ref = $Mock322.GitRef; commit = $Mock322.GitCommit }
                 host        = [ordered]@{ os = $Mock322.TargetOs; cpu = $Mock322.TargetCpu; triplet = $Mock322.TargetTriplet }
@@ -1210,6 +1228,7 @@ program:
         $m = $pinMock[0]
         $pinIndexEntries += [ordered]@{
             id          = $m.SdkId
+            channel     = $m.Channel
             fpc         = [ordered]@{ version = $m.FpcVersion }
             git         = [ordered]@{ ref = $m.GitRef; commit = $m.GitCommit }
             host        = [ordered]@{ os = $m.TargetOs; cpu = $m.TargetCpu; triplet = $m.TargetTriplet }
@@ -1272,6 +1291,7 @@ program:
         compilers     = @(
             [ordered]@{
                 id          = $Mock331.SdkId
+                channel     = $Mock331.Channel
                 fpc         = [ordered]@{ version = $Mock331.FpcVersion }
                 git         = [ordered]@{ ref = $Mock331.GitRef; commit = $Mock331.GitCommit }
                 host        = [ordered]@{ os = $Mock331.TargetOs; cpu = $Mock331.TargetCpu; triplet = $Mock331.TargetTriplet }
@@ -1286,6 +1306,7 @@ program:
         targetUnits   = @(
             [ordered]@{
                 id          = $MockTargetCrossWin.TargetPackId
+                channel     = $MockTargetCrossWin.Channel
                 fpc         = [ordered]@{ version = $MockTargetCrossWin.FpcVersion }
                 git         = [ordered]@{ ref = $MockTargetCrossWin.GitRef; commit = $MockTargetCrossWin.GitCommit }
                 target      = [ordered]@{ os = $MockTargetCrossWin.TargetOs; cpu = $MockTargetCrossWin.TargetCpu; triplet = $MockTargetCrossWin.TargetTriplet }
@@ -1297,6 +1318,7 @@ program:
             },
             [ordered]@{
                 id          = $MockTargetCrossLinux.TargetPackId
+                channel     = $MockTargetCrossLinux.Channel
                 fpc         = [ordered]@{ version = $MockTargetCrossLinux.FpcVersion }
                 git         = [ordered]@{ ref = $MockTargetCrossLinux.GitRef; commit = $MockTargetCrossLinux.GitCommit }
                 target      = [ordered]@{ os = $MockTargetCrossLinux.TargetOs; cpu = $MockTargetCrossLinux.TargetCpu; triplet = $MockTargetCrossLinux.TargetTriplet }
@@ -1865,6 +1887,7 @@ program:
                 compilers     = @(
                     [ordered]@{
                         id          = [string]$realInfo.id
+                        channel     = if ($realInfo.PSObject.Properties['channel'] -and $realInfo.channel) { [string]$realInfo.channel } else { 'stable' }
                         fpc         = [ordered]@{ version = [string]$realInfo.fpc.version }
                         git         = [ordered]@{ ref = [string]$realInfo.git.ref; commit = [string]$realInfo.git.commit }
                         host        = [ordered]@{ os = [string]$realInfo.host.os; cpu = [string]$realInfo.host.cpu; triplet = [string]$realInfo.host.triplet }
@@ -3958,6 +3981,7 @@ end.
             schemaVersion = 1
             kind          = 'compiler'
             id            = "nikrun-fpc-sdk-3.2.2-slow-$slowTriplet"
+            channel       = 'stable'
             fpc           = [ordered]@{ version = '3.2.2' }
             host          = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $slowTriplet }
             paths         = [ordered]@{
@@ -4285,6 +4309,7 @@ end.
             schemaVersion = 1
             kind          = 'compiler'
             id            = "nikrun-fpc-sdk-3.2.2-test-$HostTriplet"
+            channel       = 'stable'
             fpc           = [ordered]@{ version = '3.2.2' }
             git           = [ordered]@{ commit = 'abcdef1234567890' }
             host          = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $HostTriplet }
@@ -4305,6 +4330,7 @@ end.
             compilers     = @(
                 [ordered]@{
                     id          = "nikrun-fpc-sdk-3.2.2-test-$HostTriplet"
+                    channel     = 'stable'
                     fpc         = [ordered]@{ version = '3.2.2' }
                     git         = [ordered]@{ commit = 'abcdef1234567890' }
                     host        = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $HostTriplet }
@@ -4316,6 +4342,7 @@ end.
                 },
                 [ordered]@{
                     id          = "nikrun-fpc-sdk-3.99.0-online-$HostTriplet"
+                    channel     = 'stable'
                     fpc         = [ordered]@{ version = '3.99.0' }
                     git         = [ordered]@{ commit = '9999999911111111' }
                     host        = [ordered]@{ os = $HostOs; cpu = $HostCpu; triplet = $HostTriplet }

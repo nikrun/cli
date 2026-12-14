@@ -8,7 +8,7 @@ interface
 
 uses
   SysUtils, Classes, fpcunit, testregistry,
-  nik.types, nik.sdk.component, nik.sdk.remote.index, nik.sdk.store,
+  nik.types, nik.sdk, nik.sdk.component, nik.sdk.remote.index, nik.sdk.store,
   nik.sdk.component.targetunits, nik.sdk.component.sysroot;
 
 type
@@ -86,6 +86,7 @@ begin
   M := Default(TTargetUnitsManifest);
   M.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
   M.Id := ComponentId;
+  M.Channel := scInsider;
   M.FpcVersion := FpcVer;
   M.GitCommit := 'commit-' + FpcVer;
   M.TargetTriplet := Triplet;

@@ -279,6 +279,7 @@ function CompilerJson(const Compiler: TInstalledCompiler): TJSONObject;
 begin
   Result := TJSONObject.Create;
   Result.Add('id', Compiler.Manifest.Id);
+  Result.Add('channel', SdkChannelName(Compiler.Manifest.Channel));
   Result.Add('fpc', FpcJson(Compiler.Manifest.FpcVersion));
   Result.Add('git', GitJson('', Compiler.Manifest.GitCommit, False));
   Result.Add('host', HostOrTargetJson(Compiler.Manifest.HostOs, Compiler.Manifest.HostCpuArch, Compiler.Manifest.HostTriplet));
@@ -290,6 +291,7 @@ function TargetUnitsJson(const Units: TInstalledTargetUnits): TJSONObject;
 begin
   Result := TJSONObject.Create;
   Result.Add('id', Units.Manifest.Id);
+  Result.Add('channel', SdkChannelName(Units.Manifest.Channel));
   Result.Add('fpc', FpcJson(Units.Manifest.FpcVersion));
   Result.Add('git', GitJson('', Units.Manifest.GitCommit, False));
   Result.Add('target', HostOrTargetJson(Units.Manifest.TargetOs, Units.Manifest.TargetCpuArch, Units.Manifest.TargetTriplet));
@@ -346,6 +348,7 @@ begin
   begin
     Table := NewTable;
     Table.AddColumn('VERSION', caLeft);
+    Table.AddColumn('CHANNEL', caLeft);
     Table.AddColumn('HOST', caLeft);
     Table.AddColumn('COMMIT', caLeft);
     Table.AddColumn('UPDATE', caLeft);
@@ -353,9 +356,10 @@ begin
     Table.AddColumn('PATH', caLeft);
     Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
     Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
-    Table.SetColumnStyle(2, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trWarning));
-    Table.SetColumnStyle(5, ThemeStyle(CurrentTheme, trMuted));
+    Table.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
+    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trMuted));
+    Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trWarning));
+    Table.SetColumnStyle(6, ThemeStyle(CurrentTheme, trMuted));
 
     for I := 0 to High(Compilers) do
     begin
@@ -366,9 +370,9 @@ begin
       end
       else
         UpdLabel := '';
-      Table.AddRow([Compilers[I].Manifest.FpcVersion, Compilers[I].Manifest.HostTriplet,
-        ShortCommitOrUnknown(Compilers[I].Manifest.GitCommit), UpdLabel, FormatByteSize(Sizes[I]),
-        Compilers[I].InstallPath]);
+      Table.AddRow([Compilers[I].Manifest.FpcVersion, SdkChannelName(Compilers[I].Manifest.Channel),
+        Compilers[I].Manifest.HostTriplet, ShortCommitOrUnknown(Compilers[I].Manifest.GitCommit),
+        UpdLabel, FormatByteSize(Sizes[I]), Compilers[I].InstallPath]);
     end;
     Context.WriteLine(RenderOut(Table));
   end;
@@ -380,18 +384,20 @@ begin
     WriteInfo('Installed Target Units:');
     Table := NewTable;
     Table.AddColumn('VERSION', caLeft);
+    Table.AddColumn('CHANNEL', caLeft);
     Table.AddColumn('TARGET', caLeft);
     Table.AddColumn('COMMIT', caLeft);
     Table.AddColumn('SIZE', caRight);
     Table.AddColumn('PATH', caLeft);
     Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
     Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
-    Table.SetColumnStyle(2, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trMuted));
+    Table.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
+    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trMuted));
+    Table.SetColumnStyle(5, ThemeStyle(CurrentTheme, trMuted));
     for I := 0 to High(TargetUnits) do
-      Table.AddRow([TargetUnits[I].Manifest.FpcVersion, TargetUnits[I].Manifest.TargetTriplet,
-        ShortCommitOrUnknown(TargetUnits[I].Manifest.GitCommit), FormatByteSize(TargetSizes[I]),
-        TargetUnits[I].InstallPath]);
+      Table.AddRow([TargetUnits[I].Manifest.FpcVersion, SdkChannelName(TargetUnits[I].Manifest.Channel),
+        TargetUnits[I].Manifest.TargetTriplet, ShortCommitOrUnknown(TargetUnits[I].Manifest.GitCommit),
+        FormatByteSize(TargetSizes[I]), TargetUnits[I].InstallPath]);
     Context.WriteLine(RenderOut(Table));
   end;
 
@@ -488,6 +494,7 @@ begin
   begin
     Table := NewTable;
     Table.AddColumn('VERSION', caLeft);
+    Table.AddColumn('CHANNEL', caLeft);
     Table.AddColumn('HOST', caLeft);
     Table.AddColumn('COMMIT', caLeft);
     Table.AddColumn('INSTALLED', caLeft);
@@ -495,9 +502,10 @@ begin
     Table.AddColumn('SIZE', caRight);
     Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
     Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
-    Table.SetColumnStyle(2, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trSuccess));
-    Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trWarning));
+    Table.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
+    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trMuted));
+    Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trSuccess));
+    Table.SetColumnStyle(5, ThemeStyle(CurrentTheme, trWarning));
 
     for I := 0 to High(Compilers) do
     begin
@@ -510,7 +518,7 @@ begin
         if UpdateAvail then
           UpdLabel := '-> ' + ShortCommitOrUnknown(Compilers[I].GitCommit);
       end;
-      Table.AddRow([Compilers[I].FpcVersion, Compilers[I].HostTriplet,
+      Table.AddRow([Compilers[I].FpcVersion, SdkChannelName(Compilers[I].Channel), Compilers[I].HostTriplet,
         ShortCommitOrUnknown(Compilers[I].GitCommit), InstLabel, UpdLabel,
         FormatByteSize(Compilers[I].SizeBytes)]);
     end;
@@ -524,14 +532,16 @@ begin
     WriteInfo('Remote Target Units (for cross-compilation):');
     Table := NewTable;
     Table.AddColumn('VERSION', caLeft);
+    Table.AddColumn('CHANNEL', caLeft);
     Table.AddColumn('TARGET', caLeft);
     Table.AddColumn('COMMIT', caLeft);
     Table.AddColumn('INSTALLED', caLeft);
     Table.AddColumn('SIZE', caRight);
     Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
     Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
-    Table.SetColumnStyle(2, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trSuccess));
+    Table.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
+    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trMuted));
+    Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trSuccess));
 
     for I := 0 to High(TargetUnits) do
     begin
@@ -539,7 +549,7 @@ begin
       if TryFindInstalledTargetUnits(InstalledTargetUnits, TargetUnits[I].FpcVersion,
            TPlatform.Parse(TargetUnits[I].TargetTriplet), TargetUnits[I].GitCommit, MatchedTargetUnits) then
         InstLabel := ShortCommitOrUnknown(MatchedTargetUnits.Manifest.GitCommit);
-      Table.AddRow([TargetUnits[I].FpcVersion, TargetUnits[I].TargetTriplet,
+      Table.AddRow([TargetUnits[I].FpcVersion, SdkChannelName(TargetUnits[I].Channel), TargetUnits[I].TargetTriplet,
         ShortCommitOrUnknown(TargetUnits[I].GitCommit), InstLabel,
         FormatByteSize(TargetUnits[I].SizeBytes)]);
     end;
@@ -680,6 +690,7 @@ begin
   Details.SetShowHeader(False);
   Details.SetColumnStyle(0, ThemeStyle(CurrentTheme, trMuted));
   Details.AddRow(['FPC version', Compiler.Manifest.FpcVersion]);
+  Details.AddRow(['Channel', SdkChannelName(Compiler.Manifest.Channel)]);
   Details.AddRow(['Host', Compiler.Manifest.HostTriplet]);
   if Compiler.Manifest.GitRef <> '' then
     Details.AddRow(['Git reference', Compiler.Manifest.GitRef]);
@@ -734,6 +745,7 @@ begin
       ItemObj := TJSONObject.Create;
       CompilersArr.Add(ItemObj);
       ItemObj.Add('id', Compilers[I].Manifest.Id);
+      ItemObj.Add('channel', SdkChannelName(Compilers[I].Manifest.Channel));
       ItemObj.Add('fpc', FpcJson(Compilers[I].Manifest.FpcVersion));
       ItemObj.Add('git', GitJson(Compilers[I].Manifest.GitRef, Compilers[I].Manifest.GitCommit));
       ItemObj.Add('host', HostOrTargetJson(Compilers[I].Manifest.HostOs, Compilers[I].Manifest.HostCpuArch, Compilers[I].Manifest.HostTriplet));
@@ -752,6 +764,7 @@ begin
       ItemObj := TJSONObject.Create;
       TargetUnitsArr.Add(ItemObj);
       ItemObj.Add('id', TargetUnits[I].Manifest.Id);
+      ItemObj.Add('channel', SdkChannelName(TargetUnits[I].Manifest.Channel));
       ItemObj.Add('fpc', FpcJson(TargetUnits[I].Manifest.FpcVersion));
       ItemObj.Add('git', GitJson(TargetUnits[I].Manifest.GitRef, TargetUnits[I].Manifest.GitCommit));
       ItemObj.Add('target', HostOrTargetJson(TargetUnits[I].Manifest.TargetOs, TargetUnits[I].Manifest.TargetCpuArch, TargetUnits[I].Manifest.TargetTriplet));
@@ -814,6 +827,7 @@ begin
       ItemObj := TJSONObject.Create;
       CompilersArr.Add(ItemObj);
       ItemObj.Add('id', Compilers[I].Id);
+      ItemObj.Add('channel', SdkChannelName(Compilers[I].Channel));
       ItemObj.Add('fpc', FpcJson(Compilers[I].FpcVersion));
       ItemObj.Add('git', GitJson(Compilers[I].GitRef, Compilers[I].GitCommit));
       ItemObj.Add('host', HostOrTargetJson(Compilers[I].HostOs, Compilers[I].HostCpuArch, Compilers[I].HostTriplet));
@@ -846,6 +860,7 @@ begin
       ItemObj := TJSONObject.Create;
       TargetUnitsArr.Add(ItemObj);
       ItemObj.Add('id', TargetUnits[I].Id);
+      ItemObj.Add('channel', SdkChannelName(TargetUnits[I].Channel));
       ItemObj.Add('fpc', FpcJson(TargetUnits[I].FpcVersion));
       ItemObj.Add('git', GitJson(TargetUnits[I].GitRef, TargetUnits[I].GitCommit));
       ItemObj.Add('target', HostOrTargetJson(TargetUnits[I].TargetOs, TargetUnits[I].TargetCpuArch, TargetUnits[I].TargetTriplet));
@@ -970,6 +985,7 @@ begin
     begin
       ItemObj := TJSONObject.Create;
       Arr.Add(ItemObj);
+      ItemObj.Add('channel', SdkChannelName(Items[I].Channel));
       ItemObj.Add('fpc', FpcJson(Items[I].FpcVersion));
       ItemObj.Add('host', HostOrTargetJson(Items[I].HostOs, Items[I].HostCpuArch, Items[I].HostTriplet));
       ItemObj.Add('action', Items[I].ActionName);
@@ -1112,6 +1128,7 @@ begin
   try
     Root.Add('success', True);
     Root.Add('id', Compiler.Manifest.Id);
+    Root.Add('channel', SdkChannelName(Compiler.Manifest.Channel));
     Root.Add('fpc', FpcJson(Compiler.Manifest.FpcVersion));
     Root.Add('git', GitJson(Compiler.Manifest.GitRef, Compiler.Manifest.GitCommit));
     Root.Add('host', HostOrTargetJson(Compiler.Manifest.HostOs, Compiler.Manifest.HostCpuArch, Compiler.Manifest.HostTriplet));
@@ -1257,6 +1274,7 @@ begin
     'according to the SDK index cached by the last remote lookup (no network access). ' +
     'With `--remote` it fetches the index and lists the prebuilt SDK components that can be installed instead.';
   AddFlag(BoolFlag('remote', 'r', 'Fetch and list available prebuilt SDK components from index.json'));
+  AddFlag(StringFlag('channel', 'c', 'channel', 'Filter Compilers and Target Units by release channel (stable, insider)'));
   AddFlag(StringFlag('version', #0, 'ver', 'Filter by FPC version (e.g. 3.2.2, 3.3.1)'));
   AddTargetFlags('filter');
   AddFlag(StringFlag('target', #0, 'triplet', 'Filter Target Units, Cross-Tools, and Sysroots by <cpu>-<os> triplet'));
@@ -1267,7 +1285,8 @@ end;
 
 procedure TSdkListCommand.ListInstalled(Context: TCommandContext);
 var
-  VersionFilter, OsFilter, ArchFilter, TargetFilter, NormTarget: string;
+  RawChannel, VersionFilter, OsFilter, ArchFilter, TargetFilter, NormTarget: string;
+  ChannelFilter: TSdkChannel;
   TargetFilterPlat: TPlatform;
   Updates: TSdkUpdateCommits;
   AllCompilers, FilteredCompilers: TInstalledCompilerArray;
@@ -1279,6 +1298,11 @@ var
   I, Count: Integer;
   Index: TSdkIndex;
 begin
+  RawChannel := Trim(Context.FlagString('channel'));
+  ChannelFilter := scUnknown;
+  if (RawChannel <> '') and (not TryParseSdkChannel(RawChannel, ChannelFilter)) then
+    raise ENikError.CreateWithCode(
+      Format('Invalid --channel ''%s'' (expected ''stable'' or ''insider'').', [RawChannel]), 2);
   VersionFilter := Context.FlagString('version');
   OsFilter := Context.FlagString('os');
   ArchFilter := Context.FlagString('arch');
@@ -1299,6 +1323,8 @@ begin
 
   for I := 0 to High(AllCompilers) do
   begin
+    if (ChannelFilter <> scUnknown) and (AllCompilers[I].Manifest.Channel <> ChannelFilter) then
+      Continue;
     if (VersionFilter <> '') and (not SameText(AllCompilers[I].Manifest.FpcVersion, VersionFilter)) then
       Continue;
     if (OsFilter <> '') and (not SameText(AllCompilers[I].Manifest.HostOs, OsFilter)) then
@@ -1316,6 +1342,8 @@ begin
   Count := 0;
   for I := 0 to High(AllTargetUnits) do
   begin
+    if (ChannelFilter <> scUnknown) and (AllTargetUnits[I].Manifest.Channel <> ChannelFilter) then
+      Continue;
     if (VersionFilter <> '') and (not SameText(AllTargetUnits[I].Manifest.FpcVersion, VersionFilter)) then
       Continue;
     if (OsFilter <> '') and (not SameText(AllTargetUnits[I].Manifest.TargetOs, OsFilter)) then
@@ -1336,6 +1364,8 @@ begin
   Count := 0;
   for I := 0 to High(AllTools) do
   begin
+    if ChannelFilter <> scUnknown then
+      Continue;
     if (VersionFilter <> '') and (not SameText(AllTools[I].Manifest.Version, VersionFilter)) then
       Continue;
     if (OsFilter <> '') and (not SameText(AllTools[I].Manifest.TargetOs, OsFilter)) then
@@ -1356,6 +1386,8 @@ begin
   Count := 0;
   for I := 0 to High(AllSysroots) do
   begin
+    if ChannelFilter <> scUnknown then
+      Continue;
     if (VersionFilter <> '') and (not SameText(AllSysroots[I].Manifest.Baseline, VersionFilter)) then
       Continue;
     if (OsFilter <> '') and (not SameText(AllSysroots[I].Manifest.TargetOs, OsFilter)) then
@@ -1412,7 +1444,8 @@ end;
 
 procedure TSdkListCommand.ListRemote(Context: TCommandContext);
 var
-  VersionFilter, OsFilter, ArchFilter, TargetFilter, NormTarget: string;
+  RawChannel, VersionFilter, OsFilter, ArchFilter, TargetFilter, NormTarget: string;
+  ChannelFilter: TSdkChannel;
   TargetFilterPlat: TPlatform;
   Index: TSdkIndex;
   FilteredCompilers: TRemoteCompilerArray;
@@ -1422,6 +1455,11 @@ var
   I, J, Count: Integer;
   SupportsTarget: Boolean;
 begin
+  RawChannel := Trim(Context.FlagString('channel'));
+  ChannelFilter := scUnknown;
+  if (RawChannel <> '') and (not TryParseSdkChannel(RawChannel, ChannelFilter)) then
+    raise ENikError.CreateWithCode(
+      Format('Invalid --channel ''%s'' (expected ''stable'' or ''insider'').', [RawChannel]), 2);
   VersionFilter := Context.FlagString('version');
   OsFilter := Context.FlagString('os');
   ArchFilter := Context.FlagString('arch');
@@ -1440,6 +1478,8 @@ begin
 
   for I := 0 to High(Index.Compilers) do
   begin
+    if (ChannelFilter <> scUnknown) and (Index.Compilers[I].Channel <> ChannelFilter) then
+      Continue;
     if (VersionFilter <> '') and (not SameText(Index.Compilers[I].FpcVersion, VersionFilter)) then
       Continue;
     if (OsFilter <> '') and (not SameText(Index.Compilers[I].HostOs, OsFilter)) then
@@ -1456,6 +1496,8 @@ begin
   Count := 0;
   for I := 0 to High(Index.TargetUnits) do
   begin
+    if (ChannelFilter <> scUnknown) and (Index.TargetUnits[I].Channel <> ChannelFilter) then
+      Continue;
     if (VersionFilter <> '') and (not SameText(Index.TargetUnits[I].FpcVersion, VersionFilter)) then
       Continue;
     if (OsFilter <> '') and (not SameText(Index.TargetUnits[I].TargetOs, OsFilter)) then
@@ -1475,6 +1517,8 @@ begin
   Count := 0;
   for I := 0 to High(Index.CrossTools) do
   begin
+    if ChannelFilter <> scUnknown then
+      Continue;
     if (VersionFilter <> '') and (not SameText(Index.CrossTools[I].Version, VersionFilter)) then
       Continue;
     if (OsFilter <> '') and (not SameText(Index.CrossTools[I].TargetOs, OsFilter)) then
@@ -1503,6 +1547,8 @@ begin
   Count := 0;
   for I := 0 to High(Index.Sysroots) do
   begin
+    if ChannelFilter <> scUnknown then
+      Continue;
     if (VersionFilter <> '') and (not SameText(Index.Sysroots[I].Baseline, VersionFilter)) then
       Continue;
     if (OsFilter <> '') and (not SameText(Index.Sysroots[I].TargetOs, OsFilter)) then

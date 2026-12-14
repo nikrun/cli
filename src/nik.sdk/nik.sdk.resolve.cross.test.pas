@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry,
-  nik.types, nik.platform, nik.sdk.component,
+  nik.types, nik.platform, nik.sdk, nik.sdk.component,
   nik.sdk.component.compiler, nik.sdk.component.targetunits,
   nik.sdk.component.crosstools, nik.sdk.component.sysroot,
   nik.sdk.resolve, nik.sdk.resolve.cross;
@@ -113,6 +113,7 @@ begin
   M := Default(TTargetUnitsManifest);
   M.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
   M.Id := 'nikrun-fpc-target-3.3.1-x86_64-linux';
+  M.Channel := scInsider;
   M.FpcVersion := '3.3.1';
   M.GitCommit := 'bbb222';
   M.TargetOs := 'linux';

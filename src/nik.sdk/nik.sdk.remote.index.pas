@@ -25,6 +25,7 @@ type
 
   TRemoteCompilerEntry = record
     Id: string;
+    Channel: TSdkChannel;
     FpcVersion: string;
     GitRepo: string;
     GitRef: string;
@@ -47,6 +48,7 @@ type
 
   TRemoteTargetUnitsEntry = record
     Id: string;
+    Channel: TSdkChannel;
     FpcVersion: string;
     GitRepo: string;
     GitRef: string;
@@ -455,6 +457,8 @@ begin
       HostObj := JsonGetObj(ItemObj, 'host');
 
       Result.Compilers[Count].Id          := Arch.Id;
+      Result.Compilers[Count].Channel     := ParseSdkChannel(JsonGetStr(ItemObj, 'channel'),
+        'index.json (Compiler ''' + Arch.Id + ''')');
       Result.Compilers[Count].FpcVersion  := JsonGetStr(FpcObj, 'version');
       Result.Compilers[Count].GitRepo     := JsonGetStr(GitObj, 'repo');
       Result.Compilers[Count].GitRef      := JsonGetStr(GitObj, 'ref');
@@ -492,6 +496,8 @@ begin
         TargetObj := JsonGetObj(ItemObj, 'target');
 
         Result.TargetUnits[Count].Id            := Arch.Id;
+        Result.TargetUnits[Count].Channel       := ParseSdkChannel(JsonGetStr(ItemObj, 'channel'),
+          'index.json (Target Units ''' + Arch.Id + ''')');
         Result.TargetUnits[Count].FpcVersion    := JsonGetStr(FpcObj, 'version');
         Result.TargetUnits[Count].GitRepo       := JsonGetStr(GitObj, 'repo');
         Result.TargetUnits[Count].GitRef        := JsonGetStr(GitObj, 'ref');

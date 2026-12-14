@@ -20,9 +20,9 @@ type
 
 implementation
 
-function SdkIndexJson(const CompilerId, FileName: string): string;
+function SdkIndexJson(const CompilerId, FileName: string; const Channel: string = 'stable'): string;
 begin
-  Result := '{"schemaVersion":1,"compilers":[{"id":"' + CompilerId + '","fpc":{"version":"3.2.2"},' +
+  Result := '{"schemaVersion":1,"compilers":[{"id":"' + CompilerId + '","channel":"' + Channel + '","fpc":{"version":"3.2.2"},' +
     '"host":{"os":"win64","cpu":"x86_64","triplet":"x86_64-win64"},' +
     '"crossCpus":["aarch64"],' +
     '"fileName":"' + FileName + '","sha256":"' + StringOfChar('A', 64) + '",' +
@@ -52,6 +52,7 @@ var
 begin
   Index := TSdkIndex.ParseJson(SdkIndexJson('nikrun-fpc-sdk-3.2.2-x86_64-win64', 'sdk.zip'));
   AssertEquals('valid index entry parses', 1, Length(Index.Compilers));
+  AssertTrue(Index.Compilers[0].Channel = scStable);
   AssertEquals('x86_64-win64', Index.Compilers[0].HostTriplet);
   AssertEquals(1, Length(Index.Compilers[0].CrossCpus));
   AssertEquals('aarch64', Index.Compilers[0].CrossCpus[0]);
@@ -61,6 +62,8 @@ begin
   AssertMessageContains('id with slash', 'id', ParseIndexError(SdkIndexJson('a/b', 'sdk.zip')));
   AssertMessageContains('fileName traversal', 'fileName', ParseIndexError(SdkIndexJson('good-id', '../../x')));
   AssertMessageContains('fileName with drive', 'fileName', ParseIndexError(SdkIndexJson('good-id', 'C:/x.zip')));
+  AssertMessageContains('missing channel', 'Missing channel', ParseIndexError(SdkIndexJson('good-id', 'sdk.zip', '')));
+  AssertMessageContains('invalid channel', 'Invalid channel', ParseIndexError(SdkIndexJson('good-id', 'sdk.zip', 'nightly')));
 
   Index := TSdkIndex.ParseJson(
     '{"schemaVersion":1,"compilers":[],"targetUnits":[],' +
@@ -289,7 +292,7 @@ end;
 
 function VersionEntryJson(const Kind, Version: string): string;
 begin
-  Result := '{"id":"nikrun-fpc-' + Kind + '-' + Version + '-x86_64-linux","fpc":{"version":"' + Version + '"},' +
+  Result := '{"id":"nikrun-fpc-' + Kind + '-' + Version + '-x86_64-linux","channel":"stable","fpc":{"version":"' + Version + '"},' +
     '"host":{"os":"linux","cpu":"x86_64","triplet":"x86_64-linux"},' +
     '"target":{"os":"linux","cpu":"x86_64","triplet":"x86_64-linux"},' +
     '"fileName":"' + Kind + '-' + Version + '.zip","sha256":"' + StringOfChar('a', 64) + '",' +

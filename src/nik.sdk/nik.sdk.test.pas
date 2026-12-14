@@ -15,6 +15,7 @@ type
     procedure TestShortCommit;
     procedure TestSdkPinMethodsAndArrayHelpers;
     procedure TestUpdateItemActionName;
+    procedure TestSdkChannelEnumAndParsing;
   end;
 
 implementation
@@ -101,6 +102,55 @@ begin
   AssertEquals('up_to_date', Item.ActionName);
   Item.Action := cuaUpdated;
   AssertEquals('updated', Item.ActionName);
+end;
+
+procedure TSdkCoreTests.TestSdkChannelEnumAndParsing;
+var
+  Ch: TSdkChannel;
+  Err: string;
+begin
+  AssertEquals('', SdkChannelName(scUnknown));
+  AssertEquals('stable', SdkChannelName(scStable));
+  AssertEquals('insider', SdkChannelName(scInsider));
+
+  AssertTrue(TryParseSdkChannel(' stable ', Ch));
+  AssertTrue(Ch = scStable);
+  AssertTrue(TryParseSdkChannel('INSIDER', Ch));
+  AssertTrue(Ch = scInsider);
+  AssertFalse(TryParseSdkChannel('nightly', Ch));
+  AssertTrue(Ch = scUnknown);
+
+  AssertTrue(ParseSdkChannel('stable', 'component.json') = scStable);
+  AssertTrue(ParseSdkChannel('insider', 'component.json') = scInsider);
+  RequireKnownSdkChannel(scStable, 'component.json');
+  RequireKnownSdkChannel(scInsider, 'component.json');
+
+  Err := '';
+  try
+    ParseSdkChannel('', 'component.json');
+  except
+    on E: ENikError do
+      Err := E.Message;
+  end;
+  AssertTrue('missing channel rejected', Pos('Missing channel', Err) > 0);
+
+  Err := '';
+  try
+    ParseSdkChannel('nightly', 'component.json');
+  except
+    on E: ENikError do
+      Err := E.Message;
+  end;
+  AssertTrue('invalid channel rejected', Pos('Invalid channel', Err) > 0);
+
+  Err := '';
+  try
+    RequireKnownSdkChannel(scUnknown, 'component.json');
+  except
+    on E: ENikError do
+      Err := E.Message;
+  end;
+  AssertTrue('scUnknown rejected by RequireKnownSdkChannel', Pos('Missing channel', Err) > 0);
 end;
 
 initialization

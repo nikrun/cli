@@ -104,7 +104,7 @@ begin
 
   IndexPath := JoinPath(MirrorDir, 'index.json');
   WriteFileTextUtf8(IndexPath,
-    '{"schemaVersion":1,"compilers":[{"id":"' + NewCompId + '","fpc":{"version":"3.3.1"},' +
+    '{"schemaVersion":1,"compilers":[{"id":"' + NewCompId + '","channel":"insider","fpc":{"version":"3.3.1"},' +
     '"git":{"commit":"newcommit"},"builtAtUtc":"2026-06-01T00:00:00Z",' +
     '"host":{"os":"' + HostOsStr + '","cpu":"' + HostCpuStr + '","triplet":"' + HostTrip + '"},' +
     '"fileName":"' + NewCompId + '.zip","sha256":"' + Sha256FileHex(ZipPath) + '",' +
@@ -113,6 +113,7 @@ begin
   Updates := UpdateCompilers('3.3.1', HostOsStr, HostCpuStr, FileUrl(IndexPath),
     TSdkInstallOptions.Create(False, False, True));
   AssertEquals(1, Length(Updates));
+  AssertTrue(Updates[0].Channel = scInsider);
   AssertEquals('updated', Updates[0].ActionName);
   AssertEquals('oldcommit', Updates[0].PreviousCommit);
   AssertEquals('newcommit', Updates[0].CurrentCommit);
