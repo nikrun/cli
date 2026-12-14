@@ -526,7 +526,7 @@ begin
   SetNikrunHomeOverride(JoinPath(FDir, 'home'));
   SetHttpClient(Client);
   try
-    Client.AddBody(TSdkIndex.EffectiveUrl(''), '{"schemaVersion":1,"compilers":[{"id":"remote-322",' +
+    Client.AddBody(TSdkRemoteIndex.EffectiveUrl(''), '{"schemaVersion":1,"compilers":[{"id":"remote-322",' +
       '"fpc":{"version":"3.2.2"},"git":{"commit":"abcdef12"},"builtAtUtc":"2026-12-01T00:00:00Z",' +
       '"host":{"os":"' + GetHostOs + '","cpu":"' + GetHostCpu + '","triplet":"' + GetHostTriplet + '"},' +
       '"fileName":"remote-322.zip","sizeBytes":' + IntToStr(GetFileSizeSafe(ZipPath)) + ',' +

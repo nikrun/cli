@@ -8,7 +8,7 @@ unit nik.sdk.store;
 interface
 
 uses
-  SysUtils, nik.types, nik.sdk.component, nik.sdk.remote;
+  SysUtils, nik.types, nik.sdk.component, nik.sdk.remote.index;
 
 const
   SDK_STAGING_DIR_MARKER  = '.staging-';

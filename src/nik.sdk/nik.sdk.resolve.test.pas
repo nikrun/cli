@@ -9,7 +9,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry,
-  nik.types, nik.platform, nik.sdk, nik.sdk.component, nik.sdk.remote,
+  nik.types, nik.platform, nik.sdk, nik.sdk.component, nik.sdk.remote.index, nik.sdk.remote,
   nik.sdk.component.compiler, nik.sdk.component.targetunits,
   nik.sdk.component.crosstools, nik.sdk.component.sysroot,
   nik.sdk.resolve;

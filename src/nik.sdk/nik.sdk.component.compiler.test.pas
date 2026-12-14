@@ -9,7 +9,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry, nik.types, nik.platform,
-  nik.sdk.component, nik.sdk.remote, nik.sdk.component.compiler;
+  nik.sdk.component, nik.sdk.remote.index, nik.sdk.component.compiler;
 
 type
   TSdkCompilerComponentTests = class(TTestCase)

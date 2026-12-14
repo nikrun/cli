@@ -6,7 +6,7 @@ unit nik.sdk.component.crosstools;
 interface
 
 uses
-  SysUtils, nik.types, nik.platform, nik.sdk.component, nik.sdk.remote;
+  SysUtils, nik.types, nik.platform, nik.sdk.component, nik.sdk.remote.index;
 
 type
   TCrossToolsPrefixEntry = record

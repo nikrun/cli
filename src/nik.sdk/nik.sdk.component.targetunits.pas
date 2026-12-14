@@ -6,7 +6,7 @@ unit nik.sdk.component.targetunits;
 interface
 
 uses
-  SysUtils, nik.platform, nik.sdk, nik.sdk.component, nik.sdk.remote;
+  SysUtils, nik.platform, nik.sdk, nik.sdk.component, nik.sdk.remote.index;
 
 type
   TTargetUnitsPaths = record

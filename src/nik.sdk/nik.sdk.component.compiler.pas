@@ -7,7 +7,7 @@ unit nik.sdk.component.compiler;
 interface
 
 uses
-  SysUtils, nik.platform, nik.sdk, nik.sdk.component, nik.sdk.remote;
+  SysUtils, nik.platform, nik.sdk, nik.sdk.component, nik.sdk.remote.index;
 
 type
   TSdkCrossCompiler = record

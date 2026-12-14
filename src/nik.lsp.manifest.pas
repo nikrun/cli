@@ -24,7 +24,7 @@ implementation
 
 uses
   nik.types, nik.host, nik.platform, nik.paths, nik.fs, nik.archive,
-  nik.sdk, nik.sdk.remote, nik.sdk.component.compiler, nik.sdk.resolve, nik.pkg.types, nik.pkg.lock, nik.fetch.cache, nik.manifest.types,
+  nik.sdk, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.component.compiler, nik.sdk.resolve, nik.pkg.types, nik.pkg.lock, nik.fetch.cache, nik.manifest.types,
   nik.manifest.schema, nik.manifest.kind;
 
 type
@@ -951,7 +951,7 @@ begin
   Result := nil;
 
   InstalledList := ListInstalledCompilers;
-  HasRemote := TSdkIndex.TryLoadCached(RemoteIdx, DummyNeedsRefresh);
+  HasRemote := TSdkRemoteIndex.TryLoadCached(RemoteIdx, DummyNeedsRefresh);
 
   // 1. Installed Compilers matching host platform
   for I := 0 to High(InstalledList) do

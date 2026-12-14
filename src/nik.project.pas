@@ -143,7 +143,7 @@ function CompileProjectTarget(const Options: TProjectTargetOptions): TProjectCom
 implementation
 
 uses
-  nik.host, nik.paths, nik.log, nik.sdk.component, nik.sdk.remote, nik.sdk.component.compiler.config, nik.sdk.resolve,
+  nik.host, nik.paths, nik.log, nik.sdk.component, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.component.compiler.config, nik.sdk.resolve,
   nik.cross, nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler, nik.git,
   nik.pkg.lock, nik.pkg.resolve, nik.gen;
 
@@ -509,7 +509,7 @@ begin
       raise ENikError.Create(LockedSdkMismatchMessage(Pin, Result, False));
     if not QuietInstall then
       LogStep('Fetching remote SDK index...');
-    Index := TSdkIndex.Fetch('');
+    Index := TSdkRemoteIndex.Fetch('');
     if not Index.TryFindPinnedCompiler(Pin, Entry) then
       raise ENikError.Create(LockedSdkMismatchMessage(Pin, Result, True));
     if not QuietInstall then
@@ -559,7 +559,7 @@ var
 begin
   Result := False;
   try
-    Index := TSdkIndex.Fetch('');
+    Index := TSdkRemoteIndex.Fetch('');
   except
     Exit(False);
   end;

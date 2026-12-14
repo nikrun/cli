@@ -6,7 +6,7 @@ unit nik.sdk.component.sysroot;
 interface
 
 uses
-  SysUtils, nik.platform, nik.sdk.component, nik.sdk.remote;
+  SysUtils, nik.platform, nik.sdk.component, nik.sdk.remote.index;
 
 const
   ENV_SYSROOT = 'NIKRUN_SYSROOT';

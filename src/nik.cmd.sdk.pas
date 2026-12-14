@@ -5,7 +5,7 @@ unit nik.cmd.sdk;
 interface
 
 uses
-  Pascaline.Cli.Command, nik.types, nik.sdk, nik.sdk.component, nik.sdk.remote,
+  Pascaline.Cli.Command, nik.types, nik.sdk, nik.sdk.component, nik.sdk.remote.index, nik.sdk.remote,
   nik.sdk.component.compiler, nik.sdk.component.targetunits,
   nik.sdk.component.crosstools, nik.sdk.component.sysroot,
   nik.sdk.resolve, nik.cmd;
@@ -193,9 +193,9 @@ var
 begin
   Index := Default(TSdkIndex);
   if Trim(IndexUrl) = '' then
-    Exit(TSdkIndex.TryLoadCached(Index, NeedsRefresh));
+    Exit(TSdkRemoteIndex.TryLoadCached(Index, NeedsRefresh));
   try
-    Index := TSdkIndex.Fetch(IndexUrl);
+    Index := TSdkRemoteIndex.Fetch(IndexUrl);
     Result := True;
   except
     Result := False;
@@ -1434,7 +1434,7 @@ begin
       TargetFilterPlat := ResolvePlatformTriplet(NormTarget);
   end;
 
-  Index := TSdkIndex.Fetch(Context.FlagString('index-url'));
+  Index := TSdkRemoteIndex.Fetch(Context.FlagString('index-url'));
   FilteredCompilers := nil;
   Count := 0;
 
@@ -1646,7 +1646,7 @@ begin
       begin
         if not Opts.Quiet then
           LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-        Index := TSdkIndex.Fetch(IndexUrl);
+        Index := TSdkRemoteIndex.Fetch(IndexUrl);
         HasCrossArmWin := Index.TryFindHostCompiler(Trim(Spec), PlatformAarch64Win64, HostEntry) and
           HostEntry.SupportsCrossCpu(caX86_64) and
           (Index.FindTargetUnits(Trim(Spec), PlatformX86_64Win64, HostEntry.GitCommit, False) >= 0);

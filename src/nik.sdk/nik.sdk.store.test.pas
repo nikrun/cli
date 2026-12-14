@@ -10,7 +10,7 @@ interface
 
 uses
   SysUtils, Classes, fpcunit, testregistry,
-  nik.types, nik.sdk.component, nik.sdk.remote, nik.sdk.store,
+  nik.types, nik.sdk.component, nik.sdk.remote.index, nik.sdk.store,
   nik.sdk.component.targetunits, nik.sdk.component.sysroot;
 
 type

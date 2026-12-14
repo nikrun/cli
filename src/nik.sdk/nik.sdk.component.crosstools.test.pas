@@ -8,7 +8,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry, nik.types, nik.platform,
-  nik.sdk.component, nik.sdk.remote, nik.sdk.component.crosstools;
+  nik.sdk.component, nik.sdk.remote.index, nik.sdk.component.crosstools;
 
 type
   TSdkCrossToolsComponentTests = class(TTestCase)

@@ -7,7 +7,7 @@ unit nik.sdk.resolve;
 interface
 
 uses
-  SysUtils, nik.types, nik.platform, nik.sdk, nik.sdk.component, nik.sdk.remote,
+  SysUtils, nik.types, nik.platform, nik.sdk, nik.sdk.component, nik.sdk.remote.index, nik.sdk.remote,
   nik.sdk.component.compiler, nik.sdk.component.targetunits,
   nik.sdk.component.crosstools, nik.sdk.component.sysroot;
 
@@ -922,7 +922,7 @@ begin
 
   if not Options.Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := TSdkIndex.Fetch(IndexUrl);
+  Index := TSdkRemoteIndex.Fetch(IndexUrl);
   Entry := ResolveRemoteCompilerSpec(Index, Spec, TargetOs, TargetCpuArch, ExplicitArch, UsedFallback);
 
   if UsedFallback and (not Options.Quiet) then
@@ -940,7 +940,7 @@ var
 begin
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := TSdkIndex.Fetch('');
+  Index := TSdkRemoteIndex.Fetch('');
   Entry := SelectBuildCompilerEntry(Index, Version, TargetOs, TargetCpuArch, ExplicitArch, Pins, UsedFallback);
   if UsedFallback and (not Quiet) then
     LogInfo('Note: Using x86_64-win64 Compiler on Windows ARM64 (runs seamlessly under emulation).');
@@ -957,7 +957,7 @@ begin
   Result.HostTriplet := LowerCase(Compiler.Manifest.HostTriplet);
   Result.SdkId := Compiler.Manifest.Id;
   Result.GitCommit := LowerCase(Trim(Compiler.Manifest.GitCommit));
-  if TSdkIndex.TryLoadCached(Index, NeedsRefresh) then
+  if TSdkRemoteIndex.TryLoadCached(Index, NeedsRefresh) then
     Result.Sha256 := Index.FindCompilerSha256(Result.SdkId, Result.GitCommit);
 end;
 
@@ -1048,7 +1048,7 @@ begin
 
   if not Options.Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := TSdkIndex.Fetch(IndexUrl);
+  Index := TSdkRemoteIndex.Fetch(IndexUrl);
 
   ForceOpts := TSdkInstallOptions.Create(True, Options.SkipVerify, Options.Quiet);
   Store := TSdkComponentStore.Create(TSdkCompiler);
@@ -1247,7 +1247,7 @@ begin
 
   if not Options.Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := TSdkIndex.Fetch(IndexUrl);
+  Index := TSdkRemoteIndex.Fetch(IndexUrl);
   Idx := Index.FindTargetUnits(TrimmedVer, Target);
   if Idx < 0 then
     raise ENikError.CreateFmt(
@@ -1340,7 +1340,7 @@ begin
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := TSdkIndex.Fetch('');
+  Index := TSdkRemoteIndex.Fetch('');
   RemoteIdx := Index.FindTargetUnits(FpcVer, Target, CompilerCommit, Locked);
   if RemoteIdx < 0 then
   begin
@@ -1433,7 +1433,7 @@ begin
 
   if not Options.Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := TSdkIndex.Fetch(IndexUrl);
+  Index := TSdkRemoteIndex.Fetch(IndexUrl);
   Idx := Index.FindCrossTools(EffHost, TargetOs, TPlatform.Unknown);
   if Idx < 0 then
     raise ENikError.CreateFmt(
@@ -1502,7 +1502,7 @@ begin
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := TSdkIndex.Fetch('');
+  Index := TSdkRemoteIndex.Fetch('');
   RemoteIdx := Index.FindCrossTools(Host, TargetOs, Target);
   if RemoteIdx < 0 then
     raise ENikError.CreateFmt(
@@ -1554,7 +1554,7 @@ begin
 
   if not Options.Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := TSdkIndex.Fetch(IndexUrl);
+  Index := TSdkRemoteIndex.Fetch(IndexUrl);
   Idx := Index.FindSysroot(Target);
   if Idx < 0 then
     raise ENikError.CreateFmt(
@@ -1616,7 +1616,7 @@ begin
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := TSdkIndex.Fetch('');
+  Index := TSdkRemoteIndex.Fetch('');
   RemoteIdx := Index.FindSysroot(Target);
   if RemoteIdx < 0 then
     raise ENikError.CreateFmt(
