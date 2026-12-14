@@ -581,6 +581,7 @@ begin
   end;
   ReadOptBool(ASec, 'longStrings', AContext, AManifestPath, ABuild.HasLongStrings, ABuild.LongStrings);
   ReadOptBool(ASec, 'cOperators', AContext, AManifestPath, ABuild.HasCOperators, ABuild.COperators);
+  ReadOptBool(ASec, 'inline', AContext, AManifestPath, ABuild.HasInline, ABuild.Inline);
   ReadOptStrList(ASec, 'modeSwitches', AContext, AManifestPath, ABuild.HasModeSwitches, ABuild.ModeSwitches);
   if ABuild.HasModeSwitches then
     ValidateModeSwitches(ABuild.ModeSwitches, ASec.Find('modeSwitches').Line, AContext + '.modeSwitches', AManifestPath);

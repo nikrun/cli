@@ -99,6 +99,7 @@ begin
 
   if (Info.ManifestField = 'build.longStrings') or
      (Info.ManifestField = 'build.cOperators') or
+     (Info.ManifestField = 'build.inline') or
      (Info.ManifestField = 'build.assertions') or
      (Info.ManifestField = 'warnings.hints') or
      (Info.ManifestField = 'warnings.notes') or

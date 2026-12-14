@@ -84,8 +84,8 @@ const
     'toolchain', 'build', 'dependencies', 'targets', 'profiles');
   TemplateSubKeys: array[0..3] of string = ('version', 'toolchain', 'build', 'dependencies');
   ToolchainKeys: array[0..1] of string = ('fpc', 'target');
-  BuildKeys: array[0..27] of string = (
-    'mode', 'longStrings', 'cOperators', 'modeSwitches',
+  BuildKeys: array[0..28] of string = (
+    'mode', 'longStrings', 'cOperators', 'inline', 'modeSwitches',
     'subsystem', 'pic', 'cpuType', 'fpuType', 'stackSize',
     'unitPaths', 'includePaths', 'includePathsFromUnitPaths', 'libraryPaths', 'objectPaths', 'resourcePaths',
     'defines', 'undefines',
@@ -329,6 +329,9 @@ begin
   AppendKeySpec(Result, MakeKeySpec('cOperators', mvkScalar, 'boolean', 'false', FpcFlagLabel(ffCOperators),
     FpcFlagInfo(ffCOperators).Summary,
     'Passes `-Sc` when `true` or `-Sc-` when `false`.'));
+  AppendKeySpec(Result, MakeKeySpec('inline', mvkScalar, 'boolean', 'true', FpcFlagLabel(ffInline),
+    FpcFlagInfo(ffInline).Summary,
+    'Passes `-Si` when `true` or `-Si-` when `false`.'));
   AppendKeySpec(Result, MakeKeySpec('modeSwitches', mvkSequence, 'string[]', '[]', FpcFlagValue(ffModeOrSwitch, '<switch>'),
     'Project-wide Free Pascal modeswitches (e.g. `advancedRecords`, `typeHelpers`).',
     'Passes `-M<switch>` for each item. Merges **additively** across overlays (place `"$reset"` first to clear inherited items).'));
@@ -719,6 +722,7 @@ begin
 
   if (FieldPath = 'build.longStrings') or
      (FieldPath = 'build.cOperators') or
+     (FieldPath = 'build.inline') or
      (FieldPath = 'build.includePathsFromUnitPaths') or
      (FieldPath = 'build.heaptrc') or
      (FieldPath = 'build.assertions') or

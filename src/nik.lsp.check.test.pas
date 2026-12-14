@@ -397,10 +397,12 @@ var
 begin
   WriteManifest(
     '    cOperators: true' + LineEnding +
+    '    inline: false' + LineEnding +
     '    modeSwitches: [advancedrecords]' + LineEnding +
     '    defines: [FOO]' + LineEnding);
   Opts := LspCodeToolsFpcOptions(ResolveContext);
   AssertTrue('C operators parse like in the build:' + ArgsText(Opts), IndexOfArg(Opts, '-Sc') >= 0);
+  AssertTrue('inline off:' + ArgsText(Opts), IndexOfArg(Opts, '-Si-') >= 0);
   AssertTrue('mode switch:' + ArgsText(Opts), IndexOfArg(Opts, '-Madvancedrecords') >= 0);
   AssertTrue('define:' + ArgsText(Opts), IndexOfArg(Opts, '-dFOO') >= 0);
   AssertTrue('unit path:' + ArgsText(Opts), IndexOfArg(Opts, '-Fu' + ProjectPath('src')) >= 0);

@@ -314,6 +314,7 @@ begin
   AssertHas(Line, '-Sh-');
   AssertHasNot('hints follow fpc.cfg unless set', Line, '-vh');
   AssertHasNot(Line, '-Sc');
+  AssertHasNot(Line, '-Si');
   AssertHasNot(Line, '-B');
 
   Spec.Mode := 'objfpc';
@@ -323,6 +324,8 @@ begin
   Spec.LongStrings := True;
   Spec.HasCOperators := True;
   Spec.COperators := True;
+  Spec.HasInline := True;
+  Spec.Inline := True;
   Spec.CleanRebuild := True;
   Spec.Warnings.HasHints := True;
   Spec.Warnings.Hints := False;
@@ -336,6 +339,7 @@ begin
   AssertBefore(Line, '-Madvancedrecords', '-Mtypehelpers');
   AssertHas(Line, '-Sh');
   AssertHas(Line, '-Sc');
+  AssertHas(Line, '-Si');
   AssertHas(Line, '-B');
   AssertHas(Line, '-vh-');
   AssertHas(Line, '-vn-');
@@ -343,9 +347,11 @@ begin
   AssertHas(Line, '-vm5023,6058');
 
   Spec.COperators := False;
+  Spec.Inline := False;
   Spec.Warnings.Hints := True;
   Line := ArgLine(Spec);
   AssertHas(Line, '-Sc-');
+  AssertHas(Line, '-Si-');
   AssertHas(Line, '-vh');
 end;
 

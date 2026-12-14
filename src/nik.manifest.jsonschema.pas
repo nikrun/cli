@@ -373,6 +373,7 @@ begin
   begin
     KeyName := Specs[I].Name;
     if (KeyName = 'longStrings') or (KeyName = 'cOperators') or
+       (KeyName = 'inline') or
        (KeyName = 'includePathsFromUnitPaths') or (KeyName = 'heaptrc') or
        (KeyName = 'assertions') or (KeyName = 'smartLink') or
        (KeyName = 'stripSymbols') then

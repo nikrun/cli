@@ -399,6 +399,8 @@ begin
   Result.LongStrings := Manifest.LongStrings;
   Result.HasCOperators := Manifest.HasCOperators;
   Result.COperators := Manifest.COperators;
+  Result.HasInline := Manifest.HasInline;
+  Result.Inline := Manifest.Inline;
   Result.ModeSwitches := Copy(Manifest.ModeSwitches);
 
   // Subsystem & codegen

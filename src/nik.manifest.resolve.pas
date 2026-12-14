@@ -202,6 +202,8 @@ begin
   ApplyOptBool(AOverlay.Build.HasLongStrings, AOverlay.Build.LongStrings, AConfig.LongStrings);
   ApplyOptTrackedBool(AOverlay.Build.HasCOperators, AOverlay.Build.COperators,
     AConfig.HasCOperators, AConfig.COperators);
+  ApplyOptTrackedBool(AOverlay.Build.HasInline, AOverlay.Build.Inline,
+    AConfig.HasInline, AConfig.Inline);
   ApplyOptList(AOverlay.Build.HasModeSwitches, AOverlay.Build.ModeSwitches, AConfig.ModeSwitches, True);
 
   if AOverlay.Build.HasSubsystem then

@@ -517,7 +517,7 @@ const
       ValuePlaceholder: '';
       DirectiveShort: '';
       DirectiveLong: 'INLINE';
-      ManifestField: '';
+      ManifestField: 'build.inline';
       Summary: 'Enable `inline` routine expansion.';
       OnDescription: 'Allow the compiler to expand routines marked `inline`.';
       OffDescription: 'Disable `inline` routine expansion.'

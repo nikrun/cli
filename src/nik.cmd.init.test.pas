@@ -156,6 +156,7 @@ const
     '    mode: delphi'#10 +
     '    longStrings: false'#10 +
     '    cOperators: true'#10 +
+    '    inline: true'#10 +
     '    modeSwitches: [advancedRecords, typeHelpers]'#10 +
     '    unitPaths: [src, lib/core]'#10 +
     '    includePathsFromUnitPaths: false'#10 +
@@ -218,6 +219,7 @@ begin
   AssertEquals('delphi', Build.Mode);
   AssertTrue(Build.HasLongStrings and (not Build.LongStrings));
   AssertTrue(Build.HasCOperators and Build.COperators);
+  AssertTrue(Build.HasInline and Build.Inline);
   AssertEquals(2, Length(Build.ModeSwitches));
   AssertEquals('lib/core', Build.UnitPaths[1]);
   AssertTrue('includePathsFromUnitPaths is kept', Build.HasIncludePathsFromUnitPaths);

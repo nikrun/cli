@@ -119,6 +119,18 @@ begin
   AssertTrue(Pos('-Sc', Hover.Markdown) > 0);
   AssertTrue(Pos('build.cOperators: true', Hover.Markdown) > 0);
 
+  Hover := HoverAt('{$INLINE ON}', 0, 4);
+  AssertTrue(Hover.HasValue);
+  AssertTrue(Pos('{$INLINE ON}', Hover.Markdown) > 0);
+  AssertTrue(Pos('-Si', Hover.Markdown) > 0);
+  AssertTrue(Pos('build.inline: true', Hover.Markdown) > 0);
+
+  Hover := HoverAt('{$INLINE OFF}', 0, 4);
+  AssertTrue(Hover.HasValue);
+  AssertTrue(Pos('{$INLINE OFF}', Hover.Markdown) > 0);
+  AssertTrue(Pos('-Si-', Hover.Markdown) > 0);
+  AssertTrue(Pos('build.inline: false', Hover.Markdown) > 0);
+
   Hover := HoverAt('{$SCOPEDENUMS ON}', 0, 4);
   AssertTrue(Hover.HasValue);
   AssertTrue(Pos('{$SCOPEDENUMS ON}', Hover.Markdown) > 0);

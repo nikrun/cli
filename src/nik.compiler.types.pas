@@ -46,6 +46,8 @@ type
     LongStrings: Boolean;
     HasCOperators: Boolean;
     COperators: Boolean;
+    HasInline: Boolean;
+    Inline: Boolean;
     ModeSwitches: TStringArray;
 
     // Subsystem & code generation

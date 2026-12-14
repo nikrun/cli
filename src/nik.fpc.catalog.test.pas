@@ -249,6 +249,9 @@ begin
   AssertEquals('{$H-}', FpcFlagDirectiveToggle(ffLongStrings, False));
   AssertEquals('{$COPERATORS ON}', FpcFlagDirectiveToggle(ffCOperators, True));
   AssertEquals('{$COPERATORS OFF}', FpcFlagDirectiveToggle(ffCOperators, False));
+  AssertEquals('{$INLINE ON}', FpcFlagDirectiveToggle(ffInline, True));
+  AssertEquals('{$INLINE OFF}', FpcFlagDirectiveToggle(ffInline, False));
+  AssertEquals('build.inline', FpcFlagInfo(ffInline).ManifestField);
   AssertEquals('{$R+}', FpcFlagDirectiveToggle(ffCheckRange, True));
   AssertEquals('{$Q-}', FpcFlagDirectiveToggle(ffCheckOverflow, False));
 

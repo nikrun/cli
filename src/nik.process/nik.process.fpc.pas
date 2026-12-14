@@ -190,6 +190,9 @@ begin
   if Spec.HasCOperators then
     AppendArg(Result, FpcFlagToggle(ffCOperators, Spec.COperators));
 
+  if Spec.HasInline then
+    AppendArg(Result, FpcFlagToggle(ffInline, Spec.Inline));
+
   // Subsystem, PIC, CPU/FPU & stack size
   if (Spec.ArtifactKind = cakExecutable) and
      Spec.Target.IsWindows and Spec.HasSubsystem then

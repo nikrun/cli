@@ -197,7 +197,7 @@ end;
 function HasAnyBuildOverlay(const ABuild: TBuildOverlay): Boolean;
 begin
   Result :=
-    ABuild.HasMode or ABuild.HasLongStrings or ABuild.HasCOperators or ABuild.HasModeSwitches or
+    ABuild.HasMode or ABuild.HasLongStrings or ABuild.HasCOperators or ABuild.HasInline or ABuild.HasModeSwitches or
     ABuild.HasSubsystem or ABuild.HasPic or ABuild.HasCpuType or ABuild.HasFpuType or ABuild.HasStackSize or
     ABuild.HasUnitPaths or ABuild.HasIncludePaths or ABuild.HasIncludePathsFromUnitPaths or ABuild.HasLibraryPaths or
     ABuild.HasObjectPaths or ABuild.HasResourcePaths or
@@ -229,6 +229,8 @@ begin
     ALines.Add(SubIndent + 'longStrings: ' + FormatYamlBool(ABuild.LongStrings));
   if ABuild.HasCOperators then
     ALines.Add(SubIndent + 'cOperators: ' + FormatYamlBool(ABuild.COperators));
+  if ABuild.HasInline then
+    ALines.Add(SubIndent + 'inline: ' + FormatYamlBool(ABuild.Inline));
   if ABuild.HasModeSwitches then
     ALines.Add(SubIndent + 'modeSwitches: ' + FormatYamlInlineList(ABuild.ModeSwitches));
 

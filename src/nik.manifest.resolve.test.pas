@@ -39,6 +39,7 @@ type
     procedure TestTargetSelectorAliasesApply;
     procedure TestEffectiveTargetSpecFollowsTestAndProfile;
     procedure TestToolchainLinesFollowWinningOverlay;
+    procedure TestInlineResolvesAndOverrides;
   end;
 
 implementation
@@ -592,6 +593,28 @@ begin
   R := ResolveManifestConfig(M, 'custom', TPlatform.Create(caX86_64, osLinux), True);
   AssertEquals(13, R.FpcSpecLine);
   AssertEquals(14, R.TargetSpecLine);
+end;
+
+procedure TManifestResolveTests.TestInlineResolvesAndOverrides;
+var
+  M: TParsedManifest;
+  Unset, BaseRes, RelRes: TResolvedManifest;
+begin
+  Unset := ResolveManifestConfig(Parse(IncludeManifest('', '')),
+    'debug', TPlatform.Create(caX86_64, osWin64));
+  AssertFalse('unset leaves HasInline false', Unset.HasInline);
+
+  M := Parse(IncludeManifest(
+    '    inline: true' + LineEnding,
+    '  profiles:' + LineEnding +
+    '    release:' + LineEnding +
+    '      build:' + LineEnding +
+    '        inline: false' + LineEnding));
+  BaseRes := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64));
+  AssertTrue(BaseRes.HasInline and BaseRes.Inline);
+  RelRes := ResolveManifestConfig(M, 'release', TPlatform.Create(caX86_64, osWin64));
+  AssertTrue(RelRes.HasInline);
+  AssertFalse(RelRes.Inline);
 end;
 
 initialization
