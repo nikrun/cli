@@ -172,7 +172,7 @@ end;
 procedure TSdkResolveTests.TestUpdateAndUninstallCompilers;
 var
   MirrorDir, StagingSrc, ZipPath, IndexPath, HostOsStr, HostCpuStr, HostTrip, OldCompId, NewCompId: string;
-  Updates: TSdkUpdateItemArray;
+  Updates: TCompilerUpdateItemArray;
   Uninst: TCompilerUninstallResult;
 begin
   HostOsStr := GetHostOs;

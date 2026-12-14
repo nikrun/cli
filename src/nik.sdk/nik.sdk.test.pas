@@ -94,12 +94,12 @@ end;
 
 procedure TSdkCoreTests.TestUpdateItemActionName;
 var
-  Item: TSdkUpdateItem;
+  Item: TCompilerUpdateItem;
 begin
-  Item := Default(TSdkUpdateItem);
-  Item.Action := suaUpToDate;
+  Item := Default(TCompilerUpdateItem);
+  Item.Action := cuaUpToDate;
   AssertEquals('up_to_date', Item.ActionName);
-  Item.Action := suaUpdated;
+  Item.Action := cuaUpdated;
   AssertEquals('updated', Item.ActionName);
 end;
 

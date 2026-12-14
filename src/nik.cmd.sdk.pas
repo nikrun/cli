@@ -111,7 +111,7 @@ type
       const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteSysrootArray;
       const InstalledSysroots: TInstalledSysrootArray); virtual; abstract;
     procedure SdkInstalled(const Res: TSdkInstallResult); virtual; abstract;
-    procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); virtual; abstract;
+    procedure Updated(const Items: TCompilerUpdateItemArray; UpdatedCount, UpToDateCount: Integer); virtual; abstract;
     procedure CompilerUninstalled(const Res: TCompilerUninstallResult); virtual; abstract;
     procedure TargetUnitsUninstalled(const Res: TTargetUnitsUninstallResult); virtual; abstract;
     procedure CrossToolsUninstalled(const Res: TCrossToolsUninstallResult); virtual; abstract;
@@ -132,7 +132,7 @@ type
       const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteSysrootArray;
       const InstalledSysroots: TInstalledSysrootArray); override;
     procedure SdkInstalled(const Res: TSdkInstallResult); override;
-    procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
+    procedure Updated(const Items: TCompilerUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
     procedure CompilerUninstalled(const Res: TCompilerUninstallResult); override;
     procedure TargetUnitsUninstalled(const Res: TTargetUnitsUninstallResult); override;
     procedure CrossToolsUninstalled(const Res: TCrossToolsUninstallResult); override;
@@ -154,7 +154,7 @@ type
       const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteSysrootArray;
       const InstalledSysroots: TInstalledSysrootArray); override;
     procedure SdkInstalled(const Res: TSdkInstallResult); override;
-    procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
+    procedure Updated(const Items: TCompilerUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
     procedure CompilerUninstalled(const Res: TCompilerUninstallResult); override;
     procedure TargetUnitsUninstalled(const Res: TTargetUnitsUninstallResult); override;
     procedure CrossToolsUninstalled(const Res: TCrossToolsUninstallResult); override;
@@ -176,7 +176,7 @@ type
       const InstalledTools: TInstalledCrossToolsArray; const Sysroots: TRemoteSysrootArray;
       const InstalledSysroots: TInstalledSysrootArray); override;
     procedure SdkInstalled(const Res: TSdkInstallResult); override;
-    procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
+    procedure Updated(const Items: TCompilerUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
     procedure CompilerUninstalled(const Res: TCompilerUninstallResult); override;
     procedure TargetUnitsUninstalled(const Res: TTargetUnitsUninstallResult); override;
     procedure CrossToolsUninstalled(const Res: TCrossToolsUninstallResult); override;
@@ -605,7 +605,7 @@ begin
   // Every component reported its own progress while it was installed.
 end;
 
-procedure TSdkTextReporter.Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer);
+procedure TSdkTextReporter.Updated(const Items: TCompilerUpdateItemArray; UpdatedCount, UpToDateCount: Integer);
 begin
   // Every Compiler reported its own progress while it was updated.
   if Length(Items) > 0 then
@@ -951,7 +951,7 @@ begin
   end;
 end;
 
-function BuildUpdatedResultJson(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer): TJSONObject;
+function BuildUpdatedResultJson(const Items: TCompilerUpdateItemArray; UpdatedCount, UpToDateCount: Integer): TJSONObject;
 var
   I, J: Integer;
   ItemObj: TJSONObject;
@@ -973,9 +973,9 @@ begin
       ItemObj.Add('fpc', FpcJson(Items[I].FpcVersion));
       ItemObj.Add('host', HostOrTargetJson(Items[I].HostOs, Items[I].HostCpuArch, Items[I].HostTriplet));
       ItemObj.Add('action', Items[I].ActionName);
-      ItemObj.Add('previousId', Items[I].PreviousSdkId);
+      ItemObj.Add('previousId', Items[I].PreviousId);
       ItemObj.Add('previousCommit', StringOrNull(Trim(Items[I].PreviousCommit)));
-      ItemObj.Add('currentId', Items[I].CurrentSdkId);
+      ItemObj.Add('currentId', Items[I].CurrentId);
       ItemObj.Add('currentCommit', StringOrNull(Trim(Items[I].CurrentCommit)));
       ItemObj.Add('installPath', Items[I].InstallPath);
 
@@ -1002,7 +1002,7 @@ begin
   end;
 end;
 
-procedure TSdkJsonReporter.Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer);
+procedure TSdkJsonReporter.Updated(const Items: TCompilerUpdateItemArray; UpdatedCount, UpToDateCount: Integer);
 var
   Root: TJSONObject;
 begin
@@ -1181,7 +1181,7 @@ begin
   end;
 end;
 
-procedure TSdkStreamReporter.Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer);
+procedure TSdkStreamReporter.Updated(const Items: TCompilerUpdateItemArray; UpdatedCount, UpToDateCount: Integer);
 var
   Payload: TJSONObject;
 begin
@@ -1719,7 +1719,7 @@ function TSdkUpdateCommand.Execute(Context: TCommandContext): Integer;
 var
   I, UpdatedCount, UpToDateCount: Integer;
   FpcVersion: string;
-  Items: TSdkUpdateItemArray;
+  Items: TCompilerUpdateItemArray;
   Opts: TSdkInstallOptions;
 begin
   FpcVersion := '';
@@ -1734,12 +1734,12 @@ begin
   UpToDateCount := 0;
   for I := 0 to High(Items) do
     case Items[I].Action of
-      suaUpdated:
+      cuaUpdated:
         Inc(UpdatedCount);
-      suaUpToDate:
+      cuaUpToDate:
         Inc(UpToDateCount);
     else
-      raise ENikError.Create('Unexpected SDK update action.');
+      raise ENikError.Create('Unexpected compiler update action.');
     end;
 
   (Reporter as TSdkReporter).Updated(Items, UpdatedCount, UpToDateCount);

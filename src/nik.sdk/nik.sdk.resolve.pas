@@ -102,7 +102,7 @@ function InstallCompilerForBuild(const Version, TargetOs, TargetCpuArch: string;
 function SdkPinOfInstalled(const Compiler: TInstalledCompiler): TSdkPin;
 
 function UpdateCompilers(const Version, TargetOs, TargetCpuArch, IndexUrl: string;
-  const Options: TSdkInstallOptions): TSdkUpdateItemArray;
+  const Options: TSdkInstallOptions): TCompilerUpdateItemArray;
 
 function UninstallCompiler(const Version: string; const Target: string = ''): TCompilerUninstallResult;
 
@@ -970,7 +970,7 @@ type
   TInstalledCompilerGroupArray = array of TInstalledCompilerGroup;
 
 function UpdateCompilers(const Version, TargetOs, TargetCpuArch, IndexUrl: string;
-  const Options: TSdkInstallOptions): TSdkUpdateItemArray;
+  const Options: TSdkInstallOptions): TCompilerUpdateItemArray;
 var
   TrimmedVer, OsFilter, ArchFilter, TargetSpec, CfgPath, NormKeep, NormSnap: string;
   Installed: TInstalledCompilerArray;
@@ -982,7 +982,7 @@ var
   Existing: TSdkComponent;
   CurrentCompiler, PrevSnap: TInstalledCompiler;
   RemovedPaths: TStringArray;
-  Item: TSdkUpdateItem;
+  Item: TCompilerUpdateItem;
   ForceOpts: TSdkInstallOptions;
 begin
   Result := nil;
@@ -1120,23 +1120,23 @@ begin
         end;
       end;
 
-      Item := Default(TSdkUpdateItem);
+      Item := Default(TCompilerUpdateItem);
       Item.FpcVersion := Groups[I].FpcVersion;
       Item.HostOs := Groups[I].Host.OsName;
       Item.HostCpuArch := Groups[I].Host.CpuArchName;
       Item.HostTriplet := Groups[I].Host.Triplet;
-      Item.PreviousSdkId := PrevSnap.Manifest.Id;
+      Item.PreviousId := PrevSnap.Manifest.Id;
       Item.PreviousCommit := PrevSnap.Manifest.GitCommit;
-      Item.CurrentSdkId := CurrentCompiler.Manifest.Id;
+      Item.CurrentId := CurrentCompiler.Manifest.Id;
       Item.CurrentCommit := CurrentCompiler.Manifest.GitCommit;
       Item.InstallPath := CurrentCompiler.InstallPath;
       Item.RemovedPaths := RemovedPaths;
 
       if (ExactIdx < 0) or (RemCount > 0) then
-        Item.Action := suaUpdated
+        Item.Action := cuaUpdated
       else
       begin
-        Item.Action := suaUpToDate;
+        Item.Action := cuaUpToDate;
         if not Options.Quiet then
           LogSuccess(Format('Compiler %s (%s) is already up to date (%s).',
             [Groups[I].FpcVersion, Groups[I].Host.Triplet,

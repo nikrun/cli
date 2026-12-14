@@ -23,23 +23,23 @@ type
   end;
   TSdkPinArray = array of TSdkPin;
 
-  TSdkUpdateAction = (suaUpToDate, suaUpdated);
+  TCompilerUpdateAction = (cuaUpToDate, cuaUpdated);
 
-  TSdkUpdateItem = record
+  TCompilerUpdateItem = record
     FpcVersion: string;
     HostOs: string;
     HostCpuArch: string;
     HostTriplet: string;
-    Action: TSdkUpdateAction;
-    PreviousSdkId: string;
+    Action: TCompilerUpdateAction;
+    PreviousId: string;
     PreviousCommit: string;
-    CurrentSdkId: string;
+    CurrentId: string;
     CurrentCommit: string;
     InstallPath: string;
     RemovedPaths: TStringArray;
     function ActionName: string;
   end;
-  TSdkUpdateItemArray = array of TSdkUpdateItem;
+  TCompilerUpdateItemArray = array of TCompilerUpdateItem;
 
 { The pin of Pins for FpcVersion and Target. }
 function FindSdkPin(const Pins: TSdkPinArray; const FpcVersion: string; Target: TPlatform; out Pin: TSdkPin): Boolean;
@@ -94,18 +94,18 @@ begin
   Result := Target.IsKnown and SameText(FpcVersion, Version) and Target.MatchesTriplet(HostTriplet);
 end;
 
-{ TSdkUpdateItem }
+{ TCompilerUpdateItem }
 
 {$push}{$warn 6018 off}
-function TSdkUpdateItem.ActionName: string;
+function TCompilerUpdateItem.ActionName: string;
 begin
   case Action of
-    suaUpdated:
+    cuaUpdated:
       Result := 'updated';
-    suaUpToDate:
+    cuaUpToDate:
       Result := 'up_to_date';
   else
-    raise ENikError.Create('Unexpected SDK update action.');
+    raise ENikError.Create('Unexpected compiler update action.');
   end;
 end;
 {$pop}
