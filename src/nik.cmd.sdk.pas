@@ -8,7 +8,7 @@ uses
   Pascaline.Cli.Command, nik.types, nik.sdk, nik.sdk.component, nik.sdk.remote.index, nik.sdk.remote,
   nik.sdk.component.compiler, nik.sdk.component.targetunits,
   nik.sdk.component.crosstools, nik.sdk.component.sysroot,
-  nik.sdk.resolve, nik.cmd;
+  nik.sdk.resolve, nik.sdk.resolve.cross, nik.sdk.update, nik.cmd;
 
 type
   TSdkUpdateCommits = array of string;

@@ -172,7 +172,7 @@ function MergeLspDiagnostics(const Shown, Added: TLspDiagnosticArray): TLspDiagn
 implementation
 
 uses
-  StrUtils, nik.host, nik.paths, nik.sdk.resolve,
+  StrUtils, nik.host, nik.paths, nik.sdk.resolve, nik.sdk.resolve.cross,
   nik.sdk.component.targetunits,
   nik.sdk.component.crosstools,
   nik.sdk.component.sysroot, nik.cross,

@@ -143,7 +143,7 @@ function CompileProjectTarget(const Options: TProjectTargetOptions): TProjectCom
 implementation
 
 uses
-  nik.host, nik.paths, nik.log, nik.sdk.component, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.component.compiler.config, nik.sdk.resolve,
+  nik.host, nik.paths, nik.log, nik.sdk.component, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.component.compiler.config, nik.sdk.resolve, nik.sdk.resolve.cross,
   nik.cross, nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler, nik.git,
   nik.pkg.lock, nik.pkg.resolve, nik.gen;
 
