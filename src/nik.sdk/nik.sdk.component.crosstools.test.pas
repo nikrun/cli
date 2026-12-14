@@ -43,14 +43,8 @@ var
   Entry: TRemoteCrossToolsEntry;
   Comp: TSdkComponent;
   Installed: TInstalledCrossTools;
-  SubDir, BinExt, Prefix, Err: string;
+  SubDir, Prefix, Err: string;
 begin
-  {$IFDEF WINDOWS}
-  BinExt := '.exe';
-  {$ELSE}
-  BinExt := '';
-  {$ENDIF}
-
   M := Default(TCrossToolsManifest);
   M.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
   M.Id := 'nikrun-cross-tools-linux-2.45.1-x86_64-win64';
@@ -90,10 +84,10 @@ begin
   try
     AssertFalse('missing bin binaries is not intact', Comp.IsInstalledIntact);
     EnsureDirExists(JoinPath(SubDir, 'bin'));
-    WriteFileTextUtf8(JoinPath(SubDir, 'bin/x86_64-linux-gnu-as' + BinExt), 'as');
-    WriteFileTextUtf8(JoinPath(SubDir, 'bin/x86_64-linux-gnu-ld' + BinExt), 'ld');
-    WriteFileTextUtf8(JoinPath(SubDir, 'bin/aarch64-linux-gnu-as' + BinExt), 'as');
-    WriteFileTextUtf8(JoinPath(SubDir, 'bin/aarch64-linux-gnu-ld' + BinExt), 'ld');
+    WriteFileTextUtf8(JoinPath(SubDir, 'bin/x86_64-linux-gnu-as.exe'), 'as');
+    WriteFileTextUtf8(JoinPath(SubDir, 'bin/x86_64-linux-gnu-ld.exe'), 'ld');
+    WriteFileTextUtf8(JoinPath(SubDir, 'bin/aarch64-linux-gnu-as.exe'), 'as');
+    WriteFileTextUtf8(JoinPath(SubDir, 'bin/aarch64-linux-gnu-ld.exe'), 'ld');
     AssertTrue('populated cross-tools binaries are intact', Comp.IsInstalledIntact);
 
     Installed := TSdkCrossTools(Comp).ToInstalled;

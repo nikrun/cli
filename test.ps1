@@ -5190,9 +5190,9 @@ package:
     # 3. Full Git + Local/Remote Archive + MVS + Lockfile + Build + LSP E2E Suite
     $GitExeCheck = Get-Command git -ErrorAction SilentlyContinue
     if ($CandidateLspHome -and $GitExeCheck) {
-        # Share installed FPC SDK directory into isolated $PkgTestHome without touching user ~/.nikrun/cache/pkg
-        $srcSdks = Join-Path $CandidateLspHome 'sdks'
-        $dstSdks = Join-Path $PkgTestHome 'sdks'
+        # Share installed Free Pascal SDK directory into isolated $PkgTestHome without touching user ~/.nikrun/cache/pkg
+        $srcSdks = Join-Path $CandidateLspHome 'sdk'
+        $dstSdks = Join-Path $PkgTestHome 'sdk'
         if ($IsWin) {
             New-Item -ItemType Junction -Path $dstSdks -Target $srcSdks | Out-Null
         } else {

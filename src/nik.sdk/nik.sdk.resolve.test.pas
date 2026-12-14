@@ -260,20 +260,15 @@ end;
 
 procedure TSdkResolveTests.TestResolveOrInstallCrossToolsAndWinArmFallback;
 var
-  ToolsDir, BinExt: string;
+  ToolsDir: string;
   M: TCrossToolsManifest;
   Resolved: TInstalledCrossTools;
   AutoInst: Boolean;
 begin
-  {$IFDEF WINDOWS}
-  BinExt := '.exe';
-  {$ELSE}
-  BinExt := '';
-  {$ENDIF}
   ToolsDir := JoinPath(GetNikrunCrossToolsDir, 'nikrun-cross-tools-linux-2.45.1-x86_64-win64');
   EnsureDirExists(JoinPath(ToolsDir, 'bin'));
-  WriteFileTextUtf8(JoinPath(ToolsDir, 'bin/x86_64-linux-gnu-as' + BinExt), 'as');
-  WriteFileTextUtf8(JoinPath(ToolsDir, 'bin/x86_64-linux-gnu-ld' + BinExt), 'ld');
+  WriteFileTextUtf8(JoinPath(ToolsDir, 'bin/x86_64-linux-gnu-as.exe'), 'as');
+  WriteFileTextUtf8(JoinPath(ToolsDir, 'bin/x86_64-linux-gnu-ld.exe'), 'ld');
 
   M := Default(TCrossToolsManifest);
   M.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
