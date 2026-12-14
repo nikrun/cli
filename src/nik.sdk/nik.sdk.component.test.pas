@@ -3,8 +3,6 @@ unit nik.sdk.component.test;
 { fpcunit tests for nik.sdk.component: kind tables, component.json validation and kind detection,
   and TSdkComponentList ownership and sorting. }
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

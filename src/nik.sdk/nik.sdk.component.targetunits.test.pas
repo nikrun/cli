@@ -2,8 +2,6 @@ unit nik.sdk.component.targetunits.test;
 
 { fpcunit tests for nik.sdk.component.targetunits: TTargetUnitsManifest and TSdkTargetUnits. }
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

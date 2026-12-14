@@ -2,8 +2,6 @@ unit nik.sdk.component.sysroot.test;
 
 { fpcunit tests for nik.sdk.component.sysroot: TSysrootManifest and TSdkSysroot. }
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

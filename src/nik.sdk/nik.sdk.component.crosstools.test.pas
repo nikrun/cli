@@ -2,8 +2,6 @@ unit nik.sdk.component.crosstools.test;
 
 { fpcunit tests for nik.sdk.component.crosstools: TCrossToolsManifest and TSdkCrossTools. }
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

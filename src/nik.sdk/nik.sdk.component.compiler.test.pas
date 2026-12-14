@@ -3,8 +3,6 @@ unit nik.sdk.component.compiler.test;
 { fpcunit tests for nik.sdk.component.compiler: TCompilerManifest round-trip, validation,
   entry matching, resolved paths, health check, and cross-compiler lookup. }
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

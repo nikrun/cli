@@ -2,8 +2,6 @@ unit nik.sdk.component.compiler.config.test;
 
 { fpcunit tests for nik.sdk.component.compiler.config: isolated fpc.cfg generation. }
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses

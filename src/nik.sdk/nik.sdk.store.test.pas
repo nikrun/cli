@@ -4,8 +4,6 @@ unit nik.sdk.store.test;
   sorting, local directory/zip installation, SHA-256 verification and sidecars, remote install,
   atomic swap & damage repair, leftover cleanup with live-PID safety, and uninstall. }
 
-{$mode objfpc}{$H+}
-
 interface
 
 uses
