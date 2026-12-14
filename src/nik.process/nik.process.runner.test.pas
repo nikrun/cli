@@ -25,6 +25,7 @@ type
     procedure TestProgramOverItsTimeIsStopped;
     procedure TestTimeoutStopsGrandchildrenToo;
     procedure TestMergeStderrAndOutputChunks;
+    procedure TestLargeBurstOutputExceedingPipeBuffer;
     procedure TestPrependBinDir;
   end;
 
@@ -289,6 +290,40 @@ begin
     AssertTrue('chunks streamed', Sink.ChunkCount >= 1);
     AssertEquals(Ran.StdOut, Sink.Combined);
     AssertTrue('duration recorded', Ran.DurationMs >= 0);
+  finally
+    Sink.Free;
+  end;
+end;
+
+procedure TSystemProcessRunnerTests.TestLargeBurstOutputExceedingPipeBuffer;
+var
+  BlockPath, BlockText: string;
+  I: Integer;
+  Request: TProcessRequest;
+  Ran: TProcessOutput;
+  Sink: TRunnerChunkSink;
+begin
+  // 40 KiB block streamed 10 times (~400 KiB > DefaultPipeBufferSize)
+  BlockText := '';
+  for I := 1 to 512 do
+    BlockText := BlockText + '(3104) Compiling C:\project\components\module_unit_item.pas' + LineEnding;
+  BlockPath := JoinPath(FDir, 'burst-block.txt');
+  WriteFileTextUtf8(BlockPath, BlockText);
+
+  {$IFDEF WINDOWS}
+  Request := ShellRequest('for /L %i in (1,1,10) do @type burst-block.txt');
+  {$ELSE}
+  Request := ShellRequest('i=1; while [ $i -le 10 ]; do cat burst-block.txt; i=$((i+1)); done');
+  {$ENDIF}
+  Request.WorkDir := FDir;
+  Request.MergeStderr := True;
+  Sink := TRunnerChunkSink.Create;
+  try
+    Request.OnOutputChunk := @Sink.OnChunk;
+    Ran := ProcessRunner.Run(Request);
+    AssertEquals(0, Ran.ExitCode);
+    AssertEquals(Length(BlockText) * 10, Length(Ran.StdOut));
+    AssertEquals(Ran.StdOut, Sink.Combined);
   finally
     Sink.Free;
   end;

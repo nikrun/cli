@@ -22,7 +22,7 @@ procedure DeleteDirectoryRecursive(const ADir: string);
 function StripUtf8Bom(const AText: string): string;
 function ReadFileTextUtf8(const AFilePath: string): string;
 procedure WriteFileTextUtf8(const AFilePath, AContent: string);
-function GetFileSizeSafe(const AFilePath: string): Int64;
+function GetFileSizeSafe(const FilePath: string): Int64;
 function GetDirectorySizeSafe(const ADir: string): Int64;
 { Frees Path for a new file while a running program holds it open: Windows keeps the image of a running
   program locked against writing but lets it be renamed, so it becomes <Path>.old-<n>. Copies left by
@@ -339,24 +339,49 @@ begin
   end;
 end;
 
-function GetFileSizeSafe(const AFilePath: string): Int64;
+function GetFileSizeSafe(const FilePath: string): Int64;
+{$IFDEF WINDOWS}
 var
-  FS: TFileStream;
+  WidePath: UnicodeString;
+  AttrData: WIN32_FILE_ATTRIBUTE_DATA;
+  Handle: THandle;
+  HandleInfo: TByHandleFileInformation;
 begin
   Result := 0;
-  if not FileExists(AFilePath) then
+  if FilePath = '' then
+    Exit;
+  WidePath := UnicodeString(FilePath);
+  if not GetFileAttributesExW(PWideChar(WidePath), GetFileExInfoStandard, @AttrData) then
+    Exit;
+  if (AttrData.dwFileAttributes and FILE_ATTRIBUTE_REPARSE_POINT) = 0 then
+  begin
+    if (AttrData.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+      Result := (Int64(AttrData.nFileSizeHigh) shl 32) or Int64(Cardinal(AttrData.nFileSizeLow));
+    Exit;
+  end;
+  // Follow file symlinks using metadata-only access (no GENERIC_READ, avoiding Windows Defender scans)
+  Handle := CreateFileW(PWideChar(WidePath), FILE_READ_ATTRIBUTES,
+    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+    nil, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if Handle = INVALID_HANDLE_VALUE then
     Exit;
   try
-    FS := TFileStream.Create(AFilePath, fmOpenRead or fmShareDenyNone);
-    try
-      Result := FS.Size;
-    finally
-      FS.Free;
-    end;
-  except
-    Result := 0;
+    if GetFileInformationByHandle(Handle, HandleInfo) and
+       ((HandleInfo.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) = 0) then
+      Result := (Int64(HandleInfo.nFileSizeHigh) shl 32) or Int64(Cardinal(HandleInfo.nFileSizeLow));
+  finally
+    CloseHandle(Handle);
   end;
 end;
+{$ELSE}
+var
+  Info: Stat;
+begin
+  Result := 0;
+  if (FilePath <> '') and (fpStat(RawByteString(FilePath), Info) = 0) and (not fpS_ISDIR(Info.st_mode)) then
+    Result := Info.st_size;
+end;
+{$ENDIF}
 
 {$IFDEF WINDOWS}
 const
@@ -497,6 +522,10 @@ procedure MoveAsideIfLocked(const Path: string);
 var
   Rec: TSearchRec;
   Handle: THandle;
+  {$IFDEF WINDOWS}
+  WidePath: UnicodeString;
+  LastErr: DWORD;
+  {$ENDIF}
   Aside: string;
   N: Integer;
 begin
@@ -512,12 +541,28 @@ begin
 
   if not FileExists(Path) then
     Exit;
+  {$IFDEF WINDOWS}
+  // Probe write access without GENERIC_READ so Windows Defender does not synchronously scan large binaries
+  WidePath := UnicodeString(Path);
+  Handle := CreateFileW(PWideChar(WidePath), FILE_WRITE_DATA,
+    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+    nil, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if Handle <> INVALID_HANDLE_VALUE then
+  begin
+    CloseHandle(Handle);
+    Exit;
+  end;
+  LastErr := GetLastError;
+  if (LastErr = ERROR_FILE_NOT_FOUND) or (LastErr = ERROR_PATH_NOT_FOUND) then
+    Exit;
+  {$ELSE}
   Handle := FileOpen(Path, fmOpenReadWrite or fmShareDenyNone);
   if Handle <> THandle(-1) then
   begin
     FileClose(Handle);
     Exit;
   end;
+  {$ENDIF}
   N := 1;
   repeat
     Aside := Format('%s.old-%d', [Path, N]);

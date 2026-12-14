@@ -21,6 +21,7 @@ type
     procedure TestLinkerLinesAreDiagnostics;
     procedure TestRelativePathIsReadInTheCompilerDirectory;
     procedure TestLinesInTheAnsiCodePageBecomeUtf8;
+    procedure TestMultiLineCompilerOutputToUtf8;
   end;
 
 implementation
@@ -352,6 +353,55 @@ begin
   finally
     DeleteDirectoryRecursive(Dir);
   end;
+end;
+
+procedure TCompilerDiagTests.TestMultiLineCompilerOutputToUtf8;
+const
+  Utf8Dir = 'pr'#$C3#$BC'f';
+var
+  I: Integer;
+  PureInput, ExpectedPure: string;
+  {$IFDEF WINDOWS}
+  Ansi: RawByteString;
+  AnsiWord, MixedInput, ExpectedMixed: string;
+  {$ENDIF}
+begin
+  AssertEquals('', CompilerOutputToUtf8(''));
+  PureInput := '';
+  for I := 1 to 500 do
+    PureInput := PureInput + '(3104) Compiling C:\' + Utf8Dir + '\unit' + IntToStr(I) + '.pas'#13#10;
+  PureInput := PureInput + '(1008) 12500 lines compiled, 1.2 sec';
+  ExpectedPure := PureInput;
+  AssertEquals('large well-formed UTF-8 output is preserved verbatim',
+    ExpectedPure, CompilerOutputToUtf8(PureInput));
+
+  {$IFDEF WINDOWS}
+  Ansi := UTF8Decode(Utf8Dir);
+  SetCodePage(Ansi, Windows.GetACP, True);
+  if (Windows.GetACP = CP_UTF8) or (Pos('?', Ansi) > 0) then
+    Exit;
+  AnsiWord := '';
+  SetLength(AnsiWord, Length(Ansi));
+  Move(Ansi[1], AnsiWord[1], Length(Ansi));
+
+  MixedInput := '';
+  ExpectedMixed := '';
+  for I := 1 to 300 do
+    if (I mod 10) = 0 then
+    begin
+      MixedInput := MixedInput + 'C:\' + AnsiWord + '\u.pas(1,1) Note: (1) ok'#13#10;
+      ExpectedMixed := ExpectedMixed + 'C:\' + Utf8Dir + '\u.pas(1,1) Note: (1) ok'#13#10;
+    end
+    else
+    begin
+      MixedInput := MixedInput + 'C:\' + Utf8Dir + '\u.pas(1,1) Note: (1) ok'#10;
+      ExpectedMixed := ExpectedMixed + 'C:\' + Utf8Dir + '\u.pas(1,1) Note: (1) ok'#10;
+    end;
+  MixedInput := MixedInput + 'tail ' + AnsiWord;
+  ExpectedMixed := ExpectedMixed + 'tail ' + Utf8Dir;
+  AssertEquals('mixed ANSI and UTF-8 lines convert linearly while keeping line endings',
+    ExpectedMixed, CompilerOutputToUtf8(MixedInput));
+  {$ENDIF}
 end;
 
 initialization

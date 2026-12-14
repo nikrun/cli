@@ -206,11 +206,15 @@ begin
 end;
 
 function TSystemProcessRunner.Run(const Request: TProcessRequest): TProcessOutput;
+const
+  IdlePollWaitMs = 5;
 var
   Proc: TProcess;
   OutMem, ErrMem: TMemoryStream;
-  ReadAny: Boolean;
+  ReadAny, JustRead: Boolean;
   StartTick: QWord;
+  RemainMs: Int64;
+  WaitMs: Integer;
 begin
   Result := Default(TProcessOutput);
   StartTick := GetTickCount64;
@@ -231,6 +235,7 @@ begin
       Proc.IoMode := pimPipesSeparate;
     Proc.Start;
 
+    JustRead := False;
     while Proc.Running do
     begin
       if (Request.TimeoutMs > 0) and (GetTickCount64 - StartTick >= QWord(Request.TimeoutMs)) then
@@ -244,8 +249,26 @@ begin
         ReadAny := True;
       if Assigned(Request.OnPoll) then
         Request.OnPoll;
-      if not ReadAny then
-        Sleep(5);
+      if ReadAny then
+        JustRead := True
+      else if JustRead then
+      begin
+        JustRead := False;
+        ThreadSwitch;
+      end
+      else
+      begin
+        WaitMs := IdlePollWaitMs;
+        if Request.TimeoutMs > 0 then
+        begin
+          RemainMs := Request.TimeoutMs - Int64(GetTickCount64 - StartTick);
+          if RemainMs <= 0 then
+            Continue;
+          if RemainMs < WaitMs then
+            WaitMs := Integer(RemainMs);
+        end;
+        Proc.WaitForOutputOrExit(WaitMs);
+      end;
     end;
     // All the program wrote is in the pipes now. A process it started may keep them open: reading until
     // they close would wait for that process too

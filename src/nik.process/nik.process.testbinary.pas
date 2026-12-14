@@ -42,12 +42,16 @@ function TTestBinaryClient.Run(const Options: TTestBinaryRunOptions;
   OnOutputChunk: TProcessChunkCallback; out TimedOut: Boolean): Integer;
 const
   ChunkLimit = 65536;
+  IdlePollWaitMs = 5;
 var
   Proc: TProcess;
   Chunk: string;
-  StartTick: QWord;
+  StartTick, TimeoutMs: QWord;
+  RemainMs: Int64;
+  WaitMs: Integer;
 begin
   TimedOut := False;
+  TimeoutMs := QWord(Options.TimeoutSeconds) * 1000;
   Proc := TProcess.Create(FBinaryPath, aqFpc);
   try
     if Options.WorkDir <> '' then
@@ -55,8 +59,6 @@ begin
     if Options.IdsFile <> '' then
       Proc.AddArgs(['--ids-file', Options.IdsFile]);
     Proc.IoMode := pimPipesMerged;
-    // The default pipe of 1 KiB held back a runner that writes much: it waited for every short pause below
-    Proc.PipeBufferSize := ChunkLimit;
     Proc.Start;
     StartTick := GetTickCount64;
 
@@ -70,9 +72,21 @@ begin
           OnOutputChunk(Chunk);
       end
       else if Proc.Running then
-        Sleep(5);
+      begin
+        WaitMs := IdlePollWaitMs;
+        if (Options.TimeoutSeconds > 0) and (not TimedOut) then
+        begin
+          RemainMs := Int64(TimeoutMs) - Int64(GetTickCount64 - StartTick);
+          if RemainMs < 0 then
+            WaitMs := 0
+          else if RemainMs < WaitMs then
+            WaitMs := Integer(RemainMs);
+        end;
+        if WaitMs > 0 then
+          Proc.WaitForOutputOrExit(WaitMs);
+      end;
       if (Options.TimeoutSeconds > 0) and (not TimedOut) and Proc.Running and
-         (GetTickCount64 - StartTick >= QWord(Options.TimeoutSeconds) * 1000) then
+         (GetTickCount64 - StartTick >= TimeoutMs) then
       begin
         TimedOut := True;
         Proc.Terminate(1);

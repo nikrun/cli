@@ -451,10 +451,37 @@ begin
 end;
 
 procedure TFileOperationTests.TestFileSizeOfMissingFile;
+var
+  EmptyFile, UmlautFile: string;
+  {$IFDEF UNIX}
+  LinkFile: string;
+  {$ENDIF}
 begin
+  AssertEquals('empty path', 0, GetFileSizeSafe(''));
   AssertEquals('missing file', 0, GetFileSizeSafe(JoinPath(FRoot, 'missing.bin')));
+  AssertEquals('directory returns 0', 0, GetFileSizeSafe(FRoot));
+
+  EmptyFile := JoinPath(FRoot, 'zero.bin');
+  WriteFileTextUtf8(EmptyFile, '');
+  AssertEquals('empty file', 0, GetFileSizeSafe(EmptyFile));
+
   WriteFileTextUtf8(JoinPath(FRoot, 'five.txt'), '12345');
   AssertEquals(5, GetFileSizeSafe(JoinPath(FRoot, 'five.txt')));
+
+  {$IFDEF WINDOWS}
+  UmlautFile := JoinPath(JoinPath(FRoot, string(UnicodeString('M' + WideChar($FC) + 'ller'))), 'payload.bin');
+  {$ELSE}
+  UmlautFile := JoinPath(JoinPath(FRoot, 'M' + #$C3#$BC + 'ller'), 'payload.bin');
+  {$ENDIF}
+  WriteFileTextUtf8(UmlautFile, '123456789');
+  AssertEquals('umlaut path file size', 9, GetFileSizeSafe(UmlautFile));
+
+  {$IFDEF UNIX}
+  LinkFile := JoinPath(FRoot, 'five-link.txt');
+  AssertEquals(0, fpSymlink(PChar(JoinPath(FRoot, 'five.txt')), PChar(LinkFile)));
+  AssertEquals('symlink follows target size', 5, GetFileSizeSafe(LinkFile));
+  {$ENDIF}
+
   AssertEquals('missing directory', 0, GetDirectorySizeSafe(JoinPath(FRoot, 'missing')));
 end;
 

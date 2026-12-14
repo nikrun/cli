@@ -7,6 +7,11 @@ interface
 uses
   {$IFDEF UNIX}BaseUnix,{$ENDIF} SysUtils, Classes, Process;
 
+const
+  { OS pipe buffer size (256 KiB) so bursty child writers such as Free Pascal with -viwn do not stall
+    between polling ticks on Windows, where Process.TProcess otherwise defaults to 1024 bytes. }
+  DefaultPipeBufferSize = 262144;
+
 type
   TArgQuoting = (aqStandard, aqFpc);
   TProcessIoMode = (pimPipesSeparate, pimPipesMerged, pimInheritConsole, pimQuiet);
@@ -61,6 +66,10 @@ type
     { Appends all currently available stderr bytes to Target (or discards them when Target is nil). }
     function DrainStderr(Target: TMemoryStream = nil): Boolean;
     function HasOutput: Boolean;
+    function HasStderr: Boolean;
+    { Waits up to MaxWaitMs for new output on stdout/stderr or for the child process to exit, without
+      ever blocking beyond MaxWaitMs if a surviving descendant keeps the pipes open. }
+    procedure WaitForOutputOrExit(MaxWaitMs: Integer);
     { Reads at most one non-blocking chunk up to MaxBytes from stdout; returns False if nothing is
       available now. }
     function ReadOutputChunk(out Chunk: string; MaxBytes: Integer): Boolean;
@@ -789,7 +798,7 @@ end;
 function DrainRawPipe(Stream: TInputPipeStream; Target: TMemoryStream;
   OnChunk: TProcessChunkCallback): Boolean;
 var
-  Buf: array[0..8191] of Byte;
+  Buf: array[0..65535] of Byte;
   Avail: DWord;
   ToRead, N: LongInt;
   Chunk: RawByteString;
@@ -829,7 +838,7 @@ begin
   FGuarded := True;
   FWaitOnStart := False;
   FHideWindow := False;
-  FPipeBufferSize := 0;
+  FPipeBufferSize := DefaultPipeBufferSize;
   FJob := 0;
   {$IFDEF UNIX}
   FGuardedGroup := 0;
@@ -1091,6 +1100,63 @@ function TProcess.HasOutput: Boolean;
 begin
   Result := (FProc.Output <> nil) and (FProc.Output.NumBytesAvailable > 0);
 end;
+
+function TProcess.HasStderr: Boolean;
+begin
+  Result := (FProc.Stderr <> nil) and (FProc.Stderr.NumBytesAvailable > 0);
+end;
+
+procedure TProcess.WaitForOutputOrExit(MaxWaitMs: Integer);
+{$IFDEF UNIX}
+const
+  MaxSelectFd = SizeOf(TFDSet) * 8;
+var
+  FDSet: TFDSet;
+  TimeVal: TTimeVal;
+  OutFd, ErrFd, MaxFd: cint;
+begin
+  if (MaxWaitMs <= 0) or (not Running) or HasOutput or HasStderr then
+    Exit;
+
+  MaxFd := -1;
+  fpFD_ZERO(FDSet);
+  if FProc.Output <> nil then
+  begin
+    OutFd := cint(FProc.Output.Handle);
+    if (OutFd >= 0) and (OutFd < MaxSelectFd) then
+    begin
+      fpFD_SET(OutFd, FDSet);
+      if OutFd > MaxFd then
+        MaxFd := OutFd;
+    end;
+  end;
+  if FProc.Stderr <> nil then
+  begin
+    ErrFd := cint(FProc.Stderr.Handle);
+    if (ErrFd >= 0) and (ErrFd < MaxSelectFd) then
+    begin
+      fpFD_SET(ErrFd, FDSet);
+      if ErrFd > MaxFd then
+        MaxFd := ErrFd;
+    end;
+  end;
+
+  if MaxFd >= 0 then
+  begin
+    TimeVal.tv_sec := MaxWaitMs div 1000;
+    TimeVal.tv_usec := (MaxWaitMs mod 1000) * 1000;
+    fpSelect(MaxFd + 1, @FDSet, nil, nil, @TimeVal);
+  end
+  else
+    WaitOnExit(MaxWaitMs);
+end;
+{$ELSE}
+begin
+  if (MaxWaitMs <= 0) or HasOutput or HasStderr then
+    Exit;
+  WaitOnExit(MaxWaitMs);
+end;
+{$ENDIF}
 
 function TProcess.ReadOutputChunk(out Chunk: string; MaxBytes: Integer): Boolean;
 var

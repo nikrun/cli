@@ -608,19 +608,55 @@ begin
 end;
 
 function CompilerOutputToUtf8(const RawOutput: string): string;
+{$IFDEF WINDOWS}
+const
+  LfByte: Byte = 10;
 var
+  Mem: TMemoryStream;
   Start, I: Integer;
+  OutLen: SizeInt;
+  Converted: string;
+  RawBytes: RawByteString;
 begin
-  Result := '';
-  Start := 1;
-  for I := 1 to Length(RawOutput) do
-    if RawOutput[I] = #10 then
+  if IsWellFormedUtf8(RawOutput) then
+    Exit(RawOutput);
+
+  Mem := TMemoryStream.Create;
+  try
+    Mem.SetSize(Length(RawOutput) + 256);
+    Mem.Position := 0;
+    Start := 1;
+    for I := 1 to Length(RawOutput) do
+      if RawOutput[I] = #10 then
+      begin
+        Converted := CompilerLineToUtf8(Copy(RawOutput, Start, I - Start));
+        if Length(Converted) > 0 then
+          Mem.WriteBuffer(Converted[1], Length(Converted));
+        Mem.WriteBuffer(LfByte, 1);
+        Start := I + 1;
+      end;
+    Converted := CompilerLineToUtf8(Copy(RawOutput, Start, MaxInt));
+    if Length(Converted) > 0 then
+      Mem.WriteBuffer(Converted[1], Length(Converted));
+
+    OutLen := Mem.Position;
+    RawBytes := '';
+    SetLength(RawBytes, OutLen);
+    if OutLen > 0 then
     begin
-      Result := Result + CompilerLineToUtf8(Copy(RawOutput, Start, I - Start)) + #10;
-      Start := I + 1;
+      Mem.Position := 0;
+      Mem.ReadBuffer(RawBytes[1], OutLen);
     end;
-  Result := Result + CompilerLineToUtf8(Copy(RawOutput, Start, MaxInt));
+    Result := string(RawBytes);
+  finally
+    Mem.Free;
+  end;
 end;
+{$ELSE}
+begin
+  Result := RawOutput;
+end;
+{$ENDIF}
 
 function ParseFpcCompilerOutput(const ARawOutput, ABaseDir: string): TParsedCompilerOutput;
 var

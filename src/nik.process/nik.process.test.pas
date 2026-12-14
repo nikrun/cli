@@ -67,6 +67,7 @@ type
     procedure TestUseEnvironmentWithBinDir;
     procedure TestDrainOutputCapturesDiscardsAndStreams;
     procedure TestReadOutputChunk;
+    procedure TestDefaultPipeBufferSizeAndWaitForOutputOrExit;
   end;
 
 implementation
@@ -860,6 +861,45 @@ begin
     AssertEquals(0, Proc.WaitExitCode);
     AssertEquals('chunked-output', Trim(Combined));
   finally
+    Proc.Free;
+  end;
+end;
+
+procedure TProcessHelperTests.TestDefaultPipeBufferSizeAndWaitForOutputOrExit;
+var
+  Proc: TProcess;
+  Mem: TMemoryStream;
+  Raw: RawByteString;
+begin
+  {$IFDEF WINDOWS}
+  Proc := TProcess.Create(GetEnvironmentVariable('ComSpec'));
+  Proc.AddArgs(['/c', 'echo wait-output-ready']);
+  {$ELSE}
+  Proc := TProcess.Create('/bin/sh');
+  Proc.AddArgs(['-c', 'echo wait-output-ready']);
+  {$ENDIF}
+  Mem := TMemoryStream.Create;
+  try
+    AssertEquals('256 KiB default pipe buffer', Cardinal(DefaultPipeBufferSize), Proc.PipeBufferSize);
+    Proc.IoMode := pimPipesSeparate;
+    Proc.Start;
+    while Proc.Running do
+    begin
+      if not Proc.DrainOutput(Mem) then
+        Proc.WaitForOutputOrExit(20);
+    end;
+    Proc.DrainOutput(Mem);
+    AssertEquals(0, Proc.WaitExitCode);
+    Raw := '';
+    SetLength(Raw, Mem.Size);
+    if Mem.Size > 0 then
+    begin
+      Mem.Position := 0;
+      Mem.ReadBuffer(Raw[1], Mem.Size);
+    end;
+    AssertEquals('wait-output-ready', Trim(string(Raw)));
+  finally
+    Mem.Free;
     Proc.Free;
   end;
 end;
