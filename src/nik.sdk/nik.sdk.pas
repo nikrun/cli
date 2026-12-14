@@ -72,7 +72,7 @@ begin
   if S = '' then
     Exit(False);
   for I := 1 to Length(S) do
-    if (S[I] < '0') or (S[I] > '9') then
+    if not IsAsciiDigit(S[I]) then
       Exit(False);
   Result := True;
 end;

@@ -7,7 +7,6 @@ uses
 
 const
   ENV_NIKRUN_HOME = 'NIKRUN_HOME';
-  ENV_SYSROOT     = 'NIKRUN_SYSROOT';
   { The profile a project is built with when no other is named. }
   DefaultProfileName = 'debug';
   { The version of a project whose nik.yaml names none. }
@@ -22,8 +21,6 @@ type
     constructor CreateWithCode(const AMsg: string; AExitCode: Integer);
     property ExitCode: Integer read FExitCode write FExitCode;
   end;
-
-  TDownloadProgressProc = procedure(ABytesRead, ATotalBytes: Int64);
 
 { Appends Value to Items unless it is empty or already there (compared with or without case). }
 procedure AppendUniqueString(var Items: TStringArray; const Value: string; IgnoreCase: Boolean);

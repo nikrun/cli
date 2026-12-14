@@ -8,6 +8,9 @@ interface
 uses
   SysUtils, nik.platform, nik.sdk.component, nik.sdk.remote;
 
+const
+  ENV_SYSROOT = 'NIKRUN_SYSROOT';
+
 type
   TSysrootPaths = record
     SysrootDir: string;
