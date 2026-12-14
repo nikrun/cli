@@ -175,32 +175,25 @@ if (-not $ManifestOnly) {
         param(
             [Parameter(Mandatory)] [string]$NikExe,
             [Parameter(Mandatory)] [string]$StageName,
-            [string]$StageNikHome = $EffectiveNikHome,
-            [string]$StageSdkIndexUrl = '',
             [switch]$ForceClean
         )
 
         Write-Host "  -> ${StageName}: compiling nik with $NikExe ..."
         # --locked: build exactly the dependency versions of the checked-in nik.lock and fail when it is out of date.
-        $stageArgs = @('--no-color', '--nikrun-home', $StageNikHome, 'build', '-p', $Profile,
+        $stageArgs = @('--no-color', '--nikrun-home', $EffectiveNikHome, 'build', '-p', $Profile,
             '--build-version', $VersionTag, '--locked', '--json')
         if ($ForceClean) {
             $stageArgs += '--clean'
         }
 
         $prevErr = $ErrorActionPreference
-        $prevIdxUrl = $env:NIKRUN_SDK_INDEX_URL
         $ErrorActionPreference = 'Continue'
         Push-Location $RootDir
         try {
-            if (-not [string]::IsNullOrWhiteSpace($StageSdkIndexUrl)) {
-                $env:NIKRUN_SDK_INDEX_URL = $StageSdkIndexUrl
-            }
             $global:LASTEXITCODE = -1   # stays -1 when the executable could not be started at all
             $buildAll    = & $NikExe @stageArgs 2>&1
             $CompileExit = $LASTEXITCODE
         } finally {
-            $env:NIKRUN_SDK_INDEX_URL = $prevIdxUrl
             Pop-Location
             $ErrorActionPreference = $prevErr
         }
@@ -230,10 +223,7 @@ if (-not $ManifestOnly) {
         return $StageReport
     }
 
-    $Stage1Home   = if ($TwoStage) { [System.IO.Path]::Combine($RootDir, '.work', 'stage1-home') } else { $EffectiveNikHome }
-    $Stage1IdxUrl = if ($TwoStage) { 'https://github.com/nikrun/sdk/releases/download/bootstrap-v0.8/index.json' } else { '' }
     $Report = Invoke-NikBuildStage -NikExe $BootstrapNik -ForceClean:$Clean `
-        -StageNikHome $Stage1Home -StageSdkIndexUrl $Stage1IdxUrl `
         -StageName $(if ($TwoStage) { 'Stage 1 (bootstrap nik)' } else { 'Build' })
 
     if ($TwoStage) {
