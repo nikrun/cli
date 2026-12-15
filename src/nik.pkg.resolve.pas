@@ -1283,6 +1283,8 @@ procedure TGraphResolver.AddSearchPaths(const Node: TPackageNode; const Consumer
   HasManifest: Boolean; const Config: TResolvedManifest);
 var
   I: Integer;
+  IncludeFromUnits: Boolean;
+  DirPath: string;
 
   { A path of the package, which a fetched package must not leave }
   function PackagePath(const Path: string): string;
@@ -1294,11 +1296,18 @@ var
   end;
 
 begin
+  IncludeFromUnits := (not ConsumerDep.HasIncludePathsFromUnitPaths) or ConsumerDep.IncludePathsFromUnitPaths;
+
   if (Length(ConsumerDep.UnitPaths) > 0) or (Length(ConsumerDep.IncludePaths) > 0) then
   begin
     // The source paths the consumer names win over the manifest of the package; its link paths stay
     for I := 0 to High(ConsumerDep.UnitPaths) do
-      AppendUniqueDir(FResult.UnitPaths, PackagePath(ConsumerDep.UnitPaths[I]));
+    begin
+      DirPath := PackagePath(ConsumerDep.UnitPaths[I]);
+      AppendUniqueDir(FResult.UnitPaths, DirPath);
+      if IncludeFromUnits then
+        AppendUniqueDir(FResult.IncludePaths, DirPath);
+    end;
     for I := 0 to High(ConsumerDep.IncludePaths) do
       AppendUniqueDir(FResult.IncludePaths, PackagePath(ConsumerDep.IncludePaths[I]));
   end
@@ -1315,7 +1324,13 @@ begin
   else
   begin
     AppendUniqueDir(FResult.UnitPaths, Node.Dir);
-    AppendUniqueDir(FResult.IncludePaths, Node.Dir);
+    if ConsumerDep.HasIncludePathsFromUnitPaths then
+    begin
+      if ConsumerDep.IncludePathsFromUnitPaths then
+        AppendUniqueDir(FResult.IncludePaths, Node.Dir);
+    end
+    else if (not HasManifest) or Config.IncludePathsFromUnitPaths then
+      AppendUniqueDir(FResult.IncludePaths, Node.Dir);
   end;
 
   if HasManifest then

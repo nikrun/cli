@@ -177,6 +177,11 @@ const
     '    legacy:'#10 +
     '      url: https://github.com/acme/legacy'#10 +
     '      tag: 2.4-stable'#10 +
+    '      unitPaths: [Source]'#10 +
+    '      includePathsFromUnitPaths: false'#10 +
+    '    strict-local:'#10 +
+    '      path: ./libs/strict'#10 +
+    '      includePathsFromUnitPaths: false'#10 +
     '  profiles:'#10 +
     '    release:'#10 +
     '      build:'#10 +
@@ -232,10 +237,11 @@ begin
   AssertEquals(3, Build.Optimization);
   AssertEquals('-Sic', Build.FpcArgs[0]);
 
-  AssertEquals(4, Length(Parsed.Base.Dependencies));
+  AssertEquals(5, Length(Parsed.Base.Dependencies));
   Dep := FindDependency(Parsed.Base.Dependencies, 'core');
   AssertTrue(Dep.Kind = dskGitRepo);
   AssertEquals('^1.2.0', Dep.VersionSpec);
+  AssertFalse(Dep.HasIncludePathsFromUnitPaths);
   Dep := FindDependency(Parsed.Base.Dependencies, 'local');
   AssertTrue(Dep.Kind = dskLocalPath);
   AssertEquals('./libs/local', Dep.Path);
@@ -243,9 +249,19 @@ begin
   AssertEquals('https://github.com/acme/mono', Dep.Url);
   AssertEquals('main', Dep.Branch);
   AssertEquals('pkgs/sub', Dep.Subpath);
+  AssertFalse(Dep.HasIncludePathsFromUnitPaths);
   Dep := FindDependency(Parsed.Base.Dependencies, 'legacy');
   AssertEquals('https://github.com/acme/legacy', Dep.Url);
   AssertEquals('2.4-stable', Dep.Tag);
+  AssertEquals(1, Length(Dep.UnitPaths));
+  AssertEquals('Source', Dep.UnitPaths[0]);
+  AssertTrue(Dep.HasIncludePathsFromUnitPaths);
+  AssertFalse(Dep.IncludePathsFromUnitPaths);
+  Dep := FindDependency(Parsed.Base.Dependencies, 'strict-local');
+  AssertTrue(Dep.Kind = dskLocalPath);
+  AssertEquals('./libs/strict', Dep.Path);
+  AssertTrue('includePathsFromUnitPaths forces mapping form and reads back', Dep.HasIncludePathsFromUnitPaths);
+  AssertFalse(Dep.IncludePathsFromUnitPaths);
 
   AssertEquals(1, Length(Parsed.Profiles));
   AssertEquals('release', Parsed.Profiles[0].Name);

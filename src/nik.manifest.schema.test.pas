@@ -123,6 +123,10 @@ begin
   AssertTrue('supportedOS with reset', HasValue(Enums, '$reset'));
   AssertTrue('supportedOS has win10', HasValue(Enums, 'win10'));
 
+  Enums := ManifestFieldEnumSpecs('depMapping.includePathsFromUnitPaths', False);
+  AssertTrue('depMapping.includePathsFromUnitPaths has true', HasValue(Enums, 'true'));
+  AssertTrue('depMapping.includePathsFromUnitPaths has false', HasValue(Enums, 'false'));
+
   AssertTrue('additive defines', IsAdditiveManifestListField('build.defines'));
   AssertTrue('additive supportedOS', IsAdditiveManifestListField('windows.manifest.supportedOS'));
 end;

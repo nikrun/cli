@@ -93,8 +93,9 @@ const
     'warnings',
     'optimization', 'smartLink', 'stripSymbols', 'linkLibraries', 'linkerArgs', 'fpcArgs');
   WarningsKeys: array[0..3] of string = ('asErrors', 'hints', 'notes', 'suppress');
-  DependencyKeys: array[0..9] of string = (
-    'path', 'url', 'version', 'rev', 'branch', 'tag', 'subpath', 'sha256', 'unitPaths', 'includePaths');
+  DependencyKeys: array[0..10] of string = (
+    'path', 'url', 'version', 'rev', 'branch', 'tag', 'subpath', 'sha256',
+    'unitPaths', 'includePaths', 'includePathsFromUnitPaths');
   WindowsKeys: array[0..4] of string = ('icon', 'version', 'info', 'manifest', 'resources');
   WindowsInfoKeys: array[0..7] of string = (
     'company', 'product', 'description', 'copyright', 'comments',
@@ -466,6 +467,9 @@ begin
   AppendKeySpec(Result, MakeKeySpec('includePaths', mvkSequence, 'string[]', '[]', FpcFlagLabel(ffIncludePath),
     'Explicit include search paths for legacy packages without a `nik.yaml`.',
     'Provides `-Fi` directories relative to the dependency root when consuming legacy repositories without a `nik.yaml`.'));
+  AppendKeySpec(Result, MakeKeySpec('includePathsFromUnitPaths', mvkScalar, 'boolean', 'true', FpcFlagLabel(ffIncludePath),
+    'Also use all `unitPaths` of this dependency as include file search directories.',
+    'Default `true`: every `unitPaths` entry of this dependency is also passed as `-Fi<dir>` before `includePaths` (duplicates removed). Set `false` to keep `-Fu` and `-Fi` strictly separate for this dependency.'));
 end;
 
 function WindowsKeySpecs: TManifestKeySpecArray;
@@ -731,6 +735,7 @@ begin
      (FieldPath = 'warnings.asErrors') or
      (FieldPath = 'warnings.hints') or
      (FieldPath = 'warnings.notes') or
+     (FieldPath = 'depMapping.includePathsFromUnitPaths') or
      (FieldPath = 'windows.manifest.longPaths') or
      (FieldPath = 'windows.manifest.utf8') then
   begin

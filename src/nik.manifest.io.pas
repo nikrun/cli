@@ -526,6 +526,8 @@ begin
       ReadDependencyField(ValNode, 'sha256', DepCtx, AManifestPath, Fields.Sha256);
       ReadOptStrList(ValNode, 'unitPaths', DepCtx, AManifestPath, DummyHas, Spec.UnitPaths);
       ReadOptStrList(ValNode, 'includePaths', DepCtx, AManifestPath, DummyHas, Spec.IncludePaths);
+      ReadOptBool(ValNode, 'includePathsFromUnitPaths', DepCtx, AManifestPath,
+        Spec.HasIncludePathsFromUnitPaths, Spec.IncludePathsFromUnitPaths);
       ParseMappedDependencySpec(Fields, Entry.Key, DepCtx, Entry.KeyLine, AManifestPath, Spec);
     end
     else

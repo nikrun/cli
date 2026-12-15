@@ -25,6 +25,8 @@ type
     Sha256: string;
     UnitPaths: TStringArray;
     IncludePaths: TStringArray;
+    HasIncludePathsFromUnitPaths: Boolean;
+    IncludePathsFromUnitPaths: Boolean;
     DefinedLine: Integer;
   end;
   TDependencySpecArray = array of TDependencySpec;

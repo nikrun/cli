@@ -32,6 +32,7 @@ type
     procedure TestEquivalentTagsOnTwoCommitsWarn;
     procedure TestChangedCacheFailsLockedAndOfflineRuns;
     procedure TestConsumerUnitPathsKeepTheLinkPathsOfThePackage;
+    procedure TestConsumerIncludePathsFromUnitPaths;
     procedure TestFetchedPackageStaysInsideItsTree;
   end;
 
@@ -485,6 +486,101 @@ begin
   AssertTrue('the library paths of the package stay', HasPath(Res.LibraryPaths, JoinPath(LibDir, 'lib')));
   AssertTrue('the object paths of the package stay', HasPath(Res.ObjectPaths, JoinPath(LibDir, 'obj')));
   AssertTrue('the resource paths of the package stay', HasPath(Res.ObjectPaths, JoinPath(LibDir, 'res')));
+end;
+
+procedure TPkgResolveTests.TestConsumerIncludePathsFromUnitPaths;
+var
+  LibDir, LibSlashes: string;
+
+  function ResolveDeps(const DepLines: string): TPackageResolutionResult;
+  var
+    ConsumerDir: string;
+    Parsed: TParsedManifest;
+    Opts: TPackageResolveOptions;
+    HostTarget: TPlatform;
+  begin
+    ConsumerDir := NewProjectDir('consumer-inc-from-units',
+      'package:' + LineEnding +
+      '  name: consumer-inc-from-units' + LineEnding +
+      '  dependencies:' + LineEnding +
+      '    legacy:' + LineEnding +
+      '      path: ' + LibSlashes + LineEnding +
+      DepLines);
+    Parsed := LoadManifestFile(JoinPath(ConsumerDir, 'nik.yaml'));
+    Opts := Default(TPackageResolveOptions);
+    Opts.AllowLockWrite := True;
+    HostTarget := TPlatform.Create(caX86_64, ParseOs(HostOs));
+    Result := ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, '', HostTarget, False, False),
+      HostTarget, Opts);
+  end;
+
+  procedure AssertSamePath(const Msg, Expected, Actual: string);
+  begin
+    AssertTrue(Msg + ': expected ' + Expected + ', got ' + Actual,
+      SameFileName(ExcludeTrailingPathDelimiter(Expected), ExcludeTrailingPathDelimiter(Actual)));
+  end;
+
+var
+  Res: TPackageResolutionResult;
+begin
+  // Legacy package directory without nik.yaml
+  LibDir := JoinPath(JoinPath(GFixtureDir, 'projects'), 'legacy-no-manifest');
+  EnsureDirExists(JoinPath(JoinPath(LibDir, 'src'), 'core'));
+  EnsureDirExists(JoinPath(JoinPath(LibDir, 'src'), 'net'));
+  EnsureDirExists(JoinPath(LibDir, 'inc'));
+  LibSlashes := NormalizeForwardSlashes(LibDir);
+
+  // 1. Default (true): unitPaths come first in IncludePaths, then explicit includePaths, deduplicated
+  Res := ResolveDeps(
+    '      unitPaths: [src/core, src/net]' + LineEnding +
+    '      includePaths: [inc, src/core]' + LineEnding);
+  AssertEquals('default unitPaths count', 2, Length(Res.UnitPaths));
+  AssertSamePath('unit[0]', JoinPath(JoinPath(LibDir, 'src'), 'core'), Res.UnitPaths[0]);
+  AssertSamePath('unit[1]', JoinPath(JoinPath(LibDir, 'src'), 'net'), Res.UnitPaths[1]);
+  AssertEquals('default includePaths deduplicated count', 3, Length(Res.IncludePaths));
+  AssertSamePath('inc[0] from unitPaths[0]', JoinPath(JoinPath(LibDir, 'src'), 'core'), Res.IncludePaths[0]);
+  AssertSamePath('inc[1] from unitPaths[1]', JoinPath(JoinPath(LibDir, 'src'), 'net'), Res.IncludePaths[1]);
+  AssertSamePath('inc[2] from includePaths', JoinPath(LibDir, 'inc'), Res.IncludePaths[2]);
+
+  // 2. Explicit includePathsFromUnitPaths: true with unitPaths only
+  Res := ResolveDeps(
+    '      unitPaths: [src/core]' + LineEnding +
+    '      includePathsFromUnitPaths: true' + LineEnding);
+  AssertEquals(1, Length(Res.UnitPaths));
+  AssertEquals(1, Length(Res.IncludePaths));
+  AssertSamePath('explicit true copies unitPaths to includePaths',
+    JoinPath(JoinPath(LibDir, 'src'), 'core'), Res.IncludePaths[0]);
+
+  // 3. Explicit includePathsFromUnitPaths: false keeps -Fu and -Fi strictly separate
+  Res := ResolveDeps(
+    '      unitPaths: [src/core, src/net]' + LineEnding +
+    '      includePaths: [inc]' + LineEnding +
+    '      includePathsFromUnitPaths: false' + LineEnding);
+  AssertEquals('false unitPaths count', 2, Length(Res.UnitPaths));
+  AssertEquals('false includePaths count', 1, Length(Res.IncludePaths));
+  AssertSamePath('false keeps only explicit includePaths', JoinPath(LibDir, 'inc'), Res.IncludePaths[0]);
+
+  // 4. Explicit includePathsFromUnitPaths: false without unitPaths/includePaths (Node.Dir fallback)
+  Res := ResolveDeps('      includePathsFromUnitPaths: false' + LineEnding);
+  AssertEquals('fallback unitPaths count', 1, Length(Res.UnitPaths));
+  AssertSamePath('fallback unitPaths has Node.Dir', LibDir, Res.UnitPaths[0]);
+  AssertEquals('fallback includePaths stays empty when false', 0, Length(Res.IncludePaths));
+
+  // 5. Non-boolean value is rejected by the manifest reader
+  try
+    ParseManifestText(
+      'package:' + LineEnding +
+      '  name: bad-dep-bool' + LineEnding +
+      '  dependencies:' + LineEnding +
+      '    legacy:' + LineEnding +
+      '      path: ./legacy' + LineEnding +
+      '      includePathsFromUnitPaths: maybe' + LineEnding,
+      'nik.yaml', '.');
+    Fail('Expected ENikError for non-boolean dependencies.legacy.includePathsFromUnitPaths');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('includePathsFromUnitPaths', E.Message) > 0);
+  end;
 end;
 
 procedure TPkgResolveTests.TestFetchedPackageStaysInsideItsTree;

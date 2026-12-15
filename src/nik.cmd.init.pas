@@ -343,6 +343,7 @@ begin
                       (ADeps[I].Sha256 <> '') or
                       (Length(ADeps[I].UnitPaths) > 0) or
                       (Length(ADeps[I].IncludePaths) > 0) or
+                      ADeps[I].HasIncludePathsFromUnitPaths or
                       ((ADeps[I].Path <> '') and (ADeps[I].Url <> ''));
 
     CompactVal := '';
@@ -374,6 +375,8 @@ begin
         ALines.Add(SubIndent + 'unitPaths: ' + FormatYamlInlineList(ADeps[I].UnitPaths));
       if Length(ADeps[I].IncludePaths) > 0 then
         ALines.Add(SubIndent + 'includePaths: ' + FormatYamlInlineList(ADeps[I].IncludePaths));
+      if ADeps[I].HasIncludePathsFromUnitPaths then
+        ALines.Add(SubIndent + 'includePathsFromUnitPaths: ' + FormatYamlBool(ADeps[I].IncludePathsFromUnitPaths));
     end;
   end;
 end;

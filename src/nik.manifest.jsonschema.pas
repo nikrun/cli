@@ -473,6 +473,11 @@ begin
     end
     else if (KeyName = 'unitPaths') or (KeyName = 'includePaths') then
       PropObj := NewStringListSchema(False)
+    else if KeyName = 'includePathsFromUnitPaths' then
+    begin
+      PropObj := TJSONObject.Create;
+      PropObj.Add('type', 'boolean');
+    end
     else
       raise ENikError.CreateFmt('Unhandled dependency key "%s" in JSON schema generator.', [KeyName]);
 
