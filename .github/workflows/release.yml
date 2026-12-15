@@ -147,17 +147,8 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          submodules: recursive
           token: ${{ secrets.NIKRUN_PAT || github.token }}
-
-      # Only build-lib is needed here (ManifestOnly + bump-version); skip vendor/lazarus and brand.
-      - name: Initialize build-lib Submodule
-        shell: bash
-        env:
-          INPUT_TOKEN: ${{ secrets.NIKRUN_PAT || github.token }}
-        run: |
-          set -euo pipefail
-          git -c "url.https://${INPUT_TOKEN}@github.com/nikrun/.insteadOf=https://github.com/nikrun/" \
-            submodule update --init --depth 1 -- build-lib
 
       - name: Download All Platform Artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

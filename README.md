@@ -190,9 +190,8 @@ cli/
 │   ├── nik.protocol.rpc.lsp/ # Language Server Protocol types & server base
 │   ├── nik.protocol.rpc.dap/ # Debug Adapter Protocol types & server base
 │   ├── runner/         # Reporter unit linked into every `nik test` runner
-│   └── shims/          # Headless stubs for Lazarus units that CodeTools pulls in
-├── vendor/lazarus/     # Lazarus CodeTools & LazUtils (shallow Git submodule)
-├── nik.yaml, nik.lock  # Manifest & lock file of the nik CLI itself
+│   └── shims/          # Headless stubs for Lazarus units pulled in by CodeTools & fpdebug
+├── nik.yaml, nik.lock  # Manifest & lock file of the nik CLI itself (pins Pascaline & Lazarus)
 ├── version.txt         # The version of nik
 ├── build.ps1           # Build, test & package pipeline
 └── test.ps1            # End-to-end test suite
@@ -205,7 +204,7 @@ cli/
 ```powershell
 # 1. Initialize submodules (first-time setup). A released `nik` must be installed (https://nikrun.dev);
 #    it installs the Free Pascal SDK pinned in nik.yaml into ~/.nikrun on demand.
-git submodule update --init --recursive --depth 1
+git submodule update --init --recursive
 
 # 2. Full build, test & package pipeline (outputs ZIP, release-notes.md & manifest.json to .out/)
 .\build.ps1

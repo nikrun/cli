@@ -50,7 +50,7 @@ runs:
       shell: pwsh
       run: |
         Set-Location "${{ inputs.working-directory }}"
-        git submodule update --init --recursive --depth 1
+        git submodule update --init --recursive
 
     - name: Resolve Version
       id: context

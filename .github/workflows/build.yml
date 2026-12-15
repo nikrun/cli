@@ -82,7 +82,7 @@ jobs:
       - name: Initialize Submodules
         shell: pwsh
         run: |
-          git submodule update --init --recursive --depth 1
+          git submodule update --init --recursive
 
       - name: Install Bootstrap nik
         id: setup-nik

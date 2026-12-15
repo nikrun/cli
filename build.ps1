@@ -107,7 +107,6 @@ $BuiltExe = ""
 
 if (-not $ManifestOnly) {
     $BrandIcoPath      = [System.IO.Path]::Combine($RootDir, 'brand', 'ico', 'nikrun.ico')
-    $CodeToolsDir      = [System.IO.Path]::Combine($RootDir, 'vendor', 'lazarus', 'components', 'codetools')
     $BinOutDir         = [System.IO.Path]::Combine($RootDir, '.nik', 'bin')
 
     foreach ($protoName in @('nik.protocol.rpc', 'nik.protocol.rpc.mcp', 'nik.protocol.rpc.lsp', 'nik.protocol.rpc.dap')) {
@@ -115,9 +114,6 @@ if (-not $ManifestOnly) {
         if (-not (Test-Path $protoDir)) {
             throw "Protocol source directory not found at: $protoDir"
         }
-    }
-    if (-not (Test-Path ([System.IO.Path]::Combine($CodeToolsDir, 'codetoolmanager.pas')))) {
-        throw "Lazarus CodeTools submodule not found at: $CodeToolsDir (run 'git submodule update --init --depth 1')."
     }
 
     $IsWinHost = if (Get-Variable -Name IsWindows -ErrorAction SilentlyContinue) {
@@ -128,7 +124,7 @@ if (-not $ManifestOnly) {
 
     # windows.icon in nik.yaml embeds brand/ico/nikrun.ico into Windows builds.
     if (($IsWinHost -or (@($NormalizedCrossTargets | Where-Object { $_ -like '*-win64' }).Count -gt 0)) -and -not (Test-Path $BrandIcoPath)) {
-        throw "Nikrun brand icon not found at: $BrandIcoPath (run 'git submodule update --init --depth 1')."
+        throw "Nikrun brand icon not found at: $BrandIcoPath (run 'git submodule update --init --recursive')."
     }
 
     $HomeDir = if ($IsWinHost -and $env:USERPROFILE) {
