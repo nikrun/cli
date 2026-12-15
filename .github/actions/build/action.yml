@@ -1,5 +1,5 @@
 name: Build and Test Nikrun CLI
-description: Encapsulates bootstrap nik setup, native Free Pascal compilation via nik build, testing, and ZIP packaging for the nik CLI
+description: Encapsulates bootstrap nik setup, native Free Pascal compilation via nik build, optional cross-compilation, testing, and ZIP packaging for the nik CLI
 
 inputs:
   clean-version:
@@ -22,6 +22,10 @@ inputs:
     description: 'Compile the CLI a second time with the nik that was just built (stage 2) and test and package that binary; used for releases'
     required: false
     default: 'false'
+  cross-targets:
+    description: 'Optional comma-separated cross-compilation target triplets built with the newly compiled nik (e.g., x86_64-darwin)'
+    required: false
+    default: ''
   working-directory:
     description: 'Working directory path'
     required: false
@@ -89,15 +93,35 @@ runs:
         VERSION_TAG: ${{ steps.context.outputs.version_tag }}
         INPUT_RUN_TESTS: ${{ inputs.run-tests }}
         INPUT_TWO_STAGE: ${{ inputs.two-stage }}
+        INPUT_CROSS_TARGETS: ${{ inputs.cross-targets }}
       run: |
         Set-Location "${{ inputs.working-directory }}"
         $runTests = ("$env:INPUT_RUN_TESTS".Trim().ToLowerInvariant() -ne 'false')
         $twoStage = ("$env:INPUT_TWO_STAGE".Trim().ToLowerInvariant() -eq 'true')
-        ./build.ps1 -OutDir artifacts -Version $env:VERSION_TAG -Profile release -Clean -RunTests:$runTests -TwoStage:$twoStage -FetchRealSdk | Out-Null
+        $crossTargets = @("$env:INPUT_CROSS_TARGETS".Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+        $buildParams = @{
+          OutDir       = 'artifacts'
+          Version      = $env:VERSION_TAG
+          Profile      = 'release'
+          Clean        = $true
+          RunTests     = $runTests
+          TwoStage     = $twoStage
+          FetchRealSdk = $true
+        }
+        if ($crossTargets.Count -gt 0) {
+          $buildParams['CrossTargets'] = $crossTargets
+        }
+        ./build.ps1 @buildParams | Out-Null
 
-        $zip = Get-ChildItem -Path 'artifacts' -Filter "nikrun-cli-$($env:VERSION_TAG)-*.zip" | Select-Object -First 1
+        $zip = Get-ChildItem -Path 'artifacts' -Filter "nikrun-cli-$($env:VERSION_TAG)-*.zip" | Sort-Object Name | Select-Object -First 1
         if (-not $zip) {
           throw "Expected CLI ZIP archive was not produced in artifacts/"
+        }
+        foreach ($ct in $crossTargets) {
+          $expectedCrossZip = Join-Path 'artifacts' "nikrun-cli-$($env:VERSION_TAG)-$ct.zip"
+          if (-not (Test-Path $expectedCrossZip -PathType Leaf)) {
+            throw "Expected cross-compiled CLI ZIP archive was not produced: $expectedCrossZip"
+          }
         }
         $triplet = $zip.BaseName -replace ("^nikrun-cli-" + [regex]::Escape($env:VERSION_TAG) + "-"), ''
         [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "triplet=$triplet`n", [System.Text.UTF8Encoding]::new($false))

@@ -5055,9 +5055,11 @@ end.
 
     # CI builds with the checked-in nik.lock, runs nik test --locked, and checks the oldest supported compiler
     # (AGENTS.md: Free Pascal 3.2.2 and 3.3.1).
+    $crossTargetsParam = @($buildPs1Ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'CrossTargets' })[0]
+    Assert-True ($null -ne $crossTargetsParam) 'build.ps1 accepts -CrossTargets for cross-compiling additional CLI binaries'
     $stageFn = $buildPs1Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-NikBuildStage' }, $true)
     $stageStrings = @(if ($null -ne $stageFn) { $stageFn.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value } })
-    Assert-True ($stageStrings -contains 'build' -and $stageStrings -contains '--locked') 'build.ps1 compiles the CLI with nik build --locked'
+    Assert-True ($stageStrings -contains 'build' -and $stageStrings -contains '--locked' -and $stageStrings -contains '--target') 'build.ps1 compiles the CLI with nik build --locked and supports --target'
     $unitTestCmd = @($buildPs1Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and (@($n.CommandElements | ForEach-Object { $_.Extent.Text }) -contains 'test') }, $true))
     Assert-True ($unitTestCmd.Count -eq 1 -and (@($unitTestCmd[0].CommandElements | ForEach-Object { $_.Extent.Text }) -contains '--locked')) 'build.ps1 runs nik test --locked'
     $buildPs1Text = Get-Content -Path (Join-Path $CliRoot 'build.ps1') -Raw
@@ -5100,6 +5102,8 @@ end.
     Assert-True ($buildYmlText -match "(?m)^\s+two-stage:\s*'false'\s*$") 'CI builds in single stage for fast feedback'
     Assert-True ($releaseYmlText -match "(?m)^\s+two-stage:\s*'true'\s*$") 'Release workflow builds in two stages'
     Assert-True ($releaseYmlText -notmatch '(?m)^\s+submodules:\s*recursive\s*$' -and $releaseYmlText -match 'submodule update --init --depth 1 -- build-lib') 'Release publish job checks out only the build-lib submodule shallowly'
+    Assert-True ($buildYmlText -notmatch 'macos-15-intel' -and $releaseYmlText -notmatch 'macos-15-intel') 'Workflows no longer depend on the slow macos-15-intel runner'
+    Assert-True ($buildYmlText -match '(?m)^\s+cross_targets:\s*x86_64-darwin\s*$' -and $releaseYmlText -match '(?m)^\s+cross_targets:\s*x86_64-darwin\s*$') 'Workflows cross-compile x86_64-darwin on macos-latest'
     Assert-True ($buildYmlText -match '(?m)--profile fpc322\b') 'CI builds and tests the CLI with the fpc322 profile'
 
     $compatHome = Join-Path $WorkDir 'compat-profile-home'

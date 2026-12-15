@@ -92,7 +92,7 @@ jobs:
           fi
 
   build:
-    name: Build & Test CLI (${{ matrix.target_cpu }}-${{ matrix.target_os }})
+    name: Build & Test CLI (${{ matrix.target_cpu }}-${{ matrix.target_os }}${{ matrix.cross_targets != '' && format(' + {0}', matrix.cross_targets) || '' }})
     needs: check-activity
     if: github.ref == 'refs/heads/main' && needs.check-activity.outputs.should_run == 'true'
     runs-on: ${{ matrix.runner }}
@@ -113,11 +113,9 @@ jobs:
             target_cpu: aarch64
             runner: ubuntu-24.04-arm
           - target_os: darwin
-            target_cpu: x86_64
-            runner: macos-15-intel
-          - target_os: darwin
             target_cpu: aarch64
             runner: macos-latest
+            cross_targets: x86_64-darwin
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -129,6 +127,7 @@ jobs:
           version-tag: ${{ needs.check-activity.outputs.version_tag }}
           channel: ${{ needs.check-activity.outputs.channel }}
           two-stage: 'true'
+          cross-targets: ${{ matrix.cross_targets || '' }}
           github-token: ${{ secrets.NIKRUN_PAT || github.token }}
 
   release:

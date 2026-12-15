@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build:
-    name: Build & Test CLI (${{ matrix.target_cpu }}-${{ matrix.target_os }})
+    name: Build & Test CLI (${{ matrix.target_cpu }}-${{ matrix.target_os }}${{ matrix.cross_targets != '' && format(' + {0}', matrix.cross_targets) || '' }})
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -35,11 +35,9 @@ jobs:
             target_cpu: aarch64
             runner: ubuntu-24.04-arm
           - target_os: darwin
-            target_cpu: x86_64
-            runner: macos-15-intel
-          - target_os: darwin
             target_cpu: aarch64
             runner: macos-latest
+            cross_targets: x86_64-darwin
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,6 +47,7 @@ jobs:
         uses: ./.github/actions/build
         with:
           two-stage: 'false'
+          cross-targets: ${{ matrix.cross_targets || '' }}
           github-token: ${{ secrets.NIKRUN_PAT || github.token }}
 
   # The CLI must compile with Free Pascal 3.2.2 and 3.3.1 (AGENTS.md). nik.yaml uses 3.3.1, the profile
