@@ -55,6 +55,9 @@ function SelectBuildCompilerEntry(const Index: TSdkIndex; const Version, TargetO
 function InstallCompiler(const Spec, TargetOs, TargetCpuArch, IndexUrl: string;
   ExplicitArch: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
 
+function InstallCompilerFromIndex(const Index: TSdkIndex; const Version, TargetOs, TargetCpuArch: string;
+  ExplicitArch: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
+
 function InstallCompilerForBuild(const Version, TargetOs, TargetCpuArch: string; ExplicitArch: Boolean;
   const Pins: TSdkPinArray; Quiet: Boolean): TInstalledCompiler;
 
@@ -495,13 +498,30 @@ begin
        ShortCommitOrUnknown(Newest.GitCommit), Pin.FpcVersion]);
 end;
 
+function InstallCompilerFromIndex(const Index: TSdkIndex; const Version, TargetOs, TargetCpuArch: string;
+  ExplicitArch: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
+var
+  Entry: TRemoteCompilerEntry;
+  UsedFallback: Boolean;
+begin
+  if not IsExactFpcVersion(Version) then
+    raise ENikError.CreateFmt(
+      'Invalid Free Pascal version ''%s'' (expected exact version such as ''3.2.2'' or ''3.3.1'', or path to a local component).',
+      [Trim(Version)]);
+
+  Entry := ResolveRemoteCompilerSpec(Index, Version, TargetOs, TargetCpuArch, ExplicitArch, UsedFallback);
+
+  if UsedFallback and (not Options.Quiet) then
+    LogInfo('Note: Using x86_64-win64 Compiler on Windows ARM64 (runs seamlessly under emulation).');
+
+  Result := InstallRemoteCompilerEntry(Entry, Options);
+end;
+
 function InstallCompiler(const Spec, TargetOs, TargetCpuArch, IndexUrl: string;
   ExplicitArch: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
 var
   LocalPath: string;
   Index: TSdkIndex;
-  Entry: TRemoteCompilerEntry;
-  UsedFallback: Boolean;
 begin
   if Trim(Spec) = '' then
     raise ENikError.Create('Missing Free Pascal version or local component path. Example: ''nik sdk install 3.2.2''.');
@@ -534,12 +554,7 @@ begin
   if not Options.Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := TSdkRemoteIndex.Fetch(IndexUrl);
-  Entry := ResolveRemoteCompilerSpec(Index, Spec, TargetOs, TargetCpuArch, ExplicitArch, UsedFallback);
-
-  if UsedFallback and (not Options.Quiet) then
-    LogInfo('Note: Using x86_64-win64 Compiler on Windows ARM64 (runs seamlessly under emulation).');
-
-  Result := InstallRemoteCompilerEntry(Entry, Options);
+  Result := InstallCompilerFromIndex(Index, Spec, TargetOs, TargetCpuArch, ExplicitArch, Options);
 end;
 
 function InstallCompilerForBuild(const Version, TargetOs, TargetCpuArch: string; ExplicitArch: Boolean;

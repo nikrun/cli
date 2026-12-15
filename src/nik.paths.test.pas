@@ -299,6 +299,7 @@ begin
   AssertEquals(JoinPath(JoinPath(ExpandFileName(Home), 'sdk'), 'targetunits'), GetNikrunTargetUnitsDir);
   AssertEquals(JoinPath(JoinPath(ExpandFileName(Home), 'sdk'), 'crosstools'), GetNikrunCrossToolsDir);
   AssertEquals(JoinPath(JoinPath(ExpandFileName(Home), 'sdk'), 'sysroots'), GetNikrunSysrootsDir);
+  AssertEquals(JoinPath(JoinPath(ExpandFileName(Home), 'sdk'), 'docs'), GetNikrunDocsDir);
   AssertEquals(JoinPath(ExpandFileName(Home), 'cache'), GetNikrunCacheDir);
   AssertEquals(JoinPath(JoinPath(ExpandFileName(Home), 'cache'), 'pkg'), GetNikrunPkgCacheDir);
   AssertTrue('the SDK index cache lives below the nikrun home',

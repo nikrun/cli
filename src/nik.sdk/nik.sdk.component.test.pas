@@ -119,16 +119,19 @@ begin
   AssertEquals('targetunits', SdkComponentKindName(sckTargetUnits));
   AssertEquals('crosstools', SdkComponentKindName(sckCrossTools));
   AssertEquals('sysroot', SdkComponentKindName(sckSysroot));
+  AssertEquals('docs', SdkComponentKindName(sckDocs));
 
   AssertEquals('Compiler', SdkComponentKindLabel(sckCompiler));
   AssertEquals('Target Units', SdkComponentKindLabel(sckTargetUnits));
   AssertEquals('Cross-Tools', SdkComponentKindLabel(sckCrossTools));
   AssertEquals('Sysroot', SdkComponentKindLabel(sckSysroot));
+  AssertEquals('Documentation', SdkComponentKindLabel(sckDocs));
 
   AssertEquals(JoinPath(JoinPath(HomeDir, 'sdk'), 'compilers'), SdkComponentRootDir(sckCompiler));
   AssertEquals(JoinPath(JoinPath(HomeDir, 'sdk'), 'targetunits'), SdkComponentRootDir(sckTargetUnits));
   AssertEquals(JoinPath(JoinPath(HomeDir, 'sdk'), 'crosstools'), SdkComponentRootDir(sckCrossTools));
   AssertEquals(JoinPath(JoinPath(HomeDir, 'sdk'), 'sysroots'), SdkComponentRootDir(sckSysroot));
+  AssertEquals(JoinPath(JoinPath(HomeDir, 'sdk'), 'docs'), SdkComponentRootDir(sckDocs));
 
   AssertTrue(TryParseSdkComponentKind('compiler', Parsed));
   AssertTrue(Parsed = sckCompiler);
@@ -138,6 +141,8 @@ begin
   AssertTrue(Parsed = sckCrossTools);
   AssertTrue(TryParseSdkComponentKind('sysroot', Parsed));
   AssertTrue(Parsed = sckSysroot);
+  AssertTrue(TryParseSdkComponentKind('docs', Parsed));
+  AssertTrue(Parsed = sckDocs);
   AssertFalse(TryParseSdkComponentKind('targetpack', Parsed));
   AssertFalse(TryParseSdkComponentKind('', Parsed));
 end;
@@ -215,6 +220,12 @@ begin
   WrappedZip := JoinPath(FDir, 'wrapped.zip');
   ZipSingleEntry(WrappedZip, ComponentManifestPath(CompDir), 'tools-1/component.json');
   AssertTrue(DetectZipComponentKind(WrappedZip) = sckCrossTools);
+
+  WriteFileTextUtf8(ComponentManifestPath(CompDir),
+    '{"schemaVersion":1,"kind":"docs","id":"nikrun-fpc-docs-3.3.1-c4a4e0b0"}');
+  AssertTrue(DetectDirectoryComponentKind(CompDir) = sckDocs);
+  ZipSingleEntry(FlatZip, ComponentManifestPath(CompDir), 'component.json');
+  AssertTrue(DetectZipComponentKind(FlatZip) = sckDocs);
 
   DummyTxt := JoinPath(FDir, 'readme.txt');
   WriteFileTextUtf8(DummyTxt, 'no manifest here');

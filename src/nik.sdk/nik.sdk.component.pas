@@ -19,7 +19,8 @@ type
     sckCompiler,
     sckTargetUnits,
     sckCrossTools,
-    sckSysroot
+    sckSysroot,
+    sckDocs
   );
 
   TSdkInstallOptions = record
@@ -125,14 +126,15 @@ const
     (Name: 'compiler';    ProseLabel: 'Compiler'),
     (Name: 'targetunits'; ProseLabel: 'Target Units'),
     (Name: 'crosstools';  ProseLabel: 'Cross-Tools'),
-    (Name: 'sysroot';     ProseLabel: 'Sysroot')
+    (Name: 'sysroot';     ProseLabel: 'Sysroot'),
+    (Name: 'docs';        ProseLabel: 'Documentation')
   );
 
 {$push}{$warn 6018 off}
 function SdkComponentKindName(Kind: TSdkComponentKind): string;
 begin
   case Kind of
-    sckCompiler, sckTargetUnits, sckCrossTools, sckSysroot:
+    sckCompiler, sckTargetUnits, sckCrossTools, sckSysroot, sckDocs:
       Result := COMPONENT_INFO[Kind].Name;
   else
     raise ENikError.CreateFmt('Unsupported TSdkComponentKind ordinal: %d', [Ord(Kind)]);
@@ -144,7 +146,7 @@ end;
 function SdkComponentKindLabel(Kind: TSdkComponentKind): string;
 begin
   case Kind of
-    sckCompiler, sckTargetUnits, sckCrossTools, sckSysroot:
+    sckCompiler, sckTargetUnits, sckCrossTools, sckSysroot, sckDocs:
       Result := COMPONENT_INFO[Kind].ProseLabel;
   else
     raise ENikError.CreateFmt('Unsupported TSdkComponentKind ordinal: %d', [Ord(Kind)]);
@@ -160,6 +162,7 @@ begin
     sckTargetUnits: Result := GetNikrunTargetUnitsDir;
     sckCrossTools:  Result := GetNikrunCrossToolsDir;
     sckSysroot:     Result := GetNikrunSysrootsDir;
+    sckDocs:        Result := GetNikrunDocsDir;
   else
     raise ENikError.CreateFmt('Unsupported TSdkComponentKind ordinal: %d', [Ord(Kind)]);
   end;

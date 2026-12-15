@@ -49,6 +49,22 @@ type
   end;
   TCompilerUpdateItemArray = array of TCompilerUpdateItem;
 
+  TDocsUpdateItem = record
+    Channel: TSdkChannel;
+    FpcVersion: string;
+    FpcRef: string;
+    DocsRef: string;
+    Action: TCompilerUpdateAction;
+    PreviousId: string;
+    PreviousCommit: string;
+    CurrentId: string;
+    CurrentCommit: string;
+    InstallPath: string;
+    RemovedPaths: TStringArray;
+    function ActionName: string;
+  end;
+  TDocsUpdateItemArray = array of TDocsUpdateItem;
+
 { The pin of Pins for FpcVersion and Target. }
 function FindSdkPin(const Pins: TSdkPinArray; const FpcVersion: string; Target: TPlatform; out Pin: TSdkPin): Boolean;
 
@@ -120,6 +136,22 @@ begin
       Result := 'up_to_date';
   else
     raise ENikError.Create('Unexpected compiler update action.');
+  end;
+end;
+{$pop}
+
+{ TDocsUpdateItem }
+
+{$push}{$warn 6018 off}
+function TDocsUpdateItem.ActionName: string;
+begin
+  case Action of
+    cuaUpdated:
+      Result := 'updated';
+    cuaUpToDate:
+      Result := 'up_to_date';
+  else
+    raise ENikError.Create('Unexpected docs update action.');
   end;
 end;
 {$pop}

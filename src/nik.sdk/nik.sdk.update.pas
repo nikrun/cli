@@ -8,6 +8,15 @@ interface
 uses
   nik.sdk, nik.sdk.component;
 
+type
+  TSdkUpdateResult = record
+    Compilers: TCompilerUpdateItemArray;
+    Docs: TDocsUpdateItemArray;
+  end;
+
+function UpdateSdk(const Version, TargetOs, TargetCpuArch, IndexUrl: string;
+  const Options: TSdkInstallOptions): TSdkUpdateResult;
+
 function UpdateCompilers(const Version, TargetOs, TargetCpuArch, IndexUrl: string;
   const Options: TSdkInstallOptions): TCompilerUpdateItemArray;
 
@@ -17,7 +26,7 @@ uses
   SysUtils, nik.types, nik.platform, nik.fs, nik.log,
   nik.sdk.remote.index, nik.sdk.remote, nik.sdk.store,
   nik.sdk.component.compiler, nik.sdk.component.compiler.config,
-  nik.sdk.resolve;
+  nik.sdk.component.docs, nik.sdk.resolve, nik.sdk.resolve.docs;
 
 type
   TInstalledCompilerGroup = record
@@ -27,24 +36,50 @@ type
   end;
   TInstalledCompilerGroupArray = array of TInstalledCompilerGroup;
 
-function UpdateCompilers(const Version, TargetOs, TargetCpuArch, IndexUrl: string;
-  const Options: TSdkInstallOptions): TCompilerUpdateItemArray;
+  TInstalledDocsGroup = record
+    FpcVersion: string;
+    Snapshots: TInstalledDocsArray;
+  end;
+  TInstalledDocsGroupArray = array of TInstalledDocsGroup;
+
+function UpdateSdk(const Version, TargetOs, TargetCpuArch, IndexUrl: string;
+  const Options: TSdkInstallOptions): TSdkUpdateResult;
 var
   TrimmedVer, OsFilter, ArchFilter, TargetSpec, CfgPath, NormKeep, NormSnap: string;
   Installed: TInstalledCompilerArray;
+  InstalledDocsList: TInstalledDocsArray;
   Groups: TInstalledCompilerGroupArray;
-  I, J, GroupIdx, SnapCount, ExactIdx, ResCount, RemCount: Integer;
+  DocsGroups: TInstalledDocsGroupArray;
+  I, J, GroupIdx, SnapCount, ExactIdx, ResCount, RemCount, DocsResCount: Integer;
   Index: TSdkIndex;
   Entry: TRemoteCompilerEntry;
-  Store: TSdkComponentStore;
+  DocsEntry: TRemoteDocsEntry;
+  Store, DocsStore: TSdkComponentStore;
   Existing: TSdkComponent;
   CurrentCompiler, PrevSnap: TInstalledCompiler;
+  CurrentDocs, PrevDocsSnap: TInstalledDocs;
   RemovedPaths: TStringArray;
   Item: TCompilerUpdateItem;
+  DocsItem: TDocsUpdateItem;
   ForceOpts: TSdkInstallOptions;
+
+  function FindOrAddDocsGroup(const FpcVer: string): Integer;
+  var
+    K: Integer;
+  begin
+    for K := 0 to High(DocsGroups) do
+      if SameText(DocsGroups[K].FpcVersion, FpcVer) then
+        Exit(K);
+    Result := Length(DocsGroups);
+    SetLength(DocsGroups, Result + 1);
+    DocsGroups[Result].FpcVersion := FpcVer;
+    DocsGroups[Result].Snapshots := nil;
+  end;
+
 begin
-  Result := nil;
+  Result := Default(TSdkUpdateResult);
   Groups := nil;
+  DocsGroups := nil;
   TrimmedVer := Trim(Version);
   OsFilter := LowerCase(Trim(TargetOs));
   ArchFilter := LowerCase(Trim(TargetCpuArch));
@@ -85,9 +120,34 @@ begin
     SnapCount := Length(Groups[GroupIdx].Snapshots);
     SetLength(Groups[GroupIdx].Snapshots, SnapCount + 1);
     Groups[GroupIdx].Snapshots[SnapCount] := Installed[I];
+    FindOrAddDocsGroup(Installed[I].Manifest.FpcVersion);
   end;
 
-  if Length(Groups) = 0 then
+  InstalledDocsList := ListInstalledDocs;
+  for I := 0 to High(InstalledDocsList) do
+  begin
+    if (TrimmedVer <> '') and (not SameText(InstalledDocsList[I].Manifest.FpcVersion, TrimmedVer)) then
+      Continue;
+    if (OsFilter = '') and (ArchFilter = '') then
+      GroupIdx := FindOrAddDocsGroup(InstalledDocsList[I].Manifest.FpcVersion)
+    else
+    begin
+      GroupIdx := -1;
+      for J := 0 to High(DocsGroups) do
+        if SameText(DocsGroups[J].FpcVersion, InstalledDocsList[I].Manifest.FpcVersion) then
+        begin
+          GroupIdx := J;
+          Break;
+        end;
+      if GroupIdx < 0 then
+        Continue;
+    end;
+    SnapCount := Length(DocsGroups[GroupIdx].Snapshots);
+    SetLength(DocsGroups[GroupIdx].Snapshots, SnapCount + 1);
+    DocsGroups[GroupIdx].Snapshots[SnapCount] := InstalledDocsList[I];
+  end;
+
+  if (Length(Groups) = 0) and (Length(DocsGroups) = 0) then
   begin
     if TrimmedVer <> '' then
     begin
@@ -202,13 +262,115 @@ begin
              ShortCommitOrUnknown(CurrentCompiler.Manifest.GitCommit)]));
       end;
 
-      SetLength(Result, ResCount + 1);
-      Result[ResCount] := Item;
+      SetLength(Result.Compilers, ResCount + 1);
+      Result.Compilers[ResCount] := Item;
       Inc(ResCount);
     end;
   finally
     Store.Free;
   end;
+
+  DocsStore := TSdkComponentStore.Create(TSdkDocs);
+  try
+    DocsResCount := 0;
+    for I := 0 to High(DocsGroups) do
+    begin
+      if not Index.TryFindDocs(DocsGroups[I].FpcVersion, DocsEntry) then
+        Continue;
+
+      ExactIdx := -1;
+      for J := 0 to High(DocsGroups[I].Snapshots) do
+        if IsExactRemoteDocsMatch(DocsGroups[I].Snapshots[J].Manifest, DocsEntry) and
+           DocsStore.IsValidInstalledDir(DocsGroups[I].Snapshots[J].InstallPath, Existing) then
+        begin
+          Existing.Free;
+          ExactIdx := J;
+          Break;
+        end;
+
+      PrevDocsSnap := Default(TInstalledDocs);
+      if Length(DocsGroups[I].Snapshots) > 0 then
+      begin
+        PrevDocsSnap := DocsGroups[I].Snapshots[0];
+        if (ExactIdx = 0) and (Length(DocsGroups[I].Snapshots) > 1) then
+          PrevDocsSnap := DocsGroups[I].Snapshots[1];
+      end;
+
+      if ExactIdx >= 0 then
+      begin
+        CurrentDocs.InstallPath := DocsGroups[I].Snapshots[ExactIdx].InstallPath;
+        CurrentDocs.Manifest := TDocsManifest.LoadFrom(CurrentDocs.InstallPath);
+      end
+      else
+      begin
+        if not Options.Quiet then
+        begin
+          if Length(DocsGroups[I].Snapshots) = 0 then
+            LogPhaseStep(lpResolve, Format('Installing Documentation for FPC %s (%s)...',
+              [DocsGroups[I].FpcVersion, ShortCommitOrUnknown(DocsEntry.GitCommit)]))
+          else
+            LogPhaseStep(lpResolve, Format('Updating Documentation for FPC %s: %s -> %s...',
+              [DocsGroups[I].FpcVersion,
+               ShortCommitOrUnknown(PrevDocsSnap.Manifest.GitCommit),
+               ShortCommitOrUnknown(DocsEntry.GitCommit)]));
+        end;
+        CurrentDocs := InstallRemoteDocsEntry(DocsEntry, ForceOpts);
+      end;
+
+      NormKeep := ExcludeTrailingPathDelimiter(ExpandFileName(CurrentDocs.InstallPath));
+      RemovedPaths := nil;
+      RemCount := 0;
+      for J := 0 to High(DocsGroups[I].Snapshots) do
+      begin
+        NormSnap := ExcludeTrailingPathDelimiter(ExpandFileName(DocsGroups[I].Snapshots[J].InstallPath));
+        if (not SameText(NormSnap, NormKeep)) and DirectoryExists(DocsGroups[I].Snapshots[J].InstallPath) then
+        begin
+          if not Options.Quiet then
+            LogPhaseStep(lpCleanup, 'Removing superseded Documentation directory...');
+          DeleteDirectoryRecursive(DocsGroups[I].Snapshots[J].InstallPath);
+          SetLength(RemovedPaths, RemCount + 1);
+          RemovedPaths[RemCount] := DocsGroups[I].Snapshots[J].InstallPath;
+          Inc(RemCount);
+          if not Options.Quiet then
+            LogSuccess('Removed superseded Documentation directory: ' + DocsGroups[I].Snapshots[J].InstallPath);
+        end;
+      end;
+
+      DocsItem := Default(TDocsUpdateItem);
+      DocsItem.Channel := CurrentDocs.Manifest.Channel;
+      DocsItem.FpcVersion := DocsGroups[I].FpcVersion;
+      DocsItem.FpcRef := CurrentDocs.Manifest.FpcRef;
+      DocsItem.DocsRef := CurrentDocs.Manifest.GitRef;
+      DocsItem.PreviousId := PrevDocsSnap.Manifest.Id;
+      DocsItem.PreviousCommit := PrevDocsSnap.Manifest.GitCommit;
+      DocsItem.CurrentId := CurrentDocs.Manifest.Id;
+      DocsItem.CurrentCommit := CurrentDocs.Manifest.GitCommit;
+      DocsItem.InstallPath := CurrentDocs.InstallPath;
+      DocsItem.RemovedPaths := RemovedPaths;
+
+      if (ExactIdx < 0) or (RemCount > 0) then
+        DocsItem.Action := cuaUpdated
+      else
+      begin
+        DocsItem.Action := cuaUpToDate;
+        if not Options.Quiet then
+          LogSuccess(Format('Documentation for FPC %s is already up to date (%s).',
+            [DocsGroups[I].FpcVersion, ShortCommitOrUnknown(CurrentDocs.Manifest.GitCommit)]));
+      end;
+
+      SetLength(Result.Docs, DocsResCount + 1);
+      Result.Docs[DocsResCount] := DocsItem;
+      Inc(DocsResCount);
+    end;
+  finally
+    DocsStore.Free;
+  end;
+end;
+
+function UpdateCompilers(const Version, TargetOs, TargetCpuArch, IndexUrl: string;
+  const Options: TSdkInstallOptions): TCompilerUpdateItemArray;
+begin
+  Result := UpdateSdk(Version, TargetOs, TargetCpuArch, IndexUrl, Options).Compilers;
 end;
 
 end.

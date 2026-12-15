@@ -13,6 +13,7 @@ function GetNikrunCompilersDir: string;
 function GetNikrunTargetUnitsDir: string;
 function GetNikrunCrossToolsDir: string;
 function GetNikrunSysrootsDir: string;
+function GetNikrunDocsDir: string;
 function GetNikrunCacheDir: string;
 function GetNikrunPkgCacheDir: string;
 function GetNikrunSdkIndexCacheFile: string;
@@ -311,6 +312,11 @@ end;
 function GetNikrunSysrootsDir: string;
 begin
   Result := JoinPath(GetNikrunSdkDir, 'sysroots');
+end;
+
+function GetNikrunDocsDir: string;
+begin
+  Result := JoinPath(GetNikrunSdkDir, 'docs');
 end;
 
 function GetNikrunCacheDir: string;

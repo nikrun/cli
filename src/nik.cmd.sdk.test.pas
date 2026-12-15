@@ -122,6 +122,14 @@ begin
     finally
       Parsed.Free;
     end;
+    Parsed := ParseArgs(Root, ['sdk', 'install', '--docs', '3.3.1']);
+    try
+      AssertTrue('install --docs parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertTrue(Parsed.GetBool('docs'));
+      AssertEquals('3.3.1', Parsed.Args[0]);
+    finally
+      Parsed.Free;
+    end;
     Parsed := ParseArgs(Root, ['sdk', 'uninstall', '--tools', 'linux']);
     try
       AssertTrue('uninstall --tools parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
@@ -133,6 +141,14 @@ begin
     try
       AssertTrue('uninstall --sysroot parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
       AssertEquals('x86_64-linux', Parsed.GetString('sysroot'));
+    finally
+      Parsed.Free;
+    end;
+    Parsed := ParseArgs(Root, ['sdk', 'uninstall', '--docs', '3.3.1']);
+    try
+      AssertTrue('uninstall --docs parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
+      AssertTrue(Parsed.GetBool('docs'));
+      AssertEquals('3.3.1', Parsed.Args[0]);
     finally
       Parsed.Free;
     end;
@@ -327,6 +343,7 @@ begin
     AssertTrue('targetUnits list', Obj.Find('targetUnits') is TJSONArray);
     AssertTrue('crossTools list', Obj.Find('crossTools') is TJSONArray);
     AssertTrue('sysroots list', Obj.Find('sysroots') is TJSONArray);
+    AssertTrue('docs list', Obj.Find('docs') is TJSONArray);
     AssertFalse('--no-check', Sdk.Booleans['updateAvailable']);
     AssertTrue(Sdk.Nulls['latestCommit']);
     AssertEquals('the total of all components', Sdk.Int64s['sizeBytes'], Obj.Int64s['totalSizeBytes']);
@@ -439,7 +456,7 @@ end;
 procedure TSdkCommandRunTests.TestInstallLocalDirJsonAndJsonStream;
 var
   Root: TCommand;
-  SrcRoot, LocalSdkDir, LocalTargetDir, Output: string;
+  SrcRoot, LocalSdkDir, LocalTargetDir, LocalDocsDir, Output: string;
   Obj, EventObj, LastDone: TJSONObject;
   Lines: TStringArray;
   ExitCode, I: Integer;
@@ -480,6 +497,47 @@ begin
     finally
       Obj.Free;
     end;
+
+    LocalDocsDir := JoinPath(SrcRoot, 'nikrun-fpc-docs-3.2.2-11223344');
+    EnsureDirExists(JoinPath(LocalDocsDir, 'xml'));
+    WriteFileTextUtf8(JoinPath(JoinPath(LocalDocsDir, 'xml'), 'sysutils.xml'), '<fpdoc-descriptions/>');
+    WriteFileTextUtf8(JoinPath(LocalDocsDir, 'component.json'),
+      '{"schemaVersion":1,"kind":"docs","id":"nikrun-fpc-docs-3.2.2-11223344","channel":"stable",' +
+      '"fpc":{"version":"3.2.2","ref":"release_3_2_2"},"git":{"repo":"https://example.invalid/docs.git","ref":"release_3_2_4","commit":"11223344"},' +
+      '"builtAtUtc":"2026-12-15T00:00:00Z","paths":{"xml":"xml"}}');
+    Obj := RunJson(['sdk', 'install', LocalDocsDir, '--json'], ExitCode);
+    try
+      AssertEquals(0, ExitCode);
+      AssertTrue(Obj.Booleans['success']);
+      AssertEquals(1, Obj.Arrays['docs'].Count);
+      AssertEquals('nikrun-fpc-docs-3.2.2-11223344', Obj.Arrays['docs'].Objects[0].Strings['id']);
+      AssertEquals('stable', Obj.Arrays['docs'].Objects[0].Strings['channel']);
+    finally
+      Obj.Free;
+    end;
+
+    // nik sdk info 3.2.2 exposes paths.docs once Documentation for 3.2.2 is installed
+    Obj := RunJson(['sdk', 'info', '3.2.2', '--json'], ExitCode);
+    try
+      AssertEquals(0, ExitCode);
+      AssertEquals(JoinPath(GetNikrunDocsDir, 'nikrun-fpc-docs-3.2.2-11223344'),
+        Obj.Objects['paths'].Strings['docs']);
+    finally
+      Obj.Free;
+    end;
+
+    // nik sdk uninstall 3.2.2 --docs removes Documentation without touching Compiler
+    Obj := RunJson(['sdk', 'uninstall', '3.2.2', '--docs', '--json'], ExitCode);
+    try
+      AssertEquals(0, ExitCode);
+      AssertTrue(Obj.Booleans['success']);
+      AssertEquals(1, Obj.Arrays['removed'].Count);
+      AssertEquals('nikrun-fpc-docs-3.2.2-11223344', Obj.Arrays['removed'].Objects[0].Strings['id']);
+      AssertEquals(0, Obj.Arrays['remaining'].Count);
+    finally
+      Obj.Free;
+    end;
+    AssertFalse('docs removed from disk', DirectoryExists(JoinPath(GetNikrunDocsDir, 'nikrun-fpc-docs-3.2.2-11223344')));
 
     Root := TCommand.Create('nik', '');
     try
@@ -544,6 +602,15 @@ begin
     Obj.Free;
   end;
 
+  Obj := RunJson(['sdk', 'install', '3.2.2', '--docs', '--target', 'x86_64-linux', '--json'], ExitCode);
+  try
+    AssertEquals(1, ExitCode);
+    AssertFalse(Obj.Booleans['success']);
+    AssertTrue(Pos('--docs', Obj.Strings['error']) > 0);
+  finally
+    Obj.Free;
+  end;
+
   IndexPath := JoinPath(FHome, 'empty-index.json');
   WriteFileTextUtf8(IndexPath, '{"schemaVersion":1,"releaseTag":"test","updatedAtUtc":"2026-12-01T00:00:00Z","compilers":[]}');
   Root := TCommand.Create('nik', '');
@@ -574,6 +641,7 @@ begin
   try
     AssertTrue(DoneObj.Booleans['success']);
     AssertEquals(0, DoneObj.Integers['updatedCount']);
+    AssertTrue('docs array in update done payload', DoneObj.Find('docs') is TJSONArray);
   finally
     DoneObj.Free;
   end;

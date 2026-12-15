@@ -72,13 +72,23 @@ begin
     '"targets":["x86_64-linux","aarch64-linux"],"fileName":"tools.zip","sha256":"' + StringOfChar('b', 64) + '","downloadUrl":"https://example.com/tools.zip"}],' +
     '"sysroots":[{"id":"nikrun-sysroot-glibc2.31-x86_64-linux","baseline":"glibc-2.31","distro":"debian-11",' +
     '"target":{"os":"linux","cpu":"x86_64","triplet":"x86_64-linux"},"dynamicLinker":"/lib64/ld-linux-x86-64.so.2",' +
-    '"fileName":"sysroot.zip","sha256":"' + StringOfChar('c', 64) + '","downloadUrl":"https://example.com/sysroot.zip"}]}');
+    '"fileName":"sysroot.zip","sha256":"' + StringOfChar('c', 64) + '","downloadUrl":"https://example.com/sysroot.zip"}],' +
+    '"docs":[{"id":"nikrun-fpc-docs-3.3.1-c4a4e0b0","channel":"insider","fpc":{"version":"3.3.1","ref":"main"},' +
+    '"git":{"repo":"https://gitlab.com/freepascal.org/fpc/documentation.git","ref":"main","commit":"c4a4e0b0"},' +
+    '"builtAtUtc":"2026-12-15T20:35:14Z","fileName":"docs.zip","sha256":"' + StringOfChar('d', 64) + '",' +
+    '"downloadUrl":"https://example.com/docs.zip"}]}');
   AssertEquals(1, Length(Index.CrossTools));
   AssertEquals('aarch64-win64', Index.CrossTools[0].HostTriplet);
   AssertEquals(2, Length(Index.CrossTools[0].Targets));
   AssertEquals(1, Length(Index.Sysroots));
   AssertEquals('x86_64-linux', Index.Sysroots[0].TargetTriplet);
   AssertEquals('/lib64/ld-linux-x86-64.so.2', Index.Sysroots[0].DynamicLinker);
+  AssertEquals(1, Length(Index.Docs));
+  AssertTrue(Index.Docs[0].Channel = scInsider);
+  AssertEquals('3.3.1', Index.Docs[0].FpcVersion);
+  AssertEquals('main', Index.Docs[0].FpcRef);
+  AssertEquals('main', Index.Docs[0].GitRef);
+  AssertEquals('c4a4e0b0', Index.Docs[0].GitCommit);
 end;
 
 procedure TSdkRemoteIndexTests.TestRemoteEntryValidationForAllKinds;
@@ -87,6 +97,7 @@ var
   TargetEntry: TRemoteTargetUnitsEntry;
   ToolsEntry: TRemoteCrossToolsEntry;
   SysrootEntry: TRemoteSysrootEntry;
+  DocsEntry: TRemoteDocsEntry;
 
   function ValidateCompilerErr(SkipVerify: Boolean): string;
   begin
@@ -126,6 +137,17 @@ var
     Result := '';
     try
       SysrootEntry.ValidateForInstall(SkipVerify);
+    except
+      on E: ENikError do
+        Result := E.Message;
+    end;
+  end;
+
+  function ValidateDocsErr(SkipVerify: Boolean): string;
+  begin
+    Result := '';
+    try
+      DocsEntry.ValidateForInstall(SkipVerify);
     except
       on E: ENikError do
         Result := E.Message;
@@ -175,6 +197,13 @@ begin
   SysrootEntry.DownloadUrl := 'https://example.com/sysroot-1.zip';
   AssertMessageContains('sysroot missing sha256', 'Sysroot ''sysroot-1'' has no sha256', ValidateSysrootErr(False));
   AssertEquals('', ValidateSysrootErr(True));
+
+  DocsEntry := Default(TRemoteDocsEntry);
+  DocsEntry.Id := 'docs-1';
+  DocsEntry.FileName := 'docs-1.zip';
+  DocsEntry.DownloadUrl := 'https://example.com/docs-1.zip';
+  AssertMessageContains('docs missing sha256', 'Documentation ''docs-1'' has no sha256', ValidateDocsErr(False));
+  AssertEquals('', ValidateDocsErr(True));
 end;
 
 procedure TSdkRemoteIndexTests.TestRemoteEntryPlatformAndCrossHelpers;
@@ -218,6 +247,7 @@ procedure TSdkRemoteIndexTests.TestIndexLookupMethods;
 var
   Index: TSdkIndex;
   FoundCompiler: TRemoteCompilerEntry;
+  FoundDocs: TRemoteDocsEntry;
   Pin: TSdkPin;
   Idx: Integer;
 begin
@@ -288,6 +318,22 @@ begin
   Index.Sysroots[0].TargetTriplet := 'x86_64-linux';
   AssertEquals(0, Index.FindSysroot(PlatformX86_64Linux));
   AssertEquals(-1, Index.FindSysroot(PlatformAarch64Linux));
+
+  SetLength(Index.Docs, 2);
+  Index.Docs[0].Id := 'docs-old';
+  Index.Docs[0].FpcVersion := '3.3.1';
+  Index.Docs[0].GitCommit := 'aaaa';
+  Index.Docs[0].BuiltAtUtc := '2026-01-01T00:00:00Z';
+
+  Index.Docs[1].Id := 'docs-new';
+  Index.Docs[1].FpcVersion := '3.3.1';
+  Index.Docs[1].GitCommit := 'bbbb';
+  Index.Docs[1].BuiltAtUtc := '2026-06-01T00:00:00Z';
+
+  AssertEquals(1, Index.FindNewestDocs('3.3.1'));
+  AssertTrue(Index.TryFindDocs('3.3.1', FoundDocs));
+  AssertEquals('docs-new', FoundDocs.Id);
+  AssertFalse(Index.TryFindDocs('3.2.2', FoundDocs));
 end;
 
 function VersionEntryJson(const Kind, Version: string): string;
@@ -306,7 +352,9 @@ begin
   Index := TSdkIndex.ParseJson('{"schemaVersion":1,' +
     '"compilers":[' + VersionEntryJson('sdk', '3.10.0') + ',' + VersionEntryJson('sdk', '3.2.2') + ',' +
       VersionEntryJson('sdk', '3.3.1') + '],' +
-    '"targetUnits":[' + VersionEntryJson('target', '3.10.0') + ',' + VersionEntryJson('target', '3.2.2') + ']}');
+    '"targetUnits":[' + VersionEntryJson('target', '3.10.0') + ',' + VersionEntryJson('target', '3.2.2') + '],' +
+    '"docs":[' + VersionEntryJson('docs', '3.10.0') + ',' + VersionEntryJson('docs', '3.2.2') + ',' +
+      VersionEntryJson('docs', '3.3.1') + ']}');
   AssertEquals(3, Length(Index.Compilers));
   AssertEquals('3.2.2', Index.Compilers[0].FpcVersion);
   AssertEquals('3.3.1', Index.Compilers[1].FpcVersion);
@@ -314,6 +362,10 @@ begin
   AssertEquals(2, Length(Index.TargetUnits));
   AssertEquals('3.2.2', Index.TargetUnits[0].FpcVersion);
   AssertEquals('3.10.0', Index.TargetUnits[1].FpcVersion);
+  AssertEquals(3, Length(Index.Docs));
+  AssertEquals('3.2.2', Index.Docs[0].FpcVersion);
+  AssertEquals('3.3.1', Index.Docs[1].FpcVersion);
+  AssertEquals('3.10.0', Index.Docs[2].FpcVersion);
 end;
 
 procedure TSdkRemoteIndexTests.TestIndexFieldOfAnotherTypeCountsAsMissing;

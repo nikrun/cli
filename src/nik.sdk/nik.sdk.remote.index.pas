@@ -106,6 +106,24 @@ type
   end;
   TRemoteSysrootArray = array of TRemoteSysrootEntry;
 
+  TRemoteDocsEntry = record
+    Id: string;
+    Channel: TSdkChannel;
+    FpcVersion: string;
+    FpcRef: string;
+    GitRepo: string;
+    GitRef: string;
+    GitCommit: string;
+    BuiltAtUtc: string;
+    FileName: string;
+    SizeBytes: Int64;
+    Sha256: string;
+    DownloadUrl: string;
+    function Archive: TRemoteComponentArchive;
+    procedure ValidateForInstall(SkipVerify: Boolean);
+  end;
+  TRemoteDocsArray = array of TRemoteDocsEntry;
+
   TSdkIndex = record
     SchemaVersion: Integer;
     ReleaseTag: string;
@@ -114,6 +132,7 @@ type
     TargetUnits: TRemoteTargetUnitsArray;
     CrossTools: TRemoteCrossToolsArray;
     Sysroots: TRemoteSysrootArray;
+    Docs: TRemoteDocsArray;
     class function ParseJson(const JsonText: string): TSdkIndex; static;
     { Index of the newest compiler build (latest builtAtUtc, ISO 8601 UTC; on a tie the first entry) of
       FpcVersion for Host (e.g. x86_64-linux), or -1 when there is none. }
@@ -132,6 +151,8 @@ type
       const PreferredCommit: string = ''; ExactCommitOnly: Boolean = False): Integer;
     function FindCrossTools(Host: TPlatform; WantedOs: TOs; Target: TPlatform): Integer;
     function FindSysroot(Target: TPlatform): Integer;
+    function FindNewestDocs(const FpcVersion: string): Integer;
+    function TryFindDocs(const FpcVersion: string; out Entry: TRemoteDocsEntry): Boolean;
   end;
 
 implementation
@@ -142,6 +163,7 @@ uses
 type
   PRemoteCompilerArray = ^TRemoteCompilerArray;
   PRemoteTargetUnitsArray = ^TRemoteTargetUnitsArray;
+  PRemoteDocsArray = ^TRemoteDocsArray;
 
 function ParseStringArrayField(Obj: TJSONObject; const Key: string): TStringArray;
 var
@@ -259,6 +281,35 @@ var
 begin
   Order := IdentityIndices(Length(Entries));
   StableSortIndices(Order, @CompareRemoteTargetUnitsAt, @Entries);
+  Sorted := nil;
+  SetLength(Sorted, Length(Entries));
+  for I := 0 to High(Order) do
+    Sorted[I] := Entries[Order[I]];
+  Entries := Sorted;
+end;
+
+function CompareRemoteDocs(const Left, Right: TRemoteDocsEntry): Integer;
+begin
+  Result := CompareFpcVersionDesc(Right.FpcVersion, Left.FpcVersion);
+  if Result <> 0 then Exit;
+  Result := CompareText(Right.BuiltAtUtc, Left.BuiltAtUtc);
+  if Result <> 0 then Exit;
+  Result := CompareText(Left.Id, Right.Id);
+end;
+
+function CompareRemoteDocsAt(Context: Pointer; Left, Right: Integer): Integer;
+begin
+  Result := CompareRemoteDocs(PRemoteDocsArray(Context)^[Left], PRemoteDocsArray(Context)^[Right]);
+end;
+
+procedure SortRemoteDocs(var Entries: TRemoteDocsArray);
+var
+  Order: TIntegerDynArray;
+  Sorted: TRemoteDocsArray;
+  I: Integer;
+begin
+  Order := IdentityIndices(Length(Entries));
+  StableSortIndices(Order, @CompareRemoteDocsAt, @Entries);
   Sorted := nil;
   SetLength(Sorted, Length(Entries));
   for I := 0 to High(Order) do
@@ -410,11 +461,29 @@ begin
   Result := ResolvePlatformFromFields(TargetCpuArch, TargetOs, TargetTriplet);
 end;
 
+{ TRemoteDocsEntry }
+
+function TRemoteDocsEntry.Archive: TRemoteComponentArchive;
+begin
+  Result := Default(TRemoteComponentArchive);
+  Result.Kind := sckDocs;
+  Result.Id := Id;
+  Result.FileName := FileName;
+  Result.SizeBytes := SizeBytes;
+  Result.Sha256 := Sha256;
+  Result.DownloadUrl := DownloadUrl;
+end;
+
+procedure TRemoteDocsEntry.ValidateForInstall(SkipVerify: Boolean);
+begin
+  Archive.ValidateForInstall(SkipVerify);
+end;
+
 { TSdkIndex }
 
 class function TSdkIndex.ParseJson(const JsonText: string): TSdkIndex;
 var
-  Data, CompilersNode, TargetUnitsNode, CrossToolsNode, SysrootsNode, ItemNode: TJSONData;
+  Data, CompilersNode, TargetUnitsNode, CrossToolsNode, SysrootsNode, DocsNode, ItemNode: TJSONData;
   Root, ItemObj, FpcObj, GitObj, HostObj, TargetObj: TJSONObject;
   Arr: TJSONArray;
   Arch: TRemoteComponentArchive;
@@ -581,6 +650,42 @@ begin
       end;
       SetLength(Result.Sysroots, Count);
     end;
+
+    DocsNode := Root.Find('docs');
+    if (DocsNode <> nil) and (DocsNode is TJSONArray) then
+    begin
+      Arr := TJSONArray(DocsNode);
+      SetLength(Result.Docs, Arr.Count);
+      Count := 0;
+      for I := 0 to Arr.Count - 1 do
+      begin
+        ItemNode := Arr.Items[I];
+        if not (ItemNode is TJSONObject) then
+          Continue;
+        ItemObj := TJSONObject(ItemNode);
+        if not ParseArchiveFields(sckDocs, ItemObj, Arch) then
+          Continue;
+        FpcObj := JsonGetObj(ItemObj, 'fpc');
+        GitObj := JsonGetObj(ItemObj, 'git');
+
+        Result.Docs[Count].Id          := Arch.Id;
+        Result.Docs[Count].Channel     := ParseSdkChannel(JsonGetStr(ItemObj, 'channel'),
+          'index.json (Documentation ''' + Arch.Id + ''')');
+        Result.Docs[Count].FpcVersion  := JsonGetStr(FpcObj, 'version');
+        Result.Docs[Count].FpcRef      := JsonGetStr(FpcObj, 'ref');
+        Result.Docs[Count].GitRepo     := JsonGetStr(GitObj, 'repo');
+        Result.Docs[Count].GitRef      := JsonGetStr(GitObj, 'ref');
+        Result.Docs[Count].GitCommit   := LowerCase(Trim(JsonGetStr(GitObj, 'commit')));
+        Result.Docs[Count].BuiltAtUtc  := JsonGetStr(ItemObj, 'builtAtUtc');
+        Result.Docs[Count].FileName    := Arch.FileName;
+        Result.Docs[Count].SizeBytes   := Arch.SizeBytes;
+        Result.Docs[Count].Sha256      := Arch.Sha256;
+        Result.Docs[Count].DownloadUrl := Arch.DownloadUrl;
+        Inc(Count);
+      end;
+      SetLength(Result.Docs, Count);
+      SortRemoteDocs(Result.Docs);
+    end;
   finally
     Data.Free;
   end;
@@ -727,6 +832,28 @@ begin
   for I := 0 to High(Sysroots) do
     if Target.MatchesTriplet(Sysroots[I].TargetTriplet) then
       Exit(I);
+end;
+
+function TSdkIndex.FindNewestDocs(const FpcVersion: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 0 to High(Docs) do
+    if SameText(Docs[I].FpcVersion, FpcVersion) and
+       ((Result < 0) or (CompareStr(Docs[I].BuiltAtUtc, Docs[Result].BuiltAtUtc) > 0)) then
+      Result := I;
+end;
+
+function TSdkIndex.TryFindDocs(const FpcVersion: string; out Entry: TRemoteDocsEntry): Boolean;
+var
+  Idx: Integer;
+begin
+  Entry := Default(TRemoteDocsEntry);
+  Idx := FindNewestDocs(FpcVersion);
+  Result := Idx >= 0;
+  if Result then
+    Entry := Docs[Idx];
 end;
 
 end.
