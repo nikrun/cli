@@ -766,7 +766,10 @@ try {
     $remJson = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--remote', '--index-url', $IndexUrl, '--json')).Output | ConvertFrom-Json
     Assert-True ($remJson.compilers.Count -eq 3) 'nik sdk list --remote fetches remote index over HTTP'
     Assert-True (($remJson.PSObject.Properties.Name -contains 'success') -and $remJson.success -eq $true) 'nik sdk list --remote --json reports success: true'
-    Assert-True ($null -eq $remJson.compilers[0].PSObject.Properties['channel'] -and $null -eq $remJson.compilers[0].PSObject.Properties['default']) 'nik sdk list --remote --json omits removed channel and default properties'
+    Assert-True ($remJson.compilers[0].channel -eq 'stable' -and $null -eq $remJson.compilers[0].PSObject.Properties['default']) 'nik sdk list --remote --json reports channel and omits removed default property'
+
+    $remStable = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--remote', '--channel', 'stable', '--index-url', $IndexUrl, '--json')).Output | ConvertFrom-Json
+    Assert-True ($remStable.compilers.Count -eq 1 -and $remStable.compilers[0].fpc.version -eq '3.2.2') 'nik sdk list --remote --channel stable filters properly'
 
     $rem322 = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--remote', '--version', '3.2.2', '--index-url', $IndexUrl, '--json')).Output | ConvertFrom-Json
     Assert-True ($rem322.compilers.Count -eq 1 -and $rem322.compilers[0].fpc.version -eq '3.2.2') 'nik sdk list --remote --version 3.2.2 filters properly'
@@ -817,15 +820,15 @@ try {
     Assert-True ($listTwo.compilers.Count -eq 2 -and $null -eq $listTwo.PSObject.Properties['defaultSdkId'] -and $null -eq $listTwo.compilers[0].PSObject.Properties['default']) 'nik sdk list --json lists both installed Compilers cleanly without default properties'
     Assert-True ($listTwo.compilers[0].sizeBytes -gt 0 -and $listTwo.compilers[1].sizeBytes -gt 0 -and $listTwo.totalSizeBytes -eq ($listTwo.compilers[0].sizeBytes + $listTwo.compilers[1].sizeBytes)) 'nik sdk list --json reports positive sizeBytes per Compiler and accurate totalSizeBytes'
 
-    # 7b. Human table layout checks (VERSION HOST COMMIT UPDATE SIZE PATH, total summary & INSTALLED commit column)
+    # 7b. Human table layout checks (VERSION CHANNEL HOST COMMIT UPDATE SIZE PATH, total summary & INSTALLED commit column)
     $localHuman = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list')).Output
-    Assert-True ($localHuman -match '(?m)^VERSION\s+HOST\s+COMMIT\s+UPDATE\s+SIZE\s+PATH\r?$' -and $localHuman -match '0d122c49' -and $localHuman -match '(?m)^2 Compilers installed \(.+ total\)\r?$' -and $localHuman -cnotmatch 'DEFAULT' -and $localHuman -cnotmatch 'SDK ID') 'nik sdk list displays VERSION HOST COMMIT UPDATE SIZE PATH header and total size summary without DEFAULT or SDK ID'
+    Assert-True ($localHuman -match '(?m)^VERSION\s+CHANNEL\s+HOST\s+COMMIT\s+UPDATE\s+SIZE\s+PATH\r?$' -and $localHuman -match '0d122c49' -and $localHuman -match '(?m)^2 Compilers installed \(.+ total\)\r?$' -and $localHuman -cnotmatch 'DEFAULT' -and $localHuman -cnotmatch 'SDK ID') 'nik sdk list displays VERSION CHANNEL HOST COMMIT UPDATE SIZE PATH header and total size summary without DEFAULT or SDK ID'
     $localOneHuman = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--version', '3.2.2')).Output
     Assert-True ($localOneHuman -match '(?m)^1 Compiler installed \(.+ total\)\r?$') 'nik sdk list uses singular Compiler noun when 1 Compiler matches'
 
     $remoteHuman = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--remote', '--index-url', $IndexUrl)).Output
-    Assert-True ($remoteHuman -match '(?m)^VERSION\s+HOST\s+COMMIT\s+INSTALLED\s+UPDATE\s+SIZE\r?$' -and $remoteHuman -notmatch 'SDK ID') 'nik sdk list --remote displays clean VERSION HOST COMMIT INSTALLED UPDATE SIZE header'
-    Assert-True ($remoteHuman -match '(?m)^3\.2\.2\s+\S+\s+0d122c49\s+0d122c49\s+\S+\s+\S+\r?$' -and $remoteHuman -match '(?m)^9\.9\.9\s+\S+\s+deadbeef\s+\d+\.\d+\s+\S+\r?$') 'nik sdk list --remote shows installed commit in INSTALLED column and leaves uninstalled blank'
+    Assert-True ($remoteHuman -match '(?m)^VERSION\s+CHANNEL\s+HOST\s+COMMIT\s+INSTALLED\s+UPDATE\s+SIZE\r?$' -and $remoteHuman -notmatch 'SDK ID') 'nik sdk list --remote displays clean VERSION CHANNEL HOST COMMIT INSTALLED UPDATE SIZE header'
+    Assert-True ($remoteHuman -match '(?m)^3\.2\.2\s+stable\s+\S+\s+0d122c49\s+0d122c49\s+\S+\s+\S+\r?$' -and $remoteHuman -match '(?m)^9\.9\.9\s+insider\s+\S+\s+deadbeef\s+\d+\.\d+\s+\S+\r?$') 'nik sdk list --remote shows channel and installed commit in INSTALLED column and leaves uninstalled blank'
 
     # 7c. Outdated / legacy commit detection & nik sdk update lifecycle
     $UpdateHome = Join-Path $WorkDir 'nikrun-update-home'
@@ -886,7 +889,7 @@ try {
     $cacheItem = @(($cacheList.StdOut | ConvertFrom-Json).compilers)[0]
     Assert-True ($cacheItem.updateAvailable -eq $true -and $cacheItem.latestCommit -eq $Mock331.GitCommit) 'nik sdk list takes available updates from the cached SDK index instead of the network'
     $cacheHuman = Invoke-NikSplitStreams -NikHome $CacheHome -EnvVars $deadIdxEnv -Arguments @('sdk', 'list') -TimeoutSeconds 60
-    Assert-True ($cacheHuman.StdOut -match '(?m)^3\.3\.1\s+\S+\s+11112222\s+->\s+4774b8cd\s') 'nik sdk list shows the cached update in the UPDATE column'
+    Assert-True ($cacheHuman.StdOut -match '(?m)^3\.3\.1\s+insider\s+\S+\s+11112222\s+->\s+4774b8cd\s') 'nik sdk list shows the cached update in the UPDATE column'
     $noCheckList = Invoke-NikSplitStreams -NikHome $CacheHome -EnvVars $deadIdxEnv -Arguments @('sdk', 'list', '--no-check', '--json') -TimeoutSeconds 60
     $noCheckItem = @(($noCheckList.StdOut | ConvertFrom-Json).compilers)[0]
     Assert-True ($noCheckItem.updateAvailable -eq $false -and $null -eq $noCheckItem.latestCommit) 'nik sdk list --no-check skips the update comparison'
@@ -3180,7 +3183,7 @@ end.
                 $mf = [System.IO.Path]::Combine($sd.FullName, 'component.json')
                 if (Test-Path $mf) {
                     $mObj = Get-Content $mf -Raw | ConvertFrom-Json
-                    if ($null -eq $mObj.PSObject.Properties['host']) {
+                    if ($null -eq $mObj.PSObject.Properties['host'] -or $null -eq $mObj.PSObject.Properties['channel']) {
                         continue
                     }
                     $ppcRel = if (($null -ne $mObj.PSObject.Properties['paths']) -and ($null -ne $mObj.paths) -and ($null -ne $mObj.paths.PSObject.Properties['ppc'])) {
