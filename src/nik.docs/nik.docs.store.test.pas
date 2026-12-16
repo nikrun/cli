@@ -172,6 +172,7 @@ var
   Link: TDocLink;
   TargetUnit, TargetSym: string;
   SymDoc: TResolvedSymbolDoc;
+  FoundParam: TFpDocParamDoc;
 begin
   AssertFalse(FStore.ReadExample('../xml/alpha.xml', Ex));
   AssertEquals('', FStore.ResolveExampleFile('..\..\alpha.xml'));
@@ -195,6 +196,9 @@ begin
 
   SymDoc := FStore.ResolveSymbol('beta', 'greet', [], True);
   AssertTrue(SymDoc.HasParams);
+  AssertTrue(SymDoc.FindParam('NAME', FoundParam));
+  AssertEquals('Name', FoundParam.Name);
+  AssertFalse(SymDoc.FindParam('UnknownArg', FoundParam));
   AssertTrue(SymDoc.HasExamples);
   AssertEquals('beta', SymDoc.EffectiveUnit);
   AssertTrue(SymDoc.ActiveEntry is TFpDocElement);

@@ -163,8 +163,8 @@ uses
   Classes, Contnrs, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
   nik.types, nik.sdk, nik.sdk.component.compiler, nik.paths, nik.fs, nik.host, nik.cross, nik.manifest.types, nik.manifest.kind,
   nik.manifest.io, nik.manifest.resolve, nik.pkg.types, nik.pkg.lock, nik.pkg.resolve,
-  nik.project, nik.sdk.resolve, nik.test.discovery, nik.lsp.check, nik.lsp.index, nik.protocol.rpc.uri,
-  nik.json;
+  nik.project, nik.sdk.resolve, nik.test.discovery, nik.lsp.check, nik.lsp.index, nik.docs.store,
+  nik.protocol.rpc.uri, nik.json;
 
 function ResolveManifestSpecWithoutSdk(const ManifestPath, ProfileName: string;
   ForTest: Boolean; var Context: TNikWorkspaceContext): Boolean;
@@ -861,6 +861,7 @@ type
     Profile: string;
     SearchBaseDir: string;
     SdkInstallPath: string;
+    SdkFpcVersion: string;
     SdkPaths: TCompilerResolvedPaths;
     TargetOs: string;
     TargetCpuArch: string;
@@ -917,6 +918,7 @@ begin
     if Env.Context.HostSdk.InstallPath <> '' then
     begin
       Env.SdkInstallPath := Env.Context.HostSdk.InstallPath;
+      Env.SdkFpcVersion := Env.Context.HostSdk.Manifest.FpcVersion;
       Env.SdkPaths := Env.Context.HostSdk.ResolvePaths;
       if Env.Context.Target.Os <> osUnknown then
         Env.TargetOs := Env.Context.Target.OsName
@@ -934,6 +936,7 @@ begin
        TryResolveInstalledSdkOffline(Parsed.ProjectDir, Resolved, Env.Context.HostSdk) then
     begin
       Env.SdkInstallPath := Env.Context.HostSdk.InstallPath;
+      Env.SdkFpcVersion := Env.Context.HostSdk.Manifest.FpcVersion;
       Env.SdkPaths := Env.Context.HostSdk.ResolvePaths;
       if (Env.Context.Target.Os = osUnknown) and (Env.Context.HostSdk.Manifest.HostOs <> '') then
         Env.TargetOs := Env.Context.HostSdk.Manifest.HostOs;
@@ -973,6 +976,7 @@ begin
     if SelectStandaloneSdk(StandaloneSdk) then
     begin
       Env.SdkInstallPath := StandaloneSdk.InstallPath;
+      Env.SdkFpcVersion := StandaloneSdk.Manifest.FpcVersion;
       Env.SdkPaths := StandaloneSdk.ResolvePaths;
       if StandaloneSdk.Manifest.HostOs <> '' then
         Env.TargetOs := StandaloneSdk.Manifest.HostOs;
@@ -1076,6 +1080,8 @@ begin
   SymbolIndex := TNikSymbolIndex.Create;
   try
     SymbolIndex.ConfigureWorkspace(Env.Context, Env.WorkspaceReady, Env.SearchBaseDir, False);
+    if (SymbolIndex.DocsStore = nil) and (Env.SdkFpcVersion <> '') then
+      SymbolIndex.SetDocsStore(TNikDocsStore.CreateForFpcVersion(Env.SdkFpcVersion));
 
     if not TryResolveUnitLocation(Env, CleanUnit, FoundFile, Origin, OrigPkg) then
     begin
@@ -1548,7 +1554,7 @@ end;
 
 procedure SearchUnitSymbolsInFile(const Cand: TSymbolCandidateUnit;
   const ContainerQuery, MemberQuery: string; ExactMatch, AllSections: Boolean;
-  Limit: Integer; SeenMatchHash: TFPHashList;
+  Limit: Integer; SeenMatchHash: TFPHashList; DocsStore: TNikDocsStore;
   var Matches: TInspectSymbolMatchArray; var Truncated: Boolean; out ParsedModuleName: string);
 var
   Buf: TCodeBuffer;
@@ -1588,7 +1594,7 @@ var
     end;
 
     SeenMatchHash.Add(DedupKey, Pointer(PtrUInt(1)));
-    ExtractPascalSymbolSignatureAndDoc(Cand.FilePath, DeclFile, Caret.Y, Caret.X, Sig, Doc);
+    ExtractPascalSymbolSignatureAndDoc(Cand.FilePath, DeclFile, Caret.Y, Caret.X, Sig, Doc, DocsStore);
 
     N := Length(Matches);
     SetLength(Matches, N + 1);
@@ -1854,6 +1860,8 @@ begin
   SeenMatches := TFPHashList.Create;
   try
     SymbolIndex.ConfigureWorkspace(Env.Context, Env.WorkspaceReady, Env.SearchBaseDir, False);
+    if (SymbolIndex.DocsStore = nil) and (Env.SdkFpcVersion <> '') then
+      SymbolIndex.SetDocsStore(TNikDocsStore.CreateForFpcVersion(Env.SdkFpcVersion));
 
     Candidates := nil;
     ResolvedSingleUnit := False;
@@ -1937,7 +1945,7 @@ begin
         Continue;
       SearchUnitSymbolsInFile(
         Candidates[I], ContainerQuery, MemberQuery,
-        ExactMatch, AllSections, Limit, SeenMatches,
+        ExactMatch, AllSections, Limit, SeenMatches, SymbolIndex.DocsStore,
         Result.Matches, Result.Truncated, ParsedModName
       );
       if ResolvedSingleUnit and (I = 0) and (ParsedModName <> '') then

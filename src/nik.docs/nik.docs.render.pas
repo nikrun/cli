@@ -27,6 +27,13 @@ type
       IncludeParamDocs: Boolean = True): TDocRenderOptions; static;
     class function ForUnitHover(DocsStore: TNikDocsStore;
       const UnitNameStr: string): TDocRenderOptions; static;
+    class function ForCompletion(DocsStore: TNikDocsStore;
+      const UnitNameStr: string): TDocRenderOptions; static;
+    class function ForSignatureHelp(DocsStore: TNikDocsStore;
+      const UnitNameStr: string): TDocRenderOptions; static;
+    class function ForInspect(DocsStore: TNikDocsStore;
+      const UnitNameStr: string;
+      IncludeParamDocs: Boolean = True): TDocRenderOptions; static;
   end;
 
   TDocTableRowArray = array of TStringArray;
@@ -276,6 +283,35 @@ begin
   Result := Defaults;
   Result.Store := DocsStore;
   Result.CurrentUnit := UnitNameStr;
+  Result.IncludeExamples := False;
+end;
+
+class function TDocRenderOptions.ForCompletion(DocsStore: TNikDocsStore;
+  const UnitNameStr: string): TDocRenderOptions;
+begin
+  Result := Defaults;
+  Result.Store := DocsStore;
+  Result.CurrentUnit := UnitNameStr;
+  Result.IncludeDescr := False;
+  Result.IncludeParams := False;
+  Result.IncludeErrors := False;
+  Result.IncludeSeeAlso := False;
+  Result.IncludeExamples := False;
+end;
+
+class function TDocRenderOptions.ForSignatureHelp(DocsStore: TNikDocsStore;
+  const UnitNameStr: string): TDocRenderOptions;
+begin
+  Result := ForCompletion(DocsStore, UnitNameStr);
+end;
+
+class function TDocRenderOptions.ForInspect(DocsStore: TNikDocsStore;
+  const UnitNameStr: string; IncludeParamDocs: Boolean): TDocRenderOptions;
+begin
+  Result := Defaults;
+  Result.Store := DocsStore;
+  Result.CurrentUnit := UnitNameStr;
+  Result.IncludeParams := IncludeParamDocs;
   Result.IncludeExamples := False;
 end;
 

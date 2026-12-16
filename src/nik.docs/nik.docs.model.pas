@@ -191,6 +191,7 @@ type
     function HasParams: Boolean;
     function HasExamples: Boolean;
     function HasSeeAlso: Boolean;
+    function FindParam(const ParamName: string; out FoundParam: TFpDocParamDoc): Boolean;
     function EffectiveUnit: string;
   end;
 
@@ -809,6 +810,27 @@ end;
 function TResolvedSymbolDoc.HasSeeAlso: Boolean;
 begin
   Result := (not IsModuleDoc) and (Element <> nil) and (Length(Element.SeeAlso) > 0);
+end;
+
+function TResolvedSymbolDoc.FindParam(const ParamName: string;
+  out FoundParam: TFpDocParamDoc): Boolean;
+var
+  TrimmedName: string;
+  I: Integer;
+begin
+  FoundParam := Default(TFpDocParamDoc);
+  TrimmedName := Trim(ParamName);
+  if (not Found) or IsModuleDoc or (TrimmedName = '') then
+    Exit(False);
+  for I := 0 to High(Params) do
+  begin
+    if SameText(Params[I].Name, TrimmedName) then
+    begin
+      FoundParam := Params[I];
+      Exit(True);
+    end;
+  end;
+  Result := False;
 end;
 
 function TResolvedSymbolDoc.EffectiveUnit: string;

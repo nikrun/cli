@@ -181,6 +181,7 @@ type
   published
     procedure TestUnitAndSymbolFallbackPlusSourcePrecedence;
     procedure TestClassMethodAncestorFallbackAndLocalVarGuard;
+    procedure TestSignatureHelpAndCompletionFpDocFallback;
   end;
 
 implementation
@@ -2363,6 +2364,55 @@ begin
   Hover := HoverAtOccurrence('Format := 1;', 1);
   AssertTrue(Hover.HasValue);
   AssertEquals(0, System.Pos('Formats arguments using pattern', Hover.Markdown));
+end;
+
+procedure TLspFpDocHoverFallbackTests.TestSignatureHelpAndCompletionFpDocFallback;
+var
+  Idx, I: Integer;
+  SigHelp: TLspSignatureHelp;
+  DotSource: string;
+  DotDoc: TLspDocument;
+  CompList: TLspCompletionList;
+  FormatDoc, InlineDoc: string;
+begin
+  Idx := System.Pos('Format(''hi'')', FConsumerSource);
+  AssertTrue('Format call found', Idx > 0);
+  SigHelp := FIndex.ResolveSignatureHelp(FConsumerUri, FConsumerPath, FDoc,
+    FDoc.ByteIndexToPosition(Idx + Length('Format(')));
+  AssertEquals(1, Length(SigHelp.Signatures));
+  AssertTrue('signature doc uses FPDoc: ' + SigHelp.Signatures[0].DocumentationMarkdown,
+    System.Pos('Formats arguments using pattern `Fmt`.',
+      SigHelp.Signatures[0].DocumentationMarkdown) > 0);
+  AssertEquals(1, Length(SigHelp.Signatures[0].Parameters));
+  AssertTrue('parameter doc uses FPDoc: ' + SigHelp.Signatures[0].Parameters[0].DocumentationMarkdown,
+    System.Pos('Template string.', SigHelp.Signatures[0].Parameters[0].DocumentationMarkdown) > 0);
+
+  // Member completion after "fplib." keeps TotalCount <= 150 so docs are populated
+  DotSource := StringReplace(FConsumerSource, '  S := Format(''hi'');', '  fplib.', []);
+  DotDoc := TLspDocument.Create(FConsumerUri, 'objectpascal', 2, DotSource);
+  try
+    FIndex.SyncOpenDocument(FConsumerUri, FConsumerPath, DotSource);
+    Idx := System.Pos('  fplib.', DotSource);
+    AssertTrue('member dot found', Idx > 0);
+    CompList := FIndex.ResolveCompletions(FConsumerUri, FConsumerPath, DotDoc,
+      DotDoc.ByteIndexToPosition(Idx + Length('  fplib.')));
+
+    FormatDoc := '';
+    InlineDoc := '';
+    for I := 0 to High(CompList.Items) do
+    begin
+      if SameText(CompList.Items[I].LabelText, 'Format') then
+        FormatDoc := CompList.Items[I].DocumentationMarkdown
+      else if SameText(CompList.Items[I].LabelText, 'InlineCommentedProc') then
+        InlineDoc := CompList.Items[I].DocumentationMarkdown;
+    end;
+    AssertTrue('completion Format uses FPDoc: ' + FormatDoc,
+      System.Pos('Formats arguments using pattern `Fmt`.', FormatDoc) > 0);
+    AssertTrue('completion InlineCommentedProc keeps PasDoc: ' + InlineDoc,
+      System.Pos('Inline PasDoc comment wins over FPDoc XML.', InlineDoc) > 0);
+  finally
+    DotDoc.Free;
+  end;
 end;
 
 initialization

@@ -59,11 +59,13 @@ type
     procedure TestAllSectionsFindsImplementationHelper;
     procedure TestSearchDepsAndFakeSdkScopes;
     procedure TestInvalidScopeAndLimitRaise;
+    procedure TestFpDocFallbackForSdkSymbols;
   end;
 
 implementation
 
 uses
+  nik.sdk, nik.sdk.component, nik.sdk.component.docs,
   nik.types, nik.paths, nik.fs, nik.testkit;
 
 const
@@ -701,6 +703,85 @@ begin
     on E: ENikError do
       AssertTrue(E.Message, Pos('positive integer', E.Message) > 0);
   end;
+end;
+
+procedure TInspectSymbolTests.TestFpDocFallbackForSdkSymbols;
+var
+  SdkPath, DocsRoot, RtlFile: string;
+  DocsManifest: TDocsManifest;
+  Res: TInspectSymbolResult;
+begin
+  WriteFakeSdk(FHome, '3.2.2');
+  SdkPath := JoinPath(JoinPath(JoinPath(FHome, 'sdk'), 'compilers'), 'fake-sdk');
+  RtlFile := JoinPath(SdkPath, 'source' + PathDelim + 'rtl' + PathDelim + 'objpas' + PathDelim + 'fakesys.pp');
+  EnsureDirExists(ExtractFileDir(RtlFile));
+  WriteFileTextUtf8(RtlFile,
+    'unit FakeSys;' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TWidget = class' + LineEnding +
+    '  public' + LineEnding +
+    '    procedure Reset;' + LineEnding +
+    '  end;' + LineEnding +
+    'procedure FakeSysProc(Arg: Integer);' + LineEnding +
+    '{ Inline source comment stays primary. }' + LineEnding +
+    'procedure InlineDocProc;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure TWidget.Reset; begin end;' + LineEnding +
+    'procedure FakeSysProc(Arg: Integer); begin end;' + LineEnding +
+    'procedure InlineDocProc; begin end;' + LineEnding +
+    'end.' + LineEnding);
+
+  DocsRoot := JoinPath(FHome, JoinPath('sdk', JoinPath('docs', 'nikrun-fpc-docs-3.2.2-test1234')));
+  EnsureDirExists(JoinPath(DocsRoot, 'xml'));
+  DocsManifest := Default(TDocsManifest);
+  DocsManifest.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
+  DocsManifest.Id := 'nikrun-fpc-docs-3.2.2-test1234';
+  DocsManifest.Channel := scStable;
+  DocsManifest.FpcVersion := '3.2.2';
+  DocsManifest.FpcRef := 'release_3_2_2';
+  DocsManifest.GitRepo := 'https://gitlab.com/freepascal.org/fpc/documentation.git';
+  DocsManifest.GitRef := 'release_3_2_4';
+  DocsManifest.GitCommit := 'ac8463ae476a2e5b35b4829754615aabd631b361';
+  DocsManifest.BuiltAtUtc := '2026-12-16T00:00:00Z';
+  DocsManifest.Paths.XmlDir := 'xml';
+  DocsManifest.WriteTo(DocsRoot);
+
+  WriteFileTextUtf8(JoinPath(DocsRoot, JoinPath('xml', 'fakesys.xml')),
+    '<?xml version="1.0" encoding="UTF-8"?>'#10 +
+    '<fpdoc-descriptions>'#10 +
+    '<package name="rtl">'#10 +
+    '<module name="fakesys">'#10 +
+    '  <element name="FakeSysProc">'#10 +
+    '    <short>Runs fake system routine.</short>'#10 +
+    '    <descr><p>Detailed description from FPDoc XML.</p></descr>'#10 +
+    '  </element>'#10 +
+    '  <element name="FakeSysProc.Arg"><short>Input argument.</short></element>'#10 +
+    '  <element name="TWidget"><short>Widget class summary.</short></element>'#10 +
+    '  <element name="TWidget.Reset"><short>Resets widget.</short></element>'#10 +
+    '  <element name="InlineDocProc"><short>FPDoc should not override inline doc.</short></element>'#10 +
+    '</module>'#10 +
+    '</package>'#10 +
+    '</fpdoc-descriptions>');
+
+  Res := InspectSymbol('FakeSysProc', '', 'sdk', FProject, 'debug', False, True, False, 25);
+  AssertEquals(1, Length(Res.Matches));
+  AssertTrue(Res.Matches[0].Doc, Pos('Runs fake system routine.', Res.Matches[0].Doc) > 0);
+  AssertTrue(Res.Matches[0].Doc, Pos('Detailed description from FPDoc XML.', Res.Matches[0].Doc) > 0);
+  AssertTrue(Res.Matches[0].Doc, Pos('Parameters:', Res.Matches[0].Doc) > 0);
+  AssertTrue(Res.Matches[0].Doc, Pos('Arg: Input argument.', Res.Matches[0].Doc) > 0);
+
+  // Class doc omits Parameters section even when methods exist
+  Res := InspectSymbol('TWidget', 'FakeSys', 'sdk', FProject, 'debug', False, True, False, 25);
+  AssertEquals(1, Length(Res.Matches));
+  AssertTrue(Res.Matches[0].Doc, Pos('Widget class summary.', Res.Matches[0].Doc) > 0);
+  AssertEquals(0, Pos('Parameters:', Res.Matches[0].Doc));
+
+  // Inline source comment wins over FPDoc XML
+  Res := InspectSymbol('InlineDocProc', 'FakeSys', 'sdk', FProject, 'debug', False, True, False, 25);
+  AssertEquals(1, Length(Res.Matches));
+  AssertTrue(Res.Matches[0].Doc, Pos('Inline source comment stays primary.', Res.Matches[0].Doc) > 0);
+  AssertEquals(0, Pos('FPDoc should not override inline doc.', Res.Matches[0].Doc));
 end;
 
 initialization

@@ -200,6 +200,22 @@ begin
   finally
     Renderer.Free;
   end;
+
+  Opts := TDocRenderOptions.ForCompletion(FStore, 'sysutils');
+  AssertFalse(Opts.IncludeDescr);
+  AssertFalse(Opts.IncludeParams);
+  AssertFalse(Opts.IncludeExamples);
+  OutText := RenderSymbolDocMarkdown(Doc, Opts);
+  AssertTrue(Pos('Formats arguments with `Fmt`', OutText) > 0);
+  AssertEquals(0, Pos('**Parameters**', OutText));
+
+  Opts := TDocRenderOptions.ForInspect(FStore, 'sysutils', True);
+  AssertTrue(Opts.IncludeDescr);
+  AssertTrue(Opts.IncludeParams);
+  AssertFalse(Opts.IncludeExamples);
+  OutText := RenderSymbolDocPlainText(Doc, Opts);
+  AssertTrue(Pos('Parameters:', OutText) > 0);
+  AssertEquals(0, Pos('Example (', OutText));
 end;
 
 initialization

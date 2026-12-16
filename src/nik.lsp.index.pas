@@ -175,13 +175,17 @@ type
     function CollectInactiveRegions(const Uri, FilePath: string;
       const ExtraDefines, ExtraUndefines: array of string;
       out Ranges: TLspRangeArray): Boolean; overload;
+
+    property DocsStore: TNikDocsStore read FDocsStore;
   end;
 
 { Formats the Pascal declaration signature and extracts the PasDoc comment for the symbol declared at
   1-based (Line, Column) in DeclFilePath, explored via MainFilePath (same as DeclFilePath, or the unit
-  that includes DeclFilePath via $I). Returns True when a signature was extracted. }
+  that includes DeclFilePath via $I). When DocsStore is supplied and no inline PasDoc comment exists,
+  falls back to plain-text FPDoc documentation. Returns True when a signature was extracted. }
 function ExtractPascalSymbolSignatureAndDoc(const MainFilePath, DeclFilePath: string;
-  Line, Column: Integer; out Signature, DocComment: string): Boolean;
+  Line, Column: Integer; out Signature, DocComment: string;
+  DocsStore: TNikDocsStore = nil): Boolean;
 
 { Turns a raw Pascal comment token from the source file into clean documentation text:
   discards compiler directives ($...), strips comment delimiters (braces, paren-star, // or ///),
@@ -453,7 +457,7 @@ begin
   Result := Tool.NodeIsClassMethod(ProcNode);
 end;
 
-function ToolFindClassHeritageNameLower(Tool: TCodeTool; StructNode: TCodeTreeNode): string;
+function ToolFindClassHeritageNameLower(Tool: TFindDeclarationTool; StructNode: TCodeTreeNode): string;
 var
   Child: TCodeTreeNode;
 begin
@@ -4157,12 +4161,135 @@ begin
   end;
 end;
 
-function ExtractPascalSymbolSignatureAndDoc(const MainFilePath, DeclFilePath: string;
-  Line, Column: Integer; out Signature, DocComment: string): Boolean;
+function StripGenericTypeSuffix(const NameStr: string): string;
 var
-  EffDeclPath: string;
+  AnglePos: Integer;
+begin
+  Result := Trim(NameStr);
+  AnglePos := Pos('<', Result);
+  if AnglePos > 1 then
+    Result := Trim(Copy(Result, 1, AnglePos - 1));
+end;
+
+function ExtractFpDocSymbolPathFromTool(DeclTool: TFindDeclarationTool; DeclBuf: TCodeBuffer;
+  DeclX, DeclY: Integer; out SymbolPath: string; out AncestorPaths: TStringArray;
+  out IsCallable: Boolean): Boolean;
+forward;
+
+function ResolveUnitNameForCodeBuf(DeclBuf, FallbackUnitBuf: TCodeBuffer): string;
+begin
+  Result := '';
+  if DeclBuf <> nil then
+    Result := CodeToolBoss.GetSourceName(DeclBuf, True);
+  if (Result = '') and (FallbackUnitBuf <> nil) then
+    Result := CodeToolBoss.GetSourceName(FallbackUnitBuf, True);
+  if (Result = '') and (FallbackUnitBuf <> nil) then
+    Result := ChangeFileExt(ExtractFileName(FallbackUnitBuf.Filename), '')
+  else if (Result = '') and (DeclBuf <> nil) then
+    Result := ChangeFileExt(ExtractFileName(DeclBuf.Filename), '');
+end;
+
+function ResolveFpDocForCodeXY(DocsStore: TNikDocsStore; DeclTool: TFindDeclarationTool;
+  DeclBuf, FallbackUnitBuf: TCodeBuffer; DeclX, DeclY: Integer; LoadExamples: Boolean;
+  out ResolvedDoc: TResolvedSymbolDoc; out IsCallable: Boolean;
+  out ResolvedUnitName: string): Boolean;
+var
+  SymPath: string;
+  AncestorPaths: TStringArray;
+begin
+  ResolvedDoc := TResolvedSymbolDoc.NotFound;
+  IsCallable := False;
+  ResolvedUnitName := ResolveUnitNameForCodeBuf(DeclBuf, FallbackUnitBuf);
+  if (DocsStore = nil) or (DeclTool = nil) or (DeclBuf = nil) or (ResolvedUnitName = '') then
+    Exit(False);
+  if not ExtractFpDocSymbolPathFromTool(DeclTool, DeclBuf, DeclX, DeclY,
+       SymPath, AncestorPaths, IsCallable) then
+    Exit(False);
+  ResolvedDoc := DocsStore.ResolveSymbol(ResolvedUnitName, SymPath, AncestorPaths, LoadExamples);
+  Result := ResolvedDoc.Found;
+end;
+
+function RenderCompactFpDocSummary(DocsStore: TNikDocsStore;
+  const Doc: TResolvedSymbolDoc; MaxDescrChars: Integer): string;
+var
+  Opts: TDocRenderOptions;
+begin
+  Result := '';
+  if not Doc.Found then
+    Exit;
+  Opts := TDocRenderOptions.ForCompletion(DocsStore, Doc.EffectiveUnit);
+  Result := RenderSymbolDocMarkdown(Doc, Opts);
+  if (Result = '') and (Doc.DescrNode <> nil) and Doc.DescrNode.HasVisibleContent then
+  begin
+    Opts.IncludeShort := False;
+    Opts.IncludeDescr := True;
+    Opts.MaxDescrChars := MaxDescrChars;
+    Result := RenderSymbolDocMarkdown(Doc, Opts);
+  end;
+end;
+
+function ExtractParamNamesFromSignaturePart(const ParamPart: string): TStringArray;
+var
+  ColonPos, EqPos, CutPos, SpaceIdx, StartIdx, I: Integer;
+  Head, LowerHead, RawItem, Ident: string;
+begin
+  Result := nil;
+  Head := Trim(ParamPart);
+  if Head = '' then
+    Exit;
+
+  ColonPos := Pos(':', Head);
+  EqPos := Pos('=', Head);
+  CutPos := 0;
+  if (ColonPos > 0) and (EqPos > 0) then
+  begin
+    if ColonPos < EqPos then CutPos := ColonPos else CutPos := EqPos;
+  end
+  else if ColonPos > 0 then
+    CutPos := ColonPos
+  else if EqPos > 0 then
+    CutPos := EqPos;
+
+  if CutPos > 0 then
+    Head := Trim(Copy(Head, 1, CutPos - 1));
+  if Head = '' then
+    Exit;
+
+  // Strip leading parameter modifier if present (const, var, out, constref)
+  SpaceIdx := Pos(' ', Head);
+  if SpaceIdx > 1 then
+  begin
+    LowerHead := LowerCase(Copy(Head, 1, SpaceIdx - 1));
+    if (LowerHead = 'const') or (LowerHead = 'var') or
+       (LowerHead = 'out') or (LowerHead = 'constref') then
+      Head := Trim(Copy(Head, SpaceIdx + 1, MaxInt));
+  end;
+
+  StartIdx := 1;
+  for I := 1 to Length(Head) + 1 do
+  begin
+    if (I > Length(Head)) or (Head[I] = ',') then
+    begin
+      RawItem := Trim(Copy(Head, StartIdx, I - StartIdx));
+      if (Length(RawItem) > 1) and (RawItem[1] = '&') then
+        Delete(RawItem, 1, 1);
+      Ident := Trim(RawItem);
+      if Ident <> '' then
+        AppendString(Result, Ident);
+      StartIdx := I + 1;
+    end;
+  end;
+end;
+
+function ExtractPascalSymbolSignatureAndDoc(const MainFilePath, DeclFilePath: string;
+  Line, Column: Integer; out Signature, DocComment: string;
+  DocsStore: TNikDocsStore): Boolean;
+var
+  EffDeclPath, DummyUnit: string;
   MainBuf, DeclBuf: TCodeBuffer;
   DeclTool: TCodeTool;
+  FpDoc: TResolvedSymbolDoc;
+  FpDocIsCallable: Boolean;
 begin
   Signature := '';
   DocComment := '';
@@ -4185,20 +4312,16 @@ begin
     Signature := FormatSymbolDeclarationFromTool(DeclTool, DeclBuf, Column, Line);
 
   DocComment := ExtractPasDocForCodeXY(DeclBuf, Column, Line);
+  if (DocComment = '') and (DocsStore <> nil) and (DeclTool <> nil) and
+     ResolveFpDocForCodeXY(DocsStore, DeclTool, DeclBuf, MainBuf, Column, Line,
+       False, FpDoc, FpDocIsCallable, DummyUnit) then
+    DocComment := RenderSymbolDocPlainText(FpDoc,
+      TDocRenderOptions.ForInspect(DocsStore, FpDoc.EffectiveUnit, FpDocIsCallable));
+
   Result := Signature <> '';
 end;
 
-function StripGenericTypeSuffix(const NameStr: string): string;
-var
-  AnglePos: Integer;
-begin
-  Result := Trim(NameStr);
-  AnglePos := Pos('<', Result);
-  if AnglePos > 1 then
-    Result := Trim(Copy(Result, 1, AnglePos - 1));
-end;
-
-function ExtractFpDocSymbolPathFromTool(DeclTool: TCodeTool; DeclBuf: TCodeBuffer;
+function ExtractFpDocSymbolPathFromTool(DeclTool: TFindDeclarationTool; DeclBuf: TCodeBuffer;
   DeclX, DeclY: Integer; out SymbolPath: string; out AncestorPaths: TStringArray;
   out IsCallable: Boolean): Boolean;
 var
@@ -4423,7 +4546,7 @@ end;
 function TNikSymbolIndex.ResolveHover(const AUri, AFilePath: string;
   ADoc: TLspDocument; const APos: TLspPosition): TLspHover;
 var
-  ExpPath, SmartHint, SigLine, DocComment, FpDocMd, FpDocSymPath, ModUnitName, Md, Ident: string;
+  ExpPath, SmartHint, SigLine, DocComment, FpDocMd, ModUnitName, Md, Ident: string;
   StartLineStr, EndLineStr: string;
   Buf, DeclBuf: TCodeBuffer;
   X, Y, DeclX, DeclY, DeclTop, TargetByte, StartByte, EndByteExcl: Integer;
@@ -4432,7 +4555,6 @@ var
   HasWordRange, NestedComments, InUsesSection, FpDocIsCallable: Boolean;
   DeclTool: TCodeTool;
   UsesMatch: TUsesUnitMatch;
-  AncestorPaths: TStringArray;
   FpDoc: TResolvedSymbolDoc;
 begin
   Result := Default(TLspHover);
@@ -4541,22 +4663,18 @@ begin
   if SigLine = '' then
     Exit;
 
-  DocComment  := ExtractPasDocForCodeXY(DeclBuf, DeclX, DeclY);
-  ModUnitName := CodeToolBoss.GetSourceName(DeclBuf, True);
-  if ModUnitName = '' then
-    ModUnitName := ChangeFileExt(ExtractFileName(DeclBuf.Filename), '');
-
+  DocComment := ExtractPasDocForCodeXY(DeclBuf, DeclX, DeclY);
   FpDocMd := '';
   FpDocIsCallable := False;
-  if (DocComment = '') and (FDocsStore <> nil) and (ModUnitName <> '') and
-     ExtractFpDocSymbolPathFromTool(DeclTool, DeclBuf, DeclX, DeclY,
-       FpDocSymPath, AncestorPaths, FpDocIsCallable) then
+  if (DocComment = '') and (FDocsStore <> nil) then
   begin
-    FpDoc := FDocsStore.ResolveSymbol(ModUnitName, FpDocSymPath, AncestorPaths, True);
-    if FpDoc.Found then
+    if ResolveFpDocForCodeXY(FDocsStore, DeclTool, DeclBuf, nil, DeclX, DeclY,
+         True, FpDoc, FpDocIsCallable, ModUnitName) then
       FpDocMd := RenderSymbolDocMarkdown(FpDoc,
         TDocRenderOptions.ForLspHover(FDocsStore, FpDoc.EffectiveUnit, FpDocIsCallable));
-  end;
+  end
+  else
+    ModUnitName := ResolveUnitNameForCodeBuf(DeclBuf, nil);
 
   Md := '```pascal' + #10 + SigLine + #10 + '```';
   if DocComment <> '' then
@@ -4585,8 +4703,10 @@ var
   Item: TIdentifierListItem;
   CompKind: TLspCompletionItemKind;
   Seen: TStringList;
-  KeyLower: string;
+  KeyLower, CompDoc, DummyUnit: string;
   ItemCaret: TCodeXYPosition;
+  CompFpDoc: TResolvedSymbolDoc;
+  CompIsCallable: Boolean;
 begin
   Result := Default(TLspCompletionList);
   Result.IsIncomplete := False;
@@ -4684,13 +4804,16 @@ begin
       begin
         if Item.Tool.CleanPosToCaret(Item.Node.StartPos, ItemCaret) and
            (ItemCaret.Code <> nil) then
-          Result.Items[OutCount].DocumentationMarkdown := EscapeHtmlTagsInMarkdown(
-            ExtractPasDocForCodeXY(
-              ItemCaret.Code,
-              ItemCaret.X,
-              ItemCaret.Y
-            )
-          );
+        begin
+          CompDoc := ExtractPasDocForCodeXY(ItemCaret.Code, ItemCaret.X, ItemCaret.Y);
+          if CompDoc <> '' then
+            Result.Items[OutCount].DocumentationMarkdown := EscapeHtmlTagsInMarkdown(CompDoc)
+          else if (FDocsStore <> nil) and
+                  ResolveFpDocForCodeXY(FDocsStore, Item.Tool, ItemCaret.Code, nil,
+                    ItemCaret.X, ItemCaret.Y, False, CompFpDoc, CompIsCallable, DummyUnit) then
+            Result.Items[OutCount].DocumentationMarkdown :=
+              RenderCompactFpDocSummary(FDocsStore, CompFpDoc, 240);
+        end;
       end;
       Result.Items[OutCount].SortText  := SortPfx + Format('%.4d_', [I]) + Item.Identifier;
       if iliNeedsAmpersand in Item.Flags then
@@ -4706,15 +4829,20 @@ end;
 function TNikSymbolIndex.ResolveSignatureHelp(const AUri, AFilePath: string;
   ADoc: TLspDocument; const APos: TLspPosition): TLspSignatureHelp;
 var
-  ExpPath, ParamsRaw, RetRaw, ProcName, LabelStr, DocComment: string;
+  ExpPath, ParamsRaw, RetRaw, ProcName, LabelStr, DocComment, SigDocMd: string;
+  DummyUnit, ParamItemMd, CombinedParamMd: string;
   Buf: TCodeBuffer;
-  X, Y, I, PIdx, OutCount: Integer;
+  X, Y, I, PIdx, NameIdx, OutCount: Integer;
   Contexts: TCodeContextInfo;
   CtxItem: TCodeContextInfoItem;
   ProcNode: TCodeTreeNode;
   ProcTool: TFindDeclarationTool;
-  ParamParts: TRpcStringArray;
+  ParamParts, ParamNames: TRpcStringArray;
   Caret: TCodeXYPosition;
+  FpDoc: TResolvedSymbolDoc;
+  HasFpDoc, FpDocIsCallable: Boolean;
+  ParamDoc: TFpDocParamDoc;
+  ParamOpts: TDocRenderOptions;
 begin
   Result := Default(TLspSignatureHelp);
   Result.ActiveSignature := 0;
@@ -4753,6 +4881,8 @@ begin
       ParamParts := nil;
       LabelStr := '';
       DocComment := '';
+      HasFpDoc := False;
+      FpDoc := TResolvedSymbolDoc.NotFound;
 
       if (CtxItem.Expr.Context.Node <> nil) and (CtxItem.Expr.Context.Tool <> nil) and
          (CtxItem.Expr.Context.Node.Desc = ctnProcedure) then
@@ -4776,7 +4906,12 @@ begin
         LabelStr := FormatPascalDeclaration(ProcName + '(' + ParamsRaw + ')' + RetRaw);
 
         if ProcTool.CleanPosToCaret(ProcNode.StartPos, Caret) and (Caret.Code <> nil) then
+        begin
           DocComment := ExtractPasDocForCodeXY(Caret.Code, Caret.X, Caret.Y);
+          if FDocsStore <> nil then
+            HasFpDoc := ResolveFpDocForCodeXY(FDocsStore, ProcTool, Caret.Code, nil,
+              Caret.X, Caret.Y, False, FpDoc, FpDocIsCallable, DummyUnit);
+        end;
       end
       else if CtxItem.ProcName <> '' then
       begin
@@ -4803,14 +4938,46 @@ begin
       if LabelStr = '' then
         Continue;
 
+      if DocComment <> '' then
+        SigDocMd := EscapeHtmlTagsInMarkdown(DocComment)
+      else if HasFpDoc then
+        SigDocMd := RenderCompactFpDocSummary(FDocsStore, FpDoc, 300)
+      else
+        SigDocMd := '';
+
       SetLength(Result.Signatures, OutCount + 1);
       Result.Signatures[OutCount].LabelText := LabelStr;
-      Result.Signatures[OutCount].DocumentationMarkdown := EscapeHtmlTagsInMarkdown(DocComment);
+      Result.Signatures[OutCount].DocumentationMarkdown := SigDocMd;
       SetLength(Result.Signatures[OutCount].Parameters, Length(ParamParts));
+      ParamOpts := TDocRenderOptions.ForSignatureHelp(FDocsStore, FpDoc.EffectiveUnit);
       for PIdx := 0 to High(ParamParts) do
       begin
         Result.Signatures[OutCount].Parameters[PIdx].LabelText := ParamParts[PIdx];
-        Result.Signatures[OutCount].Parameters[PIdx].DocumentationMarkdown := '';
+        CombinedParamMd := '';
+        if HasFpDoc and FpDoc.HasParams then
+        begin
+          ParamNames := ExtractParamNamesFromSignaturePart(ParamParts[PIdx]);
+          for NameIdx := 0 to High(ParamNames) do
+          begin
+            if FpDoc.FindParam(ParamNames[NameIdx], ParamDoc) and
+               (ParamDoc.PrimaryDocNode <> nil) then
+            begin
+              ParamItemMd := RenderDocNodeMarkdown(ParamDoc.PrimaryDocNode, ParamOpts);
+              if ParamItemMd <> '' then
+              begin
+                if Length(ParamNames) = 1 then
+                  CombinedParamMd := ParamItemMd
+                else
+                begin
+                  if CombinedParamMd <> '' then
+                    CombinedParamMd := CombinedParamMd + #10#10;
+                  CombinedParamMd := CombinedParamMd + '`' + ParamDoc.Name + '`: ' + ParamItemMd;
+                end;
+              end;
+            end;
+          end;
+        end;
+        Result.Signatures[OutCount].Parameters[PIdx].DocumentationMarkdown := CombinedParamMd;
       end;
       Inc(OutCount);
     end;
