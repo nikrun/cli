@@ -79,6 +79,7 @@ begin
   AssertEquals(JoinPath(BaseSlot, 'codetools'), Paths.CodeToolsDir);
 
   AssertEquals('cli-test', CacheSlotName(csCliTest));
+  AssertEquals('cli-test-cov', CacheSlotName(csCliTestCoverage));
   AssertEquals('lsp-build', CacheSlotName(csLspBuild));
   AssertEquals('lsp-test', CacheSlotName(csLspTest));
   AssertEquals(JoinPath(JoinPath(ProjectCacheRoot(FProject), 'lsp-fallback'), 'codetools'),

@@ -6,12 +6,13 @@ unit nik.process.testbinary;
 interface
 
 uses
-  SysUtils, nik.process;
+  SysUtils, nik.types, nik.process;
 
 type
   TTestBinaryRunOptions = record
     WorkDir: string;
     IdsFile: string;
+    ExtraArgs: TStringArray;
     TimeoutSeconds: Integer;
   end;
 
@@ -48,7 +49,7 @@ var
   Chunk: string;
   StartTick, TimeoutMs: QWord;
   RemainMs: Int64;
-  WaitMs: Integer;
+  WaitMs, I: Integer;
 begin
   TimedOut := False;
   TimeoutMs := QWord(Options.TimeoutSeconds) * 1000;
@@ -58,6 +59,8 @@ begin
       Proc.WorkDir := Options.WorkDir;
     if Options.IdsFile <> '' then
       Proc.AddArgs(['--ids-file', Options.IdsFile]);
+    for I := 0 to High(Options.ExtraArgs) do
+      Proc.AddArg(Options.ExtraArgs[I]);
     Proc.IoMode := pimPipesMerged;
     Proc.Start;
     StartTick := GetTickCount64;

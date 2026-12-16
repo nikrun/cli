@@ -8,6 +8,14 @@ unit nikrun_test_reporter;
 
 interface
 
+type
+  TNikTestHookProc = procedure(const TestId: AnsiString);
+  TNikTestEndHookProc = procedure;
+
+var
+  NikOnTestStartHook: TNikTestHookProc = nil;
+  NikOnTestEndHook: TNikTestEndHookProc = nil;
+
 function NikRunRegisteredTests: Integer;
 
 implementation
@@ -17,8 +25,18 @@ uses
 
 const
   EVENT_PREFIX = '@@nik-test ';
+  MAX_STACK_FRAMES = 32;
 
 type
+  TReporterStackFrame = record
+    Address: string;
+    Symbol: string;
+    SourceFile: string;
+    SourceUnit: string;
+    Line: Integer;
+  end;
+  TReporterStackFrameArray = array of TReporterStackFrame;
+
   TNikTestListener = class(TInterfacedObject, ITestListener)
   private
     FStartTick: QWord;
@@ -140,30 +158,257 @@ begin
   Result := False;
 end;
 
-{ Splits fpcunit's LocationInfo, a line-info backtrace entry such as
-  '  $00000001000123AB  TFOO__TESTBAR,  line 17 of foo.test.pas', into file and line. Without
-  line info both stay empty. }
-procedure ParseLocation(const Info: string; out SourceFile: string; out Line: Integer);
+{ Splits a BackTraceStrFunc line such as
+  '  $00000001000123AB  TFOO__TESTBAR,  line 17 of foo.test.pas'
+  into address, symbol, source file and line number. }
+procedure ParseBackTraceInfo(const Info: string; out Address, Symbol, SourceFile: string;
+  out LineNum: Integer);
 var
-  P, Q, Code: Integer;
-  Rest: string;
+  Trimmed, Rest, Padded, LinePart: string;
+  Sp, P, Q, Code: Integer;
 begin
+  Address := '';
+  Symbol := '';
   SourceFile := '';
-  Line := 0;
-  P := Pos(' line ', Info);
-  if P = 0 then
+  LineNum := 0;
+  Trimmed := Trim(Info);
+  if Trimmed = '' then
     Exit;
-  Rest := Copy(Info, P + Length(' line '), MaxInt);
-  Q := Pos(' of ', Rest);
+
+  if Trimmed[1] = '$' then
+  begin
+    Sp := Pos(' ', Trimmed);
+    if Sp > 0 then
+    begin
+      Address := Copy(Trimmed, 1, Sp - 1);
+      Rest := Trim(Copy(Trimmed, Sp + 1, MaxInt));
+    end
+    else
+    begin
+      Address := Trimmed;
+      Rest := '';
+    end;
+  end
+  else
+    Rest := Trimmed;
+
+  if (Rest = '') or (Rest = '<no map file>') then
+    Exit;
+
+  Padded := ' ' + Rest;
+  P := Pos(' line ', Padded);
+  if P > 0 then
+  begin
+    Symbol := Trim(Copy(Padded, 1, P - 1));
+    if (Symbol <> '') and (Symbol[Length(Symbol)] = ',') then
+      Symbol := Trim(Copy(Symbol, 1, Length(Symbol) - 1));
+    LinePart := Copy(Padded, P + Length(' line '), MaxInt);
+    Q := Pos(' of ', LinePart);
+    if Q > 0 then
+    begin
+      Val(Trim(Copy(LinePart, 1, Q - 1)), LineNum, Code);
+      SourceFile := Trim(Copy(LinePart, Q + Length(' of '), MaxInt));
+      if (Code <> 0) or (LineNum <= 0) or (SourceFile = '') then
+      begin
+        SourceFile := '';
+        LineNum := 0;
+      end;
+      Exit;
+    end;
+  end;
+
+  Symbol := Rest;
+  if (Symbol <> '') and (Symbol[Length(Symbol)] = ',') then
+    Symbol := Trim(Copy(Symbol, 1, Length(Symbol) - 1));
+end;
+
+procedure ParseLocation(const Info: string; out SourceFile: string; out LineNum: Integer);
+var
+  Address, Symbol: string;
+begin
+  ParseBackTraceInfo(Info, Address, Symbol, SourceFile, LineNum);
+end;
+
+function StartsWithUpper(const Value, Prefix: string): Boolean;
+begin
+  Result := (Length(Value) >= Length(Prefix)) and
+    (Copy(Value, 1, Length(Prefix)) = Prefix);
+end;
+
+function IsTopAssertionFrame(const Frame: TReporterStackFrame): Boolean;
+var
+  UnitLower, SymUpper: string;
+begin
+  UnitLower := LowerCase(Frame.SourceUnit);
+  SymUpper := UpperCase(Frame.Symbol);
+  if (UnitLower = 'fpcunit') or (UnitLower = 'testutils') then
+    Exit(True);
+  Result := StartsWithUpper(SymUpper, 'TASSERT') or
+    StartsWithUpper(SymUpper, 'FPC_RAISE') or
+    (SymUpper = 'COMPARISONMSG') or
+    (SymUpper = 'CALLERADDR');
+end;
+
+function IsBottomHarnessFrame(const Frame: TReporterStackFrame): Boolean;
+var
+  UnitLower, SymUpper: string;
+begin
+  UnitLower := LowerCase(Frame.SourceUnit);
+  SymUpper := UpperCase(Frame.Symbol);
+  if (UnitLower = 'nikrun_test_reporter') or (UnitLower = 'nik_test_runner') or
+     (UnitLower = 'nikrun_test_coverage') or (UnitLower = 'testregistry') or
+     (UnitLower = 'fpcunit') then
+    Exit(True);
+  Result := StartsWithUpper(SymUpper, 'PROTECTTEST') or
+    StartsWithUpper(SymUpper, 'TTESTCASE__RUN') or
+    StartsWithUpper(SymUpper, 'TTESTCASE$_$RUN') or
+    StartsWithUpper(SymUpper, 'TTESTCASE.RUN') or
+    StartsWithUpper(SymUpper, 'TTESTRESULT') or
+    StartsWithUpper(SymUpper, 'NIKRUNREGISTEREDTESTS') or
+    StartsWithUpper(SymUpper, 'RUNNODE');
+end;
+
+{ Collects the live exception backtrace (ExceptAddr + ExceptFrames) while TTestResult.RunProtected
+  is still inside its except block, skipping fpcunit assertion wrappers at the top and stopping at
+  the test runner harness boundary at the bottom. }
+function CollectLiveStackFrames(const PrimaryLocationInfo: string): TReporterStackFrameArray;
+var
+  RawAddrs: array of CodePointer;
+  Count, I, N: Integer;
+  Frames: PCodePointer;
+  InfoText: string;
+  Frame: TReporterStackFrame;
+  SeenUserFrame: Boolean;
+begin
+  Result := nil;
+  RawAddrs := nil;
+  if ExceptAddr <> nil then
+  begin
+    SetLength(RawAddrs, 1);
+    RawAddrs[0] := ExceptAddr;
+  end;
+  Count := ExceptFrameCount;
+  Frames := ExceptFrames;
+  if (Count > 0) and (Frames <> nil) then
+  begin
+    if Count > MAX_STACK_FRAMES then
+      Count := MAX_STACK_FRAMES;
+    for I := 0 to Count - 1 do
+      if Frames[I] <> nil then
+      begin
+        SetLength(RawAddrs, Length(RawAddrs) + 1);
+        RawAddrs[High(RawAddrs)] := Frames[I];
+      end;
+  end;
+
+  SeenUserFrame := False;
+  for I := 0 to High(RawAddrs) do
+  begin
+    if (I = 0) and (PrimaryLocationInfo <> '') then
+      InfoText := PrimaryLocationInfo
+    else
+      InfoText := BackTraceStrFunc(RawAddrs[I]);
+
+    Frame := Default(TReporterStackFrame);
+    ParseBackTraceInfo(InfoText, Frame.Address, Frame.Symbol, Frame.SourceFile, Frame.Line);
+    Frame.SourceUnit := ChangeFileExt(ExtractFileName(Frame.SourceFile), '');
+
+    if not SeenUserFrame then
+    begin
+      if (I > 0) and IsTopAssertionFrame(Frame) then
+        Continue;
+      if (I > 0) and IsBottomHarnessFrame(Frame) then
+        Break;
+      if not IsTopAssertionFrame(Frame) and not IsBottomHarnessFrame(Frame) then
+        SeenUserFrame := True;
+    end
+    else if IsBottomHarnessFrame(Frame) then
+      Break;
+
+    if (Frame.Symbol = '') and (Frame.SourceFile = '') and (Frame.Address = '') then
+      Continue;
+
+    N := Length(Result);
+    if (N > 0) and (Frame.SourceFile <> '') and (Frame.Line > 0) and
+       SameText(Result[N - 1].SourceFile, Frame.SourceFile) and
+       (Result[N - 1].Line = Frame.Line) and
+       ((Result[N - 1].Symbol = Frame.Symbol) or (Result[N - 1].Symbol = '') or (Frame.Symbol = '')) then
+      Continue;
+
+    SetLength(Result, N + 1);
+    Result[N] := Frame;
+    if Length(Result) >= MAX_STACK_FRAMES then
+      Break;
+  end;
+end;
+
+function StackFramesToJson(const Frames: TReporterStackFrameArray): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(Frames) do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result +
+      '{"symbol":' + JsonStr(Frames[I].Symbol) +
+      ',"file":' + JsonStr(Frames[I].SourceFile) +
+      ',"unit":' + JsonStr(Frames[I].SourceUnit) +
+      ',"line":' + IntToStr(Frames[I].Line) +
+      ',"address":' + JsonStr(Frames[I].Address) + '}';
+  end;
+  Result := Result + ']';
+end;
+
+{ Extracts Expected and Actual from fpcunit ComparisonMsg strings:
+  ' expected: <EXP> but was: <ACT>' or '"msg" expected: <EXP> but was: <ACT>'
+  (optionally prefixed with '[SETUP] ' or '[TEARDOWN] '). }
+function TryParseComparison(const MessageText: string; out Expected, Actual: string): Boolean;
+const
+  EXP_MARKER = ' expected: <';
+  QUOTED_EXP_MARKER = '" expected: <';
+  BUT_MARKER = '> but was: <';
+var
+  Body, Rest, Tail: string;
+  P, Q: Integer;
+begin
+  Result := False;
+  Expected := '';
+  Actual := '';
+  Body := MessageText;
+  if Copy(Body, 1, 8) = '[SETUP] ' then
+    Delete(Body, 1, 8)
+  else if Copy(Body, 1, 11) = '[TEARDOWN] ' then
+    Delete(Body, 1, 11);
+
+  if (Length(Body) < Length(EXP_MARKER) + Length(BUT_MARKER) + 1) or
+     (Body[Length(Body)] <> '>') then
+    Exit;
+
+  if Copy(Body, 1, Length(EXP_MARKER)) = EXP_MARKER then
+    Rest := Copy(Body, Length(EXP_MARKER) + 1, MaxInt)
+  else if Body[1] = '"' then
+  begin
+    P := Pos(QUOTED_EXP_MARKER, Body);
+    if P <= 1 then
+      Exit;
+    Rest := Copy(Body, P + Length(QUOTED_EXP_MARKER), MaxInt);
+  end
+  else
+    Exit;
+
+  Q := Pos(BUT_MARKER, Rest);
   if Q = 0 then
     Exit;
-  Val(Trim(Copy(Rest, 1, Q - 1)), Line, Code);
-  SourceFile := Trim(Copy(Rest, Q + Length(' of '), MaxInt));
-  if (Code <> 0) or (Line <= 0) or (SourceFile = '') then
-  begin
-    SourceFile := '';
-    Line := 0;
-  end;
+  Tail := Copy(Rest, Q + Length(BUT_MARKER), MaxInt);
+  // Reject ambiguous splits if '> but was: <' appears more than once
+  if Pos(BUT_MARKER, Tail) > 0 then
+    Exit;
+
+  Expected := Copy(Rest, 1, Q - 1);
+  Actual := Copy(Tail, 1, Length(Tail) - 1);
+  Result := True;
 end;
 
 constructor TNikTestListener.Create(Ids: TStringList);
@@ -188,6 +433,8 @@ begin
     Exit;
   FStartTick := GetTickCount64;
   FReported := False;
+  if Assigned(NikOnTestStartHook) and (ATest is TTestCase) then
+    NikOnTestStartHook(TestIdOf(ATest));
   Emit('{"event":"start",' + TestHead(ATest) + '}');
 end;
 
@@ -195,24 +442,39 @@ procedure TNikTestListener.EndTest(ATest: TTest);
 begin
   if not IsSelected(ATest) then
     Exit;
+  if Assigned(NikOnTestEndHook) and (ATest is TTestCase) then
+    NikOnTestEndHook();
   if not FReported then
     Emit('{"event":"pass",' + TestHead(ATest) + ',"durationMs":' + IntToStr(ElapsedMs) + '}');
 end;
 
 procedure TNikTestListener.EmitFailure(ATest: TTest; AFailure: TTestFailure; const Kind: string);
 var
-  SourceFile: string;
-  Line: Integer;
+  SourceFile, Expected, Actual, ExtraJson: string;
+  LineNum: Integer;
+  Frames: TReporterStackFrameArray;
 begin
   FReported := True;
   Inc(FFailed);
   // fpcunit never fills SourceUnitName/LineNumber; the location comes from the raising address
-  ParseLocation(AFailure.LocationInfo, SourceFile, Line);
+  ParseLocation(AFailure.LocationInfo, SourceFile, LineNum);
+  Frames := CollectLiveStackFrames(AFailure.LocationInfo);
+  if (SourceFile = '') and (Length(Frames) > 0) and (Frames[0].SourceFile <> '') then
+  begin
+    SourceFile := Frames[0].SourceFile;
+    LineNum := Frames[0].Line;
+  end;
+  ExtraJson := '';
+  if (Kind = 'failure') and TryParseComparison(AFailure.ExceptionMessage, Expected, Actual) then
+    ExtraJson := ',"expected":' + JsonStr(Expected) + ',"actual":' + JsonStr(Actual);
+  if Length(Frames) > 0 then
+    ExtraJson := ExtraJson + ',"stack":' + StackFramesToJson(Frames);
+
   Emit('{"event":"fail",' + TestHead(ATest) + ',"kind":' + JsonStr(Kind) + ',"message":' +
     JsonStr(AFailure.ExceptionMessage) + ',"exception":' + JsonStr(AFailure.ExceptionClassName) +
     ',"sourceFile":' + JsonStr(SourceFile) +
     ',"sourceUnit":' + JsonStr(ChangeFileExt(ExtractFileName(SourceFile), '')) +
-    ',"line":' + IntToStr(Line) + ',"durationMs":' + IntToStr(ElapsedMs) + '}');
+    ',"line":' + IntToStr(LineNum) + ',"durationMs":' + IntToStr(ElapsedMs) + ExtraJson + '}');
 end;
 
 procedure TNikTestListener.AddFailure(ATest: TTest; AFailure: TTestFailure);

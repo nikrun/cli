@@ -1,0 +1,390 @@
+unit nik.test.coverage.test;
+
+interface
+
+uses
+  SysUtils, fpcunit, testregistry, fpjson, nik.types, nik.test.coverage;
+
+type
+  TTestCoverageTests = class(TTestCase)
+  private
+    FTempDir: string;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestSupportUnitFileNameConvention;
+    procedure TestDiscoversOnlyCoverableProjectUnits;
+    procedure TestInstrumentsBranchesLoopsTryAndPreservesLineCount;
+    procedure TestSkipsTypeOnlyUnitsAndInactiveConditionals;
+    procedure TestAppliesRawHitsPerTestJsonAndLcov;
+    procedure TestEndToEndCoverageRunWithRealCompiler;
+  end;
+
+implementation
+
+uses
+  Classes, jsonparser, Pascaline.Cli.Command, nik.paths, nik.fs, nik.sdk.component.compiler, nik.sdk.resolve,
+  nik.cmd.tests, nik.testkit;
+
+procedure TTestCoverageTests.SetUp;
+begin
+  FTempDir := UniqueTempDir('nik-coverage-test');
+  EnsureDirExists(FTempDir);
+end;
+
+procedure TTestCoverageTests.TearDown;
+begin
+  if DirectoryExists(FTempDir) then
+    DeleteDirectoryRecursive(FTempDir);
+end;
+
+function CountNewlines(const S: string): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 1 to Length(S) do
+    if S[I] = #10 then
+      Inc(Result);
+end;
+
+procedure TTestCoverageTests.TestSupportUnitFileNameConvention;
+begin
+  AssertTrue(IsTestSupportUnitFileName('calc.testkit.pas'));
+  AssertTrue(IsTestSupportUnitFileName('calc_testkit.pas'));
+  AssertTrue(IsTestSupportUnitFileName('CALC.TESTKIT.PP'));
+  AssertFalse(IsTestSupportUnitFileName('calc.pas'));
+  AssertFalse(IsTestSupportUnitFileName('calc.test.pas'));
+end;
+
+procedure TTestCoverageTests.TestDiscoversOnlyCoverableProjectUnits;
+var
+  SrcDir: string;
+  UnitPaths, Found: TStringArray;
+begin
+  SrcDir := JoinPath(FTempDir, 'src');
+  EnsureDirExists(SrcDir);
+  WriteFileTextUtf8(JoinPath(SrcDir, 'app.pas'), 'program app; begin end.');
+  WriteFileTextUtf8(JoinPath(SrcDir, 'calc.pas'), 'unit calc; interface implementation end.');
+  WriteFileTextUtf8(JoinPath(SrcDir, 'unused.pas'), 'unit unused; interface implementation end.');
+  WriteFileTextUtf8(JoinPath(SrcDir, 'calc.test.pas'), 'unit calc.test; interface implementation end.');
+  WriteFileTextUtf8(JoinPath(SrcDir, 'calc.testkit.pas'), 'unit calc.testkit; interface implementation end.');
+  EnsureDirExists(JoinPath(FTempDir, '.nik/cache'));
+  WriteFileTextUtf8(JoinPath(FTempDir, '.nik/cache/nikmanifest.pas'), 'unit nikmanifest; interface implementation end.');
+  EnsureDirExists(JoinPath(FTempDir, 'vendor/lazarus/lcl'));
+  WriteFileTextUtf8(JoinPath(FTempDir, 'vendor/lazarus/lcl/forms.pp'), 'unit Forms; interface implementation end.');
+
+  SetLength(UnitPaths, 2);
+  UnitPaths[0] := 'src';
+  UnitPaths[1] := 'vendor/lazarus/lcl';
+  Found := DiscoverCoverableUnitFiles(FTempDir, 'src/app.pas', UnitPaths);
+  AssertEquals(2, Length(Found));
+  AssertEquals('calc.pas', ExtractFileName(Found[0]));
+  AssertEquals('unused.pas', ExtractFileName(Found[1]));
+end;
+
+procedure TTestCoverageTests.TestInstrumentsBranchesLoopsTryAndPreservesLineCount;
+const
+  SRC =
+    'unit sample_calc;' + #10 +
+    'interface' + #10 +
+    'function Classify(X: Integer): string;' + #10 +
+    'implementation' + #10 +
+    'function Classify(X: Integer): string;' + #10 +
+    'var' + #10 +
+    '  I: Integer;' + #10 +
+    'begin' + #10 +
+    '  if X > 10 then' + #10 +
+    '    Exit(''big'');' + #10 +
+    '  if X < 0 then' + #10 +
+    '    Result := ''neg''' + #10 +
+    '  else' + #10 +
+    '  begin' + #10 +
+    '    case X of' + #10 +
+    '      0: Result := ''zero'';' + #10 +
+    '      1, 2: Result := ''small''' + #10 +
+    '    else' + #10 +
+    '      Result := ''mid'';' + #10 +
+    '    end;' + #10 +
+    '  end;' + #10 +
+    '  for I := 1 to 2 do' + #10 +
+    '    X := X + I;' + #10 +
+    '  try' + #10 +
+    '    if X = 999 then' + #10 +
+    '      raise Exception.Create(''boom'');' + #10 +
+    '  except' + #10 +
+    '    on E: Exception do' + #10 +
+    '      Result := E.Message;' + #10 +
+    '  end;' + #10 +
+    'end;' + #10 +
+    'end.' + #10;
+var
+  NextId: Integer;
+  Rep: TCoverageFileReport;
+  OutSrc: string;
+  ModFlag: Boolean;
+begin
+  NextId := 0;
+  InstrumentPascalUnitSource(JoinPath(FTempDir, 'sample_calc.pas'), SRC, [], NextId, Rep, OutSrc, ModFlag);
+  AssertTrue('unit was instrumented', ModFlag);
+  AssertEquals('1:1 line count preserved', CountNewlines(SRC), CountNewlines(OutSrc));
+  AssertTrue('injects nikrun_test_coverage into interface', Pos('uses nikrun_test_coverage;', OutSrc) > 0);
+  AssertEquals('1 procedure declaration', 1, Length(Rep.Declarations));
+  AssertEquals('Classify', Rep.Declarations[0].Name);
+  AssertTrue('multiple statements recorded', Length(Rep.Statements) >= 6);
+  // First statement is 'if X > 10 then' (no explicit else -> 2 branches: then + implicit else)
+  AssertEquals(2, Length(Rep.Statements[0].Branches));
+  AssertEquals('then', Rep.Statements[0].Branches[0].LabelText);
+  AssertEquals('else', Rep.Statements[0].Branches[1].LabelText);
+  AssertTrue('implicit else references parent stmt probe',
+    Rep.Statements[0].Branches[1].ImplicitElseOfStmtProbeId >= 0);
+end;
+
+procedure TTestCoverageTests.TestSkipsTypeOnlyUnitsAndInactiveConditionals;
+const
+  TYPES_ONLY =
+    'unit only_types;' + #10 +
+    'interface' + #10 +
+    'type TKind = (kOne, kTwo);' + #10 +
+    'const Magic = 42;' + #10 +
+    'implementation' + #10 +
+    'end.' + #10;
+  COND_SRC =
+    'unit cond_unit;' + #10 +
+    'interface' + #10 +
+    'function Value: Integer;' + #10 +
+    'implementation' + #10 +
+    'function Value: Integer;' + #10 +
+    'begin' + #10 +
+    '{$IFDEF ACTIVE_FEATURE}' + #10 +
+    '  Result := 1;' + #10 +
+    '{$ELSE}' + #10 +
+    '  Result := 2;' + #10 +
+    '  Result := Result + 3;' + #10 +
+    '{$ENDIF}' + #10 +
+    'end;' + #10 +
+    'end.' + #10;
+var
+  NextId: Integer;
+  Rep: TCoverageFileReport;
+  OutSrc: string;
+  ModFlag: Boolean;
+begin
+  NextId := 0;
+  InstrumentPascalUnitSource(JoinPath(FTempDir, 'only_types.pas'), TYPES_ONLY, [], NextId, Rep, OutSrc, ModFlag);
+  AssertFalse('type-only unit is untouched', ModFlag);
+  AssertEquals(0, NextId);
+
+  InstrumentPascalUnitSource(JoinPath(FTempDir, 'cond_unit.pas'), COND_SRC, ['ACTIVE_FEATURE'], NextId, Rep, OutSrc, ModFlag);
+  AssertTrue(ModFlag);
+  AssertEquals('only the 1 statement in the active branch is instrumented', 1, Length(Rep.Statements));
+  AssertEquals(8, Rep.Statements[0].Line);
+end;
+
+procedure TTestCoverageTests.TestAppliesRawHitsPerTestJsonAndLcov;
+const
+  MINI_SRC =
+    'unit mini;' + #10 +
+    'interface' + #10 +
+    'function Sign(X: Integer): Integer;' + #10 +
+    'implementation' + #10 +
+    'function Sign(X: Integer): Integer;' + #10 +
+    'begin' + #10 +
+    '  if X >= 0 then' + #10 +
+    '    Result := 1' + #10 +
+    '  else' + #10 +
+    '    Result := -1;' + #10 +
+    'end;' + #10 +
+    'end.' + #10;
+var
+  Session: TCoverageSession;
+  NextId: Integer;
+  Rep: TCoverageFileReport;
+  OutSrc, RawCov, Lcov: string;
+  ModFlag: Boolean;
+  Json: TJSONObject;
+begin
+  NextId := 0;
+  InstrumentPascalUnitSource(JoinPath(FTempDir, 'mini.pas'), MINI_SRC, [], NextId, Rep, OutSrc, ModFlag);
+  AssertTrue(ModFlag);
+
+  Session := Default(TCoverageSession);
+  Session.Enabled := True;
+  Session.TotalProbeCount := NextId;
+  SetLength(Session.Files, 1);
+  Session.Files[0] := Rep;
+
+  // Simulate hitting declaration + if statement + then branch twice in test A, never else branch
+  RawCov :=
+    'NIKCOV 1 ' + IntToStr(NextId) + #10 +
+    'TOTAL ' + IntToStr(Rep.Declarations[0].ProbeId) + ' 2' + #10 +
+    'TOTAL ' + IntToStr(Rep.Statements[0].ProbeId) + ' 2' + #10 +
+    'TOTAL ' + IntToStr(Rep.Statements[0].Branches[0].ProbeId) + ' 2' + #10 +
+    'TEST mini.test.TMiniTests.TestPos' + #10 +
+    'HIT ' + IntToStr(Rep.Declarations[0].ProbeId) + ' 2' + #10 +
+    'HIT ' + IntToStr(Rep.Statements[0].ProbeId) + ' 2' + #10 +
+    'HIT ' + IntToStr(Rep.Statements[0].Branches[0].ProbeId) + ' 2' + #10 +
+    'ENDTEST' + #10;
+
+  ApplyCoverageDataText(Session, RawCov);
+  AssertEquals(1, Session.DeclarationsCount.Covered);
+  AssertEquals(1, Session.DeclarationsCount.Total);
+  AssertEquals(1, Session.BranchesCount.Covered);
+  AssertEquals(2, Session.BranchesCount.Total);
+  AssertEquals(2, Session.StatementsCount.Covered);
+  AssertEquals(3, Session.StatementsCount.Total);
+  AssertEquals(1, Length(Session.Files[0].PerTest));
+  AssertEquals('mini.test.TMiniTests.TestPos', Session.Files[0].PerTest[0].TestId);
+
+  Json := CoverageSessionToJson(Session);
+  try
+    AssertEquals(2, Json.Objects['statements'].Integers['covered']);
+    AssertEquals(3, Json.Objects['statements'].Integers['total']);
+    AssertEquals(1, Json.Arrays['files'].Count);
+    AssertEquals(1, Json.Arrays['files'].Objects[0].Arrays['perTest'].Count);
+  finally
+    Json.Free;
+  end;
+
+  Lcov := BuildCoverageLcov(Session);
+  AssertTrue(Pos('FN:5,Sign', Lcov) > 0);
+  AssertTrue(Pos('FNDA:2,Sign', Lcov) > 0);
+  AssertTrue(Pos('BRF:2', Lcov) > 0);
+  AssertTrue(Pos('BRH:1', Lcov) > 0);
+  AssertTrue(Pos('end_of_record', Lcov) > 0);
+  AssertTrue(Pos('Coverage: statements ', FormatCoverageSummaryLine(Session)) = 1);
+end;
+
+procedure TTestCoverageTests.TestEndToEndCoverageRunWithRealCompiler;
+var
+  Compilers: TInstalledCompilerArray;
+  FpcVer, LcovFile, StreamOut: string;
+  RootCmd: TCommand;
+  ExitCode, I: Integer;
+  Root, CovObj, File0, File1: TJSONObject;
+  FilesArr: TJSONArray;
+  StreamLines: TStringList;
+  SawCoverageEvent: Boolean;
+begin
+  Compilers := ListInstalledCompilers;
+  if Length(Compilers) = 0 then
+    Ignore('No Free Pascal SDK installed locally for end-to-end coverage compile test.');
+  FpcVer := Compilers[High(Compilers)].Manifest.FpcVersion;
+
+  WriteFileTextUtf8(JoinPath(FTempDir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: covdemo' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: ' + FpcVer + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src]' + LineEnding +
+    '    warnings:' + LineEnding +
+    '      asErrors: true' + LineEnding);
+
+  EnsureDirExists(JoinPath(FTempDir, 'src'));
+  WriteFileTextUtf8(JoinPath(FTempDir, 'src/mathops.pas'),
+    'unit mathops;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    'function ClampPos(X: Integer): Integer;' + LineEnding +
+    'function UntestedHelper(X: Integer): Integer;' + LineEnding +
+    'implementation' + LineEnding +
+    'function ClampPos(X: Integer): Integer;' + LineEnding +
+    'begin' + LineEnding +
+    '  if X > 0 then' + LineEnding +
+    '    Result := X' + LineEnding +
+    '  else' + LineEnding +
+    '    Result := 0;' + LineEnding +
+    'end;' + LineEnding +
+    'function UntestedHelper(X: Integer): Integer;' + LineEnding +
+    'begin' + LineEnding +
+    '  Result := X * 2;' + LineEnding +
+    'end;' + LineEnding +
+    'end.' + LineEnding);
+
+  WriteFileTextUtf8(JoinPath(FTempDir, 'src/untested_unit.pas'),
+    'unit untested_unit;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    'function NeverCalled: Integer;' + LineEnding +
+    'implementation' + LineEnding +
+    'function NeverCalled: Integer;' + LineEnding +
+    'begin' + LineEnding +
+    '  Result := 99;' + LineEnding +
+    'end;' + LineEnding +
+    'end.' + LineEnding);
+
+  WriteFileTextUtf8(JoinPath(FTempDir, 'src/mathops.test.pas'),
+    'unit mathops.test;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    'uses fpcunit, testregistry, mathops;' + LineEnding +
+    'type' + LineEnding +
+    '  TMathOpsTests = class(TTestCase)' + LineEnding +
+    '  published' + LineEnding +
+    '    procedure TestPositiveOnly;' + LineEnding +
+    '  end;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure TMathOpsTests.TestPositiveOnly;' + LineEnding +
+    'begin' + LineEnding +
+    '  AssertEquals(5, ClampPos(5));' + LineEnding +
+    'end;' + LineEnding +
+    'initialization' + LineEnding +
+    '  RegisterTest(TMathOpsTests);' + LineEnding +
+    'end.' + LineEnding);
+
+  LcovFile := JoinPath(FTempDir, 'coverage/lcov.info');
+  RootCmd := TCommand.Create('nik', '');
+  try
+    RootCmd.AddCommand(TTestCommand.Create);
+    Root := RunCommandJson(RootCmd, ['test', '--coverage', '--coverage-lcov', LcovFile,
+      '--offline', '--json', '--manifest', FTempDir], ExitCode);
+    try
+      AssertEquals('nik test --coverage succeeded: ' + Root.AsJSON, 0, ExitCode);
+      AssertTrue('LCOV file created', FileExists(LcovFile));
+      AssertTrue(Root.Booleans['success']);
+      AssertEquals('0 heaptrc leaks during coverage run', 0, Root.Objects['leaks'].Integers['unfreedBlocks']);
+      CovObj := Root.Objects['coverage'];
+      FilesArr := CovObj.Arrays['files'];
+      AssertEquals('both mathops and untested_unit are reported', 2, FilesArr.Count);
+
+      File0 := FilesArr.Objects[0];
+      File1 := FilesArr.Objects[1];
+      AssertEquals('mathops', File0.Strings['unit']);
+      AssertEquals(1, File0.Objects['declarations'].Integers['covered']);
+      AssertEquals(2, File0.Objects['declarations'].Integers['total']);
+      AssertEquals(1, File0.Objects['branches'].Integers['covered']);
+      AssertEquals(2, File0.Objects['branches'].Integers['total']);
+      AssertEquals(1, File0.Arrays['perTest'].Count);
+
+      AssertEquals('untested_unit', File1.Strings['unit']);
+      AssertEquals(0, File1.Objects['statements'].Integers['covered']);
+      AssertEquals(1, File1.Objects['statements'].Integers['total']);
+    finally
+      Root.Free;
+    end;
+
+    // Also verify --json-stream emits {"event":"coverage", ...} before summary
+    ExitCode := RunCommandArgs(RootCmd, ['test', '--coverage', '--offline', '--json-stream',
+      '--manifest', FTempDir], StreamOut);
+    AssertEquals(0, ExitCode);
+    SawCoverageEvent := False;
+    StreamLines := TStringList.Create;
+    try
+      StreamLines.Text := StreamOut;
+      for I := 0 to StreamLines.Count - 1 do
+        if Pos('"event":"coverage"', StringReplace(StreamLines[I], ' ', '', [rfReplaceAll])) > 0 then
+          SawCoverageEvent := True;
+    finally
+      StreamLines.Free;
+    end;
+    AssertTrue('stream emitted coverage event: ' + StreamOut, SawCoverageEvent);
+  finally
+    RootCmd.Free;
+  end;
+end;
+
+initialization
+  RegisterTest(TTestCoverageTests);
+end.

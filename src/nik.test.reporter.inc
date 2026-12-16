@@ -10,6 +10,14 @@ TEST_REPORTER_SOURCE =
   '' + LineEnding +
   'interface' + LineEnding +
   '' + LineEnding +
+  'type' + LineEnding +
+  '  TNikTestHookProc = procedure(const TestId: AnsiString);' + LineEnding +
+  '  TNikTestEndHookProc = procedure;' + LineEnding +
+  '' + LineEnding +
+  'var' + LineEnding +
+  '  NikOnTestStartHook: TNikTestHookProc = nil;' + LineEnding +
+  '  NikOnTestEndHook: TNikTestEndHookProc = nil;' + LineEnding +
+  '' + LineEnding +
   'function NikRunRegisteredTests: Integer;' + LineEnding +
   '' + LineEnding +
   'implementation' + LineEnding +
@@ -19,8 +27,18 @@ TEST_REPORTER_SOURCE =
   '' + LineEnding +
   'const' + LineEnding +
   '  EVENT_PREFIX = ''@@nik-test '';' + LineEnding +
+  '  MAX_STACK_FRAMES = 32;' + LineEnding +
   '' + LineEnding +
   'type' + LineEnding +
+  '  TReporterStackFrame = record' + LineEnding +
+  '    Address: string;' + LineEnding +
+  '    Symbol: string;' + LineEnding +
+  '    SourceFile: string;' + LineEnding +
+  '    SourceUnit: string;' + LineEnding +
+  '    Line: Integer;' + LineEnding +
+  '  end;' + LineEnding +
+  '  TReporterStackFrameArray = array of TReporterStackFrame;' + LineEnding +
+  '' + LineEnding +
   '  TNikTestListener = class(TInterfacedObject, ITestListener)' + LineEnding +
   '  private' + LineEnding +
   '    FStartTick: QWord;' + LineEnding +
@@ -142,30 +160,257 @@ TEST_REPORTER_SOURCE =
   '  Result := False;' + LineEnding +
   'end;' + LineEnding +
   '' + LineEnding +
-  '{ Splits fpcunit''s LocationInfo, a line-info backtrace entry such as' + LineEnding +
-  '  ''  $00000001000123AB  TFOO__TESTBAR,  line 17 of foo.test.pas'', into file and line. Without' + LineEnding +
-  '  line info both stay empty. }' + LineEnding +
-  'procedure ParseLocation(const Info: string; out SourceFile: string; out Line: Integer);' + LineEnding +
+  '{ Splits a BackTraceStrFunc line such as' + LineEnding +
+  '  ''  $00000001000123AB  TFOO__TESTBAR,  line 17 of foo.test.pas''' + LineEnding +
+  '  into address, symbol, source file and line number. }' + LineEnding +
+  'procedure ParseBackTraceInfo(const Info: string; out Address, Symbol, SourceFile: string;' + LineEnding +
+  '  out LineNum: Integer);' + LineEnding +
   'var' + LineEnding +
-  '  P, Q, Code: Integer;' + LineEnding +
-  '  Rest: string;' + LineEnding +
+  '  Trimmed, Rest, Padded, LinePart: string;' + LineEnding +
+  '  Sp, P, Q, Code: Integer;' + LineEnding +
   'begin' + LineEnding +
+  '  Address := '''';' + LineEnding +
+  '  Symbol := '''';' + LineEnding +
   '  SourceFile := '''';' + LineEnding +
-  '  Line := 0;' + LineEnding +
-  '  P := Pos('' line '', Info);' + LineEnding +
-  '  if P = 0 then' + LineEnding +
+  '  LineNum := 0;' + LineEnding +
+  '  Trimmed := Trim(Info);' + LineEnding +
+  '  if Trimmed = '''' then' + LineEnding +
   '    Exit;' + LineEnding +
-  '  Rest := Copy(Info, P + Length('' line ''), MaxInt);' + LineEnding +
-  '  Q := Pos('' of '', Rest);' + LineEnding +
+  '' + LineEnding +
+  '  if Trimmed[1] = ''$'' then' + LineEnding +
+  '  begin' + LineEnding +
+  '    Sp := Pos('' '', Trimmed);' + LineEnding +
+  '    if Sp > 0 then' + LineEnding +
+  '    begin' + LineEnding +
+  '      Address := Copy(Trimmed, 1, Sp - 1);' + LineEnding +
+  '      Rest := Trim(Copy(Trimmed, Sp + 1, MaxInt));' + LineEnding +
+  '    end' + LineEnding +
+  '    else' + LineEnding +
+  '    begin' + LineEnding +
+  '      Address := Trimmed;' + LineEnding +
+  '      Rest := '''';' + LineEnding +
+  '    end;' + LineEnding +
+  '  end' + LineEnding +
+  '  else' + LineEnding +
+  '    Rest := Trimmed;' + LineEnding +
+  '' + LineEnding +
+  '  if (Rest = '''') or (Rest = ''<no map file>'') then' + LineEnding +
+  '    Exit;' + LineEnding +
+  '' + LineEnding +
+  '  Padded := '' '' + Rest;' + LineEnding +
+  '  P := Pos('' line '', Padded);' + LineEnding +
+  '  if P > 0 then' + LineEnding +
+  '  begin' + LineEnding +
+  '    Symbol := Trim(Copy(Padded, 1, P - 1));' + LineEnding +
+  '    if (Symbol <> '''') and (Symbol[Length(Symbol)] = '','') then' + LineEnding +
+  '      Symbol := Trim(Copy(Symbol, 1, Length(Symbol) - 1));' + LineEnding +
+  '    LinePart := Copy(Padded, P + Length('' line ''), MaxInt);' + LineEnding +
+  '    Q := Pos('' of '', LinePart);' + LineEnding +
+  '    if Q > 0 then' + LineEnding +
+  '    begin' + LineEnding +
+  '      Val(Trim(Copy(LinePart, 1, Q - 1)), LineNum, Code);' + LineEnding +
+  '      SourceFile := Trim(Copy(LinePart, Q + Length('' of ''), MaxInt));' + LineEnding +
+  '      if (Code <> 0) or (LineNum <= 0) or (SourceFile = '''') then' + LineEnding +
+  '      begin' + LineEnding +
+  '        SourceFile := '''';' + LineEnding +
+  '        LineNum := 0;' + LineEnding +
+  '      end;' + LineEnding +
+  '      Exit;' + LineEnding +
+  '    end;' + LineEnding +
+  '  end;' + LineEnding +
+  '' + LineEnding +
+  '  Symbol := Rest;' + LineEnding +
+  '  if (Symbol <> '''') and (Symbol[Length(Symbol)] = '','') then' + LineEnding +
+  '    Symbol := Trim(Copy(Symbol, 1, Length(Symbol) - 1));' + LineEnding +
+  'end;' + LineEnding +
+  '' + LineEnding +
+  'procedure ParseLocation(const Info: string; out SourceFile: string; out LineNum: Integer);' + LineEnding +
+  'var' + LineEnding +
+  '  Address, Symbol: string;' + LineEnding +
+  'begin' + LineEnding +
+  '  ParseBackTraceInfo(Info, Address, Symbol, SourceFile, LineNum);' + LineEnding +
+  'end;' + LineEnding +
+  '' + LineEnding +
+  'function StartsWithUpper(const Value, Prefix: string): Boolean;' + LineEnding +
+  'begin' + LineEnding +
+  '  Result := (Length(Value) >= Length(Prefix)) and' + LineEnding +
+  '    (Copy(Value, 1, Length(Prefix)) = Prefix);' + LineEnding +
+  'end;' + LineEnding +
+  '' + LineEnding +
+  'function IsTopAssertionFrame(const Frame: TReporterStackFrame): Boolean;' + LineEnding +
+  'var' + LineEnding +
+  '  UnitLower, SymUpper: string;' + LineEnding +
+  'begin' + LineEnding +
+  '  UnitLower := LowerCase(Frame.SourceUnit);' + LineEnding +
+  '  SymUpper := UpperCase(Frame.Symbol);' + LineEnding +
+  '  if (UnitLower = ''fpcunit'') or (UnitLower = ''testutils'') then' + LineEnding +
+  '    Exit(True);' + LineEnding +
+  '  Result := StartsWithUpper(SymUpper, ''TASSERT'') or' + LineEnding +
+  '    StartsWithUpper(SymUpper, ''FPC_RAISE'') or' + LineEnding +
+  '    (SymUpper = ''COMPARISONMSG'') or' + LineEnding +
+  '    (SymUpper = ''CALLERADDR'');' + LineEnding +
+  'end;' + LineEnding +
+  '' + LineEnding +
+  'function IsBottomHarnessFrame(const Frame: TReporterStackFrame): Boolean;' + LineEnding +
+  'var' + LineEnding +
+  '  UnitLower, SymUpper: string;' + LineEnding +
+  'begin' + LineEnding +
+  '  UnitLower := LowerCase(Frame.SourceUnit);' + LineEnding +
+  '  SymUpper := UpperCase(Frame.Symbol);' + LineEnding +
+  '  if (UnitLower = ''nikrun_test_reporter'') or (UnitLower = ''nik_test_runner'') or' + LineEnding +
+  '     (UnitLower = ''nikrun_test_coverage'') or (UnitLower = ''testregistry'') or' + LineEnding +
+  '     (UnitLower = ''fpcunit'') then' + LineEnding +
+  '    Exit(True);' + LineEnding +
+  '  Result := StartsWithUpper(SymUpper, ''PROTECTTEST'') or' + LineEnding +
+  '    StartsWithUpper(SymUpper, ''TTESTCASE__RUN'') or' + LineEnding +
+  '    StartsWithUpper(SymUpper, ''TTESTCASE$_$RUN'') or' + LineEnding +
+  '    StartsWithUpper(SymUpper, ''TTESTCASE.RUN'') or' + LineEnding +
+  '    StartsWithUpper(SymUpper, ''TTESTRESULT'') or' + LineEnding +
+  '    StartsWithUpper(SymUpper, ''NIKRUNREGISTEREDTESTS'') or' + LineEnding +
+  '    StartsWithUpper(SymUpper, ''RUNNODE'');' + LineEnding +
+  'end;' + LineEnding +
+  '' + LineEnding +
+  '{ Collects the live exception backtrace (ExceptAddr + ExceptFrames) while TTestResult.RunProtected' + LineEnding +
+  '  is still inside its except block, skipping fpcunit assertion wrappers at the top and stopping at' + LineEnding +
+  '  the test runner harness boundary at the bottom. }' + LineEnding +
+  'function CollectLiveStackFrames(const PrimaryLocationInfo: string): TReporterStackFrameArray;' + LineEnding +
+  'var' + LineEnding +
+  '  RawAddrs: array of CodePointer;' + LineEnding +
+  '  Count, I, N: Integer;' + LineEnding +
+  '  Frames: PCodePointer;' + LineEnding +
+  '  InfoText: string;' + LineEnding +
+  '  Frame: TReporterStackFrame;' + LineEnding +
+  '  SeenUserFrame: Boolean;' + LineEnding +
+  'begin' + LineEnding +
+  '  Result := nil;' + LineEnding +
+  '  RawAddrs := nil;' + LineEnding +
+  '  if ExceptAddr <> nil then' + LineEnding +
+  '  begin' + LineEnding +
+  '    SetLength(RawAddrs, 1);' + LineEnding +
+  '    RawAddrs[0] := ExceptAddr;' + LineEnding +
+  '  end;' + LineEnding +
+  '  Count := ExceptFrameCount;' + LineEnding +
+  '  Frames := ExceptFrames;' + LineEnding +
+  '  if (Count > 0) and (Frames <> nil) then' + LineEnding +
+  '  begin' + LineEnding +
+  '    if Count > MAX_STACK_FRAMES then' + LineEnding +
+  '      Count := MAX_STACK_FRAMES;' + LineEnding +
+  '    for I := 0 to Count - 1 do' + LineEnding +
+  '      if Frames[I] <> nil then' + LineEnding +
+  '      begin' + LineEnding +
+  '        SetLength(RawAddrs, Length(RawAddrs) + 1);' + LineEnding +
+  '        RawAddrs[High(RawAddrs)] := Frames[I];' + LineEnding +
+  '      end;' + LineEnding +
+  '  end;' + LineEnding +
+  '' + LineEnding +
+  '  SeenUserFrame := False;' + LineEnding +
+  '  for I := 0 to High(RawAddrs) do' + LineEnding +
+  '  begin' + LineEnding +
+  '    if (I = 0) and (PrimaryLocationInfo <> '''') then' + LineEnding +
+  '      InfoText := PrimaryLocationInfo' + LineEnding +
+  '    else' + LineEnding +
+  '      InfoText := BackTraceStrFunc(RawAddrs[I]);' + LineEnding +
+  '' + LineEnding +
+  '    Frame := Default(TReporterStackFrame);' + LineEnding +
+  '    ParseBackTraceInfo(InfoText, Frame.Address, Frame.Symbol, Frame.SourceFile, Frame.Line);' + LineEnding +
+  '    Frame.SourceUnit := ChangeFileExt(ExtractFileName(Frame.SourceFile), '''');' + LineEnding +
+  '' + LineEnding +
+  '    if not SeenUserFrame then' + LineEnding +
+  '    begin' + LineEnding +
+  '      if (I > 0) and IsTopAssertionFrame(Frame) then' + LineEnding +
+  '        Continue;' + LineEnding +
+  '      if (I > 0) and IsBottomHarnessFrame(Frame) then' + LineEnding +
+  '        Break;' + LineEnding +
+  '      if not IsTopAssertionFrame(Frame) and not IsBottomHarnessFrame(Frame) then' + LineEnding +
+  '        SeenUserFrame := True;' + LineEnding +
+  '    end' + LineEnding +
+  '    else if IsBottomHarnessFrame(Frame) then' + LineEnding +
+  '      Break;' + LineEnding +
+  '' + LineEnding +
+  '    if (Frame.Symbol = '''') and (Frame.SourceFile = '''') and (Frame.Address = '''') then' + LineEnding +
+  '      Continue;' + LineEnding +
+  '' + LineEnding +
+  '    N := Length(Result);' + LineEnding +
+  '    if (N > 0) and (Frame.SourceFile <> '''') and (Frame.Line > 0) and' + LineEnding +
+  '       SameText(Result[N - 1].SourceFile, Frame.SourceFile) and' + LineEnding +
+  '       (Result[N - 1].Line = Frame.Line) and' + LineEnding +
+  '       ((Result[N - 1].Symbol = Frame.Symbol) or (Result[N - 1].Symbol = '''') or (Frame.Symbol = '''')) then' + LineEnding +
+  '      Continue;' + LineEnding +
+  '' + LineEnding +
+  '    SetLength(Result, N + 1);' + LineEnding +
+  '    Result[N] := Frame;' + LineEnding +
+  '    if Length(Result) >= MAX_STACK_FRAMES then' + LineEnding +
+  '      Break;' + LineEnding +
+  '  end;' + LineEnding +
+  'end;' + LineEnding +
+  '' + LineEnding +
+  'function StackFramesToJson(const Frames: TReporterStackFrameArray): string;' + LineEnding +
+  'var' + LineEnding +
+  '  I: Integer;' + LineEnding +
+  'begin' + LineEnding +
+  '  Result := ''['';' + LineEnding +
+  '  for I := 0 to High(Frames) do' + LineEnding +
+  '  begin' + LineEnding +
+  '    if I > 0 then' + LineEnding +
+  '      Result := Result + '','';' + LineEnding +
+  '    Result := Result +' + LineEnding +
+  '      ''{"symbol":'' + JsonStr(Frames[I].Symbol) +' + LineEnding +
+  '      '',"file":'' + JsonStr(Frames[I].SourceFile) +' + LineEnding +
+  '      '',"unit":'' + JsonStr(Frames[I].SourceUnit) +' + LineEnding +
+  '      '',"line":'' + IntToStr(Frames[I].Line) +' + LineEnding +
+  '      '',"address":'' + JsonStr(Frames[I].Address) + ''}'';' + LineEnding +
+  '  end;' + LineEnding +
+  '  Result := Result + '']'';' + LineEnding +
+  'end;' + LineEnding +
+  '' + LineEnding +
+  '{ Extracts Expected and Actual from fpcunit ComparisonMsg strings:' + LineEnding +
+  '  '' expected: <EXP> but was: <ACT>'' or ''"msg" expected: <EXP> but was: <ACT>''' + LineEnding +
+  '  (optionally prefixed with ''[SETUP] '' or ''[TEARDOWN] ''). }' + LineEnding +
+  'function TryParseComparison(const MessageText: string; out Expected, Actual: string): Boolean;' + LineEnding +
+  'const' + LineEnding +
+  '  EXP_MARKER = '' expected: <'';' + LineEnding +
+  '  QUOTED_EXP_MARKER = ''" expected: <'';' + LineEnding +
+  '  BUT_MARKER = ''> but was: <'';' + LineEnding +
+  'var' + LineEnding +
+  '  Body, Rest, Tail: string;' + LineEnding +
+  '  P, Q: Integer;' + LineEnding +
+  'begin' + LineEnding +
+  '  Result := False;' + LineEnding +
+  '  Expected := '''';' + LineEnding +
+  '  Actual := '''';' + LineEnding +
+  '  Body := MessageText;' + LineEnding +
+  '  if Copy(Body, 1, 8) = ''[SETUP] '' then' + LineEnding +
+  '    Delete(Body, 1, 8)' + LineEnding +
+  '  else if Copy(Body, 1, 11) = ''[TEARDOWN] '' then' + LineEnding +
+  '    Delete(Body, 1, 11);' + LineEnding +
+  '' + LineEnding +
+  '  if (Length(Body) < Length(EXP_MARKER) + Length(BUT_MARKER) + 1) or' + LineEnding +
+  '     (Body[Length(Body)] <> ''>'') then' + LineEnding +
+  '    Exit;' + LineEnding +
+  '' + LineEnding +
+  '  if Copy(Body, 1, Length(EXP_MARKER)) = EXP_MARKER then' + LineEnding +
+  '    Rest := Copy(Body, Length(EXP_MARKER) + 1, MaxInt)' + LineEnding +
+  '  else if Body[1] = ''"'' then' + LineEnding +
+  '  begin' + LineEnding +
+  '    P := Pos(QUOTED_EXP_MARKER, Body);' + LineEnding +
+  '    if P <= 1 then' + LineEnding +
+  '      Exit;' + LineEnding +
+  '    Rest := Copy(Body, P + Length(QUOTED_EXP_MARKER), MaxInt);' + LineEnding +
+  '  end' + LineEnding +
+  '  else' + LineEnding +
+  '    Exit;' + LineEnding +
+  '' + LineEnding +
+  '  Q := Pos(BUT_MARKER, Rest);' + LineEnding +
   '  if Q = 0 then' + LineEnding +
   '    Exit;' + LineEnding +
-  '  Val(Trim(Copy(Rest, 1, Q - 1)), Line, Code);' + LineEnding +
-  '  SourceFile := Trim(Copy(Rest, Q + Length('' of ''), MaxInt));' + LineEnding +
-  '  if (Code <> 0) or (Line <= 0) or (SourceFile = '''') then' + LineEnding +
-  '  begin' + LineEnding +
-  '    SourceFile := '''';' + LineEnding +
-  '    Line := 0;' + LineEnding +
-  '  end;' + LineEnding +
+  '  Tail := Copy(Rest, Q + Length(BUT_MARKER), MaxInt);' + LineEnding +
+  '  // Reject ambiguous splits if ''> but was: <'' appears more than once' + LineEnding +
+  '  if Pos(BUT_MARKER, Tail) > 0 then' + LineEnding +
+  '    Exit;' + LineEnding +
+  '' + LineEnding +
+  '  Expected := Copy(Rest, 1, Q - 1);' + LineEnding +
+  '  Actual := Copy(Tail, 1, Length(Tail) - 1);' + LineEnding +
+  '  Result := True;' + LineEnding +
   'end;' + LineEnding +
   '' + LineEnding +
   'constructor TNikTestListener.Create(Ids: TStringList);' + LineEnding +
@@ -190,6 +435,8 @@ TEST_REPORTER_SOURCE =
   '    Exit;' + LineEnding +
   '  FStartTick := GetTickCount64;' + LineEnding +
   '  FReported := False;' + LineEnding +
+  '  if Assigned(NikOnTestStartHook) and (ATest is TTestCase) then' + LineEnding +
+  '    NikOnTestStartHook(TestIdOf(ATest));' + LineEnding +
   '  Emit(''{"event":"start",'' + TestHead(ATest) + ''}'');' + LineEnding +
   'end;' + LineEnding +
   '' + LineEnding +
@@ -197,24 +444,39 @@ TEST_REPORTER_SOURCE =
   'begin' + LineEnding +
   '  if not IsSelected(ATest) then' + LineEnding +
   '    Exit;' + LineEnding +
+  '  if Assigned(NikOnTestEndHook) and (ATest is TTestCase) then' + LineEnding +
+  '    NikOnTestEndHook();' + LineEnding +
   '  if not FReported then' + LineEnding +
   '    Emit(''{"event":"pass",'' + TestHead(ATest) + '',"durationMs":'' + IntToStr(ElapsedMs) + ''}'');' + LineEnding +
   'end;' + LineEnding +
   '' + LineEnding +
   'procedure TNikTestListener.EmitFailure(ATest: TTest; AFailure: TTestFailure; const Kind: string);' + LineEnding +
   'var' + LineEnding +
-  '  SourceFile: string;' + LineEnding +
-  '  Line: Integer;' + LineEnding +
+  '  SourceFile, Expected, Actual, ExtraJson: string;' + LineEnding +
+  '  LineNum: Integer;' + LineEnding +
+  '  Frames: TReporterStackFrameArray;' + LineEnding +
   'begin' + LineEnding +
   '  FReported := True;' + LineEnding +
   '  Inc(FFailed);' + LineEnding +
   '  // fpcunit never fills SourceUnitName/LineNumber; the location comes from the raising address' + LineEnding +
-  '  ParseLocation(AFailure.LocationInfo, SourceFile, Line);' + LineEnding +
+  '  ParseLocation(AFailure.LocationInfo, SourceFile, LineNum);' + LineEnding +
+  '  Frames := CollectLiveStackFrames(AFailure.LocationInfo);' + LineEnding +
+  '  if (SourceFile = '''') and (Length(Frames) > 0) and (Frames[0].SourceFile <> '''') then' + LineEnding +
+  '  begin' + LineEnding +
+  '    SourceFile := Frames[0].SourceFile;' + LineEnding +
+  '    LineNum := Frames[0].Line;' + LineEnding +
+  '  end;' + LineEnding +
+  '  ExtraJson := '''';' + LineEnding +
+  '  if (Kind = ''failure'') and TryParseComparison(AFailure.ExceptionMessage, Expected, Actual) then' + LineEnding +
+  '    ExtraJson := '',"expected":'' + JsonStr(Expected) + '',"actual":'' + JsonStr(Actual);' + LineEnding +
+  '  if Length(Frames) > 0 then' + LineEnding +
+  '    ExtraJson := ExtraJson + '',"stack":'' + StackFramesToJson(Frames);' + LineEnding +
+  '' + LineEnding +
   '  Emit(''{"event":"fail",'' + TestHead(ATest) + '',"kind":'' + JsonStr(Kind) + '',"message":'' +' + LineEnding +
   '    JsonStr(AFailure.ExceptionMessage) + '',"exception":'' + JsonStr(AFailure.ExceptionClassName) +' + LineEnding +
   '    '',"sourceFile":'' + JsonStr(SourceFile) +' + LineEnding +
   '    '',"sourceUnit":'' + JsonStr(ChangeFileExt(ExtractFileName(SourceFile), '''')) +' + LineEnding +
-  '    '',"line":'' + IntToStr(Line) + '',"durationMs":'' + IntToStr(ElapsedMs) + ''}'');' + LineEnding +
+  '    '',"line":'' + IntToStr(LineNum) + '',"durationMs":'' + IntToStr(ElapsedMs) + ExtraJson + ''}'');' + LineEnding +
   'end;' + LineEnding +
   '' + LineEnding +
   'procedure TNikTestListener.AddFailure(ATest: TTest; AFailure: TTestFailure);' + LineEnding +

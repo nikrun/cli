@@ -110,6 +110,7 @@ nik build --locked --offline     # Hermetic CI/offline build using only local SD
 nik build --clean --json         # Clean checkout cache and emit structured JSON diagnostics
 nik run -- --port 8080           # Build and start the program, passing arguments after --
 nik test                         # Compile and run the fpcunit test units (*.test.pas) with a leak check
+nik test --coverage              # Run tests with statement, branch & procedure code coverage (--coverage-lcov supported)
 nik clean --stale                # Prune orphaned SDK caches and unused build cache slots
 nik inspect manifest --json -p release   # Resolved nik.yaml facts (profiles, FPC, target, entry, SDK) without compiling or installing
 nik inspect manifest --recursive --json  # Discover & inspect all nik.yaml manifests under a directory
@@ -189,7 +190,7 @@ cli/
 │   ├── nik.protocol.rpc.mcp/ # Model Context Protocol types & server base
 │   ├── nik.protocol.rpc.lsp/ # Language Server Protocol types & server base
 │   ├── nik.protocol.rpc.dap/ # Debug Adapter Protocol types & server base
-│   ├── runner/         # Reporter unit linked into every `nik test` runner
+│   ├── runner/         # Reporter & coverage runtime units linked into `nik test` runners
 │   └── shims/          # Headless stubs for Lazarus units pulled in by CodeTools & fpdebug
 ├── nik.yaml, nik.lock  # Manifest & lock file of the nik CLI itself (pins Pascaline & Lazarus)
 ├── version.txt         # The version of nik

@@ -150,7 +150,7 @@ begin
   try
     Root.AddCommand(TTestCommand.Create);
     Parsed := ParseArgs(Root, ['test', 'nik.pkg.semver.test', '*.TSemVerTests.TestCaret*', '--json',
-      '--timeout', '30', '-p', 'fpc322', '--no-run']);
+      '--timeout', '30', '-p', 'fpc322', '--no-run', '--coverage', '--coverage-lcov', 'lcov.info']);
     try
       AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
       AssertEquals('several filters', 2, Length(Parsed.Args));
@@ -159,6 +159,8 @@ begin
       AssertEquals(30, Parsed.GetInteger('timeout'));
       AssertEquals('fpc322', Parsed.GetString('profile'));
       AssertTrue(Parsed.GetBool('no-run'));
+      AssertTrue(Parsed.GetBool('coverage'));
+      AssertEquals('lcov.info', Parsed.GetString('coverage-lcov'));
     finally
       Parsed.Free;
     end;
@@ -449,6 +451,9 @@ begin
     AssertEquals('probe', Obj.Objects['project'].Strings['name']);
     AssertEquals(2, Obj.Arrays['tests'].Count);
     AssertEquals('probe.test.TProbeTests.TestOne', Obj.Arrays['tests'].Objects[0].Strings['id']);
+    AssertTrue('carries unitLine', Obj.Arrays['tests'].Objects[0].Integers['unitLine'] > 0);
+    AssertTrue('carries classLine', Obj.Arrays['tests'].Objects[0].Integers['classLine'] > 0);
+    AssertTrue('carries unitFile', Obj.Arrays['tests'].Objects[0].Strings['unitFile'] <> '');
     AssertEquals('TestTwo', Obj.Arrays['tests'].Objects[1].Strings['method']);
   finally
     Obj.Free;
@@ -623,6 +628,14 @@ begin
   end;
   AssertEquals('a text error, no events',
     'Option --json-stream cannot be combined with --list (use --list --json).', Raised);
+
+  Obj := RunJson(['test', '--coverage', '--list', '--json', '--manifest', FDir], ExitCode);
+  try
+    AssertEquals(2, ExitCode);
+    AssertEquals('Option --coverage cannot be combined with --list.', Obj.Strings['error']);
+  finally
+    Obj.Free;
+  end;
 end;
 
 initialization

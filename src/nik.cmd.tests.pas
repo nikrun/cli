@@ -10,7 +10,8 @@ interface
 
 uses
   SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.sdk.component.compiler, nik.fs, nik.cache, nik.cmd,
-  nik.manifest.types, nik.compiler.diag, nik.project, nik.test.discovery, nik.test.protocol, nik.test.runner, nik.stream;
+  nik.manifest.types, nik.compiler.diag, nik.project, nik.test.discovery, nik.test.protocol, nik.test.runner,
+  nik.test.coverage, nik.stream;
 
 type
   { The state of one 'nik test' run, read by the reporters. }
@@ -20,6 +21,10 @@ type
     FVerbose: Boolean;
     FStartTick: QWord;
     FTimeoutSeconds: Integer;
+    FCoverageEnabled: Boolean;
+    FCoverageLcovPath: string;
+    FCoverage: TCoverageSession;
+    FBaseManifest: TResolvedManifest;
     FTestManifest: TResolvedManifest;
     FDisc: TTestDiscoveryResult;
     FSelected: TTestResultItemArray;
@@ -40,6 +45,11 @@ type
     property Verbose: Boolean read FVerbose write FVerbose;
     property StartTick: QWord read FStartTick write FStartTick;
     property TimeoutSeconds: Integer read FTimeoutSeconds write FTimeoutSeconds;
+    property CoverageEnabled: Boolean read FCoverageEnabled write FCoverageEnabled;
+    property CoverageLcovPath: string read FCoverageLcovPath write FCoverageLcovPath;
+    property Coverage: TCoverageSession read FCoverage write FCoverage;
+    { nik.yaml resolved without the test overlay (entry and production unitPaths). }
+    property BaseManifest: TResolvedManifest read FBaseManifest write FBaseManifest;
     { nik.yaml resolved with the test overlay. }
     property TestManifest: TResolvedManifest read FTestManifest write FTestManifest;
     property Disc: TTestDiscoveryResult read FDisc write FDisc;
@@ -182,6 +192,8 @@ type
     function Output: TTestReporter;
     procedure ReadOptions(Context: TCommandContext);
     procedure LoadDiscovery(Context: TCommandContext);
+    procedure PrepareCoverageOverlay(const HostSdk: TInstalledCompiler; const SlotPaths: TCacheSlotPaths;
+      const Manifest: TResolvedManifest; out PrependUnitPaths, ExtraIncludePaths: TStringArray);
     procedure PrepareTestRunnerEntry(const HostSdk: TInstalledCompiler; const SlotPaths: TCacheSlotPaths;
       out EntryPath: string; out ExtraUnitPaths: TStringArray);
     { Builds the generated runner; Runner is its program. }
@@ -222,8 +234,37 @@ begin
     Result := Warning.Message;
 end;
 
+function StackTraceToJson(const Stack: TTestStackFrameArray; const Units: TTestUnitInfoArray;
+  const SearchDirs: TStringArray): TJSONArray;
+var
+  I: Integer;
+  Obj: TJSONObject;
+  ResolvedFile, LabelText: string;
+begin
+  Result := TJSONArray.Create;
+  for I := 0 to High(Stack) do
+  begin
+    ResolvedFile := ResolveReportedSourceFile(Stack[I].SourceFile, Stack[I].SourceUnit, Units, SearchDirs);
+    if (ResolvedFile = '') and (Stack[I].SourceFile <> '') and
+       (ExtractFilePath(Stack[I].SourceFile) <> '') and FileExists(Stack[I].SourceFile) then
+      ResolvedFile := ExpandFileName(Stack[I].SourceFile);
+    LabelText := Stack[I].Symbol;
+    if LabelText = '' then
+      LabelText := Stack[I].Address;
+    if LabelText = '' then
+      LabelText := '<frame>';
+    Obj := TJSONObject.Create;
+    Obj.Add('label', LabelText);
+    Obj.Add('symbol', Stack[I].Symbol);
+    Obj.Add('unit', Stack[I].SourceUnit);
+    Obj.Add('file', StringOrNull(ResolvedFile));
+    Obj.Add('line', Stack[I].Line);
+    Result.Add(Obj);
+  end;
+end;
+
 function ItemToJson(const Item: TTestResultItem; const Units: TTestUnitInfoArray;
-  WithStatus: Boolean): TJSONObject;
+  const SearchDirs: TStringArray; WithStatus: Boolean): TJSONObject;
 var
   Fail: TJSONObject;
   FailFile: string;
@@ -236,13 +277,21 @@ begin
   Result.Add('method', Item.MethodName);
   Result.Add('file', StringOrNull(Item.FilePath));
   Result.Add('line', Item.Line);
+  if Item.DeclLine > 0 then
+    Result.Add('declLine', Item.DeclLine);
+  if Item.UnitFilePath <> '' then
+    Result.Add('unitFile', Item.UnitFilePath);
+  if Item.UnitLine > 0 then
+    Result.Add('unitLine', Item.UnitLine);
+  if Item.ClassLine > 0 then
+    Result.Add('classLine', Item.ClassLine);
   if not WithStatus then
     Exit;
   Result.Add('status', TestStatusToString(Item.Status));
   Result.Add('durationMs', Item.DurationMs);
   if Item.HasFailure and (Item.Status in [tstFailed, tstError]) then
   begin
-    ResolveFailureLocation(Item.Failure, Item, Units, FailFile, FailLine);
+    ResolveFailureLocation(Item.Failure, Item, Units, FailFile, FailLine, SearchDirs);
     Fail := TJSONObject.Create;
     Fail.Add('kind', Item.Failure.Kind);
     Fail.Add('message', Item.Failure.Message);
@@ -250,6 +299,13 @@ begin
     Fail.Add('line', FailLine);
     Fail.Add('exception', Item.Failure.ExceptionName);
     Fail.Add('sourceUnit', Item.Failure.SourceUnit);
+    if Item.Failure.HasComparison then
+    begin
+      Fail.Add('expected', Item.Failure.Expected);
+      Fail.Add('actual', Item.Failure.Actual);
+    end;
+    if Length(Item.Failure.StackTrace) > 0 then
+      Fail.Add('stackTrace', StackTraceToJson(Item.Failure.StackTrace, Units, SearchDirs));
     Result.Add('failure', Fail);
   end
   else if (Item.Status = tstIgnored) and (Item.Failure.Message <> '') then
@@ -384,7 +440,8 @@ begin
   Failure.SourceFile := Event.SourceFile;
   Failure.SourceUnit := Event.SourceUnit;
   Failure.Line := Event.Line;
-  ResolveFailureLocation(Failure, Item, FRun.SourceUnits, FilePath, Line);
+  Failure.StackTrace := Event.StackTrace;
+  ResolveFailureLocation(Failure, Item, FRun.SourceUnits, FilePath, Line, FRun.Disc.SearchedDirs);
 end;
 
 procedure TTestReporter.OnEvent(const Event: TTestEvent);
@@ -586,6 +643,12 @@ begin
   end;
   if Sum.NotRun > 0 then
     WriteWarn(Format('%d test(s) did not run.', [Sum.NotRun]));
+  if Run.Coverage.Enabled then
+  begin
+    Context.WriteLine(StyleMuted('  ' + FormatCoverageSummaryLine(Run.Coverage)));
+    if Run.Coverage.LcovPath <> '' then
+      Context.WriteLine(StyleMuted('  LCOV: ' + Run.Coverage.LcovPath));
+  end;
   if Outcome.Success then
     WriteSuccess(Format('%d test(s) passed%s (%s)', [Sum.Passed,
       IfThen(Sum.Ignored > 0, Format(', %d skipped', [Sum.Ignored]), ''), FormatDuration(TotalMs)]))
@@ -660,10 +723,12 @@ begin
     else
       Items := nil;
     for I := 0 to High(Items) do
-      Arr.Add(ItemToJson(Items[I], Run.SourceUnits, True));
+      Arr.Add(ItemToJson(Items[I], Run.SourceUnits, Run.Disc.SearchedDirs, True));
     Root.Add('tests', Arr);
     if Assigned(Run.Collector) and (Run.Collector.RunnerOutput <> '') then
       Root.Add('runnerOutput', Run.Collector.RunnerOutput);
+    if Run.CoverageEnabled and Run.Coverage.Enabled then
+      Root.Add('coverage', CoverageSessionToJson(Run.Coverage));
     WriteJsonObject(Root);
   finally
     Root.Free;
@@ -684,7 +749,7 @@ begin
     Root.Add('warnings', WarningsToJson(Run.Disc.Warnings));
     Arr := TJSONArray.Create;
     for I := 0 to High(Run.Selected) do
-      Arr.Add(ItemToJson(Run.Selected[I], Run.SourceUnits, False));
+      Arr.Add(ItemToJson(Run.Selected[I], Run.SourceUnits, Run.Disc.SearchedDirs, False));
     Root.Add('tests', Arr);
     WriteJsonObject(Root);
   finally
@@ -695,11 +760,18 @@ end;
 procedure TTestJsonReporter.NothingToRun;
 var
   Res: TProjectCompileResult;
+  EmptyCov: TCoverageSession;
 begin
   // Project info without an SDK for the empty report
   Res := Run.BuildRes;
   Res.Manifest := Run.TestManifest;
   Run.BuildRes := Res;
+  if Run.CoverageEnabled and (not Run.Coverage.Enabled) then
+  begin
+    EmptyCov := Default(TCoverageSession);
+    EmptyCov.Enabled := True;
+    Run.Coverage := EmptyCov;
+  end;
   WriteFinal(True, Default(TProjectCompileResult), False, EmptyOutcome(True, 0));
 end;
 
@@ -826,6 +898,13 @@ begin
             Obj.Add('line', FailLine);
             Obj.Add('exception', Event.ExceptionName);
             Obj.Add('durationMs', Event.DurationMs);
+            if Event.HasComparison then
+            begin
+              Obj.Add('expected', Event.Expected);
+              Obj.Add('actual', Event.Actual);
+            end;
+            if Length(Event.StackTrace) > 0 then
+              Obj.Add('stackTrace', StackTraceToJson(Event.StackTrace, Run.SourceUnits, Run.Disc.SearchedDirs));
           end;
         tekOutput:
           begin
@@ -846,8 +925,19 @@ end;
 procedure TTestStreamReporter.WriteFinal(BuildOk: Boolean; const Res: TProjectCompileResult; BuildRan: Boolean;
   const Outcome: TTestOutcome);
 var
-  Root, Leaks: TJSONObject;
+  CovEvent, Root, Leaks: TJSONObject;
 begin
+  if Run.CoverageEnabled and Run.Coverage.Enabled and BuildOk then
+  begin
+    CovEvent := TJSONObject.Create;
+    try
+      CovEvent.Add('event', 'coverage');
+      CovEvent.Add('coverage', CoverageSessionToJson(Run.Coverage));
+      WriteEvent(CovEvent);
+    finally
+      CovEvent.Free;
+    end;
+  end;
   Root := TJSONObject.Create;
   try
     Root.Add('event', 'summary');
@@ -865,7 +955,15 @@ begin
 end;
 
 procedure TTestStreamReporter.NothingToRun;
+var
+  EmptyCov: TCoverageSession;
 begin
+  if Run.CoverageEnabled and (not Run.Coverage.Enabled) then
+  begin
+    EmptyCov := Default(TCoverageSession);
+    EmptyCov.Enabled := True;
+    Run.Coverage := EmptyCov;
+  end;
   // Nothing to compile, but the stream keeps its shape: build first, summary last
   WriteBuildEvent(BuildEventJson(True, 0, TJSONArray.Create));
   WriteFinal(True, Default(TProjectCompileResult), False, EmptyOutcome(True, 0));
@@ -907,6 +1005,8 @@ begin
     'Use this version instead of ''version'' from nik.yaml (feeds the generated unit nikmanifest)');
   AddFlag(BoolFlag('list', #0, 'List discovered tests without compiling (static scan)'));
   AddFlag(BoolFlag('no-run', #0, 'Compile the test runner only'));
+  AddFlag(BoolFlag('coverage', #0, 'Collect statement, branch, declaration and per-test code coverage'));
+  AddFlag(StringFlag('coverage-lcov', #0, 'path', 'Write an LCOV coverage tracefile (implies --coverage)'));
   AddFlag(IntegerFlag('timeout', #0, 'seconds',
     'Stop the test process after this many seconds and report the running test as an error (default: no limit)'));
   AddFlag(BoolFlag('verbose', 'v', 'Show the compiler invocation and full test output'));
@@ -962,6 +1062,11 @@ begin
   if Context.FlagBool('json-stream') and Context.FlagBool('list') then
     raise ENikError.CreateWithCode('Option --json-stream cannot be combined with --list (use --list --json).', 2);
 
+  Output.Run.CoverageLcovPath := Trim(Context.FlagString('coverage-lcov'));
+  Output.Run.CoverageEnabled := Context.FlagBool('coverage') or (Output.Run.CoverageLcovPath <> '');
+  if Output.Run.CoverageEnabled and Context.FlagBool('list') then
+    raise ENikError.CreateWithCode('Option --coverage cannot be combined with --list.', 2);
+
   Output.Run.TimeoutSeconds := TimeoutSeconds;
   Output.Run.Verbose := Context.FlagBool('verbose');
   if Context.FlagString('profile') <> '' then
@@ -987,6 +1092,7 @@ begin
   HostPlat := ResolvePlatformTriplet(ResolveEffectiveTargetSpec(Parsed, State.Profile, True));
   State.TestManifest := ResolveManifestConfig(Parsed, State.Profile, HostPlat, True, False, False);
   BaseManifest := ResolveManifestConfig(Parsed, State.Profile, HostPlat, False, False, False);
+  State.BaseManifest := BaseManifest;
 
   Roots := TestDiscoveryRoots(State.TestManifest.ProjectDir, BaseManifest.Entry, State.TestManifest.UnitPaths);
   State.Disc := DiscoverTestUnits(State.TestManifest.ProjectDir, Roots);
@@ -1007,13 +1113,30 @@ begin
   State.Selected := Selected;
 end;
 
+procedure TTestCommand.PrepareCoverageOverlay(const HostSdk: TInstalledCompiler; const SlotPaths: TCacheSlotPaths;
+  const Manifest: TResolvedManifest; out PrependUnitPaths, ExtraIncludePaths: TStringArray);
+var
+  State: TTestRun;
+  Session: TCoverageSession;
+begin
+  State := Output.Run;
+  PrepareProjectCoverageSession(HostSdk, SlotPaths, State.BaseManifest, Manifest, Session);
+  PrependUnitPaths := Copy(Session.OverlayDirs);
+  ExtraIncludePaths := Copy(Session.ExtraIncludeDirs);
+  State.Coverage := Session;
+end;
+
 procedure TTestCommand.PrepareTestRunnerEntry(const HostSdk: TInstalledCompiler; const SlotPaths: TCacheSlotPaths;
   out EntryPath: string; out ExtraUnitPaths: TStringArray);
 var
   State: TTestRun;
 begin
   State := Output.Run;
-  FBuiltRunner := GenerateTestRunnerInDir(SlotPaths.RunnerDir, State.Disc.Units);
+  if State.CoverageEnabled then
+    FBuiltRunner := GenerateCoverageTestRunnerInDir(SlotPaths.RunnerDir, State.Disc.Units,
+      State.Coverage.TotalProbeCount)
+  else
+    FBuiltRunner := GenerateTestRunnerInDir(SlotPaths.RunnerDir, State.Disc.Units);
   GenerateTestRunnerResource(HostSdk, FBuiltRunner.RunnerDir);
   EntryPath := FBuiltRunner.ProgramPath;
   ExtraUnitPaths := TestRunnerUnitDirs(FBuiltRunner.RunnerDir, State.Disc.Units);
@@ -1024,13 +1147,20 @@ var
   State: TTestRun;
   TargetOpts: TProjectTargetOptions;
   Prepared: TPreparedProjectTarget;
+  Compiled: TProjectCompileResult;
   SdkInstalled: Boolean;
 begin
   State := Output.Run;
   FBuiltRunner := Default(TGeneratedRunner);
 
   TargetOpts := ReadProjectTargetOptions(Context);
-  TargetOpts.Role := ptrTestRunner;
+  if State.CoverageEnabled then
+  begin
+    TargetOpts.Role := ptrTestRunnerCoverage;
+    TargetOpts.PrepareOverlay := @PrepareCoverageOverlay;
+  end
+  else
+    TargetOpts.Role := ptrTestRunner;
   TargetOpts.ProfileName := State.Profile;
   TargetOpts.PrepareEntry := @PrepareTestRunnerEntry;
   TargetOpts.QuietSdkInstall := not Output.ShowsProgress;
@@ -1057,7 +1187,10 @@ begin
   end;
 
   Output.BuildStarting(Prepared);
-  State.BuildRes := ExecuteProjectTarget(Prepared, @Output.BuildCompilerEvent);
+  Compiled := ExecuteProjectTarget(Prepared, @Output.BuildCompilerEvent);
+  if State.CoverageEnabled then
+    RemapCoverageDiagnostics(State.Coverage, Compiled.Compile.ParsedOutput.Diagnostics);
+  State.BuildRes := Compiled;
   Output.BuildFinished;
 end;
 
@@ -1069,6 +1202,8 @@ var
   CrashEvent: TTestEvent;
   Outcome: TTestOutcome;
   BinaryPath, ProjectDir: string;
+  ExtraRunnerArgs: TStringArray;
+  CovSession: TCoverageSession;
 begin
   State := Output.Run;
   State.Collector := TTestRunCollector.Create(State.Disc.Units);
@@ -1077,22 +1212,47 @@ begin
   BinaryPath := State.BuildRes.Compile.Spec.OutputBinaryPath;
   ProjectDir := State.BuildRes.Manifest.ProjectDir;
   Outcome := Default(TTestOutcome);
+  ExtraRunnerArgs := nil;
+  if State.CoverageEnabled and (Runner.CoverageOutPath <> '') then
+  begin
+    SetLength(ExtraRunnerArgs, 2);
+    ExtraRunnerArgs[0] := '--coverage-out';
+    ExtraRunnerArgs[1] := Runner.CoverageOutPath;
+  end;
 
   Events := Output;
   Parser := TTestProtocolParser.Create(@Events.OnEvent);
   try
-    if Length(FFilters) > 0 then
-    begin
-      WriteRunnerIdsFile(Runner.IdsFilePath, FSelectedIds);
-      try
-        Outcome.RunExit := RunTestBinary(BinaryPath, ProjectDir, Runner.IdsFilePath, Parser,
-          State.TimeoutSeconds, Outcome.TimedOut);
-      finally
-        DeleteFile(Runner.IdsFilePath);
+    try
+      if Length(FFilters) > 0 then
+      begin
+        WriteRunnerIdsFile(Runner.IdsFilePath, FSelectedIds);
+        try
+          Outcome.RunExit := RunTestBinary(BinaryPath, ProjectDir, Runner.IdsFilePath, Parser,
+            State.TimeoutSeconds, Outcome.TimedOut, ExtraRunnerArgs);
+        finally
+          DeleteFile(Runner.IdsFilePath);
+        end;
+      end
+      else
+        Outcome.RunExit := RunTestBinary(BinaryPath, ProjectDir, '', Parser,
+          State.TimeoutSeconds, Outcome.TimedOut, ExtraRunnerArgs);
+
+      if State.CoverageEnabled and (Runner.CoverageOutPath <> '') then
+      begin
+        CovSession := State.Coverage;
+        ApplyCoverageDataFile(CovSession, Runner.CoverageOutPath);
+        if State.CoverageLcovPath <> '' then
+        begin
+          CovSession.LcovPath := ExpandFileName(NormalizeNativeSeparators(State.CoverageLcovPath));
+          WriteCoverageLcovFile(CovSession, CovSession.LcovPath);
+        end;
+        State.Coverage := CovSession;
       end;
-    end
-    else
-      Outcome.RunExit := RunTestBinary(BinaryPath, ProjectDir, '', Parser, State.TimeoutSeconds, Outcome.TimedOut);
+    finally
+      if State.CoverageEnabled and (Runner.CoverageOutPath <> '') and FileExists(Runner.CoverageOutPath) then
+        DeleteFile(Runner.CoverageOutPath);
+    end;
 
     Outcome.Crashed := Parser.CurrentId <> '';
     if Outcome.Crashed then

@@ -13,6 +13,7 @@ type
     procedure TestManifestResourceOnlyForWindowsTargets;
     procedure TestIdsFileIsUniquePerRun;
     procedure TestEmbeddedReporterMatchesItsSource;
+    procedure TestEmbeddedCoverageMatchesItsSource;
     procedure TestInitializesCthreadsFirstOnUnix;
     procedure TestRunnerForACheckLinksNoResource;
     procedure TestWritesTheSourcesIntoTheGivenDirectory;
@@ -26,6 +27,7 @@ uses
 
 const
   REPORTER_SOURCE = 'src' + PathDelim + 'runner' + PathDelim + 'nikrun_test_reporter.pas';
+  COVERAGE_SOURCE = 'src' + PathDelim + 'runner' + PathDelim + 'nikrun_test_coverage.pas';
 
 function NormalizeLineEnds(const Text: string): string;
 begin
@@ -170,6 +172,24 @@ begin
     Runner := GenerateTestRunnerInDir(Root + PathDelim + 'runner', nil);
     AssertTrue('src/nik.test.reporter.inc is out of date, run scripts/embed-test-reporter.ps1',
       Expected = NormalizeLineEnds(ReadFileTextUtf8(Runner.ReporterPath)));
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TTestRunnerTests.TestEmbeddedCoverageMatchesItsSource;
+var
+  Root, Expected: string;
+  Runner: TGeneratedRunner;
+begin
+  AssertTrue('coverage source found from ' + GetCurrentDir, FileExists(COVERAGE_SOURCE));
+  Expected := NormalizeLineEnds(ReadFileTextUtf8(COVERAGE_SOURCE));
+  Root := UniqueTempDir('nik-runner-coverage');
+  try
+    Runner := GenerateCoverageTestRunnerInDir(Root + PathDelim + 'runner', nil, 4);
+    AssertTrue('src/nik.test.coverage.inc is out of date, run scripts/embed-test-reporter.ps1',
+      Expected = NormalizeLineEnds(ReadFileTextUtf8(Runner.CoverageUnitPath)));
+    AssertTrue('generates nik_test_cov_init.pas', FileExists(Runner.CoverageInitPath));
   finally
     DeleteDirectoryRecursive(Root);
   end;

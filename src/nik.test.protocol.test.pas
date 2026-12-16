@@ -35,6 +35,8 @@ type
     procedure TestCollectorMarksDropWhenOutputHitsTheLimitExactly;
     procedure TestLineWithoutEndIsPassedOnInParts;
     procedure TestMuchOutputArrivesQuickly;
+    procedure TestParsesComparisonMessages;
+    procedure TestParsesDiffAndStackTraceAndResolvesFallbackFrame;
   end;
 
 implementation
@@ -111,9 +113,11 @@ begin
   SetLength(Result, 2);
   Result[0] := Default(TTestUnitInfo);
   Result[0].UnitName := 'calc.test';
+  Result[0].UnitLine := 1;
   Result[0].FilePath := JoinPath(FTempDir, 'calc.test.pas');
   SetLength(Result[0].Classes, 1);
   Result[0].Classes[0].Name := 'TCalcTests';
+  Result[0].Classes[0].Line := 5;
   Result[0].Classes[0].IsTest := True;
   SetLength(Result[0].Classes[0].Methods, 2);
   Result[0].Classes[0].Methods[0].Name := 'TestAdd';
@@ -156,9 +160,16 @@ begin
   Items := CollectDiscoveredTests(SampleUnits);
   AssertEquals(2, Length(Items));
   AssertEquals(JoinPath(FTempDir, 'calc.test.pas'), Items[0].FilePath);
+  AssertEquals(JoinPath(FTempDir, 'calc.test.pas'), Items[0].UnitFilePath);
+  AssertEquals(1, Items[0].UnitLine);
+  AssertEquals(5, Items[0].ClassLine);
+  AssertEquals(8, Items[0].DeclLine);
   AssertEquals(20, Items[0].Line);
   AssertEquals('calc.test.TCalcTests.TestFromKit', Items[1].Id);
   AssertEquals(JoinPath(FTempDir, 'calc.testkit.pas'), Items[1].FilePath);
+  AssertEquals(JoinPath(FTempDir, 'calc.test.pas'), Items[1].UnitFilePath);
+  AssertEquals(1, Items[1].UnitLine);
+  AssertEquals(5, Items[1].ClassLine);
   AssertEquals(12, Items[1].Line);
 end;
 
@@ -510,6 +521,73 @@ begin
     Collector.OnEvent(Ev);
     AssertEquals('later output is ignored', 0, Pos('ignored', Collector.RunnerOutput));
   finally
+    Collector.Free;
+  end;
+end;
+
+procedure TTestProtocolTests.TestParsesComparisonMessages;
+var
+  Exp, Act: string;
+begin
+  AssertTrue(TryParseComparisonMessage(' expected: <42> but was: <7>', Exp, Act));
+  AssertEquals('42', Exp);
+  AssertEquals('7', Act);
+
+  AssertTrue(TryParseComparisonMessage('"wrong sum" expected: <foo> but was: <bar>', Exp, Act));
+  AssertEquals('foo', Exp);
+  AssertEquals('bar', Act);
+
+  AssertTrue(TryParseComparisonMessage('[SETUP]  expected: <> but was: <non-empty>', Exp, Act));
+  AssertEquals('', Exp);
+  AssertEquals('non-empty', Act);
+
+  AssertFalse(TryParseComparisonMessage(' expected: not equal to <5> but was: <5>', Exp, Act));
+  AssertFalse(TryParseComparisonMessage(' expected: <a > but was: < b> but was: <c>', Exp, Act));
+  AssertFalse(TryParseComparisonMessage('plain failure message', Exp, Act));
+end;
+
+procedure TTestProtocolTests.TestParsesDiffAndStackTraceAndResolvesFallbackFrame;
+var
+  Parser: TTestProtocolParser;
+  Units: TTestUnitInfoArray;
+  Collector: TTestRunCollector;
+  ProdDir, ProdFile, ResolvedFile: string;
+  ResolvedLine: Integer;
+  SearchDirs: TStringArray;
+begin
+  ProdDir := JoinPath(FTempDir, 'src');
+  EnsureDirExists(ProdDir);
+  ProdFile := JoinPath(ProdDir, 'calc.pas');
+  WriteFileTextUtf8(ProdFile, 'unit calc;' + LineEnding + 'interface' + LineEnding + 'implementation' + LineEnding + 'end.');
+
+  Units := SampleUnits;
+  Collector := TTestRunCollector.Create(Units);
+  Parser := TTestProtocolParser.Create(@Collector.OnEvent);
+  try
+    Parser.Feed('@@nik-test {"event":"fail","unit":"calc.test","class":"TCalcTests","method":"TestAdd",' +
+      '"kind":"failure","message":"\"sum\" expected: <10> but was: <12>","exception":"EAssertionFailedError",' +
+      '"sourceFile":"sysstr.inc","sourceUnit":"sysstr","line":99,"durationMs":3,' +
+      '"expected":"10","actual":"12",' +
+      '"stack":[{"symbol":"STRTOINT","file":"sysstr.inc","unit":"sysstr","line":99,"address":"$1000"},' +
+      '{"symbol":"ADDTWO","file":"calc.pas","unit":"calc","line":44,"address":"$2000"},' +
+      '{"symbol":"TCALCTESTS__TESTADD","file":"calc.test.pas","unit":"calc.test","line":21,"address":"$3000"}]}' +
+      LineEnding);
+    Parser.Finish;
+
+    AssertTrue(Collector.Items[0].HasFailure);
+    AssertTrue(Collector.Items[0].Failure.HasComparison);
+    AssertEquals('10', Collector.Items[0].Failure.Expected);
+    AssertEquals('12', Collector.Items[0].Failure.Actual);
+    AssertEquals(3, Length(Collector.Items[0].Failure.StackTrace));
+    AssertEquals('ADDTWO', Collector.Items[0].Failure.StackTrace[1].Symbol);
+
+    SetLength(SearchDirs, 1);
+    SearchDirs[0] := ProdDir;
+    ResolveFailureLocation(Collector.Items[0].Failure, Collector.Items[0], Units, ResolvedFile, ResolvedLine, SearchDirs);
+    AssertEquals(ExpandFileName(ProdFile), ResolvedFile);
+    AssertEquals(44, ResolvedLine);
+  finally
+    Parser.Free;
     Collector.Free;
   end;
 end;

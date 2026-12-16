@@ -17,6 +17,15 @@ const
 type
   TTestEventKind = (tekStart, tekPass, tekFail, tekIgnore, tekOutput);
 
+  TTestStackFrame = record
+    Symbol: string;
+    SourceFile: string;
+    SourceUnit: string;
+    Address: string;
+    Line: Integer;
+  end;
+  TTestStackFrameArray = array of TTestStackFrame;
+
   TTestEvent = record
     Kind: TTestEventKind;
     Id: string;
@@ -29,6 +38,10 @@ type
     SourceFile: string;      // file of the failing line as reported by the runner (line info)
     SourceUnit: string;
     Line: Integer;
+    HasComparison: Boolean;
+    Expected: string;
+    Actual: string;
+    StackTrace: TTestStackFrameArray;
     DurationMs: Int64;
     Text: string;            // tekOutput
   end;
@@ -67,6 +80,10 @@ type
     SourceFile: string;
     SourceUnit: string;
     Line: Integer;
+    HasComparison: Boolean;
+    Expected: string;
+    Actual: string;
+    StackTrace: TTestStackFrameArray;
   end;
 
   TTestResultItem = record
@@ -76,6 +93,10 @@ type
     MethodName: string;
     FilePath: string;
     Line: Integer;
+    DeclLine: Integer;
+    UnitFilePath: string;
+    UnitLine: Integer;
+    ClassLine: Integer;
     Status: TTestStatus;
     DurationMs: Int64;
     HasFailure: Boolean;
@@ -117,15 +138,25 @@ type
 
 function TestStatusToString(AStatus: TTestStatus): string;
 
+{ Extracts Expected and Actual from fpcunit ComparisonMsg strings (' expected: <EXP> but was: <ACT>'
+  or '"msg" expected: <EXP> but was: <ACT>', optionally prefixed with '[SETUP] ' / '[TEARDOWN] '). }
+function TryParseComparisonMessage(const MessageText: string; out Expected, Actual: string): Boolean;
+
 { Output line for a failure of a test that has already failed (a test registered twice reports twice):
   only the first failure is the test's failure, later ones are added to its output. }
 function FurtherFailureText(const Event: TTestEvent): string;
 
+{ Resolves a runner-reported source file or unit name against an existing absolute path, SourceUnits,
+  or optional SearchDirs; returns '' when not found. }
+function ResolveReportedSourceFile(const RawFile, RawUnit: string;
+  const SourceUnits: TTestUnitInfoArray; const SearchDirs: TStringArray = nil): string;
+
 { Where a failure happened: the file reported by the runner (an existing absolute path, else matched by
-  file name or unit name against SourceUnits, the discovered test and support units) with its line;
-  without that, the location of the test method itself. }
+  file name or unit name against SourceUnits and SearchDirs) with its line, falling back to the first
+  resolvable stack frame and otherwise the location of the test method itself. }
 procedure ResolveFailureLocation(const Failure: TTestFailureInfo; const Item: TTestResultItem;
-  const SourceUnits: TTestUnitInfoArray; out FilePath: string; out Line: Integer);
+  const SourceUnits: TTestUnitInfoArray; out FilePath: string; out Line: Integer;
+  const SearchDirs: TStringArray = nil);
 
 { Expands discovery results into the ordered list of test ids/locations (used by --list). }
 function CollectDiscoveredTests(const AUnits: TTestUnitInfoArray): TTestResultItemArray;
@@ -134,12 +165,13 @@ function CollectDiscoveredTests(const AUnits: TTestUnitInfoArray): TTestResultIt
   closed, so a test reading from it sees end of file. With TimeoutSeconds > 0 a binary still running after
   that time is terminated (TimedOut). The binary and its children do not outlive nik (guarded TProcess). }
 function RunTestBinary(const ABinaryPath, AWorkDir, AIdsFile: string;
-  AParser: TTestProtocolParser; TimeoutSeconds: Integer; out TimedOut: Boolean): Integer;
+  AParser: TTestProtocolParser; TimeoutSeconds: Integer; out TimedOut: Boolean;
+  const ExtraArgs: TStringArray = nil): Integer;
 
 implementation
 
 uses
-  fpjson, jsonparser, nik.process.testbinary;
+  fpjson, jsonparser, nik.paths, nik.process.testbinary;
 
 const
   EVENT_MARKER = '@@nik-test ';
@@ -160,12 +192,88 @@ begin
 end;
 {$pop}
 
+function TryParseComparisonMessage(const MessageText: string; out Expected, Actual: string): Boolean;
+const
+  EXP_MARKER = ' expected: <';
+  QUOTED_EXP_MARKER = '" expected: <';
+  BUT_MARKER = '> but was: <';
+var
+  Body, Rest, Tail: string;
+  P, Q: Integer;
+begin
+  Result := False;
+  Expected := '';
+  Actual := '';
+  Body := MessageText;
+  if Copy(Body, 1, 8) = '[SETUP] ' then
+    Delete(Body, 1, 8)
+  else if Copy(Body, 1, 11) = '[TEARDOWN] ' then
+    Delete(Body, 1, 11);
+
+  if (Length(Body) < Length(EXP_MARKER) + Length(BUT_MARKER) + 1) or
+     (Body[Length(Body)] <> '>') then
+    Exit;
+
+  if Copy(Body, 1, Length(EXP_MARKER)) = EXP_MARKER then
+    Rest := Copy(Body, Length(EXP_MARKER) + 1, MaxInt)
+  else if Body[1] = '"' then
+  begin
+    P := Pos(QUOTED_EXP_MARKER, Body);
+    if P <= 1 then
+      Exit;
+    Rest := Copy(Body, P + Length(QUOTED_EXP_MARKER), MaxInt);
+  end
+  else
+    Exit;
+
+  Q := Pos(BUT_MARKER, Rest);
+  if Q = 0 then
+    Exit;
+  Tail := Copy(Rest, Q + Length(BUT_MARKER), MaxInt);
+  if Pos(BUT_MARKER, Tail) > 0 then
+    Exit;
+
+  Expected := Copy(Rest, 1, Q - 1);
+  Actual := Copy(Tail, 1, Length(Tail) - 1);
+  Result := True;
+end;
+
 function FurtherFailureText(const Event: TTestEvent): string;
 begin
   Result := 'Further ' + Event.FailKind + ': ';
   if Event.ExceptionName <> '' then
     Result := Result + Event.ExceptionName + ': ';
   Result := Result + Event.Message + LineEnding;
+end;
+
+function ParseStackFramesJson(Arr: TJSONArray): TTestStackFrameArray;
+var
+  I, N: Integer;
+  ItemData: TJSONData;
+  ItemObj: TJSONObject;
+  Frame: TTestStackFrame;
+begin
+  Result := nil;
+  if Arr = nil then
+    Exit;
+  for I := 0 to Arr.Count - 1 do
+  begin
+    ItemData := Arr.Items[I];
+    if not (ItemData is TJSONObject) then
+      Continue;
+    ItemObj := TJSONObject(ItemData);
+    Frame := Default(TTestStackFrame);
+    Frame.Symbol := ItemObj.Get('symbol', '');
+    Frame.SourceFile := ItemObj.Get('file', '');
+    Frame.SourceUnit := ItemObj.Get('unit', '');
+    if (Frame.SourceUnit = '') and (Frame.SourceFile <> '') then
+      Frame.SourceUnit := ChangeFileExt(ExtractFileName(Frame.SourceFile), '');
+    Frame.Address := ItemObj.Get('address', '');
+    Frame.Line := ItemObj.Get('line', 0);
+    N := Length(Result);
+    SetLength(Result, N + 1);
+    Result[N] := Frame;
+  end;
 end;
 
 { TTestProtocolParser }
@@ -191,7 +299,7 @@ end;
 
 procedure TTestProtocolParser.HandleEventJson(const AJson: string);
 var
-  Data: TJSONData;
+  Data, StackData: TJSONData;
   Obj: TJSONObject;
   Ev: TTestEvent;
   Name: string;
@@ -223,6 +331,19 @@ begin
     Ev.SourceFile := Obj.Get('sourceFile', '');
     Ev.SourceUnit := Obj.Get('sourceUnit', '');
     Ev.Line := Obj.Get('line', 0);
+
+    if (Obj.Find('expected') <> nil) and (Obj.Find('actual') <> nil) then
+    begin
+      Ev.HasComparison := True;
+      Ev.Expected := Obj.Get('expected', '');
+      Ev.Actual := Obj.Get('actual', '');
+    end
+    else if (Name = 'fail') and SameText(Ev.FailKind, 'failure') then
+      Ev.HasComparison := TryParseComparisonMessage(Ev.Message, Ev.Expected, Ev.Actual);
+
+    StackData := Obj.Find('stack');
+    if (StackData <> nil) and (StackData is TJSONArray) then
+      Ev.StackTrace := ParseStackFramesJson(TJSONArray(StackData));
 
     if Name = 'start' then
     begin
@@ -397,7 +518,7 @@ end;
 
 function TTestRunCollector.EnsureItem(const AEvent: TTestEvent): Integer;
 var
-  N: Integer;
+  N, U, C: Integer;
 begin
   Result := IndexOfId(AEvent.Id);
   if Result >= 0 then
@@ -410,6 +531,19 @@ begin
   FItems[N].ClassName := AEvent.ClassName;
   FItems[N].MethodName := AEvent.MethodName;
   FItems[N].FilePath := SourceFileOf(AEvent.UnitName);
+  FItems[N].UnitFilePath := FItems[N].FilePath;
+  for U := 0 to High(FUnits) do
+    if SameText(FUnits[U].UnitName, AEvent.UnitName) then
+    begin
+      FItems[N].UnitLine := FUnits[U].UnitLine;
+      for C := 0 to High(FUnits[U].Classes) do
+        if SameText(FUnits[U].Classes[C].Name, AEvent.ClassName) then
+        begin
+          FItems[N].ClassLine := FUnits[U].Classes[C].Line;
+          Break;
+        end;
+      Break;
+    end;
   Result := N;
 end;
 
@@ -486,6 +620,10 @@ begin
         Failure.SourceFile := AEvent.SourceFile;
         Failure.SourceUnit := AEvent.SourceUnit;
         Failure.Line := AEvent.Line;
+        Failure.HasComparison := AEvent.HasComparison;
+        Failure.Expected := AEvent.Expected;
+        Failure.Actual := AEvent.Actual;
+        Failure.StackTrace := Copy(AEvent.StackTrace);
         FItems[Idx].HasFailure := True;
         FItems[Idx].Failure := Failure;
         if SameText(AEvent.FailKind, 'error') then
@@ -535,6 +673,10 @@ begin
         Result[N].ClassName := AUnits[U].Classes[C].Name;
         Result[N].MethodName := AUnits[U].Classes[C].Methods[M].Name;
         Result[N].Id := MakeTestId(Result[N].UnitName, Result[N].ClassName, Result[N].MethodName);
+        Result[N].UnitFilePath := AUnits[U].FilePath;
+        Result[N].UnitLine := AUnits[U].UnitLine;
+        Result[N].ClassLine := AUnits[U].Classes[C].Line;
+        Result[N].DeclLine := AUnits[U].Classes[C].Methods[M].DeclLine;
         // Inherited methods live in the file of the ancestor that declares them
         if AUnits[U].Classes[C].Methods[M].FilePath <> '' then
           Result[N].FilePath := AUnits[U].Classes[C].Methods[M].FilePath
@@ -558,39 +700,79 @@ begin
   Base := ExtractFileName(SourceFile);
   Result := SameText(Base, 'nikrun_test_reporter.pas') or
     SameText(Base, 'nik_test_runner.pas') or
+    SameText(Base, 'nikrun_test_coverage.pas') or
     SameText(SourceUnit, 'nikrun_test_reporter') or
-    SameText(SourceUnit, 'nik_test_runner');
+    SameText(SourceUnit, 'nik_test_runner') or
+    SameText(SourceUnit, 'nikrun_test_coverage');
+end;
+
+function ResolveReportedSourceFile(const RawFile, RawUnit: string;
+  const SourceUnits: TTestUnitInfoArray; const SearchDirs: TStringArray): string;
+var
+  I: Integer;
+  BaseName, Candidate: string;
+begin
+  Result := '';
+  if IsGeneratedRunnerLocation(RawFile, RawUnit) then
+    Exit;
+  if (RawFile <> '') and (ExtractFilePath(RawFile) <> '') and FileExists(RawFile) then
+    Exit(ExpandFileName(RawFile));
+
+  BaseName := ExtractFileName(RawFile);
+  if BaseName <> '' then
+  begin
+    for I := 0 to High(SourceUnits) do
+      if SameText(ExtractFileName(SourceUnits[I].FilePath), BaseName) then
+        Exit(SourceUnits[I].FilePath);
+    for I := 0 to High(SearchDirs) do
+    begin
+      Candidate := JoinPath(SearchDirs[I], BaseName);
+      if FileExists(Candidate) then
+        Exit(ExpandFileName(Candidate));
+    end;
+  end;
+
+  if RawUnit <> '' then
+  begin
+    for I := 0 to High(SourceUnits) do
+      if SameText(SourceUnits[I].UnitName, RawUnit) then
+        Exit(SourceUnits[I].FilePath);
+    for I := 0 to High(SearchDirs) do
+    begin
+      Candidate := JoinPath(SearchDirs[I], RawUnit + '.pas');
+      if FileExists(Candidate) then
+        Exit(ExpandFileName(Candidate));
+      Candidate := JoinPath(SearchDirs[I], RawUnit + '.pp');
+      if FileExists(Candidate) then
+        Exit(ExpandFileName(Candidate));
+    end;
+  end;
 end;
 
 procedure ResolveFailureLocation(const Failure: TTestFailureInfo; const Item: TTestResultItem;
-  const SourceUnits: TTestUnitInfoArray; out FilePath: string; out Line: Integer);
+  const SourceUnits: TTestUnitInfoArray; out FilePath: string; out Line: Integer;
+  const SearchDirs: TStringArray);
 var
   I: Integer;
-  BaseName: string;
 begin
   FilePath := '';
   Line := Failure.Line;
-  if (Line > 0) and (not IsGeneratedRunnerLocation(Failure.SourceFile, Failure.SourceUnit)) then
-  begin
-    if (Failure.SourceFile <> '') and (ExtractFilePath(Failure.SourceFile) <> '') and
-       FileExists(Failure.SourceFile) then
-      FilePath := ExpandFileName(Failure.SourceFile);
-    BaseName := ExtractFileName(Failure.SourceFile);
-    if (FilePath = '') and (BaseName <> '') then
-      for I := 0 to High(SourceUnits) do
-        if SameText(ExtractFileName(SourceUnits[I].FilePath), BaseName) then
+  if Line > 0 then
+    FilePath := ResolveReportedSourceFile(Failure.SourceFile, Failure.SourceUnit, SourceUnits, SearchDirs);
+
+  if FilePath = '' then
+    for I := 0 to High(Failure.StackTrace) do
+      if Failure.StackTrace[I].Line > 0 then
+      begin
+        FilePath := ResolveReportedSourceFile(Failure.StackTrace[I].SourceFile,
+          Failure.StackTrace[I].SourceUnit, SourceUnits, SearchDirs);
+        if FilePath <> '' then
         begin
-          FilePath := SourceUnits[I].FilePath;
+          Line := Failure.StackTrace[I].Line;
           Break;
         end;
-    if (FilePath = '') and (Failure.SourceUnit <> '') then
-      for I := 0 to High(SourceUnits) do
-        if SameText(SourceUnits[I].UnitName, Failure.SourceUnit) then
-        begin
-          FilePath := SourceUnits[I].FilePath;
-          Break;
-        end;
-  end;
+      end;
+
   if FilePath = '' then
   begin
     FilePath := Item.FilePath;
@@ -599,7 +781,8 @@ begin
 end;
 
 function RunTestBinary(const ABinaryPath, AWorkDir, AIdsFile: string;
-  AParser: TTestProtocolParser; TimeoutSeconds: Integer; out TimedOut: Boolean): Integer;
+  AParser: TTestProtocolParser; TimeoutSeconds: Integer; out TimedOut: Boolean;
+  const ExtraArgs: TStringArray): Integer;
 var
   Client: TTestBinaryClient;
   Opts: TTestBinaryRunOptions;
@@ -607,6 +790,7 @@ begin
   Opts := Default(TTestBinaryRunOptions);
   Opts.WorkDir := AWorkDir;
   Opts.IdsFile := AIdsFile;
+  Opts.ExtraArgs := Copy(ExtraArgs);
   Opts.TimeoutSeconds := TimeoutSeconds;
   Client := TTestBinaryClient.Create(ABinaryPath);
   try

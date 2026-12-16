@@ -8,11 +8,16 @@ uses
   nik.compiler.types, nik.compiler.diag, nik.pkg.types;
 
 type
-  TProjectTargetRole = (ptrMainArtifact, ptrTestRunner);
+  TProjectTargetRole = (ptrMainArtifact, ptrTestRunner, ptrTestRunnerCoverage);
 
   { Callback to materialize a generated entry (e.g. test runner) under the slot lock. }
   TPrepareTargetEntryProc = procedure(const Compiler: TInstalledCompiler; const SlotPaths: TCacheSlotPaths;
     out EntryPath: string; out ExtraUnitPaths: TStringArray) of object;
+
+  { Callback to materialize overlaid unit sources (e.g. coverage instrumentation) under the slot lock.
+    PrependUnitPaths are searched before Manifest.UnitPaths; ExtraIncludePaths keep relative $I lookups working. }
+  TPrepareTargetOverlayProc = procedure(const Compiler: TInstalledCompiler; const SlotPaths: TCacheSlotPaths;
+    const Manifest: TResolvedManifest; out PrependUnitPaths, ExtraIncludePaths: TStringArray) of object;
 
   TProjectTargetOptions = record
     ManifestOverride: string;
@@ -24,6 +29,7 @@ type
     OutputOverride: string;
     ExtraUnitPaths: TStringArray;
     PrepareEntry: TPrepareTargetEntryProc;
+    PrepareOverlay: TPrepareTargetOverlayProc;
     Clean: Boolean;
     Locked: Boolean;
     Offline: Boolean;
@@ -271,10 +277,21 @@ begin
   case ARole of
     ptrMainArtifact:
       Result := ArtifactKindOf(AManifestKind).BinaryArtifact;
-    ptrTestRunner:
+    ptrTestRunner, ptrTestRunnerCoverage:
       Result := cakExecutable;
   else
     raise ENikError.CreateFmt('Unsupported TProjectTargetRole ordinal: %d', [Ord(ARole)]);
+  end;
+end;
+
+function ResolveTargetCacheSlot(Role: TProjectTargetRole): TCacheSlot;
+begin
+  case Role of
+    ptrMainArtifact:       Result := csCliBuild;
+    ptrTestRunner:         Result := csCliTest;
+    ptrTestRunnerCoverage: Result := csCliTestCoverage;
+  else
+    raise ENikError.CreateFmt('Unsupported TProjectTargetRole ordinal: %d', [Ord(Role)]);
   end;
 end;
 {$pop}
@@ -603,7 +620,7 @@ begin
   SdkAutoInstalled := False;
   Target := TPlatform.Unknown;
   IsCrossBuild := False;
-  ForTest := (Options.Role = ptrTestRunner);
+  ForTest := Options.Role in [ptrTestRunner, ptrTestRunnerCoverage];
   RequireManifestEntry := (Trim(Options.EntryOverride) = '') and (not Assigned(Options.PrepareEntry));
 
   if Trim(Options.TargetOverride) <> '' then
@@ -786,7 +803,7 @@ var
   PkgOpts: TPackageResolveOptions;
   Spec: TCompileSpec;
   Generated: TGeneratedFiles;
-  ExtraUnitPaths, DynExtraPaths: TStringArray;
+  ExtraUnitPaths, DynExtraPaths, OverlayUnitPaths, OverlayIncludePaths, CombinedUnitPaths: TStringArray;
   Slot: TCacheSlot;
   SlotPaths: TCacheSlotPaths;
   DynEntry: string;
@@ -797,7 +814,7 @@ begin
   Result := Default(TPreparedProjectTarget);
   Result.Options := Options;
 
-  ForTest := (Options.Role = ptrTestRunner);
+  ForTest := Options.Role in [ptrTestRunner, ptrTestRunnerCoverage];
 
   // 1. Discover & parse nik.yaml
   ManifestFile := FindManifestFile(Options.ManifestOverride);
@@ -875,10 +892,7 @@ begin
   // 5. Translate resolved manifest + Compiler + Target Units + packages into neutral TCompileSpec
   ArtifactKind := ResolveTargetArtifactKind(Options.Role, Result.Manifest.Kind);
 
-  if ForTest then
-    Slot := csCliTest
-  else
-    Slot := csCliBuild;
+  Slot := ResolveTargetCacheSlot(Options.Role);
   SlotPaths := ResolveCacheSlotPathsForTarget(Result.Manifest.ProjectDir, Result.HostSdk.Manifest.Id,
     Result.Manifest.ProfileName, Result.Target, Result.IsCrossBuild, Slot);
   Result.CacheLock := AcquireSlotLock(SlotPaths.LockPath, SlotPaths.SlotDir, UnitCacheLockTimeoutMs, False);
@@ -890,6 +904,21 @@ begin
   else
     FpcCfgPath := ResolveSdkFpcCfgPath(Result.HostSdk);
 
+  if Options.Clean then
+  begin
+    DeleteDirectoryRecursive(SlotPaths.GenDir);
+    DeleteDirectoryRecursive(SlotPaths.OverlayDir);
+    DeleteDirectoryRecursive(SlotPaths.RunnerDir);
+    if Result.IsCrossBuild then
+      FpcCfgPath := GenerateCrossFpcCfg(Result.HostSdk, Result.TargetUnits, Result.Target,
+        JoinPath(SlotPaths.GenDir, 'fpc-cross-' + Result.Target.Triplet + '.cfg'), CrossToolchain);
+  end;
+
+  OverlayUnitPaths := nil;
+  OverlayIncludePaths := nil;
+  if Assigned(Options.PrepareOverlay) then
+    Options.PrepareOverlay(Result.HostSdk, SlotPaths, Result.Manifest, OverlayUnitPaths, OverlayIncludePaths);
+
   ExtraUnitPaths := Copy(Options.ExtraUnitPaths);
   if Assigned(Options.PrepareEntry) then
   begin
@@ -900,14 +929,6 @@ begin
       Result.Manifest.Entry := DynEntry;
     for I := 0 to High(DynExtraPaths) do
       AppendUniqueDir(ExtraUnitPaths, DynExtraPaths[I]);
-  end;
-
-  if Options.Clean then
-  begin
-    DeleteDirectoryRecursive(SlotPaths.GenDir);
-    if Result.IsCrossBuild then
-      FpcCfgPath := GenerateCrossFpcCfg(Result.HostSdk, Result.TargetUnits, Result.Target,
-        JoinPath(SlotPaths.GenDir, 'fpc-cross-' + Result.Target.Triplet + '.cfg'), CrossToolchain);
   end;
   Generated := GenerateProjectFiles(Result.Manifest, Result.HostSdk,
     Result.Target, SlotPaths.GenDir);
@@ -935,6 +956,31 @@ begin
   Spec := BuildCompileSpecFromManifest(Result.Manifest, Result.HostSdk, FpcCfgPath,
     Result.Packages, ArtifactKind, Options.Clean, ExtraUnitPaths,
     Result.Target, Result.IsCrossBuild);
+  if Length(OverlayUnitPaths) > 0 then
+  begin
+    CombinedUnitPaths := nil;
+    if Spec.EntryPath <> '' then
+      AppendUniqueDir(CombinedUnitPaths, ExtractFileDir(Spec.EntryPath));
+    for I := 0 to High(OverlayUnitPaths) do
+      AppendUniqueDir(CombinedUnitPaths, OverlayUnitPaths[I]);
+    for I := 0 to High(Spec.UnitPaths) do
+      AppendUniqueDir(CombinedUnitPaths, Spec.UnitPaths[I]);
+    Spec.UnitPaths := CombinedUnitPaths;
+  end;
+  for I := 0 to High(OverlayIncludePaths) do
+  begin
+    AppendUniqueDir(Spec.IncludePaths, OverlayIncludePaths[I]);
+    AppendUniqueDir(Spec.ObjectPaths, OverlayIncludePaths[I]);
+  end;
+  if Options.Role = ptrTestRunnerCoverage then
+  begin
+    Spec.UnitOutputDir := SlotPaths.UnitsDir;
+    if (Trim(Result.Manifest.Output) = '') and (ArtifactKind = cakExecutable) then
+      Spec.OutputBinaryPath := ResolveOutputBinaryPath(
+        Spec.UnitOutputDir,
+        SanitizeCacheKey(StringReplace(Result.Manifest.ProjectName, '.', '_', [rfReplaceAll])) + '-test-cov',
+        Result.Target.Os, ArtifactKind);
+  end;
   if Result.HasCrossTools then
     Spec.CrossToolsId := Result.CrossTools.Manifest.Id;
   Spec.SysrootPath := Result.EffectiveSysrootPath;

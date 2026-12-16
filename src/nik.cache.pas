@@ -18,8 +18,8 @@ const
   SlotLastUsedFileName = '.last-used';
 
 type
-  { The four isolated build/check roles within one <sdkId>/<profile> cache directory. }
-  TCacheSlot = (csCliBuild, csCliTest, csLspBuild, csLspTest);
+  { The five isolated build/check roles within one <sdkId>/<profile> cache directory. }
+  TCacheSlot = (csCliBuild, csCliTest, csCliTestCoverage, csLspBuild, csLspTest);
 
   TCacheSlotPaths = record
     ProjectDir: string;
@@ -133,10 +133,11 @@ end;
 function CacheSlotName(Slot: TCacheSlot): string;
 begin
   case Slot of
-    csCliBuild: Result := 'cli-build';
-    csCliTest:  Result := 'cli-test';
-    csLspBuild: Result := 'lsp-build';
-    csLspTest:  Result := 'lsp-test';
+    csCliBuild:        Result := 'cli-build';
+    csCliTest:         Result := 'cli-test';
+    csCliTestCoverage: Result := 'cli-test-cov';
+    csLspBuild:        Result := 'lsp-build';
+    csLspTest:         Result := 'lsp-test';
   else
     raise ENikError.CreateFmt('Unsupported TCacheSlot ordinal: %d', [Ord(Slot)]);
   end;
@@ -153,6 +154,11 @@ begin
   if SameText(SlotName, 'cli-test') then
   begin
     Slot := csCliTest;
+    Exit(True);
+  end;
+  if SameText(SlotName, 'cli-test-cov') then
+  begin
+    Slot := csCliTestCoverage;
     Exit(True);
   end;
   if SameText(SlotName, 'lsp-build') then
