@@ -4,7 +4,7 @@ interface
 
 uses
   SysUtils, Classes, Contnrs,
-  nik.lsp.check,
+  nik.lsp.check, nik.docs.store,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
   nik.protocol.rpc.lsp.documents;
 
@@ -108,6 +108,7 @@ type
     FProjectDir: string;
     FProjectUnitDirs: TStringArray;
     FTestRoots: TStringArray;
+    FDocsStore: TNikDocsStore;
 
     procedure EnsureCodeToolsBaseInitialized;
     procedure HandleCodeCacheDecodeLoaded(ACode: TObject; const AFilename: string;
@@ -129,6 +130,7 @@ type
     destructor Destroy; override;
 
     procedure Clear;
+    procedure SetDocsStore(Store: TNikDocsStore);
     procedure ConfigureWorkspace(const AContext: TNikWorkspaceContext;
       AWorkspaceReady: Boolean; const AFallbackRootDir: string;
       AIndexWorkspaceFiles: Boolean = True);
@@ -211,6 +213,7 @@ uses
   DefineTemplates, BasicCodeTools, LinkScanner, SourceChanger, ExprEval, SourceLog,
   CTUnitGraph, KeywordFuncLists,
   nik.types, nik.platform, nik.paths, nik.fs, nik.cache, nik.sdk.component.compiler, nik.sdk.resolve, nik.fpc.catalog,
+  nik.docs.model, nik.docs.render,
   nik.lsp.directives, nik.lsp.codetools;
 
 const
@@ -2313,7 +2316,15 @@ begin
   FProjectDir := '';
   FProjectUnitDirs := nil;
   FTestRoots := nil;
+  FreeAndNil(FDocsStore);
   InvalidateAllInterfaceUnits;
+end;
+
+procedure TNikSymbolIndex.SetDocsStore(Store: TNikDocsStore);
+begin
+  if FDocsStore <> Store then
+    FreeAndNil(FDocsStore);
+  FDocsStore := Store;
 end;
 
 procedure TNikSymbolIndex.ApplyWorkspaceDefineTemplates(const ADirs, AUnitPaths,
@@ -2423,7 +2434,7 @@ var
   FallbackCompiler: TInstalledCompiler;
   FallbackPaths: TCompilerResolvedPaths;
   HasSdk: Boolean;
-  CompilerBin, FpcSrcRoot, TargetOs, TargetCpuArch, ProjDir, CacheDir: string;
+  CompilerBin, FpcSrcRoot, FpcVersion, TargetOs, TargetCpuArch, ProjDir, CacheDir: string;
   ConfigXmlPath, TestUnitPath, FpcOpts: string;
   ScopeDirs, EffUnitPaths, EffIncPaths, CtOpts: TStringArray;
   I: Integer;
@@ -2444,6 +2455,7 @@ begin
   HasSdk := False;
   CompilerBin := '';
   FpcSrcRoot := '';
+  FpcVersion := '';
   TargetOs := '';
   TargetCpuArch := '';
   ProjDir := '';
@@ -2457,6 +2469,7 @@ begin
   begin
     CompilerBin := AContext.CompileSpec.CompilerBinary;
     FpcSrcRoot  := AContext.HostSdk.ResolvePaths.SourceRoot;
+    FpcVersion  := AContext.HostSdk.Manifest.FpcVersion;
     TargetOs    := AContext.Target.OsName;
     if TargetOs = '' then
       TargetOs := AContext.HostSdk.Manifest.HostOs;
@@ -2506,6 +2519,7 @@ begin
         begin
           CompilerBin := FallbackPaths.PpcBinary;
           FpcSrcRoot := FallbackPaths.SourceRoot;
+          FpcVersion := FallbackCompiler.Manifest.FpcVersion;
           TargetOs   := FallbackCompiler.Manifest.HostOs;
           TargetCpuArch  := FallbackCompiler.Manifest.HostCpuArch;
           HasSdk     := True;
@@ -2604,6 +2618,15 @@ begin
     ApplyWorkspaceDefineTemplates(ScopeDirs, EffUnitPaths, EffIncPaths, [], []);
     if AIndexWorkspaceFiles then
       IndexProjectDirectories(EffUnitPaths);
+  end;
+
+  if FpcVersion <> '' then
+  begin
+    try
+      FDocsStore := TNikDocsStore.CreateForFpcVersion(FpcVersion);
+    except
+      FreeAndNil(FDocsStore);
+    end;
   end;
 end;
 
@@ -4165,18 +4188,252 @@ begin
   Result := Signature <> '';
 end;
 
+function StripGenericTypeSuffix(const NameStr: string): string;
+var
+  AnglePos: Integer;
+begin
+  Result := Trim(NameStr);
+  AnglePos := Pos('<', Result);
+  if AnglePos > 1 then
+    Result := Trim(Copy(Result, 1, AnglePos - 1));
+end;
+
+function ExtractFpDocSymbolPathFromTool(DeclTool: TCodeTool; DeclBuf: TCodeBuffer;
+  DeclX, DeclY: Integer; out SymbolPath: string; out AncestorPaths: TStringArray;
+  out IsCallable: Boolean): Boolean;
+var
+  DeclCaret, InhCaret: TCodeXYPosition;
+  CleanPos, InhCleanPos, InhX, InhY: Integer;
+  DeclNode, ScanNode, ParamProcNode, EnclosingStructNode, ChildNode: TCodeTreeNode;
+  LeafName, TypeName, BaseName, BaseUnit: string;
+  TypeAncestors: TStringArray;
+  BaseBuf: TCodeBuffer;
+  HasParamList, InsideType: Boolean;
+  I: Integer;
+begin
+  SymbolPath := '';
+  AncestorPaths := nil;
+  IsCallable := False;
+  if (DeclTool = nil) or (DeclBuf = nil) then
+    Exit(False);
+
+  DeclCaret.Code := DeclBuf;
+  DeclCaret.X := DeclX;
+  DeclCaret.Y := DeclY;
+  if DeclTool.CaretToCleanPos(DeclCaret, CleanPos) <> 0 then
+    Exit(False);
+
+  DeclNode := DeclTool.FindDeepestNodeAtPos(CleanPos, False);
+  while (DeclNode <> nil) and
+        not (DeclNode.Desc in [ctnProcedure, ctnProperty, ctnGlobalProperty,
+                               ctnTypeDefinition, ctnGenericType,
+                               ctnVarDefinition, ctnConstDefinition, ctnEnumIdentifier]) do
+    DeclNode := DeclNode.Parent;
+  if DeclNode = nil then
+    Exit(False);
+
+  HasParamList := False;
+  InsideType := False;
+  ParamProcNode := nil;
+  EnclosingStructNode := nil;
+
+  ScanNode := DeclNode.Parent;
+  while ScanNode <> nil do
+  begin
+    if ScanNode.Desc = ctnParameterList then
+      HasParamList := True
+    else if ScanNode.Desc in [ctnClass, ctnObject, ctnObjCClass, ctnCPPClass,
+                              ctnClassInterface, ctnDispinterface, ctnObjCProtocol,
+                              ctnRecordType, ctnClassHelper, ctnRecordHelper,
+                              ctnTypeHelper, ctnEnumerationType] then
+    begin
+      InsideType := True;
+      if (EnclosingStructNode = nil) and
+         (ScanNode.Desc in [ctnClass, ctnObject, ctnClassInterface, ctnDispinterface]) then
+        EnclosingStructNode := ScanNode;
+    end
+    else if ScanNode.Desc = ctnProcedure then
+    begin
+      if HasParamList and (DeclNode.Desc = ctnVarDefinition) then
+      begin
+        ParamProcNode := ScanNode;
+        Break;
+      end
+      else if not InsideType then
+        Exit(False); // Local variable/const/type inside a routine body
+    end;
+    ScanNode := ScanNode.Parent;
+  end;
+
+  if ParamProcNode <> nil then
+  begin
+    LeafName := StripGenericTypeSuffix(DeclTool.ExtractDefinitionName(DeclNode));
+    if LeafName = '' then
+      Exit(False);
+
+    ScanNode := ParamProcNode.Parent;
+    InsideType := False;
+    while ScanNode <> nil do
+    begin
+      if ScanNode.Desc in [ctnTypeDefinition, ctnGenericType] then
+      begin
+        InsideType := True;
+        Break;
+      end;
+      ScanNode := ScanNode.Parent;
+    end;
+
+    if InsideType then
+      SymbolPath := StripGenericTypeSuffix(DeclTool.ExtractProcName(ParamProcNode, [phpWithoutClassName]))
+    else
+      SymbolPath := StripGenericTypeSuffix(DeclTool.ExtractProcName(ParamProcNode, []));
+
+    if SymbolPath = '' then
+      Exit(False);
+
+    TypeAncestors := nil;
+    ScanNode := ParamProcNode.Parent;
+    while ScanNode <> nil do
+    begin
+      if ScanNode.Desc in [ctnTypeDefinition, ctnGenericType] then
+      begin
+        TypeName := StripGenericTypeSuffix(DeclTool.ExtractDefinitionName(ScanNode));
+        if TypeName <> '' then
+          AppendString(TypeAncestors, TypeName);
+      end;
+      ScanNode := ScanNode.Parent;
+    end;
+
+    for I := High(TypeAncestors) downto 0 do
+      SymbolPath := TypeAncestors[I] + '.' + SymbolPath;
+    SymbolPath := SymbolPath + '.' + LeafName;
+    Exit(True);
+  end;
+
+  case DeclNode.Desc of
+    ctnProcedure:
+      begin
+        if InsideType then
+          LeafName := StripGenericTypeSuffix(DeclTool.ExtractProcName(DeclNode, [phpWithoutClassName]))
+        else
+          LeafName := StripGenericTypeSuffix(DeclTool.ExtractProcName(DeclNode, []));
+      end;
+    ctnProperty, ctnGlobalProperty:
+      LeafName := Trim(DeclTool.ExtractPropName(DeclNode, False));
+    ctnTypeDefinition, ctnGenericType:
+      LeafName := StripGenericTypeSuffix(DeclTool.ExtractDefinitionName(DeclNode));
+    ctnVarDefinition, ctnConstDefinition:
+      LeafName := Trim(DeclTool.ExtractDefinitionName(DeclNode));
+    ctnEnumIdentifier:
+      LeafName := GetIdentifier(@DeclTool.Src[DeclNode.StartPos]);
+  else
+    LeafName := '';
+  end;
+
+  if LeafName = '' then
+    Exit(False);
+
+  IsCallable := DeclNode.Desc in [ctnProcedure, ctnProperty, ctnGlobalProperty];
+
+  TypeAncestors := nil;
+  ScanNode := DeclNode.Parent;
+  while ScanNode <> nil do
+  begin
+    if ScanNode.Desc in [ctnTypeDefinition, ctnGenericType] then
+    begin
+      TypeName := StripGenericTypeSuffix(DeclTool.ExtractDefinitionName(ScanNode));
+      if TypeName <> '' then
+        AppendString(TypeAncestors, TypeName);
+    end;
+    ScanNode := ScanNode.Parent;
+  end;
+
+  SymbolPath := '';
+  for I := High(TypeAncestors) downto 0 do
+    SymbolPath := SymbolPath + TypeAncestors[I] + '.';
+  SymbolPath := SymbolPath + LeafName;
+
+  if DeclNode.Desc = ctnEnumIdentifier then
+    AppendUniqueString(AncestorPaths, LeafName, True);
+
+  if (EnclosingStructNode <> nil) and (Length(TypeAncestors) > 0) then
+  begin
+    BaseName := ToolFindClassHeritageNameLower(DeclTool, EnclosingStructNode);
+    if BaseName <> '' then
+    begin
+      // Cross-unit ancestor lookup when base type is declared in another unit
+      ChildNode := EnclosingStructNode.FirstChild;
+      while ChildNode <> nil do
+      begin
+        if ChildNode.Desc = ctnClassInheritance then
+        begin
+          DeclTool.MoveCursorToNodeStart(ChildNode);
+          DeclTool.ReadNextAtom;
+          if DeclTool.AtomIsChar('(') then
+            DeclTool.ReadNextAtom;
+          if DeclTool.AtomIsIdentifier then
+          begin
+            InhCleanPos := DeclTool.CurPos.StartPos;
+            if DeclTool.CleanPosToCaret(InhCleanPos, InhCaret) and (InhCaret.Code <> nil) then
+            begin
+              BaseBuf := nil;
+              if CodeToolBoss.FindMainDeclaration(InhCaret.Code, InhCaret.X, InhCaret.Y,
+                   BaseBuf, InhX, InhY, InhCleanPos) and (BaseBuf <> nil) then
+              begin
+                BaseUnit := CodeToolBoss.GetSourceName(BaseBuf, True);
+                if BaseUnit = '' then
+                  BaseUnit := ChangeFileExt(ExtractFileName(BaseBuf.Filename), '');
+                if BaseUnit <> '' then
+                  AppendUniqueString(AncestorPaths, BaseUnit + ':' + BaseName + '.' + LeafName, True);
+              end;
+            end;
+          end;
+          Break;
+        end;
+        ChildNode := ChildNode.NextBrother;
+      end;
+      AppendUniqueString(AncestorPaths, BaseName + '.' + LeafName, True);
+    end;
+  end;
+
+  Result := True;
+end;
+
+function FormatUnitHoverWithDocs(Store: TNikDocsStore; const UnitName, FilePath: string): string;
+var
+  UnitDoc: TResolvedSymbolDoc;
+  DocMd: string;
+begin
+  Result := '```pascal' + #10 + 'unit ' + UnitName + ';' + #10 + '```';
+  if Store <> nil then
+  begin
+    UnitDoc := Store.ResolveUnitDoc(UnitName);
+    if UnitDoc.Found then
+    begin
+      DocMd := RenderSymbolDocMarkdown(UnitDoc,
+        TDocRenderOptions.ForUnitHover(Store, UnitDoc.EffectiveUnit));
+      if DocMd <> '' then
+        Result := Result + #10#10 + DocMd;
+    end;
+  end;
+  if FilePath <> '' then
+    Result := Result + #10#10 + '`' + FilePath + '`';
+end;
+
 function TNikSymbolIndex.ResolveHover(const AUri, AFilePath: string;
   ADoc: TLspDocument; const APos: TLspPosition): TLspHover;
 var
-  ExpPath, SmartHint, SigLine, DocComment, ModUnitName, Md, Ident: string;
+  ExpPath, SmartHint, SigLine, DocComment, FpDocMd, FpDocSymPath, ModUnitName, Md, Ident: string;
   StartLineStr, EndLineStr: string;
   Buf, DeclBuf: TCodeBuffer;
   X, Y, DeclX, DeclY, DeclTop, TargetByte, StartByte, EndByteExcl: Integer;
   StartY, StartX, EndY, EndX, StartCol, EndCol: Integer;
   WordRange: TLspRange;
-  HasWordRange, NestedComments, InUsesSection: Boolean;
+  HasWordRange, NestedComments, InUsesSection, FpDocIsCallable: Boolean;
   DeclTool: TCodeTool;
   UsesMatch: TUsesUnitMatch;
+  AncestorPaths: TStringArray;
+  FpDoc: TResolvedSymbolDoc;
 begin
   Result := Default(TLspHover);
   EnsureCodeToolsBaseInitialized;
@@ -4239,8 +4496,7 @@ begin
     Result.HasValue := True;
     Result.HasRange := UsesMatch.HasOriginRange;
     Result.Range    := UsesMatch.OriginRange;
-    Result.Markdown := '```pascal' + #10 + 'unit ' + ModUnitName + ';' + #10 + '```' +
-      #10#10 + '`' + DeclBuf.Filename + '`';
+    Result.Markdown := FormatUnitHoverWithDocs(FDocsStore, ModUnitName, DeclBuf.Filename);
     Exit;
   end
   else if InUsesSection then
@@ -4266,8 +4522,7 @@ begin
     Result.HasValue := True;
     Result.HasRange := HasWordRange;
     Result.Range    := WordRange;
-    Result.Markdown := '```pascal' + #10 + 'unit ' + ModUnitName + ';' + #10 + '```' +
-      #10#10 + '`' + DeclBuf.Filename + '`';
+    Result.Markdown := FormatUnitHoverWithDocs(FDocsStore, ModUnitName, DeclBuf.Filename);
     Exit;
   end;
 
@@ -4291,9 +4546,23 @@ begin
   if ModUnitName = '' then
     ModUnitName := ChangeFileExt(ExtractFileName(DeclBuf.Filename), '');
 
+  FpDocMd := '';
+  FpDocIsCallable := False;
+  if (DocComment = '') and (FDocsStore <> nil) and (ModUnitName <> '') and
+     ExtractFpDocSymbolPathFromTool(DeclTool, DeclBuf, DeclX, DeclY,
+       FpDocSymPath, AncestorPaths, FpDocIsCallable) then
+  begin
+    FpDoc := FDocsStore.ResolveSymbol(ModUnitName, FpDocSymPath, AncestorPaths, True);
+    if FpDoc.Found then
+      FpDocMd := RenderSymbolDocMarkdown(FpDoc,
+        TDocRenderOptions.ForLspHover(FDocsStore, FpDoc.EffectiveUnit, FpDocIsCallable));
+  end;
+
   Md := '```pascal' + #10 + SigLine + #10 + '```';
   if DocComment <> '' then
-    Md := Md + #10#10 + EscapeHtmlTagsInMarkdown(DocComment);
+    Md := Md + #10#10 + EscapeHtmlTagsInMarkdown(DocComment)
+  else if FpDocMd <> '' then
+    Md := Md + #10#10 + FpDocMd;
   if ModUnitName <> '' then
     Md := Md + #10#10 + '*Unit `' + ModUnitName + '`*';
 

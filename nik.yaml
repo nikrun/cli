@@ -29,6 +29,7 @@ program:
       - src/nik.git
       - src/nik.fetch
       - src/nik.sdk
+      - src/nik.docs
       - src/nik.protocol.rpc
       - src/nik.protocol.rpc.mcp
       - src/nik.protocol.rpc.lsp

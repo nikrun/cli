@@ -165,10 +165,29 @@ type
     procedure TestResolveReferencesIncludeDeclarationToggle;
   end;
 
+  TLspFpDocHoverFallbackTests = class(TTestCase)
+  private
+    FRoot: string;
+    FProj: string;
+    FConsumerPath: string;
+    FConsumerUri: string;
+    FConsumerSource: string;
+    FIndex: TNikSymbolIndex;
+    FDoc: TLspDocument;
+    function HoverAtOccurrence(const Token: string; Occurrence: Integer = 1): TLspHover;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestUnitAndSymbolFallbackPlusSourcePrecedence;
+    procedure TestClassMethodAncestorFallbackAndLocalVarGuard;
+  end;
+
 implementation
 
 uses
   CodeToolManager, DefineTemplates,
+  nik.sdk, nik.sdk.component, nik.sdk.component.docs,
   nik.paths, nik.fs, nik.lsp.check, nik.testkit,
   nik.protocol.rpc.uri;
 
@@ -2101,6 +2120,251 @@ begin
   end;
 end;
 
+{ TLspFpDocHoverFallbackTests }
+
+procedure TLspFpDocHoverFallbackTests.SetUp;
+var
+  Home, SrcDir, DocsRoot, LibUnitSrc, ConsumerSrc: string;
+  DocsManifest: TDocsManifest;
+  Ctx: TNikWorkspaceContext;
+  Warning: string;
+begin
+  FRoot := UniqueTempDir('nik-lsp-fpdoc-test');
+  Home := JoinPath(FRoot, 'home');
+  WriteFakeSdk(Home, '3.2.2');
+  SetNikrunHomeOverride(Home);
+
+  DocsRoot := JoinPath(Home, JoinPath('sdk', JoinPath('docs', 'nikrun-fpc-docs-3.2.2-test1234')));
+  EnsureDirExists(JoinPath(DocsRoot, 'xml'));
+  EnsureDirExists(JoinPath(DocsRoot, JoinPath('examples', 'fpex')));
+
+  DocsManifest := Default(TDocsManifest);
+  DocsManifest.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
+  DocsManifest.Id := 'nikrun-fpc-docs-3.2.2-test1234';
+  DocsManifest.Channel := scStable;
+  DocsManifest.FpcVersion := '3.2.2';
+  DocsManifest.FpcRef := 'release_3_2_2';
+  DocsManifest.GitRepo := 'https://gitlab.com/freepascal.org/fpc/documentation.git';
+  DocsManifest.GitRef := 'release_3_2_4';
+  DocsManifest.GitCommit := 'ac8463ae476a2e5b35b4829754615aabd631b361';
+  DocsManifest.BuiltAtUtc := '2026-12-16T00:00:00Z';
+  DocsManifest.Paths.XmlDir := 'xml';
+  DocsManifest.Paths.ExamplesDir := 'examples';
+  DocsManifest.WriteTo(DocsRoot);
+
+  WriteFileTextUtf8(JoinPath(DocsRoot, JoinPath('xml', 'fplib.xml')),
+    '<?xml version="1.0" encoding="UTF-8"?>'#10 +
+    '<fpdoc-descriptions>'#10 +
+    '<package name="rtl">'#10 +
+    '<module name="fplib">'#10 +
+    '  <short>Sample runtime library unit.</short>'#10 +
+    '  <descr><p>Provides helpers without inline source comments.</p></descr>'#10 +
+    '  <element name="Format">'#10 +
+    '    <short>Formats arguments using pattern <var>Fmt</var>.</short>'#10 +
+    '    <descr><p>Produces a formatted string from arguments.</p></descr>'#10 +
+    '    <seealso><link id="InlineCommentedProc"/></seealso>'#10 +
+    '    <example file="fpex/ex01"/>'#10 +
+    '  </element>'#10 +
+    '  <element name="Format.Fmt"><short>Template string.</short></element>'#10 +
+    '  <element name="Format.Result"><short>Formatted output.</short></element>'#10 +
+    '  <element name="InlineCommentedProc">'#10 +
+    '    <short>FPDoc text that should lose to inline PasDoc comment.</short>'#10 +
+    '  </element>'#10 +
+    '  <element name="TWidget">'#10 +
+    '    <short>Sample widget class.</short>'#10 +
+    '  </element>'#10 +
+    '  <element name="TWidget.Reset">'#10 +
+    '    <short>Resets widget state.</short>'#10 +
+    '    <descr><p>Restores initial values.</p></descr>'#10 +
+    '  </element>'#10 +
+    '  <element name="TBaseWidget.Reset">'#10 +
+    '    <short>Inherited reset documentation from TBaseWidget.</short>'#10 +
+    '  </element>'#10 +
+    '</module>'#10 +
+    '</package>'#10 +
+    '</fpdoc-descriptions>');
+
+  WriteFileTextUtf8(JoinPath(DocsRoot, JoinPath('examples', JoinPath('fpex', 'ex01.pp'))),
+    'program ex01;'#10'begin'#10'  WriteLn(Format(''ok''));'#10'end.'#10);
+
+  FProj := JoinPath(FRoot, 'proj');
+  SrcDir := JoinPath(FProj, 'src');
+  EnsureDirExists(SrcDir);
+  EnsureDirExists(JoinPath(FProj, 'stubs'));
+
+  WriteFileTextUtf8(JoinPath(JoinPath(FProj, 'stubs'), 'objpas.pas'),
+    'unit objpas;' + LineEnding + 'interface' + LineEnding + 'implementation' + LineEnding + 'end.' + LineEnding);
+  WriteFileTextUtf8(JoinPath(JoinPath(FProj, 'stubs'), 'system.pas'),
+    'unit system;' + LineEnding + 'interface' + LineEnding + 'type' + LineEnding +
+    '  LongInt = -2147483648..2147483647;' + LineEnding +
+    '  Integer = LongInt;' + LineEnding +
+    '  TObject = class' + LineEnding +
+    '  public' + LineEnding + '    constructor Create;' + LineEnding + '    destructor Destroy; virtual;' + LineEnding +
+    '  end;' + LineEnding + 'implementation' + LineEnding +
+    'constructor TObject.Create; begin end;' + LineEnding +
+    'destructor TObject.Destroy; begin end;' + LineEnding + 'end.' + LineEnding);
+
+  LibUnitSrc :=
+    'unit fplib;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TBaseWidget = class' + LineEnding +
+    '  public' + LineEnding +
+    '    procedure Reset; virtual;' + LineEnding +
+    '  end;' + LineEnding +
+    '  TWidget = class(TBaseWidget)' + LineEnding +
+    '  public' + LineEnding +
+    '    procedure Reset; override;' + LineEnding +
+    '  end;' + LineEnding +
+    '  TDerivedWidget = class(TBaseWidget)' + LineEnding +
+    '  public' + LineEnding +
+    '    procedure Reset; override;' + LineEnding +
+    '  end;' + LineEnding +
+    'function Format(const Fmt: string): string;' + LineEnding +
+    '{ Inline PasDoc comment wins over FPDoc XML. }' + LineEnding +
+    'procedure InlineCommentedProc;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure TBaseWidget.Reset; begin end;' + LineEnding +
+    'procedure TWidget.Reset; begin end;' + LineEnding +
+    'procedure TDerivedWidget.Reset; begin end;' + LineEnding +
+    'function Format(const Fmt: string): string; begin Result := Fmt; end;' + LineEnding +
+    'procedure InlineCommentedProc; begin end;' + LineEnding +
+    'end.' + LineEnding;
+  WriteFileTextUtf8(JoinPath(SrcDir, 'fplib.pas'), LibUnitSrc);
+
+  ConsumerSrc :=
+    'unit consumer;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    'uses' + LineEnding +
+    '  fplib;' + LineEnding +
+    'procedure Demo;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure LocalTest;' + LineEnding +
+    'var' + LineEnding +
+    '  Format: Integer;' + LineEnding +
+    'begin' + LineEnding +
+    '  Format := 1;' + LineEnding +
+    'end;' + LineEnding +
+    'procedure Demo;' + LineEnding +
+    'var' + LineEnding +
+    '  S: string;' + LineEnding +
+    '  W: TWidget;' + LineEnding +
+    '  D: TDerivedWidget;' + LineEnding +
+    'begin' + LineEnding +
+    '  S := Format(''hi'');' + LineEnding +
+    '  InlineCommentedProc;' + LineEnding +
+    '  W.Reset;' + LineEnding +
+    '  D.Reset;' + LineEnding +
+    'end;' + LineEnding +
+    'end.' + LineEnding;
+  FConsumerPath := JoinPath(SrcDir, 'consumer.pas');
+  FConsumerUri := FilePathToUri(FConsumerPath);
+  FConsumerSource := ConsumerSrc;
+  WriteFileTextUtf8(FConsumerPath, ConsumerSrc);
+
+  WriteFileTextUtf8(JoinPath(FProj, 'nik.yaml'),
+    'program:' + LineEnding +
+    '  name: app' + LineEnding +
+    '  entry: src/consumer.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src, stubs]' + LineEnding);
+
+  AssertTrue('workspace resolves', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
+  FIndex := TNikSymbolIndex.Create;
+  FIndex.ConfigureWorkspace(Ctx, True, FProj);
+  FDoc := TLspDocument.Create(FConsumerUri, 'objectpascal', 1, FConsumerSource);
+  FIndex.SyncOpenDocument(FConsumerUri, FConsumerPath, FConsumerSource);
+end;
+
+procedure TLspFpDocHoverFallbackTests.TearDown;
+begin
+  FreeAndNil(FDoc);
+  FreeAndNil(FIndex);
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+function TLspFpDocHoverFallbackTests.HoverAtOccurrence(const Token: string;
+  Occurrence: Integer): TLspHover;
+var
+  Hit, SearchFrom, MatchOffset, MatchByte: Integer;
+begin
+  Result := Default(TLspHover);
+  Hit := 0;
+  SearchFrom := 1;
+  while SearchFrom <= Length(FConsumerSource) do
+  begin
+    MatchOffset := System.Pos(Token, Copy(FConsumerSource, SearchFrom, MaxInt));
+    if MatchOffset = 0 then
+      Break;
+    MatchByte := SearchFrom + MatchOffset - 1;
+    Inc(Hit);
+    if Hit = Occurrence then
+      Exit(FIndex.ResolveHover(FConsumerUri, FConsumerPath, FDoc,
+        FDoc.ByteIndexToPosition(MatchByte)));
+    SearchFrom := MatchByte + Length(Token);
+  end;
+  Fail('Token occurrence not found: ' + Token);
+end;
+
+procedure TLspFpDocHoverFallbackTests.TestUnitAndSymbolFallbackPlusSourcePrecedence;
+var
+  Hover: TLspHover;
+begin
+  // Uses clause unit hover includes FPDoc module short + descr
+  Hover := HoverAtOccurrence('fplib;', 1);
+  AssertTrue(Hover.HasValue);
+  AssertTrue(System.Pos('unit fplib;', Hover.Markdown) > 0);
+  AssertTrue(System.Pos('Sample runtime library unit.', Hover.Markdown) > 0);
+  AssertTrue(System.Pos('Provides helpers without inline source comments.', Hover.Markdown) > 0);
+
+  // Format('hi') -> FPDoc fallback with short, descr, params, return, example, seealso
+  Hover := HoverAtOccurrence('Format(', 1);
+  AssertTrue('Format hover failed: ' + CodeToolBoss.ErrorMessage + ' | md=' + Hover.Markdown, Hover.HasValue);
+  AssertTrue(System.Pos('Formats arguments using pattern `Fmt`.', Hover.Markdown) > 0);
+  AssertTrue(System.Pos('Produces a formatted string from arguments.', Hover.Markdown) > 0);
+  AssertTrue(System.Pos('**Parameters**', Hover.Markdown) > 0);
+  AssertTrue(System.Pos('**Returns:** Formatted output.', Hover.Markdown) > 0);
+  AssertTrue(System.Pos('**Example**', Hover.Markdown) > 0);
+  AssertTrue(System.Pos('**See also:** `InlineCommentedProc`', Hover.Markdown) > 0);
+
+  // Inline PasDoc comment takes precedence over FPDoc XML
+  Hover := HoverAtOccurrence('InlineCommentedProc;', 1);
+  AssertTrue(Hover.HasValue);
+  AssertTrue(System.Pos('Inline PasDoc comment wins over FPDoc XML.', Hover.Markdown) > 0);
+  AssertEquals(0, System.Pos('should lose to inline PasDoc comment', Hover.Markdown));
+end;
+
+procedure TLspFpDocHoverFallbackTests.TestClassMethodAncestorFallbackAndLocalVarGuard;
+var
+  Hover: TLspHover;
+begin
+  // Class type hover shows class docs without listing methods as "**Parameters**"
+  Hover := HoverAtOccurrence('TWidget;', 1);
+  AssertTrue(Hover.HasValue);
+  AssertTrue(System.Pos('Sample widget class.', Hover.Markdown) > 0);
+  AssertEquals(0, System.Pos('**Parameters**', Hover.Markdown));
+
+  // Direct class method FPDoc
+  Hover := HoverAtOccurrence('Reset;', 1);
+  AssertTrue(Hover.HasValue);
+  AssertTrue(System.Pos('Resets widget state.', Hover.Markdown) > 0);
+
+  // Inherited subclass method without own FPDoc falls back to TBaseWidget.Reset
+  Hover := HoverAtOccurrence('Reset;', 2);
+  AssertTrue(Hover.HasValue);
+  AssertTrue(System.Pos('Inherited reset documentation from TBaseWidget.', Hover.Markdown) > 0);
+
+  // Local variable named 'Format' must NOT pull top-level Format FPDoc
+  Hover := HoverAtOccurrence('Format := 1;', 1);
+  AssertTrue(Hover.HasValue);
+  AssertEquals(0, System.Pos('Formats arguments using pattern', Hover.Markdown));
+end;
+
 initialization
   RegisterTest(TLspIndexTests);
   RegisterTest(TLspTypeHoverTests);
@@ -2109,4 +2373,5 @@ initialization
   RegisterTest(TLspSignatureHelpTests);
   RegisterTest(TLspDottedUsesTests);
   RegisterTest(TLspReferencesAndRenameTests);
+  RegisterTest(TLspFpDocHoverFallbackTests);
 end.
