@@ -40,9 +40,13 @@ type
     procedure TestEffectiveTargetSpecFollowsTestAndProfile;
     procedure TestToolchainLinesFollowWinningOverlay;
     procedure TestInlineResolvesAndOverrides;
+    procedure TestValidateSearchPathsWarnsOnceAndRejectsFile;
   end;
 
 implementation
+
+uses
+  nik.paths, nik.fs, nik.testkit;
 
 const
   MANIFEST_TEXT =
@@ -615,6 +619,63 @@ begin
   RelRes := ResolveManifestConfig(M, 'release', TPlatform.Create(caX86_64, osWin64));
   AssertTrue(RelRes.HasInline);
   AssertFalse(RelRes.Inline);
+end;
+
+procedure TManifestResolveTests.TestValidateSearchPathsWarnsOnceAndRejectsFile;
+var
+  Root, ManPath: string;
+  Parsed: TParsedManifest;
+  Resolved: TResolvedManifest;
+  Warnings: TStringArray;
+begin
+  Root := UniqueTempDir('nik-manifest-search-paths');
+  try
+    ForceDirectories(JoinPath(Root, 'components/lazdebuggers/lazdebuggerfp'));
+    WriteFileTextUtf8(JoinPath(Root, 'src/main.pas'), 'program main; begin end.');
+    ManPath := JoinPath(Root, 'nik.yaml');
+
+    // Missing unitPaths warns once even with includePathsFromUnitPaths: true (default)
+    Parsed := ParseManifestText(
+      'program:' + LineEnding +
+      '  entry: src/main.pas' + LineEnding +
+      '  toolchain:' + LineEnding +
+      '    fpc: 3.3.1' + LineEnding +
+      '  build:' + LineEnding +
+      '    unitPaths:' + LineEnding +
+      '      - components/lazdebuggers/lazdebuggerfp' + LineEnding +
+      '      - components/azdebuggers/lazdebuggerfplldb' + LineEnding +
+      '    includePaths: [missing-inc]' + LineEnding,
+      ManPath, Root);
+    Resolved := ResolveManifestConfig(Parsed, 'debug', TPlatform.Create(caX86_64, osWin64));
+    Warnings := nil;
+    ValidateManifestSearchPaths(Resolved, Warnings);
+    AssertEquals('one warning for unitPaths, one for explicit includePaths', 2, Length(Warnings));
+    AssertTrue(Warnings[0], Pos('''azdebuggers''', Warnings[0]) > 0);
+    AssertTrue(Warnings[0], Pos('''unitPaths''', Warnings[0]) > 0);
+    AssertTrue(Warnings[1], Pos('''missing-inc''', Warnings[1]) > 0);
+    AssertTrue(Warnings[1], Pos('''includePaths''', Warnings[1]) > 0);
+
+    // File instead of directory raises ENikError
+    Parsed := ParseManifestText(
+      'program:' + LineEnding +
+      '  entry: src/main.pas' + LineEnding +
+      '  toolchain:' + LineEnding +
+      '    fpc: 3.3.1' + LineEnding +
+      '  build:' + LineEnding +
+      '    unitPaths: [src/main.pas]' + LineEnding,
+      ManPath, Root);
+    Resolved := ResolveManifestConfig(Parsed, 'debug', TPlatform.Create(caX86_64, osWin64));
+    Warnings := nil;
+    try
+      ValidateManifestSearchPaths(Resolved, Warnings);
+      Fail('Expected ENikError when unitPaths entry points to a file');
+    except
+      on E: ENikError do
+        AssertTrue(E.Message, Pos('file, not a directory', E.Message) > 0);
+    end;
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
 end;
 
 initialization

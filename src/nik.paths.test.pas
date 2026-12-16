@@ -47,6 +47,7 @@ type
     procedure TestPathInside;
     procedure TestSeparatorNormalization;
     procedure TestHomeOverrideDecidesTheNikrunDirectories;
+    procedure TestInspectSearchDirectoryPathFindsFirstMissingOrFileSegment;
   end;
 
 implementation
@@ -305,6 +306,51 @@ begin
   AssertTrue('the SDK index cache lives below the nikrun home',
     Pos(ExpandFileName(Home), GetNikrunSdkIndexCacheFile) = 1);
   AssertFalse('nothing is created', DirectoryExists(Home));
+end;
+
+procedure TPathHelperTests.TestInspectSearchDirectoryPathFindsFirstMissingOrFileSegment;
+var
+  Root, Raw: string;
+  InspectRes: TSearchDirectoryCheck;
+begin
+  Root := UniqueTempDir('nik-paths-inspect');
+  try
+    ForceDirectories(JoinPath(Root, 'components/lazdebuggers/lazdebuggerfp'));
+    ForceDirectories(JoinPath(Root, 'sibling/ok'));
+    WriteFileTextUtf8(JoinPath(Root, 'components/file.pas'), 'unit x;');
+
+    InspectRes := InspectSearchDirectoryPath(Root, 'components/lazdebuggers/lazdebuggerfp');
+    AssertEquals('existing directory', Ord(sdsOk), Ord(InspectRes.Status));
+
+    Raw := 'components/azdebuggers/lazdebuggerfplldb';
+    InspectRes := InspectSearchDirectoryPath(Root, Raw);
+    AssertEquals('missing intermediate segment', Ord(sdsMissing), Ord(InspectRes.Status));
+    AssertEquals('azdebuggers', InspectRes.FailingSegment);
+    AssertEquals('azdebuggers',
+      Copy(Raw, InspectRes.SegmentStartByte, InspectRes.SegmentEndByte - InspectRes.SegmentStartByte + 1));
+    AssertTrue(Pos('''azdebuggers''', FormatSearchDirectoryMessage('unitPaths', Raw, InspectRes)) > 0);
+
+    Raw := 'scr';
+    InspectRes := InspectSearchDirectoryPath(Root, Raw);
+    AssertEquals(Ord(sdsMissing), Ord(InspectRes.Status));
+    AssertEquals('scr', InspectRes.FailingSegment);
+    AssertEquals(1, InspectRes.SegmentStartByte);
+    AssertEquals(3, InspectRes.SegmentEndByte);
+
+    Raw := 'components/file.pas/sub';
+    InspectRes := InspectSearchDirectoryPath(Root, Raw);
+    AssertEquals('file instead of directory', Ord(sdsNotDirectory), Ord(InspectRes.Status));
+    AssertEquals('file.pas', InspectRes.FailingSegment);
+    AssertEquals('file.pas',
+      Copy(Raw, InspectRes.SegmentStartByte, InspectRes.SegmentEndByte - InspectRes.SegmentStartByte + 1));
+
+    Raw := './components/../sibling/missing/leaf';
+    InspectRes := InspectSearchDirectoryPath(Root, Raw);
+    AssertEquals(Ord(sdsMissing), Ord(InspectRes.Status));
+    AssertEquals('missing', InspectRes.FailingSegment);
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
 end;
 
 procedure TManifestInDirTests.TestPascalSourceFiles;

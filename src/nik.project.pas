@@ -803,7 +803,7 @@ var
   PkgOpts: TPackageResolveOptions;
   Spec: TCompileSpec;
   Generated: TGeneratedFiles;
-  ExtraUnitPaths, DynExtraPaths, OverlayUnitPaths, OverlayIncludePaths, CombinedUnitPaths: TStringArray;
+  ExtraUnitPaths, DynExtraPaths, OverlayUnitPaths, OverlayIncludePaths, CombinedUnitPaths, SearchWarnings: TStringArray;
   Slot: TCacheSlot;
   SlotPaths: TCacheSlotPaths;
   DynEntry: string;
@@ -830,6 +830,9 @@ begin
   Result.Manifest := ResolveTargetManifestWithPins(ParsedManifest, Options, Pins,
     Result.HostSdk, SdkAutoInstalled, Result.Target, Result.IsCrossBuild);
   Result.SdkAutoInstalled := SdkAutoInstalled;
+
+  SearchWarnings := nil;
+  ValidateManifestSearchPaths(Result.Manifest, SearchWarnings);
 
   EffSysrootOverride := '';
   CrossToolchain := Default(TCrossToolchainContext);
@@ -937,16 +940,14 @@ begin
   if Generated.HasResource then
     CopyResourceToUnitCache(Generated.Dir, SlotPaths.UnitsDir);
   Result.Warnings := Generated.Warnings;
+  for I := 0 to High(SearchWarnings) do
+    AppendUniqueString(Result.Warnings, SearchWarnings[I], False);
+  for I := 0 to High(Result.Packages.Warnings) do
+    AppendUniqueString(Result.Warnings, Result.Packages.Warnings[I], False);
   if Result.SdkPinWarning <> '' then
-  begin
-    SetLength(Result.Warnings, Length(Result.Warnings) + 1);
-    Result.Warnings[High(Result.Warnings)] := Result.SdkPinWarning;
-  end;
+    AppendUniqueString(Result.Warnings, Result.SdkPinWarning, False);
   if TargetUnitsWarn <> '' then
-  begin
-    SetLength(Result.Warnings, Length(Result.Warnings) + 1);
-    Result.Warnings[High(Result.Warnings)] := TargetUnitsWarn;
-  end;
+    AppendUniqueString(Result.Warnings, TargetUnitsWarn, False);
   if Generated.Generated then
   begin
     SetLength(ExtraUnitPaths, Length(ExtraUnitPaths) + 1);

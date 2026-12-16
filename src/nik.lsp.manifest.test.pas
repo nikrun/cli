@@ -20,12 +20,14 @@ type
     procedure TestManifestInlayHintsForSdkLockAndLocalPaths;
     procedure TestWindowsSectionIsCompletedAndDocumented;
     procedure TestWindowsFilesAreCompletedAsPaths;
+    procedure TestSearchPathDiagnosticsHighlightOnlyFailingSegment;
   end;
 
 implementation
 
 uses
-  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.uri, nik.manifest.schema,
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
+  nik.manifest.schema, nik.lsp.check, nik.platform, nik.host,
   nik.paths, nik.fs, nik.testkit;
 
 const
@@ -356,6 +358,97 @@ begin
     end;
   finally
     SetNikrunHomeOverride('');
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TLspManifestTests.TestSearchPathDiagnosticsHighlightOnlyFailingSegment;
+var
+  Root, Proj, DepDir, ManPath, OtherOsSelector, Text: string;
+  Doc: TLspDocument;
+  Diags: TLspDiagnosticArray;
+  Valid: Boolean;
+
+  function SlicedDiagText(const Diag: TLspDiagnostic): string;
+  var
+    LineUtf8: string;
+    SByte, EByte: Integer;
+  begin
+    AssertEquals('single-line diagnostic', Diag.Range.StartPos.Line, Diag.Range.EndPos.Line);
+    LineUtf8 := Doc.GetLineText(Diag.Range.StartPos.Line);
+    SByte := Utf16ColToByteIndex(LineUtf8, Diag.Range.StartPos.Character);
+    EByte := Utf16ColToByteIndex(LineUtf8, Diag.Range.EndPos.Character);
+    Result := Copy(LineUtf8, SByte, EByte - SByte);
+  end;
+
+begin
+  Root := UniqueTempDir('nik-lsp-manifest-paths');
+  try
+    Proj := JoinPath(Root, 'proj');
+    DepDir := JoinPath(Root, 'lazarus');
+    ForceDirectories(JoinPath(Proj, 'components/lazdebuggers/lazdebuggerfp'));
+    ForceDirectories(JoinPath(DepDir, 'components/lazdebuggers/lazdebuggerfp'));
+    WriteFileTextUtf8(JoinPath(Proj, 'src/main.pas'), 'program main; begin end.');
+
+    if GetHostPlatform.IsWindows then
+      OtherOsSelector := 'unix'
+    else
+      OtherOsSelector := 'windows';
+
+    ManPath := JoinPath(Proj, 'nik.yaml');
+    Text :=
+      'program:' + LineEnding +
+      '  name: demo' + LineEnding +
+      '  entry: src/main.pas' + LineEnding +
+      '  toolchain:' + LineEnding +
+      '    fpc: 3.3.1' + LineEnding +
+      '  build:' + LineEnding +
+      '    unitPaths:' + LineEnding +
+      '      - components/lazdebuggers/lazdebuggerfp' + LineEnding +
+      '      - components/azdebuggers/lazdebuggerfplldb' + LineEnding +
+      '    includePaths: [src, "components\\badinc\\nested"]' + LineEnding +
+      '    libraryPaths: [src/main.pas]' + LineEnding +
+      '  dependencies:' + LineEnding +
+      '    lazarus:' + LineEnding +
+      '      path: ../lazarus' + LineEnding +
+      '      unitPaths:' + LineEnding +
+      '        - components/lazdebuggers/lazdebuggerfp' + LineEnding +
+      '        - components/azdep/lazdebuggerfplldb' + LineEnding +
+      '  targets:' + LineEnding +
+      '    ' + OtherOsSelector + ':' + LineEnding +
+      '      build:' + LineEnding +
+      '        libraryPaths: [/nonexistent-other-os-root/lib]' + LineEnding +
+      '  profiles:' + LineEnding +
+      '    debug:' + LineEnding +
+      '      build:' + LineEnding +
+      '        objectPaths: ["$reset", components/lazdebuggers/lazdebuggerfp]' + LineEnding;
+    WriteFileTextUtf8(ManPath, Text);
+
+    Doc := TLspDocument.Create(FilePathToUri(ManPath), 'nik-yaml', 1, Text);
+    try
+      Valid := ValidateManifestTextForLsp(ManPath, Text, 'debug', Diags);
+      AssertTrue('manifest schema remains valid', Valid);
+      AssertEquals('4 path diagnostics (inactive target & $reset ignored)', 4, Length(Diags));
+
+      // 1. Block sequence: only 'azdebuggers' is underlined, not 'components/.../lazdebuggerfplldb'
+      AssertEquals(Ord(ldsWarning), Ord(Diags[0].Severity));
+      AssertEquals('azdebuggers', SlicedDiagText(Diags[0]));
+
+      // 2. Double-quoted inline flow item with escaped \\: only 'badinc' is underlined
+      AssertEquals(Ord(ldsWarning), Ord(Diags[1].Severity));
+      AssertEquals('badinc', SlicedDiagText(Diags[1]));
+
+      // 3. File instead of directory: ldsError underlining 'main.pas'
+      AssertEquals(Ord(ldsError), Ord(Diags[2].Severity));
+      AssertEquals('main.pas', SlicedDiagText(Diags[2]));
+
+      // 4. Dependency unitPaths against ../lazarus: only 'azdep' is underlined
+      AssertEquals(Ord(ldsWarning), Ord(Diags[3].Severity));
+      AssertEquals('azdep', SlicedDiagText(Diags[3]));
+    finally
+      Doc.Free;
+    end;
+  finally
     DeleteDirectoryRecursive(Root);
   end;
 end;

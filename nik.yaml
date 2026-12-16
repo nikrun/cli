@@ -64,7 +64,6 @@ program:
         - components/lazdebuggers/cmdlinedebuggerbase
         - lcl
         - lcl/interfaces/nogui
-        - lcl/interfaces/base
         - lcl/widgetset
       includePaths:
         - components/lazutils

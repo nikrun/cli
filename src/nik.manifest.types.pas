@@ -307,6 +307,8 @@ type
 
     UnitPaths: TStringArray;
     IncludePaths: TStringArray;
+    HasExplicitIncludePaths: Boolean;
+    ExplicitIncludePaths: TStringArray;
     IncludePathsFromUnitPaths: Boolean;
     LibraryPaths: TStringArray;
     ObjectPaths: TStringArray;

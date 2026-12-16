@@ -1279,6 +1279,37 @@ begin
   Result := True;
 end;
 
+{$push}{$warn 6018 off}
+procedure CheckPackageSearchDirectory(const BaseDir, FieldLabel, RawEntry: string;
+  var Warnings: TStringArray);
+var
+  Check: TSearchDirectoryCheck;
+  Msg: string;
+begin
+  if (Trim(RawEntry) = '') or SameText(Trim(RawEntry), '$reset') then
+    Exit;
+  if (Trim(BaseDir) = '') or (not DirectoryExists(BaseDir)) then
+    Exit;
+  Check := InspectSearchDirectoryPath(BaseDir, RawEntry);
+  case Check.Status of
+    sdsOk:
+      ;
+    sdsMissing:
+      begin
+        Msg := FormatSearchDirectoryMessage(FieldLabel, RawEntry, Check);
+        AppendUniqueString(Warnings, Msg, False);
+      end;
+    sdsNotDirectory:
+      begin
+        Msg := FormatSearchDirectoryMessage(FieldLabel, RawEntry, Check);
+        raise ENikError.Create(Msg);
+      end;
+  else
+    raise ENikError.CreateFmt('Unsupported TSearchDirectoryStatus ordinal: %d', [Ord(Check.Status)]);
+  end;
+end;
+{$pop}
+
 procedure TGraphResolver.AddSearchPaths(const Node: TPackageNode; const ConsumerDep: TDependencySpec;
   HasManifest: Boolean; const Config: TResolvedManifest);
 var
@@ -1295,6 +1326,12 @@ var
         [ConsumerDep.Name, Result]);
   end;
 
+  function CheckedPackagePath(const Path, FieldLabel: string): string;
+  begin
+    Result := PackagePath(Path);
+    CheckPackageSearchDirectory(Node.Dir, FieldLabel, Path, FResult.Warnings);
+  end;
+
 begin
   IncludeFromUnits := (not ConsumerDep.HasIncludePathsFromUnitPaths) or ConsumerDep.IncludePathsFromUnitPaths;
 
@@ -1303,13 +1340,14 @@ begin
     // The source paths the consumer names win over the manifest of the package; its link paths stay
     for I := 0 to High(ConsumerDep.UnitPaths) do
     begin
-      DirPath := PackagePath(ConsumerDep.UnitPaths[I]);
+      DirPath := CheckedPackagePath(ConsumerDep.UnitPaths[I], 'dependencies.' + ConsumerDep.Name + '.unitPaths');
       AppendUniqueDir(FResult.UnitPaths, DirPath);
       if IncludeFromUnits then
         AppendUniqueDir(FResult.IncludePaths, DirPath);
     end;
     for I := 0 to High(ConsumerDep.IncludePaths) do
-      AppendUniqueDir(FResult.IncludePaths, PackagePath(ConsumerDep.IncludePaths[I]));
+      AppendUniqueDir(FResult.IncludePaths,
+        CheckedPackagePath(ConsumerDep.IncludePaths[I], 'dependencies.' + ConsumerDep.Name + '.includePaths'));
   end
   else if HasManifest and
           ((Length(Config.UnitPaths) > 0) or (Length(Config.IncludePaths) > 0) or
@@ -1317,7 +1355,11 @@ begin
            (Length(Config.ResourcePaths) > 0)) then
   begin
     for I := 0 to High(Config.UnitPaths) do
-      AppendUniqueDir(FResult.UnitPaths, PackagePath(Config.UnitPaths[I]));
+      AppendUniqueDir(FResult.UnitPaths,
+        CheckedPackagePath(Config.UnitPaths[I], 'package ' + ConsumerDep.Name + ' unitPaths'));
+    for I := 0 to High(Config.ExplicitIncludePaths) do
+      CheckPackageSearchDirectory(Node.Dir, 'package ' + ConsumerDep.Name + ' includePaths',
+        Config.ExplicitIncludePaths[I], FResult.Warnings);
     for I := 0 to High(Config.IncludePaths) do
       AppendUniqueDir(FResult.IncludePaths, PackagePath(Config.IncludePaths[I]));
   end
@@ -1336,11 +1378,15 @@ begin
   if HasManifest then
   begin
     for I := 0 to High(Config.LibraryPaths) do
-      AppendUniqueDir(FResult.LibraryPaths, PackagePath(Config.LibraryPaths[I]));
+      AppendUniqueDir(FResult.LibraryPaths,
+        CheckedPackagePath(Config.LibraryPaths[I], 'package ' + ConsumerDep.Name + ' libraryPaths'));
     for I := 0 to High(Config.ObjectPaths) do
-      AppendUniqueDir(FResult.ObjectPaths, PackagePath(Config.ObjectPaths[I]));
+      AppendUniqueDir(FResult.ObjectPaths,
+        CheckedPackagePath(Config.ObjectPaths[I], 'package ' + ConsumerDep.Name + ' objectPaths'));
     for I := 0 to High(Config.ResourcePaths) do
     begin
+      CheckPackageSearchDirectory(Node.Dir, 'package ' + ConsumerDep.Name + ' resourcePaths',
+        Config.ResourcePaths[I], FResult.Warnings);
       AppendUniqueDir(FResult.IncludePaths, PackagePath(Config.ResourcePaths[I]));
       AppendUniqueDir(FResult.ObjectPaths, PackagePath(Config.ResourcePaths[I]));
     end;

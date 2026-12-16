@@ -1082,7 +1082,7 @@ var
   HostPlat: TPlatform;
   Parsed: TParsedManifest;
   BaseManifest: TResolvedManifest;
-  Roots: TStringArray;
+  Roots, SearchWarnings: TStringArray;
   AllItems, Selected: TTestResultItemArray;
   State: TTestRun;
 begin
@@ -1094,8 +1094,13 @@ begin
   BaseManifest := ResolveManifestConfig(Parsed, State.Profile, HostPlat, False, False, False);
   State.BaseManifest := BaseManifest;
 
+  SearchWarnings := nil;
+  ValidateManifestSearchPaths(State.TestManifest, SearchWarnings);
+
   Roots := TestDiscoveryRoots(State.TestManifest.ProjectDir, BaseManifest.Entry, State.TestManifest.UnitPaths);
   State.Disc := DiscoverTestUnits(State.TestManifest.ProjectDir, Roots);
+  for K := 0 to High(SearchWarnings) do
+    State.AddManifestWarning(State.TestManifest.ManifestPath, SearchWarnings[K]);
   AllItems := CollectDiscoveredTests(State.Disc.Units);
   if (Length(AllItems) = 0) and (Length(FFilters) = 0) then
     State.AddManifestWarning(State.TestManifest.ManifestPath,
@@ -1148,7 +1153,8 @@ var
   TargetOpts: TProjectTargetOptions;
   Prepared: TPreparedProjectTarget;
   Compiled: TProjectCompileResult;
-  SdkInstalled: Boolean;
+  SdkInstalled, AlreadyReported: Boolean;
+  I, J: Integer;
 begin
   State := Output.Run;
   FBuiltRunner := Default(TGeneratedRunner);
@@ -1180,10 +1186,20 @@ begin
   end;
   State.CacheLock := Prepared.CacheLock;
   Runner := FBuiltRunner;
-  if Prepared.SdkPinWarning <> '' then
+  for I := 0 to High(Prepared.Warnings) do
   begin
-    State.AddManifestWarning(Prepared.Manifest.ManifestPath, Prepared.SdkPinWarning);
-    Output.Warning(Prepared.SdkPinWarning);
+    AlreadyReported := False;
+    for J := 0 to High(State.Disc.Warnings) do
+      if State.Disc.Warnings[J].Message = Prepared.Warnings[I] then
+      begin
+        AlreadyReported := True;
+        Break;
+      end;
+    if not AlreadyReported then
+    begin
+      State.AddManifestWarning(Prepared.Manifest.ManifestPath, Prepared.Warnings[I]);
+      Output.Warning(Prepared.Warnings[I]);
+    end;
   end;
 
   Output.BuildStarting(Prepared);

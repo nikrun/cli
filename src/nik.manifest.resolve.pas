@@ -22,6 +22,13 @@ function ResolveManifestProfile(const AManifest: TParsedManifest;
   const AProfileName: string;
   Target: TPlatform): TResolvedManifest; overload;
 
+{ True when a 'targets.<selector>' key applies to Target (case-insensitive, aliases normalized). }
+function TargetSelectorMatches(const Selector: string; Target: TPlatform): Boolean;
+
+{ Checks every resolved project search directory against Manifest.ProjectDir: raises ENikError when an
+  entry points to a file instead of a directory, and appends a warning for each missing directory. }
+procedure ValidateManifestSearchPaths(const Manifest: TResolvedManifest; var Warnings: TStringArray);
+
 implementation
 
 uses
@@ -471,6 +478,8 @@ begin
   end;
 
   // 6. Expand includePathsFromUnitPaths (default true): unit paths first, then explicit include paths, deduplicated
+  Result.HasExplicitIncludePaths := True;
+  Result.ExplicitIncludePaths := Copy(Result.IncludePaths);
   if Result.IncludePathsFromUnitPaths then
   begin
     ExplicitIncludes := Result.IncludePaths;
@@ -517,6 +526,76 @@ function ResolveManifestProfile(const AManifest: TParsedManifest;
   Target: TPlatform): TResolvedManifest;
 begin
   Result := ResolveManifestConfig(AManifest, AProfileName, Target, False, True);
+end;
+
+function TargetSelectorMatches(const Selector: string; Target: TPlatform): Boolean;
+var
+  Canon: string;
+begin
+  Canon := LowerCase(ResolveTargetTripletAlias(Trim(Selector)));
+  if Canon = '' then
+    Exit(False);
+  Result :=
+    (Target.IsUnix and (Canon = OsFamilyUnix)) or
+    (Target.IsWindows and ((Canon = OsAliasWindows) or (Canon = OsName(osWin64)))) or
+    (Target.IsLinux and (Canon = OsName(osLinux))) or
+    (Target.IsDarwin and ((Canon = OsAliasMacOs) or (Canon = OsName(osDarwin)))) or
+    ((Target.CpuArch <> caUnknown) and (Canon = Target.CpuArchName)) or
+    (Target.IsKnown and (Canon = Target.Triplet));
+end;
+
+{$push}{$warn 6018 off}
+procedure CheckSearchPathList(const BaseDir, ManifestPath, FieldName: string;
+  const Paths: TStringArray; var Warnings: TStringArray);
+var
+  I: Integer;
+  Entry, Msg: string;
+  Check: TSearchDirectoryCheck;
+begin
+  for I := 0 to High(Paths) do
+  begin
+    Entry := Trim(Paths[I]);
+    if (Entry = '') or SameText(Entry, '$reset') then
+      Continue;
+    Check := InspectSearchDirectoryPath(BaseDir, Entry);
+    case Check.Status of
+      sdsOk:
+        ;
+      sdsMissing:
+        begin
+          Msg := FormatSearchDirectoryMessage(FieldName, Entry, Check);
+          AppendUniqueString(Warnings, Msg, False);
+        end;
+      sdsNotDirectory:
+        begin
+          Msg := FormatSearchDirectoryMessage(FieldName, Entry, Check);
+          if ManifestPath <> '' then
+            raise ENikError.CreateFmt('%s: %s', [ManifestPath, Msg])
+          else
+            raise ENikError.Create(Msg);
+        end;
+    else
+      raise ENikError.CreateFmt('Unsupported TSearchDirectoryStatus ordinal: %d', [Ord(Check.Status)]);
+    end;
+  end;
+end;
+{$pop}
+
+procedure ValidateManifestSearchPaths(const Manifest: TResolvedManifest; var Warnings: TStringArray);
+begin
+  if (Trim(Manifest.ProjectDir) = '') or (not DirectoryExists(Manifest.ProjectDir)) then
+    Exit;
+
+  CheckSearchPathList(Manifest.ProjectDir, Manifest.ManifestPath, 'unitPaths', Manifest.UnitPaths, Warnings);
+  if Manifest.HasExplicitIncludePaths then
+    CheckSearchPathList(Manifest.ProjectDir, Manifest.ManifestPath, 'includePaths',
+      Manifest.ExplicitIncludePaths, Warnings)
+  else if not Manifest.IncludePathsFromUnitPaths then
+    CheckSearchPathList(Manifest.ProjectDir, Manifest.ManifestPath, 'includePaths',
+      Manifest.IncludePaths, Warnings);
+  CheckSearchPathList(Manifest.ProjectDir, Manifest.ManifestPath, 'libraryPaths', Manifest.LibraryPaths, Warnings);
+  CheckSearchPathList(Manifest.ProjectDir, Manifest.ManifestPath, 'objectPaths', Manifest.ObjectPaths, Warnings);
+  CheckSearchPathList(Manifest.ProjectDir, Manifest.ManifestPath, 'resourcePaths', Manifest.ResourcePaths, Warnings);
 end;
 
 end.

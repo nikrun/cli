@@ -73,6 +73,7 @@ type
     LinkLibraries: TStringArray;
     ManifestFiles: TStringArray;
     MissingPackages: TStringArray;
+    Warnings: TStringArray;
     LockUpdated: Boolean;
   end;
 

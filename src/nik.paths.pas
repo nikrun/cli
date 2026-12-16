@@ -66,6 +66,24 @@ function IsPascalSourceFile(const Path: string): Boolean;
   debugger open. }
 function IsPascalSourceOrIncludeFile(const Path: string): Boolean;
 
+type
+  TSearchDirectoryStatus = (sdsOk, sdsMissing, sdsNotDirectory);
+
+  TSearchDirectoryCheck = record
+    Status: TSearchDirectoryStatus;
+    ResolvedPath: string;
+    FailingPath: string;
+    FailingSegment: string;
+    SegmentStartByte: Integer; // 1-based inclusive byte index in RawPath
+    SegmentEndByte: Integer;   // 1-based inclusive byte index in RawPath
+  end;
+
+{ Walks RawPath relative to BaseDir segment by segment so diagnostics can point at the first missing
+  directory or file segment (for example 'azdebuggers' inside 'components/azdebuggers/lazdebuggerfplldb'). }
+function InspectSearchDirectoryPath(const BaseDir, RawPath: string): TSearchDirectoryCheck;
+function FormatSearchDirectoryMessage(const FieldName, RawPath: string;
+  const Check: TSearchDirectoryCheck): string;
+
 implementation
 
 uses
@@ -438,5 +456,218 @@ function IsPascalSourceOrIncludeFile(const Path: string): Boolean;
 begin
   Result := IsPascalSourceFile(Path) or SameText(ExtractFileExt(Path), '.inc');
 end;
+
+function IsPathSepChar(Ch: Char): Boolean;
+begin
+  Result := (Ch = '/') or (Ch = '\');
+end;
+
+function HasParentRefSegment(const RawPath: string; FirstByte, LastByte: Integer): Boolean;
+var
+  I, SegStart, SegLen: Integer;
+begin
+  Result := False;
+  I := FirstByte;
+  while I <= LastByte do
+  begin
+    while (I <= LastByte) and IsPathSepChar(RawPath[I]) do
+      Inc(I);
+    if I > LastByte then
+      Break;
+    SegStart := I;
+    while (I <= LastByte) and (not IsPathSepChar(RawPath[I])) do
+      Inc(I);
+    SegLen := I - SegStart;
+    if (SegLen = 2) and (RawPath[SegStart] = '.') and (RawPath[SegStart + 1] = '.') then
+      Exit(True);
+  end;
+end;
+
+function InspectSearchDirectoryPath(const BaseDir, RawPath: string): TSearchDirectoryCheck;
+var
+  FirstByte, LastByte, PosIdx, SegStart, SegEnd, SlashCount: Integer;
+  CurDir, NextDir, Seg: string;
+
+  procedure FailAt(Status: TSearchDirectoryStatus; const PathValue, SegmentText: string;
+    StartByte, EndByte: Integer);
+  begin
+    Result.Status := Status;
+    Result.FailingPath := PathValue;
+    Result.FailingSegment := SegmentText;
+    Result.SegmentStartByte := StartByte;
+    Result.SegmentEndByte := EndByte;
+  end;
+
+  function CheckStep(const Candidate, SegmentText: string; StartByte, EndByte: Integer): Boolean;
+  begin
+    if DirectoryExists(Candidate) then
+    begin
+      CurDir := Candidate;
+      Exit(True);
+    end;
+    if FileExists(Candidate) then
+      FailAt(sdsNotDirectory, Candidate, SegmentText, StartByte, EndByte)
+    else
+      FailAt(sdsMissing, Candidate, SegmentText, StartByte, EndByte);
+    Result := False;
+  end;
+
+begin
+  Result := Default(TSearchDirectoryCheck);
+  Result.Status := sdsOk;
+
+  FirstByte := 1;
+  LastByte := Length(RawPath);
+  while (FirstByte <= LastByte) and (RawPath[FirstByte] in [' ', #9]) do
+    Inc(FirstByte);
+  while (LastByte >= FirstByte) and (RawPath[LastByte] in [' ', #9]) do
+    Dec(LastByte);
+
+  Result.ResolvedPath := ResolveRelativePath(BaseDir, RawPath);
+  if FirstByte > LastByte then
+  begin
+    if DirectoryExists(Result.ResolvedPath) then
+      Exit;
+    if FileExists(Result.ResolvedPath) then
+      FailAt(sdsNotDirectory, Result.ResolvedPath, '', 1, 0)
+    else
+      FailAt(sdsMissing, Result.ResolvedPath, '', 1, 0);
+    Exit;
+  end;
+
+  if (not HasParentRefSegment(RawPath, FirstByte, LastByte)) and DirectoryExists(Result.ResolvedPath) then
+    Exit;
+
+  // Determine root/anchor directory and starting byte for segment traversal
+  if (LastByte >= FirstByte + 1) and IsPathSepChar(RawPath[FirstByte]) and IsPathSepChar(RawPath[FirstByte + 1]) then
+  begin
+    // UNC prefix: \\server\share
+    PosIdx := FirstByte + 2;
+    SlashCount := 0;
+    while PosIdx <= LastByte do
+    begin
+      if IsPathSepChar(RawPath[PosIdx]) then
+      begin
+        Inc(SlashCount);
+        if SlashCount = 2 then
+          Break;
+        while (PosIdx + 1 <= LastByte) and IsPathSepChar(RawPath[PosIdx + 1]) do
+          Inc(PosIdx);
+      end;
+      Inc(PosIdx);
+    end;
+    SegEnd := PosIdx;
+    if SegEnd > LastByte then
+      SegEnd := LastByte;
+    while (SegEnd > FirstByte + 1) and IsPathSepChar(RawPath[SegEnd]) do
+      Dec(SegEnd);
+    Seg := Copy(RawPath, FirstByte, SegEnd - FirstByte + 1);
+    NextDir := NormalizeNativeSeparators(Seg);
+    if not CheckStep(NextDir, Seg, FirstByte, SegEnd) then
+      Exit;
+    PosIdx := SegEnd + 1;
+  end
+  else if (LastByte >= FirstByte + 1) and (RawPath[FirstByte + 1] = ':') and
+          (((RawPath[FirstByte] >= 'A') and (RawPath[FirstByte] <= 'Z')) or
+           ((RawPath[FirstByte] >= 'a') and (RawPath[FirstByte] <= 'z'))) then
+  begin
+    // Windows drive prefix: C:\ or C:/ or C:
+    Seg := Copy(RawPath, FirstByte, 2);
+    if (FirstByte + 2 <= LastByte) and IsPathSepChar(RawPath[FirstByte + 2]) then
+    begin
+      NextDir := Seg + DirectorySeparator;
+      PosIdx := FirstByte + 3;
+    end
+    else
+    begin
+      NextDir := DirWithoutTrailingSeparator(ExpandFileName(Seg));
+      PosIdx := FirstByte + 2;
+    end;
+    if not CheckStep(NextDir, Seg, FirstByte, FirstByte + 1) then
+      Exit;
+  end
+  else if IsPathSepChar(RawPath[FirstByte]) then
+  begin
+    // Rooted slash path: /...
+    Seg := Copy(RawPath, FirstByte, 1);
+    NextDir := DirWithoutTrailingSeparator(ExpandFileName(DirectorySeparator));
+    if not CheckStep(NextDir, Seg, FirstByte, FirstByte) then
+      Exit;
+    PosIdx := FirstByte + 1;
+  end
+  else
+  begin
+    if Trim(BaseDir) <> '' then
+      CurDir := DirWithoutTrailingSeparator(ExpandFileName(NormalizeNativeSeparators(BaseDir)))
+    else
+      CurDir := DirWithoutTrailingSeparator(GetCurrentDir);
+    PosIdx := FirstByte;
+  end;
+
+  while PosIdx <= LastByte do
+  begin
+    while (PosIdx <= LastByte) and IsPathSepChar(RawPath[PosIdx]) do
+      Inc(PosIdx);
+    if PosIdx > LastByte then
+      Break;
+
+    SegStart := PosIdx;
+    while (PosIdx <= LastByte) and (not IsPathSepChar(RawPath[PosIdx])) do
+      Inc(PosIdx);
+    SegEnd := PosIdx - 1;
+    Seg := Copy(RawPath, SegStart, SegEnd - SegStart + 1);
+
+    if Seg = '.' then
+      NextDir := CurDir
+    else if Seg = '..' then
+      NextDir := DirWithoutTrailingSeparator(ExpandFileName(JoinPath(CurDir, '..')))
+    else
+      NextDir := JoinPath(CurDir, Seg);
+
+    if not CheckStep(NextDir, Seg, SegStart, SegEnd) then
+      Exit;
+  end;
+end;
+
+{$push}{$warn 6018 off}
+function FormatSearchDirectoryMessage(const FieldName, RawPath: string;
+  const Check: TSearchDirectoryCheck): string;
+var
+  FirstByte, LastByte: Integer;
+  Trimmed: string;
+  WholePath: Boolean;
+begin
+  FirstByte := 1;
+  LastByte := Length(RawPath);
+  while (FirstByte <= LastByte) and (RawPath[FirstByte] in [' ', #9]) do
+    Inc(FirstByte);
+  while (LastByte >= FirstByte) and (RawPath[LastByte] in [' ', #9]) do
+    Dec(LastByte);
+  if FirstByte <= LastByte then
+    Trimmed := Copy(RawPath, FirstByte, LastByte - FirstByte + 1)
+  else
+    Trimmed := '';
+  WholePath := (Check.SegmentStartByte = FirstByte) and (Check.SegmentEndByte = LastByte);
+
+  case Check.Status of
+    sdsOk:
+      Result := '';
+    sdsMissing:
+      if WholePath or (Check.FailingSegment = '') then
+        Result := Format('Search path ''%s'' in ''%s'' does not exist.', [Trimmed, FieldName])
+      else
+        Result := Format('Directory ''%s'' does not exist in ''%s'' entry ''%s''.',
+          [Check.FailingSegment, FieldName, Trimmed]);
+    sdsNotDirectory:
+      if WholePath or (Check.FailingSegment = '') then
+        Result := Format('Search path ''%s'' in ''%s'' is a file, not a directory.', [Trimmed, FieldName])
+      else
+        Result := Format('Search path ''%s'' in ''%s'' points to a file, not a directory (''%s'').',
+          [Trimmed, FieldName, Check.FailingSegment]);
+  else
+    raise ENikError.CreateFmt('Unsupported TSearchDirectoryStatus ordinal: %d', [Ord(Check.Status)]);
+  end;
+end;
+{$pop}
 
 end.

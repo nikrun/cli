@@ -83,6 +83,7 @@ type
     procedure TestDottedUsesDefinitionDeclarationAndHover;
     procedure TestUsersOfAChangedUnitWaitForTheDebounce;
     procedure TestReferencesPrepareRenameAndRenameSession;
+    procedure TestDirectoryCreatedClearsOpenManifestPathWarning;
   end;
 
 implementation
@@ -1760,6 +1761,102 @@ begin
   finally
     ManPrepData.Free;
   end;
+end;
+
+type
+  TDiskMutatingTransport = class(TRpcStreamTransport)
+  public
+    CreateDirBeforeStep: Integer;
+    DirToCreate: string;
+    StepIndex: Integer;
+    function WaitForInput(TimeoutMs: Integer): Boolean; override;
+    function ReadMessage(out APayload: string): Boolean; override;
+  end;
+
+function TDiskMutatingTransport.WaitForInput(TimeoutMs: Integer): Boolean;
+begin
+  // Prevent ReadAhead from pre-draining later frames before earlier ones have run
+  Result := TimeoutMs < 0;
+end;
+
+function TDiskMutatingTransport.ReadMessage(out APayload: string): Boolean;
+begin
+  Inc(StepIndex);
+  if (StepIndex = CreateDirBeforeStep) and (DirToCreate <> '') then
+    ForceDirectories(DirToCreate);
+  Result := inherited ReadMessage(APayload);
+end;
+
+procedure TLspSessionTests.TestDirectoryCreatedClearsOpenManifestPathWarning;
+var
+  YamlText, MissingDir: string;
+  InStream, OutStream: TMemoryStream;
+  Writer, Reader: TRpcStreamTransport;
+  Transport: TDiskMutatingTransport;
+  Server: TNikPascalLspServer;
+  Frame: string;
+begin
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  ForceDirectories(JoinPath(FProject, 'components/lazdebuggers/lazdebuggerfp'));
+  MissingDir := JoinPath(FProject, 'components/azdebuggers/lazdebuggerfplldb');
+  YamlText :=
+    'program:'#10 +
+    '  name: demo'#10 +
+    '  entry: src/main.pas'#10 +
+    '  toolchain:'#10 +
+    '    fpc: 3.3.1'#10 +
+    '  build:'#10 +
+    '    unitPaths:'#10 +
+    '      - components/lazdebuggers/lazdebuggerfp'#10 +
+    '      - components/azdebuggers/lazdebuggerfplldb'#10;
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'), YamlText);
+
+  FFrames.Clear;
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    Writer := TRpcStreamTransport.Create(nil, InStream, False);
+    try
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":' +
+        JsonString(FileUrl(FProject)) + ',"capabilities":{}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
+      Writer.WriteMessage(DidOpenManifest(ManifestUri, YamlText));
+      // Step 4: directory is created on disk and reported via didChangeWatchedFiles
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[' +
+        '{"uri":' + JsonString(FileUrl(JoinPath(FProject, 'components/azdebuggers'))) + ',"type":1}]}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":99,"method":"shutdown"}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"exit"}');
+    finally
+      Writer.Free;
+    end;
+
+    InStream.Position := 0;
+    Transport := TDiskMutatingTransport.Create(InStream, OutStream, False);
+    Transport.CreateDirBeforeStep := 4;
+    Transport.DirToCreate := MissingDir;
+    Server := TNikPascalLspServer.Create(Transport, '', 'debug', True);
+    try
+      Server.CheckProjectOnSave := False;
+      AssertEquals(0, Server.Run);
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
+    try
+      while Reader.ReadMessage(Frame) do
+        FFrames.Add(Frame);
+    finally
+      Reader.Free;
+    end;
+  finally
+    OutStream.Free;
+    InStream.Free;
+  end;
+
+  AssertEquals('warned on load & didOpen (1 1), cleared once directory exists (0)',
+    '1 1 0', DiagnosticCounts(ManifestUri));
 end;
 
 initialization

@@ -4,6 +4,7 @@ interface
 
 uses
   SysUtils, Classes,
+  nik.manifest.types,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16, nik.protocol.rpc.lsp.documents;
 
 function BuildManifestDocumentSymbols(ADoc: TLspDocument): TLspDocumentSymbolArray;
@@ -20,12 +21,16 @@ function ResolveManifestCompletions(const AManifestPath: string; ADoc: TLspDocum
 function BuildManifestInlayHints(const ManifestPath: string; Doc: TLspDocument;
   const Range: TLspRange): TLspInlayHintArray;
 
+{$push}{$warn 6018 off}
+function BuildManifestPathDiagnostics(const ManifestPath: string; Doc: TLspDocument;
+  const Parsed: TParsedManifest; const ProfileName: string): TLspDiagnosticArray;
+
 implementation
 
 uses
   nik.types, nik.host, nik.platform, nik.paths, nik.fs, nik.archive,
-  nik.sdk, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.component.compiler, nik.sdk.resolve, nik.pkg.types, nik.pkg.lock, nik.fetch.cache, nik.manifest.types,
-  nik.manifest.schema, nik.manifest.kind;
+  nik.sdk, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.component.compiler, nik.sdk.resolve, nik.pkg.types, nik.pkg.lock, nik.fetch.cache,
+  nik.manifest.resolve, nik.manifest.schema, nik.manifest.kind;
 
 type
   TYamlCursorRole = (
@@ -1546,7 +1551,19 @@ begin
         Result.HasValue := True;
         Result.HasRange := True;
         Result.Range := Ctx.TokenRange;
-        if FileExists(ResolvedPath) or DirectoryExists(ResolvedPath) then
+        if IsDirectoryListField(Ctx.CanonicalField) then
+        begin
+          if DirectoryExists(ResolvedPath) then
+            Result.Markdown := '**`' + Ctx.TokenText + '`**' + #10#10 +
+              '- **Resolved path:** `' + NormalizeForwardSlashes(ResolvedPath) + '` *(exists)*'
+          else if FileExists(ResolvedPath) then
+            Result.Markdown := '**`' + Ctx.TokenText + '`**' + #10#10 +
+              '- **Resolved path:** `' + NormalizeForwardSlashes(ResolvedPath) + '` *(file, expected directory)*'
+          else
+            Result.Markdown := '**`' + Ctx.TokenText + '`**' + #10#10 +
+              '- **Resolved path:** `' + NormalizeForwardSlashes(ResolvedPath) + '` *(not found on disk)*';
+        end
+        else if FileExists(ResolvedPath) or DirectoryExists(ResolvedPath) then
           Result.Markdown := '**`' + Ctx.TokenText + '`**' + #10#10 +
             '- **Resolved path:** `' + NormalizeForwardSlashes(ResolvedPath) + '` *(exists)*'
         else
@@ -2193,5 +2210,769 @@ begin
     end;
   end;
 end;
+
+type
+  TIntBoundArray = array of Integer;
+
+  TRawByteSlice = record
+    StartByte: Integer;
+    EndByte: Integer;
+  end;
+  TRawByteSliceArray = array of TRawByteSlice;
+
+function ScalarCodePointToUtf8(CodePoint: Cardinal): string;
+begin
+  if CodePoint < $80 then
+    Result := Chr(CodePoint)
+  else if CodePoint < $800 then
+    Result := Chr($C0 or (CodePoint shr 6)) + Chr($80 or (CodePoint and $3F))
+  else if CodePoint < $10000 then
+    Result := Chr($E0 or (CodePoint shr 12)) + Chr($80 or ((CodePoint shr 6) and $3F)) +
+      Chr($80 or (CodePoint and $3F))
+  else
+    Result := Chr($F0 or (CodePoint shr 18)) + Chr($80 or ((CodePoint shr 12) and $3F)) +
+      Chr($80 or ((CodePoint shr 6) and $3F)) + Chr($80 or (CodePoint and $3F));
+end;
+
+procedure DecodeYamlScalarWithByteMap(const RawLine: string; RawStartByte, RawEndByte: Integer;
+  out Decoded: string; out MapStart, MapEndExcl: TIntBoundArray;
+  out TokenStartByte, TokenEndByteExcl: Integer);
+var
+  S, E, I, J, Digits, OutLen: Integer;
+  Esc: Char;
+  CodePoint: Cardinal;
+  Emitted: string;
+
+  procedure AppendMappedBytes(const Bytes: string; SrcStart, SrcEndExcl: Integer);
+  var
+    K: Integer;
+  begin
+    if Bytes = '' then
+      Exit;
+    SetLength(MapStart, OutLen + Length(Bytes));
+    SetLength(MapEndExcl, OutLen + Length(Bytes));
+    for K := 1 to Length(Bytes) do
+    begin
+      MapStart[OutLen] := SrcStart;
+      MapEndExcl[OutLen] := SrcEndExcl;
+      Inc(OutLen);
+    end;
+    Decoded := Decoded + Bytes;
+  end;
+
+begin
+  Decoded := '';
+  MapStart := nil;
+  MapEndExcl := nil;
+  OutLen := 0;
+
+  S := RawStartByte;
+  E := RawEndByte;
+  while (S <= E) and IsSpaceOrTab(RawLine[S]) do
+    Inc(S);
+  while (E >= S) and IsSpaceOrTab(RawLine[E]) do
+    Dec(E);
+
+  if S > E then
+  begin
+    TokenStartByte := RawStartByte;
+    TokenEndByteExcl := RawStartByte;
+    Exit;
+  end;
+
+  if (RawLine[S] = '''') and (E > S) and (RawLine[E] = '''') then
+  begin
+    TokenStartByte := S + 1;
+    TokenEndByteExcl := E;
+    I := S + 1;
+    while I <= E - 1 do
+    begin
+      if (RawLine[I] = '''') and (I + 1 <= E - 1) and (RawLine[I + 1] = '''') then
+      begin
+        AppendMappedBytes('''', I, I + 2);
+        Inc(I, 2);
+      end
+      else
+      begin
+        AppendMappedBytes(RawLine[I], I, I + 1);
+        Inc(I);
+      end;
+    end;
+    Exit;
+  end;
+
+  if (RawLine[S] = '"') and (E > S) and (RawLine[E] = '"') then
+  begin
+    TokenStartByte := S + 1;
+    TokenEndByteExcl := E;
+    I := S + 1;
+    while I <= E - 1 do
+    begin
+      if (RawLine[I] = '\') and (I + 1 <= E - 1) then
+      begin
+        Esc := RawLine[I + 1];
+        case Esc of
+          '"':  begin AppendMappedBytes('"', I, I + 2); Inc(I, 2); end;
+          '\':  begin AppendMappedBytes('\', I, I + 2); Inc(I, 2); end;
+          '/':  begin AppendMappedBytes('/', I, I + 2); Inc(I, 2); end;
+          ' ':  begin AppendMappedBytes(' ', I, I + 2); Inc(I, 2); end;
+          #9, 't': begin AppendMappedBytes(#9, I, I + 2); Inc(I, 2); end;
+          '0':  begin AppendMappedBytes(#0, I, I + 2); Inc(I, 2); end;
+          'a':  begin AppendMappedBytes(#7, I, I + 2); Inc(I, 2); end;
+          'b':  begin AppendMappedBytes(#8, I, I + 2); Inc(I, 2); end;
+          'n':  begin AppendMappedBytes(#10, I, I + 2); Inc(I, 2); end;
+          'v':  begin AppendMappedBytes(#11, I, I + 2); Inc(I, 2); end;
+          'f':  begin AppendMappedBytes(#12, I, I + 2); Inc(I, 2); end;
+          'r':  begin AppendMappedBytes(#13, I, I + 2); Inc(I, 2); end;
+          'e':  begin AppendMappedBytes(#27, I, I + 2); Inc(I, 2); end;
+          'N':  begin AppendMappedBytes(ScalarCodePointToUtf8($85), I, I + 2); Inc(I, 2); end;
+          '_':  begin AppendMappedBytes(ScalarCodePointToUtf8($A0), I, I + 2); Inc(I, 2); end;
+          'L':  begin AppendMappedBytes(ScalarCodePointToUtf8($2028), I, I + 2); Inc(I, 2); end;
+          'P':  begin AppendMappedBytes(ScalarCodePointToUtf8($2029), I, I + 2); Inc(I, 2); end;
+          'x', 'u', 'U':
+            begin
+              if Esc = 'x' then
+                Digits := 2
+              else if Esc = 'u' then
+                Digits := 4
+              else
+                Digits := 8;
+              if I + 1 + Digits <= E - 1 then
+              begin
+                CodePoint := 0;
+                for J := I + 2 to I + 1 + Digits do
+                begin
+                  case RawLine[J] of
+                    '0'..'9': CodePoint := CodePoint * 16 + Cardinal(Ord(RawLine[J]) - Ord('0'));
+                    'a'..'f': CodePoint := CodePoint * 16 + Cardinal(Ord(RawLine[J]) - Ord('a') + 10);
+                    'A'..'F': CodePoint := CodePoint * 16 + Cardinal(Ord(RawLine[J]) - Ord('A') + 10);
+                  else
+                    CodePoint := Ord('?');
+                  end;
+                end;
+                Emitted := ScalarCodePointToUtf8(CodePoint);
+                AppendMappedBytes(Emitted, I, I + 2 + Digits);
+                Inc(I, 2 + Digits);
+              end
+              else
+              begin
+                AppendMappedBytes(RawLine[I], I, I + 1);
+                Inc(I);
+              end;
+            end;
+        else
+          begin
+            AppendMappedBytes(Esc, I, I + 2);
+            Inc(I, 2);
+          end;
+        end;
+      end
+      else
+      begin
+        AppendMappedBytes(RawLine[I], I, I + 1);
+        Inc(I);
+      end;
+    end;
+    Exit;
+  end;
+
+  TokenStartByte := S;
+  TokenEndByteExcl := E + 1;
+  for I := S to E do
+    AppendMappedBytes(RawLine[I], I, I + 1);
+end;
+
+{ True when a quote at RawLine[PosIdx] starts a quoted scalar inside a flow collection. }
+function FlowQuoteStartsAt(const RawLine: string; PosIdx, InnerStart: Integer): Boolean;
+var
+  Prev: Integer;
+begin
+  Prev := PosIdx - 1;
+  while (Prev >= InnerStart) and IsSpaceOrTab(RawLine[Prev]) do
+    Dec(Prev);
+  Result := (Prev < InnerStart) or (RawLine[Prev] in [',', '[', '{', ':']);
+end;
+
+function SplitFlowCollectionSlices(const RawLine: string; OpenByte, CloseByte: Integer): TRawByteSliceArray;
+var
+  InnerStart, InnerEnd, I, SegStart, DepthBracket, DepthBrace, Count, S, E: Integer;
+  InSingle, InDouble: Boolean;
+  Ch: Char;
+
+  procedure PushSlice(FromByte, ToByte: Integer);
+  begin
+    S := FromByte;
+    E := ToByte;
+    while (S <= E) and IsSpaceOrTab(RawLine[S]) do
+      Inc(S);
+    while (E >= S) and IsSpaceOrTab(RawLine[E]) do
+      Dec(E);
+    if S <= E then
+    begin
+      SetLength(Result, Count + 1);
+      Result[Count].StartByte := S;
+      Result[Count].EndByte := E;
+      Inc(Count);
+    end;
+  end;
+
+begin
+  Result := nil;
+  InnerStart := OpenByte + 1;
+  InnerEnd := CloseByte - 1;
+  if InnerStart > InnerEnd then
+    Exit;
+
+  Count := 0;
+  SegStart := InnerStart;
+  InSingle := False;
+  InDouble := False;
+  DepthBracket := 0;
+  DepthBrace := 0;
+  I := InnerStart;
+  while I <= InnerEnd do
+  begin
+    Ch := RawLine[I];
+    if InSingle then
+    begin
+      if Ch = '''' then
+      begin
+        if (I < InnerEnd) and (RawLine[I + 1] = '''') then
+          Inc(I)
+        else
+          InSingle := False;
+      end;
+    end
+    else if InDouble then
+    begin
+      if (Ch = '\') and (I < InnerEnd) then
+        Inc(I)
+      else if Ch = '"' then
+        InDouble := False;
+    end
+    else
+    begin
+      if (Ch = '''') and FlowQuoteStartsAt(RawLine, I, InnerStart) then
+        InSingle := True
+      else if (Ch = '"') and FlowQuoteStartsAt(RawLine, I, InnerStart) then
+        InDouble := True
+      else if Ch = '[' then
+        Inc(DepthBracket)
+      else if (Ch = ']') and (DepthBracket > 0) then
+        Dec(DepthBracket)
+      else if Ch = '{' then
+        Inc(DepthBrace)
+      else if (Ch = '}') and (DepthBrace > 0) then
+        Dec(DepthBrace)
+      else if (Ch = ',') and (DepthBracket = 0) and (DepthBrace = 0) then
+      begin
+        PushSlice(SegStart, I - 1);
+        SegStart := I + 1;
+      end;
+    end;
+    Inc(I);
+  end;
+  PushSlice(SegStart, InnerEnd);
+end;
+
+function SplitFlowKeyValueSlice(const RawLine: string; SliceStart, SliceEnd: Integer;
+  out KeyName: string; out ValStart, ValEnd: Integer): Boolean;
+var
+  I, DepthBracket, DepthBrace, KS, KE: Integer;
+  InSingle, InDouble, DummyQuoted: Boolean;
+  Ch: Char;
+begin
+  Result := False;
+  KeyName := '';
+  ValStart := 0;
+  ValEnd := 0;
+  InSingle := False;
+  InDouble := False;
+  DepthBracket := 0;
+  DepthBrace := 0;
+  I := SliceStart;
+  while I <= SliceEnd do
+  begin
+    Ch := RawLine[I];
+    if InSingle then
+    begin
+      if Ch = '''' then
+      begin
+        if (I < SliceEnd) and (RawLine[I + 1] = '''') then
+          Inc(I)
+        else
+          InSingle := False;
+      end;
+    end
+    else if InDouble then
+    begin
+      if (Ch = '\') and (I < SliceEnd) then
+        Inc(I)
+      else if Ch = '"' then
+        InDouble := False;
+    end
+    else
+    begin
+      if (Ch = '''') and FlowQuoteStartsAt(RawLine, I, SliceStart) then
+        InSingle := True
+      else if (Ch = '"') and FlowQuoteStartsAt(RawLine, I, SliceStart) then
+        InDouble := True
+      else if Ch = '[' then
+        Inc(DepthBracket)
+      else if (Ch = ']') and (DepthBracket > 0) then
+        Dec(DepthBracket)
+      else if Ch = '{' then
+        Inc(DepthBrace)
+      else if (Ch = '}') and (DepthBrace > 0) then
+        Dec(DepthBrace)
+      else if (Ch = ':') and (DepthBracket = 0) and (DepthBrace = 0) and
+              ((I = SliceEnd) or IsSpaceOrTab(RawLine[I + 1])) then
+      begin
+        KS := SliceStart;
+        KE := I - 1;
+        while (KS <= KE) and IsSpaceOrTab(RawLine[KS]) do
+          Inc(KS);
+        while (KE >= KS) and IsSpaceOrTab(RawLine[KE]) do
+          Dec(KE);
+        if KS > KE then
+          Exit(False);
+        KeyName := StripQuotes(Copy(RawLine, KS, KE - KS + 1), DummyQuoted);
+        ValStart := I + 1;
+        ValEnd := SliceEnd;
+        while (ValStart <= ValEnd) and IsSpaceOrTab(RawLine[ValStart]) do
+          Inc(ValStart);
+        while (ValEnd >= ValStart) and IsSpaceOrTab(RawLine[ValEnd]) do
+          Dec(ValEnd);
+        Exit(KeyName <> '');
+      end;
+    end;
+    Inc(I);
+  end;
+end;
+
+function NormalizeGitUrlForLockMatch(const Url: string): string;
+begin
+  Result := Trim(Url);
+  while (Length(Result) > 1) and (Result[Length(Result)] = '/') do
+    Delete(Result, Length(Result), 1);
+  if (Length(Result) > 4) and SameText(Copy(Result, Length(Result) - 3, 4), '.git') then
+    Delete(Result, Length(Result) - 3, 4);
+end;
+
+{$push}{$warn 6018 off}
+function BuildManifestPathDiagnostics(const ManifestPath: string; Doc: TLspDocument;
+  const Parsed: TParsedManifest; const ProfileName: string): TLspDiagnosticArray;
+var
+  ProjDir, EffProfile, ParentPath, RootArt, CanonParent, CanonField: string;
+  MainTarget, TestTarget: TPlatform;
+  Stack: array of TYamlStackEntry;
+  StackCount, L, I, DiagCount: Integer;
+  RawLine: string;
+  LineInfo: TYamlLogicalLine;
+  IsOverlay, LockLoaded: Boolean;
+  Lock: TLockFile;
+  PathSegs: TStringArray;
+  Overlay: TManifestOverlay;
+  OverlayActive: Boolean;
+
+  function EffectiveTarget(ForTest: Boolean): TPlatform;
+  var
+    Spec: string;
+    Candidate: TPlatform;
+  begin
+    Result := GetHostPlatform;
+    try
+      Spec := ResolveEffectiveTargetSpec(Parsed, EffProfile, ForTest);
+      if (Spec <> '') and (not SameText(Spec, TargetNative)) and TPlatform.TryParse(Spec, Candidate) then
+        Result := Candidate;
+    except
+      Result := GetHostPlatform;
+    end;
+  end;
+
+  procedure EnsureLock;
+  begin
+    if LockLoaded then
+      Exit;
+    LockLoaded := True;
+    Lock := Default(TLockFile);
+    try
+      Lock := LoadLockFile(ProjDir);
+    except
+      Lock := Default(TLockFile);
+    end;
+  end;
+
+  function ResolveOverlayContext(const Segs: TStringArray; out OutOverlay: TManifestOverlay;
+    out OutActive: Boolean): Boolean;
+  var
+    CanonSel: string;
+    K: Integer;
+  begin
+    OutOverlay := Default(TManifestOverlay);
+    OutActive := False;
+    if Length(Segs) = 0 then
+      Exit(False);
+    if (Segs[0] <> 'program') and (Segs[0] <> 'library') and (Segs[0] <> 'package') then
+      Exit(False);
+
+    if (Length(Segs) >= 2) and (Segs[1] = 'test') then
+    begin
+      OutOverlay := Parsed.Test;
+      OutActive := Parsed.HasTest;
+      Exit(True);
+    end;
+
+    if (Length(Segs) >= 3) and (Segs[1] = 'targets') then
+    begin
+      CanonSel := LowerCase(ResolveTargetTripletAlias(Trim(Segs[2])));
+      for K := 0 to High(Parsed.Targets) do
+        if Parsed.Targets[K].Name = CanonSel then
+        begin
+          OutOverlay := Parsed.Targets[K].Overlay;
+          Break;
+        end;
+      OutActive := TargetSelectorMatches(Segs[2], MainTarget) or
+        (Parsed.HasTest and TargetSelectorMatches(Segs[2], TestTarget));
+      Exit(True);
+    end;
+
+    if (Length(Segs) >= 3) and (Segs[1] = 'profiles') then
+    begin
+      for K := 0 to High(Parsed.Profiles) do
+        if SameText(Parsed.Profiles[K].Name, Segs[2]) then
+        begin
+          OutOverlay := Parsed.Profiles[K].Overlay;
+          Break;
+        end;
+      OutActive := True;
+      Exit(True);
+    end;
+
+    OutOverlay := Parsed.Base;
+    OutActive := True;
+    Result := True;
+  end;
+
+  function FindDependencyInOverlay(const SearchOverlay: TManifestOverlay; const DepName: string;
+    out DepSpec: TDependencySpec): Boolean;
+  var
+    K: Integer;
+  begin
+    DepSpec := Default(TDependencySpec);
+    for K := 0 to High(SearchOverlay.Dependencies) do
+      if SameText(SearchOverlay.Dependencies[K].Name, DepName) then
+      begin
+        DepSpec := SearchOverlay.Dependencies[K];
+        Exit(True);
+      end;
+    for K := 0 to High(Parsed.Base.Dependencies) do
+      if SameText(Parsed.Base.Dependencies[K].Name, DepName) then
+      begin
+        DepSpec := Parsed.Base.Dependencies[K];
+        Exit(True);
+      end;
+    Result := False;
+  end;
+
+  function ResolveDepBaseDir(const SearchOverlay: TManifestOverlay; const DepName: string): string;
+  var
+    DepSpec: TDependencySpec;
+    Candidate, NormUrl, CacheDir, DummyCommit, DummyIntegrity, Subpath: string;
+    K: Integer;
+  begin
+    Result := '';
+    if (DepName = '') or (not FindDependencyInOverlay(SearchOverlay, DepName, DepSpec)) then
+      Exit;
+
+    case DepSpec.Kind of
+      dskLocalPath:
+        begin
+          Candidate := ResolveRelativePath(ProjDir, DepSpec.Path);
+          if DepSpec.Subpath <> '' then
+            Candidate := JoinPath(Candidate, DepSpec.Subpath);
+          if DirectoryExists(Candidate) then
+            Result := Candidate;
+        end;
+      dskGitRepo:
+        begin
+          EnsureLock;
+          if not Lock.ExistsOnDisk then
+            Exit;
+          NormUrl := NormalizeGitUrlForLockMatch(DepSpec.Url);
+          for K := 0 to High(Lock.Packages) do
+            if (Lock.Packages[K].Kind = lpkGit) and (Lock.Packages[K].Rev <> '') and
+               SameText(NormalizeGitUrlForLockMatch(Lock.Packages[K].Url), NormUrl) and
+               ((DepSpec.Subpath = '') or SameText(Lock.Packages[K].Subpath, DepSpec.Subpath)) then
+            begin
+              CacheDir := '';
+              if DefaultSourceCache.FindGitCommit(Lock.Packages[K].Url, Lock.Packages[K].Rev,
+                   DummyCommit, CacheDir, DummyIntegrity) and (CacheDir <> '') then
+              begin
+                Subpath := DepSpec.Subpath;
+                if Subpath = '' then
+                  Subpath := Lock.Packages[K].Subpath;
+                if Subpath <> '' then
+                  CacheDir := JoinPath(CacheDir, Subpath);
+                if DirectoryExists(CacheDir) then
+                  Exit(CacheDir);
+              end;
+            end;
+        end;
+      dskArchiveUrl, dskLocalArchive:
+        begin
+          CacheDir := '';
+          if (DepSpec.Sha256 <> '') and DefaultSourceCache.FindArchive(DepSpec.Sha256, CacheDir) then
+          begin
+            if DepSpec.Subpath <> '' then
+              CacheDir := JoinPath(CacheDir, DepSpec.Subpath);
+            if DirectoryExists(CacheDir) then
+              Exit(CacheDir);
+          end;
+          EnsureLock;
+          if not Lock.ExistsOnDisk then
+            Exit;
+          NormUrl := NormalizeGitUrlForLockMatch(DepSpec.Url);
+          for K := 0 to High(Lock.Packages) do
+            if (Lock.Packages[K].Kind = lpkArchive) and (Lock.Packages[K].Sha256 <> '') and
+               (((NormUrl <> '') and SameText(NormalizeGitUrlForLockMatch(Lock.Packages[K].Url), NormUrl)) or
+                ((DepSpec.Path <> '') and SameText(Lock.Packages[K].Path, DepSpec.Path))) then
+            begin
+              CacheDir := '';
+              if DefaultSourceCache.FindArchive(Lock.Packages[K].Sha256, CacheDir) and (CacheDir <> '') then
+              begin
+                Subpath := DepSpec.Subpath;
+                if Subpath = '' then
+                  Subpath := Lock.Packages[K].Subpath;
+                if Subpath <> '' then
+                  CacheDir := JoinPath(CacheDir, Subpath);
+                if DirectoryExists(CacheDir) then
+                  Exit(CacheDir);
+              end;
+            end;
+        end;
+    else
+      Result := '';
+    end;
+  end;
+
+  function ExtractDepNameFromSegs(const Segs: TStringArray): string;
+  var
+    Idx: Integer;
+  begin
+    Result := '';
+    if Length(Segs) < 2 then
+      Exit;
+    Idx := 1;
+    if Segs[1] = 'test' then
+      Idx := 2
+    else if (Segs[1] = 'targets') or (Segs[1] = 'profiles') then
+      Idx := 3;
+    if (Idx + 1 < Length(Segs)) and (Segs[Idx] = 'dependencies') then
+      Result := Segs[Idx + 1];
+  end;
+
+  function ResolveFieldTarget(const Field, ExplicitDepName: string; const Segs: TStringArray;
+    const CurOverlay: TManifestOverlay; out BaseDir, FieldLabel: string): Boolean;
+  var
+    DotPos: Integer;
+    ShortField, DepName: string;
+  begin
+    BaseDir := '';
+    FieldLabel := '';
+    if IsDirectoryListField(Field) then
+    begin
+      BaseDir := ProjDir;
+      DotPos := Pos('.', Field);
+      if DotPos > 0 then
+        FieldLabel := Copy(Field, DotPos + 1, MaxInt)
+      else
+        FieldLabel := Field;
+      Exit(True);
+    end;
+    if (Field = 'depMapping.unitPaths') or (Field = 'depMapping.includePaths') then
+    begin
+      DepName := ExplicitDepName;
+      if DepName = '' then
+        DepName := ExtractDepNameFromSegs(Segs);
+      if DepName = '' then
+        Exit(False);
+      BaseDir := ResolveDepBaseDir(CurOverlay, DepName);
+      if BaseDir = '' then
+        Exit(False);
+      DotPos := Pos('.', Field);
+      ShortField := Copy(Field, DotPos + 1, MaxInt);
+      FieldLabel := 'dependencies.' + DepName + '.' + ShortField;
+      Exit(True);
+    end;
+    Result := False;
+  end;
+
+  procedure CheckRawItemSlice(LineNo: Integer; const LineUtf8: string; StartByte, EndByte: Integer;
+    const BaseDir, FieldLabel: string);
+  var
+    Decoded: string;
+    MapStart, MapEndExcl: TIntBoundArray;
+    TokStart, TokEndExcl: Integer;
+    Check: TSearchDirectoryCheck;
+    Diag: TLspDiagnostic;
+  begin
+    DecodeYamlScalarWithByteMap(LineUtf8, StartByte, EndByte, Decoded, MapStart, MapEndExcl, TokStart, TokEndExcl);
+    if (Trim(Decoded) = '') or SameText(Trim(Decoded), '$reset') then
+      Exit;
+
+    Check := InspectSearchDirectoryPath(BaseDir, Decoded);
+    if Check.Status = sdsOk then
+      Exit;
+
+    Diag := Default(TLspDiagnostic);
+    if (Check.SegmentStartByte >= 1) and (Check.SegmentEndByte >= Check.SegmentStartByte) and
+       (Check.SegmentEndByte <= Length(Decoded)) then
+      Diag.Range := MakeLineRange(LineNo, LineUtf8,
+        MapStart[Check.SegmentStartByte - 1], MapEndExcl[Check.SegmentEndByte - 1])
+    else
+      Diag.Range := MakeLineRange(LineNo, LineUtf8, TokStart, TokEndExcl);
+
+    if Check.Status = sdsNotDirectory then
+      Diag.Severity := ldsError
+    else
+      Diag.Severity := ldsWarning;
+    Diag.Source := 'nik.yaml';
+    Diag.Message := FormatSearchDirectoryMessage(FieldLabel, Decoded, Check);
+
+    SetLength(Result, DiagCount + 1);
+    Result[DiagCount] := Diag;
+    Inc(DiagCount);
+  end;
+
+  procedure CheckFlowSequenceValue(LineNo: Integer; const LineUtf8: string; ValStart, ValEnd: Integer;
+    const BaseDir, FieldLabel: string);
+  var
+    Items: TRawByteSliceArray;
+    K: Integer;
+  begin
+    if (ValEnd > ValStart) and (LineUtf8[ValStart] = '[') and (LineUtf8[ValEnd] = ']') then
+    begin
+      Items := SplitFlowCollectionSlices(LineUtf8, ValStart, ValEnd);
+      for K := 0 to High(Items) do
+        CheckRawItemSlice(LineNo, LineUtf8, Items[K].StartByte, Items[K].EndByte, BaseDir, FieldLabel);
+    end;
+  end;
+
+var
+  BaseDir, FieldLabel, SubKey: string;
+  MapEntries: TRawByteSliceArray;
+  K, SubValStart, SubValEnd: Integer;
+begin
+  Result := nil;
+  if (ManifestPath = '') or (Doc = nil) or (Doc.LineCount <= 0) then
+    Exit;
+  ProjDir := ExcludeTrailingPathDelimiter(ExtractFileDir(ExpandFileName(ManifestPath)));
+  if (ProjDir = '') or (not DirectoryExists(ProjDir)) then
+    Exit;
+
+  EffProfile := Trim(ProfileName);
+  if EffProfile = '' then
+    EffProfile := DefaultProfileName;
+
+  MainTarget := EffectiveTarget(False);
+  TestTarget := EffectiveTarget(True);
+
+  Stack := nil;
+  StackCount := 0;
+  DiagCount := 0;
+  LockLoaded := False;
+  Lock := Default(TLockFile);
+
+  for L := 0 to Doc.LineCount - 1 do
+  begin
+    RawLine := Doc.GetLineText(L);
+    LineInfo := ParseYamlLogicalLine(RawLine);
+    if LineInfo.IsBlank then
+      Continue;
+
+    if LineInfo.IsSeqItem then
+    begin
+      while (StackCount > 0) and
+            ((Stack[StackCount - 1].Indent > LineInfo.Indent) or
+             ((Stack[StackCount - 1].Indent = LineInfo.Indent) and
+              (not IsSequenceFieldKey(Stack[StackCount - 1].KeyName)))) do
+        Dec(StackCount);
+
+      if LineInfo.SeqValStartByte <= 0 then
+        Continue;
+
+      ParentPath := '';
+      for I := 0 to StackCount - 1 do
+      begin
+        if ParentPath <> '' then
+          ParentPath := ParentPath + '.';
+        ParentPath := ParentPath + Stack[I].KeyName;
+      end;
+
+      ClassifyManifestScope(ParentPath, RootArt, CanonParent, IsOverlay);
+      if (RootArt = '') or (RootArt = 'template') or (CanonParent = '') then
+        Continue;
+
+      SplitDotSegments(ParentPath, PathSegs);
+      if (not ResolveOverlayContext(PathSegs, Overlay, OverlayActive)) or (not OverlayActive) then
+        Continue;
+
+      if ResolveFieldTarget(CanonParent, '', PathSegs, Overlay, BaseDir, FieldLabel) then
+        CheckRawItemSlice(L, RawLine, LineInfo.SeqValStartByte, LineInfo.TrimRightEnd, BaseDir, FieldLabel);
+      Continue;
+    end;
+
+    if (not LineInfo.HasColon) or (LineInfo.KeyName = '') then
+      Continue;
+
+    while (StackCount > 0) and (Stack[StackCount - 1].Indent >= LineInfo.Indent) do
+      Dec(StackCount);
+
+    ParentPath := '';
+    for I := 0 to StackCount - 1 do
+    begin
+      if ParentPath <> '' then
+        ParentPath := ParentPath + '.';
+      ParentPath := ParentPath + Stack[I].KeyName;
+    end;
+
+    ClassifyManifestScope(ParentPath, RootArt, CanonParent, IsOverlay);
+    CanonField := MakeCanonicalField(CanonParent, LineInfo.KeyName);
+
+    if (LineInfo.ValStartByte > 0) and (RootArt <> '') and (RootArt <> 'template') then
+    begin
+      SplitDotSegments(ParentPath, PathSegs);
+      if ResolveOverlayContext(PathSegs, Overlay, OverlayActive) and OverlayActive then
+      begin
+        if (RawLine[LineInfo.ValStartByte] = '[') and
+           ResolveFieldTarget(CanonField, '', PathSegs, Overlay, BaseDir, FieldLabel) then
+          CheckFlowSequenceValue(L, RawLine, LineInfo.ValStartByte, LineInfo.ValEndByte, BaseDir, FieldLabel)
+        else if (CanonParent = 'dependencies') and (LineInfo.ValEndByte > LineInfo.ValStartByte) and
+                (RawLine[LineInfo.ValStartByte] = '{') and (RawLine[LineInfo.ValEndByte] = '}') then
+        begin
+          MapEntries := SplitFlowCollectionSlices(RawLine, LineInfo.ValStartByte, LineInfo.ValEndByte);
+          for K := 0 to High(MapEntries) do
+            if SplitFlowKeyValueSlice(RawLine, MapEntries[K].StartByte, MapEntries[K].EndByte,
+                 SubKey, SubValStart, SubValEnd) and
+               ((SubKey = 'unitPaths') or (SubKey = 'includePaths')) and
+               ResolveFieldTarget('depMapping.' + SubKey, LineInfo.KeyName, PathSegs, Overlay,
+                 BaseDir, FieldLabel) then
+              CheckFlowSequenceValue(L, RawLine, SubValStart, SubValEnd, BaseDir, FieldLabel);
+        end;
+      end;
+    end;
+
+    if LineInfo.ValStartByte = 0 then
+    begin
+      SetLength(Stack, StackCount + 1);
+      Stack[StackCount].Indent := LineInfo.Indent;
+      Stack[StackCount].KeyName := LineInfo.KeyName;
+      Stack[StackCount].LineIndex := L;
+      Inc(StackCount);
+    end;
+  end;
+end;
+{$pop}
 
 end.

@@ -127,6 +127,7 @@ type
     { Clears the diagnostics of every nik.yaml that is no longer open, except those of KeepUri. }
     procedure ClearClosedManifestDiagnostics(const KeepUri: string);
     procedure PublishOpenManifestDiagnostics(Doc: TLspDocument);
+    procedure RefreshManifestDiagnosticsFromDisk;
     procedure EnsureIndexedDoc(const AUri: string; ADoc: TLspDocument);
     function ResolveDocFilePath(const AUri: string; ADoc: TLspDocument): string;
     { A Pascal document was closed: its checks and report go, the diagnostics of the files it reached are
@@ -1287,6 +1288,50 @@ begin
   PublishManifestDiagnostics(Doc.Uri, Diags);
 end;
 
+procedure TNikPascalLspServer.RefreshManifestDiagnosticsFromDisk;
+var
+  I: Integer;
+  Doc: TLspDocument;
+  HasOpenManifest: Boolean;
+  TextDiags, DiskDiags: TLspDiagnosticArray;
+  WorkspaceUri: string;
+begin
+  HasOpenManifest := False;
+  for I := 0 to Documents.Count - 1 do
+  begin
+    Doc := Documents[I];
+    if (Doc <> nil) and (HandlerFor(Doc.FilePath) is TManifestHandler) then
+    begin
+      HasOpenManifest := True;
+      PublishOpenManifestDiagnostics(Doc);
+    end;
+  end;
+
+  if (FWorkspace.ManifestPath <> '') and (Documents.FindByFilePath(FWorkspace.ManifestPath) = nil) and
+     FileExists(FWorkspace.ManifestPath) then
+  begin
+    TextDiags := nil;
+    try
+      ValidateManifestTextForLsp(FWorkspace.ManifestPath, ReadFileTextUtf8(FWorkspace.ManifestPath),
+        FProfileName, TextDiags);
+    except
+      TextDiags := nil;
+    end;
+    DiskDiags := MergeLspDiagnostics(FManifestWorkspaceDiags, TextDiags);
+    WorkspaceUri := FilePathToUri(FWorkspace.ManifestPath);
+    if Length(DiskDiags) > 0 then
+      PublishManifestDiagnostics(WorkspaceUri, DiskDiags)
+    else if IndexOfManifestDiagUri(WorkspaceUri) >= 0 then
+    begin
+      ClearDiagnostics(WorkspaceUri);
+      FManifestDiagUris.Delete(IndexOfManifestDiagUri(WorkspaceUri));
+    end;
+  end;
+
+  if HasOpenManifest then
+    SendInlayHintRefresh;
+end;
+
 function WorkspaceFileStamp(const FilePath: string): string;
 begin
   if FileExists(FilePath) then
@@ -1371,6 +1416,7 @@ begin
         [FWorkspace.ManifestErrorMessage]));
 
       // An error in the text follows the editor buffer; any other (a missing SDK) stays with the open document
+      TextDiags := nil;
       try
         ExplainedByText := not ValidateManifestTextForLsp(FWorkspace.ManifestPath,
           ReadFileTextUtf8(FWorkspace.ManifestPath), FProfileName, TextDiags);
@@ -1378,7 +1424,21 @@ begin
         ExplainedByText := False;
       end;
       if not ExplainedByText then
+      begin
         FManifestWorkspaceDiags := ManDiags;
+        ManDiags := MergeLspDiagnostics(ManDiags, TextDiags);
+      end
+      else if Length(TextDiags) > 0 then
+        ManDiags := TextDiags;
+    end
+    else if FileExists(FWorkspace.ManifestPath) then
+    begin
+      try
+        ValidateManifestTextForLsp(FWorkspace.ManifestPath,
+          ReadFileTextUtf8(FWorkspace.ManifestPath), FProfileName, ManDiags);
+      except
+        ManDiags := nil;
+      end;
     end;
 
     OpenManDoc := Documents.FindByFilePath(FWorkspace.ManifestPath);
@@ -1733,13 +1793,18 @@ begin
     EnqueueAllOpenPascalDocuments;
     StartNextQueuedCheck;
   end
-  else if SourceTouched then
+  else
   begin
-    if IncTouched then
-      PublishInactiveRegionsForAllOpenPascalDocs(False);
-    EnqueueAllOpenPascalDocuments;
-    StartNextQueuedCheck;
-    SendInlayHintRefresh;
+    if SourceTouched then
+    begin
+      if IncTouched then
+        PublishInactiveRegionsForAllOpenPascalDocs(False);
+      EnqueueAllOpenPascalDocuments;
+      StartNextQueuedCheck;
+      SendInlayHintRefresh;
+    end;
+    if Length(AChanges) > 0 then
+      RefreshManifestDiagnosticsFromDisk;
   end;
   // Changes outside the editor (git checkout, a generator) also reach files no document has open: their
   // diagnostics come from the project check, as after a save

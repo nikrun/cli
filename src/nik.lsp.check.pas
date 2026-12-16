@@ -178,7 +178,7 @@ uses
   nik.sdk.component.sysroot, nik.cross,
   nik.test.discovery, nik.test.runner, nik.compiler,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project, nik.gen,
-  nik.pkg.types, nik.pkg.resolve, nik.protocol.rpc.utf16, nik.fpc.catalog;
+  nik.lsp.manifest, nik.pkg.types, nik.pkg.resolve, nik.protocol.rpc.utf16, nik.fpc.catalog;
 
 function SameFilePathNative(const A, B: string): Boolean;
 begin
@@ -483,6 +483,7 @@ function ValidateManifestTextForLsp(const AManifestPath, AText, AProfileName: st
 var
   ProjDir, EffProfile, CleanMsg: string;
   Parsed: TParsedManifest;
+  TempDoc: TLspDocument;
   Line0: Integer;
 begin
   ADiagnostics := nil;
@@ -496,6 +497,15 @@ begin
     ResolveManifestConfig(Parsed, EffProfile, GetHostPlatform,
       ResolvesForTests(Parsed, False),
       ArtifactKindOf(Parsed.Kind).ProducesBinary);
+    if AManifestPath <> '' then
+    begin
+      TempDoc := TLspDocument.Create(FilePathToUri(AManifestPath), 'yaml', 0, AText);
+      try
+        ADiagnostics := BuildManifestPathDiagnostics(AManifestPath, TempDoc, Parsed, EffProfile);
+      finally
+        TempDoc.Free;
+      end;
+    end;
     Result := True;
   except
     on E: Exception do
