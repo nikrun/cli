@@ -11,15 +11,11 @@ uses
   nik.protocol.rpc.mcp.types, nik.protocol.rpc.mcp.server, nik.compiler.types, nik.lsp.check;
 
 type
-  { Wraps TMcpServer and registers Nikrun's read-only and compiler-check MCP tools.
-    Delegates transport ownership directly to TMcpServer (TRpcServerBase). }
-  TNikMcpServer = class
+  { The MCP server of 'nik mcp': TMcpServer with Nikrun's read-only and compiler-check tools. }
+  TNikMcpServer = class(TMcpServer)
   private
-    FServer: TMcpServer;
     FDefaultManifest: string;
     FDefaultProfile: string;
-    function GetOnLog: TRpcLogEvent;
-    procedure SetOnLog(const Value: TRpcLogEvent);
     function EffectiveManifest(Args: TJSONObject): string;
     function EffectiveProfile(Args: TJSONObject): string;
     procedure RegisterNikrunTools;
@@ -31,13 +27,8 @@ type
     function HandleLookupSymbol(Args: TJSONObject): TMcpToolResult;
     function HandleCheckProject(Args: TJSONObject): TMcpToolResult;
   public
-    constructor Create(Transport: TRpcTransport; const ManifestOverride, ProfileName: string;
-      OwnsTransport: Boolean = True);
-    destructor Destroy; override;
-    function HandleRawPayload(const Payload: string): string;
-    function Run: Integer;
-    property Server: TMcpServer read FServer;
-    property OnLog: TRpcLogEvent read GetOnLog write SetOnLog;
+    constructor Create(WireTransport: TRpcTransport; const ManifestOverride, ProfileName: string;
+      OwnsWireTransport: Boolean = True);
   end;
 
 { The result of the check_project tool: counts and the diagnostics as nik build --json writes them. }
@@ -131,12 +122,11 @@ end;
 
 { TNikMcpServer }
 
-constructor TNikMcpServer.Create(Transport: TRpcTransport;
-  const ManifestOverride, ProfileName: string; OwnsTransport: Boolean);
+constructor TNikMcpServer.Create(WireTransport: TRpcTransport;
+  const ManifestOverride, ProfileName: string; OwnsWireTransport: Boolean);
 var
   Info: TMcpServerInfo;
 begin
-  inherited Create;
   FDefaultManifest := Trim(ManifestOverride);
   FDefaultProfile := Trim(ProfileName);
   if FDefaultProfile = '' then
@@ -149,24 +139,8 @@ begin
     'inspect_unit, lookup_symbol, and check_project to inspect manifests, Pascal APIs, SDK/RTL ' +
     'definitions, and compiler diagnostics without shelling out to build artifacts.';
 
-  FServer := TMcpServer.Create(Transport, Info, OwnsTransport);
+  inherited Create(WireTransport, Info, OwnsWireTransport);
   RegisterNikrunTools;
-end;
-
-destructor TNikMcpServer.Destroy;
-begin
-  FreeAndNil(FServer);
-  inherited Destroy;
-end;
-
-function TNikMcpServer.GetOnLog: TRpcLogEvent;
-begin
-  Result := FServer.OnLog;
-end;
-
-procedure TNikMcpServer.SetOnLog(const Value: TRpcLogEvent);
-begin
-  FServer.OnLog := Value;
 end;
 
 function TNikMcpServer.EffectiveManifest(Args: TJSONObject): string;
@@ -185,37 +159,37 @@ end;
 
 procedure TNikMcpServer.RegisterNikrunTools;
 begin
-  FServer.RegisterTool(MakeToolDef(
+  RegisterTool(MakeToolDef(
     'project_overview',
     'Inspect resolved nik.yaml metadata, artifact kind, available profiles, entry point, target/host triplets, and installed FPC SDK status.',
     '{"type":"object","properties":{"manifest":{"type":"string","description":"Optional path to nik.yaml or project directory."},"profile":{"type":"string","description":"Build profile (default debug)."}},"additionalProperties":false}',
     @HandleProjectOverview));
 
-  FServer.RegisterTool(MakeToolDef(
+  RegisterTool(MakeToolDef(
     'manifest_schema',
     'Return nik.yaml schema keys, value types, defaults, enum values, and FPC flags without reading project files.',
     '{"type":"object","properties":{"section":{"type":"string","description":"Optional section filter (root, artifact, toolchain, build, warnings, dependencies, test, targets, profiles, overlay, windows, windows.info, windows.manifest)."}},"additionalProperties":false}',
     @HandleManifestSchema));
 
-  FServer.RegisterTool(MakeToolDef(
+  RegisterTool(MakeToolDef(
     'inspect_outline',
     'Parse a Free Pascal file and return its module kind/name, interface/implementation uses clauses, and hierarchical symbols with 1-based ranges.',
     '{"type":"object","properties":{"file":{"type":"string","description":"Path to the .pas/.pp/.lpr file to outline."},"manifest":{"type":"string"},"profile":{"type":"string"},"test_context":{"type":"boolean","description":"Resolve using test.build / test.dependencies overlay."},"interface_only":{"type":"boolean","description":"Include only interface section declarations and uses."}},"required":["file"],"additionalProperties":false}',
     @HandleInspectOutline));
 
-  FServer.RegisterTool(MakeToolDef(
+  RegisterTool(MakeToolDef(
     'inspect_unit',
     'Resolve a Free Pascal unit across project, dependencies, or installed FPC SDK (RTL/packages) and return its file, uses list, interface bounds, optional source, and symbol outline.',
     '{"type":"object","properties":{"unit":{"type":"string","description":"Unit name to resolve (e.g. SysUtils or nik.project)."},"manifest":{"type":"string"},"profile":{"type":"string"},"test_context":{"type":"boolean"},"include_source":{"type":"boolean","description":"Include verbatim interface section source text."},"include_outline":{"type":"boolean","description":"Include parsed interface symbol outline (default true)."}},"required":["unit"],"additionalProperties":false}',
     @HandleInspectUnit));
 
-  FServer.RegisterTool(MakeToolDef(
+  RegisterTool(MakeToolDef(
     'lookup_symbol',
     'Search Free Pascal declarations across project, dependencies, or FPC SDK (RTL/packages), returning declaration file/line, Pascal signature, and PasDoc documentation.',
     '{"type":"object","properties":{"query":{"type":"string","description":"Symbol name or Unit.Symbol query."},"unit":{"type":"string","description":"Optional unit filter."},"scope":{"type":"string","enum":["project","deps","sdk","all"],"description":"Search scope when unit is not specified."},"exact":{"type":"boolean"},"all_sections":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":200},"manifest":{"type":"string"},"profile":{"type":"string"},"test_context":{"type":"boolean"}},"required":["query"],"additionalProperties":false}',
     @HandleLookupSymbol));
 
-  FServer.RegisterTool(MakeToolDef(
+  RegisterTool(MakeToolDef(
     'check_project',
     'Run a fast syntax and type check (-Cn, no executable linked) for a specific Pascal file or the whole project/package test target and return structured compiler diagnostics.',
     '{"type":"object","properties":{"file":{"type":"string","description":"Optional Pascal source file to check instead of the full project entry/test runner."},"manifest":{"type":"string"},"profile":{"type":"string"},"test_context":{"type":"boolean"},"clean":{"type":"boolean","description":"Clear cached check .ppu files before checking."}},"additionalProperties":false}',
@@ -386,16 +360,6 @@ begin
 
   CompRes := RunCompile(Spec);
   Result := McpJsonResult(CompileCheckResultToJson(Context, Spec.EntryPath, UseTestCtx, CompRes));
-end;
-
-function TNikMcpServer.HandleRawPayload(const Payload: string): string;
-begin
-  Result := FServer.HandleRawPayload(Payload);
-end;
-
-function TNikMcpServer.Run: Integer;
-begin
-  Result := FServer.Run;
 end;
 
 end.

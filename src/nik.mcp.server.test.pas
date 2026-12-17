@@ -19,6 +19,7 @@ type
     procedure TearDown; override;
   published
     procedure TestRegistersAllSixTools;
+    procedure TestIsAnMcpServer;
     procedure TestManifestSchemaAndProjectOverview;
     procedure TestInspectOutlineUnitAndLookupSymbol;
     procedure TestCheckDiagnosticsAsBuildJson;
@@ -27,7 +28,8 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.compiler.types, nik.compiler.diag, nik.lsp.check, nik.mcp.server, nik.testkit;
+  nik.paths, nik.fs, nik.compiler.types, nik.compiler.diag, nik.lsp.check, nik.protocol.rpc.mcp.server,
+  nik.mcp.server, nik.testkit;
 
 procedure TNikMcpServerTests.TestCheckDiagnosticsAsBuildJson;
 var
@@ -123,6 +125,12 @@ begin
     [Id, Name, ArgsJson]);
   RawResp := TNikMcpServer(Server).HandleRawPayload(Req);
   Result := TJSONObject(GetJSON(RawResp));
+end;
+
+procedure TNikMcpServerTests.TestIsAnMcpServer;
+begin
+  AssertTrue('nik mcp extends the protocol server instead of wrapping it',
+    TNikMcpServer.InheritsFrom(TMcpServer));
 end;
 
 procedure TNikMcpServerTests.TestRegistersAllSixTools;
