@@ -231,27 +231,7 @@ begin
     SL.Add('# Target operating system');
     SL.Add(FpcFlagValue(ffTargetOs, Target.OsName));
     SL.Add('');
-    SL.Add('# Default to Object Pascal mode with AnsiStrings unless overridden in source');
-    SL.Add(FpcModeArg(fmObjFpc));
-    SL.Add(FpcFlagOn(ffLongStrings));
-    SL.Add(FpcFlagOn(ffCOperators));
-    SL.Add(FpcFlagOn(ffInline));
-    SL.Add('');
-    SL.Add('# Enable DWARF debug info & line info when -dDEBUG is passed, strip in -dRELEASE');
-    SL.Add('#IFDEF DEBUG');
-    SL.Add(FpcFlagOn(ffDebugLineInfo));
-    SL.Add(FpcFlagOn(ffDebugDwarf2));
-    SL.Add(FpcFlagOn(ffCheckRange));
-    SL.Add(FpcFlagOn(ffCheckIo));
-    SL.Add(FpcFlagOn(ffCheckOverflow));
-    SL.Add('#ENDIF');
-    SL.Add('');
-    SL.Add('#IFDEF RELEASE');
-    SL.Add(FpcFlagValue(ffOptimization, '2'));
-    SL.Add(FpcFlagOn(ffStripSymbols));
-    SL.Add(FpcFlagOn(ffCreateSmartLink));
-    SL.Add(FpcFlagOn(ffLinkSmart));
-    SL.Add('#ENDIF');
+    AppendFpcCfgDialectAndProfiles(SL, Target);
     SL.Add('');
     SL.Add('# Target unit search paths (RTL & Packages)');
     SL.Add(FpcFlagValue(ffUnitPath, NormalizedTargetUnits));
@@ -313,13 +293,10 @@ begin
         raise ENikError.CreateFmt('Internal error: unexpected cross-build mode %d.', [Ord(Mode)]);
     end;
 
-    SL.Add('');
-    SL.Add('# Display errors, warnings, and notes with full file paths');
-    SL.Add(FpcFlagOn(ffVerboseInfoWarnNote));
-    SL.Add(FpcFlagOn(ffFullPaths));
-    SL.Add(FpcFlagOff(ffLogo));
+    AppendFpcCfgResourceCompiler(SL, Compiler.Manifest.FpcVersion);
+    AppendFpcCfgMessages(SL);
 
-    WriteFileTextUtf8(OutputCfgPath, SL.Text);
+    WriteFileTextIfChanged(OutputCfgPath, SL.Text);
     Result := OutputCfgPath;
   finally
     SL.Free;

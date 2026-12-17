@@ -42,6 +42,7 @@ type
     procedure TearDown; override;
   published
     procedure TestWriteFileReplacesAtomically;
+    procedure TestWriteIfChangedKeepsAnUnchangedFile;
     procedure TestMoveDirectoryFailsFastOnPermanentErrors;
     procedure TestDeleteDoesNotFollowDirectoryLinks;
     procedure TestCopyDirectoryRecursive;
@@ -268,6 +269,21 @@ begin
   WriteFileTextUtf8(JoinPath(JoinPath(FRoot, 'sub'), 'new.txt'), 'in a new directory');
   AssertEquals('missing directories are created', 'in a new directory',
     ReadFileTextUtf8(JoinPath(JoinPath(FRoot, 'sub'), 'new.txt')));
+end;
+
+procedure TFileOperationTests.TestWriteIfChangedKeepsAnUnchangedFile;
+var
+  Target: string;
+  OldAge: LongInt;
+begin
+  Target := JoinPath(FRoot, 'fpc.cfg');
+  AssertTrue('a missing file is written', WriteFileTextIfChanged(Target, 'same'));
+  OldAge := DateTimeToFileDate(EncodeDate(2001, 1, 1));
+  AssertEquals('set the age of the file', 0, FileSetDate(Target, OldAge));
+  AssertFalse('the same text is not written again', WriteFileTextIfChanged(Target, 'same'));
+  AssertEquals('and the file keeps its age', OldAge, FileAge(Target));
+  AssertTrue('other text is written', WriteFileTextIfChanged(Target, 'other'));
+  AssertEquals('other', ReadFileTextUtf8(Target));
 end;
 
 procedure TFileOperationTests.TestMoveDirectoryFailsFastOnPermanentErrors;

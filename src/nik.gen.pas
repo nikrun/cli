@@ -78,14 +78,6 @@ begin
   DeleteFile(JoinPath(UnitOutputDir, NIKMANIFEST_UNIT_NAME + '.o'));
 end;
 
-{ Returns True when the file was (re)written. }
-function WriteTextIfChanged(const APath, AContent: string): Boolean;
-begin
-  Result := not (FileExists(APath) and (ReadFileTextUtf8(APath) = AContent));
-  if Result then
-    WriteFileTextUtf8(APath, AContent);
-end;
-
 function SameFileContent(const APathA, APathB: string): Boolean;
 var
   A, B: TFileStream;
@@ -268,7 +260,7 @@ begin
     ManifestDst := JoinPath(AGenDir, WINRES_MANIFEST_FILE);
     if not Win.HasManifest then
     begin
-      if WriteTextIfChanged(ManifestDst, BuildDefaultWindowsManifestXml) then
+      if WriteFileTextIfChanged(ManifestDst, BuildDefaultWindowsManifestXml) then
         Rewritten := True;
     end
     else if Trim(Win.ManifestFile) <> '' then
@@ -280,12 +272,12 @@ begin
       if CopyFileIfChanged(ManifestSrc, ManifestDst) then
         Rewritten := True;
     end
-    else if WriteTextIfChanged(ManifestDst, BuildWindowsManifestXml(Win)) then
+    else if WriteFileTextIfChanged(ManifestDst, BuildWindowsManifestXml(Win)) then
       Rewritten := True;
     AppendString(Dependencies, ManifestDst);
   end;
 
-  if WriteTextIfChanged(RcPath, BuildWindowsRcSource(AManifest, AVersionText, HasIcon, HasManifest)) then
+  if WriteFileTextIfChanged(RcPath, BuildWindowsRcSource(AManifest, AVersionText, HasIcon, HasManifest)) then
     Rewritten := True;
   AppendString(Dependencies, RcPath);
   AppendString(Inputs, WINDOWS_RC_FILE);
@@ -302,7 +294,7 @@ begin
   end;
 
   // Another list of extra resources (possibly older files) must recompile the resource, too
-  if WriteTextIfChanged(JoinPath(AGenDir, WINDOWS_INPUTS_FILE), JoinStrings(Inputs)) then
+  if WriteFileTextIfChanged(JoinPath(AGenDir, WINDOWS_INPUTS_FILE), JoinStrings(Inputs)) then
     Rewritten := True;
 
   // Recompile when nik rewrote one of its own inputs (file times only have second resolution) or when an
@@ -335,9 +327,9 @@ begin
   RcName := BaseName + '.rc';
   ResName := BaseName + '.res';
   EnsureDirExists(Dir);
-  Rewritten := WriteTextIfChanged(JoinPath(Dir, ManifestName), BuildDefaultWindowsManifestXml);
+  Rewritten := WriteFileTextIfChanged(JoinPath(Dir, ManifestName), BuildDefaultWindowsManifestXml);
   // 1 = CREATEPROCESS_MANIFEST_RESOURCE_ID, 24 = RT_MANIFEST
-  if WriteTextIfChanged(JoinPath(Dir, RcName), Format('1 24 "%s"', [ManifestName]) + LineEnding) then
+  if WriteFileTextIfChanged(JoinPath(Dir, RcName), Format('1 24 "%s"', [ManifestName]) + LineEnding) then
     Rewritten := True;
   Result := Rewritten or (not FileExists(JoinPath(Dir, ResName)));
   if not Result then
@@ -493,7 +485,7 @@ begin
         [NIKMANIFEST_UNIT_NAME, NIKMANIFEST_UNIT_NAME, NIKMANIFEST_UNIT_NAME]));
   end;
 
-  if WriteTextIfChanged(JoinPath(GenDir, NIKMANIFEST_UNIT_FILE),
+  if WriteFileTextIfChanged(JoinPath(GenDir, NIKMANIFEST_UNIT_FILE),
        BuildNikManifestUnitSource(Manifest, VersionText, EffTriplet,
          HostSdk.Manifest.FpcVersion, Result.HasResource)) then
     Result.UnitChanged := True;

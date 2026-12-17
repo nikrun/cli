@@ -22,6 +22,9 @@ procedure DeleteDirectoryRecursive(const ADir: string);
 function StripUtf8Bom(const AText: string): string;
 function ReadFileTextUtf8(const AFilePath: string): string;
 procedure WriteFileTextUtf8(const AFilePath, AContent: string);
+{ Writes Content to FilePath unless the file already holds exactly that text, so builds running side by side
+  do not write the same file. Returns True when the file was (re)written. }
+function WriteFileTextIfChanged(const FilePath, Content: string): Boolean;
 function GetFileSizeSafe(const FilePath: string): Int64;
 function GetDirectorySizeSafe(const ADir: string): Int64;
 { Frees Path for a new file while a running program holds it open: Windows keeps the image of a running
@@ -290,6 +293,13 @@ begin
     FS.Free;
   end;
   Result := StripUtf8Bom(string(Raw));
+end;
+
+function WriteFileTextIfChanged(const FilePath, Content: string): Boolean;
+begin
+  Result := not (FileExists(FilePath) and (ReadFileTextUtf8(FilePath) = Content));
+  if Result then
+    WriteFileTextUtf8(FilePath, Content);
 end;
 
 procedure WriteFileTextUtf8(const AFilePath, AContent: string);

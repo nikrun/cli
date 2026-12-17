@@ -25,12 +25,14 @@ type
     procedure TestGenerateCrossFpcCfgForWin64AndArm64;
     procedure TestGenerateCrossFpcCfgForLinux;
     procedure TestGenerateCrossFpcCfgForDarwinUsesProcessRunner;
+    procedure TestGenerateCrossFpcCfgUsesFpcresFromFpc33;
+    procedure TestGenerateCrossFpcCfgKeepsAnUnchangedFile;
   end;
 
 implementation
 
 uses
-  nik.paths, nik.fs, nik.process.runner, nik.testkit;
+  nik.paths, nik.fs, nik.process.runner, nik.testkit, nik.fpc.catalog;
 
 procedure TCrossTests.SetUp;
 begin
@@ -324,10 +326,70 @@ begin
     AssertEquals(1, Length(Fake.Requests[0].Arguments));
     AssertEquals('--show-sdk-path', Fake.Requests[0].Arguments[0]);
     AssertTrue('contains -XR/fake/MacOSX.sdk: ' + CfgText, Pos('-XR/fake/MacOSX.sdk', CfgText) > 0);
+    AssertTrue('a debug build writes the .dSYM bundle like a native one: ' + CfgText,
+      Pos(FpcFlagOn(ffDebugExternal), CfgText) > 0);
   finally
     SetProcessRunner(nil);
     Fake.Free;
   end;
+end;
+
+{ A cross setup aarch64-win64 -> x86_64-win64 for FpcVersion under Dir. }
+procedure SetUpWin64Cross(const Dir, FpcVersion: string; out HostSdk: TInstalledCompiler;
+  out TargetUnits: TInstalledTargetUnits);
+begin
+  HostSdk := Default(TInstalledCompiler);
+  HostSdk.InstallPath := JoinPath(Dir, 'host-sdk');
+  HostSdk.Manifest.Id := 'nikrun-fpc-sdk-' + FpcVersion + '-aarch64-win64';
+  HostSdk.Manifest.FpcVersion := FpcVersion;
+  HostSdk.Manifest.HostOs := 'win64';
+  HostSdk.Manifest.HostCpuArch := 'aarch64';
+  HostSdk.Manifest.HostTriplet := 'aarch64-win64';
+  HostSdk.Manifest.Paths.BinDir := 'bin/aarch64-win64';
+  EnsureDirExists(JoinPath(HostSdk.InstallPath, 'bin/aarch64-win64'));
+
+  TargetUnits := Default(TInstalledTargetUnits);
+  TargetUnits.InstallPath := JoinPath(Dir, 'target-units');
+  TargetUnits.Manifest.Id := 'nikrun-fpc-target-' + FpcVersion + '-x86_64-win64';
+  TargetUnits.Manifest.FpcVersion := FpcVersion;
+  TargetUnits.Manifest.TargetOs := 'win64';
+  TargetUnits.Manifest.TargetCpuArch := 'x86_64';
+  TargetUnits.Manifest.TargetTriplet := 'x86_64-win64';
+  TargetUnits.Manifest.Paths.UnitsDir := 'units/x86_64-win64';
+  EnsureDirExists(JoinPath(TargetUnits.InstallPath, 'units/x86_64-win64'));
+end;
+
+procedure TCrossTests.TestGenerateCrossFpcCfgUsesFpcresFromFpc33;
+var
+  HostSdk: TInstalledCompiler;
+  TargetUnits: TInstalledTargetUnits;
+  CfgText: string;
+begin
+  SetUpWin64Cross(JoinPath(FDir, '331'), '3.3.1', HostSdk, TargetUnits);
+  CfgText := ReadFileTextUtf8(GenerateCrossFpcCfg(HostSdk, TargetUnits, PlatformX86_64Win64,
+    JoinPath(FDir, 'gen/fpc-331.cfg')));
+  AssertTrue('Free Pascal 3.3 compiles resources with fpcres like a native build: ' + CfgText,
+    Pos(FpcFlagOn(ffFpcresResources), CfgText) > 0);
+
+  SetUpWin64Cross(JoinPath(FDir, '322'), '3.2.2', HostSdk, TargetUnits);
+  CfgText := ReadFileTextUtf8(GenerateCrossFpcCfg(HostSdk, TargetUnits, PlatformX86_64Win64,
+    JoinPath(FDir, 'gen/fpc-322.cfg')));
+  AssertFalse('Free Pascal 3.2.2 keeps windres: ' + CfgText, Pos(FpcFlagOn(ffFpcresResources), CfgText) > 0);
+end;
+
+procedure TCrossTests.TestGenerateCrossFpcCfgKeepsAnUnchangedFile;
+var
+  HostSdk: TInstalledCompiler;
+  TargetUnits: TInstalledTargetUnits;
+  CfgPath: string;
+  OldAge: LongInt;
+begin
+  OldAge := DateTimeToFileDate(EncodeDate(2001, 1, 1));
+  SetUpWin64Cross(FDir, '3.3.1', HostSdk, TargetUnits);
+  CfgPath := GenerateCrossFpcCfg(HostSdk, TargetUnits, PlatformX86_64Win64, JoinPath(FDir, 'gen/fpc.cfg'));
+  AssertEquals('set the age of the file', 0, FileSetDate(CfgPath, OldAge));
+  GenerateCrossFpcCfg(HostSdk, TargetUnits, PlatformX86_64Win64, CfgPath);
+  AssertEquals('builds side by side do not write the same unchanged file', OldAge, FileAge(CfgPath));
 end;
 
 initialization
