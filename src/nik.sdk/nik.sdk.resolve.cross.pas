@@ -624,11 +624,10 @@ begin
       Found := Installed[I];
       Exit(True);
     end;
-  // Windows ARM64 can transparently run x86_64-win64 Cross-Tools under Prism
-  if Host = PlatformAarch64Win64 then
+  if Host.SdkFallbackHost.IsKnown then
   begin
     for I := 0 to High(Installed) do
-      if PlatformX86_64Win64.MatchesTriplet(Installed[I].Manifest.HostTriplet) and
+      if Host.SdkFallbackHost.MatchesTriplet(Installed[I].Manifest.HostTriplet) and
          MatchesCrossToolsTarget(Installed[I], TargetOs, Target) then
       begin
         Found := Installed[I];

@@ -472,11 +472,10 @@ begin
   end;
   SetLength(Result, 1);
   Result[0] := GetHostPlatform;
-  // x86_64 SDKs run under emulation on Windows ARM64
-  if GetHostPlatform = PlatformAarch64Win64 then
+  if Result[0].SdkFallbackHost.IsKnown then
   begin
     SetLength(Result, 2);
-    Result[1] := PlatformX86_64Win64;
+    Result[1] := Result[0].SdkFallbackHost;
   end;
 end;
 

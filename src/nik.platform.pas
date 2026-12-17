@@ -59,6 +59,10 @@ type
     function MatchesTriplet(const Raw: string): Boolean;
     function CanEmulate(const Target: TPlatform): Boolean;
     function CanRun(const Target: TPlatform): Boolean;
+    { The host whose SDK components this platform also uses when it has none of its own: x86_64-win64 on
+      Windows ARM64, which runs them under Prism. Unknown for all other platforms; Apple Silicon keeps
+      native SDK components although Rosetta runs x86_64 programs. }
+    function SdkFallbackHost: TPlatform;
     function ExecutableExt: string;
     function SharedLibPrefix: string;
     function SharedLibExt: string;
@@ -240,6 +244,14 @@ begin
   // Windows ARM64 runs x86_64 PE binaries under Prism; Apple Silicon runs x86_64 under Rosetta 2
   Result := ((Self = PlatformAarch64Win64) and (Target = PlatformX86_64Win64)) or
             ((Self = PlatformAarch64Darwin) and (Target = PlatformX86_64Darwin));
+end;
+
+function TPlatform.SdkFallbackHost: TPlatform;
+begin
+  if Self = PlatformAarch64Win64 then
+    Result := PlatformX86_64Win64
+  else
+    Result := TPlatform.Unknown;
 end;
 
 function TPlatform.CanRun(const Target: TPlatform): Boolean;

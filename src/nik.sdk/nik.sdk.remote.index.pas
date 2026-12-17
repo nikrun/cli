@@ -815,9 +815,9 @@ begin
        CrossTools[I].SupportsTarget(WantedOs, Target) then
       Exit(I);
 
-  if Host = PlatformAarch64Win64 then
+  if Host.SdkFallbackHost.IsKnown then
     for I := 0 to High(CrossTools) do
-      if PlatformX86_64Win64.MatchesTriplet(CrossTools[I].HostTriplet) and
+      if Host.SdkFallbackHost.MatchesTriplet(CrossTools[I].HostTriplet) and
          CrossTools[I].SupportsTarget(WantedOs, Target) then
         Exit(I);
 end;

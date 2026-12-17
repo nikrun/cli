@@ -372,6 +372,7 @@ function ResolveRemoteCompilerSpec(const Index: TSdkIndex;
 var
   EffOs, EffCpu, TrimmedVer: string;
   Newest: Integer;
+  Fallback: TPlatform;
 begin
   UsedWinArmFallback := False;
   TrimmedVer := Trim(Version);
@@ -398,10 +399,11 @@ begin
   if Newest >= 0 then
     Exit(Index.Compilers[Newest]);
 
-  // 2. Fallback on Windows ARM64 -> x86_64 when native ARM64 archive is unavailable (e.g. FPC 3.2.x)
-  if (not ExplicitArch) and (TPlatform.FromParts(EffCpu, EffOs) = PlatformAarch64Win64) then
+  // 2. The fallback host (x86_64 on Windows ARM64) when there is no native build (e.g. FPC 3.2.x)
+  Fallback := TPlatform.FromParts(EffCpu, EffOs).SdkFallbackHost;
+  if (not ExplicitArch) and Fallback.IsKnown then
   begin
-    Newest := Index.FindNewestCompiler(TrimmedVer, PlatformX86_64Win64);
+    Newest := Index.FindNewestCompiler(TrimmedVer, Fallback);
     if Newest >= 0 then
     begin
       UsedWinArmFallback := True;

@@ -15,6 +15,7 @@ type
     procedure TestCpuAndOsHelpers;
     procedure TestPlatformRecordOperations;
     procedure TestPlatformPredicatesAndConventions;
+    procedure TestSdkFallbackHost;
   end;
 
 implementation
@@ -141,6 +142,19 @@ begin
   Partial := TPlatform.Create(caUnknown, osDarwin);
   AssertTrue(Partial.WithFallback(PlatformAarch64Win64) = PlatformAarch64Darwin);
   AssertTrue(PlatformX86_64Darwin.WithFallback(PlatformAarch64Win64) = PlatformX86_64Darwin);
+end;
+
+procedure TPlatformTests.TestSdkFallbackHost;
+begin
+  AssertTrue('Windows ARM64 uses x86_64 SDK components under Prism',
+    PlatformAarch64Win64.SdkFallbackHost = PlatformX86_64Win64);
+  AssertFalse('x86_64-win64 has none', PlatformX86_64Win64.SdkFallbackHost.IsKnown);
+  AssertFalse('x86_64-linux has none', PlatformX86_64Linux.SdkFallbackHost.IsKnown);
+  AssertFalse('aarch64-linux has none', PlatformAarch64Linux.SdkFallbackHost.IsKnown);
+  AssertFalse('x86_64-darwin has none', PlatformX86_64Darwin.SdkFallbackHost.IsKnown);
+  AssertFalse('Rosetta runs x86_64 programs, but the SDK stays native on Apple Silicon',
+    PlatformAarch64Darwin.SdkFallbackHost.IsKnown);
+  AssertFalse('an unknown platform has none', TPlatform.Unknown.SdkFallbackHost.IsKnown);
 end;
 
 procedure TPlatformTests.TestPlatformPredicatesAndConventions;

@@ -883,7 +883,7 @@ begin
   Host := GetHostPlatform;
   Cand := TPlatform.FromParts(HostCpuArch, HostOs);
   Result := Cand.IsKnown and
-    ((Cand = Host) or ((Host = PlatformAarch64Win64) and (Cand = PlatformX86_64Win64)));
+    ((Cand = Host) or (Cand = Host.SdkFallbackHost));
 end;
 
 function ParseVerSortTuple(const AVer: string; out AMaj, AMin, APat: Integer): Boolean;
