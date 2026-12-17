@@ -22,6 +22,23 @@ type
     property ExitCode: Integer read FExitCode write FExitCode;
   end;
 
+  { An error at a place in a source file (nik.yaml, nik.lock, any YAML document): Path, Line (0 when the
+    file as a whole is meant) and Detail; the message is '<Path>:<Line>: <Detail>'. }
+  ESourceError = class(ENikError)
+  private
+    FPath: string;
+    FLine: Integer;
+    FDetail: string;
+  public
+    constructor CreateAt(const SourcePath: string; SourceLine: Integer; const SourceDetail: string);
+    property Path: string read FPath;
+    property Line: Integer read FLine;
+    property Detail: string read FDetail;
+  end;
+
+{ Raises ESourceError for Detail at Line (0 = none) of the file Path. }
+procedure RaiseSourceError(const Path: string; Line: Integer; const Detail: string);
+
 { Appends Value to Items unless it is empty or already there (compared with or without case). }
 procedure AppendUniqueString(var Items: TStringArray; const Value: string; IgnoreCase: Boolean);
 { Appends Value to Items, also when it is empty or already there. }
@@ -62,6 +79,22 @@ begin
   N := Length(Items);
   SetLength(Items, N + 1);
   Items[N] := Value;
+end;
+
+constructor ESourceError.CreateAt(const SourcePath: string; SourceLine: Integer; const SourceDetail: string);
+begin
+  if SourceLine > 0 then
+    inherited Create(Format('%s:%d: %s', [SourcePath, SourceLine, SourceDetail]))
+  else
+    inherited Create(Format('%s: %s', [SourcePath, SourceDetail]));
+  FPath := SourcePath;
+  FLine := SourceLine;
+  FDetail := SourceDetail;
+end;
+
+procedure RaiseSourceError(const Path: string; Line: Integer; const Detail: string);
+begin
+  raise ESourceError.CreateAt(Path, Line, Detail);
 end;
 
 procedure ENikError.AfterConstruction;

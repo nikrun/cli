@@ -77,14 +77,6 @@ type
   end;
   TYamlLineArray = array of TYamlLine;
 
-procedure RaiseYamlError(const ASourceName: string; ALine: Integer; const AMsg: string);
-begin
-  if ALine > 0 then
-    raise ENikError.CreateFmt('%s:%d: %s', [ASourceName, ALine, AMsg])
-  else
-    raise ENikError.CreateFmt('%s: %s', [ASourceName, AMsg]);
-end;
-
 { TYamlNode }
 
 constructor TYamlNode.CreateNull(ALine: Integer);
@@ -149,7 +141,8 @@ begin
     if FEntries[I].Key = AKey then
     begin
       AValue.Free;
-      RaiseYamlError(ASourceName, AKeyLine, Format('Duplicate key ''%s'' (first defined at line %d).', [AKey, FEntries[I].KeyLine]));
+      RaiseSourceError(ASourceName, AKeyLine,
+        Format('Duplicate key ''%s'' (first defined at line %d).', [AKey, FEntries[I].KeyLine]));
     end;
 
   N := Length(FEntries);
@@ -333,7 +326,7 @@ begin
   end;
 
   if InSingle or InDouble then
-    RaiseYamlError(ASourceName, ALineNo, 'Unterminated quoted string.');
+    RaiseSourceError(ASourceName, ALineNo, 'Unterminated quoted string.');
 
   Result := TrimRight(S);
 end;
@@ -368,7 +361,7 @@ begin
     if Ch = '\' then
     begin
       if I = Len then
-        RaiseYamlError(ASourceName, ALineNo, 'Trailing backslash in double-quoted string.');
+        RaiseSourceError(ASourceName, ALineNo, 'Trailing backslash in double-quoted string.');
       Inc(I);
       Esc := AInner[I];
       case Esc of
@@ -399,7 +392,7 @@ begin
               raise ENikError.Create('Internal error: unexpected escape.');
             end;
             if I + Digits > Len then
-              RaiseYamlError(ASourceName, ALineNo,
+              RaiseSourceError(ASourceName, ALineNo,
                 Format('Escape ''\%s'' needs %d hexadecimal digits in double-quoted string.', [Esc, Digits]));
             CodePoint := 0;
             for J := I + 1 to I + Digits do
@@ -409,22 +402,22 @@ begin
                 'a'..'f': CodePoint := CodePoint * 16 + Cardinal(Ord(AInner[J]) - Ord('a') + 10);
                 'A'..'F': CodePoint := CodePoint * 16 + Cardinal(Ord(AInner[J]) - Ord('A') + 10);
               else
-                RaiseYamlError(ASourceName, ALineNo,
+                RaiseSourceError(ASourceName, ALineNo,
                   Format('Escape ''\%s'' needs %d hexadecimal digits in double-quoted string.', [Esc, Digits]));
               end;
             end;
             if (CodePoint >= $D800) and (CodePoint <= $DFFF) then
-              RaiseYamlError(ASourceName, ALineNo,
+              RaiseSourceError(ASourceName, ALineNo,
                 Format('Escape ''%s'' is a UTF-16 surrogate, not a character; write the character itself.',
                   [Copy(AInner, I - 1, Digits + 2)]));
             if CodePoint > $10FFFF then
-              RaiseYamlError(ASourceName, ALineNo,
+              RaiseSourceError(ASourceName, ALineNo,
                 Format('Escape ''%s'' is beyond the last Unicode character.', [Copy(AInner, I - 1, Digits + 2)]));
             Result := Result + CodePointToUtf8(CodePoint);
             Inc(I, Digits);
           end;
       else
-        RaiseYamlError(ASourceName, ALineNo,
+        RaiseSourceError(ASourceName, ALineNo,
           Format('Unknown escape sequence ''\%s'' in double-quoted string; use single quotes for text with ' +
             'backslashes (''C:\dir'') or write paths with ''/''.', [Esc]));
       end;
@@ -472,7 +465,7 @@ begin
   begin
     // The value ends at its closing quote: a quote inside must be escaped, nothing may follow
     if (Len < 2) or (ClosingQuoteIndex(S) <> Len) then
-      RaiseYamlError(ASourceName, ALineNo,
+      RaiseSourceError(ASourceName, ALineNo,
         'Malformed double-quoted value: escape a quote inside it as \" and put nothing after the closing quote.');
     Exit(TYamlNode.CreateScalar(UnescapeDoubleQuoted(Copy(S, 2, Len - 2), ALineNo, ASourceName), True, ALineNo));
   end;
@@ -480,23 +473,23 @@ begin
   if (S[1] = '''') then
   begin
     if (Len < 2) or (ClosingQuoteIndex(S) <> Len) then
-      RaiseYamlError(ASourceName, ALineNo,
+      RaiseSourceError(ASourceName, ALineNo,
         'Malformed single-quoted value: write an apostrophe inside it twice ('''') and put nothing after the ' +
         'closing quote.');
     Exit(TYamlNode.CreateScalar(StringReplace(Copy(S, 2, Len - 2), '''''', '''', [rfReplaceAll]), True, ALineNo));
   end;
 
   if (S[1] = '&') or (S[1] = '*') or (S[1] = '!') then
-    RaiseYamlError(ASourceName, ALineNo,
+    RaiseSourceError(ASourceName, ALineNo,
       Format('YAML anchors, aliases and tags are not supported (''%s''); quote the value to use it literally.', [S]));
 
   if (S[1] = '|') or (S[1] = '>') then
-    RaiseYamlError(ASourceName, ALineNo,
+    RaiseSourceError(ASourceName, ALineNo,
       Format('Block scalars (''%s'') are not supported; write the value on one line and quote the value ' +
         'if it contains special characters (use \n in double quotes for line breaks).', [S]));
 
   if (S[1] = '@') or (S[1] = '`') then
-    RaiseYamlError(ASourceName, ALineNo,
+    RaiseSourceError(ASourceName, ALineNo,
       Format('''%s'' is a reserved YAML indicator and cannot start a plain value (''%s''); quote the value.', [S[1], S]));
 
   Lower := LowerCase(S);
@@ -513,7 +506,7 @@ begin
   Node := ParseScalarNode(ARawKey, ALineNo, ASourceName);
   try
     if (Node.Kind <> ynkScalar) or (Node.ScalarValue = '') then
-      RaiseYamlError(ASourceName, ALineNo, 'Mapping key cannot be empty.');
+      RaiseSourceError(ASourceName, ALineNo, 'Mapping key cannot be empty.');
     Result := Node.ScalarValue;
   finally
     Node.Free;
@@ -634,7 +627,7 @@ begin
       begin
         Dec(DepthBracket);
         if DepthBracket < 0 then
-          RaiseYamlError(ASourceName, ALineNo, 'Unexpected closing '']'' in flow collection.');
+          RaiseSourceError(ASourceName, ALineNo, 'Unexpected closing '']'' in flow collection.');
       end
       else if Ch = '{' then
         Inc(DepthBrace)
@@ -642,7 +635,7 @@ begin
       begin
         Dec(DepthBrace);
         if DepthBrace < 0 then
-          RaiseYamlError(ASourceName, ALineNo, 'Unexpected closing ''}'' in flow collection.');
+          RaiseSourceError(ASourceName, ALineNo, 'Unexpected closing ''}'' in flow collection.');
       end
       else if (Ch = ',') and (DepthBracket = 0) and (DepthBrace = 0) then
       begin
@@ -660,7 +653,7 @@ begin
   end;
 
   if (DepthBracket <> 0) or (DepthBrace <> 0) or InSingle or InDouble then
-    RaiseYamlError(ASourceName, ALineNo, 'Unclosed flow collection or quoted string.');
+    RaiseSourceError(ASourceName, ALineNo, 'Unclosed flow collection or quoted string.');
 
   Part := Trim(Copy(AInner, StartPos, MaxInt));
   if Part <> '' then
@@ -679,7 +672,7 @@ var
   Child: TYamlNode;
 begin
   if ADepth > MAX_FLOW_DEPTH then
-    RaiseYamlError(ASourceName, ALineNo, 'Flow collection is nested too deeply.');
+    RaiseSourceError(ASourceName, ALineNo, 'Flow collection is nested too deeply.');
 
   S := Trim(AText);
   Len := Length(S);
@@ -706,7 +699,8 @@ begin
       for I := 0 to High(Parts) do
       begin
         if not SplitKeyValue(Parts[I], True, RawKey, RawVal) then
-          RaiseYamlError(ASourceName, ALineNo, Format('Invalid entry ''%s'' in flow mapping (expected key: value).', [Parts[I]]));
+          RaiseSourceError(ASourceName, ALineNo,
+            Format('Invalid entry ''%s'' in flow mapping (expected key: value).', [Parts[I]]));
         // Key first: the value node is owned by nobody until AddEntry takes it.
         Key := UnquoteKey(RawKey, ALineNo, ASourceName);
         Child := ParseFlowNodeAt(RawVal, ALineNo, ASourceName, ADepth + 1);
@@ -720,7 +714,8 @@ begin
   end;
 
   if (Len >= 1) and ((S[1] = '[') or (S[1] = '{')) then
-    RaiseYamlError(ASourceName, ALineNo, 'Unclosed inline collection (keep [..] or {..} on a single line or use block indentation).');
+    RaiseSourceError(ASourceName, ALineNo,
+      'Unclosed inline collection (keep [..] or {..} on a single line or use block indentation).');
 
   Result := ParseScalarNode(S, ALineNo, ASourceName);
 end;
@@ -780,7 +775,8 @@ begin
           Inc(I);
           Continue;
         end;
-        RaiseYamlError(ASourceName, LineNo, 'Tab characters are not allowed for YAML indentation; use spaces.');
+        RaiseSourceError(ASourceName, LineNo,
+          'Tab characters are not allowed for YAML indentation; use spaces.');
       end;
 
       Stripped := StripInlineComment(Copy(RawLine, Indent + 1, MaxInt), LineNo, ASourceName);
@@ -826,14 +822,14 @@ begin
     if CurLine.Indent < AMapIndent then
       Break;
     if CurLine.Indent > AMapIndent then
-      RaiseYamlError(ASourceName, CurLine.LineNo,
+      RaiseSourceError(ASourceName, CurLine.LineNo,
         Format('Unexpected indentation (%d spaces, expected %d).', [CurLine.Indent, AMapIndent]));
 
     if IsSequenceLine(CurLine.Content, DummyRest) then
       Break;
 
     if not SplitKeyValue(CurLine.Content, False, RawKey, RawVal) then
-      RaiseYamlError(ASourceName, CurLine.LineNo,
+      RaiseSourceError(ASourceName, CurLine.LineNo,
         Format('Expected ''key: value'' mapping entry, got ''%s''.', [CurLine.Content]));
 
     CleanKey := UnquoteKey(RawKey, CurLine.LineNo, ASourceName);
@@ -877,7 +873,7 @@ begin
       if CurLine.Indent < ASeqIndent then
         Break;
       if CurLine.Indent > ASeqIndent then
-        RaiseYamlError(ASourceName, CurLine.LineNo,
+        RaiseSourceError(ASourceName, CurLine.LineNo,
           Format('Unexpected indentation in sequence (%d spaces, expected %d).', [CurLine.Indent, ASeqIndent]));
 
       if not IsSequenceLine(CurLine.Content, Rest) then
@@ -973,7 +969,7 @@ begin
   Result := ParseBlockNode(Lines, Idx, Lines[0].Indent, ASourceName);
   try
     if Idx <= High(Lines) then
-      RaiseYamlError(ASourceName, Lines[Idx].LineNo,
+      RaiseSourceError(ASourceName, Lines[Idx].LineNo,
         Format('Unexpected content ''%s'' at indentation %d.', [Lines[Idx].Content, Lines[Idx].Indent]));
   except
     Result.Free;

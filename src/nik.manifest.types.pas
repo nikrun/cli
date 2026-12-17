@@ -349,8 +349,6 @@ type
     function AbsIncludeDirs: TStringArray;
   end;
 
-procedure RaiseManifestError(const APath: string; ALine: Integer; const AMsg: string);
-
 type
   { Numeric Windows file/product version (FILEVERSION major.minor.patch.build, each 0..65535). }
   TWindowsVersion = array[0..3] of Word;
@@ -492,14 +490,6 @@ begin
     else if Digits <> '' then
       Result := False;
   end;
-end;
-
-procedure RaiseManifestError(const APath: string; ALine: Integer; const AMsg: string);
-begin
-  if ALine > 0 then
-    raise ENikError.CreateFmt('%s:%d: %s', [APath, ALine, AMsg])
-  else
-    raise ENikError.CreateFmt('%s: %s', [APath, AMsg]);
 end;
 
 end.

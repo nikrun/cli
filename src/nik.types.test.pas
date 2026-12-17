@@ -14,6 +14,7 @@ type
     procedure TestPlainErrorExitsWithOne;
     procedure TestExplicitExitCode;
     procedure TestExitCodeZeroBecomesOne;
+    procedure TestSourceErrorKeepsPathAndLine;
   end;
 
   TAppendUniqueStringTests = class(TTestCase)
@@ -71,6 +72,30 @@ begin
     AssertEquals('usage', E.Message);
   finally
     E.Free;
+  end;
+end;
+
+procedure TNikErrorTests.TestSourceErrorKeepsPathAndLine;
+begin
+  try
+    RaiseSourceError('/p/nik.yaml', 7, 'Unknown key ''x''.');
+    Fail('must raise');
+  except
+    on E: ESourceError do
+    begin
+      AssertEquals('/p/nik.yaml', E.Path);
+      AssertEquals(7, E.Line);
+      AssertEquals('Unknown key ''x''.', E.Detail);
+      AssertEquals('/p/nik.yaml:7: Unknown key ''x''.', E.Message);
+      AssertEquals('an ENikError with its exit code', 1, E.ExitCode);
+    end;
+  end;
+  try
+    RaiseSourceError('/p/nik.yaml', 0, 'Empty file.');
+    Fail('must raise');
+  except
+    on E: ESourceError do
+      AssertEquals('without a line', '/p/nik.yaml: Empty file.', E.Message);
   end;
 end;
 

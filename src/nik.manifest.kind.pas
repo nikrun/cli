@@ -137,7 +137,7 @@ class procedure TArtifactKind.FinalizeEntryAndOutput(var Resolved: TResolvedMani
   const ManifestPath: string; RootLine: Integer; RequireEntry: Boolean);
 begin
   if RequireEntry and (Trim(Resolved.Entry) = '') then
-    RaiseManifestError(ManifestPath, RootLine, MissingEntryMessage(Resolved.ProfileName));
+    RaiseSourceError(ManifestPath, RootLine, MissingEntryMessage(Resolved.ProfileName));
   if Trim(Resolved.Output) = '' then
     Resolved.Output := '.nik/bin/' + Resolved.ProjectName;
 end;

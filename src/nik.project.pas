@@ -601,7 +601,7 @@ var
     except
       on E: ENikError do
         if FpcLine > 0 then
-          RaiseManifestError(Parsed.ManifestPath, FpcLine, E.Message)
+          RaiseSourceError(Parsed.ManifestPath, FpcLine, E.Message)
         else
           raise;
     end;
@@ -631,8 +631,9 @@ begin
   if Trim(Result.FpcSpec) = '' then
   begin
     if Trim(Options.UnpinnedFpcVersion) = '' then
-      raise ENikError.CreateFmt('%s:%d: Missing required ''%s.toolchain.fpc'' (e.g. ''3.2.2'' or ''3.3.1'').',
-        [Parsed.ManifestPath, Parsed.RootLine, ArtifactKindOf(Parsed.Kind).Name]);
+      RaiseSourceError(Parsed.ManifestPath, Parsed.RootLine,
+        Format('Missing required ''%s.toolchain.fpc'' (e.g. ''3.2.2'' or ''3.3.1'').',
+        [ArtifactKindOf(Parsed.Kind).Name]));
     Result.FpcSpec := Trim(Options.UnpinnedFpcVersion);
   end;
 
@@ -690,7 +691,7 @@ begin
     if ClassifyCrossBuild(MachineTarget, ReqTarget) = cbmUnsupported then
     begin
       if (Trim(Options.TargetOverride) = '') and (Result.TargetSpecLine > 0) then
-        RaiseManifestError(Parsed.ManifestPath, Result.TargetSpecLine,
+        RaiseSourceError(Parsed.ManifestPath, Result.TargetSpecLine,
           DescribeUnsupportedCrossBuild(MachineTarget, ReqTarget))
       else
         raise ENikError.Create(DescribeUnsupportedCrossBuild(MachineTarget, ReqTarget));
@@ -812,9 +813,9 @@ begin
   ParsedManifest := LoadManifestFile(ManifestFile);
 
   if (Options.Role = ptrMainArtifact) and not ArtifactKindOf(ParsedManifest.Kind).ProducesBinary then
-    raise ENikError.CreateFmt(
-      '%s:%d: ''package'' defines a source unit package without a binary target (build a consuming ''program'' or ''library'' instead).',
-      [ParsedManifest.ManifestPath, ParsedManifest.RootLine]);
+    RaiseSourceError(ParsedManifest.ManifestPath, ParsedManifest.RootLine,
+      '''package'' defines a source unit package without a binary target ' +
+      '(build a consuming ''program'' or ''library'' instead).');
 
   // 2.-3. Manifest for the effective target + Compiler (and Target Units when cross-compiling)
   Pins := LoadLockFile(ParsedManifest.ProjectDir).Toolchain;

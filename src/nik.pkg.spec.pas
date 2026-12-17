@@ -43,7 +43,7 @@ procedure ParseMappedDependencySpec(const Fields: TDependencyFields; const Name,
 implementation
 
 uses
-  nik.sha256, SysUtils, nik.archive, nik.pkg.types, nik.semver, nik.git;
+  nik.sha256, SysUtils, nik.types, nik.archive, nik.pkg.types, nik.semver, nik.git;
 
 function FindUrlPathAtSeparator(const ARawUrl: string): Integer;
 var
@@ -75,7 +75,7 @@ end;
 procedure CheckArchiveUrlScheme(const NormUrl, DepName, ManifestPath: string; Line: Integer);
 begin
   if SameText(Copy(NormUrl, 1, 6), 'ssh://') then
-    RaiseManifestError(ManifestPath, Line,
+    RaiseSourceError(ManifestPath, Line,
       Format('Archive dependency ''%s'' uses ssh://, which works for Git repositories only. ' +
         'Download the archive over https:// or use a local file.', [DepName]));
 end;
@@ -106,11 +106,11 @@ begin
       BaseUrl := Copy(Raw, 1, AtPos - 1);
       SpecPart := Trim(Copy(Raw, AtPos + 1, MaxInt));
       if SpecPart = '' then
-        RaiseManifestError(AManifestPath, ALine,
+        RaiseSourceError(AManifestPath, ALine,
           Format('Dependency ''%s'' has an empty version/commit specifier after ''@''.', [AName]));
 
       if not NormalizeRemoteUrlBase(BaseUrl, True, ASpec.Url, ErrMsg) then
-        RaiseManifestError(AManifestPath, ALine, ErrMsg);
+        RaiseSourceError(AManifestPath, ALine, ErrMsg);
 
       if IsHexCommitSpecifier(SpecPart) then
         ASpec.Rev := NormalizeHexCommit(SpecPart)
@@ -119,7 +119,7 @@ begin
       else if IsValidBranchName(SpecPart) then
         ASpec.Ref := SpecPart
       else
-        RaiseManifestError(AManifestPath, ALine,
+        RaiseSourceError(AManifestPath, ALine,
           Format('Invalid version, commit, branch or tag specifier ''%s'' for dependency ''%s'' (SemVer such as ^0.1.0, a 7..40 char commit hash, or a branch/tag name).', [SpecPart, AName]));
 
       ASpec.Kind := dskGitRepo;
@@ -129,21 +129,21 @@ begin
     if IsSupportedArchivePath(Raw) then
     begin
       if not NormalizeRemoteUrlBase(Raw, False, ASpec.Url, ErrMsg) then
-        RaiseManifestError(AManifestPath, ALine, ErrMsg);
+        RaiseSourceError(AManifestPath, ALine, ErrMsg);
       CheckArchiveUrlScheme(ASpec.Url, AName, AManifestPath, ALine);
       ASpec.Kind := dskArchiveUrl;
       Exit;
     end;
 
     if not NormalizeRemoteUrlBase(Raw, True, ASpec.Url, ErrMsg) then
-      RaiseManifestError(AManifestPath, ALine, ErrMsg);
+      RaiseSourceError(AManifestPath, ALine, ErrMsg);
 
-    RaiseManifestError(AManifestPath, ALine,
+    RaiseSourceError(AManifestPath, ALine,
       Format('Git dependency ''%s'' URL ''%s'' must include ''@<version>'', ''@<commit>'', ''@<branch>'' or ''@<tag>'' (e.g. %s@^0.1.0), or end in .zip/.tar.gz/.tgz.',
         [AName, Raw, ASpec.Url]));
   end;
 
-  RaiseManifestError(AManifestPath, ALine,
+  RaiseSourceError(AManifestPath, ALine,
     Format('Ambiguous dependency ''%s'' value ''%s'': prefix remote URLs with ''https://'' (e.g. https://github.com/owner/repo@^0.1.0) or local paths with ''./'' or ''../''.',
       [AName, Raw]));
 end;
@@ -157,32 +157,32 @@ begin
   if Fields.Subpath.Value <> '' then
   begin
     if not ValidateCleanSubpath(Fields.Subpath.Value, Spec.Subpath, ErrMsg) then
-      RaiseManifestError(ManifestPath, Fields.Subpath.Line, ErrMsg);
+      RaiseSourceError(ManifestPath, Fields.Subpath.Line, ErrMsg);
   end;
 
   if Fields.Sha256.Value <> '' then
   begin
     if not TryNormalizeSha256Hex(Fields.Sha256.Value, Spec.Sha256) then
-      RaiseManifestError(ManifestPath, Fields.Sha256.Line,
+      RaiseSourceError(ManifestPath, Fields.Sha256.Line,
         Format('Invalid SHA-256 hex digest ''%s'' in ''%s.sha256'' (expected 64 hex characters).', [Fields.Sha256.Value, Context]));
   end;
 
   if (Ord(Fields.Version.Value <> '') + Ord(Fields.Rev.Value <> '') +
       Ord(Fields.Branch.Value <> '') + Ord(Fields.Tag.Value <> '')) > 1 then
-    RaiseManifestError(ManifestPath, KeyLine,
+    RaiseSourceError(ManifestPath, KeyLine,
       Format('Dependency ''%s'' can specify only one of ''version'', ''rev'', ''branch'' and ''tag''.', [Name]));
 
   if Fields.Version.Value <> '' then
   begin
     if not TSemVerConstraint.TryParse(Fields.Version.Value, DummyConstraint, ErrMsg) then
-      RaiseManifestError(ManifestPath, Fields.Version.Line, ErrMsg);
+      RaiseSourceError(ManifestPath, Fields.Version.Line, ErrMsg);
     Spec.VersionSpec := Trim(Fields.Version.Value);
   end;
 
   if Fields.Rev.Value <> '' then
   begin
     if not IsHexCommitSpecifier(Fields.Rev.Value) then
-      RaiseManifestError(ManifestPath, Fields.Rev.Line,
+      RaiseSourceError(ManifestPath, Fields.Rev.Line,
         Format('Invalid commit hash ''%s'' in ''%s.rev''. Use a 7..40 char hex commit hash (or the ''branch'' or ''tag'' key).',
           [Fields.Rev.Value, Context]));
     Spec.Rev := NormalizeHexCommit(Fields.Rev.Value);
@@ -191,7 +191,7 @@ begin
   if Fields.Branch.Value <> '' then
   begin
     if not IsValidBranchName(Fields.Branch.Value) then
-      RaiseManifestError(ManifestPath, Fields.Branch.Line,
+      RaiseSourceError(ManifestPath, Fields.Branch.Line,
         Format('Invalid branch name ''%s'' in ''%s.branch''.', [Fields.Branch.Value, Context]));
     Spec.Branch := Trim(Fields.Branch.Value);
   end;
@@ -199,19 +199,19 @@ begin
   if Fields.Tag.Value <> '' then
   begin
     if not IsValidTagName(Fields.Tag.Value) then
-      RaiseManifestError(ManifestPath, Fields.Tag.Line,
+      RaiseSourceError(ManifestPath, Fields.Tag.Line,
         Format('Invalid tag name ''%s'' in ''%s.tag''.', [Fields.Tag.Value, Context]));
     Spec.Tag := Trim(Fields.Tag.Value);
   end;
 
   if (Fields.Path.Value = '') and (Fields.Url.Value = '') then
-    RaiseManifestError(ManifestPath, KeyLine,
+    RaiseSourceError(ManifestPath, KeyLine,
       Format('Dependency ''%s'' must specify ''path'' or ''url''.', [Name]));
 
   if Fields.Path.Value <> '' then
   begin
     if HasExplicitUrlScheme(Fields.Path.Value) then
-      RaiseManifestError(ManifestPath, Fields.Path.Line,
+      RaiseSourceError(ManifestPath, Fields.Path.Line,
         Format('''%s.path'' must be a local filesystem path, not a URL (use ''url'' for remote sources).', [Context]));
     Spec.Path := Trim(Fields.Path.Value);
   end;
@@ -219,14 +219,14 @@ begin
   if Fields.Url.Value <> '' then
   begin
     if FindUrlPathAtSeparator(Fields.Url.Value) > 0 then
-      RaiseManifestError(ManifestPath, Fields.Url.Line,
+      RaiseSourceError(ManifestPath, Fields.Url.Line,
         Format('In mapping form, specify ''version'', ''rev'', ''branch'' or ''tag'' as separate keys instead of ''@...'' inside ''%s.url''.', [Context]));
   end;
 
   if (Fields.Path.Value <> '') and (Fields.Url.Value = '') then
   begin
     if (Spec.VersionSpec <> '') or (Spec.Rev <> '') or (Spec.Branch <> '') or (Spec.Tag <> '') then
-      RaiseManifestError(ManifestPath, KeyLine,
+      RaiseSourceError(ManifestPath, KeyLine,
         Format('Local dependency ''%s'' cannot specify ''version'', ''rev'', ''branch'' or ''tag'' without ''url''.', [Name]));
 
     if IsSupportedArchivePath(Spec.Path) then
@@ -234,7 +234,7 @@ begin
     else
     begin
       if Spec.Sha256 <> '' then
-        RaiseManifestError(ManifestPath, Fields.Sha256.Line,
+        RaiseSourceError(ManifestPath, Fields.Sha256.Line,
           Format('''%s.sha256'' is only valid on archive dependencies (.zip, .tar.gz, .tgz).', [Context]));
       Spec.Kind := dskLocalPath;
     end;
@@ -245,19 +245,19 @@ begin
        (Spec.Branch = '') and (Spec.Tag = '') then
     begin
       if not NormalizeRemoteUrlBase(Fields.Url.Value, False, Spec.Url, ErrMsg) then
-        RaiseManifestError(ManifestPath, Fields.Url.Line, ErrMsg);
+        RaiseSourceError(ManifestPath, Fields.Url.Line, ErrMsg);
       CheckArchiveUrlScheme(Spec.Url, Name, ManifestPath, Fields.Url.Line);
       Spec.Kind := dskArchiveUrl;
     end
     else
     begin
       if not NormalizeRemoteUrlBase(Fields.Url.Value, True, Spec.Url, ErrMsg) then
-        RaiseManifestError(ManifestPath, Fields.Url.Line, ErrMsg);
+        RaiseSourceError(ManifestPath, Fields.Url.Line, ErrMsg);
       if (Spec.VersionSpec = '') and (Spec.Rev = '') and (Spec.Branch = '') and (Spec.Tag = '') then
-        RaiseManifestError(ManifestPath, KeyLine,
+        RaiseSourceError(ManifestPath, KeyLine,
           Format('Git dependency ''%s'' with ''url'' must specify ''version'', ''rev'', ''branch'' or ''tag''.', [Name]));
       if Spec.Sha256 <> '' then
-        RaiseManifestError(ManifestPath, Fields.Sha256.Line,
+        RaiseSourceError(ManifestPath, Fields.Sha256.Line,
           Format('''%s.sha256'' is only supported on direct archive dependencies (Git dependencies verify tree integrity via nik.lock).', [Context]));
       Spec.Kind := dskGitRepo;
     end;
@@ -266,7 +266,7 @@ begin
   begin
     // Both 'url' and 'path' specified: local checkout/archive overriding a remote URL across the dependency tree
     if not NormalizeRemoteUrlBase(Fields.Url.Value, not IsSupportedArchivePath(Fields.Url.Value), Spec.Url, ErrMsg) then
-      RaiseManifestError(ManifestPath, Fields.Url.Line, ErrMsg);
+      RaiseSourceError(ManifestPath, Fields.Url.Line, ErrMsg);
     if IsSupportedArchivePath(Spec.Path) then
       Spec.Kind := dskLocalArchive
     else

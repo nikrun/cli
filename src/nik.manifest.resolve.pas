@@ -308,7 +308,7 @@ begin
       if (not SameText(AManifest.Profiles[I].Name, 'debug')) and
          (not SameText(AManifest.Profiles[I].Name, 'release')) then
         AvailList := AvailList + ', ' + AManifest.Profiles[I].Name;
-    RaiseManifestError(AManifest.ManifestPath, AManifest.RootLine,
+    RaiseSourceError(AManifest.ManifestPath, AManifest.RootLine,
       Format('Profile ''%s'' is not defined in ''%s.profiles'' (available: %s).',
         [EffProfile, ArtifactKindOf(AManifest.Kind).Name, AvailList]));
   end;
@@ -506,11 +506,11 @@ begin
   if (Result.Windows.ManifestFile <> '') and
      ((Result.Windows.ExecutionLevel <> '') or (Result.Windows.DpiAwareness <> '') or
       Result.Windows.HasLongPaths or Result.Windows.HasUtf8 or (Length(Result.Windows.SupportedOS) > 0)) then
-    RaiseManifestError(AManifest.ManifestPath, AManifest.RootLine,
+    RaiseSourceError(AManifest.ManifestPath, AManifest.RootLine,
       '''windows.manifest.file'' embeds a hand-written manifest and cannot be combined with other ''windows.manifest'' keys (check the targets and profile overlays).');
 
   if ARequireToolchain and ArtifactKindOf(Result.Kind).ProducesBinary and (Trim(Result.FpcSpec) = '') then
-    RaiseManifestError(AManifest.ManifestPath, AManifest.RootLine,
+    RaiseSourceError(AManifest.ManifestPath, AManifest.RootLine,
       Format('Missing required ''%s.toolchain.fpc'' (e.g. ''3.2.2'' or ''3.3.1'').',
         [ArtifactKindOf(Result.Kind).Name]));
 end;

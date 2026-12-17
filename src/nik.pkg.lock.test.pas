@@ -18,6 +18,7 @@ type
     procedure TestLockRejectsNonHexRev;
     procedure TestToolchainPinsRoundTrip;
     procedure TestToolchainPinsAreValidated;
+    procedure TestLockErrorNamesFileAndLine;
     procedure TestMergeSdkPinKeepsOtherTargets;
     procedure TestTagFieldRoundTripsAndIsValidated;
   end;
@@ -325,6 +326,32 @@ begin
     AssertEquals('a second write gives the same text', Text, FormatLockFileText(Loaded.Packages, Loaded.Toolchain));
 
     AssertEquals('a lock without pins keeps its old form', 0, Pos('toolchain', FormatLockFileText(Pkgs, nil)));
+  finally
+    DeleteDirectoryRecursive(Dir);
+  end;
+end;
+
+procedure TPkgLockTests.TestLockErrorNamesFileAndLine;
+var
+  Dir: string;
+begin
+  Dir := UniqueTempDir('nik-unit-lock-error-line');
+  EnsureDirExists(Dir);
+  try
+    WriteFileTextUtf8(JoinPath(Dir, NIK_LOCK_FILENAME), 'lockVersion: 1'#10'toolchain:'#10 +
+      '  - target: foo-bar'#10'    fpc: 3.3.1'#10'    sdkId: sdk-a'#10 +
+      '    gitCommit: ' + StringOfChar('a', 40) + #10);
+    try
+      LoadLockFile(Dir);
+      Fail('an invalid target must fail');
+    except
+      on E: ESourceError do
+      begin
+        AssertEquals('the lock file', JoinPath(Dir, NIK_LOCK_FILENAME), E.Path);
+        AssertEquals('the line of the entry', 3, E.Line);
+        AssertTrue('the detail without the location: ' + E.Detail, Pos('Invalid ''target''', E.Detail) = 1);
+      end;
+    end;
   finally
     DeleteDirectoryRecursive(Dir);
   end;

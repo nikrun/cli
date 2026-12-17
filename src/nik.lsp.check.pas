@@ -444,38 +444,23 @@ begin
     Result := ManifestInDir(ARootDir);
 end;
 
-function ParseManifestExceptionLocation(const AManifestPath, ARawMsg: string;
-  out ALine0: Integer; out ACleanMsg: string): Boolean;
+{ Line (0-based) and message for a diagnostic of the manifest error E in ManifestPath: an ESourceError of
+  that file gives its line and detail, any other error stands at the first line with its whole message. }
+procedure ManifestErrorLocation(const ManifestPath: string; E: Exception; out Line0: Integer;
+  out Msg: string);
 var
-  Prefix, Rest, NumStr: string;
-  ColonPos, ParsedLine, ErrCode: Integer;
+  Located: ESourceError;
 begin
-  ALine0 := 0;
-  ACleanMsg := Trim(ARawMsg);
-  Result := False;
-  if AManifestPath = '' then
+  Line0 := 0;
+  Msg := Trim(E.Message);
+  if (ManifestPath = '') or (not (E is ESourceError)) then
     Exit;
-
-  Prefix := AManifestPath + ':';
-  if (Length(ACleanMsg) > Length(Prefix)) and
-     SameText(Copy(ACleanMsg, 1, Length(Prefix)), Prefix) then
-  begin
-    Rest := Copy(ACleanMsg, Length(Prefix) + 1, MaxInt);
-    ColonPos := Pos(':', Rest);
-    if (ColonPos > 1) and (ColonPos <= 10) then
-    begin
-      NumStr := Copy(Rest, 1, ColonPos - 1);
-      System.Val(NumStr, ParsedLine, ErrCode);
-      if (ErrCode = 0) and (ParsedLine >= 1) then
-      begin
-        ALine0 := ParsedLine - 1;
-        ACleanMsg := Trim(Copy(Rest, ColonPos + 1, MaxInt));
-        Exit(True);
-      end;
-    end;
-    ACleanMsg := Trim(Rest);
-    Result := True;
-  end;
+  Located := ESourceError(E);
+  if not SameFileName(Located.Path, ManifestPath) then
+    Exit;
+  if Located.Line > 0 then
+    Line0 := Located.Line - 1;
+  Msg := Trim(Located.Detail);
 end;
 
 function ValidateManifestTextForLsp(const AManifestPath, AText, AProfileName: string;
@@ -510,7 +495,7 @@ begin
   except
     on E: Exception do
     begin
-      ParseManifestExceptionLocation(AManifestPath, E.Message, Line0, CleanMsg);
+      ManifestErrorLocation(AManifestPath, E, Line0, CleanMsg);
       SetLength(ADiagnostics, 1);
       ADiagnostics[0] := Default(TLspDiagnostic);
       ADiagnostics[0].Range := TLspRange.SingleLine(Line0, 0, 200);
@@ -745,7 +730,7 @@ begin
     except
       on E: Exception do
       begin
-        ParseManifestExceptionLocation(AContext.ManifestPath, E.Message, ErrLine0, CleanErr);
+        ManifestErrorLocation(AContext.ManifestPath, E, ErrLine0, CleanErr);
         AContext.HasManifestError := True;
         AContext.ManifestErrorLine := ErrLine0;
         AContext.ManifestErrorMessage := CleanErr;
