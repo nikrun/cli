@@ -6,7 +6,7 @@ unit nik.source.test;
 interface
 
 uses
-  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.source;
+  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.git.repository, nik.source;
 
 type
   TSourceTests = class(TTestCase)
@@ -21,6 +21,8 @@ type
     procedure TestChangedDependenciesAskAgain;
     procedure TestChangedDependenciesWithoutTerminal;
     procedure TestUntrustedTreeAsksOnceAndIsRemembered;
+    procedure TestSourceRefFindsBranchTagAndCommit;
+    procedure TestSourceRefRejectsBranchAndTagOfOneName;
   end;
 
 implementation
@@ -353,6 +355,45 @@ begin
     SetNikrunHomeOverride('');
     DeleteDirectoryRecursive(Home);
   end;
+end;
+
+function SourceRefInspection: TGitRepoInspection;
+begin
+  Result := Default(TGitRepoInspection);
+  Result.UpsertRef(StringOfChar('a', 40), 'refs/heads/main', False);
+  Result.UpsertRef(StringOfChar('b', 40), 'refs/tags/v1.0.0', False);
+  Result.UpsertRef(StringOfChar('c', 40), 'refs/heads/stable', False);
+  Result.UpsertRef(StringOfChar('d', 40), 'refs/tags/stable', False);
+end;
+
+function SourceRefError(const Ref: string): string;
+begin
+  Result := '';
+  try
+    ResolveSourceRef(SourceRefInspection, Ref, 'https://example.com/o/r.git');
+  except
+    on E: ENikError do
+      Result := E.Message;
+  end;
+end;
+
+procedure TSourceTests.TestSourceRefFindsBranchTagAndCommit;
+const
+  RepoUrl = 'https://example.com/o/r.git';
+begin
+  AssertEquals('branch', StringOfChar('a', 40), ResolveSourceRef(SourceRefInspection, 'main', RepoUrl));
+  AssertEquals('tag', StringOfChar('b', 40), ResolveSourceRef(SourceRefInspection, 'v1.0.0', RepoUrl));
+  AssertEquals('commit id', 'abc1234', ResolveSourceRef(SourceRefInspection, 'abc1234', RepoUrl));
+  AssertEquals('unknown name', 'Reference ''nope'' not found in ' + RepoUrl + '.', SourceRefError('nope'));
+end;
+
+procedure TSourceTests.TestSourceRefRejectsBranchAndTagOfOneName;
+var
+  Msg: string;
+begin
+  Msg := SourceRefError('stable');
+  AssertTrue('a branch and a tag of one name are ambiguous: ' + Msg,
+    Pos('matches both a branch and a tag', Msg) > 0);
 end;
 
 initialization

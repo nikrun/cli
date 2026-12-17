@@ -12,7 +12,7 @@ unit nik.source;
 interface
 
 uses
-  SysUtils, nik.types;
+  SysUtils, nik.types, nik.git.repository;
 
 type
   TSourceKind = (skProject, skFile, skUrl);
@@ -53,6 +53,10 @@ type
 
 function ClassifySource(const ASource: string): TSourceKind;
 function ResolveSource(const Spec: string; const Opts: TSourceOptions): TResolvedSource;
+{ The commit of the branch or tag Ref in a URL source, or Ref itself when it is a commit id the repository
+  does not advertise. Raises when Ref names nothing in Inspection, or both a branch and a tag, like the
+  compact @<ref> form in nik.yaml. }
+function ResolveSourceRef(const Inspection: TGitRepoInspection; const Ref, RepoUrl: string): string;
 
 function SanitizeProgramName(const ARaw: string): string;
 function BuildSyntheticManifestText(const AName, AEntryAbs, AFpcVersion: string;
@@ -76,7 +80,7 @@ implementation
 
 uses
   nik.git, Classes, StrUtils, DateUtils, fpjson, jsonparser, nik.yaml,
-  nik.paths, nik.fs, nik.log, nik.sha256, nik.pkg.types, nik.git.repository, nik.fetch.cache, nik.fetch.git,
+  nik.paths, nik.fs, nik.log, nik.sha256, nik.pkg.types, nik.fetch.cache, nik.fetch.git,
   nik.sdk.resolve, nik.source.url;
 
 function ClassifySource(const ASource: string): TSourceKind;
@@ -398,6 +402,22 @@ begin
   Result.ManifestPath := WriteSyntheticManifest(KeyDir, Name, Abs, [ExtractFileDir(Abs)]);
 end;
 
+function ResolveSourceRef(const Inspection: TGitRepoInspection; const Ref, RepoUrl: string): string;
+var
+  I: Integer;
+  BranchCommit, TagCommit: string;
+begin
+  if Inspection.FindBranch(Ref, BranchCommit) and Inspection.FindTag(Ref, TagCommit) then
+    raise ENikError.CreateFmt('Ref ''%s'' in %s matches both a branch and a tag. Use the commit id instead '
+      + '(''nik pkg info %s'' lists both).', [Ref, RepoUrl, RepoUrl]);
+  for I := 0 to High(Inspection.Refs) do
+    if Inspection.Refs[I].ShortName = Ref then
+      Exit(Inspection.Refs[I].CommitSha);
+  if not IsHexCommitSpecifier(Ref) then
+    raise ENikError.CreateFmt('Reference ''%s'' not found in %s.', [Ref, RepoUrl]);
+  Result := Ref;
+end;
+
 function ResolveUrl(const ASource: string; const AOpts: TSourceOptions): TResolvedSource;
 var
   Parts: TSourceUrlParts;
@@ -405,7 +425,6 @@ var
   Insp: TGitRepoInspection;
   Names: array of string;
   I: Integer;
-  Found: Boolean;
   FullPath, Manifest, RepoName, What: string;
   IsFile: Boolean;
   Fetcher: TGitSourceFetcher;
@@ -450,20 +469,7 @@ begin
       if Ref = '' then
         Commit := Insp.HeadCommit
       else
-      begin
-        Found := False;
-        for I := 0 to High(Insp.Refs) do
-          if Insp.Refs[I].ShortName = Ref then
-          begin
-            Commit := Insp.Refs[I].CommitSha;
-            Found := True;
-            Break;
-          end;
-        if (not Found) and IsHexCommitSpecifier(Ref) then
-          Commit := Ref
-        else if not Found then
-          raise ENikError.CreateFmt('Reference ''%s'' not found in %s.', [Ref, Parts.RepoUrl]);
-      end;
+        Commit := ResolveSourceRef(Insp, Ref, Parts.RepoUrl);
 
       if (SubPath <> '') and (not IsSafeRelativePath(NormalizeForwardSlashes(SubPath))) then
         raise ENikError.CreateFmt('Unsafe path ''%s'' in source URL.', [SubPath]);
