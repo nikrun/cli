@@ -557,87 +557,6 @@ var
     SortIntervals(InactiveSpans);
   end;
 
-  function PropertyIsReadOnly(PropNode: TCodeTreeNode): Boolean;
-  var
-    HasRead, HasWrite: Boolean;
-  begin
-    HasRead := False;
-    HasWrite := False;
-    if PropNode = nil then
-      Exit(False);
-    Tool.MoveCursorToNodeStart(PropNode);
-    Tool.ReadNextAtom;
-    while (Tool.CurPos.StartPos > 0) and (Tool.CurPos.StartPos < PropNode.EndPos) do
-    begin
-      if Tool.UpAtomIs('READ') then
-        HasRead := True
-      else if Tool.UpAtomIs('WRITE') then
-        HasWrite := True;
-      Tool.ReadNextAtom;
-    end;
-    Result := HasRead and (not HasWrite);
-  end;
-
-  function ProcIsClassMethod(ProcNode: TCodeTreeNode): Boolean;
-  begin
-    Result := False;
-    if (ProcNode = nil) or (ProcNode.Desc <> ctnProcedure) then
-      Exit;
-    Tool.MoveCursorToNodeStart(ProcNode);
-    Tool.ReadNextAtom;
-    if Tool.UpAtomIs('CLASS') then
-      Exit(True);
-    Result := Tool.NodeIsClassMethod(ProcNode);
-  end;
-
-  function NodeHasDeprecatedHint(Node: TCodeTreeNode): Boolean;
-  var
-    Child, HintNode: TCodeTreeNode;
-  begin
-    Result := False;
-    if Node = nil then
-      Exit;
-    if phmDeprecated in Tool.GetHintModifiers(Node) then
-      Exit(True);
-
-    Child := Node.FirstChild;
-    while Child <> nil do
-    begin
-      if Child.Desc = ctnHintModifier then
-      begin
-        Tool.MoveCursorToNodeStart(Child);
-        Tool.ReadNextAtom;
-        if Tool.UpAtomIs('DEPRECATED') then
-          Exit(True);
-      end
-      else if (Child.LastChild <> nil) and (Child.LastChild.Desc = ctnHintModifier) then
-      begin
-        HintNode := Child.LastChild;
-        while (HintNode <> nil) and (HintNode.Desc = ctnHintModifier) do
-        begin
-          Tool.MoveCursorToNodeStart(HintNode);
-          Tool.ReadNextAtom;
-          if Tool.UpAtomIs('DEPRECATED') then
-            Exit(True);
-          HintNode := HintNode.PriorBrother;
-        end;
-      end;
-      Child := Child.NextBrother;
-    end;
-
-    if (Node.LastChild <> nil) and (Node.LastChild.EndPos > 0) and (Node.LastChild.EndPos < Node.EndPos) then
-    begin
-      Tool.MoveCursorToCleanPos(Node.LastChild.EndPos);
-      Tool.ReadNextAtom;
-      while (Tool.CurPos.StartPos > 0) and (Tool.CurPos.StartPos < Node.EndPos) do
-      begin
-        if Tool.UpAtomIs('DEPRECATED') then
-          Exit(True);
-        Tool.ReadNextAtom;
-      end;
-    end;
-  end;
-
   function ParameterIsReadOnly(ParamNode: TCodeTreeNode): Boolean;
   begin
     Result := False;
@@ -645,30 +564,6 @@ var
       Exit;
     if Tool.MoveCursorToParameterSpecifier(ParamNode) then
       Result := Tool.UpAtomIs('CONST') or Tool.UpAtomIs('CONSTREF');
-  end;
-
-  function FindClassHeritageNameLower(StructNode: TCodeTreeNode): string;
-  var
-    Child: TCodeTreeNode;
-  begin
-    Result := '';
-    if StructNode = nil then
-      Exit;
-    Child := StructNode.FirstChild;
-    while Child <> nil do
-    begin
-      if Child.Desc = ctnClassInheritance then
-      begin
-        Tool.MoveCursorToNodeStart(Child);
-        Tool.ReadNextAtom;
-        if Tool.AtomIsChar('(') then
-          Tool.ReadNextAtom;
-        if Tool.AtomIsIdentifier then
-          Result := LowerCase(Tool.GetAtom);
-        Exit;
-      end;
-      Child := Child.NextBrother;
-    end;
   end;
 
   procedure AddUsedUnitName(const DottedLower: string);
@@ -1047,7 +942,7 @@ var
     end;
 
     DepMod := 0;
-    if NodeHasDeprecatedHint(TypeDefNode) then
+    if ToolNodeHasDeprecatedHint(Tool, TypeDefNode) then
       DepMod := SEM_MOD_DEPRECATED;
 
     EmitCleanIdent(NamePos, TokType, SEM_MOD_DECLARATION or DepMod);
@@ -1081,7 +976,7 @@ var
           if (SubNode.SubDesc and ctnsForwardDeclaration) <> 0 then
             Exit;
           if (NewTypeInfo <> nil) and (NewTypeInfo.ParentNameLower = '') then
-            NewTypeInfo.ParentNameLower := FindClassHeritageNameLower(SubNode);
+            NewTypeInfo.ParentNameLower := ToolFindClassHeritageNameLower(Tool, SubNode);
           EmitStructClosingEnd(SubNode);
           WalkNodeList(SubNode.FirstChild, NewTypeInfo, nil, False);
         end;
@@ -1138,7 +1033,7 @@ var
       Exit;
 
     IsCtor := Tool.NodeIsConstructor(ProcNode);
-    IsStatic := ProcIsClassMethod(ProcNode);
+    IsStatic := ToolProcIsClassMethod(Tool, ProcNode);
     IsDeprecated := Tool.ProcNodeHasSpecifier(ProcNode, psDeprecated);
 
     if EnclosingType <> nil then
@@ -1407,9 +1302,9 @@ var
               NamePos := Node.StartPos;
 
             RefMods := 0;
-            if PropertyIsReadOnly(Node) then
+            if ToolPropertyIsReadOnly(Tool, Node) then
               RefMods := RefMods or SEM_MOD_READONLY;
-            if NodeHasDeprecatedHint(Node) then
+            if ToolNodeHasDeprecatedHint(Tool, Node) then
               RefMods := RefMods or SEM_MOD_DEPRECATED;
             DeclMods := RefMods or SEM_MOD_DECLARATION;
 
@@ -1436,7 +1331,7 @@ var
               NamePos := Node.StartPos;
 
             RefMods := 0;
-            if NodeHasDeprecatedHint(Node) then
+            if ToolNodeHasDeprecatedHint(Tool, Node) then
               RefMods := RefMods or SEM_MOD_DEPRECATED;
             if InClassVar then
               RefMods := RefMods or SEM_MOD_STATIC;
@@ -1465,7 +1360,7 @@ var
             SymNameLower := LowerCase(SymName);
             TypeLower := ExtractSimpleTypeNameLower(Tool.ExtractDefinitionNodeType(Node));
             RefMods := SEM_MOD_READONLY;
-            if NodeHasDeprecatedHint(Node) then
+            if ToolNodeHasDeprecatedHint(Tool, Node) then
               RefMods := RefMods or SEM_MOD_DEPRECATED;
             if InClassVar or (EnclosingType <> nil) then
               RefMods := RefMods or SEM_MOD_STATIC;

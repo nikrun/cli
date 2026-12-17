@@ -12,6 +12,16 @@ uses
   for it. }
 function ToolPropertyType(Tool: TPascalReaderTool; PropNode: TCodeTreeNode): string;
 
+{ True when the property PropNode has a read specifier and no write specifier. }
+function ToolPropertyIsReadOnly(Tool: TPascalReaderTool; PropNode: TCodeTreeNode): Boolean;
+{ True when Node (a type, property, variable or routine) carries the hint 'deprecated'. }
+function ToolNodeHasDeprecatedHint(Tool: TPascalReaderTool; Node: TCodeTreeNode): Boolean;
+{ True for a class method ('class procedure', 'class function'). }
+function ToolProcIsClassMethod(Tool: TPascalReaderTool; ProcNode: TCodeTreeNode): Boolean;
+{ The lowercase name of the first ancestor in the heritage list of the class or record StructNode,
+  '' without one. }
+function ToolFindClassHeritageNameLower(Tool: TPascalReaderTool; StructNode: TCodeTreeNode): string;
+
 implementation
 
 uses
@@ -31,6 +41,116 @@ begin
   if Tool.CurPos.Flag <> cafColon then
     Exit;
   Result := Tool.ExtractPropType(PropNode, False, False);
+end;
+
+function ToolPropertyIsReadOnly(Tool: TPascalReaderTool; PropNode: TCodeTreeNode): Boolean;
+var
+  HasRead, HasWrite: Boolean;
+begin
+  HasRead := False;
+  HasWrite := False;
+  if (Tool = nil) or (PropNode = nil) or (not Tool.MoveCursorToPropName(PropNode)) then
+    Exit(False);
+  // The specifiers follow the name and the index parameters, which may be called Read or Write themselves
+  Tool.ReadNextAtom;
+  if Tool.CurPos.Flag = cafEdgedBracketOpen then
+  begin
+    Tool.ReadTilBracketClose(True);
+    Tool.ReadNextAtom;
+  end;
+  while (Tool.CurPos.StartPos > 0) and (Tool.CurPos.StartPos < PropNode.EndPos) do
+  begin
+    if Tool.UpAtomIs('READ') then
+      HasRead := True
+    else if Tool.UpAtomIs('WRITE') then
+      HasWrite := True;
+    Tool.ReadNextAtom;
+  end;
+  Result := HasRead and (not HasWrite);
+end;
+
+function ToolNodeHasDeprecatedHint(Tool: TPascalReaderTool; Node: TCodeTreeNode): Boolean;
+var
+  Child, HintNode: TCodeTreeNode;
+begin
+  Result := False;
+  if (Tool = nil) or (Node = nil) then
+    Exit;
+  if phmDeprecated in Tool.GetHintModifiers(Node) then
+    Exit(True);
+
+  Child := Node.FirstChild;
+  while Child <> nil do
+  begin
+    if Child.Desc = ctnHintModifier then
+    begin
+      Tool.MoveCursorToNodeStart(Child);
+      Tool.ReadNextAtom;
+      if Tool.UpAtomIs('DEPRECATED') then
+        Exit(True);
+    end
+    else if (Child.LastChild <> nil) and (Child.LastChild.Desc = ctnHintModifier) then
+    begin
+      HintNode := Child.LastChild;
+      while (HintNode <> nil) and (HintNode.Desc = ctnHintModifier) do
+      begin
+        Tool.MoveCursorToNodeStart(HintNode);
+        Tool.ReadNextAtom;
+        if Tool.UpAtomIs('DEPRECATED') then
+          Exit(True);
+        HintNode := HintNode.PriorBrother;
+      end;
+    end;
+    Child := Child.NextBrother;
+  end;
+
+  if (Node.LastChild <> nil) and (Node.LastChild.EndPos > 0) and (Node.LastChild.EndPos < Node.EndPos) then
+  begin
+    Tool.MoveCursorToCleanPos(Node.LastChild.EndPos);
+    Tool.ReadNextAtom;
+    while (Tool.CurPos.StartPos > 0) and (Tool.CurPos.StartPos < Node.EndPos) do
+    begin
+      if Tool.UpAtomIs('DEPRECATED') then
+        Exit(True);
+      Tool.ReadNextAtom;
+    end;
+  end;
+end;
+
+function ToolProcIsClassMethod(Tool: TPascalReaderTool; ProcNode: TCodeTreeNode): Boolean;
+begin
+  Result := False;
+  if (Tool = nil) or (ProcNode = nil) or (ProcNode.Desc <> ctnProcedure) then
+    Exit;
+  Tool.MoveCursorToNodeStart(ProcNode);
+  Tool.ReadNextAtom;
+  if Tool.UpAtomIs('CLASS') then
+    Exit(True);
+  Result := Tool.NodeIsClassMethod(ProcNode);
+end;
+
+function ToolFindClassHeritageNameLower(Tool: TPascalReaderTool; StructNode: TCodeTreeNode): string;
+var
+  Child: TCodeTreeNode;
+begin
+  Result := '';
+  if (Tool = nil) or (StructNode = nil) then
+    Exit;
+  Child := StructNode.FirstChild;
+  while Child <> nil do
+  begin
+    if Child.Desc = ctnClassInheritance then
+    begin
+      Tool.MoveCursorToNodeStart(Child);
+      Tool.ReadNextAtom;
+      if Tool.AtomIsChar('(') then
+        Tool.ReadNextAtom;
+      if Tool.AtomIsIdentifier then
+        Result := LowerCase(Tool.GetAtom);
+      Exit;
+    end;
+    Child := Child.NextBrother;
+  end;
 end;
 
 end.

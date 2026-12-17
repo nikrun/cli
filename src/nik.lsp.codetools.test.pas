@@ -9,6 +9,7 @@ type
   TCodeToolsHelperTests = class(TTestCase)
   published
     procedure TestPropertyTypes;
+    procedure TestPropertyReadOnly;
   end;
 
 implementation
@@ -51,6 +52,44 @@ begin
   end;
   AssertEquals('Plain=Integer Items=string AutoSize= Visible= Tag= ', Found);
   AssertEquals('no tool', '', ToolPropertyType(nil, nil));
+end;
+
+procedure TCodeToolsHelperTests.TestPropertyReadOnly;
+var
+  Buf: TCodeBuffer;
+  Tool: TCodeTool;
+  Node: TCodeTreeNode;
+  Found: string;
+begin
+  Buf := CodeToolBoss.CreateFile('propreadonly.pas');
+  Buf.Source :=
+    'unit propreadonly;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TSample = class(TObject)' + LineEnding +
+    '  public' + LineEnding +
+    '    property Plain: Integer read FPlain;' + LineEnding +
+    '    property Both: Integer read FBoth write FBoth;' + LineEnding +
+    '    property Write: Boolean read FWrite;' + LineEnding +
+    '    property Read: Boolean write FRead;' + LineEnding +
+    '    property Items[Write: Integer]: string read GetItem;' + LineEnding +
+    '  end;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding;
+  AssertTrue('parsed', CodeToolBoss.Explore(Buf, Tool, False, False));
+  Found := '';
+  Node := Tool.Tree.Root;
+  while Node <> nil do
+  begin
+    if Node.Desc = ctnProperty then
+      Found := Found + Tool.ExtractPropName(Node, False) + '=' +
+        BoolToStr(ToolPropertyIsReadOnly(Tool, Node), True) + ' ';
+    Node := Node.Next;
+  end;
+  AssertEquals('the name and the index parameters of a property are no specifiers',
+    'Plain=True Both=False Write=True Read=False Items=True ', Found);
+  AssertFalse('no tool', ToolPropertyIsReadOnly(nil, nil));
 end;
 
 initialization
