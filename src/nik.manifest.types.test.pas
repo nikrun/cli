@@ -3,7 +3,7 @@ unit nik.manifest.types.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.manifest.types;
+  SysUtils, fpcunit, testregistry, nik.types, nik.manifest.types;
 
 type
   TWindowsVersionTests = class(TTestCase)
@@ -17,7 +17,16 @@ type
     procedure TestDeriveRejectsTextWithoutVersionPrefix;
   end;
 
+  TResolvedManifestPathTests = class(TTestCase)
+  published
+    procedure TestAbsolutePathsAgainstProjectDir;
+    procedure TestWithoutEntry;
+  end;
+
 implementation
+
+uses
+  nik.paths;
 
 procedure AssertVersion(const AMsg: string; const AActual: TWindowsVersion; A, B, C, D: Word);
 begin
@@ -114,6 +123,47 @@ begin
   AssertVersion('reset', V, 0, 0, 0, 0);
 end;
 
+function ProjectAt(const ProjectDir: string): TResolvedManifest;
+begin
+  Result := Default(TResolvedManifest);
+  Result.ProjectDir := ProjectDir;
+  Result.Entry := 'src/app.lpr';
+  Result.UnitPaths := ['lib', 'src', 'lib/../lib'];
+  Result.IncludePaths := ['inc'];
+end;
+
+procedure TResolvedManifestPathTests.TestAbsolutePathsAgainstProjectDir;
+var
+  Dir: string;
+  Manifest: TResolvedManifest;
+  Dirs: TStringArray;
+begin
+  Dir := ExpandFileName(JoinPath(GetTempDir, 'nik-abs-dirs'));
+  Manifest := ProjectAt(Dir);
+  AssertEquals('entry', JoinPath(JoinPath(Dir, 'src'), 'app.lpr'), Manifest.AbsEntryPath);
+  Dirs := Manifest.AbsUnitDirs;
+  AssertEquals('the directory of the entry first, then unitPaths without duplicates', 2, Length(Dirs));
+  AssertEquals(JoinPath(Dir, 'src'), Dirs[0]);
+  AssertEquals(JoinPath(Dir, 'lib'), Dirs[1]);
+  Dirs := Manifest.AbsIncludeDirs;
+  AssertEquals(1, Length(Dirs));
+  AssertEquals(JoinPath(Dir, 'inc'), Dirs[0]);
+end;
+
+procedure TResolvedManifestPathTests.TestWithoutEntry;
+var
+  Manifest: TResolvedManifest;
+  Dirs: TStringArray;
+begin
+  Manifest := ProjectAt(ExpandFileName(JoinPath(GetTempDir, 'nik-abs-dirs')));
+  Manifest.Entry := ' ';
+  AssertEquals('no entry, no path', '', Manifest.AbsEntryPath);
+  Dirs := Manifest.AbsUnitDirs;
+  AssertEquals('only unitPaths, not the project directory', 2, Length(Dirs));
+  AssertEquals(JoinPath(Manifest.ProjectDir, 'lib'), Dirs[0]);
+end;
+
 initialization
   RegisterTest(TWindowsVersionTests);
+  RegisterTest(TResolvedManifestPathTests);
 end.

@@ -359,19 +359,11 @@ begin
         [Manifest.ManifestPath, Result.EntryPath]);
   end;
 
-  EffUnitPaths := nil;
-  EffIncludePaths := nil;
+  // The entry file's directory comes first, so sibling units next to the entry are found naturally
+  EffUnitPaths := Manifest.AbsUnitDirs;
+  EffIncludePaths := Manifest.AbsIncludeDirs;
   EffLibPaths := nil;
   EffObjPaths := nil;
-
-  // Always include entry file's directory so sibling units next to entry are found naturally
-  if Result.EntryPath <> '' then
-    AppendUniqueDir(EffUnitPaths, ExtractFileDir(Result.EntryPath));
-
-  for I := 0 to High(Manifest.UnitPaths) do
-    AppendUniqueDir(EffUnitPaths, ResolveRelativePath(Manifest.ProjectDir, Manifest.UnitPaths[I]));
-  for I := 0 to High(Manifest.IncludePaths) do
-    AppendUniqueDir(EffIncludePaths, ResolveRelativePath(Manifest.ProjectDir, Manifest.IncludePaths[I]));
   for I := 0 to High(Manifest.LibraryPaths) do
     AppendUniqueDir(EffLibPaths, ResolveRelativePath(Manifest.ProjectDir, Manifest.LibraryPaths[I]));
   for I := 0 to High(Manifest.ObjectPaths) do

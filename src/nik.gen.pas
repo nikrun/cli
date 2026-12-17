@@ -417,14 +417,11 @@ var
   Dirs: TStringArray;
 begin
   Result := False;
-  EntryPath := ResolveRelativePath(AManifest.ProjectDir, AManifest.Entry);
-  if SourceUsesNikManifest(EntryPath) then
+  EntryPath := AManifest.AbsEntryPath;
+  if (EntryPath <> '') and SourceUsesNikManifest(EntryPath) then
     Exit(True);
 
-  Dirs := nil;
-  AppendString(Dirs, ExtractFileDir(EntryPath));
-  for I := 0 to High(AManifest.UnitPaths) do
-    AppendString(Dirs, ResolveRelativePath(AManifest.ProjectDir, AManifest.UnitPaths[I]));
+  Dirs := AManifest.AbsUnitDirs;
 
   for I := 0 to High(Dirs) do
   begin

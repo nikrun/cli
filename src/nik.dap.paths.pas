@@ -114,10 +114,10 @@ end;
 procedure TNikDapPathResolver.ConfigureFromContext(const ManifestOverride, ProfileName,
   ExePath, WorkDir: string);
 var
-  ExeDir, EffectiveWorkDir, ManifestPath, EffProfile, EntryDir: string;
+  ExeDir, EffectiveWorkDir, ManifestPath, EffProfile: string;
   Parsed: TParsedManifest;
   Resolved: TResolvedManifest;
-  Dirs: TStringArray;
+  Dirs, ProjectDirs: TStringArray;
   I: Integer;
 begin
   ClearIndex;
@@ -174,15 +174,12 @@ begin
         FBaseDir := FProjectDir;
 
       AppendUniqueDir(Dirs, FProjectDir);
-      if Trim(Resolved.Entry) <> '' then
-      begin
-        EntryDir := ExtractFileDir(ResolveRelativePath(Resolved.ProjectDir, Resolved.Entry));
-        AppendUniqueDir(Dirs, EntryDir);
-      end;
-      for I := 0 to High(Resolved.UnitPaths) do
-        AppendUniqueDir(Dirs, ResolveRelativePath(Resolved.ProjectDir, Resolved.UnitPaths[I]));
-      for I := 0 to High(Resolved.IncludePaths) do
-        AppendUniqueDir(Dirs, ResolveRelativePath(Resolved.ProjectDir, Resolved.IncludePaths[I]));
+      ProjectDirs := Resolved.AbsUnitDirs;
+      for I := 0 to High(ProjectDirs) do
+        AppendUniqueDir(Dirs, ProjectDirs[I]);
+      ProjectDirs := Resolved.AbsIncludeDirs;
+      for I := 0 to High(ProjectDirs) do
+        AppendUniqueDir(Dirs, ProjectDirs[I]);
 
       if Trim(Resolved.Output) <> '' then
       begin

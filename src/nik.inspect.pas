@@ -172,7 +172,6 @@ var
   Parsed: TParsedManifest;
   Resolved: TResolvedManifest;
   HostPlat: TPlatform;
-  I: Integer;
 begin
   Parsed := LoadManifestFile(ManifestPath);
   HostPlat := GetHostPlatform;
@@ -193,16 +192,9 @@ begin
 
   Context.CompileSpec.Defines := Copy(Resolved.Defines);
   Context.CompileSpec.Undefines := Copy(Resolved.Undefines);
-  SetLength(Context.CompileSpec.UnitPaths, Length(Resolved.UnitPaths));
-  for I := 0 to High(Resolved.UnitPaths) do
-    Context.CompileSpec.UnitPaths[I] := ResolveRelativePath(Parsed.ProjectDir, Resolved.UnitPaths[I]);
-  SetLength(Context.CompileSpec.IncludePaths, Length(Resolved.IncludePaths));
-  for I := 0 to High(Resolved.IncludePaths) do
-    Context.CompileSpec.IncludePaths[I] := ResolveRelativePath(Parsed.ProjectDir, Resolved.IncludePaths[I]);
-  if Trim(Resolved.Entry) <> '' then
-    Context.CompileSpec.EntryPath := ResolveRelativePath(Parsed.ProjectDir, Resolved.Entry)
-  else
-    Context.CompileSpec.EntryPath := '';
+  Context.CompileSpec.UnitPaths := Resolved.AbsUnitDirs;
+  Context.CompileSpec.IncludePaths := Resolved.AbsIncludeDirs;
+  Context.CompileSpec.EntryPath := Resolved.AbsEntryPath;
   Result := True;
 end;
 
@@ -879,7 +871,7 @@ var
   Resolved: TResolvedManifest;
   ForTest: Boolean;
   PkgOpts: TPackageResolveOptions;
-  TestRoots: TStringArray;
+  TestRoots, ProjectDirs: TStringArray;
   StandaloneSdk: TInstalledCompiler;
   I: Integer;
 begin
@@ -946,10 +938,9 @@ begin
         TPlatform.FromParts(Env.TargetCpuArch, Env.TargetOs), ForTest, False);
     end;
 
-    for I := 0 to High(Resolved.UnitPaths) do
-      AppendUniqueDir(Env.ProjectUnitDirs, ResolveRelativePath(Parsed.ProjectDir, Resolved.UnitPaths[I]));
-    if Trim(Resolved.Entry) <> '' then
-      AppendUniqueDir(Env.ProjectUnitDirs, ExtractFileDir(ResolveRelativePath(Parsed.ProjectDir, Resolved.Entry)));
+    ProjectDirs := Resolved.AbsUnitDirs;
+    for I := 0 to High(ProjectDirs) do
+      AppendUniqueDir(Env.ProjectUnitDirs, ProjectDirs[I]);
     if ForTest then
     begin
       TestRoots := TestDiscoveryRoots(Parsed.ProjectDir, Resolved.Entry, Resolved.UnitPaths);

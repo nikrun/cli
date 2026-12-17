@@ -339,6 +339,14 @@ type
     Windows: TResolvedWindows;
 
     Dependencies: TDependencySpecArray;
+
+    { Entry as an absolute path; '' when the manifest has no entry. }
+    function AbsEntryPath: string;
+    { The unit directories of the project as the compiler searches them: the directory of Entry first, then
+      UnitPaths, absolute (relative ones against ProjectDir) and without duplicates. }
+    function AbsUnitDirs: TStringArray;
+    { IncludePaths, absolute and without duplicates. }
+    function AbsIncludeDirs: TStringArray;
   end;
 
 procedure RaiseManifestError(const APath: string; ALine: Integer; const AMsg: string);
@@ -360,6 +368,35 @@ implementation
 
 uses
   nik.paths;
+
+{ TResolvedManifest }
+
+function TResolvedManifest.AbsEntryPath: string;
+begin
+  if Trim(Entry) = '' then
+    Exit('');
+  Result := ResolveRelativePath(ProjectDir, Entry);
+end;
+
+function TResolvedManifest.AbsUnitDirs: TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if Trim(Entry) <> '' then
+    AppendUniqueDir(Result, ExtractFileDir(AbsEntryPath));
+  for I := 0 to High(UnitPaths) do
+    AppendUniqueDir(Result, ResolveRelativePath(ProjectDir, UnitPaths[I]));
+end;
+
+function TResolvedManifest.AbsIncludeDirs: TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to High(IncludePaths) do
+    AppendUniqueDir(Result, ResolveRelativePath(ProjectDir, IncludePaths[I]));
+end;
 
 function TryParseWindowsVersion(const AText: string; out AVersion: TWindowsVersion): Boolean;
 var
