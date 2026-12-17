@@ -23,6 +23,7 @@ type
     procedure TestReloadWithoutSdkDropsOldCompilerTemplates;
     procedure TestLongDocumentUrisStayApart;
     procedure TestAPropertyWithoutTypeIsIndexed;
+    procedure TestSilencesCodeToolsConsoleVerbosity;
   end;
 
   TLspTypeHoverTests = class(TTestCase)
@@ -187,7 +188,7 @@ type
 implementation
 
 uses
-  CodeToolManager, DefineTemplates,
+  CodeToolManager, DefineTemplates, FileProcs,
   nik.sdk, nik.sdk.component, nik.sdk.component.docs,
   nik.paths, nik.fs, nik.lsp.check, nik.testkit,
   nik.protocol.rpc.uri;
@@ -370,6 +371,19 @@ begin
     AssertEquals('c', Index.FindFileByUri(Dir + '/c.pas').ModuleNameLower);
     Index.CloseOpenDocument(UriB, PathB);
     AssertEquals('c', Index.FindFileByUri(Dir + '/c.pas').ModuleNameLower);
+  finally
+    Index.Free;
+  end;
+end;
+
+procedure TLspIndexTests.TestSilencesCodeToolsConsoleVerbosity;
+var
+  Index: TNikSymbolIndex;
+begin
+  CTConsoleVerbosity := 0;
+  Index := TNikSymbolIndex.Create;
+  try
+    AssertEquals('CodeTools console verbosity is silenced below -1', -2, CTConsoleVerbosity);
   finally
     Index.Free;
   end;

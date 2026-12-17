@@ -211,7 +211,7 @@ function ValidatePascalNewIdentifier(const NewName: string; out Reason: string):
 implementation
 
 uses
-  LazLoggerBase,
+  LazLoggerBase, FileProcs,
   CodeToolManager, CodeToolsConfig, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, FindDeclarationTool, IdentCompletionTool,
   DefineTemplates, BasicCodeTools, LinkScanner, SourceChanger, ExprEval, SourceLog,
@@ -233,6 +233,9 @@ begin
     SetDebugLogger(TLazLoggerNoOutput.Create);
     GLoggerSilenced := True;
   end;
+  // Keep RunTool and DefineTemplates quiet too: formatting discarded DbgOut([...]) hints triggers a
+  // Free Pascal 3.2.2 aarch64 open-array-by-value heap leak in FileProcs.DbgOut -> FileProcs.DbgS.
+  CTConsoleVerbosity := -2;
 end;
 
 { Removes the root templates CodeToolBoss.Init adds (compiler, compiler sources, Lazarus sources, LCL project),
