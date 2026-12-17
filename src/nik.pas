@@ -15,6 +15,7 @@ uses
   nik.cmd,
   nik.cmd.init,
   nik.cmd.sdk,
+  nik.cmd.self,
   nik.cmd.pkg,
   nik.cmd.build,
   nik.cmd.run,
@@ -157,6 +158,7 @@ begin
   Result.AddCommand(TInspectCommand.Create);
   Result.AddCommand(TPkgCommand.Create);
   Result.AddCommand(TSdkCommand.Create);
+  Result.AddCommand(TSelfCommand.Create);
   Result.AddCommand(TLspCommand.Create);
   Result.AddCommand(TDapCommand.Create);
   Result.AddCommand(TMcpCommand.Create);

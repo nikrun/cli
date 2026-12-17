@@ -1,0 +1,449 @@
+unit nik.self.test;
+
+interface
+
+uses
+  SysUtils, fpcunit, testregistry, nik.self;
+
+type
+  TSelfLifecycleTests = class(TTestCase)
+  private
+    FRoot: string;
+    FHome: string;
+    FUserHome: string;
+    {$IFDEF WINDOWS}
+    FTestRegRoot: string;
+    {$ENDIF}
+    function BuildTestPlatformConfig: TSelfPlatformConfig;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestExtractCleanVersionAndChannelDetection;
+    procedure TestIsSelfUpdateNeededPrecedence;
+    procedure TestResolveReleaseTagAndAssetFromManifests;
+    procedure TestWindowsPathListHelpers;
+    procedure TestUnixProfileBlockHelpers;
+    procedure TestInstallAndUninstallLifecycle;
+    procedure TestUninstallProtectsOtherNikrunHomeRegistration;
+    procedure TestUninstallPurgePromptAndFlags;
+    procedure TestUpdateCheckOnlyViaFakeHttp;
+  end;
+
+implementation
+
+uses
+  nik.types, nik.paths, nik.fs, nik.host, nik.platform, nik.http, nik.testkit
+  {$IFDEF WINDOWS}
+  , Windows
+  {$ENDIF};
+
+var
+  GPromptAnswer: Boolean = False;
+  GPromptCalled: Boolean = False;
+
+function FakePurgePrompt(const NikrunHome: string; const RemainingItems: TStringArray): Boolean;
+begin
+  if (NikrunHome = '') or (Length(RemainingItems) < 0) then
+    Exit(False);
+  GPromptCalled := True;
+  Result := GPromptAnswer;
+end;
+
+procedure TSelfLifecycleTests.SetUp;
+{$IFDEF WINDOWS}
+var
+  Guid: TGUID;
+  GuidStr: string;
+{$ENDIF}
+begin
+  FRoot := UniqueTempDir('nik-self-test');
+  FUserHome := JoinPath(FRoot, 'user');
+  FHome := JoinPath(FUserHome, '.nikrun');
+  EnsureDirExists(FUserHome);
+  SetNikrunHomeOverride(FHome);
+  GPromptCalled := False;
+  GPromptAnswer := False;
+  {$IFDEF WINDOWS}
+  CreateGUID(Guid);
+  GuidStr := LowerCase(GUIDToString(Guid));
+  GuidStr := Copy(GuidStr, 2, Length(GuidStr) - 2);
+  FTestRegRoot := 'Software\NikrunSelfUnitTests\' + GuidStr;
+  {$ENDIF}
+end;
+
+procedure TSelfLifecycleTests.TearDown;
+{$IFDEF WINDOWS}
+var
+  EnvKey, UninstKey, RootKey, ParentKey: UnicodeString;
+{$ENDIF}
+begin
+  SetNikrunHomeOverride('');
+  {$IFDEF WINDOWS}
+  if FTestRegRoot <> '' then
+  begin
+    EnvKey := UnicodeString(FTestRegRoot + '\Environment');
+    UninstKey := UnicodeString(FTestRegRoot + '\Uninstall');
+    RootKey := UnicodeString(FTestRegRoot);
+    ParentKey := 'Software\NikrunSelfUnitTests';
+    RegDeleteKeyW(HKEY_CURRENT_USER, PWideChar(EnvKey));
+    RegDeleteKeyW(HKEY_CURRENT_USER, PWideChar(UninstKey));
+    RegDeleteKeyW(HKEY_CURRENT_USER, PWideChar(RootKey));
+    RegDeleteKeyW(HKEY_CURRENT_USER, PWideChar(ParentKey));
+  end;
+  {$ENDIF}
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+function TSelfLifecycleTests.BuildTestPlatformConfig: TSelfPlatformConfig;
+begin
+  Result := Default(TSelfPlatformConfig);
+  Result.UserHomeDir := FUserHome;
+  SetLength(Result.UnixProfileFiles, 3);
+  Result.UnixProfileFiles[0] := JoinPath(FUserHome, '.zshrc');
+  Result.UnixProfileFiles[1] := JoinPath(FUserHome, '.bashrc');
+  Result.UnixProfileFiles[2] := JoinPath(FUserHome, '.profile');
+  Result.UnixFallbackProfile := JoinPath(FUserHome, '.profile');
+  {$IFDEF WINDOWS}
+  Result.WindowsEnvironmentKey := FTestRegRoot + '\Environment';
+  Result.WindowsUninstallKey := FTestRegRoot + '\Uninstall';
+  {$ENDIF}
+  Result.BroadcastWindowsEnvChange := False;
+  Result.SpawnDeferredCleanup := False;
+end;
+
+procedure TSelfLifecycleTests.TestExtractCleanVersionAndChannelDetection;
+var
+  RaisedInvalid: Boolean;
+begin
+  AssertEquals('0.12.0', ExtractCleanVersion('v0.12.0-build.42-channel.stable'));
+  AssertEquals('0.12.0', ExtractCleanVersion('0.12.0'));
+  AssertEquals('1.2.3', ExtractCleanVersion('V1.2.3-insider.9'));
+  AssertEquals('stable', DetectChannelFromVersion('v0.12.0-build.42-channel.stable'));
+  AssertEquals('insider', DetectChannelFromVersion('v0.12.0-build.99-channel.insider'));
+  AssertEquals('stable', DetectChannelFromVersion('0.12.0'));
+  AssertEquals('insider', NormalizeSelfChannel('', 'v0.12.0-build.99-channel.insider'));
+  AssertEquals('stable', NormalizeSelfChannel('STABLE', 'v0.12.0-build.99-channel.insider'));
+
+  RaisedInvalid := False;
+  try
+    NormalizeSelfChannel('nightly', '0.12.0');
+  except
+    on E: ENikError do
+    begin
+      RaisedInvalid := True;
+      AssertEquals(2, E.ExitCode);
+    end;
+  end;
+  AssertTrue(RaisedInvalid);
+end;
+
+procedure TSelfLifecycleTests.TestIsSelfUpdateNeededPrecedence;
+begin
+  AssertFalse(IsSelfUpdateNeeded('v0.12.0-build.42-channel.stable', 'v0.12.0-build.42-channel.stable', False));
+  AssertTrue(IsSelfUpdateNeeded('v0.12.0-build.42-channel.stable', 'v0.12.0-build.43-channel.stable', False));
+  AssertFalse(IsSelfUpdateNeeded('v0.12.0-build.43-channel.stable', 'v0.12.0-build.42-channel.stable', False));
+  AssertTrue(IsSelfUpdateNeeded('v0.12.0-build.43-channel.stable', 'v0.13.0-build.1-channel.stable', False));
+  AssertFalse(IsSelfUpdateNeeded('v0.13.0-build.1-channel.stable', 'v0.12.0-build.99-channel.stable', False));
+  // Local dev build without -build.<N> upgrades to official numbered build
+  AssertTrue(IsSelfUpdateNeeded('0.12.0', 'v0.12.0-build.42-channel.stable', False));
+  // Channel switch on same base version triggers update
+  AssertTrue(IsSelfUpdateNeeded('v0.12.0-build.42-channel.stable', 'v0.12.0-build.40-channel.insider', False));
+  // Explicit --version allows intentional downgrade/pinning unless already identical
+  AssertTrue(IsSelfUpdateNeeded('v0.13.0-build.50-channel.stable', 'v0.12.0-build.42-channel.stable', True));
+  AssertFalse(IsSelfUpdateNeeded('v0.12.0-build.42-channel.stable', '0.12.0-build.42-channel.stable', True));
+end;
+
+procedure TSelfLifecycleTests.TestResolveReleaseTagAndAssetFromManifests;
+const
+  SampleIndex =
+    '{' +
+    '  "schemaVersion": 1,' +
+    '  "channels": {' +
+    '    "stable": "v0.12.0-build.42-channel.stable",' +
+    '    "insider": "v0.13.0-build.55-channel.insider"' +
+    '  },' +
+    '  "releases": [' +
+    '    {"tag": "v0.13.0-build.55-channel.insider", "version": "0.13.0", "channel": "insider"},' +
+    '    {"tag": "v0.12.0-build.42-channel.stable", "version": "0.12.0", "channel": "stable"},' +
+    '    {"tag": "v0.11.0-build.30-channel.stable", "version": "0.11.0", "channel": "stable"}' +
+    '  ]' +
+    '}';
+  SampleSha = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  SampleManifest =
+    '{' +
+    '  "nikrun-cli": {' +
+    '    "downloads": {' +
+    '      "x86_64-win64": {' +
+    '        "url": "nikrun-cli-v0.12.0-build.42-channel.stable-x86_64-win64.zip",' +
+    '        "size": 123456,' +
+    '        "sha256": "' + SampleSha + '"' +
+    '      }' +
+    '    }' +
+    '  }' +
+    '}';
+var
+  Asset: TSelfReleaseAsset;
+begin
+  AssertEquals('v0.12.0-build.42-channel.stable', ResolveSelfReleaseTag(SampleIndex, 'stable', ''));
+  AssertEquals('v0.13.0-build.55-channel.insider', ResolveSelfReleaseTag(SampleIndex, 'insider', ''));
+  AssertEquals('v0.11.0-build.30-channel.stable', ResolveSelfReleaseTag(SampleIndex, 'stable', '0.11.0'));
+  AssertEquals('v0.13.0-build.55-channel.insider', ResolveSelfReleaseTag(SampleIndex, 'stable', 'v0.13.0'));
+
+  Asset := ResolveSelfReleaseAsset(
+    SampleManifest,
+    'https://github.com/nikrun/cli/releases/download',
+    'v0.12.0-build.42-channel.stable',
+    'x86_64-win64');
+  AssertEquals(
+    'https://github.com/nikrun/cli/releases/download/v0.12.0-build.42-channel.stable/' +
+    'nikrun-cli-v0.12.0-build.42-channel.stable-x86_64-win64.zip',
+    Asset.Url);
+  AssertEquals(SampleSha, Asset.Sha256);
+  AssertEquals(123456, Asset.SizeBytes);
+end;
+
+procedure TSelfLifecycleTests.TestWindowsPathListHelpers;
+var
+  Updated, Again: string;
+begin
+  AssertTrue(AddEntryToWindowsPathList('C:\Tools;C:\Bin\', 'C:\Users\dev\.nikrun\bin\', Updated));
+  AssertEquals('C:\Tools;C:\Bin\;C:\Users\dev\.nikrun\bin', Updated);
+  AssertFalse(AddEntryToWindowsPathList(Updated, 'c:/users/dev/.nikrun/bin', Again));
+
+  AssertTrue(RemoveEntryFromWindowsPathList(Updated, 'C:\Users\dev\.nikrun\bin\', Again));
+  AssertEquals('C:\Tools;C:\Bin\', Again);
+  AssertFalse(RemoveEntryFromWindowsPathList(Again, 'C:\Users\dev\.nikrun\bin', Updated));
+end;
+
+procedure TSelfLifecycleTests.TestUnixProfileBlockHelpers;
+var
+  Initial, WithBlock, SecondPass, Cleaned: string;
+begin
+  Initial := '# existing config'#10'export EDITOR=vim'#10;
+  AssertTrue(UpsertUnixProfilePathBlock(Initial, '$HOME/.nikrun/bin', WithBlock));
+  AssertTrue(Pos(SelfProfileMarkerStart, WithBlock) > 0);
+  AssertTrue(Pos('export PATH="$HOME/.nikrun/bin:$PATH"', WithBlock) > 0);
+  AssertFalse(UpsertUnixProfilePathBlock(WithBlock, '$HOME/.nikrun/bin', SecondPass));
+
+  // Unrelated sandbox path must not strip the user's primary $HOME/.nikrun/bin block
+  AssertFalse(RemoveUnixProfilePathBlock(WithBlock, Cleaned, '/tmp/sandbox/.nikrun/bin'));
+  AssertTrue(RemoveUnixProfilePathBlock(WithBlock, Cleaned, '$HOME/.nikrun/bin'));
+  AssertEquals(Initial, Cleaned);
+  AssertFalse(RemoveUnixProfilePathBlock(Cleaned, SecondPass));
+end;
+
+procedure TSelfLifecycleTests.TestInstallAndUninstallLifecycle;
+var
+  SrcDir, SrcExe, LegacyScript: string;
+  PlatformCfg: TSelfPlatformConfig;
+  InstOpts: TSelfInstallOptions;
+  InstRes, InstAgain: TSelfInstallResult;
+  UnOpts: TSelfUninstallOptions;
+  UnRes: TSelfUninstallResult;
+begin
+  PlatformCfg := BuildTestPlatformConfig;
+  SrcDir := JoinPath(FRoot, 'staging');
+  EnsureDirExists(SrcDir);
+  SrcExe := JoinPath(SrcDir, 'nik' + GetHostPlatform.ExecutableExt);
+  WriteFileTextUtf8(SrcExe, 'fake-nik-binary-payload');
+
+  // Pre-seed a legacy uninstall script to verify InstallSelf cleans it up
+  EnsureDirExists(FHome);
+  LegacyScript := JoinPath(FHome, 'uninstall.ps1');
+  WriteFileTextUtf8(LegacyScript, '# legacy');
+
+  InstOpts := DefaultSelfInstallOptions;
+  InstOpts.SourceExecutable := SrcExe;
+  InstOpts.VersionTag := 'v0.12.0-build.42-channel.stable';
+  InstOpts.StopRunningProcesses := False;
+
+  InstRes := InstallSelf(InstOpts, PlatformCfg);
+  AssertTrue(FileExists(InstRes.BinaryPath));
+  AssertEquals('fake-nik-binary-payload', ReadFileTextUtf8(InstRes.BinaryPath));
+  AssertEquals('0.12.0', InstRes.CleanVersion);
+  AssertEquals('stable', InstRes.Channel);
+  AssertFalse(FileExists(LegacyScript));
+  AssertTrue(InstRes.PathUpdated);
+  {$IFDEF WINDOWS}
+  AssertTrue(InstRes.RegistryUpdated);
+  {$ELSE}
+  AssertEquals(1, Length(InstRes.UpdatedProfiles));
+  AssertTrue(FileExists(PlatformCfg.UnixFallbackProfile));
+  {$ENDIF}
+
+  // Idempotent second install from the already-installed location
+  InstOpts.SourceExecutable := InstRes.BinaryPath;
+  InstAgain := InstallSelf(InstOpts, PlatformCfg);
+  AssertTrue(InstAgain.AlreadyInPlace);
+  AssertFalse(InstAgain.PathUpdated);
+
+  // Uninstall when no SDKs/caches remain removes NikrunHome completely
+  UnOpts := DefaultSelfUninstallOptions;
+  UnOpts.CurrentExecutable := SrcExe;
+  UnOpts.Quiet := True;
+  UnOpts.StopRunningProcesses := False;
+
+  UnRes := UninstallSelf(UnOpts, PlatformCfg);
+  AssertTrue(UnRes.BinaryRemoved);
+  AssertTrue(UnRes.PathUpdated);
+  {$IFDEF WINDOWS}
+  AssertTrue(UnRes.RegistryRemoved);
+  {$ENDIF}
+  AssertTrue(UnRes.Purged);
+  AssertFalse(DirectoryExists(FHome));
+end;
+
+procedure TSelfLifecycleTests.TestUninstallProtectsOtherNikrunHomeRegistration;
+var
+  PrimaryHome, SandboxHome, SrcExe: string;
+  PlatformCfg: TSelfPlatformConfig;
+  InstOpts: TSelfInstallOptions;
+  UnOpts: TSelfUninstallOptions;
+  UnRes: TSelfUninstallResult;
+begin
+  PlatformCfg := BuildTestPlatformConfig;
+  PrimaryHome := JoinPath(FUserHome, '.nikrun');
+  SandboxHome := JoinPath(FRoot, 'sandbox-nikrun');
+  SrcExe := JoinPath(FRoot, 'nik-src' + GetHostPlatform.ExecutableExt);
+  WriteFileTextUtf8(SrcExe, 'binary');
+
+  SetNikrunHomeOverride(PrimaryHome);
+  InstOpts := DefaultSelfInstallOptions;
+  InstOpts.SourceExecutable := SrcExe;
+  InstOpts.VersionTag := '0.12.0';
+  InstOpts.StopRunningProcesses := False;
+  InstallSelf(InstOpts, PlatformCfg);
+
+  // Populate SandboxHome binary manually without overwriting PrimaryHome's Installed Apps / shell profile registration,
+  // then verify uninstalling SandboxHome leaves PrimaryHome's registration intact.
+  SetNikrunHomeOverride(SandboxHome);
+  EnsureDirExists(GetNikrunBinDir);
+  CopyFileBinary(SrcExe, JoinPath(GetNikrunBinDir, 'nik' + GetHostPlatform.ExecutableExt));
+
+  UnOpts := DefaultSelfUninstallOptions;
+  UnOpts.CurrentExecutable := SrcExe;
+  UnOpts.Quiet := True;
+  UnOpts.StopRunningProcesses := False;
+  UnRes := UninstallSelf(UnOpts, PlatformCfg);
+  AssertTrue(UnRes.BinaryRemoved);
+  AssertFalse(UnRes.PathUpdated);
+  {$IFDEF WINDOWS}
+  AssertFalse(UnRes.RegistryRemoved);
+  {$ELSE}
+  AssertTrue(Pos('$HOME/.nikrun/bin', ReadFileTextUtf8(PlatformCfg.UnixFallbackProfile)) > 0);
+  {$ENDIF}
+  AssertTrue(FileExists(JoinPath(JoinPath(PrimaryHome, 'bin'), 'nik' + GetHostPlatform.ExecutableExt)));
+end;
+
+procedure TSelfLifecycleTests.TestUninstallPurgePromptAndFlags;
+var
+  SrcExe: string;
+  PlatformCfg: TSelfPlatformConfig;
+  InstOpts: TSelfInstallOptions;
+  UnOpts: TSelfUninstallOptions;
+  UnRes: TSelfUninstallResult;
+  RaisedConflict: Boolean;
+begin
+  PlatformCfg := BuildTestPlatformConfig;
+  SrcExe := JoinPath(FRoot, 'nik-src' + GetHostPlatform.ExecutableExt);
+  WriteFileTextUtf8(SrcExe, 'binary');
+
+  InstOpts := DefaultSelfInstallOptions;
+  InstOpts.SourceExecutable := SrcExe;
+  InstOpts.StopRunningProcesses := False;
+  InstallSelf(InstOpts, PlatformCfg);
+  WriteFakeSdk(FHome, '3.2.2');
+
+  // --purge + --keep-data conflict rejected with exit code 2
+  RaisedConflict := False;
+  UnOpts := DefaultSelfUninstallOptions;
+  UnOpts.Purge := True;
+  UnOpts.KeepData := True;
+  try
+    UninstallSelf(UnOpts, PlatformCfg);
+  except
+    on E: ENikError do
+    begin
+      RaisedConflict := True;
+      AssertEquals(2, E.ExitCode);
+    end;
+  end;
+  AssertTrue(RaisedConflict);
+
+  // Prompt declines -> keeps SDK data
+  GPromptAnswer := False;
+  UnOpts := DefaultSelfUninstallOptions;
+  UnOpts.CurrentExecutable := SrcExe;
+  UnOpts.StopRunningProcesses := False;
+  UnOpts.PurgePrompt := @FakePurgePrompt;
+  UnRes := UninstallSelf(UnOpts, PlatformCfg);
+  AssertTrue(GPromptCalled);
+  AssertTrue(UnRes.KeptData);
+  AssertFalse(UnRes.Purged);
+  AssertTrue(DirectoryExists(JoinPath(FHome, 'sdk')));
+
+  // Re-install binary and uninstall with --purge -> removes everything without prompting
+  GPromptCalled := False;
+  InstallSelf(InstOpts, PlatformCfg);
+  UnOpts := DefaultSelfUninstallOptions;
+  UnOpts.CurrentExecutable := SrcExe;
+  UnOpts.Purge := True;
+  UnOpts.StopRunningProcesses := False;
+  UnOpts.PurgePrompt := @FakePurgePrompt;
+  UnRes := UninstallSelf(UnOpts, PlatformCfg);
+  AssertFalse(GPromptCalled);
+  AssertTrue(UnRes.Purged);
+  AssertFalse(DirectoryExists(FHome));
+end;
+
+procedure TSelfLifecycleTests.TestUpdateCheckOnlyViaFakeHttp;
+const
+  BaseUrl = 'https://test.nikrun.invalid/releases';
+  IndexJson =
+    '{' +
+    '  "schemaVersion": 1,' +
+    '  "channels": {"stable": "v0.13.0-build.50-channel.stable"},' +
+    '  "releases": [{"tag": "v0.13.0-build.50-channel.stable", "version": "0.13.0", "channel": "stable"}]' +
+    '}';
+var
+  FakeHttp: TFakeHttpClient;
+  UpOpts: TSelfUpdateOptions;
+  UpRes: TSelfUpdateResult;
+  TargetExe: string;
+begin
+  TargetExe := JoinPath(GetNikrunBinDir, 'nik' + GetHostPlatform.ExecutableExt);
+  WriteFileTextUtf8(TargetExe, 'installed');
+
+  FakeHttp := TFakeHttpClient.Create;
+  SetHttpClient(FakeHttp);
+  try
+    FakeHttp.AddBody(BaseUrl + '/channels/index.json', IndexJson);
+
+    UpOpts := DefaultSelfUpdateOptions;
+    UpOpts.BaseUrl := BaseUrl;
+    UpOpts.Channel := 'stable';
+    UpOpts.CurrentVersionTag := 'v0.12.0-build.42-channel.stable';
+    UpOpts.CheckOnly := True;
+    UpOpts.Quiet := True;
+
+    UpRes := UpdateSelf(UpOpts);
+    AssertTrue(UpRes.CheckOnly);
+    AssertTrue(UpRes.UpdateAvailable);
+    AssertFalse(UpRes.Updated);
+    AssertEquals('v0.13.0-build.50-channel.stable', UpRes.TargetVersion);
+    AssertEquals('0.13.0', UpRes.TargetCleanVersion);
+
+    // Same version reports no update available
+    UpOpts.CurrentVersionTag := 'v0.13.0-build.50-channel.stable';
+    UpRes := UpdateSelf(UpOpts);
+    AssertFalse(UpRes.UpdateAvailable);
+  finally
+    SetHttpClient(nil);
+    FakeHttp.Free;
+  end;
+end;
+
+initialization
+  RegisterTest(TSelfLifecycleTests);
+end.

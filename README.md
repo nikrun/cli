@@ -99,6 +99,12 @@ nik sdk update                   # Update installed Compilers to the newest preb
 nik sdk info 3.3.1               # Inspect Compiler health and verified toolchain paths (--json supported)
 nik sdk uninstall 3.3.1          # Remove the installed Compiler that 3.3.1 resolves to
 
+# Manage the nik CLI installation itself (unified across WinGet, install.ps1/install.sh & manual archives)
+nik self install                 # Install this nik binary into ~/.nikrun/bin and register user PATH / Installed Apps
+nik self update --check          # Check whether a newer nik CLI release is available (--json supported)
+nik self update                  # Download, SHA-256 verify, and update nik in place (--channel insider supported)
+nik self uninstall               # Uninstall nik from ~/.nikrun/bin and clean up PATH (--purge removes SDKs & caches)
+
 # Scaffold and build Object Pascal projects
 nik init my-app                  # Scaffold a program project (applies ~/.nikrun/template.yaml if present)
 nik init my-lib --lib            # Scaffold a shared library (.dll / .so / .dylib)

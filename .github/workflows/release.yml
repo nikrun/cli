@@ -195,3 +195,59 @@ jobs:
           channel: ${{ env.CHANNEL }}
           increment: ${{ github.event.inputs.increment || 'none' }}
           github-token: ${{ secrets.NIKRUN_PAT || github.token }}
+
+  publish-winget:
+    name: Generate, Validate & Submit WinGet Manifests
+    needs:
+      - check-activity
+      - release
+    if: github.ref == 'refs/heads/main' && needs.check-activity.outputs.should_run == 'true' && needs.check-activity.outputs.channel == 'stable'
+    runs-on: windows-latest
+    env:
+      CLEAN_VERSION: ${{ needs.check-activity.outputs.clean_version }}
+      VERSION_TAG: ${{ needs.check-activity.outputs.version_tag }}
+      WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download Published Release manifest.json
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.NIKRUN_PAT || github.token }}
+        run: |
+          New-Item -ItemType Directory -Force -Path ./release-manifest | Out-Null
+          gh release download "$env:VERSION_TAG" --repo "${{ github.repository }}" --pattern "manifest.json" --dir ./release-manifest
+
+      - name: Generate and Validate WinGet Manifests
+        shell: pwsh
+        run: |
+          ./scripts/new-winget-manifest.ps1 `
+            -ManifestPath ./release-manifest/manifest.json `
+            -VersionTag "$env:VERSION_TAG" `
+            -PackageVersion "$env:CLEAN_VERSION" `
+            -Repository "${{ github.repository }}" `
+            -OutRoot ./winget `
+            -Validate
+
+      - name: Upload WinGet Manifests Artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget-manifests-${{ needs.check-activity.outputs.version_tag }}
+          path: ./winget/manifests/**
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Submit Pull Request to microsoft/winget-pkgs
+        if: env.WINGET_GITHUB_TOKEN != ''
+        shell: pwsh
+        env:
+          WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+        run: |
+          ./scripts/new-winget-manifest.ps1 `
+            -ManifestPath ./release-manifest/manifest.json `
+            -VersionTag "$env:VERSION_TAG" `
+            -PackageVersion "$env:CLEAN_VERSION" `
+            -Repository "${{ github.repository }}" `
+            -OutRoot ./winget `
+            -Submit
