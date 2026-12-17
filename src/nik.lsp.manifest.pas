@@ -1517,7 +1517,7 @@ begin
       Result.Range := Ctx.TokenRange;
       Result.Markdown :=
         '**`' + Ctx.TokenText + '`** — *custom build profile*' + #10#10 +
-        'Named profile overlay selectable via `nik build -p ' + Ctx.TokenText + '` or `Nikrun: Select Active Profile` in `nikrun.vscode`.';
+        'Named profile overlay selectable via `nik build -p ' + Ctx.TokenText + '` or `Nikrun: Select Active Profile` in `nikrun.nikrun`.';
       Exit;
     end;
     Exit;
