@@ -157,101 +157,139 @@ begin
   Result := JoinPath(GetNikrunHomeDir, 'trust.json');
 end;
 
-function LoadTrustStore: TJSONObject;
+type
+  { ~/.nikrun/trust.json: per repository URL the trees (integrity) people trusted to run, each with the
+    dependencies built with it. A file nik cannot read raises instead of being replaced on the next save. }
+  TTrustStore = class
+  private
+    FRoot: TJSONObject;
+    function Sources: TJSONObject;
+  public
+    constructor Load;
+    destructor Destroy; override;
+    { True when RepoUrl has at least one trusted tree. }
+    function KnowsRepo(const RepoUrl: string): Boolean;
+    { The entry of the trusted tree TreeIntegrity of RepoUrl, or nil. }
+    function Find(const RepoUrl, TreeIntegrity: string): TJSONObject;
+    procedure Add(const RepoUrl, TreeIntegrity, Commit: string);
+    procedure Save;
+  end;
+
+constructor TTrustStore.Load;
 var
   Data: TJSONData;
 begin
-  Result := nil;
+  inherited Create;
   if FileExists(GetTrustStoreFile) then
   begin
     try
       Data := GetJSON(ReadFileTextUtf8(GetTrustStoreFile));
-      if Data is TJSONObject then
-        Result := TJSONObject(Data)
-      else
-        Data.Free;
     except
-      Result := nil;
+      on E: Exception do
+        raise ENikError.CreateFmt('Cannot read %s (%s). Fix or delete the file.',
+          [GetTrustStoreFile, E.Message]);
     end;
-  end;
-  if Result = nil then
-    Result := TJSONObject.Create;
-  if Result.Find('sources', jtObject) = nil then
-    Result.Objects['sources'] := TJSONObject.Create;
-end;
-
-function IsSourceTrusted(const ARepoUrl, ATreeIntegrity: string; out AKnownOtherVersion: Boolean): Boolean;
-var
-  Store: TJSONObject;
-  Arr: TJSONArray;
-  I: Integer;
-begin
-  Result := False;
-  AKnownOtherVersion := False;
-  Store := LoadTrustStore;
-  try
-    Arr := Store.Objects['sources'].Find(ARepoUrl, jtArray) as TJSONArray;
-    if Arr = nil then
-      Exit;
-    AKnownOtherVersion := Arr.Count > 0;
-    for I := 0 to Arr.Count - 1 do
-      if (Arr.Items[I] is TJSONObject) and
-         SameText(TJSONObject(Arr.Items[I]).Get('integrity', ''), ATreeIntegrity) then
-        Exit(True);
-  finally
-    Store.Free;
-  end;
-end;
-
-procedure SaveTrustStore(Store: TJSONObject);
-begin
-  Store.Integers['version'] := 1;
-  EnsureDirExists(ExtractFileDir(GetTrustStoreFile));
-  WriteFileTextUtf8(GetTrustStoreFile, Store.FormatJSON);
-end;
-
-procedure RememberTrustedSource(const ARepoUrl, ATreeIntegrity, ACommit: string);
-var
-  Store: TJSONObject;
-  Arr: TJSONArray;
-  Entry: TJSONObject;
-  Known: Boolean;
-begin
-  if IsSourceTrusted(ARepoUrl, ATreeIntegrity, Known) then
-    Exit;
-  Store := LoadTrustStore;
-  try
-    Arr := Store.Objects['sources'].Find(ARepoUrl, jtArray) as TJSONArray;
-    if Arr = nil then
+    if not (Data is TJSONObject) then
     begin
-      Arr := TJSONArray.Create;
-      Store.Objects['sources'].Add(ARepoUrl, Arr);
+      Data.Free;
+      raise ENikError.CreateFmt('Cannot read %s: it holds no JSON object. Fix or delete the file.',
+        [GetTrustStoreFile]);
     end;
-    Entry := TJSONObject.Create;
-    Entry.Add('integrity', ATreeIntegrity);
-    Entry.Add('commit', ACommit);
-    Entry.Add('trustedAt', FormatDateTime('yyyy-mm-dd"T"hh:nn:ss"Z"', LocalTimeToUniversal(Now)));
-    Arr.Add(Entry);
-    SaveTrustStore(Store);
-  finally
-    Store.Free;
-  end;
+    FRoot := TJSONObject(Data);
+  end
+  else
+    FRoot := TJSONObject.Create;
+  if FRoot.Find('sources') = nil then
+    FRoot.Add('sources', TJSONObject.Create)
+  else if FRoot.Find('sources', jtObject) = nil then
+    raise ENikError.CreateFmt('Cannot read %s: ''sources'' is no object. Fix or delete the file.',
+      [GetTrustStoreFile]);
 end;
 
-{ The entry of the trusted tree ATreeIntegrity of ARepoUrl in Store, or nil. }
-function FindTrustEntry(Store: TJSONObject; const ARepoUrl, ATreeIntegrity: string): TJSONObject;
+destructor TTrustStore.Destroy;
+begin
+  FRoot.Free;
+  inherited Destroy;
+end;
+
+function TTrustStore.Sources: TJSONObject;
+begin
+  Result := FRoot.Objects['sources'];
+end;
+
+function TTrustStore.KnowsRepo(const RepoUrl: string): Boolean;
+var
+  Arr: TJSONArray;
+begin
+  Arr := Sources.Find(RepoUrl, jtArray) as TJSONArray;
+  Result := (Arr <> nil) and (Arr.Count > 0);
+end;
+
+function TTrustStore.Find(const RepoUrl, TreeIntegrity: string): TJSONObject;
 var
   Arr: TJSONArray;
   I: Integer;
 begin
   Result := nil;
-  Arr := Store.Objects['sources'].Find(ARepoUrl, jtArray) as TJSONArray;
+  Arr := Sources.Find(RepoUrl, jtArray) as TJSONArray;
   if Arr = nil then
     Exit;
   for I := 0 to Arr.Count - 1 do
     if (Arr.Items[I] is TJSONObject) and
-       SameText(TJSONObject(Arr.Items[I]).Get('integrity', ''), ATreeIntegrity) then
+       SameText(TJSONObject(Arr.Items[I]).Get('integrity', ''), TreeIntegrity) then
       Exit(TJSONObject(Arr.Items[I]));
+end;
+
+procedure TTrustStore.Add(const RepoUrl, TreeIntegrity, Commit: string);
+var
+  Arr: TJSONArray;
+  Entry: TJSONObject;
+begin
+  Arr := Sources.Find(RepoUrl, jtArray) as TJSONArray;
+  if Arr = nil then
+  begin
+    Arr := TJSONArray.Create;
+    Sources.Add(RepoUrl, Arr);
+  end;
+  Entry := TJSONObject.Create;
+  Entry.Add('integrity', TreeIntegrity);
+  Entry.Add('commit', Commit);
+  Entry.Add('trustedAt', FormatDateTime('yyyy-mm-dd"T"hh:nn:ss"Z"', LocalTimeToUniversal(Now)));
+  Arr.Add(Entry);
+end;
+
+procedure TTrustStore.Save;
+begin
+  FRoot.Integers['version'] := 1;
+  WriteFileTextUtf8(GetTrustStoreFile, FRoot.FormatJSON);
+end;
+
+function IsSourceTrusted(const ARepoUrl, ATreeIntegrity: string; out AKnownOtherVersion: Boolean): Boolean;
+var
+  Store: TTrustStore;
+begin
+  Store := TTrustStore.Load;
+  try
+    AKnownOtherVersion := Store.KnowsRepo(ARepoUrl);
+    Result := Store.Find(ARepoUrl, ATreeIntegrity) <> nil;
+  finally
+    Store.Free;
+  end;
+end;
+
+procedure RememberTrustedSource(const ARepoUrl, ATreeIntegrity, ACommit: string);
+var
+  Store: TTrustStore;
+begin
+  Store := TTrustStore.Load;
+  try
+    if Store.Find(ARepoUrl, ATreeIntegrity) <> nil then
+      Exit;
+    Store.Add(ARepoUrl, ATreeIntegrity, ACommit);
+    Store.Save;
+  finally
+    Store.Free;
+  end;
 end;
 
 { The dependencies in ADeps that are new or hold other code than the ones in Saved, described for people. }
@@ -297,17 +335,18 @@ end;
 procedure RequireDependencyTrust(const AOpts: TSourceOptions; const ARepoUrl, ATreeIntegrity: string;
   const ADeps: TDependencyStateArray);
 var
-  Store, Entry, Saved: TJSONObject;
+  Store: TTrustStore;
+  Entry, Saved: TJSONObject;
   Changes: TStringArray;
   I: Integer;
   List: string;
 begin
   if not AOpts.ForRun then
     Exit;
-  Store := LoadTrustStore;
+  Store := TTrustStore.Load;
   try
     // RequireTrust remembered the tree before the dependencies were resolved
-    Entry := FindTrustEntry(Store, ARepoUrl, ATreeIntegrity);
+    Entry := Store.Find(ARepoUrl, ATreeIntegrity);
     if Entry = nil then
       raise ENikError.CreateFmt('%s is not trusted; nothing was run.', [ARepoUrl]);
     Saved := Entry.Find('dependencies', jtObject) as TJSONObject;
@@ -334,7 +373,7 @@ begin
       Entry.Delete('dependencies');
     end;
     Entry.Add('dependencies', DependenciesToJson(ADeps));
-    SaveTrustStore(Store);
+    Store.Save;
   finally
     Store.Free;
   end;

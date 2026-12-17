@@ -18,6 +18,7 @@ type
     procedure TestSyntheticManifest;
     procedure TestSyntheticManifestKeepsAnyPath;
     procedure TestTrustStoreRemembersSeveralVersions;
+    procedure TestDamagedTrustStoreIsKept;
     procedure TestChangedDependenciesAskAgain;
     procedure TestChangedDependenciesWithoutTerminal;
     procedure TestUntrustedTreeAsksOnceAndIsRemembered;
@@ -154,6 +155,42 @@ begin
     SetNikrunHomeOverride('');
     DeleteFile(StoreFile);
     RemoveDir(Home);
+  end;
+end;
+
+procedure TSourceTests.TestDamagedTrustStoreIsKept;
+const
+  Damaged = '{"version": 1, "sources": {"https://github.com/o/r": [{"integrity": "sha256-aaa"';
+var
+  Home, StoreFile, Msg: string;
+  Other: Boolean;
+begin
+  Home := UniqueTempDir('nik-unit-trust-damaged');
+  EnsureDirExists(Home);
+  SetNikrunHomeOverride(Home);
+  try
+    StoreFile := GetTrustStoreFile;
+    WriteFileTextUtf8(StoreFile, Damaged);
+    Msg := '';
+    try
+      RememberTrustedSource('https://github.com/o/other', 'sha256-bbb', 'c2');
+    except
+      on E: ENikError do
+        Msg := E.Message;
+    end;
+    AssertTrue('a damaged trust store is reported: ' + Msg, Pos('trust.json', Msg) > 0);
+    AssertEquals('and not overwritten with what nik could read of it', Damaged, ReadFileTextUtf8(StoreFile));
+    Msg := '';
+    try
+      IsSourceTrusted('https://github.com/o/r', 'sha256-aaa', Other);
+    except
+      on E: ENikError do
+        Msg := E.Message;
+    end;
+    AssertTrue('also when nik only asks: ' + Msg, Pos('trust.json', Msg) > 0);
+  finally
+    SetNikrunHomeOverride('');
+    DeleteDirectoryRecursive(Home);
   end;
 end;
 
