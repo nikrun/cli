@@ -1,8 +1,7 @@
 unit nik.cmd.inspect;
 
 { 'nik inspect': read-only inspection of project configuration and source code without compiling.
-  Subcommands: 'nik inspect manifest', 'nik inspect schema', 'nik inspect outline', 'nik inspect unit',
-  'nik inspect symbol'. }
+  Subcommands: 'nik inspect manifest', 'nik inspect outline', 'nik inspect unit', 'nik inspect symbol'. }
 
 interface
 
@@ -14,9 +13,6 @@ function FormatManifestFacts(const Facts: TManifestFacts): string;
 
 { The human-readable summary of a recursive manifest scan. }
 function FormatRecursiveManifestFacts(const Res: TRecursiveManifestResult): string;
-
-{ The human-readable nik.yaml schema summary, optionally filtered to one section. }
-function FormatManifestSchema(const SectionFilter: string): string;
 
 { The human-readable summary of a Pascal file's outline. }
 function FormatInspectOutline(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): string;
@@ -33,17 +29,6 @@ type
   protected
     function TextReporterClass: TReporterClass; override;
     function JsonReporterClass: TReporterClass; override;
-    function Execute(Context: TCommandContext): Integer; override;
-  public
-    constructor Create;
-  end;
-
-  { 'nik inspect schema': the nik.yaml schema keys, types, defaults and allowed values. }
-  TSchemaCommand = class(TReportingCommand)
-  protected
-    function TextReporterClass: TReporterClass; override;
-    function JsonReporterClass: TReporterClass; override;
-    function CreateTextReporter(Context: TCommandContext): TReporter; override;
     function Execute(Context: TCommandContext): Integer; override;
   public
     constructor Create;
@@ -79,7 +64,7 @@ type
     constructor Create;
   end;
 
-  { Parent command grouping read-only inspection subcommands (manifest, schema, outline, unit, symbol). }
+  { Parent command grouping read-only inspection subcommands (manifest, outline, unit, symbol). }
   TInspectCommand = class(TCommand)
   public
     constructor Create;
@@ -89,7 +74,7 @@ implementation
 
 uses
   nik.types, nik.term, nik.cli, nik.paths, nik.manifest.types, nik.manifest.kind,
-  nik.manifest.schema, nik.manifest.jsonschema, nik.manifest.io, nik.manifest.resolve, nik.project, nik.pkg.lock;
+  nik.manifest.io, nik.manifest.resolve, nik.project, nik.pkg.lock;
 
 function ValueOr(const Value, Missing: string): string;
 begin
@@ -278,173 +263,6 @@ begin
   else
     (Reporter as TManifestReporter).Queried(
       QueryManifestFacts(Context.FlagString('manifest'), Context.FlagString('profile')));
-  Result := 0;
-end;
-
-{ TSchemaCommand & helpers }
-
-function FormatManifestSchema(const SectionFilter: string): string;
-var
-  Selected: TSchemaSectionEntryArray;
-  Keys: TManifestKeySpecArray;
-  Enums: TManifestEnumSpecArray;
-  I, J, K, MaxNameLen: Integer;
-  FieldPath, Meta, EnumLine, Output: string;
-begin
-  Selected := SelectSchemaSections(SectionFilter);
-  Output := '';
-  for I := 0 to High(Selected) do
-  begin
-    if I > 0 then
-      Output := Output + LineEnding + LineEnding;
-    Output := Output + '[' + Selected[I].Name + '] -- ' + Selected[I].Description;
-    Keys := KeysForSchemaSection(Selected[I]);
-    MaxNameLen := 0;
-    for J := 0 to High(Keys) do
-      if Length(Keys[J].Name) > MaxNameLen then
-        MaxNameLen := Length(Keys[J].Name);
-
-    for J := 0 to High(Keys) do
-    begin
-      Meta := Keys[J].TypeLabel;
-      if Keys[J].DefaultLabel <> '' then
-        Meta := Meta + ', default: ' + Keys[J].DefaultLabel;
-      if Keys[J].FpcFlagLabel <> '' then
-        Meta := Meta + ', flag: ' + Keys[J].FpcFlagLabel;
-      FieldPath := Selected[I].FieldPrefix + '.' + Keys[J].Name;
-      if IsAdditiveManifestListField(FieldPath) then
-        Meta := Meta + ', additive';
-      if Selected[I].CheckPackageAllowed and (not TPackageKind.AllowsKey(Keys[J].Name)) then
-        Meta := Meta + ', not on package';
-
-      Output := Output + LineEnding + '  ' + Keys[J].Name +
-        StringOfChar(' ', MaxNameLen - Length(Keys[J].Name) + 2) +
-        Meta + ' -- ' + Keys[J].Summary;
-
-      Enums := ManifestFieldEnumSpecs(FieldPath, False);
-      if Length(Enums) > 0 then
-      begin
-        EnumLine := '';
-        for K := 0 to High(Enums) do
-        begin
-          if K > 0 then
-            EnumLine := EnumLine + ', ';
-          EnumLine := EnumLine + Enums[K].Value;
-        end;
-        Output := Output + LineEnding + '  ' + StringOfChar(' ', MaxNameLen + 2) +
-          'values: ' + EnumLine;
-      end;
-    end;
-  end;
-  Result := Output;
-end;
-
-type
-  { What 'nik inspect schema' reports. }
-  TSchemaReporter = class(TReporter)
-  public
-    procedure Queried(const SectionFilter: string); virtual; abstract;
-  end;
-
-  TSchemaTextReporter = class(TSchemaReporter)
-  public
-    procedure Queried(const SectionFilter: string); override;
-  end;
-
-  TSchemaJsonReporter = class(TSchemaReporter)
-  public
-    function IsJson: Boolean; override;
-    procedure Queried(const SectionFilter: string); override;
-  end;
-
-  TSchemaJsonSchemaReporter = class(TSchemaReporter)
-  public
-    procedure Queried(const SectionFilter: string); override;
-  end;
-
-procedure TSchemaTextReporter.Queried(const SectionFilter: string);
-begin
-  Context.WriteLine(FormatManifestSchema(SectionFilter));
-end;
-
-function TSchemaJsonReporter.IsJson: Boolean;
-begin
-  Result := True;
-end;
-
-procedure TSchemaJsonReporter.Queried(const SectionFilter: string);
-var
-  Root: TJSONObject;
-begin
-  Root := ManifestSchemaToJson(SectionFilter);
-  try
-    WriteJsonObject(Root);
-  finally
-    Root.Free;
-  end;
-end;
-
-procedure TSchemaJsonSchemaReporter.Queried(const SectionFilter: string);
-var
-  Root: TJSONObject;
-begin
-  Root := BuildManifestJsonSchema;
-  try
-    Context.WriteLine(Root.FormatJSON([], 2));
-  finally
-    Root.Free;
-  end;
-end;
-
-{ TSchemaCommand }
-
-constructor TSchemaCommand.Create;
-begin
-  inherited Create('schema', 'Show the nik.yaml manifest schema, keys, defaults and allowed values');
-  Description := 'Prints the declarative nik.yaml schema directly from nik''s manifest table, optionally ' +
-    'filtered to a single section. Never reads project files, compiles, or accesses the network.';
-  Examples :=
-    '```'#10 +
-    'nik inspect schema'#10 +
-    'nik inspect schema --section build'#10 +
-    'nik inspect schema --section build --json'#10 +
-    'nik inspect schema --json'#10 +
-    'nik inspect schema --json-schema'#10 +
-    '```';
-  AddFlag(StringFlag('section', 's', 'name',
-    'Show only the named schema section (e.g. build, windows, dependencies)'));
-  AddFlag(JsonFlag);
-  AddFlag(BoolFlag('json-schema', #0, 'Output a Draft-07 JSON Schema document for nik.yaml'));
-end;
-
-function TSchemaCommand.TextReporterClass: TReporterClass;
-begin
-  Result := TSchemaTextReporter;
-end;
-
-function TSchemaCommand.JsonReporterClass: TReporterClass;
-begin
-  Result := TSchemaJsonReporter;
-end;
-
-function TSchemaCommand.CreateTextReporter(Context: TCommandContext): TReporter;
-begin
-  if Context.FlagBool('json-schema') then
-    Result := TSchemaJsonSchemaReporter.Create
-  else
-    Result := inherited CreateTextReporter(Context);
-end;
-
-function TSchemaCommand.Execute(Context: TCommandContext): Integer;
-begin
-  if Context.FlagBool('json-schema') then
-  begin
-    if JsonRequested(Context) then
-      raise ENikError.CreateWithCode('Options --json-schema and --json cannot be used together.', 2);
-    if Trim(Context.FlagString('section')) <> '' then
-      raise ENikError.CreateWithCode('Options --json-schema and --section cannot be used together.', 2);
-  end;
-  (Reporter as TSchemaReporter).Queried(Context.FlagString('section'));
   Result := 0;
 end;
 
@@ -908,14 +726,11 @@ begin
     'nik inspect manifest'#10 +
     'nik inspect manifest --json'#10 +
     'nik inspect manifest --json --profile release --manifest ../app'#10 +
-    'nik inspect schema'#10 +
-    'nik inspect schema --section build --json'#10 +
     'nik inspect outline src/app.pas --interface-only --json'#10 +
     'nik inspect unit SysUtils --no-source --outline --json'#10 +
     'nik inspect symbol TJSONObject.FindPath --unit fpjson --json'#10 +
     '```';
   AddCommand(TManifestCommand.Create);
-  AddCommand(TSchemaCommand.Create);
   AddCommand(TOutlineCommand.Create);
   AddCommand(TUnitCommand.Create);
   AddCommand(TSymbolCommand.Create);

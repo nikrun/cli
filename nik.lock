@@ -5,8 +5,8 @@ packages:
   - id: https://github.com/nikrun/pascaline
     kind: git
     url: https://github.com/nikrun/pascaline
-    rev: e60d39fa7e422bf7dd18e22c00ec882ef5c9d962
-    integrity: sha256-a7ebc73c6cd31772c795564bf087813008d34df49aa08f604450db8389573657
+    rev: b92c852d68820376d5cd44eb622cc0d7e51d1567
+    integrity: sha256-f013ac2dbf190f36b5e071d968b6d6a7dc9d9e9f13cb915ca1ab5634a81e543e
   - id: https://gitlab.com/freepascal.org/lazarus/lazarus
     kind: git
     url: https://gitlab.com/freepascal.org/lazarus/lazarus

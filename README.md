@@ -114,7 +114,9 @@ nik test --coverage              # Run tests with statement, branch & procedure 
 nik clean --stale                # Prune orphaned SDK caches and unused build cache slots
 nik inspect manifest --json -p release   # Resolved nik.yaml facts (profiles, FPC, target, entry, SDK) without compiling or installing
 nik inspect manifest --recursive --json  # Discover & inspect all nik.yaml manifests under a directory
-nik inspect schema --json-schema         # Export the Draft-07 JSON Schema for nik.yaml
+nik help manifest build                  # Show built-in nik.yaml reference for a section (--json supported)
+nik export manifest-schema               # Export the Draft-07 JSON Schema for nik.yaml
+nik export completion bash               # Export shell tab-completion script (bash, zsh, fish, powershell)
 
 # Inspect, fetch & update decentralized URL/path dependencies (declared in nik.yaml)
 nik pkg info https://github.com/nikrun/cli  # Inspect SemVer tags & HEAD commit of any Git URL

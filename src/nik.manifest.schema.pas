@@ -2,7 +2,7 @@ unit nik.manifest.schema;
 
 { The keys, types, defaults, enum values and documentation nik.yaml allows in each section.
   The manifest reader validates against this table, the language server offers completion and hover from it,
-  and 'nik inspect schema' prints it, so all three always share one source of truth. }
+  and 'nik help manifest' / 'nik export manifest-schema' render it, so all share one source of truth. }
 
 interface
 

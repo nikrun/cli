@@ -691,15 +691,27 @@ try {
     $cliHelpJsonRes = Invoke-Nik -NikHome $TestHome -Arguments @('help', '--json')
     $cliHelpJson = $cliHelpJsonRes.Output | ConvertFrom-Json
     $rootCommandNames = @($cliHelpJson.command.commands | ForEach-Object { $_.name })
-    $expectedCommands = @('init', 'build', 'run', 'test', 'clean', 'inspect', 'pkg', 'sdk', 'lsp', 'dap', 'mcp', 'version', 'help', 'completion')
-    $hasAllCommands = @($expectedCommands | Where-Object { $rootCommandNames -notcontains $_ }).Count -eq 0
+    $expectedCommands = @('init', 'build', 'run', 'test', 'clean', 'inspect', 'pkg', 'sdk', 'lsp', 'dap', 'mcp', 'export', 'version', 'help')
+    $hasAllCommands = (@($expectedCommands | Where-Object { $rootCommandNames -notcontains $_ }).Count -eq 0) -and ($rootCommandNames -notcontains 'completion')
+    $rootTopicNames = @($cliHelpJson.command.topics | ForEach-Object { $_.name })
     $rootFlagsByName = @{}
     foreach ($f in @($cliHelpJson.command.flags)) { $rootFlagsByName[$f.name] = $f }
     $hasRootFlags = ($rootFlagsByName.ContainsKey('nikrun-home') -and [bool]$rootFlagsByName['nikrun-home'].persistent) -and
                     ($rootFlagsByName.ContainsKey('no-color') -and [bool]$rootFlagsByName['no-color'].persistent) -and
                     ($rootFlagsByName.ContainsKey('help') -and [bool]$rootFlagsByName['help'].builtIn) -and
                     ($rootFlagsByName.ContainsKey('version') -and [bool]$rootFlagsByName['version'].builtIn)
-    Assert-True ($cliHelpJsonRes.ExitCode -eq 0 -and $cliHelpJson.schemaVersion -eq 1 -and $cliHelpJson.command.name -eq 'nik' -and $hasAllCommands -and $hasRootFlags) 'nik help --json exports complete root command tree, persistent flags, and built-in flags'
+    Assert-True ($cliHelpJsonRes.ExitCode -eq 0 -and $cliHelpJson.schemaVersion -eq 1 -and $cliHelpJson.command.name -eq 'nik' -and $hasAllCommands -and ($rootTopicNames -contains 'manifest') -and $hasRootFlags) 'nik help --json exports complete root command tree (with export instead of root completion), help topics, persistent flags, and built-in flags'
+
+    $manifestTopicJsonRes = Invoke-Nik -NikHome $TestHome -Arguments @('help', 'manifest', 'build', '--json')
+    $manifestTopicJson = $manifestTopicJsonRes.Output | ConvertFrom-Json
+    Assert-True ($manifestTopicJsonRes.ExitCode -eq 0 -and $manifestTopicJson.success -eq $true -and @($manifestTopicJson.sections).Count -eq 1 -and $manifestTopicJson.sections[0].name -eq 'build') 'nik help manifest build --json returns structured build section reference'
+
+    $exportSchemaRes = Invoke-Nik -NikHome $TestHome -Arguments @('export', 'manifest-schema')
+    $exportSchemaJson = $exportSchemaRes.Output | ConvertFrom-Json
+    Assert-True ($exportSchemaRes.ExitCode -eq 0 -and $exportSchemaJson.'$id' -eq 'https://nikrun.dev/schemas/nik-v1.schema.json') 'nik export manifest-schema outputs canonical Draft-07 JSON Schema'
+
+    $exportCompRes = Invoke-Nik -NikHome $TestHome -Arguments @('export', 'completion', 'bash')
+    Assert-True ($exportCompRes.ExitCode -eq 0 -and $exportCompRes.Output -match 'complete -F _nik nik') 'nik export completion bash outputs shell completion script'
 
     $sdkInstallHelpJsonRes = Invoke-Nik -NikHome $TestHome -Arguments @('help', 'sdk', 'install', '--json')
     $sdkInstallHelpJson = $sdkInstallHelpJsonRes.Output | ConvertFrom-Json

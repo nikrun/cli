@@ -21,6 +21,8 @@ uses
   nik.cmd.tests,
   nik.cmd.clean,
   nik.cmd.inspect,
+  nik.cmd.export,
+  nik.cmd.help,
   nik.cmd.lsp,
   nik.cmd.dap,
   nik.cmd.mcp;
@@ -127,8 +129,12 @@ end;
 function BuildCommandTree: TCommand;
 var
   Flag: TFlagSpec;
+  CompletionOpts: TCompletionOptions;
 begin
   Result := TCommand.Create('nik', 'Nikrun CLI - modern zero-config toolchain for Free Pascal');
+  CompletionOpts := Default(TCompletionOptions);
+  CompletionOpts.DisableDefaultCommand := True;
+  Result.CompletionOptions := CompletionOpts;
   Result.Version := Format('%s (%s-%s, FPC %s)',
     [NIK_VERSION, GetCompileTimeCpu, GetHostOs, {$I %FPCVERSION%}]);
   Result.Description :=
@@ -154,8 +160,11 @@ begin
   Result.AddCommand(TLspCommand.Create);
   Result.AddCommand(TDapCommand.Create);
   Result.AddCommand(TMcpCommand.Create);
+  Result.AddCommand(TExportCommand.Create);
 
   Result.AddCommand(TVersionCommand.Create);
+
+  Result.AddTopic(NewManifestHelpTopic);
 end;
 
 function RunCli: Integer;

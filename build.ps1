@@ -578,7 +578,7 @@ function Export-ManifestJsonSchema {
 
     $prevErr = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    $rawLines = & $NikBinary --no-color inspect schema --json-schema 2>&1
+    $rawLines = & $NikBinary --no-color export manifest-schema 2>&1
     $exitCode = $LASTEXITCODE
     $ErrorActionPreference = $prevErr
 
