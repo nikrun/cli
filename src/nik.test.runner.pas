@@ -1,7 +1,7 @@
 unit nik.test.runner;
 
-{ Generates the fpcunit runner program and reporter/coverage units used by 'nik test' (see
-  internal-notes/specs/nik-test.md). Files are only rewritten when their content changes so that
+{ Generates the fpcunit runner program and reporter/coverage units used by 'nik test'.
+  Files are only rewritten when their content changes so that
   compiled units in the checkout-local cache keep their timestamps. }
 
 interface

@@ -2,7 +2,7 @@ unit nik.gen;
 
 { Writes the files nik generates for a program/library build into the project build cache: the unit
   'nikmanifest' (always) and, for Windows targets with a 'windows' section, the compiled Windows resource
-  windows.res that the unit links (see internal-notes/specs/nik-yaml.md, sections 5 and 6). }
+  windows.res that the unit links. }
 
 interface
 

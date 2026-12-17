@@ -1,6 +1,6 @@
 unit nik.cmd.tests;
 
-{ 'nik test': discovers, compiles and runs fpcunit test units (see internal-notes/specs/nik-test.md).
+{ 'nik test': discovers, compiles and runs fpcunit test units.
 
   TTestCommand runs the phases (discovery, runner build, run); TTestRun holds what they find. What a run
   reports goes through TTestReporter: TTestTextReporter for people, TTestJsonReporter for one JSON object

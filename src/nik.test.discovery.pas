@@ -1,6 +1,6 @@
 unit nik.test.discovery;
 
-{ Test unit discovery & static scanning for 'nik test' (see internal-notes/specs/nik-test.md).
+{ Test unit discovery & static scanning for 'nik test'.
   A test unit is a unit whose file name ends in _test.pas/_test.pp/.test.pas/.test.pp.
   The scanner is a lightweight tokenizer (comments, strings and directives are skipped) that
   extracts the unit name, TTestCase descendants, their published methods and source lines.

@@ -114,7 +114,7 @@ function ResolveLspWorkspace(const ARootDir, AManifestOverride, AProfileName: st
   out AContext: TNikWorkspaceContext; out AWarningMsg: string): Boolean;
 
 { Same as ResolveLspWorkspace but resolved for the 'test' overlay (test.build + test.dependencies) used for
-  *_test.pas / *.test.pas documents (see internal-notes/specs/nik-test.md, section 6). }
+  *_test.pas / *.test.pas documents. }
 function ResolveLspTestWorkspace(const ARootDir, AManifestOverride, AProfileName: string;
   out AContext: TNikWorkspaceContext; out AWarningMsg: string): Boolean;
 

@@ -18,167 +18,20 @@
 
 ---
 
-**Nikrun** *(named in tribute to [Niklaus Wirth](https://en.wikipedia.org/wiki/Niklaus_Wirth))* brings the cohesive workflow of modern ecosystems like Rust (`rustup` + `cargo`) and Go to **Free Pascal & Object Pascal**. At its core sits the standalone **`nik` CLI** — a single native binary with zero external runtime dependencies that unites portable compiler SDKs, declarative `nik.yaml` builds, decentralized `nik.lock` packages, and a built-in Language Server strictly in user scope (`~/.nikrun`).
+This repository contains the standalone **`nik` CLI** (`src/nik.*.pas`) and its zero-dependency JSON-RPC protocol servers (`nik lsp`, `nik dap`, `nik mcp`) for the **Nikrun** ecosystem. Written in Object Pascal with zero external runtime dependencies, `nik` manages portable Free Pascal SDKs, `nik.yaml` builds, cross-compilation, decentralized `nik.lock` packages, `fpcunit` test execution & code coverage, and editor/agent intelligence strictly in user scope (`~/.nikrun`).
 
-This repository contains the **`nik` CLI** (`src/nik.*.pas`) and its zero-dependency protocol units (`src/nik.protocol.rpc/`, `src/nik.protocol.rpc.mcp/`, `src/nik.protocol.rpc.lsp/`, `src/nik.protocol.rpc.dap/`). Command parsing, help and terminal output are built on **[Pascaline](https://github.com/nikrun/pascaline)**, the Nikrun terminal library family for Free Pascal, which `nik build` fetches as a package pinned in `nik.lock`.
-
----
-
-## Why Nikrun?
-
-- **Zero System Pollution:** Everything lives cleanly in user scope (`~/.nikrun`) — no administrator/root privileges, no global `PATH` conflicts, and no broken system-wide `/etc/fpc.cfg` files.
-- **Instant Multi-Version & Multi-Arch SDKs:** Switch in seconds between Free Pascal `3.2.2`, `3.2.4`, `fixes_3_2`, and nightly `3.3.1` natively across Windows, Linux, and macOS (`x86_64` & `aarch64`) without compiling the compiler yourself.
-- **Declarative Projects & Packages (`nik.yaml`):** One clean manifest replaces brittle build scripts, flag chains, and opaque XML project files — complete with profiles, OS/CPU overlays, cross-compiling (`--target`), and SHA-256 lockfile-pinned packages (`nik.lock`).
-- **One Binary, Zero Bloat:** SDK management (`nik sdk`), scaffolding (`nik init`), package resolution (`nik pkg`), hermetic direct-`ppc*` compilation (`nik build`), and the built-in Language Server (`nik lsp`) ship inside one native Object Pascal binary.
-- **Built for CI/CD & AI Agents:** Deterministic `--json` output, live `--json-stream` NDJSON progress, read-only `nik inspect` code/schema queries, isolated worktree-safe build caches (`.nik/cache/`), and automatic TTY/`NO_COLOR`/`CI` detection make automation effortless.
-
-### How Nikrun Compares
-
-| Aspect | Official freepascal.org Installers | fpcupdeluxe | Nikrun |
-| :--- | :--- | :--- | :--- |
-| **Setup & System Impact** | Global OS installers (admin/root required, global `/etc/fpc.cfg` & `PATH`) | GUI/CLI builder that compiles FPC & Lazarus locally from source | **100% user scope (`~/.nikrun`)**, zero admin rights, prebuilt portable SDKs |
-| **Versions & Nightly Trunk** | Infrequent static releases; parallel installs easily collide | Supports branches/trunk, but requires long local builds & host tools | **`3.2.2`, `3.2.4`, `fixes_3_2` & nightly `3.3.1` side by side in seconds** |
-| **Modern OS & ARM64** | No native Windows ARM64 download; sysroot hurdles on modern macOS | Relies on local source patches & bootstrap binaries | **Works out of the box on Win, Linux & macOS (`x86_64` & `aarch64`, incl. Win ARM64)** |
-| **Project, IDE & Automation** | Compiler distribution only (sources often separate; no manifest or LSP) | Focused on toolchain building & Lazarus IDE | **End-to-end:** bundled RTL sources, `nik.yaml`, `nik pkg`, `nik build`, `nik lsp`, VS Code & `--json` |
+Command parsing, help rendering, and terminal output are built on **[Pascaline](https://github.com/nikrun/pascaline)**, pinned in [`nik.lock`](./nik.lock).
 
 ---
 
-## Ecosystem Architecture
+## Documentation
 
-```mermaid
-flowchart TB
-    VSC["Nikrun for VS Code (nikrun/vscode)"]
-    USER["Developer / AI Agent (Terminal)"]
-    MANIFEST["nik.yaml & nik.lock"]
+All end-user guides, workflows, and reference tables live on **[nikrun.dev/docs](https://nikrun.dev/docs/)**:
 
-    subgraph NIK["nik CLI (nikrun/cli)"]
-        SDKM["SDK Manager (nik sdk)"]
-        INIT["Project Scaffolder (nik init)"]
-        PKG["Package Engine (nik pkg)"]
-        BUILD["Build Engine (nik build)"]
-        LSP["Language Server (nik lsp)"]
-    end
-
-    subgraph SDKS["Portable Free Pascal SDK Components (~/.nikrun/sdk)"]
-        FPC["ppc* Compiler + Platform Binutils"]
-        PPU["Precompiled Units (.ppu) & Cross Target Units"]
-        SRC["Clean RTL & Packages Sources + Cross-Tools & Sysroots"]
-    end
-
-    REG["nikrun/sdk Releases (index.json)"]
-
-    USER --> NIK
-    VSC <-->|"LSP (stdio)"| LSP
-    VSC --> BUILD
-    VSC --> SDKM
-
-    MANIFEST --> PKG
-    MANIFEST --> BUILD
-    MANIFEST --> LSP
-
-    SDKM <-->|"Download & Verify SHA-256"| REG
-    SDKM --> SDKS
-    BUILD -.->|"Auto-Install Missing SDK"| SDKM
-    BUILD --> FPC
-    BUILD --> PPU
-    LSP --> SRC
-```
-
----
-
-## Quick Start
-
-```bash
-# Discover & manage Free Pascal SDK components (published by nikrun/sdk)
-nik sdk list                     # List locally installed SDK components (Compilers, Target Units, Cross-Tools, Sysroots)
-nik sdk list --remote            # Browse available prebuilt SDK components across versions & architectures
-nik sdk install 3.2.4            # Download, SHA-256 verify, and configure Free Pascal Compiler 3.2.4
-nik sdk install 3.3.1            # Install Free Pascal Compiler 3.3.1 alongside 3.2.4
-nik sdk install 3.3.1 --target x86_64-linux  # Install Compiler + Linux cross-compile components (Target Units, Cross-Tools, Sysroot)
-nik sdk update                   # Update installed Compilers to the newest prebuilt commits (--json-stream supported)
-nik sdk info 3.3.1               # Inspect Compiler health and verified toolchain paths (--json supported)
-nik sdk uninstall 3.3.1          # Remove the installed Compiler that 3.3.1 resolves to
-
-# Manage the nik CLI installation itself (unified across WinGet, install.ps1/install.sh & manual archives)
-nik self install                 # Install this nik binary into ~/.nikrun/bin and register user PATH / Installed Apps
-nik self update --check          # Check whether a newer nik CLI release is available (--json supported)
-nik self update                  # Download, SHA-256 verify, and update nik in place (--channel insider supported)
-nik self uninstall               # Uninstall nik from ~/.nikrun/bin and clean up PATH (--purge removes SDKs & caches)
-
-# Scaffold and build Object Pascal projects
-nik init my-app                  # Scaffold a program project (applies ~/.nikrun/template.yaml if present)
-nik init my-lib --lib            # Scaffold a shared library (.dll / .so / .dylib)
-nik init my-units --pkg          # Scaffold a source-first Object Pascal package
-nik build                        # Compile using nik.yaml (auto-installs missing SDK & hydrates dependencies)
-nik build -p release             # Optimized release build (--profile release)
-nik build --target x86_64-linux  # Cross-compile for another CPU/OS using managed Target Units, Cross-Tools & Sysroot
-nik build --locked --offline     # Hermetic CI/offline build using only local SDKs, nik.lock & cached packages
-nik build --clean --json         # Clean checkout cache and emit structured JSON diagnostics
-nik run -- --port 8080           # Build and start the program, passing arguments after --
-nik test                         # Compile and run the fpcunit test units (*.test.pas) with a leak check
-nik test --coverage              # Run tests with statement, branch & procedure code coverage (--coverage-lcov supported)
-nik clean --stale                # Prune orphaned SDK caches and unused build cache slots
-nik inspect manifest --json -p release   # Resolved nik.yaml facts (profiles, FPC, target, entry, SDK) without compiling or installing
-nik inspect manifest --recursive --json  # Discover & inspect all nik.yaml manifests under a directory
-nik help manifest build                  # Show built-in nik.yaml reference for a section (--json supported)
-nik export manifest-schema               # Export the Draft-07 JSON Schema for nik.yaml
-nik export completion bash               # Export shell tab-completion script (bash, zsh, fish, powershell)
-
-# Inspect, fetch & update decentralized URL/path dependencies (declared in nik.yaml)
-nik pkg info https://github.com/nikrun/cli  # Inspect SemVer tags & HEAD commit of any Git URL
-nik pkg fetch                    # Pre-fetch all nik.yaml dependencies into ~/.nikrun/cache/pkg/ & sync nik.lock (--json-stream supported)
-nik pkg update                   # Upgrade locked SemVer versions in nik.lock within nik.yaml constraints (--json-stream supported)
-nik pkg list --test --offline --json        # Inspect resolved direct, transitive & test dependencies and cache status
-```
-
-### Declarative Project Manifest (`nik.yaml`)
-
-```yaml
-# yaml-language-server: $schema=https://nikrun.dev/schemas/nik-v1.schema.json
-schemaVersion: 1
-
-program:
-  name: my-app
-  version: 0.1.0
-  entry: src/main.pas
-
-  toolchain:
-    fpc: 3.2.4              # Exact Free Pascal SDK version ("3.2.2", "3.2.4", "3.3.1")
-
-  build:
-    mode: objfpc
-    longStrings: true
-    cOperators: true
-    modeSwitches: [advancedRecords, typeHelpers]
-    unitPaths: [src]
-
-  windows:                  # Windows only: icon, VERSIONINFO (Explorer properties) and application manifest
-    icon: assets/my-app.ico
-    info:
-      company: Example GmbH
-      copyright: "Copyright (c) 2026 Example GmbH"
-    manifest:
-      dpiAwareness: perMonitorV2
-      utf8: true
-
-  profiles:
-    debug:
-      build:
-        defines: [DEBUG]
-        debugInfo: dwarf3
-        checks: [range, overflow, io]
-    release:
-      build:
-        defines: ["$reset", RELEASE]
-        optimization: 3
-        smartLink: true
-        stripSymbols: true
-    trunk:
-      toolchain:
-        fpc: "3.3.1"
-```
-
-Every `program` and `library` build also gets a generated unit **`nikmanifest`** with `ProjectName`, `ProjectVersion`, `ProjectVersionMajor/Minor/Patch/Build`, `ProjectDescription`, `ProjectLicense`, `ProjectRepository`, `ProjectAuthors`, `BuildProfile`, `BuildTarget` and `BuildFpcVersion`. One `uses nikmanifest;` line in the program exposes them and links the `windows` resource. `nik build --build-version <tag>` replaces `version` for a build (for example a CI tag); it feeds the unit and the Windows `VERSIONINFO`.
+- **Getting Started:** [Overview & Comparison](https://nikrun.dev/docs/) · [Installation](https://nikrun.dev/docs/installation) · [Quickstart](https://nikrun.dev/docs/quickstart)
+- **Core Workflow:** [SDK Management](https://nikrun.dev/docs/sdks) · [Projects (`nik.yaml`)](https://nikrun.dev/docs/projects) · [Building](https://nikrun.dev/docs/builds) · [Cross-Compiling](https://nikrun.dev/docs/cross-compiling) · [Running](https://nikrun.dev/docs/running) · [Testing & Coverage](https://nikrun.dev/docs/testing) · [Packages](https://nikrun.dev/docs/packages)
+- **Editor & Automation:** [VS Code Extension](https://nikrun.dev/docs/vscode) · [CI/CD](https://nikrun.dev/docs/ci) · [AI Agents & MCP](https://nikrun.dev/docs/ai-agents)
+- **Reference:** [CLI Commands](https://nikrun.dev/docs/reference/cli) · [Manifest & Lockfile](https://nikrun.dev/docs/reference/manifest) · [Paths & Environment (`NIKRUN_HOME`)](https://nikrun.dev/docs/reference/environment) · [FAQ & Licensing](https://nikrun.dev/docs/reference/faq)
 
 ---
 
@@ -191,9 +44,9 @@ cli/
 ├── build-lib/          # Shared Nikrun build & release library (Git submodule)
 ├── scripts/            # Helper scripts for tasks nik does not cover
 ├── src/
-│   ├── nik.*.pas       # The nik CLI: commands, manifest, package management, build, test runner, LSP & DAP
+│   ├── nik.*.pas       # The nik CLI: commands, manifest, package management, build, test runner, LSP, DAP & MCP
 │   ├── *.test.pas      # fpcunit tests next to the units they test (run by `nik test`)
-│   ├── nik.sdk/        # SDK components (Compiler, Target Units, Cross-Tools, Sysroot), store, remote index & resolver
+│   ├── nik.sdk/        # SDK components (Compiler, Target Units, Cross-Tools, Sysroot, Docs), store, remote index & resolver
 │   ├── nik.protocol.rpc/     # JSON-RPC 2.0 transport shared by the MCP, LSP and DAP servers
 │   ├── nik.protocol.rpc.mcp/ # Model Context Protocol types & server base
 │   ├── nik.protocol.rpc.lsp/ # Language Server Protocol types & server base
@@ -211,7 +64,7 @@ cli/
 ## Development & Testing
 
 ```powershell
-# 1. Initialize submodules (first-time setup). A released `nik` must be installed (https://nikrun.dev);
+# 1. Initialize submodules (first-time setup). A released `nik` must be installed (https://nikrun.dev/docs/installation);
 #    it installs the Free Pascal SDK pinned in nik.yaml into ~/.nikrun on demand.
 git submodule update --init --recursive
 
@@ -235,17 +88,9 @@ git submodule update --init --recursive
 nik build --profile fpc322 --build-version (Get-Content version.txt)
 .\.nik\bin\nik test --profile fpc322
 
-# 6. Run full end-to-end CLI & LSP test suite standalone
+# 6. Run full end-to-end CLI, LSP, DAP & MCP test suite standalone
 .\test.ps1
 ```
-
-### Environment Variables
-
-| Variable | Description |
-| :--- | :--- |
-| `NIKRUN_HOME` | Overrides the default `~/.nikrun` root directory (can also be passed via `--nikrun-home <dir>` or `--nikrun-home=<dir>`). |
-| `NIKRUN_SDK_INDEX_URL` | Overrides the remote `index.json` URL or local file path (can also be passed via `--index-url <url>`). |
-| `NO_COLOR` | Disables ANSI colors when set to a non-empty value (can also be passed via `--no-color`). |
 
 ---
 
@@ -254,5 +99,3 @@ nik build --profile fpc322 --build-version (Get-Content version.txt)
 Copyright (c) 2026 The Nikrun Contributors.
 
 Licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`) — see [LICENSE](./LICENSE).
-
-> **Note on Projects Built with Nikrun:** Using `nik` or **Nikrun for VS Code** to initialize (`nik init`), analyze (`nik lsp`), or compile (`nik build`) your own Free Pascal & Object Pascal applications, libraries, or packages imposes **no** licensing restrictions on your source code or compiled binaries. You remain free to license and distribute your own projects under any open-source or commercial/proprietary terms.

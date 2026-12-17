@@ -8,14 +8,14 @@
 
 Before designing new CLI subcommands, flags, manifests, documentation, or architectural changes, consult:
 
-1. **[`README.md`](./README.md)** — Ecosystem architecture, repository structure, `nik.yaml` overview, and supported environment variables.
-2. *(Local multi-repo workspace)* **`../internal-notes/messaging.md`**, **`../internal-notes/design-radar.md`**, & **`../internal-notes/specs/nik-yaml.md`** when present alongside this checkout.
+1. **[`README.md`](./README.md)** — Repository structure and local build/test commands for working on `nik`.
+2. **[Public Documentation (`https://nikrun.dev/docs/`)](https://nikrun.dev/docs/)** ([`nikrun/web` `src/docs/`](https://github.com/nikrun/web/tree/main/src/docs)) — Canonical end-user CLI, `nik.yaml`, `nik.lock`, and environment documentation. Keep `README.md` focused on repository contributor info and link to `https://nikrun.dev/docs/...` instead of duplicating user guides.
 
 ---
 
 ## Core Engineering Rules
 
-- **Terminology:** Follow the binding rules in `../AGENTS.md` and `../internal-notes/messaging.md` when present locally. In short: **Nikrun** (prose, no backticks) = the ecosystem, `nik` (lowercase, backticks) = the CLI binary; keep technical identifiers (`~/.nikrun`, `NIKRUN_HOME`, `nik.yaml`, `nikrun.nikrun`) in exact lowercase.
+- **Terminology:** **Nikrun** (capitalized prose, no backticks) = the ecosystem; **`nik`** (lowercase, backticks) = the CLI binary; **Free Pascal** (always with a space). Keep technical identifiers (`~/.nikrun`, `NIKRUN_HOME`, `nik.yaml`, `nik.lock`, `nikrun.nikrun`, `nikrun.dev`) in exact lowercase.
 - **Pure Object Pascal & Compiler Compatibility:** Write clean Object Pascal (`mode: objfpc`, `longStrings: true`, `modeSwitches: [advancedRecords]`) in `src/` that compiles cleanly on **both** Free Pascal `3.2.2` and `3.3.1` with zero external runtime library dependencies (`libssl`, `libc` wrappers, etc. must not be required at runtime unless standard on the target OS). These dialect switches are configured centrally in `nik.yaml`—do **not** repeat `{$mode objfpc}{$H+}` or `{$modeswitch advancedrecords}` in `src/` file headers (the sole exception is `src/runner/nikrun_test_reporter.pas`, which is embedded into user test runners with arbitrary project modes). Keep `src/nik.protocol.rpc*/` strictly free of non-protocol `nik.*` CLI unit imports.
 - **Defensive `case` Statements:** Never write `case ... of` statements without an `else` branch. Always include an explicit `else` branch (raising an exception such as `ENikError` when an unexpected enum/value is encountered).
   - Free Pascal 3.3.1 reports the `else` of a `case` that lists every value of an enum as warning `6018 Unreachable code`. Keep the `else` and wrap the whole routine in `{$push}{$warn 6018 off}` … `{$pop}` (before the header and after its final `end;`). The switch only takes effect around a top-level routine or method: inside a routine, or around a nested routine, the compiler ignores it. Do not turn 6018 off for a whole unit or project.
@@ -38,24 +38,7 @@ Run commands from the repository root (`pwsh` / Windows PowerShell). The CLI is 
 # Fast local compile only (skips test suites) -> .nik/bin/nik[.exe]
 .\build.ps1 -Profile debug -RunTests:$false
 
-# Build optimized release binary & install into ~/.nikrun/bin
-.\build.ps1 -Profile release -Install -RunTests:$false
-
-# Release-style build in two stages: the freshly built nik compiles the CLI a second time and that binary is tested and packaged
-.\build.ps1 -TwoStage
-
-# Run the `nik` unit tests (fpcunit `*.test.pas` units next to the code, heaptrc leak check)
+# Run the `nik` unit tests and end-to-end suite (see README.md for -Install, -TwoStage, and fpc322 commands)
 .\.nik\bin\nik test
-.\.nik\bin\nik test --list --json
-.\.nik\bin\nik test nik.semver.test
-
-# Build and test with the oldest supported compiler, Free Pascal 3.2.2 (x86_64 or Linux/macOS hosts)
-nik build --profile fpc322 --build-version (Get-Content version.txt)
-.\.nik\bin\nik test --profile fpc322
-
-# Run the automated CLI & LSP end-to-end test suite directly
 .\test.ps1
-
-# CI flow (after nikrun/github-setup installed the bootstrap nik): build, test & package release artifacts
-.\build.ps1 -OutDir artifacts -Version "v0.1.0-build.1-channel.insider" -Profile release -Clean -RunTests
 ```
