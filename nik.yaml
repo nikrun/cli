@@ -30,6 +30,9 @@ program:
       - src/nik.manifest
       - src/nik.pkg
       - src/nik.test
+      - src/nik.dap
+      - src/nik.compiler
+      - src/nik.gen
       - src/nik.process
       - src/nik.git
       - src/nik.fetch

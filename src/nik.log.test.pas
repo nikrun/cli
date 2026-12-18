@@ -246,7 +246,8 @@ end;
 
 const
   { Subdirectories of SourceDir that hold units of the command layer, scanned besides SourceDir itself. }
-  SourceSubDirs: array[0..4] of string = ('nik.cmd', 'nik.lsp', 'nik.manifest', 'nik.pkg', 'nik.test');
+  SourceSubDirs: array[0..7] of string = ('nik.cmd', 'nik.compiler', 'nik.dap', 'nik.gen', 'nik.lsp',
+    'nik.manifest', 'nik.pkg', 'nik.test');
 
 procedure ScanSourceDir(const Dir: string; var Units: TTestUnitInfoArray);
 var
