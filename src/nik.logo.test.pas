@@ -1,6 +1,6 @@
 unit nik.logo.test;
 
-{ fpcunit tests for the ':=>' logo shown by `nik version`. }
+{ fpcunit tests for the ':=>' logo shown by `nik self version`. }
 
 interface
 

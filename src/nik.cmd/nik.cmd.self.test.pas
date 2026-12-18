@@ -126,6 +126,12 @@ begin
     AssertTrue(Sub.FindFlag('keep-data', Flag));
     AssertTrue(Sub.FindFlag('quiet', Flag));
     AssertTrue(Sub.FindFlag('json', Flag));
+
+    Sub := SelfCmd.FindChild('version');
+    AssertNotNull(Sub);
+    AssertTrue(Sub.FindFlag('json', Flag));
+    AssertNull(Root.FindChild('version'));
+    AssertFalse(Root.FindFlag('version', Flag));
   finally
     Root.Free;
   end;

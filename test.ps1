@@ -668,12 +668,12 @@ try {
 
     # 1. Version & Help
     $expectedCleanVer = [regex]::Escape(((Get-Content -Path (Join-Path $CliRoot 'version.txt') -Raw).Trim() -replace '^v', ''))
-    $ver = Invoke-Nik -NikHome $TestHome -Arguments @('--version')
+    $ver = Invoke-Nik -NikHome $TestHome -Arguments @('self', 'version')
     if ($ver.Output -notmatch "^nik v?$expectedCleanVer\b") {
         # nik.yaml has no version (version.txt is the only source): a plain 'nik build' reports 0.1.0.
         Write-Host " [HINT] '$($ver.Output)' does not match version.txt; build with build.ps1 or 'nik build --build-version (Get-Content version.txt)'." -ForegroundColor Yellow
     }
-    Assert-True ($ver.Output -match "^nik v?$expectedCleanVer\b") 'nik --version prints CLI version'
+    Assert-True ($ver.Output -match "^nik v?$expectedCleanVer\b") 'nik self version prints CLI version'
     if ($IsWin) {
         if (-not ('NikTest.IconProbe' -as [type])) {
             Add-Type -Namespace NikTest -Name IconProbe -MemberDefinition '[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern uint ExtractIconEx(string file, int index, System.IntPtr[] large, System.IntPtr[] small, uint count);'
@@ -691,7 +691,7 @@ try {
     $cliHelpJsonRes = Invoke-Nik -NikHome $TestHome -Arguments @('help', '--json')
     $cliHelpJson = $cliHelpJsonRes.Output | ConvertFrom-Json
     $rootCommandNames = @($cliHelpJson.command.commands | ForEach-Object { $_.name })
-    $expectedCommands = @('init', 'build', 'run', 'test', 'clean', 'inspect', 'pkg', 'sdk', 'lsp', 'dap', 'mcp', 'export', 'version', 'help')
+    $expectedCommands = @('init', 'build', 'run', 'test', 'clean', 'inspect', 'pkg', 'sdk', 'lsp', 'dap', 'mcp', 'export', 'help')
     $hasAllCommands = (@($expectedCommands | Where-Object { $rootCommandNames -notcontains $_ }).Count -eq 0) -and ($rootCommandNames -notcontains 'completion')
     $rootTopicNames = @($cliHelpJson.command.topics | ForEach-Object { $_.name })
     $rootFlagsByName = @{}
@@ -699,8 +699,8 @@ try {
     $hasRootFlags = ($rootFlagsByName.ContainsKey('nikrun-home') -and [bool]$rootFlagsByName['nikrun-home'].persistent) -and
                     ($rootFlagsByName.ContainsKey('no-color') -and [bool]$rootFlagsByName['no-color'].persistent) -and
                     ($rootFlagsByName.ContainsKey('help') -and [bool]$rootFlagsByName['help'].builtIn) -and
-                    ($rootFlagsByName.ContainsKey('version') -and [bool]$rootFlagsByName['version'].builtIn)
-    Assert-True ($cliHelpJsonRes.ExitCode -eq 0 -and $cliHelpJson.schemaVersion -eq 1 -and $cliHelpJson.command.name -eq 'nik' -and $hasAllCommands -and ($rootTopicNames -contains 'manifest') -and $hasRootFlags) 'nik help --json exports complete root command tree (with export instead of root completion), help topics, persistent flags, and built-in flags'
+                    (-not $rootFlagsByName.ContainsKey('version'))
+    Assert-True ($cliHelpJsonRes.ExitCode -eq 0 -and $cliHelpJson.schemaVersion -eq 1 -and $cliHelpJson.command.name -eq 'nik' -and $hasAllCommands -and ($rootTopicNames -contains 'manifest') -and $hasRootFlags) 'nik help --json exports complete root command tree (with export instead of root completion), help topics, persistent flags, and built-in flags (without version)'
 
     $manifestTopicJsonRes = Invoke-Nik -NikHome $TestHome -Arguments @('help', 'manifest', 'build', '--json')
     $manifestTopicJson = $manifestTopicJsonRes.Output | ConvertFrom-Json
@@ -722,9 +722,9 @@ try {
     $emptyJson = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--json')).Output | ConvertFrom-Json
     Assert-True ($null -eq $emptyJson.PSObject.Properties['defaultSdkId'] -and $emptyJson.compilers.Count -eq 0 -and $emptyJson.totalSizeBytes -eq 0) 'nik sdk list --json reports empty state with totalSizeBytes = 0 and without defaultSdkId'
     Assert-True (($emptyJson.PSObject.Properties.Name -contains 'success') -and $emptyJson.success -eq $true) 'nik sdk list --json reports success: true like every other JSON result'
-    $verJsonRaw = Invoke-Nik -NikHome $TestHome -Arguments @('version', '--json')
+    $verJsonRaw = Invoke-Nik -NikHome $TestHome -Arguments @('self', 'version', '--json')
     $verJson = $verJsonRaw.Output | ConvertFrom-Json
-    Assert-True (($verJson.PSObject.Properties.Name -contains 'success') -and $verJson.success -eq $true -and $verJson.name -eq 'nik') 'nik version --json reports success: true'
+    Assert-True (($verJson.PSObject.Properties.Name -contains 'success') -and $verJson.success -eq $true -and $verJson.name -eq 'nik') 'nik self version --json reports success: true'
 
     $removedDef = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'default') -AllowFailure
     Assert-True ($removedDef.ExitCode -ne 0 -and $removedDef.Output -match 'unknown command "default" for "nik sdk"') 'nik sdk default subcommand is removed cleanly'
