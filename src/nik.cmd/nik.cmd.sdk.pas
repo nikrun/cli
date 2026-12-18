@@ -378,8 +378,43 @@ begin
   Result.Add('installPath', Docs.InstallPath);
 end;
 
+{ Comma-separated target triplets of the Target Units that belong to the Compiler build `FpcVersion`/`Commit`. }
+function JoinTargets(const Triplets: array of string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Triplets) do
+  begin
+    if Result <> '' then
+      Result := Result + ', ';
+    Result := Result + Triplets[I];
+  end;
+end;
+
+function InstalledTargetsOf(const TargetUnits: TInstalledTargetUnitsArray; const FpcVersion, Commit: string): string;
+var
+  I, N: Integer;
+  Triplets: array of string;
+begin
+  Triplets := nil;
+  N := 0;
+  for I := 0 to High(TargetUnits) do
+    if SameText(TargetUnits[I].Manifest.FpcVersion, FpcVersion) and
+       SameText(TargetUnits[I].Manifest.GitCommit, Commit) then
+    begin
+      SetLength(Triplets, N + 1);
+      Triplets[N] := TargetUnits[I].Manifest.TargetTriplet;
+      Inc(N);
+    end;
+  Result := JoinTargets(Triplets);
+end;
+
 { TSdkTextReporter }
 
+{ One row per Compiler. Target Units, Cross-Tools, Sysroots and Documentation are companions of a Compiler
+  (installed and removed with it), so they show up as its TARGETS column and in the size, not as lists of
+  their own. `--json` still reports every component. }
 procedure TSdkTextReporter.InstalledListed(const Compilers: TInstalledCompilerArray; const Sizes: TInt64Array;
   TotalSize: Int64; const Updates: TSdkUpdateCommits; const TargetUnits: TInstalledTargetUnitsArray;
   const TargetSizes: TInt64Array; const Tools: TInstalledCrossToolsArray; const ToolSizes: TInt64Array;
@@ -387,154 +422,54 @@ procedure TSdkTextReporter.InstalledListed(const Compilers: TInstalledCompilerAr
   const Docs: TInstalledDocsArray; const DocsSizes: TInt64Array; const DocsUpdates: TSdkUpdateCommits);
 var
   Table: ITable;
-  UpdLabel, CompilerLabel, ExtraSummary: string;
+  UpdLabel, CompilerLabel: string;
   I: Integer;
   AnyUpdate: Boolean;
 begin
-  if (Length(Compilers) = 0) and (Length(TargetUnits) = 0) and (Length(Tools) = 0) and
-     (Length(Sysroots) = 0) and (Length(Docs) = 0) then
+  if Length(Compilers) = 0 then
   begin
     WriteInfo('No SDK components installed in ' + GetNikrunSdkDir);
     WriteLn('    Run ' + StyleStrong('nik sdk install 3.2.4') + ' to install Free Pascal 3.2.4, or ' +
-            StyleStrong('nik sdk list --remote') + ' to browse available components.');
+            StyleStrong('nik sdk list --remote') + ' to browse available versions.');
     Exit;
   end;
 
   AnyUpdate := False;
-  if Length(Compilers) > 0 then
-  begin
-    Table := NewTable;
-    Table.AddColumn('VERSION', caLeft);
-    Table.AddColumn('CHANNEL', caLeft);
-    Table.AddColumn('HOST', caLeft);
-    Table.AddColumn('COMMIT', caLeft);
-    Table.AddColumn('UPDATE', caLeft);
-    Table.AddColumn('SIZE', caRight);
-    Table.AddColumn('PATH', caLeft);
-    Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
-    Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
-    Table.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trWarning));
-    Table.SetColumnStyle(6, ThemeStyle(CurrentTheme, trMuted));
+  for I := 0 to High(DocsUpdates) do
+    if DocsUpdates[I] <> '' then
+      AnyUpdate := True;
 
-    for I := 0 to High(Compilers) do
+  Table := NewTable;
+  Table.AddColumn('VERSION', caLeft);
+  Table.AddColumn('CHANNEL', caLeft);
+  Table.AddColumn('HOST', caLeft);
+  Table.AddColumn('COMMIT', caLeft);
+  Table.AddColumn('TARGETS', caLeft);
+  Table.AddColumn('UPDATE', caLeft);
+  Table.AddColumn('SIZE', caRight);
+  Table.AddColumn('PATH', caLeft);
+  Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
+  Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
+  Table.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
+  Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trMuted));
+  Table.SetColumnStyle(5, ThemeStyle(CurrentTheme, trWarning));
+  Table.SetColumnStyle(7, ThemeStyle(CurrentTheme, trMuted));
+
+  for I := 0 to High(Compilers) do
+  begin
+    if Updates[I] <> '' then
     begin
-      if Updates[I] <> '' then
-      begin
-        UpdLabel := '-> ' + ShortCommitOrUnknown(Updates[I]);
-        AnyUpdate := True;
-      end
-      else
-        UpdLabel := '';
-      Table.AddRow([Compilers[I].Manifest.FpcVersion, SdkChannelName(Compilers[I].Manifest.Channel),
-        Compilers[I].Manifest.HostTriplet, ShortCommitOrUnknown(Compilers[I].Manifest.GitCommit),
-        UpdLabel, FormatByteSize(Sizes[I]), Compilers[I].InstallPath]);
-    end;
-    Context.WriteLine(RenderOut(Table));
+      UpdLabel := '-> ' + ShortCommitOrUnknown(Updates[I]);
+      AnyUpdate := True;
+    end
+    else
+      UpdLabel := '';
+    Table.AddRow([Compilers[I].Manifest.FpcVersion, SdkChannelName(Compilers[I].Manifest.Channel),
+      Compilers[I].Manifest.HostTriplet, ShortCommitOrUnknown(Compilers[I].Manifest.GitCommit),
+      InstalledTargetsOf(TargetUnits, Compilers[I].Manifest.FpcVersion, Compilers[I].Manifest.GitCommit),
+      UpdLabel, FormatByteSize(Sizes[I]), Compilers[I].InstallPath]);
   end;
-
-  if Length(TargetUnits) > 0 then
-  begin
-    if Length(Compilers) > 0 then
-      Context.WriteLine('');
-    WriteInfo('Installed Target Units:');
-    Table := NewTable;
-    Table.AddColumn('VERSION', caLeft);
-    Table.AddColumn('CHANNEL', caLeft);
-    Table.AddColumn('TARGET', caLeft);
-    Table.AddColumn('COMMIT', caLeft);
-    Table.AddColumn('SIZE', caRight);
-    Table.AddColumn('PATH', caLeft);
-    Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
-    Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
-    Table.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(5, ThemeStyle(CurrentTheme, trMuted));
-    for I := 0 to High(TargetUnits) do
-      Table.AddRow([TargetUnits[I].Manifest.FpcVersion, SdkChannelName(TargetUnits[I].Manifest.Channel),
-        TargetUnits[I].Manifest.TargetTriplet, ShortCommitOrUnknown(TargetUnits[I].Manifest.GitCommit),
-        FormatByteSize(TargetSizes[I]), TargetUnits[I].InstallPath]);
-    Context.WriteLine(RenderOut(Table));
-  end;
-
-  if Length(Tools) > 0 then
-  begin
-    if (Length(Compilers) > 0) or (Length(TargetUnits) > 0) then
-      Context.WriteLine('');
-    WriteInfo('Installed Cross-Tools:');
-    Table := NewTable;
-    Table.AddColumn('TARGET OS', caLeft);
-    Table.AddColumn('HOST', caLeft);
-    Table.AddColumn('VERSION', caLeft);
-    Table.AddColumn('TARGETS', caLeft);
-    Table.AddColumn('SIZE', caRight);
-    Table.AddColumn('PATH', caLeft);
-    Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
-    Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
-    Table.SetColumnStyle(5, ThemeStyle(CurrentTheme, trMuted));
-    for I := 0 to High(Tools) do
-      Table.AddRow([Tools[I].Manifest.TargetOs, Tools[I].Manifest.HostTriplet,
-        Tools[I].Manifest.Version, JoinCommaSeparated(Tools[I].Manifest.Targets),
-        FormatByteSize(ToolSizes[I]), Tools[I].InstallPath]);
-    Context.WriteLine(RenderOut(Table));
-  end;
-
-  if Length(Sysroots) > 0 then
-  begin
-    if (Length(Compilers) > 0) or (Length(TargetUnits) > 0) or (Length(Tools) > 0) then
-      Context.WriteLine('');
-    WriteInfo('Installed Sysroots:');
-    Table := NewTable;
-    Table.AddColumn('TARGET', caLeft);
-    Table.AddColumn('DISTRO', caLeft);
-    Table.AddColumn('BASELINE', caLeft);
-    Table.AddColumn('SIZE', caRight);
-    Table.AddColumn('PATH', caLeft);
-    Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
-    Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
-    Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trMuted));
-    for I := 0 to High(Sysroots) do
-      Table.AddRow([Sysroots[I].Manifest.TargetTriplet, Sysroots[I].Manifest.Distro,
-        Sysroots[I].Manifest.Baseline, FormatByteSize(SysrootSizes[I]),
-        Sysroots[I].InstallPath]);
-    Context.WriteLine(RenderOut(Table));
-  end;
-
-  if Length(Docs) > 0 then
-  begin
-    if (Length(Compilers) > 0) or (Length(TargetUnits) > 0) or (Length(Tools) > 0) or (Length(Sysroots) > 0) then
-      Context.WriteLine('');
-    WriteInfo('Installed Documentation:');
-    Table := NewTable;
-    Table.AddColumn('VERSION', caLeft);
-    Table.AddColumn('CHANNEL', caLeft);
-    Table.AddColumn('DOCS REF', caLeft);
-    Table.AddColumn('COMMIT', caLeft);
-    Table.AddColumn('UPDATE', caLeft);
-    Table.AddColumn('SIZE', caRight);
-    Table.AddColumn('PATH', caLeft);
-    Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
-    Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
-    Table.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trWarning));
-    Table.SetColumnStyle(6, ThemeStyle(CurrentTheme, trMuted));
-    for I := 0 to High(Docs) do
-    begin
-      if DocsUpdates[I] <> '' then
-      begin
-        UpdLabel := '-> ' + ShortCommitOrUnknown(DocsUpdates[I]);
-        AnyUpdate := True;
-      end
-      else
-        UpdLabel := '';
-      Table.AddRow([Docs[I].Manifest.FpcVersion, SdkChannelName(Docs[I].Manifest.Channel),
-        Docs[I].Manifest.GitRef, ShortCommitOrUnknown(Docs[I].Manifest.GitCommit),
-        UpdLabel, FormatByteSize(DocsSizes[I]), Docs[I].InstallPath]);
-    end;
-    Context.WriteLine(RenderOut(Table));
-  end;
+  Context.WriteLine(RenderOut(Table));
 
   if AnyUpdate then
   begin
@@ -546,21 +481,9 @@ begin
     CompilerLabel := 'Compiler'
   else
     CompilerLabel := 'Compilers';
-  ExtraSummary := '';
-  if Length(TargetUnits) > 0 then
-    ExtraSummary := ExtraSummary + Format(', %d Target Units', [Length(TargetUnits)]);
-  if Length(Tools) > 0 then
-    ExtraSummary := ExtraSummary + Format(', %d Cross-Tools', [Length(Tools)]);
-  if Length(Sysroots) = 1 then
-    ExtraSummary := ExtraSummary + ', 1 Sysroot'
-  else if Length(Sysroots) > 1 then
-    ExtraSummary := ExtraSummary + Format(', %d Sysroots', [Length(Sysroots)]);
-  if Length(Docs) > 0 then
-    ExtraSummary := ExtraSummary + Format(', %d Documentation', [Length(Docs)]);
-
   Context.WriteLine('');
-  WriteLn(StyleMuted(Format('%d %s%s installed (%s total)',
-    [Length(Compilers), CompilerLabel, ExtraSummary, FormatByteSize(TotalSize)])));
+  WriteLn(StyleMuted(Format('%d %s installed (%s total, including companion components)',
+    [Length(Compilers), CompilerLabel, FormatByteSize(TotalSize)])));
 end;
 
 procedure TSdkTextReporter.RemoteListed(const Index: TSdkIndex; const Compilers: TRemoteCompilerArray;
@@ -571,178 +494,59 @@ procedure TSdkTextReporter.RemoteListed(const Index: TSdkIndex; const Compilers:
   const InstalledDocs: TInstalledDocsArray);
 var
   MatchedCompiler: TInstalledCompiler;
-  MatchedTargetUnits: TInstalledTargetUnits;
-  MatchedTools: TInstalledCrossTools;
-  MatchedSysroot: TInstalledSysroot;
-  MatchedDocs: TInstalledDocs;
   I: Integer;
   HasInst, UpdateAvail: Boolean;
-  InstLabel, UpdLabel: string;
+  InstLabel, UpdLabel, Targets: string;
   Table: ITable;
 begin
-  if (Length(Compilers) = 0) and (Length(TargetUnits) = 0) and (Length(Tools) = 0) and
-     (Length(Sysroots) = 0) and (Length(Docs) = 0) then
+  if Length(Compilers) = 0 then
   begin
     WriteInfo('No remote SDK components matched the specified filters.');
     Exit;
   end;
 
-  if Length(Compilers) > 0 then
+  Table := NewTable;
+  Table.AddColumn('VERSION', caLeft);
+  Table.AddColumn('CHANNEL', caLeft);
+  Table.AddColumn('HOST', caLeft);
+  Table.AddColumn('COMMIT', caLeft);
+  Table.AddColumn('INSTALLED', caLeft);
+  Table.AddColumn('UPDATE', caLeft);
+  Table.AddColumn('SIZE', caRight);
+  Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
+  Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
+  Table.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
+  Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trMuted));
+  Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trSuccess));
+  Table.SetColumnStyle(5, ThemeStyle(CurrentTheme, trWarning));
+
+  for I := 0 to High(Compilers) do
   begin
-    Table := NewTable;
-    Table.AddColumn('VERSION', caLeft);
-    Table.AddColumn('CHANNEL', caLeft);
-    Table.AddColumn('HOST', caLeft);
-    Table.AddColumn('COMMIT', caLeft);
-    Table.AddColumn('INSTALLED', caLeft);
-    Table.AddColumn('UPDATE', caLeft);
-    Table.AddColumn('SIZE', caRight);
-    Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
-    Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
-    Table.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trSuccess));
-    Table.SetColumnStyle(5, ThemeStyle(CurrentTheme, trWarning));
-
-    for I := 0 to High(Compilers) do
+    HasInst := MatchRemoteCompilerInstallState(Installed, Compilers[I], MatchedCompiler, UpdateAvail);
+    InstLabel := '';
+    UpdLabel := '';
+    if HasInst then
     begin
-      HasInst := MatchRemoteCompilerInstallState(Installed, Compilers[I], MatchedCompiler, UpdateAvail);
-      InstLabel := '';
-      UpdLabel := '';
-      if HasInst then
-      begin
-        InstLabel := ShortCommitOrUnknown(MatchedCompiler.Manifest.GitCommit);
-        if UpdateAvail then
-          UpdLabel := '-> ' + ShortCommitOrUnknown(Compilers[I].GitCommit);
-      end;
-      Table.AddRow([Compilers[I].FpcVersion, SdkChannelName(Compilers[I].Channel), Compilers[I].HostTriplet,
-        ShortCommitOrUnknown(Compilers[I].GitCommit), InstLabel, UpdLabel,
-        FormatByteSize(Compilers[I].SizeBytes)]);
+      InstLabel := ShortCommitOrUnknown(MatchedCompiler.Manifest.GitCommit);
+      if UpdateAvail then
+        UpdLabel := '-> ' + ShortCommitOrUnknown(Compilers[I].GitCommit);
     end;
-    Context.WriteLine(RenderOut(Table));
+    Table.AddRow([Compilers[I].FpcVersion, SdkChannelName(Compilers[I].Channel), Compilers[I].HostTriplet,
+      ShortCommitOrUnknown(Compilers[I].GitCommit), InstLabel, UpdLabel, FormatByteSize(Compilers[I].SizeBytes)]);
   end;
-
-  if Length(TargetUnits) > 0 then
-  begin
-    if Length(Compilers) > 0 then
-      Context.WriteLine('');
-    WriteInfo('Remote Target Units (for cross-compilation):');
-    Table := NewTable;
-    Table.AddColumn('VERSION', caLeft);
-    Table.AddColumn('CHANNEL', caLeft);
-    Table.AddColumn('TARGET', caLeft);
-    Table.AddColumn('COMMIT', caLeft);
-    Table.AddColumn('INSTALLED', caLeft);
-    Table.AddColumn('SIZE', caRight);
-    Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
-    Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
-    Table.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trSuccess));
-
-    for I := 0 to High(TargetUnits) do
+  Context.WriteLine(RenderOut(Table));
+  Targets := '';
+  for I := 0 to High(TargetUnits) do
+    if Pos(TargetUnits[I].TargetTriplet + ',', Targets + ',') = 0 then
     begin
-      InstLabel := '';
-      if TryFindInstalledTargetUnits(InstalledTargetUnits, TargetUnits[I].FpcVersion,
-           TPlatform.Parse(TargetUnits[I].TargetTriplet), TargetUnits[I].GitCommit, MatchedTargetUnits) then
-        InstLabel := ShortCommitOrUnknown(MatchedTargetUnits.Manifest.GitCommit);
-      Table.AddRow([TargetUnits[I].FpcVersion, SdkChannelName(TargetUnits[I].Channel), TargetUnits[I].TargetTriplet,
-        ShortCommitOrUnknown(TargetUnits[I].GitCommit), InstLabel,
-        FormatByteSize(TargetUnits[I].SizeBytes)]);
+      if Targets <> '' then
+        Targets := Targets + ', ';
+      Targets := Targets + TargetUnits[I].TargetTriplet;
     end;
-    Context.WriteLine(RenderOut(Table));
-  end;
-
-  if Length(Tools) > 0 then
-  begin
-    if (Length(Compilers) > 0) or (Length(TargetUnits) > 0) then
-      Context.WriteLine('');
-    WriteInfo('Remote Cross-Tools (GNU cross-binutils):');
-    Table := NewTable;
-    Table.AddColumn('TARGET OS', caLeft);
-    Table.AddColumn('HOST', caLeft);
-    Table.AddColumn('VERSION', caLeft);
-    Table.AddColumn('INSTALLED', caLeft);
-    Table.AddColumn('SIZE', caRight);
-    Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
-    Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
-    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trSuccess));
-
-    for I := 0 to High(Tools) do
-    begin
-      InstLabel := '';
-      if TryFindInstalledCrossTools(InstalledTools, TPlatform.Parse(Tools[I].HostTriplet),
-           ParseOs(Tools[I].TargetOs), TPlatform.Unknown, MatchedTools) then
-        InstLabel := MatchedTools.Manifest.Version;
-      Table.AddRow([Tools[I].TargetOs, Tools[I].HostTriplet,
-        Tools[I].Version, InstLabel, FormatByteSize(Tools[I].SizeBytes)]);
-    end;
-    Context.WriteLine(RenderOut(Table));
-  end;
-
-  if Length(Sysroots) > 0 then
-  begin
-    if (Length(Compilers) > 0) or (Length(TargetUnits) > 0) or (Length(Tools) > 0) then
-      Context.WriteLine('');
-    WriteInfo('Remote Sysroots (for Linux cross-linking):');
-    Table := NewTable;
-    Table.AddColumn('TARGET', caLeft);
-    Table.AddColumn('DISTRO', caLeft);
-    Table.AddColumn('BASELINE', caLeft);
-    Table.AddColumn('INSTALLED', caLeft);
-    Table.AddColumn('SIZE', caRight);
-    Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
-    Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
-    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trSuccess));
-
-    for I := 0 to High(Sysroots) do
-    begin
-      InstLabel := '';
-      if TryFindInstalledSysroot(InstalledSysroots, TPlatform.Parse(Sysroots[I].TargetTriplet), MatchedSysroot) then
-        InstLabel := MatchedSysroot.Manifest.Baseline;
-      Table.AddRow([Sysroots[I].TargetTriplet, Sysroots[I].Distro,
-        Sysroots[I].Baseline, InstLabel, FormatByteSize(Sysroots[I].SizeBytes)]);
-    end;
-    Context.WriteLine(RenderOut(Table));
-  end;
-
-  if Length(Docs) > 0 then
-  begin
-    if (Length(Compilers) > 0) or (Length(TargetUnits) > 0) or (Length(Tools) > 0) or (Length(Sysroots) > 0) then
-      Context.WriteLine('');
-    WriteInfo('Remote Documentation:');
-    Table := NewTable;
-    Table.AddColumn('VERSION', caLeft);
-    Table.AddColumn('CHANNEL', caLeft);
-    Table.AddColumn('DOCS REF', caLeft);
-    Table.AddColumn('COMMIT', caLeft);
-    Table.AddColumn('INSTALLED', caLeft);
-    Table.AddColumn('UPDATE', caLeft);
-    Table.AddColumn('SIZE', caRight);
-    Table.SetHeaderStyle(ThemeStyle(CurrentTheme, trHeading));
-    Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
-    Table.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trMuted));
-    Table.SetColumnStyle(4, ThemeStyle(CurrentTheme, trSuccess));
-    Table.SetColumnStyle(5, ThemeStyle(CurrentTheme, trWarning));
-
-    for I := 0 to High(Docs) do
-    begin
-      HasInst := MatchRemoteDocsInstallState(InstalledDocs, Docs[I], MatchedDocs, UpdateAvail);
-      InstLabel := '';
-      UpdLabel := '';
-      if HasInst then
-      begin
-        InstLabel := ShortCommitOrUnknown(MatchedDocs.Manifest.GitCommit);
-        if UpdateAvail then
-          UpdLabel := '-> ' + ShortCommitOrUnknown(Docs[I].GitCommit);
-      end;
-      Table.AddRow([Docs[I].FpcVersion, SdkChannelName(Docs[I].Channel), Docs[I].GitRef,
-        ShortCommitOrUnknown(Docs[I].GitCommit), InstLabel, UpdLabel,
-        FormatByteSize(Docs[I].SizeBytes)]);
-    end;
-    Context.WriteLine(RenderOut(Table));
-  end;
+  Context.WriteLine('');
+  if Targets <> '' then
+    WriteLn(StyleMuted('Cross targets: ' + Targets));
+  WriteLn(StyleMuted('Install with ''nik sdk install <version>'' (add ''--target <triplet>'' for a cross target).'));
 end;
 
 procedure TSdkTextReporter.SdkInstalled(const Res: TSdkInstallResult);
