@@ -1066,7 +1066,7 @@ begin
   end
   else
     Result :=
-      '**Compiler Status:** Not installed locally (`~/.nikrun/sdk/compilers/`).' + #10 +
+      '**Compiler Status:** Not installed locally (`' + GetNikrunCompilersDir + '`).' + #10 +
       '- Run `nik sdk install ' + Cand.Version + '` or `nik build` to download and verify this Compiler.';
 end;
 

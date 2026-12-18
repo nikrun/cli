@@ -2061,8 +2061,8 @@ begin
   inherited Create('sdk', 'Discover, install, update, inspect and remove Free Pascal SDKs');
   Group := 'Toolchain commands';
   Description := 'Manage the portable Free Pascal SDKs (Compilers, Target Units, Cross-Tools, ' +
-    'Sysroots, and Documentation) that `nik` builds with. They live in `~/.nikrun/sdk` ' +
-    '(or `NIKRUN_HOME`) and are installed on demand.';
+    'Sysroots, and Documentation) that `nik` builds with. They live in `' + GetNikrunSdkDir +
+    '` (relocatable via `NIKRUN_HOME`) and are installed on demand.';
   Examples :=
     '```'#10 +
     'nik sdk list'#10 +
