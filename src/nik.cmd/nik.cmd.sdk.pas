@@ -774,53 +774,83 @@ begin
   end;
 end;
 
+{ One SDK entry of an install, update or uninstall result: the Compiler of a Free Pascal version plus the
+  cross targets (Target Units) handled together with it. Cross-Tools, Sysroots and Documentation are companions and
+  are not reported on their own. A Target Units operation without a Compiler gets a bare entry (`id` is null). }
+function BareSdkJson(Channel: TSdkChannel; const FpcVersion, Commit: string): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('id', TJSONNull.Create);
+  Result.Add('channel', SdkChannelName(Channel));
+  Result.Add('fpc', FpcJson(FpcVersion));
+  Result.Add('git', GitJson('', Commit, False));
+  Result.Add('targets', TJSONArray.Create);
+end;
+
+function SdkKey(const FpcVersion, Commit: string): string;
+begin
+  Result := FpcVersion + '|' + Trim(Commit);
+end;
+
+{ The entry of `Arr` for the SDK of this version and commit; a bare one is added when there is none. }
+function FindOrAddSdk(Arr: TJSONArray; Keys: TStringList; Channel: TSdkChannel;
+  const FpcVersion, Commit: string): TJSONObject;
+var
+  Idx: Integer;
+begin
+  Idx := Keys.IndexOf(SdkKey(FpcVersion, Commit));
+  if Idx >= 0 then
+    Exit(Arr.Objects[Idx]);
+  Result := BareSdkJson(Channel, FpcVersion, Commit);
+  Arr.Add(Result);
+  Keys.Add(SdkKey(FpcVersion, Commit));
+end;
+
+function InstalledSdkJson(const Compiler: TInstalledCompiler): TJSONObject;
+begin
+  Result := CompilerJson(Compiler);
+  Result.Add('targets', TJSONArray.Create);
+end;
+
 function BuildInstalledResultJson(const Res: TSdkInstallResult): TJSONObject;
 var
-  CompilersArr, TargetUnitsArr, ToolsArr, SysrootsArr, DocsArr: TJSONArray;
+  SdksArr: TJSONArray;
+  Keys: TStringList;
   I: Integer;
 begin
   Result := TJSONObject.Create;
+  Keys := TStringList.Create;
   try
     Result.Add('success', True);
     Result.Add('nikrunHome', GetNikrunHomeDir);
 
-    CompilersArr := TJSONArray.Create;
-    Result.Add('compilers', CompilersArr);
+    SdksArr := TJSONArray.Create;
+    Result.Add('sdks', SdksArr);
     for I := 0 to High(Res.Compilers) do
-      CompilersArr.Add(CompilerJson(Res.Compilers[I]));
-
-    TargetUnitsArr := TJSONArray.Create;
-    Result.Add('targetUnits', TargetUnitsArr);
+    begin
+      SdksArr.Add(InstalledSdkJson(Res.Compilers[I]));
+      Keys.Add(SdkKey(Res.Compilers[I].Manifest.FpcVersion, Res.Compilers[I].Manifest.GitCommit));
+    end;
     for I := 0 to High(Res.TargetUnits) do
-      TargetUnitsArr.Add(TargetUnitsJson(Res.TargetUnits[I]));
-
-    ToolsArr := TJSONArray.Create;
-    Result.Add('crossTools', ToolsArr);
-    for I := 0 to High(Res.CrossTools) do
-      ToolsArr.Add(CrossToolsJson(Res.CrossTools[I]));
-
-    SysrootsArr := TJSONArray.Create;
-    Result.Add('sysroots', SysrootsArr);
-    for I := 0 to High(Res.Sysroots) do
-      SysrootsArr.Add(SysrootJson(Res.Sysroots[I]));
-
-    DocsArr := TJSONArray.Create;
-    Result.Add('docs', DocsArr);
-    for I := 0 to High(Res.Docs) do
-      DocsArr.Add(DocsJson(Res.Docs[I]));
+      FindOrAddSdk(SdksArr, Keys, Res.TargetUnits[I].Manifest.Channel, Res.TargetUnits[I].Manifest.FpcVersion,
+        Res.TargetUnits[I].Manifest.GitCommit).Arrays['targets'].Add(Res.TargetUnits[I].Manifest.TargetTriplet);
   except
+    Keys.Free;
     Result.Free;
     raise;
   end;
+  Keys.Free;
 end;
 
 function BuildUpdatedResultJson(const Res: TSdkUpdateResult; UpdatedCount, UpToDateCount: Integer): TJSONObject;
 var
   I, J: Integer;
   ItemObj: TJSONObject;
-  Arr, TargetArr, DocsArr, RemArr: TJSONArray;
+  Arr, RemArr: TJSONArray;
+  Keys: TStringList;
 begin
   Result := TJSONObject.Create;
+  Keys := TStringList.Create;
   try
     Result.Add('success', True);
     Result.Add('nikrunHome', GetNikrunHomeDir);
@@ -828,11 +858,12 @@ begin
     Result.Add('upToDateCount', UpToDateCount);
 
     Arr := TJSONArray.Create;
-    Result.Add('compilers', Arr);
+    Result.Add('sdks', Arr);
     for I := 0 to High(Res.Compilers) do
     begin
       ItemObj := TJSONObject.Create;
       Arr.Add(ItemObj);
+      Keys.Add(SdkKey(Res.Compilers[I].FpcVersion, Res.Compilers[I].CurrentCommit));
       ItemObj.Add('channel', SdkChannelName(Res.Compilers[I].Channel));
       ItemObj.Add('fpc', FpcJson(Res.Compilers[I].FpcVersion));
       ItemObj.Add('host', HostOrTargetJson(Res.Compilers[I].HostOs, Res.Compilers[I].HostCpuArch, Res.Compilers[I].HostTriplet));
@@ -842,6 +873,7 @@ begin
       ItemObj.Add('currentId', Res.Compilers[I].CurrentId);
       ItemObj.Add('currentCommit', StringOrNull(Trim(Res.Compilers[I].CurrentCommit)));
       ItemObj.Add('installPath', Res.Compilers[I].InstallPath);
+      ItemObj.Add('targets', TJSONArray.Create);
 
       RemArr := TJSONArray.Create;
       ItemObj.Add('removedPaths', RemArr);
@@ -849,55 +881,16 @@ begin
         RemArr.Add(Res.Compilers[I].RemovedPaths[J]);
     end;
 
-    TargetArr := TJSONArray.Create;
-    Result.Add('targetUnits', TargetArr);
     for I := 0 to High(Res.TargetUnits) do
-    begin
-      ItemObj := TJSONObject.Create;
-      TargetArr.Add(ItemObj);
-      ItemObj.Add('channel', SdkChannelName(Res.TargetUnits[I].Channel));
-      ItemObj.Add('fpc', FpcJson(Res.TargetUnits[I].FpcVersion));
-      ItemObj.Add('target', HostOrTargetJson(Res.TargetUnits[I].TargetOs, Res.TargetUnits[I].TargetCpuArch, Res.TargetUnits[I].TargetTriplet));
-      ItemObj.Add('action', Res.TargetUnits[I].ActionName);
-      ItemObj.Add('previousId', Res.TargetUnits[I].PreviousId);
-      ItemObj.Add('previousCommit', StringOrNull(Trim(Res.TargetUnits[I].PreviousCommit)));
-      ItemObj.Add('currentId', Res.TargetUnits[I].CurrentId);
-      ItemObj.Add('currentCommit', StringOrNull(Trim(Res.TargetUnits[I].CurrentCommit)));
-      ItemObj.Add('installPath', Res.TargetUnits[I].InstallPath);
-
-      RemArr := TJSONArray.Create;
-      ItemObj.Add('removedPaths', RemArr);
-      for J := 0 to High(Res.TargetUnits[I].RemovedPaths) do
-        RemArr.Add(Res.TargetUnits[I].RemovedPaths[J]);
-    end;
-
-    DocsArr := TJSONArray.Create;
-    Result.Add('docs', DocsArr);
-    for I := 0 to High(Res.Docs) do
-    begin
-      ItemObj := TJSONObject.Create;
-      DocsArr.Add(ItemObj);
-      ItemObj.Add('channel', SdkChannelName(Res.Docs[I].Channel));
-      ItemObj.Add('fpc', FpcJson(Res.Docs[I].FpcVersion, Res.Docs[I].FpcRef, Res.Docs[I].FpcRef <> ''));
-      ItemObj.Add('docsRef', StringOrNull(Trim(Res.Docs[I].DocsRef)));
-      ItemObj.Add('action', Res.Docs[I].ActionName);
-      ItemObj.Add('previousId', StringOrNull(Trim(Res.Docs[I].PreviousId)));
-      ItemObj.Add('previousCommit', StringOrNull(Trim(Res.Docs[I].PreviousCommit)));
-      ItemObj.Add('currentId', Res.Docs[I].CurrentId);
-      ItemObj.Add('currentCommit', StringOrNull(Trim(Res.Docs[I].CurrentCommit)));
-      ItemObj.Add('installPath', Res.Docs[I].InstallPath);
-
-      RemArr := TJSONArray.Create;
-      ItemObj.Add('removedPaths', RemArr);
-      for J := 0 to High(Res.Docs[I].RemovedPaths) do
-        RemArr.Add(Res.Docs[I].RemovedPaths[J]);
-    end;
+      FindOrAddSdk(Arr, Keys, Res.TargetUnits[I].Channel, Res.TargetUnits[I].FpcVersion,
+        Res.TargetUnits[I].CurrentCommit).Arrays['targets'].Add(Res.TargetUnits[I].TargetTriplet);
   except
+    Keys.Free;
     Result.Free;
     raise;
   end;
+  Keys.Free;
 end;
-
 procedure TSdkJsonReporter.SdkInstalled(const Res: TSdkInstallResult);
 var
   Root: TJSONObject;
@@ -926,42 +919,44 @@ procedure TSdkJsonReporter.Uninstalled(const Res: TSdkUninstallResult);
 var
   Root: TJSONObject;
   Removed, Remaining: TJSONArray;
+  RemovedKeys, RemainingKeys: TStringList;
   I: Integer;
 begin
   Root := TJSONObject.Create;
+  RemovedKeys := TStringList.Create;
+  RemainingKeys := TStringList.Create;
   try
     Root.Add('success', True);
     Removed := TJSONArray.Create;
     Root.Add('removed', Removed);
     for I := 0 to High(Res.Compilers) do
-      Removed.Add(WithKindJson(sckCompiler, CompilerJson(Res.Compilers[I])));
+    begin
+      Removed.Add(InstalledSdkJson(Res.Compilers[I]));
+      RemovedKeys.Add(SdkKey(Res.Compilers[I].Manifest.FpcVersion, Res.Compilers[I].Manifest.GitCommit));
+    end;
     for I := 0 to High(Res.TargetUnits) do
-      Removed.Add(WithKindJson(sckTargetUnits, TargetUnitsJson(Res.TargetUnits[I])));
-    for I := 0 to High(Res.CrossTools) do
-      Removed.Add(WithKindJson(sckCrossTools, CrossToolsJson(Res.CrossTools[I])));
-    for I := 0 to High(Res.Sysroots) do
-      Removed.Add(WithKindJson(sckSysroot, SysrootJson(Res.Sysroots[I])));
-    for I := 0 to High(Res.Docs) do
-      Removed.Add(WithKindJson(sckDocs, DocsJson(Res.Docs[I])));
+      FindOrAddSdk(Removed, RemovedKeys, Res.TargetUnits[I].Manifest.Channel, Res.TargetUnits[I].Manifest.FpcVersion,
+        Res.TargetUnits[I].Manifest.GitCommit).Arrays['targets'].Add(Res.TargetUnits[I].Manifest.TargetTriplet);
 
     Remaining := TJSONArray.Create;
     Root.Add('remaining', Remaining);
-    if Res.UninstalledTargetUnitsOnly then
+    for I := 0 to High(Res.RemainingCompilers) do
     begin
-      for I := 0 to High(Res.RemainingTargetUnits) do
-        Remaining.Add(WithKindJson(sckTargetUnits, TargetUnitsJson(Res.RemainingTargetUnits[I])));
-    end
-    else
-    begin
-      for I := 0 to High(Res.RemainingCompilers) do
-        Remaining.Add(WithKindJson(sckCompiler, CompilerJson(Res.RemainingCompilers[I])));
+      Remaining.Add(InstalledSdkJson(Res.RemainingCompilers[I]));
+      RemainingKeys.Add(SdkKey(Res.RemainingCompilers[I].Manifest.FpcVersion,
+        Res.RemainingCompilers[I].Manifest.GitCommit));
     end;
+    for I := 0 to High(Res.RemainingTargetUnits) do
+      FindOrAddSdk(Remaining, RemainingKeys, Res.RemainingTargetUnits[I].Manifest.Channel,
+        Res.RemainingTargetUnits[I].Manifest.FpcVersion, Res.RemainingTargetUnits[I].Manifest.GitCommit)
+        .Arrays['targets'].Add(Res.RemainingTargetUnits[I].Manifest.TargetTriplet);
     WriteJsonObject(Root);
   finally
+    RemainingKeys.Free;
+    RemovedKeys.Free;
     Root.Free;
   end;
 end;
-
 procedure TSdkJsonReporter.Described(const Compiler: TInstalledCompiler; SizeBytes: Int64;
   const Paths: TCompilerResolvedPaths; const DocsDir: string);
 var

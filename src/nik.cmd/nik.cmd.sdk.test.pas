@@ -471,10 +471,10 @@ begin
     try
       AssertEquals(0, ExitCode);
       AssertTrue(Obj.Booleans['success']);
-      AssertEquals(1, Obj.Arrays['compilers'].Count);
-      AssertEquals('fpc-3.3.1-local', Obj.Arrays['compilers'].Objects[0].Strings['id']);
-      AssertEquals('insider', Obj.Arrays['compilers'].Objects[0].Strings['channel']);
-      AssertEquals(0, Obj.Arrays['targetUnits'].Count);
+      AssertEquals(1, Obj.Arrays['sdks'].Count);
+      AssertEquals('fpc-3.3.1-local', Obj.Arrays['sdks'].Objects[0].Strings['id']);
+      AssertEquals('insider', Obj.Arrays['sdks'].Objects[0].Strings['channel']);
+      AssertEquals(0, Obj.Arrays['sdks'].Objects[0].Arrays['targets'].Count);
     finally
       Obj.Free;
     end;
@@ -490,10 +490,10 @@ begin
     try
       AssertEquals(0, ExitCode);
       AssertTrue(Obj.Booleans['success']);
-      AssertEquals(0, Obj.Arrays['compilers'].Count);
-      AssertEquals(1, Obj.Arrays['targetUnits'].Count);
-      AssertEquals('nikrun-fpc-target-3.3.1-x86_64-linux', Obj.Arrays['targetUnits'].Objects[0].Strings['id']);
-      AssertEquals('insider', Obj.Arrays['targetUnits'].Objects[0].Strings['channel']);
+      AssertEquals(1, Obj.Arrays['sdks'].Count);
+      AssertTrue('no Compiler in this operation', Obj.Arrays['sdks'].Objects[0].Nulls['id']);
+      AssertEquals('insider', Obj.Arrays['sdks'].Objects[0].Strings['channel']);
+      AssertEquals('x86_64-linux', Obj.Arrays['sdks'].Objects[0].Arrays['targets'].Strings[0]);
     finally
       Obj.Free;
     end;
@@ -509,9 +509,7 @@ begin
     try
       AssertEquals(0, ExitCode);
       AssertTrue(Obj.Booleans['success']);
-      AssertEquals(1, Obj.Arrays['docs'].Count);
-      AssertEquals('nikrun-fpc-docs-3.2.2-11223344', Obj.Arrays['docs'].Objects[0].Strings['id']);
-      AssertEquals('stable', Obj.Arrays['docs'].Objects[0].Strings['channel']);
+      AssertEquals('Documentation is a companion, not an SDK of its own', 0, Obj.Arrays['sdks'].Count);
     finally
       Obj.Free;
     end;
@@ -531,11 +529,8 @@ begin
     try
       AssertEquals(0, ExitCode);
       AssertTrue(Obj.Booleans['success']);
-      AssertEquals(2, Obj.Arrays['removed'].Count);
-      AssertEquals('compiler', Obj.Arrays['removed'].Objects[0].Strings['kind']);
+      AssertEquals(1, Obj.Arrays['removed'].Count);
       AssertEquals('fake-sdk', Obj.Arrays['removed'].Objects[0].Strings['id']);
-      AssertEquals('docs', Obj.Arrays['removed'].Objects[1].Strings['kind']);
-      AssertEquals('nikrun-fpc-docs-3.2.2-11223344', Obj.Arrays['removed'].Objects[1].Strings['id']);
       AssertEquals(0, Obj.Arrays['remaining'].Count);
     finally
       Obj.Free;
@@ -569,8 +564,8 @@ begin
     AssertTrue('received done event', LastDone <> nil);
     try
       AssertTrue(LastDone.Booleans['success']);
-      AssertEquals(1, LastDone.Arrays['compilers'].Count);
-      AssertEquals('fpc-3.3.1-local', LastDone.Arrays['compilers'].Objects[0].Strings['id']);
+      AssertEquals(1, LastDone.Arrays['sdks'].Count);
+      AssertEquals('fpc-3.3.1-local', LastDone.Arrays['sdks'].Objects[0].Strings['id']);
     finally
       LastDone.Free;
     end;
@@ -644,8 +639,9 @@ begin
   try
     AssertTrue(DoneObj.Booleans['success']);
     AssertEquals(0, DoneObj.Integers['updatedCount']);
-    AssertTrue('targetUnits array in update done payload', DoneObj.Find('targetUnits') is TJSONArray);
-    AssertTrue('docs array in update done payload', DoneObj.Find('docs') is TJSONArray);
+    AssertTrue('sdks array in update done payload', DoneObj.Find('sdks') is TJSONArray);
+    AssertTrue('no separate targetUnits list in update done payload', DoneObj.Find('targetUnits') = nil);
+    AssertTrue('no separate docs list in update done payload', DoneObj.Find('docs') = nil);
   finally
     DoneObj.Free;
   end;

@@ -1390,7 +1390,7 @@ program:
 
     $uninstTarget = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'uninstall', '3.3.1', '--target', $MockTargetCrossWin.TargetTriplet, '--json')
     $uninstTargetObj = $uninstTarget.Output.Trim() | ConvertFrom-Json
-    Assert-True ($uninstTarget.ExitCode -eq 0 -and @($uninstTargetObj.removed).Count -eq 3 -and @($uninstTargetObj.removed)[0].id -eq $MockTargetCrossWin.TargetPackId) "nik sdk uninstall 3.3.1 --target $($MockTargetCrossWin.TargetTriplet) removes Target Units and prunes unused Cross-Tools and Sysroots cleanly"
+    Assert-True ($uninstTarget.ExitCode -eq 0 -and @($uninstTargetObj.removed).Count -eq 1 -and @(@($uninstTargetObj.removed)[0].targets) -contains $MockTargetCrossWin.TargetTriplet) "nik sdk uninstall 3.3.1 --target $($MockTargetCrossWin.TargetTriplet) removes Target Units and prunes unused Cross-Tools and Sysroots cleanly"
     Assert-True ((-not (Test-Path ([System.IO.Path]::Combine($CrossMockHome, 'sdk', 'crosstools', $MockToolsLinux.ToolsId)))) -and
                  (-not (Test-Path ([System.IO.Path]::Combine($CrossMockHome, 'sdk', 'sysroots', $MockSysrootCrossLin.SysrootId))))) 'Unused Cross-Tools and Sysroot directories were automatically pruned on Target Units uninstall'
 
