@@ -34,6 +34,7 @@ type
     UnixFallbackProfile: string;
     WindowsEnvironmentKey: string;
     WindowsUninstallKey: string;
+    WindowsTempDir: string;
     BroadcastWindowsEnvChange: Boolean;
     SpawnDeferredCleanup: Boolean;
   end;
@@ -179,7 +180,6 @@ const
   TH32CS_SNAPPROCESS = DWORD($00000002);
   PROCESS_QUERY_LIMITED_INFORMATION = DWORD($00001000);
   SMTO_ABORTIFHUNG = UINT($0002);
-  ERROR_NOT_SAME_DEVICE_WIN = DWORD(17);
 
 {$PUSH}
 {$PACKRECORDS C}
@@ -223,6 +223,23 @@ begin
   Result := NormLeft = NormRight;
   {$ENDIF}
 end;
+
+{$IFDEF WINDOWS}
+function IsPathInsideOrEqual(const CandidatePath, RootDir: string): Boolean;
+var
+  NormCandidate, NormRoot, RootPrefix: string;
+begin
+  if (Trim(CandidatePath) = '') or (Trim(RootDir) = '') then
+    Exit(False);
+  NormCandidate := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Trim(CandidatePath))));
+  NormRoot := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Trim(RootDir))));
+  if SameText(NormCandidate, NormRoot) then
+    Exit(True);
+  RootPrefix := IncludeTrailingPathDelimiter(NormRoot);
+  Result := (Length(NormCandidate) > Length(RootPrefix)) and
+            SameText(Copy(NormCandidate, 1, Length(RootPrefix)), RootPrefix);
+end;
+{$ENDIF}
 
 function StripLeadingV(const Raw: string): string;
 begin
@@ -1278,34 +1295,125 @@ begin
   Result := RegDeleteKeyW(HKEY_CURRENT_USER, PWideChar(WideSubKey)) = ERROR_SUCCESS;
 end;
 
-procedure SpawnDeferredWindowsFileCleanup(const FileToDelete, EmptyDirToRemove: string);
+procedure MoveRunningWindowsBinaryAside(const BinaryPath, NikrunHome, PreferredTempDir: string;
+  out DeferredTrashPath, DeferredEmptyDir: string);
 var
-  ComSpec, ScriptCmd: string;
-  Proc: TProcess;
+  TempDir, CandidateTrash, CurDir, ParentDir, LocalTrash: string;
+  Pid: SizeUInt;
+  Tick: QWord;
+  LastErr: DWORD;
+begin
+  DeferredTrashPath := '';
+  DeferredEmptyDir := '';
+  LastErr := 0;
+  Pid := SizeUInt(GetProcessID);
+  Tick := GetTickCount64;
+
+  // 1. Prefer the user temp directory when it resides on the same volume and outside NikrunHome.
+  TempDir := Trim(PreferredTempDir);
+  if TempDir = '' then
+    TempDir := ExcludeTrailingPathDelimiter(GetTempDir(False));
+  if (TempDir <> '') and (not IsPathInsideOrEqual(TempDir, NikrunHome)) then
+  begin
+    CandidateTrash := IncludeTrailingPathDelimiter(TempDir) +
+      Format('nik-uninstall-%d-%d.exe', [Pid, Tick]);
+    if MoveFileExW(PWideChar(UnicodeString(BinaryPath)),
+         PWideChar(UnicodeString(CandidateTrash)), MOVEFILE_REPLACE_EXISTING) then
+    begin
+      DeferredTrashPath := CandidateTrash;
+      Exit;
+    end;
+    LastErr := GetLastError;
+  end;
+
+  // 2. Cross-volume fallback (e.g. NikrunHome on D:\ while %TEMP% is on C:\): move the running
+  //    executable to an ancestor directory outside NikrunHome on the same volume so NikrunHome can
+  //    be removed synchronously before this process exits.
+  CurDir := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(NikrunHome)));
+  while CurDir <> '' do
+  begin
+    ParentDir := ExtractFileDir(CurDir);
+    if (ParentDir = '') or
+       SameText(IncludeTrailingPathDelimiter(ParentDir), IncludeTrailingPathDelimiter(CurDir)) then
+      Break;
+    CandidateTrash := IncludeTrailingPathDelimiter(ParentDir) +
+      Format('.nik-uninstall-%d-%d.exe', [Pid, Tick]);
+    if MoveFileExW(PWideChar(UnicodeString(BinaryPath)),
+         PWideChar(UnicodeString(CandidateTrash)), MOVEFILE_REPLACE_EXISTING) then
+    begin
+      DeferredTrashPath := CandidateTrash;
+      Exit;
+    end;
+    LastErr := GetLastError;
+    CurDir := ExcludeTrailingPathDelimiter(ParentDir);
+  end;
+
+  // 3. Last resort when no external directory on the volume is writable: rename inside bin/.
+  LocalTrash := Format('%s.delete-%d', [BinaryPath, Pid]);
+  if MoveFileExW(PWideChar(UnicodeString(BinaryPath)),
+       PWideChar(UnicodeString(LocalTrash)), MOVEFILE_REPLACE_EXISTING) then
+  begin
+    DeferredTrashPath := LocalTrash;
+    DeferredEmptyDir := ExtractFileDir(BinaryPath);
+    Exit;
+  end;
+  LastErr := GetLastError;
+  raise ENikError.CreateFmt('Failed to move running nik binary out of ''%s'' (Win32 error %d).',
+    [BinaryPath, LastErr]);
+end;
+
+procedure SpawnDeferredWindowsFileCleanup(const FileToDelete, EmptyDirToRemove: string);
+const
+  WinCreateNoWindow = DWORD($08000000);
+var
+  ComSpec, WorkDir, PostDeleteAction, ScriptCmd: string;
+  WideCmdLine, WideWorkDir: UnicodeString;
+  WorkDirPtr: PWideChar;
+  StartupInfo: TStartupInfoW;
+  ProcInfo: TProcessInformation;
 begin
   if FileToDelete = '' then
     Exit;
   ComSpec := Trim(SysUtils.GetEnvironmentVariable('ComSpec'));
   if ComSpec = '' then
     ComSpec := 'cmd.exe';
-  ScriptCmd := 'ping -n 2 127.0.0.1 >nul & del /f /q "' + FileToDelete + '" >nul 2>nul';
-  if EmptyDirToRemove <> '' then
-    ScriptCmd := ScriptCmd + ' & rmdir "' + EmptyDirToRemove + '" >nul 2>nul';
 
-  Proc := TProcess.Create(ComSpec, aqStandard);
-  try
-    Proc.AddArgs(['/d', '/c', ScriptCmd]);
-    Proc.IoMode := pimQuiet;
-    Proc.Guarded := False;
-    Proc.WaitOnStart := False;
-    Proc.HideWindow := True;
-    try
-      Proc.Start;
-    except
-      // Best-effort post-exit cleanup in %TEMP%; MoveAsideIfLocked / OS temp cleanup handles leftovers.
-    end;
-  finally
-    Proc.Free;
+  if EmptyDirToRemove <> '' then
+    PostDeleteAction := 'rmdir "' + EmptyDirToRemove + '" >nul 2>nul & exit /b 0'
+  else
+    PostDeleteAction := 'exit /b 0';
+
+  ScriptCmd :=
+    'for /L %i in (1,1,10) do @(' +
+    'del /f /q "' + FileToDelete + '" >nul 2>nul & ' +
+    'if not exist "' + FileToDelete + '" (' + PostDeleteAction + ') ' +
+    'else ping -n 2 127.0.0.1 >nul)';
+
+  WideCmdLine := UnicodeString('"' + ComSpec + '" /d /s /c "' + ScriptCmd + '"');
+  UniqueString(WideCmdLine);
+
+  WorkDir := ExtractFileDir(ComSpec);
+  if (WorkDir <> '') and DirectoryExists(WorkDir) then
+  begin
+    WideWorkDir := UnicodeString(WorkDir);
+    WorkDirPtr := PWideChar(WideWorkDir);
+  end
+  else
+    WorkDirPtr := nil;
+
+  StartupInfo := Default(TStartupInfoW);
+  StartupInfo.cb := SizeOf(TStartupInfoW);
+  StartupInfo.dwFlags := STARTF_USESHOWWINDOW;
+  StartupInfo.wShowWindow := SW_HIDE;
+  ProcInfo := Default(TProcessInformation);
+
+  // bInheritHandles = False keeps caller stdout/stderr pipes uninherited so shells/CI do not block,
+  // and WorkDirPtr in System32 ensures cmd.exe never holds a directory handle inside NikrunHome.
+  if CreateProcessW(nil, PWideChar(WideCmdLine), nil, nil, False, WinCreateNoWindow,
+       nil, WorkDirPtr, StartupInfo, ProcInfo) then
+  begin
+    CloseHandle(ProcInfo.hThread);
+    CloseHandle(ProcInfo.hProcess);
   end;
 end;
 {$ENDIF}
@@ -1580,8 +1688,7 @@ var
   CurExe, ExeName: string;
   {$IFDEF WINDOWS}
   UnusedAlready: Boolean;
-  TempTrash, LocalTrash: string;
-  LastErr: DWORD;
+  DeferredEmptyDir: string;
   {$ENDIF}
   Remaining: TStringArray;
   ShouldPurge: Boolean;
@@ -1590,6 +1697,9 @@ begin
     raise ENikError.CreateWithCode('Options --purge and --keep-data cannot be combined.', 2);
 
   Result := Default(TSelfUninstallResult);
+  {$IFDEF WINDOWS}
+  DeferredEmptyDir := '';
+  {$ENDIF}
   CurExe := Trim(Options.CurrentExecutable);
   if CurExe = '' then
     CurExe := GetCurrentExecutablePath;
@@ -1610,39 +1720,11 @@ begin
     {$IFDEF WINDOWS}
     if SameFilePath(CurExe, Result.BinaryPath) then
     begin
-      TempTrash := JoinPath(ExcludeTrailingPathDelimiter(GetTempDir(False)),
-        Format('nik-uninstall-%d-%d.exe', [GetProcessID, GetTickCount64]));
-      if MoveFileExW(PWideChar(UnicodeString(Result.BinaryPath)),
-           PWideChar(UnicodeString(TempTrash)), MOVEFILE_REPLACE_EXISTING) then
-      begin
-        Result.BinaryRemoved := True;
-        Result.DeferredBinaryPath := TempTrash;
-        RemoveDirIfEmpty(Result.BinDir);
-        if PlatformCfg.SpawnDeferredCleanup then
-          SpawnDeferredWindowsFileCleanup(TempTrash, '');
-      end
-      else
-      begin
-        LastErr := GetLastError;
-        if LastErr = ERROR_NOT_SAME_DEVICE_WIN then
-        begin
-          LocalTrash := Format('%s.delete-%d', [Result.BinaryPath, GetProcessID]);
-          if MoveFileExW(PWideChar(UnicodeString(Result.BinaryPath)),
-               PWideChar(UnicodeString(LocalTrash)), MOVEFILE_REPLACE_EXISTING) then
-          begin
-            Result.BinaryRemoved := True;
-            Result.DeferredBinaryPath := LocalTrash;
-            if PlatformCfg.SpawnDeferredCleanup then
-              SpawnDeferredWindowsFileCleanup(LocalTrash, Result.BinDir);
-          end
-          else
-            raise ENikError.CreateFmt('Failed to schedule running nik binary for removal: %s',
-              [Result.BinaryPath]);
-        end
-        else
-          raise ENikError.CreateFmt('Failed to move running nik binary out of ''%s'' (Win32 error %d).',
-            [Result.BinaryPath, LastErr]);
-      end;
+      MoveRunningWindowsBinaryAside(
+        Result.BinaryPath, Result.NikrunHome, PlatformCfg.WindowsTempDir,
+        Result.DeferredBinaryPath, DeferredEmptyDir);
+      Result.BinaryRemoved := True;
+      RemoveDirIfEmpty(Result.BinDir);
     end
     else
     {$ENDIF}
@@ -1698,6 +1780,11 @@ begin
       end;
     end;
   end;
+
+  {$IFDEF WINDOWS}
+  if (Result.DeferredBinaryPath <> '') and PlatformCfg.SpawnDeferredCleanup then
+    SpawnDeferredWindowsFileCleanup(Result.DeferredBinaryPath, DeferredEmptyDir);
+  {$ENDIF}
 end;
 
 function UninstallSelf(const Options: TSelfUninstallOptions): TSelfUninstallResult;

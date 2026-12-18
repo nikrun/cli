@@ -5891,6 +5891,30 @@ package:
         $ErrorActionPreference = $prevErr
         $uninstPurgeObj = $uninstPurgeOut | ConvertFrom-Json
         Assert-True ($uninstPurgeCode -eq 0 -and $uninstPurgeObj.purged -eq $true -and (-not (Test-Path -LiteralPath $SelfTestHome))) 'Running nik binary purges entire NikrunHome synchronously on nik self uninstall --purge'
+
+        if ($IsWin) {
+            # Also exercise the cross-volume fallback explicitly when %TEMP% cannot receive same-volume MoveFileExW
+            $reInstCross = Invoke-Nik -NikHome $SelfTestHome -Arguments @('self', 'install', '--json')
+            New-Item -ItemType Directory -Force -Path (Join-Path $SelfTestHome 'sdk') | Out-Null
+            [System.IO.File]::WriteAllText([System.IO.Path]::Combine($SelfTestHome, 'sdk', 'marker.txt'), 'purge-cross-vol', [System.Text.UTF8Encoding]::new($false))
+            $PrevTmp = $env:TMP
+            $PrevTemp = $env:TEMP
+            $prevErr = $ErrorActionPreference
+            try {
+                $UnreachableTemp = Join-Path $WorkDir '__nonexistent_cross_volume_temp__\sub'
+                $env:TMP = $UnreachableTemp
+                $env:TEMP = $UnreachableTemp
+                $ErrorActionPreference = 'Continue'
+                $crossPurgeOut = ((& $SelfBinPath --no-color --nikrun-home $SelfTestHome self uninstall --purge --quiet --json 2>&1) | Out-String).Trim()
+                $crossPurgeCode = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevErr
+                $env:TMP = $PrevTmp
+                $env:TEMP = $PrevTemp
+            }
+            $crossPurgeObj = $crossPurgeOut | ConvertFrom-Json
+            Assert-True ($reInstCross.ExitCode -eq 0 -and $crossPurgeCode -eq 0 -and $crossPurgeObj.purged -eq $true -and (-not (Test-Path -LiteralPath $SelfTestHome))) 'Running nik binary purges NikrunHome synchronously across volumes on Windows'
+        }
     } finally {
         $env:NIKRUN_SELF_TEST_WIN_REG_ROOT = $PrevTestRegRoot
         $env:HOME = $PrevHomeEnv

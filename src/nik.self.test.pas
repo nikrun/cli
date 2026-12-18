@@ -27,6 +27,7 @@ type
     procedure TestInstallAndUninstallLifecycle;
     procedure TestUninstallProtectsOtherNikrunHomeRegistration;
     procedure TestUninstallPurgePromptAndFlags;
+    procedure TestUninstallRunningBinaryPurgesAcrossVolumes;
     procedure TestUpdateCheckOnlyViaFakeHttp;
   end;
 
@@ -395,6 +396,48 @@ begin
   AssertFalse(GPromptCalled);
   AssertTrue(UnRes.Purged);
   AssertFalse(DirectoryExists(FHome));
+end;
+
+procedure TSelfLifecycleTests.TestUninstallRunningBinaryPurgesAcrossVolumes;
+var
+  SrcExe: string;
+  PlatformCfg: TSelfPlatformConfig;
+  InstOpts: TSelfInstallOptions;
+  InstRes: TSelfInstallResult;
+  UnOpts: TSelfUninstallOptions;
+  UnRes: TSelfUninstallResult;
+begin
+  PlatformCfg := BuildTestPlatformConfig;
+  // Simulate %TEMP% residing on a different or unreachable volume (e.g. NIKRUN_HOME on D:\ while %TEMP% is on C:\)
+  PlatformCfg.WindowsTempDir := JoinPath(FRoot, 'nonexistent-cross-volume-temp\subdir');
+
+  SrcExe := JoinPath(FRoot, 'nik-src' + GetHostPlatform.ExecutableExt);
+  WriteFileTextUtf8(SrcExe, 'running-nik-image');
+
+  InstOpts := DefaultSelfInstallOptions;
+  InstOpts.SourceExecutable := SrcExe;
+  InstOpts.StopRunningProcesses := False;
+  InstRes := InstallSelf(InstOpts, PlatformCfg);
+  WriteFakeSdk(FHome, '3.3.1');
+
+  // Uninstalling while CurrentExecutable points to the installed binary itself must move it
+  // outside NikrunHome on the same volume and purge NikrunHome synchronously.
+  UnOpts := DefaultSelfUninstallOptions;
+  UnOpts.CurrentExecutable := InstRes.BinaryPath;
+  UnOpts.Purge := True;
+  UnOpts.Quiet := True;
+  UnOpts.StopRunningProcesses := False;
+
+  UnRes := UninstallSelf(UnOpts, PlatformCfg);
+  AssertTrue(UnRes.BinaryRemoved);
+  AssertTrue(UnRes.Purged);
+  AssertFalse(DirectoryExists(FHome));
+  {$IFDEF WINDOWS}
+  AssertTrue(UnRes.DeferredBinaryPath <> '');
+  AssertTrue(FileExists(UnRes.DeferredBinaryPath));
+  AssertEquals(ExcludeTrailingPathDelimiter(FUserHome),
+    ExcludeTrailingPathDelimiter(ExtractFileDir(UnRes.DeferredBinaryPath)));
+  {$ENDIF}
 end;
 
 procedure TSelfLifecycleTests.TestUpdateCheckOnlyViaFakeHttp;
