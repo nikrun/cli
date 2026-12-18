@@ -75,7 +75,7 @@ if (-not (Test-Path $NikExe)) {
 function Save-RealSdkArchive([string]$SdkId) {
     $listJson = (& $NikExe --no-color sdk list --remote --json) | Out-String
     if ($LASTEXITCODE -ne 0) { throw "nik sdk list --remote --json failed: $listJson" }
-    $entry = @(($listJson | ConvertFrom-Json).compilers | Where-Object { $_.id -eq $SdkId }) | Select-Object -First 1
+    $entry = @(($listJson | ConvertFrom-Json).sdks | Where-Object { $_.id -eq $SdkId }) | Select-Object -First 1
     if (-not $entry) { throw "SDK $SdkId is not in the remote index; the end-to-end tests need its archive" }
     $cacheDir = [System.IO.Path]::Combine($RepoRoot, '.work', 'sdk-cache')
     New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
@@ -720,7 +720,7 @@ try {
 
     # 2. Empty local list & verify nik sdk default is removed
     $emptyJson = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--json')).Output | ConvertFrom-Json
-    Assert-True ($null -eq $emptyJson.PSObject.Properties['defaultSdkId'] -and $emptyJson.compilers.Count -eq 0 -and $emptyJson.totalSizeBytes -eq 0) 'nik sdk list --json reports empty state with totalSizeBytes = 0 and without defaultSdkId'
+    Assert-True ($null -eq $emptyJson.PSObject.Properties['defaultSdkId'] -and $emptyJson.sdks.Count -eq 0 -and $emptyJson.totalSizeBytes -eq 0) 'nik sdk list --json reports empty state with totalSizeBytes = 0 and without defaultSdkId'
     Assert-True (($emptyJson.PSObject.Properties.Name -contains 'success') -and $emptyJson.success -eq $true) 'nik sdk list --json reports success: true like every other JSON result'
     $verJsonRaw = Invoke-Nik -NikHome $TestHome -Arguments @('self', 'version', '--json')
     $verJson = $verJsonRaw.Output | ConvertFrom-Json
@@ -776,15 +776,15 @@ try {
 
     # 3. Remote list over HTTP
     $remJson = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--remote', '--index-url', $IndexUrl, '--json')).Output | ConvertFrom-Json
-    Assert-True ($remJson.compilers.Count -eq 3) 'nik sdk list --remote fetches remote index over HTTP'
+    Assert-True ($remJson.sdks.Count -eq 3) 'nik sdk list --remote fetches remote index over HTTP'
     Assert-True (($remJson.PSObject.Properties.Name -contains 'success') -and $remJson.success -eq $true) 'nik sdk list --remote --json reports success: true'
-    Assert-True ($remJson.compilers[0].channel -eq 'stable' -and $null -eq $remJson.compilers[0].PSObject.Properties['default']) 'nik sdk list --remote --json reports channel and omits removed default property'
+    Assert-True ($remJson.sdks[0].channel -eq 'stable' -and $null -eq $remJson.sdks[0].PSObject.Properties['default']) 'nik sdk list --remote --json reports channel and omits removed default property'
 
     $remStable = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--remote', '--channel', 'stable', '--index-url', $IndexUrl, '--json')).Output | ConvertFrom-Json
-    Assert-True ($remStable.compilers.Count -eq 1 -and $remStable.compilers[0].fpc.version -eq '3.2.2') 'nik sdk list --remote --channel stable filters properly'
+    Assert-True ($remStable.sdks.Count -eq 1 -and $remStable.sdks[0].fpc.version -eq '3.2.2') 'nik sdk list --remote --channel stable filters properly'
 
     $rem322 = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--remote', '--version', '3.2.2', '--index-url', $IndexUrl, '--json')).Output | ConvertFrom-Json
-    Assert-True ($rem322.compilers.Count -eq 1 -and $rem322.compilers[0].fpc.version -eq '3.2.2') 'nik sdk list --remote --version 3.2.2 filters properly'
+    Assert-True ($rem322.sdks.Count -eq 1 -and $rem322.sdks[0].fpc.version -eq '3.2.2') 'nik sdk list --remote --version 3.2.2 filters properly'
 
     # 4. Install 3.2.2 over HTTP (stateless: no config.json written)
     $inst322 = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'install', '3.2.2', '--index-url', $IndexUrl)
@@ -829,14 +829,14 @@ try {
     $listTwoRaw = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--json')).Output
     Assert-True ($listTwoRaw -notmatch "[\r\n\t]" -and $listTwoRaw -match '^\{"success":true,"nikrunHome":"') 'Non-interactive --json output is emitted as compact single-line JSON without newlines or indentation'
     $listTwo = $listTwoRaw | ConvertFrom-Json
-    Assert-True ($listTwo.compilers.Count -eq 2 -and $null -eq $listTwo.PSObject.Properties['defaultSdkId'] -and $null -eq $listTwo.compilers[0].PSObject.Properties['default']) 'nik sdk list --json lists both installed Compilers cleanly without default properties'
-    Assert-True ($listTwo.compilers[0].sizeBytes -gt 0 -and $listTwo.compilers[1].sizeBytes -gt 0 -and $listTwo.totalSizeBytes -eq ($listTwo.compilers[0].sizeBytes + $listTwo.compilers[1].sizeBytes)) 'nik sdk list --json reports positive sizeBytes per Compiler and accurate totalSizeBytes'
+    Assert-True ($listTwo.sdks.Count -eq 2 -and $null -eq $listTwo.PSObject.Properties['defaultSdkId'] -and $null -eq $listTwo.sdks[0].PSObject.Properties['default']) 'nik sdk list --json lists both installed SDKs cleanly without default properties'
+    Assert-True ($listTwo.sdks[0].sizeBytes -gt 0 -and $listTwo.sdks[1].sizeBytes -gt 0 -and $listTwo.totalSizeBytes -eq ($listTwo.sdks[0].sizeBytes + $listTwo.sdks[1].sizeBytes)) 'nik sdk list --json reports positive sizeBytes per SDK and accurate totalSizeBytes'
 
     # 7b. Human table layout checks (VERSION CHANNEL HOST COMMIT UPDATE SIZE PATH, total summary & INSTALLED commit column)
     $localHuman = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list')).Output
-    Assert-True ($localHuman -match '(?m)^VERSION\s+CHANNEL\s+HOST\s+COMMIT\s+UPDATE\s+SIZE\s+PATH\r?$' -and $localHuman -match '0d122c49' -and $localHuman -match '(?m)^2 Compilers installed \(.+ total\)\r?$' -and $localHuman -cnotmatch 'DEFAULT' -and $localHuman -cnotmatch 'SDK ID') 'nik sdk list displays VERSION CHANNEL HOST COMMIT UPDATE SIZE PATH header and total size summary without DEFAULT or SDK ID'
+    Assert-True ($localHuman -match '(?m)^VERSION\s+CHANNEL\s+HOST\s+COMMIT\s+UPDATE\s+SIZE\s+PATH\r?$' -and $localHuman -match '0d122c49' -and $localHuman -match '(?m)^2 SDKs installed \(.+ total\)\r?$' -and $localHuman -cnotmatch 'DEFAULT' -and $localHuman -cnotmatch 'SDK ID') 'nik sdk list displays VERSION CHANNEL HOST COMMIT UPDATE SIZE PATH header and total size summary without DEFAULT or SDK ID'
     $localOneHuman = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--version', '3.2.2')).Output
-    Assert-True ($localOneHuman -match '(?m)^1 Compiler installed \(.+ total\)\r?$') 'nik sdk list uses singular Compiler noun when 1 Compiler matches'
+    Assert-True ($localOneHuman -match '(?m)^1 SDK installed \(.+ total\)\r?$') 'nik sdk list uses singular SDK noun when 1 SDK matches'
 
     $remoteHuman = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--remote', '--index-url', $IndexUrl)).Output
     Assert-True ($remoteHuman -match '(?m)^VERSION\s+CHANNEL\s+HOST\s+COMMIT\s+INSTALLED\s+UPDATE\s+SIZE\r?$' -and $remoteHuman -notmatch 'SDK ID') 'nik sdk list --remote displays clean VERSION CHANNEL HOST COMMIT INSTALLED UPDATE SIZE header'
@@ -869,8 +869,8 @@ try {
     Assert-True ($updRemOut -match '(?m)^3\.2\.2\s+stable\s+\S+\s+0d122c49\s+unknown\s+->\s+0d122c49\s' -and $updRemOut -match '(?m)^3\.3\.1\s+insider\s+\S+\s+4774b8cd\s+11112222\s+->\s+4774b8cd\s') 'nik sdk list --remote flags both legacy unknown and older commit SDKs in the UPDATE column'
 
     $updRemJson = (Invoke-Nik -NikHome $UpdateHome -Arguments @('sdk', 'list', '--remote', '--index-url', $IndexUrl, '--json')).Output | ConvertFrom-Json
-    $rem322Item = $updRemJson.compilers | Where-Object { $_.fpc.version -eq '3.2.2' }
-    $rem331Item = $updRemJson.compilers | Where-Object { $_.fpc.version -eq '3.3.1' }
+    $rem322Item = $updRemJson.sdks | Where-Object { $_.fpc.version -eq '3.2.2' }
+    $rem331Item = $updRemJson.sdks | Where-Object { $_.fpc.version -eq '3.3.1' }
     Assert-True ($rem322Item.installed -eq $true -and $rem322Item.updateAvailable -eq $true -and $null -eq $rem322Item.installedCommit -and $rem331Item.installed -eq $true -and $rem331Item.updateAvailable -eq $true -and $rem331Item.installedCommit -eq $Mock331Old.GitCommit) 'nik sdk list --remote --json reports installed, updateAvailable, and installedCommit accurately'
 
     # Verify nik sdk install leaves existing older snapshot directory intact
@@ -898,7 +898,7 @@ try {
     Copy-Item -Force $IndexPath $cacheIdxFile
     $deadIdxEnv = @{ NIKRUN_SDK_INDEX_URL = 'http://127.0.0.1:9/index.json' }
     $cacheList = Invoke-NikSplitStreams -NikHome $CacheHome -EnvVars $deadIdxEnv -Arguments @('sdk', 'list', '--json') -TimeoutSeconds 60
-    $cacheItem = @(($cacheList.StdOut | ConvertFrom-Json).compilers)[0]
+    $cacheItem = @(($cacheList.StdOut | ConvertFrom-Json).sdks)[0]
     Assert-True ($cacheItem.updateAvailable -eq $true -and $cacheItem.latestCommit -eq $Mock331.GitCommit) 'nik sdk list takes available updates from the cached SDK index instead of the network'
     $cacheHuman = Invoke-NikSplitStreams -NikHome $CacheHome -EnvVars $deadIdxEnv -Arguments @('sdk', 'list') -TimeoutSeconds 60
     Assert-True ($cacheHuman.StdOut -match '(?m)^3\.3\.1\s+insider\s+\S+\s+11112222\s+->\s+4774b8cd\s') 'nik sdk list shows the cached update in the UPDATE column'
@@ -1385,9 +1385,8 @@ program:
     Assert-True ($instSysrootLocal.ExitCode -eq 0 -and $instSysrootLocal.Output -match 'Installed Sysroot to') 'nik sdk install <sysroot.zip> auto-detects and installs local Sysroot'
 
     $crossListJson = (Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'list', '--json')).Output | ConvertFrom-Json
-    Assert-True (@($crossListJson.targetUnits).Count -eq 1 -and @($crossListJson.targetUnits)[0].id -eq $MockTargetCrossWin.TargetPackId -and @($crossListJson.targetUnits)[0].target.triplet -eq $MockTargetCrossWin.TargetTriplet) 'nik sdk list --json lists installed Target Units cleanly'
-    Assert-True (@($crossListJson.crossTools).Count -eq 1 -and @($crossListJson.crossTools)[0].id -eq $MockToolsLinux.ToolsId) 'nik sdk list --json lists installed Cross-Tools cleanly'
-    Assert-True (@($crossListJson.sysroots).Count -eq 1 -and @($crossListJson.sysroots)[0].id -eq $MockSysrootCrossLin.SysrootId) 'nik sdk list --json lists installed Sysroots cleanly'
+    Assert-True (@($crossListJson.sdks).Count -eq 0) 'nik sdk list --json lists no SDK when only companion components (no Compiler) are installed'
+    Assert-True ($null -eq $crossListJson.PSObject.Properties['compilers'] -and $null -eq $crossListJson.PSObject.Properties['targetUnits'] -and $null -eq $crossListJson.PSObject.Properties['crossTools'] -and $null -eq $crossListJson.PSObject.Properties['sysroots'] -and $null -eq $crossListJson.PSObject.Properties['docs']) 'nik sdk list --json does not list companion components separately'
 
     $uninstTarget = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'uninstall', '3.3.1', '--target', $MockTargetCrossWin.TargetTriplet, '--json')
     $uninstTargetObj = $uninstTarget.Output.Trim() | ConvertFrom-Json
@@ -1396,7 +1395,7 @@ program:
                  (-not (Test-Path ([System.IO.Path]::Combine($CrossMockHome, 'sdk', 'sysroots', $MockSysrootCrossLin.SysrootId))))) 'Unused Cross-Tools and Sysroot directories were automatically pruned on Target Units uninstall'
 
     $remCrossList = (Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'list', '--remote', '--index-url', $CrossIndexUrl, '--json')).Output | ConvertFrom-Json
-    Assert-True (@($remCrossList.targetUnits).Count -eq 2 -and @($remCrossList.crossTools).Count -eq 1 -and @($remCrossList.sysroots).Count -eq 1) 'nik sdk list --remote --json exposes remote targetUnits, crossTools, and sysroots'
+    Assert-True (@($remCrossList.sdks).Count -ge 1 -and @($remCrossList.sdks | ForEach-Object { $_.targets }).Count -eq 2 -and $null -eq $remCrossList.PSObject.Properties['targetUnits'] -and $null -eq $remCrossList.PSObject.Properties['crossTools'] -and $null -eq $remCrossList.PSObject.Properties['sysroots']) 'nik sdk list --remote --json exposes remote targets per SDK, not separate companion lists'
 
     $instLinuxRemote = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'install', '3.3.1', '--target', $MockTargetCrossLinux.TargetTriplet, '--index-url', $CrossIndexUrl)
     Assert-True ($instLinuxRemote.ExitCode -eq 0 -and
@@ -1586,7 +1585,7 @@ program:
             Assert-True ($realInst.ExitCode -eq 0) "Installed real FPC SDK archive via 'nik sdk install <zip>'"
 
             $realList = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--json')).Output | ConvertFrom-Json
-            $realFpcVersion = [string]$realList.compilers[0].fpc.version
+            $realFpcVersion = [string]$realList.sdks[0].fpc.version
             $realInfo = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'info', $realFpcVersion, '--json')).Output | ConvertFrom-Json
             Assert-True ($realInfo.healthy -eq $true) 'Real FPC SDK passes nik sdk info <version> health check'
 
@@ -2229,8 +2228,8 @@ end.
                 $instLinSys = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'install', $RealLinuxSysrootZipPath)
                 Assert-True ($instLinSys.ExitCode -eq 0) "Installed real Linux Sysroot ($RealLinuxSysrootZipPath)"
 
-                $linuxSdkList = (Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'list', '--json')).Output | ConvertFrom-Json
-                $linuxSysItem = @($linuxSdkList.sysroots)[0]
+                $linuxSysManifest = @(Get-ChildItem -Path ([System.IO.Path]::Combine($TestHome, 'sdk', 'sysroots')) -Directory)[0]
+                $linuxSysItem = Get-Content -Raw -Path (Join-Path $linuxSysManifest.FullName 'component.json') | ConvertFrom-Json
                 $linuxTriplet = [string]$linuxSysItem.target.triplet
                 $linuxCpu     = [string]$linuxSysItem.target.cpu
 

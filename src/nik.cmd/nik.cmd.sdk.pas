@@ -378,7 +378,38 @@ begin
   Result.Add('installPath', Docs.InstallPath);
 end;
 
-{ Comma-separated target triplets of the Target Units that belong to the Compiler build `FpcVersion`/`Commit`. }
+{ Target triplets of the Target Units that belong to the Compiler build `FpcVersion`/`Commit`. }
+function InstalledTargetsOf(const TargetUnits: TInstalledTargetUnitsArray; const FpcVersion, Commit: string): TStringArray;
+var
+  I, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  for I := 0 to High(TargetUnits) do
+    if SameText(TargetUnits[I].Manifest.FpcVersion, FpcVersion) and
+       SameText(TargetUnits[I].Manifest.GitCommit, Commit) then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := TargetUnits[I].Manifest.TargetTriplet;
+      Inc(N);
+    end;
+end;
+
+function RemoteTargetsOf(const TargetUnits: TRemoteTargetUnitsArray; const FpcVersion, Commit: string): TStringArray;
+var
+  I, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  for I := 0 to High(TargetUnits) do
+    if SameText(TargetUnits[I].FpcVersion, FpcVersion) and SameText(TargetUnits[I].GitCommit, Commit) then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := TargetUnits[I].TargetTriplet;
+      Inc(N);
+    end;
+end;
+
 function JoinTargets(const Triplets: array of string): string;
 var
   I: Integer;
@@ -391,25 +422,6 @@ begin
     Result := Result + Triplets[I];
   end;
 end;
-
-function InstalledTargetsOf(const TargetUnits: TInstalledTargetUnitsArray; const FpcVersion, Commit: string): string;
-var
-  I, N: Integer;
-  Triplets: array of string;
-begin
-  Triplets := nil;
-  N := 0;
-  for I := 0 to High(TargetUnits) do
-    if SameText(TargetUnits[I].Manifest.FpcVersion, FpcVersion) and
-       SameText(TargetUnits[I].Manifest.GitCommit, Commit) then
-    begin
-      SetLength(Triplets, N + 1);
-      Triplets[N] := TargetUnits[I].Manifest.TargetTriplet;
-      Inc(N);
-    end;
-  Result := JoinTargets(Triplets);
-end;
-
 { TSdkTextReporter }
 
 { One row per Compiler. Target Units, Cross-Tools, Sysroots and Documentation are companions of a Compiler
@@ -422,9 +434,9 @@ procedure TSdkTextReporter.InstalledListed(const Compilers: TInstalledCompilerAr
   const Docs: TInstalledDocsArray; const DocsSizes: TInt64Array; const DocsUpdates: TSdkUpdateCommits);
 var
   Table: ITable;
-  UpdLabel, CompilerLabel: string;
-  I: Integer;
-  AnyUpdate: Boolean;
+  UpdLabel, CompilerLabel, TargetsLabel: string;
+  I, UpdateCol: Integer;
+  AnyUpdate, ShowTargets: Boolean;
 begin
   if Length(Compilers) = 0 then
   begin
@@ -439,12 +451,17 @@ begin
     if DocsUpdates[I] <> '' then
       AnyUpdate := True;
 
+  ShowTargets := False;
+  for I := 0 to High(TargetUnits) do
+    ShowTargets := True;
+
   Table := NewTable;
   Table.AddColumn('VERSION', caLeft);
   Table.AddColumn('CHANNEL', caLeft);
   Table.AddColumn('HOST', caLeft);
   Table.AddColumn('COMMIT', caLeft);
-  Table.AddColumn('TARGETS', caLeft);
+  if ShowTargets then
+    Table.AddColumn('TARGETS', caLeft);
   Table.AddColumn('UPDATE', caLeft);
   Table.AddColumn('SIZE', caRight);
   Table.AddColumn('PATH', caLeft);
@@ -452,8 +469,11 @@ begin
   Table.SetColumnStyle(0, ThemeStyle(CurrentTheme, trPrimary));
   Table.SetColumnStyle(1, ThemeStyle(CurrentTheme, trMuted));
   Table.SetColumnStyle(3, ThemeStyle(CurrentTheme, trMuted));
-  Table.SetColumnStyle(5, ThemeStyle(CurrentTheme, trWarning));
-  Table.SetColumnStyle(7, ThemeStyle(CurrentTheme, trMuted));
+  UpdateCol := 4;
+  if ShowTargets then
+    Inc(UpdateCol);
+  Table.SetColumnStyle(UpdateCol, ThemeStyle(CurrentTheme, trWarning));
+  Table.SetColumnStyle(UpdateCol + 2, ThemeStyle(CurrentTheme, trMuted));
 
   for I := 0 to High(Compilers) do
   begin
@@ -464,10 +484,16 @@ begin
     end
     else
       UpdLabel := '';
-    Table.AddRow([Compilers[I].Manifest.FpcVersion, SdkChannelName(Compilers[I].Manifest.Channel),
-      Compilers[I].Manifest.HostTriplet, ShortCommitOrUnknown(Compilers[I].Manifest.GitCommit),
-      InstalledTargetsOf(TargetUnits, Compilers[I].Manifest.FpcVersion, Compilers[I].Manifest.GitCommit),
-      UpdLabel, FormatByteSize(Sizes[I]), Compilers[I].InstallPath]);
+    TargetsLabel := JoinTargets(InstalledTargetsOf(TargetUnits, Compilers[I].Manifest.FpcVersion,
+      Compilers[I].Manifest.GitCommit));
+    if ShowTargets then
+      Table.AddRow([Compilers[I].Manifest.FpcVersion, SdkChannelName(Compilers[I].Manifest.Channel),
+        Compilers[I].Manifest.HostTriplet, ShortCommitOrUnknown(Compilers[I].Manifest.GitCommit),
+        TargetsLabel, UpdLabel, FormatByteSize(Sizes[I]), Compilers[I].InstallPath])
+    else
+      Table.AddRow([Compilers[I].Manifest.FpcVersion, SdkChannelName(Compilers[I].Manifest.Channel),
+        Compilers[I].Manifest.HostTriplet, ShortCommitOrUnknown(Compilers[I].Manifest.GitCommit),
+        UpdLabel, FormatByteSize(Sizes[I]), Compilers[I].InstallPath]);
   end;
   Context.WriteLine(RenderOut(Table));
 
@@ -478,11 +504,11 @@ begin
   end;
 
   if Length(Compilers) = 1 then
-    CompilerLabel := 'Compiler'
+    CompilerLabel := 'SDK'
   else
-    CompilerLabel := 'Compilers';
+    CompilerLabel := 'SDKs';
   Context.WriteLine('');
-  WriteLn(StyleMuted(Format('%d %s installed (%s total, including companion components)',
+  WriteLn(StyleMuted(Format('%d %s installed (%s total)',
     [Length(Compilers), CompilerLabel, FormatByteSize(TotalSize)])));
 end;
 
@@ -652,7 +678,7 @@ procedure TSdkJsonReporter.InstalledListed(const Compilers: TInstalledCompilerAr
   const Docs: TInstalledDocsArray; const DocsSizes: TInt64Array; const DocsUpdates: TSdkUpdateCommits);
 var
   Root, ItemObj: TJSONObject;
-  CompilersArr, TargetUnitsArr, ToolsArr, SysrootsArr, DocsArr: TJSONArray;
+  SdksArr: TJSONArray;
   I: Integer;
 begin
   Root := TJSONObject.Create;
@@ -661,68 +687,25 @@ begin
     Root.Add('nikrunHome', GetNikrunHomeDir);
     Root.Add('totalSizeBytes', TotalSize);
 
-    CompilersArr := TJSONArray.Create;
-    Root.Add('compilers', CompilersArr);
+    SdksArr := TJSONArray.Create;
+    Root.Add('sdks', SdksArr);
     for I := 0 to High(Compilers) do
     begin
       ItemObj := TJSONObject.Create;
-      CompilersArr.Add(ItemObj);
+      SdksArr.Add(ItemObj);
       ItemObj.Add('id', Compilers[I].Manifest.Id);
       ItemObj.Add('channel', SdkChannelName(Compilers[I].Manifest.Channel));
       ItemObj.Add('fpc', FpcJson(Compilers[I].Manifest.FpcVersion));
       ItemObj.Add('git', GitJson(Compilers[I].Manifest.GitRef, Compilers[I].Manifest.GitCommit));
       ItemObj.Add('host', HostOrTargetJson(Compilers[I].Manifest.HostOs, Compilers[I].Manifest.HostCpuArch, Compilers[I].Manifest.HostTriplet));
       ItemObj.Add('crossCpus', StringArrayToJson(CompilerCrossCpus(Compilers[I])));
+      ItemObj.Add('targets', StringArrayToJson(InstalledTargetsOf(TargetUnits, Compilers[I].Manifest.FpcVersion,
+        Compilers[I].Manifest.GitCommit)));
       ItemObj.Add('builtAtUtc', Compilers[I].Manifest.BuiltAtUtc);
       ItemObj.Add('installPath', Compilers[I].InstallPath);
       ItemObj.Add('sizeBytes', Sizes[I]);
       ItemObj.Add('updateAvailable', Updates[I] <> '');
       ItemObj.Add('latestCommit', StringOrNull(Updates[I]));
-    end;
-
-    TargetUnitsArr := TJSONArray.Create;
-    Root.Add('targetUnits', TargetUnitsArr);
-    for I := 0 to High(TargetUnits) do
-    begin
-      ItemObj := TJSONObject.Create;
-      TargetUnitsArr.Add(ItemObj);
-      ItemObj.Add('id', TargetUnits[I].Manifest.Id);
-      ItemObj.Add('channel', SdkChannelName(TargetUnits[I].Manifest.Channel));
-      ItemObj.Add('fpc', FpcJson(TargetUnits[I].Manifest.FpcVersion));
-      ItemObj.Add('git', GitJson(TargetUnits[I].Manifest.GitRef, TargetUnits[I].Manifest.GitCommit));
-      ItemObj.Add('target', HostOrTargetJson(TargetUnits[I].Manifest.TargetOs, TargetUnits[I].Manifest.TargetCpuArch, TargetUnits[I].Manifest.TargetTriplet));
-      ItemObj.Add('builtAtUtc', TargetUnits[I].Manifest.BuiltAtUtc);
-      ItemObj.Add('installPath', TargetUnits[I].InstallPath);
-      ItemObj.Add('sizeBytes', TargetSizes[I]);
-    end;
-
-    ToolsArr := TJSONArray.Create;
-    Root.Add('crossTools', ToolsArr);
-    for I := 0 to High(Tools) do
-    begin
-      ItemObj := CrossToolsJson(Tools[I]);
-      ToolsArr.Add(ItemObj);
-      ItemObj.Add('sizeBytes', ToolSizes[I]);
-    end;
-
-    SysrootsArr := TJSONArray.Create;
-    Root.Add('sysroots', SysrootsArr);
-    for I := 0 to High(Sysroots) do
-    begin
-      ItemObj := SysrootJson(Sysroots[I]);
-      SysrootsArr.Add(ItemObj);
-      ItemObj.Add('sizeBytes', SysrootSizes[I]);
-    end;
-
-    DocsArr := TJSONArray.Create;
-    Root.Add('docs', DocsArr);
-    for I := 0 to High(Docs) do
-    begin
-      ItemObj := DocsJson(Docs[I]);
-      DocsArr.Add(ItemObj);
-      ItemObj.Add('sizeBytes', DocsSizes[I]);
-      ItemObj.Add('updateAvailable', DocsUpdates[I] <> '');
-      ItemObj.Add('latestCommit', StringOrNull(DocsUpdates[I]));
     end;
 
     WriteJsonObject(Root);
@@ -739,14 +722,10 @@ procedure TSdkJsonReporter.RemoteListed(const Index: TSdkIndex; const Compilers:
   const InstalledDocs: TInstalledDocsArray);
 var
   MatchedCompiler: TInstalledCompiler;
-  MatchedTargetUnits: TInstalledTargetUnits;
-  MatchedTools: TInstalledCrossTools;
-  MatchedSysroot: TInstalledSysroot;
-  MatchedDocs: TInstalledDocs;
   I: Integer;
-  HasInst, UpdateAvail, HasTargetInst, HasToolsInst, HasSysrootInst: Boolean;
+  HasInst, UpdateAvail: Boolean;
   Root, ItemObj: TJSONObject;
-  CompilersArr, TargetUnitsArr, ToolsArr, SysrootsArr, DocsArr: TJSONArray;
+  SdksArr: TJSONArray;
 begin
   Root := TJSONObject.Create;
   try
@@ -755,19 +734,21 @@ begin
     Root.Add('releaseTag', Index.ReleaseTag);
     Root.Add('updatedAtUtc', Index.UpdatedAtUtc);
 
-    CompilersArr := TJSONArray.Create;
-    Root.Add('compilers', CompilersArr);
+    SdksArr := TJSONArray.Create;
+    Root.Add('sdks', SdksArr);
     for I := 0 to High(Compilers) do
     begin
       HasInst := MatchRemoteCompilerInstallState(Installed, Compilers[I], MatchedCompiler, UpdateAvail);
       ItemObj := TJSONObject.Create;
-      CompilersArr.Add(ItemObj);
+      SdksArr.Add(ItemObj);
       ItemObj.Add('id', Compilers[I].Id);
       ItemObj.Add('channel', SdkChannelName(Compilers[I].Channel));
       ItemObj.Add('fpc', FpcJson(Compilers[I].FpcVersion));
       ItemObj.Add('git', GitJson(Compilers[I].GitRef, Compilers[I].GitCommit));
       ItemObj.Add('host', HostOrTargetJson(Compilers[I].HostOs, Compilers[I].HostCpuArch, Compilers[I].HostTriplet));
       ItemObj.Add('crossCpus', StringArrayToJson(Compilers[I].CrossCpus));
+      ItemObj.Add('targets', StringArrayToJson(RemoteTargetsOf(TargetUnits, Compilers[I].FpcVersion,
+        Compilers[I].GitCommit)));
       ItemObj.Add('builtAtUtc', Compilers[I].BuiltAtUtc);
       ItemObj.Add('fileName', Compilers[I].FileName);
       ItemObj.Add('sizeBytes', Compilers[I].SizeBytes);
@@ -779,110 +760,6 @@ begin
       begin
         ItemObj.Add('installedId', MatchedCompiler.Manifest.Id);
         ItemObj.Add('installedCommit', StringOrNull(Trim(MatchedCompiler.Manifest.GitCommit)));
-      end
-      else
-      begin
-        ItemObj.Add('installedId', TJSONNull.Create);
-        ItemObj.Add('installedCommit', TJSONNull.Create);
-      end;
-    end;
-
-    TargetUnitsArr := TJSONArray.Create;
-    Root.Add('targetUnits', TargetUnitsArr);
-    for I := 0 to High(TargetUnits) do
-    begin
-      HasTargetInst := TryFindInstalledTargetUnits(InstalledTargetUnits, TargetUnits[I].FpcVersion,
-        TPlatform.Parse(TargetUnits[I].TargetTriplet), TargetUnits[I].GitCommit, MatchedTargetUnits);
-      ItemObj := TJSONObject.Create;
-      TargetUnitsArr.Add(ItemObj);
-      ItemObj.Add('id', TargetUnits[I].Id);
-      ItemObj.Add('channel', SdkChannelName(TargetUnits[I].Channel));
-      ItemObj.Add('fpc', FpcJson(TargetUnits[I].FpcVersion));
-      ItemObj.Add('git', GitJson(TargetUnits[I].GitRef, TargetUnits[I].GitCommit));
-      ItemObj.Add('target', HostOrTargetJson(TargetUnits[I].TargetOs, TargetUnits[I].TargetCpuArch, TargetUnits[I].TargetTriplet));
-      ItemObj.Add('builtAtUtc', TargetUnits[I].BuiltAtUtc);
-      ItemObj.Add('fileName', TargetUnits[I].FileName);
-      ItemObj.Add('sizeBytes', TargetUnits[I].SizeBytes);
-      ItemObj.Add('sha256', TargetUnits[I].Sha256);
-      ItemObj.Add('downloadUrl', TargetUnits[I].DownloadUrl);
-      ItemObj.Add('installed', HasTargetInst);
-      if HasTargetInst then
-        ItemObj.Add('installedId', MatchedTargetUnits.Manifest.Id)
-      else
-        ItemObj.Add('installedId', TJSONNull.Create);
-    end;
-
-    ToolsArr := TJSONArray.Create;
-    Root.Add('crossTools', ToolsArr);
-    for I := 0 to High(Tools) do
-    begin
-      HasToolsInst := TryFindInstalledCrossTools(InstalledTools, TPlatform.Parse(Tools[I].HostTriplet),
-        ParseOs(Tools[I].TargetOs), TPlatform.Unknown, MatchedTools);
-      ItemObj := TJSONObject.Create;
-      ToolsArr.Add(ItemObj);
-      ItemObj.Add('id', Tools[I].Id);
-      ItemObj.Add('version', Tools[I].Version);
-      ItemObj.Add('host', HostOrTargetJson(Tools[I].HostOs, Tools[I].HostCpuArch, Tools[I].HostTriplet));
-      ItemObj.Add('targetOs', Tools[I].TargetOs);
-      ItemObj.Add('targets', StringArrayToJson(Tools[I].Targets));
-      ItemObj.Add('builtAtUtc', Tools[I].BuiltAtUtc);
-      ItemObj.Add('fileName', Tools[I].FileName);
-      ItemObj.Add('sizeBytes', Tools[I].SizeBytes);
-      ItemObj.Add('sha256', Tools[I].Sha256);
-      ItemObj.Add('downloadUrl', Tools[I].DownloadUrl);
-      ItemObj.Add('installed', HasToolsInst);
-      if HasToolsInst then
-        ItemObj.Add('installedId', MatchedTools.Manifest.Id)
-      else
-        ItemObj.Add('installedId', TJSONNull.Create);
-    end;
-
-    SysrootsArr := TJSONArray.Create;
-    Root.Add('sysroots', SysrootsArr);
-    for I := 0 to High(Sysroots) do
-    begin
-      HasSysrootInst := TryFindInstalledSysroot(InstalledSysroots, TPlatform.Parse(Sysroots[I].TargetTriplet), MatchedSysroot);
-      ItemObj := TJSONObject.Create;
-      SysrootsArr.Add(ItemObj);
-      ItemObj.Add('id', Sysroots[I].Id);
-      ItemObj.Add('baseline', Sysroots[I].Baseline);
-      ItemObj.Add('distro', Sysroots[I].Distro);
-      ItemObj.Add('target', HostOrTargetJson(Sysroots[I].TargetOs, Sysroots[I].TargetCpuArch, Sysroots[I].TargetTriplet));
-      ItemObj.Add('dynamicLinker', Sysroots[I].DynamicLinker);
-      ItemObj.Add('builtAtUtc', Sysroots[I].BuiltAtUtc);
-      ItemObj.Add('fileName', Sysroots[I].FileName);
-      ItemObj.Add('sizeBytes', Sysroots[I].SizeBytes);
-      ItemObj.Add('sha256', Sysroots[I].Sha256);
-      ItemObj.Add('downloadUrl', Sysroots[I].DownloadUrl);
-      ItemObj.Add('installed', HasSysrootInst);
-      if HasSysrootInst then
-        ItemObj.Add('installedId', MatchedSysroot.Manifest.Id)
-      else
-        ItemObj.Add('installedId', TJSONNull.Create);
-    end;
-
-    DocsArr := TJSONArray.Create;
-    Root.Add('docs', DocsArr);
-    for I := 0 to High(Docs) do
-    begin
-      HasInst := MatchRemoteDocsInstallState(InstalledDocs, Docs[I], MatchedDocs, UpdateAvail);
-      ItemObj := TJSONObject.Create;
-      DocsArr.Add(ItemObj);
-      ItemObj.Add('id', Docs[I].Id);
-      ItemObj.Add('channel', SdkChannelName(Docs[I].Channel));
-      ItemObj.Add('fpc', FpcJson(Docs[I].FpcVersion, Docs[I].FpcRef, Docs[I].FpcRef <> ''));
-      ItemObj.Add('git', GitJson(Docs[I].GitRef, Docs[I].GitCommit, Docs[I].GitRef <> ''));
-      ItemObj.Add('builtAtUtc', Docs[I].BuiltAtUtc);
-      ItemObj.Add('fileName', Docs[I].FileName);
-      ItemObj.Add('sizeBytes', Docs[I].SizeBytes);
-      ItemObj.Add('sha256', Docs[I].Sha256);
-      ItemObj.Add('downloadUrl', Docs[I].DownloadUrl);
-      ItemObj.Add('installed', HasInst);
-      ItemObj.Add('updateAvailable', UpdateAvail);
-      if HasInst then
-      begin
-        ItemObj.Add('installedId', MatchedDocs.Manifest.Id);
-        ItemObj.Add('installedCommit', StringOrNull(Trim(MatchedDocs.Manifest.GitCommit)));
       end
       else
       begin
@@ -1218,13 +1095,13 @@ end;
 
 constructor TSdkListCommand.Create;
 begin
-  inherited Create('list', 'List installed SDK components (or remote ones with --remote)');
+  inherited Create('list', 'List installed SDKs (or remote ones with --remote)');
   SetAliases(['ls']);
-  Description := 'Lists the locally installed SDK components and whether a newer Compiler build is available, ' +
+  Description := 'Lists the locally installed SDKs (one per Free Pascal version and host, with the cross targets installed alongside) and whether a newer build is available, ' +
     'according to the SDK index cached by the last remote lookup (no network access). ' +
-    'With `--remote` it fetches the index and lists the prebuilt SDK components that can be installed instead.';
-  AddFlag(BoolFlag('remote', 'r', 'Fetch and list available prebuilt SDK components from index.json'));
-  AddFlag(StringFlag('channel', 'c', 'channel', 'Filter Compilers, Target Units, and Documentation by release channel (stable, insider)'));
+    'With `--remote` it fetches the index and lists the prebuilt SDKs that can be installed instead.';
+  AddFlag(BoolFlag('remote', 'r', 'Fetch and list available prebuilt SDKs from index.json'));
+  AddFlag(StringFlag('channel', 'c', 'channel', 'Filter SDKs by release channel (stable, insider)'));
   AddFlag(StringFlag('version', #0, 'ver', 'Filter by FPC version (e.g. 3.2.4, 3.3.1)'));
   AddFlag(StringFlag('target', #0, 'triplet', 'Filter by <cpu>-<os> platform triplet'));
   AddIndexUrlFlag;

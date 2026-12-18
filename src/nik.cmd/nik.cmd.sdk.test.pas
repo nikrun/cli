@@ -330,18 +330,20 @@ begin
     AssertEquals(0, ExitCode);
     AssertTrue(Obj.Booleans['success']);
     AssertEquals(GetNikrunHomeDir, Obj.Strings['nikrunHome']);
-    AssertEquals(1, Obj.Arrays['compilers'].Count);
-    Sdk := Obj.Arrays['compilers'].Objects[0];
+    AssertEquals(1, Obj.Arrays['sdks'].Count);
+    Sdk := Obj.Arrays['sdks'].Objects[0];
     AssertEquals('fake-sdk', Sdk.Strings['id']);
     AssertEquals('stable', Sdk.Strings['channel']);
     AssertEquals('3.2.2', Sdk.Objects['fpc'].Strings['version']);
     AssertTrue('git object', Sdk.Find('git') is TJSONObject);
     AssertEquals(GetHostTriplet, Sdk.Objects['host'].Strings['triplet']);
     AssertTrue('crossCpus array', Sdk.Find('crossCpus') is TJSONArray);
-    AssertTrue('targetUnits list', Obj.Find('targetUnits') is TJSONArray);
-    AssertTrue('crossTools list', Obj.Find('crossTools') is TJSONArray);
-    AssertTrue('sysroots list', Obj.Find('sysroots') is TJSONArray);
-    AssertTrue('docs list', Obj.Find('docs') is TJSONArray);
+    AssertTrue('targets array', Sdk.Find('targets') is TJSONArray);
+    AssertTrue('no separate targetUnits list', Obj.Find('targetUnits') = nil);
+    AssertTrue('no separate crossTools list', Obj.Find('crossTools') = nil);
+    AssertTrue('no separate sysroots list', Obj.Find('sysroots') = nil);
+    AssertTrue('no separate docs list', Obj.Find('docs') = nil);
+    AssertTrue('no compilers list', Obj.Find('compilers') = nil);
     AssertFalse('no cached index yet', Sdk.Booleans['updateAvailable']);
     AssertTrue(Sdk.Nulls['latestCommit']);
     AssertEquals('the total of all components', Sdk.Int64s['sizeBytes'], Obj.Int64s['totalSizeBytes']);
@@ -358,7 +360,7 @@ begin
   Obj := RunJson(['sdk', 'list', '--json', '--version', '9.9.9'], ExitCode);
   try
     AssertEquals(0, ExitCode);
-    AssertEquals(0, Obj.Arrays['compilers'].Count);
+    AssertEquals(0, Obj.Arrays['sdks'].Count);
     AssertEquals(0, Obj.Int64s['totalSizeBytes']);
   finally
     Obj.Free;
@@ -367,7 +369,7 @@ begin
   Obj := RunJson(['sdk', 'list', '--json', '--channel', 'stable'], ExitCode);
   try
     AssertEquals(0, ExitCode);
-    AssertEquals(1, Obj.Arrays['compilers'].Count);
+    AssertEquals(1, Obj.Arrays['sdks'].Count);
   finally
     Obj.Free;
   end;
@@ -375,7 +377,7 @@ begin
   Obj := RunJson(['sdk', 'list', '--json', '--channel', 'insider'], ExitCode);
   try
     AssertEquals(0, ExitCode);
-    AssertEquals(0, Obj.Arrays['compilers'].Count);
+    AssertEquals(0, Obj.Arrays['sdks'].Count);
   finally
     Obj.Free;
   end;
