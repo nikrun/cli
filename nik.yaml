@@ -25,6 +25,11 @@ program:
       - "-Si"
     unitPaths:
       - src
+      - src/nik.cmd
+      - src/nik.lsp
+      - src/nik.manifest
+      - src/nik.pkg
+      - src/nik.test
       - src/nik.process
       - src/nik.git
       - src/nik.fetch

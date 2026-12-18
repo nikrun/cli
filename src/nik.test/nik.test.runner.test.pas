@@ -170,7 +170,7 @@ begin
   Root := UniqueTempDir('nik-runner-reporter');
   try
     Runner := GenerateTestRunnerInDir(Root + PathDelim + 'runner', nil);
-    AssertTrue('src/nik.test.reporter.inc is out of date, run scripts/embed-test-reporter.ps1',
+    AssertTrue('src/nik.test/nik.test.reporter.inc is out of date, run scripts/embed-test-reporter.ps1',
       Expected = NormalizeLineEnds(ReadFileTextUtf8(Runner.ReporterPath)));
   finally
     DeleteDirectoryRecursive(Root);
@@ -187,7 +187,7 @@ begin
   Root := UniqueTempDir('nik-runner-coverage');
   try
     Runner := GenerateCoverageTestRunnerInDir(Root + PathDelim + 'runner', nil, 4);
-    AssertTrue('src/nik.test.coverage.inc is out of date, run scripts/embed-test-reporter.ps1',
+    AssertTrue('src/nik.test/nik.test.coverage.inc is out of date, run scripts/embed-test-reporter.ps1',
       Expected = NormalizeLineEnds(ReadFileTextUtf8(Runner.CoverageUnitPath)));
     AssertTrue('generates nik_test_cov_init.pas', FileExists(Runner.CoverageInitPath));
   finally

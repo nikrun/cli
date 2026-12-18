@@ -1,6 +1,6 @@
 # AI Agent Guidelines (`nikrun/cli`)
 
-**Nikrun** is a zero-config, user-scope toolchain for **Free Pascal & Object Pascal**. This repository (`nikrun/cli`) contains the `nik` CLI (`src/nik.*.pas`) alongside its layered protocol units (`src/nik.protocol.rpc/`, `src/nik.protocol.rpc.mcp/`, `src/nik.protocol.rpc.lsp/`, `src/nik.protocol.rpc.dap/`). The other repositories (`sdk`, `vscode`, `github-setup`, `web`, `brand`, `build-lib`) are listed at https://github.com/nikrun.
+**Nikrun** is a zero-config, user-scope toolchain for **Free Pascal & Object Pascal**. This repository (`nikrun/cli`) contains the `nik` CLI (`src/nik.*.pas`, grouped by area into `src/nik.cmd/`, `src/nik.lsp/`, `src/nik.manifest/`, `src/nik.pkg/`, `src/nik.test/` and further `src/nik.<area>/` folders; unit names stay flat `nik.<area>.<part>`) alongside its layered protocol units (`src/nik.protocol.rpc/`, `src/nik.protocol.rpc.mcp/`, `src/nik.protocol.rpc.lsp/`, `src/nik.protocol.rpc.dap/`). The other repositories (`sdk`, `vscode`, `github-setup`, `web`, `brand`, `build-lib`) are listed at https://github.com/nikrun.
 
 ---
 

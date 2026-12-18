@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Regenerates src/nik.test.reporter.inc and src/nik.test.coverage.inc from src/runner/*.pas.
+    Regenerates src/nik.test/nik.test.reporter.inc and src/nik.test/nik.test.coverage.inc from src/runner/*.pas.
 
 .DESCRIPTION
     The reporter and coverage units are compiled into generated `nik test` runners. Their sources of
@@ -34,5 +34,5 @@ function Write-EmbeddedUnit {
     Write-Host "Wrote $Target ($($lines.Count) source lines)"
 }
 
-Write-EmbeddedUnit -RelSource 'src/runner/nikrun_test_reporter.pas' -RelTarget 'src/nik.test.reporter.inc' -ConstName 'TEST_REPORTER_SOURCE'
-Write-EmbeddedUnit -RelSource 'src/runner/nikrun_test_coverage.pas' -RelTarget 'src/nik.test.coverage.inc' -ConstName 'TEST_COVERAGE_SOURCE'
+Write-EmbeddedUnit -RelSource 'src/runner/nikrun_test_reporter.pas' -RelTarget 'src/nik.test/nik.test.reporter.inc' -ConstName 'TEST_REPORTER_SOURCE'
+Write-EmbeddedUnit -RelSource 'src/runner/nikrun_test_coverage.pas' -RelTarget 'src/nik.test/nik.test.coverage.inc' -ConstName 'TEST_COVERAGE_SOURCE'

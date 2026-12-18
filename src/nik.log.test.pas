@@ -244,28 +244,41 @@ begin
   Result := False;
 end;
 
-{ The units of SourceDir (without tests and the program), with the units they use. }
-function ScanSourceUnits: TTestUnitInfoArray;
+const
+  { Subdirectories of SourceDir that hold units of the command layer, scanned besides SourceDir itself. }
+  SourceSubDirs: array[0..4] of string = ('nik.cmd', 'nik.lsp', 'nik.manifest', 'nik.pkg', 'nik.test');
+
+procedure ScanSourceDir(const Dir: string; var Units: TTestUnitInfoArray);
 var
   Search: TSearchRec;
   Path: string;
 begin
-  Result := nil;
-  TAssert.AssertTrue('the sources are found from ' + GetCurrentDir, DirectoryExists(SourceDir));
-  if FindFirst(SourceDir + PathDelim + 'nik.*.pas', faAnyFile, Search) = 0 then
+  TAssert.AssertTrue('the sources are found from ' + GetCurrentDir, DirectoryExists(Dir));
+  if FindFirst(Dir + PathDelim + 'nik.*.pas', faAnyFile, Search) = 0 then
   try
     repeat
       if SameText(Copy(Search.Name, Length(Search.Name) - 8, 9), '.test.pas') then
         Continue;
-      Path := SourceDir + PathDelim + Search.Name;
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := ScanTestUnitSource(Path, ReadFileTextUtf8(Path));
+      Path := Dir + PathDelim + Search.Name;
+      SetLength(Units, Length(Units) + 1);
+      Units[High(Units)] := ScanTestUnitSource(Path, ReadFileTextUtf8(Path));
       TAssert.AssertEquals('unit name of ' + Search.Name, ChangeFileExt(Search.Name, ''),
-        Result[High(Result)].UnitName);
+        Units[High(Units)].UnitName);
     until FindNext(Search) <> 0;
   finally
     FindClose(Search);
   end;
+end;
+
+{ The units of SourceDir and its subdirectories (without tests and the program), with the units they use. }
+function ScanSourceUnits: TTestUnitInfoArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  ScanSourceDir(SourceDir, Result);
+  for I := Low(SourceSubDirs) to High(SourceSubDirs) do
+    ScanSourceDir(SourceDir + PathDelim + SourceSubDirs[I], Result);
 end;
 
 function UsesUnit(const Info: TTestUnitInfo; const Name: string): Boolean;
