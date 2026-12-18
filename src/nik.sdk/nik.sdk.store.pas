@@ -238,28 +238,25 @@ begin
     raise ENikError.CreateFmt('%s archive not found: %s', [KindLabel, ZipPath]);
 
   ExpectedHash := LowerCase(Trim(ExpectedSha256));
-  if (ExpectedHash = '') and (not Options.SkipVerify) then
+  if ExpectedHash = '' then
     ExpectedHash := ReadSha256SidecarFile(ZipPath);
 
-  if not Options.SkipVerify then
+  if not Options.Quiet then
+    LogPhaseStep(lpVerify, 'Verifying SHA-256 checksum...');
+  ActualHash := Sha256FileHex(ZipPath);
+  if ExpectedHash <> '' then
   begin
+    if not SameText(ActualHash, ExpectedHash) then
+      raise ENikError.CreateFmt(
+        'SHA-256 checksum mismatch for %s!' + LineEnding +
+        '  Expected: %s' + LineEnding +
+        '  Actual  : %s',
+        [ExtractFileName(ZipPath), ExpectedHash, ActualHash]);
     if not Options.Quiet then
-      LogPhaseStep(lpVerify, 'Verifying SHA-256 checksum...');
-    ActualHash := Sha256FileHex(ZipPath);
-    if ExpectedHash <> '' then
-    begin
-      if not SameText(ActualHash, ExpectedHash) then
-        raise ENikError.CreateFmt(
-          'SHA-256 checksum mismatch for %s!' + LineEnding +
-          '  Expected: %s' + LineEnding +
-          '  Actual  : %s',
-          [ExtractFileName(ZipPath), ExpectedHash, ActualHash]);
-      if not Options.Quiet then
-        LogSuccess(Format('Verified SHA-256 checksum (%s...)', [Copy(ActualHash, 1, 16)]));
-    end
-    else if not Options.Quiet then
-      LogInfo(Format('Archive SHA-256: %s', [ActualHash]));
-  end;
+      LogSuccess(Format('Verified SHA-256 checksum (%s...)', [Copy(ActualHash, 1, 16)]));
+  end
+  else if not Options.Quiet then
+    LogInfo(Format('Archive SHA-256: %s', [ActualHash]));
 
   BaseDir := RootDir;
   EnsureDirExists(BaseDir);
@@ -417,7 +414,7 @@ begin
     end;
   end;
 
-  Archive.ValidateForInstall(Options.SkipVerify);
+  Archive.ValidateForInstall;
 
   CleanupLeftovers;
   DownloadDir := CreateDownloadWorkDir;

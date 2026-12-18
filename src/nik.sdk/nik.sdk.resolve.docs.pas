@@ -38,18 +38,18 @@ function MatchRemoteDocsInstallState(const Installed: TInstalledDocsArray;
 function InstallDocs(const Spec, IndexUrl: string;
   const Options: TSdkInstallOptions): TInstalledDocs;
 
-{ Ensures Documentation for FpcVersion is installed when Index lists it. Returns False when Index has no
-  entry for FpcVersion (or when an intact matching build is checked only if missing). Wait: returns True
-  when installed or already intact locally, False when Index has no matching Documentation entry. }
+{ Ensures Documentation for FpcVersion is installed when Index lists it.
+  Returns True when installed or already intact locally, False when Index has no matching Documentation entry. }
 function TryEnsureDocsForVersion(const Index: TSdkIndex; const FpcVersion: string;
   const Options: TSdkInstallOptions; out InstalledDocs: TInstalledDocs): Boolean;
 
 function UninstallDocs(const Version: string): TDocsUninstallResult;
+function PruneDocsForVersion(const FpcVersion: string): TInstalledDocsArray;
 
 implementation
 
 uses
-  nik.types, nik.paths, nik.fs, nik.log, nik.sdk.remote, nik.sdk.store, nik.sdk.resolve;
+  nik.types, nik.paths, nik.fs, nik.log, nik.sdk.remote, nik.sdk.store;
 
 type
   TDocsEntryVerifier = class
@@ -227,7 +227,7 @@ var
 begin
   TrimmedSpec := Trim(Spec);
   if TrimmedSpec = '' then
-    raise ENikError.Create('Missing Free Pascal version or local Documentation path. Example: ''nik sdk install 3.3.1 --docs''.');
+    raise ENikError.Create('Missing Free Pascal version or local Documentation path.');
 
   if LooksLikeLocalComponentSpec(TrimmedSpec) then
   begin
@@ -309,7 +309,7 @@ var
 begin
   TrimmedVer := Trim(Version);
   if TrimmedVer = '' then
-    raise ENikError.Create('Missing Free Pascal version to uninstall Documentation. Example: ''nik sdk uninstall 3.3.1 --docs''.');
+    raise ENikError.Create('Missing Free Pascal version to uninstall Documentation.');
   if not IsExactFpcVersion(TrimmedVer) then
     raise ENikError.CreateFmt(
       'Invalid Free Pascal version ''%s'' (expected exact <major>.<minor>.<patch> version such as ''3.2.2'' or ''3.3.1'').',
@@ -331,6 +331,24 @@ begin
     begin
       SetLength(Result.Remaining, Count + 1);
       Result.Remaining[Count] := Installed[I];
+      Inc(Count);
+    end;
+end;
+
+function PruneDocsForVersion(const FpcVersion: string): TInstalledDocsArray;
+var
+  Installed: TInstalledDocsArray;
+  I, Count: Integer;
+begin
+  Result := nil;
+  Installed := ListInstalledDocs;
+  Count := 0;
+  for I := 0 to High(Installed) do
+    if SameText(Installed[I].Manifest.FpcVersion, FpcVersion) then
+    begin
+      DeleteDirectoryRecursive(Installed[I].InstallPath);
+      SetLength(Result, Count + 1);
+      Result[Count] := Installed[I];
       Inc(Count);
     end;
 end;

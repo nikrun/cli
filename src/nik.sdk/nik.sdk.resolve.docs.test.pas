@@ -116,7 +116,7 @@ begin
   SrcDir := JoinPath(FDir, DocsId);
   WriteFakeDocsDir(SrcDir, DocsId, '3.3.1', 'aaa11111', '2026-12-10T00:00:00Z', scInsider);
 
-  Installed := InstallDocs(SrcDir, '', TSdkInstallOptions.Create(False, False, True));
+  Installed := InstallDocs(SrcDir, '', TSdkInstallOptions.Create(False, True));
   AssertEquals(DocsId, Installed.Manifest.Id);
   AssertTrue(Installed.IsHealthy);
 
@@ -149,7 +149,7 @@ var
 begin
   Index := Default(TSdkIndex);
   AssertFalse('no docs entry in index returns False without error',
-    TryEnsureDocsForVersion(Index, '3.3.1', TSdkInstallOptions.Create(False, False, True), Installed));
+    TryEnsureDocsForVersion(Index, '3.3.1', TSdkInstallOptions.Create(False, True), Installed));
 
   DocsId := 'nikrun-fpc-docs-3.3.1-cccc3333';
   SrcDir := JoinPath(FDir, DocsId);
@@ -163,13 +163,16 @@ begin
     '"builtAtUtc":"2026-12-15T00:00:00Z","fileName":"' + DocsId + '.zip",' +
     '"sha256":"' + Sha256FileHex(ZipPath) + '","downloadUrl":"' + FileUrl(ZipPath) + '"}]}');
 
-  AssertTrue(TryEnsureDocsForVersion(Index, '3.3.1', TSdkInstallOptions.Create(False, False, True), Installed));
+  AssertTrue(TryEnsureDocsForVersion(Index, '3.3.1', TSdkInstallOptions.Create(False, True), Installed));
   AssertEquals(DocsId, Installed.Manifest.Id);
   AssertEquals(1, Length(ListInstalledDocs));
 
   // Calling again skips re-extraction and still returns True
-  AssertTrue(TryEnsureDocsForVersion(Index, '3.3.1', TSdkInstallOptions.Create(False, False, True), Installed));
+  AssertTrue(TryEnsureDocsForVersion(Index, '3.3.1', TSdkInstallOptions.Create(False, True), Installed));
   AssertEquals(DocsId, Installed.Manifest.Id);
+
+  AssertEquals(1, Length(PruneDocsForVersion('3.3.1')));
+  AssertEquals(0, Length(ListInstalledDocs));
 end;
 
 initialization

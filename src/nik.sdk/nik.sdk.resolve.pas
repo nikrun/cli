@@ -15,7 +15,6 @@ type
   end;
 
 function BuildTargetTripletFilter(const TargetOs, TargetCpuArch: string): string;
-function LooksLikeLocalComponentSpec(const Spec: string): Boolean;
 
 { Typed Compiler listing and installation helpers backed by TSdkComponentStore. }
 function ListInstalledCompilers: TInstalledCompilerArray;
@@ -68,7 +67,8 @@ function UninstallCompiler(const Version: string; const Target: string = ''): TC
 implementation
 
 uses
-  nik.types, nik.host, nik.paths, nik.fs, nik.log, nik.sdk.remote, nik.sdk.store;
+  nik.types, nik.host, nik.paths, nik.fs, nik.log, nik.sdk.remote, nik.sdk.store,
+  nik.sdk.component.docs, nik.sdk.resolve.docs;
 
 type
   TCompilerEntryVerifier = class
@@ -109,32 +109,6 @@ begin
     EffCpu := GetHostCpu;
 
   Result := EffCpu + '-' + EffOs;
-end;
-
-function LooksLikeLocalComponentSpec(const Spec: string): Boolean;
-var
-  Trimmed, Lower, Norm: string;
-  HasSep: Boolean;
-begin
-  Trimmed := Trim(Spec);
-  if Trimmed = '' then
-    Exit(False);
-
-  Lower := LowerCase(Trimmed);
-  Norm := NormalizeNativeSeparators(Trimmed);
-  HasSep := (Pos('/', Trimmed) > 0) or (Pos('\', Trimmed) > 0);
-
-  if ((Length(Lower) > 4) and (Copy(Lower, Length(Lower) - 3, 4) = '.zip')) or
-     HasSep or (Trimmed = '.') or (Trimmed = '..') then
-    Exit(True);
-
-  if FileExists(Norm) then
-    Exit(True);
-
-  if DirectoryExists(Norm) and ComponentManifestExistsIn(Norm) then
-    Exit(True);
-
-  Result := False;
 end;
 
 { Typed store listing and single-component installers }
@@ -564,6 +538,8 @@ function InstallCompilerForBuild(const Version, TargetOs, TargetCpuArch: string;
 var
   Index: TSdkIndex;
   Entry: TRemoteCompilerEntry;
+  InstalledDocs: TInstalledDocs;
+  Opts: TSdkInstallOptions;
   UsedFallback: Boolean;
 begin
   if not Quiet then
@@ -572,7 +548,9 @@ begin
   Entry := SelectBuildCompilerEntry(Index, Version, TargetOs, TargetCpuArch, ExplicitArch, Pins, UsedFallback);
   if UsedFallback and (not Quiet) then
     LogInfo('Note: Using x86_64-win64 Compiler on Windows ARM64 (runs seamlessly under emulation).');
-  Result := InstallRemoteCompilerEntry(Entry, TSdkInstallOptions.Create(False, False, Quiet));
+  Opts := TSdkInstallOptions.Create(False, Quiet);
+  Result := InstallRemoteCompilerEntry(Entry, Opts);
+  TryEnsureDocsForVersion(Index, Result.Manifest.FpcVersion, Opts, InstalledDocs);
 end;
 
 function SdkPinOfInstalled(const Compiler: TInstalledCompiler): TSdkPin;
@@ -594,20 +572,37 @@ var
   TrimmedVer: string;
   Installed: TInstalledCompilerArray;
   I, Count: Integer;
+  FoundAny: Boolean;
 begin
   TrimmedVer := Trim(Version);
   if TrimmedVer = '' then
     raise ENikError.Create('Missing Free Pascal version to uninstall. Example: ''nik sdk uninstall 3.3.1''.');
 
   Result := Default(TCompilerUninstallResult);
-  Result.Removed := RequireInstalledCompilerForTarget(TrimmedVer, Target);
+  if (Trim(Target) = '') and IsExactFpcVersion(TrimmedVer) and
+     (not TryResolveInstalledCompiler(TrimmedVer, Result.Removed)) then
+  begin
+    Installed := ListInstalledCompilers;
+    FoundAny := False;
+    for I := 0 to High(Installed) do
+      if SameText(Installed[I].Manifest.FpcVersion, TrimmedVer) then
+      begin
+        Result.Removed := Installed[I];
+        FoundAny := True;
+        Break;
+      end;
+    if not FoundAny then
+      Result.Removed := RequireInstalledCompiler(TrimmedVer);
+  end
+  else
+    Result.Removed := RequireInstalledCompilerForTarget(TrimmedVer, Target);
+
   DeleteDirectoryRecursive(Result.Removed.InstallPath);
 
   Count := 0;
   Installed := ListInstalledCompilers;
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.FpcVersion, Result.Removed.Manifest.FpcVersion) and
-       SameText(Installed[I].Manifest.HostTriplet, Result.Removed.Manifest.HostTriplet) then
+    if SameText(Installed[I].Manifest.FpcVersion, Result.Removed.Manifest.FpcVersion) then
     begin
       SetLength(Result.Remaining, Count + 1);
       Result.Remaining[Count] := Installed[I];

@@ -20,7 +20,7 @@ type
     SizeBytes: Int64;
     Sha256: string;
     DownloadUrl: string;
-    procedure ValidateForInstall(SkipVerify: Boolean);
+    procedure ValidateForInstall;
   end;
 
   TRemoteCompilerEntry = record
@@ -40,7 +40,7 @@ type
     Sha256: string;
     DownloadUrl: string;
     function Archive: TRemoteComponentArchive;
-    procedure ValidateForInstall(SkipVerify: Boolean);
+    procedure ValidateForInstall;
     function HostPlatform: TPlatform;
     function SupportsCrossCpu(Cpu: TCpuArch): Boolean;
   end;
@@ -62,7 +62,7 @@ type
     Sha256: string;
     DownloadUrl: string;
     function Archive: TRemoteComponentArchive;
-    procedure ValidateForInstall(SkipVerify: Boolean);
+    procedure ValidateForInstall;
     function TargetPlatform: TPlatform;
   end;
   TRemoteTargetUnitsArray = array of TRemoteTargetUnitsEntry;
@@ -81,7 +81,7 @@ type
     Sha256: string;
     DownloadUrl: string;
     function Archive: TRemoteComponentArchive;
-    procedure ValidateForInstall(SkipVerify: Boolean);
+    procedure ValidateForInstall;
     function HostPlatform: TPlatform;
     function SupportsTarget(WantedOs: TOs; Target: TPlatform): Boolean;
   end;
@@ -101,7 +101,7 @@ type
     Sha256: string;
     DownloadUrl: string;
     function Archive: TRemoteComponentArchive;
-    procedure ValidateForInstall(SkipVerify: Boolean);
+    procedure ValidateForInstall;
     function TargetPlatform: TPlatform;
   end;
   TRemoteSysrootArray = array of TRemoteSysrootEntry;
@@ -120,7 +120,7 @@ type
     Sha256: string;
     DownloadUrl: string;
     function Archive: TRemoteComponentArchive;
-    procedure ValidateForInstall(SkipVerify: Boolean);
+    procedure ValidateForInstall;
   end;
   TRemoteDocsArray = array of TRemoteDocsEntry;
 
@@ -326,7 +326,7 @@ end;
 
 { TRemoteComponentArchive }
 
-procedure TRemoteComponentArchive.ValidateForInstall(SkipVerify: Boolean);
+procedure TRemoteComponentArchive.ValidateForInstall;
 var
   LabelText: string;
 begin
@@ -335,10 +335,10 @@ begin
     raise ENikError.CreateFmt('%s ''%s'' has no downloadUrl in the SDK index.', [LabelText, Id]);
   if not IsSafePathSegment(FileName) then
     raise ENikError.CreateFmt('%s ''%s'' has no valid fileName in the SDK index.', [LabelText, Id]);
-  if (not SkipVerify) and (Trim(Sha256) = '') then
+  if Trim(Sha256) = '' then
     raise ENikError.CreateFmt(
-      '%s ''%s'' has no sha256 in the SDK index; refusing to install an unverified archive ' +
-      '(pass --skip-verify to install it anyway).', [LabelText, Id]);
+      '%s ''%s'' has no sha256 in the SDK index; refusing to install an unverified archive.',
+      [LabelText, Id]);
 end;
 
 { TRemoteCompilerEntry }
@@ -354,9 +354,9 @@ begin
   Result.DownloadUrl := DownloadUrl;
 end;
 
-procedure TRemoteCompilerEntry.ValidateForInstall(SkipVerify: Boolean);
+procedure TRemoteCompilerEntry.ValidateForInstall;
 begin
-  Archive.ValidateForInstall(SkipVerify);
+  Archive.ValidateForInstall;
 end;
 
 function TRemoteCompilerEntry.HostPlatform: TPlatform;
@@ -391,9 +391,9 @@ begin
   Result.DownloadUrl := DownloadUrl;
 end;
 
-procedure TRemoteTargetUnitsEntry.ValidateForInstall(SkipVerify: Boolean);
+procedure TRemoteTargetUnitsEntry.ValidateForInstall;
 begin
-  Archive.ValidateForInstall(SkipVerify);
+  Archive.ValidateForInstall;
 end;
 
 function TRemoteTargetUnitsEntry.TargetPlatform: TPlatform;
@@ -414,9 +414,9 @@ begin
   Result.DownloadUrl := DownloadUrl;
 end;
 
-procedure TRemoteCrossToolsEntry.ValidateForInstall(SkipVerify: Boolean);
+procedure TRemoteCrossToolsEntry.ValidateForInstall;
 begin
-  Archive.ValidateForInstall(SkipVerify);
+  Archive.ValidateForInstall;
 end;
 
 function TRemoteCrossToolsEntry.HostPlatform: TPlatform;
@@ -451,9 +451,9 @@ begin
   Result.DownloadUrl := DownloadUrl;
 end;
 
-procedure TRemoteSysrootEntry.ValidateForInstall(SkipVerify: Boolean);
+procedure TRemoteSysrootEntry.ValidateForInstall;
 begin
-  Archive.ValidateForInstall(SkipVerify);
+  Archive.ValidateForInstall;
 end;
 
 function TRemoteSysrootEntry.TargetPlatform: TPlatform;
@@ -474,9 +474,9 @@ begin
   Result.DownloadUrl := DownloadUrl;
 end;
 
-procedure TRemoteDocsEntry.ValidateForInstall(SkipVerify: Boolean);
+procedure TRemoteDocsEntry.ValidateForInstall;
 begin
-  Archive.ValidateForInstall(SkipVerify);
+  Archive.ValidateForInstall;
 end;
 
 { TSdkIndex }

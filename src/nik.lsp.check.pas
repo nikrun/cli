@@ -657,8 +657,8 @@ begin
               LinuxDepsOk := False;
               if AWarningMsg = '' then
                 AWarningMsg := Format(
-                  'Cross-Tools for host ''%s'' targeting ''linux'' are not installed locally (run ''nik sdk install --tools linux'' or ''nik build'').',
-                  [AContext.HostSdk.Manifest.HostTriplet]);
+                  'Cross-Tools for host ''%s'' targeting ''linux'' are not installed locally (run ''nik sdk install %s --target %s'' or ''nik build'').',
+                  [AContext.HostSdk.Manifest.HostTriplet, AContext.HostSdk.Manifest.FpcVersion, AContext.Target.Triplet]);
             end;
 
             if LinuxDepsOk then
@@ -691,8 +691,8 @@ begin
                 LinuxDepsOk := False;
                 if AWarningMsg = '' then
                   AWarningMsg := Format(
-                    'Sysroot ''%s'' is not installed locally (run ''nik sdk install --sysroot %s'' or ''nik build'').',
-                    [AContext.Target.Triplet, AContext.Target.Triplet]);
+                    'Sysroot ''%s'' is not installed locally (run ''nik sdk install %s --target %s'' or ''nik build'').',
+                    [AContext.Target.Triplet, AContext.HostSdk.Manifest.FpcVersion, AContext.Target.Triplet]);
               end;
             end;
           end;

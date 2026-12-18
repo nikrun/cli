@@ -104,73 +104,71 @@ procedure TSdkCommandTests.TestArgumentsAndFlags;
 var
   Root: TCommand;
   Parsed: TParseResult;
+
+  procedure AssertRejectedFlag(const Args: array of string);
+  begin
+    Parsed := ParseArgs(Root, Args);
+    try
+      AssertTrue('flag must be rejected', Parsed.Error = peUnknownFlag);
+    finally
+      Parsed.Free;
+    end;
+  end;
+
 begin
   Root := TCommand.Create('nik', '');
   try
     Root.AddCommand(TSdkCommand.Create);
-    Parsed := ParseArgs(Root, ['sdk', 'install', '--tools', 'linux']);
+
+    Parsed := ParseArgs(Root, ['sdk', 'install']);
     try
-      AssertTrue('install --tools parses without positional arg: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
-      AssertEquals('linux', Parsed.GetString('tools'));
+      AssertTrue('install requires <version|path>', Parsed.Error = peMissingArgument);
     finally
       Parsed.Free;
     end;
-    Parsed := ParseArgs(Root, ['sdk', 'install', '--sysroot', 'aarch64-linux']);
+
+    Parsed := ParseArgs(Root, ['sdk', 'uninstall']);
     try
-      AssertTrue('install --sysroot parses without positional arg: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
-      AssertEquals('aarch64-linux', Parsed.GetString('sysroot'));
+      AssertTrue('uninstall requires <version>', Parsed.Error = peMissingArgument);
     finally
       Parsed.Free;
     end;
-    Parsed := ParseArgs(Root, ['sdk', 'install', '--docs', '3.3.1']);
-    try
-      AssertTrue('install --docs parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
-      AssertTrue(Parsed.GetBool('docs'));
-      AssertEquals('3.3.1', Parsed.Args[0]);
-    finally
-      Parsed.Free;
-    end;
-    Parsed := ParseArgs(Root, ['sdk', 'uninstall', '--tools', 'linux']);
-    try
-      AssertTrue('uninstall --tools parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
-      AssertEquals('linux', Parsed.GetString('tools'));
-    finally
-      Parsed.Free;
-    end;
-    Parsed := ParseArgs(Root, ['sdk', 'uninstall', '--sysroot', 'x86_64-linux']);
-    try
-      AssertTrue('uninstall --sysroot parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
-      AssertEquals('x86_64-linux', Parsed.GetString('sysroot'));
-    finally
-      Parsed.Free;
-    end;
-    Parsed := ParseArgs(Root, ['sdk', 'uninstall', '--docs', '3.3.1']);
-    try
-      AssertTrue('uninstall --docs parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
-      AssertTrue(Parsed.GetBool('docs'));
-      AssertEquals('3.3.1', Parsed.Args[0]);
-    finally
-      Parsed.Free;
-    end;
-    Parsed := ParseArgs(Root, ['sdk', 'install', './sdk.zip', '-f', '--skip-verify', '--os', 'linux', '--arch',
-      'x86_64', '--index-url', 'file:///c:/mirror/index.json']);
+
+    // Removed plumbing flags stay off the CLI surface
+    AssertRejectedFlag(['sdk', 'install', '3.3.1', '--docs']);
+    AssertRejectedFlag(['sdk', 'install', '3.3.1', '--tools', 'linux']);
+    AssertRejectedFlag(['sdk', 'install', '3.3.1', '--sysroot', 'aarch64-linux']);
+    AssertRejectedFlag(['sdk', 'install', '3.3.1', '--os', 'linux']);
+    AssertRejectedFlag(['sdk', 'install', '3.3.1', '--arch', 'x86_64']);
+    AssertRejectedFlag(['sdk', 'install', '3.3.1', '--skip-verify']);
+    AssertRejectedFlag(['sdk', 'uninstall', '3.3.1', '--docs']);
+    AssertRejectedFlag(['sdk', 'uninstall', '3.3.1', '--tools', 'linux']);
+    AssertRejectedFlag(['sdk', 'uninstall', '3.3.1', '--sysroot', 'x86_64-linux']);
+    AssertRejectedFlag(['sdk', 'uninstall', '3.3.1', '--os', 'linux']);
+    AssertRejectedFlag(['sdk', 'update', '--skip-verify']);
+    AssertRejectedFlag(['sdk', 'update', '--os', 'linux']);
+    AssertRejectedFlag(['sdk', 'info', '3.3.1', '--os', 'linux']);
+    AssertRejectedFlag(['sdk', 'list', '--no-check']);
+    AssertRejectedFlag(['sdk', 'list', '--os', 'linux']);
+    AssertRejectedFlag(['sdk', 'list', '--arch', 'x86_64']);
+
+    Parsed := ParseArgs(Root, ['sdk', 'install', '3.3.1', '--target', 'x86_64-linux', '-f',
+      '--index-url', 'file:///c:/mirror/index.json']);
     try
       AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
-      AssertEquals('./sdk.zip', Parsed.Args[0]);
+      AssertEquals('3.3.1', Parsed.Args[0]);
+      AssertEquals('x86_64-linux', Parsed.GetString('target'));
       AssertTrue(Parsed.GetBool('force'));
-      AssertTrue(Parsed.GetBool('skip-verify'));
-      AssertEquals('linux', Parsed.GetString('os'));
-      AssertEquals('x86_64', Parsed.GetString('arch'));
       AssertEquals('file:///c:/mirror/index.json', Parsed.GetString('index-url'));
     finally
       Parsed.Free;
     end;
-    Parsed := ParseArgs(Root, ['sdk', 'list', '-r', '--version', '3.2.2', '--no-check', '--json']);
+    Parsed := ParseArgs(Root, ['sdk', 'list', '-r', '--version', '3.2.2', '--target', 'x86_64-linux', '--json']);
     try
       AssertTrue('parses: ' + Parsed.ErrorMessage, Parsed.Error = peNone);
       AssertTrue(Parsed.GetBool('remote'));
       AssertEquals('3.2.2', Parsed.GetString('version'));
-      AssertTrue(Parsed.GetBool('no-check'));
+      AssertEquals('x86_64-linux', Parsed.GetString('target'));
       AssertTrue(Parsed.GetBool('json'));
     finally
       Parsed.Free;
@@ -327,7 +325,7 @@ var
   Obj, Sdk: TJSONObject;
   ExitCode: Integer;
 begin
-  Obj := RunJson(['sdk', 'list', '--json', '--no-check'], ExitCode);
+  Obj := RunJson(['sdk', 'list', '--json'], ExitCode);
   try
     AssertEquals(0, ExitCode);
     AssertTrue(Obj.Booleans['success']);
@@ -344,7 +342,7 @@ begin
     AssertTrue('crossTools list', Obj.Find('crossTools') is TJSONArray);
     AssertTrue('sysroots list', Obj.Find('sysroots') is TJSONArray);
     AssertTrue('docs list', Obj.Find('docs') is TJSONArray);
-    AssertFalse('--no-check', Sdk.Booleans['updateAvailable']);
+    AssertFalse('no cached index yet', Sdk.Booleans['updateAvailable']);
     AssertTrue(Sdk.Nulls['latestCommit']);
     AssertEquals('the total of all components', Sdk.Int64s['sizeBytes'], Obj.Int64s['totalSizeBytes']);
   finally
@@ -357,7 +355,7 @@ var
   Obj: TJSONObject;
   ExitCode: Integer;
 begin
-  Obj := RunJson(['sdk', 'list', '--json', '--no-check', '--version', '9.9.9'], ExitCode);
+  Obj := RunJson(['sdk', 'list', '--json', '--version', '9.9.9'], ExitCode);
   try
     AssertEquals(0, ExitCode);
     AssertEquals(0, Obj.Arrays['compilers'].Count);
@@ -366,7 +364,7 @@ begin
     Obj.Free;
   end;
 
-  Obj := RunJson(['sdk', 'list', '--json', '--no-check', '--channel', 'stable'], ExitCode);
+  Obj := RunJson(['sdk', 'list', '--json', '--channel', 'stable'], ExitCode);
   try
     AssertEquals(0, ExitCode);
     AssertEquals(1, Obj.Arrays['compilers'].Count);
@@ -374,7 +372,7 @@ begin
     Obj.Free;
   end;
 
-  Obj := RunJson(['sdk', 'list', '--json', '--no-check', '--channel', 'insider'], ExitCode);
+  Obj := RunJson(['sdk', 'list', '--json', '--channel', 'insider'], ExitCode);
   try
     AssertEquals(0, ExitCode);
     AssertEquals(0, Obj.Arrays['compilers'].Count);
@@ -382,7 +380,7 @@ begin
     Obj.Free;
   end;
 
-  Obj := RunJson(['sdk', 'list', '--json', '--no-check', '--channel', 'nightly'], ExitCode);
+  Obj := RunJson(['sdk', 'list', '--json', '--channel', 'nightly'], ExitCode);
   try
     AssertEquals(2, ExitCode);
     AssertFalse(Obj.Booleans['success']);
@@ -526,13 +524,16 @@ begin
       Obj.Free;
     end;
 
-    // nik sdk uninstall 3.2.2 --docs removes Documentation without touching Compiler
-    Obj := RunJson(['sdk', 'uninstall', '3.2.2', '--docs', '--json'], ExitCode);
+    // nik sdk uninstall 3.2.2 removes Compiler together with its Documentation
+    Obj := RunJson(['sdk', 'uninstall', '3.2.2', '--json'], ExitCode);
     try
       AssertEquals(0, ExitCode);
       AssertTrue(Obj.Booleans['success']);
-      AssertEquals(1, Obj.Arrays['removed'].Count);
-      AssertEquals('nikrun-fpc-docs-3.2.2-11223344', Obj.Arrays['removed'].Objects[0].Strings['id']);
+      AssertEquals(2, Obj.Arrays['removed'].Count);
+      AssertEquals('compiler', Obj.Arrays['removed'].Objects[0].Strings['kind']);
+      AssertEquals('fake-sdk', Obj.Arrays['removed'].Objects[0].Strings['id']);
+      AssertEquals('docs', Obj.Arrays['removed'].Objects[1].Strings['kind']);
+      AssertEquals('nikrun-fpc-docs-3.2.2-11223344', Obj.Arrays['removed'].Objects[1].Strings['id']);
       AssertEquals(0, Obj.Arrays['remaining'].Count);
     finally
       Obj.Free;
@@ -602,11 +603,11 @@ begin
     Obj.Free;
   end;
 
-  Obj := RunJson(['sdk', 'install', '3.2.2', '--docs', '--target', 'x86_64-linux', '--json'], ExitCode);
+  Obj := RunJson(['sdk', 'install', './local.zip', '--target', 'x86_64-linux', '--json'], ExitCode);
   try
     AssertEquals(1, ExitCode);
     AssertFalse(Obj.Booleans['success']);
-    AssertTrue(Pos('--docs', Obj.Strings['error']) > 0);
+    AssertTrue(Pos('--target', Obj.Strings['error']) > 0);
   finally
     Obj.Free;
   end;
@@ -641,6 +642,7 @@ begin
   try
     AssertTrue(DoneObj.Booleans['success']);
     AssertEquals(0, DoneObj.Integers['updatedCount']);
+    AssertTrue('targetUnits array in update done payload', DoneObj.Find('targetUnits') is TJSONArray);
     AssertTrue('docs array in update done payload', DoneObj.Find('docs') is TJSONArray);
   finally
     DoneObj.Free;

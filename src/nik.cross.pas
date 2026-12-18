@@ -172,8 +172,8 @@ begin
   begin
     if not Toolchain.HasCrossTools then
       raise ENikError.CreateFmt(
-        'Cross-compiling from %s to %s requires Linux GNU cross-binutils. Install with: nik sdk install --tools linux',
-        [HostPlat.Triplet, Target.Triplet]);
+        'Cross-compiling from %s to %s requires Linux GNU cross-binutils. Run ''nik sdk install %s --target %s'' or build without --offline.',
+        [HostPlat.Triplet, Target.Triplet, Compiler.Manifest.FpcVersion, Target.Triplet]);
     CrossToolsPaths := Toolchain.CrossTools.ResolvePaths;
     CrossPrefix := '';
     if (not Toolchain.CrossTools.FindPrefixForTarget(Target, CrossPrefix)) or
@@ -203,8 +203,8 @@ begin
     end
     else
       raise ENikError.CreateFmt(
-        'Cross-compiling from %s to %s requires a Linux Sysroot. Install with: nik sdk install --sysroot %s (or pass --sysroot <dir>).',
-        [HostPlat.Triplet, Target.Triplet, Target.Triplet]);
+        'Cross-compiling from %s to %s requires a Linux Sysroot. Run ''nik sdk install %s --target %s'' (or pass --sysroot <dir>).',
+        [HostPlat.Triplet, Target.Triplet, Compiler.Manifest.FpcVersion, Target.Triplet]);
 
     NormalizedSysroot := TrimTrailingForwardSlash(SysrootDir);
     if DynLinker = '' then

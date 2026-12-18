@@ -157,9 +157,9 @@ begin
     Src322 := CreateTargetUnitsFixture(JoinPath(FDir, 'src2'),
       'nikrun-fpc-target-3.2.2-x86_64-linux', '3.2.2', 'x86_64-linux');
 
-    Installed := Store.InstallFromDirectory(Src331, TSdkInstallOptions.Create(False, False, True));
+    Installed := Store.InstallFromDirectory(Src331, TSdkInstallOptions.Create(False, True));
     Installed.Free;
-    Installed := Store.InstallFromDirectory(Src322, TSdkInstallOptions.Create(False, False, True));
+    Installed := Store.InstallFromDirectory(Src322, TSdkInstallOptions.Create(False, True));
     Installed.Free;
 
     Root := Store.RootDir;
@@ -192,7 +192,7 @@ begin
     'nikrun-sysroot-glibc2.31-x86_64-linux', 'x86_64-linux');
   Store := TSdkComponentStore.Create(TSdkSysroot);
   try
-    Comp := Store.InstallFromDirectory(SrcDir, TSdkInstallOptions.Create(False, False, True));
+    Comp := Store.InstallFromDirectory(SrcDir, TSdkInstallOptions.Create(False, True));
     try
       InstalledDir := Comp.InstallPath;
       AssertEquals(JoinPath(GetNikrunSysrootsDir, 'nikrun-sysroot-glibc2.31-x86_64-linux'), InstalledDir);
@@ -205,7 +205,7 @@ begin
     WriteFileTextUtf8(MarkerFile, 'present');
 
     // Intact existing install is reused idempotently without --force
-    Comp := Store.InstallFromDirectory(SrcDir, TSdkInstallOptions.Create(False, False, True));
+    Comp := Store.InstallFromDirectory(SrcDir, TSdkInstallOptions.Create(False, True));
     try
       AssertTrue('reuses intact component without overwriting', FileExists(MarkerFile));
     finally
@@ -214,7 +214,7 @@ begin
 
     // Damaged existing install is automatically repaired even without --force
     DeleteDirectoryRecursive(JoinPath(InstalledDir, 'sysroot'));
-    Comp := Store.InstallFromDirectory(SrcDir, TSdkInstallOptions.Create(False, False, True));
+    Comp := Store.InstallFromDirectory(SrcDir, TSdkInstallOptions.Create(False, True));
     try
       AssertTrue('damaged component is repaired', Comp.IsInstalledIntact);
       AssertFalse('fresh copy replaced old directory', FileExists(MarkerFile));
@@ -224,7 +224,7 @@ begin
 
     // --force replaces an intact installation
     WriteFileTextUtf8(MarkerFile, 'present-again');
-    Comp := Store.InstallFromDirectory(SrcDir, TSdkInstallOptions.Create(True, False, True));
+    Comp := Store.InstallFromDirectory(SrcDir, TSdkInstallOptions.Create(True, True));
     try
       AssertFalse('--force replaced directory', FileExists(MarkerFile));
     finally
@@ -252,7 +252,7 @@ begin
     // Bad explicit checksum fails
     Err := '';
     try
-      Store.InstallFromZip(FlatZip, StringOfChar('0', 64), TSdkInstallOptions.Create(False, False, True)).Free;
+      Store.InstallFromZip(FlatZip, StringOfChar('0', 64), TSdkInstallOptions.Create(False, True)).Free;
     except
       on E: ENikError do
         Err := E.Message;
@@ -261,24 +261,24 @@ begin
 
     // Sidecar .sha256 file is picked up automatically when ExpectedSha256 = ''
     WriteFileTextUtf8(FlatZip + '.sha256', Hash + '  flat-target.zip' + LineEnding);
-    Comp := Store.InstallFromZip(FlatZip, '', TSdkInstallOptions.Create(False, False, True));
+    Comp := Store.InstallFromZip(FlatZip, '', TSdkInstallOptions.Create(False, True));
     Comp.Free;
 
-    // Corrupted sidecar fails unless SkipVerify = True
+    // Corrupted sidecar fails
     WriteFileTextUtf8(FlatZip + '.sha256', StringOfChar('f', 64) + '  flat-target.zip');
     Err := '';
     try
-      Store.InstallFromZip(FlatZip, '', TSdkInstallOptions.Create(True, False, True)).Free;
+      Store.InstallFromZip(FlatZip, '', TSdkInstallOptions.Create(True, True)).Free;
     except
       on E: ENikError do
         Err := E.Message;
     end;
     AssertTrue('bad sidecar SHA-256 rejected', Pos('SHA-256', Err) > 0);
 
-    // Wrapped single-root zip + SkipVerify = True succeeds
+    // Wrapped single-root zip without sidecar succeeds
     WrappedZip := JoinPath(FDir, 'wrapped-target.zip');
     ZipDirContents(WrappedZip, SrcTgt, 'nikrun-fpc-target-3.3.1-x86_64-linux');
-    Comp := Store.InstallFromZip(WrappedZip, '', TSdkInstallOptions.Create(True, True, True));
+    Comp := Store.InstallFromZip(WrappedZip, '', TSdkInstallOptions.Create(True, True));
     try
       AssertEquals('nikrun-fpc-target-3.3.1-x86_64-linux', Comp.Id);
       AssertTrue(Comp.IsInstalledIntact);
@@ -293,7 +293,7 @@ begin
     ZipDirContents(SysZip, SrcSys, 'nikrun-sysroot-glibc2.31-x86_64-linux');
     Err := '';
     try
-      Store.InstallFromZip(SysZip, '', TSdkInstallOptions.Create(True, True, True)).Free;
+      Store.InstallFromZip(SysZip, '', TSdkInstallOptions.Create(True, True)).Free;
     except
       on E: ENikError do
         Err := E.Message;
@@ -327,7 +327,7 @@ begin
     // Verification callback error rolls back before swap
     Err := '';
     try
-      Store.InstallRemote(Archive, TSdkInstallOptions.Create(False, False, True), @RejectVerify).Free;
+      Store.InstallRemote(Archive, TSdkInstallOptions.Create(False, True), @RejectVerify).Free;
     except
       on E: ENikError do
         Err := E.Message;
@@ -337,7 +337,7 @@ begin
       DirectoryExists(JoinPath(GetNikrunSysrootsDir, Archive.Id)));
 
     // Clean remote install succeeds
-    Comp := Store.InstallRemote(Archive, TSdkInstallOptions.Create(False, False, True));
+    Comp := Store.InstallRemote(Archive, TSdkInstallOptions.Create(False, True));
     try
       MarkerPath := JoinPath(Comp.InstallPath, 'reused.marker');
       WriteFileTextUtf8(MarkerPath, 'keep');
@@ -347,7 +347,7 @@ begin
 
     // Second InstallRemote with Force=False reuses intact install without re-extracting
     Archive.DownloadUrl := 'file:///nonexistent/should-not-be-fetched.zip';
-    Comp := Store.InstallRemote(Archive, TSdkInstallOptions.Create(False, False, True));
+    Comp := Store.InstallRemote(Archive, TSdkInstallOptions.Create(False, True));
     try
       AssertTrue('existing intact install was reused without downloading', FileExists(MarkerPath));
     finally
@@ -395,7 +395,7 @@ begin
     Archive.DownloadUrl := FileUrl(ZipPath);
     Archive.Sha256 := Sha256FileHex(ZipPath);
 
-    Comp := Store.InstallRemote(Archive, TSdkInstallOptions.Create(True, False, True));
+    Comp := Store.InstallRemote(Archive, TSdkInstallOptions.Create(True, True));
     Comp.Free;
 
     AssertFalse('dead staging dir cleaned', DirectoryExists(DeadStage));
@@ -418,7 +418,7 @@ begin
     'nikrun-sysroot-glibc2.31-x86_64-linux', 'x86_64-linux');
   Store := TSdkComponentStore.Create(TSdkSysroot);
   try
-    Comp := Store.InstallFromDirectory(SrcSys, TSdkInstallOptions.Create(False, False, True));
+    Comp := Store.InstallFromDirectory(SrcSys, TSdkInstallOptions.Create(False, True));
     Comp.Free;
 
     Found := Store.FindById('nikrun-sysroot-glibc2.31-x86_64-linux');

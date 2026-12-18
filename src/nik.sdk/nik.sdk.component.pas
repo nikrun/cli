@@ -25,9 +25,8 @@ type
 
   TSdkInstallOptions = record
     Force: Boolean;
-    SkipVerify: Boolean;
     Quiet: Boolean;
-    class function Create(ForceFlag, SkipVerifyFlag: Boolean; QuietFlag: Boolean = False): TSdkInstallOptions; static;
+    class function Create(ForceFlag: Boolean; QuietFlag: Boolean = False): TSdkInstallOptions; static;
   end;
 
   TSdkComponent = class;
@@ -106,6 +105,7 @@ function NewComponentJsonRoot(SchemaVersion: Integer; Kind: TSdkComponentKind;
 procedure CheckComponentRelativePath(Kind: TSdkComponentKind; const SourceLabel, Field, Value: string);
 
 { Reads component.json from Dir or ZipPath (root or single top-level directory) and returns its kind. }
+function LooksLikeLocalComponentSpec(const Spec: string): Boolean;
 function DetectDirectoryComponentKind(const Dir: string): TSdkComponentKind;
 function DetectZipComponentKind(const ZipPath: string): TSdkComponentKind;
 function DetectLocalComponentKind(const LocalPath: string): TSdkComponentKind;
@@ -276,6 +276,32 @@ begin
   if (Value <> '') and (not IsSafeRelativePath(Value)) then
     raise ENikError.CreateFmt('Invalid ''paths.%s'' in %s (''%s'' must be a relative path inside the %s).',
       [Field, SourceLabel, Value, SdkComponentKindLabel(Kind)]);
+end;
+
+function LooksLikeLocalComponentSpec(const Spec: string): Boolean;
+var
+  Trimmed, Lower, Norm: string;
+  HasSep: Boolean;
+begin
+  Trimmed := Trim(Spec);
+  if Trimmed = '' then
+    Exit(False);
+
+  Lower := LowerCase(Trimmed);
+  Norm := NormalizeNativeSeparators(Trimmed);
+  HasSep := (Pos('/', Trimmed) > 0) or (Pos('\', Trimmed) > 0);
+
+  if ((Length(Lower) > 4) and (Copy(Lower, Length(Lower) - 3, 4) = '.zip')) or
+     HasSep or (Trimmed = '.') or (Trimmed = '..') then
+    Exit(True);
+
+  if FileExists(Norm) then
+    Exit(True);
+
+  if DirectoryExists(Norm) and ComponentManifestExistsIn(Norm) then
+    Exit(True);
+
+  Result := False;
 end;
 
 function DetectDirectoryComponentKind(const Dir: string): TSdkComponentKind;
@@ -473,12 +499,11 @@ end;
 
 { TSdkInstallOptions }
 
-class function TSdkInstallOptions.Create(ForceFlag, SkipVerifyFlag: Boolean;
+class function TSdkInstallOptions.Create(ForceFlag: Boolean;
   QuietFlag: Boolean): TSdkInstallOptions;
 begin
   Result := Default(TSdkInstallOptions);
   Result.Force := ForceFlag;
-  Result.SkipVerify := SkipVerifyFlag;
   Result.Quiet := QuietFlag;
 end;
 

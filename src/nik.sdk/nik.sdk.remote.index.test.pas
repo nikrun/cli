@@ -99,55 +99,55 @@ var
   SysrootEntry: TRemoteSysrootEntry;
   DocsEntry: TRemoteDocsEntry;
 
-  function ValidateCompilerErr(SkipVerify: Boolean): string;
+  function ValidateCompilerErr: string;
   begin
     Result := '';
     try
-      CompilerEntry.ValidateForInstall(SkipVerify);
+      CompilerEntry.ValidateForInstall;
     except
       on E: ENikError do
         Result := E.Message;
     end;
   end;
 
-  function ValidateTargetErr(SkipVerify: Boolean): string;
+  function ValidateTargetErr: string;
   begin
     Result := '';
     try
-      TargetEntry.ValidateForInstall(SkipVerify);
+      TargetEntry.ValidateForInstall;
     except
       on E: ENikError do
         Result := E.Message;
     end;
   end;
 
-  function ValidateToolsErr(SkipVerify: Boolean): string;
+  function ValidateToolsErr: string;
   begin
     Result := '';
     try
-      ToolsEntry.ValidateForInstall(SkipVerify);
+      ToolsEntry.ValidateForInstall;
     except
       on E: ENikError do
         Result := E.Message;
     end;
   end;
 
-  function ValidateSysrootErr(SkipVerify: Boolean): string;
+  function ValidateSysrootErr: string;
   begin
     Result := '';
     try
-      SysrootEntry.ValidateForInstall(SkipVerify);
+      SysrootEntry.ValidateForInstall;
     except
       on E: ENikError do
         Result := E.Message;
     end;
   end;
 
-  function ValidateDocsErr(SkipVerify: Boolean): string;
+  function ValidateDocsErr: string;
   begin
     Result := '';
     try
-      DocsEntry.ValidateForInstall(SkipVerify);
+      DocsEntry.ValidateForInstall;
     except
       on E: ENikError do
         Result := E.Message;
@@ -160,50 +160,45 @@ begin
   CompilerEntry.FileName := 'sdk-1.zip';
   CompilerEntry.DownloadUrl := 'https://example.com/sdk-1.zip';
   CompilerEntry.Sha256 := StringOfChar('a', 64);
-  AssertEquals('complete entry is accepted', '', ValidateCompilerErr(False));
+  AssertEquals('complete entry is accepted', '', ValidateCompilerErr);
 
   CompilerEntry.Sha256 := '';
-  AssertMessageContains('missing checksum', 'Compiler ''sdk-1'' has no sha256', ValidateCompilerErr(False));
+  AssertMessageContains('missing checksum', 'Compiler ''sdk-1'' has no sha256', ValidateCompilerErr);
   CompilerEntry.Sha256 := '   ';
-  AssertMessageContains('blank checksum', 'no sha256', ValidateCompilerErr(False));
-  AssertEquals('--skip-verify accepts an entry without checksum', '', ValidateCompilerErr(True));
+  AssertMessageContains('blank checksum', 'no sha256', ValidateCompilerErr);
 
   CompilerEntry.Sha256 := StringOfChar('a', 64);
   CompilerEntry.DownloadUrl := '';
-  AssertMessageContains('missing url', 'no downloadUrl', ValidateCompilerErr(False));
+  AssertMessageContains('missing url', 'no downloadUrl', ValidateCompilerErr);
   CompilerEntry.DownloadUrl := 'https://example.com/sdk-1.zip';
   CompilerEntry.FileName := '';
-  AssertMessageContains('missing file name', 'no valid fileName', ValidateCompilerErr(False));
+  AssertMessageContains('missing file name', 'no valid fileName', ValidateCompilerErr);
   CompilerEntry.FileName := '../sdk-1.zip';
-  AssertMessageContains('traversing file name', 'no valid fileName', ValidateCompilerErr(False));
+  AssertMessageContains('traversing file name', 'no valid fileName', ValidateCompilerErr);
 
   TargetEntry := Default(TRemoteTargetUnitsEntry);
   TargetEntry.Id := 'tgt-1';
   TargetEntry.FileName := 'tgt-1.zip';
   TargetEntry.DownloadUrl := 'https://example.com/tgt-1.zip';
-  AssertMessageContains('target missing sha256', 'Target Units ''tgt-1'' has no sha256', ValidateTargetErr(False));
-  AssertEquals('', ValidateTargetErr(True));
+  AssertMessageContains('target missing sha256', 'Target Units ''tgt-1'' has no sha256', ValidateTargetErr);
 
   ToolsEntry := Default(TRemoteCrossToolsEntry);
   ToolsEntry.Id := 'tools-1';
   ToolsEntry.FileName := 'tools-1.zip';
   ToolsEntry.DownloadUrl := 'https://example.com/tools-1.zip';
-  AssertMessageContains('tools missing sha256', 'Cross-Tools ''tools-1'' has no sha256', ValidateToolsErr(False));
-  AssertEquals('', ValidateToolsErr(True));
+  AssertMessageContains('tools missing sha256', 'Cross-Tools ''tools-1'' has no sha256', ValidateToolsErr);
 
   SysrootEntry := Default(TRemoteSysrootEntry);
   SysrootEntry.Id := 'sysroot-1';
   SysrootEntry.FileName := 'sysroot-1.zip';
   SysrootEntry.DownloadUrl := 'https://example.com/sysroot-1.zip';
-  AssertMessageContains('sysroot missing sha256', 'Sysroot ''sysroot-1'' has no sha256', ValidateSysrootErr(False));
-  AssertEquals('', ValidateSysrootErr(True));
+  AssertMessageContains('sysroot missing sha256', 'Sysroot ''sysroot-1'' has no sha256', ValidateSysrootErr);
 
   DocsEntry := Default(TRemoteDocsEntry);
   DocsEntry.Id := 'docs-1';
   DocsEntry.FileName := 'docs-1.zip';
   DocsEntry.DownloadUrl := 'https://example.com/docs-1.zip';
-  AssertMessageContains('docs missing sha256', 'Documentation ''docs-1'' has no sha256', ValidateDocsErr(False));
-  AssertEquals('', ValidateDocsErr(True));
+  AssertMessageContains('docs missing sha256', 'Documentation ''docs-1'' has no sha256', ValidateDocsErr);
 end;
 
 procedure TSdkRemoteIndexTests.TestRemoteEntryPlatformAndCrossHelpers;

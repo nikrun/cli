@@ -890,7 +890,7 @@ try {
     Assert-True ($updMissing.ExitCode -ne 0 -and $updMissing.Output -match 'not found') 'nik sdk update <uninstalled-version> fails cleanly'
 
     # 7d. nik sdk list (without --remote) does not ask the network: available updates come from the index cached by the
-    #     last remote lookup, so an index URL that cannot be reached is never contacted; --no-check skips the comparison.
+    #     last remote lookup, so an index URL that cannot be reached is never contacted.
     $CacheHome = Join-Path $WorkDir 'nikrun-cache-home'
     $null = Invoke-Nik -NikHome $CacheHome -Arguments @('sdk', 'install', $Mock331Old.ZipPath)
     $cacheIdxFile = [System.IO.Path]::Combine($CacheHome, 'cache', 'sdk-index.json')
@@ -902,9 +902,6 @@ try {
     Assert-True ($cacheItem.updateAvailable -eq $true -and $cacheItem.latestCommit -eq $Mock331.GitCommit) 'nik sdk list takes available updates from the cached SDK index instead of the network'
     $cacheHuman = Invoke-NikSplitStreams -NikHome $CacheHome -EnvVars $deadIdxEnv -Arguments @('sdk', 'list') -TimeoutSeconds 60
     Assert-True ($cacheHuman.StdOut -match '(?m)^3\.3\.1\s+insider\s+\S+\s+11112222\s+->\s+4774b8cd\s') 'nik sdk list shows the cached update in the UPDATE column'
-    $noCheckList = Invoke-NikSplitStreams -NikHome $CacheHome -EnvVars $deadIdxEnv -Arguments @('sdk', 'list', '--no-check', '--json') -TimeoutSeconds 60
-    $noCheckItem = @(($noCheckList.StdOut | ConvertFrom-Json).compilers)[0]
-    Assert-True ($noCheckItem.updateAvailable -eq $false -and $null -eq $noCheckItem.latestCommit) 'nik sdk list --no-check skips the update comparison'
 
     # 8. nik sdk info requires explicit <version> and rejects missing argument or component IDs
     $infoNoArg = Invoke-Nik -NikHome $TestHome -Arguments @('sdk', 'info') -AllowFailure
@@ -1394,15 +1391,9 @@ program:
 
     $uninstTarget = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'uninstall', '3.3.1', '--target', $MockTargetCrossWin.TargetTriplet, '--json')
     $uninstTargetObj = $uninstTarget.Output.Trim() | ConvertFrom-Json
-    Assert-True ($uninstTarget.ExitCode -eq 0 -and @($uninstTargetObj.removed).Count -eq 1 -and @($uninstTargetObj.removed)[0].id -eq $MockTargetCrossWin.TargetPackId) "nik sdk uninstall 3.3.1 --target $($MockTargetCrossWin.TargetTriplet) removes Target Units cleanly"
-
-    $uninstTools = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'uninstall', '--tools', 'linux', '--json')
-    $uninstToolsObj = $uninstTools.Output.Trim() | ConvertFrom-Json
-    Assert-True ($uninstTools.ExitCode -eq 0 -and @($uninstToolsObj.removed).Count -eq 1 -and @($uninstToolsObj.removed)[0].id -eq $MockToolsLinux.ToolsId) 'nik sdk uninstall --tools linux removes Cross-Tools cleanly'
-
-    $uninstSysroot = Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'uninstall', '--sysroot', $MockSysrootCrossLin.TargetTriplet, '--json')
-    $uninstSysrootObj = $uninstSysroot.Output.Trim() | ConvertFrom-Json
-    Assert-True ($uninstSysroot.ExitCode -eq 0 -and @($uninstSysrootObj.removed).Count -eq 1 -and @($uninstSysrootObj.removed)[0].id -eq $MockSysrootCrossLin.SysrootId) "nik sdk uninstall --sysroot $($MockSysrootCrossLin.TargetTriplet) removes Sysroot cleanly"
+    Assert-True ($uninstTarget.ExitCode -eq 0 -and @($uninstTargetObj.removed).Count -eq 3 -and @($uninstTargetObj.removed)[0].id -eq $MockTargetCrossWin.TargetPackId) "nik sdk uninstall 3.3.1 --target $($MockTargetCrossWin.TargetTriplet) removes Target Units and prunes unused Cross-Tools and Sysroots cleanly"
+    Assert-True ((-not (Test-Path ([System.IO.Path]::Combine($CrossMockHome, 'sdk', 'crosstools', $MockToolsLinux.ToolsId)))) -and
+                 (-not (Test-Path ([System.IO.Path]::Combine($CrossMockHome, 'sdk', 'sysroots', $MockSysrootCrossLin.SysrootId))))) 'Unused Cross-Tools and Sysroot directories were automatically pruned on Target Units uninstall'
 
     $remCrossList = (Invoke-Nik -NikHome $CrossMockHome -Arguments @('sdk', 'list', '--remote', '--index-url', $CrossIndexUrl, '--json')).Output | ConvertFrom-Json
     Assert-True (@($remCrossList.targetUnits).Count -eq 2 -and @($remCrossList.crossTools).Count -eq 1 -and @($remCrossList.sysroots).Count -eq 1) 'nik sdk list --remote --json exposes remote targetUnits, crossTools, and sysroots'

@@ -25,7 +25,7 @@ implementation
 
 uses
   Zipper, nik.sdk, nik.paths, nik.fs, nik.host, nik.sha256, nik.testkit,
-  nik.sdk.component.docs, nik.sdk.resolve.docs;
+  nik.sdk.component.targetunits, nik.sdk.component.docs, nik.sdk.resolve.cross, nik.sdk.resolve.docs;
 
 procedure ZipDirFlat(const ZipPath, SourceDir: string);
 var
@@ -112,8 +112,8 @@ begin
     '"fileName":"' + NewCompId + '.zip","sha256":"' + Sha256FileHex(ZipPath) + '",' +
     '"downloadUrl":"' + FileUrl(ZipPath) + '"}]}');
 
-  Updates := UpdateCompilers('3.3.1', HostOsStr, HostCpuStr, FileUrl(IndexPath),
-    TSdkInstallOptions.Create(False, False, True));
+  Updates := UpdateCompilers('3.3.1', FileUrl(IndexPath),
+    TSdkInstallOptions.Create(False, True));
   AssertEquals(1, Length(Updates));
   AssertTrue(Updates[0].Channel = scInsider);
   AssertEquals('updated', Updates[0].ActionName);
@@ -195,7 +195,7 @@ begin
     '{"id":"' + NewDocs322Id + '","channel":"stable","fpc":{"version":"3.2.2","ref":"release_3_2_2"},"git":{"ref":"release_3_2_4","commit":"newdoc322"},' +
     '"builtAtUtc":"2026-12-15T00:00:00Z","fileName":"' + NewDocs322Id + '.zip","sha256":"' + Sha256FileHex(DocsZip322) + '","downloadUrl":"' + FileUrl(DocsZip322) + '"}]}');
 
-  Res := UpdateSdk('', '', '', FileUrl(IndexPath), TSdkInstallOptions.Create(False, False, True));
+  Res := UpdateSdk('', FileUrl(IndexPath), TSdkInstallOptions.Create(False, True));
   AssertEquals(1, Length(Res.Compilers));
   AssertEquals('up_to_date', Res.Compilers[0].ActionName);
   AssertEquals(2, Length(Res.Docs));

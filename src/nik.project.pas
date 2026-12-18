@@ -149,7 +149,7 @@ function CompileProjectTarget(const Options: TProjectTargetOptions): TProjectCom
 implementation
 
 uses
-  nik.host, nik.paths, nik.log, nik.sdk.component, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.component.compiler.config, nik.sdk.resolve, nik.sdk.resolve.cross,
+  nik.host, nik.paths, nik.log, nik.sdk.component, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.component.compiler.config, nik.sdk.component.docs, nik.sdk.resolve, nik.sdk.resolve.cross, nik.sdk.resolve.docs,
   nik.cross, nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler, nik.git,
   nik.pkg.lock, nik.pkg.resolve, nik.gen;
 
@@ -496,6 +496,7 @@ var
   Pin: TSdkPin;
   Index: TSdkIndex;
   Entry: TRemoteCompilerEntry;
+  InstalledDocs: TInstalledDocs;
   I: Integer;
 begin
   AutoInstalled := False;
@@ -525,7 +526,8 @@ begin
     if not QuietInstall then
       LogInfo(Format('Installing the Free Pascal Compiler %s that nik.lock pins into %s...',
         [Entry.Id, GetNikrunCompilersDir]));
-    Result := InstallRemoteCompilerEntry(Entry, TSdkInstallOptions.Create(False, False, QuietInstall));
+    Result := InstallRemoteCompilerEntry(Entry, TSdkInstallOptions.Create(False, QuietInstall));
+    TryEnsureDocsForVersion(Index, Entry.FpcVersion, TSdkInstallOptions.Create(False, QuietInstall), InstalledDocs);
     AutoInstalled := True;
     Exit;
   end;

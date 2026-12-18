@@ -49,6 +49,23 @@ type
   end;
   TCompilerUpdateItemArray = array of TCompilerUpdateItem;
 
+  TTargetUnitsUpdateItem = record
+    Channel: TSdkChannel;
+    FpcVersion: string;
+    TargetOs: string;
+    TargetCpuArch: string;
+    TargetTriplet: string;
+    Action: TCompilerUpdateAction;
+    PreviousId: string;
+    PreviousCommit: string;
+    CurrentId: string;
+    CurrentCommit: string;
+    InstallPath: string;
+    RemovedPaths: TStringArray;
+    function ActionName: string;
+  end;
+  TTargetUnitsUpdateItemArray = array of TTargetUnitsUpdateItem;
+
   TDocsUpdateItem = record
     Channel: TSdkChannel;
     FpcVersion: string;
@@ -136,6 +153,22 @@ begin
       Result := 'up_to_date';
   else
     raise ENikError.Create('Unexpected compiler update action.');
+  end;
+end;
+{$pop}
+
+{ TTargetUnitsUpdateItem }
+
+{$push}{$warn 6018 off}
+function TTargetUnitsUpdateItem.ActionName: string;
+begin
+  case Action of
+    cuaUpdated:
+      Result := 'updated';
+    cuaUpToDate:
+      Result := 'up_to_date';
+  else
+    raise ENikError.Create('Unexpected target units update action.');
   end;
 end;
 {$pop}

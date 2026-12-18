@@ -54,14 +54,24 @@ function InstallRemoteSysrootEntry(const Entry: TRemoteSysrootEntry;
   const Options: TSdkInstallOptions): TInstalledSysroot;
 
 { Target Units lookup, install, uninstall, and auto-resolution against an installed Compiler. }
+function IsExactRemoteTargetUnitsMatch(const Manifest: TTargetUnitsManifest;
+  const Remote: TRemoteTargetUnitsEntry): Boolean;
+
 function TryFindInstalledTargetUnits(const Installed: TInstalledTargetUnitsArray;
   const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
   out Found: TInstalledTargetUnits): Boolean;
+
+function InstallTargetUnitsFromIndex(const Index: TSdkIndex; const FpcVersion: string;
+  Target: TPlatform; const PreferredCommit: string;
+  const Options: TSdkInstallOptions): TInstalledTargetUnits;
 
 function InstallTargetUnits(const Spec: string; Target: TPlatform; const IndexUrl: string;
   const Options: TSdkInstallOptions): TInstalledTargetUnits;
 
 function UninstallTargetUnits(const Version: string; Target: TPlatform): TTargetUnitsUninstallResult;
+function PruneTargetUnitsForVersion(const FpcVersion: string): TInstalledTargetUnitsArray;
+procedure PruneUnusedLinuxCrossComponents(out RemovedTools: TInstalledCrossToolsArray;
+  out RemovedSysroots: TInstalledSysrootArray);
 
 function ResolveOrInstallTargetUnitsForCompiler(const Compiler: TInstalledCompiler;
   Target: TPlatform; AutoInstall, Offline, Quiet, Locked: Boolean;
@@ -70,6 +80,9 @@ function ResolveOrInstallTargetUnitsForCompiler(const Compiler: TInstalledCompil
 { Cross-Tools lookup, install, uninstall, and auto-resolution for a host + target. }
 function TryFindInstalledCrossTools(const Installed: TInstalledCrossToolsArray;
   Host: TPlatform; TargetOs: TOs; Target: TPlatform; out Found: TInstalledCrossTools): Boolean;
+
+function InstallCrossToolsFromIndex(const Index: TSdkIndex; Host: TPlatform; TargetOs: TOs;
+  const Options: TSdkInstallOptions): TInstalledCrossTools;
 
 function InstallCrossTools(const Spec: string; Host: TPlatform; TargetOs: TOs; const IndexUrl: string;
   const Options: TSdkInstallOptions): TInstalledCrossTools;
@@ -83,6 +96,9 @@ function ResolveOrInstallCrossToolsForHost(Host: TPlatform; TargetOs: TOs; Targe
 { Sysroot lookup, install, uninstall, and auto-resolution for a target. }
 function TryFindInstalledSysroot(const Installed: TInstalledSysrootArray;
   Target: TPlatform; out Found: TInstalledSysroot): Boolean;
+
+function InstallSysrootFromIndex(const Index: TSdkIndex; Target: TPlatform;
+  const Options: TSdkInstallOptions): TInstalledSysroot;
 
 function InstallSysroot(const Spec: string; Target: TPlatform; const IndexUrl: string;
   const Options: TSdkInstallOptions): TInstalledSysroot;
@@ -408,6 +424,19 @@ end;
 
 { Target Units resolution & lifecycle }
 
+function IsExactRemoteTargetUnitsMatch(const Manifest: TTargetUnitsManifest;
+  const Remote: TRemoteTargetUnitsEntry): Boolean;
+begin
+  if SameText(Manifest.Id, Remote.Id) then
+    Exit(True);
+  if (Remote.GitCommit <> '') and (Manifest.GitCommit <> '') and
+     SameText(Manifest.FpcVersion, Remote.FpcVersion) and
+     SameText(Manifest.TargetTriplet, Remote.TargetTriplet) and
+     SameText(Manifest.GitCommit, Remote.GitCommit) then
+    Exit(True);
+  Result := False;
+end;
+
 function TryFindInstalledTargetUnits(const Installed: TInstalledTargetUnitsArray;
   const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
   out Found: TInstalledTargetUnits): Boolean;
@@ -445,12 +474,35 @@ begin
   end;
 end;
 
+function InstallTargetUnitsFromIndex(const Index: TSdkIndex; const FpcVersion: string;
+  Target: TPlatform; const PreferredCommit: string;
+  const Options: TSdkInstallOptions): TInstalledTargetUnits;
+var
+  TrimmedVer: string;
+  Idx: Integer;
+begin
+  TrimmedVer := Trim(FpcVersion);
+  if not IsExactFpcVersion(TrimmedVer) then
+    raise ENikError.CreateFmt(
+      'Invalid Free Pascal version ''%s'' (expected exact version such as ''3.2.2'' or ''3.3.1'').',
+      [TrimmedVer]);
+  if not Target.IsKnown then
+    raise ENikError.Create('Target triplet is required to install Target Units.');
+
+  Idx := Index.FindTargetUnits(TrimmedVer, Target, PreferredCommit, False);
+  if Idx < 0 then
+    raise ENikError.CreateFmt(
+      'No prebuilt Target Units for Free Pascal ''%s'' (%s) found in remote index. Run ''nik sdk list --remote'' to inspect available targets.',
+      [TrimmedVer, Target.Triplet]);
+
+  Result := InstallRemoteTargetUnitsEntry(Index.TargetUnits[Idx], Options);
+end;
+
 function InstallTargetUnits(const Spec: string; Target: TPlatform; const IndexUrl: string;
   const Options: TSdkInstallOptions): TInstalledTargetUnits;
 var
   LocalPath, TrimmedVer: string;
   Index: TSdkIndex;
-  Idx: Integer;
 begin
   if Trim(Spec) = '' then
     raise ENikError.Create('Missing Free Pascal version or local Target Units path.');
@@ -476,13 +528,7 @@ begin
   if not Options.Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := TSdkRemoteIndex.Fetch(IndexUrl);
-  Idx := Index.FindTargetUnits(TrimmedVer, Target);
-  if Idx < 0 then
-    raise ENikError.CreateFmt(
-      'No prebuilt Target Units for Free Pascal ''%s'' (%s) found in remote index. Run ''nik sdk list --remote'' to inspect available targets.',
-      [TrimmedVer, Target.Triplet]);
-
-  Result := InstallRemoteTargetUnitsEntry(Index.TargetUnits[Idx], Options);
+  Result := InstallTargetUnitsFromIndex(Index, TrimmedVer, Target, '', Options);
 end;
 
 function UninstallTargetUnits(const Version: string; Target: TPlatform): TTargetUnitsUninstallResult;
@@ -516,6 +562,78 @@ begin
       Result.Remaining[Count] := Installed[I];
       Inc(Count);
     end;
+end;
+
+function PruneTargetUnitsForVersion(const FpcVersion: string): TInstalledTargetUnitsArray;
+var
+  Installed: TInstalledTargetUnitsArray;
+  I, Count: Integer;
+begin
+  Result := nil;
+  Installed := ListInstalledTargetUnits;
+  Count := 0;
+  for I := 0 to High(Installed) do
+    if SameText(Installed[I].Manifest.FpcVersion, FpcVersion) then
+    begin
+      DeleteDirectoryRecursive(Installed[I].InstallPath);
+      SetLength(Result, Count + 1);
+      Result[Count] := Installed[I];
+      Inc(Count);
+    end;
+end;
+
+procedure PruneUnusedLinuxCrossComponents(out RemovedTools: TInstalledCrossToolsArray;
+  out RemovedSysroots: TInstalledSysrootArray);
+var
+  RemainingUnits: TInstalledTargetUnitsArray;
+  InstalledSysroots: TInstalledSysrootArray;
+  InstalledTools: TInstalledCrossToolsArray;
+  I, J, Count: Integer;
+  InUse: Boolean;
+begin
+  RemovedTools := nil;
+  RemovedSysroots := nil;
+  RemainingUnits := ListInstalledTargetUnits;
+
+  InstalledSysroots := ListInstalledSysroots;
+  Count := 0;
+  for I := 0 to High(InstalledSysroots) do
+  begin
+    InUse := False;
+    for J := 0 to High(RemainingUnits) do
+      if SameText(RemainingUnits[J].Manifest.TargetTriplet, InstalledSysroots[I].Manifest.TargetTriplet) then
+      begin
+        InUse := True;
+        Break;
+      end;
+    if not InUse then
+    begin
+      DeleteDirectoryRecursive(InstalledSysroots[I].InstallPath);
+      SetLength(RemovedSysroots, Count + 1);
+      RemovedSysroots[Count] := InstalledSysroots[I];
+      Inc(Count);
+    end;
+  end;
+
+  InstalledTools := ListInstalledCrossTools;
+  Count := 0;
+  for I := 0 to High(InstalledTools) do
+  begin
+    InUse := False;
+    for J := 0 to High(RemainingUnits) do
+      if SameText(RemainingUnits[J].Manifest.TargetOs, InstalledTools[I].Manifest.TargetOs) then
+      begin
+        InUse := True;
+        Break;
+      end;
+    if not InUse then
+    begin
+      DeleteDirectoryRecursive(InstalledTools[I].InstallPath);
+      SetLength(RemovedTools, Count + 1);
+      RemovedTools[Count] := InstalledTools[I];
+      Inc(Count);
+    end;
+  end;
 end;
 
 function ResolveOrInstallTargetUnitsForCompiler(const Compiler: TInstalledCompiler;
@@ -593,7 +711,7 @@ begin
        Compiler.Manifest.Id, ShortCommitOrUnknown(CompilerCommit)]);
 
   Result := InstallRemoteTargetUnitsEntry(Index.TargetUnits[RemoteIdx],
-    TSdkInstallOptions.Create(False, False, Quiet));
+    TSdkInstallOptions.Create(False, Quiet));
   AutoInstalled := True;
 end;
 
@@ -637,13 +755,29 @@ begin
   Result := False;
 end;
 
+function InstallCrossToolsFromIndex(const Index: TSdkIndex; Host: TPlatform; TargetOs: TOs;
+  const Options: TSdkInstallOptions): TInstalledCrossTools;
+var
+  EffHost: TPlatform;
+  Idx: Integer;
+begin
+  if TargetOs = osUnknown then
+    raise ENikError.Create('Target OS is required to install Cross-Tools (e.g. ''linux'').');
+  EffHost := Host.WithFallback(GetHostPlatform);
+  Idx := Index.FindCrossTools(EffHost, TargetOs, TPlatform.Unknown);
+  if Idx < 0 then
+    raise ENikError.CreateFmt(
+      'No prebuilt Cross-Tools for host ''%s'' targeting ''%s'' found in remote index.',
+      [EffHost.Triplet, OsName(TargetOs)]);
+
+  Result := InstallRemoteCrossToolsEntry(Index.CrossTools[Idx], Options);
+end;
+
 function InstallCrossTools(const Spec: string; Host: TPlatform; TargetOs: TOs; const IndexUrl: string;
   const Options: TSdkInstallOptions): TInstalledCrossTools;
 var
   LocalPath: string;
-  EffHost: TPlatform;
   Index: TSdkIndex;
-  Idx: Integer;
 begin
   LocalPath := ExpandFileName(NormalizeNativeSeparators(Trim(Spec)));
   if (Trim(Spec) <> '') and (DirectoryExists(LocalPath) or FileExists(LocalPath)) then
@@ -656,18 +790,11 @@ begin
 
   if TargetOs = osUnknown then
     raise ENikError.Create('Target OS is required to install Cross-Tools (e.g. ''linux'').');
-  EffHost := Host.WithFallback(GetHostPlatform);
 
   if not Options.Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := TSdkRemoteIndex.Fetch(IndexUrl);
-  Idx := Index.FindCrossTools(EffHost, TargetOs, TPlatform.Unknown);
-  if Idx < 0 then
-    raise ENikError.CreateFmt(
-      'No prebuilt Cross-Tools for host ''%s'' targeting ''%s'' found in remote index.',
-      [EffHost.Triplet, OsName(TargetOs)]);
-
-  Result := InstallRemoteCrossToolsEntry(Index.CrossTools[Idx], Options);
+  Result := InstallCrossToolsFromIndex(Index, Host, TargetOs, Options);
 end;
 
 function UninstallCrossTools(TargetOs: TOs; Host: TPlatform): TCrossToolsUninstallResult;
@@ -720,8 +847,8 @@ begin
 
   if (not AutoInstall) or Offline then
     raise ENikError.CreateFmt(
-      'Required Cross-Tools for host ''%s'' targeting ''%s'' are not installed locally. Run ''nik sdk install --tools %s'' or build without --offline.',
-      [Host.Triplet, Target.Triplet, OsName(TargetOs)]);
+      'Required Cross-Tools for host ''%s'' targeting ''%s'' are not installed locally. Build without --offline or run ''nik sdk install <version> --target %s''.',
+      [Host.Triplet, Target.Triplet, Target.Triplet]);
 
   if not Quiet then
     LogInfo(Format('Required Cross-Tools for %s (%s) are not installed locally — installing into %s...',
@@ -737,7 +864,7 @@ begin
       [Host.Triplet, Target.Triplet]);
 
   Result := InstallRemoteCrossToolsEntry(Index.CrossTools[RemoteIdx],
-    TSdkInstallOptions.Create(False, False, Quiet));
+    TSdkInstallOptions.Create(False, Quiet));
   AutoInstalled := True;
 end;
 
@@ -760,12 +887,26 @@ begin
   Result := False;
 end;
 
+function InstallSysrootFromIndex(const Index: TSdkIndex; Target: TPlatform;
+  const Options: TSdkInstallOptions): TInstalledSysroot;
+var
+  Idx: Integer;
+begin
+  if not Target.IsKnown then
+    raise ENikError.Create('Target triplet is required to install a Sysroot.');
+  Idx := Index.FindSysroot(Target);
+  if Idx < 0 then
+    raise ENikError.CreateFmt(
+      'No prebuilt Sysroot for ''%s'' found in remote index.',
+      [Target.Triplet]);
+  Result := InstallRemoteSysrootEntry(Index.Sysroots[Idx], Options);
+end;
+
 function InstallSysroot(const Spec: string; Target: TPlatform; const IndexUrl: string;
   const Options: TSdkInstallOptions): TInstalledSysroot;
 var
   LocalPath: string;
   Index: TSdkIndex;
-  Idx: Integer;
 begin
   LocalPath := ExpandFileName(NormalizeNativeSeparators(Trim(Spec)));
   if (Trim(Spec) <> '') and (DirectoryExists(LocalPath) or FileExists(LocalPath)) then
@@ -782,13 +923,7 @@ begin
   if not Options.Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := TSdkRemoteIndex.Fetch(IndexUrl);
-  Idx := Index.FindSysroot(Target);
-  if Idx < 0 then
-    raise ENikError.CreateFmt(
-      'No prebuilt Sysroot for ''%s'' found in remote index.',
-      [Target.Triplet]);
-
-  Result := InstallRemoteSysrootEntry(Index.Sysroots[Idx], Options);
+  Result := InstallSysrootFromIndex(Index, Target, Options);
 end;
 
 function UninstallSysroot(Target: TPlatform): TSysrootUninstallResult;
@@ -834,7 +969,7 @@ begin
 
   if (not AutoInstall) or Offline then
     raise ENikError.CreateFmt(
-      'Required Sysroot for ''%s'' is not installed locally. Run ''nik sdk install --sysroot %s'', pass --sysroot <dir>, or build without --offline.',
+      'Required Sysroot for ''%s'' is not installed locally. Build without --offline, run ''nik sdk install <version> --target %s'', or pass --sysroot <dir>.',
       [Target.Triplet, Target.Triplet]);
 
   if not Quiet then
@@ -851,7 +986,7 @@ begin
       [Target.Triplet, ENV_SYSROOT]);
 
   Result := InstallRemoteSysrootEntry(Index.Sysroots[RemoteIdx],
-    TSdkInstallOptions.Create(False, False, Quiet));
+    TSdkInstallOptions.Create(False, Quiet));
   AutoInstalled := True;
 end;
 
