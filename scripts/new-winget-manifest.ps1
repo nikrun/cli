@@ -54,6 +54,9 @@ param(
     [switch]$Submit,
 
     [Parameter()]
+    [string]$ForkOwner = 'nikrun',
+
+    [Parameter()]
     [string]$UpstreamWingetRepo = 'microsoft/winget-pkgs'
 )
 
@@ -313,86 +316,189 @@ if ($Validate.IsPresent) {
     Write-Host "[OK] winget validate passed." -ForegroundColor Green
 }
 
-# 6. Optional automated fork + pull request submission to microsoft/winget-pkgs
+# 6. Optional automated fork + pull request submission to microsoft/winget-pkgs (via GitHub Git Data API; zero clone)
 if ($Submit.IsPresent) {
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+        throw "GitHub CLI ('gh') is required for -Submit."
+    }
+
+    function Invoke-NativeChecked {
+        param(
+            [Parameter(Mandatory)] [string]$Exe,
+            [Parameter(Mandatory)] [string[]]$Arguments,
+            [Parameter(Mandatory)] [string]$ErrorMessage,
+            [switch]$CaptureStdout
+        )
+        $prevErr = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $global:LASTEXITCODE = 0
+        if ($CaptureStdout.IsPresent) {
+            $stdoutLines = & $Exe @Arguments
+            $code = $LASTEXITCODE
+            $ErrorActionPreference = $prevErr
+            if ($code -ne 0) {
+                throw "$ErrorMessage (exit $code)"
+            }
+            return (($stdoutLines | ForEach-Object { "$_" }) -join "`n").Trim()
+        } else {
+            $allLines = & $Exe @Arguments 2>&1
+            $code = $LASTEXITCODE
+            $ErrorActionPreference = $prevErr
+            foreach ($line in @($allLines)) {
+                Write-Host "$line"
+            }
+            if ($code -ne 0) {
+                throw "$ErrorMessage (exit $code)"
+            }
+        }
+    }
+
     $WingetToken = if (-not [string]::IsNullOrWhiteSpace($env:WINGET_GITHUB_TOKEN)) {
         $env:WINGET_GITHUB_TOKEN.Trim()
     } elseif (-not [string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
         $env:GH_TOKEN.Trim()
     } else {
-        throw "WINGET_GITHUB_TOKEN (or GH_TOKEN) is required when -Submit is specified."
-    }
-
-    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-        throw "GitHub CLI ('gh') is required for -Submit."
-    }
-    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-        throw "Git ('git') is required for -Submit."
+        $prevErr = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $ghTok = ((& gh auth token 2>$null) | Out-String).Trim()
+        $ghTokCode = $LASTEXITCODE
+        $ErrorActionPreference = $prevErr
+        if ($ghTokCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($ghTok)) {
+            $ghTok
+        } else {
+            throw "WINGET_GITHUB_TOKEN, GH_TOKEN, or an authenticated 'gh auth login' session is required when -Submit is specified."
+        }
     }
 
     $PrevGhToken = $env:GH_TOKEN
-    $WorkCloneDir = Join-Path ([System.IO.Path]::GetTempPath()) ("nikrun-winget-pr-" + [guid]::NewGuid().ToString('N'))
+    $PayloadWorkDir = Join-Path ([System.IO.Path]::GetTempPath()) ("nikrun-winget-api-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $PayloadWorkDir | Out-Null
     try {
         $env:GH_TOKEN = $WingetToken
-        $ActorLogin = (& gh api user --jq '.login').Trim()
-        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($ActorLogin)) {
-            throw "Failed to query authenticated GitHub user via WINGET_GITHUB_TOKEN."
+        $UserJson = Invoke-NativeChecked -Exe 'gh' -Arguments @('api', 'user') -ErrorMessage 'Failed to query authenticated GitHub user' -CaptureStdout
+        $UserObj = $UserJson | ConvertFrom-Json
+        $ActorLogin = ([string]$UserObj.login).Trim()
+        if ([string]::IsNullOrWhiteSpace($ActorLogin)) {
+            throw "Authenticated GitHub user login is empty."
         }
 
-        $ForkRepo = "$ActorLogin/winget-pkgs"
-        & gh repo view $ForkRepo >$null 2>&1
-        if ($LASTEXITCODE -ne 0) {
+        $ResolvedForkOwner = if (-not [string]::IsNullOrWhiteSpace($ForkOwner)) {
+            $ForkOwner.Trim()
+        } else {
+            $ActorLogin
+        }
+        $ForkRepo = "$ResolvedForkOwner/winget-pkgs"
+
+        $prevErr = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & gh repo view $ForkRepo --json nameWithOwner >$null 2>&1
+        $forkExists = ($LASTEXITCODE -eq 0)
+        $ErrorActionPreference = $prevErr
+
+        if (-not $forkExists) {
             Write-Host "Creating fork $ForkRepo from $UpstreamWingetRepo..." -ForegroundColor Cyan
-            & gh repo fork $UpstreamWingetRepo --clone=false --default-branch-only | ForEach-Object { Write-Host $_ }
-            if ($LASTEXITCODE -ne 0) {
-                throw "Failed to fork $UpstreamWingetRepo into $ForkRepo."
+            $forkArgs = @('repo', 'fork', $UpstreamWingetRepo, '--clone=false', '--default-branch-only')
+            if ($ResolvedForkOwner -ine $ActorLogin) {
+                $forkArgs += @('--org', $ResolvedForkOwner)
+            }
+            Invoke-NativeChecked -Exe 'gh' -Arguments $forkArgs -ErrorMessage "Failed to fork $UpstreamWingetRepo into $ForkRepo"
+
+            $forkReady = $false
+            for ($attempt = 1; $attempt -le 20; $attempt++) {
+                $prevErr = $ErrorActionPreference
+                $ErrorActionPreference = 'Continue'
+                & gh api "repos/$ForkRepo/git/ref/heads/master" >$null 2>&1
+                $viewCode = $LASTEXITCODE
+                $ErrorActionPreference = $prevErr
+                if ($viewCode -eq 0) {
+                    $forkReady = $true
+                    break
+                }
+                Start-Sleep -Seconds 2
+            }
+            if (-not $forkReady) {
+                throw "Timed out waiting for newly created fork '$ForkRepo' to become ready on GitHub."
             }
         } else {
+            $prevErr = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
             & gh repo sync $ForkRepo --source $UpstreamWingetRepo --branch master >$null 2>&1
+            $ErrorActionPreference = $prevErr
         }
 
-        $BranchName = ($PackageIdentifier.ToLowerInvariant().Replace('.', '-') + "-$PackageVersion")
-        New-Item -ItemType Directory -Force -Path $WorkCloneDir | Out-Null
-
-        $AuthedUpstreamUrl = "https://github.com/$UpstreamWingetRepo.git"
-        $AuthedForkUrl = "https://x-access-token:$WingetToken@github.com/$ForkRepo.git"
-
-        & git clone --filter=blob:none --no-checkout --depth 1 --branch master $AuthedUpstreamUrl $WorkCloneDir | ForEach-Object { Write-Host $_ }
-        if ($LASTEXITCODE -ne 0) { throw "Sparse clone of $UpstreamWingetRepo failed." }
-
-        & git -C $WorkCloneDir sparse-checkout init --cone | ForEach-Object { Write-Host $_ }
-        & git -C $WorkCloneDir sparse-checkout set $RelativeManifestDir | ForEach-Object { Write-Host $_ }
-        & git -C $WorkCloneDir checkout -b $BranchName | ForEach-Object { Write-Host $_ }
-        if ($LASTEXITCODE -ne 0) { throw "Failed to create branch '$BranchName'." }
-
-        $CloneManifestDir = Join-Path $WorkCloneDir ($RelativeManifestDir -replace '/', [System.IO.Path]::DirectorySeparatorChar)
-        New-Item -ItemType Directory -Force -Path $CloneManifestDir | Out-Null
-        Copy-Item -Path (Join-Path $TargetManifestDir '*.yaml') -Destination $CloneManifestDir -Force
-
-        & git -C $WorkCloneDir config user.name $ActorLogin
-        & git -C $WorkCloneDir config user.email "$ActorLogin@users.noreply.github.com"
-        & git -C $WorkCloneDir add $RelativeManifestDir
+        $BranchName  = ($PackageIdentifier.ToLowerInvariant().Replace('.', '-') + "-$PackageVersion")
         $CommitTitle = "New version: $PackageIdentifier version $PackageVersion"
-        & git -C $WorkCloneDir commit -m $CommitTitle | ForEach-Object { Write-Host $_ }
-        if ($LASTEXITCODE -ne 0) { throw "Failed to commit WinGet manifests." }
 
-        & git -C $WorkCloneDir push --force $AuthedForkUrl "HEAD:refs/heads/$BranchName" | ForEach-Object { Write-Host $_ }
-        if ($LASTEXITCODE -ne 0) { throw "Failed to push branch '$BranchName' to $ForkRepo." }
+        # Resolve latest master commit & base tree SHA directly on GitHub (no local clone of winget-pkgs needed)
+        $RefObj = (Invoke-NativeChecked -Exe 'gh' -Arguments @('api', "repos/$ForkRepo/git/ref/heads/master") -ErrorMessage "Failed to read master ref on $ForkRepo" -CaptureStdout) | ConvertFrom-Json
+        $BaseCommitSha = [string]$RefObj.object.sha
 
-        $PrUrl = (& gh pr create `
-            --repo $UpstreamWingetRepo `
-            --base master `
-            --head "${ActorLogin}:${BranchName}" `
-            --title $CommitTitle `
-            --body "Automated submission of **$PackageIdentifier** ``$PackageVersion`` (``$ResolvedTag``) from [$Repository]($ReleaseNotesUrl).").Trim()
-        if ($LASTEXITCODE -ne 0) {
-            throw "Failed to open pull request against $UpstreamWingetRepo."
+        $BaseCommitObj = (Invoke-NativeChecked -Exe 'gh' -Arguments @('api', "repos/$ForkRepo/git/commits/$BaseCommitSha") -ErrorMessage "Failed to read base commit $BaseCommitSha" -CaptureStdout) | ConvertFrom-Json
+        $BaseTreeSha = [string]$BaseCommitObj.tree.sha
+
+        $TreeItems = @()
+        foreach ($yamlFile in @(Get-ChildItem -LiteralPath $TargetManifestDir -Filter '*.yaml' | Sort-Object Name)) {
+            $TreeItems += [ordered]@{
+                path    = "$RelativeManifestDir/$($yamlFile.Name)"
+                mode    = '100644'
+                type    = 'blob'
+                content = [System.IO.File]::ReadAllText($yamlFile.FullName, [System.Text.Encoding]::UTF8)
+            }
         }
+
+        $TreePayloadFile = Join-Path $PayloadWorkDir 'tree.json'
+        $TreePayloadJson = ([ordered]@{
+            base_tree = $BaseTreeSha
+            tree      = $TreeItems
+        } | ConvertTo-Json -Depth 6)
+        [System.IO.File]::WriteAllText($TreePayloadFile, $TreePayloadJson, $Utf8NoBom)
+
+        $CreatedTreeObj = (Invoke-NativeChecked -Exe 'gh' -Arguments @('api', '--method', 'POST', "repos/$ForkRepo/git/trees", '--input', $TreePayloadFile) -ErrorMessage "Failed to create Git tree on $ForkRepo" -CaptureStdout) | ConvertFrom-Json
+        $NewTreeSha = [string]$CreatedTreeObj.sha
+
+        $CommitPayloadFile = Join-Path $PayloadWorkDir 'commit.json'
+        $CommitPayloadJson = ([ordered]@{
+            message = $CommitTitle
+            tree    = $NewTreeSha
+            parents = @($BaseCommitSha)
+        } | ConvertTo-Json -Depth 5)
+        [System.IO.File]::WriteAllText($CommitPayloadFile, $CommitPayloadJson, $Utf8NoBom)
+
+        $CreatedCommitObj = (Invoke-NativeChecked -Exe 'gh' -Arguments @('api', '--method', 'POST', "repos/$ForkRepo/git/commits", '--input', $CommitPayloadFile) -ErrorMessage "Failed to create Git commit on $ForkRepo" -CaptureStdout) | ConvertFrom-Json
+        $NewCommitSha = [string]$CreatedCommitObj.sha
+
+        # Create or force-update branch ref on ForkRepo
+        $prevErr = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & gh api "repos/$ForkRepo/git/ref/heads/$BranchName" >$null 2>&1
+        $branchExists = ($LASTEXITCODE -eq 0)
+        $ErrorActionPreference = $prevErr
+
+        $RefPayloadFile = Join-Path $PayloadWorkDir 'ref.json'
+        if ($branchExists) {
+            $RefPayloadJson = ([ordered]@{ sha = $NewCommitSha; force = $true } | ConvertTo-Json -Depth 3)
+            [System.IO.File]::WriteAllText($RefPayloadFile, $RefPayloadJson, $Utf8NoBom)
+            [void](Invoke-NativeChecked -Exe 'gh' -Arguments @('api', '--method', 'PATCH', "repos/$ForkRepo/git/refs/heads/$BranchName", '--input', $RefPayloadFile) -ErrorMessage "Failed to update branch '$BranchName' on $ForkRepo" -CaptureStdout)
+        } else {
+            $RefPayloadJson = ([ordered]@{ ref = "refs/heads/$BranchName"; sha = $NewCommitSha } | ConvertTo-Json -Depth 3)
+            [System.IO.File]::WriteAllText($RefPayloadFile, $RefPayloadJson, $Utf8NoBom)
+            [void](Invoke-NativeChecked -Exe 'gh' -Arguments @('api', '--method', 'POST', "repos/$ForkRepo/git/refs", '--input', $RefPayloadFile) -ErrorMessage "Failed to create branch '$BranchName' on $ForkRepo" -CaptureStdout)
+        }
+        Write-Host "Committed and pushed '$BranchName' ($($NewCommitSha.Substring(0, 8))) to $ForkRepo via GitHub API." -ForegroundColor Cyan
+
+        $PrUrl = Invoke-NativeChecked -Exe 'gh' -Arguments @(
+            'pr', 'create',
+            '--repo', $UpstreamWingetRepo,
+            '--base', 'master',
+            '--head', "${ResolvedForkOwner}:${BranchName}",
+            '--title', $CommitTitle,
+            '--body', "Automated submission of **$PackageIdentifier** ``$PackageVersion`` (``$ResolvedTag``) from [$Repository]($ReleaseNotesUrl)."
+        ) -ErrorMessage "Failed to open pull request against $UpstreamWingetRepo" -CaptureStdout
         Write-Host "[OK] Opened WinGet PR: $PrUrl" -ForegroundColor Green
     } finally {
         $env:GH_TOKEN = $PrevGhToken
-        if (Test-Path -LiteralPath $WorkCloneDir) {
-            Remove-Item -LiteralPath $WorkCloneDir -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $PayloadWorkDir) {
+            Remove-Item -LiteralPath $PayloadWorkDir -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 }
