@@ -258,7 +258,7 @@ begin
     if FInspections[I].NormUrl = NormUrl then
       Exit(FInspections[I].Info);
 
-  Fetcher := TGitSourceFetcher.Create(NormUrl, nil, FQuiet);
+  Fetcher := TGitSourceFetcher.Create(NormUrl, FQuiet);
   try
     Result := Fetcher.Inspect;
   finally
@@ -473,7 +473,7 @@ begin
   ExpectedIntegrity := '';
   if FindLockedGitRev(Session.LockView, Req.PkgId, CommitSpec, SameRevEntry) then
     ExpectedIntegrity := SameRevEntry.Integrity;
-  Fetcher := TGitSourceFetcher.Create(Req.NormUrl, nil, Session.Quiet);
+  Fetcher := TGitSourceFetcher.Create(Req.NormUrl, Session.Quiet);
   try
     Fetcher.EnsureCached(CommitSpec, ExpectedIntegrity,
       Req.Chosen.Rev, Req.Chosen.CacheDir, Req.Chosen.Integrity);
@@ -589,7 +589,7 @@ var
   Fetcher: TGitSourceFetcher;
   Found: Boolean;
 begin
-  Fetcher := TGitSourceFetcher.Create(Req.NormUrl, nil, Session.Quiet);
+  Fetcher := TGitSourceFetcher.Create(Req.NormUrl, Session.Quiet);
   try
     Found := True;
     if Options.Offline then
@@ -628,7 +628,7 @@ begin
   if Pin.Kind = gpkCommit then
   begin
     CommitPrefix := Pin.Value;
-    Fetcher := TGitSourceFetcher.Create(Req.NormUrl, nil, Session.Quiet);
+    Fetcher := TGitSourceFetcher.Create(Req.NormUrl, Session.Quiet);
     try
       Req.HasChosen := Fetcher.TryUseCached(CommitPrefix, '', False,
         Req.Chosen.Rev, Req.Chosen.CacheDir, Req.Chosen.Integrity);

@@ -12,11 +12,8 @@ type
   TGitSourceFetcher = class(TSourceFetcher)
   private
     FNormRepoUrl: string;
-    FExtractor: TArchiveExtractor;
   public
-    constructor Create(const RepoUrl: string; CacheObj: TSourceCache = nil;
-      IsQuiet: Boolean = True; ExtractProc: TArchiveExtractor = nil);
-    class function SourceKindName: string; override;
+    constructor Create(const RepoUrl: string; IsQuiet: Boolean = True; ExtractProc: TArchiveExtractor = nil);
     property NormRepoUrl: string read FNormRepoUrl;
 
     function Inspect: TGitRepoInspection;
@@ -35,27 +32,17 @@ implementation
 uses
   nik.types, nik.paths, nik.fs, nik.log, nik.git, nik.pkg.lock;
 
-constructor TGitSourceFetcher.Create(const RepoUrl: string; CacheObj: TSourceCache;
-  IsQuiet: Boolean; ExtractProc: TArchiveExtractor);
+constructor TGitSourceFetcher.Create(const RepoUrl: string; IsQuiet: Boolean; ExtractProc: TArchiveExtractor);
 begin
-  inherited Create(CacheObj, IsQuiet);
+  inherited Create(IsQuiet, ExtractProc);
   FNormRepoUrl := RepoUrl;
-  if ExtractProc <> nil then
-    FExtractor := ExtractProc
-  else
-    FExtractor := @ExtractPackageArchive;
-end;
-
-class function TGitSourceFetcher.SourceKindName: string;
-begin
-  Result := 'git';
 end;
 
 function TGitSourceFetcher.Inspect: TGitRepoInspection;
 var
   Repo: TGitRepository;
 begin
-  Repo := TGitRepository.Create(FNormRepoUrl, Quiet, FExtractor);
+  Repo := TGitRepository.Create(FNormRepoUrl, Quiet, Extractor);
   try
     Result := Repo.Inspect;
   finally
@@ -96,7 +83,7 @@ begin
 
   StagingDir := AllocateStagingDir('git');
   try
-    Repo := TGitRepository.Create(FNormRepoUrl, Quiet, FExtractor);
+    Repo := TGitRepository.Create(FNormRepoUrl, Quiet, Extractor);
     try
       Repo.CheckoutCommit(CommitOrPrefix, StagingDir, ResolvedCommit40);
     finally

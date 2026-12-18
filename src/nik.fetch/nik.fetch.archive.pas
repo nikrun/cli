@@ -12,18 +12,18 @@ type
   TArchiveSourceFetcher = class(TSourceFetcher)
   private
     FSource: string;
-    FExtractor: TArchiveExtractor;
   protected
     property Source: string read FSource;
-    property Extractor: TArchiveExtractor read FExtractor;
     procedure CheckExpectedSha256(const ExpectedSha256, ActualSha256: string);
-    function TryFastCacheHit(const ExpectedSha256: string; out ActualSha256, CacheDir: string): Boolean;
-      virtual; abstract;
     function StageArchiveFile(const StagingRoot: string): string; virtual; abstract;
     procedure LogBeforeVerify; virtual;
   public
-    constructor Create(const ArchiveSource: string; CacheObj: TSourceCache = nil;
-      IsQuiet: Boolean = True; ExtractProc: TArchiveExtractor = nil);
+    constructor Create(const ArchiveSource: string; IsQuiet: Boolean = True;
+      ExtractProc: TArchiveExtractor = nil);
+    { The cached tree of the archive, False when it is not in the cache; nothing is downloaded. }
+    function TryUseCached(const ExpectedSha256: string; out ActualSha256, CacheDir: string): Boolean;
+      virtual; abstract;
+    { Unpacks the archive into the cache unless it is there; a given ExpectedSha256 must match. }
     procedure EnsureCached(const ExpectedSha256: string; out ActualSha256, CacheDir: string);
   end;
 
@@ -31,23 +31,23 @@ type
     copies the file into staging before unpacking to guard against concurrent edits (TOCTOU). }
   TLocalArchiveSourceFetcher = class(TArchiveSourceFetcher)
   protected
-    function TryFastCacheHit(const ExpectedSha256: string; out ActualSha256, CacheDir: string): Boolean;
-      override;
     function StageArchiveFile(const StagingRoot: string): string; override;
   public
-    class function SourceKindName: string; override;
+    { Looks up the archive by the hash of the file, which must exist. }
+    function TryUseCached(const ExpectedSha256: string; out ActualSha256, CacheDir: string): Boolean;
+      override;
   end;
 
   { Materializes a remote archive at an HTTP(S) URL into TSourceCache: skips download when a pinned
     SHA-256 is already cached, otherwise downloads, verifies SHA-256, unpacks, and publishes. }
   TRemoteArchiveSourceFetcher = class(TArchiveSourceFetcher)
   protected
-    function TryFastCacheHit(const ExpectedSha256: string; out ActualSha256, CacheDir: string): Boolean;
-      override;
     function StageArchiveFile(const StagingRoot: string): string; override;
     procedure LogBeforeVerify; override;
   public
-    class function SourceKindName: string; override;
+    { Looks up the archive by the pinned SHA-256 of nik.lock or nik.yaml; without one it cannot be found. }
+    function TryUseCached(const ExpectedSha256: string; out ActualSha256, CacheDir: string): Boolean;
+      override;
   end;
 
 implementation
@@ -57,15 +57,11 @@ uses
 
 { TArchiveSourceFetcher }
 
-constructor TArchiveSourceFetcher.Create(const ArchiveSource: string; CacheObj: TSourceCache;
-  IsQuiet: Boolean; ExtractProc: TArchiveExtractor);
+constructor TArchiveSourceFetcher.Create(const ArchiveSource: string; IsQuiet: Boolean;
+  ExtractProc: TArchiveExtractor);
 begin
-  inherited Create(CacheObj, IsQuiet);
+  inherited Create(IsQuiet, ExtractProc);
   FSource := ArchiveSource;
-  if ExtractProc <> nil then
-    FExtractor := ExtractProc
-  else
-    FExtractor := @ExtractPackageArchive;
 end;
 
 procedure TArchiveSourceFetcher.CheckExpectedSha256(const ExpectedSha256, ActualSha256: string);
@@ -84,7 +80,7 @@ procedure TArchiveSourceFetcher.EnsureCached(const ExpectedSha256: string;
 var
   StagingRoot, ArchiveFile, ExtractDir, FinalDir: string;
 begin
-  if TryFastCacheHit(ExpectedSha256, ActualSha256, CacheDir) then
+  if TryUseCached(ExpectedSha256, ActualSha256, CacheDir) then
     Exit;
 
   StagingRoot := AllocateStagingDir('archive');
@@ -100,7 +96,7 @@ begin
     EnsureDirExists(ExtractDir);
     if not Quiet then
       LogPhaseStep(lpExtract, 'Extracting package archive...');
-    FExtractor(ArchiveFile, ExtractDir, True);
+    Extractor(ArchiveFile, ExtractDir, True);
     TSourceCache.WriteMarker(ExtractDir, '', ActualSha256);
 
     FinalDir := Cache.ArchiveEntryDir(ActualSha256);
@@ -114,12 +110,7 @@ end;
 
 { TLocalArchiveSourceFetcher }
 
-class function TLocalArchiveSourceFetcher.SourceKindName: string;
-begin
-  Result := 'local-archive';
-end;
-
-function TLocalArchiveSourceFetcher.TryFastCacheHit(const ExpectedSha256: string;
+function TLocalArchiveSourceFetcher.TryUseCached(const ExpectedSha256: string;
   out ActualSha256, CacheDir: string): Boolean;
 begin
   if not FileExists(Source) then
@@ -138,16 +129,12 @@ end;
 
 { TRemoteArchiveSourceFetcher }
 
-class function TRemoteArchiveSourceFetcher.SourceKindName: string;
-begin
-  Result := 'remote-archive';
-end;
-
-function TRemoteArchiveSourceFetcher.TryFastCacheHit(const ExpectedSha256: string;
+function TRemoteArchiveSourceFetcher.TryUseCached(const ExpectedSha256: string;
   out ActualSha256, CacheDir: string): Boolean;
 begin
-  // Fast cache hit for remote archives when SHA-256 is already pinned in nik.lock / nik.yaml
-  Result := (ExpectedSha256 <> '') and Cache.FindArchive(ExpectedSha256, CacheDir);
+  ActualSha256 := '';
+  CacheDir := '';
+  Result := (ExpectedSha256 <> '') and Cache.FindArchive(LowerCase(ExpectedSha256), CacheDir);
   if Result then
     ActualSha256 := LowerCase(ExpectedSha256);
 end;

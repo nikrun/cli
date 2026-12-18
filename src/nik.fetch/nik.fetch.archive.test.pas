@@ -19,6 +19,7 @@ type
     procedure TestLocalArchiveFastCacheHit;
     procedure TestRemoteArchiveDownloadsExtractsAndCaches;
     procedure TestRemoteArchiveFastCacheHitSkipsHttp;
+    procedure TestRemoteArchiveTryUseCachedNeedsNoNetwork;
     procedure TestRemoteArchiveShaMismatchRaises;
   end;
 
@@ -96,7 +97,7 @@ begin
   WriteZipWithText(Source, 'first');
   FirstSha := LowerCase(Sha256FileHex(Source));
   GArchiveToChange := Source;
-  Fetcher := TLocalArchiveSourceFetcher.Create(Source, nil, True, @ChangeSourceThenExtract);
+  Fetcher := TLocalArchiveSourceFetcher.Create(Source, True, @ChangeSourceThenExtract);
   try
     Fetcher.EnsureCached('', Sha, CacheDir);
   finally
@@ -225,6 +226,41 @@ begin
       Fetcher.EnsureCached(ExpectedSha, ActualSha, CacheDir2);
       AssertEquals('pinned cached archive skips HTTP', 1, Length(Client.Urls));
       AssertEquals(CacheDir1, CacheDir2);
+    finally
+      Fetcher.Free;
+    end;
+  finally
+    SetHttpClient(nil);
+    Client.Free;
+  end;
+end;
+
+procedure TArchiveSourceFetcherTests.TestRemoteArchiveTryUseCachedNeedsNoNetwork;
+const
+  Url = 'https://example.com/pkg-offline.zip';
+var
+  ZipPath, ExpectedSha, ActualSha, CacheDir, FoundSha, FoundDir: string;
+  Client: TFakeHttpClient;
+  Fetcher: TRemoteArchiveSourceFetcher;
+begin
+  ZipPath := JoinPath(FRoot, 'remote-offline.zip');
+  WriteZipWithText(ZipPath, 'offline remote');
+  ExpectedSha := LowerCase(Sha256FileHex(ZipPath));
+
+  Client := TFakeHttpClient.Create;
+  SetHttpClient(Client);
+  try
+    Client.AddBody(Url, ReadFileBytesRaw(ZipPath));
+    Fetcher := TRemoteArchiveSourceFetcher.Create(Url);
+    try
+      AssertFalse('not cached yet', Fetcher.TryUseCached(ExpectedSha, FoundSha, FoundDir));
+      AssertFalse('no pin, nothing to look up', Fetcher.TryUseCached('', FoundSha, FoundDir));
+      AssertEquals('the lookup downloads nothing', 0, Length(Client.Urls));
+      Fetcher.EnsureCached(ExpectedSha, ActualSha, CacheDir);
+      AssertTrue('cached', Fetcher.TryUseCached(UpperCase(ExpectedSha), FoundSha, FoundDir));
+      AssertEquals(ExpectedSha, FoundSha);
+      AssertEquals(CacheDir, FoundDir);
+      AssertEquals('only EnsureCached downloaded', 1, Length(Client.Urls));
     finally
       Fetcher.Free;
     end;

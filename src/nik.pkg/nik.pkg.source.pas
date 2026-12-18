@@ -177,7 +177,7 @@ function DependencySourceOf(Kind: TDependencySourceKind): TDependencySourceClass
 implementation
 
 uses
-  nik.types, nik.paths, nik.fetch.cache, nik.fetch.archive;
+  nik.types, nik.paths, nik.fetch.archive;
 
 const
   Sources: array[TDependencySourceKind] of TDependencySourceClass =
@@ -383,7 +383,7 @@ begin
     Exit;
   end;
 
-  Fetcher := TLocalArchiveSourceFetcher.Create(ArchivePath, nil,
+  Fetcher := TLocalArchiveSourceFetcher.Create(ArchivePath,
     Graph.Options.Quiet or Graph.Options.SoftMissingForLsp);
   try
     Fetcher.EnsureCached(ExpectedSha, ActualSha, CacheDir);
@@ -478,53 +478,42 @@ begin
     raise ENikError.CreateFmt('nik.lock SHA-256 (%s) does not match nik.yaml sha256 (%s) for ''%s''.',
       [Locked.Sha256, ExpectedSha, PkgId]);
 
-  if Options.Offline then
-  begin
-    if (ExpectedSha <> '') and DefaultSourceCache.FindArchive(ExpectedSha, CacheDir) then
-      ActualSha := LowerCase(ExpectedSha)
-    else if Options.SoftMissingForLsp then
+  Fetcher := TRemoteArchiveSourceFetcher.Create(Edge.Dep.Url, Options.Quiet or Options.SoftMissingForLsp);
+  try
+    if Options.Offline then
     begin
-      Graph.AddMissing(PkgId);
-      MissingPkg := Default(TResolvedPackage);
-      MissingPkg.Id := PkgId;
-      MissingPkg.Name := Edge.Dep.Name;
-      MissingPkg.SourceKind := dskArchiveUrl;
-      MissingPkg.Url := Edge.Dep.Url;
-      MissingPkg.Subpath := Edge.Dep.Subpath;
-      MissingPkg.IntegrityOrSha256 := ExpectedSha;
-      MissingPkg.RootDir := '';
-      MissingPkg.Direct := Edge.IsDirect;
-      MissingPkg.OverriddenLocally := Edge.WasOverridden;
-      MissingPkg.Uncached := True;
-      Graph.RecordMissingPackage(MissingPkg);
-      Exit;
+      if not Fetcher.TryUseCached(ExpectedSha, ActualSha, CacheDir) then
+      begin
+        if not Options.SoftMissingForLsp then
+          raise ENikError.CreateFmt(
+            'Archive dependency ''%s'' (%s) is not cached locally (offline mode). ' +
+            'Run ''nik pkg fetch'' while online.', [Edge.Dep.Name, PkgId]);
+        Graph.AddMissing(PkgId);
+        MissingPkg := Default(TResolvedPackage);
+        MissingPkg.Id := PkgId;
+        MissingPkg.Name := Edge.Dep.Name;
+        MissingPkg.SourceKind := dskArchiveUrl;
+        MissingPkg.Url := Edge.Dep.Url;
+        MissingPkg.Subpath := Edge.Dep.Subpath;
+        MissingPkg.IntegrityOrSha256 := ExpectedSha;
+        MissingPkg.RootDir := '';
+        MissingPkg.Direct := Edge.IsDirect;
+        MissingPkg.OverriddenLocally := Edge.WasOverridden;
+        MissingPkg.Uncached := True;
+        Graph.RecordMissingPackage(MissingPkg);
+        Exit;
+      end;
     end
-    else
-      raise ENikError.CreateFmt(
-        'Archive dependency ''%s'' (%s) is not cached locally (offline mode). Run ''nik pkg fetch'' while online.',
-        [Edge.Dep.Name, PkgId]);
-  end
-  else if ExpectedSha <> '' then
-  begin
-    Fetcher := TRemoteArchiveSourceFetcher.Create(Edge.Dep.Url, nil,
-      Options.Quiet or Options.SoftMissingForLsp);
-    try
-      Fetcher.EnsureCached(ExpectedSha, ActualSha, CacheDir);
-    finally
-      Fetcher.Free;
-    end;
-  end
-  else if not Graph.FindDownloadedArchive(Edge.Dep.Url, ActualSha, CacheDir) then
-  begin
-    // Download once per command, even when several targets or rounds need the archive.
-    Fetcher := TRemoteArchiveSourceFetcher.Create(Edge.Dep.Url, nil,
-      Options.Quiet or Options.SoftMissingForLsp);
-    try
+    else if ExpectedSha <> '' then
+      Fetcher.EnsureCached(ExpectedSha, ActualSha, CacheDir)
+    else if not Graph.FindDownloadedArchive(Edge.Dep.Url, ActualSha, CacheDir) then
+    begin
+      // Download once per command, even when several targets or rounds need the archive.
       Fetcher.EnsureCached('', ActualSha, CacheDir);
-    finally
-      Fetcher.Free;
+      Graph.RememberDownloadedArchive(Edge.Dep.Url, ActualSha, CacheDir);
     end;
-    Graph.RememberDownloadedArchive(Edge.Dep.Url, ActualSha, CacheDir);
+  finally
+    Fetcher.Free;
   end;
 
   Dir := JoinSubpath(CacheDir, Edge.Dep.Subpath);

@@ -3,43 +3,50 @@ unit nik.fetch.source;
 interface
 
 uses
-  SysUtils, nik.fetch.cache;
+  SysUtils, nik.archive, nik.fetch.cache;
 
 type
-  { Abstract base class for dependency-independent source-code fetchers that materialize code trees
-    into a TSourceCache. Holds the non-owning cache reference, the quiet logging flag, and shared
-    staging/publishing helpers. }
+  { What the fetchers of Git commits and archives share: the package cache (DefaultSourceCache), the quiet
+    flag, the archive extractor, and staging and publishing a cache entry. Each fetcher has its own way
+    to name what it fetches, so the base declares no fetch methods: each offers TryUseCached (the cache
+    only, for offline runs) and EnsureCached (fetched unless cached). }
   TSourceFetcher = class
   private
-    FCache: TSourceCache;
     FQuiet: Boolean;
+    FExtractor: TArchiveExtractor;
+    function GetCache: TSourceCache;
   protected
-    property Cache: TSourceCache read FCache;
+    property Cache: TSourceCache read GetCache;
     property Quiet: Boolean read FQuiet;
+    property Extractor: TArchiveExtractor read FExtractor;
     function AllocateStagingDir(const Prefix: string): string;
     procedure PublishStagedEntry(const StagingDir, FinalDir, Expected: string;
       IsComplete: TCacheEntryCheck);
   public
-    { CacheObj = nil uses DefaultSourceCache (not owned). }
-    constructor Create(CacheObj: TSourceCache = nil; IsQuiet: Boolean = True);
-    class function SourceKindName: string; virtual; abstract;
+    { ExtractProc = nil unpacks with ExtractPackageArchive. }
+    constructor Create(IsQuiet: Boolean = True; ExtractProc: TArchiveExtractor = nil);
   end;
 
 implementation
 
-constructor TSourceFetcher.Create(CacheObj: TSourceCache; IsQuiet: Boolean);
+constructor TSourceFetcher.Create(IsQuiet: Boolean; ExtractProc: TArchiveExtractor);
 begin
   inherited Create;
-  if CacheObj <> nil then
-    FCache := CacheObj
-  else
-    FCache := DefaultSourceCache;
   FQuiet := IsQuiet;
+  if ExtractProc <> nil then
+    FExtractor := ExtractProc
+  else
+    FExtractor := @ExtractPackageArchive;
+end;
+
+function TSourceFetcher.GetCache: TSourceCache;
+begin
+  Result := DefaultSourceCache;
 end;
 
 function TSourceFetcher.AllocateStagingDir(const Prefix: string): string;
 begin
-  Result := FCache.NextStagingDir(Prefix);
+  Result := Cache.NextStagingDir(Prefix);
 end;
 
 procedure TSourceFetcher.PublishStagedEntry(const StagingDir, FinalDir, Expected: string;

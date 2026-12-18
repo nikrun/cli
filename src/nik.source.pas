@@ -80,7 +80,7 @@ implementation
 
 uses
   nik.git, Classes, StrUtils, DateUtils, fpjson, jsonparser, nik.yaml,
-  nik.paths, nik.fs, nik.log, nik.sha256, nik.pkg.types, nik.fetch.cache, nik.fetch.git,
+  nik.paths, nik.fs, nik.log, nik.sha256, nik.pkg.types, nik.fetch.git,
   nik.sdk.resolve, nik.source.url;
 
 function ClassifySource(const ASource: string): TSourceKind;
@@ -484,8 +484,14 @@ begin
     if not IsHexCommitSpecifier(Ref) then
       raise ENikError.CreateFmt('Cannot resolve ''%s'' offline: only a cached commit id can be used with --offline.', [ASource]);
     Commit := Ref;
-    if not DefaultSourceCache.FindGitCommit(Parts.RepoUrl, Commit, Commit40, CacheDir, Integrity) then
-      raise ENikError.CreateFmt('%s @ %s is not in the local package cache (offline mode).', [Parts.RepoUrl, Commit]);
+    Fetcher := TGitSourceFetcher.Create(Parts.RepoUrl);
+    try
+      if not Fetcher.TryUseCached(Commit, '', False, Commit40, CacheDir, Integrity) then
+        raise ENikError.CreateFmt('%s @ %s is not in the local package cache (offline mode).',
+          [Parts.RepoUrl, Commit]);
+    finally
+      Fetcher.Free;
+    end;
   end
   else
   begin
