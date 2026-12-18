@@ -102,7 +102,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not $report.success) { throw "nik build --profile fpc322 failed: $($report | ConvertTo-Json -Depth 5)" }
           $nik = [string]$report.output.binaryPath
           Write-Host "Built $nik with FPC $($report.toolchain.fpcVersion) ($($report.toolchain.sdkId)), $($report.counts.warnings) warning(s)"
-          & $nik --version
+          & $nik self version
           & $nik --no-color test --profile fpc322 --locked
           if ($LASTEXITCODE -ne 0) { throw "nik test --profile fpc322 failed" }
           # The end-to-end tests compile real programs with the SDK of this build

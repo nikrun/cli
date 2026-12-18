@@ -1,7 +1,6 @@
 unit nik.logo;
 
-{ The Nikrun logo mark (the ':=>' Pascal prompt emblem) as terminal art, shown by `nik version`
-  and `nik --version`.
+{ The Nikrun logo mark (the ':=>' Pascal prompt emblem) as terminal art, shown by `nik self version`.
 
   The mark fuses Niklaus Wirth's Pascal assignment operator ':=' with a forward CLI chevron '>'
   and renders on a 20 x 14 pixel grid (20 columns wide by 7 text rows high) using Unicode half

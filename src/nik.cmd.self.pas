@@ -1,11 +1,14 @@
 unit nik.cmd.self;
 
-{ 'nik self': install, update, and uninstall the standalone nik CLI binary in user scope (~/.nikrun/bin). }
+{ 'nik self': install, update, uninstall and report the version of the standalone nik CLI binary in user scope (~/.nikrun/bin). }
 
 interface
 
 uses
   SysUtils, fpjson, Pascaline.Cli.Command, nik.cmd, nik.self;
+
+{ The one-line version text: `<version> (<cpu>-<os>, FPC <version>)`. }
+function NikVersionLine: string;
 
 function SelfInstallResultToJson(const Res: TSelfInstallResult): TJSONObject;
 function SelfUpdateResultToJson(const Res: TSelfUpdateResult): TJSONObject;
@@ -49,6 +52,16 @@ type
     constructor Create;
   end;
 
+  { 'nik self version': the version of nik and the target it was built for. }
+  TSelfVersionCommand = class(TReportingCommand)
+  protected
+    function TextReporterClass: TReporterClass; override;
+    function JsonReporterClass: TReporterClass; override;
+    function Execute(Context: TCommandContext): Integer; override;
+  public
+    constructor Create;
+  end;
+
   { 'nik self': groups the self-management subcommands. }
   TSelfCommand = class(TCommand)
   public
@@ -58,7 +71,7 @@ type
 implementation
 
 uses
-  nik.types, nik.cli, nik.json, nik.term;
+  Pascaline.Text, nik.types, nik.cli, nik.json, nik.term, nik.logo, nik.host, nik.version;
 
 var
   GHasPlatformOverride: Boolean = False;
@@ -82,6 +95,11 @@ begin
     Result := GPlatformOverride
   else
     Result := DefaultSelfPlatformConfig;
+end;
+
+function NikVersionLine: string;
+begin
+  Result := Format('%s (%s-%s, FPC %s)', [NIK_VERSION, GetCompileTimeCpu, GetHostOs, {$I %FPCVERSION%}]);
 end;
 
 function SelfInstallResultToJson(const Res: TSelfInstallResult): TJSONObject;
@@ -158,6 +176,7 @@ type
     procedure Installed(const Res: TSelfInstallResult); virtual; abstract;
     procedure Updated(const Res: TSelfUpdateResult); virtual; abstract;
     procedure Uninstalled(const Res: TSelfUninstallResult); virtual; abstract;
+    procedure Versioned; virtual; abstract;
   end;
 
   TSelfTextReporter = class(TSelfReporter)
@@ -168,6 +187,7 @@ type
     procedure Installed(const Res: TSelfInstallResult); override;
     procedure Updated(const Res: TSelfUpdateResult); override;
     procedure Uninstalled(const Res: TSelfUninstallResult); override;
+    procedure Versioned; override;
   end;
 
   TSelfJsonReporter = class(TSelfReporter)
@@ -176,6 +196,7 @@ type
     procedure Installed(const Res: TSelfInstallResult); override;
     procedure Updated(const Res: TSelfUpdateResult); override;
     procedure Uninstalled(const Res: TSelfUninstallResult); override;
+    procedure Versioned; override;
   end;
 
 constructor TSelfTextReporter.CreateQuiet(QuietMode: Boolean);
@@ -271,6 +292,45 @@ begin
     WriteJsonObject(Obj);
   finally
     Obj.Free;
+  end;
+end;
+
+procedure TSelfTextReporter.Versioned;
+var
+  Logo: TLogoLines;
+  Text: TTextLines;
+begin
+  // Piped output stays a single line, because scripts parse it; a terminal gets the logo as well.
+  if not IsInteractiveOutput then
+  begin
+    Context.WriteLine('nik ' + NikVersionLine);
+    Exit;
+  end;
+
+  Logo := RenderLogo(OutOptions.Profile, UnicodeEnabled);
+  Text := nil;
+  SetLength(Text, 3);
+  Text[0] := StyleStrong('nik') + ' ' + NikVersionLine;
+  Text[1] := StyleMuted('Zero-config toolchain for Free Pascal');
+  Text[2] := StyleMuted('https://nikrun.dev');
+  Context.WriteLine(FormatLogoBanner(Logo, Text));
+end;
+
+procedure TSelfJsonReporter.Versioned;
+var
+  Data: TJSONObject;
+begin
+  Data := TJSONObject.Create;
+  try
+    Data.Add('success', True);
+    Data.Add('name', 'nik');
+    Data.Add('version', NIK_VERSION);
+    Data.Add('cpu', GetCompileTimeCpu);
+    Data.Add('os', GetHostOs);
+    Data.Add('fpcVersion', {$I %FPCVERSION%});
+    WriteJsonObject(Data);
+  finally
+    Data.Free;
   end;
 end;
 
@@ -442,11 +502,40 @@ begin
   Result := 0;
 end;
 
+{ TSelfVersionCommand }
+
+constructor TSelfVersionCommand.Create;
+begin
+  inherited Create('version', 'Print CLI version and target information');
+  Examples :=
+    '```'#10 +
+    'nik self version'#10 +
+    'nik self version --json'#10 +
+    '```';
+  AddFlag(JsonFlag);
+end;
+
+function TSelfVersionCommand.TextReporterClass: TReporterClass;
+begin
+  Result := TSelfTextReporter;
+end;
+
+function TSelfVersionCommand.JsonReporterClass: TReporterClass;
+begin
+  Result := TSelfJsonReporter;
+end;
+
+function TSelfVersionCommand.Execute(Context: TCommandContext): Integer;
+begin
+  (Reporter as TSelfReporter).Versioned;
+  Result := 0;
+end;
+
 { TSelfCommand }
 
 constructor TSelfCommand.Create;
 begin
-  inherited Create('self', 'Install, update and uninstall the nik CLI itself');
+  inherited Create('self', 'Install, update, uninstall and show the version of the nik CLI itself');
   Group := 'Toolchain commands';
   Description :=
     'Manage the `nik` CLI installation itself strictly in user scope (`~/.nikrun/bin` or `NIKRUN_HOME`), ' +
@@ -459,10 +548,12 @@ begin
     'nik self update --channel insider'#10 +
     'nik self uninstall'#10 +
     'nik self uninstall --purge'#10 +
+    'nik self version'#10 +
     '```';
   AddCommand(TSelfInstallCommand.Create);
   AddCommand(TSelfUpdateCommand.Create);
   AddCommand(TSelfUninstallCommand.Create);
+  AddCommand(TSelfVersionCommand.Create);
 end;
 
 end.

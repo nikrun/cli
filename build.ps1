@@ -295,17 +295,17 @@ if (-not $ManifestOnly) {
 
     $prevErr = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    $verLines = & $BuiltExe --no-color --nikrun-home $EffectiveNikHome --version 2>&1
+    $verLines = & $BuiltExe --no-color --nikrun-home $EffectiveNikHome self version 2>&1
     $verCode  = $LASTEXITCODE
     $ErrorActionPreference = $prevErr
     $verText  = (($verLines | ForEach-Object { "$_" }) -join "`n").Trim()
 
     if ($verCode -ne 0) {
-        throw "'nik --version' verification failed (exit $verCode): $verText"
+        throw "'nik self version' verification failed (exit $verCode): $verText"
     }
     $expectedVer = "nik $VersionTag ($($Toolchain.TargetTriplet), FPC $($Toolchain.FpcVersion))"
     if ($verText -ne $expectedVer) {
-        throw "Unexpected 'nik --version' output: expected '$expectedVer', got '$verText'"
+        throw "Unexpected 'nik self version' output: expected '$expectedVer', got '$verText'"
     }
 
     $SizeKb = [math]::Round((Get-Item $BuiltExe).Length / 1KB, 1)
@@ -525,16 +525,16 @@ if (-not $ManifestOnly) {
         if ($isMacHost -and $crossTarget -eq 'x86_64-darwin' -and (Test-Path '/Library/Apple/usr/libexec/oah/libRosettaRuntime')) {
             $prevErr = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
-            $crossVerLines = & $CrossBuiltExe --no-color --nikrun-home $EffectiveNikHome --version 2>&1
+            $crossVerLines = & $CrossBuiltExe --no-color --nikrun-home $EffectiveNikHome self version 2>&1
             $crossVerCode  = $LASTEXITCODE
             $ErrorActionPreference = $prevErr
             $crossVerText  = (($crossVerLines | ForEach-Object { "$_" }) -join "`n").Trim()
             if ($crossVerCode -ne 0) {
-                throw "Cross-compiled '$crossTarget' binary failed Rosetta '--version' check (exit $crossVerCode): $crossVerText"
+                throw "Cross-compiled '$crossTarget' binary failed Rosetta 'self version' check (exit $crossVerCode): $crossVerText"
             }
             $expectedCrossVer = "nik $VersionTag ($crossTarget, FPC $($CrossToolchain.FpcVersion))"
             if ($crossVerText -ne $expectedCrossVer) {
-                throw "Unexpected cross-compiled 'nik --version' output: expected '$expectedCrossVer', got '$crossVerText'"
+                throw "Unexpected cross-compiled 'nik self version' output: expected '$expectedCrossVer', got '$crossVerText'"
             }
             Write-Host "  -> Verified cross binary (Rosetta 2): $crossVerText" -ForegroundColor Green
         } else {
