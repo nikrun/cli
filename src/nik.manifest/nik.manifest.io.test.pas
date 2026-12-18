@@ -293,7 +293,8 @@ begin
   AssertEquals('lib', Dep.Name);
   AssertEquals('the line of the key', 7, Dep.DefinedLine);
   AssertTrue(Dep.Kind = dskGitRepo);
-  AssertEquals('abcdef1', Dep.Rev);
+  AssertTrue(Dep.Pin.Kind = gpkCommit);
+  AssertEquals('abcdef1', Dep.Pin.Value);
   AssertEquals('src/core', Dep.Subpath);
   AssertEquals(2, Length(Dep.UnitPaths));
   AssertEquals('b', Dep.UnitPaths[1]);

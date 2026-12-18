@@ -116,27 +116,28 @@ begin
 
   Dep := DependencyOf('https://github.com/Owner/Repo.git@^1.2.0');
   AssertTrue('git with a version', Dep.Kind = dskGitRepo);
-  AssertEquals('^1.2.0', Dep.VersionSpec);
-  AssertEquals('', Dep.Rev);
+  AssertTrue('version pin', Dep.Pin.Kind = gpkVersion);
+  AssertEquals('^1.2.0', Dep.Pin.Value);
   AssertTrue('the URL keeps no ''@'' part: ' + Dep.Url, Pos('@', Dep.Url) = 0);
 
   Dep := DependencyOf('https://github.com/o/r@ABCDEF1');
   AssertTrue('git with a commit', Dep.Kind = dskGitRepo);
-  AssertEquals('commit in lower case', 'abcdef1', Dep.Rev);
+  AssertTrue('commit pin', Dep.Pin.Kind = gpkCommit);
+  AssertEquals('commit in lower case', 'abcdef1', Dep.Pin.Value);
 
   Dep := DependencyOf('https://github.com/o/r@feature/x');
-  AssertEquals('compact branch/tag ref', 'feature/x', Dep.Ref);
-  AssertEquals('', Dep.Branch);
-  AssertEquals('', Dep.Tag);
+  AssertTrue('compact branch/tag ref', Dep.Pin.Kind = gpkRef);
+  AssertEquals('feature/x', Dep.Pin.Value);
 
   Dep := DependencyOf('https://github.com/o/r@2.4-stable');
-  AssertEquals('compact non-SemVer tag ref', '2.4-stable', Dep.Ref);
+  AssertTrue('compact non-SemVer tag ref', Dep.Pin.Kind = gpkRef);
+  AssertEquals('2.4-stable', Dep.Pin.Value);
 
   Dep := DependencyOf('https://example.com/pkg-1.0.tar.gz');
   AssertTrue('archive URL', Dep.Kind = dskArchiveUrl);
 
   Dep := DependencyOf('ssh://git@example.com/o/r@~1.2.0');
-  AssertEquals('only an ''@'' in the path separates the version', '~1.2.0', Dep.VersionSpec);
+  AssertEquals('only an ''@'' in the path separates the version', '~1.2.0', Dep.Pin.Value);
 end;
 
 procedure TDependencySpecTests.TestScalarDependencySyntaxErrors;
@@ -162,20 +163,22 @@ begin
 
   Dep := MappedOf(['url=https://github.com/o/r', 'version=^1.0.0', 'subpath=src/core']);
   AssertTrue('git', Dep.Kind = dskGitRepo);
-  AssertEquals('^1.0.0', Dep.VersionSpec);
+  AssertTrue('version pin', Dep.Pin.Kind = gpkVersion);
+  AssertEquals('^1.0.0', Dep.Pin.Value);
   AssertEquals('src/core', Dep.Subpath);
 
   Dep := MappedOf(['url=https://github.com/o/r', 'rev=ABCDEF1']);
-  AssertEquals('abcdef1', Dep.Rev);
+  AssertTrue('commit pin', Dep.Pin.Kind = gpkCommit);
+  AssertEquals('abcdef1', Dep.Pin.Value);
 
   Dep := MappedOf(['url=https://github.com/o/r', 'branch=main']);
-  AssertEquals('main', Dep.Branch);
+  AssertTrue('branch pin', Dep.Pin.Kind = gpkBranch);
+  AssertEquals('main', Dep.Pin.Value);
 
   Dep := MappedOf(['url=https://github.com/o/r', 'tag=2.4-stable']);
   AssertTrue('git with tag', Dep.Kind = dskGitRepo);
-  AssertEquals('2.4-stable', Dep.Tag);
-  AssertEquals('', Dep.Branch);
-  AssertEquals('', Dep.VersionSpec);
+  AssertTrue('tag pin', Dep.Pin.Kind = gpkTag);
+  AssertEquals('2.4-stable', Dep.Pin.Value);
 
   Dep := MappedOf(['url=https://example.com/pkg-1.0.tgz', 'sha256=' + StringOfChar('b', 64)]);
   AssertTrue('archive URL', Dep.Kind = dskArchiveUrl);

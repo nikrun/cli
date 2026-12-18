@@ -29,6 +29,7 @@ type
     procedure TestVersionLikeBranchSuggestsConstraint;
     procedure TestExactTagResolvesAnnotatedAndLightweight;
     procedure TestExactTagHintsAndConflicts;
+    procedure TestBranchNamesCompareExactly;
     procedure TestEquivalentTagsOnTwoCommitsWarn;
     procedure TestChangedCacheFailsLockedAndOfflineRuns;
     procedure TestConsumerUnitPathsKeepTheLinkPathsOfThePackage;
@@ -932,6 +933,43 @@ begin
   AssertTrue('--locked: ' + FetchWith(True, False), Pos('integrity mismatch', FetchWith(True, False)) > 0);
   AssertTrue('--offline: ' + FetchWith(False, True), Pos('integrity mismatch', FetchWith(False, True)) > 0);
   AssertEquals('a normal run trusts the cache', '', FetchWith(False, False));
+end;
+
+procedure TPkgResolveTests.TestBranchNamesCompareExactly;
+var
+  Dir, Msg: string;
+begin
+  // Git branch names are case-sensitive: a lock entry for 'main' does not satisfy 'branch: Main'
+  Dir := NewProjectDir('branch-case',
+    'package:' + LineEnding +
+    '  name: branch-case' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    core: ' + GCoreUrl + '@main' + LineEnding);
+  Fetch(Dir, False, '', False);
+  AssertEquals('main', LoadLockFile(Dir).Packages[0].Branch);
+  WriteFileTextUtf8(JoinPath(Dir, 'nik.yaml'),
+    'package:' + LineEnding +
+    '  name: branch-case' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    core:' + LineEnding +
+    '      url: ' + GCoreUrl + LineEnding +
+    '      branch: Main' + LineEnding);
+  Msg := '';
+  try
+    Fetch(Dir, True, '', False);
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  AssertTrue('--locked: ' + Msg, Pos('out of sync', Msg) > 0);
+  Msg := '';
+  try
+    Fetch(Dir, False, '', False);
+  except
+    on E: ENikError do
+      Msg := E.Message;
+  end;
+  AssertTrue('fetch: ' + Msg, Pos('has no branch ''Main''', Msg) > 0);
 end;
 
 procedure TPkgResolveTests.TestExactTagHintsAndConflicts;

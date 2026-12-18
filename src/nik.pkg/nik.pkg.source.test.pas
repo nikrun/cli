@@ -267,14 +267,14 @@ begin
     TArchiveUrlSource.CompactSpec(Spec(dskArchiveUrl, '', 'https://example.com/lib.zip')));
 
   Dep := Spec(dskGitRepo, '', 'https://github.com/nikrun/pascaline');
-  Dep.VersionSpec := '^1.2.0';
+  Dep.Pin := TGitPin.Make(gpkVersion, '^1.2.0');
   AssertEquals('https://github.com/nikrun/pascaline@^1.2.0', TGitRepoSource.CompactSpec(Dep));
-  Dep.Branch := 'main';
-  AssertEquals('a branch wins over the version', 'https://github.com/nikrun/pascaline@main',
-    TGitRepoSource.CompactSpec(Dep));
-  Dep.Rev := 'f741c8d6';
-  AssertEquals('a commit wins over the branch', 'https://github.com/nikrun/pascaline@f741c8d6',
-    TGitRepoSource.CompactSpec(Dep));
+  Dep.Pin := TGitPin.Make(gpkBranch, 'main');
+  AssertEquals('https://github.com/nikrun/pascaline@main', TGitRepoSource.CompactSpec(Dep));
+  Dep.Pin := TGitPin.Make(gpkCommit, 'f741c8d6');
+  AssertEquals('https://github.com/nikrun/pascaline@f741c8d6', TGitRepoSource.CompactSpec(Dep));
+  Dep.Pin := TGitPin.Make(gpkTag, '2.4-stable');
+  AssertEquals('only the mapping form names an exact tag', '', TGitRepoSource.CompactSpec(Dep));
 end;
 
 procedure TDependencySourceTests.TestDescriptions;

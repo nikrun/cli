@@ -11,16 +11,31 @@ type
   TAppSubsystem = (asConsole, asGui);
   TDependencySourceKind = (dskLocalPath, dskLocalArchive, dskGitRepo, dskArchiveUrl);
 
+  { What a Git dependency pins: a SemVer range over the tags ('version'), a commit ('rev'), a branch, an
+    exact tag, or a name that may be a branch or a tag (the compact form 'url@name'). }
+  TGitPinKind = (gpkNone, gpkVersion, gpkCommit, gpkBranch, gpkTag, gpkRef);
+
+  { The revision a Git dependency asks for. Value is the SemVer range, the lower-case commit prefix, the
+    branch, the tag or the ref. }
+  TGitPin = record
+    Kind: TGitPinKind;
+    Value: string;
+    class function Make(PinKind: TGitPinKind; const PinValue: string): TGitPin; static;
+    { The compact form 'Url@Value'; '' for an exact tag, which only the mapping form can name. }
+    function Compact(const Url: string): string;
+    { The key of the mapping form ('version', 'rev', 'branch', 'tag'); '' for a ref, which has none. }
+    function FieldName: string;
+    { As conflict messages show the requirement: '@<commit>', '@<branch> [branch]', 'tag:<tag>', '@<ref>'
+      or the SemVer range. }
+    function Describe: string;
+  end;
+
   TDependencySpec = record
     Name: string;
     Kind: TDependencySourceKind;
     Path: string;
     Url: string;
-    VersionSpec: string;
-    Rev: string;
-    Branch: string;
-    Tag: string;
-    Ref: string;
+    Pin: TGitPin;
     Subpath: string;
     Sha256: string;
     UnitPaths: TStringArray;
@@ -366,6 +381,45 @@ implementation
 
 uses
   nik.paths;
+
+{ TGitPin }
+
+class function TGitPin.Make(PinKind: TGitPinKind; const PinValue: string): TGitPin;
+begin
+  Result.Kind := PinKind;
+  Result.Value := PinValue;
+end;
+
+function TGitPin.Compact(const Url: string): string;
+begin
+  if Kind in [gpkVersion, gpkCommit, gpkBranch, gpkRef] then
+    Result := Url + '@' + Value
+  else
+    Result := '';
+end;
+
+function TGitPin.FieldName: string;
+begin
+  case Kind of
+    gpkVersion: Result := 'version';
+    gpkCommit: Result := 'rev';
+    gpkBranch: Result := 'branch';
+    gpkTag: Result := 'tag';
+  else
+    Result := '';
+  end;
+end;
+
+function TGitPin.Describe: string;
+begin
+  case Kind of
+    gpkCommit, gpkRef: Result := '@' + Value;
+    gpkBranch: Result := '@' + Value + ' [branch]';
+    gpkTag: Result := 'tag:' + Value;
+  else
+    Result := Value;
+  end;
+end;
 
 { TResolvedManifest }
 

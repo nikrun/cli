@@ -338,8 +338,7 @@ begin
   SubIndent := DepIndent + '  ';
   for I := 0 to High(ADeps) do
   begin
-    HasExtraFields := (ADeps[I].Tag <> '') or
-                      (ADeps[I].Subpath <> '') or
+    HasExtraFields := (ADeps[I].Subpath <> '') or
                       (ADeps[I].Sha256 <> '') or
                       (Length(ADeps[I].UnitPaths) > 0) or
                       (Length(ADeps[I].IncludePaths) > 0) or
@@ -359,14 +358,9 @@ begin
         ALines.Add(SubIndent + 'url: ' + YamlScalar(ADeps[I].Url));
       if ADeps[I].Path <> '' then
         ALines.Add(SubIndent + 'path: ' + YamlScalar(ADeps[I].Path));
-      if ADeps[I].VersionSpec <> '' then
-        ALines.Add(SubIndent + 'version: ' + YamlScalar(ADeps[I].VersionSpec, True));
-      if ADeps[I].Rev <> '' then
-        ALines.Add(SubIndent + 'rev: ' + YamlScalar(ADeps[I].Rev));
-      if ADeps[I].Branch <> '' then
-        ALines.Add(SubIndent + 'branch: ' + YamlScalar(ADeps[I].Branch));
-      if ADeps[I].Tag <> '' then
-        ALines.Add(SubIndent + 'tag: ' + YamlScalar(ADeps[I].Tag));
+      if ADeps[I].Pin.FieldName <> '' then
+        ALines.Add(SubIndent + ADeps[I].Pin.FieldName + ': ' +
+          YamlScalar(ADeps[I].Pin.Value, ADeps[I].Pin.Kind = gpkVersion));
       if ADeps[I].Subpath <> '' then
         ALines.Add(SubIndent + 'subpath: ' + YamlScalar(ADeps[I].Subpath));
       if ADeps[I].Sha256 <> '' then

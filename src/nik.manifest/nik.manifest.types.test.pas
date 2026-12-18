@@ -23,6 +23,12 @@ type
     procedure TestWithoutEntry;
   end;
 
+  TGitPinTests = class(TTestCase)
+  published
+    procedure TestCompactAndFieldName;
+    procedure TestDescribe;
+  end;
+
 implementation
 
 uses
@@ -163,7 +169,35 @@ begin
   AssertEquals(JoinPath(Manifest.ProjectDir, 'lib'), Dirs[0]);
 end;
 
+procedure TGitPinTests.TestCompactAndFieldName;
+const
+  Url = 'https://github.com/o/r';
+begin
+  AssertEquals(Url + '@^1.2.0', TGitPin.Make(gpkVersion, '^1.2.0').Compact(Url));
+  AssertEquals(Url + '@abcdef1', TGitPin.Make(gpkCommit, 'abcdef1').Compact(Url));
+  AssertEquals(Url + '@main', TGitPin.Make(gpkBranch, 'main').Compact(Url));
+  AssertEquals(Url + '@feature/x', TGitPin.Make(gpkRef, 'feature/x').Compact(Url));
+  AssertEquals('only the mapping form names an exact tag', '', TGitPin.Make(gpkTag, 'v1').Compact(Url));
+  AssertEquals('', Default(TGitPin).Compact(Url));
+
+  AssertEquals('version', TGitPin.Make(gpkVersion, '^1.2.0').FieldName);
+  AssertEquals('rev', TGitPin.Make(gpkCommit, 'abcdef1').FieldName);
+  AssertEquals('branch', TGitPin.Make(gpkBranch, 'main').FieldName);
+  AssertEquals('tag', TGitPin.Make(gpkTag, 'v1').FieldName);
+  AssertEquals('a ref has no key of its own', '', TGitPin.Make(gpkRef, 'x').FieldName);
+end;
+
+procedure TGitPinTests.TestDescribe;
+begin
+  AssertEquals('^1.2.0', TGitPin.Make(gpkVersion, '^1.2.0').Describe);
+  AssertEquals('@abcdef1', TGitPin.Make(gpkCommit, 'abcdef1').Describe);
+  AssertEquals('@main [branch]', TGitPin.Make(gpkBranch, 'main').Describe);
+  AssertEquals('tag:v1', TGitPin.Make(gpkTag, 'v1').Describe);
+  AssertEquals('@feature/x', TGitPin.Make(gpkRef, 'feature/x').Describe);
+end;
+
 initialization
   RegisterTest(TWindowsVersionTests);
   RegisterTest(TResolvedManifestPathTests);
+  RegisterTest(TGitPinTests);
 end.

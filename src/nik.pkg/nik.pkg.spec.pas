@@ -113,11 +113,11 @@ begin
         RaiseSourceError(AManifestPath, ALine, ErrMsg);
 
       if IsHexCommitSpecifier(SpecPart) then
-        ASpec.Rev := NormalizeHexCommit(SpecPart)
+        ASpec.Pin := TGitPin.Make(gpkCommit, NormalizeHexCommit(SpecPart))
       else if TSemVerConstraint.TryParse(SpecPart, DummyConstraint, ErrMsg) then
-        ASpec.VersionSpec := SpecPart
+        ASpec.Pin := TGitPin.Make(gpkVersion, SpecPart)
       else if IsValidBranchName(SpecPart) then
-        ASpec.Ref := SpecPart
+        ASpec.Pin := TGitPin.Make(gpkRef, SpecPart)
       else
         RaiseSourceError(AManifestPath, ALine,
           Format('Invalid version, commit, branch or tag specifier ''%s'' for dependency ''%s'' (SemVer such as ^0.1.0, a 7..40 char commit hash, or a branch/tag name).', [SpecPart, AName]));
@@ -176,7 +176,7 @@ begin
   begin
     if not TSemVerConstraint.TryParse(Fields.Version.Value, DummyConstraint, ErrMsg) then
       RaiseSourceError(ManifestPath, Fields.Version.Line, ErrMsg);
-    Spec.VersionSpec := Trim(Fields.Version.Value);
+    Spec.Pin := TGitPin.Make(gpkVersion, Trim(Fields.Version.Value));
   end;
 
   if Fields.Rev.Value <> '' then
@@ -185,7 +185,7 @@ begin
       RaiseSourceError(ManifestPath, Fields.Rev.Line,
         Format('Invalid commit hash ''%s'' in ''%s.rev''. Use a 7..40 char hex commit hash (or the ''branch'' or ''tag'' key).',
           [Fields.Rev.Value, Context]));
-    Spec.Rev := NormalizeHexCommit(Fields.Rev.Value);
+    Spec.Pin := TGitPin.Make(gpkCommit, NormalizeHexCommit(Fields.Rev.Value));
   end;
 
   if Fields.Branch.Value <> '' then
@@ -193,7 +193,7 @@ begin
     if not IsValidBranchName(Fields.Branch.Value) then
       RaiseSourceError(ManifestPath, Fields.Branch.Line,
         Format('Invalid branch name ''%s'' in ''%s.branch''.', [Fields.Branch.Value, Context]));
-    Spec.Branch := Trim(Fields.Branch.Value);
+    Spec.Pin := TGitPin.Make(gpkBranch, Trim(Fields.Branch.Value));
   end;
 
   if Fields.Tag.Value <> '' then
@@ -201,7 +201,7 @@ begin
     if not IsValidTagName(Fields.Tag.Value) then
       RaiseSourceError(ManifestPath, Fields.Tag.Line,
         Format('Invalid tag name ''%s'' in ''%s.tag''.', [Fields.Tag.Value, Context]));
-    Spec.Tag := Trim(Fields.Tag.Value);
+    Spec.Pin := TGitPin.Make(gpkTag, Trim(Fields.Tag.Value));
   end;
 
   if (Fields.Path.Value = '') and (Fields.Url.Value = '') then
@@ -225,7 +225,7 @@ begin
 
   if (Fields.Path.Value <> '') and (Fields.Url.Value = '') then
   begin
-    if (Spec.VersionSpec <> '') or (Spec.Rev <> '') or (Spec.Branch <> '') or (Spec.Tag <> '') then
+    if Spec.Pin.Kind <> gpkNone then
       RaiseSourceError(ManifestPath, KeyLine,
         Format('Local dependency ''%s'' cannot specify ''version'', ''rev'', ''branch'' or ''tag'' without ''url''.', [Name]));
 
@@ -241,8 +241,7 @@ begin
   end
   else if (Fields.Url.Value <> '') and (Fields.Path.Value = '') then
   begin
-    if IsSupportedArchivePath(Fields.Url.Value) and (Spec.VersionSpec = '') and (Spec.Rev = '') and
-       (Spec.Branch = '') and (Spec.Tag = '') then
+    if IsSupportedArchivePath(Fields.Url.Value) and (Spec.Pin.Kind = gpkNone) then
     begin
       if not NormalizeRemoteUrlBase(Fields.Url.Value, False, Spec.Url, ErrMsg) then
         RaiseSourceError(ManifestPath, Fields.Url.Line, ErrMsg);
@@ -253,7 +252,7 @@ begin
     begin
       if not NormalizeRemoteUrlBase(Fields.Url.Value, True, Spec.Url, ErrMsg) then
         RaiseSourceError(ManifestPath, Fields.Url.Line, ErrMsg);
-      if (Spec.VersionSpec = '') and (Spec.Rev = '') and (Spec.Branch = '') and (Spec.Tag = '') then
+      if Spec.Pin.Kind = gpkNone then
         RaiseSourceError(ManifestPath, KeyLine,
           Format('Git dependency ''%s'' with ''url'' must specify ''version'', ''rev'', ''branch'' or ''tag''.', [Name]));
       if Spec.Sha256 <> '' then

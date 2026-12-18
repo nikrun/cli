@@ -25,13 +25,8 @@ uses
 
 type
   TConstraintOrigin = record
-    HasSemVer: Boolean;
-    Constraint: TSemVerConstraint;
-    RawSpec: string;
-    RevPin: string;
-    Branch: string;
-    Tag: string;
-    Ref: string;
+    Pin: TGitPin;
+    Constraint: TSemVerConstraint; // the parsed range of a gpkVersion pin
     Chain: string;
   end;
   TConstraintOriginArray = array of TConstraintOrigin;
@@ -331,15 +326,10 @@ function AddOriginToGitReq(var AReq: TAccumulatedGitReq; const ADep: TDependency
 var
   I, N: Integer;
   ErrMsg: string;
-  ParsedCon: TSemVerConstraint;
 begin
   Result := False;
   for I := 0 to High(AReq.Origins) do
-    if (AReq.Origins[I].RawSpec = ADep.VersionSpec) and
-       (AReq.Origins[I].RevPin = ADep.Rev) and
-       (AReq.Origins[I].Branch = ADep.Branch) and
-       (AReq.Origins[I].Tag = ADep.Tag) and
-       (AReq.Origins[I].Ref = ADep.Ref) and
+    if (AReq.Origins[I].Pin.Kind = ADep.Pin.Kind) and (AReq.Origins[I].Pin.Value = ADep.Pin.Value) and
        (AReq.Origins[I].Chain = AChain) then
       Exit(False);
 
@@ -347,48 +337,46 @@ begin
   SetLength(AReq.Origins, N + 1);
   AReq.Origins[N] := Default(TConstraintOrigin);
   AReq.Origins[N].Chain := AChain;
-
-  if ADep.Rev <> '' then
-    AReq.Origins[N].RevPin := ADep.Rev
-  else if ADep.Branch <> '' then
-    AReq.Origins[N].Branch := ADep.Branch
-  else if ADep.Tag <> '' then
-    AReq.Origins[N].Tag := ADep.Tag
-  else if ADep.Ref <> '' then
-    AReq.Origins[N].Ref := ADep.Ref
-  else
-  begin
-    if not TSemVerConstraint.TryParse(ADep.VersionSpec, ParsedCon, ErrMsg) then
-      raise ENikError.CreateFmt('Invalid version constraint ''%s'' for ''%s'': %s',
-        [ADep.VersionSpec, AReq.PkgId, ErrMsg]);
-    AReq.Origins[N].HasSemVer := True;
-    AReq.Origins[N].Constraint := ParsedCon;
-    AReq.Origins[N].RawSpec := ADep.VersionSpec;
-  end;
+  AReq.Origins[N].Pin := ADep.Pin;
+  if (ADep.Pin.Kind = gpkVersion) and
+     not TSemVerConstraint.TryParse(ADep.Pin.Value, AReq.Origins[N].Constraint, ErrMsg) then
+    raise ENikError.CreateFmt('Invalid version constraint ''%s'' for ''%s'': %s',
+      [ADep.Pin.Value, AReq.PkgId, ErrMsg]);
   Result := True;
 end;
 
 function FormatOriginsSummary(const AOrigins: TConstraintOriginArray): string;
 var
   I: Integer;
-  Piece: string;
 begin
   Result := '';
   for I := 0 to High(AOrigins) do
   begin
-    if AOrigins[I].RevPin <> '' then
-      Piece := Format('@%s (required by %s)', [AOrigins[I].RevPin, AOrigins[I].Chain])
-    else if AOrigins[I].Branch <> '' then
-      Piece := Format('@%s [branch] (required by %s)', [AOrigins[I].Branch, AOrigins[I].Chain])
-    else if AOrigins[I].Tag <> '' then
-      Piece := Format('tag:%s (required by %s)', [AOrigins[I].Tag, AOrigins[I].Chain])
-    else if AOrigins[I].Ref <> '' then
-      Piece := Format('@%s (required by %s)', [AOrigins[I].Ref, AOrigins[I].Chain])
-    else
-      Piece := Format('%s (required by %s)', [AOrigins[I].RawSpec, AOrigins[I].Chain]);
     if Result <> '' then
       Result := Result + '; ';
-    Result := Result + Piece;
+    Result := Result + Format('%s (required by %s)', [AOrigins[I].Pin.Describe, AOrigins[I].Chain]);
+  end;
+end;
+
+{ True when a revision as nik.lock records it satisfies the origin. Branch and tag names compare exactly,
+  as Git compares them; a commit prefix ignores case. }
+function OriginAcceptsSelection(const Origin: TConstraintOrigin; HasVer: Boolean; const Ver: TSemVer;
+  const Branch, Tag, Rev40: string): Boolean;
+begin
+  case Origin.Pin.Kind of
+    gpkCommit:
+      Result := SameText(Copy(Rev40, 1, Length(Origin.Pin.Value)), Origin.Pin.Value);
+    gpkBranch:
+      Result := Branch = Origin.Pin.Value;
+    gpkTag:
+      Result := Tag = Origin.Pin.Value;
+    gpkRef:
+      Result := ((Branch <> '') and (Branch = Origin.Pin.Value)) or
+                ((Tag <> '') and (Tag = Origin.Pin.Value));
+    gpkVersion:
+      Result := HasVer and Origin.Constraint.Matches(Ver);
+  else
+    Result := True;
   end;
 end;
 
@@ -404,9 +392,9 @@ begin
   HasTagOrRef := False;
   for I := 0 to High(AReq.Origins) do
   begin
-    if (AReq.Origins[I].Branch <> '') or (AReq.Origins[I].Ref <> '') then
+    if AReq.Origins[I].Pin.Kind in [gpkBranch, gpkRef] then
       HasBranchOrRef := True;
-    if (AReq.Origins[I].Tag <> '') or (AReq.Origins[I].Ref <> '') then
+    if AReq.Origins[I].Pin.Kind in [gpkTag, gpkRef] then
       HasTagOrRef := True;
   end;
   if (ABranch <> '') and (not HasBranchOrRef) then
@@ -414,34 +402,8 @@ begin
   if (ATag <> '') and (not HasTagOrRef) then
     Exit(False); // lock entry tracked an exact tag the manifest no longer asks for
   for I := 0 to High(AReq.Origins) do
-  begin
-    if AReq.Origins[I].RevPin <> '' then
-    begin
-      if not SameText(Copy(ARev40, 1, Length(AReq.Origins[I].RevPin)), AReq.Origins[I].RevPin) then
-        Exit(False);
-    end
-    else if AReq.Origins[I].Branch <> '' then
-    begin
-      if not SameText(ABranch, AReq.Origins[I].Branch) then
-        Exit(False);
-    end
-    else if AReq.Origins[I].Tag <> '' then
-    begin
-      if ATag <> AReq.Origins[I].Tag then
-        Exit(False);
-    end
-    else if AReq.Origins[I].Ref <> '' then
-    begin
-      if not (((ABranch <> '') and SameText(ABranch, AReq.Origins[I].Ref)) or
-              ((ATag <> '') and (ATag = AReq.Origins[I].Ref))) then
-        Exit(False);
-    end
-    else if AReq.Origins[I].HasSemVer then
-    begin
-      if (not HasVer) or (not AReq.Origins[I].Constraint.Matches(ParsedVer)) then
-        Exit(False);
-    end;
-  end;
+    if not OriginAcceptsSelection(AReq.Origins[I], HasVer, ParsedVer, ABranch, ATag, ARev40) then
+      Exit(False);
   Result := True;
 end;
 
@@ -527,13 +489,96 @@ begin
   Req.HasChosen := True;
 end;
 
+{ The pin every origin of AReq agrees on: the longest commit prefix, the branch, the tag or the ref; a
+  gpkVersion pin with the SemVer ranges of all origins in Constraints when none pins a revision. Raises
+  for origins that contradict each other. }
+function AgreedGitPin(const AReq: TAccumulatedGitReq; out Constraints: TSemVerConstraintArray): TGitPin;
+const
+  Plural: array[TGitPinKind] of string = ('', '', 'commit pins', 'branches', 'tags', 'refs');
+var
+  Pinned: array[TGitPinKind] of string;
+  Kind: TGitPinKind;
+  Pin: TGitPin;
+  HasRef: Boolean;
+  I: Integer;
+
+  procedure Conflict(const What: string);
+  begin
+    raise ENikError.CreateFmt('Conflicting %s for ''%s'': %s',
+      [What, AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
+  end;
+
+begin
+  for Kind := Low(TGitPinKind) to High(TGitPinKind) do
+    Pinned[Kind] := '';
+  Constraints := nil;
+  for I := 0 to High(AReq.Origins) do
+  begin
+    Pin := AReq.Origins[I].Pin;
+    case Pin.Kind of
+      gpkCommit:
+        begin
+          // Two prefixes agree when one starts the other; the longer one names the commit more exactly
+          if (not SameText(Copy(Pinned[gpkCommit], 1, Length(Pin.Value)), Pin.Value)) and
+             (not SameText(Copy(Pin.Value, 1, Length(Pinned[gpkCommit])), Pinned[gpkCommit])) then
+            Conflict(Plural[gpkCommit]);
+          if Length(Pin.Value) > Length(Pinned[gpkCommit]) then
+            Pinned[gpkCommit] := Pin.Value;
+        end;
+      gpkBranch, gpkTag, gpkRef:
+        begin
+          if (Pinned[Pin.Kind] <> '') and (Pinned[Pin.Kind] <> Pin.Value) then
+            Conflict(Plural[Pin.Kind]);
+          Pinned[Pin.Kind] := Pin.Value;
+        end;
+      gpkVersion:
+        begin
+          SetLength(Constraints, Length(Constraints) + 1);
+          Constraints[High(Constraints)] := AReq.Origins[I].Constraint;
+        end;
+    end;
+  end;
+
+  HasRef := Pinned[gpkRef] <> '';
+  if HasRef then
+  begin
+    // A ref names the branch or the tag another origin asks for explicitly
+    if Pinned[gpkBranch] <> '' then
+    begin
+      if Pinned[gpkRef] <> Pinned[gpkBranch] then
+        Conflict('branch and ref requirements');
+      Pinned[gpkRef] := '';
+    end;
+    if Pinned[gpkTag] <> '' then
+    begin
+      if Pinned[gpkRef] <> Pinned[gpkTag] then
+        Conflict('tag and ref requirements');
+      Pinned[gpkRef] := '';
+    end;
+    if (Pinned[gpkCommit] <> '') or (Length(Constraints) > 0) then
+      Conflict('ref and commit/SemVer requirements');
+  end;
+  if (Pinned[gpkTag] <> '') and ((Pinned[gpkBranch] <> '') or (Pinned[gpkCommit] <> '') or
+     (Length(Constraints) > 0)) then
+    Conflict('tag and branch/commit/SemVer requirements');
+  if (Pinned[gpkBranch] <> '') and ((Pinned[gpkCommit] <> '') or (Length(Constraints) > 0)) then
+    Conflict('branch and commit/SemVer requirements');
+  if (Pinned[gpkCommit] <> '') and (Length(Constraints) > 0) then
+    Conflict('commit pin and SemVer version constraint');
+
+  for Kind := gpkCommit to gpkRef do
+    if Pinned[Kind] <> '' then
+      Exit(TGitPin.Make(Kind, Pinned[Kind]));
+  Result := TGitPin.Make(gpkVersion, '');
+end;
+
 function ResolveGitRequirement(var AReq: TAccumulatedGitReq;
   Session: TResolveSession;
   const AOptions: TPackageResolveOptions;
   var AMissingList: TStringArray): Boolean;
 var
   I: Integer;
-  PinnedPrefix, PinnedBranch, PinnedTag, PinnedRef: string;
+  Pin: TGitPin;
   BranchCommit, TagCommit, CandidateCommit, CandidateTag, HintText: string;
   Constraints: TSemVerConstraintArray;
   LockedEntry: TLockedPackage;
@@ -545,95 +590,7 @@ var
   Fetcher: TGitSourceFetcher;
 begin
   Result := False;
-  PinnedPrefix := '';
-  PinnedBranch := '';
-  PinnedTag := '';
-  PinnedRef := '';
-  Constraints := nil;
-
-  // Validate compatibility of accumulated rev pins & collect SemVer constraints
-  for I := 0 to High(AReq.Origins) do
-  begin
-    if AReq.Origins[I].RevPin <> '' then
-    begin
-      if PinnedPrefix = '' then
-        PinnedPrefix := AReq.Origins[I].RevPin
-      else if (not SameText(Copy(PinnedPrefix, 1, Length(AReq.Origins[I].RevPin)), AReq.Origins[I].RevPin)) and
-              (not SameText(Copy(AReq.Origins[I].RevPin, 1, Length(PinnedPrefix)), PinnedPrefix)) then
-        raise ENikError.CreateFmt('Conflicting commit pins for ''%s'': %s',
-          [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
-
-      if Length(AReq.Origins[I].RevPin) > Length(PinnedPrefix) then
-        PinnedPrefix := AReq.Origins[I].RevPin;
-    end
-    else if AReq.Origins[I].Branch <> '' then
-    begin
-      if (PinnedBranch <> '') and (PinnedBranch <> AReq.Origins[I].Branch) then
-        raise ENikError.CreateFmt('Conflicting branches for ''%s'': %s',
-          [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
-      PinnedBranch := AReq.Origins[I].Branch;
-    end
-    else if AReq.Origins[I].Tag <> '' then
-    begin
-      if (PinnedTag <> '') and (PinnedTag <> AReq.Origins[I].Tag) then
-        raise ENikError.CreateFmt('Conflicting tags for ''%s'': %s',
-          [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
-      PinnedTag := AReq.Origins[I].Tag;
-    end
-    else if AReq.Origins[I].Ref <> '' then
-    begin
-      if (PinnedRef <> '') and (PinnedRef <> AReq.Origins[I].Ref) then
-        raise ENikError.CreateFmt('Conflicting refs for ''%s'': %s',
-          [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
-      PinnedRef := AReq.Origins[I].Ref;
-    end
-    else if AReq.Origins[I].HasSemVer then
-    begin
-      SetLength(Constraints, Length(Constraints) + 1);
-      Constraints[High(Constraints)] := AReq.Origins[I].Constraint;
-    end;
-  end;
-
-  if PinnedRef <> '' then
-  begin
-    if PinnedBranch <> '' then
-    begin
-      if PinnedRef = PinnedBranch then
-        PinnedRef := ''
-      else
-        raise ENikError.CreateFmt(
-          'Conflicting branch and ref requirements for ''%s'': %s',
-          [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
-    end;
-    if PinnedTag <> '' then
-    begin
-      if PinnedRef = PinnedTag then
-        PinnedRef := ''
-      else
-        raise ENikError.CreateFmt(
-          'Conflicting tag and ref requirements for ''%s'': %s',
-          [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
-    end;
-    if (PinnedPrefix <> '') or (Length(Constraints) > 0) then
-      raise ENikError.CreateFmt(
-        'Conflicting ref and commit/SemVer requirements for ''%s'': %s',
-        [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
-  end;
-
-  if (PinnedTag <> '') and ((PinnedBranch <> '') or (PinnedPrefix <> '') or (Length(Constraints) > 0)) then
-    raise ENikError.CreateFmt(
-      'Conflicting tag and branch/commit/SemVer requirements for ''%s'': %s',
-      [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
-
-  if (PinnedBranch <> '') and ((PinnedPrefix <> '') or (Length(Constraints) > 0)) then
-    raise ENikError.CreateFmt(
-      'Conflicting branch and commit/SemVer requirements for ''%s'': %s',
-      [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
-
-  if (PinnedPrefix <> '') and (Length(Constraints) > 0) then
-    raise ENikError.CreateFmt(
-      'Conflicting commit pin and SemVer version constraint for ''%s'': %s',
-      [AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
+  Pin := AgreedGitPin(AReq, Constraints);
 
   Updating := ShouldUpdatePkg(AOptions, Session.UpdateIds, AReq.PkgId);
   HasLock := FindReusableLockedGit(Session.LockView, AReq, LockedEntry);
@@ -696,8 +653,8 @@ begin
   // 2. Offline handling when not in nik.lock
   if AOptions.Offline then
   begin
-    if (PinnedPrefix <> '') and
-       DefaultSourceCache.FindGitCommit(AReq.NormUrl, PinnedPrefix,
+    if (Pin.Kind = gpkCommit) and
+       DefaultSourceCache.FindGitCommit(AReq.NormUrl, Pin.Value,
          AReq.ChosenRev40, AReq.ChosenCacheDir, AReq.ChosenIntegrity) then
     begin
       AReq.ChosenVersion := '';
@@ -708,7 +665,9 @@ begin
     if AOptions.SoftMissingForLsp then
     begin
       AReq.ChosenVersion := '';
-      AReq.ChosenRev40 := PinnedPrefix;
+      AReq.ChosenRev40 := '';
+      if Pin.Kind = gpkCommit then
+        AReq.ChosenRev40 := Pin.Value;
       AReq.ChosenIntegrity := '';
       AppendUniqueString(AMissingList, AReq.PkgId, False);
       Exit(False);
@@ -720,72 +679,72 @@ begin
   end;
 
   // 3. Online resolution: commit pin vs. branch/tag vs. SemVer tag resolution
-  if PinnedPrefix <> '' then
+  if Pin.Kind = gpkCommit then
   begin
     // A pin names an immutable commit: when nik.lock already records that commit, the tree must still
     // hash to the recorded integrity, otherwise `nik pkg update` would silently overwrite it.
-    CacheResolvedGitCommit(Session, AReq, PinnedPrefix, '', '', '');
+    CacheResolvedGitCommit(Session, AReq, Pin.Value, '', '', '');
     Exit(True);
   end;
 
   RepoInfo := Session.Inspect(AReq.NormUrl);
 
-  if PinnedBranch <> '' then
+  if Pin.Kind = gpkBranch then
   begin
     // A branch moves: nik.lock records the commit it resolved to; only 'nik pkg update' advances it.
-    if not RepoInfo.FindBranch(PinnedBranch, CandidateCommit) then
+    if not RepoInfo.FindBranch(Pin.Value, CandidateCommit) then
     begin
       HintText := '';
-      if RepoInfo.FindTag(PinnedBranch, TagCommit) then
+      if RepoInfo.FindTag(Pin.Value, TagCommit) then
         HintText := Format(' ''%s'' is a tag, not a branch. Use the mapping form with ''tag: %s''.',
-          [PinnedBranch, PinnedBranch]);
+          [Pin.Value, Pin.Value]);
       if HintText = '' then
-        HintText := VersionLikeBranchHint(PinnedBranch);
+        HintText := VersionLikeBranchHint(Pin.Value);
       raise ENikError.CreateFmt(
         'Repository ''%s'' has no branch ''%s'' (run ''nik pkg info %s'' to list branches).%s',
-        [AReq.NormUrl, PinnedBranch, AReq.NormUrl, HintText]);
+        [AReq.NormUrl, Pin.Value, AReq.NormUrl, HintText]);
     end;
-    CacheResolvedGitCommit(Session, AReq, CandidateCommit, '', PinnedBranch, '');
+    CacheResolvedGitCommit(Session, AReq, CandidateCommit, '', Pin.Value, '');
     Exit(True);
   end;
 
-  if PinnedTag <> '' then
+  if Pin.Kind = gpkTag then
   begin
-    if not RepoInfo.FindTag(PinnedTag, CandidateCommit) then
+    if not RepoInfo.FindTag(Pin.Value, CandidateCommit) then
     begin
       HintText := '';
-      if RepoInfo.FindBranch(PinnedTag, BranchCommit) then
-        HintText := Format(' ''%s'' is a branch, not a tag.', [PinnedTag]);
+      if RepoInfo.FindBranch(Pin.Value, BranchCommit) then
+        HintText := Format(' ''%s'' is a branch, not a tag.', [Pin.Value]);
       raise ENikError.CreateFmt(
         'Repository ''%s'' has no tag ''%s'' (run ''nik pkg info %s'' to list tags).%s',
-        [AReq.NormUrl, PinnedTag, AReq.NormUrl, HintText]);
+        [AReq.NormUrl, Pin.Value, AReq.NormUrl, HintText]);
     end;
-    CacheResolvedGitCommit(Session, AReq, CandidateCommit, '', '', PinnedTag);
+    CacheResolvedGitCommit(Session, AReq, CandidateCommit, '', '', Pin.Value);
     Exit(True);
   end;
 
-  if PinnedRef <> '' then
+  if Pin.Kind = gpkRef then
   begin
     // Compact @<ref> accepts either a branch or an exact tag, and rejects ambiguity if both exist.
-    RepoInfo.FindBranch(PinnedRef, BranchCommit);
-    RepoInfo.FindTag(PinnedRef, TagCommit);
+    RepoInfo.FindBranch(Pin.Value, BranchCommit);
+    RepoInfo.FindTag(Pin.Value, TagCommit);
     if (BranchCommit <> '') and (TagCommit <> '') then
       raise ENikError.CreateFmt(
         'Ref ''%s'' in ''%s'' matches both a branch and a tag. Use the mapping form with ''branch: %s'' or ''tag: %s'' to disambiguate.',
-        [PinnedRef, AReq.NormUrl, PinnedRef, PinnedRef]);
+        [Pin.Value, AReq.NormUrl, Pin.Value, Pin.Value]);
     if BranchCommit <> '' then
     begin
-      CacheResolvedGitCommit(Session, AReq, BranchCommit, '', PinnedRef, '');
+      CacheResolvedGitCommit(Session, AReq, BranchCommit, '', Pin.Value, '');
       Exit(True);
     end;
     if TagCommit <> '' then
     begin
-      CacheResolvedGitCommit(Session, AReq, TagCommit, '', '', PinnedRef);
+      CacheResolvedGitCommit(Session, AReq, TagCommit, '', '', Pin.Value);
       Exit(True);
     end;
     raise ENikError.CreateFmt(
       'Repository ''%s'' has no branch or tag ''%s'' (run ''nik pkg info %s'' to list tags and branches).%s',
-      [AReq.NormUrl, PinnedRef, AReq.NormUrl, VersionLikeBranchHint(PinnedRef)]);
+      [AReq.NormUrl, Pin.Value, AReq.NormUrl, VersionLikeBranchHint(Pin.Value)]);
   end;
 
   TagVers := nil;
