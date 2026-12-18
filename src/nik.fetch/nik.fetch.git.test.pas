@@ -26,6 +26,7 @@ type
     procedure TestBrokenHostArchiveFallsBackToGit;
     procedure TestHostArchivesOfTheKnownHosts;
     procedure TestMissingHostArchiveFallsBackToGit;
+    procedure TestTryUseCachedChecksTheTree;
   end;
 
 implementation
@@ -153,6 +154,42 @@ begin
   Ignore('changes the process environment, Windows only');
 end;
 {$ENDIF}
+
+procedure TGitFetchTests.TestTryUseCachedChecksTheTree;
+var
+  Repo, Url, Rev, Other, Fetched, CacheDir, Integrity, Found, FoundDir, FoundIntegrity, Msg: string;
+  Fetcher: TGitSourceFetcher;
+begin
+  Repo := NewRepo('cached');
+  Rev := Commit(Repo, 'unit a; interface implementation end.');
+  Other := Commit(Repo, 'unit a; interface implementation end. // later');
+  Url := FileUrl(Repo);
+  EnsureGitCached(Url, Rev, '', Fetched, CacheDir, Integrity);
+  Fetcher := TGitSourceFetcher.Create(Url);
+  try
+    AssertTrue('cached',
+      Fetcher.TryUseCached(Copy(Rev, 1, 8), Integrity, False, Found, FoundDir, FoundIntegrity));
+    AssertEquals(Rev, Found);
+    AssertEquals(CacheDir, FoundDir);
+    AssertEquals(Integrity, FoundIntegrity);
+    AssertFalse('a commit never fetched',
+      Fetcher.TryUseCached(Other, '', False, Found, FoundDir, FoundIntegrity));
+
+    // Changed after the fetch: the recorded hash still matches, a new hash of the tree does not
+    WriteFileTextUtf8(JoinPath(CacheDir, 'tamper.pas'), 'unit tamper; interface implementation end.');
+    AssertTrue('recorded hash', Fetcher.TryUseCached(Rev, Integrity, False, Found, FoundDir, FoundIntegrity));
+    Msg := '';
+    try
+      Fetcher.TryUseCached(Rev, Integrity, True, Found, FoundDir, FoundIntegrity);
+    except
+      on E: ENikError do
+        Msg := E.Message;
+    end;
+    AssertTrue('rehashed: ' + Msg, Pos('integrity mismatch', Msg) > 0);
+  finally
+    Fetcher.Free;
+  end;
+end;
 
 procedure TGitFetchTests.TestMissingHostArchiveFallsBackToGit;
 {$IFDEF WINDOWS}

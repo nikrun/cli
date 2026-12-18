@@ -20,10 +20,12 @@ type
     property NormRepoUrl: string read FNormRepoUrl;
 
     function Inspect: TGitRepoInspection;
-    function FindCached(const CommitOrPrefix: string;
-      out ResolvedCommit40, CacheDir, Integrity: string): Boolean;
-    { Fetches the commit into the cache unless it is there. A cached tree counts with the hash recorded
-      when it was fetched, or, with Rehash, with the hash of the tree as it is now. }
+    { The cached tree of the commit, False when it is not in the cache. Its hash is the one recorded when
+      it was fetched, or, with Rehash, the hash of the tree as it is now; a mismatch with a given
+      ExpectedIntegrity raises. }
+    function TryUseCached(const CommitOrPrefix, ExpectedIntegrity: string; Rehash: Boolean;
+      out ResolvedCommit40, CacheDir, ActualIntegrity: string): Boolean;
+    { Fetches the commit into the cache unless it is there, as TryUseCached checks it. }
     procedure EnsureCached(const CommitOrPrefix, ExpectedIntegrity: string;
       out ResolvedCommit40, CacheDir, ActualIntegrity: string; Rehash: Boolean = False);
   end;
@@ -61,10 +63,18 @@ begin
   end;
 end;
 
-function TGitSourceFetcher.FindCached(const CommitOrPrefix: string;
-  out ResolvedCommit40, CacheDir, Integrity: string): Boolean;
+function TGitSourceFetcher.TryUseCached(const CommitOrPrefix, ExpectedIntegrity: string; Rehash: Boolean;
+  out ResolvedCommit40, CacheDir, ActualIntegrity: string): Boolean;
 begin
-  Result := Cache.FindGitCommit(FNormRepoUrl, CommitOrPrefix, ResolvedCommit40, CacheDir, Integrity);
+  Result := Cache.FindGitCommit(FNormRepoUrl, CommitOrPrefix, ResolvedCommit40, CacheDir, ActualIntegrity);
+  if not Result then
+    Exit;
+  if Rehash then
+    ActualIntegrity := ComputeDirectoryTreeIntegrity(CacheDir);
+  if (ExpectedIntegrity <> '') and (not SameText(ActualIntegrity, ExpectedIntegrity)) then
+    raise ENikError.CreateFmt(
+      'Package integrity mismatch for ''%s'' (%s): nik.lock expects %s, but cached tree computed %s.',
+      [FNormRepoUrl, ResolvedCommit40, ExpectedIntegrity, ActualIntegrity]);
 end;
 
 procedure TGitSourceFetcher.EnsureCached(const CommitOrPrefix, ExpectedIntegrity: string;
@@ -78,16 +88,8 @@ begin
     raise ENikError.CreateFmt('Invalid commit ''%s'' for Git dependency ''%s'' (expected 7 to 40 hexadecimal digits).',
       [CommitOrPrefix, FNormRepoUrl]);
 
-  if FindCached(CommitOrPrefix, ResolvedCommit40, CacheDir, ActualIntegrity) then
-  begin
-    if Rehash then
-      ActualIntegrity := ComputeDirectoryTreeIntegrity(CacheDir);
-    if (ExpectedIntegrity <> '') and (not SameText(ActualIntegrity, ExpectedIntegrity)) then
-      raise ENikError.CreateFmt(
-        'Package integrity mismatch for ''%s'' (%s): nik.lock expects %s, but cached tree computed %s.',
-        [FNormRepoUrl, ResolvedCommit40, ExpectedIntegrity, ActualIntegrity]);
+  if TryUseCached(CommitOrPrefix, ExpectedIntegrity, Rehash, ResolvedCommit40, CacheDir, ActualIntegrity) then
     Exit;
-  end;
 
   if not Quiet then
     LogPhaseStep(lpFetch, Format('Fetching %s (%s)...', [FNormRepoUrl, Copy(CommitOrPrefix, 1, 8)]));
