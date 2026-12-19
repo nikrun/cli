@@ -28,11 +28,16 @@ type
   private
     FHome: string;
     function RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
+    function RunText(const Args: array of string): string;
+    function WriteRemoteIndex: string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
     procedure TestListInstalledJson;
+    procedure TestListInstalledText;
+    procedure TestListRemoteJson;
+    procedure TestListRemoteText;
     procedure TestListFilterJson;
     procedure TestInfoJson;
     procedure TestUnknownSdkIsAJsonError;
@@ -46,7 +51,7 @@ implementation
 
 uses
   StrUtils, jsonparser, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.term, nik.host, nik.paths, nik.fs,
-  nik.cmd.sdk, nik.testkit;
+  nik.platform, nik.cmd.sdk, nik.testkit;
 
 function TSdkCommandTests.Installed(const CompilerId, Version, Triplet, Commit: string): TInstalledCompiler;
 begin
@@ -318,6 +323,93 @@ begin
   finally
     Root.Free;
   end;
+end;
+
+function TSdkCommandRunTests.RunText(const Args: array of string): string;
+var
+  Root: TCommand;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TSdkCommand.Create);
+    AssertEquals('exit code', 0, RunCommandArgs(Root, Args, Result));
+  finally
+    Root.Free;
+  end;
+end;
+
+{ An index with the installed fake SDK (3.2.2 for this host, with Target Units for x86_64-linux) and a 3.3.1
+  that is not installed. }
+function TSdkCommandRunTests.WriteRemoteIndex: string;
+
+  function Entry(const Id, Version, Os, Cpu: string): string;
+  begin
+    Result := '{"id":"' + Id + '","channel":"stable","fpc":{"version":"' + Version + '"},' +
+      '"host":{"os":"' + Os + '","cpu":"' + Cpu + '","triplet":"' + Cpu + '-' + Os + '"},' +
+      '"target":{"os":"linux","cpu":"x86_64","triplet":"x86_64-linux"},' +
+      '"fileName":"' + Id + '.zip","sha256":"' + StringOfChar('a', 64) + '",' +
+      '"downloadUrl":"https://example.com/' + Id + '.zip"}';
+  end;
+
+var
+  Host: TPlatform;
+begin
+  Host := GetHostPlatform;
+  Result := JoinPath(FHome, 'remote-index.json');
+  WriteFileTextUtf8(Result, '{"schemaVersion":1,"releaseTag":"test","updatedAtUtc":"2026-12-01T00:00:00Z",' +
+    '"compilers":[' + Entry('fake-sdk', '3.2.2', Host.OsName, Host.CpuArchName) + ',' +
+      Entry('other-sdk', '3.3.1', Host.OsName, Host.CpuArchName) + '],' +
+    '"targetUnits":[' + Entry('fake-units', '3.2.2', Host.OsName, Host.CpuArchName) + ']}');
+end;
+
+procedure TSdkCommandRunTests.TestListInstalledText;
+var
+  Output: string;
+begin
+  Output := RunText(['sdk', 'list']);
+  AssertTrue('the version: ' + Output, Pos('3.2.2', Output) > 0);
+  AssertTrue('the host: ' + Output, Pos(GetHostPlatform.Triplet, Output) > 0);
+end;
+
+procedure TSdkCommandRunTests.TestListRemoteJson;
+var
+  Obj, Installed, Other: TJSONObject;
+  ExitCode: Integer;
+begin
+  Obj := RunJson(['sdk', 'list', '--remote', '--json', '--index-url', WriteRemoteIndex], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertEquals('test', Obj.Strings['releaseTag']);
+    AssertEquals(2, Obj.Arrays['sdks'].Count);
+    Installed := Obj.Arrays['sdks'].Objects[0];
+    Other := Obj.Arrays['sdks'].Objects[1];
+    if Installed.Strings['id'] <> 'fake-sdk' then
+    begin
+      Installed := Obj.Arrays['sdks'].Objects[1];
+      Other := Obj.Arrays['sdks'].Objects[0];
+    end;
+    AssertEquals('fake-sdk', Installed.Strings['id']);
+    AssertTrue('installed', Installed.Booleans['installed']);
+    AssertEquals('fake-sdk', Installed.Strings['installedId']);
+    AssertEquals('the cross targets of the version', '["x86_64-linux"]', Installed.Arrays['targets'].AsJSON);
+    AssertEquals('other-sdk', Other.Strings['id']);
+    AssertFalse('not installed', Other.Booleans['installed']);
+    AssertTrue(Other.Nulls['installedId']);
+    AssertEquals('no cross targets', 0, Other.Arrays['targets'].Count);
+    AssertTrue('no separate lists of the companions',
+      (Obj.Find('crossTools') = nil) and (Obj.Find('docs') = nil));
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TSdkCommandRunTests.TestListRemoteText;
+var
+  Output: string;
+begin
+  Output := RunText(['sdk', 'list', '--remote', '--index-url', WriteRemoteIndex]);
+  AssertTrue('the installed version: ' + Output, Pos('3.2.2', Output) > 0);
+  AssertTrue('the other version: ' + Output, Pos('3.3.1', Output) > 0);
 end;
 
 procedure TSdkCommandRunTests.TestListInstalledJson;
