@@ -510,10 +510,10 @@ end;
 function ResolveLspWorkspaceCore(const ARootDir, AManifestOverride, AProfileName: string;
   AForTest: Boolean; out AContext: TNikWorkspaceContext; out AWarningMsg: string): Boolean;
 var
-  ManifestFile, EffProfile, CleanErr, FallbackHostVer, EntryFile, EffectiveCfg, CrossCfg, EnvSysroot, EffSysrootPath: string;
+  ManifestFile, EffProfile, CleanErr, FallbackHostVer, EntryFile, EffectiveCfg, CrossProblem: string;
   Parsed: TParsedManifest;
   Manifest: TResolvedManifest;
-  ForTestFlag, LoadedFromManifest, DummyAutoInstalled, UseCrossCompile, LinuxDepsOk: Boolean;
+  ForTestFlag, LoadedFromManifest, DummyAutoInstalled, UseCrossCompile: Boolean;
   ErrLine0: Integer;
   TargetOpts: TProjectTargetOptions;
   PkgOpts: TPackageResolveOptions;
@@ -521,11 +521,7 @@ var
   Slot: TCacheSlot;
   Generated: TGeneratedFiles;
   ExtraUnitPaths: TStringArray;
-  CrossUnits: TInstalledTargetUnits;
-  CrossTools: TInstalledCrossTools;
-  CrossSysroot: TInstalledSysroot;
-  CrossToolchain: TCrossToolchainContext;
-  CrossMode: TCrossBuildMode;
+  Cross: TCrossSetup;
 begin
   AContext := Default(TNikWorkspaceContext);
   AWarningMsg := '';
@@ -630,99 +626,24 @@ begin
         end;
       end;
 
-      UseCrossCompile := False;
-      CrossTools := Default(TInstalledCrossTools);
-      CrossSysroot := Default(TInstalledSysroot);
-      CrossToolchain := Default(TCrossToolchainContext);
-      EffSysrootPath := '';
-      EffectiveCfg := ResolveSdkFpcCfgPath(AContext.HostSdk);
-      if AContext.IsCrossBuild then
-      begin
-        CrossUnits := Default(TInstalledTargetUnits);
-        if TryFindInstalledTargetUnits(ListInstalledTargetUnits, AContext.HostSdk.Manifest.FpcVersion,
-             AContext.Target, AContext.HostSdk.Manifest.GitCommit, CrossUnits) then
-        begin
-          LinuxDepsOk := True;
-          CrossMode := ClassifyCrossBuild(AContext.HostSdk.HostPlatform, AContext.Target);
-          if CrossMode = cbmCrossLinuxBinutils then
-          begin
-            if TryFindInstalledCrossTools(ListInstalledCrossTools,
-                 AContext.HostSdk.HostPlatform, osLinux, AContext.Target, CrossTools) then
-            begin
-              CrossToolchain.HasCrossTools := True;
-              CrossToolchain.CrossTools := CrossTools;
-            end
-            else
-            begin
-              LinuxDepsOk := False;
-              if AWarningMsg = '' then
-                AWarningMsg := Format(
-                  'Cross-Tools for host ''%s'' targeting ''linux'' are not installed locally (run ''nik sdk install %s --target %s'' or ''nik build'').',
-                  [AContext.HostSdk.Manifest.HostTriplet, AContext.HostSdk.Manifest.FpcVersion, AContext.Target.Triplet]);
-            end;
-
-            if LinuxDepsOk then
-            begin
-              EnvSysroot := Trim(GetEnvironmentVariable(ENV_SYSROOT));
-              if EnvSysroot <> '' then
-              begin
-                if DirectoryExists(EnvSysroot) then
-                begin
-                  CrossToolchain.SysrootPathOverride := EnvSysroot;
-                  EffSysrootPath := EnvSysroot;
-                end
-                else
-                begin
-                  LinuxDepsOk := False;
-                  if AWarningMsg = '' then
-                    AWarningMsg := Format('Linux Sysroot directory in %s does not exist: %s',
-                      [ENV_SYSROOT, EnvSysroot]);
-                end;
-              end
-              else if TryFindInstalledSysroot(ListInstalledSysroots,
-                        AContext.Target, CrossSysroot) then
-              begin
-                CrossToolchain.HasSysroot := True;
-                CrossToolchain.Sysroot := CrossSysroot;
-                EffSysrootPath := CrossSysroot.ResolvePaths.SysrootDir;
-              end
-              else
-              begin
-                LinuxDepsOk := False;
-                if AWarningMsg = '' then
-                  AWarningMsg := Format(
-                    'Sysroot ''%s'' is not installed locally (run ''nik sdk install %s --target %s'' or ''nik build'').',
-                    [AContext.Target.Triplet, AContext.HostSdk.Manifest.FpcVersion, AContext.Target.Triplet]);
-              end;
-            end;
-          end;
-
-          if LinuxDepsOk then
-          begin
-            CrossCfg := JoinPath(AContext.CacheSlot.GenDir, 'fpc-cross-' + AContext.Target.Triplet + '.cfg');
-            EffectiveCfg := GenerateCrossFpcCfg(AContext.HostSdk, CrossUnits, AContext.Target,
-              CrossCfg, CrossToolchain);
-            UseCrossCompile := True;
-          end;
-        end
-        else if AWarningMsg = '' then
-          AWarningMsg := Format(
-            'Target Units ''%s'' for Free Pascal %s are not installed locally (run ''nik sdk install %s --target %s'' or ''nik build'').',
-            [AContext.Target.Triplet, AContext.HostSdk.Manifest.FpcVersion, AContext.HostSdk.Manifest.FpcVersion, AContext.Target.Triplet]);
-      end;
-
+      UseCrossCompile := AContext.IsCrossBuild and
+        TryFindInstalledCrossSetup(AContext.HostSdk, AContext.Target, Cross, CrossProblem);
+      if AContext.IsCrossBuild and (not UseCrossCompile) and (AWarningMsg = '') then
+        AWarningMsg := CrossProblem;
       if UseCrossCompile then
       begin
+        EffectiveCfg := GenerateCrossFpcCfg(AContext.HostSdk, Cross.TargetUnits, AContext.Target,
+          CrossFpcCfgPath(AContext.CacheSlot.GenDir, AContext.Target), Cross.Toolchain);
         AContext.CompileSpec := BuildCompileSpecFromManifest(Manifest, AContext.HostSdk,
           EffectiveCfg, PkgRes, cakCheckOnly, False, ExtraUnitPaths,
           AContext.Target, True);
-        if CrossToolchain.HasCrossTools then
-          AContext.CompileSpec.CrossToolsId := CrossTools.Manifest.Id;
-        AContext.CompileSpec.SysrootPath := EffSysrootPath;
+        if Cross.Toolchain.HasCrossTools then
+          AContext.CompileSpec.CrossToolsId := Cross.Toolchain.CrossTools.Manifest.Id;
+        AContext.CompileSpec.SysrootPath := Cross.EffectiveSysrootPath;
       end
       else
         AContext.CompileSpec := BuildCompileSpecFromManifest(Manifest, AContext.HostSdk,
-          EffectiveCfg, PkgRes, cakCheckOnly, False, ExtraUnitPaths);
+          ResolveSdkFpcCfgPath(AContext.HostSdk), PkgRes, cakCheckOnly, False, ExtraUnitPaths);
       AContext.CompileSpec.UnitOutputDir := AContext.CacheSlot.UnitsDir;
       AContext.ConfigFingerprint := ComputeLspCacheFingerprint(AContext.CompileSpec);
 

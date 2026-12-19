@@ -386,8 +386,8 @@ begin
     Probe.Res.Prepared.HostSdk.Manifest.HostTriplet := 'aarch64-win64';
     Probe.Res.Prepared.Target := TPlatform.Create(caX86_64, osWin64);
     Probe.Res.Prepared.IsCrossBuild := True;
-    Probe.Res.Prepared.HasTargetUnits := True;
-    Probe.Res.Prepared.TargetUnits.Manifest.Id := 'target-pack-1';
+    Probe.Res.Prepared.Cross.HasTargetUnits := True;
+    Probe.Res.Prepared.Cross.TargetUnits.Manifest.Id := 'target-pack-1';
     Probe.Res.Compile.Spec.OutputBinaryPath := 'app/demo.exe';
     Probe.Res.Compile.ParsedOutput.WarningCount := 2;
     SetLength(Probe.Warnings, 1);

@@ -421,8 +421,8 @@ begin
   try
     AssertTrue('marked as cross build', Prepared.IsCrossBuild);
     AssertEquals(TargetTrip, Prepared.Target.Triplet);
-    AssertTrue('has target units', Prepared.HasTargetUnits);
-    AssertEquals(PackManifest.Id, Prepared.TargetUnits.Manifest.Id);
+    AssertTrue('has target units', Prepared.Cross.HasTargetUnits);
+    AssertEquals(PackManifest.Id, Prepared.Cross.TargetUnits.Manifest.Id);
     AssertTrue('default cross output includes target triplet: ' + Prepared.Compile.Spec.OutputBinaryPath,
       Pos(JoinPath(JoinPath('.nik', 'bin'), TargetTrip), Prepared.Compile.Spec.OutputBinaryPath) > 0);
   finally
@@ -454,7 +454,8 @@ var
   Opts: TProjectTargetOptions;
   Prepared: TPreparedProjectTarget;
   AutoInstalled: Boolean;
-  CfgText: string;
+  CfgText, Problem: string;
+  Installed: TCrossSetup;
 begin
   HomeDir := JoinPath(FRoot, 'linux-cross-home');
   SetNikrunHomeOverride(HomeDir);
@@ -578,15 +579,28 @@ begin
   Prepared := PrepareProjectTarget(Opts, AutoInstalled);
   try
     AssertTrue('marked as cross', Prepared.IsCrossBuild);
-    AssertTrue('has cross tools', Prepared.HasCrossTools);
-    AssertTrue('has sysroot', Prepared.HasSysroot);
+    AssertTrue('has cross tools', Prepared.Cross.Toolchain.HasCrossTools);
+    AssertTrue('has sysroot', Prepared.Cross.Toolchain.HasSysroot);
     AssertEquals(ToolsManifest.Id, Prepared.Compile.Spec.CrossToolsId);
-    AssertEquals(JoinPath(SysrootDir, 'sysroot'), Prepared.EffectiveSysrootPath);
+    AssertEquals(JoinPath(SysrootDir, 'sysroot'), Prepared.Cross.EffectiveSysrootPath);
     CfgText := ReadFileTextUtf8(Prepared.Compile.Spec.FpcCfgPath);
     AssertTrue('fpc.cfg has -XPaarch64-linux-', Pos('-XPaarch64-linux-', CfgText) > 0);
   finally
     Prepared.CacheLock := nil;
   end;
+
+  // The language server finds the same components without installing anything
+  AssertTrue('installed setup found',
+    TryFindInstalledCrossSetup(Prepared.HostSdk, Prepared.Target, Installed, Problem));
+  AssertEquals('', Problem);
+  AssertEquals(PackManifest.Id, Installed.TargetUnits.Manifest.Id);
+  AssertEquals(ToolsManifest.Id, Installed.Toolchain.CrossTools.Manifest.Id);
+  AssertEquals(Prepared.Cross.EffectiveSysrootPath, Installed.EffectiveSysrootPath);
+  DeleteDirectoryRecursive(SysrootDir);
+  AssertFalse('no sysroot',
+    TryFindInstalledCrossSetup(Prepared.HostSdk, Prepared.Target, Installed, Problem));
+  AssertEquals('Sysroot ''aarch64-linux'' is not installed locally (run ''nik sdk install 3.3.1 --target ' +
+    'aarch64-linux'' or ''nik build'').', Problem);
 
   // Verify --sysroot override replaces managed sysroot
   OverrideSysrootDir := JoinPath(FRoot, 'manual-sysroot');
@@ -594,8 +608,8 @@ begin
   Opts.SysrootOverride := OverrideSysrootDir;
   Prepared := PrepareProjectTarget(Opts, AutoInstalled);
   try
-    AssertFalse('override disables managed sysroot lookup', Prepared.HasSysroot);
-    AssertEquals(OverrideSysrootDir, Prepared.EffectiveSysrootPath);
+    AssertFalse('override disables managed sysroot lookup', Prepared.Cross.Toolchain.HasSysroot);
+    AssertEquals(OverrideSysrootDir, Prepared.Cross.EffectiveSysrootPath);
     AssertEquals(OverrideSysrootDir, Prepared.Compile.Spec.SysrootPath);
   finally
     Prepared.CacheLock := nil;

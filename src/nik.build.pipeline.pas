@@ -364,12 +364,12 @@ begin
   begin
     Context.WriteLine(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
     Context.WriteLine(StyleMuted('    Compiler : ' + Prepared.HostSdk.Manifest.Id));
-    if Prepared.HasTargetUnits then
-      Context.WriteLine(StyleMuted('    Target   : ' + Prepared.TargetUnits.Manifest.Id));
-    if Prepared.HasCrossTools then
-      Context.WriteLine(StyleMuted('    Tools    : ' + Prepared.CrossTools.Manifest.Id));
-    if Prepared.EffectiveSysrootPath <> '' then
-      Context.WriteLine(StyleMuted('    Sysroot  : ' + Prepared.EffectiveSysrootPath));
+    if Prepared.Cross.HasTargetUnits then
+      Context.WriteLine(StyleMuted('    Target   : ' + Prepared.Cross.TargetUnits.Manifest.Id));
+    if Prepared.Cross.Toolchain.HasCrossTools then
+      Context.WriteLine(StyleMuted('    Tools    : ' + Prepared.Cross.Toolchain.CrossTools.Manifest.Id));
+    if Prepared.Cross.EffectiveSysrootPath <> '' then
+      Context.WriteLine(StyleMuted('    Sysroot  : ' + Prepared.Cross.EffectiveSysrootPath));
     Context.WriteLine(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
     WriteLn(StyleMuted('    Command  : ' + FormatCommandLine(
       Prepared.Compile.Spec.CompilerBinary, Prepared.Compile.CompilerArgs)));
@@ -477,22 +477,22 @@ begin
     Root.Add('project', ProjObj);
 
     ToolObj := ToolchainJson(Res, Res.Prepared.SdkAutoInstalled);
-    if Res.Prepared.HasTargetUnits then
-      ToolObj.Add('targetPackId', Res.Prepared.TargetUnits.Manifest.Id)
+    if Res.Prepared.Cross.HasTargetUnits then
+      ToolObj.Add('targetPackId', Res.Prepared.Cross.TargetUnits.Manifest.Id)
     else
       ToolObj.Add('targetPackId', TJSONNull.Create);
-    ToolObj.Add('targetPackInstalled', Res.Prepared.TargetUnitsAutoInstalled);
-    if Res.Prepared.HasCrossTools then
-      ToolObj.Add('crossToolsId', Res.Prepared.CrossTools.Manifest.Id)
+    ToolObj.Add('targetPackInstalled', Res.Prepared.Cross.TargetUnitsAutoInstalled);
+    if Res.Prepared.Cross.Toolchain.HasCrossTools then
+      ToolObj.Add('crossToolsId', Res.Prepared.Cross.Toolchain.CrossTools.Manifest.Id)
     else
       ToolObj.Add('crossToolsId', TJSONNull.Create);
-    ToolObj.Add('crossToolsInstalled', Res.Prepared.CrossToolsAutoInstalled);
-    if Res.Prepared.HasSysroot then
-      ToolObj.Add('sysrootId', Res.Prepared.Sysroot.Manifest.Id)
+    ToolObj.Add('crossToolsInstalled', Res.Prepared.Cross.CrossToolsAutoInstalled);
+    if Res.Prepared.Cross.Toolchain.HasSysroot then
+      ToolObj.Add('sysrootId', Res.Prepared.Cross.Toolchain.Sysroot.Manifest.Id)
     else
       ToolObj.Add('sysrootId', TJSONNull.Create);
-    ToolObj.Add('sysrootInstalled', Res.Prepared.SysrootAutoInstalled);
-    ToolObj.Add('sysrootPath', StringOrNull(Res.Prepared.EffectiveSysrootPath));
+    ToolObj.Add('sysrootInstalled', Res.Prepared.Cross.SysrootAutoInstalled);
+    ToolObj.Add('sysrootPath', StringOrNull(Res.Prepared.Cross.EffectiveSysrootPath));
     ToolObj.Add('installPath', Res.Prepared.HostSdk.InstallPath);
     ToolObj.Add('compilerBinary', Res.Compile.Spec.CompilerBinary);
     ToolObj.Add('fpcCfg', Res.Compile.Spec.FpcCfgPath);
