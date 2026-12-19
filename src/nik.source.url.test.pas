@@ -19,6 +19,7 @@ type
     procedure TestRepoWithAtRef;
     procedure TestFragmentAndQueryAreDropped;
     procedure TestRejectsHttpAndGarbage;
+    procedure TestHostWithPort;
     procedure TestSplitRefPrefersLongestKnownRef;
     procedure TestSplitRefAcceptsCommitId;
     procedure TestSplitRefRequiresPath;
@@ -117,6 +118,18 @@ begin
   AssertFalse(TryParseSourceUrl('https://github.com', P, Err));
   AssertFalse(TryParseSourceUrl('https://user:pw@github.com/o/r', P, Err));
   AssertFalse(TryParseSourceUrl('https://github.com/o/r@', P, Err));
+end;
+
+procedure TSourceUrlTests.TestHostWithPort;
+var
+  P: TSourceUrlParts;
+  Err: string;
+begin
+  AssertTrue(Err, TryParseSourceUrl('https://GitHub.com:443/o/r/blob/main/x.pas', P, Err));
+  AssertEquals('the default port is dropped', 'https://github.com/o/r', P.RepoUrl);
+  AssertEquals('main/x.pas', P.RefAndPath);
+  AssertTrue(Err, TryParseSourceUrl('https://git.example.com:8443/o/r', P, Err));
+  AssertEquals('https://git.example.com:8443/o/r', P.RepoUrl);
 end;
 
 procedure TSourceUrlTests.TestSplitRefPrefersLongestKnownRef;

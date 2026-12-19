@@ -36,7 +36,7 @@ function TrySplitRefAndPath(const ARefAndPath: string; const ARefNames: array of
 implementation
 
 uses
-  nik.git, nik.pkg.types;
+  nik.git, nik.pkg.types, nik.url;
 
 function SplitSegments(const APath: string): TStringArray;
 var
@@ -78,6 +78,7 @@ var
   P, AtPos, I, Marker: Integer;
   Segs: TStringArray;
   NormUrl: string;
+  Url: TUrlParts;
 begin
   Result := False;
   AParts := Default(TSourceUrlParts);
@@ -92,21 +93,20 @@ begin
   if P > 0 then
     S := Copy(S, 1, P - 1);
 
-  if not SameText(Copy(S, 1, 8), 'https://') then
+  if (not TryParseUrl(S, Url)) or (Url.Scheme <> 'https') then
   begin
     AErrMsg := Format('Source URL ''%s'' must start with https://.', [ARaw]);
     Exit;
   end;
-
-  S := Copy(S, 9, MaxInt);
-  P := Pos('/', S);
-  if P <= 1 then
+  if (Url.Host = '') or (Url.Path = '') then
   begin
     AErrMsg := Format('Source URL ''%s'' must include a host and a repository path.', [ARaw]);
     Exit;
   end;
-  Host := LowerCase(Copy(S, 1, P - 1));
-  PathPart := Copy(S, P + 1, MaxInt);
+  Host := Url.HostAndPort;
+  if Url.UserInfo <> '' then
+    Host := Url.UserInfo + '@' + Host; // NormalizeRemoteUrlBase rejects the credentials
+  PathPart := Copy(Url.Path, 2, MaxInt);
   while (PathPart <> '') and (PathPart[Length(PathPart)] = '/') do
     Delete(PathPart, Length(PathPart), 1);
 

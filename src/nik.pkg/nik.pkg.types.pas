@@ -90,7 +90,7 @@ function DeriveSuggestedPkgName(const ANormUrl, ACleanSubpath: string): string;
 implementation
 
 uses
-  nik.paths;
+  nik.paths, nik.url;
 
 function HasExplicitUrlScheme(const S: string): Boolean;
 var
@@ -178,8 +178,8 @@ end;
 function NormalizeRemoteUrlBase(const ARawUrl: string; AStripDotGit: Boolean;
   out ANormUrl: string; out AErrMsg: string): Boolean;
 var
-  S, Scheme, Rest, Authority, PathPart: string;
-  SchemeSep, SlashPos: Integer;
+  S, Authority, PathPart: string;
+  Parts: TUrlParts;
 begin
   Result := False;
   ANormUrl := '';
@@ -191,33 +191,30 @@ begin
     Exit;
   end;
 
-  SchemeSep := Pos('://', S);
-  if SchemeSep <= 1 then
+  if not TryParseUrl(S, Parts) then
   begin
     AErrMsg := Format('URL ''%s'' must start with https://, http://, or ssh://.', [S]);
     Exit;
   end;
-
-  Scheme := LowerCase(Copy(S, 1, SchemeSep - 1));
-  if (Scheme <> 'https') and (Scheme <> 'http') and (Scheme <> 'ssh') and (Scheme <> 'file') then
+  if (Parts.Scheme <> 'https') and (Parts.Scheme <> 'http') and (Parts.Scheme <> 'ssh') and
+     (Parts.Scheme <> 'file') then
   begin
     AErrMsg := Format('Unsupported URL scheme ''%s://'' in ''%s'' (expected https://, http://, or ssh://).',
-      [Scheme, S]);
+      [Parts.Scheme, S]);
     Exit;
   end;
 
-  Rest := Copy(S, SchemeSep + 3, MaxInt);
-  if Scheme = 'file' then
+  if Parts.Scheme = 'file' then
   begin
     // RFC 8089: file:///abs/path or file://localhost/abs/path; reject relative file://../foo
-    if (Rest = '') or ((Rest[1] <> '/') and (not StartsWithIgnoreCase(Rest, 'localhost/'))) then
+    if ((Parts.Host <> '') and (Parts.Host <> 'localhost')) or (Parts.Path = '') then
     begin
       AErrMsg := Format(
         'Relative file:// URLs (''%s'') are invalid. Use ''./'' or ''../'' directly for local paths.',
         [S]);
       Exit;
     end;
-    PathPart := NormalizeForwardSlashes(Rest);
+    PathPart := NormalizeForwardSlashes(Copy(S, Pos('://', S) + 3, MaxInt));
     while (Length(PathPart) > 1) and (PathPart[Length(PathPart)] = '/') do
       Delete(PathPart, Length(PathPart), 1);
     if AStripDotGit and EndsWithIgnoreCase(PathPart, '.git') and (Length(PathPart) > 4) then
@@ -226,29 +223,25 @@ begin
     Exit(True);
   end;
 
-  SlashPos := Pos('/', Rest);
-  if SlashPos <= 1 then
+  if (Parts.Host = '') or (Parts.Path = '') then
   begin
     AErrMsg := Format('URL ''%s'' must include a host and path (e.g. https://github.com/owner/repo).', [S]);
     Exit;
   end;
 
-  Authority := Copy(Rest, 1, SlashPos - 1);
-  if Pos('@', Authority) > 0 then
+  // A user name only for ssh://: credentials in nik.yaml would be committed with it
+  Authority := Parts.HostAndPort;
+  if Parts.UserInfo <> '' then
   begin
-    if (Scheme = 'ssh') and (Pos(':', Copy(Authority, 1, Pos('@', Authority) - 1)) = 0) then
-      Authority := Copy(Authority, 1, Pos('@', Authority)) +
-                   LowerCase(Copy(Authority, Pos('@', Authority) + 1, MaxInt))
-    else
+    if (Parts.Scheme <> 'ssh') or (Pos(':', Parts.UserInfo) > 0) then
     begin
       AErrMsg := Format('Embedding credentials in nik.yaml URL ''%s'' is disallowed for security.', [S]);
       Exit;
     end;
-  end
-  else
-    Authority := LowerCase(Authority);
+    Authority := Parts.UserInfo + '@' + Authority;
+  end;
 
-  PathPart := Copy(Rest, SlashPos, MaxInt);
+  PathPart := Parts.Path;
   while (Length(PathPart) > 1) and (PathPart[Length(PathPart)] = '/') do
     Delete(PathPart, Length(PathPart), 1);
 
@@ -261,40 +254,28 @@ begin
   if AStripDotGit and EndsWithIgnoreCase(PathPart, '.git') and (Length(PathPart) > 5) then
     Delete(PathPart, Length(PathPart) - 3, 4);
 
-  ANormUrl := Scheme + '://' + Authority + PathPart;
+  ANormUrl := Parts.Scheme + '://' + Authority + PathPart;
   Result := True;
 end;
 
 // The package identity of a repository does not depend on how it is reached: http://, https:// and
 // ssh://user@host[:port] spellings of one host and path share 'https://<host>/<path>', and the path is
-// compared without case, as forges do. file:// URLs are kept as they are.
+// compared without case, as forges do. A default port is no part of it. file:// URLs are kept as they are.
 function CanonicalGitRepoId(const ANormRepoUrl: string): string;
 var
-  SchemeSep, SlashPos, AtPos, ColonPos: Integer;
-  Scheme, Rest, Authority: string;
+  Parts: TUrlParts;
+  Authority: string;
 begin
   Result := ANormRepoUrl;
-  SchemeSep := Pos('://', ANormRepoUrl);
-  if SchemeSep <= 1 then
+  if (not TryParseUrl(ANormRepoUrl, Parts)) or (Parts.Host = '') or (Parts.Path = '') then
     Exit;
-  Scheme := LowerCase(Copy(ANormRepoUrl, 1, SchemeSep - 1));
-  if (Scheme <> 'https') and (Scheme <> 'http') and (Scheme <> 'ssh') then
+  if Parts.Scheme = 'ssh' then
+    Authority := Parts.Host // the ssh port says nothing about the https one
+  else if (Parts.Scheme = 'https') or (Parts.Scheme = 'http') then
+    Authority := Parts.HostAndPort
+  else
     Exit;
-  Rest := Copy(ANormRepoUrl, SchemeSep + 3, MaxInt);
-  SlashPos := Pos('/', Rest);
-  if SlashPos <= 1 then
-    Exit;
-  Authority := Copy(Rest, 1, SlashPos - 1);
-  AtPos := LastDelimiter('@', Authority);
-  if AtPos > 0 then
-    Delete(Authority, 1, AtPos);
-  if Scheme = 'ssh' then
-  begin
-    ColonPos := Pos(':', Authority);
-    if ColonPos > 0 then
-      Authority := Copy(Authority, 1, ColonPos - 1);
-  end;
-  Result := 'https://' + LowerCase(Authority) + LowerCase(Copy(Rest, SlashPos, MaxInt));
+  Result := 'https://' + Authority + LowerCase(Parts.Path);
 end;
 
 function BuildGitPkgId(const ANormRepoUrl, ACleanSubpath: string): string;

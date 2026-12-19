@@ -40,7 +40,7 @@ function TryBuildGitHostArchiveUrl(const NormRepoUrl, CommitOrPrefix: string;
 implementation
 
 uses
-  nik.git, nik.types, nik.fs;
+  nik.git, nik.types, nik.fs, nik.url;
 
 var
   GRegisteredHosts: array of TGitHostClass = nil;
@@ -62,32 +62,23 @@ end;
 function FindGitHostForUrl(const NormRepoUrl: string; out HostClass: TGitHostClass;
   out Scheme, Host, PathPart: string): Boolean;
 var
-  SchemeSep, SlashPos, I: Integer;
-  Rest: string;
+  Parts: TUrlParts;
+  I: Integer;
 begin
   Result := False;
   HostClass := nil;
   Scheme := '';
   Host := '';
   PathPart := '';
-
-  SchemeSep := Pos('://', NormRepoUrl);
-  if SchemeSep <= 0 then
+  if (not TryParseUrl(NormRepoUrl, Parts)) or ((Parts.Scheme <> 'https') and (Parts.Scheme <> 'http')) or
+     (Parts.Host = '') or (Parts.Path = '') then
     Exit;
-  Scheme := LowerCase(Copy(NormRepoUrl, 1, SchemeSep - 1));
-  if (Scheme <> 'https') and (Scheme <> 'http') then
-    Exit;
-
-  Rest := Copy(NormRepoUrl, SchemeSep + 3, MaxInt);
-  SlashPos := Pos('/', Rest);
-  if SlashPos <= 1 then
-    Exit;
-
-  Host := LowerCase(Copy(Rest, 1, SlashPos - 1));
-  PathPart := Copy(Rest, SlashPos, MaxInt);
+  Scheme := Parts.Scheme;
+  Host := Parts.HostAndPort;
+  PathPart := Parts.Path;
 
   for I := 0 to High(GRegisteredHosts) do
-    if GRegisteredHosts[I].MatchesHost(Host) then
+    if GRegisteredHosts[I].MatchesHost(Parts.Host) then
     begin
       HostClass := GRegisteredHosts[I];
       Exit(True);
