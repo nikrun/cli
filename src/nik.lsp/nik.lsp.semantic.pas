@@ -47,7 +47,7 @@ implementation
 uses
   nik.lsp.intervals, nik.fpc.catalog, nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, BasicCodeTools, LinkScanner,
-  nik.paths, nik.lsp.codetools, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
+  nik.paths, nik.lsp.analysis, nik.lsp.codetools, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
 type
   TSemSymbol = record
@@ -414,11 +414,11 @@ function BuildPascalSemanticTokens(SymbolIndex: TNikSymbolIndex; const Uri, File
   Doc: TLspDocument; const ExtraDefines, ExtraUndefines: array of string): TLspSemanticTokens;
 var
   ExpPath, Source, ModuleNameLower: string;
+  Analysis: TPascalDocumentAnalysis;
   Buf: TCodeBuffer;
-  WorkDoc, TempDoc: TLspDocument;
+  WorkDoc: TLspDocument;
   Tool: TCodeTool;
   Builder: TLspSemanticTokensBuilder;
-  InactiveRanges: TLspRangeArray;
   InactiveSpans, CodeBlockSpans: TByteIntervalArray;
   UnitSymbols: TSemSymbolMap;
   TypeList: TFPList;         // Owns TSemTypeInfo
@@ -429,43 +429,6 @@ var
   ResolvedUnits: array of TPasInterfaceUnit;
   ResolvedUnitHash: TFPHashList; // ModuleNameLower -> TPasInterfaceUnit
   NestedComments: Boolean;
-
-  function CaretToByteIndex(const Caret: TCodeXYPosition): Integer;
-  var
-    LineStr: string;
-    Utf16Col: Integer;
-  begin
-    if (Caret.Code <> Buf) or (Caret.Y < 1) or (Caret.Y - 1 >= WorkDoc.LineCount) then
-      Exit(0);
-    LineStr := WorkDoc.GetLineText(Caret.Y - 1);
-    Utf16Col := ByteIndexToUtf16Col(LineStr, Caret.X);
-    Result := WorkDoc.PositionToByteIndex(TLspPosition.Create(Caret.Y - 1, Utf16Col));
-  end;
-
-  function CleanNodeByteSpan(Node: TCodeTreeNode; out StartByte, EndByte: Integer): Boolean;
-  var
-    StartCaret, EndCaret: TCodeXYPosition;
-  begin
-    StartByte := 0;
-    EndByte := 0;
-    if (Node = nil) or (not Tool.CleanPosToCaret(Node.StartPos, StartCaret)) then
-      Exit(False);
-    if StartCaret.Code <> Buf then
-      Exit(False);
-    StartByte := CaretToByteIndex(StartCaret);
-    if StartByte < 1 then
-      Exit(False);
-
-    if (Node.EndPos > Node.StartPos) and Tool.CleanPosToCaret(Node.EndPos, EndCaret) and (EndCaret.Code = Buf) then
-    begin
-      EndByte := CaretToByteIndex(EndCaret);
-      if EndByte <= StartByte then
-        EndByte := Length(Source) + 1;
-    end
-    else
-      EndByte := Length(Source) + 1;
-    Result := True;
-  end;
 
   procedure EmitCleanIdent(CleanPos, TokenType: Integer; Modifiers: Cardinal);
   var
@@ -534,27 +497,6 @@ var
     SetLength(CodeBlockSpans, N + 1);
     CodeBlockSpans[N].StartByte := BeginByte;
     CodeBlockSpans[N].EndByte := StopByte;
-  end;
-
-  procedure ConvertInactiveRanges;
-  var
-    I, N, SB, EB: Integer;
-  begin
-    InactiveSpans := nil;
-    if not SymbolIndex.CollectInactiveRegions(Uri, FilePath, ExtraDefines, ExtraUndefines, InactiveRanges) then
-      Exit;
-    N := Length(InactiveRanges);
-    SetLength(InactiveSpans, N);
-    for I := 0 to N - 1 do
-    begin
-      SB := WorkDoc.PositionToByteIndex(InactiveRanges[I].StartPos);
-      EB := WorkDoc.PositionToByteIndex(InactiveRanges[I].EndPos);
-      if EB < SB then
-        EB := SB;
-      InactiveSpans[I].StartByte := SB;
-      InactiveSpans[I].EndByte := EB;
-    end;
-    SortIntervals(InactiveSpans);
   end;
 
   function ParameterIsReadOnly(ParamNode: TCodeTreeNode): Boolean;
@@ -956,7 +898,7 @@ var
 
     if GenParamsNode <> nil then
     begin
-      if CleanNodeByteSpan(TypeDefNode, SB, EB) then
+      if Analysis.CleanNodeByteSpan(TypeDefNode, SB, EB) then
       begin
         GenScope := TSemGenericScope.Create(SB, EB);
         GenericScopes.Add(GenScope);
@@ -1147,7 +1089,7 @@ var
         UnitSymbols.AddOrKeep(ProcNameLower, TokType, RefMods, RetTypeLower);
     end;
 
-    if not CleanNodeByteSpan(ProcNode, SB, EB) then
+    if not Analysis.CleanNodeByteSpan(ProcNode, SB, EB) then
       Exit;
     Scope := TSemRoutineScope.Create(SB, EB);
     if TailOwnerLower <> '' then
@@ -1215,7 +1157,7 @@ var
   begin
     if OnNode = nil then
       Exit;
-    if not CleanNodeByteSpan(OnNode, SB, EB) then
+    if not Analysis.CleanNodeByteSpan(OnNode, SB, EB) then
       Exit;
     OnScope := TSemRoutineScope.Create(SB, EB);
     RoutineScopes.Add(OnScope);
@@ -1380,7 +1322,7 @@ var
 
         ctnBeginBlock:
           begin
-            if CleanNodeByteSpan(Node, SB, EB) then
+            if Analysis.CleanNodeByteSpan(Node, SB, EB) then
               AddCodeBlockInterval(SB, EB);
             WalkNodeList(Node.FirstChild, EnclosingType, EnclosingRoutine, False);
           end;
@@ -2101,31 +2043,16 @@ var
   I: Integer;
 begin
   Result := Default(TLspSemanticTokens);
-  if SymbolIndex = nil then
+  Analysis := TPascalDocumentAnalysis.Open(SymbolIndex, Uri, FilePath, Doc, ExtraDefines, ExtraUndefines);
+  if Analysis = nil then
     Exit;
-
-  SymbolIndex.EnsureCodeToolsReady;
-  if Trim(FilePath) <> '' then
-    ExpPath := ExpandFileName(NormalizeNativeSeparators(FilePath))
-  else
-    ExpPath := ExpandFileName(NormalizeNativeSeparators(UriToFilePath(Uri)));
-
-  if ExpPath = '' then
-    Exit;
-
-  Buf := CodeToolBoss.FindFile(ExpPath);
-  if (Buf = nil) or Buf.IsDeleted then
-  begin
-    if FileExists(ExpPath) then
-      Buf := CodeToolBoss.LoadFile(ExpPath, False, False)
-    else
-      Buf := nil;
-  end;
-  if (Buf = nil) or (Buf.Source = '') then
-    Exit;
-
-  Source := Buf.Source;
-  TempDoc := nil;
+  ExpPath := Analysis.FilePath;
+  Buf := Analysis.Buffer;
+  Source := Analysis.Source;
+  WorkDoc := Analysis.Document;
+  Tool := Analysis.Tool;
+  InactiveSpans := Analysis.InactiveSpans;
+  NestedComments := Analysis.NestedComments;
   UnitSymbols := TSemSymbolMap.Create;
   TypeList := TFPList.Create;
   TypeHash := TFPHashList.Create;
@@ -2135,25 +2062,8 @@ begin
   ResolvedUnitHash := TFPHashList.Create;
   Builder := Default(TLspSemanticTokensBuilder);
   try
-    if (Doc <> nil) and (Doc.Text = Source) then
-      WorkDoc := Doc
-    else
-    begin
-      TempDoc := TLspDocument.Create(Uri, 'objectpascal', 0, Source);
-      WorkDoc := TempDoc;
-    end;
-
-    ConvertInactiveRanges;
-
-    Tool := nil;
-    CodeToolBoss.Explore(Buf, Tool, False, False);
-    if (Tool = nil) or (Tool.Tree = nil) or (Tool.Tree.Root = nil) then
+    if not Analysis.HasTree then
       Exit;
-
-    if Tool.Scanner <> nil then
-      NestedComments := Tool.Scanner.NestedComments
-    else
-      NestedComments := True;
 
     ModuleNameLower := LowerCase(ChangeFileExt(ExtractFileName(ExpPath), ''));
     WalkNodeList(Tool.Tree.Root, nil, nil, False);
@@ -2176,7 +2086,7 @@ begin
     FreeAndNil(ResolvedUnitHash);
     FreeAndNil(UnitSymbols);
     FreeAndNil(UsedUnits);
-    FreeAndNil(TempDoc);
+    Analysis.Free;
   end;
 end;
 

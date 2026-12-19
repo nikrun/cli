@@ -42,7 +42,7 @@ implementation
 uses
   nik.lsp.intervals, nik.fpc.catalog, nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, FindDeclarationTool, IdentCompletionTool, BasicCodeTools,
-  nik.paths, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
+  nik.paths, nik.lsp.analysis, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
 const
   INLAY_CALL_BUDGET_MS = 250;
@@ -1336,10 +1336,10 @@ function BuildPascalInlayHints(SymbolIndex: TNikSymbolIndex; const Uri, FilePath
   const ExtraDefines, ExtraUndefines: array of string): TLspInlayHintArray;
 var
   ExpPath, Source: string;
+  Analysis: TPascalDocumentAnalysis;
   Buf: TCodeBuffer;
-  WorkDoc, TempDoc: TLspDocument;
+  WorkDoc: TLspDocument;
   Tool: TCodeTool;
-  InactiveRanges: TLspRangeArray;
   InactiveSpans: TByteIntervalArray;
   BodySpans: TBodySpanArray;
   NestedComments: Boolean;
@@ -1360,64 +1360,6 @@ var
     end;
     Result[HintCount] := Hint;
     Inc(HintCount);
-  end;
-
-  function CaretToByteIndex(const Caret: TCodeXYPosition): Integer;
-  var
-    LineStr: string;
-    Utf16Col: Integer;
-  begin
-    if (Caret.Code <> Buf) or (Caret.Y < 1) or (Caret.Y - 1 >= WorkDoc.LineCount) then
-      Exit(0);
-    LineStr := WorkDoc.GetLineText(Caret.Y - 1);
-    Utf16Col := ByteIndexToUtf16Col(LineStr, Caret.X);
-    Result := WorkDoc.PositionToByteIndex(TLspPosition.Create(Caret.Y - 1, Utf16Col));
-  end;
-
-  function CleanNodeByteSpan(Node: TCodeTreeNode; out StartByte, EndByte: Integer): Boolean;
-  var
-    StartCaret, EndCaret: TCodeXYPosition;
-  begin
-    StartByte := 0;
-    EndByte := 0;
-    if (Node = nil) or (not Tool.CleanPosToCaret(Node.StartPos, StartCaret)) then
-      Exit(False);
-    if StartCaret.Code <> Buf then
-      Exit(False);
-    StartByte := CaretToByteIndex(StartCaret);
-    if StartByte < 1 then
-      Exit(False);
-
-    if (Node.EndPos > Node.StartPos) and Tool.CleanPosToCaret(Node.EndPos, EndCaret) and (EndCaret.Code = Buf) then
-    begin
-      EndByte := CaretToByteIndex(EndCaret);
-      if EndByte <= StartByte then
-        EndByte := Length(Source) + 1;
-    end
-    else
-      EndByte := Length(Source) + 1;
-    Result := True;
-  end;
-
-  procedure ConvertInactiveRanges;
-  var
-    I, N, SB, EB: Integer;
-  begin
-    InactiveSpans := nil;
-    if not SymbolIndex.CollectInactiveRegions(Uri, FilePath, ExtraDefines, ExtraUndefines, InactiveRanges) then
-      Exit;
-    N := Length(InactiveRanges);
-    SetLength(InactiveSpans, N);
-    for I := 0 to N - 1 do
-    begin
-      SB := WorkDoc.PositionToByteIndex(InactiveRanges[I].StartPos);
-      EB := WorkDoc.PositionToByteIndex(InactiveRanges[I].EndPos);
-      if EB < SB then
-        EB := SB;
-      InactiveSpans[I].StartByte := SB;
-      InactiveSpans[I].EndByte := EB;
-    end;
-    SortIntervals(InactiveSpans);
   end;
 
   function LineHasTrailingCommentAfter(Line0, ByteAfterTokenInDoc: Integer): Boolean;
@@ -1731,8 +1673,8 @@ var
         end;
 
         if (BeginNode <> nil) and
-           CleanNodeByteSpan(Node, ProcStartByte, ProcEndByte) and
-           CleanNodeByteSpan(BeginNode, BeginStartByte, BeginEndByte) then
+           Analysis.CleanNodeByteSpan(Node, ProcStartByte, ProcEndByte) and
+           Analysis.CleanNodeByteSpan(BeginNode, BeginStartByte, BeginEndByte) then
         begin
           StartPos := WorkDoc.ByteIndexToPosition(ProcStartByte);
           // Advance past optional trailing ';' on the closing `end` line
@@ -2260,8 +2202,8 @@ var
         end;
 
         if (StructNode <> nil) and
-           CleanNodeByteSpan(Node, TypeStartByte, TypeEndByte) and
-           CleanNodeByteSpan(StructNode, StructStartByte, StructEndByte) and
+           Analysis.CleanNodeByteSpan(Node, TypeStartByte, TypeEndByte) and
+           Analysis.CleanNodeByteSpan(StructNode, StructStartByte, StructEndByte) and
            (not ByteInIntervals(StructStartByte, InactiveSpans)) and
            SpanEndsWithEndKeyword(Source, StructEndByte) then
         begin
@@ -2331,7 +2273,7 @@ var
       StartPos, EndPos: TLspPosition;
       Hint: TLspInlayHint;
     begin
-      if not CleanNodeByteSpan(EnumNode, SB, EB) then
+      if not Analysis.CleanNodeByteSpan(EnumNode, SB, EB) then
         Exit;
       StartPos := WorkDoc.ByteIndexToPosition(SB);
       EndPos := WorkDoc.ByteIndexToPosition(EB);
@@ -2345,7 +2287,7 @@ var
       begin
         if Child.Desc = ctnEnumIdentifier then
         begin
-          if not CleanNodeByteSpan(Child, MemStart, MemEnd) then
+          if not Analysis.CleanNodeByteSpan(Child, MemStart, MemEnd) then
           begin
             Valid := False;
             Child := Child.NextBrother;
@@ -2359,7 +2301,7 @@ var
           end;
 
           // Scan raw source between MemEnd and next ',' or ')' (bounded by next brother or EnumNode end)
-          if (Child.NextBrother <> nil) and CleanNodeByteSpan(Child.NextBrother, ScanStop, P) then
+          if (Child.NextBrother <> nil) and Analysis.CleanNodeByteSpan(Child.NextBrother, ScanStop, P) then
           begin
             // ScanStop is start of next enum brother
           end
@@ -2422,7 +2364,7 @@ var
       RhsText, TypeName: string;
       Hint: TLspInlayHint;
     begin
-      if not CleanNodeByteSpan(ConstNode, SB, EB) then
+      if not Analysis.CleanNodeByteSpan(ConstNode, SB, EB) then
         Exit;
       if ByteInIntervals(SB, InactiveSpans) then
         Exit;
@@ -2523,7 +2465,7 @@ var
     begin
       if Node.Desc in [ctnBeginBlock, ctnInitialization, ctnFinalization] then
       begin
-        if CleanNodeByteSpan(Node, SB, EB) and (EB > SB) then
+        if Analysis.CleanNodeByteSpan(Node, SB, EB) and (EB > SB) then
         begin
           N := Length(BodySpans);
           SetLength(BodySpans, N + 1);
@@ -2972,53 +2914,21 @@ begin
   Result := nil;
   HintCount := 0;
   HintCap := 0;
-  if SymbolIndex = nil then
+  Analysis := TPascalDocumentAnalysis.Open(SymbolIndex, Uri, FilePath, Doc, ExtraDefines, ExtraUndefines);
+  if Analysis = nil then
     Exit;
-
-  SymbolIndex.EnsureCodeToolsReady;
-  if Trim(FilePath) <> '' then
-    ExpPath := ExpandFileName(NormalizeNativeSeparators(FilePath))
-  else
-    ExpPath := ExpandFileName(NormalizeNativeSeparators(UriToFilePath(Uri)));
-
-  if ExpPath = '' then
-    Exit;
-
-  Buf := CodeToolBoss.FindFile(ExpPath);
-  if (Buf = nil) or Buf.IsDeleted then
-  begin
-    if FileExists(ExpPath) then
-      Buf := CodeToolBoss.LoadFile(ExpPath, False, False)
-    else
-      Buf := nil;
-  end;
-  if (Buf = nil) or (Buf.Source = '') then
-    Exit;
-
-  Source := Buf.Source;
-  TempDoc := nil;
+  ExpPath := Analysis.FilePath;
+  Buf := Analysis.Buffer;
+  Source := Analysis.Source;
+  WorkDoc := Analysis.Document;
+  Tool := Analysis.Tool;
+  InactiveSpans := Analysis.InactiveSpans;
+  NestedComments := Analysis.NestedComments;
   try
-    if (Doc <> nil) and (Doc.Text = Source) then
-      WorkDoc := Doc
-    else
-    begin
-      TempDoc := TLspDocument.Create(Uri, 'objectpascal', 0, Source);
-      WorkDoc := TempDoc;
-    end;
-
-    ConvertInactiveRanges;
-
-    Tool := nil;
-    CodeToolBoss.Explore(Buf, Tool, False, False);
-    if (Tool <> nil) and (Tool.Scanner <> nil) then
-      NestedComments := Tool.Scanner.NestedComments
-    else
-      NestedComments := True;
-
     if Settings.BlockEndings then
       CollectEndIfHints;
 
-    if (Tool <> nil) and (Tool.Tree <> nil) and (Tool.Tree.Root <> nil) then
+    if Analysis.HasTree then
     begin
       if Settings.BlockEndings then
       begin
@@ -3047,7 +2957,7 @@ begin
     SetLength(Result, HintCount);
     SortHints(Result);
   finally
-    FreeAndNil(TempDoc);
+    Analysis.Free;
   end;
 end;
 {$pop}
