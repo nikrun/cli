@@ -117,6 +117,7 @@ type
     procedure StopProjectCheck;
 
     procedure ReloadWorkspaceConfiguration;
+    procedure ConfigureIndex(const RootDir: string);
     { Loads the workspace again because of the files in Paths and remembers their content. }
     procedure ReloadWorkspaceConfigurationFor(const Paths: TStringArray);
     { Whether the workspace was loaded with the file at FilePath as it is now. }
@@ -1363,6 +1364,27 @@ begin
   Result := (Index >= 0) and (FLoadedWorkspaceFiles.ValueFromIndex[Index] = WorkspaceFileStamp(FilePath));
 end;
 
+{ Configures the symbol index for the workspace. Without a compiler the workspace is not ready, and the index
+  takes nik.yaml alone: units are still read in the mode and with the defines of the project. }
+procedure TNikPascalLspServer.ConfigureIndex(const RootDir: string);
+var
+  Context: TNikWorkspaceContext;
+  Ready: Boolean;
+begin
+  Context := FWorkspace;
+  Ready := FWorkspaceReady;
+  if (not Ready) and FWorkspace.HasManifest then
+    try
+      Ready := ResolveLspWorkspaceWithoutCompiler(FWorkspace.ManifestPath, FWorkspace.ProfileName, False,
+        Context);
+    except
+      // nik.yaml shows the error; the index keeps the defaults
+      Context := FWorkspace;
+      Ready := False;
+    end;
+  FIndex.ConfigureWorkspace(Context, Ready, RootDir);
+end;
+
 procedure TNikPascalLspServer.ReloadWorkspaceConfiguration;
 var
   RootDir, WarnMsg, DroppedUri, DroppedFilePath, KeepUri: string;
@@ -1453,7 +1475,7 @@ begin
   // A closed nik.yaml keeps no diagnostics of its unsaved text; the workspace manifest keeps those from disk
   ClearClosedManifestDiagnostics(KeepUri);
 
-  FIndex.ConfigureWorkspace(FWorkspace, FWorkspaceReady, RootDir);
+  ConfigureIndex(RootDir);
 
   // Re-apply any unsaved open Pascal buffers on top of freshly scanned disk files
   for I := 0 to Documents.Count - 1 do

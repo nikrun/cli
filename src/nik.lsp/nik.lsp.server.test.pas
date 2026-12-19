@@ -65,6 +65,7 @@ type
     procedure TestClosedManifestLosesItsErrors;
     procedure TestManifestHoverAndSymbols;
     procedure TestSymbolsOfAPascalFileOnDisk;
+    procedure TestWithoutCompilerUnitsFollowTheManifest;
     procedure TestUntitledDocumentHasFeatures;
     procedure TestSaveChecksTheProject;
     procedure TestProjectCheckCanBeTurnedOff;
@@ -823,6 +824,41 @@ begin
   try
     AssertTrue(Symbols.JSONType = jtArray);
     AssertTrue('Greet from the file on disk: ' + Symbols.AsJSON, ContainsName(TJSONArray(Symbols), 'Greet'));
+  finally
+    Symbols.Free;
+  end;
+end;
+
+procedure TLspSessionTests.TestWithoutCompilerUnitsFollowTheManifest;
+var
+  BoxPath: string;
+  Symbols: TJSONData;
+begin
+  // No compiler is installed: mode and defines can only come from nik.yaml
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'), ManifestText +
+    '  build:'#10 + '    mode: delphi'#10 + '    defines: [FROM_YAML]'#10);
+  BoxPath := JoinPath(JoinPath(FProject, 'src'), 'box.pas');
+  // Delphi syntax for a generic: read in objfpc mode, the declarations after it get lost
+  WriteFileTextUtf8(BoxPath,
+    'unit box;'#10 + 'interface'#10 + 'type'#10 + '  TBox<T> = class'#10 + '    Value: T;'#10 + '  end;'#10 +
+    'function AfterBox: Integer;'#10 +
+    '{$IFDEF FROM_YAML}'#10 + 'function OnlyWithTheDefine: Integer;'#10 + '{$ENDIF}'#10 +
+    'implementation'#10 +
+    'function AfterBox: Integer; begin Result := 1; end;'#10 +
+    '{$IFDEF FROM_YAML}'#10 + 'function OnlyWithTheDefine: Integer; begin Result := 2; end;'#10 +
+    '{$ENDIF}'#10 +
+    'end.'#10);
+  RunSession([
+    '{"jsonrpc":"2.0","id":2,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":' +
+      JsonString(FileUrl(BoxPath)) + '}}}'
+  ]);
+  Symbols := ResultOf(FrameById(2));
+  try
+    AssertTrue(Symbols.JSONType = jtArray);
+    AssertTrue('read in the mode of nik.yaml: ' + Symbols.AsJSON,
+      ContainsName(TJSONArray(Symbols), 'AfterBox'));
+    AssertTrue('with the defines of nik.yaml: ' + Symbols.AsJSON,
+      ContainsName(TJSONArray(Symbols), 'OnlyWithTheDefine'));
   finally
     Symbols.Free;
   end;

@@ -125,6 +125,12 @@ function ResolveLspTestWorkspace(const ARootDir, AManifestOverride, AProfileName
 { True when AFilePath follows the test unit naming convention and is analyzed in the test context. }
 function IsLspTestDocument(const AFilePath: string): Boolean;
 
+{ What CodeTools needs of ManifestPath when no compiler is installed (ResolveLspWorkspace then fails): the
+  build settings, search paths, entry and test roots of the manifest alone, written into Context, which
+  keeps its other fields. Raises ENikError for an invalid manifest or an unknown profile. }
+function ResolveLspWorkspaceWithoutCompiler(const ManifestPath, ProfileName: string; ForTest: Boolean;
+  var Context: TNikWorkspaceContext): Boolean;
+
 function ValidateManifestTextForLsp(const AManifestPath, AText, AProfileName: string;
   out ADiagnostics: TLspDiagnosticArray): Boolean;
 
@@ -685,6 +691,34 @@ function ResolveLspTestWorkspace(const ARootDir, AManifestOverride, AProfileName
   out AContext: TNikWorkspaceContext; out AWarningMsg: string): Boolean;
 begin
   Result := ResolveLspWorkspaceCore(ARootDir, AManifestOverride, AProfileName, True, AContext, AWarningMsg);
+end;
+
+function ResolveLspWorkspaceWithoutCompiler(const ManifestPath, ProfileName: string; ForTest: Boolean;
+  var Context: TNikWorkspaceContext): Boolean;
+var
+  Parsed: TParsedManifest;
+  Resolved: TResolvedManifest;
+begin
+  Parsed := LoadManifestFile(ManifestPath);
+  Resolved := ResolveManifestConfig(Parsed, ProfileName, GetHostPlatform, ResolvesForTests(Parsed, ForTest),
+    False);
+
+  Context.HasManifest := True;
+  Context.HasManifestError := False;
+  Context.ManifestErrorLine := 0;
+  Context.ManifestErrorMessage := '';
+  Context.ManifestKind := Parsed.Kind;
+  Context.ProjectDir := Parsed.ProjectDir;
+  Context.ManifestPath := Parsed.ManifestPath;
+  Context.ProfileName := ProfileName;
+  Context.TestRoots := TestDiscoveryRoots(Parsed.ProjectDir, Resolved.Entry, Resolved.UnitPaths);
+
+  // Mode, mode switches and defines reach CodeTools through the options of LspCodeToolsFpcOptions
+  Context.CompileSpec.Build := Resolved.Build;
+  Context.CompileSpec.UnitPaths := Resolved.AbsUnitDirs;
+  Context.CompileSpec.IncludePaths := Resolved.AbsIncludeDirs;
+  Context.CompileSpec.EntryPath := Resolved.AbsEntryPath;
+  Result := True;
 end;
 
 function IsLspTestDocument(const AFilePath: string): Boolean;

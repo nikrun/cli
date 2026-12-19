@@ -166,38 +166,6 @@ uses
   nik.project, nik.sdk.resolve, nik.test.discovery, nik.lsp.check, nik.lsp.index, nik.docs.store,
   nik.protocol.rpc.uri, nik.json;
 
-function ResolveManifestSpecWithoutSdk(const ManifestPath, ProfileName: string;
-  ForTest: Boolean; var Context: TNikWorkspaceContext): Boolean;
-var
-  Parsed: TParsedManifest;
-  Resolved: TResolvedManifest;
-  HostPlat: TPlatform;
-begin
-  Parsed := LoadManifestFile(ManifestPath);
-  HostPlat := GetHostPlatform;
-  Resolved := ResolveManifestConfig(
-    Parsed, ProfileName, HostPlat,
-    ResolvesForTests(Parsed, ForTest),
-    False
-  );
-
-  Context.HasManifest := True;
-  Context.HasManifestError := False;
-  Context.ManifestErrorLine := 0;
-  Context.ManifestErrorMessage := '';
-  Context.ManifestKind := Parsed.Kind;
-  Context.ProjectDir := Parsed.ProjectDir;
-  Context.ManifestPath := Parsed.ManifestPath;
-  Context.ProfileName := ProfileName;
-
-  // Mode, mode switches and defines reach CodeTools through the options of LspCodeToolsFpcOptions
-  Context.CompileSpec.Build := Resolved.Build;
-  Context.CompileSpec.UnitPaths := Resolved.AbsUnitDirs;
-  Context.CompileSpec.IncludePaths := Resolved.AbsIncludeDirs;
-  Context.CompileSpec.EntryPath := Resolved.AbsEntryPath;
-  Result := True;
-end;
-
 procedure FindModuleAndSectionBounds(Tool: TCodeTool; Buf: TCodeBuffer; const FilePath: string;
   out ModuleKind: string;
   out HasInterface: Boolean; out IfaceStartLine, IfaceStartCol, IfaceEndLine: Integer;
@@ -458,7 +426,7 @@ begin
     { Fall back to manifest-only define/path resolution when no SDK is installed yet. Any invalid manifest
       or unknown profile will raise ENikError here cleanly. }
     if not Ready then
-      Ready := ResolveManifestSpecWithoutSdk(ResolvedManifest, EffProfile, ForTest, Context);
+      Ready := ResolveLspWorkspaceWithoutCompiler(ResolvedManifest, EffProfile, ForTest, Context);
   end;
 
   Result.WorkspaceReady := Ready;
@@ -901,7 +869,8 @@ begin
       );
 
     if not Env.WorkspaceReady then
-      Env.WorkspaceReady := ResolveManifestSpecWithoutSdk(ResolvedManifest, EffProfile, ForTest, Env.Context);
+      Env.WorkspaceReady := ResolveLspWorkspaceWithoutCompiler(ResolvedManifest, EffProfile, ForTest,
+        Env.Context);
 
     if Env.Context.HostSdk.InstallPath <> '' then
     begin
