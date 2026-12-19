@@ -166,10 +166,6 @@ type
       const Pos: TLspPosition; const NewName: string): TLspWorkspaceEdit; virtual;
     procedure DoDidChangeConfiguration(Settings: TJSONData); virtual;
 
-    // Extensibility hooks for custom requests & notifications
-    function DoCustomRequest(const AMethod: string; AParams: TJSONData;
-      out AHandled: Boolean): TJSONData; virtual;
-    procedure DoCustomNotification(const AMethod: string; AParams: TJSONData); virtual;
     procedure DoClientResponse(AMsg: TRpcMessage); virtual;
   public
     constructor Create(ATransport: TRpcTransport; AOwnsTransport: Boolean = True);
@@ -677,7 +673,6 @@ var
   ParamsObj: TJSONObject;
   RouteIdx: Integer;
   ReqParams: TLspRequestParams;
-  CustomHandled: Boolean;
 begin
   RpcMethod := Msg.Method;
   ParamsObj := Msg.ParamsAsObject;
@@ -705,12 +700,6 @@ begin
     Exit(FRequestRoutes[RouteIdx].Handler(ReqParams));
   end;
 
-  CustomHandled := False;
-  Result := DoCustomRequest(RpcMethod, Msg.Params, CustomHandled);
-  if CustomHandled then
-    Exit;
-
-  FreeAndNil(Result);
   raise ERpcProtocolError.Create(RPC_ERR_METHOD_NOT_FOUND,
     Format('Unsupported LSP request method: ''%s''', [RpcMethod]));
 end;
@@ -730,6 +719,16 @@ begin
   DoInitialized;
 end;
 
+{ The 'textDocument' object of the notification parameters and its uri; False without either. }
+function TryGetTextDocument(ParamsObj: TJSONObject; out DocObj: TJSONObject; out Uri: string): Boolean;
+begin
+  Uri := '';
+  DocObj := JsonGetObj(ParamsObj, 'textDocument');
+  if DocObj <> nil then
+    Uri := JsonGetStr(DocObj, 'uri');
+  Result := Uri <> '';
+end;
+
 procedure TLspServer.HandleDidOpenRoute(ParamsObj: TJSONObject; RawParams: TJSONData);
 var
   DocObj: TJSONObject;
@@ -737,11 +736,7 @@ var
   Ver: Integer;
   Doc: TLspDocument;
 begin
-  DocObj := JsonGetObj(ParamsObj, 'textDocument');
-  if DocObj = nil then
-    Exit;
-  Uri := JsonGetStr(DocObj, 'uri');
-  if Uri = '' then
+  if not TryGetTextDocument(ParamsObj, DocObj, Uri) then
     Exit;
   LangId := JsonGetStr(DocObj, 'languageId');
   Ver := JsonGetInt(DocObj, 'version', 0);
@@ -759,11 +754,7 @@ var
   Changes: TLspContentChangeArray;
   Doc: TLspDocument;
 begin
-  DocObj := JsonGetObj(ParamsObj, 'textDocument');
-  if DocObj = nil then
-    Exit;
-  Uri := JsonGetStr(DocObj, 'uri');
-  if Uri = '' then
+  if not TryGetTextDocument(ParamsObj, DocObj, Uri) then
     Exit;
   Ver := JsonGetInt(DocObj, 'version', -1);
   ChangesArr := JsonGetArr(ParamsObj, 'contentChanges');
@@ -781,11 +772,7 @@ var
   HasSavedText: Boolean;
   Doc: TLspDocument;
 begin
-  DocObj := JsonGetObj(ParamsObj, 'textDocument');
-  if DocObj = nil then
-    Exit;
-  Uri := JsonGetStr(DocObj, 'uri');
-  if Uri = '' then
+  if not TryGetTextDocument(ParamsObj, DocObj, Uri) then
     Exit;
   TextField := nil;
   if ParamsObj <> nil then
@@ -808,11 +795,7 @@ var
   DocObj: TJSONObject;
   Uri, LocalPath: string;
 begin
-  DocObj := JsonGetObj(ParamsObj, 'textDocument');
-  if DocObj = nil then
-    Exit;
-  Uri := JsonGetStr(DocObj, 'uri');
-  if Uri = '' then
+  if not TryGetTextDocument(ParamsObj, DocObj, Uri) then
     Exit;
   LocalPath := UriToFilePath(Uri);
   FDocuments.CloseDocument(Uri);
@@ -870,11 +853,6 @@ begin
     FNotificationRoutes[RouteIdx].Handler(ParamsObj, Msg.Params);
     Exit;
   end;
-
-  if FState = llsShutDown then
-    Exit;
-
-  DoCustomNotification(RpcMethod, Msg.Params);
 end;
 
 { Default Virtual Hooks }
@@ -983,17 +961,6 @@ begin
 end;
 
 procedure TLspServer.DoDidChangeConfiguration(Settings: TJSONData);
-begin
-end;
-
-function TLspServer.DoCustomRequest(const AMethod: string; AParams: TJSONData;
-  out AHandled: Boolean): TJSONData;
-begin
-  AHandled := False;
-  Result := nil;
-end;
-
-procedure TLspServer.DoCustomNotification(const AMethod: string; AParams: TJSONData);
 begin
 end;
 

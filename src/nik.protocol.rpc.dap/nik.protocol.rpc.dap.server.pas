@@ -15,6 +15,13 @@ type
     dlsTerminated
   );
 
+  { Answers one DAP command: the body of the response (nil: none), which the server frees. }
+  TDapCommandHandler = function(ArgsObj: TJSONObject): TJSONObject of object;
+
+  TDapCommandRoute = record
+    Command: string;
+    Handler: TDapCommandHandler;
+  end;
 
   { Base Debug Adapter Protocol server over Content-Length framed TRpcTransport.
     Drives the request/response/event loop and delegates debug operations to
@@ -27,6 +34,7 @@ type
     FAutoSendInitializedEvent: Boolean;
     FInitArgs: TDapInitializeArgs;
     FCapabilities: TDapCapabilities;
+    FCommandRoutes: array of TDapCommandRoute;
 
     function AllocSeq: Int64;
     { Writes a message to the client; the log, when there is one, records it. }
@@ -34,7 +42,30 @@ type
     procedure HandleRawPayload(const Payload: string);
     procedure DispatchRequest(Msg: TDapMessage);
     function HandleInitialize(ArgsObj: TJSONObject): TJSONObject;
+    function FindCommandRoute(const Command: string): Integer;
+    procedure RegisterBuiltInCommands;
+    function HandleLaunchCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleAttachCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleConfigurationDoneCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleSetBreakpointsCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleSetExceptionBreakpointsCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleThreadsCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleStackTraceCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleScopesCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleVariablesCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleEvaluateCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleContinueCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleNextCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleStepInCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleStepOutCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandlePauseCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleExceptionInfoCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleTerminateCommand(ArgsObj: TJSONObject): TJSONObject;
+    function HandleDisconnectCommand(ArgsObj: TJSONObject): TJSONObject;
   protected
+    { Answers Command with Handler from now on, also in place of a command of the server. }
+    procedure RegisterCommand(const Command: string; Handler: TDapCommandHandler);
+
     function IsLoopStopped: Boolean; override;
 
     // Lifecycle & event-loop hooks
@@ -64,8 +95,6 @@ type
     function DoExceptionInfo(ThreadId: Integer): TDapExceptionInfoResult; virtual;
 
     // Extensibility hooks
-    function DoCustomRequest(const CmdName: string; ArgsObj: TJSONObject;
-      out Handled: Boolean): TJSONObject; virtual;
     procedure DoClientResponse(Msg: TDapMessage); virtual;
     procedure DoClientEvent(Msg: TDapMessage); virtual;
   public
@@ -102,6 +131,157 @@ begin
   FNextSeq := 1;
   FStopLoop := False;
   FAutoSendInitializedEvent := True;
+  RegisterBuiltInCommands;
+end;
+
+procedure TDapServer.RegisterCommand(const Command: string; Handler: TDapCommandHandler);
+var
+  Idx: Integer;
+begin
+  Idx := FindCommandRoute(Command);
+  if Idx < 0 then
+  begin
+    Idx := Length(FCommandRoutes);
+    SetLength(FCommandRoutes, Idx + 1);
+  end;
+  FCommandRoutes[Idx].Command := Command;
+  FCommandRoutes[Idx].Handler := Handler;
+end;
+
+function TDapServer.FindCommandRoute(const Command: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FCommandRoutes) do
+    if FCommandRoutes[I].Command = Command then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure TDapServer.RegisterBuiltInCommands;
+begin
+  RegisterCommand('launch', @HandleLaunchCommand);
+  RegisterCommand('attach', @HandleAttachCommand);
+  RegisterCommand('configurationDone', @HandleConfigurationDoneCommand);
+  RegisterCommand('setBreakpoints', @HandleSetBreakpointsCommand);
+  RegisterCommand('setExceptionBreakpoints', @HandleSetExceptionBreakpointsCommand);
+  RegisterCommand('threads', @HandleThreadsCommand);
+  RegisterCommand('stackTrace', @HandleStackTraceCommand);
+  RegisterCommand('scopes', @HandleScopesCommand);
+  RegisterCommand('variables', @HandleVariablesCommand);
+  RegisterCommand('evaluate', @HandleEvaluateCommand);
+  RegisterCommand('continue', @HandleContinueCommand);
+  RegisterCommand('next', @HandleNextCommand);
+  RegisterCommand('stepIn', @HandleStepInCommand);
+  RegisterCommand('stepOut', @HandleStepOutCommand);
+  RegisterCommand('pause', @HandlePauseCommand);
+  RegisterCommand('exceptionInfo', @HandleExceptionInfoCommand);
+  RegisterCommand('terminate', @HandleTerminateCommand);
+  RegisterCommand('disconnect', @HandleDisconnectCommand);
+end;
+
+function TDapServer.HandleLaunchCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  DoLaunch(DecodeLaunchArgs(ArgsObj));
+  Result := nil;
+end;
+
+function TDapServer.HandleAttachCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  DoAttach(ArgsObj);
+  Result := nil;
+end;
+
+function TDapServer.HandleConfigurationDoneCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  FState := dlsConfigured;
+  DoConfigurationDone;
+  Result := nil;
+end;
+
+function TDapServer.HandleSetBreakpointsCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  Result := EncodeBreakpointsBody(DoSetBreakpoints(DecodeSetBreakpointsArgs(ArgsObj)));
+end;
+
+function TDapServer.HandleSetExceptionBreakpointsCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  DoSetExceptionBreakpoints(DecodeSetExceptionBreakpointsArgs(ArgsObj));
+  Result := nil;
+end;
+
+function TDapServer.HandleThreadsCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  Result := EncodeThreadsBody(DoThreads);
+end;
+
+function TDapServer.HandleStackTraceCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  Result := EncodeStackTraceBody(DoStackTrace(DecodeStackTraceArgs(ArgsObj)));
+end;
+
+function TDapServer.HandleScopesCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  Result := EncodeScopesBody(DoScopes(DecodeScopesFrameId(ArgsObj)));
+end;
+
+function TDapServer.HandleVariablesCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  Result := EncodeVariablesBody(DoVariables(DecodeVariablesArgs(ArgsObj)));
+end;
+
+function TDapServer.HandleEvaluateCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  Result := EncodeEvaluateBody(DoEvaluate(DecodeEvaluateArgs(ArgsObj)));
+end;
+
+function TDapServer.HandleContinueCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  Result := EncodeContinueBody(DoContinue(DecodeStepArgs(ArgsObj)));
+end;
+
+function TDapServer.HandleNextCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  DoNext(DecodeStepArgs(ArgsObj));
+  Result := nil;
+end;
+
+function TDapServer.HandleStepInCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  DoStepIn(DecodeStepArgs(ArgsObj));
+  Result := nil;
+end;
+
+function TDapServer.HandleStepOutCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  DoStepOut(DecodeStepArgs(ArgsObj));
+  Result := nil;
+end;
+
+function TDapServer.HandlePauseCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  DoPause(DecodeStepArgs(ArgsObj));
+  Result := nil;
+end;
+
+function TDapServer.HandleExceptionInfoCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  Result := EncodeExceptionInfoBody(DoExceptionInfo(DecodeStepArgs(ArgsObj).ThreadId));
+end;
+
+function TDapServer.HandleTerminateCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  DoTerminate;
+  FState := dlsTerminated;
+  Result := nil;
+end;
+
+function TDapServer.HandleDisconnectCommand(ArgsObj: TJSONObject): TJSONObject;
+begin
+  DoDisconnect(DecodeDisconnectArgs(ArgsObj));
+  FState := dlsTerminated;
+  FStopLoop := True;
+  Result := nil;
 end;
 
 function TDapServer.IsLoopStopped: Boolean;
@@ -218,13 +398,6 @@ begin
     'Unsupported DAP command: exceptionInfo');
 end;
 
-function TDapServer.DoCustomRequest(const CmdName: string; ArgsObj: TJSONObject;
-  out Handled: Boolean): TJSONObject;
-begin
-  Handled := False;
-  Result := nil;
-end;
-
 procedure TDapServer.DoClientResponse(Msg: TDapMessage);
 begin
 end;
@@ -315,8 +488,8 @@ procedure TDapServer.DispatchRequest(Msg: TDapMessage);
 var
   BodyObj, OwnedBody: TJSONObject;
   Cmd, Answer: string;
-  Handled, EmitInitialized, Succeeded: Boolean;
-  ErrorId: Integer;
+  EmitInitialized, Succeeded: Boolean;
+  ErrorId, RouteIdx: Integer;
 begin
   Cmd := Msg.Command;
   BodyObj := nil;
@@ -333,58 +506,12 @@ begin
       BodyObj := HandleInitialize(Msg.Arguments);
       EmitInitialized := FAutoSendInitializedEvent;
     end
-    else if Cmd = 'launch' then
-      DoLaunch(DecodeLaunchArgs(Msg.Arguments))
-    else if Cmd = 'attach' then
-      DoAttach(Msg.Arguments)
-    else if Cmd = 'configurationDone' then
-    begin
-      FState := dlsConfigured;
-      DoConfigurationDone;
-    end
-    else if Cmd = 'setBreakpoints' then
-      BodyObj := EncodeBreakpointsBody(DoSetBreakpoints(DecodeSetBreakpointsArgs(Msg.Arguments)))
-    else if Cmd = 'setExceptionBreakpoints' then
-      DoSetExceptionBreakpoints(DecodeSetExceptionBreakpointsArgs(Msg.Arguments))
-    else if Cmd = 'threads' then
-      BodyObj := EncodeThreadsBody(DoThreads)
-    else if Cmd = 'stackTrace' then
-      BodyObj := EncodeStackTraceBody(DoStackTrace(DecodeStackTraceArgs(Msg.Arguments)))
-    else if Cmd = 'scopes' then
-      BodyObj := EncodeScopesBody(DoScopes(DecodeScopesFrameId(Msg.Arguments)))
-    else if Cmd = 'variables' then
-      BodyObj := EncodeVariablesBody(DoVariables(DecodeVariablesArgs(Msg.Arguments)))
-    else if Cmd = 'evaluate' then
-      BodyObj := EncodeEvaluateBody(DoEvaluate(DecodeEvaluateArgs(Msg.Arguments)))
-    else if Cmd = 'continue' then
-      BodyObj := EncodeContinueBody(DoContinue(DecodeStepArgs(Msg.Arguments)))
-    else if Cmd = 'next' then
-      DoNext(DecodeStepArgs(Msg.Arguments))
-    else if Cmd = 'stepIn' then
-      DoStepIn(DecodeStepArgs(Msg.Arguments))
-    else if Cmd = 'stepOut' then
-      DoStepOut(DecodeStepArgs(Msg.Arguments))
-    else if Cmd = 'pause' then
-      DoPause(DecodeStepArgs(Msg.Arguments))
-    else if Cmd = 'exceptionInfo' then
-      BodyObj := EncodeExceptionInfoBody(DoExceptionInfo(DecodeStepArgs(Msg.Arguments).ThreadId))
-    else if Cmd = 'terminate' then
-    begin
-      DoTerminate;
-      FState := dlsTerminated;
-    end
-    else if Cmd = 'disconnect' then
-    begin
-      DoDisconnect(DecodeDisconnectArgs(Msg.Arguments));
-      FState := dlsTerminated;
-      FStopLoop := True;
-    end
     else
     begin
-      BodyObj := DoCustomRequest(Cmd, Msg.Arguments, Handled);
-      if not Handled then
-        raise EDapProtocolError.Create(DAP_ERR_UNSUPPORTED_COMMAND,
-          'Unsupported DAP command: ' + Cmd);
+      RouteIdx := FindCommandRoute(Cmd);
+      if RouteIdx < 0 then
+        raise EDapProtocolError.Create(DAP_ERR_UNSUPPORTED_COMMAND, 'Unsupported DAP command: ' + Cmd);
+      BodyObj := FCommandRoutes[RouteIdx].Handler(Msg.Arguments);
     end;
 
     // From here on the body belongs to BuildDapResponseJson, which frees it with the answer

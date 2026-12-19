@@ -23,6 +23,7 @@ type
     procedure TestLogRecordsTheTraffic;
     procedure TestExceptionInfoDispatch;
     procedure TestFailedWriteFreesTheBodyOnce;
+    procedure TestRegisteredCommandsAnswer;
   end;
 
 implementation
@@ -830,9 +831,10 @@ type
   { Answers the custom request 'probe' with a TTrackedBody and lets the output fail before the answer is
     written. }
   TWriteFailureDapServer = class(TMockDapServer)
-  protected
-    function DoCustomRequest(const CmdName: string; ArgsObj: TJSONObject;
-      out Handled: Boolean): TJSONObject; override;
+  private
+    function HandleProbe(ArgsObj: TJSONObject): TJSONObject;
+  public
+    procedure AfterConstruction; override;
   public
     Output: TFailingWriteStream;
     Body: TTrackedBody;
@@ -861,13 +863,16 @@ begin
   inherited FreeInstance;
 end;
 
-function TWriteFailureDapServer.DoCustomRequest(const CmdName: string; ArgsObj: TJSONObject;
-  out Handled: Boolean): TJSONObject;
+procedure TWriteFailureDapServer.AfterConstruction;
 begin
-  Handled := CmdName = 'probe';
-  Result := nil;
-  if not Handled then
-    Exit;
+  inherited AfterConstruction;
+  RegisterCommand('probe', @HandleProbe);
+end;
+
+{$push}{$warn 5024 off}
+function TWriteFailureDapServer.HandleProbe(ArgsObj: TJSONObject): TJSONObject;
+{$pop}
+begin
   Body := TTrackedBody.Create;
   Output.Failing := True;
   Result := Body;
@@ -910,6 +915,87 @@ begin
   finally
     if Body <> nil then
       Body.ReleaseMemory;
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
+type
+  { Adds the command 'probe' and answers 'threads' itself. }
+  TCommandDapServer = class(TMockDapServer)
+  private
+    function HandleProbe(ArgsObj: TJSONObject): TJSONObject;
+    function HandleThreads(ArgsObj: TJSONObject): TJSONObject;
+  public
+    procedure AfterConstruction; override;
+  end;
+
+procedure TCommandDapServer.AfterConstruction;
+begin
+  inherited AfterConstruction;
+  RegisterCommand('probe', @HandleProbe);
+  RegisterCommand('threads', @HandleThreads);
+end;
+
+function TCommandDapServer.HandleProbe(ArgsObj: TJSONObject): TJSONObject;
+begin
+  Result := TJSONObject.Create(['echo', ArgsObj.Strings['text']]);
+end;
+
+{$push}{$warn 5024 off}
+function TCommandDapServer.HandleThreads(ArgsObj: TJSONObject): TJSONObject;
+{$pop}
+begin
+  Result := TJSONObject.Create(['replaced', True]);
+end;
+
+procedure TDapServerLifecycleTests.TestRegisteredCommandsAnswer;
+var
+  InStream, OutStream: TMemoryStream;
+  Server: TCommandDapServer;
+  OutMsgs: TFPList;
+  Msg: TDapMessage;
+begin
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  OutMsgs := nil;
+  try
+    WriteReqFrame(InStream, 1, 'initialize');
+    WriteReqFrame(InStream, 2, 'probe', TJSONObject.Create(['text', 'hi']));
+    WriteReqFrame(InStream, 3, 'threads');
+    WriteReqFrame(InStream, 4, 'nosuch');
+    WriteReqFrame(InStream, 5, 'disconnect');
+    InStream.Position := 0;
+    Server := TCommandDapServer.Create(TRpcStreamTransport.Create(InStream, OutStream, False), True);
+    try
+      Server.Run;
+    finally
+      Server.Free;
+    end;
+    OutStream.Position := 0;
+    OutMsgs := ReadAllDapMessages(OutStream);
+
+    Msg := FindResponse(OutMsgs, 2);
+    AssertNotNull('a command of its own is answered', Msg);
+    AssertTrue(Msg.Success);
+    AssertEquals('hi', Msg.BodyAsObject.Strings['echo']);
+
+    Msg := FindResponse(OutMsgs, 3);
+    AssertNotNull(Msg);
+    AssertTrue('a command of the server can be replaced', Msg.BodyAsObject.Booleans['replaced']);
+
+    Msg := FindResponse(OutMsgs, 4);
+    AssertNotNull(Msg);
+    AssertFalse(Msg.Success);
+    AssertEquals('an unknown command', DAP_ERR_UNSUPPORTED_COMMAND,
+      TJSONObject(Msg.Body).Objects['error'].Integers['id']);
+
+    Msg := FindResponse(OutMsgs, 5);
+    AssertNotNull('disconnect still ends the session', Msg);
+    AssertTrue(Msg.Success);
+  finally
+    if OutMsgs <> nil then
+      FreeDapMessageList(OutMsgs);
     OutStream.Free;
     InStream.Free;
   end;
