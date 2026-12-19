@@ -211,7 +211,7 @@ uses
   CTUnitGraph, KeywordFuncLists,
   nik.types, nik.platform, nik.paths, nik.fs, nik.cache, nik.sdk.component.compiler, nik.sdk.resolve, nik.fpc.catalog,
   nik.docs.model, nik.docs.render,
-  nik.lsp.directives, nik.lsp.codetools, nik.lsp.pasdoc, nik.lsp.inactive;
+  nik.lsp.directives, nik.lsp.codetools, nik.lsp.pasdoc, nik.lsp.inactive, nik.lsp.positions;
 
 const
   NIK_WORKSPACE_TEMPLATE_NAME = 'NikrunWorkspace';
@@ -695,7 +695,6 @@ function CleanPosSpanToLspRange(ATool: TCodeTool; ABuf: TCodeBuffer;
   AStartCleanPos, AEndCleanPos: Integer; out ARange: TLspRange): Boolean;
 var
   StartCaret, EndCaret: TCodeXYPosition;
-  StartLineStr, EndLineStr: string;
   EndPosAdj: Integer;
 begin
   ARange := TLspRange.SingleLine(0, 0, 0);
@@ -721,21 +720,8 @@ begin
       EndCaret := StartCaret;
   end;
 
-  if (StartCaret.Y >= 1) and (StartCaret.Y - 1 < ABuf.LineCount) then
-    StartLineStr := ABuf.GetLine(StartCaret.Y - 1, False)
-  else
-    StartLineStr := '';
-
-  if (EndCaret.Y >= 1) and (EndCaret.Y - 1 < ABuf.LineCount) then
-    EndLineStr := ABuf.GetLine(EndCaret.Y - 1, False)
-  else
-    EndLineStr := '';
-
-  ARange := TLspRange.Create(
-    TLspPosition.Create(StartCaret.Y - 1, ByteIndexToUtf16Col(StartLineStr, StartCaret.X)),
-    TLspPosition.Create(EndCaret.Y - 1, ByteIndexToUtf16Col(EndLineStr, EndCaret.X))
-  );
-  Result := True;
+  Result := CodeXYToLspPosition(ABuf, StartCaret.X, StartCaret.Y, ARange.StartPos) and
+    CodeXYToLspPosition(ABuf, EndCaret.X, EndCaret.Y, ARange.EndPos);
 end;
 
 procedure SplitParameterStrings(const AParamsText: string; out AParams: TRpcStringArray);
@@ -3927,10 +3913,8 @@ function TNikSymbolIndex.ResolveHover(const AUri, AFilePath: string;
   ADoc: TLspDocument; const APos: TLspPosition): TLspHover;
 var
   SmartHint, SigLine, DocComment, FpDocMd, ModUnitName, Md, Ident: string;
-  StartLineStr, EndLineStr: string;
   Buf, DeclBuf: TCodeBuffer;
   X, Y, DeclX, DeclY, DeclTop, TargetByte, StartByte, EndByteExcl: Integer;
-  StartY, StartX, EndY, EndX, StartCol, EndCol: Integer;
   WordRange: TLspRange;
   HasWordRange, NestedComments, InUsesSection, FpDocIsCallable: Boolean;
   DeclTool: TCodeTool;
@@ -3960,20 +3944,7 @@ begin
        TryResolvePascalDirectiveHoverAtByte(Buf.Source, TargetByte, NestedComments,
          StartByte, EndByteExcl, Md) then
     begin
-      Buf.AbsoluteToLineCol(StartByte, StartY, StartX);
-      Buf.AbsoluteToLineCol(EndByteExcl, EndY, EndX);
-      if (StartY >= 1) and (EndY >= 1) and (StartY - 1 < Buf.LineCount) and (EndY - 1 < Buf.LineCount) then
-      begin
-        StartLineStr := Buf.GetLine(StartY - 1, False);
-        EndLineStr := Buf.GetLine(EndY - 1, False);
-        StartCol := ByteIndexToUtf16Col(StartLineStr, StartX);
-        EndCol := ByteIndexToUtf16Col(EndLineStr, EndX);
-        Result.HasRange := True;
-        Result.Range := TLspRange.Create(
-          TLspPosition.Create(StartY - 1, StartCol),
-          TLspPosition.Create(EndY - 1, EndCol)
-        );
-      end;
+      Result.HasRange := BufferSpanToLspRange(Buf, StartByte, EndByteExcl, Result.Range);
       Result.HasValue := True;
       Result.Markdown := Md;
       Exit;

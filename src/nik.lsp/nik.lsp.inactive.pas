@@ -20,7 +20,7 @@ implementation
 
 uses
   SysUtils, BasicCodeTools, ExprEval, SourceLog,
-  nik.protocol.rpc.utf16;
+  nik.lsp.positions;
 
 type
   { Wraps CodeTools' scanner init-values callback to overlay test-specific defines/undefines
@@ -123,10 +123,8 @@ end;
 function TrimInactiveSpanToLspRange(Buf: TCodeBuffer; StartAfterDir, ClosingDirSrcPos: Integer;
   out OutRange: TLspRange): Boolean;
 var
-  Source, StartLineStr, EndLineStr: string;
+  Source: string;
   SrcLen, S, E, Scan: Integer;
-  StartY, StartX, EndY, EndX: Integer;
-  StartCol, EndCol: Integer;
 begin
   OutRange := Default(TLspRange);
   if Buf = nil then
@@ -171,21 +169,7 @@ begin
   if (S < 1) or (E > SrcLen + 1) or (S >= E) then
     Exit(False);
 
-  Buf.AbsoluteToLineCol(S, StartY, StartX);
-  Buf.AbsoluteToLineCol(E, EndY, EndX);
-  if (StartY < 1) or (EndY < 1) or (StartY - 1 >= Buf.LineCount) or (EndY - 1 >= Buf.LineCount) then
-    Exit(False);
-
-  StartLineStr := Buf.GetLine(StartY - 1, False);
-  EndLineStr := Buf.GetLine(EndY - 1, False);
-  StartCol := ByteIndexToUtf16Col(StartLineStr, StartX);
-  EndCol := ByteIndexToUtf16Col(EndLineStr, EndX);
-
-  OutRange := TLspRange.Create(
-    TLspPosition.Create(StartY - 1, StartCol),
-    TLspPosition.Create(EndY - 1, EndCol)
-  );
-  Result := True;
+  Result := BufferSpanToLspRange(Buf, S, E, OutRange);
 end;
 
 function ExtractInactiveRegionsFromScanner(Buf: TCodeBuffer; Scanner: TLinkScanner): TLspRangeArray;
