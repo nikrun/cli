@@ -24,7 +24,8 @@ end;
 
 class function TGiteaHost.MatchesHost(const Host: string): Boolean;
 begin
-  Result := (Host = 'codeberg.org') or (Pos('gitea.', Host) > 0) or (Pos('forgejo.', Host) > 0);
+  Result := (Host = 'codeberg.org') or HostStartsWithLabel(Host, 'gitea') or
+    HostStartsWithLabel(Host, 'forgejo');
 end;
 
 class function TGiteaHost.BuildArchiveUrl(const Scheme, Host, PathPart, CommitOrPrefix: string): string;

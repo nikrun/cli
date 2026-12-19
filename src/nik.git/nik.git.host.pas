@@ -32,6 +32,9 @@ type
   TGitHostClass = class of TGitHost;
 
 procedure RegisterGitHost(HostClass: TGitHostClass);
+{ Whether the first label of Host is Wanted: 'gitlab.acme.internal' starts with 'gitlab',
+  'mygitlab.example' and 'docs.gitlab.example' do not. }
+function HostStartsWithLabel(const Host, Wanted: string): Boolean;
 function FindGitHostForUrl(const NormRepoUrl: string; out HostClass: TGitHostClass;
   out Scheme, Host, PathPart: string): Boolean;
 function TryBuildGitHostArchiveUrl(const NormRepoUrl, CommitOrPrefix: string;
@@ -57,6 +60,11 @@ begin
   N := Length(GRegisteredHosts);
   SetLength(GRegisteredHosts, N + 1);
   GRegisteredHosts[N] := HostClass;
+end;
+
+function HostStartsWithLabel(const Host, Wanted: string): Boolean;
+begin
+  Result := SameText(Copy(Host, 1, Length(Wanted) + 1), Wanted + '.');
 end;
 
 function FindGitHostForUrl(const NormRepoUrl: string; out HostClass: TGitHostClass;

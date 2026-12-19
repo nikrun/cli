@@ -15,6 +15,7 @@ type
   published
     procedure TestKnownHostsMatchAndBuildArchiveUrls;
     procedure TestUnknownAndNonHttpUrlsDoNotMatch;
+    procedure TestSelfHostedForgesMatchByTheFirstLabel;
     procedure TestCommitArchiveIsUnpackedOnce;
   end;
 
@@ -91,6 +92,33 @@ begin
 
   AssertFalse(TryBuildGitHostArchiveUrl('file:///repos/lib', 'abcdef1', ArchiveUrl, HostClass));
   AssertEquals('', ArchiveUrl);
+end;
+
+procedure TGitHostTests.TestSelfHostedForgesMatchByTheFirstLabel;
+var
+  ArchiveUrl, Scheme, Host, PathPart: string;
+  HostClass: TGitHostClass;
+
+  function Matches(const Url: string): Boolean;
+  begin
+    Result := FindGitHostForUrl(Url, HostClass, Scheme, Host, PathPart);
+  end;
+
+begin
+  AssertTrue('gitea.com', Matches('https://gitea.com/acme/lib'));
+  AssertTrue(HostClass.Name, HostClass.Name = 'gitea');
+  AssertTrue('gitlab.acme.internal', Matches('https://GitLab.acme.internal/acme/lib'));
+  AssertTrue(HostClass.Name, HostClass.Name = 'gitlab');
+
+  AssertFalse('mygitlab.example', Matches('https://mygitlab.example/acme/lib'));
+  AssertFalse('docs.gitlab.example', Matches('https://docs.gitlab.example/acme/lib'));
+  AssertFalse('notgitea.example.org', Matches('https://notgitea.example.org/acme/lib'));
+  AssertFalse('old-forgejo.example.org', Matches('https://old-forgejo.example.org/acme/lib'));
+
+  AssertTrue(TryBuildGitHostArchiveUrl('https://forgejo.acme.org:3000/acme/lib', 'abcdef1', ArchiveUrl,
+    HostClass));
+  AssertEquals('the port stays in the archive URL',
+    'https://forgejo.acme.org:3000/acme/lib/archive/abcdef1.zip', ArchiveUrl);
 end;
 
 procedure TGitHostTests.TestCommitArchiveIsUnpackedOnce;

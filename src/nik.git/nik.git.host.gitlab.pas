@@ -24,7 +24,7 @@ end;
 
 class function TGitLabHost.MatchesHost(const Host: string): Boolean;
 begin
-  Result := (Host = 'gitlab.com') or (Pos('gitlab.', Host) > 0);
+  Result := HostStartsWithLabel(Host, 'gitlab');
 end;
 
 class function TGitLabHost.BuildArchiveUrl(const Scheme, Host, PathPart, CommitOrPrefix: string): string;
