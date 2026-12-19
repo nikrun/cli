@@ -15,6 +15,7 @@ type
     procedure TestPackageExcludesBinaryOnlyKeys;
     procedure TestTargetOverlaysDisallowToolchainTarget;
     procedure TestMutualExclusionRulesAndMarkdownDescriptions;
+    procedure TestSchemaTypesFollowTheDocumentedTypes;
   end;
 
 implementation
@@ -171,6 +172,87 @@ begin
       Pos('Default:', BuildProps.Objects['mode'].Strings['markdownDescription']) > 0);
     AssertTrue('FPC flag present on build.mode',
       Pos('-M<mode>', BuildProps.Objects['mode'].Strings['markdownDescription']) > 0);
+  finally
+    Root.Free;
+  end;
+end;
+
+// Whether the schema Prop (after a $ref) accepts JSON values of type JsonType.
+function SchemaAccepts(Defs, Prop: TJSONObject; const JsonType: string): Boolean;
+var
+  TypeData: TJSONData;
+  Ref: string;
+  I: Integer;
+begin
+  if Prop.IndexOfName('$ref') >= 0 then
+  begin
+    Ref := Prop.Strings['$ref'];
+    Delete(Ref, 1, Length('#/definitions/'));
+    Exit(SchemaAccepts(Defs, Defs.Objects[Ref], JsonType));
+  end;
+  TypeData := Prop.Find('type');
+  if TypeData = nil then
+    Exit(False);
+  if TypeData.JSONType = jtString then
+    Exit(TypeData.AsString = JsonType);
+  for I := 0 to TJSONArray(TypeData).Count - 1 do
+    if TJSONArray(TypeData).Strings[I] = JsonType then
+      Exit(True);
+  Result := False;
+end;
+
+{ Each key whose documented type (the one hover, completion and 'nik help' show) is a plain JSON type gets
+  that type in the schema too. }
+procedure CheckScope(Defs: TJSONObject; const DefName: string; Scope: TManifestScope; var Problems: string);
+var
+  Specs: TManifestKeySpecArray;
+  Props, Prop: TJSONObject;
+  I: Integer;
+  TypeLabel, Expected: string;
+begin
+  Props := Defs.Objects[DefName].Objects['properties'];
+  Specs := ManifestScopeKeySpecs(Scope);
+  for I := 0 to High(Specs) do
+  begin
+    TypeLabel := Specs[I].TypeLabel;
+    if (TypeLabel = 'string[]') or (TypeLabel = 'integer[]') then
+      Expected := 'array'
+    else if (TypeLabel = 'boolean') or (TypeLabel = 'integer') or (TypeLabel = 'mapping') then
+      Expected := TypeLabel
+    else if (TypeLabel = 'string') or (Pos('string (', TypeLabel) = 1) or (TypeLabel = 'enum') then
+      Expected := 'string'
+    else
+      Continue;
+    if Expected = 'mapping' then
+      Expected := 'object';
+    Prop := Props.Objects[Specs[I].Name];
+    if not SchemaAccepts(Defs, Prop, Expected) then
+      Problems := Problems + Format('%s.%s (%s) is no %s in the schema; ', [DefName, Specs[I].Name, TypeLabel,
+        Expected]);
+    if (TypeLabel = 'enum') and (Prop.IndexOfName('enum') < 0) then
+      Problems := Problems + Format('%s.%s lists no values; ', [DefName, Specs[I].Name]);
+  end;
+end;
+
+procedure TManifestJsonSchemaTests.TestSchemaTypesFollowTheDocumentedTypes;
+var
+  Root, Defs: TJSONObject;
+  Problems: string;
+begin
+  Root := BuildManifestJsonSchema;
+  try
+    Defs := Root.Objects['definitions'];
+    Problems := '';
+    CheckScope(Defs, 'binaryArtifact', msArtifact, Problems);
+    CheckScope(Defs, 'testOverlay', msTest, Problems);
+    CheckScope(Defs, 'toolchain', msToolchain, Problems);
+    CheckScope(Defs, 'buildBase', msBuild, Problems);
+    CheckScope(Defs, 'buildOverlay', msBuild, Problems);
+    CheckScope(Defs, 'warningsBase', msWarnings, Problems);
+    CheckScope(Defs, 'windowsBase', msWindows, Problems);
+    CheckScope(Defs, 'windowsInfoBase', msWindowsInfo, Problems);
+    CheckScope(Defs, 'windowsManifestBase', msWindowsManifest, Problems);
+    AssertEquals('', Problems);
   finally
     Root.Free;
   end;

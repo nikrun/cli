@@ -39,10 +39,17 @@ type
     mvkScalarOrMapping
   );
 
+  { The type of a value as the JSON schema checks it; mvtOther for one of its own (a mapping, a choice of
+    types, a version). }
+  TManifestValueType = (mvtOther, mvtBoolean, mvtInteger, mvtString, mvtEnum, mvtStringList, mvtEnumList,
+    mvtIntegerList);
+
   TManifestKeySpec = record
     Name: string;
     ValueKind: TManifestValueKind;
+    { The type as hover, completion and 'nik help' show it; ValueType follows from it. }
     TypeLabel: string;
+    ValueType: TManifestValueType;
     DefaultLabel: string;
     FpcFlagLabel: string;
     Summary: string;
@@ -59,6 +66,9 @@ type
 
 function ManifestScopeKeys(Scope: TManifestScope): TStringArray;
 function ManifestValueKindName(Kind: TManifestValueKind): string;
+{ 'boolean', 'integer', 'string' (also 'string (<what>)'), 'enum', 'string[]', 'enum[]' and 'integer[]';
+  mvtOther for any other label. }
+function ManifestValueTypeOfLabel(const TypeLabel: string): TManifestValueType;
 function ManifestScopeKeySpecs(Scope: TManifestScope): TManifestKeySpecArray;
 function ManifestBuiltInProfileSpecs: TManifestKeySpecArray;
 function IsAdditiveManifestListField(const FieldPath: string): Boolean;
@@ -171,12 +181,33 @@ begin
 end;
 {$pop}
 
+function ManifestValueTypeOfLabel(const TypeLabel: string): TManifestValueType;
+begin
+  if TypeLabel = 'boolean' then
+    Result := mvtBoolean
+  else if TypeLabel = 'integer' then
+    Result := mvtInteger
+  else if (TypeLabel = 'string') or (Pos('string (', TypeLabel) = 1) then
+    Result := mvtString
+  else if TypeLabel = 'enum' then
+    Result := mvtEnum
+  else if TypeLabel = 'string[]' then
+    Result := mvtStringList
+  else if TypeLabel = 'enum[]' then
+    Result := mvtEnumList
+  else if TypeLabel = 'integer[]' then
+    Result := mvtIntegerList
+  else
+    Result := mvtOther;
+end;
+
 function MakeKeySpec(const KeyName: string; ValKind: TManifestValueKind;
   const TypeLbl, DefaultLbl, FpcFlagLbl, SummaryText, DetailsMd: string): TManifestKeySpec;
 begin
   Result.Name := KeyName;
   Result.ValueKind := ValKind;
   Result.TypeLabel := TypeLbl;
+  Result.ValueType := ManifestValueTypeOfLabel(TypeLbl);
   Result.DefaultLabel := DefaultLbl;
   Result.FpcFlagLabel := FpcFlagLbl;
   Result.Summary := SummaryText;
@@ -387,7 +418,7 @@ begin
   AppendKeySpec(Result, MakeKeySpec('assertions', mvkScalar, 'boolean', 'true (debug/test) / false (release)', FpcFlagLabel(ffAssertions),
     FpcFlagInfo(ffAssertions).Summary,
     'Passes `-Sa` when `true` or `-Sa-` when `false`.'));
-  AppendKeySpec(Result, MakeKeySpec('checks', mvkSequence, 'string[]', '[range, overflow, io] (debug)',
+  AppendKeySpec(Result, MakeKeySpec('checks', mvkSequence, 'enum[]', '[range, overflow, io] (debug)',
     FpcFlagOn(ffCheckRange) + ' ' + FpcFlagOn(ffCheckOverflow) + ' ' + FpcFlagOn(ffCheckIo) + ' ' + FpcFlagOn(ffCheckStack) + ' ' + FpcFlagOn(ffCheckObject),
     'Runtime safety checks (`range`, `overflow`, `io`, `stack`, `object`, `all`, `none`).',
     'Maps items to Free Pascal check switches: `range` (`-Cr`), `overflow` (`-Co`), `io` (`-Ci`), `stack` (`-Ct`), `object` (`-CR`). Merges **additively** across overlays (`"$reset"` or `none` resets).'));
@@ -516,7 +547,7 @@ begin
   AppendKeySpec(Result, MakeKeySpec('originalFilename', mvkScalar, 'string', '<output>.exe/.dll', '',
     'Windows `OriginalFilename` version property.',
     'Defaults to the file name of `output` with `.exe` (`program`) or `.dll` (`library`).'));
-  AppendKeySpec(Result, MakeKeySpec('flags', mvkSequence, 'string[]', '[]', '',
+  AppendKeySpec(Result, MakeKeySpec('flags', mvkSequence, 'enum[]', '[]', '',
     'Windows version resource file flags (`debug`, `prerelease`, `privateBuild`).',
     'Sets `FILEFLAGS` bits in `VERSIONINFO`. Merges **additively** across overlays (`"$reset"` first clears inherited items).'));
 end;
@@ -536,7 +567,7 @@ begin
   AppendKeySpec(Result, MakeKeySpec('utf8', mvkScalar, 'boolean', '', '',
     'Set UTF-8 as the process ANSI code page (`activeCodePage`).',
     'Sets `<activeCodePage>UTF-8</activeCodePage>` on Windows 10 1903+ when `true`. Cannot be combined with `manifest.file`.'));
-  AppendKeySpec(Result, MakeKeySpec('supportedOS', mvkSequence, 'string[]', '[win10]', '',
+  AppendKeySpec(Result, MakeKeySpec('supportedOS', mvkSequence, 'enum[]', '[win10]', '',
     'Supported Windows compatibility GUIDs (`win7`, `win8`, `win81`, `win10`).',
     '`win10` covers Windows 10 and Windows 11. Merges **additively** across overlays (`"$reset"` first clears inherited items). Cannot be combined with `manifest.file`.'));
   AppendKeySpec(Result, MakeKeySpec('file', mvkScalar, 'string (path)', '', '',

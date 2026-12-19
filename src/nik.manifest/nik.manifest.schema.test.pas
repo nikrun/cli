@@ -10,6 +10,7 @@ uses
 type
   TManifestSchemaTests = class(TTestCase)
   published
+    procedure TestValueTypeFollowsTheTypeLabel;
     procedure TestEveryScopeHasDistinctKeys;
     procedure TestVersionDefaultIsTheProjectDefault;
     procedure TestEveryScopeHasCompleteKeySpecs;
@@ -159,6 +160,30 @@ begin
     on E: ENikError do
       AssertTrue(E.Message, Pos('did you mean ''smartLink''', E.Message) > 0);
   end;
+end;
+
+procedure TManifestSchemaTests.TestValueTypeFollowsTheTypeLabel;
+var
+  Specs: TManifestKeySpecArray;
+  I: Integer;
+begin
+  AssertTrue(ManifestValueTypeOfLabel('boolean') = mvtBoolean);
+  AssertTrue(ManifestValueTypeOfLabel('integer') = mvtInteger);
+  AssertTrue(ManifestValueTypeOfLabel('string') = mvtString);
+  AssertTrue('a string with what it holds', ManifestValueTypeOfLabel('string (path)') = mvtString);
+  AssertTrue(ManifestValueTypeOfLabel('enum') = mvtEnum);
+  AssertTrue(ManifestValueTypeOfLabel('string[]') = mvtStringList);
+  AssertTrue(ManifestValueTypeOfLabel('enum[]') = mvtEnumList);
+  AssertTrue(ManifestValueTypeOfLabel('integer[]') = mvtIntegerList);
+  AssertTrue(ManifestValueTypeOfLabel('enum | boolean') = mvtOther);
+  AssertTrue(ManifestValueTypeOfLabel('mapping') = mvtOther);
+
+  Specs := ManifestScopeKeySpecs(msBuild);
+  for I := 0 to High(Specs) do
+    if Specs[I].Name = 'checks' then
+      AssertTrue('a list of fixed values is an enum list', Specs[I].ValueType = mvtEnumList)
+    else if Specs[I].Name = 'smartLink' then
+      AssertTrue(Specs[I].ValueType = mvtBoolean);
 end;
 
 initialization

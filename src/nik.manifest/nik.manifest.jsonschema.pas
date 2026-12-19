@@ -167,6 +167,69 @@ begin
   Result.Add('items', NewEnumSchema(FieldPath, AllowReset, []));
 end;
 
+function NewIntegerListSchema(AllowReset: Boolean): TJSONObject;
+var
+  ItemsObj, IntBranch, ResetBranch: TJSONObject;
+  Branches: TJSONArray;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('type', NewStringArray(['array', 'null']));
+  IntBranch := TJSONObject.Create;
+  IntBranch.Add('type', 'integer');
+  IntBranch.Add('minimum', 1);
+  if AllowReset then
+  begin
+    ResetBranch := TJSONObject.Create;
+    ResetBranch.Add('type', 'string');
+    ResetBranch.Add('const', '$reset');
+    Branches := TJSONArray.Create;
+    Branches.Add(IntBranch);
+    Branches.Add(ResetBranch);
+    ItemsObj := TJSONObject.Create;
+    ItemsObj.Add('oneOf', Branches);
+  end
+  else
+    ItemsObj := IntBranch;
+  Result.Add('items', ItemsObj);
+end;
+
+{ The schema of a key of the value type Spec.ValueType; nil for a string or mvtOther, whose schema depends
+  on the key. FieldPath names the key for its values ('build.mode'). }
+function NewTypedKeySchema(const Spec: TManifestKeySpec; const FieldPath: string;
+  AllowReset: Boolean): TJSONObject;
+begin
+  case Spec.ValueType of
+    mvtBoolean:
+      begin
+        Result := TJSONObject.Create;
+        Result.Add('type', 'boolean');
+      end;
+    mvtInteger:
+      begin
+        Result := TJSONObject.Create;
+        Result.Add('type', 'integer');
+        Result.Add('minimum', 0);
+      end;
+    mvtEnum:
+      Result := NewEnumSchema(FieldPath, False, []);
+    mvtStringList:
+      Result := NewStringListSchema(AllowReset);
+    mvtEnumList:
+      Result := NewChoiceListSchema(FieldPath, AllowReset);
+    mvtIntegerList:
+      Result := NewIntegerListSchema(AllowReset);
+  else
+    Result := nil;
+  end;
+end;
+
+{ A string that may be left out with null. }
+function NewNullableStringSchema: TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.Add('type', NewStringArray(['string', 'null']));
+end;
+
 function BuildToolchainDefinition(AllowTarget: Boolean): TJSONObject;
 var
   Specs: TManifestKeySpecArray;
@@ -206,8 +269,7 @@ end;
 function BuildWarningsDefinition(AllowReset: Boolean): TJSONObject;
 var
   Specs: TManifestKeySpecArray;
-  Props, PropObj, ItemsObj, IntBranch, ResetBranch: TJSONObject;
-  Branches: TJSONArray;
+  Props, PropObj: TJSONObject;
   I: Integer;
 begin
   Result := TJSONObject.Create;
@@ -218,41 +280,9 @@ begin
   Specs := ManifestScopeKeySpecs(msWarnings);
   for I := 0 to High(Specs) do
   begin
-    if (Specs[I].Name = 'asErrors') or (Specs[I].Name = 'hints') or (Specs[I].Name = 'notes') then
-    begin
-      PropObj := TJSONObject.Create;
-      PropObj.Add('type', 'boolean');
-    end
-    else if Specs[I].Name = 'suppress' then
-    begin
-      PropObj := TJSONObject.Create;
-      PropObj.Add('type', NewStringArray(['array', 'null']));
-
-      IntBranch := TJSONObject.Create;
-      IntBranch.Add('type', 'integer');
-      IntBranch.Add('minimum', 1);
-
-      if AllowReset then
-      begin
-        ResetBranch := TJSONObject.Create;
-        ResetBranch.Add('type', 'string');
-        ResetBranch.Add('const', '$reset');
-
-        Branches := TJSONArray.Create;
-        Branches.Add(IntBranch);
-        Branches.Add(ResetBranch);
-
-        ItemsObj := TJSONObject.Create;
-        ItemsObj.Add('oneOf', Branches);
-      end
-      else
-        ItemsObj := IntBranch;
-
-      PropObj.Add('items', ItemsObj);
-    end
-    else
+    PropObj := NewTypedKeySchema(Specs[I], 'build.warnings.' + Specs[I].Name, AllowReset);
+    if PropObj = nil then
       raise ENikError.CreateFmt('Unhandled warnings key "%s" in JSON schema generator.', [Specs[I].Name]);
-
     ApplySpecDescriptions(PropObj, Specs[I]);
     Props.Add(Specs[I].Name, PropObj);
   end;
@@ -372,47 +402,21 @@ begin
   for I := 0 to High(Specs) do
   begin
     KeyName := Specs[I].Name;
-    if (KeyName = 'longStrings') or (KeyName = 'cOperators') or
-       (KeyName = 'inline') or
-       (KeyName = 'includePathsFromUnitPaths') or (KeyName = 'heaptrc') or
-       (KeyName = 'assertions') or (KeyName = 'smartLink') or
-       (KeyName = 'stripSymbols') then
-    begin
-      PropObj := TJSONObject.Create;
-      PropObj.Add('type', 'boolean');
-    end
-    else if (KeyName = 'mode') or (KeyName = 'subsystem') then
-      PropObj := NewEnumSchema('build.' + KeyName, False, [])
-    else if KeyName = 'modeSwitches' then
+    if KeyName = 'modeSwitches' then
       PropObj := BuildModeSwitchesSchema(AllowReset)
     else if KeyName = 'pic' then
       PropObj := BuildPicSchema
-    else if (KeyName = 'cpuType') or (KeyName = 'fpuType') then
-    begin
-      PropObj := TJSONObject.Create;
-      PropObj.Add('type', NewStringArray(['string', 'null']));
-    end
-    else if KeyName = 'stackSize' then
-    begin
-      PropObj := TJSONObject.Create;
-      PropObj.Add('type', 'integer');
-      PropObj.Add('minimum', 0);
-    end
-    else if (KeyName = 'unitPaths') or (KeyName = 'includePaths') or
-            (KeyName = 'libraryPaths') or (KeyName = 'objectPaths') or
-            (KeyName = 'resourcePaths') or (KeyName = 'defines') or
-            (KeyName = 'undefines') or (KeyName = 'linkLibraries') or
-            (KeyName = 'linkerArgs') or (KeyName = 'fpcArgs') then
-      PropObj := NewStringListSchema(AllowReset)
     else if KeyName = 'debugInfo' then
       PropObj := BuildDebugInfoSchema
-    else if KeyName = 'checks' then
-      PropObj := NewChoiceListSchema('build.checks', AllowReset)
     else if KeyName = 'warnings' then
       PropObj := NewRefObject(WarningsRef)
     else if KeyName = 'optimization' then
       PropObj := BuildOptimizationSchema
+    else if Specs[I].ValueType = mvtString then
+      PropObj := NewNullableStringSchema
     else
+      PropObj := NewTypedKeySchema(Specs[I], 'build.' + KeyName, AllowReset);
+    if PropObj = nil then
       raise ENikError.CreateFmt('Unhandled build key "%s" in JSON schema generator.', [KeyName]);
 
     ApplySpecDescriptions(PropObj, Specs[I]);
@@ -452,14 +456,7 @@ begin
   for I := 0 to High(Specs) do
   begin
     KeyName := Specs[I].Name;
-    if (KeyName = 'path') or (KeyName = 'url') or (KeyName = 'version') or
-       (KeyName = 'branch') or (KeyName = 'tag') or (KeyName = 'subpath') then
-    begin
-      PropObj := TJSONObject.Create;
-      PropObj.Add('type', 'string');
-      PropObj.Add('minLength', 1);
-    end
-    else if KeyName = 'rev' then
+    if KeyName = 'rev' then
     begin
       PropObj := TJSONObject.Create;
       PropObj.Add('type', 'string');
@@ -471,14 +468,15 @@ begin
       PropObj.Add('type', 'string');
       PropObj.Add('pattern', '^[0-9a-fA-F]{64}$');
     end
-    else if (KeyName = 'unitPaths') or (KeyName = 'includePaths') then
-      PropObj := NewStringListSchema(False)
-    else if KeyName = 'includePathsFromUnitPaths' then
+    else if Specs[I].ValueType = mvtString then
     begin
       PropObj := TJSONObject.Create;
-      PropObj.Add('type', 'boolean');
+      PropObj.Add('type', 'string');
+      PropObj.Add('minLength', 1);
     end
     else
+      PropObj := NewTypedKeySchema(Specs[I], 'dependencies.' + KeyName, False);
+    if PropObj = nil then
       raise ENikError.CreateFmt('Unhandled dependency key "%s" in JSON schema generator.', [KeyName]);
 
     ApplySpecDescriptions(PropObj, Specs[I]);
@@ -522,16 +520,11 @@ begin
   for I := 0 to High(Specs) do
   begin
     KeyName := Specs[I].Name;
-    if (KeyName = 'company') or (KeyName = 'product') or (KeyName = 'description') or
-       (KeyName = 'copyright') or (KeyName = 'comments') or (KeyName = 'internalName') or
-       (KeyName = 'originalFilename') then
-    begin
-      PropObj := TJSONObject.Create;
-      PropObj.Add('type', NewStringArray(['string', 'null']));
-    end
-    else if KeyName = 'flags' then
-      PropObj := NewChoiceListSchema('windows.info.flags', AllowReset)
+    if Specs[I].ValueType = mvtString then
+      PropObj := NewNullableStringSchema
     else
+      PropObj := NewTypedKeySchema(Specs[I], 'windows.info.' + KeyName, AllowReset);
+    if PropObj = nil then
       raise ENikError.CreateFmt('Unhandled windows.info key "%s" in JSON schema generator.', [KeyName]);
 
     ApplySpecDescriptions(PropObj, Specs[I]);
@@ -558,22 +551,15 @@ begin
   for I := 0 to High(Specs) do
   begin
     KeyName := Specs[I].Name;
-    if (KeyName = 'executionLevel') or (KeyName = 'dpiAwareness') then
-      PropObj := NewEnumSchema('windows.manifest.' + KeyName, False, [])
-    else if (KeyName = 'longPaths') or (KeyName = 'utf8') then
-    begin
-      PropObj := TJSONObject.Create;
-      PropObj.Add('type', 'boolean');
-    end
-    else if KeyName = 'supportedOS' then
-      PropObj := NewChoiceListSchema('windows.manifest.supportedOS', AllowReset)
-    else if KeyName = 'file' then
+    if Specs[I].ValueType = mvtString then
     begin
       PropObj := TJSONObject.Create;
       PropObj.Add('type', 'string');
       PropObj.Add('minLength', 1);
     end
     else
+      PropObj := NewTypedKeySchema(Specs[I], 'windows.manifest.' + KeyName, AllowReset);
+    if PropObj = nil then
       raise ENikError.CreateFmt('Unhandled windows.manifest key "%s" in JSON schema generator.', [KeyName]);
 
     ApplySpecDescriptions(PropObj, Specs[I]);
