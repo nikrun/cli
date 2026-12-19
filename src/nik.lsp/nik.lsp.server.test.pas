@@ -29,7 +29,8 @@ type
   published
     procedure TestManifestHandlerTakesNikYaml;
     procedure TestLockFileHandlerTakesNikLock;
-    procedure TestPascalHandlerTakesTheRest;
+    procedure TestPascalHandlerTakesPascalFiles;
+    procedure TestIndexedHandlerTakesTheRest;
     procedure TestPascalCompletionOnlyAfterADot;
   end;
 
@@ -342,7 +343,7 @@ begin
   AssertTrue(HandlerClassFor(JoinPath('proj', 'nik.yaml')) = TManifestHandler);
   AssertTrue('the other manifest name', HandlerClassFor(JoinPath('proj', 'nik.yml')) = TManifestHandler);
   AssertTrue('in any case', HandlerClassFor(JoinPath('proj', 'NIK.YAML')) = TManifestHandler);
-  AssertTrue('only the manifest', HandlerClassFor(JoinPath('proj', 'other.yaml')) = TPascalHandler);
+  AssertTrue('only the manifest', HandlerClassFor(JoinPath('proj', 'other.yaml')) = TIndexedDocumentHandler);
 end;
 
 procedure TDocumentHandlerTests.TestLockFileHandlerTakesNikLock;
@@ -351,11 +352,19 @@ begin
   AssertTrue('in any case', HandlerClassFor(JoinPath('proj', 'NIK.LOCK')) = TLockFileHandler);
 end;
 
-procedure TDocumentHandlerTests.TestPascalHandlerTakesTheRest;
+procedure TDocumentHandlerTests.TestPascalHandlerTakesPascalFiles;
 begin
   AssertTrue(HandlerClassFor(JoinPath(JoinPath('proj', 'src'), 'main.pas')) = TPascalHandler);
-  AssertTrue('also files that are no Pascal source', HandlerClassFor('readme.md') = TPascalHandler);
-  AssertTrue('asked last', DocumentHandlerClasses[High(DocumentHandlerClasses)] = TPascalHandler);
+  AssertTrue('a program', HandlerClassFor('app.lpr') = TPascalHandler);
+  AssertTrue('an include file', HandlerClassFor(JoinPath('src', 'defs.inc')) = TPascalHandler);
+  AssertTrue('in any case', HandlerClassFor('MAIN.PAS') = TPascalHandler);
+end;
+
+procedure TDocumentHandlerTests.TestIndexedHandlerTakesTheRest;
+begin
+  AssertTrue('a file that is no Pascal source', HandlerClassFor('readme.md') = TIndexedDocumentHandler);
+  AssertTrue('an untitled document', HandlerClassFor('') = TIndexedDocumentHandler);
+  AssertTrue('asked last', DocumentHandlerClasses[High(DocumentHandlerClasses)] = TIndexedDocumentHandler);
 end;
 
 procedure TDocumentHandlerTests.TestPascalCompletionOnlyAfterADot;

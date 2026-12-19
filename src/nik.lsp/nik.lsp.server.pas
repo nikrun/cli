@@ -283,16 +283,15 @@ type
     function Handles(const FilePath: string): Boolean; override;
   end;
 
-  { Every other document, Pascal sources first of all: the symbol index answers the requests, and an open
-    Pascal source is checked with the compiler while it is edited. }
-  TPascalHandler = class(TDocumentHandler)
+  { Every document no other handler takes (an untitled one, a file the editor shows as Pascal): the symbol
+    index answers the requests that need nothing but its text. }
+  TIndexedDocumentHandler = class(TDocumentHandler)
   public
     function Handles(const FilePath: string): Boolean; override;
     procedure DidOpen(Doc: TLspDocument); override;
     procedure DidChange(Doc: TLspDocument); override;
     procedure DidSave(Doc: TLspDocument); override;
     procedure DidClose(const Uri, FilePath: string); override;
-    function FileChanged(const Change: TLspFileEvent; const FilePath: string): TFileChangeEffect; override;
     procedure WorkspaceReloaded(Doc: TLspDocument); override;
     function DocumentSymbols(const Uri, FilePath: string; Doc: TLspDocument): TLspDocumentSymbolArray; override;
     function Definitions(const Uri, FilePath: string; Doc: TLspDocument;
@@ -304,6 +303,20 @@ type
       const TriggerChar: string): TLspCompletionList; override;
     function SignatureHelp(const Uri, FilePath: string; Doc: TLspDocument;
       const Position: TLspPosition): TLspSignatureHelp; override;
+  end;
+
+  { Pascal sources and include files: an open one is also checked with the compiler while it is edited, a
+    change on disk reaches the index, and semantic tokens, inlay hints, references and renaming answer. }
+  TPascalHandler = class(TIndexedDocumentHandler)
+  private
+    { Doc is an include file: the open documents show its defines again. }
+    procedure IncludeFileChanged(Doc: TLspDocument);
+  public
+    function Handles(const FilePath: string): Boolean; override;
+    procedure DidOpen(Doc: TLspDocument); override;
+    procedure DidChange(Doc: TLspDocument); override;
+    procedure DidSave(Doc: TLspDocument); override;
+    function FileChanged(const Change: TLspFileEvent; const FilePath: string): TFileChangeEffect; override;
     function SemanticTokensFull(const Uri, FilePath: string; Doc: TLspDocument): TLspSemanticTokens; override;
     function InlayHints(const Uri, FilePath: string; Doc: TLspDocument;
       const Range: TLspRange): TLspInlayHintArray; override;
@@ -317,9 +330,10 @@ type
   end;
 
 const
-  { The handlers of the server in the order it asks them; TPascalHandler takes what the others leave. }
-  DocumentHandlerClasses: array[0..2] of TDocumentHandlerClass = (TManifestHandler, TLockFileHandler,
-    TPascalHandler);
+  { The handlers of the server in the order it asks them; TIndexedDocumentHandler takes what the others
+    leave. }
+  DocumentHandlerClasses: array[0..3] of TDocumentHandlerClass = (TManifestHandler, TLockFileHandler,
+    TPascalHandler, TIndexedDocumentHandler);
 
 { The diagnostics shown for the file ATargetKey, Reports holding TNikDocDiagReport. An open document's own
   report governs its own diagnostics (it checks the unsaved text). Otherwise those of the newest report that
@@ -2311,68 +2325,131 @@ begin
   Result := SameText(ExtractFileName(FilePath), NIK_LOCK_FILENAME);
 end;
 
-{ TPascalHandler }
+{ TIndexedDocumentHandler }
 
-function TPascalHandler.Handles(const FilePath: string): Boolean;
+function TIndexedDocumentHandler.Handles(const FilePath: string): Boolean;
 begin
   Result := True;
 end;
 
-procedure TPascalHandler.DidOpen(Doc: TLspDocument);
+procedure TIndexedDocumentHandler.DidOpen(Doc: TLspDocument);
 begin
   FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
   FServer.PublishInactiveRegions(Doc.Uri, Doc.FilePath, True);
-  if FServer.IsPascalDocFilePath(Doc.FilePath) then
-  begin
-    FServer.ScheduleImmediateValidation(Doc.Uri, Doc.FilePath);
-    FServer.EnqueueUsersOfUnit(Doc.Uri, Doc.FilePath);
-  end;
+end;
+
+procedure TIndexedDocumentHandler.DidChange(Doc: TLspDocument);
+begin
+  FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
+  FServer.PublishInactiveRegions(Doc.Uri, Doc.FilePath, False);
+end;
+
+procedure TIndexedDocumentHandler.DidSave(Doc: TLspDocument);
+begin
+  FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
+  FServer.PublishInactiveRegions(Doc.Uri, Doc.FilePath, False);
+end;
+
+procedure TIndexedDocumentHandler.DidClose(const Uri, FilePath: string);
+begin
+  FServer.ForgetClosedDocument(Uri, FilePath);
+end;
+
+procedure TIndexedDocumentHandler.WorkspaceReloaded(Doc: TLspDocument);
+begin
+  FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
+  FServer.PublishInactiveRegions(Doc.Uri, Doc.FilePath, True);
+end;
+
+function TIndexedDocumentHandler.DocumentSymbols(const Uri, FilePath: string;
+  Doc: TLspDocument): TLspDocumentSymbolArray;
+begin
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.BuildDocumentSymbols(Uri, FilePath);
+end;
+
+function TIndexedDocumentHandler.Definitions(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition): TLspLocationLinkArray;
+begin
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.ResolveDefinitions(Uri, FilePath, Doc, Position);
+end;
+
+function TIndexedDocumentHandler.Declarations(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition): TLspLocationLinkArray;
+begin
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.ResolveDeclarations(Uri, FilePath, Doc, Position);
+end;
+
+function TIndexedDocumentHandler.Hover(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition): TLspHover;
+begin
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.ResolveHover(Uri, FilePath, Doc, Position);
+end;
+
+function TIndexedDocumentHandler.Completions(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition; const TriggerChar: string): TLspCompletionList;
+begin
+  // Only '.' (or an explicit or identifier invocation, '') triggers completions in Object Pascal
+  if (TriggerChar <> '') and (TriggerChar <> '.') then
+    Exit(Default(TLspCompletionList));
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.ResolveCompletions(Uri, FilePath, Doc, Position);
+end;
+
+function TIndexedDocumentHandler.SignatureHelp(const Uri, FilePath: string; Doc: TLspDocument;
+  const Position: TLspPosition): TLspSignatureHelp;
+begin
+  FServer.EnsureIndexedDoc(Uri, Doc);
+  Result := FServer.FIndex.ResolveSignatureHelp(Uri, FilePath, Doc, Position);
+end;
+
+{ TPascalHandler }
+
+function TPascalHandler.Handles(const FilePath: string): Boolean;
+begin
+  Result := IsPascalSourceOrIncludeFile(FilePath);
+end;
+
+procedure TPascalHandler.IncludeFileChanged(Doc: TLspDocument);
+begin
+  if not SameText(ExtractFileExt(Doc.FilePath), '.inc') then
+    Exit;
+  FServer.PublishInactiveRegionsForAllOpenPascalDocs(False, Doc.NormalizedKey);
+  FServer.SendSemanticTokensRefresh;
+  FServer.SendInlayHintRefresh;
+end;
+
+procedure TPascalHandler.DidOpen(Doc: TLspDocument);
+begin
+  inherited DidOpen(Doc);
+  FServer.ScheduleImmediateValidation(Doc.Uri, Doc.FilePath);
+  FServer.EnqueueUsersOfUnit(Doc.Uri, Doc.FilePath);
 end;
 
 procedure TPascalHandler.DidChange(Doc: TLspDocument);
 begin
-  FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
-  FServer.PublishInactiveRegions(Doc.Uri, Doc.FilePath, False);
-  if SameText(ExtractFileExt(Doc.FilePath), '.inc') then
-  begin
-    FServer.PublishInactiveRegionsForAllOpenPascalDocs(False, Doc.NormalizedKey);
-    FServer.SendSemanticTokensRefresh;
-    FServer.SendInlayHintRefresh;
-  end;
+  inherited DidChange(Doc);
+  IncludeFileChanged(Doc);
   // The documents that use it are checked with it when the typing pauses
-  if FServer.IsPascalDocFilePath(Doc.FilePath) then
-    FServer.ScheduleDebouncedValidation(Doc.Uri, Doc.FilePath);
+  FServer.ScheduleDebouncedValidation(Doc.Uri, Doc.FilePath);
 end;
 
 procedure TPascalHandler.DidSave(Doc: TLspDocument);
 begin
-  FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
-  FServer.PublishInactiveRegions(Doc.Uri, Doc.FilePath, False);
-  if SameText(ExtractFileExt(Doc.FilePath), '.inc') then
-  begin
-    FServer.PublishInactiveRegionsForAllOpenPascalDocs(False, Doc.NormalizedKey);
-    FServer.SendSemanticTokensRefresh;
-    FServer.SendInlayHintRefresh;
-  end;
-  if FServer.IsPascalDocFilePath(Doc.FilePath) then
-  begin
-    FServer.ScheduleImmediateValidation(Doc.Uri, Doc.FilePath);
-    FServer.EnqueueUsersOfUnit(Doc.Uri, Doc.FilePath);
-    // Also the files no open document reaches (units only the entry uses, the users of the saved unit)
-    FServer.RequestProjectCheck;
-  end;
-end;
-
-procedure TPascalHandler.DidClose(const Uri, FilePath: string);
-begin
-  FServer.ForgetClosedDocument(Uri, FilePath);
+  inherited DidSave(Doc);
+  IncludeFileChanged(Doc);
+  FServer.ScheduleImmediateValidation(Doc.Uri, Doc.FilePath);
+  FServer.EnqueueUsersOfUnit(Doc.Uri, Doc.FilePath);
+  // Also the files no open document reaches (units only the entry uses, the users of the saved unit)
+  FServer.RequestProjectCheck;
 end;
 
 function TPascalHandler.FileChanged(const Change: TLspFileEvent; const FilePath: string): TFileChangeEffect;
 begin
   Result := fceNone;
-  if not FServer.IsPascalDocFilePath(FilePath) then
-    Exit;
   // Internal build and overlay files inside .nik/
   if (Pos(PathDelim + '.nik' + PathDelim, FilePath) > 0) or (Pos('/.nik/', FilePath) > 0) then
     Exit;
@@ -2386,64 +2463,11 @@ begin
   Result := fceSources;
 end;
 
-procedure TPascalHandler.WorkspaceReloaded(Doc: TLspDocument);
-begin
-  FServer.FIndex.SyncOpenDocument(Doc.Uri, Doc.FilePath, Doc.Text);
-  FServer.PublishInactiveRegions(Doc.Uri, Doc.FilePath, True);
-end;
-
-function TPascalHandler.DocumentSymbols(const Uri, FilePath: string;
-  Doc: TLspDocument): TLspDocumentSymbolArray;
-begin
-  FServer.EnsureIndexedDoc(Uri, Doc);
-  Result := FServer.FIndex.BuildDocumentSymbols(Uri, FilePath);
-end;
-
-function TPascalHandler.Definitions(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition): TLspLocationLinkArray;
-begin
-  FServer.EnsureIndexedDoc(Uri, Doc);
-  Result := FServer.FIndex.ResolveDefinitions(Uri, FilePath, Doc, Position);
-end;
-
-function TPascalHandler.Declarations(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition): TLspLocationLinkArray;
-begin
-  FServer.EnsureIndexedDoc(Uri, Doc);
-  Result := FServer.FIndex.ResolveDeclarations(Uri, FilePath, Doc, Position);
-end;
-
-function TPascalHandler.Hover(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition): TLspHover;
-begin
-  FServer.EnsureIndexedDoc(Uri, Doc);
-  Result := FServer.FIndex.ResolveHover(Uri, FilePath, Doc, Position);
-end;
-
-function TPascalHandler.Completions(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition; const TriggerChar: string): TLspCompletionList;
-begin
-  // Only '.' (or an explicit or identifier invocation, '') triggers completions in Object Pascal
-  if (TriggerChar <> '') and (TriggerChar <> '.') then
-    Exit(Default(TLspCompletionList));
-  FServer.EnsureIndexedDoc(Uri, Doc);
-  Result := FServer.FIndex.ResolveCompletions(Uri, FilePath, Doc, Position);
-end;
-
-function TPascalHandler.SignatureHelp(const Uri, FilePath: string; Doc: TLspDocument;
-  const Position: TLspPosition): TLspSignatureHelp;
-begin
-  FServer.EnsureIndexedDoc(Uri, Doc);
-  Result := FServer.FIndex.ResolveSignatureHelp(Uri, FilePath, Doc, Position);
-end;
-
 function TPascalHandler.SemanticTokensFull(const Uri, FilePath: string;
   Doc: TLspDocument): TLspSemanticTokens;
 var
   ExtraDefs, ExtraUndefs: TStringArray;
 begin
-  if not FServer.IsPascalDocFilePath(FilePath) then
-    Exit(Default(TLspSemanticTokens));
   FServer.EnsureIndexedDoc(Uri, Doc);
   FServer.ResolveExtraTestDefines(FilePath, ExtraDefs, ExtraUndefs);
   Result := BuildPascalSemanticTokens(FServer.FIndex, Uri, FilePath, Doc, ExtraDefs, ExtraUndefs);
@@ -2454,8 +2478,6 @@ function TPascalHandler.InlayHints(const Uri, FilePath: string; Doc: TLspDocumen
 var
   ExtraDefs, ExtraUndefs: TStringArray;
 begin
-  if not FServer.IsPascalDocFilePath(FilePath) then
-    Exit(nil);
   FServer.EnsureIndexedDoc(Uri, Doc);
   FServer.ResolveExtraTestDefines(FilePath, ExtraDefs, ExtraUndefs);
   Result := BuildPascalInlayHints(
@@ -2467,8 +2489,6 @@ end;
 function TPascalHandler.References(const Uri, FilePath: string; Doc: TLspDocument;
   const Position: TLspPosition; IncludeDeclaration: Boolean): TLspLocationArray;
 begin
-  if not FServer.IsPascalDocFilePath(FilePath) then
-    Exit(nil);
   FServer.EnsureIndexedDoc(Uri, Doc);
   Result := FServer.FIndex.ResolveReferences(
     Uri, FilePath, Doc, Position, IncludeDeclaration, FServer.OpenPascalDocumentPaths
@@ -2479,8 +2499,6 @@ function TPascalHandler.PrepareRename(const Uri, FilePath: string; Doc: TLspDocu
   const Position: TLspPosition; out RejectReason: string): TLspPrepareRenameResult;
 begin
   RejectReason := '';
-  if not FServer.IsPascalDocFilePath(FilePath) then
-    Exit(Default(TLspPrepareRenameResult));
   FServer.EnsureIndexedDoc(Uri, Doc);
   Result := FServer.FIndex.PrepareRename(Uri, FilePath, Doc, Position, RejectReason);
 end;
@@ -2490,8 +2508,6 @@ function TPascalHandler.Rename(const Uri, FilePath: string; Doc: TLspDocument;
   out RejectReason: string): TLspWorkspaceEdit;
 begin
   RejectReason := '';
-  if not FServer.IsPascalDocFilePath(FilePath) then
-    Exit(Default(TLspWorkspaceEdit));
   FServer.EnsureIndexedDoc(Uri, Doc);
   Result := FServer.FIndex.ResolveRename(
     Uri, FilePath, Doc, Position, NewName, FServer.OpenPascalDocumentPaths, RejectReason
