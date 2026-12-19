@@ -206,8 +206,7 @@ begin
     ResCount := 0;
     for I := 0 to High(Groups) do
     begin
-      if not Index.TryFindExactHostCompiler(Groups[I].FpcVersion,
-        Groups[I].Host.OsName, Groups[I].Host.CpuArchName, Entry) then
+      if not Index.TryFindExactHostCompiler(Groups[I].FpcVersion, Groups[I].Host, Entry) then
       begin
         if TrimmedVer <> '' then
           raise ENikError.CreateFmt(

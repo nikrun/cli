@@ -194,13 +194,13 @@ begin
   Manifest.FpcVersion := FpcVersion;
   Manifest.GitCommit := GitCommit;
   Manifest.BuiltAtUtc := BuiltAtUtc;
-  Manifest.HostOs := GetHostOs;
-  Manifest.HostCpuArch := GetHostCpu;
-  Manifest.HostTriplet := GetHostCpu + '-' + GetHostOs;
+  Manifest.HostOs := GetHostPlatform.OsName;
+  Manifest.HostCpuArch := GetHostPlatform.CpuArchName;
+  Manifest.HostTriplet := GetHostPlatform.Triplet;
   Manifest.Paths.BinDir := 'bin';
   Manifest.Paths.FpcBinary := PpcRel;
   Manifest.Paths.PpcBinary := PpcRel;
-  Manifest.Paths.UnitsDir := 'units/' + GetHostCpu + '-' + GetHostOs;
+  Manifest.Paths.UnitsDir := 'units/' + GetHostPlatform.Triplet;
   Manifest.Paths.RtlSourceDir := 'source/rtl';
   Manifest.Paths.PackagesSourceDir := 'source/packages';
   Manifest.WriteTo(CompilerDir);

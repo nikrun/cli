@@ -785,7 +785,6 @@ end;
 function SelectStandaloneSdk(out Sdk: TInstalledCompiler): Boolean;
 var
   Sdks: TInstalledCompilerArray;
-  HostOs, HostCpuArch: string;
   I: Integer;
 begin
   Sdk := Default(TInstalledCompiler);
@@ -798,12 +797,9 @@ begin
   if Length(Sdks) = 0 then
     Exit(False);
 
-  HostOs := GetHostOs;
-  HostCpuArch := GetHostCpu;
   for I := High(Sdks) downto 0 do
   begin
-    if SameText(Sdks[I].Manifest.HostOs, HostOs) and
-       SameText(Sdks[I].Manifest.HostCpuArch, HostCpuArch) then
+    if Sdks[I].Manifest.HostPlatform = GetHostPlatform then
     begin
       Sdk := Sdks[I];
       Exit(True);

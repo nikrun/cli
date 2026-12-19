@@ -685,7 +685,8 @@ end;
 function IsPinnableSdk(const Pin: TSdkPin): Boolean;
 begin
   Result := IsFullHexCommit(Pin.GitCommit) and
-            IsSafePathSegment(Pin.SdkId) and IsExactFpcVersion(Pin.FpcVersion) and (Pos('-', Pin.HostTriplet) > 1);
+            IsSafePathSegment(Pin.SdkId) and IsExactFpcVersion(Pin.FpcVersion) and
+            IsSupportedTargetTriplet(Pin.HostTriplet);
 end;
 
 { The pin of this build's Compiler for nik.lock, and a warning when nik.lock pins another build. }

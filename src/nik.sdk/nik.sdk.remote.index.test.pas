@@ -269,7 +269,17 @@ begin
   AssertEquals(1, Index.FindNewestCompiler('3.3.1', PlatformX86_64Linux));
   AssertTrue(Index.TryFindHostCompiler('3.3.1', PlatformX86_64Linux, FoundCompiler));
   AssertEquals('sdk-new', FoundCompiler.Id);
-  AssertTrue(Index.TryFindExactHostCompiler('3.3.1', 'linux', 'x86_64', FoundCompiler));
+  AssertTrue(Index.TryFindExactHostCompiler('3.3.1', TPlatform.Create(caX86_64, osLinux), FoundCompiler));
+  // A host given only as triplet is the same host
+  Index.Compilers[1].HostOs := '';
+  Index.Compilers[1].HostCpuArch := '';
+  Index.Compilers[0].HostOs := 'win64';
+  AssertTrue('found by its triplet',
+    Index.TryFindExactHostCompiler('3.3.1', TPlatform.Create(caX86_64, osLinux), FoundCompiler));
+  AssertEquals('sdk-new', FoundCompiler.Id);
+  Index.Compilers[0].HostOs := 'linux';
+  Index.Compilers[1].HostOs := 'linux';
+  Index.Compilers[1].HostCpuArch := 'x86_64';
   AssertEquals('1111', Index.FindCompilerSha256('sdk-old', 'aaaa'));
   AssertEquals('', Index.FindCompilerSha256('sdk-old', 'missing'));
 

@@ -139,7 +139,7 @@ type
     function FindNewestCompiler(const FpcVersion: string; Host: TPlatform): Integer;
     function TryFindHostCompiler(const FpcVersion: string; Host: TPlatform;
       out Entry: TRemoteCompilerEntry): Boolean;
-    function TryFindExactHostCompiler(const FpcVersion, HostOs, HostCpuArch: string;
+    function TryFindExactHostCompiler(const FpcVersion: string; Host: TPlatform;
       out Entry: TRemoteCompilerEntry): Boolean;
     { The index entry of the compiler build Pin names (same FPC version, host triplet and commit);
       False when the index no longer lists it. Raises when both name an archive checksum and they differ. }
@@ -717,7 +717,7 @@ begin
     Entry := Compilers[Idx];
 end;
 
-function TSdkIndex.TryFindExactHostCompiler(const FpcVersion, HostOs, HostCpuArch: string;
+function TSdkIndex.TryFindExactHostCompiler(const FpcVersion: string; Host: TPlatform;
   out Entry: TRemoteCompilerEntry): Boolean;
 var
   I: Integer;
@@ -725,9 +725,7 @@ begin
   Result := False;
   Entry := Default(TRemoteCompilerEntry);
   for I := 0 to High(Compilers) do
-    if SameText(Compilers[I].FpcVersion, FpcVersion) and
-       SameText(Compilers[I].HostOs, HostOs) and
-       SameText(Compilers[I].HostCpuArch, HostCpuArch) then
+    if SameText(Compilers[I].FpcVersion, FpcVersion) and (Compilers[I].HostPlatform = Host) then
     begin
       Entry := Compilers[I];
       Exit(True);

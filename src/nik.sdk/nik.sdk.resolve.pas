@@ -217,8 +217,7 @@ begin
   BestIdx := -1;
   for I := 0 to High(Installed) do
   begin
-    if SameText(Installed[I].Manifest.HostOs, GetHostOs) and
-       SameText(Installed[I].Manifest.HostCpuArch, GetHostCpu) and
+    if (Installed[I].Manifest.HostPlatform = GetHostPlatform) and
        IsExactFpcVersion(Installed[I].Manifest.FpcVersion) then
     begin
       if (BestIdx < 0) or
@@ -282,8 +281,7 @@ begin
   // 1. Exact host CPU + OS match
   for I := 0 to High(Installed) do
     if SameText(Installed[I].Manifest.FpcVersion, TrimmedVer) and
-       SameText(Installed[I].Manifest.HostOs, GetHostOs) and
-       SameText(Installed[I].Manifest.HostCpuArch, GetHostCpu) then
+       (Installed[I].Manifest.HostPlatform = GetHostPlatform) then
     begin
       Found := Installed[I];
       Exit(True);

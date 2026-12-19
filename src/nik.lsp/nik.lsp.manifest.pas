@@ -876,12 +876,11 @@ end;
   Dynamic SDK Discovery & Status Helpers (Step 2)
   --------------------------------------------------------------------------- }
 
-function MatchesHostPlatform(const HostOs, HostCpuArch: string): Boolean;
+function MatchesHostPlatform(Cand: TPlatform): Boolean;
 var
-  Host, Cand: TPlatform;
+  Host: TPlatform;
 begin
   Host := GetHostPlatform;
-  Cand := TPlatform.FromParts(HostCpuArch, HostOs);
   Result := Cand.IsKnown and
     ((Cand = Host) or (Cand = Host.SdkFallbackHost));
 end;
@@ -963,15 +962,13 @@ begin
   begin
     if not IsExactFpcVersion(InstalledList[I].Manifest.FpcVersion) then
       Continue;
-    if not MatchesHostPlatform(
-         InstalledList[I].Manifest.HostOs,
-         InstalledList[I].Manifest.HostCpuArch) then
+    if not MatchesHostPlatform(InstalledList[I].Manifest.HostPlatform) then
       Continue;
 
     Idx := FindOrAddSdkVersionCandidate(Result, InstalledList[I].Manifest.FpcVersion);
     // Prefer exact host CPU match over ARM64->x64 fallback
     if (not Result[Idx].HasInstalled) or
-       SameText(InstalledList[I].Manifest.HostCpuArch, GetHostCpu) then
+       (InstalledList[I].Manifest.HostPlatform = GetHostPlatform) then
     begin
       Result[Idx].HasInstalled := True;
       Result[Idx].Installed := InstalledList[I];
@@ -985,15 +982,13 @@ begin
     begin
       if not IsExactFpcVersion(RemoteIdx.Compilers[I].FpcVersion) then
         Continue;
-      if not MatchesHostPlatform(
-           RemoteIdx.Compilers[I].HostOs,
-           RemoteIdx.Compilers[I].HostCpuArch) then
+      if not MatchesHostPlatform(RemoteIdx.Compilers[I].HostPlatform) then
         Continue;
 
       Idx := FindOrAddSdkVersionCandidate(Result, RemoteIdx.Compilers[I].FpcVersion);
       if (not Result[Idx].HasRemote) or
-         (SameText(RemoteIdx.Compilers[I].HostCpuArch, GetHostCpu) and
-          (not SameText(Result[Idx].Remote.HostCpuArch, GetHostCpu))) then
+         ((RemoteIdx.Compilers[I].HostPlatform = GetHostPlatform) and
+          (Result[Idx].Remote.HostPlatform <> GetHostPlatform)) then
       begin
         Result[Idx].HasRemote := True;
         Result[Idx].Remote := RemoteIdx.Compilers[I];
