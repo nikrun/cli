@@ -1344,6 +1344,103 @@ begin
     Result := 'project';
 end;
 
+function NewResolveSession(const Options: TPackageResolveOptions; const LockView: TLockedPackageArray):
+  TResolveSession;
+begin
+  Result := TResolveSession.Create;
+  Result.Quiet := Options.Quiet or Options.SoftMissingForLsp;
+  Result.LockView := LockView;
+end;
+
+{ Resolves the root dependencies of one build (target, profile, with or without tests) in the session. }
+function ResolveRootDependencies(Session: TResolveSession; const RootDir, RootName: string;
+  const RootCfg: TResolvedManifest; Target: TPlatform; const Options: TPackageResolveOptions;
+  out Desired: TLockedPackageArray; out DependsOnSections: Boolean): TPackageResolutionResult;
+var
+  Overrides: TLocalOverrideArray;
+  Resolver: TGraphResolver;
+begin
+  Overrides := nil;
+  CollectOverridesFromRootDeps(RootDir, RootCfg.Dependencies, Overrides);
+  Resolver := TGraphResolver.Create(Session, RootDir, RootCfg.ProfileName, Overrides, Target, Options);
+  try
+    Result := Resolver.Resolve(RootName, RootCfg.Dependencies, Desired, DependsOnSections);
+  finally
+    Resolver.Free;
+  end;
+end;
+
+{ Whether the nik.lock entry Entry holds the package a resolution wants. A single build compares the
+  commit or archive and the tree; Exact (every build of the manifest) compares every field. }
+function LockHolds(const Entry, Wanted: TLockedPackage; Exact: Boolean): Boolean;
+begin
+  if Exact then
+    Result := LockedPackageEquals(Entry, Wanted)
+  else
+    Result := SameLockKey(Entry, Wanted) and (Entry.Integrity = Wanted.Integrity);
+end;
+
+{ --locked: nik.lock must hold every package of Desired and, with Exact, nothing else. Names the first
+  package that differs. }
+procedure RequireLockHolds(const Existing: TLockFile; const Desired: TLockedPackageArray; Exact: Boolean);
+var
+  I, J: Integer;
+  Found: Boolean;
+begin
+  if (Length(Desired) > 0) and (not Existing.ExistsOnDisk) then
+    raise ENikError.Create('nik.lock does not exist (--locked requires a committed nik.lock).');
+  for I := 0 to High(Desired) do
+  begin
+    Found := False;
+    for J := 0 to High(Existing.Packages) do
+      if LockHolds(Existing.Packages[J], Desired[I], Exact) then
+      begin
+        Found := True;
+        Break;
+      end;
+    if not Found then
+      raise ENikError.CreateFmt(
+        'nik.lock is out of sync for ''%s'' (--locked). Run ''nik pkg fetch'' to update nik.lock.',
+        [Desired[I].Id]);
+  end;
+  if (not Exact) or LockedPackageSetsMatch(Existing.Packages, Desired) then
+    Exit;
+  for J := 0 to High(Existing.Packages) do
+  begin
+    Found := False;
+    for I := 0 to High(Desired) do
+      if LockedPackageEquals(Existing.Packages[J], Desired[I]) then
+      begin
+        Found := True;
+        Break;
+      end;
+    if not Found then
+      raise ENikError.CreateFmt(
+        'nik.lock lists ''%s'', which nik.yaml no longer needs (--locked). ' +
+        'Run ''nik pkg fetch'' to update nik.lock.',
+        [Existing.Packages[J].Id]);
+  end;
+  raise ENikError.Create(
+    'nik.lock is out of sync with nik.yaml (--locked). Run ''nik pkg fetch'' to update nik.lock.');
+end;
+
+{ Ends a resolution: --locked requires nik.lock to hold Desired (RequireLockHolds), otherwise nik.lock is
+  written unless a package is missing. nik.lock becomes a manifest file of the result. }
+procedure SettleLockFile(const RootDir: string; const Existing: TLockFile; const Desired: TLockedPackageArray;
+  const Toolchain: TSdkPinArray; Exact: Boolean; const Options: TPackageResolveOptions;
+  var Res: TPackageResolutionResult);
+var
+  LockPath: string;
+begin
+  if Options.Locked then
+    RequireLockHolds(Existing, Desired, Exact)
+  else if Options.AllowLockWrite and (Length(Res.MissingPackages) = 0) then
+    Res.LockUpdated := SyncLockFileOnDisk(RootDir, Desired, Toolchain);
+  LockPath := JoinPath(RootDir, NIK_LOCK_FILENAME);
+  if FileExists(LockPath) then
+    AppendUniqueDir(Res.ManifestFiles, ExpandFileName(LockPath));
+end;
+
 function ResolveProjectPackages(const AParsedRoot: TParsedManifest;
   const AResolvedRoot: TResolvedManifest;
   Target: TPlatform;
@@ -1352,8 +1449,6 @@ var
   RootDir: string;
   ExistingLock: TLockFile;
   Session: TResolveSession;
-  Resolver: TGraphResolver;
-  Overrides: TLocalOverrideArray;
   DesiredLocks: TLockedPackageArray;
   Toolchain: TSdkPinArray;
   DeclaredRootIds: TStringArray;
@@ -1380,19 +1475,11 @@ begin
     Exit;
   end;
 
-  Overrides := nil;
-  CollectOverridesFromRootDeps(RootDir, AResolvedRoot.Dependencies, Overrides);
-  Session := TResolveSession.Create;
-  Resolver := nil;
+  Session := NewResolveSession(AOptions, ExistingLock.Packages);
   try
-    Session.Quiet := AOptions.Quiet or AOptions.SoftMissingForLsp;
-    Session.LockView := ExistingLock.Packages;
-    Resolver := TGraphResolver.Create(Session, RootDir, AResolvedRoot.ProfileName, Overrides,
-      Target, AOptions);
-    Result := Resolver.Resolve(RootDisplayName(AResolvedRoot.ProjectName, RootDir), AResolvedRoot.Dependencies,
-      DesiredLocks, DependsOnSections);
+    Result := ResolveRootDependencies(Session, RootDir, RootDisplayName(AResolvedRoot.ProjectName, RootDir),
+      AResolvedRoot, Target, AOptions, DesiredLocks, DependsOnSections);
   finally
-    Resolver.Free;
     Session.Free;
   end;
   DependsOnSections := DependsOnSections or ManifestHasSectionDependencies(AParsedRoot, True);
@@ -1422,39 +1509,11 @@ begin
     end;
   end;
 
-  if AOptions.Locked then
-  begin
-    if (Length(DesiredLocks) > 0) and (not ExistingLock.ExistsOnDisk) then
-      raise ENikError.Create('nik.lock does not exist (--locked requires a committed nik.lock).');
-
-    // Every package required by this target must match nik.lock identically
-    for I := 0 to High(DesiredLocks) do
-    begin
-      Found := False;
-      for J := 0 to High(ExistingLock.Packages) do
-        if SameLockKey(ExistingLock.Packages[J], DesiredLocks[I]) and
-           (ExistingLock.Packages[J].Integrity = DesiredLocks[I].Integrity) then
-        begin
-          Found := True;
-          Break;
-        end;
-      if not Found then
-        raise ENikError.CreateFmt(
-          'nik.lock is out of sync for ''%s'' (--locked). Run ''nik pkg fetch'' to update nik.lock.',
-          [DesiredLocks[I].Id]);
-    end;
-  end
-  else if AOptions.AllowLockWrite and (Length(Result.MissingPackages) = 0) then
-  begin
-    // The SDK of this build replaces its pin; the pins of other targets and FPC versions stay.
-    Toolchain := ExistingLock.Toolchain;
-    if AOptions.HasUsedSdk then
-      Toolchain := MergeSdkPin(Toolchain, AOptions.UsedSdk);
-    Result.LockUpdated := SyncLockFileOnDisk(RootDir, DesiredLocks, Toolchain);
-  end;
-
-  if FileExists(JoinPath(RootDir, NIK_LOCK_FILENAME)) then
-    AppendUniqueDir(Result.ManifestFiles, ExpandFileName(JoinPath(RootDir, NIK_LOCK_FILENAME)));
+  // The SDK of this build replaces its pin; the pins of other targets and FPC versions stay.
+  Toolchain := ExistingLock.Toolchain;
+  if AOptions.HasUsedSdk then
+    Toolchain := MergeSdkPin(Toolchain, AOptions.UsedSdk);
+  SettleLockFile(RootDir, ExistingLock, DesiredLocks, Toolchain, False, AOptions, Result);
 end;
 
 // Package ids of the root dependencies (any section) that 'nik pkg update <name>' names, by alias, URL or id.
@@ -1520,10 +1579,8 @@ var
     AForTest: Boolean);
   var
     RootCfg: TResolvedManifest;
-    Overrides: TLocalOverrideArray;
     Res: TPackageResolutionResult;
     Desired, LockView: TLockedPackageArray;
-    Resolver: TGraphResolver;
     Dependent, Known: Boolean;
     K, M: Integer;
   begin
@@ -1538,15 +1595,8 @@ var
     AppendLockedPackages(LockView, Union);
     AppendLockedPackages(LockView, View);
     Session.LockView := LockView;
-    Overrides := nil;
-    CollectOverridesFromRootDeps(AParsedRoot.ProjectDir, RootCfg.Dependencies, Overrides);
-    Resolver := TGraphResolver.Create(Session, AParsedRoot.ProjectDir, RootCfg.ProfileName, Overrides, Target,
-      AOptions);
-    try
-      Res := Resolver.Resolve(RootName, RootCfg.Dependencies, Desired, Dependent);
-    finally
-      Resolver.Free;
-    end;
+    Res := ResolveRootDependencies(Session, AParsedRoot.ProjectDir, RootName, RootCfg, Target, AOptions,
+      Desired, Dependent);
     AllSame := not (RootDependsOnSections or Dependent);
 
     for K := 0 to High(Desired) do
@@ -1596,9 +1646,8 @@ begin
     RootName := RootDisplayName('', AParsedRoot.ProjectDir);
 
   ExistingLock := LoadLockFile(AParsedRoot.ProjectDir);
-  Session := TResolveSession.Create;
+  Session := NewResolveSession(AOptions, ExistingLock.Packages);
   try
-    Session.Quiet := AOptions.Quiet or AOptions.SoftMissingForLsp;
     if not Session.Quiet then
       LogPhaseStep(lpResolve, 'Resolving package dependencies...');
     if not AOptions.UpdateAll then
@@ -1645,19 +1694,9 @@ begin
       View := Union;
     end;
 
-    if AOptions.Locked then
-    begin
-      if (Length(Union) > 0) and (not ExistingLock.ExistsOnDisk) then
-        raise ENikError.Create('nik.lock does not exist (--locked requires a committed nik.lock).');
-      if not LockedPackageSetsMatch(ExistingLock.Packages, Union) then
-        raise ENikError.Create('nik.lock is out of sync with nik.yaml (--locked). Run ''nik pkg fetch'' to update nik.lock.');
-    end
-    else if AOptions.AllowLockWrite and (Length(Result.MissingPackages) = 0) then
-      // No SDK is resolved here: the toolchain pins stay as they are
-      Result.LockUpdated := SyncLockFileOnDisk(AParsedRoot.ProjectDir, Union, ExistingLock.Toolchain);
-
-    if FileExists(JoinPath(AParsedRoot.ProjectDir, NIK_LOCK_FILENAME)) then
-      AppendUniqueDir(Result.ManifestFiles, ExpandFileName(JoinPath(AParsedRoot.ProjectDir, NIK_LOCK_FILENAME)));
+    // No SDK is resolved here: the toolchain pins stay as they are
+    SettleLockFile(AParsedRoot.ProjectDir, ExistingLock, Union, ExistingLock.Toolchain, True, AOptions,
+      Result);
   finally
     Session.Free;
   end;

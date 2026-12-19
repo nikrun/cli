@@ -30,6 +30,7 @@ type
     procedure TestExactTagResolvesAnnotatedAndLightweight;
     procedure TestExactTagHintsAndConflicts;
     procedure TestBranchNamesCompareExactly;
+    procedure TestLockedFetchNamesThePackage;
     procedure TestEquivalentTagsOnTwoCommitsWarn;
     procedure TestChangedCacheFailsLockedAndOfflineRuns;
     procedure TestConsumerUnitPathsKeepTheLinkPathsOfThePackage;
@@ -933,6 +934,51 @@ begin
   AssertTrue('--locked: ' + FetchWith(True, False), Pos('integrity mismatch', FetchWith(True, False)) > 0);
   AssertTrue('--offline: ' + FetchWith(False, True), Pos('integrity mismatch', FetchWith(False, True)) > 0);
   AssertEquals('a normal run trusts the cache', '', FetchWith(False, False));
+end;
+
+procedure TPkgResolveTests.TestLockedFetchNamesThePackage;
+const
+  CoreOnly = 'package:' + LineEnding + '  name: locked-names' + LineEnding + '  dependencies:' + LineEnding;
+var
+  Dir, AppId, Msg: string;
+  Lock: TLockFile;
+  I: Integer;
+
+  function LockedFetchError: string;
+  begin
+    Result := '';
+    try
+      Fetch(Dir, True, '', False);
+    except
+      on E: ENikError do
+        Result := E.Message;
+    end;
+  end;
+
+begin
+  Dir := NewProjectDir('locked-names', CoreOnly +
+    '    core: ' + GCoreUrl + '@^1.0.0' + LineEnding +
+    '    app: ' + GAppUrl + '@^1.0.0' + LineEnding);
+  Fetch(Dir, False, '', False);
+  Lock := LoadLockFile(Dir);
+  AppId := '';
+  for I := 0 to High(Lock.Packages) do
+    if Lock.Packages[I].Url = GAppUrl then
+      AppId := Lock.Packages[I].Id;
+  AssertTrue('app is locked', AppId <> '');
+
+  // nik.lock lists app, which nik.yaml no longer needs
+  WriteFileTextUtf8(JoinPath(Dir, 'nik.yaml'), CoreOnly + '    core: ' + GCoreUrl + '@^1.0.0' + LineEnding);
+  Msg := LockedFetchError;
+  AssertTrue('names the stale package: ' + Msg, Pos('''' + AppId + '''', Msg) > 0);
+
+  // nik.lock lacks app, which nik.yaml needs again
+  Fetch(Dir, False, '', False);
+  WriteFileTextUtf8(JoinPath(Dir, 'nik.yaml'), CoreOnly +
+    '    core: ' + GCoreUrl + '@^1.0.0' + LineEnding +
+    '    app: ' + GAppUrl + '@^1.0.0' + LineEnding);
+  Msg := LockedFetchError;
+  AssertTrue('names the missing package: ' + Msg, Pos(AppId, Msg) > 0);
 end;
 
 procedure TPkgResolveTests.TestBranchNamesCompareExactly;
