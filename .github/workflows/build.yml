@@ -86,7 +86,7 @@ jobs:
 
       - name: Install Bootstrap nik
         id: setup-nik
-        uses: nikrun/github-setup@46e22baa1240605c64c70f1ef85f7ce6bf3af1e3 # v1.0.0
+        uses: nikrun/github-setup@3fc57c6a19d917664f8db603dd30904de94ae5d3 # main (nik self version)
         with:
           channel: stable
 
