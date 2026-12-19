@@ -423,7 +423,7 @@ begin
   else
   begin
     FPathResolver.ConfigureFromContext(FManifestOverride, EffProfile, '', EffCwd);
-    if FPathResolver.HasManifest and (FPathResolver.ManifestKind <> mkProgram) then
+    if FPathResolver.HasManifest and (not ArtifactKindOf(FPathResolver.ManifestKind).IsRunnable) then
       raise EDapProtocolError.Create(DAP_ERR_LAUNCH_FAILED,
         Format('nik.yaml describes a %s, not a program: set "program" in the launch configuration ' +
         'to a program that uses it.', [ArtifactKindOf(FPathResolver.ManifestKind).Name]));

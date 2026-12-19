@@ -27,6 +27,9 @@ type
     class function AllowsKey(const Key: string): Boolean; virtual;
     { Free Pascal supports the modes iso and extendedpascal for programs only. }
     class function SupportsIsoModes: Boolean; virtual;
+    { Whether the binary is started by itself: nik run and nik debug start it, Windows gets its default
+      application manifest. }
+    class function IsRunnable: Boolean; virtual;
     { Checks the entry of a resolved manifest that is not built for 'nik test' and fills in the default
       output. Raises a manifest error at ManifestPath:RootLine when RequireEntry and no entry is set. }
     class procedure FinalizeEntryAndOutput(var Resolved: TResolvedManifest; const ManifestPath: string;
@@ -43,6 +46,7 @@ type
     class function Name: string; override;
     class function BinaryArtifact: TCompileArtifactKind; override;
     class function SupportsIsoModes: Boolean; override;
+    class function IsRunnable: Boolean; override;
   protected
     class function MissingEntryMessage(const ProfileName: string): string; override;
   end;
@@ -133,6 +137,11 @@ begin
   Result := False;
 end;
 
+class function TArtifactKind.IsRunnable: Boolean;
+begin
+  Result := False;
+end;
+
 class procedure TArtifactKind.FinalizeEntryAndOutput(var Resolved: TResolvedManifest;
   const ManifestPath: string; RootLine: Integer; RequireEntry: Boolean);
 begin
@@ -160,6 +169,11 @@ begin
 end;
 
 class function TProgramKind.SupportsIsoModes: Boolean;
+begin
+  Result := True;
+end;
+
+class function TProgramKind.IsRunnable: Boolean;
 begin
   Result := True;
 end;

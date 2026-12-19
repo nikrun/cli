@@ -703,7 +703,7 @@ begin
     MaybeAutoPruneProjectCache(Res.Manifest.ProjectDir);
   Result := Output.Finished(Res, Prepared.Warnings);
   BinaryPath := Res.Compile.Spec.OutputBinaryPath;
-  IsProgram := Res.Manifest.Kind = mkProgram;
+  IsProgram := ArtifactKindOf(Res.Manifest.Kind).IsRunnable;
 end;
 
 end.

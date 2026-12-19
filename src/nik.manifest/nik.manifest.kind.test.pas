@@ -20,6 +20,7 @@ type
     procedure TestNameRules;
     procedure TestPackageRejectsBinaryKeys;
     procedure TestIsoModesOnlyForPrograms;
+    procedure TestOnlyAProgramIsRunnable;
     procedure TestEntryAndDefaultOutput;
     procedure TestMissingEntry;
     procedure TestPackageDropsEntryAndOutput;
@@ -153,6 +154,13 @@ begin
   AssertTrue(TPackageKind.AllowsKey('build'));
   AssertTrue(TProgramKind.AllowsKey('entry'));
   AssertTrue(TLibraryKind.AllowsKey('windows'));
+end;
+
+procedure TArtifactKindTests.TestOnlyAProgramIsRunnable;
+begin
+  AssertTrue(ArtifactKindOf(mkProgram).IsRunnable);
+  AssertFalse('a library is loaded, not started', ArtifactKindOf(mkLibrary).IsRunnable);
+  AssertFalse(ArtifactKindOf(mkPackage).IsRunnable);
 end;
 
 procedure TArtifactKindTests.TestIsoModesOnlyForPrograms;

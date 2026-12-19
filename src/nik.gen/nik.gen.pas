@@ -254,7 +254,8 @@ begin
 
   // Without an own manifest a program gets the default one, unless an extra resource may bring its own
   // (a second RT_MANIFEST with the same id would collide); DLLs are never treated as installers.
-  HasManifest := Win.HasManifest or ((AManifest.Kind = mkProgram) and (Length(Win.Resources) = 0));
+  HasManifest := Win.HasManifest or
+    (ArtifactKindOf(AManifest.Kind).IsRunnable and (Length(Win.Resources) = 0));
   if HasManifest then
   begin
     ManifestDst := JoinPath(AGenDir, WINRES_MANIFEST_FILE);
