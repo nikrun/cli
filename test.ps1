@@ -5822,7 +5822,7 @@ package:
         $SelfReleaseDir  = Join-Path $SelfFeedDir $SelfUpdateTag
         New-Item -ItemType Directory -Force -Path $SelfChannelsDir, $SelfReleaseDir | Out-Null
 
-        $VerInfoJson = ((& $SelfBinPath --no-color --nikrun-home $SelfTestHome version --json) | Out-String).Trim() | ConvertFrom-Json
+        $VerInfoJson = ((& $SelfBinPath --no-color --nikrun-home $SelfTestHome self version --json) | Out-String).Trim() | ConvertFrom-Json
         $HostTriplet = "$($VerInfoJson.cpu)-$($VerInfoJson.os)"
         $SelfZipName = "nikrun-cli-$SelfUpdateTag-$HostTriplet.zip"
         $SelfZipPath = Join-Path $SelfReleaseDir $SelfZipName
