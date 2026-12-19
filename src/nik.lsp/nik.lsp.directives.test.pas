@@ -23,6 +23,7 @@ type
     procedure TestControlConditionalAndValueDirectives;
     procedure TestIgnoresDirectivesInStringsCommentsAndUnknownNames;
     procedure TestUtf16ColumnMappingWithMultiByteCharacters;
+    procedure TestModeWithoutLongStrings;
   end;
 
 implementation
@@ -348,6 +349,43 @@ begin
   AssertEquals(18, Hover.Range.StartPos.Character);
   AssertEquals(23, Hover.Range.EndPos.Character);
   AssertTrue(Pos('{$H+}', Hover.Markdown) > 0);
+end;
+
+procedure TLspDirectiveHoverTests.TestModeWithoutLongStrings;
+
+  procedure Expect(const Source: string; Found: Boolean; StartByte: Integer = 0; EndByte: Integer = 0);
+  var
+    S, E: Integer;
+  begin
+    AssertEquals(Source, Found, TryFindModeWithoutLongStrings(Source, S, E));
+    if Found then
+    begin
+      AssertEquals(Source + ': start', StartByte, S);
+      AssertEquals(Source + ': end', EndByte, E);
+    end;
+  end;
+
+begin
+  // Measured with ppca64 3.3.1 and -Sh: string is a ShortString in the files marked True
+  Expect('{$mode objfpc}' + LineEnding + 'unit u;', True, 1, 15);
+  Expect('{$H+}{$mode objfpc}', True, 6, 20);
+  Expect('{$MODE ObjFPC}', True, 1, 15);
+  Expect('{$mode fpc}', True, 1, 12);
+  Expect('{$mode tp}', True, 1, 11);
+  Expect('{$mode objfpc}{$modeswitch advancedrecords}', True, 1, 15);
+  Expect('(*$mode objfpc*)', True, 1, 17);
+  Expect('{$mode delphi}{$mode objfpc}', True, 15, 29);
+  Expect('{$mode objfpc}{$H+}', False);
+  Expect('{$mode objfpc}{$LONGSTRINGS ON}', False);
+  Expect('{$mode objfpc}{$H+,R-}', False);
+  Expect('{$mode delphi}', False);
+  Expect('{$mode delphiunicode}', False);
+  Expect('{$mode objfpc}{$mode delphi}', False);
+  Expect('{$mode objfpc}{$H-}', False);
+  Expect('unit u;', False);
+  Expect('{ $mode objfpc }', False);
+  Expect('// {$mode objfpc}', False);
+  Expect('const S = ''{$mode objfpc}'';', False);
 end;
 
 initialization

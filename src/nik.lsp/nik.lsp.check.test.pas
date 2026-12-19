@@ -49,6 +49,7 @@ type
     procedure TestDiagnosticOfAClosedFileCoversTheToken;
     procedure TestColumnsFollowTheTextTheCompilerRead;
     procedure TestCompiledFilesWithoutDiagnosticsAreListedWhenAsked;
+    procedure TestModeWithoutLongStringsIsAWarning;
     procedure TestStoreKeepsFilesTheRunDidNotCompile;
     procedure TestStoreDropsChangedAndDeletedFiles;
     procedure TestDiagnosticTagsForFpcCodes;
@@ -686,7 +687,7 @@ begin
   Proc.Guarded := False;
   Proc.Start;
   Result := TNikAsyncCompilerCheck.Create(LspProjectCheckOwnerKey, '', '', FProj, Entries,
-    TFpcAsyncRun.Create(Proc));
+    TFpcAsyncRun.Create(Proc), False);
   while not Result.PollFinished do
     Sleep(10);
 end;
@@ -720,6 +721,55 @@ begin
   end;
   AssertFalse('emptied with FreshCache', FileExists(Stale));
   AssertTrue('the directory itself is there', DirectoryExists(LspProjectCheckCacheDir(Ctx)));
+end;
+
+function FindBatch(const Batches: TNikFileDiagnosticsArray; const Path: string): Integer; forward;
+
+procedure TLspCheckTests.TestModeWithoutLongStringsIsAWarning;
+var
+  Entries: TNikOverlayFileEntryArray;
+  UnitPath, Uri: string;
+  LongStrings: Boolean;
+  CompilerCheck: TNikAsyncCompilerCheck;
+  Batches: TNikFileDiagnosticsArray;
+  Idx: Integer;
+begin
+  WriteProjectFile('src/u.pas', 'unit u;' + LineEnding);
+  UnitPath := ProjectPath('src/u.pas');
+  Uri := FilePathToUri(UnitPath);
+  Entries := nil;
+  SetLength(Entries, 1);
+  Entries[0].RelSlashSuffix := '/overlay/src/u.pas';
+  Entries[0].OverlayPath := JoinPath(JoinPath(JoinPath(FRoot, 'overlay'), 'src'), 'u.pas');
+  Entries[0].OrigPath := UnitPath;
+  Entries[0].ClientUri := Uri;
+  // The checked buffer, not the file on disk
+  Entries[0].Text := 'unit u;' + LineEnding + LineEnding + '  {$mode objfpc}' + LineEnding;
+  for LongStrings := False to True do
+  begin
+    CompilerCheck := TNikAsyncCompilerCheck.Create(DocumentUriKey(Uri), Uri, UnitPath, FProj, Entries, nil,
+      LongStrings);
+    try
+      Batches := CompilerCheck.CollectDiagnostics(nil);
+    finally
+      CompilerCheck.Free;
+    end;
+    Idx := FindBatch(Batches, UnitPath);
+    if not LongStrings then
+    begin
+      AssertTrue('nothing to say when nik.yaml keeps short strings',
+        (Idx < 0) or (Length(Batches[Idx].Diagnostics) = 0));
+      Continue;
+    end;
+    AssertTrue('the checked document gets a warning', Idx >= 0);
+    AssertEquals(1, Length(Batches[Idx].Diagnostics));
+    AssertTrue(Batches[Idx].Diagnostics[0].Severity = ldsWarning);
+    AssertEquals('nik', Batches[Idx].Diagnostics[0].Source);
+    AssertEquals(2, Batches[Idx].Diagnostics[0].Range.StartPos.Line);
+    AssertEquals(2, Batches[Idx].Diagnostics[0].Range.StartPos.Character);
+    AssertEquals(16, Batches[Idx].Diagnostics[0].Range.EndPos.Character);
+    AssertTrue(Batches[Idx].Diagnostics[0].Message, Pos('{$H+}', Batches[Idx].Diagnostics[0].Message) > 0);
+  end;
 end;
 
 function FindBatch(const Batches: TNikFileDiagnosticsArray; const Path: string): Integer;

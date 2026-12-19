@@ -20,6 +20,13 @@ function TryResolvePascalDirectiveHoverAtByte(const Source: string; TargetByte: 
 function ResolvePascalDirectiveHover(Doc: TLspDocument; const Position: TLspPosition;
   NestedComments: Boolean = True): TLspHover;
 
+{ The last {$mode} directive of Source after which string is a ShortString although the compiler got -Sh:
+  {$mode} resets long strings to the default of the mode, which is off in every mode but delphi and
+  delphiunicode. False when Source has no such directive or sets {$H+}, {$H-} or {$LONGSTRINGS} after it.
+  StartByte and EndByteExclusive: the directive, 1-based. }
+function TryFindModeWithoutLongStrings(const Source: string;
+  out StartByte, EndByteExclusive: Integer): Boolean;
+
 implementation
 
 uses
@@ -611,6 +618,79 @@ begin
     DirInfo := FpcDirectiveInfo(Dir);
     Markdown := BuildCatalogDirectiveMarkdown(DirInfo, Name, Arg, IsShortSwitch);
     Exit(True);
+  end;
+end;
+
+function TryFindModeWithoutLongStrings(const Source: string;
+  out StartByte, EndByteExclusive: Integer): Boolean;
+var
+  SrcLen, CurPos, DirStart, DirEnd, InnerStart, InnerEnd, I: Integer;
+  Name, Arg: string;
+  IsShortSwitch: Boolean;
+  Mode: TFpcMode;
+  Spans: TShortSwitchSpanArray;
+begin
+  Result := False;
+  StartByte := 0;
+  EndByteExclusive := 0;
+  SrcLen := Length(Source);
+  CurPos := 1;
+  while CurPos <= SrcLen do
+  begin
+    // Not nested: the comments of every mode but fpc and tp, and the start of a file is in none yet
+    DirStart := FindNextCompilerDirective(Source, CurPos, False, SrcLen);
+    if (DirStart < 1) or (DirStart > SrcLen) then
+      Break;
+    DirEnd := FindCommentEnd(Source, DirStart, False);
+    if (DirEnd <= DirStart) or (DirEnd > SrcLen + 1) then
+      Break;
+    CurPos := DirEnd;
+
+    // An unterminated directive ends the file
+    if Source[DirStart] = '{' then
+    begin
+      if Source[DirEnd - 1] <> '}' then
+        Break;
+      InnerStart := DirStart + 2;
+      InnerEnd := DirEnd - 2;
+    end
+    else
+    begin
+      if (DirEnd - 2 < DirStart + 3) or (Source[DirEnd - 2] <> '*') or (Source[DirEnd - 1] <> ')') then
+        Break;
+      InnerStart := DirStart + 3;
+      InnerEnd := DirEnd - 3;
+    end;
+    while (InnerStart <= InnerEnd) and IsBlankOrLineBreak(Source[InnerStart]) do
+      Inc(InnerStart);
+    while (InnerEnd >= InnerStart) and IsBlankOrLineBreak(Source[InnerEnd]) do
+      Dec(InnerEnd);
+    if InnerStart > InnerEnd then
+      Continue;
+
+    if TrySplitShortSwitchList(Source, InnerStart, InnerEnd, Spans) then
+    begin
+      for I := 0 to High(Spans) do
+        if UpCase(Spans[I].Text[1]) = 'H' then
+          Result := False;
+      Continue;
+    end;
+    if not SplitDirectiveNameAndArg(Copy(Source, InnerStart, InnerEnd - InnerStart + 1), Name, Arg,
+      IsShortSwitch) then
+      Continue;
+    if SameText(Name, 'MODE') and TryParseFpcMode(Arg, Mode) then
+    begin
+      Result := not (Mode in [fmDelphi, fmDelphiUnicode]);
+      StartByte := DirStart;
+      EndByteExclusive := DirEnd;
+    end
+    else if (IsShortSwitch and SameText(Name, 'H')) or SameText(Name, 'LONGSTRINGS') then
+      Result := False;
+  end;
+  if not Result then
+  begin
+    StartByte := 0;
+    EndByteExclusive := 0;
   end;
 end;
 

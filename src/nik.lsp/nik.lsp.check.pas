@@ -73,10 +73,14 @@ type
     FOwnerUri: string;
     FOwnerFilePath: string;
     FOverlayEntries: TNikOverlayFileEntryArray;
+    FLongStrings: Boolean;
     function MapOverlayPathToRealPath(const ADiagFilePath: string; out AClientUri: string): string;
+    procedure AddModeWithoutLongStrings(var Buckets: TNikFileDiagnosticsArray);
   public
+    { LongStrings: the project compiles with long strings (build.longStrings), so a {$mode} that turns
+      them off in the owner document gets a warning. }
     constructor Create(const AOwnerKey, AOwnerUri, AOwnerFilePath, AProjectDir: string;
-      const AOverlayEntries: TNikOverlayFileEntryArray; ARun: TFpcAsyncRun);
+      const AOverlayEntries: TNikOverlayFileEntryArray; ARun: TFpcAsyncRun; LongStrings: Boolean);
     destructor Destroy; override;
 
     { Drains pipe output without blocking; returns True once child compiler has exited. }
@@ -178,7 +182,8 @@ uses
   nik.sdk.component.sysroot, nik.cross,
   nik.test.discovery, nik.test.runner, nik.compiler,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project, nik.gen,
-  nik.lsp.manifest, nik.pkg.types, nik.pkg.resolve, nik.protocol.rpc.utf16, nik.fpc.catalog;
+  nik.lsp.manifest, nik.pkg.types, nik.pkg.resolve, nik.protocol.rpc.utf16, nik.fpc.catalog,
+  nik.lsp.directives;
 
 function SameFilePathNative(const A, B: string): Boolean;
 begin
@@ -739,7 +744,7 @@ end;
 { TNikAsyncCompilerCheck }
 
 constructor TNikAsyncCompilerCheck.Create(const AOwnerKey, AOwnerUri, AOwnerFilePath, AProjectDir: string;
-  const AOverlayEntries: TNikOverlayFileEntryArray; ARun: TFpcAsyncRun);
+  const AOverlayEntries: TNikOverlayFileEntryArray; ARun: TFpcAsyncRun; LongStrings: Boolean);
 begin
   inherited Create;
   FOwnerKey := AOwnerKey;
@@ -748,6 +753,49 @@ begin
   FProjectDir := AProjectDir;
   FOverlayEntries := AOverlayEntries;
   FRun := ARun;
+  FLongStrings := LongStrings;
+end;
+
+procedure TNikAsyncCompilerCheck.AddModeWithoutLongStrings(var Buckets: TNikFileDiagnosticsArray);
+var
+  I, K, StartByte, EndByte: Integer;
+  Doc: TLspDocument;
+  D: TLspDiagnostic;
+begin
+  if (not FLongStrings) or (FOwnerUri = '') then
+    Exit;
+  for I := 0 to High(FOverlayEntries) do
+    if FOverlayEntries[I].ClientUri = FOwnerUri then
+    begin
+      // The text the compiler read, as the positions of its own diagnostics
+      Doc := TLspDocument.Create(FOwnerUri, 'objectpascal', 0, StripUtf8Bom(FOverlayEntries[I].Text));
+      try
+        if not TryFindModeWithoutLongStrings(Doc.Text, StartByte, EndByte) then
+          Exit;
+        D := Default(TLspDiagnostic);
+        D.Range := TLspRange.Create(Doc.ByteIndexToPosition(StartByte), Doc.ByteIndexToPosition(EndByte));
+      finally
+        Doc.Free;
+      end;
+      D.Severity := ldsWarning;
+      D.Source := 'nik';
+      D.Message := 'This {$mode} turns long strings off: string is a ShortString (255 characters) in this ' +
+        'file, although nik.yaml sets build.longStrings. Add {$H+} after it.';
+      for K := 0 to High(Buckets) do
+        if Buckets[K].NormalizedKey = FOwnerKey then
+        begin
+          SetLength(Buckets[K].Diagnostics, Length(Buckets[K].Diagnostics) + 1);
+          Buckets[K].Diagnostics[High(Buckets[K].Diagnostics)] := D;
+          Exit;
+        end;
+      SetLength(Buckets, Length(Buckets) + 1);
+      Buckets[High(Buckets)].NormalizedKey := FOwnerKey;
+      Buckets[High(Buckets)].Uri := FOwnerUri;
+      Buckets[High(Buckets)].Diagnostics := nil;
+      SetLength(Buckets[High(Buckets)].Diagnostics, 1);
+      Buckets[High(Buckets)].Diagnostics[0] := D;
+      Exit;
+    end;
 end;
 
 destructor TNikAsyncCompilerCheck.Destroy;
@@ -1004,6 +1052,7 @@ begin
       FindOrAddBucket(DiagKey, DiagUri);
     end;
 
+  AddModeWithoutLongStrings(Buckets);
   Result := Buckets;
 end;
 
@@ -1081,7 +1130,8 @@ begin
     Fpc.Free;
   end;
   Result := TNikAsyncCompilerCheck.Create(
-    OwnerKey, EffectiveOwnerUri, ActiveOrigPath, AContext.ProjectDir, OverlayEntries, Run
+    OwnerKey, EffectiveOwnerUri, ActiveOrigPath, AContext.ProjectDir, OverlayEntries, Run,
+    AContext.CompileSpec.Build.LongStrings
   );
 end;
 
@@ -1234,7 +1284,7 @@ begin
     Fpc.Free;
   end;
   Result := TNikAsyncCompilerCheck.Create(LspProjectCheckOwnerKey, '', Target.EntryPath, Context.ProjectDir,
-    OverlayEntries, Run);
+    OverlayEntries, Run, False);
 end;
 
 { TNikProjectDiagnosticsStore }
