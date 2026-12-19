@@ -238,7 +238,7 @@ begin
   Result.ArtifactKind := cakExecutable;
   Result.Target := TPlatform.Create(caX86_64, osLinux);
   Result.EntryPath := 'main.pas';
-  Result.Warnings.Notes := True;
+  Result.Build.Warnings.Notes := True;
 end;
 
 { The arguments joined by single blanks and framed by blanks, so ' -Sh ' finds exactly one argument. }
@@ -317,23 +317,23 @@ begin
   AssertHasNot(Line, '-Si');
   AssertHasNot(Line, '-B');
 
-  Spec.Mode := 'objfpc';
-  SetLength(Spec.ModeSwitches, 2);
-  Spec.ModeSwitches[0] := 'advancedrecords';
-  Spec.ModeSwitches[1] := 'typehelpers';
-  Spec.LongStrings := True;
-  Spec.HasCOperators := True;
-  Spec.COperators := True;
-  Spec.HasInline := True;
-  Spec.Inline := True;
+  Spec.Build.Mode := 'objfpc';
+  SetLength(Spec.Build.ModeSwitches, 2);
+  Spec.Build.ModeSwitches[0] := 'advancedrecords';
+  Spec.Build.ModeSwitches[1] := 'typehelpers';
+  Spec.Build.LongStrings := True;
+  Spec.Build.HasCOperators := True;
+  Spec.Build.COperators := True;
+  Spec.Build.HasInline := True;
+  Spec.Build.Inline := True;
   Spec.CleanRebuild := True;
-  Spec.Warnings.HasHints := True;
-  Spec.Warnings.Hints := False;
-  Spec.Warnings.Notes := False;
-  Spec.Warnings.AsErrors := True;
-  SetLength(Spec.Warnings.Suppress, 2);
-  Spec.Warnings.Suppress[0] := '5023';
-  Spec.Warnings.Suppress[1] := '6058';
+  Spec.Build.Warnings.HasHints := True;
+  Spec.Build.Warnings.Hints := False;
+  Spec.Build.Warnings.Notes := False;
+  Spec.Build.Warnings.AsErrors := True;
+  SetLength(Spec.Build.Warnings.Suppress, 2);
+  Spec.Build.Warnings.Suppress[0] := '5023';
+  Spec.Build.Warnings.Suppress[1] := '6058';
   Line := ArgLine(Spec);
   AssertBefore(Line, '-Mobjfpc', '-Madvancedrecords');
   AssertBefore(Line, '-Madvancedrecords', '-Mtypehelpers');
@@ -346,9 +346,9 @@ begin
   AssertHas(Line, '-Sew');
   AssertHas(Line, '-vm5023,6058');
 
-  Spec.COperators := False;
-  Spec.Inline := False;
-  Spec.Warnings.Hints := True;
+  Spec.Build.COperators := False;
+  Spec.Build.Inline := False;
+  Spec.Build.Warnings.Hints := True;
   Line := ArgLine(Spec);
   AssertHas(Line, '-Sc-');
   AssertHas(Line, '-Si-');
@@ -360,17 +360,17 @@ var
   Spec: TCompileSpec;
 begin
   Spec := ExeSpec;
-  Spec.HasSubsystem := True;
-  Spec.Subsystem := csGui;
+  Spec.Build.HasSubsystem := True;
+  Spec.Build.Subsystem := csGui;
   AssertHasNot('not on Linux', ArgLine(Spec), '-WG');
   Spec.Target.Os := osWin64;
   AssertHas(ArgLine(Spec), '-WG');
-  Spec.Subsystem := csConsole;
+  Spec.Build.Subsystem := csConsole;
   AssertHas(ArgLine(Spec), '-WG-');
   Spec.ArtifactKind := cakSharedLibrary;
   AssertHasNot('not for a library', ArgLine(Spec), '-WG-');
   Spec.ArtifactKind := cakExecutable;
-  Spec.HasSubsystem := False;
+  Spec.Build.HasSubsystem := False;
   AssertHasNot('not unless set', ArgLine(Spec), '-WG-');
 end;
 
@@ -385,20 +385,20 @@ begin
   AssertHas('PIC for a library outside Windows', ArgLine(Spec), '-Cg');
   Spec.Target.Os := osWin64;
   AssertHasNot('no PIC for a Windows DLL', ArgLine(Spec), '-Cg');
-  Spec.Pic := cpmOn;
+  Spec.Build.Pic := cpmOn;
   AssertHas(ArgLine(Spec), '-Cg');
-  Spec.Pic := cpmOff;
+  Spec.Build.Pic := cpmOff;
   AssertHas(ArgLine(Spec), '-Cg-');
 
   Spec := ExeSpec;
-  Spec.CpuType := 'native';
-  Spec.FpuType := 'default';
+  Spec.Build.CpuType := 'native';
+  Spec.Build.FpuType := 'default';
   Line := ArgLine(Spec);
   AssertTrue('native and default leave the choice to the compiler: ' + Line,
     (Pos(' -Cp', Line) = 0) and (Pos(' -Cf', Line) = 0) and (Pos(' -Cs', Line) = 0));
-  Spec.CpuType := 'ARMV8';
-  Spec.FpuType := 'vfpv3';
-  Spec.StackSize := 1048576;
+  Spec.Build.CpuType := 'ARMV8';
+  Spec.Build.FpuType := 'vfpv3';
+  Spec.Build.StackSize := 1048576;
   Line := ArgLine(Spec);
   AssertHas(Line, '-CpARMV8');
   AssertHas(Line, '-Cfvfpv3');
@@ -411,12 +411,12 @@ var
   Line: string;
 begin
   Spec := ExeSpec;
-  SetLength(Spec.Defines, 2);
-  Spec.Defines[0] := 'RELEASE';
-  Spec.Defines[1] := 'NIK';
-  SetLength(Spec.Undefines, 1);
-  Spec.Undefines[0] := 'DEBUG';
-  Spec.DebugInfo := 'none';
+  SetLength(Spec.Build.Defines, 2);
+  Spec.Build.Defines[0] := 'RELEASE';
+  Spec.Build.Defines[1] := 'NIK';
+  SetLength(Spec.Build.Undefines, 1);
+  Spec.Build.Undefines[0] := 'DEBUG';
+  Spec.Build.DebugInfo := 'none';
   Line := ArgLine(Spec);
   AssertBefore(Line, '-uDEBUG', '-dRELEASE');
   AssertBefore(Line, '-dRELEASE', '-dNIK');
@@ -433,8 +433,8 @@ procedure TCompilerArgsTests.TestDebugInfoVariants;
     I: Integer;
   begin
     Spec := ExeSpec;
-    Spec.DebugInfo := DebugInfo;
-    Spec.Heaptrc := Heaptrc;
+    Spec.Build.DebugInfo := DebugInfo;
+    Spec.Build.Heaptrc := Heaptrc;
     Line := Trim(ArgLine(Spec));
     Parts := Line.Split([' ']);
     Result := '';
@@ -464,10 +464,10 @@ procedure TCompilerArgsTests.TestRuntimeChecks;
     I: Integer;
   begin
     Spec := ExeSpec;
-    Spec.HasExplicitChecks := True;
-    SetLength(Spec.Checks, Length(Checks));
+    Spec.Build.HasExplicitChecks := True;
+    SetLength(Spec.Build.Checks, Length(Checks));
     for I := 0 to High(Checks) do
-      Spec.Checks[I] := Checks[I];
+      Spec.Build.Checks[I] := Checks[I];
     Result := ArgLine(Spec);
   end;
 
@@ -491,21 +491,21 @@ begin
     (Pos(' -O', Line) = 0) and (Pos(' -CX', Line) = 0) and (Pos(' -Xs', Line) = 0));
 
   Spec := ExeSpec;
-  Spec.HasOptimization := True;
-  Spec.Optimization := 0;
-  Spec.HasSmartLink := True;
-  Spec.SmartLink := False;
-  Spec.HasStripSymbols := True;
-  Spec.StripSymbols := False;
+  Spec.Build.HasOptimization := True;
+  Spec.Build.Optimization := 0;
+  Spec.Build.HasSmartLink := True;
+  Spec.Build.SmartLink := False;
+  Spec.Build.HasStripSymbols := True;
+  Spec.Build.StripSymbols := False;
   Line := ArgLine(Spec);
   AssertHas(Line, '-O-');
   AssertHas(Line, '-CX-');
   AssertHas(Line, '-XX-');
   AssertHas(Line, '-Xs-');
 
-  Spec.Optimization := 3;
-  Spec.SmartLink := True;
-  Spec.StripSymbols := True;
+  Spec.Build.Optimization := 3;
+  Spec.Build.SmartLink := True;
+  Spec.Build.StripSymbols := True;
   Line := ArgLine(Spec);
   AssertHas(Line, '-O3');
   AssertHas(Line, '-CX');
@@ -531,8 +531,8 @@ begin
   Spec.ObjectPaths[0] := 'obj';
   Spec.UnitOutputDir := '.nik/cache/debug';
   Spec.OutputBinaryPath := '.nik/bin/app';
-  SetLength(Spec.ExtraArgs, 1);
-  Spec.ExtraArgs[0] := '-Xi';
+  SetLength(Spec.Build.FpcArgs, 1);
+  Spec.Build.FpcArgs[0] := '-Xi';
   Line := ArgLine(Spec);
   AssertBefore(Line, '-Fiinc', '-Fusrc');
   AssertBefore(Line, '-Fusrc', '-Fulib/units');
@@ -561,8 +561,8 @@ begin
   SetLength(Spec.LinkLibraries, 2);
   Spec.LinkLibraries[0] := 'ssl';
   Spec.LinkLibraries[1] := '-lz';
-  SetLength(Spec.LinkerArgs, 1);
-  Spec.LinkerArgs[0] := '--as-needed';
+  SetLength(Spec.Build.LinkerArgs, 1);
+  Spec.Build.LinkerArgs[0] := '--as-needed';
   Line := ArgLine(Spec);
   AssertBefore(Line, '-k-lssl', '-k-lz');
   AssertBefore(Line, '-k-lz', '-k--as-needed');
@@ -670,8 +670,8 @@ begin
 
   WriteFileTextUtf8(Stale, 'x');
   Spec.CleanRebuild := False;
-  SetLength(Spec.Defines, 1);
-  Spec.Defines[0] := 'OTHER';
+  SetLength(Spec.Build.Defines, 1);
+  Spec.Build.Defines[0] := 'OTHER';
   RunCompile(Spec);
   AssertFalse('other arguments empty it', FileExists(Stale));
 end;

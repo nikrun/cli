@@ -1676,20 +1676,22 @@ begin
   if not (FWorkspaceReady and IsLspTestDocument(FilePath) and EnsureTestWorkspace) then
     Exit;
 
-  for I := 0 to High(FTestWorkspace.CompileSpec.Defines) do
-    if not ContainsDefineEntry(FWorkspace.CompileSpec.Defines, FTestWorkspace.CompileSpec.Defines[I]) then
-      AppendStringItem(ExtraDefines, FTestWorkspace.CompileSpec.Defines[I]);
+  for I := 0 to High(FTestWorkspace.CompileSpec.Build.Defines) do
+    if not ContainsDefineEntry(FWorkspace.CompileSpec.Build.Defines,
+      FTestWorkspace.CompileSpec.Build.Defines[I]) then
+      AppendStringItem(ExtraDefines, FTestWorkspace.CompileSpec.Build.Defines[I]);
 
-  for I := 0 to High(FWorkspace.CompileSpec.Defines) do
+  for I := 0 to High(FWorkspace.CompileSpec.Build.Defines) do
   begin
-    DefName := ExtractDefineName(FWorkspace.CompileSpec.Defines[I]);
-    if (DefName <> '') and (not ContainsDefineName(FTestWorkspace.CompileSpec.Defines, DefName)) then
+    DefName := ExtractDefineName(FWorkspace.CompileSpec.Build.Defines[I]);
+    if (DefName <> '') and (not ContainsDefineName(FTestWorkspace.CompileSpec.Build.Defines, DefName)) then
       AppendStringItem(ExtraUndefines, DefName);
   end;
 
-  for I := 0 to High(FTestWorkspace.CompileSpec.Undefines) do
-    if not ContainsDefineEntry(FWorkspace.CompileSpec.Undefines, FTestWorkspace.CompileSpec.Undefines[I]) then
-      AppendStringItem(ExtraUndefines, FTestWorkspace.CompileSpec.Undefines[I]);
+  for I := 0 to High(FTestWorkspace.CompileSpec.Build.Undefines) do
+    if not ContainsDefineEntry(FWorkspace.CompileSpec.Build.Undefines,
+      FTestWorkspace.CompileSpec.Build.Undefines[I]) then
+      AppendStringItem(ExtraUndefines, FTestWorkspace.CompileSpec.Build.Undefines[I]);
 end;
 
 procedure TNikPascalLspServer.SendInactiveRegionsNotification(const Uri: string;

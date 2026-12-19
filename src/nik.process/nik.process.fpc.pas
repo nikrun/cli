@@ -158,20 +158,20 @@ begin
   AppendArg(Result, FpcFlagOff(ffLogo));
 
   // Structured warning/hint/note & message suppression controls
-  if Spec.Warnings.HasHints then
-    AppendArg(Result, FpcFlagToggle(ffShowHints, Spec.Warnings.Hints));
-  if not Spec.Warnings.Notes then
+  if Spec.Build.Warnings.HasHints then
+    AppendArg(Result, FpcFlagToggle(ffShowHints, Spec.Build.Warnings.Hints));
+  if not Spec.Build.Warnings.Notes then
     AppendArg(Result, FpcFlagOff(ffShowNotes));
-  if Spec.Warnings.AsErrors then
+  if Spec.Build.Warnings.AsErrors then
     AppendArg(Result, FpcFlagOn(ffWarningsAsErrors));
-  if Length(Spec.Warnings.Suppress) > 0 then
+  if Length(Spec.Build.Warnings.Suppress) > 0 then
   begin
     SuppressCsv := '';
-    for I := 0 to High(Spec.Warnings.Suppress) do
+    for I := 0 to High(Spec.Build.Warnings.Suppress) do
     begin
       if SuppressCsv <> '' then
         SuppressCsv := SuppressCsv + ',';
-      SuppressCsv := SuppressCsv + Spec.Warnings.Suppress[I];
+      SuppressCsv := SuppressCsv + Spec.Build.Warnings.Suppress[I];
     end;
     AppendArg(Result, FpcFlagValue(ffSuppressMessage, SuppressCsv));
   end;
@@ -180,32 +180,32 @@ begin
     AppendArg(Result, FpcFlagOn(ffCleanRebuild));
 
   // Dialect, modeswitches, strings & C-style operators
-  if Spec.Mode <> '' then
-    AppendArg(Result, FpcFlagValue(ffModeOrSwitch, Spec.Mode));
-  for I := 0 to High(Spec.ModeSwitches) do
-    AppendArg(Result, FpcFlagValue(ffModeOrSwitch, Spec.ModeSwitches[I]));
+  if Spec.Build.Mode <> '' then
+    AppendArg(Result, FpcFlagValue(ffModeOrSwitch, Spec.Build.Mode));
+  for I := 0 to High(Spec.Build.ModeSwitches) do
+    AppendArg(Result, FpcFlagValue(ffModeOrSwitch, Spec.Build.ModeSwitches[I]));
 
-  AppendArg(Result, FpcFlagToggle(ffLongStrings, Spec.LongStrings));
+  AppendArg(Result, FpcFlagToggle(ffLongStrings, Spec.Build.LongStrings));
 
-  if Spec.HasCOperators then
-    AppendArg(Result, FpcFlagToggle(ffCOperators, Spec.COperators));
+  if Spec.Build.HasCOperators then
+    AppendArg(Result, FpcFlagToggle(ffCOperators, Spec.Build.COperators));
 
-  if Spec.HasInline then
-    AppendArg(Result, FpcFlagToggle(ffInline, Spec.Inline));
+  if Spec.Build.HasInline then
+    AppendArg(Result, FpcFlagToggle(ffInline, Spec.Build.Inline));
 
   // Subsystem, PIC, CPU/FPU & stack size
   if (Spec.ArtifactKind = cakExecutable) and
-     Spec.Target.IsWindows and Spec.HasSubsystem then
+     Spec.Target.IsWindows and Spec.Build.HasSubsystem then
   begin
-    case Spec.Subsystem of
+    case Spec.Build.Subsystem of
       csGui:     AppendArg(Result, FpcFlagOn(ffWinGuiApp));
       csConsole: AppendArg(Result, FpcFlagOff(ffWinGuiApp));
     else
-      raise ENikError.CreateFmt('Unsupported TCompileSubsystem ordinal: %d', [Ord(Spec.Subsystem)]);
+      raise ENikError.CreateFmt('Unsupported TCompileSubsystem ordinal: %d', [Ord(Spec.Build.Subsystem)]);
     end;
   end;
 
-  case Spec.Pic of
+  case Spec.Build.Pic of
     cpmOn:  AppendArg(Result, FpcFlagOn(ffPic));
     cpmOff: AppendArg(Result, FpcFlagOff(ffPic));
     cpmAuto:
@@ -213,28 +213,28 @@ begin
          (not Spec.Target.IsWindows) then
         AppendArg(Result, FpcFlagOn(ffPic));
   else
-    raise ENikError.CreateFmt('Unsupported TCompilePicMode ordinal: %d', [Ord(Spec.Pic)]);
+    raise ENikError.CreateFmt('Unsupported TCompilePicMode ordinal: %d', [Ord(Spec.Build.Pic)]);
   end;
 
-  if (Spec.CpuType <> '') and
-     (not SameText(Spec.CpuType, 'native')) and
-     (not SameText(Spec.CpuType, 'default')) then
-    AppendArg(Result, FpcFlagValue(ffCpuType, Spec.CpuType));
+  if (Spec.Build.CpuType <> '') and
+     (not SameText(Spec.Build.CpuType, 'native')) and
+     (not SameText(Spec.Build.CpuType, 'default')) then
+    AppendArg(Result, FpcFlagValue(ffCpuType, Spec.Build.CpuType));
 
-  if (Spec.FpuType <> '') and (not SameText(Spec.FpuType, 'default')) then
-    AppendArg(Result, FpcFlagValue(ffFpuType, Spec.FpuType));
+  if (Spec.Build.FpuType <> '') and (not SameText(Spec.Build.FpuType, 'default')) then
+    AppendArg(Result, FpcFlagValue(ffFpuType, Spec.Build.FpuType));
 
-  if Spec.StackSize > 0 then
-    AppendArg(Result, FpcFlagValue(ffStackSize, IntToStr(Spec.StackSize)));
+  if Spec.Build.StackSize > 0 then
+    AppendArg(Result, FpcFlagValue(ffStackSize, IntToStr(Spec.Build.StackSize)));
 
   // Undefines before defines
-  for I := 0 to High(Spec.Undefines) do
-    AppendArg(Result, FpcFlagValue(ffUndefine, Spec.Undefines[I]));
-  for I := 0 to High(Spec.Defines) do
-    AppendArg(Result, FpcFlagValue(ffDefine, Spec.Defines[I]));
+  for I := 0 to High(Spec.Build.Undefines) do
+    AppendArg(Result, FpcFlagValue(ffUndefine, Spec.Build.Undefines[I]));
+  for I := 0 to High(Spec.Build.Defines) do
+    AppendArg(Result, FpcFlagValue(ffDefine, Spec.Build.Defines[I]));
 
   // Debug info (placed after defines so explicit settings override fpc.cfg #IFDEF blocks)
-  if TryParseFpcDebugInfoFormat(Spec.DebugInfo, DebugFmt) then
+  if TryParseFpcDebugInfoFormat(Spec.Build.DebugInfo, DebugFmt) then
   begin
     case DebugFmt of
       fdiNone:
@@ -270,17 +270,17 @@ begin
     end;
   end;
 
-  if Spec.Heaptrc then
+  if Spec.Build.Heaptrc then
   begin
     AppendArg(Result, FpcFlagOn(ffDebugHeaptrc));
     AppendArg(Result, FpcFlagOn(ffDebugLineInfo));
   end;
 
-  if Spec.HasAssertions then
-    AppendArg(Result, FpcFlagToggle(ffAssertions, Spec.Assertions));
+  if Spec.Build.HasAssertions then
+    AppendArg(Result, FpcFlagToggle(ffAssertions, Spec.Build.Assertions));
 
   // Runtime checks
-  if Spec.HasExplicitChecks then
+  if Spec.Build.HasExplicitChecks then
   begin
     ChkRange := False;
     ChkOverflow := False;
@@ -288,9 +288,9 @@ begin
     ChkStack := False;
     ChkObject := False;
 
-    for I := 0 to High(Spec.Checks) do
+    for I := 0 to High(Spec.Build.Checks) do
     begin
-      ChkLower := LowerCase(Spec.Checks[I]);
+      ChkLower := LowerCase(Spec.Build.Checks[I]);
       if ChkLower = 'none' then
       begin
         ChkRange := False;
@@ -328,22 +328,22 @@ begin
   end;
 
   // Optimization, smart-linking & symbol stripping
-  if Spec.HasOptimization then
+  if Spec.Build.HasOptimization then
   begin
-    if Spec.Optimization <= 0 then
+    if Spec.Build.Optimization <= 0 then
       AppendArg(Result, FpcFlagOff(ffOptimization))
     else
-      AppendArg(Result, FpcFlagValue(ffOptimization, IntToStr(Spec.Optimization)));
+      AppendArg(Result, FpcFlagValue(ffOptimization, IntToStr(Spec.Build.Optimization)));
   end;
 
-  if Spec.HasSmartLink then
+  if Spec.Build.HasSmartLink then
   begin
-    AppendArg(Result, FpcFlagToggle(ffCreateSmartLink, Spec.SmartLink));
-    AppendArg(Result, FpcFlagToggle(ffLinkSmart, Spec.SmartLink));
+    AppendArg(Result, FpcFlagToggle(ffCreateSmartLink, Spec.Build.SmartLink));
+    AppendArg(Result, FpcFlagToggle(ffLinkSmart, Spec.Build.SmartLink));
   end;
 
-  if Spec.HasStripSymbols then
-    AppendArg(Result, FpcFlagToggle(ffStripSymbols, Spec.StripSymbols));
+  if Spec.Build.HasStripSymbols then
+    AppendArg(Result, FpcFlagToggle(ffStripSymbols, Spec.Build.StripSymbols));
 
   // Search paths
   for I := 0 to High(Spec.IncludePaths) do
@@ -391,13 +391,13 @@ begin
       else
         AppendArg(Result, FpcFlagValue(ffLinkerArg, '-l' + LibItem));
     end;
-    for I := 0 to High(Spec.LinkerArgs) do
-      AppendArg(Result, FpcFlagValue(ffLinkerArg, Spec.LinkerArgs[I]));
+    for I := 0 to High(Spec.Build.LinkerArgs) do
+      AppendArg(Result, FpcFlagValue(ffLinkerArg, Spec.Build.LinkerArgs[I]));
   end;
 
   // Escape-hatch extra compiler arguments
-  for I := 0 to High(Spec.ExtraArgs) do
-    AppendArg(Result, Spec.ExtraArgs[I]);
+  for I := 0 to High(Spec.Build.FpcArgs) do
+    AppendArg(Result, Spec.Build.FpcArgs[I]);
 
   // Entry source file
   if Spec.EntryPath <> '' then

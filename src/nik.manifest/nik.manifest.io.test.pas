@@ -3,7 +3,7 @@ unit nik.manifest.io.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.manifest.types, nik.manifest.io;
+  SysUtils, fpcunit, testregistry, nik.types, nik.manifest.types, nik.manifest.io, nik.compiler.types;
 
 type
   TManifestIoTests = class(TTestCase)
@@ -355,16 +355,16 @@ begin
     '      suppress: [5024, 5028]' + LineEnding);
   AssertEquals('the mode in its canonical spelling', 'delphi', B.Mode);
   AssertEquals(2, Length(B.ModeSwitches));
-  AssertTrue('subsystem in any case', B.HasSubsystem and (B.Subsystem = asGui));
-  AssertTrue(B.HasPic and (B.Pic = pmAuto));
+  AssertTrue('subsystem in any case', B.HasSubsystem and (B.Subsystem = csGui));
+  AssertTrue(B.HasPic and (B.Pic = cpmAuto));
   AssertTrue('zero is a stack size', B.HasStackSize and (B.StackSize = 0));
   AssertEquals('lineinfo', B.DebugInfo);
   AssertEquals(3, B.Optimization);
   AssertEquals(4, Length(B.Checks));
   AssertEquals('5028', B.Warnings.Suppress[1]);
 
-  AssertTrue('pic: true is on', BuildOf('    pic: true' + LineEnding).Pic = pmOn);
-  AssertTrue('pic: off is the YAML boolean false', BuildOf('    pic: off' + LineEnding).Pic = pmOff);
+  AssertTrue('pic: true is on', BuildOf('    pic: true' + LineEnding).Pic = cpmOn);
+  AssertTrue('pic: off is the YAML boolean false', BuildOf('    pic: off' + LineEnding).Pic = cpmOff);
   AssertEquals('debugInfo: true is dwarf2', 'dwarf2', BuildOf('    debugInfo: true' + LineEnding).DebugInfo);
   AssertEquals('debugInfo: false is none', 'none', BuildOf('    debugInfo: false' + LineEnding).DebugInfo);
   AssertEquals('optimization: true is level 2', 2, BuildOf('    optimization: true' + LineEnding).Optimization);

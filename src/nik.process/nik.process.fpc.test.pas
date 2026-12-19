@@ -102,7 +102,7 @@ begin
   Spec.Target := Spec.Host;
   Spec.ArtifactKind := cakCheckOnly;
   Spec.EntryPath := JoinPath(FDir, 'app.pas');
-  Spec.LongStrings := True;
+  Spec.Build.LongStrings := True;
 
   Fake := TFakeProcessRunner.Create;
   Client := TFpcClient.Create(Spec.CompilerBinary, Spec.CompilerBinDir, Fake);

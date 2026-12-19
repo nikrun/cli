@@ -1621,10 +1621,10 @@ begin
   Context.CacheSlot := SlotPaths;
   Context.CacheDir := SlotPaths.UnitsDir;
   Context.CompileSpec.CompilerBinary := Compiler.ResolvePaths.PpcBinary;
-  Context.CompileSpec.Mode := TestManifest.Mode;
-  Context.CompileSpec.ModeSwitches := Copy(TestManifest.ModeSwitches);
-  Context.CompileSpec.Defines := Copy(TestManifest.Defines);
-  Context.CompileSpec.Undefines := Copy(TestManifest.Undefines);
+  Context.CompileSpec.Build.Mode := TestManifest.Build.Mode;
+  Context.CompileSpec.Build.ModeSwitches := Copy(TestManifest.Build.ModeSwitches);
+  Context.CompileSpec.Build.Defines := Copy(TestManifest.Build.Defines);
+  Context.CompileSpec.Build.Undefines := Copy(TestManifest.Build.Undefines);
   SetLength(Context.CompileSpec.UnitPaths, Length(TestManifest.UnitPaths));
   for I := 0 to High(TestManifest.UnitPaths) do
     Context.CompileSpec.UnitPaths[I] := ResolveRelativePath(TestManifest.ProjectDir, TestManifest.UnitPaths[I]);

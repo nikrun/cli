@@ -16,7 +16,7 @@ implementation
 
 uses
   nik.types, nik.paths, nik.fs, nik.yaml, nik.platform, nik.sdk, nik.semver, nik.pkg.spec,
-  nik.manifest.schema, nik.manifest.kind, nik.fpc.catalog;
+  nik.manifest.schema, nik.manifest.kind, nik.fpc.catalog, nik.compiler.types;
 
 type
   TOverlayScope = (osRoot, osTest, osTarget, osProfile, osTemplateRoot, osTemplateSub);
@@ -302,21 +302,21 @@ begin
   end;
 end;
 
-function ParseSubsystem(ANode: TYamlNode; const AFieldName, AManifestPath: string): TAppSubsystem;
+function ParseSubsystem(ANode: TYamlNode; const AFieldName, AManifestPath: string): TCompileSubsystem;
 var
   Lower: string;
 begin
   Lower := LowerCase(ExpectScalarString(ANode, AFieldName, AManifestPath));
   if Lower = 'console' then
-    Result := asConsole
+    Result := csConsole
   else if Lower = 'gui' then
-    Result := asGui
+    Result := csGui
   else
     RaiseSourceError(AManifestPath, ANode.Line,
       Format('Invalid %s ''%s'' (expected console or gui).', [AFieldName, ANode.ScalarValue]));
 end;
 
-function ParsePicMode(ANode: TYamlNode; const AFieldName, AManifestPath: string): TPicMode;
+function ParsePicMode(ANode: TYamlNode; const AFieldName, AManifestPath: string): TCompilePicMode;
 var
   B: Boolean;
   Lower: string;
@@ -324,14 +324,14 @@ begin
   if ANode.AsBoolean(B) then
   begin
     if B then
-      Exit(pmOn)
+      Exit(cpmOn)
     else
-      Exit(pmOff);
+      Exit(cpmOff);
   end;
 
   Lower := LowerCase(ExpectScalarString(ANode, AFieldName, AManifestPath));
   if Lower = 'auto' then
-    Result := pmAuto
+    Result := cpmAuto
   else
     RaiseSourceError(AManifestPath, ANode.Line,
       Format('Invalid %s ''%s'' (expected auto, true, or false).', [AFieldName, ANode.ScalarValue]));

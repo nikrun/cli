@@ -3,12 +3,10 @@ unit nik.manifest.types;
 interface
 
 uses
-  SysUtils, nik.types;
+  SysUtils, nik.types, nik.compiler.types;
 
 type
   TManifestKind = (mkProgram, mkLibrary, mkPackage);
-  TPicMode = (pmAuto, pmOn, pmOff);
-  TAppSubsystem = (asConsole, asGui);
   TDependencySourceKind = (dskLocalPath, dskLocalArchive, dskGitRepo, dskArchiveUrl);
 
   { What a Git dependency pins: a SemVer range over the tags ('version'), a commit ('rev'), a branch, an
@@ -81,9 +79,9 @@ type
 
     // Subsystem & code generation
     HasSubsystem: Boolean;
-    Subsystem: TAppSubsystem;
+    Subsystem: TCompileSubsystem;
     HasPic: Boolean;
-    Pic: TPicMode;
+    Pic: TCompilePicMode;
     HasCpuType: Boolean;
     CpuType: string;
     HasFpuType: Boolean;
@@ -249,14 +247,6 @@ type
     Profiles: TNamedOverlayArray;
   end;
 
-  TWarningsConfig = record
-    AsErrors: Boolean;
-    HasHints: Boolean;
-    Hints: Boolean;
-    Notes: Boolean;
-    Suppress: TStringArray;
-  end;
-
   // Effective 'windows' section after all overlays; empty strings mean "not set" (defaults are
   // derived by the resource generator from the rest of the resolved manifest).
   TResolvedWindows = record
@@ -305,21 +295,6 @@ type
     TargetSpec: string;
     TargetSpecLine: Integer;
 
-    Mode: string;
-    LongStrings: Boolean;
-    HasCOperators: Boolean;
-    COperators: Boolean;
-    HasInline: Boolean;
-    Inline: Boolean;
-    ModeSwitches: TStringArray;
-
-    HasSubsystem: Boolean;
-    Subsystem: TAppSubsystem;
-    Pic: TPicMode;
-    CpuType: string;
-    FpuType: string;
-    StackSize: Integer;
-
     UnitPaths: TStringArray;
     IncludePaths: TStringArray;
     HasExplicitIncludePaths: Boolean;
@@ -328,28 +303,10 @@ type
     LibraryPaths: TStringArray;
     ObjectPaths: TStringArray;
     ResourcePaths: TStringArray;
-
-    Defines: TStringArray;
-    Undefines: TStringArray;
-
-    DebugInfo: string;
-    Heaptrc: Boolean;
-    HasAssertions: Boolean;
-    Assertions: Boolean;
-    HasExplicitChecks: Boolean;
-    Checks: TStringArray;
-
-    Warnings: TWarningsConfig;
-
-    HasOptimization: Boolean;
-    Optimization: Integer;
-    HasSmartLink: Boolean;
-    SmartLink: Boolean;
-    HasStripSymbols: Boolean;
-    StripSymbols: Boolean;
     LinkLibraries: TStringArray;
-    LinkerArgs: TStringArray;
-    FpcArgs: TStringArray;
+
+    { What the compiler gets of the settings; BuildCompileSpecFromManifest hands it on unchanged. }
+    Build: TBuildSettings;
 
     Windows: TResolvedWindows;
 

@@ -32,7 +32,7 @@ procedure ValidateManifestSearchPaths(const Manifest: TResolvedManifest; var War
 implementation
 
 uses
-  nik.types, nik.paths, nik.manifest.kind, nik.fpc.catalog;
+  nik.types, nik.paths, nik.manifest.kind, nik.fpc.catalog, nik.compiler.types;
 
 const
   // Paths in lists are compared without case where the file system does so (Windows)
@@ -205,25 +205,25 @@ begin
     AConfig.TargetSpecLine := AOverlay.Toolchain.TargetLine;
   end;
 
-  ApplyOptStr(AOverlay.Build.HasMode, AOverlay.Build.Mode, AConfig.Mode);
-  ApplyOptBool(AOverlay.Build.HasLongStrings, AOverlay.Build.LongStrings, AConfig.LongStrings);
+  ApplyOptStr(AOverlay.Build.HasMode, AOverlay.Build.Mode, AConfig.Build.Mode);
+  ApplyOptBool(AOverlay.Build.HasLongStrings, AOverlay.Build.LongStrings, AConfig.Build.LongStrings);
   ApplyOptTrackedBool(AOverlay.Build.HasCOperators, AOverlay.Build.COperators,
-    AConfig.HasCOperators, AConfig.COperators);
+    AConfig.Build.HasCOperators, AConfig.Build.COperators);
   ApplyOptTrackedBool(AOverlay.Build.HasInline, AOverlay.Build.Inline,
-    AConfig.HasInline, AConfig.Inline);
-  ApplyOptList(AOverlay.Build.HasModeSwitches, AOverlay.Build.ModeSwitches, AConfig.ModeSwitches, True);
+    AConfig.Build.HasInline, AConfig.Build.Inline);
+  ApplyOptList(AOverlay.Build.HasModeSwitches, AOverlay.Build.ModeSwitches, AConfig.Build.ModeSwitches, True);
 
   if AOverlay.Build.HasSubsystem then
   begin
-    AConfig.HasSubsystem := True;
-    AConfig.Subsystem := AOverlay.Build.Subsystem;
+    AConfig.Build.HasSubsystem := True;
+    AConfig.Build.Subsystem := AOverlay.Build.Subsystem;
   end;
   if AOverlay.Build.HasPic then
-    AConfig.Pic := AOverlay.Build.Pic;
-  ApplyOptStr(AOverlay.Build.HasCpuType, AOverlay.Build.CpuType, AConfig.CpuType);
-  ApplyOptStr(AOverlay.Build.HasFpuType, AOverlay.Build.FpuType, AConfig.FpuType);
+    AConfig.Build.Pic := AOverlay.Build.Pic;
+  ApplyOptStr(AOverlay.Build.HasCpuType, AOverlay.Build.CpuType, AConfig.Build.CpuType);
+  ApplyOptStr(AOverlay.Build.HasFpuType, AOverlay.Build.FpuType, AConfig.Build.FpuType);
   if AOverlay.Build.HasStackSize then
-    AConfig.StackSize := AOverlay.Build.StackSize;
+    AConfig.Build.StackSize := AOverlay.Build.StackSize;
 
   ApplyOptList(AOverlay.Build.HasUnitPaths, AOverlay.Build.UnitPaths, AConfig.UnitPaths, PathsIgnoreCase);
   ApplyOptList(AOverlay.Build.HasIncludePaths, AOverlay.Build.IncludePaths, AConfig.IncludePaths,
@@ -237,38 +237,39 @@ begin
   ApplyOptList(AOverlay.Build.HasResourcePaths, AOverlay.Build.ResourcePaths, AConfig.ResourcePaths,
     PathsIgnoreCase);
 
-  ApplyOptList(AOverlay.Build.HasDefines, AOverlay.Build.Defines, AConfig.Defines, True);
-  ApplyOptList(AOverlay.Build.HasUndefines, AOverlay.Build.Undefines, AConfig.Undefines, True);
+  ApplyOptList(AOverlay.Build.HasDefines, AOverlay.Build.Defines, AConfig.Build.Defines, True);
+  ApplyOptList(AOverlay.Build.HasUndefines, AOverlay.Build.Undefines, AConfig.Build.Undefines, True);
 
-  ApplyOptStr(AOverlay.Build.HasDebugInfo, AOverlay.Build.DebugInfo, AConfig.DebugInfo);
-  ApplyOptBool(AOverlay.Build.HasHeaptrc, AOverlay.Build.Heaptrc, AConfig.Heaptrc);
+  ApplyOptStr(AOverlay.Build.HasDebugInfo, AOverlay.Build.DebugInfo, AConfig.Build.DebugInfo);
+  ApplyOptBool(AOverlay.Build.HasHeaptrc, AOverlay.Build.Heaptrc, AConfig.Build.Heaptrc);
   ApplyOptTrackedBool(AOverlay.Build.HasAssertions, AOverlay.Build.Assertions,
-    AConfig.HasAssertions, AConfig.Assertions);
+    AConfig.Build.HasAssertions, AConfig.Build.Assertions);
   if AOverlay.Build.HasChecks then
   begin
-    AConfig.HasExplicitChecks := True;
-    MergeChecksList(AConfig.Checks, AOverlay.Build.Checks);
+    AConfig.Build.HasExplicitChecks := True;
+    MergeChecksList(AConfig.Build.Checks, AOverlay.Build.Checks);
   end;
 
-  ApplyOptBool(AOverlay.Build.Warnings.HasAsErrors, AOverlay.Build.Warnings.AsErrors, AConfig.Warnings.AsErrors);
+  ApplyOptBool(AOverlay.Build.Warnings.HasAsErrors, AOverlay.Build.Warnings.AsErrors,
+    AConfig.Build.Warnings.AsErrors);
   ApplyOptTrackedBool(AOverlay.Build.Warnings.HasHints, AOverlay.Build.Warnings.Hints,
-    AConfig.Warnings.HasHints, AConfig.Warnings.Hints);
-  ApplyOptBool(AOverlay.Build.Warnings.HasNotes, AOverlay.Build.Warnings.Notes, AConfig.Warnings.Notes);
+    AConfig.Build.Warnings.HasHints, AConfig.Build.Warnings.Hints);
+  ApplyOptBool(AOverlay.Build.Warnings.HasNotes, AOverlay.Build.Warnings.Notes, AConfig.Build.Warnings.Notes);
   ApplyOptList(AOverlay.Build.Warnings.HasSuppress, AOverlay.Build.Warnings.Suppress,
-    AConfig.Warnings.Suppress, True);
+    AConfig.Build.Warnings.Suppress, True);
 
   if AOverlay.Build.HasOptimization then
   begin
-    AConfig.HasOptimization := True;
-    AConfig.Optimization := AOverlay.Build.Optimization;
+    AConfig.Build.HasOptimization := True;
+    AConfig.Build.Optimization := AOverlay.Build.Optimization;
   end;
   ApplyOptTrackedBool(AOverlay.Build.HasSmartLink, AOverlay.Build.SmartLink,
-    AConfig.HasSmartLink, AConfig.SmartLink);
+    AConfig.Build.HasSmartLink, AConfig.Build.SmartLink);
   ApplyOptTrackedBool(AOverlay.Build.HasStripSymbols, AOverlay.Build.StripSymbols,
-    AConfig.HasStripSymbols, AConfig.StripSymbols);
+    AConfig.Build.HasStripSymbols, AConfig.Build.StripSymbols);
   ApplyOptList(AOverlay.Build.HasLinkLibraries, AOverlay.Build.LinkLibraries, AConfig.LinkLibraries, False);
-  ApplyOptArgList(AOverlay.Build.HasLinkerArgs, AOverlay.Build.LinkerArgs, AConfig.LinkerArgs);
-  ApplyOptArgList(AOverlay.Build.HasFpcArgs, AOverlay.Build.FpcArgs, AConfig.FpcArgs);
+  ApplyOptArgList(AOverlay.Build.HasLinkerArgs, AOverlay.Build.LinkerArgs, AConfig.Build.LinkerArgs);
+  ApplyOptArgList(AOverlay.Build.HasFpcArgs, AOverlay.Build.FpcArgs, AConfig.Build.FpcArgs);
 
   ApplyWindowsOverlay(AConfig.Windows, AOverlay.Windows);
 
@@ -410,14 +411,14 @@ begin
   Result.ProjectName := ExtractFileName(ExcludeTrailingPathDelimiter(AManifest.ProjectDir));
   Result.ProjectVersion := DefaultProjectVersion;
   Result.TargetSpec := TargetNative;
-  Result.Mode := FpcModeInfo(fmObjFpc).Name;
-  Result.LongStrings := True;
+  Result.Build.Mode := FpcModeInfo(fmObjFpc).Name;
+  Result.Build.LongStrings := True;
   Result.IncludePathsFromUnitPaths := True;
-  Result.Subsystem := asConsole;
-  Result.Pic := pmAuto;
-  Result.Warnings.Notes := True;
-  Result.Warnings.Hints := False;
-  Result.Warnings.AsErrors := False;
+  Result.Build.Subsystem := csConsole;
+  Result.Build.Pic := cpmAuto;
+  Result.Build.Warnings.Notes := True;
+  Result.Build.Warnings.Hints := False;
+  Result.Build.Warnings.AsErrors := False;
 
   BuiltIn := Default(TManifestOverlay);
   if TryGetBuiltInProfile(EffProfile, BuiltIn.Build) then
@@ -446,13 +447,14 @@ begin
   // build, only 'test.build' switches them off.
   if AForTest then
   begin
-    Result.Heaptrc := True;
-    Result.HasAssertions := True;
-    Result.Assertions := True;
+    Result.Build.Heaptrc := True;
+    Result.Build.HasAssertions := True;
+    Result.Build.Assertions := True;
     if AManifest.HasTest then
     begin
-      ApplyOptBool(AManifest.Test.Build.HasHeaptrc, AManifest.Test.Build.Heaptrc, Result.Heaptrc);
-      ApplyOptBool(AManifest.Test.Build.HasAssertions, AManifest.Test.Build.Assertions, Result.Assertions);
+      ApplyOptBool(AManifest.Test.Build.HasHeaptrc, AManifest.Test.Build.Heaptrc, Result.Build.Heaptrc);
+      ApplyOptBool(AManifest.Test.Build.HasAssertions, AManifest.Test.Build.Assertions,
+        Result.Build.Assertions);
     end;
   end;
 

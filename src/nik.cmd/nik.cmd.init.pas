@@ -87,7 +87,7 @@ implementation
 
 uses
   fpjson,
-  nik.types,
+  nik.types, nik.compiler.types,
   nik.host,
   nik.platform,
   nik.paths,
@@ -237,10 +237,10 @@ begin
   if ABuild.HasSubsystem then
   begin
     case ABuild.Subsystem of
-      asConsole: SubStr := 'console';
-      asGui:     SubStr := 'gui';
+      csConsole: SubStr := 'console';
+      csGui:     SubStr := 'gui';
     else
-      raise ENikError.CreateFmt('Unsupported TAppSubsystem ordinal: %d', [Ord(ABuild.Subsystem)]);
+      raise ENikError.CreateFmt('Unsupported TCompileSubsystem ordinal: %d', [Ord(ABuild.Subsystem)]);
     end;
     ALines.Add(SubIndent + 'subsystem: ' + SubStr);
   end;
@@ -248,11 +248,11 @@ begin
   if ABuild.HasPic then
   begin
     case ABuild.Pic of
-      pmAuto: PicStr := 'auto';
-      pmOn:   PicStr := 'true';
-      pmOff:  PicStr := 'false';
+      cpmAuto: PicStr := 'auto';
+      cpmOn:   PicStr := 'true';
+      cpmOff:  PicStr := 'false';
     else
-      raise ENikError.CreateFmt('Unsupported TPicMode ordinal: %d', [Ord(ABuild.Pic)]);
+      raise ENikError.CreateFmt('Unsupported TCompilePicMode ordinal: %d', [Ord(ABuild.Pic)]);
     end;
     ALines.Add(SubIndent + 'pic: ' + PicStr);
   end;

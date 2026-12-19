@@ -33,6 +33,7 @@ type
     procedure TestUnpinnedPackageNeedsToolchainFpc;
     procedure TestUnpinnedPackageUsesTheGivenVersion;
     procedure TestCheckOnlySpecNeedsNoEntry;
+    procedure TestSpecTakesTheBuildSettingsOfTheManifest;
     procedure TestCrossTargetResolutionAndUnsupportedFastFail;
     procedure TestPrepareProjectTargetLinuxCross;
   end;
@@ -252,6 +253,35 @@ begin
   AssertEquals('no entry', '', Spec.EntryPath);
   AssertEquals('only the unit path', 1, Length(Spec.UnitPaths));
   AssertEquals(JoinPath(JoinPath(FRoot, 'proj'), 'src'), Spec.UnitPaths[0]);
+end;
+
+procedure TProjectTargetManifestTests.TestSpecTakesTheBuildSettingsOfTheManifest;
+var
+  Opts: TProjectTargetOptions;
+  Sdk: TInstalledCompiler;
+  AutoInstalled: Boolean;
+  Manifest: TResolvedManifest;
+  Spec: TCompileSpec;
+begin
+  Opts := Default(TProjectTargetOptions);
+  Opts.Role := ptrTestRunner;
+  Opts.Offline := True;
+  Opts.UnpinnedFpcVersion := '3.2.2';
+  Manifest := ResolveProjectTargetManifest(LoadPackage, Opts, Sdk, AutoInstalled);
+  Manifest.Build.Mode := 'delphi';
+  Manifest.Build.Subsystem := csGui;
+  Manifest.Build.Pic := cpmOff;
+  Manifest.Build.Warnings.Suppress := ['5024'];
+  Manifest.Build.FpcArgs := ['-vq'];
+  Manifest.LinkLibraries := ['m'];
+  Spec := BuildCompileSpecFromManifest(Manifest, Sdk, ResolveSdkFpcCfgPath(Sdk),
+    Default(TPackageResolutionResult), cakCheckOnly, False);
+  AssertEquals('delphi', Spec.Build.Mode);
+  AssertTrue(Spec.Build.Subsystem = csGui);
+  AssertTrue(Spec.Build.Pic = cpmOff);
+  AssertEquals('5024', Spec.Build.Warnings.Suppress[0]);
+  AssertEquals('-vq', Spec.Build.FpcArgs[0]);
+  AssertEquals('m', Spec.LinkLibraries[0]);
 end;
 
 procedure TProjectTargetManifestTests.TestCrossTargetResolutionAndUnsupportedFastFail;

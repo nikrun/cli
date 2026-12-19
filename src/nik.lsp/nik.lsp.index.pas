@@ -2498,7 +2498,7 @@ begin
 
     ApplyWorkspaceDefineTemplates(
       ScopeDirs, EffUnitPaths, EffIncPaths,
-      AContext.CompileSpec.Defines, AContext.CompileSpec.Undefines
+      AContext.CompileSpec.Build.Defines, AContext.CompileSpec.Build.Undefines
     );
     if AIndexWorkspaceFiles then
     begin

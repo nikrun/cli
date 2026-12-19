@@ -22,25 +22,8 @@ type
     Suppress: TStringArray;
   end;
 
-  TCompileSpec = record
-    // Toolchain backend & execution context
-    CompilerBinary: string;
-    CompilerBinDir: string;
-    FpcCfgPath: string;
-    Host: TPlatform;
-    Target: TPlatform;
-    IsCrossBuild: Boolean;
-    CrossToolsId: string;
-    SysrootPath: string;
-    WorkingDir: string;
-
-    // Input, artifact kind, cache & output
-    ArtifactKind: TCompileArtifactKind;
-    EntryPath: string;
-    OutputBinaryPath: string;
-    UnitOutputDir: string;
-    CleanRebuild: Boolean;
-
+  { The settings of nik.yaml the compiler gets, as the manifest resolves them. }
+  TBuildSettings = record
     // Dialect & syntax
     Mode: string;
     LongStrings: Boolean;
@@ -57,12 +40,6 @@ type
     CpuType: string;
     FpuType: string;
     StackSize: Integer;
-
-    // Resolved filesystem search paths
-    UnitPaths: TStringArray;
-    IncludePaths: TStringArray;
-    LibraryPaths: TStringArray;
-    ObjectPaths: TStringArray;
 
     // Conditional compilation
     Defines: TStringArray;
@@ -86,11 +63,40 @@ type
     SmartLink: Boolean;
     HasStripSymbols: Boolean;
     StripSymbols: Boolean;
-    LinkLibraries: TStringArray;
     LinkerArgs: TStringArray;
 
     // Escape-hatch raw compiler arguments
-    ExtraArgs: TStringArray;
+    FpcArgs: TStringArray;
+  end;
+
+  TCompileSpec = record
+    // Toolchain backend & execution context
+    CompilerBinary: string;
+    CompilerBinDir: string;
+    FpcCfgPath: string;
+    Host: TPlatform;
+    Target: TPlatform;
+    IsCrossBuild: Boolean;
+    CrossToolsId: string;
+    SysrootPath: string;
+    WorkingDir: string;
+
+    // Input, artifact kind, cache & output
+    ArtifactKind: TCompileArtifactKind;
+    EntryPath: string;
+    OutputBinaryPath: string;
+    UnitOutputDir: string;
+    CleanRebuild: Boolean;
+
+    // Resolved filesystem search paths
+    UnitPaths: TStringArray;
+    IncludePaths: TStringArray;
+    LibraryPaths: TStringArray;
+    ObjectPaths: TStringArray;
+    // The libraries of the project and of its packages
+    LinkLibraries: TStringArray;
+
+    Build: TBuildSettings;
   end;
 
   TPreparedCompile = record

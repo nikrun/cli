@@ -190,8 +190,8 @@ begin
   Context.ManifestPath := Parsed.ManifestPath;
   Context.ProfileName := ProfileName;
 
-  Context.CompileSpec.Defines := Copy(Resolved.Defines);
-  Context.CompileSpec.Undefines := Copy(Resolved.Undefines);
+  Context.CompileSpec.Build.Defines := Copy(Resolved.Build.Defines);
+  Context.CompileSpec.Build.Undefines := Copy(Resolved.Build.Undefines);
   Context.CompileSpec.UnitPaths := Resolved.AbsUnitDirs;
   Context.CompileSpec.IncludePaths := Resolved.AbsIncludeDirs;
   Context.CompileSpec.EntryPath := Resolved.AbsEntryPath;

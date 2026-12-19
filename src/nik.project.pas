@@ -237,41 +237,6 @@ end;
 {$pop}
 
 {$push}{$warn 6018 off}
-function MapManifestSubsystem(ASub: TAppSubsystem): TCompileSubsystem;
-begin
-  case ASub of
-    asConsole: Result := csConsole;
-    asGui:     Result := csGui;
-  else
-    raise ENikError.CreateFmt('Unsupported TAppSubsystem ordinal: %d', [Ord(ASub)]);
-  end;
-end;
-{$pop}
-
-{$push}{$warn 6018 off}
-function MapManifestPicMode(APic: TPicMode): TCompilePicMode;
-begin
-  case APic of
-    pmAuto: Result := cpmAuto;
-    pmOn:   Result := cpmOn;
-    pmOff:  Result := cpmOff;
-  else
-    raise ENikError.CreateFmt('Unsupported TPicMode ordinal: %d', [Ord(APic)]);
-  end;
-end;
-{$pop}
-
-function MapManifestWarnings(const AWarn: TWarningsConfig): TCompileWarnings;
-begin
-  Result := Default(TCompileWarnings);
-  Result.AsErrors := AWarn.AsErrors;
-  Result.HasHints := AWarn.HasHints;
-  Result.Hints := AWarn.Hints;
-  Result.Notes := AWarn.Notes;
-  Result.Suppress := Copy(AWarn.Suppress);
-end;
-
-{$push}{$warn 6018 off}
 function ResolveTargetArtifactKind(ARole: TProjectTargetRole; AManifestKind: TManifestKind): TCompileArtifactKind;
 begin
   case ARole of
@@ -403,51 +368,11 @@ begin
     Result.OutputBinaryPath := ResolveOutputBinaryPath(
       Manifest.ProjectDir, Manifest.Output, EffTarget.Os, ArtifactKind);
 
-  // Dialect & syntax
-  Result.Mode := Manifest.Mode;
-  Result.LongStrings := Manifest.LongStrings;
-  Result.HasCOperators := Manifest.HasCOperators;
-  Result.COperators := Manifest.COperators;
-  Result.HasInline := Manifest.HasInline;
-  Result.Inline := Manifest.Inline;
-  Result.ModeSwitches := Copy(Manifest.ModeSwitches);
-
-  // Subsystem & codegen
-  Result.HasSubsystem := Manifest.HasSubsystem;
-  Result.Subsystem := MapManifestSubsystem(Manifest.Subsystem);
-  Result.Pic := MapManifestPicMode(Manifest.Pic);
-  Result.CpuType := Manifest.CpuType;
-  Result.FpuType := Manifest.FpuType;
-  Result.StackSize := Manifest.StackSize;
-
-  // Conditional compilation
-  Result.Defines := Copy(Manifest.Defines);
-  Result.Undefines := Copy(Manifest.Undefines);
-
-  // Debug info, assertions & checks
-  Result.DebugInfo := Manifest.DebugInfo;
-  Result.Heaptrc := Manifest.Heaptrc;
-  Result.HasAssertions := Manifest.HasAssertions;
-  Result.Assertions := Manifest.Assertions;
-  Result.HasExplicitChecks := Manifest.HasExplicitChecks;
-  Result.Checks := Copy(Manifest.Checks);
-
-  // Warnings
-  Result.Warnings := MapManifestWarnings(Manifest.Warnings);
-
-  // Optimization & linking
-  Result.HasOptimization := Manifest.HasOptimization;
-  Result.Optimization := Manifest.Optimization;
-  Result.HasSmartLink := Manifest.HasSmartLink;
-  Result.SmartLink := Manifest.SmartLink;
-  Result.HasStripSymbols := Manifest.HasStripSymbols;
-  Result.StripSymbols := Manifest.StripSymbols;
+  Result.Build := Manifest.Build;
   EffLinkLibs := Copy(Manifest.LinkLibraries);
   for I := 0 to High(Packages.LinkLibraries) do
     AppendUniqueLinkLib(EffLinkLibs, Packages.LinkLibraries[I]);
   Result.LinkLibraries := EffLinkLibs;
-  Result.LinkerArgs := Copy(Manifest.LinkerArgs);
-  Result.ExtraArgs := Copy(Manifest.FpcArgs);
 end;
 
 function SdkPlatformCandidates(const ATargetSpec: string): TPlatformArray;

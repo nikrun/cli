@@ -105,10 +105,10 @@ begin
   R := ResolveManifestConfig(Parse(MANIFEST_TEXT), 'debug', TPlatform.Create(caX86_64, osWin64));
   AssertEquals('demo', R.ProjectName);
   AssertEquals('3.2.2', R.FpcSpec);
-  AssertTrue(Contains(R.Defines, 'DEBUG'));
-  AssertTrue(Contains(R.Defines, 'BASE'));
-  AssertFalse(Contains(R.Defines, 'RELEASE'));
-  AssertTrue(R.Assertions);
+  AssertTrue(Contains(R.Build.Defines, 'DEBUG'));
+  AssertTrue(Contains(R.Build.Defines, 'BASE'));
+  AssertFalse(Contains(R.Build.Defines, 'RELEASE'));
+  AssertTrue(R.Build.Assertions);
   AssertEquals('.nik/bin/demo', R.Output);
 end;
 
@@ -126,8 +126,8 @@ begin
   for I := 0 to High(Specs) do
   begin
     R := ResolveManifestConfig(Parse(MANIFEST_TEXT), Specs[I].Name, TPlatform.Create(caX86_64, osWin64));
-    if R.HasOptimization then
-      Claimed := '`optimization: ' + IntToStr(R.Optimization) + '`'
+    if R.Build.HasOptimization then
+      Claimed := '`optimization: ' + IntToStr(R.Build.Optimization) + '`'
     else
       Claimed := '';
     if Claimed <> '' then
@@ -166,9 +166,9 @@ var
   R: TResolvedManifest;
 begin
   R := ResolveManifestConfig(Parse(MANIFEST_TEXT), 'release', TPlatform.Create(caX86_64, osWin64));
-  AssertEquals(1, Length(R.Defines));
-  AssertEquals('ONLY_REL', R.Defines[0]);
-  AssertEquals('none', R.DebugInfo);
+  AssertEquals(1, Length(R.Build.Defines));
+  AssertEquals('ONLY_REL', R.Build.Defines[0]);
+  AssertEquals('none', R.Build.DebugInfo);
 end;
 
 procedure TManifestResolveTests.TestTargetOverlaysSelectByOs;
@@ -189,11 +189,11 @@ var
 begin
   R := ResolveManifestConfig(Parse(MANIFEST_TEXT), 'debug', TPlatform.Create(caX86_64, osWin64), True, False);
   AssertTrue(R.ForTest);
-  AssertTrue(R.Heaptrc);
-  AssertTrue(R.Assertions);
+  AssertTrue(R.Build.Heaptrc);
+  AssertTrue(R.Build.Assertions);
   AssertEquals('', R.Entry);
   AssertEquals('', R.Output);
-  AssertTrue(Contains(R.Defines, 'TESTING'));
+  AssertTrue(Contains(R.Build.Defines, 'TESTING'));
 end;
 
 procedure TManifestResolveTests.TestTestOverlayEntryIsRejected;
@@ -368,7 +368,7 @@ begin
     '      build:' + LineEnding +
     '        linkerArgs: [-z, relro, -framework, Cocoa]' + LineEnding)), 'debug', TPlatform.Create(caAarch64, osDarwin));
   AssertList(['-framework', 'Cocoa', '-framework', 'AppKit', '-z', 'now', '-z', 'relro',
-    '-framework', 'Cocoa'], R.LinkerArgs);
+    '-framework', 'Cocoa'], R.Build.LinkerArgs);
 end;
 
 procedure TManifestResolveTests.TestFpcArgsKeepDuplicatesAcrossOverlays;
@@ -380,7 +380,7 @@ begin
     '  test:' + LineEnding +
     '    build:' + LineEnding +
     '      fpcArgs: [-Xr, /opt/a]' + LineEnding)), 'debug', TPlatform.Create(caX86_64, osLinux), True, False);
-  AssertList(['-Xr', '/opt/a', '-Xr', '/opt/b', '-Xr', '/opt/a'], R.FpcArgs);
+  AssertList(['-Xr', '/opt/a', '-Xr', '/opt/b', '-Xr', '/opt/a'], R.Build.FpcArgs);
 end;
 
 procedure TManifestResolveTests.TestArgListsHonourReset;
@@ -395,8 +395,8 @@ begin
     '      build:' + LineEnding +
     '        linkerArgs: ["$reset", -z, now, -z, relro]' + LineEnding +
     '        fpcArgs: ["$reset"]' + LineEnding)), 'release', TPlatform.Create(caX86_64, osLinux));
-  AssertList(['-z', 'now', '-z', 'relro'], R.LinkerArgs);
-  AssertEquals(0, Length(R.FpcArgs));
+  AssertList(['-z', 'now', '-z', 'relro'], R.Build.LinkerArgs);
+  AssertEquals(0, Length(R.Build.FpcArgs));
 end;
 
 procedure TManifestResolveTests.TestPathAndDefineListsStayDeduplicated;
@@ -413,14 +413,14 @@ begin
     '        unitPaths: [lib]' + LineEnding +
     '        defines: [foo, BAR]' + LineEnding)), 'debug', TPlatform.Create(caX86_64, osWin64));
   AssertList(['src', 'lib'], R.UnitPaths);
-  AssertList(['DEBUG', 'FOO', 'BAR'], R.Defines);
+  AssertList(['DEBUG', 'FOO', 'BAR'], R.Build.Defines);
   AssertList(['m'], R.LinkLibraries);
 end;
 
 procedure TManifestResolveTests.TestTestDefaultsOverrideBaseHeaptrcAndAssertions;
 var
   M: TParsedManifest;
-  Build, Tst: TResolvedManifest;
+  Resolved, Tst: TResolvedManifest;
 begin
   M := Parse(IncludeManifest(
     '    heaptrc: false' + LineEnding +
@@ -436,15 +436,15 @@ begin
     '  test:' + LineEnding +
     '    build:' + LineEnding +
     '      defines: [TESTING]' + LineEnding));
-  Build := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64));
-  AssertFalse(Build.Heaptrc);
-  AssertFalse(Build.Assertions);
+  Resolved := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64));
+  AssertFalse(Resolved.Build.Heaptrc);
+  AssertFalse(Resolved.Build.Assertions);
   Tst := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64), True, False);
-  AssertTrue('heaptrc in test builds', Tst.Heaptrc);
-  AssertTrue('assertions in test builds', Tst.HasAssertions and Tst.Assertions);
+  AssertTrue('heaptrc in test builds', Tst.Build.Heaptrc);
+  AssertTrue('assertions in test builds', Tst.Build.HasAssertions and Tst.Build.Assertions);
   Tst := ResolveManifestConfig(M, 'release', TPlatform.Create(caX86_64, osLinux), True, False);
-  AssertTrue('heaptrc despite targets.linux', Tst.Heaptrc);
-  AssertTrue('assertions despite profiles.release', Tst.HasAssertions and Tst.Assertions);
+  AssertTrue('heaptrc despite targets.linux', Tst.Build.Heaptrc);
+  AssertTrue('assertions despite profiles.release', Tst.Build.HasAssertions and Tst.Build.Assertions);
 end;
 
 procedure TManifestResolveTests.TestTestBuildCanSwitchOffTestDefaults;
@@ -457,9 +457,9 @@ begin
     '    build:' + LineEnding +
     '      heaptrc: false' + LineEnding +
     '      assertions: false' + LineEnding)), 'debug', TPlatform.Create(caX86_64, osWin64), True, False);
-  AssertFalse(R.Heaptrc);
-  AssertTrue(R.HasAssertions);
-  AssertFalse(R.Assertions);
+  AssertFalse(R.Build.Heaptrc);
+  AssertTrue(R.Build.HasAssertions);
+  AssertFalse(R.Build.Assertions);
 end;
 
 procedure TManifestResolveTests.TestChecksMergeAdditively;
@@ -474,11 +474,11 @@ begin
     '      build:' + LineEnding +
     '        checks: [object, range]' + LineEnding));
   Dbg := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64));
-  AssertTrue(Dbg.HasExplicitChecks);
-  AssertList(['range', 'overflow', 'io', 'stack', 'object'], Dbg.Checks);
+  AssertTrue(Dbg.Build.HasExplicitChecks);
+  AssertList(['range', 'overflow', 'io', 'stack', 'object'], Dbg.Build.Checks);
   Rel := ResolveManifestConfig(M, 'release', TPlatform.Create(caX86_64, osWin64));
-  AssertTrue(Rel.HasExplicitChecks);
-  AssertList(['stack', 'object', 'range'], Rel.Checks);
+  AssertTrue(Rel.Build.HasExplicitChecks);
+  AssertList(['stack', 'object', 'range'], Rel.Build.Checks);
 end;
 
 procedure TManifestResolveTests.TestChecksHonourReset;
@@ -491,8 +491,8 @@ begin
     '    debug:' + LineEnding +
     '      build:' + LineEnding +
     '        checks: ["$reset", io]' + LineEnding)), 'debug', TPlatform.Create(caX86_64, osWin64));
-  AssertTrue(R.HasExplicitChecks);
-  AssertList(['io'], R.Checks);
+  AssertTrue(R.Build.HasExplicitChecks);
+  AssertList(['io'], R.Build.Checks);
 end;
 
 procedure TManifestResolveTests.TestChecksNoneClearsEarlierChecks;
@@ -507,11 +507,11 @@ begin
     '      build:' + LineEnding +
     '        checks: [stack, none, io]' + LineEnding));
   R := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64));
-  AssertTrue(R.HasExplicitChecks);
-  AssertList(['io'], R.Checks);
+  AssertTrue(R.Build.HasExplicitChecks);
+  AssertList(['io'], R.Build.Checks);
   R := ResolveManifestConfig(M, 'release', TPlatform.Create(caX86_64, osWin64));
-  AssertTrue(R.HasExplicitChecks);
-  AssertEquals(0, Length(R.Checks));
+  AssertTrue(R.Build.HasExplicitChecks);
+  AssertEquals(0, Length(R.Build.Checks));
 end;
 
 procedure TManifestResolveTests.TestTargetSelectorAliasesApply;
@@ -529,11 +529,11 @@ begin
     '      build:' + LineEnding +
     '        defines: [WIN_ARM]' + LineEnding));
   Mac := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osDarwin));
-  AssertTrue(Contains(Mac.Defines, 'MAC_INTEL'));
-  AssertFalse(Contains(Mac.Defines, 'WIN_ARM'));
+  AssertTrue(Contains(Mac.Build.Defines, 'MAC_INTEL'));
+  AssertFalse(Contains(Mac.Build.Defines, 'WIN_ARM'));
   Win := ResolveManifestConfig(M, 'debug', TPlatform.Create(caAarch64, osWin64));
-  AssertTrue(Contains(Win.Defines, 'WIN_ARM'));
-  AssertFalse(Contains(Win.Defines, 'MAC_INTEL'));
+  AssertTrue(Contains(Win.Build.Defines, 'WIN_ARM'));
+  AssertFalse(Contains(Win.Build.Defines, 'MAC_INTEL'));
 end;
 
 procedure TManifestResolveTests.TestEffectiveTargetSpecFollowsTestAndProfile;
@@ -606,7 +606,7 @@ var
 begin
   Unset := ResolveManifestConfig(Parse(IncludeManifest('', '')),
     'debug', TPlatform.Create(caX86_64, osWin64));
-  AssertFalse('unset leaves HasInline false', Unset.HasInline);
+  AssertFalse('unset leaves HasInline false', Unset.Build.HasInline);
 
   M := Parse(IncludeManifest(
     '    inline: true' + LineEnding,
@@ -615,10 +615,10 @@ begin
     '      build:' + LineEnding +
     '        inline: false' + LineEnding));
   BaseRes := ResolveManifestConfig(M, 'debug', TPlatform.Create(caX86_64, osWin64));
-  AssertTrue(BaseRes.HasInline and BaseRes.Inline);
+  AssertTrue(BaseRes.Build.HasInline and BaseRes.Build.Inline);
   RelRes := ResolveManifestConfig(M, 'release', TPlatform.Create(caX86_64, osWin64));
-  AssertTrue(RelRes.HasInline);
-  AssertFalse(RelRes.Inline);
+  AssertTrue(RelRes.Build.HasInline);
+  AssertFalse(RelRes.Build.Inline);
 end;
 
 procedure TManifestResolveTests.TestValidateSearchPathsWarnsOnceAndRejectsFile;
