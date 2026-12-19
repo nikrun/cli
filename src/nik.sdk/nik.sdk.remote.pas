@@ -15,6 +15,7 @@ type
   TSdkRemoteIndex = record
     class function EffectiveUrl(const OverrideUrl: string = ''): string; static;
     class function IsLocalUrl(const Url: string): Boolean; static;
+    { The index at OverrideUrl (else EffectiveUrl); a remote one is downloaded once per process. }
     class function Fetch(const OverrideUrl: string = ''): TSdkIndex; static;
     { The SDK index without network access: the index file when the index URL is a local path,
       else the copy cached by the last remote lookup. NeedsBackgroundRefresh is True when that
@@ -81,7 +82,7 @@ var
   Url, JsonText: string;
 begin
   Url := EffectiveUrl(OverrideUrl);
-  JsonText := HttpGetText(Url);
+  JsonText := HttpGetTextOnce(Url);
   Result := TSdkIndex.ParseJson(JsonText);
   if Trim(OverrideUrl) = '' then
     BestEffortSaveSdkIndexCache(JsonText);

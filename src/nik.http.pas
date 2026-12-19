@@ -48,11 +48,16 @@ type
 function HttpClient: THttpClient;
 
 { Puts Client in place of the client of the platform; nil brings that one back. The caller keeps owning
-  Client and must bring the client of the platform back before it frees Client. }
+  Client and must bring the client of the platform back before it frees Client. Forgets the bodies kept
+  by HttpGetTextOnce. }
 procedure SetHttpClient(Client: THttpClient);
 
 { The body of AUrl: a file:// URL or a plain path is read from disk, any other URL fetched by HttpClient. }
 function HttpGetText(const AUrl: string): string;
+
+{ HttpGetText, but a body fetched by HttpClient is kept and given again for the same URL until the client
+  changes; a local file is read each time. }
+function HttpGetTextOnce(const AUrl: string): string;
 
 { Writes the body of AUrl to ADestPath and creates its directory: a file:// URL or a plain path is copied, any
   other URL fetched by HttpClient. A failed download leaves no file at ADestPath. }
@@ -350,6 +355,9 @@ end;
 var
   GPlatformClient: THttpClient = nil;
   GClient: THttpClient = nil;
+  { URLs and bodies HttpGetTextOnce got from GClient (or the client of the platform). }
+  GKeptUrls: TStringArray = nil;
+  GKeptBodies: TStringArray = nil;
 
 function HttpClient: THttpClient;
 begin
@@ -367,6 +375,23 @@ end;
 procedure SetHttpClient(Client: THttpClient);
 begin
   GClient := Client;
+  GKeptUrls := nil;
+  GKeptBodies := nil;
+end;
+
+function HttpGetTextOnce(const AUrl: string): string;
+var
+  LocalPath: string;
+  I: Integer;
+begin
+  if TryResolveLocalFileUrl(AUrl, LocalPath) then
+    Exit(HttpGetText(AUrl));
+  for I := 0 to High(GKeptUrls) do
+    if GKeptUrls[I] = AUrl then
+      Exit(GKeptBodies[I]);
+  Result := HttpClient.GetText(AUrl);
+  AppendString(GKeptUrls, AUrl);
+  AppendString(GKeptBodies, Result);
 end;
 
 {$IFDEF WINDOWS}
