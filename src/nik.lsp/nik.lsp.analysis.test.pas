@@ -96,6 +96,9 @@ begin
     AssertTrue('objfpc nests comments', Analysis.NestedComments);
     AssertEquals('one inactive span', 1, Length(Analysis.InactiveSpans));
     AssertEquals('it starts at const Dead', Pos('const Dead', Src), Analysis.InactiveSpans[0].StartByte);
+    AssertEquals('the uri', Uri, Analysis.Uri);
+    AssertFalse('loaded once', Analysis.Load(FIndex, Uri, Path, nil, ['MISSING'], []));
+    AssertEquals('still the first', 1, Length(Analysis.InactiveSpans));
   finally
     Analysis.Free;
   end;

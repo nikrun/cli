@@ -13,6 +13,7 @@ uses
 type
   TPascalDocumentAnalysis = class
   private
+    FUri: string;
     FFilePath: string;
     FBuffer: TCodeBuffer;
     FSource: string;
@@ -21,13 +22,14 @@ type
     FTool: TCodeTool;
     FInactiveSpans: TByteIntervalArray;
     FNestedComments: Boolean;
-    constructor CreateLoaded(const FilePath: string; Buffer: TCodeBuffer; Document: TLspDocument;
-      OwnsDocument: Boolean);
   public
-    { The document at FilePath (else at Uri) as the code tools have it, nil when they have no text for it.
-      Doc, the document open in the editor, counts the positions when its text is that of the buffer; the
-      inactive code is that of the workspace with ExtraDefines and ExtraUndefines on top. The code tool is
-      nil when the code tools cannot parse the document. }
+    { Reads the document at FilePath (else at Uri) as the code tools have it; False when they have no text
+      for it (and nothing is read). Doc, the document open in the editor, counts the positions when its text
+      is that of the buffer; the inactive code is that of the workspace with ExtraDefines and ExtraUndefines
+      on top. The code tool is nil when the code tools cannot parse the document. Called once. }
+    function Load(SymbolIndex: TNikSymbolIndex; const Uri, FilePath: string; Doc: TLspDocument;
+      const ExtraDefines, ExtraUndefines: array of string): Boolean;
+    { A loaded analysis of the document, nil when Load finds no text for it. }
     class function Open(SymbolIndex: TNikSymbolIndex; const Uri, FilePath: string; Doc: TLspDocument;
       const ExtraDefines, ExtraUndefines: array of string): TPascalDocumentAnalysis;
     destructor Destroy; override;
@@ -38,6 +40,7 @@ type
     function CleanNodeByteSpan(Node: TCodeTreeNode; out StartByte, EndByte: Integer): Boolean;
     { True when the tool parsed the document into a tree. }
     function HasTree: Boolean;
+    property Uri: string read FUri;
     { The expanded path of the document. }
     property FilePath: string read FFilePath;
     property Buffer: TCodeBuffer read FBuffer;
@@ -56,28 +59,16 @@ uses
   SysUtils,
   nik.paths, nik.protocol.rpc.lsp.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
-constructor TPascalDocumentAnalysis.CreateLoaded(const FilePath: string; Buffer: TCodeBuffer;
-  Document: TLspDocument; OwnsDocument: Boolean);
-begin
-  inherited Create;
-  FFilePath := FilePath;
-  FBuffer := Buffer;
-  FSource := Buffer.Source;
-  FDocument := Document;
-  FOwnsDocument := OwnsDocument;
-  FNestedComments := True;
-end;
-
-class function TPascalDocumentAnalysis.Open(SymbolIndex: TNikSymbolIndex; const Uri, FilePath: string;
-  Doc: TLspDocument; const ExtraDefines, ExtraUndefines: array of string): TPascalDocumentAnalysis;
+function TPascalDocumentAnalysis.Load(SymbolIndex: TNikSymbolIndex; const Uri, FilePath: string;
+  Doc: TLspDocument; const ExtraDefines, ExtraUndefines: array of string): Boolean;
 var
   ExpPath: string;
   Buf: TCodeBuffer;
   InactiveRanges: TLspRangeArray;
   I, StartByte, EndByte: Integer;
 begin
-  Result := nil;
-  if SymbolIndex = nil then
+  Result := False;
+  if (SymbolIndex = nil) or (FBuffer <> nil) then
     Exit;
   SymbolIndex.EnsureCodeToolsReady;
   if Trim(FilePath) <> '' then
@@ -93,29 +84,47 @@ begin
   if (Buf = nil) or Buf.IsDeleted or (Buf.Source = '') then
     Exit;
 
-  if (Doc <> nil) and (Doc.Text = Buf.Source) then
-    Result := CreateLoaded(ExpPath, Buf, Doc, False)
+  FUri := Uri;
+  FFilePath := ExpPath;
+  FBuffer := Buf;
+  FSource := Buf.Source;
+  FNestedComments := True;
+  if (Doc <> nil) and (Doc.Text = FSource) then
+    FDocument := Doc
   else
-    Result := CreateLoaded(ExpPath, Buf, TLspDocument.Create(Uri, 'objectpascal', 0, Buf.Source), True);
-  try
-    if SymbolIndex.CollectInactiveRegions(Uri, FilePath, ExtraDefines, ExtraUndefines, InactiveRanges) then
-    begin
-      SetLength(Result.FInactiveSpans, Length(InactiveRanges));
-      for I := 0 to High(InactiveRanges) do
-      begin
-        StartByte := Result.FDocument.PositionToByteIndex(InactiveRanges[I].StartPos);
-        EndByte := Result.FDocument.PositionToByteIndex(InactiveRanges[I].EndPos);
-        if EndByte < StartByte then
-          EndByte := StartByte;
-        Result.FInactiveSpans[I].StartByte := StartByte;
-        Result.FInactiveSpans[I].EndByte := EndByte;
-      end;
-      SortIntervals(Result.FInactiveSpans);
-    end;
+  begin
+    FDocument := TLspDocument.Create(Uri, 'objectpascal', 0, FSource);
+    FOwnsDocument := True;
+  end;
 
-    CodeToolBoss.Explore(Buf, Result.FTool, False, False);
-    if (Result.FTool <> nil) and (Result.FTool.Scanner <> nil) then
-      Result.FNestedComments := Result.FTool.Scanner.NestedComments;
+  if SymbolIndex.CollectInactiveRegions(Uri, FilePath, ExtraDefines, ExtraUndefines, InactiveRanges) then
+  begin
+    SetLength(FInactiveSpans, Length(InactiveRanges));
+    for I := 0 to High(InactiveRanges) do
+    begin
+      StartByte := FDocument.PositionToByteIndex(InactiveRanges[I].StartPos);
+      EndByte := FDocument.PositionToByteIndex(InactiveRanges[I].EndPos);
+      if EndByte < StartByte then
+        EndByte := StartByte;
+      FInactiveSpans[I].StartByte := StartByte;
+      FInactiveSpans[I].EndByte := EndByte;
+    end;
+    SortIntervals(FInactiveSpans);
+  end;
+
+  CodeToolBoss.Explore(Buf, FTool, False, False);
+  if (FTool <> nil) and (FTool.Scanner <> nil) then
+    FNestedComments := FTool.Scanner.NestedComments;
+  Result := True;
+end;
+
+class function TPascalDocumentAnalysis.Open(SymbolIndex: TNikSymbolIndex; const Uri, FilePath: string;
+  Doc: TLspDocument; const ExtraDefines, ExtraUndefines: array of string): TPascalDocumentAnalysis;
+begin
+  Result := TPascalDocumentAnalysis.Create;
+  try
+    if not Result.Load(SymbolIndex, Uri, FilePath, Doc, ExtraDefines, ExtraUndefines) then
+      FreeAndNil(Result);
   except
     Result.Free;
     raise;
