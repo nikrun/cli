@@ -162,8 +162,8 @@ implementation
 uses
   Classes, Contnrs, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
   nik.types, nik.sdk, nik.sdk.component.compiler, nik.paths, nik.fs, nik.host, nik.cross, nik.manifest.types, nik.manifest.kind,
-  nik.manifest.io, nik.manifest.resolve, nik.pkg.types, nik.pkg.lock, nik.pkg.resolve,
-  nik.project, nik.sdk.resolve, nik.test.discovery, nik.lsp.check, nik.lsp.index, nik.docs.store,
+  nik.manifest.io, nik.manifest.resolve, nik.pkg.types, nik.pkg.lock,
+  nik.project, nik.sdk.resolve, nik.lsp.check, nik.lsp.index, nik.docs.store,
   nik.protocol.rpc.uri, nik.json;
 
 procedure FindModuleAndSectionBounds(Tool: TCodeTool; Buf: TCodeBuffer; const FilePath: string;
@@ -777,40 +777,6 @@ begin
   Result := True;
 end;
 
-function TryResolveInstalledSdkOffline(const ProjectDir: string;
-  const Resolved: TResolvedManifest; out Sdk: TInstalledCompiler): Boolean;
-var
-  Pins: TSdkPinArray;
-  EffFpcSpec: string;
-  DummyAutoInstalled: Boolean;
-begin
-  Sdk := Default(TInstalledCompiler);
-  Result := False;
-  try
-    Pins := LoadLockFile(ProjectDir).Toolchain;
-  except
-    on ENikError do
-      Pins := nil;
-  end;
-
-  EffFpcSpec := Trim(Resolved.FpcSpec);
-  if EffFpcSpec = '' then
-    if not TryDetectInstalledHostVersion(EffFpcSpec) then
-      Exit(False);
-
-  try
-    Sdk := ResolveProjectSdk(
-      EffFpcSpec, Resolved.TargetSpec,
-      False, True, True, False,
-      Pins, DummyAutoInstalled
-    );
-    Result := Sdk.InstallPath <> '';
-  except
-    on ENikError do
-      Result := False;
-  end;
-end;
-
 type
   TInspectWorkspaceEnv = record
     ManifestPath: string;
@@ -832,10 +798,7 @@ procedure PrepareInspectWorkspace(const ManifestOverride, ProfileName: string;
 var
   ResolvedManifest, EffProfile, WarnMsg: string;
   Parsed: TParsedManifest;
-  Resolved: TResolvedManifest;
   ForTest: Boolean;
-  PkgOpts: TPackageResolveOptions;
-  TestRoots, ProjectDirs: TStringArray;
   StandaloneSdk: TInstalledCompiler;
   I: Integer;
 begin
@@ -887,44 +850,13 @@ begin
         Env.TargetCpuArch := Env.Context.HostSdk.Manifest.HostCpuArch;
     end;
 
-    Resolved := ResolveManifestConfig(Parsed, EffProfile,
-      TPlatform.FromParts(Env.TargetCpuArch, Env.TargetOs), ForTest, False);
-    if (Env.SdkInstallPath = '') and
-       TryResolveInstalledSdkOffline(Parsed.ProjectDir, Resolved, Env.Context.HostSdk) then
-    begin
-      Env.SdkInstallPath := Env.Context.HostSdk.InstallPath;
-      Env.SdkFpcVersion := Env.Context.HostSdk.Manifest.FpcVersion;
-      Env.SdkPaths := Env.Context.HostSdk.ResolvePaths;
-      if (Env.Context.Target.Os = osUnknown) and (Env.Context.HostSdk.Manifest.HostOs <> '') then
-        Env.TargetOs := Env.Context.HostSdk.Manifest.HostOs;
-      if (Env.Context.Target.CpuArch = caUnknown) and (Env.Context.HostSdk.Manifest.HostCpuArch <> '') then
-        Env.TargetCpuArch := Env.Context.HostSdk.Manifest.HostCpuArch;
-      Resolved := ResolveManifestConfig(Parsed, EffProfile,
-        TPlatform.FromParts(Env.TargetCpuArch, Env.TargetOs), ForTest, False);
-    end;
-
-    ProjectDirs := Resolved.AbsUnitDirs;
-    for I := 0 to High(ProjectDirs) do
-      AppendUniqueDir(Env.ProjectUnitDirs, ProjectDirs[I]);
+    Env.ProjectUnitDirs := Copy(Env.Context.UnitDirs);
     if ForTest then
-    begin
-      TestRoots := TestDiscoveryRoots(Parsed.ProjectDir, Resolved.Entry, Resolved.UnitPaths);
-      for I := 0 to High(TestRoots) do
-        AppendUniqueDir(Env.ProjectUnitDirs, TestRoots[I]);
-    end;
+      for I := 0 to High(Env.Context.TestRoots) do
+        AppendUniqueDir(Env.ProjectUnitDirs, Env.Context.TestRoots[I]);
+    Env.PkgRes := Env.Context.Packages;
 
-    PkgOpts := Default(TPackageResolveOptions);
-    PkgOpts.Offline := True;
-    PkgOpts.AllowLockWrite := False;
-    PkgOpts.SoftMissingForLsp := True;
-    try
-      Env.PkgRes := ResolveProjectPackages(Parsed, Resolved,
-        TPlatform.FromParts(Env.TargetCpuArch, Env.TargetOs), PkgOpts);
-    except
-      Env.PkgRes := Default(TPackageResolutionResult);
-    end;
-
-    Env.SearchBaseDir := Parsed.ProjectDir;
+    Env.SearchBaseDir := Env.Context.ProjectDir;
   end
   else
   begin

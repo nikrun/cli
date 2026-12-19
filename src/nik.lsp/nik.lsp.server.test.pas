@@ -66,6 +66,7 @@ type
     procedure TestManifestHoverAndSymbols;
     procedure TestSymbolsOfAPascalFileOnDisk;
     procedure TestWithoutCompilerUnitsFollowTheManifest;
+    procedure TestWithoutCompilerDependenciesAreFound;
     procedure TestUntitledDocumentHasFeatures;
     procedure TestSaveChecksTheProject;
     procedure TestProjectCheckCanBeTurnedOff;
@@ -861,6 +862,40 @@ begin
       ContainsName(TJSONArray(Symbols), 'OnlyWithTheDefine'));
   finally
     Symbols.Free;
+  end;
+end;
+
+procedure TLspSessionTests.TestWithoutCompilerDependenciesAreFound;
+const
+  UserText =
+    'unit user;'#10 + 'interface'#10 + 'uses dep.helper;'#10 +
+    'function Twice: Integer;'#10 + 'implementation'#10 +
+    'function Twice: Integer; begin Result := 2 * DepPing; end;'#10 + 'end.'#10;
+var
+  HelperPath, UserPath: string;
+  Locations: TJSONData;
+begin
+  // No compiler is installed: the dependency can only come from nik.yaml
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'),
+    ManifestText + '  dependencies:'#10 + '    mylib: ../mylib'#10);
+  WriteFileTextUtf8(JoinPath(JoinPath(FRoot, 'mylib'), 'nik.yaml'),
+    'package:'#10 + '  name: mylib'#10 + '  build:'#10 + '    unitPaths: [src]'#10);
+  HelperPath := JoinPath(JoinPath(JoinPath(FRoot, 'mylib'), 'src'), 'dep.helper.pas');
+  WriteFileTextUtf8(HelperPath,
+    'unit dep.helper;'#10 + 'interface'#10 + 'function DepPing: Integer;'#10 + 'implementation'#10 +
+    'function DepPing: Integer; begin Result := 7; end;'#10 + 'end.'#10);
+  UserPath := JoinPath(JoinPath(FProject, 'src'), 'user.pas');
+  WriteFileTextUtf8(UserPath, UserText);
+  RunSession([
+    '{"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":' +
+      JsonString(FileUrl(UserPath)) + '},"position":{"line":5,"character":46}}}'
+  ]);
+  Locations := ResultOf(FrameById(2));
+  try
+    AssertTrue('DepPing in the dependency: ' + Locations.AsJSON,
+      Pos(LowerCase(FileUrl(HelperPath)), LowerCase(Locations.AsJSON)) > 0);
+  finally
+    Locations.Free;
   end;
 end;
 

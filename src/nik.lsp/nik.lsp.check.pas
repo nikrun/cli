@@ -5,7 +5,7 @@ interface
 uses
   SysUtils, Classes,
   nik.types, nik.platform, nik.fs, nik.process.fpc, nik.sdk.component.compiler, nik.cache, nik.manifest.types,
-  nik.compiler.types, nik.compiler.diag,
+  nik.compiler.types, nik.compiler.diag, nik.pkg.types,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.uri, nik.protocol.rpc.lsp.documents;
 
 type
@@ -32,6 +32,10 @@ type
     CacheDir: string;
     // Directories in which 'nik test' looks for test units
     TestRoots: TStringArray;
+    // The unit directories of the project itself (entry directory first), without those of its packages
+    UnitDirs: TStringArray;
+    // The packages of the project, resolved offline from the cache and local paths
+    Packages: TPackageResolutionResult;
   end;
 
   { What the project check compiles: the entry, or the generated test runner of a package. }
@@ -126,8 +130,10 @@ function ResolveLspTestWorkspace(const ARootDir, AManifestOverride, AProfileName
 function IsLspTestDocument(const AFilePath: string): Boolean;
 
 { What CodeTools needs of ManifestPath when no compiler is installed (ResolveLspWorkspace then fails): the
-  build settings, search paths, entry and test roots of the manifest alone, written into Context, which
-  keeps its other fields. Raises ENikError for an invalid manifest or an unknown profile. }
+  build settings, search paths, entry, test roots and packages (offline, as far as they are at hand) of the
+  manifest alone, and the installed SDK it asks for even without a compiler (for its sources), for the target
+  of Context or else the host, written into Context, which keeps its other fields. Raises ENikError for an
+  invalid manifest or an unknown profile. }
 function ResolveLspWorkspaceWithoutCompiler(const ManifestPath, ProfileName: string; ForTest: Boolean;
   var Context: TNikWorkspaceContext): Boolean;
 
@@ -182,13 +188,13 @@ function MergeLspDiagnostics(const Shown, Added: TLspDiagnosticArray): TLspDiagn
 implementation
 
 uses
-  StrUtils, nik.host, nik.paths, nik.sdk.resolve, nik.sdk.resolve.cross,
+  StrUtils, nik.host, nik.paths, nik.sdk, nik.sdk.resolve, nik.sdk.resolve.cross,
   nik.sdk.component.targetunits,
   nik.sdk.component.crosstools,
   nik.sdk.component.sysroot, nik.cross,
   nik.test.discovery, nik.test.runner, nik.compiler,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project, nik.gen,
-  nik.lsp.manifest, nik.pkg.types, nik.pkg.resolve, nik.protocol.rpc.utf16, nik.fpc.catalog,
+  nik.lsp.manifest, nik.pkg.lock, nik.pkg.resolve, nik.protocol.rpc.utf16, nik.fpc.catalog,
   nik.lsp.directives;
 
 function SameFilePathNative(const A, B: string): Boolean;
@@ -576,6 +582,7 @@ begin
       Manifest := ResolveProjectTargetManifest(Parsed, TargetOpts, AContext.HostSdk, DummyAutoInstalled,
         AContext.Target, AContext.IsCrossBuild);
       AContext.TestRoots := TestDiscoveryRoots(AContext.ProjectDir, Manifest.Entry, Manifest.UnitPaths);
+      AContext.UnitDirs := Manifest.AbsUnitDirs;
 
       if AForTest then
         Slot := csLspTest
@@ -624,6 +631,7 @@ begin
           AWarningMsg := E.Message;
         end;
       end;
+      AContext.Packages := PkgRes;
 
       // A missing entry file fails 'nik build'; the open files can still be checked
       if Trim(Manifest.Entry) <> '' then
@@ -693,15 +701,75 @@ begin
   Result := ResolveLspWorkspaceCore(ARootDir, AManifestOverride, AProfileName, True, AContext, AWarningMsg);
 end;
 
+{ The installed SDK the manifest asks for, found offline and without installing; it may lack a compiler, while
+  its sources can still be read. }
+function TryFindInstalledSdkOffline(const ProjectDir: string;
+  const Resolved: TResolvedManifest; out Sdk: TInstalledCompiler): Boolean;
+var
+  Pins: TSdkPinArray;
+  EffFpcSpec: string;
+  DummyAutoInstalled: Boolean;
+begin
+  Sdk := Default(TInstalledCompiler);
+  Result := False;
+  try
+    Pins := LoadLockFile(ProjectDir).Toolchain;
+  except
+    on ENikError do
+      Pins := nil;
+  end;
+
+  EffFpcSpec := Trim(Resolved.FpcSpec);
+  if EffFpcSpec = '' then
+    if not TryDetectInstalledHostVersion(EffFpcSpec) then
+      Exit(False);
+
+  try
+    Sdk := ResolveProjectSdk(
+      EffFpcSpec, Resolved.TargetSpec,
+      False, True, True, False,
+      Pins, DummyAutoInstalled
+    );
+    Result := Sdk.InstallPath <> '';
+  except
+    on ENikError do
+      Result := False;
+  end;
+end;
+
 function ResolveLspWorkspaceWithoutCompiler(const ManifestPath, ProfileName: string; ForTest: Boolean;
   var Context: TNikWorkspaceContext): Boolean;
 var
   Parsed: TParsedManifest;
   Resolved: TResolvedManifest;
+  Target: TPlatform;
+  PkgOpts: TPackageResolveOptions;
+  I: Integer;
 begin
+  Target := Context.Target;
+  if (Target.Os = osUnknown) or (Target.CpuArch = caUnknown) then
+    Target := GetHostPlatform;
   Parsed := LoadManifestFile(ManifestPath);
-  Resolved := ResolveManifestConfig(Parsed, ProfileName, GetHostPlatform, ResolvesForTests(Parsed, ForTest),
-    False);
+  Resolved := ResolveManifestConfig(Parsed, ProfileName, Target, ResolvesForTests(Parsed, ForTest), False);
+  if (Context.HostSdk.InstallPath = '') and
+     TryFindInstalledSdkOffline(Parsed.ProjectDir, Resolved, Context.HostSdk) and
+     (Context.Target.Os = osUnknown) and (Context.HostSdk.Manifest.HostOs <> '') then
+  begin
+    // Without a target of its own the project builds for the host of the SDK
+    Target := Context.HostSdk.Manifest.HostPlatform;
+    Resolved := ResolveManifestConfig(Parsed, ProfileName, Target, ResolvesForTests(Parsed, ForTest), False);
+  end;
+
+  PkgOpts := Default(TPackageResolveOptions);
+  PkgOpts.Offline := True;
+  PkgOpts.AllowLockWrite := False;
+  PkgOpts.SoftMissingForLsp := True;
+  try
+    Context.Packages := ResolveProjectPackages(Parsed, Resolved, Target, PkgOpts);
+  except
+    // Without its packages the project itself can still be read
+    Context.Packages := Default(TPackageResolutionResult);
+  end;
 
   Context.HasManifest := True;
   Context.HasManifestError := False;
@@ -712,11 +780,16 @@ begin
   Context.ManifestPath := Parsed.ManifestPath;
   Context.ProfileName := ProfileName;
   Context.TestRoots := TestDiscoveryRoots(Parsed.ProjectDir, Resolved.Entry, Resolved.UnitPaths);
+  Context.UnitDirs := Resolved.AbsUnitDirs;
 
   // Mode, mode switches and defines reach CodeTools through the options of LspCodeToolsFpcOptions
   Context.CompileSpec.Build := Resolved.Build;
-  Context.CompileSpec.UnitPaths := Resolved.AbsUnitDirs;
-  Context.CompileSpec.IncludePaths := Resolved.AbsIncludeDirs;
+  Context.CompileSpec.UnitPaths := Copy(Resolved.AbsUnitDirs);
+  for I := 0 to High(Context.Packages.UnitPaths) do
+    AppendUniqueDir(Context.CompileSpec.UnitPaths, Context.Packages.UnitPaths[I]);
+  Context.CompileSpec.IncludePaths := Copy(Resolved.AbsIncludeDirs);
+  for I := 0 to High(Context.Packages.IncludePaths) do
+    AppendUniqueDir(Context.CompileSpec.IncludePaths, Context.Packages.IncludePaths[I]);
   Context.CompileSpec.EntryPath := Resolved.AbsEntryPath;
   Result := True;
 end;
