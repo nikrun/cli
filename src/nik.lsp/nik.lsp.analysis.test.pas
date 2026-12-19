@@ -44,6 +44,15 @@ const
     'implementation' + #10 +                    // line 7
     'end.' + #10;
 
+{ A loaded analysis of the document, nil when there is no text for it. }
+function OpenAnalysis(SymbolIndex: TNikSymbolIndex; const Uri, FilePath: string; Doc: TLspDocument;
+  const ExtraDefines, ExtraUndefines: array of string): TPascalDocumentAnalysis;
+begin
+  Result := TPascalDocumentAnalysis.Create;
+  if not Result.Load(SymbolIndex, Uri, FilePath, Doc, ExtraDefines, ExtraUndefines) then
+    FreeAndNil(Result);
+end;
+
 procedure TPascalDocumentAnalysisTests.SetUp;
 var
   Home: string;
@@ -86,7 +95,7 @@ begin
   Path := JoinPath(JoinPath(FProj, 'src'), 'u_analysis.pas');
   Uri := FilePathToUri(Path);
   FIndex.SyncOpenDocument(Uri, Path, Src);
-  Analysis := TPascalDocumentAnalysis.Open(FIndex, Uri, Path, nil, [], []);
+  Analysis := OpenAnalysis(FIndex, Uri, Path, nil, [], []);
   try
     AssertNotNull(Analysis);
     AssertEquals('the text of the buffer', Src, Analysis.Source);
@@ -104,7 +113,7 @@ begin
   end;
 
   // Defines of a test build on top of the workspace
-  Analysis := TPascalDocumentAnalysis.Open(FIndex, Uri, Path, nil, ['MISSING'], []);
+  Analysis := OpenAnalysis(FIndex, Uri, Path, nil, ['MISSING'], []);
   try
     AssertEquals('MISSING defined: nothing inactive', 0, Length(Analysis.InactiveSpans));
   finally
@@ -123,7 +132,7 @@ begin
   Path := JoinPath(JoinPath(FProj, 'src'), 'u_analysis.pas');
   Uri := FilePathToUri(Path);
   FIndex.SyncOpenDocument(Uri, Path, Src);
-  Analysis := TPascalDocumentAnalysis.Open(FIndex, Uri, Path, nil, [], []);
+  Analysis := OpenAnalysis(FIndex, Uri, Path, nil, [], []);
   try
     // '= 1' after the two-byte 'ä': column 10 of the code tools (1-based bytes)
     Caret := Default(TCodeXYPosition);
@@ -155,10 +164,10 @@ var
   Path: string;
 begin
   Path := JoinPath(JoinPath(FProj, 'src'), 'missing.pas');
-  AssertNull('no file', TPascalDocumentAnalysis.Open(FIndex, FilePathToUri(Path), Path, nil, [], []));
-  AssertNull('no index', TPascalDocumentAnalysis.Open(nil, FilePathToUri(Path), Path, nil, [], []));
+  AssertNull('no file', OpenAnalysis(FIndex, FilePathToUri(Path), Path, nil, [], []));
+  AssertNull('no index', OpenAnalysis(nil, FilePathToUri(Path), Path, nil, [], []));
   WriteFileTextUtf8(Path, '');
-  AssertNull('an empty file', TPascalDocumentAnalysis.Open(FIndex, FilePathToUri(Path), Path, nil, [], []));
+  AssertNull('an empty file', OpenAnalysis(FIndex, FilePathToUri(Path), Path, nil, [], []));
 end;
 
 procedure TPascalDocumentAnalysisTests.TestDocumentOfTheEditorIsTakenOnlyWithTheSameText;
@@ -173,7 +182,7 @@ begin
   Doc := TLspDocument.Create(Uri, 'objectpascal', 1, Src);
   Stale := TLspDocument.Create(Uri, 'objectpascal', 1, 'unit u_analysis;');
   try
-    Analysis := TPascalDocumentAnalysis.Open(FIndex, Uri, Path, Doc, [], []);
+    Analysis := OpenAnalysis(FIndex, Uri, Path, Doc, [], []);
     try
       AssertTrue('the open document', Analysis.Document = Doc);
     finally
@@ -181,7 +190,7 @@ begin
     end;
     AssertEquals('still alive', Src, Doc.Text);
 
-    Analysis := TPascalDocumentAnalysis.Open(FIndex, Uri, Path, Stale, [], []);
+    Analysis := OpenAnalysis(FIndex, Uri, Path, Stale, [], []);
     try
       AssertTrue('a copy of the buffer', Analysis.Document <> Stale);
       AssertEquals(Src, Analysis.Document.Text);

@@ -29,9 +29,6 @@ type
       on top. The code tool is nil when the code tools cannot parse the document. Called once. }
     function Load(SymbolIndex: TNikSymbolIndex; const Uri, FilePath: string; Doc: TLspDocument;
       const ExtraDefines, ExtraUndefines: array of string): Boolean;
-    { A loaded analysis of the document, nil when Load finds no text for it. }
-    class function Open(SymbolIndex: TNikSymbolIndex; const Uri, FilePath: string; Doc: TLspDocument;
-      const ExtraDefines, ExtraUndefines: array of string): TPascalDocumentAnalysis;
     destructor Destroy; override;
     { The byte index in Source of a caret of the code tools, 0 when it lies in another file or outside. }
     function CaretToByteIndex(const Caret: TCodeXYPosition): Integer;
@@ -116,19 +113,6 @@ begin
   if (FTool <> nil) and (FTool.Scanner <> nil) then
     FNestedComments := FTool.Scanner.NestedComments;
   Result := True;
-end;
-
-class function TPascalDocumentAnalysis.Open(SymbolIndex: TNikSymbolIndex; const Uri, FilePath: string;
-  Doc: TLspDocument; const ExtraDefines, ExtraUndefines: array of string): TPascalDocumentAnalysis;
-begin
-  Result := TPascalDocumentAnalysis.Create;
-  try
-    if not Result.Load(SymbolIndex, Uri, FilePath, Doc, ExtraDefines, ExtraUndefines) then
-      FreeAndNil(Result);
-  except
-    Result.Free;
-    raise;
-  end;
 end;
 
 destructor TPascalDocumentAnalysis.Destroy;
