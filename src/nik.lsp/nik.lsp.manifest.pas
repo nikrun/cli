@@ -30,7 +30,7 @@ implementation
 uses
   nik.types, nik.host, nik.platform, nik.paths, nik.fs, nik.archive,
   nik.sdk, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.component.compiler, nik.sdk.resolve, nik.pkg.types, nik.pkg.lock, nik.fetch.cache,
-  nik.manifest.resolve, nik.manifest.schema, nik.manifest.kind;
+  nik.manifest.resolve, nik.manifest.schema, nik.manifest.kind, nik.lsp.yamlstack;
 
 type
   TYamlCursorRole = (
@@ -56,12 +56,6 @@ type
     KeyName: string;
     ValStartByte: Integer;    // 0 when nothing after colon
     ValEndByte: Integer;
-  end;
-
-  TYamlStackEntry = record
-    Indent: Integer;
-    KeyName: string;
-    LineIndex: Integer;
   end;
 
   TYamlCursorContext = record
@@ -671,8 +665,8 @@ end;
 
 function AnalyzeYamlCursorContext(ADoc: TLspDocument; const APos: TLspPosition): TYamlCursorContext;
 var
-  Stack: array of TYamlStackEntry;
-  StackLen, L, I, CursorByte, EffectiveIndent, ParentLineIdx, CheckIdx: Integer;
+  Stack: TYamlParentStack;
+  L, CursorByte, EffectiveIndent, ParentLineIdx, CheckIdx: Integer;
   PriorLine, CurLine: TYamlLogicalLine;
   RawCurLine: string;
   DummyQuoted: Boolean;
@@ -681,8 +675,7 @@ begin
   if (ADoc = nil) or (APos.Line < 0) or (APos.Line >= ADoc.LineCount) then
     Exit;
 
-  Stack := nil;
-  StackLen := 0;
+  Stack.Clear;
   for L := 0 to APos.Line - 1 do
   begin
     PriorLine := ParseYamlLogicalLine(ADoc.GetLineText(L));
@@ -690,13 +683,8 @@ begin
       Continue;
     if PriorLine.HasColon and (PriorLine.KeyName <> '') then
     begin
-      while (StackLen > 0) and (Stack[StackLen - 1].Indent >= PriorLine.Indent) do
-        Dec(StackLen);
-      SetLength(Stack, StackLen + 1);
-      Stack[StackLen].Indent := PriorLine.Indent;
-      Stack[StackLen].KeyName := PriorLine.KeyName;
-      Stack[StackLen].LineIndex := L;
-      Inc(StackLen);
+      Stack.CloseForKey(PriorLine.Indent);
+      Stack.Push(PriorLine.Indent, PriorLine.KeyName, L);
     end;
   end;
 
@@ -715,44 +703,28 @@ begin
     EffectiveIndent := CursorByte - 1;
     if EffectiveIndent < 0 then
       EffectiveIndent := 0;
-    while (StackLen > 0) and (Stack[StackLen - 1].Indent >= EffectiveIndent) do
-      Dec(StackLen);
+    Stack.CloseForKey(EffectiveIndent);
   end
   else if CurLine.IsSeqItem and (CursorByte > CurLine.Indent) then
   begin
     EffectiveIndent := CurLine.Indent;
-    while (StackLen > 0) and
-          ((Stack[StackLen - 1].Indent > EffectiveIndent) or
-           ((Stack[StackLen - 1].Indent = EffectiveIndent) and (not IsSequenceFieldKey(Stack[StackLen - 1].KeyName)))) do
-      Dec(StackLen);
+    Stack.CloseForSeqItem(EffectiveIndent, @IsSequenceFieldKey);
   end
   else if CursorByte <= CurLine.Indent then
   begin
     EffectiveIndent := CursorByte - 1;
     if EffectiveIndent < 0 then
       EffectiveIndent := 0;
-    while (StackLen > 0) and (Stack[StackLen - 1].Indent >= EffectiveIndent) do
-      Dec(StackLen);
+    Stack.CloseForKey(EffectiveIndent);
   end
   else
   begin
     EffectiveIndent := CurLine.Indent;
-    while (StackLen > 0) and (Stack[StackLen - 1].Indent >= EffectiveIndent) do
-      Dec(StackLen);
+    Stack.CloseForKey(EffectiveIndent);
   end;
 
-  Result.ParentPath := '';
-  for I := 0 to StackLen - 1 do
-  begin
-    if Result.ParentPath = '' then
-      Result.ParentPath := Stack[I].KeyName
-    else
-      Result.ParentPath := Result.ParentPath + '.' + Stack[I].KeyName;
-  end;
-  if StackLen > 0 then
-    ParentLineIdx := Stack[StackLen - 1].LineIndex
-  else
-    ParentLineIdx := -1;
+  Result.ParentPath := Stack.Path;
+  ParentLineIdx := Stack.ParentLine;
 
   ClassifyManifestScope(Result.ParentPath, Result.RootArtifact, Result.CanonicalParent, Result.IsOverlay);
   if Result.CanonicalParent = '' then
@@ -2030,8 +2002,8 @@ end;
 function BuildManifestInlayHints(const ManifestPath: string; Doc: TLspDocument;
   const Range: TLspRange): TLspInlayHintArray;
 var
-  Stack: array of TYamlStackEntry;
-  StackCount, L, I, HintCount: Integer;
+  Stack: TYamlParentStack;
+  L, I, HintCount: Integer;
   RawLine, ParentPath, RootArt, CanonParent, CanonField, ScalarVal: string;
   TargetUrl, ResolvedLocal, LabelStr, TooltipStr, ProjDir: string;
   Parsed: TYamlLogicalLine;
@@ -2090,8 +2062,7 @@ begin
     Exit;
 
   ProjDir := ExtractFileDir(ManifestPath);
-  Stack := nil;
-  StackCount := 0;
+  Stack.Clear;
   HintCount := 0;
   SdksLoaded := False;
   LockLoaded := False;
@@ -2105,16 +2076,9 @@ begin
     if Parsed.IsBlank or Parsed.IsSeqItem or (not Parsed.HasColon) or (Parsed.KeyName = '') then
       Continue;
 
-    while (StackCount > 0) and (Stack[StackCount - 1].Indent >= Parsed.Indent) do
-      Dec(StackCount);
+    Stack.CloseForKey(Parsed.Indent);
 
-    ParentPath := '';
-    for I := 0 to StackCount - 1 do
-    begin
-      if ParentPath <> '' then
-        ParentPath := ParentPath + '.';
-      ParentPath := ParentPath + Stack[I].KeyName;
-    end;
+    ParentPath := Stack.Path;
 
     ClassifyManifestScope(ParentPath, RootArt, CanonParent, IsOverlay);
     CanonField := MakeCanonicalField(CanonParent, Parsed.KeyName);
@@ -2211,11 +2175,7 @@ begin
     // Push container key onto stack when it has no inline value (or mapping header)
     if Parsed.ValStartByte = 0 then
     begin
-      SetLength(Stack, StackCount + 1);
-      Stack[StackCount].Indent := Parsed.Indent;
-      Stack[StackCount].KeyName := Parsed.KeyName;
-      Stack[StackCount].LineIndex := L;
-      Inc(StackCount);
+      Stack.Push(Parsed.Indent, Parsed.KeyName, L);
     end;
   end;
 end;
@@ -2565,8 +2525,8 @@ function BuildManifestPathDiagnostics(const ManifestPath: string; Doc: TLspDocum
 var
   ProjDir, EffProfile, ParentPath, RootArt, CanonParent, CanonField: string;
   MainTarget, TestTarget: TPlatform;
-  Stack: array of TYamlStackEntry;
-  StackCount, L, I, DiagCount: Integer;
+  Stack: TYamlParentStack;
+  L, I, DiagCount: Integer;
   RawLine: string;
   LineInfo: TYamlLogicalLine;
   IsOverlay, LockLoaded: Boolean;
@@ -2876,8 +2836,7 @@ begin
   MainTarget := EffectiveTarget(False);
   TestTarget := EffectiveTarget(True);
 
-  Stack := nil;
-  StackCount := 0;
+  Stack.Clear;
   DiagCount := 0;
   LockLoaded := False;
   Lock := Default(TLockFile);
@@ -2891,22 +2850,12 @@ begin
 
     if LineInfo.IsSeqItem then
     begin
-      while (StackCount > 0) and
-            ((Stack[StackCount - 1].Indent > LineInfo.Indent) or
-             ((Stack[StackCount - 1].Indent = LineInfo.Indent) and
-              (not IsSequenceFieldKey(Stack[StackCount - 1].KeyName)))) do
-        Dec(StackCount);
+      Stack.CloseForSeqItem(LineInfo.Indent, @IsSequenceFieldKey);
 
       if LineInfo.SeqValStartByte <= 0 then
         Continue;
 
-      ParentPath := '';
-      for I := 0 to StackCount - 1 do
-      begin
-        if ParentPath <> '' then
-          ParentPath := ParentPath + '.';
-        ParentPath := ParentPath + Stack[I].KeyName;
-      end;
+      ParentPath := Stack.Path;
 
       ClassifyManifestScope(ParentPath, RootArt, CanonParent, IsOverlay);
       if (RootArt = '') or (RootArt = 'template') or (CanonParent = '') then
@@ -2924,16 +2873,9 @@ begin
     if (not LineInfo.HasColon) or (LineInfo.KeyName = '') then
       Continue;
 
-    while (StackCount > 0) and (Stack[StackCount - 1].Indent >= LineInfo.Indent) do
-      Dec(StackCount);
+    Stack.CloseForKey(LineInfo.Indent);
 
-    ParentPath := '';
-    for I := 0 to StackCount - 1 do
-    begin
-      if ParentPath <> '' then
-        ParentPath := ParentPath + '.';
-      ParentPath := ParentPath + Stack[I].KeyName;
-    end;
+    ParentPath := Stack.Path;
 
     ClassifyManifestScope(ParentPath, RootArt, CanonParent, IsOverlay);
     CanonField := MakeCanonicalField(CanonParent, LineInfo.KeyName);
@@ -2963,11 +2905,7 @@ begin
 
     if LineInfo.ValStartByte = 0 then
     begin
-      SetLength(Stack, StackCount + 1);
-      Stack[StackCount].Indent := LineInfo.Indent;
-      Stack[StackCount].KeyName := LineInfo.KeyName;
-      Stack[StackCount].LineIndex := L;
-      Inc(StackCount);
+      Stack.Push(LineInfo.Indent, LineInfo.KeyName, L);
     end;
   end;
 end;
