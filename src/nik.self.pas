@@ -1998,7 +1998,7 @@ begin
     DownloadFileWithLog(
       Asset.Url,
       ZipPath,
-      Format('Downloading nik %s (%s)', [ReleaseTag, Triplet]),
+      Format('Downloading nik `%s` (%s)', [ReleaseTag, Triplet]),
       Asset.SizeBytes,
       Options.Quiet);
 

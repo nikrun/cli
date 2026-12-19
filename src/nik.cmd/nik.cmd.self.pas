@@ -227,7 +227,7 @@ begin
   if Res.CheckOnly then
   begin
     if Res.UpdateAvailable then
-      WriteInfo(Format('Update available (%s channel): %s -> %s.',
+      WriteInfo(Format('Update available (%s channel): `%s` -> `%s`.',
         [Res.Channel, Res.CurrentVersion, Res.TargetVersion]))
     else
       WriteSuccess(Format('Nikrun CLI (%s) is already up to date (%s channel).',
