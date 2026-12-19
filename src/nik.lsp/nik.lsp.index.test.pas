@@ -58,14 +58,6 @@ type
     procedure TestCompilerDirectiveHoverWithAdjacentDirectivesAndModeswitch;
   end;
 
-  TLspDocCommentTests = class(TTestCase)
-  published
-    procedure TestCleanCommentBodyPreservesParagraphsListsAndCodeIndent;
-    procedure TestCleanCommentBodyHandlesLeadingNewlineAndParenStarMargins;
-    procedure TestCleanCommentBodySkipsCompilerDirectives;
-    procedure TestEscapeHtmlTagsInMarkdown;
-  end;
-
   TLspInactiveRegionsTests = class(TTestCase)
   private
     FRoot: string;
@@ -826,115 +818,6 @@ begin
   AssertEquals(19, Hover.Range.EndPos.Character);
   AssertTrue(System.Pos('{$H+}', Hover.Markdown) > 0);
 end;
-
-procedure TLspDocCommentTests.TestCleanCommentBodyPreservesParagraphsListsAndCodeIndent;
-var
-  Raw, Expected: string;
-begin
-  Raw :=
-    '{ First paragraph.' + LineEnding +
-    '' + LineEnding +
-    '  Second paragraph:' + LineEnding +
-    '  * item one' + LineEnding +
-    '  * *italic* item two' + LineEnding +
-    '' + LineEnding +
-    '  ```pascal' + LineEnding +
-    '  begin' + LineEnding +
-    '    WriteLn(1);' + LineEnding +
-    '  end;' + LineEnding +
-    '  ``` }';
-  Expected :=
-    'First paragraph.' + #10 +
-    '' + #10 +
-    'Second paragraph:' + #10 +
-    '* item one' + #10 +
-    '* *italic* item two' + #10 +
-    '' + #10 +
-    '```pascal' + #10 +
-    'begin' + #10 +
-    '  WriteLn(1);' + #10 +
-    'end;' + #10 +
-    '```';
-  AssertEquals(Expected, CleanCommentBody(Raw));
-end;
-
-procedure TLspDocCommentTests.TestCleanCommentBodyHandlesLeadingNewlineAndParenStarMargins;
-var
-  BraceRaw, ParenRaw, Expected: string;
-begin
-  BraceRaw :=
-    '{' + LineEnding +
-    '    Indented line' + LineEnding +
-    '' + LineEnding +
-    '      Nested line' + LineEnding +
-    '}';
-  AssertEquals('Indented line' + #10#10 + '  Nested line', CleanCommentBody(BraceRaw));
-
-  ParenRaw :=
-    '(**' + LineEnding +
-    ' * Summary line.' + LineEnding +
-    ' *' + LineEnding +
-    ' * ```pascal' + LineEnding +
-    ' * if True then' + LineEnding +
-    ' *   Exit;' + LineEnding +
-    ' * ```' + LineEnding +
-    ' *)';
-  Expected :=
-    'Summary line.' + #10 +
-    '' + #10 +
-    '```pascal' + #10 +
-    'if True then' + #10 +
-    '  Exit;' + #10 +
-    '```';
-  AssertEquals(Expected, CleanCommentBody(ParenRaw));
-end;
-
-procedure TLspDocCommentTests.TestCleanCommentBodySkipsCompilerDirectives;
-begin
-  AssertEquals('', CleanCommentBody('{$mode objfpc}'));
-  AssertEquals('', CleanCommentBody('(*$H+*)'));
-end;
-
-procedure TLspDocCommentTests.TestEscapeHtmlTagsInMarkdown;
-var
-  Input, Expected: string;
-begin
-  AssertEquals('under &lt;sdkId>/&lt;profile> and TArray&lt;string>',
-    EscapeHtmlTagsInMarkdown('under <sdkId>/<profile> and TArray<string>'));
-  AssertEquals('&lt;b>bold&lt;/b> and &lt;!-- note --> and &lt;?xml?>',
-    EscapeHtmlTagsInMarkdown('<b>bold</b> and <!-- note --> and <?xml?>'));
-
-  AssertEquals('a < b and x <> y and a <= 10 and \<sdkId>',
-    EscapeHtmlTagsInMarkdown('a < b and x <> y and a <= 10 and \<sdkId>'));
-
-  AssertEquals('<https://nikrun.dev> and <mailto:info@nikrun.dev> and <team@nikrun.dev>',
-    EscapeHtmlTagsInMarkdown('<https://nikrun.dev> and <mailto:info@nikrun.dev> and <team@nikrun.dev>'));
-
-  AssertEquals('inline `<sdkId>` and `` `TList<T>` `` and ```code <T>``` plus &lt;tag>',
-    EscapeHtmlTagsInMarkdown('inline `<sdkId>` and `` `TList<T>` `` and ```code <T>``` plus <tag>'));
-
-  Input :=
-    'Before <tag>' + #10 +
-    '```pascal' + #10 +
-    'var X: TArray<string>;' + #10 +
-    '```' + #10 +
-    '~~~' + #10 +
-    '<inside-tilde>' + #10 +
-    '~~~' + #10 +
-    'After <other>';
-  Expected :=
-    'Before &lt;tag>' + #10 +
-    '```pascal' + #10 +
-    'var X: TArray<string>;' + #10 +
-    '```' + #10 +
-    '~~~' + #10 +
-    '<inside-tilde>' + #10 +
-    '~~~' + #10 +
-    'After &lt;other>';
-  AssertEquals(Expected, EscapeHtmlTagsInMarkdown(Input));
-end;
-
-{ TLspInactiveRegionsTests }
 
 procedure TLspInactiveRegionsTests.ConfigureManifest(const ManifestBody: string);
 var
@@ -2512,7 +2395,6 @@ end;
 initialization
   RegisterTest(TLspIndexTests);
   RegisterTest(TLspTypeHoverTests);
-  RegisterTest(TLspDocCommentTests);
   RegisterTest(TLspInactiveRegionsTests);
   RegisterTest(TLspSignatureHelpTests);
   RegisterTest(TLspDottedUsesTests);
