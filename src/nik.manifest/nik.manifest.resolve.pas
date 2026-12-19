@@ -299,14 +299,13 @@ begin
     end;
 
   // The built-in profiles by their own name
-  if SameText(EffProfile, 'debug') or SameText(EffProfile, 'release') then
+  if IsBuiltInProfileName(EffProfile) then
     AResolvedProfileName := LowerCase(EffProfile)
   else
   begin
-    AvailList := 'debug, release';
+    AvailList := string.Join(', ', BuiltInProfileNames);
     for I := 0 to High(AManifest.Profiles) do
-      if (not SameText(AManifest.Profiles[I].Name, 'debug')) and
-         (not SameText(AManifest.Profiles[I].Name, 'release')) then
+      if not IsBuiltInProfileName(AManifest.Profiles[I].Name) then
         AvailList := AvailList + ', ' + AManifest.Profiles[I].Name;
     RaiseSourceError(AManifest.ManifestPath, AManifest.RootLine,
       Format('Profile ''%s'' is not defined in ''%s.profiles'' (available: %s).',
@@ -396,6 +395,7 @@ var
   ProfileIdx: Integer;
   EffProfile: string;
   ExplicitIncludes: TStringArray;
+  BuiltIn: TManifestOverlay;
 begin
   Result := Default(TResolvedManifest);
   Result.ManifestPath := AManifest.ManifestPath;
@@ -419,30 +419,9 @@ begin
   Result.Warnings.Hints := False;
   Result.Warnings.AsErrors := False;
 
-  if SameText(EffProfile, 'debug') then
-  begin
-    AppendUniqueString(Result.Defines, 'DEBUG', True);
-    Result.DebugInfo := FpcDebugInfoSpec(fdiDwarf2).Name;
-    Result.HasAssertions := True;
-    Result.Assertions := True;
-    Result.HasExplicitChecks := True;
-    AppendUniqueString(Result.Checks, FpcRuntimeCheckInfo(frcRange).Name, True);
-    AppendUniqueString(Result.Checks, FpcRuntimeCheckInfo(frcOverflow).Name, True);
-    AppendUniqueString(Result.Checks, FpcRuntimeCheckInfo(frcIo).Name, True);
-  end
-  else if SameText(EffProfile, 'release') then
-  begin
-    AppendUniqueString(Result.Defines, 'RELEASE', True);
-    Result.DebugInfo := FpcDebugInfoSpec(fdiNone).Name;
-    Result.HasAssertions := True;
-    Result.Assertions := False;
-    Result.HasOptimization := True;
-    Result.Optimization := 2;
-    Result.HasSmartLink := True;
-    Result.SmartLink := True;
-    Result.HasStripSymbols := True;
-    Result.StripSymbols := True;
-  end;
+  BuiltIn := Default(TManifestOverlay);
+  if TryGetBuiltInProfile(EffProfile, BuiltIn.Build) then
+    ApplyOverlayToManifest(Result, BuiltIn);
 
   // 2. Apply base artifact configuration
   ApplyOverlayToManifest(Result, AManifest.Base);

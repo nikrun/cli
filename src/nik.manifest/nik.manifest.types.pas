@@ -377,10 +377,64 @@ function TryParseWindowsVersion(const AText: string; out AVersion: TWindowsVersi
   left out when that is over 65535. }
 function TryDeriveWindowsVersion(const AVersionText: string; out AVersion: TWindowsVersion): Boolean;
 
+const
+  { The profiles every project has, before the ones of its nik.yaml. }
+  BuiltInProfileNames: array[0..1] of string = ('debug', 'release');
+
+{ Whether Name (any case) is the name of a built-in profile. }
+function IsBuiltInProfileName(const Name: string): Boolean;
+{ The build settings a built-in profile starts from, before nik.yaml; False for any other name. }
+function TryGetBuiltInProfile(const Name: string; out Build: TBuildOverlay): Boolean;
+
 implementation
 
 uses
-  nik.paths;
+  nik.paths, nik.fpc.catalog;
+
+function IsBuiltInProfileName(const Name: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := Low(BuiltInProfileNames) to High(BuiltInProfileNames) do
+    if SameText(Name, BuiltInProfileNames[I]) then
+      Exit(True);
+  Result := False;
+end;
+
+function TryGetBuiltInProfile(const Name: string; out Build: TBuildOverlay): Boolean;
+begin
+  Build := Default(TBuildOverlay);
+  Result := True;
+  if SameText(Name, 'debug') then
+  begin
+    Build.HasDefines := True;
+    Build.Defines := ['DEBUG'];
+    Build.HasDebugInfo := True;
+    Build.DebugInfo := FpcDebugInfoSpec(fdiDwarf2).Name;
+    Build.HasAssertions := True;
+    Build.Assertions := True;
+    Build.HasChecks := True;
+    Build.Checks := [FpcRuntimeCheckInfo(frcRange).Name, FpcRuntimeCheckInfo(frcOverflow).Name,
+      FpcRuntimeCheckInfo(frcIo).Name];
+  end
+  else if SameText(Name, 'release') then
+  begin
+    Build.HasDefines := True;
+    Build.Defines := ['RELEASE'];
+    Build.HasDebugInfo := True;
+    Build.DebugInfo := FpcDebugInfoSpec(fdiNone).Name;
+    Build.HasAssertions := True;
+    Build.Assertions := False;
+    Build.HasOptimization := True;
+    Build.Optimization := 2;
+    Build.HasSmartLink := True;
+    Build.SmartLink := True;
+    Build.HasStripSymbols := True;
+    Build.StripSymbols := True;
+  end
+  else
+    Result := False;
+end;
 
 { TGitPin }
 

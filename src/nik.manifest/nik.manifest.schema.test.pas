@@ -11,6 +11,7 @@ type
   TManifestSchemaTests = class(TTestCase)
   published
     procedure TestValueTypeFollowsTheTypeLabel;
+    procedure TestBuiltInProfilesAreDescribedFromTheirSettings;
     procedure TestEveryScopeHasDistinctKeys;
     procedure TestVersionDefaultIsTheProjectDefault;
     procedure TestEveryScopeHasCompleteKeySpecs;
@@ -184,6 +185,21 @@ begin
       AssertTrue('a list of fixed values is an enum list', Specs[I].ValueType = mvtEnumList)
     else if Specs[I].Name = 'smartLink' then
       AssertTrue(Specs[I].ValueType = mvtBoolean);
+end;
+
+procedure TManifestSchemaTests.TestBuiltInProfilesAreDescribedFromTheirSettings;
+var
+  Specs: TManifestKeySpecArray;
+begin
+  Specs := ManifestBuiltInProfileSpecs;
+  AssertEquals(2, Length(Specs));
+  AssertEquals('debug', Specs[0].Name);
+  AssertEquals('Built-in defaults: `defines: [DEBUG]`, `debugInfo: dwarf2`, `assertions: true`, ' +
+    '`checks: [range, overflow, io]`; no optimization level (the compiler default).',
+    Specs[0].DetailsMarkdown);
+  AssertEquals('release', Specs[1].Name);
+  AssertEquals('Built-in defaults: `defines: [RELEASE]`, `debugInfo: none`, `assertions: false`, ' +
+    '`optimization: 2`, `smartLink: true`, `stripSymbols: true`.', Specs[1].DetailsMarkdown);
 end;
 
 initialization

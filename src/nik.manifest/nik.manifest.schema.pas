@@ -636,15 +636,51 @@ begin
   end;
 end;
 
+{ 'Built-in defaults: `defines: [DEBUG]`, ...' of the built-in profile Name, from its settings. }
+function DescribeBuiltInProfile(const Name: string): string;
+var
+  Build: TBuildOverlay;
+  Parts: TStringArray;
+
+  procedure Add(const Part: string);
+  begin
+    SetLength(Parts, Length(Parts) + 1);
+    Parts[High(Parts)] := '`' + Part + '`';
+  end;
+
+begin
+  if not TryGetBuiltInProfile(Name, Build) then
+    raise ENikError.CreateFmt('''%s'' is no built-in profile.', [Name]);
+  Parts := nil;
+  if Build.HasDefines then
+    Add('defines: [' + string.Join(', ', Build.Defines) + ']');
+  if Build.HasDebugInfo then
+    Add('debugInfo: ' + Build.DebugInfo);
+  if Build.HasAssertions then
+    Add('assertions: ' + LowerCase(BoolToStr(Build.Assertions, True)));
+  if Build.HasChecks then
+    Add('checks: [' + string.Join(', ', Build.Checks) + ']');
+  if Build.HasOptimization then
+    Add('optimization: ' + IntToStr(Build.Optimization));
+  if Build.HasSmartLink then
+    Add('smartLink: ' + LowerCase(BoolToStr(Build.SmartLink, True)));
+  if Build.HasStripSymbols then
+    Add('stripSymbols: ' + LowerCase(BoolToStr(Build.StripSymbols, True)));
+  Result := 'Built-in defaults: ' + string.Join(', ', Parts);
+  if not Build.HasOptimization then
+    Result := Result + '; no optimization level (the compiler default)';
+  Result := Result + '.';
+end;
+
 function ManifestBuiltInProfileSpecs: TManifestKeySpecArray;
 begin
   Result := nil;
   AppendKeySpec(Result, MakeKeySpec('debug', mvkMapping, 'profile overlay', '', '',
     'Default development profile (`-dDEBUG`, `dwarf2`, assertions & runtime checks).',
-    'Built-in defaults: `defines: [DEBUG]`, `debugInfo: dwarf2`, `assertions: true`, `checks: [range, overflow, io]`; no optimization level (the compiler default).'));
+    DescribeBuiltInProfile('debug')));
   AppendKeySpec(Result, MakeKeySpec('release', mvkMapping, 'profile overlay', '', '',
     'Optimized production profile (`-dRELEASE`, `-O2`, smart-linking & symbol stripping).',
-    'Built-in defaults: `defines: [RELEASE]`, `debugInfo: none`, `assertions: false`, `optimization: 2`, `smartLink: true`, `stripSymbols: true`.'));
+    DescribeBuiltInProfile('release')));
 end;
 
 function IsAdditiveManifestListField(const FieldPath: string): Boolean;

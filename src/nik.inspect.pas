@@ -1949,18 +1949,15 @@ begin
   end;
 end;
 
-const
-  BuiltInProfiles: array[0..1] of string = ('debug', 'release');
-
 function ListProfiles(const Manifest: TParsedManifest): TStringArray;
 var
   I, J: Integer;
   Known: Boolean;
 begin
   Result := nil;
-  SetLength(Result, Length(BuiltInProfiles));
-  for I := 0 to High(BuiltInProfiles) do
-    Result[I] := BuiltInProfiles[I];
+  SetLength(Result, Length(BuiltInProfileNames));
+  for I := 0 to High(BuiltInProfileNames) do
+    Result[I] := BuiltInProfileNames[I];
   for I := 0 to High(Manifest.Profiles) do
   begin
     Known := False;

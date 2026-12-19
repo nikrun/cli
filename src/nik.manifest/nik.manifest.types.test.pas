@@ -23,6 +23,11 @@ type
     procedure TestWithoutEntry;
   end;
 
+  TBuiltInProfileTests = class(TTestCase)
+  published
+    procedure TestNamesAndSettings;
+  end;
+
   TGitPinTests = class(TTestCase)
   published
     procedure TestCompactAndFieldName;
@@ -196,7 +201,23 @@ begin
   AssertEquals('@feature/x', TGitPin.Make(gpkRef, 'feature/x').Describe);
 end;
 
+procedure TBuiltInProfileTests.TestNamesAndSettings;
+var
+  Build: TBuildOverlay;
+begin
+  AssertTrue(IsBuiltInProfileName('Release'));
+  AssertFalse(IsBuiltInProfileName('ci'));
+  AssertFalse(TryGetBuiltInProfile('ci', Build));
+  AssertTrue('any case', TryGetBuiltInProfile('DEBUG', Build));
+  AssertEquals('DEBUG', Build.Defines[0]);
+  AssertFalse('debug leaves the optimization to the compiler', Build.HasOptimization);
+  AssertTrue(TryGetBuiltInProfile('release', Build));
+  AssertTrue(Build.HasOptimization and Build.SmartLink and Build.StripSymbols);
+  AssertFalse(Build.HasChecks);
+end;
+
 initialization
+  RegisterTest(TBuiltInProfileTests);
   RegisterTest(TWindowsVersionTests);
   RegisterTest(TResolvedManifestPathTests);
   RegisterTest(TGitPinTests);

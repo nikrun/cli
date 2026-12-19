@@ -866,7 +866,7 @@ var
   I: Integer;
 begin
   Result := Trim(ARootProfile);
-  if (Result = '') or SameText(Result, 'debug') or SameText(Result, 'release') then
+  if (Result = '') or IsBuiltInProfileName(Result) then
   begin
     if Result = '' then
       Result := DefaultProfileName;
@@ -1655,8 +1655,8 @@ begin
     RootDependsOnSections := ManifestHasSectionDependencies(AParsedRoot, True);
 
     Profiles := nil;
-    AppendUniqueString(Profiles, 'debug', True);
-    AppendUniqueString(Profiles, 'release', True);
+    for I := Low(BuiltInProfileNames) to High(BuiltInProfileNames) do
+      AppendUniqueString(Profiles, BuiltInProfileNames[I], True);
     for I := 0 to High(AParsedRoot.Profiles) do
       AppendUniqueString(Profiles, AParsedRoot.Profiles[I].Name, True);
 
