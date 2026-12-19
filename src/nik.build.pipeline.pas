@@ -422,7 +422,7 @@ begin
 
     raise ENikError.CreateWithCode(
       Format('Build failed for ''%s'' [%s] (%d error(s), %d warning(s)).',
-        [Res.Manifest.ProjectName, Res.Manifest.ProfileName,
+        [Res.Prepared.Manifest.ProjectName, Res.Prepared.Manifest.ProfileName,
          Res.Compile.ParsedOutput.ErrorCount, Res.Compile.ParsedOutput.WarningCount]),
       Res.Compile.ExitCode);
   end;
@@ -471,29 +471,29 @@ begin
     Root.Add('exitCode', Res.Compile.ExitCode);
     Root.Add('durationMs', Res.Compile.DurationMs);
 
-    ProjObj := ProjectJson(Res.Manifest, Res.Manifest.ProfileName);
-    ProjObj.Add('version', Res.Manifest.ProjectVersion);
+    ProjObj := ProjectJson(Res.Prepared.Manifest, Res.Prepared.Manifest.ProfileName);
+    ProjObj.Add('version', Res.Prepared.Manifest.ProjectVersion);
     ProjObj.Add('entryPath', Res.Compile.Spec.EntryPath);
     Root.Add('project', ProjObj);
 
-    ToolObj := ToolchainJson(Res, Res.SdkAutoInstalled);
-    if Res.HasTargetUnits then
-      ToolObj.Add('targetPackId', Res.TargetUnits.Manifest.Id)
+    ToolObj := ToolchainJson(Res, Res.Prepared.SdkAutoInstalled);
+    if Res.Prepared.HasTargetUnits then
+      ToolObj.Add('targetPackId', Res.Prepared.TargetUnits.Manifest.Id)
     else
       ToolObj.Add('targetPackId', TJSONNull.Create);
-    ToolObj.Add('targetPackInstalled', Res.TargetUnitsAutoInstalled);
-    if Res.HasCrossTools then
-      ToolObj.Add('crossToolsId', Res.CrossTools.Manifest.Id)
+    ToolObj.Add('targetPackInstalled', Res.Prepared.TargetUnitsAutoInstalled);
+    if Res.Prepared.HasCrossTools then
+      ToolObj.Add('crossToolsId', Res.Prepared.CrossTools.Manifest.Id)
     else
       ToolObj.Add('crossToolsId', TJSONNull.Create);
-    ToolObj.Add('crossToolsInstalled', Res.CrossToolsAutoInstalled);
-    if Res.HasSysroot then
-      ToolObj.Add('sysrootId', Res.Sysroot.Manifest.Id)
+    ToolObj.Add('crossToolsInstalled', Res.Prepared.CrossToolsAutoInstalled);
+    if Res.Prepared.HasSysroot then
+      ToolObj.Add('sysrootId', Res.Prepared.Sysroot.Manifest.Id)
     else
       ToolObj.Add('sysrootId', TJSONNull.Create);
-    ToolObj.Add('sysrootInstalled', Res.SysrootAutoInstalled);
-    ToolObj.Add('sysrootPath', StringOrNull(Res.EffectiveSysrootPath));
-    ToolObj.Add('installPath', Res.HostSdk.InstallPath);
+    ToolObj.Add('sysrootInstalled', Res.Prepared.SysrootAutoInstalled);
+    ToolObj.Add('sysrootPath', StringOrNull(Res.Prepared.EffectiveSysrootPath));
+    ToolObj.Add('installPath', Res.Prepared.HostSdk.InstallPath);
     ToolObj.Add('compilerBinary', Res.Compile.Spec.CompilerBinary);
     ToolObj.Add('fpcCfg', Res.Compile.Spec.FpcCfgPath);
     Root.Add('toolchain', ToolObj);
@@ -522,7 +522,7 @@ begin
     for I := 0 to High(Warnings) do
     begin
       WarnObj := TJSONObject.Create;
-      WarnObj.Add('file', Res.Manifest.ManifestPath);
+      WarnObj.Add('file', Res.Prepared.Manifest.ManifestPath);
       WarnObj.Add('line', 0);
       WarnObj.Add('message', Warnings[I]);
       WarnArr.Add(WarnObj);
@@ -552,11 +552,11 @@ end;
 function ToolchainJson(const Res: TProjectCompileResult; SdkInstalled: Boolean): TJSONObject;
 begin
   Result := TJSONObject.Create;
-  Result.Add('sdkId', Res.HostSdk.Manifest.Id);
-  Result.Add('fpcVersion', Res.HostSdk.Manifest.FpcVersion);
-  Result.Add('hostTriplet', Res.HostSdk.Manifest.HostTriplet);
-  Result.Add('targetTriplet', Res.Target.Triplet);
-  Result.Add('crossBuild', Res.IsCrossBuild);
+  Result.Add('sdkId', Res.Prepared.HostSdk.Manifest.Id);
+  Result.Add('fpcVersion', Res.Prepared.HostSdk.Manifest.FpcVersion);
+  Result.Add('hostTriplet', Res.Prepared.HostSdk.Manifest.HostTriplet);
+  Result.Add('targetTriplet', Res.Prepared.Target.Triplet);
+  Result.Add('crossBuild', Res.Prepared.IsCrossBuild);
   Result.Add('sdkInstalled', SdkInstalled);
 end;
 
@@ -700,10 +700,10 @@ begin
   Output.Starting(Prepared);
   Res := ExecuteProjectTarget(Prepared, @Output.CompilerEvent);
   if Res.Compile.Success and (Opts.Source = '') then
-    MaybeAutoPruneProjectCache(Res.Manifest.ProjectDir);
+    MaybeAutoPruneProjectCache(Res.Prepared.Manifest.ProjectDir);
   Result := Output.Finished(Res, Prepared.Warnings);
   BinaryPath := Res.Compile.Spec.OutputBinaryPath;
-  IsProgram := ArtifactKindOf(Res.Manifest.Kind).IsRunnable;
+  IsProgram := ArtifactKindOf(Res.Prepared.Manifest.Kind).IsRunnable;
 end;
 
 end.

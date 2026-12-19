@@ -71,22 +71,8 @@ type
   end;
 
   TProjectCompileResult = record
-    Manifest: TResolvedManifest;
-    HostSdk: TInstalledCompiler;
-    SdkAutoInstalled: Boolean;
-    Target: TPlatform;
-    IsCrossBuild: Boolean;
-    HasTargetUnits: Boolean;
-    TargetUnits: TInstalledTargetUnits;
-    TargetUnitsAutoInstalled: Boolean;
-    HasCrossTools: Boolean;
-    CrossTools: TInstalledCrossTools;
-    CrossToolsAutoInstalled: Boolean;
-    HasSysroot: Boolean;
-    Sysroot: TInstalledSysroot;
-    SysrootAutoInstalled: Boolean;
-    EffectiveSysrootPath: string;
-    Packages: TPackageResolutionResult;
+    { What the compile was prepared from; its CacheLock is not kept (the caller's Prepared holds it). }
+    Prepared: TPreparedProjectTarget;
     Compile: TCompileResult;
   end;
 
@@ -144,7 +130,9 @@ function PrepareProjectTarget(const Options: TProjectTargetOptions;
   out SdkAutoInstalled: Boolean): TPreparedProjectTarget; overload;
 function ExecuteProjectTarget(const Prepared: TPreparedProjectTarget;
   OnCompilerEvent: TCompilerEventCallback = nil): TProjectCompileResult;
-function CompileProjectTarget(const Options: TProjectTargetOptions): TProjectCompileResult;
+{ The result of compiling Prepared: Prepared without its CacheLock, which stays with the caller's copy. }
+function ProjectCompileResultOf(const Prepared: TPreparedProjectTarget;
+  const Compile: TCompileResult): TProjectCompileResult;
 
 implementation
 
@@ -915,32 +903,18 @@ begin
   Result := PrepareProjectTarget(Options, DummyAutoInstalled);
 end;
 
+function ProjectCompileResultOf(const Prepared: TPreparedProjectTarget;
+  const Compile: TCompileResult): TProjectCompileResult;
+begin
+  Result.Prepared := Prepared;
+  Result.Prepared.CacheLock := nil;
+  Result.Compile := Compile;
+end;
+
 function ExecuteProjectTarget(const Prepared: TPreparedProjectTarget;
   OnCompilerEvent: TCompilerEventCallback): TProjectCompileResult;
 begin
-  Result := Default(TProjectCompileResult);
-  Result.Manifest := Prepared.Manifest;
-  Result.HostSdk := Prepared.HostSdk;
-  Result.SdkAutoInstalled := Prepared.SdkAutoInstalled;
-  Result.Target := Prepared.Target;
-  Result.IsCrossBuild := Prepared.IsCrossBuild;
-  Result.HasTargetUnits := Prepared.HasTargetUnits;
-  Result.TargetUnits := Prepared.TargetUnits;
-  Result.TargetUnitsAutoInstalled := Prepared.TargetUnitsAutoInstalled;
-  Result.HasCrossTools := Prepared.HasCrossTools;
-  Result.CrossTools := Prepared.CrossTools;
-  Result.CrossToolsAutoInstalled := Prepared.CrossToolsAutoInstalled;
-  Result.HasSysroot := Prepared.HasSysroot;
-  Result.Sysroot := Prepared.Sysroot;
-  Result.SysrootAutoInstalled := Prepared.SysrootAutoInstalled;
-  Result.EffectiveSysrootPath := Prepared.EffectiveSysrootPath;
-  Result.Packages := Prepared.Packages;
-  Result.Compile := ExecuteCompile(Prepared.Compile, OnCompilerEvent);
-end;
-
-function CompileProjectTarget(const Options: TProjectTargetOptions): TProjectCompileResult;
-begin
-  Result := ExecuteProjectTarget(PrepareProjectTarget(Options));
+  Result := ProjectCompileResultOf(Prepared, ExecuteCompile(Prepared.Compile, OnCompilerEvent));
 end;
 
 end.

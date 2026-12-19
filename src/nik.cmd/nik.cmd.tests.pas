@@ -602,7 +602,7 @@ begin
   Result := Run.BuildRes.Compile.ExitCode;
   raise ENikError.CreateWithCode(
     Format('Test build failed for ''%s'' [%s] (%d error(s)).',
-      [Run.BuildRes.Manifest.ProjectName, Run.BuildRes.Manifest.ProfileName,
+      [Run.BuildRes.Prepared.Manifest.ProjectName, Run.BuildRes.Prepared.Manifest.ProfileName,
        Run.BuildRes.Compile.ParsedOutput.ErrorCount]),
     Run.BuildRes.Compile.ExitCode);
 end;
@@ -693,7 +693,7 @@ begin
     Root.Add('exitCode', Outcome.ExitCode);
     Root.Add('mode', 'run');
     Root.Add('durationMs', Run.ElapsedMs);
-    Root.Add('project', ProjectJson(Run.BuildRes.Manifest, Run.Profile));
+    Root.Add('project', ProjectJson(Run.BuildRes.Prepared.Manifest, Run.Profile));
     Root.Add('toolchain', ToolchainJson(Run.BuildRes, Run.SdkInstalled));
     Build := TJSONObject.Create;
     Build.Add('success', BuildOk);
@@ -764,7 +764,7 @@ var
 begin
   // Project info without an SDK for the empty report
   Res := Run.BuildRes;
-  Res.Manifest := Run.TestManifest;
+  Res.Prepared.Manifest := Run.TestManifest;
   Run.BuildRes := Res;
   if Run.CoverageEnabled and (not Run.Coverage.Enabled) then
   begin
@@ -1226,7 +1226,7 @@ begin
   if Length(FFilters) > 0 then
     State.Collector.RestrictTo(FSelectedIds);
   BinaryPath := State.BuildRes.Compile.Spec.OutputBinaryPath;
-  ProjectDir := State.BuildRes.Manifest.ProjectDir;
+  ProjectDir := State.BuildRes.Prepared.Manifest.ProjectDir;
   Outcome := Default(TTestOutcome);
   ExtraRunnerArgs := nil;
   if State.CoverageEnabled and (Runner.CoverageOutPath <> '') then
@@ -1343,7 +1343,7 @@ begin
   if not Output.Run.BuildRes.Compile.Success then
     Exit(Output.BuildFailed);
 
-  MaybeAutoPruneProjectCache(Output.Run.BuildRes.Manifest.ProjectDir);
+  MaybeAutoPruneProjectCache(Output.Run.BuildRes.Prepared.Manifest.ProjectDir);
 
   if Context.FlagBool('no-run') then
   begin

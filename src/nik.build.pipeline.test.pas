@@ -351,11 +351,11 @@ begin
     Obj.Free;
   end;
   Res := Default(TProjectCompileResult);
-  Res.HostSdk.Manifest.Id := 'sdk-1';
-  Res.HostSdk.Manifest.FpcVersion := '3.3.1';
-  Res.HostSdk.Manifest.HostTriplet := 'aarch64-win64';
-  Res.Target := TPlatform.Create(caX86_64, osWin64);
-  Res.IsCrossBuild := True;
+  Res.Prepared.HostSdk.Manifest.Id := 'sdk-1';
+  Res.Prepared.HostSdk.Manifest.FpcVersion := '3.3.1';
+  Res.Prepared.HostSdk.Manifest.HostTriplet := 'aarch64-win64';
+  Res.Prepared.Target := TPlatform.Create(caX86_64, osWin64);
+  Res.Prepared.IsCrossBuild := True;
   Obj := ToolchainJson(Res, True);
   try
     AssertEquals('{ "sdkId" : "sdk-1", "fpcVersion" : "3.3.1", "hostTriplet" : "aarch64-win64", ' +
@@ -378,16 +378,16 @@ begin
     Probe.Action := paFinish;
     Probe.Res.Compile.Success := True;
     Probe.Res.Compile.DurationMs := 42;
-    Probe.Res.Manifest.ProjectName := 'demo';
-    Probe.Res.Manifest.ProfileName := 'release';
-    Probe.Res.Manifest.ManifestPath := 'app/nik.yaml';
-    Probe.Res.HostSdk.Manifest.Id := 'sdk-1';
-    Probe.Res.HostSdk.Manifest.FpcVersion := '3.3.1';
-    Probe.Res.HostSdk.Manifest.HostTriplet := 'aarch64-win64';
-    Probe.Res.Target := TPlatform.Create(caX86_64, osWin64);
-    Probe.Res.IsCrossBuild := True;
-    Probe.Res.HasTargetUnits := True;
-    Probe.Res.TargetUnits.Manifest.Id := 'target-pack-1';
+    Probe.Res.Prepared.Manifest.ProjectName := 'demo';
+    Probe.Res.Prepared.Manifest.ProfileName := 'release';
+    Probe.Res.Prepared.Manifest.ManifestPath := 'app/nik.yaml';
+    Probe.Res.Prepared.HostSdk.Manifest.Id := 'sdk-1';
+    Probe.Res.Prepared.HostSdk.Manifest.FpcVersion := '3.3.1';
+    Probe.Res.Prepared.HostSdk.Manifest.HostTriplet := 'aarch64-win64';
+    Probe.Res.Prepared.Target := TPlatform.Create(caX86_64, osWin64);
+    Probe.Res.Prepared.IsCrossBuild := True;
+    Probe.Res.Prepared.HasTargetUnits := True;
+    Probe.Res.Prepared.TargetUnits.Manifest.Id := 'target-pack-1';
     Probe.Res.Compile.Spec.OutputBinaryPath := 'app/demo.exe';
     Probe.Res.Compile.ParsedOutput.WarningCount := 2;
     SetLength(Probe.Warnings, 1);
@@ -462,8 +462,8 @@ begin
     Probe.Action := paFinish;
     Probe.Res.Compile.Success := False;
     Probe.Res.Compile.ExitCode := 1;
-    Probe.Res.Manifest.ProjectName := 'demo';
-    Probe.Res.Manifest.ProfileName := 'debug';
+    Probe.Res.Prepared.Manifest.ProjectName := 'demo';
+    Probe.Res.Prepared.Manifest.ProfileName := 'debug';
     Root.AddCommand(Probe);
     Raised := False;
     try
@@ -533,8 +533,8 @@ begin
     Probe := TProbeBuildCommand.Create;
     Probe.Action := paStreamFinish;
     Probe.Res.Compile.Success := True;
-    Probe.Res.Manifest.ProjectName := 'demo';
-    Probe.Res.Manifest.ProfileName := 'debug';
+    Probe.Res.Prepared.Manifest.ProjectName := 'demo';
+    Probe.Res.Prepared.Manifest.ProfileName := 'debug';
     Root.AddCommand(Probe);
     Obj := RunCommandJson(Root, ['build', '--json'], ExitCode);
     try
@@ -578,7 +578,7 @@ begin
 
     // Pass an unstreamed diagnostic in Res: because streaming was active, Finished must not re-print it
     Res := Default(TProjectCompileResult);
-    Res.Manifest := Prepared.Manifest;
+    Res.Prepared.Manifest := Prepared.Manifest;
     Res.Compile.Success := True;
     Res.Compile.Spec.OutputBinaryPath := 'demo.exe';
     SetLength(Res.Compile.ParsedOutput.Diagnostics, 1);

@@ -34,6 +34,7 @@ type
     procedure TestUnpinnedPackageUsesTheGivenVersion;
     procedure TestCheckOnlySpecNeedsNoEntry;
     procedure TestSpecTakesTheBuildSettingsOfTheManifest;
+    procedure TestCompileResultLeavesTheCacheLockWithTheCaller;
     procedure TestCrossTargetResolutionAndUnsupportedFastFail;
     procedure TestPrepareProjectTargetLinuxCross;
   end;
@@ -282,6 +283,26 @@ begin
   AssertEquals('5024', Spec.Build.Warnings.Suppress[0]);
   AssertEquals('-vq', Spec.Build.FpcArgs[0]);
   AssertEquals('m', Spec.LinkLibraries[0]);
+end;
+
+procedure TProjectTargetManifestTests.TestCompileResultLeavesTheCacheLockWithTheCaller;
+var
+  Prepared: TPreparedProjectTarget;
+  Compile: TCompileResult;
+  Res: TProjectCompileResult;
+begin
+  Prepared := Default(TPreparedProjectTarget);
+  Prepared.Manifest.ProjectName := 'demo';
+  Prepared.IsCrossBuild := True;
+  Prepared.CacheLock := AcquireUnitCacheLock(JoinPath(FRoot, 'units'), 0, True);
+  Compile := Default(TCompileResult);
+  Compile.Success := True;
+  Res := ProjectCompileResultOf(Prepared, Compile);
+  AssertEquals('demo', Res.Prepared.Manifest.ProjectName);
+  AssertTrue(Res.Prepared.IsCrossBuild);
+  AssertTrue(Res.Compile.Success);
+  AssertTrue('the result does not hold the cache', Res.Prepared.CacheLock = nil);
+  AssertTrue('the caller still does', Prepared.CacheLock <> nil);
 end;
 
 procedure TProjectTargetManifestTests.TestCrossTargetResolutionAndUnsupportedFastFail;
