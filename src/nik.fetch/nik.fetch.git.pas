@@ -30,7 +30,7 @@ type
 implementation
 
 uses
-  nik.types, nik.paths, nik.fs, nik.log, nik.git, nik.pkg.lock;
+  nik.types, nik.paths, nik.fs, nik.log, nik.git, nik.fetch.tree;
 
 constructor TGitSourceFetcher.Create(const RepoUrl: string; IsQuiet: Boolean; ExtractProc: TArchiveExtractor);
 begin
