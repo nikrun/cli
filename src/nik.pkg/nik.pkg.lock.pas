@@ -28,8 +28,8 @@ var
   Sub: TYamlNode;
 begin
   Result := '';
-  Sub := AMap.Find(AKey);
-  if (Sub = nil) or (Sub.Kind = ynkNull) then
+  Sub := AMap.FindValue(AKey);
+  if Sub = nil then
   begin
     if ARequired then
       RaiseSourceError(ALockPath, AMap.Line, Format('Missing required lockfile field ''%s''.',
@@ -53,8 +53,8 @@ var
   I, J: Integer;
 begin
   Result := nil;
-  Node := Root.Find('toolchain');
-  if (Node = nil) or (Node.Kind = ynkNull) then
+  Node := Root.FindValue('toolchain');
+  if Node = nil then
     Exit;
   if Node.Kind <> ynkSequence then
     RaiseSourceError(LockPath, Node.Line, '''toolchain'' in nik.lock must be a sequence.');
@@ -126,13 +126,16 @@ begin
       RaiseSourceError(LockPath, Root.Line, 'Top-level nik.lock document must be a mapping.');
 
     VerNode := Root.Find('lockVersion');
-    if (VerNode = nil) or (not VerNode.AsInteger(VerVal)) or (VerVal <> 1) then
-      raise ENikError.CreateFmt('%s: Unsupported or missing ''lockVersion'' (expected 1).', [LockPath]);
+    if VerNode = nil then
+      RaiseSourceError(LockPath, Root.Line, 'Missing ''lockVersion'' (expected 1).');
+    if (not VerNode.AsInteger(VerVal)) or (VerVal <> 1) then
+      RaiseSourceError(LockPath, VerNode.Line,
+        Format('Unsupported ''lockVersion'' ''%s'' (expected 1).', [VerNode.ScalarValue]));
 
     Result.Toolchain := LoadToolchainPins(Root, LockPath);
 
-    PkgsNode := Root.Find('packages');
-    if (PkgsNode = nil) or (PkgsNode.Kind = ynkNull) then
+    PkgsNode := Root.FindValue('packages');
+    if PkgsNode = nil then
       Exit;
     if PkgsNode.Kind <> ynkSequence then
       RaiseSourceError(LockPath, PkgsNode.Line, '''packages'' in nik.lock must be a sequence.');

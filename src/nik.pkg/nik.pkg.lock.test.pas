@@ -15,6 +15,7 @@ type
     procedure TestToolchainPinsRoundTrip;
     procedure TestToolchainPinsAreValidated;
     procedure TestLockErrorNamesFileAndLine;
+    procedure TestLockVersionErrorNamesItsLine;
     procedure TestMergeSdkPinKeepsOtherTargets;
     procedure TestTagFieldRoundTripsAndIsValidated;
   end;
@@ -365,6 +366,38 @@ begin
       '    integrity: sha256-' + StringOfChar('b', 64) + #10);
     Msg := LoadLockError(Dir);
     AssertTrue('invalid tag rejected: ' + Msg, Pos('Invalid ''tag''', Msg) > 0);
+  finally
+    DeleteDirectoryRecursive(Dir);
+  end;
+end;
+
+procedure TPkgLockTests.TestLockVersionErrorNamesItsLine;
+var
+  Dir: string;
+begin
+  Dir := UniqueTempDir('nik-unit-lock-version-line');
+  EnsureDirExists(Dir);
+  try
+    WriteFileTextUtf8(JoinPath(Dir, NIK_LOCK_FILENAME), 'packages: []'#10'lockVersion: 7'#10);
+    try
+      LoadLockFile(Dir);
+      Fail('lockVersion 7 must fail');
+    except
+      on E: ESourceError do
+      begin
+        AssertEquals(JoinPath(Dir, NIK_LOCK_FILENAME), E.Path);
+        AssertEquals('the line of lockVersion', 2, E.Line);
+        AssertEquals('Unsupported ''lockVersion'' ''7'' (expected 1).', E.Detail);
+      end;
+    end;
+    WriteFileTextUtf8(JoinPath(Dir, NIK_LOCK_FILENAME), 'packages: []'#10);
+    try
+      LoadLockFile(Dir);
+      Fail('a lock without lockVersion must fail');
+    except
+      on E: ESourceError do
+        AssertEquals('Missing ''lockVersion'' (expected 1).', E.Detail);
+    end;
   finally
     DeleteDirectoryRecursive(Dir);
   end;

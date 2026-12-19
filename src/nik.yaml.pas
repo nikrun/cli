@@ -41,6 +41,8 @@ type
     function EntryCount: Integer;
     function GetEntry(AIndex: Integer): TYamlKeyValue;
     function Find(const AKey: string): TYamlNode;
+    { The value of Key, nil when the key is missing or has no value ('key:' or 'key: null'). }
+    function FindValue(const Key: string): TYamlNode;
     function HasKey(const AKey: string): Boolean;
 
     function AsBoolean(out AVal: Boolean): Boolean;
@@ -182,6 +184,13 @@ begin
   for I := 0 to High(FEntries) do
     if FEntries[I].Key = AKey then
       Exit(FEntries[I].Value);
+end;
+
+function TYamlNode.FindValue(const Key: string): TYamlNode;
+begin
+  Result := Find(Key);
+  if (Result <> nil) and (Result.Kind = ynkNull) then
+    Result := nil;
 end;
 
 function TYamlNode.HasKey(const AKey: string): Boolean;

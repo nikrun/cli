@@ -22,6 +22,7 @@ type
     procedure TestProfileNamesAreLowerCaseDigitsAndHyphens;
     procedure TestTemplateVersionIsValidated;
     procedure TestTemplateRootLineIsTemplateKey;
+    procedure TestTemplateAndManifestShareTheirSectionErrors;
     procedure TestSshArchiveUrlIsRejected;
     procedure TestManifestRejectsUnsafeName;
     procedure TestMappedDependencyReadsEveryField;
@@ -443,6 +444,31 @@ begin
     'nik.yaml:6: Mode ''iso'' (package.profiles.classic.build.mode) cannot be used with a package');
   ExpectManifestError(PACKAGE_HEAD + '  test:' + LineEnding + '    build:' + LineEnding + '      mode: iso' +
     LineEnding, 'nik.yaml:5: Mode ''iso'' (package.test.build.mode) cannot be used with a package');
+end;
+
+procedure TManifestIoTests.TestTemplateAndManifestShareTheirSectionErrors;
+var
+  T: TParsedTemplate;
+begin
+  ExpectManifestError('schemaVersion: 2' + LineEnding + HEAD, 'nik.yaml:1: Unsupported schemaVersion ''2''');
+  ExpectTemplateError('schemaVersion: 2' + LineEnding + 'template:' + LineEnding +
+    '  version: 1.0.0' + LineEnding,
+    'template.yaml:1: Unsupported schemaVersion ''2''');
+  ExpectManifestError(HEAD + '  profiles: [ci]' + LineEnding,
+    '''program.profiles'' must be a mapping of profile names');
+  ExpectTemplateError('template:' + LineEnding + '  profiles: [ci]' + LineEnding,
+    '''template.profiles'' must be a mapping of profile names');
+  ExpectManifestError(HEAD + '  profiles:' + LineEnding + '    CI: {}' + LineEnding,
+    'Invalid profile name ''CI'' in ''program.profiles''');
+  ExpectTemplateError('template:' + LineEnding + '  profiles:' + LineEnding + '    CI: {}' + LineEnding,
+    'Invalid profile name ''CI'' in ''template.profiles''');
+  ExpectManifestError('program:' + LineEnding + '  name: demo' + LineEnding + '  entry: src/main.pas' +
+    LineEnding + '  toolchain: 3.2.2' + LineEnding, 'nik.yaml:4: ''program.toolchain'' must be a mapping.');
+  T := ParseTemplateText('template:' + LineEnding + '  profiles:' + LineEnding + '    ci:' + LineEnding +
+    '      build:' + LineEnding + '        defines: [CI]' + LineEnding, 'c:\home\template.yaml');
+  AssertEquals(1, Length(T.Profiles));
+  AssertEquals('ci', T.Profiles[0].Name);
+  AssertEquals('CI', T.Profiles[0].Overlay.Build.Defines[0]);
 end;
 
 initialization

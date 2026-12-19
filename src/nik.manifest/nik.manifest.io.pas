@@ -122,6 +122,13 @@ begin
   end;
 end;
 
+{ Raises "'Context' must be a mapping." at the line of Node unless it is one. }
+procedure ExpectMapping(Node: TYamlNode; const Context, ManifestPath: string);
+begin
+  if Node.Kind <> ynkMapping then
+    RaiseSourceError(ManifestPath, Node.Line, Format('''%s'' must be a mapping.', [Context]));
+end;
+
 function ExpectScalarString(ANode: TYamlNode; const AFieldName, AManifestPath: string;
   AAllowEmpty: Boolean = False): string;
 begin
@@ -546,8 +553,7 @@ begin
   AWarnings := Default(TWarningsOverlay);
   if (ANode = nil) or (ANode.Kind = ynkNull) then
     Exit;
-  if ANode.Kind <> ynkMapping then
-    RaiseSourceError(AManifestPath, ANode.Line, Format('''%s'' must be a mapping.', [AContext]));
+  ExpectMapping(ANode, AContext, AManifestPath);
 
   ValidateAllowedKeys(ANode, ManifestScopeKeys(msWarnings), AContext, AManifestPath);
   ReadOptBool(ANode, 'asErrors', AContext, AManifestPath, AWarnings.HasAsErrors, AWarnings.AsErrors);
@@ -570,8 +576,7 @@ begin
   ABuild := Default(TBuildOverlay);
   if (ASec = nil) or (ASec.Kind = ynkNull) then
     Exit;
-  if ASec.Kind <> ynkMapping then
-    RaiseSourceError(AManifestPath, ASec.Line, Format('''%s'' must be a mapping.', [AContext]));
+  ExpectMapping(ASec, AContext, AManifestPath);
 
   ValidateAllowedKeys(ASec, ManifestScopeKeys(msBuild), AContext, AManifestPath);
 
@@ -710,8 +715,7 @@ begin
   AInfo := Default(TWindowsInfoOverlay);
   if (ASec = nil) or (ASec.Kind = ynkNull) then
     Exit;
-  if ASec.Kind <> ynkMapping then
-    RaiseSourceError(AManifestPath, ASec.Line, Format('''%s'' must be a mapping.', [AContext]));
+  ExpectMapping(ASec, AContext, AManifestPath);
   ValidateAllowedKeys(ASec, ManifestScopeKeys(msWindowsInfo), AContext, AManifestPath);
 
   ReadOptStr(ASec, 'company', AContext, AManifestPath, True, AInfo.HasCompany, AInfo.Company);
@@ -744,8 +748,7 @@ begin
   AManifest.Present := True;
   if ASec.Kind = ynkNull then
     Exit;
-  if ASec.Kind <> ynkMapping then
-    RaiseSourceError(AManifestPath, ASec.Line, Format('''%s'' must be a mapping.', [AContext]));
+  ExpectMapping(ASec, AContext, AManifestPath);
   ValidateAllowedKeys(ASec, ManifestScopeKeys(msWindowsManifest), AContext, AManifestPath);
 
   Sub := ASec.Find('executionLevel');
@@ -790,8 +793,7 @@ begin
   AWindows.Present := True;
   if ASec.Kind = ynkNull then
     Exit;
-  if ASec.Kind <> ynkMapping then
-    RaiseSourceError(AManifestPath, ASec.Line, Format('''%s'' must be a mapping.', [AContext]));
+  ExpectMapping(ASec, AContext, AManifestPath);
   ValidateAllowedKeys(ASec, ManifestScopeKeys(msWindows), AContext, AManifestPath);
 
   Sub := ASec.Find('icon');
@@ -944,12 +946,10 @@ begin
   end;
 
   // toolchain
-  Sec := AMap.Find('toolchain');
-  if (Sec <> nil) and (Sec.Kind <> ynkNull) then
+  Sec := AMap.FindValue('toolchain');
+  if Sec <> nil then
   begin
-    if Sec.Kind <> ynkMapping then
-      RaiseSourceError(AManifestPath, Sec.Line,
-        Format('''%s.toolchain'' must be a mapping.', [AContextPrefix]));
+    ExpectMapping(Sec, AContextPrefix + '.toolchain', AManifestPath);
     ValidateAllowedKeys(Sec, ManifestScopeKeys(msToolchain), AContextPrefix + '.toolchain', AManifestPath);
 
     Sub := Sec.Find('fpc');
@@ -976,8 +976,8 @@ begin
   end;
 
   // build
-  Sec := AMap.Find('build');
-  if (Sec <> nil) and (Sec.Kind <> ynkNull) then
+  Sec := AMap.FindValue('build');
+  if Sec <> nil then
   begin
     ParseBuildSection(Sec, AContextPrefix + '.build', AManifestPath, AOverlay.Build);
     if AOverlay.Build.HasMode then
@@ -1070,10 +1070,49 @@ begin
       'directory. Run ''nik init'' to initialize a project.');
 end;
 
+{ The schemaVersion of a manifest or template root: 1, also when it is not given. }
+function ReadSchemaVersion(Root: TYamlNode; const ManifestPath: string): Integer;
+var
+  SchemaNode: TYamlNode;
+begin
+  Result := 1;
+  SchemaNode := Root.Find('schemaVersion');
+  if (SchemaNode <> nil) and ((not SchemaNode.AsInteger(Result)) or (Result <> 1)) then
+    RaiseSourceError(ManifestPath, SchemaNode.Line,
+      Format('Unsupported schemaVersion ''%s'' (expected 1).', [SchemaNode.ScalarValue]));
+end;
+
+{ The 'profiles' section of Owner (Context names Owner), each profile parsed as an overlay of Scope. }
+function ParseProfilesSection(Owner: TYamlNode; Kind: TManifestKind; Scope: TOverlayScope;
+  const Context, ManifestPath: string): TNamedOverlayArray;
+var
+  ProfilesNode: TYamlNode;
+  Entry: TYamlKeyValue;
+  I: Integer;
+begin
+  Result := nil;
+  ProfilesNode := Owner.FindValue('profiles');
+  if ProfilesNode = nil then
+    Exit;
+  if ProfilesNode.Kind <> ynkMapping then
+    RaiseSourceError(ManifestPath, ProfilesNode.Line,
+      Format('''%s.profiles'' must be a mapping of profile names.', [Context]));
+  SetLength(Result, ProfilesNode.EntryCount);
+  for I := 0 to ProfilesNode.EntryCount - 1 do
+  begin
+    Entry := ProfilesNode.GetEntry(I);
+    CheckProfileName(Entry.Key, Context + '.profiles', ManifestPath, Entry.KeyLine);
+    Result[I].Name := Entry.Key;
+    Result[I].Line := Entry.KeyLine;
+    ParseOverlayNode(Entry.Value, Kind, Scope, Context + '.profiles.' + Entry.Key, ManifestPath,
+      Result[I].Overlay);
+  end;
+end;
+
 function ParseManifestText(const AText, AManifestPath, AProjectDir: string): TParsedManifest;
 var
-  Root, SchemaNode, ArtifactNode, TestNode, TargetsNode, ProfilesNode: TYamlNode;
-  VerInt, I: Integer;
+  Root, ArtifactNode, TestNode, TargetsNode: TYamlNode;
+  I: Integer;
   Entry: TYamlKeyValue;
   FoundArtifactKey: string;
   ArtifactKind: TArtifactKindClass;
@@ -1090,14 +1129,7 @@ begin
 
     ValidateAllowedKeys(Root, ManifestScopeKeys(msDocRoot), 'manifest root', AManifestPath);
 
-    SchemaNode := Root.Find('schemaVersion');
-    if SchemaNode <> nil then
-    begin
-      if (not SchemaNode.AsInteger(VerInt)) or (VerInt <> 1) then
-        RaiseSourceError(AManifestPath, SchemaNode.Line,
-          Format('Unsupported schemaVersion ''%s'' (expected 1).', [SchemaNode.ScalarValue]));
-      Result.SchemaVersion := VerInt;
-    end;
+    Result.SchemaVersion := ReadSchemaVersion(Root, AManifestPath);
 
     FoundArtifactKey := '';
     ArtifactNode := nil;
@@ -1128,8 +1160,8 @@ begin
     ParseOverlayNode(ArtifactNode, Result.Kind, osRoot, FoundArtifactKey, AManifestPath, Result.Base);
 
     // Nested test section
-    TestNode := ArtifactNode.Find('test');
-    if (TestNode <> nil) and (TestNode.Kind <> ynkNull) then
+    TestNode := ArtifactNode.FindValue('test');
+    if TestNode <> nil then
     begin
       Result.HasTest := True;
       Result.TestLine := TestNode.Line;
@@ -1137,30 +1169,13 @@ begin
     end;
 
     // Nested targets section
-    TargetsNode := ArtifactNode.Find('targets');
-    if (TargetsNode <> nil) and (TargetsNode.Kind <> ynkNull) then
+    TargetsNode := ArtifactNode.FindValue('targets');
+    if TargetsNode <> nil then
       ParseTargetsSection(TargetsNode, Result.Kind, osTarget, FoundArtifactKey + '.targets', AManifestPath,
         Result.Targets);
 
-    // Nested profiles section
-    ProfilesNode := ArtifactNode.Find('profiles');
-    if (ProfilesNode <> nil) and (ProfilesNode.Kind <> ynkNull) then
-    begin
-      if ProfilesNode.Kind <> ynkMapping then
-        RaiseSourceError(AManifestPath, ProfilesNode.Line,
-          Format('''%s.profiles'' must be a mapping of profile names.', [FoundArtifactKey]));
-
-      SetLength(Result.Profiles, ProfilesNode.EntryCount);
-      for I := 0 to ProfilesNode.EntryCount - 1 do
-      begin
-        Entry := ProfilesNode.GetEntry(I);
-        CheckProfileName(Entry.Key, FoundArtifactKey + '.profiles', AManifestPath, Entry.KeyLine);
-        Result.Profiles[I].Name := Entry.Key;
-        Result.Profiles[I].Line := Entry.KeyLine;
-        ParseOverlayNode(Entry.Value, Result.Kind, osProfile,
-          FoundArtifactKey + '.profiles.' + Entry.Key, AManifestPath, Result.Profiles[I].Overlay);
-      end;
-    end;
+    Result.Profiles := ParseProfilesSection(ArtifactNode, Result.Kind, osProfile, FoundArtifactKey,
+      AManifestPath);
   finally
     Root.Free;
   end;
@@ -1177,9 +1192,8 @@ end;
 
 function ParseTemplateText(const AText, ATemplatePath: string): TParsedTemplate;
 var
-  Root, SchemaNode, TemplateNode, TargetsNode, ProfilesNode: TYamlNode;
-  VerInt, I: Integer;
-  Entry: TYamlKeyValue;
+  Root, TemplateNode, TargetsNode: TYamlNode;
+  I: Integer;
 begin
   Result := Default(TParsedTemplate);
   Result.TemplatePath := ATemplatePath;
@@ -1192,14 +1206,7 @@ begin
 
     ValidateAllowedKeys(Root, ManifestScopeKeys(msTemplateDocRoot), 'template root', ATemplatePath);
 
-    SchemaNode := Root.Find('schemaVersion');
-    if SchemaNode <> nil then
-    begin
-      if (not SchemaNode.AsInteger(VerInt)) or (VerInt <> 1) then
-        RaiseSourceError(ATemplatePath, SchemaNode.Line,
-          Format('Unsupported schemaVersion ''%s'' (expected 1).', [SchemaNode.ScalarValue]));
-      Result.SchemaVersion := VerInt;
-    end;
+    Result.SchemaVersion := ReadSchemaVersion(Root, ATemplatePath);
 
     TemplateNode := Root.Find('template');
     if TemplateNode = nil then
@@ -1213,29 +1220,13 @@ begin
 
     ParseOverlayNode(TemplateNode, mkProgram, osTemplateRoot, 'template', ATemplatePath, Result.Base);
 
-    TargetsNode := TemplateNode.Find('targets');
-    if (TargetsNode <> nil) and (TargetsNode.Kind <> ynkNull) then
+    TargetsNode := TemplateNode.FindValue('targets');
+    if TargetsNode <> nil then
       ParseTargetsSection(TargetsNode, mkProgram, osTemplateSub, 'template.targets', ATemplatePath,
         Result.Targets);
 
-    ProfilesNode := TemplateNode.Find('profiles');
-    if (ProfilesNode <> nil) and (ProfilesNode.Kind <> ynkNull) then
-    begin
-      if ProfilesNode.Kind <> ynkMapping then
-        RaiseSourceError(ATemplatePath, ProfilesNode.Line,
-          '''template.profiles'' must be a mapping of profile names.');
-
-      SetLength(Result.Profiles, ProfilesNode.EntryCount);
-      for I := 0 to ProfilesNode.EntryCount - 1 do
-      begin
-        Entry := ProfilesNode.GetEntry(I);
-        CheckProfileName(Entry.Key, 'template.profiles', ATemplatePath, Entry.KeyLine);
-        Result.Profiles[I].Name := Entry.Key;
-        Result.Profiles[I].Line := Entry.KeyLine;
-        ParseOverlayNode(Entry.Value, mkProgram, osTemplateSub,
-          'template.profiles.' + Entry.Key, ATemplatePath, Result.Profiles[I].Overlay);
-      end;
-    end;
+    Result.Profiles := ParseProfilesSection(TemplateNode, mkProgram, osTemplateSub, 'template',
+      ATemplatePath);
   finally
     Root.Free;
   end;

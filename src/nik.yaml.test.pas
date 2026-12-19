@@ -21,6 +21,7 @@ type
     procedure TestYamlEscapesAreDecoded;
     procedure TestSequenceUnderFirstItemKeyAtSameIndent;
     procedure TestFlowMappingErrorDoesNotLeak;
+    procedure TestFindValueSkipsKeysWithoutValue;
   end;
 
   { Quotes inside plain scalars, tabs, integers, anchors, nesting depth and the scalar writer. }
@@ -497,6 +498,23 @@ begin
   AssertFalse('null needs quotes', YamlPlainScalarSafe('null'));
   AssertFalse('colon-space needs quotes', YamlPlainScalarSafe('a: b'));
   AssertFalse('space-hash needs quotes', YamlPlainScalarSafe('x #y'));
+end;
+
+procedure TYamlTests.TestFindValueSkipsKeysWithoutValue;
+var
+  Root: TYamlNode;
+begin
+  Root := ParseYamlText('a:'#10'b: null'#10'c: x'#10'd: []'#10);
+  try
+    AssertNull('no value', Root.FindValue('a'));
+    AssertNull('null', Root.FindValue('b'));
+    AssertNull('missing', Root.FindValue('z'));
+    AssertEquals('x', Root.FindValue('c').ScalarValue);
+    AssertTrue('an empty list is a value', Root.FindValue('d').Kind = ynkSequence);
+    AssertNotNull('Find still sees the key', Root.Find('a'));
+  finally
+    Root.Free;
+  end;
 end;
 
 initialization
