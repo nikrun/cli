@@ -26,6 +26,7 @@ type
   TLocalTransferTests = class(TTestCase)
   private
     FDir: string;
+    procedure RecordProgress(BytesRead, TotalBytes: Int64);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -42,6 +43,7 @@ type
   private
     FRunner: TFakeProcessRunner;
     FClient: TCommandLineHttpClient;
+    procedure RecordCliProgress(BytesRead, TotalBytes: Int64);
     procedure AssertArguments(const Expected: array of string; const Actual: TStringArray);
   protected
     procedure SetUp; override;
@@ -247,7 +249,7 @@ var
   GProgressCalls: Integer;
   GLastRead, GLastTotal: Int64;
 
-procedure RecordProgress(BytesRead, TotalBytes: Int64);
+procedure TLocalTransferTests.RecordProgress(BytesRead, TotalBytes: Int64);
 begin
   Inc(GProgressCalls);
   GLastRead := BytesRead;
@@ -347,11 +349,11 @@ var
   GCliProgressCalls: Integer;
   GCliLastRead, GCliLastTotal: Int64;
 
-procedure RecordCliProgress(ABytesRead, ATotalBytes: Int64);
+procedure TCommandLineHttpClientTests.RecordCliProgress(BytesRead, TotalBytes: Int64);
 begin
   Inc(GCliProgressCalls);
-  GCliLastRead := ABytesRead;
-  GCliLastTotal := ATotalBytes;
+  GCliLastRead := BytesRead;
+  GCliLastTotal := TotalBytes;
 end;
 
 procedure TCommandLineHttpClientTests.TestDownloadThroughCurlShowsItsProgress;

@@ -6,7 +6,7 @@ uses
   SysUtils, Classes, nik.types;
 
 type
-  TDownloadProgressProc = procedure(BytesRead, TotalBytes: Int64);
+  TDownloadProgressProc = procedure(BytesRead, TotalBytes: Int64) of object;
 
   { Fetches http:// and https:// URLs. HttpClient is the client nik uses; tests put a client of their own in
     its place with SetHttpClient. }

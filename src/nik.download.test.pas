@@ -10,19 +10,16 @@ type
   private
     FDir: string;
     FClient: TFakeHttpClient;
-    FEvents: array of TDownloadProgress;
-    FDoneCount: Integer;
     FSink: TObject;
-    procedure RecordEvent(const Progress: TDownloadProgress);
-    procedure RecordDone;
+    procedure Listen;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
     procedure TestLocalFileDownloadReportsProgressAndFinalizes;
-    procedure TestRemoteDownloadViaFakeClientFinalizesAndFiresDone;
-    procedure TestFailedDownloadCleansUpPartFileAndStillFiresDone;
-    procedure TestDownloadFileWithLogRespectsQuietFlag;
+    procedure TestRemoteDownloadFinalizesAndEndsTheProgress;
+    procedure TestFailedDownloadCleansUpPartFileAndStillEndsTheProgress;
+    procedure TestQuietDownloadReportsNothing;
     procedure TestDownloadWorkDirsOfThisProcess;
   end;
 
@@ -31,13 +28,20 @@ implementation
 uses
   nik.paths, nik.fs, nik.http, nik.log;
 
+type
+  TProgressEvent = record
+    Title: string;
+    BytesRead: Int64;
+    TotalBytes: Int64;
+  end;
+
 var
-  GLogCalls: Integer;
-  GLogDoneCalls: Integer;
+  GEvents: array of TProgressEvent;
+  GDoneCalls: Integer;
 
 type
-  { Counts the progress calls in GLogCalls and GLogDoneCalls. }
-  TCountingSink = class(TLogSink)
+  { Records the progress calls of nik.log in GEvents and GDoneCalls. }
+  TRecordingSink = class(TLogSink)
   public
     procedure Log(Kind: TLogKind; const Message: string); override;
     procedure Progress(const Title: string; BytesRead, TotalBytes: Int64); override;
@@ -45,33 +49,31 @@ type
   end;
 
 {$push}{$warn 5024 off}
-procedure TCountingSink.Log(Kind: TLogKind; const Message: string);
+procedure TRecordingSink.Log(Kind: TLogKind; const Message: string);
 begin
-end;
-
-procedure TCountingSink.Progress(const Title: string; BytesRead, TotalBytes: Int64);
-begin
-  Inc(GLogCalls);
 end;
 {$pop}
 
-procedure TCountingSink.ProgressDone;
-begin
-  Inc(GLogDoneCalls);
-end;
-
-procedure TDownloadTests.RecordEvent(const Progress: TDownloadProgress);
+procedure TRecordingSink.Progress(const Title: string; BytesRead, TotalBytes: Int64);
 var
   N: Integer;
 begin
-  N := Length(FEvents);
-  SetLength(FEvents, N + 1);
-  FEvents[N] := Progress;
+  N := Length(GEvents);
+  SetLength(GEvents, N + 1);
+  GEvents[N].Title := Title;
+  GEvents[N].BytesRead := BytesRead;
+  GEvents[N].TotalBytes := TotalBytes;
 end;
 
-procedure TDownloadTests.RecordDone;
+procedure TRecordingSink.ProgressDone;
 begin
-  Inc(FDoneCount);
+  Inc(GDoneCalls);
+end;
+
+procedure TDownloadTests.Listen;
+begin
+  FSink := TRecordingSink.Create;
+  PushLogSink(TLogSink(FSink));
 end;
 
 procedure TDownloadTests.SetUp;
@@ -80,8 +82,8 @@ begin
   EnsureDirExists(FDir);
   FClient := TFakeHttpClient.Create;
   SetHttpClient(FClient);
-  FEvents := nil;
-  FDoneCount := 0;
+  GEvents := nil;
+  GDoneCalls := 0;
   FSink := nil;
 end;
 
@@ -100,105 +102,74 @@ end;
 procedure TDownloadTests.TestLocalFileDownloadReportsProgressAndFinalizes;
 var
   Src, Dest, Payload: string;
-  Downloader: TFileDownloader;
 begin
   Src := JoinPath(FDir, 'source.bin');
   Dest := JoinPath(JoinPath(FDir, 'sub'), 'dest.bin');
   Payload := StringOfChar('X', 2048);
   WriteFileTextUtf8(Src, Payload);
 
-  Downloader := TFileDownloader.Create;
-  try
-    Downloader.OnProgress := @RecordEvent;
-    Downloader.OnDone := @RecordDone;
-    Downloader.Download(FileUrl(Src), Dest, 'CopyTest', Length(Payload));
-  finally
-    Downloader.Free;
-  end;
+  Listen;
+  DownloadFileWithLog(FileUrl(Src), Dest, 'CopyTest', Length(Payload));
 
   AssertEquals(Payload, ReadFileTextUtf8(Dest));
   AssertFalse('no .part file left behind', FileExists(Dest + '.part'));
-  AssertEquals(1, FDoneCount);
-  AssertTrue('at least one progress event', Length(FEvents) >= 1);
-  AssertEquals('CopyTest', FEvents[0].Title);
-  AssertEquals(Length(Payload), FEvents[High(FEvents)].BytesRead);
-  AssertEquals(Length(Payload), FEvents[High(FEvents)].TotalBytes);
+  AssertEquals(1, GDoneCalls);
+  AssertTrue('at least one progress event', Length(GEvents) >= 1);
+  AssertEquals('CopyTest', GEvents[0].Title);
+  AssertEquals(Length(Payload), GEvents[High(GEvents)].BytesRead);
+  AssertEquals(Length(Payload), GEvents[High(GEvents)].TotalBytes);
 end;
 
-procedure TDownloadTests.TestRemoteDownloadViaFakeClientFinalizesAndFiresDone;
+procedure TDownloadTests.TestRemoteDownloadFinalizesAndEndsTheProgress;
 var
   Dest: string;
-  Downloader: TFileDownloader;
 begin
   FClient.AddBody('https://example.com/archive.zip', 'zip-bytes');
   Dest := JoinPath(FDir, 'archive.zip');
-  Downloader := TFileDownloader.Create;
-  try
-    Downloader.OnProgress := @RecordEvent;
-    Downloader.OnDone := @RecordDone;
-    Downloader.Download('https://example.com/archive.zip', Dest, 'Fetching', 9);
-  finally
-    Downloader.Free;
-  end;
+  WriteFileTextUtf8(Dest, 'older file');
+  Listen;
+  DownloadFileWithLog('https://example.com/archive.zip', Dest, '', 9);
 
-  AssertEquals('zip-bytes', ReadFileTextUtf8(Dest));
+  AssertEquals('replaces the older file', 'zip-bytes', ReadFileTextUtf8(Dest));
   AssertFalse(FileExists(Dest + '.part'));
-  AssertEquals(1, FDoneCount);
-  AssertEquals(1, Length(FEvents));
-  AssertEquals('Fetching', FEvents[0].Title);
-  AssertEquals(9, FEvents[0].BytesRead);
+  AssertEquals(1, GDoneCalls);
+  AssertEquals(1, Length(GEvents));
+  AssertEquals('the default title', 'Downloading', GEvents[0].Title);
+  AssertEquals(9, GEvents[0].BytesRead);
 end;
 
-procedure TDownloadTests.TestFailedDownloadCleansUpPartFileAndStillFiresDone;
+procedure TDownloadTests.TestFailedDownloadCleansUpPartFileAndStillEndsTheProgress;
 var
   Dest: string;
-  Downloader: TFileDownloader;
   Raised: Boolean;
 begin
   Dest := JoinPath(FDir, 'missing.zip');
-  Downloader := TFileDownloader.Create;
   Raised := False;
+  Listen;
   try
-    Downloader.OnProgress := @RecordEvent;
-    Downloader.OnDone := @RecordDone;
-    try
-      Downloader.Download('https://example.com/missing.zip', Dest, 'Fetching', 100);
-    except
-      on E: ENikError do
-        Raised := True;
-    end;
-  finally
-    Downloader.Free;
+    DownloadFileWithLog('https://example.com/missing.zip', Dest, 'Fetching', 100);
+  except
+    on E: ENikError do
+      Raised := True;
   end;
 
   AssertTrue(Raised);
   AssertFalse('destination does not exist', FileExists(Dest));
   AssertFalse('part file cleaned up', FileExists(Dest + '.part'));
-  AssertEquals('done fires even on failure', 1, FDoneCount);
+  AssertEquals('the progress ends also on failure', 1, GDoneCalls);
 end;
 
-procedure TDownloadTests.TestDownloadFileWithLogRespectsQuietFlag;
+procedure TDownloadTests.TestQuietDownloadReportsNothing;
 var
   Dest: string;
 begin
   FClient.AddBody('https://example.com/pkg.zip', 'hello');
-  FSink := TCountingSink.Create;
-  PushLogSink(TLogSink(FSink));
-
-  GLogCalls := 0;
-  GLogDoneCalls := 0;
+  Listen;
   Dest := JoinPath(FDir, 'quiet.zip');
   DownloadFileWithLog('https://example.com/pkg.zip', Dest, 'Downloading', 5, True);
-  AssertEquals(0, GLogCalls);
-  AssertEquals(0, GLogDoneCalls);
+  AssertEquals(0, Length(GEvents));
+  AssertEquals(0, GDoneCalls);
   AssertEquals('hello', ReadFileTextUtf8(Dest));
-
-  GLogCalls := 0;
-  GLogDoneCalls := 0;
-  Dest := JoinPath(FDir, 'loud.zip');
-  DownloadFileWithLog('https://example.com/pkg.zip', Dest, 'Downloading', 5, False);
-  AssertEquals(1, GLogCalls);
-  AssertEquals(1, GLogDoneCalls);
 end;
 
 procedure TDownloadTests.TestDownloadWorkDirsOfThisProcess;
