@@ -1109,6 +1109,34 @@ begin
       Exit(Copy(Result, 1, I - 1));
 end;
 
+// Whether a nik.lock entry is the package of a dependency URL. The URL in nik.lock is the spelling
+// nik.yaml had when the entry was written; nik keeps the entry while the package id stays, as for an
+// ssh:// URL that became https://, so the comparison goes by the repository and not by the text.
+function LockEntryMatchesUrl(const Entry: TLockedPackage; const Url: string): Boolean;
+
+  function RepoIdOf(const Raw: string; out Id: string): Boolean;
+  var
+    Err: string;
+  begin
+    Result := NormalizeRemoteUrlBase(Raw, True, Id, Err);
+    if Result then
+      Id := BuildGitPkgId(Id, '');
+  end;
+
+var
+  EntryId, UrlId, Err: string;
+begin
+  case Entry.Kind of
+    lpkGit:
+      Result := RepoIdOf(Entry.Url, EntryId) and RepoIdOf(Url, UrlId) and (EntryId = UrlId);
+    lpkArchive:
+      Result := NormalizeRemoteUrlBase(Entry.Url, False, EntryId, Err) and
+        NormalizeRemoteUrlBase(Url, False, UrlId, Err) and SameText(EntryId, UrlId);
+  else
+    Result := False;
+  end;
+end;
+
 function DescribeDependencyLockStatus(const AManifestPath, ADepKey, AInlineScalar: string;
   ADoc: TLspDocument; AKeyLine: Integer): string;
 var
@@ -1168,14 +1196,8 @@ begin
     Lock := LoadLockFile(ProjDir);
     if Lock.ExistsOnDisk and (TargetUrl <> '') then
     begin
-      // Strip trailing .git or / for matching
-      while (Length(TargetUrl) > 1) and (TargetUrl[Length(TargetUrl)] = '/') do
-        Delete(TargetUrl, Length(TargetUrl), 1);
-      if (Length(TargetUrl) > 4) and SameText(Copy(TargetUrl, Length(TargetUrl) - 3, 4), '.git') then
-        Delete(TargetUrl, Length(TargetUrl) - 3, 4);
-
       for I := 0 to High(Lock.Packages) do
-        if SameText(Lock.Packages[I].Url, TargetUrl) then
+        if LockEntryMatchesUrl(Lock.Packages[I], TargetUrl) then
         begin
           if Result <> '' then
             Result := Result + #10;
@@ -1664,16 +1686,12 @@ begin
     TargetUrl := ExtractUrlBaseBeforeAt(Ctx.TokenText);
     if TargetUrl = '' then
       TargetUrl := Ctx.TokenText;
-    while (Length(TargetUrl) > 1) and (TargetUrl[Length(TargetUrl)] = '/') do
-      Delete(TargetUrl, Length(TargetUrl), 1);
-    if (Length(TargetUrl) > 4) and SameText(Copy(TargetUrl, Length(TargetUrl) - 3, 4), '.git') then
-      Delete(TargetUrl, Length(TargetUrl) - 3, 4);
 
     try
       Lock := LoadLockFile(ProjDir);
       if Lock.ExistsOnDisk then
         for I := 0 to High(Lock.Packages) do
-          if SameText(Lock.Packages[I].Url, TargetUrl) then
+          if LockEntryMatchesUrl(Lock.Packages[I], TargetUrl) then
           begin
             CacheDir := '';
             if (Lock.Packages[I].Kind = lpkGit) and (Lock.Packages[I].Rev <> '') then
@@ -2144,10 +2162,6 @@ begin
         if Pos('://', ScalarVal) > 0 then
         begin
           TargetUrl := ExtractUrlBaseBeforeAt(ScalarVal);
-          while (Length(TargetUrl) > 1) and (TargetUrl[Length(TargetUrl)] = '/') do
-            Delete(TargetUrl, Length(TargetUrl), 1);
-          if (Length(TargetUrl) > 4) and SameText(Copy(TargetUrl, Length(TargetUrl) - 3, 4), '.git') then
-            Delete(TargetUrl, Length(TargetUrl) - 3, 4);
 
           if TargetUrl <> '' then
           begin
@@ -2157,7 +2171,7 @@ begin
             begin
               for I := 0 to High(Lock.Packages) do
               begin
-                if SameText(Lock.Packages[I].Url, TargetUrl) then
+                if LockEntryMatchesUrl(Lock.Packages[I], TargetUrl) then
                 begin
                   FoundLock := True;
                   if Lock.Packages[I].Version <> '' then
@@ -2550,15 +2564,6 @@ begin
   end;
 end;
 
-function NormalizeGitUrlForLockMatch(const Url: string): string;
-begin
-  Result := Trim(Url);
-  while (Length(Result) > 1) and (Result[Length(Result)] = '/') do
-    Delete(Result, Length(Result), 1);
-  if (Length(Result) > 4) and SameText(Copy(Result, Length(Result) - 3, 4), '.git') then
-    Delete(Result, Length(Result) - 3, 4);
-end;
-
 {$push}{$warn 6018 off}
 function BuildManifestPathDiagnostics(const ManifestPath: string; Doc: TLspDocument;
   const Parsed: TParsedManifest; const ProfileName: string): TLspDiagnosticArray;
@@ -2678,7 +2683,7 @@ var
   function ResolveDepBaseDir(const SearchOverlay: TManifestOverlay; const DepName: string): string;
   var
     DepSpec: TDependencySpec;
-    Candidate, NormUrl, CacheDir, DummyCommit, DummyIntegrity, Subpath: string;
+    Candidate, CacheDir, DummyCommit, DummyIntegrity, Subpath: string;
     K: Integer;
   begin
     Result := '';
@@ -2699,10 +2704,9 @@ var
           EnsureLock;
           if not Lock.ExistsOnDisk then
             Exit;
-          NormUrl := NormalizeGitUrlForLockMatch(DepSpec.Url);
           for K := 0 to High(Lock.Packages) do
             if (Lock.Packages[K].Kind = lpkGit) and (Lock.Packages[K].Rev <> '') and
-               SameText(NormalizeGitUrlForLockMatch(Lock.Packages[K].Url), NormUrl) and
+               LockEntryMatchesUrl(Lock.Packages[K], DepSpec.Url) and
                ((DepSpec.Subpath = '') or SameText(Lock.Packages[K].Subpath, DepSpec.Subpath)) then
             begin
               CacheDir := '';
@@ -2732,10 +2736,9 @@ var
           EnsureLock;
           if not Lock.ExistsOnDisk then
             Exit;
-          NormUrl := NormalizeGitUrlForLockMatch(DepSpec.Url);
           for K := 0 to High(Lock.Packages) do
             if (Lock.Packages[K].Kind = lpkArchive) and (Lock.Packages[K].Sha256 <> '') and
-               (((NormUrl <> '') and SameText(NormalizeGitUrlForLockMatch(Lock.Packages[K].Url), NormUrl)) or
+               (((DepSpec.Url <> '') and LockEntryMatchesUrl(Lock.Packages[K], DepSpec.Url)) or
                 ((DepSpec.Path <> '') and SameText(Lock.Packages[K].Path, DepSpec.Path))) then
             begin
               CacheDir := '';

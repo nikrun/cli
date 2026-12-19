@@ -18,6 +18,7 @@ type
     procedure TestEveryOfferedKeyIsDocumented;
     procedure TestCappedPathCompletionIsMarkedIncomplete;
     procedure TestManifestInlayHintsForSdkLockAndLocalPaths;
+    procedure TestLockEntryMatchesEverySpellingOfItsRepository;
     procedure TestWindowsSectionIsCompletedAndDocumented;
     procedure TestWindowsFilesAreCompletedAsPaths;
     procedure TestSearchPathDiagnosticsHighlightOnlyFailingSegment;
@@ -353,6 +354,62 @@ begin
       Hints := BuildManifestInlayHints(ManPath, Doc, SubRange);
       AssertEquals('range filters to single line', 1, Length(Hints));
       AssertEquals('locked: 0.2.4', Hints[0].LabelText);
+    finally
+      Doc.Free;
+    end;
+  finally
+    SetNikrunHomeOverride('');
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TLspManifestTests.TestLockEntryMatchesEverySpellingOfItsRepository;
+var
+  Root, Proj, ManPath, Text, Labels: string;
+  Doc: TLspDocument;
+  Hints: TLspInlayHintArray;
+  Hover: TLspHover;
+  I: Integer;
+begin
+  Root := UniqueTempDir('nik-lsp-manifest-lock-match');
+  try
+    SetNikrunHomeOverride(JoinPath(Root, 'home'));
+    Proj := JoinPath(Root, 'proj');
+    EnsureDirExists(Proj);
+    // nik keeps this entry when nik.yaml changes ssh:// to https://: the package id is the same
+    WriteFileTextUtf8(JoinPath(Proj, 'nik.lock'),
+      'lockVersion: 1' + LineEnding +
+      'packages:' + LineEnding +
+      '  - id: https://github.com/nikrun/pascaline' + LineEnding +
+      '    kind: git' + LineEnding +
+      '    url: ssh://git@github.com/nikrun/pascaline' + LineEnding +
+      '    version: 0.2.4' + LineEnding +
+      '    rev: 0123456789abcdef0123456789abcdef01234567' + LineEnding +
+      '    integrity: sha256-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' + LineEnding);
+
+    ManPath := JoinPath(Proj, 'nik.yaml');
+    Text :=
+      'package:' + LineEnding +
+      '  name: demo' + LineEnding +
+      '  dependencies:' + LineEnding +
+      '    viahttps: https://github.com/nikrun/pascaline@^0.2.0' + LineEnding +
+      '    viaport: https://github.com:443/NikRun/Pascaline.git@^0.2.0' + LineEnding;
+    WriteFileTextUtf8(ManPath, Text);
+
+    Doc := TLspDocument.Create(FilePathToUri(ManPath), 'yaml', 1, Text);
+    try
+      Hints := BuildManifestInlayHints(ManPath, Doc,
+        TLspRange.Create(TLspPosition.Create(0, 0), TLspPosition.Create(10, 0)));
+      Labels := '';
+      for I := 0 to High(Hints) do
+        Labels := Labels + ' | ' + Hints[I].LabelText;
+      AssertEquals('two hints:' + Labels, 2, Length(Hints));
+      AssertEquals('https:// spelling' + Labels, 'locked: 0.2.4', Hints[0].LabelText);
+      AssertEquals('default port, case and .git' + Labels, 'locked: 0.2.4', Hints[1].LabelText);
+
+      Hover := ResolveManifestHover(ManPath, Doc, TLspPosition.Create(3, 6));
+      AssertTrue('hover on the dependency', Hover.HasValue);
+      AssertTrue(Hover.Markdown, Pos('0.2.4', Hover.Markdown) > 0);
     finally
       Doc.Free;
     end;
