@@ -1472,8 +1472,6 @@ var
   end;
 
   procedure SkipCommentOrString(var P: Integer; Limit: Integer);
-  var
-    Depth: Integer;
   begin
     if Source[P] = '''' then
     begin
@@ -1498,49 +1496,17 @@ var
       Exit;
     end;
 
-    if (Source[P] = '/') and (P < Limit) and (Source[P + 1] = '/') then
-    begin
-      Inc(P, 2);
-      while (P <= Limit) and not (Source[P] in [#13, #10]) do
-        Inc(P);
-      Exit;
-    end;
-
-    if Source[P] = '{' then
-    begin
-      Depth := 1;
-      Inc(P);
-      while (P <= Limit) and (Depth > 0) do
-      begin
-        if NestedComments and (Source[P] = '{') then
-          Inc(Depth)
-        else if Source[P] = '}' then
-          Dec(Depth);
-        Inc(P);
-      end;
-      Exit;
-    end;
-
-    if (Source[P] = '(') and (P < Limit) and (Source[P + 1] = '*') then
-    begin
-      Inc(P, 2);
-      while P < Limit do
-      begin
-        if (Source[P] = '*') and (Source[P + 1] = ')') then
-        begin
-          Inc(P, 2);
-          Break;
-        end;
-        Inc(P);
-      end;
-    end;
+    // A comment ends where the compiler ends it: with NestedComments both { } and (* *) nest
+    if ((Source[P] = '/') and (P < Limit) and (Source[P + 1] = '/')) or (Source[P] = '{') or
+       ((Source[P] = '(') and (P < Limit) and (Source[P + 1] = '*')) then
+      P := FindCommentEnd(Source, P, NestedComments);
   end;
 
   { Producer 1a: $ENDIF / $IFEND condition hints }
   procedure CollectEndIfHints;
   var
     Stack: array of TCondDirectiveFrame;
-    StackCount, StackCap, I, Len, Line0, BraceDepth, CloseEnd: Integer;
+    StackCount, StackCap, I, Len, Line0, CloseEnd: Integer;
     DirBody, DirUpper, CondArg, LabelText: string;
     TopFrame: TCondDirectiveFrame;
     Hint: TLspInlayHint;
@@ -1635,7 +1601,8 @@ var
 
   var
     BodyStart, BodyEnd, EndLine0: Integer;
-    IsOpen, IsClose: Boolean;
+    IsOpen, IsClose, IsDirective, Terminated: Boolean;
+    Opener: Char;
   begin
     Len := Length(Source);
     I := 1;
@@ -1668,146 +1635,63 @@ var
         Continue;
       end;
 
-      if (Source[I] = '/') and (I < Len) and (Source[I + 1] = '/') then
+      if ((Source[I] = '/') and (I < Len) and (Source[I + 1] = '/')) or (Source[I] = '{') or
+         ((Source[I] = '(') and (I < Len) and (Source[I + 1] = '*')) then
       begin
-        Inc(I, 2);
-        while (I <= Len) and not (Source[I] in [#13, #10]) do
-          Inc(I);
-        Continue;
-      end;
-
-      if Source[I] = '{' then
-      begin
-        if (I < Len) and (Source[I + 1] = '$') then
-        begin
-          BodyStart := I + 2;
-          Inc(I, 2);
-          BraceDepth := 1;
-          while (I <= Len) and (BraceDepth > 0) do
-          begin
-            if NestedComments and (Source[I] = '{') then
-              Inc(BraceDepth)
-            else if Source[I] = '}' then
-              Dec(BraceDepth);
-            if BraceDepth = 0 then
-            begin
-              BodyEnd := I - 1;
-              CloseEnd := I + 1;
-              AdvanceIdx;
-              Break;
-            end;
-            AdvanceIdx;
-          end;
-          if BraceDepth > 0 then
-            Break;
-
-          DirBody := Copy(Source, BodyStart, BodyEnd - BodyStart + 1);
-          EndLine0 := Line0;
-          if ParseDirectiveLabel(DirBody, IsOpen, IsClose, DirUpper) then
-          begin
-            if IsOpen then
-              PushFrame(EndLine0, DirUpper)
-            else if IsClose and (StackCount > 0) then
-            begin
-              Dec(StackCount);
-              TopFrame := Stack[StackCount];
-              if (TopFrame.CondLabel <> '') and
-                 ((EndLine0 - TopFrame.StartLine0) >= INLAY_ENDIF_MIN_LINES) and
-                 LineSpanOverlapsRange(EndLine0, EndLine0, Range) and
-                 (not LineHasTrailingCommentAfter(EndLine0, CloseEnd)) then
-              begin
-                LabelText := TopFrame.CondLabel;
-                if Length(LabelText) > INLAY_MAX_COND_LABEL_LEN then
-                  LabelText := Copy(LabelText, 1, INLAY_MAX_COND_LABEL_LEN - 3) + '...';
-                Hint := Default(TLspInlayHint);
-                Hint.Position := WorkDoc.ByteIndexToPosition(CloseEnd);
-                Hint.LabelText := '// ' + LabelText;
-                Hint.Kind := lihkUnspecified;
-                Hint.PaddingLeft := True;
-                AddHint(Hint);
-              end;
-            end;
-          end;
-          Continue;
-        end
+        // The comment ends where the compiler ends it (with NestedComments both { } and (* *) nest)
+        Opener := Source[I];
+        if Opener = '{' then
+          BodyStart := I + 2
         else
-        begin
-          BraceDepth := 1;
-          Inc(I);
-          while (I <= Len) and (BraceDepth > 0) do
-          begin
-            if NestedComments and (Source[I] = '{') then
-              Inc(BraceDepth)
-            else if Source[I] = '}' then
-              Dec(BraceDepth);
-            AdvanceIdx;
-          end;
-          Continue;
-        end;
-      end;
-
-      if (Source[I] = '(') and (I < Len) and (Source[I + 1] = '*') then
-      begin
-        if (I + 2 <= Len) and (Source[I + 2] = '$') then
-        begin
           BodyStart := I + 3;
-          Inc(I, 3);
-          BodyEnd := BodyStart - 1;
-          CloseEnd := Len + 1;
-          while I < Len do
-          begin
-            if (Source[I] = '*') and (Source[I + 1] = ')') then
-            begin
-              BodyEnd := I - 1;
-              CloseEnd := I + 2;
-              Inc(I, 2);
-              Break;
-            end;
-            AdvanceIdx;
-          end;
-          DirBody := Copy(Source, BodyStart, BodyEnd - BodyStart + 1);
-          EndLine0 := Line0;
-          if ParseDirectiveLabel(DirBody, IsOpen, IsClose, DirUpper) then
-          begin
-            if IsOpen then
-              PushFrame(EndLine0, DirUpper)
-            else if IsClose and (StackCount > 0) then
-            begin
-              Dec(StackCount);
-              TopFrame := Stack[StackCount];
-              if (TopFrame.CondLabel <> '') and
-                 ((EndLine0 - TopFrame.StartLine0) >= INLAY_ENDIF_MIN_LINES) and
-                 LineSpanOverlapsRange(EndLine0, EndLine0, Range) and
-                 (not LineHasTrailingCommentAfter(EndLine0, CloseEnd)) then
-              begin
-                LabelText := TopFrame.CondLabel;
-                if Length(LabelText) > INLAY_MAX_COND_LABEL_LEN then
-                  LabelText := Copy(LabelText, 1, INLAY_MAX_COND_LABEL_LEN - 3) + '...';
-                Hint := Default(TLspInlayHint);
-                Hint.Position := WorkDoc.ByteIndexToPosition(CloseEnd);
-                Hint.LabelText := '// ' + LabelText;
-                Hint.Kind := lihkUnspecified;
-                Hint.PaddingLeft := True;
-                AddHint(Hint);
-              end;
-            end;
-          end;
+        IsDirective := (Opener <> '/') and (BodyStart - 1 <= Len) and (Source[BodyStart - 1] = '$');
+        CloseEnd := FindCommentEnd(Source, I, NestedComments);
+        while I < CloseEnd do
+          AdvanceIdx;
+        if not IsDirective then
           Continue;
+        if Opener = '{' then
+        begin
+          BodyEnd := CloseEnd - 2;
+          Terminated := (BodyEnd >= BodyStart - 1) and (Source[CloseEnd - 1] = '}');
         end
         else
         begin
-          Inc(I, 2);
-          while I < Len do
-          begin
-            if (Source[I] = '*') and (Source[I + 1] = ')') then
-            begin
-              Inc(I, 2);
-              Break;
-            end;
-            AdvanceIdx;
-          end;
-          Continue;
+          BodyEnd := CloseEnd - 3;
+          Terminated := (BodyEnd >= BodyStart - 1) and (Source[CloseEnd - 2] = '*') and
+            (Source[CloseEnd - 1] = ')');
         end;
+        if not Terminated then
+          Break;
+
+        DirBody := Copy(Source, BodyStart, BodyEnd - BodyStart + 1);
+        EndLine0 := Line0;
+        if ParseDirectiveLabel(DirBody, IsOpen, IsClose, DirUpper) then
+        begin
+          if IsOpen then
+            PushFrame(EndLine0, DirUpper)
+          else if IsClose and (StackCount > 0) then
+          begin
+            Dec(StackCount);
+            TopFrame := Stack[StackCount];
+            if (TopFrame.CondLabel <> '') and
+               ((EndLine0 - TopFrame.StartLine0) >= INLAY_ENDIF_MIN_LINES) and
+               LineSpanOverlapsRange(EndLine0, EndLine0, Range) and
+               (not LineHasTrailingCommentAfter(EndLine0, CloseEnd)) then
+            begin
+              LabelText := TopFrame.CondLabel;
+              if Length(LabelText) > INLAY_MAX_COND_LABEL_LEN then
+                LabelText := Copy(LabelText, 1, INLAY_MAX_COND_LABEL_LEN - 3) + '...';
+              Hint := Default(TLspInlayHint);
+              Hint.Position := WorkDoc.ByteIndexToPosition(CloseEnd);
+              Hint.LabelText := '// ' + LabelText;
+              Hint.Kind := lihkUnspecified;
+              Hint.PaddingLeft := True;
+              AddHint(Hint);
+            end;
+          end;
+        end;
+        Continue;
       end;
 
       AdvanceIdx;

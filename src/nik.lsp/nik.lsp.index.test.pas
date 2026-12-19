@@ -78,6 +78,7 @@ type
     procedure TestIfdefIfndefElseAndDirectiveLinesExcluded;
     procedure TestIfElseIfElseChain;
     procedure TestNestedActiveAndInactiveBlocks;
+    procedure TestInactiveRegionAfterNestedCommentInDirective;
     procedure TestInlineParenStarEmptyAndUnclosed;
     procedure TestUtf16ColumnMappingInInactiveRegion;
     procedure TestExtraDefinesAndUndefinesIsolation;
@@ -1022,6 +1023,30 @@ begin
   AssertEquals(0, Ranges[1].StartPos.Character);
   AssertEquals(11, Ranges[1].EndPos.Line);
   AssertEquals(Length('  {$ENDIF}'), Ranges[1].EndPos.Character);
+end;
+
+procedure TLspInactiveRegionsTests.TestInactiveRegionAfterNestedCommentInDirective;
+var
+  Path, Uri, Src: string;
+  Ranges: TLspRangeArray;
+begin
+  // objfpc nests (* *): the directive ends at the second *), the inactive code starts at 1
+  Path := JoinPath(JoinPath(FProj, 'src'), 'u_nestdir.pas');
+  Uri := FilePathToUri(Path);
+  Src :=
+    'unit u_nestdir;' + #10 +
+    '{$mode objfpc}' + #10 +
+    'interface' + #10 +
+    'const X = (*$IFDEF MISSING (* c *) *)1(*$ELSE*)2(*$ENDIF*);' + #10 + // line 3: '1' at col 37
+    'implementation' + #10 +
+    'end.' + #10;
+  FIndex.SyncOpenDocument(Uri, Path, Src);
+  AssertTrue(FIndex.CollectInactiveRegions(Uri, Path, Ranges));
+  AssertEquals(1, Length(Ranges));
+  AssertEquals(3, Ranges[0].StartPos.Line);
+  AssertEquals(37, Ranges[0].StartPos.Character);
+  AssertEquals(3, Ranges[0].EndPos.Line);
+  AssertEquals(38, Ranges[0].EndPos.Character);
 end;
 
 procedure TLspInactiveRegionsTests.TestInlineParenStarEmptyAndUnclosed;

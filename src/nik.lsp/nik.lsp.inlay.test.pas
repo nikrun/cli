@@ -30,6 +30,8 @@ type
     procedure TestNestedCallsAndInactiveRegionsSkipped;
     procedure TestEndIfAndProcedureEndBlockHints;
     procedure TestControlFlowBlockEndings;
+    procedure TestNestedCommentsHideCode;
+    procedure TestNestedCommentsHideDirectives;
     procedure TestTypeBlockEndings;
     procedure TestEnumOrdinalValuesAndConstLiteralTypes;
     procedure TestViewportRangeFilteringAndSyntaxErrorRecovery;
@@ -619,6 +621,84 @@ begin
     AssertEquals('viewport filters to exactly Line5: ' + JoinedHints(Hints), 1, Length(Hints));
     AssertEquals('hint is on line 5', 5, Hints[0].Position.Line);
     AssertEquals('hint label is : Integer', ': Integer', HintLabel(Hints[0]));
+  finally
+    Doc.Free;
+  end;
+end;
+
+procedure TPascalInlayHintsTests.TestNestedCommentsHideCode;
+var
+  FilePath, Uri, Src: string;
+  Doc: TLspDocument;
+  Settings: TNikInlayHintSettings;
+  Hints: TLspInlayHintArray;
+begin
+  // objfpc nests (* *) like { }: the code after the inner *) is still comment
+  FilePath := JoinPath(JoinPath(FProj, 'src'), 'nestedcomments.pas');
+  Uri := FilePathToUri(FilePath);
+  Src :=
+    'unit nestedcomments;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    'procedure RunNested;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure RunNested;' + LineEnding +
+    'var' + LineEnding +
+    '  X: Integer;' + LineEnding +
+    'begin' + LineEnding +
+    '  (* old (* inner *) while X < 3 do begin *)' + LineEnding +
+    '  { old { inner } if X > 3 then begin }' + LineEnding +
+    '  X := 1;' + LineEnding +
+    '  X := 2;' + LineEnding +
+    'end;' + LineEnding +
+    'end.' + LineEnding;
+
+  FIndex.SyncOpenDocument(Uri, FilePath, Src);
+  Doc := TLspDocument.Create(Uri, 'objectpascal', 1, Src);
+  try
+    Settings := TNikInlayHintSettings.DefaultSettings;
+    Settings.BlockEndingMinLines := 1;
+    Hints := BuildPascalInlayHints(FIndex, Uri, FilePath, Doc, FullDocRange(Src), Settings, [], []);
+    AssertFalse('no block from the (* *) comment: ' + JoinedHints(Hints),
+      HasHintLabel(Hints, '// while X < 3'));
+    AssertFalse('no block from the { } comment: ' + JoinedHints(Hints), HasHintLabel(Hints, '// if X > 3'));
+    AssertTrue('the end of the procedure: ' + JoinedHints(Hints), HasHintLabel(Hints, '// RunNested'));
+  finally
+    Doc.Free;
+  end;
+end;
+
+procedure TPascalInlayHintsTests.TestNestedCommentsHideDirectives;
+var
+  FilePath, Uri, Src: string;
+  Doc: TLspDocument;
+  Hints: TLspInlayHintArray;
+begin
+  // A directive inside a nested comment is no directive: $ENDIF closes FEAT_A
+  FilePath := JoinPath(JoinPath(FProj, 'src'), 'nestedcomments.pas');
+  Uri := FilePathToUri(FilePath);
+  Src :=
+    'unit nestedcomments;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    '{$IFDEF FEAT_A}' + LineEnding +
+    '(* old (* inner *) {$IFDEF FEAT_B} *)' + LineEnding +
+    '{ old { inner } {$IFDEF FEAT_C} }' + LineEnding +
+    'const' + LineEnding +
+    '  One = 1;' + LineEnding +
+    '  Two = 2;' + LineEnding +
+    '  Three = 3;' + LineEnding +
+    '{$ENDIF}' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding;
+  FIndex.SyncOpenDocument(Uri, FilePath, Src);
+  Doc := TLspDocument.Create(Uri, 'objectpascal', 1, Src);
+  try
+    Hints := BuildPascalInlayHints(FIndex, Uri, FilePath, Doc, FullDocRange(Src),
+      TNikInlayHintSettings.DefaultSettings, [], []);
+    AssertTrue('$ENDIF closes FEAT_A: ' + JoinedHints(Hints), HasHintLabel(Hints, '// FEAT_A'));
+    AssertFalse('not FEAT_B: ' + JoinedHints(Hints), HasHintLabel(Hints, '// FEAT_B'));
+    AssertFalse('not FEAT_C: ' + JoinedHints(Hints), HasHintLabel(Hints, '// FEAT_C'));
   finally
     Doc.Free;
   end;

@@ -4992,49 +4992,6 @@ begin
   Result := FEval;
 end;
 
-function DirectiveEndPos(const Source: string; StartPos: Integer;
-  NestedComments: Boolean): Integer;
-var
-  I, Len, Depth: Integer;
-begin
-  Len := Length(Source);
-  if (StartPos < 1) or (StartPos > Len) then
-    Exit(Len + 1);
-
-  if Source[StartPos] = '{' then
-  begin
-    Depth := 1;
-    I := StartPos + 1;
-    while I <= Len do
-    begin
-      if NestedComments and (Source[I] = '{') then
-        Inc(Depth)
-      else if Source[I] = '}' then
-      begin
-        Dec(Depth);
-        if Depth = 0 then
-          Exit(I + 1);
-      end;
-      Inc(I);
-    end;
-    Exit(Len + 1);
-  end;
-
-  if (Source[StartPos] = '(') and (StartPos + 1 <= Len) and (Source[StartPos + 1] = '*') then
-  begin
-    I := StartPos + 2;
-    while I < Len do
-    begin
-      if (Source[I] = '*') and (Source[I + 1] = ')') then
-        Exit(I + 2);
-      Inc(I);
-    end;
-    Exit(Len + 1);
-  end;
-
-  Result := StartPos;
-end;
-
 function TrimInactiveSpanToLspRange(Buf: TCodeBuffer; StartAfterDir, ClosingDirSrcPos: Integer;
   out OutRange: TLspRange): Boolean;
 var
@@ -5175,7 +5132,7 @@ begin
       Stack[Depth].ParentActive := ParentAct;
       Stack[Depth].BranchActive := ParentAct and Merged[I].IsActive;
       if ParentAct and (not Merged[I].IsActive) then
-        Stack[Depth].InactiveStartAfterDir := DirectiveEndPos(Source, Merged[I].SrcPos, Nested)
+        Stack[Depth].InactiveStartAfterDir := FindCommentEnd(Source, Merged[I].SrcPos, Nested)
       else
         Stack[Depth].InactiveStartAfterDir := 0;
       Inc(Depth);
@@ -5194,7 +5151,7 @@ begin
         end;
         FramePtr^.BranchActive := Merged[I].IsActive;
         if not Merged[I].IsActive then
-          FramePtr^.InactiveStartAfterDir := DirectiveEndPos(Source, Merged[I].SrcPos, Nested);
+          FramePtr^.InactiveStartAfterDir := FindCommentEnd(Source, Merged[I].SrcPos, Nested);
       end;
     end
     else if Merged[I].Kind in lsdkAllEnd then
