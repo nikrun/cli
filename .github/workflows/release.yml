@@ -22,7 +22,7 @@ on:
           - minor
           - major
       submit_winget:
-        description: 'Submit WinGet manifests as PR to microsoft/winget-pkgs (Stable only)'
+        description: 'Submit WinGet manifests as PR to microsoft/winget-pkgs (Stable only; never on scheduled runs)'
         required: true
         type: boolean
         default: true
@@ -244,7 +244,7 @@ jobs:
           retention-days: 30
 
       - name: Submit Pull Request to microsoft/winget-pkgs
-        if: env.WINGET_GITHUB_TOKEN != '' && github.event.inputs.submit_winget != 'false'
+        if: env.WINGET_GITHUB_TOKEN != '' && github.event_name == 'workflow_dispatch' && github.event.inputs.submit_winget == 'true'
         shell: pwsh
         env:
           WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
