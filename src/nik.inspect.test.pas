@@ -21,6 +21,7 @@ type
     procedure TestUnitInterfaceOnly;
     procedure TestStandaloneProgramWithoutManifest;
     procedure TestProfileDefinesToggle;
+    procedure TestProjectModeWithoutCompiler;
     procedure TestMissingFileRaises;
     procedure TestDirectoryPathRaises;
   end;
@@ -243,6 +244,39 @@ begin
   AssertEquals(1, Length(Res.InterfaceUses));
   AssertEquals('SysUtils', Res.InterfaceUses[0]);
   AssertTrue('Greet present', FindSymbolIndex(Res.Symbols, 'Greet', '') >= 0);
+end;
+
+procedure TInspectOutlineTests.TestProjectModeWithoutCompiler;
+const
+  // Delphi syntax for a generic: in objfpc mode the declaration does not parse and AfterBox gets lost
+  BoxUnit =
+    'unit Box;' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TBox<T> = class' + LineEnding +
+    '    Value: T;' + LineEnding +
+    '  end;' + LineEnding +
+    'function AfterBox: Integer;' + LineEnding +
+    'implementation' + LineEnding +
+    'function AfterBox: Integer; begin Result := 1; end;' + LineEnding +
+    'end.' + LineEnding;
+var
+  Mode, Dir, UnitPath: string;
+  Res: TInspectOutlineResult;
+begin
+  for Mode in ['objfpc', 'delphi'] do
+  begin
+    Dir := JoinPath(FRoot, Mode);
+    EnsureDirExists(JoinPath(Dir, 'src'));
+    WriteFileTextUtf8(JoinPath(Dir, 'nik.yaml'), 'library:' + LineEnding + '  name: demo' + LineEnding +
+      '  toolchain:' + LineEnding + '    fpc: 3.2.2' + LineEnding + '  build:' + LineEnding +
+      '    mode: ' + Mode + LineEnding + '    unitPaths: [src]' + LineEnding);
+    UnitPath := JoinPath(Dir, 'src/Box.pas');
+    WriteFileTextUtf8(UnitPath, BoxUnit);
+    Res := InspectFileOutline(UnitPath, '', 'debug', False, True);
+    AssertEquals('read in the mode of ' + Mode, Mode = 'delphi',
+      FindSymbolIndex(Res.Symbols, 'AfterBox', 'interface') >= 0);
+  end;
 end;
 
 procedure TInspectOutlineTests.TestProfileDefinesToggle;

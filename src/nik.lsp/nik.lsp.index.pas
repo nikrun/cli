@@ -208,6 +208,11 @@ function ExtractSimpleTypeNameLower(const RawType: string): string;
   (allowing a leading '&' to escape reserved keywords). }
 function ValidatePascalNewIdentifier(const NewName: string; out Reason: string): Boolean;
 
+const
+  { Root template of the compiler options when no compiler is installed: the mode, mode switches and
+    defines CodeToolBoss.Init would otherwise learn from the compiler. }
+  OptionsWithoutCompilerTemplate = 'NikrunOptionsWithoutCompiler';
+
 implementation
 
 uses
@@ -242,8 +247,9 @@ end;
   so a new configuration replaces them instead of evaluating after the old ones. }
 procedure RemoveCodeToolsCompilerTemplates;
 const
-  InitTemplateNames: array[0..3] of string = (
-    StdDefTemplFPC, StdDefTemplFPCSrc, StdDefTemplLazarusSources, StdDefTemplLCLProject);
+  InitTemplateNames: array[0..4] of string = (
+    StdDefTemplFPC, StdDefTemplFPCSrc, StdDefTemplLazarusSources, StdDefTemplLCLProject,
+    OptionsWithoutCompilerTemplate);
 var
   I: Integer;
 begin
@@ -2481,7 +2487,11 @@ begin
     finally
       Opts.Free;
     end;
-  end;
+  end
+  else
+    // Without a compiler to ask, the options themselves give mode, mode switches and defines
+    CodeToolBoss.DefineTree.Add(CodeToolBoss.DefinePool.CreateFPCCommandLineDefines(
+      OptionsWithoutCompilerTemplate, FpcOpts, False, nil, True, False));
 
   if AWorkspaceReady then
   begin

@@ -278,6 +278,7 @@ begin
   try
     Index.ConfigureWorkspace(Ctx, True, FProj);
     AssertEquals('compiler settings of the SDK', 1, CountRootTemplates(StdDefTemplFPC));
+    AssertEquals('the compiler gives the options', 0, CountRootTemplates(OptionsWithoutCompilerTemplate));
 
     // The SDK is gone: nothing of it may stay active
     EmptyHome := JoinPath(FRoot, 'empty-home');
@@ -286,6 +287,9 @@ begin
     AssertFalse('workspace without SDK', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
     Index.ConfigureWorkspace(Ctx, False, FProj);
     AssertEquals('no compiler settings of the removed SDK', 0, CountRootTemplates(StdDefTemplFPC));
+    AssertEquals('the options without a compiler', 1, CountRootTemplates(OptionsWithoutCompilerTemplate));
+    Index.ConfigureWorkspace(Ctx, False, FProj);
+    AssertEquals('replaced, not added again', 1, CountRootTemplates(OptionsWithoutCompilerTemplate));
   finally
     Index.Free;
   end;

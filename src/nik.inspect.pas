@@ -190,8 +190,8 @@ begin
   Context.ManifestPath := Parsed.ManifestPath;
   Context.ProfileName := ProfileName;
 
-  Context.CompileSpec.Build.Defines := Copy(Resolved.Build.Defines);
-  Context.CompileSpec.Build.Undefines := Copy(Resolved.Build.Undefines);
+  // Mode, mode switches and defines reach CodeTools through the options of LspCodeToolsFpcOptions
+  Context.CompileSpec.Build := Resolved.Build;
   Context.CompileSpec.UnitPaths := Resolved.AbsUnitDirs;
   Context.CompileSpec.IncludePaths := Resolved.AbsIncludeDirs;
   Context.CompileSpec.EntryPath := Resolved.AbsEntryPath;
