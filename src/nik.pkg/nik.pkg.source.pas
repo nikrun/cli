@@ -64,10 +64,9 @@ type
   public
     function Options: TPackageResolveOptions; virtual; abstract;
     function RootProjectDir: string; virtual; abstract;
-    { Records a package that cannot be found; only with Options.SoftMissingForLsp. }
-    procedure AddMissing(const What: string); virtual; abstract;
-    { Records an uncached or missing package for read-only inspection; only with Options.SoftMissingForLsp. }
-    procedure RecordMissingPackage(const Pkg: TResolvedPackage); virtual;
+    { Records a package that cannot be found or is not cached, only with Options.SoftMissingForLsp: What
+      for the list of missing packages, Pkg (MissingPackageOf) for read-only inspection. }
+    procedure ReportMissing(const What: string; const Pkg: TResolvedPackage); virtual; abstract;
     { Follows the local override of PkgId (or of the URL of Edge) instead of Edge; False without one. }
     function FollowOverride(const Edge: TDependencyEdge; const PkgId: string): Boolean; virtual; abstract;
     function FindLockedArchive(const PkgId: string; out Entry: TLockedPackage): Boolean; virtual; abstract;
@@ -174,6 +173,11 @@ type
 { The source of Kind. }
 function DependencySourceOf(Kind: TDependencySourceKind): TDependencySourceClass;
 
+{ The package Edge leads to as one that is missing: the edge's name, subpath and kind of reach, no
+  directory. The caller adds what it knows of the URL, version and hash. }
+function MissingPackageOf(const Edge: TDependencyEdge; const PkgId: string;
+  Kind: TDependencySourceKind): TResolvedPackage;
+
 implementation
 
 uses
@@ -216,10 +220,20 @@ begin
       [Edge.Dep.Name, Path, Edge.Chain]);
 end;
 
-{ TDependencyGraph }
-
-procedure TDependencyGraph.RecordMissingPackage(const Pkg: TResolvedPackage);
+{ The package Edge leads to as one that is missing: the edge's name, subpath and kind of reach, no
+  directory. The caller adds what it knows of the URL, version and hash. }
+function MissingPackageOf(const Edge: TDependencyEdge; const PkgId: string;
+  Kind: TDependencySourceKind): TResolvedPackage;
 begin
+  Result := Default(TResolvedPackage);
+  Result.Id := PkgId;
+  Result.Name := Edge.Dep.Name;
+  Result.SourceKind := Kind;
+  Result.Subpath := Edge.Dep.Subpath;
+  Result.RootDir := '';
+  Result.Direct := Edge.IsDirect;
+  Result.OverriddenLocally := Edge.WasOverridden;
+  Result.Uncached := True;
 end;
 
 { An archive lock entry with the id, subpath and hash; the caller adds the path or URL. }
@@ -277,18 +291,10 @@ begin
   begin
     if Graph.Options.SoftMissingForLsp then
     begin
-      Graph.AddMissing(Edge.Dep.Name + ' (' + Dir + ')');
-      MissingPkg := Default(TResolvedPackage);
-      MissingPkg.Id := NormalizeForwardSlashes(Dir);
-      MissingPkg.Name := Edge.Dep.Name;
-      MissingPkg.SourceKind := dskLocalPath;
+      MissingPkg := MissingPackageOf(Edge, NormalizeForwardSlashes(Dir), dskLocalPath);
       MissingPkg.Url := Edge.Dep.Url;
-      MissingPkg.Subpath := Edge.Dep.Subpath;
-      MissingPkg.RootDir := '';
-      MissingPkg.Direct := Edge.IsDirect;
       MissingPkg.OverriddenLocally := Edge.WasOverridden or (Edge.Dep.Url <> '');
-      MissingPkg.Uncached := True;
-      Graph.RecordMissingPackage(MissingPkg);
+      Graph.ReportMissing(Edge.Dep.Name + ' (' + Dir + ')', MissingPkg);
       Exit;
     end;
     raise ENikError.CreateFmt('Path for dependency ''%s'' does not exist: %s', [Edge.Dep.Name, Dir]);
@@ -368,18 +374,10 @@ begin
 
   if (not FileExists(ArchivePath)) and Graph.Options.SoftMissingForLsp then
   begin
-    Graph.AddMissing(Edge.Dep.Name + ' (' + ArchivePath + ')');
-    MissingPkg := Default(TResolvedPackage);
-    MissingPkg.Id := PkgId;
-    MissingPkg.Name := Edge.Dep.Name;
-    MissingPkg.SourceKind := dskLocalArchive;
-    MissingPkg.Subpath := Edge.Dep.Subpath;
+    MissingPkg := MissingPackageOf(Edge, PkgId, dskLocalArchive);
     MissingPkg.IntegrityOrSha256 := ExpectedSha;
-    MissingPkg.RootDir := '';
-    MissingPkg.Direct := Edge.IsDirect;
     MissingPkg.OverriddenLocally := Edge.WasOverridden or (Edge.Dep.Url <> '');
-    MissingPkg.Uncached := True;
-    Graph.RecordMissingPackage(MissingPkg);
+    Graph.ReportMissing(Edge.Dep.Name + ' (' + ArchivePath + ')', MissingPkg);
     Exit;
   end;
 
@@ -488,19 +486,10 @@ begin
           raise ENikError.CreateFmt(
             'Archive dependency ''%s'' (%s) is not cached locally (offline mode). ' +
             'Run ''nik pkg fetch'' while online.', [Edge.Dep.Name, PkgId]);
-        Graph.AddMissing(PkgId);
-        MissingPkg := Default(TResolvedPackage);
-        MissingPkg.Id := PkgId;
-        MissingPkg.Name := Edge.Dep.Name;
-        MissingPkg.SourceKind := dskArchiveUrl;
+        MissingPkg := MissingPackageOf(Edge, PkgId, dskArchiveUrl);
         MissingPkg.Url := Edge.Dep.Url;
-        MissingPkg.Subpath := Edge.Dep.Subpath;
         MissingPkg.IntegrityOrSha256 := ExpectedSha;
-        MissingPkg.RootDir := '';
-        MissingPkg.Direct := Edge.IsDirect;
-        MissingPkg.OverriddenLocally := Edge.WasOverridden;
-        MissingPkg.Uncached := True;
-        Graph.RecordMissingPackage(MissingPkg);
+        Graph.ReportMissing(PkgId, MissingPkg);
         Exit;
       end;
     end

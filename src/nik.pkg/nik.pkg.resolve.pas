@@ -126,8 +126,7 @@ type
       out DesiredLocks: TLockedPackageArray; out DependsOnSections: Boolean): TPackageResolutionResult;
     function Options: TPackageResolveOptions; override;
     function RootProjectDir: string; override;
-    procedure AddMissing(const What: string); override;
-    procedure RecordMissingPackage(const Pkg: TResolvedPackage); override;
+    procedure ReportMissing(const What: string; const Pkg: TResolvedPackage); override;
     function FollowOverride(const Edge: TDependencyEdge; const PkgId: string): Boolean; override;
     function FindLockedArchive(const PkgId: string; out Entry: TLockedPackage): Boolean; override;
     function ShouldUpdate(const PkgId: string): Boolean; override;
@@ -486,15 +485,14 @@ begin
   Req.HasChosen := True;
 end;
 
-{ Without a cached tree the LSP still answers: the requirement is reported missing with what is known of
-  its commit. Returns False. }
-function MarkGitRequirementMissing(var Req: TAccumulatedGitReq; const Version, Rev, Integrity: string;
-  var MissingList: TStringArray): Boolean;
+{ Without a cached tree the LSP still answers: keeps what is known of the commit for the missing package
+  SelectGitRevision reports. Returns False. }
+function MarkGitRequirementMissing(var Req: TAccumulatedGitReq;
+  const Version, Rev, Integrity: string): Boolean;
 begin
   Req.Chosen.Version := Version;
   Req.Chosen.Rev := Rev;
   Req.Chosen.Integrity := Integrity;
-  AppendUniqueString(MissingList, Req.PkgId, False);
   Result := False;
 end;
 
@@ -583,8 +581,7 @@ end;
 
 { Step 1: the nik.lock entry that satisfies every requirement, from the cache or fetched again. }
 function ChooseLockedGitCommit(var Req: TAccumulatedGitReq; Session: TResolveSession;
-  const Options: TPackageResolveOptions; const Locked: TLockedPackage;
-  var MissingList: TStringArray): Boolean;
+  const Options: TPackageResolveOptions; const Locked: TLockedPackage): Boolean;
 var
   Fetcher: TGitSourceFetcher;
   Found: Boolean;
@@ -604,7 +601,7 @@ begin
   if not Found then
   begin
     if Options.SoftMissingForLsp then
-      Exit(MarkGitRequirementMissing(Req, Locked.Version, Locked.Rev, Locked.Integrity, MissingList));
+      Exit(MarkGitRequirementMissing(Req, Locked.Version, Locked.Rev, Locked.Integrity));
     raise ENikError.CreateFmt(
       'Dependency ''%s'' (%s) is not in local package cache (offline mode). ' +
       'Run ''nik pkg fetch'' while online.',
@@ -619,7 +616,7 @@ end;
 
 { Step 2, offline and not in nik.lock: only a commit pin names a tree the cache may hold. }
 function ChooseCachedGitPin(var Req: TAccumulatedGitReq; Session: TResolveSession;
-  const Options: TPackageResolveOptions; const Pin: TGitPin; var MissingList: TStringArray): Boolean;
+  const Options: TPackageResolveOptions; const Pin: TGitPin): Boolean;
 var
   Fetcher: TGitSourceFetcher;
   CommitPrefix: string;
@@ -639,7 +636,7 @@ begin
       Exit(True);
   end;
   if Options.SoftMissingForLsp then
-    Exit(MarkGitRequirementMissing(Req, '', CommitPrefix, '', MissingList));
+    Exit(MarkGitRequirementMissing(Req, '', CommitPrefix, ''));
   raise ENikError.CreateFmt(
     'Cannot resolve uncached remote dependency ''%s'' (%s) in --offline mode. Run ''nik pkg fetch'' first.',
     [Req.DisplayName, Req.PkgId]);
@@ -777,10 +774,8 @@ end;
 
 { Chooses the commit of a Git requirement: the nik.lock entry, offline a cached commit pin, online the
   commit the agreed pin or the SemVer ranges name. Returns False when the LSP reports it missing. }
-function ResolveGitRequirement(var AReq: TAccumulatedGitReq;
-  Session: TResolveSession;
-  const AOptions: TPackageResolveOptions;
-  var AMissingList: TStringArray): Boolean;
+function ResolveGitRequirement(var AReq: TAccumulatedGitReq; Session: TResolveSession;
+  const AOptions: TPackageResolveOptions): Boolean;
 var
   Pin: TGitPin;
   Constraints: TSemVerConstraintArray;
@@ -795,7 +790,7 @@ begin
   Updating := ShouldUpdatePkg(AOptions, Session.UpdateIds, AReq.PkgId);
 
   if (not Updating) and FindReusableLockedGit(Session.LockView, AReq, LockedEntry) then
-    Exit(ChooseLockedGitCommit(AReq, Session, AOptions, LockedEntry, AMissingList));
+    Exit(ChooseLockedGitCommit(AReq, Session, AOptions, LockedEntry));
 
   if AOptions.Locked then
     raise ENikError.CreateFmt(
@@ -804,7 +799,7 @@ begin
       [AReq.DisplayName, AReq.PkgId]);
 
   if AOptions.Offline then
-    Exit(ChooseCachedGitPin(AReq, Session, AOptions, Pin, AMissingList));
+    Exit(ChooseCachedGitPin(AReq, Session, AOptions, Pin));
 
   if Pin.Kind = gpkVersion then
     ChooseGitCommitBySemVer(AReq, Session, Constraints, Updating)
@@ -1007,15 +1002,11 @@ begin
   Result := FRootProjectDir;
 end;
 
-procedure TGraphResolver.AddMissing(const What: string);
-begin
-  AppendUniqueString(FResult.MissingPackages, What, False);
-end;
-
-procedure TGraphResolver.RecordMissingPackage(const Pkg: TResolvedPackage);
+procedure TGraphResolver.ReportMissing(const What: string; const Pkg: TResolvedPackage);
 var
   I, N: Integer;
 begin
+  AppendUniqueString(FResult.MissingPackages, What, False);
   for I := 0 to High(FResolved) do
     if SameNodeKey(FResolved[I].Id, Pkg.Id) then
     begin
@@ -1097,23 +1088,15 @@ begin
      (not SelectionSatisfiesAllOrigins(FGitTable[Idx], FGitTable[Idx].Chosen.Version,
             FGitTable[Idx].Chosen.Branch, FGitTable[Idx].Chosen.Tag, FGitTable[Idx].Chosen.Rev)) then
   begin
-    if not ResolveGitRequirement(FGitTable[Idx], FSession, FOptions, FResult.MissingPackages) then
+    if not ResolveGitRequirement(FGitTable[Idx], FSession, FOptions) then
     begin
-      MissingPkg := Default(TResolvedPackage);
-      MissingPkg.Id := PkgId;
-      MissingPkg.Name := Edge.Dep.Name;
-      MissingPkg.SourceKind := dskGitRepo;
+      MissingPkg := MissingPackageOf(Edge, PkgId, dskGitRepo);
       MissingPkg.Url := FGitTable[Idx].NormUrl;
-      MissingPkg.Subpath := Edge.Dep.Subpath;
       MissingPkg.Version := FGitTable[Idx].Chosen.Version;
       MissingPkg.Rev := FGitTable[Idx].Chosen.Rev;
       MissingPkg.IntegrityOrSha256 := FGitTable[Idx].Chosen.Integrity;
-      MissingPkg.RootDir := '';
-      MissingPkg.Direct := Edge.IsDirect;
-      MissingPkg.OverriddenLocally := Edge.WasOverridden;
-      MissingPkg.Uncached := True;
-      RecordMissingPackage(MissingPkg);
-      Exit(False); // SoftMissingForLsp recorded the missing package
+      ReportMissing(PkgId, MissingPkg);
+      Exit(False); // SoftMissingForLsp reported the missing package
     end;
 
     if WasChosen and (FGitTable[Idx].Chosen.Rev <> PrevRev) and VisitedContains(PkgId) then

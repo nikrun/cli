@@ -54,13 +54,14 @@ type
     HasSelection: Boolean;
     Selection: TGitSelection;
     Missing: TStringArray;
+    MissingPkgs: TResolvedPackageArray;
     FollowedOverrides: Integer;
     SelectCalls: Integer;
     Locks: array of TLockedPackage;
     Nodes: array of TPackageNode;
     function Options: TPackageResolveOptions; override;
     function RootProjectDir: string; override;
-    procedure AddMissing(const What: string); override;
+    procedure ReportMissing(const What: string; const Pkg: TResolvedPackage); override;
     function FollowOverride(const Edge: TDependencyEdge; const PkgId: string): Boolean; override;
     function FindLockedArchive(const PkgId: string; out Entry: TLockedPackage): Boolean; override;
     function ShouldUpdate(const PkgId: string): Boolean; override;
@@ -82,10 +83,23 @@ begin
   Result := Root;
 end;
 
-procedure TFakeGraph.AddMissing(const What: string);
+procedure TFakeGraph.ReportMissing(const What: string; const Pkg: TResolvedPackage);
 begin
   SetLength(Missing, Length(Missing) + 1);
   Missing[High(Missing)] := What;
+  SetLength(MissingPkgs, Length(MissingPkgs) + 1);
+  MissingPkgs[High(MissingPkgs)] := Pkg;
+end;
+
+{ A package a source reports missing: no directory, not cached, reached by a direct edge. }
+procedure AssertMissingPackage(const Pkg: TResolvedPackage; const Id: string; Kind: TDependencySourceKind);
+begin
+  TAssert.AssertEquals('id', Id, Pkg.Id);
+  TAssert.AssertEquals('name', 'lib', Pkg.Name);
+  TAssert.AssertTrue('kind', Pkg.SourceKind = Kind);
+  TAssert.AssertEquals('no directory', '', Pkg.RootDir);
+  TAssert.AssertTrue('uncached', Pkg.Uncached);
+  TAssert.AssertTrue('direct', Pkg.Direct);
 end;
 
 function TFakeGraph.FollowOverride(const Edge: TDependencyEdge; const PkgId: string): Boolean;
@@ -344,6 +358,7 @@ begin
     AssertEquals('', VisitError(Graph, EdgeOf(FDir, Spec(dskLocalPath, './nope', ''))));
     AssertEquals(1, Length(Graph.Missing));
     AssertEquals('lib (' + Dir + ')', Graph.Missing[0]);
+    AssertMissingPackage(Graph.MissingPkgs[0], NormalizeForwardSlashes(Dir), dskLocalPath);
     AssertEquals(0, Length(Graph.Nodes));
   finally
     Graph.Free;
@@ -419,6 +434,8 @@ begin
     AssertEquals('', VisitError(Graph, EdgeOf(FDir, Spec(dskLocalArchive, './lib.zip', ''))));
     AssertEquals(1, Length(Graph.Missing));
     AssertEquals('lib (' + JoinPath(FDir, 'lib.zip') + ')', Graph.Missing[0]);
+    AssertMissingPackage(Graph.MissingPkgs[0], Graph.MissingPkgs[0].Id, dskLocalArchive);
+    AssertTrue('an id: ' + Graph.MissingPkgs[0].Id, Graph.MissingPkgs[0].Id <> '');
   finally
     Graph.Free;
   end;
@@ -506,6 +523,9 @@ begin
     AssertEquals('', VisitError(Graph, Edge));
     AssertEquals(1, Length(Graph.Missing));
     AssertEquals('the package id', 'https://example.com/lib.zip', Graph.Missing[0]);
+    AssertMissingPackage(Graph.MissingPkgs[0], 'https://example.com/lib.zip', dskArchiveUrl);
+    AssertEquals('https://example.com/lib.zip', Graph.MissingPkgs[0].Url);
+    AssertEquals('the hash nik.lock expects', 'cccc', Graph.MissingPkgs[0].IntegrityOrSha256);
   finally
     Graph.Free;
   end;
