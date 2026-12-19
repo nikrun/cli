@@ -8,9 +8,13 @@ unit nik.git.host;
 interface
 
 uses
-  SysUtils, nik.archive;
+  SysUtils, nik.archive, nik.types;
 
 type
+  { Outcome of TGitHost.TryParseWebUrl: the path is no web URL of this host (WebUrlNone), a file or
+    directory URL of it (WebUrlMatch), or malformed for this host (WebUrlInvalid). }
+  TWebUrlMatch = (WebUrlNone, WebUrlMatch, WebUrlInvalid);
+
   { Represents a Git hosting platform's non-Git HTTP conventions (host matching, commit archive URL
     layout, and unpacking of host-served commit archives). Concrete subclasses are stateless metaclasses
     (class of TGitHost) registered via RegisterGitHost. }
@@ -27,6 +31,14 @@ type
       when Archive is not a valid archive or its folder cannot confirm CommitOrPrefix. }
     class function UnpackCommitArchive(const Archive, CommitOrPrefix, StagingTreeDir: string;
       Extract: TArchiveExtractor; out FullCommit40: string): Boolean; virtual;
+    { Recognizes a web URL of a file or directory in a repository ('.../blob/<ref>/<path>', raw URLs).
+      Host is the lowercase hostname, Segs the non-empty path segments. On WebUrlMatch, RepoHost is the
+      host of the repository when it differs from Host (else ''), RepoPath the '<owner>/<repo>' path,
+      RefAndPath the still ambiguous '<ref>/<path>', and IsTree whether it addresses a directory. On
+      WebUrlInvalid, ErrMsg says what the URL has to look like. The default matches nothing. }
+    class function TryParseWebUrl(const Host: string; const Segs: TStringArray;
+      out RepoHost, RepoPath, RefAndPath: string; out IsTree: Boolean;
+      out ErrMsg: string): TWebUrlMatch; virtual;
   end;
 
   TGitHostClass = class of TGitHost;
@@ -35,6 +47,13 @@ procedure RegisterGitHost(HostClass: TGitHostClass);
 { Whether the first label of Host is Wanted: 'gitlab.acme.internal' starts with 'gitlab',
   'mygitlab.example' and 'docs.gitlab.example' do not. }
 function HostStartsWithLabel(const Host, Wanted: string): Boolean;
+{ Asks every registered host in turn whether Segs of a URL on Host is one of its file or directory URLs. }
+function TryParseGitHostWebUrl(const Host: string; const Segs: TStringArray;
+  out RepoHost, RepoPath, RefAndPath: string; out IsTree: Boolean;
+  out ErrMsg: string): TWebUrlMatch;
+{ Path segments of a URL path without empty ones, and the segments First..Last joined with '/'. }
+function SplitPathSegments(const Path: string): TStringArray;
+function JoinPathSegments(const Segs: TStringArray; First, Last: Integer): string;
 function FindGitHostForUrl(const NormRepoUrl: string; out HostClass: TGitHostClass;
   out Scheme, Host, PathPart: string): Boolean;
 function TryBuildGitHostArchiveUrl(const NormRepoUrl, CommitOrPrefix: string;
@@ -43,7 +62,7 @@ function TryBuildGitHostArchiveUrl(const NormRepoUrl, CommitOrPrefix: string;
 implementation
 
 uses
-  nik.git, nik.types, nik.fs, nik.url;
+  nik.git, nik.fs, nik.url;
 
 var
   GRegisteredHosts: array of TGitHostClass = nil;
@@ -65,6 +84,59 @@ end;
 function HostStartsWithLabel(const Host, Wanted: string): Boolean;
 begin
   Result := SameText(Copy(Host, 1, Length(Wanted) + 1), Wanted + '.');
+end;
+
+function TryParseGitHostWebUrl(const Host: string; const Segs: TStringArray;
+  out RepoHost, RepoPath, RefAndPath: string; out IsTree: Boolean;
+  out ErrMsg: string): TWebUrlMatch;
+var
+  I: Integer;
+begin
+  Result := WebUrlNone;
+  RepoHost := '';
+  RepoPath := '';
+  RefAndPath := '';
+  IsTree := False;
+  ErrMsg := '';
+  for I := 0 to High(GRegisteredHosts) do
+  begin
+    Result := GRegisteredHosts[I].TryParseWebUrl(Host, Segs, RepoHost, RepoPath, RefAndPath, IsTree, ErrMsg);
+    if Result <> WebUrlNone then
+      Exit;
+  end;
+end;
+
+function SplitPathSegments(const Path: string): TStringArray;
+var
+  Start, I, N: Integer;
+  Seg: string;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(Path) + 1 do
+    if (I > Length(Path)) or (Path[I] = '/') then
+    begin
+      Seg := Copy(Path, Start, I - Start);
+      Start := I + 1;
+      if Seg = '' then
+        Continue;
+      N := Length(Result);
+      SetLength(Result, N + 1);
+      Result[N] := Seg;
+    end;
+end;
+
+function JoinPathSegments(const Segs: TStringArray; First, Last: Integer): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := First to Last do
+  begin
+    if Result <> '' then
+      Result := Result + '/';
+    Result := Result + Segs[I];
+  end;
 end;
 
 function FindGitHostForUrl(const NormRepoUrl: string; out HostClass: TGitHostClass;
@@ -138,6 +210,17 @@ end;
 {$POP}
 
 { TGitHost }
+
+class function TGitHost.TryParseWebUrl(const Host: string; const Segs: TStringArray;
+  out RepoHost, RepoPath, RefAndPath: string; out IsTree: Boolean; out ErrMsg: string): TWebUrlMatch;
+begin
+  RepoHost := '';
+  RepoPath := '';
+  RefAndPath := '';
+  IsTree := False;
+  ErrMsg := '';
+  Result := WebUrlNone;
+end;
 
 class function TGitHost.UnpackCommitArchive(const Archive, CommitOrPrefix, StagingTreeDir: string;
   Extract: TArchiveExtractor; out FullCommit40: string): Boolean;

@@ -8,6 +8,8 @@ unit nik.source.url;
     https://raw.githubusercontent.com/owner/repo/main/x.pas
     https://gitlab.com/group/sub/repo/-/blob/main/x.pas
     https://codeberg.org/owner/repo/src/branch/main/x.pas
+  The URL forms of file and directory pages belong to the Git hosts (nik.git.host.*), which recognize
+  them by hostname; on an unknown host only plain repository URLs are accepted.
   The Git ref and the path of a 'blob' / 'tree' URL are ambiguous ('feature/x/file.pas'), so they are
   kept together in RefAndPath and split later against the refs the remote actually advertises. }
 
@@ -36,46 +38,15 @@ function TrySplitRefAndPath(const ARefAndPath: string; const ARefNames: array of
 implementation
 
 uses
-  nik.git, nik.pkg.types, nik.url;
-
-function SplitSegments(const APath: string): TStringArray;
-var
-  Start, I, N: Integer;
-  Seg: string;
-begin
-  Result := nil;
-  Start := 1;
-  for I := 1 to Length(APath) + 1 do
-    if (I > Length(APath)) or (APath[I] = '/') then
-    begin
-      Seg := Copy(APath, Start, I - Start);
-      Start := I + 1;
-      if Seg = '' then
-        Continue;
-      N := Length(Result);
-      SetLength(Result, N + 1);
-      Result[N] := Seg;
-    end;
-end;
-
-function JoinSegments(const ASegs: TStringArray; AFrom, ATo: Integer): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := AFrom to ATo do
-  begin
-    if Result <> '' then
-      Result := Result + '/';
-    Result := Result + ASegs[I];
-  end;
-end;
+  nik.git, nik.git.host, nik.git.host.github, nik.git.host.gitlab, nik.git.host.gitea, nik.pkg.types,
+  nik.url;
 
 function TryParseSourceUrl(const ARaw: string; out AParts: TSourceUrlParts;
   out AErrMsg: string): Boolean;
 var
-  S, Host, PathPart, RepoPath, Kind: string;
-  P, AtPos, I, Marker: Integer;
+  S, Host, PathPart, RepoHost, RepoPath, HostErr: string;
+  P, AtPos: Integer;
+  IsTree: Boolean;
   Segs: TStringArray;
   NormUrl: string;
   Url: TUrlParts;
@@ -110,60 +81,25 @@ begin
   while (PathPart <> '') and (PathPart[Length(PathPart)] = '/') do
     Delete(PathPart, Length(PathPart), 1);
 
-  Segs := SplitSegments(PathPart);
+  Segs := SplitPathSegments(PathPart);
   RepoPath := '';
-  Kind := '';
+  IsTree := False;
 
-  if Host = 'raw.githubusercontent.com' then
-  begin
-    if Length(Segs) < 4 then
+  case TryParseGitHostWebUrl(Url.Host, Segs, RepoHost, RepoPath, AParts.RefAndPath, IsTree, HostErr) of
+    WebUrlInvalid:
     begin
-      AErrMsg := Format('Raw URL `%s` must look like https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>.', [ARaw]);
+      AErrMsg := Format('Source URL `%s` %s.', [ARaw, HostErr]);
       Exit;
     end;
-    Host := 'github.com';
-    RepoPath := Segs[0] + '/' + Segs[1];
-    AParts.RefAndPath := JoinSegments(Segs, 2, High(Segs));
-  end
+    WebUrlMatch:
+    begin
+      if RepoHost <> '' then
+        Host := RepoHost;
+    end;
   else
-  begin
-    // GitLab: <group>/<sub>/<repo>/-/(blob|tree|raw)/<ref>/<path>
-    Marker := -1;
-    for I := 0 to High(Segs) - 2 do
-      if (Segs[I] = '-') and ((Segs[I + 1] = 'blob') or (Segs[I + 1] = 'tree') or (Segs[I + 1] = 'raw')) then
-      begin
-        Marker := I;
-        Break;
-      end;
-    if Marker >= 1 then
-    begin
-      RepoPath := JoinSegments(Segs, 0, Marker - 1);
-      Kind := Segs[Marker + 1];
-      if Marker + 2 <= High(Segs) then
-        AParts.RefAndPath := JoinSegments(Segs, Marker + 2, High(Segs));
-    end
-    else if (Length(Segs) >= 4) and ((Segs[2] = 'blob') or (Segs[2] = 'tree') or (Segs[2] = 'raw')) then
-    begin
-      // GitHub: <owner>/<repo>/(blob|tree|raw)/<ref>/<path>
-      RepoPath := Segs[0] + '/' + Segs[1];
-      Kind := Segs[2];
-      AParts.RefAndPath := JoinSegments(Segs, 3, High(Segs));
-    end
-    else if (Length(Segs) >= 5) and ((Segs[2] = 'src') or (Segs[2] = 'raw')) and
-            ((Segs[3] = 'branch') or (Segs[3] = 'tag') or (Segs[3] = 'commit')) then
-    begin
-      // Codeberg / Gitea / Forgejo: <owner>/<repo>/(src|raw)/(branch|tag|commit)/<ref>/<path>
-      RepoPath := Segs[0] + '/' + Segs[1];
-      Kind := Segs[2];
-      if Kind = 'src' then
-        Kind := 'blob';
-      AParts.RefAndPath := JoinSegments(Segs, 4, High(Segs));
-    end
-    else
-      RepoPath := PathPart;
+    RepoPath := PathPart;
   end;
-
-  AParts.IsTree := (Kind = 'tree');
+  AParts.IsTree := IsTree;
 
   // '@<ref>' pins a plain repository URL
   if AParts.RefAndPath = '' then
@@ -197,7 +133,7 @@ begin
   Result := False;
   ARef := '';
   APath := '';
-  Segs := SplitSegments(ARefAndPath);
+  Segs := SplitPathSegments(ARefAndPath);
   if Length(Segs) = 0 then
     Exit;
 
@@ -207,20 +143,20 @@ begin
 
   for K := MaxK downto 1 do
   begin
-    Cand := JoinSegments(Segs, 0, K - 1);
+    Cand := JoinPathSegments(Segs, 0, K - 1);
     for J := 0 to High(ARefNames) do
       if ARefNames[J] = Cand then
       begin
         ARef := Cand;
         if K <= High(Segs) then
-          APath := JoinSegments(Segs, K, High(Segs));
+          APath := JoinPathSegments(Segs, K, High(Segs));
         Exit(True);
       end;
     if (K = 1) and IsHexCommitSpecifier(Cand) then
     begin
       ARef := Cand;
       if K <= High(Segs) then
-        APath := JoinSegments(Segs, K, High(Segs));
+        APath := JoinPathSegments(Segs, K, High(Segs));
       Exit(True);
     end;
   end;

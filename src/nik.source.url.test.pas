@@ -27,6 +27,8 @@ type
     procedure TestGitLabTreeAndCodebergTag;
     procedure TestRawUrlNeedsRefAndPath;
     procedure TestSplitOfEmptyInput;
+    procedure TestSelfHostedForgeByHostname;
+    procedure TestUnknownHostHasNoFileUrls;
   end;
 
 implementation
@@ -215,6 +217,35 @@ begin
   AssertFalse('only separators', TrySplitRefAndPath('//', ['main'], False, Ref, Path));
   AssertTrue('doubled separators are ignored', TrySplitRefAndPath('main//src/a.pas', ['main'], True, Ref, Path));
   AssertEquals('src/a.pas', Path);
+end;
+
+procedure TSourceUrlTests.TestSelfHostedForgeByHostname;
+var
+  P: TSourceUrlParts;
+begin
+  P := Parse('https://gitlab.acme.internal/team/sub/lib/-/blob/main/x.pas');
+  AssertEquals('https://gitlab.acme.internal/team/sub/lib', P.RepoUrl);
+  AssertEquals('main/x.pas', P.RefAndPath);
+
+  P := Parse('https://forgejo.acme.org/o/r/src/commit/abcdef1/x.pas');
+  AssertEquals('https://forgejo.acme.org/o/r', P.RepoUrl);
+  AssertEquals('abcdef1/x.pas', P.RefAndPath);
+end;
+
+procedure TSourceUrlTests.TestUnknownHostHasNoFileUrls;
+var
+  P: TSourceUrlParts;
+begin
+  // The file URL forms belong to the Git hosts; an unknown host only has plain repository URLs.
+  P := Parse('https://git.example.com/o/r/blob/main/x.pas');
+  AssertEquals('', P.RefAndPath);
+  AssertEquals('https://git.example.com/o/r/blob/main/x.pas', P.RepoUrl);
+
+  // A GitHub form on a GitLab host and vice versa is no file URL either.
+  P := Parse('https://gitlab.com/o/r/blob/main/x.pas');
+  AssertEquals('', P.RefAndPath);
+  P := Parse('https://github.com/o/r/-/blob/main/x.pas');
+  AssertEquals('', P.RefAndPath);
 end;
 
 initialization
