@@ -124,7 +124,7 @@ begin
       ExcludeTrailingPathDelimiter(Resolver.ProjectDir));
 
     ExpectedBin := JoinPath(JoinPath(JoinPath(FRoot, '.nik'), 'bin'), 'demo');
-    if SameText(GetHostOs, 'win64') then
+    if SameText(GetHostPlatform.OsName, 'win64') then
       ExpectedBin := ExpectedBin + '.exe';
     AssertEquals(ExpandFileName(ExpectedBin), ExpandFileName(Resolver.ResolvedProgramPath));
 

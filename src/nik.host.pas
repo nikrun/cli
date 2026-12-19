@@ -1,7 +1,7 @@
 unit nik.host;
 
 { Host runtime environment for the running nik process: process hardening
-  and detection of the current host OS and CPU architecture. }
+  and detection of the platform it runs on. }
 
 interface
 
@@ -9,12 +9,11 @@ uses
   SysUtils, nik.platform;
 
 procedure HardenHostProcess;
-function GetHostOs: string;
-function GetHostCpu: string;
-function GetHostTriplet: string;
-function GetCompileTimeCpu: string;
 
+{ The platform this process runs on. On Windows the CPU is the one of the machine (an x86_64 nik
+  emulated on ARM64 gets aarch64), elsewhere the one nik was compiled for. }
 function GetHostPlatform: TPlatform;
+{ The platform nik was compiled for. }
 function GetCompileTimePlatform: TPlatform;
 
 implementation
@@ -22,6 +21,24 @@ implementation
 {$IFDEF WINDOWS}
 uses
   Windows;
+{$ENDIF}
+
+const
+{$IF DEFINED(WINDOWS)}
+  CompileTimeOs = osWin64;
+{$ELSEIF DEFINED(DARWIN)}
+  CompileTimeOs = osDarwin;
+{$ELSEIF DEFINED(LINUX)}
+  CompileTimeOs = osLinux;
+{$ELSE}
+  CompileTimeOs = osUnknown;
+{$ENDIF}
+{$IF DEFINED(CPUAARCH64)}
+  CompileTimeCpuArch = caAarch64;
+{$ELSEIF DEFINED(CPUX86_64)}
+  CompileTimeCpuArch = caX86_64;
+{$ELSE}
+  CompileTimeCpuArch = caUnknown;
 {$ENDIF}
 
 procedure HardenHostProcess;
@@ -46,31 +63,7 @@ begin
 {$ENDIF}
 end;
 
-function GetHostOs: string;
-begin
-{$IF DEFINED(WINDOWS)}
-  Result := OsName(osWin64);
-{$ELSEIF DEFINED(DARWIN)}
-  Result := OsName(osDarwin);
-{$ELSEIF DEFINED(LINUX)}
-  Result := OsName(osLinux);
-{$ELSE}
-  Result := LowerCase({$I %FPCTARGETOS%});
-{$ENDIF}
-end;
-
-function GetCompileTimeCpu: string;
-begin
-{$IF DEFINED(CPUAARCH64)}
-  Result := CpuArchName(caAarch64);
-{$ELSEIF DEFINED(CPUX86_64)}
-  Result := CpuArchName(caX86_64);
-{$ELSE}
-  Result := LowerCase({$I %FPCTARGETCPU%});
-{$ENDIF}
-end;
-
-function GetHostCpu: string;
+function HostCpuArch: TCpuArch;
 {$IFDEF WINDOWS}
 const
   IMAGE_FILE_MACHINE_ARM64 = Word($AA64);
@@ -96,9 +89,9 @@ begin
       if IsWow64Process2Fn(GetCurrentProcess, @ProcMachine, @NativeMachine) then
       begin
         if NativeMachine = IMAGE_FILE_MACHINE_ARM64 then
-          Exit(CpuArchName(caAarch64));
+          Exit(caAarch64);
         if NativeMachine = IMAGE_FILE_MACHINE_AMD64 then
-          Exit(CpuArchName(caX86_64));
+          Exit(caX86_64);
       end;
     end;
   end;
@@ -106,26 +99,21 @@ begin
   WowArchEnv := UpperCase(Trim(SysUtils.GetEnvironmentVariable('PROCESSOR_ARCHITEW6432')));
   ArchEnv := UpperCase(Trim(SysUtils.GetEnvironmentVariable('PROCESSOR_ARCHITECTURE')));
   if (WowArchEnv = 'ARM64') or (ArchEnv = 'ARM64') then
-    Exit(CpuArchName(caAarch64));
+    Exit(caAarch64);
   if (WowArchEnv = 'AMD64') or (ArchEnv = 'AMD64') then
-    Exit(CpuArchName(caX86_64));
+    Exit(caX86_64);
 {$ENDIF}
-  Result := GetCompileTimeCpu;
-end;
-
-function GetHostTriplet: string;
-begin
-  Result := GetHostCpu + '-' + GetHostOs;
+  Result := CompileTimeCpuArch;
 end;
 
 function GetHostPlatform: TPlatform;
 begin
-  Result := TPlatform.FromParts(GetHostCpu, GetHostOs);
+  Result := TPlatform.Create(HostCpuArch, CompileTimeOs);
 end;
 
 function GetCompileTimePlatform: TPlatform;
 begin
-  Result := TPlatform.FromParts(GetCompileTimeCpu, GetHostOs);
+  Result := TPlatform.Create(CompileTimeCpuArch, CompileTimeOs);
 end;
 
 end.

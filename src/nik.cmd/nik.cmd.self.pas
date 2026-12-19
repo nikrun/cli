@@ -99,7 +99,7 @@ end;
 
 function NikVersionLine: string;
 begin
-  Result := Format('%s (%s-%s, FPC %s)', [NIK_VERSION, GetCompileTimeCpu, GetHostOs, {$I %FPCVERSION%}]);
+  Result := Format('%s (%s, FPC %s)', [NIK_VERSION, GetCompileTimePlatform.Triplet, {$I %FPCVERSION%}]);
 end;
 
 function SelfInstallResultToJson(const Res: TSelfInstallResult): TJSONObject;
@@ -325,8 +325,8 @@ begin
     Data.Add('success', True);
     Data.Add('name', 'nik');
     Data.Add('version', NIK_VERSION);
-    Data.Add('cpu', GetCompileTimeCpu);
-    Data.Add('os', GetHostOs);
+    Data.Add('cpu', GetCompileTimePlatform.CpuArchName);
+    Data.Add('os', GetCompileTimePlatform.OsName);
     Data.Add('fpcVersion', {$I %FPCVERSION%});
     WriteJsonObject(Data);
   finally

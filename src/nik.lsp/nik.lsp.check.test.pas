@@ -346,7 +346,7 @@ begin
   finally
     Docs.Free;
   end;
-  if SameText(GetHostOs, 'win64') then
+  if SameText(GetHostPlatform.OsName, 'win64') then
   begin
     Active := WinImpl;
     Inactive := UnixImpl;

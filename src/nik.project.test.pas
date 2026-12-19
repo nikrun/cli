@@ -317,7 +317,7 @@ begin
   HomeDir := JoinPath(FRoot, 'cross-home');
   SetNikrunHomeOverride(HomeDir);
 
-  if SameText(GetHostCpu, 'aarch64') then
+  if SameText(GetHostPlatform.CpuArchName, 'aarch64') then
     OtherCpu := 'x86_64'
   else
     OtherCpu := 'aarch64';
@@ -331,9 +331,9 @@ begin
   SdkManifest.Channel := scInsider;
   SdkManifest.FpcVersion := '3.3.1';
   SdkManifest.GitCommit := StringOfChar('a', 40);
-  SdkManifest.HostOs := GetHostOs;
-  SdkManifest.HostCpuArch := GetHostCpu;
-  SdkManifest.HostTriplet := GetHostTriplet;
+  SdkManifest.HostOs := GetHostPlatform.OsName;
+  SdkManifest.HostCpuArch := GetHostPlatform.CpuArchName;
+  SdkManifest.HostTriplet := GetHostPlatform.Triplet;
   SdkManifest.Paths.BinDir := 'bin';
   {$IFDEF WINDOWS}
   SdkManifest.Paths.FpcBinary := 'bin/fpc.exe';
@@ -344,7 +344,7 @@ begin
   SdkManifest.Paths.PpcBinary := 'bin/ppc';
   CrossBinRel := 'bin/ppcross';
   {$ENDIF}
-  SdkManifest.Paths.UnitsDir := 'units/' + GetHostTriplet;
+  SdkManifest.Paths.UnitsDir := 'units/' + GetHostPlatform.Triplet;
   SdkManifest.Paths.RtlSourceDir := 'source/rtl';
   SdkManifest.Paths.PackagesSourceDir := 'source/packages';
   EnsureDirExists(JoinPath(CrossSdkDir, SdkManifest.Paths.UnitsDir));
@@ -360,9 +360,9 @@ begin
   WriteFileTextUtf8(JoinPath(JoinPath(CrossSdkDir, 'bin'), 'fpc.cfg'), '# host');
 
   // Target Units for x86_64-win64 (or aarch64-win64 when host is x86_64-win64, or aarch64-darwin on x86_64-darwin)
-  if SameText(GetHostOs, 'win64') then
+  if SameText(GetHostPlatform.OsName, 'win64') then
     TargetTrip := OtherCpu + '-win64'
-  else if SameText(GetHostOs, 'darwin') then
+  else if SameText(GetHostPlatform.OsName, 'darwin') then
     TargetTrip := OtherCpu + '-darwin'
   else
     TargetTrip := 'x86_64-win64';
@@ -374,12 +374,12 @@ begin
   PackManifest.Channel := scInsider;
   PackManifest.FpcVersion := '3.3.1';
   PackManifest.GitCommit := StringOfChar('a', 40);
-  if SameText(GetHostOs, 'darwin') then
+  if SameText(GetHostPlatform.OsName, 'darwin') then
   begin
     PackManifest.TargetOs := 'darwin';
     PackManifest.TargetCpuArch := OtherCpu;
   end
-  else if SameText(GetHostOs, 'win64') then
+  else if SameText(GetHostPlatform.OsName, 'win64') then
   begin
     PackManifest.TargetOs := 'win64';
     PackManifest.TargetCpuArch := OtherCpu;
@@ -431,7 +431,7 @@ begin
 
   // Unsupported pair fails fast before any SDK lookup
   UnsupTrip := 'aarch64-darwin';
-  if SameText(GetHostOs, 'darwin') then
+  if SameText(GetHostPlatform.OsName, 'darwin') then
     UnsupTrip := 'aarch64-win64';
   Opts.TargetOverride := UnsupTrip;
   ErrMsg := '';
@@ -480,13 +480,13 @@ begin
   SetLength(SdkManifest.Paths.CrossCompilers, 1);
   SdkManifest.Paths.CrossCompilers[0].TargetCpuArch := 'x86_64';
   SdkManifest.Paths.CrossCompilers[0].BinaryPath := 'bin/ppcrossx64.exe';
-  if not SameText(GetHostTriplet, 'aarch64-win64') then
+  if not SameText(GetHostPlatform.Triplet, 'aarch64-win64') then
   begin
-    SdkManifest.HostOs := GetHostOs;
-    SdkManifest.HostCpuArch := GetHostCpu;
-    SdkManifest.HostTriplet := GetHostTriplet;
-    SdkManifest.Paths.UnitsDir := 'units/' + GetHostTriplet;
-    if SameText(GetHostCpu, 'x86_64') then
+    SdkManifest.HostOs := GetHostPlatform.OsName;
+    SdkManifest.HostCpuArch := GetHostPlatform.CpuArchName;
+    SdkManifest.HostTriplet := GetHostPlatform.Triplet;
+    SdkManifest.Paths.UnitsDir := 'units/' + GetHostPlatform.Triplet;
+    if SameText(GetHostPlatform.CpuArchName, 'x86_64') then
     begin
       SdkManifest.Paths.CrossCompilers[0].TargetCpuArch := 'aarch64';
       SdkManifest.Paths.CrossCompilers[0].BinaryPath := 'bin/ppcrossa64';
@@ -564,7 +564,7 @@ begin
     '  toolchain:' + LineEnding +
     '    fpc: 3.3.1' + LineEnding);
 
-  if SameText(GetHostTriplet, 'aarch64-linux') then
+  if SameText(GetHostPlatform.Triplet, 'aarch64-linux') then
     Exit;
 
   Opts := Default(TProjectTargetOptions);
@@ -663,7 +663,7 @@ begin
   SetLength(Result, 1);
   Result[0] := Default(TSdkPin);
   Result[0].FpcVersion := '3.3.1';
-  Result[0].HostTriplet := LowerCase(GetHostCpu + '-' + GetHostOs);
+  Result[0].HostTriplet := LowerCase(GetHostPlatform.CpuArchName + '-' + GetHostPlatform.OsName);
   Result[0].SdkId := 'sdk-' + CommitDigit;
   Result[0].GitCommit := StringOfChar(CommitDigit, 40);
 end;

@@ -10,11 +10,10 @@ uses
 type
   THostTests = class(TTestCase)
   published
-    procedure TestHostOsMatchesTheCompileTarget;
-    procedure TestHostCpuIsAKnownName;
+    procedure TestHostOsIsTheCompileTarget;
+    procedure TestHostCpuIsKnown;
     procedure TestTripletIsCpuDashOs;
     procedure TestHardeningCanRunTwice;
-    procedure TestHostPlatformMatchesHostStrings;
   end;
 
 implementation
@@ -22,62 +21,47 @@ implementation
 uses
   nik.host, nik.platform;
 
-procedure THostTests.TestHostOsMatchesTheCompileTarget;
+procedure THostTests.TestHostOsIsTheCompileTarget;
 begin
   {$IF DEFINED(WINDOWS)}
-  AssertEquals('win64', GetHostOs);
+  AssertTrue(GetHostPlatform.Os = osWin64);
   {$ELSEIF DEFINED(DARWIN)}
-  AssertEquals('darwin', GetHostOs);
+  AssertTrue(GetHostPlatform.Os = osDarwin);
   {$ELSEIF DEFINED(LINUX)}
-  AssertEquals('linux', GetHostOs);
-  {$ELSE}
-  AssertEquals(LowerCase({$I %FPCTARGETOS%}), GetHostOs);
+  AssertTrue(GetHostPlatform.Os = osLinux);
   {$ENDIF}
+  AssertTrue('nik runs on the OS it was built for', GetCompileTimePlatform.Os = GetHostPlatform.Os);
 end;
 
-procedure THostTests.TestHostCpuIsAKnownName;
+procedure THostTests.TestHostCpuIsKnown;
 begin
-  AssertTrue('host CPU: ' + GetHostCpu, (GetHostCpu = 'x86_64') or (GetHostCpu = 'aarch64'));
+  AssertTrue('host CPU: ' + GetHostPlatform.CpuArchName, GetHostPlatform.CpuArch <> caUnknown);
   {$IF DEFINED(CPUAARCH64)}
-  AssertEquals('aarch64', GetCompileTimeCpu);
+  AssertTrue(GetCompileTimePlatform.CpuArch = caAarch64);
   {$ELSEIF DEFINED(CPUX86_64)}
-  AssertEquals('x86_64', GetCompileTimeCpu);
+  AssertTrue(GetCompileTimePlatform.CpuArch = caX86_64);
   {$ENDIF}
   {$IFNDEF WINDOWS}
-  AssertEquals('outside Windows the host CPU is the compile target', GetCompileTimeCpu, GetHostCpu);
+  AssertTrue('outside Windows the host CPU is the compile target',
+    GetCompileTimePlatform.CpuArch = GetHostPlatform.CpuArch);
   {$ENDIF}
   {$IF DEFINED(WINDOWS) AND DEFINED(CPUAARCH64)}
-  AssertEquals('an ARM64 binary runs on an ARM64 host', 'aarch64', GetHostCpu);
+  AssertTrue('an ARM64 binary runs on an ARM64 host', GetHostPlatform.CpuArch = caAarch64);
   {$ENDIF}
 end;
 
 procedure THostTests.TestTripletIsCpuDashOs;
 begin
-  AssertEquals(GetHostCpu + '-' + GetHostOs, GetHostTriplet);
-  AssertEquals('names are lower case', LowerCase(GetHostTriplet), GetHostTriplet);
+  AssertEquals(GetHostPlatform.CpuArchName + '-' + GetHostPlatform.OsName, GetHostPlatform.Triplet);
+  AssertEquals('names are lower case', LowerCase(GetHostPlatform.Triplet), GetHostPlatform.Triplet);
+  AssertTrue(GetHostPlatform.IsKnown);
 end;
 
 procedure THostTests.TestHardeningCanRunTwice;
 begin
   HardenHostProcess;
   HardenHostProcess;
-  AssertEquals('the process keeps working', GetHostCpu + '-' + GetHostOs, GetHostTriplet);
-end;
-
-procedure THostTests.TestHostPlatformMatchesHostStrings;
-var
-  HostPlat, CompilePlat: TPlatform;
-begin
-  HostPlat := GetHostPlatform;
-  CompilePlat := GetCompileTimePlatform;
-  AssertTrue(HostPlat.IsKnown);
-  AssertTrue(HostPlat.CpuArch <> caUnknown);
-  AssertTrue(HostPlat.Os <> osUnknown);
-  AssertEquals(GetHostCpu, HostPlat.CpuArchName);
-  AssertEquals(GetHostOs, HostPlat.OsName);
-  AssertEquals(GetHostTriplet, HostPlat.Triplet);
-  AssertEquals(GetCompileTimeCpu, CompilePlat.CpuArchName);
-  AssertTrue(CompilePlat.Os = HostPlat.Os);
+  AssertTrue('the process keeps working', GetHostPlatform.IsKnown);
 end;
 
 initialization

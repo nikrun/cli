@@ -889,7 +889,7 @@ begin
   Result.RequestedVersion := '';
   Result.BaseUrl := DefaultSelfReleaseBaseUrl;
   Result.CurrentVersionTag := NIK_VERSION;
-  Result.HostTriplet := GetHostTriplet;
+  Result.HostTriplet := GetHostPlatform.Triplet;
   Result.CheckOnly := False;
   Result.Quiet := False;
 end;
@@ -1949,7 +1949,7 @@ begin
 
   Triplet := Trim(Options.HostTriplet);
   if Triplet = '' then
-    Triplet := GetHostTriplet;
+    Triplet := GetHostPlatform.Triplet;
 
   ExeName := 'nik' + TPlatform.Parse(Triplet).WithFallback(GetHostPlatform).ExecutableExt;
   Result.NikrunHome := GetNikrunHomeDir;

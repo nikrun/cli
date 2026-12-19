@@ -533,7 +533,8 @@ begin
   try
     Client.AddBody(TSdkRemoteIndex.EffectiveUrl(''), '{"schemaVersion":1,"compilers":[{"id":"remote-322","channel":"stable",' +
       '"fpc":{"version":"3.2.2"},"git":{"commit":"abcdef12"},"builtAtUtc":"2026-12-01T00:00:00Z",' +
-      '"host":{"os":"' + GetHostOs + '","cpu":"' + GetHostCpu + '","triplet":"' + GetHostTriplet + '"},' +
+      '"host":{"os":"' + GetHostPlatform.OsName + '","cpu":"' + GetHostPlatform.CpuArchName +
+      '","triplet":"' + GetHostPlatform.Triplet + '"},' +
       '"fileName":"remote-322.zip","sizeBytes":' + IntToStr(GetFileSizeSafe(ZipPath)) + ',' +
       '"sha256":"' + Sha256FileHex(ZipPath) + '","downloadUrl":"' + FileUrl(ZipPath) + '"}]}');
     AddTestUnit;

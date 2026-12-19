@@ -156,7 +156,7 @@ end;
 // A supported target that is not this machine, so no SDK of the fake home matches it.
 function TManifestCommandTests.OtherTriplet: string;
 begin
-  if SameText(GetHostOs, 'linux') then
+  if SameText(GetHostPlatform.OsName, 'linux') then
     Result := 'aarch64-darwin'
   else
     Result := 'x86_64-linux';
@@ -261,8 +261,8 @@ begin
   AssertEquals('demo', Facts.Name);
   AssertEquals('debug', Facts.ActiveProfile);
   AssertEquals('3.2.2', Facts.FpcVersion);
-  AssertEquals(GetHostTriplet, Facts.Target.Triplet);
-  AssertEquals(GetHostTriplet, Facts.Host.Triplet);
+  AssertEquals(GetHostPlatform.Triplet, Facts.Target.Triplet);
+  AssertEquals(GetHostPlatform.Triplet, Facts.Host.Triplet);
   AssertEquals('absolute entry', JoinPath(JoinPath(FProject, 'src'), 'app.pas'), Facts.EntryPath);
   AssertTrue('the fake SDK is installed', Facts.SdkInstalled);
   AssertEquals('fake-sdk', Facts.SdkId);
@@ -288,7 +288,7 @@ begin
   Facts := QueryManifestFacts(FProject, 'fpc331');
   AssertEquals('fpc331', Facts.ActiveProfile);
   AssertEquals('the profile overlay', '3.3.1', Facts.FpcVersion);
-  AssertEquals('the host target', GetHostTriplet, Facts.Target.Triplet);
+  AssertEquals('the host target', GetHostPlatform.Triplet, Facts.Target.Triplet);
   AssertFalse('3.3.1 is not installed', Facts.SdkInstalled);
   AssertEquals('', Facts.SdkId);
 end;
@@ -318,7 +318,7 @@ begin
     '      entry: src/other.pas' + LineEnding);
   Facts := QueryManifestFacts(FProject, 'debug');
   AssertEquals('toolchain.target', OtherTriplet, Facts.Target.Triplet);
-  AssertEquals('the host stays', GetHostTriplet, Facts.Host.Triplet);
+  AssertEquals('the host stays', GetHostPlatform.Triplet, Facts.Host.Triplet);
   AssertFalse('the fake SDK is for the host only', Facts.SdkInstalled);
   AssertEquals('the targets overlay of that target', JoinPath(JoinPath(FProject, 'src'), 'other.pas'),
     Facts.EntryPath);
@@ -333,7 +333,7 @@ begin
     'package:' + LineEnding +
     '  name: lib' + LineEnding +
     '  targets:' + LineEnding +
-    '    ' + GetHostTriplet + ':' + LineEnding +
+    '    ' + GetHostPlatform.Triplet + ':' + LineEnding +
     '      build:' + LineEnding +
     '        defines: [HOST]' + LineEnding);
   Facts := QueryManifestFacts(FProject, 'debug');
@@ -343,7 +343,7 @@ begin
   AssertEquals('no entry', '', Facts.EntryPath);
   AssertFalse(Facts.SdkInstalled);
   AssertEquals('', Facts.SdkId);
-  AssertEquals(GetHostTriplet, Facts.Target.Triplet);
+  AssertEquals(GetHostPlatform.Triplet, Facts.Target.Triplet);
   AssertEquals('built-ins only', 2, Length(Facts.Profiles));
 end;
 
@@ -384,9 +384,9 @@ begin
   WriteFakeSdkBuild(FHome, 'sdk-newer', '3.2.2', StringOfChar('b', 40), '2026-06-01T00:00:00Z');
   WriteFileTextUtf8(JoinPath(FProject, 'nik.lock'),
     'lockVersion: 1' + #10 + 'toolchain:' + #10 +
-    '  - target: ' + GetHostTriplet + #10 + '    fpc: 3.2.2' + #10 + '    sdkId: sdk-pinned' + #10 +
+    '  - target: ' + GetHostPlatform.Triplet + #10 + '    fpc: 3.2.2' + #10 + '    sdkId: sdk-pinned' + #10 +
     '    gitCommit: ' + StringOfChar('a', 40) + #10 +
-    '  - target: ' + GetHostTriplet + #10 + '    fpc: 3.3.1' + #10 + '    sdkId: sdk-missing' + #10 +
+    '  - target: ' + GetHostPlatform.Triplet + #10 + '    fpc: 3.3.1' + #10 + '    sdkId: sdk-missing' + #10 +
     '    gitCommit: ' + StringOfChar('c', 40) + #10);
 
   Facts := QueryManifestFacts(FProject, 'debug');
@@ -429,8 +429,8 @@ begin
     AssertEquals('ci', Profiles.Strings[3]);
     Resolved := Root.Objects['resolved'];
     AssertEquals('3.2.2', Resolved.Strings['fpcVersion']);
-    AssertEquals(GetHostTriplet, Resolved.Strings['targetTriplet']);
-    AssertEquals(GetHostTriplet, Resolved.Strings['hostTriplet']);
+    AssertEquals(GetHostPlatform.Triplet, Resolved.Strings['targetTriplet']);
+    AssertEquals(GetHostPlatform.Triplet, Resolved.Strings['hostTriplet']);
     AssertEquals(JoinPath(JoinPath(FProject, 'src'), 'app.pas'), Resolved.Strings['entryPath']);
     AssertTrue(Resolved.Booleans['sdkInstalled']);
     AssertEquals('fake-sdk', Resolved.Strings['sdkId']);
@@ -469,7 +469,7 @@ begin
   AssertTrue(Output, Pos(ManifestPath, Output) > 0);
   AssertTrue(Output, Pos('debug (available: debug, release, fpc331, ci)', Output) > 0);
   AssertTrue(Output, Pos('3.2.2', Output) > 0);
-  AssertTrue(Output, Pos(GetHostTriplet, Output) > 0);
+  AssertTrue(Output, Pos(GetHostPlatform.Triplet, Output) > 0);
   AssertTrue(Output, Pos(JoinPath(JoinPath(FProject, 'src'), 'app.pas'), Output) > 0);
   AssertTrue(Output, Pos('fake-sdk', Output) > 0);
   AssertEquals('no JSON', 0, Pos('{', Output));

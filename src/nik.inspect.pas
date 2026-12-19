@@ -881,8 +881,8 @@ begin
   if EffProfile = '' then
     EffProfile := DefaultProfileName;
 
-  Env.TargetOs := GetHostOs;
-  Env.TargetCpuArch := GetHostCpu;
+  Env.TargetOs := GetHostPlatform.OsName;
+  Env.TargetCpuArch := GetHostPlatform.CpuArchName;
 
   if ResolvedManifest <> '' then
   begin

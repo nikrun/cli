@@ -87,8 +87,8 @@ var
   MirrorDir, StagingSrc, ZipPath, IndexPath, HostOsStr, HostCpuStr, HostTrip, OldCompId, NewCompId: string;
   Updates: TCompilerUpdateItemArray;
 begin
-  HostOsStr := GetHostOs;
-  HostCpuStr := GetHostCpu;
+  HostOsStr := GetHostPlatform.OsName;
+  HostCpuStr := GetHostPlatform.CpuArchName;
   HostTrip := HostCpuStr + '-' + HostOsStr;
   OldCompId := 'nikrun-fpc-sdk-3.3.1-old-' + HostTrip;
   NewCompId := 'nikrun-fpc-sdk-3.3.1-new-' + HostTrip;
@@ -152,8 +152,8 @@ var
   end;
 
 begin
-  HostOsStr := GetHostOs;
-  HostCpuStr := GetHostCpu;
+  HostOsStr := GetHostPlatform.OsName;
+  HostCpuStr := GetHostPlatform.CpuArchName;
   HostTrip := HostCpuStr + '-' + HostOsStr;
   CompId331 := 'nikrun-fpc-sdk-3.3.1-cur-' + HostTrip;
   Docs331Id := 'nikrun-fpc-docs-3.3.1-doc331';

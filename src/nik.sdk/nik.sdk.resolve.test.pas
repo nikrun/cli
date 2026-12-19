@@ -114,8 +114,8 @@ var
   HostOsStr, HostCpuStr, HostTrip, TargetId: string;
   Uninst: TCompilerUninstallResult;
 begin
-  HostOsStr := GetHostOs;
-  HostCpuStr := GetHostCpu;
+  HostOsStr := GetHostPlatform.OsName;
+  HostCpuStr := GetHostPlatform.CpuArchName;
   HostTrip := HostCpuStr + '-' + HostOsStr;
   TargetId := 'nikrun-fpc-sdk-3.3.1-' + HostTrip;
 

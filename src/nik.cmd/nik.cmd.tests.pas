@@ -1182,7 +1182,7 @@ begin
     Prepared.CacheLock := nil;
     raise ENikError.CreateFmt(
       'Cannot run ''nik test'' for target ''%s'' on host ''%s'' (cross-compiled test execution requires a compatible host).',
-      [Prepared.Target.Triplet, GetHostTriplet]);
+      [Prepared.Target.Triplet, GetHostPlatform.Triplet]);
   end;
   State.CacheLock := Prepared.CacheLock;
   Runner := FBuiltRunner;

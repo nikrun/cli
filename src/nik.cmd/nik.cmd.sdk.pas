@@ -1557,7 +1557,8 @@ begin
         (Index.FindTargetUnits(Trim(Spec), PlatformX86_64Win64, HostEntry.GitCommit, False) >= 0);
       if HasCrossArmWin then
       begin
-        InstallRemoteCompilerAndDocs(Index, Spec, GetHostOs, GetHostCpu, True, HostCompilerOpts, HostCompilerOpts);
+        InstallRemoteCompilerAndDocs(Index, Spec, HostPlat.OsName, HostPlat.CpuArchName, True,
+          HostCompilerOpts, HostCompilerOpts);
         AddTargetUnits(InstallTargetUnitsFromIndex(Index, Spec, Target, InstalledComp.Manifest.GitCommit, Opts));
       end
       else
@@ -1565,7 +1566,8 @@ begin
     end
     else
     begin
-      InstallRemoteCompilerAndDocs(Index, Spec, GetHostOs, GetHostCpu, True, HostCompilerOpts, HostCompilerOpts);
+      InstallRemoteCompilerAndDocs(Index, Spec, HostPlat.OsName, HostPlat.CpuArchName, True, HostCompilerOpts,
+          HostCompilerOpts);
       AddTargetUnits(InstallTargetUnitsFromIndex(Index, Spec, Target, InstalledComp.Manifest.GitCommit, Opts));
       if CrossMode = cbmCrossLinuxBinutils then
       begin

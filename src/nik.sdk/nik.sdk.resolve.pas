@@ -101,12 +101,12 @@ begin
   if Trim(TargetOs) <> '' then
     EffOs := LowerCase(Trim(TargetOs))
   else
-    EffOs := GetHostOs;
+    EffOs := GetHostPlatform.OsName;
 
   if Trim(TargetCpuArch) <> '' then
     EffCpu := LowerCase(Trim(TargetCpuArch))
   else
-    EffCpu := GetHostCpu;
+    EffCpu := GetHostPlatform.CpuArchName;
 
   Result := EffCpu + '-' + EffOs;
 end;
@@ -359,12 +359,12 @@ begin
   if TargetOs <> '' then
     EffOs := LowerCase(Trim(TargetOs))
   else
-    EffOs := GetHostOs;
+    EffOs := GetHostPlatform.OsName;
 
   if TargetCpuArch <> '' then
     EffCpu := LowerCase(Trim(TargetCpuArch))
   else
-    EffCpu := GetHostCpu;
+    EffCpu := GetHostPlatform.CpuArchName;
 
   // 1. The newest build of the FPC version for the host, the one `nik sdk list` reports as update
   Newest := Index.FindNewestCompiler(TrimmedVer, TPlatform.FromParts(EffCpu, EffOs));

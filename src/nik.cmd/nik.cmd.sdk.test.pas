@@ -336,7 +336,7 @@ begin
     AssertEquals('stable', Sdk.Strings['channel']);
     AssertEquals('3.2.2', Sdk.Objects['fpc'].Strings['version']);
     AssertTrue('git object', Sdk.Find('git') is TJSONObject);
-    AssertEquals(GetHostTriplet, Sdk.Objects['host'].Strings['triplet']);
+    AssertEquals(GetHostPlatform.Triplet, Sdk.Objects['host'].Strings['triplet']);
     AssertTrue('crossCpus array', Sdk.Find('crossCpus') is TJSONArray);
     AssertTrue('targets array', Sdk.Find('targets') is TJSONArray);
     AssertTrue('no separate targetUnits list', Obj.Find('targetUnits') = nil);
@@ -444,7 +444,8 @@ begin
     AssertEquals('fake-sdk', Obj.Arrays['removed'].Objects[0].Strings['id']);
     AssertEquals('stable', Obj.Arrays['removed'].Objects[0].Strings['channel']);
     AssertEquals('3.2.2', Obj.Arrays['removed'].Objects[0].Objects['fpc'].Strings['version']);
-    AssertEquals(GetHostTriplet, Obj.Arrays['removed'].Objects[0].Objects['host'].Strings['triplet']);
+    AssertEquals(GetHostPlatform.Triplet,
+      Obj.Arrays['removed'].Objects[0].Objects['host'].Strings['triplet']);
     AssertTrue('git object', Obj.Arrays['removed'].Objects[0].Find('git') is TJSONObject);
     AssertEquals(0, Obj.Arrays['remaining'].Count);
   finally
