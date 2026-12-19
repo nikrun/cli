@@ -10,6 +10,7 @@ type
   published
     procedure TestPropertyTypes;
     procedure TestPropertyReadOnly;
+    procedure TestTypeShapes;
   end;
 
 implementation
@@ -52,6 +53,59 @@ begin
   end;
   AssertEquals('Plain=Integer Items=string AutoSize= Visible= Tag= ', Found);
   AssertEquals('no tool', '', ToolPropertyType(nil, nil));
+end;
+
+procedure TCodeToolsHelperTests.TestTypeShapes;
+const
+  Expected =
+    'TPlain=other TCls=class TObj=class TIntf=interface TRec=struct THelp=struct TEnum=enum ' +
+    'TList=class TAlias=other ';
+  ShapeNames: array[TPascalTypeShape] of string = ('other', 'class', 'interface', 'struct', 'enum');
+var
+  Buf: TCodeBuffer;
+  Tool: TCodeTool;
+  Node, Body: TCodeTreeNode;
+  Found: string;
+  Shape: TPascalTypeShape;
+begin
+  Buf := CodeToolBoss.CreateFile('typeshapes.pas');
+  Buf.Source :=
+    'unit typeshapes;' + LineEnding +
+    '{$mode objfpc}{$H+}{$modeswitch advancedrecords}' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TPlain = Integer;' + LineEnding +
+    '  TCls = class end;' + LineEnding +
+    '  TObj = object end;' + LineEnding +
+    '  TIntf = interface end;' + LineEnding +
+    '  TRec = record X: Integer; end;' + LineEnding +
+    '  THelp = record helper for TRec end;' + LineEnding +
+    '  TEnum = (eOne, eTwo);' + LineEnding +
+    '  generic TList<T> = class end;' + LineEnding +
+    '  TAlias = TCls;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding;
+  AssertTrue('parsed', CodeToolBoss.Explore(Buf, Tool, False, False));
+  Found := '';
+  Node := Tool.Tree.Root;
+  while Node <> nil do
+  begin
+    if Node.Desc in [ctnTypeDefinition, ctnGenericType] then
+    begin
+      Body := TypeDefinitionBody(Node);
+      if Body = nil then
+        Shape := ptsOther
+      else
+        Shape := TypeShapeOfNode(Body.Desc);
+      Found := Found + Tool.ExtractDefinitionName(Node) + '=' + ShapeNames[Shape] + ' ';
+    end;
+    Node := Node.Next;
+  end;
+  AssertEquals('the generic name is skipped', Expected, Found);
+  AssertTrue('no definition', TypeDefinitionBody(nil) = nil);
+  AssertTrue('an Objective-C category is a class', TypeShapeOfNode(ctnObjCCategory) = ptsClass);
+  AssertTrue('so is a type helper', TypeShapeOfNode(ctnTypeHelper) = ptsClass);
+  AssertTrue('a protocol is an interface', TypeShapeOfNode(ctnObjCProtocol) = ptsInterface);
 end;
 
 procedure TCodeToolsHelperTests.TestPropertyReadOnly;

@@ -23,6 +23,7 @@ type
     procedure TestReloadWithoutSdkDropsOldCompilerTemplates;
     procedure TestLongDocumentUrisStayApart;
     procedure TestAPropertyWithoutTypeIsIndexed;
+    procedure TestObjCCategoryIsAClassWithMembers;
     procedure TestSilencesCodeToolsConsoleVerbosity;
   end;
 
@@ -291,6 +292,56 @@ begin
     AssertEquals('the options without a compiler', 1, CountRootTemplates(OptionsWithoutCompilerTemplate));
     Index.ConfigureWorkspace(Ctx, False, FProj);
     AssertEquals('replaced, not added again', 1, CountRootTemplates(OptionsWithoutCompilerTemplate));
+  finally
+    Index.Free;
+  end;
+end;
+
+procedure TLspIndexTests.TestObjCCategoryIsAClassWithMembers;
+const
+  Cocoa =
+    'unit cocoa_cat;' + LineEnding +
+    '{$mode objfpc}{$H+}{$modeswitch objectivec1}' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  NSObject = objcclass external' + LineEnding +
+    '    procedure Base; message ''base'';' + LineEnding +
+    '  end;' + LineEnding +
+    '  TExtras = objccategory(NSObject)' + LineEnding +
+    '    procedure Extra; message ''extra'';' + LineEnding +
+    '  end;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding;
+var
+  Ctx: TNikWorkspaceContext;
+  Warning, Path, Uri: string;
+  Index: TNikSymbolIndex;
+  Indexed: TPasIndexedFile;
+  I: Integer;
+  Iface: TPasInterfaceUnit;
+  Kinds: string;
+  Member: TPasInterfaceSymbol;
+begin
+  Path := JoinPath(JoinPath(FProj, 'src'), 'cocoa_cat.pas');
+  Uri := FilePathToUri(Path);
+  WriteFileTextUtf8(Path, Cocoa);
+  AssertTrue('workspace resolves', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
+  Index := TNikSymbolIndex.Create;
+  try
+    Index.ConfigureWorkspace(Ctx, True, FProj);
+    Indexed := Index.SyncOpenDocument(Uri, Path, Cocoa);
+    AssertEquals('the category and its method', 'NSObject Base TExtras Extra ', SymbolNames(Indexed));
+    Kinds := '';
+    for I := 0 to High(Indexed.Symbols) do
+      if Indexed.Symbols[I].Kind = lskClass then
+        Kinds := Kinds + Indexed.Symbols[I].Name + ' ';
+    AssertEquals('both are classes', 'NSObject TExtras ', Kinds);
+
+    Iface := Index.ResolveInterfaceUnit(Path, 'cocoa_cat');
+    AssertNotNull('the interface of the unit', Iface);
+    AssertNotNull('the category is a type with members', Iface.FindType('textras'));
+    AssertEquals('of kind class', Ord(piskClass), Ord(Iface.FindType('textras').Kind));
+    AssertTrue('its method', Iface.FindType('textras').FindMember('extra', Member));
   finally
     Index.Free;
   end;

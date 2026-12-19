@@ -7,6 +7,21 @@ interface
 uses
   CodeTree, PascalReaderTool;
 
+type
+  { What a type definition declares, as the language server shows it. Classes, interfaces and records
+    (with their helpers) are the types with members. }
+  TPascalTypeShape = (ptsOther, ptsClass, ptsInterface, ptsStruct, ptsEnum);
+
+const
+  TypeShapesWithMembers = [ptsClass, ptsInterface, ptsStruct];
+
+{ The shape of the type node Desc (the body of a type definition); ptsOther for aliases, pointers, sets,
+  arrays, procedure types and everything that is no type. }
+function TypeShapeOfNode(Desc: TCodeTreeNodeDesc): TPascalTypeShape;
+{ The node of the type that the type definition TypeDefNode declares: its first child behind the generic
+  name, the generic parameters and attributes; nil when there is none. }
+function TypeDefinitionBody(TypeDefNode: TCodeTreeNode): TCodeTreeNode;
+
 { The declared type of a property, '' when it has none. A property that only changes its specifiers in a
   descendant ('property AutoSize default True;') has no type, and ExtractPropType of the code tools raises
   for it. }
@@ -26,6 +41,32 @@ implementation
 
 uses
   CodeAtom;
+
+function TypeShapeOfNode(Desc: TCodeTreeNodeDesc): TPascalTypeShape;
+begin
+  case Desc of
+    ctnClass, ctnObject, ctnObjCClass, ctnObjCCategory, ctnCPPClass, ctnClassHelper, ctnTypeHelper:
+      Result := ptsClass;
+    ctnClassInterface, ctnDispinterface, ctnObjCProtocol:
+      Result := ptsInterface;
+    ctnRecordType, ctnRecordHelper:
+      Result := ptsStruct;
+    ctnEnumerationType:
+      Result := ptsEnum;
+  else
+    Result := ptsOther;
+  end;
+end;
+
+function TypeDefinitionBody(TypeDefNode: TCodeTreeNode): TCodeTreeNode;
+begin
+  Result := nil;
+  if TypeDefNode = nil then
+    Exit;
+  Result := TypeDefNode.FirstChild;
+  while (Result <> nil) and (Result.Desc in [ctnGenericName, ctnGenericParams, ctnAttribute]) do
+    Result := Result.NextBrother;
+end;
 
 function ToolPropertyType(Tool: TPascalReaderTool; PropNode: TCodeTreeNode): string;
 begin

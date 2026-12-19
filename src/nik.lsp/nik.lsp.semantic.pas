@@ -772,6 +772,12 @@ var
   begin
     if Node = nil then
       Exit;
+    if TypeShapeOfNode(Node.Desc) in TypeShapesWithMembers then
+    begin
+      EmitStructClosingEnd(Node);
+      WalkTypeKeywords(Node.FirstChild);
+      Exit;
+    end;
     case Node.Desc of
       ctnOpenArrayType, ctnSetType, ctnFileType, ctnClassOfType, ctnTypeOf:
         begin
@@ -798,13 +804,6 @@ var
       ctnRecordCase:
         begin
           EmitRecordCaseKeywords(Node);
-          WalkTypeKeywords(Node.FirstChild);
-        end;
-      ctnClass, ctnObject, ctnObjCClass, ctnObjCCategory, ctnCPPClass,
-      ctnClassHelper, ctnRecordHelper, ctnTypeHelper,
-      ctnRecordType, ctnClassInterface, ctnDispinterface, ctnObjCProtocol:
-        begin
-          EmitStructClosingEnd(Node);
           WalkTypeKeywords(Node.FirstChild);
         end;
       ctnPointerType, ctnProcedureHead, ctnParameterList, ctnVarDefinition,
@@ -867,21 +866,16 @@ var
 
     TokType := SEM_TOK_TYPE;
     if SubNode <> nil then
-    begin
-      case SubNode.Desc of
-        ctnRecordType, ctnRecordHelper:
+      case TypeShapeOfNode(SubNode.Desc) of
+        ptsStruct:
           TokType := SEM_TOK_STRUCT;
-        ctnClassInterface, ctnDispinterface, ctnObjCProtocol:
+        ptsInterface:
           TokType := SEM_TOK_INTERFACE;
-        ctnClass, ctnObject, ctnObjCClass, ctnObjCCategory, ctnCPPClass,
-        ctnClassHelper, ctnTypeHelper:
+        ptsClass:
           TokType := SEM_TOK_CLASS;
-        ctnEnumerationType:
+        ptsEnum:
           TokType := SEM_TOK_ENUM;
-      else
-        TokType := SEM_TOK_TYPE;
       end;
-    end;
 
     DepMod := 0;
     if ToolNodeHasDeprecatedHint(Tool, TypeDefNode) then
@@ -909,10 +903,8 @@ var
     if SubNode = nil then
       Exit;
 
-    case SubNode.Desc of
-      ctnClass, ctnObject, ctnObjCClass, ctnObjCCategory, ctnCPPClass,
-      ctnClassHelper, ctnRecordHelper, ctnTypeHelper,
-      ctnRecordType, ctnClassInterface, ctnDispinterface, ctnObjCProtocol:
+    case TypeShapeOfNode(SubNode.Desc) of
+      ptsClass, ptsInterface, ptsStruct:
         begin
           NewTypeInfo := FindOrCreateTypeInfo(TypeNameLower, TokType);
           if (SubNode.SubDesc and ctnsForwardDeclaration) <> 0 then
@@ -923,7 +915,7 @@ var
           WalkNodeList(SubNode.FirstChild, NewTypeInfo, nil, False);
         end;
 
-      ctnEnumerationType:
+      ptsEnum:
         begin
           NewTypeInfo := FindOrCreateTypeInfo(TypeNameLower, SEM_TOK_ENUM);
           MemberChild := SubNode.FirstChild;

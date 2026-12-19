@@ -404,27 +404,19 @@ var
     if TypeNameLower = '' then
       Exit;
 
-    SubNode := TypeDefNode.FirstChild;
-    while (SubNode <> nil) and
-          (SubNode.Desc in [ctnGenericName, ctnGenericParams, ctnAttribute]) do
-      SubNode := SubNode.NextBrother;
-
+    SubNode := TypeDefinitionBody(TypeDefNode);
     SymKind := piskType;
     if SubNode <> nil then
-    begin
-      case SubNode.Desc of
-        ctnRecordType, ctnRecordHelper:
+      case TypeShapeOfNode(SubNode.Desc) of
+        ptsStruct:
           SymKind := piskStruct;
-        ctnClassInterface, ctnDispinterface, ctnObjCProtocol:
+        ptsInterface:
           SymKind := piskInterface;
-        ctnClass, ctnObject, ctnObjCClass, ctnCPPClass, ctnClassHelper, ctnTypeHelper:
+        ptsClass:
           SymKind := piskClass;
-        ctnEnumerationType:
+        ptsEnum:
           SymKind := piskEnum;
-      else
-        SymKind := piskType;
       end;
-    end;
 
     Sym := Default(TPasInterfaceSymbol);
     Sym.NameLower := TypeNameLower;
@@ -440,10 +432,8 @@ var
     if SubNode = nil then
       Exit;
 
-    case SubNode.Desc of
-      ctnClass, ctnObject, ctnObjCClass, ctnCPPClass,
-      ctnClassHelper, ctnRecordHelper, ctnTypeHelper,
-      ctnRecordType, ctnClassInterface, ctnDispinterface, ctnObjCProtocol:
+    case TypeShapeOfNode(SubNode.Desc) of
+      ptsClass, ptsInterface, ptsStruct:
         begin
           TypeObj := UnitInfo.FindOrCreateType(TypeNameLower, SymKind);
           if (SubNode.SubDesc and ctnsForwardDeclaration) <> 0 then
@@ -453,7 +443,7 @@ var
           WalkNodes(SubNode.FirstChild, TypeObj, False);
         end;
 
-      ctnEnumerationType:
+      ptsEnum:
         begin
           TypeObj := UnitInfo.FindOrCreateType(TypeNameLower, piskEnum);
           MemberChild := SubNode.FirstChild;
@@ -1374,11 +1364,7 @@ var
       NamePos := ATypeDefNode.StartPos;
     SelRange := NodeNameSelRange(ATypeDefNode, NamePos);
 
-    SubNode := ATypeDefNode.FirstChild;
-    while (SubNode <> nil) and
-          ((SubNode.Desc = ctnGenericName) or (SubNode.Desc = ctnGenericParams) or
-           (SubNode.Desc = ctnAttribute)) do
-      SubNode := SubNode.NextBrother;
+    SubNode := TypeDefinitionBody(ATypeDefNode);
 
     if SubNode = nil then
     begin
@@ -1386,10 +1372,8 @@ var
       Exit;
     end;
 
-    case SubNode.Desc of
-      ctnClass, ctnObject, ctnObjCClass, ctnCPPClass,
-      ctnClassHelper, ctnRecordHelper, ctnTypeHelper,
-      ctnRecordType, ctnClassInterface, ctnDispinterface, ctnObjCProtocol:
+    case TypeShapeOfNode(SubNode.Desc) of
+      ptsClass, ptsInterface, ptsStruct:
         begin
           if (SubNode.SubDesc and ctnsForwardDeclaration) <> 0 then
           begin
@@ -1397,13 +1381,13 @@ var
             Exit;
           end;
 
-          case SubNode.Desc of
-            ctnRecordType:
+          case TypeShapeOfNode(SubNode.Desc) of
+            ptsStruct:
               begin
                 SymKind := lskStruct;
                 DetailStr := 'record';
               end;
-            ctnClassInterface, ctnDispinterface, ctnObjCProtocol:
+            ptsInterface:
               begin
                 SymKind := lskInterface;
                 DetailStr := 'interface';
@@ -1421,7 +1405,7 @@ var
             WalkNodeList(SubNode.FirstChild, StructIdx, TypeName, True);
         end;
 
-      ctnEnumerationType:
+      ptsEnum:
         begin
           StructIdx := PushDocAndWsSymbol(TypeName, AContainerName, 'enum', lskEnum,
             AParentIdx, SelRange, FullRange);
@@ -1644,6 +1628,18 @@ begin
   end;
 
   Desc := AItem.GetDesc;
+  case TypeShapeOfNode(Desc) of
+    ptsClass:
+      ACompKind := lcikClass;
+    ptsInterface:
+      ACompKind := lcikInterface;
+    ptsStruct:
+      ACompKind := lcikStruct;
+    ptsEnum:
+      ACompKind := lcikEnum;
+  end;
+  if TypeShapeOfNode(Desc) <> ptsOther then
+    Exit;
   case Desc of
     ctnProcedure, ctnProcedureHead:
       begin
@@ -1668,14 +1664,6 @@ begin
       ACompKind := lcikConstant;
     ctnEnumIdentifier:
       ACompKind := lcikEnumMember;
-    ctnEnumerationType:
-      ACompKind := lcikEnum;
-    ctnRecordType:
-      ACompKind := lcikStruct;
-    ctnClassInterface, ctnDispinterface, ctnObjCProtocol:
-      ACompKind := lcikInterface;
-    ctnClass, ctnObject, ctnObjCClass, ctnCPPClass,
-    ctnClassHelper, ctnRecordHelper, ctnTypeHelper,
     ctnTypeDefinition, ctnGenericType:
       ACompKind := lcikClass;
     ctnUnit, ctnProgram, ctnLibrary, ctnPackage,
@@ -4273,10 +4261,7 @@ begin
   begin
     if ScanNode.Desc = ctnParameterList then
       HasParamList := True
-    else if ScanNode.Desc in [ctnClass, ctnObject, ctnObjCClass, ctnCPPClass,
-                              ctnClassInterface, ctnDispinterface, ctnObjCProtocol,
-                              ctnRecordType, ctnClassHelper, ctnRecordHelper,
-                              ctnTypeHelper, ctnEnumerationType] then
+    else if TypeShapeOfNode(ScanNode.Desc) <> ptsOther then
     begin
       InsideType := True;
       if (EnclosingStructNode = nil) and
