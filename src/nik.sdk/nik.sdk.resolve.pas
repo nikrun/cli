@@ -14,8 +14,6 @@ type
     Remaining: TInstalledCompilerArray;
   end;
 
-function BuildTargetTripletFilter(const TargetOs, TargetCpuArch: string): string;
-
 { Typed Compiler listing and installation helpers backed by TSdkComponentStore. }
 function ListInstalledCompilers: TInstalledCompilerArray;
 function InstallCompilerFromZip(const ZipPath, ExpectedSha256: string;
@@ -32,10 +30,10 @@ function TryResolveInstalledCompilerForTarget(const Version, TargetSpec: string;
 function RequireInstalledCompiler(const Version: string): TInstalledCompiler;
 function RequireInstalledCompilerForTarget(const Version, TargetSpec: string): TInstalledCompiler;
 
-function ResolveRemoteCompilerSpec(const Index: TSdkIndex;
-  const Version, TargetOs, TargetCpuArch: string;
-  ExplicitArch: Boolean;
-  out UsedWinArmFallback: Boolean): TRemoteCompilerEntry;
+{ The newest Compiler of the index for Version that runs on Host (TPlatform.Unknown: this machine). Unless
+  ExplicitHost, a host without a build of its own takes its emulated fallback (x86_64 on Windows ARM64). }
+function ResolveRemoteCompilerSpec(const Index: TSdkIndex; const Version: string; Host: TPlatform;
+  ExplicitHost: Boolean; out UsedWinArmFallback: Boolean): TRemoteCompilerEntry;
 
 function IsExactRemoteCompilerMatch(const Manifest: TCompilerManifest;
   const Remote: TRemoteCompilerEntry): Boolean;
@@ -48,16 +46,16 @@ function MatchRemoteCompilerInstallState(const Installed: TInstalledCompilerArra
 function TryFindInstalledCompilerBuild(const Installed: TInstalledCompilerArray;
   const FpcVersion: string; Target: TPlatform; const GitCommit: string; out Found: TInstalledCompiler): Boolean;
 
-function SelectBuildCompilerEntry(const Index: TSdkIndex; const Version, TargetOs, TargetCpuArch: string;
-  ExplicitArch: Boolean; const Pins: TSdkPinArray; out UsedWinArmFallback: Boolean): TRemoteCompilerEntry;
+function SelectBuildCompilerEntry(const Index: TSdkIndex; const Version: string; Host: TPlatform;
+  ExplicitHost: Boolean; const Pins: TSdkPinArray; out UsedWinArmFallback: Boolean): TRemoteCompilerEntry;
 
-function InstallCompiler(const Spec, TargetOs, TargetCpuArch, IndexUrl: string;
-  ExplicitArch: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
+function InstallCompiler(const Spec: string; Host: TPlatform; const IndexUrl: string;
+  ExplicitHost: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
 
-function InstallCompilerFromIndex(const Index: TSdkIndex; const Version, TargetOs, TargetCpuArch: string;
-  ExplicitArch: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
+function InstallCompilerFromIndex(const Index: TSdkIndex; const Version: string; Host: TPlatform;
+  ExplicitHost: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
 
-function InstallCompilerForBuild(const Version, TargetOs, TargetCpuArch: string; ExplicitArch: Boolean;
+function InstallCompilerForBuild(const Version: string; Host: TPlatform; ExplicitHost: Boolean;
   const Pins: TSdkPinArray; Quiet: Boolean): TInstalledCompiler;
 
 function SdkPinOfInstalled(const Compiler: TInstalledCompiler): TSdkPin;
@@ -89,26 +87,6 @@ procedure TCompilerEntryVerifier.Verify(Component: TSdkComponent);
 begin
   if FExpected.Id <> '' then
     (Component as TSdkCompiler).Manifest.CheckMatchesEntry(FExpected);
-end;
-
-function BuildTargetTripletFilter(const TargetOs, TargetCpuArch: string): string;
-var
-  EffOs, EffCpu: string;
-begin
-  if (Trim(TargetOs) = '') and (Trim(TargetCpuArch) = '') then
-    Exit('');
-
-  if Trim(TargetOs) <> '' then
-    EffOs := LowerCase(Trim(TargetOs))
-  else
-    EffOs := GetHostPlatform.OsName;
-
-  if Trim(TargetCpuArch) <> '' then
-    EffCpu := LowerCase(Trim(TargetCpuArch))
-  else
-    EffCpu := GetHostPlatform.CpuArchName;
-
-  Result := EffCpu + '-' + EffOs;
 end;
 
 { Typed store listing and single-component installers }
@@ -337,12 +315,10 @@ begin
   Result := RequireInstalledCompilerForTarget(Version, '');
 end;
 
-function ResolveRemoteCompilerSpec(const Index: TSdkIndex;
-  const Version, TargetOs, TargetCpuArch: string;
-  ExplicitArch: Boolean;
-  out UsedWinArmFallback: Boolean): TRemoteCompilerEntry;
+function ResolveRemoteCompilerSpec(const Index: TSdkIndex; const Version: string; Host: TPlatform;
+  ExplicitHost: Boolean; out UsedWinArmFallback: Boolean): TRemoteCompilerEntry;
 var
-  EffOs, EffCpu, TrimmedVer: string;
+  TrimmedVer: string;
   Newest: Integer;
   Fallback: TPlatform;
 begin
@@ -356,24 +332,17 @@ begin
       'Invalid Free Pascal version ''%s'' (expected exact version such as ''3.2.2'' or ''3.3.1'', or path to a local component).',
       [TrimmedVer]);
 
-  if TargetOs <> '' then
-    EffOs := LowerCase(Trim(TargetOs))
-  else
-    EffOs := GetHostPlatform.OsName;
-
-  if TargetCpuArch <> '' then
-    EffCpu := LowerCase(Trim(TargetCpuArch))
-  else
-    EffCpu := GetHostPlatform.CpuArchName;
+  if not Host.IsKnown then
+    Host := GetHostPlatform;
 
   // 1. The newest build of the FPC version for the host, the one `nik sdk list` reports as update
-  Newest := Index.FindNewestCompiler(TrimmedVer, TPlatform.FromParts(EffCpu, EffOs));
+  Newest := Index.FindNewestCompiler(TrimmedVer, Host);
   if Newest >= 0 then
     Exit(Index.Compilers[Newest]);
 
   // 2. The fallback host (x86_64 on Windows ARM64) when there is no native build (e.g. FPC 3.2.x)
-  Fallback := TPlatform.FromParts(EffCpu, EffOs).SdkFallbackHost;
-  if (not ExplicitArch) and Fallback.IsKnown then
+  Fallback := Host.SdkFallbackHost;
+  if (not ExplicitHost) and Fallback.IsKnown then
   begin
     Newest := Index.FindNewestCompiler(TrimmedVer, Fallback);
     if Newest >= 0 then
@@ -384,8 +353,9 @@ begin
   end;
 
   raise ENikError.CreateFmt(
-    'No prebuilt Compiler ''%s'' found for target %s-%s. Run ''nik sdk list --remote'' to inspect available versions.',
-    [TrimmedVer, EffCpu, EffOs]);
+    'No prebuilt Compiler ''%s'' found for target %s. ' +
+    'Run ''nik sdk list --remote'' to inspect available versions.',
+    [TrimmedVer, Host.Triplet]);
 end;
 
 function IsExactRemoteCompilerMatch(const Manifest: TCompilerManifest;
@@ -450,13 +420,13 @@ begin
   Result := False;
 end;
 
-function SelectBuildCompilerEntry(const Index: TSdkIndex; const Version, TargetOs, TargetCpuArch: string;
-  ExplicitArch: Boolean; const Pins: TSdkPinArray; out UsedWinArmFallback: Boolean): TRemoteCompilerEntry;
+function SelectBuildCompilerEntry(const Index: TSdkIndex; const Version: string; Host: TPlatform;
+  ExplicitHost: Boolean; const Pins: TSdkPinArray; out UsedWinArmFallback: Boolean): TRemoteCompilerEntry;
 var
   Pin: TSdkPin;
   Newest: TRemoteCompilerEntry;
 begin
-  Newest := ResolveRemoteCompilerSpec(Index, Version, TargetOs, TargetCpuArch, ExplicitArch, UsedWinArmFallback);
+  Newest := ResolveRemoteCompilerSpec(Index, Version, Host, ExplicitHost, UsedWinArmFallback);
   Result := Newest;
   if not FindSdkPin(Pins, Newest.FpcVersion, TPlatform.Parse(Newest.HostTriplet), Pin) then
     Exit;
@@ -472,8 +442,8 @@ begin
        ShortCommitOrUnknown(Newest.GitCommit), Pin.FpcVersion]);
 end;
 
-function InstallCompilerFromIndex(const Index: TSdkIndex; const Version, TargetOs, TargetCpuArch: string;
-  ExplicitArch: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
+function InstallCompilerFromIndex(const Index: TSdkIndex; const Version: string; Host: TPlatform;
+  ExplicitHost: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
 var
   Entry: TRemoteCompilerEntry;
   UsedFallback: Boolean;
@@ -483,7 +453,7 @@ begin
       'Invalid Free Pascal version ''%s'' (expected exact version such as ''3.2.2'' or ''3.3.1'', or path to a local component).',
       [Trim(Version)]);
 
-  Entry := ResolveRemoteCompilerSpec(Index, Version, TargetOs, TargetCpuArch, ExplicitArch, UsedFallback);
+  Entry := ResolveRemoteCompilerSpec(Index, Version, Host, ExplicitHost, UsedFallback);
 
   if UsedFallback and (not Options.Quiet) then
     LogInfo('Note: Using x86_64-win64 Compiler on Windows ARM64 (runs seamlessly under emulation).');
@@ -491,8 +461,8 @@ begin
   Result := InstallRemoteCompilerEntry(Entry, Options);
 end;
 
-function InstallCompiler(const Spec, TargetOs, TargetCpuArch, IndexUrl: string;
-  ExplicitArch: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
+function InstallCompiler(const Spec: string; Host: TPlatform; const IndexUrl: string;
+  ExplicitHost: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
 var
   LocalPath: string;
   Index: TSdkIndex;
@@ -528,10 +498,10 @@ begin
   if not Options.Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := TSdkRemoteIndex.Fetch(IndexUrl);
-  Result := InstallCompilerFromIndex(Index, Spec, TargetOs, TargetCpuArch, ExplicitArch, Options);
+  Result := InstallCompilerFromIndex(Index, Spec, Host, ExplicitHost, Options);
 end;
 
-function InstallCompilerForBuild(const Version, TargetOs, TargetCpuArch: string; ExplicitArch: Boolean;
+function InstallCompilerForBuild(const Version: string; Host: TPlatform; ExplicitHost: Boolean;
   const Pins: TSdkPinArray; Quiet: Boolean): TInstalledCompiler;
 var
   Index: TSdkIndex;
@@ -543,7 +513,7 @@ begin
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := TSdkRemoteIndex.Fetch('');
-  Entry := SelectBuildCompilerEntry(Index, Version, TargetOs, TargetCpuArch, ExplicitArch, Pins, UsedFallback);
+  Entry := SelectBuildCompilerEntry(Index, Version, Host, ExplicitHost, Pins, UsedFallback);
   if UsedFallback and (not Quiet) then
     LogInfo('Note: Using x86_64-win64 Compiler on Windows ARM64 (runs seamlessly under emulation).');
   Opts := TSdkInstallOptions.Create(False, Quiet);

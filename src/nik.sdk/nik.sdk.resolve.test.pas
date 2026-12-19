@@ -7,7 +7,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry,
-  nik.sdk, nik.sdk.remote.index, nik.sdk.component.compiler, nik.sdk.resolve;
+  nik.types, nik.platform, nik.sdk, nik.sdk.remote.index, nik.sdk.component.compiler, nik.sdk.resolve;
 
 type
   TSdkResolveTests = class(TTestCase)
@@ -77,10 +77,19 @@ begin
   Index.Compilers[2].HostTriplet := 'x86_64-win64';
   Index.Compilers[2].GitCommit := '3220';
 
-  // Windows ARM64 falls back to x86_64-win64 when ExplicitArch = False and no native aarch64-win64 exists
-  Entry := ResolveRemoteCompilerSpec(Index, '3.3.1', 'win64', 'aarch64', False, UsedFallback);
+  // Windows ARM64 falls back to x86_64-win64 when the host is not explicit and has no build of its own
+  Entry := ResolveRemoteCompilerSpec(Index, '3.3.1', PlatformAarch64Win64, False, UsedFallback);
   AssertTrue('used Win64 ARM64->x64 fallback', UsedFallback);
   AssertEquals('nikrun-fpc-sdk-3.3.1-x86_64-win64', Entry.Id);
+
+  // An explicit host takes no fallback, and the error names it
+  try
+    ResolveRemoteCompilerSpec(Index, '3.3.1', PlatformAarch64Win64, True, UsedFallback);
+    Fail('an explicit host without a build of its own');
+  except
+    on E: ENikError do
+      AssertTrue('names the host: ' + E.Message, Pos('target aarch64-win64.', E.Message) > 0);
+  end;
 
   // Pinning selects the pinned commit rather than the newest snapshot
   SetLength(Pins, 1);
@@ -88,7 +97,7 @@ begin
   Pins[0].HostTriplet := 'x86_64-win64';
   Pins[0].GitCommit := '1111';
   Pins[0].SdkId := 'nikrun-fpc-sdk-3.3.1-x86_64-win64-old';
-  Entry := SelectBuildCompilerEntry(Index, '3.3.1', 'win64', 'x86_64', True, Pins, UsedFallback);
+  Entry := SelectBuildCompilerEntry(Index, '3.3.1', PlatformX86_64Win64, True, Pins, UsedFallback);
   AssertEquals('1111', Entry.GitCommit);
 
   // MatchRemoteCompilerInstallState detects available snapshot updates

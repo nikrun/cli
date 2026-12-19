@@ -1474,10 +1474,10 @@ var
     InstallRes.Docs[High(InstallRes.Docs)] := Item;
   end;
 
-  procedure InstallRemoteCompilerAndDocs(const RemoteIdx: TSdkIndex; const VerSpec, OsStr, ArchStr: string;
-    ExplicitArch: Boolean; const CompOpts, DocsOpts: TSdkInstallOptions);
+  procedure InstallRemoteCompilerAndDocs(const RemoteIdx: TSdkIndex; const VerSpec: string; Host: TPlatform;
+    ExplicitHost: Boolean; const CompOpts, DocsOpts: TSdkInstallOptions);
   begin
-    InstalledComp := InstallCompilerFromIndex(RemoteIdx, VerSpec, OsStr, ArchStr, ExplicitArch, CompOpts);
+    InstalledComp := InstallCompilerFromIndex(RemoteIdx, VerSpec, Host, ExplicitHost, CompOpts);
     AddCompiler(InstalledComp);
     if TryEnsureDocsForVersion(RemoteIdx, InstalledComp.Manifest.FpcVersion, DocsOpts, InstalledDocs) then
       AddDocs(InstalledDocs);
@@ -1503,7 +1503,7 @@ begin
     LocalKind := DetectLocalComponentKind(LocalPath);
     case LocalKind of
       sckCompiler:
-        AddCompiler(InstallCompiler(LocalPath, '', '', '', False, Opts));
+        AddCompiler(InstallCompiler(LocalPath, TPlatform.Unknown, '', False, Opts));
       sckTargetUnits:
         AddTargetUnits(InstallTargetUnits(LocalPath, TPlatform.Unknown, '', Opts));
       sckCrossTools:
@@ -1529,7 +1529,7 @@ begin
     if not Opts.Quiet then
       LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
     Index := TSdkRemoteIndex.Fetch(IndexUrl);
-    InstallRemoteCompilerAndDocs(Index, Spec, '', '', False, Opts, Opts);
+    InstallRemoteCompilerAndDocs(Index, Spec, TPlatform.Unknown, False, Opts, Opts);
   end
   else
   begin
@@ -1549,7 +1549,7 @@ begin
     Index := TSdkRemoteIndex.Fetch(IndexUrl);
 
     if Target = HostPlat then
-      InstallRemoteCompilerAndDocs(Index, Spec, '', '', False, Opts, Opts)
+      InstallRemoteCompilerAndDocs(Index, Spec, TPlatform.Unknown, False, Opts, Opts)
     else if (HostPlat = PlatformAarch64Win64) and (Target = PlatformX86_64Win64) then
     begin
       HasCrossArmWin := Index.TryFindHostCompiler(Trim(Spec), PlatformAarch64Win64, HostEntry) and
@@ -1557,17 +1557,15 @@ begin
         (Index.FindTargetUnits(Trim(Spec), PlatformX86_64Win64, HostEntry.GitCommit, False) >= 0);
       if HasCrossArmWin then
       begin
-        InstallRemoteCompilerAndDocs(Index, Spec, HostPlat.OsName, HostPlat.CpuArchName, True,
-          HostCompilerOpts, HostCompilerOpts);
+        InstallRemoteCompilerAndDocs(Index, Spec, HostPlat, True, HostCompilerOpts, HostCompilerOpts);
         AddTargetUnits(InstallTargetUnitsFromIndex(Index, Spec, Target, InstalledComp.Manifest.GitCommit, Opts));
       end
       else
-        InstallRemoteCompilerAndDocs(Index, Spec, OsName(osWin64), CpuArchName(caX86_64), True, Opts, Opts);
+        InstallRemoteCompilerAndDocs(Index, Spec, PlatformX86_64Win64, True, Opts, Opts);
     end
     else
     begin
-      InstallRemoteCompilerAndDocs(Index, Spec, HostPlat.OsName, HostPlat.CpuArchName, True, HostCompilerOpts,
-          HostCompilerOpts);
+      InstallRemoteCompilerAndDocs(Index, Spec, HostPlat, True, HostCompilerOpts, HostCompilerOpts);
       AddTargetUnits(InstallTargetUnitsFromIndex(Index, Spec, Target, InstalledComp.Manifest.GitCommit, Opts));
       if CrossMode = cbmCrossLinuxBinutils then
       begin

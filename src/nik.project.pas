@@ -421,7 +421,7 @@ function ResolveProjectSdk(const FpcSpec, TargetSpec: string;
 var
   TrimmedVer, EffTarget: string;
   InstallTarget: TPlatform;
-  ExplicitArch, HasPin: Boolean;
+  ExplicitHost, HasPin: Boolean;
   Installed: TInstalledCompilerArray;
   Candidates: TPlatformArray;
   Pin: TSdkPin;
@@ -470,7 +470,7 @@ begin
   if (EffTarget = '') or (EffTarget = TargetNative) then
   begin
     InstallTarget := TPlatform.Unknown;
-    ExplicitArch := False;
+    ExplicitHost := False;
     if not QuietInstall then
       LogInfo(Format('Required Free Pascal Compiler %s is not installed locally — installing into %s...',
         [TrimmedVer, GetNikrunCompilersDir]));
@@ -478,14 +478,13 @@ begin
   else
   begin
     InstallTarget := ResolvePlatformTriplet(EffTarget);
-    ExplicitArch := True;
+    ExplicitHost := True;
     if not QuietInstall then
       LogInfo(Format('Required Free Pascal Compiler %s (%s) is not installed locally — installing into %s...',
         [TrimmedVer, EffTarget, GetNikrunCompilersDir]));
   end;
 
-  Result := InstallCompilerForBuild(TrimmedVer, InstallTarget.OsName, InstallTarget.CpuArchName,
-    ExplicitArch, Pins, QuietInstall);
+  Result := InstallCompilerForBuild(TrimmedVer, InstallTarget, ExplicitHost, Pins, QuietInstall);
   AutoInstalled := True;
 end;
 
