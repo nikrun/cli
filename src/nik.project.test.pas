@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.sdk, nik.sdk.component,
-  nik.sdk.component.compiler, nik.fs, nik.manifest.types, nik.project;
+  nik.sdk.component.compiler, nik.fs, nik.manifest.types, nik.pkg.lock, nik.project;
 
 type
   TUnitCacheLockTests = class(TTestCase)
@@ -60,6 +60,7 @@ type
     procedure TestLockedRefusesAnotherBuild;
     procedure TestUnlockedUsesAnotherBuild;
     procedure TestLockedAcceptsALockWithoutPinForTheTarget;
+    procedure TestInstalledSdkIsFoundWithoutInstalling;
   end;
 
   TSdkFpcCfgTests = class(TTestCase)
@@ -686,6 +687,27 @@ begin
     on E: ENikError do
       Result := E.Message;
   end;
+end;
+
+procedure TSdkPinResolveTests.TestInstalledSdkIsFoundWithoutInstalling;
+var
+  Proj: string;
+  Sdk: TInstalledCompiler;
+begin
+  Proj := JoinPath(FRoot, 'proj');
+  EnsureDirExists(Proj);
+  AssertTrue('without nik.lock', TryFindInstalledProjectSdk(Proj, '3.3.1', '', Sdk));
+  AssertEquals('the newest build', 'sdk-new', Sdk.Manifest.Id);
+  AssertFalse('a version that is not installed', TryFindInstalledProjectSdk(Proj, '9.9.9', '', Sdk));
+  AssertEquals('', Sdk.InstallPath);
+
+  WriteFileTextUtf8(JoinPath(Proj, 'nik.lock'), FormatLockFileText(nil, HostPin('a')));
+  AssertTrue('with nik.lock', TryFindInstalledProjectSdk(Proj, '3.3.1', '', Sdk));
+  AssertEquals('the build nik.lock pins', 'sdk-old', Sdk.Manifest.Id);
+
+  WriteFileTextUtf8(JoinPath(Proj, 'nik.lock'), 'not: [a lock');
+  AssertTrue('a damaged nik.lock pins nothing', TryFindInstalledProjectSdk(Proj, '3.3.1', '', Sdk));
+  AssertEquals('sdk-new', Sdk.Manifest.Id);
 end;
 
 procedure TSdkPinResolveTests.TestWithoutPinTheNewestBuild;

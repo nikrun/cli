@@ -162,7 +162,7 @@ implementation
 uses
   Classes, Contnrs, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
   nik.types, nik.sdk, nik.sdk.component.compiler, nik.paths, nik.fs, nik.host, nik.cross, nik.manifest.types, nik.manifest.kind,
-  nik.manifest.io, nik.manifest.resolve, nik.pkg.types, nik.pkg.lock,
+  nik.manifest.io, nik.manifest.resolve, nik.pkg.types,
   nik.project, nik.sdk.resolve, nik.lsp.check, nik.lsp.index, nik.docs.store,
   nik.protocol.rpc.uri, nik.json;
 
@@ -1869,31 +1869,6 @@ begin
   end;
 end;
 
-function LoadPins(const ProjectDir: string): TSdkPinArray;
-begin
-  try
-    Result := LoadLockFile(ProjectDir).Toolchain;
-  except
-    on ENikError do
-      Result := nil;
-  end;
-end;
-
-function TryFindBuildSdk(const FpcVersion, TargetSpec: string; const Pins: TSdkPinArray;
-  out Sdk: TInstalledCompiler): Boolean;
-var
-  AutoInstalled: Boolean;
-begin
-  Sdk := Default(TInstalledCompiler);
-  try
-    Sdk := ResolveProjectSdk(FpcVersion, TargetSpec, False, True, True, False, Pins, AutoInstalled);
-    Result := True;
-  except
-    on ENikError do
-      Result := False;
-  end;
-end;
-
 function QueryManifestFacts(const ManifestOverride, ProfileName: string): TManifestFacts;
 var
   Parsed: TParsedManifest;
@@ -1910,7 +1885,7 @@ begin
 
   Result.FpcVersion := Trim(Resolved.FpcSpec);
   if (Result.FpcVersion <> '') and
-     TryFindBuildSdk(Result.FpcVersion, Resolved.TargetSpec, LoadPins(Parsed.ProjectDir), Sdk) then
+     TryFindInstalledProjectSdk(Parsed.ProjectDir, Result.FpcVersion, Resolved.TargetSpec, Sdk) then
   begin
     Result.SdkInstalled := True;
     Result.SdkId := Sdk.Manifest.Id;

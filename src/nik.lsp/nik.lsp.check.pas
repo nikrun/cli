@@ -188,13 +188,13 @@ function MergeLspDiagnostics(const Shown, Added: TLspDiagnosticArray): TLspDiagn
 implementation
 
 uses
-  StrUtils, nik.host, nik.paths, nik.sdk, nik.sdk.resolve, nik.sdk.resolve.cross,
+  StrUtils, nik.host, nik.paths, nik.sdk.resolve, nik.sdk.resolve.cross,
   nik.sdk.component.targetunits,
   nik.sdk.component.crosstools,
   nik.sdk.component.sysroot, nik.cross,
   nik.test.discovery, nik.test.runner, nik.compiler,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project, nik.gen,
-  nik.lsp.manifest, nik.pkg.lock, nik.pkg.resolve, nik.protocol.rpc.utf16, nik.fpc.catalog,
+  nik.lsp.manifest, nik.pkg.resolve, nik.protocol.rpc.utf16, nik.fpc.catalog,
   nik.lsp.directives;
 
 function SameFilePathNative(const A, B: string): Boolean;
@@ -706,35 +706,13 @@ end;
 function TryFindInstalledSdkOffline(const ProjectDir: string;
   const Resolved: TResolvedManifest; out Sdk: TInstalledCompiler): Boolean;
 var
-  Pins: TSdkPinArray;
   EffFpcSpec: string;
-  DummyAutoInstalled: Boolean;
 begin
   Sdk := Default(TInstalledCompiler);
-  Result := False;
-  try
-    Pins := LoadLockFile(ProjectDir).Toolchain;
-  except
-    on ENikError do
-      Pins := nil;
-  end;
-
   EffFpcSpec := Trim(Resolved.FpcSpec);
-  if EffFpcSpec = '' then
-    if not TryDetectInstalledHostVersion(EffFpcSpec) then
-      Exit(False);
-
-  try
-    Sdk := ResolveProjectSdk(
-      EffFpcSpec, Resolved.TargetSpec,
-      False, True, True, False,
-      Pins, DummyAutoInstalled
-    );
-    Result := Sdk.InstallPath <> '';
-  except
-    on ENikError do
-      Result := False;
-  end;
+  if (EffFpcSpec = '') and (not TryDetectInstalledHostVersion(EffFpcSpec)) then
+    Exit(False);
+  Result := TryFindInstalledProjectSdk(ProjectDir, EffFpcSpec, Resolved.TargetSpec, Sdk);
 end;
 
 function ResolveLspWorkspaceWithoutCompiler(const ManifestPath, ProfileName: string; ForTest: Boolean;

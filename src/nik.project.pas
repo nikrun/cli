@@ -105,6 +105,12 @@ function ResolveProjectSdk(const FpcSpec, TargetSpec: string;
   AutoInstall, Offline, QuietInstall, Locked: Boolean; const Pins: TSdkPinArray;
   out AutoInstalled: Boolean): TInstalledCompiler;
 
+{ The installed Compiler a build of the project in ProjectDir would take for FpcSpec and TargetSpec (the one
+  its nik.lock pins, else the newest), without installing or going online. False when none is installed; a
+  nik.lock that cannot be read pins nothing. }
+function TryFindInstalledProjectSdk(const ProjectDir, FpcSpec, TargetSpec: string;
+  out Sdk: TInstalledCompiler): Boolean;
+
 { Compiler invocation of 'nik build' / 'nik test' for a resolved manifest. A check-only spec (the language
   server) may lack an entry: each check names the file it compiles. }
 function BuildCompileSpecFromManifest(const Manifest: TResolvedManifest;
@@ -413,6 +419,31 @@ begin
   else
     Result := Result + ' Build without --offline so nik installs the pinned Compiler, or build without --locked ' +
       'to pin the installed Compiler in nik.lock.';
+end;
+
+function TryFindInstalledProjectSdk(const ProjectDir, FpcSpec, TargetSpec: string;
+  out Sdk: TInstalledCompiler): Boolean;
+var
+  Pins: TSdkPinArray;
+  AutoInstalled: Boolean;
+begin
+  Sdk := Default(TInstalledCompiler);
+  try
+    Pins := LoadLockFile(ProjectDir).Toolchain;
+  except
+    on ENikError do
+      Pins := nil;
+  end;
+  try
+    Sdk := ResolveProjectSdk(FpcSpec, TargetSpec, False, True, True, False, Pins, AutoInstalled);
+    Result := Sdk.InstallPath <> '';
+  except
+    on ENikError do
+    begin
+      Sdk := Default(TInstalledCompiler);
+      Result := False;
+    end;
+  end;
 end;
 
 function ResolveProjectSdk(const FpcSpec, TargetSpec: string;
