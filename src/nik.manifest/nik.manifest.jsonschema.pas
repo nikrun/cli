@@ -17,7 +17,7 @@ function FormatManifestJsonSchema: string;
 implementation
 
 uses
-  SysUtils, nik.types, nik.platform, nik.manifest.schema, nik.manifest.kind;
+  SysUtils, nik.types, nik.platform, nik.manifest.types, nik.manifest.schema, nik.manifest.kind;
 
 const
   Draft07SchemaUri = 'http://json-schema.org/draft-07/schema#';
@@ -319,6 +319,7 @@ begin
   Result.Add('items', ItemsObj);
 end;
 
+{ A boolean, or the string 'auto' (as in ParsePicMode of nik.manifest.io). }
 function BuildPicSchema: TJSONObject;
 var
   BoolBranch, StrBranch: TJSONObject;
@@ -329,7 +330,7 @@ begin
 
   StrBranch := TJSONObject.Create;
   StrBranch.Add('type', 'string');
-  StrBranch.Add('enum', NewStringArray(['auto', 'on', 'off']));
+  StrBranch.Add('enum', NewStringArray(['auto']));
 
   Branches := TJSONArray.Create;
   Branches.Add(BoolBranch);
@@ -801,12 +802,15 @@ end;
 function BuildProfilesDefinition(IsPackage: Boolean): TJSONObject;
 var
   BuiltIns: TManifestKeySpecArray;
-  Props, PropObj: TJSONObject;
+  Props, PropObj, Names: TJSONObject;
   OverlayRef: string;
   I: Integer;
 begin
   Result := TJSONObject.Create;
   Result.Add('type', NewStringArray(['object', 'null']));
+  Names := TJSONObject.Create;
+  Names.Add('pattern', ProfileNamePattern);
+  Result.Add('propertyNames', Names);
   Props := TJSONObject.Create;
 
   if IsPackage then

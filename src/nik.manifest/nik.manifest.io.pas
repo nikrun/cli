@@ -21,14 +21,13 @@ uses
 type
   TOverlayScope = (osRoot, osTest, osTarget, osProfile, osTemplateRoot, osTemplateSub);
 
-{ A profile name becomes part of a cache directory name: only lowercase letters, digits and '-', so that
-  names differing only in case cannot share a directory and '_' stays free to join profile and target. }
+{ Rejects a profile name with a character outside ProfileNameChars. }
 procedure CheckProfileName(const Name, SectionPath, ManifestPath: string; Line: Integer);
 var
   I: Integer;
 begin
   for I := 1 to Length(Name) do
-    if not (Name[I] in ['a'..'z', '0'..'9', '-']) then
+    if not (Name[I] in ProfileNameChars) then
       RaiseSourceError(ManifestPath, Line, Format('Invalid profile name ''%s'' in ''%s'': use lowercase ' +
         'letters, digits and ''-''.', [Name, SectionPath]));
   if Name = '' then

@@ -337,6 +337,11 @@ function TryDeriveWindowsVersion(const AVersionText: string; out AVersion: TWind
 const
   { The profiles every project has, before the ones of its nik.yaml. }
   BuiltInProfileNames: array[0..1] of string = ('debug', 'release');
+  { A profile name becomes part of a cache directory name: only lowercase letters, digits and '-', so
+    that names differing only in case cannot share a directory and '_' stays free to join profile and
+    target. ProfileNamePattern says the same for the JSON schema. }
+  ProfileNameChars = ['a'..'z', '0'..'9', '-'];
+  ProfileNamePattern = '^[a-z0-9-]+$';
 
 { Whether Name (any case) is the name of a built-in profile. }
 function IsBuiltInProfileName(const Name: string): Boolean;

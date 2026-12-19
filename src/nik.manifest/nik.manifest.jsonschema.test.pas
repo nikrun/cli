@@ -16,12 +16,32 @@ type
     procedure TestTargetOverlaysDisallowToolchainTarget;
     procedure TestMutualExclusionRulesAndMarkdownDescriptions;
     procedure TestSchemaTypesFollowTheDocumentedTypes;
+    procedure TestSchemaAcceptsThePicValuesOfNik;
+    procedure TestSchemaAcceptsTheProfileNamesOfNik;
   end;
 
 implementation
 
 uses
-  nik.types, nik.manifest.schema, nik.manifest.jsonschema;
+  RegExpr, nik.types, nik.manifest.schema, nik.manifest.io, nik.manifest.jsonschema;
+
+const
+  ManifestHead =
+    'schemaVersion: 1' + LineEnding +
+    'program:' + LineEnding +
+    '  name: demo' + LineEnding +
+    '  entry: main.pas' + LineEnding;
+
+function NikAccepts(const Text: string): Boolean;
+begin
+  try
+    ParseManifestText(Text, 'c:\proj\nik.yaml', 'c:\proj');
+    Result := True;
+  except
+    on ENikError do
+      Result := False;
+  end;
+end;
 
 procedure AssertHasAllKeys(Props: TJSONObject; Scope: TManifestScope; const LabelPrefix: string);
 var
@@ -253,6 +273,63 @@ begin
     CheckScope(Defs, 'windowsInfoBase', msWindowsInfo, Problems);
     CheckScope(Defs, 'windowsManifestBase', msWindowsManifest, Problems);
     AssertEquals('', Problems);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TManifestJsonSchemaTests.TestSchemaAcceptsThePicValuesOfNik;
+const
+  Values: array[0..4] of string = ('auto', 'on', 'off', 'true', 'yes');
+var
+  Root: TJSONObject;
+  Branches, Choices: TJSONArray;
+  I, B, C: Integer;
+  SchemaAccepts: Boolean;
+begin
+  Root := BuildManifestJsonSchema;
+  try
+    Branches := Root.Objects['definitions'].Objects['buildBase'].Objects['properties']
+      .Objects['pic'].Arrays['oneOf'];
+    for I := Low(Values) to High(Values) do
+    begin
+      SchemaAccepts := False;
+      for B := 0 to Branches.Count - 1 do
+        if Branches.Objects[B].Strings['type'] = 'string' then
+        begin
+          Choices := Branches.Objects[B].Arrays['enum'];
+          for C := 0 to Choices.Count - 1 do
+            SchemaAccepts := SchemaAccepts or (Choices.Strings[C] = Values[I]);
+        end;
+      AssertEquals('pic "' + Values[I] + '"',
+        NikAccepts(ManifestHead + '  build:' + LineEnding + '    pic: "' + Values[I] + '"' + LineEnding),
+        SchemaAccepts);
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TManifestJsonSchemaTests.TestSchemaAcceptsTheProfileNamesOfNik;
+const
+  Names: array[0..5] of string = ('fast', 'fast-2', 'Fast', 'fast_x', 'fast.x', 'debug');
+var
+  Root, Profiles: TJSONObject;
+  Pattern: string;
+  I: Integer;
+begin
+  Root := BuildManifestJsonSchema;
+  try
+    Profiles := Root.Objects['definitions'].Objects['binaryProfiles'];
+    AssertNotNull('profiles restrict their names', Profiles.Find('propertyNames'));
+    Pattern := Profiles.Objects['propertyNames'].Strings['pattern'];
+    AssertEquals('packages use the same names', Pattern,
+      Root.Objects['definitions'].Objects['packageProfiles'].Objects['propertyNames'].Strings['pattern']);
+    for I := Low(Names) to High(Names) do
+      AssertEquals('profile "' + Names[I] + '"',
+        NikAccepts(ManifestHead + '  profiles:' + LineEnding + '    ' + Names[I] + ':' + LineEnding +
+          '      build:' + LineEnding + '        smartLink: true' + LineEnding),
+        ExecRegExpr(Pattern, Names[I]));
   finally
     Root.Free;
   end;
