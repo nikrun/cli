@@ -5,7 +5,7 @@ interface
 uses
   SysUtils, Classes, fpjson,
   nik.types, nik.paths, nik.fs, nik.process.nik, nik.cache, nik.sdk.remote.index, nik.sdk.remote,
-  nik.lsp.index, nik.lsp.check, nik.lsp.manifest, nik.lsp.inlay,
+  nik.lsp.index, nik.lsp.check, nik.lsp.manifest, nik.lsp.inlay, nik.lsp.validations,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
   nik.protocol.rpc.transport, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server;
 
@@ -15,12 +15,6 @@ const
   LSP_METHOD_INACTIVE_REGIONS = 'nikrun/inactiveRegions';
 
 type
-  TNikQueuedValidation = record
-    NormalizedKey: string;
-    Uri: string;
-    FilePath: string;
-  end;
-
   TNikDocDiagReport = class
   public
     Seq: QWord;
@@ -58,12 +52,8 @@ type
     FActiveCheck: TNikAsyncCompilerCheck;
     FSdkIndexRefresh: TNikAsyncRun;
     FLastSdkIndexRefreshAttemptMs: QWord;
-    FHasPendingDebounce: Boolean;
-    FDebounceKey: string;
-    FDebounceUri: string;
-    FDebounceFilePath: string;
-    FDebounceDeadlineMs: QWord;
-    FPendingQueue: array of TNikQueuedValidation;
+    // The checks of open documents still to run, and the one that waits until typing pauses
+    FValidations: TNikValidationQueue;
 
     // Check of the whole project after a save: its diagnostics (what is shown, and per file what the
     // compiler last reported), whether it must run (again), the configuration its unit directory was emptied
@@ -97,7 +87,6 @@ type
     procedure ApplyCompletedCheckReport(const AOwnerKey, AOwnerUri: string;
       const ABatches: TNikFileDiagnosticsArray);
 
-    procedure RemoveFromPendingQueue(const ANormKey: string);
     procedure EnqueueValidation(const AUri, AFilePath: string; AFront: Boolean = False);
     procedure EnqueueUsersOfUnit(const AModifiedUri, AModifiedFilePath: string);
     procedure EnqueueAllOpenPascalDocuments;
@@ -443,8 +432,7 @@ begin
   FActiveCheck := nil;
   FSdkIndexRefresh := nil;
   FLastSdkIndexRefreshAttemptMs := 0;
-  FHasPendingDebounce := False;
-  FPendingQueue := nil;
+  FValidations := TNikValidationQueue.Create;
   FCheckProjectOnSave := True;
   FProjectCheckPending := False;
   FProjectTargets := nil;
@@ -472,6 +460,7 @@ begin
   FreeAndNil(FLoadedWorkspaceFiles);
   FreeAndNil(FIndex);
   FreeAndNil(FProjectStore);
+  FreeAndNil(FValidations);
   if FHandlers <> nil then
     for I := 0 to FHandlers.Count - 1 do
       TObject(FHandlers[I]).Free;
@@ -700,67 +689,15 @@ begin
   end;
 end;
 
-procedure TNikPascalLspServer.RemoveFromPendingQueue(const ANormKey: string);
-var
-  I, WriteIdx: Integer;
-begin
-  if (ANormKey = '') or (Length(FPendingQueue) = 0) then
-    Exit;
-  WriteIdx := 0;
-  for I := 0 to High(FPendingQueue) do
-    if FPendingQueue[I].NormalizedKey <> ANormKey then
-    begin
-      if WriteIdx <> I then
-        FPendingQueue[WriteIdx] := FPendingQueue[I];
-      Inc(WriteIdx);
-    end;
-  SetLength(FPendingQueue, WriteIdx);
-end;
-
 procedure TNikPascalLspServer.EnqueueValidation(const AUri, AFilePath: string; AFront: Boolean);
-var
-  Key: string;
-  N, I: Integer;
-  Item: TNikQueuedValidation;
 begin
-  if (AUri = '') and (AFilePath = '') then
-    Exit;
-  if AUri <> '' then
-    Key := DocumentUriKey(AUri)
-  else
-    Key := DocumentUriKey(FilePathToUri(AFilePath));
-
-  RemoveFromPendingQueue(Key);
-
-  Item.NormalizedKey := Key;
-  if AUri <> '' then
-    Item.Uri := AUri
-  else
-    Item.Uri := FilePathToUri(AFilePath);
-  Item.FilePath := AFilePath;
-
-  N := Length(FPendingQueue);
-  SetLength(FPendingQueue, N + 1);
-  if AFront and (N > 0) then
-  begin
-    for I := N downto 1 do
-      FPendingQueue[I] := FPendingQueue[I - 1];
-    FPendingQueue[0] := Item;
-  end
-  else
-    FPendingQueue[N] := Item;
+  if (AUri <> '') or (AFilePath <> '') then
+    FValidations.Enqueue(TNikValidationQueue.ValidationOf(AUri, AFilePath), AFront);
 end;
 
 function TNikPascalLspServer.IsValidationQueued(const Uri: string): Boolean;
-var
-  Key: string;
-  I: Integer;
 begin
-  Key := DocumentUriKey(Uri);
-  for I := 0 to High(FPendingQueue) do
-    if FPendingQueue[I].NormalizedKey = Key then
-      Exit(True);
-  Result := False;
+  Result := FValidations.Contains(DocumentUriKey(Uri));
 end;
 
 procedure TNikPascalLspServer.EnqueueUsersOfUnit(const AModifiedUri, AModifiedFilePath: string);
@@ -839,7 +776,6 @@ end;
 procedure TNikPascalLspServer.StartNextQueuedCheck;
 var
   NextItem: TNikQueuedValidation;
-  I: Integer;
 begin
   if not FWorkspaceReady then
     Exit;
@@ -847,19 +783,14 @@ begin
   begin
     // One compiler at a time. The project check gives way to the checks of the open documents (what the
     // user is editing) and runs again after them.
-    if not (IsProjectCheckActive and (Length(FPendingQueue) > 0)) then
+    if not (IsProjectCheckActive and (FValidations.Count > 0)) then
       Exit;
     StopProjectCheck;
     FProjectCheckPending := True;
   end;
 
-  while Length(FPendingQueue) > 0 do
+  while FValidations.TryDequeue(NextItem) do
   begin
-    NextItem := FPendingQueue[0];
-    for I := 0 to High(FPendingQueue) - 1 do
-      FPendingQueue[I] := FPendingQueue[I + 1];
-    SetLength(FPendingQueue, Length(FPendingQueue) - 1);
-
     try
       FActiveCheck := StartDocumentCheck(
         ResolveCheckContext(NextItem.FilePath),
@@ -1054,8 +985,7 @@ begin
     Exit;
 
   Key := DocumentUriKey(AUri);
-  if FHasPendingDebounce and (FDebounceKey = Key) then
-    FHasPendingDebounce := False;
+  FValidations.CancelDebounce(Key);
 
   if (FActiveCheck <> nil) and (FActiveCheck.OwnerKey = Key) then
     FreeAndNil(FActiveCheck);
@@ -1079,22 +1009,21 @@ begin
 
   // Preserve any pending debounced check from another tab before retargeting the timer; this document,
   // when it uses the other one, waits for its own debounce
-  if FHasPendingDebounce and (FDebounceKey <> '') and (FDebounceKey <> Key) then
+  if FValidations.Debouncing and (FValidations.DebounceKey <> Key) then
     FlushDebouncedValidation(False);
-  RemoveFromPendingQueue(Key);
-
-  FHasPendingDebounce := True;
-  FDebounceKey := Key;
-  FDebounceUri := AUri;
-  FDebounceFilePath := AFilePath;
-  FDebounceDeadlineMs := GetTickCount64 + LSP_CHANGE_DEBOUNCE_MS;
+  FValidations.Remove(Key);
+  FValidations.StartDebounce(TNikValidationQueue.ValidationOf(AUri, AFilePath),
+    GetTickCount64 + LSP_CHANGE_DEBOUNCE_MS);
 end;
 
 procedure TNikPascalLspServer.FlushDebouncedValidation(Front: Boolean);
+var
+  Item: TNikQueuedValidation;
 begin
-  FHasPendingDebounce := False;
-  EnqueueValidation(FDebounceUri, FDebounceFilePath, Front);
-  EnqueueUsersOfUnit(FDebounceUri, FDebounceFilePath);
+  if not FValidations.TryTakeDebounced(Item) then
+    Exit;
+  FValidations.Enqueue(Item, Front);
+  EnqueueUsersOfUnit(Item.Uri, Item.FilePath);
 end;
 
 function TNikPascalLspServer.DetermineWorkspaceRootDir: string;
@@ -1530,8 +1459,7 @@ begin
   // The client waits only briefly for the answer (VS Code: 2 s), and a result is of no use any more:
   // stop the compiler instead of waiting for it
   StopSdkIndexRefreshProcess;
-  FHasPendingDebounce := False;
-  SetLength(FPendingQueue, 0);
+  FValidations.Clear;
   FProjectCheckPending := False;
   FreeAndNil(FActiveCheck);
 end;
@@ -1613,9 +1541,8 @@ var
   Diags: TLspDiagnosticArray;
 begin
   ClosedKey := DocumentUriKey(AUri);
-  if FHasPendingDebounce and (FDebounceKey = ClosedKey) then
-    FHasPendingDebounce := False;
-  RemoveFromPendingQueue(ClosedKey);
+  FValidations.CancelDebounce(ClosedKey);
+  FValidations.Remove(ClosedKey);
   if (FActiveCheck <> nil) and (FActiveCheck.OwnerKey = ClosedKey) then
     FreeAndNil(FActiveCheck);
 
@@ -1852,18 +1779,14 @@ end;
 
 function TNikPascalLspServer.GetIdleTickTimeoutMs: Integer;
 var
-  NowMs: QWord;
-  Remain: Int64;
+  Remain: QWord;
 begin
   if FActiveCheck <> nil then
     Exit(LSP_ASYNC_POLL_MS);
 
-  if FHasPendingDebounce then
+  if FValidations.Debouncing then
   begin
-    NowMs := GetTickCount64;
-    if NowMs >= FDebounceDeadlineMs then
-      Exit(0);
-    Remain := Int64(FDebounceDeadlineMs - NowMs);
+    Remain := FValidations.DebounceRemainingMs(GetTickCount64);
     if Remain > LSP_CHANGE_DEBOUNCE_MS then
       Remain := LSP_CHANGE_DEBOUNCE_MS;
     Exit(Integer(Remain));
@@ -1872,7 +1795,7 @@ begin
   // Queued checks cannot start before the workspace is configured. Reporting them as ready
   // work would make the server loop poll its input with a zero timeout and burn a full CPU
   // core until shutdown; they run after a later configuration change makes the workspace ready.
-  if FWorkspaceReady and ((Length(FPendingQueue) > 0) or FProjectCheckPending) then
+  if FWorkspaceReady and ((FValidations.Count > 0) or FProjectCheckPending) then
     Exit(0);
 
   if FSdkIndexRefresh <> nil then
@@ -1888,11 +1811,11 @@ begin
   if (FActiveCheck <> nil) and FActiveCheck.PollFinished then
     CompleteActiveCheck;
 
-  if FHasPendingDebounce and (GetTickCount64 >= FDebounceDeadlineMs) then
+  if FValidations.DebounceDue(GetTickCount64) then
     FlushDebouncedValidation(True);
 
   // Also while the project check runs: it gives way to a queued check of an open document
-  if (Length(FPendingQueue) > 0) or ((FActiveCheck = nil) and FProjectCheckPending) then
+  if (FValidations.Count > 0) or ((FActiveCheck = nil) and FProjectCheckPending) then
     StartNextQueuedCheck;
 end;
 
