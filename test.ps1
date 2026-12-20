@@ -1017,7 +1017,8 @@ template:
     $InitTpDir = Join-Path $WorkDir 'init-tp-mode'
     $null = Invoke-Nik -NikHome $TestHome -Arguments @('init', $InitTpDir, '--template', $TpTemplatePath, '--fpc', '3.3.1')
     $initTpSource = Get-Content -Raw -Path ([System.IO.Path]::Combine($InitTpDir, 'src', 'main.pas'))
-    Assert-True ($initTpSource -match '\{\$mode tp\}' -and $initTpSource -notmatch 'objfpc') 'nik init writes the build.mode of the template (tp) into the starter source'
+    $initTpManifest = Get-Content -Raw -Path (Join-Path $InitTpDir 'nik.yaml')
+    Assert-True ($initTpManifest -match '(?m)^\s+mode: tp\s*$' -and $initTpSource -notmatch '\{\$mode') 'nik init leaves the mode of a program (tp from the template) to nik.yaml'
 
     $IsoTemplatePath = Join-Path $WorkDir 'template-iso.yaml'
     "schemaVersion: 1`ntemplate:`n  build:`n    mode: iso`n" | Set-Content -Path $IsoTemplatePath -Encoding UTF8

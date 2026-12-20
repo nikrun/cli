@@ -15,6 +15,7 @@ type
     procedure TestStarterIdentifiers;
     procedure TestStarterSourceOfEachKind;
     procedure TestStarterSourceModeDirective;
+    procedure TestProgramStarterLeavesTheModeToTheManifest;
     procedure TestStarterOfEachKind;
   end;
 
@@ -94,9 +95,16 @@ end;
 
 procedure TInitStarterTests.TestStarterSourceModeDirective;
 begin
-  AssertTrue('default mode', Pos('{$mode objfpc}{$H+}', TProgramStarter.Source('A', 'a', '')) > 0);
-  AssertTrue('delphi gets long strings', Pos('{$mode delphi}{$H+}', TProgramStarter.Source('A', 'a', 'Delphi')) > 0);
-  AssertTrue('tp keeps its strings', Pos('{$mode tp}' + LineEnding, TProgramStarter.Source('A', 'a', ' tp ')) > 0);
+  AssertTrue('default mode', Pos('{$mode objfpc}{$H+}', TPackageStarter.Source('A', 'a', '')) > 0);
+  AssertTrue('delphi gets long strings', Pos('{$mode delphi}{$H+}', TLibraryStarter.Source('A', 'a', 'Delphi')) > 0);
+  AssertTrue('tp keeps its strings', Pos('{$mode tp}' + LineEnding, TLibraryStarter.Source('A', 'a', ' tp ')) > 0);
+end;
+
+procedure TInitStarterTests.TestProgramStarterLeavesTheModeToTheManifest;
+begin
+  // A {$mode} in the source would win over build.mode and longStrings of nik.yaml
+  AssertEquals('program A;' + LineEnding + LineEnding + 'begin' + LineEnding + '  WriteLn(''Hello from a!'');' +
+    LineEnding + 'end.' + LineEnding, TProgramStarter.Source('A', 'a', 'delphi'));
 end;
 
 procedure TInitStarterTests.TestStarterOfEachKind;

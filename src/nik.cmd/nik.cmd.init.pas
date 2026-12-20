@@ -39,7 +39,10 @@ type
     class function MayHideStandardUnit: Boolean; virtual;
     { Appended to a name that cannot be used as it is. }
     class function IdentifierSuffix: string; virtual;
-    { The first line ('program X;'), the mode directive and the blank lines around it. }
+    { Whether the source states its mode: a unit or library is also compiled by other projects, whose
+      build.mode may differ. }
+    class function StatesMode: Boolean; virtual;
+    { The first line ('program X;'), the mode directive where StatesMode, and the blank lines. }
     class function Header(const Keyword, PasIdent, Mode: string): string;
     { 'Hello from <project>' as the inside of a Pascal string literal. }
     class function Greeting(const ProjectName: string): string;
@@ -55,6 +58,7 @@ type
   protected
     class function MayHideStandardUnit: Boolean; override;
     class function IdentifierSuffix: string; override;
+    class function StatesMode: Boolean; override;
   end;
 
   TLibraryStarter = class(TStarter)
@@ -525,13 +529,16 @@ begin
   Result := 'Unit';
 end;
 
+class function TStarter.StatesMode: Boolean;
+begin
+  Result := True;
+end;
+
 class function TStarter.Header(const Keyword, PasIdent, Mode: string): string;
 begin
-  Result :=
-    Keyword + ' ' + PasIdent + ';' + LineEnding +
-    LineEnding +
-    StarterModeDirective(Mode) + LineEnding +
-    LineEnding;
+  Result := Keyword + ' ' + PasIdent + ';' + LineEnding + LineEnding;
+  if StatesMode then
+    Result := Result + StarterModeDirective(Mode) + LineEnding + LineEnding;
 end;
 
 class function TStarter.Greeting(const ProjectName: string): string;
@@ -568,6 +575,13 @@ end;
 class function TProgramStarter.IdentifierSuffix: string;
 begin
   Result := 'App';
+end;
+
+class function TProgramStarter.StatesMode: Boolean;
+begin
+  // Only this project compiles the program: build.mode and longStrings of nik.yaml apply, and a
+  // {$mode} in the source would win over them.
+  Result := False;
 end;
 
 { TLibraryStarter }
