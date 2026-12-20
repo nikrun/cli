@@ -42,7 +42,7 @@ implementation
 uses
   nik.lsp.intervals, nik.fpc.catalog, nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, FindDeclarationTool, IdentCompletionTool, BasicCodeTools,
-  nik.paths, nik.lsp.analysis, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
+  nik.paths, nik.lsp.analysis, nik.lsp.params, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
 const
   INLAY_CALL_BUDGET_MS = 250;
@@ -801,196 +801,24 @@ end;
 
 { Formal Parameter Parsing Helpers }
 
-procedure SplitTopLevelSemicolons(const Raw: string; out Parts: TStringArray);
+{ Adds one formal parameter per name of a group read from text. }
+procedure AppendParsedParamGroup(var Params: TPasFormalParamArray; const GroupText: string);
 var
-  I, Len, StartPos, ParenDepth, AngleDepth, BracketDepth, N: Integer;
-  InStr: Boolean;
+  Group: TParameterGroup;
+  I, N: Integer;
 begin
-  Parts := nil;
-  Len := Length(Raw);
-  StartPos := 1;
-  ParenDepth := 0;
-  AngleDepth := 0;
-  BracketDepth := 0;
-  InStr := False;
-
-  I := 1;
-  while I <= Len do
+  Group := ParseParameterGroup(GroupText);
+  for I := 0 to High(Group.Names) do
   begin
-    if InStr then
-    begin
-      if Raw[I] = '''' then
-      begin
-        if (I < Len) and (Raw[I + 1] = '''') then
-          Inc(I)
-        else
-          InStr := False;
-      end;
-      Inc(I);
-      Continue;
-    end;
-
-    case Raw[I] of
-      '''': InStr := True;
-      '(': Inc(ParenDepth);
-      ')': if ParenDepth > 0 then Dec(ParenDepth);
-      '[': Inc(BracketDepth);
-      ']': if BracketDepth > 0 then Dec(BracketDepth);
-      '<': Inc(AngleDepth);
-      '>': if AngleDepth > 0 then Dec(AngleDepth);
-      ';':
-        if (ParenDepth = 0) and (BracketDepth = 0) and (AngleDepth = 0) then
-        begin
-          N := Length(Parts);
-          SetLength(Parts, N + 1);
-          Parts[N] := Trim(Copy(Raw, StartPos, I - StartPos));
-          StartPos := I + 1;
-        end;
-    else
-      // Other character
-    end;
-    Inc(I);
-  end;
-
-  if StartPos <= Len then
-  begin
-    N := Length(Parts);
-    SetLength(Parts, N + 1);
-    Parts[N] := Trim(Copy(Raw, StartPos, Len - StartPos + 1));
-  end;
-end;
-
-function TopLevelCharPos(const S: string; Target: Char): Integer;
-var
-  I, Len, ParenDepth, BracketDepth, AngleDepth: Integer;
-  InStr: Boolean;
-begin
-  Len := Length(S);
-  ParenDepth := 0;
-  BracketDepth := 0;
-  AngleDepth := 0;
-  InStr := False;
-
-  I := 1;
-  while I <= Len do
-  begin
-    if InStr then
-    begin
-      if S[I] = '''' then
-      begin
-        if (I < Len) and (S[I + 1] = '''') then
-          Inc(I)
-        else
-          InStr := False;
-      end;
-      Inc(I);
-      Continue;
-    end;
-
-    if (S[I] = Target) and (ParenDepth = 0) and (BracketDepth = 0) and (AngleDepth = 0) then
-      Exit(I);
-
-    case S[I] of
-      '''': InStr := True;
-      '(': Inc(ParenDepth);
-      ')': if ParenDepth > 0 then Dec(ParenDepth);
-      '[': Inc(BracketDepth);
-      ']': if BracketDepth > 0 then Dec(BracketDepth);
-      '<': Inc(AngleDepth);
-      '>': if AngleDepth > 0 then Dec(AngleDepth);
-    else
-      // Other character
-    end;
-    Inc(I);
-  end;
-  Result := 0;
-end;
-
-procedure StripPassModifierPrefix(var Text: string; out PassMode: string);
-var
-  I, Len: Integer;
-  WordLower: string;
-begin
-  PassMode := '';
-  Text := Trim(Text);
-  if Text = '' then
-    Exit;
-  Len := Length(Text);
-  I := 1;
-  while (I <= Len) and IsPascalIdentChar(Text[I]) do
-    Inc(I);
-  if (I <= Len) and IsSpaceOrTab(Text[I]) then
-  begin
-    WordLower := LowerCase(Copy(Text, 1, I - 1));
-    if (WordLower = 'var') or (WordLower = 'out') or
-       (WordLower = 'const') or (WordLower = 'constref') then
-    begin
-      PassMode := WordLower;
-      Text := Trim(Copy(Text, I + 1, MaxInt));
-    end;
-  end;
-end;
-
-procedure AppendParsedParamGroup(var Params: TPasFormalParamArray;
-  const GroupRaw: string; HasLoc: Boolean; const Loc: TLspLocation);
-var
-  Work, PassMode, NamesPart, TypePart, SingleName: string;
-  ColonIdx, EqIdx, N: Integer;
-  NameItems: TStringArray;
-  HasDef: Boolean;
-  I: Integer;
-begin
-  Work := Trim(GroupRaw);
-  if (Work = '') or (Work = '...') or (Pos('..', Work) = 1) then
-    Exit;
-
-  StripPassModifierPrefix(Work, PassMode);
-  if Work = '' then
-    Exit;
-
-  HasDef := False;
-  ColonIdx := TopLevelCharPos(Work, ':');
-  if ColonIdx > 0 then
-  begin
-    NamesPart := Trim(Copy(Work, 1, ColonIdx - 1));
-    TypePart := Trim(Copy(Work, ColonIdx + 1, MaxInt));
-    EqIdx := TopLevelCharPos(TypePart, '=');
-    if EqIdx > 0 then
-    begin
-      HasDef := True;
-      TypePart := Trim(Copy(TypePart, 1, EqIdx - 1));
-    end;
-  end
-  else
-  begin
-    NamesPart := Work;
-    TypePart := '';
-    EqIdx := TopLevelCharPos(NamesPart, '=');
-    if EqIdx > 0 then
-    begin
-      HasDef := True;
-      NamesPart := Trim(Copy(NamesPart, 1, EqIdx - 1));
-    end;
-  end;
-
-  NameItems := NamesPart.Split([',']);
-  for I := 0 to High(NameItems) do
-  begin
-    SingleName := Trim(NameItems[I]);
-    if (Length(SingleName) > 1) and (SingleName[1] = '&') then
-      Delete(SingleName, 1, 1);
-    if SingleName = '' then
-      Continue;
     N := Length(Params);
     SetLength(Params, N + 1);
-    Params[N].Name := SingleName;
-    Params[N].NameLower := LowerCase(SingleName);
-    Params[N].PassMode := PassMode;
-    Params[N].TypeText := TypePart;
-    Params[N].TypeLower := LowerCase(TypePart);
-    Params[N].HasDefault := HasDef;
-    Params[N].HasLocation := HasLoc;
-    Params[N].Location := Loc;
+    Params[N] := Default(TPasFormalParam);
+    Params[N].Name := Group.Names[I];
+    Params[N].NameLower := LowerCase(Group.Names[I]);
+    Params[N].PassMode := Group.PassMode;
+    Params[N].TypeText := Group.TypeText;
+    Params[N].TypeLower := LowerCase(Group.TypeText);
+    Params[N].HasDefault := Group.HasDefault;
   end;
 end;
 
@@ -1220,9 +1048,9 @@ begin
          phpWithVarModifiers, phpWithParameterNames, phpWithDefaultValues]));
       if RawParams <> '' then
       begin
-        SplitTopLevelSemicolons(RawParams, Parts);
+        Parts := SplitParameterGroups(RawParams);
         for I := 0 to High(Parts) do
-          AppendParsedParamGroup(Cand.Params, Parts[I], False, Default(TLspLocation));
+          AppendParsedParamGroup(Cand.Params, Parts[I]);
       end;
     end;
     if Node.Desc = ctnProcedure then
@@ -1252,7 +1080,7 @@ begin
             Continue;
           end;
           MinReq := Length(Cand.Params);
-          AppendParsedParamGroup(Cand.Params, RawParams, False, Default(TLspLocation));
+          AppendParsedParamGroup(Cand.Params, RawParams);
           while MinReq < Length(Cand.Params) do
           begin
             Cand.Params[MinReq].HasDefault := True;
@@ -1260,7 +1088,7 @@ begin
           end;
         end
         else
-          AppendParsedParamGroup(Cand.Params, RawParams, False, Default(TLspLocation));
+          AppendParsedParamGroup(Cand.Params, RawParams);
       end;
     end;
   end

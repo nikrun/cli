@@ -211,7 +211,8 @@ uses
   CTUnitGraph, KeywordFuncLists,
   nik.types, nik.platform, nik.paths, nik.fs, nik.cache, nik.sdk.component.compiler, nik.sdk.resolve, nik.fpc.catalog,
   nik.docs.model, nik.docs.render,
-  nik.lsp.directives, nik.lsp.codetools, nik.lsp.pasdoc, nik.lsp.inactive, nik.lsp.positions;
+  nik.lsp.directives, nik.lsp.codetools, nik.lsp.pasdoc, nik.lsp.inactive, nik.lsp.positions,
+  nik.lsp.params;
 
 const
   NIK_WORKSPACE_TEMPLATE_NAME = 'NikrunWorkspace';
@@ -722,55 +723,6 @@ begin
 
   Result := CodeXYToLspPosition(ABuf, StartCaret.X, StartCaret.Y, ARange.StartPos) and
     CodeXYToLspPosition(ABuf, EndCaret.X, EndCaret.Y, ARange.EndPos);
-end;
-
-procedure SplitParameterStrings(const AParamsText: string; out AParams: TRpcStringArray);
-var
-  I, ParenDepth, StartIdx: Integer;
-  Ch: Char;
-  InQuote: Boolean;
-  Piece: string;
-begin
-  AParams := nil;
-  if Trim(AParamsText) = '' then
-    Exit;
-
-  ParenDepth := 0;
-  InQuote := False;
-  StartIdx := 1;
-  for I := 1 to Length(AParamsText) do
-  begin
-    Ch := AParamsText[I];
-    if Ch = '''' then
-      InQuote := not InQuote
-    else if not InQuote then
-    begin
-      if (Ch = '(') or (Ch = '[') or (Ch = '<') then
-        Inc(ParenDepth)
-      else if (Ch = ')') or (Ch = ']') or (Ch = '>') then
-      begin
-        if ParenDepth > 0 then
-          Dec(ParenDepth);
-      end
-      else if (ParenDepth = 0) and (Ch = ';') then
-      begin
-        Piece := Trim(Copy(AParamsText, StartIdx, I - StartIdx));
-        if Piece <> '' then
-        begin
-          SetLength(AParams, Length(AParams) + 1);
-          AParams[High(AParams)] := Piece;
-        end;
-        StartIdx := I + 1;
-      end;
-    end;
-  end;
-
-  Piece := Trim(Copy(AParamsText, StartIdx, MaxInt));
-  if Piece <> '' then
-  begin
-    SetLength(AParams, Length(AParams) + 1);
-    AParams[High(AParams)] := Piece;
-  end;
 end;
 
 procedure ExtractDocumentSymbolsFromBuffer(ABuf: TCodeBuffer;
@@ -3597,78 +3549,6 @@ begin
   end;
 end;
 
-function ExtractParamNamesFromSignaturePart(const ParamPart: string): TStringArray;
-var
-  ColonPos, EqPos, CutPos, SpaceIdx, StartIdx, I: Integer;
-  Head, LowerHead, RawItem, Ident: string;
-begin
-  Result := nil;
-  Head := Trim(ParamPart);
-  if Head = '' then
-    Exit;
-
-  ColonPos := Pos(':', Head);
-  EqPos := Pos('=', Head);
-  CutPos := 0;
-  if (ColonPos > 0) and (EqPos > 0) then
-  begin
-    if ColonPos < EqPos then CutPos := ColonPos else CutPos := EqPos;
-  end
-  else if ColonPos > 0 then
-    CutPos := ColonPos
-  else if EqPos > 0 then
-    CutPos := EqPos;
-
-  if CutPos > 0 then
-    Head := Trim(Copy(Head, 1, CutPos - 1));
-  if Head = '' then
-    Exit;
-
-  // Strip leading parameter modifier if present (const, var, out, constref)
-  SpaceIdx := Pos(' ', Head);
-  if SpaceIdx > 1 then
-  begin
-    LowerHead := LowerCase(Copy(Head, 1, SpaceIdx - 1));
-    if (LowerHead = 'const') or (LowerHead = 'var') or
-       (LowerHead = 'out') or (LowerHead = 'constref') then
-      Head := Trim(Copy(Head, SpaceIdx + 1, MaxInt));
-  end;
-
-  StartIdx := 1;
-  for I := 1 to Length(Head) + 1 do
-  begin
-    if (I > Length(Head)) or (Head[I] = ',') then
-    begin
-      RawItem := Trim(Copy(Head, StartIdx, I - StartIdx));
-      if (Length(RawItem) > 1) and (RawItem[1] = '&') then
-        Delete(RawItem, 1, 1);
-      Ident := Trim(RawItem);
-      if Ident <> '' then
-        AppendString(Result, Ident);
-      StartIdx := I + 1;
-    end;
-  end;
-end;
-
-{ Index of the parameter entry that the argument with the 0-based ArgIndex belongs to. An entry
-  such as 'Left, Right: Integer' takes one argument per name. An argument past the last name
-  yields Length(Parts), which marks no entry. }
-function ParameterEntryOfArgument(const Parts: TRpcStringArray; ArgIndex: Integer): Integer;
-var
-  I, Names: Integer;
-begin
-  for I := 0 to High(Parts) do
-  begin
-    Names := Length(ExtractParamNamesFromSignaturePart(Parts[I]));
-    if Names < 1 then
-      Names := 1;
-    if ArgIndex < Names then
-      Exit(I);
-    Dec(ArgIndex, Names);
-  end;
-  Result := Length(Parts);
-end;
-
 function ExtractPascalSymbolSignatureAndDoc(const MainFilePath, DeclFilePath: string;
   Line, Column: Integer; out Signature, DocComment: string;
   DocsStore: TNikDocsStore): Boolean;
@@ -4192,7 +4072,7 @@ var
   CtxItem: TCodeContextInfoItem;
   ProcNode: TCodeTreeNode;
   ProcTool: TFindDeclarationTool;
-  ParamParts, ParamNames: TRpcStringArray;
+  ParamParts, ParamNames: TStringArray;
   Caret: TCodeXYPosition;
   FpDoc: TResolvedSymbolDoc;
   HasFpDoc, FpDocIsCallable: Boolean;
@@ -4249,7 +4129,7 @@ begin
             RetRaw := ': ' + RetRaw;
         end;
 
-        SplitParameterStrings(ParamsRaw, ParamParts);
+        ParamParts := SplitParameterGroups(ParamsRaw);
         LabelStr := FormatPascalDeclaration(ProcName + '(' + ParamsRaw + ')' + RetRaw);
 
         if ProcTool.CleanPosToCaret(ProcNode.StartPos, Caret) and (Caret.Code <> nil) then
@@ -4296,7 +4176,7 @@ begin
       Result.Signatures[OutCount].LabelText := LabelStr;
       Result.Signatures[OutCount].DocumentationMarkdown := SigDocMd;
       SetLength(Result.Signatures[OutCount].Parameters, Length(ParamParts));
-      Result.Signatures[OutCount].ActiveParameter := ParameterEntryOfArgument(ParamParts, ArgIndex);
+      Result.Signatures[OutCount].ActiveParameter := ParameterGroupOfArgument(ParamParts, ArgIndex);
       ParamOpts := TDocRenderOptions.ForSignatureHelp(FDocsStore, FpDoc.EffectiveUnit);
       for PIdx := 0 to High(ParamParts) do
       begin
@@ -4304,7 +4184,7 @@ begin
         CombinedParamMd := '';
         if HasFpDoc and FpDoc.HasParams then
         begin
-          ParamNames := ExtractParamNamesFromSignaturePart(ParamParts[PIdx]);
+          ParamNames := ParseParameterGroup(ParamParts[PIdx]).Names;
           for NameIdx := 0 to High(ParamNames) do
           begin
             if FpDoc.FindParam(ParamNames[NameIdx], ParamDoc) and
