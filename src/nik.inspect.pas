@@ -163,7 +163,7 @@ uses
   Classes, Contnrs, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
   nik.types, nik.sdk, nik.sdk.component.compiler, nik.paths, nik.fs, nik.host, nik.cross, nik.manifest.types, nik.manifest.kind,
   nik.manifest.io, nik.manifest.resolve, nik.pkg.types,
-  nik.project, nik.sdk.resolve, nik.lsp.check, nik.lsp.index, nik.docs.store,
+  nik.project, nik.sdk.resolve, nik.lsp.check, nik.lsp.index, nik.lsp.hover, nik.docs.store,
   nik.protocol.rpc.uri, nik.json;
 
 procedure FindModuleAndSectionBounds(Tool: TCodeTool; Buf: TCodeBuffer; const FilePath: string;
