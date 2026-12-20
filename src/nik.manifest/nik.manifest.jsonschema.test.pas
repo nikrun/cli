@@ -11,6 +11,7 @@ type
   TManifestJsonSchemaTests = class(TTestCase)
   published
     procedure TestDocumentMetadataAndRootOneOf;
+    procedure TestEachRootKindExcludesTheOthers;
     procedure TestAllScopeKeysPresentInDefinitions;
     procedure TestPackageExcludesBinaryOnlyKeys;
     procedure TestTargetOverlaysDisallowToolchainTarget;
@@ -84,6 +85,34 @@ begin
 
   Formatted := FormatManifestJsonSchema;
   AssertTrue('ends with LF', (Formatted <> '') and (Formatted[Length(Formatted)] = #10));
+end;
+
+procedure TManifestJsonSchemaTests.TestEachRootKindExcludesTheOthers;
+const
+  Expected: array[0..2] of string = ('program: library package', 'library: program package',
+    'package: program library');
+var
+  Root, Branch: TJSONObject;
+  AnyOf: TJSONArray;
+  I, J: Integer;
+  Actual: string;
+begin
+  Root := BuildManifestJsonSchema;
+  try
+    AssertEquals('one branch per kind', Length(Expected), Root.Arrays['oneOf'].Count);
+    for I := 0 to High(Expected) do
+    begin
+      Branch := Root.Arrays['oneOf'].Objects[I];
+      AssertEquals('one required key', 1, Branch.Arrays['required'].Count);
+      Actual := Branch.Arrays['required'].Strings[0] + ':';
+      AnyOf := Branch.Objects['not'].Arrays['anyOf'];
+      for J := 0 to AnyOf.Count - 1 do
+        Actual := Actual + ' ' + AnyOf.Objects[J].Arrays['required'].Strings[0];
+      AssertEquals('branch ' + IntToStr(I), Expected[I], Actual);
+    end;
+  finally
+    Root.Free;
+  end;
 end;
 
 procedure TManifestJsonSchemaTests.TestAllScopeKeysPresentInDefinitions;

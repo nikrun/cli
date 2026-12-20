@@ -830,22 +830,24 @@ begin
   Result.Add('additionalProperties', NewRefObject(OverlayRef));
 end;
 
-function NewRootKindBranch(const RequiredKey: string;
-  const ForbiddenKeys: array of string): TJSONObject;
+{ The branch of the root oneOf for Kind: its root key is required, the keys of the other kinds are not
+  allowed. }
+function NewRootKindBranch(Kind: TManifestKind): TJSONObject;
 var
   AnyArr: TJSONArray;
   NotObj: TJSONObject;
-  I: Integer;
+  Other: TManifestKind;
 begin
   AnyArr := TJSONArray.Create;
-  for I := Low(ForbiddenKeys) to High(ForbiddenKeys) do
-    AnyArr.Add(NewRequiredObject(ForbiddenKeys[I]));
+  for Other := Low(TManifestKind) to High(TManifestKind) do
+    if Other <> Kind then
+      AnyArr.Add(NewRequiredObject(ArtifactKindOf(Other).Name));
 
   NotObj := TJSONObject.Create;
   NotObj.Add('anyOf', AnyArr);
 
   Result := TJSONObject.Create;
-  Result.Add('required', NewStringArray([RequiredKey]));
+  Result.Add('required', NewStringArray([ArtifactKindOf(Kind).Name]));
   Result.Add('not', NotObj);
 end;
 
@@ -856,6 +858,8 @@ var
   OneOfArr: TJSONArray;
   I: Integer;
   KeyName: string;
+  Kind: TManifestKind;
+  KindClass: TArtifactKindClass;
 begin
   Result := TJSONObject.Create;
   try
@@ -878,10 +882,13 @@ begin
         PropObj.Add('type', 'integer');
         PropObj.Add('const', 1);
       end
-      else if (KeyName = 'program') or (KeyName = 'library') then
-        PropObj := NewRefObject('#/definitions/binaryArtifact')
-      else if KeyName = 'package' then
-        PropObj := NewRefObject('#/definitions/packageArtifact')
+      else if FindArtifactKind(KeyName, KindClass) then
+      begin
+        if KindClass.ProducesBinary then
+          PropObj := NewRefObject('#/definitions/binaryArtifact')
+        else
+          PropObj := NewRefObject('#/definitions/packageArtifact');
+      end
       else
         raise ENikError.CreateFmt('Unhandled document root key "%s" in JSON schema generator.', [KeyName]);
 
@@ -891,9 +898,8 @@ begin
     Result.Add('properties', RootProps);
 
     OneOfArr := TJSONArray.Create;
-    OneOfArr.Add(NewRootKindBranch('program', ['library', 'package']));
-    OneOfArr.Add(NewRootKindBranch('library', ['program', 'package']));
-    OneOfArr.Add(NewRootKindBranch('package', ['program', 'library']));
+    for Kind := Low(TManifestKind) to High(TManifestKind) do
+      OneOfArr.Add(NewRootKindBranch(Kind));
     Result.Add('oneOf', OneOfArr);
 
     Defs := TJSONObject.Create;
