@@ -443,6 +443,13 @@ type
     function FilterHitsByConditions(const Pending: array of TNikBreakpointRef; ThreadId: Integer;
       const HitIds: TDapIntArray): TDapIntArray;
     function ResolveActiveThreadId: Integer;
+    { Fetches the thread list again, waiting at most TimeoutMs, and keeps the current thread when it is
+      still there. }
+    function RefreshThreads(TimeoutMs: QWord): TNikThreads;
+    { Forgets the stop the backend reported and the client has not been told yet. }
+    procedure ClearPendingStop;
+    { Before the target runs again: clears the pending stop and names the reason of the next one. }
+    procedure PrepareResume(StopReason: TDapStoppedReason);
     procedure EnqueueOutput(const TextChunk: string);
     { Final passes on a character the program left incomplete. }
     procedure FlushOutputQueue(Final: Boolean = False);
@@ -1975,30 +1982,50 @@ begin
     FOnTargetOutput(Combined);
 end;
 
-function TNikDapHost.ResolveActiveThreadId: Integer;
+function TNikDapHost.RefreshThreads(TimeoutMs: QWord): TNikThreads;
 var
-  ThrList: TNikThreads;
   StartTick: QWord;
   SavedCurrentTid: Integer;
 begin
-  Result := 1;
-  if FDbg = nil then
-    Exit;
-  ThrList := TNikThreads(FThrMon.Threads);
+  Result := TNikThreads(FThrMon.Threads);
   // TFpDebugDebugger sets CurrentThreadId when entering dsPause, whereas RequestMasterData
   // (TFpThreadWorkerThreadsUpdate) populates entries via TThreads.Add, which overwrites
   // FCurrentThreadId with Entries[0] (the main thread) when FList.Count becomes 1.
   // Restore SavedCurrentTid whenever that thread is still present in the refreshed list.
-  SavedCurrentTid := ThrList.CurrentThreadId;
-  ThrList.Clear;
+  SavedCurrentTid := Result.CurrentThreadId;
+  Result.Clear;
   FDbg.Threads.RequestMasterData;
   StartTick := GetTickCount64;
-  while (ThrList.Validity in [ddsUnknown, ddsRequested, ddsEvaluating]) and
-        (GetTickCount64 - StartTick < 5000) do
+  while (Result.Validity in [ddsUnknown, ddsRequested, ddsEvaluating]) and
+        (GetTickCount64 - StartTick < TimeoutMs) do
     PumpDebugger(5);
 
-  if (SavedCurrentTid <> 0) and (ThrList.EntryById[SavedCurrentTid] <> nil) then
-    ThrList.CurrentThreadId := SavedCurrentTid;
+  if (SavedCurrentTid <> 0) and (Result.EntryById[SavedCurrentTid] <> nil) then
+    Result.CurrentThreadId := SavedCurrentTid;
+end;
+
+procedure TNikDapHost.ClearPendingStop;
+begin
+  FHasPendingEventReason := False;
+  FPendingHitBpIds := nil;
+  FPendingConditionBps := nil;
+  FPendingStopText := '';
+end;
+
+procedure TNikDapHost.PrepareResume(StopReason: TDapStoppedReason);
+begin
+  ClearPendingStop;
+  FRequestedStopReason := StopReason;
+end;
+
+function TNikDapHost.ResolveActiveThreadId: Integer;
+var
+  ThrList: TNikThreads;
+begin
+  Result := 1;
+  if FDbg = nil then
+    Exit;
+  ThrList := RefreshThreads(5000);
 
   if ThrList.CurrentThreadId <> 0 then
     Result := ThrList.CurrentThreadId
@@ -2034,10 +2061,7 @@ begin
     PendingConds := Copy(FPendingConditionBps);
     StopText := FPendingStopText;
 
-    FHasPendingEventReason := False;
-    FPendingHitBpIds := nil;
-    FPendingConditionBps := nil;
-    FPendingStopText := '';
+    ClearPendingStop;
 
     Inc(FInSyncRequest);
     try
@@ -2327,10 +2351,7 @@ begin
   FTerminatePending := False;
   FBackendExitSeen := False;
   FBackendExitCode := 0;
-  FHasPendingEventReason := False;
-  FPendingHitBpIds := nil;
-  FPendingConditionBps := nil;
-  FPendingStopText := '';
+  ClearPendingStop;
   FLastErrorMsg := '';
   FOutputQueue.Clear;
   FOutputPending := '';
@@ -2459,10 +2480,7 @@ begin
   FBackendExitSeen := False;
   FBackendExitCode := 0;
   FStopDeliveredForPause := False;
-  FHasPendingEventReason := False;
-  FPendingHitBpIds := nil;
-  FPendingConditionBps := nil;
-  FPendingStopText := '';
+  ClearPendingStop;
   if StopOnEntry and (not FNoDebug) then
   begin
     FRequestedStopReason := dsrEntry;
@@ -2483,11 +2501,7 @@ begin
   if FDbg = nil then
     Exit;
   FStopDeliveredForPause := False;
-  FHasPendingEventReason := False;
-  FPendingHitBpIds := nil;
-  FPendingConditionBps := nil;
-  FPendingStopText := '';
-  FRequestedStopReason := dsrPause;
+  PrepareResume(dsrPause);
   FDbg.Run;
 end;
 
@@ -2508,11 +2522,7 @@ begin
   if FDbg = nil then
     Exit;
   FStopDeliveredForPause := False;
-  FHasPendingEventReason := False;
-  FPendingHitBpIds := nil;
-  FPendingConditionBps := nil;
-  FPendingStopText := '';
-  FRequestedStopReason := dsrStep;
+  PrepareResume(dsrStep);
   FDbg.StepOver;
 end;
 
@@ -2521,11 +2531,7 @@ begin
   if FDbg = nil then
     Exit;
   FStopDeliveredForPause := False;
-  FHasPendingEventReason := False;
-  FPendingHitBpIds := nil;
-  FPendingConditionBps := nil;
-  FPendingStopText := '';
-  FRequestedStopReason := dsrStep;
+  PrepareResume(dsrStep);
   FDbg.StepInto;
 end;
 
@@ -2534,11 +2540,7 @@ begin
   if FDbg = nil then
     Exit;
   FStopDeliveredForPause := False;
-  FHasPendingEventReason := False;
-  FPendingHitBpIds := nil;
-  FPendingConditionBps := nil;
-  FPendingStopText := '';
-  FRequestedStopReason := dsrStep;
+  PrepareResume(dsrStep);
   FDbg.StepOut;
 end;
 
@@ -2546,11 +2548,7 @@ procedure TNikDapHost.PauseExecution;
 begin
   if FDbg = nil then
     Exit;
-  FHasPendingEventReason := False;
-  FPendingHitBpIds := nil;
-  FPendingConditionBps := nil;
-  FPendingStopText := '';
-  FRequestedStopReason := dsrPause;
+  PrepareResume(dsrPause);
   FDbg.Pause;
 end;
 
@@ -2708,8 +2706,7 @@ end;
 function TNikDapHost.QueryThreads(out ActiveThreadId: Integer): TDapThreadArray;
 var
   ThrList: TNikThreads;
-  StartTick: QWord;
-  I, Tid, SavedCurrentTid: Integer;
+  I, Tid: Integer;
   TEntry: TThreadEntry;
   ThrName: string;
 begin
@@ -2724,17 +2721,7 @@ begin
 
   Inc(FInSyncRequest);
   try
-    ThrList := TNikThreads(FThrMon.Threads);
-    SavedCurrentTid := ThrList.CurrentThreadId;
-    ThrList.Clear;
-    FDbg.Threads.RequestMasterData;
-    StartTick := GetTickCount64;
-    while (ThrList.Validity in [ddsUnknown, ddsRequested, ddsEvaluating]) and
-          (GetTickCount64 - StartTick < RequestTimeoutMs) do
-      PumpDebugger(5);
-
-    if (SavedCurrentTid <> 0) and (ThrList.EntryById[SavedCurrentTid] <> nil) then
-      ThrList.CurrentThreadId := SavedCurrentTid;
+    ThrList := RefreshThreads(RequestTimeoutMs);
 
     ActiveThreadId := ThrList.CurrentThreadId;
     if (ActiveThreadId = 0) and (ThrList.Count > 0) then
