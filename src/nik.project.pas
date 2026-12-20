@@ -530,22 +530,18 @@ begin
   Result := GenerateFpcCfgForCompiler(Sdk.InstallPath, Sdk.Manifest);
 end;
 
-function HasRemoteCrossSupportForArm64Win64X64(const FpcVersion: string): Boolean;
+{ Whether the remote SDK index offers a cross build of FpcVersion from Host to Target; False when it cannot
+  be fetched. }
+function RemoteIndexOffersCrossBuild(const FpcVersion: string; Host, Target: TPlatform): Boolean;
 var
   Index: TSdkIndex;
-  HostEntry: TRemoteCompilerEntry;
 begin
-  Result := False;
   try
     Index := TSdkRemoteIndex.Fetch('');
   except
     Exit(False);
   end;
-  if not Index.TryFindHostCompiler(FpcVersion, PlatformAarch64Win64, HostEntry) then
-    Exit(False);
-  if not HostEntry.SupportsCrossCpu(caX86_64) then
-    Exit(False);
-  Result := Index.FindTargetUnits(FpcVersion, PlatformX86_64Win64, HostEntry.GitCommit, False) >= 0;
+  Result := Index.OffersCrossBuild(FpcVersion, Host, Target);
 end;
 
 function ResolveTargetManifestWithPins(const Parsed: TParsedManifest; const Options: TProjectTargetOptions;
@@ -558,8 +554,8 @@ var
   InstalledCompilers: TInstalledCompilerArray;
   InstalledUnits: TInstalledTargetUnitsArray;
   DummyUnits: TInstalledTargetUnits;
-  DummyArmCompiler: TInstalledCompiler;
-  HasNativeArmWithCross, HasEmulatedX64, HasX64TargetUnitsLocal: Boolean;
+  DummyCompiler: TInstalledCompiler;
+  HasNativeWithCross, HasEmulated, HasTargetUnitsLocal: Boolean;
 
   function ResolveSdk(const FpcSpec, TargetSpec: string; FpcLine: Integer): TInstalledCompiler;
   begin
@@ -617,39 +613,31 @@ begin
     Target := HostSdk.HostPlatform;
     IsCrossBuild := False;
   end
-  else if (MachineTarget = PlatformAarch64Win64) and (ReqTarget = PlatformX86_64Win64) then
+  else if ReqTarget = MachineTarget.SdkFallbackHost then
   begin
-    // On Windows ARM64 targeting x86_64-win64: prefer native ARM64 Compiler + ppcrossx64 + Target Units;
-    // fall back to emulated x86_64-win64 Compiler for older FPC versions (e.g. 3.2.x) or when offline with x64 Compiler.
+    // The machine also runs Compilers of the target (Windows ARM64 runs x86_64-win64): prefer its own
+    // Compiler with a cross compiler and Target Units; else the emulated Compiler of the target, needed for
+    // older FPC versions (e.g. 3.2.x) or offline with only that one installed.
     InstalledCompilers := ListInstalledCompilers;
-    HasNativeArmWithCross := TryFindInstalledCompilerBuild(InstalledCompilers, Result.FpcSpec, PlatformAarch64Win64, '', DummyArmCompiler) and
-      DummyArmCompiler.FindCrossCompiler(CpuArchName(caX86_64), DummyPath);
-    HasEmulatedX64 := TryFindInstalledCompilerBuild(InstalledCompilers, Result.FpcSpec, PlatformX86_64Win64, '', DummyArmCompiler);
+    HasNativeWithCross := TryFindInstalledCompilerBuild(InstalledCompilers, Result.FpcSpec, MachineTarget, '',
+      DummyCompiler) and DummyCompiler.FindCrossCompiler(ReqTarget.CpuArchName, DummyPath);
+    HasEmulated := TryFindInstalledCompilerBuild(InstalledCompilers, Result.FpcSpec, ReqTarget, '',
+      DummyCompiler);
     InstalledUnits := ListInstalledTargetUnits;
-    HasX64TargetUnitsLocal := TryFindInstalledTargetUnits(InstalledUnits, Result.FpcSpec, PlatformX86_64Win64, '', DummyUnits);
+    HasTargetUnitsLocal := TryFindInstalledTargetUnits(InstalledUnits, Result.FpcSpec, ReqTarget, '',
+      DummyUnits);
 
-    if HasNativeArmWithCross and ((Options.AutoInstallSdk and (not Options.Offline)) or HasX64TargetUnitsLocal) then
+    if (HasNativeWithCross and ((Options.AutoInstallSdk and (not Options.Offline)) or HasTargetUnitsLocal)) or
+       ((not HasEmulated) and Options.AutoInstallSdk and (not Options.Offline) and
+        RemoteIndexOffersCrossBuild(Result.FpcSpec, MachineTarget, ReqTarget)) then
     begin
-      HostSdk := ResolveSdk(Result.FpcSpec, PlatformAarch64Win64.Triplet, Result.FpcSpecLine);
-      Target := PlatformX86_64Win64;
-      IsCrossBuild := True;
-    end
-    else if HasEmulatedX64 then
-    begin
-      HostSdk := ResolveSdk(Result.FpcSpec, PlatformX86_64Win64.Triplet, Result.FpcSpecLine);
-      Target := HostSdk.HostPlatform;
-      IsCrossBuild := False;
-    end
-    else if Options.AutoInstallSdk and (not Options.Offline) and
-            HasRemoteCrossSupportForArm64Win64X64(Result.FpcSpec) then
-    begin
-      HostSdk := ResolveSdk(Result.FpcSpec, PlatformAarch64Win64.Triplet, Result.FpcSpecLine);
-      Target := PlatformX86_64Win64;
+      HostSdk := ResolveSdk(Result.FpcSpec, MachineTarget.Triplet, Result.FpcSpecLine);
+      Target := ReqTarget;
       IsCrossBuild := True;
     end
     else
     begin
-      HostSdk := ResolveSdk(Result.FpcSpec, PlatformX86_64Win64.Triplet, Result.FpcSpecLine);
+      HostSdk := ResolveSdk(Result.FpcSpec, ReqTarget.Triplet, Result.FpcSpecLine);
       Target := HostSdk.HostPlatform;
       IsCrossBuild := False;
     end;

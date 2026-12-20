@@ -14,6 +14,7 @@ type
     procedure TestRemoteEntryValidationForAllKinds;
     procedure TestRemoteEntryPlatformAndCrossHelpers;
     procedure TestIndexLookupMethods;
+    procedure TestIndexOffersCrossBuild;
     procedure TestIndexListsVersionsInNumericOrder;
     procedure TestIndexFieldOfAnotherTypeCountsAsMissing;
   end;
@@ -236,6 +237,38 @@ begin
   SysrootEntry := Default(TRemoteSysrootEntry);
   SysrootEntry.TargetTriplet := 'aarch64-linux';
   AssertTrue(SysrootEntry.TargetPlatform = PlatformAarch64Linux);
+end;
+
+procedure TSdkRemoteIndexTests.TestIndexOffersCrossBuild;
+var
+  Index: TSdkIndex;
+begin
+  Index := Default(TSdkIndex);
+  SetLength(Index.Compilers, 1);
+  Index.Compilers[0].Id := 'sdk-arm';
+  Index.Compilers[0].FpcVersion := '3.3.1';
+  Index.Compilers[0].HostOs := 'win64';
+  Index.Compilers[0].HostCpuArch := 'aarch64';
+  Index.Compilers[0].HostTriplet := 'aarch64-win64';
+  Index.Compilers[0].GitCommit := 'aaaa';
+  AssertFalse('no cross compiler',
+    Index.OffersCrossBuild('3.3.1', PlatformAarch64Win64, PlatformX86_64Win64));
+
+  SetLength(Index.Compilers[0].CrossCpus, 1);
+  Index.Compilers[0].CrossCpus[0] := 'x86_64';
+  AssertFalse('no Target Units', Index.OffersCrossBuild('3.3.1', PlatformAarch64Win64, PlatformX86_64Win64));
+
+  SetLength(Index.TargetUnits, 1);
+  Index.TargetUnits[0].Id := 'units-x64';
+  Index.TargetUnits[0].FpcVersion := '3.3.1';
+  Index.TargetUnits[0].TargetOs := 'win64';
+  Index.TargetUnits[0].TargetCpuArch := 'x86_64';
+  Index.TargetUnits[0].TargetTriplet := 'x86_64-win64';
+  Index.TargetUnits[0].GitCommit := 'aaaa';
+  AssertTrue('cross build', Index.OffersCrossBuild('3.3.1', PlatformAarch64Win64, PlatformX86_64Win64));
+  AssertFalse('other version', Index.OffersCrossBuild('3.2.2', PlatformAarch64Win64, PlatformX86_64Win64));
+  AssertFalse('other host', Index.OffersCrossBuild('3.3.1', PlatformX86_64Linux, PlatformX86_64Win64));
+  AssertFalse('other target', Index.OffersCrossBuild('3.3.1', PlatformAarch64Win64, PlatformX86_64Linux));
 end;
 
 procedure TSdkRemoteIndexTests.TestIndexLookupMethods;

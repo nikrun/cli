@@ -1309,12 +1309,10 @@ function TSdkInstallCommand.Execute(Context: TCommandContext): Integer;
 var
   Spec, LocalPath, TargetFlag, IndexUrl: string;
   Target, HostPlat: TPlatform;
-  HasCrossArmWin: Boolean;
   Opts, HostCompilerOpts: TSdkInstallOptions;
   LocalKind: TSdkComponentKind;
   CrossMode: TCrossBuildMode;
   Index: TSdkIndex;
-  HostEntry: TRemoteCompilerEntry;
   InstalledComp: TInstalledCompiler;
   InstalledDocs: TInstalledDocs;
   InstallRes: TSdkInstallResult;
@@ -1411,8 +1409,7 @@ begin
     Target := ResolvePlatformTriplet(RequireValidTargetTriplet(TargetFlag));
     HostPlat := GetHostPlatform;
     CrossMode := cbmNative;
-    if (Target <> HostPlat) and
-       (not ((HostPlat = PlatformAarch64Win64) and (Target = PlatformX86_64Win64))) then
+    if (Target <> HostPlat) and (Target <> HostPlat.SdkFallbackHost) then
     begin
       CrossMode := ClassifyCrossBuild(HostPlat, Target);
       if CrossMode = cbmUnsupported then
@@ -1425,19 +1422,10 @@ begin
 
     if Target = HostPlat then
       InstallRemoteCompilerAndDocs(Index, Spec, TPlatform.Unknown, False, Opts, Opts)
-    else if (HostPlat = PlatformAarch64Win64) and (Target = PlatformX86_64Win64) then
-    begin
-      HasCrossArmWin := Index.TryFindHostCompiler(Trim(Spec), PlatformAarch64Win64, HostEntry) and
-        HostEntry.SupportsCrossCpu(caX86_64) and
-        (Index.FindTargetUnits(Trim(Spec), PlatformX86_64Win64, HostEntry.GitCommit, False) >= 0);
-      if HasCrossArmWin then
-      begin
-        InstallRemoteCompilerAndDocs(Index, Spec, HostPlat, True, HostCompilerOpts, HostCompilerOpts);
-        AddTargetUnits(InstallTargetUnitsFromIndex(Index, Spec, Target, InstalledComp.Manifest.GitCommit, Opts));
-      end
-      else
-        InstallRemoteCompilerAndDocs(Index, Spec, PlatformX86_64Win64, True, Opts, Opts);
-    end
+    else if (Target = HostPlat.SdkFallbackHost) and
+            not Index.OffersCrossBuild(Trim(Spec), HostPlat, Target) then
+      // The machine also runs Compilers of the target: without a cross build its Compiler is installed
+      InstallRemoteCompilerAndDocs(Index, Spec, Target, True, Opts, Opts)
     else
     begin
       InstallRemoteCompilerAndDocs(Index, Spec, HostPlat, True, HostCompilerOpts, HostCompilerOpts);

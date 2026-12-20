@@ -141,6 +141,9 @@ type
       out Entry: TRemoteCompilerEntry): Boolean;
     function TryFindExactHostCompiler(const FpcVersion: string; Host: TPlatform;
       out Entry: TRemoteCompilerEntry): Boolean;
+    { Whether the newest compiler build of FpcVersion for Host cross-compiles to the CPU of Target and the
+      index lists Target Units of Target for it. }
+    function OffersCrossBuild(const FpcVersion: string; Host, Target: TPlatform): Boolean;
     { The index entry of the compiler build Pin names (same FPC version, host triplet and commit);
       False when the index no longer lists it. Raises when both name an archive checksum and they differ. }
     function TryFindPinnedCompiler(const Pin: TSdkPin; out Entry: TRemoteCompilerEntry): Boolean;
@@ -730,6 +733,15 @@ begin
       Entry := Compilers[I];
       Exit(True);
     end;
+end;
+
+function TSdkIndex.OffersCrossBuild(const FpcVersion: string; Host, Target: TPlatform): Boolean;
+var
+  HostEntry: TRemoteCompilerEntry;
+begin
+  Result := TryFindHostCompiler(FpcVersion, Host, HostEntry) and
+    HostEntry.SupportsCrossCpu(Target.CpuArch) and
+    (FindTargetUnits(FpcVersion, Target, HostEntry.GitCommit, False) >= 0);
 end;
 
 function TSdkIndex.TryFindPinnedCompiler(const Pin: TSdkPin; out Entry: TRemoteCompilerEntry): Boolean;
