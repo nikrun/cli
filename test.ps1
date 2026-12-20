@@ -764,7 +764,7 @@ try {
     $colorOnEq = Invoke-NikSplitStreams -NikHome $TestHome -NoGlobalArgs -EnvVars $colorEnv -Arguments @('--nikrun-home', $TestHome, '--no-color=false', 'sdk', 'list') -AllowFailure
     Assert-True ($colorOnEq.ExitCode -eq 0 -and $colorOnEq.StdOut.Contains($esc)) 'nik --no-color=false keeps colors on'
     $colorBad = Invoke-NikSplitStreams -NikHome $TestHome -NoGlobalArgs -EnvVars $colorEnv -Arguments @('--nikrun-home', $TestHome, '--no-color=maybe', 'sdk', 'list') -AllowFailure
-    Assert-True ($colorBad.ExitCode -eq 2 -and $colorBad.StdErr -match 'invalid value "maybe" for flag --no-color') 'nik --no-color=maybe is rejected as a usage error'
+    Assert-True ($colorBad.ExitCode -eq 2 -and $colorBad.StdErr -match 'invalid value maybe for flag --no-color') 'nik --no-color=maybe is rejected as a usage error'
 
     $emptyHome = Invoke-NikSplitStreams -NikHome $TestHome -NoGlobalArgs -Arguments @('--nikrun-home=', 'sdk', 'list', '--json') -AllowFailure
     $emptyHomeObj = $null
@@ -1024,7 +1024,7 @@ template:
     foreach ($isoKind in @('--lib', '--pkg')) {
         $InitIsoDir = Join-Path $WorkDir ('init-iso' + $isoKind)
         $initIso = Invoke-Nik -NikHome $TestHome -Arguments @('init', $InitIsoDir, $isoKind, '--template', $IsoTemplatePath, '--fpc', '3.3.1') -AllowFailure
-        Assert-True ($initIso.ExitCode -eq 2 -and $initIso.Output -match "Mode 'iso'.*cannot be used with $isoKind" -and -not (Test-Path $InitIsoDir)) "nik init $isoKind rejects a template with mode iso (exit 2, nothing created)"
+        Assert-True ($initIso.ExitCode -eq 2 -and $initIso.Output -match "Mode iso.*cannot be used with $isoKind" -and -not (Test-Path $InitIsoDir)) "nik init $isoKind rejects a template with mode iso (exit 2, nothing created)"
     }
     $InitIsoProgDir = Join-Path $WorkDir 'init-iso-program'
     $initIsoProg = Invoke-Nik -NikHome $TestHome -Arguments @('init', $InitIsoProgDir, '--template', $IsoTemplatePath, '--fpc', '3.3.1') -AllowFailure
@@ -1097,7 +1097,7 @@ progarm:
   entry: main.pas
 "@ | Set-Content -Path (Join-Path $BadRootDir 'nik.yaml') -Encoding UTF8
     $badRootRes = Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $BadRootDir) -AllowFailure
-    Assert-True ($badRootRes.ExitCode -ne 0 -and $badRootRes.Output -match "Unknown key 'progarm'" -and $badRootRes.Output -match "did you mean 'program'") 'nik build detects root artifact key typos with suggestion'
+    Assert-True ($badRootRes.ExitCode -ne 0 -and $badRootRes.Output -match "Unknown key progarm" -and $badRootRes.Output -match "did you mean program") 'nik build detects root artifact key typos with suggestion'
 
     # 13b. Typo inside 'program:' section & JSON preflight error
     $BadProjDir = Join-Path $WorkDir 'bad-yaml-proj'
@@ -1111,10 +1111,10 @@ program:
 "@ | Set-Content -Path (Join-Path $BadProjDir 'nik.yaml') -Encoding UTF8
 
     $typoRes = Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $BadProjDir) -AllowFailure
-    Assert-True ($typoRes.ExitCode -ne 0 -and $typoRes.Output -match "Unknown key 'buid'" -and $typoRes.Output -match "did you mean 'build'") 'nik build detects nested YAML key typos with line number and suggestion'
+    Assert-True ($typoRes.ExitCode -ne 0 -and $typoRes.Output -match "Unknown key buid" -and $typoRes.Output -match "did you mean build") 'nik build detects nested YAML key typos with line number and suggestion'
 
     $typoJson = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $BadProjDir, '--json') -AllowFailure).Output | ConvertFrom-Json
-    Assert-True ($typoJson.success -eq $false -and $typoJson.error -match "Unknown key 'buid'") 'nik build --json emits valid JSON on manifest validation error'
+    Assert-True ($typoJson.success -eq $false -and $typoJson.error -match 'Unknown key `buid`') 'nik build --json emits valid JSON on manifest validation error'
 
     # 13c. 'library:' without 'entry' hints about 'package:' for source unit collections
     $LibNoEntryDir = Join-Path $WorkDir 'lib-no-entry'
@@ -1126,7 +1126,7 @@ library:
     unitPaths: [src]
 "@ | Set-Content -Path (Join-Path $LibNoEntryDir 'nik.yaml') -Encoding UTF8
     $libNoEntryRes = Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $LibNoEntryDir) -AllowFailure
-    Assert-True ($libNoEntryRes.ExitCode -ne 0 -and $libNoEntryRes.Output -match "Did you mean 'package'") "nik build hints about 'package' when 'library' omits 'entry'"
+    Assert-True ($libNoEntryRes.ExitCode -ne 0 -and $libNoEntryRes.Output -match "Did you mean package") "nik build hints about 'package' when 'library' omits 'entry'"
 
     # 13e. 'package:' rejects top-level 'entry', and direct 'nik build' explains package nature
     $PkgWithEntryDir = Join-Path $WorkDir 'pkg-with-entry'
@@ -1138,7 +1138,7 @@ package:
   entry: main.pas
 "@ | Set-Content -Path (Join-Path $PkgWithEntryDir 'nik.yaml') -Encoding UTF8
     $pkgEntryRes = Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $PkgWithEntryDir) -AllowFailure
-    Assert-True ($pkgEntryRes.ExitCode -ne 0 -and $pkgEntryRes.Output -match "cannot specify 'entry'") "nik build rejects 'entry' directly inside 'package'"
+    Assert-True ($pkgEntryRes.ExitCode -ne 0 -and $pkgEntryRes.Output -match "cannot specify entry") "nik build rejects 'entry' directly inside 'package'"
 
     @"
 package:
@@ -1162,7 +1162,7 @@ program:
   entry: main.pas
 "@ | Set-Content -Path (Join-Path $MissingFpcDir 'nik.yaml') -Encoding UTF8
     $noFpcRes = Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $MissingFpcDir) -AllowFailure
-    Assert-True ($noFpcRes.ExitCode -ne 0 -and $noFpcRes.Output -match "Missing required 'program\.toolchain\.fpc'") 'nik build requires explicit toolchain.fpc in nik.yaml'
+    Assert-True ($noFpcRes.ExitCode -ne 0 -and $noFpcRes.Output -match "Missing required program\.toolchain\.fpc") 'nik build requires explicit toolchain.fpc in nik.yaml'
 
     @"
 program:
@@ -1172,7 +1172,7 @@ program:
     fpc: ">=3.2.2"
 "@ | Set-Content -Path (Join-Path $RangeFpcDir 'nik.yaml') -Encoding UTF8
     $rangeFpcRes = Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $RangeFpcDir) -AllowFailure
-    Assert-True ($rangeFpcRes.ExitCode -ne 0 -and $rangeFpcRes.Output -match "Invalid program\.toolchain\.fpc '>=3\.2\.2'") 'nik build rejects SemVer ranges in toolchain.fpc'
+    Assert-True ($rangeFpcRes.ExitCode -ne 0 -and $rangeFpcRes.Output -match "Invalid program\.toolchain\.fpc >=3\.2\.2") 'nik build rejects SemVer ranges in toolchain.fpc'
 
     # 13f. Target selector typo detection in 'targets:'
     $BadTargetDir = Join-Path $WorkDir 'bad-target-proj'
@@ -1187,7 +1187,7 @@ program:
         defines: [WIN]
 "@ | Set-Content -Path (Join-Path $BadTargetDir 'nik.yaml') -Encoding UTF8
     $badTargetRes = Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $BadTargetDir) -AllowFailure
-    Assert-True ($badTargetRes.ExitCode -ne 0 -and $badTargetRes.Output -match "Unknown target selector 'windwos'" -and $badTargetRes.Output -match "did you mean 'windows'") "nik build detects target selector typos in 'targets'"
+    Assert-True ($badTargetRes.ExitCode -ne 0 -and $badTargetRes.Output -match "Unknown target selector windwos" -and $badTargetRes.Output -match "did you mean windows") "nik build detects target selector typos in 'targets'"
 
     # 13g. nik build automatic missing-SDK provisioning via mock index, --offline guard & --json stdout purity
     $AutoMockHome = Join-Path $WorkDir 'nikrun-auto-mock-home'
@@ -1205,12 +1205,12 @@ program:
 
     # --offline must NEVER touch the network (even with an unreachable index URL) and must report missing local Compiler cleanly
     $offlineMissHuman = Invoke-NikSplitStreams -NikHome $AutoMockHome -Arguments @('build', '-m', $AutoMockProj, '--offline') -EnvVars @{ NIKRUN_SDK_INDEX_URL = 'http://127.0.0.1:1/unreachable-index.json' } -AllowFailure
-    Assert-True ($offlineMissHuman.ExitCode -ne 0 -and $offlineMissHuman.StdErr -match "Installed Free Pascal Compiler '3\.2\.2' not found" -and -not (Test-Path ([System.IO.Path]::Combine($AutoMockHome, 'sdk', 'compilers')))) 'nik build --offline fails cleanly without network access when required Compiler is missing locally'
+    Assert-True ($offlineMissHuman.ExitCode -ne 0 -and $offlineMissHuman.StdErr -match "Installed Free Pascal Compiler 3\.2\.2 not found" -and -not (Test-Path ([System.IO.Path]::Combine($AutoMockHome, 'sdk', 'compilers')))) 'nik build --offline fails cleanly without network access when required Compiler is missing locally'
 
     $offlineMissJsonRaw = Invoke-NikSplitStreams -NikHome $AutoMockHome -Arguments @('build', '-m', $AutoMockProj, '--offline', '--json') -EnvVars @{ NIKRUN_SDK_INDEX_URL = 'http://127.0.0.1:1/unreachable-index.json' } -AllowFailure
     Assert-True ($offlineMissJsonRaw.ExitCode -ne 0 -and [string]::IsNullOrWhiteSpace($offlineMissJsonRaw.StdErr)) 'nik build --offline --json keeps stderr clean and emits structured error on stdout'
     $offlineMissJson = $offlineMissJsonRaw.StdOut.Trim() | ConvertFrom-Json
-    Assert-True ($offlineMissJson.success -eq $false -and $offlineMissJson.sdkInstalled -eq $false -and $offlineMissJson.error -match "Installed Free Pascal Compiler '3\.2\.2' not found") 'nik build --offline --json reports sdkInstalled=false and missing local Compiler error'
+    Assert-True ($offlineMissJson.success -eq $false -and $offlineMissJson.sdkInstalled -eq $false -and $offlineMissJson.error -match 'Installed Free Pascal Compiler `3\.2\.2` not found') 'nik build --offline --json reports sdkInstalled=false and missing local Compiler error'
 
     # Corrupted SHA-256 archive must be rejected during nik build auto-install with clean JSON stdout
     @"
@@ -1278,7 +1278,7 @@ program:
 
     Set-PinMockLock $Mock331New.SdkId $Mock331New.GitCommit ''
     $pinLockedOffline = (Invoke-NikSplitStreams -NikHome $PinMockHome -Arguments @('build', '-m', $PinMockProj, '--locked', '--offline', '--json') -EnvVars $PinIndexEnv -AllowFailure).StdOut.Trim() | ConvertFrom-Json
-    Assert-True ($pinLockedOffline.success -eq $false -and $pinLockedOffline.error -match 'commit b331b331' -and $pinLockedOffline.error -match "commit $($Mock331.GitCommit.Substring(0, 8))" -and $pinLockedOffline.error -match '--locked') "nik build --locked refuses an installed Compiler build other than the pinned one and names both commits"
+    Assert-True ($pinLockedOffline.success -eq $false -and $pinLockedOffline.error -match 'commit `b331b331`' -and $pinLockedOffline.error -match "commit ``$($Mock331.GitCommit.Substring(0, 8))``" -and $pinLockedOffline.error -match '--locked') "nik build --locked refuses an installed Compiler build other than the pinned one and names both commits"
 
     $pinLockedOnline = (Invoke-NikSplitStreams -NikHome $PinMockHome -Arguments @('build', '-m', $PinMockProj, '--locked', '--json') -EnvVars $PinIndexEnv -AllowFailure).StdOut.Trim() | ConvertFrom-Json
     Assert-True ($pinLockedOnline.sdkInstalled -eq $true -and $pinLockedOnline.error -match 'Entry source file not found' -and (Test-Path ([System.IO.Path]::Combine($PinMockHome, 'sdk', 'compilers', $Mock331New.SdkId)))) 'nik build --locked installs the pinned Compiler build when another build of that version is installed'
@@ -1912,7 +1912,7 @@ program:
             New-Item -ItemType Directory -Force -Path $AutoRealHome | Out-Null
 
             $autoRealOffline = Invoke-NikSplitStreams -NikHome $AutoRealHome -Arguments @('build', '-m', $QuickInitDir, '--offline') -EnvVars @{ NIKRUN_SDK_INDEX_URL = $RealIndexUrl } -AllowFailure
-            Assert-True ($autoRealOffline.ExitCode -ne 0 -and $autoRealOffline.StdErr -match "Installed Free Pascal Compiler '$([regex]::Escape($realFpcVersion))' not found" -and -not (Test-Path ([System.IO.Path]::Combine($AutoRealHome, 'sdk', 'compilers')))) 'nik build --offline refuses to download real Compiler into empty NIKRUN_HOME'
+            Assert-True ($autoRealOffline.ExitCode -ne 0 -and $autoRealOffline.StdErr -match "Installed Free Pascal Compiler $([regex]::Escape($realFpcVersion)) not found" -and -not (Test-Path ([System.IO.Path]::Combine($AutoRealHome, 'sdk', 'compilers')))) 'nik build --offline refuses to download real Compiler into empty NIKRUN_HOME'
 
             $autoRealFirst = Invoke-NikSplitStreams -NikHome $AutoRealHome -Arguments @('build', '-m', $QuickInitDir, '--clean', '--json') -EnvVars @{ NIKRUN_SDK_INDEX_URL = $RealIndexUrl }
             Assert-True ([string]::IsNullOrWhiteSpace($autoRealFirst.StdErr) -and $autoRealFirst.StdOut.Trim() -notmatch "[\r\n]" -and $autoRealFirst.StdOut.Trim() -match '^\{') 'nik build --json auto-installing real SDK emits pure single-line JSON on stdout with empty stderr'
@@ -2110,9 +2110,9 @@ program:
 
             # 14d. Profile overriding toolchain.fpc triggers target Compiler lookup (--offline local check & online remote index lookup)
             $missSdkOffline = Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $AppDir, '--profile', 'missing-sdk', '--offline') -AllowFailure
-            Assert-True ($missSdkOffline.ExitCode -ne 0 -and $missSdkOffline.Output -match "Installed Free Pascal Compiler '9\.8\.7' not found") 'Profile toolchain.fpc override selects profile-specific Compiler version (--offline)'
+            Assert-True ($missSdkOffline.ExitCode -ne 0 -and $missSdkOffline.Output -match "Installed Free Pascal Compiler 9\.8\.7 not found") 'Profile toolchain.fpc override selects profile-specific Compiler version (--offline)'
             $missSdkOnline = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('build', '-m', $AppDir, '--profile', 'missing-sdk') -EnvVars @{ NIKRUN_SDK_INDEX_URL = $RealIndexUrl } -AllowFailure
-            Assert-True ($missSdkOnline.ExitCode -ne 0 -and $missSdkOnline.StdErr -match "No prebuilt Compiler '9\.8\.7' found") 'Profile toolchain.fpc override attempts remote lookup when online and fails cleanly if absent from index'
+            Assert-True ($missSdkOnline.ExitCode -ne 0 -and $missSdkOnline.StdErr -match "No prebuilt Compiler 9\.8\.7 found") 'Profile toolchain.fpc override attempts remote lookup when online and fails cleanly if absent from index'
 
             # 14e. Shared 'library:' build produces native .dll/.so/.dylib automatically
             @"
@@ -3649,7 +3649,7 @@ end.
 
         Assert-True ($sess3.Exited -and $sess3.ExitCode -eq 0) 'nik lsp stays alive and exits cleanly with 0 even when workspace nik.yaml is invalid'
         $ymlDiagNotif = @($sess3.Frames | Where-Object { $_.PSObject.Properties['method'] -and $_.method -eq 'textDocument/publishDiagnostics' -and $_.params.uri -match 'nik\.yaml$' })[0]
-        Assert-True ($null -ne $ymlDiagNotif -and $ymlDiagNotif.params.diagnostics[0].source -eq 'nik.yaml' -and $ymlDiagNotif.params.diagnostics[0].message -match "use 'program'") 'nik lsp publishes helpful error diagnostic directly onto broken nik.yaml'
+        Assert-True ($null -ne $ymlDiagNotif -and $ymlDiagNotif.params.diagnostics[0].source -eq 'nik.yaml' -and $ymlDiagNotif.params.diagnostics[0].message -match 'use `program`') 'nik lsp publishes helpful error diagnostic directly onto broken nik.yaml'
         $fallbackSymResp = @($sess3.Frames | Where-Object { $_.PSObject.Properties['id'] -and $_.id -eq 31 })[0]
         Assert-True ($null -ne $fallbackSymResp -and $fallbackSymResp.result[0].name -eq 'LegacyAnswer') 'nik lsp still provides Pascal symbol intelligence via fallback SDK when nik.yaml is broken'
 
@@ -3711,7 +3711,7 @@ end.
             Assert-True ($sessNoAuto.Exited -and $sessNoAuto.ExitCode -eq 0) 'nik lsp starts and shuts down cleanly when required SDK is missing locally'
             Assert-True (-not (Test-Path ([System.IO.Path]::Combine($LspNoAutoHome, 'sdk', 'compilers')))) 'nik lsp never downloads missing Compilers silently in the background'
             $noAutoYmlDiag = @($sessNoAuto.Frames | Where-Object { $_.PSObject.Properties['method'] -and $_.method -eq 'textDocument/publishDiagnostics' -and $_.params.uri -match 'nik\.yaml$' })[0]
-            Assert-True ($null -ne $noAutoYmlDiag -and $noAutoYmlDiag.params.diagnostics[0].message -match "Installed Free Pascal Compiler '3\.2\.2' not found" -and $noAutoYmlDiag.params.diagnostics[0].range.start.line -eq 4) 'nik lsp reports missing Compiler diagnostic on toolchain.fpc line of nik.yaml instead of blocking on network download'
+            Assert-True ($null -ne $noAutoYmlDiag -and $noAutoYmlDiag.params.diagnostics[0].message -match 'Installed Free Pascal Compiler `3\.2\.2` not found' -and $noAutoYmlDiag.params.diagnostics[0].range.start.line -eq 4) 'nik lsp reports missing Compiler diagnostic on toolchain.fpc line of nik.yaml instead of blocking on network download'
             $noAutoSymResp = @($sessNoAuto.Frames | Where-Object { $_.PSObject.Properties['id'] -and $_.id -eq 36 })[0]
             Assert-True ($null -ne $noAutoSymResp -and @($noAutoSymResp.result | Where-Object { $_.name -eq 'LocalHelperValue' }).Count -eq 1) 'nik lsp still provides local AST document symbols via CodeTools even without an installed SDK'
 
@@ -3731,7 +3731,7 @@ end.
             Assert-True ($sessNoAutoYml.Exited -and $sessNoAutoYml.ExitCode -eq 0) 'nik lsp exits cleanly after nik.yaml of a workspace without SDK was opened'
             $noAutoYmlFrames = @($sessNoAutoYml.Frames | Where-Object { $_.PSObject.Properties['method'] -and $_.method -eq 'textDocument/publishDiagnostics' -and $_.params.uri -eq $noAutoManifestUri })
             $noAutoYmlMessages = @($noAutoYmlFrames | ForEach-Object { @($_.params.diagnostics | ForEach-Object { $_.message }) -join ' | ' })
-            Assert-True (($noAutoYmlFrames.Count -ge 3) -and @($noAutoYmlFrames | Where-Object { @($_.params.diagnostics | Where-Object { $_.message -match "Installed Free Pascal Compiler '3\.2\.2' not found" }).Count -ne 1 }).Count -eq 0) "nik lsp keeps the workspace error on nik.yaml when it is opened and edited (published: $($noAutoYmlMessages -join ' ; '))"
+            Assert-True (($noAutoYmlFrames.Count -ge 3) -and @($noAutoYmlFrames | Where-Object { @($_.params.diagnostics | Where-Object { $_.message -match 'Installed Free Pascal Compiler `3\.2\.2` not found' }).Count -ne 1 }).Count -eq 0) "nik lsp keeps the workspace error on nik.yaml when it is opened and edited (published: $($noAutoYmlMessages -join ' ; '))"
 
             # A problem in the unsaved text is reported next to it
             $sessNoAutoBad = Invoke-LspSession -NikHomeDir $LspNoAutoHome -ProjectPath $LspMissingSdkProj -LogPath '' -Messages @(
@@ -3743,7 +3743,7 @@ end.
             )
             $noAutoBadFrames = @($sessNoAutoBad.Frames | Where-Object { $_.PSObject.Properties['method'] -and $_.method -eq 'textDocument/publishDiagnostics' -and $_.params.uri -eq $noAutoManifestUri })
             $noAutoBadLast = @($noAutoBadFrames[$noAutoBadFrames.Count - 1].params.diagnostics | ForEach-Object { $_.message })
-            Assert-True ((@($noAutoBadLast | Where-Object { $_ -match "use 'program'" }).Count -eq 1) -and (@($noAutoBadLast | Where-Object { $_ -match 'not found' }).Count -eq 1)) "nik lsp reports an error of the unsaved nik.yaml together with the workspace error (published: $($noAutoBadLast -join ' | '))"
+            Assert-True ((@($noAutoBadLast | Where-Object { $_ -match 'use `program`' }).Count -eq 1) -and (@($noAutoBadLast | Where-Object { $_ -match 'not found' }).Count -eq 1)) "nik lsp reports an error of the unsaved nik.yaml together with the workspace error (published: $($noAutoBadLast -join ' | '))"
         } finally {
             $env:NIKRUN_SDK_INDEX_URL = $prevIdxEnv
         }
@@ -5144,7 +5144,7 @@ end.
     foreach ($compatRun in @(@('build', $CliRoot), @('test', $CliRoot))) {
         $compatRes = Invoke-Nik -NikHome $compatHome -Arguments @($compatRun[0], '-m', $compatRun[1], '--profile', 'fpc322', '--offline', '--json') -AllowFailure
         $compatJson = $compatRes.Output | ConvertFrom-Json
-        Assert-True ($compatRes.ExitCode -ne 0 -and $compatJson.error -match "Compiler '3\.2\.2' not found") "nik $($compatRun[0]) --profile fpc322 selects Free Pascal 3.2.2 ($(Split-Path -Leaf $compatRun[1]))"
+        Assert-True ($compatRes.ExitCode -ne 0 -and $compatJson.error -match 'Compiler `3\.2\.2` not found') "nik $($compatRun[0]) --profile fpc322 selects Free Pascal 3.2.2 ($(Split-Path -Leaf $compatRun[1]))"
     }
 
     # -------------------------------------------------------------------------
