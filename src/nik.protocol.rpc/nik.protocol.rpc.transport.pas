@@ -227,9 +227,9 @@ begin
   begin
     N := FInput.Read(Buffer[TotalRead], ByteCount - TotalRead);
     if N <= 0 then
-      raise ERpcProtocolError.Create(RPC_ERR_PARSE_ERROR,
-        Format('Unexpected EOF while reading JSON-RPC payload (%d of %d bytes read).',
-          [TotalRead, ByteCount]));
+      raise ERpcProtocolError.CreateFmt(RPC_ERR_PARSE_ERROR,
+        'Unexpected EOF while reading JSON-RPC payload (%d of %d bytes read).',
+        [TotalRead, ByteCount]);
     Inc(TotalRead, N);
   end;
 end;

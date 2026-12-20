@@ -491,8 +491,8 @@ begin
     if not Index.TryFindPinnedCompiler(Pin, Entry) then
       raise ENikError.Create(LockedSdkMismatchMessage(Pin, Result, True));
     if not QuietInstall then
-      LogInfo(Format('Installing the Free Pascal Compiler `%s` that nik.lock pins into `%s`...',
-        [Entry.Id, GetNikrunCompilersDir]));
+      LogInfo('Installing the Free Pascal Compiler `%s` that nik.lock pins into `%s`...',
+        [Entry.Id, GetNikrunCompilersDir]);
     Result := InstallRemoteCompilerEntry(Entry, TSdkInstallOptions.Create(False, QuietInstall));
     TryEnsureDocsForVersion(Index, Entry.FpcVersion, TSdkInstallOptions.Create(False, QuietInstall), InstalledDocs);
     AutoInstalled := True;
@@ -508,16 +508,16 @@ begin
     InstallTarget := TPlatform.Unknown;
     ExplicitHost := False;
     if not QuietInstall then
-      LogInfo(Format('Required Free Pascal Compiler `%s` is not installed locally — installing into `%s`...',
-        [TrimmedVer, GetNikrunCompilersDir]));
+      LogInfo('Required Free Pascal Compiler `%s` is not installed locally — installing into `%s`...',
+        [TrimmedVer, GetNikrunCompilersDir]);
   end
   else
   begin
     InstallTarget := ResolvePlatformTriplet(EffTarget);
     ExplicitHost := True;
     if not QuietInstall then
-      LogInfo(Format('Required Free Pascal Compiler `%s` (`%s`) is not installed locally — installing into `%s`...',
-        [TrimmedVer, EffTarget, GetNikrunCompilersDir]));
+      LogInfo('Required Free Pascal Compiler `%s` (`%s`) is not installed locally — installing into `%s`...',
+        [TrimmedVer, EffTarget, GetNikrunCompilersDir]);
   end;
 
   Result := InstallCompilerForBuild(TrimmedVer, InstallTarget, ExplicitHost, Pins, QuietInstall);
@@ -596,8 +596,8 @@ begin
   begin
     if Trim(Options.UnpinnedFpcVersion) = '' then
       RaiseSourceError(Parsed.ManifestPath, Parsed.RootLine,
-        Format('Missing required `%s.toolchain.fpc` (e.g. `3.2.2` or `3.3.1`).',
-        [ArtifactKindOf(Parsed.Kind).Name]));
+        'Missing required `%s.toolchain.fpc` (e.g. `3.2.2` or `3.3.1`).',
+        [ArtifactKindOf(Parsed.Kind).Name]);
     Result.FpcSpec := Trim(Options.UnpinnedFpcVersion);
   end;
 

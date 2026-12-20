@@ -50,11 +50,16 @@ function StepLine(const Message: string): string;
 function SuccessLine(const Message: string): string;
 function InfoLine(const Message: string): string;
 function WarnLine(const Message: string): string;
-procedure WriteStep(const Message: string);
-procedure WriteSuccess(const Message: string);
-procedure WriteInfo(const Message: string);
-procedure WriteWarn(const Message: string);
-procedure WriteError(const Message: string);
+procedure WriteStep(const Message: string); overload;
+procedure WriteStep(const Fmt: string; const Args: array of const); overload;
+procedure WriteSuccess(const Message: string); overload;
+procedure WriteSuccess(const Fmt: string; const Args: array of const); overload;
+procedure WriteInfo(const Message: string); overload;
+procedure WriteInfo(const Fmt: string; const Args: array of const); overload;
+procedure WriteWarn(const Message: string); overload;
+procedure WriteWarn(const Fmt: string; const Args: array of const); overload;
+procedure WriteError(const Message: string); overload;
+procedure WriteError(const Fmt: string; const Args: array of const); overload;
 function FormatJsonOutput(Data: TJSONData): string;
 procedure WriteJson(Data: TJSONData);
 procedure WriteProgress(const Title: string; BytesRead, TotalBytes: Int64);
@@ -367,10 +372,20 @@ begin
   Flush(Output);
 end;
 
+procedure WriteStep(const Fmt: string; const Args: array of const);
+begin
+  WriteStep(Format(Fmt, Args));
+end;
+
 procedure WriteSuccess(const Message: string);
 begin
   FinishProgress;
   WriteLn(SuccessLine(Message));
+end;
+
+procedure WriteSuccess(const Fmt: string; const Args: array of const);
+begin
+  WriteSuccess(Format(Fmt, Args));
 end;
 
 procedure WriteInfo(const Message: string);
@@ -379,10 +394,20 @@ begin
   WriteLn(InfoLine(Message));
 end;
 
+procedure WriteInfo(const Fmt: string; const Args: array of const);
+begin
+  WriteInfo(Format(Fmt, Args));
+end;
+
 procedure WriteWarn(const Message: string);
 begin
   FinishProgress;
   WriteLn(StdErr, WarnLine(Message));
+end;
+
+procedure WriteWarn(const Fmt: string; const Args: array of const);
+begin
+  WriteWarn(Format(Fmt, Args));
 end;
 
 procedure WriteError(const Message: string);
@@ -390,6 +415,11 @@ begin
   FinishProgress;
   WriteLn(StdErr, StyleWith(GErrOptions, trError, 'error:') + ' ' +
     RenderInline(GErrOptions, Message, PlainStyle));
+end;
+
+procedure WriteError(const Fmt: string; const Args: array of const);
+begin
+  WriteError(Format(Fmt, Args));
 end;
 
 function FormatJsonOutput(Data: TJSONData): string;

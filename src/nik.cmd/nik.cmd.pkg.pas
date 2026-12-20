@@ -328,9 +328,9 @@ begin
   Context.WriteLine(RenderOut(PackageTable(Res.Packages, False)));
   Context.WriteLine('');
   if Res.LockUpdated then
-    WriteSuccess(Format('Fetched %d package(s) and updated nik.lock.', [Length(Res.Packages)]))
+    WriteSuccess('Fetched %d package(s) and updated nik.lock.', [Length(Res.Packages)])
   else
-    WriteSuccess(Format('Verified %d package(s) up to date.', [Length(Res.Packages)]));
+    WriteSuccess('Verified %d package(s) up to date.', [Length(Res.Packages)]);
 end;
 
 { TPkgUpdateTextReporter }
@@ -341,7 +341,7 @@ begin
   if Length(Res.Packages) = 0 then
     WriteInfo('No dependencies declared in nik.yaml.')
   else if Res.LockUpdated then
-    WriteSuccess(Format('Updated nik.lock (%d package(s) resolved).', [Length(Res.Packages)]))
+    WriteSuccess('Updated nik.lock (%d package(s) resolved).', [Length(Res.Packages)])
   else
     WriteSuccess('All locked packages already match the latest compatible versions.');
 end;

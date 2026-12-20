@@ -213,8 +213,8 @@ begin
             'No prebuilt Compiler `%s` found for host `%s` in remote index. Run `nik sdk list --remote` to inspect available versions.',
             [Groups[I].FpcVersion, Groups[I].Host.Triplet]);
         if not Options.Quiet then
-          LogWarn(Format('Skipping FPC `%s` (`%s`): no matching prebuilt Compiler in remote index.',
-            [Groups[I].FpcVersion, Groups[I].Host.Triplet]));
+          LogWarn('Skipping FPC `%s` (`%s`): no matching prebuilt Compiler in remote index.',
+            [Groups[I].FpcVersion, Groups[I].Host.Triplet]);
         Continue;
       end;
 
@@ -243,10 +243,10 @@ begin
       else
       begin
         if not Options.Quiet then
-          LogPhaseStep(lpResolve, Format('Updating FPC `%s` (`%s`): `%s` -> `%s`...',
+          LogPhaseStep(lpResolve, 'Updating FPC `%s` (`%s`): `%s` -> `%s`...',
             [Groups[I].FpcVersion, Groups[I].Host.Triplet,
              ShortCommitOrUnknown(PrevSnap.Manifest.GitCommit),
-             ShortCommitOrUnknown(Entry.GitCommit)]));
+             ShortCommitOrUnknown(Entry.GitCommit)]);
         CurrentCompiler := InstallRemoteCompilerEntry(Entry, ForceOpts);
       end;
 
@@ -288,9 +288,9 @@ begin
       begin
         Item.Action := cuaUpToDate;
         if not Options.Quiet then
-          LogSuccess(Format('Compiler `%s` (`%s`) is already up to date (`%s`).',
+          LogSuccess('Compiler `%s` (`%s`) is already up to date (`%s`).',
             [Groups[I].FpcVersion, Groups[I].Host.Triplet,
-             ShortCommitOrUnknown(CurrentCompiler.Manifest.GitCommit)]));
+             ShortCommitOrUnknown(CurrentCompiler.Manifest.GitCommit)]);
       end;
 
       SetLength(Result.Compilers, ResCount + 1);
@@ -334,10 +334,10 @@ begin
       else
       begin
         if not Options.Quiet then
-          LogPhaseStep(lpResolve, Format('Updating Target Units `%s` (`%s`): `%s` -> `%s`...',
+          LogPhaseStep(lpResolve, 'Updating Target Units `%s` (`%s`): `%s` -> `%s`...',
             [TargetGroups[I].FpcVersion, TargetGroups[I].Target.Triplet,
              ShortCommitOrUnknown(PrevTargetSnap.Manifest.GitCommit),
-             ShortCommitOrUnknown(TargetEntry.GitCommit)]));
+             ShortCommitOrUnknown(TargetEntry.GitCommit)]);
         CurrentTarget := InstallRemoteTargetUnitsEntry(TargetEntry, ForceOpts);
       end;
 
@@ -379,9 +379,9 @@ begin
       begin
         TargetItem.Action := cuaUpToDate;
         if not Options.Quiet then
-          LogSuccess(Format('Target Units `%s` (`%s`) is already up to date (`%s`).',
+          LogSuccess('Target Units `%s` (`%s`) is already up to date (`%s`).',
             [TargetGroups[I].FpcVersion, TargetGroups[I].Target.Triplet,
-             ShortCommitOrUnknown(CurrentTarget.Manifest.GitCommit)]));
+             ShortCommitOrUnknown(CurrentTarget.Manifest.GitCommit)]);
       end;
 
       SetLength(Result.TargetUnits, TargetResCount + 1);
@@ -428,13 +428,13 @@ begin
         if not Options.Quiet then
         begin
           if Length(DocsGroups[I].Snapshots) = 0 then
-            LogPhaseStep(lpResolve, Format('Installing Documentation for FPC `%s` (`%s`)...',
-              [DocsGroups[I].FpcVersion, ShortCommitOrUnknown(DocsEntry.GitCommit)]))
+            LogPhaseStep(lpResolve, 'Installing Documentation for FPC `%s` (`%s`)...',
+              [DocsGroups[I].FpcVersion, ShortCommitOrUnknown(DocsEntry.GitCommit)])
           else
-            LogPhaseStep(lpResolve, Format('Updating Documentation for FPC `%s`: `%s` -> `%s`...',
+            LogPhaseStep(lpResolve, 'Updating Documentation for FPC `%s`: `%s` -> `%s`...',
               [DocsGroups[I].FpcVersion,
                ShortCommitOrUnknown(PrevDocsSnap.Manifest.GitCommit),
-               ShortCommitOrUnknown(DocsEntry.GitCommit)]));
+               ShortCommitOrUnknown(DocsEntry.GitCommit)]);
         end;
         CurrentDocs := InstallRemoteDocsEntry(DocsEntry, ForceOpts);
       end;
@@ -476,8 +476,8 @@ begin
       begin
         DocsItem.Action := cuaUpToDate;
         if not Options.Quiet then
-          LogSuccess(Format('Documentation for FPC `%s` is already up to date (`%s`).',
-            [DocsGroups[I].FpcVersion, ShortCommitOrUnknown(CurrentDocs.Manifest.GitCommit)]));
+          LogSuccess('Documentation for FPC `%s` is already up to date (`%s`).',
+            [DocsGroups[I].FpcVersion, ShortCommitOrUnknown(CurrentDocs.Manifest.GitCommit)]);
       end;
 
       SetLength(Result.Docs, DocsResCount + 1);

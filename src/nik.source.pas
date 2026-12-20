@@ -520,7 +520,7 @@ begin
         raise ENikError.CreateFmt('Unsafe path `%s` in source URL.', [SubPath]);
 
       if not AOpts.Quiet then
-        LogInfo(Format('Fetching `%s` @ `%s`...', [Parts.RepoUrl, Copy(Commit, 1, 12)]));
+        LogInfo('Fetching `%s` @ `%s`...', [Parts.RepoUrl, Copy(Commit, 1, 12)]);
       Fetcher.EnsureCached(Commit, '', Commit40, CacheDir, Integrity);
     finally
       Fetcher.Free;

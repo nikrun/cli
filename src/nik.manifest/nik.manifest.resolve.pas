@@ -309,8 +309,8 @@ begin
       if not IsBuiltInProfileName(AManifest.Profiles[I].Name) then
         AvailList := AvailList + ', ' + AManifest.Profiles[I].Name;
     RaiseSourceError(AManifest.ManifestPath, AManifest.RootLine,
-      Format('Profile `%s` is not defined in `%s.profiles` (available: %s).',
-        [EffProfile, ArtifactKindOf(AManifest.Kind).Name, AvailList]));
+      'Profile `%s` is not defined in `%s.profiles` (available: %s).',
+      [EffProfile, ArtifactKindOf(AManifest.Kind).Name, AvailList]);
   end;
 
   Result := -1;
@@ -492,8 +492,8 @@ begin
 
   if ARequireToolchain and ArtifactKindOf(Result.Kind).ProducesBinary and (Trim(Result.FpcSpec) = '') then
     RaiseSourceError(AManifest.ManifestPath, AManifest.RootLine,
-      Format('Missing required `%s.toolchain.fpc` (e.g. `3.2.2` or `3.3.1`).',
-        [ArtifactKindOf(Result.Kind).Name]));
+      'Missing required `%s.toolchain.fpc` (e.g. `3.2.2` or `3.3.1`).',
+      [ArtifactKindOf(Result.Kind).Name]);
 end;
 
 function ResolveManifestProfile(const AManifest: TParsedManifest;

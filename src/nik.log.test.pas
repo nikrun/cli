@@ -19,6 +19,7 @@ type
     procedure TearDown; override;
   published
     procedure TestMessagesReachTheSinkOnTop;
+    procedure TestFormattedMessagesReachTheSinkOnTop;
     procedure TestPhaseStepsReachTheSinkOrFallBackToStep;
     procedure TestLogPhaseNames;
     procedure TestProgressReachesTheSink;
@@ -115,6 +116,21 @@ begin
   LogWarn('d');
   LogNote('e');
   AssertEquals(Format('%d:a;%d:b;%d:c;%d:d;%d:e;', [Ord(lkStep), Ord(lkInfo), Ord(lkSuccess), Ord(lkWarn), Ord(lkNote)]),
+    GRecorded);
+end;
+
+procedure TLogTests.TestFormattedMessagesReachTheSinkOnTop;
+begin
+  PushLogSink(TLogSink(NewSink(True)));
+  LogStep('step %d', [1]);
+  LogPhaseStep(lpFetch, 'fetch %s', ['pkg']);
+  LogInfo('info %s', ['ok']);
+  LogSuccess('done %d', [2]);
+  LogWarn('warn %s', ['w']);
+  LogNote('note %d', [3]);
+  AssertEquals(
+    Format('%d:step 1;fetch:fetch pkg;%d:info ok;%d:done 2;%d:warn w;%d:note 3;',
+      [Ord(lkStep), Ord(lkInfo), Ord(lkSuccess), Ord(lkWarn), Ord(lkNote)]),
     GRecorded);
 end;
 

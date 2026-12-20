@@ -314,8 +314,8 @@ begin
     Exit(DetectChannelFromVersion(CurrentTag));
   if (Trimmed = SelfChannelStable) or (Trimmed = SelfChannelInsider) then
     Exit(Trimmed);
-  raise ENikError.CreateWithCode(
-    Format('Invalid channel `%s` (expected `stable` or `insider`).', [Trim(RawChannel)]), 2);
+  raise ENikError.CreateWithCodeFmt(
+    'Invalid channel `%s` (expected `stable` or `insider`).', [Trim(RawChannel)], 2);
 end;
 
 function TryExtractBuildNumber(const RawTag: string; out BuildNum: Int64): Boolean;
@@ -1959,7 +1959,7 @@ begin
   Result.CheckOnly := Options.CheckOnly;
 
   if not Options.Quiet then
-    LogStep(Format('Checking Nikrun CLI releases (%s channel)...', [ResolvedChan]));
+    LogStep('Checking Nikrun CLI releases (%s channel)...', [ResolvedChan]);
 
   IndexUrl := JoinUrlSegment(JoinUrlSegment(BaseUrl, 'channels'), 'index.json');
   IndexText := HttpGetText(IndexUrl);

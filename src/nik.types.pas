@@ -19,6 +19,7 @@ type
   public
     procedure AfterConstruction; override;
     constructor CreateWithCode(const AMsg: string; AExitCode: Integer);
+    constructor CreateWithCodeFmt(const Fmt: string; const Args: array of const; Code: Integer);
     property ExitCode: Integer read FExitCode write FExitCode;
   end;
 
@@ -31,13 +32,17 @@ type
     FDetail: string;
   public
     constructor CreateAt(const SourcePath: string; SourceLine: Integer; const SourceDetail: string);
+    constructor CreateAtFmt(const SourcePath: string; SourceLine: Integer; const Fmt: string;
+      const Args: array of const);
     property Path: string read FPath;
     property Line: Integer read FLine;
     property Detail: string read FDetail;
   end;
 
 { Raises ESourceError for Detail at Line (0 = none) of the file Path. }
-procedure RaiseSourceError(const Path: string; Line: Integer; const Detail: string);
+procedure RaiseSourceError(const Path: string; Line: Integer; const Detail: string); overload;
+procedure RaiseSourceError(const Path: string; Line: Integer; const Fmt: string;
+  const Args: array of const); overload;
 
 { Appends Value to Items unless it is empty or already there (compared with or without case). }
 procedure AppendUniqueString(var Items: TStringArray; const Value: string; IgnoreCase: Boolean);
@@ -92,9 +97,21 @@ begin
   FDetail := SourceDetail;
 end;
 
+constructor ESourceError.CreateAtFmt(const SourcePath: string; SourceLine: Integer; const Fmt: string;
+  const Args: array of const);
+begin
+  CreateAt(SourcePath, SourceLine, Format(Fmt, Args));
+end;
+
 procedure RaiseSourceError(const Path: string; Line: Integer; const Detail: string);
 begin
   raise ESourceError.CreateAt(Path, Line, Detail);
+end;
+
+procedure RaiseSourceError(const Path: string; Line: Integer; const Fmt: string;
+  const Args: array of const);
+begin
+  raise ESourceError.CreateAtFmt(Path, Line, Fmt, Args);
 end;
 
 procedure ENikError.AfterConstruction;
@@ -111,6 +128,11 @@ begin
     FExitCode := AExitCode
   else
     FExitCode := 1;
+end;
+
+constructor ENikError.CreateWithCodeFmt(const Fmt: string; const Args: array of const; Code: Integer);
+begin
+  CreateWithCode(Format(Fmt, Args), Code);
 end;
 
 procedure AppendString(var Items: TStringArray; const Value: string);

@@ -139,8 +139,8 @@ begin
     Exit(dcmInternalConsole);
   if Trimmed = 'externalTerminal' then
     Exit(dcmExternalTerminal);
-  raise EDapProtocolError.Create(DAP_ERR_INVALID_ARGS,
-    Format('Unsupported "console" mode "%s": expected "internalConsole" or "externalTerminal".', [Trimmed]));
+  raise EDapProtocolError.CreateFmt(DAP_ERR_INVALID_ARGS,
+    'Unsupported "console" mode "%s": expected "internalConsole" or "externalTerminal".', [Trimmed]);
 end;
 
 function ResolveProgramFile(const Path: string): string;
@@ -359,9 +359,9 @@ begin
     raise EDapProtocolError.Create(DAP_ERR_INVALID_ARGS,
       'nik dap counts lines and columns from 1: start the client with linesStartAt1 and columnsStartAt1 true.');
   if not SameText(Args.PathFormat, 'path') then
-    raise EDapProtocolError.Create(DAP_ERR_INVALID_ARGS,
-      Format('nik dap names sources by file path: start the client with pathFormat "path" (not "%s").',
-        [Args.PathFormat]));
+    raise EDapProtocolError.CreateFmt(DAP_ERR_INVALID_ARGS,
+      'nik dap names sources by file path: start the client with pathFormat "path" (not "%s").',
+      [Args.PathFormat]);
   Caps.SupportsConfigurationDoneRequest := True;
   Caps.SupportsConditionalBreakpoints := True;
   Caps.SupportsHitConditionalBreakpoints := True;
@@ -424,9 +424,9 @@ begin
   begin
     FPathResolver.ConfigureFromContext(FManifestOverride, EffProfile, '', EffCwd);
     if FPathResolver.HasManifest and (not ArtifactKindOf(FPathResolver.ManifestKind).IsRunnable) then
-      raise EDapProtocolError.Create(DAP_ERR_LAUNCH_FAILED,
-        Format('nik.yaml describes a %s, not a program: set "program" in the launch configuration ' +
-        'to a program that uses it.', [ArtifactKindOf(FPathResolver.ManifestKind).Name]));
+      raise EDapProtocolError.CreateFmt(DAP_ERR_LAUNCH_FAILED,
+        'nik.yaml describes a %s, not a program: set "program" in the launch configuration ' +
+        'to a program that uses it.', [ArtifactKindOf(FPathResolver.ManifestKind).Name]);
     ExePath := FPathResolver.ResolvedProgramPath;
   end;
 
@@ -539,8 +539,8 @@ var
   Tid, FrameIdx: Integer;
 begin
   if not FindFrameHandle(FrameId, Tid, FrameIdx) then
-    raise EDapProtocolError.Create(DAP_ERR_INVALID_ARGS,
-      Format('Unknown stack frame %d: it belongs to an earlier stop.', [FrameId]));
+    raise EDapProtocolError.CreateFmt(DAP_ERR_INVALID_ARGS,
+      'Unknown stack frame %d: it belongs to an earlier stop.', [FrameId]);
   Result := nil;
   SetLength(Result, 1);
   Result[0] := Default(TDapScope);
@@ -611,8 +611,8 @@ begin
   Slot := HandleSlot(Args.VariablesReference, FVarBase, Length(FVarHandles));
   // An empty answer would show the client a scope without variables; it has to ask anew for this stop
   if Slot < 0 then
-    raise EDapProtocolError.Create(DAP_ERR_INVALID_ARGS,
-      Format('Unknown variables reference %d: it belongs to an earlier stop.', [Args.VariablesReference]));
+    raise EDapProtocolError.CreateFmt(DAP_ERR_INVALID_ARGS,
+      'Unknown variables reference %d: it belongs to an earlier stop.', [Args.VariablesReference]);
 
   H := FVarHandles[Slot];
   case H.Kind of
@@ -642,8 +642,8 @@ begin
         end;
       end;
   else
-    raise EDapProtocolError.Create(DAP_ERR_INVALID_ARGS,
-      Format('Unsupported variable handle kind: %d', [Ord(H.Kind)]));
+    raise EDapProtocolError.CreateFmt(DAP_ERR_INVALID_ARGS,
+      'Unsupported variable handle kind: %d', [Ord(H.Kind)]);
   end;
 
   if (Args.StartIndex > 0) or ((Args.Count > 0) and (Args.StartIndex + Args.Count < Length(Result))) then
@@ -676,8 +676,8 @@ begin
   if Args.HasFrameId then
   begin
     if not FindFrameHandle(Args.FrameId, Tid, FrameIdx) then
-      raise EDapProtocolError.Create(DAP_ERR_EVALUATE_FAILED,
-        Format('Unknown stack frame %d: it belongs to an earlier stop.', [Args.FrameId]));
+      raise EDapProtocolError.CreateFmt(DAP_ERR_EVALUATE_FAILED,
+        'Unknown stack frame %d: it belongs to an earlier stop.', [Args.FrameId]);
   end
   else
   begin

@@ -253,10 +253,10 @@ begin
         '  Actual  : `%s`',
         [ExtractFileName(ZipPath), ExpectedHash, ActualHash]);
     if not Options.Quiet then
-      LogSuccess(Format('Verified SHA-256 checksum (`%s...`)', [Copy(ActualHash, 1, 16)]));
+      LogSuccess('Verified SHA-256 checksum (`%s...`)', [Copy(ActualHash, 1, 16)]);
   end
   else if not Options.Quiet then
-    LogInfo(Format('Archive SHA-256: `%s`', [ActualHash]));
+    LogInfo('Archive SHA-256: `%s`', [ActualHash]);
 
   BaseDir := RootDir;
   EnsureDirExists(BaseDir);
@@ -267,7 +267,7 @@ begin
 
   try
     if not Options.Quiet then
-      LogPhaseStep(lpExtract, Format('Extracting %s archive...', [KindLabel]));
+      LogPhaseStep(lpExtract, 'Extracting %s archive...', [KindLabel]);
     ExtractZipArchive(ZipPath, StagingDir);
     ExtractedRoot := LocateExtractedRoot(StagingDir);
     Comp := FComponentClass.LoadFrom(ExtractedRoot);
@@ -285,8 +285,8 @@ begin
           try
             Existing.EnsureConfigured;
             if not Options.Quiet then
-              LogInfo(Format('%s `%s` is already installed at `%s` (use `--force` to reinstall).',
-                [KindLabel, Comp.Id, DestDir]));
+              LogInfo('%s `%s` is already installed at `%s` (use `--force` to reinstall).',
+                [KindLabel, Comp.Id, DestDir]);
             Result := Existing;
             Existing := nil;
             Exit;
@@ -297,14 +297,14 @@ begin
         end;
 
         if (not Options.Force) and (not Options.Quiet) then
-          LogInfo(Format('Replacing the damaged %s installation at `%s`.', [KindLabel, DestDir]));
+          LogInfo('Replacing the damaged %s installation at `%s`.', [KindLabel, DestDir]);
       end;
 
       SwapInDirectory(ExtractedRoot, DestDir);
       Comp.InstallPath := DestDir;
       Comp.AfterInstall(Options.Quiet);
       if not Options.Quiet then
-        LogSuccess(Format('Installed %s to: `%s`', [KindLabel, DestDir]));
+        LogSuccess('Installed %s to: `%s`', [KindLabel, DestDir]);
 
       Result := Comp;
       Comp := nil;
@@ -346,8 +346,8 @@ begin
           try
             Existing.EnsureConfigured;
             if not Options.Quiet then
-              LogInfo(Format('%s `%s` is already installed at `%s` (use `--force` to reinstall).',
-                [KindLabel, Comp.Id, DestDir]));
+              LogInfo('%s `%s` is already installed at `%s` (use `--force` to reinstall).',
+                [KindLabel, Comp.Id, DestDir]);
             Result := Existing;
             Existing := nil;
             Exit;
@@ -357,7 +357,7 @@ begin
         end;
 
         if (not Options.Force) and (not Options.Quiet) then
-          LogInfo(Format('Replacing the damaged %s installation at `%s`.', [KindLabel, DestDir]));
+          LogInfo('Replacing the damaged %s installation at `%s`.', [KindLabel, DestDir]);
       end;
 
       CleanupLeftovers;
@@ -366,7 +366,7 @@ begin
         DeleteDirectoryRecursive(StagingDir);
       try
         if not Options.Quiet then
-          LogPhaseStep(lpExtract, Format('Copying local %s directory...', [KindLabel]));
+          LogPhaseStep(lpExtract, 'Copying local %s directory...', [KindLabel]);
         CopyDirectoryRecursive(SourceDir, StagingDir);
         SwapInDirectory(StagingDir, DestDir);
       finally
@@ -378,7 +378,7 @@ begin
     Comp.InstallPath := DestDir;
     Comp.AfterInstall(Options.Quiet);
     if not Options.Quiet then
-      LogSuccess(Format('Installed %s to: `%s`', [KindLabel, DestDir]));
+      LogSuccess('Installed %s to: `%s`', [KindLabel, DestDir]);
 
     Result := Comp;
     Comp := nil;
@@ -402,7 +402,7 @@ begin
         Existing.EnsureConfigured;
         if not Options.Quiet then
         begin
-          LogSuccess(Format('%s `%s` is already installed at `%s`', [KindLabel, Archive.Id, DestDir]));
+          LogSuccess('%s `%s` is already installed at `%s`', [KindLabel, Archive.Id, DestDir]);
           LogInfo('Pass --force to re-download and reinstall.');
         end;
         Result := Existing;
@@ -421,8 +421,8 @@ begin
   DownloadedZip := JoinPath(DownloadDir, Archive.FileName);
 
   if not Options.Quiet then
-    LogPhaseStep(lpDownload, Format('Downloading `%s` (%s)...',
-      [Archive.Id, FormatByteSize(Archive.SizeBytes)]));
+    LogPhaseStep(lpDownload, 'Downloading `%s` (%s)...',
+      [Archive.Id, FormatByteSize(Archive.SizeBytes)]);
 
   try
     DownloadFileWithLog(Archive.DownloadUrl, DownloadedZip, 'Downloading', Archive.SizeBytes, Options.Quiet);

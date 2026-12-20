@@ -653,9 +653,9 @@ var
       Exit;
     Lower := LowerCase(Trim(Build.Mode));
     if TryParseFpcMode(Lower, ParsedMode) and (not FpcModeInfo(ParsedMode).SupportsUnitsAndLibraries) then
-      raise ENikError.CreateWithCode(Format(
+      raise ENikError.CreateWithCodeFmt(
         'Mode `%s` (`%s` in `%s`) cannot be used with `%s`: Free Pascal supports libraries and units only in the other modes. Choose another mode or create a program.',
-        [Lower, Where, Template.TemplatePath, KindFlag]), 2);
+        [Lower, Where, Template.TemplatePath, KindFlag], 2);
   end;
 
 var
@@ -704,8 +704,8 @@ type
 
 procedure TInitTextReporter.Initialized(const Project: TInitializedProject);
 begin
-  WriteSuccess(Format('Initialized %s project `%s` (FPC `%s`) at `%s`',
-    [ArtifactKindOf(Project.Kind).Name, Project.Name, Project.FpcVersion, Project.ManifestPath]));
+  WriteSuccess('Initialized %s project `%s` (FPC `%s`) at `%s`',
+    [ArtifactKindOf(Project.Kind).Name, Project.Name, Project.FpcVersion, Project.ManifestPath]);
   if Project.TemplatePath <> '' then
     WriteInfo('Applied template: `' + Project.TemplatePath + '`');
 end;

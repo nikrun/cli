@@ -695,8 +695,8 @@ var
 begin
   LimitVal := Context.FlagInteger('limit');
   if LimitVal <= 0 then
-    raise ENikError.CreateWithCode(Format('Invalid value for --limit: `%s` (expected a positive integer).',
-      [Context.FlagString('limit')]), 2);
+    raise ENikError.CreateWithCodeFmt('Invalid value for --limit: `%s` (expected a positive integer).',
+      [Context.FlagString('limit')], 2);
 
   SymRes := InspectSymbol(
     Context.Args[0],

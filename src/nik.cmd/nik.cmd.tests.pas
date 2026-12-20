@@ -566,9 +566,9 @@ end;
 procedure TTestTextReporter.BuildStarting(const Prepared: TPreparedProjectTarget);
 begin
   FBuildProjectDir := Prepared.Manifest.ProjectDir;
-  WriteStep(Format('Testing `%s` [%s] (FPC `%s`, `%s`)...',
+  WriteStep('Testing `%s` [%s] (FPC `%s`, `%s`)...',
     [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
-     Prepared.HostSdk.Manifest.FpcVersion, Prepared.Target.Triplet]));
+     Prepared.HostSdk.Manifest.FpcVersion, Prepared.Target.Triplet]);
   if Run.Verbose then
   begin
     Context.WriteLine(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
@@ -600,17 +600,17 @@ function TTestTextReporter.BuildFailed: Integer;
 begin
   WriteBuildDiagnostics;
   Result := Run.BuildRes.Compile.ExitCode;
-  raise ENikError.CreateWithCode(
-    Format('Test build failed for `%s` [%s] (%d error(s)).',
-      [Run.BuildRes.Prepared.Manifest.ProjectName, Run.BuildRes.Prepared.Manifest.ProfileName,
-       Run.BuildRes.Compile.ParsedOutput.ErrorCount]),
+  raise ENikError.CreateWithCodeFmt(
+    'Test build failed for `%s` [%s] (%d error(s)).',
+    [Run.BuildRes.Prepared.Manifest.ProjectName, Run.BuildRes.Prepared.Manifest.ProfileName,
+     Run.BuildRes.Compile.ParsedOutput.ErrorCount],
     Run.BuildRes.Compile.ExitCode);
 end;
 
 procedure TTestTextReporter.RunnerBuilt;
 begin
-  WriteSuccess(Format('Built test runner `%s` (%s)',
-    [Run.BuildRes.Compile.Spec.OutputBinaryPath, FormatDuration(Run.BuildRes.Compile.DurationMs)]));
+  WriteSuccess('Built test runner `%s` (%s)',
+    [Run.BuildRes.Compile.Spec.OutputBinaryPath, FormatDuration(Run.BuildRes.Compile.DurationMs)]);
 end;
 
 procedure TTestTextReporter.RunFinished(const Outcome: TTestOutcome);
@@ -642,7 +642,7 @@ begin
     Context.WriteErrorLine(TrimRight(Outcome.HeapReport));
   end;
   if Sum.NotRun > 0 then
-    WriteWarn(Format('%d test(s) did not run.', [Sum.NotRun]));
+    WriteWarn('%d test(s) did not run.', [Sum.NotRun]);
   if Run.Coverage.Enabled then
   begin
     Context.WriteLine(StyleMuted('  ' + FormatCoverageSummaryLine(Run.Coverage)));
@@ -650,8 +650,8 @@ begin
       Context.WriteLine(StyleMuted('  LCOV: ' + Run.Coverage.LcovPath));
   end;
   if Outcome.Success then
-    WriteSuccess(Format('%d test(s) passed%s (%s)', [Sum.Passed,
-      IfThen(Sum.Ignored > 0, Format(', %d skipped', [Sum.Ignored]), ''), FormatDuration(TotalMs)]))
+    WriteSuccess('%d test(s) passed%s (%s)', [Sum.Passed,
+      IfThen(Sum.Ignored > 0, Format(', %d skipped', [Sum.Ignored]), ''), FormatDuration(TotalMs)])
   else
     raise ENikError.CreateWithCode(FailedRunText(Outcome, Run.TimeoutSeconds, TotalMs), 1);
 end;
@@ -1055,8 +1055,8 @@ begin
   begin
     TimeoutSeconds := Context.FlagInteger('timeout');
     if TimeoutSeconds < 0 then
-      raise ENikError.CreateWithCode(Format('Invalid value for `--timeout`: `%s` (expected seconds, 0 = no limit).',
-        [Context.FlagString('timeout')]), 2);
+      raise ENikError.CreateWithCodeFmt('Invalid value for `--timeout`: `%s` (expected seconds, 0 = no limit).',
+        [Context.FlagString('timeout')], 2);
   end;
 
   if Context.FlagBool('json-stream') and Context.FlagBool('list') then

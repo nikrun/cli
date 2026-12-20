@@ -159,8 +159,8 @@ var
   Answer: string;
 begin
   WriteLn(StdErr);
-  WriteWarn(Format('Additional toolchain data found in `%s`: %s',
-    [NikrunHome, JoinCommaSeparated(RemainingItems)]));
+  WriteWarn('Additional toolchain data found in `%s`: %s',
+    [NikrunHome, JoinCommaSeparated(RemainingItems)]);
   Write(StdErr, Format(
     'Also remove installed Free Pascal SDK components, cache, and config in `%s`? [y/N] ',
     [NikrunHome]));
@@ -209,14 +209,14 @@ procedure TSelfTextReporter.Installed(const Res: TSelfInstallResult);
 begin
   if FQuiet then
     Exit;
-  WriteSuccess(Format('Nikrun CLI (`%s`) installed to `%s`.', [Res.VersionTag, Res.BinaryPath]));
+  WriteSuccess('Nikrun CLI (`%s`) installed to `%s`.', [Res.VersionTag, Res.BinaryPath]);
   if Res.PathUpdated then
   begin
     if Length(Res.UpdatedProfiles) > 0 then
-      WriteInfo(Format('Added `%s` to PATH in: %s (restart your shell or run: `export PATH="%s:$PATH"`).',
-        [Res.BinDir, JoinCommaSeparated(Res.UpdatedProfiles), Res.BinDir]))
+      WriteInfo('Added `%s` to PATH in: %s (restart your shell or run: `export PATH="%s:$PATH"`).',
+        [Res.BinDir, JoinCommaSeparated(Res.UpdatedProfiles), Res.BinDir])
     else
-      WriteInfo(Format('Added `%s` to user PATH (restart open terminals to pick up PATH).', [Res.BinDir]));
+      WriteInfo('Added `%s` to user PATH (restart open terminals to pick up PATH).', [Res.BinDir]);
   end;
 end;
 
@@ -227,19 +227,19 @@ begin
   if Res.CheckOnly then
   begin
     if Res.UpdateAvailable then
-      WriteInfo(Format('Update available (%s channel): `%s` -> `%s`.',
-        [Res.Channel, Res.CurrentVersion, Res.TargetVersion]))
+      WriteInfo('Update available (%s channel): `%s` -> `%s`.',
+        [Res.Channel, Res.CurrentVersion, Res.TargetVersion])
     else
-      WriteSuccess(Format('Nikrun CLI (`%s`) is already up to date (%s channel).',
-        [Res.CurrentVersion, Res.Channel]));
+      WriteSuccess('Nikrun CLI (`%s`) is already up to date (%s channel).',
+        [Res.CurrentVersion, Res.Channel]);
     Exit;
   end;
 
   if Res.Updated then
-    WriteSuccess(Format('Nikrun CLI updated from `%s` to `%s` (`%s`).',
-      [Res.CurrentVersion, Res.TargetVersion, Res.BinaryPath]))
+    WriteSuccess('Nikrun CLI updated from `%s` to `%s` (`%s`).',
+      [Res.CurrentVersion, Res.TargetVersion, Res.BinaryPath])
   else
-    WriteSuccess(Format('Nikrun CLI (`%s`) is already up to date.', [Res.CurrentVersion]));
+    WriteSuccess('Nikrun CLI (`%s`) is already up to date.', [Res.CurrentVersion]);
 end;
 
 procedure TSelfTextReporter.Uninstalled(const Res: TSelfUninstallResult);
@@ -247,10 +247,10 @@ begin
   if FQuiet then
     Exit;
   if Res.Purged then
-    WriteInfo(Format('Removed `%s` completely.', [Res.NikrunHome]))
+    WriteInfo('Removed `%s` completely.', [Res.NikrunHome])
   else if Res.KeptData then
-    WriteInfo(Format('Kept SDK and user data in `%s` (%s).',
-      [Res.NikrunHome, JoinCommaSeparated(Res.RemainingItems)]));
+    WriteInfo('Kept SDK and user data in `%s` (%s).',
+      [Res.NikrunHome, JoinCommaSeparated(Res.RemainingItems)]);
   WriteSuccess('Nikrun CLI has been uninstalled. Restart open terminals for PATH changes to take effect.');
 end;
 

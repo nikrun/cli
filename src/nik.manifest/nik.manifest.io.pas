@@ -29,10 +29,10 @@ var
 begin
   for I := 1 to Length(Name) do
     if not (Name[I] in ProfileNameChars) then
-      RaiseSourceError(ManifestPath, Line, Format('Invalid profile name `%s` in `%s`: use lowercase ' +
-        'letters, digits and `-`.', [Name, SectionPath]));
+      RaiseSourceError(ManifestPath, Line, 'Invalid profile name `%s` in `%s`: use lowercase ' +
+        'letters, digits and `-`.', [Name, SectionPath]);
   if Name = '' then
-    RaiseSourceError(ManifestPath, Line, Format('Empty profile name in `%s`.', [SectionPath]));
+    RaiseSourceError(ManifestPath, Line, 'Empty profile name in `%s`.', [SectionPath]);
 end;
 
 function NormalizeToolchainTarget(const ARaw: string; ALine: Integer;
@@ -40,8 +40,8 @@ function NormalizeToolchainTarget(const ARaw: string; ALine: Integer;
 begin
   if not TryNormalizeTargetTriplet(ARaw, Result) then
     RaiseSourceError(AManifestPath, ALine,
-      Format('Invalid `%s` `%s` (expected %s).',
-        [AFieldName, ARaw, FormatSupportedTargetsList(True)]));
+      'Invalid `%s` `%s` (expected %s).',
+      [AFieldName, ARaw, FormatSupportedTargetsList(True)]);
 end;
 
 // Lower case with the triplet aliases of 'toolchain.target' (x86_64-windows, aarch64-macos, ...) resolved.
@@ -66,12 +66,12 @@ begin
   Hint := SuggestClosestKey(Lower, Targets);
   if Hint <> '' then
     RaiseSourceError(AManifestPath, ALine,
-      Format('Unknown target selector `%s` in `%s` (did you mean `%s`?).',
-        [ASelector, AContext, Hint]))
+      'Unknown target selector `%s` in `%s` (did you mean `%s`?).',
+      [ASelector, AContext, Hint])
   else
     RaiseSourceError(AManifestPath, ALine,
-      Format('Unknown target selector `%s` in `%s` (expected `windows`, `linux`, `darwin`, `unix`, `x86_64`, `aarch64`, or `<cpu>-<os>`).',
-        [ASelector, AContext]));
+      'Unknown target selector `%s` in `%s` (expected `windows`, `linux`, `darwin`, `unix`, `x86_64`, `aarch64`, or `<cpu>-<os>`).',
+      [ASelector, AContext]);
 end;
 
 { One optional string of a dependency in mapping form, with the line of its value. }
@@ -103,7 +103,7 @@ begin
     Exit;
   if ANode.Kind <> ynkMapping then
     RaiseSourceError(AManifestPath, ANode.Line,
-      Format('`%s` must be a mapping of package names.', [AContext]));
+      '`%s` must be a mapping of package names.', [AContext]);
 
   SetLength(ADeps, ANode.EntryCount);
   for I := 0 to ANode.EntryCount - 1 do
@@ -112,8 +112,8 @@ begin
     for J := 0 to I - 1 do
       if SameText(ADeps[J].Name, Entry.Key) then
         RaiseSourceError(AManifestPath, Entry.KeyLine,
-          Format('Dependency `%s` in `%s` duplicates `%s` (dependency names are case-insensitive).',
-            [Entry.Key, AContext, ADeps[J].Name]));
+          'Dependency `%s` in `%s` duplicates `%s` (dependency names are case-insensitive).',
+          [Entry.Key, AContext, ADeps[J].Name]);
     ValNode := Entry.Value;
     Spec := Default(TDependencySpec);
     Spec.Name := Entry.Key;
@@ -151,7 +151,7 @@ begin
     end
     else
       RaiseSourceError(AManifestPath, Entry.KeyLine,
-        Format('Dependency `%s` must be a compact path/URL string or a mapping.', [Entry.Key]));
+        'Dependency `%s` must be a compact path/URL string or a mapping.', [Entry.Key]);
 
     ADeps[I] := Spec;
   end;
@@ -168,9 +168,9 @@ begin
   if ArtifactKindOf(Kind).SupportsIsoModes then
     Exit;
   if TryParseFpcMode(Mode, Parsed) and (not FpcModeInfo(Parsed).SupportsUnitsAndLibraries) then
-    RaiseSourceError(ManifestPath, Line, Format(
+    RaiseSourceError(ManifestPath, Line,
       'Mode `%s` (`%s`) cannot be used with a `%s`: Free Pascal supports libraries and units only in the other modes.',
-      [Mode, Context, ArtifactKindOf(Kind).Name]));
+      [Mode, Context, ArtifactKindOf(Kind).Name]);
 end;
 
 procedure ParseOverlayNode(AMap: TYamlNode; AKind: TManifestKind; AScope: TOverlayScope;
@@ -183,7 +183,7 @@ begin
   if AMap.Kind = ynkNull then
     Exit;
   if AMap.Kind <> ynkMapping then
-    RaiseSourceError(AManifestPath, AMap.Line, Format('Expected mapping in `%s`.', [AContextPrefix]));
+    RaiseSourceError(AManifestPath, AMap.Line, 'Expected mapping in `%s`.', [AContextPrefix]);
 
   case AScope of
     osRoot:
@@ -194,24 +194,24 @@ begin
       begin
         if AMap.HasKey('profiles') then
           RaiseSourceError(AManifestPath, AMap.Find('profiles').Line,
-            Format('`profiles` cannot be nested inside `%s`.', [AContextPrefix]));
+            '`profiles` cannot be nested inside `%s`.', [AContextPrefix]);
         if AMap.HasKey('targets') then
           RaiseSourceError(AManifestPath, AMap.Find('targets').Line,
-            Format('`targets` cannot be nested inside `%s`.', [AContextPrefix]));
+            '`targets` cannot be nested inside `%s`.', [AContextPrefix]);
         if AMap.HasKey('test') then
           RaiseSourceError(AManifestPath, AMap.Find('test').Line,
-            Format('`test` cannot be nested inside `%s`.', [AContextPrefix]));
+            '`test` cannot be nested inside `%s`.', [AContextPrefix]);
 
         if AScope = osTest then
         begin
           if AMap.HasKey('entry') then
             RaiseSourceError(AManifestPath, AMap.Find('entry').Line,
-              Format('`%s.entry` is no longer supported: `nik test` discovers `*_test.pas` / `*.test.pas` units automatically (place test units next to the units they test).',
-                [AContextPrefix]));
+              '`%s.entry` is no longer supported: `nik test` discovers `*_test.pas` / `*.test.pas` units automatically (place test units next to the units they test).',
+              [AContextPrefix]);
           if AMap.HasKey('output') then
             RaiseSourceError(AManifestPath, AMap.Find('output').Line,
-              Format('`%s.output` is no longer supported: the test binary is written to the checkout-local test cache (.nik/cache).',
-                [AContextPrefix]));
+              '`%s.output` is no longer supported: the test binary is written to the checkout-local test cache (.nik/cache).',
+              [AContextPrefix]);
           ValidateAllowedKeys(AMap, ManifestScopeKeys(msTest), AContextPrefix, AManifestPath);
         end
         else if AScope = osTemplateSub then
@@ -226,13 +226,13 @@ begin
   ReadOptStr(AMap, 'name', AContextPrefix, AManifestPath, False, AOverlay.HasName, AOverlay.Name);
   if AOverlay.HasName and (not ArtifactKindOf(AKind).IsValidName(AOverlay.Name)) then
     RaiseSourceError(AManifestPath, AMap.Find('name').Line,
-      Format('Invalid `%s.name` `%s`: use a plain name without path separators, `..`, `:` or wildcard characters.',
-        [AContextPrefix, AOverlay.Name]));
+      'Invalid `%s.name` `%s`: use a plain name without path separators, `..`, `:` or wildcard characters.',
+      [AContextPrefix, AOverlay.Name]);
   ReadOptStr(AMap, 'version', AContextPrefix, AManifestPath, False, AOverlay.HasVersion, AOverlay.Version);
   if AOverlay.HasVersion and (not TSemVer.TryParse(AOverlay.Version, ParsedVersion, False)) then
     RaiseSourceError(AManifestPath, AMap.Find('version').Line,
-      Format('Invalid `%s.version` `%s` (expected a SemVer version MAJOR.MINOR.PATCH such as `1.0.0`, optionally with a pre-release or build suffix such as `1.0.0-beta.1`).',
-        [AContextPrefix, AOverlay.Version]));
+      'Invalid `%s.version` `%s` (expected a SemVer version MAJOR.MINOR.PATCH such as `1.0.0`, optionally with a pre-release or build suffix such as `1.0.0-beta.1`).',
+      [AContextPrefix, AOverlay.Version]);
   ReadOptStr(AMap, 'description', AContextPrefix, AManifestPath, True, AOverlay.HasDescription, AOverlay.Description);
   ReadOptStr(AMap, 'license', AContextPrefix, AManifestPath, False, AOverlay.HasLicense, AOverlay.License);
   ReadOptStr(AMap, 'repository', AContextPrefix, AManifestPath, False, AOverlay.HasRepository, AOverlay.Repository);
@@ -240,8 +240,8 @@ begin
   // authors is set only at the top level: no layer below inherits authors that '$reset' could clear
   if (Length(AOverlay.Authors) > 0) and SameText(AOverlay.Authors[0], '$reset') then
     RaiseSourceError(AManifestPath, AMap.Find('authors').GetItem(0).Line,
-      Format('`$reset` cannot be used in `%s.authors`: `authors` is set only at the top level, so there are ' +
-        'no inherited authors to clear.', [AContextPrefix]));
+      '`$reset` cannot be used in `%s.authors`: `authors` is set only at the top level, so there are ' +
+      'no inherited authors to clear.', [AContextPrefix]);
 
   // Entry & output validation (disallowed on 'package' outside 'test')
   Sub := AMap.Find('entry');
@@ -281,8 +281,8 @@ begin
       AOverlay.Toolchain.FpcVersion := ExpectScalarString(Sub, AContextPrefix + '.toolchain.fpc', AManifestPath, False);
       if not IsExactFpcVersion(AOverlay.Toolchain.FpcVersion) then
         RaiseSourceError(AManifestPath, Sub.Line,
-          Format('Invalid `%s.toolchain.fpc` `%s` (expected exact Free Pascal version such as `3.2.2` or `3.3.1`).',
-            [AContextPrefix, AOverlay.Toolchain.FpcVersion]));
+          'Invalid `%s.toolchain.fpc` `%s` (expected exact Free Pascal version such as `3.2.2` or `3.3.1`).',
+          [AContextPrefix, AOverlay.Toolchain.FpcVersion]);
     end;
 
     Sub := Sec.Find('target');
@@ -338,7 +338,7 @@ begin
   Targets := nil;
   if TargetsNode.Kind <> ynkMapping then
     RaiseSourceError(ManifestPath, TargetsNode.Line,
-      Format('`%s` must be a mapping of target selectors.', [Context]));
+      '`%s` must be a mapping of target selectors.', [Context]);
 
   SetLength(Targets, TargetsNode.EntryCount);
   for I := 0 to TargetsNode.EntryCount - 1 do
@@ -350,16 +350,16 @@ begin
     for J := 0 to I - 1 do
       if Targets[J].Name = Targets[I].Name then
         RaiseSourceError(ManifestPath, Entry.KeyLine,
-          Format('Target selector `%s` in `%s` duplicates `%s` (line %d); merge the two overlays.',
-            [Entry.Key, Context, TargetsNode.GetEntry(J).Key, Targets[J].Line]));
+          'Target selector `%s` in `%s` duplicates `%s` (line %d); merge the two overlays.',
+          [Entry.Key, Context, TargetsNode.GetEntry(J).Key, Targets[J].Line]);
 
     if Entry.Value.Kind = ynkMapping then
     begin
       Toolchain := Entry.Value.Find('toolchain');
       if (Toolchain <> nil) and (Toolchain.Kind = ynkMapping) and Toolchain.HasKey('target') then
         RaiseSourceError(ManifestPath, Toolchain.Find('target').Line,
-          Format('`%s.%s.toolchain.target` is not allowed: the target selects the `targets` overlays. Set it in the base section or a profile instead.',
-            [Context, Entry.Key]));
+          '`%s.%s.toolchain.target` is not allowed: the target selects the `targets` overlays. Set it in the base section or a profile instead.',
+          [Context, Entry.Key]);
     end;
 
     ParseOverlayNode(Entry.Value, Kind, Scope, Context + '.' + Entry.Key, ManifestPath, Targets[I].Overlay);
@@ -400,7 +400,7 @@ begin
   SchemaNode := Root.Find('schemaVersion');
   if (SchemaNode <> nil) and ((not SchemaNode.AsInteger(Result)) or (Result <> 1)) then
     RaiseSourceError(ManifestPath, SchemaNode.Line,
-      Format('Unsupported schemaVersion `%s` (expected 1).', [SchemaNode.ScalarValue]));
+      'Unsupported schemaVersion `%s` (expected 1).', [SchemaNode.ScalarValue]);
 end;
 
 { The 'profiles' section of Owner (Context names Owner), each profile parsed as an overlay of Scope. }
@@ -417,7 +417,7 @@ begin
     Exit;
   if ProfilesNode.Kind <> ynkMapping then
     RaiseSourceError(ManifestPath, ProfilesNode.Line,
-      Format('`%s.profiles` must be a mapping of profile names.', [Context]));
+      '`%s.profiles` must be a mapping of profile names.', [Context]);
   SetLength(Result, ProfilesNode.EntryCount);
   for I := 0 to ProfilesNode.EntryCount - 1 do
   begin
@@ -461,8 +461,8 @@ begin
       begin
         if FoundArtifactKey <> '' then
           RaiseSourceError(AManifestPath, Entry.KeyLine,
-            Format('Manifest can only declare one artifact root (found both `%s` and `%s`).',
-              [FoundArtifactKey, Entry.Key]));
+            'Manifest can only declare one artifact root (found both `%s` and `%s`).',
+            [FoundArtifactKey, Entry.Key]);
         FoundArtifactKey := Entry.Key;
         ArtifactNode := Entry.Value;
         Result.RootLine := Entry.KeyLine;
@@ -476,7 +476,7 @@ begin
 
     if ArtifactNode.Kind <> ynkMapping then
       RaiseSourceError(AManifestPath, Result.RootLine,
-        Format('`%s` must be a YAML mapping.', [FoundArtifactKey]));
+        '`%s` must be a YAML mapping.', [FoundArtifactKey]);
 
     ParseOverlayNode(ArtifactNode, Result.Kind, osRoot, FoundArtifactKey, AManifestPath, Result.Base);
 

@@ -235,14 +235,14 @@ begin
     if DirectoryExists(LocalPath) then
     begin
       if not Options.Quiet then
-        LogPhaseStep(lpExtract, Format('Installing Documentation from local directory: `%s`', [LocalPath]));
+        LogPhaseStep(lpExtract, 'Installing Documentation from local directory: `%s`', [LocalPath]);
       Exit(InstallDocsFromDirectory(LocalPath, Options));
     end;
 
     if FileExists(LocalPath) then
     begin
       if not Options.Quiet then
-        LogPhaseStep(lpExtract, Format('Installing Documentation from local archive: `%s`', [ExtractFileName(LocalPath)]));
+        LogPhaseStep(lpExtract, 'Installing Documentation from local archive: `%s`', [ExtractFileName(LocalPath)]);
       Exit(InstallDocsFromZip(LocalPath, '', Options));
     end;
 

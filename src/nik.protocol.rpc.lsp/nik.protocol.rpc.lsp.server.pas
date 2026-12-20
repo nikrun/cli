@@ -220,8 +220,8 @@ begin
   DocObj := JsonGetObj(Result.Obj, 'textDocument');
   Result.Uri := JsonGetStr(DocObj, 'uri');
   if Result.Uri = '' then
-    raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS,
-      Format('Missing textDocument.uri in %s request.', [MethodName]));
+    raise ERpcProtocolError.CreateFmt(RPC_ERR_INVALID_PARAMS,
+      'Missing textDocument.uri in %s request.', [MethodName]);
 
   PosObj := JsonGetObj(Result.Obj, 'position');
   if PosObj <> nil then
@@ -700,8 +700,8 @@ begin
     Exit(FRequestRoutes[RouteIdx].Handler(ReqParams));
   end;
 
-  raise ERpcProtocolError.Create(RPC_ERR_METHOD_NOT_FOUND,
-    Format('Unsupported LSP request method: `%s`', [RpcMethod]));
+  raise ERpcProtocolError.CreateFmt(RPC_ERR_METHOD_NOT_FOUND,
+    'Unsupported LSP request method: `%s`', [RpcMethod]);
 end;
 
 procedure TLspServer.HandleCancelRequestRoute(ParamsObj: TJSONObject; RawParams: TJSONData);

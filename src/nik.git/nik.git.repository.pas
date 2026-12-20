@@ -396,7 +396,7 @@ begin
   Result := Default(TGitRepoInspection);
   Result.NormalizedUrl := FNormRepoUrl;
   if not FQuiet then
-    LogPhaseStep(lpResolve, Format('Inspecting `%s`...', [FNormRepoUrl]));
+    LogPhaseStep(lpResolve, 'Inspecting `%s`...', [FNormRepoUrl]);
 
   UsedSmartHttp := TryInspectGitSmartHttp(FNormRepoUrl, Result, HttpErr);
   if not UsedSmartHttp then
@@ -435,7 +435,7 @@ begin
     end;
 
     if not FQuiet then
-      LogPhaseStep(lpExtract, Format('Extracting `%s`...', [FNormRepoUrl]));
+      LogPhaseStep(lpExtract, 'Extracting `%s`...', [FNormRepoUrl]);
     Result := HostClass.UnpackCommitArchive(TempZipPath, CommitOrPrefix, DestDir, FExtractor,
       FullCommit40);
   finally

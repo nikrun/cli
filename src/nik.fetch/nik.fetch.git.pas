@@ -79,7 +79,7 @@ begin
     Exit;
 
   if not Quiet then
-    LogPhaseStep(lpFetch, Format('Fetching `%s` (`%s`)...', [FNormRepoUrl, Copy(CommitOrPrefix, 1, 8)]));
+    LogPhaseStep(lpFetch, 'Fetching `%s` (`%s`)...', [FNormRepoUrl, Copy(CommitOrPrefix, 1, 8)]);
 
   StagingDir := AllocateStagingDir('git');
   try

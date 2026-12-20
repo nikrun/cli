@@ -34,10 +34,14 @@ type
     { The messages of the text variants on the output of the context, as the procedures of the same names
       in nik.term print them on the terminal; inside a reporter these take their place. WriteWarn writes to
       the error output. }
-    procedure WriteStep(const Message: string);
-    procedure WriteSuccess(const Message: string);
-    procedure WriteInfo(const Message: string);
-    procedure WriteWarn(const Message: string);
+    procedure WriteStep(const Message: string); overload;
+    procedure WriteStep(const Fmt: string; const Args: array of const); overload;
+    procedure WriteSuccess(const Message: string); overload;
+    procedure WriteSuccess(const Fmt: string; const Args: array of const); overload;
+    procedure WriteInfo(const Message: string); overload;
+    procedure WriteInfo(const Fmt: string; const Args: array of const); overload;
+    procedure WriteWarn(const Message: string); overload;
+    procedure WriteWarn(const Fmt: string; const Args: array of const); overload;
   public
     { Virtual, so that a command can create its reporters from a TReporterClass. }
     constructor Create; virtual;
@@ -151,10 +155,20 @@ begin
   Flush(Output);
 end;
 
+procedure TReporter.WriteStep(const Fmt: string; const Args: array of const);
+begin
+  WriteStep(Format(Fmt, Args));
+end;
+
 procedure TReporter.WriteSuccess(const Message: string);
 begin
   FinishProgress;
   FContext.WriteLine(SuccessLine(Message));
+end;
+
+procedure TReporter.WriteSuccess(const Fmt: string; const Args: array of const);
+begin
+  WriteSuccess(Format(Fmt, Args));
 end;
 
 procedure TReporter.WriteInfo(const Message: string);
@@ -163,10 +177,20 @@ begin
   FContext.WriteLine(InfoLine(Message));
 end;
 
+procedure TReporter.WriteInfo(const Fmt: string; const Args: array of const);
+begin
+  WriteInfo(Format(Fmt, Args));
+end;
+
 procedure TReporter.WriteWarn(const Message: string);
 begin
   FinishProgress;
   FContext.WriteErrorLine(WarnLine(Message));
+end;
+
+procedure TReporter.WriteWarn(const Fmt: string; const Args: array of const);
+begin
+  WriteWarn(Format(Fmt, Args));
 end;
 
 function TReporter.IsJson: Boolean;

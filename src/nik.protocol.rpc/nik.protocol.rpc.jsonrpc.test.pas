@@ -21,6 +21,7 @@ type
     procedure TestOutgoingEnvelopes;
     procedure TestCancellationTracker;
     procedure TestSurrogatePairsBecomeUtf8;
+    procedure TestProtocolErrorCreateFmt;
   end;
 
 implementation
@@ -237,6 +238,19 @@ begin
     Tracker.ClearId(TRpcId.NullId);
   finally
     Tracker.Free;
+  end;
+end;
+
+procedure TRpcMessageTests.TestProtocolErrorCreateFmt;
+var
+  Err: ERpcProtocolError;
+begin
+  Err := ERpcProtocolError.CreateFmt(RPC_ERR_INVALID_PARAMS, 'Missing `%s` (%d).', ['uri', 3]);
+  try
+    AssertEquals(RPC_ERR_INVALID_PARAMS, Err.Code);
+    AssertEquals('Missing `uri` (3).', Err.Message);
+  finally
+    Err.Free;
   end;
 end;
 

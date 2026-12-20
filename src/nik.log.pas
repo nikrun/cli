@@ -53,12 +53,18 @@ procedure RemoveLogSink(Sink: TLogSink);
 function CurrentLogSink: TLogSink;
 function LogPhaseToString(Phase: TLogPhase): string;
 
-procedure LogStep(const Message: string);
-procedure LogPhaseStep(Phase: TLogPhase; const Message: string);
-procedure LogInfo(const Message: string);
-procedure LogSuccess(const Message: string);
-procedure LogWarn(const Message: string);
-procedure LogNote(const Message: string);
+procedure LogStep(const Message: string); overload;
+procedure LogStep(const Fmt: string; const Args: array of const); overload;
+procedure LogPhaseStep(Phase: TLogPhase; const Message: string); overload;
+procedure LogPhaseStep(Phase: TLogPhase; const Fmt: string; const Args: array of const); overload;
+procedure LogInfo(const Message: string); overload;
+procedure LogInfo(const Fmt: string; const Args: array of const); overload;
+procedure LogSuccess(const Message: string); overload;
+procedure LogSuccess(const Fmt: string; const Args: array of const); overload;
+procedure LogWarn(const Message: string); overload;
+procedure LogWarn(const Fmt: string; const Args: array of const); overload;
+procedure LogNote(const Message: string); overload;
+procedure LogNote(const Fmt: string; const Args: array of const); overload;
 procedure LogProgress(const Title: string; BytesRead, TotalBytes: Int64);
 procedure LogProgressDone;
 
@@ -186,9 +192,19 @@ begin
   CurrentLogSink.Log(lkStep, Message);
 end;
 
+procedure LogStep(const Fmt: string; const Args: array of const);
+begin
+  LogStep(Format(Fmt, Args));
+end;
+
 procedure LogPhaseStep(Phase: TLogPhase; const Message: string);
 begin
   CurrentLogSink.PhaseStep(Phase, Message);
+end;
+
+procedure LogPhaseStep(Phase: TLogPhase; const Fmt: string; const Args: array of const);
+begin
+  LogPhaseStep(Phase, Format(Fmt, Args));
 end;
 
 procedure LogInfo(const Message: string);
@@ -196,9 +212,19 @@ begin
   CurrentLogSink.Log(lkInfo, Message);
 end;
 
+procedure LogInfo(const Fmt: string; const Args: array of const);
+begin
+  LogInfo(Format(Fmt, Args));
+end;
+
 procedure LogSuccess(const Message: string);
 begin
   CurrentLogSink.Log(lkSuccess, Message);
+end;
+
+procedure LogSuccess(const Fmt: string; const Args: array of const);
+begin
+  LogSuccess(Format(Fmt, Args));
 end;
 
 procedure LogWarn(const Message: string);
@@ -206,9 +232,19 @@ begin
   CurrentLogSink.Log(lkWarn, Message);
 end;
 
+procedure LogWarn(const Fmt: string; const Args: array of const);
+begin
+  LogWarn(Format(Fmt, Args));
+end;
+
 procedure LogNote(const Message: string);
 begin
   CurrentLogSink.Log(lkNote, Message);
+end;
+
+procedure LogNote(const Fmt: string; const Args: array of const);
+begin
+  LogNote(Format(Fmt, Args));
 end;
 
 procedure LogProgress(const Title: string; BytesRead, TotalBytes: Int64);

@@ -28,7 +28,7 @@ begin
     Exit;
   if ANode.Kind <> ynkSequence then
     RaiseSourceError(AManifestPath, ANode.Line,
-      Format('`%s` must be a list of FPC message numbers (e.g. [5024, 5028]).', [AFieldName]));
+      '`%s` must be a list of FPC message numbers (e.g. [5024, 5028]).', [AFieldName]);
 
   SetLength(Result, ANode.Count);
   for I := 0 to ANode.Count - 1 do
@@ -36,7 +36,7 @@ begin
     Item := ANode.GetItem(I);
     if Item.Kind <> ynkScalar then
       RaiseSourceError(AManifestPath, Item.Line,
-        Format('Items in `%s` must be integer FPC message numbers.', [AFieldName]));
+        'Items in `%s` must be integer FPC message numbers.', [AFieldName]);
     RawItem := Trim(Item.ScalarValue);
     if (I = 0) and SameText(RawItem, '$reset') then
     begin
@@ -45,8 +45,8 @@ begin
     end;
     if (not Item.AsInteger(CodeVal)) or (CodeVal <= 0) then
       RaiseSourceError(AManifestPath, Item.Line,
-        Format('Invalid FPC message number `%s` in `%s` (expected positive integer such as 5024).',
-          [RawItem, AFieldName]));
+        'Invalid FPC message number `%s` in `%s` (expected positive integer such as 5024).',
+        [RawItem, AFieldName]);
     Result[I] := IntToStr(CodeVal);
   end;
 end;
@@ -70,8 +70,7 @@ begin
               ((Ch >= 'a') and (Ch <= 'z')) or
               ((Ch >= '0') and (Ch <= '9')) or
               (Ch = '_') or (Ch = '-')) then
-        RaiseSourceError(AManifestPath, ALine,
-          Format('Invalid modeSwitch `%s` in `%s`.', [S, AFieldName]));
+        RaiseSourceError(AManifestPath, ALine, 'Invalid modeSwitch `%s` in `%s`.', [S, AFieldName]);
     end;
   end;
 end;

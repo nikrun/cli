@@ -86,8 +86,8 @@ begin
      (AManifest.HasExecutionLevel or AManifest.HasDpiAwareness or AManifest.HasLongPaths or
       AManifest.HasUtf8 or AManifest.HasSupportedOS) then
     RaiseSourceError(AManifestPath, ASec.Find('file').Line,
-      Format('`%s.file` embeds a hand-written manifest and cannot be combined with other `%s` keys.',
-        [AContext, AContext]));
+      '`%s.file` embeds a hand-written manifest and cannot be combined with other `%s` keys.',
+      [AContext, AContext]);
 end;
 
 procedure ParseWindowsSection(ASec: TYamlNode; const AContext, AManifestPath: string;
@@ -112,7 +112,7 @@ begin
     AWindows.Icon := ExpectScalarString(Sub, AContext + '.icon', AManifestPath);
     if not SameText(ExtractFileExt(AWindows.Icon), '.ico') then
       RaiseSourceError(AManifestPath, Sub.Line,
-        Format('`%s.icon` must point to an .ico file (got `%s`).', [AContext, AWindows.Icon]));
+        '`%s.icon` must point to an .ico file (got `%s`).', [AContext, AWindows.Icon]);
   end;
 
   Sub := ASec.Find('version');
@@ -122,8 +122,8 @@ begin
     AWindows.Version := ExpectScalarString(Sub, AContext + '.version', AManifestPath);
     if not TryParseWindowsVersion(AWindows.Version, Parsed) then
       RaiseSourceError(AManifestPath, Sub.Line,
-        Format('Invalid `%s.version` `%s` (expected A.B.C or A.B.C.D with numbers from 0 to 65535).',
-          [AContext, AWindows.Version]));
+        'Invalid `%s.version` `%s` (expected A.B.C or A.B.C.D with numbers from 0 to 65535).',
+        [AContext, AWindows.Version]);
   end;
 
   Sub := ASec.Find('info');
@@ -144,8 +144,8 @@ begin
       Ext := LowerCase(ExtractFileExt(AWindows.Resources[I]));
       if (Ext <> '.rc') and (Ext <> '.res') and (AWindows.Resources[I] <> '$reset') then
         RaiseSourceError(AManifestPath, Sub.GetItem(I).Line,
-          Format('`%s.resources` entries must be .rc or .res files (got `%s`).',
-            [AContext, AWindows.Resources[I]]));
+          '`%s.resources` entries must be .rc or .res files (got `%s`).',
+          [AContext, AWindows.Resources[I]]);
     end;
   end;
 end;

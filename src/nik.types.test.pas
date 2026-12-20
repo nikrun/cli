@@ -15,6 +15,7 @@ type
     procedure TestExplicitExitCode;
     procedure TestExitCodeZeroBecomesOne;
     procedure TestSourceErrorKeepsPathAndLine;
+    procedure TestSourceErrorFormatted;
   end;
 
   TAppendUniqueStringTests = class(TTestCase)
@@ -73,6 +74,19 @@ begin
   finally
     E.Free;
   end;
+  E := ENikError.CreateWithCodeFmt('invalid `%s` (%d)', ['limit', -1], 2);
+  try
+    AssertEquals(2, E.ExitCode);
+    AssertEquals('invalid `limit` (-1)', E.Message);
+  finally
+    E.Free;
+  end;
+  E := ENikError.CreateWithCodeFmt('failed `%s`', ['run'], 0);
+  try
+    AssertEquals('zero still becomes 1', 1, E.ExitCode);
+  finally
+    E.Free;
+  end;
 end;
 
 procedure TNikErrorTests.TestSourceErrorKeepsPathAndLine;
@@ -96,6 +110,51 @@ begin
   except
     on E: ESourceError do
       AssertEquals('without a line', '/p/nik.yaml: Empty file.', E.Message);
+  end;
+  try
+    RaiseSourceError('/p/nik.yaml', 3, 'Literal %20 percent stays unformatted.');
+    Fail('must raise');
+  except
+    on E: ESourceError do
+      AssertEquals('/p/nik.yaml:3: Literal %20 percent stays unformatted.', E.Message);
+  end;
+end;
+
+procedure TNikErrorTests.TestSourceErrorFormatted;
+var
+  Created: ESourceError;
+begin
+  Created := ESourceError.CreateAtFmt('/p/nik.yaml', 12, 'Invalid `%s` (%d).', ['mode', 42]);
+  try
+    AssertEquals('/p/nik.yaml', Created.Path);
+    AssertEquals(12, Created.Line);
+    AssertEquals('Invalid `mode` (42).', Created.Detail);
+    AssertEquals('/p/nik.yaml:12: Invalid `mode` (42).', Created.Message);
+    AssertEquals(1, Created.ExitCode);
+  finally
+    Created.Free;
+  end;
+
+  try
+    RaiseSourceError('/p/nik.yaml', 9, 'Unknown key `%s` in `%s`.', ['foo', 'program']);
+    Fail('must raise');
+  except
+    on E: ESourceError do
+    begin
+      AssertEquals('/p/nik.yaml', E.Path);
+      AssertEquals(9, E.Line);
+      AssertEquals('Unknown key `foo` in `program`.', E.Detail);
+      AssertEquals('/p/nik.yaml:9: Unknown key `foo` in `program`.', E.Message);
+      AssertEquals(1, E.ExitCode);
+    end;
+  end;
+
+  try
+    RaiseSourceError('/p/nik.lock', 0, 'Missing `%s`.', ['lockVersion']);
+    Fail('must raise');
+  except
+    on E: ESourceError do
+      AssertEquals('/p/nik.lock: Missing `lockVersion`.', E.Message);
   end;
 end;
 

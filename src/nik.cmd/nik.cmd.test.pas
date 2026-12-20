@@ -20,12 +20,14 @@ type
     procedure TestReporterVariants;
     procedure TestStreamReporterWritesTheErrorAsEvent;
     procedure TestReporterClassOfEachVariant;
+    procedure TestFormattedReporterWriters;
   end;
 
 implementation
 
 uses
-  fpjson, Pascaline.Cli.Command, nik.types, nik.cli, nik.stream, nik.cmd, nik.testkit;
+  fpjson, Pascaline.Core.Render, Pascaline.Style.Theme, Pascaline.Cli.Command, Pascaline.Cli.App,
+  nik.types, nik.cli, nik.stream, nik.cmd, nik.testkit;
 
 type
   TProbeAction = (paReturn, paRaiseNik, paRaiseOther);
@@ -71,7 +73,10 @@ type
     function IsJsonStream: Boolean; override;
   end;
 
-  TTextProbeReporter = class(TReporter);
+  TTextProbeReporter = class(TReporter)
+  public
+    procedure EmitFormattedSample;
+  end;
   TJsonProbeReporter = class(TJsonReporter);
 
   { A probe with its own reporter class for each variant. }
@@ -85,6 +90,14 @@ type
 function TStreamOnlyReporter.IsJsonStream: Boolean;
 begin
   Result := True;
+end;
+
+procedure TTextProbeReporter.EmitFormattedSample;
+begin
+  WriteStep('step %d', [1]);
+  WriteSuccess('ok %s', ['pkg']);
+  WriteInfo('info %d', [2]);
+  WriteWarn('warn %s', ['x']);
 end;
 
 function TStreamProbeCommand.TextReporterClass: TReporterClass;
@@ -321,6 +334,60 @@ begin
       AssertEquals('Options --json and --json-stream cannot be combined.', Obj.Strings['error']);
     finally
       Obj.Free;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+type
+  TFormattedWriteCommand = class(TReportingCommand)
+  protected
+    function TextReporterClass: TReporterClass; override;
+    function Execute(Context: TCommandContext): Integer; override;
+  end;
+
+function TFormattedWriteCommand.TextReporterClass: TReporterClass;
+begin
+  Result := TTextProbeReporter;
+end;
+
+function TFormattedWriteCommand.Execute(Context: TCommandContext): Integer;
+begin
+  (Reporter as TTextProbeReporter).EmitFormattedSample;
+  Result := 0;
+end;
+
+procedure TReportingCommandTests.TestFormattedReporterWriters;
+var
+  Root: TCommand;
+  Parsed: TParseResult;
+  Sink: TBufferSink;
+  SinkRef: ICliSink;
+  Context: TCommandContext;
+  Options: TRenderOptions;
+begin
+  Root := TCommand.Create('nik', '');
+  try
+    Root.AddCommand(TFormattedWriteCommand.Create('fmt', 'Formatted writer probe'));
+    Parsed := ParseArgs(Root, ['fmt']);
+    try
+      Sink := TBufferSink.Create;
+      SinkRef := Sink;
+      Options := Default(TRenderOptions);
+      Options.Width := 80;
+      Context := TCommandContext.Create(Parsed, SinkRef, PlainTheme, Options);
+      try
+        AssertEquals(0, Parsed.Command.Handler(Context));
+      finally
+        Context.Free;
+      end;
+      AssertTrue('step formatted on stdout', Pos('step 1', Sink.Output) > 0);
+      AssertTrue('success formatted on stdout', Pos('ok pkg', Sink.Output) > 0);
+      AssertTrue('info formatted on stdout', Pos('info 2', Sink.Output) > 0);
+      AssertTrue('warn formatted on stderr', Pos('warn x', Sink.Errors) > 0);
+    finally
+      Parsed.Free;
     end;
   finally
     Root.Free;

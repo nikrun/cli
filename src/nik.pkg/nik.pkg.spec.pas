@@ -76,8 +76,8 @@ procedure CheckArchiveUrlScheme(const NormUrl, DepName, ManifestPath: string; Li
 begin
   if SameText(Copy(NormUrl, 1, 6), 'ssh://') then
     RaiseSourceError(ManifestPath, Line,
-      Format('Archive dependency `%s` uses ssh://, which works for Git repositories only. ' +
-        'Download the archive over https:// or use a local file.', [DepName]));
+      'Archive dependency `%s` uses ssh://, which works for Git repositories only. ' +
+      'Download the archive over https:// or use a local file.', [DepName]);
 end;
 
 procedure ParseScalarDependencySpec(const AName, ARaw: string; ALine: Integer;
@@ -107,7 +107,7 @@ begin
       SpecPart := Trim(Copy(Raw, AtPos + 1, MaxInt));
       if SpecPart = '' then
         RaiseSourceError(AManifestPath, ALine,
-          Format('Dependency `%s` has an empty version/commit specifier after `@`.', [AName]));
+          'Dependency `%s` has an empty version/commit specifier after `@`.', [AName]);
 
       if not NormalizeRemoteUrlBase(BaseUrl, True, ASpec.Url, ErrMsg) then
         RaiseSourceError(AManifestPath, ALine, ErrMsg);
@@ -120,7 +120,8 @@ begin
         ASpec.Pin := TGitPin.Make(gpkRef, SpecPart)
       else
         RaiseSourceError(AManifestPath, ALine,
-          Format('Invalid version, commit, branch or tag specifier `%s` for dependency `%s` (SemVer such as ^0.1.0, a 7..40 char commit hash, or a branch/tag name).', [SpecPart, AName]));
+          'Invalid version, commit, branch or tag specifier `%s` for dependency `%s` (SemVer such as ^0.1.0, a 7..40 char commit hash, or a branch/tag name).',
+          [SpecPart, AName]);
 
       ASpec.Kind := dskGitRepo;
       Exit;
@@ -139,13 +140,13 @@ begin
       RaiseSourceError(AManifestPath, ALine, ErrMsg);
 
     RaiseSourceError(AManifestPath, ALine,
-      Format('Git dependency `%s` URL `%s` must include `@<version>`, `@<commit>`, `@<branch>` or `@<tag>` (e.g. `%s@^0.1.0`), or end in `.zip`/`.tar.gz`/`.tgz`.',
-        [AName, Raw, ASpec.Url]));
+      'Git dependency `%s` URL `%s` must include `@<version>`, `@<commit>`, `@<branch>` or `@<tag>` (e.g. `%s@^0.1.0`), or end in `.zip`/`.tar.gz`/`.tgz`.',
+      [AName, Raw, ASpec.Url]);
   end;
 
   RaiseSourceError(AManifestPath, ALine,
-    Format('Ambiguous dependency `%s` value `%s`: prefix remote URLs with `https://` (e.g. https://github.com/owner/repo@^0.1.0) or local paths with `./` or `../`.',
-      [AName, Raw]));
+    'Ambiguous dependency `%s` value `%s`: prefix remote URLs with `https://` (e.g. https://github.com/owner/repo@^0.1.0) or local paths with `./` or `../`.',
+    [AName, Raw]);
 end;
 
 procedure ParseMappedDependencySpec(const Fields: TDependencyFields; const Name, Context: string;
@@ -164,13 +165,14 @@ begin
   begin
     if not TryNormalizeSha256Hex(Fields.Sha256.Value, Spec.Sha256) then
       RaiseSourceError(ManifestPath, Fields.Sha256.Line,
-        Format('Invalid SHA-256 hex digest `%s` in `%s.sha256` (expected 64 hex characters).', [Fields.Sha256.Value, Context]));
+        'Invalid SHA-256 hex digest `%s` in `%s.sha256` (expected 64 hex characters).',
+        [Fields.Sha256.Value, Context]);
   end;
 
   if (Ord(Fields.Version.Value <> '') + Ord(Fields.Rev.Value <> '') +
       Ord(Fields.Branch.Value <> '') + Ord(Fields.Tag.Value <> '')) > 1 then
     RaiseSourceError(ManifestPath, KeyLine,
-      Format('Dependency `%s` can specify only one of `version`, `rev`, `branch` and `tag`.', [Name]));
+      'Dependency `%s` can specify only one of `version`, `rev`, `branch` and `tag`.', [Name]);
 
   if Fields.Version.Value <> '' then
   begin
@@ -183,8 +185,8 @@ begin
   begin
     if not IsHexCommitSpecifier(Fields.Rev.Value) then
       RaiseSourceError(ManifestPath, Fields.Rev.Line,
-        Format('Invalid commit hash `%s` in `%s.rev`. Use a 7..40 char hex commit hash (or the `branch` or `tag` key).',
-          [Fields.Rev.Value, Context]));
+        'Invalid commit hash `%s` in `%s.rev`. Use a 7..40 char hex commit hash (or the `branch` or `tag` key).',
+        [Fields.Rev.Value, Context]);
     Spec.Pin := TGitPin.Make(gpkCommit, NormalizeHexCommit(Fields.Rev.Value));
   end;
 
@@ -192,7 +194,7 @@ begin
   begin
     if not IsValidBranchName(Fields.Branch.Value) then
       RaiseSourceError(ManifestPath, Fields.Branch.Line,
-        Format('Invalid branch name `%s` in `%s.branch`.', [Fields.Branch.Value, Context]));
+        'Invalid branch name `%s` in `%s.branch`.', [Fields.Branch.Value, Context]);
     Spec.Pin := TGitPin.Make(gpkBranch, Trim(Fields.Branch.Value));
   end;
 
@@ -200,19 +202,19 @@ begin
   begin
     if not IsValidTagName(Fields.Tag.Value) then
       RaiseSourceError(ManifestPath, Fields.Tag.Line,
-        Format('Invalid tag name `%s` in `%s.tag`.', [Fields.Tag.Value, Context]));
+        'Invalid tag name `%s` in `%s.tag`.', [Fields.Tag.Value, Context]);
     Spec.Pin := TGitPin.Make(gpkTag, Trim(Fields.Tag.Value));
   end;
 
   if (Fields.Path.Value = '') and (Fields.Url.Value = '') then
     RaiseSourceError(ManifestPath, KeyLine,
-      Format('Dependency `%s` must specify `path` or `url`.', [Name]));
+      'Dependency `%s` must specify `path` or `url`.', [Name]);
 
   if Fields.Path.Value <> '' then
   begin
     if HasExplicitUrlScheme(Fields.Path.Value) then
       RaiseSourceError(ManifestPath, Fields.Path.Line,
-        Format('`%s.path` must be a local filesystem path, not a URL (use `url` for remote sources).', [Context]));
+        '`%s.path` must be a local filesystem path, not a URL (use `url` for remote sources).', [Context]);
     Spec.Path := Trim(Fields.Path.Value);
   end;
 
@@ -220,14 +222,15 @@ begin
   begin
     if FindUrlPathAtSeparator(Fields.Url.Value) > 0 then
       RaiseSourceError(ManifestPath, Fields.Url.Line,
-        Format('In mapping form, specify `version`, `rev`, `branch` or `tag` as separate keys instead of `@...` inside `%s.url`.', [Context]));
+        'In mapping form, specify `version`, `rev`, `branch` or `tag` as separate keys instead of `@...` inside `%s.url`.',
+        [Context]);
   end;
 
   if (Fields.Path.Value <> '') and (Fields.Url.Value = '') then
   begin
     if Spec.Pin.Kind <> gpkNone then
       RaiseSourceError(ManifestPath, KeyLine,
-        Format('Local dependency `%s` cannot specify `version`, `rev`, `branch` or `tag` without `url`.', [Name]));
+        'Local dependency `%s` cannot specify `version`, `rev`, `branch` or `tag` without `url`.', [Name]);
 
     if IsSupportedArchivePath(Spec.Path) then
       Spec.Kind := dskLocalArchive
@@ -235,7 +238,7 @@ begin
     begin
       if Spec.Sha256 <> '' then
         RaiseSourceError(ManifestPath, Fields.Sha256.Line,
-          Format('`%s.sha256` is only valid on archive dependencies (.zip, .tar.gz, .tgz).', [Context]));
+          '`%s.sha256` is only valid on archive dependencies (.zip, .tar.gz, .tgz).', [Context]);
       Spec.Kind := dskLocalPath;
     end;
   end
@@ -254,10 +257,11 @@ begin
         RaiseSourceError(ManifestPath, Fields.Url.Line, ErrMsg);
       if Spec.Pin.Kind = gpkNone then
         RaiseSourceError(ManifestPath, KeyLine,
-          Format('Git dependency `%s` with `url` must specify `version`, `rev`, `branch` or `tag`.', [Name]));
+          'Git dependency `%s` with `url` must specify `version`, `rev`, `branch` or `tag`.', [Name]);
       if Spec.Sha256 <> '' then
         RaiseSourceError(ManifestPath, Fields.Sha256.Line,
-          Format('`%s.sha256` is only supported on direct archive dependencies (Git dependencies verify tree integrity via nik.lock).', [Context]));
+          '`%s.sha256` is only supported on direct archive dependencies (Git dependencies verify tree integrity via nik.lock).',
+          [Context]);
       Spec.Kind := dskGitRepo;
     end;
   end

@@ -127,10 +127,10 @@ begin
       Hint := SuggestClosestKey(Entry.Key, AAllowed);
       if Hint <> '' then
         RaiseSourceError(AManifestPath, Entry.KeyLine,
-          Format('Unknown key `%s` in `%s` (did you mean `%s`?).', [Entry.Key, AContext, Hint]))
+          'Unknown key `%s` in `%s` (did you mean `%s`?).', [Entry.Key, AContext, Hint])
       else
         RaiseSourceError(AManifestPath, Entry.KeyLine,
-          Format('Unknown key `%s` in `%s`.', [Entry.Key, AContext]));
+          'Unknown key `%s` in `%s`.', [Entry.Key, AContext]);
     end;
   end;
 end;
@@ -139,7 +139,7 @@ end;
 procedure ExpectMapping(Node: TYamlNode; const Context, ManifestPath: string);
 begin
   if Node.Kind <> ynkMapping then
-    RaiseSourceError(ManifestPath, Node.Line, Format('`%s` must be a mapping.', [Context]));
+    RaiseSourceError(ManifestPath, Node.Line, '`%s` must be a mapping.', [Context]);
 end;
 
 function ExpectScalarString(ANode: TYamlNode; const AFieldName, AManifestPath: string;
@@ -149,27 +149,27 @@ begin
   begin
     if AAllowEmpty then
       Exit('');
-    RaiseSourceError(AManifestPath, ANode.Line, Format('`%s` cannot be empty.', [AFieldName]));
+    RaiseSourceError(AManifestPath, ANode.Line, '`%s` cannot be empty.', [AFieldName]);
   end;
   if ANode.Kind <> ynkScalar then
-    RaiseSourceError(AManifestPath, ANode.Line, Format('`%s` must be a string value.', [AFieldName]));
+    RaiseSourceError(AManifestPath, ANode.Line, '`%s` must be a string value.', [AFieldName]);
   Result := Trim(ANode.ScalarValue);
   if (not AAllowEmpty) and (Result = '') then
-    RaiseSourceError(AManifestPath, ANode.Line, Format('`%s` cannot be empty.', [AFieldName]));
+    RaiseSourceError(AManifestPath, ANode.Line, '`%s` cannot be empty.', [AFieldName]);
 end;
 
 function ExpectBoolean(ANode: TYamlNode; const AFieldName, AManifestPath: string): Boolean;
 begin
   if not ANode.AsBoolean(Result) then
     RaiseSourceError(AManifestPath, ANode.Line,
-      Format('`%s` must be a boolean (true or false).', [AFieldName]));
+      '`%s` must be a boolean (true or false).', [AFieldName]);
 end;
 
 function ExpectNonNegativeInt(ANode: TYamlNode; const AFieldName, AManifestPath: string): Integer;
 begin
   if (not ANode.AsInteger(Result)) or (Result < 0) then
     RaiseSourceError(AManifestPath, ANode.Line,
-      Format('`%s` must be a non-negative integer.', [AFieldName]));
+      '`%s` must be a non-negative integer.', [AFieldName]);
 end;
 
 function ExpectStringList(ANode: TYamlNode; const AFieldName, AManifestPath: string): TStringArray;
@@ -181,7 +181,7 @@ begin
   if ANode.Kind = ynkNull then
     Exit;
   if ANode.Kind <> ynkSequence then
-    RaiseSourceError(AManifestPath, ANode.Line, Format('`%s` must be a list of strings.', [AFieldName]));
+    RaiseSourceError(AManifestPath, ANode.Line, '`%s` must be a list of strings.', [AFieldName]);
 
   SetLength(Result, ANode.Count);
   for I := 0 to ANode.Count - 1 do
@@ -189,13 +189,13 @@ begin
     Item := ANode.GetItem(I);
     if (Item.Kind <> ynkScalar) or (Trim(Item.ScalarValue) = '') then
       RaiseSourceError(AManifestPath, Item.Line,
-        Format('All items in `%s` must be non-empty strings.', [AFieldName]));
+        'All items in `%s` must be non-empty strings.', [AFieldName]);
     Result[I] := Trim(Item.ScalarValue);
     // Only the first item clears the inherited list; later it would be taken as an ordinary item
     if (I > 0) and SameText(Result[I], '$reset') then
       RaiseSourceError(AManifestPath, Item.Line,
-        Format('`$reset` must be the first item of `%s`: it clears the inherited items before the others ' +
-          'are added.', [AFieldName]));
+        '`$reset` must be the first item of `%s`: it clears the inherited items before the others ' +
+        'are added.', [AFieldName]);
   end;
 end;
 
@@ -279,7 +279,7 @@ procedure RaiseInvalidChoice(Node: TYamlNode; const FieldName, ManifestPath: str
   const Allowed: array of string);
 begin
   RaiseSourceError(ManifestPath, Node.Line,
-    Format('Invalid `%s` `%s` (expected %s).', [FieldName, Trim(Node.ScalarValue), JoinChoices(Allowed)]));
+    'Invalid `%s` `%s` (expected %s).', [FieldName, Trim(Node.ScalarValue), JoinChoices(Allowed)]);
 end;
 
 function ParseChoice(ANode: TYamlNode; const AFieldName, AManifestPath: string;
@@ -309,7 +309,7 @@ begin
     Result[I] := CanonicalChoice(Raw[I], AAllowed);
     if Result[I] = '' then
       RaiseSourceError(AManifestPath, ANode.GetItem(I).Line,
-        Format('Invalid item `%s` in `%s` (expected %s).', [Raw[I], AFieldName, JoinChoices(AAllowed)]));
+        'Invalid item `%s` in `%s` (expected %s).', [Raw[I], AFieldName, JoinChoices(AAllowed)]);
   end;
 end;
 

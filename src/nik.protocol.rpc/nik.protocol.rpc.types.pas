@@ -27,6 +27,7 @@ type
     FCode: Integer;
   public
     constructor Create(ErrCode: Integer; const Msg: string);
+    constructor CreateFmt(ErrCode: Integer; const Fmt: string; const Args: array of const);
     property Code: Integer read FCode;
   end;
 
@@ -69,6 +70,11 @@ constructor ERpcProtocolError.Create(ErrCode: Integer; const Msg: string);
 begin
   inherited Create(Msg);
   FCode := ErrCode;
+end;
+
+constructor ERpcProtocolError.CreateFmt(ErrCode: Integer; const Fmt: string; const Args: array of const);
+begin
+  Create(ErrCode, Format(Fmt, Args));
 end;
 
 { TRpcOptional<T> }

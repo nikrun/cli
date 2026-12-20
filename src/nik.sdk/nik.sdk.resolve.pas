@@ -476,14 +476,14 @@ begin
     if DirectoryExists(LocalPath) then
     begin
       if not Options.Quiet then
-        LogPhaseStep(lpExtract, Format('Installing Compiler from local directory: `%s`', [LocalPath]));
+        LogPhaseStep(lpExtract, 'Installing Compiler from local directory: `%s`', [LocalPath]);
       Exit(InstallCompilerFromDirectory(LocalPath, Options));
     end;
 
     if FileExists(LocalPath) then
     begin
       if not Options.Quiet then
-        LogPhaseStep(lpExtract, Format('Installing Compiler from local archive: `%s`', [ExtractFileName(LocalPath)]));
+        LogPhaseStep(lpExtract, 'Installing Compiler from local archive: `%s`', [ExtractFileName(LocalPath)]);
       Exit(InstallCompilerFromZip(LocalPath, '', Options));
     end;
 

@@ -148,7 +148,7 @@ begin
     Ext := '.zip';
   Result := JoinPath(StagingRoot, 'download' + Ext);
   if not Quiet then
-    LogPhaseStep(lpDownload, Format('Downloading `%s`...', [Source]));
+    LogPhaseStep(lpDownload, 'Downloading `%s`...', [Source]);
   DownloadFileWithLog(Source, Result, 'Downloading', 0, Quiet);
 end;
 

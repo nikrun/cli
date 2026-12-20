@@ -149,9 +149,9 @@ begin
       else if Value = 'false' then
         Options.NoColor := False
       else
-        raise ENikError.CreateWithCode(Format(
+        raise ENikError.CreateWithCodeFmt(
           'invalid value `%s` for flag `--no-color` (expected `true` or `false`)',
-          [Copy(Arg, Length(NoColorPrefix) + 1, MaxInt)]), ExitUsage);
+          [Copy(Arg, Length(NoColorPrefix) + 1, MaxInt)], ExitUsage);
     end
     else if Arg = '--nikrun-home' then
     begin

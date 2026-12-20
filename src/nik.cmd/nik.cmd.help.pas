@@ -80,9 +80,9 @@ var
   Root: TJSONObject;
 begin
   if Length(Context.Args) > 2 then
-    raise ENikError.CreateWithCode(
-      Format('Too many arguments for `nik help %s` (expected at most one optional section name).',
-        [Context.Args[0]]), 2);
+    raise ENikError.CreateWithCodeFmt(
+      'Too many arguments for `nik help %s` (expected at most one optional section name).',
+      [Context.Args[0]], 2);
 
   if Length(Context.Args) = 2 then
     SectionFilter := Context.Args[1]

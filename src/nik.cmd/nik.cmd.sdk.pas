@@ -573,28 +573,28 @@ var
   I: Integer;
 begin
   for I := 0 to High(Res.Compilers) do
-    WriteSuccess(Format('Removed Compiler `%s` (`%s`)', [Res.Compilers[I].Manifest.Id, Res.Compilers[I].InstallPath]));
+    WriteSuccess('Removed Compiler `%s` (`%s`)', [Res.Compilers[I].Manifest.Id, Res.Compilers[I].InstallPath]);
   for I := 0 to High(Res.RemainingCompilers) do
-    WriteInfo(Format('Compiler `%s` (`%s`) stays installed as `%s`. Run %s again to remove it too.',
+    WriteInfo('Compiler `%s` (`%s`) stays installed as `%s`. Run %s again to remove it too.',
       [Res.RemainingCompilers[I].Manifest.FpcVersion, Res.RemainingCompilers[I].Manifest.HostTriplet,
        Res.RemainingCompilers[I].Manifest.Id,
-       StyleStrong('nik sdk uninstall ' + Res.RemainingCompilers[I].Manifest.FpcVersion)]));
+       StyleStrong('nik sdk uninstall ' + Res.RemainingCompilers[I].Manifest.FpcVersion)]);
   for I := 0 to High(Res.TargetUnits) do
-    WriteSuccess(Format('Removed Target Units `%s` (`%s`)',
-      [Res.TargetUnits[I].Manifest.Id, Res.TargetUnits[I].InstallPath]));
+    WriteSuccess('Removed Target Units `%s` (`%s`)',
+      [Res.TargetUnits[I].Manifest.Id, Res.TargetUnits[I].InstallPath]);
   for I := 0 to High(Res.RemainingTargetUnits) do
-    WriteInfo(Format('Target Units `%s` (`%s`) stays installed as `%s`.',
+    WriteInfo('Target Units `%s` (`%s`) stays installed as `%s`.',
       [Res.RemainingTargetUnits[I].Manifest.FpcVersion, Res.RemainingTargetUnits[I].Manifest.TargetTriplet,
-       Res.RemainingTargetUnits[I].Manifest.Id]));
+       Res.RemainingTargetUnits[I].Manifest.Id]);
   for I := 0 to High(Res.CrossTools) do
-    WriteSuccess(Format('Removed Cross-Tools `%s` (`%s`)',
-      [Res.CrossTools[I].Manifest.Id, Res.CrossTools[I].InstallPath]));
+    WriteSuccess('Removed Cross-Tools `%s` (`%s`)',
+      [Res.CrossTools[I].Manifest.Id, Res.CrossTools[I].InstallPath]);
   for I := 0 to High(Res.Sysroots) do
-    WriteSuccess(Format('Removed Sysroot `%s` (`%s`)',
-      [Res.Sysroots[I].Manifest.Id, Res.Sysroots[I].InstallPath]));
+    WriteSuccess('Removed Sysroot `%s` (`%s`)',
+      [Res.Sysroots[I].Manifest.Id, Res.Sysroots[I].InstallPath]);
   for I := 0 to High(Res.Docs) do
-    WriteSuccess(Format('Removed Documentation `%s` (`%s`)',
-      [Res.Docs[I].Manifest.Id, Res.Docs[I].InstallPath]));
+    WriteSuccess('Removed Documentation `%s` (`%s`)',
+      [Res.Docs[I].Manifest.Id, Res.Docs[I].InstallPath]);
 end;
 
 procedure TSdkTextReporter.Described(const Compiler: TInstalledCompiler; SizeBytes: Int64;
@@ -1082,8 +1082,8 @@ begin
   RawChannel := Trim(Context.FlagString('channel'));
   ChannelFilter := scUnknown;
   if (RawChannel <> '') and (not TryParseSdkChannel(RawChannel, ChannelFilter)) then
-    raise ENikError.CreateWithCode(
-      Format('Invalid --channel `%s` (expected `stable` or `insider`).', [RawChannel]), 2);
+    raise ENikError.CreateWithCodeFmt(
+      'Invalid --channel `%s` (expected `stable` or `insider`).', [RawChannel], 2);
   VersionFilter := Context.FlagString('version');
   TargetFilter := Trim(Context.FlagString('target'));
   TargetFilterPlat := TPlatform.Unknown;
@@ -1227,8 +1227,8 @@ begin
   RawChannel := Trim(Context.FlagString('channel'));
   ChannelFilter := scUnknown;
   if (RawChannel <> '') and (not TryParseSdkChannel(RawChannel, ChannelFilter)) then
-    raise ENikError.CreateWithCode(
-      Format('Invalid --channel `%s` (expected `stable` or `insider`).', [RawChannel]), 2);
+    raise ENikError.CreateWithCodeFmt(
+      'Invalid --channel `%s` (expected `stable` or `insider`).', [RawChannel], 2);
   VersionFilter := Context.FlagString('version');
   TargetFilter := Trim(Context.FlagString('target'));
   TargetFilterPlat := TPlatform.Unknown;

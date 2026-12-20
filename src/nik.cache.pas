@@ -265,8 +265,8 @@ begin
     if (not Quiet) and (not Announced) then
     begin
       // A note goes to stderr at once: a caller watching it must see the message while nik waits
-      LogNote(Format('Waiting for another nik process that uses the unit cache `%s` (up to %d min)...',
-        [CleanDisplay, TimeoutMs div 60000]));
+      LogNote('Waiting for another nik process that uses the unit cache `%s` (up to %d min)...',
+        [CleanDisplay, TimeoutMs div 60000]);
       Announced := True;
     end;
     Sleep(200);

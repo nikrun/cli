@@ -213,10 +213,9 @@ begin
       raise ENikError.CreateWithCode('Option --max-age requires --stale.', 2);
     MaxAge := Context.FlagInteger('max-age');
     if MaxAge < 0 then
-      raise ENikError.CreateWithCode(
-        Format('Invalid value for --max-age: `%s` (expected non-negative integer days).',
-          [Context.FlagString('max-age')]),
-        2);
+      raise ENikError.CreateWithCodeFmt(
+        'Invalid value for --max-age: `%s` (expected non-negative integer days).',
+        [Context.FlagString('max-age')], 2);
   end
   else
     MaxAge := ResolveCacheMaxAgeDays;

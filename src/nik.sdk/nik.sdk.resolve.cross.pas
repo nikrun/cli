@@ -681,8 +681,8 @@ begin
 
   // 3. Auto-install from remote index (prefer exact commit match to Compiler)
   if not Quiet then
-    LogInfo(Format('Required Target Units `%s` (`%s`) are not installed locally — installing into `%s`...',
-      [FpcVer, Target.Triplet, GetNikrunTargetUnitsDir]));
+    LogInfo('Required Target Units `%s` (`%s`) are not installed locally — installing into `%s`...',
+      [FpcVer, Target.Triplet, GetNikrunTargetUnitsDir]);
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
@@ -851,8 +851,8 @@ begin
       [Host.Triplet, Target.Triplet, Target.Triplet]);
 
   if not Quiet then
-    LogInfo(Format('Required Cross-Tools for `%s` (`%s`) are not installed locally — installing into `%s`...',
-      [Target.Triplet, Host.Triplet, GetNikrunCrossToolsDir]));
+    LogInfo('Required Cross-Tools for `%s` (`%s`) are not installed locally — installing into `%s`...',
+      [Target.Triplet, Host.Triplet, GetNikrunCrossToolsDir]);
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
@@ -973,8 +973,8 @@ begin
       [Target.Triplet, Target.Triplet]);
 
   if not Quiet then
-    LogInfo(Format('Required Sysroot for `%s` is not installed locally — installing into `%s`...',
-      [Target.Triplet, GetNikrunSysrootsDir]));
+    LogInfo('Required Sysroot for `%s` is not installed locally — installing into `%s`...',
+      [Target.Triplet, GetNikrunSysrootsDir]);
 
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
