@@ -18,6 +18,9 @@ procedure MoveDirectoryAtomic(const ASrcDir, ADestDir: string);
 { Renames ASrcFile over ADestFile in one step, replacing an existing file. }
 function ReplaceFileAtomic(const ASrcFile, ADestFile: string): Boolean;
 procedure DeleteDirectoryRecursive(const ADir: string);
+{ Path of where Path really lies: junctions, symbolic links and short (8.3) names resolved, as an absolute
+  path. Path itself when it does not exist or cannot be resolved. }
+function ResolveRealPath(const Path: string): string;
 
 function StripUtf8Bom(const AText: string): string;
 function ReadFileTextUtf8(const AFilePath: string): string;
@@ -59,6 +62,59 @@ uses
 const
   // Not declared in the Windows unit of Free Pascal 3.2.2.
   MoveFileWriteThrough = $00000008;
+
+// Not declared in the Windows unit of Free Pascal 3.2.2.
+function GetFinalPathNameByHandleW(Handle: THandle; FilePath: PWideChar; FilePathLen, Flags: DWORD):
+  DWORD; stdcall; external 'kernel32' name 'GetFinalPathNameByHandleW';
+{$ENDIF}
+{$IFDEF UNIX}
+function LibcRealPath(Path, Resolved: PChar): PChar; cdecl; external 'c' name 'realpath';
+{$ENDIF}
+
+{$IFDEF WINDOWS}
+function ResolveRealPath(const Path: string): string;
+var
+  Handle: THandle;
+  Buffer: UnicodeString;
+  Len: DWORD;
+begin
+  Result := Path;
+  // FILE_FLAG_BACKUP_SEMANTICS opens directories too; asking for the name needs no access right
+  Handle := CreateFileW(PWideChar(UnicodeString(Path)), 0, FILE_SHARE_READ or FILE_SHARE_WRITE or
+    FILE_SHARE_DELETE, nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
+  if Handle = INVALID_HANDLE_VALUE then
+    Exit;
+  try
+    SetLength(Buffer, MAX_PATH);
+    Len := GetFinalPathNameByHandleW(Handle, PWideChar(Buffer), Length(Buffer), 0);
+    if Len > DWORD(Length(Buffer)) then
+    begin
+      SetLength(Buffer, Len);
+      Len := GetFinalPathNameByHandleW(Handle, PWideChar(Buffer), Length(Buffer), 0);
+    end;
+    if (Len = 0) or (Len > DWORD(Length(Buffer))) then
+      Exit;
+    SetLength(Buffer, Len);
+  finally
+    CloseHandle(Handle);
+  end;
+  // The name comes as \\?\C:\... or \\?\UNC\server\share\...
+  if Copy(Buffer, 1, 8) = '\\?\UNC\' then
+    Buffer := '\\' + Copy(Buffer, 9, MaxInt)
+  else if Copy(Buffer, 1, 4) = '\\?\' then
+    Buffer := Copy(Buffer, 5, MaxInt);
+  Result := string(Buffer);
+end;
+{$ELSE}
+function ResolveRealPath(const Path: string): string;
+var
+  Buffer: array[0..4095] of Char;
+begin
+  if LibcRealPath(PChar(Path), @Buffer[0]) <> nil then
+    Result := StrPas(@Buffer[0])
+  else
+    Result := Path;
+end;
 {$ENDIF}
 
 procedure EnsureDirExists(const ADir: string);

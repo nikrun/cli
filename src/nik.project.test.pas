@@ -203,7 +203,7 @@ begin
   Sdk.Manifest := TCompilerManifest.LoadFrom(NewDir);
   Cfg := ReadFileTextUtf8(ResolveSdkFpcCfgPath(Sdk));
   AssertTrue('the units of the new place: ' + Cfg,
-    Pos(NormalizeForwardSlashes(JoinPath(NewDir, 'units/x86_64-win64')), Cfg) > 0);
+    Pos(NormalizeForwardSlashes(JoinPath(ResolveRealPath(NewDir), 'units/x86_64-win64')), Cfg) > 0);
   AssertEquals('nothing of the old place', 0, Pos('old-home', Cfg));
 end;
 

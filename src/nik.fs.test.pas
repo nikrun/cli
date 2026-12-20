@@ -45,6 +45,7 @@ type
     procedure TestWriteIfChangedKeepsAnUnchangedFile;
     procedure TestMoveDirectoryFailsFastOnPermanentErrors;
     procedure TestDeleteDoesNotFollowDirectoryLinks;
+    procedure TestRealPathFollowsDirectoryLinks;
     procedure TestCopyDirectoryRecursive;
     procedure TestCopyRefusesADirectoryLink;
     procedure TestCopyKeepsLinksAndModes;
@@ -316,29 +317,27 @@ begin
   AssertTrue('a normal move still works', FileExists(JoinPath(Dest, 'a.txt')) and (not DirectoryExists(Src)));
 end;
 
-{ A link at Link to the directory Target: a junction on Windows, a symbolic link elsewhere. }
-procedure MakeDirectoryLink(const Link, Target: string);
-{$IFDEF WINDOWS}
+procedure TFileOperationTests.TestRealPathFollowsDirectoryLinks;
 var
-  Proc: TProcess;
+  Root, Target, Link, Missing: string;
 begin
-  Proc := TProcess.Create('cmd.exe');
+  Root := UniqueTempDir('nik-realpath');
   try
-    Proc.AddArgs(['/c', 'mklink', '/J', Link, Target]);
-    Proc.IoMode := pimQuiet;
-    Proc.Guarded := False;
-    Proc.WaitOnStart := True;
-    Proc.Start;
-    TAssert.AssertEquals('junction was created', 0, Proc.WaitExitCode);
+    Target := JoinPath(Root, 'target');
+    EnsureDirExists(JoinPath(Target, 'sub'));
+    Link := JoinPath(Root, 'link');
+    MakeDirectoryLink(Link, Target);
+    AssertEquals('a path through the link names the target',
+      JoinPath(ResolveRealPath(Target), 'sub'), ResolveRealPath(JoinPath(Link, 'sub')));
+    AssertTrue('the target is absolute', IsAbsolutePath(ResolveRealPath(Target)));
+    AssertEquals('a plain directory stays itself', ResolveRealPath(Target),
+      ResolveRealPath(JoinPath(JoinPath(Target, 'sub'), '..')));
+    Missing := JoinPath(Root, 'missing');
+    AssertEquals('a missing path stays as given', Missing, ResolveRealPath(Missing));
   finally
-    Proc.Free;
+    DeleteDirectoryRecursive(Root);
   end;
 end;
-{$ELSE}
-begin
-  TAssert.AssertEquals('directory symlink was created', 0, fpSymlink(PChar(Target), PChar(Link)));
-end;
-{$ENDIF}
 
 procedure TFileOperationTests.TestDeleteDoesNotFollowDirectoryLinks;
 var

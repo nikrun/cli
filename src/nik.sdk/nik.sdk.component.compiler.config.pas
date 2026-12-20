@@ -184,7 +184,9 @@ var
   NormalizedBin, NormalizedUnits, ExtraCfg, UnixEtcDir: string;
   SL: TStringList;
 begin
-  Paths := TCompilerResolvedPaths.FromManifest(CompilerPath, Manifest);
+  // Where the Compiler really lies: a home whose sdk folder links to that of another home writes the paths of
+  // the other home, so builds through either home write the same file
+  Paths := TCompilerResolvedPaths.FromManifest(ResolveRealPath(CompilerPath), Manifest);
   NormalizedBin := NormalizeForwardSlashes(Paths.BinDir);
   NormalizedUnits := NormalizeForwardSlashes(Paths.UnitsDir);
   ExtraCfg := BuildExtraPlatformFpcCfg(Manifest);
@@ -220,7 +222,8 @@ begin
     EnsureDirExists(UnixEtcDir);
     WriteFileTextIfChanged(JoinPath(UnixEtcDir, 'fpc.cfg'), SL.Text);
 
-    Result := Paths.FpcCfg;
+    // The same file, named as the caller reaches it
+    Result := TCompilerResolvedPaths.FromManifest(CompilerPath, Manifest).FpcCfg;
   finally
     SL.Free;
   end;

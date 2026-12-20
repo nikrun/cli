@@ -21,6 +21,9 @@ function FileUrl(const Path: string): string;
   Returns stdout and stderr together. }
 function RunGit(const Dir: string; const Args: array of string): string;
 
+{ A link at Link to the directory Target: a junction on Windows, a symbolic link elsewhere. }
+procedure MakeDirectoryLink(const Link, Target: string);
+
 { Installs a fake Free Pascal Compiler (FpcVersion, host target, a dummy compiler binary and fpc.cfg) below
   Home/sdk/compilers/fake-sdk, for code that resolves a Compiler but runs no compiler. }
 procedure WriteFakeSdk(const Home, FpcVersion: string);
@@ -81,10 +84,34 @@ const
 implementation
 
 uses
-  Classes, Pascaline.Text, Pascaline.Core.Render, Pascaline.Style.Theme,
+  {$IFDEF UNIX}BaseUnix,{$ENDIF}
+  Classes, fpcunit, Pascaline.Text, Pascaline.Core.Render, Pascaline.Style.Theme,
   jsonparser, Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.host,
   nik.process, nik.process.git,
   nik.sdk.component, nik.sdk.component.compiler;
+
+procedure MakeDirectoryLink(const Link, Target: string);
+{$IFDEF WINDOWS}
+var
+  Proc: TProcess;
+begin
+  Proc := TProcess.Create('cmd.exe');
+  try
+    Proc.AddArgs(['/c', 'mklink', '/J', Link, Target]);
+    Proc.IoMode := pimQuiet;
+    Proc.Guarded := False;
+    Proc.WaitOnStart := True;
+    Proc.Start;
+    TAssert.AssertEquals('junction was created', 0, Proc.WaitExitCode);
+  finally
+    Proc.Free;
+  end;
+end;
+{$ELSE}
+begin
+  TAssert.AssertEquals('directory symlink was created', 0, fpSymlink(PChar(Target), PChar(Link)));
+end;
+{$ENDIF}
 
 function UniqueTempDir(const Prefix: string): string;
 var

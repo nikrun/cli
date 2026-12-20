@@ -17,6 +17,7 @@ type
     procedure TearDown; override;
   published
     procedure TestGenerateIsolatedFpcCfg;
+    procedure TestLinkedHomeWritesTheRealPlace;
   end;
 
 implementation
@@ -61,7 +62,40 @@ begin
   AssertTrue(FileExists(CfgPath));
   Content := ReadFileTextUtf8(CfgPath);
   AssertTrue('contains unit search path under compiler directory', Pos('-Fu', Content) > 0);
-  AssertTrue('references isolated compiler directory', Pos(NormalizeForwardSlashes(FDir), Content) > 0);
+  AssertTrue('references isolated compiler directory',
+    Pos(NormalizeForwardSlashes(ResolveRealPath(FDir)), Content) > 0);
+end;
+
+function SdkManifest(const Id: string): TCompilerManifest;
+begin
+  Result := Default(TCompilerManifest);
+  Result.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
+  Result.Id := Id;
+  Result.FpcVersion := '3.3.1';
+  Result.HostOs := 'win64';
+  Result.HostCpuArch := 'x86_64';
+  Result.HostTriplet := 'x86_64-win64';
+  Result.Paths.BinDir := 'bin';
+  Result.Paths.PpcBinary := 'bin/ppcx64.exe';
+  Result.Paths.UnitsDir := 'units/x86_64-win64';
+end;
+
+procedure TSdkCompilerConfigTests.TestLinkedHomeWritesTheRealPlace;
+var
+  RealSdk, LinkedSdk, Cfg: string;
+begin
+  // A home whose sdk folder is a link to that of another home (as test.ps1 shares the SDK): a build through
+  // the link wrote the linked paths into the fpc.cfg of the other home, which then named a folder that goes
+  // away, and builds through either home rewrote the file in turn
+  RealSdk := JoinPath(JoinPath(FDir, 'real-home'), 'sdk-x');
+  EnsureDirExists(JoinPath(RealSdk, 'bin'));
+  MakeDirectoryLink(JoinPath(FDir, 'linked-home'), JoinPath(FDir, 'real-home'));
+  LinkedSdk := JoinPath(JoinPath(FDir, 'linked-home'), 'sdk-x');
+
+  GenerateFpcCfgForCompiler(LinkedSdk, SdkManifest('linked-sdk'));
+  Cfg := ReadFileTextUtf8(JoinPath(JoinPath(RealSdk, 'bin'), 'fpc.cfg'));
+  AssertTrue('the units of the real place: ' + Cfg, Pos('real-home/sdk-x/units/x86_64-win64', Cfg) > 0);
+  AssertEquals('nothing of the link: ' + Cfg, 0, Pos('linked-home', Cfg));
 end;
 
 initialization
