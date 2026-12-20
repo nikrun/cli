@@ -1556,375 +1556,429 @@ begin
   Result := False;
 end;
 
-procedure TSemanticTokenBuilder.ScanActiveReferences;
+type
+  { The second pass of a TSemanticTokenBuilder: colours every identifier of the active code by what it refers
+    to, following the routines, generic declarations and code blocks around the scan position and the
+    chain of a dotted name, through the parts of a unit name or the members of the type reached so far. }
+  TActiveReferenceScanner = class
+  private
+    FBuilder: TSemanticTokenBuilder;
+    FSource: string;
+    FInactive: TByteIntervalArray;
+    FLen, FPos, FInactiveIdx: Integer;
+    { The line of FPos: its number, its first byte and whether it has non-ASCII bytes before FPos. }
+    FLine0, FLineStartByte: Integer;
+    FLineHasNonAscii: Boolean;
+    FAfterDot: Boolean;
+    { What a name after a dot continues: the unit reached so far, or the type of the last symbol. }
+    FChainTypeLower, FChainUnitLower: string;
+    FRoutines, FGenerics, FBlocks: TActiveIntervals;
+    procedure AdvanceOne; inline;
+    procedure AdvanceTo(TargetByte: Integer); inline;
+    procedure EmitIdent(IdentStart, IdentLen, TokType: Integer; Mods: Cardinal);
+    procedure BreakChain;
+    { A name after a dot continues with the type Sym names or has. }
+    procedure ChainAfter(const Sym: TSemSymbol; const IdentLower: string);
+    function InnermostRoutine: TSemRoutineScope;
+    function InnermostGeneric: TSemGenericScope;
+    { Skips an inactive region at FPos; False when FPos is active. }
+    function SkipInactive: Boolean;
+    procedure SkipCharCode;
+    procedure SkipNumber;
+    procedure SkipDot;
+    { Emits the next part of the dotted unit name reached so far; False when IdentLower does not
+      continue it. }
+    function ContinueDottedUnit(IdentStart, IdentLen: Integer; const IdentLower: string): Boolean;
+    { The symbol of a plain name in the scopes around it: routines from the innermost out, the members of
+      the type that owns the innermost routine, the innermost generic declaration and the unit. }
+    function FindInScopes(const IdentLower: string; out Sym: TSemSymbol): Boolean;
+    procedure ResolveMember(IdentStart, IdentLen: Integer; const IdentLower: string);
+    procedure ResolveName(IdentStart, IdentLen: Integer; const IdentLower: string; Escaped: Boolean);
+    procedure ScanIdentifier;
+  public
+    constructor Create(Builder: TSemanticTokenBuilder);
+    procedure Scan;
+  end;
+
+constructor TActiveReferenceScanner.Create(Builder: TSemanticTokenBuilder);
+begin
+  inherited Create;
+  FBuilder := Builder;
+  FSource := Builder.Source;
+  FInactive := Builder.InactiveSpans;
+  FLen := Length(FSource);
+  FRoutines.Start(ScopeIntervals(Builder.FRoutineScopes));
+  FGenerics.Start(ScopeIntervals(Builder.FGenericScopes));
+  FBlocks.Start(Builder.FCodeBlockSpans);
+end;
+
+procedure TActiveReferenceScanner.AdvanceOne;
 var
-  Len, I, InactIdx, StartByte, ByteLen: Integer;
-  CurLine0, CurLineStartByte: Integer;
-  CurLineHasNonAscii: Boolean;
-  AfterDot, Escaped, InCodeBlock, Found: Boolean;
-  ChainTypeLower, ChainUnitLower, IdentLower, FullUnitName, NextDottedUnit: string;
-  Ch: Char;
-  Sym: TSemSymbol;
-
-  // Routines, generic declarations and code blocks around the scan position
-  Routines, Generics, Blocks: TActiveIntervals;
-
-  procedure AdvanceOne; inline;
-  var
-    C: Char;
+  C: Char;
+begin
+  C := FSource[FPos];
+  if C = #13 then
   begin
-    C := Source[I];
-    if C = #13 then
-    begin
-      Inc(CurLine0);
-      if (I < Len) and (Source[I + 1] = #10) then
-        Inc(I, 2)
-      else
-        Inc(I);
-      CurLineStartByte := I;
-      CurLineHasNonAscii := False;
-    end
-    else if C = #10 then
-    begin
-      Inc(CurLine0);
-      Inc(I);
-      CurLineStartByte := I;
-      CurLineHasNonAscii := False;
-    end
+    Inc(FLine0);
+    if (FPos < FLen) and (FSource[FPos + 1] = #10) then
+      Inc(FPos, 2)
     else
-    begin
-      if Ord(C) >= $80 then
-        CurLineHasNonAscii := True;
-      Inc(I);
-    end;
-  end;
-
-  procedure AdvanceTo(TargetByte: Integer); inline;
-  var
-    Clamped: Integer;
+      Inc(FPos);
+    FLineStartByte := FPos;
+    FLineHasNonAscii := False;
+  end
+  else if C = #10 then
   begin
-    Clamped := TargetByte;
-    if Clamped > Len + 1 then
-      Clamped := Len + 1;
-    while I < Clamped do
-      AdvanceOne;
-  end;
-
-  procedure EmitByteIdent(IdentStart, IdentLen, TokType: Integer; Mods: Cardinal); inline;
-  var
-    LineSlice: string;
-    StartCol, EndCol: Integer;
+    Inc(FLine0);
+    Inc(FPos);
+    FLineStartByte := FPos;
+    FLineHasNonAscii := False;
+  end
+  else
   begin
-    if not CurLineHasNonAscii then
-      FTokens.Add(CurLine0, IdentStart - CurLineStartByte, IdentLen, TokType, Mods)
-    else
-    begin
-      LineSlice := Copy(Source, CurLineStartByte, (IdentStart + IdentLen) - CurLineStartByte);
-      StartCol := ByteIndexToUtf16Col(LineSlice, IdentStart - CurLineStartByte + 1);
-      EndCol := ByteIndexToUtf16Col(LineSlice, (IdentStart - CurLineStartByte) + IdentLen + 1);
-      if EndCol > StartCol then
-        FTokens.Add(CurLine0, StartCol, EndCol - StartCol, TokType, Mods);
-    end;
+    if Ord(C) >= $80 then
+      FLineHasNonAscii := True;
+    Inc(FPos);
   end;
+end;
 
-  procedure SyncScopesTo(BytePos: Integer);
+procedure TActiveReferenceScanner.AdvanceTo(TargetByte: Integer);
+var
+  Clamped: Integer;
+begin
+  Clamped := TargetByte;
+  if Clamped > FLen + 1 then
+    Clamped := FLen + 1;
+  while FPos < Clamped do
+    AdvanceOne;
+end;
+
+procedure TActiveReferenceScanner.EmitIdent(IdentStart, IdentLen, TokType: Integer; Mods: Cardinal);
+var
+  LineSlice: string;
+  StartCol, EndCol: Integer;
+begin
+  if not FLineHasNonAscii then
+    FBuilder.FTokens.Add(FLine0, IdentStart - FLineStartByte, IdentLen, TokType, Mods)
+  else
   begin
-    Routines.MoveTo(BytePos);
-    Generics.MoveTo(BytePos);
-    Blocks.MoveTo(BytePos);
+    LineSlice := Copy(FSource, FLineStartByte, (IdentStart + IdentLen) - FLineStartByte);
+    StartCol := ByteIndexToUtf16Col(LineSlice, IdentStart - FLineStartByte + 1);
+    EndCol := ByteIndexToUtf16Col(LineSlice, (IdentStart - FLineStartByte) + IdentLen + 1);
+    if EndCol > StartCol then
+      FBuilder.FTokens.Add(FLine0, StartCol, EndCol - StartCol, TokType, Mods);
   end;
+end;
 
-  function InnermostRoutine: TSemRoutineScope; inline;
+procedure TActiveReferenceScanner.BreakChain;
+begin
+  FAfterDot := False;
+  FChainTypeLower := '';
+  FChainUnitLower := '';
+end;
+
+procedure TActiveReferenceScanner.ChainAfter(const Sym: TSemSymbol; const IdentLower: string);
+begin
+  if Sym.TokenType in [SEM_TOK_CLASS, SEM_TOK_INTERFACE, SEM_TOK_STRUCT, SEM_TOK_ENUM, SEM_TOK_TYPE] then
+    FChainTypeLower := IdentLower
+  else
+    FChainTypeLower := Sym.TypeNameLower;
+  FChainUnitLower := '';
+end;
+
+function TActiveReferenceScanner.InnermostRoutine: TSemRoutineScope;
+begin
+  if FRoutines.Count > 0 then
+    Result := TSemRoutineScope(FBuilder.FRoutineScopes[FRoutines.Item(FRoutines.Count - 1)])
+  else
+    Result := nil;
+end;
+
+function TActiveReferenceScanner.InnermostGeneric: TSemGenericScope;
+begin
+  if FGenerics.Count > 0 then
+    Result := TSemGenericScope(FBuilder.FGenericScopes[FGenerics.Item(FGenerics.Count - 1)])
+  else
+    Result := nil;
+end;
+
+function TActiveReferenceScanner.SkipInactive: Boolean;
+begin
+  while (FInactiveIdx <= High(FInactive)) and (FPos >= FInactive[FInactiveIdx].EndByte) do
+    Inc(FInactiveIdx);
+  Result := (FInactiveIdx <= High(FInactive)) and (FPos >= FInactive[FInactiveIdx].StartByte);
+  if Result then
   begin
-    if Routines.Count > 0 then
-      Result := TSemRoutineScope(FRoutineScopes[Routines.Item(Routines.Count - 1)])
-    else
-      Result := nil;
+    AdvanceTo(FInactive[FInactiveIdx].EndByte);
+    BreakChain;
   end;
+end;
 
-  function InnermostGeneric: TSemGenericScope; inline;
+procedure TActiveReferenceScanner.SkipCharCode;
+begin
+  Inc(FPos);
+  if (FPos <= FLen) and (FSource[FPos] = '$') then
   begin
-    if Generics.Count > 0 then
-      Result := TSemGenericScope(FGenericScopes[Generics.Item(Generics.Count - 1)])
-    else
-      Result := nil;
-  end;
+    Inc(FPos);
+    while (FPos <= FLen) and (FSource[FPos] in ['0'..'9', 'A'..'F', 'a'..'f']) do
+      Inc(FPos);
+  end
+  else
+    while (FPos <= FLen) and (FSource[FPos] in ['0'..'9']) do
+      Inc(FPos);
+end;
 
+procedure TActiveReferenceScanner.SkipNumber;
+begin
+  Inc(FPos);
+  while (FPos <= FLen) and (FSource[FPos] in ['0'..'9', 'A'..'F', 'a'..'f', '_', '.']) do
+  begin
+    if (FSource[FPos] = '.') and (FPos < FLen) and (FSource[FPos + 1] = '.') then
+      Break;
+    Inc(FPos);
+  end;
+end;
+
+procedure TActiveReferenceScanner.SkipDot;
+begin
+  if (FPos < FLen) and (FSource[FPos + 1] = '.') then
+  begin
+    Inc(FPos, 2);
+    BreakChain;
+  end
+  else
+  begin
+    Inc(FPos);
+    FAfterDot := True;
+  end;
+end;
+
+function TActiveReferenceScanner.ContinueDottedUnit(IdentStart, IdentLen: Integer;
+  const IdentLower: string): Boolean;
+var
+  NextDottedUnit, UnitLower: string;
+  RIdx: Integer;
+begin
+  NextDottedUnit := FChainUnitLower + '.' + IdentLower;
+  Result := FBuilder.FUsedUnits.IndexOf(NextDottedUnit) >= 0;
+  RIdx := 0;
+  while (not Result) and (RIdx < FBuilder.FUsedUnits.Count) do
+  begin
+    UnitLower := FBuilder.FUsedUnits[RIdx];
+    Result := (Length(UnitLower) > Length(NextDottedUnit) + 1) and
+      (Copy(UnitLower, 1, Length(NextDottedUnit)) = NextDottedUnit) and
+      (UnitLower[Length(NextDottedUnit) + 1] = '.');
+    Inc(RIdx);
+  end;
+  if not Result then
+    Exit;
+  EmitIdent(IdentStart, IdentLen, SEM_TOK_NAMESPACE, 0);
+  FChainUnitLower := NextDottedUnit;
+  FChainTypeLower := '';
+end;
+
+function TActiveReferenceScanner.FindInScopes(const IdentLower: string; out Sym: TSemSymbol): Boolean;
 var
   RIdx: Integer;
   RScope, InnerRoutine: TSemRoutineScope;
   GScope: TSemGenericScope;
 begin
+  Sym := Default(TSemSymbol);
+  for RIdx := FRoutines.Count - 1 downto 0 do
+  begin
+    RScope := TSemRoutineScope(FBuilder.FRoutineScopes[FRoutines.Item(RIdx)]);
+    if RScope.Locals.Find(IdentLower, Sym) or
+       RScope.Params.Find(IdentLower, Sym) or
+       RScope.GenericParams.Find(IdentLower, Sym) then
+      Exit(True);
+  end;
+
+  InnerRoutine := InnermostRoutine;
+  if (InnerRoutine <> nil) and (InnerRoutine.OwnerTypeLower <> '') and
+     FBuilder.FindMemberInTypeHierarchy(InnerRoutine.OwnerTypeLower, IdentLower, Sym) then
+    Exit(True);
+
+  GScope := InnermostGeneric;
+  if (GScope <> nil) and GScope.Params.Find(IdentLower, Sym) then
+    Exit(True);
+
+  Result := FBuilder.FUnitSymbols.Find(IdentLower, Sym);
+end;
+
+procedure TActiveReferenceScanner.ResolveMember(IdentStart, IdentLen: Integer; const IdentLower: string);
+var
+  Found: Boolean;
+  Sym: TSemSymbol;
+begin
+  Found := False;
+  Sym := Default(TSemSymbol);
+  if FChainUnitLower <> '' then
+  begin
+    if ContinueDottedUnit(IdentStart, IdentLen, IdentLower) then
+      Exit;
+    Found := FBuilder.ResolveInUnit(FChainUnitLower, IdentLower, Sym);
+  end
+  else if FChainTypeLower <> '' then
+    Found := FBuilder.FindMemberInTypeHierarchy(FChainTypeLower, IdentLower, Sym);
+
+  if Found then
+  begin
+    EmitIdent(IdentStart, IdentLen, Sym.TokenType, Sym.Modifiers);
+    ChainAfter(Sym, IdentLower);
+  end
+  else
+    BreakChain;
+end;
+
+procedure TActiveReferenceScanner.ResolveName(IdentStart, IdentLen: Integer; const IdentLower: string;
+  Escaped: Boolean);
+var
+  Found: Boolean;
+  Sym: TSemSymbol;
+  InnerRoutine: TSemRoutineScope;
+  FullUnitName: string;
+begin
+  FChainTypeLower := '';
+  FChainUnitLower := '';
+  if not Escaped then
+  begin
+    InnerRoutine := InnermostRoutine;
+    if IdentLower = 'self' then
+    begin
+      if InnerRoutine <> nil then
+        FChainTypeLower := InnerRoutine.OwnerTypeLower;
+      Exit;
+    end;
+    if IdentLower = 'result' then
+    begin
+      if InnerRoutine <> nil then
+        FChainTypeLower := InnerRoutine.ReturnTypeLower;
+      Exit;
+    end;
+    if IsPascalKeyword(IdentLower) or ((FBlocks.Count = 0) and IsContextualPascalKeyword(IdentLower)) then
+      Exit;
+  end;
+
+  Found := FindInScopes(IdentLower, Sym);
+  if not Found then
+  begin
+    if FBuilder.IsUsedUnitOrPrefix(IdentLower, FullUnitName) then
+    begin
+      EmitIdent(IdentStart, IdentLen, SEM_TOK_NAMESPACE, 0);
+      if FullUnitName <> '' then
+        FChainUnitLower := FullUnitName
+      else
+        FChainUnitLower := IdentLower;
+      Exit;
+    end;
+    Found := FBuilder.ResolveUsedUnitSymbol(IdentLower, Sym);
+  end;
+  if not Found then
+    Found := LookupBuiltinSymbol(IdentLower, Sym);
+
+  if Found then
+  begin
+    EmitIdent(IdentStart, IdentLen, Sym.TokenType, Sym.Modifiers);
+    ChainAfter(Sym, IdentLower);
+  end;
+end;
+
+procedure TActiveReferenceScanner.ScanIdentifier;
+var
+  IdentStart, IdentLen: Integer;
+  Escaped: Boolean;
+  IdentLower: string;
+begin
+  IdentStart := FPos;
+  Escaped := FSource[FPos] = '&';
+  if Escaped then
+    Inc(FPos);
+  while (FPos <= FLen) and IsPascalIdentChar(FSource[FPos]) do
+    Inc(FPos);
+  IdentLen := FPos - IdentStart;
+  if Escaped then
+    IdentLower := LowerCase(Copy(FSource, IdentStart + 1, IdentLen - 1))
+  else
+    IdentLower := LowerCase(Copy(FSource, IdentStart, IdentLen));
+
+  FRoutines.MoveTo(IdentStart);
+  FGenerics.MoveTo(IdentStart);
+  FBlocks.MoveTo(IdentStart);
+  if FAfterDot then
+  begin
+    FAfterDot := False;
+    ResolveMember(IdentStart, IdentLen, IdentLower);
+  end
+  else
+    ResolveName(IdentStart, IdentLen, IdentLower, Escaped);
+end;
+
+procedure TActiveReferenceScanner.Scan;
+var
+  Ch: Char;
+begin
+  FPos := 1;
+  FLine0 := 0;
+  FLineStartByte := 1;
+  FLineHasNonAscii := False;
+  FInactiveIdx := 0;
+  BreakChain;
+
+  while FPos <= FLen do
+  begin
+    if SkipInactive then
+      Continue;
+    Ch := FSource[FPos];
+    if Ch in [' ', #9, #10, #13] then
+      AdvanceOne
+    else if IsCommentStart(FSource, FPos, FLen) then
+      AdvanceTo(FindCommentEnd(FSource, FPos, FBuilder.NestedComments))
+    else if Ch = '''' then
+    begin
+      AdvanceTo(StringLiteralEnd(FSource, FPos, FLen));
+      BreakChain;
+    end
+    else if Ch = '#' then
+    begin
+      SkipCharCode;
+      BreakChain;
+    end
+    else if (Ch in ['0'..'9', '$', '%']) or
+            ((Ch = '&') and (FPos < FLen) and (FSource[FPos + 1] in ['0'..'7'])) then
+    begin
+      SkipNumber;
+      BreakChain;
+    end
+    else if Ch = '.' then
+      SkipDot
+    else if IsPascalIdentStart(Ch) or
+            ((Ch = '&') and (FPos < FLen) and IsPascalIdentStart(FSource[FPos + 1])) then
+      ScanIdentifier
+    else if Ch in [')', ']'] then
+    begin
+      FAfterDot := False;
+      Inc(FPos);
+    end
+    else
+    begin
+      BreakChain;
+      AdvanceOne;
+    end;
+  end;
+end;
+
+procedure TSemanticTokenBuilder.ScanActiveReferences;
+var
+  Scanner: TActiveReferenceScanner;
+begin
   SortScopes(FRoutineScopes);
   SortScopes(FGenericScopes);
   SortIntervals(FCodeBlockSpans);
-  Routines.Start(ScopeIntervals(FRoutineScopes));
-  Generics.Start(ScopeIntervals(FGenericScopes));
-  Blocks.Start(FCodeBlockSpans);
-
-  Len := Length(Source);
-  I := 1;
-  CurLine0 := 0;
-  CurLineStartByte := 1;
-  CurLineHasNonAscii := False;
-  InactIdx := 0;
-  AfterDot := False;
-  ChainTypeLower := '';
-  ChainUnitLower := '';
-
-  while I <= Len do
-  begin
-    while (InactIdx <= High(InactiveSpans)) and (I >= InactiveSpans[InactIdx].EndByte) do
-      Inc(InactIdx);
-    if (InactIdx <= High(InactiveSpans)) and (I >= InactiveSpans[InactIdx].StartByte) then
-    begin
-      AdvanceTo(InactiveSpans[InactIdx].EndByte);
-      AfterDot := False;
-      ChainTypeLower := '';
-      ChainUnitLower := '';
-      Continue;
-    end;
-
-    Ch := Source[I];
-
-    if Ch in [' ', #9, #10, #13] then
-    begin
-      AdvanceOne;
-      Continue;
-    end;
-
-    if IsCommentStart(Source, I, Len) then
-    begin
-      AdvanceTo(FindCommentEnd(Source, I, NestedComments));
-      Continue;
-    end;
-
-    if Ch = '''' then
-    begin
-      AdvanceTo(StringLiteralEnd(Source, I, Len));
-      AfterDot := False;
-      ChainTypeLower := '';
-      ChainUnitLower := '';
-      Continue;
-    end;
-
-    if Ch = '#' then
-    begin
-      Inc(I);
-      if (I <= Len) and (Source[I] = '$') then
-      begin
-        Inc(I);
-        while (I <= Len) and (Source[I] in ['0'..'9', 'A'..'F', 'a'..'f']) do
-          Inc(I);
-      end
-      else
-        while (I <= Len) and (Source[I] in ['0'..'9']) do
-          Inc(I);
-      AfterDot := False;
-      ChainTypeLower := '';
-      ChainUnitLower := '';
-      Continue;
-    end;
-
-    if (Ch in ['0'..'9', '$', '%']) or
-       ((Ch = '&') and (I < Len) and (Source[I + 1] in ['0'..'7'])) then
-    begin
-      Inc(I);
-      while (I <= Len) and (Source[I] in ['0'..'9', 'A'..'F', 'a'..'f', '_', '.']) do
-      begin
-        if (Source[I] = '.') and (I < Len) and (Source[I + 1] = '.') then
-          Break;
-        Inc(I);
-      end;
-      AfterDot := False;
-      ChainTypeLower := '';
-      ChainUnitLower := '';
-      Continue;
-    end;
-
-    if Ch = '.' then
-    begin
-      if (I < Len) and (Source[I + 1] = '.') then
-      begin
-        Inc(I, 2);
-        AfterDot := False;
-        ChainTypeLower := '';
-        ChainUnitLower := '';
-      end
-      else
-      begin
-        Inc(I);
-        AfterDot := True;
-      end;
-      Continue;
-    end;
-
-    if IsPascalIdentStart(Ch) or ((Ch = '&') and (I < Len) and IsPascalIdentStart(Source[I + 1])) then
-    begin
-      StartByte := I;
-      Escaped := (Ch = '&');
-      if Escaped then
-        Inc(I);
-      while (I <= Len) and IsPascalIdentChar(Source[I]) do
-        Inc(I);
-      ByteLen := I - StartByte;
-      if Escaped then
-        IdentLower := LowerCase(Copy(Source, StartByte + 1, ByteLen - 1))
-      else
-        IdentLower := LowerCase(Copy(Source, StartByte, ByteLen));
-
-      SyncScopesTo(StartByte);
-      InnerRoutine := InnermostRoutine;
-      GScope := InnermostGeneric;
-
-      if AfterDot then
-      begin
-        AfterDot := False;
-        Found := False;
-        Sym := Default(TSemSymbol);
-
-        if ChainUnitLower <> '' then
-        begin
-          NextDottedUnit := ChainUnitLower + '.' + IdentLower;
-          if FUsedUnits.IndexOf(NextDottedUnit) >= 0 then
-          begin
-            EmitByteIdent(StartByte, ByteLen, SEM_TOK_NAMESPACE, 0);
-            ChainUnitLower := NextDottedUnit;
-            ChainTypeLower := '';
-            Continue;
-          end;
-          for RIdx := 0 to FUsedUnits.Count - 1 do
-          begin
-            if (Length(FUsedUnits[RIdx]) > Length(NextDottedUnit) + 1) and
-               (Copy(FUsedUnits[RIdx], 1, Length(NextDottedUnit)) = NextDottedUnit) and
-               (FUsedUnits[RIdx][Length(NextDottedUnit) + 1] = '.') then
-            begin
-              EmitByteIdent(StartByte, ByteLen, SEM_TOK_NAMESPACE, 0);
-              ChainUnitLower := NextDottedUnit;
-              ChainTypeLower := '';
-              Found := True;
-              Break;
-            end;
-          end;
-          if Found then
-            Continue;
-          Found := ResolveInUnit(ChainUnitLower, IdentLower, Sym);
-        end
-        else if ChainTypeLower <> '' then
-          Found := FindMemberInTypeHierarchy(ChainTypeLower, IdentLower, Sym);
-
-        if Found then
-        begin
-          EmitByteIdent(StartByte, ByteLen, Sym.TokenType, Sym.Modifiers);
-          if Sym.TokenType in [SEM_TOK_CLASS, SEM_TOK_INTERFACE, SEM_TOK_STRUCT, SEM_TOK_ENUM,
-            SEM_TOK_TYPE] then
-            ChainTypeLower := IdentLower
-          else
-            ChainTypeLower := Sym.TypeNameLower;
-          ChainUnitLower := '';
-        end
-        else
-        begin
-          ChainTypeLower := '';
-          ChainUnitLower := '';
-        end;
-        Continue;
-      end;
-
-      ChainTypeLower := '';
-      ChainUnitLower := '';
-
-      if (not Escaped) and (IdentLower = 'self') then
-      begin
-        if (InnerRoutine <> nil) and (InnerRoutine.OwnerTypeLower <> '') then
-          ChainTypeLower := InnerRoutine.OwnerTypeLower;
-        Continue;
-      end;
-
-      if (not Escaped) and (IdentLower = 'result') then
-      begin
-        if (InnerRoutine <> nil) and (InnerRoutine.ReturnTypeLower <> '') then
-          ChainTypeLower := InnerRoutine.ReturnTypeLower;
-        Continue;
-      end;
-
-      if (not Escaped) and IsPascalKeyword(IdentLower) then
-        Continue;
-
-      InCodeBlock := Blocks.Count > 0;
-      if (not Escaped) and (not InCodeBlock) and IsContextualPascalKeyword(IdentLower) then
-        Continue;
-
-      Found := False;
-      Sym := Default(TSemSymbol);
-
-      // 1. Enclosing routine scopes (innermost -> outermost)
-      for RIdx := Routines.Count - 1 downto 0 do
-      begin
-        RScope := TSemRoutineScope(FRoutineScopes[Routines.Item(RIdx)]);
-        if RScope.Locals.Find(IdentLower, Sym) or
-           RScope.Params.Find(IdentLower, Sym) or
-           RScope.GenericParams.Find(IdentLower, Sym) then
-        begin
-          Found := True;
-          Break;
-        end;
-      end;
-
-      // 2. Enclosing class/record/interface hierarchy members
-      if (not Found) and (InnerRoutine <> nil) and (InnerRoutine.OwnerTypeLower <> '') then
-        Found := FindMemberInTypeHierarchy(InnerRoutine.OwnerTypeLower, IdentLower, Sym);
-
-      // 3. Enclosing generic type scope
-      if (not Found) and (GScope <> nil) then
-        Found := GScope.Params.Find(IdentLower, Sym);
-
-      // 4. Current unit top-level symbols
-      if not Found then
-        Found := FUnitSymbols.Find(IdentLower, Sym);
-
-      // 5. Used units (unit name/prefix OR top-level symbols across resolved interfaces + System)
-      if not Found then
-      begin
-        if IsUsedUnitOrPrefix(IdentLower, FullUnitName) then
-        begin
-          EmitByteIdent(StartByte, ByteLen, SEM_TOK_NAMESPACE, 0);
-          if FullUnitName <> '' then
-            ChainUnitLower := FullUnitName
-          else
-            ChainUnitLower := IdentLower;
-          Continue;
-        end;
-        Found := ResolveUsedUnitSymbol(IdentLower, Sym);
-      end;
-
-      // 6. Builtin types & RTL intrinsics fallback (e.g. fake SDKs without RTL sources)
-      if not Found then
-        Found := LookupBuiltinSymbol(IdentLower, Sym);
-
-      if Found then
-      begin
-        EmitByteIdent(StartByte, ByteLen, Sym.TokenType, Sym.Modifiers);
-        if Sym.TokenType in [SEM_TOK_CLASS, SEM_TOK_INTERFACE, SEM_TOK_STRUCT, SEM_TOK_ENUM,
-          SEM_TOK_TYPE] then
-          ChainTypeLower := IdentLower
-        else
-          ChainTypeLower := Sym.TypeNameLower;
-      end;
-      Continue;
-    end;
-
-    if Ch in [')', ']'] then
-    begin
-      AfterDot := False;
-      Inc(I);
-      Continue;
-    end;
-
-    AfterDot := False;
-    ChainTypeLower := '';
-    ChainUnitLower := '';
-    AdvanceOne;
+  Scanner := TActiveReferenceScanner.Create(Self);
+  try
+    Scanner.Scan;
+  finally
+    Scanner.Free;
   end;
 end;
 

@@ -33,6 +33,7 @@ type
     procedure TestCrossUnitDeprecatedAndMemberChaining;
     procedure TestOnDemandIncludeFileUnitResolution;
     procedure TestUtf8LineTrackingInScanner;
+    procedure TestDottedUnitChainsAndNumberLiterals;
     procedure TestLargeUnitPerformance;
     procedure TestNonControlFlowKeywordsOverride;
     procedure TestProgramBeginEndStaysControlFlow;
@@ -829,6 +830,52 @@ begin
     AssertHasToken(Decoded, MainSrc, 'ExtCompute', 1, SEM_TOK_FUNCTION, 0, 'function from $I include resolved on demand');
   finally
     MainDoc.Free;
+  end;
+end;
+
+procedure TPascalSemanticTokensTests.TestDottedUnitChainsAndNumberLiterals;
+var
+  FilePath, Uri, Src: string;
+  Doc: TLspDocument;
+  Tokens: TLspSemanticTokens;
+  Decoded: TDecodedTokenArray;
+begin
+  FilePath := JoinPath(JoinPath(FProj, 'src'), 'dotchain.pas');
+  Uri := FilePathToUri(FilePath);
+  Src :=
+    'unit dotchain;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'interface' + LineEnding +
+    'uses Zeta.Omega.Helpers;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure Run;' + LineEnding +
+    'var' + LineEnding +
+    '  CodeVar: Char;' + LineEnding +
+    '  Count: Integer;' + LineEnding +
+    'begin' + LineEnding +
+    '  CodeVar := #$41;' + LineEnding +
+    '  Count := &17 + Zeta.Omega.Helpers.Value;' + LineEnding +
+    '  if Count in [1..Count] then' + LineEnding +
+    '    Count := Ord(CodeVar);' + LineEnding +
+    'end;' + LineEnding +
+    'end.' + LineEnding;
+
+  WriteFileTextUtf8(FilePath, Src);
+  Doc := TLspDocument.Create(Uri, 'objectpascal', 1, Src);
+  try
+    FIndex.SyncOpenDocument(Uri, FilePath, Src);
+    Tokens := BuildPascalSemanticTokens(FIndex, Uri, FilePath, Doc, [], []);
+    Decoded := DecodeTokens(Tokens);
+
+    AssertHasToken(Decoded, Src, 'Zeta', 2, SEM_TOK_NAMESPACE, 0, 'first part of a dotted unit');
+    AssertHasToken(Decoded, Src, 'Omega', 2, SEM_TOK_NAMESPACE, 0, 'middle part of a dotted unit');
+    AssertHasToken(Decoded, Src, 'Helpers', 2, SEM_TOK_NAMESPACE, 0, 'last part of a dotted unit');
+    AssertNoTokenAt(Decoded, Src, 'Value', 1, 'member of a unit without interface');
+    AssertHasToken(Decoded, Src, 'Count', 4, SEM_TOK_VARIABLE, 0, 'variable after a range');
+    AssertHasToken(Decoded, Src, 'Count', 5, SEM_TOK_VARIABLE, 0, 'variable after the set');
+    AssertHasToken(Decoded, Src, 'CodeVar', 3, SEM_TOK_VARIABLE, 0, 'variable after a character code');
+  finally
+    Doc.Free;
   end;
 end;
 
