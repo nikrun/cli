@@ -3650,6 +3650,25 @@ begin
   end;
 end;
 
+{ Index of the parameter entry that the argument with the 0-based ArgIndex belongs to. An entry
+  such as 'Left, Right: Integer' takes one argument per name. An argument past the last name
+  yields Length(Parts), which marks no entry. }
+function ParameterEntryOfArgument(const Parts: TRpcStringArray; ArgIndex: Integer): Integer;
+var
+  I, Names: Integer;
+begin
+  for I := 0 to High(Parts) do
+  begin
+    Names := Length(ExtractParamNamesFromSignaturePart(Parts[I]));
+    if Names < 1 then
+      Names := 1;
+    if ArgIndex < Names then
+      Exit(I);
+    Dec(ArgIndex, Names);
+  end;
+  Result := Length(Parts);
+end;
+
 function ExtractPascalSymbolSignatureAndDoc(const MainFilePath, DeclFilePath: string;
   Line, Column: Integer; out Signature, DocComment: string;
   DocsStore: TNikDocsStore): Boolean;
@@ -4168,7 +4187,7 @@ var
   ParamsRaw, RetRaw, ProcName, LabelStr, DocComment, SigDocMd: string;
   DummyUnit, ParamItemMd, CombinedParamMd: string;
   Buf: TCodeBuffer;
-  X, Y, I, PIdx, NameIdx, OutCount: Integer;
+  X, Y, I, PIdx, NameIdx, OutCount, ArgIndex: Integer;
   Contexts: TCodeContextInfo;
   CtxItem: TCodeContextInfoItem;
   ProcNode: TCodeTreeNode;
@@ -4195,9 +4214,9 @@ begin
       Exit;
 
     if Contexts.ParameterIndex > 1 then
-      Result.ActiveParameter := Contexts.ParameterIndex - 1
+      ArgIndex := Contexts.ParameterIndex - 1
     else
-      Result.ActiveParameter := 0;
+      ArgIndex := 0;
 
     OutCount := 0;
     for I := 0 to Contexts.Count - 1 do
@@ -4277,6 +4296,7 @@ begin
       Result.Signatures[OutCount].LabelText := LabelStr;
       Result.Signatures[OutCount].DocumentationMarkdown := SigDocMd;
       SetLength(Result.Signatures[OutCount].Parameters, Length(ParamParts));
+      Result.Signatures[OutCount].ActiveParameter := ParameterEntryOfArgument(ParamParts, ArgIndex);
       ParamOpts := TDocRenderOptions.ForSignatureHelp(FDocsStore, FpDoc.EffectiveUnit);
       for PIdx := 0 to High(ParamParts) do
       begin
@@ -4309,6 +4329,8 @@ begin
       end;
       Inc(OutCount);
     end;
+    if OutCount > 0 then
+      Result.ActiveParameter := Result.Signatures[0].ActiveParameter;
   finally
     Contexts.Free;
   end;

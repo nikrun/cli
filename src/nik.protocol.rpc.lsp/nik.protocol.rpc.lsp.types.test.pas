@@ -16,6 +16,7 @@ type
     procedure TestPositionsAndRanges;
     procedure TestDiagnosticJson;
     procedure TestHoverJson;
+    procedure TestSignatureHelpJsonNamesTheActiveParameterPerSignature;
     procedure TestInitializeParams;
     procedure TestContentChanges;
     procedure TestFileEvents;
@@ -192,6 +193,30 @@ begin
     AssertEquals('{ "contents" : { "kind" : "markdown", "value" : "**x**" } }', Data.AsJSON);
   finally
     Data.Free;
+  end;
+end;
+
+procedure TLspTypesTests.TestSignatureHelpJsonNamesTheActiveParameterPerSignature;
+var
+  Help: TLspSignatureHelp;
+  Obj: TJSONObject;
+  Sigs: TJSONArray;
+begin
+  Help := Default(TLspSignatureHelp);
+  SetLength(Help.Signatures, 2);
+  Help.Signatures[0].LabelText := 'Add(Left, Right: Integer)';
+  Help.Signatures[0].ActiveParameter := 0;
+  Help.Signatures[1].LabelText := 'Add(Left: Integer; Right: Integer)';
+  Help.Signatures[1].ActiveParameter := 1;
+  Help.ActiveParameter := 0;
+  Obj := SignatureHelpToJson(Help) as TJSONObject;
+  try
+    Sigs := Obj.Arrays['signatures'];
+    AssertEquals('first signature', 0, Sigs.Objects[0].Integers['activeParameter']);
+    AssertEquals('second signature', 1, Sigs.Objects[1].Integers['activeParameter']);
+    AssertEquals('whole help', 0, Obj.Integers['activeParameter']);
+  finally
+    Obj.Free;
   end;
 end;
 

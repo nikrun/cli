@@ -94,6 +94,8 @@ type
   published
     procedure TestMethodFunctionReturnTypeHasColon;
     procedure TestStandaloneFunctionReturnTypeHasColon;
+    procedure TestSecondNameOfAGroupMarksTheGroup;
+    procedure TestArgumentAfterAGroupMarksTheNextEntry;
     procedure TestProcedureHasNoTrailingColon;
   end;
 
@@ -1184,6 +1186,10 @@ begin
     'begin' + LineEnding +
     'end;' + LineEnding +
     '' + LineEnding +
+    'procedure Mix(A, B: Integer; const C: string);' + LineEnding +
+    'begin' + LineEnding +
+    'end;' + LineEnding +
+    '' + LineEnding +
     'procedure Run;' + LineEnding +
     'var' + LineEnding +
     '  Banner: TBuildBanner;' + LineEnding +
@@ -1192,6 +1198,7 @@ begin
     '  Banner := TBuildBanner.CreateFor();' + LineEnding +
     '  Sum := Add(1, 2);' + LineEnding +
     '  Notify('''');' + LineEnding +
+    '  Mix(1, 2, '''');' + LineEnding +
     'end;' + LineEnding +
     'end.' + LineEnding;
 
@@ -1257,6 +1264,29 @@ begin
   AssertEquals('Add(Left, Right: Integer): Integer', SigHelp.Signatures[0].LabelText);
   AssertEquals(1, Length(SigHelp.Signatures[0].Parameters));
   AssertEquals('Left, Right: Integer', SigHelp.Signatures[0].Parameters[0].LabelText);
+end;
+
+procedure TLspSignatureHelpTests.TestSecondNameOfAGroupMarksTheGroup;
+var
+  SigHelp: TLspSignatureHelp;
+begin
+  // Left and Right share one parameter entry; the second argument belongs to it as well
+  SigHelp := SignatureHelpInsideCall('Add(1, 2)', 'Add(1, ');
+  AssertEquals(1, Length(SigHelp.Signatures[0].Parameters));
+  AssertEquals('active parameter', 0, SigHelp.ActiveParameter);
+  AssertEquals('active parameter of the signature', 0, SigHelp.Signatures[0].ActiveParameter);
+end;
+
+procedure TLspSignatureHelpTests.TestArgumentAfterAGroupMarksTheNextEntry;
+var
+  SigHelp: TLspSignatureHelp;
+begin
+  // A and B form the first entry, so the third argument belongs to the second entry
+  SigHelp := SignatureHelpInsideCall('Mix(1, 2, '''')', 'Mix(1, 2, ');
+  AssertEquals(2, Length(SigHelp.Signatures[0].Parameters));
+  AssertEquals('const C: string', SigHelp.Signatures[0].Parameters[1].LabelText);
+  AssertEquals('active parameter', 1, SigHelp.ActiveParameter);
+  AssertEquals('active parameter of the signature', 1, SigHelp.Signatures[0].ActiveParameter);
 end;
 
 procedure TLspSignatureHelpTests.TestProcedureHasNoTrailingColon;

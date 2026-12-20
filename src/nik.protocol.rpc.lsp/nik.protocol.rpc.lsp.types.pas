@@ -241,6 +241,9 @@ type
     LabelText: string;
     DocumentationMarkdown: string;
     Parameters: TLspParameterInfoArray;
+    // Index into Parameters of the entry the argument at the cursor belongs to; several names
+    // declared together share one entry, so this differs from the argument index
+    ActiveParameter: Integer;
   end;
   TLspSignatureInfoArray = array of TLspSignatureInformation;
 
@@ -819,6 +822,7 @@ begin
       end;
       SigObj.Add('parameters', ParamsArr);
     end;
+    SigObj.Add('activeParameter', AHelp.Signatures[I].ActiveParameter);
     SigsArr.Add(SigObj);
   end;
   Obj.Add('signatures', SigsArr);
