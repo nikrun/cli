@@ -6,7 +6,7 @@ unit nik.lsp.positions;
 interface
 
 uses
-  CodeCache,
+  CodeCache, CustomCodeTool,
   nik.protocol.rpc.lsp.types;
 
 { The LSP position of column X in line Y of Buf; False when Y is no line of Buf. }
@@ -14,11 +14,18 @@ function CodeXYToLspPosition(Buf: TCodeBuffer; X, Y: Integer; out Position: TLsp
 { The LSP range of the bytes StartPos to EndPos - 1 of the source of Buf; False when one of them lies
   outside its lines. }
 function BufferSpanToLspRange(Buf: TCodeBuffer; StartPos, EndPos: Integer; out Range: TLspRange): Boolean;
+{ The range of the identifier at column AX of line AY of ABuf (an escaping '&' included), empty when none
+  starts there. }
+function CodeXYIdentifierRange(ABuf: TCodeBuffer; AX, AY: Integer): TLspRange;
+{ The LSP range of the clean positions AStartCleanPos to AEndCleanPos of ATool, when both lie in ABuf;
+  an end outside ABuf falls back to the byte before it, then to the start. }
+function CleanPosSpanToLspRange(ATool: TCustomCodeTool; ABuf: TCodeBuffer;
+  AStartCleanPos, AEndCleanPos: Integer; out ARange: TLspRange): Boolean;
 
 implementation
 
 uses
-  nik.protocol.rpc.utf16;
+  nik.types, nik.protocol.rpc.utf16;
 
 function CodeXYToLspPosition(Buf: TCodeBuffer; X, Y: Integer; out Position: TLspPosition): Boolean;
 begin
@@ -39,6 +46,77 @@ begin
   Buf.AbsoluteToLineCol(EndPos, EndY, EndX);
   Result := CodeXYToLspPosition(Buf, StartX, StartY, Range.StartPos) and
     CodeXYToLspPosition(Buf, EndX, EndY, Range.EndPos);
+end;
+
+function CodeXYIdentifierRange(ABuf: TCodeBuffer; AX, AY: Integer): TLspRange;
+var
+  Line0, StartByte, EndByte, Len: Integer;
+  LineStr: string;
+begin
+  if (ABuf = nil) or (AY < 1) then
+    Exit(TLspRange.SingleLine(0, 0, 0));
+
+  Line0 := AY - 1;
+  if Line0 < ABuf.LineCount then
+    LineStr := ABuf.GetLine(Line0, False)
+  else
+    LineStr := '';
+
+  Len := Length(LineStr);
+  StartByte := AX;
+  if StartByte < 1 then
+    StartByte := 1;
+  if StartByte > Len + 1 then
+    StartByte := Len + 1;
+
+  // Skip leading '&' on escaped Pascal identifiers
+  if (StartByte <= Len) and (LineStr[StartByte] = '&') and
+     (StartByte + 1 <= Len) and IsPascalIdentChar(LineStr[StartByte + 1]) then
+    EndByte := StartByte + 1
+  else
+    EndByte := StartByte;
+
+  while (EndByte <= Len) and IsPascalIdentChar(LineStr[EndByte]) do
+    Inc(EndByte);
+
+  Result := TLspRange.SingleLine(
+    Line0,
+    ByteIndexToUtf16Col(LineStr, StartByte),
+    ByteIndexToUtf16Col(LineStr, EndByte)
+  );
+end;
+
+function CleanPosSpanToLspRange(ATool: TCustomCodeTool; ABuf: TCodeBuffer;
+  AStartCleanPos, AEndCleanPos: Integer; out ARange: TLspRange): Boolean;
+var
+  StartCaret, EndCaret: TCodeXYPosition;
+  EndPosAdj: Integer;
+begin
+  ARange := TLspRange.SingleLine(0, 0, 0);
+  if (ATool = nil) or (ABuf = nil) or (AStartCleanPos < 1) then
+    Exit(False);
+
+  if not ATool.CleanPosToCaret(AStartCleanPos, StartCaret) then
+    Exit(False);
+  if StartCaret.Code <> ABuf then
+    Exit(False);
+
+  EndPosAdj := AEndCleanPos;
+  if EndPosAdj < AStartCleanPos then
+    EndPosAdj := AStartCleanPos;
+
+  if (not ATool.CleanPosToCaret(EndPosAdj, EndCaret)) or (EndCaret.Code <> ABuf) then
+  begin
+    if (EndPosAdj > AStartCleanPos) and
+       ATool.CleanPosToCaret(EndPosAdj - 1, EndCaret) and
+       (EndCaret.Code = ABuf) then
+      Inc(EndCaret.X)
+    else
+      EndCaret := StartCaret;
+  end;
+
+  Result := CodeXYToLspPosition(ABuf, StartCaret.X, StartCaret.Y, ARange.StartPos) and
+    CodeXYToLspPosition(ABuf, EndCaret.X, EndCaret.Y, ARange.EndPos);
 end;
 
 end.

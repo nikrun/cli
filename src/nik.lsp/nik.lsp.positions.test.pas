@@ -13,12 +13,14 @@ type
     procedure TestBytesBecomeUtf16Columns;
     procedure TestSpanOverTwoLines;
     procedure TestPositionsOutsideTheBuffer;
+    procedure TestIdentifierRangeAtCodeXY;
+    procedure TestCleanPosSpanOfATool;
   end;
 
 implementation
 
 uses
-  CodeCache,
+  CodeCache, CodeToolManager, CodeTree,
   nik.protocol.rpc.lsp.types, nik.lsp.positions;
 
 const
@@ -85,6 +87,61 @@ begin
   finally
     Buf.Free;
   end;
+end;
+
+procedure TLspPositionConversionTests.TestIdentifierRangeAtCodeXY;
+var
+  Buf: TCodeBuffer;
+  Range: TLspRange;
+begin
+  Buf := NewBuffer;
+  try
+    // 'x' is byte 10 of line 2, behind '{ 😀 } '
+    Range := CodeXYIdentifierRange(Buf, 10, 2);
+    AssertEquals('line', 1, Range.StartPos.Line);
+    AssertEquals('start', 7, Range.StartPos.Character);
+    AssertEquals('end', 8, Range.EndPos.Character);
+    // an identifier ends before a non-ASCII byte
+    Range := CodeXYIdentifierRange(Buf, 7, 1);
+    AssertEquals('end before the umlaut', 7, Range.EndPos.Character);
+    Buf.Source := 'X := &begin;' + #10;
+    Range := CodeXYIdentifierRange(Buf, 6, 1);
+    AssertEquals('escaped start', 5, Range.StartPos.Character);
+    AssertEquals('escaped end', 11, Range.EndPos.Character);
+    Range := CodeXYIdentifierRange(Buf, 1, 0);
+    AssertEquals('no line', 0, Range.EndPos.Character);
+  finally
+    Buf.Free;
+  end;
+end;
+
+procedure TLspPositionConversionTests.TestCleanPosSpanOfATool;
+var
+  Buf: TCodeBuffer;
+  Tool: TCodeTool;
+  Node: TCodeTreeNode;
+  Range: TLspRange;
+begin
+  Buf := CodeToolBoss.CreateFile('cleanspan.pas');
+  Buf.Source :=
+    'unit cleanspan;' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  { ' + #$C3#$A4 + ' } TAb = Integer;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding;
+  AssertTrue('parsed', CodeToolBoss.Explore(Buf, Tool, False, False));
+  Node := Tool.Tree.Root;
+  while (Node <> nil) and (Node.Desc <> ctnTypeDefinition) do
+    Node := Node.Next;
+  AssertNotNull('type definition', Node);
+  AssertTrue(CleanPosSpanToLspRange(Tool, Buf, Node.StartPos, Node.EndPos, Range));
+  AssertEquals('start line', 3, Range.StartPos.Line);
+  AssertEquals('start column', 8, Range.StartPos.Character);
+  AssertEquals('end line', 3, Range.EndPos.Line);
+  AssertEquals('end column behind the semicolon', 22, Range.EndPos.Character);
+  AssertFalse('no tool', CleanPosSpanToLspRange(nil, Buf, Node.StartPos, Node.EndPos, Range));
+  AssertFalse('no position', CleanPosSpanToLspRange(Tool, Buf, 0, 1, Range));
 end;
 
 initialization
