@@ -1156,6 +1156,117 @@ begin
   Result := True;
 end;
 
+function HasLiteralArgument(const Args: TCallArgSpanArray): Boolean;
+var
+  K: Integer;
+begin
+  for K := 0 to High(Args) do
+    if Args[K].IsLiteral then
+      Exit(True);
+  Result := False;
+end;
+
+{ The candidates whose parameter at every literal argument takes that literal: loosely, or with Exactly only
+  the types that match its kind exactly. }
+function CandidatesTakingLiterals(const Cands: TPasCalleeCandidateArray; const Args: TCallArgSpanArray;
+  Exactly: Boolean): TPasCalleeCandidateArray;
+var
+  CIdx, K: Integer;
+  Takes: Boolean;
+begin
+  Result := nil;
+  for CIdx := 0 to High(Cands) do
+  begin
+    Takes := True;
+    for K := 0 to High(Args) do
+    begin
+      if K >= Length(Cands[CIdx].Params) then
+        Break;
+      if not Args[K].IsLiteral then
+        Continue;
+      if Exactly then
+        Takes := IsStrictTypeMatchForLiteral(Cands[CIdx].Params[K].TypeLower, Args[K].LitKind)
+      else
+        Takes := IsTypeCompatibleWithLiteral(Cands[CIdx].Params[K].TypeLower, Args[K].LitKind);
+      if not Takes then
+        Break;
+    end;
+    if Takes then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Cands[CIdx];
+    end;
+  end;
+end;
+
+{ Narrows overloads by the literal arguments, first loosely and then strictly; LiteralsFitNone when no
+  candidate takes the literals at all, which leaves Cands as they were. }
+procedure NarrowCandidatesByLiterals(var Cands: TPasCalleeCandidateArray; const Args: TCallArgSpanArray;
+  out LiteralsFitNone: Boolean);
+var
+  Taking: TPasCalleeCandidateArray;
+  AnyLiteral: Boolean;
+begin
+  LiteralsFitNone := False;
+  if Length(Cands) <= 1 then
+    Exit;
+  AnyLiteral := HasLiteralArgument(Args);
+  Taking := CandidatesTakingLiterals(Cands, Args, False);
+  if Length(Taking) > 0 then
+    Cands := Taking
+  else if AnyLiteral then
+  begin
+    LiteralsFitNone := True;
+    Exit;
+  end;
+
+  if (Length(Cands) > 1) and AnyLiteral then
+  begin
+    Taking := CandidatesTakingLiterals(Cands, Args, True);
+    if Length(Taking) > 0 then
+      Cands := Taking;
+  end;
+end;
+
+{ The candidate declared at DeclCode (DeclX, DeclY): the one at that caret, else the only one on that line;
+  -1 when there is none. }
+function DeclaredCandidateIndex(const Cands: TPasCalleeCandidateArray; DeclCode: TCodeBuffer;
+  DeclX, DeclY: Integer): Integer;
+var
+  CIdx, LineMatchCount: Integer;
+begin
+  for CIdx := 0 to High(Cands) do
+    if CandidateMatchesCaret(Cands[CIdx], DeclCode, DeclX, DeclY) then
+      Exit(CIdx);
+
+  Result := -1;
+  LineMatchCount := 0;
+  for CIdx := 0 to High(Cands) do
+    if CandidateMatchesLine(Cands[CIdx], DeclCode, DeclY) then
+    begin
+      Result := CIdx;
+      Inc(LineMatchCount);
+    end;
+  if LineMatchCount <> 1 then
+    Result := -1;
+end;
+
+{ The callees of the code contexts that take ArgCount arguments. }
+function CalleeCandidatesForArgs(Contexts: TCodeContextInfo; ArgCount: Integer): TPasCalleeCandidateArray;
+var
+  CIdx: Integer;
+  Cand: TPasCalleeCandidate;
+begin
+  Result := nil;
+  for CIdx := 0 to Contexts.Count - 1 do
+    if ParseCodeContextCandidate(Contexts[CIdx], Cand) and (ArgCount >= Cand.MinRequired) and
+       (Cand.IsOpenArgs or (ArgCount <= Length(Cand.Params))) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Cand;
+    end;
+end;
+
 { Main Engine }
 
 
@@ -1183,6 +1294,19 @@ type
     procedure CollectTypeEndHints(FirstNode: TCodeTreeNode);
     procedure CollectEnumAndConstHints(FirstNode: TCodeTreeNode);
     procedure CollectBodyIntervals(FirstNode: TCodeTreeNode);
+    { The arguments of the call whose '(' is at ParenByte, up to its ')' before Limit; False when the list
+      does not close there or is empty. }
+    function ReadCallArguments(ParenByte, Limit: Integer; out Args: TCallArgSpanArray): Boolean;
+    function ArgumentsTouchRange(const Args: TCallArgSpanArray): Boolean;
+    { Narrows overloads that still disagree to the one the call's identifier at IdentByte resolves to,
+      unless another candidate has the same parameter types. }
+    procedure NarrowCandidatesByDeclaration(var Cands: TPasCalleeCandidateArray;
+      IdentByte, ArgCount: Integer);
+    { The parameter hint of argument ArgIndex for the remaining candidates, or '' when none is shown. }
+    function ParameterHintText(const Cands: TPasCalleeCandidateArray; ArgIndex: Integer;
+      const Arg: TCallArgSpan): string;
+    procedure AddParameterHints(const Cands: TPasCalleeCandidateArray; const Args: TCallArgSpanArray);
+    procedure AddCallHints(IdentByte, ParenByte: Integer; const Args: TCallArgSpanArray);
     procedure ScanCallSites;
   public
     constructor Create(const Range: TLspRange; const Settings: TNikInlayHintSettings);
@@ -2155,348 +2279,239 @@ begin
   end;
 end;
 
+function TInlayHintBuilder.ReadCallArguments(ParenByte, Limit: Integer; out Args: TCallArgSpanArray): Boolean;
+var
+  P, ParenDepth, BracketDepth, RawStart, TrimStart, TrimEnd, N: Integer;
+  RawSlice: string;
+begin
+  Result := False;
+  Args := nil;
+  P := ParenByte + 1;
+  ParenDepth := 1;
+  BracketDepth := 0;
+  RawStart := P;
+
+  while P <= Limit do
+  begin
+    if IsCommentOrStringStart(Source, P, Limit) then
+    begin
+      P := CommentOrStringEnd(Source, P, Limit, NestedComments);
+      Continue;
+    end;
+
+    if Source[P] = '(' then
+      Inc(ParenDepth)
+    else if Source[P] = '[' then
+      Inc(BracketDepth)
+    else if Source[P] = ']' then
+    begin
+      if BracketDepth > 0 then
+        Dec(BracketDepth);
+    end
+    else if ((Source[P] = ',') and (ParenDepth = 1) and (BracketDepth = 0)) or
+            ((Source[P] = ')') and (ParenDepth = 1)) then
+    begin
+      TrimStart := RawStart;
+      TrimEnd := P - 1;
+      while (TrimStart <= TrimEnd) and (Source[TrimStart] in [' ', #9, #13, #10]) do
+        Inc(TrimStart);
+      while (TrimEnd >= TrimStart) and (Source[TrimEnd] in [' ', #9, #13, #10]) do
+        Dec(TrimEnd);
+
+      if TrimEnd >= TrimStart then
+      begin
+        RawSlice := Copy(Source, TrimStart, TrimEnd - TrimStart + 1);
+        N := Length(Args);
+        SetLength(Args, N + 1);
+        Args[N].StartByte := TrimStart;
+        Args[N].EndByte := TrimEnd + 1;
+        Args[N].TrimmedText := RawSlice;
+        Args[N].LitKind := ClassifyArgumentLiteral(RawSlice);
+        Args[N].IsLiteral := Args[N].LitKind <> lkNone;
+        Args[N].SimpleIdentLower := ExtractTrailingSimpleIdentLower(RawSlice);
+      end;
+
+      if Source[P] = ')' then
+        Exit(Length(Args) > 0);
+      RawStart := P + 1;
+    end
+    else if Source[P] = ')' then
+      Dec(ParenDepth);
+    Inc(P);
+  end;
+end;
+
+function TInlayHintBuilder.ArgumentsTouchRange(const Args: TCallArgSpanArray): Boolean;
+var
+  K: Integer;
+begin
+  for K := 0 to High(Args) do
+    if LineSpanOverlapsRange(Document.ByteIndexToPosition(Args[K].StartByte).Line,
+         Document.ByteIndexToPosition(Args[K].EndByte).Line, FRange) then
+      Exit(True);
+  Result := False;
+end;
+
+procedure TInlayHintBuilder.NarrowCandidatesByDeclaration(var Cands: TPasCalleeCandidateArray;
+  IdentByte, ArgCount: Integer);
+var
+  IdentPos: TLspPosition;
+  IdentX, IdentY, DeclX, DeclY, DeclTopLine, BlockTopLine, BlockBottomLine, MatchIdx, CIdx: Integer;
+  DeclCode: TCodeBuffer;
+  Declared: TPasCalleeCandidate;
+begin
+  if (Length(Cands) <= 1) or (not CandidatesDisagree(Cands, ArgCount)) then
+    Exit;
+  IdentPos := Document.ByteIndexToPosition(IdentByte);
+  IdentY := IdentPos.Line + 1;
+  IdentX := Utf16ColToByteIndex(Document.GetLineText(IdentPos.Line), IdentPos.Character);
+  if IdentX < 1 then
+    IdentX := 1;
+
+  CodeToolBoss.ClearError;
+  DeclCode := nil;
+  DeclX := 0;
+  DeclY := 0;
+  if (not CodeToolBoss.FindDeclaration(Buffer, IdentX, IdentY, DeclCode, DeclX, DeclY,
+        DeclTopLine, BlockTopLine, BlockBottomLine, [fsfFindMainDeclaration])) or (DeclCode = nil) then
+    Exit;
+
+  MatchIdx := DeclaredCandidateIndex(Cands, DeclCode, DeclX, DeclY);
+  if MatchIdx < 0 then
+    Exit;
+  for CIdx := 0 to High(Cands) do
+    if (CIdx <> MatchIdx) and SameParamTypeSignature(Cands[MatchIdx], Cands[CIdx], ArgCount) then
+      Exit;
+  Declared := Cands[MatchIdx];
+  SetLength(Cands, 1);
+  Cands[0] := Declared;
+end;
+
+function TInlayHintBuilder.ParameterHintText(const Cands: TPasCalleeCandidateArray; ArgIndex: Integer;
+  const Arg: TCallArgSpan): string;
+var
+  CIdx: Integer;
+  AgreePass, AgreeName, ShowPass, ShowName: Boolean;
+  FirstPass, FirstNameLower, FirstDisplayName: string;
+begin
+  FirstPass := Cands[0].Params[ArgIndex].PassMode;
+  FirstNameLower := Cands[0].Params[ArgIndex].NameLower;
+  FirstDisplayName := Cands[0].Params[ArgIndex].Name;
+  AgreePass := True;
+  AgreeName := True;
+  for CIdx := 1 to High(Cands) do
+  begin
+    if ArgIndex >= Length(Cands[CIdx].Params) then
+    begin
+      AgreePass := False;
+      AgreeName := False;
+      Break;
+    end;
+    if Cands[CIdx].Params[ArgIndex].PassMode <> FirstPass then
+      AgreePass := False;
+    if Cands[CIdx].Params[ArgIndex].NameLower <> FirstNameLower then
+      AgreeName := False;
+  end;
+
+  ShowPass := FSettings.ParameterPassMode and AgreePass and
+    ((FirstPass = 'var') or (FirstPass = 'out') or (FirstPass = 'constref'));
+
+  case FSettings.ParameterNames of
+    pnhmNone:
+      ShowName := False;
+    pnhmLiterals:
+      ShowName := AgreeName and (FirstDisplayName <> '') and Arg.IsLiteral;
+    pnhmAll:
+      ShowName := AgreeName and (FirstDisplayName <> '') and
+        (not ArgIdentMatchesParamName(Arg.SimpleIdentLower, FirstNameLower));
+  else
+    ShowName := False;
+  end;
+
+  if ShowPass and ShowName then
+    Result := FirstPass + ' ' + FirstDisplayName + ':'
+  else if ShowPass then
+    Result := FirstPass
+  else if ShowName then
+    Result := FirstDisplayName + ':'
+  else
+    Result := '';
+end;
+
+procedure TInlayHintBuilder.AddParameterHints(const Cands: TPasCalleeCandidateArray;
+  const Args: TCallArgSpanArray);
+var
+  K: Integer;
+  ArgPos: TLspPosition;
+  Caption: string;
+  Hint: TLspInlayHint;
+begin
+  for K := 0 to High(Args) do
+  begin
+    if K >= Length(Cands[0].Params) then
+      Break;
+    ArgPos := Document.ByteIndexToPosition(Args[K].StartByte);
+    if not PosInLspRange(ArgPos, FRange) then
+      Continue;
+    Caption := ParameterHintText(Cands, K, Args[K]);
+    if Caption = '' then
+      Continue;
+
+    Hint := Default(TLspInlayHint);
+    Hint.Position := ArgPos;
+    Hint.Kind := lihkParameter;
+    Hint.PaddingRight := True;
+    SetLength(Hint.LabelParts, 1);
+    Hint.LabelParts[0].Value := Caption;
+    if Length(Cands) = 1 then
+    begin
+      Hint.LabelParts[0].TooltipMarkdown := FormatParamTooltip(Cands[0].Params[K]);
+      if Cands[0].Params[K].HasLocation then
+      begin
+        Hint.LabelParts[0].HasLocation := True;
+        Hint.LabelParts[0].Location := Cands[0].Params[K].Location;
+      end;
+    end;
+    AddHint(Hint);
+  end;
+end;
+
+procedure TInlayHintBuilder.AddCallHints(IdentByte, ParenByte: Integer; const Args: TCallArgSpanArray);
+var
+  ParenPos: TLspPosition;
+  X, Y: Integer;
+  Contexts: TCodeContextInfo;
+  Cands: TPasCalleeCandidateArray;
+  LiteralsFitNone: Boolean;
+begin
+  ParenPos := Document.ByteIndexToPosition(ParenByte + 1);
+  Y := ParenPos.Line + 1;
+  X := Utf16ColToByteIndex(Document.GetLineText(ParenPos.Line), ParenPos.Character);
+  if X < 1 then
+    X := 1;
+
+  CodeToolBoss.ClearError;
+  Contexts := nil;
+  try
+    if (not CodeToolBoss.FindCodeContext(Buffer, X, Y, Contexts)) or (Contexts = nil) then
+      Exit;
+    Cands := CalleeCandidatesForArgs(Contexts, Length(Args));
+    if Length(Cands) = 0 then
+      Exit;
+    NarrowCandidatesByLiterals(Cands, Args, LiteralsFitNone);
+    if not LiteralsFitNone then
+      NarrowCandidatesByDeclaration(Cands, IdentByte, Length(Args));
+    AddParameterHints(Cands, Args);
+  finally
+    Contexts.Free;
+  end;
+end;
+
 procedure TInlayHintBuilder.ScanCallSites;
 var
-  SpanIdx, I, Len, BraceDepth, IdentStart, IdentEnd, OpenParenByte: Integer;
-  IdentRaw, IdentLower: string;
+  SpanIdx, I, Len, IdentStart, CallIdentByte, ParenByte: Integer;
+  IsEscaped: Boolean;
   Args: TCallArgSpanArray;
-  CallInRange: Boolean;
-
-  function ParseBalancedArgs(ParenPos, Limit: Integer; out OutArgs: TCallArgSpanArray): Boolean;
-  var
-    P, ParenDepth, BracketDepth, RawStart, TrimStart, TrimEnd, N: Integer;
-    RawSlice: string;
-  begin
-    Result := False;
-    OutArgs := nil;
-    P := ParenPos + 1;
-    ParenDepth := 1;
-    BracketDepth := 0;
-    RawStart := P;
-
-    while P <= Limit do
-    begin
-      if IsCommentOrStringStart(Source, P, Limit) then
-      begin
-        P := CommentOrStringEnd(Source, P, Limit, NestedComments);
-        Continue;
-      end;
-
-      if Source[P] = '(' then
-      begin
-        Inc(ParenDepth);
-        Inc(P);
-      end
-      else if Source[P] = '[' then
-      begin
-        Inc(BracketDepth);
-        Inc(P);
-      end
-      else if Source[P] = ']' then
-      begin
-        if BracketDepth > 0 then
-          Dec(BracketDepth);
-        Inc(P);
-      end
-      else if ((Source[P] = ',') and (ParenDepth = 1) and (BracketDepth = 0)) or
-              ((Source[P] = ')') and (ParenDepth = 1)) then
-      begin
-        TrimStart := RawStart;
-        TrimEnd := P - 1;
-        while (TrimStart <= TrimEnd) and (Source[TrimStart] in [' ', #9, #13, #10]) do
-          Inc(TrimStart);
-        while (TrimEnd >= TrimStart) and (Source[TrimEnd] in [' ', #9, #13, #10]) do
-          Dec(TrimEnd);
-
-        if TrimEnd >= TrimStart then
-        begin
-          RawSlice := Copy(Source, TrimStart, TrimEnd - TrimStart + 1);
-          N := Length(OutArgs);
-          SetLength(OutArgs, N + 1);
-          OutArgs[N].StartByte := TrimStart;
-          OutArgs[N].EndByte := TrimEnd + 1;
-          OutArgs[N].TrimmedText := RawSlice;
-          OutArgs[N].LitKind := ClassifyArgumentLiteral(RawSlice);
-          OutArgs[N].IsLiteral := OutArgs[N].LitKind <> lkNone;
-          OutArgs[N].SimpleIdentLower := ExtractTrailingSimpleIdentLower(RawSlice);
-        end;
-
-        if Source[P] = ')' then
-          Exit(Length(OutArgs) > 0);
-        RawStart := P + 1;
-        Inc(P);
-      end
-      else if Source[P] = ')' then
-      begin
-        Dec(ParenDepth);
-        Inc(P);
-      end
-      else
-        Inc(P);
-    end;
-  end;
-
-  procedure EmitHintsForCall(IdentByte, ParenByte: Integer; const CallArgs: TCallArgSpanArray);
-  var
-    ParenPos, IdentPos: TLspPosition;
-    X, Y, IdentX, IdentY, CIdx, K, RemCount: Integer;
-    DeclX, DeclY, DeclTopLine, BlockTopLine, BlockBottomLine, MatchIdx, LineMatchCount: Integer;
-    DeclCode: TCodeBuffer;
-    Contexts: TCodeContextInfo;
-    Cands, Filtered: TPasCalleeCandidateArray;
-    Cand: TPasCalleeCandidate;
-    LiteralMatch, AnyLiteralArg, LiteralFilterEmpty, DuplicateSig: Boolean;
-    AgreePass, AgreeName, ShowPass, ShowName: Boolean;
-    FirstPass, FirstNameLower, FirstDisplayName, LabelStr: string;
-    ChosenParam: TPasFormalParam;
-    ArgPos: TLspPosition;
-    Hint: TLspInlayHint;
-  begin
-    ParenPos := Document.ByteIndexToPosition(ParenByte + 1);
-    Y := ParenPos.Line + 1;
-    X := Utf16ColToByteIndex(Document.GetLineText(ParenPos.Line), ParenPos.Character);
-    if X < 1 then
-      X := 1;
-
-    CodeToolBoss.ClearError;
-    Contexts := nil;
-    try
-      if not CodeToolBoss.FindCodeContext(Buffer, X, Y, Contexts) then
-        Exit;
-      if (Contexts = nil) or (Contexts.Count = 0) then
-        Exit;
-
-      Cands := nil;
-      for CIdx := 0 to Contexts.Count - 1 do
-      begin
-        if ParseCodeContextCandidate(Contexts[CIdx], Cand) then
-        begin
-          // Keep candidates compatible with argument count
-          if (Length(CallArgs) >= Cand.MinRequired) and
-             (Cand.IsOpenArgs or (Length(CallArgs) <= Length(Cand.Params))) then
-          begin
-            SetLength(Cands, Length(Cands) + 1);
-            Cands[High(Cands)] := Cand;
-          end;
-        end;
-      end;
-
-      if Length(Cands) = 0 then
-        Exit;
-
-      // Pass 1: Filter overloaded candidates by literal-kind compatibility when > 1 remain
-      LiteralFilterEmpty := False;
-      if Length(Cands) > 1 then
-      begin
-        AnyLiteralArg := False;
-        for K := 0 to High(CallArgs) do
-          if CallArgs[K].IsLiteral then
-          begin
-            AnyLiteralArg := True;
-            Break;
-          end;
-
-        Filtered := nil;
-        for CIdx := 0 to High(Cands) do
-        begin
-          LiteralMatch := True;
-          for K := 0 to High(CallArgs) do
-          begin
-            if K >= Length(Cands[CIdx].Params) then
-              Break;
-            if CallArgs[K].IsLiteral and
-               (not IsTypeCompatibleWithLiteral(Cands[CIdx].Params[K].TypeLower, CallArgs[K].LitKind)) then
-            begin
-              LiteralMatch := False;
-              Break;
-            end;
-          end;
-          if LiteralMatch then
-          begin
-            SetLength(Filtered, Length(Filtered) + 1);
-            Filtered[High(Filtered)] := Cands[CIdx];
-          end;
-        end;
-        if Length(Filtered) > 0 then
-          Cands := Filtered
-        else if AnyLiteralArg then
-          LiteralFilterEmpty := True;
-
-        if (Length(Cands) > 1) and AnyLiteralArg and (not LiteralFilterEmpty) then
-        begin
-          Filtered := nil;
-          for CIdx := 0 to High(Cands) do
-          begin
-            LiteralMatch := True;
-            for K := 0 to High(CallArgs) do
-            begin
-              if K >= Length(Cands[CIdx].Params) then
-                Break;
-              if CallArgs[K].IsLiteral and
-                 (not IsStrictTypeMatchForLiteral(Cands[CIdx].Params[K].TypeLower, CallArgs[K].LitKind)) then
-              begin
-                LiteralMatch := False;
-                Break;
-              end;
-            end;
-            if LiteralMatch then
-            begin
-              SetLength(Filtered, Length(Filtered) + 1);
-              Filtered[High(Filtered)] := Cands[CIdx];
-            end;
-          end;
-          if Length(Filtered) > 0 then
-            Cands := Filtered;
-        end;
-      end;
-
-      // Pass 2: Ask CodeTools FindDeclaration to resolve variable/expression argument overloads
-      if (Length(Cands) > 1) and (not LiteralFilterEmpty) and
-         CandidatesDisagree(Cands, Length(CallArgs)) then
-      begin
-        IdentPos := Document.ByteIndexToPosition(IdentByte);
-        IdentY := IdentPos.Line + 1;
-        IdentX := Utf16ColToByteIndex(Document.GetLineText(IdentPos.Line), IdentPos.Character);
-        if IdentX < 1 then
-          IdentX := 1;
-
-        CodeToolBoss.ClearError;
-        DeclCode := nil;
-        DeclX := 0;
-        DeclY := 0;
-        if CodeToolBoss.FindDeclaration(Buffer, IdentX, IdentY, DeclCode, DeclX, DeclY,
-             DeclTopLine, BlockTopLine, BlockBottomLine, [fsfFindMainDeclaration]) and
-           (DeclCode <> nil) then
-        begin
-          MatchIdx := -1;
-          for CIdx := 0 to High(Cands) do
-          begin
-            if CandidateMatchesCaret(Cands[CIdx], DeclCode, DeclX, DeclY) then
-            begin
-              MatchIdx := CIdx;
-              Break;
-            end;
-          end;
-
-          if MatchIdx < 0 then
-          begin
-            LineMatchCount := 0;
-            for CIdx := 0 to High(Cands) do
-            begin
-              if CandidateMatchesLine(Cands[CIdx], DeclCode, DeclY) then
-              begin
-                MatchIdx := CIdx;
-                Inc(LineMatchCount);
-              end;
-            end;
-            if LineMatchCount <> 1 then
-              MatchIdx := -1;
-          end;
-
-          if MatchIdx >= 0 then
-          begin
-            DuplicateSig := False;
-            for CIdx := 0 to High(Cands) do
-            begin
-              if (CIdx <> MatchIdx) and
-                 SameParamTypeSignature(Cands[MatchIdx], Cands[CIdx], Length(CallArgs)) then
-              begin
-                DuplicateSig := True;
-                Break;
-              end;
-            end;
-            if not DuplicateSig then
-            begin
-              Filtered := nil;
-              SetLength(Filtered, 1);
-              Filtered[0] := Cands[MatchIdx];
-              Cands := Filtered;
-            end;
-          end;
-        end;
-      end;
-
-      RemCount := Length(Cands);
-      for K := 0 to High(CallArgs) do
-      begin
-        if K >= Length(Cands[0].Params) then
-          Break;
-
-        ArgPos := Document.ByteIndexToPosition(CallArgs[K].StartByte);
-        if not PosInLspRange(ArgPos, FRange) then
-          Continue;
-
-        ChosenParam := Cands[0].Params[K];
-        AgreePass := True;
-        AgreeName := True;
-        FirstPass := ChosenParam.PassMode;
-        FirstNameLower := ChosenParam.NameLower;
-        FirstDisplayName := ChosenParam.Name;
-
-        for CIdx := 1 to RemCount - 1 do
-        begin
-          if K >= Length(Cands[CIdx].Params) then
-          begin
-            AgreePass := False;
-            AgreeName := False;
-            Break;
-          end;
-          if Cands[CIdx].Params[K].PassMode <> FirstPass then
-            AgreePass := False;
-          if Cands[CIdx].Params[K].NameLower <> FirstNameLower then
-            AgreeName := False;
-        end;
-
-        ShowPass := FSettings.ParameterPassMode and AgreePass and
-          ((FirstPass = 'var') or (FirstPass = 'out') or (FirstPass = 'constref'));
-
-        case FSettings.ParameterNames of
-          pnhmNone:
-            ShowName := False;
-          pnhmLiterals:
-            ShowName := AgreeName and (FirstDisplayName <> '') and CallArgs[K].IsLiteral;
-          pnhmAll:
-            ShowName := AgreeName and (FirstDisplayName <> '') and
-              (not ArgIdentMatchesParamName(CallArgs[K].SimpleIdentLower, FirstNameLower));
-        else
-          ShowName := False;
-        end;
-
-        if (not ShowPass) and (not ShowName) then
-          Continue;
-
-        if ShowPass and ShowName then
-          LabelStr := FirstPass + ' ' + FirstDisplayName + ':'
-        else if ShowPass then
-          LabelStr := FirstPass
-        else
-          LabelStr := FirstDisplayName + ':';
-
-        Hint := Default(TLspInlayHint);
-        Hint.Position := ArgPos;
-        Hint.Kind := lihkParameter;
-        Hint.PaddingRight := True;
-        SetLength(Hint.LabelParts, 1);
-        Hint.LabelParts[0].Value := LabelStr;
-        if RemCount = 1 then
-        begin
-          Hint.LabelParts[0].TooltipMarkdown := FormatParamTooltip(ChosenParam);
-          if ChosenParam.HasLocation then
-          begin
-            Hint.LabelParts[0].HasLocation := True;
-            Hint.LabelParts[0].Location := ChosenParam.Location;
-          end;
-        end;
-        AddHint(Hint);
-      end;
-    finally
-      Contexts.Free;
-    end;
-  end;
-
-var
-  ArgStartPos, ArgEndPos: TLspPosition;
-  K, CallIdentByte: Integer;
 begin
   FStartMs := GetTickCount64;
   for SpanIdx := 0 to High(FBodySpans) do
@@ -2523,58 +2538,36 @@ begin
         Continue;
       end;
 
-      if ((Source[I] = '&') and (I < Len) and IsPascalIdentStart(Source[I + 1])) or
-         IsPascalIdentStart(Source[I]) then
+      if not (((Source[I] = '&') and (I < Len) and IsPascalIdentStart(Source[I + 1])) or
+              IsPascalIdentStart(Source[I])) then
       begin
-        IdentStart := I;
-        if Source[I] = '&' then
-          Inc(I);
-        while (I <= Len) and IsPascalIdentChar(Source[I]) do
-          Inc(I);
-        IdentEnd := I;
-        if Source[IdentStart] = '&' then
-          IdentRaw := Copy(Source, IdentStart + 1, IdentEnd - IdentStart - 1)
-        else
-          IdentRaw := Copy(Source, IdentStart, IdentEnd - IdentStart);
-        IdentLower := LowerCase(IdentRaw);
-
-        // Skip optional horizontal whitespace between identifier and '('
-        BraceDepth := I;
-        while (BraceDepth <= Len) and IsSpaceOrTab(Source[BraceDepth]) do
-          Inc(BraceDepth);
-
-        if (BraceDepth <= Len) and (Source[BraceDepth] = '(') and
-           ((Source[IdentStart] = '&') or (not IsIgnoredCallKeyword(IdentLower))) then
-        begin
-          OpenParenByte := BraceDepth;
-          if ParseBalancedArgs(OpenParenByte, Len, Args) then
-          begin
-            CallInRange := False;
-            for K := 0 to High(Args) do
-            begin
-              ArgStartPos := Document.ByteIndexToPosition(Args[K].StartByte);
-              ArgEndPos := Document.ByteIndexToPosition(Args[K].EndByte);
-              if LineSpanOverlapsRange(ArgStartPos.Line, ArgEndPos.Line, FRange) then
-              begin
-                CallInRange := True;
-                Break;
-              end;
-            end;
-            if CallInRange then
-            begin
-              CallIdentByte := IdentStart;
-              if Source[CallIdentByte] = '&' then
-                Inc(CallIdentByte);
-              EmitHintsForCall(CallIdentByte, OpenParenByte, Args);
-            end;
-          end;
-          // Continue scanning right after '(' so nested calls inside arguments are visited
-          I := OpenParenByte + 1;
-        end;
+        Inc(I);
         Continue;
       end;
 
-      Inc(I);
+      IdentStart := I;
+      IsEscaped := Source[I] = '&';
+      CallIdentByte := IdentStart;
+      if IsEscaped then
+      begin
+        Inc(I);
+        Inc(CallIdentByte);
+      end;
+      while (I <= Len) and IsPascalIdentChar(Source[I]) do
+        Inc(I);
+
+      // Skip optional horizontal whitespace between identifier and '('
+      ParenByte := I;
+      while (ParenByte <= Len) and IsSpaceOrTab(Source[ParenByte]) do
+        Inc(ParenByte);
+      if (ParenByte > Len) or (Source[ParenByte] <> '(') or
+         ((not IsEscaped) and IsIgnoredCallKeyword(LowerCase(Copy(Source, IdentStart, I - IdentStart)))) then
+        Continue;
+
+      if ReadCallArguments(ParenByte, Len, Args) and ArgumentsTouchRange(Args) then
+        AddCallHints(CallIdentByte, ParenByte, Args);
+      // Continue scanning right after '(' so nested calls inside arguments are visited
+      I := ParenByte + 1;
     end;
   end;
 end;

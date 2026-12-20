@@ -26,6 +26,7 @@ type
     procedure TestParameterNamesAndPassModesInLiteralsAndAllModes;
     procedure TestNoiseSuppressionAndPrefixMatching;
     procedure TestOverloadDisambiguationAndTypecasts;
+    procedure TestOverloadsNarrowedByLiteralKind;
     procedure TestOverloadResolutionForVariablesAndClasses;
     procedure TestNestedCallsAndInactiveRegionsSkipped;
     procedure TestEndIfAndProcedureEndBlockHints;
@@ -323,6 +324,52 @@ begin
     AssertTrue('string overload matched TextValue: ' + JoinedHints(Hints), HasHintLabel(Hints, 'TextValue:'));
     AssertFalse('ambiguous overload Alpha suppressed: ' + JoinedHints(Hints), HasHintLabel(Hints, 'Alpha:'));
     AssertFalse('ambiguous overload Gamma suppressed: ' + JoinedHints(Hints), HasHintLabel(Hints, 'Gamma:'));
+  finally
+    Doc.Free;
+  end;
+end;
+
+procedure TPascalInlayHintsTests.TestOverloadsNarrowedByLiteralKind;
+var
+  FilePath, Uri, Src: string;
+  Doc: TLspDocument;
+  Settings: TNikInlayHintSettings;
+  Hints: TLspInlayHintArray;
+begin
+  FilePath := JoinPath(JoinPath(FProj, 'src'), 'ovllit.pas');
+  Uri := FilePathToUri(FilePath);
+  Src :=
+    'program ovllit;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    'procedure Scale(IntValue: Integer); overload;' + LineEnding +
+    'begin' + LineEnding +
+    'end;' + LineEnding +
+    'procedure Scale(FloatValue: Double); overload;' + LineEnding +
+    'begin' + LineEnding +
+    'end;' + LineEnding +
+    'procedure Parse(NumValue: Integer); overload;' + LineEnding +
+    'begin' + LineEnding +
+    'end;' + LineEnding +
+    'procedure Parse(TextValue: string); overload;' + LineEnding +
+    'begin' + LineEnding +
+    'end;' + LineEnding +
+    'begin' + LineEnding +
+    '  Scale(42);' + LineEnding +
+    '  Scale(1.5);' + LineEnding +
+    '  Parse(True);' + LineEnding +
+    'end.' + LineEnding;
+
+  FIndex.SyncOpenDocument(Uri, FilePath, Src);
+  Doc := TLspDocument.Create(Uri, 'objectpascal', 1, Src);
+  try
+    Settings := TNikInlayHintSettings.DefaultSettings;
+    Hints := BuildPascalInlayHints(FIndex, Uri, FilePath, Doc, FullDocRange(Src), Settings, [], []);
+    AssertEquals('an integer literal picks the integer overload: ' + JoinedHints(Hints),
+      1, CountHintsWithLabel(Hints, 'IntValue:'));
+    AssertEquals('a float literal picks the float overload: ' + JoinedHints(Hints),
+      1, CountHintsWithLabel(Hints, 'FloatValue:'));
+    AssertFalse('no overload takes a boolean literal: ' + JoinedHints(Hints),
+      HasHintLabel(Hints, 'NumValue:') or HasHintLabel(Hints, 'TextValue:'));
   finally
     Doc.Free;
   end;
