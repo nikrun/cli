@@ -62,7 +62,6 @@ var
   Client: TGitClient;
   FetchOpts: TGitFetchOptions;
   CloneOpts: TGitCloneOptions;
-  CheckoutOpts: TGitCheckoutOptions;
   Req: TProcessRequest;
   Ran: TProcessOutput;
   I: Integer;
@@ -93,11 +92,7 @@ begin
     CloneOpts.NoCheckout := True;
     Client.Clone(CloneOpts);
 
-    CheckoutOpts := Default(TGitCheckoutOptions);
-    CheckoutOpts.Ref := 'FETCH_HEAD';
-    CheckoutOpts.Quiet := True;
-    CheckoutOpts.Detach := True;
-    Client.Checkout('/tmp/w', CheckoutOpts);
+    Client.Archive('/tmp/w', 'abc123', '/tmp/w.zip');
 
     Client.RevParse('/tmp/w', 'HEAD');
     Client.RevParseDisambiguate('/tmp/w', 'abc');
@@ -133,11 +128,14 @@ begin
     AssertEquals('--no-checkout', Fake.Requests[5].Arguments[6]);
     AssertEquals('/tmp/w', Fake.Requests[5].Arguments[8]);
 
-    // Checkout
-    AssertEquals('checkout', Fake.Requests[6].Arguments[4]);
-    AssertEquals('-q', Fake.Requests[6].Arguments[5]);
-    AssertEquals('--detach', Fake.Requests[6].Arguments[6]);
-    AssertEquals('FETCH_HEAD', Fake.Requests[6].Arguments[7]);
+    // Archive: LF line endings on every platform
+    AssertEquals('-c', Fake.Requests[6].Arguments[4]);
+    AssertEquals('core.eol=lf', Fake.Requests[6].Arguments[5]);
+    AssertEquals('archive', Fake.Requests[6].Arguments[6]);
+    AssertEquals('--format=zip', Fake.Requests[6].Arguments[7]);
+    AssertEquals('-o', Fake.Requests[6].Arguments[8]);
+    AssertEquals('/tmp/w.zip', Fake.Requests[6].Arguments[9]);
+    AssertEquals('abc123', Fake.Requests[6].Arguments[10]);
 
     // RevParse / Disambiguate / CatFileType
     AssertEquals('rev-parse', Fake.Requests[7].Arguments[4]);

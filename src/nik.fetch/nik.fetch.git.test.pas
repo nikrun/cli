@@ -27,6 +27,8 @@ type
     procedure TestHostArchivesOfTheKnownHosts;
     procedure TestMissingHostArchiveFallsBackToGit;
     procedure TestTryUseCachedChecksTheTree;
+    procedure TestGitFollowsTheArchiveRules;
+    procedure TestHostArchiveAndGitGiveTheSameTree;
   end;
 
 implementation
@@ -108,6 +110,87 @@ begin
   SysUtils.DeleteFile(Archive);
   SysUtils.DeleteFile(TextFile);
 end;
+
+{ The bytes of the file at Path. }
+function FileBody(const Path: string): RawByteString;
+var
+  Stream: TFileStream;
+begin
+  Stream := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
+  try
+    SetLength(Result, Stream.Size);
+    if Stream.Size > 0 then
+      Stream.ReadBuffer(Result[1], Stream.Size);
+  finally
+    Stream.Free;
+  end;
+end;
+
+{ A repository whose .gitattributes change what an archive holds: line endings by the platform,
+  a file left out and a placeholder filled in. Returns the commit. }
+function AttributesRepoCommit(const Repo: string): string;
+begin
+  WriteFileTextUtf8(JoinPath(Repo, '.gitattributes'),
+    '* text=auto'#10'skip.txt export-ignore'#10'stamp.txt export-subst'#10);
+  WriteFileTextUtf8(JoinPath(Repo, 'a.pas'), 'unit a;'#10'interface'#10'implementation'#10'end.'#10);
+  WriteFileTextUtf8(JoinPath(Repo, 'skip.txt'), 'not in archives');
+  WriteFileTextUtf8(JoinPath(Repo, 'stamp.txt'), '$Format:%H$');
+  RunGit(Repo, ['add', '.']);
+  RunGit(Repo, ['commit', '-q', '-m', 'attributes']);
+  Result := LowerCase(Trim(RunGit(Repo, ['rev-parse', 'HEAD'])));
+end;
+
+procedure TGitFetchTests.TestGitFollowsTheArchiveRules;
+var
+  Repo, Rev, Fetched, CacheDir, Integrity: string;
+begin
+  // The tree of a Git fetch is the one a host archive of the commit holds, on every platform
+  Repo := NewRepo('attributes');
+  Rev := AttributesRepoCommit(Repo);
+  EnsureGitCached(FileUrl(Repo), Rev, '', Fetched, CacheDir, Integrity);
+  AssertEquals(Rev, Fetched);
+  AssertFalse('export-ignore leaves the file out', FileExists(JoinPath(CacheDir, 'skip.txt')));
+  AssertEquals('export-subst fills in the commit', Rev, ReadFileTextUtf8(JoinPath(CacheDir, 'stamp.txt')));
+  AssertEquals('text=auto gives LF everywhere', 'unit a;'#10'interface'#10'implementation'#10'end.'#10,
+    ReadFileTextUtf8(JoinPath(CacheDir, 'a.pas')));
+  AssertFalse('no repository left in the tree', DirectoryExists(JoinPath(CacheDir, '.git')));
+end;
+
+procedure TGitFetchTests.TestHostArchiveAndGitGiveTheSameTree;
+{$IFDEF WINDOWS}
+var
+  Repo, Rev, GlobalConfig, HostZip, Fetched, CacheDir, ByGit, ByHost: string;
+  Client: TFakeHttpClient;
+begin
+  Repo := NewRepo('same-tree');
+  Rev := AttributesRepoCommit(Repo);
+  EnsureGitCached(FileUrl(Repo), Rev, '', Fetched, CacheDir, ByGit);
+
+  // The archive GitHub serves: made by git on Linux, in a folder named after the commit
+  HostZip := JoinPath(FRoot, 'host.zip');
+  RunGit(Repo, ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'archive', '--format=zip',
+    '--prefix=lib-' + Rev + '/', '-o', HostZip, Rev]);
+  GlobalConfig := JoinPath(FRoot, 'gitconfig');
+  WriteFileTextUtf8(GlobalConfig, '[url "' + FileUrl(JoinPath(FRoot, 'no-repo')) + '/"]'#10 +
+    '  insteadOf = https://'#10);
+  Client := TFakeHttpClient.Create;
+  SetHttpClient(Client);
+  Windows.SetEnvironmentVariableW('GIT_CONFIG_GLOBAL', PWideChar(UnicodeString(GlobalConfig)));
+  try
+    Client.AddBody('https://github.com/acme/lib/archive/' + Rev + '.zip', FileBody(HostZip));
+    EnsureGitCached('https://github.com/acme/lib', Rev, '', Fetched, CacheDir, ByHost);
+  finally
+    Windows.SetEnvironmentVariableW('GIT_CONFIG_GLOBAL', nil);
+    SetHttpClient(nil);
+    Client.Free;
+  end;
+  AssertEquals('the tree hash of both ways', ByHost, ByGit);
+end;
+{$ELSE}
+begin
+  Ignore('changes the process environment, Windows only');
+end;
+{$ENDIF}
 
 procedure TGitFetchTests.TestHostArchivesOfTheKnownHosts;
 {$IFDEF WINDOWS}

@@ -24,12 +24,6 @@ type
     NoCheckout: Boolean;
   end;
 
-  TGitCheckoutOptions = record
-    Ref: string;
-    Quiet: Boolean;
-    Detach: Boolean;
-  end;
-
   TGitClient = class(TProcessClient)
   private
     FExtraConfig: TStringArray;
@@ -43,7 +37,9 @@ type
     function RemoteAdd(const WorkDir, Name, Url: string): TProcessOutput;
     function Fetch(const WorkDir: string; const Options: TGitFetchOptions): TProcessOutput;
     function Clone(const Options: TGitCloneOptions): TProcessOutput;
-    function Checkout(const WorkDir: string; const Options: TGitCheckoutOptions): TProcessOutput;
+    { Writes the tree of Commit as a zip to ZipPath with the rules of a host archive (.gitattributes
+      export-ignore and export-subst) and LF line endings for text, the same on every platform. }
+    function Archive(const WorkDir, Commit, ZipPath: string): TProcessOutput;
     function RevParse(const WorkDir, Rev: string): TProcessOutput;
     function RevParseDisambiguate(const WorkDir, Prefix: string): TProcessOutput;
     function CatFileType(const WorkDir, ObjectId: string): TProcessOutput;
@@ -197,28 +193,9 @@ begin
   Result := Run('', Args);
 end;
 
-function TGitClient.Checkout(const WorkDir: string; const Options: TGitCheckoutOptions): TProcessOutput;
-var
-  Args: TStringArray;
-
-  procedure Append(const Arg: string);
-  var
-    N: Integer;
-  begin
-    N := Length(Args);
-    SetLength(Args, N + 1);
-    Args[N] := Arg;
-  end;
-
+function TGitClient.Archive(const WorkDir, Commit, ZipPath: string): TProcessOutput;
 begin
-  Args := nil;
-  Append('checkout');
-  if Options.Quiet then
-    Append('-q');
-  if Options.Detach then
-    Append('--detach');
-  Append(Options.Ref);
-  Result := Run(WorkDir, Args);
+  Result := Run(WorkDir, ['-c', 'core.eol=lf', 'archive', '--format=zip', '-o', ZipPath, Commit]);
 end;
 
 function TGitClient.RevParse(const WorkDir, Rev: string): TProcessOutput;

@@ -447,7 +447,7 @@ end;
 procedure TGitRepository.CheckoutCommit(const CommitOrPrefix, DestDir: string; out FullCommit40: string);
 begin
   if not TryFetchViaHostArchive(CommitOrPrefix, DestDir, FullCommit40) then
-    FetchGitViaCli(FNormRepoUrl, CommitOrPrefix, DestDir, FullCommit40);
+    FetchGitViaCli(FNormRepoUrl, CommitOrPrefix, DestDir, FExtractor, FullCommit40);
 end;
 
 end.
