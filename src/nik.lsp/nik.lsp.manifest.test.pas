@@ -22,6 +22,8 @@ type
     procedure TestWindowsSectionIsCompletedAndDocumented;
     procedure TestWindowsFilesAreCompletedAsPaths;
     procedure TestSearchPathDiagnosticsHighlightOnlyFailingSegment;
+    procedure TestPathPatternsGetHintsHoverAndDiagnostics;
+    procedure TestLongPatternListsAreCutAndOddLinesSkipped;
   end;
 
 implementation
@@ -502,6 +504,174 @@ begin
       // 4. Dependency unitPaths against ../lazarus: only 'azdep' is underlined
       AssertEquals(Ord(ldsWarning), Ord(Diags[3].Severity));
       AssertEquals('azdep', SlicedDiagText(Diags[3]));
+    finally
+      Doc.Free;
+    end;
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TLspManifestTests.TestPathPatternsGetHintsHoverAndDiagnostics;
+var
+  Root, Proj, ManPath, Text, Labels: string;
+  Doc: TLspDocument;
+  Hints: TLspInlayHintArray;
+  Hover: TLspHover;
+  Diags: TLspDiagnosticArray;
+  I: Integer;
+
+  function HintAt(LineNo: Integer): string;
+  var
+    K: Integer;
+  begin
+    Result := '';
+    for K := 0 to High(Hints) do
+      if Hints[K].Position.Line = LineNo then
+        Exit(Hints[K].LabelText);
+  end;
+
+  function TooltipAt(LineNo: Integer): string;
+  var
+    K: Integer;
+  begin
+    Result := '';
+    for K := 0 to High(Hints) do
+      if Hints[K].Position.Line = LineNo then
+        Exit(Hints[K].TooltipMarkdown);
+  end;
+
+begin
+  Root := UniqueTempDir('nik-lsp-manifest-patterns');
+  try
+    SetNikrunHomeOverride(JoinPath(Root, 'home'));
+    Proj := JoinPath(Root, 'proj');
+    ForceDirectories(JoinPath(Proj, 'src/a'));
+    ForceDirectories(JoinPath(Proj, 'src/b'));
+    ForceDirectories(JoinPath(Proj, 'src/legacy/old'));
+    ForceDirectories(JoinPath(Proj, 'vendor'));
+    ForceDirectories(JoinPath(Proj, 'inc/x'));
+    WriteFileTextUtf8(JoinPath(Proj, 'main.pas'), 'program main; begin end.');
+
+    ManPath := JoinPath(Proj, 'nik.yaml');
+    Text :=
+      'program:' + LineEnding +                       // 0
+      '  name: demo' + LineEnding +                   // 1
+      '  entry: main.pas' + LineEnding +              // 2
+      '  build:' + LineEnding +                       // 3
+      '    unitPaths:' + LineEnding +                 // 4
+      '      - src/**' + LineEnding +                 // 5
+      '      - lib/*' + LineEnding +                  // 6
+      '      - vendor' + LineEnding +                 // 7
+      '    includePaths: [inc/*]' + LineEnding +      // 8
+      '    excludePaths: [src/legacy, gone/*]' + LineEnding + // 9
+      '  toolchain:' + LineEnding +
+      '    fpc: 3.3.1' + LineEnding;
+    WriteFileTextUtf8(ManPath, Text);
+
+    Doc := TLspDocument.Create(FilePathToUri(ManPath), 'nik-yaml', 1, Text);
+    try
+      Hints := BuildManifestInlayHints(ManPath, Doc,
+        TLspRange.Create(TLspPosition.Create(0, 0), TLspPosition.Create(9, 100)));
+      Labels := '';
+      for I := 0 to High(Hints) do
+        Labels := Labels + ' | ' + IntToStr(Hints[I].Position.Line) + ':' + Hints[I].LabelText;
+      AssertEquals('hints:' + Labels, 6, Length(Hints));
+      // The list after excludePaths: src, src/a, src/b and the literal vendor
+      AssertEquals('total on the key' + Labels, '= 4 folders', HintAt(4));
+      AssertTrue(TooltipAt(4), Pos('`src/a`', TooltipAt(4)) > 0);
+      AssertTrue(TooltipAt(4), Pos('legacy', TooltipAt(4)) = 0);
+      // The pattern alone, before excludePaths
+      AssertEquals('pattern' + Labels, '→ 5 folders', HintAt(5));
+      AssertEquals('no match' + Labels, 'no match', HintAt(6));
+      AssertEquals('literal entry has no hint' + Labels, '', HintAt(7));
+      AssertEquals('list of one entry' + Labels, '→ 1 folder', HintAt(8));
+      // A removed subtree counts once
+      AssertTrue('exclusions' + Labels, Pos('9:− 1 folder', Labels) > 0);
+      AssertTrue('unused exclusion' + Labels, Pos('leaves out nothing', Labels) > 0);
+      AssertEquals('hint after the pattern', Length('      - src/**'), Hints[0].Position.Character);
+
+      // Only the requested lines
+      Hints := BuildManifestInlayHints(ManPath, Doc,
+        TLspRange.Create(TLspPosition.Create(6, 0), TLspPosition.Create(6, 100)));
+      AssertEquals('range', 1, Length(Hints));
+
+      Hover := ResolveManifestHover(ManPath, Doc, TLspPosition.Create(5, 10));
+      AssertTrue('hover on the pattern', Hover.HasValue);
+      AssertTrue(Hover.Markdown, Pos('matches 5 folders', Hover.Markdown) > 0);
+      AssertTrue(Hover.Markdown, Pos('`src/legacy/old`', Hover.Markdown) > 0);
+      Hover := ResolveManifestHover(ManPath, Doc, TLspPosition.Create(6, 10));
+      AssertTrue(Hover.Markdown, Pos('Matches no directory', Hover.Markdown) > 0);
+      // A literal search path keeps its resolved-path hover
+      Hover := ResolveManifestHover(ManPath, Doc, TLspPosition.Create(7, 10));
+      AssertTrue(Hover.Markdown, Pos('*(exists)*', Hover.Markdown) > 0);
+
+      if not ValidateManifestTextForLsp(ManPath, Text, 'debug', Diags) then
+        Fail('valid manifest: ' + Diags[0].Message);
+      Labels := '';
+      for I := 0 to High(Diags) do
+        Labels := Labels + ' | ' + Diags[I].Message;
+      AssertEquals('diagnostics:' + Labels, 2, Length(Diags));
+      AssertTrue(Labels, Pos('Pattern `lib/*` in `unitPaths` matches no directory.', Diags[0].Message) > 0);
+      AssertEquals(6, Diags[0].Range.StartPos.Line);
+      AssertTrue(Labels, Pos('`gone/*`', Diags[1].Message) > 0);
+    finally
+      Doc.Free;
+    end;
+  finally
+    SetNikrunHomeOverride('');
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TLspManifestTests.TestLongPatternListsAreCutAndOddLinesSkipped;
+var
+  Root, Proj, ManPath, Text, Labels: string;
+  Doc: TLspDocument;
+  Hints: TLspInlayHintArray;
+  Hover: TLspHover;
+  I: Integer;
+begin
+  Root := UniqueTempDir('nik-lsp-manifest-many');
+  try
+    Proj := JoinPath(Root, 'proj');
+    for I := 1 to 23 do
+      ForceDirectories(JoinPath(Proj, Format('many/d%.2d', [I])));
+    ManPath := JoinPath(Proj, 'nik.yaml');
+    Text :=
+      'package:' + LineEnding +                       // 0
+      '  name: demo' + LineEnding +                   // 1
+      '  description: one' + LineEnding +             // 2
+      '    two' + LineEnding +                        // 3: continuation without a colon
+      '  build:' + LineEnding +                       // 4
+      '    unitPaths:' + LineEnding +                 // 5
+      '      -' + LineEnding +                        // 6: item without a value
+      '' + LineEnding +                               // 7
+      '      - many/*' + LineEnding +                 // 8
+      '      - "$reset"' + LineEnding;                // 9
+    Doc := TLspDocument.Create(FilePathToUri(ManPath), 'nik-yaml', 1, Text);
+    try
+      Hints := BuildManifestInlayHints(ManPath, Doc,
+        TLspRange.Create(TLspPosition.Create(0, 0), TLspPosition.Create(20, 0)));
+      Labels := '';
+      for I := 0 to High(Hints) do
+        Labels := Labels + ' | ' + IntToStr(Hints[I].Position.Line) + ':' + Hints[I].LabelText;
+      AssertEquals('pattern and total:' + Labels, 2, Length(Hints));
+      AssertEquals(8, Hints[0].Position.Line);
+      AssertTrue(Hints[0].TooltipMarkdown, Pos('- … and 3 more', Hints[0].TooltipMarkdown) > 0);
+      AssertTrue(Hints[0].TooltipMarkdown, Pos('`many/d20`', Hints[0].TooltipMarkdown) > 0);
+      AssertTrue(Hints[0].TooltipMarkdown, Pos('`many/d21`', Hints[0].TooltipMarkdown) = 0);
+      AssertEquals('total on the key' + Labels, '= 23 folders', Hints[1].LabelText);
+
+      Hover := ResolveManifestHover(ManPath, Doc, TLspPosition.Create(8, 10));
+      AssertTrue(Hover.Markdown, Pos('matches 23 folders', Hover.Markdown) > 0);
+
+      AssertEquals('no hints without a manifest path', 0,
+        Length(BuildManifestInlayHints('', Doc, TLspRange.Create(TLspPosition.Create(0, 0),
+          TLspPosition.Create(20, 0)))));
+      AssertEquals('no pattern hints without the project directory', 0,
+        Length(BuildManifestInlayHints(JoinPath(Root, 'gone/nik.yaml'), Doc,
+          TLspRange.Create(TLspPosition.Create(0, 0), TLspPosition.Create(20, 0)))));
     finally
       Doc.Free;
     end;

@@ -41,6 +41,9 @@ type
     procedure TestToolchainLinesFollowWinningOverlay;
     procedure TestInlineResolvesAndOverrides;
     procedure TestValidateSearchPathsWarnsOnceAndRejectsFile;
+    procedure TestPatternsExpandAfterOverlaysWithExcludePaths;
+    procedure TestPatternWarnings;
+    procedure TestUnitTwiceFromPatternIsRejected;
   end;
 
 implementation
@@ -673,6 +676,185 @@ begin
       on E: ENikError do
         AssertTrue(E.Message, Pos('file, not a directory', E.Message) > 0);
     end;
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+function JoinList(const Items: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Items) do
+  begin
+    if I > 0 then
+      Result := Result + '|';
+    Result := Result + Items[I];
+  end;
+end;
+
+procedure TManifestResolveTests.TestPatternsExpandAfterOverlaysWithExcludePaths;
+var
+  Root: string;
+  Parsed: TParsedManifest;
+  Resolved: TResolvedManifest;
+  Warnings: TStringArray;
+begin
+  Root := UniqueTempDir('nik-resolve-patterns');
+  try
+    ForceDirectories(JoinPath(Root, 'src/core'));
+    ForceDirectories(JoinPath(Root, 'src/unix'));
+    ForceDirectories(JoinPath(Root, 'src/win/legacy'));
+    ForceDirectories(JoinPath(Root, 'inc/a'));
+    Parsed := ParseManifestText(
+      'program:' + LineEnding +
+      '  entry: src/main.pas' + LineEnding +
+      '  toolchain:' + LineEnding +
+      '    fpc: 3.3.1' + LineEnding +
+      '  build:' + LineEnding +
+      '    unitPaths: [src/**]' + LineEnding +
+      '    includePaths: [inc/*]' + LineEnding +
+      '    excludePaths: [src/**/legacy]' + LineEnding +
+      '  targets:' + LineEnding +
+      '    windows:' + LineEnding +
+      '      build:' + LineEnding +
+      '        excludePaths: [src/unix]' + LineEnding +
+      '    unix:' + LineEnding +
+      '      build:' + LineEnding +
+      '        excludePaths: [src/win]' + LineEnding +
+      '  profiles:' + LineEnding +
+      '    all:' + LineEnding +
+      '      build:' + LineEnding +
+      '        excludePaths: ["$reset"]' + LineEnding,
+      JoinPath(Root, 'nik.yaml'), Root);
+
+    Resolved := ResolveManifestConfig(Parsed, 'debug', TPlatform.Create(caX86_64, osWin64));
+    AssertEquals('src|src/core|src/win', JoinList(Resolved.UnitPaths));
+    AssertEquals('the expanded unit paths, then the explicit ones', 'src|src/core|src/win|inc/a',
+      JoinList(Resolved.IncludePaths));
+    AssertEquals('inc/a', JoinList(Resolved.ExplicitIncludePaths));
+    AssertEquals('src/**/legacy|src/unix', JoinList(Resolved.ExcludePaths));
+    AssertEquals('src|src/core|src/win', JoinList(Resolved.PatternUnitPaths));
+    Warnings := nil;
+    ValidateManifestSearchPaths(Resolved, Warnings);
+    AssertEquals('every directory exists, every exclusion is used', '', JoinList(Warnings));
+
+    Resolved := ResolveManifestConfig(Parsed, 'debug', TPlatform.Create(caX86_64, osLinux));
+    AssertEquals('src|src/core|src/unix', JoinList(Resolved.UnitPaths));
+
+    Resolved := ResolveManifestConfig(Parsed, 'all', TPlatform.Create(caX86_64, osWin64));
+    AssertEquals('$reset drops the inherited exclusions', 'src|src/core|src/unix|src/win|src/win/legacy',
+      JoinList(Resolved.UnitPaths));
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TManifestResolveTests.TestPatternWarnings;
+var
+  Root: string;
+  Parsed: TParsedManifest;
+  Resolved: TResolvedManifest;
+  Warnings: TStringArray;
+begin
+  Root := UniqueTempDir('nik-resolve-pattern-warnings');
+  try
+    ForceDirectories(JoinPath(Root, 'src/legacy/old'));
+    ForceDirectories(JoinPath(Root, 'lib/x64'));
+    Parsed := ParseManifestText(
+      'program:' + LineEnding +
+      '  entry: src/main.pas' + LineEnding +
+      '  toolchain:' + LineEnding +
+      '    fpc: 3.3.1' + LineEnding +
+      '  build:' + LineEnding +
+      '    unitPaths: [src/legacy/old, src/*, missing/**]' + LineEnding +
+      '    libraryPaths: [lib/*]' + LineEnding +
+      '    objectPaths: [obj/*]' + LineEnding +
+      '    resourcePaths: [res/**]' + LineEnding +
+      '    excludePaths: [src/legacy, unused/*]' + LineEnding,
+      JoinPath(Root, 'nik.yaml'), Root);
+    Resolved := ResolveManifestConfig(Parsed, 'debug', TPlatform.Create(caX86_64, osWin64));
+    AssertEquals('src/legacy/old', JoinList(Resolved.UnitPaths));
+    AssertEquals('lib/x64', JoinList(Resolved.LibraryPaths));
+    AssertEquals(0, Length(Resolved.ObjectPaths));
+    Warnings := nil;
+    ValidateManifestSearchPaths(Resolved, Warnings);
+    AssertEquals(JoinList(Warnings), 5, Length(Warnings));
+    AssertTrue(Warnings[0], Pos('Pattern `missing/**` in `unitPaths` matches no directory', Warnings[0]) > 0);
+    AssertTrue(Warnings[1], Pos('Search path `src/legacy/old` in `unitPaths` lies in a directory', Warnings[1]) > 0);
+    AssertTrue(Warnings[2], Pos('Pattern `obj/*` in `objectPaths`', Warnings[2]) > 0);
+    AssertTrue(Warnings[3], Pos('Pattern `res/**` in `resourcePaths`', Warnings[3]) > 0);
+    AssertTrue(Warnings[4], Pos('Entry `unused/*` in `excludePaths` leaves out no directory', Warnings[4]) > 0);
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TManifestResolveTests.TestUnitTwiceFromPatternIsRejected;
+var
+  Root: string;
+  Parsed: TParsedManifest;
+  Resolved: TResolvedManifest;
+  Warnings: TStringArray;
+begin
+  Root := UniqueTempDir('nik-resolve-pattern-units');
+  try
+    ForceDirectories(JoinPath(Root, 'src/win'));
+    ForceDirectories(JoinPath(Root, 'src/unix'));
+    WriteFileTextUtf8(JoinPath(Root, 'src/win/Platform.pas'), 'unit Platform;');
+    WriteFileTextUtf8(JoinPath(Root, 'src/unix/Platform.pas'), 'unit Platform;');
+    Parsed := ParseManifestText(
+      'program:' + LineEnding +
+      '  entry: src/main.pas' + LineEnding +
+      '  toolchain:' + LineEnding +
+      '    fpc: 3.3.1' + LineEnding +
+      '  build:' + LineEnding +
+      '    unitPaths: [src/**]' + LineEnding +
+      '  profiles:' + LineEnding +
+      '    win:' + LineEnding +
+      '      build:' + LineEnding +
+      '        excludePaths: [src/unix]' + LineEnding,
+      JoinPath(Root, 'nik.yaml'), Root);
+    Resolved := ResolveManifestConfig(Parsed, 'debug', TPlatform.Create(caX86_64, osWin64));
+    Warnings := nil;
+    try
+      ValidateManifestSearchPaths(Resolved, Warnings);
+      Fail('Expected ENikError for a unit that exists twice');
+    except
+      on E: ENikError do
+      begin
+        AssertTrue(E.Message, Pos('Unit `Platform` exists twice', E.Message) > 0);
+        AssertTrue(E.Message, Pos('nik.yaml', E.Message) > 0);
+      end;
+    end;
+    // A manifest without a file (parsed from text alone) reports the message as it is
+    Resolved.ManifestPath := '';
+    try
+      ValidateManifestSearchPaths(Resolved, Warnings);
+      Fail('Expected ENikError without a manifest path');
+    except
+      on E: ENikError do
+        AssertEquals(1, Pos('Unit `Platform` exists twice', E.Message));
+    end;
+
+    Resolved := ResolveManifestConfig(Parsed, 'win', TPlatform.Create(caX86_64, osWin64));
+    Warnings := nil;
+    ValidateManifestSearchPaths(Resolved, Warnings);
+    AssertEquals(0, Length(Warnings));
+
+    // Written by hand, both directories are the author's choice
+    Parsed := ParseManifestText(
+      'program:' + LineEnding +
+      '  entry: src/main.pas' + LineEnding +
+      '  toolchain:' + LineEnding +
+      '    fpc: 3.3.1' + LineEnding +
+      '  build:' + LineEnding +
+      '    unitPaths: [src/win, src/unix]' + LineEnding,
+      JoinPath(Root, 'nik.yaml'), Root);
+    Resolved := ResolveManifestConfig(Parsed, 'debug', TPlatform.Create(caX86_64, osWin64));
+    ValidateManifestSearchPaths(Resolved, Warnings);
+    AssertEquals(0, Length(Warnings));
   finally
     DeleteDirectoryRecursive(Root);
   end;

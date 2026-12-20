@@ -30,7 +30,7 @@ implementation
 uses
   nik.types, nik.host, nik.platform, nik.paths, nik.fs, nik.archive,
   nik.sdk, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.component.compiler, nik.sdk.resolve, nik.pkg.types, nik.pkg.lock, nik.fetch.cache,
-  nik.manifest.resolve, nik.manifest.schema, nik.manifest.kind, nik.lsp.yamlstack;
+  nik.manifest.resolve, nik.manifest.schema, nik.manifest.kind, nik.lsp.yamlstack, nik.paths.patterns;
 
 type
   TYamlCursorRole = (
@@ -278,6 +278,7 @@ begin
     (AKey = 'libraryPaths') or
     (AKey = 'objectPaths') or
     (AKey = 'resourcePaths') or
+    (AKey = 'excludePaths') or
     (AKey = 'defines') or
     (AKey = 'undefines') or
     (AKey = 'checks') or
@@ -304,7 +305,37 @@ begin
     (ACanonicalField = 'build.includePaths') or
     (ACanonicalField = 'build.libraryPaths') or
     (ACanonicalField = 'build.objectPaths') or
-    (ACanonicalField = 'build.resourcePaths');
+    (ACanonicalField = 'build.resourcePaths') or
+    (ACanonicalField = 'build.excludePaths');
+end;
+
+const
+  { The most directories a hover or hint tooltip lists. }
+  MaxListedFolders = 20;
+
+function FolderCountText(Count: Integer): string;
+begin
+  if Count = 1 then
+    Result := '1 folder'
+  else
+    Result := IntToStr(Count) + ' folders';
+end;
+
+{ Title, then the directories as a Markdown list, cut after MaxListedFolders. }
+function FormatFolderList(const Title: string; const Dirs: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := Title;
+  for I := 0 to High(Dirs) do
+  begin
+    if I = MaxListedFolders then
+    begin
+      Result := Result + #10 + '- … and ' + IntToStr(Length(Dirs) - MaxListedFolders) + ' more';
+      Break;
+    end;
+    Result := Result + #10 + '- `' + Dirs[I] + '`';
+  end;
 end;
 
 function IsMappingOnlyScopeAndKey(const ACanonicalParent, AKey: string): Boolean;
@@ -1458,6 +1489,7 @@ var
   EnumSpecs: TManifestEnumSpecArray;
   KeyCount, EnumCount, I: Integer;
   DynamicExtra, ProjDir, ResolvedPath: string;
+  PatternDirs: TStringArray;
 begin
   Result := Default(TLspHover);
   Ctx := AnalyzeYamlCursorContext(ADoc, APos);
@@ -1540,7 +1572,16 @@ begin
         Result.HasValue := True;
         Result.HasRange := True;
         Result.Range := Ctx.TokenRange;
-        if IsDirectoryListField(Ctx.CanonicalField) then
+        if IsDirectoryListField(Ctx.CanonicalField) and IsSearchPathPattern(Ctx.TokenText) then
+        begin
+          PatternDirs := MatchSearchPathPattern(ProjDir, Ctx.TokenText);
+          if Length(PatternDirs) = 0 then
+            Result.Markdown := '**`' + Ctx.TokenText + '`**' + #10#10 + 'Matches no directory.'
+          else
+            Result.Markdown := FormatFolderList('**`' + Ctx.TokenText + '`** matches ' +
+              FolderCountText(Length(PatternDirs)) + ':' + #10, PatternDirs);
+        end
+        else if IsDirectoryListField(Ctx.CanonicalField) then
         begin
           if DirectoryExists(ResolvedPath) then
             Result.Markdown := '**`' + Ctx.TokenText + '`**' + #10#10 +
@@ -1999,10 +2040,16 @@ begin
   end;
 end;
 
+{ The hints of the search-path patterns: the folders each entry matches and, on the key, the folders of the
+  whole list after excludePaths. }
+function BuildManifestPatternHints(const ManifestPath: string; Doc: TLspDocument;
+  const Range: TLspRange): TLspInlayHintArray; forward;
+
 function BuildManifestInlayHints(const ManifestPath: string; Doc: TLspDocument;
   const Range: TLspRange): TLspInlayHintArray;
 var
   Stack: TYamlParentStack;
+  PatternHints: TLspInlayHintArray;
   L, I, HintCount: Integer;
   RawLine, ParentPath, RootArt, CanonParent, CanonField, ScalarVal: string;
   TargetUrl, ResolvedLocal, LabelStr, TooltipStr, ProjDir: string;
@@ -2177,6 +2224,14 @@ begin
     begin
       Stack.Push(Parsed.Indent, Parsed.KeyName, L);
     end;
+  end;
+
+  PatternHints := BuildManifestPatternHints(ManifestPath, Doc, Range);
+  for I := 0 to High(PatternHints) do
+  begin
+    SetLength(Result, HintCount + 1);
+    Result[HintCount] := PatternHints[I];
+    Inc(HintCount);
   end;
 end;
 
@@ -2748,7 +2803,8 @@ var
         FieldLabel := Field;
       Exit(True);
     end;
-    if (Field = 'depMapping.unitPaths') or (Field = 'depMapping.includePaths') then
+    if (Field = 'depMapping.unitPaths') or (Field = 'depMapping.includePaths') or
+       (Field = 'depMapping.excludePaths') then
     begin
       DepName := ExplicitDepName;
       if DepName = '' then
@@ -2778,6 +2834,21 @@ var
     DecodeYamlScalarWithByteMap(LineUtf8, StartByte, EndByte, Decoded, MapStart, MapEndExcl, TokStart, TokEndExcl);
     if (Trim(Decoded) = '') or SameText(Trim(Decoded), '$reset') then
       Exit;
+
+    if IsSearchPathPattern(Decoded) then
+    begin
+      if Length(MatchSearchPathPattern(BaseDir, Decoded)) > 0 then
+        Exit;
+      Diag := Default(TLspDiagnostic);
+      Diag.Range := MakeLineRange(LineNo, LineUtf8, TokStart, TokEndExcl);
+      Diag.Severity := ldsWarning;
+      Diag.Source := 'nik.yaml';
+      Diag.Message := Format('Pattern `%s` in `%s` matches no directory.', [Trim(Decoded), FieldLabel]);
+      SetLength(Result, DiagCount + 1);
+      Result[DiagCount] := Diag;
+      Inc(DiagCount);
+      Exit;
+    end;
 
     Check := InspectSearchDirectoryPath(BaseDir, Decoded);
     if Check.Status = sdsOk then
@@ -2895,7 +2966,7 @@ begin
           for K := 0 to High(MapEntries) do
             if SplitFlowKeyValueSlice(RawLine, MapEntries[K].StartByte, MapEntries[K].EndByte,
                  SubKey, SubValStart, SubValEnd) and
-               ((SubKey = 'unitPaths') or (SubKey = 'includePaths')) and
+               ((SubKey = 'unitPaths') or (SubKey = 'includePaths') or (SubKey = 'excludePaths')) and
                ResolveFieldTarget('depMapping.' + SubKey, LineInfo.KeyName, PathSegs, Overlay,
                  BaseDir, FieldLabel) then
               CheckFlowSequenceValue(L, RawLine, SubValStart, SubValEnd, BaseDir, FieldLabel);
@@ -2910,5 +2981,231 @@ begin
   end;
 end;
 {$pop}
+
+type
+  TListItem = record
+    Text: string;
+    Line: Integer;
+    EndByte: Integer; // last byte of the item on Line
+  end;
+  TListItemArray = array of TListItem;
+
+{ The items of the list under the key on line KeyLine: a flow list on that line, or the block items below it. }
+function CollectListItems(Doc: TLspDocument; KeyLine: Integer; const Key: TYamlLogicalLine): TListItemArray;
+var
+  RawLine, Decoded: string;
+  Slices: TRawByteSliceArray;
+  MapStart, MapEndExcl: TIntBoundArray;
+  TokStart, TokEndExcl, K, L, N: Integer;
+  Item: TYamlLogicalLine;
+
+  procedure Add(LineNo: Integer; const Text: string; EndByte: Integer);
+  begin
+    N := Length(Result);
+    SetLength(Result, N + 1);
+    Result[N].Text := Text;
+    Result[N].Line := LineNo;
+    Result[N].EndByte := EndByte;
+  end;
+
+begin
+  Result := nil;
+  RawLine := Doc.GetLineText(KeyLine);
+  if Key.ValStartByte > 0 then
+  begin
+    if (Key.ValEndByte > Key.ValStartByte) and (RawLine[Key.ValStartByte] = '[') and
+       (RawLine[Key.ValEndByte] = ']') then
+    begin
+      Slices := SplitFlowCollectionSlices(RawLine, Key.ValStartByte, Key.ValEndByte);
+      for K := 0 to High(Slices) do
+      begin
+        DecodeYamlScalarWithByteMap(RawLine, Slices[K].StartByte, Slices[K].EndByte, Decoded, MapStart,
+          MapEndExcl, TokStart, TokEndExcl);
+        Add(KeyLine, Decoded, TokEndExcl - 1);
+      end;
+    end;
+    Exit;
+  end;
+  for L := KeyLine + 1 to Doc.LineCount - 1 do
+  begin
+    RawLine := Doc.GetLineText(L);
+    Item := ParseYamlLogicalLine(RawLine);
+    if Item.IsBlank then
+      Continue;
+    if (not Item.IsSeqItem) or (Item.Indent < Key.Indent) then
+      Break;
+    if Item.SeqValStartByte <= 0 then
+      Continue;
+    DecodeYamlScalarWithByteMap(RawLine, Item.SeqValStartByte, Item.TrimRightEnd, Decoded, MapStart,
+      MapEndExcl, TokStart, TokEndExcl);
+    Add(L, Decoded, Item.TrimRightEnd);
+  end;
+end;
+
+{ The items of the sibling key SiblingName of the key on line KeyLine (same mapping, same indent). }
+function CollectSiblingListItems(Doc: TLspDocument; KeyLine, KeyIndent: Integer;
+  const SiblingName: string): TListItemArray;
+var
+  L, First: Integer;
+  Info: TYamlLogicalLine;
+begin
+  Result := nil;
+  First := 0;
+  for L := KeyLine - 1 downto 0 do
+  begin
+    Info := ParseYamlLogicalLine(Doc.GetLineText(L));
+    if (not Info.IsBlank) and (not Info.IsSeqItem) and (Info.Indent < KeyIndent) then
+    begin
+      First := L + 1;
+      Break;
+    end;
+  end;
+  for L := First to Doc.LineCount - 1 do
+  begin
+    Info := ParseYamlLogicalLine(Doc.GetLineText(L));
+    if Info.IsBlank or Info.IsSeqItem then
+      Continue;
+    if Info.Indent < KeyIndent then
+      Break;
+    if (Info.Indent = KeyIndent) and Info.HasColon and (Info.KeyName = SiblingName) then
+      Exit(CollectListItems(Doc, L, Info));
+  end;
+end;
+
+function ItemTexts(const Items: TListItemArray): TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(Items));
+  for I := 0 to High(Items) do
+    Result[I] := Items[I].Text;
+end;
+
+function BuildManifestPatternHints(const ManifestPath: string; Doc: TLspDocument;
+  const Range: TLspRange): TLspInlayHintArray;
+const
+  PathListKeys: array[0..4] of string = ('unitPaths', 'includePaths', 'libraryPaths', 'objectPaths',
+    'resourcePaths');
+var
+  ProjDir, RootArt, CanonParent, CanonField: string;
+  Stack: TYamlParentStack;
+  Parsed: TYamlLogicalLine;
+  IsOverlay, AnyPattern: Boolean;
+  Items, Excludes: TListItemArray;
+  Exp: TSearchPathExpansion;
+  Removed: array of Integer;
+  L, K, J: Integer;
+
+  procedure EmitHint(LineNo, AfterByte: Integer; const Text, Tooltip: string);
+  var
+    Hint: TLspInlayHint;
+    N: Integer;
+  begin
+    if (LineNo < Range.StartPos.Line) or (LineNo > Range.EndPos.Line) then
+      Exit;
+    Hint := Default(TLspInlayHint);
+    Hint.Position := TLspPosition.Create(LineNo, ByteIndexToUtf16Col(Doc.GetLineText(LineNo), AfterByte + 1));
+    Hint.LabelText := Text;
+    Hint.Kind := lihkUnspecified;
+    Hint.PaddingLeft := True;
+    Hint.TooltipMarkdown := Tooltip;
+    N := Length(Result);
+    SetLength(Result, N + 1);
+    Result[N] := Hint;
+  end;
+
+  function IsEntry(const Entry: string): Boolean;
+  begin
+    Result := (Trim(Entry) <> '') and (not SameText(Trim(Entry), '$reset'));
+  end;
+
+  { '→ 3 folders' after a pattern of a search-path list; a literal search path gets none. }
+  procedure EmitPatternHint(const Item: TListItem);
+  var
+    Dirs: TStringArray;
+  begin
+    if (not IsEntry(Item.Text)) or (not IsSearchPathPattern(Item.Text)) then
+      Exit;
+    Dirs := MatchSearchPathPattern(ProjDir, Item.Text);
+    if Length(Dirs) = 0 then
+      EmitHint(Item.Line, Item.EndByte, 'no match', '`' + Item.Text + '` matches no directory.')
+    else
+      EmitHint(Item.Line, Item.EndByte, '→ ' + FolderCountText(Length(Dirs)),
+        FormatFolderList('`' + Item.Text + '` matches:', Dirs));
+  end;
+
+begin
+  Result := nil;
+  if (ManifestPath = '') or (Doc = nil) then
+    Exit;
+  ProjDir := ExcludeTrailingPathDelimiter(ExtractFileDir(ExpandFileName(ManifestPath)));
+  if (ProjDir = '') or (not DirectoryExists(ProjDir)) then
+    Exit;
+  Stack.Clear;
+  for L := 0 to Doc.LineCount - 1 do
+  begin
+    Parsed := ParseYamlLogicalLine(Doc.GetLineText(L));
+    if Parsed.IsBlank then
+      Continue;
+    if Parsed.IsSeqItem then
+    begin
+      Stack.CloseForSeqItem(Parsed.Indent, @IsSequenceFieldKey);
+      Continue;
+    end;
+    if (not Parsed.HasColon) or (Parsed.KeyName = '') then
+      Continue;
+    Stack.CloseForKey(Parsed.Indent);
+    ClassifyManifestScope(Stack.Path, RootArt, CanonParent, IsOverlay);
+    CanonField := MakeCanonicalField(CanonParent, Parsed.KeyName);
+    if (RootArt <> '') and (CanonField = 'build.excludePaths') then
+    begin
+      // '− 2 folders': what the entry takes out of the pattern results of the lists next to it
+      Excludes := CollectListItems(Doc, L, Parsed);
+      Removed := nil;
+      SetLength(Removed, Length(Excludes));
+      for J := 0 to High(PathListKeys) do
+      begin
+        Items := CollectSiblingListItems(Doc, L, Parsed.Indent, PathListKeys[J]);
+        if Length(Items) = 0 then
+          Continue;
+        Exp := ExpandSearchPaths(ProjDir, ItemTexts(Items), ItemTexts(Excludes));
+        for K := 0 to High(Excludes) do
+          Inc(Removed[K], Exp.Excluded[K]);
+      end;
+      for K := 0 to High(Excludes) do
+        if IsEntry(Excludes[K].Text) then
+        begin
+          if Removed[K] = 0 then
+            EmitHint(Excludes[K].Line, Excludes[K].EndByte, 'leaves out nothing',
+              '`' + Excludes[K].Text + '` leaves out no directory found by a pattern.')
+          else
+            EmitHint(Excludes[K].Line, Excludes[K].EndByte, '− ' + FolderCountText(Removed[K]),
+              FormatFolderList('`' + Excludes[K].Text + '` leaves out, with everything below them:',
+                MatchSearchPathPattern(ProjDir, Excludes[K].Text)));
+        end;
+    end
+    else if (RootArt <> '') and IsDirectoryListField(CanonField) then
+    begin
+      Items := CollectListItems(Doc, L, Parsed);
+      AnyPattern := False;
+      for K := 0 to High(Items) do
+      begin
+        EmitPatternHint(Items[K]);
+        AnyPattern := AnyPattern or IsSearchPathPattern(Items[K].Text);
+      end;
+      // A list of one entry already has its hint
+      if AnyPattern and (Length(Items) > 1) then
+      begin
+        Exp := ExpandSearchPaths(ProjDir, ItemTexts(Items),
+          ItemTexts(CollectSiblingListItems(Doc, L, Parsed.Indent, 'excludePaths')));
+        EmitHint(L, Parsed.TrimRightEnd, '= ' + FolderCountText(Length(Exp.Paths)),
+          FormatFolderList('The search directories of this list, after `excludePaths`:', Exp.Paths));
+      end;
+    end;
+    if Parsed.ValStartByte = 0 then
+      Stack.Push(Parsed.Indent, Parsed.KeyName, L);
+  end;
+end;
 
 end.

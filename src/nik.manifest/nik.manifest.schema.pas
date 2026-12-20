@@ -97,18 +97,19 @@ const
     'toolchain', 'build', 'dependencies', 'targets', 'profiles');
   TemplateSubKeys: array[0..3] of string = ('version', 'toolchain', 'build', 'dependencies');
   ToolchainKeys: array[0..1] of string = ('fpc', 'target');
-  BuildKeys: array[0..28] of string = (
+  BuildKeys: array[0..29] of string = (
     'mode', 'longStrings', 'cOperators', 'inline', 'modeSwitches',
     'subsystem', 'pic', 'cpuType', 'fpuType', 'stackSize',
     'unitPaths', 'includePaths', 'includePathsFromUnitPaths', 'libraryPaths', 'objectPaths', 'resourcePaths',
+    'excludePaths',
     'defines', 'undefines',
     'debugInfo', 'heaptrc', 'assertions', 'checks',
     'warnings',
     'optimization', 'smartLink', 'stripSymbols', 'linkLibraries', 'linkerArgs', 'fpcArgs');
   WarningsKeys: array[0..3] of string = ('asErrors', 'hints', 'notes', 'suppress');
-  DependencyKeys: array[0..10] of string = (
+  DependencyKeys: array[0..11] of string = (
     'path', 'url', 'version', 'rev', 'branch', 'tag', 'subpath', 'sha256',
-    'unitPaths', 'includePaths', 'includePathsFromUnitPaths');
+    'unitPaths', 'includePaths', 'includePathsFromUnitPaths', 'excludePaths');
   WindowsKeys: array[0..4] of string = ('icon', 'version', 'info', 'manifest', 'resources');
   WindowsInfoKeys: array[0..7] of string = (
     'company', 'product', 'description', 'copyright', 'comments',
@@ -387,7 +388,7 @@ begin
     'Passes `-Cs<bytes>` to configure the stack size limit.'));
   AppendKeySpec(Result, MakeKeySpec('unitPaths', mvkSequence, 'string[]', '[]', FpcFlagLabel(ffUnitPath),
     FpcFlagInfo(ffUnitPath).Summary,
-    'Adds `-Fu<dir>` for `.pas` / `.pp` unit discovery. Merges **additively** across overlays (`"$reset"` first clears inherited paths).'));
+    'Adds `-Fu<dir>` for `.pas` / `.pp` unit discovery. Accepts patterns: `src/**` is `src` and every folder below it, `vendor/*` its direct subfolders. Merges **additively** across overlays (`"$reset"` first clears inherited paths).'));
   AppendKeySpec(Result, MakeKeySpec('includePaths', mvkSequence, 'string[]', '[]', FpcFlagLabel(ffIncludePath),
     FpcFlagInfo(ffIncludePath).Summary,
     'Adds `-Fi<dir>` for include files. Merges **additively** across overlays (`"$reset"` first clears inherited paths).'));
@@ -404,6 +405,9 @@ begin
     FpcFlagLabel(ffIncludePath) + ' ' + FpcFlagLabel(ffObjectPath),
     'Resource (`.res` / `.rc` / `.lfm`) search directories.',
     'Registers each directory in both `-Fi` and `-Fo` for resource lookup. Merges **additively** across overlays.'));
+  AppendKeySpec(Result, MakeKeySpec('excludePaths', mvkSequence, 'string[]', '[]', '',
+    'Directories the search-path patterns leave out, with everything below them.',
+    'Applies to the folders that patterns such as `src/**` find in `unitPaths`, `includePaths`, `libraryPaths`, `objectPaths` and `resourcePaths`; entries may be patterns themselves. Paths written without a wildcard are always kept. Merges **additively** across overlays (`"$reset"` first clears inherited paths).'));
   AppendKeySpec(Result, MakeKeySpec('defines', mvkSequence, 'string[]', '[DEBUG] / [RELEASE]', FpcFlagLabel(ffDefine),
     FpcFlagInfo(ffDefine).Summary,
     'Passes `-d<SYMBOL>` to both `ppc*` and `nik lsp` CodeTools indexing. Merges **additively** across overlays (`"$reset"` first replaces inherited symbols).'));
@@ -501,6 +505,9 @@ begin
   AppendKeySpec(Result, MakeKeySpec('includePaths', mvkSequence, 'string[]', '[]', FpcFlagLabel(ffIncludePath),
     'Explicit include search paths for legacy packages without a `nik.yaml`.',
     'Provides `-Fi` directories relative to the dependency root when consuming legacy repositories without a `nik.yaml`.'));
+  AppendKeySpec(Result, MakeKeySpec('excludePaths', mvkSequence, 'string[]', '[]', '',
+    'Directories the patterns of this dependency''s `unitPaths` and `includePaths` leave out.',
+    'Relative to the dependency root; a matched directory is left out with everything below it.'));
   AppendKeySpec(Result, MakeKeySpec('includePathsFromUnitPaths', mvkScalar, 'boolean', 'true', FpcFlagLabel(ffIncludePath),
     'Also use all `unitPaths` of this dependency as include file search directories.',
     'Default `true`: every `unitPaths` entry of this dependency is also passed as `-Fi<dir>` before `includePaths` (duplicates removed). Set `false` to keep `-Fu` and `-Fi` strictly separate for this dependency.'));
@@ -695,6 +702,7 @@ begin
     (FieldPath = 'build.libraryPaths') or
     (FieldPath = 'build.objectPaths') or
     (FieldPath = 'build.resourcePaths') or
+    (FieldPath = 'build.excludePaths') or
     (FieldPath = 'build.defines') or
     (FieldPath = 'build.undefines') or
     (FieldPath = 'build.checks') or

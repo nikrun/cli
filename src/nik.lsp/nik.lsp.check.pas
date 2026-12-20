@@ -34,6 +34,8 @@ type
     TestRoots: TStringArray;
     // The unit directories of the project itself (entry directory first), without those of its packages
     UnitDirs: TStringArray;
+    // True when nik.yaml lists search-path patterns: a new or removed directory changes UnitDirs
+    HasPathPatterns: Boolean;
     // The packages of the project, resolved offline from the cache and local paths
     Packages: TPackageResolutionResult;
   end;
@@ -583,6 +585,7 @@ begin
         AContext.Target, AContext.IsCrossBuild);
       AContext.TestRoots := TestDiscoveryRoots(AContext.ProjectDir, Manifest.Entry, Manifest.UnitPaths);
       AContext.UnitDirs := Manifest.AbsUnitDirs;
+      AContext.HasPathPatterns := Manifest.HasPathPatterns;
 
       if AForTest then
         Slot := csLspTest
@@ -757,6 +760,7 @@ begin
   Context.ProfileName := ProfileName;
   Context.TestRoots := TestDiscoveryRoots(Parsed.ProjectDir, Resolved.Entry, Resolved.UnitPaths);
   Context.UnitDirs := Resolved.AbsUnitDirs;
+  Context.HasPathPatterns := Resolved.HasPathPatterns;
 
   // Mode, mode switches and defines reach CodeTools through the options of LspCodeToolsFpcOptions
   Context.CompileSpec.Build := Resolved.Build;

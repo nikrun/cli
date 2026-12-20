@@ -13,6 +13,7 @@ type
     procedure TestBuildValuesAreNormalized;
     procedure TestBuildValuesAreValidated;
     procedure TestChoicesComeFromTheSchema;
+    procedure TestSearchPathListsAcceptPatternsAndCheckEntries;
   end;
 
 implementation
@@ -169,6 +170,30 @@ begin
   end;
   ExpectBuildError('  checks: [range, bogus]' + LineEnding,
     'nik.yaml:2: Invalid item `bogus` in `program.build.checks` ' + ExpectedChoices('build.checks'));
+end;
+
+procedure TManifestBuildTests.TestSearchPathListsAcceptPatternsAndCheckEntries;
+var
+  B: TBuildOverlay;
+begin
+  B := BuildOf(
+    '  unitPaths: ["$reset", src/**]' + LineEnding +
+    '  excludePaths:' + LineEnding +
+    '    - src/**/legacy' + LineEnding +
+    '    - "**/generated"' + LineEnding);
+  AssertEquals('src/**', B.UnitPaths[1]);
+  AssertTrue(B.HasExcludePaths);
+  AssertEquals(2, Length(B.ExcludePaths));
+  AssertEquals('**/generated', B.ExcludePaths[1]);
+  // Every search-path list checks its entries, at the line of the entry
+  ExpectBuildError('  unitPaths:' + LineEnding + '    - src' + LineEnding + '    - "!src/legacy"' + LineEnding,
+    'nik.yaml:4: Search path `!src/legacy` starts with `!`');
+  ExpectBuildError('  includePaths: [inc?]' + LineEnding, 'contains `?`');
+  ExpectBuildError('  libraryPaths: ["lib/[x]"]' + LineEnding, 'contains `[`');
+  ExpectBuildError('  objectPaths: [obj/a**]' + LineEnding, '`**` must be a whole path segment');
+  ExpectBuildError('  resourcePaths: ["!res"]' + LineEnding, '(in `program.build.resourcePaths`)');
+  ExpectBuildError('  excludePaths: ["!x"]' + LineEnding, '(in `program.build.excludePaths`)');
+  ExpectBuildError('  excludePaths: x' + LineEnding, '`program.build.excludePaths` must be a list of strings');
 end;
 
 initialization

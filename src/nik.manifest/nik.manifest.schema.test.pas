@@ -19,6 +19,7 @@ type
     procedure TestEnumValuesAreTheSpecValuesWithoutReset;
     procedure TestReaderAcceptsEveryBuildKey;
     procedure TestReaderRejectsKeyOutsideTheTable;
+    procedure TestExcludePathsInBuildAndDependencyMapping;
   end;
 
 implementation
@@ -220,6 +221,27 @@ begin
   AssertEquals('release', Specs[1].Name);
   AssertEquals('Built-in defaults: `defines: [RELEASE]`, `debugInfo: none`, `assertions: false`, ' +
     '`optimization: 2`, `smartLink: true`, `stripSymbols: true`.', Specs[1].DetailsMarkdown);
+end;
+
+procedure TManifestSchemaTests.TestExcludePathsInBuildAndDependencyMapping;
+
+  function SpecOf(Scope: TManifestScope): TManifestKeySpec;
+  var
+    Specs: TManifestKeySpecArray;
+    I: Integer;
+  begin
+    Specs := ManifestScopeKeySpecs(Scope);
+    for I := 0 to High(Specs) do
+      if Specs[I].Name = 'excludePaths' then
+        Exit(Specs[I]);
+    Fail('no key excludePaths in scope ' + IntToStr(Ord(Scope)));
+  end;
+
+begin
+  AssertTrue(SpecOf(msBuild).ValueKind = mvkSequence);
+  AssertTrue(SpecOf(msDependency).ValueKind = mvkSequence);
+  AssertTrue(Pos('everything below them', SpecOf(msBuild).Summary) > 0);
+  AssertTrue('merges across overlays like the other path lists', IsAdditiveManifestListField('build.excludePaths'));
 end;
 
 initialization

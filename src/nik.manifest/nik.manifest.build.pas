@@ -208,14 +208,15 @@ begin
   ReadOptStr(ASec, 'fpuType', AContext, AManifestPath, True, ABuild.HasFpuType, ABuild.FpuType);
   ReadOptNonNegInt(ASec, 'stackSize', AContext, AManifestPath, ABuild.HasStackSize, ABuild.StackSize);
 
-  ReadOptStrList(ASec, 'unitPaths', AContext, AManifestPath, ABuild.HasUnitPaths, ABuild.UnitPaths);
-  ReadOptStrList(ASec, 'includePaths', AContext, AManifestPath, ABuild.HasIncludePaths, ABuild.IncludePaths);
+  ReadOptPathList(ASec, 'unitPaths', AContext, AManifestPath, ABuild.HasUnitPaths, ABuild.UnitPaths);
+  ReadOptPathList(ASec, 'includePaths', AContext, AManifestPath, ABuild.HasIncludePaths, ABuild.IncludePaths);
   ReadOptBool(ASec, 'includePathsFromUnitPaths', AContext, AManifestPath, ABuild.HasIncludePathsFromUnitPaths,
     ABuild.IncludePathsFromUnitPaths);
-  ReadOptStrList(ASec, 'libraryPaths', AContext, AManifestPath, ABuild.HasLibraryPaths, ABuild.LibraryPaths);
-  ReadOptStrList(ASec, 'objectPaths', AContext, AManifestPath, ABuild.HasObjectPaths, ABuild.ObjectPaths);
-  ReadOptStrList(ASec, 'resourcePaths', AContext, AManifestPath, ABuild.HasResourcePaths,
+  ReadOptPathList(ASec, 'libraryPaths', AContext, AManifestPath, ABuild.HasLibraryPaths, ABuild.LibraryPaths);
+  ReadOptPathList(ASec, 'objectPaths', AContext, AManifestPath, ABuild.HasObjectPaths, ABuild.ObjectPaths);
+  ReadOptPathList(ASec, 'resourcePaths', AContext, AManifestPath, ABuild.HasResourcePaths,
     ABuild.ResourcePaths);
+  ReadOptPathList(ASec, 'excludePaths', AContext, AManifestPath, ABuild.HasExcludePaths, ABuild.ExcludePaths);
 
   ReadOptStrList(ASec, 'defines', AContext, AManifestPath, ABuild.HasDefines, ABuild.Defines);
   ReadOptStrList(ASec, 'undefines', AContext, AManifestPath, ABuild.HasUndefines, ABuild.Undefines);

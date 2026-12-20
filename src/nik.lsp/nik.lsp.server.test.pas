@@ -87,6 +87,7 @@ type
     procedure TestUsersOfAChangedUnitWaitForTheDebounce;
     procedure TestReferencesPrepareRenameAndRenameSession;
     procedure TestDirectoryCreatedClearsOpenManifestPathWarning;
+    procedure TestDirectoryCreatedReloadsWorkspaceWithPathPatterns;
   end;
 
 implementation
@@ -1937,6 +1938,113 @@ begin
 
   AssertEquals('warned on load & didOpen (1 1), cleared once directory exists (0)',
     '1 1 0', DiagnosticCounts(ManifestUri));
+end;
+
+{ Runs a session whose nik.yaml lists UnitPaths and in which the directory NewDir appears on disk; the
+  client reports Reported (NewDir or a file in it). The frames land in FFrames. }
+procedure RunDirectoryCreatedSession(Tests: TLspSessionTests; const UnitPaths, NewDir, Reported: string;
+  ChangeType: Integer = 1);
+var
+  YamlText: string;
+  InStream, OutStream: TMemoryStream;
+  Writer, Reader: TRpcStreamTransport;
+  Transport: TDiskMutatingTransport;
+  Server: TNikPascalLspServer;
+  Frame: string;
+begin
+  YamlText :=
+    'program:'#10 +
+    '  name: demo'#10 +
+    '  entry: src/main.pas'#10 +
+    '  toolchain:'#10 +
+    '    fpc: 3.3.1'#10 +
+    '  build:'#10 +
+    '    unitPaths: ' + UnitPaths + #10;
+  WriteFileTextUtf8(JoinPath(Tests.FProject, 'nik.yaml'), YamlText);
+
+  Tests.FFrames.Clear;
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  try
+    Writer := TRpcStreamTransport.Create(nil, InStream, False);
+    try
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":' +
+        JsonString(FileUrl(Tests.FProject)) + ',"capabilities":{"workspace":{' +
+        '"inlayHint":{"refreshSupport":true},"semanticTokens":{"refreshSupport":true}}}}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
+      // Step 3: the directory is created on disk and reported
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[' +
+        '{"uri":' + JsonString(FileUrl(Reported)) + ',"type":' + IntToStr(ChangeType) + '}]}}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","id":99,"method":"shutdown"}');
+      Writer.WriteMessage('{"jsonrpc":"2.0","method":"exit"}');
+    finally
+      Writer.Free;
+    end;
+
+    InStream.Position := 0;
+    Transport := TDiskMutatingTransport.Create(InStream, OutStream, False);
+    Transport.CreateDirBeforeStep := 3;
+    Transport.DirToCreate := NewDir;
+    Server := TNikPascalLspServer.Create(Transport, '', 'debug', True);
+    try
+      Server.CheckProjectOnSave := False;
+      Tests.AssertEquals(0, Server.Run);
+    finally
+      Server.Free;
+    end;
+
+    OutStream.Position := 0;
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
+    try
+      while Reader.ReadMessage(Frame) do
+        Tests.FFrames.Add(Frame);
+    finally
+      Reader.Free;
+    end;
+  finally
+    OutStream.Free;
+    InStream.Free;
+  end;
+end;
+
+procedure TLspSessionTests.TestDirectoryCreatedReloadsWorkspaceWithPathPatterns;
+begin
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  ForceDirectories(JoinPath(FProject, 'src'));
+
+  // Literal search paths: the new directory changes nothing but the hints
+  RunDirectoryCreatedSession(Self, '[src]', JoinPath(FProject, 'src/one'), JoinPath(FProject, 'src/one'));
+  AssertEquals('hints refreshed on load and for the directory', 2,
+    FramesWithMethod('workspace/inlayHint/refresh'));
+  AssertEquals('no reload without patterns', 1, FramesWithMethod('workspace/semanticTokens/refresh'));
+
+  // src/** names the new directory: the workspace is loaded again
+  RunDirectoryCreatedSession(Self, '[src/**]', JoinPath(FProject, 'src/two'), JoinPath(FProject, 'src/two'));
+  AssertEquals('reloaded for the pattern', 2, FramesWithMethod('workspace/semanticTokens/refresh'));
+  AssertEquals('hints refreshed on load, for the directory and on the reload', 3,
+    FramesWithMethod('workspace/inlayHint/refresh'));
+
+  // A checkout reports the unit in the new directory, not the directory
+  RunDirectoryCreatedSession(Self, '[src/**]', JoinPath(FProject, 'src/three'),
+    JoinPath(FProject, 'src/three/extra.pas'));
+  AssertEquals('reloaded for the unit in a new directory', 2,
+    FramesWithMethod('workspace/semanticTokens/refresh'));
+
+  // A unit in a directory the workspace already searches loads nothing again
+  RunDirectoryCreatedSession(Self, '[src/**]', JoinPath(FProject, 'src/three'),
+    JoinPath(FProject, 'src/three/more.pas'));
+  AssertEquals('no reload for a known directory', 1, FramesWithMethod('workspace/semanticTokens/refresh'));
+
+  // A removed directory, and a unit removed together with its directory
+  RunDirectoryCreatedSession(Self, '[src/**]', '', JoinPath(FProject, 'src/gone'), 3);
+  AssertEquals('reloaded for a removed directory', 2, FramesWithMethod('workspace/semanticTokens/refresh'));
+  RunDirectoryCreatedSession(Self, '[src/**]', '', JoinPath(FProject, 'src/gone/unit1.pas'), 3);
+  AssertEquals('reloaded for a unit of a removed directory', 2,
+    FramesWithMethod('workspace/semanticTokens/refresh'));
+
+  // A changed unit names no new directory
+  RunDirectoryCreatedSession(Self, '[src/**]', '', JoinPath(FProject, 'src/three/extra.pas'), 2);
+  AssertEquals('no reload for a changed unit', 1, FramesWithMethod('workspace/semanticTokens/refresh'));
 end;
 
 initialization

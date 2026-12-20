@@ -32,6 +32,10 @@ procedure ReadOptNonNegInt(AMap: TYamlNode; const AKey, AContext, AManifestPath:
   var AHas: Boolean; var AVal: Integer);
 procedure ReadOptStrList(AMap: TYamlNode; const AKey, AContext, AManifestPath: string;
   var AHas: Boolean; var AVal: TStringArray);
+{ A search-path list such as unitPaths or excludePaths: ReadOptStrList, and each entry must be a valid
+  directory or pattern (SearchPathEntryError), reported at its line. }
+procedure ReadOptPathList(Map: TYamlNode; const Key, Context, ManifestPath: string;
+  var Has: Boolean; var Val: TStringArray);
 
 { Raises the error for a value of Node that is not one of Allowed, naming the allowed values. }
 procedure RaiseInvalidChoice(Node: TYamlNode; const FieldName, ManifestPath: string;
@@ -46,7 +50,7 @@ function ParseChoiceList(ANode: TYamlNode; const AFieldName, AManifestPath: stri
 implementation
 
 uses
-  nik.types;
+  nik.types, nik.paths.patterns;
 
 function EditDistance(const A, B: string): Integer;
 var
@@ -248,6 +252,26 @@ begin
   begin
     AHas := True;
     AVal := ExpectStringList(Sub, AContext + '.' + AKey, AManifestPath);
+  end;
+end;
+
+procedure ReadOptPathList(Map: TYamlNode; const Key, Context, ManifestPath: string;
+  var Has: Boolean; var Val: TStringArray);
+var
+  Sub: TYamlNode;
+  I: Integer;
+  Msg: string;
+begin
+  Sub := Map.Find(Key);
+  if Sub = nil then
+    Exit;
+  Has := True;
+  Val := ExpectStringList(Sub, Context + '.' + Key, ManifestPath);
+  for I := 0 to High(Val) do
+  begin
+    Msg := SearchPathEntryError(Val[I]);
+    if Msg <> '' then
+      RaiseSourceError(ManifestPath, Sub.GetItem(I).Line, Format('%s (in `%s`)', [Msg, Context + '.' + Key]));
   end;
 end;
 

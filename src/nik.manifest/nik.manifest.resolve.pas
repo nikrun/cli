@@ -26,13 +26,15 @@ function ResolveManifestProfile(const AManifest: TParsedManifest;
 function TargetSelectorMatches(const Selector: string; Target: TPlatform): Boolean;
 
 { Checks every resolved project search directory against Manifest.ProjectDir: raises ENikError when an
-  entry points to a file instead of a directory, and appends a warning for each missing directory. }
+  entry points to a file instead of a directory or when a unit exists twice in the unit directories and one of
+  them came from a pattern; appends a warning for each missing directory and the warnings of the pattern
+  expansion (PathPatternWarnings). }
 procedure ValidateManifestSearchPaths(const Manifest: TResolvedManifest; var Warnings: TStringArray);
 
 implementation
 
 uses
-  nik.types, nik.paths, nik.manifest.kind, nik.fpc.catalog, nik.compiler.types;
+  nik.types, nik.paths, nik.paths.patterns, nik.manifest.kind, nik.fpc.catalog, nik.compiler.types;
 
 const
   // Paths in lists are compared without case where the file system does so (Windows)
@@ -236,6 +238,8 @@ begin
     PathsIgnoreCase);
   ApplyOptList(AOverlay.Build.HasResourcePaths, AOverlay.Build.ResourcePaths, AConfig.ResourcePaths,
     PathsIgnoreCase);
+  ApplyOptList(AOverlay.Build.HasExcludePaths, AOverlay.Build.ExcludePaths, AConfig.ExcludePaths,
+    PathsIgnoreCase);
 
   ApplyOptList(AOverlay.Build.HasDefines, AOverlay.Build.Defines, AConfig.Build.Defines, True);
   ApplyOptList(AOverlay.Build.HasUndefines, AOverlay.Build.Undefines, AConfig.Build.Undefines, True);
@@ -373,6 +377,56 @@ begin
 end;
 {$pop}
 
+{ Replaces the patterns of every search-path list with the directories they match below ProjectDir, applies
+  ExcludePaths and records the warnings: a pattern that matches no directory, an exclusion that leaves out
+  nothing, and a literal entry inside an excluded directory, which stays. }
+procedure ExpandManifestSearchPaths(var Manifest: TResolvedManifest);
+var
+  Excluded: array of Integer;
+  I: Integer;
+
+  procedure ExpandList(const FieldName: string; var Paths: TStringArray; IsUnitPaths: Boolean);
+  var
+    Exp: TSearchPathExpansion;
+    K: Integer;
+  begin
+    Exp := ExpandSearchPaths(Manifest.ProjectDir, Paths, Manifest.ExcludePaths);
+    for K := 0 to High(Paths) do
+      if IsSearchPathPattern(Paths[K]) then
+        Manifest.HasPathPatterns := True;
+    for K := 0 to High(Paths) do
+      if IsSearchPathPattern(Paths[K]) and (Exp.Matches[K] = 0) then
+        AppendUniqueString(Manifest.PathPatternWarnings,
+          Format('Pattern `%s` in `%s` matches no directory.', [Trim(Paths[K]), FieldName]), False);
+    for K := 0 to High(Exp.Excluded) do
+      Inc(Excluded[K], Exp.Excluded[K]);
+    for K := 0 to High(Exp.CoveredLiterals) do
+      AppendUniqueString(Manifest.PathPatternWarnings,
+        Format('Search path `%s` in `%s` lies in a directory that `excludePaths` leaves out; it stays, because ' +
+          'it is written without a wildcard.', [Exp.CoveredLiterals[K], FieldName]), False);
+    if IsUnitPaths then
+      for K := 0 to High(Exp.Paths) do
+        if Exp.FromPattern[K] then
+          AppendUniqueString(Manifest.PatternUnitPaths, Exp.Paths[K], PathsIgnoreCase);
+    Paths := Exp.Paths;
+  end;
+
+begin
+  Excluded := nil;
+  SetLength(Excluded, Length(Manifest.ExcludePaths));
+  Manifest.HasPathPatterns := Length(Manifest.ExcludePaths) > 0;
+  ExpandList('unitPaths', Manifest.UnitPaths, True);
+  ExpandList('includePaths', Manifest.IncludePaths, False);
+  ExpandList('libraryPaths', Manifest.LibraryPaths, False);
+  ExpandList('objectPaths', Manifest.ObjectPaths, False);
+  ExpandList('resourcePaths', Manifest.ResourcePaths, False);
+  for I := 0 to High(Manifest.ExcludePaths) do
+    if Excluded[I] = 0 then
+      AppendUniqueString(Manifest.PathPatternWarnings,
+        Format('Entry `%s` in `excludePaths` leaves out no directory found by a pattern.',
+          [Trim(Manifest.ExcludePaths[I])]), False);
+end;
+
 function ResolveEffectiveTargetSpec(const Manifest: TParsedManifest;
   const ProfileName: string; ForTest: Boolean): string;
 var
@@ -458,7 +512,10 @@ begin
     end;
   end;
 
-  // 6. Expand includePathsFromUnitPaths (default true): unit paths first, then explicit include paths, deduplicated
+  // 6. Replace the patterns of the search-path lists with their directories, without excludePaths
+  ExpandManifestSearchPaths(Result);
+
+  // 7. Expand includePathsFromUnitPaths (default true): unit paths first, then explicit include paths, deduplicated
   Result.HasExplicitIncludePaths := True;
   Result.ExplicitIncludePaths := Copy(Result.IncludePaths);
   if Result.IncludePathsFromUnitPaths then
@@ -469,7 +526,7 @@ begin
     MergeAdditiveList(Result.IncludePaths, ExplicitIncludes, PathsIgnoreCase);
   end;
 
-  // 7. Finalize names, entry & output validation
+  // 8. Finalize names, entry & output validation
   if (Trim(Result.ProjectName) = '') and (Trim(Result.Entry) <> '') then
     Result.ProjectName := ChangeFileExt(ExtractFileName(NormalizeNativeSeparators(Result.Entry)), '');
 
@@ -563,6 +620,11 @@ end;
 {$pop}
 
 procedure ValidateManifestSearchPaths(const Manifest: TResolvedManifest; var Warnings: TStringArray);
+var
+  Dirs: TStringArray;
+  FromPattern: array of Boolean;
+  I, J: Integer;
+  PatternDir, Msg: string;
 begin
   if (Trim(Manifest.ProjectDir) = '') or (not DirectoryExists(Manifest.ProjectDir)) then
     Exit;
@@ -577,6 +639,27 @@ begin
   CheckSearchPathList(Manifest.ProjectDir, Manifest.ManifestPath, 'libraryPaths', Manifest.LibraryPaths, Warnings);
   CheckSearchPathList(Manifest.ProjectDir, Manifest.ManifestPath, 'objectPaths', Manifest.ObjectPaths, Warnings);
   CheckSearchPathList(Manifest.ProjectDir, Manifest.ManifestPath, 'resourcePaths', Manifest.ResourcePaths, Warnings);
+  for I := 0 to High(Manifest.PathPatternWarnings) do
+    AppendUniqueString(Warnings, Manifest.PathPatternWarnings[I], False);
+
+  if Length(Manifest.PatternUnitPaths) = 0 then
+    Exit;
+  Dirs := Manifest.AbsUnitDirs;
+  FromPattern := nil;
+  SetLength(FromPattern, Length(Dirs));
+  for I := 0 to High(Manifest.PatternUnitPaths) do
+  begin
+    PatternDir := ExcludeTrailingPathDelimiter(ResolveRelativePath(Manifest.ProjectDir, Manifest.PatternUnitPaths[I]));
+    for J := 0 to High(Dirs) do
+      if SamePathText(Dirs[J], PatternDir) then
+        FromPattern[J] := True;
+  end;
+  Msg := FindDuplicatePatternUnit(Manifest.ProjectDir, 'unitPaths', Dirs, FromPattern);
+  if Msg = '' then
+    Exit;
+  if Manifest.ManifestPath <> '' then
+    raise ENikError.CreateFmt('%s: %s', [Manifest.ManifestPath, Msg]);
+  raise ENikError.Create(Msg);
 end;
 
 end.

@@ -35,6 +35,7 @@ type
     procedure TestChangedCacheFailsLockedAndOfflineRuns;
     procedure TestConsumerUnitPathsKeepTheLinkPathsOfThePackage;
     procedure TestConsumerIncludePathsFromUnitPaths;
+    procedure TestConsumerPatternsWithExcludePaths;
     procedure TestFetchedPackageStaysInsideItsTree;
   end;
 
@@ -488,6 +489,63 @@ begin
   AssertTrue('the library paths of the package stay', HasPath(Res.LibraryPaths, JoinPath(LibDir, 'lib')));
   AssertTrue('the object paths of the package stay', HasPath(Res.ObjectPaths, JoinPath(LibDir, 'obj')));
   AssertTrue('the resource paths of the package stay', HasPath(Res.ObjectPaths, JoinPath(LibDir, 'res')));
+end;
+
+procedure TPkgResolveTests.TestConsumerPatternsWithExcludePaths;
+
+  function HasPath(const Paths: TStringArray; const Path: string): Boolean;
+  var
+    K: Integer;
+  begin
+    Result := False;
+    for K := 0 to High(Paths) do
+      if SameFileName(ExcludeTrailingPathDelimiter(Paths[K]), NormalizeNativeSeparators(Path)) then
+        Exit(True);
+  end;
+
+var
+  LibDir, ConsumerDir: string;
+  Parsed: TParsedManifest;
+  Opts: TPackageResolveOptions;
+  HostTarget: TPlatform;
+  Res: TPackageResolutionResult;
+  Joined: string;
+  I: Integer;
+begin
+  LibDir := JoinPath(JoinPath(GFixtureDir, 'projects'), 'legacy-patterns');
+  EnsureDirExists(JoinPath(LibDir, 'src/core'));
+  EnsureDirExists(JoinPath(LibDir, 'src/net'));
+  EnsureDirExists(JoinPath(LibDir, 'src/old/deep'));
+  EnsureDirExists(JoinPath(LibDir, 'inc/a'));
+  ConsumerDir := NewProjectDir('consumer-patterns',
+    'package:' + LineEnding +
+    '  name: consumer-patterns' + LineEnding +
+    '  dependencies:' + LineEnding +
+    '    legacy:' + LineEnding +
+    '      path: ' + NormalizeForwardSlashes(LibDir) + LineEnding +
+    '      unitPaths: [src/**]' + LineEnding +
+    '      includePaths: [inc/*, none/*, inc]' + LineEnding +
+    '      excludePaths: [src/old, unused]' + LineEnding);
+  Parsed := LoadManifestFile(JoinPath(ConsumerDir, 'nik.yaml'));
+  Opts := Default(TPackageResolveOptions);
+  Opts.AllowLockWrite := True;
+  HostTarget := TPlatform.Create(caX86_64, ParseOs(HostOs));
+  Res := ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, '', HostTarget, False, False),
+    HostTarget, Opts);
+
+  AssertEquals(3, Length(Res.UnitPaths));
+  AssertTrue(HasPath(Res.UnitPaths, JoinPath(LibDir, 'src')));
+  AssertTrue(HasPath(Res.UnitPaths, JoinPath(LibDir, 'src/net')));
+  AssertFalse('excluded with its subtree', HasPath(Res.UnitPaths, JoinPath(LibDir, 'src/old/deep')));
+  AssertTrue(HasPath(Res.IncludePaths, JoinPath(LibDir, 'src/core')));
+  AssertTrue(HasPath(Res.IncludePaths, JoinPath(LibDir, 'inc/a')));
+  AssertTrue(HasPath(Res.IncludePaths, JoinPath(LibDir, 'inc')));
+  Joined := '';
+  for I := 0 to High(Res.Warnings) do
+    Joined := Joined + Res.Warnings[I] + LineEnding;
+  AssertTrue(Joined, Pos('Pattern `none/*` in `dependencies.legacy.includePaths` matches no directory', Joined) > 0);
+  AssertTrue(Joined, Pos('Entry `unused` in `dependencies.legacy.excludePaths` leaves out no directory', Joined) > 0);
+  AssertFalse(Joined, Pos('`src/old`', Joined) > 0);
 end;
 
 procedure TPkgResolveTests.TestConsumerIncludePathsFromUnitPaths;

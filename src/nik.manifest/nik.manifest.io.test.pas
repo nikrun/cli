@@ -285,6 +285,7 @@ begin
     '      subpath: src/core' + LineEnding +
     '      unitPaths: [a, b]' + LineEnding +
     '      includePaths: [inc]' + LineEnding +
+    '      excludePaths: [a/old, "**/gen"]' + LineEnding +
     '    vendor:' + LineEnding +
     '      path: ./vendor/v.zip' + LineEnding +
     '      sha256: ' + StringOfChar('A', 64) + LineEnding);
@@ -299,6 +300,8 @@ begin
   AssertEquals(2, Length(Dep.UnitPaths));
   AssertEquals('b', Dep.UnitPaths[1]);
   AssertEquals(1, Length(Dep.IncludePaths));
+  AssertEquals(2, Length(Dep.ExcludePaths));
+  AssertEquals('**/gen', Dep.ExcludePaths[1]);
   Dep := M.Base.Dependencies[1];
   AssertTrue(Dep.Kind = dskLocalArchive);
   AssertEquals(StringOfChar('a', 64), Dep.Sha256);
@@ -315,6 +318,12 @@ begin
     '      path: ./x' + LineEnding +
     '      rev: 123' + LineEnding,
     'nik.yaml:9: Invalid commit hash `123`');
+  ExpectManifestError(HEAD +
+    '  dependencies:' + LineEnding +
+    '    lib:' + LineEnding +
+    '      path: ./x' + LineEnding +
+    '      excludePaths: ["!old"]' + LineEnding,
+    'nik.yaml:9: Search path `!old` starts with `!`');
   ExpectManifestError(HEAD +
     '  dependencies:' + LineEnding +
     '    lib:' + LineEnding +

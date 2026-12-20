@@ -19,7 +19,7 @@ function FetchAllManifestPackages(const AParsedRoot: TParsedManifest;
 implementation
 
 uses
-  nik.paths, nik.fs, nik.archive, nik.log, nik.sdk,
+  nik.paths, nik.paths.patterns, nik.fs, nik.archive, nik.log, nik.sdk,
   nik.manifest.io, nik.manifest.resolve,
   nik.semver, nik.pkg.lock, nik.git.repository, nik.fetch.cache, nik.fetch.git, nik.pkg.source;
 
@@ -1255,7 +1255,8 @@ procedure TGraphResolver.AddSearchPaths(const Node: TPackageNode; const Consumer
 var
   I: Integer;
   IncludeFromUnits: Boolean;
-  DirPath: string;
+  Dirs: TStringArray;
+  Excluded: array of Integer;
 
   { A path of the package, which a fetched package must not leave }
   function PackagePath(const Path: string): string;
@@ -1272,22 +1273,53 @@ var
     CheckPackageSearchDirectory(Node.Dir, FieldLabel, Path, FResult.Warnings);
   end;
 
+  { The directories of a search-path list of the dependency mapping, its patterns expanded below the package
+    and filtered with its excludePaths; Excluded counts what each exclusion left out. }
+  function MappedDirs(const Entries: TStringArray; const FieldLabel: string;
+    var Excluded: array of Integer): TStringArray;
+  var
+    Exp: TSearchPathExpansion;
+    K: Integer;
+  begin
+    Result := nil;
+    Exp := ExpandSearchPaths(Node.Dir, Entries, ConsumerDep.ExcludePaths);
+    for K := 0 to High(Entries) do
+      if IsSearchPathPattern(Entries[K]) and (Exp.Matches[K] = 0) then
+        AppendUniqueString(FResult.Warnings,
+          Format('Pattern `%s` in `%s` matches no directory.', [Trim(Entries[K]), FieldLabel]), False);
+    for K := 0 to High(Exp.Excluded) do
+      Inc(Excluded[K], Exp.Excluded[K]);
+    SetLength(Result, Length(Exp.Paths));
+    for K := 0 to High(Exp.Paths) do
+      if Exp.FromPattern[K] then
+        Result[K] := PackagePath(Exp.Paths[K])
+      else
+        Result[K] := CheckedPackagePath(Exp.Paths[K], FieldLabel);
+  end;
+
 begin
   IncludeFromUnits := (not ConsumerDep.HasIncludePathsFromUnitPaths) or ConsumerDep.IncludePathsFromUnitPaths;
 
   if (Length(ConsumerDep.UnitPaths) > 0) or (Length(ConsumerDep.IncludePaths) > 0) then
   begin
     // The source paths the consumer names win over the manifest of the package; its link paths stay
-    for I := 0 to High(ConsumerDep.UnitPaths) do
+    Excluded := nil;
+    SetLength(Excluded, Length(ConsumerDep.ExcludePaths));
+    Dirs := MappedDirs(ConsumerDep.UnitPaths, 'dependencies.' + ConsumerDep.Name + '.unitPaths', Excluded);
+    for I := 0 to High(Dirs) do
     begin
-      DirPath := CheckedPackagePath(ConsumerDep.UnitPaths[I], 'dependencies.' + ConsumerDep.Name + '.unitPaths');
-      AppendUniqueDir(FResult.UnitPaths, DirPath);
+      AppendUniqueDir(FResult.UnitPaths, Dirs[I]);
       if IncludeFromUnits then
-        AppendUniqueDir(FResult.IncludePaths, DirPath);
+        AppendUniqueDir(FResult.IncludePaths, Dirs[I]);
     end;
-    for I := 0 to High(ConsumerDep.IncludePaths) do
-      AppendUniqueDir(FResult.IncludePaths,
-        CheckedPackagePath(ConsumerDep.IncludePaths[I], 'dependencies.' + ConsumerDep.Name + '.includePaths'));
+    Dirs := MappedDirs(ConsumerDep.IncludePaths, 'dependencies.' + ConsumerDep.Name + '.includePaths', Excluded);
+    for I := 0 to High(Dirs) do
+      AppendUniqueDir(FResult.IncludePaths, Dirs[I]);
+    for I := 0 to High(Excluded) do
+      if Excluded[I] = 0 then
+        AppendUniqueString(FResult.Warnings,
+          Format('Entry `%s` in `dependencies.%s.excludePaths` leaves out no directory found by a pattern.',
+            [Trim(ConsumerDep.ExcludePaths[I]), ConsumerDep.Name]), False);
   end
   else if HasManifest and
           ((Length(Config.UnitPaths) > 0) or (Length(Config.IncludePaths) > 0) or

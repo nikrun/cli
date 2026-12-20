@@ -156,6 +156,7 @@ type
     procedure DoDidSave(ADoc: TLspDocument; const AHasSavedText: Boolean; const ASavedText: string); override;
     procedure DoDidClose(const AUri, AFilePath: string); override;
     procedure DoDidChangeWatchedFiles(const AChanges: TLspFileEventArray); override;
+    function SourceDirChanged(const Change: TLspFileEvent; const LocalPath: string): Boolean;
 
     function GetIdleTickTimeoutMs: Integer; override;
     procedure DoIdleTick; override;
@@ -1718,18 +1719,56 @@ begin
   SendInactiveRegionsNotification(Uri, EmptyRanges);
 end;
 
+{ A created directory, or a removed path without an extension, which no handler takes: most likely a
+  directory, whose files the client does not report one by one. }
+function IsDirectoryEvent(const Change: TLspFileEvent; const LocalPath: string): Boolean;
+begin
+  case Change.ChangeType of
+    lfctCreated:
+      Result := DirectoryExists(LocalPath);
+    lfctDeleted:
+      Result := ExtractFileExt(LocalPath) = '';
+  else
+    Result := False;
+  end;
+end;
+
+{ A source file created in a directory that is not yet a unit directory of the workspace, or deleted
+  together with its directory. }
+function TNikPascalLspServer.SourceDirChanged(const Change: TLspFileEvent; const LocalPath: string): Boolean;
+var
+  Dir: string;
+  I: Integer;
+begin
+  Dir := ExcludeTrailingPathDelimiter(ExtractFileDir(LocalPath));
+  case Change.ChangeType of
+    lfctCreated:
+      begin
+        for I := 0 to High(FWorkspace.UnitDirs) do
+          if SamePathText(ExcludeTrailingPathDelimiter(FWorkspace.UnitDirs[I]), Dir) then
+            Exit(False);
+        Result := True;
+      end;
+    lfctDeleted:
+      Result := not DirectoryExists(Dir);
+  else
+    Result := False;
+  end;
+end;
+
 procedure TNikPascalLspServer.DoDidChangeWatchedFiles(const AChanges: TLspFileEventArray);
 var
   I: Integer;
   LocalPath: string;
   Effect: TFileChangeEffect;
-  WorkspaceTouched, SourceTouched, IncTouched: Boolean;
+  WorkspaceTouched, SourceTouched, IncTouched, DirsTouched: Boolean;
   WorkspacePaths: TStringArray;
 begin
   WorkspacePaths := nil;
   WorkspaceTouched := False;
   SourceTouched := False;
   IncTouched := False;
+  DirsTouched := False;
 
   for I := 0 to High(AChanges) do
   begin
@@ -1749,8 +1788,19 @@ begin
       SourceTouched := True;
       if SameText(ExtractFileExt(LocalPath), '.inc') then
         IncTouched := True;
-    end;
+      // A checkout outside the editor reports the files of a new or removed directory, not the directory
+      if FWorkspace.HasPathPatterns and SourceDirChanged(AChanges[I], LocalPath) then
+        DirsTouched := True;
+    end
+    else if (Effect = fceNone) and IsDirectoryEvent(AChanges[I], LocalPath) then
+      DirsTouched := True;
   end;
+
+  // Search-path patterns such as src/** name other directories once one is created or removed
+  if DirsTouched and FWorkspace.HasPathPatterns then
+    WorkspaceTouched := True;
+  if DirsTouched then
+    SendInlayHintRefresh;
 
   if WorkspaceTouched then
   begin

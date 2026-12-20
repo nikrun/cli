@@ -38,6 +38,8 @@ type
     Sha256: string;
     UnitPaths: TStringArray;
     IncludePaths: TStringArray;
+    { Directories the patterns of UnitPaths and IncludePaths leave out, with everything below them. }
+    ExcludePaths: TStringArray;
     HasIncludePathsFromUnitPaths: Boolean;
     IncludePathsFromUnitPaths: Boolean;
     DefinedLine: Integer;
@@ -102,6 +104,8 @@ type
     ObjectPaths: TStringArray;
     HasResourcePaths: Boolean;
     ResourcePaths: TStringArray;
+    HasExcludePaths: Boolean;
+    ExcludePaths: TStringArray;
 
     // Conditional compilation
     HasDefines: Boolean;
@@ -303,6 +307,15 @@ type
     LibraryPaths: TStringArray;
     ObjectPaths: TStringArray;
     ResourcePaths: TStringArray;
+    { The merged excludePaths; the search-path lists above are already expanded and filtered with them. }
+    ExcludePaths: TStringArray;
+    { The UnitPaths entries a pattern produced, for the check on units that exist twice. }
+    PatternUnitPaths: TStringArray;
+    { Patterns that match no directory and exclusions that remove nothing, found while expanding. }
+    PathPatternWarnings: TStringArray;
+    { True when a search-path list has a pattern or excludePaths is set: the lists depend on the directories
+      on disk. }
+    HasPathPatterns: Boolean;
     LinkLibraries: TStringArray;
 
     { What the compiler gets of the settings; BuildCompileSpecFromManifest hands it on unchanged. }
