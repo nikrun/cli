@@ -36,9 +36,7 @@ type
     procedure TestDuplicateUnitFromPattern;
     procedure TestDuplicateUnitAmongLiteralsIsAllowed;
     procedure TestManifestReferenceExample;
-    {$IFDEF WINDOWS}
-    procedure TestWindowsMatchesWithoutCase;
-    {$ENDIF}
+    procedure TestPatternCaseSensitivity;
   end;
 
 implementation
@@ -303,16 +301,21 @@ begin
   AssertEquals('both fixtures directories', 2, Exp.Excluded[1]);
 end;
 
-{$IFDEF WINDOWS}
-procedure TSearchPathPatternTests.TestWindowsMatchesWithoutCase;
+procedure TSearchPathPatternTests.TestPatternCaseSensitivity;
 var
   Exp: TSearchPathExpansion;
 begin
+  {$IFDEF WINDOWS}
   AssertEquals('vendor/two', JoinList(MatchSearchPathPattern(FRoot, 'vendor/T*')));
   Exp := ExpandSearchPaths(FRoot, List(['src/*']), List(['SRC/ZED']));
   AssertEquals('src/a|src/legacy', JoinList(Exp.Paths));
+  {$ELSE}
+  AssertEquals('', JoinList(MatchSearchPathPattern(FRoot, 'vendor/T*')));
+  Exp := ExpandSearchPaths(FRoot, List(['src/*']), List(['SRC/ZED']));
+  AssertEquals('src/a|src/legacy|src/Zed', JoinList(Exp.Paths));
+  AssertEquals(0, Exp.Excluded[0]);
+  {$ENDIF}
 end;
-{$ENDIF}
 
 initialization
   RegisterTest(TSearchPathPatternTests);
