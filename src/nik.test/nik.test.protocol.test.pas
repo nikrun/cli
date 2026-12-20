@@ -9,6 +9,7 @@ type
   TTestProtocolTests = class(TTestCase)
   private
     FEvents: array of TTestEvent;
+    FSlowEvents: Integer;
     FTempDir: string;
     procedure CaptureEvent(const Event: TTestEvent);
     function SampleUnits: TTestUnitInfoArray;
@@ -84,12 +85,14 @@ end;
 
 procedure TTestProtocolTests.CaptureEventSlowly(const Event: TTestEvent);
 begin
+  Inc(FSlowEvents);
   Sleep(2);
 end;
 
 procedure TTestProtocolTests.SetUp;
 begin
   FEvents := nil;
+  FSlowEvents := 0;
   FTempDir := UniqueTempDir('nik-protocol-test');
   EnsureDirExists(FTempDir);
 end;
@@ -412,8 +415,10 @@ var
   TimedOut: Boolean;
   StartTick, Elapsed: QWord;
 begin
-  // The runner writes faster than nik test takes its output (here: 2 ms per line, 8192 lines), so there is
-  // always output waiting: the timeout of 1 s still ends the run
+  // The runner writes faster than nik test takes its output (here: at least 2 ms per line, 8192 lines), so
+  // there is always output waiting: the timeout of 1 s still ends the run. Measured in lines, not in wall
+  // time: after the timeout nik test still passes on what the pipe holds (256 lines), which takes seconds
+  // at this pace, and longer under load.
   Script := WriteFloodScript(8);
   Parser := TTestProtocolParser.Create(@CaptureEventSlowly);
   try
@@ -424,7 +429,8 @@ begin
     Parser.Free;
   end;
   AssertTrue(Format('timed out (run ended after %d ms)', [Elapsed]), TimedOut);
-  AssertTrue(Format('the run ended after %d ms', [Elapsed]), Elapsed < 6000);
+  AssertTrue(Format('ended before the runner: %d of 8192 lines taken in %d ms', [FSlowEvents, Elapsed]),
+    FSlowEvents < 4096);
 end;
 
 procedure TTestProtocolTests.TestCollectorKeepsOnlyTheStartOfEndlessOutput;
