@@ -82,10 +82,16 @@ type
     destructor Destroy; override;
   end;
 
-  TSemRoutineScope = class
+  { The bytes StartByte to EndByte - 1 of a scope in the source. }
+  TSemScope = class
   public
     StartByte: Integer;
     EndByte: Integer;
+    constructor Create(BeginByte, StopByte: Integer);
+  end;
+
+  TSemRoutineScope = class(TSemScope)
+  public
     OwnerTypeLower: string;
     ReturnTypeLower: string;
     GenericParams: TSemSymbolMap;
@@ -95,10 +101,8 @@ type
     destructor Destroy; override;
   end;
 
-  TSemGenericScope = class
+  TSemGenericScope = class(TSemScope)
   public
-    StartByte: Integer;
-    EndByte: Integer;
     Params: TSemSymbolMap;
     constructor Create(BeginByte, StopByte: Integer);
     destructor Destroy; override;
@@ -219,11 +223,20 @@ end;
 
 { TSemRoutineScope }
 
-constructor TSemRoutineScope.Create(BeginByte, StopByte: Integer);
+{ TSemScope }
+
+constructor TSemScope.Create(BeginByte, StopByte: Integer);
 begin
   inherited Create;
   StartByte := BeginByte;
   EndByte := StopByte;
+end;
+
+{ TSemRoutineScope }
+
+constructor TSemRoutineScope.Create(BeginByte, StopByte: Integer);
+begin
+  inherited Create(BeginByte, StopByte);
   GenericParams := TSemSymbolMap.Create;
   Params := TSemSymbolMap.Create;
   Locals := TSemSymbolMap.Create;
@@ -241,9 +254,7 @@ end;
 
 constructor TSemGenericScope.Create(BeginByte, StopByte: Integer);
 begin
-  inherited Create;
-  StartByte := BeginByte;
-  EndByte := StopByte;
+  inherited Create(BeginByte, StopByte);
   Params := TSemSymbolMap.Create;
 end;
 
@@ -288,19 +299,20 @@ begin
 end;
 {$pop}
 
-procedure SortRoutineScopes(List: TFPList);
+{ Orders scopes by start, an outer scope before an inner one of the same start. }
+procedure SortScopes(List: TFPList);
 var
   I, J, N: Integer;
-  Key, Cur: TSemRoutineScope;
+  Key, Cur: TSemScope;
 begin
   N := List.Count;
   for I := 1 to N - 1 do
   begin
-    Key := TSemRoutineScope(List[I]);
+    Key := TSemScope(List[I]);
     J := I - 1;
     while J >= 0 do
     begin
-      Cur := TSemRoutineScope(List[J]);
+      Cur := TSemScope(List[J]);
       if (Cur.StartByte > Key.StartByte) or
          ((Cur.StartByte = Key.StartByte) and (Cur.EndByte < Key.EndByte)) then
       begin
@@ -314,29 +326,16 @@ begin
   end;
 end;
 
-procedure SortGenericScopes(List: TFPList);
+{ The byte spans of scopes in their order. }
+function ScopeIntervals(List: TFPList): TByteIntervalArray;
 var
-  I, J, N: Integer;
-  Key, Cur: TSemGenericScope;
+  I: Integer;
 begin
-  N := List.Count;
-  for I := 1 to N - 1 do
+  SetLength(Result, List.Count);
+  for I := 0 to List.Count - 1 do
   begin
-    Key := TSemGenericScope(List[I]);
-    J := I - 1;
-    while J >= 0 do
-    begin
-      Cur := TSemGenericScope(List[J]);
-      if (Cur.StartByte > Key.StartByte) or
-         ((Cur.StartByte = Key.StartByte) and (Cur.EndByte < Key.EndByte)) then
-      begin
-        List[J + 1] := Cur;
-        Dec(J);
-      end
-      else
-        Break;
-    end;
-    List[J + 1] := Key;
+    Result[I].StartByte := TSemScope(List[I]).StartByte;
+    Result[I].EndByte := TSemScope(List[I]).EndByte;
   end;
 end;
 
@@ -1567,13 +1566,8 @@ var
   Ch: Char;
   Sym: TSemSymbol;
 
-  // Monotonic zero-allocation scope cursors
-  ActiveRoutines: array of TSemRoutineScope;
-  ActiveRoutineCount, ActiveRoutineCap, NextRoutineIdx: Integer;
-  ActiveGenerics: array of TSemGenericScope;
-  ActiveGenericCount, ActiveGenericCap, NextGenericIdx: Integer;
-  ActiveBlocks: array of TByteInterval;
-  ActiveBlockCount, ActiveBlockCap, NextBlockIdx: Integer;
+  // Routines, generic declarations and code blocks around the scan position
+  Routines, Generics, Blocks: TActiveIntervals;
 
   procedure AdvanceOne; inline;
   var
@@ -1634,121 +1628,24 @@ var
   end;
 
   procedure SyncScopesTo(BytePos: Integer);
-  var
-    K, WriteIdx: Integer;
-    RSc: TSemRoutineScope;
-    GSc: TSemGenericScope;
-    Blk: TByteInterval;
   begin
-    // Routine scopes (monotonic)
-    WriteIdx := 0;
-    for K := 0 to ActiveRoutineCount - 1 do
-      if ActiveRoutines[K].EndByte > BytePos then
-      begin
-        if WriteIdx <> K then
-          ActiveRoutines[WriteIdx] := ActiveRoutines[K];
-        Inc(WriteIdx);
-      end;
-    ActiveRoutineCount := WriteIdx;
-
-    while NextRoutineIdx < FRoutineScopes.Count do
-    begin
-      RSc := TSemRoutineScope(FRoutineScopes[NextRoutineIdx]);
-      if RSc.StartByte > BytePos then
-        Break;
-      if RSc.EndByte > BytePos then
-      begin
-        if ActiveRoutineCount >= ActiveRoutineCap then
-        begin
-          if ActiveRoutineCap = 0 then
-            ActiveRoutineCap := 16
-          else
-            ActiveRoutineCap := ActiveRoutineCap * 2;
-          SetLength(ActiveRoutines, ActiveRoutineCap);
-        end;
-        ActiveRoutines[ActiveRoutineCount] := RSc;
-        Inc(ActiveRoutineCount);
-      end;
-      Inc(NextRoutineIdx);
-    end;
-
-    // Generic scopes (monotonic)
-    WriteIdx := 0;
-    for K := 0 to ActiveGenericCount - 1 do
-      if ActiveGenerics[K].EndByte > BytePos then
-      begin
-        if WriteIdx <> K then
-          ActiveGenerics[WriteIdx] := ActiveGenerics[K];
-        Inc(WriteIdx);
-      end;
-    ActiveGenericCount := WriteIdx;
-
-    while NextGenericIdx < FGenericScopes.Count do
-    begin
-      GSc := TSemGenericScope(FGenericScopes[NextGenericIdx]);
-      if GSc.StartByte > BytePos then
-        Break;
-      if GSc.EndByte > BytePos then
-      begin
-        if ActiveGenericCount >= ActiveGenericCap then
-        begin
-          if ActiveGenericCap = 0 then
-            ActiveGenericCap := 8
-          else
-            ActiveGenericCap := ActiveGenericCap * 2;
-          SetLength(ActiveGenerics, ActiveGenericCap);
-        end;
-        ActiveGenerics[ActiveGenericCount] := GSc;
-        Inc(ActiveGenericCount);
-      end;
-      Inc(NextGenericIdx);
-    end;
-
-    // Code block spans (monotonic)
-    WriteIdx := 0;
-    for K := 0 to ActiveBlockCount - 1 do
-      if ActiveBlocks[K].EndByte > BytePos then
-      begin
-        if WriteIdx <> K then
-          ActiveBlocks[WriteIdx] := ActiveBlocks[K];
-        Inc(WriteIdx);
-      end;
-    ActiveBlockCount := WriteIdx;
-
-    while NextBlockIdx <= High(FCodeBlockSpans) do
-    begin
-      Blk := FCodeBlockSpans[NextBlockIdx];
-      if Blk.StartByte > BytePos then
-        Break;
-      if Blk.EndByte > BytePos then
-      begin
-        if ActiveBlockCount >= ActiveBlockCap then
-        begin
-          if ActiveBlockCap = 0 then
-            ActiveBlockCap := 8
-          else
-            ActiveBlockCap := ActiveBlockCap * 2;
-          SetLength(ActiveBlocks, ActiveBlockCap);
-        end;
-        ActiveBlocks[ActiveBlockCount] := Blk;
-        Inc(ActiveBlockCount);
-      end;
-      Inc(NextBlockIdx);
-    end;
+    Routines.MoveTo(BytePos);
+    Generics.MoveTo(BytePos);
+    Blocks.MoveTo(BytePos);
   end;
 
   function InnermostRoutine: TSemRoutineScope; inline;
   begin
-    if ActiveRoutineCount > 0 then
-      Result := ActiveRoutines[ActiveRoutineCount - 1]
+    if Routines.Count > 0 then
+      Result := TSemRoutineScope(FRoutineScopes[Routines.Item(Routines.Count - 1)])
     else
       Result := nil;
   end;
 
   function InnermostGeneric: TSemGenericScope; inline;
   begin
-    if ActiveGenericCount > 0 then
-      Result := ActiveGenerics[ActiveGenericCount - 1]
+    if Generics.Count > 0 then
+      Result := TSemGenericScope(FGenericScopes[Generics.Item(Generics.Count - 1)])
     else
       Result := nil;
   end;
@@ -1758,24 +1655,12 @@ var
   RScope, InnerRoutine: TSemRoutineScope;
   GScope: TSemGenericScope;
 begin
-  SortRoutineScopes(FRoutineScopes);
-  SortGenericScopes(FGenericScopes);
+  SortScopes(FRoutineScopes);
+  SortScopes(FGenericScopes);
   SortIntervals(FCodeBlockSpans);
-
-  ActiveRoutines := nil;
-  ActiveRoutineCount := 0;
-  ActiveRoutineCap := 0;
-  NextRoutineIdx := 0;
-
-  ActiveGenerics := nil;
-  ActiveGenericCount := 0;
-  ActiveGenericCap := 0;
-  NextGenericIdx := 0;
-
-  ActiveBlocks := nil;
-  ActiveBlockCount := 0;
-  ActiveBlockCap := 0;
-  NextBlockIdx := 0;
+  Routines.Start(ScopeIntervals(FRoutineScopes));
+  Generics.Start(ScopeIntervals(FGenericScopes));
+  Blocks.Start(FCodeBlockSpans);
 
   Len := Length(Source);
   I := 1;
@@ -1966,7 +1851,7 @@ begin
       if (not Escaped) and IsPascalKeyword(IdentLower) then
         Continue;
 
-      InCodeBlock := ActiveBlockCount > 0;
+      InCodeBlock := Blocks.Count > 0;
       if (not Escaped) and (not InCodeBlock) and IsContextualPascalKeyword(IdentLower) then
         Continue;
 
@@ -1974,9 +1859,9 @@ begin
       Sym := Default(TSemSymbol);
 
       // 1. Enclosing routine scopes (innermost -> outermost)
-      for RIdx := ActiveRoutineCount - 1 downto 0 do
+      for RIdx := Routines.Count - 1 downto 0 do
       begin
-        RScope := ActiveRoutines[RIdx];
+        RScope := TSemRoutineScope(FRoutineScopes[Routines.Item(RIdx)]);
         if RScope.Locals.Find(IdentLower, Sym) or
            RScope.Params.Find(IdentLower, Sym) or
            RScope.GenericParams.Find(IdentLower, Sym) then

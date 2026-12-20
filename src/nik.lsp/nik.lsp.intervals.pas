@@ -13,12 +13,67 @@ type
   end;
   TByteIntervalArray = array of TByteInterval;
 
+  { The intervals that contain a byte which only moves forward. The intervals are sorted by start;
+    the active ones keep the order they started in, so the innermost comes last. }
+  TActiveIntervals = record
+  private
+    FSpans: TByteIntervalArray;
+    FActive: array of Integer;
+    FCount: Integer;
+    FNext: Integer;
+  public
+    procedure Start(const Spans: TByteIntervalArray);
+    procedure MoveTo(BytePos: Integer);
+    { Index into the intervals of the active one at Position, 0 being the outermost. }
+    function Item(Position: Integer): Integer;
+    property Count: Integer read FCount;
+  end;
+
 { Orders Arr by StartByte; intervals with the same start keep their order. }
 procedure SortIntervals(var Arr: TByteIntervalArray);
 { True when BytePos lies in one of Spans, which are sorted and do not overlap. }
 function ByteInIntervals(BytePos: Integer; const Spans: TByteIntervalArray): Boolean;
 
 implementation
+
+procedure TActiveIntervals.Start(const Spans: TByteIntervalArray);
+begin
+  FSpans := Spans;
+  FActive := nil;
+  FCount := 0;
+  FNext := 0;
+end;
+
+procedure TActiveIntervals.MoveTo(BytePos: Integer);
+var
+  K, Kept: Integer;
+begin
+  Kept := 0;
+  for K := 0 to FCount - 1 do
+    if FSpans[FActive[K]].EndByte > BytePos then
+    begin
+      FActive[Kept] := FActive[K];
+      Inc(Kept);
+    end;
+  FCount := Kept;
+
+  while (FNext <= High(FSpans)) and (FSpans[FNext].StartByte <= BytePos) do
+  begin
+    if FSpans[FNext].EndByte > BytePos then
+    begin
+      if FCount >= Length(FActive) then
+        SetLength(FActive, 2 * FCount + 8);
+      FActive[FCount] := FNext;
+      Inc(FCount);
+    end;
+    Inc(FNext);
+  end;
+end;
+
+function TActiveIntervals.Item(Position: Integer): Integer;
+begin
+  Result := FActive[Position];
+end;
 
 procedure SortIntervals(var Arr: TByteIntervalArray);
 var
