@@ -920,6 +920,11 @@ begin
   ReadOptStr(AMap, 'license', AContextPrefix, AManifestPath, False, AOverlay.HasLicense, AOverlay.License);
   ReadOptStr(AMap, 'repository', AContextPrefix, AManifestPath, False, AOverlay.HasRepository, AOverlay.Repository);
   ReadOptStrList(AMap, 'authors', AContextPrefix, AManifestPath, AOverlay.HasAuthors, AOverlay.Authors);
+  // authors is set only at the top level: no layer below inherits authors that '$reset' could clear
+  if (Length(AOverlay.Authors) > 0) and SameText(AOverlay.Authors[0], '$reset') then
+    RaiseSourceError(AManifestPath, AMap.Find('authors').GetItem(0).Line,
+      Format('`$reset` cannot be used in `%s.authors`: `authors` is set only at the top level, so there are ' +
+        'no inherited authors to clear.', [AContextPrefix]));
 
   // Entry & output validation (disallowed on 'package' outside 'test')
   Sub := AMap.Find('entry');

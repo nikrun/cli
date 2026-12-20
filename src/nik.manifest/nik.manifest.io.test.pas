@@ -28,6 +28,7 @@ type
     procedure TestMappedDependencyReadsEveryField;
     procedure TestCrlfLineEndings;
     procedure TestResetOnlyAsFirstItem;
+    procedure TestAuthorsHaveNothingToReset;
     procedure TestBuildValuesAreNormalized;
     procedure TestBuildValuesAreValidated;
     procedure TestIsoModesOnlyForPrograms;
@@ -418,6 +419,13 @@ begin
   ExpectManifestError(HEAD + '  windows:' + LineEnding + '    manifest:' + LineEnding +
     '      supportedOS: [win10, "$reset"]' + LineEnding,
     '`$reset` must be the first item of `program.windows.manifest.supportedOS`');
+end;
+
+procedure TManifestIoTests.TestAuthorsHaveNothingToReset;
+begin
+  // authors is set only at the top level, so no layer below could inherit authors to clear
+  ExpectManifestError(HEAD + '  authors: ["$reset", Ada]' + LineEnding,
+    '`$reset` cannot be used in `program.authors`');
 end;
 
 procedure TManifestIoTests.TestIsoModesOnlyForPrograms;
