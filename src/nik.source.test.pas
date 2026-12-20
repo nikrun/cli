@@ -6,7 +6,9 @@ unit nik.source.test;
 interface
 
 uses
-  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.git.repository, nik.source;
+  // Windows before SysUtils: DeleteFile is the one of SysUtils
+  {$IFDEF WINDOWS}Windows,{$ENDIF} SysUtils, Classes, fpcunit, testregistry, nik.types, nik.git.repository,
+  nik.source;
 
 type
   TSourceTests = class(TTestCase)
@@ -24,12 +26,14 @@ type
     procedure TestUntrustedTreeAsksOnceAndIsRemembered;
     procedure TestSourceRefFindsBranchTagAndCommit;
     procedure TestSourceRefRejectsBranchAndTagOfOneName;
+    procedure TestUrlSourceComesFromTheRepository;
   end;
 
 implementation
 
 uses
-  nik.paths, nik.fs, nik.testkit, nik.manifest.types, nik.manifest.io;
+  {$IFDEF WINDOWS}nik.http,{$ENDIF} nik.paths, nik.fs, nik.testkit, nik.manifest.types,
+  nik.manifest.io;
 
 procedure TSourceTests.TestClassifyUrl;
 begin
@@ -432,6 +436,122 @@ begin
   AssertTrue('a branch and a tag of one name are ambiguous: ' + Msg,
     Pos('matches both a branch and a tag', Msg) > 0);
 end;
+
+procedure TSourceTests.TestUrlSourceComesFromTheRepository;
+{$IFDEF WINDOWS}
+const
+  Base = 'https://github.com/acme/tools';
+var
+  Root, Repo, GlobalConfig, First, Second: string;
+  Client: TFakeHttpClient;
+  Opts: TSourceOptions;
+  R: TResolvedSource;
+
+  function Commit(const Hello: string; WithManifests: Boolean): string;
+  begin
+    WriteFileTextUtf8(JoinPath(Repo, 'src/hello.pas'), Hello);
+    if WithManifests then
+    begin
+      WriteFileTextUtf8(JoinPath(Repo, 'nik.yaml'), 'program: {}');
+      WriteFileTextUtf8(JoinPath(Repo, 'app/nik.yaml'), 'program: {}');
+    end;
+    RunGit(Repo, ['add', '.']);
+    RunGit(Repo, ['commit', '-q', '-m', Hello]);
+    Result := LowerCase(Trim(RunGit(Repo, ['rev-parse', 'HEAD'])));
+  end;
+
+  function Resolve(const Source: string): TResolvedSource;
+  begin
+    Result := ResolveSource(Source, Opts);
+  end;
+
+  procedure ExpectError(const Source, Fragment: string);
+  begin
+    try
+      Resolve(Source);
+      Fail('Expected ENikError for ' + Source);
+    except
+      on E: ENikError do
+        AssertTrue(Source + ': ' + E.Message, Pos(Fragment, E.Message) > 0);
+    end;
+  end;
+
+begin
+  if FindExecutableInPath('git') = '' then
+    Ignore('git is not installed');
+  Root := UniqueTempDir('nik-unit-source-url');
+  Repo := JoinPath(Root, 'repos/github.com/acme/tools');
+  EnsureDirExists(JoinPath(Repo, 'src'));
+  EnsureDirExists(JoinPath(Repo, 'app'));
+  WriteFileTextUtf8(JoinPath(Repo, 'README.md'), 'tools');
+  RunGit(Repo, ['init', '-q', '-b', 'main']);
+  First := Commit('program hello; begin end.', False);
+  RunGit(Repo, ['tag', 'v1']);
+  Second := Commit('program hello; begin WriteLn(2) end.', True);
+
+  // git reads https:// from the local repositories; the forge archives are missing, so git fetches
+  GlobalConfig := JoinPath(Root, 'gitconfig');
+  WriteFileTextUtf8(GlobalConfig, '[url "' + FileUrl(JoinPath(Root, 'repos')) + '/"]'#10 +
+    '  insteadOf = https://'#10);
+  Client := TFakeHttpClient.Create;
+  SetHttpClient(Client);
+  SetNikrunHomeOverride(JoinPath(Root, 'home'));
+  // a single file without nik.yaml pins the installed Free Pascal
+  WriteFakeSdk(JoinPath(Root, 'home'), '3.2.2');
+  Windows.SetEnvironmentVariableW('GIT_CONFIG_GLOBAL', PWideChar(UnicodeString(GlobalConfig)));
+  Opts := Default(TSourceOptions);
+  Opts.Quiet := True;
+  try
+    R := Resolve(Base + '/blob/main/src/hello.pas');
+    AssertTrue(R.Kind = skUrl);
+    AssertEquals('a branch is its newest commit', Second, R.Commit);
+    AssertEquals(Base, R.RepoUrl);
+    AssertEquals('the program is named after the file', 'hello', R.DefaultOutputName);
+    AssertEquals('the repository nik.yaml carries the build', 'src/hello.pas', R.EntryOverride);
+    AssertTrue('in a work copy, not in the package cache: ' + R.ManifestPath,
+      FileExists(R.ManifestPath) and (Pos(JoinPath(GetNikrunCacheDir, 'run'), R.ManifestPath) = 1));
+    AssertEquals('program hello; begin WriteLn(2) end.',
+      ReadFileTextUtf8(JoinPath(ExtractFileDir(R.ManifestPath), 'src/hello.pas')));
+
+    R := Resolve(Base + '/blob/v1/src/hello.pas');
+    AssertEquals('a tag is its commit', First, R.Commit);
+    AssertEquals('without nik.yaml no entry of the repository', '', R.EntryOverride);
+    // the made-up nik.yaml lies beside the work copy 'src' of the commit
+    AssertEquals('program hello; begin end.',
+      ReadFileTextUtf8(JoinPath(ExtractFileDir(R.ManifestPath), 'src/src/hello.pas')));
+
+    R := Resolve(Base);
+    AssertEquals('no ref is the default branch', Second, R.Commit);
+    AssertEquals('the program is named after the repository', 'tools', R.DefaultOutputName);
+    AssertEquals('nik.yaml', ExtractFileName(R.ManifestPath));
+
+    R := Resolve(Base + '/tree/main/app');
+    AssertEquals('app', ExtractFileName(ExtractFileDir(R.ManifestPath)));
+
+    ExpectError(Base + '@v1', 'No `nik.yaml` found in `' + Base + '`');
+    ExpectError(Base + '/blob/main/src/missing.pas', '`src/missing.pas` does not exist');
+    ExpectError(Base + '/blob/main/README.md', 'is not a Pascal source file');
+    ExpectError(Base + '/blob/nope/src/hello.pas', 'Cannot find a branch, tag or commit');
+    ExpectError(Base + '@nope', 'Reference `nope` not found');
+
+    Opts.Offline := True;
+    R := Resolve(Base + '/blob/' + Copy(First, 1, 10) + '/src/hello.pas');
+    AssertEquals('offline from the cache by commit id', First, R.Commit);
+    ExpectError(Base + '/blob/main/src/hello.pas', 'Cannot resolve');
+    ExpectError(Base + '@' + StringOfChar('a', 40), 'is not in the local package cache');
+  finally
+    Windows.SetEnvironmentVariableW('GIT_CONFIG_GLOBAL', nil);
+    SetNikrunHomeOverride('');
+    SetHttpClient(nil);
+    Client.Free;
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+{$ELSE}
+begin
+  Ignore('changes the process environment, Windows only');
+end;
+{$ENDIF}
 
 initialization
   RegisterTest(TSourceTests);
