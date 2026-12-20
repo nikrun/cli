@@ -651,14 +651,12 @@ begin
         AWarningMsg := CrossProblem;
       if UseCrossCompile then
       begin
-        EffectiveCfg := GenerateCrossFpcCfg(AContext.HostSdk, Cross.TargetUnits, AContext.Target,
-          CrossFpcCfgPath(AContext.CacheSlot.GenDir, AContext.Target), Cross.Toolchain);
+        EffectiveCfg := GenerateCrossSetupFpcCfg(AContext.HostSdk, Cross, AContext.Target,
+          AContext.CacheSlot.GenDir);
         AContext.CompileSpec := BuildCompileSpecFromManifest(Manifest, AContext.HostSdk,
           EffectiveCfg, PkgRes, cakCheckOnly, False, ExtraUnitPaths,
           AContext.Target, True);
-        if Cross.Toolchain.HasCrossTools then
-          AContext.CompileSpec.CrossToolsId := Cross.Toolchain.CrossTools.Manifest.Id;
-        AContext.CompileSpec.SysrootPath := Cross.EffectiveSysrootPath;
+        ApplyCrossSetup(AContext.CompileSpec, Cross);
       end
       else
         AContext.CompileSpec := BuildCompileSpecFromManifest(Manifest, AContext.HostSdk,

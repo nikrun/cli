@@ -44,6 +44,17 @@ type
     procedure TestOutputPathExtensions;
   end;
 
+  TCrossSetupTests = class(TTestCase)
+  private
+    FRoot: string;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestFpcCfgOfACrossSetupLiesInTheGenDir;
+    procedure TestCrossSetupGoesIntoTheSpec;
+  end;
+
   // Two installed builds of 3.3.1 for the host: 'sdk-new' (commit b…, newer) and 'sdk-old' (commit a…).
   TSdkPinResolveTests = class(TTestCase)
   private
@@ -79,6 +90,75 @@ uses
   nik.host, nik.paths, nik.manifest.io, nik.compiler.types, nik.pkg.types,
   nik.sdk.component.targetunits, nik.sdk.component.crosstools, nik.sdk.component.sysroot,
   nik.sdk.component.compiler.config, nik.testkit;
+
+procedure TCrossSetupTests.SetUp;
+begin
+  FRoot := UniqueTempDir('nik-unit-cross-setup');
+end;
+
+procedure TCrossSetupTests.TearDown;
+begin
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+procedure TCrossSetupTests.TestFpcCfgOfACrossSetupLiesInTheGenDir;
+var
+  HostSdk: TInstalledCompiler;
+  Cross: TCrossSetup;
+  Target: TPlatform;
+  GenDir, CfgPath, CfgText: string;
+begin
+  HostSdk := Default(TInstalledCompiler);
+  HostSdk.InstallPath := JoinPath(FRoot, 'host-sdk');
+  HostSdk.Manifest.Id := 'nikrun-fpc-sdk-3.3.1-ac8b687c-aarch64-win64';
+  HostSdk.Manifest.FpcVersion := '3.3.1';
+  HostSdk.Manifest.HostOs := 'win64';
+  HostSdk.Manifest.HostCpuArch := 'aarch64';
+  HostSdk.Manifest.HostTriplet := 'aarch64-win64';
+  HostSdk.Manifest.Paths.BinDir := 'bin/aarch64-win64';
+  EnsureDirExists(JoinPath(HostSdk.InstallPath, 'bin/aarch64-win64'));
+
+  Cross := Default(TCrossSetup);
+  Cross.HasTargetUnits := True;
+  Cross.TargetUnits.InstallPath := JoinPath(FRoot, 'target-units');
+  Cross.TargetUnits.Manifest.Id := 'nikrun-fpc-target-3.3.1-ac8b687c-x86_64-win64';
+  Cross.TargetUnits.Manifest.FpcVersion := '3.3.1';
+  Cross.TargetUnits.Manifest.TargetOs := 'win64';
+  Cross.TargetUnits.Manifest.TargetCpuArch := 'x86_64';
+  Cross.TargetUnits.Manifest.TargetTriplet := 'x86_64-win64';
+  Cross.TargetUnits.Manifest.Paths.UnitsDir := 'units/x86_64-win64';
+  EnsureDirExists(JoinPath(Cross.TargetUnits.InstallPath, 'units/x86_64-win64'));
+
+  Target := TPlatform.Create(caX86_64, osWin64);
+  GenDir := JoinPath(FRoot, 'gen');
+  CfgPath := GenerateCrossSetupFpcCfg(HostSdk, Cross, Target, GenDir);
+  AssertEquals('path', CrossFpcCfgPath(GenDir, Target), CfgPath);
+  CfgText := ReadFileTextUtf8(CfgPath);
+  AssertTrue('for the target: ' + CfgText, Pos('-Twin64', CfgText) > 0);
+  AssertTrue('units of the setup: ' + CfgText,
+    Pos(NormalizeForwardSlashes(JoinPath(Cross.TargetUnits.InstallPath, 'units/x86_64-win64')), CfgText) > 0);
+end;
+
+procedure TCrossSetupTests.TestCrossSetupGoesIntoTheSpec;
+var
+  Cross: TCrossSetup;
+  Spec: TCompileSpec;
+begin
+  Cross := Default(TCrossSetup);
+  Cross.EffectiveSysrootPath := JoinPath(FRoot, 'sysroot');
+  Spec := Default(TCompileSpec);
+  Spec.CrossToolsId := 'kept';
+  ApplyCrossSetup(Spec, Cross);
+  AssertEquals('no Cross-Tools: id kept', 'kept', Spec.CrossToolsId);
+  AssertEquals('sysroot', JoinPath(FRoot, 'sysroot'), Spec.SysrootPath);
+
+  Cross.Toolchain.HasCrossTools := True;
+  Cross.Toolchain.CrossTools.Manifest.Id := 'nikrun-cross-tools-linux';
+  Cross.EffectiveSysrootPath := '';
+  ApplyCrossSetup(Spec, Cross);
+  AssertEquals('Cross-Tools', 'nikrun-cross-tools-linux', Spec.CrossToolsId);
+  AssertEquals('no sysroot', '', Spec.SysrootPath);
+end;
 
 procedure TSdkFpcCfgTests.SetUp;
 begin
@@ -755,6 +835,7 @@ initialization
   RegisterTest(TUnitCacheLockTests);
   RegisterTest(TProjectTargetManifestTests);
   RegisterTest(TOutputPathTests);
+  RegisterTest(TCrossSetupTests);
   RegisterTest(TSdkPinResolveTests);
   RegisterTest(TSdkFpcCfgTests);
 end.

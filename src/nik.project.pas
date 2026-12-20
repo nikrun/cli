@@ -153,6 +153,11 @@ function TryFindInstalledCrossSetup(const HostSdk: TInstalledCompiler; Target: T
   out Setup: TCrossSetup; out Problem: string): Boolean;
 { The fpc.cfg a cross build of Target generates into the generated-files directory GenDir. }
 function CrossFpcCfgPath(const GenDir: string; Target: TPlatform): string;
+{ Generates the fpc.cfg of a cross build of Target with Cross into GenDir and returns its path. }
+function GenerateCrossSetupFpcCfg(const HostSdk: TInstalledCompiler; const Cross: TCrossSetup;
+  Target: TPlatform; const GenDir: string): string;
+{ Hands the Cross-Tools and the sysroot of Cross to the compiler invocation Spec. }
+procedure ApplyCrossSetup(var Spec: TCompileSpec; const Cross: TCrossSetup);
 
 { The result of compiling Prepared: Prepared without its CacheLock, which stays with the caller's copy. }
 function ProjectCompileResultOf(const Prepared: TPreparedProjectTarget;
@@ -752,6 +757,20 @@ begin
   Result := JoinPath(GenDir, 'fpc-cross-' + Target.Triplet + '.cfg');
 end;
 
+function GenerateCrossSetupFpcCfg(const HostSdk: TInstalledCompiler; const Cross: TCrossSetup;
+  Target: TPlatform; const GenDir: string): string;
+begin
+  Result := GenerateCrossFpcCfg(HostSdk, Cross.TargetUnits, Target, CrossFpcCfgPath(GenDir, Target),
+    Cross.Toolchain);
+end;
+
+procedure ApplyCrossSetup(var Spec: TCompileSpec; const Cross: TCrossSetup);
+begin
+  if Cross.Toolchain.HasCrossTools then
+    Spec.CrossToolsId := Cross.Toolchain.CrossTools.Manifest.Id;
+  Spec.SysrootPath := Cross.EffectiveSysrootPath;
+end;
+
 { The sysroot directory given instead of a managed sysroot: Explicit, else ENV_SYSROOT; '' when none. }
 function GivenSysrootDir(const Explicit: string): string;
 begin
@@ -916,8 +935,7 @@ begin
   TouchCacheSlotUsed(SlotPaths);
 
   if Result.IsCrossBuild then
-    FpcCfgPath := GenerateCrossFpcCfg(Result.HostSdk, Result.Cross.TargetUnits, Result.Target,
-      CrossFpcCfgPath(SlotPaths.GenDir, Result.Target), Result.Cross.Toolchain)
+    FpcCfgPath := GenerateCrossSetupFpcCfg(Result.HostSdk, Result.Cross, Result.Target, SlotPaths.GenDir)
   else
     FpcCfgPath := ResolveSdkFpcCfgPath(Result.HostSdk);
 
@@ -927,8 +945,7 @@ begin
     DeleteDirectoryRecursive(SlotPaths.OverlayDir);
     DeleteDirectoryRecursive(SlotPaths.RunnerDir);
     if Result.IsCrossBuild then
-      FpcCfgPath := GenerateCrossFpcCfg(Result.HostSdk, Result.Cross.TargetUnits, Result.Target,
-        CrossFpcCfgPath(SlotPaths.GenDir, Result.Target), Result.Cross.Toolchain);
+      FpcCfgPath := GenerateCrossSetupFpcCfg(Result.HostSdk, Result.Cross, Result.Target, SlotPaths.GenDir);
   end;
 
   OverlayUnitPaths := nil;
@@ -996,9 +1013,7 @@ begin
         SanitizeCacheKey(StringReplace(Result.Manifest.ProjectName, '.', '_', [rfReplaceAll])) + '-test-cov',
         Result.Target.Os, ArtifactKind);
   end;
-  if Result.Cross.Toolchain.HasCrossTools then
-    Spec.CrossToolsId := Result.Cross.Toolchain.CrossTools.Manifest.Id;
-  Spec.SysrootPath := Result.Cross.EffectiveSysrootPath;
+  ApplyCrossSetup(Spec, Result.Cross);
 
   Result.Compile := PrepareCompile(Spec);
 end;
