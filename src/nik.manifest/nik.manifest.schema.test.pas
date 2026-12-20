@@ -16,6 +16,7 @@ type
     procedure TestVersionDefaultIsTheProjectDefault;
     procedure TestEveryScopeHasCompleteKeySpecs;
     procedure TestEnumSpecsCoverBuildAndWindows;
+    procedure TestEnumValuesAreTheSpecValuesWithoutReset;
     procedure TestReaderAcceptsEveryBuildKey;
     procedure TestReaderRejectsKeyOutsideTheTable;
   end;
@@ -131,6 +132,25 @@ begin
 
   AssertTrue('additive defines', IsAdditiveManifestListField('build.defines'));
   AssertTrue('additive supportedOS', IsAdditiveManifestListField('windows.manifest.supportedOS'));
+end;
+
+procedure TManifestSchemaTests.TestEnumValuesAreTheSpecValuesWithoutReset;
+const
+  Fields: array[0..2] of string = ('build.checks', 'windows.manifest.supportedOS', 'build.optimization');
+var
+  I, J: Integer;
+  Specs: TManifestEnumSpecArray;
+  Values: TStringArray;
+begin
+  for I := Low(Fields) to High(Fields) do
+  begin
+    Specs := ManifestFieldEnumSpecs(Fields[I], False);
+    Values := ManifestFieldEnumValues(Fields[I]);
+    AssertEquals(Fields[I], Length(Specs), Length(Values));
+    for J := 0 to High(Values) do
+      AssertEquals(Fields[I], Specs[J].Value, Values[J]);
+  end;
+  AssertEquals('no values for a free field', 0, Length(ManifestFieldEnumValues('build.defines')));
 end;
 
 procedure TManifestSchemaTests.TestReaderAcceptsEveryBuildKey;

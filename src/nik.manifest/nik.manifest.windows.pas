@@ -1,7 +1,7 @@
 unit nik.manifest.windows;
 
 { The 'windows' section of nik.yaml and templates: icon, version, version info, application manifest and
-  resources. }
+  resources. The allowed values of the choice fields come from ManifestFieldEnumValues. }
 
 interface
 
@@ -18,8 +18,6 @@ uses
 
 procedure ParseWindowsInfo(ASec: TYamlNode; const AContext, AManifestPath: string;
   out AInfo: TWindowsInfoOverlay);
-const
-  FLAG_CHOICES: array[0..2] of string = ('debug', 'prerelease', 'privateBuild');
 var
   Sub: TYamlNode;
 begin
@@ -42,16 +40,13 @@ begin
   if Sub <> nil then
   begin
     AInfo.HasFlags := True;
-    AInfo.Flags := ParseChoiceList(Sub, AContext + '.flags', AManifestPath, FLAG_CHOICES);
+    AInfo.Flags := ParseChoiceList(Sub, AContext + '.flags', AManifestPath,
+      ManifestFieldEnumValues('windows.info.flags'));
   end;
 end;
 
 procedure ParseWindowsManifest(ASec: TYamlNode; const AContext, AManifestPath: string;
   out AManifest: TWindowsManifestOverlay);
-const
-  EXECUTION_LEVELS: array[0..2] of string = ('asInvoker', 'highestAvailable', 'requireAdministrator');
-  DPI_AWARENESS: array[0..3] of string = ('none', 'system', 'perMonitor', 'perMonitorV2');
-  SUPPORTED_OS: array[0..3] of string = ('win7', 'win8', 'win81', 'win10');
 var
   Sub: TYamlNode;
 begin
@@ -67,13 +62,14 @@ begin
   begin
     AManifest.HasExecutionLevel := True;
     AManifest.ExecutionLevel := ParseChoice(Sub, AContext + '.executionLevel', AManifestPath,
-      EXECUTION_LEVELS);
+      ManifestFieldEnumValues('windows.manifest.executionLevel'));
   end;
   Sub := ASec.Find('dpiAwareness');
   if Sub <> nil then
   begin
     AManifest.HasDpiAwareness := True;
-    AManifest.DpiAwareness := ParseChoice(Sub, AContext + '.dpiAwareness', AManifestPath, DPI_AWARENESS);
+    AManifest.DpiAwareness := ParseChoice(Sub, AContext + '.dpiAwareness', AManifestPath,
+      ManifestFieldEnumValues('windows.manifest.dpiAwareness'));
   end;
   ReadOptBool(ASec, 'longPaths', AContext, AManifestPath, AManifest.HasLongPaths, AManifest.LongPaths);
   ReadOptBool(ASec, 'utf8', AContext, AManifestPath, AManifest.HasUtf8, AManifest.Utf8);
@@ -81,7 +77,8 @@ begin
   if Sub <> nil then
   begin
     AManifest.HasSupportedOS := True;
-    AManifest.SupportedOS := ParseChoiceList(Sub, AContext + '.supportedOS', AManifestPath, SUPPORTED_OS);
+    AManifest.SupportedOS := ParseChoiceList(Sub, AContext + '.supportedOS', AManifestPath,
+      ManifestFieldEnumValues('windows.manifest.supportedOS'));
   end;
   ReadOptStr(ASec, 'file', AContext, AManifestPath, False, AManifest.HasManifestFile, AManifest.ManifestFile);
 

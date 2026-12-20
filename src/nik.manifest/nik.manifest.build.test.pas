@@ -3,8 +3,8 @@ unit nik.manifest.build.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.yaml, nik.manifest.types, nik.manifest.build,
-  nik.compiler.types;
+  SysUtils, fpcunit, testregistry, nik.types, nik.yaml, nik.manifest.types, nik.manifest.schema,
+  nik.manifest.build, nik.compiler.types;
 
 type
   TManifestBuildTests = class(TTestCase)
@@ -12,6 +12,7 @@ type
     procedure TestMissingOrEmptySectionSetsNothing;
     procedure TestBuildValuesAreNormalized;
     procedure TestBuildValuesAreValidated;
+    procedure TestChoicesComeFromTheSchema;
   end;
 
 implementation
@@ -41,6 +42,23 @@ begin
     on E: ENikError do
       TAssert.AssertTrue(E.Message, Pos(Fragment, E.Message) > 0);
   end;
+end;
+
+{ The values of the schema field FieldPath as an error message lists them. }
+function ExpectedChoices(const FieldPath: string): string;
+var
+  Values: TStringArray;
+  I: Integer;
+begin
+  Values := ManifestFieldEnumValues(FieldPath);
+  Result := '';
+  for I := 0 to High(Values) do
+  begin
+    if Result <> '' then
+      Result := Result + ' | ';
+    Result := Result + Values[I];
+  end;
+  Result := '(expected ' + Result + ')';
 end;
 
 procedure TManifestBuildTests.TestMissingOrEmptySectionSetsNothing;
@@ -91,22 +109,24 @@ end;
 
 procedure TManifestBuildTests.TestBuildValuesAreValidated;
 begin
-  ExpectBuildError('  mode: turbo' + LineEnding, 'nik.yaml:2: Invalid build.mode `turbo`');
+  ExpectBuildError('  mode: turbo' + LineEnding, 'nik.yaml:2: Invalid `program.build.mode` `turbo`');
   ExpectBuildError('  modeSwitches: ["advanced records"]' + LineEnding,
     'Invalid modeSwitch `advanced records`');
   ExpectBuildError('  subsystem: service' + LineEnding,
-    'Invalid `program.build.subsystem` `service` (expected `console` or `gui`)');
+    'Invalid `program.build.subsystem` `service` (expected console | gui)');
   ExpectBuildError('  pic: sometimes' + LineEnding,
-    'Invalid `program.build.pic` `sometimes` (expected `auto`, `true`, or `false`)');
+    'Invalid `program.build.pic` `sometimes` (expected auto | true | false)');
   // Quoted, on is a string like "true": neither is a boolean
   ExpectBuildError('  pic: "on"' + LineEnding, 'Invalid `program.build.pic` `on`');
   ExpectBuildError('  pic: "true"' + LineEnding, 'Invalid `program.build.pic` `true`');
   ExpectBuildError('  stackSize: -1' + LineEnding, 'program.build.stackSize');
   ExpectBuildError('  debugInfo: dwarf9' + LineEnding, 'Invalid `program.build.debugInfo` `dwarf9`');
-  ExpectBuildError('  optimization: 5' + LineEnding,
-    '`program.build.optimization` integer level must be between 0 and 4');
+  // Only the names of the schema: no shorthand such as dwarf for dwarf2
+  ExpectBuildError('  debugInfo: dwarf' + LineEnding, 'Invalid `program.build.debugInfo` `dwarf`');
+  ExpectBuildError('  optimization: 5' + LineEnding, 'Invalid `program.build.optimization` `5`');
   ExpectBuildError('  optimization: fast' + LineEnding, 'Invalid `program.build.optimization` `fast`');
-  ExpectBuildError('  checks: [range, bounds]' + LineEnding, 'Invalid check `bounds`');
+  ExpectBuildError('  checks: [range, bounds]' + LineEnding,
+    'Invalid item `bounds` in `program.build.checks`');
   ExpectBuildError('  warnings:' + LineEnding + '    suppress: [5024, abc]' + LineEnding,
     'Invalid FPC message number `abc`');
   ExpectBuildError('  warnings:' + LineEnding + '    suppress: [0]' + LineEnding,
@@ -121,6 +141,34 @@ begin
   ExpectBuildError('  optimisation: 2' + LineEnding, 'optimisation');
   ExpectBuildError('  checks: [io, "$reset"]' + LineEnding,
     '`$reset` must be the first item of `program.build.checks`');
+end;
+
+procedure TManifestBuildTests.TestChoicesComeFromTheSchema;
+const
+  Fields: array[0..4] of string = ('mode', 'subsystem', 'pic', 'debugInfo', 'optimization');
+var
+  I, J: Integer;
+  Values: TStringArray;
+  B: TBuildOverlay;
+begin
+  for I := Low(Fields) to High(Fields) do
+  begin
+    Values := ManifestFieldEnumValues('build.' + Fields[I]);
+    AssertTrue(Fields[I] + ' has values in the schema', Length(Values) > 0);
+    for J := 0 to High(Values) do
+      BuildOf('  ' + Fields[I] + ': ' + Values[J] + LineEnding);
+    ExpectBuildError('  ' + Fields[I] + ': bogus' + LineEnding,
+      'Invalid `program.build.' + Fields[I] + '` `bogus` ' + ExpectedChoices('build.' + Fields[I]));
+  end;
+
+  Values := ManifestFieldEnumValues('build.checks');
+  for J := 0 to High(Values) do
+  begin
+    B := BuildOf('  checks: [' + UpperCase(Values[J]) + ']' + LineEnding);
+    AssertEquals('checks in the spelling of the schema', Values[J], B.Checks[0]);
+  end;
+  ExpectBuildError('  checks: [range, bogus]' + LineEnding,
+    'nik.yaml:2: Invalid item `bogus` in `program.build.checks` ' + ExpectedChoices('build.checks'));
 end;
 
 initialization

@@ -73,6 +73,9 @@ function ManifestScopeKeySpecs(Scope: TManifestScope): TManifestKeySpecArray;
 function ManifestBuiltInProfileSpecs: TManifestKeySpecArray;
 function IsAdditiveManifestListField(const FieldPath: string): Boolean;
 function ManifestFieldEnumSpecs(const FieldPath: string; AllowReset: Boolean): TManifestEnumSpecArray;
+{ The values of ManifestFieldEnumSpecs(FieldPath, False): what the reader accepts for the field; empty for a
+  field without a fixed set of values. }
+function ManifestFieldEnumValues(const FieldPath: string): TStringArray;
 
 implementation
 
@@ -879,6 +882,18 @@ begin
 
   if AllowReset and IsAdditiveManifestListField(FieldPath) then
     AppendEnumSpec(Result, '$reset', 'Overlay list reset', 'Clears inherited list items from earlier layers before appending subsequent items.');
+end;
+
+function ManifestFieldEnumValues(const FieldPath: string): TStringArray;
+var
+  Specs: TManifestEnumSpecArray;
+  I: Integer;
+begin
+  Specs := ManifestFieldEnumSpecs(FieldPath, False);
+  Result := nil;
+  SetLength(Result, Length(Specs));
+  for I := 0 to High(Specs) do
+    Result[I] := Specs[I].Value;
 end;
 
 end.

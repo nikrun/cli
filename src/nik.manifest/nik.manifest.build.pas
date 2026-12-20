@@ -1,6 +1,8 @@
 unit nik.manifest.build;
 
-{ The 'build' section of nik.yaml and templates, with its 'warnings', values normalized to one spelling. }
+{ The 'build' section of nik.yaml and templates, with its 'warnings', values normalized to one spelling. The
+  allowed values of the choice fields come from ManifestFieldEnumValues, so the reader, its error messages and
+  the editor completion name the same values. }
 
 interface
 
@@ -49,18 +51,6 @@ begin
   end;
 end;
 
-function NormalizeMode(const ARaw: string; ALine: Integer; const AManifestPath: string): string;
-var
-  Mode: TFpcMode;
-begin
-  if TryParseFpcMode(ARaw, Mode) then
-    Result := FpcModeInfo(Mode).Name
-  else
-    RaiseSourceError(AManifestPath, ALine,
-      Format('Invalid build.mode `%s` (expected objfpc, delphi, delphiunicode, fpc, tp, macpas, iso, or ' +
-        'extendedpascal).', [ARaw]));
-end;
-
 procedure ValidateModeSwitches(const ASwitches: TStringArray; ALine: Integer;
   const AFieldName, AManifestPath: string);
 var
@@ -86,26 +76,25 @@ begin
   end;
 end;
 
-function ParseSubsystem(ANode: TYamlNode; const AFieldName, AManifestPath: string): TCompileSubsystem;
+function ParseSubsystem(Node: TYamlNode; const FieldName, ManifestPath: string): TCompileSubsystem;
 var
-  Lower: string;
+  Value: string;
 begin
-  Lower := LowerCase(ExpectScalarString(ANode, AFieldName, AManifestPath));
-  if Lower = 'console' then
+  Value := ParseChoice(Node, FieldName, ManifestPath, ManifestFieldEnumValues('build.subsystem'));
+  if Value = 'console' then
     Result := csConsole
-  else if Lower = 'gui' then
+  else if Value = 'gui' then
     Result := csGui
   else
-    RaiseSourceError(AManifestPath, ANode.Line,
-      Format('Invalid `%s` `%s` (expected `console` or `gui`).', [AFieldName, ANode.ScalarValue]));
+    raise ENikError.CreateFmt('No subsystem for build.subsystem `%s`', [Value]);
 end;
 
-function ParsePicMode(ANode: TYamlNode; const AFieldName, AManifestPath: string): TCompilePicMode;
+{ true and false only as YAML booleans: quoted, they are strings like any other. }
+function ParsePicMode(Node: TYamlNode; const FieldName, ManifestPath: string): TCompilePicMode;
 var
   B: Boolean;
-  Lower: string;
 begin
-  if ANode.AsBoolean(B) then
+  if Node.AsBoolean(B) then
   begin
     if B then
       Exit(cpmOn)
@@ -113,52 +102,32 @@ begin
       Exit(cpmOff);
   end;
 
-  Lower := LowerCase(ExpectScalarString(ANode, AFieldName, AManifestPath));
-  if Lower = 'auto' then
+  if SameText(Trim(ExpectScalarString(Node, FieldName, ManifestPath)), 'auto') then
     Result := cpmAuto
   else
-    RaiseSourceError(AManifestPath, ANode.Line,
-      Format('Invalid `%s` `%s` (expected `auto`, `true`, or `false`).', [AFieldName, ANode.ScalarValue]));
+    RaiseInvalidChoice(Node, FieldName, ManifestPath, ManifestFieldEnumValues('build.pic'));
 end;
 
-function NormalizeDebugInfo(ANode: TYamlNode; const AFieldName, AManifestPath: string): string;
+function NormalizeDebugInfo(Node: TYamlNode; const FieldName, ManifestPath: string): string;
 var
   B: Boolean;
-  Raw: string;
-  DbgFmt: TFpcDebugInfoFormat;
 begin
-  if ANode.AsBoolean(B) then
+  if Node.AsBoolean(B) then
   begin
     if B then
       Exit(FpcDebugInfoSpec(fdiDwarf2).Name)
     else
       Exit(FpcDebugInfoSpec(fdiNone).Name);
   end;
-
-  Raw := ExpectScalarString(ANode, AFieldName, AManifestPath);
-  if TryParseFpcDebugInfoFormat(Raw, DbgFmt, True) then
-    Result := FpcDebugInfoSpec(DbgFmt).Name
-  else
-    RaiseSourceError(AManifestPath, ANode.Line,
-      Format('Invalid `%s` `%s` (expected `none`, `lineinfo`, `dwarf2`, `dwarf3`, `stabs`, or `external`).',
-        [AFieldName, ANode.ScalarValue]));
+  Result := ParseChoice(Node, FieldName, ManifestPath, ManifestFieldEnumValues('build.debugInfo'));
 end;
 
-function ParseOptimization(ANode: TYamlNode; const AFieldName, AManifestPath: string): Integer;
+function ParseOptimization(Node: TYamlNode; const FieldName, ManifestPath: string): Integer;
 var
-  N: Integer;
   B: Boolean;
-  Lower: string;
+  Value: string;
 begin
-  if ANode.AsInteger(N) then
-  begin
-    if (N >= 0) and (N <= 4) then
-      Exit(N);
-    RaiseSourceError(AManifestPath, ANode.Line,
-      Format('`%s` integer level must be between 0 and 4.', [AFieldName]));
-  end;
-
-  if ANode.AsBoolean(B) then
+  if Node.AsBoolean(B) then
   begin
     if B then
       Exit(2)
@@ -166,38 +135,13 @@ begin
       Exit(0);
   end;
 
-  Lower := LowerCase(ExpectScalarString(ANode, AFieldName, AManifestPath));
-  if (Lower = 'none') or (Lower = '0') then
+  Value := ParseChoice(Node, FieldName, ManifestPath, ManifestFieldEnumValues('build.optimization'));
+  if Value = 'none' then
     Result := 0
-  else if Lower = '1' then
-    Result := 1
-  else if (Lower = 'default') or (Lower = '2') then
+  else if Value = 'default' then
     Result := 2
-  else if Lower = '3' then
-    Result := 3
-  else if Lower = '4' then
-    Result := 4
-  else
-    RaiseSourceError(AManifestPath, ANode.Line,
-      Format('Invalid `%s` `%s` (expected `0`..`4` or `none`).', [AFieldName, ANode.ScalarValue]));
-end;
-
-procedure ValidateChecksList(const AChecks: TStringArray; ALine: Integer;
-  const AFieldName, AManifestPath: string);
-var
-  I: Integer;
-  Lower: string;
-  Chk: TFpcRuntimeCheck;
-begin
-  for I := 0 to High(AChecks) do
-  begin
-    Lower := LowerCase(AChecks[I]);
-    if (not TryParseFpcRuntimeCheck(Lower, Chk)) and
-       (Lower <> 'all') and (Lower <> 'none') and (Lower <> '$reset') then
-      RaiseSourceError(AManifestPath, ALine,
-        Format('Invalid check `%s` in `%s` (expected `range`, `overflow`, `io`, `stack`, `object`, `all`, ' +
-          'or `none`).', [AChecks[I], AFieldName]));
-  end;
+  else if not TryStrToInt(Value, Result) then
+    raise ENikError.CreateFmt('No level for build.optimization `%s`', [Value]);
 end;
 
 procedure ParseWarningsSection(ANode: TYamlNode; const AContext, AManifestPath: string;
@@ -239,8 +183,7 @@ begin
   if Sub <> nil then
   begin
     ABuild.HasMode := True;
-    ABuild.Mode := NormalizeMode(ExpectScalarString(Sub, AContext + '.mode', AManifestPath), Sub.Line,
-      AManifestPath);
+    ABuild.Mode := ParseChoice(Sub, AContext + '.mode', AManifestPath, ManifestFieldEnumValues('build.mode'));
   end;
   ReadOptBool(ASec, 'longStrings', AContext, AManifestPath, ABuild.HasLongStrings, ABuild.LongStrings);
   ReadOptBool(ASec, 'cOperators', AContext, AManifestPath, ABuild.HasCOperators, ABuild.COperators);
@@ -286,9 +229,13 @@ begin
   end;
   ReadOptBool(ASec, 'heaptrc', AContext, AManifestPath, ABuild.HasHeaptrc, ABuild.Heaptrc);
   ReadOptBool(ASec, 'assertions', AContext, AManifestPath, ABuild.HasAssertions, ABuild.Assertions);
-  ReadOptStrList(ASec, 'checks', AContext, AManifestPath, ABuild.HasChecks, ABuild.Checks);
-  if ABuild.HasChecks then
-    ValidateChecksList(ABuild.Checks, ASec.Find('checks').Line, AContext + '.checks', AManifestPath);
+  Sub := ASec.Find('checks');
+  if Sub <> nil then
+  begin
+    ABuild.HasChecks := True;
+    ABuild.Checks := ParseChoiceList(Sub, AContext + '.checks', AManifestPath,
+      ManifestFieldEnumValues('build.checks'));
+  end;
 
   Sub := ASec.Find('warnings');
   if Sub <> nil then

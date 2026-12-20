@@ -4,7 +4,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.yaml, nik.manifest.types, nik.manifest.io,
-  nik.manifest.resolve, nik.manifest.windows;
+  nik.manifest.resolve, nik.manifest.schema, nik.manifest.windows;
 
 type
   TWindowsSectionTests = class(TTestCase)
@@ -21,6 +21,7 @@ type
     procedure TestInvalidIconExtensionIsRejected;
     procedure TestInvalidResourceExtensionIsRejected;
     procedure TestInvalidChoicesAreRejected;
+    procedure TestChoicesComeFromTheSchema;
     procedure TestManifestFileExcludesOtherKeys;
     procedure TestManifestFileConflictAcrossOverlaysIsRejected;
     procedure TestPackageRejectsWindowsSection;
@@ -280,6 +281,68 @@ begin
     '      supportedOS: [win95]' + LineEnding, 'win7 | win8 | win81 | win10');
   ExpectError(HEAD + '  windows:' + LineEnding + '    info:' + LineEnding +
     '      flags: [beta]' + LineEnding, 'debug | prerelease | privateBuild');
+end;
+
+{ The 'windows' section with Key: Value under Group ('info' or 'manifest'), read as 'program.windows'. }
+function WindowsOf(const Group, Key, Value: string): TWindowsOverlay;
+var
+  Root: TYamlNode;
+begin
+  Root := ParseYamlText('windows:' + LineEnding + '  ' + Group + ':' + LineEnding +
+    '    ' + Key + ': ' + Value + LineEnding, 'c:\proj\nik.yaml');
+  try
+    ParseWindowsSection(Root.Find('windows'), 'program.windows', 'c:\proj\nik.yaml', Result);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TWindowsSectionTests.TestChoicesComeFromTheSchema;
+const
+  Groups: array[0..3] of string = ('manifest', 'manifest', 'manifest', 'info');
+  Keys: array[0..3] of string = ('executionLevel', 'dpiAwareness', 'supportedOS', 'flags');
+  IsList: array[0..3] of Boolean = (False, False, True, True);
+var
+  I, J: Integer;
+  Values: TStringArray;
+  Expected, Value, Got: string;
+  W: TWindowsOverlay;
+begin
+  for I := Low(Keys) to High(Keys) do
+  begin
+    Values := ManifestFieldEnumValues('windows.' + Groups[I] + '.' + Keys[I]);
+    AssertTrue(Keys[I] + ' has values in the schema', Length(Values) > 0);
+    Expected := '';
+    for J := 0 to High(Values) do
+    begin
+      Value := UpperCase(Values[J]);
+      if IsList[I] then
+        Value := '[' + Value + ']';
+      W := WindowsOf(Groups[I], Keys[I], Value);
+      case I of
+        0: Got := W.Manifest.ExecutionLevel;
+        1: Got := W.Manifest.DpiAwareness;
+        2: Got := W.Manifest.SupportedOS[0];
+        3: Got := W.Info.Flags[0];
+      else
+        Got := '';
+      end;
+      AssertEquals(Keys[I] + ' in the spelling of the schema', Values[J], Got);
+      if Expected <> '' then
+        Expected := Expected + ' | ';
+      Expected := Expected + Values[J];
+    end;
+    Value := 'bogus';
+    if IsList[I] then
+      Value := '[bogus]';
+    try
+      WindowsOf(Groups[I], Keys[I], Value);
+      Fail(Keys[I] + ': expected ENikError');
+    except
+      on E: ENikError do
+        AssertTrue(E.Message, Pos('(expected ' + Expected + ')', E.Message) > 0);
+    end;
+  end;
 end;
 
 procedure TWindowsSectionTests.TestManifestFileExcludesOtherKeys;

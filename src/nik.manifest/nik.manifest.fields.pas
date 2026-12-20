@@ -33,6 +33,9 @@ procedure ReadOptNonNegInt(AMap: TYamlNode; const AKey, AContext, AManifestPath:
 procedure ReadOptStrList(AMap: TYamlNode; const AKey, AContext, AManifestPath: string;
   var AHas: Boolean; var AVal: TStringArray);
 
+{ Raises the error for a value of Node that is not one of Allowed, naming the allowed values. }
+procedure RaiseInvalidChoice(Node: TYamlNode; const FieldName, ManifestPath: string;
+  const Allowed: array of string);
 { The value of ANode in the spelling of AAllowed (matched case-insensitively). }
 function ParseChoice(ANode: TYamlNode; const AFieldName, AManifestPath: string;
   const AAllowed: array of string): string;
@@ -272,14 +275,19 @@ begin
   end;
 end;
 
+procedure RaiseInvalidChoice(Node: TYamlNode; const FieldName, ManifestPath: string;
+  const Allowed: array of string);
+begin
+  RaiseSourceError(ManifestPath, Node.Line,
+    Format('Invalid `%s` `%s` (expected %s).', [FieldName, Trim(Node.ScalarValue), JoinChoices(Allowed)]));
+end;
+
 function ParseChoice(ANode: TYamlNode; const AFieldName, AManifestPath: string;
   const AAllowed: array of string): string;
 begin
   Result := CanonicalChoice(ExpectScalarString(ANode, AFieldName, AManifestPath), AAllowed);
   if Result = '' then
-    RaiseSourceError(AManifestPath, ANode.Line,
-      Format('Invalid `%s` `%s` (expected %s).',
-        [AFieldName, Trim(ANode.ScalarValue), JoinChoices(AAllowed)]));
+    RaiseInvalidChoice(ANode, AFieldName, AManifestPath, AAllowed);
 end;
 
 function ParseChoiceList(ANode: TYamlNode; const AFieldName, AManifestPath: string;

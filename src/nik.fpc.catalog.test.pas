@@ -230,11 +230,10 @@ begin
 
   AssertTrue(TryParseFpcDebugInfoFormat('dwarf2', Fmt));
   AssertEquals(Ord(fdiDwarf2), Ord(Fmt));
-  AssertFalse(TryParseFpcDebugInfoFormat('dwarf', Fmt, False));
-  AssertTrue(TryParseFpcDebugInfoFormat('dwarf', Fmt, True));
-  AssertEquals(Ord(fdiDwarf2), Ord(Fmt));
-  AssertTrue(TryParseFpcDebugInfoFormat('OFF', Fmt, True));
-  AssertEquals(Ord(fdiNone), Ord(Fmt));
+  AssertTrue(TryParseFpcDebugInfoFormat(' External ', Fmt));
+  AssertEquals(Ord(fdiExternal), Ord(Fmt));
+  AssertFalse('no shorthand', TryParseFpcDebugInfoFormat('dwarf', Fmt));
+  AssertFalse(TryParseFpcDebugInfoFormat('off', Fmt));
 end;
 
 procedure TFpcCatalogTests.TestDirectiveFormattingAndLookup;

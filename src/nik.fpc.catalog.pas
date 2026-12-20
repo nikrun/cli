@@ -274,8 +274,7 @@ function FpcRuntimeCheckInfo(Check: TFpcRuntimeCheck): TFpcRuntimeCheckInfo;
 function TryParseFpcRuntimeCheck(const Raw: string; out Check: TFpcRuntimeCheck): Boolean;
 
 function FpcDebugInfoSpec(Format: TFpcDebugInfoFormat): TFpcDebugInfoSpec;
-function TryParseFpcDebugInfoFormat(const Raw: string; out Format: TFpcDebugInfoFormat;
-  AcceptAliases: Boolean = False): Boolean;
+function TryParseFpcDebugInfoFormat(const Raw: string; out Format: TFpcDebugInfoFormat): Boolean;
 
 function FpcDirectiveInfo(Directive: TFpcDirective): TFpcDirectiveInfo;
 function FpcModeDirective(Mode: TFpcMode): string;
@@ -1807,8 +1806,7 @@ begin
   Result := FpcDebugInfoTable[Format];
 end;
 
-function TryParseFpcDebugInfoFormat(const Raw: string; out Format: TFpcDebugInfoFormat;
-  AcceptAliases: Boolean): Boolean;
+function TryParseFpcDebugInfoFormat(const Raw: string; out Format: TFpcDebugInfoFormat): Boolean;
 var
   Trimmed: string;
   Fmt: TFpcDebugInfoFormat;
@@ -1820,20 +1818,6 @@ begin
       Format := Fmt;
       Exit(True);
     end;
-
-  if AcceptAliases then
-  begin
-    if SameText(Trimmed, 'dwarf') then
-    begin
-      Format := fdiDwarf2;
-      Exit(True);
-    end;
-    if SameText(Trimmed, 'off') then
-    begin
-      Format := fdiNone;
-      Exit(True);
-    end;
-  end;
 
   Format := Low(TFpcDebugInfoFormat);
   Result := False;
