@@ -11,13 +11,14 @@ type
     procedure TestPropertyTypes;
     procedure TestPropertyReadOnly;
     procedure TestTypeShapes;
+    procedure TestObtainCodeBuffer;
   end;
 
 implementation
 
 uses
   CodeToolManager, CodeCache, CodeTree,
-  nik.lsp.codetools;
+  nik.paths, nik.fs, nik.testkit, nik.lsp.codetools;
 
 procedure TCodeToolsHelperTests.TestPropertyTypes;
 var
@@ -144,6 +145,31 @@ begin
   AssertEquals('the name and the index parameters of a property are no specifiers',
     'Plain=True Both=False Write=True Read=False Items=True ', Found);
   AssertFalse('no tool', ToolPropertyIsReadOnly(nil, nil));
+end;
+
+procedure TCodeToolsHelperTests.TestObtainCodeBuffer;
+var
+  Dir, OnDisk, Missing: string;
+  Buf: TCodeBuffer;
+begin
+  Dir := UniqueTempDir('nik-lsp-obtain-buffer');
+  try
+    OnDisk := JoinPath(Dir, 'ondisk.pas');
+    WriteFileTextUtf8(OnDisk, 'unit ondisk;' + LineEnding + 'end.' + LineEnding);
+    Missing := JoinPath(Dir, 'missing.pas');
+
+    AssertNull('no path', ObtainCodeBuffer('', True));
+    AssertNull('missing file is not loaded', ObtainCodeBuffer(Missing, True));
+    Buf := ObtainCodeBuffer(OnDisk, True);
+    AssertNotNull('file from disk', Buf);
+    AssertTrue('its source', Pos('unit ondisk;', Buf.Source) = 1);
+    AssertSame('loaded once', Buf, ObtainCodeBuffer(OnDisk, False));
+    Buf := ObtainCodeBuffer(Missing, False);
+    AssertNotNull('new buffer without disk', Buf);
+    AssertEquals('empty', '', Buf.Source);
+  finally
+    DeleteDirectoryRecursive(Dir);
+  end;
 end;
 
 initialization

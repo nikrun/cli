@@ -15,13 +15,14 @@ type
     procedure TestPositionsOutsideTheBuffer;
     procedure TestIdentifierRangeAtCodeXY;
     procedure TestCleanPosSpanOfATool;
+    procedure TestLspPositionBecomesCodeXY;
   end;
 
 implementation
 
 uses
   CodeCache, CodeToolManager, CodeTree,
-  nik.protocol.rpc.lsp.types, nik.lsp.positions;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.documents, nik.lsp.positions;
 
 const
   // 'ä' takes two bytes and one UTF-16 code unit, '😀' four bytes and two code units
@@ -142,6 +143,30 @@ begin
   AssertEquals('end column behind the semicolon', 22, Range.EndPos.Character);
   AssertFalse('no tool', CleanPosSpanToLspRange(nil, Buf, Node.StartPos, Node.EndPos, Range));
   AssertFalse('no position', CleanPosSpanToLspRange(Tool, Buf, 0, 1, Range));
+end;
+
+procedure TLspPositionConversionTests.TestLspPositionBecomesCodeXY;
+var
+  Buf: TCodeBuffer;
+  Doc: TLspDocument;
+  X, Y: Integer;
+begin
+  AssertFalse('no buffer', LspPosToCodeXY(nil, nil, TLspPosition.Create(0, 0), X, Y));
+  Buf := NewBuffer;
+  Doc := TLspDocument.Create('file:///mem/pos.pas', 'objectpascal', 1, Src);
+  try
+    // column 7 of line 2 is 'x' behind '{ 😀 } ', byte 10
+    AssertTrue(LspPosToCodeXY(Buf, nil, TLspPosition.Create(1, 7), X, Y));
+    AssertEquals('line from the buffer', 2, Y);
+    AssertEquals('byte from the buffer', 10, X);
+    AssertTrue(LspPosToCodeXY(Buf, Doc, TLspPosition.Create(1, 7), X, Y));
+    AssertEquals('byte from the document', 10, X);
+    AssertTrue(LspPosToCodeXY(Buf, nil, TLspPosition.Create(40, 0), X, Y));
+    AssertEquals('line clamped to the buffer', Buf.LineCount, Y);
+  finally
+    Doc.Free;
+    Buf.Free;
+  end;
 end;
 
 initialization

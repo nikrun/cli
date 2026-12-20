@@ -41,6 +41,7 @@ type
     procedure TearDown; override;
   published
     procedure TestJoinPath;
+    procedure TestSamePathText;
     procedure TestIsAbsolutePath;
     procedure TestExecutableSearchSkipsTheCurrentDirectory;
     procedure TestResolveRelativePath;
@@ -202,6 +203,17 @@ begin
   AssertEquals('separators are made native', 'a' + S + 'b' + S + 'c', JoinPath('a\b', 'c'));
   AssertEquals('empty base', 'x' + S + 'y', JoinPath('', 'x/y'));
   AssertEquals('empty relative part', 'x' + S + 'y', JoinPath('x\y', ''));
+end;
+
+procedure TPathHelperTests.TestSamePathText;
+begin
+  AssertTrue('same text', SamePathText('src/a.pas', 'src/a.pas'));
+  AssertFalse('other name', SamePathText('src/a.pas', 'src/b.pas'));
+  {$IFDEF WINDOWS}
+  AssertTrue('case does not count on Windows', SamePathText('C:\Src\A.pas', 'c:\src\a.pas'));
+  {$ELSE}
+  AssertFalse('case counts', SamePathText('/src/A.pas', '/src/a.pas'));
+  {$ENDIF}
 end;
 
 procedure TPathHelperTests.TestExecutableSearchSkipsTheCurrentDirectory;

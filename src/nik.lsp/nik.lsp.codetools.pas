@@ -5,7 +5,7 @@ unit nik.lsp.codetools;
 interface
 
 uses
-  CodeTree, PascalReaderTool;
+  CodeCache, CodeTree, PascalReaderTool;
 
 type
   { What a type definition declares, as the language server shows it. Classes, interfaces and records
@@ -36,11 +36,16 @@ function ToolProcIsClassMethod(Tool: TPascalReaderTool; ProcNode: TCodeTreeNode)
 { The lowercase name of the first ancestor in the heritage list of the class or record StructNode,
   '' without one. }
 function ToolFindClassHeritageNameLower(Tool: TPascalReaderTool; StructNode: TCodeTreeNode): string;
+{ The code tools buffer of AFilePath: the one already loaded, else with ALoadFromDisk the file from disk
+  and without a new empty buffer; nil when there is none. }
+function ObtainCodeBuffer(const AFilePath: string; ALoadFromDisk: Boolean): TCodeBuffer;
 
 implementation
 
 uses
-  CodeAtom;
+  SysUtils,
+  CodeAtom, CodeToolManager,
+  nik.paths;
 
 function TypeShapeOfNode(Desc: TCodeTreeNodeDesc): TPascalTypeShape;
 begin
@@ -191,6 +196,29 @@ begin
       Exit;
     end;
     Child := Child.NextBrother;
+  end;
+end;
+
+function ObtainCodeBuffer(const AFilePath: string; ALoadFromDisk: Boolean): TCodeBuffer;
+var
+  ExpPath: string;
+begin
+  Result := nil;
+  if Trim(AFilePath) = '' then
+    Exit;
+
+  ExpPath := ExpandFileName(NormalizeNativeSeparators(AFilePath));
+  Result := CodeToolBoss.FindFile(ExpPath);
+  if (Result <> nil) and (not Result.IsDeleted) then
+    Exit;
+
+  if ALoadFromDisk and FileExists(ExpPath) then
+    Result := CodeToolBoss.LoadFile(ExpPath, False, False)
+  else if not ALoadFromDisk then
+  begin
+    Result := CodeToolBoss.CreateFile(ExpPath);
+    if Result <> nil then
+      Result.IsDeleted := False;
   end;
 end;
 

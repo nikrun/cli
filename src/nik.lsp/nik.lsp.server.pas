@@ -336,7 +336,7 @@ implementation
 uses
   jsonparser,
   nik.version, nik.manifest.types, nik.manifest.kind, nik.pkg.lock, nik.sha256,
-  nik.lsp.semantic, nik.json;
+  nik.lsp.semantic, nik.lsp.references, nik.json;
 
 { TNikDocDiagReport }
 
@@ -2413,8 +2413,8 @@ function TPascalHandler.References(const Uri, FilePath: string; Doc: TLspDocumen
   const Position: TLspPosition; IncludeDeclaration: Boolean): TLspLocationArray;
 begin
   FServer.EnsureIndexedDoc(Uri, Doc);
-  Result := FServer.FIndex.ResolveReferences(
-    Uri, FilePath, Doc, Position, IncludeDeclaration, FServer.OpenPascalDocumentPaths
+  Result := FindSymbolReferences(
+    FServer.FIndex, Uri, FilePath, Doc, Position, IncludeDeclaration, FServer.OpenPascalDocumentPaths
   );
 end;
 
@@ -2423,7 +2423,7 @@ function TPascalHandler.PrepareRename(const Uri, FilePath: string; Doc: TLspDocu
 begin
   RejectReason := '';
   FServer.EnsureIndexedDoc(Uri, Doc);
-  Result := FServer.FIndex.PrepareRename(Uri, FilePath, Doc, Position, RejectReason);
+  Result := PrepareSymbolRename(FServer.FIndex, Uri, FilePath, Doc, Position, RejectReason);
 end;
 
 function TPascalHandler.Rename(const Uri, FilePath: string; Doc: TLspDocument;
@@ -2432,8 +2432,8 @@ function TPascalHandler.Rename(const Uri, FilePath: string; Doc: TLspDocument;
 begin
   RejectReason := '';
   FServer.EnsureIndexedDoc(Uri, Doc);
-  Result := FServer.FIndex.ResolveRename(
-    Uri, FilePath, Doc, Position, NewName, FServer.OpenPascalDocumentPaths, RejectReason
+  Result := RenameSymbol(
+    FServer.FIndex, Uri, FilePath, Doc, Position, NewName, FServer.OpenPascalDocumentPaths, RejectReason
   );
 end;
 

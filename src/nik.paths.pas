@@ -84,6 +84,9 @@ function InspectSearchDirectoryPath(const BaseDir, RawPath: string): TSearchDire
 function FormatSearchDirectoryMessage(const FieldName, RawPath: string;
   const Check: TSearchDirectoryCheck): string;
 
+{ True when A and B name the same path text: case-insensitive on Windows, exact elsewhere. }
+function SamePathText(const A, B: string): Boolean;
+
 implementation
 
 uses

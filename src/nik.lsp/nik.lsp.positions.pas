@@ -7,7 +7,7 @@ interface
 
 uses
   CodeCache, CustomCodeTool,
-  nik.protocol.rpc.lsp.types;
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.documents;
 
 { The LSP position of column X in line Y of Buf; False when Y is no line of Buf. }
 function CodeXYToLspPosition(Buf: TCodeBuffer; X, Y: Integer; out Position: TLspPosition): Boolean;
@@ -21,6 +21,10 @@ function CodeXYIdentifierRange(ABuf: TCodeBuffer; AX, AY: Integer): TLspRange;
   an end outside ABuf falls back to the byte before it, then to the start. }
 function CleanPosSpanToLspRange(ATool: TCustomCodeTool; ABuf: TCodeBuffer;
   AStartCleanPos, AEndCleanPos: Integer; out ARange: TLspRange): Boolean;
+{ The code tools position (AX, AY) of the LSP position APos in ABuf, its line taken from ADoc when given;
+  the line is clamped to the buffer. False without a buffer. }
+function LspPosToCodeXY(ABuf: TCodeBuffer; ADoc: TLspDocument;
+  const APos: TLspPosition; out AX, AY: Integer): Boolean;
 
 implementation
 
@@ -117,6 +121,38 @@ begin
 
   Result := CodeXYToLspPosition(ABuf, StartCaret.X, StartCaret.Y, ARange.StartPos) and
     CodeXYToLspPosition(ABuf, EndCaret.X, EndCaret.Y, ARange.EndPos);
+end;
+
+function LspPosToCodeXY(ABuf: TCodeBuffer; ADoc: TLspDocument;
+  const APos: TLspPosition; out AX, AY: Integer): Boolean;
+var
+  Line0: Integer;
+  LineStr: string;
+begin
+  AX := 1;
+  AY := 1;
+  if ABuf = nil then
+    Exit(False);
+
+  Line0 := APos.Line;
+  if Line0 < 0 then
+    Line0 := 0;
+
+  if ADoc <> nil then
+    LineStr := ADoc.GetLineText(Line0)
+  else if (Line0 >= 0) and (Line0 < ABuf.LineCount) then
+    LineStr := ABuf.GetLine(Line0, False)
+  else
+    LineStr := '';
+
+  AY := Line0 + 1;
+  if (ABuf.LineCount > 0) and (AY > ABuf.LineCount) then
+    AY := ABuf.LineCount;
+
+  AX := Utf16ColToByteIndex(LineStr, APos.Character);
+  if AX < 1 then
+    AX := 1;
+  Result := True;
 end;
 
 end.
