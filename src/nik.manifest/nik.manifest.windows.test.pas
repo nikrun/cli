@@ -3,12 +3,13 @@ unit nik.manifest.windows.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.manifest.types, nik.manifest.io,
-  nik.manifest.resolve;
+  SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.yaml, nik.manifest.types, nik.manifest.io,
+  nik.manifest.resolve, nik.manifest.windows;
 
 type
   TWindowsSectionTests = class(TTestCase)
   published
+    procedure TestSectionIsReadOnItsOwn;
     procedure TestSectionIsParsedAndResolved;
     procedure TestEmptySectionIsPresent;
     procedure TestNoSectionIsNotPresent;
@@ -75,6 +76,33 @@ begin
     on E: ENikError do
       TAssert.AssertTrue(E.Message, Pos(AFragment, E.Message) > 0);
   end;
+end;
+
+procedure TWindowsSectionTests.TestSectionIsReadOnItsOwn;
+var
+  Root: TYamlNode;
+  W: TWindowsOverlay;
+begin
+  Root := ParseYamlText(
+    'windows:' + LineEnding +
+    '  icon: app.ico' + LineEnding +
+    '  manifest:' + LineEnding +
+    '    executionLevel: ASINVOKER' + LineEnding +
+    '    supportedOS: ["$reset", Win10]' + LineEnding, 'c:\proj\nik.yaml');
+  try
+    ParseWindowsSection(Root.Find('windows'), 'program.windows', 'c:\proj\nik.yaml', W);
+  finally
+    Root.Free;
+  end;
+  AssertTrue(W.Present);
+  AssertTrue(W.HasIcon);
+  AssertEquals('app.ico', W.Icon);
+  AssertFalse('no info given', W.Info.HasCompany);
+  AssertTrue(W.Manifest.Present);
+  AssertEquals('the allowed spelling', 'asInvoker', W.Manifest.ExecutionLevel);
+  AssertEquals(2, Length(W.Manifest.SupportedOS));
+  AssertEquals('$reset', W.Manifest.SupportedOS[0]);
+  AssertEquals('win10', W.Manifest.SupportedOS[1]);
 end;
 
 procedure TWindowsSectionTests.TestSectionIsParsedAndResolved;
