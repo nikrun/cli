@@ -24,25 +24,11 @@ program:
     fpcArgs:
       - "-Si"
     unitPaths:
-      - src
-      - src/nik.cmd
-      - src/nik.lsp
-      - src/nik.manifest
-      - src/nik.pkg
-      - src/nik.test
-      - src/nik.dap
-      - src/nik.compiler
-      - src/nik.gen
-      - src/nik.process
-      - src/nik.git
-      - src/nik.fetch
-      - src/nik.sdk
-      - src/nik.docs
-      - src/nik.protocol.rpc
-      - src/nik.protocol.rpc.mcp
-      - src/nik.protocol.rpc.lsp
-      - src/nik.protocol.rpc.dap
-      - src/shims
+      - src/**
+    # The units in src/runner are embedded into the generated test runners (nik.test.runner), not compiled
+    # into nik.
+    excludePaths:
+      - src/runner
     includePaths:
       - brand/ascii
 
