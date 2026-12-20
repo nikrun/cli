@@ -513,6 +513,11 @@ begin
   CfgPath := GenerateFpcCfgForCompiler(InstallPath, FManifest);
   if not Quiet then
     LogSuccess('Generated isolated fpc.cfg: `' + CfgPath + '`');
+
+  // "Go to definition" opens these sources: read-only, so that an edit saved there does not change every
+  // project on this SDK unnoticed. fpc.cfg, which nik keeps writing, lies outside
+  MakeFilesReadOnly(Paths.RtlSourceDir);
+  MakeFilesReadOnly(Paths.PackagesSourceDir);
 end;
 
 procedure TSdkCompiler.EnsureConfigured;

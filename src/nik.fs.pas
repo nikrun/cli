@@ -21,6 +21,10 @@ procedure DeleteDirectoryRecursive(const ADir: string);
 { Path of where Path really lies: junctions, symbolic links and short (8.3) names resolved, as an absolute
   path. Path itself when it does not exist or cannot be resolved. }
 function ResolveRealPath(const Path: string): string;
+{ Makes every file below Dir read-only (Windows: the read-only attribute; Unix: no write permission).
+  Directories and links stay as they are, so the tree can still be moved, and DeleteDirectoryRecursive
+  deletes it. Nothing happens when Dir is empty or missing. }
+procedure MakeFilesReadOnly(const Dir: string);
 
 function StripUtf8Bom(const AText: string): string;
 function ReadFileTextUtf8(const AFilePath: string): string;
@@ -318,6 +322,40 @@ begin
   {$ENDIF}
   if not RemoveDir(ADir) then
     raise ENikError.CreateFmt('Failed to remove directory: `%s`', [ADir]);
+end;
+
+procedure MakeFilesReadOnly(const Dir: string);
+var
+  Rec: TSearchRec;
+  FullEntry: string;
+  {$IFDEF UNIX}
+  Info: Stat;
+  {$ENDIF}
+begin
+  if (Dir = '') or (not DirectoryExists(Dir)) then
+    Exit;
+  if FindFirst(IncludeTrailingPathDelimiter(Dir) + AllFilesMask, faAnyFile or faSymLink, Rec) <> 0 then
+    Exit;
+  try
+    repeat
+      if (Rec.Name = '.') or (Rec.Name = '..') or ((Rec.Attr and faSymLink) <> 0) then
+        Continue;
+      FullEntry := IncludeTrailingPathDelimiter(Dir) + Rec.Name;
+      if (Rec.Attr and faDirectory) <> 0 then
+        MakeFilesReadOnly(FullEntry)
+      else
+      begin
+        {$IFDEF WINDOWS}
+        if FileSetAttr(FullEntry, Rec.Attr or faReadOnly) <> 0 then
+        {$ELSE}
+        if (fpStat(FullEntry, Info) <> 0) or (fpChmod(FullEntry, Info.st_mode and &7555) <> 0) then
+        {$ENDIF}
+          raise ENikError.CreateFmt('Failed to make the file read-only: `%s`', [FullEntry]);
+      end;
+    until SysUtils.FindNext(Rec) <> 0;
+  finally
+    SysUtils.FindClose(Rec);
+  end;
 end;
 {$POP}
 

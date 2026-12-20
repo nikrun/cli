@@ -46,6 +46,7 @@ type
     procedure TestMoveDirectoryFailsFastOnPermanentErrors;
     procedure TestDeleteDoesNotFollowDirectoryLinks;
     procedure TestRealPathFollowsDirectoryLinks;
+    procedure TestReadOnlyFilesAreStillDeleted;
     procedure TestCopyDirectoryRecursive;
     procedure TestCopyRefusesADirectoryLink;
     procedure TestCopyKeepsLinksAndModes;
@@ -315,6 +316,40 @@ begin
   DeleteDirectoryRecursive(Dest);
   MoveDirectoryAtomic(Src, Dest);
   AssertTrue('a normal move still works', FileExists(JoinPath(Dest, 'a.txt')) and (not DirectoryExists(Src)));
+end;
+
+procedure TFileOperationTests.TestReadOnlyFilesAreStillDeleted;
+var
+  Root, Nested: string;
+  {$IFDEF UNIX}
+  Info: Stat;
+  {$ENDIF}
+
+  function IsReadOnly(const Path: string): Boolean;
+  begin
+    {$IFDEF UNIX}
+    AssertEquals('stat ' + Path, 0, fpStat(Path, Info));
+    Result := (Info.st_mode and &222) = 0;
+    {$ELSE}
+    Result := (FileGetAttr(Path) and faReadOnly) <> 0;
+    {$ENDIF}
+  end;
+
+begin
+  Root := UniqueTempDir('nik-readonly');
+  Nested := JoinPath(JoinPath(Root, 'sub'), 'b.txt');
+  WriteFileTextUtf8(JoinPath(Root, 'a.txt'), 'a');
+  WriteFileTextUtf8(Nested, 'b');
+  MakeFilesReadOnly(Root);
+  AssertTrue('a file', IsReadOnly(JoinPath(Root, 'a.txt')));
+  AssertTrue('a file in a subdirectory', IsReadOnly(Nested));
+  AssertFalse('directories stay writable', IsReadOnly(JoinPath(Root, 'sub')));
+  WriteFileTextUtf8(JoinPath(JoinPath(Root, 'sub'), 'new.txt'), 'new');
+  MakeFilesReadOnly(JoinPath(Root, 'missing'));
+  MakeFilesReadOnly('');
+
+  DeleteDirectoryRecursive(Root);
+  AssertFalse('deleted with its read-only files', DirectoryExists(Root));
 end;
 
 procedure TFileOperationTests.TestRealPathFollowsDirectoryLinks;

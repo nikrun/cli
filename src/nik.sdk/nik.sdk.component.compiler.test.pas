@@ -20,12 +20,50 @@ type
     procedure TestCompilerManifestRoundTripAndValidation;
     procedure TestCompilerCheckMatchesEntry;
     procedure TestCompilerResolvedPathsHealthAndCrossCompilers;
+    procedure TestInstalledSourcesAreReadOnly;
   end;
 
 implementation
 
 uses
-  nik.paths, nik.fs, nik.testkit;
+  {$IFDEF UNIX}BaseUnix,{$ENDIF}
+  nik.paths, nik.fs, nik.sdk.store, nik.testkit;
+
+function IsReadOnlyFile(const Path: string): Boolean;
+{$IFDEF UNIX}
+var
+  Info: Stat;
+begin
+  TAssert.AssertEquals('stat ' + Path, 0, fpStat(Path, Info));
+  Result := (Info.st_mode and &222) = 0;
+end;
+{$ELSE}
+begin
+  Result := (FileGetAttr(Path) and faReadOnly) <> 0;
+end;
+{$ENDIF}
+
+{ The names in Dir, comma-separated in the order the file system gives them. }
+function DirectoryEntries(const Dir: string): string;
+var
+  Rec: TSearchRec;
+begin
+  Result := '';
+  if FindFirst(JoinPath(Dir, '*'), faAnyFile, Rec) <> 0 then
+    Exit;
+  try
+    repeat
+      if (Rec.Name <> '.') and (Rec.Name <> '..') then
+      begin
+        if Result <> '' then
+          Result := Result + ',';
+        Result := Result + Rec.Name;
+      end;
+    until FindNext(Rec) <> 0;
+  finally
+    FindClose(Rec);
+  end;
+end;
 
 procedure TSdkCompilerComponentTests.SetUp;
 begin
@@ -195,6 +233,47 @@ begin
   AssertEquals(JoinPath(CompDir, 'bin/ppcrossa64.exe'), CrossBin);
   AssertEquals(JoinPath(CompDir, 'bin/ppcx64.exe'), Installed.RequireCompilerForTargetCpuArch('x86_64'));
   AssertEquals(JoinPath(CompDir, 'bin/ppcrossa64.exe'), Installed.RequireCompilerForTargetCpuArch('aarch64'));
+end;
+
+procedure TSdkCompilerComponentTests.TestInstalledSourcesAreReadOnly;
+var
+  SourceSdk, RtlFile, PkgFile: string;
+  Store: TSdkComponentStore;
+  Comp: TSdkComponent;
+  I: Integer;
+begin
+  // "Go to definition" opens the RTL and package sources of the SDK: an edit saved there would change every
+  // project on this SDK unnoticed
+  SetNikrunHomeOverride(JoinPath(FDir, 'home'));
+  Store := TSdkComponentStore.Create(TSdkCompiler);
+  try
+    WriteFakeSdkBuild(JoinPath(FDir, 'src'), 'fpc-ro', '3.3.1', 'abcdef1234', '2026-12-01T00:00:00Z');
+    SourceSdk := JoinPath(JoinPath(JoinPath(JoinPath(FDir, 'src'), 'sdk'), 'compilers'), 'fpc-ro');
+    WriteFileTextUtf8(JoinPath(SourceSdk, 'source/rtl/inc/system.inc'), '{ rtl }');
+    WriteFileTextUtf8(JoinPath(SourceSdk, 'source/packages/fcl-base/src/classes.pp'), '{ package }');
+
+    for I := 1 to 2 do
+    begin
+      // The second time replaces an installed SDK whose sources are read-only
+      Comp := Store.InstallFromDirectory(SourceSdk, TSdkInstallOptions.Create(I = 2, True));
+      try
+        RtlFile := JoinPath(Comp.InstallPath, 'source/rtl/inc/system.inc');
+        PkgFile := JoinPath(Comp.InstallPath, 'source/packages/fcl-base/src/classes.pp');
+        AssertTrue('RTL sources are read-only', IsReadOnlyFile(RtlFile));
+        AssertTrue('package sources are read-only', IsReadOnlyFile(PkgFile));
+        AssertFalse('nik keeps writing fpc.cfg', IsReadOnlyFile(JoinPath(Comp.InstallPath, 'bin/fpc.cfg')));
+      finally
+        Comp.Free;
+      end;
+      AssertEquals('nothing of a replaced SDK is left', 'fpc-ro', DirectoryEntries(Store.RootDir));
+    end;
+
+    Store.UninstallById('fpc-ro');
+    AssertFalse('uninstalled completely', DirectoryExists(JoinPath(Store.RootDir, 'fpc-ro')));
+  finally
+    Store.Free;
+    SetNikrunHomeOverride('');
+  end;
 end;
 
 initialization
