@@ -42,7 +42,7 @@ implementation
 uses
   nik.lsp.intervals, nik.fpc.catalog, nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, FindDeclarationTool, IdentCompletionTool, BasicCodeTools,
-  nik.paths, nik.lsp.analysis, nik.lsp.params, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
+  nik.paths, nik.lsp.analysis, nik.lsp.lexer, nik.lsp.params, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
 const
   INLAY_CALL_BUDGET_MS = 250;
@@ -1173,7 +1173,6 @@ type
     procedure AddHint(const Hint: TLspInlayHint);
     function LineHasTrailingCommentAfter(Line0, ByteAfterTokenInDoc: Integer): Boolean;
     function LineHasTrailingContentAfter(Line0, ByteAfterTokenInDoc: Integer): Boolean;
-    procedure SkipCommentOrString(var P: Integer; Limit: Integer);
     procedure CollectEndIfHints;
     procedure CollectProcEndHints(FirstNode: TCodeTreeNode);
     procedure CollectControlFlowEndHints;
@@ -1260,37 +1259,6 @@ begin
   while (P <= Len) and IsSpaceOrTab(LineText[P]) do
     Inc(P);
   Result := P <= Len;
-end;
-
-procedure TInlayHintBuilder.SkipCommentOrString(var P: Integer; Limit: Integer);
-begin
-  if Source[P] = '''' then
-  begin
-    Inc(P);
-    while P <= Limit do
-    begin
-      if Source[P] = '''' then
-      begin
-        if (P < Limit) and (Source[P + 1] = '''') then
-          Inc(P, 2)
-        else
-        begin
-          Inc(P);
-          Break;
-        end;
-      end
-      else if Source[P] in [#13, #10] then
-        Break
-      else
-        Inc(P);
-    end;
-    Exit;
-  end;
-
-  // A comment ends where the compiler ends it: with NestedComments both { } and (* *) nest
-  if ((Source[P] = '/') and (P < Limit) and (Source[P + 1] = '/')) or (Source[P] = '{') or
-     ((Source[P] = '(') and (P < Limit) and (Source[P + 1] = '*')) then
-    P := FindCommentEnd(Source, P, NestedComments);
 end;
 
 { Producer 1a: $ENDIF / $IFEND condition hints }
@@ -1406,29 +1374,12 @@ begin
   begin
     if Source[I] = '''' then
     begin
-      Inc(I);
-      while I <= Len do
-      begin
-        if Source[I] = '''' then
-        begin
-          if (I < Len) and (Source[I + 1] = '''') then
-            Inc(I, 2)
-          else
-          begin
-            Inc(I);
-            Break;
-          end;
-        end
-        else if (Source[I] = #13) or (Source[I] = #10) then
-          Break
-        else
-          Inc(I);
-      end;
+      // a string never spans a line break, so the line count stays
+      I := StringLiteralEnd(Source, I, Len);
       Continue;
     end;
 
-    if ((Source[I] = '/') and (I < Len) and (Source[I + 1] = '/')) or (Source[I] = '{') or
-       ((Source[I] = '(') and (I < Len) and (Source[I + 1] = '*')) then
+    if IsCommentStart(Source, I, Len) then
     begin
       // The comment ends where the compiler ends it (with NestedComments both { } and (* *) nest)
       Opener := Source[I];
@@ -1684,12 +1635,9 @@ begin
         Continue;
       end;
 
-      if (Source[I] = '''') or
-         ((Source[I] = '/') and (I < Len) and (Source[I + 1] = '/')) or
-         (Source[I] = '{') or
-         ((Source[I] = '(') and (I < Len) and (Source[I + 1] = '*')) then
+      if IsCommentOrStringStart(Source, I, Len) then
       begin
-        SkipCommentOrString(I, Len);
+        I := CommentOrStringEnd(Source, I, Len, NestedComments);
         PrevWasDot := False;
         Continue;
       end;
@@ -2357,12 +2305,9 @@ var
 
     while P <= Limit do
     begin
-      if (Source[P] = '''') or
-         ((Source[P] = '/') and (P < Limit) and (Source[P + 1] = '/')) or
-         (Source[P] = '{') or
-         ((Source[P] = '(') and (P < Limit) and (Source[P + 1] = '*')) then
+      if IsCommentOrStringStart(Source, P, Limit) then
       begin
-        SkipCommentOrString(P, Limit);
+        P := CommentOrStringEnd(Source, P, Limit, NestedComments);
         Continue;
       end;
 
@@ -2701,12 +2646,9 @@ begin
         Continue;
       end;
 
-      if (Source[I] = '''') or
-         ((Source[I] = '/') and (I < Len) and (Source[I + 1] = '/')) or
-         (Source[I] = '{') or
-         ((Source[I] = '(') and (I < Len) and (Source[I + 1] = '*')) then
+      if IsCommentOrStringStart(Source, I, Len) then
       begin
-        SkipCommentOrString(I, Len);
+        I := CommentOrStringEnd(Source, I, Len, NestedComments);
         Continue;
       end;
 

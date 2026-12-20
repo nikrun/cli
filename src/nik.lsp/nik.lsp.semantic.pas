@@ -47,7 +47,8 @@ implementation
 uses
   nik.lsp.intervals, nik.fpc.catalog, nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, BasicCodeTools, LinkScanner,
-  nik.paths, nik.lsp.analysis, nik.lsp.codetools, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
+  nik.paths, nik.lsp.analysis, nik.lsp.codetools, nik.lsp.lexer, nik.protocol.rpc.uri,
+  nik.protocol.rpc.utf16;
 
 type
   TSemSymbol = record
@@ -1558,7 +1559,7 @@ end;
 
 procedure TSemanticTokenBuilder.ScanActiveReferences;
 var
-  Len, I, InactIdx, StartByte, ByteLen, BraceDepth: Integer;
+  Len, I, InactIdx, StartByte, ByteLen: Integer;
   CurLine0, CurLineStartByte: Integer;
   CurLineHasNonAscii: Boolean;
   AfterDot, Escaped, InCodeBlock, Found: Boolean;
@@ -1807,79 +1808,15 @@ begin
       Continue;
     end;
 
-    if (Ch = '/') and (I < Len) and (Source[I + 1] = '/') then
+    if IsCommentStart(Source, I, Len) then
     begin
-      Inc(I, 2);
-      while (I <= Len) and not (Source[I] in [#10, #13]) do
-      begin
-        if Ord(Source[I]) >= $80 then
-          CurLineHasNonAscii := True;
-        Inc(I);
-      end;
-      Continue;
-    end;
-
-    if Ch = '{' then
-    begin
-      BraceDepth := 1;
-      Inc(I);
-      while (I <= Len) and (BraceDepth > 0) do
-      begin
-        if NestedComments and (Source[I] = '{') then
-          Inc(BraceDepth)
-        else if Source[I] = '}' then
-          Dec(BraceDepth);
-        AdvanceOne;
-      end;
-      Continue;
-    end;
-
-    if (Ch = '(') and (I < Len) and (Source[I + 1] = '*') then
-    begin
-      BraceDepth := 1;
-      Inc(I, 2);
-      while (I <= Len) and (BraceDepth > 0) do
-      begin
-        if NestedComments and (Source[I] = '(') and (I < Len) and (Source[I + 1] = '*') then
-        begin
-          Inc(BraceDepth);
-          Inc(I, 2);
-        end
-        else if (Source[I] = '*') and (I < Len) and (Source[I + 1] = ')') then
-        begin
-          Dec(BraceDepth);
-          Inc(I, 2);
-        end
-        else
-          AdvanceOne;
-      end;
+      AdvanceTo(FindCommentEnd(Source, I, NestedComments));
       Continue;
     end;
 
     if Ch = '''' then
     begin
-      Inc(I);
-      while I <= Len do
-      begin
-        if Source[I] = '''' then
-        begin
-          if (I < Len) and (Source[I + 1] = '''') then
-            Inc(I, 2)
-          else
-          begin
-            Inc(I);
-            Break;
-          end;
-        end
-        else if Source[I] in [#10, #13] then
-          Break
-        else
-        begin
-          if Ord(Source[I]) >= $80 then
-            CurLineHasNonAscii := True;
-          Inc(I);
-        end;
-      end;
+      AdvanceTo(StringLiteralEnd(Source, I, Len));
       AfterDot := False;
       ChainTypeLower := '';
       ChainUnitLower := '';
