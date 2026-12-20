@@ -218,7 +218,7 @@ begin
   Result := JoinPath(Sdk.ResolvePaths.BinDir,
     {$IFDEF WINDOWS}'fpcres.exe'{$ELSE}'fpcres'{$ENDIF});
   if not FileExists(Result) then
-    raise ENikError.CreateFmt('Compiler ''%s'' does not contain fpcres (%s), which is needed to build the ''windows'' resource.',
+    raise ENikError.CreateFmt('Compiler `%s` does not contain `fpcres` (`%s`), which is needed to build the `windows` resource.',
       [Sdk.Manifest.Id, Result]);
 end;
 
@@ -245,7 +245,7 @@ begin
   begin
     IconSrc := ResolveRelativePath(AManifest.ProjectDir, Win.Icon);
     if not FileExists(IconSrc) then
-      raise ENikError.CreateFmt('%s: windows.icon file not found: %s', [AManifest.ManifestPath, IconSrc]);
+      raise ENikError.CreateFmt('%s: `windows.icon` file not found: `%s`', [AManifest.ManifestPath, IconSrc]);
     IconDst := JoinPath(AGenDir, WINRES_ICON_FILE);
     if CopyFileIfChanged(IconSrc, IconDst) then
       Rewritten := True;
@@ -268,7 +268,7 @@ begin
     begin
       ManifestSrc := ResolveRelativePath(AManifest.ProjectDir, Win.ManifestFile);
       if not FileExists(ManifestSrc) then
-        raise ENikError.CreateFmt('%s: windows.manifest.file not found: %s',
+        raise ENikError.CreateFmt('%s: `windows.manifest.file` not found: `%s`',
           [AManifest.ManifestPath, ManifestSrc]);
       if CopyFileIfChanged(ManifestSrc, ManifestDst) then
         Rewritten := True;
@@ -287,7 +287,7 @@ begin
   begin
     Extra := ResolveRelativePath(AManifest.ProjectDir, Win.Resources[I]);
     if not FileExists(Extra) then
-      raise ENikError.CreateFmt('%s: windows.resources file not found: %s', [AManifest.ManifestPath, Extra]);
+      raise ENikError.CreateFmt('%s: `windows.resources` file not found: `%s`', [AManifest.ManifestPath, Extra]);
     AppendString(Inputs, Extra);
     AppendString(Dependencies, Extra);
     if SameText(ExtractFileExt(Extra), '.rc') then
@@ -479,7 +479,7 @@ begin
       AppendString(Result.Warnings, VersionWarning);
     if (Trim(Manifest.Entry) <> '') and (not ProjectUsesNikManifest(Manifest)) then
       AppendString(Result.Warnings, Format(
-        'windows section is set, but no source of this project uses the unit ''%s'': the Windows resource is only linked when a unit named %s is used (add ''uses %s;'' to the program).',
+        '`windows` section is set, but no source of this project uses the unit `%s`: the Windows resource is only linked when a unit named `%s` is used (add `uses %s;` to the program).',
         [NIKMANIFEST_UNIT_NAME, NIKMANIFEST_UNIT_NAME, NIKMANIFEST_UNIT_NAME]));
   end;
 

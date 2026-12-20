@@ -461,7 +461,7 @@ begin
     VerStr := Copy(Token, 2, MaxInt);
     if not TSemVer.TryParse(VerStr, BaseVer, True) then
     begin
-      ErrMsg := Format('Invalid SemVer version in caret constraint ''%s'' (expected ^MAJOR.MINOR.PATCH).', [Token]);
+      ErrMsg := Format('Invalid SemVer version in caret constraint `%s` (expected ^MAJOR.MINOR.PATCH).', [Token]);
       Exit(False);
     end;
     if BaseVer.Major > 0 then
@@ -481,7 +481,7 @@ begin
     VerStr := Copy(Token, 2, MaxInt);
     if not TSemVer.TryParse(VerStr, BaseVer, True) then
     begin
-      ErrMsg := Format('Invalid SemVer version in tilde constraint ''%s'' (expected ~MAJOR.MINOR.PATCH).', [Token]);
+      ErrMsg := Format('Invalid SemVer version in tilde constraint `%s` (expected ~MAJOR.MINOR.PATCH).', [Token]);
       Exit(False);
     end;
     UpperVer := MakeCoreSemVer(BaseVer.Major, BaseVer.Minor + 1, 0);
@@ -494,7 +494,7 @@ begin
   begin
     if not TSemVer.TryParse(Copy(Token, 3, MaxInt), BaseVer, True) then
     begin
-      ErrMsg := Format('Invalid SemVer version in constraint ''%s''.', [Token]);
+      ErrMsg := Format('Invalid SemVer version in constraint `%s`.', [Token]);
       Exit(False);
     end;
     AppendComparator(Comps, svoGreaterThanOrEqual, BaseVer);
@@ -505,7 +505,7 @@ begin
   begin
     if not TSemVer.TryParse(Copy(Token, 3, MaxInt), BaseVer, True) then
     begin
-      ErrMsg := Format('Invalid SemVer version in constraint ''%s''.', [Token]);
+      ErrMsg := Format('Invalid SemVer version in constraint `%s`.', [Token]);
       Exit(False);
     end;
     AppendComparator(Comps, svoLessThanOrEqual, BaseVer);
@@ -516,7 +516,7 @@ begin
   begin
     if not TSemVer.TryParse(Copy(Token, 2, MaxInt), BaseVer, True) then
     begin
-      ErrMsg := Format('Invalid SemVer version in constraint ''%s''.', [Token]);
+      ErrMsg := Format('Invalid SemVer version in constraint `%s`.', [Token]);
       Exit(False);
     end;
     AppendComparator(Comps, svoGreaterThan, BaseVer);
@@ -527,7 +527,7 @@ begin
   begin
     if not TSemVer.TryParse(Copy(Token, 2, MaxInt), BaseVer, True) then
     begin
-      ErrMsg := Format('Invalid SemVer version in constraint ''%s''.', [Token]);
+      ErrMsg := Format('Invalid SemVer version in constraint `%s`.', [Token]);
       Exit(False);
     end;
     AppendComparator(Comps, svoLessThan, BaseVer);
@@ -542,7 +542,7 @@ begin
   if not TSemVer.TryParse(VerStr, BaseVer, True) then
   begin
     ErrMsg := Format(
-      'Invalid version specifier ''%s''. Use SemVer (e.g. ^0.1.0, ~1.2.0, 1.2.3).',
+      'Invalid version specifier `%s`. Use SemVer (e.g. ^0.1.0, ~1.2.0, 1.2.3).',
       [Token]);
     Exit(False);
   end;

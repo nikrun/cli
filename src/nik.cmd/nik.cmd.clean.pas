@@ -103,11 +103,11 @@ begin
     ActionWord := 'Removed';
 
   for I := 0 to High(Res.Removed) do
-    AppendLine(Format('%s %s (%s)', [ActionWord, Res.Removed[I].RelativePath,
+    AppendLine(Format('%s `%s` (%s)', [ActionWord, Res.Removed[I].RelativePath,
       FormatByteSize(Res.Removed[I].SizeBytes)]));
 
   for I := 0 to High(Res.Skipped) do
-    AppendLine(Format('Skipped %s (%s)', [Res.Skipped[I].RelativePath, Res.Skipped[I].Reason]));
+    AppendLine(Format('Skipped `%s` (%s)', [Res.Skipped[I].RelativePath, Res.Skipped[I].Reason]));
 
   if Length(Res.Removed) = 1 then
     EntryWord := 'entry'
@@ -214,7 +214,7 @@ begin
     MaxAge := Context.FlagInteger('max-age');
     if MaxAge < 0 then
       raise ENikError.CreateWithCode(
-        Format('Invalid value for --max-age: ''%s'' (expected non-negative integer days).',
+        Format('Invalid value for --max-age: `%s` (expected non-negative integer days).',
           [Context.FlagString('max-age')]),
         2);
   end

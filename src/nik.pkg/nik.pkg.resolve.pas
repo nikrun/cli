@@ -229,7 +229,7 @@ begin
       Exit;
   if (Count = 0) or (Parts[Count - 1] = '') then
     Exit;
-  Result := Format(' For a version, write a SemVer constraint such as @^%s.%s.%s.', [Parts[0], Parts[1], Parts[2]]);
+  Result := Format(' For a version, write a SemVer constraint such as `@^%s.%s.%s`.', [Parts[0], Parts[1], Parts[2]]);
 end;
 
 { TResolveSession }
@@ -334,7 +334,7 @@ begin
   AReq.Origins[N].Pin := ADep.Pin;
   if (ADep.Pin.Kind = gpkVersion) and
      not TSemVerConstraint.TryParse(ADep.Pin.Value, AReq.Origins[N].Constraint, ErrMsg) then
-    raise ENikError.CreateFmt('Invalid version constraint ''%s'' for ''%s'': %s',
+    raise ENikError.CreateFmt('Invalid version constraint `%s` for `%s`: %s',
       [ADep.Pin.Value, AReq.PkgId, ErrMsg]);
   Result := True;
 end;
@@ -511,7 +511,7 @@ var
 
   procedure Conflict(const What: string);
   begin
-    raise ENikError.CreateFmt('Conflicting %s for ''%s'': %s',
+    raise ENikError.CreateFmt('Conflicting %s for `%s`: %s',
       [What, AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
   end;
 
@@ -603,8 +603,8 @@ begin
     if Options.SoftMissingForLsp then
       Exit(MarkGitRequirementMissing(Req, Locked.Version, Locked.Rev, Locked.Integrity));
     raise ENikError.CreateFmt(
-      'Dependency ''%s'' (%s) is not in local package cache (offline mode). ' +
-      'Run ''nik pkg fetch'' while online.',
+      'Dependency `%s` (`%s`) is not in local package cache (offline mode). ' +
+      'Run `nik pkg fetch` while online.',
       [Req.DisplayName, Req.PkgId]);
   end;
   Req.Chosen.Version := Locked.Version;
@@ -638,7 +638,7 @@ begin
   if Options.SoftMissingForLsp then
     Exit(MarkGitRequirementMissing(Req, '', CommitPrefix, ''));
   raise ENikError.CreateFmt(
-    'Cannot resolve uncached remote dependency ''%s'' (%s) in --offline mode. Run ''nik pkg fetch'' first.',
+    'Cannot resolve uncached remote dependency `%s` (`%s`) in `--offline` mode. Run `nik pkg fetch` first.',
     [Req.DisplayName, Req.PkgId]);
 end;
 
@@ -664,12 +664,12 @@ begin
         if BranchCommit = '' then
         begin
           if TagCommit <> '' then
-            HintText := Format(' ''%s'' is a tag, not a branch. Use the mapping form with ''tag: %s''.',
+            HintText := Format(' `%s` is a tag, not a branch. Use the mapping form with `tag: %s`.',
               [Pin.Value, Pin.Value])
           else
             HintText := VersionLikeBranchHint(Pin.Value);
           raise ENikError.CreateFmt(
-            'Repository ''%s'' has no branch ''%s'' (run ''nik pkg info %s'' to list branches).%s',
+            'Repository `%s` has no branch `%s` (run `nik pkg info %s` to list branches).%s',
             [Req.NormUrl, Pin.Value, Req.NormUrl, HintText]);
         end;
         ChooseGitCommit(Session, Req, BranchCommit, '', Pin.Value, '');
@@ -680,9 +680,9 @@ begin
         begin
           HintText := '';
           if BranchCommit <> '' then
-            HintText := Format(' ''%s'' is a branch, not a tag.', [Pin.Value]);
+            HintText := Format(' `%s` is a branch, not a tag.', [Pin.Value]);
           raise ENikError.CreateFmt(
-            'Repository ''%s'' has no tag ''%s'' (run ''nik pkg info %s'' to list tags).%s',
+            'Repository `%s` has no tag `%s` (run `nik pkg info %s` to list tags).%s',
             [Req.NormUrl, Pin.Value, Req.NormUrl, HintText]);
         end;
         ChooseGitCommit(Session, Req, TagCommit, '', '', Pin.Value);
@@ -692,8 +692,8 @@ begin
         // The compact form names a branch or an exact tag, and a name that is both is ambiguous
         if (BranchCommit <> '') and (TagCommit <> '') then
           raise ENikError.CreateFmt(
-            'Ref ''%s'' in ''%s'' matches both a branch and a tag. ' +
-            'Use the mapping form with ''branch: %s'' or ''tag: %s'' to disambiguate.',
+            'Ref `%s` in `%s` matches both a branch and a tag. ' +
+            'Use the mapping form with `branch: %s` or `tag: %s` to disambiguate.',
             [Pin.Value, Req.NormUrl, Pin.Value, Pin.Value]);
         if BranchCommit <> '' then
           ChooseGitCommit(Session, Req, BranchCommit, '', Pin.Value, '')
@@ -701,8 +701,8 @@ begin
           ChooseGitCommit(Session, Req, TagCommit, '', '', Pin.Value)
         else
           raise ENikError.CreateFmt(
-            'Repository ''%s'' has no branch or tag ''%s'' ' +
-            '(run ''nik pkg info %s'' to list tags and branches).%s',
+            'Repository `%s` has no branch or tag `%s` ' +
+            '(run `nik pkg info %s` to list tags and branches).%s',
             [Req.NormUrl, Pin.Value, Req.NormUrl, VersionLikeBranchHint(Pin.Value)]);
       end;
   end;
@@ -733,9 +733,9 @@ begin
   begin
     if RepoInfo.HeadCommit <> '' then
       raise ENikError.CreateFmt(
-        'Repository ''%s'' has no SemVer tags. Pin a commit hash instead (e.g. %s@%s).',
+        'Repository `%s` has no SemVer tags. Pin a commit hash instead (e.g. `%s@%s`).',
         [Req.NormUrl, Req.NormUrl, Copy(RepoInfo.HeadCommit, 1, 8)]);
-    raise ENikError.CreateFmt('Repository ''%s'' has no SemVer tags.', [Req.NormUrl]);
+    raise ENikError.CreateFmt('Repository `%s` has no SemVer tags.', [Req.NormUrl]);
   end;
 
   if Updating then
@@ -743,7 +743,7 @@ begin
   else
     Selected := TSemVerConstraint.SelectMinimal(TagVers, Constraints, ChosenVer);
   if not Selected then
-    raise ENikError.CreateFmt('No SemVer tag in ''%s'' satisfies constraints: %s',
+    raise ENikError.CreateFmt('No SemVer tag in `%s` satisfies constraints: %s',
       [Req.PkgId, FormatOriginsSummary(Req.Origins)]);
 
   CandidateCommit := '';
@@ -759,14 +759,14 @@ begin
       end
       // Equivalent tags such as 'v1.2.0' and '1.2.0' on two commits: the first one wins, but say so
       else if not SameText(RepoInfo.Refs[I].CommitSha, CandidateCommit) then
-        Session.WarnOnce(Format('''%s'': the tags ''%s'' and ''%s'' both name version %s but are on different ' +
-          'commits; nik uses ''%s'' (%s). Pin one with ''tag:'' to choose.',
+        Session.WarnOnce(Format('`%s`: the tags `%s` and `%s` both name version `%s` but are on different ' +
+          'commits; `nik` uses `%s` (`%s`). Pin one with `tag:` to choose.',
           [Req.DisplayName, CandidateTag, RepoInfo.Refs[I].ShortName, ChosenVer.ToString, CandidateTag,
            Copy(CandidateCommit, 1, 8)]));
     end;
 
   if CandidateCommit = '' then
-    raise ENikError.CreateFmt('Internal error: failed to locate commit SHA for tag %s in %s.',
+    raise ENikError.CreateFmt('Internal error: failed to locate commit SHA for tag `%s` in `%s`.',
       [ChosenVer.RawTag, Req.NormUrl]);
 
   ChooseGitCommit(Session, Req, CandidateCommit, ChosenVer.ToString, '', '');
@@ -794,8 +794,8 @@ begin
 
   if AOptions.Locked then
     raise ENikError.CreateFmt(
-      'nik.lock is missing or out of sync for dependency ''%s'' (%s). ' +
-      'Run ''nik pkg fetch'' or ''nik build'' without --locked to update nik.lock.',
+      '`nik.lock` is missing or out of sync for dependency `%s` (`%s`). ' +
+      'Run `nik pkg fetch` or `nik build` without --locked to update nik.lock.',
       [AReq.DisplayName, AReq.PkgId]);
 
   if AOptions.Offline then
@@ -1262,7 +1262,7 @@ var
   begin
     Result := ResolveRelativePath(Node.Dir, Path);
     if (Node.ConfinedTo <> '') and not IsPathInside(Result, Node.ConfinedTo) then
-      raise ENikError.CreateFmt('A path of package ''%s'' points outside of the fetched package: %s',
+      raise ENikError.CreateFmt('A path of package `%s` points outside of the fetched package: `%s`',
         [ConsumerDep.Name, Result]);
   end;
 
@@ -1400,7 +1400,7 @@ begin
       end;
     if not Found then
       raise ENikError.CreateFmt(
-        'nik.lock is out of sync for ''%s'' (--locked). Run ''nik pkg fetch'' to update nik.lock.',
+        'nik.lock is out of sync for `%s` (--locked). Run `nik pkg fetch` to update nik.lock.',
         [Desired[I].Id]);
   end;
   if (not Exact) or LockedPackageSetsMatch(Existing.Packages, Desired) then
@@ -1416,12 +1416,12 @@ begin
       end;
     if not Found then
       raise ENikError.CreateFmt(
-        'nik.lock lists ''%s'', which nik.yaml no longer needs (--locked). ' +
-        'Run ''nik pkg fetch'' to update nik.lock.',
+        'nik.lock lists `%s`, which nik.yaml no longer needs (--locked). ' +
+        'Run `nik pkg fetch` to update nik.lock.',
         [Existing.Packages[J].Id]);
   end;
   raise ENikError.Create(
-    'nik.lock is out of sync with nik.yaml (--locked). Run ''nik pkg fetch'' to update nik.lock.');
+    'nik.lock is out of sync with nik.yaml (--locked). Run `nik pkg fetch` to update nik.lock.');
 end;
 
 { Ends a resolution: --locked requires nik.lock to hold Desired (RequireLockHolds), otherwise nik.lock is

@@ -394,7 +394,7 @@ begin
 
   ExpFile := ExpandFileName(NormalizeNativeSeparators(Trim(FilePath)));
   if DirectoryExists(ExpFile) or (not FileExists(ExpFile)) then
-    raise ENikError.CreateFmt('Source file not found: %s', [ExpFile]);
+    raise ENikError.CreateFmt('Source file not found: `%s`', [ExpFile]);
 
   Result.FilePath := ExpFile;
 
@@ -442,7 +442,7 @@ begin
   end;
 
   if Buf = nil then
-    raise ENikError.CreateFmt('Unable to read source file: %s', [ExpFile]);
+    raise ENikError.CreateFmt('Unable to read source file: `%s`', [ExpFile]);
 
   MainUses := nil;
   ImplUses := nil;
@@ -955,7 +955,7 @@ begin
     raise ENikError.Create('Missing Pascal unit name.');
   if (Pos('/', CleanUnit) > 0) or (Pos('\', CleanUnit) > 0) or (Pos('..', CleanUnit) > 0) then
     raise ENikError.CreateFmt(
-      'Expected a unit name, not a file path: %s (use ''nik inspect outline <file>'' for files).',
+      'Expected a unit name, not a file path: `%s` (use `nik inspect outline <file>` for files).',
       [CleanUnit]
     );
 
@@ -975,11 +975,11 @@ begin
     begin
       if Env.SdkInstallPath = '' then
         raise ENikError.CreateFmt(
-          'Unit not found: %s (checked project/dependency search paths; no matching Free Pascal SDK is installed).',
+          'Unit not found: `%s` (checked project/dependency search paths; no matching Free Pascal SDK is installed).',
           [CleanUnit]
         );
       raise ENikError.CreateFmt(
-        'Unit not found: %s (checked project, dependency and SDK unit sources in %s).',
+        'Unit not found: `%s` (checked project, dependency and SDK unit sources in `%s`).',
         [CleanUnit, Env.SdkInstallPath]
       );
     end;
@@ -991,7 +991,7 @@ begin
 
     Buf := CodeToolBoss.LoadFile(FoundFile, True, False);
     if Buf = nil then
-      raise ENikError.CreateFmt('Unable to read unit source file: %s', [FoundFile]);
+      raise ENikError.CreateFmt('Unable to read unit source file: `%s`', [FoundFile]);
 
     MainUses := nil;
     ImplUses := nil;
@@ -1724,13 +1724,13 @@ begin
     EffScope := 'project';
   if (EffScope <> 'project') and (EffScope <> 'deps') and
      (EffScope <> 'sdk') and (EffScope <> 'all') then
-    raise ENikError.CreateFmt('Unknown scope ''%s'' (expected: project, deps, sdk, all).', [Scope]);
+    raise ENikError.CreateFmt('Unknown scope `%s` (expected: project, deps, sdk, all).', [Scope]);
 
   CleanUnitFilter := Trim(UnitFilter);
   if CleanUnitFilter <> '' then
     if (Pos('/', CleanUnitFilter) > 0) or (Pos('\', CleanUnitFilter) > 0) or (Pos('..', CleanUnitFilter) > 0) then
       raise ENikError.CreateFmt(
-        'Expected a unit name, not a file path: %s (use ''nik inspect outline <file>'' for files).',
+        'Expected a unit name, not a file path: `%s` (use `nik inspect outline <file>` for files).',
         [CleanUnitFilter]
       );
 
@@ -1762,11 +1762,11 @@ begin
       begin
         if Env.SdkInstallPath = '' then
           raise ENikError.CreateFmt(
-            'Unit not found: %s (checked project/dependency search paths; no matching Free Pascal SDK is installed).',
+            'Unit not found: `%s` (checked project/dependency search paths; no matching Free Pascal SDK is installed).',
             [CleanUnitFilter]
           );
         raise ENikError.CreateFmt(
-          'Unit not found: %s (checked project, dependency and SDK unit sources in %s).',
+          'Unit not found: `%s` (checked project, dependency and SDK unit sources in `%s`).',
           [CleanUnitFilter, Env.SdkInstallPath]
         );
       end;
@@ -1801,7 +1801,7 @@ begin
     end;
 
     if MemberQuery = '' then
-      raise ENikError.CreateFmt('Invalid symbol query: %s', [CleanQuery]);
+      raise ENikError.CreateFmt('Invalid symbol query: `%s`', [CleanQuery]);
 
     NeedA := LowerCase(MemberQuery);
     NeedB := LowerCase(ContainerQuery);
@@ -1980,7 +1980,7 @@ begin
     AbsRoot := ExpandFileName(NormalizeNativeSeparators(RootDir));
   AbsRoot := ExcludeTrailingPathDelimiter(AbsRoot);
   if not DirectoryExists(AbsRoot) then
-    raise ENikError.CreateFmt('Directory not found: %s', [RootDir]);
+    raise ENikError.CreateFmt('Directory not found: `%s`', [RootDir]);
   ScanDir(AbsRoot);
 end;
 
@@ -2224,7 +2224,7 @@ begin
     end;
   end;
 
-  raise ENikError.CreateFmt('Unknown schema section ''%s'' (available: %s).', [Wanted, ValidNames]);
+  raise ENikError.CreateFmt('Unknown schema section `%s` (available: %s).', [Wanted, ValidNames]);
 end;
 
 function KeysForSchemaSection(const Section: TSchemaSectionEntry): TManifestKeySpecArray;

@@ -213,10 +213,10 @@ begin
 
   // id and fileName become directory and file names below ~/.nikrun/sdk/<kind>/.
   if not IsSafePathSegment(Archive.Id) then
-    raise ENikError.CreateFmt('Invalid index.json: %s id ''%s'' is not a plain directory name.',
+    raise ENikError.CreateFmt('Invalid `index.json`: %s id `%s` is not a plain directory name.',
       [SdkComponentKindName(Kind), Archive.Id]);
   if (Archive.FileName <> '') and (not IsSafePathSegment(Archive.FileName)) then
-    raise ENikError.CreateFmt('Invalid index.json: fileName ''%s'' of %s ''%s'' is not a plain file name.',
+    raise ENikError.CreateFmt('Invalid `index.json`: `fileName` `%s` of %s `%s` is not a plain file name.',
       [Archive.FileName, SdkComponentKindLabel(Kind), Archive.Id]);
 end;
 
@@ -332,12 +332,12 @@ var
 begin
   LabelText := SdkComponentKindLabel(Kind);
   if Trim(DownloadUrl) = '' then
-    raise ENikError.CreateFmt('%s ''%s'' has no downloadUrl in the SDK index.', [LabelText, Id]);
+    raise ENikError.CreateFmt('%s `%s` has no `downloadUrl` in the SDK index.', [LabelText, Id]);
   if not IsSafePathSegment(FileName) then
-    raise ENikError.CreateFmt('%s ''%s'' has no valid fileName in the SDK index.', [LabelText, Id]);
+    raise ENikError.CreateFmt('%s `%s` has no valid `fileName` in the SDK index.', [LabelText, Id]);
   if Trim(Sha256) = '' then
     raise ENikError.CreateFmt(
-      '%s ''%s'' has no sha256 in the SDK index; refusing to install an unverified archive.',
+      '%s `%s` has no `sha256` in the SDK index; refusing to install an unverified archive.',
       [LabelText, Id]);
 end;
 
@@ -494,7 +494,7 @@ begin
     Data := GetJSON(StripUtf8Bom(JsonText));
   except
     on E: Exception do
-      raise ENikError.CreateFmt('Failed to parse index.json: %s', [E.Message]);
+      raise ENikError.CreateFmt('Failed to parse `index.json`: %s', [E.Message]);
   end;
 
   try
@@ -745,7 +745,7 @@ begin
       Entry := Compilers[I];
       if (Pin.Sha256 <> '') and (Entry.Sha256 <> '') and (not SameText(Pin.Sha256, Entry.Sha256)) then
         raise ENikError.CreateFmt(
-          'The SDK index lists %s with SHA-256 %s, but nik.lock pins it with %s. The archive was replaced; ' +
+          'The SDK index lists `%s` with SHA-256 `%s`, but `nik.lock` pins it with `%s`. The archive was replaced; ' +
           'check the SDK index before you update nik.lock.',
           [Entry.Id, Entry.Sha256, Pin.Sha256]);
       Exit(True);

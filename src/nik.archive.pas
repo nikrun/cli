@@ -130,11 +130,11 @@ begin
       if UnZipper.Entries[I].OS = OS_OSX then
         HasOsx := True;
       if not SanitizeRelativeArchiveEntry(UnZipper.Entries[I].ArchiveFileName, CleanRel) then
-        raise ENikError.CreateFmt('Unsafe archive entry ''%s'' in %s.',
+        raise ENikError.CreateFmt('Unsafe archive entry `%s` in `%s`.',
           [UnZipper.Entries[I].ArchiveFileName, AZipPath]);
       Inc(Total, UnZipper.Entries[I].Size);
       if Total > MAX_UNPACKED_ARCHIVE_BYTES then
-        raise ENikError.CreateFmt('Archive %s unpacks to more than %d bytes; refusing to extract it.',
+        raise ENikError.CreateFmt('Archive `%s` unpacks to more than %d bytes; refusing to extract it.',
           [AZipPath, MAX_UNPACKED_ARCHIVE_BYTES]);
     end;
   finally
@@ -189,7 +189,7 @@ var
 
   procedure Malformed;
   begin
-    raise ENikError.CreateFmt('Malformed zip archive %s.', [APath]);
+    raise ENikError.CreateFmt('Malformed zip archive `%s`.', [APath]);
   end;
 
 begin
@@ -314,7 +314,7 @@ begin
     on E: ENikError do
       raise;
     on E: Exception do
-      raise ENikError.CreateFmt('Failed to extract archive %s: %s', [AZipPath, E.Message]);
+      raise ENikError.CreateFmt('Failed to extract archive `%s`: %s', [AZipPath, E.Message]);
   end;
 end;
 
@@ -417,7 +417,7 @@ begin
           begin
             Inc(Total, ReadCount);
             if Total > MAX_UNPACKED_ARCHIVE_BYTES then
-              raise ENikError.CreateFmt('Archive %s unpacks to more than %d bytes; refusing to extract it.',
+              raise ENikError.CreateFmt('Archive `%s` unpacks to more than %d bytes; refusing to extract it.',
                 [ATarGzPath, MAX_UNPACKED_ARCHIVE_BYTES]);
             TarFile.WriteBuffer(Buf[0], ReadCount);
           end;
@@ -475,7 +475,7 @@ begin
         LongLink := '';
 
         if not SanitizeRelativeArchiveEntry(DirRec.Name, CleanRel) then
-          raise ENikError.CreateFmt('Unsafe tar archive entry ''%s'' in %s.', [DirRec.Name, ATarGzPath]);
+          raise ENikError.CreateFmt('Unsafe tar archive entry `%s` in `%s`.', [DirRec.Name, ATarGzPath]);
         if CleanRel = '' then
           Continue;
 
@@ -511,7 +511,7 @@ begin
             begin
               if (not SanitizeRelativeArchiveEntry(DirRec.LinkName, LinkRel)) or (LinkRel = '') or
                  (not FileExists(JoinPath(ADestDir, LinkRel))) then
-                raise ENikError.CreateFmt('Hard link ''%s'' in %s names no earlier file of the archive (''%s'').',
+                raise ENikError.CreateFmt('Hard link `%s` in `%s` names no earlier file of the archive (`%s`).',
                   [DirRec.Name, ATarGzPath, DirRec.LinkName]);
               EnsureDirExists(ExtractFileDir(OutPath));
               LinkedFile := TFileStream.Create(JoinPath(ADestDir, LinkRel), fmOpenRead or fmShareDenyWrite);
@@ -529,7 +529,7 @@ begin
           ftVolumeHeader:
             ; // The label of the archive, no file
           ftCharacter, ftBlock, ftFifo, ftDumpDir, ftMultiVolume:
-            raise ENikError.CreateFmt('Tar archive entry ''%s'' in %s is a device, FIFO or multi-volume entry, ' +
+            raise ENikError.CreateFmt('Tar archive entry `%s` in `%s` is a device, FIFO or multi-volume entry, ' +
               'which a package cannot contain.', [DirRec.Name, ATarGzPath]);
         else
           raise ENikError.CreateFmt('Unsupported TFileType ordinal: %d', [Ord(DirRec.FileType)]);
@@ -555,7 +555,7 @@ var
   {$ENDIF}
 begin
   if not FileExists(AZipPath) then
-    raise ENikError.CreateFmt('ZIP archive not found: %s', [AZipPath]);
+    raise ENikError.CreateFmt('ZIP archive not found: `%s`', [AZipPath]);
 
   ValidateZipEntriesSafe(AZipPath, HasLinks, HasOsx);
   EnsureDirExists(ADestDir);
@@ -598,7 +598,7 @@ end;
 procedure ExtractTarGzArchive(const ATarGzPath, ADestDir: string);
 begin
   if not FileExists(ATarGzPath) then
-    raise ENikError.CreateFmt('Archive not found: %s', [ATarGzPath]);
+    raise ENikError.CreateFmt('Archive not found: `%s`', [ATarGzPath]);
 
   EnsureDirExists(ADestDir);
   try
@@ -608,7 +608,7 @@ begin
     on E: ENikError do
       raise;
     on E: Exception do
-      raise ENikError.CreateFmt('Failed to extract archive %s: %s', [ATarGzPath, E.Message]);
+      raise ENikError.CreateFmt('Failed to extract archive `%s`: %s', [ATarGzPath, E.Message]);
   end;
 end;
 
@@ -665,7 +665,7 @@ begin
         if ((Rec.Attr and faDirectory) <> 0) and ((Rec.Attr and faSymLink) = 0) then
           MoveDirectoryAtomic(ChildSrc, ChildDst)
         else if not RenameFile(ChildSrc, ChildDst) then
-          raise ENikError.CreateFmt('Failed to unwrap archive entry %s.', [Rec.Name]);
+          raise ENikError.CreateFmt('Failed to unwrap archive entry `%s`.', [Rec.Name]);
       until SysUtils.FindNext(Rec) <> 0;
     finally
       SysUtils.FindClose(Rec);
@@ -688,7 +688,7 @@ begin
   else if (Ext = '.tar.gz') or (Ext = '.tgz') then
     ExtractTarGzArchive(AArchivePath, ADestDir)
   else
-    raise ENikError.CreateFmt('Unsupported package archive format: %s (expected .zip, .tar.gz, or .tgz).', [AArchivePath]);
+    raise ENikError.CreateFmt('Unsupported package archive format: `%s` (expected `.zip`, `.tar.gz`, or `.tgz`).', [AArchivePath]);
 
   if AStripSingleRoot then
     UnwrapSingleRootDirectory(ADestDir);

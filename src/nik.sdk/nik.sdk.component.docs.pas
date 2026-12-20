@@ -98,7 +98,7 @@ begin
     raise ENikError.CreateFmt('Incomplete Documentation manifest in %s.', [SourceLabel]);
 
   if not IsSafePathSegment(Id) then
-    raise ENikError.CreateFmt('Invalid id ''%s'' in %s (must be a plain directory name).',
+    raise ENikError.CreateFmt('Invalid id `%s` in %s (must be a plain directory name).',
       [Id, SourceLabel]);
 
   RequireKnownSdkChannel(Channel, SourceLabel);
@@ -154,7 +154,7 @@ var
 begin
   ManifestFile := ManifestPath(Dir);
   if not FileExists(ManifestFile) then
-    raise ENikError.CreateFmt('Invalid Documentation directory (%s missing): %s',
+    raise ENikError.CreateFmt('Invalid Documentation directory (`%s` missing): `%s`',
       [SDK_COMPONENT_MANIFEST_FILENAME, Dir]);
   Result := ParseJson(ReadFileTextUtf8(ManifestFile),
     SDK_COMPONENT_MANIFEST_FILENAME + ' in ' + Dir);
@@ -234,7 +234,7 @@ procedure TDocsManifest.CheckMatchesEntry(const Entry: TRemoteDocsEntry);
   procedure Mismatch(const Field, Expected, Actual: string);
   begin
     raise ENikError.CreateFmt(
-      'Documentation archive %s does not match the SDK index: %s is ''%s'' in its %s, the index says ''%s''.',
+      'Documentation archive `%s` does not match the SDK index: `%s` is `%s` in its `%s`, the index says `%s`.',
       [Entry.FileName, Field, Actual, SDK_COMPONENT_MANIFEST_FILENAME, Expected]);
   end;
 
@@ -328,7 +328,7 @@ end;
 procedure TSdkDocs.CheckBeforeInstall(const SourceLabel: string);
 begin
   if not TDocsResolvedPaths.FromManifest(InstallPath, FManifest).IsHealthy then
-    raise ENikError.CreateFmt('Incomplete Documentation %s: xml directory is missing.', [SourceLabel]);
+    raise ENikError.CreateFmt('Incomplete Documentation %s: `xml` directory is missing.', [SourceLabel]);
 end;
 
 function TSdkDocs.IsInstalledIntact: Boolean;

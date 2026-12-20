@@ -61,7 +61,7 @@ begin
   ActiveRunner := Runner;
   Tool := ActiveRunner.FindProgram('curl');
   if Tool = '' then
-    raise ENikError.Create('''curl'' was not found in PATH.');
+    raise ENikError.Create('`curl` was not found in PATH.');
 
   Request := NewProcessRequest(Tool, ['-fSL', '-sS']);
   if Options.UserAgent <> '' then

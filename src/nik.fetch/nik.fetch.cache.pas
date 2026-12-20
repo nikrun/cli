@@ -224,7 +224,7 @@ begin
     if Lock = nil then
     begin
       if GetTickCount64 - Started >= PublishLockTimeoutMs then
-        raise ENikError.CreateFmt('Gave up after %d s waiting for another nik process that writes %s.',
+        raise ENikError.CreateFmt('Gave up after %d s waiting for another nik process that writes `%s`.',
           [PublishLockTimeoutMs div 1000, FinalDir]);
       Sleep(50);
     end;
@@ -286,8 +286,8 @@ begin
           if MarkerIntegrity <> '' then
           begin
             if Result then
-              raise ENikError.CreateFmt('Commit ''%s'' of Git dependency ''%s'' is ambiguous: it matches the ' +
-                'cached commits %s and %s. Pin more digits of the commit.',
+              raise ENikError.CreateFmt('Commit `%s` of Git dependency `%s` is ambiguous: it matches the ' +
+                'cached commits `%s` and `%s`. Pin more digits of the commit.',
                 [CommitOrPrefix, NormRepoUrl, ResolvedCommit40, LowerCase(Rec.Name)]);
             ResolvedCommit40 := LowerCase(Rec.Name);
             CacheDir := CandidateDir;

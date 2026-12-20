@@ -88,7 +88,7 @@ begin
     Fail('an explicit host without a build of its own');
   except
     on E: ENikError do
-      AssertTrue('names the host: ' + E.Message, Pos('target aarch64-win64.', E.Message) > 0);
+      AssertTrue('names the host: ' + E.Message, Pos('target `aarch64-win64`.', E.Message) > 0);
   end;
 
   // Pinning selects the pinned commit rather than the newest snapshot

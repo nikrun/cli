@@ -2444,7 +2444,7 @@ begin
   begin
     if FLastErrorMsg = '' then
       FLastErrorMsg := Trim(FDbg.ErrorStateMessage + ' ' + FDbg.ErrorStateInfo);
-    raise ENikError.CreateFmt('Cannot debug %s: %s', [ExePath, FLastErrorMsg]);
+    raise ENikError.CreateFmt('Cannot debug `%s`: %s', [ExePath, FLastErrorMsg]);
   end;
 
   for I := 0 to High(FFileBreakpoints) do

@@ -118,7 +118,7 @@ begin
   AssertTrue('git with a version', Dep.Kind = dskGitRepo);
   AssertTrue('version pin', Dep.Pin.Kind = gpkVersion);
   AssertEquals('^1.2.0', Dep.Pin.Value);
-  AssertTrue('the URL keeps no ''@'' part: ' + Dep.Url, Pos('@', Dep.Url) = 0);
+  AssertTrue('the URL keeps no `@` part: ' + Dep.Url, Pos('@', Dep.Url) = 0);
 
   Dep := DependencyOf('https://github.com/o/r@ABCDEF1');
   AssertTrue('git with a commit', Dep.Kind = dskGitRepo);
@@ -137,16 +137,16 @@ begin
   AssertTrue('archive URL', Dep.Kind = dskArchiveUrl);
 
   Dep := DependencyOf('ssh://git@example.com/o/r@~1.2.0');
-  AssertEquals('only an ''@'' in the path separates the version', '~1.2.0', Dep.Pin.Value);
+  AssertEquals('only an `@` in the path separates the version', '~1.2.0', Dep.Pin.Value);
 end;
 
 procedure TDependencySpecTests.TestScalarDependencySyntaxErrors;
 begin
   ExpectScalarError('owner/repo', 'nik.yaml:7: Ambiguous dependency');
-  ExpectScalarError('https://github.com/o/r', 'must include ''@<version>''');
+  ExpectScalarError('https://github.com/o/r', 'must include `@<version>`');
   ExpectScalarError('https://github.com/o/r@', 'empty version/commit specifier');
   ExpectScalarError('https://github.com/o/r@a..b', 'Invalid version, commit, branch or tag');
-  ExpectScalarError('ssh://git@example.com/a.zip', 'nik.yaml:7: Archive dependency ''lib'' uses ssh://');
+  ExpectScalarError('ssh://git@example.com/a.zip', 'nik.yaml:7: Archive dependency `lib` uses ssh://');
 end;
 
 procedure TDependencySpecTests.TestMappedDependencyKinds;
@@ -193,30 +193,30 @@ procedure TDependencySpecTests.TestMappedDependencyErrors;
 begin
   ExpectMappedError(['path=./x', 'subpath=../up'], 'nik.yaml:11:');
   ExpectMappedError(['path=./x.zip', 'sha256=123'],
-    'nik.yaml:11: Invalid SHA-256 hex digest ''123'' in ''program.dependencies.lib.sha256''');
+    'nik.yaml:11: Invalid SHA-256 hex digest `123` in `program.dependencies.lib.sha256`');
   ExpectMappedError(['url=https://github.com/o/r', 'version=^1.0.0', 'branch=main'],
-    'nik.yaml:7: Dependency ''lib'' can specify only one of');
+    'nik.yaml:7: Dependency `lib` can specify only one of');
   ExpectMappedError(['url=https://github.com/o/r', 'version=^1.0.0', 'tag=2.4-stable'],
-    'nik.yaml:7: Dependency ''lib'' can specify only one of');
+    'nik.yaml:7: Dependency `lib` can specify only one of');
   ExpectMappedError(['url=https://github.com/o/r', 'branch=main', 'tag=2.4-stable'],
-    'nik.yaml:7: Dependency ''lib'' can specify only one of');
+    'nik.yaml:7: Dependency `lib` can specify only one of');
   ExpectMappedError(['url=https://github.com/o/r', 'rev=abcdef1', 'tag=2.4-stable'],
-    'nik.yaml:7: Dependency ''lib'' can specify only one of');
+    'nik.yaml:7: Dependency `lib` can specify only one of');
   ExpectMappedError(['url=https://github.com/o/r', 'version=^^1'], 'nik.yaml:11:');
-  ExpectMappedError(['url=https://github.com/o/r', 'rev=xyz'], 'nik.yaml:11: Invalid commit hash ''xyz''');
-  ExpectMappedError(['url=https://github.com/o/r', 'branch=a..b'], 'nik.yaml:11: Invalid branch name ''a..b''');
-  ExpectMappedError(['url=https://github.com/o/r', 'tag=a..b'], 'nik.yaml:11: Invalid tag name ''a..b''');
-  ExpectMappedError(['url=https://github.com/o/r', 'tag=-flag'], 'nik.yaml:11: Invalid tag name ''-flag''');
-  ExpectMappedError(['subpath=src'], 'nik.yaml:7: Dependency ''lib'' must specify ''path'' or ''url''.');
-  ExpectMappedError(['path=https://github.com/o/r'], 'nik.yaml:10: ''program.dependencies.lib.path'' must be a local filesystem path');
-  ExpectMappedError(['url=https://github.com/o/r@^1.0.0'], 'nik.yaml:10: In mapping form, specify ''version''');
-  ExpectMappedError(['path=./x', 'version=^1.0.0'], 'nik.yaml:7: Local dependency ''lib'' cannot specify');
-  ExpectMappedError(['path=./x', 'tag=2.4-stable'], 'nik.yaml:7: Local dependency ''lib'' cannot specify');
-  ExpectMappedError(['path=./x', 'sha256=' + StringOfChar('a', 64)], 'nik.yaml:11: ''program.dependencies.lib.sha256'' is only valid on archive');
-  ExpectMappedError(['url=ssh://git@example.com/v.zip'], 'nik.yaml:10: Archive dependency ''lib'' uses ssh://');
-  ExpectMappedError(['url=https://github.com/o/r'], 'nik.yaml:7: Git dependency ''lib'' with ''url'' must specify');
+  ExpectMappedError(['url=https://github.com/o/r', 'rev=xyz'], 'nik.yaml:11: Invalid commit hash `xyz`');
+  ExpectMappedError(['url=https://github.com/o/r', 'branch=a..b'], 'nik.yaml:11: Invalid branch name `a..b`');
+  ExpectMappedError(['url=https://github.com/o/r', 'tag=a..b'], 'nik.yaml:11: Invalid tag name `a..b`');
+  ExpectMappedError(['url=https://github.com/o/r', 'tag=-flag'], 'nik.yaml:11: Invalid tag name `-flag`');
+  ExpectMappedError(['subpath=src'], 'nik.yaml:7: Dependency `lib` must specify `path` or `url`.');
+  ExpectMappedError(['path=https://github.com/o/r'], 'nik.yaml:10: `program.dependencies.lib.path` must be a local filesystem path');
+  ExpectMappedError(['url=https://github.com/o/r@^1.0.0'], 'nik.yaml:10: In mapping form, specify `version`');
+  ExpectMappedError(['path=./x', 'version=^1.0.0'], 'nik.yaml:7: Local dependency `lib` cannot specify');
+  ExpectMappedError(['path=./x', 'tag=2.4-stable'], 'nik.yaml:7: Local dependency `lib` cannot specify');
+  ExpectMappedError(['path=./x', 'sha256=' + StringOfChar('a', 64)], 'nik.yaml:11: `program.dependencies.lib.sha256` is only valid on archive');
+  ExpectMappedError(['url=ssh://git@example.com/v.zip'], 'nik.yaml:10: Archive dependency `lib` uses ssh://');
+  ExpectMappedError(['url=https://github.com/o/r'], 'nik.yaml:7: Git dependency `lib` with `url` must specify');
   ExpectMappedError(['url=https://github.com/o/r', 'rev=abcdef1', 'sha256=' + StringOfChar('a', 64)],
-    'nik.yaml:12: ''program.dependencies.lib.sha256'' is only supported on direct archive dependencies');
+    'nik.yaml:12: `program.dependencies.lib.sha256` is only supported on direct archive dependencies');
 end;
 
 initialization

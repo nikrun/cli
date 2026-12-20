@@ -505,7 +505,7 @@ begin
     AssertEquals(1, ExitCode);
     AssertFalse(Root.Booleans['success']);
     AssertEquals(1, Root.Integers['exitCode']);
-    AssertTrue(Root.Strings['error'], Pos('No nik.yaml found in directory', Root.Strings['error']) > 0);
+    AssertTrue(Root.Strings['error'], Pos('No `nik.yaml` found in directory', Root.Strings['error']) > 0);
   finally
     Root.Free;
   end;
@@ -538,7 +538,7 @@ begin
     AssertEquals(1, ExitCode);
     AssertFalse(Root.Booleans['success']);
     AssertTrue(Root.Strings['error'],
-      Pos('Profile ''nope'' is not defined in ''program.profiles'' (available: debug, release, fpc331, ci).',
+      Pos('Profile `nope` is not defined in `program.profiles` (available: debug, release, fpc331, ci).',
         Root.Strings['error']) > 0);
   finally
     Root.Free;
@@ -554,7 +554,7 @@ begin
     Fail('Expected ENikError for an unknown profile');
   except
     on E: ENikError do
-      AssertTrue(E.Message, Pos('Profile ''nope'' is not defined', E.Message) > 0);
+      AssertTrue(E.Message, Pos('Profile `nope` is not defined', E.Message) > 0);
   end;
 end;
 
@@ -1070,7 +1070,7 @@ begin
     AssertEquals(1, ExitCode);
     AssertFalse(Root.Booleans['success']);
     AssertEquals(1, Root.Integers['exitCode']);
-    AssertTrue(Root.Strings['error'], Pos('Unit not found: DoesNotExist', Root.Strings['error']) > 0);
+    AssertTrue(Root.Strings['error'], Pos('Unit not found: `DoesNotExist`', Root.Strings['error']) > 0);
   finally
     Root.Free;
   end;
@@ -1080,7 +1080,7 @@ begin
     Fail('Expected ENikError for missing unit');
   except
     on E: ENikError do
-      AssertTrue(E.Message, Pos('Unit not found: DoesNotExist', E.Message) > 0);
+      AssertTrue(E.Message, Pos('Unit not found: `DoesNotExist`', E.Message) > 0);
   end;
 end;
 

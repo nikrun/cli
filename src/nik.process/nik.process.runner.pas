@@ -241,7 +241,7 @@ begin
       if (Request.TimeoutMs > 0) and (GetTickCount64 - StartTick >= QWord(Request.TimeoutMs)) then
       begin
         Proc.Terminate(1);
-        raise ENikError.CreateFmt('''%s'' did not finish within %s and was stopped.',
+        raise ENikError.CreateFmt('`%s` did not finish within %s and was stopped.',
           [ExtractFileName(Request.Executable), DurationText(Request.TimeoutMs)]);
       end;
       ReadAny := Proc.DrainOutput(OutMem, Request.OnOutputChunk);

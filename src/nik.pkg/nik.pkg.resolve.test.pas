@@ -766,7 +766,7 @@ begin
     on E: ENikError do
       Msg := E.Message;
   end;
-  AssertTrue('fetch fails: ' + Msg, Pos('has no branch or tag ''v1.2''', Msg) > 0);
+  AssertTrue('fetch fails: ' + Msg, Pos('has no branch or tag `v1.2`', Msg) > 0);
   AssertTrue('the error suggests a version constraint: ' + Msg, Pos('^1.2.0', Msg) > 0);
 end;
 
@@ -883,7 +883,7 @@ begin
     Sink.Free;
   end;
   AssertTrue('a warning names both tags: ' + GWarnings,
-    (Pos('''v1.2.0'' and ''1.2.0''', GWarnings) > 0) or (Pos('''1.2.0'' and ''v1.2.0''', GWarnings) > 0));
+    (Pos('`v1.2.0` and `1.2.0`', GWarnings) > 0) or (Pos('`1.2.0` and `v1.2.0`', GWarnings) > 0));
   AssertTrue('it names the package', Pos('twintags', GWarnings) > 0);
   AssertTrue('tags on one commit need no warning', Pos('sametags', GWarnings) = 0);
   AssertEquals('once per command', Length(GWarnings) - Length(StringReplace(GWarnings, 'different commits', '',
@@ -970,7 +970,7 @@ begin
   // nik.lock lists app, which nik.yaml no longer needs
   WriteFileTextUtf8(JoinPath(Dir, 'nik.yaml'), CoreOnly + '    core: ' + GCoreUrl + '@^1.0.0' + LineEnding);
   Msg := LockedFetchError;
-  AssertTrue('names the stale package: ' + Msg, Pos('''' + AppId + '''', Msg) > 0);
+  AssertTrue('names the stale package: ' + Msg, Pos('`' + AppId + '`', Msg) > 0);
 
   // nik.lock lacks app, which nik.yaml needs again
   Fetch(Dir, False, '', False);
@@ -1015,7 +1015,7 @@ begin
     on E: ENikError do
       Msg := E.Message;
   end;
-  AssertTrue('fetch: ' + Msg, Pos('has no branch ''Main''', Msg) > 0);
+  AssertTrue('fetch: ' + Msg, Pos('has no branch `Main`', Msg) > 0);
 end;
 
 procedure TPkgResolveTests.TestExactTagHintsAndConflicts;

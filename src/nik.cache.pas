@@ -260,12 +260,12 @@ begin
     if Result <> nil then
       Exit;
     if Int64(GetTickCount64 - Started) >= TimeoutMs then
-      raise ENikError.CreateFmt('Gave up after %d s waiting for another nik process that uses the unit cache %s ' +
-        '(lock file %s).', [TimeoutMs div 1000, CleanDisplay, LockPath]);
+      raise ENikError.CreateFmt('Gave up after %d s waiting for another nik process that uses the unit cache `%s` ' +
+        '(lock file `%s`).', [TimeoutMs div 1000, CleanDisplay, LockPath]);
     if (not Quiet) and (not Announced) then
     begin
       // A note goes to stderr at once: a caller watching it must see the message while nik waits
-      LogNote(Format('Waiting for another nik process that uses the unit cache %s (up to %d min)...',
+      LogNote(Format('Waiting for another nik process that uses the unit cache `%s` (up to %d min)...',
         [CleanDisplay, TimeoutMs div 60000]));
       Announced := True;
     end;

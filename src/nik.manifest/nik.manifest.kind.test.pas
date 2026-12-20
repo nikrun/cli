@@ -125,7 +125,7 @@ begin
     on E: ENikError do
       Message := E.Message;
   end;
-  AssertEquals('Cannot determine binary artifact kind for a source-only ''package'' manifest.', Message);
+  AssertEquals('Cannot determine binary artifact kind for a source-only `package` manifest.', Message);
 end;
 
 procedure TArtifactKindTests.TestNameRules;
@@ -202,7 +202,7 @@ begin
     on E: ENikError do
       Message := E.Message;
   end;
-  AssertEquals('c:\demo\nik.yaml:3: Missing required ''program.entry'' (e.g. src/main.pas) for profile ''debug''.',
+  AssertEquals('c:\demo\nik.yaml:3: Missing required `program.entry` (e.g. src/main.pas) for profile `debug`.',
     Message);
 
   Message := '';
@@ -212,8 +212,8 @@ begin
     on E: ENikError do
       Message := E.Message;
   end;
-  AssertEquals('c:\demo\nik.yaml:3: ''library'' requires ''entry'' (builds a native .dll/.so/.dylib). ' +
-    'Did you mean ''package'' for a Pascal unit package?', Message);
+  AssertEquals('c:\demo\nik.yaml:3: `library` requires `entry` (builds a native .dll/.so/.dylib). ' +
+    'Did you mean `package` for a Pascal unit package?', Message);
 end;
 
 procedure TArtifactKindTests.TestPackageDropsEntryAndOutput;

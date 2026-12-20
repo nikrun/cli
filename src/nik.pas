@@ -90,7 +90,7 @@ begin
     end;
     on E: Exception do
     begin
-      ReportFatalError(E.Message, 1);
+      ReportFatalError(E.Message, 1, True);
       ExitCode := 1;
     end;
   end;

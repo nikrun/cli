@@ -133,9 +133,9 @@ end;
 
 procedure TMcpCommandTests.TestSocketPortMustBeInRange;
 begin
-  AssertEquals('Invalid TCP port for --socket: ''0'' (expected 1..65535).', SocketError('0'));
-  AssertEquals('Invalid TCP port for --socket: ''65536'' (expected 1..65535).', SocketError('65536'));
-  AssertEquals('Invalid TCP port for --socket: ''-1'' (expected 1..65535).', SocketError('-1'));
+  AssertEquals('Invalid TCP port for --socket: `0` (expected 1..65535).', SocketError('0'));
+  AssertEquals('Invalid TCP port for --socket: `65536` (expected 1..65535).', SocketError('65536'));
+  AssertEquals('Invalid TCP port for --socket: `-1` (expected 1..65535).', SocketError('-1'));
 end;
 
 initialization

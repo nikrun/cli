@@ -56,7 +56,7 @@ function RequireValidTargetTriplet(const Raw: string): string;
 begin
   if not TryNormalizeTargetTriplet(Raw, Result) then
     raise ENikError.CreateFmt(
-      'Invalid target ''%s'' (expected %s).',
+      'Invalid target `%s` (expected %s).',
       [Trim(Raw), FormatSupportedTargetsList(True)]);
 end;
 
@@ -99,12 +99,12 @@ function DescribeUnsupportedCrossBuild(Host, Target: TPlatform): string;
 begin
   if Target.IsDarwin then
     Result := Format(
-      'Cross-compiling from host ''%s'' to target ''%s'' is not supported yet: macOS targets require an Apple SDK sysroot and Mach-O linker (Stage 3). ' +
+      'Cross-compiling from host `%s` to target `%s` is not supported yet: macOS targets require an Apple SDK sysroot and Mach-O linker (Stage 3). ' +
       'Supported cross targets on this host include x86_64-win64, x86_64-linux, and aarch64-linux (plus same-OS macOS cross on macOS, or x86_64-win64 -> aarch64-win64).',
       [Host.Triplet, Target.Triplet])
   else
     Result := Format(
-      'Cross-compiling from host ''%s'' to target ''%s'' is not supported in this toolchain configuration.',
+      'Cross-compiling from host `%s` to target `%s` is not supported in this toolchain configuration.',
       [Host.Triplet, Target.Triplet]);
 end;
 
@@ -135,12 +135,12 @@ begin
   if Mode = cbmUnsupported then
     raise ENikError.Create(DescribeUnsupportedCrossBuild(HostPlat, Target));
   if Mode = cbmNative then
-    raise ENikError.CreateFmt('GenerateCrossFpcCfg called for non-cross target %s.', [Target.Triplet]);
+    raise ENikError.CreateFmt('GenerateCrossFpcCfg called for non-cross target `%s`.', [Target.Triplet]);
 
   HostPaths := Compiler.ResolvePaths;
   TargetPaths := TargetUnits.ResolvePaths;
   if TargetPaths.UnitsDir = '' then
-    raise ENikError.CreateFmt('Target Units ''%s'' does not declare paths.units.', [TargetUnits.Manifest.Id]);
+    raise ENikError.CreateFmt('Target Units `%s` does not declare paths.units.', [TargetUnits.Manifest.Id]);
 
   NormalizedHostBin := NormalizeForwardSlashes(HostPaths.BinDir);
   NormalizedTargetUnits := NormalizeForwardSlashes(TargetPaths.UnitsDir);
@@ -163,8 +163,8 @@ begin
     end;
     if (ClangBin = '') or (not FileExists(ClangBin)) then
       raise ENikError.CreateFmt(
-        'Cross-compiling from %s to %s requires LLVM clang (clang.exe) as the ARM64 Windows assembler, ' +
-        'but neither the Compiler (%s) nor PATH contains clang.exe. Install LLVM/clang or llvm-mingw and ensure clang.exe is on PATH.',
+        'Cross-compiling from `%s` to `%s` requires LLVM clang (`clang.exe`) as the ARM64 Windows assembler, ' +
+        'but neither the Compiler (`%s`) nor PATH contains `clang.exe`. Install LLVM/clang or llvm-mingw and ensure `clang.exe` is on PATH.',
         [HostPlat.Triplet, Target.Triplet, Compiler.Manifest.Id]);
     ClangDir := NormalizeForwardSlashes(ExtractFileDir(ClangBin));
   end
@@ -172,14 +172,14 @@ begin
   begin
     if not Toolchain.HasCrossTools then
       raise ENikError.CreateFmt(
-        'Cross-compiling from %s to %s requires Linux GNU cross-binutils. Run ''nik sdk install %s --target %s'' or build without --offline.',
+        'Cross-compiling from `%s` to `%s` requires Linux GNU cross-binutils. Run `nik sdk install %s --target %s` or build without `--offline`.',
         [HostPlat.Triplet, Target.Triplet, Compiler.Manifest.FpcVersion, Target.Triplet]);
     CrossToolsPaths := Toolchain.CrossTools.ResolvePaths;
     CrossPrefix := '';
     if (not Toolchain.CrossTools.FindPrefixForTarget(Target, CrossPrefix)) or
        (CrossToolsPaths.BinDir = '') or (not DirectoryExists(CrossToolsPaths.BinDir)) or (CrossPrefix = '') then
       raise ENikError.CreateFmt(
-        'Installed Cross-Tools ''%s'' is missing bin directory or tool prefix for %s.',
+        'Installed Cross-Tools `%s` is missing bin directory or tool prefix for `%s`.',
         [Toolchain.CrossTools.Manifest.Id, Target.Triplet]);
     NormalizedCrossBin := TrimTrailingForwardSlash(CrossToolsPaths.BinDir);
 
@@ -187,7 +187,7 @@ begin
     begin
       SysrootDir := Trim(Toolchain.SysrootPathOverride);
       if not DirectoryExists(SysrootDir) then
-        raise ENikError.CreateFmt('Linux Sysroot directory does not exist: %s', [SysrootDir]);
+        raise ENikError.CreateFmt('Linux Sysroot directory does not exist: `%s`', [SysrootDir]);
       if Toolchain.HasSysroot then
         DynLinker := Trim(Toolchain.Sysroot.Manifest.Paths.DynamicLinker);
     end
@@ -197,13 +197,13 @@ begin
       SysrootDir := SysrootPaths.SysrootDir;
       if (SysrootDir = '') or (not DirectoryExists(SysrootDir)) then
         raise ENikError.CreateFmt(
-          'Installed Sysroot ''%s'' is missing its sysroot directory (%s).',
+          'Installed Sysroot `%s` is missing its sysroot directory (`%s`).',
           [Toolchain.Sysroot.Manifest.Id, SysrootDir]);
       DynLinker := Trim(SysrootPaths.DynamicLinker);
     end
     else
       raise ENikError.CreateFmt(
-        'Cross-compiling from %s to %s requires a Linux Sysroot. Run ''nik sdk install %s --target %s'' (or pass --sysroot <dir>).',
+        'Cross-compiling from `%s` to `%s` requires a Linux Sysroot. Run `nik sdk install %s --target %s` (or pass `--sysroot <dir>`).',
         [HostPlat.Triplet, Target.Triplet, Compiler.Manifest.FpcVersion, Target.Triplet]);
 
     NormalizedSysroot := TrimTrailingForwardSlash(SysrootDir);
@@ -317,8 +317,8 @@ end;
 procedure RequireHostCanRun(const Host, Target: TPlatform);
 begin
   if not Host.CanRun(Target) then
-    raise ENikError.CreateFmt('Cannot run a ''%s'' binary on host ''%s''. ' +
-      'Use ''nik build --target %s'' to cross-compile without running.',
+    raise ENikError.CreateFmt('Cannot run a `%s` binary on host `%s`. ' +
+      'Use `nik build --target %s` to cross-compile without running.',
       [Target.Triplet, Host.Triplet, Target.Triplet]);
 end;
 

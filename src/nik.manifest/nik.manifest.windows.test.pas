@@ -217,11 +217,11 @@ end;
 
 procedure TWindowsSectionTests.TestUnknownKeyIsRejected;
 begin
-  ExpectError(HEAD + '  windows:' + LineEnding + '    icons: a.ico' + LineEnding, 'did you mean ''icon''');
+  ExpectError(HEAD + '  windows:' + LineEnding + '    icons: a.ico' + LineEnding, 'did you mean `icon`');
   ExpectError(HEAD + '  windows:' + LineEnding + '    info:' + LineEnding + '      compny: x' + LineEnding,
-    'did you mean ''company''');
+    'did you mean `company`');
   ExpectError(HEAD + '  windows:' + LineEnding + '    manifest:' + LineEnding + '      utf: true' + LineEnding,
-    'did you mean ''utf8''');
+    'did you mean `utf8`');
 end;
 
 procedure TWindowsSectionTests.TestInvalidVersionIsRejected;
@@ -285,22 +285,22 @@ end;
 procedure TWindowsSectionTests.TestPackageRejectsWindowsSection;
 begin
   ExpectError('package:' + LineEnding + '  windows:' + LineEnding + '    icon: a.ico' + LineEnding,
-    'cannot specify ''windows''');
+    'cannot specify `windows`');
 end;
 
 procedure TWindowsSectionTests.TestTestOverlayRejectsWindowsSection;
 begin
   ExpectError(HEAD + '  test:' + LineEnding + '    windows:' + LineEnding + '      icon: a.ico' + LineEnding,
-    'Unknown key ''windows''');
+    'Unknown key `windows`');
 end;
 
 procedure TWindowsSectionTests.TestNonMappingSectionsAreRejected;
 begin
-  ExpectError(HEAD + '  windows: yes' + LineEnding, '''program.windows'' must be a mapping');
+  ExpectError(HEAD + '  windows: yes' + LineEnding, '`program.windows` must be a mapping');
   ExpectError(HEAD + '  windows:' + LineEnding + '    info: yes' + LineEnding,
-    '''program.windows.info'' must be a mapping');
+    '`program.windows.info` must be a mapping');
   ExpectError(HEAD + '  windows:' + LineEnding + '    manifest: yes' + LineEnding,
-    '''program.windows.manifest'' must be a mapping');
+    '`program.windows.manifest` must be a mapping');
 end;
 
 initialization

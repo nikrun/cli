@@ -121,7 +121,7 @@ begin
   if (FileCount = 0) and (SubDirCount = 1) and ComponentManifestExistsIn(SingleDir) then
     Exit(SingleDir);
 
-  raise ENikError.CreateFmt('Invalid %s archive: %s missing at archive root.',
+  raise ENikError.CreateFmt('Invalid %s archive: `%s` missing at archive root.',
     [KindLabel, SDK_COMPONENT_MANIFEST_FILENAME]);
 end;
 
@@ -235,7 +235,7 @@ var
   Comp, Existing: TSdkComponent;
 begin
   if not FileExists(ZipPath) then
-    raise ENikError.CreateFmt('%s archive not found: %s', [KindLabel, ZipPath]);
+    raise ENikError.CreateFmt('%s archive not found: `%s`', [KindLabel, ZipPath]);
 
   ExpectedHash := LowerCase(Trim(ExpectedSha256));
   if ExpectedHash = '' then
@@ -248,15 +248,15 @@ begin
   begin
     if not SameText(ActualHash, ExpectedHash) then
       raise ENikError.CreateFmt(
-        'SHA-256 checksum mismatch for %s!' + LineEnding +
-        '  Expected: %s' + LineEnding +
-        '  Actual  : %s',
+        'SHA-256 checksum mismatch for `%s`!' + LineEnding +
+        '  Expected: `%s`' + LineEnding +
+        '  Actual  : `%s`',
         [ExtractFileName(ZipPath), ExpectedHash, ActualHash]);
     if not Options.Quiet then
-      LogSuccess(Format('Verified SHA-256 checksum (%s...)', [Copy(ActualHash, 1, 16)]));
+      LogSuccess(Format('Verified SHA-256 checksum (`%s...`)', [Copy(ActualHash, 1, 16)]));
   end
   else if not Options.Quiet then
-    LogInfo(Format('Archive SHA-256: %s', [ActualHash]));
+    LogInfo(Format('Archive SHA-256: `%s`', [ActualHash]));
 
   BaseDir := RootDir;
   EnsureDirExists(BaseDir);
@@ -285,7 +285,7 @@ begin
           try
             Existing.EnsureConfigured;
             if not Options.Quiet then
-              LogInfo(Format('%s ''%s'' is already installed at %s (use --force to reinstall).',
+              LogInfo(Format('%s `%s` is already installed at `%s` (use `--force` to reinstall).',
                 [KindLabel, Comp.Id, DestDir]));
             Result := Existing;
             Existing := nil;
@@ -297,14 +297,14 @@ begin
         end;
 
         if (not Options.Force) and (not Options.Quiet) then
-          LogInfo(Format('Replacing the damaged %s installation at %s.', [KindLabel, DestDir]));
+          LogInfo(Format('Replacing the damaged %s installation at `%s`.', [KindLabel, DestDir]));
       end;
 
       SwapInDirectory(ExtractedRoot, DestDir);
       Comp.InstallPath := DestDir;
       Comp.AfterInstall(Options.Quiet);
       if not Options.Quiet then
-        LogSuccess(Format('Installed %s to: %s', [KindLabel, DestDir]));
+        LogSuccess(Format('Installed %s to: `%s`', [KindLabel, DestDir]));
 
       Result := Comp;
       Comp := nil;
@@ -324,7 +324,7 @@ var
   Comp, Existing: TSdkComponent;
 begin
   if not DirectoryExists(SourceDir) then
-    raise ENikError.CreateFmt('Local %s directory not found: %s', [KindLabel, SourceDir]);
+    raise ENikError.CreateFmt('Local %s directory not found: `%s`', [KindLabel, SourceDir]);
 
   Comp := FComponentClass.LoadFrom(SourceDir);
   try
@@ -346,7 +346,7 @@ begin
           try
             Existing.EnsureConfigured;
             if not Options.Quiet then
-              LogInfo(Format('%s ''%s'' is already installed at %s (use --force to reinstall).',
+              LogInfo(Format('%s `%s` is already installed at `%s` (use `--force` to reinstall).',
                 [KindLabel, Comp.Id, DestDir]));
             Result := Existing;
             Existing := nil;
@@ -357,7 +357,7 @@ begin
         end;
 
         if (not Options.Force) and (not Options.Quiet) then
-          LogInfo(Format('Replacing the damaged %s installation at %s.', [KindLabel, DestDir]));
+          LogInfo(Format('Replacing the damaged %s installation at `%s`.', [KindLabel, DestDir]));
       end;
 
       CleanupLeftovers;
@@ -378,7 +378,7 @@ begin
     Comp.InstallPath := DestDir;
     Comp.AfterInstall(Options.Quiet);
     if not Options.Quiet then
-      LogSuccess(Format('Installed %s to: %s', [KindLabel, DestDir]));
+      LogSuccess(Format('Installed %s to: `%s`', [KindLabel, DestDir]));
 
     Result := Comp;
     Comp := nil;
@@ -402,7 +402,7 @@ begin
         Existing.EnsureConfigured;
         if not Options.Quiet then
         begin
-          LogSuccess(Format('%s ''%s'' is already installed at %s', [KindLabel, Archive.Id, DestDir]));
+          LogSuccess(Format('%s `%s` is already installed at `%s`', [KindLabel, Archive.Id, DestDir]));
           LogInfo('Pass --force to re-download and reinstall.');
         end;
         Result := Existing;
@@ -421,7 +421,7 @@ begin
   DownloadedZip := JoinPath(DownloadDir, Archive.FileName);
 
   if not Options.Quiet then
-    LogPhaseStep(lpDownload, Format('Downloading %s (%s)...',
+    LogPhaseStep(lpDownload, Format('Downloading `%s` (%s)...',
       [Archive.Id, FormatByteSize(Archive.SizeBytes)]));
 
   try
@@ -437,7 +437,7 @@ var
   DestDir: string;
 begin
   if not IsSafePathSegment(ComponentId) then
-    raise ENikError.CreateFmt('Invalid %s id ''%s''.', [KindLabel, ComponentId]);
+    raise ENikError.CreateFmt('Invalid %s id `%s`.', [KindLabel, ComponentId]);
   DestDir := JoinPath(RootDir, ComponentId);
   if DirectoryExists(DestDir) then
     DeleteDirectoryRecursive(DestDir);

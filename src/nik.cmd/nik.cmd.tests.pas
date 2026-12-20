@@ -566,7 +566,7 @@ end;
 procedure TTestTextReporter.BuildStarting(const Prepared: TPreparedProjectTarget);
 begin
   FBuildProjectDir := Prepared.Manifest.ProjectDir;
-  WriteStep(Format('Testing %s [%s] (FPC %s, %s)...',
+  WriteStep(Format('Testing `%s` [%s] (FPC `%s`, `%s`)...',
     [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
      Prepared.HostSdk.Manifest.FpcVersion, Prepared.Target.Triplet]));
   if Run.Verbose then
@@ -601,7 +601,7 @@ begin
   WriteBuildDiagnostics;
   Result := Run.BuildRes.Compile.ExitCode;
   raise ENikError.CreateWithCode(
-    Format('Test build failed for ''%s'' [%s] (%d error(s)).',
+    Format('Test build failed for `%s` [%s] (%d error(s)).',
       [Run.BuildRes.Prepared.Manifest.ProjectName, Run.BuildRes.Prepared.Manifest.ProfileName,
        Run.BuildRes.Compile.ParsedOutput.ErrorCount]),
     Run.BuildRes.Compile.ExitCode);
@@ -609,7 +609,7 @@ end;
 
 procedure TTestTextReporter.RunnerBuilt;
 begin
-  WriteSuccess(Format('Built test runner %s (%s)',
+  WriteSuccess(Format('Built test runner `%s` (%s)',
     [Run.BuildRes.Compile.Spec.OutputBinaryPath, FormatDuration(Run.BuildRes.Compile.DurationMs)]));
 end;
 
@@ -1002,7 +1002,7 @@ begin
   AddArgument('filter', 'Test id, prefix or wildcard pattern (all tests when omitted)', False, True);
   AddFlag(ProfileFlag('Build with the named profile from nik.yaml'));
   AddProjectFlags(Self, 'Clean the test build cache (.nik/cache) and force a rebuild',
-    'Use this version instead of ''version'' from nik.yaml (feeds the generated unit nikmanifest)');
+    'Use this version instead of `version` from `nik.yaml` (feeds the generated unit `nikmanifest`)');
   AddFlag(BoolFlag('list', #0, 'List discovered tests without compiling (static scan)'));
   AddFlag(BoolFlag('no-run', #0, 'Compile the test runner only'));
   AddFlag(BoolFlag('coverage', #0, 'Collect statement, branch, declaration and per-test code coverage'));
@@ -1055,7 +1055,7 @@ begin
   begin
     TimeoutSeconds := Context.FlagInteger('timeout');
     if TimeoutSeconds < 0 then
-      raise ENikError.CreateWithCode(Format('Invalid value for --timeout: ''%s'' (expected seconds, 0 = no limit).',
+      raise ENikError.CreateWithCode(Format('Invalid value for `--timeout`: `%s` (expected seconds, 0 = no limit).',
         [Context.FlagString('timeout')]), 2);
   end;
 
@@ -1181,7 +1181,7 @@ begin
   begin
     Prepared.CacheLock := nil;
     raise ENikError.CreateFmt(
-      'Cannot run ''nik test'' for target ''%s'' on host ''%s'' (cross-compiled test execution requires a compatible host).',
+      'Cannot run `nik test` for target `%s` on host `%s` (cross-compiled test execution requires a compatible host).',
       [Prepared.Target.Triplet, GetHostPlatform.Triplet]);
   end;
   State.CacheLock := Prepared.CacheLock;

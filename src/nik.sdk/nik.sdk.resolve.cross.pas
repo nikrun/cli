@@ -484,7 +484,7 @@ begin
   TrimmedVer := Trim(FpcVersion);
   if not IsExactFpcVersion(TrimmedVer) then
     raise ENikError.CreateFmt(
-      'Invalid Free Pascal version ''%s'' (expected exact version such as ''3.2.2'' or ''3.3.1'').',
+      'Invalid Free Pascal version `%s` (expected exact version such as `3.2.2` or `3.3.1`).',
       [TrimmedVer]);
   if not Target.IsKnown then
     raise ENikError.Create('Target triplet is required to install Target Units.');
@@ -492,7 +492,7 @@ begin
   Idx := Index.FindTargetUnits(TrimmedVer, Target, PreferredCommit, False);
   if Idx < 0 then
     raise ENikError.CreateFmt(
-      'No prebuilt Target Units for Free Pascal ''%s'' (%s) found in remote index. Run ''nik sdk list --remote'' to inspect available targets.',
+      'No prebuilt Target Units for Free Pascal `%s` (`%s`) found in remote index. Run `nik sdk list --remote` to inspect available targets.',
       [TrimmedVer, Target.Triplet]);
 
   Result := InstallRemoteTargetUnitsEntry(Index.TargetUnits[Idx], Options);
@@ -519,7 +519,7 @@ begin
   TrimmedVer := Trim(Spec);
   if not IsExactFpcVersion(TrimmedVer) then
     raise ENikError.CreateFmt(
-      'Invalid Free Pascal version ''%s'' (expected exact version such as ''3.2.2'' or ''3.3.1'').',
+      'Invalid Free Pascal version `%s` (expected exact version such as `3.2.2` or `3.3.1`).',
       [TrimmedVer]);
 
   if not Target.IsKnown then
@@ -547,7 +547,7 @@ begin
   Installed := ListInstalledTargetUnits;
   if not TryFindInstalledTargetUnits(Installed, TrimmedVer, Target, '', Result.Removed) then
     raise ENikError.CreateFmt(
-      'Installed Target Units ''%s'' for target ''%s'' not found. Run ''nik sdk list'' to inspect installed components.',
+      'Installed Target Units `%s` for target `%s` not found. Run `nik sdk list` to inspect installed components.',
       [TrimmedVer, Target.Triplet]);
 
   DeleteDirectoryRecursive(Result.Removed.InstallPath);
@@ -664,24 +664,24 @@ begin
     begin
       if Locked and (CompilerCommit <> '') and (not SameText(Trim(Result.Manifest.GitCommit), CompilerCommit)) then
         raise ENikError.CreateFmt(
-          'Target Units ''%s'' is at commit %s while Compiler ''%s'' is at commit %s (--locked).',
+          'Target Units `%s` is at commit `%s` while Compiler `%s` is at commit `%s` (`--locked`).',
           [Result.Manifest.Id, ShortCommitOrUnknown(Result.Manifest.GitCommit),
            Compiler.Manifest.Id, ShortCommitOrUnknown(CompilerCommit)]);
       if (CompilerCommit <> '') and (not SameText(Trim(Result.Manifest.GitCommit), CompilerCommit)) then
         CommitMismatchWarning := Format(
-          'Target Units ''%s'' is at commit %s while Compiler ''%s'' is at commit %s; recompiling units or updating both may be needed if PPU signatures differ.',
+          'Target Units `%s` is at commit `%s` while Compiler `%s` is at commit `%s`; recompiling units or updating both may be needed if PPU signatures differ.',
           [Result.Manifest.Id, ShortCommitOrUnknown(Result.Manifest.GitCommit),
            Compiler.Manifest.Id, ShortCommitOrUnknown(CompilerCommit)]);
       Exit;
     end;
     raise ENikError.CreateFmt(
-      'Required Target Units for Free Pascal %s (%s) are not installed locally. Run ''nik sdk install %s --target %s'' or build without --offline.',
+      'Required Target Units for Free Pascal `%s` (`%s`) are not installed locally. Run `nik sdk install %s --target %s` or build without `--offline`.',
       [FpcVer, Target.Triplet, FpcVer, Target.Triplet]);
   end;
 
   // 3. Auto-install from remote index (prefer exact commit match to Compiler)
   if not Quiet then
-    LogInfo(Format('Required Target Units %s (%s) are not installed locally — installing into %s...',
+    LogInfo(Format('Required Target Units `%s` (`%s`) are not installed locally — installing into `%s`...',
       [FpcVer, Target.Triplet, GetNikrunTargetUnitsDir]));
 
   if not Quiet then
@@ -693,20 +693,20 @@ begin
     if (not Locked) and TryFindInstalledTargetUnits(Installed, FpcVer, Target, '', Result) then
     begin
       CommitMismatchWarning := Format(
-        'Target Units ''%s'' is at commit %s while Compiler ''%s'' is at commit %s.',
+        'Target Units `%s` is at commit `%s` while Compiler `%s` is at commit `%s`.',
         [Result.Manifest.Id, ShortCommitOrUnknown(Result.Manifest.GitCommit),
          Compiler.Manifest.Id, ShortCommitOrUnknown(CompilerCommit)]);
       Exit;
     end;
     raise ENikError.CreateFmt(
-      'No prebuilt Target Units for Free Pascal %s (%s) found in the SDK index. Run ''nik sdk list --remote'' to inspect available targets.',
+      'No prebuilt Target Units for Free Pascal `%s` (`%s`) found in the SDK index. Run `nik sdk list --remote` to inspect available targets.',
       [FpcVer, Target.Triplet]);
   end;
 
   if (CompilerCommit <> '') and
      (not SameText(Trim(Index.TargetUnits[RemoteIdx].GitCommit), CompilerCommit)) then
     CommitMismatchWarning := Format(
-      'Target Units ''%s'' is at commit %s while Compiler ''%s'' is at commit %s.',
+      'Target Units `%s` is at commit `%s` while Compiler `%s` is at commit `%s`.',
       [Index.TargetUnits[RemoteIdx].Id, ShortCommitOrUnknown(Index.TargetUnits[RemoteIdx].GitCommit),
        Compiler.Manifest.Id, ShortCommitOrUnknown(CompilerCommit)]);
 
@@ -762,12 +762,12 @@ var
   Idx: Integer;
 begin
   if TargetOs = osUnknown then
-    raise ENikError.Create('Target OS is required to install Cross-Tools (e.g. ''linux'').');
+    raise ENikError.Create('Target OS is required to install Cross-Tools (e.g. `linux`).');
   EffHost := Host.WithFallback(GetHostPlatform);
   Idx := Index.FindCrossTools(EffHost, TargetOs, TPlatform.Unknown);
   if Idx < 0 then
     raise ENikError.CreateFmt(
-      'No prebuilt Cross-Tools for host ''%s'' targeting ''%s'' found in remote index.',
+      'No prebuilt Cross-Tools for host `%s` targeting `%s` found in remote index.',
       [EffHost.Triplet, OsName(TargetOs)]);
 
   Result := InstallRemoteCrossToolsEntry(Index.CrossTools[Idx], Options);
@@ -789,7 +789,7 @@ begin
   end;
 
   if TargetOs = osUnknown then
-    raise ENikError.Create('Target OS is required to install Cross-Tools (e.g. ''linux'').');
+    raise ENikError.Create('Target OS is required to install Cross-Tools (e.g. `linux`).');
 
   if not Options.Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
@@ -811,7 +811,7 @@ begin
   Installed := ListInstalledCrossTools;
   if not TryFindInstalledCrossTools(Installed, EffHost, TargetOs, TPlatform.Unknown, Result.Removed) then
     raise ENikError.CreateFmt(
-      'Installed Cross-Tools for host ''%s'' targeting ''%s'' not found. Run ''nik sdk list'' to inspect installed components.',
+      'Installed Cross-Tools for host `%s` targeting `%s` not found. Run `nik sdk list` to inspect installed components.',
       [EffHost.Triplet, OsName(TargetOs)]);
 
   DeleteDirectoryRecursive(Result.Removed.InstallPath);
@@ -847,11 +847,11 @@ begin
 
   if (not AutoInstall) or Offline then
     raise ENikError.CreateFmt(
-      'Required Cross-Tools for host ''%s'' targeting ''%s'' are not installed locally. Build without --offline or run ''nik sdk install <version> --target %s''.',
+      'Required Cross-Tools for host `%s` targeting `%s` are not installed locally. Build without --offline or run `nik sdk install <version> --target %s`.',
       [Host.Triplet, Target.Triplet, Target.Triplet]);
 
   if not Quiet then
-    LogInfo(Format('Required Cross-Tools for %s (%s) are not installed locally — installing into %s...',
+    LogInfo(Format('Required Cross-Tools for `%s` (`%s`) are not installed locally — installing into `%s`...',
       [Target.Triplet, Host.Triplet, GetNikrunCrossToolsDir]));
 
   if not Quiet then
@@ -860,7 +860,7 @@ begin
   RemoteIdx := Index.FindCrossTools(Host, TargetOs, Target);
   if RemoteIdx < 0 then
     raise ENikError.CreateFmt(
-      'No prebuilt Cross-Tools for host ''%s'' targeting ''%s'' found in the SDK index.',
+      'No prebuilt Cross-Tools for host `%s` targeting `%s` found in the SDK index.',
       [Host.Triplet, Target.Triplet]);
 
   Result := InstallRemoteCrossToolsEntry(Index.CrossTools[RemoteIdx],
@@ -897,7 +897,7 @@ begin
   Idx := Index.FindSysroot(Target);
   if Idx < 0 then
     raise ENikError.CreateFmt(
-      'No prebuilt Sysroot for ''%s'' found in remote index.',
+      'No prebuilt Sysroot for `%s` found in remote index.',
       [Target.Triplet]);
   Result := InstallRemoteSysrootEntry(Index.Sysroots[Idx], Options);
 end;
@@ -938,7 +938,7 @@ begin
   Installed := ListInstalledSysroots;
   if not TryFindInstalledSysroot(Installed, Target, Result.Removed) then
     raise ENikError.CreateFmt(
-      'Installed Sysroot for ''%s'' not found. Run ''nik sdk list'' to inspect installed components.',
+      'Installed Sysroot for `%s` not found. Run `nik sdk list` to inspect installed components.',
       [Target.Triplet]);
 
   DeleteDirectoryRecursive(Result.Removed.InstallPath);
@@ -969,11 +969,11 @@ begin
 
   if (not AutoInstall) or Offline then
     raise ENikError.CreateFmt(
-      'Required Sysroot for ''%s'' is not installed locally. Build without --offline, run ''nik sdk install <version> --target %s'', or pass --sysroot <dir>.',
+      'Required Sysroot for `%s` is not installed locally. Build without --offline, run `nik sdk install <version> --target %s`, or pass --sysroot <dir>.',
       [Target.Triplet, Target.Triplet]);
 
   if not Quiet then
-    LogInfo(Format('Required Sysroot for %s is not installed locally — installing into %s...',
+    LogInfo(Format('Required Sysroot for `%s` is not installed locally — installing into `%s`...',
       [Target.Triplet, GetNikrunSysrootsDir]));
 
   if not Quiet then
@@ -982,7 +982,7 @@ begin
   RemoteIdx := Index.FindSysroot(Target);
   if RemoteIdx < 0 then
     raise ENikError.CreateFmt(
-      'No prebuilt Sysroot for ''%s'' found in the SDK index (pass --sysroot <dir> or set %s).',
+      'No prebuilt Sysroot for `%s` found in the SDK index (pass `--sysroot <dir>` or set `%s`).',
       [Target.Triplet, ENV_SYSROOT]);
 
   Result := InstallRemoteSysrootEntry(Index.Sysroots[RemoteIdx],

@@ -615,7 +615,7 @@ begin
   Obj := RunJson(['test', '--timeout', '-1', '--json', '--manifest', FDir], ExitCode);
   try
     AssertEquals(2, ExitCode);
-    AssertEquals(Obj.Strings['error'], 1, Pos('Invalid value for --timeout', Obj.Strings['error']));
+    AssertEquals(Obj.Strings['error'], 1, Pos('Invalid value for `--timeout`', Obj.Strings['error']));
   finally
     Obj.Free;
   end;

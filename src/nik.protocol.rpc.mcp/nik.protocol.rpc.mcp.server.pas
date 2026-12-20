@@ -130,7 +130,7 @@ begin
   Idx := FindToolIndex(ToolName);
   if (Idx < 0) or (not Assigned(FTools[Idx].Handler)) then
     raise ERpcProtocolError.Create(RPC_ERR_INVALID_PARAMS,
-      Format('Unknown MCP tool: ''%s''.', [ToolName]));
+      Format('Unknown MCP tool: `%s`.', [ToolName]));
 
   ArgsData := Params.Find('arguments');
   if (ArgsData <> nil) and (ArgsData.JSONType <> jtNull) and not (ArgsData is TJSONObject) then
@@ -181,7 +181,7 @@ begin
     ResData := HandleToolsCall(ParamsObj)
   else
     raise ERpcProtocolError.Create(RPC_ERR_METHOD_NOT_FOUND,
-      Format('Method not found: ''%s''.', [Msg.Method]));
+      Format('Method not found: `%s`.', [Msg.Method]));
 
   Result := BuildRpcResultJson(Msg.Id, ResData);
 end;

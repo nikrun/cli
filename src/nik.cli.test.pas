@@ -69,8 +69,8 @@ end;
 
 procedure TCliGlobalOptionsTests.TestNoColorRejectsOtherValues;
 begin
-  AssertUsageError(['--no-color=yes'], 'invalid value "yes" for flag --no-color');
-  AssertUsageError(['--no-color='], 'invalid value "" for flag --no-color');
+  AssertUsageError(['--no-color=yes'], 'invalid value `yes` for flag `--no-color`');
+  AssertUsageError(['--no-color='], 'invalid value `` for flag `--no-color`');
 end;
 
 procedure TCliGlobalOptionsTests.TestNikrunHomeNeedsADirectory;

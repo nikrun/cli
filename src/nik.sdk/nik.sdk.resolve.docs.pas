@@ -235,23 +235,23 @@ begin
     if DirectoryExists(LocalPath) then
     begin
       if not Options.Quiet then
-        LogPhaseStep(lpExtract, Format('Installing Documentation from local directory: %s', [LocalPath]));
+        LogPhaseStep(lpExtract, Format('Installing Documentation from local directory: `%s`', [LocalPath]));
       Exit(InstallDocsFromDirectory(LocalPath, Options));
     end;
 
     if FileExists(LocalPath) then
     begin
       if not Options.Quiet then
-        LogPhaseStep(lpExtract, Format('Installing Documentation from local archive: %s', [ExtractFileName(LocalPath)]));
+        LogPhaseStep(lpExtract, Format('Installing Documentation from local archive: `%s`', [ExtractFileName(LocalPath)]));
       Exit(InstallDocsFromZip(LocalPath, '', Options));
     end;
 
-    raise ENikError.CreateFmt('Local SDK component archive or directory not found: %s', [LocalPath]);
+    raise ENikError.CreateFmt('Local SDK component archive or directory not found: `%s`', [LocalPath]);
   end;
 
   if not IsExactFpcVersion(TrimmedSpec) then
     raise ENikError.CreateFmt(
-      'Invalid Free Pascal version ''%s'' (expected exact version such as ''3.2.2'' or ''3.3.1'', or path to a local component).',
+      'Invalid Free Pascal version `%s` (expected exact version such as `3.2.2` or `3.3.1`, or path to a local component).',
       [TrimmedSpec]);
 
   if not Options.Quiet then
@@ -259,7 +259,7 @@ begin
   Index := TSdkRemoteIndex.Fetch(IndexUrl);
   if not Index.TryFindDocs(TrimmedSpec, Entry) then
     raise ENikError.CreateFmt(
-      'No prebuilt Documentation for Free Pascal ''%s'' found in remote index. Run ''nik sdk list --remote'' to inspect available versions.',
+      'No prebuilt Documentation for Free Pascal `%s` found in remote index. Run `nik sdk list --remote` to inspect available versions.',
       [TrimmedSpec]);
 
   Result := InstallRemoteDocsEntry(Entry, Options);
@@ -312,14 +312,14 @@ begin
     raise ENikError.Create('Missing Free Pascal version to uninstall Documentation.');
   if not IsExactFpcVersion(TrimmedVer) then
     raise ENikError.CreateFmt(
-      'Invalid Free Pascal version ''%s'' (expected exact <major>.<minor>.<patch> version such as ''3.2.2'' or ''3.3.1'').',
+      'Invalid Free Pascal version `%s` (expected exact <major>.<minor>.<patch> version such as `3.2.2` or `3.3.1`).',
       [TrimmedVer]);
 
   Result := Default(TDocsUninstallResult);
   Installed := ListInstalledDocs;
   if not TryFindInstalledDocs(Installed, TrimmedVer, Result.Removed) then
     raise ENikError.CreateFmt(
-      'Installed Documentation for Free Pascal ''%s'' not found. Run ''nik sdk list'' to inspect installed components.',
+      'Installed Documentation for Free Pascal `%s` not found. Run `nik sdk list` to inspect installed components.',
       [TrimmedVer]);
 
   DeleteDirectoryRecursive(Result.Removed.InstallPath);

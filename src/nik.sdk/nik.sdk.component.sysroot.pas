@@ -96,7 +96,7 @@ begin
     raise ENikError.CreateFmt('Incomplete Sysroot manifest in %s.', [SourceLabel]);
 
   if not IsSafePathSegment(Id) then
-    raise ENikError.CreateFmt('Invalid id ''%s'' in %s (must be a plain directory name).',
+    raise ENikError.CreateFmt('Invalid id `%s` in %s (must be a plain directory name).',
       [Id, SourceLabel]);
 
   CheckComponentRelativePath(sckSysroot, SourceLabel, 'sysroot', Paths.SysrootDir);
@@ -141,7 +141,7 @@ var
 begin
   ManifestFile := ManifestPath(Dir);
   if not FileExists(ManifestFile) then
-    raise ENikError.CreateFmt('Invalid Sysroot directory (%s missing): %s',
+    raise ENikError.CreateFmt('Invalid Sysroot directory (`%s` missing): `%s`',
       [SDK_COMPONENT_MANIFEST_FILENAME, Dir]);
   Result := ParseJson(ReadFileTextUtf8(ManifestFile),
     SDK_COMPONENT_MANIFEST_FILENAME + ' in ' + Dir);
@@ -210,7 +210,7 @@ procedure TSysrootManifest.CheckMatchesEntry(const Entry: TRemoteSysrootEntry);
   procedure Mismatch(const Field, Expected, Actual: string);
   begin
     raise ENikError.CreateFmt(
-      'Sysroot archive %s does not match the SDK index: %s is ''%s'' in its %s, the index says ''%s''.',
+      'Sysroot archive `%s` does not match the SDK index: `%s` is `%s` in its `%s`, the index says `%s`.',
       [Entry.FileName, Field, Actual, SDK_COMPONENT_MANIFEST_FILENAME, Expected]);
   end;
 
@@ -309,7 +309,7 @@ var
 begin
   SysDir := TSysrootResolvedPaths.FromManifest(InstallPath, FManifest).SysrootDir;
   if (SysDir = '') or (not DirectoryExists(SysDir)) then
-    raise ENikError.CreateFmt('Invalid Sysroot (%s): sysroot directory missing (%s).',
+    raise ENikError.CreateFmt('Invalid Sysroot (%s): sysroot directory missing (`%s`).',
       [SourceLabel, FManifest.Paths.SysrootDir]);
 end;
 

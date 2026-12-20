@@ -315,7 +315,7 @@ begin
   if (Trimmed = SelfChannelStable) or (Trimmed = SelfChannelInsider) then
     Exit(Trimmed);
   raise ENikError.CreateWithCode(
-    Format('Invalid channel ''%s'' (expected ''stable'' or ''insider'').', [Trim(RawChannel)]), 2);
+    Format('Invalid channel `%s` (expected `stable` or `insider`).', [Trim(RawChannel)]), 2);
 end;
 
 function TryExtractBuildNumber(const RawTag: string; out BuildNum: Int64): Boolean;
@@ -484,13 +484,13 @@ begin
       if not HasPathSeparatorChar(TrimmedVer) then
         Exit(TrimmedVer);
 
-      raise ENikError.CreateFmt('Release version ''%s'' was not found in channel index.', [RequestedVersion]);
+      raise ENikError.CreateFmt('Release version `%s` was not found in channel index.', [RequestedVersion]);
     end;
 
     ChannelsObj := JsonGetObj(Root, 'channels');
     Result := Trim(JsonGetStr(ChannelsObj, LowerCase(Channel)));
     if Result = '' then
-      raise ENikError.CreateFmt('No release found for ''%s'' channel.', [Channel]);
+      raise ENikError.CreateFmt('No release found for `%s` channel.', [Channel]);
   finally
     Root.Free;
   end;
@@ -520,14 +520,14 @@ var
   AssetName, RawSha, NormSha: string;
 begin
   Result := Default(TSelfReleaseAsset);
-  Root := ParseJsonRootObject(ManifestJsonText, Format('release ''%s'' manifest.json', [ReleaseTag]));
+  Root := ParseJsonRootObject(ManifestJsonText, Format('release `%s` manifest.json', [ReleaseTag]));
   try
     ProductObj := JsonGetObj(Root, 'nikrun-cli');
     DownloadsObj := JsonGetObj(ProductObj, 'downloads');
     TargetObj := JsonGetObj(DownloadsObj, Triplet);
     if TargetObj = nil then
       raise ENikError.CreateFmt(
-        'Release ''%s'' does not provide a download archive for target ''%s''.',
+        'Release `%s` does not provide a download archive for target `%s`.',
         [ReleaseTag, Triplet]);
 
     AssetName := Trim(JsonGetStr(TargetObj, 'url'));
@@ -537,7 +537,7 @@ begin
     RawSha := Trim(JsonGetStr(TargetObj, 'sha256'));
     if not TryNormalizeSha256Hex(RawSha, NormSha) then
       raise ENikError.CreateFmt(
-        'Missing or invalid SHA-256 checksum for target ''%s'' in release ''%s'' manifest.json.',
+        'Missing or invalid SHA-256 checksum for target `%s` in release `%s` manifest.json.',
         [Triplet, ReleaseTag]);
 
     if StartsWithIgnoreCase(AssetName, 'https://') or
@@ -1158,7 +1158,7 @@ begin
   ByteLen := (Length(WideVal) + 1) * SizeOf(WideChar);
   Status := RegSetValueExW(KeyHandle, PWideChar(WideName), 0, ValueType, PByte(PWideChar(WideVal)), ByteLen);
   if Status <> ERROR_SUCCESS then
-    raise ENikError.CreateFmt('Failed to write registry value ''%s'' (Win32 error %d).', [ValueName, Status]);
+    raise ENikError.CreateFmt('Failed to write registry value `%s` (Win32 error %d).', [ValueName, Status]);
 end;
 
 procedure RegWriteCurrentUserDword(KeyHandle: HKEY; const ValueName: string; Value: DWORD);
@@ -1169,7 +1169,7 @@ begin
   WideName := UnicodeString(ValueName);
   Status := RegSetValueExW(KeyHandle, PWideChar(WideName), 0, REG_DWORD, @Value, SizeOf(DWORD));
   if Status <> ERROR_SUCCESS then
-    raise ENikError.CreateFmt('Failed to write registry DWORD ''%s'' (Win32 error %d).', [ValueName, Status]);
+    raise ENikError.CreateFmt('Failed to write registry DWORD `%s` (Win32 error %d).', [ValueName, Status]);
 end;
 
 procedure BroadcastWindowsEnvironmentChange;
@@ -1218,7 +1218,7 @@ begin
   Status := RegCreateKeyExW(HKEY_CURRENT_USER, PWideChar(WideSubKey), 0, nil,
     REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nil, KeyHandle, @Disposition);
   if Status <> ERROR_SUCCESS then
-    raise ENikError.CreateFmt('Failed to open HKCU\%s (Win32 error %d).', [EnvSubKey, Status]);
+    raise ENikError.CreateFmt('Failed to open `HKCU\%s` (Win32 error %d).', [EnvSubKey, Status]);
   try
     if HadExisting and ((ExistingType = REG_SZ) or (ExistingType = REG_EXPAND_SZ)) then
       WriteType := ExistingType
@@ -1250,7 +1250,7 @@ begin
   Status := RegCreateKeyExW(HKEY_CURRENT_USER, PWideChar(WideSubKey), 0, nil,
     REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nil, KeyHandle, @Disposition);
   if Status <> ERROR_SUCCESS then
-    raise ENikError.CreateFmt('Failed to register Windows Installed Apps entry HKCU\%s (Win32 error %d).',
+    raise ENikError.CreateFmt('Failed to register Windows Installed Apps entry `HKCU\%s` (Win32 error %d).',
       [UninstallSubKey, Status]);
   try
     QuotedExe := '"' + BinaryPath + '"';
@@ -1358,7 +1358,7 @@ begin
     Exit;
   end;
   LastErr := GetLastError;
-  raise ENikError.CreateFmt('Failed to move running nik binary out of ''%s'' (Win32 error %d).',
+  raise ENikError.CreateFmt('Failed to move running nik binary out of `%s` (Win32 error %d).',
     [BinaryPath, LastErr]);
 end;
 
@@ -1572,7 +1572,7 @@ begin
   if SrcExe = '' then
     SrcExe := GetCurrentExecutablePath;
   if not FileExists(SrcExe) then
-    raise ENikError.CreateFmt('Source nik executable not found: %s', [SrcExe]);
+    raise ENikError.CreateFmt('Source nik executable not found: `%s`', [SrcExe]);
   SrcExe := ExpandFileName(NormalizeNativeSeparators(SrcExe));
 
   VerTag := Trim(Options.VersionTag);
@@ -1617,7 +1617,7 @@ begin
         Sleep(100);
       end;
       if not Swapped then
-        raise ENikError.CreateFmt('Failed to install nik binary into ''%s''. Ensure no process is locking it.',
+        raise ENikError.CreateFmt('Failed to install nik binary into `%s`. Ensure no process is locking it.',
           [Result.BinaryPath]);
     finally
       if FileExists(StagedExe) then
@@ -1730,7 +1730,7 @@ begin
     {$ENDIF}
     begin
       if not SysUtils.DeleteFile(Result.BinaryPath) then
-        raise ENikError.CreateFmt('Failed to delete ''%s''. Ensure no process is locking it.',
+        raise ENikError.CreateFmt('Failed to delete `%s`. Ensure no process is locking it.',
           [Result.BinaryPath]);
       Result.BinaryRemoved := True;
     end;
@@ -1981,7 +1981,7 @@ begin
     on E: Exception do
     begin
       if ExplicitVersion then
-        raise ENikError.CreateFmt('Release version ''%s'' was not found at %s.',
+        raise ENikError.CreateFmt('Release version `%s` was not found at `%s`.',
           [Trim(Options.RequestedVersion), BaseUrl]);
       raise;
     end;
@@ -2005,13 +2005,13 @@ begin
     ActualSha := Sha256FileHex(ZipPath);
     if not SameText(ActualSha, Asset.Sha256) then
       raise ENikError.CreateFmt(
-        'SHA-256 checksum mismatch for %s: expected %s, got %s.',
+        'SHA-256 checksum mismatch for `%s`: expected `%s`, got `%s`.',
         [Asset.Url, Asset.Sha256, ActualSha]);
 
     ExtractZipArchive(ZipPath, ExtractDir);
     ExtractedExe := FindExtractedNikBinary(ExtractDir, ExeName);
     if ExtractedExe = '' then
-      raise ENikError.CreateFmt('Downloaded archive for ''%s'' did not contain ''%s''.',
+      raise ENikError.CreateFmt('Downloaded archive for `%s` did not contain `%s`.',
         [ReleaseTag, ExeName]);
 
     EnsureBinariesExecutable(ExtractFileDir(ExtractedExe));

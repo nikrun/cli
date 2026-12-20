@@ -59,7 +59,7 @@ begin
   ActiveRunner := Runner;
   Tool := ActiveRunner.FindProgram('wget');
   if Tool = '' then
-    raise ENikError.Create('''wget'' was not found in PATH.');
+    raise ENikError.Create('`wget` was not found in PATH.');
 
   Request := NewProcessRequest(Tool, []);
   if Options.UserAgent <> '' then

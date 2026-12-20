@@ -311,11 +311,11 @@ var
   Msg: string;
 begin
   Msg := StartFailureMessage('/opt/x', 2, 'Failed to execute  : 2');
-  AssertTrue(Msg, Pos('Cannot start /opt/x', Msg) > 0);
+  AssertTrue(Msg, Pos('Cannot start `/opt/x`', Msg) > 0);
   AssertTrue(Msg, Pos('error 2', Msg) > 0);
   Msg := StartFailureMessage('/opt/x', 0, 'Executable not found: "/opt/x"');
   AssertTrue('without a code the original text is kept: ' + Msg, Pos('Executable not found', Msg) > 0);
-  AssertTrue(Msg, Pos('Cannot start /opt/x', Msg) > 0);
+  AssertTrue(Msg, Pos('Cannot start `/opt/x`', Msg) > 0);
 end;
 
 procedure TProcessStartTests.TestMissingExecutableNamesThePath;

@@ -76,7 +76,7 @@ begin
   if not IsProgram then
     raise ENikError.Create('Nothing to run: the artifact is a library, not a program.');
   if not FileExists(BinaryPath) then
-    raise ENikError.CreateFmt('Built binary not found: %s', [BinaryPath]);
+    raise ENikError.CreateFmt('Built binary not found: `%s`', [BinaryPath]);
 
   Client := TProgramClient.Create(BinaryPath);
   try

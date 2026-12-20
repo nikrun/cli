@@ -1021,14 +1021,14 @@ begin
   AssertTrue('base missing SDK sets HasManifestError', Ctx.HasManifestError);
   AssertEquals('base missing SDK points to fpc line (0-based)', 7, Ctx.ManifestErrorLine);
   AssertTrue('clean message without path prefix: ' + Ctx.ManifestErrorMessage,
-    Pos('Installed Free Pascal Compiler ''3.3.1'' not found', Ctx.ManifestErrorMessage) = 1);
+    Pos('Installed Free Pascal Compiler `3.3.1` not found', Ctx.ManifestErrorMessage) = 1);
 
   AssertFalse('missing profile SDK fails workspace resolution',
     ResolveLspWorkspace(FProj, '', 'experimental', Ctx, Warning));
   AssertTrue('profile missing SDK sets HasManifestError', Ctx.HasManifestError);
   AssertEquals('profile missing SDK points to profile fpc line (0-based)', 11, Ctx.ManifestErrorLine);
   AssertTrue('clean profile message without path prefix: ' + Ctx.ManifestErrorMessage,
-    Pos('Installed Free Pascal Compiler ''3.9.9'' not found', Ctx.ManifestErrorMessage) = 1);
+    Pos('Installed Free Pascal Compiler `3.9.9` not found', Ctx.ManifestErrorMessage) = 1);
 end;
 
 initialization

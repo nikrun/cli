@@ -64,7 +64,7 @@ begin
   FHandle := fpOpen(FullPath, O_WRONLY or O_CREAT or O_APPEND, &644);
   {$ENDIF}
   if FHandle = feInvalidHandle then
-    raise ENikError.CreateFmt('Cannot open the log file %s.', [FullPath]);
+    raise ENikError.CreateFmt('Cannot open the log file `%s`.', [FullPath]);
 end;
 
 destructor TServerLogFile.Destroy;
@@ -119,7 +119,7 @@ begin
   if UseSocket then
   begin
     if (Context.FlagInteger('socket') < 1) or (Context.FlagInteger('socket') > 65535) then
-      raise ENikError.CreateFmt('Invalid TCP port for --socket: ''%s'' (expected 1..65535).',
+      raise ENikError.CreateFmt('Invalid TCP port for --socket: `%s` (expected 1..65535).',
         [Context.FlagString('socket')]);
     SocketPort := Word(Context.FlagInteger('socket'));
   end;

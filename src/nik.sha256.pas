@@ -268,7 +268,7 @@ var
   FS: TFileStream;
 begin
   if not FileExists(AFilePath) then
-    raise ENikError.CreateFmt('Cannot compute SHA256, file not found: %s', [AFilePath]);
+    raise ENikError.CreateFmt('Cannot compute SHA256, file not found: `%s`', [AFilePath]);
 
   FS := TFileStream.Create(AFilePath, fmOpenRead or fmShareDenyWrite);
   try

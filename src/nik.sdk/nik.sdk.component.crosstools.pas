@@ -101,7 +101,7 @@ begin
     raise ENikError.CreateFmt('Incomplete Cross-Tools manifest in %s.', [SourceLabel]);
 
   if not IsSafePathSegment(Id) then
-    raise ENikError.CreateFmt('Invalid id ''%s'' in %s (must be a plain directory name).',
+    raise ENikError.CreateFmt('Invalid id `%s` in %s (must be a plain directory name).',
       [Id, SourceLabel]);
 
   CheckComponentRelativePath(sckCrossTools, SourceLabel, 'bin', Paths.BinDir);
@@ -181,7 +181,7 @@ var
 begin
   ManifestFile := ManifestPath(Dir);
   if not FileExists(ManifestFile) then
-    raise ENikError.CreateFmt('Invalid Cross-Tools directory (%s missing): %s',
+    raise ENikError.CreateFmt('Invalid Cross-Tools directory (`%s` missing): `%s`',
       [SDK_COMPONENT_MANIFEST_FILENAME, Dir]);
   Result := ParseJson(ReadFileTextUtf8(ManifestFile),
     SDK_COMPONENT_MANIFEST_FILENAME + ' in ' + Dir);
@@ -259,7 +259,7 @@ procedure TCrossToolsManifest.CheckMatchesEntry(const Entry: TRemoteCrossToolsEn
   procedure Mismatch(const Field, Expected, Actual: string);
   begin
     raise ENikError.CreateFmt(
-      'Cross-Tools archive %s does not match the SDK index: %s is ''%s'' in its %s, the index says ''%s''.',
+      'Cross-Tools archive `%s` does not match the SDK index: `%s` is `%s` in its `%s`, the index says `%s`.',
       [Entry.FileName, Field, Actual, SDK_COMPONENT_MANIFEST_FILENAME, Expected]);
   end;
 
@@ -406,7 +406,7 @@ var
 begin
   BinDir := TCrossToolsResolvedPaths.FromManifest(InstallPath, FManifest).BinDir;
   if (BinDir = '') or (not DirectoryExists(BinDir)) then
-    raise ENikError.CreateFmt('Invalid Cross-Tools (%s): bin directory missing (%s).',
+    raise ENikError.CreateFmt('Invalid Cross-Tools (%s): bin directory missing (`%s`).',
       [SourceLabel, FManifest.Paths.BinDir]);
 end;
 

@@ -518,15 +518,15 @@ end;
 function StartFailureMessage(const Path: string; Code: Integer; const Detail: string): string;
 begin
   if Code = ErrorElevationRequired then
-    Result := Format('Cannot start %s: Windows requires administrator rights for it (error 740). ' +
+    Result := Format('Cannot start `%s`: Windows requires administrator rights for it (error 740). ' +
       'Windows treats a program without an application manifest whose name contains words such as ' +
       'setup, install, update or patch as an installer. Rename the program, or embed a manifest with ' +
-      'requestedExecutionLevel asInvoker: add a ''windows:'' section to nik.yaml and ''uses nikmanifest;'' ' +
+      '`requestedExecutionLevel` `asInvoker`: add a `windows:` section to `nik.yaml` and `uses nikmanifest;` ' +
       'to the program.', [Path])
   else if Code <> 0 then
-    Result := Format('Cannot start %s: %s (error %d)', [Path, Trim(SysErrorMessage(Code)), Code])
+    Result := Format('Cannot start `%s`: %s (error %d)', [Path, Trim(SysErrorMessage(Code)), Code])
   else
-    Result := Format('Cannot start %s: %s', [Path, Detail]);
+    Result := Format('Cannot start `%s`: %s', [Path, Detail]);
 end;
 
 function QuoteWindowsArgument(const Arg: string): string;
@@ -1033,7 +1033,7 @@ begin
     begin
       FProc.Terminate(1);
       ReleaseGuard;
-      raise ENikError.CreateFmt('Cannot tie %s to nik (job object): %s (error %d)',
+      raise ENikError.CreateFmt('Cannot tie `%s` to `nik` (job object): %s (error %d)',
         [FProc.Executable, Trim(SysErrorMessage(LastError)), LastError]);
     end;
     if FProc.Resume = -1 then
@@ -1041,7 +1041,7 @@ begin
       LastError := GetLastError;
       FProc.Terminate(1);
       ReleaseGuard;
-      raise ENikError.CreateFmt('Cannot resume %s: %s (error %d)',
+      raise ENikError.CreateFmt('Cannot resume `%s`: %s (error %d)',
         [FProc.Executable, Trim(SysErrorMessage(LastError)), LastError]);
     end;
     {$ELSE}

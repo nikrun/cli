@@ -701,7 +701,7 @@ begin
   end;
 
   raise ERpcProtocolError.Create(RPC_ERR_METHOD_NOT_FOUND,
-    Format('Unsupported LSP request method: ''%s''', [RpcMethod]));
+    Format('Unsupported LSP request method: `%s`', [RpcMethod]));
 end;
 
 procedure TLspServer.HandleCancelRequestRoute(ParamsObj: TJSONObject; RawParams: TJSONData);

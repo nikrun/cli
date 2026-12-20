@@ -305,7 +305,7 @@ const
     '      build:'#10'        mode: ExtendedPascal'#10;
   TpBase = 'schemaVersion: 1'#10'template:'#10'  build:'#10'    mode: tp'#10;
 begin
-  AssertModeRejected(mkLibrary, IsoBase, '''iso''');
+  AssertModeRejected(mkLibrary, IsoBase, '`iso`');
   AssertModeRejected(mkPackage, IsoBase, '--pkg');
   AssertModeRejected(mkPackage, ExtProfile, 'profiles.release.build.mode');
   AssertModeRejected(mkLibrary, ExtProfile, '--lib');

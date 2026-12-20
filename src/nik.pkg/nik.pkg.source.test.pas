@@ -351,7 +351,7 @@ begin
   Dir := JoinPath(FDir, 'nope');
   Graph := TFakeGraph.Create;
   try
-    AssertEquals('Path for dependency ''lib'' does not exist: ' + Dir,
+    AssertEquals('Path for dependency `lib` does not exist: `' + Dir + '`',
       VisitError(Graph, EdgeOf(FDir, Spec(dskLocalPath, './nope', ''))));
 
     Graph.Opts.SoftMissingForLsp := True;
@@ -416,7 +416,7 @@ begin
   try
     Graph.Root := FDir;
     Graph.Opts.Locked := True;
-    AssertEquals('nik.lock is missing entry for local archive ''lib'' (./lib.zip) in --locked mode.',
+    AssertEquals('`nik.lock` is missing entry for local archive `lib` (`./lib.zip`) in `--locked` mode.',
       VisitError(Graph, EdgeOf(FDir, Spec(dskLocalArchive, './lib.zip', ''))));
   finally
     Graph.Free;
@@ -477,8 +477,8 @@ begin
   Graph := TFakeGraph.Create;
   try
     Graph.Opts.Locked := True;
-    AssertEquals('nik.lock is missing entry for archive dependency ''lib'' (https://example.com/lib.zip). ' +
-      'Run ''nik pkg fetch'' without --locked.',
+    AssertEquals('`nik.lock` is missing entry for archive dependency `lib` (`https://example.com/lib.zip`). ' +
+      'Run `nik pkg fetch` without `--locked`.',
       VisitError(Graph, EdgeOf(FDir, Spec(dskArchiveUrl, '', 'https://example.com/lib.zip'))));
   finally
     Graph.Free;
@@ -497,8 +497,8 @@ begin
     Graph.Opts.Locked := True;
     Graph.HasLockedArchive := True;
     Graph.LockedArchive.Sha256 := 'bbbb';
-    AssertEquals('nik.lock SHA-256 (bbbb) does not match nik.yaml sha256 (aaaa) for ' +
-      '''https://example.com/lib.zip''.',
+    AssertEquals('`nik.lock` SHA-256 (`bbbb`) does not match `nik.yaml` `sha256` (`aaaa`) for ' +
+      '`https://example.com/lib.zip`.',
       VisitError(Graph, EdgeOf(FDir, Dep)));
   finally
     Graph.Free;
@@ -516,8 +516,8 @@ begin
     Graph.Opts.Offline := True;
     Graph.HasLockedArchive := True;
     Graph.LockedArchive.Sha256 := 'cccc';
-    AssertEquals('Archive dependency ''lib'' (https://example.com/lib.zip) is not cached locally (offline mode). ' +
-      'Run ''nik pkg fetch'' while online.', VisitError(Graph, Edge));
+    AssertEquals('Archive dependency `lib` (`https://example.com/lib.zip`) is not cached locally (offline mode). ' +
+      'Run `nik pkg fetch` while online.', VisitError(Graph, Edge));
 
     Graph.Opts.SoftMissingForLsp := True;
     AssertEquals('', VisitError(Graph, Edge));
@@ -599,7 +599,7 @@ begin
     Graph.HasSelection := True;
     Graph.Selection.Rev := 'f741c8d6';
     Graph.Selection.CacheDir := FDir;
-    AssertEquals('Subpath ''nope'' does not exist in ''https://github.com/nikrun/lib'' at commit f741c8d6.',
+    AssertEquals('Subpath `nope` does not exist in `https://github.com/nikrun/lib` at commit `f741c8d6`.',
       VisitError(Graph, EdgeOf(FDir, Dep)));
     AssertEquals(0, Length(Graph.Locks));
   finally

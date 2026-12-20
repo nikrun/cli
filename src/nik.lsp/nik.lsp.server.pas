@@ -1162,7 +1162,7 @@ begin
   for I := 0 to FHandlers.Count - 1 do
     if TDocumentHandler(FHandlers[I]).Handles(FilePath) then
       Exit(TDocumentHandler(FHandlers[I]));
-  raise ENikError.CreateFmt('No document handler for ''%s''.', [FilePath]);
+  raise ENikError.CreateFmt('No document handler for `%s`.', [FilePath]);
 end;
 
 function TNikPascalLspServer.IsPascalDocFilePath(const AFilePath: string): Boolean;

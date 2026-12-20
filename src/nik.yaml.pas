@@ -144,7 +144,7 @@ begin
     begin
       AValue.Free;
       RaiseSourceError(ASourceName, AKeyLine,
-        Format('Duplicate key ''%s'' (first defined at line %d).', [AKey, FEntries[I].KeyLine]));
+        Format('Duplicate key `%s` (first defined at line %d).', [AKey, FEntries[I].KeyLine]));
     end;
 
   N := Length(FEntries);
@@ -402,7 +402,7 @@ begin
             end;
             if I + Digits > Len then
               RaiseSourceError(ASourceName, ALineNo,
-                Format('Escape ''\%s'' needs %d hexadecimal digits in double-quoted string.', [Esc, Digits]));
+                Format('Escape `\%s` needs %d hexadecimal digits in double-quoted string.', [Esc, Digits]));
             CodePoint := 0;
             for J := I + 1 to I + Digits do
             begin
@@ -412,23 +412,23 @@ begin
                 'A'..'F': CodePoint := CodePoint * 16 + Cardinal(Ord(AInner[J]) - Ord('A') + 10);
               else
                 RaiseSourceError(ASourceName, ALineNo,
-                  Format('Escape ''\%s'' needs %d hexadecimal digits in double-quoted string.', [Esc, Digits]));
+                  Format('Escape `\%s` needs %d hexadecimal digits in double-quoted string.', [Esc, Digits]));
               end;
             end;
             if (CodePoint >= $D800) and (CodePoint <= $DFFF) then
               RaiseSourceError(ASourceName, ALineNo,
-                Format('Escape ''%s'' is a UTF-16 surrogate, not a character; write the character itself.',
+                Format('Escape `%s` is a UTF-16 surrogate, not a character; write the character itself.',
                   [Copy(AInner, I - 1, Digits + 2)]));
             if CodePoint > $10FFFF then
               RaiseSourceError(ASourceName, ALineNo,
-                Format('Escape ''%s'' is beyond the last Unicode character.', [Copy(AInner, I - 1, Digits + 2)]));
+                Format('Escape `%s` is beyond the last Unicode character.', [Copy(AInner, I - 1, Digits + 2)]));
             Result := Result + CodePointToUtf8(CodePoint);
             Inc(I, Digits);
           end;
       else
         RaiseSourceError(ASourceName, ALineNo,
-          Format('Unknown escape sequence ''\%s'' in double-quoted string; use single quotes for text with ' +
-            'backslashes (''C:\dir'') or write paths with ''/''.', [Esc]));
+          Format('Unknown escape sequence `\%s` in double-quoted string; use single quotes for text with ' +
+            'backslashes (`C:\dir`) or write paths with `/`.', [Esc]));
       end;
     end
     else
@@ -490,16 +490,16 @@ begin
 
   if (S[1] = '&') or (S[1] = '*') or (S[1] = '!') then
     RaiseSourceError(ASourceName, ALineNo,
-      Format('YAML anchors, aliases and tags are not supported (''%s''); quote the value to use it literally.', [S]));
+      Format('YAML anchors, aliases and tags are not supported (`%s`); quote the value to use it literally.', [S]));
 
   if (S[1] = '|') or (S[1] = '>') then
     RaiseSourceError(ASourceName, ALineNo,
-      Format('Block scalars (''%s'') are not supported; write the value on one line and quote the value ' +
+      Format('Block scalars (`%s`) are not supported; write the value on one line and quote the value ' +
         'if it contains special characters (use \n in double quotes for line breaks).', [S]));
 
   if (S[1] = '@') or (S[1] = '`') then
     RaiseSourceError(ASourceName, ALineNo,
-      Format('''%s'' is a reserved YAML indicator and cannot start a plain value (''%s''); quote the value.', [S[1], S]));
+      Format('`%s` is a reserved YAML indicator and cannot start a plain value (`%s`); quote the value.', [S[1], S]));
 
   Lower := LowerCase(S);
   if (Lower = 'null') or (Lower = '~') then
@@ -636,7 +636,7 @@ begin
       begin
         Dec(DepthBracket);
         if DepthBracket < 0 then
-          RaiseSourceError(ASourceName, ALineNo, 'Unexpected closing '']'' in flow collection.');
+          RaiseSourceError(ASourceName, ALineNo, 'Unexpected closing `]` in flow collection.');
       end
       else if Ch = '{' then
         Inc(DepthBrace)
@@ -644,7 +644,7 @@ begin
       begin
         Dec(DepthBrace);
         if DepthBrace < 0 then
-          RaiseSourceError(ASourceName, ALineNo, 'Unexpected closing ''}'' in flow collection.');
+          RaiseSourceError(ASourceName, ALineNo, 'Unexpected closing `}` in flow collection.');
       end
       else if (Ch = ',') and (DepthBracket = 0) and (DepthBrace = 0) then
       begin
@@ -709,7 +709,7 @@ begin
       begin
         if not SplitKeyValue(Parts[I], True, RawKey, RawVal) then
           RaiseSourceError(ASourceName, ALineNo,
-            Format('Invalid entry ''%s'' in flow mapping (expected key: value).', [Parts[I]]));
+            Format('Invalid entry `%s` in flow mapping (expected key: value).', [Parts[I]]));
         // Key first: the value node is owned by nobody until AddEntry takes it.
         Key := UnquoteKey(RawKey, ALineNo, ASourceName);
         Child := ParseFlowNodeAt(RawVal, ALineNo, ASourceName, ADepth + 1);
@@ -839,7 +839,7 @@ begin
 
     if not SplitKeyValue(CurLine.Content, False, RawKey, RawVal) then
       RaiseSourceError(ASourceName, CurLine.LineNo,
-        Format('Expected ''key: value'' mapping entry, got ''%s''.', [CurLine.Content]));
+        Format('Expected `key: value` mapping entry, got `%s`.', [CurLine.Content]));
 
     CleanKey := UnquoteKey(RawKey, CurLine.LineNo, ASourceName);
     Inc(AIdx);
@@ -979,7 +979,7 @@ begin
   try
     if Idx <= High(Lines) then
       RaiseSourceError(ASourceName, Lines[Idx].LineNo,
-        Format('Unexpected content ''%s'' at indentation %d.', [Lines[Idx].Content, Lines[Idx].Indent]));
+        Format('Unexpected content `%s` at indentation %d.', [Lines[Idx].Content, Lines[Idx].Indent]));
   except
     Result.Free;
     raise;

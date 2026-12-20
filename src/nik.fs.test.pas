@@ -393,7 +393,7 @@ begin
       Message := E.Message;
   end;
   AssertEquals('a clear refusal that names the link',
-    'Cannot copy ''' + JoinPath(Src, 'linked') + ''': it is a link to a directory (a junction or symbolic ' +
+    'Cannot copy `' + JoinPath(Src, 'linked') + '`: it is a link to a directory (a junction or symbolic ' +
     'link). Replace it with the directory itself or remove it.', Message);
 end;
 {$ELSE}

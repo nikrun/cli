@@ -188,9 +188,9 @@ end;
 function ParseSdkComponentKind(const Raw, SourceLabel: string): TSdkComponentKind;
 begin
   if Trim(Raw) = '' then
-    raise ENikError.CreateFmt('Missing ''kind'' in %s.', [SourceLabel]);
+    raise ENikError.CreateFmt('Missing `kind` in %s.', [SourceLabel]);
   if not TryParseSdkComponentKind(Raw, Result) then
-    raise ENikError.CreateFmt('Unknown component kind ''%s'' in %s.', [Trim(Raw), SourceLabel]);
+    raise ENikError.CreateFmt('Unknown component kind `%s` in %s.', [Trim(Raw), SourceLabel]);
 end;
 
 function ComponentManifestPath(const Dir: string): string;
@@ -229,11 +229,11 @@ begin
   try
     SchemaNode := Root.Find('schemaVersion');
     if (SchemaNode = nil) or (not (SchemaNode.JSONType in [jtNumber])) then
-      raise ENikError.CreateFmt('Missing or invalid ''schemaVersion'' in %s (expected %d).',
+      raise ENikError.CreateFmt('Missing or invalid `schemaVersion` in %s (expected %d).',
         [SourceLabel, SDK_COMPONENT_SCHEMA_VERSION]);
     SchemaVersion := JsonGetInt(Root, 'schemaVersion', 0);
     if SchemaVersion <> SDK_COMPONENT_SCHEMA_VERSION then
-      raise ENikError.CreateFmt('Unsupported schemaVersion %d in %s (expected %d).',
+      raise ENikError.CreateFmt('Unsupported `schemaVersion` `%d` in %s (expected `%d`).',
         [SchemaVersion, SourceLabel, SDK_COMPONENT_SCHEMA_VERSION]);
 
     Kind := ParseSdkComponentKind(JsonGetStr(Root, 'kind'), SourceLabel);
@@ -274,7 +274,7 @@ end;
 procedure CheckComponentRelativePath(Kind: TSdkComponentKind; const SourceLabel, Field, Value: string);
 begin
   if (Value <> '') and (not IsSafeRelativePath(Value)) then
-    raise ENikError.CreateFmt('Invalid ''paths.%s'' in %s (''%s'' must be a relative path inside the %s).',
+    raise ENikError.CreateFmt('Invalid `paths.%s` in %s (`%s` must be a relative path inside the %s).',
       [Field, SourceLabel, Value, SdkComponentKindLabel(Kind)]);
 end;
 
@@ -312,7 +312,7 @@ var
 begin
   ManifestFile := ComponentManifestPath(Dir);
   if not FileExists(ManifestFile) then
-    raise ENikError.CreateFmt('Invalid SDK component directory (%s missing): %s',
+    raise ENikError.CreateFmt('Invalid SDK component directory (`%s` missing): `%s`',
       [SDK_COMPONENT_MANIFEST_FILENAME, Dir]);
   ParseComponentJsonHeader(ReadFileTextUtf8(ManifestFile),
     SDK_COMPONENT_MANIFEST_FILENAME + ' in ' + Dir, Root, SchemaVer, Result);
@@ -378,7 +378,7 @@ begin
   end;
 
   if not FFound then
-    raise ENikError.CreateFmt('Failed to read %s from %s.', [FTargetArchiveName, ZipPath]);
+    raise ENikError.CreateFmt('Failed to read `%s` from `%s`.', [FTargetArchiveName, ZipPath]);
 
   Raw := '';
   SetLength(Raw, FStream.Size);
@@ -410,7 +410,7 @@ begin
       Unzip.Examine;
     except
       on E: Exception do
-        raise ENikError.CreateFmt('Failed to inspect archive %s: %s', [ZipPath, E.Message]);
+        raise ENikError.CreateFmt('Failed to inspect archive `%s`: %s', [ZipPath, E.Message]);
     end;
 
     for I := 0 to Unzip.Entries.Count - 1 do
@@ -470,10 +470,10 @@ var
   SchemaVer: Integer;
 begin
   if not FileExists(ZipPath) then
-    raise ENikError.CreateFmt('SDK component archive not found: %s', [ZipPath]);
+    raise ENikError.CreateFmt('SDK component archive not found: `%s`', [ZipPath]);
 
   if not FindZipComponentManifestEntry(ZipPath, RawEntry) then
-    raise ENikError.CreateFmt('Invalid SDK component archive (%s missing at archive root): %s',
+    raise ENikError.CreateFmt('Invalid SDK component archive (`%s` missing at archive root): `%s`',
       [SDK_COMPONENT_MANIFEST_FILENAME, ZipPath]);
 
   Extractor := TZipMemoryExtractor.Create(RawEntry);
@@ -494,7 +494,7 @@ begin
     Exit(DetectDirectoryComponentKind(LocalPath));
   if FileExists(LocalPath) then
     Exit(DetectZipComponentKind(LocalPath));
-  raise ENikError.CreateFmt('Local SDK component archive or directory not found: %s', [LocalPath]);
+  raise ENikError.CreateFmt('Local SDK component archive or directory not found: `%s`', [LocalPath]);
 end;
 
 { TSdkInstallOptions }

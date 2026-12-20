@@ -67,7 +67,7 @@ end;
 procedure TArchiveSourceFetcher.CheckExpectedSha256(const ExpectedSha256, ActualSha256: string);
 begin
   if (ExpectedSha256 <> '') and (not SameText(ActualSha256, ExpectedSha256)) then
-    raise ENikError.CreateFmt('Archive SHA-256 mismatch for ''%s'': expected %s, got %s.',
+    raise ENikError.CreateFmt('Archive SHA-256 mismatch for `%s`: expected `%s`, got `%s`.',
       [FSource, LowerCase(ExpectedSha256), ActualSha256]);
 end;
 
@@ -114,7 +114,7 @@ function TLocalArchiveSourceFetcher.TryUseCached(const ExpectedSha256: string;
   out ActualSha256, CacheDir: string): Boolean;
 begin
   if not FileExists(Source) then
-    raise ENikError.CreateFmt('Local dependency archive not found: %s', [Source]);
+    raise ENikError.CreateFmt('Local dependency archive not found: `%s`', [Source]);
   ActualSha256 := LowerCase(Sha256FileHex(Source));
   CheckExpectedSha256(ExpectedSha256, ActualSha256);
   Result := Cache.FindArchive(ActualSha256, CacheDir);
@@ -148,7 +148,7 @@ begin
     Ext := '.zip';
   Result := JoinPath(StagingRoot, 'download' + Ext);
   if not Quiet then
-    LogPhaseStep(lpDownload, Format('Downloading %s...', [Source]));
+    LogPhaseStep(lpDownload, Format('Downloading `%s`...', [Source]));
   DownloadFileWithLog(Source, Result, 'Downloading', 0, Quiet);
 end;
 

@@ -493,7 +493,7 @@ begin
     Fail('Expected ENikError without --test');
   except
     on E: ENikError do
-      AssertTrue(E.Message, Pos('Unit not found: Suite.Helper', E.Message) > 0);
+      AssertTrue(E.Message, Pos('Unit not found: `Suite.Helper`', E.Message) > 0);
   end;
 
   Res := InspectUnit('Suite.Helper', FProject, 'debug', True, True, False);
@@ -516,7 +516,7 @@ begin
     Fail('Expected ENikError for missing unit');
   except
     on E: ENikError do
-      AssertTrue(E.Message, Pos('Unit not found: NoSuchUnit', E.Message) > 0);
+      AssertTrue(E.Message, Pos('Unit not found: `NoSuchUnit`', E.Message) > 0);
   end;
 end;
 

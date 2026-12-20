@@ -28,10 +28,10 @@ var
 begin
   for I := 1 to Length(Name) do
     if not (Name[I] in ProfileNameChars) then
-      RaiseSourceError(ManifestPath, Line, Format('Invalid profile name ''%s'' in ''%s'': use lowercase ' +
-        'letters, digits and ''-''.', [Name, SectionPath]));
+      RaiseSourceError(ManifestPath, Line, Format('Invalid profile name `%s` in `%s`: use lowercase ' +
+        'letters, digits and `-`.', [Name, SectionPath]));
   if Name = '' then
-    RaiseSourceError(ManifestPath, Line, Format('Empty profile name in ''%s''.', [SectionPath]));
+    RaiseSourceError(ManifestPath, Line, Format('Empty profile name in `%s`.', [SectionPath]));
 end;
 
 function EditDistance(const A, B: string): Integer;
@@ -109,14 +109,14 @@ begin
     begin
       if (AContext = 'manifest root') and (Entry.Key = 'project') then
         RaiseSourceError(AManifestPath, Entry.KeyLine,
-          'Unknown key ''project'' in manifest root (use ''program'', ''library'', or ''package'').');
+          'Unknown key `project` in manifest root (use `program`, `library`, or `package`).');
       Hint := SuggestClosestKey(Entry.Key, AAllowed);
       if Hint <> '' then
         RaiseSourceError(AManifestPath, Entry.KeyLine,
-          Format('Unknown key ''%s'' in %s (did you mean ''%s''?).', [Entry.Key, AContext, Hint]))
+          Format('Unknown key `%s` in `%s` (did you mean `%s`?).', [Entry.Key, AContext, Hint]))
       else
         RaiseSourceError(AManifestPath, Entry.KeyLine,
-          Format('Unknown key ''%s'' in %s.', [Entry.Key, AContext]));
+          Format('Unknown key `%s` in `%s`.', [Entry.Key, AContext]));
     end;
   end;
 end;
@@ -125,7 +125,7 @@ end;
 procedure ExpectMapping(Node: TYamlNode; const Context, ManifestPath: string);
 begin
   if Node.Kind <> ynkMapping then
-    RaiseSourceError(ManifestPath, Node.Line, Format('''%s'' must be a mapping.', [Context]));
+    RaiseSourceError(ManifestPath, Node.Line, Format('`%s` must be a mapping.', [Context]));
 end;
 
 function ExpectScalarString(ANode: TYamlNode; const AFieldName, AManifestPath: string;
@@ -135,27 +135,27 @@ begin
   begin
     if AAllowEmpty then
       Exit('');
-    RaiseSourceError(AManifestPath, ANode.Line, Format('''%s'' cannot be empty.', [AFieldName]));
+    RaiseSourceError(AManifestPath, ANode.Line, Format('`%s` cannot be empty.', [AFieldName]));
   end;
   if ANode.Kind <> ynkScalar then
-    RaiseSourceError(AManifestPath, ANode.Line, Format('''%s'' must be a string value.', [AFieldName]));
+    RaiseSourceError(AManifestPath, ANode.Line, Format('`%s` must be a string value.', [AFieldName]));
   Result := Trim(ANode.ScalarValue);
   if (not AAllowEmpty) and (Result = '') then
-    RaiseSourceError(AManifestPath, ANode.Line, Format('''%s'' cannot be empty.', [AFieldName]));
+    RaiseSourceError(AManifestPath, ANode.Line, Format('`%s` cannot be empty.', [AFieldName]));
 end;
 
 function ExpectBoolean(ANode: TYamlNode; const AFieldName, AManifestPath: string): Boolean;
 begin
   if not ANode.AsBoolean(Result) then
     RaiseSourceError(AManifestPath, ANode.Line,
-      Format('''%s'' must be a boolean (true or false).', [AFieldName]));
+      Format('`%s` must be a boolean (true or false).', [AFieldName]));
 end;
 
 function ExpectNonNegativeInt(ANode: TYamlNode; const AFieldName, AManifestPath: string): Integer;
 begin
   if (not ANode.AsInteger(Result)) or (Result < 0) then
     RaiseSourceError(AManifestPath, ANode.Line,
-      Format('''%s'' must be a non-negative integer.', [AFieldName]));
+      Format('`%s` must be a non-negative integer.', [AFieldName]));
 end;
 
 function ExpectStringList(ANode: TYamlNode; const AFieldName, AManifestPath: string): TStringArray;
@@ -167,7 +167,7 @@ begin
   if ANode.Kind = ynkNull then
     Exit;
   if ANode.Kind <> ynkSequence then
-    RaiseSourceError(AManifestPath, ANode.Line, Format('''%s'' must be a list of strings.', [AFieldName]));
+    RaiseSourceError(AManifestPath, ANode.Line, Format('`%s` must be a list of strings.', [AFieldName]));
 
   SetLength(Result, ANode.Count);
   for I := 0 to ANode.Count - 1 do
@@ -175,12 +175,12 @@ begin
     Item := ANode.GetItem(I);
     if (Item.Kind <> ynkScalar) or (Trim(Item.ScalarValue) = '') then
       RaiseSourceError(AManifestPath, Item.Line,
-        Format('All items in ''%s'' must be non-empty strings.', [AFieldName]));
+        Format('All items in `%s` must be non-empty strings.', [AFieldName]));
     Result[I] := Trim(Item.ScalarValue);
     // Only the first item clears the inherited list; later it would be taken as an ordinary item
     if (I > 0) and SameText(Result[I], '$reset') then
       RaiseSourceError(AManifestPath, Item.Line,
-        Format('''$reset'' must be the first item of ''%s'': it clears the inherited items before the others ' +
+        Format('`$reset` must be the first item of `%s`: it clears the inherited items before the others ' +
           'are added.', [AFieldName]));
   end;
 end;
@@ -248,7 +248,7 @@ begin
     Exit;
   if ANode.Kind <> ynkSequence then
     RaiseSourceError(AManifestPath, ANode.Line,
-      Format('''%s'' must be a list of FPC message numbers (e.g. [5024, 5028]).', [AFieldName]));
+      Format('`%s` must be a list of FPC message numbers (e.g. [5024, 5028]).', [AFieldName]));
 
   SetLength(Result, ANode.Count);
   for I := 0 to ANode.Count - 1 do
@@ -256,7 +256,7 @@ begin
     Item := ANode.GetItem(I);
     if Item.Kind <> ynkScalar then
       RaiseSourceError(AManifestPath, Item.Line,
-        Format('Items in ''%s'' must be integer FPC message numbers.', [AFieldName]));
+        Format('Items in `%s` must be integer FPC message numbers.', [AFieldName]));
     RawItem := Trim(Item.ScalarValue);
     if (I = 0) and SameText(RawItem, '$reset') then
     begin
@@ -265,7 +265,7 @@ begin
     end;
     if (not Item.AsInteger(CodeVal)) or (CodeVal <= 0) then
       RaiseSourceError(AManifestPath, Item.Line,
-        Format('Invalid FPC message number ''%s'' in ''%s'' (expected positive integer such as 5024).',
+        Format('Invalid FPC message number `%s` in `%s` (expected positive integer such as 5024).',
           [RawItem, AFieldName]));
     Result[I] := IntToStr(CodeVal);
   end;
@@ -279,7 +279,7 @@ begin
     Result := FpcModeInfo(Mode).Name
   else
     RaiseSourceError(AManifestPath, ALine,
-      Format('Invalid build.mode ''%s'' (expected objfpc, delphi, delphiunicode, fpc, tp, macpas, iso, or extendedpascal).',
+      Format('Invalid build.mode `%s` (expected objfpc, delphi, delphiunicode, fpc, tp, macpas, iso, or extendedpascal).',
         [ARaw]));
 end;
 
@@ -303,7 +303,7 @@ begin
               ((Ch >= '0') and (Ch <= '9')) or
               (Ch = '_') or (Ch = '-')) then
         RaiseSourceError(AManifestPath, ALine,
-          Format('Invalid modeSwitch ''%s'' in ''%s''.', [S, AFieldName]));
+          Format('Invalid modeSwitch `%s` in `%s`.', [S, AFieldName]));
     end;
   end;
 end;
@@ -319,7 +319,7 @@ begin
     Result := csGui
   else
     RaiseSourceError(AManifestPath, ANode.Line,
-      Format('Invalid %s ''%s'' (expected console or gui).', [AFieldName, ANode.ScalarValue]));
+      Format('Invalid `%s` `%s` (expected `console` or `gui`).', [AFieldName, ANode.ScalarValue]));
 end;
 
 function ParsePicMode(ANode: TYamlNode; const AFieldName, AManifestPath: string): TCompilePicMode;
@@ -340,7 +340,7 @@ begin
     Result := cpmAuto
   else
     RaiseSourceError(AManifestPath, ANode.Line,
-      Format('Invalid %s ''%s'' (expected auto, true, or false).', [AFieldName, ANode.ScalarValue]));
+      Format('Invalid `%s` `%s` (expected `auto`, `true`, or `false`).', [AFieldName, ANode.ScalarValue]));
 end;
 
 function NormalizeToolchainTarget(const ARaw: string; ALine: Integer;
@@ -348,7 +348,7 @@ function NormalizeToolchainTarget(const ARaw: string; ALine: Integer;
 begin
   if not TryNormalizeTargetTriplet(ARaw, Result) then
     RaiseSourceError(AManifestPath, ALine,
-      Format('Invalid %s ''%s'' (expected %s).',
+      Format('Invalid `%s` `%s` (expected %s).',
         [AFieldName, ARaw, FormatSupportedTargetsList(True)]));
 end;
 
@@ -374,11 +374,11 @@ begin
   Hint := SuggestClosestKey(Lower, Targets);
   if Hint <> '' then
     RaiseSourceError(AManifestPath, ALine,
-      Format('Unknown target selector ''%s'' in %s (did you mean ''%s''?).',
+      Format('Unknown target selector `%s` in `%s` (did you mean `%s`?).',
         [ASelector, AContext, Hint]))
   else
     RaiseSourceError(AManifestPath, ALine,
-      Format('Unknown target selector ''%s'' in %s (expected windows, linux, darwin, unix, x86_64, aarch64, or <cpu>-<os>).',
+      Format('Unknown target selector `%s` in `%s` (expected `windows`, `linux`, `darwin`, `unix`, `x86_64`, `aarch64`, or `<cpu>-<os>`).',
         [ASelector, AContext]));
 end;
 
@@ -401,7 +401,7 @@ begin
     Result := FpcDebugInfoSpec(DbgFmt).Name
   else
     RaiseSourceError(AManifestPath, ANode.Line,
-      Format('Invalid %s ''%s'' (expected none, lineinfo, dwarf2, dwarf3, stabs, or external).',
+      Format('Invalid `%s` `%s` (expected `none`, `lineinfo`, `dwarf2`, `dwarf3`, `stabs`, or `external`).',
         [AFieldName, ANode.ScalarValue]));
 end;
 
@@ -416,7 +416,7 @@ begin
     if (N >= 0) and (N <= 4) then
       Exit(N);
     RaiseSourceError(AManifestPath, ANode.Line,
-      Format('%s integer level must be between 0 and 4.', [AFieldName]));
+      Format('`%s` integer level must be between 0 and 4.', [AFieldName]));
   end;
 
   if ANode.AsBoolean(B) then
@@ -440,7 +440,7 @@ begin
     Result := 4
   else
     RaiseSourceError(AManifestPath, ANode.Line,
-      Format('Invalid %s ''%s'' (expected 0..4 or none).', [AFieldName, ANode.ScalarValue]));
+      Format('Invalid `%s` `%s` (expected `0`..`4` or `none`).', [AFieldName, ANode.ScalarValue]));
 end;
 
 procedure ValidateChecksList(const AChecks: TStringArray; ALine: Integer;
@@ -456,7 +456,7 @@ begin
     if (not TryParseFpcRuntimeCheck(Lower, Chk)) and
        (Lower <> 'all') and (Lower <> 'none') and (Lower <> '$reset') then
       RaiseSourceError(AManifestPath, ALine,
-        Format('Invalid check ''%s'' in %s (expected range, overflow, io, stack, object, all, or none).',
+        Format('Invalid check `%s` in `%s` (expected `range`, `overflow`, `io`, `stack`, `object`, `all`, or `none`).',
           [AChecks[I], AFieldName]));
   end;
 end;
@@ -490,7 +490,7 @@ begin
     Exit;
   if ANode.Kind <> ynkMapping then
     RaiseSourceError(AManifestPath, ANode.Line,
-      Format('''%s'' must be a mapping of package names.', [AContext]));
+      Format('`%s` must be a mapping of package names.', [AContext]));
 
   SetLength(ADeps, ANode.EntryCount);
   for I := 0 to ANode.EntryCount - 1 do
@@ -499,7 +499,7 @@ begin
     for J := 0 to I - 1 do
       if SameText(ADeps[J].Name, Entry.Key) then
         RaiseSourceError(AManifestPath, Entry.KeyLine,
-          Format('Dependency ''%s'' in %s duplicates ''%s'' (dependency names are case-insensitive).',
+          Format('Dependency `%s` in `%s` duplicates `%s` (dependency names are case-insensitive).',
             [Entry.Key, AContext, ADeps[J].Name]));
     ValNode := Entry.Value;
     Spec := Default(TDependencySpec);
@@ -538,7 +538,7 @@ begin
     end
     else
       RaiseSourceError(AManifestPath, Entry.KeyLine,
-        Format('Dependency ''%s'' must be a compact path/URL string or a mapping.', [Entry.Key]));
+        Format('Dependency `%s` must be a compact path/URL string or a mapping.', [Entry.Key]));
 
     ADeps[I] := Spec;
   end;
@@ -677,7 +677,7 @@ begin
   Result := CanonicalChoice(ExpectScalarString(ANode, AFieldName, AManifestPath), AAllowed);
   if Result = '' then
     RaiseSourceError(AManifestPath, ANode.Line,
-      Format('Invalid ''%s'' ''%s'' (expected %s).',
+      Format('Invalid `%s` `%s` (expected %s).',
         [AFieldName, Trim(ANode.ScalarValue), JoinChoices(AAllowed)]));
 end;
 
@@ -700,7 +700,7 @@ begin
     Result[I] := CanonicalChoice(Raw[I], AAllowed);
     if Result[I] = '' then
       RaiseSourceError(AManifestPath, ANode.GetItem(I).Line,
-        Format('Invalid item ''%s'' in ''%s'' (expected %s).', [Raw[I], AFieldName, JoinChoices(AAllowed)]));
+        Format('Invalid item `%s` in `%s` (expected %s).', [Raw[I], AFieldName, JoinChoices(AAllowed)]));
   end;
 end;
 
@@ -776,7 +776,7 @@ begin
      (AManifest.HasExecutionLevel or AManifest.HasDpiAwareness or AManifest.HasLongPaths or
       AManifest.HasUtf8 or AManifest.HasSupportedOS) then
     RaiseSourceError(AManifestPath, ASec.Find('file').Line,
-      Format('''%s.file'' embeds a hand-written manifest and cannot be combined with other ''%s'' keys.',
+      Format('`%s.file` embeds a hand-written manifest and cannot be combined with other `%s` keys.',
         [AContext, AContext]));
 end;
 
@@ -802,7 +802,7 @@ begin
     AWindows.Icon := ExpectScalarString(Sub, AContext + '.icon', AManifestPath);
     if not SameText(ExtractFileExt(AWindows.Icon), '.ico') then
       RaiseSourceError(AManifestPath, Sub.Line,
-        Format('''%s.icon'' must point to an .ico file (got ''%s'').', [AContext, AWindows.Icon]));
+        Format('`%s.icon` must point to an .ico file (got `%s`).', [AContext, AWindows.Icon]));
   end;
 
   Sub := ASec.Find('version');
@@ -812,7 +812,7 @@ begin
     AWindows.Version := ExpectScalarString(Sub, AContext + '.version', AManifestPath);
     if not TryParseWindowsVersion(AWindows.Version, Parsed) then
       RaiseSourceError(AManifestPath, Sub.Line,
-        Format('Invalid ''%s.version'' ''%s'' (expected A.B.C or A.B.C.D with numbers from 0 to 65535).',
+        Format('Invalid `%s.version` `%s` (expected A.B.C or A.B.C.D with numbers from 0 to 65535).',
           [AContext, AWindows.Version]));
   end;
 
@@ -834,7 +834,7 @@ begin
       Ext := LowerCase(ExtractFileExt(AWindows.Resources[I]));
       if (Ext <> '.rc') and (Ext <> '.res') and (AWindows.Resources[I] <> '$reset') then
         RaiseSourceError(AManifestPath, Sub.GetItem(I).Line,
-          Format('''%s.resources'' entries must be .rc or .res files (got ''%s'').',
+          Format('`%s.resources` entries must be .rc or .res files (got `%s`).',
             [AContext, AWindows.Resources[I]]));
     end;
   end;
@@ -852,7 +852,7 @@ begin
     Exit;
   if TryParseFpcMode(Mode, Parsed) and (not FpcModeInfo(Parsed).SupportsUnitsAndLibraries) then
     RaiseSourceError(ManifestPath, Line, Format(
-      'Mode ''%s'' (%s) cannot be used with a %s: Free Pascal supports libraries and units only in the other modes.',
+      'Mode `%s` (`%s`) cannot be used with a `%s`: Free Pascal supports libraries and units only in the other modes.',
       [Mode, Context, ArtifactKindOf(Kind).Name]));
 end;
 
@@ -866,7 +866,7 @@ begin
   if AMap.Kind = ynkNull then
     Exit;
   if AMap.Kind <> ynkMapping then
-    RaiseSourceError(AManifestPath, AMap.Line, Format('Expected mapping in ''%s''.', [AContextPrefix]));
+    RaiseSourceError(AManifestPath, AMap.Line, Format('Expected mapping in `%s`.', [AContextPrefix]));
 
   case AScope of
     osRoot:
@@ -877,23 +877,23 @@ begin
       begin
         if AMap.HasKey('profiles') then
           RaiseSourceError(AManifestPath, AMap.Find('profiles').Line,
-            Format('''profiles'' cannot be nested inside ''%s''.', [AContextPrefix]));
+            Format('`profiles` cannot be nested inside `%s`.', [AContextPrefix]));
         if AMap.HasKey('targets') then
           RaiseSourceError(AManifestPath, AMap.Find('targets').Line,
-            Format('''targets'' cannot be nested inside ''%s''.', [AContextPrefix]));
+            Format('`targets` cannot be nested inside `%s`.', [AContextPrefix]));
         if AMap.HasKey('test') then
           RaiseSourceError(AManifestPath, AMap.Find('test').Line,
-            Format('''test'' cannot be nested inside ''%s''.', [AContextPrefix]));
+            Format('`test` cannot be nested inside `%s`.', [AContextPrefix]));
 
         if AScope = osTest then
         begin
           if AMap.HasKey('entry') then
             RaiseSourceError(AManifestPath, AMap.Find('entry').Line,
-              Format('''%s.entry'' is no longer supported: ''nik test'' discovers *_test.pas / *.test.pas units automatically (place test units next to the units they test).',
+              Format('`%s.entry` is no longer supported: `nik test` discovers `*_test.pas` / `*.test.pas` units automatically (place test units next to the units they test).',
                 [AContextPrefix]));
           if AMap.HasKey('output') then
             RaiseSourceError(AManifestPath, AMap.Find('output').Line,
-              Format('''%s.output'' is no longer supported: the test binary is written to the checkout-local test cache (.nik/cache).',
+              Format('`%s.output` is no longer supported: the test binary is written to the checkout-local test cache (.nik/cache).',
                 [AContextPrefix]));
           ValidateAllowedKeys(AMap, ManifestScopeKeys(msTest), AContextPrefix, AManifestPath);
         end
@@ -909,12 +909,12 @@ begin
   ReadOptStr(AMap, 'name', AContextPrefix, AManifestPath, False, AOverlay.HasName, AOverlay.Name);
   if AOverlay.HasName and (not ArtifactKindOf(AKind).IsValidName(AOverlay.Name)) then
     RaiseSourceError(AManifestPath, AMap.Find('name').Line,
-      Format('Invalid ''%s.name'' ''%s'': use a plain name without path separators, ''..'', '':'' or wildcard characters.',
+      Format('Invalid `%s.name` `%s`: use a plain name without path separators, `..`, `:` or wildcard characters.',
         [AContextPrefix, AOverlay.Name]));
   ReadOptStr(AMap, 'version', AContextPrefix, AManifestPath, False, AOverlay.HasVersion, AOverlay.Version);
   if AOverlay.HasVersion and (not TSemVer.TryParse(AOverlay.Version, ParsedVersion, False)) then
     RaiseSourceError(AManifestPath, AMap.Find('version').Line,
-      Format('Invalid ''%s.version'' ''%s'' (expected a SemVer version MAJOR.MINOR.PATCH such as ''1.0.0'', optionally with a pre-release or build suffix such as ''1.0.0-beta.1'').',
+      Format('Invalid `%s.version` `%s` (expected a SemVer version MAJOR.MINOR.PATCH such as `1.0.0`, optionally with a pre-release or build suffix such as `1.0.0-beta.1`).',
         [AContextPrefix, AOverlay.Version]));
   ReadOptStr(AMap, 'description', AContextPrefix, AManifestPath, True, AOverlay.HasDescription, AOverlay.Description);
   ReadOptStr(AMap, 'license', AContextPrefix, AManifestPath, False, AOverlay.HasLicense, AOverlay.License);
@@ -927,7 +927,7 @@ begin
   begin
     if not ArtifactKindOf(AKind).AllowsKey('entry') then
       RaiseSourceError(AManifestPath, Sub.Line,
-        '''package'' defines a source unit package without a binary and cannot specify ''entry'' (use ''program'' for an executable or ''library'' for a shared library).');
+        '`package` defines a source unit package without a binary and cannot specify `entry` (use `program` for an executable or `library` for a shared library).');
     AOverlay.HasEntry := True;
     AOverlay.EntryLine := Sub.Line;
     AOverlay.Entry := ExpectScalarString(Sub, AContextPrefix + '.entry', AManifestPath);
@@ -938,7 +938,7 @@ begin
   begin
     if not ArtifactKindOf(AKind).AllowsKey('output') then
       RaiseSourceError(AManifestPath, Sub.Line,
-        '''package'' defines a source unit package without a binary and cannot specify ''output'' (use ''program'' for an executable or ''library'' for a shared library).');
+        '`package` defines a source unit package without a binary and cannot specify `output` (use `program` for an executable or `library` for a shared library).');
     AOverlay.HasOutput := True;
     AOverlay.OutputLine := Sub.Line;
     AOverlay.Output := ExpectScalarString(Sub, AContextPrefix + '.output', AManifestPath);
@@ -959,7 +959,7 @@ begin
       AOverlay.Toolchain.FpcVersion := ExpectScalarString(Sub, AContextPrefix + '.toolchain.fpc', AManifestPath, False);
       if not IsExactFpcVersion(AOverlay.Toolchain.FpcVersion) then
         RaiseSourceError(AManifestPath, Sub.Line,
-          Format('Invalid %s.toolchain.fpc ''%s'' (expected exact Free Pascal version such as ''3.2.2'' or ''3.3.1'').',
+          Format('Invalid `%s.toolchain.fpc` `%s` (expected exact Free Pascal version such as `3.2.2` or `3.3.1`).',
             [AContextPrefix, AOverlay.Toolchain.FpcVersion]));
     end;
 
@@ -990,7 +990,7 @@ begin
   begin
     if not ArtifactKindOf(AKind).AllowsKey('windows') then
       RaiseSourceError(AManifestPath, Sec.Line,
-        '''package'' compiles into other projects without a binary of its own and cannot specify ''windows'' (use ''program'' or ''library'').');
+        '`package` compiles into other projects without a binary of its own and cannot specify `windows` (use `program` or `library`).');
     ParseWindowsSection(Sec, AContextPrefix + '.windows', AManifestPath, AOverlay.Windows);
   end;
 
@@ -1016,7 +1016,7 @@ begin
   Targets := nil;
   if TargetsNode.Kind <> ynkMapping then
     RaiseSourceError(ManifestPath, TargetsNode.Line,
-      Format('''%s'' must be a mapping of target selectors.', [Context]));
+      Format('`%s` must be a mapping of target selectors.', [Context]));
 
   SetLength(Targets, TargetsNode.EntryCount);
   for I := 0 to TargetsNode.EntryCount - 1 do
@@ -1028,7 +1028,7 @@ begin
     for J := 0 to I - 1 do
       if Targets[J].Name = Targets[I].Name then
         RaiseSourceError(ManifestPath, Entry.KeyLine,
-          Format('Target selector ''%s'' in %s duplicates ''%s'' (line %d); merge the two overlays.',
+          Format('Target selector `%s` in `%s` duplicates `%s` (line %d); merge the two overlays.',
             [Entry.Key, Context, TargetsNode.GetEntry(J).Key, Targets[J].Line]));
 
     if Entry.Value.Kind = ynkMapping then
@@ -1036,7 +1036,7 @@ begin
       Toolchain := Entry.Value.Find('toolchain');
       if (Toolchain <> nil) and (Toolchain.Kind = ynkMapping) and Toolchain.HasKey('target') then
         RaiseSourceError(ManifestPath, Toolchain.Find('target').Line,
-          Format('''%s.%s.toolchain.target'' is not allowed: the target selects the ''targets'' overlays. Set it in the base section or a profile instead.',
+          Format('`%s.%s.toolchain.target` is not allowed: the target selects the `targets` overlays. Set it in the base section or a profile instead.',
             [Context, Entry.Key]));
     end;
 
@@ -1056,17 +1056,17 @@ begin
       Result := ManifestInDir(Candidate);
       if Result <> '' then
         Exit;
-      raise ENikError.CreateFmt('No nik.yaml found in directory: %s (run ''nik init'' to initialize a project)', [Candidate]);
+      raise ENikError.CreateFmt('No `nik.yaml` found in directory: `%s` (run `nik init` to initialize a project)', [Candidate]);
     end;
     if FileExists(Candidate) then
       Exit(Candidate);
-    raise ENikError.CreateFmt('Manifest file not found: %s', [Candidate]);
+    raise ENikError.CreateFmt('Manifest file not found: `%s`', [Candidate]);
   end;
 
   Result := FindManifestUpwards(GetCurrentDir);
   if Result = '' then
     raise ENikError.Create('No nik.yaml found in the current directory or a parent directory below the home ' +
-      'directory. Run ''nik init'' to initialize a project.');
+      'directory. Run `nik init` to initialize a project.');
 end;
 
 { The schemaVersion of a manifest or template root: 1, also when it is not given. }
@@ -1078,7 +1078,7 @@ begin
   SchemaNode := Root.Find('schemaVersion');
   if (SchemaNode <> nil) and ((not SchemaNode.AsInteger(Result)) or (Result <> 1)) then
     RaiseSourceError(ManifestPath, SchemaNode.Line,
-      Format('Unsupported schemaVersion ''%s'' (expected 1).', [SchemaNode.ScalarValue]));
+      Format('Unsupported schemaVersion `%s` (expected 1).', [SchemaNode.ScalarValue]));
 end;
 
 { The 'profiles' section of Owner (Context names Owner), each profile parsed as an overlay of Scope. }
@@ -1095,7 +1095,7 @@ begin
     Exit;
   if ProfilesNode.Kind <> ynkMapping then
     RaiseSourceError(ManifestPath, ProfilesNode.Line,
-      Format('''%s.profiles'' must be a mapping of profile names.', [Context]));
+      Format('`%s.profiles` must be a mapping of profile names.', [Context]));
   SetLength(Result, ProfilesNode.EntryCount);
   for I := 0 to ProfilesNode.EntryCount - 1 do
   begin
@@ -1139,7 +1139,7 @@ begin
       begin
         if FoundArtifactKey <> '' then
           RaiseSourceError(AManifestPath, Entry.KeyLine,
-            Format('Manifest can only declare one artifact root (found both ''%s'' and ''%s'').',
+            Format('Manifest can only declare one artifact root (found both `%s` and `%s`).',
               [FoundArtifactKey, Entry.Key]));
         FoundArtifactKey := Entry.Key;
         ArtifactNode := Entry.Value;
@@ -1150,11 +1150,11 @@ begin
 
     if FoundArtifactKey = '' then
       RaiseSourceError(AManifestPath, Root.Line,
-        'Manifest must declare ''program'', ''library'', or ''package'' as its top-level artifact key.');
+        'Manifest must declare `program`, `library`, or `package` as its top-level artifact key.');
 
     if ArtifactNode.Kind <> ynkMapping then
       RaiseSourceError(AManifestPath, Result.RootLine,
-        Format('''%s'' must be a YAML mapping.', [FoundArtifactKey]));
+        Format('`%s` must be a YAML mapping.', [FoundArtifactKey]));
 
     ParseOverlayNode(ArtifactNode, Result.Kind, osRoot, FoundArtifactKey, AManifestPath, Result.Base);
 
@@ -1210,12 +1210,12 @@ begin
     TemplateNode := Root.Find('template');
     if TemplateNode = nil then
       RaiseSourceError(ATemplatePath, Root.Line,
-        'Template file must declare ''template'' as its top-level mapping key.');
+        'Template file must declare `template` as its top-level mapping key.');
     for I := 0 to Root.EntryCount - 1 do
       if Root.GetEntry(I).Key = 'template' then
         Result.RootLine := Root.GetEntry(I).KeyLine;
     if TemplateNode.Kind <> ynkMapping then
-      RaiseSourceError(ATemplatePath, Result.RootLine, '''template'' must be a YAML mapping.');
+      RaiseSourceError(ATemplatePath, Result.RootLine, '`template` must be a YAML mapping.');
 
     ParseOverlayNode(TemplateNode, mkProgram, osTemplateRoot, 'template', ATemplatePath, Result.Base);
 
@@ -1237,7 +1237,7 @@ var
 begin
   FullPath := ExpandFileName(NormalizeNativeSeparators(Trim(ATemplatePath)));
   if not FileExists(FullPath) then
-    raise ENikError.CreateFmt('Template file not found: %s', [FullPath]);
+    raise ENikError.CreateFmt('Template file not found: `%s`', [FullPath]);
   Result := ParseTemplateText(ReadFileTextUtf8(FullPath), FullPath);
 end;
 

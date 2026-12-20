@@ -216,7 +216,7 @@ end;
 class procedure TDependencySource.CheckConfined(const Edge: TDependencyEdge; const Path: string);
 begin
   if (Edge.ConfinedTo <> '') and not IsPathInside(Path, Edge.ConfinedTo) then
-    raise ENikError.CreateFmt('Dependency ''%s'' points outside of the fetched package that declares it: %s (%s)',
+    raise ENikError.CreateFmt('Dependency `%s` points outside of the fetched package that declares it: `%s` (%s)',
       [Edge.Dep.Name, Path, Edge.Chain]);
 end;
 
@@ -297,7 +297,7 @@ begin
       Graph.ReportMissing(Edge.Dep.Name + ' (' + Dir + ')', MissingPkg);
       Exit;
     end;
-    raise ENikError.CreateFmt('Path for dependency ''%s'' does not exist: %s', [Edge.Dep.Name, Dir]);
+    raise ENikError.CreateFmt('Path for dependency `%s` does not exist: `%s`', [Edge.Dep.Name, Dir]);
   end;
 
   Node := NewNode(Dir, NormalizeForwardSlashes(Dir), Dir);
@@ -367,7 +367,7 @@ begin
   if (ExpectedSha = '') and Graph.Options.Locked then
   begin
     if not HasLock then
-      raise ENikError.CreateFmt('nik.lock is missing entry for local archive ''%s'' (%s) in --locked mode.',
+      raise ENikError.CreateFmt('`nik.lock` is missing entry for local archive `%s` (`%s`) in `--locked` mode.',
         [Edge.Dep.Name, PkgId]);
     ExpectedSha := Locked.Sha256;
   end;
@@ -389,12 +389,12 @@ begin
     Fetcher.Free;
   end;
   if Graph.Options.Locked and HasLock and (not SameText(ActualSha, Locked.Sha256)) then
-    raise ENikError.CreateFmt('Local archive ''%s'' changed on disk (nik.lock expects %s, found %s).',
+    raise ENikError.CreateFmt('Local archive `%s` changed on disk (`nik.lock` expects `%s`, found `%s`).',
       [Edge.Dep.Path, Locked.Sha256, ActualSha]);
 
   Dir := JoinSubpath(CacheDir, Edge.Dep.Subpath);
   if not DirectoryExists(Dir) then
-    raise ENikError.CreateFmt('Subpath ''%s'' not found inside archive ''%s''.', [Edge.Dep.Subpath, Edge.Dep.Path]);
+    raise ENikError.CreateFmt('Subpath `%s` not found inside archive `%s`.', [Edge.Dep.Subpath, Edge.Dep.Path]);
 
   Lock := NewArchiveLock(PkgId, Edge.Dep.Subpath, ActualSha);
   Lock.Path := NormalizeForwardSlashes(Edge.Dep.Path);
@@ -469,11 +469,11 @@ begin
       ExpectedSha := Locked.Sha256
     else if Options.Locked then
       raise ENikError.CreateFmt(
-        'nik.lock is missing entry for archive dependency ''%s'' (%s). Run ''nik pkg fetch'' without --locked.',
+        '`nik.lock` is missing entry for archive dependency `%s` (`%s`). Run `nik pkg fetch` without `--locked`.',
         [Edge.Dep.Name, PkgId]);
   end
   else if HasLock and (not SameText(ExpectedSha, Locked.Sha256)) and Options.Locked then
-    raise ENikError.CreateFmt('nik.lock SHA-256 (%s) does not match nik.yaml sha256 (%s) for ''%s''.',
+    raise ENikError.CreateFmt('`nik.lock` SHA-256 (`%s`) does not match `nik.yaml` `sha256` (`%s`) for `%s`.',
       [Locked.Sha256, ExpectedSha, PkgId]);
 
   Fetcher := TRemoteArchiveSourceFetcher.Create(Edge.Dep.Url, Options.Quiet or Options.SoftMissingForLsp);
@@ -484,8 +484,8 @@ begin
       begin
         if not Options.SoftMissingForLsp then
           raise ENikError.CreateFmt(
-            'Archive dependency ''%s'' (%s) is not cached locally (offline mode). ' +
-            'Run ''nik pkg fetch'' while online.', [Edge.Dep.Name, PkgId]);
+            'Archive dependency `%s` (`%s`) is not cached locally (offline mode). ' +
+            'Run `nik pkg fetch` while online.', [Edge.Dep.Name, PkgId]);
         MissingPkg := MissingPackageOf(Edge, PkgId, dskArchiveUrl);
         MissingPkg.Url := Edge.Dep.Url;
         MissingPkg.IntegrityOrSha256 := ExpectedSha;
@@ -507,7 +507,7 @@ begin
 
   Dir := JoinSubpath(CacheDir, Edge.Dep.Subpath);
   if not DirectoryExists(Dir) then
-    raise ENikError.CreateFmt('Subpath ''%s'' not found inside archive ''%s''.', [Edge.Dep.Subpath, Edge.Dep.Url]);
+    raise ENikError.CreateFmt('Subpath `%s` not found inside archive `%s`.', [Edge.Dep.Subpath, Edge.Dep.Url]);
 
   Lock := NewArchiveLock(PkgId, Edge.Dep.Subpath, ActualSha);
   Lock.Url := Edge.Dep.Url;
@@ -563,7 +563,7 @@ begin
 
   Dir := JoinSubpath(Selection.CacheDir, Edge.Dep.Subpath);
   if not DirectoryExists(Dir) then
-    raise ENikError.CreateFmt('Subpath ''%s'' does not exist in ''%s'' at commit %s.',
+    raise ENikError.CreateFmt('Subpath `%s` does not exist in `%s` at commit `%s`.',
       [Edge.Dep.Subpath, Edge.Dep.Url, Selection.Rev]);
 
   Lock := Default(TLockedPackage);

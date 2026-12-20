@@ -188,7 +188,7 @@ begin
   AssertEquals('component.json in /tmp/dir describes Cross-Tools, expected Target Units.', Err);
 
   Err := ParseForKindError('{"schemaVersion":1,"id":"x"}', 'component.json', sckCompiler);
-  AssertTrue('missing kind fails', Pos('Missing ''kind''', Err) > 0);
+  AssertTrue('missing kind fails', Pos('Missing `kind`', Err) > 0);
 
   Err := ParseForKindError('{"schemaVersion":2,"kind":"compiler"}', 'component.json', sckCompiler);
   AssertTrue('unsupported schemaVersion fails', Pos('schemaVersion', Err) > 0);

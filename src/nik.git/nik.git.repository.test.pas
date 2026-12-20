@@ -176,7 +176,7 @@ begin
   except
     on E: ENikError do
       AssertEquals('the HTTP error tells more than git', 'Failed to query Git repository ' +
-        '''https://example.com/lib'': HTTP 404 while fetching ' +
+        '`https://example.com/lib`: HTTP 404 while fetching ' +
         'https://example.com/lib.git/info/refs?service=git-upload-pack', E.Message);
   end;
 end;
@@ -221,7 +221,7 @@ begin
     Fail('an unreachable repository raises');
   except
     on E: ENikError do
-      AssertEquals('Failed to query Git repository ''ssh://git@example.com/lib'': ' +
+      AssertEquals('Failed to query Git repository `ssh://git@example.com/lib`: ' +
         'fatal: Could not read from remote repository.', E.Message);
   end;
   AssertEquals('no HTTP for ssh://', 0, Length(FClient.Urls));

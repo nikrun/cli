@@ -39,6 +39,12 @@ function StyleSuccess(const Value: string): string;
 function StyleWarning(const Value: string): string;
 function StyleError(const Value: string): string;
 
+{ Messages are inline Markdown, rendered like the Markdown of the help: `code`, **strong**, *emphasis*
+  and links take the style of their theme role, and without color only the text stays. Put every
+  value that comes from outside (paths, versions, ids) in backticks: a code span is never parsed.
+  EscapeInline makes a text from outside show up literally. }
+function EscapeInline(const Value: string): string;
+
 { The lines that WriteStep, WriteSuccess, WriteInfo and WriteWarn print: the marker and the message. }
 function StepLine(const Message: string): string;
 function SuccessLine(const Message: string): string;
@@ -63,7 +69,7 @@ function PadRightStr(const Value: string; Width: Integer): string;
 implementation
 
 uses
-  Pascaline.Core.Style, Pascaline.Core.Segment, Pascaline.Text,
+  Pascaline.Core.Style, Pascaline.Core.Segment, Pascaline.Text, Pascaline.Markdown.Inline,
   Pascaline.Console.Spinner, Pascaline.Console.Progress, nik.types, nik.log;
 
 const
@@ -228,6 +234,44 @@ begin
   Result := GErrOptions;
 end;
 
+function EscapeInline(const Value: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to Length(Value) do
+  begin
+    if Value[I] in ['\', '`', '*', '_', '[', ']', '<', '>', '~', '!'] then
+      Result := Result + '\';
+    Result := Result + Value[I];
+  end;
+end;
+
+{ The inline Markdown of Message in the styles of Theme on top of Base, for the given render options. }
+function RenderInline(const Options: TRenderOptions; const Message: string; const Base: TStyle): string;
+var
+  Runs: TInlineRuns;
+  Line: TSegmentLine;
+  Run: TInlineRun;
+  Style: TStyle;
+  I: Integer;
+begin
+  Runs := ParseInline(Message);
+  Line := nil;
+  for I := 0 to High(Runs) do
+  begin
+    Run := Runs[I];
+    Style := Base;
+    if Run.Strong then Style := MergeStyle(Style, ThemeStyle(GTheme, trStrong));
+    if Run.Emphasis then Style := MergeStyle(Style, ThemeStyle(GTheme, trEmphasis));
+    if Run.Strike then Style := MergeStyle(Style, ThemeStyle(GTheme, trStrikethrough));
+    if Run.Code then Style := MergeStyle(Style, ThemeStyle(GTheme, trCode));
+    if Run.Link <> '' then Style := MergeStyle(Style, ThemeStyle(GTheme, trLink));
+    AddSegment(Line, MakeSegment(Run.Text, Style));
+  end;
+  Result := RenderSegmentLine(Line, Options.Profile, Options.Hyperlinks);
+end;
+
 function StyleWith(const Options: TRenderOptions; Role: TThemeRole; const Value: string): string;
 var
   Line: TSegmentLine;
@@ -294,22 +338,26 @@ end;
 
 function StepLine(const Message: string): string;
 begin
-  Result := StyleRole(trPrimary, Marker(MarkerStepUtf8, '>')) + ' ' + StyleStrong(Message);
+  Result := StyleRole(trPrimary, Marker(MarkerStepUtf8, '>')) + ' ' +
+    RenderInline(GOutOptions, Message, ThemeStyle(GTheme, trStrong));
 end;
 
 function SuccessLine(const Message: string): string;
 begin
-  Result := StyleRole(trSuccess, Marker(MarkerSuccessUtf8, '[OK]')) + ' ' + Message;
+  Result := StyleRole(trSuccess, Marker(MarkerSuccessUtf8, '[OK]')) + ' ' +
+    RenderInline(GOutOptions, Message, PlainStyle);
 end;
 
 function InfoLine(const Message: string): string;
 begin
-  Result := StyleRole(trPrimary, Marker(MarkerInfoUtf8, '*')) + ' ' + Message;
+  Result := StyleRole(trPrimary, Marker(MarkerInfoUtf8, '*')) + ' ' +
+    RenderInline(GOutOptions, Message, PlainStyle);
 end;
 
 function WarnLine(const Message: string): string;
 begin
-  Result := StyleWith(GErrOptions, trWarning, '!') + ' ' + Message;
+  Result := StyleWith(GErrOptions, trWarning, '!') + ' ' +
+    RenderInline(GErrOptions, Message, PlainStyle);
 end;
 
 procedure WriteStep(const Message: string);
@@ -340,7 +388,8 @@ end;
 procedure WriteError(const Message: string);
 begin
   FinishProgress;
-  WriteLn(StdErr, StyleWith(GErrOptions, trError, 'error:') + ' ' + Message);
+  WriteLn(StdErr, StyleWith(GErrOptions, trError, 'error:') + ' ' +
+    RenderInline(GErrOptions, Message, PlainStyle));
 end;
 
 function FormatJsonOutput(Data: TJSONData): string;

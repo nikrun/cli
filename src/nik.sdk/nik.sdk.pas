@@ -335,9 +335,9 @@ end;
 function ParseSdkChannel(const Raw, SourceLabel: string): TSdkChannel;
 begin
   if Trim(Raw) = '' then
-    raise ENikError.CreateFmt('Missing channel in %s (expected ''stable'' or ''insider'').', [SourceLabel]);
+    raise ENikError.CreateFmt('Missing channel in %s (expected `stable` or `insider`).', [SourceLabel]);
   if not TryParseSdkChannel(Raw, Result) then
-    raise ENikError.CreateFmt('Invalid channel ''%s'' in %s (expected ''stable'' or ''insider'').',
+    raise ENikError.CreateFmt('Invalid channel `%s` in %s (expected `stable` or `insider`).',
       [Trim(Raw), SourceLabel]);
 end;
 
@@ -348,7 +348,7 @@ begin
     scStable, scInsider:
       ;
     scUnknown:
-      raise ENikError.CreateFmt('Missing channel in %s (expected ''stable'' or ''insider'').', [SourceLabel]);
+      raise ENikError.CreateFmt('Missing channel in %s (expected `stable` or `insider`).', [SourceLabel]);
   else
     raise ENikError.CreateFmt('Unsupported TSdkChannel ordinal: %d', [Ord(Channel)]);
   end;

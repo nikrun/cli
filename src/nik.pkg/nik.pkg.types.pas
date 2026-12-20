@@ -137,13 +137,13 @@ begin
 
   if Norm = '' then
   begin
-    AErrMsg := '''subpath'' cannot be empty.';
+    AErrMsg := '`subpath` cannot be empty.';
     Exit;
   end;
 
   if (Norm[1] = '/') or ((Length(Norm) >= 2) and (Norm[2] = ':')) then
   begin
-    AErrMsg := Format('''subpath'' must be a relative directory inside the package, got ''%s''.', [ARaw]);
+    AErrMsg := Format('`subpath` must be a relative directory inside the package, got `%s`.', [ARaw]);
     Exit;
   end;
 
@@ -152,7 +152,7 @@ begin
 
   if Norm = '' then
   begin
-    AErrMsg := '''subpath'' cannot point to root ''/''.';
+    AErrMsg := '`subpath` cannot point to root `/`.';
     Exit;
   end;
 
@@ -164,7 +164,7 @@ begin
       Seg := Copy(Norm, StartIdx, I - StartIdx);
       if (Seg = '') or (Seg = '.') or (Seg = '..') then
       begin
-        AErrMsg := Format('''subpath'' cannot contain empty, ''.'', or ''..'' segments: ''%s''.', [ARaw]);
+        AErrMsg := Format('`subpath` cannot contain empty, `.`, or `..` segments: `%s`.', [ARaw]);
         Exit;
       end;
       StartIdx := I + 1;
@@ -193,13 +193,13 @@ begin
 
   if not TryParseUrl(S, Parts) then
   begin
-    AErrMsg := Format('URL ''%s'' must start with https://, http://, or ssh://.', [S]);
+    AErrMsg := Format('URL `%s` must start with https://, http://, or ssh://.', [S]);
     Exit;
   end;
   if (Parts.Scheme <> 'https') and (Parts.Scheme <> 'http') and (Parts.Scheme <> 'ssh') and
      (Parts.Scheme <> 'file') then
   begin
-    AErrMsg := Format('Unsupported URL scheme ''%s://'' in ''%s'' (expected https://, http://, or ssh://).',
+    AErrMsg := Format('Unsupported URL scheme `%s://` in `%s` (expected https://, http://, or ssh://).',
       [Parts.Scheme, S]);
     Exit;
   end;
@@ -210,7 +210,7 @@ begin
     if ((Parts.Host <> '') and (Parts.Host <> 'localhost')) or (Parts.Path = '') then
     begin
       AErrMsg := Format(
-        'Relative file:// URLs (''%s'') are invalid. Use ''./'' or ''../'' directly for local paths.',
+        'Relative file:// URLs (`%s`) are invalid. Use `./` or `../` directly for local paths.',
         [S]);
       Exit;
     end;
@@ -225,7 +225,7 @@ begin
 
   if (Parts.Host = '') or (Parts.Path = '') then
   begin
-    AErrMsg := Format('URL ''%s'' must include a host and path (e.g. https://github.com/owner/repo).', [S]);
+    AErrMsg := Format('URL `%s` must include a host and path (e.g. https://github.com/owner/repo).', [S]);
     Exit;
   end;
 
@@ -235,7 +235,7 @@ begin
   begin
     if (Parts.Scheme <> 'ssh') or (Pos(':', Parts.UserInfo) > 0) then
     begin
-      AErrMsg := Format('Embedding credentials in nik.yaml URL ''%s'' is disallowed for security.', [S]);
+      AErrMsg := Format('Embedding credentials in nik.yaml URL `%s` is disallowed for security.', [S]);
       Exit;
     end;
     Authority := Parts.UserInfo + '@' + Authority;
@@ -247,7 +247,7 @@ begin
 
   if (PathPart = '') or (PathPart = '/') then
   begin
-    AErrMsg := Format('URL ''%s'' is missing a repository or archive path.', [S]);
+    AErrMsg := Format('URL `%s` is missing a repository or archive path.', [S]);
     Exit;
   end;
 

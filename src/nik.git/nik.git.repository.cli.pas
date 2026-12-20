@@ -42,7 +42,7 @@ begin
   Result := '';
   Ran := Git.RevParseDisambiguate(WorkDir, Prefix);
   if Ran.ExitCode <> 0 then
-    raise ENikError.CreateFmt('Commit ''%s'' not found in ''%s'': %s', [Prefix, NormRepoUrl, Ran.StdErr]);
+    raise ENikError.CreateFmt('Commit `%s` not found in `%s`: %s', [Prefix, NormRepoUrl, Ran.StdErr]);
   Lines := TStringList.Create;
   try
     Lines.Text := Ran.StdOut;
@@ -55,7 +55,7 @@ begin
       if (Ran.ExitCode <> 0) or (Trim(Ran.StdOut) <> 'commit') then
         Continue;
       if Result <> '' then
-        raise ENikError.CreateFmt('Commit ''%s'' is ambiguous in ''%s'' (%s, %s, ...); pin more digits.',
+        raise ENikError.CreateFmt('Commit `%s` is ambiguous in `%s` (`%s`, `%s`, ...); pin more digits.',
           [Prefix, NormRepoUrl, Result, Candidate]);
       Result := Candidate;
     end;
@@ -63,7 +63,7 @@ begin
     Lines.Free;
   end;
   if Result = '' then
-    raise ENikError.CreateFmt('Commit ''%s'' not found in ''%s''.', [Prefix, NormRepoUrl]);
+    raise ENikError.CreateFmt('Commit `%s` not found in `%s`.', [Prefix, NormRepoUrl]);
 end;
 
 procedure FetchGitViaCli(const NormRepoUrl, CommitOrPrefix, StagingTreeDir: string;
@@ -114,7 +114,7 @@ begin
       CloneOpts.NoCheckout := True;
       Ran := Git.Clone(CloneOpts);
       if Ran.ExitCode <> 0 then
-        raise ENikError.CreateFmt('Failed to clone Git dependency ''%s'': %s', [NormRepoUrl, Ran.StdErr]);
+        raise ENikError.CreateFmt('Failed to clone Git dependency `%s`: %s', [NormRepoUrl, Ran.StdErr]);
       if Length(CommitOrPrefix) = 40 then
         Commit := LowerCase(CommitOrPrefix)
       else
@@ -125,18 +125,18 @@ begin
       CheckoutOpts.Detach := True;
       Ran := Git.Checkout(StagingTreeDir, CheckoutOpts);
       if Ran.ExitCode <> 0 then
-        raise ENikError.CreateFmt('Commit ''%s'' not found in ''%s'': %s', [CommitOrPrefix, NormRepoUrl, Ran.StdErr]);
+        raise ENikError.CreateFmt('Commit `%s` not found in `%s`: %s', [CommitOrPrefix, NormRepoUrl, Ran.StdErr]);
     end;
 
     Ran := Git.RevParse(StagingTreeDir, 'HEAD');
     if Ran.ExitCode <> 0 then
-      raise ENikError.CreateFmt('Failed to resolve HEAD commit for ''%s'': %s', [NormRepoUrl, Ran.StdErr]);
+      raise ENikError.CreateFmt('Failed to resolve HEAD commit for `%s`: %s', [NormRepoUrl, Ran.StdErr]);
 
     FullCommit40 := LowerCase(Trim(Ran.StdOut));
     if not IsFullHexCommit(FullCommit40) then
-      raise ENikError.CreateFmt('Unexpected commit hash ''%s'' resolved from ''%s''.', [FullCommit40, NormRepoUrl]);
+      raise ENikError.CreateFmt('Unexpected commit hash `%s` resolved from `%s`.', [FullCommit40, NormRepoUrl]);
     if not StartsWithIgnoreCase(FullCommit40, CommitOrPrefix) then
-      raise ENikError.CreateFmt('Commit ''%s'' of ''%s'' resolved to %s, which does not match the pin.',
+      raise ENikError.CreateFmt('Commit `%s` of `%s` resolved to `%s`, which does not match the pin.',
         [CommitOrPrefix, NormRepoUrl, FullCommit40]);
 
     DeleteDirectoryRecursive(JoinPath(StagingTreeDir, '.git'));

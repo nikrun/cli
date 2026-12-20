@@ -183,7 +183,7 @@ begin
           if IsSymLink then
           begin
             if not TryReadRawSymLinkTarget(ChildFull, LinkTarget) then
-              raise ENikError.CreateFmt('Cannot read the target of the symbolic link %s.', [ChildFull]);
+              raise ENikError.CreateFmt('Cannot read the target of the symbolic link `%s`.', [ChildFull]);
             AOut[N].IsSymLink := True;
             AOut[N].LinkTarget := NormalizeForwardSlashes(LinkTarget);
           end;
@@ -216,7 +216,7 @@ var
   Entries: TTreeFileEntryArray;
 begin
   if not DirectoryExists(ADirPath) then
-    raise ENikError.CreateFmt('Cannot compute package tree integrity; directory not found: %s', [ADirPath]);
+    raise ENikError.CreateFmt('Cannot compute package tree integrity; directory not found: `%s`', [ADirPath]);
 
   Entries := nil;
   CollectTreeFiles(ADirPath, '', Entries);

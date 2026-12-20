@@ -369,7 +369,7 @@ begin
     if HasUncached then
     begin
       Context.WriteLine('');
-      WriteInfo('Some dependencies are not cached locally. Run ''nik pkg fetch'' to download them.');
+      WriteInfo('Some dependencies are not cached locally. Run `nik pkg fetch` to download them.');
     end;
   end;
 end;
@@ -461,7 +461,7 @@ begin
   if Length(Context.Args) > 0 then
     TargetPkg := Trim(Context.Args[0]);
   if (TargetPkg <> '') and (not ManifestDeclaresDepNameOrId(Parsed, TargetPkg)) then
-    raise ENikError.CreateFmt('Dependency ''%s'' is not declared in %s.', [TargetPkg, ManifestPath]);
+    raise ENikError.CreateFmt('Dependency `%s` is not declared in `%s`.', [TargetPkg, ManifestPath]);
 
   Opts := Default(TPackageResolveOptions);
   Opts.AllowLockWrite := True;

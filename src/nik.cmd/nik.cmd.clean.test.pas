@@ -150,7 +150,7 @@ begin
 
     Code := RunCommandArgs(Root, ['clean', '-m', FProject], TextOut);
     AssertEquals(0, Code);
-    AssertTrue(TextOut, Pos('Removed fake-sdk-installed/debug/cli-build', TextOut) > 0);
+    AssertTrue(TextOut, Pos('Removed `fake-sdk-installed/debug/cli-build`', TextOut) > 0);
     AssertFalse('clean removed cache', DirectoryExists(ProjectCacheRoot(FProject)));
   finally
     Root.Free;

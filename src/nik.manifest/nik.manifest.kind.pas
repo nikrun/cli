@@ -180,7 +180,7 @@ end;
 
 class function TProgramKind.MissingEntryMessage(const ProfileName: string): string;
 begin
-  Result := Format('Missing required ''program.entry'' (e.g. src/main.pas) for profile ''%s''.', [ProfileName]);
+  Result := Format('Missing required `program.entry` (e.g. src/main.pas) for profile `%s`.', [ProfileName]);
 end;
 
 { TLibraryKind }
@@ -202,7 +202,7 @@ end;
 
 class function TLibraryKind.MissingEntryMessage(const ProfileName: string): string;
 begin
-  Result := '''library'' requires ''entry'' (builds a native .dll/.so/.dylib). Did you mean ''package'' for a Pascal unit package?';
+  Result := '`library` requires `entry` (builds a native .dll/.so/.dylib). Did you mean `package` for a Pascal unit package?';
 end;
 
 { TPackageKind }
@@ -226,7 +226,7 @@ class function TPackageKind.BinaryArtifact: TCompileArtifactKind;
 begin
   // Never returned: the compiler does not see that the raise ends the call.
   Result := Default(TCompileArtifactKind);
-  raise ENikError.Create('Cannot determine binary artifact kind for a source-only ''package'' manifest.');
+  raise ENikError.Create('Cannot determine binary artifact kind for a source-only `package` manifest.');
 end;
 
 class function TPackageKind.IsValidName(const ProjectName: string): Boolean;

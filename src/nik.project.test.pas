@@ -600,8 +600,8 @@ begin
   DeleteDirectoryRecursive(SysrootDir);
   AssertFalse('no sysroot',
     TryFindInstalledCrossSetup(Prepared.HostSdk, Prepared.Target, Installed, Problem));
-  AssertEquals('Sysroot ''aarch64-linux'' is not installed locally (run ''nik sdk install 3.3.1 --target ' +
-    'aarch64-linux'' or ''nik build'').', Problem);
+  AssertEquals('Sysroot `aarch64-linux` is not installed locally (run `nik sdk install 3.3.1 --target ' +
+    'aarch64-linux` or `nik build`).', Problem);
 
   // Verify --sysroot override replaces managed sysroot
   OverrideSysrootDir := JoinPath(FRoot, 'manual-sysroot');
@@ -727,10 +727,10 @@ var
   Msg: string;
 begin
   Msg := ResolveError(True, HostPin('c'));
-  AssertTrue('names the pinned commit: ' + Msg, Pos('to commit cccccccc', Msg) > 0);
-  AssertTrue('names the installed commit: ' + Msg, Pos('is commit bbbbbbbb', Msg) > 0);
+  AssertTrue('names the pinned commit: ' + Msg, Pos('to commit `cccccccc`', Msg) > 0);
+  AssertTrue('names the installed commit: ' + Msg, Pos('is commit `bbbbbbbb`', Msg) > 0);
   AssertTrue('names --locked and a way out: ' + Msg,
-    (Pos('(--locked)', Msg) > 0) and (Pos('without --locked', Msg) > 0));
+    (Pos('(`--locked`)', Msg) > 0) and (Pos('without --locked', Msg) > 0));
 end;
 
 procedure TSdkPinResolveTests.TestUnlockedUsesAnotherBuild;

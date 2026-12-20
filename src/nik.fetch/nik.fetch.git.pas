@@ -60,7 +60,7 @@ begin
     ActualIntegrity := ComputeDirectoryTreeIntegrity(CacheDir);
   if (ExpectedIntegrity <> '') and (not SameText(ActualIntegrity, ExpectedIntegrity)) then
     raise ENikError.CreateFmt(
-      'Package integrity mismatch for ''%s'' (%s): nik.lock expects %s, but cached tree computed %s.',
+      'Package integrity mismatch for `%s` (`%s`): `nik.lock` expects `%s`, but cached tree computed `%s`.',
       [FNormRepoUrl, ResolvedCommit40, ExpectedIntegrity, ActualIntegrity]);
 end;
 
@@ -72,14 +72,14 @@ var
 begin
   // Last line of defence before the value is handed to git or used as a cache directory name.
   if not IsHexCommitSpecifier(CommitOrPrefix) then
-    raise ENikError.CreateFmt('Invalid commit ''%s'' for Git dependency ''%s'' (expected 7 to 40 hexadecimal digits).',
+    raise ENikError.CreateFmt('Invalid commit `%s` for Git dependency `%s` (expected 7 to 40 hexadecimal digits).',
       [CommitOrPrefix, FNormRepoUrl]);
 
   if TryUseCached(CommitOrPrefix, ExpectedIntegrity, Rehash, ResolvedCommit40, CacheDir, ActualIntegrity) then
     Exit;
 
   if not Quiet then
-    LogPhaseStep(lpFetch, Format('Fetching %s (%s)...', [FNormRepoUrl, Copy(CommitOrPrefix, 1, 8)]));
+    LogPhaseStep(lpFetch, Format('Fetching `%s` (`%s`)...', [FNormRepoUrl, Copy(CommitOrPrefix, 1, 8)]));
 
   StagingDir := AllocateStagingDir('git');
   try
@@ -93,7 +93,7 @@ begin
     ActualIntegrity := ComputeDirectoryTreeIntegrity(StagingDir);
     if (ExpectedIntegrity <> '') and (not SameText(ActualIntegrity, ExpectedIntegrity)) then
       raise ENikError.CreateFmt(
-        'Package integrity mismatch for ''%s'' (%s): nik.lock expects %s, but fetched tree computed %s.',
+        'Package integrity mismatch for `%s` (`%s`): `nik.lock` expects `%s`, but fetched tree computed `%s`.',
         [FNormRepoUrl, ResolvedCommit40, ExpectedIntegrity, ActualIntegrity]);
 
     TSourceCache.WriteMarker(StagingDir, ActualIntegrity, '');

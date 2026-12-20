@@ -234,7 +234,7 @@ var
 begin
   AssertEquals(1, InvokeApp(['help', 'manifest', 'bogus'], Output, Errors));
   AssertEquals('', Output);
-  AssertTrue(Errors, Pos('Unknown schema section ''bogus''', Errors) > 0);
+  AssertTrue(Errors, Pos('Unknown schema section `bogus`', Errors) > 0);
   AssertTrue(Errors, Pos('windows.manifest', Errors) > 0);
 
   AssertEquals(2, InvokeApp(['help', 'manifest', 'build', 'extra'], Output, Errors));

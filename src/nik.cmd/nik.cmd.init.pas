@@ -640,7 +640,7 @@ var
     Lower := LowerCase(Trim(Build.Mode));
     if TryParseFpcMode(Lower, ParsedMode) and (not FpcModeInfo(ParsedMode).SupportsUnitsAndLibraries) then
       raise ENikError.CreateWithCode(Format(
-        'Mode ''%s'' (%s in %s) cannot be used with %s: Free Pascal supports libraries and units only in the other modes. Choose another mode or create a program.',
+        'Mode `%s` (`%s` in `%s`) cannot be used with `%s`: Free Pascal supports libraries and units only in the other modes. Choose another mode or create a program.',
         [Lower, Where, Template.TemplatePath, KindFlag]), 2);
   end;
 
@@ -690,10 +690,10 @@ type
 
 procedure TInitTextReporter.Initialized(const Project: TInitializedProject);
 begin
-  WriteSuccess(Format('Initialized %s project ''%s'' (FPC %s) at %s',
+  WriteSuccess(Format('Initialized %s project `%s` (FPC `%s`) at `%s`',
     [ArtifactKindOf(Project.Kind).Name, Project.Name, Project.FpcVersion, Project.ManifestPath]));
   if Project.TemplatePath <> '' then
-    WriteInfo('Applied template: ' + Project.TemplatePath);
+    WriteInfo('Applied template: `' + Project.TemplatePath + '`');
 end;
 
 { TInitJsonReporter }
@@ -800,7 +800,7 @@ begin
       Inc(Count);
     end;
   if Count > 1 then
-    raise ENikError.Create('Cannot combine --program, --lib, and --pkg in a single ''nik init'' command.');
+    raise ENikError.Create('Cannot combine --program, --lib, and --pkg in a single `nik init` command.');
 end;
 
 function TInitCommand.Execute(Context: TCommandContext): Integer;
@@ -839,7 +839,7 @@ begin
     FpcOverride := Trim(FpcOverride);
     if not IsExactFpcVersion(FpcOverride) then
       raise ENikError.CreateFmt(
-        'Invalid --fpc version ''%s'' (expected exact Free Pascal version such as ''3.2.2'' or ''3.3.1'').',
+        'Invalid --fpc version `%s` (expected exact Free Pascal version such as `3.2.2` or `3.3.1`).',
         [FpcOverride]);
   end;
 
@@ -853,7 +853,7 @@ begin
   ExistingManifest := ManifestInDir(Project.ProjectDir);
   if (ExistingManifest <> '') and (not Force) then
     raise ENikError.CreateFmt(
-      'Project manifest already exists in %s (pass --force to overwrite %s).',
+      'Project manifest already exists in `%s` (pass `--force` to overwrite `%s`).',
       [Project.ProjectDir, ExtractFileName(ExistingManifest)]);
   if ExistingManifest <> '' then
     Project.ManifestPath := ExistingManifest
@@ -869,7 +869,7 @@ begin
     Project.Name := 'my-app';
   if not ArtifactKindOf(Project.Kind).IsValidName(Project.Name) then
     raise ENikError.CreateFmt(
-      'Invalid project name ''%s'': use a plain name without path separators, ''..'', '':'' or wildcard characters (pass --name <NAME> to choose another).',
+      'Invalid project name `%s`: use a plain name without path separators, `..`, `:` or wildcard characters (pass --name <NAME> to choose another).',
       [Project.Name]);
 
   // Load optional template (~/.nikrun/template.yaml or explicit --template)
@@ -897,7 +897,7 @@ begin
     Project.FpcVersion := Template.Base.Toolchain.FpcVersion
   else if not TryDetectInstalledHostVersion(Project.FpcVersion) then
     raise ENikError.CreateFmt(
-      'Cannot determine Free Pascal version for nik.yaml (no Compiler installed in %s and no toolchain.fpc in %s). Run ''nik sdk install 3.2.2'' first or pass ''--fpc <version>''.',
+      'Cannot determine Free Pascal version for `nik.yaml` (no Compiler installed in `%s` and no `toolchain.fpc` in `%s`). Run `nik sdk install 3.2.2` first or pass `--fpc <version>`.',
       [GetNikrunCompilersDir, GetNikrunTemplateFile]);
 
   Starter := StarterFor(Project.Kind);

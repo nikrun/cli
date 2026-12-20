@@ -118,7 +118,7 @@ begin
       {$IFDEF WINDOWS}
       RawPath := '//' + RawPath;
       {$ELSE}
-      raise ENikError.CreateFmt('Unsupported file URL ''%s'': only file:///<path> and file://localhost/<path> ' +
+      raise ENikError.CreateFmt('Unsupported file URL `%s`: only file:///<path> and file://localhost/<path> ' +
         'name local files.', [AUrl]);
       {$ENDIF}
     end;
@@ -132,7 +132,7 @@ begin
 
   // Never read 'ssh://host/x.zip' and the like as a local path.
   if Pos('://', AUrl) > 0 then
-    raise ENikError.CreateFmt('Unsupported URL scheme in ''%s'' (expected https://, http:// or file:///).', [AUrl]);
+    raise ENikError.CreateFmt('Unsupported URL scheme in `%s` (expected https://, http:// or file:///).', [AUrl]);
 
   ALocalPath := NormalizeNativeSeparators(AUrl);
   Result := True;
@@ -150,7 +150,7 @@ var
   LastTick, NowTick: QWord;
 begin
   if not FileExists(ASrcPath) then
-    raise ENikError.CreateFmt('File not found: %s', [ASrcPath]);
+    raise ENikError.CreateFmt('File not found: `%s`', [ASrcPath]);
 
   EnsureDirExists(ExtractFileDir(ADestPath));
   InStream := TFileStream.Create(ASrcPath, fmOpenRead or fmShareDenyWrite);
@@ -231,7 +231,7 @@ begin
     if HUrl = nil then
     begin
       WinErr := GetLastError;
-      raise ENikError.CreateFmt('Network request failed for %s (WinInet error %d).', [AUrl, WinErr]);
+      raise ENikError.CreateFmt('Network request failed for `%s` (WinInet error %d).', [AUrl, WinErr]);
     end;
     // Also on the request: the one of the session does not always reach the reads
     InternetSetOptionW(HUrl, INTERNET_OPTION_RECEIVE_TIMEOUT, @ATimeoutMs, SizeOf(ATimeoutMs));
@@ -244,7 +244,7 @@ begin
                         @StatusCode, @StatusSize, @HeaderIdx) then
       begin
         if (StatusCode < 200) or (StatusCode >= 300) then
-          raise ENikError.CreateFmt('HTTP %d while fetching %s', [StatusCode, AUrl]);
+          raise ENikError.CreateFmt('HTTP %d while fetching `%s`', [StatusCode, AUrl]);
       end;
 
       TotalBytes := AExpectedSize;
@@ -265,7 +265,7 @@ begin
       begin
         ChunkRead := 0;
         if not InternetReadFile(HUrl, @Buf[0], BUF_SIZE, @ChunkRead) then
-          raise ENikError.CreateFmt('Error while reading HTTP stream from %s (WinInet error %d).',
+          raise ENikError.CreateFmt('Error while reading HTTP stream from `%s` (WinInet error %d).',
             [AUrl, GetLastError]);
 
         if ChunkRead = 0 then
@@ -287,7 +287,7 @@ begin
 
       // WinInet ends the body without an error when the connection breaks: a cut-off file is not a download
       if (AnnouncedBytes >= 0) and (TotalRead <> AnnouncedBytes) then
-        raise ENikError.CreateFmt('Download of %s ended after %d of %d bytes.', [AUrl, TotalRead, AnnouncedBytes]);
+        raise ENikError.CreateFmt('Download of `%s` ended after %d of %d bytes.', [AUrl, TotalRead, AnnouncedBytes]);
 
       if Assigned(AProgress) then
         AProgress(TotalRead, TotalBytes);
@@ -325,7 +325,7 @@ begin
   if TryResolveLocalFileUrl(AUrl, LocalPath) then
   begin
     if not FileExists(LocalPath) then
-      raise ENikError.CreateFmt('File not found: %s', [LocalPath]);
+      raise ENikError.CreateFmt('File not found: `%s`', [LocalPath]);
     Exit(ReadFileBytes(LocalPath));
   end;
   Result := HttpClient.GetText(AUrl);
@@ -524,7 +524,7 @@ begin
       Wget := TWgetClient.Create;
       try
         if not Wget.IsAvailable then
-          raise ENikError.Create('Neither ''curl'' nor ''wget'' was found in PATH to perform HTTPS downloads.');
+          raise ENikError.Create('Neither `curl` nor `wget` was found in PATH to perform HTTPS downloads.');
         WgetOpts := DefaultWgetOptions(Url, Agent);
         WgetOpts.OnPoll := Poll;
         if DestPath <> '' then
@@ -543,8 +543,8 @@ begin
   begin
     Reason := Trim(Ran.StdErr);
     if Reason <> '' then
-      raise ENikError.CreateFmt('Download failed for %s: %s', [Url, Reason]);
-    raise ENikError.CreateFmt('Download failed for %s (exit code %d).', [Url, Ran.ExitCode]);
+      raise ENikError.CreateFmt('Download failed for `%s`: %s', [Url, Reason]);
+    raise ENikError.CreateFmt('Download failed for `%s` (exit code %d).', [Url, Ran.ExitCode]);
   end;
   Result := Ran.StdOut;
 end;

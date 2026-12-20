@@ -32,16 +32,16 @@ begin
   if Sub = nil then
   begin
     if ARequired then
-      RaiseSourceError(ALockPath, AMap.Line, Format('Missing required lockfile field ''%s''.',
+      RaiseSourceError(ALockPath, AMap.Line, Format('Missing required lockfile field `%s`.',
         [AKey]));
     Exit;
   end;
   if Sub.Kind <> ynkScalar then
-    RaiseSourceError(ALockPath, Sub.Line, Format('Field ''%s'' in nik.lock must be a string.',
+    RaiseSourceError(ALockPath, Sub.Line, Format('Field `%s` in nik.lock must be a string.',
       [AKey]));
   Result := Trim(Sub.ScalarValue);
   if ARequired and (Result = '') then
-    RaiseSourceError(ALockPath, Sub.Line, Format('Field ''%s'' in nik.lock cannot be empty.',
+    RaiseSourceError(ALockPath, Sub.Line, Format('Field `%s` in nik.lock cannot be empty.',
       [AKey]));
 end;
 
@@ -57,7 +57,7 @@ begin
   if Node = nil then
     Exit;
   if Node.Kind <> ynkSequence then
-    RaiseSourceError(LockPath, Node.Line, '''toolchain'' in nik.lock must be a sequence.');
+    RaiseSourceError(LockPath, Node.Line, '`toolchain` in nik.lock must be a sequence.');
 
   SetLength(Result, Node.Count);
   for I := 0 to Node.Count - 1 do
@@ -73,30 +73,30 @@ begin
     Pin.Sha256 := ExpectLockStr(Item, 'sha256', LockPath, False);
     if not IsSupportedTargetTriplet(Pin.HostTriplet) then
       RaiseSourceError(LockPath, Item.Line,
-        Format('Invalid ''target'' ''%s'' in nik.lock (expected <cpu>-<os>, e.g. x86_64-linux).',
+        Format('Invalid `target` `%s` in nik.lock (expected <cpu>-<os>, e.g. x86_64-linux).',
         [Pin.HostTriplet]));
     if not IsExactFpcVersion(Pin.FpcVersion) then
       RaiseSourceError(LockPath, Item.Line,
-        Format('Invalid ''fpc'' ''%s'' in nik.lock (expected an exact version such as 3.2.2).',
+        Format('Invalid `fpc` `%s` in nik.lock (expected an exact version such as 3.2.2).',
         [Pin.FpcVersion]));
     if not IsSafePathSegment(Pin.SdkId) then
-      RaiseSourceError(LockPath, Item.Line, Format('Invalid ''sdkId'' ''%s'' in nik.lock.',
+      RaiseSourceError(LockPath, Item.Line, Format('Invalid `sdkId` `%s` in nik.lock.',
         [Pin.SdkId]));
     if not IsFullHexCommit(Pin.GitCommit) then
       RaiseSourceError(LockPath, Item.Line,
-        Format('Toolchain entry ''%s'' in nik.lock requires a 40-digit hexadecimal ''gitCommit''.',
+        Format('Toolchain entry `%s` in nik.lock requires a 40-digit hexadecimal `gitCommit`.',
         [Pin.SdkId]));
     if Pin.Sha256 <> '' then
     begin
       if not TryNormalizeSha256Hex(Pin.Sha256, NormHex) then
         RaiseSourceError(LockPath, Item.Line,
-          Format('Toolchain entry ''%s'' in nik.lock has an invalid ''sha256''.',
+          Format('Toolchain entry `%s` in nik.lock has an invalid `sha256`.',
           [Pin.SdkId]));
       Pin.Sha256 := NormHex;
     end;
     for J := 0 to I - 1 do
       if Result[J].SameKey(Pin) then
-        RaiseSourceError(LockPath, Item.Line, Format('nik.lock pins Free Pascal %s for %s twice.',
+        RaiseSourceError(LockPath, Item.Line, Format('`nik.lock` pins Free Pascal `%s` for `%s` twice.',
           [Pin.FpcVersion, Pin.HostTriplet]));
     Result[I] := Pin;
   end;
@@ -127,10 +127,10 @@ begin
 
     VerNode := Root.Find('lockVersion');
     if VerNode = nil then
-      RaiseSourceError(LockPath, Root.Line, 'Missing ''lockVersion'' (expected 1).');
+      RaiseSourceError(LockPath, Root.Line, 'Missing `lockVersion` (expected 1).');
     if (not VerNode.AsInteger(VerVal)) or (VerVal <> 1) then
       RaiseSourceError(LockPath, VerNode.Line,
-        Format('Unsupported ''lockVersion'' ''%s'' (expected 1).', [VerNode.ScalarValue]));
+        Format('Unsupported `lockVersion` `%s` (expected 1).', [VerNode.ScalarValue]));
 
     Result.Toolchain := LoadToolchainPins(Root, LockPath);
 
@@ -138,7 +138,7 @@ begin
     if PkgsNode = nil then
       Exit;
     if PkgsNode.Kind <> ynkSequence then
-      RaiseSourceError(LockPath, PkgsNode.Line, '''packages'' in nik.lock must be a sequence.');
+      RaiseSourceError(LockPath, PkgsNode.Line, '`packages` in nik.lock must be a sequence.');
 
     SetLength(Result.Packages, PkgsNode.Count);
     for I := 0 to PkgsNode.Count - 1 do
@@ -155,7 +155,7 @@ begin
       else if KindStr = 'archive' then
         Pkg.Kind := lpkArchive
       else
-        RaiseSourceError(LockPath, ItemNode.Line, Format('Unknown package kind ''%s'' in nik.lock.',
+        RaiseSourceError(LockPath, ItemNode.Line, Format('Unknown package kind `%s` in nik.lock.',
           [KindStr]));
 
       Pkg.Url := ExpectLockStr(ItemNode, 'url', LockPath, False);
@@ -164,11 +164,11 @@ begin
       Pkg.Version := ExpectLockStr(ItemNode, 'version', LockPath, False);
       Pkg.Branch := ExpectLockStr(ItemNode, 'branch', LockPath, False);
       if (Pkg.Branch <> '') and (not IsValidBranchName(Pkg.Branch)) then
-        RaiseSourceError(LockPath, ItemNode.Line, Format('Invalid ''branch'' in nik.lock entry ''%s''.',
+        RaiseSourceError(LockPath, ItemNode.Line, Format('Invalid `branch` in nik.lock entry `%s`.',
           [Pkg.Id]));
       Pkg.Tag := ExpectLockStr(ItemNode, 'tag', LockPath, False);
       if (Pkg.Tag <> '') and (not IsValidTagName(Pkg.Tag)) then
-        RaiseSourceError(LockPath, ItemNode.Line, Format('Invalid ''tag'' in nik.lock entry ''%s''.',
+        RaiseSourceError(LockPath, ItemNode.Line, Format('Invalid `tag` in nik.lock entry `%s`.',
           [Pkg.Id]));
       Pkg.Rev := LowerCase(ExpectLockStr(ItemNode, 'rev', LockPath, False));
       Pkg.Integrity := LowerCase(ExpectLockStr(ItemNode, 'integrity', LockPath, False));
@@ -181,11 +181,11 @@ begin
             // plain 40-digit commit hash; anything else could be read as a git option or a path.
             if (Pkg.Url = '') or not IsFullHexCommit(Pkg.Rev) then
               RaiseSourceError(LockPath, ItemNode.Line,
-                Format('Git entry ''%s'' in nik.lock requires ''url'' and a 40-digit hexadecimal ''rev''.',
+                Format('Git entry `%s` in nik.lock requires `url` and a 40-digit hexadecimal `rev`.',
                 [Pkg.Id]));
             if (Pkg.Integrity = '') or (not TryNormalizeSha256Hex(Pkg.Integrity, NormHex)) then
               RaiseSourceError(LockPath, ItemNode.Line,
-                Format('Git entry ''%s'' in nik.lock has invalid ''integrity''.',
+                Format('Git entry `%s` in nik.lock has invalid `integrity`.',
                 [Pkg.Id]));
             Pkg.Integrity := 'sha256-' + NormHex;
           end;
@@ -193,7 +193,7 @@ begin
           begin
             if ((Pkg.Url = '') and (Pkg.Path = '')) or (not TryNormalizeSha256Hex(Pkg.Sha256, NormHex)) then
               RaiseSourceError(LockPath, ItemNode.Line,
-                Format('Archive entry ''%s'' in nik.lock requires ''url''/''path'' and 64-char ''sha256''.',
+                Format('Archive entry `%s` in nik.lock requires `url`/`path` and 64-char `sha256`.',
                 [Pkg.Id]));
             Pkg.Sha256 := NormHex;
           end;

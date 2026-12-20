@@ -286,11 +286,11 @@ var
 begin
   TrimmedVer := Trim(Version);
   if TrimmedVer = '' then
-    raise ENikError.Create('Missing Free Pascal version (expected exact version such as ''3.2.2'' or ''3.3.1'').');
+    raise ENikError.Create('Missing Free Pascal version (expected exact version such as `3.2.2` or `3.3.1`).');
 
   if not IsExactFpcVersion(TrimmedVer) then
     raise ENikError.CreateFmt(
-      'Invalid Free Pascal version ''%s'' (expected exact <major>.<minor>.<patch> version such as ''3.2.2'' or ''3.3.1'').',
+      'Invalid Free Pascal version `%s` (expected exact <major>.<minor>.<patch> version such as `3.2.2` or `3.3.1`).',
       [TrimmedVer]);
 
   if not TryResolveInstalledCompilerForTarget(TrimmedVer, TargetSpec, Result) then
@@ -301,11 +301,11 @@ begin
 
     if EffTarget <> '' then
       raise ENikError.CreateFmt(
-        'Installed Free Pascal Compiler ''%s'' for target ''%s'' not found. Run ''nik sdk list'' or install it with ''nik sdk install %s''.',
+        'Installed Free Pascal Compiler `%s` for target `%s` not found. Run `nik sdk list` or install it with `nik sdk install %s`.',
         [TrimmedVer, EffTarget, TrimmedVer])
     else
       raise ENikError.CreateFmt(
-        'Installed Free Pascal Compiler ''%s'' not found. Run ''nik sdk install %s'' first.',
+        'Installed Free Pascal Compiler `%s` not found. Run `nik sdk install %s` first.',
         [TrimmedVer, TrimmedVer]);
   end;
 end;
@@ -325,11 +325,11 @@ begin
   UsedWinArmFallback := False;
   TrimmedVer := Trim(Version);
   if TrimmedVer = '' then
-    raise ENikError.Create('Missing Free Pascal version or local path (e.g., ''3.2.2'', ''3.3.1'', or path to a local component).');
+    raise ENikError.Create('Missing Free Pascal version or local path (e.g., `3.2.2`, `3.3.1`, or path to a local component).');
 
   if not IsExactFpcVersion(TrimmedVer) then
     raise ENikError.CreateFmt(
-      'Invalid Free Pascal version ''%s'' (expected exact version such as ''3.2.2'' or ''3.3.1'', or path to a local component).',
+      'Invalid Free Pascal version `%s` (expected exact version such as `3.2.2` or `3.3.1`, or path to a local component).',
       [TrimmedVer]);
 
   if not Host.IsKnown then
@@ -353,8 +353,8 @@ begin
   end;
 
   raise ENikError.CreateFmt(
-    'No prebuilt Compiler ''%s'' found for target %s. ' +
-    'Run ''nik sdk list --remote'' to inspect available versions.',
+    'No prebuilt Compiler `%s` found for target `%s`. ' +
+    'Run `nik sdk list --remote` to inspect available versions.',
     [TrimmedVer, Host.Triplet]);
 end;
 
@@ -435,9 +435,9 @@ begin
     Exit;
   if not Index.TryFindPinnedCompiler(Pin, Result) then
     raise ENikError.CreateFmt(
-      'nik.lock pins Free Pascal Compiler %s for %s to commit %s (%s), which the SDK index no longer offers ' +
-      '(it offers commit %s). Install the pinned Compiler from its archive with ''nik sdk install <file.zip>'', ' +
-      'or install the offered one with ''nik sdk install %s'' and build without --locked to pin it in nik.lock.',
+      '`nik.lock` pins Free Pascal Compiler `%s` for `%s` to commit `%s` (`%s`), which the SDK index no longer offers ' +
+      '(it offers commit `%s`). Install the pinned Compiler from its archive with `nik sdk install <file.zip>`, ' +
+      'or install the offered one with `nik sdk install %s` and build without --locked to pin it in nik.lock.',
       [Pin.FpcVersion, Pin.HostTriplet, ShortCommitOrUnknown(Pin.GitCommit), Pin.SdkId,
        ShortCommitOrUnknown(Newest.GitCommit), Pin.FpcVersion]);
 end;
@@ -450,7 +450,7 @@ var
 begin
   if not IsExactFpcVersion(Version) then
     raise ENikError.CreateFmt(
-      'Invalid Free Pascal version ''%s'' (expected exact version such as ''3.2.2'' or ''3.3.1'', or path to a local component).',
+      'Invalid Free Pascal version `%s` (expected exact version such as `3.2.2` or `3.3.1`, or path to a local component).',
       [Trim(Version)]);
 
   Entry := ResolveRemoteCompilerSpec(Index, Version, Host, ExplicitHost, UsedFallback);
@@ -468,7 +468,7 @@ var
   Index: TSdkIndex;
 begin
   if Trim(Spec) = '' then
-    raise ENikError.Create('Missing Free Pascal version or local component path. Example: ''nik sdk install 3.2.2''.');
+    raise ENikError.Create('Missing Free Pascal version or local component path. Example: `nik sdk install 3.2.2`.');
 
   if LooksLikeLocalComponentSpec(Spec) then
   begin
@@ -476,23 +476,23 @@ begin
     if DirectoryExists(LocalPath) then
     begin
       if not Options.Quiet then
-        LogPhaseStep(lpExtract, Format('Installing Compiler from local directory: %s', [LocalPath]));
+        LogPhaseStep(lpExtract, Format('Installing Compiler from local directory: `%s`', [LocalPath]));
       Exit(InstallCompilerFromDirectory(LocalPath, Options));
     end;
 
     if FileExists(LocalPath) then
     begin
       if not Options.Quiet then
-        LogPhaseStep(lpExtract, Format('Installing Compiler from local archive: %s', [ExtractFileName(LocalPath)]));
+        LogPhaseStep(lpExtract, Format('Installing Compiler from local archive: `%s`', [ExtractFileName(LocalPath)]));
       Exit(InstallCompilerFromZip(LocalPath, '', Options));
     end;
 
-    raise ENikError.CreateFmt('Local SDK component archive or directory not found: %s', [LocalPath]);
+    raise ENikError.CreateFmt('Local SDK component archive or directory not found: `%s`', [LocalPath]);
   end;
 
   if not IsExactFpcVersion(Spec) then
     raise ENikError.CreateFmt(
-      'Invalid Free Pascal version ''%s'' (expected exact version such as ''3.2.2'' or ''3.3.1'', or path to a local component).',
+      'Invalid Free Pascal version `%s` (expected exact version such as `3.2.2` or `3.3.1`, or path to a local component).',
       [Trim(Spec)]);
 
   if not Options.Quiet then
@@ -544,7 +544,7 @@ var
 begin
   TrimmedVer := Trim(Version);
   if TrimmedVer = '' then
-    raise ENikError.Create('Missing Free Pascal version to uninstall. Example: ''nik sdk uninstall 3.3.1''.');
+    raise ENikError.Create('Missing Free Pascal version to uninstall. Example: `nik sdk uninstall 3.3.1`.');
 
   Result := Default(TCompilerUninstallResult);
   if (Trim(Target) = '') and IsExactFpcVersion(TrimmedVer) and

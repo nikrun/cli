@@ -64,7 +64,7 @@ begin
     if FileExists(DestPath) then
       SysUtils.DeleteFile(DestPath);
     if not RenameFile(PartFile, DestPath) then
-      raise ENikError.CreateFmt('Failed to finalize downloaded file: %s', [DestPath]);
+      raise ENikError.CreateFmt('Failed to finalize downloaded file: `%s`', [DestPath]);
   finally
     if Log <> nil then
       LogProgressDone;

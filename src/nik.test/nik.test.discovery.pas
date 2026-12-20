@@ -832,7 +832,7 @@ begin
           Continue;
         if Res.Units[U].HasRegisterTest then
           AddWarning(Res, Res.Units[U].FilePath, Res.Units[U].Classes[C].Line,
-            Format('Test class ''%s'' is never registered (RegisterTest) and does not run.',
+            Format('Test class `%s` is never registered (`RegisterTest`) and does not run.',
               [Res.Units[U].Classes[C].Name]));
       end;
       K := Length(Kept);
@@ -914,11 +914,11 @@ begin
     if Info.UnitName = '' then
       raise ENikError.CreateFmt('%s:1: Test file does not declare a unit.', [FilePath]);
     if not SameText(Info.UnitName, Expected) then
-      raise ENikError.CreateFmt('%s:%d: Unit name ''%s'' must match the file name (expected ''%s'').',
+      raise ENikError.CreateFmt('%s:%d: Unit name `%s` must match the file name (expected `%s`).',
         [FilePath, Info.UnitLine, Info.UnitName, Expected]);
     for J := 0 to High(Result.Units) do
       if SameText(Result.Units[J].UnitName, Info.UnitName) then
-        raise ENikError.CreateFmt('Duplicate test unit ''%s'': %s and %s',
+        raise ENikError.CreateFmt('Duplicate test unit `%s`: `%s` and `%s`',
           [Info.UnitName, Result.Units[J].FilePath, FilePath]);
     N := Length(Result.Units);
     SetLength(Result.Units, N + 1);
@@ -943,10 +943,10 @@ begin
     ClassCount := Length(Result.Units[I].Classes);
     if ClassCount = 0 then
       AddWarning(Result, Result.Units[I].FilePath, Result.Units[I].UnitLine,
-        Format('Test unit ''%s'' declares no TTestCase descendants.', [Result.Units[I].UnitName]))
+        Format('Test unit `%s` declares no `TTestCase` descendants.', [Result.Units[I].UnitName]))
     else if not Result.Units[I].HasRegisterTest then
       AddWarning(Result, Result.Units[I].FilePath, Result.Units[I].UnitLine,
-        Format('Test unit ''%s'' declares test classes but never calls RegisterTest in its initialization section.',
+        Format('Test unit `%s` declares test classes but never calls `RegisterTest` in its `initialization` section.',
           [Result.Units[I].UnitName]));
   end;
 

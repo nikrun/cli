@@ -403,7 +403,7 @@ begin
     Fail('a download without a tool raises');
   except
     on E: ENikError do
-      AssertEquals('Neither ''curl'' nor ''wget'' was found in PATH to perform HTTPS downloads.', E.Message);
+      AssertEquals('Neither `curl` nor `wget` was found in PATH to perform HTTPS downloads.', E.Message);
   end;
   AssertEquals('nothing runs', 0, Length(FRunner.Requests));
 end;
@@ -417,7 +417,7 @@ begin
     Fail('a failed download raises');
   except
     on E: ENikError do
-      AssertEquals('Download failed for https://example.com/missing.json: ' +
+      AssertEquals('Download failed for `https://example.com/missing.json`: ' +
         'curl: (22) The requested URL returned error: 404', E.Message);
   end;
 end;
@@ -431,7 +431,7 @@ begin
     Fail('a failed download raises');
   except
     on E: ENikError do
-      AssertEquals('Download failed for https://example.com/sdk.zip (exit code 137).', E.Message);
+      AssertEquals('Download failed for `https://example.com/sdk.zip` (exit code 137).', E.Message);
   end;
 end;
 

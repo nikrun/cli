@@ -328,7 +328,7 @@ begin
     AssertEquals('azdebuggers', InspectRes.FailingSegment);
     AssertEquals('azdebuggers',
       Copy(Raw, InspectRes.SegmentStartByte, InspectRes.SegmentEndByte - InspectRes.SegmentStartByte + 1));
-    AssertTrue(Pos('''azdebuggers''', FormatSearchDirectoryMessage('unitPaths', Raw, InspectRes)) > 0);
+    AssertTrue(Pos('`azdebuggers`', FormatSearchDirectoryMessage('unitPaths', Raw, InspectRes)) > 0);
 
     Raw := 'scr';
     InspectRes := InspectSearchDirectoryPath(Root, Raw);

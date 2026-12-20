@@ -650,7 +650,7 @@ var
 
 begin
   if not TryGetBuiltInProfile(Name, Build) then
-    raise ENikError.CreateFmt('''%s'' is no built-in profile.', [Name]);
+    raise ENikError.CreateFmt('`%s` is no built-in profile.', [Name]);
   Parts := nil;
   if Build.HasDefines then
     Add('defines: [' + string.Join(', ', Build.Defines) + ']');

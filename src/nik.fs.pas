@@ -73,7 +73,7 @@ begin
   for Attempt := 1 to 3 do
     if ForceDirectories(ADir) or DirectoryExists(ADir) then
       Exit;
-  raise ENikError.CreateFmt('Failed to create directory: %s', [ADir]);
+  raise ENikError.CreateFmt('Failed to create directory: `%s`', [ADir]);
 end;
 
 procedure CopyFileBinary(const ASrcFile, ADestFile: string);
@@ -111,11 +111,11 @@ var
 begin
   Target := fpReadLink(RawByteString(SrcLink));
   if Target = '' then
-    raise ENikError.CreateFmt('Cannot read the link ''%s''.', [SrcLink]);
+    raise ENikError.CreateFmt('Cannot read the link `%s`.', [SrcLink]);
   EnsureDirExists(ExtractFileDir(DestLink));
   fpUnlink(DestLink);
   if fpSymlink(PChar(Target), PChar(DestLink)) <> 0 then
-    raise ENikError.CreateFmt('Cannot create the link ''%s'' (error %d).', [DestLink, fpGetErrno]);
+    raise ENikError.CreateFmt('Cannot create the link `%s` (error %d).', [DestLink, fpGetErrno]);
 end;
 {$ENDIF}
 
@@ -128,7 +128,7 @@ var
   IsDir, IsSymLink: Boolean;
 begin
   if not DirectoryExists(ASrcDir) then
-    raise ENikError.CreateFmt('Source directory not found: %s', [ASrcDir]);
+    raise ENikError.CreateFmt('Source directory not found: `%s`', [ASrcDir]);
 
   EnsureDirExists(ADestDir);
 
@@ -150,7 +150,7 @@ begin
         {$ELSE}
         // Following it could copy a tree from elsewhere or run in a loop
         if IsDir and IsSymLink then
-          raise ENikError.CreateFmt('Cannot copy ''%s'': it is a link to a directory (a junction or symbolic ' +
+          raise ENikError.CreateFmt('Cannot copy `%s`: it is a link to a directory (a junction or symbolic ' +
             'link). Replace it with the directory itself or remove it.', [SrcEntry])
         {$ENDIF}
         else if IsDir then
@@ -188,7 +188,7 @@ begin
     Sleep(100);
   end;
 
-  raise ENikError.CreateFmt('Failed to move directory from %s to %s: %s',
+  raise ENikError.CreateFmt('Failed to move directory from `%s` to `%s`: %s',
     [ASrcDir, ADestDir, SysErrorMessage(OsError)]);
 end;
 
@@ -235,7 +235,7 @@ begin
           {$ELSE}
           if fpUnlink(FullEntry) <> 0 then
           {$ENDIF}
-            raise ENikError.CreateFmt('Failed to remove directory link: %s', [FullEntry]);
+            raise ENikError.CreateFmt('Failed to remove directory link: `%s`', [FullEntry]);
         end
         else
         begin
@@ -248,7 +248,7 @@ begin
             {$IFDEF UNIX}
             if fpUnlink(FullEntry) <> 0 then
             {$ENDIF}
-              raise ENikError.CreateFmt('Failed to delete file: %s', [FullEntry]);
+              raise ENikError.CreateFmt('Failed to delete file: `%s`', [FullEntry]);
           end;
         end;
       until SysUtils.FindNext(Rec) <> 0;
@@ -261,7 +261,7 @@ begin
   FileSetAttr(ADir, faDirectory);
   {$ENDIF}
   if not RemoveDir(ADir) then
-    raise ENikError.CreateFmt('Failed to remove directory: %s', [ADir]);
+    raise ENikError.CreateFmt('Failed to remove directory: `%s`', [ADir]);
 end;
 {$POP}
 
@@ -282,7 +282,7 @@ var
   Raw: RawByteString;
 begin
   if not FileExists(AFilePath) then
-    raise ENikError.CreateFmt('File not found: %s', [AFilePath]);
+    raise ENikError.CreateFmt('File not found: `%s`', [AFilePath]);
 
   FS := TFileStream.Create(AFilePath, fmOpenRead or fmShareDenyWrite);
   try

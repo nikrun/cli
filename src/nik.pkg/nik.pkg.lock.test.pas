@@ -28,7 +28,7 @@ uses
 procedure TPkgLockTests.TestWriterRoundTripsPlainValuesWithQuotes;
 const
   Subpaths: array[0..5] of string = (
-    'a, ''b', 'Escapes '', " and \ in strings', 'x, "y"', 'see [a, ''b'']', 'p {q, ''r''}', 'it''s, ok');
+    'a, ''b', 'Escapes '', " and \ in strings', 'x, "y"', 'see [a, `b`]', 'p {q, `r`}', 'it''s, ok');
 var
   Dir, Text: string;
   Pkgs: TLockedPackageArray;
@@ -45,7 +45,7 @@ begin
       Pkgs[I] := Default(TLockedPackage);
       Pkgs[I].Id := Format('example.com/lib%d', [I]);
       Pkgs[I].Kind := lpkGit;
-      Pkgs[I].Url := Format('https://example.com/lib%d, ''x''.git', [I]);
+      Pkgs[I].Url := Format('https://example.com/lib%d, `x`.git', [I]);
       Pkgs[I].Subpath := Subpaths[I];
       Pkgs[I].Version := '1.0.0';
       Pkgs[I].Rev := StringOfChar('a', 40);
@@ -252,7 +252,7 @@ begin
       begin
         AssertEquals('the lock file', JoinPath(Dir, NIK_LOCK_FILENAME), E.Path);
         AssertEquals('the line of the entry', 3, E.Line);
-        AssertTrue('the detail without the location: ' + E.Detail, Pos('Invalid ''target''', E.Detail) = 1);
+        AssertTrue('the detail without the location: ' + E.Detail, Pos('Invalid `target`', E.Detail) = 1);
       end;
     end;
   finally
@@ -285,21 +285,21 @@ begin
     Good := Entry('x86_64-linux', '3.3.1', 'sdk-a', StringOfChar('a', 40));
     AssertEquals('a valid entry loads', '', ErrorFor(Good));
     Msg := ErrorFor(Entry('x86_64-linux', '3.3.1', 'sdk-a', StringOfChar('a', 8)));
-    AssertTrue('short commit: ' + Msg, Pos('40-digit hexadecimal ''gitCommit''', Msg) > 0);
+    AssertTrue('short commit: ' + Msg, Pos('40-digit hexadecimal `gitCommit`', Msg) > 0);
     Msg := ErrorFor(Entry('x86_64-linux', '3.3.1', 'sdk-a', StringOfChar('g', 40)));
-    AssertTrue('non-hex commit: ' + Msg, Pos('40-digit hexadecimal ''gitCommit''', Msg) > 0);
+    AssertTrue('non-hex commit: ' + Msg, Pos('40-digit hexadecimal `gitCommit`', Msg) > 0);
     Msg := ErrorFor(Entry('linux', '3.3.1', 'sdk-a', StringOfChar('a', 40)));
-    AssertTrue('target without CPU: ' + Msg, Pos('Invalid ''target''', Msg) > 0);
+    AssertTrue('target without CPU: ' + Msg, Pos('Invalid `target`', Msg) > 0);
     Msg := ErrorFor(Entry('foo-bar', '3.3.1', 'sdk-a', StringOfChar('a', 40)));
-    AssertTrue('a target nik does not know: ' + Msg, Pos('Invalid ''target''', Msg) > 0);
+    AssertTrue('a target nik does not know: ' + Msg, Pos('Invalid `target`', Msg) > 0);
     Msg := ErrorFor(Entry('native', '3.3.1', 'sdk-a', StringOfChar('a', 40)));
-    AssertTrue('native is no target of a pin: ' + Msg, Pos('Invalid ''target''', Msg) > 0);
+    AssertTrue('native is no target of a pin: ' + Msg, Pos('Invalid `target`', Msg) > 0);
     Msg := ErrorFor(Entry('x86_64-linux', '^3.3', 'sdk-a', StringOfChar('a', 40)));
-    AssertTrue('a range is no FPC version: ' + Msg, Pos('Invalid ''fpc''', Msg) > 0);
+    AssertTrue('a range is no FPC version: ' + Msg, Pos('Invalid `fpc`', Msg) > 0);
     Msg := ErrorFor(Entry('x86_64-linux', '3.3.1', '../sdk-a', StringOfChar('a', 40)));
-    AssertTrue('sdkId with a path: ' + Msg, Pos('Invalid ''sdkId''', Msg) > 0);
+    AssertTrue('sdkId with a path: ' + Msg, Pos('Invalid `sdkId`', Msg) > 0);
     Msg := ErrorFor(Good + '    sha256: xyz'#10);
-    AssertTrue('bad checksum: ' + Msg, Pos('invalid ''sha256''', Msg) > 0);
+    AssertTrue('bad checksum: ' + Msg, Pos('invalid `sha256`', Msg) > 0);
     Msg := ErrorFor(Good + Entry('x86_64-linux', '3.3.1', 'sdk-b', StringOfChar('b', 40)));
     AssertTrue('the same FPC version and target twice: ' + Msg, Pos('twice', Msg) > 0);
     Msg := ErrorFor('  - target: x86_64-linux'#10);
@@ -365,7 +365,7 @@ begin
       '    rev: ' + StringOfChar('a', 40) + #10 +
       '    integrity: sha256-' + StringOfChar('b', 64) + #10);
     Msg := LoadLockError(Dir);
-    AssertTrue('invalid tag rejected: ' + Msg, Pos('Invalid ''tag''', Msg) > 0);
+    AssertTrue('invalid tag rejected: ' + Msg, Pos('Invalid `tag`', Msg) > 0);
   finally
     DeleteDirectoryRecursive(Dir);
   end;
@@ -387,7 +387,7 @@ begin
       begin
         AssertEquals(JoinPath(Dir, NIK_LOCK_FILENAME), E.Path);
         AssertEquals('the line of lockVersion', 2, E.Line);
-        AssertEquals('Unsupported ''lockVersion'' ''7'' (expected 1).', E.Detail);
+        AssertEquals('Unsupported `lockVersion` `7` (expected 1).', E.Detail);
       end;
     end;
     WriteFileTextUtf8(JoinPath(Dir, NIK_LOCK_FILENAME), 'packages: []'#10);
@@ -396,7 +396,7 @@ begin
       Fail('a lock without lockVersion must fail');
     except
       on E: ESourceError do
-        AssertEquals('Missing ''lockVersion'' (expected 1).', E.Detail);
+        AssertEquals('Missing `lockVersion` (expected 1).', E.Detail);
     end;
   finally
     DeleteDirectoryRecursive(Dir);

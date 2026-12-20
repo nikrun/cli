@@ -654,15 +654,15 @@ begin
       Result := '';
     sdsMissing:
       if WholePath or (Check.FailingSegment = '') then
-        Result := Format('Search path ''%s'' in ''%s'' does not exist.', [Trimmed, FieldName])
+        Result := Format('Search path `%s` in `%s` does not exist.', [Trimmed, FieldName])
       else
-        Result := Format('Directory ''%s'' does not exist in ''%s'' entry ''%s''.',
+        Result := Format('Directory `%s` does not exist in `%s` entry `%s`.',
           [Check.FailingSegment, FieldName, Trimmed]);
     sdsNotDirectory:
       if WholePath or (Check.FailingSegment = '') then
-        Result := Format('Search path ''%s'' in ''%s'' is a file, not a directory.', [Trimmed, FieldName])
+        Result := Format('Search path `%s` in `%s` is a file, not a directory.', [Trimmed, FieldName])
       else
-        Result := Format('Search path ''%s'' in ''%s'' points to a file, not a directory (''%s'').',
+        Result := Format('Search path `%s` in `%s` points to a file, not a directory (`%s`).',
           [Trimmed, FieldName, Check.FailingSegment]);
   else
     raise ENikError.CreateFmt('Unsupported TSearchDirectoryStatus ordinal: %d', [Ord(Check.Status)]);

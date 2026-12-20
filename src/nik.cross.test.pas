@@ -124,7 +124,7 @@ begin
     on E: ENikError do
     begin
       AssertTrue(E.Message,
-        Pos('Cannot run a ''x86_64-win64'' binary on host ''x86_64-linux''', E.Message) > 0);
+        Pos('Cannot run a `x86_64-win64` binary on host `x86_64-linux`', E.Message) > 0);
       AssertTrue(E.Message, Pos('nik build --target x86_64-win64', E.Message) > 0);
     end;
   end;

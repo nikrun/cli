@@ -56,7 +56,7 @@ function IsTestCommandIn(const Args: array of string): Boolean;
 
 { Reports an error that ends the program: as a JSON object with --json, as the events of ErrorStreamEvents
   with --json-stream, else as "error: <message>". }
-procedure ReportFatalError(const Message: string; ExitCode: Integer);
+procedure ReportFatalError(const Message: string; ExitCode: Integer; Literal: Boolean = False);
 
 { Runs the command tree with the given arguments on the console; takes ownership of Root. }
 function RunCommandTree(Root: TCommand; const Args: TTextLines): Integer;
@@ -150,7 +150,7 @@ begin
         Options.NoColor := False
       else
         raise ENikError.CreateWithCode(Format(
-          'invalid value "%s" for flag --no-color (expected true or false)',
+          'invalid value `%s` for flag `--no-color` (expected `true` or `false`)',
           [Copy(Arg, Length(NoColorPrefix) + 1, MaxInt)]), ExitUsage);
     end
     else if Arg = '--nikrun-home' then
@@ -294,7 +294,7 @@ end;
 // their errors themselves; everything that still reaches this point (argument errors, unknown
 // commands, unexpected exceptions) must not break `--json` consumers, so it becomes a JSON
 // object on stdout with an empty stderr, like the command-level error objects.
-procedure ReportFatalError(const Message: string; ExitCode: Integer);
+procedure ReportFatalError(const Message: string; ExitCode: Integer; Literal: Boolean);
 var
   Root: TJSONObject;
   Events: TStringArray;
@@ -324,7 +324,12 @@ begin
     end;
   end
   else
-    WriteError(Message);
+  begin
+    if Literal then
+      WriteError(EscapeInline(Message))
+    else
+      WriteError(Message);
+  end;
 end;
 
 function HandleException(Context: TCommandContext; Error: Exception): Integer;
@@ -333,7 +338,7 @@ begin
     Result := ENikError(Error).ExitCode
   else
     Result := ExitFailure;
-  ReportFatalError(Error.Message, Result);
+  ReportFatalError(Error.Message, Result, not (Error is ENikError));
 end;
 
 function HandleUsageError(Parsed: TParseResult; const Options: TRenderOptions;

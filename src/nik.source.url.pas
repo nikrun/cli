@@ -95,12 +95,12 @@ begin
 
   if (not TryParseUrl(S, Url)) or (Url.Scheme <> 'https') then
   begin
-    AErrMsg := Format('Source URL ''%s'' must start with https://.', [ARaw]);
+    AErrMsg := Format('Source URL `%s` must start with https://.', [ARaw]);
     Exit;
   end;
   if (Url.Host = '') or (Url.Path = '') then
   begin
-    AErrMsg := Format('Source URL ''%s'' must include a host and a repository path.', [ARaw]);
+    AErrMsg := Format('Source URL `%s` must include a host and a repository path.', [ARaw]);
     Exit;
   end;
   Host := Url.HostAndPort;
@@ -118,7 +118,7 @@ begin
   begin
     if Length(Segs) < 4 then
     begin
-      AErrMsg := Format('Raw URL ''%s'' must look like https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>.', [ARaw]);
+      AErrMsg := Format('Raw URL `%s` must look like https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>.', [ARaw]);
       Exit;
     end;
     Host := 'github.com';
@@ -175,7 +175,7 @@ begin
       RepoPath := Copy(RepoPath, 1, AtPos - 1);
       if AParts.ExplicitRef = '' then
       begin
-        AErrMsg := Format('Source URL ''%s'' has an empty ''@'' reference.', [ARaw]);
+        AErrMsg := Format('Source URL `%s` has an empty `@` reference.', [ARaw]);
         Exit;
       end;
     end;

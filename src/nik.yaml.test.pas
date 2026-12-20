@@ -276,7 +276,7 @@ procedure TYamlTests.TestUnknownEscapeIsRejected;
 begin
   AssertParseError('entry: "src\nik\main.pas"', 'test.yaml:1:', '\m');
   AssertParseError('a: 1' + LineEnding + 'entry: "C:\dev"', 'test.yaml:2:', 'single quotes');
-  AssertParseError('k: "\q"', 'Unknown escape', '''/''');
+  AssertParseError('k: "\q"', 'Unknown escape', '`/`');
   AssertParseError('k: "\x4"', 'test.yaml:1:', '\x');
   AssertParseError('k: "\uD800"', 'test.yaml:1:', 'surrogate');
   AssertEquals('C:\dev\nik', ScalarAt('entry: ''C:\dev\nik''', 'entry'));

@@ -97,7 +97,7 @@ begin
     Exit;
   if TryDeriveWindowsVersion(AVersionText, V) then
     Exit;
-  Result := Format('windows: the package version ''%s'' does not fit a Windows version (up to four numbers ' +
+  Result := Format('windows: the package version `%s` does not fit a Windows version (up to four numbers ' +
     'from 0 to 65535); the version resource says %d.%d.%d.%d. Set windows.version to choose it.',
     [Trim(AVersionText), V[0], V[1], V[2], V[3]]);
 end;
@@ -113,7 +113,7 @@ begin
   else if AName = 'win10' then
     Result := OS_WIN10
   else
-    raise ENikError.CreateFmt('Unsupported windows.manifest.supportedOS value: %s', [AName]);
+    raise ENikError.CreateFmt('Unsupported `windows.manifest.supportedOS` value: `%s`', [AName]);
 end;
 
 { XML declaration, opening <assembly> and the trustInfo block with the requested execution level. }
@@ -219,7 +219,7 @@ begin
     else if AFlags[I] = 'privateBuild' then
       Result := Result or FLAG_PRIVATEBUILD
     else
-      raise ENikError.CreateFmt('Unsupported windows.info.flags value: %s', [AFlags[I]]);
+      raise ENikError.CreateFmt('Unsupported `windows.info.flags` value: `%s`', [AFlags[I]]);
 end;
 
 function FirstNonEmpty(const A, B: string): string;

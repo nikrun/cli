@@ -332,7 +332,7 @@ begin
   begin
     Result.EntryPath := ResolveRelativePath(Manifest.ProjectDir, Manifest.Entry);
     if not FileExists(Result.EntryPath) then
-      raise ENikError.CreateFmt('%s: Entry source file not found: %s',
+      raise ENikError.CreateFmt('%s: Entry source file not found: `%s`',
         [Manifest.ManifestPath, Result.EntryPath]);
   end;
 
@@ -410,12 +410,12 @@ end;
 
 function LockedSdkMismatchMessage(const Pin: TSdkPin; const Installed: TInstalledCompiler; IndexChecked: Boolean): string;
 begin
-  Result := Format('nik.lock pins Free Pascal Compiler %s for %s to commit %s, but the installed Compiler %s is commit %s (--locked).',
+  Result := Format('nik.lock pins Free Pascal Compiler `%s` for `%s` to commit `%s`, but the installed Compiler `%s` is commit `%s` (`--locked`).',
     [Pin.FpcVersion, Pin.HostTriplet, ShortCommitOrUnknown(Pin.GitCommit), Installed.Manifest.Id,
      ShortCommitOrUnknown(Installed.Manifest.GitCommit)]);
   if IndexChecked then
-    Result := Result + Format(' The SDK index does not offer %s: install it from its archive with ' +
-      '''nik sdk install <file.zip>'', or build without --locked to pin the installed Compiler in nik.lock.', [Pin.SdkId])
+    Result := Result + Format(' The SDK index does not offer `%s`: install it from its archive with ' +
+      '`nik sdk install <file.zip>`, or build without --locked to pin the installed Compiler in nik.lock.', [Pin.SdkId])
   else
     Result := Result + ' Build without --offline so nik installs the pinned Compiler, or build without --locked ' +
       'to pin the installed Compiler in nik.lock.';
@@ -486,7 +486,7 @@ begin
     if not Index.TryFindPinnedCompiler(Pin, Entry) then
       raise ENikError.Create(LockedSdkMismatchMessage(Pin, Result, True));
     if not QuietInstall then
-      LogInfo(Format('Installing the Free Pascal Compiler %s that nik.lock pins into %s...',
+      LogInfo(Format('Installing the Free Pascal Compiler `%s` that nik.lock pins into `%s`...',
         [Entry.Id, GetNikrunCompilersDir]));
     Result := InstallRemoteCompilerEntry(Entry, TSdkInstallOptions.Create(False, QuietInstall));
     TryEnsureDocsForVersion(Index, Entry.FpcVersion, TSdkInstallOptions.Create(False, QuietInstall), InstalledDocs);
@@ -503,7 +503,7 @@ begin
     InstallTarget := TPlatform.Unknown;
     ExplicitHost := False;
     if not QuietInstall then
-      LogInfo(Format('Required Free Pascal Compiler %s is not installed locally — installing into %s...',
+      LogInfo(Format('Required Free Pascal Compiler `%s` is not installed locally — installing into `%s`...',
         [TrimmedVer, GetNikrunCompilersDir]));
   end
   else
@@ -511,7 +511,7 @@ begin
     InstallTarget := ResolvePlatformTriplet(EffTarget);
     ExplicitHost := True;
     if not QuietInstall then
-      LogInfo(Format('Required Free Pascal Compiler %s (%s) is not installed locally — installing into %s...',
+      LogInfo(Format('Required Free Pascal Compiler `%s` (`%s`) is not installed locally — installing into `%s`...',
         [TrimmedVer, EffTarget, GetNikrunCompilersDir]));
   end;
 
@@ -595,7 +595,7 @@ begin
   begin
     if Trim(Options.UnpinnedFpcVersion) = '' then
       RaiseSourceError(Parsed.ManifestPath, Parsed.RootLine,
-        Format('Missing required ''%s.toolchain.fpc'' (e.g. ''3.2.2'' or ''3.3.1'').',
+        Format('Missing required `%s.toolchain.fpc` (e.g. `3.2.2` or `3.3.1`).',
         [ArtifactKindOf(Parsed.Kind).Name]));
     Result.FpcSpec := Trim(Options.UnpinnedFpcVersion);
   end;
@@ -736,7 +736,7 @@ begin
       Pin.Sha256 := Old.Sha256;
     Exit;
   end;
-  Warning := Format('nik.lock pins Free Pascal Compiler %s for %s to commit %s, but this build uses %s (commit %s)',
+  Warning := Format('nik.lock pins Free Pascal Compiler `%s` for `%s` to commit `%s`, but this build uses `%s` (commit `%s`)',
     [Old.FpcVersion, Old.HostTriplet, ShortCommitOrUnknown(Old.GitCommit), HostSdk.Manifest.Id,
      ShortCommitOrUnknown(HostSdk.Manifest.GitCommit)]);
   if Offline then
@@ -762,7 +762,7 @@ end;
 
 function MissingSysrootDirMessage(const Dir: string): string;
 begin
-  Result := Format('Linux Sysroot directory does not exist: %s', [Dir]);
+  Result := Format('Linux Sysroot directory does not exist: `%s`', [Dir]);
 end;
 
 function ResolveCrossSetup(const HostSdk: TInstalledCompiler; Target: TPlatform;
@@ -807,13 +807,13 @@ var
 begin
   Setup := Default(TCrossSetup);
   Problem := '';
-  InstallHint := Format('(run ''nik sdk install %s --target %s'' or ''nik build'')',
+  InstallHint := Format('(run `nik sdk install %s --target %s` or `nik build`)',
     [HostSdk.Manifest.FpcVersion, Target.Triplet]);
   Setup.HasTargetUnits := TryFindInstalledTargetUnits(ListInstalledTargetUnits, HostSdk.Manifest.FpcVersion,
     Target, HostSdk.Manifest.GitCommit, Setup.TargetUnits);
   if not Setup.HasTargetUnits then
   begin
-    Problem := Format('Target Units ''%s'' for Free Pascal %s are not installed locally %s.',
+    Problem := Format('Target Units `%s` for Free Pascal `%s` are not installed locally %s.',
       [Target.Triplet, HostSdk.Manifest.FpcVersion, InstallHint]);
     Exit(False);
   end;
@@ -824,7 +824,7 @@ begin
     osLinux, Target, Setup.Toolchain.CrossTools);
   if not Setup.Toolchain.HasCrossTools then
   begin
-    Problem := Format('Cross-Tools for host ''%s'' targeting ''linux'' are not installed locally %s.',
+    Problem := Format('Cross-Tools for host `%s` targeting `linux` are not installed locally %s.',
       [HostSdk.Manifest.HostTriplet, InstallHint]);
     Exit(False);
   end;
@@ -844,7 +844,7 @@ begin
     Setup.Toolchain.Sysroot);
   if not Setup.Toolchain.HasSysroot then
   begin
-    Problem := Format('Sysroot ''%s'' is not installed locally %s.', [Target.Triplet, InstallHint]);
+    Problem := Format('Sysroot `%s` is not installed locally %s.', [Target.Triplet, InstallHint]);
     Exit(False);
   end;
   Setup.EffectiveSysrootPath := Setup.Toolchain.Sysroot.ResolvePaths.SysrootDir;
@@ -880,8 +880,8 @@ begin
 
   if (Options.Role = ptrMainArtifact) and not ArtifactKindOf(ParsedManifest.Kind).ProducesBinary then
     RaiseSourceError(ParsedManifest.ManifestPath, ParsedManifest.RootLine,
-      '''package'' defines a source unit package without a binary target ' +
-      '(build a consuming ''program'' or ''library'' instead).');
+      '`package` defines a source unit package without a binary target ' +
+      '(build a consuming `program` or `library` instead).');
 
   // 2.-3. Manifest for the effective target + Compiler (and Target Units when cross-compiling)
   Pins := LoadLockFile(ParsedManifest.ProjectDir).Toolchain;

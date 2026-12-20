@@ -134,10 +134,10 @@ begin
   if (Id = '') or (Paths.FpcBinary = '') then
     raise ENikError.CreateFmt('Incomplete Compiler manifest in %s.', [SourceLabel]);
   if Paths.BinDir = '' then
-    raise ENikError.CreateFmt('Incomplete Compiler manifest in %s: paths.bin is missing.', [SourceLabel]);
+    raise ENikError.CreateFmt('Incomplete Compiler manifest in %s: `paths.bin` is missing.', [SourceLabel]);
 
   if not IsSafePathSegment(Id) then
-    raise ENikError.CreateFmt('Invalid id ''%s'' in %s (must be a plain directory name).',
+    raise ENikError.CreateFmt('Invalid id `%s` in %s (must be a plain directory name).',
       [Id, SourceLabel]);
 
   RequireKnownSdkChannel(Channel, SourceLabel);
@@ -152,7 +152,7 @@ begin
   for I := 0 to High(Paths.CrossCompilers) do
   begin
     if Trim(Paths.CrossCompilers[I].TargetCpuArch) = '' then
-      raise ENikError.CreateFmt('Invalid empty CPU key in ''paths.crossCompilers'' in %s.', [SourceLabel]);
+      raise ENikError.CreateFmt('Invalid empty CPU key in `paths.crossCompilers` in %s.', [SourceLabel]);
     CheckComponentRelativePath(sckCompiler, SourceLabel,
       'crossCompilers.' + Paths.CrossCompilers[I].TargetCpuArch,
       Paths.CrossCompilers[I].BinaryPath);
@@ -227,7 +227,7 @@ var
 begin
   ManifestFile := ManifestPath(Dir);
   if not FileExists(ManifestFile) then
-    raise ENikError.CreateFmt('Invalid Compiler directory (%s missing): %s',
+    raise ENikError.CreateFmt('Invalid Compiler directory (`%s` missing): `%s`',
       [SDK_COMPONENT_MANIFEST_FILENAME, Dir]);
 
   Result := ParseJson(ReadFileTextUtf8(ManifestFile),
@@ -317,7 +317,7 @@ procedure TCompilerManifest.CheckMatchesEntry(const Entry: TRemoteCompilerEntry)
   procedure Mismatch(const Field, Expected, Actual: string);
   begin
     raise ENikError.CreateFmt(
-      'Compiler archive %s does not match the SDK index: %s is ''%s'' in its %s, the index says ''%s''.',
+      'Compiler archive `%s` does not match the SDK index: `%s` is `%s` in its `%s`, the index says `%s`.',
       [Entry.FileName, Field, Actual, SDK_COMPONENT_MANIFEST_FILENAME, Expected]);
   end;
 
@@ -395,12 +395,12 @@ end;
 function TInstalledCompiler.RequirePpcBinary: string;
 begin
   if Trim(Manifest.Paths.PpcBinary) = '' then
-    raise ENikError.CreateFmt('Compiler ''%s'' does not declare paths.ppc in %s.',
+    raise ENikError.CreateFmt('Compiler `%s` does not declare `paths.ppc` in `%s`.',
       [Manifest.Id, SDK_COMPONENT_MANIFEST_FILENAME]);
 
   Result := ResolvePaths.PpcBinary;
   if not FileExists(Result) then
-    raise ENikError.CreateFmt('Compiler backend binary missing in Compiler ''%s'': %s',
+    raise ENikError.CreateFmt('Compiler backend binary missing in Compiler `%s`: `%s`',
       [Manifest.Id, Result]);
 end;
 
@@ -429,11 +429,11 @@ begin
 
   if not FindCrossCompiler(RequestedTargetCpuArch, Result) then
     raise ENikError.CreateFmt(
-      'Compiler ''%s'' (%s) does not bundle a cross-compiler for target CPU ''%s'' (paths.crossCompilers.%s missing).',
+      'Compiler `%s` (`%s`) does not bundle a cross-compiler for target CPU `%s` (`paths.crossCompilers.%s` missing).',
       [Manifest.Id, Manifest.HostTriplet, RequestedTargetCpuArch, RequestedTargetCpuArch]);
 
   if not FileExists(Result) then
-    raise ENikError.CreateFmt('Cross-compiler binary missing in Compiler ''%s'': %s',
+    raise ENikError.CreateFmt('Cross-compiler binary missing in Compiler `%s`: `%s`',
       [Manifest.Id, Result]);
 end;
 
@@ -487,7 +487,7 @@ var
 begin
   FpcBinPath := TCompilerResolvedPaths.FromManifest(InstallPath, FManifest).FpcBinary;
   if (FpcBinPath = '') or (not FileExists(FpcBinPath)) then
-    raise ENikError.CreateFmt('Invalid Compiler (%s): compiler binary missing (%s).',
+    raise ENikError.CreateFmt('Invalid Compiler (%s): compiler binary missing (`%s`).',
       [SourceLabel, FManifest.Paths.FpcBinary]);
 end;
 
@@ -512,7 +512,7 @@ begin
     LogPhaseStep(lpConfigure, 'Configuring isolated fpc.cfg...');
   CfgPath := GenerateFpcCfgForCompiler(InstallPath, FManifest);
   if not Quiet then
-    LogSuccess('Generated isolated fpc.cfg: ' + CfgPath);
+    LogSuccess('Generated isolated fpc.cfg: `' + CfgPath + '`');
 end;
 
 procedure TSdkCompiler.EnsureConfigured;

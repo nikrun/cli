@@ -325,7 +325,7 @@ begin
     Framed('{"d":4}'));
   try
     AssertEquals(Read.Text, 1, Read.Count);
-    AssertTrue(Read[0], Pos('error: Invalid Content-Length value: ''abc''', Read[0]) = 1);
+    AssertTrue(Read[0], Pos('error: Invalid Content-Length value: `abc`', Read[0]) = 1);
   finally
     Read.Free;
   end;
@@ -334,9 +334,9 @@ end;
 procedure TRpcStreamTransportTests.TestMalformedFrames;
 begin
   AssertTrue(Pos('Missing Content-Length', ReadError('Content-Type: x'#13#10#13#10'{}')) > 0);
-  AssertTrue(Pos('Invalid Content-Length value: ''abc''', ReadError('Content-Length: abc'#13#10#13#10)) > 0);
-  AssertTrue(Pos('Invalid Content-Length value: ''-1''', ReadError('Content-Length: -1'#13#10#13#10)) > 0);
-  AssertTrue(Pos('Malformed JSON-RPC header line: '': x''', ReadError(': x'#13#10#13#10)) > 0);
+  AssertTrue(Pos('Invalid Content-Length value: `abc`', ReadError('Content-Length: abc'#13#10#13#10)) > 0);
+  AssertTrue(Pos('Invalid Content-Length value: `-1`', ReadError('Content-Length: -1'#13#10#13#10)) > 0);
+  AssertTrue(Pos('Malformed JSON-RPC header line: `: x`', ReadError(': x'#13#10#13#10)) > 0);
   AssertTrue(Pos('Malformed JSON-RPC header line', ReadError('Content-Length 2'#13#10#13#10'{}')) > 0);
   AssertTrue('headers without the blank line', Pos('Incomplete JSON-RPC header block',
     ReadError('Content-Length: 2'#13#10)) > 0);

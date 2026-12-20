@@ -312,7 +312,7 @@ begin
     if ColonPos <= 1 then
     begin
       if HeaderError = '' then
-        HeaderError := Format('Malformed JSON-RPC header line: ''%s''', [Line]);
+        HeaderError := Format('Malformed JSON-RPC header line: `%s`', [Line]);
       Continue;
     end;
 
@@ -325,10 +325,10 @@ begin
       begin
         ContentLen := -1;
         if HeaderError = '' then
-          HeaderError := Format('Invalid Content-Length value: ''%s''', [HeaderVal]);
+          HeaderError := Format('Invalid Content-Length value: `%s`', [HeaderVal]);
       end
       else if (ContentLen > RPC_MAX_FRAME_BYTES) and (HeaderError = '') then
-        HeaderError := Format('Invalid Content-Length value: ''%s'' (larger than %d bytes)',
+        HeaderError := Format('Invalid Content-Length value: `%s` (larger than %d bytes)',
           [HeaderVal, RPC_MAX_FRAME_BYTES]);
     end;
   end;

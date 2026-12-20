@@ -225,9 +225,9 @@ begin
   // The prompt goes to stderr: stdout belongs to the program that is about to run.
   WriteLn(StdErr);
   if KnownOtherVersion then
-    WriteWarn(Format('%s has changed since you last trusted it.', [RepoUrl]))
+    WriteWarn(Format('`%s` has changed since you last trusted it.', [RepoUrl]))
   else
-    WriteWarn(Format('%s is not trusted yet.', [RepoUrl]));
+    WriteWarn(Format('`%s` is not trusted yet.', [RepoUrl]));
   WriteLn(StdErr, '  Ref     : ' + RefLabel);
   WriteLn(StdErr, '  Commit  : ' + Commit);
   WriteLn(StdErr, '  Runs    : ' + What);
@@ -246,7 +246,7 @@ var
   I: Integer;
 begin
   WriteLn(StdErr);
-  WriteWarn(Format('The dependencies of %s have changed since you last trusted it.', [RepoUrl]));
+  WriteWarn(Format('The dependencies of `%s` have changed since you last trusted it.', [RepoUrl]));
   for I := 0 to High(Changes) do
     WriteLn(StdErr, '  ' + Changes[I]);
   WriteLn(StdErr, '  nik compiles and runs this code natively with your user permissions (no sandbox).');
@@ -352,12 +352,12 @@ begin
   if FQuiet then
     Exit;
   if Prepared.IsCrossBuild then
-    WriteStep(Format('Building %s [%s] (FPC %s, %s -> %s)...',
+    WriteStep(Format('Building `%s` [%s] (FPC `%s`, `%s` -> `%s`)...',
       [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
        Prepared.HostSdk.Manifest.FpcVersion, Prepared.HostSdk.Manifest.HostTriplet,
        Prepared.Target.Triplet]))
   else
-    WriteStep(Format('Building %s [%s] (FPC %s, %s)...',
+    WriteStep(Format('Building `%s` [%s] (FPC `%s`, `%s`)...',
       [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
        Prepared.HostSdk.Manifest.FpcVersion, Prepared.Target.Triplet]));
   if FVerbose then
@@ -421,7 +421,7 @@ begin
       Context.WriteErrorLine(TrimRight(Res.Compile.RawCompilerOutput));
 
     raise ENikError.CreateWithCode(
-      Format('Build failed for ''%s'' [%s] (%d error(s), %d warning(s)).',
+      Format('Build failed for `%s` [%s] (%d error(s), %d warning(s)).',
         [Res.Prepared.Manifest.ProjectName, Res.Prepared.Manifest.ProfileName,
          Res.Compile.ParsedOutput.ErrorCount, Res.Compile.ParsedOutput.WarningCount]),
       Res.Compile.ExitCode);
@@ -436,7 +436,7 @@ begin
     SummaryParts := SummaryParts + Format(', %d note(s)', [HiddenNotes]);
 
   if not FQuiet then
-    WriteSuccess(Format('Built %s (%s)', [Res.Compile.Spec.OutputBinaryPath, SummaryParts]));
+    WriteSuccess(Format('Built `%s` (%s)', [Res.Compile.Spec.OutputBinaryPath, SummaryParts]));
   Result := 0;
 end;
 
@@ -594,7 +594,7 @@ begin
   AddFlag(StringFlag('sysroot', #0, 'dir',
     'Sysroot directory override for Linux cross-linking (or set NIKRUN_SYSROOT)'));
   AddProjectFlags(Self, 'Clean the profile build cache (.nik/cache) and force a rebuild (-B)',
-    'Use this version instead of ''version'' from nik.yaml for this build (e.g. a CI tag); ' +
+    'Use this version instead of `version` from nik.yaml for this build (e.g. a CI tag); ' +
     'it feeds the generated unit nikmanifest and the Windows resource');
   AddFlag(BoolFlag('verbose', 'v', 'Show the full compiler invocation and note/hint diagnostics'));
   AddFlag(BoolFlag('quiet', 'q', QuietText));

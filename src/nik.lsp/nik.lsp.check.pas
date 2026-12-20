@@ -622,7 +622,7 @@ begin
         );
         if Length(PkgRes.MissingPackages) > 0 then
           AWarningMsg := Format(
-            'Uncached dependencies (%s) — run ''nik pkg fetch'' or ''nik build'' to populate ~/.nikrun/cache/pkg.',
+            'Uncached dependencies (%s) — run `nik pkg fetch` or `nik build` to populate ~/.nikrun/cache/pkg.',
             [PkgRes.MissingPackages[0]]);
       except
         on E: Exception do
@@ -682,7 +682,7 @@ begin
   if not LoadedFromManifest then
   begin
     if AWarningMsg = '' then
-      AWarningMsg := 'No nik.yaml found in workspace (run ''nik init'' to configure toolchain and build settings).';
+      AWarningMsg := 'No nik.yaml found in workspace (run `nik init` to configure toolchain and build settings).';
     Exit(False);
   end;
 

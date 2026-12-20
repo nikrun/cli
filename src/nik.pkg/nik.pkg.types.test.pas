@@ -80,7 +80,7 @@ begin
   ExpectError('https://token@github.com/a/b', 'Embedding credentials');
   ExpectError('ssh://git:secret@github.com/a/b', 'Embedding credentials');
   ExpectError('file://../foo', 'Relative file://');
-  ExpectError('ftp://example.com/a', 'Unsupported URL scheme ''ftp://''');
+  ExpectError('ftp://example.com/a', 'Unsupported URL scheme `ftp://`');
   ExpectError('github.com/a/b', 'must start with https://');
   ExpectError('https://github.com', 'must include a host and path');
   ExpectError('https://github.com/', 'missing a repository or archive path');

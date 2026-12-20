@@ -159,7 +159,7 @@ begin
     Fail('Expected ENikError for an unknown key');
   except
     on E: ENikError do
-      AssertTrue(E.Message, Pos('did you mean ''smartLink''', E.Message) > 0);
+      AssertTrue(E.Message, Pos('did you mean `smartLink`', E.Message) > 0);
   end;
 end;
 

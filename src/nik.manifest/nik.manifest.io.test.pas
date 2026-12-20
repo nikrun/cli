@@ -78,7 +78,7 @@ begin
     '    linux:' + LineEnding +
     '      toolchain:' + LineEnding +
     '        target: x86_64-win64' + LineEnding,
-    'nik.yaml:9: ''program.targets.linux.toolchain.target''');
+    'nik.yaml:9: `program.targets.linux.toolchain.target`');
 end;
 
 procedure TManifestIoTests.TestToolchainTargetInTemplateTargetsIsRejected;
@@ -89,7 +89,7 @@ begin
     '    windows:' + LineEnding +
     '      toolchain:' + LineEnding +
     '        target: x86_64-linux' + LineEnding,
-    'template.yaml:5: ''template.targets.windows.toolchain.target''');
+    'template.yaml:5: `template.targets.windows.toolchain.target`');
 end;
 
 procedure TManifestIoTests.TestToolchainTargetInProfileIsAllowed;
@@ -132,7 +132,7 @@ begin
     '    windows:' + LineEnding +
     '      build:' + LineEnding +
     '        defines: [B]' + LineEnding,
-    'nik.yaml:10: Target selector ''windows'' in program.targets duplicates ''Windows''');
+    'nik.yaml:10: Target selector `windows` in `program.targets` duplicates `Windows`');
 end;
 
 procedure TManifestIoTests.TestTargetSelectorAliasDuplicatesAreRejected;
@@ -145,7 +145,7 @@ begin
     '    aarch64-macos:' + LineEnding +
     '      build:' + LineEnding +
     '        defines: [B]' + LineEnding,
-    'Target selector ''aarch64-macos'' in program.targets duplicates ''aarch64-darwin''');
+    'Target selector `aarch64-macos` in `program.targets` duplicates `aarch64-darwin`');
 end;
 
 procedure TManifestIoTests.TestTemplateTargetSelectorsDifferingInCaseAreRejected;
@@ -155,7 +155,7 @@ begin
     '  targets:' + LineEnding +
     '    unix: {}' + LineEnding +
     '    UNIX: {}' + LineEnding,
-    'template.yaml:4: Target selector ''UNIX'' in template.targets duplicates ''unix''');
+    'template.yaml:4: Target selector `UNIX` in `template.targets` duplicates `unix`');
 end;
 
 procedure TManifestIoTests.TestDependencyNamesDifferingInCaseAreRejected;
@@ -164,7 +164,7 @@ begin
     '  dependencies:' + LineEnding +
     '    Foo: ./foo' + LineEnding +
     '    foo: ./other' + LineEnding,
-    'nik.yaml:8: Dependency ''foo'' in program.dependencies duplicates ''Foo''');
+    'nik.yaml:8: Dependency `foo` in `program.dependencies` duplicates `Foo`');
 end;
 
 procedure TManifestIoTests.TestVersionAcceptsSemVer;
@@ -180,10 +180,10 @@ end;
 procedure TManifestIoTests.TestVersionWithoutPatchIsRejected;
 begin
   ExpectManifestError(HEAD + '  version: 1.0' + LineEnding,
-    'nik.yaml:6: Invalid ''program.version'' ''1.0''');
-  ExpectManifestError(HEAD + '  version: v1.0.0' + LineEnding, '''program.version''');
-  ExpectManifestError(HEAD + '  version: 1.0.0.0' + LineEnding, '''program.version''');
-  ExpectManifestError(HEAD + '  version: 1.0.0-' + LineEnding, '''program.version''');
+    'nik.yaml:6: Invalid `program.version` `1.0`');
+  ExpectManifestError(HEAD + '  version: v1.0.0' + LineEnding, '`program.version`');
+  ExpectManifestError(HEAD + '  version: 1.0.0.0' + LineEnding, '`program.version`');
+  ExpectManifestError(HEAD + '  version: 1.0.0-' + LineEnding, '`program.version`');
 end;
 
 procedure TManifestIoTests.TestVersionInProfileIsValidated;
@@ -192,27 +192,27 @@ begin
     '  profiles:' + LineEnding +
     '    release:' + LineEnding +
     '      version: 2' + LineEnding,
-    'Invalid ''program.profiles.release.version'' ''2''');
+    'Invalid `program.profiles.release.version` `2`');
 end;
 
 procedure TManifestIoTests.TestProfileNamesAreLowerCaseDigitsAndHyphens;
 const
-  Rule = 'use lowercase letters, digits and ''-''.';
+  Rule = 'use lowercase letters, digits and `-`.';
 begin
   Parse(HEAD + '  profiles:' + LineEnding + '    release-aarch64-linux:' + LineEnding + '      build:' + LineEnding +
     '        optimization: 2' + LineEnding);
   ExpectManifestError(HEAD + '  profiles:' + LineEnding + '    Fast:' + LineEnding + '      build:' + LineEnding +
-    '        optimization: 2' + LineEnding, 'nik.yaml:7: Invalid profile name ''Fast'' in ''program.profiles'': ' + Rule);
+    '        optimization: 2' + LineEnding, 'nik.yaml:7: Invalid profile name `Fast` in `program.profiles`: ' + Rule);
   ExpectManifestError(HEAD + '  profiles:' + LineEnding + '    my_profile:' + LineEnding +
     '      build:' + LineEnding +
-    '        optimization: 2' + LineEnding, 'Invalid profile name ''my_profile''');
+    '        optimization: 2' + LineEnding, 'Invalid profile name `my_profile`');
   ExpectTemplateError(
     'template:' + LineEnding +
     '  profiles:' + LineEnding +
     '    fast.build:' + LineEnding +
     '      build:' + LineEnding +
     '        optimization: 2' + LineEnding,
-    'template.yaml:3: Invalid profile name ''fast.build'' in ''template.profiles'': ' + Rule);
+    'template.yaml:3: Invalid profile name `fast.build` in `template.profiles`: ' + Rule);
 end;
 
 procedure TManifestIoTests.TestTemplateVersionIsValidated;
@@ -220,7 +220,7 @@ begin
   ExpectTemplateError(
     'template:' + LineEnding +
     '  version: 1.0' + LineEnding,
-    'template.yaml:2: Invalid ''template.version'' ''1.0''');
+    'template.yaml:2: Invalid `template.version` `1.0`');
 end;
 
 procedure TManifestIoTests.TestTemplateRootLineIsTemplateKey;
@@ -244,12 +244,12 @@ begin
   ExpectManifestError(HEAD +
     '  dependencies:' + LineEnding +
     '    vendor: ssh://git@example.com/pkg/vendor-1.0.zip' + LineEnding,
-    'nik.yaml:7: Archive dependency ''vendor'' uses ssh://');
+    'nik.yaml:7: Archive dependency `vendor` uses ssh://');
   ExpectManifestError(HEAD +
     '  dependencies:' + LineEnding +
     '    vendor:' + LineEnding +
     '      url: ssh://git@example.com/pkg/vendor-1.0.tar.gz' + LineEnding,
-    'nik.yaml:8: Archive dependency ''vendor'' uses ssh://');
+    'nik.yaml:8: Archive dependency `vendor` uses ssh://');
   M := Parse(HEAD +
     '  dependencies:' + LineEnding +
     '    lib: ssh://git@example.com/team/lib@^1.0.0' + LineEnding);
@@ -269,8 +269,8 @@ end;
 procedure TManifestIoTests.TestManifestRejectsUnsafeName;
 begin
   AssertEquals('a dotted program name parses', 'Acme.Tools', Parse(ProgramManifestText('Acme.Tools')).Base.Name);
-  ExpectManifestError(ProgramManifestText('../../x'), 'Invalid ''program.name''');
-  ExpectManifestError(ProgramManifestText('"a/b"'), 'Invalid ''program.name''');
+  ExpectManifestError(ProgramManifestText('../../x'), 'Invalid `program.name`');
+  ExpectManifestError(ProgramManifestText('"a/b"'), 'Invalid `program.name`');
 end;
 
 procedure TManifestIoTests.TestMappedDependencyReadsEveryField;
@@ -309,18 +309,18 @@ begin
     '    lib:' + LineEnding +
     '      url: https://github.com/o/r' + LineEnding +
     '      branch: a..b' + LineEnding,
-    'nik.yaml:9: Invalid branch name ''a..b'' in ''program.dependencies.lib.branch''');
+    'nik.yaml:9: Invalid branch name `a..b` in `program.dependencies.lib.branch`');
   ExpectManifestError(HEAD +
     '  dependencies:' + LineEnding +
     '    lib:' + LineEnding +
     '      path: ./x' + LineEnding +
     '      rev: 123' + LineEnding,
-    'nik.yaml:9: Invalid commit hash ''123''');
+    'nik.yaml:9: Invalid commit hash `123`');
   ExpectManifestError(HEAD +
     '  dependencies:' + LineEnding +
     '    lib:' + LineEnding +
     '      rev: [1]' + LineEnding,
-    'nik.yaml:8: ''program.dependencies.lib.rev'' must be a string value.');
+    'nik.yaml:8: `program.dependencies.lib.rev` must be a string value.');
 end;
 
 procedure TManifestIoTests.TestCrlfLineEndings;
@@ -381,21 +381,21 @@ procedure TManifestIoTests.TestBuildValuesAreValidated;
   end;
 
 begin
-  Expect('    mode: turbo' + LineEnding, 'Invalid build.mode ''turbo''');
-  Expect('    modeSwitches: ["advanced records"]' + LineEnding, 'Invalid modeSwitch ''advanced records''');
-  Expect('    subsystem: service' + LineEnding, 'Invalid program.build.subsystem ''service'' (expected console or gui)');
-  Expect('    pic: sometimes' + LineEnding, 'Invalid program.build.pic ''sometimes'' (expected auto, true, or false)');
+  Expect('    mode: turbo' + LineEnding, 'Invalid build.mode `turbo`');
+  Expect('    modeSwitches: ["advanced records"]' + LineEnding, 'Invalid modeSwitch `advanced records`');
+  Expect('    subsystem: service' + LineEnding, 'Invalid `program.build.subsystem` `service` (expected `console` or `gui`)');
+  Expect('    pic: sometimes' + LineEnding, 'Invalid `program.build.pic` `sometimes` (expected `auto`, `true`, or `false`)');
   // Quoted, on is a string like "true": neither is a boolean
-  Expect('    pic: "on"' + LineEnding, 'Invalid program.build.pic ''on''');
-  Expect('    pic: "true"' + LineEnding, 'Invalid program.build.pic ''true''');
+  Expect('    pic: "on"' + LineEnding, 'Invalid `program.build.pic` `on`');
+  Expect('    pic: "true"' + LineEnding, 'Invalid `program.build.pic` `true`');
   Expect('    stackSize: -1' + LineEnding, 'program.build.stackSize');
-  Expect('    debugInfo: dwarf9' + LineEnding, 'Invalid program.build.debugInfo ''dwarf9''');
-  Expect('    optimization: 5' + LineEnding, 'program.build.optimization integer level must be between 0 and 4');
-  Expect('    optimization: fast' + LineEnding, 'Invalid program.build.optimization ''fast''');
-  Expect('    checks: [range, bounds]' + LineEnding, 'Invalid check ''bounds''');
-  Expect('    warnings:' + LineEnding + '      suppress: [5024, abc]' + LineEnding, 'Invalid FPC message number ''abc''');
-  Expect('    warnings:' + LineEnding + '      suppress: [0]' + LineEnding, 'Invalid FPC message number ''0''');
-  Expect('    warnings: [5024]' + LineEnding, '''program.build.warnings'' must be a mapping');
+  Expect('    debugInfo: dwarf9' + LineEnding, 'Invalid `program.build.debugInfo` `dwarf9`');
+  Expect('    optimization: 5' + LineEnding, '`program.build.optimization` integer level must be between 0 and 4');
+  Expect('    optimization: fast' + LineEnding, 'Invalid `program.build.optimization` `fast`');
+  Expect('    checks: [range, bounds]' + LineEnding, 'Invalid check `bounds`');
+  Expect('    warnings:' + LineEnding + '      suppress: [5024, abc]' + LineEnding, 'Invalid FPC message number `abc`');
+  Expect('    warnings:' + LineEnding + '      suppress: [0]' + LineEnding, 'Invalid FPC message number `0`');
+  Expect('    warnings: [5024]' + LineEnding, '`program.build.warnings` must be a mapping');
   Expect('    smartLink: maybe' + LineEnding, 'program.build.smartLink');
   Expect('    unitPaths: src' + LineEnding, 'program.build.unitPaths');
   Expect('    optimisation: 2' + LineEnding, 'optimisation');
@@ -410,14 +410,14 @@ begin
   M := Parse(HEAD + '  build:' + LineEnding + '    defines: ["$reset", A]' + LineEnding);
   AssertEquals('as the first item it is kept', '$reset', M.Base.Build.Defines[0]);
   ExpectManifestError(HEAD + '  build:' + LineEnding + '    defines: [A, "$reset"]' + LineEnding,
-    '''$reset'' must be the first item of ''program.build.defines''');
+    '`$reset` must be the first item of `program.build.defines`');
   ExpectManifestError(HEAD + '  build:' + LineEnding + '    checks: [io, "$reset"]' + LineEnding,
-    '''$reset'' must be the first item of ''program.build.checks''');
+    '`$reset` must be the first item of `program.build.checks`');
   ExpectManifestError(HEAD + '  build:' + LineEnding + '    linkerArgs: [-s, "$reset"]' + LineEnding,
-    '''$reset'' must be the first item of ''program.build.linkerArgs''');
+    '`$reset` must be the first item of `program.build.linkerArgs`');
   ExpectManifestError(HEAD + '  windows:' + LineEnding + '    manifest:' + LineEnding +
     '      supportedOS: [win10, "$reset"]' + LineEnding,
-    '''$reset'' must be the first item of ''program.windows.manifest.supportedOS''');
+    '`$reset` must be the first item of `program.windows.manifest.supportedOS`');
 end;
 
 procedure TManifestIoTests.TestIsoModesOnlyForPrograms;
@@ -436,34 +436,34 @@ begin
   M := Parse(HEAD + '  build:' + LineEnding + '    mode: iso' + LineEnding);
   AssertEquals('a program may use them', 'iso', M.Base.Build.Mode);
   ExpectManifestError(LIBRARY_HEAD + '  build:' + LineEnding + '    mode: iso' + LineEnding,
-    'nik.yaml:5: Mode ''iso'' (library.build.mode) cannot be used with a library');
+    'nik.yaml:5: Mode `iso` (`library.build.mode`) cannot be used with a `library`');
   ExpectManifestError(PACKAGE_HEAD + '  build:' + LineEnding + '    mode: extendedpascal' + LineEnding,
-    'nik.yaml:4: Mode ''extendedpascal'' (package.build.mode) cannot be used with a package');
+    'nik.yaml:4: Mode `extendedpascal` (`package.build.mode`) cannot be used with a `package`');
   ExpectManifestError(PACKAGE_HEAD + '  profiles:' + LineEnding + '    classic:' + LineEnding +
     '      build:' + LineEnding + '        mode: iso' + LineEnding,
-    'nik.yaml:6: Mode ''iso'' (package.profiles.classic.build.mode) cannot be used with a package');
+    'nik.yaml:6: Mode `iso` (`package.profiles.classic.build.mode`) cannot be used with a `package`');
   ExpectManifestError(PACKAGE_HEAD + '  test:' + LineEnding + '    build:' + LineEnding + '      mode: iso' +
-    LineEnding, 'nik.yaml:5: Mode ''iso'' (package.test.build.mode) cannot be used with a package');
+    LineEnding, 'nik.yaml:5: Mode `iso` (`package.test.build.mode`) cannot be used with a `package`');
 end;
 
 procedure TManifestIoTests.TestTemplateAndManifestShareTheirSectionErrors;
 var
   T: TParsedTemplate;
 begin
-  ExpectManifestError('schemaVersion: 2' + LineEnding + HEAD, 'nik.yaml:1: Unsupported schemaVersion ''2''');
+  ExpectManifestError('schemaVersion: 2' + LineEnding + HEAD, 'nik.yaml:1: Unsupported schemaVersion `2`');
   ExpectTemplateError('schemaVersion: 2' + LineEnding + 'template:' + LineEnding +
     '  version: 1.0.0' + LineEnding,
-    'template.yaml:1: Unsupported schemaVersion ''2''');
+    'template.yaml:1: Unsupported schemaVersion `2`');
   ExpectManifestError(HEAD + '  profiles: [ci]' + LineEnding,
-    '''program.profiles'' must be a mapping of profile names');
+    '`program.profiles` must be a mapping of profile names');
   ExpectTemplateError('template:' + LineEnding + '  profiles: [ci]' + LineEnding,
-    '''template.profiles'' must be a mapping of profile names');
+    '`template.profiles` must be a mapping of profile names');
   ExpectManifestError(HEAD + '  profiles:' + LineEnding + '    CI: {}' + LineEnding,
-    'Invalid profile name ''CI'' in ''program.profiles''');
+    'Invalid profile name `CI` in `program.profiles`');
   ExpectTemplateError('template:' + LineEnding + '  profiles:' + LineEnding + '    CI: {}' + LineEnding,
-    'Invalid profile name ''CI'' in ''template.profiles''');
+    'Invalid profile name `CI` in `template.profiles`');
   ExpectManifestError('program:' + LineEnding + '  name: demo' + LineEnding + '  entry: src/main.pas' +
-    LineEnding + '  toolchain: 3.2.2' + LineEnding, 'nik.yaml:4: ''program.toolchain'' must be a mapping.');
+    LineEnding + '  toolchain: 3.2.2' + LineEnding, 'nik.yaml:4: `program.toolchain` must be a mapping.');
   T := ParseTemplateText('template:' + LineEnding + '  profiles:' + LineEnding + '    ci:' + LineEnding +
     '      build:' + LineEnding + '        defines: [CI]' + LineEnding, 'c:\home\template.yaml');
   AssertEquals(1, Length(T.Profiles));

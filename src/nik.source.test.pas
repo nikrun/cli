@@ -421,7 +421,7 @@ begin
   AssertEquals('branch', StringOfChar('a', 40), ResolveSourceRef(SourceRefInspection, 'main', RepoUrl));
   AssertEquals('tag', StringOfChar('b', 40), ResolveSourceRef(SourceRefInspection, 'v1.0.0', RepoUrl));
   AssertEquals('commit id', 'abc1234', ResolveSourceRef(SourceRefInspection, 'abc1234', RepoUrl));
-  AssertEquals('unknown name', 'Reference ''nope'' not found in ' + RepoUrl + '.', SourceRefError('nope'));
+  AssertEquals('unknown name', 'Reference `nope` not found in `' + RepoUrl + '`.', SourceRefError('nope'));
 end;
 
 procedure TSourceTests.TestSourceRefRejectsBranchAndTagOfOneName;

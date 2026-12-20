@@ -396,7 +396,7 @@ begin
   Result := Default(TGitRepoInspection);
   Result.NormalizedUrl := FNormRepoUrl;
   if not FQuiet then
-    LogPhaseStep(lpResolve, Format('Inspecting %s...', [FNormRepoUrl]));
+    LogPhaseStep(lpResolve, Format('Inspecting `%s`...', [FNormRepoUrl]));
 
   UsedSmartHttp := TryInspectGitSmartHttp(FNormRepoUrl, Result, HttpErr);
   if not UsedSmartHttp then
@@ -404,9 +404,9 @@ begin
     if not TryInspectViaCli(Result, FallbackErr) then
     begin
       if HttpErr <> '' then
-        raise ENikError.CreateFmt('Failed to query Git repository ''%s'': %s', [FNormRepoUrl, HttpErr])
+        raise ENikError.CreateFmt('Failed to query Git repository `%s`: %s', [FNormRepoUrl, HttpErr])
       else
-        raise ENikError.CreateFmt('Failed to query Git repository ''%s'': %s', [FNormRepoUrl, FallbackErr]);
+        raise ENikError.CreateFmt('Failed to query Git repository `%s`: %s', [FNormRepoUrl, FallbackErr]);
     end;
   end;
 
@@ -435,7 +435,7 @@ begin
     end;
 
     if not FQuiet then
-      LogPhaseStep(lpExtract, Format('Extracting %s...', [FNormRepoUrl]));
+      LogPhaseStep(lpExtract, Format('Extracting `%s`...', [FNormRepoUrl]));
     Result := HostClass.UnpackCommitArchive(TempZipPath, CommitOrPrefix, DestDir, FExtractor,
       FullCommit40);
   finally

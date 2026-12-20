@@ -530,18 +530,18 @@ begin
   M := NewManifest;
   M.Windows.Present := True;
   M.Windows.Icon := 'assets/missing.ico';
-  ExpectFailure('windows.icon file not found');
+  ExpectFailure('`windows.icon` file not found');
 
   M.Windows.Icon := '';
   M.Windows.HasManifest := True;
   M.Windows.ManifestFile := 'assets/missing.manifest';
-  ExpectFailure('windows.manifest.file not found');
+  ExpectFailure('`windows.manifest.file` not found');
 
   M.Windows.HasManifest := False;
   M.Windows.ManifestFile := '';
   SetLength(M.Windows.Resources, 1);
   M.Windows.Resources[0] := 'assets/missing.rc';
-  ExpectFailure('windows.resources file not found');
+  ExpectFailure('`windows.resources` file not found');
 end;
 
 procedure TGenTests.TestMissingFpcresIsReported;
@@ -556,7 +556,7 @@ begin
     Fail('Expected ENikError for a SDK without fpcres');
   except
     on E: ENikError do
-      AssertTrue(E.Message, Pos('does not contain fpcres', E.Message) > 0);
+      AssertTrue(E.Message, Pos('does not contain `fpcres`', E.Message) > 0);
   end;
 end;
 

@@ -81,7 +81,7 @@ var
 begin
   if Length(Context.Args) > 2 then
     raise ENikError.CreateWithCode(
-      Format('Too many arguments for "nik help %s" (expected at most one optional section name).',
+      Format('Too many arguments for `nik help %s` (expected at most one optional section name).',
         [Context.Args[0]]), 2);
 
   if Length(Context.Args) = 2 then

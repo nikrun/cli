@@ -1647,7 +1647,7 @@ var
 begin
   Info := FpcFlagInfo(Flag);
   if not (Info.Syntax in [ffsToggle, ffsToggleOrValue]) then
-    raise ENikError.CreateFmt('FPC flag ''%s'' does not support ''-'' negation.', [Info.CliPrefix]);
+    raise ENikError.CreateFmt('FPC flag `%s` does not support `-` negation.', [Info.CliPrefix]);
   Result := Info.CliPrefix + '-';
 end;
 
@@ -1665,7 +1665,7 @@ var
 begin
   Info := FpcFlagInfo(Flag);
   if not (Info.Syntax in [ffsValue, ffsToggleOrValue, ffsOptionalValue]) then
-    raise ENikError.CreateFmt('FPC flag ''%s'' does not accept a value argument.', [Info.CliPrefix]);
+    raise ENikError.CreateFmt('FPC flag `%s` does not accept a value argument.', [Info.CliPrefix]);
   Result := Info.CliPrefix + Value;
 end;
 
@@ -1875,7 +1875,7 @@ begin
     Result := '{$' + Info.DirectiveLong + ' ' + StateStr + '}';
   end
   else
-    raise ENikError.CreateFmt('FPC flag ''%s'' has no Pascal directive representation.', [Info.CliPrefix]);
+    raise ENikError.CreateFmt('FPC flag `%s` has no Pascal directive representation.', [Info.CliPrefix]);
 end;
 
 function FpcDirectiveWithArg(Directive: TFpcDirective; const Arg: string;

@@ -336,7 +336,7 @@ begin
   begin
     TargetFile := ResolveInputPath(FileArg, Context.ProjectDir);
     if not FileExists(TargetFile) then
-      Exit(McpTextResult(Format('Source file not found: ''%s''.', [TargetFile]), True));
+      Exit(McpTextResult(Format('Source file not found: `%s`.', [TargetFile]), True));
     Spec.EntryPath := TargetFile;
     AppendUniqueDir(Spec.UnitPaths, ExtractFileDir(TargetFile));
   end

@@ -472,7 +472,7 @@ begin
       on E: ENikError do
       begin
         Raised := True;
-        AssertTrue(E.Message, Pos('Build failed for ''demo'' [debug]', E.Message) > 0);
+        AssertTrue(E.Message, Pos('Build failed for `demo` [debug]', E.Message) > 0);
         AssertEquals(1, E.ExitCode);
       end;
     end;

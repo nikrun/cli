@@ -91,9 +91,9 @@ begin
   if SameText(Copy(S, 1, 8), 'https://') then
     Exit(skUrl);
   if SameText(Copy(S, 1, 7), 'http://') then
-    raise ENikError.CreateFmt('Source ''%s'' uses http://. Only https:// sources are supported.', [S]);
+    raise ENikError.CreateFmt('Source `%s` uses http://. Only https:// sources are supported.', [S]);
   if Pos('://', S) > 0 then
-    raise ENikError.CreateFmt('Unsupported source scheme in ''%s'' (expected a path or an https:// URL).', [S]);
+    raise ENikError.CreateFmt('Unsupported source scheme in `%s` (expected a path or an https:// URL).', [S]);
 
   if DirectoryExists(S) then
     Exit(skProject);
@@ -105,9 +105,9 @@ begin
     if IsPascalSourceFile(S) then
       Exit(skFile);
     raise ENikError.CreateFmt(
-      'Cannot use ''%s'' as a source: expected a directory, nik.yaml, a Pascal file (.pas, .pp, .lpr, .dpr) or an https:// URL.', [S]);
+      'Cannot use `%s` as a source: expected a directory, nik.yaml, a Pascal file (.pas, .pp, .lpr, .dpr) or an https:// URL.', [S]);
   end;
-  raise ENikError.CreateFmt('Source ''%s'' does not exist.', [S]);
+  raise ENikError.CreateFmt('Source `%s` does not exist.', [S]);
 end;
 
 function SanitizeProgramName(const ARaw: string): string;
@@ -186,13 +186,13 @@ begin
       Data := GetJSON(ReadFileTextUtf8(GetTrustStoreFile));
     except
       on E: Exception do
-        raise ENikError.CreateFmt('Cannot read %s (%s). Fix or delete the file.',
+        raise ENikError.CreateFmt('Cannot read `%s` (%s). Fix or delete the file.',
           [GetTrustStoreFile, E.Message]);
     end;
     if not (Data is TJSONObject) then
     begin
       Data.Free;
-      raise ENikError.CreateFmt('Cannot read %s: it holds no JSON object. Fix or delete the file.',
+      raise ENikError.CreateFmt('Cannot read `%s`: it holds no JSON object. Fix or delete the file.',
         [GetTrustStoreFile]);
     end;
     FRoot := TJSONObject(Data);
@@ -202,7 +202,7 @@ begin
   if FRoot.Find('sources') = nil then
     FRoot.Add('sources', TJSONObject.Create)
   else if FRoot.Find('sources', jtObject) = nil then
-    raise ENikError.CreateFmt('Cannot read %s: ''sources'' is no object. Fix or delete the file.',
+    raise ENikError.CreateFmt('Cannot read `%s`: `sources` is no object. Fix or delete the file.',
       [GetTrustStoreFile]);
 end;
 
@@ -348,7 +348,7 @@ begin
     // RequireTrust remembered the tree before the dependencies were resolved
     Entry := Store.Find(ARepoUrl, ATreeIntegrity);
     if Entry = nil then
-      raise ENikError.CreateFmt('%s is not trusted; nothing was run.', [ARepoUrl]);
+      raise ENikError.CreateFmt('`%s` is not trusted; nothing was run.', [ARepoUrl]);
     Saved := Entry.Find('dependencies', jtObject) as TJSONObject;
     if Saved <> nil then
     begin
@@ -363,7 +363,7 @@ begin
           for I := 0 to High(Changes) do
             List := List + IfThen(I > 0, ', ', '') + Changes[I];
           raise ENikError.CreateFmt(
-            'Refusing to run %s: its dependencies changed since you trusted it (%s). ' +
+            'Refusing to run `%s`: its dependencies changed since you trusted it (%s). ' +
             'Re-run with --trust to accept them, or confirm them once in an interactive terminal.',
             [ARepoUrl, List]);
         end;
@@ -393,7 +393,7 @@ begin
   begin
     if not Assigned(AOpts.TrustPrompt) then
       raise ENikError.CreateFmt(
-        'Refusing to run untrusted source %s (%s) without a terminal to confirm. ' +
+        'Refusing to run untrusted source `%s` (`%s`) without a terminal to confirm. ' +
         'Re-run with --trust to accept it, or confirm it once in an interactive terminal.',
         [ARepoUrl, Copy(ACommit, 1, 12)]);
     if not AOpts.TrustPrompt(ARepoUrl, ARefLabel, ACommit, AWhat, KnownOther) then
@@ -414,7 +414,7 @@ begin
   if not TryDetectInstalledHostVersion(Result) then
     raise ENikError.Create(
       'No Free Pascal SDK is installed, and a single file has no nik.yaml to pin one. ' +
-      'Run ''nik sdk install'' first.');
+      'Run `nik sdk install` first.');
 end;
 
 function WriteSyntheticManifest(const AKeyDir, AName, AEntryAbs: string;
@@ -447,13 +447,13 @@ var
   BranchCommit, TagCommit: string;
 begin
   if Inspection.FindBranch(Ref, BranchCommit) and Inspection.FindTag(Ref, TagCommit) then
-    raise ENikError.CreateFmt('Ref ''%s'' in %s matches both a branch and a tag. Use the commit id instead '
-      + '(''nik pkg info %s'' lists both).', [Ref, RepoUrl, RepoUrl]);
+    raise ENikError.CreateFmt('Ref `%s` in `%s` matches both a branch and a tag. Use the commit id instead '
+      + '(`nik pkg info %s` lists both).', [Ref, RepoUrl, RepoUrl]);
   for I := 0 to High(Inspection.Refs) do
     if Inspection.Refs[I].ShortName = Ref then
       Exit(Inspection.Refs[I].CommitSha);
   if not IsHexCommitSpecifier(Ref) then
-    raise ENikError.CreateFmt('Reference ''%s'' not found in %s.', [Ref, RepoUrl]);
+    raise ENikError.CreateFmt('Reference `%s` not found in `%s`.', [Ref, RepoUrl]);
   Result := Ref;
 end;
 
@@ -480,14 +480,14 @@ begin
     Ref := Parts.ExplicitRef;
     if Parts.RefAndPath <> '' then
       if not TrySplitRefAndPath(Parts.RefAndPath, [], not Parts.IsTree, Ref, SubPath) then
-        raise ENikError.CreateFmt('Cannot resolve ''%s'' offline: use a commit id as reference.', [ASource]);
+        raise ENikError.CreateFmt('Cannot resolve `%s` offline: use a commit id as reference.', [ASource]);
     if not IsHexCommitSpecifier(Ref) then
-      raise ENikError.CreateFmt('Cannot resolve ''%s'' offline: only a cached commit id can be used with --offline.', [ASource]);
+      raise ENikError.CreateFmt('Cannot resolve `%s` offline: only a cached commit id can be used with --offline.', [ASource]);
     Commit := Ref;
     Fetcher := TGitSourceFetcher.Create(Parts.RepoUrl);
     try
       if not Fetcher.TryUseCached(Commit, '', False, Commit40, CacheDir, Integrity) then
-        raise ENikError.CreateFmt('%s @ %s is not in the local package cache (offline mode).',
+        raise ENikError.CreateFmt('`%s` @ `%s` is not in the local package cache (offline mode).',
           [Parts.RepoUrl, Commit]);
     finally
       Fetcher.Free;
@@ -505,7 +505,7 @@ begin
       if Parts.RefAndPath <> '' then
       begin
         if not TrySplitRefAndPath(Parts.RefAndPath, Names, not Parts.IsTree, Ref, SubPath) then
-          raise ENikError.CreateFmt('Cannot find a branch, tag or commit at the start of ''%s'' in %s.',
+          raise ENikError.CreateFmt('Cannot find a branch, tag or commit at the start of `%s` in `%s`.',
             [Parts.RefAndPath, Parts.RepoUrl]);
       end
       else
@@ -517,10 +517,10 @@ begin
         Commit := ResolveSourceRef(Insp, Ref, Parts.RepoUrl);
 
       if (SubPath <> '') and (not IsSafeRelativePath(NormalizeForwardSlashes(SubPath))) then
-        raise ENikError.CreateFmt('Unsafe path ''%s'' in source URL.', [SubPath]);
+        raise ENikError.CreateFmt('Unsafe path `%s` in source URL.', [SubPath]);
 
       if not AOpts.Quiet then
-        LogInfo(Format('Fetching %s @ %s...', [Parts.RepoUrl, Copy(Commit, 1, 12)]));
+        LogInfo(Format('Fetching `%s` @ `%s`...', [Parts.RepoUrl, Copy(Commit, 1, 12)]));
       Fetcher.EnsureCached(Commit, '', Commit40, CacheDir, Integrity);
     finally
       Fetcher.Free;
@@ -528,7 +528,7 @@ begin
   end;
 
   if AOpts.Offline and (SubPath <> '') and (not IsSafeRelativePath(NormalizeForwardSlashes(SubPath))) then
-    raise ENikError.CreateFmt('Unsafe path ''%s'' in source URL.', [SubPath]);
+    raise ENikError.CreateFmt('Unsafe path `%s` in source URL.', [SubPath]);
 
   // Work copy: the package cache stays immutable, builds write .nik/ (cache and binaries) elsewhere.
   KeyDir := JoinPath(RunCacheRoot, 'url-' + Copy(Sha256StringHex(Parts.RepoUrl), 1, 10) + '-' + Copy(Commit40, 1, 12));
@@ -553,7 +553,7 @@ begin
     FullPath := JoinPath(SrcDir, NormalizeNativeSeparators(SubPath));
   IsFile := (SubPath <> '') and FileExists(FullPath);
   if (SubPath <> '') and (not IsFile) and (not DirectoryExists(FullPath)) then
-    raise ENikError.CreateFmt('''%s'' does not exist in %s @ %s.', [SubPath, Parts.RepoUrl, Copy(Commit40, 1, 12)]);
+    raise ENikError.CreateFmt('`%s` does not exist in `%s` @ `%s`.', [SubPath, Parts.RepoUrl, Copy(Commit40, 1, 12)]);
 
   RepoName := SanitizeProgramName(DeriveSuggestedPkgName(Parts.RepoUrl, ''));
   Result := Default(TResolvedSource);
@@ -564,7 +564,7 @@ begin
   if IsFile then
   begin
     if not IsPascalSourceFile(FullPath) then
-      raise ENikError.CreateFmt('''%s'' is not a Pascal source file (.pas, .pp, .lpr, .dpr).', [SubPath]);
+      raise ENikError.CreateFmt('`%s` is not a Pascal source file (.pas, .pp, .lpr, .dpr).', [SubPath]);
     Result.DefaultOutputName := SanitizeProgramName(ChangeFileExt(ExtractFileName(FullPath), ''));
     What := SubPath;
     RequireTrust(AOpts, Parts.RepoUrl, IfThen(Ref = '', '(default branch)', Ref), Commit40, Integrity, What);
@@ -586,7 +586,7 @@ begin
     Manifest := ManifestInDir(FullPath);
     if Manifest = '' then
       raise ENikError.CreateFmt(
-        'No nik.yaml found in %s%s. Point the URL at a Pascal file (…/blob/<ref>/<file>.pas) instead.',
+        'No `nik.yaml` found in `%s%s`. Point the URL at a Pascal file (`…/blob/<ref>/<file>.pas`) instead.',
         [Parts.RepoUrl, IfThen(SubPath = '', '', '/' + SubPath)]);
     What := 'program from nik.yaml';
     RequireTrust(AOpts, Parts.RepoUrl, IfThen(Ref = '', '(default branch)', Ref), Commit40, Integrity, What);

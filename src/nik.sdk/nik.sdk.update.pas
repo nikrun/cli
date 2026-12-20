@@ -114,7 +114,7 @@ begin
 
   if (TrimmedVer <> '') and (not IsExactFpcVersion(TrimmedVer)) then
     raise ENikError.CreateFmt(
-      'Invalid Free Pascal version ''%s'' (expected exact <major>.<minor>.<patch> version such as ''3.2.2'' or ''3.3.1'').',
+      'Invalid Free Pascal version `%s` (expected exact <major>.<minor>.<patch> version such as `3.2.2` or `3.3.1`).',
       [TrimmedVer]);
 
   Installed := ListInstalledCompilers;
@@ -191,7 +191,7 @@ begin
   begin
     if TrimmedVer <> '' then
       raise ENikError.CreateFmt(
-        'Installed Free Pascal Compiler ''%s'' not found. Run ''nik sdk install %s'' first.',
+        'Installed Free Pascal Compiler `%s` not found. Run `nik sdk install %s` first.',
         [TrimmedVer, TrimmedVer]);
     Exit;
   end;
@@ -210,10 +210,10 @@ begin
       begin
         if TrimmedVer <> '' then
           raise ENikError.CreateFmt(
-            'No prebuilt Compiler ''%s'' found for host %s in remote index. Run ''nik sdk list --remote'' to inspect available versions.',
+            'No prebuilt Compiler `%s` found for host `%s` in remote index. Run `nik sdk list --remote` to inspect available versions.',
             [Groups[I].FpcVersion, Groups[I].Host.Triplet]);
         if not Options.Quiet then
-          LogWarn(Format('Skipping FPC %s (%s): no matching prebuilt Compiler in remote index.',
+          LogWarn(Format('Skipping FPC `%s` (`%s`): no matching prebuilt Compiler in remote index.',
             [Groups[I].FpcVersion, Groups[I].Host.Triplet]));
         Continue;
       end;
@@ -243,7 +243,7 @@ begin
       else
       begin
         if not Options.Quiet then
-          LogPhaseStep(lpResolve, Format('Updating FPC %s (%s): %s -> %s...',
+          LogPhaseStep(lpResolve, Format('Updating FPC `%s` (`%s`): `%s` -> `%s`...',
             [Groups[I].FpcVersion, Groups[I].Host.Triplet,
              ShortCommitOrUnknown(PrevSnap.Manifest.GitCommit),
              ShortCommitOrUnknown(Entry.GitCommit)]));
@@ -265,7 +265,7 @@ begin
           RemovedPaths[RemCount] := Groups[I].Snapshots[J].InstallPath;
           Inc(RemCount);
           if not Options.Quiet then
-            LogSuccess('Removed superseded Compiler directory: ' + Groups[I].Snapshots[J].InstallPath);
+            LogSuccess('Removed superseded Compiler directory: `' + Groups[I].Snapshots[J].InstallPath + '`');
         end;
       end;
 
@@ -288,7 +288,7 @@ begin
       begin
         Item.Action := cuaUpToDate;
         if not Options.Quiet then
-          LogSuccess(Format('Compiler %s (%s) is already up to date (%s).',
+          LogSuccess(Format('Compiler `%s` (`%s`) is already up to date (`%s`).',
             [Groups[I].FpcVersion, Groups[I].Host.Triplet,
              ShortCommitOrUnknown(CurrentCompiler.Manifest.GitCommit)]));
       end;
@@ -334,7 +334,7 @@ begin
       else
       begin
         if not Options.Quiet then
-          LogPhaseStep(lpResolve, Format('Updating Target Units %s (%s): %s -> %s...',
+          LogPhaseStep(lpResolve, Format('Updating Target Units `%s` (`%s`): `%s` -> `%s`...',
             [TargetGroups[I].FpcVersion, TargetGroups[I].Target.Triplet,
              ShortCommitOrUnknown(PrevTargetSnap.Manifest.GitCommit),
              ShortCommitOrUnknown(TargetEntry.GitCommit)]));
@@ -356,7 +356,7 @@ begin
           RemovedPaths[RemCount] := TargetGroups[I].Snapshots[J].InstallPath;
           Inc(RemCount);
           if not Options.Quiet then
-            LogSuccess('Removed superseded Target Units directory: ' + TargetGroups[I].Snapshots[J].InstallPath);
+            LogSuccess('Removed superseded Target Units directory: `' + TargetGroups[I].Snapshots[J].InstallPath + '`');
         end;
       end;
 
@@ -379,7 +379,7 @@ begin
       begin
         TargetItem.Action := cuaUpToDate;
         if not Options.Quiet then
-          LogSuccess(Format('Target Units %s (%s) is already up to date (%s).',
+          LogSuccess(Format('Target Units `%s` (`%s`) is already up to date (`%s`).',
             [TargetGroups[I].FpcVersion, TargetGroups[I].Target.Triplet,
              ShortCommitOrUnknown(CurrentTarget.Manifest.GitCommit)]));
       end;
@@ -428,10 +428,10 @@ begin
         if not Options.Quiet then
         begin
           if Length(DocsGroups[I].Snapshots) = 0 then
-            LogPhaseStep(lpResolve, Format('Installing Documentation for FPC %s (%s)...',
+            LogPhaseStep(lpResolve, Format('Installing Documentation for FPC `%s` (`%s`)...',
               [DocsGroups[I].FpcVersion, ShortCommitOrUnknown(DocsEntry.GitCommit)]))
           else
-            LogPhaseStep(lpResolve, Format('Updating Documentation for FPC %s: %s -> %s...',
+            LogPhaseStep(lpResolve, Format('Updating Documentation for FPC `%s`: `%s` -> `%s`...',
               [DocsGroups[I].FpcVersion,
                ShortCommitOrUnknown(PrevDocsSnap.Manifest.GitCommit),
                ShortCommitOrUnknown(DocsEntry.GitCommit)]));
@@ -454,7 +454,7 @@ begin
           RemovedPaths[RemCount] := DocsGroups[I].Snapshots[J].InstallPath;
           Inc(RemCount);
           if not Options.Quiet then
-            LogSuccess('Removed superseded Documentation directory: ' + DocsGroups[I].Snapshots[J].InstallPath);
+            LogSuccess('Removed superseded Documentation directory: `' + DocsGroups[I].Snapshots[J].InstallPath + '`');
         end;
       end;
 
@@ -476,7 +476,7 @@ begin
       begin
         DocsItem.Action := cuaUpToDate;
         if not Options.Quiet then
-          LogSuccess(Format('Documentation for FPC %s is already up to date (%s).',
+          LogSuccess(Format('Documentation for FPC `%s` is already up to date (`%s`).',
             [DocsGroups[I].FpcVersion, ShortCommitOrUnknown(CurrentDocs.Manifest.GitCommit)]));
       end;
 

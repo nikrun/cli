@@ -465,18 +465,18 @@ begin
   try
     ReadXMLFile(XmlDoc, Stream);
     if XmlDoc = nil then
-      raise ENikError.CreateFmt('Failed to parse XML document: %s', [SourcePath]);
+      raise ENikError.CreateFmt('Failed to parse XML document: `%s`', [SourcePath]);
 
     Root := XmlDoc.DocumentElement;
     if Root = nil then
-      raise ENikError.CreateFmt('XML document has no root element: %s', [SourcePath]);
+      raise ENikError.CreateFmt('XML document has no root element: `%s`', [SourcePath]);
 
     RootName := UTF8Encode(Root.NodeName);
     if not SameText(RootName, 'fpdoc-descriptions') then
-      raise ENikError.CreateFmt('Unsupported FPDoc root element <%s> in %s', [RootName, SourcePath]);
+      raise ENikError.CreateFmt('Unsupported FPDoc root element `<%s>` in `%s`', [RootName, SourcePath]);
 
     if not FindFirstModuleNode(Root, PkgName, ModNode) then
-      raise ENikError.CreateFmt('No <module> element found in %s', [SourcePath]);
+      raise ENikError.CreateFmt('No `<module>` element found in `%s`', [SourcePath]);
 
     ModName := Trim(AttrUtf8(ModNode, 'name'));
     if (ModName = '') and (SourcePath <> '') then
@@ -511,7 +511,7 @@ var
   Stream: TFileStream;
 begin
   if not FileExists(FilePath) then
-    raise ENikError.CreateFmt('FPDoc XML file not found: %s', [FilePath]);
+    raise ENikError.CreateFmt('FPDoc XML file not found: `%s`', [FilePath]);
 
   Stream := TFileStream.Create(FilePath, fmOpenRead or fmShareDenyNone);
   try

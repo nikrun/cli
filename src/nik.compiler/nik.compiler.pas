@@ -39,15 +39,15 @@ begin
   if Trim(ASpec.CompilerBinary) = '' then
     raise ENikError.Create('Compiler binary path is required in TCompileSpec.');
   if not FileExists(ASpec.CompilerBinary) then
-    raise ENikError.CreateFmt('Compiler backend binary not found: %s', [ASpec.CompilerBinary]);
+    raise ENikError.CreateFmt('Compiler backend binary not found: `%s`', [ASpec.CompilerBinary]);
 
   if (ASpec.FpcCfgPath <> '') and (not FileExists(ASpec.FpcCfgPath)) then
-    raise ENikError.CreateFmt('Compiler configuration file not found: %s', [ASpec.FpcCfgPath]);
+    raise ENikError.CreateFmt('Compiler configuration file not found: `%s`', [ASpec.FpcCfgPath]);
 
   if Trim(ASpec.EntryPath) = '' then
     raise ENikError.Create('Entry source file path is required in TCompileSpec.');
   if not FileExists(ASpec.EntryPath) then
-    raise ENikError.CreateFmt('Entry source file not found: %s', [ASpec.EntryPath]);
+    raise ENikError.CreateFmt('Entry source file not found: `%s`', [ASpec.EntryPath]);
 
   if (ASpec.ArtifactKind <> cakCheckOnly) and (Trim(ASpec.OutputBinaryPath) = '') then
     raise ENikError.Create('Output binary path is required when compiling a linked artifact.');

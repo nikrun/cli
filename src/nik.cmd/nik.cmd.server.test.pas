@@ -126,7 +126,7 @@ begin
           Message := E.Message;
       end;
       AssertEquals('port ' + Ports[I],
-        'Invalid TCP port for --socket: ''' + Ports[I] + ''' (expected 1..65535).', Message);
+        'Invalid TCP port for --socket: `' + Ports[I] + '` (expected 1..65535).', Message);
       AssertFalse('no server for port ' + Ports[I], Probe.Called);
     end;
   finally

@@ -650,10 +650,10 @@ begin
     Warnings := nil;
     ValidateManifestSearchPaths(Resolved, Warnings);
     AssertEquals('one warning for unitPaths, one for explicit includePaths', 2, Length(Warnings));
-    AssertTrue(Warnings[0], Pos('''azdebuggers''', Warnings[0]) > 0);
-    AssertTrue(Warnings[0], Pos('''unitPaths''', Warnings[0]) > 0);
-    AssertTrue(Warnings[1], Pos('''missing-inc''', Warnings[1]) > 0);
-    AssertTrue(Warnings[1], Pos('''includePaths''', Warnings[1]) > 0);
+    AssertTrue(Warnings[0], Pos('`azdebuggers`', Warnings[0]) > 0);
+    AssertTrue(Warnings[0], Pos('`unitPaths`', Warnings[0]) > 0);
+    AssertTrue(Warnings[1], Pos('`missing-inc`', Warnings[1]) > 0);
+    AssertTrue(Warnings[1], Pos('`includePaths`', Warnings[1]) > 0);
 
     // File instead of directory raises ENikError
     Parsed := ParseManifestText(

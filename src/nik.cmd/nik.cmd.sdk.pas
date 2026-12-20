@@ -421,7 +421,7 @@ var
 begin
   if Length(Listing.Compilers) = 0 then
   begin
-    WriteInfo('No SDK components installed in ' + GetNikrunSdkDir);
+    WriteInfo('No SDK components installed in `' + GetNikrunSdkDir + '`');
     WriteLn('    Run ' + StyleStrong('nik sdk install 3.2.4') + ' to install Free Pascal 3.2.4, or ' +
             StyleStrong('nik sdk list --remote') + ' to browse available versions.');
     Exit;
@@ -546,7 +546,7 @@ begin
   Context.WriteLine('');
   if Targets <> '' then
     WriteLn(StyleMuted('Cross targets: ' + Targets));
-  WriteLn(StyleMuted('Install with ''nik sdk install <version>'' (add ''--target <triplet>'' for a cross target).'));
+  WriteLn(StyleMuted('Install with `nik sdk install <version>` (add `--target <triplet>` for a cross target).'));
 end;
 
 procedure TSdkTextReporter.SdkInstalled(const Res: TSdkInstallResult);
@@ -561,7 +561,7 @@ begin
     Exit;
   if Length(ListInstalledCompilers) = 0 then
   begin
-    WriteInfo('No Compilers installed in ' + GetNikrunCompilersDir);
+    WriteInfo('No Compilers installed in `' + GetNikrunCompilersDir + '`');
     Context.WriteLine('    Run ' + StyleStrong('nik sdk install 3.2.4') + ' to install a Compiler first.');
   end
   else
@@ -573,27 +573,27 @@ var
   I: Integer;
 begin
   for I := 0 to High(Res.Compilers) do
-    WriteSuccess(Format('Removed Compiler ''%s'' (%s)', [Res.Compilers[I].Manifest.Id, Res.Compilers[I].InstallPath]));
+    WriteSuccess(Format('Removed Compiler `%s` (`%s`)', [Res.Compilers[I].Manifest.Id, Res.Compilers[I].InstallPath]));
   for I := 0 to High(Res.RemainingCompilers) do
-    WriteInfo(Format('Compiler %s (%s) stays installed as ''%s''. Run %s again to remove it too.',
+    WriteInfo(Format('Compiler `%s` (`%s`) stays installed as `%s`. Run %s again to remove it too.',
       [Res.RemainingCompilers[I].Manifest.FpcVersion, Res.RemainingCompilers[I].Manifest.HostTriplet,
        Res.RemainingCompilers[I].Manifest.Id,
        StyleStrong('nik sdk uninstall ' + Res.RemainingCompilers[I].Manifest.FpcVersion)]));
   for I := 0 to High(Res.TargetUnits) do
-    WriteSuccess(Format('Removed Target Units ''%s'' (%s)',
+    WriteSuccess(Format('Removed Target Units `%s` (`%s`)',
       [Res.TargetUnits[I].Manifest.Id, Res.TargetUnits[I].InstallPath]));
   for I := 0 to High(Res.RemainingTargetUnits) do
-    WriteInfo(Format('Target Units %s (%s) stays installed as ''%s''.',
+    WriteInfo(Format('Target Units `%s` (`%s`) stays installed as `%s`.',
       [Res.RemainingTargetUnits[I].Manifest.FpcVersion, Res.RemainingTargetUnits[I].Manifest.TargetTriplet,
        Res.RemainingTargetUnits[I].Manifest.Id]));
   for I := 0 to High(Res.CrossTools) do
-    WriteSuccess(Format('Removed Cross-Tools ''%s'' (%s)',
+    WriteSuccess(Format('Removed Cross-Tools `%s` (`%s`)',
       [Res.CrossTools[I].Manifest.Id, Res.CrossTools[I].InstallPath]));
   for I := 0 to High(Res.Sysroots) do
-    WriteSuccess(Format('Removed Sysroot ''%s'' (%s)',
+    WriteSuccess(Format('Removed Sysroot `%s` (`%s`)',
       [Res.Sysroots[I].Manifest.Id, Res.Sysroots[I].InstallPath]));
   for I := 0 to High(Res.Docs) do
-    WriteSuccess(Format('Removed Documentation ''%s'' (%s)',
+    WriteSuccess(Format('Removed Documentation `%s` (`%s`)',
       [Res.Docs[I].Manifest.Id, Res.Docs[I].InstallPath]));
 end;
 
@@ -1083,7 +1083,7 @@ begin
   ChannelFilter := scUnknown;
   if (RawChannel <> '') and (not TryParseSdkChannel(RawChannel, ChannelFilter)) then
     raise ENikError.CreateWithCode(
-      Format('Invalid --channel ''%s'' (expected ''stable'' or ''insider'').', [RawChannel]), 2);
+      Format('Invalid --channel `%s` (expected `stable` or `insider`).', [RawChannel]), 2);
   VersionFilter := Context.FlagString('version');
   TargetFilter := Trim(Context.FlagString('target'));
   TargetFilterPlat := TPlatform.Unknown;
@@ -1228,7 +1228,7 @@ begin
   ChannelFilter := scUnknown;
   if (RawChannel <> '') and (not TryParseSdkChannel(RawChannel, ChannelFilter)) then
     raise ENikError.CreateWithCode(
-      Format('Invalid --channel ''%s'' (expected ''stable'' or ''insider'').', [RawChannel]), 2);
+      Format('Invalid --channel `%s` (expected `stable` or `insider`).', [RawChannel]), 2);
   VersionFilter := Context.FlagString('version');
   TargetFilter := Trim(Context.FlagString('target'));
   TargetFilterPlat := TPlatform.Unknown;
@@ -1396,7 +1396,7 @@ begin
 
   if not IsExactFpcVersion(Spec) then
     raise ENikError.CreateFmt(
-      'Invalid Free Pascal version ''%s'' (expected exact version such as ''3.2.2'' or ''3.3.1'', or path to a local component).',
+      'Invalid Free Pascal version `%s` (expected exact version such as `3.2.2` or `3.3.1`, or path to a local component).',
       [Trim(Spec)]);
 
   if TargetFlag = '' then
