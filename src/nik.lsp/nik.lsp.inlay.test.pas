@@ -30,6 +30,7 @@ type
     procedure TestNestedCallsAndInactiveRegionsSkipped;
     procedure TestEndIfAndProcedureEndBlockHints;
     procedure TestControlFlowBlockEndings;
+    procedure TestControlFlowHeadersWithBracketsElseIfAndAsm;
     procedure TestNestedCommentsHideCode;
     procedure TestNestedCommentsHideDirectives;
     procedure TestTypeBlockEndings;
@@ -845,6 +846,73 @@ begin
       if (H.Position.Line = 77) and (Pos('//', HintLabel(H)) = 1) then
         Fail('must not emit block-end hint when trailing comment exists on line 77: ' + HintLabel(H));
     end;
+  finally
+    Doc.Free;
+  end;
+end;
+
+procedure TPascalInlayHintsTests.TestControlFlowHeadersWithBracketsElseIfAndAsm;
+var
+  FilePath, Uri, Src: string;
+  Doc: TLspDocument;
+  Settings: TNikInlayHintSettings;
+  Hints: TLspInlayHintArray;
+  H: TLspInlayHint;
+begin
+  FilePath := JoinPath(JoinPath(FProj, 'src'), 'ctrlheads.pas');
+  Uri := FilePathToUri(FilePath);
+  Src :=
+    'unit ctrlheads;' + LineEnding +                               // 0
+    '{$mode objfpc}{$H+}' + LineEnding +                           // 1
+    'interface' + LineEnding +                                     // 2
+    'implementation' + LineEnding +                                // 3
+    'procedure Run(Cond: Boolean; const Arr: array of Integer);' + LineEnding + // 4
+    'var' + LineEnding +                                           // 5
+    '  X: Integer;' + LineEnding +                                 // 6
+    'begin' + LineEnding +                                         // 7
+    '  if (Arr[0] = 0) and Cond then' + LineEnding +               // 8
+    '  begin' + LineEnding +                                       // 9
+    '    X := 1;' + LineEnding +                                   // 10
+    '  end' + LineEnding +                                         // 11
+    '  else if Cond then' + LineEnding +                           // 12
+    '  begin' + LineEnding +                                       // 13
+    '    X := 2;' + LineEnding +                                   // 14
+    '  end;' + LineEnding +                                        // 15
+    '  asm' + LineEnding +                                         // 16
+    '    nop' + LineEnding +                                       // 17
+    '  end;' + LineEnding +                                        // 18
+    '  case Arr[High(Arr)] of' + LineEnding +                      // 19
+    '    0: X := 3;' + LineEnding +                                // 20
+    '  end;' + LineEnding +                                        // 21
+    '  while Cond do' + LineEnding +                               // 22
+    '  begin' + LineEnding +                                       // 23
+    '    X := Arr[X];' + LineEnding +                              // 24
+    '  end;' + LineEnding +                                        // 25
+    'end;' + LineEnding +                                          // 26
+    'end.' + LineEnding;
+
+  FIndex.SyncOpenDocument(Uri, FilePath, Src);
+  Doc := TLspDocument.Create(Uri, 'objectpascal', 1, Src);
+  try
+    Settings := TNikInlayHintSettings.DefaultSettings;
+    Settings.BlockEndingMinLines := 1;
+    Hints := BuildPascalInlayHints(FIndex, Uri, FilePath, Doc, FullDocRange(Src), Settings, [], []);
+
+    AssertTrue('if header with brackets and parentheses: ' + JoinedHints(Hints),
+      FindHint(Hints, '// if (Arr[0] = 0) and Cond', H));
+    AssertEquals('if hint sits on line 11', 11, H.Position.Line);
+    AssertTrue('else if keeps the else in its label: ' + JoinedHints(Hints),
+      FindHint(Hints, '// else if Cond', H));
+    AssertEquals('else if hint jumps to the else on line 12', 12,
+      H.LabelParts[0].Location.Range.StartPos.Line);
+    AssertEquals('else if hint sits on line 15', 15, H.Position.Line);
+    AssertTrue('asm block: ' + JoinedHints(Hints), FindHint(Hints, '// asm', H));
+    AssertEquals('asm hint sits on line 18', 18, H.Position.Line);
+    AssertTrue('case header with nested brackets: ' + JoinedHints(Hints),
+      FindHint(Hints, '// case Arr[High(Arr)]', H));
+    AssertEquals('case hint sits on line 21', 21, H.Position.Line);
+    AssertTrue('while after the asm block: ' + JoinedHints(Hints), FindHint(Hints, '// while Cond', H));
+    AssertEquals('while hint sits on line 25', 25, H.Position.Line);
   finally
     Doc.Free;
   end;

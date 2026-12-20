@@ -1171,6 +1171,10 @@ type
     FHintCount, FHintCap: Integer;
     FStartMs: QWord;
     procedure AddHint(const Hint: TLspInlayHint);
+    { Adds `// Title` behind the end that closes at EndByte, and behind a ';' right after it, of the block
+      that starts at StartByte: when the block spans at least BlockEndingMinLines lines, its end lies in the
+      range and nothing follows on that line. }
+    procedure AddBlockEndHint(StartByte, EndByte: Integer; const Title: string);
     function LineHasTrailingCommentAfter(Line0, ByteAfterTokenInDoc: Integer): Boolean;
     function LineHasTrailingContentAfter(Line0, ByteAfterTokenInDoc: Integer): Boolean;
     procedure CollectEndIfHints;
@@ -1208,6 +1212,50 @@ begin
   end;
   FHints[FHintCount] := Hint;
   Inc(FHintCount);
+end;
+
+procedure TInlayHintBuilder.AddBlockEndHint(StartByte, EndByte: Integer; const Title: string);
+var
+  AfterSemiByte, MinLines: Integer;
+  StartPos, EndPos: TLspPosition;
+  Hint: TLspInlayHint;
+begin
+  if Title = '' then
+    Exit;
+  AfterSemiByte := EndByte;
+  if (AfterSemiByte <= 1) or (Source[AfterSemiByte - 1] <> ';') then
+  begin
+    while (AfterSemiByte <= Length(Source)) and IsSpaceOrTab(Source[AfterSemiByte]) do
+      Inc(AfterSemiByte);
+    if (AfterSemiByte <= Length(Source)) and (Source[AfterSemiByte] = ';') then
+      Inc(AfterSemiByte)
+    else
+      AfterSemiByte := EndByte;
+  end;
+
+  MinLines := FSettings.BlockEndingMinLines;
+  if MinLines < 1 then
+    MinLines := 1;
+  StartPos := Document.ByteIndexToPosition(StartByte);
+  EndPos := Document.ByteIndexToPosition(AfterSemiByte);
+  if (EndPos.Line - StartPos.Line + 1 < MinLines) or
+     (not LineSpanOverlapsRange(EndPos.Line, EndPos.Line, FRange)) or
+     LineHasTrailingContentAfter(EndPos.Line, AfterSemiByte) then
+    Exit;
+
+  Hint := Default(TLspInlayHint);
+  Hint.Position := EndPos;
+  Hint.Kind := lihkUnspecified;
+  Hint.PaddingLeft := True;
+  SetLength(Hint.LabelParts, 1);
+  Hint.LabelParts[0].Value := '// ' + Title;
+  Hint.LabelParts[0].TooltipMarkdown := 'Jump to `' + Title + '`';
+  Hint.LabelParts[0].HasLocation := True;
+  Hint.LabelParts[0].Location := TLspLocation.Create(
+    Uri,
+    TLspRange.SingleLine(StartPos.Line, StartPos.Character, StartPos.Character)
+  );
+  AddHint(Hint);
 end;
 
 function TInlayHintBuilder.LineHasTrailingCommentAfter(Line0, ByteAfterTokenInDoc: Integer): Boolean;
@@ -1446,17 +1494,8 @@ end;
 procedure TInlayHintBuilder.CollectProcEndHints(FirstNode: TCodeTreeNode);
 var
   Node, Child, BeginNode: TCodeTreeNode;
-  ProcStartByte, ProcEndByte, BeginStartByte, BeginEndByte, AfterSemiByte: Integer;
-  MinLines, SrcLen: Integer;
-  StartPos, EndPos: TLspPosition;
-  ProcName: string;
-  Hint: TLspInlayHint;
+  ProcStartByte, ProcEndByte, BeginStartByte, BeginEndByte: Integer;
 begin
-  MinLines := FSettings.BlockEndingMinLines;
-  if MinLines < 1 then
-    MinLines := 1;
-  SrcLen := Length(Source);
-
   Node := FirstNode;
   while Node <> nil do
   begin
@@ -1477,41 +1516,7 @@ begin
       if (BeginNode <> nil) and
          CleanNodeByteSpan(Node, ProcStartByte, ProcEndByte) and
          CleanNodeByteSpan(BeginNode, BeginStartByte, BeginEndByte) then
-      begin
-        StartPos := Document.ByteIndexToPosition(ProcStartByte);
-        // Advance past optional trailing ';' on the closing `end` line
-        AfterSemiByte := BeginEndByte;
-        while (AfterSemiByte <= SrcLen) and IsSpaceOrTab(Source[AfterSemiByte]) do
-          Inc(AfterSemiByte);
-        if (AfterSemiByte <= SrcLen) and (Source[AfterSemiByte] = ';') then
-          Inc(AfterSemiByte)
-        else
-          AfterSemiByte := BeginEndByte;
-
-        EndPos := Document.ByteIndexToPosition(AfterSemiByte);
-        if ((EndPos.Line - StartPos.Line + 1) >= MinLines) and
-           LineSpanOverlapsRange(EndPos.Line, EndPos.Line, FRange) and
-           (not LineHasTrailingContentAfter(EndPos.Line, AfterSemiByte)) then
-        begin
-          ProcName := Trim(Tool.ExtractProcName(Node, []));
-          if ProcName <> '' then
-          begin
-            Hint := Default(TLspInlayHint);
-            Hint.Position := EndPos;
-            Hint.Kind := lihkUnspecified;
-            Hint.PaddingLeft := True;
-            SetLength(Hint.LabelParts, 1);
-            Hint.LabelParts[0].Value := '// ' + ProcName;
-            Hint.LabelParts[0].TooltipMarkdown := 'Jump to `' + ProcName + '`';
-            Hint.LabelParts[0].HasLocation := True;
-            Hint.LabelParts[0].Location := TLspLocation.Create(
-              Uri,
-              TLspRange.SingleLine(StartPos.Line, StartPos.Character, StartPos.Character)
-            );
-            AddHint(Hint);
-          end;
-        end;
-      end;
+        AddBlockEndHint(ProcStartByte, BeginEndByte, Trim(Tool.ExtractProcName(Node, [])));
 
       CollectProcEndHints(Node.FirstChild);
     end
@@ -1525,447 +1530,356 @@ end;
 
 { Producer 1c: Control-flow `end` / `end;` hints inside body spans }
 
+type
+  { The ends of the control-flow blocks in the statement bodies of one document, read token by token: a
+    stack of the open blocks, the header (if, while, for, with, on, case) whose expression runs up to its
+    then, do or of, and the label the block of a following begin takes over. }
+  TControlFlowEndScanner = class
+  private
+    FBuilder: TInlayHintBuilder;
+    FSource: string;
+    FPos, FLimit: Integer;
+    FPrevWasDot: Boolean;
+    FStack: array of TControlBlockFrame;
+    FStackCount: Integer;
+    { The block a following begin opens: after the then or do of a header, or after an else. }
+    FPendingReady, FPendingIsElse: Boolean;
+    FPendingStartByte: Integer;
+    FPendingLabel: string;
+    { The header whose expression is being read; FHeaderFrame is the case frame it labels, or -1. }
+    FHeaderActive: Boolean;
+    FHeaderKind: TControlHeaderKind;
+    FHeaderPrefix: string;
+    FHeaderStartByte, FHeaderExprStart, FHeaderParenDepth, FHeaderBracketDepth, FHeaderFrame: Integer;
+    function TopIsKind(Kind: TControlBlockKind): Boolean;
+    procedure PushFrame(Kind: TControlBlockKind; StartByte: Integer; const Title: string; IsRoot: Boolean);
+    { Closes the innermost block at the end that stops before EndByte. }
+    procedure PopFrame(EndByte: Integer);
+    procedure ClearPending;
+    procedure StartHeader(Kind: TControlHeaderKind; const Prefix: string;
+      StartByte, ExprStart, Frame: Integer);
+    function AtIdentifier: Boolean;
+    { Reads the identifier at FPos; IsPlain when it is neither escaped with '&' nor follows a dot. }
+    procedure ReadIdentifier(out TokStart, TokEnd: Integer; out IsPlain: Boolean);
+    procedure SkipDot;
+    procedure TrackHeaderBracket;
+    { Reads Keyword within the active header: its then, do or of ends the header and labels the block, a
+      statement keyword ends a header without one. False when Keyword is still to be handled. }
+    function FinishHeader(const Keyword: string; TokStart: Integer): Boolean;
+    procedure HandleKeyword(const Keyword: string; TokStart, TokEnd: Integer; IsBeginBlock: Boolean);
+    { One step inside an asm block, which only its end closes. }
+    procedure StepInAsm;
+    procedure StepInCode(IsBeginBlock: Boolean);
+    procedure ScanSpan(const Span: TBodySpan);
+  public
+    constructor Create(Builder: TInlayHintBuilder);
+    procedure Scan(const Spans: TBodySpanArray);
+  end;
+
+constructor TControlFlowEndScanner.Create(Builder: TInlayHintBuilder);
+begin
+  inherited Create;
+  FBuilder := Builder;
+  FSource := Builder.Source;
+end;
+
+function TControlFlowEndScanner.TopIsKind(Kind: TControlBlockKind): Boolean;
+begin
+  Result := (FStackCount > 0) and (FStack[FStackCount - 1].Kind = Kind);
+end;
+
+procedure TControlFlowEndScanner.PushFrame(Kind: TControlBlockKind; StartByte: Integer; const Title: string;
+  IsRoot: Boolean);
+begin
+  if FStackCount >= Length(FStack) then
+    SetLength(FStack, FStackCount * 2 + 16);
+  FStack[FStackCount].Kind := Kind;
+  FStack[FStackCount].StartByte := StartByte;
+  FStack[FStackCount].LabelText := Title;
+  FStack[FStackCount].IsRoot := IsRoot;
+  FStack[FStackCount].InExcept := False;
+  Inc(FStackCount);
+end;
+
+procedure TControlFlowEndScanner.PopFrame(EndByte: Integer);
+begin
+  Dec(FStackCount);
+  if not FStack[FStackCount].IsRoot then
+    FBuilder.AddBlockEndHint(FStack[FStackCount].StartByte, EndByte, FStack[FStackCount].LabelText);
+end;
+
+procedure TControlFlowEndScanner.ClearPending;
+begin
+  FPendingReady := False;
+  FPendingIsElse := False;
+end;
+
+procedure TControlFlowEndScanner.StartHeader(Kind: TControlHeaderKind; const Prefix: string;
+  StartByte, ExprStart, Frame: Integer);
+begin
+  FHeaderActive := True;
+  FHeaderKind := Kind;
+  FHeaderPrefix := Prefix;
+  FHeaderStartByte := StartByte;
+  FHeaderExprStart := ExprStart;
+  FHeaderParenDepth := 0;
+  FHeaderBracketDepth := 0;
+  FHeaderFrame := Frame;
+end;
+
+function TControlFlowEndScanner.AtIdentifier: Boolean;
+begin
+  Result := IsPascalIdentStart(FSource[FPos]) or
+    ((FSource[FPos] = '&') and (FPos < FLimit) and IsPascalIdentStart(FSource[FPos + 1]));
+end;
+
+procedure TControlFlowEndScanner.ReadIdentifier(out TokStart, TokEnd: Integer; out IsPlain: Boolean);
+var
+  IsEscaped: Boolean;
+begin
+  TokStart := FPos;
+  IsEscaped := FSource[FPos] = '&';
+  if IsEscaped then
+    Inc(FPos);
+  while (FPos <= FLimit) and IsPascalIdentChar(FSource[FPos]) do
+    Inc(FPos);
+  TokEnd := FPos;
+  IsPlain := (not IsEscaped) and (not FPrevWasDot);
+  FPrevWasDot := False;
+end;
+
+procedure TControlFlowEndScanner.SkipDot;
+begin
+  if (FPos < FLimit) and (FSource[FPos + 1] = '.') then
+  begin
+    Inc(FPos, 2);
+    FPrevWasDot := False;
+  end
+  else
+  begin
+    Inc(FPos);
+    FPrevWasDot := True;
+  end;
+end;
+
+procedure TControlFlowEndScanner.TrackHeaderBracket;
+begin
+  if FSource[FPos] = '(' then
+    Inc(FHeaderParenDepth)
+  else if (FSource[FPos] = ')') and (FHeaderParenDepth > 0) then
+    Dec(FHeaderParenDepth)
+  else if FSource[FPos] = '[' then
+    Inc(FHeaderBracketDepth)
+  else if (FSource[FPos] = ']') and (FHeaderBracketDepth > 0) then
+    Dec(FHeaderBracketDepth);
+end;
+
+function TControlFlowEndScanner.FinishHeader(const Keyword: string; TokStart: Integer): Boolean;
+var
+  Expression: string;
+begin
+  Result := True;
+  if (FHeaderParenDepth > 0) or (FHeaderBracketDepth > 0) then
+    Exit;
+  Expression := Copy(FSource, FHeaderExprStart, TokStart - FHeaderExprStart);
+  if ((FHeaderKind = chkIf) and (Keyword = 'then')) or
+     ((FHeaderKind in [chkWhile, chkFor, chkWith, chkOn]) and (Keyword = 'do')) then
+  begin
+    FPendingLabel := FormatBlockHeaderLabel(FHeaderPrefix, Expression);
+    FPendingStartByte := FHeaderStartByte;
+    FPendingReady := True;
+    FPendingIsElse := False;
+    FHeaderActive := False;
+  end
+  else if (FHeaderKind = chkCase) and (Keyword = 'of') then
+  begin
+    if (FHeaderFrame >= 0) and (FHeaderFrame < FStackCount) then
+      FStack[FHeaderFrame].LabelText := FormatBlockHeaderLabel('case', Expression);
+    FHeaderActive := False;
+  end
+  else if (Keyword = 'begin') or (Keyword = 'end') or (Keyword = 'finally') or (Keyword = 'except') or
+          (Keyword = 'else') or (Keyword = 'until') then
+  begin
+    FHeaderActive := False;
+    Result := False;
+  end;
+end;
+
+procedure TControlFlowEndScanner.HandleKeyword(const Keyword: string; TokStart, TokEnd: Integer;
+  IsBeginBlock: Boolean);
+begin
+  if Keyword = 'else' then
+  begin
+    FPendingReady := True;
+    FPendingIsElse := True;
+    FPendingStartByte := TokStart;
+    FPendingLabel := 'else';
+    Exit;
+  end;
+
+  if Keyword = 'begin' then
+  begin
+    if (FStackCount = 0) and IsBeginBlock then
+      PushFrame(cbkBegin, TokStart, '', True)
+    else if FPendingReady then
+      PushFrame(cbkBegin, FPendingStartByte, FPendingLabel, False)
+    else
+      PushFrame(cbkBegin, TokStart, '', False);
+  end
+  else if Keyword = 'end' then
+  begin
+    if FStackCount > 0 then
+      PopFrame(TokEnd);
+  end
+  else if Keyword = 'if' then
+  begin
+    if FPendingReady and FPendingIsElse then
+      StartHeader(chkIf, 'else if', FPendingStartByte, TokEnd, -1)
+    else
+      StartHeader(chkIf, 'if', TokStart, TokEnd, -1);
+  end
+  else if Keyword = 'while' then
+    StartHeader(chkWhile, 'while', TokStart, TokEnd, -1)
+  else if Keyword = 'for' then
+    StartHeader(chkFor, 'for', TokStart, TokEnd, -1)
+  else if Keyword = 'with' then
+    StartHeader(chkWith, 'with', TokStart, TokEnd, -1)
+  else if Keyword = 'on' then
+  begin
+    if TopIsKind(cbkTry) and FStack[FStackCount - 1].InExcept then
+      StartHeader(chkOn, 'on', TokStart, TokEnd, -1);
+  end
+  else if Keyword = 'case' then
+  begin
+    PushFrame(cbkCase, TokStart, 'case', False);
+    StartHeader(chkCase, 'case', TokStart, TokEnd, FStackCount - 1);
+  end
+  else if Keyword = 'try' then
+    PushFrame(cbkTry, TokStart, 'try', False)
+  else if (Keyword = 'except') or (Keyword = 'finally') then
+  begin
+    if TopIsKind(cbkTry) then
+      FStack[FStackCount - 1].InExcept := Keyword = 'except';
+  end
+  else if Keyword = 'asm' then
+    PushFrame(cbkAsm, TokStart, 'asm', False);
+  ClearPending;
+end;
+
+procedure TControlFlowEndScanner.StepInAsm;
+var
+  TokStart, TokEnd: Integer;
+  IsPlain: Boolean;
+begin
+  if FSource[FPos] = '.' then
+    SkipDot
+  else if AtIdentifier then
+  begin
+    ReadIdentifier(TokStart, TokEnd, IsPlain);
+    if IsPlain and (LowerCase(Copy(FSource, TokStart, TokEnd - TokStart)) = 'end') then
+      PopFrame(TokEnd);
+  end
+  else
+  begin
+    if not (FSource[FPos] in [' ', #9, #13, #10]) then
+      FPrevWasDot := False;
+    Inc(FPos);
+  end;
+end;
+
+procedure TControlFlowEndScanner.StepInCode(IsBeginBlock: Boolean);
+var
+  TokStart, TokEnd: Integer;
+  IsPlain: Boolean;
+  Keyword: string;
+begin
+  if FHeaderActive then
+    TrackHeaderBracket;
+
+  if FSource[FPos] = '.' then
+  begin
+    SkipDot;
+    if not FHeaderActive then
+      ClearPending;
+  end
+  else if FSource[FPos] = ';' then
+  begin
+    FPrevWasDot := False;
+    if FHeaderActive and (FHeaderParenDepth = 0) and (FHeaderBracketDepth = 0) then
+      FHeaderActive := False;
+    ClearPending;
+    Inc(FPos);
+  end
+  else if AtIdentifier then
+  begin
+    ReadIdentifier(TokStart, TokEnd, IsPlain);
+    if not IsPlain then
+    begin
+      if not FHeaderActive then
+        ClearPending;
+      Exit;
+    end;
+    Keyword := LowerCase(Copy(FSource, TokStart, TokEnd - TokStart));
+    if FHeaderActive and FinishHeader(Keyword, TokStart) then
+      Exit;
+    HandleKeyword(Keyword, TokStart, TokEnd, IsBeginBlock);
+  end
+  else
+  begin
+    if not (FSource[FPos] in [' ', #9, #13, #10]) then
+    begin
+      FPrevWasDot := False;
+      if not FHeaderActive then
+        ClearPending;
+    end;
+    Inc(FPos);
+  end;
+end;
+
+procedure TControlFlowEndScanner.ScanSpan(const Span: TBodySpan);
+begin
+  FStackCount := 0;
+  FPrevWasDot := False;
+  ClearPending;
+  FHeaderActive := False;
+  FPos := Span.StartByte;
+  FLimit := Span.EndByte - 1;
+  if FLimit > Length(FSource) then
+    FLimit := Length(FSource);
+
+  while FPos <= FLimit do
+  begin
+    if ByteInIntervals(FPos, FBuilder.InactiveSpans) then
+      Inc(FPos)
+    else if IsCommentOrStringStart(FSource, FPos, FLimit) then
+    begin
+      FPos := CommentOrStringEnd(FSource, FPos, FLimit, FBuilder.NestedComments);
+      FPrevWasDot := False;
+    end
+    else if TopIsKind(cbkAsm) then
+      StepInAsm
+    else
+      StepInCode(Span.IsBeginBlock);
+  end;
+end;
+
+procedure TControlFlowEndScanner.Scan(const Spans: TBodySpanArray);
+var
+  SpanIdx: Integer;
+begin
+  for SpanIdx := 0 to High(Spans) do
+    ScanSpan(Spans[SpanIdx]);
+end;
+
 procedure TInlayHintBuilder.CollectControlFlowEndHints;
 var
-  Stack: array of TControlBlockFrame;
-  StackCount, StackCap: Integer;
-  MinLines, SpanIdx, I, Len, SrcLen: Integer;
-  PrevWasDot, WasDot, IsEscaped: Boolean;
-  PendingReady, PendingIsElse: Boolean;
-  PendingStartByte: Integer;
-  PendingLabel: string;
-  CapActive: Boolean;
-  CapKind: TControlHeaderKind;
-  CapPrefix: string;
-  CapStartByte, CapExprStart, CapParenDepth, CapBracketDepth, CapTargetFrameIdx: Integer;
-  TokStart, TokEnd, AfterSemiByte: Integer;
-  TokLower: string;
-  TopFrame: TControlBlockFrame;
-  StartPos, EndPos: TLspPosition;
-  Hint: TLspInlayHint;
-
-  procedure PushControlFrame(KindVal: TControlBlockKind; StartB: Integer;
-    const Lbl: string; RootFlag: Boolean);
-  begin
-    if StackCount >= StackCap then
-    begin
-      if StackCap = 0 then
-        StackCap := 16
-      else
-        StackCap := StackCap * 2;
-      SetLength(Stack, StackCap);
-    end;
-    Stack[StackCount].Kind := KindVal;
-    Stack[StackCount].StartByte := StartB;
-    Stack[StackCount].LabelText := Lbl;
-    Stack[StackCount].IsRoot := RootFlag;
-    Stack[StackCount].InExcept := False;
-    Inc(StackCount);
-  end;
-
-  procedure EmitControlEndHint(const Frame: TControlBlockFrame; EndTokByte: Integer);
-  begin
-    if Frame.IsRoot or (Frame.LabelText = '') then
-      Exit;
-    AfterSemiByte := EndTokByte;
-    while (AfterSemiByte <= SrcLen) and IsSpaceOrTab(Source[AfterSemiByte]) do
-      Inc(AfterSemiByte);
-    if (AfterSemiByte <= SrcLen) and (Source[AfterSemiByte] = ';') then
-      Inc(AfterSemiByte)
-    else
-      AfterSemiByte := EndTokByte;
-
-    StartPos := Document.ByteIndexToPosition(Frame.StartByte);
-    EndPos := Document.ByteIndexToPosition(AfterSemiByte);
-    if ((EndPos.Line - StartPos.Line + 1) >= MinLines) and
-       LineSpanOverlapsRange(EndPos.Line, EndPos.Line, FRange) and
-       (not LineHasTrailingContentAfter(EndPos.Line, AfterSemiByte)) then
-    begin
-      Hint := Default(TLspInlayHint);
-      Hint.Position := EndPos;
-      Hint.Kind := lihkUnspecified;
-      Hint.PaddingLeft := True;
-      SetLength(Hint.LabelParts, 1);
-      Hint.LabelParts[0].Value := '// ' + Frame.LabelText;
-      Hint.LabelParts[0].TooltipMarkdown := 'Jump to `' + Frame.LabelText + '`';
-      Hint.LabelParts[0].HasLocation := True;
-      Hint.LabelParts[0].Location := TLspLocation.Create(
-        Uri,
-        TLspRange.SingleLine(StartPos.Line, StartPos.Character, StartPos.Character)
-      );
-      AddHint(Hint);
-    end;
-  end;
-
+  Scanner: TControlFlowEndScanner;
 begin
-  MinLines := FSettings.BlockEndingMinLines;
-  if MinLines < 1 then
-    MinLines := 1;
-  SrcLen := Length(Source);
-  Stack := nil;
-  StackCap := 0;
-
-  for SpanIdx := 0 to High(FBodySpans) do
-  begin
-    StackCount := 0;
-    PrevWasDot := False;
-    PendingReady := False;
-    PendingIsElse := False;
-    PendingStartByte := 0;
-    PendingLabel := '';
-    CapActive := False;
-    CapKind := chkNone;
-    CapPrefix := '';
-    CapStartByte := 0;
-    CapExprStart := 0;
-    CapParenDepth := 0;
-    CapBracketDepth := 0;
-    CapTargetFrameIdx := -1;
-
-    I := FBodySpans[SpanIdx].StartByte;
-    Len := FBodySpans[SpanIdx].EndByte - 1;
-    if Len > SrcLen then
-      Len := SrcLen;
-
-    while I <= Len do
-    begin
-      if ByteInIntervals(I, InactiveSpans) then
-      begin
-        Inc(I);
-        Continue;
-      end;
-
-      if IsCommentOrStringStart(Source, I, Len) then
-      begin
-        I := CommentOrStringEnd(Source, I, Len, NestedComments);
-        PrevWasDot := False;
-        Continue;
-      end;
-
-      if (StackCount > 0) and (Stack[StackCount - 1].Kind = cbkAsm) then
-      begin
-        if Source[I] = '.' then
-        begin
-          if (I < Len) and (Source[I + 1] = '.') then
-          begin
-            Inc(I, 2);
-            PrevWasDot := False;
-          end
-          else
-          begin
-            Inc(I);
-            PrevWasDot := True;
-          end;
-          Continue;
-        end;
-
-        if ((Source[I] = '&') and (I < Len) and IsPascalIdentStart(Source[I + 1])) or
-           IsPascalIdentStart(Source[I]) then
-        begin
-          TokStart := I;
-          IsEscaped := Source[I] = '&';
-          if IsEscaped then
-            Inc(I);
-          while (I <= Len) and IsPascalIdentChar(Source[I]) do
-            Inc(I);
-          TokEnd := I;
-          WasDot := PrevWasDot;
-          PrevWasDot := False;
-          if (not IsEscaped) and (not WasDot) then
-          begin
-            TokLower := LowerCase(Copy(Source, TokStart, TokEnd - TokStart));
-            if TokLower = 'end' then
-            begin
-              TopFrame := Stack[StackCount - 1];
-              Dec(StackCount);
-              EmitControlEndHint(TopFrame, TokEnd);
-            end;
-          end;
-          Continue;
-        end;
-
-        if not (Source[I] in [' ', #9, #13, #10]) then
-          PrevWasDot := False;
-        Inc(I);
-        Continue;
-      end;
-
-      if CapActive then
-      begin
-        if Source[I] = '(' then
-          Inc(CapParenDepth)
-        else if Source[I] = ')' then
-        begin
-          if CapParenDepth > 0 then
-            Dec(CapParenDepth);
-        end
-        else if Source[I] = '[' then
-          Inc(CapBracketDepth)
-        else if Source[I] = ']' then
-        begin
-          if CapBracketDepth > 0 then
-            Dec(CapBracketDepth);
-        end;
-      end;
-
-      if Source[I] = '.' then
-      begin
-        if (I < Len) and (Source[I + 1] = '.') then
-        begin
-          Inc(I, 2);
-          PrevWasDot := False;
-        end
-        else
-        begin
-          Inc(I);
-          PrevWasDot := True;
-        end;
-        if not CapActive then
-        begin
-          PendingReady := False;
-          PendingIsElse := False;
-        end;
-        Continue;
-      end;
-
-      if Source[I] = ';' then
-      begin
-        PrevWasDot := False;
-        if CapActive and (CapParenDepth = 0) and (CapBracketDepth = 0) then
-          CapActive := False;
-        PendingReady := False;
-        PendingIsElse := False;
-        Inc(I);
-        Continue;
-      end;
-
-      if ((Source[I] = '&') and (I < Len) and IsPascalIdentStart(Source[I + 1])) or
-         IsPascalIdentStart(Source[I]) then
-      begin
-        TokStart := I;
-        IsEscaped := Source[I] = '&';
-        if IsEscaped then
-          Inc(I);
-        while (I <= Len) and IsPascalIdentChar(Source[I]) do
-          Inc(I);
-        TokEnd := I;
-        WasDot := PrevWasDot;
-        PrevWasDot := False;
-
-        if IsEscaped or WasDot then
-        begin
-          if not CapActive then
-          begin
-            PendingReady := False;
-            PendingIsElse := False;
-          end;
-          Continue;
-        end;
-
-        TokLower := LowerCase(Copy(Source, TokStart, TokEnd - TokStart));
-
-        if CapActive then
-        begin
-          if (CapParenDepth = 0) and (CapBracketDepth = 0) then
-          begin
-            if ((CapKind = chkIf) and (TokLower = 'then')) or
-               ((CapKind in [chkWhile, chkFor, chkWith, chkOn]) and (TokLower = 'do')) then
-            begin
-              PendingLabel := FormatBlockHeaderLabel(CapPrefix,
-                Copy(Source, CapExprStart, TokStart - CapExprStart));
-              PendingStartByte := CapStartByte;
-              PendingReady := True;
-              PendingIsElse := False;
-              CapActive := False;
-              Continue;
-            end
-            else if (CapKind = chkCase) and (TokLower = 'of') then
-            begin
-              if (CapTargetFrameIdx >= 0) and (CapTargetFrameIdx < StackCount) then
-                Stack[CapTargetFrameIdx].LabelText :=
-                  FormatBlockHeaderLabel('case', Copy(Source, CapExprStart, TokStart - CapExprStart));
-              CapActive := False;
-              Continue;
-            end
-            else if (TokLower = 'begin') or (TokLower = 'end') or
-                    (TokLower = 'finally') or (TokLower = 'except') or
-                    (TokLower = 'else') or (TokLower = 'until') then
-            begin
-              // Unterminated header before a structural keyword: fall through and process keyword
-              CapActive := False;
-            end
-            else
-              Continue;
-          end
-          else
-            Continue;
-        end;
-
-        if TokLower = 'begin' then
-        begin
-          if (StackCount = 0) and FBodySpans[SpanIdx].IsBeginBlock then
-            PushControlFrame(cbkBegin, TokStart, '', True)
-          else if PendingReady then
-            PushControlFrame(cbkBegin, PendingStartByte, PendingLabel, False)
-          else
-            PushControlFrame(cbkBegin, TokStart, '', False);
-          PendingReady := False;
-          PendingIsElse := False;
-        end
-        else if TokLower = 'end' then
-        begin
-          PendingReady := False;
-          PendingIsElse := False;
-          if StackCount > 0 then
-          begin
-            TopFrame := Stack[StackCount - 1];
-            Dec(StackCount);
-            EmitControlEndHint(TopFrame, TokEnd);
-          end;
-        end
-        else if TokLower = 'if' then
-        begin
-          if PendingReady and PendingIsElse then
-          begin
-            CapPrefix := 'else if';
-            CapStartByte := PendingStartByte;
-          end
-          else
-          begin
-            CapPrefix := 'if';
-            CapStartByte := TokStart;
-          end;
-          CapActive := True;
-          CapKind := chkIf;
-          CapExprStart := TokEnd;
-          CapParenDepth := 0;
-          CapBracketDepth := 0;
-          CapTargetFrameIdx := -1;
-          PendingReady := False;
-          PendingIsElse := False;
-        end
-        else if TokLower = 'else' then
-        begin
-          PendingReady := True;
-          PendingIsElse := True;
-          PendingStartByte := TokStart;
-          PendingLabel := 'else';
-        end
-        else if TokLower = 'while' then
-        begin
-          CapActive := True;
-          CapKind := chkWhile;
-          CapPrefix := 'while';
-          CapStartByte := TokStart;
-          CapExprStart := TokEnd;
-          CapParenDepth := 0;
-          CapBracketDepth := 0;
-          CapTargetFrameIdx := -1;
-          PendingReady := False;
-          PendingIsElse := False;
-        end
-        else if TokLower = 'for' then
-        begin
-          CapActive := True;
-          CapKind := chkFor;
-          CapPrefix := 'for';
-          CapStartByte := TokStart;
-          CapExprStart := TokEnd;
-          CapParenDepth := 0;
-          CapBracketDepth := 0;
-          CapTargetFrameIdx := -1;
-          PendingReady := False;
-          PendingIsElse := False;
-        end
-        else if TokLower = 'with' then
-        begin
-          CapActive := True;
-          CapKind := chkWith;
-          CapPrefix := 'with';
-          CapStartByte := TokStart;
-          CapExprStart := TokEnd;
-          CapParenDepth := 0;
-          CapBracketDepth := 0;
-          CapTargetFrameIdx := -1;
-          PendingReady := False;
-          PendingIsElse := False;
-        end
-        else if TokLower = 'on' then
-        begin
-          if (StackCount > 0) and (Stack[StackCount - 1].Kind = cbkTry) and
-             Stack[StackCount - 1].InExcept then
-          begin
-            CapActive := True;
-            CapKind := chkOn;
-            CapPrefix := 'on';
-            CapStartByte := TokStart;
-            CapExprStart := TokEnd;
-            CapParenDepth := 0;
-            CapBracketDepth := 0;
-            CapTargetFrameIdx := -1;
-          end;
-          PendingReady := False;
-          PendingIsElse := False;
-        end
-        else if TokLower = 'case' then
-        begin
-          PushControlFrame(cbkCase, TokStart, 'case', False);
-          CapActive := True;
-          CapKind := chkCase;
-          CapPrefix := 'case';
-          CapStartByte := TokStart;
-          CapExprStart := TokEnd;
-          CapParenDepth := 0;
-          CapBracketDepth := 0;
-          CapTargetFrameIdx := StackCount - 1;
-          PendingReady := False;
-          PendingIsElse := False;
-        end
-        else if TokLower = 'try' then
-        begin
-          PushControlFrame(cbkTry, TokStart, 'try', False);
-          PendingReady := False;
-          PendingIsElse := False;
-        end
-        else if TokLower = 'except' then
-        begin
-          if (StackCount > 0) and (Stack[StackCount - 1].Kind = cbkTry) then
-            Stack[StackCount - 1].InExcept := True;
-          PendingReady := False;
-          PendingIsElse := False;
-        end
-        else if TokLower = 'finally' then
-        begin
-          if (StackCount > 0) and (Stack[StackCount - 1].Kind = cbkTry) then
-            Stack[StackCount - 1].InExcept := False;
-          PendingReady := False;
-          PendingIsElse := False;
-        end
-        else if TokLower = 'asm' then
-        begin
-          PushControlFrame(cbkAsm, TokStart, 'asm', False);
-          PendingReady := False;
-          PendingIsElse := False;
-        end
-        else
-        begin
-          PendingReady := False;
-          PendingIsElse := False;
-        end;
-        Continue;
-      end;
-
-      if not (Source[I] in [' ', #9, #13, #10]) then
-      begin
-        PrevWasDot := False;
-        if not CapActive then
-        begin
-          PendingReady := False;
-          PendingIsElse := False;
-        end;
-      end;
-      Inc(I);
-    end;
+  Scanner := TControlFlowEndScanner.Create(Self);
+  try
+    Scanner.Scan(FBodySpans);
+  finally
+    Scanner.Free;
   end;
 end;
 
@@ -1974,17 +1888,8 @@ end;
 procedure TInlayHintBuilder.CollectTypeEndHints(FirstNode: TCodeTreeNode);
 var
   Node, Child, StructNode: TCodeTreeNode;
-  TypeStartByte, TypeEndByte, StructStartByte, StructEndByte, AfterSemiByte: Integer;
-  MinLines, SrcLen: Integer;
-  StartPos, EndPos: TLspPosition;
-  TypeName: string;
-  Hint: TLspInlayHint;
+  TypeStartByte, TypeEndByte, StructStartByte, StructEndByte: Integer;
 begin
-  MinLines := FSettings.BlockEndingMinLines;
-  if MinLines < 1 then
-    MinLines := 1;
-  SrcLen := Length(Source);
-
   Node := FirstNode;
   while Node <> nil do
   begin
@@ -2009,41 +1914,7 @@ begin
          (not ByteInIntervals(StructStartByte, InactiveSpans)) and
          SpanEndsWithEndKeyword(Source, StructEndByte) then
       begin
-        AfterSemiByte := StructEndByte;
-        if (AfterSemiByte <= 1) or (Source[AfterSemiByte - 1] <> ';') then
-        begin
-          while (AfterSemiByte <= SrcLen) and IsSpaceOrTab(Source[AfterSemiByte]) do
-            Inc(AfterSemiByte);
-          if (AfterSemiByte <= SrcLen) and (Source[AfterSemiByte] = ';') then
-            Inc(AfterSemiByte)
-          else
-            AfterSemiByte := StructEndByte;
-        end;
-
-        StartPos := Document.ByteIndexToPosition(TypeStartByte);
-        EndPos := Document.ByteIndexToPosition(AfterSemiByte);
-        if ((EndPos.Line - StartPos.Line + 1) >= MinLines) and
-           LineSpanOverlapsRange(EndPos.Line, EndPos.Line, FRange) and
-           (not LineHasTrailingContentAfter(EndPos.Line, AfterSemiByte)) then
-        begin
-          TypeName := Trim(Tool.ExtractDefinitionName(Node));
-          if TypeName <> '' then
-          begin
-            Hint := Default(TLspInlayHint);
-            Hint.Position := EndPos;
-            Hint.Kind := lihkUnspecified;
-            Hint.PaddingLeft := True;
-            SetLength(Hint.LabelParts, 1);
-            Hint.LabelParts[0].Value := '// ' + TypeName;
-            Hint.LabelParts[0].TooltipMarkdown := 'Jump to `' + TypeName + '`';
-            Hint.LabelParts[0].HasLocation := True;
-            Hint.LabelParts[0].Location := TLspLocation.Create(
-              Uri,
-              TLspRange.SingleLine(StartPos.Line, StartPos.Character, StartPos.Character)
-            );
-            AddHint(Hint);
-          end;
-        end;
+        AddBlockEndHint(TypeStartByte, StructEndByte, Trim(Tool.ExtractDefinitionName(Node)));
 
         if StructNode.FirstChild <> nil then
           CollectTypeEndHints(StructNode.FirstChild);
