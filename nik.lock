@@ -10,5 +10,5 @@ packages:
   - id: https://gitlab.com/freepascal.org/lazarus/lazarus
     kind: git
     url: https://gitlab.com/freepascal.org/lazarus/lazarus
-    rev: 81b3f03288f8324ef35319a031e2858173ed84cb
-    integrity: sha256-73fdb2146b4aabf47d03eb0a73a9eb9cf6cd720cb08f67a499adde391ca71fad
+    rev: 4d97a8374469c912773d9734f768490c990529c0
+    integrity: sha256-c5168787a28ada8507139552abdc0d66df98f853652bf67e5f086fe484125baf

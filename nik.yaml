@@ -40,7 +40,7 @@ program:
     pascaline: https://github.com/nikrun/pascaline@b92c852d6882
     lazarus:
       url: https://gitlab.com/freepascal.org/lazarus/lazarus
-      rev: 81b3f03288f8324ef35319a031e2858173ed84cb
+      rev: 4d97a8374469c912773d9734f768490c990529c0
       unitPaths:
         - components/lazutils
         - components/codetools

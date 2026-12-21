@@ -51,8 +51,7 @@ cli/
 │   ├── nik.protocol.rpc.mcp/ # Model Context Protocol types & server base
 │   ├── nik.protocol.rpc.lsp/ # Language Server Protocol types & server base
 │   ├── nik.protocol.rpc.dap/ # Debug Adapter Protocol types & server base
-│   ├── runner/         # Reporter & coverage runtime units linked into `nik test` runners
-│   └── shims/          # Headless stubs for Lazarus units pulled in by CodeTools & fpdebug
+│   └── runner/         # Reporter & coverage runtime units linked into `nik test` runners
 ├── nik.yaml, nik.lock  # Manifest & lock file of the nik CLI itself (pins Pascaline & Lazarus)
 ├── version.txt         # The version of nik
 ├── build.ps1           # Build, test & package pipeline
