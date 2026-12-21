@@ -61,6 +61,8 @@ type
     procedure TestSearchDepsAndFakeSdkScopes;
     procedure TestInvalidScopeAndLimitRaise;
     procedure TestFpDocFallbackForSdkSymbols;
+    procedure TestTypeShapesAsInTheOutline;
+    procedure TestTypesWithoutMembersAreNoClasses;
   end;
 
 implementation
@@ -816,6 +818,106 @@ begin
   AssertEquals(1, Length(Res.Matches));
   AssertTrue(Res.Matches[0].Doc, Pos('Inline source comment stays primary.', Res.Matches[0].Doc) > 0);
   AssertEquals(0, Pos('FPDoc should not override inline doc.', Res.Matches[0].Doc));
+end;
+
+{ The outline has no kind of its own for a type without members, it shows a class. }
+function OutlineKind(const Kind: string): string;
+begin
+  if Kind = 'type' then
+    Result := 'class'
+  else
+    Result := Kind;
+end;
+
+procedure TInspectSymbolTests.TestTypeShapesAsInTheOutline;
+const
+  // Every name contains Shp, so one search finds all declarations of the unit
+  Shapes =
+    'unit Demo.Shapes;' + LineEnding +
+    '{$mode objfpc}{$H+}' + LineEnding +
+    '{$modeswitch advancedrecords}{$modeswitch typehelpers}{$modeswitch objectivec1}' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TShpClass = class ShpClassField: Integer; end;' + LineEnding +
+    '  TShpObject = object ShpObjectField: Integer; end;' + LineEnding +
+    '  TShpRecord = record ShpRecordField: Integer; end;' + LineEnding +
+    '  IShpInterface = interface procedure ShpInterfaceProc; end;' + LineEnding +
+    '  IShpDispatch = dispinterface procedure ShpDispatchProc; end;' + LineEnding +
+    '  TShpClassHelper = class helper for TShpClass procedure ShpClassHelperProc; end;' + LineEnding +
+    '  TShpRecordHelper = record helper for TShpRecord procedure ShpRecordHelperProc; end;' + LineEnding +
+    '  TShpTypeHelper = type helper for Integer procedure ShpTypeHelperProc; end;' + LineEnding +
+    '  ShpObjCClass = objcclass external procedure ShpObjCClassProc; message ''a''; end;' + LineEnding +
+    '  ShpObjCCategory = objccategory external (ShpObjCClass) procedure ShpCategoryProc; message ''b''; end;' +
+      LineEnding +
+    '  ShpObjCProtocol = objcprotocol external procedure ShpProtocolProc; message ''c''; end;' + LineEnding +
+    '  TShpEnum = (shpOne, shpTwo);' + LineEnding +
+    '  generic TShpGeneric<T> = class ShpGenericField: T; end;' + LineEnding +
+    '  TShpAlias = Integer;' + LineEnding +
+    '  TShpClassAlias = TShpClass;' + LineEnding +
+    '  PShpPointer = ^Integer;' + LineEnding +
+    '  TShpSet = set of TShpEnum;' + LineEnding +
+    '  TShpArray = array of Integer;' + LineEnding +
+    '  TShpProc = procedure;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding;
+var
+  UnitPath, Outlined, Found, Container: string;
+  Outline: TInspectOutlineResult;
+  Res: TInspectSymbolResult;
+  I: Integer;
+begin
+  UnitPath := JoinPath(FProject, 'src/Demo.Shapes.pas');
+  WriteFileTextUtf8(UnitPath, Shapes);
+
+  Outline := InspectFileOutline(UnitPath, FProject, 'debug', False, True);
+  Outlined := '';
+  for I := 0 to High(Outline.Symbols) do
+  begin
+    Container := '';
+    if Outline.Symbols[I].ParentIndex >= 0 then
+      Container := Outline.Symbols[Outline.Symbols[I].ParentIndex].Name + '.';
+    Outlined := Outlined + Format('%s %s%s %d:%d', [Outline.Symbols[I].Kind, Container,
+      Outline.Symbols[I].Name, Outline.Symbols[I].SelectionLine, Outline.Symbols[I].SelectionColumn]) + LineEnding;
+  end;
+  AssertTrue(Outlined, Pos('record TShpRecordHelper ', Outlined) > 0);
+  AssertTrue(Outlined, Pos('method ShpObjCCategory.ShpCategoryProc ', Outlined) > 0);
+
+  Res := InspectSymbol('Shp', 'Demo.Shapes', 'project', FProject, 'debug', False, False, False, 200);
+  Found := '';
+  for I := 0 to High(Res.Matches) do
+  begin
+    Container := Res.Matches[I].Container;
+    if Container <> '' then
+      Container := Container + '.';
+    Found := Found + Format('%s %s%s %d:%d', [OutlineKind(Res.Matches[I].Kind), Container, Res.Matches[I].Name,
+      Res.Matches[I].Line, Res.Matches[I].Column]) + LineEnding;
+  end;
+  AssertEquals('the symbol search names types and members as the outline does', Outlined, Found);
+
+  Res := InspectSymbol('ShpCategoryProc', '', 'project', FProject, 'debug', False, True, False, 25);
+  AssertEquals('a method of a category', 1, Length(Res.Matches));
+end;
+
+procedure TInspectSymbolTests.TestTypesWithoutMembersAreNoClasses;
+var
+  Res: TInspectSymbolResult;
+  I: Integer;
+begin
+  WriteFileTextUtf8(JoinPath(FProject, 'src/Demo.Plain.pas'),
+    'unit Demo.Plain;' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TPlnAlias = Integer;' + LineEnding +
+    '  PPlnPointer = ^Integer;' + LineEnding +
+    '  TPlnSet = set of Byte;' + LineEnding +
+    '  TPlnArray = array of Integer;' + LineEnding +
+    '  TPlnProc = procedure;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding);
+  Res := InspectSymbol('Pln', 'Demo.Plain', 'project', FProject, 'debug', False, False, False, 25);
+  AssertEquals(5, Length(Res.Matches));
+  for I := 0 to High(Res.Matches) do
+    AssertEquals(Res.Matches[I].Name, 'type', Res.Matches[I].Kind);
 end;
 
 initialization

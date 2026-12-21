@@ -61,7 +61,8 @@ type
     Origin: string;      { 'project', 'dependency', 'sdk-rtl', 'sdk-packages' }
     PackageName: string; { non-empty when Origin = 'dependency' }
     Kind: string;        { 'function', 'method', 'constructor', 'class', 'record', 'interface',
-                           'enum', 'enum-member', 'property', 'field', 'variable', 'constant', 'type' }
+                           'enum', 'enum-member', 'property', 'field', 'variable', 'constant'; a type is named as
+                           in the outline, so an alias is a 'class' }
     Section: string;     { 'interface', 'implementation', or '' }
     FilePath: string;
     Line: Integer;
@@ -163,7 +164,7 @@ uses
   Classes, Contnrs, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
   nik.types, nik.sdk, nik.sdk.component.compiler, nik.paths, nik.fs, nik.host, nik.cross, nik.manifest.types, nik.manifest.kind,
   nik.manifest.io, nik.manifest.resolve, nik.pkg.types,
-  nik.project, nik.sdk.resolve, nik.lsp.workspace, nik.lsp.index, nik.lsp.hover, nik.docs.store,
+  nik.project, nik.sdk.resolve, nik.lsp.workspace, nik.lsp.codetools, nik.lsp.index, nik.lsp.hover, nik.docs.store,
   nik.protocol.rpc.uri, nik.json;
 
 procedure FindModuleAndSectionBounds(Tool: TCodeTool; Buf: TCodeBuffer; const FilePath: string;
@@ -1440,6 +1441,24 @@ begin
     Result := Pos(LowerCase(Expected), LowerCase(Actual)) > 0;
 end;
 
+{ The kind name of a type of Shape: the one of the outline, and type for a type without members or values of its
+  own (an alias, a pointer, a set ...). }
+function TypeShapeKindName(Shape: TPascalTypeShape): string;
+begin
+  case Shape of
+    ptsStruct:
+      Result := InspectSymbolKindName(lskStruct);
+    ptsInterface:
+      Result := InspectSymbolKindName(lskInterface);
+    ptsEnum:
+      Result := InspectSymbolKindName(lskEnum);
+    ptsClass:
+      Result := InspectSymbolKindName(lskClass);
+  else
+    Result := 'type';
+  end;
+end;
+
 procedure SearchUnitSymbolsInFile(const Cand: TSymbolCandidateUnit;
   const ContainerQuery, MemberQuery: string; ExactMatch, AllSections: Boolean;
   Limit: Integer; SeenMatchHash: TFPHashList; DocsStore: TNikDocsStore;
@@ -1505,9 +1524,10 @@ var
 
   procedure HandleTypeNode(TypeDefNode: TCodeTreeNode; const CurSection, ContainerName: string);
   var
-    TypeName, TypeKind: string;
-    NameNode, SubNode, MemberChild: TCodeTreeNode;
+    TypeName: string;
+    NameNode, Body, MemberChild: TCodeTreeNode;
     NamePos: Integer;
+    Shape: TPascalTypeShape;
   begin
     TypeName := Trim(Tool.ExtractDefinitionName(TypeDefNode));
     if TypeName = '' then
@@ -1518,54 +1538,30 @@ var
     else
       NamePos := TypeDefNode.StartPos;
 
-    SubNode := TypeDefNode.FirstChild;
-    while (SubNode <> nil) and
-          ((SubNode.Desc = ctnGenericName) or (SubNode.Desc = ctnGenericParams) or
-           (SubNode.Desc = ctnAttribute)) do
-      SubNode := SubNode.NextBrother;
-
-    if SubNode = nil then
-    begin
-      RecordMatch(TypeName, ContainerName, 'type', CurSection, NamePos);
+    Body := TypeDefinitionBody(TypeDefNode);
+    Shape := ptsOther;
+    if Body <> nil then
+      Shape := TypeShapeOfNode(Body.Desc);
+    if (Shape in TypeShapesWithMembers) and ((Body.SubDesc and ctnsForwardDeclaration) <> 0) then
       Exit;
-    end;
 
-    case SubNode.Desc of
-      ctnClass, ctnObject, ctnObjCClass, ctnCPPClass,
-      ctnClassHelper, ctnRecordHelper, ctnTypeHelper,
-      ctnRecordType, ctnClassInterface, ctnDispinterface, ctnObjCProtocol:
-        begin
-          if (SubNode.SubDesc and ctnsForwardDeclaration) <> 0 then
-            Exit;
-          case SubNode.Desc of
-            ctnRecordType:
-              TypeKind := 'record';
-            ctnClassInterface, ctnDispinterface, ctnObjCProtocol:
-              TypeKind := 'interface';
-          else
-            TypeKind := 'class';
-          end;
-          RecordMatch(TypeName, ContainerName, TypeKind, CurSection, NamePos);
-          if not Truncated then
-            WalkNodes(SubNode.FirstChild, CurSection, TypeName, True);
-        end;
-
-      ctnEnumerationType:
-        begin
-          RecordMatch(TypeName, ContainerName, 'enum', CurSection, NamePos);
-          MemberChild := SubNode.FirstChild;
-          while (MemberChild <> nil) and (not Truncated) do
-          begin
-            if MemberChild.Desc = ctnEnumIdentifier then
-              RecordMatch(
-                GetIdentifier(@Tool.Src[MemberChild.StartPos]),
-                TypeName, 'enum-member', CurSection, MemberChild.StartPos
-              );
-            MemberChild := MemberChild.NextBrother;
-          end;
-        end;
-    else
-      RecordMatch(TypeName, ContainerName, 'type', CurSection, NamePos);
+    RecordMatch(TypeName, ContainerName, TypeShapeKindName(Shape), CurSection, NamePos);
+    if Truncated then
+      Exit;
+    if Shape in TypeShapesWithMembers then
+      WalkNodes(Body.FirstChild, CurSection, TypeName, True)
+    else if Shape = ptsEnum then
+    begin
+      MemberChild := Body.FirstChild;
+      while (MemberChild <> nil) and (not Truncated) do
+      begin
+        if MemberChild.Desc = ctnEnumIdentifier then
+          RecordMatch(
+            GetIdentifier(@Tool.Src[MemberChild.StartPos]),
+            TypeName, 'enum-member', CurSection, MemberChild.StartPos
+          );
+        MemberChild := MemberChild.NextBrother;
+      end;
     end;
   end;
 
