@@ -35,6 +35,10 @@ type
     procedure TestConsumerIncludePathsFromUnitPaths;
     procedure TestConsumerPatternsWithExcludePaths;
     procedure TestFetchedPackageStaysInsideItsTree;
+    procedure TestConflictingPinsNameEveryRequirement;
+    procedure TestAgreeingPins;
+    procedure TestUnresolvablePins;
+    procedure TestUncachedPackages;
   end;
 
 implementation
@@ -1125,6 +1129,241 @@ begin
       Msg := E.Message;
   end;
   AssertTrue('reports conflicting tags: ' + Msg, Pos('Conflicting tags', Msg) > 0);
+end;
+
+{ A repository of its own for the messages about pins: v1.0.0, then the tag plain, then v2.0.0 with the
+  branches main and other. }
+function PinRepo: string;
+begin
+  Result := JoinPath(JoinPath(GFixtureDir, 'repos'), 'pins');
+  if DirectoryExists(Result) then
+    Exit;
+  Result := NewRepo('pins');
+  WritePackage(Result, 'pins', '');
+  CommitAndTag(Result, 'v1.0.0');
+  RunGit(Result, ['commit', '-q', '--allow-empty', '-m', 'Plain']);
+  RunGit(Result, ['tag', 'plain']);
+  RunGit(Result, ['commit', '-q', '--allow-empty', '-m', 'Release v2.0.0']);
+  RunGit(Result, ['tag', 'v2.0.0']);
+  RunGit(Result, ['branch', 'other']);
+end;
+
+function CommitOf(const Repo, Ref: string): string;
+begin
+  Result := Trim(RunGit(Repo, ['rev-parse', Ref]));
+end;
+
+{ A manifest named pins with the dependencies a, b, ... on Url; a pin is 'key: value' of the mapping form or
+  '@ref' of the compact form. }
+function PinManifest(const Url: string; const Pins: array of string): string;
+var
+  I: Integer;
+begin
+  Result := 'package:' + LineEnding + '  name: pins' + LineEnding + '  dependencies:' + LineEnding;
+  for I := 0 to High(Pins) do
+  begin
+    Result := Result + '    ' + Chr(Ord('a') + I) + ':';
+    if Pins[I][1] = '@' then
+      Result := Result + ' ' + Url + Pins[I] + LineEnding
+    else
+      Result := Result + LineEnding + '      url: ' + Url + LineEnding + '      ' + Pins[I] + LineEnding;
+  end;
+end;
+
+{ Resolves the project for one target. Error is the message of a failed resolution. }
+function ResolveProject(const Dir: string; const Options: TPackageResolveOptions; out Error: string):
+  TPackageResolutionResult;
+var
+  Parsed: TParsedManifest;
+  Target: TPlatform;
+begin
+  Result := Default(TPackageResolutionResult);
+  Error := '';
+  Target := TPlatform.Create(caX86_64, ParseOs(HostOs));
+  Parsed := LoadManifestFile(JoinPath(Dir, 'nik.yaml'));
+  try
+    Result := ResolveProjectPackages(Parsed, ResolveManifestConfig(Parsed, 'debug', Target, False, False),
+      Target, Options);
+  except
+    on E: ENikError do
+      Error := E.Message;
+  end;
+end;
+
+procedure TPkgResolveTests.TestConflictingPinsNameEveryRequirement;
+var
+  Url, First, Second: string;
+
+  procedure Check(const What, PinA, PinB, ShownA, ShownB: string);
+  var
+    Error: string;
+  begin
+    ResolveProject(NewProjectDir('pins', PinManifest(Url, [PinA, PinB])), Default(TPackageResolveOptions), Error);
+    AssertEquals(Format('Conflicting %s for `%s`: %s (required by pins -> a); %s (required by pins -> b)',
+      [What, Url, ShownA, ShownB]), Error);
+  end;
+
+begin
+  Url := FileUrl(PinRepo);
+  First := CommitOf(PinRepo, 'v1.0.0');
+  Second := CommitOf(PinRepo, 'v2.0.0');
+  Check('commit pins', 'rev: ' + First, 'rev: ' + Second, '@' + First, '@' + Second);
+  Check('branches', 'branch: main', 'branch: other', '@main [branch]', '@other [branch]');
+  Check('tags', 'tag: plain', 'tag: v1.0.0', 'tag:plain', 'tag:v1.0.0');
+  Check('refs', '@main', '@other', '@main', '@other');
+  Check('branch and ref requirements', 'branch: main', '@other', '@main [branch]', '@other');
+  Check('tag and ref requirements', '@main', 'tag: plain', '@main', 'tag:plain');
+  Check('ref and commit/SemVer requirements', '@main', 'rev: ' + First, '@main', '@' + First);
+  Check('ref and commit/SemVer requirements', 'version: ^1.0.0', '@main', '^1.0.0', '@main');
+  Check('tag and branch/commit/SemVer requirements', 'tag: plain', 'branch: main', 'tag:plain', '@main [branch]');
+  Check('tag and branch/commit/SemVer requirements', 'tag: plain', 'rev: ' + First, 'tag:plain', '@' + First);
+  Check('tag and branch/commit/SemVer requirements', 'tag: v1.0.0', 'version: ^1.0.0', 'tag:v1.0.0', '^1.0.0');
+  Check('branch and commit/SemVer requirements', 'branch: main', 'rev: ' + First, '@main [branch]', '@' + First);
+  Check('branch and commit/SemVer requirements', 'branch: main', 'version: ^1.0.0', '@main [branch]', '^1.0.0');
+  Check('commit pin and SemVer version constraint', 'rev: ' + First, 'version: ^1.0.0', '@' + First, '^1.0.0');
+end;
+
+procedure TPkgResolveTests.TestAgreeingPins;
+var
+  Url: string;
+
+  function Resolved(const Pins: array of string): string;
+  var
+    Res: TPackageResolutionResult;
+    Error: string;
+    Options: TPackageResolveOptions;
+    Lock: TLockedPackage;
+    Dir: string;
+  begin
+    Dir := NewProjectDir('pins', PinManifest(Url, Pins));
+    Options := Default(TPackageResolveOptions);
+    Options.AllowLockWrite := True;
+    Res := ResolveProject(Dir, Options, Error);
+    AssertEquals('', Error);
+    AssertEquals('one package for every requirement', 1, Length(Res.Packages));
+    Lock := LoadLockFile(Dir).Packages[0];
+    AssertEquals(Res.Packages[0].Rev, Lock.Rev);
+    Result := Format('%s|%s|%s|', [Lock.Version, Lock.Branch, Lock.Tag]) + Lock.Rev;
+  end;
+
+var
+  First, Second, Plain: string;
+begin
+  Url := FileUrl(PinRepo);
+  First := CommitOf(PinRepo, 'v1.0.0');
+  Second := CommitOf(PinRepo, 'v2.0.0');
+  Plain := CommitOf(PinRepo, 'plain');
+  AssertEquals('|||' + First, Resolved(['rev: ' + Copy(First, 1, 8), 'rev: ' + UpperCase(Copy(First, 1, 12))]));
+  AssertEquals('|main||' + Second, Resolved(['branch: main', '@main']));
+  AssertEquals('||plain|' + Plain, Resolved(['@plain', 'tag: plain']));
+  AssertEquals('1.0.0|||' + First, Resolved(['version: ^1.0.0', 'version: ">=1.0.0"']));
+  AssertEquals('the higher minimum moves the package', '2.0.0|||' + Second,
+    Resolved(['version: ">=1.0.0"', 'version: ^2.0.0']));
+end;
+
+procedure TPkgResolveTests.TestUnresolvablePins;
+var
+  Url, BareUrl, Bare: string;
+
+  function ErrorOf(const RepoUrl, Pin: string): string;
+  begin
+    ResolveProject(NewProjectDir('pins', PinManifest(RepoUrl, [Pin])), Default(TPackageResolveOptions), Result);
+  end;
+
+  { Msg with Url for every %s. }
+  function WithUrl(const Msg: string): string;
+  begin
+    Result := StringReplace(Msg, '%s', Url, [rfReplaceAll]);
+  end;
+
+begin
+  Url := FileUrl(PinRepo);
+  AssertEquals(WithUrl('Repository `%s` has no branch `gone` (run `nik pkg info %s` to list branches).'),
+    ErrorOf(Url, 'branch: gone'));
+  AssertEquals(WithUrl('Repository `%s` has no branch `v3` (run `nik pkg info %s` to list branches). ' +
+    'For a version, write a SemVer constraint such as `@^3.0.0`.'), ErrorOf(Url, 'branch: v3'));
+  AssertEquals(WithUrl('Repository `%s` has no branch `plain` (run `nik pkg info %s` to list branches). ' +
+    '`plain` is a tag, not a branch. Use the mapping form with `tag: plain`.'), ErrorOf(Url, 'branch: plain'));
+  AssertEquals(WithUrl('Repository `%s` has no tag `gone` (run `nik pkg info %s` to list tags).'),
+    ErrorOf(Url, 'tag: gone'));
+  AssertEquals(WithUrl('Repository `%s` has no tag `main` (run `nik pkg info %s` to list tags). ' +
+    '`main` is a branch, not a tag.'), ErrorOf(Url, 'tag: main'));
+  AssertEquals(WithUrl('Repository `%s` has no branch or tag `gone` ' +
+    '(run `nik pkg info %s` to list tags and branches).'), ErrorOf(Url, '@gone'));
+  AssertEquals(WithUrl('No SemVer tag in `%s` satisfies constraints: ^9.0.0 (required by pins -> a)'),
+    ErrorOf(Url, 'version: ^9.0.0'));
+
+  Bare := NewRepo('untagged');
+  WritePackage(Bare, 'untagged', '');
+  RunGit(Bare, ['add', '.']);
+  RunGit(Bare, ['commit', '-q', '-m', 'First']);
+  BareUrl := FileUrl(Bare);
+  AssertEquals(Format('Repository `%s` has no SemVer tags. Pin a commit hash instead (e.g. `%s@%s`).',
+    [BareUrl, BareUrl, Copy(CommitOf(Bare, 'HEAD'), 1, 8)]), ErrorOf(BareUrl, 'version: ^1.0.0'));
+end;
+
+{ With an empty cache: --offline and --locked fail, the language server gets a missing package with what
+  nik.lock or the pin tell about it. }
+procedure TPkgResolveTests.TestUncachedPackages;
+var
+  Url, First, Dir, PinDir, Error: string;
+  Offline, Lsp, Locked, Write: TPackageResolveOptions;
+  Res: TPackageResolutionResult;
+  Entry: TLockedPackage;
+begin
+  Url := FileUrl(PinRepo);
+  First := CommitOf(PinRepo, 'v1.0.0');
+  Offline := Default(TPackageResolveOptions);
+  Offline.Offline := True;
+  Lsp := Offline;
+  Lsp.SoftMissingForLsp := True;
+  Locked := Default(TPackageResolveOptions);
+  Locked.Locked := True;
+  Write := Default(TPackageResolveOptions);
+  Write.AllowLockWrite := True;
+
+  Dir := NewProjectDir('pins', PinManifest(Url, ['version: ^1.0.0']));
+  ResolveProject(Dir, Locked, Error);
+  AssertEquals(Format('`nik.lock` is missing or out of sync for dependency `a` (`%s`). ' +
+    'Run `nik pkg fetch` or `nik build` without --locked to update nik.lock.', [Url]), Error);
+  ResolveProject(Dir, Write, Error);
+  AssertEquals('', Error);
+  Entry := LoadLockFile(Dir).Packages[0];
+  PinDir := NewProjectDir('pins', PinManifest(Url, ['rev: ' + Copy(First, 1, 10)]));
+
+  // A cached commit needs no network, with nik.lock or with a commit pin
+  Res := ResolveProject(Dir, Offline, Error);
+  AssertEquals('', Error);
+  AssertEquals(First, Res.Packages[0].Rev);
+  Res := ResolveProject(PinDir, Offline, Error);
+  AssertEquals('', Error);
+  AssertEquals(First, Res.Packages[0].Rev);
+  AssertFalse(Res.Packages[0].Uncached);
+
+  SetNikrunHomeOverride(JoinPath(GFixtureDir, 'empty-home'));
+  ResolveProject(Dir, Offline, Error);
+  AssertEquals(Format('Dependency `a` (`%s`) is not in local package cache (offline mode). ' +
+    'Run `nik pkg fetch` while online.', [Url]), Error);
+  ResolveProject(PinDir, Offline, Error);
+  AssertEquals(Format('Cannot resolve uncached remote dependency `a` (`%s`) in `--offline` mode. ' +
+    'Run `nik pkg fetch` first.', [Url]), Error);
+
+  Res := ResolveProject(Dir, Lsp, Error);
+  AssertEquals('', Error);
+  AssertEquals(1, Length(Res.MissingPackages));
+  AssertEquals(Url, Res.MissingPackages[0]);
+  AssertEquals(1, Length(Res.Packages));
+  AssertTrue(Res.Packages[0].Uncached);
+  AssertEquals(Url, Res.Packages[0].Url);
+  AssertEquals('1.0.0', Res.Packages[0].Version);
+  AssertEquals(First, Res.Packages[0].Rev);
+  AssertEquals(Entry.Integrity, Res.Packages[0].IntegrityOrSha256);
+
+  Res := ResolveProject(PinDir, Lsp, Error);
+  AssertEquals('', Error);
+  AssertEquals('', Res.Packages[0].Version);
+  AssertEquals(Copy(First, 1, 10), Res.Packages[0].Rev);
+  AssertEquals('', Res.Packages[0].IntegrityOrSha256);
 end;
 
 initialization
