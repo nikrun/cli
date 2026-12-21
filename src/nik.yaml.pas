@@ -3,7 +3,7 @@ unit nik.yaml;
 interface
 
 uses
-  SysUtils, Classes, nik.types;
+  SysUtils, Classes, nik.types, nik.yaml.lexer;
 
 type
   TYamlNodeKind = (ynkNull, ynkScalar, ynkSequence, ynkMapping);
@@ -57,27 +57,61 @@ type
 function ParseYamlText(const AText: string; const ASourceName: string = 'nik.yaml'): TYamlNode;
 function ParseYamlFile(const AFilePath: string): TYamlNode;
 
-{ True when AValue can be written as an unquoted (plain) value in block context (`key: value`)
-  and ParseYamlText reads exactly AValue back. }
-function YamlPlainScalarSafe(const AValue: string): Boolean;
+{ True when AValue can be written as an unquoted (plain) value (`key: value`), or with InFlow as an item of
+  a flow collection (`[value]`), and ParseYamlText reads exactly AValue back. }
+function YamlPlainScalarSafe(const AValue: string; InFlow: Boolean = False): Boolean;
+{ Value as it is written between the quotes of a scalar with Quoting; ParseYamlText reads exactly Value back. }
+function YamlEscape(const Value: string; Quoting: TYamlQuoting): string;
 { Writes AValue as a double-quoted scalar that ParseYamlText reads back unchanged. }
 function YamlQuoteDouble(const AValue: string): string;
 { Writes Value as a scalar that ParseYamlText reads back unchanged: plain when that is safe and ForceQuote is
-  not set, else double-quoted. }
-function YamlScalar(const Value: string; ForceQuote: Boolean = False): string;
+  not set, else double-quoted. InFlow: Value is an item of a flow collection. }
+function YamlScalar(const Value: string; ForceQuote: Boolean = False; InFlow: Boolean = False): string;
 
 implementation
 
 uses
   nik.fs;
 
+const
+  MAX_FLOW_DEPTH = 64;
+
 type
-  TYamlLine = record
+  TYamlSourceLine = record
     LineNo: Integer;
-    Indent: Integer;
-    Content: string; // Trimmed of leading spaces, trailing comments, and trailing whitespace
+    Text: string;
+    Tokens: TYamlLineTokens;
   end;
-  TYamlLineArray = array of TYamlLine;
+
+  { Reads a document line by line (nik.yaml.lexer) and builds its nodes; the first problem of a line is an
+    error at that line. }
+  TYamlParser = class
+  private
+    FSourceName: string;
+    FLines: array of TYamlSourceLine; // without blank lines
+    FCount: Integer;
+    FIndex: Integer;
+    procedure RaiseProblem(LineNo: Integer; const Problem: TYamlProblem);
+    { Adds a line; False at the end of the document ('...'). }
+    function AddLine(LineNo: Integer; const LineText: string): Boolean;
+    procedure ReadLines(const DocText: string);
+    { The current line exists and is indented by more than Indent. }
+    function NextIsDeeper(Indent: Integer): Boolean;
+    { The current line is a sequence item at Indent. }
+    function NextIsItemAt(Indent: Integer): Boolean;
+    function ParseScalar(const Line: TYamlSourceLine; const Raw: TYamlSpan): TYamlNode;
+    function ParseKey(const Line: TYamlSourceLine; const Raw: TYamlSpan): string;
+    function ParseFlowNode(const Line: TYamlSourceLine; const Raw: TYamlSpan; Depth: Integer = 0): TYamlNode;
+    procedure ParseFlowEntry(const Line: TYamlSourceLine; const Part: TYamlSpan; Depth: Integer; Map: TYamlNode);
+    procedure ParseMappingEntries(Map: TYamlNode; MapIndent: Integer);
+    { The mapping of an item '- key: value' and the entries below it. }
+    function ParseItemMapping(const Line: TYamlSourceLine): TYamlNode;
+    function ParseSequence: TYamlNode;
+    function ParseBlock: TYamlNode;
+  public
+    constructor Create(const DocText, SourceName: string);
+    function Parse: TYamlNode;
+  end;
 
 { TYamlNode }
 
@@ -240,697 +274,166 @@ begin
   Result := (Code = 0);
 end;
 
-{ Lexing & Scalar Helpers }
+{ TYamlParser }
 
-// A quote character or a flow collection opens a node only where a node can start: at the
-// beginning of the text or after a structural indicator ('- ', ': ', and inside a flow
-// collection also ',', '[', '{'). Inside a plain scalar such as "Don't panic" or
-// "a, 'b" (block context) it is an ordinary character.
-function NodeStartsAt(const S: string; Position: Integer; InFlow: Boolean): Boolean;
-var
-  J: Integer;
-  SawBlank: Boolean;
+constructor TYamlParser.Create(const DocText, SourceName: string);
 begin
-  J := Position - 1;
-  SawBlank := False;
-  while (J >= 1) and ((S[J] = ' ') or (S[J] = #9)) do
-  begin
-    Dec(J);
-    SawBlank := True;
-  end;
-  if J < 1 then
-    Exit(True);
-  case S[J] of
-    ',', '[', '{': Result := InFlow;
-    ':': Result := SawBlank;
-    '-': Result := (J = 1) and SawBlank;
-  else
-    Result := False;
-  end;
+  inherited Create;
+  FSourceName := SourceName;
+  ReadLines(DocText);
 end;
 
-// Tracks the flow nesting while a line is scanned: in block context '[' and '{' open a flow
-// collection only at the start of a node, inside one every bracket counts.
-procedure TrackFlowBracket(const S: string; Position: Integer; StartsInFlow: Boolean;
-  var DepthBracket, DepthBrace: Integer);
-var
-  InFlow: Boolean;
+procedure TYamlParser.RaiseProblem(LineNo: Integer; const Problem: TYamlProblem);
 begin
-  InFlow := StartsInFlow or (DepthBracket > 0) or (DepthBrace > 0);
-  case S[Position] of
-    '[': if InFlow or NodeStartsAt(S, Position, False) then Inc(DepthBracket);
-    '{': if InFlow or NodeStartsAt(S, Position, False) then Inc(DepthBrace);
-    ']': if DepthBracket > 0 then Dec(DepthBracket);
-    '}': if DepthBrace > 0 then Dec(DepthBrace);
-  else
-    raise ENikError.Create('Internal error: unexpected flow bracket.');
-  end;
+  if Problem.Found then
+    RaiseSourceError(FSourceName, LineNo, Problem.Message);
 end;
 
-function StripInlineComment(const S: string; ALineNo: Integer; const ASourceName: string): string;
+function TYamlParser.AddLine(LineNo: Integer; const LineText: string): Boolean;
 var
-  I, Len, DepthBracket, DepthBrace: Integer;
-  InSingle, InDouble, InFlow: Boolean;
-  Ch: Char;
+  Tokens: TYamlLineTokens;
+  Content: string;
 begin
-  InSingle := False;
-  InDouble := False;
-  DepthBracket := 0;
-  DepthBrace := 0;
-  Len := Length(S);
-  I := 1;
-  while I <= Len do
+  Result := True;
+  Tokens := TokenizeYamlLine(LineText);
+  RaiseProblem(LineNo, Tokens.Problem);
+  if Tokens.IsBlank then
+    Exit;
+  if Tokens.Indent = 0 then
   begin
-    Ch := S[I];
-    if InSingle then
+    Content := Tokens.Content.TextIn(LineText);
+    if (Content = '---') and (FCount = 0) then
+      Exit;
+    if Content = '...' then
+      Exit(False);
+  end;
+
+  if FCount >= Length(FLines) then
+    SetLength(FLines, FCount * 2 + 32);
+  FLines[FCount].LineNo := LineNo;
+  FLines[FCount].Text := LineText;
+  FLines[FCount].Tokens := Tokens;
+  Inc(FCount);
+end;
+
+procedure TYamlParser.ReadLines(const DocText: string);
+var
+  Normalized: string;
+  StartPos, I, LineNo: Integer;
+begin
+  Normalized := StripUtf8Bom(DocText);
+  Normalized := StringReplace(Normalized, #13#10, #10, [rfReplaceAll]);
+  Normalized := StringReplace(Normalized, #13, #10, [rfReplaceAll]);
+
+  StartPos := 1;
+  LineNo := 0;
+  for I := 1 to Length(Normalized) + 1 do
+    if (I > Length(Normalized)) or (Normalized[I] = #10) then
     begin
-      if Ch = '''' then
-      begin
-        if (I < Len) and (S[I + 1] = '''') then
-          Inc(I)
-        else
-          InSingle := False;
-      end;
-    end
-    else if InDouble then
-    begin
-      if (Ch = '\') and (I < Len) then
-        Inc(I)
-      else if Ch = '"' then
-        InDouble := False;
-    end
-    else
-    begin
-      InFlow := (DepthBracket > 0) or (DepthBrace > 0);
-      if (Ch = '''') and NodeStartsAt(S, I, InFlow) then
-        InSingle := True
-      else if (Ch = '"') and NodeStartsAt(S, I, InFlow) then
-        InDouble := True
-      else if Ch in ['[', ']', '{', '}'] then
-        TrackFlowBracket(S, I, False, DepthBracket, DepthBrace)
-      else if (Ch = '#') and ((I = 1) or (S[I - 1] = ' ') or (S[I - 1] = #9)) then
-        Exit(TrimRight(Copy(S, 1, I - 1)));
+      Inc(LineNo);
+      if not AddLine(LineNo, Copy(Normalized, StartPos, I - StartPos)) then
+        Exit;
+      StartPos := I + 1;
     end;
-    Inc(I);
-  end;
-
-  if InSingle or InDouble then
-    RaiseSourceError(ASourceName, ALineNo, 'Unterminated quoted string.');
-
-  Result := TrimRight(S);
 end;
 
-function CodePointToUtf8(CodePoint: Cardinal): string;
+function TYamlParser.NextIsDeeper(Indent: Integer): Boolean;
 begin
-  if CodePoint < $80 then
-    Result := Chr(CodePoint)
-  else if CodePoint < $800 then
-    Result := Chr($C0 or (CodePoint shr 6)) + Chr($80 or (CodePoint and $3F))
-  else if CodePoint < $10000 then
-    Result := Chr($E0 or (CodePoint shr 12)) + Chr($80 or ((CodePoint shr 6) and $3F)) +
-      Chr($80 or (CodePoint and $3F))
-  else
-    Result := Chr($F0 or (CodePoint shr 18)) + Chr($80 or ((CodePoint shr 12) and $3F)) +
-      Chr($80 or ((CodePoint shr 6) and $3F)) + Chr($80 or (CodePoint and $3F));
+  Result := (FIndex < FCount) and (FLines[FIndex].Tokens.Indent > Indent);
 end;
 
-// Escape sequences of YAML 1.2 double-quoted scalars; anything else is an error, as in YAML.
-function UnescapeDoubleQuoted(const AInner: string; ALineNo: Integer; const ASourceName: string): string;
+function TYamlParser.NextIsItemAt(Indent: Integer): Boolean;
+begin
+  Result := (FIndex < FCount) and (FLines[FIndex].Tokens.Indent = Indent) and
+    FLines[FIndex].Tokens.IsSequenceItem;
+end;
+
+function TYamlParser.ParseScalar(const Line: TYamlSourceLine; const Raw: TYamlSpan): TYamlNode;
 var
-  I, J, Len, Digits: Integer;
-  Ch, Esc: Char;
-  CodePoint: Cardinal;
+  Scalar: TYamlScalar;
+  S: string;
 begin
-  Result := '';
-  Len := Length(AInner);
-  I := 1;
-  while I <= Len do
-  begin
-    Ch := AInner[I];
-    if Ch = '\' then
-    begin
-      if I = Len then
-        RaiseSourceError(ASourceName, ALineNo, 'Trailing backslash in double-quoted string.');
-      Inc(I);
-      Esc := AInner[I];
-      case Esc of
-        '"':  Result := Result + '"';
-        '\':  Result := Result + '\';
-        '/':  Result := Result + '/';
-        ' ':  Result := Result + ' ';
-        #9, 't': Result := Result + #9;
-        '0':  Result := Result + #0;
-        'a':  Result := Result + #7;
-        'b':  Result := Result + #8;
-        'n':  Result := Result + #10;
-        'v':  Result := Result + #11;
-        'f':  Result := Result + #12;
-        'r':  Result := Result + #13;
-        'e':  Result := Result + #27;
-        'N':  Result := Result + CodePointToUtf8($85);
-        '_':  Result := Result + CodePointToUtf8($A0);
-        'L':  Result := Result + CodePointToUtf8($2028);
-        'P':  Result := Result + CodePointToUtf8($2029);
-        'x', 'u', 'U':
-          begin
-            case Esc of
-              'x': Digits := 2;
-              'u': Digits := 4;
-              'U': Digits := 8;
-            else
-              raise ENikError.Create('Internal error: unexpected escape.');
-            end;
-            if I + Digits > Len then
-              RaiseSourceError(ASourceName, ALineNo,
-                'Escape `\%s` needs %d hexadecimal digits in double-quoted string.', [Esc, Digits]);
-            CodePoint := 0;
-            for J := I + 1 to I + Digits do
-            begin
-              case AInner[J] of
-                '0'..'9': CodePoint := CodePoint * 16 + Cardinal(Ord(AInner[J]) - Ord('0'));
-                'a'..'f': CodePoint := CodePoint * 16 + Cardinal(Ord(AInner[J]) - Ord('a') + 10);
-                'A'..'F': CodePoint := CodePoint * 16 + Cardinal(Ord(AInner[J]) - Ord('A') + 10);
-              else
-                RaiseSourceError(ASourceName, ALineNo,
-                  'Escape `\%s` needs %d hexadecimal digits in double-quoted string.', [Esc, Digits]);
-              end;
-            end;
-            if (CodePoint >= $D800) and (CodePoint <= $DFFF) then
-              RaiseSourceError(ASourceName, ALineNo,
-                'Escape `%s` is a UTF-16 surrogate, not a character; write the character itself.',
-                [Copy(AInner, I - 1, Digits + 2)]);
-            if CodePoint > $10FFFF then
-              RaiseSourceError(ASourceName, ALineNo,
-                'Escape `%s` is beyond the last Unicode character.', [Copy(AInner, I - 1, Digits + 2)]);
-            Result := Result + CodePointToUtf8(CodePoint);
-            Inc(I, Digits);
-          end;
-      else
-        RaiseSourceError(ASourceName, ALineNo,
-          'Unknown escape sequence `\%s` in double-quoted string; use single quotes for text with ' +
-          'backslashes (`C:\dir`) or write paths with `/`.', [Esc]);
-      end;
-    end
-    else
-      Result := Result + Ch;
-    Inc(I);
-  end;
-end;
+  Scalar := DecodeYamlScalar(Line.Text, Raw);
+  RaiseProblem(Line.LineNo, Scalar.Problem);
+  S := Scalar.Text;
+  if Scalar.Quoting <> yqNone then
+    Exit(TYamlNode.CreateScalar(S, True, Line.LineNo));
+  if (S = '') or SameText(S, 'null') or (S = '~') then
+    Exit(TYamlNode.CreateNull(Line.LineNo));
 
-{ The index of the quote that closes the quoted value S (S[1] is the opening quote): in double quotes the
-  first quote not escaped with a backslash, in single quotes the first apostrophe not doubled. 0 if none. }
-function ClosingQuoteIndex(const S: string): Integer;
-var
-  I: Integer;
-begin
-  I := 2;
-  while I <= Length(S) do
-  begin
-    if (S[1] = '"') and (S[I] = '\') then
-      Inc(I)
-    else if S[I] = S[1] then
-    begin
-      if (S[1] = '''') and (I < Length(S)) and (S[I + 1] = '''') then
-        Inc(I)
-      else
-        Exit(I);
-    end;
-    Inc(I);
-  end;
-  Result := 0;
-end;
-
-function ParseScalarNode(const ARaw: string; ALineNo: Integer; const ASourceName: string): TYamlNode;
-var
-  S, Lower: string;
-  Len: Integer;
-begin
-  S := Trim(ARaw);
-  Len := Length(S);
-  if Len = 0 then
-    Exit(TYamlNode.CreateNull(ALineNo));
-
-  if (S[1] = '"') then
-  begin
-    // The value ends at its closing quote: a quote inside must be escaped, nothing may follow
-    if (Len < 2) or (ClosingQuoteIndex(S) <> Len) then
-      RaiseSourceError(ASourceName, ALineNo,
-        'Malformed double-quoted value: escape a quote inside it as \" and put nothing after the closing quote.');
-    Exit(TYamlNode.CreateScalar(UnescapeDoubleQuoted(Copy(S, 2, Len - 2), ALineNo, ASourceName), True, ALineNo));
-  end;
-
-  if (S[1] = '''') then
-  begin
-    if (Len < 2) or (ClosingQuoteIndex(S) <> Len) then
-      RaiseSourceError(ASourceName, ALineNo,
-        'Malformed single-quoted value: write an apostrophe inside it twice ('''') and put nothing after the ' +
-        'closing quote.');
-    Exit(TYamlNode.CreateScalar(StringReplace(Copy(S, 2, Len - 2), '''''', '''', [rfReplaceAll]), True, ALineNo));
-  end;
-
-  if (S[1] = '&') or (S[1] = '*') or (S[1] = '!') then
-    RaiseSourceError(ASourceName, ALineNo,
+  if S[1] in ['&', '*', '!'] then
+    RaiseSourceError(FSourceName, Line.LineNo,
       'YAML anchors, aliases and tags are not supported (`%s`); quote the value to use it literally.', [S]);
 
-  if (S[1] = '|') or (S[1] = '>') then
-    RaiseSourceError(ASourceName, ALineNo,
+  if S[1] in ['|', '>'] then
+    RaiseSourceError(FSourceName, Line.LineNo,
       'Block scalars (`%s`) are not supported; write the value on one line and quote the value ' +
       'if it contains special characters (use \n in double quotes for line breaks).', [S]);
 
-  if (S[1] = '@') or (S[1] = '`') then
-    RaiseSourceError(ASourceName, ALineNo,
+  if S[1] in ['@', '`'] then
+    RaiseSourceError(FSourceName, Line.LineNo,
       '`%s` is a reserved YAML indicator and cannot start a plain value (`%s`); quote the value.', [S[1], S]);
 
-  Lower := LowerCase(S);
-  if (Lower = 'null') or (Lower = '~') then
-    Exit(TYamlNode.CreateNull(ALineNo));
-
-  Result := TYamlNode.CreateScalar(S, False, ALineNo);
+  Result := TYamlNode.CreateScalar(S, False, Line.LineNo);
 end;
 
-function UnquoteKey(const ARawKey: string; ALineNo: Integer; const ASourceName: string): string;
+function TYamlParser.ParseKey(const Line: TYamlSourceLine; const Raw: TYamlSpan): string;
 var
   Node: TYamlNode;
 begin
-  Node := ParseScalarNode(ARawKey, ALineNo, ASourceName);
+  Node := ParseScalar(Line, Raw);
   try
     if (Node.Kind <> ynkScalar) or (Node.ScalarValue = '') then
-      RaiseSourceError(ASourceName, ALineNo, 'Mapping key cannot be empty.');
+      RaiseSourceError(FSourceName, Line.LineNo, 'Mapping key cannot be empty.');
     Result := Node.ScalarValue;
   finally
     Node.Free;
   end;
 end;
 
-function SplitKeyValue(const AText: string; InFlow: Boolean; out ARawKey, ARawVal: string): Boolean;
+procedure TYamlParser.ParseFlowEntry(const Line: TYamlSourceLine; const Part: TYamlSpan; Depth: Integer;
+  Map: TYamlNode);
 var
-  I, Len, DepthBracket, DepthBrace: Integer;
-  InSingle, InDouble, Nested: Boolean;
-  Ch: Char;
+  KeySpan, ValueSpan: TYamlSpan;
+  ColonByte: Integer;
+  Key: string;
 begin
-  Result := False;
-  ARawKey := '';
-  ARawVal := '';
-  InSingle := False;
-  InDouble := False;
-  DepthBracket := 0;
-  DepthBrace := 0;
-  Len := Length(AText);
-  I := 1;
-  while I <= Len do
-  begin
-    Ch := AText[I];
-    if InSingle then
-    begin
-      if Ch = '''' then
-      begin
-        if (I < Len) and (AText[I + 1] = '''') then
-          Inc(I)
-        else
-          InSingle := False;
-      end;
-    end
-    else if InDouble then
-    begin
-      if (Ch = '\') and (I < Len) then
-        Inc(I)
-      else if Ch = '"' then
-        InDouble := False;
-    end
-    else
-    begin
-      Nested := InFlow or (DepthBracket > 0) or (DepthBrace > 0);
-      if (Ch = '''') and NodeStartsAt(AText, I, Nested) then
-        InSingle := True
-      else if (Ch = '"') and NodeStartsAt(AText, I, Nested) then
-        InDouble := True
-      else if Ch in ['[', ']', '{', '}'] then
-        TrackFlowBracket(AText, I, InFlow, DepthBracket, DepthBrace)
-      else if (Ch = ':') and (DepthBracket = 0) and (DepthBrace = 0) and
-              ((I = Len) or (AText[I + 1] = ' ') or (AText[I + 1] = #9)) then
-      begin
-        ARawKey := Trim(Copy(AText, 1, I - 1));
-        ARawVal := Trim(Copy(AText, I + 1, MaxInt));
-        Exit(ARawKey <> '');
-      end;
-    end;
-    Inc(I);
-  end;
+  if not SplitYamlKeyValue(Line.Text, Part, True, ColonByte, KeySpan, ValueSpan) then
+    RaiseSourceError(FSourceName, Line.LineNo,
+      'Invalid entry `%s` in flow mapping (expected key: value).', [Part.TextIn(Line.Text)]);
+  // Key first: the value node is owned by nobody until AddEntry takes it.
+  Key := ParseKey(Line, KeySpan);
+  Map.AddEntry(Key, Line.LineNo, ParseFlowNode(Line, ValueSpan, Depth), FSourceName);
 end;
 
-const
-  MAX_FLOW_DEPTH = 64;
-
-function ParseFlowNodeAt(const AText: string; ALineNo: Integer; const ASourceName: string;
-  ADepth: Integer): TYamlNode; forward;
-
-function SplitFlowItems(const AInner: string; ALineNo: Integer; const ASourceName: string): TStringArray;
+function TYamlParser.ParseFlowNode(const Line: TYamlSourceLine; const Raw: TYamlSpan;
+  Depth: Integer): TYamlNode;
 var
-  I, StartPos, Len, DepthBracket, DepthBrace, Count: Integer;
-  InSingle, InDouble: Boolean;
-  Ch: Char;
-  Part: string;
+  Flow: TYamlFlowTokens;
+  Part: TYamlSpan;
+  I: Integer;
 begin
-  Result := nil;
-  if Trim(AInner) = '' then
-    Exit;
+  if Depth > MAX_FLOW_DEPTH then
+    RaiseSourceError(FSourceName, Line.LineNo, 'Flow collection is nested too deeply.');
+  if not IsYamlFlowCollection(Line.Text, Raw) then
+    Exit(ParseScalar(Line, Raw));
 
-  InSingle := False;
-  InDouble := False;
-  DepthBracket := 0;
-  DepthBrace := 0;
-  StartPos := 1;
-  Count := 0;
-  Len := Length(AInner);
-  I := 1;
-
-  while I <= Len do
-  begin
-    Ch := AInner[I];
-    if InSingle then
-    begin
-      if Ch = '''' then
-      begin
-        if (I < Len) and (AInner[I + 1] = '''') then
-          Inc(I)
-        else
-          InSingle := False;
-      end;
-    end
-    else if InDouble then
-    begin
-      if (Ch = '\') and (I < Len) then
-        Inc(I)
-      else if Ch = '"' then
-        InDouble := False;
-    end
-    else
-    begin
-      if (Ch = '''') and NodeStartsAt(AInner, I, True) then
-        InSingle := True
-      else if (Ch = '"') and NodeStartsAt(AInner, I, True) then
-        InDouble := True
-      else if Ch = '[' then
-        Inc(DepthBracket)
-      else if Ch = ']' then
-      begin
-        Dec(DepthBracket);
-        if DepthBracket < 0 then
-          RaiseSourceError(ASourceName, ALineNo, 'Unexpected closing `]` in flow collection.');
-      end
-      else if Ch = '{' then
-        Inc(DepthBrace)
-      else if Ch = '}' then
-      begin
-        Dec(DepthBrace);
-        if DepthBrace < 0 then
-          RaiseSourceError(ASourceName, ALineNo, 'Unexpected closing `}` in flow collection.');
-      end
-      else if (Ch = ',') and (DepthBracket = 0) and (DepthBrace = 0) then
-      begin
-        Part := Trim(Copy(AInner, StartPos, I - StartPos));
-        if Part <> '' then
-        begin
-          SetLength(Result, Count + 1);
-          Result[Count] := Part;
-          Inc(Count);
-        end;
-        StartPos := I + 1;
-      end;
-    end;
-    Inc(I);
-  end;
-
-  if (DepthBracket <> 0) or (DepthBrace <> 0) or InSingle or InDouble then
-    RaiseSourceError(ASourceName, ALineNo, 'Unclosed flow collection or quoted string.');
-
-  Part := Trim(Copy(AInner, StartPos, MaxInt));
-  if Part <> '' then
-  begin
-    SetLength(Result, Count + 1);
-    Result[Count] := Part;
-  end;
-end;
-
-function ParseFlowNodeAt(const AText: string; ALineNo: Integer; const ASourceName: string;
-  ADepth: Integer): TYamlNode;
-var
-  S, RawKey, RawVal, Key: string;
-  Len, I: Integer;
-  Parts: TStringArray;
-  Child: TYamlNode;
-begin
-  if ADepth > MAX_FLOW_DEPTH then
-    RaiseSourceError(ASourceName, ALineNo, 'Flow collection is nested too deeply.');
-
-  S := Trim(AText);
-  Len := Length(S);
-
-  if (Len >= 2) and (S[1] = '[') and (S[Len] = ']') then
-  begin
-    Result := TYamlNode.CreateSequence(ALineNo);
-    try
-      Parts := SplitFlowItems(Copy(S, 2, Len - 2), ALineNo, ASourceName);
-      for I := 0 to High(Parts) do
-        Result.AddItem(ParseFlowNodeAt(Parts[I], ALineNo, ASourceName, ADepth + 1));
-    except
-      Result.Free;
-      raise;
-    end;
-    Exit;
-  end;
-
-  if (Len >= 2) and (S[1] = '{') and (S[Len] = '}') then
-  begin
-    Result := TYamlNode.CreateMapping(ALineNo);
-    try
-      Parts := SplitFlowItems(Copy(S, 2, Len - 2), ALineNo, ASourceName);
-      for I := 0 to High(Parts) do
-      begin
-        if not SplitKeyValue(Parts[I], True, RawKey, RawVal) then
-          RaiseSourceError(ASourceName, ALineNo,
-            'Invalid entry `%s` in flow mapping (expected key: value).', [Parts[I]]);
-        // Key first: the value node is owned by nobody until AddEntry takes it.
-        Key := UnquoteKey(RawKey, ALineNo, ASourceName);
-        Child := ParseFlowNodeAt(RawVal, ALineNo, ASourceName, ADepth + 1);
-        Result.AddEntry(Key, ALineNo, Child, ASourceName);
-      end;
-    except
-      Result.Free;
-      raise;
-    end;
-    Exit;
-  end;
-
-  if (Len >= 1) and ((S[1] = '[') or (S[1] = '{')) then
-    RaiseSourceError(ASourceName, ALineNo,
-      'Unclosed inline collection (keep [..] or {..} on a single line or use block indentation).');
-
-  Result := ParseScalarNode(S, ALineNo, ASourceName);
-end;
-
-function ParseFlowNode(const AText: string; ALineNo: Integer; const ASourceName: string): TYamlNode;
-begin
-  Result := ParseFlowNodeAt(AText, ALineNo, ASourceName, 0);
-end;
-
-function IsSequenceLine(const AContent: string; out ARest: string): Boolean;
-begin
-  Result := False;
-  ARest := '';
-  if AContent = '-' then
-    Exit(True);
-  if (Length(AContent) >= 2) and (AContent[1] = '-') and ((AContent[2] = ' ') or (AContent[2] = #9)) then
-  begin
-    ARest := Trim(Copy(AContent, 3, MaxInt));
-    Exit(True);
-  end;
-end;
-
-function TokenizeYamlLines(const AText, ASourceName: string): TYamlLineArray;
-var
-  Normalized, RawLine, Stripped: string;
-  StartPos, I, Len, LineNo, Indent, Count: Integer;
-begin
-  Result := nil;
-  Normalized := StripUtf8Bom(AText);
-  Normalized := StringReplace(Normalized, #13#10, #10, [rfReplaceAll]);
-  Normalized := StringReplace(Normalized, #13, #10, [rfReplaceAll]);
-
-  Len := Length(Normalized);
-  StartPos := 1;
-  LineNo := 0;
-  Count := 0;
-  I := 1;
-
-  while I <= Len + 1 do
-  begin
-    if (I > Len) or (Normalized[I] = #10) then
-    begin
-      Inc(LineNo);
-      RawLine := Copy(Normalized, StartPos, I - StartPos);
-      StartPos := I + 1;
-
-      Indent := 0;
-      while (Indent < Length(RawLine)) and (RawLine[Indent + 1] = ' ') do
-        Inc(Indent);
-
-      if (Indent < Length(RawLine)) and (RawLine[Indent + 1] = #9) then
-      begin
-        // Blank lines and comment-only lines may carry tabs; only real content may not be tab-indented.
-        Stripped := Trim(RawLine);
-        if (Stripped = '') or (Stripped[1] = '#') then
-        begin
-          Inc(I);
-          Continue;
-        end;
-        RaiseSourceError(ASourceName, LineNo,
-          'Tab characters are not allowed for YAML indentation; use spaces.');
-      end;
-
-      Stripped := StripInlineComment(Copy(RawLine, Indent + 1, MaxInt), LineNo, ASourceName);
-      if Stripped = '' then
-      begin
-        Inc(I);
-        Continue;
-      end;
-
-      if (Indent = 0) and (Stripped = '---') and (Count = 0) then
-      begin
-        Inc(I);
-        Continue;
-      end;
-
-      if (Indent = 0) and (Stripped = '...') then
-        Break;
-
-      SetLength(Result, Count + 1);
-      Result[Count].LineNo := LineNo;
-      Result[Count].Indent := Indent;
-      Result[Count].Content := Stripped;
-      Inc(Count);
-    end;
-    Inc(I);
-  end;
-end;
-
-function ParseBlockNode(const ALines: TYamlLineArray; var AIdx: Integer;
-  AExpectedIndent: Integer; const ASourceName: string): TYamlNode; forward;
-
-procedure ParseMappingEntriesInto(AMap: TYamlNode; const ALines: TYamlLineArray;
-  var AIdx: Integer; AMapIndent: Integer; const ASourceName: string);
-var
-  CurLine: TYamlLine;
-  RawKey, RawVal, DummyRest, CleanKey: string;
-  ChildNode: TYamlNode;
-  NextIndent: Integer;
-begin
-  while AIdx <= High(ALines) do
-  begin
-    CurLine := ALines[AIdx];
-    if CurLine.Indent < AMapIndent then
-      Break;
-    if CurLine.Indent > AMapIndent then
-      RaiseSourceError(ASourceName, CurLine.LineNo,
-        'Unexpected indentation (%d spaces, expected %d).', [CurLine.Indent, AMapIndent]);
-
-    if IsSequenceLine(CurLine.Content, DummyRest) then
-      Break;
-
-    if not SplitKeyValue(CurLine.Content, False, RawKey, RawVal) then
-      RaiseSourceError(ASourceName, CurLine.LineNo,
-        'Expected `key: value` mapping entry, got `%s`.', [CurLine.Content]);
-
-    CleanKey := UnquoteKey(RawKey, CurLine.LineNo, ASourceName);
-    Inc(AIdx);
-
-    if RawVal <> '' then
-      ChildNode := ParseFlowNode(RawVal, CurLine.LineNo, ASourceName)
-    else
-    begin
-      if AIdx <= High(ALines) then
-      begin
-        NextIndent := ALines[AIdx].Indent;
-        if NextIndent > AMapIndent then
-          ChildNode := ParseBlockNode(ALines, AIdx, NextIndent, ASourceName)
-        else if (NextIndent = AMapIndent) and IsSequenceLine(ALines[AIdx].Content, DummyRest) then
-          ChildNode := ParseBlockNode(ALines, AIdx, NextIndent, ASourceName)
-        else
-          ChildNode := TYamlNode.CreateNull(CurLine.LineNo);
-      end
-      else
-        ChildNode := TYamlNode.CreateNull(CurLine.LineNo);
-    end;
-
-    AMap.AddEntry(CleanKey, CurLine.LineNo, ChildNode, ASourceName);
-  end;
-end;
-
-function ParseSequenceBlock(const ALines: TYamlLineArray; var AIdx: Integer;
-  ASeqIndent: Integer; const ASourceName: string): TYamlNode;
-var
-  CurLine: TYamlLine;
-  Rest, RawKey, RawVal, CleanKey, ItemRest: string;
-  ItemMap, FirstVal, ItemNode: TYamlNode;
-  EntryIndent, NextIndent: Integer;
-begin
-  Result := TYamlNode.CreateSequence(ALines[AIdx].LineNo);
+  Flow := TokenizeYamlFlow(Line.Text, Raw);
+  RaiseProblem(Line.LineNo, Flow.Problem);
+  if Line.Text[Raw.First] = '[' then
+    Result := TYamlNode.CreateSequence(Line.LineNo)
+  else
+    Result := TYamlNode.CreateMapping(Line.LineNo);
   try
-    while AIdx <= High(ALines) do
+    for I := 0 to High(Flow.Parts) do
     begin
-      CurLine := ALines[AIdx];
-      if CurLine.Indent < ASeqIndent then
-        Break;
-      if CurLine.Indent > ASeqIndent then
-        RaiseSourceError(ASourceName, CurLine.LineNo,
-          'Unexpected indentation in sequence (%d spaces, expected %d).', [CurLine.Indent, ASeqIndent]);
-
-      if not IsSequenceLine(CurLine.Content, Rest) then
-        Break;
-
-      Inc(AIdx);
-      if Rest = '' then
-      begin
-        if (AIdx <= High(ALines)) and (ALines[AIdx].Indent > ASeqIndent) then
-          ItemNode := ParseBlockNode(ALines, AIdx, ALines[AIdx].Indent, ASourceName)
-        else
-          ItemNode := TYamlNode.CreateNull(CurLine.LineNo);
-        Result.AddItem(ItemNode);
-      end
-      else if (Rest[1] <> '[') and (Rest[1] <> '{') and SplitKeyValue(Rest, False, RawKey, RawVal) then
-      begin
-        // Inline mapping item starting on '- key: val'
-        ItemMap := TYamlNode.CreateMapping(CurLine.LineNo);
-        try
-          CleanKey := UnquoteKey(RawKey, CurLine.LineNo, ASourceName);
-          // Column of the key after '- ' (Rest starts at its first non-blank character).
-          EntryIndent := ASeqIndent + Pos(Rest, CurLine.Content) - 1;
-          if RawVal <> '' then
-            FirstVal := ParseFlowNode(RawVal, CurLine.LineNo, ASourceName)
-          else if (AIdx <= High(ALines)) and (ALines[AIdx].Indent > EntryIndent) then
-            FirstVal := ParseBlockNode(ALines, AIdx, ALines[AIdx].Indent, ASourceName)
-          else if (AIdx <= High(ALines)) and (ALines[AIdx].Indent = EntryIndent) and
-                  IsSequenceLine(ALines[AIdx].Content, ItemRest) then
-            // '- key:' followed by '- item' at the key's column, as allowed in a mapping.
-            FirstVal := ParseBlockNode(ALines, AIdx, EntryIndent, ASourceName)
-          else
-            FirstVal := TYamlNode.CreateNull(CurLine.LineNo);
-
-          ItemMap.AddEntry(CleanKey, CurLine.LineNo, FirstVal, ASourceName);
-
-          if (AIdx <= High(ALines)) and (ALines[AIdx].Indent > ASeqIndent) then
-          begin
-            NextIndent := ALines[AIdx].Indent;
-            ParseMappingEntriesInto(ItemMap, ALines, AIdx, NextIndent, ASourceName);
-          end;
-        except
-          ItemMap.Free;
-          raise;
-        end;
-        Result.AddItem(ItemMap);
-      end
+      Part := Flow.Parts[I].Trimmed(Line.Text);
+      if Part.IsEmpty then
+        Continue;
+      if Result.Kind = ynkSequence then
+        Result.AddItem(ParseFlowNode(Line, Part, Depth + 1))
       else
-        Result.AddItem(ParseFlowNode(Rest, CurLine.LineNo, ASourceName));
+        ParseFlowEntry(Line, Part, Depth + 1, Result);
     end;
   except
     Result.Free;
@@ -938,51 +441,146 @@ begin
   end;
 end;
 
-function ParseBlockNode(const ALines: TYamlLineArray; var AIdx: Integer;
-  AExpectedIndent: Integer; const ASourceName: string): TYamlNode;
+procedure TYamlParser.ParseMappingEntries(Map: TYamlNode; MapIndent: Integer);
 var
-  DummyRest, RawKey, RawVal: string;
+  Line: TYamlSourceLine;
+  Key: string;
+  Child: TYamlNode;
 begin
-  if AIdx > High(ALines) then
-    Exit(TYamlNode.CreateNull(0));
-
-  if IsSequenceLine(ALines[AIdx].Content, DummyRest) then
-    Exit(ParseSequenceBlock(ALines, AIdx, AExpectedIndent, ASourceName));
-
-  if SplitKeyValue(ALines[AIdx].Content, False, RawKey, RawVal) then
+  while FIndex < FCount do
   begin
-    Result := TYamlNode.CreateMapping(ALines[AIdx].LineNo);
-    try
-      ParseMappingEntriesInto(Result, ALines, AIdx, AExpectedIndent, ASourceName);
-    except
-      Result.Free;
-      raise;
+    Line := FLines[FIndex];
+    if Line.Tokens.Indent < MapIndent then
+      Break;
+    if Line.Tokens.Indent > MapIndent then
+      RaiseSourceError(FSourceName, Line.LineNo,
+        'Unexpected indentation (%d spaces, expected %d).', [Line.Tokens.Indent, MapIndent]);
+    if Line.Tokens.IsSequenceItem then
+      Break;
+    if not Line.Tokens.HasKey then
+      RaiseSourceError(FSourceName, Line.LineNo,
+        'Expected `key: value` mapping entry, got `%s`.', [Line.Tokens.Content.TextIn(Line.Text)]);
+
+    Key := ParseKey(Line, Line.Tokens.Key);
+    Inc(FIndex);
+    if not Line.Tokens.Value.IsEmpty then
+      Child := ParseFlowNode(Line, Line.Tokens.Value)
+    else if NextIsDeeper(MapIndent) or NextIsItemAt(MapIndent) then
+      Child := ParseBlock
+    else
+      Child := TYamlNode.CreateNull(Line.LineNo);
+    Map.AddEntry(Key, Line.LineNo, Child, FSourceName);
+  end;
+end;
+
+function TYamlParser.ParseItemMapping(const Line: TYamlSourceLine): TYamlNode;
+var
+  Key: string;
+  First: TYamlNode;
+  KeyIndent: Integer;
+begin
+  Result := TYamlNode.CreateMapping(Line.LineNo);
+  try
+    Key := ParseKey(Line, Line.Tokens.Key);
+    KeyIndent := Line.Tokens.Item.First - 1;
+    if not Line.Tokens.Value.IsEmpty then
+      First := ParseFlowNode(Line, Line.Tokens.Value)
+    else if NextIsDeeper(KeyIndent) or NextIsItemAt(KeyIndent) then
+      // '- key:' may be followed by '- item' at the key's column, as in any mapping.
+      First := ParseBlock
+    else
+      First := TYamlNode.CreateNull(Line.LineNo);
+    Result.AddEntry(Key, Line.LineNo, First, FSourceName);
+
+    if NextIsDeeper(Line.Tokens.Indent) then
+      ParseMappingEntries(Result, FLines[FIndex].Tokens.Indent);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function TYamlParser.ParseSequence: TYamlNode;
+var
+  Line: TYamlSourceLine;
+  SeqIndent: Integer;
+begin
+  SeqIndent := FLines[FIndex].Tokens.Indent;
+  Result := TYamlNode.CreateSequence(FLines[FIndex].LineNo);
+  try
+    while FIndex < FCount do
+    begin
+      Line := FLines[FIndex];
+      if Line.Tokens.Indent < SeqIndent then
+        Break;
+      if Line.Tokens.Indent > SeqIndent then
+        RaiseSourceError(FSourceName, Line.LineNo,
+          'Unexpected indentation in sequence (%d spaces, expected %d).', [Line.Tokens.Indent, SeqIndent]);
+      if not Line.Tokens.IsSequenceItem then
+        Break;
+
+      Inc(FIndex);
+      if Line.Tokens.HasKey then
+        Result.AddItem(ParseItemMapping(Line))
+      else if not Line.Tokens.Item.IsEmpty then
+        Result.AddItem(ParseFlowNode(Line, Line.Tokens.Item))
+      else if NextIsDeeper(SeqIndent) then
+        Result.AddItem(ParseBlock)
+      else
+        Result.AddItem(TYamlNode.CreateNull(Line.LineNo));
     end;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+{ The node that starts at the current line and has its indentation. }
+function TYamlParser.ParseBlock: TYamlNode;
+begin
+  if FLines[FIndex].Tokens.IsSequenceItem then
+    Exit(ParseSequence);
+
+  if not FLines[FIndex].Tokens.HasKey then
+  begin
+    Result := ParseFlowNode(FLines[FIndex], FLines[FIndex].Tokens.Content.Trimmed(FLines[FIndex].Text));
+    Inc(FIndex);
     Exit;
   end;
 
-  Result := ParseFlowNode(ALines[AIdx].Content, ALines[AIdx].LineNo, ASourceName);
-  Inc(AIdx);
+  Result := TYamlNode.CreateMapping(FLines[FIndex].LineNo);
+  try
+    ParseMappingEntries(Result, FLines[FIndex].Tokens.Indent);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function TYamlParser.Parse: TYamlNode;
+begin
+  if FCount = 0 then
+    Exit(TYamlNode.CreateMapping(1));
+  Result := ParseBlock;
+  try
+    if FIndex < FCount then
+      RaiseSourceError(FSourceName, FLines[FIndex].LineNo, 'Unexpected content `%s` at indentation %d.',
+        [FLines[FIndex].Tokens.Content.TextIn(FLines[FIndex].Text), FLines[FIndex].Tokens.Indent]);
+  except
+    Result.Free;
+    raise;
+  end;
 end;
 
 function ParseYamlText(const AText: string; const ASourceName: string): TYamlNode;
 var
-  Lines: TYamlLineArray;
-  Idx: Integer;
+  Parser: TYamlParser;
 begin
-  Lines := TokenizeYamlLines(AText, ASourceName);
-  if Length(Lines) = 0 then
-    Exit(TYamlNode.CreateMapping(1));
-
-  Idx := 0;
-  Result := ParseBlockNode(Lines, Idx, Lines[0].Indent, ASourceName);
+  Parser := TYamlParser.Create(AText, ASourceName);
   try
-    if Idx <= High(Lines) then
-      RaiseSourceError(ASourceName, Lines[Idx].LineNo,
-        'Unexpected content `%s` at indentation %d.', [Lines[Idx].Content, Lines[Idx].Indent]);
-  except
-    Result.Free;
-    raise;
+    Result := Parser.Parse;
+  finally
+    Parser.Free;
   end;
 end;
 
@@ -991,7 +589,7 @@ begin
   Result := ParseYamlText(ReadFileTextUtf8(AFilePath), AFilePath);
 end;
 
-function YamlPlainScalarSafe(const AValue: string): Boolean;
+function YamlPlainScalarSafe(const AValue: string; InFlow: Boolean): Boolean;
 var
   I: Integer;
   Lower: string;
@@ -1015,7 +613,7 @@ begin
      (Pos(':'#9, AValue) > 0) or (AValue[Length(AValue)] = ':') then
     Exit;
   for I := 1 to Length(AValue) do
-    if AValue[I] < #32 then
+    if (AValue[I] < #32) or (InFlow and (AValue[I] in [',', '[', ']', '{', '}'])) then
       Exit;
   Lower := LowerCase(AValue);
   if (Lower = 'null') or (Lower = '~') then
@@ -1023,14 +621,13 @@ begin
   Result := True;
 end;
 
-function YamlQuoteDouble(const AValue: string): string;
+function EscapeDoubleQuoted(const Value: string): string;
 var
   I: Integer;
 begin
   Result := '';
-  for I := 1 to Length(AValue) do
-  begin
-    case AValue[I] of
+  for I := 1 to Length(Value) do
+    case Value[I] of
       '\': Result := Result + '\\';
       '"': Result := Result + '\"';
       #10: Result := Result + '\n';
@@ -1038,15 +635,31 @@ begin
       #9:  Result := Result + '\t';
       #0:  Result := Result + '\0';
     else
-      Result := Result + AValue[I];
+      Result := Result + Value[I];
     end;
-  end;
-  Result := '"' + Result + '"';
 end;
 
-function YamlScalar(const Value: string; ForceQuote: Boolean): string;
+{$push}{$warn 6018 off}
+function YamlEscape(const Value: string; Quoting: TYamlQuoting): string;
 begin
-  if (not ForceQuote) and YamlPlainScalarSafe(Value) then
+  case Quoting of
+    yqNone: Result := Value;
+    yqSingle: Result := StringReplace(Value, '''', '''''', [rfReplaceAll]);
+    yqDouble: Result := EscapeDoubleQuoted(Value);
+  else
+    raise ENikError.CreateFmt('Unsupported TYamlQuoting ordinal: %d', [Ord(Quoting)]);
+  end;
+end;
+{$pop}
+
+function YamlQuoteDouble(const AValue: string): string;
+begin
+  Result := '"' + EscapeDoubleQuoted(AValue) + '"';
+end;
+
+function YamlScalar(const Value: string; ForceQuote, InFlow: Boolean): string;
+begin
+  if (not ForceQuote) and YamlPlainScalarSafe(Value, InFlow) then
     Result := Value
   else
     Result := YamlQuoteDouble(Value);

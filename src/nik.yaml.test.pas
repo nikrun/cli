@@ -3,7 +3,7 @@ unit nik.yaml.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.yaml;
+  SysUtils, fpcunit, testregistry, nik.types, nik.yaml, nik.yaml.lexer;
 
 type
   TYamlTests = class(TTestCase)
@@ -34,6 +34,8 @@ type
     procedure TestAnchorsAliasesAndTagsAreRejected;
     procedure TestFlowNestingIsBounded;
     procedure TestScalarWriterRoundTrip;
+    procedure TestItemsOfFlowListsRoundTrip;
+    procedure TestEscapedTextRoundTrip;
   end;
 
 implementation
@@ -498,6 +500,49 @@ begin
   AssertFalse('null needs quotes', YamlPlainScalarSafe('null'));
   AssertFalse('colon-space needs quotes', YamlPlainScalarSafe('a: b'));
   AssertFalse('space-hash needs quotes', YamlPlainScalarSafe('x #y'));
+end;
+
+{ Every value of up to two characters that matter in YAML, written as the middle item of a flow list. }
+procedure TYamlScalarTests.TestItemsOfFlowListsRoundTrip;
+const
+  Alphabet = 'a ,''"[]{}:#-|>\@`&?!%*~';
+
+  procedure RoundTrip(const Value: string);
+  var
+    Root: TYamlNode;
+    Written: string;
+  begin
+    Written := '[x, ' + YamlScalar(Value, False, True) + ', y]';
+    Root := ParseYamlText('k: ' + Written, 'test.yaml');
+    try
+      TAssert.AssertEquals('items of ' + Written, 3, Root.Find('k').Count);
+      TAssert.AssertEquals('round trip of ' + Written, Value, Root.Find('k').GetItem(1).ScalarValue);
+    finally
+      Root.Free;
+    end;
+  end;
+
+var
+  I, J: Integer;
+begin
+  for I := 1 to Length(Alphabet) do
+  begin
+    RoundTrip(Alphabet[I]);
+    for J := 1 to Length(Alphabet) do
+      RoundTrip('a' + Alphabet[I] + Alphabet[J]);
+  end;
+  AssertTrue('a comma is plain in a block', YamlPlainScalarSafe('a, b'));
+  AssertFalse('but not in a flow list', YamlPlainScalarSafe('a, b', True));
+end;
+
+procedure TYamlScalarTests.TestEscapedTextRoundTrip;
+const
+  Value = 'it''s "C:\dir"'#9'x'#10#13#0;
+begin
+  AssertEquals(Value, YamlEscape(Value, yqNone));
+  AssertEquals('it''''s "x"', YamlEscape('it''s "x"', yqSingle));
+  AssertEquals('it''s "x"', ScalarAt('k: ''' + YamlEscape('it''s "x"', yqSingle) + '''', 'k'));
+  AssertEquals(Value, ScalarAt('k: "' + YamlEscape(Value, yqDouble) + '"', 'k'));
 end;
 
 procedure TYamlTests.TestFindValueSkipsKeysWithoutValue;

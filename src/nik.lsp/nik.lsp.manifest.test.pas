@@ -24,6 +24,13 @@ type
     procedure TestSearchPathDiagnosticsHighlightOnlyFailingSegment;
     procedure TestPathPatternsGetHintsHoverAndDiagnostics;
     procedure TestLongPatternListsAreCutAndOddLinesSkipped;
+    procedure TestCommentAfterApostropheIsNoPartOfASearchPath;
+    procedure TestCommentAfterApostropheIsNoPartOfAValue;
+    procedure TestQuotedValuesAreDecoded;
+    procedure TestSameValuesAsTheParser;
+    procedure TestCompletedPathsAreValidYaml;
+    procedure TestFlowCollectionsAreNoSingleValue;
+    procedure TestInvalidValuesAreNotResolved;
   end;
 
 implementation
@@ -31,7 +38,7 @@ implementation
 uses
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
   nik.manifest.schema, nik.lsp.workspace, nik.platform, nik.host,
-  nik.paths, nik.fs, nik.testkit;
+  nik.types, nik.paths, nik.fs, nik.yaml, nik.yaml.lexer, nik.testkit;
 
 const
   ManifestPath = 'C:/nik-lsp-manifest-test/nik.yaml';
@@ -692,6 +699,363 @@ begin
     end;
   finally
     DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TLspManifestTests.TestCommentAfterApostropheIsNoPartOfASearchPath;
+var
+  Root, Proj, ManPath, Text, Messages: string;
+  Diags: TLspDiagnosticArray;
+  I: Integer;
+begin
+  Root := UniqueTempDir('nik-lsp-manifest-apostrophe');
+  try
+    Proj := JoinPath(Root, 'proj');
+    ForceDirectories(JoinPath(Proj, 'src/it''s'));
+    WriteFileTextUtf8(JoinPath(Proj, 'main.pas'), 'program main; begin end.');
+    ManPath := JoinPath(Proj, 'nik.yaml');
+    Text :=
+      'program:' + LineEnding +
+      '  name: demo' + LineEnding +
+      '  description: Tino''s Tool # the tool' + LineEnding +
+      '  entry: main.pas' + LineEnding +
+      '  toolchain:' + LineEnding +
+      '    fpc: 3.3.1' + LineEnding +
+      '  build:' + LineEnding +
+      '    unitPaths:' + LineEnding +
+      '      - src/it''s # the unit folder' + LineEnding +
+      '    includePaths: [src/it''s, src] # both' + LineEnding;
+    if not ValidateManifestTextForLsp(ManPath, Text, 'debug', Diags) then
+      Fail('valid manifest: ' + Diags[0].Message);
+    Messages := '';
+    for I := 0 to High(Diags) do
+      Messages := Messages + ' | ' + Diags[I].Message;
+    AssertEquals('the folder exists:' + Messages, 0, Length(Diags));
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TLspManifestTests.TestCommentAfterApostropheIsNoPartOfAValue;
+const
+  Text = 'program:' + LineEnding +
+    '  description: Tino''s Tool # the tool' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [Tino''s] # one' + LineEnding;
+var
+  Doc: TLspDocument;
+  Symbols: TLspDocumentSymbolArray;
+  Hover: TLspHover;
+begin
+  Doc := TLspDocument.Create('file:///c:/nik-lsp-manifest-test/nik.yaml', 'yaml', 1, Text);
+  try
+    Symbols := BuildManifestDocumentSymbols(Doc);
+    AssertEquals('Tino''s Tool', Symbols[1].Detail);
+    AssertEquals('ends before the comment', Length('  description: Tino''s Tool'),
+      Symbols[1].Range.EndPos.Character);
+    AssertEquals('[Tino''s]', Symbols[3].Detail);
+    AssertEquals('no completion in a comment', 0, Length(ResolveManifestCompletions(ManifestPath, Doc,
+      TLspPosition.Create(1, Length('  description: Tino''s Tool # the')), '').Items));
+    Hover := ResolveManifestHover(ManifestPath, Doc, TLspPosition.Create(3, 17));
+    AssertTrue(Hover.Markdown, Pos('**`Tino''s`**', Hover.Markdown) = 1);
+  finally
+    Doc.Free;
+  end;
+end;
+
+procedure TLspManifestTests.TestQuotedValuesAreDecoded;
+var
+  Root, Proj, ManPath, Text: string;
+  Doc: TLspDocument;
+  Symbols: TLspDocumentSymbolArray;
+  Hover: TLspHover;
+  Hints: TLspInlayHintArray;
+  Targets: TLspLocationArray;
+begin
+  Root := UniqueTempDir('nik-lsp-manifest-quoted');
+  try
+    Proj := JoinPath(Root, 'proj');
+    ForceDirectories(JoinPath(Proj, 'it''s'));
+    WriteFileTextUtf8(JoinPath(Proj, 'it''s/main.pas'), 'program main; begin end.');
+    ManPath := JoinPath(Proj, 'nik.yaml');
+    Text :=
+      'program:' + LineEnding +
+      '  entry: ''it''''s/main.pas''' + LineEnding +
+      '  build:' + LineEnding +
+      '    unitPaths: ["it\u0027s"]' + LineEnding +
+      '  dependencies:' + LineEnding +
+      '    dep: ''./it''''s''' + LineEnding;
+    Doc := TLspDocument.Create(FilePathToUri(ManPath), 'yaml', 1, Text);
+    try
+      Targets := ResolveManifestDefinitions(ManPath, Doc, TLspPosition.Create(1, 12));
+      AssertEquals('definition of the entry', 1, Length(Targets));
+      Hover := ResolveManifestHover(ManPath, Doc, TLspPosition.Create(1, 12));
+      AssertTrue(Hover.Markdown, Pos('*(exists)*', Hover.Markdown) > 0);
+      Hover := ResolveManifestHover(ManPath, Doc, TLspPosition.Create(3, 18));
+      AssertTrue(Hover.Markdown, Pos('*(exists)*', Hover.Markdown) > 0);
+      Hints := BuildManifestInlayHints(ManPath, Doc,
+        TLspRange.Create(TLspPosition.Create(0, 0), TLspPosition.Create(9, 0)));
+      AssertEquals('one hint', 1, Length(Hints));
+      AssertEquals('local', Hints[0].LabelText);
+      Symbols := BuildManifestDocumentSymbols(Doc);
+      AssertEquals('it''s/main.pas', Symbols[1].Detail);
+    finally
+      Doc.Free;
+    end;
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+{ The items nik.yaml reads from 'k: Raw' (a single value counts as one item), joined with '|'; '!' when it
+  rejects the line. }
+function ItemsOfParser(const Raw: string): string;
+var
+  Root, Value: TYamlNode;
+  I: Integer;
+begin
+  Result := '';
+  try
+    Root := ParseYamlText('k: ' + Raw, 'nik.yaml');
+  except
+    on E: ENikError do
+      Exit('!');
+  end;
+  try
+    Value := Root.Find('k');
+    if Value.Kind = ynkScalar then
+      Result := Value.ScalarValue;
+    for I := 0 to Value.Count - 1 do
+    begin
+      if I > 0 then
+        Result := Result + '|';
+      Result := Result + Value.GetItem(I).ScalarValue;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+{ The items of a unitPaths list written as Raw that hovering over its line from left to right names. }
+function ItemsOfHover(const Raw: string): string;
+var
+  Doc: TLspDocument;
+  Hover: TLspHover;
+  Line, Item: string;
+  Column, LastStart: Integer;
+begin
+  Result := '';
+  Line := '    unitPaths: ' + Raw;
+  LastStart := -1;
+  Doc := TLspDocument.Create('file:///c:/nik-lsp-manifest-test/nik.yaml', 'yaml', 1,
+    'program:'#10'  build:'#10 + Line);
+  try
+    for Column := Length('    unitPaths: ') to Utf8LineLengthUtf16(Line) do
+    begin
+      Hover := ResolveManifestHover(ManifestPath, Doc, TLspPosition.Create(2, Column));
+      if (not Hover.HasValue) or (Hover.Range.StartPos.Character = LastStart) then
+        Continue;
+      Item := Copy(Hover.Markdown, Length('**`') + 1, MaxInt);
+      if LastStart >= 0 then
+        Result := Result + '|';
+      Result := Result + Copy(Item, 1, Pos('`**', Item) - 1);
+      LastStart := Hover.Range.StartPos.Character;
+    end;
+  finally
+    Doc.Free;
+  end;
+end;
+
+{ Every line is read by the parser and by the language server; both must see Items and the same comment. }
+procedure TLspManifestTests.TestSameValuesAsTheParser;
+type
+  TSample = record
+    Raw, Items, Comment: string;
+  end;
+const
+  Samples: array[0..34] of TSample = (
+    (Raw: 'src'; Items: 'src'; Comment: ''),
+    (Raw: 'src/it''s # c'; Items: 'src/it''s'; Comment: '# c'),
+    (Raw: 'say "hi" there # c'; Items: 'say "hi" there'; Comment: '# c'),
+    (Raw: 'rock ''n'' roll'; Items: 'rock ''n'' roll'; Comment: ''),
+    (Raw: 'a, ''b # c'; Items: 'a, ''b'; Comment: '# c'),
+    (Raw: 'src#1'; Items: 'src#1'; Comment: ''),
+    (Raw: 'src #1'; Items: 'src'; Comment: '#1'),
+    (Raw: 'src'#9'# c'; Items: 'src'; Comment: '# c'),
+    (Raw: #9'src'#9; Items: 'src'; Comment: ''),
+    (Raw: '# c'; Items: ''; Comment: '# c'),
+    (Raw: ''; Items: ''; Comment: ''),
+    (Raw: '''a # b'' # c'; Items: 'a # b'; Comment: '# c'),
+    (Raw: '''it''''s'''; Items: 'it''s'; Comment: ''),
+    (Raw: '"a # b" # c'; Items: 'a # b'; Comment: '# c'),
+    (Raw: '"a\"b # c" # d'; Items: 'a"b # c'; Comment: '# d'),
+    (Raw: '"a\\" # c'; Items: 'a\'; Comment: '# c'),
+    (Raw: '"\x41\u00e4\U0001F600"'; Items: 'A'#$C3#$A4#$F0#$9F#$98#$80; Comment: ''),
+    (Raw: #$C3#$A4'/'#$F0#$9F#$98#$80' # '#$C3#$BC; Items: #$C3#$A4'/'#$F0#$9F#$98#$80; Comment: '# '#$C3#$BC),
+    (Raw: '"src\qa"'; Items: '!'; Comment: ''),
+    (Raw: '"\uD800"'; Items: '!'; Comment: ''),
+    (Raw: '"src # c'; Items: '!'; Comment: ''),
+    (Raw: '''src # c'; Items: '!'; Comment: ''),
+    (Raw: '"a" b'; Items: '!'; Comment: ''),
+    (Raw: '''a''b'''; Items: '!'; Comment: ''),
+    (Raw: '[]'; Items: ''; Comment: ''),
+    (Raw: '[a, b] # c'; Items: 'a|b'; Comment: '# c'),
+    (Raw: '[it''s, b] # c'; Items: 'it''s|b'; Comment: '# c'),
+    (Raw: '[ ''a, b'' , "c]", d ]'; Items: 'a, b|c]|d'; Comment: ''),
+    (Raw: '["a # b", ''it''''s''] # c'; Items: 'a # b|it''s'; Comment: '# c'),
+    (Raw: '[a,, b,]'; Items: 'a|b'; Comment: ''),
+    (Raw: '[a#b, c]'; Items: 'a#b|c'; Comment: ''),
+    (Raw: '["\u00e4", '#$C3#$BC']'; Items: #$C3#$A4'|'#$C3#$BC; Comment: ''),
+    (Raw: '['#9'a'#9','#9'b]'; Items: 'a|b'; Comment: ''),
+    (Raw: '[''a, b]'; Items: '!'; Comment: ''),
+    (Raw: '[x''y'', "z" ]'; Items: 'x''y''|z'; Comment: ''));
+var
+  Doc: TLspDocument;
+  Symbols: TLspDocumentSymbolArray;
+  Line, Hovered: string;
+  Tokens: TYamlLineTokens;
+  I, ContentEnd: Integer;
+begin
+  for I := Low(Samples) to High(Samples) do
+  begin
+    AssertEquals('parser: ' + Samples[I].Raw, Samples[I].Items, ItemsOfParser(Samples[I].Raw));
+    Hovered := ItemsOfHover(Samples[I].Raw);
+    // A value nik rejects has no items for a hover, only the diagnostic; a list may still have valid ones
+    if Samples[I].Items <> '!' then
+      AssertEquals('hover: ' + Samples[I].Raw, Samples[I].Items, Hovered)
+    else if Samples[I].Raw[1] <> '[' then
+      AssertEquals('hover: ' + Samples[I].Raw, '', Hovered);
+
+    Line := 'k: ' + Samples[I].Raw;
+    Tokens := TokenizeYamlLine(Line);
+    if Samples[I].Comment = '' then
+      AssertEquals('no comment: ' + Line, 0, Tokens.CommentStart)
+    else
+      AssertEquals('comment: ' + Line, Samples[I].Comment, Copy(Line, Tokens.CommentStart, MaxInt));
+    ContentEnd := Length(TrimRight(Copy(Line, 1, Length(Line) - Length(Samples[I].Comment))));
+    Doc := TLspDocument.Create('file:///c:/nik-lsp-manifest-test/nik.yaml', 'yaml', 1, Line);
+    try
+      Symbols := BuildManifestDocumentSymbols(Doc);
+      AssertEquals('symbol: ' + Line, 1, Length(Symbols));
+      AssertEquals('symbol ends before the comment: ' + Line, ByteIndexToUtf16Col(Line, ContentEnd + 1),
+        Symbols[0].Range.EndPos.Character);
+    finally
+      Doc.Free;
+    end;
+  end;
+end;
+
+{ What a path completion writes: escaped for the quotes around the cursor, quoted when YAML needs it. }
+procedure TLspManifestTests.TestCompletedPathsAreValidYaml;
+var
+  Root, ManPath: string;
+
+  { Completes Name at the end of Line (below 'program: build:') and returns the line afterwards. }
+  function Completed(const Line, Suffix, Name: string; out FilterText: string): string;
+  var
+    Doc: TLspDocument;
+    List: TLspCompletionList;
+    Edit: TLspTextEdit;
+    I: Integer;
+  begin
+    Result := '';
+    Doc := TLspDocument.Create(FilePathToUri(ManPath), 'yaml', 1, 'program:'#10'  build:'#10 + Line + Suffix);
+    try
+      List := ResolveManifestCompletions(ManPath, Doc, TLspPosition.Create(2, Length(Line)), '');
+      for I := 0 to High(List.Items) do
+        if List.Items[I].LabelText = Name then
+        begin
+          FilterText := List.Items[I].FilterText;
+          Edit := List.Items[I].TextEdit;
+          Result := Copy(Line + Suffix, 1, Edit.Range.StartPos.Character) + Edit.NewText +
+            Copy(Line + Suffix, Edit.Range.EndPos.Character + 1, MaxInt);
+        end;
+    finally
+      Doc.Free;
+    end;
+    AssertTrue(Name + ' is offered in ' + Line, Result <> '');
+  end;
+
+var
+  Filter: string;
+begin
+  Root := UniqueTempDir('nik-lsp-manifest-quoting');
+  try
+    ManPath := JoinPath(Root, 'nik.yaml');
+    ForceDirectories(JoinPath(Root, 'it''s'));
+    ForceDirectories(JoinPath(Root, 'a #b'));
+    ForceDirectories(JoinPath(Root, 'c, d'));
+
+    AssertEquals('    unitPaths: [it''s', Completed('    unitPaths: [', '', 'it''s', Filter));
+    AssertEquals('it''s', Filter);
+    AssertEquals('    unitPaths: [''it''''s'']', Completed('    unitPaths: [''it', ''']', 'it''s', Filter));
+    AssertEquals('filter as written in the document', 'it''''s', Filter);
+    AssertEquals('    unitPaths: ["it''s"]', Completed('    unitPaths: ["', '"]', 'it''s', Filter));
+    AssertEquals('    unitPaths: ["a #b"]', Completed('    unitPaths: [a', ']', 'a #b', Filter));
+    AssertEquals('the text typed so far finds it', 'a #b', Filter);
+    AssertEquals('    unitPaths: ["c, d"]', Completed('    unitPaths: [c', ']', 'c, d', Filter));
+    AssertEquals('    unitPaths: ["c, d"', Completed('    unitPaths: ["', '', 'c, d', Filter) + '"');
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+{ A list or a mapping in brackets is no single value: neither a path of its own nor a word to complete. }
+procedure TLspManifestTests.TestFlowCollectionsAreNoSingleValue;
+var
+  Root, ManPath: string;
+  Doc: TLspDocument;
+  Hints: TLspInlayHintArray;
+  Hover: TLspHover;
+begin
+  Root := UniqueTempDir('nik-lsp-manifest-flow');
+  try
+    ManPath := JoinPath(Root, 'nik.yaml');
+    ForceDirectories(JoinPath(Root, 'lib'));
+    Doc := TLspDocument.Create(FilePathToUri(ManPath), 'yaml', 1,
+      'package:'#10 +
+      '  build:'#10 +
+      '    modeSwitches: [advancedRecords]'#10 +
+      '  dependencies:'#10 +
+      '    here: {subpath: x, path: ''./lib''}'#10 +
+      '    gone: {path: ./gone}'#10 +
+      '    none: {rev: abc}'#10);
+    try
+      AssertEquals('nothing to complete behind the list', 0, Length(ResolveManifestCompletions(ManPath, Doc,
+        TLspPosition.Create(2, Length('    modeSwitches: [advancedRecords]')), '').Items));
+      AssertFalse('no hover over the mapping',
+        ResolveManifestHover(ManPath, Doc, TLspPosition.Create(4, 12)).HasValue);
+      Hover := ResolveManifestHover(ManPath, Doc, TLspPosition.Create(4, 5));
+      AssertTrue(Hover.Markdown, Pos('/lib` *(exists)*', Hover.Markdown) > 0);
+      Hints := BuildManifestInlayHints(ManPath, Doc,
+        TLspRange.Create(TLspPosition.Create(0, 0), TLspPosition.Create(9, 0)));
+      AssertEquals(2, Length(Hints));
+      AssertEquals('local', Hints[0].LabelText);
+      AssertEquals('missing on disk', Hints[1].LabelText);
+    finally
+      Doc.Free;
+    end;
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+{ nik rejects the value, so no path or version is told for it; the key keeps its hover. }
+procedure TLspManifestTests.TestInvalidValuesAreNotResolved;
+var
+  Doc: TLspDocument;
+begin
+  Doc := TLspDocument.Create('file:///c:/nik-lsp-manifest-test/nik.yaml', 'yaml', 1,
+    'program:'#10'  entry: "src\qa.pas"'#10'  dependencies:'#10'    dep: "./lib');
+  try
+    AssertFalse(ResolveManifestHover(ManifestPath, Doc, TLspPosition.Create(1, 12)).HasValue);
+    AssertEquals(0, Length(ResolveManifestDefinitions(ManifestPath, Doc, TLspPosition.Create(1, 12))));
+    AssertEquals(0, Length(BuildManifestInlayHints(ManifestPath, Doc,
+      TLspRange.Create(TLspPosition.Create(0, 0), TLspPosition.Create(9, 0)))));
+    AssertTrue(ResolveManifestHover(ManifestPath, Doc, TLspPosition.Create(1, 4)).HasValue);
+    AssertTrue(ResolveManifestHover(ManifestPath, Doc, TLspPosition.Create(3, 5)).HasValue);
+  finally
+    Doc.Free;
   end;
 end;
 

@@ -30,7 +30,8 @@ implementation
 uses
   nik.types, nik.host, nik.platform, nik.paths, nik.fs, nik.archive,
   nik.sdk, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.component.compiler, nik.sdk.resolve, nik.pkg.types, nik.pkg.lock, nik.fetch.cache,
-  nik.manifest.resolve, nik.manifest.schema, nik.manifest.kind, nik.lsp.yamlstack, nik.paths.patterns;
+  nik.manifest.resolve, nik.manifest.schema, nik.manifest.kind, nik.yaml, nik.yaml.lexer, nik.lsp.yamlstack,
+  nik.paths.patterns;
 
 type
   TYamlCursorRole = (
@@ -40,22 +41,17 @@ type
     ycrSeqItem
   );
 
-  TYamlLogicalLine = record
-    IsBlank: Boolean;
-    Indent: Integer;
-    EffectiveLen: Integer;    // Length excluding trailing # comment
-    TrimRightEnd: Integer;    // Last non-whitespace byte <= EffectiveLen
-    CommentStartByte: Integer; // 0 when no trailing comment
-    IsSeqItem: Boolean;
-    DashByte: Integer;
-    SeqValStartByte: Integer;
-    HasColon: Boolean;
-    ColonByte: Integer;
-    KeyStartByte: Integer;
-    KeyEndByte: Integer;
-    KeyName: string;
-    ValStartByte: Integer;    // 0 when nothing after colon
-    ValEndByte: Integer;
+  { One line of the document as the YAML tokenizer reads it. }
+  TManifestLine = record
+    Text: string;
+    Tokens: TYamlLineTokens;
+    KeyName: string; // decoded, '' when the line has no key
+    { 'key:' or 'key: value', not the first entry of a list item ('- key: value'). }
+    function IsEntry: Boolean;
+    { The decoded value; '' when there is none, when it is a flow collection or when it is invalid. }
+    function ScalarValue: string;
+    { What the cursor can name before the colon: the key, or all of a line that has no colon yet. }
+    function KeyOrContent: TYamlSpan;
   end;
 
   TYamlCursorContext = record
@@ -69,13 +65,14 @@ type
     CurrentKey: string;       // Key on current line (for ycrKey or ycrScalarValue)
     InlineScalarValue: string; // Unquoted scalar value on current line when HasColonOnLine is True
     CanonicalField: string;   // Normalized field identifier (e.g. 'toolchain.fpc', 'build.mode', 'root.program')
-    TokenText: string;        // Unquoted token at cursor
-    IsQuotedToken: Boolean;   // True if cursor is inside '...' or "..."
+    TokenText: string;        // Decoded token at cursor
+    TokenQuoting: TYamlQuoting; // Whether the cursor is inside '...' or "..."
+    TokenIsInvalid: Boolean;  // The token is no value nik would read (open quotes, an unknown escape)
+    TokenInFlow: Boolean;     // The token is an item of [a, b]
     HasColonOnLine: Boolean;  // True if key line already has ':'
     IsFirstListElement: Boolean;
     TriggeredRightAfterDelim: Boolean; // True right after ': ', '- ', or ', '
-    TokenRange: TLspRange;    // Range of the hovered/completed token (excluding quotes when quoted)
-    ReplaceRange: TLspRange;  // Range to replace in CompletionItem.TextEdit
+    TokenRange: TLspRange;    // The token without its quotes: what a hover shows and a completion replaces
     ExistingKeys: TStringArray;
   end;
 
@@ -89,183 +86,40 @@ type
   end;
   TSdkVersionCandidateArray = array of TSdkVersionCandidate;
 
-function StripQuotes(const ARaw: string; out AWasQuoted: Boolean): string;
-var
-  S: string;
+{ TManifestLine }
+
+function TManifestLine.IsEntry: Boolean;
 begin
-  AWasQuoted := False;
-  S := Trim(ARaw);
-  if (Length(S) >= 2) and
-     (((S[1] = '"') and (S[Length(S)] = '"')) or
-      ((S[1] = '''') and (S[Length(S)] = ''''))) then
-  begin
-    AWasQuoted := True;
-    Result := Copy(S, 2, Length(S) - 2);
-  end
-  else if (Length(S) >= 1) and ((S[1] = '"') or (S[1] = '''')) then
-  begin
-    AWasQuoted := True;
-    Result := Copy(S, 2, MaxInt);
-  end
-  else
-    Result := S;
+  Result := (KeyName <> '') and not Tokens.IsSequenceItem;
 end;
 
-function ParseYamlLogicalLine(const ARawLine: string): TYamlLogicalLine;
+function TManifestLine.ScalarValue: string;
 var
-  Len, I: Integer;
-  InSingle, InDouble: Boolean;
-  DummyQuoted: Boolean;
+  Scalar: TYamlScalar;
 begin
-  Result := Default(TYamlLogicalLine);
-  Len := Length(ARawLine);
-  if Len = 0 then
-  begin
-    Result.IsBlank := True;
+  Result := '';
+  if Tokens.Value.IsEmpty or IsYamlFlowCollection(Text, Tokens.Value) then
     Exit;
-  end;
+  Scalar := DecodeYamlScalar(Text, Tokens.Value);
+  if not Scalar.Problem.Found then
+    Result := Scalar.Text;
+end;
 
-  // 1. Locate unquoted '#' comment (must be at start of line or preceded by whitespace)
-  InSingle := False;
-  InDouble := False;
-  I := 1;
-  while I <= Len do
-  begin
-    if InSingle then
-    begin
-      if ARawLine[I] = '''' then
-      begin
-        if (I + 1 <= Len) and (ARawLine[I + 1] = '''') then
-          Inc(I)
-        else
-          InSingle := False;
-      end;
-    end
-    else if InDouble then
-    begin
-      if (ARawLine[I] = '\') and (I + 1 <= Len) then
-        Inc(I)
-      else if ARawLine[I] = '"' then
-        InDouble := False;
-    end
-    else
-    begin
-      if ARawLine[I] = '''' then
-        InSingle := True
-      else if ARawLine[I] = '"' then
-        InDouble := True
-      else if (ARawLine[I] = '#') and ((I = 1) or IsSpaceOrTab(ARawLine[I - 1])) then
-      begin
-        Result.CommentStartByte := I;
-        Break;
-      end;
-    end;
-    Inc(I);
-  end;
-
-  if Result.CommentStartByte > 0 then
-    Result.EffectiveLen := Result.CommentStartByte - 1
+function TManifestLine.KeyOrContent: TYamlSpan;
+begin
+  if Tokens.ColonByte > 0 then
+    Result := Tokens.Key
   else
-    Result.EffectiveLen := Len;
+    Result := Tokens.Content;
+end;
 
-  // 2. Measure leading indentation & trailing non-whitespace boundary
-  I := 1;
-  while (I <= Result.EffectiveLen) and IsSpaceOrTab(ARawLine[I]) do
-    Inc(I);
-  Result.Indent := I - 1;
-
-  Result.TrimRightEnd := Result.EffectiveLen;
-  while (Result.TrimRightEnd > Result.Indent) and IsSpaceOrTab(ARawLine[Result.TrimRightEnd]) do
-    Dec(Result.TrimRightEnd);
-
-  if Result.Indent >= Result.TrimRightEnd then
-  begin
-    Result.IsBlank := True;
-    Exit;
-  end;
-
-  // 3. Check for block sequence item ('-' at EOL or followed by space/tab)
-  if (ARawLine[Result.Indent + 1] = '-') and
-     ((Result.Indent + 1 = Result.TrimRightEnd) or IsSpaceOrTab(ARawLine[Result.Indent + 2])) then
-  begin
-    Result.IsSeqItem := True;
-    Result.DashByte := Result.Indent + 1;
-    I := Result.DashByte + 1;
-    while (I <= Result.TrimRightEnd) and IsSpaceOrTab(ARawLine[I]) do
-      Inc(I);
-    if I <= Result.TrimRightEnd then
-      Result.SeqValStartByte := I
-    else
-      Result.SeqValStartByte := 0;
-    Exit;
-  end;
-
-  // 4. Locate first unquoted mapping colon (':' at TrimRightEnd or followed by space/tab)
-  InSingle := False;
-  InDouble := False;
-  I := Result.Indent + 1;
-  while I <= Result.TrimRightEnd do
-  begin
-    if InSingle then
-    begin
-      if ARawLine[I] = '''' then
-      begin
-        if (I + 1 <= Result.TrimRightEnd) and (ARawLine[I + 1] = '''') then
-          Inc(I)
-        else
-          InSingle := False;
-      end;
-    end
-    else if InDouble then
-    begin
-      if (ARawLine[I] = '\') and (I + 1 <= Result.TrimRightEnd) then
-        Inc(I)
-      else if ARawLine[I] = '"' then
-        InDouble := False;
-    end
-    else
-    begin
-      if ARawLine[I] = '''' then
-        InSingle := True
-      else if ARawLine[I] = '"' then
-        InDouble := True
-      else if (ARawLine[I] = ':') and
-              ((I = Result.TrimRightEnd) or IsSpaceOrTab(ARawLine[I + 1])) then
-      begin
-        Result.HasColon := True;
-        Result.ColonByte := I;
-        Break;
-      end;
-    end;
-    Inc(I);
-  end;
-
-  if Result.HasColon then
-  begin
-    Result.KeyStartByte := Result.Indent + 1;
-    Result.KeyEndByte := Result.ColonByte - 1;
-    while (Result.KeyEndByte >= Result.KeyStartByte) and IsSpaceOrTab(ARawLine[Result.KeyEndByte]) do
-      Dec(Result.KeyEndByte);
-    if Result.KeyEndByte >= Result.KeyStartByte then
-      Result.KeyName := StripQuotes(Copy(ARawLine, Result.KeyStartByte, Result.KeyEndByte - Result.KeyStartByte + 1), DummyQuoted)
-    else
-      Result.KeyName := '';
-
-    I := Result.ColonByte + 1;
-    while (I <= Result.TrimRightEnd) and IsSpaceOrTab(ARawLine[I]) do
-      Inc(I);
-    if I <= Result.TrimRightEnd then
-    begin
-      Result.ValStartByte := I;
-      Result.ValEndByte := Result.TrimRightEnd;
-    end;
-  end
-  else
-  begin
-    Result.KeyStartByte := Result.Indent + 1;
-    Result.KeyEndByte := Result.TrimRightEnd;
-    Result.KeyName := StripQuotes(Copy(ARawLine, Result.KeyStartByte, Result.KeyEndByte - Result.KeyStartByte + 1), DummyQuoted);
-  end;
+function ReadManifestLine(Doc: TLspDocument; LineNo: Integer): TManifestLine;
+begin
+  Result.Text := Doc.GetLineText(LineNo);
+  Result.Tokens := TokenizeYamlLine(Result.Text);
+  Result.KeyName := '';
+  if Result.Tokens.HasKey then
+    Result.KeyName := DecodeYamlScalar(Result.Text, Result.Tokens.Key).Text;
 end;
 
 function IsSequenceFieldKey(const AKey: string): Boolean;
@@ -571,155 +425,60 @@ begin
   Result := TLspRange.SingleLine(ALine, StartCol, EndCol);
 end;
 
-procedure ExtractTokenBoundsAndQuotes(const ALineUtf8: string; ALine, ARawStartByte, ARawEndByte, ACursorByte: Integer;
-  out ATokenText: string; out AIsQuoted: Boolean; out ATokenRange, AReplaceRange: TLspRange);
-var
-  SByte, EByte: Integer;
+{ The range of Span on line LineNo. }
+function MakeSpanRange(LineNo: Integer; const LineUtf8: string; const Span: TYamlSpan): TLspRange;
 begin
-  AIsQuoted := False;
-  SByte := ARawStartByte;
-  EByte := ARawEndByte;
-  while (SByte <= EByte) and IsSpaceOrTab(ALineUtf8[SByte]) do
-    Inc(SByte);
-  while (EByte >= SByte) and IsSpaceOrTab(ALineUtf8[EByte]) do
-    Dec(EByte);
-
-  if SByte > EByte then
-  begin
-    ATokenText := '';
-    ATokenRange := MakeLineRange(ALine, ALineUtf8, ACursorByte, ACursorByte);
-    AReplaceRange := ATokenRange;
-    Exit;
-  end;
-
-  if (ALineUtf8[SByte] = '"') or (ALineUtf8[SByte] = '''') then
-  begin
-    AIsQuoted := True;
-    if (EByte > SByte) and (ALineUtf8[EByte] = ALineUtf8[SByte]) then
-    begin
-      ATokenText := Copy(ALineUtf8, SByte + 1, EByte - SByte - 1);
-      ATokenRange := MakeLineRange(ALine, ALineUtf8, SByte + 1, EByte);
-      AReplaceRange := ATokenRange;
-    end
-    else
-    begin
-      ATokenText := Copy(ALineUtf8, SByte + 1, EByte - SByte);
-      ATokenRange := MakeLineRange(ALine, ALineUtf8, SByte + 1, EByte + 1);
-      AReplaceRange := ATokenRange;
-    end;
-  end
-  else
-  begin
-    ATokenText := Copy(ALineUtf8, SByte, EByte - SByte + 1);
-    ATokenRange := MakeLineRange(ALine, ALineUtf8, SByte, EByte + 1);
-    AReplaceRange := ATokenRange;
-  end;
+  Result := MakeLineRange(LineNo, LineUtf8, Span.First, Span.Last + 1);
 end;
 
-function TryCheckInlineBracketList(const ALineUtf8: string; ALine, AValStartByte, AEffectiveLen, ACursorByte: Integer;
-  out ATokenText: string; out AIsQuoted, AIsFirstElem, ARightAfterDelim: Boolean;
-  out ATokenRange, AReplaceRange: TLspRange): Boolean;
+{ Makes the scalar Raw the token at the cursor; an empty one is a place to insert at CursorByte. }
+procedure SetCursorToken(var Ctx: TYamlCursorContext; LineNo: Integer; const LineUtf8: string;
+  const Raw: TYamlSpan; CursorByte: Integer);
 var
-  I, OpenBracket, CloseBracket, SegStart, SegEnd, ItemIdx: Integer;
-  InSingle, InDouble: Boolean;
+  Scalar: TYamlScalar;
+begin
+  Scalar := DecodeYamlScalar(LineUtf8, Raw);
+  Ctx.TokenText := Scalar.Text;
+  Ctx.TokenQuoting := Scalar.Quoting;
+  Ctx.TokenIsInvalid := Scalar.Problem.Found;
+  if (Scalar.Quoting = yqNone) and (Scalar.Text = '') then
+    Ctx.TokenRange := MakeLineRange(LineNo, LineUtf8, CursorByte, CursorByte)
+  else
+    Ctx.TokenRange := MakeSpanRange(LineNo, LineUtf8, Scalar.Source);
+end;
+
+{ Makes the item at the cursor the token when the cursor is between the brackets of the flow list Value. }
+function TrySetFlowListToken(var Ctx: TYamlCursorContext; LineNo: Integer; const LineUtf8: string;
+  const Value: TYamlSpan; CursorByte: Integer): Boolean;
+var
+  Flow: TYamlFlowTokens;
+  Index, Before: Integer;
 begin
   Result := False;
-  AIsQuoted := False;
-  AIsFirstElem := True;
-  ARightAfterDelim := False;
-  if (AValStartByte <= 0) or (AValStartByte > AEffectiveLen) then
+  if Value.IsEmpty or (LineUtf8[Value.First] <> '[') or (CursorByte <= Value.First) then
     Exit;
-  if ALineUtf8[AValStartByte] <> '[' then
+  Flow := TokenizeYamlFlow(LineUtf8, Value);
+  if (Flow.CloseByte > 0) and (CursorByte > Flow.CloseByte) then
     Exit;
 
-  OpenBracket := AValStartByte;
-  if ACursorByte <= OpenBracket then
-    Exit;
-
-  CloseBracket := 0;
-  InSingle := False;
-  InDouble := False;
-  for I := OpenBracket + 1 to AEffectiveLen do
-  begin
-    if InSingle then
-    begin
-      if ALineUtf8[I] = '''' then InSingle := False;
-    end
-    else if InDouble then
-    begin
-      if (ALineUtf8[I] = '\') and (I + 1 <= AEffectiveLen) then
-        Continue;
-      if ALineUtf8[I] = '"' then InDouble := False;
-    end
-    else
-    begin
-      if ALineUtf8[I] = '''' then InSingle := True
-      else if ALineUtf8[I] = '"' then InDouble := True
-      else if ALineUtf8[I] = ']' then
-      begin
-        CloseBracket := I;
-        Break;
-      end;
-    end;
-  end;
-
-  if (CloseBracket > 0) and (ACursorByte > CloseBracket) then
-    Exit;
-
+  Index := 0;
+  while (Index < High(Flow.Parts)) and (CursorByte > Flow.Parts[Index].Last + 1) do
+    Inc(Index);
+  Ctx.TokenInFlow := True;
+  Ctx.IsFirstListElement := Index = 0;
+  Before := CursorByte - 1;
+  while (Before >= Flow.Parts[Index].First) and IsSpaceOrTab(LineUtf8[Before]) do
+    Dec(Before);
+  Ctx.TriggeredRightAfterDelim := (Index > 0) and (Before < Flow.Parts[Index].First);
+  SetCursorToken(Ctx, LineNo, LineUtf8, Flow.Parts[Index], CursorByte);
   Result := True;
-  SegStart := OpenBracket + 1;
-  if CloseBracket > 0 then
-    SegEnd := CloseBracket - 1
-  else
-    SegEnd := AEffectiveLen;
-
-  // Split by unquoted ',' to find the segment containing ACursorByte
-  ItemIdx := 0;
-  InSingle := False;
-  InDouble := False;
-  for I := OpenBracket + 1 to SegEnd do
-  begin
-    if InSingle then
-    begin
-      if ALineUtf8[I] = '''' then InSingle := False;
-    end
-    else if InDouble then
-    begin
-      if ALineUtf8[I] = '"' then InDouble := False;
-    end
-    else
-    begin
-      if ALineUtf8[I] = '''' then InSingle := True
-      else if ALineUtf8[I] = '"' then InDouble := True
-      else if ALineUtf8[I] = ',' then
-      begin
-        if ACursorByte <= I then
-        begin
-          SegEnd := I - 1;
-          Break;
-        end;
-        SegStart := I + 1;
-        Inc(ItemIdx);
-      end;
-    end;
-  end;
-
-  AIsFirstElem := (ItemIdx = 0);
-  I := ACursorByte - 1;
-  while (I >= SegStart) and IsSpaceOrTab(ALineUtf8[I]) do
-    Dec(I);
-  if (I < SegStart) and (SegStart > OpenBracket + 1) then
-    ARightAfterDelim := True;
-
-  ExtractTokenBoundsAndQuotes(ALineUtf8, ALine, SegStart, SegEnd, ACursorByte,
-    ATokenText, AIsQuoted, ATokenRange, AReplaceRange);
 end;
 
 procedure CollectSiblingKeysInMapping(ADoc: TLspDocument; AParentLine, ACursorLine, ATargetIndent: Integer;
   out AKeys: TStringArray);
 var
   StartLine, L, Count, I: Integer;
-  Parsed: TYamlLogicalLine;
+  Parsed: TManifestLine;
   Exists: Boolean;
 begin
   AKeys := nil;
@@ -733,12 +492,12 @@ begin
   begin
     if L = ACursorLine then
       Continue;
-    Parsed := ParseYamlLogicalLine(ADoc.GetLineText(L));
-    if Parsed.IsBlank then
+    Parsed := ReadManifestLine(ADoc, L);
+    if Parsed.Tokens.IsBlank then
       Continue;
-    if (AParentLine >= 0) and (Parsed.Indent < ATargetIndent) then
+    if (AParentLine >= 0) and (Parsed.Tokens.Indent < ATargetIndent) then
       Break;
-    if (Parsed.Indent = ATargetIndent) and Parsed.HasColon and (Parsed.KeyName <> '') then
+    if (Parsed.Tokens.Indent = ATargetIndent) and Parsed.IsEntry then
     begin
       Exists := False;
       for I := 0 to Count - 1 do
@@ -761,9 +520,8 @@ function AnalyzeYamlCursorContext(ADoc: TLspDocument; const APos: TLspPosition):
 var
   Stack: TYamlParentStack;
   L, CursorByte, EffectiveIndent, ParentLineIdx, CheckIdx: Integer;
-  PriorLine, CurLine: TYamlLogicalLine;
+  PriorLine, CurLine: TManifestLine;
   RawCurLine: string;
-  DummyQuoted: Boolean;
 begin
   Result := Default(TYamlCursorContext);
   if (ADoc = nil) or (APos.Line < 0) or (APos.Line >= ADoc.LineCount) then
@@ -772,39 +530,37 @@ begin
   Stack.Clear;
   for L := 0 to APos.Line - 1 do
   begin
-    PriorLine := ParseYamlLogicalLine(ADoc.GetLineText(L));
-    if PriorLine.IsBlank or PriorLine.IsSeqItem then
-      Continue;
-    if PriorLine.HasColon and (PriorLine.KeyName <> '') then
+    PriorLine := ReadManifestLine(ADoc, L);
+    if PriorLine.IsEntry then
     begin
-      Stack.CloseForKey(PriorLine.Indent);
-      Stack.Push(PriorLine.Indent, PriorLine.KeyName, L);
+      Stack.CloseForKey(PriorLine.Tokens.Indent);
+      Stack.Push(PriorLine.Tokens.Indent, PriorLine.KeyName, L);
     end;
   end;
 
-  RawCurLine := ADoc.GetLineText(APos.Line);
-  CurLine := ParseYamlLogicalLine(RawCurLine);
+  CurLine := ReadManifestLine(ADoc, APos.Line);
+  RawCurLine := CurLine.Text;
   CursorByte := Utf16ColToByteIndex(RawCurLine, APos.Character);
 
-  if (CurLine.CommentStartByte > 0) and (CursorByte > CurLine.CommentStartByte) then
+  if (CurLine.Tokens.CommentStart > 0) and (CursorByte > CurLine.Tokens.CommentStart) then
   begin
     Result.InComment := True;
     Exit;
   end;
 
-  if CurLine.IsBlank then
+  if CurLine.Tokens.IsBlank then
   begin
     EffectiveIndent := CursorByte - 1;
     if EffectiveIndent < 0 then
       EffectiveIndent := 0;
     Stack.CloseForKey(EffectiveIndent);
   end
-  else if CurLine.IsSeqItem and (CursorByte > CurLine.Indent) then
+  else if CurLine.Tokens.IsSequenceItem and (CursorByte > CurLine.Tokens.Indent) then
   begin
-    EffectiveIndent := CurLine.Indent;
+    EffectiveIndent := CurLine.Tokens.Indent;
     Stack.CloseForSeqItem(EffectiveIndent, @IsSequenceFieldKey);
   end
-  else if CursorByte <= CurLine.Indent then
+  else if CursorByte <= CurLine.Tokens.Indent then
   begin
     EffectiveIndent := CursorByte - 1;
     if EffectiveIndent < 0 then
@@ -813,7 +569,7 @@ begin
   end
   else
   begin
-    EffectiveIndent := CurLine.Indent;
+    EffectiveIndent := CurLine.Tokens.Indent;
     Stack.CloseForKey(EffectiveIndent);
   end;
 
@@ -826,7 +582,7 @@ begin
 
   Result.Valid := True;
 
-  if CurLine.IsSeqItem and (CursorByte > CurLine.Indent) then
+  if CurLine.Tokens.IsSequenceItem and (CursorByte > CurLine.Tokens.Indent) then
   begin
     Result.Role := ycrSeqItem;
     Result.CanonicalField := MakeCanonicalField(Result.CanonicalParent, '');
@@ -835,8 +591,7 @@ begin
     if ParentLineIdx >= 0 then
       for L := ParentLineIdx + 1 to APos.Line - 1 do
       begin
-        PriorLine := ParseYamlLogicalLine(ADoc.GetLineText(L));
-        if PriorLine.IsSeqItem then
+        if ReadManifestLine(ADoc, L).Tokens.IsSequenceItem then
         begin
           Result.IsFirstListElement := False;
           Break;
@@ -844,70 +599,51 @@ begin
       end;
 
     CheckIdx := CursorByte - 1;
-    while (CheckIdx > CurLine.DashByte) and IsSpaceOrTab(RawCurLine[CheckIdx]) do
+    while (CheckIdx > CurLine.Tokens.Content.First) and IsSpaceOrTab(RawCurLine[CheckIdx]) do
       Dec(CheckIdx);
-    Result.TriggeredRightAfterDelim := (CheckIdx = CurLine.DashByte) and (CursorByte > CurLine.DashByte + 1);
+    Result.TriggeredRightAfterDelim := (CheckIdx = CurLine.Tokens.Content.First) and (CursorByte > CurLine.Tokens.Content.First + 1);
 
-    if CurLine.SeqValStartByte > 0 then
-      ExtractTokenBoundsAndQuotes(RawCurLine, APos.Line, CurLine.SeqValStartByte, CurLine.TrimRightEnd, CursorByte,
-        Result.TokenText, Result.IsQuotedToken, Result.TokenRange, Result.ReplaceRange)
-    else
-    begin
-      Result.TokenText := '';
-      Result.TokenRange := MakeLineRange(APos.Line, RawCurLine, CursorByte, CursorByte);
-      Result.ReplaceRange := Result.TokenRange;
-    end;
+    SetCursorToken(Result, APos.Line, RawCurLine, CurLine.Tokens.Item, CursorByte);
     Exit;
   end;
 
-  if (not CurLine.IsBlank) and (CursorByte > CurLine.Indent) and CurLine.HasColon then
+  if (not CurLine.Tokens.IsBlank) and (CursorByte > CurLine.Tokens.Indent) and (CurLine.Tokens.ColonByte > 0) then
   begin
     Result.CurrentKey := CurLine.KeyName;
     Result.HasColonOnLine := True;
-    if CurLine.ValStartByte > 0 then
-      Result.InlineScalarValue := StripQuotes(
-        Copy(RawCurLine, CurLine.ValStartByte, CurLine.ValEndByte - CurLine.ValStartByte + 1), DummyQuoted);
+    Result.InlineScalarValue := CurLine.ScalarValue;
 
-    if CursorByte <= CurLine.ColonByte then
+    if CursorByte <= CurLine.Tokens.ColonByte then
     begin
       Result.Role := ycrKey;
       Result.CanonicalField := MakeCanonicalField(Result.CanonicalParent, Result.CurrentKey);
-      ExtractTokenBoundsAndQuotes(RawCurLine, APos.Line, CurLine.KeyStartByte, CurLine.KeyEndByte, CursorByte,
-        Result.TokenText, Result.IsQuotedToken, Result.TokenRange, Result.ReplaceRange);
+      SetCursorToken(Result, APos.Line, RawCurLine, CurLine.Tokens.Key, CursorByte);
       CollectSiblingKeysInMapping(ADoc, ParentLineIdx, APos.Line, EffectiveIndent, Result.ExistingKeys);
     end
     else
     begin
       Result.CanonicalField := MakeCanonicalField(Result.CanonicalParent, Result.CurrentKey);
-      if TryCheckInlineBracketList(RawCurLine, APos.Line, CurLine.ValStartByte, CurLine.EffectiveLen, CursorByte,
-           Result.TokenText, Result.IsQuotedToken, Result.IsFirstListElement, Result.TriggeredRightAfterDelim,
-           Result.TokenRange, Result.ReplaceRange) then
+      if TrySetFlowListToken(Result, APos.Line, RawCurLine, CurLine.Tokens.Value, CursorByte) then
       begin
         Result.Role := ycrSeqItem;
         Exit;
       end;
 
-      if IsMappingOnlyScopeAndKey(Result.CanonicalParent, Result.CurrentKey) then
+      if IsMappingOnlyScopeAndKey(Result.CanonicalParent, Result.CurrentKey) or
+         IsYamlFlowCollection(RawCurLine, CurLine.Tokens.Value) then
       begin
         Result.Role := ycrNone;
         Exit;
       end;
 
       Result.Role := ycrScalarValue;
+      Result.IsFirstListElement := True; // a single value is a list of one item
       CheckIdx := CursorByte - 1;
-      while (CheckIdx > CurLine.ColonByte) and IsSpaceOrTab(RawCurLine[CheckIdx]) do
+      while (CheckIdx > CurLine.Tokens.ColonByte) and IsSpaceOrTab(RawCurLine[CheckIdx]) do
         Dec(CheckIdx);
-      Result.TriggeredRightAfterDelim := (CheckIdx = CurLine.ColonByte) and (CursorByte > CurLine.ColonByte + 1);
+      Result.TriggeredRightAfterDelim := (CheckIdx = CurLine.Tokens.ColonByte) and (CursorByte > CurLine.Tokens.ColonByte + 1);
 
-      if CurLine.ValStartByte > 0 then
-        ExtractTokenBoundsAndQuotes(RawCurLine, APos.Line, CurLine.ValStartByte, CurLine.ValEndByte, CursorByte,
-          Result.TokenText, Result.IsQuotedToken, Result.TokenRange, Result.ReplaceRange)
-      else
-      begin
-        Result.TokenText := '';
-        Result.TokenRange := MakeLineRange(APos.Line, RawCurLine, CursorByte, CursorByte);
-        Result.ReplaceRange := Result.TokenRange;
-      end;
+      SetCursorToken(Result, APos.Line, RawCurLine, CurLine.Tokens.Value, CursorByte);
     end;
     Exit;
   end;
@@ -919,21 +655,14 @@ begin
   end;
 
   Result.Role := ycrKey;
-  Result.HasColonOnLine := False;
-  if (not CurLine.IsBlank) and (CursorByte > CurLine.Indent) then
-  begin
-    Result.CurrentKey := CurLine.KeyName;
-    Result.CanonicalField := MakeCanonicalField(Result.CanonicalParent, Result.CurrentKey);
-    ExtractTokenBoundsAndQuotes(RawCurLine, APos.Line, CurLine.KeyStartByte, CurLine.KeyEndByte, CursorByte,
-      Result.TokenText, Result.IsQuotedToken, Result.TokenRange, Result.ReplaceRange);
-  end
+  Result.CanonicalField := Result.CanonicalParent;
+  if CurLine.Tokens.IsBlank or (CursorByte <= CurLine.Tokens.Indent) then
+    SetCursorToken(Result, APos.Line, RawCurLine, TYamlSpan.Create(CursorByte, CursorByte - 1), CursorByte)
   else
   begin
-    Result.CurrentKey := '';
-    Result.CanonicalField := Result.CanonicalParent;
-    Result.TokenText := '';
-    Result.TokenRange := MakeLineRange(APos.Line, RawCurLine, CursorByte, CursorByte);
-    Result.ReplaceRange := Result.TokenRange;
+    SetCursorToken(Result, APos.Line, RawCurLine, CurLine.KeyOrContent, CursorByte);
+    Result.CurrentKey := Result.TokenText;
+    Result.CanonicalField := MakeCanonicalField(Result.CanonicalParent, Result.CurrentKey);
   end;
   CollectSiblingKeysInMapping(ADoc, ParentLineIdx, APos.Line, EffectiveIndent, Result.ExistingKeys);
 end;
@@ -1198,14 +927,72 @@ begin
   end;
 end;
 
-function DescribeDependencyLockStatus(const AManifestPath, ADepKey, AInlineScalar: string;
-  ADoc: TLspDocument; AKeyLine: Integer): string;
+// The url and path of a dependency written as a flow mapping: '{path: ../lib}'.
+procedure ReadFlowDependencySource(const Line: TManifestLine; out Url, Path: string);
 var
-  ProjDir, TargetUrl, TargetPath, ResolvedLocal, SubLineRaw: string;
+  Flow: TYamlFlowTokens;
+  Part, Key, Value: TYamlSpan;
+  I, ColonByte: Integer;
+  KeyName: string;
+begin
+  Url := '';
+  Path := '';
+  Flow := TokenizeYamlFlow(Line.Text, Line.Tokens.Value);
+  for I := 0 to High(Flow.Parts) do
+  begin
+    Part := Flow.Parts[I].Trimmed(Line.Text);
+    if Part.IsEmpty or not SplitYamlKeyValue(Line.Text, Part, True, ColonByte, Key, Value) then
+      Continue;
+    KeyName := DecodeYamlScalar(Line.Text, Key).Text;
+    if KeyName = 'url' then
+      Url := DecodeYamlScalar(Line.Text, Value).Text
+    else if KeyName = 'path' then
+      Path := DecodeYamlScalar(Line.Text, Value).Text;
+  end;
+end;
+
+{ Where the dependency declared on line KeyLine comes from: its URL without the version, or its local path;
+  both are '' when the line and the lines below it name neither. }
+procedure ReadDependencySource(Doc: TLspDocument; KeyLine: Integer; out Url, Path: string);
+var
+  Key, Line: TManifestLine;
+  L: Integer;
+begin
+  Url := '';
+  Path := '';
+  Key := ReadManifestLine(Doc, KeyLine);
+  if IsYamlFlowCollection(Key.Text, Key.Tokens.Value) then
+  begin
+    ReadFlowDependencySource(Key, Url, Path);
+    Exit;
+  end;
+  if not Key.Tokens.Value.IsEmpty then
+  begin
+    if Pos('://', Key.ScalarValue) > 0 then
+      Url := ExtractUrlBaseBeforeAt(Key.ScalarValue)
+    else
+      Path := Key.ScalarValue;
+    Exit;
+  end;
+  for L := KeyLine + 1 to Doc.LineCount - 1 do
+  begin
+    Line := ReadManifestLine(Doc, L);
+    if Line.Tokens.IsBlank then
+      Continue;
+    if Line.Tokens.Indent <= Key.Tokens.Indent then
+      Break;
+    if Line.IsEntry and (Line.KeyName = 'url') then
+      Url := Line.ScalarValue
+    else if Line.IsEntry and (Line.KeyName = 'path') then
+      Path := Line.ScalarValue;
+  end;
+end;
+
+function DescribeDependencyLockStatus(const AManifestPath: string; ADoc: TLspDocument; AKeyLine: Integer): string;
+var
+  ProjDir, TargetUrl, TargetPath, ResolvedLocal: string;
   Lock: TLockFile;
-  I, L, KeyIndent: Integer;
-  Parsed: TYamlLogicalLine;
-  DummyQuoted: Boolean;
+  I: Integer;
 begin
   Result := '';
   if AManifestPath = '' then
@@ -1214,35 +1001,7 @@ begin
   if ProjDir = '' then
     Exit;
 
-  TargetUrl := '';
-  TargetPath := '';
-  if AInlineScalar <> '' then
-  begin
-    if (Pos('://', AInlineScalar) > 0) then
-      TargetUrl := ExtractUrlBaseBeforeAt(AInlineScalar)
-    else
-      TargetPath := AInlineScalar;
-  end
-  else if (ADoc <> nil) and (AKeyLine >= 0) and (AKeyLine < ADoc.LineCount) then
-  begin
-    KeyIndent := ParseYamlLogicalLine(ADoc.GetLineText(AKeyLine)).Indent;
-    for L := AKeyLine + 1 to ADoc.LineCount - 1 do
-    begin
-      SubLineRaw := ADoc.GetLineText(L);
-      Parsed := ParseYamlLogicalLine(SubLineRaw);
-      if Parsed.IsBlank then
-        Continue;
-      if Parsed.Indent <= KeyIndent then
-        Break;
-      if Parsed.HasColon and (Parsed.ValStartByte > 0) then
-      begin
-        if Parsed.KeyName = 'url' then
-          TargetUrl := StripQuotes(Copy(SubLineRaw, Parsed.ValStartByte, Parsed.ValEndByte - Parsed.ValStartByte + 1), DummyQuoted)
-        else if Parsed.KeyName = 'path' then
-          TargetPath := StripQuotes(Copy(SubLineRaw, Parsed.ValStartByte, Parsed.ValEndByte - Parsed.ValStartByte + 1), DummyQuoted);
-      end;
-    end;
-  end;
+  ReadDependencySource(ADoc, AKeyLine, TargetUrl, TargetPath);
 
   if TargetPath <> '' then
   begin
@@ -1305,6 +1064,23 @@ begin
   Result := False;
 end;
 
+{ Makes Value what Item writes at the cursor: escaped for the quotes around it, quoted when it is no plain
+  value. The client filters by the text it finds there, so the filter is escaped the same way. }
+procedure SetCompletionValue(var Item: TLspCompletionItem; const Ctx: TYamlCursorContext; const Value: string);
+begin
+  Item.HasTextEdit := True;
+  if Ctx.TokenQuoting = yqNone then
+  begin
+    Item.FilterText := Value;
+    Item.TextEdit := TLspTextEdit.Create(Ctx.TokenRange, YamlScalar(Value, False, Ctx.TokenInFlow));
+  end
+  else
+  begin
+    Item.FilterText := YamlEscape(Value, Ctx.TokenQuoting);
+    Item.TextEdit := TLspTextEdit.Create(Ctx.TokenRange, Item.FilterText);
+  end;
+end;
+
 procedure BuildRelativePathCompletions(const AManifestPath: string; const ACtx: TYamlCursorContext;
   AIncludePascalFiles, AIncludeArchives, ARequireDotPrefix: Boolean;
   const AFileExts: array of string; var AList: TLspCompletionList);
@@ -1330,9 +1106,7 @@ var
     Item.Kind := AKind;
     Item.Detail := ADetail;
     Item.SortText := ASortGroup + '_' + LowerCase(ARelPath);
-    Item.FilterText := ARelPath;
-    Item.HasTextEdit := True;
-    Item.TextEdit := TLspTextEdit.Create(ACtx.ReplaceRange, ARelPath);
+    SetCompletionValue(Item, ACtx, ARelPath);
     SetLength(AList.Items, OutCount + 1);
     AList.Items[OutCount] := Item;
     Inc(OutCount);
@@ -1570,7 +1344,7 @@ begin
         '**`' + Ctx.TokenText + '`** — *dependency alias*' + #10#10 +
         'Local dependency identifier in `nik.yaml`. Maps to a `./` / `../` local path/archive, ' +
         'a `https://...@<semver|commit|branch|tag>` Git repository, or a `{ url, version, rev, branch, tag, path, subpath }` mapping.';
-      DynamicExtra := DescribeDependencyLockStatus(AManifestPath, Ctx.TokenText, Ctx.InlineScalarValue, ADoc, APos.Line);
+      DynamicExtra := DescribeDependencyLockStatus(AManifestPath, ADoc, APos.Line);
       if DynamicExtra <> '' then
         Result.Markdown := Result.Markdown + #10#10 + DynamicExtra;
       Exit;
@@ -1607,7 +1381,7 @@ begin
     Exit;
   end;
 
-  if (Ctx.Role = ycrScalarValue) or (Ctx.Role = ycrSeqItem) then
+  if ((Ctx.Role = ycrScalarValue) or (Ctx.Role = ycrSeqItem)) and not Ctx.TokenIsInvalid then
   begin
     // 1. Dynamic SDK version hover on toolchain.fpc: <version>
     if Ctx.CanonicalField = 'toolchain.fpc' then
@@ -1675,7 +1449,7 @@ begin
     // 3. Dynamic compact dependency value hover
     if Ctx.CanonicalParent = 'dependencies' then
     begin
-      DynamicExtra := DescribeDependencyLockStatus(AManifestPath, Ctx.CurrentKey, Ctx.TokenText, ADoc, APos.Line);
+      DynamicExtra := DescribeDependencyLockStatus(AManifestPath, ADoc, APos.Line);
       if DynamicExtra <> '' then
       begin
         Result.HasValue := True;
@@ -1732,7 +1506,7 @@ begin
     Exit;
 
   Ctx := AnalyzeYamlCursorContext(ADoc, APos);
-  if (not Ctx.Valid) or Ctx.InComment or (Ctx.TokenText = '') then
+  if (not Ctx.Valid) or Ctx.InComment or (Ctx.TokenText = '') or Ctx.TokenIsInvalid then
     Exit;
 
   // 1. Go to Definition on entry: src/main.pas
@@ -1867,7 +1641,7 @@ begin
       Item.SortText := Format('%.2d_%s', [I, KeySpecs[I].Name]);
       Item.FilterText := KeySpecs[I].Name;
 
-      if Ctx.HasColonOnLine or Ctx.IsQuotedToken then
+      if Ctx.HasColonOnLine or (Ctx.TokenQuoting <> yqNone) then
         NewVal := KeySpecs[I].Name
       else if KeySpecs[I].ValueKind = mvkScalar then
         NewVal := KeySpecs[I].Name + ': '
@@ -1875,7 +1649,7 @@ begin
         NewVal := KeySpecs[I].Name + ':';
 
       Item.HasTextEdit := True;
-      Item.TextEdit := TLspTextEdit.Create(Ctx.ReplaceRange, NewVal);
+      Item.TextEdit := TLspTextEdit.Create(Ctx.TokenRange, NewVal);
       Result.Items[OutCount] := Item;
       Inc(OutCount);
     end;
@@ -1919,7 +1693,7 @@ begin
         Item.SortText := Format('%.2d_%s', [I, SdkCands[I].Version]);
         Item.FilterText := SdkCands[I].Version;
         Item.HasTextEdit := True;
-        Item.TextEdit := TLspTextEdit.Create(Ctx.ReplaceRange, SdkCands[I].Version);
+        Item.TextEdit := TLspTextEdit.Create(Ctx.TokenRange, SdkCands[I].Version);
         Result.Items[I] := Item;
       end;
       Exit;
@@ -1944,12 +1718,12 @@ begin
         Item.DocumentationMarkdown := 'Clears inherited directories before appending subsequent paths.';
         Item.SortText := '99_$reset';
         Item.FilterText := '$reset';
-        if Ctx.IsQuotedToken then
+        if Ctx.TokenQuoting <> yqNone then
           NewVal := '$reset'
         else
           NewVal := '"$reset"';
         Item.HasTextEdit := True;
-        Item.TextEdit := TLspTextEdit.Create(Ctx.ReplaceRange, NewVal);
+        Item.TextEdit := TLspTextEdit.Create(Ctx.TokenRange, NewVal);
         OutCount := Length(Result.Items);
         SetLength(Result.Items, OutCount + 1);
         Result.Items[OutCount] := Item;
@@ -2011,13 +1785,13 @@ begin
         Item.SortText := Format('%.2d_%s', [I, EnumSpecs[I].Value]);
         Item.FilterText := EnumSpecs[I].Value;
 
-        if (EnumSpecs[I].Value = '$reset') and (not Ctx.IsQuotedToken) then
+        if (EnumSpecs[I].Value = '$reset') and (Ctx.TokenQuoting = yqNone) then
           NewVal := '"$reset"'
         else
           NewVal := EnumSpecs[I].Value;
 
         Item.HasTextEdit := True;
-        Item.TextEdit := TLspTextEdit.Create(Ctx.ReplaceRange, NewVal);
+        Item.TextEdit := TLspTextEdit.Create(Ctx.TokenRange, NewVal);
         Result.Items[OutCount] := Item;
         Inc(OutCount);
       end;
@@ -2040,10 +1814,9 @@ type
 var
   Frames: array of TSymFrame;
   FrameCount, SymCount, L, I: Integer;
-  RawLine, ScalarDetail: string;
-  Parsed: TYamlLogicalLine;
+  Parsed: TManifestLine;
+  Scalar: TYamlScalar;
   Sym: TLspDocumentSymbol;
-  DummyQuoted: Boolean;
 begin
   Result := nil;
   if (ADoc = nil) or (ADoc.LineCount <= 0) then
@@ -2055,12 +1828,11 @@ begin
 
   for L := 0 to ADoc.LineCount - 1 do
   begin
-    RawLine := ADoc.GetLineText(L);
-    Parsed := ParseYamlLogicalLine(RawLine);
-    if Parsed.IsBlank or Parsed.IsSeqItem or (not Parsed.HasColon) or (Parsed.KeyName = '') then
+    Parsed := ReadManifestLine(ADoc, L);
+    if not Parsed.IsEntry then
       Continue;
 
-    while (FrameCount > 0) and (Frames[FrameCount - 1].Indent >= Parsed.Indent) do
+    while (FrameCount > 0) and (Frames[FrameCount - 1].Indent >= Parsed.Tokens.Indent) do
       Dec(FrameCount);
 
     Sym := Default(TLspDocumentSymbol);
@@ -2070,13 +1842,19 @@ begin
       Sym.ParentIndex := -1;
 
     Sym.Name := Parsed.KeyName;
-    if Parsed.ValStartByte > 0 then
+    if IsYamlFlowCollection(Parsed.Text, Parsed.Tokens.Value) then
     begin
-      ScalarDetail := StripQuotes(Copy(RawLine, Parsed.ValStartByte, Parsed.ValEndByte - Parsed.ValStartByte + 1), DummyQuoted);
-      Sym.Detail := ScalarDetail;
-      if (Length(ScalarDetail) >= 2) and (ScalarDetail[1] = '[') then
+      Sym.Detail := Parsed.Tokens.Value.TextIn(Parsed.Text);
+      if Sym.Detail[1] = '[' then
         Sym.Kind := lskArray
-      else if SameText(ScalarDetail, 'true') or SameText(ScalarDetail, 'false') then
+      else
+        Sym.Kind := lskProperty;
+    end
+    else if not Parsed.Tokens.Value.IsEmpty then
+    begin
+      Scalar := DecodeYamlScalar(Parsed.Text, Parsed.Tokens.Value);
+      Sym.Detail := Scalar.Text;
+      if (Scalar.Quoting = yqNone) and (SameText(Scalar.Text, 'true') or SameText(Scalar.Text, 'false')) then
         Sym.Kind := lskBoolean
       else
         Sym.Kind := lskProperty;
@@ -2092,8 +1870,8 @@ begin
         Sym.Kind := lskNamespace;
     end;
 
-    Sym.SelectionRange := MakeLineRange(L, RawLine, Parsed.KeyStartByte, Parsed.KeyEndByte + 1);
-    Sym.Range := MakeLineRange(L, RawLine, Parsed.KeyStartByte, Parsed.TrimRightEnd + 1);
+    Sym.SelectionRange := MakeSpanRange(L, Parsed.Text, Parsed.Tokens.Key);
+    Sym.Range := MakeSpanRange(L, Parsed.Text, Parsed.Tokens.Content);
 
     SetLength(Result, SymCount + 1);
     Result[SymCount] := Sym;
@@ -2102,7 +1880,7 @@ begin
       Result[Frames[I].SymbolIdx].Range.EndPos := Sym.Range.EndPos;
 
     SetLength(Frames, FrameCount + 1);
-    Frames[FrameCount].Indent := Parsed.Indent;
+    Frames[FrameCount].Indent := Parsed.Tokens.Indent;
     Frames[FrameCount].SymbolIdx := SymCount;
     Inc(FrameCount);
     Inc(SymCount);
@@ -2120,10 +1898,10 @@ var
   Stack: TYamlParentStack;
   PatternHints: TLspInlayHintArray;
   L, I, HintCount: Integer;
-  RawLine, ParentPath, RootArt, CanonParent, CanonField, ScalarVal: string;
-  TargetUrl, ResolvedLocal, LabelStr, TooltipStr, ProjDir: string;
-  Parsed: TYamlLogicalLine;
-  IsOverlay, DummyQuoted, SdksLoaded, LockLoaded, FoundLock: Boolean;
+  ParentPath, RootArt, CanonParent, CanonField, ScalarVal: string;
+  TargetUrl, TargetPath, ResolvedLocal, LabelStr, TooltipStr, ProjDir: string;
+  Parsed: TManifestLine;
+  IsOverlay, SdksLoaded, LockLoaded, FoundLock: Boolean;
   SdkCands: TSdkVersionCandidateArray;
   Lock: TLockFile;
   HintPos: TLspPosition;
@@ -2187,25 +1965,21 @@ begin
 
   for L := 0 to Doc.LineCount - 1 do
   begin
-    RawLine := Doc.GetLineText(L);
-    Parsed := ParseYamlLogicalLine(RawLine);
-    if Parsed.IsBlank or Parsed.IsSeqItem or (not Parsed.HasColon) or (Parsed.KeyName = '') then
+    Parsed := ReadManifestLine(Doc, L);
+    if not Parsed.IsEntry then
       Continue;
 
-    Stack.CloseForKey(Parsed.Indent);
+    Stack.CloseForKey(Parsed.Tokens.Indent);
 
     ParentPath := Stack.Path;
 
     ClassifyManifestScope(ParentPath, RootArt, CanonParent, IsOverlay);
     CanonField := MakeCanonicalField(CanonParent, Parsed.KeyName);
 
-    if (L >= Range.StartPos.Line) and (L <= Range.EndPos.Line) and (Parsed.ValStartByte > 0) then
+    if (L >= Range.StartPos.Line) and (L <= Range.EndPos.Line) and (not Parsed.Tokens.Value.IsEmpty) then
     begin
-      ScalarVal := StripQuotes(
-        Copy(RawLine, Parsed.ValStartByte, Parsed.ValEndByte - Parsed.ValStartByte + 1),
-        DummyQuoted
-      );
-      HintPos := TLspPosition.Create(L, ByteIndexToUtf16Col(RawLine, Parsed.TrimRightEnd + 1));
+      ScalarVal := Parsed.ScalarValue;
+      HintPos := TLspPosition.Create(L, ByteIndexToUtf16Col(Parsed.Text, Parsed.Tokens.Content.Last + 1));
 
       if (CanonField = 'toolchain.fpc') and IsExactFpcVersion(ScalarVal) then
       begin
@@ -2234,11 +2008,9 @@ begin
       else if (CanonParent = 'dependencies') or
               ((CanonParent = 'depMapping') and ((Parsed.KeyName = 'url') or (Parsed.KeyName = 'path'))) then
       begin
-        if Pos('://', ScalarVal) > 0 then
+        ReadDependencySource(Doc, L, TargetUrl, TargetPath);
+        if TargetUrl <> '' then
         begin
-          TargetUrl := ExtractUrlBaseBeforeAt(ScalarVal);
-
-          if TargetUrl <> '' then
           begin
             EnsureLockLoaded;
             FoundLock := False;
@@ -2276,10 +2048,10 @@ begin
             end;
           end;
         end
-        else if (ScalarVal <> '') and (ProjDir <> '') and
+        else if (TargetPath <> '') and (ProjDir <> '') and
                 ((CanonParent = 'dependencies') or (Parsed.KeyName = 'path')) then
         begin
-          ResolvedLocal := ResolveRelativePath(ProjDir, ScalarVal);
+          ResolvedLocal := ResolveRelativePath(ProjDir, TargetPath);
           if DirectoryExists(ResolvedLocal) or FileExists(ResolvedLocal) then
             EmitHint(HintPos, 'local', 'Local path: `' + NormalizeForwardSlashes(ResolvedLocal) + '`')
           else
@@ -2289,9 +2061,9 @@ begin
     end;
 
     // Push container key onto stack when it has no inline value (or mapping header)
-    if Parsed.ValStartByte = 0 then
+    if Parsed.Tokens.Value.IsEmpty then
     begin
-      Stack.Push(Parsed.Indent, Parsed.KeyName, L);
+      Stack.Push(Parsed.Tokens.Indent, Parsed.KeyName, L);
     end;
   end;
 
@@ -2304,345 +2076,6 @@ begin
   end;
 end;
 
-type
-  TIntBoundArray = array of Integer;
-
-  TRawByteSlice = record
-    StartByte: Integer;
-    EndByte: Integer;
-  end;
-  TRawByteSliceArray = array of TRawByteSlice;
-
-function ScalarCodePointToUtf8(CodePoint: Cardinal): string;
-begin
-  if CodePoint < $80 then
-    Result := Chr(CodePoint)
-  else if CodePoint < $800 then
-    Result := Chr($C0 or (CodePoint shr 6)) + Chr($80 or (CodePoint and $3F))
-  else if CodePoint < $10000 then
-    Result := Chr($E0 or (CodePoint shr 12)) + Chr($80 or ((CodePoint shr 6) and $3F)) +
-      Chr($80 or (CodePoint and $3F))
-  else
-    Result := Chr($F0 or (CodePoint shr 18)) + Chr($80 or ((CodePoint shr 12) and $3F)) +
-      Chr($80 or ((CodePoint shr 6) and $3F)) + Chr($80 or (CodePoint and $3F));
-end;
-
-procedure DecodeYamlScalarWithByteMap(const RawLine: string; RawStartByte, RawEndByte: Integer;
-  out Decoded: string; out MapStart, MapEndExcl: TIntBoundArray;
-  out TokenStartByte, TokenEndByteExcl: Integer);
-var
-  S, E, I, J, Digits, OutLen: Integer;
-  Esc: Char;
-  CodePoint: Cardinal;
-  Emitted: string;
-
-  procedure AppendMappedBytes(const Bytes: string; SrcStart, SrcEndExcl: Integer);
-  var
-    K: Integer;
-  begin
-    if Bytes = '' then
-      Exit;
-    SetLength(MapStart, OutLen + Length(Bytes));
-    SetLength(MapEndExcl, OutLen + Length(Bytes));
-    for K := 1 to Length(Bytes) do
-    begin
-      MapStart[OutLen] := SrcStart;
-      MapEndExcl[OutLen] := SrcEndExcl;
-      Inc(OutLen);
-    end;
-    Decoded := Decoded + Bytes;
-  end;
-
-begin
-  Decoded := '';
-  MapStart := nil;
-  MapEndExcl := nil;
-  OutLen := 0;
-
-  S := RawStartByte;
-  E := RawEndByte;
-  while (S <= E) and IsSpaceOrTab(RawLine[S]) do
-    Inc(S);
-  while (E >= S) and IsSpaceOrTab(RawLine[E]) do
-    Dec(E);
-
-  if S > E then
-  begin
-    TokenStartByte := RawStartByte;
-    TokenEndByteExcl := RawStartByte;
-    Exit;
-  end;
-
-  if (RawLine[S] = '''') and (E > S) and (RawLine[E] = '''') then
-  begin
-    TokenStartByte := S + 1;
-    TokenEndByteExcl := E;
-    I := S + 1;
-    while I <= E - 1 do
-    begin
-      if (RawLine[I] = '''') and (I + 1 <= E - 1) and (RawLine[I + 1] = '''') then
-      begin
-        AppendMappedBytes('''', I, I + 2);
-        Inc(I, 2);
-      end
-      else
-      begin
-        AppendMappedBytes(RawLine[I], I, I + 1);
-        Inc(I);
-      end;
-    end;
-    Exit;
-  end;
-
-  if (RawLine[S] = '"') and (E > S) and (RawLine[E] = '"') then
-  begin
-    TokenStartByte := S + 1;
-    TokenEndByteExcl := E;
-    I := S + 1;
-    while I <= E - 1 do
-    begin
-      if (RawLine[I] = '\') and (I + 1 <= E - 1) then
-      begin
-        Esc := RawLine[I + 1];
-        case Esc of
-          '"':  begin AppendMappedBytes('"', I, I + 2); Inc(I, 2); end;
-          '\':  begin AppendMappedBytes('\', I, I + 2); Inc(I, 2); end;
-          '/':  begin AppendMappedBytes('/', I, I + 2); Inc(I, 2); end;
-          ' ':  begin AppendMappedBytes(' ', I, I + 2); Inc(I, 2); end;
-          #9, 't': begin AppendMappedBytes(#9, I, I + 2); Inc(I, 2); end;
-          '0':  begin AppendMappedBytes(#0, I, I + 2); Inc(I, 2); end;
-          'a':  begin AppendMappedBytes(#7, I, I + 2); Inc(I, 2); end;
-          'b':  begin AppendMappedBytes(#8, I, I + 2); Inc(I, 2); end;
-          'n':  begin AppendMappedBytes(#10, I, I + 2); Inc(I, 2); end;
-          'v':  begin AppendMappedBytes(#11, I, I + 2); Inc(I, 2); end;
-          'f':  begin AppendMappedBytes(#12, I, I + 2); Inc(I, 2); end;
-          'r':  begin AppendMappedBytes(#13, I, I + 2); Inc(I, 2); end;
-          'e':  begin AppendMappedBytes(#27, I, I + 2); Inc(I, 2); end;
-          'N':  begin AppendMappedBytes(ScalarCodePointToUtf8($85), I, I + 2); Inc(I, 2); end;
-          '_':  begin AppendMappedBytes(ScalarCodePointToUtf8($A0), I, I + 2); Inc(I, 2); end;
-          'L':  begin AppendMappedBytes(ScalarCodePointToUtf8($2028), I, I + 2); Inc(I, 2); end;
-          'P':  begin AppendMappedBytes(ScalarCodePointToUtf8($2029), I, I + 2); Inc(I, 2); end;
-          'x', 'u', 'U':
-            begin
-              if Esc = 'x' then
-                Digits := 2
-              else if Esc = 'u' then
-                Digits := 4
-              else
-                Digits := 8;
-              if I + 1 + Digits <= E - 1 then
-              begin
-                CodePoint := 0;
-                for J := I + 2 to I + 1 + Digits do
-                begin
-                  case RawLine[J] of
-                    '0'..'9': CodePoint := CodePoint * 16 + Cardinal(Ord(RawLine[J]) - Ord('0'));
-                    'a'..'f': CodePoint := CodePoint * 16 + Cardinal(Ord(RawLine[J]) - Ord('a') + 10);
-                    'A'..'F': CodePoint := CodePoint * 16 + Cardinal(Ord(RawLine[J]) - Ord('A') + 10);
-                  else
-                    CodePoint := Ord('?');
-                  end;
-                end;
-                Emitted := ScalarCodePointToUtf8(CodePoint);
-                AppendMappedBytes(Emitted, I, I + 2 + Digits);
-                Inc(I, 2 + Digits);
-              end
-              else
-              begin
-                AppendMappedBytes(RawLine[I], I, I + 1);
-                Inc(I);
-              end;
-            end;
-        else
-          begin
-            AppendMappedBytes(Esc, I, I + 2);
-            Inc(I, 2);
-          end;
-        end;
-      end
-      else
-      begin
-        AppendMappedBytes(RawLine[I], I, I + 1);
-        Inc(I);
-      end;
-    end;
-    Exit;
-  end;
-
-  TokenStartByte := S;
-  TokenEndByteExcl := E + 1;
-  for I := S to E do
-    AppendMappedBytes(RawLine[I], I, I + 1);
-end;
-
-{ True when a quote at RawLine[PosIdx] starts a quoted scalar inside a flow collection. }
-function FlowQuoteStartsAt(const RawLine: string; PosIdx, InnerStart: Integer): Boolean;
-var
-  Prev: Integer;
-begin
-  Prev := PosIdx - 1;
-  while (Prev >= InnerStart) and IsSpaceOrTab(RawLine[Prev]) do
-    Dec(Prev);
-  Result := (Prev < InnerStart) or (RawLine[Prev] in [',', '[', '{', ':']);
-end;
-
-function SplitFlowCollectionSlices(const RawLine: string; OpenByte, CloseByte: Integer): TRawByteSliceArray;
-var
-  InnerStart, InnerEnd, I, SegStart, DepthBracket, DepthBrace, Count, S, E: Integer;
-  InSingle, InDouble: Boolean;
-  Ch: Char;
-
-  procedure PushSlice(FromByte, ToByte: Integer);
-  begin
-    S := FromByte;
-    E := ToByte;
-    while (S <= E) and IsSpaceOrTab(RawLine[S]) do
-      Inc(S);
-    while (E >= S) and IsSpaceOrTab(RawLine[E]) do
-      Dec(E);
-    if S <= E then
-    begin
-      SetLength(Result, Count + 1);
-      Result[Count].StartByte := S;
-      Result[Count].EndByte := E;
-      Inc(Count);
-    end;
-  end;
-
-begin
-  Result := nil;
-  InnerStart := OpenByte + 1;
-  InnerEnd := CloseByte - 1;
-  if InnerStart > InnerEnd then
-    Exit;
-
-  Count := 0;
-  SegStart := InnerStart;
-  InSingle := False;
-  InDouble := False;
-  DepthBracket := 0;
-  DepthBrace := 0;
-  I := InnerStart;
-  while I <= InnerEnd do
-  begin
-    Ch := RawLine[I];
-    if InSingle then
-    begin
-      if Ch = '''' then
-      begin
-        if (I < InnerEnd) and (RawLine[I + 1] = '''') then
-          Inc(I)
-        else
-          InSingle := False;
-      end;
-    end
-    else if InDouble then
-    begin
-      if (Ch = '\') and (I < InnerEnd) then
-        Inc(I)
-      else if Ch = '"' then
-        InDouble := False;
-    end
-    else
-    begin
-      if (Ch = '''') and FlowQuoteStartsAt(RawLine, I, InnerStart) then
-        InSingle := True
-      else if (Ch = '"') and FlowQuoteStartsAt(RawLine, I, InnerStart) then
-        InDouble := True
-      else if Ch = '[' then
-        Inc(DepthBracket)
-      else if (Ch = ']') and (DepthBracket > 0) then
-        Dec(DepthBracket)
-      else if Ch = '{' then
-        Inc(DepthBrace)
-      else if (Ch = '}') and (DepthBrace > 0) then
-        Dec(DepthBrace)
-      else if (Ch = ',') and (DepthBracket = 0) and (DepthBrace = 0) then
-      begin
-        PushSlice(SegStart, I - 1);
-        SegStart := I + 1;
-      end;
-    end;
-    Inc(I);
-  end;
-  PushSlice(SegStart, InnerEnd);
-end;
-
-function SplitFlowKeyValueSlice(const RawLine: string; SliceStart, SliceEnd: Integer;
-  out KeyName: string; out ValStart, ValEnd: Integer): Boolean;
-var
-  I, DepthBracket, DepthBrace, KS, KE: Integer;
-  InSingle, InDouble, DummyQuoted: Boolean;
-  Ch: Char;
-begin
-  Result := False;
-  KeyName := '';
-  ValStart := 0;
-  ValEnd := 0;
-  InSingle := False;
-  InDouble := False;
-  DepthBracket := 0;
-  DepthBrace := 0;
-  I := SliceStart;
-  while I <= SliceEnd do
-  begin
-    Ch := RawLine[I];
-    if InSingle then
-    begin
-      if Ch = '''' then
-      begin
-        if (I < SliceEnd) and (RawLine[I + 1] = '''') then
-          Inc(I)
-        else
-          InSingle := False;
-      end;
-    end
-    else if InDouble then
-    begin
-      if (Ch = '\') and (I < SliceEnd) then
-        Inc(I)
-      else if Ch = '"' then
-        InDouble := False;
-    end
-    else
-    begin
-      if (Ch = '''') and FlowQuoteStartsAt(RawLine, I, SliceStart) then
-        InSingle := True
-      else if (Ch = '"') and FlowQuoteStartsAt(RawLine, I, SliceStart) then
-        InDouble := True
-      else if Ch = '[' then
-        Inc(DepthBracket)
-      else if (Ch = ']') and (DepthBracket > 0) then
-        Dec(DepthBracket)
-      else if Ch = '{' then
-        Inc(DepthBrace)
-      else if (Ch = '}') and (DepthBrace > 0) then
-        Dec(DepthBrace)
-      else if (Ch = ':') and (DepthBracket = 0) and (DepthBrace = 0) and
-              ((I = SliceEnd) or IsSpaceOrTab(RawLine[I + 1])) then
-      begin
-        KS := SliceStart;
-        KE := I - 1;
-        while (KS <= KE) and IsSpaceOrTab(RawLine[KS]) do
-          Inc(KS);
-        while (KE >= KS) and IsSpaceOrTab(RawLine[KE]) do
-          Dec(KE);
-        if KS > KE then
-          Exit(False);
-        KeyName := StripQuotes(Copy(RawLine, KS, KE - KS + 1), DummyQuoted);
-        ValStart := I + 1;
-        ValEnd := SliceEnd;
-        while (ValStart <= ValEnd) and IsSpaceOrTab(RawLine[ValStart]) do
-          Inc(ValStart);
-        while (ValEnd >= ValStart) and IsSpaceOrTab(RawLine[ValEnd]) do
-          Dec(ValEnd);
-        Exit(KeyName <> '');
-      end;
-    end;
-    Inc(I);
-  end;
-end;
-
 {$push}{$warn 6018 off}
 function BuildManifestPathDiagnostics(const ManifestPath: string; Doc: TLspDocument;
   const Parsed: TParsedManifest; const ProfileName: string): TLspDiagnosticArray;
@@ -2651,8 +2084,7 @@ var
   MainTarget, TestTarget: TPlatform;
   Stack: TYamlParentStack;
   L, I, DiagCount: Integer;
-  RawLine: string;
-  LineInfo: TYamlLogicalLine;
+  LineInfo: TManifestLine;
   IsOverlay, LockLoaded: Boolean;
   Lock: TLockFile;
   PathSegs: TStringArray;
@@ -2891,16 +2323,16 @@ var
     Result := False;
   end;
 
-  procedure CheckRawItemSlice(LineNo: Integer; const LineUtf8: string; StartByte, EndByte: Integer;
+  procedure CheckRawItemSlice(LineNo: Integer; const LineUtf8: string; const Raw: TYamlSpan;
     const BaseDir, FieldLabel: string);
   var
+    Scalar: TYamlScalar;
     Decoded: string;
-    MapStart, MapEndExcl: TIntBoundArray;
-    TokStart, TokEndExcl: Integer;
     Check: TSearchDirectoryCheck;
     Diag: TLspDiagnostic;
   begin
-    DecodeYamlScalarWithByteMap(LineUtf8, StartByte, EndByte, Decoded, MapStart, MapEndExcl, TokStart, TokEndExcl);
+    Scalar := DecodeYamlScalar(LineUtf8, Raw);
+    Decoded := Scalar.Text;
     if (Trim(Decoded) = '') or SameText(Trim(Decoded), '$reset') then
       Exit;
 
@@ -2909,7 +2341,7 @@ var
       if Length(MatchSearchPathPattern(BaseDir, Decoded)) > 0 then
         Exit;
       Diag := Default(TLspDiagnostic);
-      Diag.Range := MakeLineRange(LineNo, LineUtf8, TokStart, TokEndExcl);
+      Diag.Range := MakeSpanRange(LineNo, LineUtf8, Scalar.Source);
       Diag.Severity := ldsWarning;
       Diag.Source := 'nik.yaml';
       Diag.Message := Format('Pattern `%s` in `%s` matches no directory.', [Trim(Decoded), FieldLabel]);
@@ -2926,10 +2358,10 @@ var
     Diag := Default(TLspDiagnostic);
     if (Check.SegmentStartByte >= 1) and (Check.SegmentEndByte >= Check.SegmentStartByte) and
        (Check.SegmentEndByte <= Length(Decoded)) then
-      Diag.Range := MakeLineRange(LineNo, LineUtf8,
-        MapStart[Check.SegmentStartByte - 1], MapEndExcl[Check.SegmentEndByte - 1])
+      Diag.Range := MakeSpanRange(LineNo, LineUtf8,
+        Scalar.SourceSpan(Check.SegmentStartByte, Check.SegmentEndByte))
     else
-      Diag.Range := MakeLineRange(LineNo, LineUtf8, TokStart, TokEndExcl);
+      Diag.Range := MakeSpanRange(LineNo, LineUtf8, Scalar.Source);
 
     if Check.Status = sdsNotDirectory then
       Diag.Severity := ldsError
@@ -2943,24 +2375,24 @@ var
     Inc(DiagCount);
   end;
 
-  procedure CheckFlowSequenceValue(LineNo: Integer; const LineUtf8: string; ValStart, ValEnd: Integer;
+  procedure CheckFlowSequenceValue(LineNo: Integer; const LineUtf8: string; const Value: TYamlSpan;
     const BaseDir, FieldLabel: string);
   var
-    Items: TRawByteSliceArray;
+    Parts: TYamlSpanArray;
     K: Integer;
   begin
-    if (ValEnd > ValStart) and (LineUtf8[ValStart] = '[') and (LineUtf8[ValEnd] = ']') then
-    begin
-      Items := SplitFlowCollectionSlices(LineUtf8, ValStart, ValEnd);
-      for K := 0 to High(Items) do
-        CheckRawItemSlice(LineNo, LineUtf8, Items[K].StartByte, Items[K].EndByte, BaseDir, FieldLabel);
-    end;
+    if Value.IsEmpty or (LineUtf8[Value.First] <> '[') then
+      Exit;
+    Parts := TokenizeYamlFlow(LineUtf8, Value).Parts;
+    for K := 0 to High(Parts) do
+      CheckRawItemSlice(LineNo, LineUtf8, Parts[K], BaseDir, FieldLabel);
   end;
 
 var
   BaseDir, FieldLabel, SubKey: string;
-  MapEntries: TRawByteSliceArray;
-  K, SubValStart, SubValEnd: Integer;
+  MapEntries: TYamlSpanArray;
+  MapKey, MapValue: TYamlSpan;
+  K, ColonByte: Integer;
 begin
   Result := nil;
   if (ManifestPath = '') or (Doc = nil) or (Doc.LineCount <= 0) then
@@ -2983,16 +2415,12 @@ begin
 
   for L := 0 to Doc.LineCount - 1 do
   begin
-    RawLine := Doc.GetLineText(L);
-    LineInfo := ParseYamlLogicalLine(RawLine);
-    if LineInfo.IsBlank then
-      Continue;
-
-    if LineInfo.IsSeqItem then
+    LineInfo := ReadManifestLine(Doc, L);
+    if LineInfo.Tokens.IsSequenceItem then
     begin
-      Stack.CloseForSeqItem(LineInfo.Indent, @IsSequenceFieldKey);
+      Stack.CloseForSeqItem(LineInfo.Tokens.Indent, @IsSequenceFieldKey);
 
-      if LineInfo.SeqValStartByte <= 0 then
+      if LineInfo.Tokens.Item.IsEmpty then
         Continue;
 
       ParentPath := Stack.Path;
@@ -3006,46 +2434,48 @@ begin
         Continue;
 
       if ResolveFieldTarget(CanonParent, '', PathSegs, Overlay, BaseDir, FieldLabel) then
-        CheckRawItemSlice(L, RawLine, LineInfo.SeqValStartByte, LineInfo.TrimRightEnd, BaseDir, FieldLabel);
+        CheckRawItemSlice(L, LineInfo.Text, LineInfo.Tokens.Item, BaseDir, FieldLabel);
       Continue;
     end;
 
-    if (not LineInfo.HasColon) or (LineInfo.KeyName = '') then
+    if not LineInfo.IsEntry then
       Continue;
 
-    Stack.CloseForKey(LineInfo.Indent);
+    Stack.CloseForKey(LineInfo.Tokens.Indent);
 
     ParentPath := Stack.Path;
 
     ClassifyManifestScope(ParentPath, RootArt, CanonParent, IsOverlay);
     CanonField := MakeCanonicalField(CanonParent, LineInfo.KeyName);
 
-    if (LineInfo.ValStartByte > 0) and (RootArt <> '') and (RootArt <> 'template') then
+    if (not LineInfo.Tokens.Value.IsEmpty) and (RootArt <> '') and (RootArt <> 'template') then
     begin
       SplitDotSegments(ParentPath, PathSegs);
       if ResolveOverlayContext(PathSegs, Overlay, OverlayActive) and OverlayActive then
       begin
-        if (RawLine[LineInfo.ValStartByte] = '[') and
+        if (LineInfo.Text[LineInfo.Tokens.Value.First] = '[') and
            ResolveFieldTarget(CanonField, '', PathSegs, Overlay, BaseDir, FieldLabel) then
-          CheckFlowSequenceValue(L, RawLine, LineInfo.ValStartByte, LineInfo.ValEndByte, BaseDir, FieldLabel)
-        else if (CanonParent = 'dependencies') and (LineInfo.ValEndByte > LineInfo.ValStartByte) and
-                (RawLine[LineInfo.ValStartByte] = '{') and (RawLine[LineInfo.ValEndByte] = '}') then
+          CheckFlowSequenceValue(L, LineInfo.Text, LineInfo.Tokens.Value, BaseDir, FieldLabel)
+        else if (CanonParent = 'dependencies') and (LineInfo.Text[LineInfo.Tokens.Value.First] = '{') then
         begin
-          MapEntries := SplitFlowCollectionSlices(RawLine, LineInfo.ValStartByte, LineInfo.ValEndByte);
+          MapEntries := TokenizeYamlFlow(LineInfo.Text, LineInfo.Tokens.Value).Parts;
           for K := 0 to High(MapEntries) do
-            if SplitFlowKeyValueSlice(RawLine, MapEntries[K].StartByte, MapEntries[K].EndByte,
-                 SubKey, SubValStart, SubValEnd) and
-               ((SubKey = 'unitPaths') or (SubKey = 'includePaths') or (SubKey = 'excludePaths')) and
+          begin
+            if not SplitYamlKeyValue(LineInfo.Text, MapEntries[K], True, ColonByte, MapKey, MapValue) then
+              Continue;
+            SubKey := DecodeYamlScalar(LineInfo.Text, MapKey).Text;
+            if ((SubKey = 'unitPaths') or (SubKey = 'includePaths') or (SubKey = 'excludePaths')) and
                ResolveFieldTarget('depMapping.' + SubKey, LineInfo.KeyName, PathSegs, Overlay,
                  BaseDir, FieldLabel) then
-              CheckFlowSequenceValue(L, RawLine, SubValStart, SubValEnd, BaseDir, FieldLabel);
+              CheckFlowSequenceValue(L, LineInfo.Text, MapValue, BaseDir, FieldLabel);
+          end;
         end;
       end;
     end;
 
-    if LineInfo.ValStartByte = 0 then
+    if LineInfo.Tokens.Value.IsEmpty then
     begin
-      Stack.Push(LineInfo.Indent, LineInfo.KeyName, L);
+      Stack.Push(LineInfo.Tokens.Indent, LineInfo.KeyName, L);
     end;
   end;
 end;
@@ -3060,55 +2490,49 @@ type
   TListItemArray = array of TListItem;
 
 { The items of the list under the key on line KeyLine: a flow list on that line, or the block items below it. }
-function CollectListItems(Doc: TLspDocument; KeyLine: Integer; const Key: TYamlLogicalLine): TListItemArray;
+function CollectListItems(Doc: TLspDocument; KeyLine: Integer; const Key: TManifestLine): TListItemArray;
 var
-  RawLine, Decoded: string;
-  Slices: TRawByteSliceArray;
-  MapStart, MapEndExcl: TIntBoundArray;
-  TokStart, TokEndExcl, K, L, N: Integer;
-  Item: TYamlLogicalLine;
+  Items: TListItemArray;
+  Line: TManifestLine;
+  Flow: TYamlFlowTokens;
+  K, L: Integer;
 
-  procedure Add(LineNo: Integer; const Text: string; EndByte: Integer);
+  procedure Add(LineNo: Integer; const LineUtf8: string; const Raw: TYamlSpan);
+  var
+    N: Integer;
   begin
-    N := Length(Result);
-    SetLength(Result, N + 1);
-    Result[N].Text := Text;
-    Result[N].Line := LineNo;
-    Result[N].EndByte := EndByte;
+    N := Length(Items);
+    SetLength(Items, N + 1);
+    Items[N].Text := DecodeYamlScalar(LineUtf8, Raw).Text;
+    Items[N].Line := LineNo;
+    Items[N].EndByte := Raw.Trimmed(LineUtf8).Last;
   end;
 
 begin
-  Result := nil;
-  RawLine := Doc.GetLineText(KeyLine);
-  if Key.ValStartByte > 0 then
+  Items := nil;
+  if not Key.Tokens.Value.IsEmpty then
   begin
-    if (Key.ValEndByte > Key.ValStartByte) and (RawLine[Key.ValStartByte] = '[') and
-       (RawLine[Key.ValEndByte] = ']') then
+    if Key.Text[Key.Tokens.Value.First] = '[' then
     begin
-      Slices := SplitFlowCollectionSlices(RawLine, Key.ValStartByte, Key.ValEndByte);
-      for K := 0 to High(Slices) do
-      begin
-        DecodeYamlScalarWithByteMap(RawLine, Slices[K].StartByte, Slices[K].EndByte, Decoded, MapStart,
-          MapEndExcl, TokStart, TokEndExcl);
-        Add(KeyLine, Decoded, TokEndExcl - 1);
-      end;
+      Flow := TokenizeYamlFlow(Key.Text, Key.Tokens.Value);
+      if not Flow.Problem.Found then
+        for K := 0 to High(Flow.Parts) do
+          if not Flow.Parts[K].Trimmed(Key.Text).IsEmpty then
+            Add(KeyLine, Key.Text, Flow.Parts[K]);
     end;
-    Exit;
+    Exit(Items);
   end;
   for L := KeyLine + 1 to Doc.LineCount - 1 do
   begin
-    RawLine := Doc.GetLineText(L);
-    Item := ParseYamlLogicalLine(RawLine);
-    if Item.IsBlank then
+    Line := ReadManifestLine(Doc, L);
+    if Line.Tokens.IsBlank then
       Continue;
-    if (not Item.IsSeqItem) or (Item.Indent < Key.Indent) then
+    if (not Line.Tokens.IsSequenceItem) or (Line.Tokens.Indent < Key.Tokens.Indent) then
       Break;
-    if Item.SeqValStartByte <= 0 then
-      Continue;
-    DecodeYamlScalarWithByteMap(RawLine, Item.SeqValStartByte, Item.TrimRightEnd, Decoded, MapStart,
-      MapEndExcl, TokStart, TokEndExcl);
-    Add(L, Decoded, Item.TrimRightEnd);
+    if not Line.Tokens.Item.IsEmpty then
+      Add(L, Line.Text, Line.Tokens.Item);
   end;
+  Result := Items;
 end;
 
 { The items of the sibling key SiblingName of the key on line KeyLine (same mapping, same indent). }
@@ -3116,14 +2540,14 @@ function CollectSiblingListItems(Doc: TLspDocument; KeyLine, KeyIndent: Integer;
   const SiblingName: string): TListItemArray;
 var
   L, First: Integer;
-  Info: TYamlLogicalLine;
+  Info: TManifestLine;
 begin
   Result := nil;
   First := 0;
   for L := KeyLine - 1 downto 0 do
   begin
-    Info := ParseYamlLogicalLine(Doc.GetLineText(L));
-    if (not Info.IsBlank) and (not Info.IsSeqItem) and (Info.Indent < KeyIndent) then
+    Info := ReadManifestLine(Doc, L);
+    if (not Info.Tokens.IsBlank) and (not Info.Tokens.IsSequenceItem) and (Info.Tokens.Indent < KeyIndent) then
     begin
       First := L + 1;
       Break;
@@ -3131,12 +2555,12 @@ begin
   end;
   for L := First to Doc.LineCount - 1 do
   begin
-    Info := ParseYamlLogicalLine(Doc.GetLineText(L));
-    if Info.IsBlank or Info.IsSeqItem then
+    Info := ReadManifestLine(Doc, L);
+    if Info.Tokens.IsBlank or Info.Tokens.IsSequenceItem then
       Continue;
-    if Info.Indent < KeyIndent then
+    if Info.Tokens.Indent < KeyIndent then
       Break;
-    if (Info.Indent = KeyIndent) and Info.HasColon and (Info.KeyName = SiblingName) then
+    if (Info.Tokens.Indent = KeyIndent) and (Info.KeyName = SiblingName) then
       Exit(CollectListItems(Doc, L, Info));
   end;
 end;
@@ -3154,23 +2578,23 @@ end;
 function SiblingExcludeEntries(Doc: TLspDocument; ItemLine: Integer): TStringArray;
 var
   KeyLine, L: Integer;
-  Item, Key: TYamlLogicalLine;
+  Item, Key: TManifestLine;
 begin
   // A flow list sits on its key line; a block item belongs to the nearest key above at its indent or less
   KeyLine := ItemLine;
-  Item := ParseYamlLogicalLine(Doc.GetLineText(ItemLine));
-  if Item.IsSeqItem then
+  Item := ReadManifestLine(Doc, ItemLine);
+  if Item.Tokens.IsSequenceItem then
     for L := ItemLine - 1 downto 0 do
     begin
-      Key := ParseYamlLogicalLine(Doc.GetLineText(L));
-      if (not Key.IsBlank) and (not Key.IsSeqItem) and (Key.Indent <= Item.Indent) then
+      Key := ReadManifestLine(Doc, L);
+      if (not Key.Tokens.IsBlank) and (not Key.Tokens.IsSequenceItem) and (Key.Tokens.Indent <= Item.Tokens.Indent) then
       begin
         KeyLine := L;
         Break;
       end;
     end;
-  Key := ParseYamlLogicalLine(Doc.GetLineText(KeyLine));
-  Result := ItemTexts(CollectSiblingListItems(Doc, KeyLine, Key.Indent, 'excludePaths'));
+  Key := ReadManifestLine(Doc, KeyLine);
+  Result := ItemTexts(CollectSiblingListItems(Doc, KeyLine, Key.Tokens.Indent, 'excludePaths'));
 end;
 
 function BuildManifestPatternHints(const ManifestPath: string; Doc: TLspDocument;
@@ -3181,7 +2605,7 @@ const
 var
   ProjDir, RootArt, CanonParent, CanonField: string;
   Stack: TYamlParentStack;
-  Parsed: TYamlLogicalLine;
+  Parsed: TManifestLine;
   IsOverlay, AnyPattern: Boolean;
   Items, Excludes: TListItemArray;
   ExcludeEntries: TStringArray;
@@ -3236,17 +2660,17 @@ begin
   Stack.Clear;
   for L := 0 to Doc.LineCount - 1 do
   begin
-    Parsed := ParseYamlLogicalLine(Doc.GetLineText(L));
-    if Parsed.IsBlank then
+    Parsed := ReadManifestLine(Doc, L);
+    if Parsed.Tokens.IsBlank then
       Continue;
-    if Parsed.IsSeqItem then
+    if Parsed.Tokens.IsSequenceItem then
     begin
-      Stack.CloseForSeqItem(Parsed.Indent, @IsSequenceFieldKey);
+      Stack.CloseForSeqItem(Parsed.Tokens.Indent, @IsSequenceFieldKey);
       Continue;
     end;
-    if (not Parsed.HasColon) or (Parsed.KeyName = '') then
+    if not Parsed.IsEntry then
       Continue;
-    Stack.CloseForKey(Parsed.Indent);
+    Stack.CloseForKey(Parsed.Tokens.Indent);
     ClassifyManifestScope(Stack.Path, RootArt, CanonParent, IsOverlay);
     CanonField := MakeCanonicalField(CanonParent, Parsed.KeyName);
     if (RootArt <> '') and (CanonField = 'build.excludePaths') then
@@ -3257,7 +2681,7 @@ begin
       SetLength(Removed, Length(Excludes));
       for J := 0 to High(PathListKeys) do
       begin
-        Items := CollectSiblingListItems(Doc, L, Parsed.Indent, PathListKeys[J]);
+        Items := CollectSiblingListItems(Doc, L, Parsed.Tokens.Indent, PathListKeys[J]);
         if Length(Items) = 0 then
           Continue;
         Exp := ExpandSearchPaths(ProjDir, ItemTexts(Items), ItemTexts(Excludes));
@@ -3280,7 +2704,7 @@ begin
     else if (RootArt <> '') and IsDirectoryListField(CanonField) then
     begin
       Items := CollectListItems(Doc, L, Parsed);
-      ExcludeEntries := ItemTexts(CollectSiblingListItems(Doc, L, Parsed.Indent, 'excludePaths'));
+      ExcludeEntries := ItemTexts(CollectSiblingListItems(Doc, L, Parsed.Tokens.Indent, 'excludePaths'));
       AnyPattern := False;
       for K := 0 to High(Items) do
       begin
@@ -3291,12 +2715,12 @@ begin
       if AnyPattern and (Length(Items) > 1) then
       begin
         Exp := ExpandSearchPaths(ProjDir, ItemTexts(Items), ExcludeEntries);
-        EmitHint(L, Parsed.TrimRightEnd, '= ' + FolderCountText(Length(Exp.Paths)),
+        EmitHint(L, Parsed.Tokens.Content.Last, '= ' + FolderCountText(Length(Exp.Paths)),
           FormatFolderList('The search directories of this list, after `excludePaths`:', Exp.Paths));
       end;
     end;
-    if Parsed.ValStartByte = 0 then
-      Stack.Push(Parsed.Indent, Parsed.KeyName, L);
+    if Parsed.Tokens.Value.IsEmpty then
+      Stack.Push(Parsed.Tokens.Indent, Parsed.KeyName, L);
   end;
 end;
 
