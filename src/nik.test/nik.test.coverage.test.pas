@@ -18,13 +18,14 @@ type
     procedure TestInstrumentsBranchesLoopsTryAndPreservesLineCount;
     procedure TestSkipsTypeOnlyUnitsAndInactiveConditionals;
     procedure TestAppliesRawHitsPerTestJsonAndLcov;
+    procedure TestDiagnosticsNameTheProjectFile;
     procedure TestEndToEndCoverageRunWithRealCompiler;
   end;
 
 implementation
 
 uses
-  Classes, jsonparser, Pascaline.Cli.Command, nik.paths, nik.fs, nik.sdk.component.compiler, nik.sdk.resolve,
+  Classes, jsonparser, nik.compiler.diag, Pascaline.Cli.Command, nik.paths, nik.fs, nik.sdk.component.compiler, nik.sdk.resolve,
   nik.cmd.tests, nik.testkit;
 
 procedure TTestCoverageTests.SetUp;
@@ -254,6 +255,33 @@ begin
   AssertTrue(Pos('BRH:1', Lcov) > 0);
   AssertTrue(Pos('end_of_record', Lcov) > 0);
   AssertTrue(Pos('Coverage: statements ', FormatCoverageSummaryLine(Session)) = 1);
+end;
+
+procedure TTestCoverageTests.TestDiagnosticsNameTheProjectFile;
+var
+  Session: TCoverageSession;
+  Diagnostics: TCompilerDiagnosticArray;
+begin
+  Session := Default(TCoverageSession);
+  Session.Enabled := True;
+  SetLength(Session.Files, 2);
+  Session.Files[0].FilePath := JoinPath(FTempDir, 'src/calc.pas'); // not instrumented
+  Session.Files[1].FilePath := JoinPath(FTempDir, 'src/mini.pas');
+  Session.Files[1].OverlayPath := JoinPath(FTempDir, 'overlay/u0/mini.pas');
+  Diagnostics := nil;
+  SetLength(Diagnostics, 3);
+  Diagnostics[0].FilePath := JoinPath(FTempDir, 'overlay/u0/../u0/mini.pas');
+  Diagnostics[1].FilePath := JoinPath(FTempDir, 'overlay/u0/other.pas');
+
+  RemapCoverageDiagnostics(Session, Diagnostics);
+  AssertEquals(Session.Files[1].FilePath, Diagnostics[0].FilePath);
+  AssertEquals(JoinPath(FTempDir, 'overlay/u0/other.pas'), Diagnostics[1].FilePath);
+  AssertEquals('', Diagnostics[2].FilePath);
+
+  Session.Enabled := False;
+  Diagnostics[0].FilePath := Session.Files[1].OverlayPath;
+  RemapCoverageDiagnostics(Session, Diagnostics);
+  AssertEquals(Session.Files[1].OverlayPath, Diagnostics[0].FilePath);
 end;
 
 procedure TTestCoverageTests.TestEndToEndCoverageRunWithRealCompiler;
