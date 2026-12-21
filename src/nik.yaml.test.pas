@@ -22,6 +22,10 @@ type
     procedure TestSequenceUnderFirstItemKeyAtSameIndent;
     procedure TestFlowMappingErrorDoesNotLeak;
     procedure TestFindValueSkipsKeysWithoutValue;
+    procedure TestStructureErrorsNameTheirLine;
+    procedure TestDocumentMarkers;
+    procedure TestItemsWithoutAValue;
+    procedure TestAsBoolean;
   end;
 
   { Quotes inside plain scalars, tabs, integers, anchors, nesting depth and the scalar writer. }
@@ -500,6 +504,98 @@ begin
   AssertFalse('null needs quotes', YamlPlainScalarSafe('null'));
   AssertFalse('colon-space needs quotes', YamlPlainScalarSafe('a: b'));
   AssertFalse('space-hash needs quotes', YamlPlainScalarSafe('x #y'));
+end;
+
+procedure TYamlTests.TestStructureErrorsNameTheirLine;
+
+  procedure Check(const Text: string; LineNo: Integer; const Expected: string);
+  var
+    Message: string;
+  begin
+    Message := ParseError(Text);
+    AssertTrue(Text + ': ' + Message, Pos(Expected, Message) > 0);
+    AssertTrue(Text + ' line: ' + Message, Pos(':' + IntToStr(LineNo), Message) > 0);
+  end;
+
+begin
+  Check('a:'#10'  b: 1'#10'    c: 2', 3, 'Unexpected indentation (4 spaces, expected 2).');
+  Check('a: 1'#10'b', 2, 'Expected `key: value` mapping entry, got `b`.');
+  Check('a:'#10'  - x'#10'    - y', 3, 'Unexpected indentation in sequence (4 spaces, expected 2).');
+  Check('a: 1'#10'- b', 2, 'Unexpected content `- b` at indentation 0.');
+  Check('  a: 1'#10'b: 2', 2, 'Unexpected content `b: 2` at indentation 0.');
+  Check('a: {b}', 1, 'Invalid entry `b` in flow mapping (expected key: value).');
+  Check('a: 1'#10': 2', 2, 'Expected `key: value` mapping entry');
+  Check('- a:'#10'    b: 1'#10'  a: 2', 3, 'Duplicate key `a`');
+end;
+
+procedure TYamlTests.TestDocumentMarkers;
+var
+  Root: TYamlNode;
+begin
+  Root := ParseYamlText('# x'#10'---'#10'a: 1'#10'...'#10'b: 2', 'test.yaml');
+  try
+    AssertEquals('1', Root.Find('a').ScalarValue);
+    AssertFalse('nothing behind the end of the document', Root.HasKey('b'));
+    AssertNull('a scalar has no keys', Root.Find('a').Find('b'));
+  finally
+    Root.Free;
+  end;
+  Root := ParseYamlText('# only a comment', 'test.yaml');
+  try
+    AssertEquals('an empty document is a mapping', Ord(ynkMapping), Ord(Root.Kind));
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TYamlTests.TestItemsWithoutAValue;
+var
+  Root: TYamlNode;
+begin
+  Root := ParseYamlText('-'#10'- a:'#10'-'#10'  b: 1', 'test.yaml');
+  try
+    AssertEquals(3, Root.Count);
+    AssertEquals(Ord(ynkNull), Ord(Root.GetItem(0).Kind));
+    AssertEquals(Ord(ynkNull), Ord(Root.GetItem(1).Find('a').Kind));
+    AssertEquals('on the next line', '1', Root.GetItem(2).Find('b').ScalarValue);
+  finally
+    Root.Free;
+  end;
+  Root := ParseYamlText('a:'#10'  b # c', 'test.yaml');
+  try
+    AssertEquals('a value on the next line', 'b', Root.Find('a').ScalarValue);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TYamlTests.TestAsBoolean;
+
+  function Read(const Raw: string): string;
+  var
+    Root: TYamlNode;
+    Value: Boolean;
+  begin
+    Result := 'none';
+    Root := ParseYamlText('k: ' + Raw, 'test.yaml');
+    try
+      if Root.Find('k').AsBoolean(Value) then
+        Result := BoolToStr(Value, 'true', 'false');
+    finally
+      Root.Free;
+    end;
+  end;
+
+begin
+  AssertEquals('true', Read('Yes'));
+  AssertEquals('true', Read('on'));
+  AssertEquals('true', Read('true'));
+  AssertEquals('false', Read('False'));
+  AssertEquals('false', Read('no'));
+  AssertEquals('false', Read('off'));
+  AssertEquals('none', Read('1'));
+  AssertEquals('quoted', 'none', Read('"true"'));
+  AssertEquals('none', Read('[true]'));
 end;
 
 { Every value of up to two characters that matter in YAML, written as the middle item of a flow list. }

@@ -82,7 +82,7 @@ implementation
 uses
   nik.host, nik.paths, nik.process.fpc, nik.compiler, nik.sdk.resolve, nik.cross,
   nik.test.discovery, nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project, nik.gen,
-  nik.lsp.manifest, nik.pkg.resolve, nik.fpc.catalog,
+  nik.lsp.manifest.diagnostics, nik.pkg.resolve, nik.fpc.catalog,
   nik.protocol.rpc.uri, nik.protocol.rpc.lsp.documents;
 
 function ComputeLspCacheFingerprint(const ASpec: TCompileSpec): string;

@@ -6,7 +6,7 @@ uses
   SysUtils, Classes, fpjson,
   nik.types, nik.paths, nik.fs, nik.process.nik, nik.cache, nik.sdk.remote.index, nik.sdk.remote,
   nik.lsp.index, nik.lsp.workspace, nik.lsp.diagnostics, nik.lsp.check,
-  nik.lsp.manifest, nik.lsp.inlay, nik.lsp.validations,
+  nik.lsp.inlay, nik.lsp.validations,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
   nik.protocol.rpc.transport, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server;
 
@@ -341,7 +341,8 @@ implementation
 uses
   jsonparser,
   nik.version, nik.manifest.types, nik.manifest.kind, nik.pkg.lock, nik.sha256,
-  nik.lsp.semantic, nik.lsp.references, nik.json;
+  nik.lsp.semantic, nik.lsp.references, nik.lsp.manifest.symbols, nik.lsp.manifest.definition,
+  nik.lsp.manifest.hover, nik.lsp.manifest.completion, nik.lsp.manifest.hints, nik.json;
 
 { TNikDocDiagReport }
 
