@@ -8,7 +8,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry,
-  nik.lsp.index, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.types;
+  nik.lsp.index, nik.lsp.interfaceunit, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.types;
 
 type
   TLspIndexTests = class(TTestCase)
@@ -21,6 +21,9 @@ type
   published
     procedure TestReloadKeepsOneSetOfCompilerTemplates;
     procedure TestReloadWithoutSdkDropsOldCompilerTemplates;
+    procedure TestTheSettingsOfTheWorkspaceReachCodeTools;
+    procedure TestWithoutAWorkspaceTheFolderIsTheProject;
+    procedure TestWithoutAFolderNothingIsTheProject;
     procedure TestLongDocumentUrisStayApart;
     procedure TestOpenAndDiskFileAreIndexedAlike;
     procedure TestAnIncludeFileInvalidatesTheInterfaces;
@@ -250,6 +253,127 @@ begin
     AssertEquals('the options without a compiler', 1, CountRootTemplates(OptionsWithoutCompilerTemplate));
     Index.ConfigureWorkspace(Ctx, False, FProj);
     AssertEquals('replaced, not added again', 1, CountRootTemplates(OptionsWithoutCompilerTemplate));
+  finally
+    Index.Free;
+  end;
+end;
+
+const
+  // Declares On in an active region and Off in an inactive one
+  Conditional =
+    'unit conditional;' + LineEnding +
+    'interface' + LineEnding +
+    '{$IFDEF FROM_MANIFEST}' + LineEnding +
+    'const Active = 1;' + LineEnding +
+    '{$ELSE}' + LineEnding +
+    'const Inactive = 1;' + LineEnding +
+    '{$ENDIF}' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding;
+  EmptyUnit = 'interface' + LineEnding + 'implementation' + LineEnding + 'end.' + LineEnding;
+
+function HasPath(const Paths: TStringArray; const Path: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Paths) do
+    if SameText(Paths[I], ExpandFileName(Path)) then
+      Exit(True);
+  Result := False;
+end;
+
+procedure TLspIndexTests.TestTheSettingsOfTheWorkspaceReachCodeTools;
+var
+  Ctx: TNikWorkspaceContext;
+  Warning, Src, Outside, TestFile: string;
+  Index: TNikSymbolIndex;
+begin
+  Src := JoinPath(FProj, 'src');
+  Outside := JoinPath(FRoot, 'shared');
+  EnsureDirExists(Outside);
+  EnsureDirExists(JoinPath(FProj, 'app'));
+  EnsureDirExists(JoinPath(FProj, 'tests'));
+  TestFile := JoinPath(JoinPath(FProj, 'tests'), 'a.test.pas');
+  WriteFileTextUtf8(TestFile, 'unit a.test;' + LineEnding + EmptyUnit);
+  WriteFileTextUtf8(JoinPath(JoinPath(FProj, 'app'), 'start.pas'), 'program start;' + LineEnding + 'begin' + LineEnding +
+    'end.' + LineEnding);
+  WriteFileTextUtf8(JoinPath(Src, 'conditional.pas'), Conditional);
+  WriteFileTextUtf8(JoinPath(Outside, 'common.pas'), 'unit common;' + LineEnding + EmptyUnit);
+  WriteFileTextUtf8(JoinPath(FProj, 'nik.yaml'),
+    'program:' + LineEnding +
+    '  name: app' + LineEnding +
+    '  entry: app/start.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src, ../shared]' + LineEnding +
+    '    defines: [FROM_MANIFEST]' + LineEnding);
+  AssertTrue('workspace resolves: ' + Warning, ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
+  Index := TNikSymbolIndex.Create;
+  try
+    Index.ConfigureWorkspace(Ctx, True, FProj);
+    AssertNotNull('the entry is indexed', Index.FindFileByModuleName('start'));
+    AssertNotNull('a unit directory', Index.FindFileByModuleName('conditional'));
+    AssertNotNull('one outside of the project', Index.FindFileByModuleName('common'));
+    AssertEquals('the defines of nik.yaml', 'Active ', SymbolNames(Index.FindFileByModuleName('conditional')));
+    AssertTrue('its files belong to the project', Index.IsProjectOwnedPath(JoinPath(Src, 'conditional.pas')));
+    AssertFalse('those outside do not', Index.IsProjectOwnedPath(JoinPath(Outside, 'common.pas')));
+    AssertTrue('the tests may refer to a symbol', HasPath(Index.CollectProjectReferenceCandidateFiles(
+      JoinPath(Src, 'conditional.pas'), '', False, nil), TestFile));
+    AssertTrue('CodeTools keeps its settings in the cache',
+      FileExists(JoinPath(Ctx.CacheSlot.CodeToolsDir, 'codetools-config.xml')));
+
+    Index.ConfigureWorkspace(Ctx, True, FProj, False);
+    AssertNull('no file is read ahead when not asked for', Index.FindFileByModuleName('start'));
+    AssertNull(Index.FindFileByModuleName('conditional'));
+  finally
+    Index.Free;
+  end;
+end;
+
+procedure TLspIndexTests.TestWithoutAWorkspaceTheFolderIsTheProject;
+var
+  Ctx: TNikWorkspaceContext;
+  Folder: string;
+  Index: TNikSymbolIndex;
+begin
+  Folder := JoinPath(FRoot, 'folder');
+  EnsureDirExists(Folder);
+  WriteFileTextUtf8(JoinPath(Folder, 'conditional.pas'), Conditional);
+  // What a failed resolution left behind does not count
+  Ctx := Default(TNikWorkspaceContext);
+  Ctx.ProjectDir := FProj;
+  Ctx.CompileSpec.EntryPath := JoinPath(JoinPath(FProj, 'src'), 'main.pas');
+  SetLength(Ctx.CompileSpec.Build.Defines, 1);
+  Ctx.CompileSpec.Build.Defines[0] := 'FROM_MANIFEST';
+  Index := TNikSymbolIndex.Create;
+  try
+    Index.ConfigureWorkspace(Ctx, False, Folder);
+    AssertEquals('no defines', 'Inactive ', SymbolNames(Index.FindFileByModuleName('conditional')));
+    AssertNull('no entry', Index.FindFileByModuleName('main'));
+    AssertTrue(Index.IsProjectOwnedPath(JoinPath(Folder, 'conditional.pas')));
+    AssertFalse(Index.IsProjectOwnedPath(JoinPath(FProj, 'nik.yaml')));
+    AssertEquals('an installed SDK is used', 1, CountRootTemplates(StdDefTemplFPC));
+    Index.ConfigureWorkspace(Ctx, False, Folder, False);
+    AssertNull('no file is read ahead when not asked for', Index.FindFileByModuleName('conditional'));
+  finally
+    Index.Free;
+  end;
+end;
+
+procedure TLspIndexTests.TestWithoutAFolderNothingIsTheProject;
+var
+  Index: TNikSymbolIndex;
+begin
+  Index := TNikSymbolIndex.Create;
+  try
+    Index.ConfigureWorkspace(Default(TNikWorkspaceContext), False, '');
+    AssertFalse(Index.IsProjectOwnedPath(FProj));
+    AssertEquals(0, CountRootTemplates('NikrunWorkspace'));
+    // A folder that does not exist names the project but gives no search paths
+    Index.ConfigureWorkspace(Default(TNikWorkspaceContext), False, JoinPath(FRoot, 'missing'));
+    AssertTrue(Index.IsProjectOwnedPath(JoinPath(FRoot, 'missing')));
+    AssertEquals(0, CountRootTemplates('NikrunWorkspace'));
   finally
     Index.Free;
   end;

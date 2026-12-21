@@ -8,7 +8,7 @@ interface
 
 uses
   SysUtils, Classes, Contnrs,
-  nik.lsp.index,
+  nik.lsp.index, nik.lsp.interfaceunit,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.lsp.documents,
   nik.protocol.rpc.lsp.semantictokens;
 

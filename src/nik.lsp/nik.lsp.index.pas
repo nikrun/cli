@@ -5,7 +5,7 @@ interface
 uses
   SysUtils, Classes, Contnrs,
   CodeCache,
-  nik.lsp.workspace, nik.lsp.nametable, nik.lsp.outline, nik.docs.store,
+  nik.lsp.workspace, nik.lsp.interfaceunit, nik.lsp.outline, nik.docs.store,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
   nik.protocol.rpc.lsp.documents;
 
@@ -19,68 +19,6 @@ type
     ModuleNameLower: string;
     UsedUnits: TRpcStringArray;
     Symbols: TPasWorkspaceSymbolArray;
-  end;
-
-  TPasInterfaceSymbolKind = (
-    piskType,
-    piskClass,
-    piskInterface,
-    piskStruct,
-    piskEnum,
-    piskEnumMember,
-    piskConstant,
-    piskVariable,
-    piskField,
-    piskProperty,
-    piskFunction,
-    piskMethod
-  );
-
-  TPasInterfaceSymbol = record
-    NameLower: string;
-    Kind: TPasInterfaceSymbolKind;
-    TypeNameLower: string;
-    IsReadOnly: Boolean;
-    IsStatic: Boolean;
-    IsDeprecated: Boolean;
-  end;
-
-  { Symbols by their lowercased name; the first one of a name stays. }
-  TPasInterfaceSymbolTable = class(TNameTable)
-  private
-    FItems: array of TPasInterfaceSymbol;
-  public
-    procedure AddOrKeep(const Sym: TPasInterfaceSymbol);
-    function Find(const NameLower: string; out Sym: TPasInterfaceSymbol): Boolean;
-  end;
-
-  TPasInterfaceType = class
-  private
-    FMembers: TPasInterfaceSymbolTable;
-  public
-    NameLower: string;
-    ParentNameLower: string;
-    Kind: TPasInterfaceSymbolKind;
-    constructor Create(const TypeNameLower: string; TypeKind: TPasInterfaceSymbolKind);
-    destructor Destroy; override;
-    procedure AddMember(const Sym: TPasInterfaceSymbol);
-    function FindMember(const MemberLower: string; out Sym: TPasInterfaceSymbol): Boolean;
-  end;
-
-  TPasInterfaceUnit = class
-  private
-    FTopSymbols: TPasInterfaceSymbolTable;
-    FTypes: TFPList;      // Owns TPasInterfaceType
-    FTypeHash: TFPHashList;
-  public
-    ModuleNameLower: string;
-    FilePath: string;
-    constructor Create(const ModLower, Path: string);
-    destructor Destroy; override;
-    procedure AddTopSymbol(const Sym: TPasInterfaceSymbol);
-    function FindOrCreateType(const TypeNameLower: string; TypeKind: TPasInterfaceSymbolKind): TPasInterfaceType;
-    function FindTopSymbol(const NameLower: string; out Sym: TPasInterfaceSymbol): Boolean;
-    function FindType(const TypeNameLower: string): TPasInterfaceType;
   end;
 
   TNikSymbolIndex = class
@@ -103,6 +41,10 @@ type
       var ASource, ADiskEncoding, AMemEncoding: string);
     procedure ApplyWorkspaceDefineTemplates(const ADirs, AUnitPaths, AIncludePaths,
       ADefines, AUndefines: array of string);
+    { Keeps the directory of the project and those of UnitPaths and TestRoots that belong to it. }
+    procedure SetProjectDirs(const ProjectDir: string; const UnitPaths, TestRoots: TStringArray);
+    { Opens the installed documentation of FpcVersion; there is none without a version. }
+    procedure OpenDocsStore(const FpcVersion: string);
     function FindIndexedByKey(const ANormalizedKey: string): Integer;
     procedure RebuildFileModuleHash;
     procedure InvalidateInterfaceUnit(const ModuleNameLower: string);
@@ -164,12 +106,6 @@ type
 
     property DocsStore: TNikDocsStore read FDocsStore;
   end;
-
-{ Extracts the simple lowercased type identifier from a Pascal type declaration string (stripping
-  parameter modifiers, generic specialization arguments, and unit qualifiers), or '' for anonymous
-  inline types such as arrays, records, or procedural types. }
-function ExtractSimpleTypeNameLower(const RawType: string): string;
-
 
 const
   { Root template of the compiler options when no compiler is installed: the mode, mode switches and
@@ -269,280 +205,6 @@ begin
       Result := Result + ';';
     Result := Result + P;
   end;
-end;
-
-function ExtractSimpleTypeNameLower(const RawType: string): string;
-var
-  S, LowerPrefix: string;
-  P, Len, StartIdx, EndIdx: Integer;
-begin
-  Result := '';
-  S := Trim(RawType);
-  if (Length(S) > 0) and (S[1] = ':') then
-    S := Trim(Copy(S, 2, MaxInt));
-  if S = '' then
-    Exit;
-
-  repeat
-    LowerPrefix := LowerCase(S);
-    if Pos('constref ', LowerPrefix) = 1 then
-      S := Trim(Copy(S, 10, MaxInt))
-    else if Pos('const ', LowerPrefix) = 1 then
-      S := Trim(Copy(S, 7, MaxInt))
-    else if Pos('var ', LowerPrefix) = 1 then
-      S := Trim(Copy(S, 5, MaxInt))
-    else if Pos('out ', LowerPrefix) = 1 then
-      S := Trim(Copy(S, 5, MaxInt))
-    else if Pos('specialize ', LowerPrefix) = 1 then
-      S := Trim(Copy(S, 12, MaxInt))
-    else
-      Break;
-  until S = '';
-
-  if S = '' then
-    Exit;
-
-  LowerPrefix := LowerCase(S);
-  if (Pos('array', LowerPrefix) = 1) or
-     (Pos('set ', LowerPrefix) = 1) or
-     (Pos('record', LowerPrefix) = 1) or
-     (Pos('procedure', LowerPrefix) = 1) or
-     (Pos('function', LowerPrefix) = 1) or
-     (Pos('class of ', LowerPrefix) = 1) or
-     (Pos('file ', LowerPrefix) = 1) then
-    Exit;
-
-  P := Pos('<', S);
-  if P > 0 then
-    S := Trim(Copy(S, 1, P - 1));
-  P := Pos('[', S);
-  if P > 0 then
-    S := Trim(Copy(S, 1, P - 1));
-
-  Len := Length(S);
-  if Len = 0 then
-    Exit;
-  EndIdx := Len;
-  while (EndIdx >= 1) and not IsPascalIdentChar(S[EndIdx]) do
-    Dec(EndIdx);
-  if EndIdx < 1 then
-    Exit;
-  StartIdx := EndIdx;
-  while (StartIdx > 1) and IsPascalIdentChar(S[StartIdx - 1]) do
-    Dec(StartIdx);
-  if not IsPascalIdentStart(S[StartIdx]) then
-    Exit;
-  Result := LowerCase(Copy(S, StartIdx, EndIdx - StartIdx + 1));
-end;
-
-procedure ExtractInterfaceUnitFromBuffer(Buf: TCodeBuffer; UnitInfo: TPasInterfaceUnit);
-var
-  Tool: TCodeTool;
-
-  procedure WalkNodes(FirstNode: TCodeTreeNode; EnclosingType: TPasInterfaceType;
-    InClassVar: Boolean); forward;
-
-  procedure HandleTypeNode(TypeDefNode: TCodeTreeNode; EnclosingType: TPasInterfaceType);
-  var
-    TypeNameLower, EnumNameLower: string;
-    SubNode, MemberChild: TCodeTreeNode;
-    SymKind: TPasInterfaceSymbolKind;
-    Sym: TPasInterfaceSymbol;
-    TypeObj: TPasInterfaceType;
-  begin
-    TypeNameLower := LowerCase(Trim(Tool.ExtractDefinitionName(TypeDefNode)));
-    if TypeNameLower = '' then
-      Exit;
-
-    SubNode := TypeDefinitionBody(TypeDefNode);
-    SymKind := piskType;
-    if SubNode <> nil then
-      case TypeShapeOfNode(SubNode.Desc) of
-        ptsStruct:
-          SymKind := piskStruct;
-        ptsInterface:
-          SymKind := piskInterface;
-        ptsClass:
-          SymKind := piskClass;
-        ptsEnum:
-          SymKind := piskEnum;
-      end;
-
-    Sym := Default(TPasInterfaceSymbol);
-    Sym.NameLower := TypeNameLower;
-    Sym.Kind := SymKind;
-    Sym.TypeNameLower := TypeNameLower;
-    Sym.IsDeprecated := ToolNodeHasDeprecatedHint(Tool, TypeDefNode);
-
-    if EnclosingType <> nil then
-      EnclosingType.AddMember(Sym)
-    else
-      UnitInfo.AddTopSymbol(Sym);
-
-    if SubNode = nil then
-      Exit;
-
-    case TypeShapeOfNode(SubNode.Desc) of
-      ptsClass, ptsInterface, ptsStruct:
-        begin
-          TypeObj := UnitInfo.FindOrCreateType(TypeNameLower, SymKind);
-          if (SubNode.SubDesc and ctnsForwardDeclaration) <> 0 then
-            Exit;
-          if (TypeObj <> nil) and (TypeObj.ParentNameLower = '') then
-            TypeObj.ParentNameLower := ToolFindClassHeritageNameLower(Tool, SubNode);
-          WalkNodes(SubNode.FirstChild, TypeObj, False);
-        end;
-
-      ptsEnum:
-        begin
-          TypeObj := UnitInfo.FindOrCreateType(TypeNameLower, piskEnum);
-          MemberChild := SubNode.FirstChild;
-          while MemberChild <> nil do
-          begin
-            if MemberChild.Desc = ctnEnumIdentifier then
-            begin
-              EnumNameLower := LowerCase(GetIdentifier(@Tool.Src[MemberChild.StartPos]));
-              if EnumNameLower <> '' then
-              begin
-                Sym := Default(TPasInterfaceSymbol);
-                Sym.NameLower := EnumNameLower;
-                Sym.Kind := piskEnumMember;
-                Sym.TypeNameLower := TypeNameLower;
-                Sym.IsReadOnly := True;
-                if TypeObj <> nil then
-                  TypeObj.AddMember(Sym);
-                UnitInfo.AddTopSymbol(Sym);
-              end;
-            end;
-            MemberChild := MemberChild.NextBrother;
-          end;
-        end;
-    else
-      // Alias / subrange / pointer / set / proc type already registered
-    end;
-  end;
-
-  procedure WalkNodes(FirstNode: TCodeTreeNode; EnclosingType: TPasInterfaceType;
-    InClassVar: Boolean);
-  var
-    Node: TCodeTreeNode;
-    Sym: TPasInterfaceSymbol;
-    NameLower, RetLower: string;
-  begin
-    Node := FirstNode;
-    while Node <> nil do
-    begin
-      case Node.Desc of
-        ctnProgram, ctnUnit, ctnLibrary, ctnPackage, ctnInterface,
-        ctnTypeSection, ctnVarSection, ctnConstSection, ctnResStrSection,
-        ctnPropertySection,
-        ctnClassPrivate, ctnClassProtected, ctnClassPublic, ctnClassPublished,
-        ctnClassRequired, ctnClassOptional,
-        ctnRecordCase, ctnRecordVariant:
-          WalkNodes(Node.FirstChild, EnclosingType, False);
-
-        ctnClassClassVar:
-          WalkNodes(Node.FirstChild, EnclosingType, True);
-
-        ctnTypeDefinition, ctnGenericType:
-          HandleTypeNode(Node, EnclosingType);
-
-        ctnProperty, ctnGlobalProperty:
-          begin
-            NameLower := LowerCase(Trim(Tool.ExtractPropName(Node, False)));
-            if NameLower <> '' then
-            begin
-              Sym := Default(TPasInterfaceSymbol);
-              Sym.NameLower := NameLower;
-              Sym.Kind := piskProperty;
-              Sym.TypeNameLower := ExtractSimpleTypeNameLower(ToolPropertyType(Tool, Node));
-              Sym.IsReadOnly := ToolPropertyIsReadOnly(Tool, Node);
-              Sym.IsDeprecated := ToolNodeHasDeprecatedHint(Tool, Node);
-              if EnclosingType <> nil then
-                EnclosingType.AddMember(Sym)
-              else
-                UnitInfo.AddTopSymbol(Sym);
-            end;
-          end;
-
-        ctnVarDefinition:
-          begin
-            NameLower := LowerCase(Trim(Tool.ExtractDefinitionName(Node)));
-            if NameLower <> '' then
-            begin
-              Sym := Default(TPasInterfaceSymbol);
-              Sym.NameLower := NameLower;
-              if EnclosingType <> nil then
-                Sym.Kind := piskField
-              else
-                Sym.Kind := piskVariable;
-              Sym.TypeNameLower := ExtractSimpleTypeNameLower(Tool.ExtractDefinitionNodeType(Node));
-              Sym.IsStatic := InClassVar;
-              Sym.IsDeprecated := ToolNodeHasDeprecatedHint(Tool, Node);
-              if EnclosingType <> nil then
-                EnclosingType.AddMember(Sym)
-              else
-                UnitInfo.AddTopSymbol(Sym);
-            end;
-          end;
-
-        ctnConstDefinition:
-          begin
-            NameLower := LowerCase(Trim(Tool.ExtractDefinitionName(Node)));
-            if NameLower <> '' then
-            begin
-              Sym := Default(TPasInterfaceSymbol);
-              Sym.NameLower := NameLower;
-              Sym.Kind := piskConstant;
-              Sym.TypeNameLower := ExtractSimpleTypeNameLower(Tool.ExtractDefinitionNodeType(Node));
-              Sym.IsReadOnly := True;
-              Sym.IsStatic := (EnclosingType <> nil);
-              Sym.IsDeprecated := ToolNodeHasDeprecatedHint(Tool, Node);
-              if EnclosingType <> nil then
-                EnclosingType.AddMember(Sym)
-              else
-                UnitInfo.AddTopSymbol(Sym);
-            end;
-          end;
-
-        ctnProcedure:
-          begin
-            NameLower := LowerCase(Trim(Tool.ExtractProcName(Node, [phpWithoutClassName])));
-            if NameLower <> '' then
-            begin
-              Sym := Default(TPasInterfaceSymbol);
-              Sym.NameLower := NameLower;
-              if EnclosingType <> nil then
-                Sym.Kind := piskMethod
-              else
-                Sym.Kind := piskFunction;
-              RetLower := ExtractSimpleTypeNameLower(Tool.ExtractFuncResultType(Node, [phpWithoutSemicolon]));
-              if (RetLower = '') and (EnclosingType <> nil) and Tool.NodeIsConstructor(Node) then
-                RetLower := EnclosingType.NameLower;
-              Sym.TypeNameLower := RetLower;
-              Sym.IsStatic := ToolProcIsClassMethod(Tool, Node);
-              Sym.IsDeprecated := Tool.ProcNodeHasSpecifier(Node, psDeprecated);
-              if EnclosingType <> nil then
-                EnclosingType.AddMember(Sym)
-              else
-                UnitInfo.AddTopSymbol(Sym);
-            end;
-          end;
-      else
-        // Skip implementation, uses, attributes, statements
-      end;
-      Node := Node.NextBrother;
-    end;
-  end;
-
-begin
-  if (Buf = nil) or (UnitInfo = nil) then
-    Exit;
-  Tool := nil;
-  CodeToolBoss.Explore(Buf, Tool, False, True);
-  if (Tool = nil) or (Tool.Tree = nil) or (Tool.Tree.Root = nil) then
-    Exit;
-  WalkNodes(Tool.Tree.Root, nil, False);
 end;
 
 function MapIdentItemKind(AItem: TIdentifierListItem; out ACompKind: TLspCompletionItemKind): Boolean;
@@ -682,116 +344,6 @@ begin
   else
     Result := Trim(AItem.ResultType);
   end;
-end;
-
-{ TPasInterfaceSymbolTable }
-
-procedure TPasInterfaceSymbolTable.AddOrKeep(const Sym: TPasInterfaceSymbol);
-var
-  Idx: Integer;
-begin
-  Idx := AddName(Sym.NameLower);
-  if Idx < 0 then
-    Exit;
-  if Idx > High(FItems) then
-    SetLength(FItems, GrownLength(Idx));
-  FItems[Idx] := Sym;
-end;
-
-function TPasInterfaceSymbolTable.Find(const NameLower: string; out Sym: TPasInterfaceSymbol): Boolean;
-var
-  Idx: Integer;
-begin
-  Idx := IndexOfName(NameLower);
-  Result := Idx >= 0;
-  if Result then
-    Sym := FItems[Idx]
-  else
-    Sym := Default(TPasInterfaceSymbol);
-end;
-
-{ TPasInterfaceType }
-
-constructor TPasInterfaceType.Create(const TypeNameLower: string; TypeKind: TPasInterfaceSymbolKind);
-begin
-  inherited Create;
-  NameLower := TypeNameLower;
-  Kind := TypeKind;
-  FMembers := TPasInterfaceSymbolTable.Create;
-end;
-
-destructor TPasInterfaceType.Destroy;
-begin
-  FreeAndNil(FMembers);
-  inherited Destroy;
-end;
-
-procedure TPasInterfaceType.AddMember(const Sym: TPasInterfaceSymbol);
-begin
-  FMembers.AddOrKeep(Sym);
-end;
-
-function TPasInterfaceType.FindMember(const MemberLower: string; out Sym: TPasInterfaceSymbol): Boolean;
-begin
-  Result := FMembers.Find(MemberLower, Sym);
-end;
-
-{ TPasInterfaceUnit }
-
-constructor TPasInterfaceUnit.Create(const ModLower, Path: string);
-begin
-  inherited Create;
-  ModuleNameLower := ModLower;
-  FilePath := Path;
-  FTopSymbols := TPasInterfaceSymbolTable.Create;
-  FTypes := TFPList.Create;
-  FTypeHash := TFPHashList.Create;
-end;
-
-destructor TPasInterfaceUnit.Destroy;
-var
-  I: Integer;
-begin
-  for I := 0 to FTypes.Count - 1 do
-    TObject(FTypes[I]).Free;
-  FreeAndNil(FTypes);
-  FreeAndNil(FTypeHash);
-  FreeAndNil(FTopSymbols);
-  inherited Destroy;
-end;
-
-procedure TPasInterfaceUnit.AddTopSymbol(const Sym: TPasInterfaceSymbol);
-begin
-  FTopSymbols.AddOrKeep(Sym);
-end;
-
-function TPasInterfaceUnit.FindOrCreateType(const TypeNameLower: string;
-  TypeKind: TPasInterfaceSymbolKind): TPasInterfaceType;
-begin
-  if TypeNameLower = '' then
-    Exit(nil);
-  Result := TPasInterfaceType(FTypeHash.Find(TypeNameLower));
-  if Result = nil then
-  begin
-    Result := TPasInterfaceType.Create(TypeNameLower, TypeKind);
-    FTypes.Add(Result);
-    FTypeHash.Add(TypeNameLower, Result);
-  end
-  else if (Result.Kind = piskType) and (TypeKind <> piskType) then
-    Result.Kind := TypeKind;
-end;
-
-function TPasInterfaceUnit.FindTopSymbol(const NameLower: string; out Sym: TPasInterfaceSymbol): Boolean;
-begin
-  Result := FTopSymbols.Find(NameLower, Sym);
-end;
-
-function TPasInterfaceUnit.FindType(const TypeNameLower: string): TPasInterfaceType;
-begin
-  if TypeNameLower = '' then
-    Result := nil
-  else
-    Result := TPasInterfaceType(FTypeHash.Find(TypeNameLower));
 end;
 
 { TNikSymbolIndex }
@@ -973,213 +525,252 @@ begin
   CodeToolBoss.DefineTree.ClearCache;
 end;
 
+type
+  { What CodeTools and the index need to know of the project. }
+  TCodeToolsSettings = record
+    // Whether CompilerBin is there; without it CodeTools knows only FpcOptions
+    HasSdk: Boolean;
+    CompilerBin: string;
+    FpcSrcRoot: string;
+    FpcVersion: string;
+    TargetOs: string;
+    TargetCpuArch: string;
+    // Command line options of the compiler
+    FpcOptions: string;
+    ProjectDir: string;
+    // Where CodeTools keeps what it asked the compiler ('': nowhere)
+    CacheDir: string;
+    // The directories the search paths and defines apply to
+    ScopeDirs: TStringArray;
+    UnitPaths: TStringArray;
+    IncludePaths: TStringArray;
+    TestRoots: TStringArray;
+    Defines: TStringArray;
+    Undefines: TStringArray;
+    EntryPath: string;
+    procedure AddFpcOption(const Option: string);
+    procedure AddUnitPath(const Path: string);
+    procedure AddIncludePath(const Path: string);
+    { Takes the newest installed compiler for the host, if there is one. }
+    procedure UseInstalledCompiler;
+  end;
+
+procedure TCodeToolsSettings.AddFpcOption(const Option: string);
+begin
+  if Trim(Option) = '' then
+    Exit;
+  if FpcOptions <> '' then
+    FpcOptions := FpcOptions + ' ';
+  FpcOptions := FpcOptions + QuoteFpcOptIfNeeded(Option);
+end;
+
+procedure TCodeToolsSettings.AddUnitPath(const Path: string);
+begin
+  AppendUniqueNativePath(UnitPaths, Path);
+  AppendUniqueNativePath(ScopeDirs, Path);
+end;
+
+procedure TCodeToolsSettings.AddIncludePath(const Path: string);
+begin
+  AppendUniqueNativePath(IncludePaths, Path);
+  AppendUniqueNativePath(ScopeDirs, Path);
+end;
+
+procedure TCodeToolsSettings.UseInstalledCompiler;
+var
+  Installed: TInstalledCompilerArray;
+  Paths: TCompilerResolvedPaths;
+  I: Integer;
+begin
+  try
+    Installed := ListInstalledCompilers;
+    for I := High(Installed) downto 0 do
+    begin
+      Paths := Installed[I].ResolvePaths;
+      if (Paths.PpcBinary = '') or (not FileExists(Paths.PpcBinary)) then
+        Continue;
+      CompilerBin := Paths.PpcBinary;
+      FpcSrcRoot := Paths.SourceRoot;
+      FpcVersion := Installed[I].Manifest.FpcVersion;
+      TargetOs := Installed[I].Manifest.HostOs;
+      TargetCpuArch := Installed[I].Manifest.HostCpuArch;
+      HasSdk := True;
+      Break;
+    end;
+  except
+    HasSdk := False;
+  end;
+end;
+
+{ The settings of a resolved workspace. }
+function SettingsOfWorkspace(const Context: TNikWorkspaceContext): TCodeToolsSettings;
+var
+  Options: TStringArray;
+  I: Integer;
+begin
+  Result := Default(TCodeToolsSettings);
+  Result.CompilerBin := Context.CompileSpec.CompilerBinary;
+  Result.HasSdk := Context.HasCompiler;
+  Result.FpcSrcRoot := Context.HostSdk.ResolvePaths.SourceRoot;
+  Result.FpcVersion := Context.HostSdk.Manifest.FpcVersion;
+  Result.TargetOs := Context.Target.OsName;
+  if Result.TargetOs = '' then
+    Result.TargetOs := Context.HostSdk.Manifest.HostOs;
+  Result.TargetCpuArch := Context.Target.CpuArchName;
+  if Result.TargetCpuArch = '' then
+    Result.TargetCpuArch := Context.HostSdk.Manifest.HostCpuArch;
+  Options := Context.CodeToolsFpcOptions;
+  for I := 0 to High(Options) do
+    Result.AddFpcOption(Options[I]);
+
+  Result.ProjectDir := Context.ProjectDir;
+  Result.CacheDir := Context.CacheSlot.CodeToolsDir;
+  if Result.CacheDir = '' then
+    Result.CacheDir := Context.CacheDir;
+  AppendUniqueNativePath(Result.ScopeDirs, Context.ProjectDir);
+  for I := 0 to High(Context.CompileSpec.UnitPaths) do
+    Result.AddUnitPath(Context.CompileSpec.UnitPaths[I]);
+  for I := 0 to High(Context.CompileSpec.IncludePaths) do
+    Result.AddIncludePath(Context.CompileSpec.IncludePaths[I]);
+  Result.TestRoots := Context.TestRoots;
+  Result.Defines := Context.CompileSpec.Build.Defines;
+  Result.Undefines := Context.CompileSpec.Build.Undefines;
+  Result.EntryPath := Context.CompileSpec.EntryPath;
+end;
+
+{ The settings for the files of the folder RootDir when no workspace could be resolved: the folder is the search
+  path, compiled by an installed compiler with the defaults of nik. }
+function SettingsOfFolder(const RootDir: string): TCodeToolsSettings;
+begin
+  Result := Default(TCodeToolsSettings);
+  Result.ProjectDir := Trim(RootDir);
+  if (Result.ProjectDir <> '') and DirectoryExists(Result.ProjectDir) then
+  begin
+    Result.AddUnitPath(Result.ProjectDir);
+    Result.AddIncludePath(Result.ProjectDir);
+    Result.CacheDir := LspFallbackCacheDir(Result.ProjectDir);
+  end;
+  Result.UseInstalledCompiler;
+  Result.AddFpcOption(FpcModeArg(fmObjFpc));
+  Result.AddFpcOption(FpcFlagOn(ffLongStrings));
+end;
+
+{ Reads into Options what CodeTools kept in CacheDir and gives it a source to ask the compiler about. The file
+  to save Options in, '' when the cache cannot be used. }
+function LoadCodeToolsCache(const CacheDir: string; Options: TCodeToolsOptions): string;
+var
+  ProbePath: string;
+begin
+  Result := '';
+  if CacheDir = '' then
+    Exit;
+  try
+    EnsureDirExists(CacheDir);
+    Result := JoinPath(CacheDir, 'codetools-config.xml');
+    ProbePath := JoinPath(CacheDir, '_nik_ct_probe.pas');
+    if not FileExists(ProbePath) then
+      WriteFileTextUtf8(ProbePath, 'unit _nik_ct_probe;' + LineEnding + 'interface' + LineEnding +
+        'implementation' + LineEnding + 'end.' + LineEnding);
+    if FileExists(Result) then
+      Options.LoadFromFile(Result);
+    Options.TestPascalFile := ProbePath;
+  except
+    Result := '';
+  end;
+end;
+
+{ Sets CodeTools up with the compiler of Settings, in place of the one it had. }
+procedure InitCodeTools(const Settings: TCodeToolsSettings);
+var
+  Options: TCodeToolsOptions;
+  ConfigPath: string;
+begin
+  // CodeToolBoss.Init appends its compiler and source templates; drop those of the previous configuration
+  RemoveCodeToolsCompilerTemplates;
+  if not Settings.HasSdk then
+  begin
+    // Without a compiler to ask, the options themselves give mode, mode switches and defines
+    CodeToolBoss.DefineTree.Add(CodeToolBoss.DefinePool.CreateFPCCommandLineDefines(
+      OptionsWithoutCompilerTemplate, Settings.FpcOptions, False, nil, True, False));
+    Exit;
+  end;
+
+  Options := TCodeToolsOptions.Create;
+  try
+    ConfigPath := LoadCodeToolsCache(Settings.CacheDir, Options);
+    Options.FPCPath := Settings.CompilerBin;
+    if (Settings.FpcSrcRoot <> '') and DirectoryExists(Settings.FpcSrcRoot) then
+      Options.FPCSrcDir := Settings.FpcSrcRoot;
+    Options.TargetOS := Settings.TargetOs;
+    Options.TargetProcessor := Settings.TargetCpuArch;
+    if Settings.ProjectDir <> '' then
+      Options.ProjectDir := Settings.ProjectDir;
+    Options.FPCOptions := Settings.FpcOptions;
+
+    CodeToolBoss.Init(Options);
+
+    if ConfigPath <> '' then
+      try
+        Options.SaveToFile(ConfigPath);
+      except
+        // Non-fatal if cache directory is read-only
+      end;
+  finally
+    Options.Free;
+  end;
+end;
+
+procedure TNikSymbolIndex.SetProjectDirs(const ProjectDir: string; const UnitPaths, TestRoots: TStringArray);
+var
+  I: Integer;
+begin
+  if Trim(ProjectDir) <> '' then
+    FProjectDir := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(ProjectDir)));
+  if FProjectDir <> '' then
+    AppendUniqueNativePath(FProjectUnitDirs, FProjectDir);
+  for I := 0 to High(UnitPaths) do
+    if IsProjectOwnedPath(UnitPaths[I]) then
+      AppendUniqueNativePath(FProjectUnitDirs, UnitPaths[I]);
+  for I := 0 to High(TestRoots) do
+    if IsProjectOwnedPath(TestRoots[I]) then
+      AppendUniqueNativePath(FTestRoots, TestRoots[I]);
+end;
+
+procedure TNikSymbolIndex.OpenDocsStore(const FpcVersion: string);
+begin
+  if FpcVersion = '' then
+    Exit;
+  try
+    FDocsStore := TNikDocsStore.CreateForFpcVersion(FpcVersion);
+  except
+    FreeAndNil(FDocsStore);
+  end;
+end;
+
 procedure TNikSymbolIndex.ConfigureWorkspace(const AContext: TNikWorkspaceContext;
   AWorkspaceReady: Boolean; const AFallbackRootDir: string;
   AIndexWorkspaceFiles: Boolean);
 var
-  Opts: TCodeToolsOptions;
-  InstalledCompilers: TInstalledCompilerArray;
-  FallbackCompiler: TInstalledCompiler;
-  FallbackPaths: TCompilerResolvedPaths;
-  HasSdk: Boolean;
-  CompilerBin, FpcSrcRoot, FpcVersion, TargetOs, TargetCpuArch, ProjDir, CacheDir: string;
-  ConfigXmlPath, TestUnitPath, FpcOpts: string;
-  ScopeDirs, EffUnitPaths, EffIncPaths, CtOpts: TStringArray;
-  I: Integer;
-
-  procedure AddFpcOpt(const AFlag: string);
-  begin
-    if Trim(AFlag) = '' then
-      Exit;
-    if FpcOpts <> '' then
-      FpcOpts := FpcOpts + ' ';
-    FpcOpts := FpcOpts + QuoteFpcOptIfNeeded(AFlag);
-  end;
-
+  Settings: TCodeToolsSettings;
 begin
   Clear;
   EnsureCodeToolsBaseInitialized;
-
-  HasSdk := False;
-  CompilerBin := '';
-  FpcSrcRoot := '';
-  FpcVersion := '';
-  TargetOs := '';
-  TargetCpuArch := '';
-  ProjDir := '';
-  CacheDir := '';
-  FpcOpts := '';
-  ScopeDirs := nil;
-  EffUnitPaths := nil;
-  EffIncPaths := nil;
-
   if AWorkspaceReady then
-  begin
-    CompilerBin := AContext.CompileSpec.CompilerBinary;
-    FpcSrcRoot  := AContext.HostSdk.ResolvePaths.SourceRoot;
-    FpcVersion  := AContext.HostSdk.Manifest.FpcVersion;
-    TargetOs    := AContext.Target.OsName;
-    if TargetOs = '' then
-      TargetOs := AContext.HostSdk.Manifest.HostOs;
-    TargetCpuArch   := AContext.Target.CpuArchName;
-    if TargetCpuArch = '' then
-      TargetCpuArch := AContext.HostSdk.Manifest.HostCpuArch;
-    ProjDir     := AContext.ProjectDir;
-    CacheDir    := AContext.CacheSlot.CodeToolsDir;
-    if CacheDir = '' then
-      CacheDir := AContext.CacheDir;
-    HasSdk      := (CompilerBin <> '') and FileExists(CompilerBin);
-
-    CtOpts := AContext.CodeToolsFpcOptions;
-    for I := 0 to High(CtOpts) do
-      AddFpcOpt(CtOpts[I]);
-
-    AppendUniqueNativePath(ScopeDirs, ProjDir);
-    for I := 0 to High(AContext.CompileSpec.UnitPaths) do
-    begin
-      AppendUniqueNativePath(EffUnitPaths, AContext.CompileSpec.UnitPaths[I]);
-      AppendUniqueNativePath(ScopeDirs, AContext.CompileSpec.UnitPaths[I]);
-    end;
-    for I := 0 to High(AContext.CompileSpec.IncludePaths) do
-    begin
-      AppendUniqueNativePath(EffIncPaths, AContext.CompileSpec.IncludePaths[I]);
-      AppendUniqueNativePath(ScopeDirs, AContext.CompileSpec.IncludePaths[I]);
-    end;
-  end
+    Settings := SettingsOfWorkspace(AContext)
   else
-  begin
-    ProjDir := Trim(AFallbackRootDir);
-    if (ProjDir <> '') and DirectoryExists(ProjDir) then
-    begin
-      AppendUniqueNativePath(ScopeDirs, ProjDir);
-      AppendUniqueNativePath(EffUnitPaths, ProjDir);
-      AppendUniqueNativePath(EffIncPaths, ProjDir);
-      CacheDir := LspFallbackCacheDir(ProjDir);
-    end;
+    Settings := SettingsOfFolder(AFallbackRootDir);
 
-    try
-      InstalledCompilers := ListInstalledCompilers;
-      for I := High(InstalledCompilers) downto 0 do
-      begin
-        FallbackCompiler := InstalledCompilers[I];
-        FallbackPaths := FallbackCompiler.ResolvePaths;
-        if (FallbackPaths.PpcBinary <> '') and FileExists(FallbackPaths.PpcBinary) then
-        begin
-          CompilerBin := FallbackPaths.PpcBinary;
-          FpcSrcRoot := FallbackPaths.SourceRoot;
-          FpcVersion := FallbackCompiler.Manifest.FpcVersion;
-          TargetOs   := FallbackCompiler.Manifest.HostOs;
-          TargetCpuArch  := FallbackCompiler.Manifest.HostCpuArch;
-          HasSdk     := True;
-          Break;
-        end;
-      end;
-    except
-      HasSdk := False;
-    end;
-    AddFpcOpt(FpcModeArg(fmObjFpc));
-    AddFpcOpt(FpcFlagOn(ffLongStrings));
+  InitCodeTools(Settings);
+  SetProjectDirs(Settings.ProjectDir, Settings.UnitPaths, Settings.TestRoots);
+  ApplyWorkspaceDefineTemplates(Settings.ScopeDirs, Settings.UnitPaths, Settings.IncludePaths, Settings.Defines,
+    Settings.Undefines);
+  if AIndexWorkspaceFiles then
+  begin
+    IndexProjectDirectories(Settings.UnitPaths);
+    if (Settings.EntryPath <> '') and FileExists(Settings.EntryPath) then
+      RefreshDiskFile(Settings.EntryPath);
   end;
-
-  // CodeToolBoss.Init appends its compiler and source templates; drop those of the previous configuration
-  RemoveCodeToolsCompilerTemplates;
-
-  if HasSdk then
-  begin
-    Opts := TCodeToolsOptions.Create;
-    try
-      ConfigXmlPath := '';
-      if CacheDir <> '' then
-      begin
-        try
-          EnsureDirExists(CacheDir);
-          ConfigXmlPath := JoinPath(CacheDir, 'codetools-config.xml');
-          TestUnitPath  := JoinPath(CacheDir, '_nik_ct_probe.pas');
-          if not FileExists(TestUnitPath) then
-            WriteFileTextUtf8(TestUnitPath, 'unit _nik_ct_probe;' + LineEnding + 'interface' + LineEnding + 'implementation' + LineEnding + 'end.' + LineEnding);
-          if FileExists(ConfigXmlPath) then
-            Opts.LoadFromFile(ConfigXmlPath);
-          Opts.TestPascalFile := TestUnitPath;
-        except
-          ConfigXmlPath := '';
-        end;
-      end;
-
-      Opts.FPCPath         := CompilerBin;
-      if (FpcSrcRoot <> '') and DirectoryExists(FpcSrcRoot) then
-        Opts.FPCSrcDir     := FpcSrcRoot;
-      Opts.TargetOS        := TargetOs;
-      Opts.TargetProcessor := TargetCpuArch;
-      if ProjDir <> '' then
-        Opts.ProjectDir    := ProjDir;
-      Opts.FPCOptions      := FpcOpts;
-
-      CodeToolBoss.Init(Opts);
-
-      if ConfigXmlPath <> '' then
-      begin
-        try
-          Opts.SaveToFile(ConfigXmlPath);
-        except
-          // Non-fatal if cache directory is read-only
-        end;
-      end;
-    finally
-      Opts.Free;
-    end;
-  end
-  else
-    // Without a compiler to ask, the options themselves give mode, mode switches and defines
-    CodeToolBoss.DefineTree.Add(CodeToolBoss.DefinePool.CreateFPCCommandLineDefines(
-      OptionsWithoutCompilerTemplate, FpcOpts, False, nil, True, False));
-
-  if AWorkspaceReady then
-  begin
-    if Trim(ProjDir) <> '' then
-      FProjectDir := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(ProjDir)));
-    if FProjectDir <> '' then
-      AppendUniqueNativePath(FProjectUnitDirs, FProjectDir);
-    for I := 0 to High(EffUnitPaths) do
-      if IsProjectOwnedPath(EffUnitPaths[I]) then
-        AppendUniqueNativePath(FProjectUnitDirs, EffUnitPaths[I]);
-    for I := 0 to High(AContext.TestRoots) do
-      if IsProjectOwnedPath(AContext.TestRoots[I]) then
-        AppendUniqueNativePath(FTestRoots, AContext.TestRoots[I]);
-
-    ApplyWorkspaceDefineTemplates(
-      ScopeDirs, EffUnitPaths, EffIncPaths,
-      AContext.CompileSpec.Build.Defines, AContext.CompileSpec.Build.Undefines
-    );
-    if AIndexWorkspaceFiles then
-    begin
-      IndexProjectDirectories(EffUnitPaths);
-      if (AContext.CompileSpec.EntryPath <> '') and FileExists(AContext.CompileSpec.EntryPath) then
-        RefreshDiskFile(AContext.CompileSpec.EntryPath);
-    end;
-  end
-  else
-  begin
-    if Trim(ProjDir) <> '' then
-      FProjectDir := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(ProjDir)));
-    if FProjectDir <> '' then
-      AppendUniqueNativePath(FProjectUnitDirs, FProjectDir);
-    for I := 0 to High(EffUnitPaths) do
-      if IsProjectOwnedPath(EffUnitPaths[I]) then
-        AppendUniqueNativePath(FProjectUnitDirs, EffUnitPaths[I]);
-
-    ApplyWorkspaceDefineTemplates(ScopeDirs, EffUnitPaths, EffIncPaths, [], []);
-    if AIndexWorkspaceFiles then
-      IndexProjectDirectories(EffUnitPaths);
-  end;
-
-  if FpcVersion <> '' then
-  begin
-    try
-      FDocsStore := TNikDocsStore.CreateForFpcVersion(FpcVersion);
-    except
-      FreeAndNil(FDocsStore);
-    end;
-  end;
+  OpenDocsStore(Settings.FpcVersion);
 end;
 
 function IsPascalUnitExt(const FilePath: string): Boolean;
