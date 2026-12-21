@@ -32,6 +32,12 @@ procedure WriteFileTextUtf8(const AFilePath, AContent: string);
 { Writes Content to FilePath unless the file already holds exactly that text, so builds running side by side
   do not write the same file. Returns True when the file was (re)written. }
 function WriteFileTextIfChanged(const FilePath, Content: string): Boolean;
+{ The names of the files in Dir that match Mask (such as '*.inc'), in the order the system lists them; none
+  when Dir is empty or missing. }
+function ListFiles(const Dir, Mask: string): TStringArray;
+{ The names of the directories in Dir, links to directories included and hidden ones left out, in the order the
+  system lists them; none when Dir is empty or missing. }
+function ListSubdirectories(const Dir: string): TStringArray;
 function GetFileSizeSafe(const FilePath: string): Int64;
 function GetDirectorySizeSafe(const ADir: string): Int64;
 { Frees Path for a new file while a running program holds it open: Windows keeps the image of a running
@@ -387,6 +393,41 @@ begin
     FS.Free;
   end;
   Result := StripUtf8Bom(string(Raw));
+end;
+
+function ListFiles(const Dir, Mask: string): TStringArray;
+var
+  Rec: TSearchRec;
+begin
+  Result := nil;
+  if (Dir = '') or (SysUtils.FindFirst(IncludeTrailingPathDelimiter(Dir) + Mask, faAnyFile, Rec) <> 0) then
+    Exit;
+  try
+    repeat
+      if (Rec.Attr and faDirectory) = 0 then
+        AppendString(Result, Rec.Name);
+    until SysUtils.FindNext(Rec) <> 0;
+  finally
+    SysUtils.FindClose(Rec);
+  end;
+end;
+
+function ListSubdirectories(const Dir: string): TStringArray;
+var
+  Rec: TSearchRec;
+begin
+  Result := nil;
+  if (Dir = '') or
+     (SysUtils.FindFirst(IncludeTrailingPathDelimiter(Dir) + AllFilesMask, faDirectory, Rec) <> 0) then
+    Exit;
+  try
+    repeat
+      if ((Rec.Attr and faDirectory) <> 0) and (Rec.Name <> '.') and (Rec.Name <> '..') then
+        AppendString(Result, Rec.Name);
+    until SysUtils.FindNext(Rec) <> 0;
+  finally
+    SysUtils.FindClose(Rec);
+  end;
 end;
 
 function WriteFileTextIfChanged(const FilePath, Content: string): Boolean;

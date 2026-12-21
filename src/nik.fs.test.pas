@@ -51,6 +51,7 @@ type
     procedure TestCopyRefusesADirectoryLink;
     procedure TestCopyKeepsLinksAndModes;
     procedure TestReadStripsUtf8Bom;
+    procedure TestListsFilesAndSubdirectories;
     procedure TestFileSizeOfMissingFile;
     procedure TestEnsureDirExistsTogetherWithOthers;
     procedure TestFileOfARunningProgramIsMovedAside;
@@ -498,6 +499,46 @@ begin
     Stream.Free;
   end;
   AssertEquals('the BOM is not part of the text, CRLF stays', 'name: x'#13#10, ReadFileTextUtf8(Path));
+end;
+
+procedure TFileOperationTests.TestListsFilesAndSubdirectories;
+
+  function Sorted(const Names: TStringArray): string;
+  var
+    List: TStringList;
+    Name: string;
+  begin
+    List := TStringList.Create;
+    try
+      List.Sorted := True;
+      for Name in Names do
+        List.Add(Name);
+      Result := List.CommaText;
+    finally
+      List.Free;
+    end;
+  end;
+
+var
+  Dir, Elsewhere: string;
+begin
+  Dir := JoinPath(FRoot, 'listed');
+  Elsewhere := JoinPath(FRoot, 'elsewhere');
+  EnsureDirExists(JoinPath(Dir, 'sub.inc'));
+  EnsureDirExists(Elsewhere);
+  WriteFileTextUtf8(JoinPath(Dir, 'a.pas'), '');
+  WriteFileTextUtf8(JoinPath(Dir, 'b.inc'), '');
+  WriteFileTextUtf8(JoinPath(Dir, 'sub.inc/deep.inc'), '');
+  MakeDirectoryLink(JoinPath(Dir, 'link'), Elsewhere);
+
+  AssertEquals('files only, not those below', 'a.pas,b.inc', Sorted(ListFiles(Dir, AllFilesMask)));
+  AssertEquals('by mask, without the directory', 'b.inc', Sorted(ListFiles(Dir, '*.inc')));
+  AssertEquals('one name', 'a.pas', Sorted(ListFiles(Dir + PathDelim, 'a.pas')));
+  AssertEquals('without . and .., with the link', 'link,sub.inc', Sorted(ListSubdirectories(Dir)));
+  AssertEquals('a missing directory', 0, Length(ListFiles(JoinPath(FRoot, 'missing'), AllFilesMask)));
+  AssertEquals(0, Length(ListSubdirectories(JoinPath(FRoot, 'missing'))));
+  AssertEquals('not the current directory', 0, Length(ListFiles('', AllFilesMask)));
+  AssertEquals(0, Length(ListSubdirectories('')));
 end;
 
 procedure TFileOperationTests.TestFileSizeOfMissingFile;

@@ -25,7 +25,7 @@ type
 implementation
 
 uses
-  SysUtils, jsonparser, nik.types, nik.platform, nik.inspect;
+  SysUtils, jsonparser, nik.types, nik.platform, nik.inspect.manifest, nik.inspect.symbols, nik.inspect.json;
 
 procedure TInspectJsonTests.AssertJson(const Expected: string; Actual: TJSONObject);
 var

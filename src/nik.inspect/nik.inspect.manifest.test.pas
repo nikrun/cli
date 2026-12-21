@@ -31,7 +31,7 @@ type
 implementation
 
 uses
-  SysUtils, nik.types, nik.paths, nik.fs, nik.manifest.schema, nik.inspect, nik.testkit;
+  SysUtils, nik.types, nik.paths, nik.fs, nik.manifest.schema, nik.inspect.manifest, nik.testkit;
 
 procedure TInspectManifestTests.SetUp;
 begin

@@ -50,6 +50,9 @@ function ExpandSearchPaths(const BaseDir: string; const Entries, Excludes: TStri
 { The directories Pattern matches below BaseDir without exclusions, as ExpandSearchPaths lists them. }
 function MatchSearchPathPattern(const BaseDir, Pattern: string): TStringArray;
 
+{ True for the file name of a unit: .pas, .pp or .p. }
+function IsUnitFileName(const Name: string): Boolean;
+
 { Looks for a unit (.pas, .pp, .p) that exists in two of Dirs (absolute) where at least one of the two
   directories came from a pattern (FromPattern parallel to Dirs): Free Pascal would silently take the first.
   Returns '' or an error message naming FieldName and both files, shown relative to BaseDir. }

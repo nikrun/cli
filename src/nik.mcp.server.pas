@@ -39,7 +39,7 @@ implementation
 
 uses
   nik.types, nik.version, nik.paths, nik.fs,
-  nik.manifest.io, nik.inspect,
+  nik.manifest.io, nik.inspect.manifest, nik.inspect.symbols, nik.inspect.json,
   nik.compiler.diag, nik.compiler, nik.json, nik.lsp.check;
 
 function ResolveInputPath(const RawPath, ProjectDir: string): string;

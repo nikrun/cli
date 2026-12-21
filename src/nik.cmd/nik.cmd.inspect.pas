@@ -6,7 +6,7 @@ unit nik.cmd.inspect;
 interface
 
 uses
-  SysUtils, fpjson, Pascaline.Cli.Command, nik.cmd, nik.inspect;
+  SysUtils, fpjson, Pascaline.Cli.Command, nik.cmd, nik.inspect.manifest, nik.inspect.symbols;
 
 { The human-readable summary, one line per fact. }
 function FormatManifestFacts(const Facts: TManifestFacts): string;
@@ -74,7 +74,7 @@ implementation
 
 uses
   nik.types, nik.term, nik.cli, nik.paths, nik.manifest.types, nik.manifest.kind,
-  nik.manifest.io, nik.manifest.resolve, nik.project, nik.pkg.lock;
+  nik.manifest.io, nik.manifest.resolve, nik.project, nik.pkg.lock, nik.inspect.json;
 
 function ValueOr(const Value, Missing: string): string;
 begin

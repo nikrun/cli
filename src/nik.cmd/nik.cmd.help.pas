@@ -16,7 +16,8 @@ function NewManifestHelpTopic: THelpTopic;
 implementation
 
 uses
-  SysUtils, fpjson, nik.types, nik.term, nik.manifest.kind, nik.manifest.schema, nik.inspect;
+  SysUtils, fpjson, nik.types, nik.term, nik.manifest.kind, nik.manifest.schema, nik.inspect.manifest,
+  nik.inspect.json;
 
 function FormatManifestSchema(const SectionFilter: string): string;
 var

@@ -1,9 +1,11 @@
-unit nik.inspect.test;
+unit nik.inspect.symbols.test;
+
+{ fpcunit tests for the outline of a file, the inspection of a unit and the search for symbols. }
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.inspect;
+  SysUtils, fpcunit, testregistry, nik.inspect.symbols;
 
 type
   TInspectOutlineTests = class(TTestCase)
