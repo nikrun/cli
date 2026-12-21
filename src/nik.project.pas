@@ -69,10 +69,8 @@ type
     Cross: TCrossSetup;
     Packages: TPackageResolutionResult;
     Compile: TPreparedCompile;
-    // Hints about the generated files (e.g. 'windows' section without 'uses nikmanifest') and SdkPinWarning
+    // Hints about the generated files (e.g. 'windows' section without 'uses nikmanifest') and search paths
     Warnings: TStringArray;
-    // Set when nik.lock pins another build of the Compiler than this build uses (only without --locked)
-    SdkPinWarning: string;
     // Held from generating the files until the last copy of this record is gone (see AcquireUnitCacheLock)
     CacheLock: IFileLock;
   end;
@@ -98,17 +96,15 @@ function ResolveUnitOutputDir(const Manifest: TResolvedManifest; const HostSdk: 
 function ResolveOutputBinaryPath(const ProjectDir, RawOutput: string; TargetOs: TOs;
   ArtifactKind: TCompileArtifactKind): string;
 
-{ The Compiler of a build: the build Pins (toolchain section of nik.lock) names for the FPC version
-  and host triplet when it is installed, else the newest installed one; Locked requires the pinned build.
-  A missing Compiler is installed when AutoInstall is set and Offline is not: the pinned build, else the newest. }
+{ The Compiler of a build: the newest installed build for the FPC version and host triplet.
+  A missing Compiler is installed when AutoInstall is set and Offline is not. }
 function ResolveProjectSdk(const FpcSpec, TargetSpec: string;
-  AutoInstall, Offline, QuietInstall, Locked: Boolean; const Pins: TSdkPinArray;
+  AutoInstall, Offline, QuietInstall: Boolean;
   out AutoInstalled: Boolean): TInstalledCompiler;
 
-{ The installed Compiler a build of the project in ProjectDir would take for FpcSpec and TargetSpec (the one
-  its nik.lock pins, else the newest), without installing or going online. False when none is installed; a
-  nik.lock that cannot be read pins nothing. }
-function TryFindInstalledProjectSdk(const ProjectDir, FpcSpec, TargetSpec: string;
+{ The installed Compiler a build would take for FpcSpec and TargetSpec, without installing or going online.
+  False when none is installed. }
+function TryFindInstalledProjectSdk(const FpcSpec, TargetSpec: string;
   out Sdk: TInstalledCompiler): Boolean;
 
 { Compiler invocation of 'nik build' / 'nik test' for a resolved manifest. A check-only spec (the language
@@ -166,9 +162,9 @@ function ProjectCompileResultOf(const Prepared: TPreparedProjectTarget;
 implementation
 
 uses
-  nik.host, nik.paths, nik.log, nik.sdk.component, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.component.compiler.config, nik.sdk.component.docs, nik.sdk.resolve, nik.sdk.resolve.cross, nik.sdk.resolve.docs,
-  nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler, nik.git,
-  nik.pkg.lock, nik.pkg.resolve, nik.gen;
+  nik.host, nik.paths, nik.log, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.component.compiler.config, nik.sdk.resolve, nik.sdk.resolve.cross,
+  nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler,
+  nik.pkg.resolve, nik.gen;
 
 function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
 begin
@@ -413,34 +409,14 @@ begin
   end;
 end;
 
-function LockedSdkMismatchMessage(const Pin: TSdkPin; const Installed: TInstalledCompiler; IndexChecked: Boolean): string;
-begin
-  Result := Format('nik.lock pins Free Pascal Compiler `%s` for `%s` to commit `%s`, but the installed Compiler `%s` is commit `%s` (`--locked`).',
-    [Pin.FpcVersion, Pin.HostTriplet, ShortCommitOrUnknown(Pin.GitCommit), Installed.Manifest.Id,
-     ShortCommitOrUnknown(Installed.Manifest.GitCommit)]);
-  if IndexChecked then
-    Result := Result + Format(' The SDK index does not offer `%s`: install it from its archive with ' +
-      '`nik sdk install <file.zip>`, or build without --locked to pin the installed Compiler in nik.lock.', [Pin.SdkId])
-  else
-    Result := Result + ' Build without --offline so nik installs the pinned Compiler, or build without --locked ' +
-      'to pin the installed Compiler in nik.lock.';
-end;
-
-function TryFindInstalledProjectSdk(const ProjectDir, FpcSpec, TargetSpec: string;
+function TryFindInstalledProjectSdk(const FpcSpec, TargetSpec: string;
   out Sdk: TInstalledCompiler): Boolean;
 var
-  Pins: TSdkPinArray;
   AutoInstalled: Boolean;
 begin
   Sdk := Default(TInstalledCompiler);
   try
-    Pins := LoadLockFile(ProjectDir).Toolchain;
-  except
-    on ENikError do
-      Pins := nil;
-  end;
-  try
-    Sdk := ResolveProjectSdk(FpcSpec, TargetSpec, False, True, True, False, Pins, AutoInstalled);
+    Sdk := ResolveProjectSdk(FpcSpec, TargetSpec, False, True, True, AutoInstalled);
     Result := Sdk.InstallPath <> '';
   except
     on ENikError do
@@ -452,18 +428,14 @@ begin
 end;
 
 function ResolveProjectSdk(const FpcSpec, TargetSpec: string;
-  AutoInstall, Offline, QuietInstall, Locked: Boolean; const Pins: TSdkPinArray;
+  AutoInstall, Offline, QuietInstall: Boolean;
   out AutoInstalled: Boolean): TInstalledCompiler;
 var
   TrimmedVer, EffTarget: string;
   InstallTarget: TPlatform;
-  ExplicitHost, HasPin: Boolean;
+  ExplicitHost: Boolean;
   Installed: TInstalledCompilerArray;
   Candidates: TPlatformArray;
-  Pin: TSdkPin;
-  Index: TSdkIndex;
-  Entry: TRemoteCompilerEntry;
-  InstalledDocs: TInstalledDocs;
   I: Integer;
 begin
   AutoInstalled := False;
@@ -475,29 +447,8 @@ begin
   Installed := ListInstalledCompilers;
   Candidates := SdkPlatformCandidates(TargetSpec);
   for I := 0 to High(Candidates) do
-  begin
-    HasPin := FindSdkPin(Pins, TrimmedVer, Candidates[I], Pin);
-    if HasPin and TryFindInstalledCompilerBuild(Installed, TrimmedVer, Candidates[I], Pin.GitCommit, Result) then
+    if TryFindInstalledCompilerBuild(Installed, TrimmedVer, Candidates[I], Result) then
       Exit;
-    if not TryFindInstalledCompilerBuild(Installed, TrimmedVer, Candidates[I], '', Result) then
-      Continue;
-    if (not HasPin) or (not Locked) then
-      Exit;
-    if (not AutoInstall) or Offline then
-      raise ENikError.Create(LockedSdkMismatchMessage(Pin, Result, False));
-    if not QuietInstall then
-      LogStep('Fetching remote SDK index...');
-    Index := TSdkRemoteIndex.Fetch('');
-    if not Index.TryFindPinnedCompiler(Pin, Entry) then
-      raise ENikError.Create(LockedSdkMismatchMessage(Pin, Result, True));
-    if not QuietInstall then
-      LogInfo('Installing the Free Pascal Compiler `%s` that nik.lock pins into `%s`...',
-        [Entry.Id, GetNikrunCompilersDir]);
-    Result := InstallRemoteCompilerEntry(Entry, TSdkInstallOptions.Create(False, QuietInstall));
-    TryEnsureDocsForVersion(Index, Entry.FpcVersion, TSdkInstallOptions.Create(False, QuietInstall), InstalledDocs);
-    AutoInstalled := True;
-    Exit;
-  end;
 
   if (not AutoInstall) or Offline then
     Exit(RequireInstalledCompilerForTarget(TrimmedVer, TargetSpec));
@@ -520,7 +471,7 @@ begin
         [TrimmedVer, EffTarget, GetNikrunCompilersDir]);
   end;
 
-  Result := InstallCompilerForBuild(TrimmedVer, InstallTarget, ExplicitHost, Pins, QuietInstall);
+  Result := InstallCompilerForBuild(TrimmedVer, InstallTarget, ExplicitHost, QuietInstall);
   AutoInstalled := True;
 end;
 
@@ -544,8 +495,18 @@ begin
   Result := Index.OffersCrossBuild(FpcVersion, Host, Target);
 end;
 
-function ResolveTargetManifestWithPins(const Parsed: TParsedManifest; const Options: TProjectTargetOptions;
-  const Pins: TSdkPinArray; out HostSdk: TInstalledCompiler; out SdkAutoInstalled: Boolean;
+function ResolveProjectTargetManifest(const Parsed: TParsedManifest; const Options: TProjectTargetOptions;
+  out HostSdk: TInstalledCompiler; out SdkAutoInstalled: Boolean): TResolvedManifest;
+var
+  DummyTarget: TPlatform;
+  DummyCross: Boolean;
+begin
+  Result := ResolveProjectTargetManifest(Parsed, Options, HostSdk, SdkAutoInstalled,
+    DummyTarget, DummyCross);
+end;
+
+function ResolveProjectTargetManifest(const Parsed: TParsedManifest; const Options: TProjectTargetOptions;
+  out HostSdk: TInstalledCompiler; out SdkAutoInstalled: Boolean;
   out Target: TPlatform; out IsCrossBuild: Boolean): TResolvedManifest;
 var
   EffTargetSpec, NormTarget, DummyPath: string;
@@ -561,7 +522,7 @@ var
   begin
     try
       Result := ResolveProjectSdk(FpcSpec, TargetSpec, Options.AutoInstallSdk, Options.Offline,
-        Options.QuietSdkInstall, Options.Locked, Pins, SdkAutoInstalled);
+        Options.QuietSdkInstall, SdkAutoInstalled);
     except
       on E: ENikError do
         if FpcLine > 0 then
@@ -619,9 +580,9 @@ begin
     // Compiler with a cross compiler and Target Units; else the emulated Compiler of the target, needed for
     // older FPC versions (e.g. 3.2.x) or offline with only that one installed.
     InstalledCompilers := ListInstalledCompilers;
-    HasNativeWithCross := TryFindInstalledCompilerBuild(InstalledCompilers, Result.FpcSpec, MachineTarget, '',
+    HasNativeWithCross := TryFindInstalledCompilerBuild(InstalledCompilers, Result.FpcSpec, MachineTarget,
       DummyCompiler) and DummyCompiler.FindCrossCompiler(ReqTarget.CpuArchName, DummyPath);
-    HasEmulated := TryFindInstalledCompilerBuild(InstalledCompilers, Result.FpcSpec, ReqTarget, '',
+    HasEmulated := TryFindInstalledCompilerBuild(InstalledCompilers, Result.FpcSpec, ReqTarget,
       DummyCompiler);
     InstalledUnits := ListInstalledTargetUnits;
     HasTargetUnitsLocal := TryFindInstalledTargetUnits(InstalledUnits, Result.FpcSpec, ReqTarget, '',
@@ -676,68 +637,6 @@ begin
 
   if Trim(Options.BuildVersion) <> '' then
     Result.ProjectVersion := Trim(Options.BuildVersion);
-end;
-
-function ResolveProjectTargetManifest(const Parsed: TParsedManifest; const Options: TProjectTargetOptions;
-  out HostSdk: TInstalledCompiler; out SdkAutoInstalled: Boolean): TResolvedManifest;
-var
-  DummyTarget: TPlatform;
-  DummyCross: Boolean;
-begin
-  Result := ResolveProjectTargetManifest(Parsed, Options, HostSdk, SdkAutoInstalled,
-    DummyTarget, DummyCross);
-end;
-
-function ResolveProjectTargetManifest(const Parsed: TParsedManifest; const Options: TProjectTargetOptions;
-  out HostSdk: TInstalledCompiler; out SdkAutoInstalled: Boolean;
-  out Target: TPlatform; out IsCrossBuild: Boolean): TResolvedManifest;
-var
-  Pins: TSdkPinArray;
-begin
-  // The language server prefers the pinned Compiler as well; a broken nik.lock is reported by the package step.
-  try
-    Pins := LoadLockFile(Parsed.ProjectDir).Toolchain;
-  except
-    on ENikError do
-      Pins := nil;
-  end;
-  Result := ResolveTargetManifestWithPins(Parsed, Options, Pins, HostSdk, SdkAutoInstalled,
-    Target, IsCrossBuild);
-end;
-
-function IsPinnableSdk(const Pin: TSdkPin): Boolean;
-begin
-  Result := IsFullHexCommit(Pin.GitCommit) and
-            IsSafePathSegment(Pin.SdkId) and IsExactFpcVersion(Pin.FpcVersion) and
-            IsSupportedTargetTriplet(Pin.HostTriplet);
-end;
-
-{ The pin of this build's Compiler for nik.lock, and a warning when nik.lock pins another build. }
-function PinUsedSdk(const HostSdk: TInstalledCompiler; const Pins: TSdkPinArray; Offline: Boolean;
-  out Pin: TSdkPin; out Warning: string): Boolean;
-var
-  Old: TSdkPin;
-begin
-  Warning := '';
-  Pin := SdkPinOfInstalled(HostSdk);
-  Result := IsPinnableSdk(Pin);
-  if not FindSdkPin(Pins, Pin.FpcVersion, HostSdk.HostPlatform, Old) then
-    Exit;
-  if SameText(Old.GitCommit, Pin.GitCommit) then
-  begin
-    if Pin.Sha256 = '' then
-      Pin.Sha256 := Old.Sha256;
-    Exit;
-  end;
-  Warning := Format('nik.lock pins Free Pascal Compiler `%s` for `%s` to commit `%s`, but this build uses `%s` (commit `%s`)',
-    [Old.FpcVersion, Old.HostTriplet, ShortCommitOrUnknown(Old.GitCommit), HostSdk.Manifest.Id,
-     ShortCommitOrUnknown(HostSdk.Manifest.GitCommit)]);
-  if Offline then
-    Warning := Warning + '; nik.lock is not updated with --offline.'
-  else if Result then
-    Warning := Warning + '; nik.lock now pins this Compiler.'
-  else
-    Warning := Warning + '.';
 end;
 
 function CrossFpcCfgPath(const GenDir: string; Target: TPlatform): string;
@@ -872,7 +771,6 @@ var
   Slot: TCacheSlot;
   SlotPaths: TCacheSlotPaths;
   DynEntry: string;
-  Pins: TSdkPinArray;
   I: Integer;
 begin
   SdkAutoInstalled := False;
@@ -891,8 +789,7 @@ begin
       '(build a consuming `program` or `library` instead).');
 
   // 2.-3. Manifest for the effective target + Compiler (and Target Units when cross-compiling)
-  Pins := LoadLockFile(ParsedManifest.ProjectDir).Toolchain;
-  Result.Manifest := ResolveTargetManifestWithPins(ParsedManifest, Options, Pins,
+  Result.Manifest := ResolveProjectTargetManifest(ParsedManifest, Options,
     Result.HostSdk, SdkAutoInstalled, Result.Target, Result.IsCrossBuild);
   Result.SdkAutoInstalled := SdkAutoInstalled;
 
@@ -909,7 +806,6 @@ begin
   PkgOpts.VerifyCachedTrees := Options.VerifyCachedTrees;
   PkgOpts.AllowLockWrite := (not Options.Locked) and (not Options.Offline);
   PkgOpts.Quiet := Options.QuietSdkInstall;
-  PkgOpts.HasUsedSdk := PinUsedSdk(Result.HostSdk, Pins, Options.Offline, PkgOpts.UsedSdk, Result.SdkPinWarning);
   Result.Packages := ResolveProjectPackages(ParsedManifest, Result.Manifest,
     Result.Target, PkgOpts);
 
@@ -963,8 +859,6 @@ begin
     AppendUniqueString(Result.Warnings, SearchWarnings[I], False);
   for I := 0 to High(Result.Packages.Warnings) do
     AppendUniqueString(Result.Warnings, Result.Packages.Warnings[I], False);
-  if Result.SdkPinWarning <> '' then
-    AppendUniqueString(Result.Warnings, Result.SdkPinWarning, False);
   if Result.Cross.TargetUnitsWarning <> '' then
     AppendUniqueString(Result.Warnings, Result.Cross.TargetUnitsWarning, False);
   if Generated.Generated then

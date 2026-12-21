@@ -6,10 +6,10 @@ uses
   SysUtils, Classes,
   nik.types, nik.platform, nik.manifest.types, nik.pkg.types;
 
-function ResolveProjectPackages(const AParsedRoot: TParsedManifest;
-  const AResolvedRoot: TResolvedManifest;
+function ResolveProjectPackages(const ParsedRoot: TParsedManifest;
+  const ResolvedRoot: TResolvedManifest;
   Target: TPlatform;
-  const AOptions: TPackageResolveOptions): TPackageResolutionResult;
+  const Options: TPackageResolveOptions): TPackageResolutionResult;
 
 // Resolves every combination of target, profile and test build the manifest can be built for and
 // writes their union to nik.lock (`nik pkg fetch` / `nik pkg update`).
@@ -1459,62 +1459,60 @@ end;
 { Ends a resolution: --locked requires nik.lock to hold Desired (RequireLockHolds), otherwise nik.lock is
   written unless a package is missing. nik.lock becomes a manifest file of the result. }
 procedure SettleLockFile(const RootDir: string; const Existing: TLockFile; const Desired: TLockedPackageArray;
-  const Toolchain: TSdkPinArray; Exact: Boolean; const Options: TPackageResolveOptions;
-  var Res: TPackageResolutionResult);
+  Exact: Boolean; const Options: TPackageResolveOptions; var Res: TPackageResolutionResult);
 var
   LockPath: string;
 begin
   if Options.Locked then
     RequireLockHolds(Existing, Desired, Exact)
   else if Options.AllowLockWrite and (Length(Res.MissingPackages) = 0) then
-    Res.LockUpdated := SyncLockFileOnDisk(RootDir, Desired, Toolchain);
+    Res.LockUpdated := SyncLockFileOnDisk(RootDir, Desired);
   LockPath := JoinPath(RootDir, NIK_LOCK_FILENAME);
   if FileExists(LockPath) then
     AppendUniqueDir(Res.ManifestFiles, ExpandFileName(LockPath));
 end;
 
-function ResolveProjectPackages(const AParsedRoot: TParsedManifest;
-  const AResolvedRoot: TResolvedManifest;
+function ResolveProjectPackages(const ParsedRoot: TParsedManifest;
+  const ResolvedRoot: TResolvedManifest;
   Target: TPlatform;
-  const AOptions: TPackageResolveOptions): TPackageResolutionResult;
+  const Options: TPackageResolveOptions): TPackageResolutionResult;
 var
   RootDir: string;
   ExistingLock: TLockFile;
   Session: TResolveSession;
   DesiredLocks: TLockedPackageArray;
-  Toolchain: TSdkPinArray;
   DeclaredRootIds: TStringArray;
   DependsOnSections, Found, SameId: Boolean;
   I, J: Integer;
 begin
-  RootDir := AResolvedRoot.ProjectDir;
+  RootDir := ResolvedRoot.ProjectDir;
   ExistingLock := LoadLockFile(RootDir);
-  if Length(AResolvedRoot.Dependencies) = 0 then
+  if Length(ResolvedRoot.Dependencies) = 0 then
   begin
     Result := Default(TPackageResolutionResult);
     // Still prune stale nik.lock if no remote deps remain anywhere in nik.yaml!
     if ExistingLock.ExistsOnDisk then
     begin
-      DeclaredRootIds := CollectAllDeclaredRemoteIdsInParsed(AParsedRoot);
+      DeclaredRootIds := CollectAllDeclaredRemoteIdsInParsed(ParsedRoot);
       if Length(DeclaredRootIds) = 0 then
       begin
-        if AOptions.Locked and (Length(ExistingLock.Packages) > 0) then
+        if Options.Locked and (Length(ExistingLock.Packages) > 0) then
           raise ENikError.Create('nik.lock contains stale packages that are no longer in nik.yaml (--locked).');
-        if AOptions.AllowLockWrite and (not AOptions.Locked) then
-          Result.LockUpdated := SyncLockFileOnDisk(RootDir, nil, nil);
+        if Options.AllowLockWrite and (not Options.Locked) then
+          Result.LockUpdated := SyncLockFileOnDisk(RootDir, nil);
       end;
     end;
     Exit;
   end;
 
-  Session := NewResolveSession(AOptions, ExistingLock.Packages);
+  Session := NewResolveSession(Options, ExistingLock.Packages);
   try
-    Result := ResolveRootDependencies(Session, RootDir, RootDisplayName(AResolvedRoot.ProjectName, RootDir),
-      AResolvedRoot, Target, AOptions, DesiredLocks, DependsOnSections);
+    Result := ResolveRootDependencies(Session, RootDir, RootDisplayName(ResolvedRoot.ProjectName, RootDir),
+      ResolvedRoot, Target, Options, DesiredLocks, DependsOnSections);
   finally
     Session.Free;
   end;
-  DependsOnSections := DependsOnSections or ManifestHasSectionDependencies(AParsedRoot, True);
+  DependsOnSections := DependsOnSections or ManifestHasSectionDependencies(ParsedRoot, True);
 
   // A build resolves only the active target, but nik.lock covers every manifest overlay (other OS
   // targets, profiles, test.dependencies). The lock is a flat list without edges, so an entry cannot be
@@ -1541,11 +1539,7 @@ begin
     end;
   end;
 
-  // The SDK of this build replaces its pin; the pins of other targets and FPC versions stay.
-  Toolchain := ExistingLock.Toolchain;
-  if AOptions.HasUsedSdk then
-    Toolchain := MergeSdkPin(Toolchain, AOptions.UsedSdk);
-  SettleLockFile(RootDir, ExistingLock, DesiredLocks, Toolchain, False, AOptions, Result);
+  SettleLockFile(RootDir, ExistingLock, DesiredLocks, False, Options, Result);
 end;
 
 // Package ids of the root dependencies (any section) that 'nik pkg update <name>' names, by alias, URL or id.
@@ -1726,9 +1720,7 @@ begin
       View := Union;
     end;
 
-    // No SDK is resolved here: the toolchain pins stay as they are
-    SettleLockFile(AParsedRoot.ProjectDir, ExistingLock, Union, ExistingLock.Toolchain, True, AOptions,
-      Result);
+    SettleLockFile(AParsedRoot.ProjectDir, ExistingLock, Union, True, AOptions, Result);
   finally
     Session.Free;
   end;

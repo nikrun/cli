@@ -1233,63 +1233,6 @@ program:
     Assert-True ($autoMockJson.sdkInstalled -eq $true -and $autoMockJson.error -match 'Entry source file not found') 'nik build --json reports sdkInstalled=true when Compiler was provisioned before subsequent preflight error'
     Assert-True (Test-Path ([System.IO.Path]::Combine($AutoMockHome, 'sdk', 'compilers', $Mock322.SdkId, 'bin', $Mock322.TargetTriplet, 'fpc.cfg'))) 'Auto-installed mock Compiler contains generated isolated fpc.cfg in ~/.nikrun/sdk/compilers'
 
-    # 13g2. The toolchain section of nik.lock pins the SDK build: the automatic install takes the pinned build
-    #       (not the newest), --locked refuses another installed build, and a pin the index no longer lists is an error.
-    $Mock331New = New-MockSdkZip -Version '3.3.1' -GitRef 'main' -GitCommit 'b331b331b331b331b331b331b331b331b331b331' -TargetOs $HostOs -TargetCpu $HostCpu
-    $pinIndexEntries = @()
-    foreach ($pinMock in @(@($Mock331, '2026-11-10T12:00:00Z'), @($Mock331New, '2026-11-20T12:00:00Z'))) {
-        $m = $pinMock[0]
-        $pinIndexEntries += [ordered]@{
-            id          = $m.SdkId
-            channel     = $m.Channel
-            fpc         = [ordered]@{ version = $m.FpcVersion }
-            git         = [ordered]@{ ref = $m.GitRef; commit = $m.GitCommit }
-            host        = [ordered]@{ os = $m.TargetOs; cpu = $m.TargetCpu; triplet = $m.TargetTriplet }
-            builtAtUtc  = $pinMock[1]
-            fileName    = $m.FileName
-            sizeBytes   = $m.SizeBytes
-            sha256      = $m.Sha256
-            downloadUrl = "$BaseUrl/$($m.FileName)"
-        }
-    }
-    [ordered]@{ schemaVersion = 1; releaseTag = 'fpc-sdk-pin-test'; updatedAtUtc = '2026-11-20T12:00:00Z'; compilers = $pinIndexEntries; targetUnits = @() } |
-        ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $ServerDir 'pin-index.json') -Encoding UTF8
-    $PinIndexEnv = @{ NIKRUN_SDK_INDEX_URL = "$BaseUrl/pin-index.json" }
-
-    $PinMockProj = Join-Path $WorkDir 'pin-mock-proj'
-    New-Item -ItemType Directory -Force -Path $PinMockProj | Out-Null
-    @"
-program:
-  name: pin-mock-app
-  entry: missing_entry.pas
-  toolchain:
-    fpc: 3.3.1
-"@ | Set-Content -Path (Join-Path $PinMockProj 'nik.yaml') -Encoding UTF8
-    function Set-PinMockLock([string]$SdkId, [string]$Commit, [string]$Sha) {
-        $shaLine = if ($Sha) { "`n    sha256: $Sha" } else { '' }
-        "lockVersion: 1`n`ntoolchain:`n  - target: $HostCpu-$HostOs`n    fpc: 3.3.1`n    sdkId: $SdkId`n    gitCommit: $Commit$shaLine`n`npackages: []`n" |
-            Set-Content -Path (Join-Path $PinMockProj 'nik.lock') -Encoding UTF8 -NoNewline
-    }
-    $PinMockHome = Join-Path $WorkDir 'nikrun-pin-mock-home'
-    New-Item -ItemType Directory -Force -Path $PinMockHome | Out-Null
-
-    Set-PinMockLock $Mock331.SdkId $Mock331.GitCommit $Mock331.Sha256
-    $pinInstall = (Invoke-NikSplitStreams -NikHome $PinMockHome -Arguments @('build', '-m', $PinMockProj, '--locked', '--json') -EnvVars $PinIndexEnv -AllowFailure).StdOut.Trim() | ConvertFrom-Json
-    Assert-True ($pinInstall.sdkInstalled -eq $true -and $pinInstall.error -match 'Entry source file not found' -and (Test-Path ([System.IO.Path]::Combine($PinMockHome, 'sdk', 'compilers', $Mock331.SdkId))) -and -not (Test-Path ([System.IO.Path]::Combine($PinMockHome, 'sdk', 'compilers', $Mock331New.SdkId)))) 'nik build installs the Compiler build nik.lock pins, not the newest build of the index'
-
-    Set-PinMockLock $Mock331New.SdkId $Mock331New.GitCommit ''
-    $pinLockedOffline = (Invoke-NikSplitStreams -NikHome $PinMockHome -Arguments @('build', '-m', $PinMockProj, '--locked', '--offline', '--json') -EnvVars $PinIndexEnv -AllowFailure).StdOut.Trim() | ConvertFrom-Json
-    Assert-True ($pinLockedOffline.success -eq $false -and $pinLockedOffline.error -match 'commit `b331b331`' -and $pinLockedOffline.error -match "commit ``$($Mock331.GitCommit.Substring(0, 8))``" -and $pinLockedOffline.error -match '--locked') "nik build --locked refuses an installed Compiler build other than the pinned one and names both commits"
-
-    $pinLockedOnline = (Invoke-NikSplitStreams -NikHome $PinMockHome -Arguments @('build', '-m', $PinMockProj, '--locked', '--json') -EnvVars $PinIndexEnv -AllowFailure).StdOut.Trim() | ConvertFrom-Json
-    Assert-True ($pinLockedOnline.sdkInstalled -eq $true -and $pinLockedOnline.error -match 'Entry source file not found' -and (Test-Path ([System.IO.Path]::Combine($PinMockHome, 'sdk', 'compilers', $Mock331New.SdkId)))) 'nik build --locked installs the pinned Compiler build when another build of that version is installed'
-
-    $PinGoneHome = Join-Path $WorkDir 'nikrun-pin-gone-home'
-    New-Item -ItemType Directory -Force -Path $PinGoneHome | Out-Null
-    Set-PinMockLock 'nikrun-fpc-sdk-3.3.1-c0ffee00-gone' 'c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00' ''
-    $pinGone = (Invoke-NikSplitStreams -NikHome $PinGoneHome -Arguments @('build', '-m', $PinMockProj, '--json') -EnvVars $PinIndexEnv -AllowFailure).StdOut.Trim() | ConvertFrom-Json
-    Assert-True ($pinGone.success -eq $false -and $pinGone.error -match 'no longer offers' -and $pinGone.error -match 'c0ffee00' -and -not (Test-Path ([System.IO.Path]::Combine($PinGoneHome, 'sdk', 'compilers', '*')))) 'nik build stops with a clear error when the SDK index no longer lists the pinned build'
-
     # 13g2. Stage 1 & Stage 2 Cross-Compiling Packs, Index Entries, & Fast-Fail Guards
     $MockCrossWinCpu    = if ("$HostCpu-$HostOs" -eq 'x86_64-win64') { 'aarch64' } else { 'x86_64' }
     $MockCrossLinuxCpu  = if ("$HostCpu-$HostOs" -eq 'x86_64-linux') { 'aarch64' } else { 'x86_64' }
@@ -5526,44 +5469,12 @@ end.
         $pkgCacheFiles = @(Get-ChildItem -Path (Join-Path $PkgTestHome 'cache\pkg') -Recurse -File | Where-Object { $_.Extension -in @('.ppu', '.o') })
         Assert-True ($pkgCacheFiles.Count -eq 0) 'Global ~/.nikrun/cache/pkg stays strictly immutable with zero .ppu/.o artifacts'
 
-        # 3c. nik build --locked & --offline succeed once cached and locked
+        # 3c. nik build --locked & --offline succeed once cached and locked, and nik.lock pins only packages (no host toolchain)
+        $ConsumerLockPath = Join-Path $ConsumerDir 'nik.lock'
+        $consumerLock = [System.IO.File]::ReadAllText($ConsumerLockPath)
+        Assert-True ($consumerLock -notmatch '(?m)^toolchain:') 'nik.lock records only package dependencies without host toolchain pins'
         $lockedBuild = Invoke-Nik -NikHome $PkgTestHome -Arguments @('build', '-m', $ConsumerDir, '--locked', '--offline')
         Assert-True ($lockedBuild.ExitCode -eq 0) 'nik build --locked --offline succeeds with zero network/git calls'
-
-        # 3c2. nik.lock pins the Free Pascal Compiler build of the build (toolchain section, one entry per target and FPC version)
-        $ConsumerLockPath = Join-Path $ConsumerDir 'nik.lock'
-        $usedSdkManifest = Get-Content -Raw -Path (Join-Path $e2eBuild.toolchain.installPath 'component.json') | ConvertFrom-Json
-        $usedCommit = ([string]$usedSdkManifest.git.commit).ToLowerInvariant()
-        $usedTriplet = [string]$e2eBuild.toolchain.hostTriplet
-        $consumerLock = [System.IO.File]::ReadAllText($ConsumerLockPath)
-        Assert-True ($consumerLock -match '(?m)^toolchain:' -and
-            $consumerLock -match "(?m)^  - target: $([regex]::Escape($usedTriplet))\s*$" -and
-            $consumerLock -match "(?m)^    fpc: $([regex]::Escape($CandidateLspFpcVersion))\s*$" -and
-            $consumerLock -match "(?m)^    sdkId: $([regex]::Escape([string]$e2eBuild.toolchain.sdkId))\s*$" -and
-            $consumerLock -match "(?m)^    gitCommit: $usedCommit\s*$") 'nik build pins the Free Pascal SDK it used in nik.lock (target, fpc, sdkId, gitCommit)'
-
-        # 3c3. --locked refuses another SDK build than the pinned one; without --locked nik warns, pins the SDK it
-        #      used and keeps the pins of other targets and FPC versions.
-        $otherCommit = 'feedfacefeedfacefeedfacefeedfacefeedface'
-        # A pin may only name a target nik supports: take one that is not the host
-        $otherTarget = @('x86_64-darwin', 'aarch64-darwin', 'x86_64-linux') | Where-Object { $_ -ne $usedTriplet } | Select-Object -First 1
-        $otherPins = "toolchain:`n  - target: $otherTarget`n    fpc: $CandidateLspFpcVersion`n    sdkId: nikrun-fpc-sdk-other-$otherTarget`n    gitCommit: $otherCommit`n" +
-            "  - target: $usedTriplet`n    fpc: 9.9.9`n    sdkId: nikrun-fpc-sdk-9.9.9-other`n    gitCommit: $otherCommit`n"
-        $tamperedConsumerLock = $consumerLock.Replace("gitCommit: $usedCommit", "gitCommit: $otherCommit").Replace("toolchain:`n", $otherPins)
-        [System.IO.File]::WriteAllText($ConsumerLockPath, $tamperedConsumerLock)
-        $pinMismatch = Invoke-Nik -NikHome $PkgTestHome -Arguments @('build', '-m', $ConsumerDir, '--locked', '--offline') -AllowFailure
-        Assert-True ($pinMismatch.ExitCode -ne 0 -and $pinMismatch.Output -match 'to commit feedface' -and
-            $pinMismatch.Output -match "is commit $($usedCommit.Substring(0, 8))" -and $pinMismatch.Output -match 'without --locked') 'nik build --locked fails when the installed SDK is not the build nik.lock pins, naming both commits'
-        Assert-True ([System.IO.File]::ReadAllText($ConsumerLockPath) -eq $tamperedConsumerLock) 'A failed nik build --locked leaves nik.lock untouched'
-
-        $pinWarnBuild = (Invoke-Nik -NikHome $PkgTestHome -Arguments @('build', '-m', $ConsumerDir, '--json')).Output | ConvertFrom-Json
-        $pinWarnings = @($pinWarnBuild.warnings | ForEach-Object { [string]$_.message } | Where-Object { $_ -match 'nik\.lock pins Free Pascal Compiler' -and $_ -match 'feedface' })
-        Assert-True ($pinWarnBuild.success -eq $true -and $pinWarnings.Count -eq 1) 'nik build without --locked warns when it uses another SDK build than nik.lock pins'
-        $relockedConsumer = [System.IO.File]::ReadAllText($ConsumerLockPath)
-        Assert-True ($relockedConsumer -match "(?m)^    gitCommit: $usedCommit\s*$" -and $relockedConsumer -match "(?m)^  - target: $([regex]::Escape($otherTarget))\s*$" -and
-            $relockedConsumer -match '(?m)^    fpc: 9\.9\.9\s*$' -and ([regex]::Matches($relockedConsumer, "gitCommit: $otherCommit")).Count -eq 2) 'nik build pins the SDK it used and keeps the pins of other targets and FPC versions'
-        $pinLockedAgain = Invoke-Nik -NikHome $PkgTestHome -Arguments @('build', '-m', $ConsumerDir, '--locked', '--offline')
-        Assert-True ($pinLockedAgain.ExitCode -eq 0) 'nik build --locked accepts the SDK pin it wrote'
 
         # 3d. nik pkg list --json inspects direct and transitive graph
         $pkgList = (Invoke-Nik -NikHome $PkgTestHome -Arguments @('pkg', 'list', '-m', $ConsumerDir, '--offline', '--json')).Output | ConvertFrom-Json

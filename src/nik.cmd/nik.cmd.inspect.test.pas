@@ -34,8 +34,7 @@ type
     procedure TestExplicitTargetWithoutSdk;
     procedure TestPackageWithoutToolchain;
     procedure TestFindsManifestFromSubdirectory;
-    procedure TestPinnedSdkWithoutInstalling;
-    procedure TestBrokenLockIsIgnored;
+    procedure TestNewestSdkSelectedWithoutInstalling;
     procedure TestJsonOutput;
     procedure TestJsonOutputWithNulls;
     procedure TestHumanOutput;
@@ -375,37 +374,20 @@ begin
   end;
 end;
 
-procedure TManifestCommandTests.TestPinnedSdkWithoutInstalling;
+procedure TManifestCommandTests.TestNewestSdkSelectedWithoutInstalling;
 var
   Facts: TManifestFacts;
 begin
-  // nik.lock pins an older 3.2.2 build and a 3.3.1 build that is not installed.
-  WriteFakeSdkBuild(FHome, 'sdk-pinned', '3.2.2', StringOfChar('a', 40), '2026-01-01T00:00:00Z');
+  WriteFakeSdkBuild(FHome, 'sdk-older', '3.2.2', StringOfChar('a', 40), '2026-01-01T00:00:00Z');
   WriteFakeSdkBuild(FHome, 'sdk-newer', '3.2.2', StringOfChar('b', 40), '2026-06-01T00:00:00Z');
-  WriteFileTextUtf8(JoinPath(FProject, 'nik.lock'),
-    'lockVersion: 1' + #10 + 'toolchain:' + #10 +
-    '  - target: ' + GetHostPlatform.Triplet + #10 + '    fpc: 3.2.2' + #10 + '    sdkId: sdk-pinned' + #10 +
-    '    gitCommit: ' + StringOfChar('a', 40) + #10 +
-    '  - target: ' + GetHostPlatform.Triplet + #10 + '    fpc: 3.3.1' + #10 + '    sdkId: sdk-missing' + #10 +
-    '    gitCommit: ' + StringOfChar('c', 40) + #10);
 
   Facts := QueryManifestFacts(FProject, 'debug');
-  AssertEquals('the build nik.lock pins, like nik build', 'sdk-pinned', Facts.SdkId);
+  AssertEquals('the newest installed build', 'sdk-newer', Facts.SdkId);
 
   Facts := QueryManifestFacts(FProject, 'fpc331');
-  AssertFalse('the pinned 3.3.1 build is not installed', Facts.SdkInstalled);
+  AssertFalse('3.3.1 is not installed', Facts.SdkInstalled);
   AssertFalse('no SDK index fetched', FileExists(GetNikrunSdkIndexCacheFile));
   AssertEquals('nothing installed', 3, SdkCount);
-end;
-
-procedure TManifestCommandTests.TestBrokenLockIsIgnored;
-var
-  Facts: TManifestFacts;
-begin
-  WriteFileTextUtf8(JoinPath(FProject, 'nik.lock'), 'lockVersion: [');
-  Facts := QueryManifestFacts(FProject, 'debug');
-  AssertEquals('fake-sdk', Facts.SdkId);
-  AssertEquals(1, SdkCount);
 end;
 
 procedure TManifestCommandTests.TestJsonOutput;

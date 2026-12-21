@@ -1,6 +1,6 @@
 unit nik.sdk.resolve;
 
-{ Compiler lookup, remote resolution, installation, nik.lock pinning, and uninstall helpers. }
+{ Compiler lookup, remote resolution, installation, and uninstall helpers. }
 
 interface
 
@@ -23,7 +23,7 @@ function InstallCompilerFromDirectory(const SourceDir: string;
 function InstallRemoteCompilerEntry(const Entry: TRemoteCompilerEntry;
   const Options: TSdkInstallOptions): TInstalledCompiler;
 
-{ Compiler lookup, remote resolution, nik.lock pinning, and uninstall. }
+{ Compiler lookup, remote resolution, and uninstall. }
 function TryDetectInstalledHostVersion(out FpcVersion: string): Boolean;
 function TryResolveInstalledCompiler(const Version: string; out Found: TInstalledCompiler): Boolean;
 function TryResolveInstalledCompilerForTarget(const Version, TargetSpec: string; out Found: TInstalledCompiler): Boolean;
@@ -44,10 +44,7 @@ function MatchRemoteCompilerInstallState(const Installed: TInstalledCompilerArra
   out UpdateAvailable: Boolean): Boolean;
 
 function TryFindInstalledCompilerBuild(const Installed: TInstalledCompilerArray;
-  const FpcVersion: string; Target: TPlatform; const GitCommit: string; out Found: TInstalledCompiler): Boolean;
-
-function SelectBuildCompilerEntry(const Index: TSdkIndex; const Version: string; Host: TPlatform;
-  ExplicitHost: Boolean; const Pins: TSdkPinArray; out UsedWinArmFallback: Boolean): TRemoteCompilerEntry;
+  const FpcVersion: string; Target: TPlatform; out Found: TInstalledCompiler): Boolean;
 
 function InstallCompiler(const Spec: string; Host: TPlatform; const IndexUrl: string;
   ExplicitHost: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
@@ -55,10 +52,8 @@ function InstallCompiler(const Spec: string; Host: TPlatform; const IndexUrl: st
 function InstallCompilerFromIndex(const Index: TSdkIndex; const Version: string; Host: TPlatform;
   ExplicitHost: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
 
-function InstallCompilerForBuild(const Version: string; Host: TPlatform; ExplicitHost: Boolean;
-  const Pins: TSdkPinArray; Quiet: Boolean): TInstalledCompiler;
-
-function SdkPinOfInstalled(const Compiler: TInstalledCompiler): TSdkPin;
+function InstallCompilerForBuild(const Version: string; Host: TPlatform; ExplicitHost,
+  Quiet: Boolean): TInstalledCompiler;
 
 function UninstallCompiler(const Version: string; const Target: string = ''): TCompilerUninstallResult;
 
@@ -401,8 +396,7 @@ begin
 end;
 
 function TryFindInstalledCompilerBuild(const Installed: TInstalledCompilerArray;
-  const FpcVersion: string; Target: TPlatform; const GitCommit: string;
-  out Found: TInstalledCompiler): Boolean;
+  const FpcVersion: string; Target: TPlatform; out Found: TInstalledCompiler): Boolean;
 var
   I: Integer;
 begin
@@ -411,35 +405,12 @@ begin
     Exit(False);
   for I := 0 to High(Installed) do
     if SameText(Installed[I].Manifest.FpcVersion, FpcVersion) and
-       Target.MatchesTriplet(Installed[I].Manifest.HostTriplet) and
-       ((GitCommit = '') or SameText(Trim(Installed[I].Manifest.GitCommit), GitCommit)) then
+       Target.MatchesTriplet(Installed[I].Manifest.HostTriplet) then
     begin
       Found := Installed[I];
       Exit(True);
     end;
   Result := False;
-end;
-
-function SelectBuildCompilerEntry(const Index: TSdkIndex; const Version: string; Host: TPlatform;
-  ExplicitHost: Boolean; const Pins: TSdkPinArray; out UsedWinArmFallback: Boolean): TRemoteCompilerEntry;
-var
-  Pin: TSdkPin;
-  Newest: TRemoteCompilerEntry;
-begin
-  Newest := ResolveRemoteCompilerSpec(Index, Version, Host, ExplicitHost, UsedWinArmFallback);
-  Result := Newest;
-  if not FindSdkPin(Pins, Newest.FpcVersion, TPlatform.Parse(Newest.HostTriplet), Pin) then
-    Exit;
-  if SameText(Pin.GitCommit, Newest.GitCommit) and
-     ((Pin.Sha256 = '') or (Newest.Sha256 = '') or SameText(Pin.Sha256, Newest.Sha256)) then
-    Exit;
-  if not Index.TryFindPinnedCompiler(Pin, Result) then
-    raise ENikError.CreateFmt(
-      '`nik.lock` pins Free Pascal Compiler `%s` for `%s` to commit `%s` (`%s`), which the SDK index no longer offers ' +
-      '(it offers commit `%s`). Install the pinned Compiler from its archive with `nik sdk install <file.zip>`, ' +
-      'or install the offered one with `nik sdk install %s` and build without --locked to pin it in nik.lock.',
-      [Pin.FpcVersion, Pin.HostTriplet, ShortCommitOrUnknown(Pin.GitCommit), Pin.SdkId,
-       ShortCommitOrUnknown(Newest.GitCommit), Pin.FpcVersion]);
 end;
 
 function InstallCompilerFromIndex(const Index: TSdkIndex; const Version: string; Host: TPlatform;
@@ -501,8 +472,8 @@ begin
   Result := InstallCompilerFromIndex(Index, Spec, Host, ExplicitHost, Options);
 end;
 
-function InstallCompilerForBuild(const Version: string; Host: TPlatform; ExplicitHost: Boolean;
-  const Pins: TSdkPinArray; Quiet: Boolean): TInstalledCompiler;
+function InstallCompilerForBuild(const Version: string; Host: TPlatform; ExplicitHost,
+  Quiet: Boolean): TInstalledCompiler;
 var
   Index: TSdkIndex;
   Entry: TRemoteCompilerEntry;
@@ -513,26 +484,12 @@ begin
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := TSdkRemoteIndex.Fetch('');
-  Entry := SelectBuildCompilerEntry(Index, Version, Host, ExplicitHost, Pins, UsedFallback);
+  Entry := ResolveRemoteCompilerSpec(Index, Version, Host, ExplicitHost, UsedFallback);
   if UsedFallback and (not Quiet) then
     LogInfo('Note: Using x86_64-win64 Compiler on Windows ARM64 (runs seamlessly under emulation).');
   Opts := TSdkInstallOptions.Create(False, Quiet);
   Result := InstallRemoteCompilerEntry(Entry, Opts);
   TryEnsureDocsForVersion(Index, Result.Manifest.FpcVersion, Opts, InstalledDocs);
-end;
-
-function SdkPinOfInstalled(const Compiler: TInstalledCompiler): TSdkPin;
-var
-  Index: TSdkIndex;
-  NeedsRefresh: Boolean;
-begin
-  Result := Default(TSdkPin);
-  Result.FpcVersion := Compiler.Manifest.FpcVersion;
-  Result.HostTriplet := LowerCase(Compiler.Manifest.HostTriplet);
-  Result.SdkId := Compiler.Manifest.Id;
-  Result.GitCommit := LowerCase(Trim(Compiler.Manifest.GitCommit));
-  if TSdkRemoteIndex.TryLoadCached(Index, NeedsRefresh) then
-    Result.Sha256 := Index.FindCompilerSha256(Result.SdkId, Result.GitCommit);
 end;
 
 function UninstallCompiler(const Version: string; const Target: string): TCompilerUninstallResult;

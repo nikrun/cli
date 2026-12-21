@@ -704,8 +704,8 @@ end;
 
 { The installed SDK the manifest asks for, found offline and without installing; it may lack a compiler, while
   its sources can still be read. }
-function TryFindInstalledSdkOffline(const ProjectDir: string;
-  const Resolved: TResolvedManifest; out Sdk: TInstalledCompiler): Boolean;
+function TryFindInstalledSdkOffline(const Resolved: TResolvedManifest;
+  out Sdk: TInstalledCompiler): Boolean;
 var
   EffFpcSpec: string;
 begin
@@ -713,7 +713,7 @@ begin
   EffFpcSpec := Trim(Resolved.FpcSpec);
   if (EffFpcSpec = '') and (not TryDetectInstalledHostVersion(EffFpcSpec)) then
     Exit(False);
-  Result := TryFindInstalledProjectSdk(ProjectDir, EffFpcSpec, Resolved.TargetSpec, Sdk);
+  Result := TryFindInstalledProjectSdk(EffFpcSpec, Resolved.TargetSpec, Sdk);
 end;
 
 function ResolveLspWorkspaceWithoutCompiler(const ManifestPath, ProfileName: string; ForTest: Boolean;
@@ -731,7 +731,7 @@ begin
   Parsed := LoadManifestFile(ManifestPath);
   Resolved := ResolveManifestConfig(Parsed, ProfileName, Target, ResolvesForTests(Parsed, ForTest), False);
   if (Context.HostSdk.InstallPath = '') and
-     TryFindInstalledSdkOffline(Parsed.ProjectDir, Resolved, Context.HostSdk) and
+     TryFindInstalledSdkOffline(Resolved, Context.HostSdk) and
      (Context.Target.Os = osUnknown) and (Context.HostSdk.Manifest.HostOs <> '') then
   begin
     // Without a target of its own the project builds for the host of the SDK

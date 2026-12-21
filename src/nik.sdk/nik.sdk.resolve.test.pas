@@ -1,13 +1,12 @@
 unit nik.sdk.resolve.test;
 
-{ fpcunit tests for nik.sdk.resolve: compiler selection, nik.lock pinning, Windows ARM64 fallback,
-  and compiler uninstall. }
+{ fpcunit tests for nik.sdk.resolve: compiler selection, Windows ARM64 fallback, and compiler uninstall. }
 
 interface
 
 uses
   SysUtils, fpcunit, testregistry,
-  nik.types, nik.platform, nik.sdk, nik.sdk.remote.index, nik.sdk.component.compiler, nik.sdk.resolve;
+  nik.types, nik.platform, nik.sdk.remote.index, nik.sdk.component.compiler, nik.sdk.resolve;
 
 type
   TSdkResolveTests = class(TTestCase)
@@ -18,7 +17,7 @@ type
     procedure SetUp; override;
     procedure TearDown; override;
   published
-    procedure TestCompilerSelectionPinningAndInstallState;
+    procedure TestCompilerSelectionAndInstallState;
     procedure TestUninstallCompiler;
   end;
 
@@ -41,14 +40,12 @@ begin
   DeleteDirectoryRecursive(FDir);
 end;
 
-procedure TSdkResolveTests.TestCompilerSelectionPinningAndInstallState;
+procedure TSdkResolveTests.TestCompilerSelectionAndInstallState;
 var
   Index: TSdkIndex;
   Entry: TRemoteCompilerEntry;
-  Pins: TSdkPinArray;
   Installed: TInstalledCompilerArray;
   Matched: TInstalledCompiler;
-  Pin: TSdkPin;
   UsedFallback, HasUpdate: Boolean;
 begin
   Index := Default(TSdkIndex);
@@ -91,15 +88,6 @@ begin
       AssertTrue('names the host: ' + E.Message, Pos('target `aarch64-win64`.', E.Message) > 0);
   end;
 
-  // Pinning selects the pinned commit rather than the newest snapshot
-  SetLength(Pins, 1);
-  Pins[0].FpcVersion := '3.3.1';
-  Pins[0].HostTriplet := 'x86_64-win64';
-  Pins[0].GitCommit := '1111';
-  Pins[0].SdkId := 'nikrun-fpc-sdk-3.3.1-x86_64-win64-old';
-  Entry := SelectBuildCompilerEntry(Index, '3.3.1', PlatformX86_64Win64, True, Pins, UsedFallback);
-  AssertEquals('1111', Entry.GitCommit);
-
   // MatchRemoteCompilerInstallState detects available snapshot updates
   SetLength(Installed, 1);
   Installed[0].InstallPath := JoinPath(GetNikrunCompilersDir, 'nikrun-fpc-sdk-3.3.1-x86_64-win64-old');
@@ -112,10 +100,6 @@ begin
 
   AssertTrue(MatchRemoteCompilerInstallState(Installed, Index.Compilers[1], Matched, HasUpdate));
   AssertTrue('remote commit 2222 vs local 1111 flags an update', HasUpdate);
-
-  Pin := SdkPinOfInstalled(Installed[0]);
-  AssertEquals('nik.lock SdkId preserved', 'nikrun-fpc-sdk-3.3.1-x86_64-win64-old', Pin.SdkId);
-  AssertEquals('1111', Pin.GitCommit);
 end;
 
 procedure TSdkResolveTests.TestUninstallCompiler;

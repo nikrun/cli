@@ -276,7 +276,6 @@ var
   Index: TSdkIndex;
   FoundCompiler: TRemoteCompilerEntry;
   FoundDocs: TRemoteDocsEntry;
-  Pin: TSdkPin;
   Idx: Integer;
 begin
   Index := Default(TSdkIndex);
@@ -313,15 +312,6 @@ begin
   Index.Compilers[0].HostOs := 'linux';
   Index.Compilers[1].HostOs := 'linux';
   Index.Compilers[1].HostCpuArch := 'x86_64';
-  AssertEquals('1111', Index.FindCompilerSha256('sdk-old', 'aaaa'));
-  AssertEquals('', Index.FindCompilerSha256('sdk-old', 'missing'));
-
-  Pin := Default(TSdkPin);
-  Pin.FpcVersion := '3.3.1';
-  Pin.HostTriplet := 'x86_64-linux';
-  Pin.GitCommit := 'aaaa';
-  AssertTrue(Index.TryFindPinnedCompiler(Pin, FoundCompiler));
-  AssertEquals('sdk-old', FoundCompiler.Id);
 
   SetLength(Index.TargetUnits, 2);
   Index.TargetUnits[0].Id := 'tgt-old';

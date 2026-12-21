@@ -1885,7 +1885,7 @@ begin
 
   Result.FpcVersion := Trim(Resolved.FpcSpec);
   if (Result.FpcVersion <> '') and
-     TryFindInstalledProjectSdk(Parsed.ProjectDir, Result.FpcVersion, Resolved.TargetSpec, Sdk) then
+     TryFindInstalledProjectSdk(Result.FpcVersion, Resolved.TargetSpec, Sdk) then
   begin
     Result.SdkInstalled := True;
     Result.SdkId := Sdk.Manifest.Id;

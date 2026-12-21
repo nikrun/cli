@@ -1,12 +1,12 @@
 unit nik.sdk;
 
-{ Common Free Pascal SDK primitives shared between local SDKs, remote SDK index, and nik.lock:
-  toolchain pins, update items, exact FPC version parsing/comparison, and short commit labels. }
+{ Common Free Pascal SDK primitives shared between local SDKs and the remote SDK index:
+  channels, update items, exact FPC version parsing/comparison, and short commit labels. }
 
 interface
 
 uses
-  SysUtils, nik.platform;
+  SysUtils;
 
 const
   SDK_CHANNEL_STABLE  = 'stable';
@@ -15,20 +15,6 @@ const
 type
   { Release channel of a Free Pascal Compiler or Target Units SDK component (scUnknown = unset). }
   TSdkChannel = (scUnknown, scStable, scInsider);
-
-  { The Host Free Pascal SDK build nik.lock pins for one FPC version and host triplet.
-    Note: serialized under the YAML key 'target:' in lockVersion: 1 for toolchain compatibility. }
-  TSdkPin = record
-    FpcVersion: string;
-    HostTriplet: string;
-    SdkId: string;
-    GitCommit: string; // 40 hex digits, lower case
-    Sha256: string;    // archive checksum, '' when unknown
-    function HostPlatform: TPlatform;
-    function SameKey(const Other: TSdkPin): Boolean;
-    function Matches(const Version: string; Target: TPlatform): Boolean;
-  end;
-  TSdkPinArray = array of TSdkPin;
 
   TCompilerUpdateAction = (cuaUpToDate, cuaUpdated);
 
@@ -82,15 +68,6 @@ type
   end;
   TDocsUpdateItemArray = array of TDocsUpdateItem;
 
-{ The pin of Pins for FpcVersion and Target. }
-function FindSdkPin(const Pins: TSdkPinArray; const FpcVersion: string; Target: TPlatform; out Pin: TSdkPin): Boolean;
-
-{ Pins with Pin in place of the entry for its FPC version and host triplet; the others stay. }
-function MergeSdkPin(const Pins: TSdkPinArray; const Pin: TSdkPin): TSdkPinArray;
-
-{ Deterministic ASCII ordering for TSdkPin entries in nik.lock. }
-function CompareSdkPins(const Left, Right: TSdkPin): Integer;
-
 { True for an exact Free Pascal version <major>.<minor>.<patch> (digits only, no ranges or names). }
 function IsExactFpcVersion(const Raw: string): Boolean;
 function TryParseExactVersionParts(const Raw: string; out Major, Minor, Patch: Integer): Boolean;
@@ -122,23 +99,6 @@ begin
     if not IsAsciiDigit(S[I]) then
       Exit(False);
   Result := True;
-end;
-
-{ TSdkPin }
-
-function TSdkPin.HostPlatform: TPlatform;
-begin
-  Result := TPlatform.Parse(HostTriplet);
-end;
-
-function TSdkPin.SameKey(const Other: TSdkPin): Boolean;
-begin
-  Result := (FpcVersion = Other.FpcVersion) and (HostTriplet = Other.HostTriplet);
-end;
-
-function TSdkPin.Matches(const Version: string; Target: TPlatform): Boolean;
-begin
-  Result := Target.IsKnown and SameText(FpcVersion, Version) and Target.MatchesTriplet(HostTriplet);
 end;
 
 { TCompilerUpdateItem }
@@ -188,46 +148,6 @@ begin
   end;
 end;
 {$pop}
-
-{ TSdkPinArray helpers }
-
-function FindSdkPin(const Pins: TSdkPinArray; const FpcVersion: string; Target: TPlatform; out Pin: TSdkPin): Boolean;
-var
-  I: Integer;
-begin
-  Pin := Default(TSdkPin);
-  if not Target.IsKnown then
-    Exit(False);
-  for I := 0 to High(Pins) do
-    if Pins[I].Matches(FpcVersion, Target) then
-    begin
-      Pin := Pins[I];
-      Exit(True);
-    end;
-  Result := False;
-end;
-
-function MergeSdkPin(const Pins: TSdkPinArray; const Pin: TSdkPin): TSdkPinArray;
-var
-  I: Integer;
-begin
-  Result := Copy(Pins);
-  for I := 0 to High(Result) do
-    if Result[I].SameKey(Pin) then
-    begin
-      Result[I] := Pin;
-      Exit;
-    end;
-  SetLength(Result, Length(Result) + 1);
-  Result[High(Result)] := Pin;
-end;
-
-function CompareSdkPins(const Left, Right: TSdkPin): Integer;
-begin
-  Result := CompareStr(Left.HostTriplet, Right.HostTriplet);
-  if Result = 0 then
-    Result := CompareStr(Left.FpcVersion, Right.FpcVersion);
-end;
 
 { Version and commit helpers }
 

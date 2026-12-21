@@ -144,10 +144,6 @@ type
     { Whether the newest compiler build of FpcVersion for Host cross-compiles to the CPU of Target and the
       index lists Target Units of Target for it. }
     function OffersCrossBuild(const FpcVersion: string; Host, Target: TPlatform): Boolean;
-    { The index entry of the compiler build Pin names (same FPC version, host triplet and commit);
-      False when the index no longer lists it. Raises when both name an archive checksum and they differ. }
-    function TryFindPinnedCompiler(const Pin: TSdkPin; out Entry: TRemoteCompilerEntry): Boolean;
-    function FindCompilerSha256(const CompilerId, GitCommit: string): string;
     { Index of matching remote Target Units in TargetUnits (exact PreferredCommit first when
       non-empty, or newest build for FpcVersion + Target when ExactCommitOnly is False). }
     function FindTargetUnits(const FpcVersion: string; Target: TPlatform;
@@ -742,37 +738,6 @@ begin
   Result := TryFindHostCompiler(FpcVersion, Host, HostEntry) and
     HostEntry.SupportsCrossCpu(Target.CpuArch) and
     (FindTargetUnits(FpcVersion, Target, HostEntry.GitCommit, False) >= 0);
-end;
-
-function TSdkIndex.TryFindPinnedCompiler(const Pin: TSdkPin; out Entry: TRemoteCompilerEntry): Boolean;
-var
-  I: Integer;
-begin
-  Entry := Default(TRemoteCompilerEntry);
-  for I := 0 to High(Compilers) do
-    if SameText(Compilers[I].FpcVersion, Pin.FpcVersion) and
-       SameText(Compilers[I].HostTriplet, Pin.HostTriplet) and
-       SameText(Compilers[I].GitCommit, Pin.GitCommit) then
-    begin
-      Entry := Compilers[I];
-      if (Pin.Sha256 <> '') and (Entry.Sha256 <> '') and (not SameText(Pin.Sha256, Entry.Sha256)) then
-        raise ENikError.CreateFmt(
-          'The SDK index lists `%s` with SHA-256 `%s`, but `nik.lock` pins it with `%s`. The archive was replaced; ' +
-          'check the SDK index before you update nik.lock.',
-          [Entry.Id, Entry.Sha256, Pin.Sha256]);
-      Exit(True);
-    end;
-  Result := False;
-end;
-
-function TSdkIndex.FindCompilerSha256(const CompilerId, GitCommit: string): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to High(Compilers) do
-    if SameText(Compilers[I].Id, CompilerId) and SameText(Compilers[I].GitCommit, GitCommit) then
-      Exit(LowerCase(Compilers[I].Sha256));
 end;
 
 function TSdkIndex.FindTargetUnits(const FpcVersion: string; Target: TPlatform;

@@ -1,11 +1,11 @@
 unit nik.sdk.test;
 
-{ fpcunit tests for nik.sdk: FPC version checks, commit labels, toolchain pins and update items. }
+{ fpcunit tests for nik.sdk: FPC version checks, commit labels, channels and update items. }
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.sdk;
+  SysUtils, fpcunit, testregistry, nik.types, nik.sdk;
 
 type
   TSdkCoreTests = class(TTestCase)
@@ -13,21 +13,11 @@ type
     procedure TestExactFpcVersions;
     procedure TestCompareFpcVersionDesc;
     procedure TestShortCommit;
-    procedure TestSdkPinMethodsAndArrayHelpers;
     procedure TestUpdateItemActionName;
     procedure TestSdkChannelEnumAndParsing;
   end;
 
 implementation
-
-function MakePin(const Triplet, FpcVersion, SdkId, Commit: string): TSdkPin;
-begin
-  Result := Default(TSdkPin);
-  Result.HostTriplet := Triplet;
-  Result.FpcVersion := FpcVersion;
-  Result.SdkId := SdkId;
-  Result.GitCommit := Commit;
-end;
 
 procedure TSdkCoreTests.TestExactFpcVersions;
 var
@@ -59,38 +49,6 @@ begin
   AssertEquals('0d122c49', ShortCommitOrUnknown(' 0D122C49534B480BE9284C21BD60B53D99904346 '));
   AssertEquals('abc', ShortCommitOrUnknown('abc'));
   AssertEquals('unknown', ShortCommitOrUnknown(''));
-end;
-
-procedure TSdkCoreTests.TestSdkPinMethodsAndArrayHelpers;
-var
-  Pins, Merged: TSdkPinArray;
-  Found: TSdkPin;
-begin
-  Pins := nil;
-  Pins := MergeSdkPin(Pins, MakePin('x86_64-linux', '3.3.1', 'sdk-a', 'aaaa'));
-  Pins := MergeSdkPin(Pins, MakePin('x86_64-win64', '3.2.2', 'sdk-b', 'bbbb'));
-  AssertEquals(2, Length(Pins));
-
-  AssertTrue(Pins[0].HostPlatform = PlatformX86_64Linux);
-  AssertTrue(Pins[0].Matches('3.3.1', PlatformX86_64Linux));
-  AssertFalse(Pins[0].Matches('3.2.2', PlatformX86_64Linux));
-  AssertFalse(Pins[0].Matches('3.3.1', TPlatform.Unknown));
-
-  AssertTrue(Pins[0].SameKey(MakePin('x86_64-linux', '3.3.1', 'other', 'cccc')));
-  AssertFalse(Pins[0].SameKey(Pins[1]));
-
-  AssertTrue(FindSdkPin(Pins, '3.2.2', PlatformX86_64Win64, Found));
-  AssertEquals('sdk-b', Found.SdkId);
-  AssertFalse(FindSdkPin(Pins, '3.2.2', PlatformAarch64Win64, Found));
-  AssertFalse(FindSdkPin(Pins, '3.2.2', TPlatform.Unknown, Found));
-
-  // Merge replaces matching (FpcVersion, HostTriplet) and keeps other entries
-  Merged := MergeSdkPin(Pins, MakePin('x86_64-linux', '3.3.1', 'sdk-a-new', 'dddd'));
-  AssertEquals(2, Length(Merged));
-  AssertEquals('sdk-a-new', Merged[0].SdkId);
-  AssertEquals('sdk-b', Merged[1].SdkId);
-
-  AssertTrue(CompareSdkPins(Pins[0], Pins[1]) < 0);
 end;
 
 procedure TSdkCoreTests.TestUpdateItemActionName;

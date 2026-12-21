@@ -3,102 +3,46 @@ unit nik.pkg.lock;
 interface
 
 uses
-  SysUtils, Classes, nik.types, nik.sdk, nik.pkg.types, nik.fetch.cache;
+  SysUtils, Classes, nik.types, nik.pkg.types, nik.fetch.cache;
 
 const
   NIK_LOCK_FILENAME = 'nik.lock';
   NIK_PKG_MARKER    = SOURCE_CACHE_MARKER;
 
-function LoadLockFile(const AProjectDir: string): TLockFile;
-procedure SortLockedPackages(var APackages: TLockedPackageArray);
+function LoadLockFile(const ProjectDir: string): TLockFile;
+procedure SortLockedPackages(var Packages: TLockedPackageArray);
 function LockedPackageEquals(const A, B: TLockedPackage): Boolean;
-function LockedPackageSetsMatch(const AExisting, ADesired: TLockedPackageArray): Boolean;
-function FormatLockFileText(const APackages: TLockedPackageArray; const Toolchain: TSdkPinArray): string;
-{ Writes nik.lock when its text changes. Without packages there is no nik.lock (the pins go with it). }
-function SyncLockFileOnDisk(const AProjectDir: string; const ADesired: TLockedPackageArray;
-  const Toolchain: TSdkPinArray): Boolean;
+function LockedPackageSetsMatch(const Existing, Desired: TLockedPackageArray): Boolean;
+function FormatLockFileText(const Packages: TLockedPackageArray): string;
+{ Writes nik.lock when its text changes. Without packages there is no nik.lock. }
+function SyncLockFileOnDisk(const ProjectDir: string; const Desired: TLockedPackageArray): Boolean;
 
 implementation
 
 uses
-  nik.paths, nik.fs, nik.sha256, nik.yaml, nik.git, nik.platform;
+  nik.paths, nik.fs, nik.sha256, nik.yaml, nik.git;
 
-function ExpectLockStr(AMap: TYamlNode; const AKey, ALockPath: string; ARequired: Boolean): string;
+function ExpectLockStr(Map: TYamlNode; const Key, LockPath: string; Required: Boolean): string;
 var
   Sub: TYamlNode;
 begin
   Result := '';
-  Sub := AMap.FindValue(AKey);
+  Sub := Map.FindValue(Key);
   if Sub = nil then
   begin
-    if ARequired then
-      RaiseSourceError(ALockPath, AMap.Line, 'Missing required lockfile field `%s`.', [AKey]);
+    if Required then
+      RaiseSourceError(LockPath, Map.Line, 'Missing required lockfile field `%s`.', [Key]);
     Exit;
   end;
   if Sub.Kind <> ynkScalar then
-    RaiseSourceError(ALockPath, Sub.Line, 'Field `%s` in nik.lock must be a string.', [AKey]);
+    RaiseSourceError(LockPath, Sub.Line, 'Field `%s` in nik.lock must be a string.', [Key]);
   Result := Trim(Sub.ScalarValue);
-  if ARequired and (Result = '') then
-    RaiseSourceError(ALockPath, Sub.Line, 'Field `%s` in nik.lock cannot be empty.', [AKey]);
-end;
-
-function LoadToolchainPins(Root: TYamlNode; const LockPath: string): TSdkPinArray;
-var
-  Node, Item: TYamlNode;
-  Pin: TSdkPin;
-  NormHex: string;
-  I, J: Integer;
-begin
-  Result := nil;
-  Node := Root.FindValue('toolchain');
-  if Node = nil then
-    Exit;
-  if Node.Kind <> ynkSequence then
-    RaiseSourceError(LockPath, Node.Line, '`toolchain` in nik.lock must be a sequence.');
-
-  SetLength(Result, Node.Count);
-  for I := 0 to Node.Count - 1 do
-  begin
-    Item := Node.GetItem(I);
-    if Item.Kind <> ynkMapping then
-      RaiseSourceError(LockPath, Item.Line, 'Toolchain entry in nik.lock must be a mapping.');
-    Pin := Default(TSdkPin);
-    Pin.HostTriplet := LowerCase(ExpectLockStr(Item, 'target', LockPath, True));
-    Pin.FpcVersion := ExpectLockStr(Item, 'fpc', LockPath, True);
-    Pin.SdkId := ExpectLockStr(Item, 'sdkId', LockPath, True);
-    Pin.GitCommit := LowerCase(ExpectLockStr(Item, 'gitCommit', LockPath, True));
-    Pin.Sha256 := ExpectLockStr(Item, 'sha256', LockPath, False);
-    if not IsSupportedTargetTriplet(Pin.HostTriplet) then
-      RaiseSourceError(LockPath, Item.Line,
-        'Invalid `target` `%s` in nik.lock (expected <cpu>-<os>, e.g. x86_64-linux).',
-        [Pin.HostTriplet]);
-    if not IsExactFpcVersion(Pin.FpcVersion) then
-      RaiseSourceError(LockPath, Item.Line,
-        'Invalid `fpc` `%s` in nik.lock (expected an exact version such as 3.2.2).',
-        [Pin.FpcVersion]);
-    if not IsSafePathSegment(Pin.SdkId) then
-      RaiseSourceError(LockPath, Item.Line, 'Invalid `sdkId` `%s` in nik.lock.', [Pin.SdkId]);
-    if not IsFullHexCommit(Pin.GitCommit) then
-      RaiseSourceError(LockPath, Item.Line,
-        'Toolchain entry `%s` in nik.lock requires a 40-digit hexadecimal `gitCommit`.',
-        [Pin.SdkId]);
-    if Pin.Sha256 <> '' then
-    begin
-      if not TryNormalizeSha256Hex(Pin.Sha256, NormHex) then
-        RaiseSourceError(LockPath, Item.Line,
-          'Toolchain entry `%s` in nik.lock has an invalid `sha256`.', [Pin.SdkId]);
-      Pin.Sha256 := NormHex;
-    end;
-    for J := 0 to I - 1 do
-      if Result[J].SameKey(Pin) then
-        RaiseSourceError(LockPath, Item.Line, '`nik.lock` pins Free Pascal `%s` for `%s` twice.',
-          [Pin.FpcVersion, Pin.HostTriplet]);
-    Result[I] := Pin;
-  end;
+  if Required and (Result = '') then
+    RaiseSourceError(LockPath, Sub.Line, 'Field `%s` in nik.lock cannot be empty.', [Key]);
 end;
 
 {$push}{$warn 6018 off}
-function LoadLockFile(const AProjectDir: string): TLockFile;
+function LoadLockFile(const ProjectDir: string): TLockFile;
 var
   LockPath, KindStr, NormHex: string;
   Root, VerNode, PkgsNode, ItemNode: TYamlNode;
@@ -107,7 +51,7 @@ var
 begin
   Result := Default(TLockFile);
   Result.LockVersion := 1;
-  LockPath := JoinPath(AProjectDir, NIK_LOCK_FILENAME);
+  LockPath := JoinPath(ProjectDir, NIK_LOCK_FILENAME);
   Result.FilePath := LockPath;
   if not FileExists(LockPath) then
     Exit;
@@ -126,8 +70,6 @@ begin
     if (not VerNode.AsInteger(VerVal)) or (VerVal <> 1) then
       RaiseSourceError(LockPath, VerNode.Line,
         'Unsupported `lockVersion` `%s` (expected 1).', [VerNode.ScalarValue]);
-
-    Result.Toolchain := LoadToolchainPins(Root, LockPath);
 
     PkgsNode := Root.FindValue('packages');
     if PkgsNode = nil then
@@ -225,18 +167,18 @@ begin
     Result := CompareStr(A.Subpath, B.Subpath);
 end;
 
-procedure SortLockedPackages(var APackages: TLockedPackageArray);
+procedure SortLockedPackages(var Packages: TLockedPackageArray);
 var
   I, J: Integer;
   Tmp: TLockedPackage;
 begin
-  for I := 0 to High(APackages) - 1 do
-    for J := I + 1 to High(APackages) do
-      if CompareLockedPackages(APackages[J], APackages[I]) < 0 then
+  for I := 0 to High(Packages) - 1 do
+    for J := I + 1 to High(Packages) do
+      if CompareLockedPackages(Packages[J], Packages[I]) < 0 then
       begin
-        Tmp := APackages[I];
-        APackages[I] := APackages[J];
-        APackages[J] := Tmp;
+        Tmp := Packages[I];
+        Packages[I] := Packages[J];
+        Packages[J] := Tmp;
       end;
 end;
 
@@ -255,22 +197,22 @@ begin
             (A.Sha256 = B.Sha256);
 end;
 
-function LockedPackageSetsMatch(const AExisting, ADesired: TLockedPackageArray): Boolean;
+function LockedPackageSetsMatch(const Existing, Desired: TLockedPackageArray): Boolean;
 var
   SortedA, SortedB: TLockedPackageArray;
   I: Integer;
 begin
-  if Length(AExisting) <> Length(ADesired) then
+  if Length(Existing) <> Length(Desired) then
     Exit(False);
 
-  SetLength(SortedA, Length(AExisting));
-  for I := 0 to High(AExisting) do
-    SortedA[I] := AExisting[I];
+  SetLength(SortedA, Length(Existing));
+  for I := 0 to High(Existing) do
+    SortedA[I] := Existing[I];
   SortLockedPackages(SortedA);
 
-  SetLength(SortedB, Length(ADesired));
-  for I := 0 to High(ADesired) do
-    SortedB[I] := ADesired[I];
+  SetLength(SortedB, Length(Desired));
+  for I := 0 to High(Desired) do
+    SortedB[I] := Desired[I];
   SortLockedPackages(SortedB);
 
   for I := 0 to High(SortedA) do
@@ -280,48 +222,17 @@ begin
   Result := True;
 end;
 
-procedure AddToolchainLines(SB: TStringList; const Toolchain: TSdkPinArray);
-var
-  Sorted: TSdkPinArray;
-  I, J: Integer;
-  Tmp: TSdkPin;
-begin
-  if Length(Toolchain) = 0 then
-    Exit;
-  Sorted := Copy(Toolchain);
-  for I := 0 to High(Sorted) - 1 do
-    for J := I + 1 to High(Sorted) do
-      if CompareSdkPins(Sorted[J], Sorted[I]) < 0 then
-      begin
-        Tmp := Sorted[I];
-        Sorted[I] := Sorted[J];
-        Sorted[J] := Tmp;
-      end;
-
-  SB.Add('toolchain:');
-  for I := 0 to High(Sorted) do
-  begin
-    SB.Add('  - target: ' + Sorted[I].HostTriplet);
-    SB.Add('    fpc: ' + Sorted[I].FpcVersion);
-    SB.Add('    sdkId: ' + YamlScalar(Sorted[I].SdkId));
-    SB.Add('    gitCommit: ' + Sorted[I].GitCommit);
-    if Sorted[I].Sha256 <> '' then
-      SB.Add('    sha256: ' + Sorted[I].Sha256);
-  end;
-  SB.Add('');
-end;
-
 {$push}{$warn 6018 off}
-function FormatLockFileText(const APackages: TLockedPackageArray; const Toolchain: TSdkPinArray): string;
+function FormatLockFileText(const Packages: TLockedPackageArray): string;
 var
   Sorted: TLockedPackageArray;
   SB: TStringList;
   I: Integer;
   P: TLockedPackage;
 begin
-  SetLength(Sorted, Length(APackages));
-  for I := 0 to High(APackages) do
-    Sorted[I] := APackages[I];
+  SetLength(Sorted, Length(Packages));
+  for I := 0 to High(Packages) do
+    Sorted[I] := Packages[I];
   SortLockedPackages(Sorted);
 
   SB := TStringList.Create;
@@ -330,7 +241,6 @@ begin
     SB.Add('# Auto-generated by Nikrun (https://nikrun.dev). Commit this file to version control.');
     SB.Add('lockVersion: 1');
     SB.Add('');
-    AddToolchainLines(SB, Toolchain);
     if Length(Sorted) = 0 then
       SB.Add('packages: []')
     else
@@ -379,15 +289,14 @@ begin
 end;
 {$pop}
 
-function SyncLockFileOnDisk(const AProjectDir: string; const ADesired: TLockedPackageArray;
-  const Toolchain: TSdkPinArray): Boolean;
+function SyncLockFileOnDisk(const ProjectDir: string; const Desired: TLockedPackageArray): Boolean;
 var
   LockPath, NewText, ExistingText: string;
 begin
   Result := False;
-  LockPath := JoinPath(AProjectDir, NIK_LOCK_FILENAME);
+  LockPath := JoinPath(ProjectDir, NIK_LOCK_FILENAME);
 
-  if Length(ADesired) = 0 then
+  if Length(Desired) = 0 then
   begin
     if FileExists(LockPath) then
     begin
@@ -397,7 +306,7 @@ begin
     Exit;
   end;
 
-  NewText := FormatLockFileText(ADesired, Toolchain);
+  NewText := FormatLockFileText(Desired);
   if FileExists(LockPath) then
   begin
     ExistingText := StringReplace(ReadFileTextUtf8(LockPath), #13#10, #10, [rfReplaceAll]);

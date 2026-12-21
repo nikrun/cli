@@ -56,21 +56,14 @@ type
   end;
 
   // Two installed builds of 3.3.1 for the host: 'sdk-new' (commit b…, newer) and 'sdk-old' (commit a…).
-  TSdkPinResolveTests = class(TTestCase)
+  TProjectSdkResolveTests = class(TTestCase)
   private
     FRoot: string;
-    function HostPin(CommitDigit: Char): TSdkPinArray;
-    function Resolve(Locked: Boolean; const Pins: TSdkPinArray): TInstalledCompiler;
-    function ResolveError(Locked: Boolean; const Pins: TSdkPinArray): string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
-    procedure TestWithoutPinTheNewestBuild;
-    procedure TestPinnedBuildIsPreferred;
-    procedure TestLockedRefusesAnotherBuild;
-    procedure TestUnlockedUsesAnotherBuild;
-    procedure TestLockedAcceptsALockWithoutPinForTheTarget;
+    procedure TestNewestInstalledBuildIsSelected;
     procedure TestInstalledSdkIsFoundWithoutInstalling;
   end;
 
@@ -725,110 +718,38 @@ begin
   AssertEquals('check-only without output has no file', '', ResolveOutputBinaryPath(Dir, '', osWin64, cakCheckOnly));
 end;
 
-procedure TSdkPinResolveTests.SetUp;
+procedure TProjectSdkResolveTests.SetUp;
 begin
-  FRoot := UniqueTempDir('nik-project-pin-test');
+  FRoot := UniqueTempDir('nik-project-sdk-test');
   WriteFakeSdkBuild(FRoot, 'sdk-old', '3.3.1', StringOfChar('a', 40), '2026-01-01T00:00:00Z');
   WriteFakeSdkBuild(FRoot, 'sdk-new', '3.3.1', StringOfChar('b', 40), '2026-06-01T00:00:00Z');
   SetNikrunHomeOverride(FRoot);
 end;
 
-procedure TSdkPinResolveTests.TearDown;
+procedure TProjectSdkResolveTests.TearDown;
 begin
   SetNikrunHomeOverride('');
   DeleteDirectoryRecursive(FRoot);
 end;
 
-function TSdkPinResolveTests.HostPin(CommitDigit: Char): TSdkPinArray;
-begin
-  SetLength(Result, 1);
-  Result[0] := Default(TSdkPin);
-  Result[0].FpcVersion := '3.3.1';
-  Result[0].HostTriplet := LowerCase(GetHostPlatform.CpuArchName + '-' + GetHostPlatform.OsName);
-  Result[0].SdkId := 'sdk-' + CommitDigit;
-  Result[0].GitCommit := StringOfChar(CommitDigit, 40);
-end;
-
-function TSdkPinResolveTests.Resolve(Locked: Boolean; const Pins: TSdkPinArray): TInstalledCompiler;
+procedure TProjectSdkResolveTests.TestNewestInstalledBuildIsSelected;
 var
   AutoInstalled: Boolean;
-begin
-  // Offline: nothing is downloaded, only installed Compilers count
-  Result := ResolveProjectSdk('3.3.1', '', True, True, True, Locked, Pins, AutoInstalled);
-  AssertFalse('nothing is installed', AutoInstalled);
-end;
-
-function TSdkPinResolveTests.ResolveError(Locked: Boolean; const Pins: TSdkPinArray): string;
-begin
-  Result := '';
-  try
-    Resolve(Locked, Pins);
-  except
-    on E: ENikError do
-      Result := E.Message;
-  end;
-end;
-
-procedure TSdkPinResolveTests.TestInstalledSdkIsFoundWithoutInstalling;
-var
-  Proj: string;
   Sdk: TInstalledCompiler;
 begin
-  Proj := JoinPath(FRoot, 'proj');
-  EnsureDirExists(Proj);
-  AssertTrue('without nik.lock', TryFindInstalledProjectSdk(Proj, '3.3.1', '', Sdk));
-  AssertEquals('the newest build', 'sdk-new', Sdk.Manifest.Id);
-  AssertFalse('a version that is not installed', TryFindInstalledProjectSdk(Proj, '9.9.9', '', Sdk));
-  AssertEquals('', Sdk.InstallPath);
-
-  WriteFileTextUtf8(JoinPath(Proj, 'nik.lock'), FormatLockFileText(nil, HostPin('a')));
-  AssertTrue('with nik.lock', TryFindInstalledProjectSdk(Proj, '3.3.1', '', Sdk));
-  AssertEquals('the build nik.lock pins', 'sdk-old', Sdk.Manifest.Id);
-
-  WriteFileTextUtf8(JoinPath(Proj, 'nik.lock'), 'not: [a lock');
-  AssertTrue('a damaged nik.lock pins nothing', TryFindInstalledProjectSdk(Proj, '3.3.1', '', Sdk));
+  Sdk := ResolveProjectSdk('3.3.1', '', True, True, True, AutoInstalled);
+  AssertFalse('nothing is installed', AutoInstalled);
   AssertEquals('sdk-new', Sdk.Manifest.Id);
 end;
 
-procedure TSdkPinResolveTests.TestWithoutPinTheNewestBuild;
-begin
-  AssertEquals('sdk-new', Resolve(False, nil).Manifest.Id);
-  AssertEquals('--locked without nik.lock pins', 'sdk-new', Resolve(True, nil).Manifest.Id);
-end;
-
-procedure TSdkPinResolveTests.TestPinnedBuildIsPreferred;
-begin
-  AssertEquals('the pinned build, not the newest', 'sdk-old', Resolve(False, HostPin('a')).Manifest.Id);
-  AssertEquals('also with --locked', 'sdk-old', Resolve(True, HostPin('a')).Manifest.Id);
-end;
-
-procedure TSdkPinResolveTests.TestLockedRefusesAnotherBuild;
+procedure TProjectSdkResolveTests.TestInstalledSdkIsFoundWithoutInstalling;
 var
-  Msg: string;
+  Sdk: TInstalledCompiler;
 begin
-  Msg := ResolveError(True, HostPin('c'));
-  AssertTrue('names the pinned commit: ' + Msg, Pos('to commit `cccccccc`', Msg) > 0);
-  AssertTrue('names the installed commit: ' + Msg, Pos('is commit `bbbbbbbb`', Msg) > 0);
-  AssertTrue('names --locked and a way out: ' + Msg,
-    (Pos('(`--locked`)', Msg) > 0) and (Pos('without --locked', Msg) > 0));
-end;
-
-procedure TSdkPinResolveTests.TestUnlockedUsesAnotherBuild;
-begin
-  AssertEquals('without --locked the newest installed build', 'sdk-new', Resolve(False, HostPin('c')).Manifest.Id);
-end;
-
-procedure TSdkPinResolveTests.TestLockedAcceptsALockWithoutPinForTheTarget;
-var
-  Pins: TSdkPinArray;
-begin
-  // Another OS wrote nik.lock: CI on this OS must still build with --locked.
-  Pins := HostPin('c');
-  Pins[0].HostTriplet := 'riscv64-linux';
-  AssertEquals('sdk-new', Resolve(True, Pins).Manifest.Id);
-  Pins := HostPin('c');
-  Pins[0].FpcVersion := '3.2.2';
-  AssertEquals('a pin of another FPC version', 'sdk-new', Resolve(True, Pins).Manifest.Id);
+  AssertTrue('installed version found', TryFindInstalledProjectSdk('3.3.1', '', Sdk));
+  AssertEquals('the newest build', 'sdk-new', Sdk.Manifest.Id);
+  AssertFalse('a version that is not installed', TryFindInstalledProjectSdk('9.9.9', '', Sdk));
+  AssertEquals('', Sdk.InstallPath);
 end;
 
 initialization
@@ -836,6 +757,6 @@ initialization
   RegisterTest(TProjectTargetManifestTests);
   RegisterTest(TOutputPathTests);
   RegisterTest(TCrossSetupTests);
-  RegisterTest(TSdkPinResolveTests);
+  RegisterTest(TProjectSdkResolveTests);
   RegisterTest(TSdkFpcCfgTests);
 end.

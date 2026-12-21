@@ -3,7 +3,7 @@ unit nik.pkg.types;
 interface
 
 uses
-  SysUtils, nik.types, nik.manifest.types, nik.sdk;
+  SysUtils, nik.types, nik.manifest.types;
 
 type
   TLockedPackageKind = (lpkGit, lpkArchive);
@@ -28,7 +28,6 @@ type
     ExistsOnDisk: Boolean;
     FilePath: string;
     Packages: TLockedPackageArray;
-    Toolchain: TSdkPinArray;
   end;
 
   TResolvedPackage = record
@@ -59,9 +58,6 @@ type
     Quiet: Boolean;
     UpdateAll: Boolean;
     UpdateTargetName: string;
-    // The SDK of this build, recorded in the toolchain section when nik.lock is written
-    HasUsedSdk: Boolean;
-    UsedSdk: TSdkPin;
   end;
 
   TPackageResolutionResult = record
