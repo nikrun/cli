@@ -59,8 +59,9 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.process, nik.process.fpc, nik.cache, nik.host, nik.platform, nik.project,
-  nik.protocol.rpc.lsp.types, nik.protocol.rpc.uri, nik.protocol.rpc.lsp.documents, nik.testkit;
+  nik.paths, nik.fs, nik.cache, nik.host, nik.platform, nik.project,
+  nik.protocol.rpc.lsp.types, nik.protocol.rpc.uri, nik.protocol.rpc.lsp.documents, nik.testkit,
+  nik.lsp.check.testkit;
 
 const
   MainSource = 'program main;' + LineEnding + 'begin' + LineEnding + 'end.' + LineEnding;
@@ -670,26 +671,9 @@ end;
 
 function TLspCheckTests.CheckPrintingWithOverlays(const Output: string;
   const Entries: TNikOverlayFileEntryArray): TNikAsyncCompilerCheck;
-var
-  OutFile: string;
-  Proc: TProcess;
 begin
-  OutFile := JoinPath(FRoot, 'compiler-output.txt');
-  WriteFileTextUtf8(OutFile, Output);
-  {$IFDEF WINDOWS}
-  Proc := TProcess.Create(GetEnvironmentVariable('ComSpec'));
-  Proc.AddArgs(['/c', 'type', OutFile]);
-  {$ELSE}
-  Proc := TProcess.Create('/bin/cat');
-  Proc.AddArg(OutFile);
-  {$ENDIF}
-  Proc.IoMode := pimPipesMerged;
-  Proc.Guarded := False;
-  Proc.Start;
-  Result := TNikAsyncCompilerCheck.Create(LspProjectCheckOwnerKey, '', '', FProj, Entries,
-    TFpcAsyncRun.Create(Proc), False);
-  while not Result.PollFinished do
-    Sleep(10);
+  Result := CheckThatPrinted(Output, JoinPath(FRoot, 'compiler-output.txt'), LspProjectCheckOwnerKey, '', '', FProj,
+    Entries);
 end;
 
 procedure TLspCheckTests.TestProjectCheckEmptiesItsUnitDirectoryWhenAsked;

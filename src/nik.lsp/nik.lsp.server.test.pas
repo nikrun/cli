@@ -85,6 +85,7 @@ type
     procedure TestInlayHintsCapabilitySessionAndConfigChange;
     procedure TestDottedUsesDefinitionDeclarationAndHover;
     procedure TestUsersOfAChangedUnitWaitForTheDebounce;
+    procedure TestChecksPublishAndClearTheFilesTheyReport;
     procedure TestReferencesPrepareRenameAndRenameSession;
     procedure TestDirectoryCreatedClearsOpenManifestPathWarning;
     procedure TestDirectoryCreatedReloadsWorkspaceWithPathPatterns;
@@ -93,18 +94,21 @@ type
 implementation
 
 uses
-  jsonparser, nik.paths, nik.fs, nik.process.nik, nik.testkit, nik.lsp.check, nik.lsp.server,
+  jsonparser, nik.paths, nik.fs, nik.process.nik, nik.testkit, nik.lsp.check, nik.lsp.check.testkit,
+  nik.lsp.server, nik.protocol.rpc.uri,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.transport;
 
 type
   { Records started document checks instead of running a compiler, and reaches the protected queue and idle
-    tick of the server. }
+    tick of the server. With PrintedOutputs each check takes the next of them as what the compiler printed; one
+    with an object is the project check. }
   TRecordingLspServer = class(TNikPascalLspServer)
   protected
     function StartDocumentCheck(const Context: TNikWorkspaceContext;
       const OwnerUri, ActiveFilePath: string): TNikAsyncCompilerCheck; override;
   public
     StartedChecks: TStringList;
+    PrintedOutputs: TStringList;
     procedure AfterConstruction; override;
     destructor Destroy; override;
   end;
@@ -113,19 +117,33 @@ procedure TRecordingLspServer.AfterConstruction;
 begin
   inherited AfterConstruction;
   StartedChecks := TStringList.Create;
+  PrintedOutputs := TStringList.Create;
 end;
 
 destructor TRecordingLspServer.Destroy;
 begin
+  PrintedOutputs.Free;
   StartedChecks.Free;
   inherited Destroy;
 end;
 
 function TRecordingLspServer.StartDocumentCheck(const Context: TNikWorkspaceContext;
   const OwnerUri, ActiveFilePath: string): TNikAsyncCompilerCheck;
+var
+  OutFile: string;
 begin
   StartedChecks.Add(OwnerUri);
   Result := nil;
+  if PrintedOutputs.Count = 0 then
+    Exit;
+  OutFile := JoinPath(Context.ProjectDir, 'compiler-output.txt');
+  if PrintedOutputs.Objects[0] <> nil then
+    Result := CheckThatPrinted(PrintedOutputs[0], OutFile, LspProjectCheckOwnerKey, '', '', Context.ProjectDir,
+      nil)
+  else
+    Result := CheckThatPrinted(PrintedOutputs[0], OutFile, DocumentUriKey(OwnerUri), OwnerUri, ActiveFilePath,
+      Context.ProjectDir, nil);
+  PrintedOutputs.Delete(0);
 end;
 
 { TDiagReportTests }
@@ -1693,6 +1711,82 @@ begin
   finally
     LocData.Free;
   end;
+end;
+
+procedure TLspSessionTests.TestChecksPublishAndClearTheFilesTheyReport;
+var
+  Src, MainPath, LibPath, LibUri, OtherPath, SaveMain, Frame: string;
+  InStream, OutStream: TMemoryStream;
+  Writer, Transport, Reader: TRpcStreamTransport;
+  Server: TRecordingLspServer;
+  I: Integer;
+begin
+  WriteFakeSdk(GetNikrunHomeDir, '3.3.1');
+  Src := JoinPath(FProject, 'src');
+  MainPath := JoinPath(Src, 'main.pas');
+  LibPath := JoinPath(Src, 'lib.pas');
+  LibUri := FileUrl(LibPath);
+  WriteFileTextUtf8(LibPath, 'unit lib;'#10'interface'#10'implementation'#10'end.'#10);
+  OtherPath := JoinPath(Src, 'other.pas');
+  WriteFileTextUtf8(OtherPath, 'unit other;'#10'interface'#10'implementation'#10'end.'#10);
+  SaveMain := '{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":' +
+    JsonString(MainUri) + '}}}';
+
+  InStream := TMemoryStream.Create;
+  OutStream := TMemoryStream.Create;
+  Writer := TRpcStreamTransport.Create(nil, InStream, False);
+  try
+    Writer.WriteMessage('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,' +
+      '"rootUri":' + JsonString(FileUrl(FProject)) + ',"capabilities":{}}}');
+    Writer.WriteMessage('{"jsonrpc":"2.0","method":"initialized","params":{}}');
+    Writer.WriteMessage('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' +
+      JsonString(MainUri) + ',"languageId":"objectpascal","version":1,"text":' + JsonString(MainText) + '}}}');
+    for I := 1 to 4 do
+      Writer.WriteMessage(SaveMain);
+    InStream.Position := 0;
+    Transport := TRpcStreamTransport.Create(InStream, OutStream, False);
+    Server := TRecordingLspServer.Create(Transport, '', 'debug', True);
+    try
+      Server.CheckProjectOnSave := False;
+      // Three checks of main.pas, then two of the project
+      Server.PrintedOutputs.Add(LibPath + '(2,1) Error: (5000) first'#10 + MainPath + '(9,3) Error: (5000) x'#10 +
+        MainPath + '(9,9) Hint: (5000) y'#10);
+      Server.PrintedOutputs.Add(OtherPath + '(2,1) Error: (5000) z'#10);
+      Server.PrintedOutputs.Add('');
+      Server.PrintedOutputs.AddObject(LibPath + '(2,1) Error: (5000) again'#10, Server);
+      Server.PrintedOutputs.AddObject('Compiling ' + LibPath + #10, Server);
+
+      AssertTrue(Server.ProcessSingleMessage); // initialize
+      AssertTrue(Server.ProcessSingleMessage); // initialized
+      for I := 1 to 5 do
+      begin
+        AssertTrue(Server.ProcessSingleMessage); // didOpen, then didSave
+        Server.DoIdleTick;
+      end;
+      AssertEquals('all checks ran', 0, Server.PrintedOutputs.Count);
+    finally
+      Server.Free;
+    end;
+    OutStream.Position := 0;
+    Reader := TRpcStreamTransport.Create(OutStream, nil, False);
+    try
+      while Reader.ReadMessage(Frame) do
+        FFrames.Add(Frame);
+    finally
+      Reader.Free;
+    end;
+  finally
+    Writer.Free;
+    OutStream.Free;
+    InStream.Free;
+  end;
+
+  AssertEquals('the checked document: once with diagnostics, once clean, not named by the project checks',
+    '2 0 0', DiagnosticCounts(MainUri));
+  AssertEquals('a file on disk: reported and cleared by the checks of the document and of the project',
+    '1 0 1 0', DiagnosticCounts(LibUri));
+  AssertEquals('another file on disk in its place: reported under its own URI and cleared', '1 0',
+    DiagnosticCounts(FileUrl(OtherPath)));
 end;
 
 procedure TLspSessionTests.TestReferencesPrepareRenameAndRenameSession;

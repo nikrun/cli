@@ -593,6 +593,7 @@ var
   UriByKey: TStringList;
   RepIdx, I, OutCount, DummyIdx: Integer;
   Rep: TNikDocDiagReport;
+  Targets: TNikFileDiagnosticsArray;
   OwnerPresent: Boolean;
   Key, TargetUri: string;
   Diags: TLspDiagnosticArray;
@@ -653,27 +654,30 @@ begin
         Break;
       end;
 
+    // ResolvePreferredClientUri reads the reports: the new targets are complete before they replace the old ones
+    Targets := nil;
     if OwnerPresent then
-      SetLength(Rep.Targets, Length(ABatches))
+      SetLength(Targets, Length(ABatches))
     else
-      SetLength(Rep.Targets, Length(ABatches) + 1);
+      SetLength(Targets, Length(ABatches) + 1);
 
     OutCount := 0;
     if not OwnerPresent then
     begin
-      Rep.Targets[0].NormalizedKey := AOwnerKey;
-      Rep.Targets[0].Uri := Rep.OwnerUri;
-      Rep.Targets[0].Diagnostics := nil;
+      Targets[0].NormalizedKey := AOwnerKey;
+      Targets[0].Uri := Rep.OwnerUri;
+      Targets[0].Diagnostics := nil;
       OutCount := 1;
     end;
 
     for I := 0 to High(ABatches) do
     begin
-      Rep.Targets[OutCount].NormalizedKey := ABatches[I].NormalizedKey;
-      Rep.Targets[OutCount].Uri := ResolvePreferredClientUri(ABatches[I].NormalizedKey, ABatches[I].Uri);
-      Rep.Targets[OutCount].Diagnostics := ABatches[I].Diagnostics;
+      Targets[OutCount].NormalizedKey := ABatches[I].NormalizedKey;
+      Targets[OutCount].Uri := ResolvePreferredClientUri(ABatches[I].NormalizedKey, ABatches[I].Uri);
+      Targets[OutCount].Diagnostics := ABatches[I].Diagnostics;
       Inc(OutCount);
     end;
+    Rep.Targets := Targets;
 
     for I := 0 to Affected.Count - 1 do
     begin
