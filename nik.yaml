@@ -20,9 +20,6 @@ program:
     defines:
       - LCL
       - LCLnogui
-    # Keep -Si in fpcArgs until a nik release supporting build.inline is on stable (Stage 1 bootstrap).
-    fpcArgs:
-      - "-Si"
     unitPaths:
       - src/**
     # The units in src/runner are embedded into the generated test runners (nik.test.runner), not compiled
