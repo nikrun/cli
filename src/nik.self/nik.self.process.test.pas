@@ -1,0 +1,91 @@
+unit nik.self.process.test;
+
+interface
+
+uses
+  SysUtils, fpcunit, testregistry;
+
+type
+  TSelfProcessTests = class(TTestCase)
+  published
+    procedure TestCurrentExecutable;
+    procedure TestStopsTheBinaryButNotTheCaller;
+  end;
+
+implementation
+
+uses
+  nik.types, nik.paths, nik.fs, nik.archive, nik.process, nik.self.process, nik.testkit;
+
+procedure TSelfProcessTests.TestCurrentExecutable;
+begin
+  AssertTrue(IsAbsolutePath(GetCurrentExecutablePath));
+  AssertTrue(FileExists(GetCurrentExecutablePath));
+  AssertEquals(ExtractFileName(ParamStr(0)), ExtractFileName(GetCurrentExecutablePath));
+end;
+
+const
+  { Set for a copy of this test program that only waits. }
+  EnvWaitOnly = 'NIK_SELF_TEST_WAIT_ONLY';
+
+{ Starts a copy of this test program at Path; it waits for half a minute unless it is stopped. }
+function StartWaitingCopy(const Path: string): TProcess;
+var
+  Environment: TStringArray;
+  I: Integer;
+begin
+  EnsureDirExists(ExtractFileDir(Path));
+  CopyFileBinary(GetCurrentExecutablePath, Path);
+  EnsureBinariesExecutable(ExtractFileDir(Path));
+  Environment := nil;
+  for I := 1 to GetEnvironmentVariableCount do
+    AppendString(Environment, GetEnvironmentString(I));
+  AppendString(Environment, EnvWaitOnly + '=1');
+  Result := TProcess.Create(Path);
+  try
+    Result.SetEnvironment(Environment);
+    Result.IoMode := pimPipesMerged;
+    Result.HideWindow := True;
+    Result.Start;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+procedure TSelfProcessTests.TestStopsTheBinaryButNotTheCaller;
+var
+  Running: TProcess;
+  Dir, NikExe: string;
+begin
+  Dir := UniqueTempDir('nik-self-process');
+  {$IFDEF WINDOWS}
+  NikExe := JoinPath(Dir, 'nik.exe');
+  {$ELSE}
+  NikExe := JoinPath(Dir, 'nik');
+  {$ENDIF}
+  Running := StartWaitingCopy(NikExe);
+  try
+    AssertTrue(Running.Running);
+    AssertEquals('another binary', 0, StopProcessesAtExecutable(NikExe + '2', 0));
+    AssertEquals('the caller', 0, StopProcessesAtExecutable(NikExe, Running.ProcessId));
+    AssertTrue(Running.Running);
+    AssertEquals(1, StopProcessesAtExecutable(NikExe, 0));
+    Running.WaitExitCode;
+    AssertFalse(Running.Running);
+  finally
+    Running.Terminate(1);
+    Running.Free;
+    DeleteDirectoryRecursive(Dir);
+  end;
+end;
+
+initialization
+  if SysUtils.GetEnvironmentVariable(EnvWaitOnly) <> '' then
+  begin
+    Sleep(30000);
+    Halt(0);
+  end;
+  RegisterTest(TSelfProcessTests);
+
+end.

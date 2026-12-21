@@ -1,9 +1,9 @@
-unit nik.self.test;
+unit nik.self.lifecycle.test;
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.process.runner, nik.self;
+  SysUtils, fpcunit, testregistry, nik.process.runner, nik.self.lifecycle, nik.self.testkit;
 
 type
   TSelfLifecycleTests = class(TTestCase)
@@ -11,10 +11,7 @@ type
     FRoot: string;
     FHome: string;
     FUserHome: string;
-    {$IFDEF WINDOWS}
-    FTestRegRoot: string;
-    {$ENDIF}
-    function BuildTestPlatformConfig: TSelfPlatformConfig;
+    FPlatform: TTestSelfPlatform;
     { Runs `nik self update` against a release that exists only in memory; every program goes to Runner. }
     function UpdateWithRunner(Runner: TProcessRunner): TSelfUpdateResult;
     { The message UpdateWithRunner fails with when the downloaded nik ends like this. }
@@ -33,7 +30,6 @@ type
     {$IFDEF WINDOWS}
     procedure TestInstallKeepsTheOtherPathEntries;
     {$ENDIF}
-    procedure TestInstallStopsTheInstalledNikButNotTheCaller;
     procedure TestUpdateCheckOnlyViaFakeHttp;
     procedure TestUpdateInstallsThroughTheDownloadedNik;
     procedure TestUpdateReportsTheErrorOfTheDownloadedNik;
@@ -44,7 +40,6 @@ implementation
 
 uses
   Zipper, nik.types, nik.paths, nik.fs, nik.sha256, nik.host, nik.platform, nik.http, nik.testkit
-  , nik.archive, nik.process
   {$IFDEF WINDOWS}
   , Windows
   {$ENDIF};
@@ -62,77 +57,32 @@ begin
 end;
 
 procedure TSelfLifecycleTests.SetUp;
-{$IFDEF WINDOWS}
-var
-  Guid: TGUID;
-  GuidStr: string;
-{$ENDIF}
 begin
   FRoot := UniqueTempDir('nik-self-test');
   FUserHome := JoinPath(FRoot, 'user');
   FHome := JoinPath(FUserHome, '.nikrun');
   EnsureDirExists(FUserHome);
   SetNikrunHomeOverride(FHome);
+  FPlatform := TTestSelfPlatform.Create(FUserHome);
   GPromptCalled := False;
   GPromptAnswer := False;
-  {$IFDEF WINDOWS}
-  CreateGUID(Guid);
-  GuidStr := LowerCase(GUIDToString(Guid));
-  GuidStr := Copy(GuidStr, 2, Length(GuidStr) - 2);
-  FTestRegRoot := 'Software\NikrunSelfUnitTests\' + GuidStr;
-  {$ENDIF}
 end;
 
 procedure TSelfLifecycleTests.TearDown;
-{$IFDEF WINDOWS}
-var
-  EnvKey, UninstKey, RootKey, ParentKey: UnicodeString;
-{$ENDIF}
 begin
+  FreeAndNil(FPlatform);
   SetNikrunHomeOverride('');
-  {$IFDEF WINDOWS}
-  if FTestRegRoot <> '' then
-  begin
-    EnvKey := UnicodeString(FTestRegRoot + '\Environment');
-    UninstKey := UnicodeString(FTestRegRoot + '\Uninstall');
-    RootKey := UnicodeString(FTestRegRoot);
-    ParentKey := 'Software\NikrunSelfUnitTests';
-    RegDeleteKeyW(HKEY_CURRENT_USER, PWideChar(EnvKey));
-    RegDeleteKeyW(HKEY_CURRENT_USER, PWideChar(UninstKey));
-    RegDeleteKeyW(HKEY_CURRENT_USER, PWideChar(RootKey));
-    RegDeleteKeyW(HKEY_CURRENT_USER, PWideChar(ParentKey));
-  end;
-  {$ENDIF}
   DeleteDirectoryRecursive(FRoot);
-end;
-
-function TSelfLifecycleTests.BuildTestPlatformConfig: TSelfPlatformConfig;
-begin
-  Result := Default(TSelfPlatformConfig);
-  Result.UserHomeDir := FUserHome;
-  SetLength(Result.UnixProfileFiles, 3);
-  Result.UnixProfileFiles[0] := JoinPath(FUserHome, '.zshrc');
-  Result.UnixProfileFiles[1] := JoinPath(FUserHome, '.bashrc');
-  Result.UnixProfileFiles[2] := JoinPath(FUserHome, '.profile');
-  Result.UnixFallbackProfile := JoinPath(FUserHome, '.profile');
-  {$IFDEF WINDOWS}
-  Result.WindowsEnvironmentKey := FTestRegRoot + '\Environment';
-  Result.WindowsUninstallKey := FTestRegRoot + '\Uninstall';
-  {$ENDIF}
-  Result.BroadcastWindowsEnvChange := False;
-  Result.SpawnDeferredCleanup := False;
 end;
 
 procedure TSelfLifecycleTests.TestInstallAndUninstallLifecycle;
 var
   SrcDir, SrcExe, LegacyScript: string;
-  PlatformCfg: TSelfPlatformConfig;
   InstOpts: TSelfInstallOptions;
   InstRes, InstAgain: TSelfInstallResult;
   UnOpts: TSelfUninstallOptions;
   UnRes: TSelfUninstallResult;
 begin
-  PlatformCfg := BuildTestPlatformConfig;
   SrcDir := JoinPath(FRoot, 'staging');
   EnsureDirExists(SrcDir);
   SrcExe := JoinPath(SrcDir, 'nik' + GetHostPlatform.ExecutableExt);
@@ -146,9 +96,8 @@ begin
   InstOpts := DefaultSelfInstallOptions;
   InstOpts.SourceExecutable := SrcExe;
   InstOpts.VersionTag := 'v0.12.0-build.42-channel.stable';
-  InstOpts.StopRunningProcesses := False;
 
-  InstRes := InstallSelf(InstOpts, PlatformCfg);
+  InstRes := InstallSelf(InstOpts, FPlatform);
   AssertTrue(FileExists(InstRes.BinaryPath));
   AssertEquals('fake-nik-binary-payload', ReadFileTextUtf8(InstRes.BinaryPath));
   AssertEquals('0.12.0', InstRes.CleanVersion);
@@ -159,13 +108,13 @@ begin
   AssertTrue(InstRes.RegistryUpdated);
   {$ELSE}
   AssertEquals(1, Length(InstRes.UpdatedProfiles));
-  AssertTrue(FileExists(PlatformCfg.UnixFallbackProfile));
+  AssertTrue(FileExists(JoinPath(FUserHome, '.profile')));
   {$ENDIF}
 
   // Idempotent second install from the already-installed location; local dev build reports 'dev' channel
   InstOpts.SourceExecutable := InstRes.BinaryPath;
   InstOpts.VersionTag := 'v0.18.0-build.0-channel.dev';
-  InstAgain := InstallSelf(InstOpts, PlatformCfg);
+  InstAgain := InstallSelf(InstOpts, FPlatform);
   AssertTrue(InstAgain.AlreadyInPlace);
   AssertFalse(InstAgain.PathUpdated);
   AssertEquals('0.18.0', InstAgain.CleanVersion);
@@ -175,9 +124,8 @@ begin
   UnOpts := DefaultSelfUninstallOptions;
   UnOpts.CurrentExecutable := SrcExe;
   UnOpts.Quiet := True;
-  UnOpts.StopRunningProcesses := False;
 
-  UnRes := UninstallSelf(UnOpts, PlatformCfg);
+  UnRes := UninstallSelf(UnOpts, FPlatform);
   AssertTrue(UnRes.BinaryRemoved);
   AssertTrue(UnRes.PathUpdated);
   {$IFDEF WINDOWS}
@@ -190,12 +138,10 @@ end;
 procedure TSelfLifecycleTests.TestUninstallProtectsOtherNikrunHomeRegistration;
 var
   PrimaryHome, SandboxHome, SrcExe: string;
-  PlatformCfg: TSelfPlatformConfig;
   InstOpts: TSelfInstallOptions;
   UnOpts: TSelfUninstallOptions;
   UnRes: TSelfUninstallResult;
 begin
-  PlatformCfg := BuildTestPlatformConfig;
   PrimaryHome := JoinPath(FUserHome, '.nikrun');
   SandboxHome := JoinPath(FRoot, 'sandbox-nikrun');
   SrcExe := JoinPath(FRoot, 'nik-src' + GetHostPlatform.ExecutableExt);
@@ -205,8 +151,7 @@ begin
   InstOpts := DefaultSelfInstallOptions;
   InstOpts.SourceExecutable := SrcExe;
   InstOpts.VersionTag := '0.12.0';
-  InstOpts.StopRunningProcesses := False;
-  InstallSelf(InstOpts, PlatformCfg);
+  InstallSelf(InstOpts, FPlatform);
 
   // Populate SandboxHome binary manually without overwriting PrimaryHome's Installed Apps / shell profile registration,
   // then verify uninstalling SandboxHome leaves PrimaryHome's registration intact.
@@ -217,14 +162,13 @@ begin
   UnOpts := DefaultSelfUninstallOptions;
   UnOpts.CurrentExecutable := SrcExe;
   UnOpts.Quiet := True;
-  UnOpts.StopRunningProcesses := False;
-  UnRes := UninstallSelf(UnOpts, PlatformCfg);
+  UnRes := UninstallSelf(UnOpts, FPlatform);
   AssertTrue(UnRes.BinaryRemoved);
   AssertFalse(UnRes.PathUpdated);
   {$IFDEF WINDOWS}
   AssertFalse(UnRes.RegistryRemoved);
   {$ELSE}
-  AssertTrue(Pos('$HOME/.nikrun/bin', ReadFileTextUtf8(PlatformCfg.UnixFallbackProfile)) > 0);
+  AssertTrue(Pos('$HOME/.nikrun/bin', ReadFileTextUtf8(JoinPath(FUserHome, '.profile'))) > 0);
   {$ENDIF}
   AssertTrue(FileExists(JoinPath(JoinPath(PrimaryHome, 'bin'), 'nik' + GetHostPlatform.ExecutableExt)));
 end;
@@ -232,20 +176,17 @@ end;
 procedure TSelfLifecycleTests.TestUninstallPurgePromptAndFlags;
 var
   SrcExe: string;
-  PlatformCfg: TSelfPlatformConfig;
   InstOpts: TSelfInstallOptions;
   UnOpts: TSelfUninstallOptions;
   UnRes: TSelfUninstallResult;
   RaisedConflict: Boolean;
 begin
-  PlatformCfg := BuildTestPlatformConfig;
   SrcExe := JoinPath(FRoot, 'nik-src' + GetHostPlatform.ExecutableExt);
   WriteFileTextUtf8(SrcExe, 'binary');
 
   InstOpts := DefaultSelfInstallOptions;
   InstOpts.SourceExecutable := SrcExe;
-  InstOpts.StopRunningProcesses := False;
-  InstallSelf(InstOpts, PlatformCfg);
+  InstallSelf(InstOpts, FPlatform);
   WriteFakeSdk(FHome, '3.2.2');
   WriteFileTextUtf8(JoinPath(FHome, 'Gamma'), '');
   WriteFileTextUtf8(JoinPath(FHome, 'beta'), '');
@@ -257,7 +198,7 @@ begin
   UnOpts.Purge := True;
   UnOpts.KeepData := True;
   try
-    UninstallSelf(UnOpts, PlatformCfg);
+    UninstallSelf(UnOpts, FPlatform);
   except
     on E: ENikError do
     begin
@@ -271,9 +212,8 @@ begin
   GPromptAnswer := False;
   UnOpts := DefaultSelfUninstallOptions;
   UnOpts.CurrentExecutable := SrcExe;
-  UnOpts.StopRunningProcesses := False;
   UnOpts.PurgePrompt := @FakePurgePrompt;
-  UnRes := UninstallSelf(UnOpts, PlatformCfg);
+  UnRes := UninstallSelf(UnOpts, FPlatform);
   AssertTrue(GPromptCalled);
   AssertTrue(UnRes.KeptData);
   AssertFalse(UnRes.Purged);
@@ -282,13 +222,12 @@ begin
 
   // Re-install binary and uninstall with --purge -> removes everything without prompting
   GPromptCalled := False;
-  InstallSelf(InstOpts, PlatformCfg);
+  InstallSelf(InstOpts, FPlatform);
   UnOpts := DefaultSelfUninstallOptions;
   UnOpts.CurrentExecutable := SrcExe;
   UnOpts.Purge := True;
-  UnOpts.StopRunningProcesses := False;
   UnOpts.PurgePrompt := @FakePurgePrompt;
-  UnRes := UninstallSelf(UnOpts, PlatformCfg);
+  UnRes := UninstallSelf(UnOpts, FPlatform);
   AssertFalse(GPromptCalled);
   AssertTrue(UnRes.Purged);
   AssertFalse(DirectoryExists(FHome));
@@ -297,23 +236,20 @@ end;
 procedure TSelfLifecycleTests.TestUninstallRunningBinaryPurgesAcrossVolumes;
 var
   SrcExe: string;
-  PlatformCfg: TSelfPlatformConfig;
   InstOpts: TSelfInstallOptions;
   InstRes: TSelfInstallResult;
   UnOpts: TSelfUninstallOptions;
   UnRes: TSelfUninstallResult;
 begin
-  PlatformCfg := BuildTestPlatformConfig;
   // Simulate %TEMP% residing on a different or unreachable volume (e.g. NIKRUN_HOME on D:\ while %TEMP% is on C:\)
-  PlatformCfg.WindowsTempDir := JoinPath(FRoot, 'nonexistent-cross-volume-temp\subdir');
+  FPlatform.WantedTempDir := JoinPath(FRoot, 'nonexistent-cross-volume-temp\subdir');
 
   SrcExe := JoinPath(FRoot, 'nik-src' + GetHostPlatform.ExecutableExt);
   WriteFileTextUtf8(SrcExe, 'running-nik-image');
 
   InstOpts := DefaultSelfInstallOptions;
   InstOpts.SourceExecutable := SrcExe;
-  InstOpts.StopRunningProcesses := False;
-  InstRes := InstallSelf(InstOpts, PlatformCfg);
+  InstRes := InstallSelf(InstOpts, FPlatform);
   WriteFakeSdk(FHome, '3.3.1');
 
   // Uninstalling while CurrentExecutable points to the installed binary itself must move it
@@ -322,9 +258,8 @@ begin
   UnOpts.CurrentExecutable := InstRes.BinaryPath;
   UnOpts.Purge := True;
   UnOpts.Quiet := True;
-  UnOpts.StopRunningProcesses := False;
 
-  UnRes := UninstallSelf(UnOpts, PlatformCfg);
+  UnRes := UninstallSelf(UnOpts, FPlatform);
   AssertTrue(UnRes.BinaryRemoved);
   AssertTrue(UnRes.Purged);
   AssertFalse(DirectoryExists(FHome));
@@ -569,35 +504,34 @@ end;
 
 procedure TSelfLifecycleTests.TestUninstallMovesTheRunningBinaryToTheTempDirectory;
 var
-  PlatformCfg: TSelfPlatformConfig;
   UnOpts: TSelfUninstallOptions;
   UnRes: TSelfUninstallResult;
   NikExe: string;
 
   procedure UninstallWithTempDir(const TempDir: string);
   begin
-    PlatformCfg.WindowsTempDir := TempDir;
+    FPlatform.WantedTempDir := TempDir;
     EnsureDirExists(TempDir);
     WriteFileTextUtf8(NikExe, 'running');
     UnOpts.CurrentExecutable := NikExe;
-    UnRes := UninstallSelf(UnOpts, PlatformCfg);
+    UnRes := UninstallSelf(UnOpts, FPlatform);
     AssertTrue(UnRes.BinaryRemoved);
     AssertFalse(FileExists(NikExe));
   end;
 
 begin
-  PlatformCfg := BuildTestPlatformConfig;
   UnOpts := DefaultSelfUninstallOptions;
-  UnOpts.StopRunningProcesses := False;
   UnOpts.Purge := True;
   NikExe := JoinPath(GetNikrunBinDir, 'nik' + GetHostPlatform.ExecutableExt);
 
   UninstallWithTempDir(JoinPath(FRoot, 'temp'));
   {$IFDEF WINDOWS}
   AssertEquals(JoinPath(FRoot, 'temp'), ExtractFileDir(UnRes.DeferredBinaryPath));
+  AssertEquals('deleted later', UnRes.DeferredBinaryPath, string.Join('|', FPlatform.FinishedRemovals));
   AssertEquals('running', ReadFileTextUtf8(UnRes.DeferredBinaryPath));
   {$ELSE}
   AssertEquals('a running program can be deleted', '', UnRes.DeferredBinaryPath);
+  AssertEquals(0, Length(FPlatform.FinishedRemovals));
   {$ENDIF}
 
   // A temp directory inside the nikrun home would keep that directory from going away
@@ -622,13 +556,15 @@ begin
   InstOpts := DefaultSelfInstallOptions;
   InstOpts.SourceExecutable := JoinPath(FRoot, 'new-nik');
   InstOpts.VersionTag := '';
-  InstOpts.StopRunningProcesses := False;
+  InstOpts.CallerPid := 4711;
   WriteFileTextUtf8(InstOpts.SourceExecutable, 'version 2');
-  InstRes := InstallSelf(InstOpts, BuildTestPlatformConfig);
+  InstRes := InstallSelf(InstOpts, FPlatform);
 
   AssertFalse(InstRes.AlreadyInPlace);
   AssertEquals(NikExe, InstRes.BinaryPath);
   AssertEquals('version 2', ReadFileTextUtf8(NikExe));
+  AssertEquals('processes of the old binary are stopped', NikExe, string.Join('|', FPlatform.StopRequests));
+  AssertTrue('the caller is spared', FPlatform.SparedPid = 4711);
   AssertFalse(FileExists(NikExe + '.old-1'));
   AssertFalse(FileExists(JoinPath(FHome, 'uninstall.sh')));
   AssertEquals('the version of the running nik', DefaultSelfInstallOptions.VersionTag, InstRes.VersionTag);
@@ -641,10 +577,9 @@ var
 begin
   InstOpts := DefaultSelfInstallOptions;
   InstOpts.SourceExecutable := JoinPath(FRoot, 'missing');
-  InstOpts.StopRunningProcesses := False;
   Message := '';
   try
-    InstallSelf(InstOpts, BuildTestPlatformConfig);
+    InstallSelf(InstOpts, FPlatform);
   except
     on E: ENikError do
       Message := E.Message;
@@ -654,139 +589,36 @@ begin
 end;
 
 {$IFDEF WINDOWS}
-{ Writes (NewValue <> '') and reads the string ValueName of HKCU\SubKey. }
-function TestRegistryValue(const SubKey, ValueName, NewValue: string; var ValueType: DWORD): string;
-var
-  Key: HKEY;
-  Buf: array[0..1023] of WideChar;
-  Size: DWORD;
-  Text: UnicodeString;
-begin
-  Result := '';
-  if RegCreateKeyExW(HKEY_CURRENT_USER, PWideChar(UnicodeString(SubKey)), 0, nil, REG_OPTION_NON_VOLATILE,
-       KEY_READ or KEY_WRITE, nil, Key, nil) <> ERROR_SUCCESS then
-    raise Exception.CreateFmt('cannot open the test key %s', [SubKey]);
-  try
-    if NewValue <> '' then
-    begin
-      Text := UnicodeString(NewValue);
-      RegSetValueExW(Key, PWideChar(UnicodeString(ValueName)), 0, ValueType, PByte(PWideChar(Text)),
-        (Length(Text) + 1) * SizeOf(WideChar));
-    end;
-    FillChar(Buf, SizeOf(Buf), 0);
-    Size := SizeOf(Buf) - SizeOf(WideChar);
-    if RegQueryValueExW(Key, PWideChar(UnicodeString(ValueName)), nil, @ValueType, PByte(@Buf[0]), @Size) =
-       ERROR_SUCCESS then
-      Result := string(UnicodeString(PWideChar(@Buf[0])));
-  finally
-    RegCloseKey(Key);
-  end;
-end;
-
 procedure TSelfLifecycleTests.TestInstallKeepsTheOtherPathEntries;
 var
-  PlatformCfg: TSelfPlatformConfig;
   InstOpts: TSelfInstallOptions;
   UnOpts: TSelfUninstallOptions;
-  ValueType: DWORD;
+  ValueType: LongWord;
 begin
-  PlatformCfg := BuildTestPlatformConfig;
-  ValueType := REG_SZ;
-  TestRegistryValue(PlatformCfg.WindowsEnvironmentKey, 'Path', 'C:\Tools;C:\Größe', ValueType);
+  FPlatform.SetRegistryText('Environment', 'Path', 'C:\Tools;C:\Größe', REG_SZ);
 
   InstOpts := DefaultSelfInstallOptions;
   InstOpts.SourceExecutable := JoinPath(FRoot, 'new-nik');
   InstOpts.VersionTag := 'v1.2.3-build.4-channel.stable';
-  InstOpts.StopRunningProcesses := False;
   WriteFileTextUtf8(InstOpts.SourceExecutable, 'nik');
-  InstallSelf(InstOpts, PlatformCfg);
+  InstallSelf(InstOpts, FPlatform);
   AssertEquals('C:\Tools;C:\Größe;' + GetNikrunBinDir,
-    TestRegistryValue(PlatformCfg.WindowsEnvironmentKey, 'Path', '', ValueType));
+    FPlatform.RegistryText('Environment', 'Path', ValueType));
   AssertEquals('the type of the value stays', REG_SZ, ValueType);
-  AssertEquals('1.2.3', TestRegistryValue(PlatformCfg.WindowsUninstallKey, 'DisplayVersion', '', ValueType));
-  AssertEquals(FHome, TestRegistryValue(PlatformCfg.WindowsUninstallKey, 'InstallLocation', '', ValueType));
+  AssertEquals('1.2.3', FPlatform.RegistryText('Uninstall', 'DisplayVersion', ValueType));
+  AssertEquals(FHome, FPlatform.RegistryText('Uninstall', 'InstallLocation', ValueType));
   AssertEquals('"' + JoinPath(GetNikrunBinDir, 'nik.exe') + '" self uninstall',
-    TestRegistryValue(PlatformCfg.WindowsUninstallKey, 'UninstallString', '', ValueType));
+    FPlatform.RegistryText('Uninstall', 'UninstallString', ValueType));
 
   UnOpts := DefaultSelfUninstallOptions;
   UnOpts.CurrentExecutable := InstOpts.SourceExecutable;
-  UnOpts.StopRunningProcesses := False;
-  UninstallSelf(UnOpts, PlatformCfg);
+  UninstallSelf(UnOpts, FPlatform);
   AssertEquals('C:\Tools;C:\Größe',
-    TestRegistryValue(PlatformCfg.WindowsEnvironmentKey, 'Path', '', ValueType));
+    FPlatform.RegistryText('Environment', 'Path', ValueType));
 end;
 {$ENDIF}
 
-const
-  { Set for a copy of this test program that only waits. }
-  EnvWaitOnly = 'NIK_SELF_TEST_WAIT_ONLY';
-
-{ Starts a copy of this test program at Path; it waits for half a minute unless it is stopped. }
-function StartWaitingCopy(const Path: string): TProcess;
-var
-  Environment: TStringArray;
-  I: Integer;
-begin
-  EnsureDirExists(ExtractFileDir(Path));
-  CopyFileBinary(GetCurrentExecutablePath, Path);
-  EnsureBinariesExecutable(ExtractFileDir(Path));
-  Environment := nil;
-  for I := 1 to GetEnvironmentVariableCount do
-    AppendString(Environment, GetEnvironmentString(I));
-  AppendString(Environment, EnvWaitOnly + '=1');
-  Result := TProcess.Create(Path);
-  try
-    Result.SetEnvironment(Environment);
-    Result.IoMode := pimPipesMerged;
-    Result.HideWindow := True;
-    Result.Start;
-  except
-    Result.Free;
-    raise;
-  end;
-end;
-
-procedure TSelfLifecycleTests.TestInstallStopsTheInstalledNikButNotTheCaller;
-var
-  Running: TProcess;
-  InstOpts: TSelfInstallOptions;
-  NikExe: string;
-begin
-  NikExe := JoinPath(GetNikrunBinDir, 'nik' + GetHostPlatform.ExecutableExt);
-  InstOpts := DefaultSelfInstallOptions;
-  InstOpts.SourceExecutable := JoinPath(FRoot, 'new-nik');
-  WriteFileTextUtf8(InstOpts.SourceExecutable, 'nik');
-  AssertTrue('processes are stopped by default', InstOpts.StopRunningProcesses);
-
-  Running := StartWaitingCopy(NikExe);
-  try
-    AssertTrue(Running.Running);
-    InstOpts.CallerPid := Running.ProcessID;
-    AssertEquals('the caller stays', 0, InstallSelf(InstOpts, BuildTestPlatformConfig).StoppedProcesses);
-    AssertTrue(Running.Running);
-    AssertEquals('replaced while it runs', 'nik', ReadFileTextUtf8(NikExe));
-  finally
-    Running.Terminate(1);
-    Running.Free;
-  end;
-
-  Running := StartWaitingCopy(NikExe);
-  try
-    InstOpts.CallerPid := 0;
-    AssertEquals(1, InstallSelf(InstOpts, BuildTestPlatformConfig).StoppedProcesses);
-    Running.WaitExitCode;
-    AssertFalse(Running.Running);
-  finally
-    Running.Terminate(1);
-    Running.Free;
-  end;
-end;
 
 initialization
-  if SysUtils.GetEnvironmentVariable(EnvWaitOnly) <> '' then
-  begin
-    Sleep(30000);
-    Halt(0);
-  end;
   RegisterTest(TSelfLifecycleTests);
 end.

@@ -3,7 +3,7 @@ unit nik.cmd.self.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, fpjson, nik.self, nik.cmd.self;
+  SysUtils, fpcunit, testregistry, fpjson, nik.cmd.self;
 
 type
   TSelfCommandTests = class(TTestCase)
@@ -11,9 +11,8 @@ type
     FRoot: string;
     FUserHome: string;
     FHome: string;
-    {$IFDEF WINDOWS}
-    FTestRegRoot: string;
-    {$ENDIF}
+    { `nik self` for the test directory. }
+    function NewSelfCommand: TSelfCommand;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -27,67 +26,26 @@ implementation
 
 uses
   Pascaline.Cli.Command,
-  nik.paths, nik.fs, nik.host, nik.http, nik.json, nik.testkit
-  {$IFDEF WINDOWS}
-  , Windows
-  {$ENDIF};
+  nik.paths, nik.fs, nik.host, nik.http, nik.json, nik.self.testkit, nik.testkit;
 
 procedure TSelfCommandTests.SetUp;
-var
-  Cfg: TSelfPlatformConfig;
-  {$IFDEF WINDOWS}
-  Guid: TGUID;
-  GuidStr: string;
-  {$ENDIF}
 begin
   FRoot := UniqueTempDir('nik-cmd-self-test');
   FUserHome := JoinPath(FRoot, 'user');
   FHome := JoinPath(FUserHome, '.nikrun');
   EnsureDirExists(FUserHome);
   SetNikrunHomeOverride(FHome);
-
-  Cfg := Default(TSelfPlatformConfig);
-  Cfg.UserHomeDir := FUserHome;
-  SetLength(Cfg.UnixProfileFiles, 3);
-  Cfg.UnixProfileFiles[0] := JoinPath(FUserHome, '.zshrc');
-  Cfg.UnixProfileFiles[1] := JoinPath(FUserHome, '.bashrc');
-  Cfg.UnixProfileFiles[2] := JoinPath(FUserHome, '.profile');
-  Cfg.UnixFallbackProfile := JoinPath(FUserHome, '.profile');
-  {$IFDEF WINDOWS}
-  CreateGUID(Guid);
-  GuidStr := LowerCase(GUIDToString(Guid));
-  GuidStr := Copy(GuidStr, 2, Length(GuidStr) - 2);
-  FTestRegRoot := 'Software\NikrunCmdSelfUnitTests\' + GuidStr;
-  Cfg.WindowsEnvironmentKey := FTestRegRoot + '\Environment';
-  Cfg.WindowsUninstallKey := FTestRegRoot + '\Uninstall';
-  {$ENDIF}
-  Cfg.BroadcastWindowsEnvChange := False;
-  Cfg.SpawnDeferredCleanup := False;
-  SetSelfCommandPlatformConfigOverride(Cfg);
 end;
 
 procedure TSelfCommandTests.TearDown;
-{$IFDEF WINDOWS}
-var
-  EnvKey, UninstKey, RootKey, ParentKey: UnicodeString;
-{$ENDIF}
 begin
-  ClearSelfCommandPlatformConfigOverride;
   SetNikrunHomeOverride('');
-  {$IFDEF WINDOWS}
-  if FTestRegRoot <> '' then
-  begin
-    EnvKey := UnicodeString(FTestRegRoot + '\Environment');
-    UninstKey := UnicodeString(FTestRegRoot + '\Uninstall');
-    RootKey := UnicodeString(FTestRegRoot);
-    ParentKey := 'Software\NikrunCmdSelfUnitTests';
-    RegDeleteKeyW(HKEY_CURRENT_USER, PWideChar(EnvKey));
-    RegDeleteKeyW(HKEY_CURRENT_USER, PWideChar(UninstKey));
-    RegDeleteKeyW(HKEY_CURRENT_USER, PWideChar(RootKey));
-    RegDeleteKeyW(HKEY_CURRENT_USER, PWideChar(ParentKey));
-  end;
-  {$ENDIF}
   DeleteDirectoryRecursive(FRoot);
+end;
+
+function TSelfCommandTests.NewSelfCommand: TSelfCommand;
+begin
+  Result := TSelfCommand.CreateFor(TTestSelfPlatform.Create(FUserHome));
 end;
 
 procedure TSelfCommandTests.TestCommandTreeAndFlags;
@@ -97,7 +55,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    Root.AddCommand(TSelfCommand.Create);
+    Root.AddCommand(NewSelfCommand);
     SelfCmd := Root.FindChild('self');
     AssertNotNull(SelfCmd);
     AssertEquals('Toolchain commands', SelfCmd.Group);
@@ -155,7 +113,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    Root.AddCommand(TSelfCommand.Create);
+    Root.AddCommand(NewSelfCommand);
 
     // 1. Quiet install suppresses terminal stdout
     Code := RunCommandArgs(Root, ['self', 'install', '--quiet'], QuietOut);
@@ -220,7 +178,7 @@ var
 begin
   Root := TCommand.Create('nik', '');
   try
-    Root.AddCommand(TSelfCommand.Create);
+    Root.AddCommand(NewSelfCommand);
     JsonObj := RunCommandJson(Root, ['self', 'uninstall', '--purge', '--keep-data', '--json'], Code);
     try
       AssertEquals(2, Code);

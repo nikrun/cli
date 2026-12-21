@@ -5,7 +5,7 @@ unit nik.cmd.self;
 interface
 
 uses
-  SysUtils, fpjson, Pascaline.Cli.Command, nik.cmd, nik.self;
+  SysUtils, fpjson, Pascaline.Cli.Command, nik.cmd, nik.self.platform, nik.self.lifecycle;
 
 { The one-line version text: `<version> (<cpu>-<os>, FPC <version>)`. }
 function NikVersionLine: string;
@@ -14,20 +14,19 @@ function SelfInstallResultToJson(const Res: TSelfInstallResult): TJSONObject;
 function SelfUpdateResultToJson(const Res: TSelfUpdateResult): TJSONObject;
 function SelfUninstallResultToJson(const Res: TSelfUninstallResult): TJSONObject;
 
-{ Test hook allowing command-level unit tests to redirect HKCU registry keys and Unix shell profiles. }
-procedure SetSelfCommandPlatformConfigOverride(const Config: TSelfPlatformConfig);
-procedure ClearSelfCommandPlatformConfigOverride;
-
 type
   { 'nik self install': installs the running nik binary into ~/.nikrun/bin and registers PATH / Installed Apps. }
   TSelfInstallCommand = class(TReportingCommand)
+  private
+    FPlatform: TSelfPlatform;
   protected
     function TextReporterClass: TReporterClass; override;
     function JsonReporterClass: TReporterClass; override;
     function CreateTextReporter(Context: TCommandContext): TReporter; override;
     function Execute(Context: TCommandContext): Integer; override;
   public
-    constructor Create;
+    { Platform stays with the caller. }
+    constructor Create(Platform: TSelfPlatform);
   end;
 
   { 'nik self update': checks and installs updates from the static GitHub Releases channel index. }
@@ -43,13 +42,16 @@ type
 
   { 'nik self uninstall': removes ~/.nikrun/bin/nik, cleans PATH / Installed Apps, and optionally purges ~/.nikrun. }
   TSelfUninstallCommand = class(TReportingCommand)
+  private
+    FPlatform: TSelfPlatform;
   protected
     function TextReporterClass: TReporterClass; override;
     function JsonReporterClass: TReporterClass; override;
     function CreateTextReporter(Context: TCommandContext): TReporter; override;
     function Execute(Context: TCommandContext): Integer; override;
   public
-    constructor Create;
+    { Platform stays with the caller. }
+    constructor Create(Platform: TSelfPlatform);
   end;
 
   { 'nik self version': the version of nik and the target it was built for. }
@@ -64,38 +66,20 @@ type
 
   { 'nik self': groups the self-management subcommands. }
   TSelfCommand = class(TCommand)
+  private
+    FPlatform: TSelfPlatform;
   public
+    { Works on the installation of the current user. }
     constructor Create;
+    { Works on Platform and owns it. }
+    constructor CreateFor(Platform: TSelfPlatform);
+    destructor Destroy; override;
   end;
 
 implementation
 
 uses
   Pascaline.Text, nik.types, nik.cli, nik.json, nik.term, nik.logo, nik.host, nik.version;
-
-var
-  GHasPlatformOverride: Boolean = False;
-  GPlatformOverride: TSelfPlatformConfig;
-
-procedure SetSelfCommandPlatformConfigOverride(const Config: TSelfPlatformConfig);
-begin
-  GPlatformOverride := Config;
-  GHasPlatformOverride := True;
-end;
-
-procedure ClearSelfCommandPlatformConfigOverride;
-begin
-  GPlatformOverride := Default(TSelfPlatformConfig);
-  GHasPlatformOverride := False;
-end;
-
-function ActivePlatformConfig: TSelfPlatformConfig;
-begin
-  if GHasPlatformOverride then
-    Result := GPlatformOverride
-  else
-    Result := DefaultSelfPlatformConfig;
-end;
 
 function NikVersionLine: string;
 begin
@@ -336,9 +320,10 @@ end;
 
 { TSelfInstallCommand }
 
-constructor TSelfInstallCommand.Create;
+constructor TSelfInstallCommand.Create(Platform: TSelfPlatform);
 begin
   inherited Create('install', 'Install this nik binary into ~/.nikrun/bin and configure user PATH');
+  FPlatform := Platform;
   Description :=
     'Copies the running `nik` executable into `~/.nikrun/bin` (or `$NIKRUN_HOME/bin`), ' +
     'adds `~/.nikrun/bin` to your user `PATH` (or shell profile on Linux/macOS), and registers ' +
@@ -374,10 +359,7 @@ var
   Res: TSelfInstallResult;
 begin
   Opts := DefaultSelfInstallOptions;
-  Opts.Quiet := Context.FlagBool('quiet') or (not Reporter.ShowsProgress);
-  if GHasPlatformOverride then
-    Opts.StopRunningProcesses := False;
-  Res := InstallSelf(Opts, ActivePlatformConfig);
+  Res := InstallSelf(Opts, FPlatform);
   (Reporter as TSelfReporter).Installed(Res);
   Result := 0;
 end;
@@ -445,9 +427,10 @@ end;
 
 { TSelfUninstallCommand }
 
-constructor TSelfUninstallCommand.Create;
+constructor TSelfUninstallCommand.Create(Platform: TSelfPlatform);
 begin
   inherited Create('uninstall', 'Remove the installed nik CLI binary and user PATH registration');
+  FPlatform := Platform;
   Description :=
     'Stops running `nik` background instances (such as `nik lsp`), removes `~/.nikrun/bin/nik`, ' +
     'and cleans up user `PATH`, shell profile blocks, and Windows *Installed Apps* registration. ' +
@@ -493,11 +476,9 @@ begin
   Opts.Purge := Context.FlagBool('purge');
   Opts.KeepData := Context.FlagBool('keep-data');
   Opts.Quiet := Context.FlagBool('quiet') or Reporter.IsJson;
-  if GHasPlatformOverride then
-    Opts.StopRunningProcesses := False;
   if (not Opts.Quiet) and IsInteractiveInput and IsInteractiveOutput then
     Opts.PurgePrompt := @AskPurgeInTerminal;
-  Res := UninstallSelf(Opts, ActivePlatformConfig);
+  Res := UninstallSelf(Opts, FPlatform);
   (Reporter as TSelfReporter).Uninstalled(Res);
   Result := 0;
 end;
@@ -535,6 +516,11 @@ end;
 
 constructor TSelfCommand.Create;
 begin
+  CreateFor(NewSelfPlatform);
+end;
+
+constructor TSelfCommand.CreateFor(Platform: TSelfPlatform);
+begin
   inherited Create('self', 'Install, update, uninstall and show the version of the nik CLI itself');
   Group := 'Toolchain commands';
   Description :=
@@ -550,10 +536,17 @@ begin
     'nik self uninstall --purge'#10 +
     'nik self version'#10 +
     '```';
-  AddCommand(TSelfInstallCommand.Create);
+  FPlatform := Platform;
+  AddCommand(TSelfInstallCommand.Create(FPlatform));
   AddCommand(TSelfUpdateCommand.Create);
-  AddCommand(TSelfUninstallCommand.Create);
+  AddCommand(TSelfUninstallCommand.Create(FPlatform));
   AddCommand(TSelfVersionCommand.Create);
+end;
+
+destructor TSelfCommand.Destroy;
+begin
+  inherited Destroy;
+  FPlatform.Free;
 end;
 
 end.
