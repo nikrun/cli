@@ -24,6 +24,7 @@ type
     procedure TestProjectModeWithoutCompiler;
     procedure TestMissingFileRaises;
     procedure TestDirectoryPathRaises;
+    procedure TestModuleKinds;
   end;
 
   TInspectUnitTests = class(TTestCase)
@@ -32,10 +33,20 @@ type
     FHome: string;
     FProject: string;
     FSavedDir: string;
+    { Writes the source of the unit Name to RelPath below source of the fake SDK. }
+    procedure WriteSdkUnit(const RelPath, Name: string);
+    { Where 'nik inspect unit' finds the unit, relative to source of the fake SDK, with its origin. }
+    function FoundInSdk(const Name: string): string;
+    function SearchOrder(const Dirs: array of string): string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
+    procedure TestSdkRtlDirectoryOrder;
+    procedure TestSdkPackageDirectories;
+    procedure TestPackageOfASiblingDirectory;
+    procedure TestInterfaceLines;
+    procedure TestExtensionOrder;
     procedure TestResolveProjectUnitWithInterfaceSlice;
     procedure TestResolveNoSourceOmitsSource;
     procedure TestResolveDependencyUnitWithPackageName;
@@ -50,10 +61,18 @@ type
     FHome: string;
     FProject: string;
     FSavedDir: string;
+    { Searches all declarations of the unit Demo.Shapes with Source, whose names all contain Shp, and compares
+      them with the interface part of its outline. Returns that outline as text. }
+    function AssertSearchFindsTheOutline(const Source: string): string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
+    procedure TestMembersAsInTheOutline;
+    procedure TestForwardDeclarationIsNoMatch;
+    procedure TestSdkPackagesOfTheTargetOnly;
+    procedure TestSdkIncludeFilesOfTheRtl;
+    procedure TestQueryErrors;
     procedure TestSearchProjectSymbolWithSignatureAndPasDoc;
     procedure TestQualifiedUnitSymbolAndUnitFlag;
     procedure TestExactAndLimitTruncation;
@@ -69,7 +88,7 @@ implementation
 
 uses
   nik.sdk, nik.sdk.component, nik.sdk.component.docs,
-  nik.types, nik.paths, nik.fs, nik.testkit;
+  nik.types, nik.platform, nik.host, nik.paths, nik.fs, nik.testkit;
 
 const
   SampleManifest =
@@ -336,6 +355,27 @@ begin
   end;
 end;
 
+procedure TInspectOutlineTests.TestModuleKinds;
+
+  function KindAndName(const FileName: string): string;
+  var
+    Res: TInspectOutlineResult;
+  begin
+    Res := InspectFileOutline(JoinPath(FProject, 'src/' + FileName), '', '', False, False);
+    Result := Res.ModuleKind + ' ' + Res.ModuleName;
+  end;
+
+begin
+  // All files first: the code tools list a directory once
+  WriteFileTextUtf8(JoinPath(FProject, 'src/shared.pas'), 'library Shared;' + LineEnding + 'begin' + LineEnding +
+    'end.' + LineEnding);
+  WriteFileTextUtf8(JoinPath(FProject, 'src/part.inc'), 'const A = 1;' + LineEnding);
+  WriteFileTextUtf8(JoinPath(FProject, 'src/empty.pas'), '');
+  AssertEquals('library Shared', KindAndName('shared.pas'));
+  AssertEquals('include part', KindAndName('part.inc'));
+  AssertEquals('unknown empty', KindAndName('empty.pas'));
+end;
+
 { TInspectUnitTests }
 
 procedure TInspectUnitTests.SetUp;
@@ -357,6 +397,139 @@ begin
   SetCurrentDir(FSavedDir);
   SetNikrunHomeOverride('');
   DeleteDirectoryRecursive(FRoot);
+end;
+
+procedure TInspectUnitTests.WriteSdkUnit(const RelPath, Name: string);
+begin
+  WriteFileTextUtf8(JoinPath(FHome, 'sdk/compilers/fake-sdk/source/' + RelPath),
+    'unit ' + Name + ';' + LineEnding + 'interface' + LineEnding + 'implementation' + LineEnding + 'end.' +
+    LineEnding);
+end;
+
+function TInspectUnitTests.FoundInSdk(const Name: string): string;
+var
+  Res: TInspectUnitResult;
+begin
+  try
+    Res := InspectUnit(Name, FProject, 'debug', False, False, False);
+    Result := Res.Origin + ' ' + NormalizeForwardSlashes(ExtractRelativePath(
+      ExpandFileName(JoinPath(FHome, 'sdk/compilers/fake-sdk/source')) + PathDelim, Res.FilePath));
+  except
+    on E: ENikError do
+      Result := 'none';
+  end;
+end;
+
+{ Writes a unit named twice into each of Dirs, then looks it up and deletes the file found, until none is left:
+  returns the origins and directories in the order of the search. }
+function TInspectUnitTests.SearchOrder(const Dirs: array of string): string;
+var
+  Dir, Found: string;
+begin
+  WriteFakeSdk(FHome, '3.2.2');
+  // All files first: the code tools list a directory once
+  for Dir in Dirs do
+    WriteSdkUnit(Dir + '/twice.pp', 'twice');
+  Result := '';
+  repeat
+    Found := FoundInSdk('Twice');
+    Result := Result + Found + LineEnding;
+    if Found <> 'none' then
+      AssertTrue(Found, DeleteFile(JoinPath(FHome, 'sdk/compilers/fake-sdk/source/' +
+        Copy(Found, Pos(' ', Found) + 1, MaxInt))));
+  until Found = 'none';
+end;
+
+procedure TInspectUnitTests.TestSdkRtlDirectoryOrder;
+var
+  Os, Cpu: string;
+begin
+  Os := GetHostPlatform.OsName;
+  Cpu := GetHostPlatform.CpuArchName;
+  AssertEquals('the target system first, the RTL before the packages, three levels down and not further',
+    'sdk-rtl rtl/' + Os + '/twice.pp' + LineEnding +
+    'sdk-rtl rtl/' + {$IFDEF WINDOWS}'win'{$ELSE}'unix'{$ENDIF} + '/twice.pp' + LineEnding +
+    'sdk-rtl rtl/' + Cpu + '/twice.pp' + LineEnding +
+    'sdk-rtl rtl/objpas/twice.pp' + LineEnding +
+    'sdk-rtl rtl/objpas/sysutils/twice.pp' + LineEnding +
+    'sdk-rtl rtl/objpas/classes/twice.pp' + LineEnding +
+    'sdk-rtl rtl/inc/twice.pp' + LineEnding +
+    'sdk-rtl rtl/other/b/c/twice.pp' + LineEnding +
+    'sdk-packages packages/pkg/src/twice.pp' + LineEnding +
+    'none' + LineEnding,
+    SearchOrder(['packages/pkg/src', 'rtl/other/b/c/d', 'rtl/other/b/c', 'rtl/inc', 'rtl/objpas/classes',
+      'rtl/objpas/sysutils', 'rtl/objpas', 'rtl/' + Cpu, 'rtl/' + {$IFDEF WINDOWS}'win'{$ELSE}'unix'{$ENDIF},
+      'rtl/' + Os]));
+end;
+
+procedure TInspectUnitTests.TestSdkPackageDirectories;
+var
+  Os: string;
+begin
+  Os := GetHostPlatform.OsName;
+  AssertEquals('src, its system directories, the package, then four levels down',
+    'sdk-packages packages/pkg/src/twice.pp' + LineEnding +
+    'sdk-packages packages/pkg/src/' + Os + '/twice.pp' + LineEnding +
+    'sdk-packages packages/pkg/src/' + {$IFDEF WINDOWS}'win'{$ELSE}'unix'{$ENDIF} + '/twice.pp' + LineEnding +
+    'sdk-packages packages/pkg/twice.pp' + LineEnding +
+    'sdk-packages packages/pkg/a/b/c/twice.pp' + LineEnding +
+    'none' + LineEnding,
+    SearchOrder(['packages/pkg/a/b/c/d', 'packages/pkg/a/b/c', 'packages/pkg', 'packages/pkg/src',
+      'packages/pkg/src/' + {$IFDEF WINDOWS}'win'{$ELSE}'unix'{$ENDIF}, 'packages/pkg/src/' + Os]));
+end;
+
+procedure TInspectUnitTests.TestPackageOfASiblingDirectory;
+var
+  Name: string;
+begin
+  // The directory of lib is the beginning of the directory of lib-extra
+  for Name in ['lib', 'lib-extra'] do
+  begin
+    WriteFileTextUtf8(JoinPath(FRoot, Name + '/nik.yaml'),
+      'package:' + LineEnding + '  name: ' + Name + LineEnding + '  build:' + LineEnding +
+      '    unitPaths: [src]' + LineEnding);
+    WriteFileTextUtf8(JoinPath(FRoot, Name + '/src/of_' + Copy(Name, 5, 5) + 'lib.pas'),
+      'unit of_' + Copy(Name, 5, 5) + 'lib;' + LineEnding + 'interface' + LineEnding + 'implementation' +
+      LineEnding + 'end.' + LineEnding);
+  end;
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'),
+    'library:' + LineEnding + '  name: demo' + LineEnding + '  toolchain:' + LineEnding + '    fpc: 3.2.2' +
+    LineEnding + '  build:' + LineEnding + '    unitPaths: [src]' + LineEnding + '  dependencies:' + LineEnding +
+    '    lib: ../lib' + LineEnding + '    lib-extra: ../lib-extra' + LineEnding);
+  AssertEquals('lib', InspectUnit('of_lib', FProject, 'debug', False, False, False).PackageName);
+  AssertEquals('lib-extra', InspectUnit('of_extralib', FProject, 'debug', False, False, False).PackageName);
+end;
+
+procedure TInspectUnitTests.TestInterfaceLines;
+var
+  Res: TInspectUnitResult;
+begin
+  WriteFileTextUtf8(JoinPath(FProject, 'src/Draft.pas'),
+    'unit Draft;'#13#10'interface'#13#10'const A = 1;'#13#10#13#10'  '#13#10'implementation'#13#10'end.');
+  WriteFileTextUtf8(JoinPath(FProject, 'src/Prog.pas'), 'program Prog;' + LineEnding + 'begin' + LineEnding + 'end.');
+  Res := InspectUnit('Draft', FProject, 'debug', False, True, False);
+  AssertEquals(2, Res.InterfaceStartLine);
+  AssertEquals('without the empty lines at the end', 3, Res.InterfaceEndLine);
+  AssertEquals('in the line ending of the system', 'interface' + LineEnding + 'const A = 1;', Res.InterfaceSource);
+
+  Res := InspectUnit('Prog', FProject, 'debug', False, True, True);
+  AssertEquals('a program has no interface', 0, Res.InterfaceStartLine);
+  AssertEquals('', Res.InterfaceSource);
+end;
+
+procedure TInspectUnitTests.TestExtensionOrder;
+var
+  Ext: string;
+begin
+  for Ext in ['.p', '.pp', '.pas'] do
+    WriteFileTextUtf8(JoinPath(FProject, 'src/many' + Ext), 'unit many;' + LineEnding + 'interface' + LineEnding +
+      'implementation' + LineEnding + 'end.' + LineEnding);
+  for Ext in ['.pas', '.pp', '.p'] do
+  begin
+    AssertEquals('many' + Ext,
+      ExtractFileName(InspectUnit('MANY', FProject, 'debug', False, False, False).FilePath));
+    AssertTrue(DeleteFile(JoinPath(FProject, 'src/many' + Ext)));
+  end;
 end;
 
 procedure TInspectUnitTests.TestResolveProjectUnitWithInterfaceSlice;
@@ -829,6 +1002,40 @@ begin
     Result := Kind;
 end;
 
+function TInspectSymbolTests.AssertSearchFindsTheOutline(const Source: string): string;
+var
+  UnitPath, Found, Container: string;
+  Outline: TInspectOutlineResult;
+  Res: TInspectSymbolResult;
+  I: Integer;
+begin
+  UnitPath := JoinPath(FProject, 'src/Demo.Shapes.pas');
+  WriteFileTextUtf8(UnitPath, Source);
+
+  Outline := InspectFileOutline(UnitPath, FProject, 'debug', False, True);
+  Result := '';
+  for I := 0 to High(Outline.Symbols) do
+  begin
+    Container := '';
+    if Outline.Symbols[I].ParentIndex >= 0 then
+      Container := Outline.Symbols[Outline.Symbols[I].ParentIndex].Name + '.';
+    Result := Result + Format('%s %s%s %d:%d', [Outline.Symbols[I].Kind, Container,
+      Outline.Symbols[I].Name, Outline.Symbols[I].SelectionLine, Outline.Symbols[I].SelectionColumn]) + LineEnding;
+  end;
+
+  Res := InspectSymbol('Shp', 'Demo.Shapes', 'project', FProject, 'debug', False, False, False, 200);
+  Found := '';
+  for I := 0 to High(Res.Matches) do
+  begin
+    Container := Res.Matches[I].Container;
+    if Container <> '' then
+      Container := Container + '.';
+    Found := Found + Format('%s %s%s %d:%d', [OutlineKind(Res.Matches[I].Kind), Container, Res.Matches[I].Name,
+      Res.Matches[I].Line, Res.Matches[I].Column]) + LineEnding;
+  end;
+  AssertEquals('the symbol search names types and members as the outline does', Result, Found);
+end;
+
 procedure TInspectSymbolTests.TestTypeShapesAsInTheOutline;
 const
   // Every name contains Shp, so one search finds all declarations of the unit
@@ -861,41 +1068,13 @@ const
     'implementation' + LineEnding +
     'end.' + LineEnding;
 var
-  UnitPath, Outlined, Found, Container: string;
-  Outline: TInspectOutlineResult;
-  Res: TInspectSymbolResult;
-  I: Integer;
+  Outlined: string;
 begin
-  UnitPath := JoinPath(FProject, 'src/Demo.Shapes.pas');
-  WriteFileTextUtf8(UnitPath, Shapes);
-
-  Outline := InspectFileOutline(UnitPath, FProject, 'debug', False, True);
-  Outlined := '';
-  for I := 0 to High(Outline.Symbols) do
-  begin
-    Container := '';
-    if Outline.Symbols[I].ParentIndex >= 0 then
-      Container := Outline.Symbols[Outline.Symbols[I].ParentIndex].Name + '.';
-    Outlined := Outlined + Format('%s %s%s %d:%d', [Outline.Symbols[I].Kind, Container,
-      Outline.Symbols[I].Name, Outline.Symbols[I].SelectionLine, Outline.Symbols[I].SelectionColumn]) + LineEnding;
-  end;
+  Outlined := AssertSearchFindsTheOutline(Shapes);
   AssertTrue(Outlined, Pos('record TShpRecordHelper ', Outlined) > 0);
   AssertTrue(Outlined, Pos('method ShpObjCCategory.ShpCategoryProc ', Outlined) > 0);
-
-  Res := InspectSymbol('Shp', 'Demo.Shapes', 'project', FProject, 'debug', False, False, False, 200);
-  Found := '';
-  for I := 0 to High(Res.Matches) do
-  begin
-    Container := Res.Matches[I].Container;
-    if Container <> '' then
-      Container := Container + '.';
-    Found := Found + Format('%s %s%s %d:%d', [OutlineKind(Res.Matches[I].Kind), Container, Res.Matches[I].Name,
-      Res.Matches[I].Line, Res.Matches[I].Column]) + LineEnding;
-  end;
-  AssertEquals('the symbol search names types and members as the outline does', Outlined, Found);
-
-  Res := InspectSymbol('ShpCategoryProc', '', 'project', FProject, 'debug', False, True, False, 25);
-  AssertEquals('a method of a category', 1, Length(Res.Matches));
+  AssertEquals('a method of a category', 1, Length(
+    InspectSymbol('ShpCategoryProc', '', 'project', FProject, 'debug', False, True, False, 25).Matches));
 end;
 
 procedure TInspectSymbolTests.TestTypesWithoutMembersAreNoClasses;
@@ -918,6 +1097,152 @@ begin
   AssertEquals(5, Length(Res.Matches));
   for I := 0 to High(Res.Matches) do
     AssertEquals(Res.Matches[I].Name, 'type', Res.Matches[I].Kind);
+end;
+
+procedure TInspectSymbolTests.TestMembersAsInTheOutline;
+const
+  Members =
+    'unit Demo.Shapes;' + LineEnding +
+    '{$mode objfpc}{$H+}{$modeswitch advancedrecords}' + LineEnding +
+    'interface' + LineEnding +
+    'const' + LineEnding +
+    '  ShpConst = 1;' + LineEnding +
+    '  ShpTypedConst: Integer = 2;' + LineEnding +
+    'resourcestring' + LineEnding +
+    '  ShpText = ''text'';' + LineEnding +
+    'type' + LineEnding +
+    '  TShpBox = class' + LineEnding +
+    '  private' + LineEnding +
+    '    FShpA, FShpB: Integer;' + LineEnding +
+    '    function GetShpItem(Index: Integer): Integer;' + LineEnding +
+    '  public' + LineEnding +
+    '    const ShpInner = 3;' + LineEnding +
+    '    type TShpNested = record ShpDeep: Integer; end;' + LineEnding +
+    '    class var ShpShared: Integer;' + LineEnding +
+    '    constructor CreateShp;' + LineEnding +
+    '    destructor DestroyShp;' + LineEnding +
+    '    class function ShpNew: TShpBox;' + LineEnding +
+    '    property ShpA: Integer read FShpA write FShpA;' + LineEnding +
+    '    property ShpItems[Index: Integer]: Integer read GetShpItem; default;' + LineEnding +
+    '  end;' + LineEnding +
+    '  TShpVariant = record' + LineEnding +
+    '    case ShpTag: Boolean of' + LineEnding +
+    '      True: (ShpInt: Integer);' + LineEnding +
+    '      False: (ShpReal: Double);' + LineEnding +
+    '  end;' + LineEnding +
+    'var' + LineEnding +
+    '  ShpVar, ShpOther: Integer;' + LineEnding +
+    'procedure ShpRun;' + LineEnding +
+    'implementation' + LineEnding +
+    'procedure ShpHidden; begin end;' + LineEnding +
+    'end.' + LineEnding;
+var
+  Outlined, Expected: string;
+begin
+  Outlined := AssertSearchFindsTheOutline(Members);
+  for Expected in ['constant ShpConst ', 'constructor TShpBox.CreateShp ', 'property TShpBox.ShpItems ',
+    'field TShpBox.FShpB ', 'field TShpBox.ShpShared ', 'record TShpBox.TShpNested ', 'field TShpNested.ShpDeep ',
+    'field TShpVariant.ShpReal ', 'variable ShpOther ', 'function ShpRun '] do
+    AssertTrue(Expected + 'in ' + Outlined, Pos(Expected, Outlined) > 0);
+  AssertEquals('the implementation is left out', 0, Pos('ShpHidden', Outlined));
+end;
+
+procedure TInspectSymbolTests.TestForwardDeclarationIsNoMatch;
+var
+  Res: TInspectSymbolResult;
+begin
+  WriteFileTextUtf8(JoinPath(FProject, 'src/Fwd.pas'),
+    'unit Fwd;' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TNode = class;' + LineEnding +
+    '  INode = interface;' + LineEnding +
+    '  TNode = class Next: TNode; end;' + LineEnding +
+    '  INode = interface end;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding);
+  Res := InspectSymbol('TNode', 'Fwd', '', FProject, 'debug', False, True, False, 25);
+  AssertEquals('only the declaration with the members', 1, Length(Res.Matches));
+  AssertEquals(6, Res.Matches[0].Line);
+  Res := InspectSymbol('INode', 'Fwd', '', FProject, 'debug', False, True, False, 25);
+  AssertEquals(1, Length(Res.Matches));
+  AssertEquals(7, Res.Matches[0].Line);
+end;
+
+procedure TInspectSymbolTests.TestSdkPackagesOfTheTargetOnly;
+var
+  Sdk, Name: string;
+begin
+  WriteFakeSdk(FHome, '3.2.2');
+  Sdk := JoinPath(FHome, 'sdk/compilers/fake-sdk');
+  for Name in ['fcl-here', 'fcl-other'] do
+    WriteFileTextUtf8(JoinPath(Sdk, 'source/packages/' + Name + '/src/' + Copy(Name, 5, 9) + '.pp'),
+      'unit ' + Copy(Name, 5, 9) + ';' + LineEnding + 'interface' + LineEnding + 'procedure PkgProc;' + LineEnding +
+      'implementation' + LineEnding + 'procedure PkgProc; begin end;' + LineEnding + 'end.' + LineEnding);
+  AssertEquals('without units of the target every package counts', 2,
+    Length(InspectSymbol('PkgProc', '', 'sdk', FProject, 'debug', False, True, False, 25).Matches));
+
+  EnsureDirExists(JoinPath(Sdk, 'units/' + GetHostPlatform.Triplet + '/fcl-here'));
+  with InspectSymbol('PkgProc', '', 'sdk', FProject, 'debug', False, True, False, 25) do
+  begin
+    AssertEquals('only the packages the target has', 1, Length(Matches));
+    AssertEquals('here', Matches[0].UnitName);
+  end;
+  AssertEquals('a unit named explicitly is found all the same', 1,
+    Length(InspectSymbol('PkgProc', 'other', 'sdk', FProject, 'debug', False, True, False, 25).Matches));
+end;
+
+procedure TInspectSymbolTests.TestSdkIncludeFilesOfTheRtl;
+var
+  Rtl: string;
+  Res: TInspectSymbolResult;
+begin
+  WriteFakeSdk(FHome, '3.2.2');
+  Rtl := JoinPath(FHome, 'sdk/compilers/fake-sdk/source/rtl');
+  WriteFileTextUtf8(JoinPath(Rtl, 'objpas/sysutils/fakeh.inc'), 'function OnlyInObjPas: Integer;' + LineEnding);
+  WriteFileTextUtf8(JoinPath(Rtl, 'inc/fakesysh.inc'), 'function OnlyInInc: Integer;' + LineEnding);
+  WriteFileTextUtf8(JoinPath(Rtl, GetHostPlatform.OsName + '/sysutils.pp'),
+    'unit SysUtils;' + LineEnding + 'interface' + LineEnding + '{$I ../objpas/sysutils/fakeh.inc}' + LineEnding +
+    'implementation' + LineEnding + 'end.' + LineEnding);
+  WriteFileTextUtf8(JoinPath(Rtl, GetHostPlatform.OsName + '/system.pp'),
+    'unit System;' + LineEnding + 'interface' + LineEnding + '{$I ../inc/fakesysh.inc}' + LineEnding +
+    'implementation' + LineEnding + 'end.' + LineEnding);
+
+  Res := InspectSymbol('OnlyInObjPas', '', 'sdk', FProject, 'debug', False, True, False, 25);
+  AssertEquals('declared in an include file of sysutils', 1, Length(Res.Matches));
+  AssertEquals('SysUtils', Res.Matches[0].UnitName);
+  AssertEquals('sdk-rtl', Res.Matches[0].Origin);
+  AssertEquals('fakeh.inc', ExtractFileName(Res.Matches[0].FilePath));
+
+  Res := InspectSymbol('OnlyInInc', '', 'sdk', FProject, 'debug', False, True, False, 25);
+  AssertEquals('declared in rtl/inc', 1, Length(Res.Matches));
+  AssertEquals('System', Res.Matches[0].UnitName);
+  AssertEquals('fakesysh.inc', ExtractFileName(Res.Matches[0].FilePath));
+end;
+
+procedure TInspectSymbolTests.TestQueryErrors;
+
+  function ErrorOf(const Query, UnitFilter: string): string;
+  begin
+    Result := '';
+    try
+      InspectSymbol(Query, UnitFilter, '', FProject, 'debug', False, False, False, 25);
+    except
+      on E: ENikError do
+        Result := E.Message;
+    end;
+  end;
+
+begin
+  AssertEquals('Missing symbol query.', ErrorOf('  ', ''));
+  AssertEquals('Invalid symbol query: `TGadget.`', ErrorOf('TGadget.', ''));
+  AssertEquals('Expected a unit name, not a file path: `src/a.pas` (use `nik inspect outline <file>` for files).',
+    ErrorOf('X', 'src/a.pas'));
+  AssertEquals('Unit not found: `Nope` (checked project/dependency search paths; no matching Free Pascal SDK is ' +
+    'installed).', ErrorOf('X', 'Nope'));
+  WriteFakeSdk(FHome, '3.2.2');
+  AssertEquals('Unit not found: `Nope` (checked project, dependency and SDK unit sources in `' +
+    JoinPath(FHome, NormalizeNativeSeparators('sdk/compilers/fake-sdk')) + '`).', ErrorOf('X', 'Nope'));
 end;
 
 initialization
