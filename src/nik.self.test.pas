@@ -3,7 +3,7 @@ unit nik.self.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.self;
+  SysUtils, fpcunit, testregistry, nik.process.runner, nik.self;
 
 type
   TSelfLifecycleTests = class(TTestCase)
@@ -15,6 +15,10 @@ type
     FTestRegRoot: string;
     {$ENDIF}
     function BuildTestPlatformConfig: TSelfPlatformConfig;
+    { Runs `nik self update` against a release that exists only in memory; every program goes to Runner. }
+    function UpdateWithRunner(Runner: TProcessRunner): TSelfUpdateResult;
+    { The message UpdateWithRunner fails with when the downloaded nik ends like this. }
+    function UpdateErrorAfter(ExitCode: Integer; const StdOut, StdErr: string): string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -29,12 +33,15 @@ type
     procedure TestUninstallPurgePromptAndFlags;
     procedure TestUninstallRunningBinaryPurgesAcrossVolumes;
     procedure TestUpdateCheckOnlyViaFakeHttp;
+    procedure TestUpdateInstallsThroughTheDownloadedNik;
+    procedure TestUpdateReportsTheErrorOfTheDownloadedNik;
+    procedure TestUpdateStopsADownloadedNikThatHangs;
   end;
 
 implementation
 
 uses
-  nik.types, nik.paths, nik.fs, nik.host, nik.platform, nik.http, nik.testkit
+  Zipper, nik.types, nik.paths, nik.fs, nik.sha256, nik.host, nik.platform, nik.http, nik.testkit
   {$IFDEF WINDOWS}
   , Windows
   {$ENDIF};
@@ -505,6 +512,190 @@ begin
     SetHttpClient(nil);
     FakeHttp.Free;
   end;
+end;
+
+type
+  { Answers for the downloaded nik only. The archive tools fail, so nik unpacks the release itself. }
+  TDownloadedNikRunner = class(TFakeProcessRunner)
+  protected
+    function RunNik(const Request: TProcessRequest): TProcessOutput; virtual;
+  public
+    function Run(const Request: TProcessRequest): TProcessOutput; override;
+  end;
+
+  { The downloaded nik does not end within the time the request allows. }
+  THangingNikRunner = class(TDownloadedNikRunner)
+  protected
+    function RunNik(const Request: TProcessRequest): TProcessOutput; override;
+  end;
+
+function TDownloadedNikRunner.Run(const Request: TProcessRequest): TProcessOutput;
+begin
+  if SameText(ExtractFileName(Request.Executable), 'nik' + GetHostPlatform.ExecutableExt) then
+    Exit(RunNik(Request));
+  Result := Default(TProcessOutput);
+  Result.ExitCode := 1;
+end;
+
+function TDownloadedNikRunner.RunNik(const Request: TProcessRequest): TProcessOutput;
+begin
+  Result := inherited Run(Request);
+end;
+
+function THangingNikRunner.RunNik(const Request: TProcessRequest): TProcessOutput;
+begin
+  Result := inherited RunNik(Request);
+  if Request.TimeoutMs <= 0 then
+    raise Exception.Create('the request has no timeout: nik would wait without end');
+  raise ENikError.Create('`nik` did not finish within 5 minutes and was stopped.');
+end;
+
+procedure WriteZipWithFile(const ZipPath, SourceFile, EntryName: string);
+var
+  Zip: TZipper;
+begin
+  Zip := TZipper.Create;
+  try
+    Zip.FileName := ZipPath;
+    Zip.Entries.AddFileEntry(SourceFile, EntryName);
+    Zip.ZipAllFiles;
+  finally
+    Zip.Free;
+  end;
+end;
+
+function TSelfLifecycleTests.UpdateWithRunner(Runner: TProcessRunner): TSelfUpdateResult;
+const
+  BaseUrl = 'https://test.nikrun.invalid/releases';
+  Tag = 'v0.13.0-build.50-channel.stable';
+  IndexJson = '{"schemaVersion": 1, "channels": {"stable": "' + Tag + '"}, "releases": []}';
+var
+  FakeHttp: TFakeHttpClient;
+  Options: TSelfUpdateOptions;
+  Triplet, ExeName, Payload, ZipPath: string;
+begin
+  Triplet := GetHostPlatform.Triplet;
+  ExeName := 'nik' + GetHostPlatform.ExecutableExt;
+  Payload := JoinPath(FRoot, 'payload.bin');
+  ZipPath := JoinPath(FRoot, 'release.zip');
+  WriteFileTextUtf8(Payload, 'not a program');
+  WriteZipWithFile(ZipPath, Payload, ExeName);
+
+  FakeHttp := TFakeHttpClient.Create;
+  SetHttpClient(FakeHttp);
+  SetProcessRunner(Runner);
+  try
+    FakeHttp.AddBody(BaseUrl + '/channels/index.json', IndexJson);
+    FakeHttp.AddBody(BaseUrl + '/' + Tag + '/manifest.json', Format(
+      '{"nikrun-cli": {"downloads": {"%s": {"url": "nik.zip", "size": %d, "sha256": "%s"}}}}',
+      [Triplet, GetFileSizeSafe(ZipPath), Sha256FileHex(ZipPath)]));
+    FakeHttp.AddBody(BaseUrl + '/' + Tag + '/nik.zip', ReadFileTextUtf8(ZipPath));
+
+    Options := DefaultSelfUpdateOptions;
+    Options.BaseUrl := BaseUrl;
+    Options.Channel := 'stable';
+    Options.CurrentVersionTag := 'v0.12.0-build.42-channel.stable';
+    Options.Quiet := True;
+    Result := UpdateSelf(Options);
+  finally
+    SetProcessRunner(nil);
+    SetHttpClient(nil);
+    FakeHttp.Free;
+  end;
+end;
+
+function TSelfLifecycleTests.UpdateErrorAfter(ExitCode: Integer; const StdOut, StdErr: string): string;
+var
+  Runner: TDownloadedNikRunner;
+begin
+  Result := '';
+  Runner := TDownloadedNikRunner.Create;
+  try
+    Runner.QueueOutput(ExitCode, StdOut, StdErr);
+    try
+      UpdateWithRunner(Runner);
+    except
+      on E: ENikError do
+        Result := E.Message;
+    end;
+  finally
+    Runner.Free;
+  end;
+end;
+
+procedure TSelfLifecycleTests.TestUpdateInstallsThroughTheDownloadedNik;
+const
+  CallerPidPrefix = 'NIKRUN_SELF_CALLER_PID=';
+var
+  Runner: TDownloadedNikRunner;
+  Request: TProcessRequest;
+  Updated: TSelfUpdateResult;
+  I, CallerPids: Integer;
+begin
+  Runner := TDownloadedNikRunner.Create;
+  try
+    Runner.QueueOutput(0, '{"success": true, "binaryPath": "/installed/nik", "pathUpdated": true, ' +
+      '"registryUpdated": true, "updatedProfiles": ["/home/dev/.zshrc", "/home/dev/.profile"]}', '');
+    Updated := UpdateWithRunner(Runner);
+
+    AssertTrue(Updated.Updated);
+    AssertEquals('/installed/nik', Updated.BinaryPath);
+    AssertTrue(Updated.PathUpdated);
+    AssertTrue(Updated.RegistryUpdated);
+    AssertEquals('/home/dev/.zshrc|/home/dev/.profile', string.Join('|', Updated.UpdatedProfiles));
+
+    AssertEquals('only the downloaded nik is started', 1, Length(Runner.Requests));
+    Request := Runner.Requests[0];
+    AssertEquals('nik' + GetHostPlatform.ExecutableExt, ExtractFileName(Request.Executable));
+    AssertFalse('not the installed nik', IsPathInside(Request.Executable, FHome));
+    AssertEquals('--no-color|--nikrun-home|' + FHome + '|self|install|--json',
+      string.Join('|', Request.Arguments));
+    AssertTrue('ends after a while', Request.TimeoutMs > 0);
+    AssertFalse('stdout stays valid JSON', Request.MergeStderr);
+
+    // The child must spare the running nik, and see everything else nik sees
+    CallerPids := 0;
+    for I := 0 to High(Request.Environment) do
+      if StartsWithIgnoreCase(Request.Environment[I], CallerPidPrefix) then
+      begin
+        Inc(CallerPids);
+        AssertEquals(CallerPidPrefix + IntToStr(GetProcessID), Request.Environment[I]);
+      end;
+    AssertEquals(1, CallerPids);
+    AssertTrue('the environment of nik is passed on', Length(Request.Environment) > 1);
+  finally
+    Runner.Free;
+  end;
+end;
+
+procedure TSelfLifecycleTests.TestUpdateReportsTheErrorOfTheDownloadedNik;
+begin
+  AssertEquals('disk full', UpdateErrorAfter(1, '{"success": false, "error": "disk full", "exitCode": 1}', ''));
+  AssertEquals('stderr comes first', 'access denied',
+    UpdateErrorAfter(1, '{"success": false, "error": "disk full"}', 'access denied'#10));
+  AssertEquals('plain text', 'something odd', UpdateErrorAfter(1, 'something odd'#10, ''));
+  AssertEquals('Delegated self install exited with code 3.', UpdateErrorAfter(3, '', ''));
+end;
+
+procedure TSelfLifecycleTests.TestUpdateStopsADownloadedNikThatHangs;
+var
+  Runner: THangingNikRunner;
+  Message: string;
+begin
+  Message := '';
+  Runner := THangingNikRunner.Create;
+  try
+    try
+      UpdateWithRunner(Runner);
+    except
+      on E: ENikError do
+        Message := E.Message;
+    end;
+  finally
+    Runner.Free;
+  end;
+  AssertEquals('Installing `v0.13.0-build.50-channel.stable` failed: ' +
+    '`nik` did not finish within 5 minutes and was stopped.', Message);
 end;
 
 initialization

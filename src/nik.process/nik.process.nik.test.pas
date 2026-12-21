@@ -10,12 +10,13 @@ type
   published
     procedure TestIsNikExecutableAndCanRun;
     procedure TestAsyncRunLifecycle;
+    procedure TestSelfInstallRequest;
   end;
 
 implementation
 
 uses
-  nik.fs, nik.paths, nik.process, nik.process.nik, nik.testkit;
+  nik.fs, nik.paths, nik.process, nik.process.runner, nik.process.nik, nik.testkit;
 
 procedure TNikClientTests.TestIsNikExecutableAndCanRun;
 var
@@ -76,6 +77,36 @@ begin
     AssertFalse('stopped after Stop', AsyncRun.DrainAndIsRunning);
   finally
     AsyncRun.Free;
+  end;
+end;
+
+procedure TNikClientTests.TestSelfInstallRequest;
+var
+  Fake: TFakeProcessRunner;
+  Client: TNikClient;
+  Ran: TProcessOutput;
+  Request: TProcessRequest;
+begin
+  Fake := TFakeProcessRunner.Create;
+  Client := TNikClient.Create('/new/nik', Fake);
+  try
+    Fake.QueueOutput(3, 'out', 'err');
+    Ran := Client.SelfInstall('/home/dev/.nikrun');
+    AssertEquals(3, Ran.ExitCode);
+    AssertEquals('out', Ran.StdOut);
+    AssertEquals('err', Ran.StdErr);
+
+    Request := Fake.Requests[0];
+    AssertEquals('/new/nik', Request.Executable);
+    AssertEquals('--no-color|--nikrun-home|/home/dev/.nikrun|self|install|--json',
+      string.Join('|', Request.Arguments));
+    AssertEquals('5 minutes', 5 * 60 * 1000, Request.TimeoutMs);
+    AssertTrue('no console window', Request.HideWindow);
+    AssertEquals('the waiting nik is named', EnvSelfCallerPid + '=' + IntToStr(GetProcessID),
+      Request.Environment[High(Request.Environment)]);
+  finally
+    Client.Free;
+    Fake.Free;
   end;
 end;
 

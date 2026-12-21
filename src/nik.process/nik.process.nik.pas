@@ -1,11 +1,17 @@
 unit nik.process.nik;
 
-{ 1:1 process client for spawning the nik CLI itself (e.g. background SDK index refresh in LSP). }
+{ 1:1 process client for running the nik CLI itself: the background refresh of the SDK index in the language
+  server, and the downloaded nik that installs itself during `nik self update`. }
 
 interface
 
 uses
-  SysUtils, nik.process;
+  SysUtils, nik.process, nik.process.runner;
+
+const
+  { The process `nik self install` leaves running although it uses the binary being replaced: the nik that
+    started it and waits for it. }
+  EnvSelfCallerPid = 'NIKRUN_SELF_CALLER_PID';
 
 type
   { Non-blocking child nik process. }
@@ -24,20 +30,26 @@ type
   end;
 
   { Process client for invoking the nik executable. }
-  TNikClient = class
+  TNikClient = class(TProcessClient)
   private
     FExecutable: string;
   public
-    constructor Create(const Executable: string = '');
+    constructor Create(const Executable: string = ''; CustomRunner: TProcessRunner = nil);
 
     class function IsNikExecutable(const Executable: string): Boolean;
     function CanRun: Boolean;
     function StartSdkListRemote(const NikrunHome: string): TNikAsyncRun;
+    { Runs `self install --json` for NikrunHome to its end; the running nik is named as the caller. Raises
+      ENikError when the program does not start or does not finish in time. }
+    function SelfInstall(const NikrunHome: string): TProcessOutput;
 
     property Executable: string read FExecutable;
   end;
 
 implementation
+
+uses
+  nik.types;
 
 { TNikAsyncRun }
 
@@ -77,9 +89,9 @@ end;
 
 { TNikClient }
 
-constructor TNikClient.Create(const Executable: string);
+constructor TNikClient.Create(const Executable: string; CustomRunner: TProcessRunner);
 begin
-  inherited Create;
+  inherited Create(CustomRunner);
   if Executable <> '' then
     FExecutable := Executable
   else
@@ -119,6 +131,25 @@ begin
     raise;
   end;
   Result := TNikAsyncRun.Create(Proc, NowMs);
+end;
+
+function TNikClient.SelfInstall(const NikrunHome: string): TProcessOutput;
+const
+  // An installation copies one file and edits the user PATH; a virus scanner may hold it up for a while
+  SelfInstallTimeoutMs = 5 * 60 * 1000;
+var
+  Request: TProcessRequest;
+  I: Integer;
+begin
+  Request := NewProcessRequest(FExecutable,
+    ['--no-color', '--nikrun-home', NikrunHome, 'self', 'install', '--json']);
+  Request.HideWindow := True;
+  Request.TimeoutMs := SelfInstallTimeoutMs;
+  for I := 1 to GetEnvironmentVariableCount do
+    if not StartsWithIgnoreCase(GetEnvironmentString(I), EnvSelfCallerPid + '=') then
+      AppendString(Request.Environment, GetEnvironmentString(I));
+  AppendString(Request.Environment, EnvSelfCallerPid + '=' + IntToStr(GetProcessID));
+  Result := Runner.Run(Request);
 end;
 
 end.

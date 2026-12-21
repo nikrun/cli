@@ -19,7 +19,6 @@ const
   SelfProfileMarkerEnd      = '# <<< nikrun <<<';
   SelfWindowsUninstallSubKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Nikrun CLI';
   SelfWindowsEnvironmentSubKey = 'Environment';
-  EnvSelfCallerPid          = 'NIKRUN_SELF_CALLER_PID';
   EnvSelfTestWinRegRoot     = 'NIKRUN_SELF_TEST_WIN_REG_ROOT';
 
 type
@@ -163,7 +162,8 @@ implementation
 uses
   Classes, fpjson, jsonparser,
   nik.paths, nik.fs, nik.host, nik.platform, nik.version, nik.semver,
-  nik.json, nik.http, nik.download, nik.sha256, nik.archive, nik.process, nik.log
+  nik.json, nik.http, nik.download, nik.sha256, nik.archive,
+  nik.process.runner, nik.process.nik, nik.log
   {$IFDEF WINDOWS}
   , Windows
   {$ENDIF}
@@ -1841,102 +1841,72 @@ begin
   EnsureDirExists(Result);
 end;
 
-procedure InvokeDelegatedSelfInstall(const ExtractedExe, NikrunHome: string;
-  var UpdateRes: TSelfUpdateResult);
+{ Why the nik that ended with Ran did not install itself: what it wrote to stderr, else the error of its
+  JSON answer. }
+function DelegatedInstallError(const Ran: TProcessOutput): string;
 var
-  Proc: TProcess;
-  EnvList: TStringArray;
-  OutMem, ErrMem: TMemoryStream;
-  RawOut, RawErr, ErrMsg: string;
-  ExitStatus, I, Count: Integer;
-  ParsedJson, ProfilesData: TJSONData;
-  JsonObj: TJSONObject;
-  ProfilesArr: TJSONArray;
+  Answer: TJSONData;
 begin
-  Proc := TProcess.Create(ExtractedExe, aqStandard);
-  OutMem := TMemoryStream.Create;
-  ErrMem := TMemoryStream.Create;
-  try
-    Proc.AddArgs(['--no-color', '--nikrun-home', NikrunHome, 'self', 'install', '--json']);
-
-    // Pass current PID so the delegated child installer moves this running binary aside instead of terminating us.
-    Count := GetEnvironmentVariableCount;
-    EnvList := nil;
-    for I := 1 to Count do
-    begin
-      if not StartsWithIgnoreCase(GetEnvironmentString(I), EnvSelfCallerPid + '=') then
-        AppendString(EnvList, GetEnvironmentString(I));
-    end;
-    AppendString(EnvList, EnvSelfCallerPid + '=' + IntToStr(GetProcessID));
-    Proc.SetEnvironment(EnvList);
-
-    Proc.IoMode := pimPipesSeparate;
-    Proc.HideWindow := True;
-    Proc.Start;
-    while Proc.Running do
-    begin
-      Proc.DrainOutput(OutMem);
-      Proc.DrainStderr(ErrMem);
-      Proc.WaitForOutputOrExit(50);
-    end;
-    Proc.DrainOutput(OutMem);
-    Proc.DrainStderr(ErrMem);
-    ExitStatus := Proc.WaitExitCode;
-
-    SetString(RawOut, PChar(OutMem.Memory), OutMem.Size);
-    SetString(RawErr, PChar(ErrMem.Memory), ErrMem.Size);
-
-    if ExitStatus <> 0 then
-    begin
-      ErrMsg := Trim(RawErr);
-      if (ErrMsg = '') and (Trim(RawOut) <> '') then
-      begin
-        try
-          ParsedJson := GetJSON(StripUtf8Bom(RawOut));
-          try
-            if ParsedJson is TJSONObject then
-              ErrMsg := JsonGetStr(TJSONObject(ParsedJson), 'error');
-          finally
-            ParsedJson.Free;
-          end;
-        except
-          ErrMsg := Trim(RawOut);
-        end;
-      end;
-      if ErrMsg = '' then
-        ErrMsg := Format('Delegated self install exited with code %d.', [ExitStatus]);
-      raise ENikError.Create(ErrMsg);
-    end;
-
-    if Trim(RawOut) <> '' then
-    begin
-      ParsedJson := nil;
+  Result := Trim(Ran.StdErr);
+  if (Result = '') and (Trim(Ran.StdOut) <> '') then
+  begin
+    try
+      Answer := GetJSON(StripUtf8Bom(Ran.StdOut));
       try
-        ParsedJson := GetJSON(StripUtf8Bom(RawOut));
-        if ParsedJson is TJSONObject then
-        begin
-          JsonObj := TJSONObject(ParsedJson);
-          if JsonGetStr(JsonObj, 'binaryPath') <> '' then
-            UpdateRes.BinaryPath := JsonGetStr(JsonObj, 'binaryPath');
-          UpdateRes.PathUpdated := JsonGetBool(JsonObj, 'pathUpdated', False);
-          UpdateRes.RegistryUpdated := JsonGetBool(JsonObj, 'registryUpdated', False);
-          ProfilesData := JsonObj.Find('updatedProfiles');
-          if ProfilesData is TJSONArray then
-          begin
-            ProfilesArr := TJSONArray(ProfilesData);
-            SetLength(UpdateRes.UpdatedProfiles, ProfilesArr.Count);
-            for I := 0 to ProfilesArr.Count - 1 do
-              UpdateRes.UpdatedProfiles[I] := ProfilesArr.Items[I].AsString;
-          end;
-        end;
+        if Answer is TJSONObject then
+          Result := JsonGetStr(TJSONObject(Answer), 'error');
       finally
-        ParsedJson.Free;
+        Answer.Free;
       end;
+    except
+      Result := Trim(Ran.StdOut);
+    end;
+  end;
+  if Result = '' then
+    Result := Format('Delegated self install exited with code %d.', [Ran.ExitCode]);
+end;
+
+{ Lets the downloaded nik ExtractedExe install itself into the home directory of UpdateRes. }
+procedure InvokeDelegatedSelfInstall(const ExtractedExe: string; var UpdateRes: TSelfUpdateResult);
+var
+  Client: TNikClient;
+  Ran: TProcessOutput;
+  Answer, Profiles: TJSONData;
+  AnswerObj: TJSONObject;
+  I: Integer;
+begin
+  Client := TNikClient.Create(ExtractedExe);
+  try
+    try
+      Ran := Client.SelfInstall(UpdateRes.NikrunHome);
+    except
+      on E: ENikError do
+        raise ENikError.CreateFmt('Installing `%s` failed: %s', [UpdateRes.TargetVersion, E.Message]);
     end;
   finally
-    ErrMem.Free;
-    OutMem.Free;
-    Proc.Free;
+    Client.Free;
+  end;
+
+  if Ran.ExitCode <> 0 then
+    raise ENikError.Create(DelegatedInstallError(Ran));
+  if Trim(Ran.StdOut) = '' then
+    Exit;
+
+  Answer := GetJSON(StripUtf8Bom(Ran.StdOut));
+  try
+    if not (Answer is TJSONObject) then
+      Exit;
+    AnswerObj := TJSONObject(Answer);
+    if JsonGetStr(AnswerObj, 'binaryPath') <> '' then
+      UpdateRes.BinaryPath := JsonGetStr(AnswerObj, 'binaryPath');
+    UpdateRes.PathUpdated := JsonGetBool(AnswerObj, 'pathUpdated', False);
+    UpdateRes.RegistryUpdated := JsonGetBool(AnswerObj, 'registryUpdated', False);
+    Profiles := AnswerObj.Find('updatedProfiles');
+    if Profiles is TJSONArray then
+      for I := 0 to Profiles.Count - 1 do
+        AppendString(UpdateRes.UpdatedProfiles, Profiles.Items[I].AsString);
+  finally
+    Answer.Free;
   end;
 end;
 
@@ -2026,7 +1996,7 @@ begin
         [ReleaseTag, ExeName]);
 
     EnsureBinariesExecutable(ExtractFileDir(ExtractedExe));
-    InvokeDelegatedSelfInstall(ExtractedExe, Result.NikrunHome, Result);
+    InvokeDelegatedSelfInstall(ExtractedExe, Result);
     Result.Updated := True;
   finally
     DeleteDirectoryRecursive(StageDir);

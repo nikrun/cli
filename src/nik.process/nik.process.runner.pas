@@ -28,6 +28,8 @@ type
     ArgQuoting: TArgQuoting;
     { True merges stderr into stdout (pimPipesMerged); False keeps separate pipes (pimPipesSeparate). }
     MergeStderr: Boolean;
+    { True keeps a console window from appearing when nik has none itself (Windows). }
+    HideWindow: Boolean;
     { Optional callback invoked periodically while the process runs. }
     OnPoll: TProcessPollEvent;
     { Optional streaming callback invoked with each stdout (or merged) chunk while running. }
@@ -233,6 +235,7 @@ begin
       Proc.IoMode := pimPipesMerged
     else
       Proc.IoMode := pimPipesSeparate;
+    Proc.HideWindow := Request.HideWindow;
     Proc.Start;
 
     JustRead := False;
