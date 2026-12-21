@@ -22,6 +22,8 @@ type
     procedure TestReloadKeepsOneSetOfCompilerTemplates;
     procedure TestReloadWithoutSdkDropsOldCompilerTemplates;
     procedure TestLongDocumentUrisStayApart;
+    procedure TestOpenAndDiskFileAreIndexedAlike;
+    procedure TestAnIncludeFileInvalidatesTheInterfaces;
     procedure TestAPropertyWithoutTypeIsIndexed;
     procedure TestObjCCategoryIsAClassWithMembers;
     procedure TestSilencesCodeToolsConsoleVerbosity;
@@ -298,6 +300,89 @@ begin
     AssertNotNull('the category is a type with members', Iface.FindType('textras'));
     AssertEquals('of kind class', Ord(piskClass), Ord(Iface.FindType('textras').Kind));
     AssertTrue('its method', Iface.FindType('textras').FindMember('extra', Member));
+  finally
+    Index.Free;
+  end;
+end;
+
+procedure TLspIndexTests.TestOpenAndDiskFileAreIndexedAlike;
+const
+  Shapes =
+    'unit Shapes;' + LineEnding +
+    'interface' + LineEnding +
+    'uses SysUtils;' + LineEnding +
+    'type TShape = Integer;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding;
+var
+  Index: TNikSymbolIndex;
+  Path, ClientUri: string;
+
+  procedure AssertIndexed(const Way: string; Indexed: TPasIndexedFile; const Uri: string);
+  begin
+    AssertNotNull(Way, Indexed);
+    AssertEquals(Way + ': uri', Uri, Indexed.Uri);
+    AssertEquals(Way + ': key', DocumentUriKey(Uri), Indexed.NormalizedKey);
+    AssertEquals(Way + ': path', ExpandFileName(Path), Indexed.FilePath);
+    AssertEquals(Way + ': module', 'Shapes', Indexed.ModuleName);
+    AssertEquals(Way + ': module in lower case', 'shapes', Indexed.ModuleNameLower);
+    AssertEquals(Way + ': uses', 1, Length(Indexed.UsedUnits));
+    AssertEquals(Way + ': symbols', 'TShape ', SymbolNames(Indexed));
+    AssertSame(Way + ': found by its uri', Indexed, Index.FindFileByUri(Uri));
+    AssertSame(Way + ': found by its name', Indexed, Index.FindFileByModuleName('shapes'));
+  end;
+
+begin
+  Path := JoinPath(JoinPath(FProj, 'src'), 'shapes.pas');
+  WriteFileTextUtf8(Path, Shapes);
+  Index := TNikSymbolIndex.Create;
+  try
+    AssertIndexed('from disk', Index.RefreshDiskFile(Path), FilePathToUri(Path));
+    // The editor may write the URI in another form, which stays
+    ClientUri := StringReplace(FilePathToUri(Path), 'shapes', '%73hapes', []);
+    AssertIndexed('open', Index.SyncOpenDocument(ClientUri, Path, Shapes), ClientUri);
+    AssertIndexed('open without uri', Index.SyncOpenDocument('', Path, Shapes), FilePathToUri(Path));
+    AssertNull('no file', Index.RefreshDiskFile(Path + '.missing'));
+  finally
+    Index.Free;
+  end;
+end;
+
+procedure TLspIndexTests.TestAnIncludeFileInvalidatesTheInterfaces;
+var
+  Index: TNikSymbolIndex;
+  Src, IncPath, UnitPath: string;
+  Sym: TPasInterfaceSymbol;
+
+  function InterfaceHas(const NameLower: string): Boolean;
+  begin
+    Result := Index.ResolveInterfaceUnit(UnitPath, 'consts').FindTopSymbol(NameLower, Sym);
+  end;
+
+  procedure WriteInclude(const Text: string);
+  begin
+    WriteFileTextUtf8(IncPath, Text);
+  end;
+
+begin
+  Src := JoinPath(FProj, 'src');
+  IncPath := JoinPath(Src, 'shared.inc');
+  UnitPath := JoinPath(Src, 'consts.pas');
+  WriteInclude('const First = 1;');
+  WriteFileTextUtf8(UnitPath, 'unit consts;' + LineEnding + 'interface' + LineEnding + '{$I shared.inc}' + LineEnding +
+    'implementation' + LineEnding + 'end.' + LineEnding);
+  Index := TNikSymbolIndex.Create;
+  try
+    Index.RefreshDiskFile(UnitPath);
+    AssertTrue('the constant of the include file', InterfaceHas('first'));
+    WriteInclude('const Second = 22;');
+    Index.SyncOpenDocument(FilePathToUri(IncPath), IncPath, 'const Second = 22;');
+    AssertTrue('the include file changed by the editor', InterfaceHas('second'));
+    AssertFalse('no longer its old text', InterfaceHas('first'));
+    WriteInclude('const Third = 333;');
+    Index.RefreshDiskFile(IncPath);
+    AssertTrue('the include file changed on disk', InterfaceHas('third'));
+    AssertFalse('no longer the text of the editor', InterfaceHas('second'));
   finally
     Index.Free;
   end;

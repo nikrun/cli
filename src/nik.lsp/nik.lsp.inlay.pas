@@ -339,157 +339,6 @@ end;
 
 { Literal & Expression Classification Helpers }
 
-function TryParsePascalInt64(const Raw: string; out Value: Int64): Boolean;
-var
-  S, Digits: string;
-  Neg, IsUnsigned: Boolean;
-  I: Integer;
-  UVal, Base: QWord;
-  D: Integer;
-begin
-  Value := 0;
-  S := Trim(Raw);
-  if S = '' then
-    Exit(False);
-
-  Neg := False;
-  if S[1] = '+' then
-    Delete(S, 1, 1)
-  else if S[1] = '-' then
-  begin
-    Neg := True;
-    Delete(S, 1, 1);
-  end;
-  S := Trim(S);
-  if S = '' then
-    Exit(False);
-
-  if S[1] = '$' then
-  begin
-    Base := 16;
-    Digits := Copy(S, 2, MaxInt);
-    IsUnsigned := True;
-  end
-  else if S[1] = '%' then
-  begin
-    Base := 2;
-    Digits := Copy(S, 2, MaxInt);
-    IsUnsigned := True;
-  end
-  else if S[1] = '&' then
-  begin
-    Base := 8;
-    Digits := Copy(S, 2, MaxInt);
-    IsUnsigned := True;
-  end
-  else
-  begin
-    Base := 10;
-    Digits := S;
-    IsUnsigned := False;
-  end;
-
-  if Digits = '' then
-    Exit(False);
-
-  UVal := 0;
-  for I := 1 to Length(Digits) do
-  begin
-    if Digits[I] = '_' then
-      Continue;
-    case Digits[I] of
-      '0'..'9': D := Ord(Digits[I]) - Ord('0');
-      'a'..'f': D := Ord(Digits[I]) - Ord('a') + 10;
-      'A'..'F': D := Ord(Digits[I]) - Ord('A') + 10;
-    else
-      Exit(False);
-    end;
-    if QWord(D) >= Base then
-      Exit(False);
-    if UVal > (High(QWord) - QWord(D)) div Base then
-      Exit(False);
-    UVal := UVal * Base + QWord(D);
-  end;
-
-  if Neg then
-  begin
-    if UVal > QWord(High(Int64)) + 1 then
-      Exit(False);
-    if UVal = QWord(High(Int64)) + 1 then
-      Value := Low(Int64)
-    else
-      Value := -Int64(UVal);
-    Exit(True);
-  end;
-
-  if (not IsUnsigned) and (UVal > QWord(High(Int64))) then
-    Exit(False);
-  if IsUnsigned and (UVal > QWord(High(Int64))) then
-    Exit(False);
-  Value := Int64(UVal);
-  Result := True;
-end;
-
-function TryParsePascalUnsignedInt(const Raw: string; out Value: QWord): Boolean;
-var
-  S, Digits: string;
-  I, D: Integer;
-  Base: QWord;
-begin
-  Value := 0;
-  S := Trim(Raw);
-  if (S = '') or (S[1] = '-') then
-    Exit(False);
-  if S[1] = '+' then
-    Delete(S, 1, 1);
-  S := Trim(S);
-  if S = '' then
-    Exit(False);
-
-  if S[1] = '$' then
-  begin
-    Base := 16;
-    Digits := Copy(S, 2, MaxInt);
-  end
-  else if S[1] = '%' then
-  begin
-    Base := 2;
-    Digits := Copy(S, 2, MaxInt);
-  end
-  else if S[1] = '&' then
-  begin
-    Base := 8;
-    Digits := Copy(S, 2, MaxInt);
-  end
-  else
-  begin
-    Base := 10;
-    Digits := S;
-  end;
-
-  if Digits = '' then
-    Exit(False);
-
-  for I := 1 to Length(Digits) do
-  begin
-    if Digits[I] = '_' then
-      Continue;
-    case Digits[I] of
-      '0'..'9': D := Ord(Digits[I]) - Ord('0');
-      'a'..'f': D := Ord(Digits[I]) - Ord('a') + 10;
-      'A'..'F': D := Ord(Digits[I]) - Ord('A') + 10;
-    else
-      Exit(False);
-    end;
-    if QWord(D) >= Base then
-      Exit(False);
-    if Value > (High(QWord) - QWord(D)) div Base then
-      Exit(False);
-    Value := Value * Base + QWord(D);
-  end;
-  Result := True;
-end;
-
 function IsPascalFloatLiteral(const Raw: string): Boolean;
 var
   S: string;
@@ -1286,6 +1135,8 @@ type
       that starts at StartByte: when the block spans at least BlockEndingMinLines lines, its end lies in the
       range and nothing follows on that line. }
     procedure AddBlockEndHint(StartByte, EndByte: Integer; const Title: string);
+    { What follows ByteAfterTokenInDoc on its line Line0, without the blanks before it. }
+    function TextBehind(Line0, ByteAfterTokenInDoc: Integer): string;
     function LineHasTrailingCommentAfter(Line0, ByteAfterTokenInDoc: Integer): Boolean;
     function LineHasTrailingContentAfter(Line0, ByteAfterTokenInDoc: Integer): Boolean;
     procedure CollectEndIfHints;
@@ -1382,55 +1233,38 @@ begin
   AddHint(Hint);
 end;
 
-function TInlayHintBuilder.LineHasTrailingCommentAfter(Line0, ByteAfterTokenInDoc: Integer): Boolean;
+function TInlayHintBuilder.TextBehind(Line0, ByteAfterTokenInDoc: Integer): string;
 var
   LineText: string;
   LinePos: TLspPosition;
-  RelCol, P, Len: Integer;
+  P: Integer;
 begin
-  Result := False;
+  Result := '';
   if (Line0 < 0) or (Line0 >= Document.LineCount) then
     Exit;
   LineText := Document.GetLineText(Line0);
-  Len := Length(LineText);
   LinePos := Document.ByteIndexToPosition(ByteAfterTokenInDoc);
   if LinePos.Line <> Line0 then
     Exit;
-  RelCol := Utf16ColToByteIndex(LineText, LinePos.Character);
-  if RelCol < 1 then
-    RelCol := 1;
-  P := RelCol;
-  while (P <= Len) and IsSpaceOrTab(LineText[P]) do
+  P := Utf16ColToByteIndex(LineText, LinePos.Character);
+  if P < 1 then
+    P := 1;
+  while (P <= Length(LineText)) and IsSpaceOrTab(LineText[P]) do
     Inc(P);
-  if P > Len then
-    Exit(False);
-  if (P + 1 <= Len) and ((LineText[P] = '/') and (LineText[P + 1] = '/')) then
-    Exit(True);
-  if (LineText[P] = '{') or ((P + 1 <= Len) and (LineText[P] = '(') and (LineText[P + 1] = '*')) then
-    Exit(True);
+  Result := Copy(LineText, P, MaxInt);
+end;
+
+function TInlayHintBuilder.LineHasTrailingCommentAfter(Line0, ByteAfterTokenInDoc: Integer): Boolean;
+var
+  Behind: string;
+begin
+  Behind := TextBehind(Line0, ByteAfterTokenInDoc);
+  Result := (Behind <> '') and IsCommentStart(Behind, 1, Length(Behind));
 end;
 
 function TInlayHintBuilder.LineHasTrailingContentAfter(Line0, ByteAfterTokenInDoc: Integer): Boolean;
-var
-  LineText: string;
-  LinePos: TLspPosition;
-  RelCol, P, Len: Integer;
 begin
-  Result := False;
-  if (Line0 < 0) or (Line0 >= Document.LineCount) then
-    Exit;
-  LineText := Document.GetLineText(Line0);
-  Len := Length(LineText);
-  LinePos := Document.ByteIndexToPosition(ByteAfterTokenInDoc);
-  if LinePos.Line <> Line0 then
-    Exit;
-  RelCol := Utf16ColToByteIndex(LineText, LinePos.Character);
-  if RelCol < 1 then
-    RelCol := 1;
-  P := RelCol;
-  while (P <= Len) and IsSpaceOrTab(LineText[P]) do
-    Inc(P);
-  Result := P <= Len;
+  Result := TextBehind(Line0, ByteAfterTokenInDoc) <> '';
 end;
 
 { Producer 1a: $ENDIF / $IFEND condition hints }

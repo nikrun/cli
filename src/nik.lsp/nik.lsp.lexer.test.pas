@@ -13,6 +13,8 @@ type
     procedure TestCommentStarts;
     procedure TestStringLiteralEnds;
     procedure TestCommentEndsAsTheCompilerEndsThem;
+    procedure TestSignedIntegerLiterals;
+    procedure TestUnsignedIntegerLiterals;
   end;
 
 implementation
@@ -58,6 +60,84 @@ begin
   AssertEquals('stars without nesting', 13, CommentOrStringEnd(Stars, 1, Length(Stars), False));
   AssertEquals('line comment ends at the line break', 5, CommentOrStringEnd(Line, 1, Length(Line), False));
   AssertEquals('unterminated comment', Length(Open) + 1, CommentOrStringEnd(Open, 1, Length(Open), True));
+end;
+
+procedure TLspLexerTests.TestSignedIntegerLiterals;
+
+  procedure AssertValue(const Literal: string; Expected: Int64);
+  var
+    Value: Int64;
+  begin
+    AssertTrue(Literal, TryParsePascalInt64(Literal, Value));
+    AssertEquals(Literal, Expected, Value);
+  end;
+
+  procedure AssertNone(const Text: string);
+  var
+    Value: Int64;
+  begin
+    AssertFalse('"' + Text + '"', TryParsePascalInt64(Text, Value));
+  end;
+
+begin
+  AssertValue('42', 42);
+  AssertValue(' 1_000 ', 1000);
+  AssertValue('+7', 7);
+  AssertValue('- 7', -7);
+  AssertValue('$fF', 255);
+  AssertValue('-$10', -16);
+  AssertValue('%101', 5);
+  AssertValue('&17', 15);
+  AssertValue('9223372036854775807', High(Int64));
+  AssertValue('-9223372036854775808', Low(Int64));
+  AssertValue('$7FFFFFFFFFFFFFFF', High(Int64));
+  AssertNone('');
+  AssertNone('-');
+  AssertNone('$');
+  AssertNone('--1');
+  AssertNone('1a');
+  AssertNone('1.5');
+  AssertNone('%2');
+  AssertNone('&8');
+  AssertNone('$G');
+  AssertNone('9223372036854775808');
+  AssertNone('$8000000000000000');
+  AssertNone('-9223372036854775809');
+  AssertNone('99999999999999999999');
+end;
+
+procedure TLspLexerTests.TestUnsignedIntegerLiterals;
+
+  procedure AssertValue(const Literal: string; Expected: QWord);
+  var
+    Value: QWord;
+  begin
+    AssertTrue(Literal, TryParsePascalUnsignedInt(Literal, Value));
+    AssertTrue(Literal, Value = Expected);
+  end;
+
+  procedure AssertNone(const Text: string);
+  var
+    Value: QWord;
+  begin
+    AssertFalse('"' + Text + '"', TryParsePascalUnsignedInt(Text, Value));
+  end;
+
+begin
+  AssertValue('0', 0);
+  AssertValue('+ 5', 5);
+  AssertValue('$FF_FF', 65535);
+  AssertValue('%11', 3);
+  AssertValue('&10', 8);
+  AssertValue('18446744073709551615', High(QWord));
+  AssertValue('$FFFFFFFFFFFFFFFF', High(QWord));
+  AssertNone('');
+  AssertNone('+');
+  AssertNone('%');
+  AssertNone('-1');
+  AssertNone('x');
+  AssertNone('18446744073709551616');
+  AssertNone('$1FFFFFFFFFFFFFFFF');
 end;
 
 initialization

@@ -982,12 +982,34 @@ begin
   end;
 end;
 
+type
+  TJsonObjectList = array of TJSONObject;
+
+{ The objects of Items (nil: none) in their order; other values are left out. }
+function ObjectsOf(Items: TJSONArray): TJsonObjectList;
+var
+  I, Count: Integer;
+begin
+  Result := nil;
+  if Items = nil then
+    Exit;
+  SetLength(Result, Items.Count);
+  Count := 0;
+  for I := 0 to Items.Count - 1 do
+    if Items[I].JSONType = jtObject then
+    begin
+      Result[Count] := TJSONObject(Items[I]);
+      Inc(Count);
+    end;
+  SetLength(Result, Count);
+end;
+
 function JsonToInitializeParams(AObj: TJSONObject): TLspInitializeParams;
 var
   PidData, InitOptData: TJSONData;
-  ClientObj, FolderObj, CapsObj, WorkspaceObj, SemTokObj: TJSONObject;
-  FoldersArr: TJSONArray;
-  I, OutIdx: Integer;
+  ClientObj, CapsObj, WorkspaceObj, SemTokObj: TJSONObject;
+  Folders: TJsonObjectList;
+  I: Integer;
 begin
   Result := Default(TLspInitializeParams);
   if AObj = nil then
@@ -1008,22 +1030,12 @@ begin
   Result.RootPath := JsonGetStr(AObj, 'rootPath');
   Result.Trace := JsonGetStr(AObj, 'trace', 'off');
 
-  FoldersArr := JsonGetArr(AObj, 'workspaceFolders');
-  if FoldersArr <> nil then
+  Folders := ObjectsOf(JsonGetArr(AObj, 'workspaceFolders'));
+  SetLength(Result.WorkspaceFolders, Length(Folders));
+  for I := 0 to High(Folders) do
   begin
-    SetLength(Result.WorkspaceFolders, FoldersArr.Count);
-    OutIdx := 0;
-    for I := 0 to FoldersArr.Count - 1 do
-    begin
-      if FoldersArr.Items[I].JSONType = jtObject then
-      begin
-        FolderObj := TJSONObject(FoldersArr.Items[I]);
-        Result.WorkspaceFolders[OutIdx].Uri := JsonGetStr(FolderObj, 'uri');
-        Result.WorkspaceFolders[OutIdx].Name := JsonGetStr(FolderObj, 'name');
-        Inc(OutIdx);
-      end;
-    end;
-    SetLength(Result.WorkspaceFolders, OutIdx);
+    Result.WorkspaceFolders[I].Uri := JsonGetStr(Folders[I], 'uri');
+    Result.WorkspaceFolders[I].Name := JsonGetStr(Folders[I], 'name');
   end;
 
   InitOptData := AObj.Find('initializationOptions');
@@ -1042,64 +1054,48 @@ end;
 
 function JsonToContentChanges(AArr: TJSONArray): TLspContentChangeArray;
 var
-  I, OutIdx: Integer;
-  ItemObj, RangeObj: TJSONObject;
+  Items: TJsonObjectList;
+  RangeObj: TJSONObject;
+  I: Integer;
 begin
   Result := nil;
-  if AArr = nil then
-    Exit;
-
-  SetLength(Result, AArr.Count);
-  OutIdx := 0;
-  for I := 0 to AArr.Count - 1 do
+  Items := ObjectsOf(AArr);
+  SetLength(Result, Length(Items));
+  for I := 0 to High(Items) do
   begin
-    if AArr.Items[I].JSONType = jtObject then
-    begin
-      ItemObj := TJSONObject(AArr.Items[I]);
-      RangeObj := JsonGetObj(ItemObj, 'range');
-      Result[OutIdx].HasRange := RangeObj <> nil;
-      if RangeObj <> nil then
-        Result[OutIdx].Range := JsonToRange(RangeObj)
-      else
-        Result[OutIdx].Range := TLspRange.SingleLine(0, 0, 0);
-      Result[OutIdx].Text := JsonGetStr(ItemObj, 'text');
-      Inc(OutIdx);
-    end;
+    RangeObj := JsonGetObj(Items[I], 'range');
+    Result[I].HasRange := RangeObj <> nil;
+    if RangeObj <> nil then
+      Result[I].Range := JsonToRange(RangeObj)
+    else
+      Result[I].Range := TLspRange.SingleLine(0, 0, 0);
+    Result[I].Text := JsonGetStr(Items[I], 'text');
   end;
-  SetLength(Result, OutIdx);
 end;
 
 function JsonToFileEvents(AArr: TJSONArray): TLspFileEventArray;
 var
-  I, OutIdx, RawType: Integer;
-  ItemObj: TJSONObject;
+  Items: TJsonObjectList;
+  I, Count: Integer;
 begin
   Result := nil;
-  if AArr = nil then
-    Exit;
-
-  SetLength(Result, AArr.Count);
-  OutIdx := 0;
-  for I := 0 to AArr.Count - 1 do
+  Items := ObjectsOf(AArr);
+  SetLength(Result, Length(Items));
+  Count := 0;
+  for I := 0 to High(Items) do
   begin
-    if AArr.Items[I].JSONType = jtObject then
-    begin
-      ItemObj := TJSONObject(AArr.Items[I]);
-      Result[OutIdx].Uri := JsonGetStr(ItemObj, 'uri');
-      if Result[OutIdx].Uri = '' then
-        Continue;
-      RawType := JsonGetInt(ItemObj, 'type', 2);
-      case RawType of
-        1: Result[OutIdx].ChangeType := lfctCreated;
-        2: Result[OutIdx].ChangeType := lfctChanged;
-        3: Result[OutIdx].ChangeType := lfctDeleted;
-      else
-        Result[OutIdx].ChangeType := lfctChanged;
-      end;
-      Inc(OutIdx);
+    Result[Count].Uri := JsonGetStr(Items[I], 'uri');
+    if Result[Count].Uri = '' then
+      Continue;
+    case JsonGetInt(Items[I], 'type', 2) of
+      1: Result[Count].ChangeType := lfctCreated;
+      3: Result[Count].ChangeType := lfctDeleted;
+    else
+      Result[Count].ChangeType := lfctChanged;
     end;
+    Inc(Count);
   end;
-  SetLength(Result, OutIdx);
+  SetLength(Result, Count);
 end;
 
 end.

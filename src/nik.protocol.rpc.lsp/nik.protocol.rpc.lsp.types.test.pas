@@ -279,11 +279,11 @@ var
   Arr: TJSONArray;
   Events: TLspFileEventArray;
 begin
-  Arr := ParseArray('[{"uri":"file:///a","type":1},{"uri":"","type":3},{"uri":"file:///b","type":3},' +
+  Arr := ParseArray('[{"uri":"file:///a","type":1},{"uri":"","type":3},7,{"uri":"file:///b","type":3},' +
     '{"uri":"file:///c","type":9},{"uri":"file:///d"}]');
   try
     Events := JsonToFileEvents(Arr);
-    AssertEquals('an event without uri is dropped', 4, Length(Events));
+    AssertEquals('an event without uri and what is no object are dropped', 4, Length(Events));
     AssertTrue(Events[0].ChangeType = lfctCreated);
     AssertEquals('file:///b', Events[1].Uri);
     AssertTrue(Events[1].ChangeType = lfctDeleted);

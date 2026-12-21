@@ -4,7 +4,8 @@ interface
 
 uses
   SysUtils, Classes, Contnrs,
-  nik.lsp.check, nik.lsp.outline, nik.docs.store,
+  CodeCache,
+  nik.lsp.check, nik.lsp.nametable, nik.lsp.outline, nik.docs.store,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
   nik.protocol.rpc.lsp.documents;
 
@@ -44,15 +45,11 @@ type
     IsDeprecated: Boolean;
   end;
 
-  { O(1) lowercased symbol table backed by TFPHashList (using PtrUInt 1-based indices). }
-  TPasInterfaceSymbolTable = class
+  { Symbols by their lowercased name; the first one of a name stays. }
+  TPasInterfaceSymbolTable = class(TNameTable)
   private
-    FHash: TFPHashList;
     FItems: array of TPasInterfaceSymbol;
-    FCount: Integer;
   public
-    constructor Create;
-    destructor Destroy; override;
     procedure AddOrKeep(const Sym: TPasInterfaceSymbol);
     function Find(const NameLower: string; out Sym: TPasInterfaceSymbol): Boolean;
   end;
@@ -111,6 +108,8 @@ type
     procedure InvalidateInterfaceUnit(const ModuleNameLower: string);
     procedure InvalidateAllInterfaceUnits;
     procedure StoreIndexedFile(AParsed: TPasIndexedFile);
+    { Indexes the source in Buf as the file Path of the URI Uri, in place of what was indexed for it. }
+    function StoreFromBuffer(Buf: TCodeBuffer; const Uri, Path: string): TPasIndexedFile;
     procedure RemoveIndexedByKey(const ANormalizedKey: string);
     procedure IndexProjectDirectories(const AProjectUnitDirs: array of string);
   public
@@ -181,7 +180,7 @@ implementation
 
 uses
   LazLoggerBase, FileProcs,
-  CodeToolManager, CodeToolsConfig, CodeCache, CodeTree, CustomCodeTool,
+  CodeToolManager, CodeToolsConfig, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, FindDeclarationTool, IdentCompletionTool,
   DefineTemplates, BasicCodeTools, LinkScanner, SourceChanger, ExprEval, SourceLog,
   CTUnitGraph, KeywordFuncLists,
@@ -687,67 +686,28 @@ end;
 
 { TPasInterfaceSymbolTable }
 
-constructor TPasInterfaceSymbolTable.Create;
-begin
-  inherited Create;
-  FHash := TFPHashList.Create;
-  FCount := 0;
-end;
-
-destructor TPasInterfaceSymbolTable.Destroy;
-begin
-  FreeAndNil(FHash);
-  FItems := nil;
-  inherited Destroy;
-end;
-
 procedure TPasInterfaceSymbolTable.AddOrKeep(const Sym: TPasInterfaceSymbol);
 var
-  RawPtr: Pointer;
-  Idx, Cap: Integer;
+  Idx: Integer;
 begin
-  if Sym.NameLower = '' then
+  Idx := AddName(Sym.NameLower);
+  if Idx < 0 then
     Exit;
-  RawPtr := FHash.Find(Sym.NameLower);
-  if RawPtr <> nil then
-  begin
-    Idx := Integer(PtrUInt(RawPtr) - 1);
-    if Idx >= 0 then
-      Exit;
-  end;
-
-  Cap := Length(FItems);
-  if FCount >= Cap then
-  begin
-    if Cap = 0 then
-      Cap := 16
-    else
-      Cap := Cap * 2;
-    SetLength(FItems, Cap);
-  end;
-  FItems[FCount] := Sym;
-  FHash.Add(Sym.NameLower, Pointer(PtrUInt(FCount + 1)));
-  Inc(FCount);
+  if Idx > High(FItems) then
+    SetLength(FItems, GrownLength(Idx));
+  FItems[Idx] := Sym;
 end;
 
 function TPasInterfaceSymbolTable.Find(const NameLower: string; out Sym: TPasInterfaceSymbol): Boolean;
 var
-  RawPtr: Pointer;
   Idx: Integer;
 begin
-  Sym := Default(TPasInterfaceSymbol);
-  if NameLower = '' then
-    Exit(False);
-  RawPtr := FHash.Find(NameLower);
-  if RawPtr = nil then
-    Exit(False);
-  Idx := Integer(PtrUInt(RawPtr) - 1);
-  if (Idx >= 0) and (Idx < FCount) then
-  begin
-    Sym := FItems[Idx];
-    Exit(True);
-  end;
-  Result := False;
+  Idx := IndexOfName(NameLower);
+  Result := Idx >= 0;
+  if Result then
+    Sym := FItems[Idx]
+  else
+    Sym := Default(TPasInterfaceSymbol);
 end;
 
 { TPasInterfaceType }
@@ -1506,13 +1466,27 @@ begin
   end;
 end;
 
+function TNikSymbolIndex.StoreFromBuffer(Buf: TCodeBuffer; const Uri, Path: string): TPasIndexedFile;
+var
+  DocSymbols: TLspDocumentSymbolArray;
+begin
+  Result := TPasIndexedFile.Create;
+  ExtractDocumentSymbolsFromBuffer(Buf, DocSymbols, Result.Symbols, Result.ModuleName, Result.UsedUnits);
+  Result.Uri             := Uri;
+  Result.NormalizedKey   := DocumentUriKey(Uri);
+  Result.FilePath        := Path;
+  Result.ModuleNameLower := LowerCase(Result.ModuleName);
+  StoreIndexedFile(Result);
+  FMissingInterfaceUnits.Clear;
+  // An include file may be part of the interface of any unit
+  if SameText(ExtractFileExt(Path), '.inc') then
+    InvalidateAllInterfaceUnits;
+end;
+
 function TNikSymbolIndex.SyncOpenDocument(const AUri, AFilePath, ASourceText: string): TPasIndexedFile;
 var
-  ExpPath, EffUri, ModName: string;
+  ExpPath, EffUri: string;
   Buf: TCodeBuffer;
-  DummyDocSyms: TLspDocumentSymbolArray;
-  WsSyms: TPasWorkspaceSymbolArray;
-  UsedArr: TRpcStringArray;
 begin
   EnsureCodeToolsBaseInitialized;
   if Trim(AFilePath) <> '' then
@@ -1547,20 +1521,7 @@ begin
     end;
   end;
 
-  ExtractDocumentSymbolsFromBuffer(Buf, DummyDocSyms, WsSyms, ModName, UsedArr);
-
-  Result := TPasIndexedFile.Create;
-  Result.Uri             := EffUri;
-  Result.NormalizedKey   := DocumentUriKey(EffUri);
-  Result.FilePath        := ExpPath;
-  Result.ModuleName      := ModName;
-  Result.ModuleNameLower := LowerCase(ModName);
-  Result.UsedUnits       := UsedArr;
-  Result.Symbols         := WsSyms;
-  StoreIndexedFile(Result);
-  FMissingInterfaceUnits.Clear;
-  if SameText(ExtractFileExt(ExpPath), '.inc') then
-    InvalidateAllInterfaceUnits;
+  Result := StoreFromBuffer(Buf, EffUri, ExpPath);
 end;
 
 procedure TNikSymbolIndex.CloseOpenDocument(const AUri, AFilePath: string);
@@ -1601,11 +1562,8 @@ end;
 
 function TNikSymbolIndex.RefreshDiskFile(const AFilePath: string): TPasIndexedFile;
 var
-  ExpPath, EffUri, ModName: string;
+  ExpPath: string;
   Buf: TCodeBuffer;
-  DummyDocSyms: TLspDocumentSymbolArray;
-  WsSyms: TPasWorkspaceSymbolArray;
-  UsedArr: TRpcStringArray;
 begin
   Result := nil;
   if (Trim(AFilePath) = '') or (not FileExists(AFilePath)) then
@@ -1613,7 +1571,6 @@ begin
 
   EnsureCodeToolsBaseInitialized;
   ExpPath := ExpandFileName(NormalizeNativeSeparators(AFilePath));
-  EffUri  := FilePathToUri(ExpPath);
 
   Buf := CodeToolBoss.FindFile(ExpPath);
   if Buf <> nil then
@@ -1627,20 +1584,7 @@ begin
   if Buf = nil then
     Exit;
 
-  ExtractDocumentSymbolsFromBuffer(Buf, DummyDocSyms, WsSyms, ModName, UsedArr);
-
-  Result := TPasIndexedFile.Create;
-  Result.Uri             := EffUri;
-  Result.NormalizedKey   := DocumentUriKey(EffUri);
-  Result.FilePath        := ExpPath;
-  Result.ModuleName      := ModName;
-  Result.ModuleNameLower := LowerCase(ModName);
-  Result.UsedUnits       := UsedArr;
-  Result.Symbols         := WsSyms;
-  StoreIndexedFile(Result);
-  FMissingInterfaceUnits.Clear;
-  if SameText(ExtractFileExt(ExpPath), '.inc') then
-    InvalidateAllInterfaceUnits;
+  Result := StoreFromBuffer(Buf, FilePathToUri(ExpPath), ExpPath);
 end;
 
 function TNikSymbolIndex.FindFileByUri(const AUri: string): TPasIndexedFile;
@@ -1973,12 +1917,34 @@ begin
   end;
 end;
 
+{ The declaration of the identifier at X, Y of Buf; False when the code tools find none. }
+function FindDeclarationAt(Buf: TCodeBuffer; X, Y: Integer; out DeclBuf: TCodeBuffer;
+  out DeclX, DeclY: Integer): Boolean;
+var
+  DeclTop: Integer;
+begin
+  CodeToolBoss.ClearError;
+  DeclBuf := nil;
+  Result := CodeToolBoss.FindMainDeclaration(Buf, X, Y, DeclBuf, DeclX, DeclY, DeclTop) and (DeclBuf <> nil);
+end;
+
+{ From the header of a method at X, Y of Buf to its other one, declaration or body; False when there is none. }
+function FindOtherMethodHeader(Buf: TCodeBuffer; X, Y: Integer; out OtherBuf: TCodeBuffer;
+  out OtherX, OtherY: Integer): Boolean;
+var
+  OtherTop, BlockTop, BlockBottom: Integer;
+  Revertable: Boolean;
+begin
+  OtherBuf := nil;
+  Result := CodeToolBoss.JumpToMethod(Buf, X, Y, OtherBuf, OtherX, OtherY, OtherTop, BlockTop, BlockBottom,
+    Revertable) and (OtherBuf <> nil);
+end;
+
 function TNikSymbolIndex.ResolveDefinitions(const AUri, AFilePath: string;
   ADoc: TLspDocument; const APos: TLspPosition): TLspLocationLinkArray;
 var
   Buf, DeclBuf, BodyBuf: TCodeBuffer;
-  X, Y, DeclX, DeclY, DeclTop, BodyX, BodyY, BodyTop, BlockTop, BlockBot: Integer;
-  Revertable: Boolean;
+  X, Y, DeclX, DeclY, BodyX, BodyY: Integer;
 begin
   Result := nil;
   if not CodeXYOfPosition(Self, AUri, AFilePath, ADoc, APos, Buf, X, Y) then
@@ -1987,43 +1953,28 @@ begin
   if UsesClauseLinks(Self, Buf, X, Y, Result) then
     Exit;
 
-  CodeToolBoss.ClearError;
-  DeclBuf := nil;
-  if CodeToolBoss.FindMainDeclaration(Buf, X, Y, DeclBuf, DeclX, DeclY, DeclTop) and
-     (DeclBuf <> nil) then
+  if FindDeclarationAt(Buf, X, Y, DeclBuf, DeclX, DeclY) then
   begin
     // If cursor was already standing on the interface/class declaration itself, toggle to implementation body
-    if (DeclBuf = Buf) and (DeclY = Y) then
-    begin
-      BodyBuf := nil;
-      if CodeToolBoss.JumpToMethod(DeclBuf, DeclX, DeclY, BodyBuf, BodyX, BodyY, BodyTop,
-           BlockTop, BlockBot, Revertable) and (BodyBuf <> nil) then
-      begin
-        Result := IdentifierLink(BodyBuf, BodyX, BodyY);
-        Exit;
-      end;
-    end;
-
-    Result := IdentifierLink(DeclBuf, DeclX, DeclY);
+    if (DeclBuf = Buf) and (DeclY = Y) and
+       FindOtherMethodHeader(DeclBuf, DeclX, DeclY, BodyBuf, BodyX, BodyY) then
+      Result := IdentifierLink(BodyBuf, BodyX, BodyY)
+    else
+      Result := IdentifierLink(DeclBuf, DeclX, DeclY);
     Exit;
   end;
 
   // Fallback when cursor is directly on an interface/class method header (where FindMainDeclaration returns False)
   CodeToolBoss.ClearError;
-  BodyBuf := nil;
-  if CodeToolBoss.JumpToMethod(Buf, X, Y, BodyBuf, BodyX, BodyY, BodyTop,
-       BlockTop, BlockBot, Revertable) and (BodyBuf <> nil) then
-  begin
+  if FindOtherMethodHeader(Buf, X, Y, BodyBuf, BodyX, BodyY) then
     Result := IdentifierLink(BodyBuf, BodyX, BodyY);
-  end;
 end;
 
 function TNikSymbolIndex.ResolveDeclarations(const AUri, AFilePath: string;
   ADoc: TLspDocument; const APos: TLspPosition): TLspLocationLinkArray;
 var
   Buf, DeclBuf, JumpBuf: TCodeBuffer;
-  X, Y, DeclX, DeclY, DeclTop, JumpX, JumpY, JumpTop, BlockTop, BlockBot: Integer;
-  Revertable: Boolean;
+  X, Y, DeclX, DeclY, JumpX, JumpY: Integer;
 begin
   Result := nil;
   if not CodeXYOfPosition(Self, AUri, AFilePath, ADoc, APos, Buf, X, Y) then
@@ -2032,10 +1983,7 @@ begin
   if UsesClauseLinks(Self, Buf, X, Y, Result) then
     Exit;
 
-  CodeToolBoss.ClearError;
-  DeclBuf := nil;
-  if CodeToolBoss.FindMainDeclaration(Buf, X, Y, DeclBuf, DeclX, DeclY, DeclTop) and
-     (DeclBuf <> nil) then
+  if FindDeclarationAt(Buf, X, Y, DeclBuf, DeclX, DeclY) then
   begin
     Result := IdentifierLink(DeclBuf, DeclX, DeclY);
     Exit;
@@ -2043,13 +1991,8 @@ begin
 
   // Fallback for method implementation headers jumping back up to class/interface declaration
   CodeToolBoss.ClearError;
-  JumpBuf := nil;
-  if CodeToolBoss.JumpToMethod(Buf, X, Y, JumpBuf, JumpX, JumpY, JumpTop,
-       BlockTop, BlockBot, Revertable) and (JumpBuf <> nil) and
-     ((JumpBuf <> Buf) or (JumpY < Y)) then
-  begin
+  if FindOtherMethodHeader(Buf, X, Y, JumpBuf, JumpX, JumpY) and ((JumpBuf <> Buf) or (JumpY < Y)) then
     Result := IdentifierLink(JumpBuf, JumpX, JumpY);
-  end;
 end;
 
 function TNikSymbolIndex.ResolveHover(const AUri, AFilePath: string;

@@ -84,6 +84,9 @@ type
     procedure ClearReports;
     function FindReportIndex(const AOwnerKey: string): Integer;
     function ShownDiagnosticsForKey(const ATargetKey: string; out AOutUri: string): TLspDiagnosticArray;
+    { Publishes what is shown now for each file a check reported before or reports now, once per file. The URI
+      of an entry counts for a file no check reaches any more. }
+    procedure PublishAffected(const Before, Now: TNikFileDiagnosticsArray);
     procedure ApplyCompletedCheckReport(const AOwnerKey, AOwnerUri: string;
       const ABatches: TNikFileDiagnosticsArray);
 
@@ -586,112 +589,98 @@ begin
   AOutUri := ResolvePreferredClientUri(ATargetKey, FallbackUri);
 end;
 
-procedure TNikPascalLspServer.ApplyCompletedCheckReport(const AOwnerKey, AOwnerUri: string;
-  const ABatches: TNikFileDiagnosticsArray);
+procedure TNikPascalLspServer.PublishAffected(const Before, Now: TNikFileDiagnosticsArray);
 var
-  Affected: TStringList;
-  UriByKey: TStringList;
-  RepIdx, I, OutCount, DummyIdx: Integer;
-  Rep: TNikDocDiagReport;
-  Targets: TNikFileDiagnosticsArray;
-  OwnerPresent: Boolean;
-  Key, TargetUri: string;
+  // Keys, compared byte by byte: on a case-sensitive file system Unit1.pas and unit1.pas are two files
+  Keys: TStringList;
+  Uris: TStringArray;
+  I: Integer;
+  TargetUri: string;
   Diags: TLspDiagnosticArray;
 
-  procedure AddAffected(const AKey, AUri: string);
+  procedure AddFiles(const Files: TNikFileDiagnosticsArray);
+  var
+    K, Known, UriIdx: Integer;
   begin
-    if AKey = '' then
-      Exit;
-    if not Affected.Find(AKey, DummyIdx) then
+    for K := 0 to High(Files) do
     begin
-      Affected.Add(AKey);
-      if AUri <> '' then
-        UriByKey.Values[AKey] := AUri;
-    end
-    else if (AUri <> '') and (UriByKey.Values[AKey] = '') then
-      UriByKey.Values[AKey] := AUri;
+      if Files[K].NormalizedKey = '' then
+        Continue;
+      if Keys.Find(Files[K].NormalizedKey, Known) then
+        UriIdx := PtrInt(Keys.Objects[Known])
+      else
+      begin
+        UriIdx := Length(Uris);
+        SetLength(Uris, UriIdx + 1);
+        Keys.AddObject(Files[K].NormalizedKey, TObject(PtrInt(UriIdx)));
+      end;
+      if Uris[UriIdx] = '' then
+        Uris[UriIdx] := Files[K].Uri;
+    end;
   end;
 
 begin
-  if AOwnerKey = '' then
-    Exit;
-
-  Affected := TStringList.Create;
-  UriByKey := TStringList.Create;
+  Uris := nil;
+  Keys := TStringList.Create;
   try
-    Affected.Sorted := True;
-    Affected.Duplicates := dupIgnore;
-
-    AddAffected(AOwnerKey, ResolvePreferredClientUri(AOwnerKey, AOwnerUri));
-
-    RepIdx := FindReportIndex(AOwnerKey);
-    if RepIdx >= 0 then
+    Keys.CaseSensitive := True;
+    Keys.UseLocale := False;
+    Keys.Sorted := True;
+    AddFiles(Before);
+    AddFiles(Now);
+    for I := 0 to Keys.Count - 1 do
     begin
-      Rep := TNikDocDiagReport(FReports[RepIdx]);
-      for I := 0 to High(Rep.Targets) do
-        AddAffected(Rep.Targets[I].NormalizedKey, Rep.Targets[I].Uri);
-    end
-    else
-    begin
-      Rep := TNikDocDiagReport.Create;
-      Rep.OwnerKey := AOwnerKey;
-      FReports.Add(Rep);
-    end;
-
-    for I := 0 to High(ABatches) do
-      AddAffected(ABatches[I].NormalizedKey, ABatches[I].Uri);
-
-    Inc(FLastReportSeq);
-    Rep.Seq := FLastReportSeq;
-    Rep.OwnerUri := ResolvePreferredClientUri(AOwnerKey, AOwnerUri);
-
-    // Build Rep.Targets ensuring OwnerKey is ALWAYS present (with empty diagnostics when clean)
-    OwnerPresent := False;
-    for I := 0 to High(ABatches) do
-      if ABatches[I].NormalizedKey = AOwnerKey then
-      begin
-        OwnerPresent := True;
-        Break;
-      end;
-
-    // ResolvePreferredClientUri reads the reports: the new targets are complete before they replace the old ones
-    Targets := nil;
-    if OwnerPresent then
-      SetLength(Targets, Length(ABatches))
-    else
-      SetLength(Targets, Length(ABatches) + 1);
-
-    OutCount := 0;
-    if not OwnerPresent then
-    begin
-      Targets[0].NormalizedKey := AOwnerKey;
-      Targets[0].Uri := Rep.OwnerUri;
-      Targets[0].Diagnostics := nil;
-      OutCount := 1;
-    end;
-
-    for I := 0 to High(ABatches) do
-    begin
-      Targets[OutCount].NormalizedKey := ABatches[I].NormalizedKey;
-      Targets[OutCount].Uri := ResolvePreferredClientUri(ABatches[I].NormalizedKey, ABatches[I].Uri);
-      Targets[OutCount].Diagnostics := ABatches[I].Diagnostics;
-      Inc(OutCount);
-    end;
-    Rep.Targets := Targets;
-
-    for I := 0 to Affected.Count - 1 do
-    begin
-      Key := Affected[I];
-      Diags := ShownDiagnosticsForKey(Key, TargetUri);
+      Diags := ShownDiagnosticsForKey(Keys[I], TargetUri);
       if TargetUri = '' then
-        TargetUri := UriByKey.Values[Key];
+        TargetUri := Uris[PtrInt(Keys.Objects[I])];
       if TargetUri <> '' then
         PublishDiagnostics(TargetUri, Diags);
     end;
   finally
-    UriByKey.Free;
-    Affected.Free;
+    Keys.Free;
   end;
+end;
+
+procedure TNikPascalLspServer.ApplyCompletedCheckReport(const AOwnerKey, AOwnerUri: string;
+  const ABatches: TNikFileDiagnosticsArray);
+var
+  RepIdx, I: Integer;
+  Rep: TNikDocDiagReport;
+  Before, Targets: TNikFileDiagnosticsArray;
+begin
+  if AOwnerKey = '' then
+    Exit;
+
+  RepIdx := FindReportIndex(AOwnerKey);
+  if RepIdx >= 0 then
+    Rep := TNikDocDiagReport(FReports[RepIdx])
+  else
+  begin
+    Rep := TNikDocDiagReport.Create;
+    Rep.OwnerKey := AOwnerKey;
+    FReports.Add(Rep);
+  end;
+
+  Inc(FLastReportSeq);
+  Rep.Seq := FLastReportSeq;
+  Rep.OwnerUri := ResolvePreferredClientUri(AOwnerKey, AOwnerUri);
+
+  // ResolvePreferredClientUri reads the reports: the targets are complete before they replace the old ones
+  Targets := Copy(ABatches);
+  for I := 0 to High(Targets) do
+    Targets[I].Uri := ResolvePreferredClientUri(Targets[I].NormalizedKey, Targets[I].Uri);
+  Before := Rep.Targets;
+  Rep.Targets := Targets;
+  // A clean document is a target as well, with no diagnostics
+  if Rep.FindTargetIndex(AOwnerKey) < 0 then
+  begin
+    SetLength(Rep.Targets, Length(Rep.Targets) + 1);
+    Rep.Targets[High(Rep.Targets)].NormalizedKey := AOwnerKey;
+    Rep.Targets[High(Rep.Targets)].Uri := Rep.OwnerUri;
+  end;
+
+  // The files of the last check of the document (cleared when it no longer reports them) and those of this one
+  PublishAffected(Before, Rep.Targets);
 end;
 
 procedure TNikPascalLspServer.EnqueueValidation(const AUri, AFilePath: string; AFront: Boolean);
@@ -909,49 +898,15 @@ end;
 
 procedure TNikPascalLspServer.ApplyProjectCheckReport(const Batches: TNikFileDiagnosticsArray);
 var
-  Affected, UriByKey: TStringList;
-  I, DummyIdx: Integer;
-  Key, TargetUri: string;
-  Diags: TLspDiagnosticArray;
-
-  procedure AddAffected(const AKey, AUri: string);
-  begin
-    if not Affected.Find(AKey, DummyIdx) then
-      Affected.Add(AKey);
-    if (AUri <> '') and (UriByKey.Values[AKey] = '') then
-      UriByKey.Values[AKey] := AUri;
-  end;
-
+  I: Integer;
+  Before: TNikFileDiagnosticsArray;
 begin
-  Affected := TStringList.Create;
-  UriByKey := TStringList.Create;
-  try
-    Affected.Sorted := True;
-    Affected.Duplicates := dupIgnore;
-
-    // The files of the last project check (cleared when it no longer reports them) and those of this one
-    for I := 0 to High(FProjectTargets) do
-      AddAffected(FProjectTargets[I].NormalizedKey, FProjectTargets[I].Uri);
-    FProjectTargets := Copy(Batches);
-    for I := 0 to High(FProjectTargets) do
-    begin
-      FProjectTargets[I].Uri := ResolvePreferredClientUri(FProjectTargets[I].NormalizedKey, FProjectTargets[I].Uri);
-      AddAffected(FProjectTargets[I].NormalizedKey, FProjectTargets[I].Uri);
-    end;
-
-    for I := 0 to Affected.Count - 1 do
-    begin
-      Key := Affected[I];
-      Diags := ShownDiagnosticsForKey(Key, TargetUri);
-      if TargetUri = '' then
-        TargetUri := UriByKey.Values[Key];
-      if TargetUri <> '' then
-        PublishDiagnostics(TargetUri, Diags);
-    end;
-  finally
-    UriByKey.Free;
-    Affected.Free;
-  end;
+  // The files of the last project check (cleared when it no longer reports them) and those of this one
+  Before := FProjectTargets;
+  FProjectTargets := Copy(Batches);
+  for I := 0 to High(FProjectTargets) do
+    FProjectTargets[I].Uri := ResolvePreferredClientUri(FProjectTargets[I].NormalizedKey, FProjectTargets[I].Uri);
+  PublishAffected(Before, FProjectTargets);
 end;
 
 procedure TNikPascalLspServer.CompleteActiveCheck;

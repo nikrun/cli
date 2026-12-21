@@ -45,7 +45,7 @@ function BuildPascalSemanticTokens(SymbolIndex: TNikSymbolIndex; const Uri, File
 implementation
 
 uses
-  nik.lsp.intervals, nik.fpc.catalog, nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
+  nik.lsp.intervals, nik.lsp.nametable, nik.fpc.catalog, nik.types, CodeToolManager, CodeCache, CodeTree, CustomCodeTool,
   PascalParserTool, PascalReaderTool, BasicCodeTools, LinkScanner,
   nik.paths, nik.lsp.analysis, nik.lsp.codetools, nik.lsp.lexer, nik.protocol.rpc.uri,
   nik.protocol.rpc.utf16;
@@ -58,15 +58,11 @@ type
     TypeNameLower: string;
   end;
 
-  { O(1) case-insensitive (pre-lowercased) symbol table backed by TFPHashList. }
-  TSemSymbolMap = class
+  { Symbols by their lowercased name; the first one of a name stays. }
+  TSemSymbolMap = class(TNameTable)
   private
-    FHash: TFPHashList;
     FItems: array of TSemSymbol;
-    FCount: Integer;
   public
-    constructor Create;
-    destructor Destroy; override;
     procedure AddOrKeep(const NameLower: string; TokenType: Integer;
       Modifiers: Cardinal; const TypeNameLower: string);
     function Find(const NameLower: string; out Sym: TSemSymbol): Boolean;
@@ -138,71 +134,32 @@ end;
 
 { TSemSymbolMap }
 
-constructor TSemSymbolMap.Create;
-begin
-  inherited Create;
-  FHash := TFPHashList.Create;
-  FCount := 0;
-end;
-
-destructor TSemSymbolMap.Destroy;
-begin
-  FreeAndNil(FHash);
-  FItems := nil;
-  inherited Destroy;
-end;
-
 procedure TSemSymbolMap.AddOrKeep(const NameLower: string; TokenType: Integer;
   Modifiers: Cardinal; const TypeNameLower: string);
 var
-  RawPtr: Pointer;
-  Idx, Cap: Integer;
+  Idx: Integer;
 begin
-  if NameLower = '' then
+  Idx := AddName(NameLower);
+  if Idx < 0 then
     Exit;
-  RawPtr := FHash.Find(NameLower);
-  if RawPtr <> nil then
-  begin
-    Idx := Integer(PtrUInt(RawPtr) - 1);
-    if Idx >= 0 then
-      Exit;
-  end;
-
-  Cap := Length(FItems);
-  if FCount >= Cap then
-  begin
-    if Cap = 0 then
-      Cap := 16
-    else
-      Cap := Cap * 2;
-    SetLength(FItems, Cap);
-  end;
-  FItems[FCount].NameLower := NameLower;
-  FItems[FCount].TokenType := TokenType;
-  FItems[FCount].Modifiers := Modifiers;
-  FItems[FCount].TypeNameLower := TypeNameLower;
-  FHash.Add(NameLower, Pointer(PtrUInt(FCount + 1)));
-  Inc(FCount);
+  if Idx > High(FItems) then
+    SetLength(FItems, GrownLength(Idx));
+  FItems[Idx].NameLower := NameLower;
+  FItems[Idx].TokenType := TokenType;
+  FItems[Idx].Modifiers := Modifiers;
+  FItems[Idx].TypeNameLower := TypeNameLower;
 end;
 
 function TSemSymbolMap.Find(const NameLower: string; out Sym: TSemSymbol): Boolean;
 var
-  RawPtr: Pointer;
   Idx: Integer;
 begin
-  Sym := Default(TSemSymbol);
-  if NameLower = '' then
-    Exit(False);
-  RawPtr := FHash.Find(NameLower);
-  if RawPtr = nil then
-    Exit(False);
-  Idx := Integer(PtrUInt(RawPtr) - 1);
-  if (Idx >= 0) and (Idx < FCount) then
-  begin
-    Sym := FItems[Idx];
-    Exit(True);
-  end;
-  Result := False;
+  Idx := IndexOfName(NameLower);
+  Result := Idx >= 0;
+  if Result then
+    Sym := FItems[Idx]
+  else
+    Sym := Default(TSemSymbol);
 end;
 
 { TSemTypeInfo }
@@ -220,8 +177,6 @@ begin
   FreeAndNil(Members);
   inherited Destroy;
 end;
-
-{ TSemRoutineScope }
 
 { TSemScope }
 

@@ -30,6 +30,7 @@ type
     procedure TestOverloadResolutionForVariablesAndClasses;
     procedure TestNestedCallsAndInactiveRegionsSkipped;
     procedure TestEndIfAndProcedureEndBlockHints;
+    procedure TestTextBehindAnEndHidesItsHint;
     procedure TestControlFlowBlockEndings;
     procedure TestControlFlowHeadersWithBracketsElseIfAndAsm;
     procedure TestNestedCommentsHideCode;
@@ -579,6 +580,69 @@ begin
   finally
     Doc.Free;
   end;
+end;
+
+procedure TPascalInlayHintsTests.TestTextBehindAnEndHidesItsHint;
+var
+  FilePath, Uri: string;
+  Settings: TNikInlayHintSettings;
+
+  { The hints of a unit in which Behind follows an $ENDIF and the end of the routine DoWork. }
+  function HintsWith(const Behind: string): TLspInlayHintArray;
+  var
+    Src: string;
+    Doc: TLspDocument;
+  begin
+    Src :=
+      'unit behind;' + LineEnding +
+      '{$mode objfpc}{$H+}' + LineEnding +
+      'interface' + LineEnding +
+      '{$IFDEF SOME_FLAG}' + LineEnding +
+      'const A = 1;' + LineEnding +
+      'const B = 2;' + LineEnding +
+      'const C = 3;' + LineEnding +
+      'const D = 4;' + LineEnding +
+      '{$ENDIF}' + Behind + LineEnding +
+      'procedure DoWork;' + LineEnding +
+      'implementation' + LineEnding +
+      'procedure DoWork;' + LineEnding +
+      'begin' + LineEnding +
+      '  WriteLn(1);' + LineEnding +
+      '  WriteLn(2);' + LineEnding +
+      'end;' + Behind + LineEnding +
+      'end.' + LineEnding;
+    FIndex.SyncOpenDocument(Uri, FilePath, Src);
+    Doc := TLspDocument.Create(Uri, 'objectpascal', 1, Src);
+    try
+      Result := BuildPascalInlayHints(FIndex, Uri, FilePath, Doc, FullDocRange(Src), Settings, [], []);
+    finally
+      Doc.Free;
+    end;
+  end;
+
+  procedure AssertHints(const Behind: string; EndIfHint, EndHint: Boolean);
+  var
+    Hints: TLspInlayHintArray;
+  begin
+    Hints := HintsWith(Behind);
+    AssertEquals('$ENDIF followed by "' + Behind + '": ' + JoinedHints(Hints), EndIfHint,
+      HasHintLabel(Hints, '// SOME_FLAG'));
+    AssertEquals('end; followed by "' + Behind + '": ' + JoinedHints(Hints), EndHint,
+      HasHintLabel(Hints, '// DoWork'));
+  end;
+
+begin
+  FilePath := JoinPath(JoinPath(FProj, 'src'), 'behind.pas');
+  Uri := FilePathToUri(FilePath);
+  Settings := TNikInlayHintSettings.DefaultSettings;
+  Settings.BlockEndingMinLines := 3;
+  AssertHints('', True, True);
+  AssertHints('  '#9, True, True);
+  AssertHints(' // note', False, False);
+  AssertHints(' { note }', False, False);
+  AssertHints(' (* note *)', False, False);
+  // Only a comment names the condition already, but no hint fits between two pieces of code
+  AssertHints(' const E = 5;', True, False);
 end;
 
 procedure TPascalInlayHintsTests.TestEnumOrdinalValuesAndConstLiteralTypes;
