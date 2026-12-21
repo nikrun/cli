@@ -338,6 +338,69 @@ begin
   end;
 end;
 
+function SingleEntry(const Entry: string): TStringArray;
+begin
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := Entry;
+end;
+
+{ The directories of Matched that are not in Kept: what excludePaths leaves out of a pattern's result. }
+function LeftOutFolders(const Matched, Kept: TStringArray): TStringArray;
+var
+  I, K, N: Integer;
+  Found: Boolean;
+begin
+  Result := nil;
+  for I := 0 to High(Matched) do
+  begin
+    Found := False;
+    for K := 0 to High(Kept) do
+      if Kept[K] = Matched[I] then
+      begin
+        Found := True;
+        Break;
+      end;
+    if not Found then
+    begin
+      N := Length(Result);
+      SetLength(Result, N + 1);
+      Result[N] := Matched[I];
+    end;
+  end;
+end;
+
+{ The hint of a pattern entry: the folders it adds to the search path after excludePaths ('→ 19 folders
+  (1 excluded)'), 'no match' when it matches none. }
+function PatternHintLabel(const Matched, Kept: TStringArray): string;
+var
+  LeftOut: Integer;
+begin
+  if Length(Matched) = 0 then
+    Exit('no match');
+  Result := '→ ' + FolderCountText(Length(Kept));
+  LeftOut := Length(Matched) - Length(Kept);
+  if LeftOut > 0 then
+    Result := Result + ' (' + IntToStr(LeftOut) + ' excluded)';
+end;
+
+{ The folders Entry adds to the search path and, below them, those excludePaths leaves out. Title gets the
+  entry as written ('`src/**`' or '**`src/**`**'). }
+function PatternFoldersMarkdown(const Title: string; const Matched, Kept: TStringArray): string;
+var
+  LeftOut: TStringArray;
+begin
+  if Length(Matched) = 0 then
+    Exit(Title + ' matches no directory.');
+  Result := FormatFolderList(Title + ' adds ' + FolderCountText(Length(Kept)) + ':', Kept);
+  LeftOut := LeftOutFolders(Matched, Kept);
+  if Length(LeftOut) > 0 then
+    Result := Result + #10#10 + FormatFolderList('Left out by `excludePaths`:', LeftOut);
+end;
+
+{ The excludePaths entries next to the search-path list that holds the item on line ItemLine. }
+function SiblingExcludeEntries(Doc: TLspDocument; ItemLine: Integer): TStringArray; forward;
+
 function IsMappingOnlyScopeAndKey(const ACanonicalParent, AKey: string): Boolean;
 begin
   if (ACanonicalParent = 'root') and
@@ -1575,11 +1638,17 @@ begin
         if IsDirectoryListField(Ctx.CanonicalField) and IsSearchPathPattern(Ctx.TokenText) then
         begin
           PatternDirs := MatchSearchPathPattern(ProjDir, Ctx.TokenText);
-          if Length(PatternDirs) = 0 then
-            Result.Markdown := '**`' + Ctx.TokenText + '`**' + #10#10 + 'Matches no directory.'
+          if Ctx.CanonicalField = 'build.excludePaths' then
+          begin
+            if Length(PatternDirs) = 0 then
+              Result.Markdown := '**`' + Ctx.TokenText + '`** matches no directory.'
+            else
+              Result.Markdown := FormatFolderList('**`' + Ctx.TokenText + '`** leaves out ' +
+                FolderCountText(Length(PatternDirs)) + ', with everything below them:', PatternDirs);
+          end
           else
-            Result.Markdown := FormatFolderList('**`' + Ctx.TokenText + '`** matches ' +
-              FolderCountText(Length(PatternDirs)) + ':' + #10, PatternDirs);
+            Result.Markdown := PatternFoldersMarkdown('**`' + Ctx.TokenText + '`**', PatternDirs,
+              ExpandSearchPaths(ProjDir, SingleEntry(Ctx.TokenText), SiblingExcludeEntries(ADoc, APos.Line)).Paths);
         end
         else if IsDirectoryListField(Ctx.CanonicalField) then
         begin
@@ -3082,6 +3151,28 @@ begin
     Result[I] := Items[I].Text;
 end;
 
+function SiblingExcludeEntries(Doc: TLspDocument; ItemLine: Integer): TStringArray;
+var
+  KeyLine, L: Integer;
+  Item, Key: TYamlLogicalLine;
+begin
+  // A flow list sits on its key line; a block item belongs to the nearest key above at its indent or less
+  KeyLine := ItemLine;
+  Item := ParseYamlLogicalLine(Doc.GetLineText(ItemLine));
+  if Item.IsSeqItem then
+    for L := ItemLine - 1 downto 0 do
+    begin
+      Key := ParseYamlLogicalLine(Doc.GetLineText(L));
+      if (not Key.IsBlank) and (not Key.IsSeqItem) and (Key.Indent <= Item.Indent) then
+      begin
+        KeyLine := L;
+        Break;
+      end;
+    end;
+  Key := ParseYamlLogicalLine(Doc.GetLineText(KeyLine));
+  Result := ItemTexts(CollectSiblingListItems(Doc, KeyLine, Key.Indent, 'excludePaths'));
+end;
+
 function BuildManifestPatternHints(const ManifestPath: string; Doc: TLspDocument;
   const Range: TLspRange): TLspInlayHintArray;
 const
@@ -3093,6 +3184,7 @@ var
   Parsed: TYamlLogicalLine;
   IsOverlay, AnyPattern: Boolean;
   Items, Excludes: TListItemArray;
+  ExcludeEntries: TStringArray;
   Exp: TSearchPathExpansion;
   Removed: array of Integer;
   L, K, J: Integer;
@@ -3120,19 +3212,18 @@ var
     Result := (Trim(Entry) <> '') and (not SameText(Trim(Entry), '$reset'));
   end;
 
-  { '→ 3 folders' after a pattern of a search-path list; a literal search path gets none. }
-  procedure EmitPatternHint(const Item: TListItem);
+  { '→ 19 folders (1 excluded)' after a pattern of a search-path list: what reaches the compiler after
+    excludePaths. A literal search path gets none. }
+  procedure EmitPatternHint(const Item: TListItem; const ExcludeEntries: TStringArray);
   var
-    Dirs: TStringArray;
+    Matched, Kept: TStringArray;
   begin
     if (not IsEntry(Item.Text)) or (not IsSearchPathPattern(Item.Text)) then
       Exit;
-    Dirs := MatchSearchPathPattern(ProjDir, Item.Text);
-    if Length(Dirs) = 0 then
-      EmitHint(Item.Line, Item.EndByte, 'no match', '`' + Item.Text + '` matches no directory.')
-    else
-      EmitHint(Item.Line, Item.EndByte, '→ ' + FolderCountText(Length(Dirs)),
-        FormatFolderList('`' + Item.Text + '` matches:', Dirs));
+    Matched := MatchSearchPathPattern(ProjDir, Item.Text);
+    Kept := ExpandSearchPaths(ProjDir, SingleEntry(Item.Text), ExcludeEntries).Paths;
+    EmitHint(Item.Line, Item.EndByte, PatternHintLabel(Matched, Kept),
+      PatternFoldersMarkdown('`' + Item.Text + '`', Matched, Kept));
   end;
 
 begin
@@ -3173,13 +3264,14 @@ begin
         for K := 0 to High(Excludes) do
           Inc(Removed[K], Exp.Excluded[K]);
       end;
+      // A literal entry obviously leaves out its folder: only a pattern gets a count, every entry the warning
       for K := 0 to High(Excludes) do
         if IsEntry(Excludes[K].Text) then
         begin
           if Removed[K] = 0 then
             EmitHint(Excludes[K].Line, Excludes[K].EndByte, 'leaves out nothing',
               '`' + Excludes[K].Text + '` leaves out no directory found by a pattern.')
-          else
+          else if IsSearchPathPattern(Excludes[K].Text) then
             EmitHint(Excludes[K].Line, Excludes[K].EndByte, '− ' + FolderCountText(Removed[K]),
               FormatFolderList('`' + Excludes[K].Text + '` leaves out, with everything below them:',
                 MatchSearchPathPattern(ProjDir, Excludes[K].Text)));
@@ -3188,17 +3280,17 @@ begin
     else if (RootArt <> '') and IsDirectoryListField(CanonField) then
     begin
       Items := CollectListItems(Doc, L, Parsed);
+      ExcludeEntries := ItemTexts(CollectSiblingListItems(Doc, L, Parsed.Indent, 'excludePaths'));
       AnyPattern := False;
       for K := 0 to High(Items) do
       begin
-        EmitPatternHint(Items[K]);
+        EmitPatternHint(Items[K], ExcludeEntries);
         AnyPattern := AnyPattern or IsSearchPathPattern(Items[K].Text);
       end;
       // A list of one entry already has its hint
       if AnyPattern and (Length(Items) > 1) then
       begin
-        Exp := ExpandSearchPaths(ProjDir, ItemTexts(Items),
-          ItemTexts(CollectSiblingListItems(Doc, L, Parsed.Indent, 'excludePaths')));
+        Exp := ExpandSearchPaths(ProjDir, ItemTexts(Items), ExcludeEntries);
         EmitHint(L, Parsed.TrimRightEnd, '= ' + FolderCountText(Length(Exp.Paths)),
           FormatFolderList('The search directories of this list, after `excludePaths`:', Exp.Paths));
       end;
