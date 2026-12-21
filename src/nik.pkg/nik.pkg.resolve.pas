@@ -21,27 +21,9 @@ implementation
 uses
   nik.paths, nik.paths.patterns, nik.fs, nik.archive, nik.log, nik.sdk,
   nik.manifest.io, nik.manifest.resolve,
-  nik.semver, nik.pkg.lock, nik.git.repository, nik.fetch.cache, nik.fetch.git, nik.pkg.source;
+  nik.pkg.lock, nik.pkg.source, nik.pkg.resolve.session, nik.pkg.resolve.git;
 
 type
-  TConstraintOrigin = record
-    Pin: TGitPin;
-    Constraint: TSemVerConstraint; // the parsed range of a gpkVersion pin
-    Chain: string;
-  end;
-  TConstraintOriginArray = array of TConstraintOrigin;
-
-  TAccumulatedGitReq = record
-    PkgId: string;
-    NormUrl: string;
-    Subpath: string;
-    DisplayName: string;
-    Origins: TConstraintOriginArray;
-    HasChosen: Boolean;
-    Chosen: TGitSelection;
-  end;
-  TAccumulatedGitReqArray = array of TAccumulatedGitReq;
-
   TLocalOverrideEntry = record
     TargetPkgId: string;
     TargetUrl: string;
@@ -49,43 +31,6 @@ type
     BaseDir: string;
   end;
   TLocalOverrideArray = array of TLocalOverrideEntry;
-
-  TRepoInspectionCacheEntry = record
-    NormUrl: string;
-    Info: TGitRepoInspection;
-  end;
-  TRepoInspectionCache = array of TRepoInspectionCacheEntry;
-
-  TDownloadedArchive = record
-    Url: string;
-    Sha256: string;
-    CacheDir: string;
-  end;
-  TDownloadedArchiveArray = array of TDownloadedArchive;
-
-  { State shared by the resolutions of one command (several targets, profiles and rounds). }
-  TResolveSession = class
-  private
-    FQuiet: Boolean;
-    FLockView: TLockedPackageArray;
-    FUpdateIds: TStringArray;
-    FInspections: TRepoInspectionCache;
-    FArchives: TDownloadedArchiveArray;
-    FWarned: TStringArray;
-  public
-    { Logs Message as a warning unless Quiet, once per command for the same Message. }
-    procedure WarnOnce(const Message: string);
-    { The inspection of the repository at NormUrl, asked once per command. }
-    function Inspect(const NormUrl: string): TGitRepoInspection;
-    { An archive URL downloaded without a known SHA-256 earlier in this command. }
-    function FindDownloadedArchive(const Url: string; out Sha256, CacheDir: string): Boolean;
-    procedure RememberDownloadedArchive(const Url, Sha256, CacheDir: string);
-    property Quiet: Boolean read FQuiet write FQuiet;
-    { The nik.lock entries a resolution may reuse. }
-    property LockView: TLockedPackageArray read FLockView write FLockView;
-    { The package ids named by 'nik pkg update <name>'. }
-    property UpdateIds: TStringArray read FUpdateIds write FUpdateIds;
-  end;
 
   { Resolves the dependencies of one target, profile and test build: the packages of the root and,
     transitively, theirs, with minimal version selection for Git packages. The dependency sources fetch
@@ -98,7 +43,7 @@ type
     FTarget: TPlatform;
     FOverrides: TLocalOverrideArray;
     FOptions: TPackageResolveOptions;
-    FGitTable: TAccumulatedGitReqArray;
+    FGitRequirements: array of TGitRequirement;
     FDesiredLocks: TLockedPackageArray;
     FResolved: TResolvedPackageArray;
     FResult: TPackageResolutionResult;
@@ -106,6 +51,9 @@ type
     FActiveStack: TStringArray;
     FNeedsRestart: Boolean;
     FDependsOnSections: Boolean;
+    { The requirement on the Git package PkgId, a new one for the first Edge to it. }
+    function GitRequirementFor(const Edge: TDependencyEdge; const PkgId: string): TGitRequirement;
+    procedure ClearGitRequirements;
     procedure StartPass;
     function StackContains(const Key: string): Boolean;
     function VisitedContains(const Key: string): Boolean;
@@ -119,6 +67,7 @@ type
     constructor Create(Session: TResolveSession; const RootDir, ProfileName: string;
       const Overrides: TLocalOverrideArray; Target: TPlatform;
       const ResolveOptions: TPackageResolveOptions);
+    destructor Destroy; override;
     { Resolves DirectDeps of the root, which dependency chains show as RootName. DesiredLocks are the
       nik.lock entries of the packages; DependsOnSections tells whether the dependencies of a package
       differ between targets or profiles. }
@@ -195,617 +144,6 @@ begin
       AEntry := AOverrides[I];
       Exit(True);
     end;
-end;
-
-// '@1.2' or '@v1' is a branch name by the syntax rules; when that branch is missing, the author most
-// likely meant a version.
-function VersionLikeBranchHint(const ABranch: string): string;
-var
-  Rest: string;
-  Parts: array[0..2] of string;
-  Count, I: Integer;
-begin
-  Result := '';
-  Rest := ABranch;
-  if (Rest <> '') and ((Rest[1] = 'v') or (Rest[1] = 'V')) then
-    Delete(Rest, 1, 1);
-  Parts[0] := '';
-  Parts[1] := '0';
-  Parts[2] := '0';
-  Count := 0;
-  for I := 1 to Length(Rest) do
-    if Rest[I] in ['0'..'9'] then
-    begin
-      if Count = 0 then
-        Count := 1;
-      Parts[Count - 1] := Parts[Count - 1] + Rest[I];
-    end
-    else if (Rest[I] = '.') and (Count in [1, 2]) and (Parts[Count - 1] <> '') then
-    begin
-      Inc(Count);
-      Parts[Count - 1] := '';
-    end
-    else
-      Exit;
-  if (Count = 0) or (Parts[Count - 1] = '') then
-    Exit;
-  Result := Format(' For a version, write a SemVer constraint such as `@^%s.%s.%s`.', [Parts[0], Parts[1], Parts[2]]);
-end;
-
-{ TResolveSession }
-
-procedure TResolveSession.WarnOnce(const Message: string);
-var
-  I: Integer;
-begin
-  if FQuiet then
-    Exit;
-  for I := 0 to High(FWarned) do
-    if FWarned[I] = Message then
-      Exit;
-  SetLength(FWarned, Length(FWarned) + 1);
-  FWarned[High(FWarned)] := Message;
-  LogWarn(Message);
-end;
-
-function TResolveSession.Inspect(const NormUrl: string): TGitRepoInspection;
-var
-  I, N: Integer;
-  Fetcher: TGitSourceFetcher;
-begin
-  for I := 0 to High(FInspections) do
-    if FInspections[I].NormUrl = NormUrl then
-      Exit(FInspections[I].Info);
-
-  Fetcher := TGitSourceFetcher.Create(NormUrl, FQuiet);
-  try
-    Result := Fetcher.Inspect;
-  finally
-    Fetcher.Free;
-  end;
-  N := Length(FInspections);
-  SetLength(FInspections, N + 1);
-  FInspections[N].NormUrl := NormUrl;
-  FInspections[N].Info := Result;
-end;
-
-function TResolveSession.FindDownloadedArchive(const Url: string; out Sha256, CacheDir: string): Boolean;
-var
-  I: Integer;
-begin
-  for I := 0 to High(FArchives) do
-    if FArchives[I].Url = Url then
-    begin
-      Sha256 := FArchives[I].Sha256;
-      CacheDir := FArchives[I].CacheDir;
-      Exit(True);
-    end;
-  Sha256 := '';
-  CacheDir := '';
-  Result := False;
-end;
-
-procedure TResolveSession.RememberDownloadedArchive(const Url, Sha256, CacheDir: string);
-var
-  N: Integer;
-begin
-  N := Length(FArchives);
-  SetLength(FArchives, N + 1);
-  FArchives[N].Url := Url;
-  FArchives[N].Sha256 := Sha256;
-  FArchives[N].CacheDir := CacheDir;
-end;
-
-function FindOrCreateGitReq(var ATable: TAccumulatedGitReqArray;
-  const APkgId, ANormUrl, ASubpath, ADisplayName: string): Integer;
-var
-  I, N: Integer;
-begin
-  for I := 0 to High(ATable) do
-    if ATable[I].PkgId = APkgId then
-      Exit(I);
-
-  N := Length(ATable);
-  SetLength(ATable, N + 1);
-  ATable[N] := Default(TAccumulatedGitReq);
-  ATable[N].PkgId := APkgId;
-  ATable[N].NormUrl := ANormUrl;
-  ATable[N].Subpath := ASubpath;
-  ATable[N].DisplayName := ADisplayName;
-  Result := N;
-end;
-
-function AddOriginToGitReq(var AReq: TAccumulatedGitReq; const ADep: TDependencySpec;
-  const AChain: string): Boolean;
-var
-  I, N: Integer;
-  ErrMsg: string;
-begin
-  Result := False;
-  for I := 0 to High(AReq.Origins) do
-    if (AReq.Origins[I].Pin.Kind = ADep.Pin.Kind) and (AReq.Origins[I].Pin.Value = ADep.Pin.Value) and
-       (AReq.Origins[I].Chain = AChain) then
-      Exit(False);
-
-  N := Length(AReq.Origins);
-  SetLength(AReq.Origins, N + 1);
-  AReq.Origins[N] := Default(TConstraintOrigin);
-  AReq.Origins[N].Chain := AChain;
-  AReq.Origins[N].Pin := ADep.Pin;
-  if (ADep.Pin.Kind = gpkVersion) and
-     not TSemVerConstraint.TryParse(ADep.Pin.Value, AReq.Origins[N].Constraint, ErrMsg) then
-    raise ENikError.CreateFmt('Invalid version constraint `%s` for `%s`: %s',
-      [ADep.Pin.Value, AReq.PkgId, ErrMsg]);
-  Result := True;
-end;
-
-function FormatOriginsSummary(const AOrigins: TConstraintOriginArray): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to High(AOrigins) do
-  begin
-    if Result <> '' then
-      Result := Result + '; ';
-    Result := Result + Format('%s (required by %s)', [AOrigins[I].Pin.Describe, AOrigins[I].Chain]);
-  end;
-end;
-
-{ True when a revision as nik.lock records it satisfies the origin. Branch and tag names compare exactly,
-  as Git compares them; a commit prefix ignores case. }
-function OriginAcceptsSelection(const Origin: TConstraintOrigin; HasVer: Boolean; const Ver: TSemVer;
-  const Branch, Tag, Rev40: string): Boolean;
-begin
-  case Origin.Pin.Kind of
-    gpkCommit:
-      Result := SameText(Copy(Rev40, 1, Length(Origin.Pin.Value)), Origin.Pin.Value);
-    gpkBranch:
-      Result := Branch = Origin.Pin.Value;
-    gpkTag:
-      Result := Tag = Origin.Pin.Value;
-    gpkRef:
-      Result := ((Branch <> '') and (Branch = Origin.Pin.Value)) or
-                ((Tag <> '') and (Tag = Origin.Pin.Value));
-    gpkVersion:
-      Result := HasVer and Origin.Constraint.Matches(Ver);
-  else
-    Result := True;
-  end;
-end;
-
-function SelectionSatisfiesAllOrigins(const AReq: TAccumulatedGitReq;
-  const AVerStr, ABranch, ATag, ARev40: string): Boolean;
-var
-  I: Integer;
-  ParsedVer: TSemVer;
-  HasVer, HasBranchOrRef, HasTagOrRef: Boolean;
-begin
-  HasVer := (AVerStr <> '') and TSemVer.TryParse(AVerStr, ParsedVer, True);
-  HasBranchOrRef := False;
-  HasTagOrRef := False;
-  for I := 0 to High(AReq.Origins) do
-  begin
-    if AReq.Origins[I].Pin.Kind in [gpkBranch, gpkRef] then
-      HasBranchOrRef := True;
-    if AReq.Origins[I].Pin.Kind in [gpkTag, gpkRef] then
-      HasTagOrRef := True;
-  end;
-  if (ABranch <> '') and (not HasBranchOrRef) then
-    Exit(False); // lock entry tracked a branch the manifest no longer asks for
-  if (ATag <> '') and (not HasTagOrRef) then
-    Exit(False); // lock entry tracked an exact tag the manifest no longer asks for
-  for I := 0 to High(AReq.Origins) do
-    if not OriginAcceptsSelection(AReq.Origins[I], HasVer, ParsedVer, ABranch, ATag, ARev40) then
-      Exit(False);
-  Result := True;
-end;
-
-// The name given to 'nik pkg update' is matched against the root manifest (UpdateIds), not against the
-// alias of whichever edge reached the package first.
-function ShouldUpdatePkg(const AOptions: TPackageResolveOptions; const AUpdateIds: TStringArray;
-  const APkgId: string): Boolean;
-var
-  I: Integer;
-begin
-  if AOptions.UpdateAll then
-    Exit(True);
-  if Trim(AOptions.UpdateTargetName) = '' then
-    Exit(False);
-  if SameText(APkgId, Trim(AOptions.UpdateTargetName)) then
-    Exit(True);
-  for I := 0 to High(AUpdateIds) do
-    if AUpdateIds[I] = APkgId then
-      Exit(True);
-  Result := False;
-end;
-
-function FindLockedGitRev(const ALock: TLockedPackageArray; const AId, ARevPrefix: string;
-  out AEntry: TLockedPackage): Boolean;
-var
-  I: Integer;
-begin
-  AEntry := Default(TLockedPackage);
-  for I := 0 to High(ALock) do
-    if (ALock[I].Id = AId) and (ALock[I].Kind = lpkGit) and
-       SameText(Copy(ALock[I].Rev, 1, Length(ARevPrefix)), ARevPrefix) then
-    begin
-      AEntry := ALock[I];
-      Exit(True);
-    end;
-  Result := False;
-end;
-
-// nik.lock may hold several versions of a package (one per target or profile that needs it): reuse the
-// highest one that satisfies every requirement, so a lock never silently moves a package backwards.
-function FindReusableLockedGit(const ALock: TLockedPackageArray; const AReq: TAccumulatedGitReq;
-  out AEntry: TLockedPackage): Boolean;
-var
-  I: Integer;
-  NewVer, BestVer: TSemVer;
-begin
-  Result := False;
-  AEntry := Default(TLockedPackage);
-  for I := 0 to High(ALock) do
-  begin
-    if (ALock[I].Id <> AReq.PkgId) or (ALock[I].Kind <> lpkGit) or
-       (not SelectionSatisfiesAllOrigins(AReq, ALock[I].Version, ALock[I].Branch, ALock[I].Tag, ALock[I].Rev)) then
-      Continue;
-    if Result and
-       not (TSemVer.TryParse(ALock[I].Version, NewVer, True) and TSemVer.TryParse(AEntry.Version, BestVer, True) and
-            (NewVer > BestVer)) then
-      Continue;
-    AEntry := ALock[I];
-    Result := True;
-  end;
-end;
-
-{ Fetches the commit unless it is cached and makes it the choice. A commit that nik.lock already records
-  must still hash to the recorded integrity, otherwise 'nik pkg update' would silently overwrite it. }
-procedure ChooseGitCommit(Session: TResolveSession; var Req: TAccumulatedGitReq;
-  const CommitSpec, Version, Branch, Tag: string);
-var
-  SameRevEntry: TLockedPackage;
-  ExpectedIntegrity: string;
-  Fetcher: TGitSourceFetcher;
-begin
-  ExpectedIntegrity := '';
-  if FindLockedGitRev(Session.LockView, Req.PkgId, CommitSpec, SameRevEntry) then
-    ExpectedIntegrity := SameRevEntry.Integrity;
-  Fetcher := TGitSourceFetcher.Create(Req.NormUrl, Session.Quiet);
-  try
-    Fetcher.EnsureCached(CommitSpec, ExpectedIntegrity,
-      Req.Chosen.Rev, Req.Chosen.CacheDir, Req.Chosen.Integrity);
-  finally
-    Fetcher.Free;
-  end;
-  Req.Chosen.Version := Version;
-  Req.Chosen.Branch := Branch;
-  Req.Chosen.Tag := Tag;
-  Req.HasChosen := True;
-end;
-
-{ Without a cached tree the LSP still answers: keeps what is known of the commit for the missing package
-  SelectGitRevision reports. Returns False. }
-function MarkGitRequirementMissing(var Req: TAccumulatedGitReq;
-  const Version, Rev, Integrity: string): Boolean;
-begin
-  Req.Chosen.Version := Version;
-  Req.Chosen.Rev := Rev;
-  Req.Chosen.Integrity := Integrity;
-  Result := False;
-end;
-
-{ The pin every origin of AReq agrees on: the longest commit prefix, the branch, the tag or the ref; a
-  gpkVersion pin with the SemVer ranges of all origins in Constraints when none pins a revision. Raises
-  for origins that contradict each other. }
-function AgreedGitPin(const AReq: TAccumulatedGitReq; out Constraints: TSemVerConstraintArray): TGitPin;
-const
-  Plural: array[TGitPinKind] of string = ('', '', 'commit pins', 'branches', 'tags', 'refs');
-var
-  Pinned: array[TGitPinKind] of string;
-  Kind: TGitPinKind;
-  Pin: TGitPin;
-  HasRef: Boolean;
-  I: Integer;
-
-  procedure Conflict(const What: string);
-  begin
-    raise ENikError.CreateFmt('Conflicting %s for `%s`: %s',
-      [What, AReq.PkgId, FormatOriginsSummary(AReq.Origins)]);
-  end;
-
-begin
-  for Kind := Low(TGitPinKind) to High(TGitPinKind) do
-    Pinned[Kind] := '';
-  Constraints := nil;
-  for I := 0 to High(AReq.Origins) do
-  begin
-    Pin := AReq.Origins[I].Pin;
-    case Pin.Kind of
-      gpkCommit:
-        begin
-          // Two prefixes agree when one starts the other; the longer one names the commit more exactly
-          if (not SameText(Copy(Pinned[gpkCommit], 1, Length(Pin.Value)), Pin.Value)) and
-             (not SameText(Copy(Pin.Value, 1, Length(Pinned[gpkCommit])), Pinned[gpkCommit])) then
-            Conflict(Plural[gpkCommit]);
-          if Length(Pin.Value) > Length(Pinned[gpkCommit]) then
-            Pinned[gpkCommit] := Pin.Value;
-        end;
-      gpkBranch, gpkTag, gpkRef:
-        begin
-          if (Pinned[Pin.Kind] <> '') and (Pinned[Pin.Kind] <> Pin.Value) then
-            Conflict(Plural[Pin.Kind]);
-          Pinned[Pin.Kind] := Pin.Value;
-        end;
-      gpkVersion:
-        begin
-          SetLength(Constraints, Length(Constraints) + 1);
-          Constraints[High(Constraints)] := AReq.Origins[I].Constraint;
-        end;
-    end;
-  end;
-
-  HasRef := Pinned[gpkRef] <> '';
-  if HasRef then
-  begin
-    // A ref names the branch or the tag another origin asks for explicitly
-    if Pinned[gpkBranch] <> '' then
-    begin
-      if Pinned[gpkRef] <> Pinned[gpkBranch] then
-        Conflict('branch and ref requirements');
-      Pinned[gpkRef] := '';
-    end;
-    if Pinned[gpkTag] <> '' then
-    begin
-      if Pinned[gpkRef] <> Pinned[gpkTag] then
-        Conflict('tag and ref requirements');
-      Pinned[gpkRef] := '';
-    end;
-    if (Pinned[gpkCommit] <> '') or (Length(Constraints) > 0) then
-      Conflict('ref and commit/SemVer requirements');
-  end;
-  if (Pinned[gpkTag] <> '') and ((Pinned[gpkBranch] <> '') or (Pinned[gpkCommit] <> '') or
-     (Length(Constraints) > 0)) then
-    Conflict('tag and branch/commit/SemVer requirements');
-  if (Pinned[gpkBranch] <> '') and ((Pinned[gpkCommit] <> '') or (Length(Constraints) > 0)) then
-    Conflict('branch and commit/SemVer requirements');
-  if (Pinned[gpkCommit] <> '') and (Length(Constraints) > 0) then
-    Conflict('commit pin and SemVer version constraint');
-
-  for Kind := gpkCommit to gpkRef do
-    if Pinned[Kind] <> '' then
-      Exit(TGitPin.Make(Kind, Pinned[Kind]));
-  Result := TGitPin.Make(gpkVersion, '');
-end;
-
-{ Step 1: the nik.lock entry that satisfies every requirement, from the cache or fetched again. }
-function ChooseLockedGitCommit(var Req: TAccumulatedGitReq; Session: TResolveSession;
-  const Options: TPackageResolveOptions; const Locked: TLockedPackage): Boolean;
-var
-  Fetcher: TGitSourceFetcher;
-  Found: Boolean;
-begin
-  Fetcher := TGitSourceFetcher.Create(Req.NormUrl, Session.Quiet);
-  try
-    Found := True;
-    if Options.Offline then
-      Found := Fetcher.TryUseCached(Locked.Rev, Locked.Integrity, Options.VerifyCachedTrees,
-        Req.Chosen.Rev, Req.Chosen.CacheDir, Req.Chosen.Integrity)
-    else
-      Fetcher.EnsureCached(Locked.Rev, Locked.Integrity, Req.Chosen.Rev, Req.Chosen.CacheDir,
-        Req.Chosen.Integrity, Options.VerifyCachedTrees);
-  finally
-    Fetcher.Free;
-  end;
-  if not Found then
-  begin
-    if Options.SoftMissingForLsp then
-      Exit(MarkGitRequirementMissing(Req, Locked.Version, Locked.Rev, Locked.Integrity));
-    raise ENikError.CreateFmt(
-      'Dependency `%s` (`%s`) is not in local package cache (offline mode). ' +
-      'Run `nik pkg fetch` while online.',
-      [Req.DisplayName, Req.PkgId]);
-  end;
-  Req.Chosen.Version := Locked.Version;
-  Req.Chosen.Branch := Locked.Branch;
-  Req.Chosen.Tag := Locked.Tag;
-  Req.HasChosen := True;
-  Result := True;
-end;
-
-{ Step 2, offline and not in nik.lock: only a commit pin names a tree the cache may hold. }
-function ChooseCachedGitPin(var Req: TAccumulatedGitReq; Session: TResolveSession;
-  const Options: TPackageResolveOptions; const Pin: TGitPin): Boolean;
-var
-  Fetcher: TGitSourceFetcher;
-  CommitPrefix: string;
-begin
-  CommitPrefix := '';
-  if Pin.Kind = gpkCommit then
-  begin
-    CommitPrefix := Pin.Value;
-    Fetcher := TGitSourceFetcher.Create(Req.NormUrl, Session.Quiet);
-    try
-      Req.HasChosen := Fetcher.TryUseCached(CommitPrefix, '', False,
-        Req.Chosen.Rev, Req.Chosen.CacheDir, Req.Chosen.Integrity);
-    finally
-      Fetcher.Free;
-    end;
-    if Req.HasChosen then
-      Exit(True);
-  end;
-  if Options.SoftMissingForLsp then
-    Exit(MarkGitRequirementMissing(Req, '', CommitPrefix, ''));
-  raise ENikError.CreateFmt(
-    'Cannot resolve uncached remote dependency `%s` (`%s`) in `--offline` mode. Run `nik pkg fetch` first.',
-    [Req.DisplayName, Req.PkgId]);
-end;
-
-{ Step 3: the commit a commit pin, a branch, an exact tag or a ref names. A branch moves: nik.lock records
-  the commit it resolved to, and only 'nik pkg update' advances it. }
-procedure ChooseGitCommitByPin(var Req: TAccumulatedGitReq; Session: TResolveSession; const Pin: TGitPin);
-var
-  RepoInfo: TGitRepoInspection;
-  BranchCommit, TagCommit, HintText: string;
-begin
-  if Pin.Kind = gpkCommit then
-  begin
-    ChooseGitCommit(Session, Req, Pin.Value, '', '', '');
-    Exit;
-  end;
-
-  RepoInfo := Session.Inspect(Req.NormUrl);
-  RepoInfo.FindBranch(Pin.Value, BranchCommit);
-  RepoInfo.FindTag(Pin.Value, TagCommit);
-  case Pin.Kind of
-    gpkBranch:
-      begin
-        if BranchCommit = '' then
-        begin
-          if TagCommit <> '' then
-            HintText := Format(' `%s` is a tag, not a branch. Use the mapping form with `tag: %s`.',
-              [Pin.Value, Pin.Value])
-          else
-            HintText := VersionLikeBranchHint(Pin.Value);
-          raise ENikError.CreateFmt(
-            'Repository `%s` has no branch `%s` (run `nik pkg info %s` to list branches).%s',
-            [Req.NormUrl, Pin.Value, Req.NormUrl, HintText]);
-        end;
-        ChooseGitCommit(Session, Req, BranchCommit, '', Pin.Value, '');
-      end;
-    gpkTag:
-      begin
-        if TagCommit = '' then
-        begin
-          HintText := '';
-          if BranchCommit <> '' then
-            HintText := Format(' `%s` is a branch, not a tag.', [Pin.Value]);
-          raise ENikError.CreateFmt(
-            'Repository `%s` has no tag `%s` (run `nik pkg info %s` to list tags).%s',
-            [Req.NormUrl, Pin.Value, Req.NormUrl, HintText]);
-        end;
-        ChooseGitCommit(Session, Req, TagCommit, '', '', Pin.Value);
-      end;
-    gpkRef:
-      begin
-        // The compact form names a branch or an exact tag, and a name that is both is ambiguous
-        if (BranchCommit <> '') and (TagCommit <> '') then
-          raise ENikError.CreateFmt(
-            'Ref `%s` in `%s` matches both a branch and a tag. ' +
-            'Use the mapping form with `branch: %s` or `tag: %s` to disambiguate.',
-            [Pin.Value, Req.NormUrl, Pin.Value, Pin.Value]);
-        if BranchCommit <> '' then
-          ChooseGitCommit(Session, Req, BranchCommit, '', Pin.Value, '')
-        else if TagCommit <> '' then
-          ChooseGitCommit(Session, Req, TagCommit, '', '', Pin.Value)
-        else
-          raise ENikError.CreateFmt(
-            'Repository `%s` has no branch or tag `%s` ' +
-            '(run `nik pkg info %s` to list tags and branches).%s',
-            [Req.NormUrl, Pin.Value, Req.NormUrl, VersionLikeBranchHint(Pin.Value)]);
-      end;
-  end;
-end;
-
-{ Step 4: the SemVer tag that satisfies every range, the lowest one (minimal version selection) or, on
-  'nik pkg update', the highest one. }
-procedure ChooseGitCommitBySemVer(var Req: TAccumulatedGitReq; Session: TResolveSession;
-  const Constraints: TSemVerConstraintArray; Updating: Boolean);
-var
-  I: Integer;
-  RepoInfo: TGitRepoInspection;
-  TagVers: TSemVerArray;
-  ChosenVer, TagVer: TSemVer;
-  CandidateCommit, CandidateTag: string;
-  Selected: Boolean;
-begin
-  RepoInfo := Session.Inspect(Req.NormUrl);
-  TagVers := nil;
-  for I := 0 to High(RepoInfo.Refs) do
-    if RepoInfo.Refs[I].IsTag and TSemVer.TryParse(RepoInfo.Refs[I].ShortName, TagVer, True) then
-    begin
-      SetLength(TagVers, Length(TagVers) + 1);
-      TagVers[High(TagVers)] := TagVer;
-    end;
-
-  if Length(TagVers) = 0 then
-  begin
-    if RepoInfo.HeadCommit <> '' then
-      raise ENikError.CreateFmt(
-        'Repository `%s` has no SemVer tags. Pin a commit hash instead (e.g. `%s@%s`).',
-        [Req.NormUrl, Req.NormUrl, Copy(RepoInfo.HeadCommit, 1, 8)]);
-    raise ENikError.CreateFmt('Repository `%s` has no SemVer tags.', [Req.NormUrl]);
-  end;
-
-  if Updating then
-    Selected := TSemVerConstraint.SelectLatest(TagVers, Constraints, ChosenVer)
-  else
-    Selected := TSemVerConstraint.SelectMinimal(TagVers, Constraints, ChosenVer);
-  if not Selected then
-    raise ENikError.CreateFmt('No SemVer tag in `%s` satisfies constraints: %s',
-      [Req.PkgId, FormatOriginsSummary(Req.Origins)]);
-
-  CandidateCommit := '';
-  CandidateTag := '';
-  for I := 0 to High(RepoInfo.Refs) do
-    if RepoInfo.Refs[I].IsTag and TSemVer.TryParse(RepoInfo.Refs[I].ShortName, TagVer, True) and
-       (TagVer = ChosenVer) then
-    begin
-      if CandidateCommit = '' then
-      begin
-        CandidateCommit := RepoInfo.Refs[I].CommitSha;
-        CandidateTag := RepoInfo.Refs[I].ShortName;
-      end
-      // Equivalent tags such as 'v1.2.0' and '1.2.0' on two commits: the first one wins, but say so
-      else if not SameText(RepoInfo.Refs[I].CommitSha, CandidateCommit) then
-        Session.WarnOnce(Format('`%s`: the tags `%s` and `%s` both name version `%s` but are on different ' +
-          'commits; `nik` uses `%s` (`%s`). Pin one with `tag:` to choose.',
-          [Req.DisplayName, CandidateTag, RepoInfo.Refs[I].ShortName, ChosenVer.ToString, CandidateTag,
-           Copy(CandidateCommit, 1, 8)]));
-    end;
-
-  if CandidateCommit = '' then
-    raise ENikError.CreateFmt('Internal error: failed to locate commit SHA for tag `%s` in `%s`.',
-      [ChosenVer.RawTag, Req.NormUrl]);
-
-  ChooseGitCommit(Session, Req, CandidateCommit, ChosenVer.ToString, '', '');
-end;
-
-{ Chooses the commit of a Git requirement: the nik.lock entry, offline a cached commit pin, online the
-  commit the agreed pin or the SemVer ranges name. Returns False when the LSP reports it missing. }
-function ResolveGitRequirement(var AReq: TAccumulatedGitReq; Session: TResolveSession;
-  const AOptions: TPackageResolveOptions): Boolean;
-var
-  Pin: TGitPin;
-  Constraints: TSemVerConstraintArray;
-  LockedEntry: TLockedPackage;
-  Updating: Boolean;
-begin
-  Pin := AgreedGitPin(AReq, Constraints);
-  // Nothing of an earlier choice may stay, a missing package included
-  AReq.HasChosen := False;
-  AReq.Chosen := Default(TGitSelection);
-  AReq.Chosen.Url := AReq.NormUrl;
-  Updating := ShouldUpdatePkg(AOptions, Session.UpdateIds, AReq.PkgId);
-
-  if (not Updating) and FindReusableLockedGit(Session.LockView, AReq, LockedEntry) then
-    Exit(ChooseLockedGitCommit(AReq, Session, AOptions, LockedEntry));
-
-  if AOptions.Locked then
-    raise ENikError.CreateFmt(
-      '`nik.lock` is missing or out of sync for dependency `%s` (`%s`). ' +
-      'Run `nik pkg fetch` or `nik build` without --locked to update nik.lock.',
-      [AReq.DisplayName, AReq.PkgId]);
-
-  if AOptions.Offline then
-    Exit(ChooseCachedGitPin(AReq, Session, AOptions, Pin));
-
-  if Pin.Kind = gpkVersion then
-    ChooseGitCommitBySemVer(AReq, Session, Constraints, Updating)
-  else
-    ChooseGitCommitByPin(AReq, Session, Pin);
-  Result := True;
 end;
 
 procedure CollectDeclaredManifestPkgIds(const AOverlay: TManifestOverlay;
@@ -915,6 +253,33 @@ begin
   FOptions := ResolveOptions;
 end;
 
+destructor TGraphResolver.Destroy;
+begin
+  ClearGitRequirements;
+  inherited Destroy;
+end;
+
+procedure TGraphResolver.ClearGitRequirements;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FGitRequirements) do
+    FGitRequirements[I].Free;
+  FGitRequirements := nil;
+end;
+
+function TGraphResolver.GitRequirementFor(const Edge: TDependencyEdge; const PkgId: string): TGitRequirement;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FGitRequirements) do
+    if FGitRequirements[I].PkgId = PkgId then
+      Exit(FGitRequirements[I]);
+  Result := TGitRequirement.Create(FSession, FOptions, PkgId, Edge.Dep.Url, Edge.Dep.Name);
+  SetLength(FGitRequirements, Length(FGitRequirements) + 1);
+  FGitRequirements[High(FGitRequirements)] := Result;
+end;
+
 function TGraphResolver.Resolve(const RootName: string; const DirectDeps: TDependencySpecArray;
   out DesiredLocks: TLockedPackageArray; out DependsOnSections: Boolean): TPackageResolutionResult;
 var
@@ -922,7 +287,7 @@ var
   Edge: TDependencyEdge;
 begin
   FDependsOnSections := False;
-  FGitTable := nil;
+  ClearGitRequirements;
   for PassNo := 1 to MAX_MVS_PASSES do
   begin
     StartPass;
@@ -963,8 +328,8 @@ begin
   FActiveStack := nil;
   // Requirements are collected again in every pass: a package version replaced in an earlier pass must
   // not leave its constraints behind. The chosen versions stay, so a pass never moves a package back.
-  for I := 0 to High(FGitTable) do
-    FGitTable[I].Origins := nil;
+  for I := 0 to High(FGitRequirements) do
+    FGitRequirements[I].ClearOrigins;
 end;
 
 function TGraphResolver.StackContains(const Key: string): Boolean;
@@ -1057,7 +422,7 @@ end;
 
 function TGraphResolver.ShouldUpdate(const PkgId: string): Boolean;
 begin
-  Result := ShouldUpdatePkg(FOptions, FSession.UpdateIds, PkgId);
+  Result := FSession.ShouldUpdate(FOptions, PkgId);
 end;
 
 function TGraphResolver.FindDownloadedArchive(const Url: string; out Sha256, CacheDir: string): Boolean;
@@ -1073,33 +438,31 @@ end;
 function TGraphResolver.SelectGitRevision(const Edge: TDependencyEdge; const PkgId: string;
   out Selection: TGitSelection): Boolean;
 var
-  Idx: Integer;
+  Requirement: TGitRequirement;
   WasChosen: Boolean;
   PrevRev: string;
   MissingPkg: TResolvedPackage;
 begin
   Selection := Default(TGitSelection);
-  Idx := FindOrCreateGitReq(FGitTable, PkgId, Edge.Dep.Url, Edge.Dep.Subpath, Edge.Dep.Name);
-  AddOriginToGitReq(FGitTable[Idx], Edge.Dep, Edge.Chain);
+  Requirement := GitRequirementFor(Edge, PkgId);
+  Requirement.AddOrigin(Edge.Dep, Edge.Chain);
 
-  WasChosen := FGitTable[Idx].HasChosen;
-  PrevRev := FGitTable[Idx].Chosen.Rev;
-  if (not WasChosen) or
-     (not SelectionSatisfiesAllOrigins(FGitTable[Idx], FGitTable[Idx].Chosen.Version,
-            FGitTable[Idx].Chosen.Branch, FGitTable[Idx].Chosen.Tag, FGitTable[Idx].Chosen.Rev)) then
+  if not Requirement.IsSatisfied then
   begin
-    if not ResolveGitRequirement(FGitTable[Idx], FSession, FOptions) then
+    WasChosen := Requirement.HasChosen;
+    PrevRev := Requirement.Chosen.Rev;
+    if not Requirement.Choose then
     begin
       MissingPkg := MissingPackageOf(Edge, PkgId, dskGitRepo);
-      MissingPkg.Url := FGitTable[Idx].NormUrl;
-      MissingPkg.Version := FGitTable[Idx].Chosen.Version;
-      MissingPkg.Rev := FGitTable[Idx].Chosen.Rev;
-      MissingPkg.IntegrityOrSha256 := FGitTable[Idx].Chosen.Integrity;
+      MissingPkg.Url := Requirement.Chosen.Url;
+      MissingPkg.Version := Requirement.Chosen.Version;
+      MissingPkg.Rev := Requirement.Chosen.Rev;
+      MissingPkg.IntegrityOrSha256 := Requirement.Chosen.Integrity;
       ReportMissing(PkgId, MissingPkg);
       Exit(False); // SoftMissingForLsp reported the missing package
     end;
 
-    if WasChosen and (FGitTable[Idx].Chosen.Rev <> PrevRev) and VisitedContains(PkgId) then
+    if WasChosen and (Requirement.Chosen.Rev <> PrevRev) and VisitedContains(PkgId) then
     begin
       // The package was already traversed in this pass with the old version: its dependencies were
       // registered from the wrong manifest, so start the pass again.
@@ -1109,7 +472,7 @@ begin
   end;
 
   // The first spelling of the repository wins when several URLs share the package id.
-  Selection := FGitTable[Idx].Chosen;
+  Selection := Requirement.Chosen;
   Result := True;
 end;
 
