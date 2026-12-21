@@ -5,7 +5,8 @@ interface
 uses
   SysUtils, Classes, fpjson,
   nik.types, nik.paths, nik.fs, nik.process.nik, nik.cache, nik.sdk.remote.index, nik.sdk.remote,
-  nik.lsp.index, nik.lsp.check, nik.lsp.manifest, nik.lsp.inlay, nik.lsp.validations,
+  nik.lsp.index, nik.lsp.workspace, nik.lsp.diagnostics, nik.lsp.check,
+  nik.lsp.manifest, nik.lsp.inlay, nik.lsp.validations,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
   nik.protocol.rpc.transport, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.lsp.server;
 
@@ -745,10 +746,7 @@ begin
     FTestWorkspaceReady := ResolveLspTestWorkspace(DetermineWorkspaceRootDir, FManifestOverride,
       FProfileName, FTestWorkspace, WarnMsg);
     if FTestWorkspaceReady then
-    begin
-      EnsureFreshLspCompilerCache(FTestWorkspace);
-      TouchCacheSlotUsed(FTestWorkspace.CacheSlot);
-    end;
+      FTestWorkspace.EnsureFreshCache;
   end;
   Result := FTestWorkspaceReady;
 end;
@@ -1318,10 +1316,7 @@ begin
   FTestWorkspaceReady := False;
   FWorkspaceReady := ResolveLspWorkspace(RootDir, FManifestOverride, FProfileName, FWorkspace, WarnMsg);
   if FWorkspaceReady then
-  begin
-    EnsureFreshLspCompilerCache(FWorkspace);
-    TouchCacheSlotUsed(FWorkspace.CacheSlot);
-  end;
+    FWorkspace.EnsureFreshCache;
 
   // Publish or clear diagnostics on nik.yaml (using open editor URI when nik.yaml is open)
   FManifestWorkspaceDiags := nil;

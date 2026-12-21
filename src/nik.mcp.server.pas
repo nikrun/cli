@@ -8,7 +8,7 @@ interface
 uses
   SysUtils, Classes, fpjson,
   nik.protocol.rpc.types, nik.protocol.rpc.transport,
-  nik.protocol.rpc.mcp.types, nik.protocol.rpc.mcp.server, nik.compiler.types, nik.lsp.check;
+  nik.protocol.rpc.mcp.types, nik.protocol.rpc.mcp.server, nik.compiler.types, nik.lsp.workspace;
 
 type
   { The MCP server of 'nik mcp': TMcpServer with Nikrun's read-only and compiler-check tools. }
@@ -40,7 +40,7 @@ implementation
 uses
   nik.types, nik.version, nik.paths, nik.fs,
   nik.manifest.io, nik.inspect,
-  nik.compiler.diag, nik.compiler, nik.json;
+  nik.compiler.diag, nik.compiler, nik.json, nik.lsp.check;
 
 function ResolveInputPath(const RawPath, ProjectDir: string): string;
 var
@@ -349,9 +349,9 @@ begin
       AppendUniqueDir(Spec.UnitPaths, Target.ExtraUnitDirs[I]);
   end;
 
-  CheckDir := LspProjectCheckCacheDir(Context);
+  CheckDir := Context.ProjectCheckCacheDir;
   EnsureDirExists(Context.CacheDir);
-  EnsureFreshLspCompilerCache(Context);
+  Context.EnsureFreshCache;
   if Clean then
     DeleteDirectoryRecursive(CheckDir);
   EnsureDirExists(CheckDir);

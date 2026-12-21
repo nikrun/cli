@@ -28,7 +28,7 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.compiler.types, nik.compiler.diag, nik.lsp.check, nik.protocol.rpc.mcp.server,
+  nik.paths, nik.fs, nik.compiler.types, nik.compiler.diag, nik.lsp.workspace, nik.protocol.rpc.mcp.server,
   nik.mcp.server, nik.testkit;
 
 procedure TNikMcpServerTests.TestCheckDiagnosticsAsBuildJson;

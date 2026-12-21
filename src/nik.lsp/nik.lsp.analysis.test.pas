@@ -28,7 +28,7 @@ implementation
 
 uses
   CodeCache, CodeTree,
-  nik.paths, nik.fs, nik.testkit, nik.lsp.check, nik.lsp.analysis,
+  nik.paths, nik.fs, nik.testkit, nik.lsp.workspace, nik.lsp.analysis,
   nik.protocol.rpc.uri, nik.protocol.rpc.lsp.documents;
 
 const

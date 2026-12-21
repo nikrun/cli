@@ -51,7 +51,7 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.lsp.check, nik.testkit,
+  nik.paths, nik.fs, nik.lsp.workspace, nik.testkit,
   nik.protocol.rpc.uri;
 
 { TLspReferencesAndRenameTests }

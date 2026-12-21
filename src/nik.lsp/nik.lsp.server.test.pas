@@ -94,7 +94,8 @@ type
 implementation
 
 uses
-  jsonparser, nik.paths, nik.fs, nik.process.nik, nik.testkit, nik.lsp.check, nik.lsp.check.testkit,
+  jsonparser, nik.paths, nik.fs, nik.process.nik, nik.testkit, nik.lsp.workspace, nik.lsp.overlay,
+  nik.lsp.diagnostics, nik.lsp.check, nik.lsp.check.testkit,
   nik.lsp.server, nik.protocol.rpc.uri,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.transport;
 
@@ -139,10 +140,10 @@ begin
   OutFile := JoinPath(Context.ProjectDir, 'compiler-output.txt');
   if PrintedOutputs.Objects[0] <> nil then
     Result := CheckThatPrinted(PrintedOutputs[0], OutFile, LspProjectCheckOwnerKey, '', '', Context.ProjectDir,
-      nil)
+      Default(TNikOverlay))
   else
     Result := CheckThatPrinted(PrintedOutputs[0], OutFile, DocumentUriKey(OwnerUri), OwnerUri, ActiveFilePath,
-      Context.ProjectDir, nil);
+      Context.ProjectDir, Default(TNikOverlay));
   PrintedOutputs.Delete(0);
 end;
 

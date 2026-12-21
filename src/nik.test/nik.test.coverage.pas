@@ -143,7 +143,7 @@ implementation
 uses
   CodeCache, CodeToolManager, CodeTree, CustomCodeTool, PascalParserTool, BasicCodeTools,
   LinkScanner, ExprEval, SourceLog,
-  nik.paths, nik.fs, nik.test.discovery, nik.lsp.check, nik.lsp.index, nik.compiler.types;
+  nik.paths, nik.fs, nik.test.discovery, nik.lsp.workspace, nik.lsp.index, nik.compiler.types;
 
 type
   TSourceInsertion = record

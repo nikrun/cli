@@ -42,7 +42,7 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.testkit, nik.lsp.check, nik.lsp.semantic,
+  nik.paths, nik.fs, nik.testkit, nik.lsp.workspace, nik.lsp.semantic,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.uri, nik.protocol.rpc.lsp.documents;
 
 type

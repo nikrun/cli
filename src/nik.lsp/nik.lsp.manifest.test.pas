@@ -30,7 +30,7 @@ implementation
 
 uses
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.lsp.documents, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
-  nik.manifest.schema, nik.lsp.check, nik.platform, nik.host,
+  nik.manifest.schema, nik.lsp.workspace, nik.platform, nik.host,
   nik.paths, nik.fs, nik.testkit;
 
 const

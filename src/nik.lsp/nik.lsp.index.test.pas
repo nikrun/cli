@@ -150,7 +150,7 @@ implementation
 uses
   CodeToolManager, DefineTemplates, FileProcs,
   nik.sdk, nik.sdk.component, nik.sdk.component.docs,
-  nik.paths, nik.fs, nik.lsp.check, nik.testkit,
+  nik.paths, nik.fs, nik.lsp.workspace, nik.testkit,
   nik.protocol.rpc.uri;
 
 function SymbolNames(Indexed: TPasIndexedFile): string;

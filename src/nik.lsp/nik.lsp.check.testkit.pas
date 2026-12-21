@@ -5,12 +5,12 @@ unit nik.lsp.check.testkit;
 interface
 
 uses
-  nik.lsp.check;
+  nik.lsp.overlay, nik.lsp.check;
 
 { A finished check of OwnerKey/OwnerUri (the file OwnerPath of the project ProjectDir) whose "compiler"
-  printed Output. OutFile: the file the output goes through; it is overwritten. }
+  read Overlay and printed Output. OutFile: the file the output goes through; it is overwritten. }
 function CheckThatPrinted(const Output, OutFile, OwnerKey, OwnerUri, OwnerPath, ProjectDir: string;
-  const Entries: TNikOverlayFileEntryArray): TNikAsyncCompilerCheck;
+  const Overlay: TNikOverlay): TNikAsyncCompilerCheck;
 
 implementation
 
@@ -18,7 +18,7 @@ uses
   SysUtils, nik.fs, nik.process, nik.process.fpc;
 
 function CheckThatPrinted(const Output, OutFile, OwnerKey, OwnerUri, OwnerPath, ProjectDir: string;
-  const Entries: TNikOverlayFileEntryArray): TNikAsyncCompilerCheck;
+  const Overlay: TNikOverlay): TNikAsyncCompilerCheck;
 var
   Proc: TProcess;
 begin
@@ -33,7 +33,7 @@ begin
   Proc.IoMode := pimPipesMerged;
   Proc.Guarded := False;
   Proc.Start;
-  Result := TNikAsyncCompilerCheck.Create(OwnerKey, OwnerUri, OwnerPath, ProjectDir, Entries,
+  Result := TNikAsyncCompilerCheck.Create(OwnerKey, OwnerUri, OwnerPath, ProjectDir, Overlay,
     TFpcAsyncRun.Create(Proc), False);
   while not Result.PollFinished do
     Sleep(10);

@@ -5,7 +5,7 @@ interface
 uses
   SysUtils, Classes, Contnrs,
   CodeCache,
-  nik.lsp.check, nik.lsp.nametable, nik.lsp.outline, nik.docs.store,
+  nik.lsp.workspace, nik.lsp.nametable, nik.lsp.outline, nik.docs.store,
   nik.protocol.rpc.lsp.types, nik.protocol.rpc.types, nik.protocol.rpc.uri, nik.protocol.rpc.utf16,
   nik.protocol.rpc.lsp.documents;
 
@@ -1030,7 +1030,7 @@ begin
       CacheDir := AContext.CacheDir;
     HasSdk      := (CompilerBin <> '') and FileExists(CompilerBin);
 
-    CtOpts := LspCodeToolsFpcOptions(AContext);
+    CtOpts := AContext.CodeToolsFpcOptions;
     for I := 0 to High(CtOpts) do
       AddFpcOpt(CtOpts[I]);
 
