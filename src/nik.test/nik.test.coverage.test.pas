@@ -3,7 +3,7 @@ unit nik.test.coverage.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, fpjson, nik.types, nik.test.coverage;
+  SysUtils, fpcunit, testregistry, fpjson, nik.types, nik.test.coverage, nik.test.coverage.types;
 
 type
   TTestCoverageTests = class(TTestCase)
@@ -26,7 +26,7 @@ implementation
 
 uses
   Classes, jsonparser, nik.compiler.diag, Pascaline.Cli.Command, nik.paths, nik.fs, nik.sdk.component.compiler, nik.sdk.resolve,
-  nik.cmd.tests, nik.testkit;
+  nik.cmd.tests, nik.testkit, nik.test.coverage.report, nik.test.coverage.testkit;
 
 procedure TTestCoverageTests.SetUp;
 begin

@@ -3,14 +3,13 @@ unit nik.test.coverage.instrument.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.test.coverage;
+  SysUtils, fpcunit, testregistry, nik.test.coverage.types;
 
 type
   { Pins the instrumented source and the recorded probes. The lines of a routine are those of the unit
     around it: the first line of Body is line 4. }
   TCoverageInstrumentTests = class(TTestCase)
   private
-    FTempDir: string;
     { Instruments Source as the unit sample.pas; the first probe is FirstProbe. }
     function Instrument(const Source: string; out Report: TCoverageFileReport; out Modified: Boolean;
       FirstProbe: Integer = 0): string;
@@ -20,7 +19,6 @@ type
     procedure CheckUnmodified(const Source: string);
   protected
     procedure SetUp; override;
-    procedure TearDown; override;
   published
     procedure TestIfElse;
     procedure TestEmptyBranches;
@@ -50,7 +48,11 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.testkit;
+  nik.paths, nik.fs, nik.testkit, nik.test.coverage.testkit;
+
+var
+  // One directory for all tests: CodeTools asks the compiler for its settings once per directory
+  GTempDir: string = '';
 
 function JoinLines(const Lines: array of string): string;
 var
@@ -92,14 +94,10 @@ end;
 
 procedure TCoverageInstrumentTests.SetUp;
 begin
-  FTempDir := UniqueTempDir('nik-coverage-instrument');
-  EnsureDirExists(FTempDir);
-end;
-
-procedure TCoverageInstrumentTests.TearDown;
-begin
-  if DirectoryExists(FTempDir) then
-    DeleteDirectoryRecursive(FTempDir);
+  if GTempDir <> '' then
+    Exit;
+  GTempDir := UniqueTempDir('nik-coverage-instrument');
+  EnsureDirExists(GTempDir);
 end;
 
 function TCoverageInstrumentTests.Instrument(const Source: string; out Report: TCoverageFileReport;
@@ -108,7 +106,7 @@ var
   NextProbe: Integer;
 begin
   NextProbe := FirstProbe;
-  InstrumentPascalUnitSource(JoinPath(FTempDir, 'sample.pas'), Source, [], NextProbe, Report, Result, Modified);
+  InstrumentPascalUnitSource(JoinPath(GTempDir, 'sample.pas'), Source, [], NextProbe, Report, Result, Modified);
 end;
 
 procedure TCoverageInstrumentTests.CheckBody(const Body, Expected, Probes: array of string);
@@ -846,7 +844,7 @@ end;
   probes. }
 procedure TCoverageInstrumentTests.TestIncludedStatementsGetNoProbe;
 begin
-  WriteFileTextUtf8(JoinPath(FTempDir, 'body.inc'),
+  WriteFileTextUtf8(JoinPath(GTempDir, 'body.inc'),
     'X := 1;'#10'case X of 1: ; else end;'#10);
   CheckBody([
     'procedure P;',
@@ -880,7 +878,7 @@ begin
     'statement 41 5:7-5:23, then 42 5:17-5:18, else 41-42 5:7-5:9'#10 +
     'statement 42 5:17-5:23'#10, DescribeProbes(Report));
   AssertEquals('sample', Report.UnitName);
-  AssertEquals(ExpandFileName(JoinPath(FTempDir, 'sample.pas')), Report.FilePath);
+  AssertEquals(ExpandFileName(JoinPath(GTempDir, 'sample.pas')), Report.FilePath);
 end;
 
 procedure TCoverageInstrumentTests.TestSourcesWithoutProbesStayUnmodified;
@@ -893,4 +891,8 @@ end;
 
 initialization
   RegisterTest(TCoverageInstrumentTests);
+
+finalization
+  if GTempDir <> '' then
+    DeleteDirectoryRecursive(GTempDir);
 end.

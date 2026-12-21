@@ -3,7 +3,7 @@ unit nik.test.coverage.report.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.test.coverage;
+  SysUtils, fpcunit, testregistry, nik.test.coverage.types;
 
 type
   { Pins the reports of a session with two files byte for byte. }
@@ -34,7 +34,7 @@ type
 implementation
 
 uses
-  fpjson, nik.paths, nik.fs, nik.testkit;
+  fpjson, nik.paths, nik.fs, nik.testkit, nik.test.coverage.report;
 
 const
   RUN_DATA =

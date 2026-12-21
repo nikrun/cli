@@ -11,7 +11,7 @@ interface
 uses
   SysUtils, fpjson, Pascaline.Cli.Command, nik.types, nik.sdk.component.compiler, nik.fs, nik.cache, nik.cmd,
   nik.manifest.types, nik.compiler.diag, nik.project, nik.test.discovery, nik.test.protocol, nik.test.runner,
-  nik.test.coverage, nik.stream;
+  nik.test.coverage, nik.test.coverage.types, nik.test.coverage.report, nik.stream;
 
 type
   { The state of one 'nik test' run, read by the reporters. }
