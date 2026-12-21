@@ -11,10 +11,6 @@ uses
   SysUtils, nik.types;
 
 const
-  DefaultSelfReleaseBaseUrl = 'https://github.com/nikrun/cli/releases/download';
-  SelfChannelStable         = 'stable';
-  SelfChannelInsider        = 'insider';
-  SelfChannelDev            = 'dev';
   SelfProfileMarkerStart    = '# >>> nikrun >>>';
   SelfProfileMarkerEnd      = '# <<< nikrun <<<';
   SelfWindowsUninstallSubKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Nikrun CLI';
@@ -86,12 +82,6 @@ type
     RemainingItems: TStringArray;
   end;
 
-  TSelfReleaseAsset = record
-    Url: string;
-    Sha256: string;
-    SizeBytes: Int64;
-  end;
-
   TSelfUpdateOptions = record
     Channel: string;
     RequestedVersion: string;
@@ -126,21 +116,6 @@ function DefaultSelfUpdateOptions: TSelfUpdateOptions;
 { Full path to the currently executing nik binary. }
 function GetCurrentExecutablePath: string;
 
-{ Extracts MAJOR.MINOR.PATCH from a version or release tag (e.g. 'v0.12.0-build.42-channel.stable' -> '0.12.0'). }
-function ExtractCleanVersion(const RawTag: string): string;
-{ Infers 'stable', 'insider', or 'dev' from a version tag ('-channel.<name>' suffix or pre-release marker). }
-function DetectChannelFromVersion(const RawTag: string): string;
-{ Validates and normalizes RawChannel ('stable' or 'insider'), falling back to CurrentTag's release channel
-  ('insider' for insider builds, 'stable' for stable or local dev builds) when empty. }
-function NormalizeSelfChannel(const RawChannel, CurrentTag: string): string;
-{ True when CandidateTag represents an update over CurrentTag (or switches to a requested version/channel). }
-function IsSelfUpdateNeeded(const CurrentTag, CandidateTag: string; ExplicitVersion: Boolean): Boolean;
-
-{ Resolves the target release tag from channels/index.json content. }
-function ResolveSelfReleaseTag(const IndexJsonText, Channel, RequestedVersion: string): string;
-{ Resolves the platform download asset (URL, 64-hex SHA-256, size) from a release manifest.json. }
-function ResolveSelfReleaseAsset(const ManifestJsonText, BaseUrl, ReleaseTag, Triplet: string): TSelfReleaseAsset;
-
 { Path list helpers used on Windows (';'-separated user PATH) and Unix ('# >>> nikrun >>>' profile blocks). }
 function AddEntryToWindowsPathList(const RawPath, DirToAdd: string; out UpdatedPath: string): Boolean;
 function RemoveEntryFromWindowsPathList(const RawPath, DirToRemove: string; out UpdatedPath: string): Boolean;
@@ -161,7 +136,7 @@ implementation
 
 uses
   Classes, fpjson, jsonparser,
-  nik.paths, nik.fs, nik.host, nik.platform, nik.version, nik.semver,
+  nik.paths, nik.fs, nik.host, nik.platform, nik.version, nik.sdk, nik.self.release,
   nik.json, nik.http, nik.download, nik.sha256, nik.archive,
   nik.process.runner, nik.process.nik, nik.log
   {$IFDEF WINDOWS}
@@ -242,328 +217,6 @@ begin
             SameText(Copy(NormCandidate, 1, Length(RootPrefix)), RootPrefix);
 end;
 {$ENDIF}
-
-function StripLeadingV(const Raw: string): string;
-begin
-  Result := Trim(Raw);
-  if (Result <> '') and ((Result[1] = 'v') or (Result[1] = 'V')) then
-    Delete(Result, 1, 1);
-end;
-
-function ExtractCleanVersion(const RawTag: string): string;
-var
-  Stripped: string;
-  I, DotCount, SegStart: Integer;
-begin
-  Stripped := StripLeadingV(RawTag);
-  if Stripped = '' then
-    Exit('');
-
-  DotCount := 0;
-  SegStart := 1;
-  for I := 1 to Length(Stripped) + 1 do
-  begin
-    if (I > Length(Stripped)) or (Stripped[I] = '-') or (Stripped[I] = '+') then
-    begin
-      if (DotCount = 2) and (I > SegStart) then
-        Exit(Copy(Stripped, 1, I - 1));
-      Break;
-    end
-    else if Stripped[I] = '.' then
-    begin
-      if I = SegStart then
-        Break;
-      Inc(DotCount);
-      if DotCount > 2 then
-        Break;
-      SegStart := I + 1;
-    end
-    else if not IsAsciiDigit(Stripped[I]) then
-      Break;
-  end;
-
-  Result := Stripped;
-end;
-
-function DetectChannelFromVersion(const RawTag: string): string;
-const
-  ChannelMarker = '-channel.';
-var
-  Lower, Suffix: string;
-  P: Integer;
-begin
-  Lower := LowerCase(Trim(RawTag));
-  P := Pos(ChannelMarker, Lower);
-  if P > 0 then
-  begin
-    Suffix := Copy(Lower, P + Length(ChannelMarker), MaxInt);
-    if Suffix = SelfChannelInsider then
-      Exit(SelfChannelInsider);
-    if Suffix = SelfChannelStable then
-      Exit(SelfChannelStable);
-    if Suffix = SelfChannelDev then
-      Exit(SelfChannelDev);
-  end;
-  if Pos('insider', Lower) > 0 then
-    Exit(SelfChannelInsider);
-  if Pos('-dev', Lower) > 0 then
-    Exit(SelfChannelDev);
-  Result := SelfChannelStable;
-end;
-
-function NormalizeSelfChannel(const RawChannel, CurrentTag: string): string;
-var
-  Trimmed, Detected: string;
-begin
-  Trimmed := LowerCase(Trim(RawChannel));
-  if Trimmed = '' then
-  begin
-    Detected := DetectChannelFromVersion(CurrentTag);
-    if Detected = SelfChannelInsider then
-      Exit(SelfChannelInsider);
-    Exit(SelfChannelStable);
-  end;
-  if (Trimmed = SelfChannelStable) or (Trimmed = SelfChannelInsider) then
-    Exit(Trimmed);
-  raise ENikError.CreateWithCodeFmt(
-    'Invalid channel `%s` (expected `stable` or `insider`).', [Trim(RawChannel)], 2);
-end;
-
-function TryExtractBuildNumber(const RawTag: string; out BuildNum: Int64): Boolean;
-const
-  BuildMarker = '-build.';
-var
-  Lower: string;
-  P, I: Integer;
-  Acc: Int64;
-begin
-  Result := False;
-  BuildNum := 0;
-  Lower := LowerCase(Trim(RawTag));
-  P := Pos(BuildMarker, Lower);
-  if P <= 0 then
-    Exit;
-  I := P + Length(BuildMarker);
-  if (I > Length(Lower)) or (not IsAsciiDigit(Lower[I])) then
-    Exit;
-  Acc := 0;
-  while (I <= Length(Lower)) and IsAsciiDigit(Lower[I]) do
-  begin
-    Acc := Acc * 10 + (Ord(Lower[I]) - Ord('0'));
-    Inc(I);
-  end;
-  BuildNum := Acc;
-  Result := True;
-end;
-
-function ParseBaseCoreSemVer(const RawTag: string; out CoreVer: TSemVer): Boolean;
-var
-  Clean: string;
-begin
-  Clean := ExtractCleanVersion(RawTag);
-  Result := TSemVer.TryParse(Clean, CoreVer, True) and (CoreVer.PreRelease = '');
-end;
-
-function IsSelfUpdateNeeded(const CurrentTag, CandidateTag: string; ExplicitVersion: Boolean): Boolean;
-var
-  NormCur, NormCand: string;
-  CurVer, CandVer: TSemVer;
-  CurHasBuild, CandHasBuild: Boolean;
-  CurBuild, CandBuild: Int64;
-  Cmp: Integer;
-begin
-  NormCur := StripLeadingV(CurrentTag);
-  NormCand := StripLeadingV(CandidateTag);
-  if NormCand = '' then
-    Exit(False);
-  if SameText(NormCur, NormCand) then
-    Exit(False);
-  if ExplicitVersion or (NormCur = '') then
-    Exit(True);
-
-  if ParseBaseCoreSemVer(NormCur, CurVer) and ParseBaseCoreSemVer(NormCand, CandVer) then
-  begin
-    Cmp := CandVer.CompareTo(CurVer);
-    if Cmp > 0 then
-      Exit(True);
-    if Cmp < 0 then
-      Exit(False);
-
-    // Same MAJOR.MINOR.PATCH: compare channel switch first, then -build.<N>.
-    if DetectChannelFromVersion(NormCur) <> DetectChannelFromVersion(NormCand) then
-      Exit(True);
-
-    CurHasBuild := TryExtractBuildNumber(NormCur, CurBuild);
-    CandHasBuild := TryExtractBuildNumber(NormCand, CandBuild);
-    if CurHasBuild and CandHasBuild then
-      Exit(CandBuild > CurBuild);
-    if (not CurHasBuild) and CandHasBuild then
-      Exit(True);
-    if CurHasBuild and (not CandHasBuild) then
-      Exit(False);
-  end;
-
-  Result := not SameText(NormCur, NormCand);
-end;
-
-function ParseJsonRootObject(const JsonText, SourceLabel: string): TJSONObject;
-var
-  Data: TJSONData;
-begin
-  Data := nil;
-  try
-    Data := GetJSON(StripUtf8Bom(JsonText));
-  except
-    on E: Exception do
-      raise ENikError.CreateFmt('Invalid JSON in %s: %s', [SourceLabel, E.Message]);
-  end;
-  if not (Data is TJSONObject) then
-  begin
-    Data.Free;
-    raise ENikError.CreateFmt('Expected JSON object at root of %s.', [SourceLabel]);
-  end;
-  Result := TJSONObject(Data);
-end;
-
-function HasPathSeparatorChar(const Value: string): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  for I := 1 to Length(Value) do
-    if (Value[I] = '/') or (Value[I] = '\') then
-      Exit(True);
-end;
-
-function ResolveSelfReleaseTag(const IndexJsonText, Channel, RequestedVersion: string): string;
-var
-  Root, ChannelsObj, RelObj: TJSONObject;
-  ReleasesArr: TJSONArray;
-  TrimmedVer, CleanVer, NormPrefix, CandidateTag, CandidateVer, CandidateChan: string;
-  I: Integer;
-begin
-  Root := ParseJsonRootObject(IndexJsonText, 'channel index');
-  try
-    TrimmedVer := Trim(RequestedVersion);
-    if TrimmedVer <> '' then
-    begin
-      CleanVer := StripLeadingV(TrimmedVer);
-      NormPrefix := 'v' + CleanVer;
-      ReleasesArr := JsonGetArr(Root, 'releases');
-
-      if ReleasesArr <> nil then
-      begin
-        // Priority 1: exact tag match across all channels
-        for I := 0 to ReleasesArr.Count - 1 do
-          if ReleasesArr.Items[I] is TJSONObject then
-          begin
-            RelObj := TJSONObject(ReleasesArr.Items[I]);
-            CandidateTag := Trim(JsonGetStr(RelObj, 'tag'));
-            if CandidateTag = TrimmedVer then
-              Exit(CandidateTag);
-          end;
-
-        // Priority 2: version or prefix match within the selected channel
-        for I := 0 to ReleasesArr.Count - 1 do
-          if ReleasesArr.Items[I] is TJSONObject then
-          begin
-            RelObj := TJSONObject(ReleasesArr.Items[I]);
-            CandidateTag := Trim(JsonGetStr(RelObj, 'tag'));
-            CandidateVer := Trim(JsonGetStr(RelObj, 'version'));
-            CandidateChan := LowerCase(Trim(JsonGetStr(RelObj, 'channel')));
-            if (CandidateChan = LowerCase(Channel)) and
-               ((CandidateTag = NormPrefix) or
-                (CandidateVer = CleanVer) or
-                StartsWithIgnoreCase(CandidateTag, NormPrefix + '-')) then
-              Exit(CandidateTag);
-          end;
-
-        // Priority 3: version or prefix match across any channel
-        for I := 0 to ReleasesArr.Count - 1 do
-          if ReleasesArr.Items[I] is TJSONObject then
-          begin
-            RelObj := TJSONObject(ReleasesArr.Items[I]);
-            CandidateTag := Trim(JsonGetStr(RelObj, 'tag'));
-            CandidateVer := Trim(JsonGetStr(RelObj, 'version'));
-            if (CandidateTag = NormPrefix) or
-               (CandidateVer = CleanVer) or
-               StartsWithIgnoreCase(CandidateTag, NormPrefix + '-') then
-              Exit(CandidateTag);
-          end;
-      end;
-
-      if not HasPathSeparatorChar(TrimmedVer) then
-        Exit(TrimmedVer);
-
-      raise ENikError.CreateFmt('Release version `%s` was not found in channel index.', [RequestedVersion]);
-    end;
-
-    ChannelsObj := JsonGetObj(Root, 'channels');
-    Result := Trim(JsonGetStr(ChannelsObj, LowerCase(Channel)));
-    if Result = '' then
-      raise ENikError.CreateFmt('No release found for `%s` channel.', [Channel]);
-  finally
-    Root.Free;
-  end;
-end;
-
-function JoinUrlSegment(const BaseUrl, Segment: string): string;
-var
-  CleanBase, CleanSeg: string;
-begin
-  CleanBase := Trim(BaseUrl);
-  while (CleanBase <> '') and (CleanBase[Length(CleanBase)] = '/') do
-    Delete(CleanBase, Length(CleanBase), 1);
-  CleanSeg := Trim(Segment);
-  while (CleanSeg <> '') and (CleanSeg[1] = '/') do
-    Delete(CleanSeg, 1, 1);
-  if CleanBase = '' then
-    Result := CleanSeg
-  else if CleanSeg = '' then
-    Result := CleanBase
-  else
-    Result := CleanBase + '/' + CleanSeg;
-end;
-
-function ResolveSelfReleaseAsset(const ManifestJsonText, BaseUrl, ReleaseTag, Triplet: string): TSelfReleaseAsset;
-var
-  Root, ProductObj, DownloadsObj, TargetObj: TJSONObject;
-  AssetName, RawSha, NormSha: string;
-begin
-  Result := Default(TSelfReleaseAsset);
-  Root := ParseJsonRootObject(ManifestJsonText, Format('release `%s` manifest.json', [ReleaseTag]));
-  try
-    ProductObj := JsonGetObj(Root, 'nikrun-cli');
-    DownloadsObj := JsonGetObj(ProductObj, 'downloads');
-    TargetObj := JsonGetObj(DownloadsObj, Triplet);
-    if TargetObj = nil then
-      raise ENikError.CreateFmt(
-        'Release `%s` does not provide a download archive for target `%s`.',
-        [ReleaseTag, Triplet]);
-
-    AssetName := Trim(JsonGetStr(TargetObj, 'url'));
-    if AssetName = '' then
-      AssetName := Format('nikrun-cli-%s-%s.zip', [ReleaseTag, Triplet]);
-
-    RawSha := Trim(JsonGetStr(TargetObj, 'sha256'));
-    if not TryNormalizeSha256Hex(RawSha, NormSha) then
-      raise ENikError.CreateFmt(
-        'Missing or invalid SHA-256 checksum for target `%s` in release `%s` manifest.json.',
-        [Triplet, ReleaseTag]);
-
-    if StartsWithIgnoreCase(AssetName, 'https://') or
-       StartsWithIgnoreCase(AssetName, 'http://') or
-       StartsWithIgnoreCase(AssetName, 'file://') then
-      Result.Url := AssetName
-    else
-      Result.Url := JoinUrlSegment(JoinUrlSegment(BaseUrl, ReleaseTag), AssetName);
-
-    Result.Sha256 := NormSha;
-    Result.SizeBytes := JsonGetInt64(TargetObj, 'size', 0);
-  finally
-    Root.Free;
-  end;
-end;
 
 function NormalizeWindowsPathSegment(const Entry: string): string;
 begin
@@ -1912,8 +1565,8 @@ end;
 
 function UpdateSelf(const Options: TSelfUpdateOptions): TSelfUpdateResult;
 var
-  BaseUrl, ResolvedChan, CurVer, Triplet, ExeName: string;
-  IndexUrl, IndexText, ReleaseTag, ManifestUrl, ManifestText: string;
+  Channel: TSdkChannel;
+  BaseUrl, CurVer, Triplet, ExeName, ReleaseTag, ManifestText: string;
   Asset: TSelfReleaseAsset;
   ExplicitVersion, BinaryPresent: Boolean;
   StageDir, ZipPath, ExtractDir, ActualSha, ExtractedExe: string;
@@ -1923,7 +1576,7 @@ begin
   if CurVer = '' then
     CurVer := NIK_VERSION;
 
-  ResolvedChan := NormalizeSelfChannel(Options.Channel, CurVer);
+  Channel := NormalizeSelfChannel(Options.Channel, CurVer);
   BaseUrl := Trim(Options.BaseUrl);
   if BaseUrl = '' then
     BaseUrl := DefaultSelfReleaseBaseUrl;
@@ -1936,15 +1589,13 @@ begin
   Result.NikrunHome := GetNikrunHomeDir;
   Result.BinaryPath := JoinPath(GetNikrunBinDir, ExeName);
   Result.CurrentVersion := CurVer;
-  Result.Channel := ResolvedChan;
+  Result.Channel := SdkChannelName(Channel);
   Result.CheckOnly := Options.CheckOnly;
 
   if not Options.Quiet then
-    LogStep('Checking Nikrun CLI releases (%s channel)...', [ResolvedChan]);
+    LogStep('Checking Nikrun CLI releases (%s channel)...', [Result.Channel]);
 
-  IndexUrl := JoinUrlSegment(JoinUrlSegment(BaseUrl, 'channels'), 'index.json');
-  IndexText := HttpGetText(IndexUrl);
-  ReleaseTag := ResolveSelfReleaseTag(IndexText, ResolvedChan, Options.RequestedVersion);
+  ReleaseTag := ResolveSelfReleaseTag(HttpGetText(SelfChannelIndexUrl(BaseUrl)), Channel, Options.RequestedVersion);
 
   Result.TargetVersion := ReleaseTag;
   Result.TargetCleanVersion := ExtractCleanVersion(ReleaseTag);
@@ -1955,9 +1606,8 @@ begin
   if Options.CheckOnly or (not Result.UpdateAvailable) then
     Exit;
 
-  ManifestUrl := JoinUrlSegment(JoinUrlSegment(BaseUrl, ReleaseTag), 'manifest.json');
   try
-    ManifestText := HttpGetText(ManifestUrl);
+    ManifestText := HttpGetText(SelfReleaseManifestUrl(BaseUrl, ReleaseTag));
   except
     on E: Exception do
     begin
