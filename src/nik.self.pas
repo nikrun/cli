@@ -11,8 +11,6 @@ uses
   SysUtils, nik.types;
 
 const
-  SelfProfileMarkerStart    = '# >>> nikrun >>>';
-  SelfProfileMarkerEnd      = '# <<< nikrun <<<';
   SelfWindowsUninstallSubKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Nikrun CLI';
   SelfWindowsEnvironmentSubKey = 'Environment';
   EnvSelfTestWinRegRoot     = 'NIKRUN_SELF_TEST_WIN_REG_ROOT';
@@ -116,13 +114,6 @@ function DefaultSelfUpdateOptions: TSelfUpdateOptions;
 { Full path to the currently executing nik binary. }
 function GetCurrentExecutablePath: string;
 
-{ Path list helpers used on Windows (';'-separated user PATH) and Unix ('# >>> nikrun >>>' profile blocks). }
-function AddEntryToWindowsPathList(const RawPath, DirToAdd: string; out UpdatedPath: string): Boolean;
-function RemoveEntryFromWindowsPathList(const RawPath, DirToRemove: string; out UpdatedPath: string): Boolean;
-function UpsertUnixProfilePathBlock(const ExistingContent, PathExportExpr: string; out UpdatedContent: string): Boolean;
-function RemoveUnixProfilePathBlock(const ExistingContent: string; out UpdatedContent: string;
-  const ExpectedPathExpr: string = ''): Boolean;
-
 { Executes 'nik self install', 'nik self uninstall', and 'nik self update'. }
 function InstallSelf(const Options: TSelfInstallOptions; const PlatformCfg: TSelfPlatformConfig): TSelfInstallResult; overload;
 function InstallSelf(const Options: TSelfInstallOptions): TSelfInstallResult; overload;
@@ -136,7 +127,7 @@ implementation
 
 uses
   Classes, fpjson, jsonparser,
-  nik.paths, nik.fs, nik.host, nik.platform, nik.version, nik.sdk, nik.self.release,
+  nik.paths, nik.fs, nik.host, nik.platform, nik.version, nik.sdk, nik.self.release, nik.self.shellpath,
   nik.json, nik.http, nik.download, nik.sha256, nik.archive,
   nik.process.runner, nik.process.nik, nik.log
   {$IFDEF WINDOWS}
@@ -185,306 +176,6 @@ function WinQueryFullProcessImageNameW(hProcess: THandle; dwFlags: DWORD;
   lpExeName: PWideChar; var lpdwSize: DWORD): BOOL; stdcall;
   external 'kernel32' name 'QueryFullProcessImageNameW';
 {$ENDIF}
-
-function SameFilePath(const LeftPath, RightPath: string): Boolean;
-var
-  NormLeft, NormRight: string;
-begin
-  if (Trim(LeftPath) = '') or (Trim(RightPath) = '') then
-    Exit(False);
-  NormLeft := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Trim(LeftPath))));
-  NormRight := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Trim(RightPath))));
-  {$IFDEF WINDOWS}
-  Result := SameText(NormLeft, NormRight);
-  {$ELSE}
-  Result := NormLeft = NormRight;
-  {$ENDIF}
-end;
-
-{$IFDEF WINDOWS}
-function IsPathInsideOrEqual(const CandidatePath, RootDir: string): Boolean;
-var
-  NormCandidate, NormRoot, RootPrefix: string;
-begin
-  if (Trim(CandidatePath) = '') or (Trim(RootDir) = '') then
-    Exit(False);
-  NormCandidate := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Trim(CandidatePath))));
-  NormRoot := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Trim(RootDir))));
-  if SameText(NormCandidate, NormRoot) then
-    Exit(True);
-  RootPrefix := IncludeTrailingPathDelimiter(NormRoot);
-  Result := (Length(NormCandidate) > Length(RootPrefix)) and
-            SameText(Copy(NormCandidate, 1, Length(RootPrefix)), RootPrefix);
-end;
-{$ENDIF}
-
-function NormalizeWindowsPathSegment(const Entry: string): string;
-begin
-  Result := Trim(Entry);
-  if (Length(Result) >= 2) and (Result[1] = '"') and (Result[Length(Result)] = '"') then
-    Result := Trim(Copy(Result, 2, Length(Result) - 2));
-  Result := NormalizeNativeSeparators(Result);
-  while (Length(Result) > 3) and (Result[Length(Result)] = DirectorySeparator) do
-    Delete(Result, Length(Result), 1);
-end;
-
-procedure SplitSemicolonEntries(const RawPath: string; out Entries: TStringArray);
-var
-  Rest, Part: string;
-  P: Integer;
-begin
-  Entries := nil;
-  Rest := RawPath;
-  while Rest <> '' do
-  begin
-    P := Pos(';', Rest);
-    if P = 0 then
-    begin
-      Part := Trim(Rest);
-      Rest := '';
-    end
-    else
-    begin
-      Part := Trim(Copy(Rest, 1, P - 1));
-      Delete(Rest, 1, P);
-    end;
-    if Part <> '' then
-      AppendString(Entries, Part);
-  end;
-end;
-
-function JoinSemicolonEntries(const Entries: array of string): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to High(Entries) do
-  begin
-    if I > 0 then
-      Result := Result + ';';
-    Result := Result + Entries[I];
-  end;
-end;
-
-function AddEntryToWindowsPathList(const RawPath, DirToAdd: string; out UpdatedPath: string): Boolean;
-var
-  Entries: TStringArray;
-  NormTarget: string;
-  I: Integer;
-begin
-  NormTarget := NormalizeWindowsPathSegment(DirToAdd);
-  if NormTarget = '' then
-  begin
-    UpdatedPath := RawPath;
-    Exit(False);
-  end;
-
-  SplitSemicolonEntries(RawPath, Entries);
-  for I := 0 to High(Entries) do
-    if SameText(NormalizeWindowsPathSegment(Entries[I]), NormTarget) then
-    begin
-      UpdatedPath := JoinSemicolonEntries(Entries);
-      Exit(False);
-    end;
-
-  AppendString(Entries, ExcludeTrailingPathDelimiter(Trim(DirToAdd)));
-  UpdatedPath := JoinSemicolonEntries(Entries);
-  Result := True;
-end;
-
-function RemoveEntryFromWindowsPathList(const RawPath, DirToRemove: string; out UpdatedPath: string): Boolean;
-var
-  Entries, Kept: TStringArray;
-  NormTarget: string;
-  I: Integer;
-begin
-  Result := False;
-  NormTarget := NormalizeWindowsPathSegment(DirToRemove);
-  if (NormTarget = '') or (Trim(RawPath) = '') then
-  begin
-    UpdatedPath := RawPath;
-    Exit(False);
-  end;
-
-  SplitSemicolonEntries(RawPath, Entries);
-  Kept := nil;
-  for I := 0 to High(Entries) do
-  begin
-    if SameText(NormalizeWindowsPathSegment(Entries[I]), NormTarget) then
-      Result := True
-    else
-      AppendString(Kept, Entries[I]);
-  end;
-
-  if Result then
-    UpdatedPath := JoinSemicolonEntries(Kept)
-  else
-    UpdatedPath := RawPath;
-end;
-
-procedure SplitLinesPreserveLf(const Content: string; out Lines: TStringArray; out TrailingNewline: Boolean);
-var
-  Normalized: string;
-  StartIdx, I: Integer;
-begin
-  Lines := nil;
-  Normalized := StringReplace(Content, #13#10, #10, [rfReplaceAll]);
-  Normalized := StringReplace(Normalized, #13, #10, [rfReplaceAll]);
-  if Normalized = '' then
-  begin
-    TrailingNewline := False;
-    Exit;
-  end;
-
-  TrailingNewline := Normalized[Length(Normalized)] = #10;
-  StartIdx := 1;
-  for I := 1 to Length(Normalized) do
-  begin
-    if Normalized[I] = #10 then
-    begin
-      AppendString(Lines, Copy(Normalized, StartIdx, I - StartIdx));
-      StartIdx := I + 1;
-    end;
-  end;
-  if StartIdx <= Length(Normalized) then
-    AppendString(Lines, Copy(Normalized, StartIdx, MaxInt));
-end;
-
-function JoinLinesLf(const Lines: array of string; TrailingNewline: Boolean): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to High(Lines) do
-  begin
-    if I > 0 then
-      Result := Result + #10;
-    Result := Result + Lines[I];
-  end;
-  if (Length(Lines) > 0) and TrailingNewline then
-    Result := Result + #10;
-end;
-
-function UpsertUnixProfilePathBlock(const ExistingContent, PathExportExpr: string; out UpdatedContent: string): Boolean;
-var
-  Lines, OutLines: TStringArray;
-  TrailingLf, InBlock, Replaced: Boolean;
-  ExportLine: string;
-  I: Integer;
-begin
-  ExportLine := 'export PATH="' + PathExportExpr + ':$PATH"';
-  SplitLinesPreserveLf(ExistingContent, Lines, TrailingLf);
-  OutLines := nil;
-  InBlock := False;
-  Replaced := False;
-
-  for I := 0 to High(Lines) do
-  begin
-    if Trim(Lines[I]) = SelfProfileMarkerStart then
-    begin
-      InBlock := True;
-      if not Replaced then
-      begin
-        AppendString(OutLines, SelfProfileMarkerStart);
-        AppendString(OutLines, ExportLine);
-        AppendString(OutLines, SelfProfileMarkerEnd);
-        Replaced := True;
-      end;
-      Continue;
-    end;
-    if InBlock then
-    begin
-      if Trim(Lines[I]) = SelfProfileMarkerEnd then
-        InBlock := False;
-      Continue;
-    end;
-    AppendString(OutLines, Lines[I]);
-  end;
-
-  if not Replaced then
-  begin
-    if (Length(OutLines) > 0) and (Trim(OutLines[High(OutLines)]) <> '') then
-      AppendString(OutLines, '');
-    AppendString(OutLines, SelfProfileMarkerStart);
-    AppendString(OutLines, ExportLine);
-    AppendString(OutLines, SelfProfileMarkerEnd);
-  end;
-
-  UpdatedContent := JoinLinesLf(OutLines, True);
-  Result := UpdatedContent <> StringReplace(StringReplace(ExistingContent, #13#10, #10, [rfReplaceAll]), #13, #10, [rfReplaceAll]);
-end;
-
-function RemoveUnixProfilePathBlock(const ExistingContent: string; out UpdatedContent: string;
-  const ExpectedPathExpr: string): Boolean;
-var
-  Lines, OutLines, BlockLines: TStringArray;
-  TrailingLf, InBlock, RemovedAny, BlockMatches: Boolean;
-  ExpectedSnippet: string;
-  I, J: Integer;
-begin
-  SplitLinesPreserveLf(ExistingContent, Lines, TrailingLf);
-  OutLines := nil;
-  BlockLines := nil;
-  InBlock := False;
-  RemovedAny := False;
-  if ExpectedPathExpr <> '' then
-    ExpectedSnippet := '"' + ExpectedPathExpr + ':$PATH"'
-  else
-    ExpectedSnippet := '';
-
-  for I := 0 to High(Lines) do
-  begin
-    if Trim(Lines[I]) = SelfProfileMarkerStart then
-    begin
-      InBlock := True;
-      BlockLines := nil;
-      AppendString(BlockLines, Lines[I]);
-      Continue;
-    end;
-    if InBlock then
-    begin
-      AppendString(BlockLines, Lines[I]);
-      if Trim(Lines[I]) = SelfProfileMarkerEnd then
-      begin
-        InBlock := False;
-        BlockMatches := ExpectedSnippet = '';
-        if not BlockMatches then
-          for J := 0 to High(BlockLines) do
-            if Pos(ExpectedSnippet, BlockLines[J]) > 0 then
-            begin
-              BlockMatches := True;
-              Break;
-            end;
-
-        if BlockMatches then
-        begin
-          RemovedAny := True;
-          if (Length(OutLines) > 0) and (OutLines[High(OutLines)] = '') then
-            SetLength(OutLines, Length(OutLines) - 1);
-        end
-        else
-          for J := 0 to High(BlockLines) do
-            AppendString(OutLines, BlockLines[J]);
-        BlockLines := nil;
-      end;
-      Continue;
-    end;
-    AppendString(OutLines, Lines[I]);
-  end;
-
-  if InBlock then
-    for J := 0 to High(BlockLines) do
-      AppendString(OutLines, BlockLines[J]);
-
-  if not RemovedAny then
-  begin
-    UpdatedContent := ExistingContent;
-    Exit(False);
-  end;
-
-  UpdatedContent := JoinLinesLf(OutLines, TrailingLf or (Length(OutLines) > 0));
-  Result := True;
-end;
 
 function DefaultSelfPlatformConfig: TSelfPlatformConfig;
 var
@@ -977,7 +668,7 @@ begin
   TempDir := Trim(PreferredTempDir);
   if TempDir = '' then
     TempDir := ExcludeTrailingPathDelimiter(GetTempDir(False));
-  if (TempDir <> '') and (not IsPathInsideOrEqual(TempDir, NikrunHome)) then
+  if (TempDir <> '') and (not IsPathInside(TempDir, NikrunHome)) then
   begin
     CandidateTrash := IncludeTrailingPathDelimiter(TempDir) +
       Format('nik-uninstall-%d-%d.exe', [Pid, Tick]);
@@ -1081,32 +772,6 @@ begin
   end;
 end;
 {$ENDIF}
-
-function IsDirInCurrentPathEnv(const TargetDir: string): Boolean;
-var
-  RawPath, Rest, Seg: string;
-  P: Integer;
-begin
-  Result := False;
-  RawPath := SysUtils.GetEnvironmentVariable('PATH');
-  Rest := RawPath;
-  while Rest <> '' do
-  begin
-    P := Pos(PathSeparator, Rest);
-    if P = 0 then
-    begin
-      Seg := Trim(Rest);
-      Rest := '';
-    end
-    else
-    begin
-      Seg := Trim(Copy(Rest, 1, P - 1));
-      Delete(Rest, 1, P);
-    end;
-    if (Seg <> '') and SameFilePath(Seg, TargetDir) then
-      Exit(True);
-  end;
-end;
 
 function ConfigureUnixShellProfiles(const BinDir: string; const PlatformCfg: TSelfPlatformConfig;
   out AlreadyOnPath: Boolean; out UpdatedProfiles: TStringArray): Boolean;
