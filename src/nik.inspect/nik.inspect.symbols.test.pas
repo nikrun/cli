@@ -84,11 +84,13 @@ type
     procedure TestFpDocFallbackForSdkSymbols;
     procedure TestTypeShapesAsInTheOutline;
     procedure TestTypesWithoutMembersAreNoClasses;
+    procedure TestPathLongerThan255Characters;
   end;
 
 implementation
 
 uses
+  Classes,
   nik.sdk, nik.sdk.component, nik.sdk.component.docs,
   nik.types, nik.platform, nik.host, nik.paths, nik.fs, nik.testkit, nik.sdk.testkit;
 
@@ -1245,6 +1247,43 @@ begin
   WriteFakeSdk(FHome, '3.2.2');
   AssertEquals('Unit not found: `Nope` (checked project, dependency and SDK unit sources in `' +
     JoinPath(FHome, NormalizeNativeSeparators('sdk/compilers/fake-sdk')) + '`).', ErrorOf('X', 'Nope'));
+end;
+
+procedure TInspectSymbolTests.TestPathLongerThan255Characters;
+var
+  Dir: string;
+  Res: TInspectSymbolResult;
+
+  procedure WriteUnitWith(const FileName, Names: string);
+  var
+    Source: TStringList;
+  begin
+    // Not WriteFileTextUtf8: the name of its temporary file is too long here
+    Source := TStringList.Create;
+    try
+      Source.Text := 'unit longone;' + LineEnding + 'interface' + LineEnding + 'var ' + Names + ': Integer;' +
+        LineEnding + 'implementation' + LineEnding + 'end.';
+      Source.SaveToFile(JoinPath(Dir, FileName));
+    finally
+      Source.Free;
+    end;
+  end;
+
+begin
+  // The most Windows allows without a prefix: 247 characters for the directory, 259 for the file. Path and
+  // position are equal up to character 255
+  Dir := JoinPath(FProject, 'src');
+  while Length(Dir) < 230 do
+    Dir := JoinPath(Dir, StringOfChar('d', 10));
+  Dir := JoinPath(Dir, StringOfChar('e', 246 - Length(Dir)));
+  EnsureDirExists(Dir);
+  WriteUnitWith('longone.pas', 'LongA, LongB, LongC');
+  WriteUnitWith('longone.pp', 'LongD');
+  AssertEquals('length of the path', 259, Length(JoinPath(Dir, 'longone.pas')));
+  WriteFileTextUtf8(JoinPath(FProject, 'nik.yaml'), StringReplace(SampleManifest, '[src]', '["src/**"]', []));
+
+  Res := InspectSymbol('Long', '', 'project', FProject, 'debug', False, False, False, 25);
+  AssertEquals('every variable of both files', 4, Length(Res.Matches));
 end;
 
 initialization

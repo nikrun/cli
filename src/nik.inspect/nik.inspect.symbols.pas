@@ -104,7 +104,7 @@ function InspectSymbol(const Query, UnitFilter, Scope, ManifestOverride, Profile
 implementation
 
 uses
-  Classes, Contnrs, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
+  Classes, CodeCache, CodeToolManager, CodeTree, PascalParserTool, BasicCodeTools,
   nik.types, nik.paths, nik.lsp.workspace, nik.lsp.codetools, nik.lsp.index, nik.lsp.hover, nik.docs.store,
   nik.protocol.rpc.uri, nik.inspect.units;
 
@@ -143,7 +143,7 @@ type
     FAllSections: Boolean;
     FLimit: Integer;
     FDocsStore: TNikDocsStore;
-    FSeen: TFPHashList;
+    FSeen: TStringList;  { a key list }
     FMatches: TInspectSymbolMatchArray;
     FTruncated: Boolean;
     // The unit being searched
@@ -605,7 +605,7 @@ begin
   FAllSections := AllSections;
   FLimit := Limit;
   FDocsStore := DocsStore;
-  FSeen := TFPHashList.Create;
+  FSeen := CreateKeyList;
 end;
 
 destructor TSymbolSearch.Destroy;
@@ -665,14 +665,14 @@ begin
   // An include file that several units use declares its symbols once
   DeclFile := ExpandFileName(NormalizeNativeSeparators(Caret.Code.Filename));
   Key := LowerCase(DeclFile) + ':' + IntToStr(Caret.Y) + ':' + IntToStr(Caret.X) + ':' + LowerCase(Name);
-  if FSeen.Find(Key) <> nil then
+  if FSeen.IndexOf(Key) >= 0 then
     Exit;
   if Length(FMatches) >= FLimit then
   begin
     FTruncated := True;
     Exit;
   end;
-  FSeen.Add(Key, Self);
+  FSeen.Add(Key);
 
   ExtractPascalSymbolSignatureAndDoc(FUnitFile.FilePath, DeclFile, Caret.Y, Caret.X, Signature, Doc, FDocsStore);
   Match.Name := Name;

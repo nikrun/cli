@@ -24,9 +24,7 @@ type
   TNikSymbolIndex = class
   private
     FFiles: TFPList;           // Owns TPasIndexedFile (workspace symbol & uses cache)
-    { NormalizedKey -> TObject(PtrUInt(FileIndex + 1)), sorted, compared byte by byte. Not a TFPHashList:
-      its keys are shortstrings in Free Pascal 3.2.2, and URIs longer than 255 characters would collide. }
-    FFileKeys: TStringList;
+    FFileKeys: TStringList;    // NormalizedKey -> TObject(PtrUInt(FileIndex + 1)), a key list
     FFileModuleHash: TFPHashList;        // O(1) ModuleNameLower -> TPasIndexedFile
     FInterfaceUnits: TFPList;            // Owns TPasInterfaceUnit (on-demand interface cache)
     FInterfaceUnitHash: TFPHashList;     // O(1) ModuleNameLower -> TPasInterfaceUnit
@@ -357,10 +355,7 @@ begin
   inherited Create;
   SilenceCodeToolsLogger;
   FFiles := TFPList.Create;
-  FFileKeys := TStringList.Create;
-  FFileKeys.CaseSensitive := True;
-  FFileKeys.UseLocale := False;
-  FFileKeys.Sorted := True;
+  FFileKeys := CreateKeyList;
   FFileKeys.Duplicates := dupError;
   FFileModuleHash := TFPHashList.Create;
   FInterfaceUnits := TFPList.Create;

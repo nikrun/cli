@@ -51,7 +51,7 @@ implementation
 uses
   SysUtils, Classes, DateUtils,
   LazFileCache, CodeAtom, CodeToolManager,
-  nik.paths;
+  nik.types, nik.paths;
 
 const
   { How many seconds apart two changes of a file may be and leave it with the same time: 2 on FAT, and one more
@@ -242,12 +242,7 @@ begin
   if FileAgeCached(FilePath) < DateTimeToUnix(LocalTimeToUniversal(Now)) - FileTimeResolution then
     Exit;
   if GRecentFiles = nil then
-  begin
-    GRecentFiles := TStringList.Create;
-    GRecentFiles.CaseSensitive := True;
-    GRecentFiles.Sorted := True;
-    GRecentFiles.Duplicates := dupIgnore;
-  end;
+    GRecentFiles := CreateKeyList;
   GRecentFiles.Add(FilePath);
 end;
 

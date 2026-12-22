@@ -1,7 +1,7 @@
 unit nik.types.test;
 
 { fpcunit tests for ENikError (every error ends the program with a non-zero exit code)
-  and for AppendUniqueString. }
+  and for the helpers for strings and characters. }
 
 interface
 
@@ -31,6 +31,7 @@ type
     procedure TestJoinCommaSeparated;
     procedure TestIsDigitsOnly;
     procedure TestAppendStringKeepsEveryValue;
+    procedure TestKeyListComparesTheWholeKey;
   end;
 
   TCharClassTests = class(TTestCase)
@@ -43,7 +44,7 @@ type
 implementation
 
 uses
-  nik.types;
+  Classes, nik.types;
 
 procedure TNikErrorTests.TestPlainErrorExitsWithOne;
 var
@@ -250,6 +251,28 @@ begin
   AssertEquals('a', Items[0]);
   AssertEquals('', Items[1]);
   AssertEquals('a', Items[2]);
+end;
+
+procedure TStringHelperTests.TestKeyListComparesTheWholeKey;
+var
+  Keys: TStringList;
+  Long: string;
+  Index: Integer;
+begin
+  Long := StringOfChar('d', 300);
+  Keys := CreateKeyList;
+  try
+    Keys.Add(Long + 'b');
+    Keys.Add(Long + 'a');
+    Keys.Add(Long + 'a');
+    Keys.Add(Long + 'A');
+    AssertEquals('each once, with case', 3, Keys.Count);
+    AssertTrue(Keys.Find(Long + 'b', Index));
+    AssertEquals('sorted', 2, Index);
+    AssertFalse(Keys.Find(Long, Index));
+  finally
+    Keys.Free;
+  end;
 end;
 
 procedure TCharClassTests.TestAsciiDigitsAndLetters;

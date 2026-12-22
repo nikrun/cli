@@ -3,7 +3,7 @@ unit nik.types;
 interface
 
 uses
-  SysUtils;
+  SysUtils, Classes;
 
 const
   ENV_NIKRUN_HOME = 'NIKRUN_HOME';
@@ -48,6 +48,9 @@ procedure RaiseSourceError(const Path: string; Line: Integer; const Fmt: string;
 procedure AppendUniqueString(var Items: TStringArray; const Value: string; IgnoreCase: Boolean);
 { Appends Value to Items, also when it is empty or already there. }
 procedure AppendString(var Items: TStringArray; const Value: string);
+{ An empty sorted list of keys, each once and compared byte by byte. For paths and URIs, which may be longer
+  than the 255 characters a TFPHashList of Free Pascal 3.2.2 keeps of a key. }
+function CreateKeyList: TStringList;
 
 { True when Text begins (ends) with Prefix (Suffix), ASCII letters compared without case. }
 function StartsWithIgnoreCase(const Text, Prefix: string): Boolean;
@@ -103,6 +106,15 @@ constructor ESourceError.CreateAtFmt(const SourcePath: string; SourceLine: Integ
   const Args: array of const);
 begin
   CreateAt(SourcePath, SourceLine, Format(Fmt, Args));
+end;
+
+function CreateKeyList: TStringList;
+begin
+  Result := TStringList.Create;
+  Result.CaseSensitive := True;
+  Result.UseLocale := False;
+  Result.Sorted := True;
+  Result.Duplicates := dupIgnore;
 end;
 
 procedure RaiseSourceError(const Path: string; Line: Integer; const Detail: string);

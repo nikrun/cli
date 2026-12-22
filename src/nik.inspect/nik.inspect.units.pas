@@ -7,7 +7,7 @@ unit nik.inspect.units;
 interface
 
 uses
-  SysUtils, Contnrs, nik.sdk.component.compiler, nik.lsp.workspace;
+  SysUtils, Classes, nik.sdk.component.compiler, nik.lsp.workspace;
 
 type
   { A Pascal file and where it comes from. }
@@ -63,7 +63,7 @@ type
     FContainerLower: string;
     FAllSections: Boolean;
     FEntries: array of TEntry;
-    FSeen: TFPHashList;
+    FSeen: TStringList;  { a key list, the objects are the index in FEntries }
     procedure Add(const FilePath, Origin, PackageName: string; IsMatch: Boolean);
     procedure AddDirectory(const Dir, Origin, PackageName: string);
     procedure AddRtl;
@@ -467,7 +467,7 @@ begin
   FMemberLower := LowerCase(MemberName);
   FContainerLower := LowerCase(ContainerName);
   FAllSections := AllSections;
-  FSeen := TFPHashList.Create;
+  FSeen := CreateKeyList;
 end;
 
 destructor TSymbolFiles.Destroy;
@@ -489,15 +489,13 @@ end;
 procedure TSymbolFiles.Add(const FilePath, Origin, PackageName: string; IsMatch: Boolean);
 var
   FullPath: string;
-  Index: Integer;
+  Index, KeyIndex: Integer;
 begin
   FullPath := ExpandFileName(NormalizeNativeSeparators(FilePath));
-  // The hash holds the index + 1, 0 is no entry
-  Index := Integer(PtrUInt(FSeen.Find(LowerCase(FullPath)))) - 1;
-  if Index >= 0 then
+  if FSeen.Find(LowerCase(FullPath), KeyIndex) then
   begin
     if IsMatch then
-      FEntries[Index].IsMatch := True;
+      FEntries[Integer(PtrUInt(FSeen.Objects[KeyIndex]))].IsMatch := True;
     Exit;
   end;
   Index := Length(FEntries);
@@ -506,7 +504,7 @@ begin
   FEntries[Index].UnitFile.Origin := Origin;
   FEntries[Index].UnitFile.PackageName := PackageName;
   FEntries[Index].IsMatch := IsMatch;
-  FSeen.Add(LowerCase(FullPath), Pointer(PtrUInt(Index + 1)));
+  FSeen.AddObject(LowerCase(FullPath), TObject(PtrUInt(Index)));
 end;
 
 procedure TSymbolFiles.AddDirectory(const Dir, Origin, PackageName: string);
