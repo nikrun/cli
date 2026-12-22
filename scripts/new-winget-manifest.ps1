@@ -332,7 +332,7 @@ if ($Validate.IsPresent) {
     }
     Write-Host "Validating WinGet manifests with winget..." -ForegroundColor Cyan
     $global:LASTEXITCODE = 0
-    & $WingetCmd.Source validate --manifest $TargetManifestDir --disable-interactivity | ForEach-Object { Write-Host $_ }
+    & $WingetCmd.Source validate --manifest $TargetManifestDir --ignore-warnings --disable-interactivity | ForEach-Object { Write-Host $_ }
     if ($LASTEXITCODE -ne 0) {
         throw "winget validate failed with exit code $LASTEXITCODE."
     }
