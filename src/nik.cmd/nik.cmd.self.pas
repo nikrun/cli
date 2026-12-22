@@ -7,13 +7,6 @@ interface
 uses
   SysUtils, fpjson, Pascaline.Cli.Command, nik.cmd, nik.self.platform, nik.self.lifecycle;
 
-{ The one-line version text: `<version> (<cpu>-<os>, FPC <version>)`. }
-function NikVersionLine: string;
-
-function SelfInstallResultToJson(const Res: TSelfInstallResult): TJSONObject;
-function SelfUpdateResultToJson(const Res: TSelfUpdateResult): TJSONObject;
-function SelfUninstallResultToJson(const Res: TSelfUninstallResult): TJSONObject;
-
 type
   { 'nik self install': installs the running nik binary into ~/.nikrun/bin and registers PATH / Installed Apps. }
   TSelfInstallCommand = class(TReportingCommand)
@@ -81,6 +74,7 @@ implementation
 uses
   Pascaline.Text, nik.types, nik.cli, nik.json, nik.term, nik.logo, nik.host, nik.version;
 
+{ The one-line version text: `<version> (<cpu>-<os>, FPC <version>)`. }
 function NikVersionLine: string;
 begin
   Result := Format('%s (%s, FPC %s)', [NIK_VERSION, GetCompileTimePlatform.Triplet, {$I %FPCVERSION%}]);

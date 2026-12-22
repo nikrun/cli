@@ -10,7 +10,6 @@ const
   NIK_PKG_MARKER    = SOURCE_CACHE_MARKER;
 
 function LoadLockFile(const ProjectDir: string): TLockFile;
-procedure SortLockedPackages(var Packages: TLockedPackageArray);
 function LockedPackageEquals(const A, B: TLockedPackage): Boolean;
 function LockedPackageSetsMatch(const Existing, Desired: TLockedPackageArray): Boolean;
 function FormatLockFileText(const Packages: TLockedPackageArray): string;

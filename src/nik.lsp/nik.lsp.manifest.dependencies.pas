@@ -20,7 +20,6 @@ type
 function ReadDependencySource(Doc: TManifestDocument; KeyLine: Integer): TManifestDependencySource;
 { 'https://host/repo@^1.0' without '@^1.0'; '' for a text without '://'. }
 function UrlWithoutVersion(const Spec: string): string;
-function FindLockedPackage(const Lock: TLockFile; const Url: string; out Package: TLockedPackage): Boolean;
 { The local target and the state in nik.lock as Markdown lines, '' when nothing is known. }
 function DescribeDependency(Doc: TManifestDocument; KeyLine: Integer): string;
 { The same as an inlay hint; False when there is nothing to say. }

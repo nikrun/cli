@@ -59,7 +59,6 @@ procedure TManifestJsonSchemaTests.TestDocumentMetadataAndRootOneOf;
 var
   Root, Props, OneOfItem: TJSONObject;
   OneOfArr: TJSONArray;
-  Formatted: string;
 begin
   Root := BuildManifestJsonSchema;
   try
@@ -82,9 +81,6 @@ begin
   finally
     Root.Free;
   end;
-
-  Formatted := FormatManifestJsonSchema;
-  AssertTrue('ends with LF', (Formatted <> '') and (Formatted[Length(Formatted)] = #10));
 end;
 
 procedure TManifestJsonSchemaTests.TestEachRootKindExcludesTheOthers;

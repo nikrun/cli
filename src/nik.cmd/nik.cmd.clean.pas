@@ -8,12 +8,6 @@ interface
 uses
   SysUtils, fpjson, Pascaline.Cli.Command, nik.cmd, nik.cache;
 
-{ Serializes a cache clean result to JSON (--json); the caller frees the returned object. }
-function CleanResultToJson(const Res: TCacheCleanResult): TJSONObject;
-
-{ Formats a cache clean result as human-readable text. }
-function FormatCleanResult(const Res: TCacheCleanResult): string;
-
 type
   { 'nik clean': cleans .nik/cache for the current project. }
   TCleanCommand = class(TReportingCommand)
@@ -62,6 +56,7 @@ begin
   end;
 end;
 
+{ Serializes a cache clean result to JSON (--json); the caller frees the returned object. }
 function CleanResultToJson(const Res: TCacheCleanResult): TJSONObject;
 begin
   Result := TJSONObject.Create;
@@ -76,6 +71,7 @@ begin
   Result.Add('skipped', EntriesToJsonArray(Res.Skipped));
 end;
 
+{ Formats a cache clean result as human-readable text. }
 function FormatCleanResult(const Res: TCacheCleanResult): string;
 var
   I: Integer;

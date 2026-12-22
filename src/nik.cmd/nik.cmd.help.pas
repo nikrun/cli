@@ -7,9 +7,6 @@ interface
 uses
   Pascaline.Cli.Command;
 
-{ Human-readable nik.yaml manifest reference summary, optionally filtered to one section. }
-function FormatManifestSchema(const SectionFilter: string): string;
-
 { Creates the 'manifest' (alias 'nik.yaml') help topic for 'nik help manifest [section] [--json]'. }
 function NewManifestHelpTopic: THelpTopic;
 
@@ -19,6 +16,7 @@ uses
   SysUtils, fpjson, nik.types, nik.term, nik.manifest.kind, nik.manifest.schema, nik.inspect.manifest,
   nik.inspect.json;
 
+{ Human-readable nik.yaml manifest reference summary, optionally filtered to one section. }
 function FormatManifestSchema(const SectionFilter: string): string;
 var
   Selected: TSchemaSectionEntryArray;

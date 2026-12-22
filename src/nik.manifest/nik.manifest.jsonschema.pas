@@ -11,9 +11,6 @@ uses
 { Builds the Draft-07 JSON Schema object for nik.yaml. Caller frees the returned object. }
 function BuildManifestJsonSchema: TJSONObject;
 
-{ Formats the Draft-07 JSON Schema document for nik.yaml as indented UTF-8 JSON ending with LF. }
-function FormatManifestJsonSchema: string;
-
 implementation
 
 uses
@@ -932,18 +929,6 @@ begin
   except
     Result.Free;
     raise;
-  end;
-end;
-
-function FormatManifestJsonSchema: string;
-var
-  SchemaObj: TJSONObject;
-begin
-  SchemaObj := BuildManifestJsonSchema;
-  try
-    Result := SchemaObj.FormatJSON([], 2) + #10;
-  finally
-    SchemaObj.Free;
   end;
 end;
 

@@ -85,9 +85,6 @@ type
     Matches: TInspectSymbolMatchArray;
   end;
 
-{ Lowercase human/JSON label for an LSP SymbolKind. }
-function InspectSymbolKindName(Kind: TLspSymbolKind): string;
-
 { Parses FilePath using nik.yaml workspace settings (if present) and returns its uses clauses and symbols.
   When InterfaceOnly is True, only symbols from the unit's interface section and interface uses are kept. }
 function InspectFileOutline(const FilePath, ManifestOverride, ProfileName: string;
@@ -177,6 +174,7 @@ type
     property Truncated: Boolean read FTruncated;
   end;
 
+{ Lowercase human/JSON label for an LSP SymbolKind. }
 {$push}{$warn 6018 off}
 function InspectSymbolKindName(Kind: TLspSymbolKind): string;
 begin

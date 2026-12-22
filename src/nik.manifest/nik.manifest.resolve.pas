@@ -16,12 +16,6 @@ function ResolveManifestConfig(const AManifest: TParsedManifest;
   ARequireEntry: Boolean = True;
   ARequireToolchain: Boolean = True): TResolvedManifest;
 
-function ResolveManifestProfile(const AManifest: TParsedManifest;
-  const AProfileName: string): TResolvedManifest; overload;
-function ResolveManifestProfile(const AManifest: TParsedManifest;
-  const AProfileName: string;
-  Target: TPlatform): TResolvedManifest; overload;
-
 { True when a 'targets.<selector>' key applies to Target (case-insensitive, aliases normalized). }
 function TargetSelectorMatches(const Selector: string; Target: TPlatform): Boolean;
 
@@ -551,19 +545,6 @@ begin
     RaiseSourceError(AManifest.ManifestPath, AManifest.RootLine,
       'Missing required `%s.toolchain.fpc` (e.g. `3.2.2` or `3.3.1`).',
       [ArtifactKindOf(Result.Kind).Name]);
-end;
-
-function ResolveManifestProfile(const AManifest: TParsedManifest;
-  const AProfileName: string): TResolvedManifest;
-begin
-  Result := ResolveManifestProfile(AManifest, AProfileName, TPlatform.Unknown);
-end;
-
-function ResolveManifestProfile(const AManifest: TParsedManifest;
-  const AProfileName: string;
-  Target: TPlatform): TResolvedManifest;
-begin
-  Result := ResolveManifestConfig(AManifest, AProfileName, Target, False, True);
 end;
 
 function TargetSelectorMatches(const Selector: string; Target: TPlatform): Boolean;

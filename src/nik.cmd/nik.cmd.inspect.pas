@@ -11,18 +11,6 @@ uses
 { The human-readable summary, one line per fact. }
 function FormatManifestFacts(const Facts: TManifestFacts): string;
 
-{ The human-readable summary of a recursive manifest scan. }
-function FormatRecursiveManifestFacts(const Res: TRecursiveManifestResult): string;
-
-{ The human-readable summary of a Pascal file's outline. }
-function FormatInspectOutline(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): string;
-
-{ The human-readable summary of a resolved unit's interface, uses and optional symbols. }
-function FormatInspectUnit(const UnitRes: TInspectUnitResult; IncludeSource, IncludeOutline: Boolean): string;
-
-{ The human-readable summary of matched symbols with signatures and PasDoc comments. }
-function FormatInspectSymbol(const SymRes: TInspectSymbolResult): string;
-
 type
   { 'nik inspect manifest': the resolved facts of nik.yaml, as text or JSON. }
   TManifestCommand = class(TReportingCommand)
@@ -124,6 +112,7 @@ begin
   Result := NormalizeForwardSlashes(ProjectDir);
 end;
 
+{ The human-readable summary of a recursive manifest scan. }
 function FormatRecursiveManifestFacts(const Res: TRecursiveManifestResult): string;
 var
   I: Integer;
@@ -309,6 +298,7 @@ begin
   end;
 end;
 
+{ The human-readable summary of a Pascal file's outline. }
 function FormatInspectOutline(const Outline: TInspectOutlineResult; InterfaceOnly: Boolean): string;
 var
   Header: string;
@@ -421,6 +411,7 @@ end;
 
 { Inspect unit formatting & reporting }
 
+{ The human-readable summary of a resolved unit's interface, uses and optional symbols. }
 function FormatInspectUnit(const UnitRes: TInspectUnitResult; IncludeSource, IncludeOutline: Boolean): string;
 var
   OriginLabel: string;
@@ -545,6 +536,7 @@ end;
 
 { Inspect symbol formatting & reporting }
 
+{ The human-readable summary of matched symbols with signatures and PasDoc comments. }
 function FormatInspectSymbol(const SymRes: TInspectSymbolResult): string;
 var
   I, LineIdx: Integer;

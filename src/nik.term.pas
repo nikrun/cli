@@ -23,12 +23,11 @@ function UnicodeEnabled: Boolean;
 function CurrentTheme: TTheme;
 function OutOptions: TRenderOptions;
 
-{ Text in the style of a theme role, as an escape sequence string for stdout. }
-function StyleRole(Role: TThemeRole; const Value: string): string;
 { Renders for stdout, without a trailing line break. }
 function RenderOut(const Renderable: IRenderable): string;
 
-{ StyleRole for the roles nik uses (trStrong, trMuted, trSuccess, trWarning, trError). }
+{ Text in the style of a theme role (trStrong, trMuted, trSuccess, trWarning, trError), as an escape sequence
+  string for stdout. }
 function StyleStrong(const Value: string): string;
 function StyleMuted(const Value: string): string;
 function StyleSuccess(const Value: string): string;

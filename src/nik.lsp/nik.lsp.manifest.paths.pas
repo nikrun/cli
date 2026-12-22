@@ -19,10 +19,6 @@ type
 { Adds the entries of the directory typed so far to List, at most 80; List is incomplete when there are more. }
 procedure AddPathCompletions(var List: TLspCompletionList; const ProjectDir: string;
   const Cursor: TManifestCursor; Target: TManifestPathTarget; const Extensions: array of string);
-{ Appends Item to List with Value as what it writes at the cursor: escaped for the quotes around it, quoted when
-  it is no plain value. }
-procedure AddValueCompletion(var List: TLspCompletionList; var Item: TLspCompletionItem;
-  const Cursor: TManifestCursor; const Value: string);
 
 implementation
 
@@ -32,6 +28,8 @@ uses
 const
   MaxPathItems = 80;
 
+{ Appends Item to List with Value as what it writes at the cursor: escaped for the quotes around it, quoted when
+  it is no plain value. }
 procedure AddValueCompletion(var List: TLspCompletionList; var Item: TLspCompletionItem;
   const Cursor: TManifestCursor; const Value: string);
 begin
