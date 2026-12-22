@@ -26,6 +26,7 @@ type
     procedure TestInstallRemoteReuseAndVerifyRollback;
     procedure TestCleanupLeftoversAndConcurrentLiveWorkDirs;
     procedure TestUninstallById;
+    procedure TestALinkedComponentKeepsTheFilesOfItsTarget;
   end;
 
 implementation
@@ -360,6 +361,37 @@ begin
     AssertFalse('dead download dir cleaned', DirectoryExists(DeadDownload));
     AssertTrue('live staging dir preserved', DirectoryExists(LiveStage));
     AssertTrue('live download dir preserved', DirectoryExists(LiveDownload));
+  finally
+    Store.Free;
+  end;
+end;
+
+procedure TSdkComponentStoreTests.TestALinkedComponentKeepsTheFilesOfItsTarget;
+const
+  ComponentId = 'nikrun-sysroot-glibc2.31-x86_64-linux';
+var
+  Store: TSdkComponentStore;
+  Elsewhere, Link, Source: string;
+  Installed: TSdkComponent;
+begin
+  Elsewhere := CreateSysrootFixture(JoinPath(FDir, 'elsewhere'), ComponentId, 'x86_64-linux');
+  Source := CreateSysrootFixture(JoinPath(FDir, 'source'), ComponentId, 'x86_64-linux');
+  Store := TSdkComponentStore.Create(TSdkSysroot);
+  try
+    Link := JoinPath(Store.RootDir, ComponentId);
+    EnsureDirExists(Store.RootDir);
+    MakeDirectoryLink(Link, Elsewhere);
+    Store.UninstallById(ComponentId);
+    AssertFalse('uninstalling removes the link', DirectoryExists(Link));
+    AssertTrue('and leaves the files it led to', FileExists(JoinPath(Elsewhere, 'sysroot/lib/libc.so.6')));
+
+    MakeDirectoryLink(Link, Elsewhere);
+    Installed := Store.InstallFromDirectory(Source, TSdkInstallOptions.Create(True, True));
+    Installed.Free;
+    AssertFalse('the new component takes the place of the link',
+      SamePath(ResolveRealPath(Elsewhere), ResolveRealPath(Link)));
+    AssertTrue('installing over the link leaves the files too',
+      FileExists(JoinPath(Elsewhere, 'sysroot/lib/libc.so.6')));
   finally
     Store.Free;
   end;

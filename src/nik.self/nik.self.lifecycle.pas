@@ -294,6 +294,20 @@ begin
     RemoveDir(DirPath);
 end;
 
+{ Deletes the data in NikrunHome. The directory may be a link to where the data really lies; then both go. }
+procedure PurgeNikrunHome(const NikrunHome: string);
+var
+  DataDir: string;
+begin
+  DataDir := NikrunHome;
+  if IsDirectoryLink(NikrunHome) then
+  begin
+    DataDir := ResolveRealPath(NikrunHome);
+    DeleteDirectoryRecursive(NikrunHome);
+  end;
+  DeleteDirectoryRecursive(DataDir);
+end;
+
 function UninstallSelf(const Options: TSelfUninstallOptions; Platform: TSelfPlatform): TSelfUninstallResult;
 var
   Location: TSelfLocation;
@@ -357,7 +371,7 @@ begin
 
       if ShouldPurge then
       begin
-        DeleteDirectoryRecursive(Result.NikrunHome);
+        PurgeNikrunHome(Result.NikrunHome);
         Result.Purged := not DirectoryExists(Result.NikrunHome);
       end
       else

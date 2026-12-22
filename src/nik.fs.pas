@@ -17,6 +17,10 @@ procedure CopyDirectoryRecursive(const ASrcDir, ADestDir: string);
 procedure MoveDirectoryAtomic(const ASrcDir, ADestDir: string);
 { Renames ASrcFile over ADestFile in one step, replacing an existing file. }
 function ReplaceFileAtomic(const ASrcFile, ADestFile: string): Boolean;
+{ True when Path itself is a link to a directory: a symbolic link, on Windows also a junction. }
+function IsDirectoryLink(const Path: string): Boolean;
+{ Deletes ADir and everything below it, without following links: a link to a directory, ADir itself included,
+  is removed and its target stays as it is. Nothing happens when ADir is empty or missing. }
 procedure DeleteDirectoryRecursive(const ADir: string);
 { Path of where Path really lies: junctions, symbolic links and short (8.3) names resolved, as an absolute
   path. Path itself when it does not exist or cannot be resolved. }
@@ -271,6 +275,42 @@ end;
 
 {$PUSH}
 {$WARN SYMBOL_PLATFORM OFF}
+function IsDirectoryLink(const Path: string): Boolean;
+var
+  LinkPath: string;
+  {$IFDEF UNIX}
+  Info: Stat;
+  {$ELSE}
+  Attributes: LongInt;
+  {$ENDIF}
+begin
+  if (Path = '') or (not DirectoryExists(Path)) then
+    Exit(False);
+  // With a delimiter at the end the system would look at the target
+  LinkPath := ExcludeTrailingPathDelimiter(Path);
+  {$IFDEF UNIX}
+  Result := (fpLStat(RawByteString(LinkPath), Info) = 0) and fpS_ISLNK(Info.st_mode);
+  {$ELSE}
+  Attributes := FileGetAttr(LinkPath);
+  Result := (Attributes <> -1) and ((Attributes and faSymLink) <> 0);
+  {$ENDIF}
+end;
+
+{ Removes the link to a directory at Path, never its target. On Windows DeleteFile cannot do that; RemoveDir
+  deletes only the link. }
+procedure RemoveDirectoryLink(const Path: string);
+var
+  LinkPath: string;
+begin
+  LinkPath := ExcludeTrailingPathDelimiter(Path);
+  {$IFDEF WINDOWS}
+  if not RemoveDir(LinkPath) then
+  {$ELSE}
+  if fpUnlink(LinkPath) <> 0 then
+  {$ENDIF}
+    raise ENikError.CreateFmt('Failed to remove directory link: `%s`', [LinkPath]);
+end;
+
 procedure DeleteDirectoryRecursive(const ADir: string);
 var
   Rec: TSearchRec;
@@ -279,6 +319,11 @@ var
 begin
   if (ADir = '') or (not DirectoryExists(ADir)) then
     Exit;
+  if IsDirectoryLink(ADir) then
+  begin
+    RemoveDirectoryLink(ADir);
+    Exit;
+  end;
 
   if FindFirst(IncludeTrailingPathDelimiter(ADir) + AllFilesMask, faAnyFile or faSymLink, Rec) = 0 then
   begin
@@ -294,16 +339,7 @@ begin
         if IsDir then
           DeleteDirectoryRecursive(FullEntry)
         else if IsSymLink and ((Rec.Attr and faDirectory) <> 0) then
-        begin
-          // A directory symlink or junction is removed itself, never followed. On Windows
-          // DeleteFile cannot remove it; RemoveDir deletes only the link.
-          {$IFDEF WINDOWS}
-          if not RemoveDir(FullEntry) then
-          {$ELSE}
-          if fpUnlink(FullEntry) <> 0 then
-          {$ENDIF}
-            raise ENikError.CreateFmt('Failed to remove directory link: `%s`', [FullEntry]);
-        end
+          RemoveDirectoryLink(FullEntry)
         else
         begin
           {$IFDEF WINDOWS}

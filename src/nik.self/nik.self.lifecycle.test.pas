@@ -23,6 +23,7 @@ type
     procedure TestInstallAndUninstallLifecycle;
     procedure TestUninstallProtectsOtherNikrunHomeRegistration;
     procedure TestUninstallPurgePromptAndFlags;
+    procedure TestPurgeOfALinkedHomeDeletesItsData;
     procedure TestUninstallRunningBinaryPurgesAcrossVolumes;
     procedure TestUninstallMovesTheRunningBinaryToTheTempDirectory;
     procedure TestInstallReplacesTheBinaryAndRemovesOldCopies;
@@ -231,6 +232,38 @@ begin
   AssertFalse(GPromptCalled);
   AssertTrue(UnRes.Purged);
   AssertFalse(DirectoryExists(FHome));
+end;
+
+procedure TSelfLifecycleTests.TestPurgeOfALinkedHomeDeletesItsData;
+var
+  SrcExe, RealHome, Elsewhere: string;
+  InstOpts: TSelfInstallOptions;
+  UnOpts: TSelfUninstallOptions;
+  UnRes: TSelfUninstallResult;
+begin
+  RealHome := JoinPath(FRoot, 'real-home');
+  Elsewhere := JoinPath(FRoot, 'elsewhere');
+  EnsureDirExists(RealHome);
+  WriteFileTextUtf8(JoinPath(Elsewhere, 'keep.txt'), 'keep me');
+  DeleteDirectoryRecursive(FHome);
+  MakeDirectoryLink(FHome, RealHome);
+
+  SrcExe := JoinPath(FRoot, 'nik-src' + GetHostPlatform.ExecutableExt);
+  WriteFileTextUtf8(SrcExe, 'binary');
+  InstOpts := DefaultSelfInstallOptions;
+  InstOpts.SourceExecutable := SrcExe;
+  InstallSelf(InstOpts, FPlatform);
+  WriteFakeSdk(FHome, '3.3.1');
+  MakeDirectoryLink(JoinPath(FHome, 'linked'), Elsewhere);
+
+  UnOpts := DefaultSelfUninstallOptions;
+  UnOpts.CurrentExecutable := SrcExe;
+  UnOpts.Purge := True;
+  UnRes := UninstallSelf(UnOpts, FPlatform);
+  AssertTrue(UnRes.Purged);
+  AssertFalse('the link is removed', DirectoryExists(FHome));
+  AssertFalse('the data it led to is deleted', DirectoryExists(RealHome));
+  AssertTrue('a link among the data is not followed', FileExists(JoinPath(Elsewhere, 'keep.txt')));
 end;
 
 procedure TSelfLifecycleTests.TestUninstallRunningBinaryPurgesAcrossVolumes;

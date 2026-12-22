@@ -47,6 +47,7 @@ type
     procedure TestWriteIfChangedComparesTheTextWithoutBom;
     procedure TestMoveDirectoryFailsFastOnPermanentErrors;
     procedure TestDeleteDoesNotFollowDirectoryLinks;
+    procedure TestDeleteOfADirectoryLinkKeepsItsTarget;
     procedure TestRealPathFollowsDirectoryLinks;
     procedure TestReadOnlyFilesAreStillDeleted;
     procedure TestCopyDirectoryRecursive;
@@ -420,6 +421,30 @@ begin
   DeleteDirectoryRecursive(Root);
   AssertFalse('the tree with the link is removed', DirectoryExists(Root));
   AssertTrue('the link target and its files are not touched', FileExists(JoinPath(Victim, 'keep.txt')));
+end;
+
+procedure TFileOperationTests.TestDeleteOfADirectoryLinkKeepsItsTarget;
+var
+  Victim, Link: string;
+begin
+  Victim := JoinPath(FRoot, 'linked-victim');
+  Link := JoinPath(FRoot, 'given-link');
+  WriteFileTextUtf8(JoinPath(JoinPath(Victim, 'sub'), 'keep.txt'), 'keep me');
+
+  MakeDirectoryLink(Link, Victim);
+  DeleteDirectoryRecursive(Link);
+  AssertFalse('the link is removed', DirectoryExists(Link));
+  AssertTrue('its target keeps the files', FileExists(JoinPath(JoinPath(Victim, 'sub'), 'keep.txt')));
+
+  MakeDirectoryLink(Link, Victim);
+  DeleteDirectoryRecursive(Link + PathDelim);
+  AssertFalse('the link is removed when named with a delimiter at the end', DirectoryExists(Link));
+  AssertTrue('its target still keeps the files', FileExists(JoinPath(JoinPath(Victim, 'sub'), 'keep.txt')));
+
+  MakeDirectoryLink(Link, FRoot);
+  DeleteDirectoryRecursive(JoinPath(Link, 'linked-victim'));
+  AssertFalse('a directory reached through a link is deleted', DirectoryExists(Victim));
+  AssertTrue('the link on the way there stays', DirectoryExists(Link));
 end;
 
 procedure TFileOperationTests.TestCopyDirectoryRecursive;
