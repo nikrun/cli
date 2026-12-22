@@ -285,11 +285,12 @@ const
     'implementation' + LineEnding +
     'function AfterBox: Integer; begin Result := 1; end;' + LineEnding +
     'end.' + LineEnding;
+  Modes: array[0..1] of string = ('objfpc', 'delphi');
 var
   Mode, Dir, UnitPath: string;
   Res: TInspectOutlineResult;
 begin
-  for Mode in ['objfpc', 'delphi'] do
+  for Mode in Modes do
   begin
     Dir := JoinPath(FRoot, Mode);
     EnsureDirExists(JoinPath(Dir, 'src'));
@@ -483,11 +484,13 @@ begin
 end;
 
 procedure TInspectUnitTests.TestPackageOfASiblingDirectory;
+const
+  PackageNames: array[0..1] of string = ('lib', 'lib-extra');
 var
   Name: string;
 begin
   // The directory of lib is the beginning of the directory of lib-extra
-  for Name in ['lib', 'lib-extra'] do
+  for Name in PackageNames do
   begin
     WriteFileTextUtf8(JoinPath(FRoot, Name + '/nik.yaml'),
       'package:' + LineEnding + '  name: ' + Name + LineEnding + '  build:' + LineEnding +
@@ -522,13 +525,16 @@ begin
 end;
 
 procedure TInspectUnitTests.TestExtensionOrder;
+const
+  WrittenExts: array[0..2] of string = ('.p', '.pp', '.pas');
+  OrderedExts: array[0..2] of string = ('.pas', '.pp', '.p');
 var
   Ext: string;
 begin
-  for Ext in ['.p', '.pp', '.pas'] do
+  for Ext in WrittenExts do
     WriteFileTextUtf8(JoinPath(FProject, 'src/many' + Ext), 'unit many;' + LineEnding + 'interface' + LineEnding +
       'implementation' + LineEnding + 'end.' + LineEnding);
-  for Ext in ['.pas', '.pp', '.p'] do
+  for Ext in OrderedExts do
   begin
     AssertEquals('many' + Ext,
       ExtractFileName(InspectUnit('MANY', FProject, 'debug', False, False, False).FilePath));
@@ -1140,13 +1146,16 @@ const
     'implementation' + LineEnding +
     'procedure ShpHidden; begin end;' + LineEnding +
     'end.' + LineEnding;
+  ExpectedEntries: array[0..9] of string = (
+    'constant ShpConst ', 'constructor TShpBox.CreateShp ', 'property TShpBox.ShpItems ',
+    'field TShpBox.FShpB ', 'field TShpBox.ShpShared ', 'record TShpBox.TShpNested ', 'field TShpNested.ShpDeep ',
+    'field TShpVariant.ShpReal ', 'variable ShpOther ', 'function ShpRun '
+  );
 var
   Outlined, Expected: string;
 begin
   Outlined := AssertSearchFindsTheOutline(Members);
-  for Expected in ['constant ShpConst ', 'constructor TShpBox.CreateShp ', 'property TShpBox.ShpItems ',
-    'field TShpBox.FShpB ', 'field TShpBox.ShpShared ', 'record TShpBox.TShpNested ', 'field TShpNested.ShpDeep ',
-    'field TShpVariant.ShpReal ', 'variable ShpOther ', 'function ShpRun '] do
+  for Expected in ExpectedEntries do
     AssertTrue(Expected + 'in ' + Outlined, Pos(Expected, Outlined) > 0);
   AssertEquals('the implementation is left out', 0, Pos('ShpHidden', Outlined));
 end;
@@ -1174,12 +1183,14 @@ begin
 end;
 
 procedure TInspectSymbolTests.TestSdkPackagesOfTheTargetOnly;
+const
+  PackageNames: array[0..1] of string = ('fcl-here', 'fcl-other');
 var
   Sdk, Name: string;
 begin
   WriteFakeSdk(FHome, '3.2.2');
   Sdk := JoinPath(FHome, 'sdk/compilers/fake-sdk');
-  for Name in ['fcl-here', 'fcl-other'] do
+  for Name in PackageNames do
     WriteFileTextUtf8(JoinPath(Sdk, 'source/packages/' + Name + '/src/' + Copy(Name, 5, 9) + '.pp'),
       'unit ' + Copy(Name, 5, 9) + ';' + LineEnding + 'interface' + LineEnding + 'procedure PkgProc;' + LineEnding +
       'implementation' + LineEnding + 'procedure PkgProc; begin end;' + LineEnding + 'end.' + LineEnding);

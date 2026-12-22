@@ -88,12 +88,14 @@ begin
 end;
 
 procedure TInspectUnitsTests.TestUnitNamesAndPaths;
+const
+  Paths: array[0..2] of string = ('src/a', 'src\a', '..a');
 var
   Name: string;
 begin
   CheckIsUnitName('Demo.Sample');
   CheckIsUnitName('');
-  for Name in ['src/a', 'src\a', '..a'] do
+  for Name in Paths do
     try
       CheckIsUnitName(Name);
       Fail(Name + ' is a path');

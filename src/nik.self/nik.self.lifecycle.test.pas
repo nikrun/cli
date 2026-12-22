@@ -28,9 +28,7 @@ type
     procedure TestUninstallMovesTheRunningBinaryToTheTempDirectory;
     procedure TestInstallReplacesTheBinaryAndRemovesOldCopies;
     procedure TestInstallWithoutSourceFails;
-    {$IFDEF WINDOWS}
     procedure TestInstallKeepsTheOtherPathEntries;
-    {$ENDIF}
     procedure TestUpdateCheckOnlyViaFakeHttp;
     procedure TestUpdateInstallsThroughTheDownloadedNik;
     procedure TestUpdateReportsTheErrorOfTheDownloadedNik;
@@ -621,8 +619,8 @@ begin
   AssertFalse('nothing is created', DirectoryExists(FHome));
 end;
 
-{$IFDEF WINDOWS}
 procedure TSelfLifecycleTests.TestInstallKeepsTheOtherPathEntries;
+{$IFDEF WINDOWS}
 var
   InstOpts: TSelfInstallOptions;
   UnOpts: TSelfUninstallOptions;
@@ -648,6 +646,10 @@ begin
   UninstallSelf(UnOpts, FPlatform);
   AssertEquals('C:\Tools;C:\Größe',
     FPlatform.RegistryText('Environment', 'Path', ValueType));
+end;
+{$ELSE}
+begin
+  Ignore('Windows registry PATH exists on Windows only');
 end;
 {$ENDIF}
 

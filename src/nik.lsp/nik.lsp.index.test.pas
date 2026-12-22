@@ -58,9 +58,7 @@ type
     procedure TestClosedWithoutSaving;
     procedure TestClosedUnchangedFollowsTheDisk;
     procedure TestChangedOnDiskWhileOpen;
-    {$IFDEF WINDOWS}
     procedure TestPathInOtherCase;
-    {$ENDIF}
   end;
 
   TLspTypeHoverTests = class(TTestCase)
@@ -808,8 +806,8 @@ begin
   AssertEquals('the disk once it is closed', 'Fresh Part ', Found(UsedConstants));
 end;
 
-{$IFDEF WINDOWS}
 procedure TLspOpenDocumentTests.TestPathInOtherCase;
+{$IFDEF WINDOWS}
 begin
   Open(UpperCase(FLibPath), LibWith('Fresh'));
   AssertEquals('opened in upper case', 'Fresh Part ', Found(UsedConstants));
@@ -817,6 +815,10 @@ begin
   AssertEquals('reported as on disk', 'Fresh Part ', Found(UsedConstants));
   Close(LowerCase(FLibPath));
   AssertEquals('closed in lower case', 'Old Part ', Found(UsedConstants));
+end;
+{$ELSE}
+begin
+  Ignore('file paths are case-insensitive on Windows');
 end;
 {$ENDIF}
 
