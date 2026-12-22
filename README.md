@@ -97,4 +97,4 @@ nik build --profile fpc322 --build-version "v$((Get-Content version.txt).Trim())
 
 Copyright (c) 2026 The Nikrun Contributors.
 
-Licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`) — see [LICENSE](./LICENSE).
+Licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`) — see [LICENSE](./LICENSE) · [Privacy Policy](https://nikrun.dev/docs/reference/privacy).

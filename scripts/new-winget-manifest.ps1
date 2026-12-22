@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-    Generates (and optionally validates or submits) Microsoft WinGet 1.9.0 manifests for Nikrun CLI (Nikrun.Cli).
+    Generates (and optionally validates or submits) Microsoft WinGet 1.28.0 manifests for Nikrun CLI (Nikrun.Cli).
 
 .DESCRIPTION
     Reads a Nikrun CLI release manifest.json (from a local -ManifestPath or fetched from GitHub Releases via
     -VersionTag / the 'stable' channel index), verifies that both x86_64-win64 (x64) and aarch64-win64 (arm64)
-    archives and SHA-256 digests are present, and writes the multi-file WinGet 1.9.0 manifests under:
+    archives and SHA-256 digests are present, and writes the multi-file WinGet 1.28.0 manifests under:
       <OutRoot>/manifests/n/Nikrun/Cli/<PackageVersion>/
 
     Because nik.exe includes 'nik self install' and 'nik self uninstall', the installer manifest uses
@@ -13,8 +13,9 @@
     (identical to install.ps1 and manual archive installs).
 
     With -Validate, runs 'winget validate --manifest <dir>'.
-    With -Submit, commits the manifests to a fork of microsoft/winget-pkgs and opens a pull request using
-    the GitHub CLI ('gh') authenticated via WINGET_GITHUB_TOKEN (or GH_TOKEN).
+    With -Submit, commits the manifests to a fork of microsoft/winget-pkgs and opens a pull request (or updates
+    an already open pull request for the package in-place) using the GitHub CLI ('gh') authenticated via
+    WINGET_GITHUB_TOKEN (or GH_TOKEN).
 
 .EXAMPLE
     .\scripts\new-winget-manifest.ps1 -ManifestPath .\artifacts\manifest.json
@@ -142,13 +143,20 @@ if ($PackageVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$') {
 }
 
 if ([string]::IsNullOrWhiteSpace($ReleaseDate)) {
-    $RawDate = [string](Get-ObjPropValue $ProductNode 'releasedAtUtc')
-    if ([string]::IsNullOrWhiteSpace($RawDate)) {
-        $RawDate = [string](Get-ObjPropValue $ProductNode 'builtAtUtc')
+    $RawDateVal = Get-ObjPropValue $ProductNode 'published_at'
+    if ($null -eq $RawDateVal) {
+        $RawDateVal = Get-ObjPropValue $ProductNode 'releasedAtUtc'
+    }
+    if ($null -eq $RawDateVal) {
+        $RawDateVal = Get-ObjPropValue $ProductNode 'builtAtUtc'
     }
     $ParsedDto = [DateTimeOffset]::MinValue
-    if ((-not [string]::IsNullOrWhiteSpace($RawDate)) -and
-        [DateTimeOffset]::TryParse($RawDate, [System.Globalization.CultureInfo]::InvariantCulture,
+    if ($RawDateVal -is [DateTimeOffset]) {
+        $ReleaseDate = $RawDateVal.UtcDateTime.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+    } elseif ($RawDateVal -is [DateTime]) {
+        $ReleaseDate = $RawDateVal.ToUniversalTime().ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+    } elseif ((-not [string]::IsNullOrWhiteSpace([string]$RawDateVal)) -and
+        [DateTimeOffset]::TryParse([string]$RawDateVal, [System.Globalization.CultureInfo]::InvariantCulture,
             [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$ParsedDto)) {
         $ReleaseDate = $ParsedDto.UtcDateTime.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
     } else {
@@ -210,20 +218,22 @@ New-Item -ItemType Directory -Force -Path $TargetManifestDir | Out-Null
 
 $ReleaseNotesUrl = "https://github.com/$Repository/releases/tag/$ResolvedTag"
 
-# 4. Emit the three canonical WinGet 1.9.0 YAML manifests (UTF-8 without BOM, LF line endings)
+# 4. Emit the three canonical WinGet 1.28.0 YAML manifests (UTF-8 without BOM, LF line endings)
+$ManifestSchemaVersion = '1.28.0'
+
 $VersionYaml = @(
-    '# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.9.0.schema.json'
+    "# yaml-language-server: `$schema=https://aka.ms/winget-manifest.version.$ManifestSchemaVersion.schema.json"
     ''
     "PackageIdentifier: $PackageIdentifier"
     "PackageVersion: $PackageVersion"
     'DefaultLocale: en-US'
     'ManifestType: version'
-    'ManifestVersion: 1.9.0'
+    "ManifestVersion: $ManifestSchemaVersion"
     ''
 ) -join "`n"
 
 $InstallerYaml = @(
-    '# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json'
+    "# yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.$ManifestSchemaVersion.schema.json"
     ''
     "PackageIdentifier: $PackageIdentifier"
     "PackageVersion: $PackageVersion"
@@ -257,12 +267,12 @@ $InstallerYaml = @(
     "    InstallerUrl: $($Arm64Installer.InstallerUrl)"
     "    InstallerSha256: $($Arm64Installer.InstallerSha256)"
     'ManifestType: installer'
-    'ManifestVersion: 1.9.0'
+    "ManifestVersion: $ManifestSchemaVersion"
     ''
 ) -join "`n"
 
 $LocaleYaml = @(
-    '# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json'
+    "# yaml-language-server: `$schema=https://aka.ms/winget-manifest.defaultLocale.$ManifestSchemaVersion.schema.json"
     ''
     "PackageIdentifier: $PackageIdentifier"
     "PackageVersion: $PackageVersion"
@@ -270,12 +280,17 @@ $LocaleYaml = @(
     'Publisher: Nikrun'
     'PublisherUrl: https://nikrun.dev'
     "PublisherSupportUrl: https://github.com/$Repository/issues"
+    'PrivacyUrl: https://nikrun.dev/docs/reference/privacy'
     'Author: Nikrun'
     'PackageName: Nikrun CLI'
     'PackageUrl: https://nikrun.dev'
     'License: GPL-3.0-or-later'
     "LicenseUrl: https://github.com/$Repository/blob/main/LICENSE"
+    'Copyright: Copyright (c) The Nikrun Contributors'
     'ShortDescription: Zero-config toolchain, SDK manager, nik.yaml build system, package manager, and LSP for Free Pascal.'
+    'Description: |-'
+    '  Standalone toolchain, SDK manager, nik.yaml build system, package manager, test runner, and JSON-RPC protocol servers (LSP, DAP, MCP) for Free Pascal & Object Pascal, running strictly in user scope (~/.nikrun).'
+    '  Builds, test runs, and editor/agent servers operate locally offline without telemetry or background network checks; outbound HTTPS/Git connections occur only when explicitly invoked to fetch portable SDKs (nik sdk), declared packages (nik pkg), or CLI updates (nik self update).'
     'Moniker: nik'
     'Tags:'
     '  - compiler'
@@ -285,9 +300,12 @@ $LocaleYaml = @(
     '  - object-pascal'
     '  - pascal'
     '  - toolchain'
+    'Documentations:'
+    '  - DocumentLabel: Documentation'
+    '    DocumentUrl: https://nikrun.dev/docs/'
     "ReleaseNotesUrl: $ReleaseNotesUrl"
     'ManifestType: defaultLocale'
-    'ManifestVersion: 1.9.0'
+    "ManifestVersion: $ManifestSchemaVersion"
     ''
 ) -join "`n"
 
@@ -296,7 +314,7 @@ $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 [System.IO.File]::WriteAllText((Join-Path $TargetManifestDir "$PackageIdentifier.installer.yaml"), $InstallerYaml, $Utf8NoBom)
 [System.IO.File]::WriteAllText((Join-Path $TargetManifestDir "$PackageIdentifier.locale.en-US.yaml"), $LocaleYaml, $Utf8NoBom)
 
-Write-Host "Generated WinGet 1.9.0 manifests for $PackageIdentifier $PackageVersion ($ResolvedTag):" -ForegroundColor Cyan
+Write-Host "Generated WinGet $ManifestSchemaVersion manifests for $PackageIdentifier $PackageVersion ($ResolvedTag):" -ForegroundColor Cyan
 Write-Host "  Directory: $TargetManifestDir"
 Write-Host "  x64:       $($X64Installer.InstallerUrl)"
 Write-Host "  arm64:     $($Arm64Installer.InstallerUrl)"
@@ -426,8 +444,30 @@ if ($Submit.IsPresent) {
             $ErrorActionPreference = $prevErr
         }
 
-        $BranchName  = ($PackageIdentifier.ToLowerInvariant().Replace('.', '-') + "-$PackageVersion")
-        $CommitTitle = "New version: $PackageIdentifier version $PackageVersion"
+        $BranchPrefix = $PackageIdentifier.ToLowerInvariant().Replace('.', '-')
+        $BranchName   = "$BranchPrefix-$PackageVersion"
+        $CommitTitle  = "New version: $PackageIdentifier version $PackageVersion"
+        $PrBody       = "Automated submission of **$PackageIdentifier** ``$PackageVersion`` (``$ResolvedTag``) from [$Repository]($ReleaseNotesUrl)."
+
+        # Reuse an already open PR for this package from ForkOwner if one exists; otherwise open a new PR
+        $ExistingPr = $null
+        $OpenPrsJson = Invoke-NativeChecked -Exe 'gh' -Arguments @(
+            'pr', 'list',
+            '--repo', $UpstreamWingetRepo,
+            '--state', 'open',
+            '--search', $PackageIdentifier,
+            '--limit', '20',
+            '--json', 'number,url,headRefName,headRepositoryOwner'
+        ) -ErrorMessage "Failed to check open pull requests on $UpstreamWingetRepo" -CaptureStdout
+        $OpenPrs = @($OpenPrsJson | ConvertFrom-Json) | Where-Object {
+            ($null -ne $_.headRepositoryOwner) -and
+            ([string]$_.headRepositoryOwner.login -ieq $ResolvedForkOwner) -and
+            ([string]$_.headRefName -like "$BranchPrefix-*")
+        }
+        if ($OpenPrs.Count -gt 0) {
+            $ExistingPr = $OpenPrs | Sort-Object number | Select-Object -First 1
+            $BranchName = ([string]$ExistingPr.headRefName).Trim()
+        }
 
         # Resolve latest master commit & base tree SHA directly on GitHub (no local clone of winget-pkgs needed)
         $RefObj = (Invoke-NativeChecked -Exe 'gh' -Arguments @('api', "repos/$ForkRepo/git/ref/heads/master") -ErrorMessage "Failed to read master ref on $ForkRepo" -CaptureStdout) | ConvertFrom-Json
@@ -486,15 +526,26 @@ if ($Submit.IsPresent) {
         }
         Write-Host "Committed and pushed '$BranchName' ($($NewCommitSha.Substring(0, 8))) to $ForkRepo via GitHub API." -ForegroundColor Cyan
 
-        $PrUrl = Invoke-NativeChecked -Exe 'gh' -Arguments @(
-            'pr', 'create',
-            '--repo', $UpstreamWingetRepo,
-            '--base', 'master',
-            '--head', "${ResolvedForkOwner}:${BranchName}",
-            '--title', $CommitTitle,
-            '--body', "Automated submission of **$PackageIdentifier** ``$PackageVersion`` (``$ResolvedTag``) from [$Repository]($ReleaseNotesUrl)."
-        ) -ErrorMessage "Failed to open pull request against $UpstreamWingetRepo" -CaptureStdout
-        Write-Host "[OK] Opened WinGet PR: $PrUrl" -ForegroundColor Green
+        if ($null -ne $ExistingPr) {
+            $EditBody = "$PrBody`n`n###### Microsoft Reviewers: [Open in CodeFlow](https://microsoft.github.io/open-pr/?codeflow=$($ExistingPr.url))"
+            [void](Invoke-NativeChecked -Exe 'gh' -Arguments @(
+                'pr', 'edit', "$($ExistingPr.number)",
+                '--repo', $UpstreamWingetRepo,
+                '--title', $CommitTitle,
+                '--body', $EditBody
+            ) -ErrorMessage "Failed to update pull request #$($ExistingPr.number) on $UpstreamWingetRepo" -CaptureStdout)
+            Write-Host "[OK] Updated existing WinGet PR #$($ExistingPr.number): $($ExistingPr.url)" -ForegroundColor Green
+        } else {
+            $PrUrl = Invoke-NativeChecked -Exe 'gh' -Arguments @(
+                'pr', 'create',
+                '--repo', $UpstreamWingetRepo,
+                '--base', 'master',
+                '--head', "${ResolvedForkOwner}:${BranchName}",
+                '--title', $CommitTitle,
+                '--body', $PrBody
+            ) -ErrorMessage "Failed to open pull request against $UpstreamWingetRepo" -CaptureStdout
+            Write-Host "[OK] Opened WinGet PR: $PrUrl" -ForegroundColor Green
+        }
     } finally {
         $env:GH_TOKEN = $PrevGhToken
         if (Test-Path -LiteralPath $PayloadWorkDir) {
