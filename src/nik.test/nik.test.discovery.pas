@@ -344,15 +344,6 @@ begin
   Result := I;
 end;
 
-procedure AppendName(var Names: TStringArray; const Name: string);
-var
-  N: Integer;
-begin
-  N := Length(Names);
-  SetLength(Names, N + 1);
-  Names[N] := Name;
-end;
-
 function IsRegisterCall(const Text: string): Boolean;
 begin
   Result := SameText(Text, 'RegisterTest') or SameText(Text, 'RegisterTests') or
@@ -467,7 +458,7 @@ begin
       while (K < Length(Toks)) and (not TokIs(Toks, K, ';')) do
       begin
         if TokIsIdent(Toks, K) and (not TokIs(Toks, K, 'in')) then
-          AppendName(Result.UsedUnits, ReadDottedName(Toks, K))
+          AppendString(Result.UsedUnits, ReadDottedName(Toks, K))
         else
           Inc(K);
       end;
@@ -495,7 +486,7 @@ begin
             Break;
         end
         else if Toks[J].IsIdent then
-          AppendName(Result.RegisteredNames, Toks[J].Text);
+          AppendString(Result.RegisteredNames, Toks[J].Text);
         Inc(J);
       end;
     end;
@@ -723,7 +714,7 @@ begin
   Pending := nil;
   for U := 0 to High(Units) do
     for I := 0 to High(Units[U].UsedUnits) do
-      AppendName(Pending, Units[U].UsedUnits[I]);
+      AppendString(Pending, Units[U].UsedUnits[I]);
 
   while (Length(Pending) > 0) and HasUnresolvedAncestors(Units, Result) do
   begin
@@ -732,7 +723,7 @@ begin
     begin
       if NameInList(Loaded, Pending[I]) then
         Continue;
-      AppendName(Loaded, Pending[I]);
+      AppendString(Loaded, Pending[I]);
       for C := 0 to High(Candidates) do
         if SameText(ChangeFileExt(ExtractFileName(Candidates[C]), ''), Pending[I]) then
         begin
@@ -741,7 +732,7 @@ begin
           SetLength(Result, N + 1);
           Result[N] := Info;
           for U := 0 to High(Info.UsedUnits) do
-            AppendName(Next, Info.UsedUnits[U]);
+            AppendString(Next, Info.UsedUnits[U]);
           Break;
         end;
     end;
@@ -784,13 +775,13 @@ begin
   for U := 0 to High(Res.Units) do
   begin
     for K := 0 to High(Res.Units[U].RegisteredNames) do
-      AppendName(Registered, Res.Units[U].RegisteredNames[K]);
+      AppendString(Registered, Res.Units[U].RegisteredNames[K]);
     for C := 0 to High(Res.Units[U].Classes) do
-      AppendName(TestClassNames, Res.Units[U].Classes[C].Name);
+      AppendString(TestClassNames, Res.Units[U].Classes[C].Name);
   end;
   for U := 0 to High(Res.SupportUnits) do
     for K := 0 to High(Res.SupportUnits[U].RegisteredNames) do
-      AppendName(Registered, Res.SupportUnits[U].RegisteredNames[K]);
+      AppendString(Registered, Res.SupportUnits[U].RegisteredNames[K]);
 
   SetLength(RegistersDynamically, Length(Res.Units));
   for U := 0 to High(Res.Units) do
@@ -815,7 +806,7 @@ begin
         while (Depth < MAX_ANCESTOR_DEPTH) and NameInList(TestClassNames, ParentName) do
         begin
           if not NameInList(Ancestors, ParentName) then
-            AppendName(Ancestors, ParentName);
+            AppendString(Ancestors, ParentName);
           ParentName := ParentOf(ParentName);
           Inc(Depth);
         end;
@@ -886,19 +877,19 @@ begin
     if (not DirectoryExists(RootDir)) or (not IsPathInside(RootDir, AProjectDir)) or
        IsExcludedDir(AProjectDir, RootDir) then
     begin
-      AppendName(Result.SkippedDirs, RootDir);
+      AppendString(Result.SkippedDirs, RootDir);
       Continue;
     end;
-    AppendName(Result.SearchedDirs, RootDir);
+    AppendString(Result.SearchedDirs, RootDir);
 
     if FindFirst(JoinPath(RootDir, '*'), faAnyFile and (not faDirectory), SR) = 0 then
     begin
       try
         repeat
           if IsTestUnitFileName(SR.Name) then
-            AppendName(Files, JoinPath(RootDir, SR.Name))
+            AppendString(Files, JoinPath(RootDir, SR.Name))
           else if IsPascalSourceFileName(SR.Name) then
-            AppendName(Candidates, JoinPath(RootDir, SR.Name));
+            AppendString(Candidates, JoinPath(RootDir, SR.Name));
         until FindNext(SR) <> 0;
       finally
         FindClose(SR);

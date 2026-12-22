@@ -18,21 +18,10 @@ function ComputeCompileCacheFingerprint(const APrepared: TPreparedCompile): stri
   cache was emptied. }
 function EnsureUnitCacheFingerprint(const UnitsDir, Fingerprint: string; Clean: Boolean): Boolean;
 
-procedure AppendArg(var AArgs: TStringArray; const AArg: string);
-
 implementation
 
 uses
   nik.fs, nik.paths, nik.platform, nik.sha256, nik.fpc.catalog, nik.process.runner, nik.process.fpc;
-
-procedure AppendArg(var AArgs: TStringArray; const AArg: string);
-var
-  N: Integer;
-begin
-  N := Length(AArgs);
-  SetLength(AArgs, N + 1);
-  AArgs[N] := AArg;
-end;
 
 function PrepareCompile(const ASpec: TCompileSpec): TPreparedCompile;
 begin

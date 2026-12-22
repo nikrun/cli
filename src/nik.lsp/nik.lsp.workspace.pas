@@ -147,7 +147,7 @@ begin
   // Dialect, defines and search paths; CodeTools reads fpc.cfg itself and compiles nothing
   for I := 0 to High(Args) do
     if FpcArgIsCodeToolsRelevant(Args[I]) then
-      AppendArg(Result, Args[I]);
+      AppendString(Result, Args[I]);
 end;
 
 { The nik.yaml the client names with --manifest, otherwise the one in the workspace folder; '' when the
@@ -304,7 +304,7 @@ begin
         if Generated.UnitChanged then
           DiscardCompiledNikManifest(AContext.CacheSlot.UnitsDir);
         if Generated.Generated then
-          AppendArg(ExtraUnitPaths, Generated.Dir);
+          AppendString(ExtraUnitPaths, Generated.Dir);
       except
         on E: Exception do
           if AWarningMsg = '' then

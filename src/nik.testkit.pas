@@ -330,20 +330,11 @@ begin
   Result := TJSONObject(Data);
 end;
 
-procedure AppendText(var List: TStringArray; const Text: string);
-var
-  N: Integer;
-begin
-  N := Length(List);
-  SetLength(List, N + 1);
-  List[N] := Text;
-end;
-
 { TFakeProcessRunner }
 
 procedure TFakeProcessRunner.AddProgram(const Name: string);
 begin
-  AppendText(FPrograms, Name);
+  AppendString(FPrograms, Name);
 end;
 
 procedure TFakeProcessRunner.QueueOutput(ExitCode: Integer; const StdOut, StdErr: string);
@@ -389,15 +380,15 @@ end;
 
 procedure TFakeHttpClient.AddBody(const Url, Body: string);
 begin
-  AppendText(FBodyUrls, Url);
-  AppendText(FBodies, Body);
+  AppendString(FBodyUrls, Url);
+  AppendString(FBodies, Body);
 end;
 
 function TFakeHttpClient.BodyOf(const Url: string): string;
 var
   I: Integer;
 begin
-  AppendText(Urls, Url);
+  AppendString(Urls, Url);
   for I := 0 to High(FBodyUrls) do
     if FBodyUrls[I] = Url then
       Exit(FBodies[I]);

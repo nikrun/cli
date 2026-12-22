@@ -1573,17 +1573,6 @@ begin
   Result := False;
 end;
 
-procedure AppendStringItem(var Arr: TStringArray; const Item: string);
-var
-  N: Integer;
-begin
-  if Trim(Item) = '' then
-    Exit;
-  N := Length(Arr);
-  SetLength(Arr, N + 1);
-  Arr[N] := Item;
-end;
-
 procedure TNikPascalLspServer.ResolveExtraTestDefines(const FilePath: string;
   out ExtraDefines, ExtraUndefines: TStringArray);
 var
@@ -1598,19 +1587,19 @@ begin
   for I := 0 to High(FTestWorkspace.CompileSpec.Build.Defines) do
     if not ContainsDefineEntry(FWorkspace.CompileSpec.Build.Defines,
       FTestWorkspace.CompileSpec.Build.Defines[I]) then
-      AppendStringItem(ExtraDefines, FTestWorkspace.CompileSpec.Build.Defines[I]);
+      AppendString(ExtraDefines, FTestWorkspace.CompileSpec.Build.Defines[I]);
 
   for I := 0 to High(FWorkspace.CompileSpec.Build.Defines) do
   begin
     DefName := ExtractDefineName(FWorkspace.CompileSpec.Build.Defines[I]);
     if (DefName <> '') and (not ContainsDefineName(FTestWorkspace.CompileSpec.Build.Defines, DefName)) then
-      AppendStringItem(ExtraUndefines, DefName);
+      AppendString(ExtraUndefines, DefName);
   end;
 
   for I := 0 to High(FTestWorkspace.CompileSpec.Build.Undefines) do
     if not ContainsDefineEntry(FWorkspace.CompileSpec.Build.Undefines,
       FTestWorkspace.CompileSpec.Build.Undefines[I]) then
-      AppendStringItem(ExtraUndefines, FTestWorkspace.CompileSpec.Build.Undefines[I]);
+      AppendString(ExtraUndefines, FTestWorkspace.CompileSpec.Build.Undefines[I]);
 end;
 
 procedure TNikPascalLspServer.SendInactiveRegionsNotification(const Uri: string;
