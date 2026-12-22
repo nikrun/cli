@@ -21,8 +21,8 @@ function StringLiteralEnd(const Source: string; Pos, Limit: Integer): Integer;
 function CommentOrStringEnd(const Source: string; Pos, Limit: Integer;
   NestedComments: Boolean): Integer;
 
-{ The value of the integer literal Raw: decimal, $ hexadecimal, % binary or & octal digits, with _ between
-  them and a sign in front. False when Raw is no such literal or its value does not fit. }
+{ The value of the integer literal Raw: decimal, $ hexadecimal, % binary or & octal digits, with _ behind the
+  first of them and a sign in front. False when Raw is no such literal or its value does not fit. }
 function TryParsePascalInt64(const Raw: string; out Value: Int64): Boolean;
 
 { The same for the values from 0 to High(QWord). }
@@ -77,7 +77,8 @@ begin
     Result := FindCommentEnd(Source, Pos, NestedComments);
 end;
 
-{ The value of Digits, digits of the base their prefix names ($, % or &; none: decimal) with _ between them. }
+{ The value of Digits, digits of the base their prefix names ($, % or &; none: decimal) with _ behind the first
+  of them. }
 function TryParseDigits(const Digits: string; out Value: QWord): Boolean;
 var
   I, First, D: Integer;
@@ -95,7 +96,8 @@ begin
     Base := 10;
     First := 1;
   end;
-  if First > Length(Digits) then
+  // A _ needs a digit in front of it: '_1' is an identifier and '$_1' an error
+  if (First > Length(Digits)) or (Digits[First] = '_') then
     Exit(False);
 
   for I := First to Length(Digits) do

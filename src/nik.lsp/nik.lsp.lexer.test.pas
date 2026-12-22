@@ -82,6 +82,12 @@ procedure TLspLexerTests.TestSignedIntegerLiterals;
 begin
   AssertValue('42', 42);
   AssertValue(' 1_000 ', 1000);
+  // As the compiler: any number of _ behind the first digit, also at the end
+  AssertValue('1__0', 10);
+  AssertValue('1_', 1);
+  AssertValue('$F_', 15);
+  AssertValue('%1_0', 2);
+  AssertValue('-&1_7_', -15);
   AssertValue('+7', 7);
   AssertValue('- 7', -7);
   AssertValue('$fF', 255);
@@ -95,6 +101,13 @@ begin
   AssertNone('-');
   AssertNone('$');
   AssertNone('--1');
+  AssertNone('_');
+  AssertNone('_1');
+  AssertNone('-_1');
+  AssertNone('$_');
+  AssertNone('$_F');
+  AssertNone('%_1');
+  AssertNone('&_17');
   AssertNone('1a');
   AssertNone('1.5');
   AssertNone('%2');
@@ -134,6 +147,8 @@ begin
   AssertNone('');
   AssertNone('+');
   AssertNone('%');
+  AssertNone('_');
+  AssertNone('$_FF');
   AssertNone('-1');
   AssertNone('x');
   AssertNone('18446744073709551616');
