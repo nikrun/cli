@@ -1033,9 +1033,9 @@ begin
   end;
   AssertEquals('idx-324[] ', SdkIds('--channel', 'stable'));
   AssertEquals('idx-331["' + CrossTarget.Triplet + '"] ', SdkIds('--version', '3.3.1'));
-  AssertEquals('only the host counts, and only Target Units of it are listed', 'idx-324[] idx-331[] ',
-    SdkIds('--target', HostTriplet));
-  AssertEquals('a target no Compiler runs on', '', SdkIds('--target', CrossTarget.Triplet));
+  AssertEquals('both Compilers run on this host', 'idx-324[] idx-331[] ', SdkIds('--target', HostTriplet));
+  AssertEquals('the Compiler with Target Units of the target', 'idx-331["' + CrossTarget.Triplet + '"] ',
+    SdkIds('--target', CrossTarget.Triplet));
   AssertContains('text', 'No remote SDK components matched the specified filters.',
     RunText(['sdk', 'list', '--remote', '--index-url', Url, '--version', '9.9.9']));
 end;

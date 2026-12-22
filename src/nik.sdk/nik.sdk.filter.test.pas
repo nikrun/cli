@@ -186,16 +186,19 @@ begin
     Mirror.Add(sckCompiler, 'sdk-331', '3.3.1', 'x86_64-win64', 'aaaa');
     Mirror.Add(sckCompiler, 'sdk-322', '3.2.2', 'x86_64-win64', 'bbbb');
     Mirror.Add(sckTargetUnits, 'units-331', '3.3.1', 'aarch64-linux', 'aaaa');
+    // Of a build of 3.2.2 that is not in the index
+    Mirror.Add(sckTargetUnits, 'units-322', '3.2.2', 'aarch64-linux', 'cccc');
     Mirror.Add(sckDocs, 'docs-331', '3.3.1', '');
     Index := TSdkRemoteIndex.Fetch(Mirror.IndexUrl);
   finally
     Mirror.Free;
   end;
-  AssertSelected('sdk-322 sdk-331 units-331 ', '', '', '');
+  AssertSelected('sdk-322 sdk-331 units-322 units-331 ', '', '', '');
   AssertSelected('sdk-331 units-331 ', 'insider', '', '');
-  AssertSelected('sdk-322 ', '', '3.2.2', '');
+  AssertSelected('sdk-322 units-322 ', '', '3.2.2', '');
   AssertSelected('sdk-322 sdk-331 ', '', '', 'x86_64-win64');
-  AssertSelected('units-331 ', '', '', 'aarch64-linux');
+  AssertSelected('sdk-331 units-322 units-331 ', '', '', 'aarch64-linux');
+  AssertSelected('', '', '', 'x86_64-darwin');
 end;
 
 initialization

@@ -175,8 +175,7 @@ begin
       AddBuild(TargetUnits, Build);
   end;
   for Entry in Index.Compilers do
-    // The host only
-    if AcceptsCompiler(Entry.BuildInfo, nil) then
+    if AcceptsCompiler(Entry.BuildInfo, TargetUnits) then
     begin
       SetLength(Compilers, Length(Compilers) + 1);
       Compilers[High(Compilers)] := Entry;
