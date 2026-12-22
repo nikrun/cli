@@ -27,6 +27,7 @@ type
     procedure TestEndToEndCoverageRunWithRealCompiler;
     procedure TestInstrumentedFinalizationRuns;
     procedure TestInstrumentedDirectiveSplitStatementRuns;
+    procedure TestInstrumentedIfExpressionsRun;
     procedure TestInstrumentedAnonymousRoutinesRun;
   end;
 
@@ -572,6 +573,37 @@ begin
     '  AssertEquals(5, Pick(True, False));',
     '  AssertEquals(0, Pick(False, True));'],
     '8:3 9:3 12:1 15:1');
+end;
+
+{ Free Pascal has if expressions since 3.3.1. }
+procedure TTestCoverageTests.TestInstrumentedIfExpressionsRun;
+var
+  Compilers: TCompilerManifestArray;
+begin
+  Compilers := ListInstalledCompilers;
+  if (Length(Compilers) > 0) and (Copy(Compilers[High(Compilers)].FpcVersion, 1, 4) = '3.2.') then
+    Ignore('The installed Free Pascal has no if expressions.');
+  CheckSampleRun([
+    'unit sample;',
+    '{$mode delphi}',
+    'interface',
+    'function Pick(A, B: Boolean): Integer;',
+    'implementation',
+    'function Pick(A, B: Boolean): Integer;',
+    'begin',
+    '  Result := if A then 1 else 2;',
+    '  if B then',
+    '    Result := if A then if B then 3 else 4 else 5',
+    '  else',
+    '    Result := Result + 10;',
+    '  if if A then B else False then',
+    '    Result := Result + 100;',
+    'end;',
+    'end.'], [
+    '  AssertEquals(103, Pick(True, True));',
+    '  AssertEquals(5, Pick(False, True));',
+    '  AssertEquals(11, Pick(True, False));'],
+    '8:3 9:3 10:2 12:1 13:3 14:1');
 end;
 
 { Free Pascal has anonymous routines since 3.3.1. }

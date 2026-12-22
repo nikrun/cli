@@ -17,6 +17,7 @@ type
     procedure TestSequence;
     procedure TestBlocksOfAnonymousRoutines;
     procedure TestDeclarationsOfAnonymousRoutines;
+    procedure TestIfExpressions;
     procedure TestLabelsOnlyWhereDeclared;
     procedure TestBracketsInHeadersAndLabels;
     procedure TestTokensOfIncludeFiles;
@@ -122,6 +123,27 @@ begin
   Check('procedure begin A := case B of 1 : C ; else D end ; repeat try E finally F end until G end');
   AssertEquals('no body', '#(1); F := procedure var A : T ;', Parse('F := procedure var A : T ;'));
   AssertEquals('no end', '#(1); F := procedure begin A ;', Parse('F := procedure begin A ;'));
+end;
+
+{ An 'if' inside of an expression belongs to it with its 'else'; the next 'else' is that of the statement. }
+procedure TStatementParserTests.TestIfExpressions;
+begin
+  AssertEquals('#(1); N := if A then 1 else 2 ; #(2); B', Parse('N := if A then 1 else 2 ; B'));
+  AssertEquals('#(1); N := if A then if B then 1 else 2 else 3 ; #(2); C',
+    Parse('N := if A then if B then 1 else 2 else 3 ; C'));
+  AssertEquals('#(1); N := if A then 1 else if B then 2 else 3 ; #(2); C',
+    Parse('N := if A then 1 else if B then 2 else 3 ; C'));
+  AssertEquals('in a branch', '#(1); if A then begin #(2); N := if B then 1 else 2 end else begin #(3); C end',
+    Parse('if A then N := if B then 1 else 2 else C'));
+  AssertEquals('in a condition', '#(1); if if A then B else C then begin #(2); D end else begin #(3); E end',
+    Parse('if if A then B else C then D else E'));
+  AssertEquals('in the condition of a loop', '#(1); repeat #(2); A until if B then C else D ; #(3); E',
+    Parse('repeat A until if B then C else D ; E'));
+  AssertEquals('in brackets', '#(1); Run ( if A then 1 else 2 ) ; #(2); B', Parse('Run ( if A then 1 else 2 ) ; B'));
+  AssertEquals('around a case expression', '#(1); N := if A then case B of 1 : 2 else 3 end else 4 ; #(2); C',
+    Parse('N := if A then case B of 1 : 2 else 3 end else 4 ; C'));
+  AssertEquals('before the else of a case', '#(1); case A of 1 : begin #(2); N := if B then 1 else 2 end ; else #(3); #(4); C end',
+    Parse('case A of 1 : N := if B then 1 else 2 ; else C end'));
 end;
 
 procedure TStatementParserTests.TestLabelsOnlyWhereDeclared;

@@ -199,17 +199,24 @@ begin
     Dec(Brackets);
 end;
 
-{ Up to LastWord, or up to the end of a statement that lacks it. }
+{ Up to LastWord, or up to the end of a statement that lacks it. The 'then' of an if expression in the header
+  is not the one of the statement: 'if if A then B else C then'. }
 procedure TStatementParser.SkipHeader(const LastWord: string);
 var
-  Parens, Brackets: Integer;
+  Parens, Brackets, IfExpressions: Integer;
 begin
   Parens := 0;
   Brackets := 0;
+  IfExpressions := 0;
   while FPos < FEnd do
   begin
-    if (Parens = 0) and (Brackets = 0) and (AtWord(LastWord) or AtSymbol(';') or AtWord('end')) then
-      Break;
+    if (Parens = 0) and (Brackets = 0) then
+      if AtWord('if') then
+        Inc(IfExpressions)
+      else if AtWord('then') and (IfExpressions > 0) then
+        Dec(IfExpressions)
+      else if AtWord(LastWord) or AtSymbol(';') or AtWord('end') then
+        Break;
     CountBracket(Parens, Brackets);
     Inc(FPos);
   end;
@@ -231,11 +238,13 @@ begin
   end;
 end;
 
-{ An assignment, call or condition. An anonymous routine in it belongs to it as a whole. }
+{ An assignment, call or condition. An anonymous routine in it belongs to it as a whole, and so does an if
+  expression, whose 'else' cannot be missing: 'N := if A then 1 else 2'. }
 procedure TStatementParser.SkipExpression;
 var
-  Parens, Brackets, Blocks: Integer;
+  Parens, Brackets, Blocks, IfExpressions: Integer;
 begin
+  IfExpressions := 0;
   Parens := 0;
   Brackets := 0;
   Blocks := 0;
@@ -243,8 +252,13 @@ begin
   begin
     if (Parens = 0) and (Brackets = 0) then
     begin
-      if (Blocks = 0) and AtStatementEnd then
-        Break;
+      if Blocks = 0 then
+        if AtWord('if') then
+          Inc(IfExpressions)
+        else if AtWord('else') and (IfExpressions > 0) then
+          Dec(IfExpressions)
+        else if AtStatementEnd then
+          Break;
       if AtRoutine then
       begin
         SkipRoutine;
