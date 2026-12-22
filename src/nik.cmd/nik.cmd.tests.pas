@@ -224,7 +224,7 @@ implementation
 
 uses
   Classes, StrUtils, nik.term, nik.cli, nik.paths, nik.host, nik.platform, nik.cross, nik.cache.clean, nik.manifest.io, nik.manifest.kind,
-  nik.manifest.resolve, nik.compiler.types, nik.build.pipeline, nik.json;
+  nik.manifest.resolve, nik.compiler.types, nik.cmd.pipeline, nik.json;
 
 function FormatWarning(const Warning: TTestWarning): string;
 begin

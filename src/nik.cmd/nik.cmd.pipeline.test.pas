@@ -1,4 +1,4 @@
-unit nik.build.pipeline.test;
+unit nik.cmd.pipeline.test;
 
 { fpcunit tests for the pure parts of the build pipeline: the build flags 'nik build' and 'nik run' share,
   how they are read back, the reporter --json selects, the JSON results and errors, and the compiler call
@@ -34,7 +34,7 @@ implementation
 
 uses
   fpjson, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.types, nik.platform, nik.cli, nik.cmd,
-  nik.compiler.diag, nik.project, nik.term, nik.build.pipeline, nik.cmd.tests, nik.manifest.types,
+  nik.compiler.diag, nik.project, nik.term, nik.cmd.pipeline, nik.cmd.tests, nik.manifest.types,
   nik.testkit;
 
 function Diag(const FilePath: string; Line, Column: Integer; Severity: TDiagSeverity; Code: Integer;

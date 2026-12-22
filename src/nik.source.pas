@@ -12,7 +12,7 @@ unit nik.source;
 interface
 
 uses
-  SysUtils, nik.types, nik.git.repository;
+  SysUtils, nik.types, nik.git.repository, nik.pkg.types;
 
 type
   TSourceKind = (skProject, skFile, skUrl);
@@ -65,6 +65,9 @@ function BuildSyntheticManifestText(const AName, AEntryAbs, AFpcVersion: string;
 function GetTrustStoreFile: string;
 function IsSourceTrusted(const ARepoUrl, ATreeIntegrity: string; out AKnownOtherVersion: Boolean): Boolean;
 procedure RememberTrustedSource(const ARepoUrl, ATreeIntegrity, ACommit: string);
+{ What the trust store remembers of the packages of a build: local ones by the tree hash of their
+  directory, the others by the integrity or SHA-256 that nik.lock records. }
+function DependencyStatesOf(const Packages: TResolvedPackageArray): TDependencyStateArray;
 { The trust of a URL source covers its own tree only, so its trust entry also remembers the dependencies
   that were built with it. Records them the first time; when they differ later (a dependency on a branch or
   a version range that moved, resolved again after the run cache was lost), asks again like for a changed
@@ -80,7 +83,7 @@ implementation
 
 uses
   nik.git, Classes, StrUtils, DateUtils, fpjson, jsonparser, nik.yaml,
-  nik.paths, nik.fs, nik.log, nik.sha256, nik.pkg.types, nik.fetch.git,
+  nik.paths, nik.fs, nik.log, nik.sha256, nik.fetch.git, nik.fetch.tree,
   nik.sdk.resolve, nik.source.url;
 
 function ClassifySource(const ASource: string): TSourceKind;
@@ -329,6 +332,27 @@ begin
     Dep.Add('version', ADeps[I].Version);
     Dep.Add('state', ADeps[I].State);
     Result.Add(ADeps[I].Id, Dep);
+  end;
+end;
+
+function DependencyStatesOf(const Packages: TResolvedPackageArray): TDependencyStateArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(Packages));
+  for I := 0 to High(Packages) do
+  begin
+    Result[I].Id := Packages[I].Id;
+    if Packages[I].Version <> '' then
+      Result[I].Version := Packages[I].Version
+    else if Packages[I].Rev <> '' then
+      Result[I].Version := Copy(Packages[I].Rev, 1, 12)
+    else
+      Result[I].Version := 'local';
+    Result[I].State := Packages[I].IntegrityOrSha256;
+    if Result[I].State = '' then
+      Result[I].State := ComputeDirectoryTreeIntegrity(Packages[I].RootDir);
   end;
 end;
 

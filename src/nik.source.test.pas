@@ -21,6 +21,7 @@ type
     procedure TestSyntheticManifestKeepsAnyPath;
     procedure TestTrustStoreRemembersSeveralVersions;
     procedure TestDamagedTrustStoreIsKept;
+    procedure TestStatesOfDependencies;
     procedure TestChangedDependenciesAskAgain;
     procedure TestChangedDependenciesWithoutTerminal;
     procedure TestUntrustedTreeAsksOnceAndIsRemembered;
@@ -32,7 +33,7 @@ type
 implementation
 
 uses
-  {$IFDEF WINDOWS}nik.http,{$ENDIF} nik.paths, nik.fs, nik.testkit, nik.manifest.types,
+  {$IFDEF WINDOWS}nik.http,{$ENDIF} nik.paths, nik.fs, nik.testkit, nik.manifest.types, nik.pkg.types,
   nik.manifest.io;
 
 procedure TSourceTests.TestClassifyUrl;
@@ -240,6 +241,46 @@ begin
   except
     on E: ENikError do
       Result := E.Message;
+  end;
+end;
+
+procedure TSourceTests.TestStatesOfDependencies;
+var
+  Dir, Before: string;
+  Packages: TResolvedPackageArray;
+  States: TDependencyStateArray;
+begin
+  Dir := UniqueTempDir('nik-unit-dependency-states');
+  EnsureDirExists(Dir);
+  try
+    WriteFileTextUtf8(JoinPath(Dir, 'lib.pas'), 'unit lib; interface implementation end.');
+    Packages := nil;
+    SetLength(Packages, 3);
+    Packages[0].Id := 'https://host/o/a';
+    Packages[0].Version := 'v1.2.0';
+    Packages[0].Rev := StringOfChar('a', 40);
+    Packages[0].IntegrityOrSha256 := 'sha256-a';
+    Packages[1].Id := 'https://host/o/b';
+    Packages[1].Rev := '0123456789abcdef0123456789abcdef01234567';
+    Packages[1].IntegrityOrSha256 := 'sha256-b';
+    Packages[2].Id := './lib';
+    Packages[2].RootDir := Dir;
+
+    States := DependencyStatesOf(Packages);
+    AssertEquals(3, Length(States));
+    AssertEquals('https://host/o/a', States[0].Id);
+    AssertEquals('the version names a package best', 'v1.2.0', States[0].Version);
+    AssertEquals('sha256-a', States[0].State);
+    AssertEquals('without a version the short commit', '0123456789ab', States[1].Version);
+    AssertEquals('sha256-b', States[1].State);
+    AssertEquals('local', States[2].Version);
+    AssertTrue('a local package has a hash of its files: ' + States[2].State, States[2].State <> '');
+
+    Before := States[2].State;
+    WriteFileTextUtf8(JoinPath(Dir, 'lib.pas'), 'unit lib; interface implementation begin end.');
+    AssertFalse('which changes with them', Before = DependencyStatesOf(Packages)[2].State);
+  finally
+    DeleteDirectoryRecursive(Dir);
   end;
 end;
 

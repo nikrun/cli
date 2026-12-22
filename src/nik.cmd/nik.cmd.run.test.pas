@@ -19,7 +19,7 @@ type
 implementation
 
 uses
-  Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.build.pipeline, nik.cmd.run, nik.testkit;
+  Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.cmd.pipeline, nik.cmd.run, nik.testkit;
 
 procedure TRunCommandTests.TestCommandAndFlags;
 var

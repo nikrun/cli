@@ -5,7 +5,7 @@ unit nik.cmd.run;
 interface
 
 uses
-  Pascaline.Cli.Command, nik.build.pipeline;
+  Pascaline.Cli.Command, nik.cmd.pipeline;
 
 type
   { 'nik run': the build pipeline followed by starting the program with the arguments after "--". }

@@ -1,7 +1,7 @@
 unit nik.cmd.build.test;
 
 { fpcunit tests for the command line of 'nik build'. The shared build flags are tested in
-  nik.build.pipeline.test, the build itself in test.ps1. }
+  nik.cmd.pipeline.test, the build itself in test.ps1. }
 
 interface
 

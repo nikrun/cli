@@ -1,4 +1,4 @@
-unit nik.build.pipeline;
+unit nik.cmd.pipeline;
 
 { The part of 'nik build' and 'nik run' they have in common: TBuildPipelineCommand with the build flags, the
   SOURCE argument and the build itself, and TBuildReporter with its text and JSON output. }
@@ -111,7 +111,7 @@ implementation
 
 uses
   nik.term, nik.cli, nik.paths, nik.cache.clean, nik.log, nik.host, nik.platform, nik.cross, nik.manifest.kind,
-  nik.compiler.types, nik.source, nik.pkg.types, nik.pkg.lock, nik.fetch.tree, nik.json;
+  nik.compiler.types, nik.source, nik.json;
 
 { Arg as it is typed in the shell of the platform, so the shown command line can be copied: on Windows quoted
   by the rules of CommandLineToArgvW (backslashes before a quote doubled, quotes escaped), elsewhere in single
@@ -255,29 +255,6 @@ begin
   ReadLn(Answer);
   Answer := LowerCase(Trim(Answer));
   Result := (Answer = 'y') or (Answer = 'yes');
-end;
-
-{ What the trust store remembers of the packages of a build: local ones by the tree hash of their
-  directory, the others by the integrity or SHA-256 that nik.lock records. }
-function DependencyStates(const Packages: TResolvedPackageArray): TDependencyStateArray;
-var
-  I: Integer;
-begin
-  Result := nil;
-  SetLength(Result, Length(Packages));
-  for I := 0 to High(Packages) do
-  begin
-    Result[I].Id := Packages[I].Id;
-    if Packages[I].Version <> '' then
-      Result[I].Version := Packages[I].Version
-    else if Packages[I].Rev <> '' then
-      Result[I].Version := Copy(Packages[I].Rev, 1, 12)
-    else
-      Result[I].Version := 'local';
-    Result[I].State := Packages[I].IntegrityOrSha256;
-    if Result[I].State = '' then
-      Result[I].State := ComputeDirectoryTreeIntegrity(Packages[I].RootDir);
-  end;
 end;
 
 { TBuildTextReporter }
@@ -690,7 +667,7 @@ begin
   // Before anything is compiled: the dependencies were only resolved now
   if Resolved.Kind = skUrl then
     RequireDependencyTrust(SrcOpts, Resolved.RepoUrl, Resolved.TreeIntegrity,
-      DependencyStates(Prepared.Packages.Packages));
+      DependencyStatesOf(Prepared.Packages.Packages));
   if Opts.ForRun and (not GetHostPlatform.CanRun(Prepared.Target)) then
   begin
     Prepared.CacheLock := nil;

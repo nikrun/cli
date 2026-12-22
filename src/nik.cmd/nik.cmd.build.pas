@@ -1,11 +1,11 @@
 unit nik.cmd.build;
 
-{ 'nik build': compiles a project, a single Pascal file or a web URL (nik.build.pipeline). }
+{ 'nik build': compiles a project, a single Pascal file or a web URL (nik.cmd.pipeline). }
 
 interface
 
 uses
-  Pascaline.Cli.Command, nik.build.pipeline;
+  Pascaline.Cli.Command, nik.cmd.pipeline;
 
 type
   { 'nik build': the build pipeline with a JSON result for --json. }

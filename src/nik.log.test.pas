@@ -234,9 +234,9 @@ const
   SourceDir = 'src';
   { Units of the command layer besides the commands: they may write to the terminal. }
   PresentationUnits: array[0..7] of string = ('nik.cli', 'nik.cmd', 'nik.cmd.server', 'nik.term',
-    'nik.logo', 'nik.build.pipeline', 'nik.testkit', 'nik.stream');
+    'nik.logo', 'nik.cmd.pipeline', 'nik.testkit', 'nik.stream');
   { Units below nik.cmd that are base classes shared by commands, not commands. }
-  SharedCommandUnits: array[0..0] of string = ('nik.cmd.server');
+  SharedCommandUnits: array[0..1] of string = ('nik.cmd.pipeline', 'nik.cmd.server');
 
 function IsCommandUnit(const Name: string): Boolean;
 var
@@ -347,7 +347,7 @@ begin
       Continue;
     Inc(CommandCount);
     if SameText(Units[I].UnitName, 'nik.cmd.run') then
-      SawPipeline := UsesUnit(Units[I], 'nik.build.pipeline');
+      SawPipeline := UsesUnit(Units[I], 'nik.cmd.pipeline');
     for J := 0 to High(Units[I].UsedUnits) do
       if IsCommandUnit(Units[I].UsedUnits[J]) then
         Violations := Violations + Units[I].UnitName + ' uses ' + Units[I].UsedUnits[J] + '; ';
