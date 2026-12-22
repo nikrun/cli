@@ -32,7 +32,7 @@ function DependencyDir(Doc: TManifestDocument; const Spec: TDependencySpec): str
 implementation
 
 uses
-  SysUtils, nik.paths, nik.sdk, nik.fetch.cache, nik.pkg.lock, nik.manifest.resolve;
+  SysUtils, nik.paths, nik.sdk, nik.fetch.cache, nik.pkg.lock, nik.manifest.resolve, nik.manifest.dependency;
 
 function UrlWithoutVersion(const Spec: string): string;
 var

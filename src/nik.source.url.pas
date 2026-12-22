@@ -38,7 +38,7 @@ function TrySplitRefAndPath(const ARefAndPath: string; const ARefNames: array of
 implementation
 
 uses
-  nik.git, nik.git.host, nik.git.host.github, nik.git.host.gitlab, nik.git.host.gitea, nik.pkg.types,
+  nik.git, nik.git.host, nik.git.host.github, nik.git.host.gitlab, nik.git.host.gitea, nik.manifest.dependency,
   nik.url;
 
 function TryParseSourceUrl(const ARaw: string; out AParts: TSourceUrlParts;

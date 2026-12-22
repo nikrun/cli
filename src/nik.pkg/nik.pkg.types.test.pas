@@ -3,7 +3,7 @@ unit nik.pkg.types.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.pkg.types;
+  SysUtils, fpcunit, testregistry, nik.manifest.dependency, nik.pkg.types;
 
 type
   TPkgTypesTests = class(TTestCase)
@@ -11,7 +11,6 @@ type
     procedure TestGitIdIgnoresTransportUserAndCase;
     procedure TestGitIdKeepsFileUrlsAndArchives;
     procedure TestGitIdOfPortsAndIpv6Hosts;
-    procedure TestNormalizedUrlsAndTheirErrors;
   end;
 
 implementation
@@ -49,41 +48,6 @@ begin
   AssertEquals('an IPv6 host keeps its address', 'https://[::1]/team/lib',
     GitId('ssh://git@[::1]:2222/Team/Lib', ''));
   AssertEquals('https://[::1]:8443/team/lib', GitId('https://[::1]:8443/Team/Lib', ''));
-end;
-
-procedure TPkgTypesTests.TestNormalizedUrlsAndTheirErrors;
-
-  function Normalized(const Url: string): string;
-  var
-    Err: string;
-  begin
-    if not NormalizeRemoteUrlBase(Url, True, Result, Err) then
-      Result := 'error: ' + Err;
-  end;
-
-  procedure ExpectError(const Url, Part: string);
-  var
-    Got: string;
-  begin
-    Got := Normalized(Url);
-    AssertTrue(Url + ' -> ' + Got, Pos('error: ', Got) = 1);
-    AssertTrue(Url + ' -> ' + Got, Pos(Part, Got) > 0);
-  end;
-
-begin
-  AssertEquals('ssh://git@github.com/Owner/Repo', Normalized('SSH://git@GitHub.com/Owner/Repo.git/'));
-  AssertEquals('https://example.com:8443/a/b', Normalized('https://Example.com:8443/a/b'));
-  AssertEquals('file://localhost/c:/x', Normalized('file://localhost/c:/x'));
-  AssertEquals('file:///c:/Repos/Core', Normalized('file:///c:/Repos/Core.git'));
-
-  ExpectError('https://user:secret@github.com/a/b', 'Embedding credentials');
-  ExpectError('https://token@github.com/a/b', 'Embedding credentials');
-  ExpectError('ssh://git:secret@github.com/a/b', 'Embedding credentials');
-  ExpectError('file://../foo', 'Relative file://');
-  ExpectError('ftp://example.com/a', 'Unsupported URL scheme `ftp://`');
-  ExpectError('github.com/a/b', 'must start with https://');
-  ExpectError('https://github.com', 'must include a host and path');
-  ExpectError('https://github.com/', 'missing a repository or archive path');
 end;
 
 procedure TPkgTypesTests.TestGitIdKeepsFileUrlsAndArchives;

@@ -1,4 +1,4 @@
-unit nik.pkg.spec.test;
+unit nik.manifest.dependency.test;
 
 { fpcunit tests for the syntax of dependency entries: the compact string form and the values of the
   mapping form. Reading them from nik.yaml is tested in nik.manifest.io.test. }
@@ -6,7 +6,7 @@ unit nik.pkg.spec.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.manifest.types, nik.pkg.spec;
+  SysUtils, fpcunit, testregistry, nik.types, nik.manifest.types, nik.manifest.dependency;
 
 type
   TDependencySpecTests = class(TTestCase)
@@ -16,6 +16,7 @@ type
     procedure TestScalarDependencySyntaxErrors;
     procedure TestMappedDependencyKinds;
     procedure TestMappedDependencyErrors;
+    procedure TestNormalizedUrlsAndTheirErrors;
   end;
 
 implementation
@@ -217,6 +218,41 @@ begin
   ExpectMappedError(['url=https://github.com/o/r'], 'nik.yaml:7: Git dependency `lib` with `url` must specify');
   ExpectMappedError(['url=https://github.com/o/r', 'rev=abcdef1', 'sha256=' + StringOfChar('a', 64)],
     'nik.yaml:12: `program.dependencies.lib.sha256` is only supported on direct archive dependencies');
+end;
+
+procedure TDependencySpecTests.TestNormalizedUrlsAndTheirErrors;
+
+  function Normalized(const Url: string): string;
+  var
+    Err: string;
+  begin
+    if not NormalizeRemoteUrlBase(Url, True, Result, Err) then
+      Result := 'error: ' + Err;
+  end;
+
+  procedure ExpectError(const Url, Part: string);
+  var
+    Got: string;
+  begin
+    Got := Normalized(Url);
+    AssertTrue(Url + ' -> ' + Got, Pos('error: ', Got) = 1);
+    AssertTrue(Url + ' -> ' + Got, Pos(Part, Got) > 0);
+  end;
+
+begin
+  AssertEquals('ssh://git@github.com/Owner/Repo', Normalized('SSH://git@GitHub.com/Owner/Repo.git/'));
+  AssertEquals('https://example.com:8443/a/b', Normalized('https://Example.com:8443/a/b'));
+  AssertEquals('file://localhost/c:/x', Normalized('file://localhost/c:/x'));
+  AssertEquals('file:///c:/Repos/Core', Normalized('file:///c:/Repos/Core.git'));
+
+  ExpectError('https://user:secret@github.com/a/b', 'Embedding credentials');
+  ExpectError('https://token@github.com/a/b', 'Embedding credentials');
+  ExpectError('ssh://git:secret@github.com/a/b', 'Embedding credentials');
+  ExpectError('file://../foo', 'Relative file://');
+  ExpectError('ftp://example.com/a', 'Unsupported URL scheme `ftp://`');
+  ExpectError('github.com/a/b', 'must start with https://');
+  ExpectError('https://github.com', 'must include a host and path');
+  ExpectError('https://github.com/', 'missing a repository or archive path');
 end;
 
 initialization

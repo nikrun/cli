@@ -181,7 +181,7 @@ function MissingPackageOf(const Edge: TDependencyEdge; const PkgId: string;
 implementation
 
 uses
-  nik.types, nik.paths, nik.fetch.archive;
+  nik.types, nik.paths, nik.fetch.archive, nik.manifest.dependency;
 
 const
   Sources: array[TDependencySourceKind] of TDependencySourceClass =

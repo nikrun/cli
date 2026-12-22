@@ -1,8 +1,9 @@
-unit nik.pkg.spec;
+unit nik.manifest.dependency;
 
 { Syntax of the entries under 'dependencies' in nik.yaml: the compact string form ('./libs/core',
   'https://host/owner/repo@^1.2.0', archive URLs) and the values of the mapping form, turned into a
-  TDependencySpec. Reading the YAML stays in nik.manifest.io; errors name the manifest file and line. }
+  TDependencySpec, and the URLs and paths in them. Reading the YAML stays in nik.manifest.io; errors name
+  the manifest file and line. }
 
 interface
 
@@ -27,6 +28,13 @@ type
     Sha256: TDependencyField;
   end;
 
+function HasExplicitUrlScheme(const S: string): Boolean;
+function HasExplicitLocalPathPrefix(const S: string): Boolean;
+function ValidateCleanSubpath(const ARaw: string; out AClean: string; out AErrMsg: string): Boolean;
+
+function NormalizeRemoteUrlBase(const ARawUrl: string; AStripDotGit: Boolean;
+  out ANormUrl: string; out AErrMsg: string): Boolean;
+
 { Position of the '@' in the path of a URL that separates a version, commit or branch, 0 if there is none. }
 function FindUrlPathAtSeparator(const ARawUrl: string): Integer;
 
@@ -43,7 +51,173 @@ procedure ParseMappedDependencySpec(const Fields: TDependencyFields; const Name,
 implementation
 
 uses
-  nik.sha256, SysUtils, nik.types, nik.archive, nik.pkg.types, nik.semver, nik.git;
+  nik.sha256, SysUtils, nik.types, nik.archive, nik.paths, nik.url, nik.semver, nik.git;
+
+function HasExplicitUrlScheme(const S: string): Boolean;
+var
+  T: string;
+begin
+  T := Trim(S);
+  Result := StartsWithIgnoreCase(T, 'https://') or
+            StartsWithIgnoreCase(T, 'http://') or
+            StartsWithIgnoreCase(T, 'ssh://') or
+            StartsWithIgnoreCase(T, 'file://');
+end;
+
+function HasExplicitLocalPathPrefix(const S: string): Boolean;
+var
+  T: string;
+begin
+  T := Trim(S);
+  if T = '' then
+    Exit(False);
+  if (T = '.') or (T = '..') then
+    Exit(True);
+  if (Copy(T, 1, 2) = './') or (Copy(T, 1, 2) = '.\') or
+     (Copy(T, 1, 3) = '../') or (Copy(T, 1, 3) = '..\') then
+    Exit(True);
+  if (T[1] = '/') or (T[1] = '\') then
+    Exit(True);
+  if (Length(T) >= 3) and (T[2] = ':') and ((T[3] = '/') or (T[3] = '\')) and
+     (((T[1] >= 'A') and (T[1] <= 'Z')) or ((T[1] >= 'a') and (T[1] <= 'z'))) then
+    Exit(True);
+  Result := False;
+end;
+
+function ValidateCleanSubpath(const ARaw: string; out AClean: string; out AErrMsg: string): Boolean;
+var
+  Norm, Seg: string;
+  I, StartIdx: Integer;
+begin
+  Result := False;
+  AClean := '';
+  AErrMsg := '';
+  Norm := NormalizeForwardSlashes(Trim(ARaw));
+  while (Length(Norm) >= 2) and (Copy(Norm, 1, 2) = './') do
+    Delete(Norm, 1, 2);
+
+  if Norm = '' then
+  begin
+    AErrMsg := '`subpath` cannot be empty.';
+    Exit;
+  end;
+
+  if (Norm[1] = '/') or ((Length(Norm) >= 2) and (Norm[2] = ':')) then
+  begin
+    AErrMsg := Format('`subpath` must be a relative directory inside the package, got `%s`.', [ARaw]);
+    Exit;
+  end;
+
+  while (Length(Norm) > 0) and (Norm[Length(Norm)] = '/') do
+    Delete(Norm, Length(Norm), 1);
+
+  if Norm = '' then
+  begin
+    AErrMsg := '`subpath` cannot point to root `/`.';
+    Exit;
+  end;
+
+  StartIdx := 1;
+  for I := 1 to Length(Norm) + 1 do
+  begin
+    if (I > Length(Norm)) or (Norm[I] = '/') then
+    begin
+      Seg := Copy(Norm, StartIdx, I - StartIdx);
+      if (Seg = '') or (Seg = '.') or (Seg = '..') then
+      begin
+        AErrMsg := Format('`subpath` cannot contain empty, `.`, or `..` segments: `%s`.', [ARaw]);
+        Exit;
+      end;
+      StartIdx := I + 1;
+    end;
+  end;
+
+  AClean := Norm;
+  Result := True;
+end;
+
+function NormalizeRemoteUrlBase(const ARawUrl: string; AStripDotGit: Boolean;
+  out ANormUrl: string; out AErrMsg: string): Boolean;
+var
+  S, Authority, PathPart: string;
+  Parts: TUrlParts;
+begin
+  Result := False;
+  ANormUrl := '';
+  AErrMsg := '';
+  S := Trim(ARawUrl);
+  if S = '' then
+  begin
+    AErrMsg := 'URL cannot be empty.';
+    Exit;
+  end;
+
+  if not TryParseUrl(S, Parts) then
+  begin
+    AErrMsg := Format('URL `%s` must start with https://, http://, or ssh://.', [S]);
+    Exit;
+  end;
+  if (Parts.Scheme <> 'https') and (Parts.Scheme <> 'http') and (Parts.Scheme <> 'ssh') and
+     (Parts.Scheme <> 'file') then
+  begin
+    AErrMsg := Format('Unsupported URL scheme `%s://` in `%s` (expected https://, http://, or ssh://).',
+      [Parts.Scheme, S]);
+    Exit;
+  end;
+
+  if Parts.Scheme = 'file' then
+  begin
+    // RFC 8089: file:///abs/path or file://localhost/abs/path; reject relative file://../foo
+    if ((Parts.Host <> '') and (Parts.Host <> 'localhost')) or (Parts.Path = '') then
+    begin
+      AErrMsg := Format(
+        'Relative file:// URLs (`%s`) are invalid. Use `./` or `../` directly for local paths.',
+        [S]);
+      Exit;
+    end;
+    PathPart := NormalizeForwardSlashes(Copy(S, Pos('://', S) + 3, MaxInt));
+    while (Length(PathPart) > 1) and (PathPart[Length(PathPart)] = '/') do
+      Delete(PathPart, Length(PathPart), 1);
+    if AStripDotGit and EndsWithIgnoreCase(PathPart, '.git') and (Length(PathPart) > 4) then
+      Delete(PathPart, Length(PathPart) - 3, 4);
+    ANormUrl := 'file://' + PathPart;
+    Exit(True);
+  end;
+
+  if (Parts.Host = '') or (Parts.Path = '') then
+  begin
+    AErrMsg := Format('URL `%s` must include a host and path (e.g. https://github.com/owner/repo).', [S]);
+    Exit;
+  end;
+
+  // A user name only for ssh://: credentials in nik.yaml would be committed with it
+  Authority := Parts.HostAndPort;
+  if Parts.UserInfo <> '' then
+  begin
+    if (Parts.Scheme <> 'ssh') or (Pos(':', Parts.UserInfo) > 0) then
+    begin
+      AErrMsg := Format('Embedding credentials in nik.yaml URL `%s` is disallowed for security.', [S]);
+      Exit;
+    end;
+    Authority := Parts.UserInfo + '@' + Authority;
+  end;
+
+  PathPart := Parts.Path;
+  while (Length(PathPart) > 1) and (PathPart[Length(PathPart)] = '/') do
+    Delete(PathPart, Length(PathPart), 1);
+
+  if (PathPart = '') or (PathPart = '/') then
+  begin
+    AErrMsg := Format('URL `%s` is missing a repository or archive path.', [S]);
+    Exit;
+  end;
+
+  if AStripDotGit and EndsWithIgnoreCase(PathPart, '.git') and (Length(PathPart) > 5) then
+    Delete(PathPart, Length(PathPart) - 3, 4);
+
+  ANormUrl := Parts.Scheme + '://' + Authority + PathPart;
+  Result := True;
+end;
 
 function FindUrlPathAtSeparator(const ARawUrl: string): Integer;
 var

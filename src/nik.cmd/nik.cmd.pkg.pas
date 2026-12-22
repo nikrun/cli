@@ -124,7 +124,7 @@ uses
   SysUtils, Classes, Pascaline.Core.Style, Pascaline.Core.Render, Pascaline.Style.Theme,
   Pascaline.Style.Table, Pascaline.Style.Layout,
   nik.platform, nik.paths, nik.term, nik.cli, nik.cross, nik.stream,
-  nik.manifest.io, nik.manifest.resolve,
+  nik.manifest.io, nik.manifest.resolve, nik.manifest.dependency,
   nik.semver, nik.pkg.lock, nik.pkg.resolve, nik.pkg.source, nik.sort, nik.json;
 
 type
