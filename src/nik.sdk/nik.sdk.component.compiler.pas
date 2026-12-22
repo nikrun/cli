@@ -7,7 +7,7 @@ unit nik.sdk.component.compiler;
 interface
 
 uses
-  SysUtils, nik.platform, nik.sdk, nik.sdk.component, nik.sdk.remote.index;
+  SysUtils, nik.platform, nik.sdk, nik.sdk.component;
 
 type
   TSdkCrossCompiler = record
@@ -49,8 +49,6 @@ type
     procedure Validate(const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME);
     function FormatJson(Pretty: Boolean = True): string;
     procedure WriteTo(const Dir: string);
-    { Refuses an archive downloaded for Entry whose component.json describes another Compiler. }
-    procedure CheckMatchesEntry(const Entry: TRemoteCompilerEntry);
     function HostPlatform: TPlatform;
   end;
 
@@ -310,29 +308,6 @@ begin
   Validate(ManifestFile);
   EnsureDirExists(Dir);
   WriteFileTextUtf8(ManifestFile, FormatJson(True) + LineEnding);
-end;
-
-procedure TCompilerManifest.CheckMatchesEntry(const Entry: TRemoteCompilerEntry);
-
-  procedure Mismatch(const Field, Expected, Actual: string);
-  begin
-    raise ENikError.CreateFmt(
-      'Compiler archive `%s` does not match the SDK index: `%s` is `%s` in its `%s`, the index says `%s`.',
-      [Entry.FileName, Field, Actual, SDK_COMPONENT_MANIFEST_FILENAME, Expected]);
-  end;
-
-begin
-  if not SameText(Id, Entry.Id) then
-    Mismatch('id', Entry.Id, Id);
-  if (Entry.Channel <> scUnknown) and (Channel <> Entry.Channel) then
-    Mismatch('channel', SdkChannelName(Entry.Channel), SdkChannelName(Channel));
-  if not SameText(FpcVersion, Entry.FpcVersion) then
-    Mismatch('fpc.version', Entry.FpcVersion, FpcVersion);
-  if not SameText(HostTriplet, Entry.HostTriplet) then
-    Mismatch('host.triplet', Entry.HostTriplet, HostTriplet);
-  if (Trim(Entry.GitCommit) <> '') and (Trim(GitCommit) <> '') and
-     (not SameText(Trim(GitCommit), Trim(Entry.GitCommit))) then
-    Mismatch('git.commit', Entry.GitCommit, GitCommit);
 end;
 
 function TCompilerManifest.HostPlatform: TPlatform;

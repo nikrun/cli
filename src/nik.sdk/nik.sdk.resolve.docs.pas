@@ -21,17 +21,17 @@ function InstallDocsFromZip(const ZipPath, ExpectedSha256: string;
   const Options: TSdkInstallOptions): TInstalledDocs;
 function InstallDocsFromDirectory(const SourceDir: string;
   const Options: TSdkInstallOptions): TInstalledDocs;
-function InstallRemoteDocsEntry(const Entry: TRemoteDocsEntry;
+function InstallRemoteDocsEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TInstalledDocs;
 
 function IsExactRemoteDocsMatch(const Manifest: TDocsManifest;
-  const Remote: TRemoteDocsEntry): Boolean;
+  const Remote: TRemoteComponentEntry): Boolean;
 
 function TryFindInstalledDocs(const Installed: TInstalledDocsArray;
   const FpcVersion: string; out Found: TInstalledDocs): Boolean;
 
 function MatchRemoteDocsInstallState(const Installed: TInstalledDocsArray;
-  const Remote: TRemoteDocsEntry;
+  const Remote: TRemoteComponentEntry;
   out Matched: TInstalledDocs;
   out UpdateAvailable: Boolean): Boolean;
 
@@ -49,28 +49,7 @@ function PruneDocsForVersion(const FpcVersion: string): TInstalledDocsArray;
 implementation
 
 uses
-  nik.types, nik.paths, nik.fs, nik.log, nik.sdk.remote, nik.sdk.store;
-
-type
-  TDocsEntryVerifier = class
-  private
-    FExpected: TRemoteDocsEntry;
-  public
-    constructor Create(const Expected: TRemoteDocsEntry);
-    procedure Verify(Component: TSdkComponent);
-  end;
-
-constructor TDocsEntryVerifier.Create(const Expected: TRemoteDocsEntry);
-begin
-  inherited Create;
-  FExpected := Expected;
-end;
-
-procedure TDocsEntryVerifier.Verify(Component: TSdkComponent);
-begin
-  if FExpected.Id <> '' then
-    (Component as TSdkDocs).Manifest.CheckMatchesEntry(FExpected);
-end;
+  nik.types, nik.platform, nik.paths, nik.fs, nik.log, nik.sdk.remote, nik.sdk.store;
 
 function ListInstalledDocs: TInstalledDocsArray;
 var
@@ -132,30 +111,27 @@ begin
   end;
 end;
 
-function InstallRemoteDocsEntry(const Entry: TRemoteDocsEntry;
+function InstallRemoteDocsEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TInstalledDocs;
 var
   Store: TSdkComponentStore;
-  Verifier: TDocsEntryVerifier;
   Comp: TSdkComponent;
 begin
   Store := TSdkComponentStore.Create(TSdkDocs);
-  Verifier := TDocsEntryVerifier.Create(Entry);
   try
-    Comp := Store.InstallRemote(Entry.Archive, Options, @Verifier.Verify);
+    Comp := Store.InstallRemote(Entry.Archive, Options);
     try
       Result := (Comp as TSdkDocs).ToInstalled;
     finally
       Comp.Free;
     end;
   finally
-    Verifier.Free;
     Store.Free;
   end;
 end;
 
 function IsExactRemoteDocsMatch(const Manifest: TDocsManifest;
-  const Remote: TRemoteDocsEntry): Boolean;
+  const Remote: TRemoteComponentEntry): Boolean;
 var
   LocalCommit, RemoteCommit: string;
 begin
@@ -167,7 +143,7 @@ begin
   if (LocalCommit <> '') and (RemoteCommit <> '') then
     Exit(LocalCommit = RemoteCommit);
 
-  Result := SameText(Manifest.Id, Remote.Id);
+  Result := SameText(Manifest.Id, Remote.Archive.Id);
 end;
 
 function TryFindInstalledDocs(const Installed: TInstalledDocsArray;
@@ -191,7 +167,7 @@ begin
 end;
 
 function MatchRemoteDocsInstallState(const Installed: TInstalledDocsArray;
-  const Remote: TRemoteDocsEntry;
+  const Remote: TRemoteComponentEntry;
   out Matched: TInstalledDocs;
   out UpdateAvailable: Boolean): Boolean;
 var
@@ -223,7 +199,7 @@ function InstallDocs(const Spec, IndexUrl: string;
 var
   TrimmedSpec, LocalPath: string;
   Index: TSdkIndex;
-  Entry: TRemoteDocsEntry;
+  Entry: TRemoteComponentEntry;
 begin
   TrimmedSpec := Trim(Spec);
   if TrimmedSpec = '' then
@@ -257,7 +233,7 @@ begin
   if not Options.Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := TSdkRemoteIndex.Fetch(IndexUrl);
-  if not Index.TryFindDocs(TrimmedSpec, Entry) then
+  if not Index.TryFindNewest(sckDocs, TrimmedSpec, TPlatform.Unknown, Entry) then
     raise ENikError.CreateFmt(
       'No prebuilt Documentation for Free Pascal `%s` found in remote index. Run `nik sdk list --remote` to inspect available versions.',
       [TrimmedSpec]);
@@ -268,7 +244,7 @@ end;
 function TryEnsureDocsForVersion(const Index: TSdkIndex; const FpcVersion: string;
   const Options: TSdkInstallOptions; out InstalledDocs: TInstalledDocs): Boolean;
 var
-  Entry: TRemoteDocsEntry;
+  Entry: TRemoteComponentEntry;
   Installed: TInstalledDocsArray;
   I: Integer;
   Store: TSdkComponentStore;
@@ -276,7 +252,7 @@ var
 begin
   Result := False;
   InstalledDocs := Default(TInstalledDocs);
-  if not Index.TryFindDocs(Trim(FpcVersion), Entry) then
+  if not Index.TryFindNewest(sckDocs, Trim(FpcVersion), TPlatform.Unknown, Entry) then
     Exit(False);
 
   if not Options.Force then

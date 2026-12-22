@@ -14,7 +14,7 @@ type
     HasInstalled: Boolean;
     Installed: TInstalledCompiler;
     HasRemote: Boolean;
-    Remote: TRemoteCompilerEntry;
+    Remote: TRemoteComponentEntry;
     UpdateAvailable: Boolean;
     { One line for a completion list. }
     function Detail: string;
@@ -61,17 +61,17 @@ begin
       Result := Result + #10'- **Compiler commit:** `' + ShortCommitOrUnknown(Installed.Manifest.GitCommit) + '`';
     Result := Result + #10'- **Path:** `' + NormalizeForwardSlashes(Installed.InstallPath) + '`';
     if UpdateAvailable and HasRemote then
-      Result := Result + #10'- **Update available:** `' + Remote.Id + '` (run `nik sdk update ' + Version + '`)';
+      Result := Result + #10'- **Update available:** `' + Remote.Archive.Id + '` (run `nik sdk update ' + Version + '`)';
   end
   else if HasRemote then
   begin
     Result := '**Compiler Status:** Available online (`' + Remote.HostTriplet +
       '`, not yet installed locally)' + #10 +
-      '- **Remote Compiler:** `' + Remote.Id + '`';
+      '- **Remote Compiler:** `' + Remote.Archive.Id + '`';
     if Remote.GitCommit <> '' then
       Result := Result + ' (`' + ShortCommitOrUnknown(Remote.GitCommit) + '`)';
-    if Remote.SizeBytes > 0 then
-      Result := Result + ' — ' + FormatByteSize(Remote.SizeBytes);
+    if Remote.Archive.SizeBytes > 0 then
+      Result := Result + ' — ' + FormatByteSize(Remote.Archive.SizeBytes);
     Result := Result + #10'- **Provisioning:** Installed automatically on `nik build`, or via `nik sdk install ' +
       Version + '`.';
   end
@@ -170,7 +170,7 @@ begin
 end;
 
 procedure AddRemote(var Candidates: TSdkVersionCandidateArray; const Installed: TInstalledCompilerArray;
-  const Remote: TRemoteCompilerEntry);
+  const Remote: TRemoteComponentEntry);
 var
   Matched: TInstalledCompiler;
   Index: Integer;

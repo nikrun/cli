@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.sdk,
-  nik.sdk.component, nik.sdk.remote.index, nik.sdk.component.targetunits;
+  nik.sdk.component, nik.sdk.component.targetunits;
 
 type
   TSdkTargetUnitsComponentTests = class(TTestCase)
@@ -38,7 +38,6 @@ end;
 procedure TSdkTargetUnitsComponentTests.TestTargetUnitsManifestRoundTripValidationAndHealth;
 var
   M, Loaded: TTargetUnitsManifest;
-  Entry: TRemoteTargetUnitsEntry;
   Comp: TSdkComponent;
   Installed: TInstalledTargetUnits;
   SubDir, Err: string;
@@ -66,14 +65,6 @@ begin
   AssertEquals('abcdef01', Loaded.GitCommit);
   AssertTrue(Loaded.TargetPlatform = PlatformX86_64Linux);
   AssertEquals('units/x86_64-linux', Loaded.Paths.UnitsDir);
-
-  Entry := Default(TRemoteTargetUnitsEntry);
-  Entry.Id := M.Id;
-  Entry.Channel := scInsider;
-  Entry.FpcVersion := '3.3.1';
-  Entry.TargetTriplet := 'x86_64-linux';
-  Entry.GitCommit := 'abcdef01';
-  Loaded.CheckMatchesEntry(Entry);
 
   Comp := TSdkTargetUnits.LoadFrom(SubDir);
   try

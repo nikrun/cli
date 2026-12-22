@@ -6,7 +6,7 @@ unit nik.sdk.component.crosstools;
 interface
 
 uses
-  SysUtils, nik.types, nik.platform, nik.sdk.component, nik.sdk.remote.index;
+  SysUtils, nik.types, nik.platform, nik.sdk.component;
 
 type
   TCrossToolsPrefixEntry = record
@@ -40,7 +40,6 @@ type
     procedure Validate(const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME);
     function FormatJson(Pretty: Boolean = True): string;
     procedure WriteTo(const Dir: string);
-    procedure CheckMatchesEntry(const Entry: TRemoteCrossToolsEntry);
     function HostPlatform: TPlatform;
   end;
 
@@ -252,26 +251,6 @@ begin
   Validate(ManifestFile);
   EnsureDirExists(Dir);
   WriteFileTextUtf8(ManifestFile, FormatJson(True) + LineEnding);
-end;
-
-procedure TCrossToolsManifest.CheckMatchesEntry(const Entry: TRemoteCrossToolsEntry);
-
-  procedure Mismatch(const Field, Expected, Actual: string);
-  begin
-    raise ENikError.CreateFmt(
-      'Cross-Tools archive `%s` does not match the SDK index: `%s` is `%s` in its `%s`, the index says `%s`.',
-      [Entry.FileName, Field, Actual, SDK_COMPONENT_MANIFEST_FILENAME, Expected]);
-  end;
-
-begin
-  if (Entry.Id <> '') and (not SameText(Id, Entry.Id)) then
-    Mismatch('id', Entry.Id, Id);
-  if (Entry.Version <> '') and (not SameText(Version, Entry.Version)) then
-    Mismatch('version', Entry.Version, Version);
-  if (Entry.HostTriplet <> '') and (not SameText(HostTriplet, Entry.HostTriplet)) then
-    Mismatch('host.triplet', Entry.HostTriplet, HostTriplet);
-  if (Entry.TargetOs <> '') and (not SameText(TargetOs, Entry.TargetOs)) then
-    Mismatch('targetOs', Entry.TargetOs, TargetOs);
 end;
 
 function TCrossToolsManifest.HostPlatform: TPlatform;

@@ -1,18 +1,26 @@
 unit nik.sdk.remote.index;
 
-{ Remote Free Pascal SDK index (index.json): remote component entry models,
-  JSON parsing, validation, and lookup helpers. }
+{ Remote Free Pascal SDK index (index.json): the entries of the SDK components, JSON parsing, validation,
+  and lookups. }
 
 interface
 
 uses
-  SysUtils, nik.platform, nik.sdk, nik.sdk.component;
+  SysUtils, fpjson, nik.platform, nik.sdk, nik.sdk.component;
 
 const
   SDK_INDEX_SCHEMA_VERSION = 1;
 
 type
-  { Common archive metadata shared by every remote SDK component entry in index.json. }
+  { A field that index.json and the component.json inside the archive have in common, such as
+    `fpc.version`. }
+  TSdkIndexField = record
+    Path: string;
+    Value: string;
+  end;
+  TSdkIndexFieldArray = array of TSdkIndexField;
+
+  { What installing an entry of index.json needs, whatever its kind. }
   TRemoteComponentArchive = record
     Kind: TSdkComponentKind;
     Id: string;
@@ -20,350 +28,342 @@ type
     SizeBytes: Int64;
     Sha256: string;
     DownloadUrl: string;
+    // What the component.json in the archive has to say
+    Identity: TSdkIndexFieldArray;
     procedure ValidateForInstall;
+    { Refuses an archive whose component.json (ComponentJson) describes another component than the index. An
+      optional field that the index leaves empty is not compared, neither is a Git commit that the component
+      does not name. }
+    procedure CheckComponent(ComponentJson: TJSONObject);
   end;
 
-  TRemoteCompilerEntry = record
-    Id: string;
+  { An SDK component of index.json. A field that the kind does not have is empty. }
+  TRemoteComponentEntry = record
+    Archive: TRemoteComponentArchive;
+    BuiltAtUtc: string;
+
+    // Compiler, Target Units and Documentation
     Channel: TSdkChannel;
     FpcVersion: string;
     GitRepo: string;
     GitRef: string;
     GitCommit: string;
+    // Documentation
+    FpcRef: string;
+
+    // Compiler and Cross-Tools
     HostOs: string;
     HostCpuArch: string;
     HostTriplet: string;
+    // Compiler
     CrossCpus: TStringArray;
-    BuiltAtUtc: string;
-    FileName: string;
-    SizeBytes: Int64;
-    Sha256: string;
-    DownloadUrl: string;
-    function Archive: TRemoteComponentArchive;
-    procedure ValidateForInstall;
-    function HostPlatform: TPlatform;
-    function SupportsCrossCpu(Cpu: TCpuArch): Boolean;
-  end;
-  TRemoteCompilerArray = array of TRemoteCompilerEntry;
 
-  TRemoteTargetUnitsEntry = record
-    Id: string;
-    Channel: TSdkChannel;
-    FpcVersion: string;
-    GitRepo: string;
-    GitRef: string;
-    GitCommit: string;
+    // Target Units and Sysroot; Cross-Tools have only TargetOs
     TargetOs: string;
     TargetCpuArch: string;
     TargetTriplet: string;
-    BuiltAtUtc: string;
-    FileName: string;
-    SizeBytes: Int64;
-    Sha256: string;
-    DownloadUrl: string;
-    function Archive: TRemoteComponentArchive;
-    procedure ValidateForInstall;
-    function TargetPlatform: TPlatform;
-  end;
-  TRemoteTargetUnitsArray = array of TRemoteTargetUnitsEntry;
 
-  TRemoteCrossToolsEntry = record
-    Id: string;
+    // Cross-Tools
     Version: string;
-    HostOs: string;
-    HostCpuArch: string;
-    HostTriplet: string;
-    TargetOs: string;
     Targets: TStringArray;
-    BuiltAtUtc: string;
-    FileName: string;
-    SizeBytes: Int64;
-    Sha256: string;
-    DownloadUrl: string;
-    function Archive: TRemoteComponentArchive;
-    procedure ValidateForInstall;
-    function HostPlatform: TPlatform;
-    function SupportsTarget(WantedOs: TOs; Target: TPlatform): Boolean;
-  end;
-  TRemoteCrossToolsArray = array of TRemoteCrossToolsEntry;
 
-  TRemoteSysrootEntry = record
-    Id: string;
+    // Sysroot
     Baseline: string;
     Distro: string;
-    TargetOs: string;
-    TargetCpuArch: string;
-    TargetTriplet: string;
     DynamicLinker: string;
-    BuiltAtUtc: string;
-    FileName: string;
-    SizeBytes: Int64;
-    Sha256: string;
-    DownloadUrl: string;
-    function Archive: TRemoteComponentArchive;
-    procedure ValidateForInstall;
+
+    function HostPlatform: TPlatform;
     function TargetPlatform: TPlatform;
+    { The host of a Compiler or of Cross-Tools, the target of Target Units or a Sysroot; unknown for
+      Documentation. }
+    function Platform: TPlatform;
+    function SupportsCrossCpu(Cpu: TCpuArch): Boolean;
+    { Whether Cross-Tools build for WantedOs and Target; either may be unknown. }
+    function SupportsTarget(WantedOs: TOs; Target: TPlatform): Boolean;
   end;
-  TRemoteSysrootArray = array of TRemoteSysrootEntry;
+  TRemoteComponentArray = array of TRemoteComponentEntry;
 
-  TRemoteDocsEntry = record
-    Id: string;
-    Channel: TSdkChannel;
-    FpcVersion: string;
-    FpcRef: string;
-    GitRepo: string;
-    GitRef: string;
-    GitCommit: string;
-    BuiltAtUtc: string;
-    FileName: string;
-    SizeBytes: Int64;
-    Sha256: string;
-    DownloadUrl: string;
-    function Archive: TRemoteComponentArchive;
-    procedure ValidateForInstall;
-  end;
-  TRemoteDocsArray = array of TRemoteDocsEntry;
-
+  { The entries of each kind are sorted by Free Pascal version (oldest first), platform, and build date
+    (newest first). }
   TSdkIndex = record
     SchemaVersion: Integer;
     ReleaseTag: string;
     UpdatedAtUtc: string;
-    Compilers: TRemoteCompilerArray;
-    TargetUnits: TRemoteTargetUnitsArray;
-    CrossTools: TRemoteCrossToolsArray;
-    Sysroots: TRemoteSysrootArray;
-    Docs: TRemoteDocsArray;
+    Compilers: TRemoteComponentArray;
+    TargetUnits: TRemoteComponentArray;
+    CrossTools: TRemoteComponentArray;
+    Sysroots: TRemoteComponentArray;
+    Docs: TRemoteComponentArray;
     class function ParseJson(const JsonText: string): TSdkIndex; static;
-    { Index of the newest compiler build (latest builtAtUtc, ISO 8601 UTC; on a tie the first entry) of
-      FpcVersion for Host (e.g. x86_64-linux), or -1 when there is none. }
-    function FindNewestCompiler(const FpcVersion: string; Host: TPlatform): Integer;
-    function TryFindHostCompiler(const FpcVersion: string; Host: TPlatform;
-      out Entry: TRemoteCompilerEntry): Boolean;
-    function TryFindExactHostCompiler(const FpcVersion: string; Host: TPlatform;
-      out Entry: TRemoteCompilerEntry): Boolean;
+    function Entries(Kind: TSdkComponentKind): TRemoteComponentArray;
+    { The newest build (latest builtAtUtc, ISO 8601 UTC; on a tie the first entry) of FpcVersion for Platform
+      (see TRemoteComponentEntry.Platform; Documentation has none), of GitCommit when given. A Sysroot has no
+      Free Pascal version. }
+    function TryFindNewest(Kind: TSdkComponentKind; const FpcVersion: string; Platform: TPlatform;
+      out Entry: TRemoteComponentEntry; const GitCommit: string = ''): Boolean;
+    { The Target Units of FpcVersion for Target that were built from PreferredCommit, else (unless
+      ExactCommitOnly) the newest ones. }
+    function TryFindTargetUnits(const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
+      ExactCommitOnly: Boolean; out Entry: TRemoteComponentEntry): Boolean;
+    { The newest Cross-Tools that run on Host, else on the host it emulates. }
+    function TryFindCrossTools(Host: TPlatform; WantedOs: TOs; Target: TPlatform;
+      out Entry: TRemoteComponentEntry): Boolean;
     { Whether the newest compiler build of FpcVersion for Host cross-compiles to the CPU of Target and the
       index lists Target Units of Target for it. }
     function OffersCrossBuild(const FpcVersion: string; Host, Target: TPlatform): Boolean;
-    { Index of matching remote Target Units in TargetUnits (exact PreferredCommit first when
-      non-empty, or newest build for FpcVersion + Target when ExactCommitOnly is False). }
-    function FindTargetUnits(const FpcVersion: string; Target: TPlatform;
-      const PreferredCommit: string = ''; ExactCommitOnly: Boolean = False): Integer;
-    function FindCrossTools(Host: TPlatform; WantedOs: TOs; Target: TPlatform): Integer;
-    function FindSysroot(Target: TPlatform): Integer;
-    function FindNewestDocs(const FpcVersion: string): Integer;
-    function TryFindDocs(const FpcVersion: string; out Entry: TRemoteDocsEntry): Boolean;
   end;
 
 implementation
 
 uses
-  Types, fpjson, jsonparser, nik.types, nik.paths, nik.fs, nik.sort, nik.json;
+  Types, jsonparser, nik.types, nik.paths, nik.fs, nik.sort, nik.json;
 
 type
-  PRemoteCompilerArray = ^TRemoteCompilerArray;
-  PRemoteTargetUnitsArray = ^TRemoteTargetUnitsArray;
-  PRemoteDocsArray = ^TRemoteDocsArray;
+  PRemoteComponentArray = ^TRemoteComponentArray;
 
-function ParseStringArrayField(Obj: TJSONObject; const Key: string): TStringArray;
+const
+  // The entries of the kind in index.json
+  INDEX_KEYS: array[TSdkComponentKind] of string = ('compilers', 'targetUnits', 'crossTools', 'sysroots', 'docs');
+
+  GIT_COMMIT_PATH = 'git.commit';
+  // The fields that identify a component of the kind, besides its id
+  IDENTITY_PATHS: array[TSdkComponentKind, 0..3] of string = (
+    ('channel', 'fpc.version', 'host.triplet', GIT_COMMIT_PATH),
+    ('channel', 'fpc.version', 'target.triplet', GIT_COMMIT_PATH),
+    ('version', 'host.triplet', 'targetOs', ''),
+    ('target.triplet', 'baseline', '', ''),
+    ('channel', 'fpc.version', GIT_COMMIT_PATH, '')
+  );
+
+{ Whether a component has to agree with an index entry that leaves the field empty. }
+function IsRequiredIdentity(Kind: TSdkComponentKind; const Path: string): Boolean;
+begin
+  Result := (Kind in [sckCompiler, sckTargetUnits, sckDocs]) and (Path <> 'channel') and (Path <> GIT_COMMIT_PATH);
+end;
+
+function ReadIdentity(Kind: TSdkComponentKind; ItemObj: TJSONObject): TSdkIndexFieldArray;
 var
-  Node, Item: TJSONData;
-  Arr: TJSONArray;
   I, Count: Integer;
-  S: string;
+  Value: string;
 begin
   Result := nil;
-  if Obj = nil then
-    Exit;
-  Node := Obj.Find(Key);
-  if (Node = nil) or (not (Node is TJSONArray)) then
-    Exit;
-  Arr := TJSONArray(Node);
-  SetLength(Result, Arr.Count);
+  SetLength(Result, Length(IDENTITY_PATHS[Kind]));
   Count := 0;
-  for I := 0 to Arr.Count - 1 do
+  for I := Low(IDENTITY_PATHS[Kind]) to High(IDENTITY_PATHS[Kind]) do
   begin
-    Item := Arr.Items[I];
-    if (Item <> nil) and (not Item.IsNull) then
-    begin
-      S := LowerCase(Trim(Item.AsString));
-      if S <> '' then
-      begin
-        Result[Count] := S;
-        Inc(Count);
-      end;
-    end;
+    if IDENTITY_PATHS[Kind, I] = '' then
+      Continue;
+    Value := JsonPathText(ItemObj, IDENTITY_PATHS[Kind, I]);
+    if (Value = '') and (not IsRequiredIdentity(Kind, IDENTITY_PATHS[Kind, I])) then
+      Continue;
+    Result[Count].Path := IDENTITY_PATHS[Kind, I];
+    Result[Count].Value := Value;
+    Inc(Count);
   end;
   SetLength(Result, Count);
 end;
 
-function ParseArchiveFields(Kind: TSdkComponentKind; ItemObj: TJSONObject;
-  out Archive: TRemoteComponentArchive): Boolean;
+function ReadStringArray(ItemObj: TJSONObject; const Key: string): TStringArray;
+var
+  Items: TJSONArray;
+  I, Count: Integer;
 begin
-  Archive := Default(TRemoteComponentArchive);
-  Archive.Kind := Kind;
-  Archive.Id := JsonGetStr(ItemObj, 'id');
-  Archive.FileName := JsonGetStr(ItemObj, 'fileName');
-  Archive.SizeBytes := JsonGetInt64(ItemObj, 'sizeBytes', 0);
-  Archive.Sha256 := LowerCase(Trim(JsonGetStr(ItemObj, 'sha256')));
-  Archive.DownloadUrl := JsonGetStr(ItemObj, 'downloadUrl');
-  Result := Archive.Id <> '';
-  if not Result then
+  Result := nil;
+  Items := JsonGetArr(ItemObj, Key);
+  if Items = nil then
     Exit;
-
-  // id and fileName become directory and file names below ~/.nikrun/sdk/<kind>/.
-  if not IsSafePathSegment(Archive.Id) then
-    raise ENikError.CreateFmt('Invalid `index.json`: %s id `%s` is not a plain directory name.',
-      [SdkComponentKindName(Kind), Archive.Id]);
-  if (Archive.FileName <> '') and (not IsSafePathSegment(Archive.FileName)) then
-    raise ENikError.CreateFmt('Invalid `index.json`: `fileName` `%s` of %s `%s` is not a plain file name.',
-      [Archive.FileName, SdkComponentKindLabel(Kind), Archive.Id]);
+  SetLength(Result, Items.Count);
+  Count := 0;
+  for I := 0 to Items.Count - 1 do
+    if (Items.Types[I] = jtString) and (Trim(Items.Strings[I]) <> '') then
+    begin
+      Result[Count] := LowerCase(Trim(Items.Strings[I]));
+      Inc(Count);
+    end;
+  SetLength(Result, Count);
 end;
 
-function CompareRemoteCompiler(const Left, Right: TRemoteCompilerEntry): Integer;
+function ReadArchive(Kind: TSdkComponentKind; ItemObj: TJSONObject): TRemoteComponentArchive;
+begin
+  Result := Default(TRemoteComponentArchive);
+  Result.Kind := Kind;
+  Result.Id := JsonGetStr(ItemObj, 'id');
+  Result.FileName := JsonGetStr(ItemObj, 'fileName');
+  Result.SizeBytes := JsonGetInt64(ItemObj, 'sizeBytes', 0);
+  Result.Sha256 := LowerCase(Trim(JsonGetStr(ItemObj, 'sha256')));
+  Result.DownloadUrl := JsonGetStr(ItemObj, 'downloadUrl');
+  Result.Identity := ReadIdentity(Kind, ItemObj);
+
+  // id and fileName become directory and file names below ~/.nikrun/sdk/<kind>/.
+  if (Result.Id <> '') and (not IsSafePathSegment(Result.Id)) then
+    raise ENikError.CreateFmt('Invalid `index.json`: %s id `%s` is not a plain directory name.',
+      [SdkComponentKindName(Kind), Result.Id]);
+  if (Result.Id <> '') and (Result.FileName <> '') and (not IsSafePathSegment(Result.FileName)) then
+    raise ENikError.CreateFmt('Invalid `index.json`: `fileName` `%s` of %s `%s` is not a plain file name.',
+      [Result.FileName, SdkComponentKindLabel(Kind), Result.Id]);
+end;
+
+function ReadEntry(const Archive: TRemoteComponentArchive; ItemObj: TJSONObject): TRemoteComponentEntry;
+begin
+  Result := Default(TRemoteComponentEntry);
+  Result.Archive := Archive;
+  Result.BuiltAtUtc := JsonGetStr(ItemObj, 'builtAtUtc');
+  if Archive.Kind in [sckCompiler, sckTargetUnits, sckDocs] then
+    Result.Channel := ParseSdkChannel(JsonGetStr(ItemObj, 'channel'),
+      Format('index.json (%s ''%s'')', [SdkComponentKindLabel(Archive.Kind), Archive.Id]));
+  Result.FpcVersion := JsonPathText(ItemObj, 'fpc.version');
+  Result.FpcRef := JsonPathText(ItemObj, 'fpc.ref');
+  ReadGitJson(ItemObj, Result.GitRepo, Result.GitRef, Result.GitCommit);
+  ReadPlatformJson(ItemObj, 'host', Result.HostOs, Result.HostCpuArch, Result.HostTriplet);
+  Result.CrossCpus := ReadStringArray(ItemObj, 'crossCpus');
+  ReadPlatformJson(ItemObj, 'target', Result.TargetOs, Result.TargetCpuArch, Result.TargetTriplet);
+  if Result.TargetOs = '' then
+    Result.TargetOs := LowerCase(JsonPathText(ItemObj, 'targetOs'));
+  Result.Version := JsonGetStr(ItemObj, 'version');
+  Result.Targets := ReadStringArray(ItemObj, 'targets');
+  Result.Baseline := JsonGetStr(ItemObj, 'baseline');
+  Result.Distro := JsonGetStr(ItemObj, 'distro');
+  Result.DynamicLinker := JsonGetStr(ItemObj, 'dynamicLinker');
+end;
+
+function CompareEntries(const Left, Right: TRemoteComponentEntry): Integer;
 begin
   // Oldest version first, compared by number (3.2.2 before 3.10.0)
   Result := CompareFpcVersionDesc(Right.FpcVersion, Left.FpcVersion);
   if Result <> 0 then Exit;
-  Result := CompareText(Left.HostOs, Right.HostOs);
+  Result := CompareText(Left.Platform.OsName, Right.Platform.OsName);
   if Result <> 0 then Exit;
-  Result := CompareText(Left.HostCpuArch, Right.HostCpuArch);
+  Result := CompareText(Left.Platform.CpuArchName, Right.Platform.CpuArchName);
   if Result <> 0 then Exit;
-  // Prefer newer builds first when multiple snapshots exist for the same version/host
+  // The newest build of the same version and platform first
   Result := CompareText(Right.BuiltAtUtc, Left.BuiltAtUtc);
   if Result <> 0 then Exit;
-  Result := CompareText(Left.Id, Right.Id);
+  Result := CompareText(Left.Archive.Id, Right.Archive.Id);
 end;
 
-function CompareRemoteCompilerAt(Context: Pointer; Left, Right: Integer): Integer;
+function CompareEntriesAt(Context: Pointer; Left, Right: Integer): Integer;
 begin
-  Result := CompareRemoteCompiler(PRemoteCompilerArray(Context)^[Left], PRemoteCompilerArray(Context)^[Right]);
+  Result := CompareEntries(PRemoteComponentArray(Context)^[Left], PRemoteComponentArray(Context)^[Right]);
 end;
 
-procedure SortRemoteCompilers(var Entries: TRemoteCompilerArray);
+{ The entries of Kind in index.json, sorted; nil without a list. An entry without an id is left out. }
+function ReadEntries(Root: TJSONObject; Kind: TSdkComponentKind): TRemoteComponentArray;
 var
+  Items: TJSONArray;
+  Unsorted: TRemoteComponentArray;
+  Archive: TRemoteComponentArchive;
   Order: TIntegerDynArray;
-  Sorted: TRemoteCompilerArray;
+  I, Count: Integer;
+begin
+  Result := nil;
+  Items := JsonGetArr(Root, INDEX_KEYS[Kind]);
+  if Items = nil then
+    Exit;
+  Unsorted := nil;
+  SetLength(Unsorted, Items.Count);
+  Count := 0;
+  for I := 0 to Items.Count - 1 do
+  begin
+    if Items.Types[I] <> jtObject then
+      Continue;
+    Archive := ReadArchive(Kind, Items.Objects[I]);
+    if Archive.Id = '' then
+      Continue;
+    Unsorted[Count] := ReadEntry(Archive, Items.Objects[I]);
+    Inc(Count);
+  end;
+  SetLength(Unsorted, Count);
+
+  Order := IdentityIndices(Count);
+  StableSortIndices(Order, @CompareEntriesAt, @Unsorted);
+  SetLength(Result, Count);
+  for I := 0 to High(Order) do
+    Result[I] := Unsorted[Order[I]];
+end;
+
+{ The index of the newest build in Entries, -1 when there is none. }
+function FindNewest(const Entries: TRemoteComponentArray; const FpcVersion: string; Platform: TPlatform;
+  const GitCommit: string): Integer;
+var
   I: Integer;
 begin
-  Order := IdentityIndices(Length(Entries));
-  StableSortIndices(Order, @CompareRemoteCompilerAt, @Entries);
-  Sorted := nil;
-  SetLength(Sorted, Length(Entries));
-  for I := 0 to High(Order) do
-    Sorted[I] := Entries[Order[I]];
-  Entries := Sorted;
-end;
-
-function CompareRemoteTargetUnits(const Left, Right: TRemoteTargetUnitsEntry): Integer;
-begin
-  Result := CompareFpcVersionDesc(Right.FpcVersion, Left.FpcVersion);
-  if Result <> 0 then Exit;
-  Result := CompareText(Left.TargetOs, Right.TargetOs);
-  if Result <> 0 then Exit;
-  Result := CompareText(Left.TargetCpuArch, Right.TargetCpuArch);
-  if Result <> 0 then Exit;
-  Result := CompareText(Right.BuiltAtUtc, Left.BuiltAtUtc);
-  if Result <> 0 then Exit;
-  Result := CompareText(Left.Id, Right.Id);
-end;
-
-function CompareRemoteTargetUnitsAt(Context: Pointer; Left, Right: Integer): Integer;
-begin
-  Result := CompareRemoteTargetUnits(PRemoteTargetUnitsArray(Context)^[Left], PRemoteTargetUnitsArray(Context)^[Right]);
-end;
-
-procedure SortRemoteTargetUnits(var Entries: TRemoteTargetUnitsArray);
-var
-  Order: TIntegerDynArray;
-  Sorted: TRemoteTargetUnitsArray;
-  I: Integer;
-begin
-  Order := IdentityIndices(Length(Entries));
-  StableSortIndices(Order, @CompareRemoteTargetUnitsAt, @Entries);
-  Sorted := nil;
-  SetLength(Sorted, Length(Entries));
-  for I := 0 to High(Order) do
-    Sorted[I] := Entries[Order[I]];
-  Entries := Sorted;
-end;
-
-function CompareRemoteDocs(const Left, Right: TRemoteDocsEntry): Integer;
-begin
-  Result := CompareFpcVersionDesc(Right.FpcVersion, Left.FpcVersion);
-  if Result <> 0 then Exit;
-  Result := CompareText(Right.BuiltAtUtc, Left.BuiltAtUtc);
-  if Result <> 0 then Exit;
-  Result := CompareText(Left.Id, Right.Id);
-end;
-
-function CompareRemoteDocsAt(Context: Pointer; Left, Right: Integer): Integer;
-begin
-  Result := CompareRemoteDocs(PRemoteDocsArray(Context)^[Left], PRemoteDocsArray(Context)^[Right]);
-end;
-
-procedure SortRemoteDocs(var Entries: TRemoteDocsArray);
-var
-  Order: TIntegerDynArray;
-  Sorted: TRemoteDocsArray;
-  I: Integer;
-begin
-  Order := IdentityIndices(Length(Entries));
-  StableSortIndices(Order, @CompareRemoteDocsAt, @Entries);
-  Sorted := nil;
-  SetLength(Sorted, Length(Entries));
-  for I := 0 to High(Order) do
-    Sorted[I] := Entries[Order[I]];
-  Entries := Sorted;
-end;
-
-function ResolvePlatformFromFields(const CpuRaw, OsRaw, TripletRaw: string): TPlatform;
-begin
-  Result := TPlatform.FromParts(CpuRaw, OsRaw);
-  if (not Result.IsKnown) and (Trim(TripletRaw) <> '') then
-    Result := TPlatform.Parse(TripletRaw);
+  Result := -1;
+  for I := 0 to High(Entries) do
+    if SameText(Entries[I].FpcVersion, FpcVersion) and (Entries[I].Platform = Platform) and
+       ((GitCommit = '') or SameText(Entries[I].GitCommit, GitCommit)) and
+       ((Result < 0) or (CompareText(Entries[I].BuiltAtUtc, Entries[Result].BuiltAtUtc) > 0)) then
+      Result := I;
 end;
 
 { TRemoteComponentArchive }
 
 procedure TRemoteComponentArchive.ValidateForInstall;
 var
-  LabelText: string;
+  KindLabel: string;
 begin
-  LabelText := SdkComponentKindLabel(Kind);
+  KindLabel := SdkComponentKindLabel(Kind);
   if Trim(DownloadUrl) = '' then
-    raise ENikError.CreateFmt('%s `%s` has no `downloadUrl` in the SDK index.', [LabelText, Id]);
+    raise ENikError.CreateFmt('%s `%s` has no `downloadUrl` in the SDK index.', [KindLabel, Id]);
   if not IsSafePathSegment(FileName) then
-    raise ENikError.CreateFmt('%s `%s` has no valid `fileName` in the SDK index.', [LabelText, Id]);
+    raise ENikError.CreateFmt('%s `%s` has no valid `fileName` in the SDK index.', [KindLabel, Id]);
   if Trim(Sha256) = '' then
     raise ENikError.CreateFmt(
       '%s `%s` has no `sha256` in the SDK index; refusing to install an unverified archive.',
-      [LabelText, Id]);
+      [KindLabel, Id]);
 end;
 
-{ TRemoteCompilerEntry }
+procedure TRemoteComponentArchive.CheckComponent(ComponentJson: TJSONObject);
 
-function TRemoteCompilerEntry.Archive: TRemoteComponentArchive;
+  procedure CheckField(const Path, Expected: string);
+  var
+    Actual: string;
+  begin
+    Actual := JsonPathText(ComponentJson, Path);
+    if SameText(Actual, Expected) or ((Path = GIT_COMMIT_PATH) and (Actual = '')) then
+      Exit;
+    raise ENikError.CreateFmt(
+      '%s archive `%s` does not match the SDK index: `%s` is `%s` in its `%s`, the index says `%s`.',
+      [SdkComponentKindLabel(Kind), FileName, Path, Actual, SDK_COMPONENT_MANIFEST_FILENAME, Expected]);
+  end;
+
+var
+  I: Integer;
 begin
-  Result := Default(TRemoteComponentArchive);
-  Result.Kind := sckCompiler;
-  Result.Id := Id;
-  Result.FileName := FileName;
-  Result.SizeBytes := SizeBytes;
-  Result.Sha256 := Sha256;
-  Result.DownloadUrl := DownloadUrl;
+  CheckField('id', Id);
+  for I := 0 to High(Identity) do
+    CheckField(Identity[I].Path, Identity[I].Value);
 end;
 
-procedure TRemoteCompilerEntry.ValidateForInstall;
+{ TRemoteComponentEntry }
+
+function PlatformOf(const Cpu, Os, Triplet: string): TPlatform;
 begin
-  Archive.ValidateForInstall;
+  Result := TPlatform.FromParts(Cpu, Os);
+  if not Result.IsKnown then
+    Result := TPlatform.Parse(Triplet);
 end;
 
-function TRemoteCompilerEntry.HostPlatform: TPlatform;
+function TRemoteComponentEntry.HostPlatform: TPlatform;
 begin
-  Result := ResolvePlatformFromFields(HostCpuArch, HostOs, HostTriplet);
+  Result := PlatformOf(HostCpuArch, HostOs, HostTriplet);
 end;
 
-function TRemoteCompilerEntry.SupportsCrossCpu(Cpu: TCpuArch): Boolean;
+function TRemoteComponentEntry.TargetPlatform: TPlatform;
+begin
+  Result := PlatformOf(TargetCpuArch, TargetOs, TargetTriplet);
+end;
+
+function TRemoteComponentEntry.Platform: TPlatform;
+begin
+  if Archive.Kind in [sckCompiler, sckCrossTools] then
+    Result := HostPlatform
+  else if Archive.Kind in [sckTargetUnits, sckSysroot] then
+    Result := TargetPlatform
+  else
+    Result := TPlatform.Unknown;
+end;
+
+function TRemoteComponentEntry.SupportsCrossCpu(Cpu: TCpuArch): Boolean;
 var
   I: Integer;
   CpuText: string;
@@ -377,53 +377,7 @@ begin
   Result := False;
 end;
 
-{ TRemoteTargetUnitsEntry }
-
-function TRemoteTargetUnitsEntry.Archive: TRemoteComponentArchive;
-begin
-  Result := Default(TRemoteComponentArchive);
-  Result.Kind := sckTargetUnits;
-  Result.Id := Id;
-  Result.FileName := FileName;
-  Result.SizeBytes := SizeBytes;
-  Result.Sha256 := Sha256;
-  Result.DownloadUrl := DownloadUrl;
-end;
-
-procedure TRemoteTargetUnitsEntry.ValidateForInstall;
-begin
-  Archive.ValidateForInstall;
-end;
-
-function TRemoteTargetUnitsEntry.TargetPlatform: TPlatform;
-begin
-  Result := ResolvePlatformFromFields(TargetCpuArch, TargetOs, TargetTriplet);
-end;
-
-{ TRemoteCrossToolsEntry }
-
-function TRemoteCrossToolsEntry.Archive: TRemoteComponentArchive;
-begin
-  Result := Default(TRemoteComponentArchive);
-  Result.Kind := sckCrossTools;
-  Result.Id := Id;
-  Result.FileName := FileName;
-  Result.SizeBytes := SizeBytes;
-  Result.Sha256 := Sha256;
-  Result.DownloadUrl := DownloadUrl;
-end;
-
-procedure TRemoteCrossToolsEntry.ValidateForInstall;
-begin
-  Archive.ValidateForInstall;
-end;
-
-function TRemoteCrossToolsEntry.HostPlatform: TPlatform;
-begin
-  Result := ResolvePlatformFromFields(HostCpuArch, HostOs, HostTriplet);
-end;
-
-function TRemoteCrossToolsEntry.SupportsTarget(WantedOs: TOs; Target: TPlatform): Boolean;
+function TRemoteComponentEntry.SupportsTarget(WantedOs: TOs; Target: TPlatform): Boolean;
 var
   I: Integer;
 begin
@@ -437,56 +391,12 @@ begin
   Result := False;
 end;
 
-{ TRemoteSysrootEntry }
-
-function TRemoteSysrootEntry.Archive: TRemoteComponentArchive;
-begin
-  Result := Default(TRemoteComponentArchive);
-  Result.Kind := sckSysroot;
-  Result.Id := Id;
-  Result.FileName := FileName;
-  Result.SizeBytes := SizeBytes;
-  Result.Sha256 := Sha256;
-  Result.DownloadUrl := DownloadUrl;
-end;
-
-procedure TRemoteSysrootEntry.ValidateForInstall;
-begin
-  Archive.ValidateForInstall;
-end;
-
-function TRemoteSysrootEntry.TargetPlatform: TPlatform;
-begin
-  Result := ResolvePlatformFromFields(TargetCpuArch, TargetOs, TargetTriplet);
-end;
-
-{ TRemoteDocsEntry }
-
-function TRemoteDocsEntry.Archive: TRemoteComponentArchive;
-begin
-  Result := Default(TRemoteComponentArchive);
-  Result.Kind := sckDocs;
-  Result.Id := Id;
-  Result.FileName := FileName;
-  Result.SizeBytes := SizeBytes;
-  Result.Sha256 := Sha256;
-  Result.DownloadUrl := DownloadUrl;
-end;
-
-procedure TRemoteDocsEntry.ValidateForInstall;
-begin
-  Archive.ValidateForInstall;
-end;
-
 { TSdkIndex }
 
 class function TSdkIndex.ParseJson(const JsonText: string): TSdkIndex;
 var
-  Data, CompilersNode, TargetUnitsNode, CrossToolsNode, SysrootsNode, DocsNode, ItemNode: TJSONData;
-  Root, ItemObj, FpcObj, GitObj, HostObj, TargetObj: TJSONObject;
-  Arr: TJSONArray;
-  Arch: TRemoteComponentArchive;
-  I, Count: Integer;
+  Data: TJSONData;
+  Root: TJSONObject;
 begin
   Result := Default(TSdkIndex);
   try
@@ -501,334 +411,89 @@ begin
       raise ENikError.Create('Invalid index.json format (expected JSON object).');
 
     Root := TJSONObject(Data);
+    if JsonGetArr(Root, INDEX_KEYS[sckCompiler]) = nil then
+      raise ENikError.Create('Invalid index.json format (missing "compilers" array).');
     Result.SchemaVersion := JsonGetInt(Root, 'schemaVersion', SDK_INDEX_SCHEMA_VERSION);
     Result.ReleaseTag    := JsonGetStr(Root, 'releaseTag');
     Result.UpdatedAtUtc  := JsonGetStr(Root, 'updatedAtUtc');
-
-    CompilersNode := Root.Find('compilers');
-    if (CompilersNode = nil) or (not (CompilersNode is TJSONArray)) then
-      raise ENikError.Create('Invalid index.json format (missing "compilers" array).');
-
-    Arr := TJSONArray(CompilersNode);
-    SetLength(Result.Compilers, Arr.Count);
-    Count := 0;
-    for I := 0 to Arr.Count - 1 do
-    begin
-      ItemNode := Arr.Items[I];
-      if not (ItemNode is TJSONObject) then
-        Continue;
-      ItemObj := TJSONObject(ItemNode);
-      if not ParseArchiveFields(sckCompiler, ItemObj, Arch) then
-        Continue;
-      FpcObj := JsonGetObj(ItemObj, 'fpc');
-      GitObj := JsonGetObj(ItemObj, 'git');
-      HostObj := JsonGetObj(ItemObj, 'host');
-
-      Result.Compilers[Count].Id          := Arch.Id;
-      Result.Compilers[Count].Channel     := ParseSdkChannel(JsonGetStr(ItemObj, 'channel'),
-        'index.json (Compiler ''' + Arch.Id + ''')');
-      Result.Compilers[Count].FpcVersion  := JsonGetStr(FpcObj, 'version');
-      Result.Compilers[Count].GitRepo     := JsonGetStr(GitObj, 'repo');
-      Result.Compilers[Count].GitRef      := JsonGetStr(GitObj, 'ref');
-      Result.Compilers[Count].GitCommit   := LowerCase(Trim(JsonGetStr(GitObj, 'commit')));
-      Result.Compilers[Count].HostOs      := JsonGetStr(HostObj, 'os');
-      Result.Compilers[Count].HostCpuArch := JsonGetStr(HostObj, 'cpu');
-      Result.Compilers[Count].HostTriplet := JsonGetStr(HostObj, 'triplet');
-      Result.Compilers[Count].CrossCpus   := ParseStringArrayField(ItemObj, 'crossCpus');
-      Result.Compilers[Count].BuiltAtUtc  := JsonGetStr(ItemObj, 'builtAtUtc');
-      Result.Compilers[Count].FileName    := Arch.FileName;
-      Result.Compilers[Count].SizeBytes   := Arch.SizeBytes;
-      Result.Compilers[Count].Sha256      := Arch.Sha256;
-      Result.Compilers[Count].DownloadUrl := Arch.DownloadUrl;
-      Inc(Count);
-    end;
-    SetLength(Result.Compilers, Count);
-    SortRemoteCompilers(Result.Compilers);
-
-    TargetUnitsNode := Root.Find('targetUnits');
-    if (TargetUnitsNode <> nil) and (TargetUnitsNode is TJSONArray) then
-    begin
-      Arr := TJSONArray(TargetUnitsNode);
-      SetLength(Result.TargetUnits, Arr.Count);
-      Count := 0;
-      for I := 0 to Arr.Count - 1 do
-      begin
-        ItemNode := Arr.Items[I];
-        if not (ItemNode is TJSONObject) then
-          Continue;
-        ItemObj := TJSONObject(ItemNode);
-        if not ParseArchiveFields(sckTargetUnits, ItemObj, Arch) then
-          Continue;
-        FpcObj := JsonGetObj(ItemObj, 'fpc');
-        GitObj := JsonGetObj(ItemObj, 'git');
-        TargetObj := JsonGetObj(ItemObj, 'target');
-
-        Result.TargetUnits[Count].Id            := Arch.Id;
-        Result.TargetUnits[Count].Channel       := ParseSdkChannel(JsonGetStr(ItemObj, 'channel'),
-          'index.json (Target Units ''' + Arch.Id + ''')');
-        Result.TargetUnits[Count].FpcVersion    := JsonGetStr(FpcObj, 'version');
-        Result.TargetUnits[Count].GitRepo       := JsonGetStr(GitObj, 'repo');
-        Result.TargetUnits[Count].GitRef        := JsonGetStr(GitObj, 'ref');
-        Result.TargetUnits[Count].GitCommit     := LowerCase(Trim(JsonGetStr(GitObj, 'commit')));
-        Result.TargetUnits[Count].TargetOs      := JsonGetStr(TargetObj, 'os');
-        Result.TargetUnits[Count].TargetCpuArch := JsonGetStr(TargetObj, 'cpu');
-        Result.TargetUnits[Count].TargetTriplet := JsonGetStr(TargetObj, 'triplet');
-        Result.TargetUnits[Count].BuiltAtUtc    := JsonGetStr(ItemObj, 'builtAtUtc');
-        Result.TargetUnits[Count].FileName      := Arch.FileName;
-        Result.TargetUnits[Count].SizeBytes     := Arch.SizeBytes;
-        Result.TargetUnits[Count].Sha256        := Arch.Sha256;
-        Result.TargetUnits[Count].DownloadUrl   := Arch.DownloadUrl;
-        Inc(Count);
-      end;
-      SetLength(Result.TargetUnits, Count);
-      SortRemoteTargetUnits(Result.TargetUnits);
-    end;
-
-    CrossToolsNode := Root.Find('crossTools');
-    if (CrossToolsNode <> nil) and (CrossToolsNode is TJSONArray) then
-    begin
-      Arr := TJSONArray(CrossToolsNode);
-      SetLength(Result.CrossTools, Arr.Count);
-      Count := 0;
-      for I := 0 to Arr.Count - 1 do
-      begin
-        ItemNode := Arr.Items[I];
-        if not (ItemNode is TJSONObject) then
-          Continue;
-        ItemObj := TJSONObject(ItemNode);
-        if not ParseArchiveFields(sckCrossTools, ItemObj, Arch) then
-          Continue;
-        HostObj := JsonGetObj(ItemObj, 'host');
-
-        Result.CrossTools[Count].Id          := Arch.Id;
-        Result.CrossTools[Count].Version     := JsonGetStr(ItemObj, 'version');
-        Result.CrossTools[Count].HostOs      := JsonGetStr(HostObj, 'os');
-        Result.CrossTools[Count].HostCpuArch := JsonGetStr(HostObj, 'cpu');
-        Result.CrossTools[Count].HostTriplet := JsonGetStr(HostObj, 'triplet');
-        Result.CrossTools[Count].TargetOs    := JsonGetStr(ItemObj, 'targetOs');
-        Result.CrossTools[Count].Targets     := ParseStringArrayField(ItemObj, 'targets');
-        Result.CrossTools[Count].BuiltAtUtc  := JsonGetStr(ItemObj, 'builtAtUtc');
-        Result.CrossTools[Count].FileName    := Arch.FileName;
-        Result.CrossTools[Count].SizeBytes   := Arch.SizeBytes;
-        Result.CrossTools[Count].Sha256      := Arch.Sha256;
-        Result.CrossTools[Count].DownloadUrl := Arch.DownloadUrl;
-        Inc(Count);
-      end;
-      SetLength(Result.CrossTools, Count);
-    end;
-
-    SysrootsNode := Root.Find('sysroots');
-    if (SysrootsNode <> nil) and (SysrootsNode is TJSONArray) then
-    begin
-      Arr := TJSONArray(SysrootsNode);
-      SetLength(Result.Sysroots, Arr.Count);
-      Count := 0;
-      for I := 0 to Arr.Count - 1 do
-      begin
-        ItemNode := Arr.Items[I];
-        if not (ItemNode is TJSONObject) then
-          Continue;
-        ItemObj := TJSONObject(ItemNode);
-        if not ParseArchiveFields(sckSysroot, ItemObj, Arch) then
-          Continue;
-        TargetObj := JsonGetObj(ItemObj, 'target');
-
-        Result.Sysroots[Count].Id            := Arch.Id;
-        Result.Sysroots[Count].Baseline      := JsonGetStr(ItemObj, 'baseline');
-        Result.Sysroots[Count].Distro        := JsonGetStr(ItemObj, 'distro');
-        Result.Sysroots[Count].TargetOs      := JsonGetStr(TargetObj, 'os');
-        Result.Sysroots[Count].TargetCpuArch := JsonGetStr(TargetObj, 'cpu');
-        Result.Sysroots[Count].TargetTriplet := JsonGetStr(TargetObj, 'triplet');
-        Result.Sysroots[Count].DynamicLinker := JsonGetStr(ItemObj, 'dynamicLinker');
-        Result.Sysroots[Count].BuiltAtUtc    := JsonGetStr(ItemObj, 'builtAtUtc');
-        Result.Sysroots[Count].FileName      := Arch.FileName;
-        Result.Sysroots[Count].SizeBytes     := Arch.SizeBytes;
-        Result.Sysroots[Count].Sha256        := Arch.Sha256;
-        Result.Sysroots[Count].DownloadUrl   := Arch.DownloadUrl;
-        Inc(Count);
-      end;
-      SetLength(Result.Sysroots, Count);
-    end;
-
-    DocsNode := Root.Find('docs');
-    if (DocsNode <> nil) and (DocsNode is TJSONArray) then
-    begin
-      Arr := TJSONArray(DocsNode);
-      SetLength(Result.Docs, Arr.Count);
-      Count := 0;
-      for I := 0 to Arr.Count - 1 do
-      begin
-        ItemNode := Arr.Items[I];
-        if not (ItemNode is TJSONObject) then
-          Continue;
-        ItemObj := TJSONObject(ItemNode);
-        if not ParseArchiveFields(sckDocs, ItemObj, Arch) then
-          Continue;
-        FpcObj := JsonGetObj(ItemObj, 'fpc');
-        GitObj := JsonGetObj(ItemObj, 'git');
-
-        Result.Docs[Count].Id          := Arch.Id;
-        Result.Docs[Count].Channel     := ParseSdkChannel(JsonGetStr(ItemObj, 'channel'),
-          'index.json (Documentation ''' + Arch.Id + ''')');
-        Result.Docs[Count].FpcVersion  := JsonGetStr(FpcObj, 'version');
-        Result.Docs[Count].FpcRef      := JsonGetStr(FpcObj, 'ref');
-        Result.Docs[Count].GitRepo     := JsonGetStr(GitObj, 'repo');
-        Result.Docs[Count].GitRef      := JsonGetStr(GitObj, 'ref');
-        Result.Docs[Count].GitCommit   := LowerCase(Trim(JsonGetStr(GitObj, 'commit')));
-        Result.Docs[Count].BuiltAtUtc  := JsonGetStr(ItemObj, 'builtAtUtc');
-        Result.Docs[Count].FileName    := Arch.FileName;
-        Result.Docs[Count].SizeBytes   := Arch.SizeBytes;
-        Result.Docs[Count].Sha256      := Arch.Sha256;
-        Result.Docs[Count].DownloadUrl := Arch.DownloadUrl;
-        Inc(Count);
-      end;
-      SetLength(Result.Docs, Count);
-      SortRemoteDocs(Result.Docs);
-    end;
+    Result.Compilers     := ReadEntries(Root, sckCompiler);
+    Result.TargetUnits   := ReadEntries(Root, sckTargetUnits);
+    Result.CrossTools    := ReadEntries(Root, sckCrossTools);
+    Result.Sysroots      := ReadEntries(Root, sckSysroot);
+    Result.Docs          := ReadEntries(Root, sckDocs);
   finally
     Data.Free;
   end;
 end;
 
-function TSdkIndex.FindNewestCompiler(const FpcVersion: string; Host: TPlatform): Integer;
-var
-  I: Integer;
+{$push}{$warn 6018 off}
+function TSdkIndex.Entries(Kind: TSdkComponentKind): TRemoteComponentArray;
 begin
-  Result := -1;
-  if not Host.IsKnown then
-    Exit(-1);
-  for I := 0 to High(Compilers) do
-    if SameText(Compilers[I].FpcVersion, FpcVersion) and
-       Host.MatchesTriplet(Compilers[I].HostTriplet) and
-       ((Result < 0) or (CompareStr(Compilers[I].BuiltAtUtc, Compilers[Result].BuiltAtUtc) > 0)) then
-      Result := I;
+  case Kind of
+    sckCompiler:    Result := Compilers;
+    sckTargetUnits: Result := TargetUnits;
+    sckCrossTools:  Result := CrossTools;
+    sckSysroot:     Result := Sysroots;
+    sckDocs:        Result := Docs;
+  else
+    raise ENikError.CreateFmt('Unsupported TSdkComponentKind ordinal: %d', [Ord(Kind)]);
+  end;
 end;
+{$pop}
 
-function TSdkIndex.TryFindHostCompiler(const FpcVersion: string; Host: TPlatform;
-  out Entry: TRemoteCompilerEntry): Boolean;
+function TSdkIndex.TryFindNewest(Kind: TSdkComponentKind; const FpcVersion: string; Platform: TPlatform;
+  out Entry: TRemoteComponentEntry; const GitCommit: string): Boolean;
 var
-  Idx: Integer;
+  Candidates: TRemoteComponentArray;
+  Newest: Integer;
 begin
-  Entry := Default(TRemoteCompilerEntry);
-  Idx := FindNewestCompiler(FpcVersion, Host);
-  Result := Idx >= 0;
+  Entry := Default(TRemoteComponentEntry);
+  if (Kind <> sckDocs) and (not Platform.IsKnown) then
+    Exit(False);
+  Candidates := Entries(Kind);
+  Newest := FindNewest(Candidates, FpcVersion, Platform, GitCommit);
+  Result := Newest >= 0;
   if Result then
-    Entry := Compilers[Idx];
+    Entry := Candidates[Newest];
 end;
 
-function TSdkIndex.TryFindExactHostCompiler(const FpcVersion: string; Host: TPlatform;
-  out Entry: TRemoteCompilerEntry): Boolean;
+function TSdkIndex.TryFindTargetUnits(const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
+  ExactCommitOnly: Boolean; out Entry: TRemoteComponentEntry): Boolean;
 var
-  I: Integer;
+  Commit: string;
 begin
-  Result := False;
-  Entry := Default(TRemoteCompilerEntry);
-  for I := 0 to High(Compilers) do
-    if SameText(Compilers[I].FpcVersion, FpcVersion) and (Compilers[I].HostPlatform = Host) then
-    begin
-      Entry := Compilers[I];
-      Exit(True);
-    end;
+  Commit := Trim(PreferredCommit);
+  Result := TryFindNewest(sckTargetUnits, FpcVersion, Target, Entry, Commit);
+  if (not Result) and (Commit <> '') and (not ExactCommitOnly) then
+    Result := TryFindNewest(sckTargetUnits, FpcVersion, Target, Entry);
+end;
+
+function TSdkIndex.TryFindCrossTools(Host: TPlatform; WantedOs: TOs; Target: TPlatform;
+  out Entry: TRemoteComponentEntry): Boolean;
+var
+  I, Newest: Integer;
+begin
+  Entry := Default(TRemoteComponentEntry);
+  if not Host.IsKnown then
+    Exit(False);
+  Newest := -1;
+  for I := 0 to High(CrossTools) do
+    if (CrossTools[I].HostPlatform = Host) and CrossTools[I].SupportsTarget(WantedOs, Target) and
+       ((Newest < 0) or (CompareText(CrossTools[I].BuiltAtUtc, CrossTools[Newest].BuiltAtUtc) > 0)) then
+      Newest := I;
+  if Newest < 0 then
+    Exit(TryFindCrossTools(Host.SdkFallbackHost, WantedOs, Target, Entry));
+  Entry := CrossTools[Newest];
+  Result := True;
 end;
 
 function TSdkIndex.OffersCrossBuild(const FpcVersion: string; Host, Target: TPlatform): Boolean;
 var
-  HostEntry: TRemoteCompilerEntry;
+  Compiler, Units: TRemoteComponentEntry;
 begin
-  Result := TryFindHostCompiler(FpcVersion, Host, HostEntry) and
-    HostEntry.SupportsCrossCpu(Target.CpuArch) and
-    (FindTargetUnits(FpcVersion, Target, HostEntry.GitCommit, False) >= 0);
-end;
-
-function TSdkIndex.FindTargetUnits(const FpcVersion: string; Target: TPlatform;
-  const PreferredCommit: string; ExactCommitOnly: Boolean): Integer;
-var
-  I, NewestIdx: Integer;
-  WantCommit: string;
-begin
-  Result := -1;
-  if not Target.IsKnown then
-    Exit(-1);
-  WantCommit := LowerCase(Trim(PreferredCommit));
-
-  if WantCommit <> '' then
-  begin
-    for I := 0 to High(TargetUnits) do
-      if SameText(TargetUnits[I].FpcVersion, FpcVersion) and
-         Target.MatchesTriplet(TargetUnits[I].TargetTriplet) and
-         SameText(Trim(TargetUnits[I].GitCommit), WantCommit) then
-      begin
-        if (Result < 0) or
-           (CompareStr(TargetUnits[I].BuiltAtUtc, TargetUnits[Result].BuiltAtUtc) > 0) then
-          Result := I;
-      end;
-    if (Result >= 0) or ExactCommitOnly then
-      Exit;
-  end;
-
-  NewestIdx := -1;
-  for I := 0 to High(TargetUnits) do
-    if SameText(TargetUnits[I].FpcVersion, FpcVersion) and
-       Target.MatchesTriplet(TargetUnits[I].TargetTriplet) then
-    begin
-      if (NewestIdx < 0) or
-         (CompareStr(TargetUnits[I].BuiltAtUtc, TargetUnits[NewestIdx].BuiltAtUtc) > 0) then
-        NewestIdx := I;
-    end;
-  Result := NewestIdx;
-end;
-
-function TSdkIndex.FindCrossTools(Host: TPlatform; WantedOs: TOs; Target: TPlatform): Integer;
-var
-  I: Integer;
-begin
-  Result := -1;
-  if not Host.IsKnown then
-    Exit(-1);
-  for I := 0 to High(CrossTools) do
-    if Host.MatchesTriplet(CrossTools[I].HostTriplet) and
-       CrossTools[I].SupportsTarget(WantedOs, Target) then
-      Exit(I);
-
-  if Host.SdkFallbackHost.IsKnown then
-    for I := 0 to High(CrossTools) do
-      if Host.SdkFallbackHost.MatchesTriplet(CrossTools[I].HostTriplet) and
-         CrossTools[I].SupportsTarget(WantedOs, Target) then
-        Exit(I);
-end;
-
-function TSdkIndex.FindSysroot(Target: TPlatform): Integer;
-var
-  I: Integer;
-begin
-  Result := -1;
-  if not Target.IsKnown then
-    Exit(-1);
-  for I := 0 to High(Sysroots) do
-    if Target.MatchesTriplet(Sysroots[I].TargetTriplet) then
-      Exit(I);
-end;
-
-function TSdkIndex.FindNewestDocs(const FpcVersion: string): Integer;
-var
-  I: Integer;
-begin
-  Result := -1;
-  for I := 0 to High(Docs) do
-    if SameText(Docs[I].FpcVersion, FpcVersion) and
-       ((Result < 0) or (CompareStr(Docs[I].BuiltAtUtc, Docs[Result].BuiltAtUtc) > 0)) then
-      Result := I;
-end;
-
-function TSdkIndex.TryFindDocs(const FpcVersion: string; out Entry: TRemoteDocsEntry): Boolean;
-var
-  Idx: Integer;
-begin
-  Entry := Default(TRemoteDocsEntry);
-  Idx := FindNewestDocs(FpcVersion);
-  Result := Idx >= 0;
-  if Result then
-    Entry := Docs[Idx];
+  Result := TryFindNewest(sckCompiler, FpcVersion, Host, Compiler) and
+    Compiler.SupportsCrossCpu(Target.CpuArch) and
+    TryFindTargetUnits(FpcVersion, Target, Compiler.GitCommit, False, Units);
 end;
 
 end.

@@ -5,15 +5,18 @@ unit nik.sdk.remote.index.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.sdk, nik.sdk.remote.index;
+  SysUtils, fpjson, jsonparser, fpcunit, testregistry, nik.types, nik.platform, nik.sdk, nik.sdk.component,
+  nik.sdk.remote.index;
 
 type
   TSdkRemoteIndexTests = class(TTestCase)
   published
     procedure TestSdkIndexRejectsUnsafeNames;
-    procedure TestRemoteEntryValidationForAllKinds;
-    procedure TestRemoteEntryPlatformAndCrossHelpers;
-    procedure TestIndexLookupMethods;
+    procedure TestArchiveValidationForAllKinds;
+    procedure TestArchiveHasToHoldTheComponentOfTheEntry;
+    procedure TestEntryPlatformAndCrossHelpers;
+    procedure TestIndexFindsTheNewestBuild;
+    procedure TestIndexSortsEveryKindAlike;
     procedure TestIndexOffersCrossBuild;
     procedure TestIndexListsVersionsInNumericOrder;
     procedure TestIndexFieldOfAnotherTypeCountsAsMissing;
@@ -57,7 +60,7 @@ begin
   AssertEquals('x86_64-win64', Index.Compilers[0].HostTriplet);
   AssertEquals(1, Length(Index.Compilers[0].CrossCpus));
   AssertEquals('aarch64', Index.Compilers[0].CrossCpus[0]);
-  AssertEquals('sha256 is normalized to lower case', StringOfChar('a', 64), Index.Compilers[0].Sha256);
+  AssertEquals('sha256 is normalized to lower case', StringOfChar('a', 64), Index.Compilers[0].Archive.Sha256);
 
   AssertMessageContains('id ..', 'id', ParseIndexError(SdkIndexJson('..', 'sdk.zip')));
   AssertMessageContains('id with slash', 'id', ParseIndexError(SdkIndexJson('a/b', 'sdk.zip')));
@@ -92,276 +95,294 @@ begin
   AssertEquals('c4a4e0b0', Index.Docs[0].GitCommit);
 end;
 
-procedure TSdkRemoteIndexTests.TestRemoteEntryValidationForAllKinds;
+procedure TSdkRemoteIndexTests.TestArchiveValidationForAllKinds;
 var
-  CompilerEntry: TRemoteCompilerEntry;
-  TargetEntry: TRemoteTargetUnitsEntry;
-  ToolsEntry: TRemoteCrossToolsEntry;
-  SysrootEntry: TRemoteSysrootEntry;
-  DocsEntry: TRemoteDocsEntry;
+  Archive: TRemoteComponentArchive;
 
-  function ValidateCompilerErr: string;
+  function ValidationError: string;
   begin
     Result := '';
     try
-      CompilerEntry.ValidateForInstall;
+      Archive.ValidateForInstall;
     except
       on E: ENikError do
         Result := E.Message;
     end;
   end;
 
-  function ValidateTargetErr: string;
-  begin
-    Result := '';
-    try
-      TargetEntry.ValidateForInstall;
-    except
-      on E: ENikError do
-        Result := E.Message;
-    end;
-  end;
-
-  function ValidateToolsErr: string;
-  begin
-    Result := '';
-    try
-      ToolsEntry.ValidateForInstall;
-    except
-      on E: ENikError do
-        Result := E.Message;
-    end;
-  end;
-
-  function ValidateSysrootErr: string;
-  begin
-    Result := '';
-    try
-      SysrootEntry.ValidateForInstall;
-    except
-      on E: ENikError do
-        Result := E.Message;
-    end;
-  end;
-
-  function ValidateDocsErr: string;
-  begin
-    Result := '';
-    try
-      DocsEntry.ValidateForInstall;
-    except
-      on E: ENikError do
-        Result := E.Message;
-    end;
-  end;
-
+var
+  Kind: TSdkComponentKind;
+  KindLabel: string;
 begin
-  CompilerEntry := Default(TRemoteCompilerEntry);
-  CompilerEntry.Id := 'sdk-1';
-  CompilerEntry.FileName := 'sdk-1.zip';
-  CompilerEntry.DownloadUrl := 'https://example.com/sdk-1.zip';
-  CompilerEntry.Sha256 := StringOfChar('a', 64);
-  AssertEquals('complete entry is accepted', '', ValidateCompilerErr);
-
-  CompilerEntry.Sha256 := '';
-  AssertMessageContains('missing checksum', 'Compiler `sdk-1` has no `sha256`', ValidateCompilerErr);
-  CompilerEntry.Sha256 := '   ';
-  AssertMessageContains('blank checksum', 'no `sha256`', ValidateCompilerErr);
-
-  CompilerEntry.Sha256 := StringOfChar('a', 64);
-  CompilerEntry.DownloadUrl := '';
-  AssertMessageContains('missing url', 'no `downloadUrl`', ValidateCompilerErr);
-  CompilerEntry.DownloadUrl := 'https://example.com/sdk-1.zip';
-  CompilerEntry.FileName := '';
-  AssertMessageContains('missing file name', 'no valid `fileName`', ValidateCompilerErr);
-  CompilerEntry.FileName := '../sdk-1.zip';
-  AssertMessageContains('traversing file name', 'no valid `fileName`', ValidateCompilerErr);
-
-  TargetEntry := Default(TRemoteTargetUnitsEntry);
-  TargetEntry.Id := 'tgt-1';
-  TargetEntry.FileName := 'tgt-1.zip';
-  TargetEntry.DownloadUrl := 'https://example.com/tgt-1.zip';
-  AssertMessageContains('target missing sha256', 'Target Units `tgt-1` has no `sha256`', ValidateTargetErr);
-
-  ToolsEntry := Default(TRemoteCrossToolsEntry);
-  ToolsEntry.Id := 'tools-1';
-  ToolsEntry.FileName := 'tools-1.zip';
-  ToolsEntry.DownloadUrl := 'https://example.com/tools-1.zip';
-  AssertMessageContains('tools missing sha256', 'Cross-Tools `tools-1` has no `sha256`', ValidateToolsErr);
-
-  SysrootEntry := Default(TRemoteSysrootEntry);
-  SysrootEntry.Id := 'sysroot-1';
-  SysrootEntry.FileName := 'sysroot-1.zip';
-  SysrootEntry.DownloadUrl := 'https://example.com/sysroot-1.zip';
-  AssertMessageContains('sysroot missing sha256', 'Sysroot `sysroot-1` has no `sha256`', ValidateSysrootErr);
-
-  DocsEntry := Default(TRemoteDocsEntry);
-  DocsEntry.Id := 'docs-1';
-  DocsEntry.FileName := 'docs-1.zip';
-  DocsEntry.DownloadUrl := 'https://example.com/docs-1.zip';
-  AssertMessageContains('docs missing sha256', 'Documentation `docs-1` has no `sha256`', ValidateDocsErr);
+  for Kind := Low(TSdkComponentKind) to High(TSdkComponentKind) do
+  begin
+    KindLabel := SdkComponentKindLabel(Kind);
+    Archive := Default(TRemoteComponentArchive);
+    Archive.Kind := Kind;
+    Archive.Id := 'comp-1';
+    Archive.FileName := 'comp-1.zip';
+    Archive.DownloadUrl := 'https://example.com/comp-1.zip';
+    AssertMessageContains('missing checksum', KindLabel + ' `comp-1` has no `sha256`', ValidationError);
+    Archive.Sha256 := '   ';
+    AssertMessageContains('blank checksum', 'no `sha256`', ValidationError);
+    Archive.Sha256 := StringOfChar('a', 64);
+    AssertEquals('a complete archive is accepted', '', ValidationError);
+    Archive.DownloadUrl := '';
+    AssertMessageContains('missing url', 'no `downloadUrl`', ValidationError);
+    Archive.DownloadUrl := 'https://example.com/comp-1.zip';
+    Archive.FileName := '';
+    AssertMessageContains('missing file name', 'no valid `fileName`', ValidationError);
+    Archive.FileName := '../comp-1.zip';
+    AssertMessageContains('traversing file name', 'no valid `fileName`', ValidationError);
+  end;
 end;
 
-procedure TSdkRemoteIndexTests.TestRemoteEntryPlatformAndCrossHelpers;
-var
-  CompilerEntry: TRemoteCompilerEntry;
-  TargetEntry: TRemoteTargetUnitsEntry;
-  ToolsEntry: TRemoteCrossToolsEntry;
-  SysrootEntry: TRemoteSysrootEntry;
+{ An index with one entry of Kind that has the given fields. }
+function ParseEntry(const ListName, Fields: string): TSdkIndex;
 begin
-  CompilerEntry := Default(TRemoteCompilerEntry);
-  CompilerEntry.HostTriplet := 'aarch64-win64';
-  SetLength(CompilerEntry.CrossCpus, 1);
-  CompilerEntry.CrossCpus[0] := 'x86_64';
-  AssertTrue(CompilerEntry.HostPlatform = PlatformAarch64Win64);
-  AssertTrue(CompilerEntry.SupportsCrossCpu(caX86_64));
-  AssertFalse(CompilerEntry.SupportsCrossCpu(caAarch64));
-  AssertFalse(CompilerEntry.SupportsCrossCpu(caUnknown));
+  Result := TSdkIndex.ParseJson(StringReplace('{"compilers":[],"' + ListName + '":[{"id":"comp-1","fileName":"comp-1.zip",' +
+    Fields + '}]}', '"compilers":[],"compilers"', '"compilers"', []));
+end;
 
-  TargetEntry := Default(TRemoteTargetUnitsEntry);
-  TargetEntry.TargetOs := 'linux';
-  TargetEntry.TargetCpuArch := 'x86_64';
-  AssertTrue(TargetEntry.TargetPlatform = PlatformX86_64Linux);
+procedure TSdkRemoteIndexTests.TestArchiveHasToHoldTheComponentOfTheEntry;
 
-  ToolsEntry := Default(TRemoteCrossToolsEntry);
-  ToolsEntry.HostTriplet := 'x86_64-win64';
-  ToolsEntry.TargetOs := 'linux';
-  SetLength(ToolsEntry.Targets, 1);
-  ToolsEntry.Targets[0] := 'x86_64-linux';
-  AssertTrue(ToolsEntry.HostPlatform = PlatformX86_64Win64);
-  AssertTrue(ToolsEntry.SupportsTarget(osLinux, PlatformX86_64Linux));
-  AssertTrue(ToolsEntry.SupportsTarget(osLinux, TPlatform.Unknown));
-  AssertFalse(ToolsEntry.SupportsTarget(osLinux, PlatformAarch64Linux));
-  AssertFalse(ToolsEntry.SupportsTarget(osDarwin, TPlatform.Unknown));
+  function CheckError(const Archive: TRemoteComponentArchive; const ComponentText: string): string;
+  var
+    Root: TJSONObject;
+  begin
+    Result := '';
+    Root := GetJSON(ComponentText) as TJSONObject;
+    try
+      Archive.CheckComponent(Root);
+    except
+      on E: ENikError do
+        Result := E.Message;
+    end;
+    Root.Free;
+  end;
 
-  SysrootEntry := Default(TRemoteSysrootEntry);
-  SysrootEntry.TargetTriplet := 'aarch64-linux';
-  AssertTrue(SysrootEntry.TargetPlatform = PlatformAarch64Linux);
+const
+  COMPILER = '"channel":"insider","fpc":{"version":"3.3.1"},"host":{"triplet":"x86_64-win64"},"git":{"commit":"abcd"}';
+  TOOLS = '"version":"2.45","host":{"triplet":"x86_64-win64"},"targetOs":"linux"';
+  SYSROOT = '"target":{"triplet":"x86_64-linux"},"baseline":"glibc-2.31"';
+  DOCS = '"channel":"insider","fpc":{"version":"3.3.1"},"git":{"commit":"abcd"}';
+var
+  Archive: TRemoteComponentArchive;
+
+  procedure CheckRefused(const Field, Fields: string);
+  begin
+    AssertMessageContains(Field, 'archive `comp-1.zip` does not match the SDK index: `' + Field + '` is `',
+      CheckError(Archive, '{"id":"comp-1",' + Fields + '}'));
+  end;
+
+begin
+  Archive := ParseEntry('compilers', COMPILER).Compilers[0].Archive;
+  AssertEquals('', CheckError(Archive, '{"id":"comp-1",' + COMPILER + '}'));
+  AssertEquals('letter case does not matter', '', CheckError(Archive, '{"id":"COMP-1",' + UpperCase(COMPILER)
+    .Replace('CHANNEL', 'channel').Replace('FPC', 'fpc').Replace('VERSION', 'version').Replace('HOST', 'host')
+    .Replace('TRIPLET', 'triplet').Replace('GIT', 'git').Replace('COMMIT', 'commit') + '}'));
+  AssertEquals('Compiler archive `comp-1.zip` does not match the SDK index: `id` is `other` in its ' +
+    '`component.json`, the index says `comp-1`.', CheckError(Archive, '{"id":"other",' + COMPILER + '}'));
+  CheckRefused('channel', COMPILER.Replace('insider', 'stable'));
+  CheckRefused('fpc.version', COMPILER.Replace('3.3.1', '3.2.2'));
+  CheckRefused('host.triplet', COMPILER.Replace('x86_64', 'aarch64'));
+  CheckRefused('git.commit', COMPILER.Replace('abcd', 'dead'));
+  AssertEquals('a component without a commit', '', CheckError(Archive, '{"id":"comp-1",' + COMPILER.Replace('abcd', '') + '}'));
+
+  // What identifies a Compiler has to be the same even when the index leaves it empty
+  Archive := ParseEntry('compilers', '"channel":"insider"').Compilers[0].Archive;
+  CheckRefused('fpc.version', COMPILER);
+  CheckRefused('host.triplet', COMPILER.Replace('3.3.1', ''));
+
+  Archive := ParseEntry('targetUnits', COMPILER.Replace('host', 'target')).TargetUnits[0].Archive;
+  AssertEquals('', CheckError(Archive, '{"id":"comp-1",' + COMPILER.Replace('host', 'target') + '}'));
+  CheckRefused('target.triplet', COMPILER.Replace('host', 'target').Replace('x86_64', 'aarch64'));
+
+  Archive := ParseEntry('crossTools', TOOLS).CrossTools[0].Archive;
+  AssertEquals('', CheckError(Archive, '{"id":"comp-1",' + TOOLS + '}'));
+  CheckRefused('version', TOOLS.Replace('2.45', '2.46'));
+  CheckRefused('host.triplet', TOOLS.Replace('x86_64', 'aarch64'));
+  CheckRefused('targetOs', TOOLS.Replace('linux', 'darwin'));
+  Archive := ParseEntry('crossTools', '"targetOs":"linux"').CrossTools[0].Archive;
+  AssertEquals('a field the index leaves empty', '', CheckError(Archive, '{"id":"comp-1",' + TOOLS + '}'));
+
+  Archive := ParseEntry('sysroots', SYSROOT).Sysroots[0].Archive;
+  AssertEquals('', CheckError(Archive, '{"id":"comp-1",' + SYSROOT + '}'));
+  CheckRefused('target.triplet', SYSROOT.Replace('x86_64', 'aarch64'));
+  CheckRefused('baseline', SYSROOT.Replace('2.31', '2.17'));
+
+  Archive := ParseEntry('docs', DOCS).Docs[0].Archive;
+  AssertEquals('', CheckError(Archive, '{"id":"comp-1",' + DOCS + '}'));
+  CheckRefused('fpc.version', DOCS.Replace('3.3.1', '3.2.2'));
+  CheckRefused('git.commit', DOCS.Replace('abcd', 'dead'));
+end;
+
+procedure TSdkRemoteIndexTests.TestEntryPlatformAndCrossHelpers;
+var
+  Entry: TRemoteComponentEntry;
+begin
+  Entry := Default(TRemoteComponentEntry);
+  Entry.Archive.Kind := sckCompiler;
+  Entry.HostTriplet := 'aarch64-win64';
+  SetLength(Entry.CrossCpus, 1);
+  Entry.CrossCpus[0] := 'x86_64';
+  AssertTrue(Entry.HostPlatform = PlatformAarch64Win64);
+  AssertTrue('a Compiler goes by its host', Entry.Platform = PlatformAarch64Win64);
+  AssertTrue(Entry.SupportsCrossCpu(caX86_64));
+  AssertFalse(Entry.SupportsCrossCpu(caAarch64));
+  AssertFalse(Entry.SupportsCrossCpu(caUnknown));
+
+  Entry := Default(TRemoteComponentEntry);
+  Entry.Archive.Kind := sckTargetUnits;
+  Entry.HostTriplet := 'x86_64-win64';
+  Entry.TargetOs := 'linux';
+  Entry.TargetCpuArch := 'x86_64';
+  AssertTrue(Entry.TargetPlatform = PlatformX86_64Linux);
+  AssertTrue('Target Units go by their target', Entry.Platform = PlatformX86_64Linux);
+  Entry.Archive.Kind := sckSysroot;
+  AssertTrue('so does a Sysroot', Entry.Platform = PlatformX86_64Linux);
+  Entry.Archive.Kind := sckDocs;
+  AssertFalse('Documentation has no platform', Entry.Platform.IsKnown);
+
+  Entry := Default(TRemoteComponentEntry);
+  Entry.Archive.Kind := sckCrossTools;
+  Entry.HostTriplet := 'x86_64-win64';
+  Entry.TargetOs := 'linux';
+  SetLength(Entry.Targets, 1);
+  Entry.Targets[0] := 'x86_64-linux';
+  AssertTrue('Cross-Tools go by their host', Entry.Platform = PlatformX86_64Win64);
+  AssertTrue(Entry.SupportsTarget(osLinux, PlatformX86_64Linux));
+  AssertTrue(Entry.SupportsTarget(osLinux, TPlatform.Unknown));
+  AssertFalse(Entry.SupportsTarget(osLinux, PlatformAarch64Linux));
+  AssertFalse(Entry.SupportsTarget(osDarwin, TPlatform.Unknown));
+end;
+
+{ A build of 3.3.1 whose host and target are Triplet, given by the triplet only. }
+function BuildJson(const Id, Triplet, Commit, BuiltAtUtc: string; const More: string = ''): string;
+begin
+  Result := '{"id":"' + Id + '","channel":"insider","fpc":{"version":"3.3.1"},"host":{"triplet":"' + Triplet + '"},' +
+    '"target":{"triplet":"' + Triplet + '"},"git":{"commit":"' + Commit + '"},"builtAtUtc":"' + BuiltAtUtc + '"' + More + '}';
 end;
 
 procedure TSdkRemoteIndexTests.TestIndexOffersCrossBuild;
+
+  function Offers(const CrossCpus, TargetUnits, Version: string; Host, Target: TPlatform): Boolean;
+  begin
+    Result := TSdkIndex.ParseJson('{"compilers":[' + BuildJson('sdk-arm', 'aarch64-win64', 'aaaa', '',
+      ',"crossCpus":[' + CrossCpus + ']') + '],"targetUnits":[' + TargetUnits + ']}').OffersCrossBuild(Version, Host, Target);
+  end;
+
 var
-  Index: TSdkIndex;
+  Units: string;
 begin
-  Index := Default(TSdkIndex);
-  SetLength(Index.Compilers, 1);
-  Index.Compilers[0].Id := 'sdk-arm';
-  Index.Compilers[0].FpcVersion := '3.3.1';
-  Index.Compilers[0].HostOs := 'win64';
-  Index.Compilers[0].HostCpuArch := 'aarch64';
-  Index.Compilers[0].HostTriplet := 'aarch64-win64';
-  Index.Compilers[0].GitCommit := 'aaaa';
-  AssertFalse('no cross compiler',
-    Index.OffersCrossBuild('3.3.1', PlatformAarch64Win64, PlatformX86_64Win64));
-
-  SetLength(Index.Compilers[0].CrossCpus, 1);
-  Index.Compilers[0].CrossCpus[0] := 'x86_64';
-  AssertFalse('no Target Units', Index.OffersCrossBuild('3.3.1', PlatformAarch64Win64, PlatformX86_64Win64));
-
-  SetLength(Index.TargetUnits, 1);
-  Index.TargetUnits[0].Id := 'units-x64';
-  Index.TargetUnits[0].FpcVersion := '3.3.1';
-  Index.TargetUnits[0].TargetOs := 'win64';
-  Index.TargetUnits[0].TargetCpuArch := 'x86_64';
-  Index.TargetUnits[0].TargetTriplet := 'x86_64-win64';
-  Index.TargetUnits[0].GitCommit := 'aaaa';
-  AssertTrue('cross build', Index.OffersCrossBuild('3.3.1', PlatformAarch64Win64, PlatformX86_64Win64));
-  AssertFalse('other version', Index.OffersCrossBuild('3.2.2', PlatformAarch64Win64, PlatformX86_64Win64));
-  AssertFalse('other host', Index.OffersCrossBuild('3.3.1', PlatformX86_64Linux, PlatformX86_64Win64));
-  AssertFalse('other target', Index.OffersCrossBuild('3.3.1', PlatformAarch64Win64, PlatformX86_64Linux));
+  Units := BuildJson('units-x64', 'x86_64-win64', 'aaaa', '');
+  AssertFalse('no cross compiler', Offers('', Units, '3.3.1', PlatformAarch64Win64, PlatformX86_64Win64));
+  AssertFalse('no Target Units', Offers('"x86_64"', '', '3.3.1', PlatformAarch64Win64, PlatformX86_64Win64));
+  AssertTrue('cross build', Offers('"x86_64"', Units, '3.3.1', PlatformAarch64Win64, PlatformX86_64Win64));
+  AssertFalse('other version', Offers('"x86_64"', Units, '3.2.2', PlatformAarch64Win64, PlatformX86_64Win64));
+  AssertFalse('other host', Offers('"x86_64"', Units, '3.3.1', PlatformX86_64Linux, PlatformX86_64Win64));
+  AssertFalse('other target', Offers('"x86_64"', Units, '3.3.1', PlatformAarch64Win64, PlatformX86_64Linux));
 end;
 
-procedure TSdkRemoteIndexTests.TestIndexLookupMethods;
+procedure TSdkRemoteIndexTests.TestIndexFindsTheNewestBuild;
+const
+  OLD = '2026-01-01T00:00:00Z';
+  NEW = '2026-06-01T00:00:00Z';
 var
   Index: TSdkIndex;
-  FoundCompiler: TRemoteCompilerEntry;
-  FoundDocs: TRemoteDocsEntry;
-  Idx: Integer;
+
+  function NewestId(Kind: TSdkComponentKind; const Version: string; Platform: TPlatform; const Commit: string = ''): string;
+  var
+    Entry: TRemoteComponentEntry;
+  begin
+    if Index.TryFindNewest(Kind, Version, Platform, Entry, Commit) then
+      Result := Entry.Archive.Id
+    else
+    begin
+      AssertEquals('nothing found, nothing returned', '', Entry.Archive.Id);
+      Result := '-';
+    end;
+  end;
+
+  function UnitsId(const Commit: string; ExactOnly: Boolean): string;
+  var
+    Entry: TRemoteComponentEntry;
+  begin
+    Result := '-';
+    if Index.TryFindTargetUnits('3.3.1', PlatformX86_64Linux, Commit, ExactOnly, Entry) then
+      Result := Entry.Archive.Id;
+  end;
+
+  function ToolsId(Host: TPlatform; Target: TPlatform): string;
+  var
+    Entry: TRemoteComponentEntry;
+  begin
+    Result := '-';
+    if Index.TryFindCrossTools(Host, osLinux, Target, Entry) then
+      Result := Entry.Archive.Id;
+  end;
+
+const
+  LINUX_X64 = ',"targetOs":"linux","targets":["x86_64-linux"]';
+var
+  Builds: string;
 begin
-  Index := Default(TSdkIndex);
-  SetLength(Index.Compilers, 2);
-  Index.Compilers[0].Id := 'sdk-old';
-  Index.Compilers[0].FpcVersion := '3.3.1';
-  Index.Compilers[0].HostOs := 'linux';
-  Index.Compilers[0].HostCpuArch := 'x86_64';
-  Index.Compilers[0].HostTriplet := 'x86_64-linux';
-  Index.Compilers[0].GitCommit := 'aaaa';
-  Index.Compilers[0].BuiltAtUtc := '2026-01-01T00:00:00Z';
-  Index.Compilers[0].Sha256 := '1111';
+  Builds := BuildJson('old', 'x86_64-linux', 'aaaa', OLD) + ',' + BuildJson('new', 'x86_64-linux', 'bbbb', NEW) + ',' +
+    BuildJson('arm', 'aarch64-linux', 'bbbb', NEW);
+  Index := TSdkIndex.ParseJson('{"compilers":[' + Builds + '],"targetUnits":[' + Builds + '],"docs":[' + Builds + '],' +
+    '"sysroots":[' + StringReplace(Builds, '"version":"3.3.1"', '', [rfReplaceAll]) + '],"crossTools":[' +
+    BuildJson('tools-old', 'x86_64-win64', '', OLD, LINUX_X64) + ',' +
+    BuildJson('tools-new', 'x86_64-win64', '', NEW, LINUX_X64) + ',' +
+    BuildJson('tools-linux', 'x86_64-linux', '', NEW, LINUX_X64) + ']}');
 
-  Index.Compilers[1].Id := 'sdk-new';
-  Index.Compilers[1].FpcVersion := '3.3.1';
-  Index.Compilers[1].HostOs := 'linux';
-  Index.Compilers[1].HostCpuArch := 'x86_64';
-  Index.Compilers[1].HostTriplet := 'x86_64-linux';
-  Index.Compilers[1].GitCommit := 'bbbb';
-  Index.Compilers[1].BuiltAtUtc := '2026-06-01T00:00:00Z';
-  Index.Compilers[1].Sha256 := '2222';
+  AssertEquals('new', NewestId(sckCompiler, '3.3.1', PlatformX86_64Linux));
+  AssertEquals('of a commit', 'old', NewestId(sckCompiler, '3.3.1', PlatformX86_64Linux, 'AAAA'));
+  AssertEquals('arm', NewestId(sckCompiler, '3.3.1', PlatformAarch64Linux));
+  AssertEquals('-', NewestId(sckCompiler, '3.2.2', PlatformX86_64Linux));
+  AssertEquals('-', NewestId(sckCompiler, '3.3.1', PlatformX86_64Win64));
+  AssertEquals('-', NewestId(sckCompiler, '3.3.1', TPlatform.Unknown));
+  AssertEquals('new', NewestId(sckSysroot, '', PlatformX86_64Linux));
+  AssertEquals('-', NewestId(sckSysroot, '', PlatformX86_64Win64));
+  AssertEquals('arm', NewestId(sckDocs, '3.3.1', TPlatform.Unknown));
+  AssertEquals('-', NewestId(sckDocs, '3.2.2', TPlatform.Unknown));
 
-  AssertEquals(1, Index.FindNewestCompiler('3.3.1', PlatformX86_64Linux));
-  AssertTrue(Index.TryFindHostCompiler('3.3.1', PlatformX86_64Linux, FoundCompiler));
-  AssertEquals('sdk-new', FoundCompiler.Id);
-  AssertTrue(Index.TryFindExactHostCompiler('3.3.1', TPlatform.Create(caX86_64, osLinux), FoundCompiler));
-  // A host given only as triplet is the same host
-  Index.Compilers[1].HostOs := '';
-  Index.Compilers[1].HostCpuArch := '';
-  Index.Compilers[0].HostOs := 'win64';
-  AssertTrue('found by its triplet',
-    Index.TryFindExactHostCompiler('3.3.1', TPlatform.Create(caX86_64, osLinux), FoundCompiler));
-  AssertEquals('sdk-new', FoundCompiler.Id);
-  Index.Compilers[0].HostOs := 'linux';
-  Index.Compilers[1].HostOs := 'linux';
-  Index.Compilers[1].HostCpuArch := 'x86_64';
+  AssertEquals('old', UnitsId('aaaa', True));
+  AssertEquals('the newest without the commit', 'new', UnitsId('cccc', False));
+  AssertEquals('-', UnitsId('cccc', True));
+  AssertEquals('new', UnitsId('', True));
 
-  SetLength(Index.TargetUnits, 2);
-  Index.TargetUnits[0].Id := 'tgt-old';
-  Index.TargetUnits[0].FpcVersion := '3.3.1';
-  Index.TargetUnits[0].TargetTriplet := 'x86_64-linux';
-  Index.TargetUnits[0].GitCommit := 'aaaa';
-  Index.TargetUnits[0].BuiltAtUtc := '2026-01-01T00:00:00Z';
+  AssertEquals('tools-new', ToolsId(PlatformX86_64Win64, PlatformX86_64Linux));
+  AssertEquals('Windows ARM64 takes those of x86_64', 'tools-new', ToolsId(PlatformAarch64Win64, PlatformX86_64Linux));
+  AssertEquals('-', ToolsId(PlatformX86_64Win64, PlatformAarch64Linux));
+  AssertEquals('-', ToolsId(PlatformAarch64Linux, TPlatform.Unknown));
+  AssertEquals('-', ToolsId(TPlatform.Unknown, TPlatform.Unknown));
+end;
 
-  Index.TargetUnits[1].Id := 'tgt-new';
-  Index.TargetUnits[1].FpcVersion := '3.3.1';
-  Index.TargetUnits[1].TargetTriplet := 'x86_64-linux';
-  Index.TargetUnits[1].GitCommit := 'bbbb';
-  Index.TargetUnits[1].BuiltAtUtc := '2026-06-01T00:00:00Z';
-
-  AssertEquals(0, Index.FindTargetUnits('3.3.1', PlatformX86_64Linux, 'aaaa', True));
-  AssertEquals(1, Index.FindTargetUnits('3.3.1', PlatformX86_64Linux, 'cccc', False));
-  AssertEquals(-1, Index.FindTargetUnits('3.3.1', PlatformX86_64Linux, 'cccc', True));
-
-  SetLength(Index.CrossTools, 1);
-  Index.CrossTools[0].Id := 'tools-win64-linux';
-  Index.CrossTools[0].HostTriplet := 'x86_64-win64';
-  Index.CrossTools[0].TargetOs := 'linux';
-  SetLength(Index.CrossTools[0].Targets, 1);
-  Index.CrossTools[0].Targets[0] := 'x86_64-linux';
-
-  // Windows ARM64 falls back to x86_64-win64 cross-tools
-  Idx := Index.FindCrossTools(PlatformAarch64Win64, osLinux, PlatformX86_64Linux);
-  AssertEquals(0, Idx);
-
-  SetLength(Index.Sysroots, 1);
-  Index.Sysroots[0].Id := 'sysroot-x64';
-  Index.Sysroots[0].TargetTriplet := 'x86_64-linux';
-  AssertEquals(0, Index.FindSysroot(PlatformX86_64Linux));
-  AssertEquals(-1, Index.FindSysroot(PlatformAarch64Linux));
-
-  SetLength(Index.Docs, 2);
-  Index.Docs[0].Id := 'docs-old';
-  Index.Docs[0].FpcVersion := '3.3.1';
-  Index.Docs[0].GitCommit := 'aaaa';
-  Index.Docs[0].BuiltAtUtc := '2026-01-01T00:00:00Z';
-
-  Index.Docs[1].Id := 'docs-new';
-  Index.Docs[1].FpcVersion := '3.3.1';
-  Index.Docs[1].GitCommit := 'bbbb';
-  Index.Docs[1].BuiltAtUtc := '2026-06-01T00:00:00Z';
-
-  AssertEquals(1, Index.FindNewestDocs('3.3.1'));
-  AssertTrue(Index.TryFindDocs('3.3.1', FoundDocs));
-  AssertEquals('docs-new', FoundDocs.Id);
-  AssertFalse(Index.TryFindDocs('3.2.2', FoundDocs));
+{ Every kind is sorted alike: version, platform, newest build, id. }
+procedure TSdkRemoteIndexTests.TestIndexSortsEveryKindAlike;
+const
+  KEYS: array[TSdkComponentKind] of string = ('compilers', 'targetUnits', 'crossTools', 'sysroots', 'docs');
+var
+  Kind: TSdkComponentKind;
+  Entry: TRemoteComponentEntry;
+  Lists, Ids: string;
+begin
+  Lists := '';
+  for Kind := Low(TSdkComponentKind) to High(TSdkComponentKind) do
+    Lists := Lists + ',"' + KEYS[Kind] + '":[' + BuildJson('e', 'x86_64-win64', '', '2026-01-01') + ',' +
+      BuildJson('d', 'x86_64-linux', '', '2026-01-01') + ',' + BuildJson('c', 'x86_64-linux', '', '2026-01-01') + ',' +
+      BuildJson('b', 'x86_64-linux', '', '2026-06-01') + ',' + BuildJson('a', 'aarch64-linux', '', '2026-01-01') + ']';
+  Delete(Lists, 1, 1);
+  for Kind := Low(TSdkComponentKind) to High(TSdkComponentKind) do
+  begin
+    Ids := '';
+    for Entry in TSdkIndex.ParseJson('{' + Lists + '}').Entries(Kind) do
+      Ids := Ids + Entry.Archive.Id;
+    if Kind = sckDocs then
+      AssertEquals('without a platform', 'bacde', Ids)
+    else
+      AssertEquals(KEYS[Kind], 'abcde', Ids);
+  end;
 end;
 
 function VersionEntryJson(const Kind, Version: string): string;
@@ -403,7 +424,7 @@ begin
   Index := TSdkIndex.ParseJson(StringReplace(SdkIndexJson('nikrun-fpc-sdk-3.2.2-x86_64-win64', 'sdk.zip'),
     '"fileName":"sdk.zip"', '"fileName":{"name":"sdk.zip"}', []));
   AssertEquals(1, Length(Index.Compilers));
-  AssertEquals('an object is no file name', '', Index.Compilers[0].FileName);
+  AssertEquals('an object is no file name', '', Index.Compilers[0].Archive.FileName);
 end;
 
 initialization

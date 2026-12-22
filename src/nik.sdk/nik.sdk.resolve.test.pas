@@ -43,7 +43,7 @@ end;
 procedure TSdkResolveTests.TestCompilerSelectionAndInstallState;
 var
   Index: TSdkIndex;
-  Entry: TRemoteCompilerEntry;
+  Entry: TRemoteComponentEntry;
   Installed: TInstalledCompilerArray;
   Matched: TInstalledCompiler;
   UsedFallback, HasUpdate: Boolean;
@@ -51,7 +51,7 @@ begin
   Index := Default(TSdkIndex);
   SetLength(Index.Compilers, 3);
 
-  Index.Compilers[0].Id := 'nikrun-fpc-sdk-3.3.1-x86_64-win64-old';
+  Index.Compilers[0].Archive.Id := 'nikrun-fpc-sdk-3.3.1-x86_64-win64-old';
   Index.Compilers[0].FpcVersion := '3.3.1';
   Index.Compilers[0].HostOs := 'win64';
   Index.Compilers[0].HostCpuArch := 'x86_64';
@@ -59,7 +59,7 @@ begin
   Index.Compilers[0].GitCommit := '1111';
   Index.Compilers[0].BuiltAtUtc := '2026-01-01T00:00:00Z';
 
-  Index.Compilers[1].Id := 'nikrun-fpc-sdk-3.3.1-x86_64-win64';
+  Index.Compilers[1].Archive.Id := 'nikrun-fpc-sdk-3.3.1-x86_64-win64';
   Index.Compilers[1].FpcVersion := '3.3.1';
   Index.Compilers[1].HostOs := 'win64';
   Index.Compilers[1].HostCpuArch := 'x86_64';
@@ -67,7 +67,7 @@ begin
   Index.Compilers[1].GitCommit := '2222';
   Index.Compilers[1].BuiltAtUtc := '2026-04-01T00:00:00Z';
 
-  Index.Compilers[2].Id := 'nikrun-fpc-sdk-3.2.2-x86_64-win64';
+  Index.Compilers[2].Archive.Id := 'nikrun-fpc-sdk-3.2.2-x86_64-win64';
   Index.Compilers[2].FpcVersion := '3.2.2';
   Index.Compilers[2].HostOs := 'win64';
   Index.Compilers[2].HostCpuArch := 'x86_64';
@@ -77,7 +77,7 @@ begin
   // Windows ARM64 falls back to x86_64-win64 when the host is not explicit and has no build of its own
   Entry := ResolveRemoteCompilerSpec(Index, '3.3.1', PlatformAarch64Win64, False, UsedFallback);
   AssertTrue('used Win64 ARM64->x64 fallback', UsedFallback);
-  AssertEquals('nikrun-fpc-sdk-3.3.1-x86_64-win64', Entry.Id);
+  AssertEquals('nikrun-fpc-sdk-3.3.1-x86_64-win64', Entry.Archive.Id);
 
   // An explicit host takes no fallback, and the error names it
   try

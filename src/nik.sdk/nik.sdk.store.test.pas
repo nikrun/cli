@@ -16,7 +16,6 @@ type
   private
     FDir: string;
     FHome: string;
-    procedure RejectVerify(Component: TSdkComponent);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -129,11 +128,6 @@ procedure TSdkComponentStoreTests.TearDown;
 begin
   SetNikrunHomeOverride('');
   DeleteDirectoryRecursive(FDir);
-end;
-
-procedure TSdkComponentStoreTests.RejectVerify(Component: TSdkComponent);
-begin
-  raise ENikError.CreateFmt('Verification hook rejected %s.', [Component.Id]);
 end;
 
 procedure TSdkComponentStoreTests.TestEmptyStoreAndSortedListingSkipsNoiseAndWrongKind;
@@ -324,17 +318,21 @@ begin
 
   Store := TSdkComponentStore.Create(TSdkSysroot);
   try
-    // Verification callback error rolls back before swap
+    // An archive with another component than the index says is refused before the swap
+    SetLength(Archive.Identity, 1);
+    Archive.Identity[0].Path := 'target.triplet';
+    Archive.Identity[0].Value := 'aarch64-linux';
     Err := '';
     try
-      Store.InstallRemote(Archive, TSdkInstallOptions.Create(False, True), @RejectVerify).Free;
+      Store.InstallRemote(Archive, TSdkInstallOptions.Create(False, True)).Free;
     except
       on E: ENikError do
         Err := E.Message;
     end;
-    AssertTrue('OnVerify failure surfaces', Pos('Verification hook rejected', Err) > 0);
-    AssertFalse('destination was not created on verify failure',
+    AssertTrue('names the field: ' + Err, Pos('`target.triplet` is `x86_64-linux`', Err) > 0);
+    AssertFalse('destination was not created',
       DirectoryExists(JoinPath(GetNikrunSysrootsDir, Archive.Id)));
+    Archive.Identity := nil;
 
     // Clean remote install succeeds
     Comp := Store.InstallRemote(Archive, TSdkInstallOptions.Create(False, True));

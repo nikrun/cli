@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry, nik.types, nik.platform,
-  nik.sdk.component, nik.sdk.remote.index, nik.sdk.component.sysroot;
+  nik.sdk.component, nik.sdk.component.sysroot;
 
 type
   TSdkSysrootComponentTests = class(TTestCase)
@@ -38,7 +38,6 @@ end;
 procedure TSdkSysrootComponentTests.TestSysrootManifestRoundTripValidationAndHealth;
 var
   M, Loaded: TSysrootManifest;
-  Entry: TRemoteSysrootEntry;
   Comp: TSdkComponent;
   Installed: TInstalledSysroot;
   SubDir, Err: string;
@@ -65,11 +64,6 @@ begin
   AssertTrue(Loaded.TargetPlatform = PlatformX86_64Linux);
   AssertEquals('sysroot', Loaded.Paths.SysrootDir);
   AssertEquals('/lib64/ld-linux-x86-64.so.2', Loaded.Paths.DynamicLinker);
-
-  Entry := Default(TRemoteSysrootEntry);
-  Entry.Id := M.Id;
-  Entry.TargetTriplet := 'x86_64-linux';
-  Loaded.CheckMatchesEntry(Entry);
 
   Comp := TSdkSysroot.LoadFrom(SubDir);
   try

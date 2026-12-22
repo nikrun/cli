@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry, nik.types, nik.sdk,
-  nik.sdk.component, nik.sdk.remote.index, nik.sdk.component.docs;
+  nik.sdk.component, nik.sdk.component.docs;
 
 type
   TSdkDocsComponentTests = class(TTestCase)
@@ -39,7 +39,6 @@ end;
 procedure TSdkDocsComponentTests.TestDocsManifestRoundTripValidationAndHealth;
 var
   M, Loaded: TDocsManifest;
-  Entry: TRemoteDocsEntry;
   Comp: TSdkComponent;
   Installed: TInstalledDocs;
   Paths: TDocsResolvedPaths;
@@ -77,13 +76,6 @@ begin
   AssertEquals('tex', Loaded.Paths.TexDir);
   AssertEquals('syntax', Loaded.Paths.SyntaxDir);
   AssertEquals('ObjectPascal.ebnf', Loaded.Paths.GrammarFile);
-
-  Entry := Default(TRemoteDocsEntry);
-  Entry.Id := M.Id;
-  Entry.Channel := scInsider;
-  Entry.FpcVersion := '3.3.1';
-  Entry.GitCommit := M.GitCommit;
-  Loaded.CheckMatchesEntry(Entry);
 
   Comp := TSdkDocs.LoadFrom(SubDir);
   try

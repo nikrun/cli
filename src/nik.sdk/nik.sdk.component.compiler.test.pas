@@ -7,7 +7,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry, nik.types, nik.platform, nik.sdk,
-  nik.sdk.component, nik.sdk.remote.index, nik.sdk.component.compiler;
+  nik.sdk.component, nik.sdk.component.compiler;
 
 type
   TSdkCompilerComponentTests = class(TTestCase)
@@ -18,7 +18,6 @@ type
     procedure TearDown; override;
   published
     procedure TestCompilerManifestRoundTripAndValidation;
-    procedure TestCompilerCheckMatchesEntry;
     procedure TestCompilerResolvedPathsHealthAndCrossCompilers;
     procedure TestInstalledSourcesAreReadOnly;
   end;
@@ -165,43 +164,6 @@ begin
       Err := E.Message;
   end;
   AssertTrue('wrong kind produces expected message', Pos('describes Target Units, expected Compiler.', Err) > 0);
-end;
-
-procedure TSdkCompilerComponentTests.TestCompilerCheckMatchesEntry;
-var
-  M: TCompilerManifest;
-  Entry: TRemoteCompilerEntry;
-  Err: string;
-begin
-  M := SampleCompilerManifest;
-  Entry := Default(TRemoteCompilerEntry);
-  Entry.Id := M.Id;
-  Entry.Channel := scInsider;
-  Entry.FpcVersion := '3.3.1';
-  Entry.HostTriplet := 'x86_64-win64';
-  Entry.GitCommit := M.GitCommit;
-  M.CheckMatchesEntry(Entry);
-
-  Entry.Channel := scStable;
-  Err := '';
-  try
-    M.CheckMatchesEntry(Entry);
-  except
-    on E: ENikError do
-      Err := E.Message;
-  end;
-  AssertTrue('channel mismatch rejected', Pos('channel', Err) > 0);
-  Entry.Channel := scInsider;
-
-  Entry.GitCommit := 'deadbeef';
-  Err := '';
-  try
-    M.CheckMatchesEntry(Entry);
-  except
-    on E: ENikError do
-      Err := E.Message;
-  end;
-  AssertTrue('commit mismatch rejected', Pos('commit', Err) > 0);
 end;
 
 procedure TSdkCompilerComponentTests.TestCompilerResolvedPathsHealthAndCrossCompilers;

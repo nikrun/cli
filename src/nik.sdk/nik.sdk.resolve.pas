@@ -20,7 +20,7 @@ function InstallCompilerFromZip(const ZipPath, ExpectedSha256: string;
   const Options: TSdkInstallOptions): TInstalledCompiler;
 function InstallCompilerFromDirectory(const SourceDir: string;
   const Options: TSdkInstallOptions): TInstalledCompiler;
-function InstallRemoteCompilerEntry(const Entry: TRemoteCompilerEntry;
+function InstallRemoteCompilerEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TInstalledCompiler;
 
 { Compiler lookup, remote resolution, and uninstall. }
@@ -33,13 +33,13 @@ function RequireInstalledCompilerForTarget(const Version, TargetSpec: string): T
 { The newest Compiler of the index for Version that runs on Host (TPlatform.Unknown: this machine). Unless
   ExplicitHost, a host without a build of its own takes its emulated fallback (x86_64 on Windows ARM64). }
 function ResolveRemoteCompilerSpec(const Index: TSdkIndex; const Version: string; Host: TPlatform;
-  ExplicitHost: Boolean; out UsedWinArmFallback: Boolean): TRemoteCompilerEntry;
+  ExplicitHost: Boolean; out UsedWinArmFallback: Boolean): TRemoteComponentEntry;
 
 function IsExactRemoteCompilerMatch(const Manifest: TCompilerManifest;
-  const Remote: TRemoteCompilerEntry): Boolean;
+  const Remote: TRemoteComponentEntry): Boolean;
 
 function MatchRemoteCompilerInstallState(const Installed: TInstalledCompilerArray;
-  const Remote: TRemoteCompilerEntry;
+  const Remote: TRemoteComponentEntry;
   out Matched: TInstalledCompiler;
   out UpdateAvailable: Boolean): Boolean;
 
@@ -62,27 +62,6 @@ implementation
 uses
   nik.types, nik.host, nik.paths, nik.fs, nik.log, nik.sdk.remote, nik.sdk.store,
   nik.sdk.component.docs, nik.sdk.resolve.docs;
-
-type
-  TCompilerEntryVerifier = class
-  private
-    FExpected: TRemoteCompilerEntry;
-  public
-    constructor Create(const Expected: TRemoteCompilerEntry);
-    procedure Verify(Component: TSdkComponent);
-  end;
-
-constructor TCompilerEntryVerifier.Create(const Expected: TRemoteCompilerEntry);
-begin
-  inherited Create;
-  FExpected := Expected;
-end;
-
-procedure TCompilerEntryVerifier.Verify(Component: TSdkComponent);
-begin
-  if FExpected.Id <> '' then
-    (Component as TSdkCompiler).Manifest.CheckMatchesEntry(FExpected);
-end;
 
 { Typed store listing and single-component installers }
 
@@ -146,24 +125,21 @@ begin
   end;
 end;
 
-function InstallRemoteCompilerEntry(const Entry: TRemoteCompilerEntry;
+function InstallRemoteCompilerEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TInstalledCompiler;
 var
   Store: TSdkComponentStore;
-  Verifier: TCompilerEntryVerifier;
   Comp: TSdkComponent;
 begin
   Store := TSdkComponentStore.Create(TSdkCompiler);
-  Verifier := TCompilerEntryVerifier.Create(Entry);
   try
-    Comp := Store.InstallRemote(Entry.Archive, Options, @Verifier.Verify);
+    Comp := Store.InstallRemote(Entry.Archive, Options);
     try
       Result := (Comp as TSdkCompiler).ToInstalled;
     finally
       Comp.Free;
     end;
   finally
-    Verifier.Free;
     Store.Free;
   end;
 end;
@@ -311,10 +287,9 @@ begin
 end;
 
 function ResolveRemoteCompilerSpec(const Index: TSdkIndex; const Version: string; Host: TPlatform;
-  ExplicitHost: Boolean; out UsedWinArmFallback: Boolean): TRemoteCompilerEntry;
+  ExplicitHost: Boolean; out UsedWinArmFallback: Boolean): TRemoteComponentEntry;
 var
   TrimmedVer: string;
-  Newest: Integer;
   Fallback: TPlatform;
 begin
   UsedWinArmFallback := False;
@@ -331,20 +306,15 @@ begin
     Host := GetHostPlatform;
 
   // 1. The newest build of the FPC version for the host, the one `nik sdk list` reports as update
-  Newest := Index.FindNewestCompiler(TrimmedVer, Host);
-  if Newest >= 0 then
-    Exit(Index.Compilers[Newest]);
+  if Index.TryFindNewest(sckCompiler, TrimmedVer, Host, Result) then
+    Exit;
 
   // 2. The fallback host (x86_64 on Windows ARM64) when there is no native build (e.g. FPC 3.2.x)
   Fallback := Host.SdkFallbackHost;
-  if (not ExplicitHost) and Fallback.IsKnown then
+  if (not ExplicitHost) and Index.TryFindNewest(sckCompiler, TrimmedVer, Fallback, Result) then
   begin
-    Newest := Index.FindNewestCompiler(TrimmedVer, Fallback);
-    if Newest >= 0 then
-    begin
-      UsedWinArmFallback := True;
-      Exit(Index.Compilers[Newest]);
-    end;
+    UsedWinArmFallback := True;
+    Exit;
   end;
 
   raise ENikError.CreateFmt(
@@ -354,9 +324,9 @@ begin
 end;
 
 function IsExactRemoteCompilerMatch(const Manifest: TCompilerManifest;
-  const Remote: TRemoteCompilerEntry): Boolean;
+  const Remote: TRemoteComponentEntry): Boolean;
 begin
-  if SameText(Manifest.Id, Remote.Id) then
+  if SameText(Manifest.Id, Remote.Archive.Id) then
     Exit(True);
   if (Remote.GitCommit <> '') and (Manifest.GitCommit <> '') and
      SameText(Manifest.FpcVersion, Remote.FpcVersion) and
@@ -367,7 +337,7 @@ begin
 end;
 
 function MatchRemoteCompilerInstallState(const Installed: TInstalledCompilerArray;
-  const Remote: TRemoteCompilerEntry;
+  const Remote: TRemoteComponentEntry;
   out Matched: TInstalledCompiler;
   out UpdateAvailable: Boolean): Boolean;
 var
@@ -416,7 +386,7 @@ end;
 function InstallCompilerFromIndex(const Index: TSdkIndex; const Version: string; Host: TPlatform;
   ExplicitHost: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
 var
-  Entry: TRemoteCompilerEntry;
+  Entry: TRemoteComponentEntry;
   UsedFallback: Boolean;
 begin
   if not IsExactFpcVersion(Version) then
@@ -476,7 +446,7 @@ function InstallCompilerForBuild(const Version: string; Host: TPlatform; Explici
   Quiet: Boolean): TInstalledCompiler;
 var
   Index: TSdkIndex;
-  Entry: TRemoteCompilerEntry;
+  Entry: TRemoteComponentEntry;
   InstalledDocs: TInstalledDocs;
   Opts: TSdkInstallOptions;
   UsedFallback: Boolean;

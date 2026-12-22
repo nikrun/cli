@@ -31,7 +31,6 @@ type
 
   TSdkComponent = class;
   TSdkComponentClass = class of TSdkComponent;
-  TSdkVerifyComponentProc = procedure(Component: TSdkComponent) of object;
 
   { Abstract base of all four installed or installable SDK component kinds.
     Kind-level facts live on virtual class methods; per-component hooks check integrity
@@ -100,6 +99,13 @@ function ParseComponentJsonForKind(const JsonText, SourceLabel: string;
 { Builds a TJSONObject pre-populated with schemaVersion, kind, and id. }
 function NewComponentJsonRoot(SchemaVersion: Integer; Kind: TSdkComponentKind;
   const ComponentId: string): TJSONObject;
+
+{ The text at Path (names joined by dots, such as `fpc.version`), trimmed; '' when there is none. }
+function JsonPathText(Root: TJSONObject; const Path: string): string;
+{ The os, cpu and triplet of the object Key (`host` or `target`), in lower case. }
+procedure ReadPlatformJson(Root: TJSONObject; const Key: string; out Os, Cpu, Triplet: string);
+{ The `git` object of a component. }
+procedure ReadGitJson(Root: TJSONObject; out Repo, Ref, Commit: string);
 
 { Validates that Value (when non-empty) is a safe relative path inside the component directory. }
 procedure CheckComponentRelativePath(Kind: TSdkComponentKind; const SourceLabel, Field, Value: string);
@@ -269,6 +275,30 @@ begin
   Result.Add('schemaVersion', EffSchema);
   Result.Add('kind', SdkComponentKindName(Kind));
   Result.Add('id', ComponentId);
+end;
+
+function JsonPathText(Root: TJSONObject; const Path: string): string;
+var
+  Node: TJSONData;
+begin
+  Node := Root.FindPath(Path);
+  if (Node = nil) or (Node.JSONType <> jtString) then
+    Exit('');
+  Result := Trim(Node.AsString);
+end;
+
+procedure ReadPlatformJson(Root: TJSONObject; const Key: string; out Os, Cpu, Triplet: string);
+begin
+  Os := LowerCase(JsonPathText(Root, Key + '.os'));
+  Cpu := LowerCase(JsonPathText(Root, Key + '.cpu'));
+  Triplet := LowerCase(JsonPathText(Root, Key + '.triplet'));
+end;
+
+procedure ReadGitJson(Root: TJSONObject; out Repo, Ref, Commit: string);
+begin
+  Repo := JsonPathText(Root, 'git.repo');
+  Ref := JsonPathText(Root, 'git.ref');
+  Commit := LowerCase(JsonPathText(Root, 'git.commit'));
 end;
 
 procedure CheckComponentRelativePath(Kind: TSdkComponentKind; const SourceLabel, Field, Value: string);

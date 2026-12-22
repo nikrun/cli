@@ -14,7 +14,7 @@ type
   TSdkCommandTests = class(TTestCase)
   private
     function Installed(const CompilerId, Version, Triplet, Commit: string): TInstalledCompiler;
-    function Remote(const CompilerId, Version, Triplet, Commit: string): TRemoteCompilerEntry;
+    function Remote(const CompilerId, Version, Triplet, Commit: string): TRemoteComponentEntry;
   published
     procedure TestSubCommandsAndAliases;
     procedure TestArgumentsAndFlags;
@@ -80,10 +80,10 @@ begin
   Result.Manifest.GitCommit := Commit;
 end;
 
-function TSdkCommandTests.Remote(const CompilerId, Version, Triplet, Commit: string): TRemoteCompilerEntry;
+function TSdkCommandTests.Remote(const CompilerId, Version, Triplet, Commit: string): TRemoteComponentEntry;
 begin
-  Result := Default(TRemoteCompilerEntry);
-  Result.Id := CompilerId;
+  Result := Default(TRemoteComponentEntry);
+  Result.Archive.Id := CompilerId;
   Result.FpcVersion := Version;
   Result.HostTriplet := Triplet;
   Result.GitCommit := Commit;
@@ -265,7 +265,7 @@ end;
 
 procedure TSdkCommandTests.TestTheNewestBuildIsReported;
 
-  function Built(const Entry: TRemoteCompilerEntry; const BuiltAt: string): TRemoteCompilerEntry;
+  function Built(const Entry: TRemoteComponentEntry; const BuiltAt: string): TRemoteComponentEntry;
   begin
     Result := Entry;
     Result.BuiltAtUtc := BuiltAt;

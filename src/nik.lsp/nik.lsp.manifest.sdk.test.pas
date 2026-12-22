@@ -30,12 +30,12 @@ begin
   AssertTrue(Pos('Not installed locally', Candidate.StatusMarkdown) > 0);
 
   Candidate.HasRemote := True;
-  Candidate.Remote.Id := 'remote-id';
+  Candidate.Remote.Archive.Id := 'remote-id';
   Candidate.Remote.HostTriplet := 'x86_64-win64';
   AssertEquals('Free Pascal 3.2.2 — available online (x86_64-win64)', Candidate.Detail);
   AssertTrue('neither commit nor size', Pos('- **Remote Compiler:** `remote-id`'#10, Candidate.StatusMarkdown) > 0);
   Candidate.Remote.GitCommit := '0123456789abcdef';
-  Candidate.Remote.SizeBytes := 119747379;
+  Candidate.Remote.Archive.SizeBytes := 119747379;
   AssertTrue('size with a point in every locale: ' + Candidate.StatusMarkdown,
     Pos('- **Remote Compiler:** `remote-id` (`01234567`) — 114.2 MB'#10, Candidate.StatusMarkdown) > 0);
 

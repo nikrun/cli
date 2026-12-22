@@ -130,9 +130,9 @@ type
     the Target Units of their versions. }
   TSdkRemoteListing = record
     Index: TSdkIndex;
-    Compilers: TRemoteCompilerArray;
+    Compilers: TRemoteComponentArray;
     Installed: TInstalledCompilerArray;
-    TargetUnits: TRemoteTargetUnitsArray;
+    TargetUnits: TRemoteComponentArray;
   end;
 
   { What the 'nik sdk' subcommands report. }
@@ -204,7 +204,8 @@ function DetectCompilerUpdates(const Compilers: TInstalledCompilerArray; const I
 var
   Single: TInstalledCompilerArray;
   Matched: TInstalledCompiler;
-  I, Newest: Integer;
+  Newest: TRemoteComponentEntry;
+  I: Integer;
   UpdAvail: Boolean;
 begin
   Result := nil;
@@ -213,15 +214,14 @@ begin
   SetLength(Single, 1);
   for I := 0 to High(Compilers) do
   begin
-    Newest := Index.FindNewestCompiler(Compilers[I].Manifest.FpcVersion, Compilers[I].HostPlatform);
-    if Newest < 0 then
+    if not Index.TryFindNewest(sckCompiler, Compilers[I].Manifest.FpcVersion, Compilers[I].HostPlatform, Newest) then
       Continue;
     Single[0] := Compilers[I];
-    if MatchRemoteCompilerInstallState(Single, Index.Compilers[Newest], Matched, UpdAvail) and UpdAvail then
+    if MatchRemoteCompilerInstallState(Single, Newest, Matched, UpdAvail) and UpdAvail then
     begin
-      Result[I] := Index.Compilers[Newest].GitCommit;
+      Result[I] := Newest.GitCommit;
       if Result[I] = '' then
-        Result[I] := Index.Compilers[Newest].Id;
+        Result[I] := Newest.Archive.Id;
     end;
   end;
 end;
@@ -230,7 +230,8 @@ function DetectDocsUpdates(const Docs: TInstalledDocsArray; const Index: TSdkInd
 var
   Single: TInstalledDocsArray;
   Matched: TInstalledDocs;
-  I, Newest: Integer;
+  Newest: TRemoteComponentEntry;
+  I: Integer;
   UpdAvail: Boolean;
 begin
   Result := nil;
@@ -239,15 +240,14 @@ begin
   SetLength(Single, 1);
   for I := 0 to High(Docs) do
   begin
-    Newest := Index.FindNewestDocs(Docs[I].Manifest.FpcVersion);
-    if Newest < 0 then
+    if not Index.TryFindNewest(sckDocs, Docs[I].Manifest.FpcVersion, TPlatform.Unknown, Newest) then
       Continue;
     Single[0] := Docs[I];
-    if MatchRemoteDocsInstallState(Single, Index.Docs[Newest], Matched, UpdAvail) and UpdAvail then
+    if MatchRemoteDocsInstallState(Single, Newest, Matched, UpdAvail) and UpdAvail then
     begin
-      Result[I] := Index.Docs[Newest].GitCommit;
+      Result[I] := Newest.GitCommit;
       if Result[I] = '' then
-        Result[I] := Index.Docs[Newest].Id;
+        Result[I] := Newest.Archive.Id;
     end;
   end;
 end;
@@ -383,7 +383,7 @@ begin
     end;
 end;
 
-function RemoteTargetsOf(const TargetUnits: TRemoteTargetUnitsArray; const FpcVersion, Commit: string): TStringArray;
+function RemoteTargetsOf(const TargetUnits: TRemoteComponentArray; const FpcVersion, Commit: string): TStringArray;
 var
   I, N: Integer;
 begin
@@ -502,7 +502,7 @@ end;
 
 procedure TSdkTextReporter.RemoteListed(const Listing: TSdkRemoteListing);
 var
-  Entry: TRemoteCompilerEntry;
+  Entry: TRemoteComponentEntry;
   MatchedCompiler: TInstalledCompiler;
   I: Integer;
   HasInst, UpdateAvail: Boolean;
@@ -543,7 +543,7 @@ begin
         UpdLabel := '-> ' + ShortCommitOrUnknown(Entry.GitCommit);
     end;
     Table.AddRow([Entry.FpcVersion, SdkChannelName(Entry.Channel), Entry.HostTriplet,
-      ShortCommitOrUnknown(Entry.GitCommit), InstLabel, UpdLabel, FormatByteSize(Entry.SizeBytes)]);
+      ShortCommitOrUnknown(Entry.GitCommit), InstLabel, UpdLabel, FormatByteSize(Entry.Archive.SizeBytes)]);
   end;
   Context.WriteLine(RenderOut(Table));
   Targets := '';
@@ -700,7 +700,7 @@ end;
 
 procedure TSdkJsonReporter.RemoteListed(const Listing: TSdkRemoteListing);
 var
-  Entry: TRemoteCompilerEntry;
+  Entry: TRemoteComponentEntry;
   MatchedCompiler: TInstalledCompiler;
   I: Integer;
   HasInst, UpdateAvail: Boolean;
@@ -722,7 +722,7 @@ begin
       HasInst := MatchRemoteCompilerInstallState(Listing.Installed, Entry, MatchedCompiler, UpdateAvail);
       ItemObj := TJSONObject.Create;
       SdksArr.Add(ItemObj);
-      ItemObj.Add('id', Entry.Id);
+      ItemObj.Add('id', Entry.Archive.Id);
       ItemObj.Add('channel', SdkChannelName(Entry.Channel));
       ItemObj.Add('fpc', FpcJson(Entry.FpcVersion));
       ItemObj.Add('git', GitJson(Entry.GitRef, Entry.GitCommit));
@@ -731,10 +731,10 @@ begin
       ItemObj.Add('targets', StringArrayToJson(RemoteTargetsOf(Listing.TargetUnits, Entry.FpcVersion,
         Entry.GitCommit)));
       ItemObj.Add('builtAtUtc', Entry.BuiltAtUtc);
-      ItemObj.Add('fileName', Entry.FileName);
-      ItemObj.Add('sizeBytes', Entry.SizeBytes);
-      ItemObj.Add('sha256', Entry.Sha256);
-      ItemObj.Add('downloadUrl', Entry.DownloadUrl);
+      ItemObj.Add('fileName', Entry.Archive.FileName);
+      ItemObj.Add('sizeBytes', Entry.Archive.SizeBytes);
+      ItemObj.Add('sha256', Entry.Archive.Sha256);
+      ItemObj.Add('downloadUrl', Entry.Archive.DownloadUrl);
       ItemObj.Add('installed', HasInst);
       ItemObj.Add('updateAvailable', UpdateAvail);
       if HasInst then
@@ -1254,8 +1254,8 @@ var
   ChannelFilter: TSdkChannel;
   TargetFilterPlat: TPlatform;
   Index: TSdkIndex;
-  FilteredCompilers: TRemoteCompilerArray;
-  FilteredTargetUnits: TRemoteTargetUnitsArray;
+  FilteredCompilers: TRemoteComponentArray;
+  FilteredTargetUnits: TRemoteComponentArray;
   Listing: TSdkRemoteListing;
   I, Count: Integer;
 begin

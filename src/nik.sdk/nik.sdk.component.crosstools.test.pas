@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry, nik.types, nik.platform,
-  nik.sdk.component, nik.sdk.remote.index, nik.sdk.component.crosstools;
+  nik.sdk.component, nik.sdk.component.crosstools;
 
 type
   TSdkCrossToolsComponentTests = class(TTestCase)
@@ -38,7 +38,6 @@ end;
 procedure TSdkCrossToolsComponentTests.TestCrossToolsManifestPrefixesAndHealth;
 var
   M, Loaded: TCrossToolsManifest;
-  Entry: TRemoteCrossToolsEntry;
   Comp: TSdkComponent;
   Installed: TInstalledCrossTools;
   SubDir, Prefix, Err: string;
@@ -71,12 +70,6 @@ begin
   AssertEquals(2, Length(Loaded.Targets));
   AssertEquals(2, Length(Loaded.Paths.Prefixes));
   AssertTrue(Loaded.HostPlatform = PlatformX86_64Win64);
-
-  Entry := Default(TRemoteCrossToolsEntry);
-  Entry.Id := M.Id;
-  Entry.HostTriplet := 'x86_64-win64';
-  Entry.TargetOs := 'linux';
-  Loaded.CheckMatchesEntry(Entry);
 
   Comp := TSdkCrossTools.LoadFrom(SubDir);
   try

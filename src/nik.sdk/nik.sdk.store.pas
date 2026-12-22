@@ -20,6 +20,9 @@ type
     FComponentClass: TSdkComponentClass;
     function LocateExtractedRoot(const StagingDir: string): string;
     procedure SwapInDirectory(const NewDir, DestDir: string);
+    { InstallFromZip; the archive has to hold the component that Expected names, when it names one. }
+    function InstallArchive(const ZipPath, ExpectedSha256: string; const Options: TSdkInstallOptions;
+      const Expected: TRemoteComponentArchive): TSdkComponent;
   public
     constructor Create(ComponentClass: TSdkComponentClass);
 
@@ -41,18 +44,17 @@ type
 
     { Installs from a local or downloaded .zip archive; caller frees the returned TSdkComponent. }
     function InstallFromZip(const ZipPath, ExpectedSha256: string;
-      const Options: TSdkInstallOptions;
-      OnVerify: TSdkVerifyComponentProc = nil): TSdkComponent;
+      const Options: TSdkInstallOptions): TSdkComponent;
 
     { Installs by copying SourceDir into RootDir/<id>; caller frees the returned TSdkComponent. }
     function InstallFromDirectory(const SourceDir: string;
       const Options: TSdkInstallOptions): TSdkComponent;
 
     { Downloads Archive into an isolated work folder and installs it (or reuses an intact existing
-      installation when Options.Force is False); caller frees the returned TSdkComponent. }
+      installation when Options.Force is False); refuses an archive with another component than the index
+      says. Caller frees the returned TSdkComponent. }
     function InstallRemote(const Archive: TRemoteComponentArchive;
-      const Options: TSdkInstallOptions;
-      OnVerify: TSdkVerifyComponentProc = nil): TSdkComponent;
+      const Options: TSdkInstallOptions): TSdkComponent;
 
     { Removes the installed component directory RootDir/<ComponentId>. }
     procedure UninstallById(const ComponentId: string);
@@ -61,7 +63,7 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.process, nik.log, nik.sha256, nik.download, nik.archive;
+  fpjson, nik.paths, nik.fs, nik.process, nik.log, nik.sha256, nik.download, nik.archive;
 
 constructor TSdkComponentStore.Create(ComponentClass: TSdkComponentClass);
 begin
@@ -228,8 +230,30 @@ begin
     FreeAndNil(Existing);
 end;
 
+{ Refuses the component in Dir when it is not the one Expected names. }
+procedure CheckExtractedComponent(const Dir: string; const Expected: TRemoteComponentArchive);
+var
+  Root: TJSONObject;
+  SchemaVersion: Integer;
+  Kind: TSdkComponentKind;
+begin
+  ParseComponentJsonHeader(ReadFileTextUtf8(ComponentManifestPath(Dir)), SDK_COMPONENT_MANIFEST_FILENAME, Root,
+    SchemaVersion, Kind);
+  try
+    Expected.CheckComponent(Root);
+  finally
+    Root.Free;
+  end;
+end;
+
 function TSdkComponentStore.InstallFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions; OnVerify: TSdkVerifyComponentProc): TSdkComponent;
+  const Options: TSdkInstallOptions): TSdkComponent;
+begin
+  Result := InstallArchive(ZipPath, ExpectedSha256, Options, Default(TRemoteComponentArchive));
+end;
+
+function TSdkComponentStore.InstallArchive(const ZipPath, ExpectedSha256: string;
+  const Options: TSdkInstallOptions; const Expected: TRemoteComponentArchive): TSdkComponent;
 var
   ExpectedHash, ActualHash, BaseDir, StagingDir, ExtractedRoot, DestDir: string;
   Comp, Existing: TSdkComponent;
@@ -273,8 +297,8 @@ begin
     Comp := FComponentClass.LoadFrom(ExtractedRoot);
     try
       Comp.InstallPath := ExtractedRoot;
-      if Assigned(OnVerify) then
-        OnVerify(Comp);
+      if Expected.Id <> '' then
+        CheckExtractedComponent(ExtractedRoot, Expected);
       Comp.CheckBeforeInstall(ExtractFileName(ZipPath));
 
       DestDir := JoinPath(BaseDir, Comp.Id);
@@ -388,7 +412,7 @@ begin
 end;
 
 function TSdkComponentStore.InstallRemote(const Archive: TRemoteComponentArchive;
-  const Options: TSdkInstallOptions; OnVerify: TSdkVerifyComponentProc): TSdkComponent;
+  const Options: TSdkInstallOptions): TSdkComponent;
 var
   DestDir, DownloadDir, DownloadedZip: string;
   Existing: TSdkComponent;
@@ -426,7 +450,7 @@ begin
 
   try
     DownloadFileWithLog(Archive.DownloadUrl, DownloadedZip, 'Downloading', Archive.SizeBytes, Options.Quiet);
-    Result := InstallFromZip(DownloadedZip, Archive.Sha256, Options, OnVerify);
+    Result := InstallArchive(DownloadedZip, Archive.Sha256, Options, Archive);
   finally
     DeleteDirectoryRecursive(DownloadDir);
   end;

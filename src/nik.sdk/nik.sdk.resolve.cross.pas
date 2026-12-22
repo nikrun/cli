@@ -36,26 +36,26 @@ function InstallTargetUnitsFromZip(const ZipPath, ExpectedSha256: string;
   const Options: TSdkInstallOptions): TInstalledTargetUnits;
 function InstallTargetUnitsFromDirectory(const SourceDir: string;
   const Options: TSdkInstallOptions): TInstalledTargetUnits;
-function InstallRemoteTargetUnitsEntry(const Entry: TRemoteTargetUnitsEntry;
+function InstallRemoteTargetUnitsEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TInstalledTargetUnits;
 
 function InstallCrossToolsFromZip(const ZipPath, ExpectedSha256: string;
   const Options: TSdkInstallOptions): TInstalledCrossTools;
 function InstallCrossToolsFromDirectory(const SourceDir: string;
   const Options: TSdkInstallOptions): TInstalledCrossTools;
-function InstallRemoteCrossToolsEntry(const Entry: TRemoteCrossToolsEntry;
+function InstallRemoteCrossToolsEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TInstalledCrossTools;
 
 function InstallSysrootFromZip(const ZipPath, ExpectedSha256: string;
   const Options: TSdkInstallOptions): TInstalledSysroot;
 function InstallSysrootFromDirectory(const SourceDir: string;
   const Options: TSdkInstallOptions): TInstalledSysroot;
-function InstallRemoteSysrootEntry(const Entry: TRemoteSysrootEntry;
+function InstallRemoteSysrootEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TInstalledSysroot;
 
 { Target Units lookup, install, uninstall, and auto-resolution against an installed Compiler. }
 function IsExactRemoteTargetUnitsMatch(const Manifest: TTargetUnitsManifest;
-  const Remote: TRemoteTargetUnitsEntry): Boolean;
+  const Remote: TRemoteComponentEntry): Boolean;
 
 function TryFindInstalledTargetUnits(const Installed: TInstalledTargetUnitsArray;
   const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
@@ -112,67 +112,6 @@ implementation
 
 uses
   nik.types, nik.sdk, nik.host, nik.paths, nik.fs, nik.log, nik.sdk.remote, nik.sdk.store;
-
-type
-  TTargetUnitsEntryVerifier = class
-  private
-    FExpected: TRemoteTargetUnitsEntry;
-  public
-    constructor Create(const Expected: TRemoteTargetUnitsEntry);
-    procedure Verify(Component: TSdkComponent);
-  end;
-
-  TCrossToolsEntryVerifier = class
-  private
-    FExpected: TRemoteCrossToolsEntry;
-  public
-    constructor Create(const Expected: TRemoteCrossToolsEntry);
-    procedure Verify(Component: TSdkComponent);
-  end;
-
-  TSysrootEntryVerifier = class
-  private
-    FExpected: TRemoteSysrootEntry;
-  public
-    constructor Create(const Expected: TRemoteSysrootEntry);
-    procedure Verify(Component: TSdkComponent);
-  end;
-
-constructor TTargetUnitsEntryVerifier.Create(const Expected: TRemoteTargetUnitsEntry);
-begin
-  inherited Create;
-  FExpected := Expected;
-end;
-
-procedure TTargetUnitsEntryVerifier.Verify(Component: TSdkComponent);
-begin
-  if FExpected.Id <> '' then
-    (Component as TSdkTargetUnits).Manifest.CheckMatchesEntry(FExpected);
-end;
-
-constructor TCrossToolsEntryVerifier.Create(const Expected: TRemoteCrossToolsEntry);
-begin
-  inherited Create;
-  FExpected := Expected;
-end;
-
-procedure TCrossToolsEntryVerifier.Verify(Component: TSdkComponent);
-begin
-  if FExpected.Id <> '' then
-    (Component as TSdkCrossTools).Manifest.CheckMatchesEntry(FExpected);
-end;
-
-constructor TSysrootEntryVerifier.Create(const Expected: TRemoteSysrootEntry);
-begin
-  inherited Create;
-  FExpected := Expected;
-end;
-
-procedure TSysrootEntryVerifier.Verify(Component: TSdkComponent);
-begin
-  if FExpected.Id <> '' then
-    (Component as TSdkSysroot).Manifest.CheckMatchesEntry(FExpected);
-end;
 
 { Typed store listing and single-component installers }
 
@@ -280,24 +219,21 @@ begin
   end;
 end;
 
-function InstallRemoteTargetUnitsEntry(const Entry: TRemoteTargetUnitsEntry;
+function InstallRemoteTargetUnitsEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TInstalledTargetUnits;
 var
   Store: TSdkComponentStore;
-  Verifier: TTargetUnitsEntryVerifier;
   Comp: TSdkComponent;
 begin
   Store := TSdkComponentStore.Create(TSdkTargetUnits);
-  Verifier := TTargetUnitsEntryVerifier.Create(Entry);
   try
-    Comp := Store.InstallRemote(Entry.Archive, Options, @Verifier.Verify);
+    Comp := Store.InstallRemote(Entry.Archive, Options);
     try
       Result := (Comp as TSdkTargetUnits).ToInstalled;
     finally
       Comp.Free;
     end;
   finally
-    Verifier.Free;
     Store.Free;
   end;
 end;
@@ -340,24 +276,21 @@ begin
   end;
 end;
 
-function InstallRemoteCrossToolsEntry(const Entry: TRemoteCrossToolsEntry;
+function InstallRemoteCrossToolsEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TInstalledCrossTools;
 var
   Store: TSdkComponentStore;
-  Verifier: TCrossToolsEntryVerifier;
   Comp: TSdkComponent;
 begin
   Store := TSdkComponentStore.Create(TSdkCrossTools);
-  Verifier := TCrossToolsEntryVerifier.Create(Entry);
   try
-    Comp := Store.InstallRemote(Entry.Archive, Options, @Verifier.Verify);
+    Comp := Store.InstallRemote(Entry.Archive, Options);
     try
       Result := (Comp as TSdkCrossTools).ToInstalled;
     finally
       Comp.Free;
     end;
   finally
-    Verifier.Free;
     Store.Free;
   end;
 end;
@@ -400,24 +333,21 @@ begin
   end;
 end;
 
-function InstallRemoteSysrootEntry(const Entry: TRemoteSysrootEntry;
+function InstallRemoteSysrootEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TInstalledSysroot;
 var
   Store: TSdkComponentStore;
-  Verifier: TSysrootEntryVerifier;
   Comp: TSdkComponent;
 begin
   Store := TSdkComponentStore.Create(TSdkSysroot);
-  Verifier := TSysrootEntryVerifier.Create(Entry);
   try
-    Comp := Store.InstallRemote(Entry.Archive, Options, @Verifier.Verify);
+    Comp := Store.InstallRemote(Entry.Archive, Options);
     try
       Result := (Comp as TSdkSysroot).ToInstalled;
     finally
       Comp.Free;
     end;
   finally
-    Verifier.Free;
     Store.Free;
   end;
 end;
@@ -425,9 +355,9 @@ end;
 { Target Units resolution & lifecycle }
 
 function IsExactRemoteTargetUnitsMatch(const Manifest: TTargetUnitsManifest;
-  const Remote: TRemoteTargetUnitsEntry): Boolean;
+  const Remote: TRemoteComponentEntry): Boolean;
 begin
-  if SameText(Manifest.Id, Remote.Id) then
+  if SameText(Manifest.Id, Remote.Archive.Id) then
     Exit(True);
   if (Remote.GitCommit <> '') and (Manifest.GitCommit <> '') and
      SameText(Manifest.FpcVersion, Remote.FpcVersion) and
@@ -479,7 +409,7 @@ function InstallTargetUnitsFromIndex(const Index: TSdkIndex; const FpcVersion: s
   const Options: TSdkInstallOptions): TInstalledTargetUnits;
 var
   TrimmedVer: string;
-  Idx: Integer;
+  Entry: TRemoteComponentEntry;
 begin
   TrimmedVer := Trim(FpcVersion);
   if not IsExactFpcVersion(TrimmedVer) then
@@ -489,13 +419,12 @@ begin
   if not Target.IsKnown then
     raise ENikError.Create('Target triplet is required to install Target Units.');
 
-  Idx := Index.FindTargetUnits(TrimmedVer, Target, PreferredCommit, False);
-  if Idx < 0 then
+  if not Index.TryFindTargetUnits(TrimmedVer, Target, PreferredCommit, False, Entry) then
     raise ENikError.CreateFmt(
       'No prebuilt Target Units for Free Pascal `%s` (`%s`) found in remote index. Run `nik sdk list --remote` to inspect available targets.',
       [TrimmedVer, Target.Triplet]);
 
-  Result := InstallRemoteTargetUnitsEntry(Index.TargetUnits[Idx], Options);
+  Result := InstallRemoteTargetUnitsEntry(Entry, Options);
 end;
 
 function InstallTargetUnits(const Spec: string; Target: TPlatform; const IndexUrl: string;
@@ -643,7 +572,7 @@ var
   Installed: TInstalledTargetUnitsArray;
   CompilerCommit, FpcVer: string;
   Index: TSdkIndex;
-  RemoteIdx: Integer;
+  Entry: TRemoteComponentEntry;
 begin
   AutoInstalled := False;
   CommitMismatchWarning := '';
@@ -687,8 +616,7 @@ begin
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := TSdkRemoteIndex.Fetch('');
-  RemoteIdx := Index.FindTargetUnits(FpcVer, Target, CompilerCommit, Locked);
-  if RemoteIdx < 0 then
+  if not Index.TryFindTargetUnits(FpcVer, Target, CompilerCommit, Locked, Entry) then
   begin
     if (not Locked) and TryFindInstalledTargetUnits(Installed, FpcVer, Target, '', Result) then
     begin
@@ -704,13 +632,13 @@ begin
   end;
 
   if (CompilerCommit <> '') and
-     (not SameText(Trim(Index.TargetUnits[RemoteIdx].GitCommit), CompilerCommit)) then
+     (not SameText(Trim(Entry.GitCommit), CompilerCommit)) then
     CommitMismatchWarning := Format(
       'Target Units `%s` is at commit `%s` while Compiler `%s` is at commit `%s`.',
-      [Index.TargetUnits[RemoteIdx].Id, ShortCommitOrUnknown(Index.TargetUnits[RemoteIdx].GitCommit),
+      [Entry.Archive.Id, ShortCommitOrUnknown(Entry.GitCommit),
        Compiler.Manifest.Id, ShortCommitOrUnknown(CompilerCommit)]);
 
-  Result := InstallRemoteTargetUnitsEntry(Index.TargetUnits[RemoteIdx],
+  Result := InstallRemoteTargetUnitsEntry(Entry,
     TSdkInstallOptions.Create(False, Quiet));
   AutoInstalled := True;
 end;
@@ -759,18 +687,17 @@ function InstallCrossToolsFromIndex(const Index: TSdkIndex; Host: TPlatform; Tar
   const Options: TSdkInstallOptions): TInstalledCrossTools;
 var
   EffHost: TPlatform;
-  Idx: Integer;
+  Entry: TRemoteComponentEntry;
 begin
   if TargetOs = osUnknown then
     raise ENikError.Create('Target OS is required to install Cross-Tools (e.g. `linux`).');
   EffHost := Host.WithFallback(GetHostPlatform);
-  Idx := Index.FindCrossTools(EffHost, TargetOs, TPlatform.Unknown);
-  if Idx < 0 then
+  if not Index.TryFindCrossTools(EffHost, TargetOs, TPlatform.Unknown, Entry) then
     raise ENikError.CreateFmt(
       'No prebuilt Cross-Tools for host `%s` targeting `%s` found in remote index.',
       [EffHost.Triplet, OsName(TargetOs)]);
 
-  Result := InstallRemoteCrossToolsEntry(Index.CrossTools[Idx], Options);
+  Result := InstallRemoteCrossToolsEntry(Entry, Options);
 end;
 
 function InstallCrossTools(const Spec: string; Host: TPlatform; TargetOs: TOs; const IndexUrl: string;
@@ -837,7 +764,7 @@ function ResolveOrInstallCrossToolsForHost(Host: TPlatform; TargetOs: TOs; Targe
 var
   Installed: TInstalledCrossToolsArray;
   Index: TSdkIndex;
-  RemoteIdx: Integer;
+  Entry: TRemoteComponentEntry;
 begin
   AutoInstalled := False;
   Installed := ListInstalledCrossTools;
@@ -857,13 +784,12 @@ begin
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := TSdkRemoteIndex.Fetch('');
-  RemoteIdx := Index.FindCrossTools(Host, TargetOs, Target);
-  if RemoteIdx < 0 then
+  if not Index.TryFindCrossTools(Host, TargetOs, Target, Entry) then
     raise ENikError.CreateFmt(
       'No prebuilt Cross-Tools for host `%s` targeting `%s` found in the SDK index.',
       [Host.Triplet, Target.Triplet]);
 
-  Result := InstallRemoteCrossToolsEntry(Index.CrossTools[RemoteIdx],
+  Result := InstallRemoteCrossToolsEntry(Entry,
     TSdkInstallOptions.Create(False, Quiet));
   AutoInstalled := True;
 end;
@@ -890,16 +816,15 @@ end;
 function InstallSysrootFromIndex(const Index: TSdkIndex; Target: TPlatform;
   const Options: TSdkInstallOptions): TInstalledSysroot;
 var
-  Idx: Integer;
+  Entry: TRemoteComponentEntry;
 begin
   if not Target.IsKnown then
     raise ENikError.Create('Target triplet is required to install a Sysroot.');
-  Idx := Index.FindSysroot(Target);
-  if Idx < 0 then
+  if not Index.TryFindNewest(sckSysroot, '', Target, Entry) then
     raise ENikError.CreateFmt(
       'No prebuilt Sysroot for `%s` found in remote index.',
       [Target.Triplet]);
-  Result := InstallRemoteSysrootEntry(Index.Sysroots[Idx], Options);
+  Result := InstallRemoteSysrootEntry(Entry, Options);
 end;
 
 function InstallSysroot(const Spec: string; Target: TPlatform; const IndexUrl: string;
@@ -959,7 +884,7 @@ function ResolveOrInstallSysrootForTarget(Target: TPlatform;
 var
   Installed: TInstalledSysrootArray;
   Index: TSdkIndex;
-  RemoteIdx: Integer;
+  Entry: TRemoteComponentEntry;
 begin
   AutoInstalled := False;
   Installed := ListInstalledSysroots;
@@ -979,13 +904,12 @@ begin
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := TSdkRemoteIndex.Fetch('');
-  RemoteIdx := Index.FindSysroot(Target);
-  if RemoteIdx < 0 then
+  if not Index.TryFindNewest(sckSysroot, '', Target, Entry) then
     raise ENikError.CreateFmt(
       'No prebuilt Sysroot for `%s` found in the SDK index (pass `--sysroot <dir>` or set `%s`).',
       [Target.Triplet, ENV_SYSROOT]);
 
-  Result := InstallRemoteSysrootEntry(Index.Sysroots[RemoteIdx],
+  Result := InstallRemoteSysrootEntry(Entry,
     TSdkInstallOptions.Create(False, Quiet));
   AutoInstalled := True;
 end;

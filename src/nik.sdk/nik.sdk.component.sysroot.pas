@@ -6,7 +6,7 @@ unit nik.sdk.component.sysroot;
 interface
 
 uses
-  SysUtils, nik.platform, nik.sdk.component, nik.sdk.remote.index;
+  SysUtils, nik.platform, nik.sdk.component;
 
 const
   ENV_SYSROOT = 'NIKRUN_SYSROOT';
@@ -36,7 +36,6 @@ type
     procedure Validate(const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME);
     function FormatJson(Pretty: Boolean = True): string;
     procedure WriteTo(const Dir: string);
-    procedure CheckMatchesEntry(const Entry: TRemoteSysrootEntry);
     function TargetPlatform: TPlatform;
   end;
 
@@ -203,24 +202,6 @@ begin
   Validate(ManifestFile);
   EnsureDirExists(Dir);
   WriteFileTextUtf8(ManifestFile, FormatJson(True) + LineEnding);
-end;
-
-procedure TSysrootManifest.CheckMatchesEntry(const Entry: TRemoteSysrootEntry);
-
-  procedure Mismatch(const Field, Expected, Actual: string);
-  begin
-    raise ENikError.CreateFmt(
-      'Sysroot archive `%s` does not match the SDK index: `%s` is `%s` in its `%s`, the index says `%s`.',
-      [Entry.FileName, Field, Actual, SDK_COMPONENT_MANIFEST_FILENAME, Expected]);
-  end;
-
-begin
-  if (Entry.Id <> '') and (not SameText(Id, Entry.Id)) then
-    Mismatch('id', Entry.Id, Id);
-  if (Entry.TargetTriplet <> '') and (not SameText(TargetTriplet, Entry.TargetTriplet)) then
-    Mismatch('target.triplet', Entry.TargetTriplet, TargetTriplet);
-  if (Entry.Baseline <> '') and (not SameText(Baseline, Entry.Baseline)) then
-    Mismatch('baseline', Entry.Baseline, Baseline);
 end;
 
 function TSysrootManifest.TargetPlatform: TPlatform;

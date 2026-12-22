@@ -61,11 +61,11 @@ var
   Groups: TInstalledCompilerGroupArray;
   TargetGroups: TInstalledTargetUnitsGroupArray;
   DocsGroups: TInstalledDocsGroupArray;
-  I, J, GroupIdx, SnapCount, ExactIdx, ResCount, RemCount, TargetResCount, DocsResCount, RemoteTargetIdx: Integer;
+  I, J, GroupIdx, SnapCount, ExactIdx, ResCount, RemCount, TargetResCount, DocsResCount: Integer;
   Index: TSdkIndex;
-  Entry: TRemoteCompilerEntry;
-  TargetEntry: TRemoteTargetUnitsEntry;
-  DocsEntry: TRemoteDocsEntry;
+  Entry: TRemoteComponentEntry;
+  TargetEntry: TRemoteComponentEntry;
+  DocsEntry: TRemoteComponentEntry;
   Store, TargetStore, DocsStore: TSdkComponentStore;
   Existing: TSdkComponent;
   CurrentCompiler, PrevSnap: TInstalledCompiler;
@@ -206,7 +206,7 @@ begin
     ResCount := 0;
     for I := 0 to High(Groups) do
     begin
-      if not Index.TryFindExactHostCompiler(Groups[I].FpcVersion, Groups[I].Host, Entry) then
+      if not Index.TryFindNewest(sckCompiler, Groups[I].FpcVersion, Groups[I].Host, Entry) then
       begin
         if TrimmedVer <> '' then
           raise ENikError.CreateFmt(
@@ -307,10 +307,9 @@ begin
     for I := 0 to High(TargetGroups) do
     begin
       PreferredCommit := PreferredCompilerCommitForVersion(Result.Compilers, TargetGroups[I].FpcVersion);
-      RemoteTargetIdx := Index.FindTargetUnits(TargetGroups[I].FpcVersion, TargetGroups[I].Target, PreferredCommit, False);
-      if RemoteTargetIdx < 0 then
+      if not Index.TryFindTargetUnits(TargetGroups[I].FpcVersion, TargetGroups[I].Target, PreferredCommit, False,
+        TargetEntry) then
         Continue;
-      TargetEntry := Index.TargetUnits[RemoteTargetIdx];
 
       ExactIdx := -1;
       for J := 0 to High(TargetGroups[I].Snapshots) do
@@ -397,7 +396,7 @@ begin
     DocsResCount := 0;
     for I := 0 to High(DocsGroups) do
     begin
-      if not Index.TryFindDocs(DocsGroups[I].FpcVersion, DocsEntry) then
+      if not Index.TryFindNewest(sckDocs, DocsGroups[I].FpcVersion, TPlatform.Unknown, DocsEntry) then
         Continue;
 
       ExactIdx := -1;

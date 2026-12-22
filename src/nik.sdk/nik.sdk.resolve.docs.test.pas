@@ -107,7 +107,7 @@ var
   SrcDir, DocsId: string;
   Installed: TInstalledDocs;
   AllDocs: TInstalledDocsArray;
-  Entry: TRemoteDocsEntry;
+  Entry: TRemoteComponentEntry;
   Matched: TInstalledDocs;
   UpdateAvail: Boolean;
   Uninst: TDocsUninstallResult;
@@ -123,14 +123,14 @@ begin
   AllDocs := ListInstalledDocs;
   AssertEquals(1, Length(AllDocs));
 
-  Entry := Default(TRemoteDocsEntry);
-  Entry.Id := DocsId;
+  Entry := Default(TRemoteComponentEntry);
+  Entry.Archive.Id := DocsId;
   Entry.FpcVersion := '3.3.1';
   Entry.GitCommit := 'aaa11111';
   AssertTrue(MatchRemoteDocsInstallState(AllDocs, Entry, Matched, UpdateAvail));
   AssertFalse('same commit is not an update', UpdateAvail);
 
-  Entry.Id := 'nikrun-fpc-docs-3.3.1-bbb22222';
+  Entry.Archive.Id := 'nikrun-fpc-docs-3.3.1-bbb22222';
   Entry.GitCommit := 'bbb22222';
   AssertTrue(MatchRemoteDocsInstallState(AllDocs, Entry, Matched, UpdateAvail));
   AssertTrue('different commit is an update', UpdateAvail);
