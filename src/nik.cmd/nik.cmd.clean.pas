@@ -6,7 +6,7 @@ unit nik.cmd.clean;
 interface
 
 uses
-  SysUtils, fpjson, Pascaline.Cli.Command, nik.cmd, nik.cache;
+  SysUtils, fpjson, Pascaline.Cli.Command, nik.cmd, nik.cache.clean;
 
 type
   { 'nik clean': cleans .nik/cache for the current project. }

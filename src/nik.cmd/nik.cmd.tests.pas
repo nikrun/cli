@@ -223,7 +223,7 @@ function FailedRunText(const Outcome: TTestOutcome; TimeoutSeconds: Integer; Tot
 implementation
 
 uses
-  Classes, StrUtils, nik.term, nik.cli, nik.paths, nik.host, nik.platform, nik.cross, nik.manifest.io, nik.manifest.kind,
+  Classes, StrUtils, nik.term, nik.cli, nik.paths, nik.host, nik.platform, nik.cross, nik.cache.clean, nik.manifest.io, nik.manifest.kind,
   nik.manifest.resolve, nik.compiler.types, nik.build.pipeline, nik.json;
 
 function FormatWarning(const Warning: TTestWarning): string;

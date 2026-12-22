@@ -27,7 +27,7 @@ implementation
 
 uses
   Pascaline.Cli.Command, Pascaline.Cli.Parser,
-  nik.types, nik.paths, nik.fs, nik.cache, nik.testkit;
+  nik.types, nik.paths, nik.fs, nik.cache, nik.cache.clean, nik.testkit;
 
 procedure TCleanCommandTests.SetUp;
 begin

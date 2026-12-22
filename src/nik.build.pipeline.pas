@@ -110,7 +110,7 @@ function CompilerDiagnosticLine(const Diag: TCompilerDiagnostic): string;
 implementation
 
 uses
-  nik.term, nik.cli, nik.paths, nik.cache, nik.log, nik.host, nik.platform, nik.cross, nik.manifest.kind,
+  nik.term, nik.cli, nik.paths, nik.cache.clean, nik.log, nik.host, nik.platform, nik.cross, nik.manifest.kind,
   nik.compiler.types, nik.source, nik.pkg.types, nik.pkg.lock, nik.fetch.tree, nik.json;
 
 { Arg as it is typed in the shell of the platform, so the shown command line can be copied: on Windows quoted
