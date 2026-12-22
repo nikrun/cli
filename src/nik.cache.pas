@@ -74,7 +74,6 @@ type
 
 function SanitizeCacheKey(const Raw: string): string;
 function CacheSlotName(Slot: TCacheSlot): string;
-function TryParseCacheSlotName(const SlotName: string; out Slot: TCacheSlot): Boolean;
 function ProjectCacheRoot(const ProjectDir: string): string;
 function LspFallbackCacheDir(const ProjectDir: string): string;
 function ResolveCacheSlotPaths(const ProjectDir, SdkId, ProfileName: string; Slot: TCacheSlot): TCacheSlotPaths;
@@ -143,36 +142,6 @@ begin
   end;
 end;
 {$pop}
-
-function TryParseCacheSlotName(const SlotName: string; out Slot: TCacheSlot): Boolean;
-begin
-  if SameText(SlotName, 'cli-build') then
-  begin
-    Slot := csCliBuild;
-    Exit(True);
-  end;
-  if SameText(SlotName, 'cli-test') then
-  begin
-    Slot := csCliTest;
-    Exit(True);
-  end;
-  if SameText(SlotName, 'cli-test-cov') then
-  begin
-    Slot := csCliTestCoverage;
-    Exit(True);
-  end;
-  if SameText(SlotName, 'lsp-build') then
-  begin
-    Slot := csLspBuild;
-    Exit(True);
-  end;
-  if SameText(SlotName, 'lsp-test') then
-  begin
-    Slot := csLspTest;
-    Exit(True);
-  end;
-  Result := False;
-end;
 
 function ProjectCacheRoot(const ProjectDir: string): string;
 begin

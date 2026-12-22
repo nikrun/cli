@@ -90,9 +90,6 @@ const
   Quiet, and raises ENikError when the time is up. }
 function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
 
-{ Checkout-local directory for the unit/object files of one Compiler + profile (+ target when cross) (+ '-test'). }
-function ResolveUnitOutputDir(const Manifest: TResolvedManifest; const HostSdk: TCompilerManifest;
-  Target: TPlatform; IsCrossBuild: Boolean = False): string;
 function ResolveOutputBinaryPath(const ProjectDir, RawOutput: string; TargetOs: TOs;
   ArtifactKind: TCompileArtifactKind): string;
 
@@ -139,10 +136,6 @@ function PrepareProjectTarget(const Options: TProjectTargetOptions;
   out SdkAutoInstalled: Boolean): TPreparedProjectTarget; overload;
 function ExecuteProjectTarget(const Prepared: TPreparedProjectTarget;
   OnCompilerEvent: TCompilerEventCallback = nil): TProjectCompileResult;
-{ The cross setup of a build (nik build, nik test): installs what is missing when Options allow it and
-  raises ENikError for what it cannot get. SysrootOverride, else ENV_SYSROOT, replaces the managed sysroot. }
-function ResolveCrossSetup(const HostSdk: TCompilerManifest; Target: TPlatform;
-  const Options: TProjectTargetOptions): TCrossSetup;
 { The cross setup from installed components only, for the language server: False with Problem (how to
   install what is missing) when the cross build cannot be checked. }
 function TryFindInstalledCrossSetup(const HostSdk: TCompilerManifest; Target: TPlatform;
@@ -170,20 +163,6 @@ function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Qui
 begin
   Result := AcquireSlotLock(ExcludeTrailingPathDelimiter(UnitOutputDir) + '.lock',
     ExcludeTrailingPathDelimiter(UnitOutputDir), TimeoutMs, Quiet);
-end;
-
-procedure AppendUniqueLinkLib(var ALibs: TStringArray; const ALib: string);
-var
-  I, N: Integer;
-begin
-  if ALib = '' then
-    Exit;
-  for I := 0 to High(ALibs) do
-    if ALibs[I] = ALib then
-      Exit;
-  N := Length(ALibs);
-  SetLength(ALibs, N + 1);
-  ALibs[N] := ALib;
 end;
 
 function EnsureLibPrefix(const ABaseName: string): string;
@@ -274,6 +253,7 @@ begin
 end;
 {$pop}
 
+{ Checkout-local directory for the unit/object files of one Compiler + profile (+ target when cross) (+ '-test'). }
 function ResolveUnitOutputDir(const Manifest: TResolvedManifest; const HostSdk: TCompilerManifest;
   Target: TPlatform; IsCrossBuild: Boolean): string;
 var
@@ -384,7 +364,7 @@ begin
   Result.Build := Manifest.Build;
   EffLinkLibs := Copy(Manifest.LinkLibraries);
   for I := 0 to High(Packages.LinkLibraries) do
-    AppendUniqueLinkLib(EffLinkLibs, Packages.LinkLibraries[I]);
+    AppendUniqueString(EffLinkLibs, Packages.LinkLibraries[I], False);
   Result.LinkLibraries := EffLinkLibs;
 end;
 
@@ -669,6 +649,8 @@ begin
   Result := Format('Linux Sysroot directory does not exist: `%s`', [Dir]);
 end;
 
+{ The cross setup of a build (nik build, nik test): installs what is missing when Options allow it and
+  raises ENikError for what it cannot get. SysrootOverride, else ENV_SYSROOT, replaces the managed sysroot. }
 function ResolveCrossSetup(const HostSdk: TCompilerManifest; Target: TPlatform;
   const Options: TProjectTargetOptions): TCrossSetup;
 var
