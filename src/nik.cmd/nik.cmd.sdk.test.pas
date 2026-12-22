@@ -1027,6 +1027,7 @@ begin
     Mirror.Add(sckCompiler, 'idx-331', '3.3.1', HostTriplet, 'cccccccc');
     Mirror.Add(sckCompiler, 'idx-324', '3.2.4', HostTriplet, 'bbbbbbbb');
     Mirror.Add(sckTargetUnits, 'idx-units', '3.3.1', CrossTarget.Triplet, 'cccccccc');
+    Mirror.Add(sckTargetUnits, 'idx-other-units', '3.2.4', CrossTarget.Triplet, 'dddddddd');
     Url := Mirror.IndexUrl;
   finally
     Mirror.Free;
@@ -1036,6 +1037,8 @@ begin
   AssertEquals('both Compilers run on this host', 'idx-324[] idx-331[] ', SdkIds('--target', HostTriplet));
   AssertEquals('the Compiler with Target Units of the target', 'idx-331["' + CrossTarget.Triplet + '"] ',
     SdkIds('--target', CrossTarget.Triplet));
+  AssertContains('each target once', 'Cross targets: ' + CrossTarget.Triplet + #10,
+    RunText(['sdk', 'list', '--remote', '--index-url', Url]));
   AssertContains('text', 'No remote SDK components matched the specified filters.',
     RunText(['sdk', 'list', '--remote', '--index-url', Url, '--version', '9.9.9']));
 end;

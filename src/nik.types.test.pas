@@ -29,6 +29,7 @@ type
   published
     procedure TestStartsAndEndsWithIgnoreCase;
     procedure TestJoinCommaSeparated;
+    procedure TestIsDigitsOnly;
     procedure TestAppendStringKeepsEveryValue;
   end;
 
@@ -217,6 +218,17 @@ begin
   AssertTrue(EndsWithIgnoreCase('SDK.ZIP', '.zip'));
   AssertFalse('text shorter than the suffix', EndsWithIgnoreCase('ip', '.zip'));
   AssertFalse(EndsWithIgnoreCase('sdk.tar.gz', '.zip'));
+end;
+
+procedure TStringHelperTests.TestIsDigitsOnly;
+begin
+  AssertTrue(IsDigitsOnly('0'));
+  AssertTrue(IsDigitsOnly('0123456789'));
+  AssertFalse('nothing', IsDigitsOnly(''));
+  AssertFalse('a sign', IsDigitsOnly('-1'));
+  AssertFalse('a letter', IsDigitsOnly('12a'));
+  AssertFalse('a blank', IsDigitsOnly(' 1'));
+  AssertFalse('a digit outside ASCII', IsDigitsOnly('٣'));
 end;
 
 procedure TStringHelperTests.TestJoinCommaSeparated;

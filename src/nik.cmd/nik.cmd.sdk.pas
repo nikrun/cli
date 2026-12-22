@@ -135,8 +135,8 @@ type
   TSdkRemoteListing = record
     Index: TSdkIndex;
     Items: array of TSdkRemoteItem;
-    // The targets of all listed Target Units, `, ` between them
-    CrossTargets: string;
+    // The targets of all listed Target Units, each once
+    CrossTargets: TStringArray;
   end;
 
   TSdkListReporter = class(TReporter)
@@ -314,18 +314,6 @@ begin
   Result.Add('installPath', Compiler.InstallPath);
 end;
 
-function JoinTargets(const Triplets: array of string): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to High(Triplets) do
-  begin
-    if Result <> '' then
-      Result := Result + ', ';
-    Result := Result + Triplets[I];
-  end;
-end;
 { TSdkListTextReporter }
 
 { One row per Compiler. Target Units, Cross-Tools, Sysroots and Documentation are companions of a Compiler
@@ -383,7 +371,7 @@ begin
     if Listing.HasTargetUnits then
       Table.AddRow([Compiler.FpcVersion, SdkChannelName(Compiler.Channel),
         Compiler.HostTriplet, ShortCommitOrUnknown(Compiler.GitCommit),
-        JoinTargets(Item.Targets), UpdLabel, FormatByteSize(Item.SizeBytes), Compiler.InstallPath])
+        JoinCommaSeparated(Item.Targets), UpdLabel, FormatByteSize(Item.SizeBytes), Compiler.InstallPath])
     else
       Table.AddRow([Compiler.FpcVersion, SdkChannelName(Compiler.Channel),
         Compiler.HostTriplet, ShortCommitOrUnknown(Compiler.GitCommit),
@@ -447,8 +435,8 @@ begin
   end;
   Context.WriteLine(RenderOut(Table));
   Context.WriteLine('');
-  if Listing.CrossTargets <> '' then
-    Context.WriteLine(StyleMuted('Cross targets: ' + Listing.CrossTargets));
+  if Length(Listing.CrossTargets) > 0 then
+    Context.WriteLine(StyleMuted('Cross targets: ' + JoinCommaSeparated(Listing.CrossTargets)));
   Context.WriteLine(StyleMuted('Install with `nik sdk install <version>` (add `--target <triplet>` for a cross target).'));
 end;
 
@@ -1048,12 +1036,7 @@ begin
       Listing.Items[I].Installed, Listing.Items[I].UpdateAvailable);
   end;
   for Units in TargetUnits do
-    if Pos(Units.Triplet + ',', Listing.CrossTargets + ',') = 0 then
-    begin
-      if Listing.CrossTargets <> '' then
-        Listing.CrossTargets := Listing.CrossTargets + ', ';
-      Listing.CrossTargets := Listing.CrossTargets + Units.Triplet;
-    end;
+    AppendUniqueString(Listing.CrossTargets, Units.Triplet, True);
   (Reporter as TSdkListReporter).RemoteListed(Listing);
 end;
 

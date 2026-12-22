@@ -59,6 +59,8 @@ function JoinCommaSeparated(const Items: array of string): string;
 { Character classes of ASCII text; bytes of UTF-8 sequences are in none of them. }
 function IsAsciiDigit(Ch: Char): Boolean; inline;
 function IsAsciiLetter(Ch: Char): Boolean; inline;
+{ Digits only, at least one. }
+function IsDigitsOnly(const S: string): Boolean;
 { A Pascal identifier starts with a letter or '_' and goes on with letters, digits and '_'. }
 function IsPascalIdentStart(Ch: Char): Boolean; inline;
 function IsPascalIdentChar(Ch: Char): Boolean; inline;
@@ -176,6 +178,18 @@ end;
 function IsAsciiLetter(Ch: Char): Boolean;
 begin
   Result := ((Ch >= 'A') and (Ch <= 'Z')) or ((Ch >= 'a') and (Ch <= 'z'));
+end;
+
+function IsDigitsOnly(const S: string): Boolean;
+var
+  I: Integer;
+begin
+  if S = '' then
+    Exit(False);
+  for I := 1 to Length(S) do
+    if not IsAsciiDigit(S[I]) then
+      Exit(False);
+  Result := True;
 end;
 
 function IsPascalIdentStart(Ch: Char): Boolean;

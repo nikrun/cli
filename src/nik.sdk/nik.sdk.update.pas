@@ -148,8 +148,7 @@ begin
     if not Options.Quiet then
       LogPhaseStep(lpCleanup, 'Removing superseded %s directory...', [SdkComponentKindLabel(FKind)]);
     UninstallComponent(FBuilds[I]);
-    SetLength(Result, Length(Result) + 1);
-    Result[High(Result)] := Path;
+    AppendString(Result, Path);
     if not Options.Quiet then
       LogSuccess('Removed superseded %s directory: `%s`', [SdkComponentKindLabel(FKind), Path]);
   end;

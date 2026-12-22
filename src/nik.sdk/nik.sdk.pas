@@ -37,18 +37,6 @@ implementation
 uses
   nik.types;
 
-function IsAllAsciiDigits(const S: string): Boolean;
-var
-  I: Integer;
-begin
-  if S = '' then
-    Exit(False);
-  for I := 1 to Length(S) do
-    if not IsAsciiDigit(S[I]) then
-      Exit(False);
-  Result := True;
-end;
-
 { Version and commit helpers }
 
 function TryParseExactVersionParts(const Raw: string; out Major, Minor, Patch: Integer): Boolean;
@@ -77,7 +65,7 @@ begin
   if Pos('.', PatStr) > 0 then
     Exit;
 
-  if (not IsAllAsciiDigits(MajStr)) or (not IsAllAsciiDigits(MinStr)) or (not IsAllAsciiDigits(PatStr)) then
+  if (not IsDigitsOnly(MajStr)) or (not IsDigitsOnly(MinStr)) or (not IsDigitsOnly(PatStr)) then
     Exit;
 
   Val(MajStr, Major, Err1);

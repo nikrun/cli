@@ -56,10 +56,7 @@ begin
   Result := nil;
   for Units in TargetUnits do
     if SameText(Units.FpcVersion, Compiler.FpcVersion) and SameText(Units.GitCommit, Compiler.GitCommit) then
-    begin
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := Units.Triplet;
-    end;
+      AppendString(Result, Units.Triplet);
 end;
 
 function BuildsOfKind(Components: TSdkComponentList; Kind: TSdkComponentKind): TSdkBuildInfoArray;
