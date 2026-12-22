@@ -1,11 +1,11 @@
-unit nik.test.coverage.testkit;
+unit nik.coverage.testkit;
 
 { Instruments a source text for the tests of the coverage, without a project or a file on disk. }
 
 interface
 
 uses
-  nik.test.coverage.types;
+  nik.coverage.types;
 
 { Instruments Source as the unit FilePath with ExtraDefines set. NextProbeId is the first probe and becomes
   the one behind the last. }
@@ -18,7 +18,7 @@ implementation
 uses
   SysUtils,
   CodeCache, CodeToolManager, LinkScanner, ExprEval, SourceLog,
-  nik.types, nik.lsp.workspace, nik.lsp.index, nik.test.coverage.instrument;
+  nik.types, nik.lsp.workspace, nik.lsp.index, nik.coverage.instrument;
 
 type
   TCovExtraDefinesProvider = class

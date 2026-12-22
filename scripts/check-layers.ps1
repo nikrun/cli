@@ -29,10 +29,7 @@ Set-StrictMode -Version Latest
 $SrcRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 
 # '<unit> -> <used unit>' = why it stays. Not counted in the search for circles.
-$AllowedUses = [ordered]@{
-    'nik.test.coverage -> nik.lsp.index'     = 'coverage finds the units of a project through the index of the language server, which finds tests through nik.test'
-    'nik.test.coverage -> nik.lsp.workspace' = 'see nik.lsp.index'
-}
+$AllowedUses = [ordered]@{}
 
 # What writes to the terminal or belongs to the commands; units that only commands may use.
 $PresentationUnits = @('nik.cli', 'nik.logo', 'nik.stream', 'nik.term')

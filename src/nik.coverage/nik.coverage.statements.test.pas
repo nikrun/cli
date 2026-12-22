@@ -1,13 +1,13 @@
-unit nik.test.coverage.statements.test;
+unit nik.coverage.statements.test;
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.test.coverage.probes, nik.test.coverage.statements;
+  SysUtils, fpcunit, testregistry, nik.coverage.probes, nik.coverage.statements;
 
 type
   { The parser on tokens split at spaces, without CodeTools: the cases CodeTools does not hand on, and code
-    that is not complete. What it does with whole units is in nik.test.coverage.instrument.test. }
+    that is not complete. What it does with whole units is in nik.coverage.instrument.test. }
   TStatementParserTests = class(TTestCase)
   private
     { The instrumented Source. Tokens stand between spaces; one that starts with '~' comes from an include

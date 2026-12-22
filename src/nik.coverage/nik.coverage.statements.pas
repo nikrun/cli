@@ -1,4 +1,4 @@
-unit nik.test.coverage.statements;
+unit nik.coverage.statements;
 
 { Reads the statements of a routine or of an initialization section and gives each of them, and each branch,
   a probe. }
@@ -6,7 +6,7 @@ unit nik.test.coverage.statements;
 interface
 
 uses
-  nik.test.coverage.probes;
+  nik.coverage.probes;
 
 type
   { A token of the unit. The offsets are 0 when it stands in an include file, where nothing can be inserted. }

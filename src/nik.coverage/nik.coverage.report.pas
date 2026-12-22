@@ -1,4 +1,4 @@
-unit nik.test.coverage.report;
+unit nik.coverage.report;
 
 { The counts of a coverage run and its reports: reads the hits the runner wrote and turns them into the JSON
   object of --json and --json-stream, the LCOV tracefile and the summary line of the terminal. }
@@ -6,7 +6,7 @@ unit nik.test.coverage.report;
 interface
 
 uses
-  fpjson, nik.test.coverage.types;
+  fpjson, nik.coverage.types;
 
 { Counts the hits of RawText, the format src/runner/nikrun_test_coverage.pas writes, into the statements,
   branches and declarations of Session: in total, per file and per test. Lines that name no probe of Session

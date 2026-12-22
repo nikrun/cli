@@ -1,4 +1,4 @@
-unit nik.test.coverage.types;
+unit nik.coverage.types;
 
 { The data of a coverage run: the probes of every instrumented unit and, once the runner has reported them,
   their counts. }

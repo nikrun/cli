@@ -1,9 +1,9 @@
-unit nik.test.coverage.probes.test;
+unit nik.coverage.probes.test;
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.test.coverage.types, nik.test.coverage.probes;
+  SysUtils, fpcunit, testregistry, nik.coverage.types, nik.coverage.probes;
 
 type
   TCoverageProbesTests = class(TTestCase)

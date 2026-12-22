@@ -1,4 +1,4 @@
-unit nik.test.coverage.probes;
+unit nik.coverage.probes;
 
 { What the instrumentation of one unit collects: its probes, the statements, branches and declarations they
   count, and the text that goes into the source. }
@@ -6,7 +6,7 @@ unit nik.test.coverage.probes;
 interface
 
 uses
-  nik.test.coverage.types;
+  nik.coverage.types;
 
 type
   { A range of the source: lines and columns count from 1, EndColumn stands behind the last character. All

@@ -1,9 +1,9 @@
-unit nik.test.coverage.instrument.test;
+unit nik.coverage.instrument.test;
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, nik.test.coverage.types;
+  SysUtils, fpcunit, testregistry, nik.coverage.types;
 
 type
   { Pins the instrumented source and the recorded probes. The lines of a routine are those of the unit
@@ -51,7 +51,7 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.testkit, nik.test.coverage.testkit;
+  nik.paths, nik.fs, nik.testkit, nik.coverage.testkit;
 
 var
   // One directory for all tests: CodeTools asks the compiler for its settings once per directory

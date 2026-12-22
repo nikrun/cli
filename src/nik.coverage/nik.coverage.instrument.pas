@@ -1,4 +1,4 @@
-unit nik.test.coverage.instrument;
+unit nik.coverage.instrument;
 
 { Instruments the units of a coverage run: finds the routines and the initialization sections in the CodeTools
   tree of a unit, which follows the active conditional defines, and puts the probes into a copy of its source.
@@ -8,7 +8,7 @@ interface
 
 uses
   CodeCache, CodeTree, CodeToolManager,
-  nik.test.coverage.types, nik.test.coverage.probes, nik.test.coverage.statements;
+  nik.coverage.types, nik.coverage.probes, nik.coverage.statements;
 
 type
   { One instance numbers the probes of all units of a run. }

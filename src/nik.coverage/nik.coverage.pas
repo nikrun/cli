@@ -1,15 +1,15 @@
-unit nik.test.coverage;
+unit nik.coverage;
 
 { Source-level code coverage of 'nik test --coverage': finds the units of the project that can be covered,
-  writes instrumented copies of them (nik.test.coverage.instrument) into the overlay directory of the
+  writes instrumented copies of them (nik.coverage.instrument) into the overlay directory of the
   cli-test-cov cache slot, and leads the compiler's messages back to the project files. The reports are in
-  nik.test.coverage.report. }
+  nik.coverage.report. }
 
 interface
 
 uses
   SysUtils, nik.types, nik.sdk.component.compiler, nik.cache, nik.manifest.types, nik.compiler.diag,
-  nik.test.coverage.types;
+  nik.coverage.types;
 
 { True for test support units (*_testkit.pas, *.testkit.pas, *_testkit.pp, *.testkit.pp). }
 function IsTestSupportUnitFileName(const FileName: string): Boolean;
@@ -33,7 +33,7 @@ implementation
 uses
   Classes, CodeCache, CodeToolManager,
   nik.paths, nik.fs, nik.test.discovery, nik.lsp.workspace, nik.lsp.index,
-  nik.test.coverage.instrument, nik.test.coverage.report;
+  nik.coverage.instrument, nik.coverage.report;
 
 function IsTestSupportUnitFileName(const FileName: string): Boolean;
 var
