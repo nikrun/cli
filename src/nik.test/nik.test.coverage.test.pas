@@ -9,6 +9,10 @@ type
   TTestCoverageTests = class(TTestCase)
   private
     FTempDir: string;
+    { Runs 'nik test --coverage' with the installed compiler on a project with the unit sample and one test
+      that consists of Checks. Fails when the instrumented program does not compile or the test is red.
+      Statements are the start lines of the statements in the report with their hits: '5:1 6:0'. }
+    procedure CheckSampleRun(const Sample, Checks: array of string; const Statements: string);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -21,6 +25,7 @@ type
     procedure TestAppliesRawHitsPerTestJsonAndLcov;
     procedure TestDiagnosticsNameTheProjectFile;
     procedure TestEndToEndCoverageRunWithRealCompiler;
+    procedure TestInstrumentedFinalizationRuns;
   end;
 
 implementation
@@ -450,6 +455,94 @@ begin
   finally
     RootCmd.Free;
   end;
+end;
+
+procedure TTestCoverageTests.CheckSampleRun(const Sample, Checks: array of string; const Statements: string);
+
+  function Joined(const Lines: array of string): string;
+  var
+    Line: string;
+  begin
+    Result := '';
+    for Line in Lines do
+      Result := Result + Line + LineEnding;
+  end;
+
+var
+  Compilers: TCompilerManifestArray;
+  RootCmd: TCommand;
+  Root, Statement: TJSONObject;
+  Reported: TJSONArray;
+  ExitCode, I: Integer;
+  Actual: string;
+begin
+  Compilers := ListInstalledCompilers;
+  if Length(Compilers) = 0 then
+    Ignore('No Free Pascal SDK installed locally for a coverage run.');
+  WriteFileTextUtf8(JoinPath(FTempDir, 'nik.yaml'), Joined([
+    'package:',
+    '  name: sample',
+    '  toolchain:',
+    '    fpc: ' + Compilers[High(Compilers)].FpcVersion,
+    '  build:',
+    '    unitPaths: [src]']));
+  EnsureDirExists(JoinPath(FTempDir, 'src'));
+  WriteFileTextUtf8(JoinPath(FTempDir, 'src/sample.pas'), Joined(Sample));
+  WriteFileTextUtf8(JoinPath(FTempDir, 'src/sample.test.pas'), Joined([
+    'unit sample.test;',
+    '{$mode objfpc}{$H+}',
+    'interface',
+    'uses fpcunit, testregistry, sample;',
+    'type',
+    '  TSampleTests = class(TTestCase)',
+    '  published',
+    '    procedure TestSample;',
+    '  end;',
+    'implementation',
+    'procedure TSampleTests.TestSample;',
+    'begin']) + Joined(Checks) + Joined([
+    'end;',
+    'initialization',
+    '  RegisterTest(TSampleTests);',
+    'end.']));
+
+  Root := nil;
+  RootCmd := TCommand.Create('nik', '');
+  try
+    RootCmd.AddCommand(TTestCommand.Create);
+    Root := RunCommandJson(RootCmd, ['test', '--coverage', '--offline', '--json', '--manifest', FTempDir], ExitCode);
+    AssertEquals('nik test --coverage succeeded: ' + Root.AsJSON, 0, ExitCode);
+    Reported := Root.Objects['coverage'].Arrays['files'].Objects[0].Objects['details'].Arrays['statements'];
+    Actual := '';
+    for I := 0 to Reported.Count - 1 do
+    begin
+      Statement := Reported.Objects[I];
+      Actual := Trim(Actual + Format(' %d:%d', [Statement.Integers['line'], Statement.Integers['count']]));
+    end;
+    AssertEquals(Statements, Actual);
+  finally
+    Root.Free;
+    RootCmd.Free;
+  end;
+end;
+
+procedure TTestCoverageTests.TestInstrumentedFinalizationRuns;
+begin
+  CheckSampleRun([
+    'unit sample;',
+    '{$mode objfpc}',
+    'interface',
+    'var',
+    '  Started: Integer;',
+    'implementation',
+    'initialization',
+    '  if Started = 0 then',
+    '    Started := 1;',
+    'finalization',
+    '  Started := 0;',
+    'end.'], [
+    '  AssertEquals(1, Started);'],
+    '8:1 9:1 11:1');
 end;
 
 initialization

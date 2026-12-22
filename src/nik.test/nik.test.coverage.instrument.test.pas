@@ -37,6 +37,7 @@ type
     procedure TestRoutineWithoutStatements;
     procedure TestInitializationSection;
     procedure TestFinalizationSection;
+    procedure TestInitializationAndFinalization;
     procedure TestUnitBodyWithBegin;
     procedure TestUsesClauseOfTheInterface;
     procedure TestWindowsLineEndings;
@@ -776,6 +777,41 @@ begin
     'finalization',
     '  NikCovHit(0); X := 0;'], [
     'statement 0 7:3-7:9']);
+end;
+
+{ The word 'finalization' ends the initialization section and is no statement of it. }
+procedure TCoverageInstrumentTests.TestInitializationAndFinalization;
+begin
+  CheckBody([
+    'var',
+    '  X: Integer;',
+    'initialization',
+    '  X := 1;',
+    'finalization',
+    '  X := 0;'], [
+    'var',
+    '  X: Integer;',
+    'initialization',
+    '  NikCovHit(0); X := 1;',
+    'finalization',
+    '  NikCovHit(1); X := 0;'], [
+    'statement 0 7:3-7:9',
+    'statement 1 9:3-9:9']);
+  CheckBody([
+    'var',
+    '  X: Integer;',
+    'initialization',
+    '  X := 1',
+    'finalization',
+    '  X := 0'], [
+    'var',
+    '  X: Integer;',
+    'initialization',
+    '  NikCovHit(0); X := 1',
+    'finalization',
+    '  NikCovHit(1); X := 0'], [
+    'statement 0 7:3-7:9',
+    'statement 1 9:3-9:9']);
 end;
 
 procedure TCoverageInstrumentTests.TestUnitBodyWithBegin;

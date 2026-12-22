@@ -269,11 +269,15 @@ end;
 procedure TCoverageInstrumenter.InstrumentSection(SectionNode: TCodeTreeNode; const Keyword: string);
 var
   Tokens: TSourceTokenArray;
-  First: Integer;
+  First, CleanEnd: Integer;
 begin
   if SectionNode = nil then
     Exit;
-  Tokens := ReadTokens(SectionNode.StartPos, SectionNode.EndPos);
+  // CodeTools ends an initialization section behind the word 'finalization', where the next section starts
+  CleanEnd := SectionNode.EndPos;
+  if (SectionNode.NextBrother <> nil) and (SectionNode.NextBrother.StartPos < CleanEnd) then
+    CleanEnd := SectionNode.NextBrother.StartPos;
+  Tokens := ReadTokens(SectionNode.StartPos, CleanEnd);
   First := 0;
   if (Length(Tokens) > 0) and (Tokens[0].Text = Keyword) then
     First := 1;
