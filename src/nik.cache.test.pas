@@ -12,6 +12,7 @@ type
     FProject: string;
     procedure PopulateSlot(const SdkId, Profile: string; Slot: TCacheSlot;
       const LastUsedTime: TDateTime; const FileContent: string = 'unit-data');
+    procedure PopulateFallback(const LastUsedTime: TDateTime);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -24,13 +25,21 @@ type
     procedure TestCleanSkipsLockedSlotAndDeletesUnlockedSiblings;
     procedure TestSecondHolderTakesTheSlotBeside;
     procedure TestDryRunLeavesDiskUntouchedAndCreatesNoLockFiles;
+    procedure TestCleanEntriesNameWhatWasRemoved;
+    procedure TestCleanStaleFallbackOnlyWhenExpired;
+    procedure TestCleanRemovesLeftoverLockFiles;
+    procedure TestCleanAllKeepsForeignFilesOnlyBesideASkippedSlot;
+    procedure TestCleanStaleLeavesTheStampAndForeignFiles;
+    procedure TestCleanTakesSanitizedSdkIdsAsInstalled;
+    procedure TestCleanReportsWhatItCannotDelete;
+    procedure TestCleanWithoutCacheRemovesNothing;
     procedure TestMaybeAutoPruneThrottlesToOncePerDay;
   end;
 
 implementation
 
 uses
-  nik.types, nik.platform, nik.paths, nik.fs, nik.testkit;
+  Classes, nik.types, nik.platform, nik.paths, nik.fs, nik.testkit;
 
 procedure TCacheTests.SetUp;
 begin
@@ -280,6 +289,228 @@ begin
   AssertTrue(Res.FreedBytes > 0);
   AssertTrue('dry-run keeps slot directory', DirectoryExists(Paths.SlotDir));
   AssertFalse('dry-run never creates lock file', FileExists(Paths.LockPath));
+end;
+
+{ The entries as sorted lines 'path|sdk|profile|slot|reason|bytes' (a file system lists directories in any
+  order); checks that Path is RelativePath in the cache directory. }
+function EntryLines(const CacheDir: string; const Entries: TCacheCleanEntryArray): string;
+var
+  Lines: TStringList;
+  I: Integer;
+begin
+  Lines := TStringList.Create;
+  try
+    for I := 0 to High(Entries) do
+    begin
+      TAssert.AssertEquals(NormalizeForwardSlashes(JoinPath(CacheDir, Entries[I].RelativePath)),
+        NormalizeForwardSlashes(Entries[I].Path));
+      Lines.Add(Format('%s|%s|%s|%s|%s|%d', [Entries[I].RelativePath, Entries[I].SdkId,
+        Entries[I].ProfileName, Entries[I].SlotName, Entries[I].Reason, Entries[I].SizeBytes]));
+    end;
+    Lines.Sort;
+    Lines.LineBreak := #10;
+    Result := Lines.Text;
+  finally
+    Lines.Free;
+  end;
+end;
+
+function StaleOptions(NowTime: TDateTime; const InstalledSdkIds: array of string): TCacheCleanOptions;
+var
+  I: Integer;
+begin
+  Result := Default(TCacheCleanOptions);
+  Result.Mode := ccmStale;
+  Result.MaxAgeDays := 14;
+  Result.NowTime := NowTime;
+  Result.HasInstalledSdksOverride := True;
+  SetLength(Result.InstalledSdkIds, Length(InstalledSdkIds));
+  for I := 0 to High(InstalledSdkIds) do
+    Result.InstalledSdkIds[I] := InstalledSdkIds[I];
+end;
+
+{ Creates the CodeTools cache for files outside of a project, last used at LastUsedTime. }
+procedure TCacheTests.PopulateFallback(const LastUsedTime: TDateTime);
+var
+  Config: string;
+begin
+  Config := JoinPath(LspFallbackCacheDir(FProject), 'codetools-config.xml');
+  EnsureDirExists(ExtractFileDir(Config));
+  WriteFileTextUtf8(Config, '<cfg/>');
+  AssertEquals(0, SysUtils.FileSetDate(Config, DateTimeToFileDate(LastUsedTime)));
+end;
+
+procedure TCacheTests.TestCleanEntriesNameWhatWasRemoved;
+var
+  RefNow: TDateTime;
+  Opts: TCacheCleanOptions;
+  Expected: string;
+  Res: TCacheCleanResult;
+begin
+  RefNow := Now;
+  PopulateSlot('sdk-gone', 'debug', csCliBuild, RefNow, '1234');
+  PopulateSlot('sdk-here', 'release', csLspTest, RefNow - 20, '123456');
+  PopulateSlot('sdk-here', 'release', csCliTest, RefNow, '1');
+  PopulateFallback(RefNow - 20);
+  Opts := StaleOptions(RefNow, ['sdk-here']);
+  Opts.DryRun := True;
+  Expected := 'lsp-fallback|||lsp-fallback|expired|6'#10 +
+    'sdk-gone/debug/cli-build|sdk-gone|debug|cli-build|orphaned-sdk|4'#10 +
+    'sdk-here/release/lsp-test|sdk-here|release|lsp-test|expired|6'#10;
+
+  Res := CleanProjectCache(FProject, Opts);
+  AssertEquals('what a dry run would remove', Expected, EntryLines(Res.CacheDir, Res.Removed));
+  AssertEquals(16, Res.FreedBytes);
+  AssertTrue('the dry run keeps the fallback', DirectoryExists(LspFallbackCacheDir(FProject)));
+  AssertTrue('the options come back', Res.DryRun and (Res.Mode = ccmStale) and (Res.MaxAgeDays = 14));
+  AssertEquals(FProject, Res.ProjectDir);
+  AssertEquals(ProjectCacheRoot(FProject), Res.CacheDir);
+
+  Opts.DryRun := False;
+  Res := CleanProjectCache(FProject, Opts);
+  AssertEquals('the same without --dry-run', Expected, EntryLines(Res.CacheDir, Res.Removed));
+  AssertEquals(16, Res.FreedBytes);
+
+  Opts := Default(TCacheCleanOptions);
+  Opts.Mode := ccmAll;
+  Res := CleanProjectCache(FProject, Opts);
+  AssertEquals('everything that is left', 'sdk-here/release/cli-test|sdk-here|release|cli-test|all|1'#10,
+    EntryLines(Res.CacheDir, Res.Removed));
+end;
+
+procedure TCacheTests.TestCleanStaleFallbackOnlyWhenExpired;
+var
+  RefNow: TDateTime;
+  Opts: TCacheCleanOptions;
+begin
+  RefNow := Now;
+  PopulateFallback(RefNow - 10);
+  Opts := StaleOptions(RefNow, []);
+  AssertEquals('used within the last 14 days', 0, Length(CleanProjectCache(FProject, Opts).Removed));
+  Opts.MaxAgeDays := 0;
+  Opts.NowTime := RefNow + 100;
+  AssertEquals('no age limit', 0, Length(CleanProjectCache(FProject, Opts).Removed));
+  Opts.MaxAgeDays := 14;
+  AssertEquals('expired', 1, Length(CleanProjectCache(FProject, Opts).Removed));
+  AssertFalse(DirectoryExists(LspFallbackCacheDir(FProject)));
+end;
+
+procedure TCacheTests.TestCleanRemovesLeftoverLockFiles;
+var
+  RefNow: TDateTime;
+  Kept, Gone: TCacheSlotPaths;
+  Opts: TCacheCleanOptions;
+begin
+  RefNow := Now;
+  PopulateSlot('sdk-a', 'debug', csCliBuild, RefNow);
+  Kept := ResolveCacheSlotPaths(FProject, 'sdk-a', 'debug', csCliBuild);
+  Gone := ResolveCacheSlotPaths(FProject, 'sdk-a', 'debug', csCliTest);
+  WriteFileTextUtf8(Kept.LockPath, '');
+  WriteFileTextUtf8(Gone.LockPath, '');
+
+  Opts := StaleOptions(RefNow, ['sdk-a']);
+  Opts.DryRun := True;
+  CleanProjectCache(FProject, Opts);
+  AssertTrue('a dry run deletes no lock file', FileExists(Gone.LockPath));
+  Opts.DryRun := False;
+  AssertEquals(0, Length(CleanProjectCache(FProject, Opts).Removed));
+  AssertFalse('the lock file of a slot that is gone', FileExists(Gone.LockPath));
+  AssertTrue('the lock file of a kept slot stays', FileExists(Kept.LockPath));
+end;
+
+procedure TCacheTests.TestCleanAllKeepsForeignFilesOnlyBesideASkippedSlot;
+var
+  Locked: TCacheSlotPaths;
+  Lock: IFileLock;
+  Opts: TCacheCleanOptions;
+  SdkDir, Foreign: string;
+begin
+  PopulateSlot('sdk-a', 'debug', csCliBuild, Now);
+  SdkDir := JoinPath(ProjectCacheRoot(FProject), 'sdk-a');
+  Foreign := JoinPath(SdkDir, 'notes.txt');
+  WriteFileTextUtf8(Foreign, 'x');
+  Locked := ResolveCacheSlotPaths(FProject, 'sdk-a', 'debug', csCliBuild);
+  Opts := Default(TCacheCleanOptions);
+  Opts.Mode := ccmAll;
+
+  Lock := AcquireFreeSlot(Locked);
+  AssertTrue(Lock <> nil);
+  AssertEquals(1, Length(CleanProjectCache(FProject, Opts).Skipped));
+  AssertTrue('a slot in use keeps the directory of its SDK', FileExists(Foreign));
+  Lock := nil;
+
+  AssertEquals(1, Length(CleanProjectCache(FProject, Opts).Removed));
+  AssertFalse('a full clean takes the whole directory', DirectoryExists(SdkDir));
+end;
+
+procedure TCacheTests.TestCleanStaleLeavesTheStampAndForeignFiles;
+var
+  RefNow: TDateTime;
+  Stamp, Foreign: string;
+begin
+  RefNow := Now;
+  PopulateSlot('sdk-gone', 'debug', csCliBuild, RefNow);
+  Foreign := JoinPath(JoinPath(ProjectCacheRoot(FProject), 'sdk-gone'), 'notes.txt');
+  WriteFileTextUtf8(Foreign, 'x');
+  Stamp := JoinPath(ProjectCacheRoot(FProject), PruneStampFileName);
+  WriteFileTextUtf8(Stamp, '');
+  AssertEquals(1, Length(CleanProjectCache(FProject, StaleOptions(RefNow, [])).Removed));
+  AssertTrue('pruning removes slots only', FileExists(Foreign));
+  AssertTrue('the time of the last pruning stays', FileExists(Stamp));
+end;
+
+procedure TCacheTests.TestCleanTakesSanitizedSdkIdsAsInstalled;
+var
+  RefNow: TDateTime;
+begin
+  RefNow := Now;
+  PopulateSlot('SDK 1', 'debug', csCliBuild, RefNow);
+  AssertEquals('directory SDK_1 belongs to the installed SDK', 0,
+    Length(CleanProjectCache(FProject, StaleOptions(RefNow, ['sdk 1'])).Removed));
+  AssertEquals(1, Length(CleanProjectCache(FProject, StaleOptions(RefNow, ['sdk 2'])).Removed));
+end;
+
+procedure TCacheTests.TestCleanReportsWhatItCannotDelete;
+{$IFDEF WINDOWS}
+var
+  Paths: TCacheSlotPaths;
+  Opts: TCacheCleanOptions;
+  Res: TCacheCleanResult;
+  InSlot, InFallback: THandle;
+begin
+  // Windows deletes no file another process has open
+  PopulateSlot('sdk-a', 'debug', csCliBuild, Now, '1234');
+  PopulateFallback(Now);
+  Paths := ResolveCacheSlotPaths(FProject, 'sdk-a', 'debug', csCliBuild);
+  Opts := Default(TCacheCleanOptions);
+  Opts.Mode := ccmAll;
+  InSlot := FileOpen(JoinPath(Paths.UnitsDir, 'sample.ppu'), fmOpenRead or fmShareExclusive);
+  InFallback := FileOpen(JoinPath(LspFallbackCacheDir(FProject), 'codetools-config.xml'),
+    fmOpenRead or fmShareExclusive);
+  try
+    Res := CleanProjectCache(FProject, Opts);
+  finally
+    FileClose(InSlot);
+    FileClose(InFallback);
+  end;
+  AssertEquals(0, Length(Res.Removed));
+  AssertEquals(0, Res.FreedBytes);
+  AssertEquals('lsp-fallback|||lsp-fallback|error|6'#10'sdk-a/debug/cli-build|sdk-a|debug|cli-build|error|4'#10,
+    EntryLines(Res.CacheDir, Res.Skipped));
+end;
+{$ELSE}
+begin
+  Ignore('An open file can be deleted on this system');
+end;
+{$ENDIF}
+
+procedure TCacheTests.TestCleanWithoutCacheRemovesNothing;
+var
+  Res: TCacheCleanResult;
+begin
+  Res := CleanProjectCache(FProject, StaleOptions(0, []));
+  AssertEquals(0, Length(Res.Removed) + Length(Res.Skipped));
+  AssertEquals(ProjectCacheRoot(FProject), Res.CacheDir);
 end;
 
 procedure TCacheTests.TestMaybeAutoPruneThrottlesToOncePerDay;

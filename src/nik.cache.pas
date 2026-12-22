@@ -607,8 +607,8 @@ begin
           LockPath := JoinPath(ProfDir, LockFiles[K]);
           if (not DirectoryExists(JoinPath(ProfDir, LockBase))) and FileExists(LockPath) then
           begin
-            Lock := TryLockFile(LockPath);
-            if Lock <> nil then
+            // Through the routine, not TryLockFile: its hidden result variable would keep the file open here
+            if ProbeSlotLockForClean(LockPath, False, Lock) then
             begin
               Lock := nil;
               SysUtils.DeleteFile(LockPath);
