@@ -80,7 +80,7 @@ function ValidateManifestTextForLsp(const AManifestPath, AText, AProfileName: st
 implementation
 
 uses
-  nik.host, nik.paths, nik.process.fpc, nik.compiler, nik.sdk.resolve, nik.cross,
+  nik.host, nik.paths, nik.compiler, nik.compiler.args, nik.sdk.resolve, nik.cross,
   nik.test.discovery, nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project, nik.gen,
   nik.lsp.manifest.diagnostics, nik.pkg.resolve, nik.fpc.catalog,
   nik.protocol.rpc.uri, nik.protocol.rpc.lsp.documents;
@@ -91,7 +91,7 @@ var
 begin
   Prepared := Default(TPreparedCompile);
   Prepared.Spec := ASpec;
-  Prepared.CompilerArgs := TFpcClient.BuildArgs(Prepared.Spec);
+  Prepared.CompilerArgs := BuildCompilerArgs(Prepared.Spec);
   Result := ComputeCompileCacheFingerprint(Prepared);
 end;
 
@@ -143,7 +143,7 @@ begin
   Result := nil;
   Spec := CompileSpec;
   Spec.EntryPath := '';
-  Args := TFpcClient.BuildArgs(Spec);
+  Args := BuildCompilerArgs(Spec);
   // Dialect, defines and search paths; CodeTools reads fpc.cfg itself and compiles nothing
   for I := 0 to High(Args) do
     if FpcArgIsCodeToolsRelevant(Args[I]) then

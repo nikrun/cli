@@ -91,7 +91,7 @@ function StartAsyncLspProjectCheck(const Context: TNikWorkspaceContext; DocStore
 implementation
 
 uses
-  nik.platform, nik.paths, nik.fs, nik.compiler.types, nik.compiler.diag, nik.manifest.kind,
+  nik.platform, nik.paths, nik.fs, nik.compiler.types, nik.compiler.args, nik.compiler.diag, nik.manifest.kind,
   nik.test.discovery, nik.test.runner, nik.lsp.directives, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
 
 {$push}{$warn 6018 off}
@@ -498,7 +498,7 @@ begin
   Spec.UnitPaths := Overlay.WithOverlayDirs(UnitDirs);
   Spec.IncludePaths := Overlay.WithOverlayDirs(IncludeDirs);
 
-  Result := TFpcClient.BuildArgs(Spec);
+  Result := BuildCompilerArgs(Spec);
 end;
 
 function ResolveLspProjectCheckTarget(const Context: TNikWorkspaceContext;

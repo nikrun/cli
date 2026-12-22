@@ -21,7 +21,8 @@ function EnsureUnitCacheFingerprint(const UnitsDir, Fingerprint: string; Clean: 
 implementation
 
 uses
-  nik.fs, nik.paths, nik.platform, nik.sha256, nik.fpc.catalog, nik.process.runner, nik.process.fpc;
+  nik.fs, nik.paths, nik.platform, nik.sha256, nik.fpc.catalog, nik.process.runner, nik.process.fpc,
+  nik.compiler.args;
 
 function PrepareCompile(const ASpec: TCompileSpec): TPreparedCompile;
 begin
@@ -43,7 +44,7 @@ begin
 
   Result := Default(TPreparedCompile);
   Result.Spec := ASpec;
-  Result.CompilerArgs := TFpcClient.BuildArgs(Result.Spec);
+  Result.CompilerArgs := BuildCompilerArgs(Result.Spec);
 end;
 
 { Whether a compiler argument is used only when linking (output name and directory, linker flags, library

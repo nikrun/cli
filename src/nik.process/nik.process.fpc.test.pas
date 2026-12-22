@@ -14,7 +14,6 @@ type
     procedure TearDown; override;
   published
     procedure TestCompileWithFakeRunner;
-    procedure TestCompileSpecUsesBuildArgs;
     procedure TestCompileStreamsOutputChunks;
     procedure TestCompileMissingBinaryNamesThePath;
     procedure TestCompileDoesNotHangOnLingeringChild;
@@ -25,7 +24,7 @@ type
 implementation
 
 uses
-  nik.types, nik.fs, nik.paths, nik.platform, nik.compiler.types,
+  nik.types, nik.fs, nik.paths,
   nik.process, nik.process.runner, nik.process.fpc, nik.testkit;
 
 type
@@ -82,38 +81,6 @@ begin
     AssertEquals('main.pas', Req.Arguments[2]);
   finally
     Acc.Free;
-    Client.Free;
-    Fake.Free;
-  end;
-end;
-
-procedure TFpcClientTests.TestCompileSpecUsesBuildArgs;
-var
-  Fake: TFakeProcessRunner;
-  Client: TFpcClient;
-  Spec: TCompileSpec;
-  Ran: TProcessOutput;
-begin
-  Spec := Default(TCompileSpec);
-  Spec.CompilerBinary := '/sdk/bin/fpc';
-  Spec.CompilerBinDir := '/sdk/bin';
-  Spec.WorkingDir := FDir;
-  Spec.Host := TPlatform.Create(caX86_64, osLinux);
-  Spec.Target := Spec.Host;
-  Spec.ArtifactKind := cakCheckOnly;
-  Spec.EntryPath := JoinPath(FDir, 'app.pas');
-  Spec.Build.LongStrings := True;
-
-  Fake := TFakeProcessRunner.Create;
-  Client := TFpcClient.Create(Spec.CompilerBinary, Spec.CompilerBinDir, Fake);
-  try
-    Fake.QueueOutput(0, 'ok', '');
-    Ran := Client.Compile(Spec);
-    AssertEquals(0, Ran.ExitCode);
-    AssertEquals(1, Length(Fake.Requests));
-    AssertTrue('has -Cn for check-only', Fake.Requests[0].Arguments[Length(Fake.Requests[0].Arguments) - 2] = '-Cn');
-    AssertEquals(Spec.EntryPath, Fake.Requests[0].Arguments[Length(Fake.Requests[0].Arguments) - 1]);
-  finally
     Client.Free;
     Fake.Free;
   end;
