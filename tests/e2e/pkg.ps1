@@ -283,7 +283,8 @@ end.
 "@ | Set-Content -Path (Join-Path $RemoteArchStage 'src\RemoteArchUnit.pas') -Encoding UTF8
 
 $RemoteTarGzPath = Join-Path $ServerDir 'remote-arch-2.0.0.tar.gz'
-$TarCmd = if ($IsWin -and (Test-Path 'C:\Windows\System32\tar.exe')) { 'C:\Windows\System32\tar.exe' } else { 'tar' }
+$windowsTar = Get-WindowsTar
+$TarCmd = if ($windowsTar) { $windowsTar } else { 'tar' }
 & $TarCmd -czf $RemoteTarGzPath -C (Join-Path $WorkDir 'stage-remote-arch') 'remote-arch-2.0.0'
 Assert-True (Test-Path $RemoteTarGzPath) 'Created .tar.gz package fixture with single wrapper root directory'
 
@@ -316,8 +317,8 @@ end.
 $ConsumerDir = Join-Path $WorkDir 'pkg-e2e\consumer-app'
 New-Item -ItemType Directory -Force -Path (Join-Path $ConsumerDir 'src'), (Join-Path $ConsumerDir 'vendor') | Out-Null
 $LocalZipPath = Join-Path $ConsumerDir 'vendor\local-arch-1.0.0.zip'
-if ($IsWin -and (Test-Path 'C:\Windows\System32\tar.exe')) {
-    & 'C:\Windows\System32\tar.exe' -a -cf $LocalZipPath -C (Join-Path $WorkDir 'stage-local-arch') 'local-arch-1.0.0'
+if ($windowsTar) {
+    & $windowsTar -a -cf $LocalZipPath -C (Join-Path $WorkDir 'stage-local-arch') 'local-arch-1.0.0'
 } else {
     Compress-Archive -Path $LocalArchStage -DestinationPath $LocalZipPath -Force
 }

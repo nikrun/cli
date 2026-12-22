@@ -113,6 +113,15 @@ function Copy-Fixture([string]$Name, [string]$Destination) {
     Copy-Item -LiteralPath ([System.IO.Path]::Combine($RepoRoot, 'tests', 'e2e', 'fixtures', $Name)) -Destination $Destination
 }
 
+# The tar of Windows by its full path: Git Bash puts GNU tar first in PATH, which takes 'C:\...' for a remote host and
+# writes no ZIP. $null on other systems and without it.
+function Get-WindowsTar {
+    if (-not $IsWin) { return $null }
+    $tar = [System.IO.Path]::Combine($env:SystemRoot, 'System32', 'tar.exe')
+    if (Test-Path $tar) { return $tar }
+    return $null
+}
+
 # Windows only: defines [NikTest.ResourceProbe], which reads the icons and resources of an executable.
 function Initialize-ResourceProbe {
     if ('NikTest.ResourceProbe' -as [type]) { return }

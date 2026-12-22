@@ -3,9 +3,10 @@
 
 # Packs the content of a directory (not the directory itself).
 function New-ZipOfDirectory([string]$Dir, [string]$ZipPath) {
-    if ($IsWin -and (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
+    $tar = Get-WindowsTar
+    if ($tar) {
         Push-Location $Dir
-        try { & tar.exe -a -cf $ZipPath * | Out-Null } finally { Pop-Location }
+        try { & $tar -a -cf $ZipPath * | Out-Null } finally { Pop-Location }
     } else {
         Compress-Archive -Path (Join-Path $Dir '*') -DestinationPath $ZipPath -Force
     }
