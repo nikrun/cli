@@ -174,23 +174,6 @@ begin
       AppendUniqueDir(Result, FullFile);
   end;
 end;
-procedure WriteFileIfChanged(const TargetPath, Content: string);
-var
-  Existing: string;
-begin
-  EnsureDirExists(ExtractFileDir(TargetPath));
-  if FileExists(TargetPath) then
-  begin
-    try
-      Existing := ReadFileTextUtf8(TargetPath);
-    except
-      Existing := '';
-    end;
-    if Existing = Content then
-      Exit;
-  end;
-  WriteFileTextUtf8(TargetPath, Content);
-end;
 
 function IsSidecarResourceExtension(const FileName: string): Boolean;
 var
@@ -327,7 +310,7 @@ begin
       OrigDir := ExtractFileDir(Candidates[I]);
       BucketDir := FindOrAddBucket(OrigDir);
       OverlayFile := JoinPath(BucketDir, ExtractFileName(Candidates[I]));
-      WriteFileIfChanged(OverlayFile, Instrumented);
+      WriteFileTextIfChanged(OverlayFile, Instrumented);
       FileRep.OverlayPath := OverlayFile;
 
       AppendUniqueDir(Session.OverlayDirs, BucketDir);

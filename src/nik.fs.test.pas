@@ -43,6 +43,8 @@ type
   published
     procedure TestWriteFileReplacesAtomically;
     procedure TestWriteIfChangedKeepsAnUnchangedFile;
+    procedure TestWriteIfChangedReplacesAFileItCannotRead;
+    procedure TestWriteIfChangedComparesTheTextWithoutBom;
     procedure TestMoveDirectoryFailsFastOnPermanentErrors;
     procedure TestDeleteDoesNotFollowDirectoryLinks;
     procedure TestRealPathFollowsDirectoryLinks;
@@ -287,6 +289,32 @@ begin
   AssertEquals('and the file keeps its age', OldAge, FileAge(Target));
   AssertTrue('other text is written', WriteFileTextIfChanged(Target, 'other'));
   AssertEquals('other', ReadFileTextUtf8(Target));
+end;
+
+procedure TFileOperationTests.TestWriteIfChangedReplacesAFileItCannotRead;
+var
+  Target: string;
+begin
+  Target := JoinPath(FRoot, 'runner.pas');
+  WriteFileTextUtf8(Target, 'old');
+  MakeUnreadable(Target);
+  AssertTrue('its text is unknown, so it is written', WriteFileTextIfChanged(Target, 'new'));
+  AssertEquals('new', ReadFileTextUtf8(Target));
+
+  MakeUnreadable(Target);
+  AssertTrue('an empty text as well', WriteFileTextIfChanged(Target, ''));
+  AssertEquals('', ReadFileTextUtf8(Target));
+end;
+
+procedure TFileOperationTests.TestWriteIfChangedComparesTheTextWithoutBom;
+var
+  Target: string;
+begin
+  Target := JoinPath(JoinPath(FRoot, 'new-dir'), 'a.txt');
+  AssertTrue('a missing directory is created', WriteFileTextIfChanged(Target, #$EF#$BB#$BF'text'));
+  AssertFalse('a byte order mark in the file does not count', WriteFileTextIfChanged(Target, 'text'));
+  AssertTrue('an empty text empties the file', WriteFileTextIfChanged(Target, ''));
+  AssertFalse('an empty file holds the empty text', WriteFileTextIfChanged(Target, ''));
 end;
 
 procedure TFileOperationTests.TestMoveDirectoryFailsFastOnPermanentErrors;

@@ -17,6 +17,7 @@ type
     procedure TestInitializesCthreadsFirstOnUnix;
     procedure TestRunnerForACheckLinksNoResource;
     procedure TestWritesTheSourcesIntoTheGivenDirectory;
+    procedure TestReplacesASourceItCannotRead;
     procedure TestUnitDirsAreThoseOfTheLinkedTestUnits;
   end;
 
@@ -250,6 +251,21 @@ begin
     WriteTestRunnerSources(Dir, nil, False);
     AssertEquals('not rewritten', Age, FileAge(ProgramPath));
     WriteTestRunnerSources(Dir, nil, True);
+    AssertEquals(BuildRunnerProgramSource(nil, True), ReadFileTextUtf8(ProgramPath));
+  finally
+    DeleteDirectoryRecursive(Root);
+  end;
+end;
+
+procedure TTestRunnerTests.TestReplacesASourceItCannotRead;
+var
+  Root, ProgramPath: string;
+begin
+  Root := UniqueTempDir('nik-runner-unreadable');
+  try
+    ProgramPath := WriteTestRunnerSources(Root, nil, False);
+    MakeUnreadable(ProgramPath);
+    WriteTestRunnerSources(Root, nil, True);
     AssertEquals(BuildRunnerProgramSource(nil, True), ReadFileTextUtf8(ProgramPath));
   finally
     DeleteDirectoryRecursive(Root);

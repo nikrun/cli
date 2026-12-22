@@ -24,6 +24,10 @@ function RunGit(const Dir: string; const Args: array of string): string;
 { A link at Link to the directory Target: a junction on Windows, a symbolic link elsewhere. }
 procedure MakeDirectoryLink(const Link, Target: string);
 
+{ Takes away the right to read the file Path, which can still be replaced and deleted. Root on Unix reads it all
+  the same. }
+procedure MakeUnreadable(const Path: string);
+
 { Installs a fake Free Pascal Compiler (FpcVersion, host target, a dummy compiler binary and fpc.cfg) below
   Home/sdk/compilers/fake-sdk, for code that resolves a Compiler but runs no compiler. }
 procedure WriteFakeSdk(const Home, FpcVersion: string);
@@ -110,6 +114,30 @@ end;
 {$ELSE}
 begin
   TAssert.AssertEquals('directory symlink was created', 0, fpSymlink(PChar(Target), PChar(Link)));
+end;
+{$ENDIF}
+
+procedure MakeUnreadable(const Path: string);
+{$IFDEF WINDOWS}
+var
+  Proc: TProcess;
+begin
+  Proc := TProcess.Create('icacls.exe');
+  try
+    // S-1-1-0: everyone, whatever the language of the system calls them
+    Proc.AddArgs([Path, '/deny', '*S-1-1-0:(RD)']);
+    Proc.IoMode := pimQuiet;
+    Proc.Guarded := False;
+    Proc.WaitOnStart := True;
+    Proc.Start;
+    TAssert.AssertEquals('reading is denied', 0, Proc.WaitExitCode);
+  finally
+    Proc.Free;
+  end;
+end;
+{$ELSE}
+begin
+  TAssert.AssertEquals('reading is denied', 0, fpChmod(Path, 0));
 end;
 {$ENDIF}
 

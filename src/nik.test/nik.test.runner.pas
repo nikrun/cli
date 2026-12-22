@@ -149,30 +149,13 @@ begin
   Result := Copy(Result, 2, Length(Result) - 2);
 end;
 
-procedure WriteIfChanged(const APath, AContent: string);
-var
-  Existing: string;
-begin
-  if FileExists(APath) then
-  begin
-    try
-      Existing := ReadFileTextUtf8(APath);
-    except
-      Existing := '';
-    end;
-    if Existing = AContent then
-      Exit;
-  end;
-  WriteFileTextUtf8(APath, AContent);
-end;
-
 function WriteTestRunnerSources(const RunnerDir: string; const Units: TTestUnitInfoArray;
   EmbedResource: Boolean): string;
 begin
   EnsureDirExists(RunnerDir);
-  WriteIfChanged(JoinPath(RunnerDir, 'nikrun_test_reporter.pas'), TEST_REPORTER_SOURCE + LineEnding);
+  WriteFileTextIfChanged(JoinPath(RunnerDir, 'nikrun_test_reporter.pas'), TEST_REPORTER_SOURCE + LineEnding);
   Result := JoinPath(RunnerDir, 'nik_test_runner.pas');
-  WriteIfChanged(Result, BuildRunnerProgramSource(Units, EmbedResource, False));
+  WriteFileTextIfChanged(Result, BuildRunnerProgramSource(Units, EmbedResource, False));
 end;
 
 function GenerateTestRunnerInDir(const RunnerDir: string;
@@ -196,10 +179,10 @@ begin
   Result.CoverageUnitPath := JoinPath(Result.RunnerDir, 'nikrun_test_coverage.pas');
   Result.CoverageInitPath := JoinPath(Result.RunnerDir, 'nik_test_cov_init.pas');
   Result.ProgramPath := JoinPath(Result.RunnerDir, 'nik_test_runner.pas');
-  WriteIfChanged(Result.ReporterPath, TEST_REPORTER_SOURCE + LineEnding);
-  WriteIfChanged(Result.CoverageUnitPath, TEST_COVERAGE_SOURCE + LineEnding);
-  WriteIfChanged(Result.CoverageInitPath, BuildCoverageInitUnitSource(ProbeCount));
-  WriteIfChanged(Result.ProgramPath, BuildRunnerProgramSource(Units, True, True));
+  WriteFileTextIfChanged(Result.ReporterPath, TEST_REPORTER_SOURCE + LineEnding);
+  WriteFileTextIfChanged(Result.CoverageUnitPath, TEST_COVERAGE_SOURCE + LineEnding);
+  WriteFileTextIfChanged(Result.CoverageInitPath, BuildCoverageInitUnitSource(ProbeCount));
+  WriteFileTextIfChanged(Result.ProgramPath, BuildRunnerProgramSource(Units, True, True));
   Result.IdsFilePath := JoinPath(Result.RunnerDir, 'ids-' + NewGuidText + '.txt');
   Result.CoverageOutPath := JoinPath(Result.RunnerDir, 'cov-' + NewGuidText + '.dat');
 end;

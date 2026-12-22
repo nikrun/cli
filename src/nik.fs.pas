@@ -30,7 +30,8 @@ function StripUtf8Bom(const AText: string): string;
 function ReadFileTextUtf8(const AFilePath: string): string;
 procedure WriteFileTextUtf8(const AFilePath, AContent: string);
 { Writes Content to FilePath unless the file already holds exactly that text, so builds running side by side
-  do not write the same file. Returns True when the file was (re)written. }
+  do not write the same file. A file that cannot be read counts as different. Returns True when the file was
+  (re)written. }
 function WriteFileTextIfChanged(const FilePath, Content: string): Boolean;
 { The names of the files in Dir that match Mask (such as '*.inc'), in the order the system lists them; none
   when Dir is empty or missing. }
@@ -432,9 +433,16 @@ end;
 
 function WriteFileTextIfChanged(const FilePath, Content: string): Boolean;
 begin
-  Result := not (FileExists(FilePath) and (ReadFileTextUtf8(FilePath) = Content));
-  if Result then
-    WriteFileTextUtf8(FilePath, Content);
+  if FileExists(FilePath) then
+    try
+      if ReadFileTextUtf8(FilePath) = Content then
+        Exit(False);
+    except
+      on Exception do
+        ; // Unknown text: write, and let that report what is wrong with the file
+    end;
+  WriteFileTextUtf8(FilePath, Content);
+  Result := True;
 end;
 
 procedure WriteFileTextUtf8(const AFilePath, AContent: string);
