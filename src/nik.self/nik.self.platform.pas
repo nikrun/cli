@@ -98,7 +98,8 @@ function NewSelfPlatform: TSelfPlatform;
 implementation
 
 uses
-  nik.types, nik.paths, nik.fs, nik.self.shellpath, nik.self.process
+  Classes,
+  nik.types, nik.paths, nik.fs, nik.log, nik.self.shellpath, nik.self.process
   {$IFDEF WINDOWS}
   , Windows
   {$ENDIF};
@@ -156,6 +157,20 @@ begin
   AppendString(Result, JoinPath(UserHomeDir, '.profile'));
 end;
 
+{ Writes Text to Profile; when that is not possible, warns and returns False. A profile may be managed by
+  another program and lead to a file that cannot be changed. }
+function TryWriteProfile(const Profile, Text: string): Boolean;
+begin
+  Result := False;
+  try
+    WriteFileTextUtf8(Profile, Text);
+    Result := True;
+  except
+    on E: EStreamError do
+      LogWarn('Cannot change `%s`: %s', [Profile, E.Message]);
+  end;
+end;
+
 function TUnixSelfPlatform.AddToUserPath(const BinDir: string): TSelfPathChange;
 var
   Defaults, Profiles: TStringArray;
@@ -180,11 +195,9 @@ begin
     Existing := '';
     if FileExists(Candidate) then
       Existing := ReadFileTextUtf8(Candidate);
-    if UpsertUnixProfilePathBlock(Existing, PathExpression(BinDir), Updated) then
-    begin
-      WriteFileTextUtf8(Candidate, Updated);
+    if UpsertUnixProfilePathBlock(Existing, PathExpression(BinDir), Updated) and
+       TryWriteProfile(Candidate, Updated) then
       AppendString(Result.Profiles, Candidate);
-    end;
   end;
   Result.Changed := Length(Result.Profiles) > 0;
 end;
@@ -199,11 +212,9 @@ begin
   AppendString(Profiles, JoinPath(UserHomeDir, '.bash_profile'));
   for Candidate in Profiles do
     if FileExists(Candidate) and
-       RemoveUnixProfilePathBlock(ReadFileTextUtf8(Candidate), Updated, PathExpression(BinDir)) then
-    begin
-      WriteFileTextUtf8(Candidate, Updated);
+       RemoveUnixProfilePathBlock(ReadFileTextUtf8(Candidate), Updated, PathExpression(BinDir)) and
+       TryWriteProfile(Candidate, Updated) then
       AppendString(Result.Profiles, Candidate);
-    end;
   Result.Changed := Length(Result.Profiles) > 0;
 end;
 

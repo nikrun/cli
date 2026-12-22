@@ -32,6 +32,9 @@ procedure MakeFilesReadOnly(const Dir: string);
 
 function StripUtf8Bom(const AText: string): string;
 function ReadFileTextUtf8(const AFilePath: string): string;
+{ Writes AContent to AFilePath in one step, creating its directory: readers see the old text or the new one.
+  A link stays a link and the file it leads to is written; on Unix an existing file keeps its permission
+  bits, unless its owner could not read it. }
 procedure WriteFileTextUtf8(const AFilePath, AContent: string);
 { Writes Content to FilePath unless the file already holds exactly that text, so builds running side by side
   do not write the same file. A file that cannot be read counts as different. Returns True when the file was
@@ -275,7 +278,8 @@ end;
 
 {$PUSH}
 {$WARN SYMBOL_PLATFORM OFF}
-function IsDirectoryLink(const Path: string): Boolean;
+{ True when Path itself is a link, to a file or a directory or to nothing; on Windows also a junction. }
+function IsLink(const Path: string): Boolean;
 var
   LinkPath: string;
   {$IFDEF UNIX}
@@ -284,8 +288,6 @@ var
   Attributes: LongInt;
   {$ENDIF}
 begin
-  if (Path = '') or (not DirectoryExists(Path)) then
-    Exit(False);
   // With a delimiter at the end the system would look at the target
   LinkPath := ExcludeTrailingPathDelimiter(Path);
   {$IFDEF UNIX}
@@ -294,6 +296,11 @@ begin
   Attributes := FileGetAttr(LinkPath);
   Result := (Attributes <> -1) and ((Attributes and faSymLink) <> 0);
   {$ENDIF}
+end;
+
+function IsDirectoryLink(const Path: string): Boolean;
+begin
+  Result := (Path <> '') and DirectoryExists(Path) and IsLink(Path);
 end;
 
 { Removes the link to a directory at Path, never its target. On Windows DeleteFile cannot do that; RemoveDir
@@ -484,18 +491,30 @@ end;
 procedure WriteFileTextUtf8(const AFilePath, AContent: string);
 var
   FS: TFileStream;
-  TempPath: string;
+  TargetPath, TempPath: string;
   Attempt: Integer;
   Replaced: Boolean;
+  {$IFDEF UNIX}
+  Info: Stat;
+  {$ENDIF}
 begin
   EnsureDirExists(ExtractFileDir(AFilePath));
+  // The rename below would put a file in the place of a link
+  TargetPath := AFilePath;
+  if IsLink(AFilePath) then
+    TargetPath := ResolveRealPath(AFilePath);
 
   // Write next to the target and swap it in with one rename, so an interrupted run or a
   // concurrent reader never sees a truncated nik.lock, config or manifest.
-  TempPath := Format('%s.%d.tmp', [AFilePath, GetProcessID]);
+  TempPath := Format('%s.%d.tmp', [TargetPath, GetProcessID]);
   FS := TFileStream.Create(TempPath, fmCreate);
   try
     try
+      {$IFDEF UNIX}
+      // Before the text is in it: the file may be readable by its owner only
+      if (fpStat(TargetPath, Info) = 0) and ((Info.st_mode and S_IRUSR) <> 0) then
+        fpChmod(TempPath, Info.st_mode and &777);
+      {$ENDIF}
       if Length(AContent) > 0 then
         FS.WriteBuffer(AContent[1], Length(AContent));
     finally
@@ -505,7 +524,7 @@ begin
     Replaced := False;
     for Attempt := 1 to 20 do
     begin
-      Replaced := ReplaceFileAtomic(TempPath, AFilePath);
+      Replaced := ReplaceFileAtomic(TempPath, TargetPath);
       if Replaced then
         Break;
       Sleep(50);
@@ -514,7 +533,7 @@ begin
     if not Replaced then
     begin
       // The target stays locked (for example by a reader): fall back to overwriting in place.
-      FS := TFileStream.Create(AFilePath, fmCreate);
+      FS := TFileStream.Create(TargetPath, fmCreate);
       try
         if Length(AContent) > 0 then
           FS.WriteBuffer(AContent[1], Length(AContent));

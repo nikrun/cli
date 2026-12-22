@@ -46,6 +46,7 @@ type
     procedure TestWriteIfChangedReplacesAFileItCannotRead;
     procedure TestWriteIfChangedComparesTheTextWithoutBom;
     procedure TestMoveDirectoryFailsFastOnPermanentErrors;
+    procedure TestWriteFollowsALinkAndKeepsTheMode;
     procedure TestDeleteDoesNotFollowDirectoryLinks;
     procedure TestDeleteOfADirectoryLinkKeepsItsTarget;
     procedure TestRealPathFollowsDirectoryLinks;
@@ -403,6 +404,35 @@ begin
     DeleteDirectoryRecursive(Root);
   end;
 end;
+
+procedure TFileOperationTests.TestWriteFollowsALinkAndKeepsTheMode;
+{$IFDEF UNIX}
+var
+  Target, Link, Middle: string;
+  Info: Stat;
+begin
+  Target := JoinPath(JoinPath(FRoot, 'dotfiles'), 'bashrc');
+  Middle := JoinPath(FRoot, 'middle');
+  Link := JoinPath(FRoot, '.bashrc');
+  WriteFileTextUtf8(Target, 'old');
+  AssertEquals(0, fpChmod(Target, &640));
+  AssertEquals(0, fpSymlink(PChar(Target), PChar(Middle)));
+  AssertEquals('a relative link', 0, fpSymlink('middle', PChar(Link)));
+
+  WriteFileTextUtf8(Link, 'new');
+  AssertEquals(0, fpLStat(Link, Info));
+  AssertTrue('the link stays a link', fpS_ISLNK(Info.st_mode));
+  AssertEquals(0, fpLStat(Middle, Info));
+  AssertTrue('and so does the one it leads to', fpS_ISLNK(Info.st_mode));
+  AssertEquals('the file it leads to is written', 'new', ReadFileTextUtf8(Target));
+  AssertEquals(0, fpStat(Target, Info));
+  AssertEquals('and keeps its mode', &640, Info.st_mode and &777);
+end;
+{$ELSE}
+begin
+  Ignore('symbolic links to files and permission bits are tested on Unix');
+end;
+{$ENDIF}
 
 procedure TFileOperationTests.TestDeleteDoesNotFollowDirectoryLinks;
 var
