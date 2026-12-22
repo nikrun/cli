@@ -24,7 +24,6 @@ type
       out Span: TSourceSpan): Boolean;
     function ReadTokens(CleanStart, CleanEnd: Integer): TSourceTokenArray;
     { The directives of a routine stand between its head and its first section or block. }
-    function HasPureDirective(ProcNode, HeadNode: TCodeTreeNode): Boolean;
     procedure ParseStatements(const Tokens: TSourceTokenArray; First, EndIndex: Integer; HasLabels: Boolean);
     procedure InstrumentRoutines(FirstNode: TCodeTreeNode);
     procedure InstrumentRoutine(ProcNode: TCodeTreeNode);
@@ -193,7 +192,7 @@ end;
 
 procedure TCoverageInstrumenter.InstrumentRoutine(ProcNode: TCodeTreeNode);
 var
-  Node, HeadNode, BlockNode: TCodeTreeNode;
+  Node, BlockNode: TCodeTreeNode;
   HasLabels: Boolean;
   Tokens: TSourceTokenArray;
   StartOffset, EndOffset: Integer;
@@ -203,23 +202,20 @@ begin
   // The nested routines come first
   InstrumentRoutines(ProcNode.FirstChild);
 
-  HeadNode := nil;
   BlockNode := nil;
   HasLabels := False;
   Node := ProcNode.FirstChild;
   while Node <> nil do
   begin
     case Node.Desc of
-      ctnProcedureHead: HeadNode := Node;
       ctnBeginBlock:    BlockNode := Node;
       ctnLabelSection:  HasLabels := True;
     else
-      // The other sections have no statements
+      // The head and the other sections have no statements
     end;
     Node := Node.NextBrother;
   end;
-  // Counting would be a side effect, which a pure function must not have
-  if (BlockNode = nil) or HasPureDirective(ProcNode, HeadNode) then
+  if BlockNode = nil then
     Exit;
 
   Tokens := ReadTokens(BlockNode.StartPos, BlockNode.EndPos);
@@ -235,35 +231,6 @@ begin
   end;
   // Between 'begin' and 'end'
   ParseStatements(Tokens, 1, High(Tokens), HasLabels);
-end;
-
-function TCoverageInstrumenter.HasPureDirective(ProcNode, HeadNode: TCodeTreeNode): Boolean;
-var
-  Node: TCodeTreeNode;
-  EndPos: Integer;
-begin
-  Result := False;
-  if (HeadNode = nil) or (HeadNode.EndPos <= 0) then
-    Exit;
-  Node := HeadNode.NextBrother;
-  while (Node <> nil) and
-        not (Node.Desc in [ctnVarSection, ctnConstSection, ctnTypeSection, ctnLabelSection, ctnResStrSection,
-                           ctnProcedure, ctnBeginBlock, ctnAsmBlock]) do
-    Node := Node.NextBrother;
-  EndPos := ProcNode.EndPos;
-  if Node <> nil then
-    EndPos := Node.StartPos;
-  if EndPos <= HeadNode.EndPos then
-    Exit;
-
-  FTool.MoveCursorToCleanPos(HeadNode.EndPos);
-  FTool.ReadNextAtom;
-  while (FTool.CurPos.StartPos > 0) and (FTool.CurPos.StartPos < EndPos) do
-  begin
-    if FTool.AtomIs('pure') then
-      Exit(True);
-    FTool.ReadNextAtom;
-  end;
 end;
 
 procedure TCoverageInstrumenter.InstrumentSection(SectionNode: TCodeTreeNode; const Keyword: string);
