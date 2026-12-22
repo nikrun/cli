@@ -521,7 +521,7 @@ begin
     'Embedded into the Windows `.exe` or `.dll` resource (linked via `uses nikmanifest;`). Use an `.ico` containing multiple icon sizes.'));
   AppendKeySpec(Result, MakeKeySpec('version', mvkScalar, 'string (A.B.C[.D])', 'from effective version', '',
     'Numeric Windows `FILEVERSION` / `PRODUCTVERSION` (`A.B.C` or `A.B.C.D`).',
-    'Each part must be `0`..`65535`. Defaults to `MAJOR.MINOR.PATCH` of the effective version (plus CI `-build.N` as the 4th part, or `0`).'));
+    'Each part must be `0`..`65535`. Defaults to `MAJOR.MINOR.PATCH` of the effective version (plus `+build.N` or `-insider.N` / `-dev.N` as the 4th part, or `0`).'));
   AppendKeySpec(Result, MakeKeySpec('info', mvkMapping, 'mapping', '', '',
     'Windows `VERSIONINFO` string properties shown in Explorer Details.',
     'Configures `company`, `product`, `description`, `copyright`, `comments`, `internalName`, `originalFilename`, and `flags`.'));

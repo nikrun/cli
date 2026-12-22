@@ -102,14 +102,20 @@ procedure TWindowsVersionTests.TestDeriveTakesBuildNumberFromCiTag;
 var
   V: TWindowsVersion;
 begin
-  AssertTrue(TryDeriveWindowsVersion('v0.2.0-build.16-channel.stable', V));
-  AssertVersion('ci tag', V, 0, 2, 0, 16);
-  AssertTrue(TryDeriveWindowsVersion('0.2.0-BUILD.7', V));
-  AssertVersion('upper-case marker', V, 0, 2, 0, 7);
-  AssertFalse('a build number over 65535 does not fit', TryDeriveWindowsVersion('1.0.0-build.70000', V));
+  AssertTrue(TryDeriveWindowsVersion('0.2.0-insider.16', V));
+  AssertVersion('insider pre-release build number', V, 0, 2, 0, 16);
+  AssertTrue(TryDeriveWindowsVersion('v0.2.0-dev.5', V));
+  AssertVersion('dev pre-release build number', V, 0, 2, 0, 5);
+  AssertTrue(TryDeriveWindowsVersion('0.2.0+build.16', V));
+  AssertVersion('SemVer +build.N metadata', V, 0, 2, 0, 16);
+  AssertTrue(TryDeriveWindowsVersion('0.2.0+BUILD.7', V));
+  AssertVersion('upper-case build metadata marker', V, 0, 2, 0, 7);
+  AssertFalse('a build number over 65535 does not fit', TryDeriveWindowsVersion('1.0.0+build.70000', V));
   AssertVersion('build number out of range is left out', V, 1, 0, 0, 0);
-  AssertTrue(TryDeriveWindowsVersion('1.0.0-build.', V));
-  AssertVersion('missing build digits', V, 1, 0, 0, 0);
+  AssertFalse('an insider build number over 65535 does not fit', TryDeriveWindowsVersion('1.0.0-insider.70000', V));
+  AssertVersion('insider build number out of range is left out', V, 1, 0, 0, 0);
+  AssertTrue(TryDeriveWindowsVersion('1.0.0+build.', V));
+  AssertVersion('missing build digits falls back to core', V, 1, 0, 0, 0);
   AssertTrue(TryDeriveWindowsVersion('1.0.0-beta', V));
   AssertVersion('other suffix', V, 1, 0, 0, 0);
 end;
@@ -118,7 +124,7 @@ procedure TWindowsVersionTests.TestDeriveKeepsFourPartCore;
 var
   V: TWindowsVersion;
 begin
-  AssertTrue(TryDeriveWindowsVersion('1.2.3.4-build.99', V));
+  AssertTrue(TryDeriveWindowsVersion('1.2.3.4+build.99', V));
   AssertVersion('four-part core wins over build number', V, 1, 2, 3, 4);
 end;
 

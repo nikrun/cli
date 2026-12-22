@@ -94,7 +94,7 @@ begin
 
   InstOpts := DefaultSelfInstallOptions;
   InstOpts.SourceExecutable := SrcExe;
-  InstOpts.VersionTag := 'v0.12.0-build.42-channel.stable';
+  InstOpts.VersionTag := '0.12.0';
 
   InstRes := InstallSelf(InstOpts, FPlatform);
   AssertTrue(FileExists(InstRes.BinaryPath));
@@ -112,7 +112,7 @@ begin
 
   // Idempotent second install from the already-installed location; local dev build reports 'dev' channel
   InstOpts.SourceExecutable := InstRes.BinaryPath;
-  InstOpts.VersionTag := 'v0.18.0-build.0-channel.dev';
+  InstOpts.VersionTag := '0.18.0-dev.0';
   InstAgain := InstallSelf(InstOpts, FPlatform);
   AssertTrue(InstAgain.AlreadyInPlace);
   AssertFalse(InstAgain.PathUpdated);
@@ -308,8 +308,8 @@ const
   IndexJson =
     '{' +
     '  "schemaVersion": 1,' +
-    '  "channels": {"stable": "v0.13.0-build.50-channel.stable"},' +
-    '  "releases": [{"tag": "v0.13.0-build.50-channel.stable", "version": "0.13.0", "channel": "stable"}]' +
+    '  "channels": {"stable": "v0.13.0"},' +
+    '  "releases": [{"tag": "v0.13.0", "version": "0.13.0", "channel": "stable"}]' +
     '}';
 var
   FakeHttp: TFakeHttpClient;
@@ -328,7 +328,7 @@ begin
     UpOpts := DefaultSelfUpdateOptions;
     UpOpts.BaseUrl := BaseUrl;
     UpOpts.Channel := 'stable';
-    UpOpts.CurrentVersionTag := 'v0.12.0-build.42-channel.stable';
+    UpOpts.CurrentVersionTag := '0.12.0';
     UpOpts.CheckOnly := True;
     UpOpts.Quiet := True;
 
@@ -336,11 +336,11 @@ begin
     AssertTrue(UpRes.CheckOnly);
     AssertTrue(UpRes.UpdateAvailable);
     AssertFalse(UpRes.Updated);
-    AssertEquals('v0.13.0-build.50-channel.stable', UpRes.TargetVersion);
+    AssertEquals('0.13.0', UpRes.TargetVersion);
     AssertEquals('0.13.0', UpRes.TargetCleanVersion);
 
     // Same version reports no update available
-    UpOpts.CurrentVersionTag := 'v0.13.0-build.50-channel.stable';
+    UpOpts.CurrentVersionTag := '0.13.0';
     UpRes := UpdateSelf(UpOpts);
     AssertFalse(UpRes.UpdateAvailable);
   finally
@@ -402,7 +402,7 @@ end;
 function TSelfLifecycleTests.UpdateWithRunner(Runner: TProcessRunner): TSelfUpdateResult;
 const
   BaseUrl = 'https://test.nikrun.invalid/releases';
-  Tag = 'v0.13.0-build.50-channel.stable';
+  Tag = 'v0.13.0';
   IndexJson = '{"schemaVersion": 1, "channels": {"stable": "' + Tag + '"}, "releases": []}';
 var
   FakeHttp: TFakeHttpClient;
@@ -429,7 +429,7 @@ begin
     Options := DefaultSelfUpdateOptions;
     Options.BaseUrl := BaseUrl;
     Options.Channel := 'stable';
-    Options.CurrentVersionTag := 'v0.12.0-build.42-channel.stable';
+    Options.CurrentVersionTag := '0.12.0';
     Options.Quiet := True;
     Result := UpdateSelf(Options);
   finally
@@ -529,7 +529,7 @@ begin
   finally
     Runner.Free;
   end;
-  AssertEquals('Installing `v0.13.0-build.50-channel.stable` failed: ' +
+  AssertEquals('Installing `0.13.0` failed: ' +
     '`nik` did not finish within 5 minutes and was stopped.', Message);
 end;
 
@@ -630,7 +630,7 @@ begin
 
   InstOpts := DefaultSelfInstallOptions;
   InstOpts.SourceExecutable := JoinPath(FRoot, 'new-nik');
-  InstOpts.VersionTag := 'v1.2.3-build.4-channel.stable';
+  InstOpts.VersionTag := '1.2.3';
   WriteFileTextUtf8(InstOpts.SourceExecutable, 'nik');
   InstallSelf(InstOpts, FPlatform);
   AssertEquals('C:\Tools;C:\Größe;' + GetNikrunBinDir,

@@ -7,7 +7,7 @@ inputs:
     required: false
     default: ''
   version-tag:
-    description: 'Explicit version tag string (e.g., v0.1.0-build.42-channel.insider). If empty, calculated automatically.'
+    description: 'Explicit version tag string (e.g., v0.1.0-insider.42 or v0.1.0). If empty, calculated automatically.'
     required: false
     default: ''
   channel:
@@ -75,7 +75,11 @@ runs:
         } else {
           $buildNum = if ($env:GITHUB_RUN_NUMBER) { $env:GITHUB_RUN_NUMBER } else { '0' }
           $chan = if ($env:INPUT_CHANNEL) { $env:INPUT_CHANNEL } else { 'dev' }
-          $verTag = "v${cleanVer}-build.${buildNum}-channel.${chan}"
+          switch ($chan) {
+            'stable'  { $verTag = "v${cleanVer}" }
+            'insider' { $verTag = "v${cleanVer}-insider.${buildNum}" }
+            default   { $verTag = "v${cleanVer}-dev.${buildNum}" }
+          }
         }
 
         [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "clean_version=$cleanVer`nversion_tag=$verTag`n", [System.Text.UTF8Encoding]::new($false))

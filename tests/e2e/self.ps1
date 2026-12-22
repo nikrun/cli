@@ -22,7 +22,7 @@ try {
 
     # 2. Running installed binary updates itself in-place via local file:// release feed
     $SelfFeedDir = Join-Path $WorkDir 'self-feed'
-    $SelfUpdateTag = 'v99.42.0-build.777-channel.stable'
+    $SelfUpdateTag = 'v99.42.0'
     $SelfChannelsDir = Join-Path $SelfFeedDir 'channels'
     $SelfReleaseDir  = Join-Path $SelfFeedDir $SelfUpdateTag
     New-Item -ItemType Directory -Force -Path $SelfChannelsDir, $SelfReleaseDir | Out-Null
@@ -127,11 +127,11 @@ $WingetFixturePath = Join-Path $WorkDir 'winget-fixture-manifest.json'
 $WingetOutDir      = Join-Path $WorkDir 'winget-out'
 $WingetFixtureJson = @{
     'nikrun-cli' = @{
-        version       = 'v0.12.0-build.42-channel.stable'
+        version       = '0.12.0'
         releasedAtUtc = '2026-12-18T10:00:00Z'
         downloads     = @{
-            'x86_64-win64'  = @{ url = 'nikrun-cli-v0.12.0-build.42-channel.stable-x86_64-win64.zip';  size = 5000000; sha256 = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' }
-            'aarch64-win64' = @{ url = 'nikrun-cli-v0.12.0-build.42-channel.stable-aarch64-win64.zip'; size = 4900000; sha256 = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210' }
+            'x86_64-win64'  = @{ url = 'nikrun-cli-v0.12.0-x86_64-win64.zip';  size = 5000000; sha256 = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' }
+            'aarch64-win64' = @{ url = 'nikrun-cli-v0.12.0-aarch64-win64.zip'; size = 4900000; sha256 = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210' }
         }
     }
 } | ConvertTo-Json -Depth 6

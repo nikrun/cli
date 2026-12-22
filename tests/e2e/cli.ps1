@@ -4,11 +4,11 @@ $TestHome = New-TestHome 'cli-home'
 # Version & Help
 $rawCleanVer = ((Get-Content -Path (Join-Path $RepoRoot 'version.txt') -Raw).Trim() -replace '^v', '')
 $expectedCleanVer = [regex]::Escape($rawCleanVer)
-$expectedVerPattern = "^nik v$expectedCleanVer-build\.\d+-channel\.(dev|insider|stable)\b"
+$expectedVerPattern = "^nik $expectedCleanVer(-(dev|insider)\.\d+)?\b"
 $ver = Invoke-Nik -NikHome $TestHome -Arguments @('self', 'version')
 if ($ver.Output -notmatch $expectedVerPattern) {
     # nik.yaml has no version (version.txt is the only source): a plain 'nik build' reports 0.1.0.
-    Write-Host " [HINT] '$($ver.Output)' does not match 'v$rawCleanVer-build.<N>-channel.<dev|insider|stable>'; build with build.ps1 or 'nik build --build-version `"v$rawCleanVer-build.0-channel.dev`"'." -ForegroundColor Yellow
+    Write-Host " [HINT] '$($ver.Output)' does not match '$rawCleanVer[-<dev|insider>.<N>]'; build with build.ps1 or 'nik build --build-version `"$rawCleanVer-dev.0`"'." -ForegroundColor Yellow
 }
 Assert-True ($ver.Output -match $expectedVerPattern) 'nik self version prints CLI version tag'
 if ($IsWin) {

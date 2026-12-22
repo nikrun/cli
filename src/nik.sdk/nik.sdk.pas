@@ -35,43 +35,27 @@ procedure RequireKnownSdkChannel(Channel: TSdkChannel; const SourceLabel: string
 implementation
 
 uses
-  nik.types;
+  nik.types, nik.semver;
 
 { Version and commit helpers }
 
 function TryParseExactVersionParts(const Raw: string; out Major, Minor, Patch: Integer): Boolean;
 var
-  S, MajStr, Rest, MinStr, PatStr: string;
-  Dot1, Dot2, Err1, Err2, Err3: Integer;
+  Ver: TSemVer;
 begin
-  Result := False;
   Major := 0;
   Minor := 0;
   Patch := 0;
-
-  S := Trim(Raw);
-  Dot1 := Pos('.', S);
-  if Dot1 <= 1 then
-    Exit;
-  MajStr := Copy(S, 1, Dot1 - 1);
-  Rest := Copy(S, Dot1 + 1, MaxInt);
-
-  Dot2 := Pos('.', Rest);
-  if Dot2 <= 1 then
-    Exit;
-  MinStr := Copy(Rest, 1, Dot2 - 1);
-  PatStr := Copy(Rest, Dot2 + 1, MaxInt);
-
-  if Pos('.', PatStr) > 0 then
-    Exit;
-
-  if (not IsDigitsOnly(MajStr)) or (not IsDigitsOnly(MinStr)) or (not IsDigitsOnly(PatStr)) then
-    Exit;
-
-  Val(MajStr, Major, Err1);
-  Val(MinStr, Minor, Err2);
-  Val(PatStr, Patch, Err3);
-  Result := (Err1 = 0) and (Err2 = 0) and (Err3 = 0);
+  Result := TSemVer.TryParseCore(Raw, Ver, False) and
+            (Ver.Major <= High(Integer)) and
+            (Ver.Minor <= High(Integer)) and
+            (Ver.Patch <= High(Integer));
+  if Result then
+  begin
+    Major := Integer(Ver.Major);
+    Minor := Integer(Ver.Minor);
+    Patch := Integer(Ver.Patch);
+  end;
 end;
 
 function IsExactFpcVersion(const Raw: string): Boolean;
@@ -83,17 +67,11 @@ end;
 
 function CompareFpcVersionDesc(const VerA, VerB: string): Integer;
 var
-  MajA, MinA, PatA, MajB, MinB, PatB: Integer;
+  ParsedA, ParsedB: TSemVer;
 begin
-  if TryParseExactVersionParts(VerA, MajA, MinA, PatA) and
-     TryParseExactVersionParts(VerB, MajB, MinB, PatB) then
-  begin
-    if MajA <> MajB then
-      Exit(MajB - MajA);
-    if MinA <> MinB then
-      Exit(MinB - MinA);
-    Exit(PatB - PatA);
-  end;
+  if TSemVer.TryParseCore(VerA, ParsedA, False) and
+     TSemVer.TryParseCore(VerB, ParsedB, False) then
+    Exit(ParsedB.CompareCoreTo(ParsedA));
   Result := CompareText(VerB, VerA);
 end;
 

@@ -11,6 +11,7 @@ type
     procedure TestParsesLeadingV;
     procedure TestRejectsLeadingVWhenDisallowed;
     procedure TestParsesPreReleaseAndBuildMetadata;
+    procedure TestCoreHelpersAndTryParseCore;
     procedure TestComparesNumerically;
     procedure TestComparisonOperators;
     procedure TestPreReleaseSortsBeforeRelease;
@@ -57,9 +58,34 @@ var
 begin
   AssertTrue(TSemVer.TryParse('1.0.0-beta.1+build.5', V));
   AssertTrue(V.IsPreRelease);
+  AssertTrue(V.HasBuildMeta);
   AssertEquals('beta.1', V.PreRelease);
   AssertEquals('build.5', V.BuildMeta);
   AssertFalse(Ver('1.0.0').IsPreRelease);
+  AssertFalse(Ver('1.0.0').HasBuildMeta);
+end;
+
+procedure TSemVerTests.TestCoreHelpersAndTryParseCore;
+var
+  V, CoreVer: TSemVer;
+begin
+  AssertEquals('1.2.3', StripLeadingV('  v1.2.3  '));
+  AssertEquals('1.2.3', StripLeadingV('V1.2.3'));
+  AssertEquals('v1.2.3', StripLeadingV('vv1.2.3'));
+  AssertEquals('', StripLeadingV('   '));
+
+  V := Ver('v1.2.3-insider.42+build.99');
+  AssertEquals('1.2.3', V.CoreString);
+  AssertEquals(0, V.CompareCoreTo(Ver('1.2.3')));
+  AssertTrue(V.CompareCoreTo(Ver('1.3.0')) < 0);
+  AssertTrue(V.CompareCoreTo(Ver('1.2.2')) > 0);
+
+  AssertTrue(TSemVer.TryParseCore(' 1.2.3 ', CoreVer, False));
+  AssertEquals('1.2.3', CoreVer.CoreString);
+  AssertFalse('leading v disallowed by default', TSemVer.TryParseCore('v1.2.3', CoreVer));
+  AssertTrue('leading v allowed when requested', TSemVer.TryParseCore('v1.2.3', CoreVer, True));
+  AssertFalse('pre-release rejected by TryParseCore', TSemVer.TryParseCore('1.2.3-insider.1', CoreVer, True));
+  AssertFalse('build metadata rejected by TryParseCore', TSemVer.TryParseCore('1.2.3+build.1', CoreVer, True));
 end;
 
 procedure TSemVerTests.TestComparesNumerically;

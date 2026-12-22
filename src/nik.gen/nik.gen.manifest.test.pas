@@ -67,8 +67,8 @@ procedure TGenManifestTests.TestUnitSourceDerivesVersionParts;
 var
   Src: string;
 begin
-  Src := BuildNikManifestUnitSource(Manifest, 'v0.2.0-build.16-channel.stable', 't', 'f', False);
-  AssertTrue(Pos('  ProjectVersion = ''v0.2.0-build.16-channel.stable'';', Src) > 0);
+  Src := BuildNikManifestUnitSource(Manifest, '0.2.0-insider.16', 't', 'f', False);
+  AssertTrue(Pos('  ProjectVersion = ''0.2.0-insider.16'';', Src) > 0);
   AssertTrue(Pos('  ProjectVersionMajor = 0;', Src) > 0);
   AssertTrue(Pos('  ProjectVersionMinor = 2;', Src) > 0);
   AssertTrue(Pos('  ProjectVersionPatch = 0;', Src) > 0);

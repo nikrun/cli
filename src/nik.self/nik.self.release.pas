@@ -1,8 +1,8 @@
 unit nik.self.release;
 
-{ Versions, channels and release files of the nik CLI: what a release tag says, whether another release is an
-  update, and where the channel index, the release manifest and the archive of a platform are. Reads no files
-  and no network. }
+{ Channels, update decisions, and release files of the nik CLI: whether another release is an
+  update, and where the channel index, the release manifest and the archive of a platform are.
+  Reads no files and no network. }
 
 interface
 
@@ -11,8 +11,6 @@ uses
 
 const
   DefaultSelfReleaseBaseUrl = 'https://github.com/nikrun/cli/releases/download';
-  { The channel of a locally built nik. It has no releases, so nobody can track it. }
-  SelfChannelDev = 'dev';
 
 type
   TSelfReleaseAsset = record
@@ -21,16 +19,13 @@ type
     SizeBytes: Int64;
   end;
 
-{ Extracts MAJOR.MINOR.PATCH from a version or release tag (e.g. 'v0.12.0-build.42-channel.stable' -> '0.12.0');
-  anything else stays as it is, without a leading 'v'. }
-function ExtractCleanVersion(const RawTag: string): string;
-{ Infers 'stable', 'insider', or 'dev' from a version tag ('-channel.<name>' suffix or pre-release marker). }
-function DetectChannelFromVersion(const RawTag: string): string;
 { The release channel to track: RawChannel ('stable' or 'insider', anything else raises), or when it is empty
   the one of CurrentTag (insider for insider builds, stable for stable or local dev builds). }
 function NormalizeSelfChannel(const RawChannel, CurrentTag: string): TSdkChannel;
-{ True when CandidateTag represents an update over CurrentTag (or switches to a requested version/channel). }
-function IsSelfUpdateNeeded(const CurrentTag, CandidateTag: string; ExplicitVersion: Boolean): Boolean;
+{ True when CandidateTag represents an update over CurrentTag (or switches to a requested version/channel,
+  including downgrading when switching between channels). }
+function IsSelfUpdateNeeded(const CurrentTag, CandidateTag: string;
+  ExplicitVersion: Boolean; ExplicitChannel: Boolean = False): Boolean;
 
 { The URL of channels/index.json below BaseUrl. }
 function SelfChannelIndexUrl(const BaseUrl: string): string;
@@ -45,75 +40,7 @@ function ResolveSelfReleaseAsset(const ManifestJsonText, BaseUrl, ReleaseTag, Tr
 implementation
 
 uses
-  fpjson, jsonparser, nik.types, nik.fs, nik.semver, nik.json, nik.sha256;
-
-function StripLeadingV(const Raw: string): string;
-begin
-  Result := Trim(Raw);
-  if (Result <> '') and ((Result[1] = 'v') or (Result[1] = 'V')) then
-    Delete(Result, 1, 1);
-end;
-
-function ExtractCleanVersion(const RawTag: string): string;
-var
-  Stripped: string;
-  I, DotCount, SegStart: Integer;
-begin
-  Stripped := StripLeadingV(RawTag);
-  if Stripped = '' then
-    Exit('');
-
-  DotCount := 0;
-  SegStart := 1;
-  for I := 1 to Length(Stripped) + 1 do
-  begin
-    if (I > Length(Stripped)) or (Stripped[I] = '-') or (Stripped[I] = '+') then
-    begin
-      if (DotCount = 2) and (I > SegStart) then
-        Exit(Copy(Stripped, 1, I - 1));
-      Break;
-    end
-    else if Stripped[I] = '.' then
-    begin
-      if I = SegStart then
-        Break;
-      Inc(DotCount);
-      if DotCount > 2 then
-        Break;
-      SegStart := I + 1;
-    end
-    else if not IsAsciiDigit(Stripped[I]) then
-      Break;
-  end;
-
-  Result := Stripped;
-end;
-
-function DetectChannelFromVersion(const RawTag: string): string;
-const
-  ChannelMarker = '-channel.';
-var
-  Lower, Suffix: string;
-  P: Integer;
-begin
-  Lower := LowerCase(Trim(RawTag));
-  P := Pos(ChannelMarker, Lower);
-  if P > 0 then
-  begin
-    Suffix := Copy(Lower, P + Length(ChannelMarker), MaxInt);
-    if Suffix = SDK_CHANNEL_INSIDER then
-      Exit(SDK_CHANNEL_INSIDER);
-    if Suffix = SDK_CHANNEL_STABLE then
-      Exit(SDK_CHANNEL_STABLE);
-    if Suffix = SelfChannelDev then
-      Exit(SelfChannelDev);
-  end;
-  if Pos('insider', Lower) > 0 then
-    Exit(SDK_CHANNEL_INSIDER);
-  if Pos('-dev', Lower) > 0 then
-    Exit(SelfChannelDev);
-  Result := SDK_CHANNEL_STABLE;
-end;
+  fpjson, jsonparser, nik.types, nik.fs, nik.semver, nik.version.tag, nik.json, nik.sha256;
 
 function NormalizeSelfChannel(const RawChannel, CurrentTag: string): TSdkChannel;
 begin
@@ -128,48 +55,11 @@ begin
       'Invalid channel `%s` (expected `stable` or `insider`).', [Trim(RawChannel)], 2);
 end;
 
-function TryExtractBuildNumber(const RawTag: string; out BuildNum: Int64): Boolean;
-const
-  BuildMarker = '-build.';
-var
-  Lower: string;
-  P, I: Integer;
-  Acc: Int64;
-begin
-  Result := False;
-  BuildNum := 0;
-  Lower := LowerCase(Trim(RawTag));
-  P := Pos(BuildMarker, Lower);
-  if P <= 0 then
-    Exit;
-  I := P + Length(BuildMarker);
-  if (I > Length(Lower)) or (not IsAsciiDigit(Lower[I])) then
-    Exit;
-  Acc := 0;
-  while (I <= Length(Lower)) and IsAsciiDigit(Lower[I]) do
-  begin
-    Acc := Acc * 10 + (Ord(Lower[I]) - Ord('0'));
-    Inc(I);
-  end;
-  BuildNum := Acc;
-  Result := True;
-end;
-
-function ParseBaseCoreSemVer(const RawTag: string; out CoreVer: TSemVer): Boolean;
-var
-  Clean: string;
-begin
-  Clean := ExtractCleanVersion(RawTag);
-  Result := TSemVer.TryParse(Clean, CoreVer, True) and (CoreVer.PreRelease = '');
-end;
-
-function IsSelfUpdateNeeded(const CurrentTag, CandidateTag: string; ExplicitVersion: Boolean): Boolean;
+function IsSelfUpdateNeeded(const CurrentTag, CandidateTag: string;
+  ExplicitVersion: Boolean; ExplicitChannel: Boolean): Boolean;
 var
   NormCur, NormCand: string;
-  CurVer, CandVer: TSemVer;
-  CurHasBuild, CandHasBuild: Boolean;
-  CurBuild, CandBuild: Int64;
-  Cmp: Integer;
+  CurTag, CandTag: TVersionTag;
 begin
   NormCur := StripLeadingV(CurrentTag);
   NormCand := StripLeadingV(CandidateTag);
@@ -180,26 +70,16 @@ begin
   if ExplicitVersion or (NormCur = '') then
     Exit(True);
 
-  if ParseBaseCoreSemVer(NormCur, CurVer) and ParseBaseCoreSemVer(NormCand, CandVer) then
+  if TVersionTag.TryParse(NormCur, CurTag) and TVersionTag.TryParse(NormCand, CandTag) then
   begin
-    Cmp := CandVer.CompareTo(CurVer);
-    if Cmp > 0 then
-      Exit(True);
-    if Cmp < 0 then
-      Exit(False);
-
-    // Same MAJOR.MINOR.PATCH: compare channel switch first, then -build.<N>.
-    if DetectChannelFromVersion(NormCur) <> DetectChannelFromVersion(NormCand) then
+    // Switching between known channels (e.g. insider -> stable downgrade, stable -> insider,
+    // or dev -> stable/insider when --channel was explicitly passed) always updates.
+    if (CurTag.Channel <> CandTag.Channel) and
+       (CurTag.Channel <> '') and (CandTag.Channel <> '') and
+       (ExplicitChannel or (CurTag.Channel <> VersionChannelDev)) then
       Exit(True);
 
-    CurHasBuild := TryExtractBuildNumber(NormCur, CurBuild);
-    CandHasBuild := TryExtractBuildNumber(NormCand, CandBuild);
-    if CurHasBuild and CandHasBuild then
-      Exit(CandBuild > CurBuild);
-    if (not CurHasBuild) and CandHasBuild then
-      Exit(True);
-    if CurHasBuild and (not CandHasBuild) then
-      Exit(False);
+    Exit(CandTag.SemVer > CurTag.SemVer);
   end;
 
   Result := not SameText(NormCur, NormCand);
@@ -252,8 +132,8 @@ begin
   Result := JoinUrlSegment(JoinUrlSegment(BaseUrl, ReleaseTag), 'manifest.json');
 end;
 
-{ The tag of the first release in Releases that is Version (without 'v') or a build of it; in every channel when
-  Channel is ''. '' when there is none. }
+{ The tag of the first release in Releases that is Version (without 'v') or a pre-release of it;
+  in every channel when Channel is ''. '' when there is none. }
 function FindReleaseOfVersion(Releases: TJSONArray; const Version, Channel: string): string;
 var
   Release: TJSONObject;

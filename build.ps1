@@ -28,8 +28,8 @@
     .\build.ps1 -NikPath C:\tools\nik\nik.exe -RunTests:$false
     .\build.ps1 -TwoStage -RunTests:$false
     .\build.ps1 -CrossTargets x86_64-darwin -RunTests:$false
-    .\build.ps1 -OutDir artifacts -Version "v0.1.0-build.42-channel.insider" -RunTests
-    .\build.ps1 -OutDir artifacts -Version "v0.1.0-build.42-channel.stable" -ManifestOnly
+    .\build.ps1 -OutDir artifacts -Version "v0.1.0-insider.42" -RunTests
+    .\build.ps1 -OutDir artifacts -Version "v0.1.0" -ManifestOnly
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param (
@@ -58,6 +58,7 @@ $ProductKey = "nikrun-cli"
 Import-Module (Join-Path $RootDir "build-lib/ps-modules/Common/Common.psd1") -Force
 
 $resolvedVersion = Resolve-BuildVersion -RootDir $RootDir -Version $Version
+$BuildVersion    = $resolvedVersion.Version
 $VersionTag      = $resolvedVersion.VersionTag
 $CleanVersion    = $resolvedVersion.CleanVersion
 
@@ -91,7 +92,7 @@ if (@($CrossTargets).Count -gt 0) {
 }
 
 Write-Host "Building nik CLI..." -ForegroundColor Cyan
-Write-Host "  Version:       $VersionTag ($CleanVersion)"
+Write-Host "  Version:       $BuildVersion (tag $VersionTag)"
 Write-Host "  Profile:       $Profile"
 Write-Host "  OutDir:        $ResolvedOutDir"
 Write-Host "  RunTests:      $RunTests"
@@ -200,7 +201,7 @@ if (-not $ManifestOnly) {
         Write-Host "  -> ${StageName}: compiling nik with $NikExe ..."
         # --locked: build exactly the dependency versions of the checked-in nik.lock and fail when it is out of date.
         $stageArgs = @('--no-color', '--nikrun-home', $EffectiveNikHome, 'build', '-p', $Profile,
-            '--build-version', $VersionTag, '--locked', '--json')
+            '--build-version', $BuildVersion, '--locked', '--json')
         if (-not [string]::IsNullOrWhiteSpace($TargetTriplet)) {
             $stageArgs += @('--target', $TargetTriplet)
         }
@@ -303,7 +304,7 @@ if (-not $ManifestOnly) {
     if ($verCode -ne 0) {
         throw "'nik self version' verification failed (exit $verCode): $verText"
     }
-    $expectedVer = "nik $VersionTag ($($Toolchain.TargetTriplet), FPC $($Toolchain.FpcVersion))"
+    $expectedVer = "nik $BuildVersion ($($Toolchain.TargetTriplet), FPC $($Toolchain.FpcVersion))"
     if ($verText -ne $expectedVer) {
         throw "Unexpected 'nik self version' output: expected '$expectedVer', got '$verText'"
     }
@@ -453,7 +454,7 @@ if (-not $ManifestOnly) {
             $summaryLines.Add("")
             $summaryLines.Add("| Property | Value |")
             $summaryLines.Add("| :--- | :--- |")
-            $summaryLines.Add("| **Version** | ``$VersionTag`` (``$Profile``) |")
+            $summaryLines.Add("| **Version** | ``$BuildVersion`` (tag ``$VersionTag``, ``$Profile``) |")
             $summaryLines.Add("| **Target** | $targetDisplay |")
             $summaryLines.Add("| **Archive** | ``$ZipName`` |")
             $summaryLines.Add("| **SHA-256** | ``$ZipSha256`` |")

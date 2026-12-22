@@ -169,18 +169,27 @@ try {
         }
         if (-not $hasManifest) { continue }
 
-        $version = if ($tag -match '^v?([0-9]+\.[0-9]+\.[0-9]+)') {
-            $Matches[1]
-        } else {
-            $tag -replace '^v', ''
-        }
+        $stableMatch = [regex]::Match($tag, '^v(?<maj>0|[1-9][0-9]*)\.(?<min>0|[1-9][0-9]*)\.(?<pat>0|[1-9][0-9]*)$')
+        $insiderMatch = [regex]::Match($tag, '^v(?<maj>0|[1-9][0-9]*)\.(?<min>0|[1-9][0-9]*)\.(?<pat>0|[1-9][0-9]*)-insider\.(?<build>0|[1-9][0-9]*)$')
 
-        $channel = if ($tag -match '-channel\.([a-zA-Z0-9_-]+)$') {
-            $Matches[1].ToLowerInvariant()
-        } elseif ([bool](Get-PropValue $rel 'prerelease' $false)) {
-            'insider'
+        if ($stableMatch.Success -and (-not [bool](Get-PropValue $rel 'prerelease' $false))) {
+            $major       = [int64]$stableMatch.Groups['maj'].Value
+            $minor       = [int64]$stableMatch.Groups['min'].Value
+            $patch       = [int64]$stableMatch.Groups['pat'].Value
+            $version     = "$major.$minor.$patch"
+            $channel     = 'stable'
+            $isRelease   = 1
+            $buildNumber = [int64]0
+        } elseif ($insiderMatch.Success) {
+            $major       = [int64]$insiderMatch.Groups['maj'].Value
+            $minor       = [int64]$insiderMatch.Groups['min'].Value
+            $patch       = [int64]$insiderMatch.Groups['pat'].Value
+            $buildNumber = [int64]$insiderMatch.Groups['build'].Value
+            $version     = "$major.$minor.$patch-insider.$buildNumber"
+            $channel     = 'insider'
+            $isRelease   = 0
         } else {
-            'stable'
+            continue
         }
 
         $rawTimestamp = Get-PropValue $rel 'published_at' $null
@@ -189,25 +198,27 @@ try {
         }
         $publishedAtUtc = ConvertTo-IsoUtc $rawTimestamp
 
-        $buildNumber = 0
-        if ($tag -match '-build\.([0-9]+)') {
-            [void][int]::TryParse($Matches[1], [ref]$buildNumber)
-        }
-
         $candidates.Add([PSCustomObject]@{
             tag            = $tag
             version        = $version
             channel        = $channel
             publishedAtUtc = $publishedAtUtc
+            major          = $major
+            minor          = $minor
+            patch          = $patch
+            isRelease      = $isRelease
             buildNumber    = $buildNumber
         })
     }
 
     $sortedCandidates = @(
         $candidates | Sort-Object `
-            @{ Expression = { [string]$_.publishedAtUtc }; Descending = $true }, `
-            @{ Expression = { [int]$_.buildNumber }; Descending = $true }, `
-            @{ Expression = { [string]$_.tag }; Descending = $true }
+            @{ Expression = { [int64]$_.major }; Descending = $true }, `
+            @{ Expression = { [int64]$_.minor }; Descending = $true }, `
+            @{ Expression = { [int64]$_.patch }; Descending = $true }, `
+            @{ Expression = { [int]$_.isRelease }; Descending = $true }, `
+            @{ Expression = { [int64]$_.buildNumber }; Descending = $true }, `
+            @{ Expression = { [string]$_.publishedAtUtc }; Descending = $true }
     )
 
     $channelsMap = [ordered]@{}

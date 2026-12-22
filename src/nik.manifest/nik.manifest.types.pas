@@ -341,11 +341,11 @@ type
 { Parses 'A.B.C' or 'A.B.C.D' where every part is a number from 0 to 65535. }
 function TryParseWindowsVersion(const AText: string; out AVersion: TWindowsVersion): Boolean;
 
-{ Derives the numeric version from a version string such as '1.4.2' (-> 1.4.2.0) or a CI tag such as
-  'v0.2.0-build.16-channel.stable' (-> 0.2.0.16). Returns False (and 0.0.0.0) when no
-  MAJOR.MINOR.PATCH prefix can be read or a part of it is over 65535, and False with the build number
-  left out when that is over 65535. }
-function TryDeriveWindowsVersion(const AVersionText: string; out AVersion: TWindowsVersion): Boolean;
+{ Derives the numeric version from a SemVer version such as '1.4.2' (-> 1.4.2.0), '1.4.2+build.16'
+  (-> 1.4.2.16), or a pre-release tag such as '0.2.0-insider.16' (-> 0.2.0.16). Returns False (and
+  0.0.0.0) when no MAJOR.MINOR.PATCH[.BUILD] prefix can be read or a core part is over 65535, and
+  False with the build number left out when that is over 65535. }
+function TryDeriveWindowsVersion(const VersionText: string; out WinVersion: TWindowsVersion): Boolean;
 
 const
   { The profiles every project has, before the ones of its nik.yaml. }
@@ -364,7 +364,7 @@ function TryGetBuiltInProfile(const Name: string; out Build: TBuildOverlay): Boo
 implementation
 
 uses
-  nik.paths, nik.fpc.catalog;
+  nik.paths, nik.fpc.catalog, nik.semver, nik.version.tag;
 
 function IsBuiltInProfileName(const Name: string): Boolean;
 var
@@ -529,50 +529,38 @@ begin
       AVersion[I] := 0;
 end;
 
-function TryDeriveWindowsVersion(const AVersionText: string; out AVersion: TWindowsVersion): Boolean;
-const
-  BUILD_MARKER = '-build.';
+function TryDeriveWindowsVersion(const VersionText: string; out WinVersion: TWindowsVersion): Boolean;
 var
-  Text, Core, Rest, Digits: string;
-  I, P: Integer;
-  BuildNumber: Int64;
+  Tag: TVersionTag;
+  Text, Core: string;
+  I: Integer;
 begin
-  Text := Trim(AVersionText);
-  if (Text <> '') and ((Text[1] = 'v') or (Text[1] = 'V')) then
-    Delete(Text, 1, 1);
+  for I := 0 to High(WinVersion) do
+    WinVersion[I] := 0;
 
+  if TVersionTag.TryParse(VersionText, Tag) then
+  begin
+    if (Tag.SemVer.Major > High(Word)) or (Tag.SemVer.Minor > High(Word)) or (Tag.SemVer.Patch > High(Word)) then
+      Exit(False);
+    WinVersion[0] := Word(Tag.SemVer.Major);
+    WinVersion[1] := Word(Tag.SemVer.Minor);
+    WinVersion[2] := Word(Tag.SemVer.Patch);
+    if Tag.HasBuildNumber then
+    begin
+      if Tag.BuildNumber <= High(Word) then
+        WinVersion[3] := Word(Tag.BuildNumber)
+      else
+        Exit(False);
+    end;
+    Exit(True);
+  end;
+
+  Text := StripLeadingV(VersionText);
   I := 1;
   while (I <= Length(Text)) and (Text[I] in ['0'..'9', '.']) do
     Inc(I);
   Core := Copy(Text, 1, I - 1);
-  Rest := Copy(Text, I, MaxInt);
-
-  Result := TryParseWindowsVersion(Core, AVersion);
-  if not Result then
-    Exit;
-
-  // A three-part core takes the CI build number ('-build.N') as its fourth part.
-  P := Pos(BUILD_MARKER, LowerCase(Rest));
-  if (P = 1) and (Length(Core) - Length(StringReplace(Core, '.', '', [rfReplaceAll])) = 2) then
-  begin
-    Digits := '';
-    I := P + Length(BUILD_MARKER);
-    while (I <= Length(Rest)) and (Rest[I] in ['0'..'9']) do
-    begin
-      Digits := Digits + Rest[I];
-      Inc(I);
-    end;
-    if (Digits <> '') and (Length(Digits) <= 5) then
-    begin
-      BuildNumber := StrToInt64(Digits);
-      if BuildNumber <= High(Word) then
-        AVersion[3] := Word(BuildNumber)
-      else
-        Result := False;
-    end
-    else if Digits <> '' then
-      Result := False;
-  end;
+  Result := TryParseWindowsVersion(Core, WinVersion);
 end;
 
 end.

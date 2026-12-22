@@ -21,9 +21,14 @@ type
 
     class function TryParse(const Raw: string; out Ver: TSemVer; AllowLeadingV: Boolean = True): Boolean;
       static;
+    class function TryParseCore(const Raw: string; out Ver: TSemVer; AllowLeadingV: Boolean = False): Boolean;
+      static;
+    function CoreString: string;
     function ToString: string;
+    function CompareCoreTo(const Other: TSemVer): Integer;
     function CompareTo(const Other: TSemVer): Integer;
     function IsPreRelease: Boolean;
+    function HasBuildMeta: Boolean;
 
     class operator =(const A, B: TSemVer): Boolean;
     class operator <>(const A, B: TSemVer): Boolean;
@@ -68,7 +73,17 @@ type
   end;
   TSemVerConstraintArray = array of TSemVerConstraint;
 
+{ Trims Raw and removes a single leading 'v' or 'V'. }
+function StripLeadingV(const Raw: string): string;
+
 implementation
+
+function StripLeadingV(const Raw: string): string;
+begin
+  Result := Trim(Raw);
+  if (Result <> '') and ((Result[1] = 'v') or (Result[1] = 'V')) then
+    Delete(Result, 1, 1);
+end;
 
 function IsIdentChar(Ch: Char): Boolean; inline;
 begin
@@ -239,8 +254,8 @@ begin
     Exit;
 
   Ver.RawTag := S;
-  if AllowLeadingV and ((S[1] = 'v') or (S[1] = 'V')) then
-    Delete(S, 1, 1);
+  if AllowLeadingV then
+    S := StripLeadingV(S);
 
   if S = '' then
     Exit;
@@ -289,14 +304,27 @@ begin
   Result := True;
 end;
 
-function TSemVer.ToString: string;
+class function TSemVer.TryParseCore(const Raw: string; out Ver: TSemVer; AllowLeadingV: Boolean): Boolean;
+begin
+  Result := TSemVer.TryParse(Raw, Ver, AllowLeadingV) and
+            (Ver.PreRelease = '') and (Ver.BuildMeta = '');
+  if not Result then
+    Ver := Default(TSemVer);
+end;
+
+function TSemVer.CoreString: string;
 begin
   Result := Format('%d.%d.%d', [Major, Minor, Patch]);
+end;
+
+function TSemVer.ToString: string;
+begin
+  Result := CoreString;
   if PreRelease <> '' then
     Result := Result + '-' + PreRelease;
 end;
 
-function TSemVer.CompareTo(const Other: TSemVer): Integer;
+function TSemVer.CompareCoreTo(const Other: TSemVer): Integer;
 begin
   if Major <> Other.Major then
   begin
@@ -310,12 +338,24 @@ begin
   begin
     if Patch < Other.Patch then Exit(-1) else Exit(1);
   end;
-  Result := ComparePreRelease(PreRelease, Other.PreRelease);
+  Result := 0;
+end;
+
+function TSemVer.CompareTo(const Other: TSemVer): Integer;
+begin
+  Result := CompareCoreTo(Other);
+  if Result = 0 then
+    Result := ComparePreRelease(PreRelease, Other.PreRelease);
 end;
 
 function TSemVer.IsPreRelease: Boolean;
 begin
   Result := PreRelease <> '';
+end;
+
+function TSemVer.HasBuildMeta: Boolean;
+begin
+  Result := BuildMeta <> '';
 end;
 
 class operator TSemVer.=(const A, B: TSemVer): Boolean;

@@ -277,7 +277,7 @@ begin
   M := NewManifest;
   M.Windows.Present := True;
   GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
-  M.ProjectVersion := 'v0.2.0-build.16-channel.stable';
+  M.ProjectVersion := '0.2.0+build.16';
   G := GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
   AssertEquals(2, GStubCalls);
   AssertTrue(G.UnitChanged);
@@ -581,7 +581,7 @@ begin
   WriteProjectFile('src/demo.pas', 'program demo; uses nikmanifest; begin end.');
   M := NewManifest;
   M.Windows.Present := True;
-  M.ProjectVersion := '1.0.0-build.70000';
+  M.ProjectVersion := '1.0.0+build.70000';
   G := GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
   AssertEquals(1, Length(G.Warnings));
   AssertTrue(G.Warnings[0], Pos('does not fit a Windows version', G.Warnings[0]) > 0);

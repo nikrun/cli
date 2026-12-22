@@ -19,7 +19,7 @@
 
 .EXAMPLE
     .\scripts\new-winget-manifest.ps1 -ManifestPath .\artifacts\manifest.json
-    .\scripts\new-winget-manifest.ps1 -VersionTag v0.12.0-build.42-channel.stable -Validate
+    .\scripts\new-winget-manifest.ps1 -VersionTag v0.12.0 -Validate
     .\scripts\new-winget-manifest.ps1 -ManifestPath .\artifacts\manifest.json -Validate -Submit
 #>
 [CmdletBinding()]
@@ -126,9 +126,14 @@ if (-not [string]::IsNullOrWhiteSpace($VersionTag)) {
 } else {
     throw "Unable to determine release version tag from manifest.json (pass -VersionTag explicitly)."
 }
+if ($ResolvedTag -notmatch '^[vV]') {
+    $ResolvedTag = "v$ResolvedTag"
+} else {
+    $ResolvedTag = 'v' + $ResolvedTag.Substring(1)
+}
 
-if ((-not $AllowPrerelease.IsPresent) -and ($ResolvedTag -match '-channel\.insider$')) {
-    throw "Refusing to generate stable WinGet manifests for insider release '$ResolvedTag' (pass -AllowPrerelease for local testing)."
+if ((-not $AllowPrerelease.IsPresent) -and ($ResolvedTag -notmatch '^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$')) {
+    throw "Refusing to generate stable WinGet manifests for pre-release '$ResolvedTag' (pass -AllowPrerelease for local testing)."
 }
 
 if ([string]::IsNullOrWhiteSpace($PackageVersion)) {

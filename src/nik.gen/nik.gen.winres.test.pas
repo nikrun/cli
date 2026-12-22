@@ -76,7 +76,7 @@ procedure TWinResTests.TestEffectiveVersionDerivesFromVersionText;
 var
   V: TWindowsVersion;
 begin
-  V := EffectiveWindowsVersion(Default(TResolvedWindows), 'v0.2.0-build.16-channel.stable');
+  V := EffectiveWindowsVersion(Default(TResolvedWindows), '0.2.0-insider.16');
   AssertEquals(0, V[0]);
   AssertEquals(2, V[1]);
   AssertEquals(0, V[2]);
@@ -96,10 +96,10 @@ var
   W: TResolvedWindows;
 begin
   W := Default(TResolvedWindows);
-  AssertEquals('a version that fits', '', WindowsVersionWarning(W, '1.2.3-build.16'));
-  AssertEquals('windows: the package version `1.0.0-build.70000` does not fit a Windows version (up to four ' +
+  AssertEquals('a version that fits', '', WindowsVersionWarning(W, '1.2.3+build.16'));
+  AssertEquals('windows: the package version `1.0.0+build.70000` does not fit a Windows version (up to four ' +
     'numbers from 0 to 65535); the version resource says 1.0.0.0. Set windows.version to choose it.',
-    WindowsVersionWarning(W, '1.0.0-build.70000'));
+    WindowsVersionWarning(W, '1.0.0+build.70000'));
   AssertEquals('windows: the package version `70000.1.0` does not fit a Windows version (up to four ' +
     'numbers from 0 to 65535); the version resource says 0.0.0.0. Set windows.version to choose it.',
     WindowsVersionWarning(W, '70000.1.0'));
@@ -206,7 +206,7 @@ var
 begin
   M := Manifest;
   M.Windows.Present := True;
-  Rc := BuildWindowsRcSource(M, 'v0.2.0-build.16-channel.stable', True, True);
+  Rc := BuildWindowsRcSource(M, '0.2.0+build.16', True, True);
   AssertTrue(Pos('1 ICON "icon.ico"', Rc) > 0);
   AssertTrue(Pos('1 24 "app.manifest"', Rc) > 0);
   AssertTrue(Pos('FILEVERSION 0,2,0,16', Rc) > 0);
@@ -214,7 +214,7 @@ begin
   AssertTrue(Pos('FILEFLAGS 0x0L', Rc) > 0);
   AssertTrue(Pos('FILETYPE 0x1L', Rc) > 0);
   AssertTrue(Pos('VALUE "FileDescription", ' + RcWideString('Sample app'), Rc) > 0);
-  AssertTrue(Pos('VALUE "FileVersion", ' + RcWideString('v0.2.0-build.16-channel.stable'), Rc) > 0);
+  AssertTrue(Pos('VALUE "FileVersion", ' + RcWideString('0.2.0+build.16'), Rc) > 0);
   AssertTrue(Pos('VALUE "InternalName", ' + RcWideString('my-app'), Rc) > 0);
   AssertTrue(Pos('VALUE "OriginalFilename", ' + RcWideString('my-app.exe'), Rc) > 0);
   AssertTrue(Pos('VALUE "ProductName", ' + RcWideString('my-app'), Rc) > 0);

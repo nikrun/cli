@@ -12,12 +12,11 @@ on:
           - stable
           - insider
       increment:
-        description: 'Increment Version Number (Stable only)'
+        description: 'Increment Next Version After Stable Release'
         required: true
         type: choice
-        default: 'none'
+        default: 'patch'
         options:
-          - none
           - patch
           - minor
           - major
@@ -52,6 +51,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          fetch-tags: true
 
       - name: Check for New Commits Since Last Insider Release
         id: check
@@ -68,14 +68,33 @@ jobs:
             exit 1
           fi
           CLEAN_VERSION=$(tr -d 'v\n\r ' < version.txt)
+          if ! [[ "$CLEAN_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::version.txt must contain a valid MAJOR.MINOR.PATCH SemVer (got '$CLEAN_VERSION')."
+            exit 1
+          fi
           BUILD="${GITHUB_RUN_NUMBER}"
-          VERSION_TAG="v${CLEAN_VERSION}-build.${BUILD}-channel.${CHANNEL}"
+
+          if [ "$CHANNEL" = "stable" ]; then
+            VERSION_TAG="v${CLEAN_VERSION}"
+            if git rev-parse -q --verify "refs/tags/${VERSION_TAG}" >/dev/null || gh release view "${VERSION_TAG}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              echo "::error::Stable release '${VERSION_TAG}' already exists! Merge the version-bump PR or increment version.txt before publishing."
+              exit 1
+            fi
+          else
+            if git rev-parse -q --verify "refs/tags/v${CLEAN_VERSION}" >/dev/null || gh release view "v${CLEAN_VERSION}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              IFS='.' read -r maj min pat <<< "$CLEAN_VERSION"
+              NEXT_CLEAN="${maj}.${min}.$((pat + 1))"
+              echo "::notice::Stable tag v${CLEAN_VERSION} already exists (pending bump PR); advancing Insider target to ${NEXT_CLEAN}."
+              CLEAN_VERSION="$NEXT_CLEAN"
+            fi
+            VERSION_TAG="v${CLEAN_VERSION}-insider.${BUILD}"
+          fi
           echo "clean_version=$CLEAN_VERSION" >> "$GITHUB_OUTPUT"
           echo "version_tag=$VERSION_TAG" >> "$GITHUB_OUTPUT"
 
           if [ "${{ github.event_name }}" = "schedule" ] && [ "$CHANNEL" = "insider" ]; then
             echo "Automated scheduled run for Insider channel detected. Checking last Insider release in ${{ github.repository }}..."
-            LAST_RELEASE_DATE=$(gh release list --repo "${{ github.repository }}" --limit 50 --json tagName,publishedAt,isPrerelease --jq '[.[] | select(.isPrerelease == true and (.tagName | endswith("-channel.insider")))][0].publishedAt' 2>/dev/null || true)
+            LAST_RELEASE_DATE=$(gh release list --repo "${{ github.repository }}" --limit 50 --json tagName,publishedAt,isPrerelease --jq '[.[] | select(.isPrerelease == true and (.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-insider\\.[0-9]+$")))][0].publishedAt' 2>/dev/null || true)
 
             if [ -n "$LAST_RELEASE_DATE" ] && [ "$LAST_RELEASE_DATE" != "null" ]; then
               echo "Last Insider release published at: $LAST_RELEASE_DATE"
@@ -152,6 +171,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          fetch-tags: true
           submodules: recursive
           token: ${{ secrets.NIKRUN_PAT || github.token }}
 
@@ -176,9 +196,8 @@ jobs:
           PRERELEASE_FLAG=""
           if [ "$CHANNEL" != "stable" ]; then
             PRERELEASE_FLAG="--prerelease"
+            gh release delete "${VERSION_TAG}" --repo "${{ github.repository }}" --yes 2>/dev/null || true
           fi
-
-          gh release delete "${VERSION_TAG}" --repo "${{ github.repository }}" --yes 2>/dev/null || true
 
           gh release create "${VERSION_TAG}" \
             --repo "${{ github.repository }}" \
@@ -198,7 +217,7 @@ jobs:
         uses: ./build-lib/github-actions/bump-version
         with:
           channel: ${{ env.CHANNEL }}
-          increment: ${{ github.event.inputs.increment || 'none' }}
+          increment: ${{ github.event.inputs.increment || 'patch' }}
           github-token: ${{ secrets.NIKRUN_PAT || github.token }}
 
   publish-winget:

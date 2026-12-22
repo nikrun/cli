@@ -101,8 +101,8 @@ const
   IndexJson =
     '{' +
     '  "schemaVersion": 1,' +
-    '  "channels": {"stable": "v99.0.0-build.1-channel.stable"},' +
-    '  "releases": [{"tag": "v99.0.0-build.1-channel.stable", "version": "99.0.0", "channel": "stable"}]' +
+    '  "channels": {"stable": "v99.0.0"},' +
+    '  "releases": [{"tag": "v99.0.0", "version": "99.0.0", "channel": "stable"}]' +
     '}';
 var
   Root: TCommand;
@@ -143,7 +143,7 @@ begin
         AssertTrue(JsonGetBool(JsonObj, 'success'));
         AssertTrue(JsonGetBool(JsonObj, 'checkOnly'));
         AssertTrue(JsonGetBool(JsonObj, 'updateAvailable'));
-        AssertEquals('v99.0.0-build.1-channel.stable', JsonGetStr(JsonObj, 'targetVersion'));
+        AssertEquals('99.0.0', JsonGetStr(JsonObj, 'targetVersion'));
       finally
         JsonObj.Free;
       end;

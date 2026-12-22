@@ -96,9 +96,9 @@ implementation
 
 uses
   Types, fpjson, jsonparser,
-  nik.types, nik.paths, nik.fs, nik.sort, nik.host, nik.platform, nik.version, nik.json, nik.http, nik.download,
-  nik.sha256, nik.archive, nik.log, nik.sdk, nik.process.runner, nik.process.nik,
-  nik.self.release, nik.self.shellpath, nik.self.process;
+  nik.types, nik.paths, nik.fs, nik.sort, nik.host, nik.platform, nik.semver, nik.version, nik.version.tag,
+  nik.json, nik.http, nik.download, nik.sha256, nik.archive, nik.log, nik.sdk, nik.process.runner,
+  nik.process.nik, nik.self.release, nik.self.shellpath, nik.self.process;
 
 function ParseCallerPidFromEnv: SizeUInt;
 var
@@ -498,7 +498,7 @@ var
   Channel: TSdkChannel;
   BaseUrl, CurVer, Triplet, ExeName, ReleaseTag, ManifestText: string;
   Asset: TSelfReleaseAsset;
-  ExplicitVersion, BinaryPresent: Boolean;
+  ExplicitVersion, ExplicitChannel, BinaryPresent: Boolean;
   StageDir, ZipPath, ExtractDir, ActualSha, ExtractedExe: string;
 begin
   Result := Default(TSelfUpdateResult);
@@ -527,11 +527,13 @@ begin
 
   ReleaseTag := ResolveSelfReleaseTag(HttpGetText(SelfChannelIndexUrl(BaseUrl)), Channel, Options.RequestedVersion);
 
-  Result.TargetVersion := ReleaseTag;
+  Result.TargetVersion := StripLeadingV(ReleaseTag);
   Result.TargetCleanVersion := ExtractCleanVersion(ReleaseTag);
   ExplicitVersion := Trim(Options.RequestedVersion) <> '';
+  ExplicitChannel := Trim(Options.Channel) <> '';
   BinaryPresent := FileExists(Result.BinaryPath);
-  Result.UpdateAvailable := (not BinaryPresent) or IsSelfUpdateNeeded(CurVer, ReleaseTag, ExplicitVersion);
+  Result.UpdateAvailable := (not BinaryPresent) or
+    IsSelfUpdateNeeded(CurVer, ReleaseTag, ExplicitVersion, ExplicitChannel);
 
   if Options.CheckOnly or (not Result.UpdateAvailable) then
     Exit;

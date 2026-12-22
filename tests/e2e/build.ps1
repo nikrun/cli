@@ -337,7 +337,7 @@ end.
 $metaPlain = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $MetaDir, '--json')).Output | ConvertFrom-Json
 Assert-True ($metaPlain.success -eq $true -and (& $metaPlain.output.binaryPath).Trim() -eq 'meta-app|1.4.2|1.4.2.0|debug') 'nik build generates unit nikmanifest with the manifest version and build profile'
 
-$metaTag = 'v0.2.0-build.16-channel.stable'
+$metaTag = '0.2.0+build.16'
 $metaTagged = (Invoke-Nik -NikHome $TestHome -Arguments @('build', '-m', $MetaDir, '--build-version', $metaTag, '--json')).Output | ConvertFrom-Json
 Assert-True ($metaTagged.success -eq $true -and (& $metaTagged.output.binaryPath).Trim() -eq "meta-app|$metaTag|0.2.0.16|debug") 'nik build --build-version replaces the version in nikmanifest and derives the numeric parts from the build number'
 
