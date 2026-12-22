@@ -33,6 +33,8 @@ type
     function WriteRemoteIndex: string;
     function CrossTarget: TPlatform;
     procedure WriteTargetUnits(const UnitsId, FpcVersion, GitCommit: string; Target: TPlatform);
+    function HostTriplet: string;
+    function RunLogged(const Args: array of string; out Logged: string): string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -49,6 +51,15 @@ type
     procedure TestInfoJson;
     procedure TestUnknownSdkIsAJsonError;
     procedure TestUninstallJson;
+    procedure TestUninstallReportsEveryRemovedComponent;
+    procedure TestUninstallKeepsWhatOtherBuildsNeed;
+    procedure TestUninstallTargetUnitsOnly;
+    procedure TestInstallEveryLocalKind;
+    procedure TestInstallForTargetFromIndex;
+    procedure TestUpdateOfEveryKind;
+    procedure TestUpdateWarnsAboutAMissingCompiler;
+    procedure TestListRemoteFilters;
+    procedure TestInfoText;
     procedure TestInstallLocalDirJsonAndJsonStream;
     procedure TestUpdateJsonStreamAndFlagConflicts;
     procedure TestInstallStreamErrorEvent;
@@ -58,7 +69,7 @@ implementation
 
 uses
   StrUtils, jsonparser, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.term, nik.host, nik.paths, nik.fs,
-  nik.sdk, nik.sdk.component, nik.sdk.component.targetunits, nik.cmd.sdk, nik.testkit;
+  nik.log, nik.sdk, nik.sdk.component, nik.sdk.component.targetunits, nik.cmd.sdk, nik.testkit, nik.sdk.testkit;
 
 function TSdkCommandTests.Installed(const CompilerId, Version, Triplet, Commit: string): TInstalledCompiler;
 begin
@@ -666,6 +677,422 @@ begin
     Obj.Free;
   end;
   AssertFalse('removed from disk', DirectoryExists(JoinPath(JoinPath(JoinPath(FHome, 'sdk'), 'compilers'), 'fake-sdk')));
+end;
+
+function TSdkCommandRunTests.HostTriplet: string;
+begin
+  Result := GetHostPlatform.Triplet;
+end;
+
+{ Runs a command with its text output; Logged gets what the domain units reported meanwhile. }
+function TSdkCommandRunTests.RunLogged(const Args: array of string; out Logged: string): string;
+var
+  Sink: TCollectingLogSink;
+begin
+  Sink := TCollectingLogSink.Create;
+  PushLogSink(Sink);
+  try
+    Result := RunText(Args);
+    Logged := StringReplace(Sink.Text, LineEnding, #10, [rfReplaceAll]);
+  finally
+    RemoveLogSink(Sink);
+    Sink.Free;
+  end;
+end;
+
+{ Output without the line breaks and indents of the narrow test terminal, for texts longer than a line. }
+function Unwrapped(const Output: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to Length(Output) do
+    if Output[I] > ' ' then
+      Result := Result + Output[I];
+end;
+
+procedure AssertContains(const What, Part, Text: string);
+begin
+  TAssert.AssertTrue(What + ': `' + Part + '` is missing in: ' + Text, Pos(Unwrapped(Part), Unwrapped(Text)) > 0);
+end;
+
+procedure TSdkCommandRunTests.TestUninstallReportsEveryRemovedComponent;
+
+  procedure InstallCross;
+  begin
+    WriteFakeSdkBuild(FHome, 'cross-sdk', '3.3.1', 'cccccccc', '2026-12-01T00:00:00Z');
+    InstallFakeComponent(sckTargetUnits, 'cross-units', '3.3.1', CrossTarget.Triplet, 'cccccccc');
+    InstallFakeComponent(sckCrossTools, 'cross-tools', '2.45', HostTriplet);
+    InstallFakeComponent(sckSysroot, 'cross-sysroot', 'glibc-2.31', CrossTarget.Triplet);
+    InstallFakeComponent(sckDocs, 'cross-docs', '3.3.1', '', 'dddddddd');
+  end;
+
+var
+  Output, Logged: string;
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  InstallCross;
+  Output := RunLogged(['sdk', 'uninstall', '3.3.1'], Logged);
+  AssertContains('Compiler', 'Removed Compiler cross-sdk (' + JoinPath(GetNikrunCompilersDir, 'cross-sdk') + ')', Output);
+  AssertContains('in the order of the kinds', 'Removed Target Units cross-units (' +
+    JoinPath(GetNikrunTargetUnitsDir, 'cross-units') + ') + Removed Cross-Tools cross-tools (' +
+    JoinPath(GetNikrunCrossToolsDir, 'cross-tools') + ') + Removed Sysroot cross-sysroot (' +
+    JoinPath(GetNikrunSysrootsDir, 'cross-sysroot') + ') + Removed Documentation cross-docs (' +
+    JoinPath(GetNikrunDocsDir, 'cross-docs') + ')', StringReplace(Output, '✓', '+', [rfReplaceAll]));
+  AssertEquals('the domain units report nothing of their own', '', Logged);
+  AssertFalse(DirectoryExists(JoinPath(GetNikrunCompilersDir, 'cross-sdk')));
+  AssertFalse(DirectoryExists(JoinPath(GetNikrunTargetUnitsDir, 'cross-units')));
+  AssertFalse(DirectoryExists(JoinPath(GetNikrunCrossToolsDir, 'cross-tools')));
+  AssertFalse(DirectoryExists(JoinPath(GetNikrunSysrootsDir, 'cross-sysroot')));
+  AssertFalse(DirectoryExists(JoinPath(GetNikrunDocsDir, 'cross-docs')));
+  AssertTrue('the other version stays', DirectoryExists(JoinPath(GetNikrunCompilersDir, 'fake-sdk')));
+
+  InstallCross;
+  Obj := RunJson(['sdk', 'uninstall', '3.3.1', '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertEquals('one entry per SDK', 1, Obj.Arrays['removed'].Count);
+    AssertEquals('["' + CrossTarget.Triplet + '"]', Obj.Arrays['removed'].Objects[0].Arrays['targets'].AsJSON);
+    AssertEquals('cccccccc', Obj.Arrays['removed'].Objects[0].Objects['git'].Strings['commit']);
+    AssertEquals('[]', Obj.Arrays['remaining'].AsJSON);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TSdkCommandRunTests.TestUninstallKeepsWhatOtherBuildsNeed;
+var
+  Output: string;
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  WriteFakeSdkBuild(FHome, 'new-sdk', '3.3.1', 'bbbbbbbb', '2026-12-01T00:00:00Z');
+  WriteFakeSdkBuild(FHome, 'old-sdk', '3.3.1', 'aaaaaaaa', '2026-01-01T00:00:00Z');
+  InstallFakeComponent(sckTargetUnits, 'cross-units', '3.3.1', CrossTarget.Triplet, 'aaaaaaaa');
+  InstallFakeComponent(sckDocs, 'docs', '3.3.1', '', 'dddddddd');
+
+  Obj := RunJson(['sdk', 'uninstall', '3.3.1', '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertEquals('the newest build goes', 'new-sdk', Obj.Arrays['removed'].Objects[0].Strings['id']);
+    AssertEquals('[]', Obj.Arrays['removed'].Objects[0].Arrays['targets'].AsJSON);
+    AssertEquals(1, Obj.Arrays['remaining'].Count);
+    AssertEquals('old-sdk', Obj.Arrays['remaining'].Objects[0].Strings['id']);
+  finally
+    Obj.Free;
+  end;
+  AssertTrue('Target Units stay', DirectoryExists(JoinPath(GetNikrunTargetUnitsDir, 'cross-units')));
+  AssertTrue('Documentation stays', DirectoryExists(JoinPath(GetNikrunDocsDir, 'docs')));
+
+  WriteFakeSdkBuild(FHome, 'new-sdk', '3.3.1', 'bbbbbbbb', '2026-12-01T00:00:00Z');
+  Output := RunText(['sdk', 'uninstall', '3.3.1']);
+  AssertContains('the other build', 'Compiler 3.3.1 (' + HostTriplet + ') stays installed as old-sdk. Run nik sdk uninstall 3.3.1 ' +
+    'again to remove it too.', Output);
+end;
+
+procedure TSdkCommandRunTests.TestUninstallTargetUnitsOnly;
+var
+  Output: string;
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  WriteFakeSdkBuild(FHome, 'cross-sdk', '3.3.1', 'cccccccc', '2026-12-01T00:00:00Z');
+  InstallFakeComponent(sckTargetUnits, 'new-units', '3.3.1', CrossTarget.Triplet, 'cccccccc', '2026-12-01T00:00:00Z');
+  InstallFakeComponent(sckTargetUnits, 'old-units', '3.3.1', CrossTarget.Triplet, 'aaaaaaaa', '2026-01-01T00:00:00Z');
+  InstallFakeComponent(sckSysroot, 'cross-sysroot', 'glibc-2.31', CrossTarget.Triplet);
+
+  Output := RunText(['sdk', 'uninstall', '3.3.1', '--target', CrossTarget.Triplet]);
+  AssertContains('the newest go', 'Removed Target Units new-units', Output);
+  AssertContains('the others stay', 'Target Units 3.3.1 (' + CrossTarget.Triplet + ') stays installed as old-units.', Output);
+  AssertTrue('the Sysroot is still in use', DirectoryExists(JoinPath(GetNikrunSysrootsDir, 'cross-sysroot')));
+  AssertTrue('the Compiler stays', DirectoryExists(JoinPath(GetNikrunCompilersDir, 'cross-sdk')));
+
+  InstallFakeComponent(sckTargetUnits, 'new-units', '3.3.1', CrossTarget.Triplet, 'cccccccc', '2026-12-01T00:00:00Z');
+  Obj := RunJson(['sdk', 'uninstall', '3.3.1', '--target', CrossTarget.Triplet, '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertTrue('no Compiler', Obj.Arrays['removed'].Objects[0].Nulls['id']);
+    AssertEquals('cccccccc', Obj.Arrays['removed'].Objects[0].Objects['git'].Strings['commit']);
+    AssertEquals('aaaaaaaa', Obj.Arrays['remaining'].Objects[0].Objects['git'].Strings['commit']);
+    AssertEquals('["' + CrossTarget.Triplet + '"]', Obj.Arrays['remaining'].Objects[0].Arrays['targets'].AsJSON);
+  finally
+    Obj.Free;
+  end;
+
+  Output := RunText(['sdk', 'uninstall', '3.3.1', '--target', CrossTarget.Triplet]);
+  AssertContains('the last ones take the Sysroot along', 'Removed Sysroot cross-sysroot', Output);
+
+  Obj := RunJson(['sdk', 'uninstall', '3.3.1', '--target', CrossTarget.Triplet, '--json'], ExitCode);
+  try
+    AssertEquals(1, ExitCode);
+    AssertEquals('Installed Target Units `3.3.1` for target `' + CrossTarget.Triplet + '` not found. ' +
+      'Run `nik sdk list` to inspect installed components.', Obj.Strings['error']);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TSdkCommandRunTests.TestInstallEveryLocalKind;
+var
+  Kind: TSdkComponentKind;
+  SourceDir, Id, Triplet, Logged, Dest: string;
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  for Kind := Low(TSdkComponentKind) to High(TSdkComponentKind) do
+  begin
+    Id := 'local-' + SdkComponentKindName(Kind);
+    Triplet := HostTriplet;
+    if Kind in [sckTargetUnits, sckSysroot] then
+      Triplet := CrossTarget.Triplet;
+    SourceDir := JoinPath(JoinPath(FHome, 'src'), Id);
+    Dest := JoinPath(SdkComponentRootDir(Kind), Id);
+    WriteFakeComponent(SourceDir, Kind, Id, '3.3.1', Triplet, 'abcdef12');
+
+    RunLogged(['sdk', 'install', SourceDir], Logged);
+    AssertContains(Id, 'success: Installed ' + SdkComponentKindLabel(Kind) + ' to: `' + Dest + '`', Logged);
+    AssertTrue(Id, DirectoryExists(Dest));
+
+    RunLogged(['sdk', 'install', SourceDir], Logged);
+    AssertContains(Id + ' again', 'info: ' + SdkComponentKindLabel(Kind) + ' `' + Id + '` is already installed at `' +
+      Dest + '` (use `--force` to reinstall).', Logged);
+
+    ZipDirectory(SourceDir + '.zip', SourceDir);
+    RunLogged(['sdk', 'install', SourceDir + '.zip', '--force'], Logged);
+    AssertContains(Id + ' from its archive', 'success: Installed ' + SdkComponentKindLabel(Kind) + ' to: `' + Dest + '`', Logged);
+    AssertContains(Id + ' from its archive', 'step: Verifying SHA-256 checksum...', Logged);
+  end;
+
+  Obj := RunJson(['sdk', 'install', JoinPath(FHome, 'missing.zip'), '--json'], ExitCode);
+  try
+    AssertEquals(1, ExitCode);
+    AssertEquals('Local SDK component archive or directory not found: `' + JoinPath(FHome, 'missing.zip') + '`',
+      Obj.Strings['error']);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TSdkCommandRunTests.TestInstallForTargetFromIndex;
+var
+  Mirror: TFakeSdkMirror;
+  Target, Logged, Url: string;
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  // A Linux target of another CPU needs all five kinds, whatever this machine is
+  Target := CrossTarget.Triplet;
+  Mirror := TFakeSdkMirror.Create(JoinPath(FHome, 'mirror'));
+  try
+    Mirror.Add(sckCompiler, 'idx-sdk', '3.3.1', HostTriplet, 'cccccccc');
+    Mirror.Add(sckTargetUnits, 'idx-units-new', '3.3.1', Target, 'eeeeeeee', '2026-12-01T00:00:00Z');
+    Mirror.Add(sckTargetUnits, 'idx-units', '3.3.1', Target, 'cccccccc', '2026-01-01T00:00:00Z');
+    Mirror.Add(sckCrossTools, 'idx-tools', '2.45', HostTriplet);
+    Mirror.Add(sckSysroot, 'idx-sysroot', 'glibc-2.31', Target);
+    Mirror.Add(sckDocs, 'idx-docs', '3.3.1', '', 'dddddddd');
+    Url := Mirror.IndexUrl;
+
+    Obj := RunJson(['sdk', 'install', '3.3.1', '--target', Target, '--index-url', Url, '--json'], ExitCode);
+    try
+      AssertEquals(0, ExitCode);
+      AssertEquals(1, Obj.Arrays['sdks'].Count);
+      AssertEquals('idx-sdk', Obj.Arrays['sdks'].Objects[0].Strings['id']);
+      AssertEquals('["' + Target + '"]', Obj.Arrays['sdks'].Objects[0].Arrays['targets'].AsJSON);
+    finally
+      Obj.Free;
+    end;
+    AssertTrue('Target Units of the Compiler commit', DirectoryExists(JoinPath(GetNikrunTargetUnitsDir, 'idx-units')));
+    AssertTrue('Cross-Tools', DirectoryExists(JoinPath(GetNikrunCrossToolsDir, 'idx-tools')));
+    AssertTrue('Sysroot', DirectoryExists(JoinPath(GetNikrunSysrootsDir, 'idx-sysroot')));
+    AssertTrue('Documentation', DirectoryExists(JoinPath(GetNikrunDocsDir, 'idx-docs')));
+
+    RunLogged(['sdk', 'install', '3.3.1', '--index-url', Url], Logged);
+    AssertContains('installed', 'success: Compiler `idx-sdk` is already installed at `' +
+      JoinPath(GetNikrunCompilersDir, 'idx-sdk') + '`' + #10 + 'info: Pass --force to re-download and reinstall.', Logged);
+
+    // An archive that is not what the index says is refused
+    Mirror.LastEntry(sckSysroot).Strings['baseline'] := 'glibc-9.9';
+    Obj := RunJson(['sdk', 'install', '3.3.1', '--target', Target, '--index-url', Mirror.IndexUrl, '--force', '--json'], ExitCode);
+    try
+      AssertEquals(1, ExitCode);
+      AssertEquals('Sysroot archive `idx-sysroot.zip` does not match the SDK index: `baseline` is `glibc-2.31` in its ' +
+        '`component.json`, the index says `glibc-9.9`.', Obj.Strings['error']);
+    finally
+      Obj.Free;
+    end;
+  finally
+    Mirror.Free;
+  end;
+end;
+
+procedure TSdkCommandRunTests.TestUpdateOfEveryKind;
+var
+  Mirror: TFakeSdkMirror;
+  Target, Logged, Url, OldUnits, OldDocs: string;
+  Obj, Sdk: TJSONObject;
+  ExitCode: Integer;
+begin
+  Target := CrossTarget.Triplet;
+  DeleteDirectoryRecursive(GetNikrunSdkDir);
+  WriteFakeSdkBuild(FHome, 'old-sdk', '3.3.1', 'aaaaaaaa', '2026-01-01T00:00:00Z');
+  OldUnits := InstallFakeComponent(sckTargetUnits, 'old-units', '3.3.1', Target, 'aaaaaaaa', '2026-01-01T00:00:00Z');
+  OldDocs := InstallFakeComponent(sckDocs, 'old-docs', '3.3.1', '', 'dddddddd', '2026-01-01T00:00:00Z');
+
+  Mirror := TFakeSdkMirror.Create(JoinPath(FHome, 'mirror'));
+  try
+    Mirror.Add(sckCompiler, 'new-sdk', '3.3.1', HostTriplet, 'bbbbbbbb', '2026-12-01T00:00:00Z');
+    Mirror.Add(sckTargetUnits, 'new-units', '3.3.1', Target, 'bbbbbbbb', '2026-12-01T00:00:00Z');
+    Mirror.Add(sckDocs, 'new-docs', '3.3.1', '', 'eeeeeeee', '2026-12-01T00:00:00Z');
+    Url := Mirror.IndexUrl;
+  finally
+    Mirror.Free;
+  end;
+
+  Obj := RunJson(['sdk', 'update', '--index-url', Url, '--json'], ExitCode);
+  try
+    AssertEquals(0, ExitCode);
+    AssertEquals(3, Obj.Integers['updatedCount']);
+    AssertEquals(0, Obj.Integers['upToDateCount']);
+    AssertEquals('one entry per SDK', 1, Obj.Arrays['sdks'].Count);
+    Sdk := Obj.Arrays['sdks'].Objects[0];
+    AssertEquals('updated', Sdk.Strings['action']);
+    AssertEquals('insider', Sdk.Strings['channel']);
+    AssertEquals('3.3.1', Sdk.Objects['fpc'].Strings['version']);
+    AssertEquals(HostTriplet, Sdk.Objects['host'].Strings['triplet']);
+    AssertEquals('old-sdk', Sdk.Strings['previousId']);
+    AssertEquals('aaaaaaaa', Sdk.Strings['previousCommit']);
+    AssertEquals('new-sdk', Sdk.Strings['currentId']);
+    AssertEquals('bbbbbbbb', Sdk.Strings['currentCommit']);
+    AssertEquals(JoinPath(GetNikrunCompilersDir, 'new-sdk'), Sdk.Strings['installPath']);
+    AssertEquals('["' + Target + '"]', Sdk.Arrays['targets'].AsJSON);
+    AssertEquals(1, Sdk.Arrays['removedPaths'].Count);
+    AssertEquals(JoinPath(GetNikrunCompilersDir, 'old-sdk'), Sdk.Arrays['removedPaths'].Strings[0]);
+  finally
+    Obj.Free;
+  end;
+  AssertFalse(DirectoryExists(OldUnits));
+  AssertFalse(DirectoryExists(OldDocs));
+
+  RunLogged(['sdk', 'update', '--index-url', Url], Logged);
+  AssertEquals('step: Fetching remote SDK index...'#10 +
+    'success: Compiler `3.3.1` (`' + HostTriplet + '`) is already up to date (`bbbbbbbb`).'#10 +
+    'success: Target Units `3.3.1` (`' + Target + '`) is already up to date (`bbbbbbbb`).'#10 +
+    'success: Documentation for FPC `3.3.1` is already up to date (`eeeeeeee`).'#10, Logged);
+
+  // A superseded build beside the current one only goes
+  InstallFakeComponent(sckTargetUnits, 'old-units', '3.3.1', Target, 'aaaaaaaa', '2026-01-01T00:00:00Z');
+  RunLogged(['sdk', 'update', '--index-url', Url], Logged);
+  AssertContains('superseded', 'step: Removing superseded Target Units directory...'#10 +
+    'success: Removed superseded Target Units directory: `' + OldUnits + '`', Logged);
+  AssertTrue('counts as an update: ' + Logged, Pos('Target Units `3.3.1` (`' + Target + '`) is already', Logged) = 0);
+
+  // Everything again from an older state, with what is logged
+  DeleteDirectoryRecursive(GetNikrunSdkDir);
+  WriteFakeSdkBuild(FHome, 'old-sdk', '3.3.1', 'aaaaaaaa', '2026-01-01T00:00:00Z');
+  InstallFakeComponent(sckTargetUnits, 'old-units', '3.3.1', Target, 'aaaaaaaa', '2026-01-01T00:00:00Z');
+  RunLogged(['sdk', 'update', '3.3.1', '--index-url', Url], Logged);
+  AssertContains('Compiler', 'step: Updating FPC `3.3.1` (`' + HostTriplet + '`): `aaaaaaaa` -> `bbbbbbbb`...', Logged);
+  AssertContains('Target Units', 'step: Updating Target Units `3.3.1` (`' + Target + '`): `aaaaaaaa` -> `bbbbbbbb`...', Logged);
+  AssertContains('missing Documentation', 'step: Installing Documentation for FPC `3.3.1` (`eeeeeeee`)...', Logged);
+  InstallFakeComponent(sckDocs, 'old-docs', '3.3.1', '', 'dddddddd', '2026-01-01T00:00:00Z');
+  DeleteDirectoryRecursive(JoinPath(GetNikrunDocsDir, 'new-docs'));
+  RunLogged(['sdk', 'update', '3.3.1', '--index-url', Url], Logged);
+  AssertContains('Documentation', 'step: Updating Documentation for FPC `3.3.1`: `dddddddd` -> `eeeeeeee`...', Logged);
+end;
+
+procedure TSdkCommandRunTests.TestUpdateWarnsAboutAMissingCompiler;
+var
+  Mirror: TFakeSdkMirror;
+  Url, Logged: string;
+  Obj: TJSONObject;
+  ExitCode: Integer;
+begin
+  Mirror := TFakeSdkMirror.Create(JoinPath(FHome, 'mirror'));
+  try
+    Mirror.Add(sckCompiler, 'other-sdk', '3.3.1', HostTriplet, 'bbbbbbbb');
+    Url := Mirror.IndexUrl;
+  finally
+    Mirror.Free;
+  end;
+
+  AssertContains('nothing to report', 'No installed Compilers matched the specified filters.',
+    RunLogged(['sdk', 'update', '--index-url', Url], Logged));
+  AssertEquals('step: Fetching remote SDK index...'#10 + 'warn: Skipping FPC `3.2.2` (`' + HostTriplet +
+    '`): no matching prebuilt Compiler in remote index.'#10, Logged);
+
+  Obj := RunJson(['sdk', 'update', '3.2.2', '--index-url', Url, '--json'], ExitCode);
+  try
+    AssertEquals(1, ExitCode);
+    AssertEquals('No prebuilt Compiler `3.2.2` found for host `' + HostTriplet + '` in remote index. ' +
+      'Run `nik sdk list --remote` to inspect available versions.', Obj.Strings['error']);
+  finally
+    Obj.Free;
+  end;
+
+  Obj := RunJson(['sdk', 'update', '9.9.9', '--index-url', Url, '--json'], ExitCode);
+  try
+    AssertEquals(1, ExitCode);
+    AssertEquals('Installed Free Pascal Compiler `9.9.9` not found. Run `nik sdk install 9.9.9` first.',
+      Obj.Strings['error']);
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure TSdkCommandRunTests.TestListRemoteFilters;
+var
+  Mirror: TFakeSdkMirror;
+  Url: string;
+
+  function SdkIds(const Flag, Value: string): string;
+  var
+    Obj: TJSONObject;
+    ExitCode, I: Integer;
+  begin
+    Result := '';
+    Obj := RunJson(['sdk', 'list', '--remote', '--json', '--index-url', Url, Flag, Value], ExitCode);
+    try
+      AssertEquals(0, ExitCode);
+      for I := 0 to Obj.Arrays['sdks'].Count - 1 do
+        Result := Result + Obj.Arrays['sdks'].Objects[I].Strings['id'] +
+          Obj.Arrays['sdks'].Objects[I].Arrays['targets'].AsJSON + ' ';
+    finally
+      Obj.Free;
+    end;
+  end;
+
+begin
+  Mirror := TFakeSdkMirror.Create(JoinPath(FHome, 'mirror'));
+  try
+    Mirror.Add(sckCompiler, 'idx-331', '3.3.1', HostTriplet, 'cccccccc');
+    Mirror.Add(sckCompiler, 'idx-324', '3.2.4', HostTriplet, 'bbbbbbbb');
+    Mirror.Add(sckTargetUnits, 'idx-units', '3.3.1', CrossTarget.Triplet, 'cccccccc');
+    Url := Mirror.IndexUrl;
+  finally
+    Mirror.Free;
+  end;
+  AssertEquals('idx-324[] ', SdkIds('--channel', 'stable'));
+  AssertEquals('idx-331["' + CrossTarget.Triplet + '"] ', SdkIds('--version', '3.3.1'));
+  AssertEquals('only the host counts, and only Target Units of it are listed', 'idx-324[] idx-331[] ',
+    SdkIds('--target', HostTriplet));
+  AssertEquals('a target no Compiler runs on', '', SdkIds('--target', CrossTarget.Triplet));
+  AssertContains('text', 'No remote SDK components matched the specified filters.',
+    RunText(['sdk', 'list', '--remote', '--index-url', Url, '--version', '9.9.9']));
+end;
+
+procedure TSdkCommandRunTests.TestInfoText;
+var
+  Output: string;
+begin
+  WriteFakeSdkBuild(FHome, 'info-sdk', '3.3.1', 'cccccccc', '2026-12-01T00:00:00Z');
+  InstallFakeComponent(sckDocs, 'info-docs', '3.3.1', '');
+  Output := RunText(['sdk', 'info', '3.3.1']);
+  AssertContains('the title', 'info-sdk', Output);
+  AssertContains('the commit', 'Git commit cccccccc', Output);
+  AssertContains('the binary', 'Compiler binary', Output);
+  AssertContains('a missing part', '[MISSING]', Output);
+  AssertContains('the Documentation', 'Documentation', Output);
 end;
 
 procedure TSdkCommandRunTests.TestInstallLocalDirJsonAndJsonStream;
