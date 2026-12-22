@@ -12,6 +12,7 @@ type
   published
     procedure TestCleanCommentBodyPreservesParagraphsListsAndCodeIndent;
     procedure TestCleanCommentBodyHandlesLeadingNewlineAndParenStarMargins;
+    procedure TestCleanCommentBodyOfAnEmptyComment;
     procedure TestCleanCommentBodySkipsCompilerDirectives;
     procedure TestEscapeHtmlTagsInMarkdown;
     procedure TestCommentsInFrontOfADeclaration;
@@ -83,6 +84,13 @@ begin
     '  Exit;' + #10 +
     '```';
   AssertEquals(Expected, CleanCommentBody(ParenRaw));
+end;
+
+procedure TLspDocCommentTests.TestCleanCommentBodyOfAnEmptyComment;
+begin
+  AssertEquals('', CleanCommentBody('{}'));
+  AssertEquals('only blank lines', '', CleanCommentBody('{ ' + LineEnding + LineEnding + ' }'));
+  AssertEquals('one line', 'x', CleanCommentBody('(* x *)'));
 end;
 
 procedure TLspDocCommentTests.TestCleanCommentBodySkipsCompilerDirectives;

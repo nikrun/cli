@@ -60,19 +60,6 @@ begin
   Result[Count] := Copy(Text, StartIdx, Len - StartIdx + 1);
 end;
 
-function JoinLinesLF(const Lines: TStringArray): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to High(Lines) do
-  begin
-    if I > 0 then
-      Result := Result + #10;
-    Result := Result + Lines[I];
-  end;
-end;
-
 function CountLeadingIndent(const Line: string): Integer;
 var
   Len: Integer;
@@ -227,7 +214,7 @@ begin
   end;
 
   TrimBlankLinesAndDedent(Lines, FirstLineHadContent);
-  Result := JoinLinesLF(Lines);
+  Result := string.Join(#10, Lines);
 end;
 
 function IsFenceOpen(const Line: string; out FenceChar: Char; out FenceLen: Integer): Boolean;
@@ -413,7 +400,7 @@ begin
     else
       Lines[I] := EscapeLineOutsideCode(Lines[I]);
   end;
-  Result := JoinLinesLF(Lines);
+  Result := string.Join(#10, Lines);
 end;
 
 function IsLineCommentToken(const Raw: string): Boolean;
@@ -459,7 +446,7 @@ var
     if Length(LineGroup) = 0 then
       Exit;
     TrimBlankLinesAndDedent(LineGroup, False);
-    AppendBlock(JoinLinesLF(LineGroup));
+    AppendBlock(string.Join(#10, LineGroup));
     LineGroup := nil;
     HasPrevLineComment := False;
     PrevLineBuf := nil;
