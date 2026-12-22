@@ -126,8 +126,6 @@ function ParseCpuArch(const Raw: string): TCpuArch;
 function ParseOs(const Raw: string): TOs;
 function FormatPlatformTriplet(CpuArch: TCpuArch; Os: TOs): string;
 
-function IsSupportedCpuArch(const Raw: string): Boolean;
-function IsSupportedOs(const Raw: string): Boolean;
 function IsSupportedTargetTriplet(const Triplet: string): Boolean;
 function ResolveTargetTripletAlias(const Raw: string): string;
 function TryNormalizeTargetTriplet(const Raw: string; out Canonical: string): Boolean;
@@ -447,16 +445,6 @@ begin
   if (CpuArch = caUnknown) or (Os = osUnknown) then
     Exit('');
   Result := CpuArchName(CpuArch) + '-' + OsName(Os);
-end;
-
-function IsSupportedCpuArch(const Raw: string): Boolean;
-begin
-  Result := ParseCpuArch(Raw) <> caUnknown;
-end;
-
-function IsSupportedOs(const Raw: string): Boolean;
-begin
-  Result := ParseOs(Raw) <> osUnknown;
 end;
 
 function IsSupportedTargetTriplet(const Triplet: string): Boolean;

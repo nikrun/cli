@@ -17,7 +17,6 @@ type
     FTools: array of TMcpToolDef;
     FInitializeReceived: Boolean;
     FClientInitialized: Boolean;
-    FStopRequested: Boolean;
     function FindToolIndex(const ToolName: string): Integer;
     function GetToolCount: Integer;
     function DispatchRequest(Msg: TRpcMessage): string;
@@ -25,15 +24,12 @@ type
     function HandleInitialize(Params: TJSONObject): TJSONData;
     function HandleToolsList: TJSONData;
     function HandleToolsCall(Params: TJSONObject): TJSONData;
-  protected
-    function IsLoopStopped: Boolean; override;
   public
     constructor Create(WireTransport: TRpcTransport; const Info: TMcpServerInfo;
       OwnsWireTransport: Boolean = False);
     procedure RegisterTool(const ToolDef: TMcpToolDef);
     function HandleRawPayload(const Payload: string): string;
     function ProcessSingleMessage: Boolean; override;
-    procedure RequestStop;
     property InitializeReceived: Boolean read FInitializeReceived;
     property ClientInitialized: Boolean read FClientInitialized;
     property ToolCount: Integer read GetToolCount;
@@ -67,12 +63,6 @@ begin
   SetLength(FTools, 0);
   FInitializeReceived := False;
   FClientInitialized := False;
-  FStopRequested := False;
-end;
-
-function TMcpServer.IsLoopStopped: Boolean;
-begin
-  Result := FStopRequested;
 end;
 
 procedure TMcpServer.RegisterTool(const ToolDef: TMcpToolDef);
@@ -235,11 +225,6 @@ begin
   end;
 end;
 
-procedure TMcpServer.RequestStop;
-begin
-  FStopRequested := True;
-end;
-
 function TMcpServer.ProcessSingleMessage: Boolean;
 var
   Payload, Response: string;
@@ -255,7 +240,7 @@ begin
     begin
       Log('Frame error: ' + E.Message);
       Transport.WriteMessage(BuildRpcErrorJson(TRpcId.NullId, E.Code, E.Message));
-      Exit(not FStopRequested);
+      Exit(True);
     end;
     on E: Exception do
     begin
@@ -268,7 +253,7 @@ begin
   Response := HandleRawPayload(Payload);
   if Response <> '' then
     Transport.WriteMessage(Response);
-  Result := not FStopRequested;
+  Result := True;
 end;
 
 end.

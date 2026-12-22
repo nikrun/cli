@@ -3,7 +3,7 @@ unit nik.compiler.types;
 interface
 
 uses
-  SysUtils, nik.types, nik.platform, nik.compiler.diag;
+  SysUtils, nik.platform, nik.compiler.diag;
 
 const
   { The file in a unit cache that holds the fingerprint of the compiler arguments the units were built with. }
@@ -117,21 +117,6 @@ type
     ParsedOutput: TParsedCompilerOutput;
   end;
 
-function CompileArtifactKindToString(AKind: TCompileArtifactKind): string;
-
 implementation
-
-{$push}{$warn 6018 off}
-function CompileArtifactKindToString(AKind: TCompileArtifactKind): string;
-begin
-  case AKind of
-    cakExecutable:    Result := 'executable';
-    cakSharedLibrary: Result := 'shared-library';
-    cakCheckOnly:     Result := 'check-only';
-  else
-    raise ENikError.CreateFmt('Unsupported TCompileArtifactKind ordinal: %d', [Ord(AKind)]);
-  end;
-end;
-{$pop}
 
 end.

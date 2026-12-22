@@ -15,7 +15,7 @@ type
     procedure TestDeltaEncodingAndSorting;
     procedure TestInvalidAndOverlappingTokens;
     procedure TestMultiLineAddRangeAndClamping;
-    procedure TestAddByteSpanWithUtf16AndLineEndings;
+    procedure TestRangesOfByteOffsetsWithUtf16AndLineEndings;
   end;
 
 implementation
@@ -168,7 +168,13 @@ begin
   end;
 end;
 
-procedure TSemanticTokensBuilderTests.TestAddByteSpanWithUtf16AndLineEndings;
+{ The range of ByteLen bytes of Doc.Text from the 1-based StartByte on, as nik lsp turns offsets into ranges. }
+function ByteRange(Doc: TLspDocument; StartByte, ByteLen: Integer): TLspRange;
+begin
+  Result := TLspRange.Create(Doc.ByteIndexToPosition(StartByte), Doc.ByteIndexToPosition(StartByte + ByteLen));
+end;
+
+procedure TSemanticTokensBuilderTests.TestRangesOfByteOffsetsWithUtf16AndLineEndings;
 var
   Source: string;
   Doc: TLspDocument;
@@ -188,15 +194,15 @@ begin
 
     RocketOffset := Pos(#$F0#$9F#$9A#$80, Source);
     RocketByteLen := 4;
-    Builder.AddByteSpan(Doc, RocketOffset, RocketByteLen, 1, 0);
+    Builder.AddRange(Doc, ByteRange(Doc, RocketOffset, RocketByteLen), 1, 0);
 
     // 'Ok' on line 0 starts after '// ' (3) + rocket (2 UTF-16 units) + ' ' (1) = col 6
-    Builder.AddByteSpan(Doc, Pos('Ok', Source), 2, 2, 1);
+    Builder.AddRange(Doc, ByteRange(Doc, Pos('Ok', Source), 2), 2, 1);
 
     // 'Grün' on line 1: col 4, UTF-16 length = 4 ('G','r','ü','n') even though UTF-8 byte length is 5
     UmlautOffset := Pos('Gr' + #$C3#$BC + 'n', Source);
     UmlautByteLen := 5;
-    Builder.AddByteSpan(Doc, UmlautOffset, UmlautByteLen, 3, 2);
+    Builder.AddRange(Doc, ByteRange(Doc, UmlautOffset, UmlautByteLen), 3, 2);
 
     // Multi-line span from 'Ok' (line 0, col 6..8) through 'var' (line 1, col 0..3)
     // Add separately on a second builder to verify CRLF handling
@@ -208,13 +214,13 @@ begin
         1, 4, 4, 3, 2   // line 1, col 4, UTF-16 len 4 ('Grün')
       ],
       Tokens.Data,
-      'utf16 single-line byte spans'
+      'utf16 single-line byte ranges'
     );
 
     Builder.Clear;
     MultiLineStart := Pos('Ok', Source);
     MultiLineEnd := Pos('Gr', Source); // right after 'var '
-    Builder.AddByteSpan(Doc, MultiLineStart, MultiLineEnd - MultiLineStart, 4, 0);
+    Builder.AddRange(Doc, ByteRange(Doc, MultiLineStart, MultiLineEnd - MultiLineStart), 4, 0);
     Tokens := Builder.Build;
     AssertDataEquals(
       [
@@ -222,7 +228,7 @@ begin
         1, 0, 4, 4, 0   // line 1: 'var '
       ],
       Tokens.Data,
-      'crlf multi-line byte span'
+      'crlf multi-line byte range'
     );
   finally
     Doc.Free;

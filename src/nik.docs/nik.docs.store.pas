@@ -38,7 +38,6 @@ type
     destructor Destroy; override;
 
     procedure ClearCache;
-    function ListUnits: TStringArray;
     function HasUnit(const TargetUnitName: string): Boolean;
     function GetModule(const TargetUnitName: string): TFpDocModule;
 
@@ -51,9 +50,6 @@ type
 
     function ResolveExampleFile(const RefPath: string): string;
     function ReadExample(const RefPath: string; out Example: TDocExample): Boolean;
-
-    function SearchElements(const Query: string; const UnitFilter: string = '';
-      MaxResults: Integer = 50): TDocSearchHitArray;
 
     function IsAvailable: Boolean;
     function HasExamples: Boolean;
@@ -320,17 +316,6 @@ begin
       FindClose(SR);
     end;
   end;
-end;
-
-function TNikDocsStore.ListUnits: TStringArray;
-var
-  I: Integer;
-begin
-  Result := nil;
-  EnsureXmlFileIndex;
-  SetLength(Result, FXmlFileIndex.Count);
-  for I := 0 to FXmlFileIndex.Count - 1 do
-    Result[I] := FXmlFileIndex[I];
 end;
 
 function TNikDocsStore.HasUnit(const TargetUnitName: string): Boolean;
@@ -674,79 +659,6 @@ begin
   Example.ResolvedPath := ResolvedPath;
   Example.Code := NormalizeTextToUtf8LF(RawBytes);
   Result := not Example.IsEmpty;
-end;
-
-function TNikDocsStore.SearchElements(const Query: string; const UnitFilter: string;
-  MaxResults: Integer): TDocSearchHitArray;
-var
-  QueryLower, TargetUnitFilter: string;
-  Units: TStringArray;
-  UIdx, EIdx, OutLen, Limit: Integer;
-  ModObj: TFpDocModule;
-  Elem: TFpDocElement;
-  Buf: string;
-
-  function ExtractShortPlain(Node: TDocNode): string;
-  var
-    J: Integer;
-    Part: string;
-  begin
-    Result := '';
-    if Node = nil then
-      Exit;
-    if Node.Kind = dnkText then
-      Result := Node.Text
-    else
-    begin
-      for J := 0 to Node.ChildCount - 1 do
-      begin
-        Part := ExtractShortPlain(Node.ChildAt(J));
-        if Part <> '' then
-          Result := Result + Part;
-      end;
-    end;
-  end;
-
-begin
-  Result := nil;
-  QueryLower := LowerCase(Trim(Query));
-  if QueryLower = '' then
-    Exit;
-  if MaxResults <= 0 then
-    Limit := 50
-  else
-    Limit := MaxResults;
-
-  TargetUnitFilter := Trim(UnitFilter);
-  if TargetUnitFilter <> '' then
-  begin
-    SetLength(Units, 1);
-    Units[0] := TargetUnitFilter;
-  end
-  else
-    Units := ListUnits;
-
-  for UIdx := 0 to High(Units) do
-  begin
-    ModObj := GetModule(Units[UIdx]);
-    if ModObj = nil then
-      Continue;
-    for EIdx := 0 to ModObj.ElementCount - 1 do
-    begin
-      Elem := ModObj.ElementAt(EIdx);
-      if Pos(QueryLower, LowerCase(Elem.Name)) > 0 then
-      begin
-        Buf := Trim(ExtractShortPlain(Elem.Short));
-        OutLen := Length(Result);
-        SetLength(Result, OutLen + 1);
-        Result[OutLen].UnitName := ModObj.ModuleName;
-        Result[OutLen].ElementName := Elem.Name;
-        Result[OutLen].ShortText := Buf;
-        if Length(Result) >= Limit then
-          Exit;
-      end;
-    end;
-  end;
 end;
 
 function TNikDocsStore.IsAvailable: Boolean;

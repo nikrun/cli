@@ -107,7 +107,6 @@ type
     procedure SendEvent(const EventName: string; Body: TJSONObject = nil);
     procedure SendInitializedEvent;
     procedure SendStoppedEvent(const Body: TDapStoppedEventBody);
-    procedure SendContinuedEvent(ThreadId: Integer; AllThreadsContinued: Boolean = True);
     procedure SendOutputEvent(const Body: TDapOutputEventBody);
     procedure SendOutputText(Cat: TDapOutputCategory; const OutputText: string);
     procedure SendExitedEvent(TargetExitCode: Integer);
@@ -421,11 +420,6 @@ end;
 procedure TDapServer.SendStoppedEvent(const Body: TDapStoppedEventBody);
 begin
   SendEvent('stopped', EncodeStoppedEventBody(Body));
-end;
-
-procedure TDapServer.SendContinuedEvent(ThreadId: Integer; AllThreadsContinued: Boolean);
-begin
-  SendEvent('continued', EncodeContinuedEventBody(ThreadId, AllThreadsContinued));
 end;
 
 procedure TDapServer.SendOutputEvent(const Body: TDapOutputEventBody);

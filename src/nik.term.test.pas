@@ -1,7 +1,7 @@
 unit nik.term.test;
 
 { fpcunit tests for the terminal output helpers of nik without a terminal (the test runner's output is
-  a pipe): plain styles with --no-color, compact JSON, durations, padding and the routing of nik.log. }
+  a pipe): plain styles with --no-color, compact JSON, durations and the routing of nik.log. }
 
 interface
 
@@ -19,7 +19,6 @@ type
     procedure TestJsonIsCompactWithoutATerminal;
     procedure TestLogMessagesGoToTheTerminal;
     procedure TestDurations;
-    procedure TestPaddingCountsCells;
     procedure TestProgressIsSilentWithoutATerminal;
     procedure TestWriteProgressRendersProgressBarOnTty;
     procedure TestWriteProgressUsesSpinnerWhenTotalUnknown;
@@ -44,10 +43,9 @@ end;
 
 procedure TTermTests.TestNoColorGivesPlainText;
 begin
-  AssertFalse(ColorsEnabled);
+  AssertTrue('no colors', OutOptions.Profile = cpNone);
   AssertEquals('x', StyleStrong('x'));
   AssertEquals('x', StyleMuted('x'));
-  AssertEquals('x', StylePrimary('x'));
   AssertEquals('x', StyleSuccess('x'));
   AssertEquals('x', StyleWarning('x'));
   AssertEquals('x', StyleError('x'));
@@ -94,14 +92,6 @@ begin
   finally
     DefaultFormatSettings.DecimalSeparator := Saved;
   end;
-end;
-
-procedure TTermTests.TestPaddingCountsCells;
-begin
-  AssertEquals('ab   ', PadRightStr('ab', 5));
-  AssertEquals('longer text stays', 'abcdef', PadRightStr('abcdef', 3));
-  // U+00E4 is two bytes in UTF-8 but one cell wide
-  AssertEquals(#$C3#$A4 + '    ', PadRightStr(#$C3#$A4, 5));
 end;
 
 procedure TTermTests.TestProgressIsSilentWithoutATerminal;

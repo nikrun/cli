@@ -90,10 +90,8 @@ begin
   AssertTrue(Os = osUnknown);
   AssertTrue(ParseOs('win64') = osWin64);
 
-  AssertTrue(IsSupportedCpuArch('x86_64'));
-  AssertFalse(IsSupportedCpuArch('i386'));
-  AssertTrue(IsSupportedOs('linux'));
-  AssertFalse(IsSupportedOs('freebsd'));
+  AssertTrue(ParseOs('linux') = osLinux);
+  AssertTrue(ParseOs('freebsd') = osUnknown);
   AssertTrue(Pos(TargetAarch64Darwin, FormatSupportedTargetsList) > 0);
 end;
 

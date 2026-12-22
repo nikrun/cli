@@ -17,24 +17,20 @@ procedure InitTerminalForTest(IsTty, Unicode: Boolean; Columns: Integer;
   Profile: TColorProfile; out BufferSink: TConsoleBufferSink);
 function IsInteractiveOutput: Boolean;
 function IsInteractiveInput: Boolean;
-function ColorsEnabled: Boolean;
 function UnicodeEnabled: Boolean;
 
-{ Theme and render options for stdout and stderr, valid after InitTerminal. }
+{ Theme and render options for stdout, valid after InitTerminal. }
 function CurrentTheme: TTheme;
 function OutOptions: TRenderOptions;
-function ErrOptions: TRenderOptions;
 
 { Text in the style of a theme role, as an escape sequence string for stdout. }
 function StyleRole(Role: TThemeRole; const Value: string): string;
-{ Renders for stdout / stderr, without a trailing line break. }
+{ Renders for stdout, without a trailing line break. }
 function RenderOut(const Renderable: IRenderable): string;
-function RenderErr(const Renderable: IRenderable): string;
 
-{ StyleRole for the roles nik uses (trStrong, trMuted, trPrimary, trSuccess, trWarning, trError). }
+{ StyleRole for the roles nik uses (trStrong, trMuted, trSuccess, trWarning, trError). }
 function StyleStrong(const Value: string): string;
 function StyleMuted(const Value: string): string;
-function StylePrimary(const Value: string): string;
 function StyleSuccess(const Value: string): string;
 function StyleWarning(const Value: string): string;
 function StyleError(const Value: string): string;
@@ -69,7 +65,6 @@ procedure FinishProgress;
 
 { Milliseconds below one second, else seconds with two decimals ('850 ms', '1.25 s'), independent of the locale. }
 function FormatDuration(Ms: Int64): string;
-function PadRightStr(const Value: string; Width: Integer): string;
 
 implementation
 
@@ -215,11 +210,6 @@ begin
   Result := (not IsCiEnvironment) and IsTerminal(tsStdIn);
 end;
 
-function ColorsEnabled: Boolean;
-begin
-  Result := GOutOptions.Profile <> cpNone;
-end;
-
 function UnicodeEnabled: Boolean;
 begin
   Result := GOutCaps.Unicode;
@@ -233,11 +223,6 @@ end;
 function OutOptions: TRenderOptions;
 begin
   Result := GOutOptions;
-end;
-
-function ErrOptions: TRenderOptions;
-begin
-  Result := GErrOptions;
 end;
 
 function EscapeInline(const Value: string): string;
@@ -299,11 +284,6 @@ begin
   Result := RenderToString(Renderable, GOutOptions);
 end;
 
-function RenderErr(const Renderable: IRenderable): string;
-begin
-  Result := RenderToString(Renderable, GErrOptions);
-end;
-
 function StyleStrong(const Value: string): string;
 begin
   Result := StyleRole(trStrong, Value);
@@ -312,11 +292,6 @@ end;
 function StyleMuted(const Value: string): string;
 begin
   Result := StyleRole(trMuted, Value);
-end;
-
-function StylePrimary(const Value: string): string;
-begin
-  Result := StyleRole(trPrimary, Value);
 end;
 
 function StyleSuccess(const Value: string): string;
@@ -567,11 +542,6 @@ begin
   end
   else
     ResetLiveState;
-end;
-
-function PadRightStr(const Value: string; Width: Integer): string;
-begin
-  Result := AlignLeft(Value, Width);
 end;
 
 initialization

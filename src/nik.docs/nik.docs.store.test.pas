@@ -21,7 +21,7 @@ type
   published
     procedure TestLazyModuleLoadingNegativeCacheAndUnitDoc;
     procedure TestResolveSymbolDirectLinkChainingCyclesAndAncestors;
-    procedure TestExamplesPathTraversalPrintShortAndSearch;
+    procedure TestExamplesPathTraversalAndPrintShort;
   end;
 
 implementation
@@ -98,7 +98,6 @@ end;
 
 procedure TNikDocsStoreTests.TestLazyModuleLoadingNegativeCacheAndUnitDoc;
 var
-  Units: TStringArray;
   UnitDoc: TResolvedSymbolDoc;
 begin
   AssertTrue(FStore.IsAvailable);
@@ -106,8 +105,6 @@ begin
   AssertFalse(FStore.HasTex);
   AssertFalse(FStore.HasGrammar);
 
-  Units := FStore.ListUnits;
-  AssertEquals(3, Length(Units));
   AssertTrue(FStore.HasUnit('ALPHA'));
   AssertFalse(FStore.HasUnit('nonexistent'));
 
@@ -164,11 +161,10 @@ begin
   AssertEquals('alpha.TBaseWidget.Reset', Doc.ResolvedFromLink);
 end;
 
-procedure TNikDocsStoreTests.TestExamplesPathTraversalPrintShortAndSearch;
+procedure TNikDocsStoreTests.TestExamplesPathTraversalAndPrintShort;
 var
   Ex: TDocExample;
   ShortNode: TDocNode;
-  Hits: TDocSearchHitArray;
   Link: TDocLink;
   TargetUnit, TargetSym: string;
   SymDoc: TResolvedSymbolDoc;
@@ -180,10 +176,6 @@ begin
   ShortNode := FStore.ResolveShortNode('beta', '#rtl.alpha.TBaseWidget.Reset');
   AssertNotNull(ShortNode);
   AssertTrue(ShortNode.HasVisibleContent);
-
-  Hits := FStore.SearchElements('reset');
-  AssertEquals(3, Length(Hits));
-  AssertEquals('alpha.TBaseWidget.Reset', Hits[0].QualifiedName);
 
   // Record helper methods on TDocLink, TDocExample, TFpDocParamDoc, TResolvedSymbolDoc
   Link := TDocLink.Create('#rtl.alpha.TBaseWidget.Reset');

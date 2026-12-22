@@ -32,8 +32,6 @@ type
     procedure Add(Line, StartChar, Utf16Len, TokenType: Integer; Modifiers: Cardinal = 0);
     { Appends a potentially multi-line range, splitting it into per-line tokens via Doc. }
     procedure AddRange(Doc: TLspDocument; const Range: TLspRange; TokenType: Integer; Modifiers: Cardinal = 0);
-    { Appends a 1-based UTF-8 byte span in Doc.Text, converting offsets to UTF-16 positions. }
-    procedure AddByteSpan(Doc: TLspDocument; StartByte, ByteLen, TokenType: Integer; Modifiers: Cardinal = 0);
     { Sorts buffered tokens, drops same-line overlaps, and returns delta-encoded TLspSemanticTokens. }
     function Build(const ResultId: string = ''): TLspSemanticTokens;
   end;
@@ -207,40 +205,6 @@ begin
     EndChar := LineLen;
   if EndChar > 0 then
     Add(EndLine, 0, EndChar, TokenType, Modifiers);
-end;
-
-procedure TLspSemanticTokensBuilder.AddByteSpan(Doc: TLspDocument; StartByte, ByteLen, TokenType: Integer;
-  Modifiers: Cardinal);
-var
-  ClampedStart, ClampedLen, TextLen, EndByte: Integer;
-  StartPos, EndPos: TLspPosition;
-begin
-  if (Doc = nil) or (ByteLen <= 0) or (TokenType < 0) then
-    Exit;
-
-  TextLen := System.Length(Doc.Text);
-  if TextLen = 0 then
-    Exit;
-
-  ClampedStart := StartByte;
-  ClampedLen := ByteLen;
-  if ClampedStart < 1 then
-  begin
-    ClampedLen := ClampedLen - (1 - ClampedStart);
-    ClampedStart := 1;
-  end;
-  if (ClampedLen <= 0) or (ClampedStart > TextLen) then
-    Exit;
-
-  EndByte := ClampedStart + ClampedLen;
-  if EndByte > TextLen + 1 then
-    EndByte := TextLen + 1;
-  if EndByte <= ClampedStart then
-    Exit;
-
-  StartPos := Doc.ByteIndexToPosition(ClampedStart);
-  EndPos := Doc.ByteIndexToPosition(EndByte);
-  AddRange(Doc, TLspRange.Create(StartPos, EndPos), TokenType, Modifiers);
 end;
 
 function TLspSemanticTokensBuilder.Build(const ResultId: string): TLspSemanticTokens;

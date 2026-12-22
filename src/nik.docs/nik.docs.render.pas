@@ -120,7 +120,6 @@ function RenderDocNodeMarkdown(Node: TDocNode; const Opts: TDocRenderOptions): s
 function RenderSymbolDocMarkdown(const Doc: TResolvedSymbolDoc;
   const Opts: TDocRenderOptions): string;
 
-function RenderDocNodePlainText(Node: TDocNode; const Opts: TDocRenderOptions): string;
 function RenderSymbolDocPlainText(const Doc: TResolvedSymbolDoc;
   const Opts: TDocRenderOptions): string;
 
@@ -1203,18 +1202,6 @@ begin
   Renderer := TMarkdownDocRenderer.Create;
   try
     Result := Renderer.RenderSymbol(Doc, Opts);
-  finally
-    Renderer.Free;
-  end;
-end;
-
-function RenderDocNodePlainText(Node: TDocNode; const Opts: TDocRenderOptions): string;
-var
-  Renderer: TPlainTextDocRenderer;
-begin
-  Renderer := TPlainTextDocRenderer.Create;
-  try
-    Result := Renderer.RenderNode(Node, Opts);
   finally
     Renderer.Free;
   end;

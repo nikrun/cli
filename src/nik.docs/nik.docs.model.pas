@@ -159,11 +159,6 @@ type
       procedure, or members for a type) without pulling deeper nested descendants. }
     function CollectDirectChildren(const ParentName: string): TFpDocElementArray;
 
-    function ElementCount: Integer;
-    function ElementAt(Index: Integer): TFpDocElement;
-    function TopicCount: Integer;
-    function TopicAt(Index: Integer): TFpDocTopic;
-
     property PackageName: string read FPackageName write FPackageName;
     property ModuleName: string read FName write FName;
     property SourcePath: string read FSourcePath write FSourcePath;
@@ -194,14 +189,6 @@ type
     function FindParam(const ParamName: string; out FoundParam: TFpDocParamDoc): Boolean;
     function EffectiveUnit: string;
   end;
-
-  TDocSearchHit = record
-    UnitName: string;
-    ElementName: string;
-    ShortText: string;
-    function QualifiedName: string;
-  end;
-  TDocSearchHitArray = array of TDocSearchHit;
 
 { Trims leading/trailing empty lines and removes common leading indentation. }
 function DedentTextLines(const RawText: string): string;
@@ -732,26 +719,6 @@ begin
   end;
 end;
 
-function TFpDocModule.ElementCount: Integer;
-begin
-  Result := FElements.Count;
-end;
-
-function TFpDocModule.ElementAt(Index: Integer): TFpDocElement;
-begin
-  Result := TFpDocElement(FElements[Index]);
-end;
-
-function TFpDocModule.TopicCount: Integer;
-begin
-  Result := FTopics.Count;
-end;
-
-function TFpDocModule.TopicAt(Index: Integer): TFpDocTopic;
-begin
-  Result := TFpDocTopic(FTopics[Index]);
-end;
-
 { TResolvedSymbolDoc }
 
 class function TResolvedSymbolDoc.NotFound: TResolvedSymbolDoc;
@@ -841,18 +808,6 @@ begin
     Result := Module.ModuleName
   else
     Result := '';
-end;
-
-{ TDocSearchHit }
-
-function TDocSearchHit.QualifiedName: string;
-begin
-  if UnitName = '' then
-    Result := ElementName
-  else if ElementName = '' then
-    Result := UnitName
-  else
-    Result := UnitName + '.' + ElementName;
 end;
 
 end.

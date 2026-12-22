@@ -126,10 +126,6 @@ type
     procedure RegisterNotificationRoute(const RpcMethod: string; Handler: TLspNotificationHandler;
       AllowAfterShutdown: Boolean = False);
 
-    { Whether the client cancelled the request Id; reads the frames already waiting first, so a long request
-      can stop early. }
-    function IsRequestCancelled(const AId: TRpcId): Boolean;
-
     // Virtual lifecycle & document hooks for concrete language server subclasses
     procedure ConfigureCapabilities(const AParams: TLspInitializeParams;
       var ACaps: TLspServerCapabilities); virtual;
@@ -183,7 +179,6 @@ type
       AVersion: Integer = -1);
     procedure ClearDiagnostics(const AUri: string);
     procedure SendLogMessage(AType: TLspMessageType; const AMessage: string);
-    procedure SendShowMessage(AType: TLspMessageType; const AMessage: string);
     procedure SendNotification(const AMethod: string; AParams: TJSONData);
     function SendServerRequest(const AMethod: string; AParams: TJSONData): TRpcId;
     function SendSemanticTokensRefresh: TRpcId;
@@ -335,12 +330,6 @@ begin
   RegisterNotificationRoute(LSP_METHOD_DID_CLOSE, @HandleDidCloseRoute);
   RegisterNotificationRoute(LSP_METHOD_DID_CHANGE_WATCHED_FILES, @HandleDidChangeWatchedFilesRoute);
   RegisterNotificationRoute(LSP_METHOD_DID_CHANGE_CONFIGURATION, @HandleDidChangeConfigurationRoute);
-end;
-
-function TLspServer.IsRequestCancelled(const AId: TRpcId): Boolean;
-begin
-  ReadAhead;
-  Result := FCancellations.IsCancelled(AId);
 end;
 
 function TLspServer.Run: Integer;
@@ -999,16 +988,6 @@ begin
   Params.Add('type', Ord(AType));
   Params.Add('message', AMessage);
   SendNotification('window/logMessage', Params);
-end;
-
-procedure TLspServer.SendShowMessage(AType: TLspMessageType; const AMessage: string);
-var
-  Params: TJSONObject;
-begin
-  Params := TJSONObject.Create;
-  Params.Add('type', Ord(AType));
-  Params.Add('message', AMessage);
-  SendNotification('window/showMessage', Params);
 end;
 
 procedure TLspServer.SendNotification(const AMethod: string; AParams: TJSONData);
