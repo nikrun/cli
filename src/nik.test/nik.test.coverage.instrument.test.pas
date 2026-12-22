@@ -34,6 +34,7 @@ type
     procedure TestDirectiveSplitStatements;
     procedure TestDirectiveSplitStatementAroundProbes;
     procedure TestAnonymousRoutines;
+    procedure TestAnonymousRoutinesWithDeclarations;
     procedure TestEscapedAndQualifiedKeywords;
     procedure TestRoutineWithoutStatements;
     procedure TestInitializationSection;
@@ -730,6 +731,47 @@ begin
     'statement 1 7:3-7:35',
     'statement 2 8:3-8:65',
     'statement 3 9:3-9:9']);
+end;
+
+{ In mode objfpc the mode switch has to stand in front of the interface, as for the compiler. The declarations
+  of an anonymous routine contain ';', which does not end the statement around it. }
+procedure TCoverageInstrumentTests.TestAnonymousRoutinesWithDeclarations;
+var
+  Report: TCoverageFileReport;
+  Modified: Boolean;
+begin
+  AssertEquals(JoinLines([
+    'unit sample;',
+    '{$mode objfpc}{$modeswitch anonymousfunctions}',
+    'interface uses nikrun_test_coverage;',
+    'implementation',
+    'procedure P;',
+    'begin NikCovHit(0);',
+    '  NikCovHit(1); Q := function(A: Integer): Integer',
+    '    var I: Integer; J: record K: Integer; end; F: procedure;',
+    '    procedure Nested; begin Inc(J.K); end;',
+    '    begin for I := 1 to A do Nested; Result := J.K; end;',
+    '  NikCovHit(2); X := 1;',
+    'end;',
+    'end.']),
+    Instrument(JoinLines([
+      'unit sample;',
+      '{$mode objfpc}{$modeswitch anonymousfunctions}',
+      'interface',
+      'implementation',
+      'procedure P;',
+      'begin',
+      '  Q := function(A: Integer): Integer',
+      '    var I: Integer; J: record K: Integer; end; F: procedure;',
+      '    procedure Nested; begin Inc(J.K); end;',
+      '    begin for I := 1 to A do Nested; Result := J.K; end;',
+      '  X := 1;',
+      'end;',
+      'end.']), Report, Modified));
+  AssertEquals(JoinLines([
+    'declaration 0 P 5:1-12:4',
+    'statement 1 7:3-10:56',
+    'statement 2 11:3-11:9']), DescribeProbes(Report));
 end;
 
 procedure TCoverageInstrumentTests.TestEscapedAndQualifiedKeywords;

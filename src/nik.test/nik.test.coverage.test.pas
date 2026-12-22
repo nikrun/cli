@@ -27,6 +27,7 @@ type
     procedure TestEndToEndCoverageRunWithRealCompiler;
     procedure TestInstrumentedFinalizationRuns;
     procedure TestInstrumentedDirectiveSplitStatementRuns;
+    procedure TestInstrumentedAnonymousRoutinesRun;
   end;
 
 implementation
@@ -571,6 +572,48 @@ begin
     '  AssertEquals(5, Pick(True, False));',
     '  AssertEquals(0, Pick(False, True));'],
     '8:3 9:3 12:1 15:1');
+end;
+
+{ Free Pascal has anonymous routines since 3.3.1. }
+procedure TTestCoverageTests.TestInstrumentedAnonymousRoutinesRun;
+var
+  Compilers: TCompilerManifestArray;
+begin
+  Compilers := ListInstalledCompilers;
+  if (Length(Compilers) > 0) and (Copy(Compilers[High(Compilers)].FpcVersion, 1, 4) = '3.2.') then
+    Ignore('The installed Free Pascal has no anonymous routines.');
+  CheckSampleRun([
+    'unit sample;',
+    '{$mode objfpc}{$modeswitch anonymousfunctions}{$modeswitch functionreferences}',
+    'interface',
+    'type',
+    '  TCalc = reference to function(X: Integer): Integer;',
+    'function Sum(Count: Integer): Integer;',
+    'implementation',
+    'function Apply(const Calc: TCalc; X: Integer): Integer;',
+    'begin',
+    '  Result := Calc(X);',
+    'end;',
+    'function Sum(Count: Integer): Integer;',
+    'var',
+    '  Calc: TCalc;',
+    'begin',
+    '  Calc := function(X: Integer): Integer',
+    '    type TPair = record A: Integer; B: Integer; end;',
+    '    var I: Integer; Pair: TPair;',
+    '    procedure Add(Value: Integer); begin Pair.A := Pair.A + Value; end;',
+    '    begin',
+    '      Pair.A := 0;',
+    '      for I := 1 to X do Add(I);',
+    '      Result := Pair.A;',
+    '    end;',
+    '  Result := Apply(Calc, Count);',
+    '  Result := Result + Apply(function(X: Integer): Integer var A: Integer; B: Integer; ' +
+      'begin A := X; B := A; Result := B; end, 100);',
+    'end;',
+    'end.'], [
+    '  AssertEquals(106, Sum(3));'],
+    '10:2 16:1 25:1 26:1');
 end;
 
 initialization

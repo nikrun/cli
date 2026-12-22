@@ -37,6 +37,7 @@ type
     function AtSymbol(const Symbol: string): Boolean;
     function AtWord(const Keyword: string): Boolean;
     function AtElse: Boolean;
+    function AtRoutine: Boolean;
     function AtStatementEnd: Boolean;
     { Passes Keyword; False, and no step, when another token follows. }
     function Accept(const Keyword: string): Boolean;
@@ -48,6 +49,11 @@ type
     procedure SkipCaseLabel;
     procedure SkipExpression;
     procedure SkipAsm;
+    { Up to behind the 'end' of an anonymous routine, or of a routine it declares. }
+    procedure SkipRoutine;
+    procedure SkipRoutineBody;
+    { At a routine among the declarations of another, not at a procedural type: 'A: procedure;'. }
+    function AtNestedRoutine: Boolean;
     procedure ParseSequence;
     procedure ParseSequenceStatement;
     { Parses the statement at the position, whose branches belong to Statement, and returns its last token. }
@@ -149,6 +155,11 @@ begin
   Result := AtWord('else') or AtWord('otherwise');
 end;
 
+function TStatementParser.AtRoutine: Boolean;
+begin
+  Result := AtWord('procedure') or AtWord('function');
+end;
+
 function TStatementParser.AtStatementEnd: Boolean;
 begin
   Result := (FPos >= FEnd) or AtSymbol(';') or AtWord('end') or AtElse or AtWord('until') or
@@ -220,7 +231,7 @@ begin
   end;
 end;
 
-{ An assignment, call or condition. The blocks of an anonymous routine belong to it. }
+{ An assignment, call or condition. An anonymous routine in it belongs to it as a whole. }
 procedure TStatementParser.SkipExpression;
 var
   Parens, Brackets, Blocks: Integer;
@@ -234,7 +245,12 @@ begin
     begin
       if (Blocks = 0) and AtStatementEnd then
         Break;
-      if AtWord('begin') or AtWord('try') or AtWord('case') or AtWord('asm') then
+      if AtRoutine then
+      begin
+        SkipRoutine;
+        Continue;
+      end;
+      if AtWord('try') or AtWord('case') then
         Inc(Blocks)
       else if AtWord('end') and (Blocks > 0) then
         Dec(Blocks);
@@ -257,6 +273,52 @@ begin
     Inc(FPos);
   if AtSymbol(']') then
     Inc(FPos);
+end;
+
+procedure TStatementParser.SkipRoutine;
+begin
+  Inc(FPos);
+  while (FPos < FEnd) and (not AtWord('begin')) and (not AtWord('asm')) do
+    if AtNestedRoutine then
+      SkipRoutine
+    else if AtWord('forward') and IsSymbol(FPos + 1, ';') then
+    begin
+      Inc(FPos);
+      Exit;
+    end
+    else
+      Inc(FPos);
+  SkipRoutineBody;
+end;
+
+function TStatementParser.AtNestedRoutine: Boolean;
+begin
+  Result := AtRoutine and (not IsSymbol(FPos - 1, ':')) and (not IsSymbol(FPos - 1, '=')) and
+    (FTokens[FPos - 1].Text <> 'to') and (FTokens[FPos - 1].Text <> 'of');
+end;
+
+procedure TStatementParser.SkipRoutineBody;
+var
+  Blocks: Integer;
+begin
+  Blocks := 0;
+  while FPos < FEnd do
+  begin
+    if AtRoutine then
+      SkipRoutine
+    else if AtWord('asm') then
+      SkipAsm
+    else
+    begin
+      if AtWord('begin') or AtWord('try') or AtWord('case') then
+        Inc(Blocks)
+      else if AtWord('end') then
+        Dec(Blocks);
+      Inc(FPos);
+    end;
+    if Blocks = 0 then
+      Break;
+  end;
 end;
 
 { The statements up to the word that closes their block. }

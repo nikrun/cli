@@ -16,6 +16,7 @@ type
   published
     procedure TestSequence;
     procedure TestBlocksOfAnonymousRoutines;
+    procedure TestDeclarationsOfAnonymousRoutines;
     procedure TestLabelsOnlyWhereDeclared;
     procedure TestBracketsInHeadersAndLabels;
     procedure TestTokensOfIncludeFiles;
@@ -95,6 +96,32 @@ begin
   AssertEquals('#(1); Run ( procedure begin A ; B end , [ C ] ) ; #(2); D',
     Parse('Run ( procedure begin A ; B end , [ C ] ) ; D'));
   AssertEquals('#(1); F := procedure asm nop end ; #(2); G', Parse('F := procedure asm nop end ; G'));
+end;
+
+{ Everything up to the 'end' of the body belongs to the statement around the routine. }
+procedure TStatementParserTests.TestDeclarationsOfAnonymousRoutines;
+
+  procedure Check(const Routine: string);
+  begin
+    AssertEquals(Routine, '#(1); F := ' + Routine + ' ; #(2); G', Parse('F := ' + Routine + ' ; G'));
+    AssertEquals('in a branch: ' + Routine, '#(1); if A then begin #(2); F := ' + Routine + ' end else begin #(3); G end',
+      Parse('if A then F := ' + Routine + ' else G'));
+  end;
+
+begin
+  Check('procedure var A : T ; B : T ; begin C ; end');
+  Check('procedure const A = 1 ; type B = record case T of 1 : ( C : T ) ; end ; begin D end');
+  Check('procedure stdcall ; var A : T ; asm nop ; end');
+  Check('function : T var A : procedure ; B : function : T ; begin C end');
+  Check('procedure type A = procedure ( B : T ) ; C = reference to procedure ; D = array of procedure ; begin E end');
+  Check('procedure procedure A ; begin B ; end ; begin A ; end');
+  Check('procedure var A : T ; procedure B ; procedure C ; begin D end ; begin C end ; begin B ; end');
+  Check('procedure procedure A ; forward ; procedure B ; begin A end ; procedure A ; begin C end ; begin B end');
+  Check('procedure var Forward : T ; begin A end');
+  Check('procedure begin A := procedure var B : record C : T ; end ; begin D end ; E end');
+  Check('procedure begin A := case B of 1 : C ; else D end ; repeat try E finally F end until G end');
+  AssertEquals('no body', '#(1); F := procedure var A : T ;', Parse('F := procedure var A : T ;'));
+  AssertEquals('no end', '#(1); F := procedure begin A ;', Parse('F := procedure begin A ;'));
 end;
 
 procedure TStatementParserTests.TestLabelsOnlyWhereDeclared;
