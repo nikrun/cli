@@ -120,6 +120,10 @@ type
     TargetUnits: TInstalledTargetUnitsArray;
     // A listed Documentation has a newer build in the index
     DocsUpdateAvailable: Boolean;
+    // The filter flags as given (`--version 3.2.2`), or ''
+    Filters: string;
+    // Any component is installed, whether the filters match it or not
+    AnyInstalled: Boolean;
   end;
 
   { What 'nik sdk list --remote' reports: the Compilers of the index, the installed ones to compare with, and
@@ -410,7 +414,7 @@ end;
 
 { One row per Compiler. Target Units, Cross-Tools, Sysroots and Documentation are companions of a Compiler
   (installed and removed with it), so they show up as its TARGETS column and in the size, not as lists of
-  their own. `--json` still reports every component. }
+  their own. `--json` likewise has one entry per Compiler, with the Target Units as its `targets`. }
 procedure TSdkTextReporter.InstalledListed(const Listing: TSdkInstalledListing);
 var
   Compiler: TInstalledCompiler;
@@ -419,6 +423,13 @@ var
   I, UpdateCol: Integer;
   AnyUpdate, ShowTargets: Boolean;
 begin
+  if (Length(Listing.Compilers) = 0) and (Listing.Filters <> '') and Listing.AnyInstalled then
+  begin
+    WriteInfo('No installed SDK matches `' + Listing.Filters + '`.');
+    Context.WriteLine('    Run ' + StyleStrong('nik sdk list') + ' to see all installed SDKs, or ' +
+      StyleStrong('nik sdk list --remote') + ' to browse available versions.');
+    Exit;
+  end;
   if Length(Listing.Compilers) = 0 then
   begin
     WriteInfo('No SDK components installed in `' + GetNikrunSdkDir + '`');
@@ -1064,6 +1075,25 @@ begin
   AddFlag(JsonFlag);
 end;
 
+{ The filter flags of `nik sdk list` as given, e.g. `--channel stable --version 3.2.2`; '' without any. }
+function DescribeListFilters(const Channel, Version, Target: string): string;
+
+  procedure Append(const Flag, Value: string);
+  begin
+    if Value = '' then
+      Exit;
+    if Result <> '' then
+      Result := Result + ' ';
+    Result := Result + Flag + ' ' + Value;
+  end;
+
+begin
+  Result := '';
+  Append('--channel', Channel);
+  Append('--version', Version);
+  Append('--target', Target);
+end;
+
 procedure TSdkListCommand.ListInstalled(Context: TCommandContext);
 var
   RawChannel, VersionFilter, TargetFilter: string;
@@ -1090,25 +1120,6 @@ begin
   if TargetFilter <> '' then
     TargetFilterPlat := ResolvePlatformTriplet(RequireValidTargetTriplet(TargetFilter));
 
-  AllCompilers := ListInstalledCompilers;
-  FilteredCompilers := nil;
-  Count := 0;
-
-  for I := 0 to High(AllCompilers) do
-  begin
-    if (ChannelFilter <> scUnknown) and (AllCompilers[I].Manifest.Channel <> ChannelFilter) then
-      Continue;
-    if (VersionFilter <> '') and (not SameText(AllCompilers[I].Manifest.FpcVersion, VersionFilter)) then
-      Continue;
-    if TargetFilterPlat.IsKnown and
-       (not TargetFilterPlat.MatchesTriplet(AllCompilers[I].Manifest.HostTriplet)) then
-      Continue;
-
-    SetLength(FilteredCompilers, Count + 1);
-    FilteredCompilers[Count] := AllCompilers[I];
-    Inc(Count);
-  end;
-
   AllTargetUnits := ListInstalledTargetUnits;
   FilteredTargetUnits := nil;
   Count := 0;
@@ -1124,6 +1135,27 @@ begin
 
     SetLength(FilteredTargetUnits, Count + 1);
     FilteredTargetUnits[Count] := AllTargetUnits[I];
+    Inc(Count);
+  end;
+
+  AllCompilers := ListInstalledCompilers;
+  FilteredCompilers := nil;
+  Count := 0;
+  for I := 0 to High(AllCompilers) do
+  begin
+    if (ChannelFilter <> scUnknown) and (AllCompilers[I].Manifest.Channel <> ChannelFilter) then
+      Continue;
+    if (VersionFilter <> '') and (not SameText(AllCompilers[I].Manifest.FpcVersion, VersionFilter)) then
+      Continue;
+    // A Compiler builds its own host and the targets its Target Units are installed for
+    if TargetFilterPlat.IsKnown and
+       (not TargetFilterPlat.MatchesTriplet(AllCompilers[I].Manifest.HostTriplet)) and
+       (Length(InstalledTargetsOf(FilteredTargetUnits, AllCompilers[I].Manifest.FpcVersion,
+         AllCompilers[I].Manifest.GitCommit)) = 0) then
+      Continue;
+
+    SetLength(FilteredCompilers, Count + 1);
+    FilteredCompilers[Count] := AllCompilers[I];
     Inc(Count);
   end;
 
@@ -1183,6 +1215,9 @@ begin
   Listing := Default(TSdkInstalledListing);
   Listing.Compilers := FilteredCompilers;
   Listing.TargetUnits := FilteredTargetUnits;
+  Listing.Filters := DescribeListFilters(RawChannel, VersionFilter, TargetFilter);
+  Listing.AnyInstalled := (Length(AllCompilers) > 0) or (Length(AllTargetUnits) > 0) or
+    (Length(AllTools) > 0) or (Length(AllSysroots) > 0) or (Length(AllDocs) > 0);
   if ((Length(FilteredCompilers) > 0) or (Length(FilteredDocs) > 0)) and
      TryLoadIndexForUpdateCheck(Context.FlagString('index-url'), Index) then
   begin

@@ -7,7 +7,8 @@ unit nik.cmd.sdk.test;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, fpjson, nik.types, nik.sdk.remote.index, nik.sdk.component.compiler;
+  SysUtils, fpcunit, testregistry, fpjson, nik.types, nik.platform, nik.sdk.remote.index,
+  nik.sdk.component.compiler;
 
 type
   TSdkCommandTests = class(TTestCase)
@@ -30,6 +31,8 @@ type
     function RunJson(const Args: array of string; out ExitCode: Integer): TJSONObject;
     function RunText(const Args: array of string): string;
     function WriteRemoteIndex: string;
+    function CrossTarget: TPlatform;
+    procedure WriteTargetUnits(const UnitsId, FpcVersion, GitCommit: string; Target: TPlatform);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -39,6 +42,9 @@ type
     procedure TestListRemoteJson;
     procedure TestListRemoteText;
     procedure TestListFilterJson;
+    procedure TestListFilterWithoutMatchText;
+    procedure TestListOfAnEmptyHomeText;
+    procedure TestListTargetKeepsCompilersThatBuildIt;
     procedure TestInfoJson;
     procedure TestUnknownSdkIsAJsonError;
     procedure TestUninstallJson;
@@ -51,7 +57,7 @@ implementation
 
 uses
   StrUtils, jsonparser, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.term, nik.host, nik.paths, nik.fs,
-  nik.platform, nik.cmd.sdk, nik.testkit;
+  nik.sdk, nik.sdk.component, nik.sdk.component.targetunits, nik.cmd.sdk, nik.testkit;
 
 function TSdkCommandTests.Installed(const CompilerId, Version, Triplet, Commit: string): TInstalledCompiler;
 begin
@@ -482,6 +488,108 @@ begin
   finally
     Obj.Free;
   end;
+end;
+
+{ A Linux target the fake SDK of this machine reaches only through Target Units. }
+function TSdkCommandRunTests.CrossTarget: TPlatform;
+begin
+  Result := TPlatform.Parse('x86_64-linux');
+  if Result = GetHostPlatform then
+    Result := TPlatform.Parse('aarch64-linux');
+end;
+
+procedure TSdkCommandRunTests.WriteTargetUnits(const UnitsId, FpcVersion, GitCommit: string; Target: TPlatform);
+var
+  Manifest: TTargetUnitsManifest;
+  Dir: string;
+begin
+  Manifest := Default(TTargetUnitsManifest);
+  Manifest.Id := UnitsId;
+  Manifest.Channel := scStable;
+  Manifest.FpcVersion := FpcVersion;
+  Manifest.GitCommit := GitCommit;
+  Manifest.TargetOs := Target.OsName;
+  Manifest.TargetCpuArch := Target.CpuArchName;
+  Manifest.TargetTriplet := Target.Triplet;
+  Manifest.Paths.UnitsDir := 'units';
+  Dir := JoinPath(GetNikrunTargetUnitsDir, UnitsId);
+  EnsureDirExists(JoinPath(Dir, 'units'));
+  Manifest.WriteTo(Dir);
+end;
+
+procedure TSdkCommandRunTests.TestListFilterWithoutMatchText;
+
+  procedure AssertNoMatch(const Args: array of string; const Filters: string);
+  var
+    Output: string;
+  begin
+    Output := RunText(Args);
+    AssertTrue('names the filters ' + Filters + ': ' + Output,
+      Pos('No installed SDK matches ' + Filters + '.', Output) > 0);
+    AssertTrue('something is installed: ' + Output, Pos('No SDK components installed', Output) = 0);
+    AssertTrue('no advice to install a version: ' + Output, Pos('nik sdk install', Output) = 0);
+  end;
+
+begin
+  AssertNoMatch(['sdk', 'list', '--version', '9.9.9'], '--version 9.9.9');
+  AssertNoMatch(['sdk', 'list', '--channel', 'insider', '--version', '3.2.2'],
+    '--channel insider --version 3.2.2');
+  AssertNoMatch(['sdk', 'list', '--target', CrossTarget.Triplet], '--target ' + CrossTarget.Triplet);
+end;
+
+procedure TSdkCommandRunTests.TestListOfAnEmptyHomeText;
+var
+  Output: string;
+begin
+  DeleteDirectoryRecursive(GetNikrunSdkDir);
+  Output := RunText(['sdk', 'list']);
+  AssertTrue('nothing is installed: ' + Output, Pos('No SDK components installed in', Output) > 0);
+  Output := RunText(['sdk', 'list', '--version', '3.2.2']);
+  AssertTrue('nothing is installed, whatever the filter: ' + Output,
+    Pos('No SDK components installed in', Output) > 0);
+
+  // Any component counts as installed, not only a Compiler
+  WriteTargetUnits('lone-units', '3.2.2', '', CrossTarget);
+  Output := RunText(['sdk', 'list', '--version', '9.9.9']);
+  AssertTrue('Target Units are installed: ' + Output, Pos('No installed SDK matches', Output) > 0);
+end;
+
+procedure TSdkCommandRunTests.TestListTargetKeepsCompilersThatBuildIt;
+
+  function SdkIds(const Target: string): string;
+  var
+    Obj: TJSONObject;
+    ExitCode, I: Integer;
+  begin
+    Result := '';
+    Obj := RunJson(['sdk', 'list', '--json', '--target', Target], ExitCode);
+    try
+      AssertEquals(0, ExitCode);
+      for I := 0 to Obj.Arrays['sdks'].Count - 1 do
+        Result := Result + Obj.Arrays['sdks'].Objects[I].Strings['id'] +
+          Obj.Arrays['sdks'].Objects[I].Arrays['targets'].AsJSON + ' ';
+    finally
+      Obj.Free;
+    end;
+  end;
+
+var
+  Output, Cross: string;
+begin
+  Cross := CrossTarget.Triplet;
+  WriteFakeSdkBuild(FHome, 'cross-sdk', '3.3.1', 'cccccccc', '2026-12-01T00:00:00Z');
+  WriteTargetUnits('cross-units', '3.3.1', 'cccccccc', CrossTarget);
+  // Target Units of another commit and of another version do not belong to an installed Compiler
+  WriteTargetUnits('stale-units', '3.2.2', 'dddddddd', CrossTarget);
+
+  AssertEquals('the Compiler with Target Units of the target', 'cross-sdk["' + Cross + '"] ', SdkIds(Cross));
+  AssertEquals('both Compilers run on this host', 'fake-sdk[] cross-sdk[] ', SdkIds(GetHostPlatform.Triplet));
+
+  Output := RunText(['sdk', 'list', '--target', Cross]);
+  AssertTrue('the Compiler: ' + Output, Pos('3.3.1', Output) > 0);
+  // The narrow test terminal wraps the triplet, so the column title stands for it
+  AssertTrue('its target: ' + Output, Pos('TARGETS', Output) > 0);
+  AssertTrue('not the Compiler without them: ' + Output, Pos('3.2.2', Output) = 0);
 end;
 
 procedure TSdkCommandRunTests.TestInfoJson;
