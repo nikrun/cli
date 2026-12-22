@@ -17,6 +17,7 @@ type
     procedure TearDown; override;
   published
     procedure TestExistingProfilesAreChanged;
+    procedure TestABlockWithoutAnEndTakesNoLinesAlong;
     procedure TestAProfileIsCreatedWhenThereIsNone;
     procedure TestOtherDirectoriesAreNamedInFull;
     procedure TestADirectoryInPathIsLeftAlone;
@@ -91,6 +92,20 @@ begin
   AssertEquals('a=1'#10, ReadFileTextUtf8(Profile('.zshrc')));
   AssertEquals('c=3'#10, ReadFileTextUtf8(Profile('.bash_profile')));
   AssertFalse(FPlatform.RemoveFromUserPath(BinDir).Changed);
+end;
+
+procedure TUnixSelfPlatformTests.TestABlockWithoutAnEndTakesNoLinesAlong;
+const
+  Damaged = SelfProfileMarkerStart + #10'export PATH="$HOME/.nikrun/bin:$PATH"'#10'alias b=2'#10;
+var
+  BinDir: string;
+begin
+  BinDir := JoinPath(FHome, '.nikrun/bin');
+  WriteFileTextUtf8(Profile('.zshrc'), Damaged);
+  AssertTrue(FPlatform.AddToUserPath(BinDir).Changed);
+  AssertEquals(Damaged + #10 + HomeBlock, ReadFileTextUtf8(Profile('.zshrc')));
+  AssertTrue(FPlatform.RemoveFromUserPath(BinDir).Changed);
+  AssertEquals(Damaged, ReadFileTextUtf8(Profile('.zshrc')));
 end;
 
 procedure TUnixSelfPlatformTests.TestAProfileIsCreatedWhenThereIsNone;

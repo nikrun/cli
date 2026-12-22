@@ -16,11 +16,16 @@ function IsDirInCurrentPathEnv(const TargetDir: string): Boolean;
 function AddEntryToWindowsPathList(const RawPath, DirToAdd: string; out UpdatedPath: string): Boolean;
 { Removes every spelling of DirToRemove; False, and RawPath unchanged, when there is none. }
 function RemoveEntryFromWindowsPathList(const RawPath, DirToRemove: string; out UpdatedPath: string): Boolean;
-{ Puts the nikrun block with PathExportExpr into a profile, in place of an older one; False when nothing changes. }
+{ A nikrun block in a profile goes from the start marker to the next marker, when that is an end marker. Only the
+  markers and the export line of nik in it are ever removed or replaced: a marker without its counterpart is
+  text like any other, and foreign lines in a block stay. All other lines keep their line breaks. }
+
+{ Puts the nikrun block with PathExportExpr into a profile, in place of the older ones; False when nothing
+  changes. }
 function UpsertUnixProfilePathBlock(const ExistingContent, PathExportExpr: string; out UpdatedContent: string): Boolean;
-{ Removes the nikrun blocks, with ExpectedPathExpr only those that export it; False when there is none. }
+{ Removes the nikrun blocks that export PathExportExpr; False, and the content unchanged, when there is none. }
 function RemoveUnixProfilePathBlock(const ExistingContent: string; out UpdatedContent: string;
-  const ExpectedPathExpr: string = ''): Boolean;
+  const PathExportExpr: string): Boolean;
 
 implementation
 
@@ -144,152 +149,131 @@ begin
     UpdatedPath := RawPath;
 end;
 
-function WithLfLineBreaks(const Text: string): string;
+{ The lines of Content, each with its line break; the last one may have none. }
+function SplitLines(const Content: string): TStringArray;
+var
+  Start, I: Integer;
 begin
-  Result := StringReplace(StringReplace(Text, #13#10, #10, [rfReplaceAll]), #13, #10, [rfReplaceAll]);
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(Content) do
+    if Content[I] = #10 then
+    begin
+      AppendString(Result, Copy(Content, Start, I - Start + 1));
+      Start := I + 1;
+    end;
+  if Start <= Length(Content) then
+    AppendString(Result, Copy(Content, Start, MaxInt));
 end;
 
-procedure SplitLines(const Content: string; out Lines: TStringArray);
-var
-  Normalized: string;
-  StartIdx, I: Integer;
+function ProfileExportLine(const PathExportExpr: string): string;
 begin
-  Lines := nil;
-  Normalized := WithLfLineBreaks(Content);
-  StartIdx := 1;
-  for I := 1 to Length(Normalized) do
+  Result := 'export PATH="' + PathExportExpr + ':$PATH"';
+end;
+
+{ The end marker of the block that starts at Lines[StartIndex]; -1 when none starts there or it has no end. }
+function FindBlockEnd(const Lines: TStringArray; StartIndex: Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  if Trim(Lines[StartIndex]) <> SelfProfileMarkerStart then
+    Exit;
+  for I := StartIndex + 1 to High(Lines) do
   begin
-    if Normalized[I] = #10 then
-    begin
-      AppendString(Lines, Copy(Normalized, StartIdx, I - StartIdx));
-      StartIdx := I + 1;
-    end;
+    if Trim(Lines[I]) = SelfProfileMarkerEnd then
+      Exit(I);
+    if Trim(Lines[I]) = SelfProfileMarkerStart then
+      Exit;
   end;
-  if StartIdx <= Length(Normalized) then
-    AppendString(Lines, Copy(Normalized, StartIdx, MaxInt));
+end;
+
+{ Whether nik wrote Line, an export of any directory: the line below its start marker. }
+function IsAnyExportLine(const Line: string): Boolean;
+begin
+  Result := Trim(Line).StartsWith('export PATH="') and Trim(Line).EndsWith(':$PATH"');
 end;
 
 function UpsertUnixProfilePathBlock(const ExistingContent, PathExportExpr: string; out UpdatedContent: string): Boolean;
 var
-  Lines, OutLines: TStringArray;
-  InBlock, Replaced: Boolean;
-  ExportLine: string;
-  I: Integer;
+  Lines: TStringArray;
+  ExportLine, Block: string;
+  I, J, BlockEnd: Integer;
+  Placed: Boolean;
 begin
-  ExportLine := 'export PATH="' + PathExportExpr + ':$PATH"';
-  SplitLines(ExistingContent, Lines);
-  OutLines := nil;
-  InBlock := False;
-  Replaced := False;
+  ExportLine := ProfileExportLine(PathExportExpr);
+  // LF also in a profile with CRLF: a shell would take the CR as a part of PATH
+  Block := SelfProfileMarkerStart + #10 + ExportLine + #10 + SelfProfileMarkerEnd + #10;
+  Lines := SplitLines(ExistingContent);
+  UpdatedContent := '';
+  Placed := False;
 
-  for I := 0 to High(Lines) do
+  I := 0;
+  while I <= High(Lines) do
   begin
-    if Trim(Lines[I]) = SelfProfileMarkerStart then
+    BlockEnd := FindBlockEnd(Lines, I);
+    if BlockEnd < 0 then
     begin
-      InBlock := True;
-      if not Replaced then
-      begin
-        AppendString(OutLines, SelfProfileMarkerStart);
-        AppendString(OutLines, ExportLine);
-        AppendString(OutLines, SelfProfileMarkerEnd);
-        Replaced := True;
-      end;
+      UpdatedContent := UpdatedContent + Lines[I];
+      Inc(I);
       Continue;
     end;
-    if InBlock then
-    begin
-      if Trim(Lines[I]) = SelfProfileMarkerEnd then
-        InBlock := False;
-      Continue;
-    end;
-    AppendString(OutLines, Lines[I]);
+    if not Placed then
+      UpdatedContent := UpdatedContent + Block;
+    Placed := True;
+    for J := I + 1 to BlockEnd - 1 do
+      if (Trim(Lines[J]) <> ExportLine) and not ((J = I + 1) and IsAnyExportLine(Lines[J])) then
+        UpdatedContent := UpdatedContent + Lines[J];
+    I := BlockEnd + 1;
   end;
 
-  if not Replaced then
+  if not Placed then
   begin
-    if (Length(OutLines) > 0) and (Trim(OutLines[High(OutLines)]) <> '') then
-      AppendString(OutLines, '');
-    AppendString(OutLines, SelfProfileMarkerStart);
-    AppendString(OutLines, ExportLine);
-    AppendString(OutLines, SelfProfileMarkerEnd);
+    if (UpdatedContent <> '') and (UpdatedContent[Length(UpdatedContent)] <> #10) then
+      UpdatedContent := UpdatedContent + #10;
+    // Always a blank line of its own, the one that RemoveUnixProfilePathBlock takes away
+    if UpdatedContent <> '' then
+      UpdatedContent := UpdatedContent + #10;
+    UpdatedContent := UpdatedContent + Block;
   end;
-
-  UpdatedContent := string.Join(#10, OutLines) + #10;
-  Result := UpdatedContent <> WithLfLineBreaks(ExistingContent);
+  Result := UpdatedContent <> ExistingContent;
 end;
 
 function RemoveUnixProfilePathBlock(const ExistingContent: string; out UpdatedContent: string;
-  const ExpectedPathExpr: string): Boolean;
+  const PathExportExpr: string): Boolean;
 var
-  Lines, OutLines, BlockLines: TStringArray;
-  InBlock, RemovedAny, BlockMatches: Boolean;
-  ExpectedSnippet: string;
-  I, J: Integer;
+  Lines, Kept: TStringArray;
+  ExportLine: string;
+  I, J, BlockEnd, ExportCount: Integer;
 begin
-  SplitLines(ExistingContent, Lines);
-  OutLines := nil;
-  BlockLines := nil;
-  InBlock := False;
-  RemovedAny := False;
-  if ExpectedPathExpr <> '' then
-    ExpectedSnippet := '"' + ExpectedPathExpr + ':$PATH"'
-  else
-    ExpectedSnippet := '';
+  Result := False;
+  ExportLine := ProfileExportLine(PathExportExpr);
+  Lines := SplitLines(ExistingContent);
+  Kept := nil;
 
-  for I := 0 to High(Lines) do
+  I := 0;
+  while I <= High(Lines) do
   begin
-    if Trim(Lines[I]) = SelfProfileMarkerStart then
+    BlockEnd := FindBlockEnd(Lines, I);
+    ExportCount := 0;
+    for J := I + 1 to BlockEnd - 1 do
+      if Trim(Lines[J]) = ExportLine then
+        Inc(ExportCount);
+    if ExportCount = 0 then
     begin
-      InBlock := True;
-      BlockLines := nil;
-      AppendString(BlockLines, Lines[I]);
+      AppendString(Kept, Lines[I]);
+      Inc(I);
       Continue;
     end;
-    if InBlock then
-    begin
-      AppendString(BlockLines, Lines[I]);
-      if Trim(Lines[I]) = SelfProfileMarkerEnd then
-      begin
-        InBlock := False;
-        BlockMatches := ExpectedSnippet = '';
-        if not BlockMatches then
-          for J := 0 to High(BlockLines) do
-            if Pos(ExpectedSnippet, BlockLines[J]) > 0 then
-            begin
-              BlockMatches := True;
-              Break;
-            end;
-
-        if BlockMatches then
-        begin
-          RemovedAny := True;
-          if (Length(OutLines) > 0) and (OutLines[High(OutLines)] = '') then
-            SetLength(OutLines, Length(OutLines) - 1);
-        end
-        else
-          for J := 0 to High(BlockLines) do
-            AppendString(OutLines, BlockLines[J]);
-        BlockLines := nil;
-      end;
-      Continue;
-    end;
-    AppendString(OutLines, Lines[I]);
+    Result := True;
+    if (Length(Kept) > 0) and (Kept[High(Kept)] = #10) then
+      SetLength(Kept, Length(Kept) - 1);
+    for J := I + 1 to BlockEnd - 1 do
+      if Trim(Lines[J]) <> ExportLine then
+        AppendString(Kept, Lines[J]);
+    I := BlockEnd + 1;
   end;
-
-  if InBlock then
-    for J := 0 to High(BlockLines) do
-      AppendString(OutLines, BlockLines[J]);
-
-  if not RemovedAny then
-  begin
-    UpdatedContent := ExistingContent;
-    Exit(False);
-  end;
-
-  UpdatedContent := string.Join(#10, OutLines);
-  if Length(OutLines) > 0 then
-    UpdatedContent := UpdatedContent + #10;
-  Result := True;
+  UpdatedContent := string.Join('', Kept);
 end;
 
 end.
