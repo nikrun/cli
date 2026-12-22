@@ -533,7 +533,7 @@ if (-not $ManifestOnly) {
             if ($crossVerCode -ne 0) {
                 throw "Cross-compiled '$crossTarget' binary failed Rosetta 'self version' check (exit $crossVerCode): $crossVerText"
             }
-            $expectedCrossVer = "nik $VersionTag ($crossTarget, FPC $($CrossToolchain.FpcVersion))"
+            $expectedCrossVer = "nik $BuildVersion ($crossTarget, FPC $($CrossToolchain.FpcVersion))"
             if ($crossVerText -ne $expectedCrossVer) {
                 throw "Unexpected cross-compiled 'nik self version' output: expected '$expectedCrossVer', got '$crossVerText'"
             }
