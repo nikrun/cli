@@ -488,7 +488,7 @@ begin
   if AnyUpdate then
   begin
     Context.WriteLine('');
-    WriteInfo('Listing.Updates available. Run ' + StyleStrong('nik sdk update') + ' to install them.');
+    WriteInfo('Updates available. Run ' + StyleStrong('nik sdk update') + ' to install them.');
   end;
 
   if Length(Listing.Compilers) = 1 then

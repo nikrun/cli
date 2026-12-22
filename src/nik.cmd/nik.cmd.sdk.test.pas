@@ -45,6 +45,7 @@ type
     procedure TestListFilterWithoutMatchText;
     procedure TestListOfAnEmptyHomeText;
     procedure TestListTargetKeepsCompilersThatBuildIt;
+    procedure TestListUpdateHint;
     procedure TestInfoJson;
     procedure TestUnknownSdkIsAJsonError;
     procedure TestUninstallJson;
@@ -590,6 +591,19 @@ begin
   // The narrow test terminal wraps the triplet, so the column title stands for it
   AssertTrue('its target: ' + Output, Pos('TARGETS', Output) > 0);
   AssertTrue('not the Compiler without them: ' + Output, Pos('3.2.2', Output) = 0);
+end;
+
+procedure TSdkCommandRunTests.TestListUpdateHint;
+var
+  Output: string;
+begin
+  WriteFakeSdkBuild(FHome, 'old-sdk', '3.3.1', 'aaaaaaaa', '2026-01-01T00:00:00Z');
+  Output := RunText(['sdk', 'list', '--index-url', WriteRemoteIndex]);
+  AssertTrue('the hint: ' + Output, Pos('Updates available. Run nik sdk update to install them.', Output) > 0);
+  AssertTrue('no identifier in the text: ' + Output, Pos('Listing.', Output) = 0);
+
+  Output := RunText(['sdk', 'list', '--version', '3.2.2', '--index-url', WriteRemoteIndex]);
+  AssertTrue('no hint without an update: ' + Output, Pos('Updates available', Output) = 0);
 end;
 
 procedure TSdkCommandRunTests.TestInfoJson;
