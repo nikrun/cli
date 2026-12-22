@@ -39,8 +39,6 @@ type
       const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME): TSysrootManifest; static;
     class function LoadFrom(const Dir: string): TSysrootManifest; static;
     procedure Validate(const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME);
-    function FormatJson: string;
-    procedure WriteTo(const Dir: string);
     function TargetPlatform: TPlatform;
     function ResolvePaths: TSysrootResolvedPaths;
     function IsHealthy: Boolean;
@@ -120,37 +118,6 @@ begin
   JsonText := ReadComponentManifest(sckSysroot, Dir, SourceLabel);
   Result := ParseJson(JsonText, SourceLabel);
   Result.InstallPath := Dir;
-end;
-
-function TSysrootManifest.FormatJson: string;
-var
-  Root, PathsObj: TJSONObject;
-begin
-  Root := NewComponentJsonRoot(SchemaVersion, sckSysroot, Id);
-  try
-    Root.Add('baseline', Baseline);
-    Root.Add('distro', Distro);
-
-    AddPlatformJson(Root, 'target', TargetOs, TargetCpuArch, TargetTriplet);
-
-    Root.Add('builtAtUtc', BuiltAtUtc);
-
-    PathsObj := TJSONObject.Create;
-    PathsObj.Add('sysroot', Paths.SysrootDir);
-    if Paths.DynamicLinker <> '' then
-      PathsObj.Add('dynamicLinker', Paths.DynamicLinker);
-    Root.Add('paths', PathsObj);
-
-    Result := Root.FormatJSON;
-  finally
-    Root.Free;
-  end;
-end;
-
-procedure TSysrootManifest.WriteTo(const Dir: string);
-begin
-  Validate(ComponentManifestPath(Dir));
-  WriteComponentManifest(Dir, FormatJson);
 end;
 
 function TSysrootManifest.TargetPlatform: TPlatform;

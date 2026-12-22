@@ -437,7 +437,7 @@ begin
   Manifest.Paths.UnitsDir := 'units';
   Dir := JoinPath(GetNikrunTargetUnitsDir, UnitsId);
   EnsureDirExists(JoinPath(Dir, 'units'));
-  Manifest.WriteTo(Dir);
+  WriteManifest(Dir, Manifest);
 end;
 
 procedure TSdkCommandRunTests.TestListFilterWithoutMatchText;

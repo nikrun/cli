@@ -82,7 +82,7 @@ implementation
 uses
   nik.host, nik.paths, nik.manifest.io, nik.compiler.types, nik.pkg.types,
   nik.sdk.component.targetunits, nik.sdk.component.crosstools, nik.sdk.component.sysroot,
-  nik.testkit;
+  nik.testkit, nik.sdk.testkit;
 
 procedure TCrossSetupTests.SetUp;
 begin
@@ -187,7 +187,7 @@ begin
   OldDir := JoinPath(FRoot, 'old-home');
   NewDir := JoinPath(FRoot, 'new-home');
   EnsureDirExists(JoinPath(OldDir, 'bin/x86_64-win64'));
-  Manifest.WriteTo(OldDir);
+  WriteManifest(OldDir, Manifest);
   TCompilerManifest.LoadFrom(OldDir).GenerateFpcCfg;
   AssertTrue('moved', RenameFile(OldDir, NewDir));
 
@@ -425,7 +425,7 @@ begin
   SetLength(SdkManifest.Paths.CrossCompilers, 1);
   SdkManifest.Paths.CrossCompilers[0].TargetCpuArch := OtherCpu;
   SdkManifest.Paths.CrossCompilers[0].BinaryPath := CrossBinRel;
-  SdkManifest.WriteTo(CrossSdkDir);
+  WriteManifest(CrossSdkDir, SdkManifest);
   WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.FpcBinary)), 'fpc');
   WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.PpcBinary)), 'ppc');
   WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(CrossBinRel)), 'ppcross');
@@ -464,7 +464,7 @@ begin
   PackManifest.TargetTriplet := TargetTrip;
   PackManifest.Paths.UnitsDir := 'units/' + TargetTrip;
   EnsureDirExists(JoinPath(CrossPackDir, PackManifest.Paths.UnitsDir));
-  PackManifest.WriteTo(CrossPackDir);
+  WriteManifest(CrossPackDir, PackManifest);
 
   // If targeting aarch64-win64 from x86_64-win64, stage clang.exe inside HostSdk bin
   if SameText(TargetTrip, 'aarch64-win64') then
@@ -567,7 +567,7 @@ begin
   EnsureDirExists(JoinPath(CrossSdkDir, SdkManifest.Paths.UnitsDir));
   EnsureDirExists(JoinPath(CrossSdkDir, 'source/rtl'));
   EnsureDirExists(JoinPath(CrossSdkDir, 'source/packages'));
-  SdkManifest.WriteTo(CrossSdkDir);
+  WriteManifest(CrossSdkDir, SdkManifest);
   WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.FpcBinary)), 'fpc');
   WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.PpcBinary)), 'ppc');
   WriteFileTextUtf8(JoinPath(CrossSdkDir, NormalizeNativeSeparators(SdkManifest.Paths.CrossCompilers[0].BinaryPath)), 'ppcross');
@@ -585,7 +585,7 @@ begin
   PackManifest.TargetTriplet := 'aarch64-linux';
   PackManifest.Paths.UnitsDir := 'units/aarch64-linux';
   EnsureDirExists(JoinPath(TargetPackDir, PackManifest.Paths.UnitsDir));
-  PackManifest.WriteTo(TargetPackDir);
+  WriteManifest(TargetPackDir, PackManifest);
 
   ToolsDir := JoinPath(GetNikrunCrossToolsDir, 'nikrun-cross-tools-linux-2.45.1-' + SdkManifest.HostTriplet);
   ToolsManifest := Default(TCrossToolsManifest);
@@ -603,7 +603,7 @@ begin
   ToolsManifest.Paths.Prefixes[0].TargetTriplet := 'aarch64-linux';
   ToolsManifest.Paths.Prefixes[0].Prefix := 'aarch64-linux-';
   EnsureDirExists(JoinPath(ToolsDir, 'bin'));
-  ToolsManifest.WriteTo(ToolsDir);
+  WriteManifest(ToolsDir, ToolsManifest);
   {$IFDEF WINDOWS}
   WriteFileTextUtf8(JoinPath(JoinPath(ToolsDir, 'bin'), 'aarch64-linux-as.exe'), 'as');
   WriteFileTextUtf8(JoinPath(JoinPath(ToolsDir, 'bin'), 'aarch64-linux-ld.exe'), 'ld');
@@ -624,7 +624,7 @@ begin
   SysrootManifest.Paths.DynamicLinker := '/lib/ld-linux-aarch64.so.1';
   SysrootManifest.Paths.SysrootDir := 'sysroot';
   EnsureDirExists(JoinPath(SysrootDir, 'sysroot/usr/lib/aarch64-linux-gnu'));
-  SysrootManifest.WriteTo(SysrootDir);
+  WriteManifest(SysrootDir, SysrootManifest);
 
   ProjDir := JoinPath(FRoot, 'linux-cross-proj');
   EnsureDirExists(JoinPath(ProjDir, 'src'));

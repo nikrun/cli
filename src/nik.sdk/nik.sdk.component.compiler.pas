@@ -63,8 +63,6 @@ type
       const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME): TCompilerManifest; static;
     class function LoadFrom(const Dir: string): TCompilerManifest; static;
     procedure Validate(const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME);
-    function FormatJson: string;
-    procedure WriteTo(const Dir: string);
     function HostPlatform: TPlatform;
     function ResolvePaths: TCompilerResolvedPaths;
     function IsHealthy: Boolean;
@@ -198,54 +196,6 @@ begin
   JsonText := ReadComponentManifest(sckCompiler, Dir, SourceLabel);
   Result := ParseJson(JsonText, SourceLabel);
   Result.InstallPath := Dir;
-end;
-
-function TCompilerManifest.FormatJson: string;
-var
-  Root, FpcObj, PathsObj, CcObj: TJSONObject;
-  I: Integer;
-begin
-  Root := NewComponentJsonRoot(SchemaVersion, sckCompiler, Id);
-  try
-    Root.Add('channel', SdkChannelName(Channel));
-
-    FpcObj := TJSONObject.Create;
-    FpcObj.Add('version', FpcVersion);
-    Root.Add('fpc', FpcObj);
-
-    AddGitJson(Root, GitRepo, GitRef, GitCommit);
-
-    AddPlatformJson(Root, 'host', HostOs, HostCpuArch, HostTriplet);
-
-    Root.Add('builtAtUtc', BuiltAtUtc);
-
-    PathsObj := TJSONObject.Create;
-    PathsObj.Add('bin', Paths.BinDir);
-    PathsObj.Add('fpc', Paths.FpcBinary);
-    PathsObj.Add('ppc', Paths.PpcBinary);
-    PathsObj.Add('fpcmkcfg', Paths.FpcmkcfgBinary);
-    PathsObj.Add('units', Paths.UnitsDir);
-    PathsObj.Add('rtlSource', Paths.RtlSourceDir);
-    PathsObj.Add('packagesSource', Paths.PackagesSourceDir);
-    if Length(Paths.CrossCompilers) > 0 then
-    begin
-      CcObj := TJSONObject.Create;
-      for I := 0 to High(Paths.CrossCompilers) do
-        CcObj.Add(Paths.CrossCompilers[I].TargetCpuArch, Paths.CrossCompilers[I].BinaryPath);
-      PathsObj.Add('crossCompilers', CcObj);
-    end;
-    Root.Add('paths', PathsObj);
-
-    Result := Root.FormatJSON;
-  finally
-    Root.Free;
-  end;
-end;
-
-procedure TCompilerManifest.WriteTo(const Dir: string);
-begin
-  Validate(ComponentManifestPath(Dir));
-  WriteComponentManifest(Dir, FormatJson);
 end;
 
 function TCompilerManifest.HostPlatform: TPlatform;

@@ -26,7 +26,7 @@ implementation
 
 uses
   {$IFDEF UNIX}BaseUnix,{$ENDIF}
-  nik.paths, nik.fs, nik.sdk.store, nik.testkit;
+  nik.paths, nik.fs, nik.sdk.store, nik.testkit, nik.sdk.testkit;
 
 function IsReadOnlyFile(const Path: string): Boolean;
 {$IFDEF UNIX}
@@ -109,7 +109,7 @@ begin
   M := SampleCompilerManifest;
   SubDir := JoinPath(FDir, M.Id);
   EnsureDirExists(SubDir);
-  M.WriteTo(SubDir);
+  WriteManifest(SubDir, M);
   AssertTrue(FileExists(JoinPath(SubDir, 'component.json')));
 
   Loaded := TCompilerManifest.LoadFrom(SubDir);

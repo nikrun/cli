@@ -101,15 +101,10 @@ function ParseComponentJsonForKind(const JsonText, SourceLabel: string;
 { The component.json of the component in Dir, with the name errors give it; raises ENikError when there is
   none. }
 function ReadComponentManifest(Kind: TSdkComponentKind; const Dir: string; out SourceLabel: string): string;
-procedure WriteComponentManifest(const Dir, JsonText: string);
 { Requires an id that is a plain directory name. }
 procedure CheckComponentId(const Id, SourceLabel: string);
 { The place of RelPath in the component at Dir; '' when either is empty. }
 function ComponentPath(const Dir, RelPath: string): string;
-
-{ Builds a TJSONObject pre-populated with schemaVersion, kind, and id. }
-function NewComponentJsonRoot(SchemaVersion: Integer; Kind: TSdkComponentKind;
-  const ComponentId: string): TJSONObject;
 
 { The text at Path (names joined by dots, such as `fpc.version`), trimmed; '' when there is none. }
 function JsonPathText(Root: TJSONObject; const Path: string): string;
@@ -117,8 +112,6 @@ function JsonPathText(Root: TJSONObject; const Path: string): string;
 procedure ReadPlatformJson(Root: TJSONObject; const Key: string; out Os, Cpu, Triplet: string);
 { The `git` object of a component. }
 procedure ReadGitJson(Root: TJSONObject; out Repo, Ref, Commit: string);
-procedure AddPlatformJson(Root: TJSONObject; const Key, Os, Cpu, Triplet: string);
-procedure AddGitJson(Root: TJSONObject; const Repo, Ref, Commit: string);
 
 { Validates that Value (when non-empty) is a safe relative path inside the component directory. }
 procedure CheckComponentRelativePath(Kind: TSdkComponentKind; const SourceLabel, Field, Value: string);
@@ -285,12 +278,6 @@ begin
   Result := ReadFileTextUtf8(ComponentManifestPath(Dir));
 end;
 
-procedure WriteComponentManifest(const Dir, JsonText: string);
-begin
-  EnsureDirExists(Dir);
-  WriteFileTextUtf8(ComponentManifestPath(Dir), JsonText + LineEnding);
-end;
-
 procedure CheckComponentId(const Id, SourceLabel: string);
 begin
   if not IsSafePathSegment(Id) then
@@ -302,20 +289,6 @@ begin
   if (Trim(Dir) = '') or (Trim(RelPath) = '') then
     Exit('');
   Result := ExpandFileName(JoinPath(Dir, Trim(RelPath)));
-end;
-
-function NewComponentJsonRoot(SchemaVersion: Integer; Kind: TSdkComponentKind;
-  const ComponentId: string): TJSONObject;
-var
-  EffSchema: Integer;
-begin
-  EffSchema := SchemaVersion;
-  if EffSchema <= 0 then
-    EffSchema := SDK_COMPONENT_SCHEMA_VERSION;
-  Result := TJSONObject.Create;
-  Result.Add('schemaVersion', EffSchema);
-  Result.Add('kind', SdkComponentKindName(Kind));
-  Result.Add('id', ComponentId);
 end;
 
 function JsonPathText(Root: TJSONObject; const Path: string): string;
@@ -340,16 +313,6 @@ begin
   Repo := JsonPathText(Root, 'git.repo');
   Ref := JsonPathText(Root, 'git.ref');
   Commit := LowerCase(JsonPathText(Root, 'git.commit'));
-end;
-
-procedure AddPlatformJson(Root: TJSONObject; const Key, Os, Cpu, Triplet: string);
-begin
-  Root.Add(Key, TJSONObject.Create(['os', Os, 'cpu', Cpu, 'triplet', Triplet]));
-end;
-
-procedure AddGitJson(Root: TJSONObject; const Repo, Ref, Commit: string);
-begin
-  Root.Add('git', TJSONObject.Create(['repo', Repo, 'ref', Ref, 'commit', Commit]));
 end;
 
 procedure CheckComponentRelativePath(Kind: TSdkComponentKind; const SourceLabel, Field, Value: string);

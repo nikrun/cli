@@ -79,7 +79,7 @@ begin
   M.TargetCpuArch := 'x86_64';
   M.TargetTriplet := 'x86_64-linux';
   M.Paths.UnitsDir := 'units/x86_64-linux';
-  M.WriteTo(TgtDir);
+  WriteManifest(TgtDir, M);
 
   // Offline / unlocked: falls back to mismatched commit with a warning using new prose labels
   Resolved := ResolveOrInstallTargetUnitsForCompiler(Compiler, PlatformX86_64Linux,
@@ -127,7 +127,7 @@ begin
   SetLength(M.Paths.Prefixes, 1);
   M.Paths.Prefixes[0].TargetTriplet := 'x86_64-linux';
   M.Paths.Prefixes[0].Prefix := 'x86_64-linux-gnu-';
-  M.WriteTo(ToolsDir);
+  WriteManifest(ToolsDir, M);
 
   // Windows ARM64 host resolves installed x86_64-win64 Cross-Tools automatically
   Resolved := ResolveOrInstallCrossToolsForHost(PlatformAarch64Win64, osLinux, PlatformX86_64Linux,
@@ -177,7 +177,7 @@ begin
     M.TargetTriplet := 'x86_64-linux';
     M.Paths.SysrootDir := 'sysroot';
     M.Paths.DynamicLinker := '/lib64/ld-linux-x86-64.so.2';
-    M.WriteTo(SrcDir);
+    WriteManifest(SrcDir, M);
 
     ZipPath := JoinPath(MirrorDir, 'sysroot.zip');
     ZipDirectory(ZipPath, SrcDir);

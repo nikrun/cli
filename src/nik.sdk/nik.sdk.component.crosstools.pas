@@ -41,8 +41,6 @@ type
       const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME): TCrossToolsManifest; static;
     class function LoadFrom(const Dir: string): TCrossToolsManifest; static;
     procedure Validate(const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME);
-    function FormatJson: string;
-    procedure WriteTo(const Dir: string);
     function HostPlatform: TPlatform;
     function ResolvePaths: TCrossToolsResolvedPaths;
     function FindPrefixForTarget(Target: TPlatform; out Prefix: string): Boolean;
@@ -161,46 +159,6 @@ begin
   JsonText := ReadComponentManifest(sckCrossTools, Dir, SourceLabel);
   Result := ParseJson(JsonText, SourceLabel);
   Result.InstallPath := Dir;
-end;
-
-function TCrossToolsManifest.FormatJson: string;
-var
-  Root, PathsObj, PrefixesObj: TJSONObject;
-  TargetsArr: TJSONArray;
-  I: Integer;
-begin
-  Root := NewComponentJsonRoot(SchemaVersion, sckCrossTools, Id);
-  try
-    Root.Add('version', Version);
-
-    AddPlatformJson(Root, 'host', HostOs, HostCpuArch, HostTriplet);
-
-    Root.Add('targetOs', TargetOs);
-    TargetsArr := TJSONArray.Create;
-    for I := 0 to High(Targets) do
-      TargetsArr.Add(Targets[I]);
-    Root.Add('targets', TargetsArr);
-
-    Root.Add('builtAtUtc', BuiltAtUtc);
-
-    PathsObj := TJSONObject.Create;
-    PathsObj.Add('bin', Paths.BinDir);
-    PrefixesObj := TJSONObject.Create;
-    for I := 0 to High(Paths.Prefixes) do
-      PrefixesObj.Add(Paths.Prefixes[I].TargetTriplet, Paths.Prefixes[I].Prefix);
-    PathsObj.Add('prefixes', PrefixesObj);
-    Root.Add('paths', PathsObj);
-
-    Result := Root.FormatJSON;
-  finally
-    Root.Free;
-  end;
-end;
-
-procedure TCrossToolsManifest.WriteTo(const Dir: string);
-begin
-  Validate(ComponentManifestPath(Dir));
-  WriteComponentManifest(Dir, FormatJson);
 end;
 
 function TCrossToolsManifest.HostPlatform: TPlatform;

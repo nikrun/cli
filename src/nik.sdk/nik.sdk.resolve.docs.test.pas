@@ -44,7 +44,7 @@ begin
   M.GitCommit := Commit;
   M.BuiltAtUtc := BuiltAtUtc;
   M.Paths.XmlDir := 'xml';
-  M.WriteTo(Dir);
+  WriteManifest(Dir, M);
 end;
 
 procedure TSdkResolveDocsTests.SetUp;

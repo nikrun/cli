@@ -92,7 +92,7 @@ uses
   Classes, fpcunit, Pascaline.Text, Pascaline.Core.Render, Pascaline.Style.Theme,
   jsonparser, Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.host,
   nik.process, nik.process.git,
-  nik.sdk.component, nik.sdk.component.compiler;
+  nik.sdk.component, nik.sdk.component.compiler, nik.sdk.testkit;
 
 procedure MakeDirectoryLink(const Link, Target: string);
 {$IFDEF WINDOWS}
@@ -258,7 +258,7 @@ begin
   Manifest.Paths.UnitsDir := 'units/' + GetHostPlatform.Triplet;
   Manifest.Paths.RtlSourceDir := 'source/rtl';
   Manifest.Paths.PackagesSourceDir := 'source/packages';
-  Manifest.WriteTo(CompilerDir);
+  WriteManifest(CompilerDir, Manifest);
   WriteFileTextUtf8(JoinPath(CompilerDir, NormalizeNativeSeparators(PpcRel)), 'not a compiler');
   WriteFileTextUtf8(JoinPath(JoinPath(CompilerDir, 'bin'), 'fpc.cfg'), '# fake' + LineEnding);
 end;

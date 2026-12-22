@@ -6,7 +6,8 @@ unit nik.sdk.testkit;
 interface
 
 uses
-  SysUtils, Classes, fpjson, nik.log, nik.sdk.component;
+  SysUtils, Classes, fpjson, nik.log, nik.sdk.component, nik.sdk.component.compiler, nik.sdk.component.targetunits,
+  nik.sdk.component.crosstools, nik.sdk.component.sysroot, nik.sdk.component.docs;
 
 { Writes a fake component of Kind into Dir: component.json and the files that make it count as intact.
   Version is the Free Pascal version, the version of Cross-Tools or the baseline of a Sysroot. Triplet is the
@@ -18,6 +19,14 @@ procedure WriteFakeComponent(const Dir: string; Kind: TSdkComponentKind; const I
   returns that folder. }
 function InstallFakeComponent(Kind: TSdkComponentKind; const Id, Version, Triplet: string;
   const Commit: string = ''; const BuiltAtUtc: string = ''): string;
+
+{ Writes the component.json with the fields of Manifest into Dir, for tests that need other paths than a fake
+  component has. }
+procedure WriteManifest(const Dir: string; const Manifest: TCompilerManifest); overload;
+procedure WriteManifest(const Dir: string; const Manifest: TTargetUnitsManifest); overload;
+procedure WriteManifest(const Dir: string; const Manifest: TCrossToolsManifest); overload;
+procedure WriteManifest(const Dir: string; const Manifest: TSysrootManifest); overload;
+procedure WriteManifest(const Dir: string; const Manifest: TDocsManifest); overload;
 
 { Packs the contents of SourceDir into ZipPath, below Prefix when given. }
 procedure ZipDirectory(const ZipPath, SourceDir: string; const Prefix: string = '');
@@ -58,7 +67,7 @@ type
 implementation
 
 uses
-  Zipper, jsonparser, nik.paths, nik.fs, nik.sha256, nik.testkit;
+  Zipper, jsonparser, nik.paths, nik.fs, nik.sha256, nik.sdk, nik.testkit;
 
 const
   INDEX_KEYS: array[TSdkComponentKind] of string = ('compilers', 'targetUnits', 'crossTools', 'sysroots', 'docs');
@@ -149,6 +158,99 @@ function InstallFakeComponent(Kind: TSdkComponentKind; const Id, Version, Triple
 begin
   Result := JoinPath(SdkComponentRootDir(Kind), Id);
   WriteFakeComponent(Result, Kind, Id, Version, Triplet, Commit, BuiltAtUtc);
+end;
+
+{ Writes the fields that every kind has, with Fields and Paths, which it frees, into the component.json of Dir. }
+procedure WriteManifestJson(const Dir: string; Kind: TSdkComponentKind; const Id, BuiltAtUtc: string;
+  Fields, Paths: TJSONObject);
+begin
+  try
+    Fields.Add('schemaVersion', SDK_COMPONENT_SCHEMA_VERSION);
+    Fields.Add('kind', SdkComponentKindName(Kind));
+    Fields.Add('id', Id);
+    Fields.Add('builtAtUtc', BuiltAtUtc);
+    Fields.Add('paths', Paths);
+    WriteFileTextUtf8(ComponentManifestPath(Dir), Fields.AsJSON);
+  finally
+    Fields.Free;
+  end;
+end;
+
+function PartsJson(const Os, Cpu, Triplet: string): TJSONObject;
+begin
+  Result := TJSONObject.Create(['os', Os, 'cpu', Cpu, 'triplet', Triplet]);
+end;
+
+function GitJson(const Repo, Ref, Commit: string): TJSONObject;
+begin
+  Result := TJSONObject.Create(['repo', Repo, 'ref', Ref, 'commit', Commit]);
+end;
+
+procedure WriteManifest(const Dir: string; const Manifest: TCompilerManifest);
+var
+  Paths, CrossCompilers: TJSONObject;
+  Cross: TSdkCrossCompiler;
+begin
+  Paths := TJSONObject.Create(['bin', Manifest.Paths.BinDir, 'fpc', Manifest.Paths.FpcBinary,
+    'ppc', Manifest.Paths.PpcBinary, 'fpcmkcfg', Manifest.Paths.FpcmkcfgBinary, 'units', Manifest.Paths.UnitsDir,
+    'rtlSource', Manifest.Paths.RtlSourceDir, 'packagesSource', Manifest.Paths.PackagesSourceDir]);
+  CrossCompilers := TJSONObject.Create;
+  Paths.Add('crossCompilers', CrossCompilers);
+  for Cross in Manifest.Paths.CrossCompilers do
+    CrossCompilers.Add(Cross.TargetCpuArch, Cross.BinaryPath);
+  WriteManifestJson(Dir, sckCompiler, Manifest.Id, Manifest.BuiltAtUtc, TJSONObject.Create([
+    'channel', SdkChannelName(Manifest.Channel),
+    'fpc', TJSONObject.Create(['version', Manifest.FpcVersion]),
+    'git', GitJson(Manifest.GitRepo, Manifest.GitRef, Manifest.GitCommit),
+    'host', PartsJson(Manifest.HostOs, Manifest.HostCpuArch, Manifest.HostTriplet)]), Paths);
+end;
+
+procedure WriteManifest(const Dir: string; const Manifest: TTargetUnitsManifest);
+begin
+  WriteManifestJson(Dir, sckTargetUnits, Manifest.Id, Manifest.BuiltAtUtc, TJSONObject.Create([
+    'channel', SdkChannelName(Manifest.Channel),
+    'fpc', TJSONObject.Create(['version', Manifest.FpcVersion]),
+    'git', GitJson(Manifest.GitRepo, Manifest.GitRef, Manifest.GitCommit),
+    'target', PartsJson(Manifest.TargetOs, Manifest.TargetCpuArch, Manifest.TargetTriplet)]),
+    TJSONObject.Create(['units', Manifest.Paths.UnitsDir]));
+end;
+
+procedure WriteManifest(const Dir: string; const Manifest: TCrossToolsManifest);
+var
+  Targets: TJSONArray;
+  Prefixes: TJSONObject;
+  Target: string;
+  I: Integer;
+begin
+  Targets := TJSONArray.Create;
+  for Target in Manifest.Targets do
+    Targets.Add(Target);
+  Prefixes := TJSONObject.Create;
+  for I := 0 to High(Manifest.Paths.Prefixes) do
+    Prefixes.Add(Manifest.Paths.Prefixes[I].TargetTriplet, Manifest.Paths.Prefixes[I].Prefix);
+  WriteManifestJson(Dir, sckCrossTools, Manifest.Id, Manifest.BuiltAtUtc, TJSONObject.Create([
+    'version', Manifest.Version,
+    'host', PartsJson(Manifest.HostOs, Manifest.HostCpuArch, Manifest.HostTriplet),
+    'targetOs', Manifest.TargetOs, 'targets', Targets]),
+    TJSONObject.Create(['bin', Manifest.Paths.BinDir, 'prefixes', Prefixes]));
+end;
+
+procedure WriteManifest(const Dir: string; const Manifest: TSysrootManifest);
+begin
+  WriteManifestJson(Dir, sckSysroot, Manifest.Id, Manifest.BuiltAtUtc, TJSONObject.Create([
+    'baseline', Manifest.Baseline, 'distro', Manifest.Distro,
+    'target', PartsJson(Manifest.TargetOs, Manifest.TargetCpuArch, Manifest.TargetTriplet)]),
+    TJSONObject.Create(['sysroot', Manifest.Paths.SysrootDir, 'dynamicLinker', Manifest.Paths.DynamicLinker]));
+end;
+
+procedure WriteManifest(const Dir: string; const Manifest: TDocsManifest);
+begin
+  WriteManifestJson(Dir, sckDocs, Manifest.Id, Manifest.BuiltAtUtc, TJSONObject.Create([
+    'channel', SdkChannelName(Manifest.Channel),
+    'fpc', TJSONObject.Create(['version', Manifest.FpcVersion, 'ref', Manifest.FpcRef]),
+    'git', GitJson(Manifest.GitRepo, Manifest.GitRef, Manifest.GitCommit)]),
+    TJSONObject.Create(['xml', Manifest.Paths.XmlDir, 'examples', Manifest.Paths.ExamplesDir,
+    'tex', Manifest.Paths.TexDir, 'syntax', Manifest.Paths.SyntaxDir, 'grammar', Manifest.Paths.GrammarFile]));
 end;
 
 procedure ZipDirectory(const ZipPath, SourceDir: string; const Prefix: string);

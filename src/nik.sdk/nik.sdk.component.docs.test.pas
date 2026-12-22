@@ -23,7 +23,7 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.testkit;
+  nik.paths, nik.fs, nik.testkit, nik.sdk.testkit;
 
 procedure TSdkDocsComponentTests.SetUp;
 begin
@@ -62,7 +62,7 @@ begin
 
   SubDir := JoinPath(FDir, M.Id);
   EnsureDirExists(SubDir);
-  M.WriteTo(SubDir);
+  WriteManifest(SubDir, M);
 
   Loaded := TDocsManifest.LoadFrom(SubDir);
   AssertEquals(M.Id, Loaded.Id);

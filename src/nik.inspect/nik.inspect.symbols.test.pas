@@ -90,7 +90,7 @@ implementation
 
 uses
   nik.sdk, nik.sdk.component, nik.sdk.component.docs,
-  nik.types, nik.platform, nik.host, nik.paths, nik.fs, nik.testkit;
+  nik.types, nik.platform, nik.host, nik.paths, nik.fs, nik.testkit, nik.sdk.testkit;
 
 const
   SampleManifest =
@@ -956,7 +956,7 @@ begin
   DocsManifest.GitCommit := 'ac8463ae476a2e5b35b4829754615aabd631b361';
   DocsManifest.BuiltAtUtc := '2026-12-16T00:00:00Z';
   DocsManifest.Paths.XmlDir := 'xml';
-  DocsManifest.WriteTo(DocsRoot);
+  WriteManifest(DocsRoot, DocsManifest);
 
   WriteFileTextUtf8(JoinPath(DocsRoot, JoinPath('xml', 'fakesys.xml')),
     '<?xml version="1.0" encoding="UTF-8"?>'#10 +

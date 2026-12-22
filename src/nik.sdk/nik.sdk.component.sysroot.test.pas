@@ -22,7 +22,7 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.testkit;
+  nik.paths, nik.fs, nik.testkit, nik.sdk.testkit;
 
 procedure TSdkSysrootComponentTests.SetUp;
 begin
@@ -55,7 +55,7 @@ begin
 
   SubDir := JoinPath(FDir, M.Id);
   EnsureDirExists(SubDir);
-  M.WriteTo(SubDir);
+  WriteManifest(SubDir, M);
 
   Loaded := TSysrootManifest.LoadFrom(SubDir);
   AssertEquals(M.Id, Loaded.Id);

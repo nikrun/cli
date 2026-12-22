@@ -37,8 +37,6 @@ type
       const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME): TTargetUnitsManifest; static;
     class function LoadFrom(const Dir: string): TTargetUnitsManifest; static;
     procedure Validate(const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME);
-    function FormatJson: string;
-    procedure WriteTo(const Dir: string);
     function TargetPlatform: TPlatform;
     function ResolvePaths: TTargetUnitsResolvedPaths;
     function IsHealthy: Boolean;
@@ -119,40 +117,6 @@ begin
   JsonText := ReadComponentManifest(sckTargetUnits, Dir, SourceLabel);
   Result := ParseJson(JsonText, SourceLabel);
   Result.InstallPath := Dir;
-end;
-
-function TTargetUnitsManifest.FormatJson: string;
-var
-  Root, FpcObj, PathsObj: TJSONObject;
-begin
-  Root := NewComponentJsonRoot(SchemaVersion, sckTargetUnits, Id);
-  try
-    Root.Add('channel', SdkChannelName(Channel));
-
-    FpcObj := TJSONObject.Create;
-    FpcObj.Add('version', FpcVersion);
-    Root.Add('fpc', FpcObj);
-
-    AddGitJson(Root, GitRepo, GitRef, GitCommit);
-
-    AddPlatformJson(Root, 'target', TargetOs, TargetCpuArch, TargetTriplet);
-
-    Root.Add('builtAtUtc', BuiltAtUtc);
-
-    PathsObj := TJSONObject.Create;
-    PathsObj.Add('units', Paths.UnitsDir);
-    Root.Add('paths', PathsObj);
-
-    Result := Root.FormatJSON;
-  finally
-    Root.Free;
-  end;
-end;
-
-procedure TTargetUnitsManifest.WriteTo(const Dir: string);
-begin
-  Validate(ComponentManifestPath(Dir));
-  WriteComponentManifest(Dir, FormatJson);
 end;
 
 function TTargetUnitsManifest.TargetPlatform: TPlatform;

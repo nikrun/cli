@@ -153,7 +153,7 @@ implementation
 uses
   CodeToolManager, DefineTemplates, FileProcs,
   nik.sdk, nik.sdk.component, nik.sdk.component.docs,
-  nik.paths, nik.fs, nik.lsp.workspace, nik.testkit,
+  nik.paths, nik.fs, nik.lsp.workspace, nik.testkit, nik.sdk.testkit,
   nik.protocol.rpc.uri;
 
 function SymbolNames(Indexed: TPasIndexedFile): string;
@@ -1665,7 +1665,7 @@ begin
   DocsManifest.BuiltAtUtc := '2026-12-16T00:00:00Z';
   DocsManifest.Paths.XmlDir := 'xml';
   DocsManifest.Paths.ExamplesDir := 'examples';
-  DocsManifest.WriteTo(DocsRoot);
+  WriteManifest(DocsRoot, DocsManifest);
 
   WriteFileTextUtf8(JoinPath(DocsRoot, JoinPath('xml', 'fplib.xml')),
     '<?xml version="1.0" encoding="UTF-8"?>'#10 +

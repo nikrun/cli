@@ -43,8 +43,6 @@ type
       const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME): TDocsManifest; static;
     class function LoadFrom(const Dir: string): TDocsManifest; static;
     procedure Validate(const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME);
-    function FormatJson: string;
-    procedure WriteTo(const Dir: string);
     function ResolvePaths: TDocsResolvedPaths;
     function IsHealthy: Boolean;
     function BuildInfo: TSdkBuildInfo;
@@ -134,48 +132,6 @@ begin
   JsonText := ReadComponentManifest(sckDocs, Dir, SourceLabel);
   Result := ParseJson(JsonText, SourceLabel);
   Result.InstallPath := Dir;
-end;
-
-function TDocsManifest.FormatJson: string;
-var
-  Root, FpcObj, PathsObj: TJSONObject;
-begin
-  Root := NewComponentJsonRoot(SchemaVersion, sckDocs, Id);
-  try
-    Root.Add('channel', SdkChannelName(Channel));
-
-    FpcObj := TJSONObject.Create;
-    FpcObj.Add('version', FpcVersion);
-    if FpcRef <> '' then
-      FpcObj.Add('ref', FpcRef);
-    Root.Add('fpc', FpcObj);
-
-    AddGitJson(Root, GitRepo, GitRef, GitCommit);
-
-    Root.Add('builtAtUtc', BuiltAtUtc);
-
-    PathsObj := TJSONObject.Create;
-    PathsObj.Add('xml', Paths.XmlDir);
-    if Paths.ExamplesDir <> '' then
-      PathsObj.Add('examples', Paths.ExamplesDir);
-    if Paths.TexDir <> '' then
-      PathsObj.Add('tex', Paths.TexDir);
-    if Paths.SyntaxDir <> '' then
-      PathsObj.Add('syntax', Paths.SyntaxDir);
-    if Paths.GrammarFile <> '' then
-      PathsObj.Add('grammar', Paths.GrammarFile);
-    Root.Add('paths', PathsObj);
-
-    Result := Root.FormatJSON;
-  finally
-    Root.Free;
-  end;
-end;
-
-procedure TDocsManifest.WriteTo(const Dir: string);
-begin
-  Validate(ComponentManifestPath(Dir));
-  WriteComponentManifest(Dir, FormatJson);
 end;
 
 function TDocsManifest.ResolvePaths: TDocsResolvedPaths;

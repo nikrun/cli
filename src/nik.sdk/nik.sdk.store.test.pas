@@ -51,7 +51,7 @@ begin
   M.TargetCpuArch := 'x86_64';
   M.TargetOs := 'linux';
   M.Paths.UnitsDir := 'units/' + Triplet;
-  M.WriteTo(Result);
+  WriteManifest(Result, M);
 end;
 
 function CreateSysrootFixture(const BaseDir, ComponentId, Triplet: string): string;
@@ -72,7 +72,7 @@ begin
   M.TargetOs := 'linux';
   M.Paths.SysrootDir := 'sysroot';
   M.Paths.DynamicLinker := '/lib64/ld-linux-x86-64.so.2';
-  M.WriteTo(Result);
+  WriteManifest(Result, M);
 end;
 
 procedure TSdkComponentStoreTests.SetUp;

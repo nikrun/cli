@@ -22,7 +22,7 @@ type
 implementation
 
 uses
-  nik.paths, nik.fs, nik.testkit;
+  nik.paths, nik.fs, nik.testkit, nik.sdk.testkit;
 
 procedure TSdkCrossToolsComponentTests.SetUp;
 begin
@@ -62,7 +62,7 @@ begin
 
   SubDir := JoinPath(FDir, M.Id);
   EnsureDirExists(SubDir);
-  M.WriteTo(SubDir);
+  WriteManifest(SubDir, M);
 
   Loaded := TCrossToolsManifest.LoadFrom(SubDir);
   AssertEquals(M.Id, Loaded.Id);
