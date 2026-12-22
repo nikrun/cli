@@ -394,6 +394,7 @@ begin
   else if ADiskEncoding = '' then
     ADiskEncoding := 'UTF-8';
   AMemEncoding := 'UTF-8';
+  NoteLoadedFile(AFilename);
 end;
 
 procedure TNikSymbolIndex.EnsureCodeToolsBaseInitialized;
@@ -759,6 +760,8 @@ var
 begin
   Clear;
   EnsureCodeToolsBaseInitialized;
+  // The code tools keep what they know about files beyond the life of this index
+  RefreshFilesFromDisk;
   if AWorkspaceReady then
     Settings := SettingsOfWorkspace(AContext)
   else

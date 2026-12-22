@@ -40,12 +40,27 @@ function ToolFindClassHeritageNameLower(Tool: TPascalReaderTool; StructNode: TCo
   and without a new empty buffer; nil when there is none. }
 function ObtainCodeBuffer(const AFilePath: string; ALoadFromDisk: Boolean): TCodeBuffer;
 
+{ To be called for each file the code tools read, so that RefreshFilesFromDisk knows it. }
+procedure NoteLoadedFile(const FilePath: string);
+{ From now on the code tools see the files as they are on disk: new and deleted ones, and what changed in the
+  files they have loaded. Documents open in the editor keep their text. }
+procedure RefreshFilesFromDisk;
+
 implementation
 
 uses
-  SysUtils,
-  CodeAtom, CodeToolManager,
+  SysUtils, Classes, DateUtils,
+  LazFileCache, CodeAtom, CodeToolManager,
   nik.paths;
+
+const
+  { How many seconds apart two changes of a file may be and leave it with the same time: 2 on FAT, and one more
+    for a clock that is not exactly that of the file system. }
+  FileTimeResolution = 3;
+
+var
+  { The files that were read so soon after a change that their time would not show another one. }
+  GRecentFiles: TStringList = nil;
 
 function TypeShapeOfNode(Desc: TCodeTreeNodeDesc): TPascalTypeShape;
 begin
@@ -222,4 +237,39 @@ begin
   end;
 end;
 
+procedure NoteLoadedFile(const FilePath: string);
+begin
+  if FileAgeCached(FilePath) < DateTimeToUnix(LocalTimeToUniversal(Now)) - FileTimeResolution then
+    Exit;
+  if GRecentFiles = nil then
+  begin
+    GRecentFiles := TStringList.Create;
+    GRecentFiles.CaseSensitive := True;
+    GRecentFiles.Sorted := True;
+    GRecentFiles.Duplicates := dupIgnore;
+  end;
+  GRecentFiles.Add(FilePath);
+end;
+
+procedure RefreshFilesFromDisk;
+var
+  FilePath: string;
+  Buf: TCodeBuffer;
+begin
+  // Not only the directory cache: a scanned unit asks for the time of its include files again when the stamp of
+  // the file states changes
+  InvalidateFileStateCache('');
+  if GRecentFiles = nil then
+    Exit;
+  for FilePath in GRecentFiles do
+  begin
+    Buf := CodeToolBoss.FindFile(FilePath);
+    if Buf <> nil then
+      Buf.InvalidateLoadDate;
+  end;
+  GRecentFiles.Clear;
+end;
+
+finalization
+  FreeAndNil(GRecentFiles);
 end.

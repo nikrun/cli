@@ -12,6 +12,7 @@ type
     procedure TestPropertyReadOnly;
     procedure TestTypeShapes;
     procedure TestObtainCodeBuffer;
+    procedure TestRefreshFilesFromDisk;
   end;
 
 implementation
@@ -168,6 +169,71 @@ begin
     AssertNotNull('new buffer without disk', Buf);
     AssertEquals('empty', '', Buf.Source);
   finally
+    DeleteDirectoryRecursive(Dir);
+  end;
+end;
+
+procedure TCodeToolsHelperTests.TestRefreshFilesFromDisk;
+var
+  Dir, OldPath, RecentPath, OpenPath, NewPath: string;
+  Old, Recent, Open: TCodeBuffer;
+  LastWeek, Soon: LongInt;
+
+  procedure WriteWithAge(const Path, Text: string; Age: LongInt);
+  begin
+    WriteFileTextUtf8(Path, Text);
+    AssertEquals('age of ' + Path, 0, FileSetDate(Path, Age));
+  end;
+
+  function Load(const Path: string): TCodeBuffer;
+  begin
+    Result := CodeToolBoss.LoadFile(Path, True, False);
+    AssertNotNull(Path, Result);
+    NoteLoadedFile(Path);
+  end;
+
+begin
+  LastWeek := DateTimeToFileDate(Now - 7);
+  // The files get the same time again when they change; a time a little ahead counts as recent on a slow machine
+  Soon := DateTimeToFileDate(Now + 10 / SecsPerDay);
+  Dir := UniqueTempDir('nik-lsp-refresh-files');
+  try
+    OldPath := JoinPath(Dir, 'old.pas');
+    RecentPath := JoinPath(Dir, 'recent.pas');
+    OpenPath := JoinPath(Dir, 'open.pas');
+    NewPath := JoinPath(Dir, 'new.pas');
+    WriteWithAge(OldPath, 'one', LastWeek);
+    WriteWithAge(RecentPath, 'one', Soon);
+    WriteWithAge(OpenPath, 'one', Soon);
+    Old := Load(OldPath);
+    Recent := Load(RecentPath);
+    Open := Load(OpenPath);
+    Open.Source := 'editor';
+    Open.Modified := True;
+
+    RefreshFilesFromDisk;
+    AssertTrue('an old file is not read again', Old.LoadDateValid);
+    AssertFalse('its time could hide a change', Recent.LoadDateValid);
+    AssertNull('not there yet', CodeToolBoss.LoadFile(NewPath, True, False));
+
+    WriteWithAge(OldPath, 'two', LastWeek + 60);
+    WriteWithAge(RecentPath, 'two', Soon);
+    WriteWithAge(OpenPath, 'two', Soon);
+    WriteFileTextUtf8(NewPath, 'two');
+    AssertNull('not known yet', CodeToolBoss.LoadFile(NewPath, True, False));
+    RefreshFilesFromDisk;
+    AssertEquals('changed', 'two', Load(OldPath).Source);
+    AssertEquals('changed at the same time', 'two', Load(RecentPath).Source);
+    AssertEquals('open in the editor', 'editor', Load(OpenPath).Source);
+    AssertEquals('new', 'two', Load(NewPath).Source);
+
+    AssertTrue(DeleteFile(OldPath));
+    RefreshFilesFromDisk;
+    AssertNull('deleted', CodeToolBoss.LoadFile(OldPath, True, False));
+  finally
+    Open := CodeToolBoss.FindFile(OpenPath);
+    if Open <> nil then
+      Open.Modified := False;
     DeleteDirectoryRecursive(Dir);
   end;
 end;
