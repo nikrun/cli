@@ -52,10 +52,14 @@ cli/
 │   ├── nik.protocol.rpc.lsp/ # Language Server Protocol types & server base
 │   ├── nik.protocol.rpc.dap/ # Debug Adapter Protocol types & server base
 │   └── runner/         # Reporter & coverage runtime units linked into `nik test` runners
+├── tests/e2e/          # End-to-end tests run by test.ps1
+│   ├── <area>.ps1      # One area each: repo, cli, sdk, init, build, cross, test, lsp, dap, pkg, self, ...
+│   ├── lib/            # Helpers shared by the areas (running nik, mock SDKs & HTTP server, LSP & DAP clients)
+│   └── fixtures/       # Pascal sources of the test projects, one folder per area
 ├── nik.yaml, nik.lock  # Manifest & lock file of the nik CLI itself (pins Pascaline & Lazarus)
 ├── version.txt         # The version of nik
 ├── build.ps1           # Build, test & package pipeline
-└── test.ps1            # End-to-end test suite
+└── test.ps1            # Runs the end-to-end tests (all areas, or a selection with -Area)
 ```
 
 ---
@@ -89,6 +93,10 @@ nik build --profile fpc322 --build-version "v$((Get-Content version.txt).Trim())
 
 # 6. Run full end-to-end CLI, LSP, DAP & MCP test suite standalone
 .\test.ps1
+
+# Only some areas of it, with the nik built before (a failure is reproduced in seconds)
+.\test.ps1 -SkipBuild -Area sdk,build
+.\test.ps1 -SkipBuild -Area lsp*
 ```
 
 ---

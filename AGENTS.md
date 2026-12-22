@@ -41,4 +41,9 @@ Run commands from the repository root (`pwsh` / Windows PowerShell). The CLI is 
 # Run the `nik` unit tests and end-to-end suite (see README.md for -Install, -TwoStage, and fpc322 commands)
 .\.nik\bin\nik test
 .\test.ps1
+
+# Only some areas of the end-to-end suite, with the binary built before
+.\test.ps1 -SkipBuild -Area sdk,lsp*
 ```
+
+The end-to-end checks live in `tests/e2e/<area>.ps1`; `test.ps1` lists the areas and runs them in that order. A new check goes into the area of its command. An area sets up what it needs (`New-TestHome`, `Get-RealSdk`, `Get-CompilerHome`, mock SDKs from `$IndexUrl`), uses no variable of another area and must pass alone with `-Area`. Pascal samples of about 12 lines or more are files in `tests/e2e/fixtures/<area>/` (`Copy-Fixture`).
