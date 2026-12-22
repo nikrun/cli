@@ -13,7 +13,7 @@ function StopProcessesAtExecutable(const TargetExe: string; CallerPid: SizeUInt)
 implementation
 
 uses
-  SysUtils, nik.paths
+  SysUtils, nik.paths, nik.fs
   {$IFDEF LINUX}
   , nik.types
   {$ENDIF}
@@ -120,13 +120,27 @@ end;
 {$ENDIF}
 {$ENDIF}
 
+function MatchesTargetExecutable(const CandidatePath, NormTarget, RealTarget: string): Boolean;
+var
+  Expanded: string;
+begin
+  if CandidatePath = '' then
+    Exit(False);
+  Expanded := ExpandFileName(CandidatePath);
+  Result := SamePathText(Expanded, NormTarget) or SamePathText(Expanded, RealTarget);
+  if (not Result) and
+     (SamePathText(ExtractFileName(Expanded), ExtractFileName(NormTarget)) or
+      SamePathText(ExtractFileName(Expanded), ExtractFileName(RealTarget))) then
+    Result := SamePathText(ExpandFileName(ResolveRealPath(Expanded)), RealTarget);
+end;
+
 function StopProcessesAtExecutable(const TargetExe: string; CallerPid: SizeUInt): Integer;
 {$IFDEF WINDOWS}
 var
   Snap, ProcHandle: THandle;
   Entry: TWinProcessEntry32W;
   SelfPid, Pid, ImgLen: DWORD;
-  TargetName, NormTarget, CandidatePath: string;
+  TargetName, RealName, ExeName, NormTarget, RealTarget, CandidatePath: string;
   ImgBuf: array[0..4095] of WideChar;
   WideCandidate: UnicodeString;
 begin
@@ -134,7 +148,9 @@ begin
   if (Trim(TargetExe) = '') or (not FileExists(TargetExe)) then
     Exit;
   NormTarget := ExpandFileName(NormalizeNativeSeparators(TargetExe));
+  RealTarget := ExpandFileName(ResolveRealPath(NormTarget));
   TargetName := ExtractFileName(NormTarget);
+  RealName := ExtractFileName(RealTarget);
   SelfPid := GetCurrentProcessId;
 
   Snap := WinCreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -147,8 +163,9 @@ begin
       Exit;
     repeat
       Pid := Entry.th32ProcessID;
+      ExeName := string(UnicodeString(PWideChar(@Entry.szExeFile[0])));
       if (Pid <> 0) and (Pid <> SelfPid) and (SizeUInt(Pid) <> CallerPid) and
-         SameText(string(UnicodeString(PWideChar(@Entry.szExeFile[0]))), TargetName) then
+         (SameText(ExeName, TargetName) or SameText(ExeName, RealName)) then
       begin
         ProcHandle := OpenProcess(
           PROCESS_QUERY_LIMITED_INFORMATION or PROCESS_TERMINATE or SYNCHRONIZE,
@@ -160,8 +177,8 @@ begin
             if WinQueryFullProcessImageNameW(ProcHandle, 0, @ImgBuf[0], ImgLen) and (ImgLen > 0) then
             begin
               SetString(WideCandidate, PWideChar(@ImgBuf[0]), ImgLen);
-              CandidatePath := ExpandFileName(string(WideCandidate));
-              if SameText(CandidatePath, NormTarget) then
+              CandidatePath := string(WideCandidate);
+              if MatchesTargetExecutable(CandidatePath, NormTarget, RealTarget) then
               begin
                 if TerminateProcess(ProcHandle, 0) then
                 begin
@@ -188,12 +205,13 @@ var
   Rec: TSearchRec;
   PidInt: Int64;
   SelfPid: SizeUInt;
-  LinkPath, NormTarget: string;
+  LinkPath, NormTarget, RealTarget: string;
 begin
   Result := 0;
   if Trim(TargetExe) = '' then
     Exit;
   NormTarget := ExpandFileName(NormalizeNativeSeparators(TargetExe));
+  RealTarget := ExpandFileName(ResolveRealPath(NormTarget));
   SelfPid := SizeUInt(FpGetpid);
   if FindFirst('/proc/*', faDirectory, Rec) = 0 then
   begin
@@ -206,7 +224,7 @@ begin
         LinkPath := string(fpReadLink(RawByteString('/proc/' + Rec.Name + '/exe')));
         if EndsWithIgnoreCase(LinkPath, DeletedSuffix) then
           SetLength(LinkPath, Length(LinkPath) - Length(DeletedSuffix));
-        if (LinkPath <> '') and (ExpandFileName(LinkPath) = NormTarget) then
+        if MatchesTargetExecutable(LinkPath, NormTarget, RealTarget) then
         begin
           if fpKill(TPid(PidInt), SIGTERM) = 0 then
             Inc(Result);
@@ -223,24 +241,25 @@ end;
 {$IFDEF DARWIN}
 var
   Pids: array of LongInt;
-  Cap, ByteCount, Count, I, PathLen: LongInt;
+  Cap, Count, I, PathLen: LongInt;
   SelfPid: LongInt;
-  NormTarget, CandidatePath: string;
+  NormTarget, RealTarget, CandidatePath: string;
   PathBuf: array[0..4095] of Char;
 begin
   Result := 0;
   if Trim(TargetExe) = '' then
     Exit;
   NormTarget := ExpandFileName(NormalizeNativeSeparators(TargetExe));
+  RealTarget := ExpandFileName(ResolveRealPath(NormTarget));
   SelfPid := LongInt(FpGetpid);
+  // proc_listallpids returns the number of PIDs (unlike proc_listpids, which returns bytes).
   Cap := DarwinProcListAllPids(nil, 0);
   if Cap <= 0 then
     Exit;
   SetLength(Pids, Cap + 64);
-  ByteCount := DarwinProcListAllPids(@Pids[0], Length(Pids) * SizeOf(LongInt));
-  if ByteCount <= 0 then
+  Count := DarwinProcListAllPids(@Pids[0], Length(Pids) * SizeOf(LongInt));
+  if Count <= 0 then
     Exit;
-  Count := ByteCount div SizeOf(LongInt);
   if Count > Length(Pids) then
     Count := Length(Pids);
   for I := 0 to Count - 1 do
@@ -251,7 +270,7 @@ begin
     if PathLen > 0 then
     begin
       SetString(CandidatePath, PChar(@PathBuf[0]), PathLen);
-      if ExpandFileName(CandidatePath) = NormTarget then
+      if MatchesTargetExecutable(CandidatePath, NormTarget, RealTarget) then
       begin
         if fpKill(TPid(Pids[I]), SIGTERM) = 0 then
           Inc(Result);

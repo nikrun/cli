@@ -56,21 +56,27 @@ end;
 procedure TSelfProcessTests.TestStopsTheBinaryButNotTheCaller;
 var
   Running: TProcess;
-  Dir, NikExe: string;
+  Dir, RealDir, LinkDir, ExeName, NikExe, LinkedExe: string;
 begin
   Dir := UniqueTempDir('nik-self-process');
+  RealDir := JoinPath(Dir, 'real');
+  LinkDir := JoinPath(Dir, 'link');
   {$IFDEF WINDOWS}
-  NikExe := JoinPath(Dir, 'nik.exe');
+  ExeName := 'nik.exe';
   {$ELSE}
-  NikExe := JoinPath(Dir, 'nik');
+  ExeName := 'nik';
   {$ENDIF}
+  NikExe := JoinPath(RealDir, ExeName);
+  LinkedExe := JoinPath(LinkDir, ExeName);
   Running := StartWaitingCopy(NikExe);
   try
+    MakeDirectoryLink(LinkDir, RealDir);
     AssertTrue(Running.Running);
     AssertEquals('another binary', 0, StopProcessesAtExecutable(NikExe + '2', 0));
     AssertEquals('the caller', 0, StopProcessesAtExecutable(NikExe, Running.ProcessId));
+    AssertEquals('the caller through a directory link', 0, StopProcessesAtExecutable(LinkedExe, Running.ProcessId));
     AssertTrue(Running.Running);
-    AssertEquals(1, StopProcessesAtExecutable(NikExe, 0));
+    AssertEquals('stopped through a directory link', 1, StopProcessesAtExecutable(LinkedExe, 0));
     Running.WaitExitCode;
     AssertFalse(Running.Running);
   finally
