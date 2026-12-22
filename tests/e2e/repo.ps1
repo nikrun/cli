@@ -16,6 +16,8 @@ $bomUnits = @(Get-ChildItem -Path ([System.IO.Path]::Combine($RepoRoot, 'src')) 
 } | ForEach-Object { $_.Name })
 Assert-True ($bomUnits.Count -eq 0) "Pascal units under src/ have no UTF-8 byte order mark (found: $($bomUnits -join ', '))"
 
+& (Join-Path $RepoRoot 'scripts/check-layers.ps1'); Assert-True ($LASTEXITCODE -eq 0) 'The units in src/ keep their layers (scripts/check-layers.ps1)'
+
 $buildPs1Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $RepoRoot 'build.ps1'), [ref]$null, [ref]$null)
 $outDirParam = @($buildPs1Ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'OutDir' })[0]
 Assert-True ($null -ne $outDirParam -and $outDirParam.DefaultValue.Value -eq '.out') 'build.ps1 stages ZIP, release-notes.md and manifest.json in .out/ by default (separate from .nik/bin/)'

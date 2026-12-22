@@ -1,8 +1,6 @@
 unit nik.log.test;
 
-{ fpcunit tests for nik.log: messages reach the sink on top of the stack, byte sizes. TLayerTests reads the
-  uses clauses of src/nik.*.pas: domain units stay off the terminal and the commands, and commands do not
-  use each other. }
+{ fpcunit tests for nik.log: messages reach the sink on top of the stack, byte sizes. }
 
 interface
 
@@ -29,16 +27,10 @@ type
     procedure TestByteSizesIgnoreTheLocale;
   end;
 
-  TLayerTests = class(TTestCase)
-  published
-    procedure TestDomainUnitsUseNoTerminalAndNoCommands;
-    procedure TestCommandsDoNotUseEachOther;
-  end;
-
 implementation
 
 uses
-  nik.types, nik.fs, nik.log, nik.test.discovery;
+  nik.types, nik.log;
 
 var
   GRecorded: string;
@@ -230,134 +222,6 @@ begin
   end;
 end;
 
-const
-  SourceDir = 'src';
-  { Units of the command layer besides the commands: they may write to the terminal. }
-  PresentationUnits: array[0..7] of string = ('nik.cli', 'nik.cmd', 'nik.cmd.server', 'nik.term',
-    'nik.logo', 'nik.cmd.pipeline', 'nik.testkit', 'nik.stream');
-  { Units below nik.cmd that are base classes shared by commands, not commands. }
-  SharedCommandUnits: array[0..1] of string = ('nik.cmd.pipeline', 'nik.cmd.server');
-
-function IsCommandUnit(const Name: string): Boolean;
-var
-  I: Integer;
-begin
-  for I := Low(SharedCommandUnits) to High(SharedCommandUnits) do
-    if SameText(Name, SharedCommandUnits[I]) then
-      Exit(False);
-  Result := SameText(Copy(Name, 1, 8), 'nik.cmd.');
-end;
-
-function IsPresentationUnit(const Name: string): Boolean;
-var
-  I: Integer;
-begin
-  if IsCommandUnit(Name) then
-    Exit(True);
-  for I := Low(PresentationUnits) to High(PresentationUnits) do
-    if SameText(Name, PresentationUnits[I]) then
-      Exit(True);
-  Result := False;
-end;
-
-const
-  { Subdirectories of SourceDir that hold units of the command layer, scanned besides SourceDir itself. }
-  SourceSubDirs: array[0..7] of string = ('nik.cmd', 'nik.compiler', 'nik.dap', 'nik.gen', 'nik.lsp',
-    'nik.manifest', 'nik.pkg', 'nik.test');
-
-procedure ScanSourceDir(const Dir: string; var Units: TTestUnitInfoArray);
-var
-  Search: TSearchRec;
-  Path: string;
-begin
-  TAssert.AssertTrue('the sources are found from ' + GetCurrentDir, DirectoryExists(Dir));
-  if FindFirst(Dir + PathDelim + 'nik.*.pas', faAnyFile, Search) = 0 then
-  try
-    repeat
-      if SameText(Copy(Search.Name, Length(Search.Name) - 8, 9), '.test.pas') then
-        Continue;
-      Path := Dir + PathDelim + Search.Name;
-      SetLength(Units, Length(Units) + 1);
-      Units[High(Units)] := ScanTestUnitSource(Path, ReadFileTextUtf8(Path));
-      TAssert.AssertEquals('unit name of ' + Search.Name, ChangeFileExt(Search.Name, ''),
-        Units[High(Units)].UnitName);
-    until FindNext(Search) <> 0;
-  finally
-    FindClose(Search);
-  end;
-end;
-
-{ The units of SourceDir and its subdirectories (without tests and the program), with the units they use. }
-function ScanSourceUnits: TTestUnitInfoArray;
-var
-  I: Integer;
-begin
-  Result := nil;
-  ScanSourceDir(SourceDir, Result);
-  for I := Low(SourceSubDirs) to High(SourceSubDirs) do
-    ScanSourceDir(SourceDir + PathDelim + SourceSubDirs[I], Result);
-end;
-
-function UsesUnit(const Info: TTestUnitInfo; const Name: string): Boolean;
-var
-  I: Integer;
-begin
-  for I := 0 to High(Info.UsedUnits) do
-    if SameText(Info.UsedUnits[I], Name) then
-      Exit(True);
-  Result := False;
-end;
-
-procedure TLayerTests.TestDomainUnitsUseNoTerminalAndNoCommands;
-var
-  Units: TTestUnitInfoArray;
-  I, J, DomainCount: Integer;
-  Violations: string;
-begin
-  Units := ScanSourceUnits;
-  Violations := '';
-  DomainCount := 0;
-  for I := 0 to High(Units) do
-  begin
-    if IsPresentationUnit(Units[I].UnitName) then
-      Continue;
-    Inc(DomainCount);
-    for J := 0 to High(Units[I].UsedUnits) do
-      if IsPresentationUnit(Units[I].UsedUnits[J]) then
-        Violations := Violations + Units[I].UnitName + ' uses ' + Units[I].UsedUnits[J] + '; ';
-  end;
-  AssertTrue('domain units scanned: ' + IntToStr(DomainCount), DomainCount >= 30);
-  AssertEquals('', Violations);
-end;
-
-procedure TLayerTests.TestCommandsDoNotUseEachOther;
-var
-  Units: TTestUnitInfoArray;
-  I, J, CommandCount: Integer;
-  Violations: string;
-  SawPipeline: Boolean;
-begin
-  Units := ScanSourceUnits;
-  Violations := '';
-  CommandCount := 0;
-  SawPipeline := False;
-  for I := 0 to High(Units) do
-  begin
-    if not IsCommandUnit(Units[I].UnitName) then
-      Continue;
-    Inc(CommandCount);
-    if SameText(Units[I].UnitName, 'nik.cmd.run') then
-      SawPipeline := UsesUnit(Units[I], 'nik.cmd.pipeline');
-    for J := 0 to High(Units[I].UsedUnits) do
-      if IsCommandUnit(Units[I].UsedUnits[J]) then
-        Violations := Violations + Units[I].UnitName + ' uses ' + Units[I].UsedUnits[J] + '; ';
-  end;
-  AssertTrue('command units scanned: ' + IntToStr(CommandCount), CommandCount >= 7);
-  AssertTrue('the scan sees the uses of the implementation part', SawPipeline);
-  AssertEquals('', Violations);
-end;
-
 initialization
   RegisterTest(TLogTests);
-  RegisterTest(TLayerTests);
 end.
