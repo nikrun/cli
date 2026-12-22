@@ -29,7 +29,7 @@ implementation
 
 uses
   {$IFDEF WINDOWS}Windows,{$ENDIF}
-  Zipper, nik.paths, nik.fs, nik.sha256, nik.sdk.remote, nik.testkit;
+  nik.paths, nik.fs, nik.sha256, nik.sdk.remote, nik.testkit, nik.sdk.testkit;
 
 {$IFDEF WINDOWS}
 procedure SetIndexUrlEnv(const Value: string);
@@ -38,47 +38,6 @@ begin
     SetEnvironmentVariableW(ENV_SDK_INDEX_URL, PWideChar(UnicodeString(Value)))
   else
     SetEnvironmentVariableW(ENV_SDK_INDEX_URL, nil);
-end;
-
-procedure ZipDirFlat(const ZipPath, SourceDir: string);
-var
-  Zip: TZipper;
-
-  procedure AddDir(const AbsDir, RelPrefix: string);
-  var
-    Rec: TSearchRec;
-    AbsChild, RelChild: string;
-  begin
-    if FindFirst(JoinPath(AbsDir, '*'), faAnyFile, Rec) <> 0 then
-      Exit;
-    try
-      repeat
-        if (Rec.Name = '.') or (Rec.Name = '..') then
-          Continue;
-        AbsChild := JoinPath(AbsDir, Rec.Name);
-        if RelPrefix <> '' then
-          RelChild := RelPrefix + '/' + Rec.Name
-        else
-          RelChild := Rec.Name;
-        if (Rec.Attr and faDirectory) <> 0 then
-          AddDir(AbsChild, RelChild)
-        else
-          Zip.Entries.AddFileEntry(AbsChild, RelChild);
-      until SysUtils.FindNext(Rec) <> 0;
-    finally
-      SysUtils.FindClose(Rec);
-    end;
-  end;
-
-begin
-  Zip := TZipper.Create;
-  try
-    Zip.FileName := ZipPath;
-    AddDir(SourceDir, '');
-    Zip.ZipAllFiles;
-  finally
-    Zip.Free;
-  end;
 end;
 {$ENDIF}
 
@@ -221,7 +180,7 @@ begin
     M.WriteTo(SrcDir);
 
     ZipPath := JoinPath(MirrorDir, 'sysroot.zip');
-    ZipDirFlat(ZipPath, SrcDir);
+    ZipDirectory(ZipPath, SrcDir);
     IndexPath := JoinPath(MirrorDir, 'index.json');
     WriteFileTextUtf8(IndexPath,
       '{"schemaVersion":1,"compilers":[],"sysroots":[{"id":"nikrun-sysroot-glibc2.31-x86_64-linux",' +

@@ -1,7 +1,7 @@
 unit nik.sdk.resolve.docs;
 
-{ Documentation SDK component: listing, remote/local installation, matching,
-  auto-ensuring alongside Compiler installs, and uninstalling. }
+{ Documentation SDK component: finding the installed one of a Free Pascal version, and installing it
+  alongside a Compiler. }
 
 interface
 
@@ -9,324 +9,112 @@ uses
   SysUtils, nik.sdk, nik.sdk.component, nik.sdk.remote.index,
   nik.sdk.component.docs;
 
-type
-  TDocsUninstallResult = record
-    Removed: TDocsManifest;
-    Remaining: TDocsManifestArray;
-  end;
-
 function ListInstalledDocs: TDocsManifestArray;
 
-function InstallDocsFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions): TDocsManifest;
-function InstallDocsFromDirectory(const SourceDir: string;
-  const Options: TSdkInstallOptions): TDocsManifest;
 function InstallRemoteDocsEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TDocsManifest;
 
 function IsExactRemoteDocsMatch(const Manifest: TDocsManifest;
   const Remote: TRemoteComponentEntry): Boolean;
 
-function TryFindInstalledDocs(const Installed: TDocsManifestArray;
-  const FpcVersion: string; out Found: TDocsManifest): Boolean;
-
-function MatchRemoteDocsInstallState(const Installed: TDocsManifestArray;
-  const Remote: TRemoteComponentEntry;
-  out Matched: TDocsManifest;
-  out UpdateAvailable: Boolean): Boolean;
-
-function InstallDocs(const Spec, IndexUrl: string;
-  const Options: TSdkInstallOptions): TDocsManifest;
+{ The newest Documentation for FpcVersion. }
+function TryFindInstalledDocs(const FpcVersion: string; out Found: TDocsManifest): Boolean;
 
 { Ensures Documentation for FpcVersion is installed when Index lists it.
   Returns True when installed or already intact locally, False when Index has no matching Documentation entry. }
 function TryEnsureDocsForVersion(const Index: TSdkIndex; const FpcVersion: string;
   const Options: TSdkInstallOptions; out InstalledDocs: TDocsManifest): Boolean;
 
-function UninstallDocs(const Version: string): TDocsUninstallResult;
-function PruneDocsForVersion(const FpcVersion: string): TDocsManifestArray;
-
 implementation
 
 uses
-  nik.types, nik.platform, nik.paths, nik.fs, nik.log, nik.sdk.remote, nik.sdk.store;
+  nik.platform, nik.sdk.installed;
 
 function ListInstalledDocs: TDocsManifestArray;
 var
-  Store: TSdkComponentStore;
   List: TSdkComponentList;
   I: Integer;
 begin
   Result := nil;
-  Store := TSdkComponentStore.Create(TSdkDocs);
+  List := ListInstalledComponents(sckDocs);
   try
-    List := Store.List;
-    try
-      SetLength(Result, List.Count);
-      for I := 0 to List.Count - 1 do
-        Result[I] := (List[I] as TSdkDocs).Manifest;
-    finally
-      List.Free;
-    end;
+    SetLength(Result, List.Count);
+    for I := 0 to List.Count - 1 do
+      Result[I] := (List[I] as TSdkDocs).Manifest;
   finally
-    Store.Free;
-  end;
-end;
-
-function InstallDocsFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions): TDocsManifest;
-var
-  Store: TSdkComponentStore;
-  Comp: TSdkComponent;
-begin
-  Store := TSdkComponentStore.Create(TSdkDocs);
-  try
-    Comp := Store.InstallFromZip(ZipPath, ExpectedSha256, Options);
-    try
-      Result := (Comp as TSdkDocs).Manifest;
-    finally
-      Comp.Free;
-    end;
-  finally
-    Store.Free;
-  end;
-end;
-
-function InstallDocsFromDirectory(const SourceDir: string;
-  const Options: TSdkInstallOptions): TDocsManifest;
-var
-  Store: TSdkComponentStore;
-  Comp: TSdkComponent;
-begin
-  Store := TSdkComponentStore.Create(TSdkDocs);
-  try
-    Comp := Store.InstallFromDirectory(SourceDir, Options);
-    try
-      Result := (Comp as TSdkDocs).Manifest;
-    finally
-      Comp.Free;
-    end;
-  finally
-    Store.Free;
+    List.Free;
   end;
 end;
 
 function InstallRemoteDocsEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TDocsManifest;
 var
-  Store: TSdkComponentStore;
-  Comp: TSdkComponent;
+  Component: TSdkComponent;
 begin
-  Store := TSdkComponentStore.Create(TSdkDocs);
+  Component := InstallRemoteComponent(Entry, Options);
   try
-    Comp := Store.InstallRemote(Entry.Archive, Options);
-    try
-      Result := (Comp as TSdkDocs).Manifest;
-    finally
-      Comp.Free;
-    end;
+    Result := (Component as TSdkDocs).Manifest;
   finally
-    Store.Free;
+    Component.Free;
   end;
 end;
 
 function IsExactRemoteDocsMatch(const Manifest: TDocsManifest;
   const Remote: TRemoteComponentEntry): Boolean;
-var
-  LocalCommit, RemoteCommit: string;
 begin
-  if not SameText(Manifest.FpcVersion, Remote.FpcVersion) then
-    Exit(False);
-
-  LocalCommit := LowerCase(Trim(Manifest.GitCommit));
-  RemoteCommit := LowerCase(Trim(Remote.GitCommit));
-  if (LocalCommit <> '') and (RemoteCommit <> '') then
-    Exit(LocalCommit = RemoteCommit);
-
-  Result := SameText(Manifest.Id, Remote.Archive.Id);
+  Result := Manifest.BuildInfo.IsSameBuild(Remote.BuildInfo);
 end;
 
-function TryFindInstalledDocs(const Installed: TDocsManifestArray;
-  const FpcVersion: string; out Found: TDocsManifest): Boolean;
+function TryFindInstalledDocs(const FpcVersion: string; out Found: TDocsManifest): Boolean;
 var
+  List: TSdkComponentList;
   I: Integer;
-  TrimmedVer: string;
 begin
   Result := False;
   Found := Default(TDocsManifest);
-  TrimmedVer := Trim(FpcVersion);
-  if not IsExactFpcVersion(TrimmedVer) then
-    Exit(False);
-
-  for I := 0 to High(Installed) do
-    if SameText(Installed[I].FpcVersion, TrimmedVer) then
-    begin
-      Found := Installed[I];
-      Exit(True);
-    end;
-end;
-
-function MatchRemoteDocsInstallState(const Installed: TDocsManifestArray;
-  const Remote: TRemoteComponentEntry;
-  out Matched: TDocsManifest;
-  out UpdateAvailable: Boolean): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  Matched := Default(TDocsManifest);
-  UpdateAvailable := False;
-
-  for I := 0 to High(Installed) do
-    if IsExactRemoteDocsMatch(Installed[I], Remote) then
-    begin
-      Matched := Installed[I];
-      UpdateAvailable := False;
-      Exit(True);
-    end;
-
-  for I := 0 to High(Installed) do
-    if SameText(Installed[I].FpcVersion, Remote.FpcVersion) then
-    begin
-      Matched := Installed[I];
-      UpdateAvailable := True;
-      Exit(True);
-    end;
-end;
-
-function InstallDocs(const Spec, IndexUrl: string;
-  const Options: TSdkInstallOptions): TDocsManifest;
-var
-  TrimmedSpec, LocalPath: string;
-  Index: TSdkIndex;
-  Entry: TRemoteComponentEntry;
-begin
-  TrimmedSpec := Trim(Spec);
-  if TrimmedSpec = '' then
-    raise ENikError.Create('Missing Free Pascal version or local Documentation path.');
-
-  if LooksLikeLocalComponentSpec(TrimmedSpec) then
-  begin
-    LocalPath := ExpandFileName(NormalizeNativeSeparators(TrimmedSpec));
-    if DirectoryExists(LocalPath) then
-    begin
-      if not Options.Quiet then
-        LogPhaseStep(lpExtract, 'Installing Documentation from local directory: `%s`', [LocalPath]);
-      Exit(InstallDocsFromDirectory(LocalPath, Options));
-    end;
-
-    if FileExists(LocalPath) then
-    begin
-      if not Options.Quiet then
-        LogPhaseStep(lpExtract, 'Installing Documentation from local archive: `%s`', [ExtractFileName(LocalPath)]);
-      Exit(InstallDocsFromZip(LocalPath, '', Options));
-    end;
-
-    raise ENikError.CreateFmt('Local SDK component archive or directory not found: `%s`', [LocalPath]);
+  if not IsExactFpcVersion(Trim(FpcVersion)) then
+    Exit;
+  List := ListInstalledComponents(sckDocs);
+  try
+    for I := 0 to List.Count - 1 do
+      if SameText(List[I].BuildInfo.FpcVersion, Trim(FpcVersion)) then
+      begin
+        Found := (List[I] as TSdkDocs).Manifest;
+        Exit(True);
+      end;
+  finally
+    List.Free;
   end;
-
-  if not IsExactFpcVersion(TrimmedSpec) then
-    raise ENikError.CreateFmt(
-      'Invalid Free Pascal version `%s` (expected exact version such as `3.2.2` or `3.3.1`, or path to a local component).',
-      [TrimmedSpec]);
-
-  if not Options.Quiet then
-    LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := TSdkRemoteIndex.Fetch(IndexUrl);
-  if not Index.TryFindNewest(sckDocs, TrimmedSpec, TPlatform.Unknown, Entry) then
-    raise ENikError.CreateFmt(
-      'No prebuilt Documentation for Free Pascal `%s` found in remote index. Run `nik sdk list --remote` to inspect available versions.',
-      [TrimmedSpec]);
-
-  Result := InstallRemoteDocsEntry(Entry, Options);
 end;
 
 function TryEnsureDocsForVersion(const Index: TSdkIndex; const FpcVersion: string;
   const Options: TSdkInstallOptions; out InstalledDocs: TDocsManifest): Boolean;
 var
   Entry: TRemoteComponentEntry;
-  Installed: TDocsManifestArray;
+  List: TSdkComponentList;
   I: Integer;
-  Store: TSdkComponentStore;
-  Existing: TSdkComponent;
 begin
-  Result := False;
   InstalledDocs := Default(TDocsManifest);
   if not Index.TryFindNewest(sckDocs, Trim(FpcVersion), TPlatform.Unknown, Entry) then
     Exit(False);
 
   if not Options.Force then
   begin
-    Installed := ListInstalledDocs;
-    Store := TSdkComponentStore.Create(TSdkDocs);
+    List := ListInstalledComponents(sckDocs);
     try
-      for I := 0 to High(Installed) do
-        if IsExactRemoteDocsMatch(Installed[I], Entry) and
-           Store.IsValidInstalledDir(Installed[I].InstallPath, Existing) then
+      for I := 0 to List.Count - 1 do
+        if List[I].BuildInfo.IsSameBuild(Entry.BuildInfo) and List[I].IsInstalledIntact then
         begin
-          Existing.Free;
-          InstalledDocs := Installed[I];
+          InstalledDocs := (List[I] as TSdkDocs).Manifest;
           Exit(True);
         end;
     finally
-      Store.Free;
+      List.Free;
     end;
   end;
 
   InstalledDocs := InstallRemoteDocsEntry(Entry, Options);
   Result := True;
-end;
-
-function UninstallDocs(const Version: string): TDocsUninstallResult;
-var
-  TrimmedVer: string;
-  Installed: TDocsManifestArray;
-  I, Count: Integer;
-begin
-  TrimmedVer := Trim(Version);
-  if TrimmedVer = '' then
-    raise ENikError.Create('Missing Free Pascal version to uninstall Documentation.');
-  if not IsExactFpcVersion(TrimmedVer) then
-    raise ENikError.CreateFmt(
-      'Invalid Free Pascal version `%s` (expected exact <major>.<minor>.<patch> version such as `3.2.2` or `3.3.1`).',
-      [TrimmedVer]);
-
-  Result := Default(TDocsUninstallResult);
-  Installed := ListInstalledDocs;
-  if not TryFindInstalledDocs(Installed, TrimmedVer, Result.Removed) then
-    raise ENikError.CreateFmt(
-      'Installed Documentation for Free Pascal `%s` not found. Run `nik sdk list` to inspect installed components.',
-      [TrimmedVer]);
-
-  DeleteDirectoryRecursive(Result.Removed.InstallPath);
-
-  Count := 0;
-  Installed := ListInstalledDocs;
-  for I := 0 to High(Installed) do
-    if SameText(Installed[I].FpcVersion, Result.Removed.FpcVersion) then
-    begin
-      SetLength(Result.Remaining, Count + 1);
-      Result.Remaining[Count] := Installed[I];
-      Inc(Count);
-    end;
-end;
-
-function PruneDocsForVersion(const FpcVersion: string): TDocsManifestArray;
-var
-  Installed: TDocsManifestArray;
-  I, Count: Integer;
-begin
-  Result := nil;
-  Installed := ListInstalledDocs;
-  Count := 0;
-  for I := 0 to High(Installed) do
-    if SameText(Installed[I].FpcVersion, FpcVersion) then
-    begin
-      DeleteDirectoryRecursive(Installed[I].InstallPath);
-      SetLength(Result, Count + 1);
-      Result[Count] := Installed[I];
-      Inc(Count);
-    end;
 end;
 
 end.

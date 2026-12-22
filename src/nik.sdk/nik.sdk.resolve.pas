@@ -1,6 +1,6 @@
 unit nik.sdk.resolve;
 
-{ Compiler lookup, remote resolution, installation, and uninstall helpers. }
+{ Finding the installed Compiler for a Free Pascal version, and installing it from the remote index. }
 
 interface
 
@@ -8,22 +8,9 @@ uses
   SysUtils, nik.platform, nik.sdk, nik.sdk.component, nik.sdk.remote.index,
   nik.sdk.component.compiler;
 
-type
-  TCompilerUninstallResult = record
-    Removed: TCompilerManifest;
-    Remaining: TCompilerManifestArray;
-  end;
-
-{ Typed Compiler listing and installation helpers backed by TSdkComponentStore. }
-function ListInstalledCompilers: TCompilerManifestArray;
-function InstallCompilerFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions): TCompilerManifest;
-function InstallCompilerFromDirectory(const SourceDir: string;
-  const Options: TSdkInstallOptions): TCompilerManifest;
 function InstallRemoteCompilerEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TCompilerManifest;
 
-{ Compiler lookup, remote resolution, and uninstall. }
 function TryDetectInstalledHostVersion(out FpcVersion: string): Boolean;
 function TryResolveInstalledCompiler(const Version: string; out Found: TCompilerManifest): Boolean;
 function TryResolveInstalledCompilerForTarget(const Version, TargetSpec: string; out Found: TCompilerManifest): Boolean;
@@ -46,101 +33,28 @@ function MatchRemoteCompilerInstallState(const Installed: TCompilerManifestArray
 function TryFindInstalledCompilerBuild(const Installed: TCompilerManifestArray;
   const FpcVersion: string; Target: TPlatform; out Found: TCompilerManifest): Boolean;
 
-function InstallCompiler(const Spec: string; Host: TPlatform; const IndexUrl: string;
-  ExplicitHost: Boolean; const Options: TSdkInstallOptions): TCompilerManifest;
-
 function InstallCompilerFromIndex(const Index: TSdkIndex; const Version: string; Host: TPlatform;
   ExplicitHost: Boolean; const Options: TSdkInstallOptions): TCompilerManifest;
 
 function InstallCompilerForBuild(const Version: string; Host: TPlatform; ExplicitHost,
   Quiet: Boolean): TCompilerManifest;
 
-function UninstallCompiler(const Version: string; const Target: string = ''): TCompilerUninstallResult;
-
 implementation
 
 uses
-  nik.types, nik.host, nik.paths, nik.fs, nik.log, nik.sdk.remote, nik.sdk.store,
+  nik.types, nik.host, nik.log, nik.sdk.remote, nik.sdk.installed,
   nik.sdk.component.docs, nik.sdk.resolve.docs;
-
-{ Typed store listing and single-component installers }
-
-function ListInstalledCompilers: TCompilerManifestArray;
-var
-  Store: TSdkComponentStore;
-  List: TSdkComponentList;
-  I: Integer;
-begin
-  Result := nil;
-  Store := TSdkComponentStore.Create(TSdkCompiler);
-  try
-    List := Store.List;
-    try
-      SetLength(Result, List.Count);
-      for I := 0 to List.Count - 1 do
-        Result[I] := (List[I] as TSdkCompiler).Manifest;
-    finally
-      List.Free;
-    end;
-  finally
-    Store.Free;
-  end;
-end;
-
-function InstallCompilerFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions): TCompilerManifest;
-var
-  Store: TSdkComponentStore;
-  Comp: TSdkComponent;
-begin
-  Store := TSdkComponentStore.Create(TSdkCompiler);
-  try
-    Comp := Store.InstallFromZip(ZipPath, ExpectedSha256, Options);
-    try
-      Result := (Comp as TSdkCompiler).Manifest;
-    finally
-      Comp.Free;
-    end;
-  finally
-    Store.Free;
-  end;
-end;
-
-function InstallCompilerFromDirectory(const SourceDir: string;
-  const Options: TSdkInstallOptions): TCompilerManifest;
-var
-  Store: TSdkComponentStore;
-  Comp: TSdkComponent;
-begin
-  Store := TSdkComponentStore.Create(TSdkCompiler);
-  try
-    Comp := Store.InstallFromDirectory(SourceDir, Options);
-    try
-      Result := (Comp as TSdkCompiler).Manifest;
-    finally
-      Comp.Free;
-    end;
-  finally
-    Store.Free;
-  end;
-end;
 
 function InstallRemoteCompilerEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TCompilerManifest;
 var
-  Store: TSdkComponentStore;
-  Comp: TSdkComponent;
+  Component: TSdkComponent;
 begin
-  Store := TSdkComponentStore.Create(TSdkCompiler);
+  Component := InstallRemoteComponent(Entry, Options);
   try
-    Comp := Store.InstallRemote(Entry.Archive, Options);
-    try
-      Result := (Comp as TSdkCompiler).Manifest;
-    finally
-      Comp.Free;
-    end;
+    Result := (Component as TSdkCompiler).Manifest;
   finally
-    Store.Free;
+    Component.Free;
   end;
 end;
 
@@ -326,14 +240,7 @@ end;
 function IsExactRemoteCompilerMatch(const Manifest: TCompilerManifest;
   const Remote: TRemoteComponentEntry): Boolean;
 begin
-  if SameText(Manifest.Id, Remote.Archive.Id) then
-    Exit(True);
-  if (Remote.GitCommit <> '') and (Manifest.GitCommit <> '') and
-     SameText(Manifest.FpcVersion, Remote.FpcVersion) and
-     SameText(Manifest.HostTriplet, Remote.HostTriplet) and
-     SameText(Manifest.GitCommit, Remote.GitCommit) then
-    Exit(True);
-  Result := False;
+  Result := Manifest.BuildInfo.IsSameBuild(Remote.BuildInfo);
 end;
 
 function MatchRemoteCompilerInstallState(const Installed: TCompilerManifestArray;
@@ -356,8 +263,7 @@ begin
     end;
 
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].FpcVersion, Remote.FpcVersion) and
-       SameText(Installed[I].HostTriplet, Remote.HostTriplet) then
+    if Installed[I].BuildInfo.IsSameTarget(Remote.BuildInfo) then
     begin
       Matched := Installed[I];
       UpdateAvailable := True;
@@ -402,107 +308,19 @@ begin
   Result := InstallRemoteCompilerEntry(Entry, Options);
 end;
 
-function InstallCompiler(const Spec: string; Host: TPlatform; const IndexUrl: string;
-  ExplicitHost: Boolean; const Options: TSdkInstallOptions): TCompilerManifest;
-var
-  LocalPath: string;
-  Index: TSdkIndex;
-begin
-  if Trim(Spec) = '' then
-    raise ENikError.Create('Missing Free Pascal version or local component path. Example: `nik sdk install 3.2.2`.');
-
-  if LooksLikeLocalComponentSpec(Spec) then
-  begin
-    LocalPath := ExpandFileName(NormalizeNativeSeparators(Trim(Spec)));
-    if DirectoryExists(LocalPath) then
-    begin
-      if not Options.Quiet then
-        LogPhaseStep(lpExtract, 'Installing Compiler from local directory: `%s`', [LocalPath]);
-      Exit(InstallCompilerFromDirectory(LocalPath, Options));
-    end;
-
-    if FileExists(LocalPath) then
-    begin
-      if not Options.Quiet then
-        LogPhaseStep(lpExtract, 'Installing Compiler from local archive: `%s`', [ExtractFileName(LocalPath)]);
-      Exit(InstallCompilerFromZip(LocalPath, '', Options));
-    end;
-
-    raise ENikError.CreateFmt('Local SDK component archive or directory not found: `%s`', [LocalPath]);
-  end;
-
-  if not IsExactFpcVersion(Spec) then
-    raise ENikError.CreateFmt(
-      'Invalid Free Pascal version `%s` (expected exact version such as `3.2.2` or `3.3.1`, or path to a local component).',
-      [Trim(Spec)]);
-
-  if not Options.Quiet then
-    LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := TSdkRemoteIndex.Fetch(IndexUrl);
-  Result := InstallCompilerFromIndex(Index, Spec, Host, ExplicitHost, Options);
-end;
-
 function InstallCompilerForBuild(const Version: string; Host: TPlatform; ExplicitHost,
   Quiet: Boolean): TCompilerManifest;
 var
   Index: TSdkIndex;
-  Entry: TRemoteComponentEntry;
   InstalledDocs: TDocsManifest;
   Opts: TSdkInstallOptions;
-  UsedFallback: Boolean;
 begin
   if not Quiet then
     LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
   Index := TSdkRemoteIndex.Fetch('');
-  Entry := ResolveRemoteCompilerSpec(Index, Version, Host, ExplicitHost, UsedFallback);
-  if UsedFallback and (not Quiet) then
-    LogInfo('Note: Using x86_64-win64 Compiler on Windows ARM64 (runs seamlessly under emulation).');
   Opts := TSdkInstallOptions.Create(False, Quiet);
-  Result := InstallRemoteCompilerEntry(Entry, Opts);
+  Result := InstallCompilerFromIndex(Index, Version, Host, ExplicitHost, Opts);
   TryEnsureDocsForVersion(Index, Result.FpcVersion, Opts, InstalledDocs);
-end;
-
-function UninstallCompiler(const Version: string; const Target: string): TCompilerUninstallResult;
-var
-  TrimmedVer: string;
-  Installed: TCompilerManifestArray;
-  I, Count: Integer;
-  FoundAny: Boolean;
-begin
-  TrimmedVer := Trim(Version);
-  if TrimmedVer = '' then
-    raise ENikError.Create('Missing Free Pascal version to uninstall. Example: `nik sdk uninstall 3.3.1`.');
-
-  Result := Default(TCompilerUninstallResult);
-  if (Trim(Target) = '') and IsExactFpcVersion(TrimmedVer) and
-     (not TryResolveInstalledCompiler(TrimmedVer, Result.Removed)) then
-  begin
-    Installed := ListInstalledCompilers;
-    FoundAny := False;
-    for I := 0 to High(Installed) do
-      if SameText(Installed[I].FpcVersion, TrimmedVer) then
-      begin
-        Result.Removed := Installed[I];
-        FoundAny := True;
-        Break;
-      end;
-    if not FoundAny then
-      Result.Removed := RequireInstalledCompiler(TrimmedVer);
-  end
-  else
-    Result.Removed := RequireInstalledCompilerForTarget(TrimmedVer, Target);
-
-  DeleteDirectoryRecursive(Result.Removed.InstallPath);
-
-  Count := 0;
-  Installed := ListInstalledCompilers;
-  for I := 0 to High(Installed) do
-    if SameText(Installed[I].FpcVersion, Result.Removed.FpcVersion) then
-    begin
-      SetLength(Result.Remaining, Count + 1);
-      Result.Remaining[Count] := Installed[I];
-      Inc(Count);
-    end;
 end;
 
 end.

@@ -31,48 +31,7 @@ type
 implementation
 
 uses
-  Zipper, nik.paths, nik.fs, nik.process, nik.sha256, nik.download, nik.testkit;
-
-procedure ZipDirContents(const ZipPath, SourceDir, Prefix: string);
-var
-  Zip: TZipper;
-
-  procedure AddDir(const AbsDir, RelPrefix: string);
-  var
-    Rec: TSearchRec;
-    AbsChild, RelChild: string;
-  begin
-    if FindFirst(JoinPath(AbsDir, '*'), faAnyFile, Rec) <> 0 then
-      Exit;
-    try
-      repeat
-        if (Rec.Name = '.') or (Rec.Name = '..') then
-          Continue;
-        AbsChild := JoinPath(AbsDir, Rec.Name);
-        if RelPrefix <> '' then
-          RelChild := RelPrefix + '/' + Rec.Name
-        else
-          RelChild := Rec.Name;
-        if (Rec.Attr and faDirectory) <> 0 then
-          AddDir(AbsChild, RelChild)
-        else
-          Zip.Entries.AddFileEntry(AbsChild, RelChild);
-      until FindNext(Rec) <> 0;
-    finally
-      FindClose(Rec);
-    end;
-  end;
-
-begin
-  Zip := TZipper.Create;
-  try
-    Zip.FileName := ZipPath;
-    AddDir(SourceDir, Prefix);
-    Zip.ZipAllFiles;
-  finally
-    Zip.Free;
-  end;
-end;
+  nik.paths, nik.fs, nik.process, nik.sha256, nik.download, nik.testkit, nik.sdk.testkit;
 
 function CreateTargetUnitsFixture(const BaseDir, ComponentId, FpcVer, Triplet: string): string;
 var
@@ -238,7 +197,7 @@ begin
   SrcTgt := CreateTargetUnitsFixture(JoinPath(FDir, 'zipsrc'),
     'nikrun-fpc-target-3.3.1-x86_64-linux', '3.3.1', 'x86_64-linux');
   FlatZip := JoinPath(FDir, 'flat-target.zip');
-  ZipDirContents(FlatZip, SrcTgt, '');
+  ZipDirectory(FlatZip, SrcTgt, '');
   Hash := Sha256FileHex(FlatZip);
 
   Store := TSdkComponentStore.Create(TSdkTargetUnits);
@@ -271,7 +230,7 @@ begin
 
     // Wrapped single-root zip without sidecar succeeds
     WrappedZip := JoinPath(FDir, 'wrapped-target.zip');
-    ZipDirContents(WrappedZip, SrcTgt, 'nikrun-fpc-target-3.3.1-x86_64-linux');
+    ZipDirectory(WrappedZip, SrcTgt, 'nikrun-fpc-target-3.3.1-x86_64-linux');
     Comp := Store.InstallFromZip(WrappedZip, '', TSdkInstallOptions.Create(True, True));
     try
       AssertEquals('nikrun-fpc-target-3.3.1-x86_64-linux', Comp.Id);
@@ -284,7 +243,7 @@ begin
     SrcSys := CreateSysrootFixture(JoinPath(FDir, 'zipsrc2'),
       'nikrun-sysroot-glibc2.31-x86_64-linux', 'x86_64-linux');
     SysZip := JoinPath(FDir, 'sysroot.zip');
-    ZipDirContents(SysZip, SrcSys, 'nikrun-sysroot-glibc2.31-x86_64-linux');
+    ZipDirectory(SysZip, SrcSys, 'nikrun-sysroot-glibc2.31-x86_64-linux');
     Err := '';
     try
       Store.InstallFromZip(SysZip, '', TSdkInstallOptions.Create(True, True)).Free;
@@ -308,7 +267,7 @@ begin
   SrcSys := CreateSysrootFixture(JoinPath(FDir, 'remsrc'),
     'nikrun-sysroot-glibc2.31-x86_64-linux', 'x86_64-linux');
   ZipPath := JoinPath(FDir, 'remote-sysroot.zip');
-  ZipDirContents(ZipPath, SrcSys, 'nikrun-sysroot-glibc2.31-x86_64-linux');
+  ZipDirectory(ZipPath, SrcSys, 'nikrun-sysroot-glibc2.31-x86_64-linux');
 
   Archive := Default(TRemoteComponentArchive);
   Archive.Id := 'nikrun-sysroot-glibc2.31-x86_64-linux';
@@ -385,7 +344,7 @@ begin
     SrcSys := CreateSysrootFixture(JoinPath(FDir, 'leftoversrc'),
       'nikrun-sysroot-glibc2.31-x86_64-linux', 'x86_64-linux');
     ZipPath := JoinPath(FDir, 'sysroot-clean.zip');
-    ZipDirContents(ZipPath, SrcSys, '');
+    ZipDirectory(ZipPath, SrcSys, '');
 
     Archive := Default(TRemoteComponentArchive);
     Archive.Id := 'nikrun-sysroot-glibc2.31-x86_64-linux';

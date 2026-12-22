@@ -1,6 +1,6 @@
 unit nik.sdk.store;
 
-{ Single storage engine for all four SDK component kinds (~/.nikrun/sdk/<kind>/<id>/component.json).
+{ Single storage engine for all SDK component kinds (~/.nikrun/sdk/<kind>/<id>/component.json).
   Created with a TSdkComponentClass: lists installed components, verifies SHA-256 checksums,
   stages .zip archives and local directories, checks integrity before atomic swap, cleans up
   leftovers of terminated processes, and removes installed components. }
@@ -20,6 +20,12 @@ type
     FComponentClass: TSdkComponentClass;
     function LocateExtractedRoot(const StagingDir: string): string;
     procedure SwapInDirectory(const NewDir, DestDir: string);
+    { The intact installation of ComponentId, configured, unless Options.Force. The caller frees it. }
+    function TryReuseInstalled(const ComponentId: string; const Options: TSdkInstallOptions;
+      out Existing: TSdkComponent): Boolean;
+    { TryReuseInstalled for a local component, and says what happens to an existing directory. }
+    function KeepInstalled(const ComponentId: string; const Options: TSdkInstallOptions;
+      out Existing: TSdkComponent): Boolean;
     { InstallFromZip; the archive has to hold the component that Expected names, when it names one. }
     function InstallArchive(const ZipPath, ExpectedSha256: string; const Options: TSdkInstallOptions;
       const Expected: TRemoteComponentArchive): TSdkComponent;
@@ -155,6 +161,37 @@ begin
   end;
 end;
 
+function TSdkComponentStore.TryReuseInstalled(const ComponentId: string; const Options: TSdkInstallOptions;
+  out Existing: TSdkComponent): Boolean;
+begin
+  Existing := nil;
+  if Options.Force or (not IsSafePathSegment(ComponentId)) or
+     (not IsValidInstalledDir(JoinPath(RootDir, ComponentId), Existing)) then
+    Exit(False);
+  try
+    Existing.EnsureConfigured;
+  except
+    FreeAndNil(Existing);
+    raise;
+  end;
+  Result := True;
+end;
+
+function TSdkComponentStore.KeepInstalled(const ComponentId: string; const Options: TSdkInstallOptions;
+  out Existing: TSdkComponent): Boolean;
+var
+  DestDir: string;
+begin
+  DestDir := JoinPath(RootDir, ComponentId);
+  Result := TryReuseInstalled(ComponentId, Options, Existing);
+  if Options.Quiet then
+    Exit;
+  if Result then
+    LogInfo('%s `%s` is already installed at `%s` (use `--force` to reinstall).', [KindLabel, ComponentId, DestDir])
+  else if (not Options.Force) and DirectoryExists(DestDir) then
+    LogInfo('Replacing the damaged %s installation at `%s`.', [KindLabel, DestDir]);
+end;
+
 function TSdkComponentStore.List: TSdkComponentList;
 var
   Dir, CandidateDir: string;
@@ -182,10 +219,7 @@ begin
 
           CandidateDir := JoinPath(Dir, Rec.Name);
           if FComponentClass.TryLoadFrom(CandidateDir, Comp) then
-          begin
-            Comp.InstallPath := CandidateDir;
             Result.Add(Comp);
-          end;
         until FindNext(Rec) <> 0;
       finally
         FindClose(Rec);
@@ -209,10 +243,7 @@ begin
   CandidateDir := JoinPath(RootDir, ComponentId);
   if not DirectoryExists(CandidateDir) then
     Exit;
-  if FComponentClass.TryLoadFrom(CandidateDir, Result) then
-    Result.InstallPath := CandidateDir
-  else
-    Result := nil;
+  FComponentClass.TryLoadFrom(CandidateDir, Result);
 end;
 
 function TSdkComponentStore.IsValidInstalledDir(const Dir: string; out Existing: TSdkComponent): Boolean;
@@ -223,7 +254,6 @@ begin
     Exit;
   if not FComponentClass.TryLoadFrom(Dir, Existing) then
     Exit;
-  Existing.InstallPath := Dir;
   if Existing.IsInstalledIntact then
     Result := True
   else
@@ -296,33 +326,13 @@ begin
     ExtractedRoot := LocateExtractedRoot(StagingDir);
     Comp := FComponentClass.LoadFrom(ExtractedRoot);
     try
-      Comp.InstallPath := ExtractedRoot;
       if Expected.Id <> '' then
         CheckExtractedComponent(ExtractedRoot, Expected);
       Comp.CheckBeforeInstall(ExtractFileName(ZipPath));
 
       DestDir := JoinPath(BaseDir, Comp.Id);
-      if DirectoryExists(DestDir) then
-      begin
-        if (not Options.Force) and IsValidInstalledDir(DestDir, Existing) then
-        begin
-          try
-            Existing.EnsureConfigured;
-            if not Options.Quiet then
-              LogInfo('%s `%s` is already installed at `%s` (use `--force` to reinstall).',
-                [KindLabel, Comp.Id, DestDir]);
-            Result := Existing;
-            Existing := nil;
-            Exit;
-          finally
-            Existing.Free;
-            FreeAndNil(Comp);
-          end;
-        end;
-
-        if (not Options.Force) and (not Options.Quiet) then
-          LogInfo('Replacing the damaged %s installation at `%s`.', [KindLabel, DestDir]);
-      end;
+      if KeepInstalled(Comp.Id, Options, Existing) then
+        Exit(Existing);
 
       SwapInDirectory(ExtractedRoot, DestDir);
       Comp.InstallPath := DestDir;
@@ -352,7 +362,6 @@ begin
 
   Comp := FComponentClass.LoadFrom(SourceDir);
   try
-    Comp.InstallPath := SourceDir;
     Comp.CheckBeforeInstall(SourceDir);
 
     BaseDir := RootDir;
@@ -363,26 +372,8 @@ begin
 
     if not SameText(NormSrc, NormDest) then
     begin
-      if DirectoryExists(DestDir) then
-      begin
-        if (not Options.Force) and IsValidInstalledDir(DestDir, Existing) then
-        begin
-          try
-            Existing.EnsureConfigured;
-            if not Options.Quiet then
-              LogInfo('%s `%s` is already installed at `%s` (use `--force` to reinstall).',
-                [KindLabel, Comp.Id, DestDir]);
-            Result := Existing;
-            Existing := nil;
-            Exit;
-          finally
-            Existing.Free;
-          end;
-        end;
-
-        if (not Options.Force) and (not Options.Quiet) then
-          LogInfo('Replacing the damaged %s installation at `%s`.', [KindLabel, DestDir]);
-      end;
+      if KeepInstalled(Comp.Id, Options, Existing) then
+        Exit(Existing);
 
       CleanupLeftovers;
       StagingDir := JoinPath(BaseDir, Format('%s%d-%d', [SDK_STAGING_DIR_MARKER, GetProcessID, GetTickCount64]));
@@ -414,28 +405,17 @@ end;
 function TSdkComponentStore.InstallRemote(const Archive: TRemoteComponentArchive;
   const Options: TSdkInstallOptions): TSdkComponent;
 var
-  DestDir, DownloadDir, DownloadedZip: string;
+  DownloadDir, DownloadedZip: string;
   Existing: TSdkComponent;
 begin
-  if (Archive.Id <> '') and IsSafePathSegment(Archive.Id) then
+  if TryReuseInstalled(Archive.Id, Options, Existing) then
   begin
-    DestDir := JoinPath(RootDir, Archive.Id);
-    if (not Options.Force) and DirectoryExists(DestDir) and IsValidInstalledDir(DestDir, Existing) then
+    if not Options.Quiet then
     begin
-      try
-        Existing.EnsureConfigured;
-        if not Options.Quiet then
-        begin
-          LogSuccess('%s `%s` is already installed at `%s`', [KindLabel, Archive.Id, DestDir]);
-          LogInfo('Pass --force to re-download and reinstall.');
-        end;
-        Result := Existing;
-        Existing := nil;
-        Exit;
-      finally
-        Existing.Free;
-      end;
+      LogSuccess('%s `%s` is already installed at `%s`', [KindLabel, Archive.Id, Existing.InstallPath]);
+      LogInfo('Pass --force to re-download and reinstall.');
     end;
+    Exit(Existing);
   end;
 
   Archive.ValidateForInstall;

@@ -25,7 +25,7 @@ type
 implementation
 
 uses
-  Classes, jsonparser, nik.compiler.diag, Pascaline.Cli.Command, nik.paths, nik.fs, nik.sdk.component.compiler, nik.sdk.resolve,
+  Classes, jsonparser, nik.compiler.diag, Pascaline.Cli.Command, nik.paths, nik.fs, nik.sdk.component.compiler, nik.sdk.installed,
   nik.cmd.tests, nik.testkit, nik.test.coverage.report, nik.test.coverage.testkit;
 
 procedure TTestCoverageTests.SetUp;

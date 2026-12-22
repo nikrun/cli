@@ -120,7 +120,7 @@ uses
   PascalParserTool, PascalReaderTool, FindDeclarationTool, IdentCompletionTool,
   DefineTemplates, BasicCodeTools, LinkScanner, SourceChanger, ExprEval, SourceLog,
   CTUnitGraph, KeywordFuncLists,
-  nik.types, nik.platform, nik.paths, nik.fs, nik.cache, nik.sdk.component.compiler, nik.sdk.resolve, nik.fpc.catalog,
+  nik.types, nik.platform, nik.paths, nik.fs, nik.cache, nik.sdk.component.compiler, nik.sdk.installed, nik.fpc.catalog,
   nik.docs.model, nik.docs.render,
   nik.lsp.directives, nik.lsp.codetools, nik.lsp.pasdoc, nik.lsp.inactive, nik.lsp.positions,
   nik.lsp.params, nik.lsp.hover;

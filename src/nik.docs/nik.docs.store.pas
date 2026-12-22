@@ -251,14 +251,12 @@ end;
 
 class function TNikDocsStore.CreateForFpcVersion(const FpcVersion: string): TNikDocsStore;
 var
-  Installed: TDocsManifestArray;
   Found: TDocsManifest;
 begin
   Result := nil;
   if Trim(FpcVersion) = '' then
     Exit;
-  Installed := ListInstalledDocs;
-  if not TryFindInstalledDocs(Installed, FpcVersion, Found) then
+  if not TryFindInstalledDocs(FpcVersion, Found) then
     Exit;
   if not Found.IsHealthy then
     Exit;

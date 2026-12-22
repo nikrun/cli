@@ -106,7 +106,7 @@ implementation
 
 uses
   CodeToolManager,
-  nik.types, nik.platform, nik.host, nik.paths, nik.paths.patterns, nik.fs, nik.sdk, nik.sdk.resolve,
+  nik.types, nik.platform, nik.host, nik.paths, nik.paths.patterns, nik.fs, nik.sdk, nik.sdk.installed,
   nik.manifest.types, nik.manifest.kind, nik.manifest.io, nik.pkg.types, nik.project;
 
 const

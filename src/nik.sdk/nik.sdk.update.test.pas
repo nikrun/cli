@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry,
-  nik.sdk.component, nik.sdk.resolve, nik.sdk.update;
+  nik.sdk.component, nik.sdk.installed, nik.sdk.resolve, nik.sdk.update;
 
 type
   TSdkUpdateTests = class(TTestCase)
@@ -24,49 +24,8 @@ type
 implementation
 
 uses
-  Zipper, nik.sdk, nik.paths, nik.fs, nik.host, nik.sha256, nik.testkit,
+  nik.sdk, nik.paths, nik.fs, nik.host, nik.sha256, nik.testkit, nik.sdk.testkit,
   nik.sdk.component.targetunits, nik.sdk.component.docs, nik.sdk.resolve.cross, nik.sdk.resolve.docs;
-
-procedure ZipDirFlat(const ZipPath, SourceDir: string);
-var
-  Zip: TZipper;
-
-  procedure AddDir(const AbsDir, RelPrefix: string);
-  var
-    Rec: TSearchRec;
-    AbsChild, RelChild: string;
-  begin
-    if FindFirst(JoinPath(AbsDir, '*'), faAnyFile, Rec) <> 0 then
-      Exit;
-    try
-      repeat
-        if (Rec.Name = '.') or (Rec.Name = '..') then
-          Continue;
-        AbsChild := JoinPath(AbsDir, Rec.Name);
-        if RelPrefix <> '' then
-          RelChild := RelPrefix + '/' + Rec.Name
-        else
-          RelChild := Rec.Name;
-        if (Rec.Attr and faDirectory) <> 0 then
-          AddDir(AbsChild, RelChild)
-        else
-          Zip.Entries.AddFileEntry(AbsChild, RelChild);
-      until SysUtils.FindNext(Rec) <> 0;
-    finally
-      SysUtils.FindClose(Rec);
-    end;
-  end;
-
-begin
-  Zip := TZipper.Create;
-  try
-    Zip.FileName := ZipPath;
-    AddDir(SourceDir, '');
-    Zip.ZipAllFiles;
-  finally
-    Zip.Free;
-  end;
-end;
 
 procedure TSdkUpdateTests.SetUp;
 begin
@@ -102,7 +61,7 @@ begin
   EnsureDirExists(MirrorDir);
   WriteFakeSdkBuild(StagingSrc, NewCompId, '3.3.1', 'newcommit', '2026-06-01T00:00:00Z');
   ZipPath := JoinPath(MirrorDir, NewCompId + '.zip');
-  ZipDirFlat(ZipPath, JoinPath(JoinPath(JoinPath(StagingSrc, 'sdk'), 'compilers'), NewCompId));
+  ZipDirectory(ZipPath, JoinPath(JoinPath(JoinPath(StagingSrc, 'sdk'), 'compilers'), NewCompId));
 
   IndexPath := JoinPath(MirrorDir, 'index.json');
   WriteFileTextUtf8(IndexPath,
@@ -173,15 +132,15 @@ begin
 
   WriteFakeSdkBuild(StagingComp, CompId331, '3.3.1', 'cur331', '2026-06-01T00:00:00Z');
   CompZip := JoinPath(MirrorDir, CompId331 + '.zip');
-  ZipDirFlat(CompZip, JoinPath(JoinPath(JoinPath(StagingComp, 'sdk'), 'compilers'), CompId331));
+  ZipDirectory(CompZip, JoinPath(JoinPath(JoinPath(StagingComp, 'sdk'), 'compilers'), CompId331));
 
   WriteDocsStage(StagingDocs331, Docs331Id, '3.3.1', 'doc331', '2026-12-15T00:00:00Z', scInsider);
   DocsZip331 := JoinPath(MirrorDir, Docs331Id + '.zip');
-  ZipDirFlat(DocsZip331, StagingDocs331);
+  ZipDirectory(DocsZip331, StagingDocs331);
 
   WriteDocsStage(StagingDocs322, NewDocs322Id, '3.2.2', 'newdoc322', '2026-12-15T00:00:00Z', scStable);
   DocsZip322 := JoinPath(MirrorDir, NewDocs322Id + '.zip');
-  ZipDirFlat(DocsZip322, StagingDocs322);
+  ZipDirectory(DocsZip322, StagingDocs322);
 
   IndexPath := JoinPath(MirrorDir, 'index.json');
   WriteFileTextUtf8(IndexPath,

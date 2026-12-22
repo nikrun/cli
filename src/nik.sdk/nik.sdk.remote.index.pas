@@ -6,7 +6,7 @@ unit nik.sdk.remote.index;
 interface
 
 uses
-  SysUtils, fpjson, nik.platform, nik.sdk, nik.sdk.component;
+  SysUtils, fpjson, nik.platform, nik.sdk, nik.sdk.component, nik.sdk.buildinfo;
 
 const
   SDK_INDEX_SCHEMA_VERSION = 1;
@@ -45,11 +45,8 @@ type
     // Compiler, Target Units and Documentation
     Channel: TSdkChannel;
     FpcVersion: string;
-    GitRepo: string;
     GitRef: string;
     GitCommit: string;
-    // Documentation
-    FpcRef: string;
 
     // Compiler and Cross-Tools
     HostOs: string;
@@ -69,22 +66,20 @@ type
 
     // Sysroot
     Baseline: string;
-    Distro: string;
-    DynamicLinker: string;
 
     function HostPlatform: TPlatform;
     function TargetPlatform: TPlatform;
     { The host of a Compiler or of Cross-Tools, the target of Target Units or a Sysroot; unknown for
       Documentation. }
     function Platform: TPlatform;
+    function BuildInfo: TSdkBuildInfo;
     function SupportsCrossCpu(Cpu: TCpuArch): Boolean;
     { Whether Cross-Tools build for WantedOs and Target; either may be unknown. }
     function SupportsTarget(WantedOs: TOs; Target: TPlatform): Boolean;
   end;
   TRemoteComponentArray = array of TRemoteComponentEntry;
 
-  { The entries of each kind are sorted by Free Pascal version (oldest first), platform, and build date
-    (newest first). }
+  { The entries of each kind are in the order of TSdkBuildInfo.CompareTo. }
   TSdkIndex = record
     SchemaVersion: Integer;
     ReleaseTag: string;
@@ -101,6 +96,9 @@ type
       Free Pascal version. }
     function TryFindNewest(Kind: TSdkComponentKind; const FpcVersion: string; Platform: TPlatform;
       out Entry: TRemoteComponentEntry; const GitCommit: string = ''): Boolean;
+    { The Git commit (or, without one, the id) of the newest build for the version and platform of Installed when
+      that is another build, else ''. }
+    function NewerBuildOf(Kind: TSdkComponentKind; const Installed: TSdkBuildInfo): string;
     { The Target Units of FpcVersion for Target that were built from PreferredCommit, else (unless
       ExactCommitOnly) the newest ones. }
     function TryFindTargetUnits(const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
@@ -212,8 +210,8 @@ begin
     Result.Channel := ParseSdkChannel(JsonGetStr(ItemObj, 'channel'),
       Format('index.json (%s ''%s'')', [SdkComponentKindLabel(Archive.Kind), Archive.Id]));
   Result.FpcVersion := JsonPathText(ItemObj, 'fpc.version');
-  Result.FpcRef := JsonPathText(ItemObj, 'fpc.ref');
-  ReadGitJson(ItemObj, Result.GitRepo, Result.GitRef, Result.GitCommit);
+  Result.GitRef := JsonPathText(ItemObj, 'git.ref');
+  Result.GitCommit := JsonPathText(ItemObj, 'git.commit');
   ReadPlatformJson(ItemObj, 'host', Result.HostOs, Result.HostCpuArch, Result.HostTriplet);
   Result.CrossCpus := ReadStringArray(ItemObj, 'crossCpus');
   ReadPlatformJson(ItemObj, 'target', Result.TargetOs, Result.TargetCpuArch, Result.TargetTriplet);
@@ -222,28 +220,11 @@ begin
   Result.Version := JsonGetStr(ItemObj, 'version');
   Result.Targets := ReadStringArray(ItemObj, 'targets');
   Result.Baseline := JsonGetStr(ItemObj, 'baseline');
-  Result.Distro := JsonGetStr(ItemObj, 'distro');
-  Result.DynamicLinker := JsonGetStr(ItemObj, 'dynamicLinker');
-end;
-
-function CompareEntries(const Left, Right: TRemoteComponentEntry): Integer;
-begin
-  // Oldest version first, compared by number (3.2.2 before 3.10.0)
-  Result := CompareFpcVersionDesc(Right.FpcVersion, Left.FpcVersion);
-  if Result <> 0 then Exit;
-  Result := CompareText(Left.Platform.OsName, Right.Platform.OsName);
-  if Result <> 0 then Exit;
-  Result := CompareText(Left.Platform.CpuArchName, Right.Platform.CpuArchName);
-  if Result <> 0 then Exit;
-  // The newest build of the same version and platform first
-  Result := CompareText(Right.BuiltAtUtc, Left.BuiltAtUtc);
-  if Result <> 0 then Exit;
-  Result := CompareText(Left.Archive.Id, Right.Archive.Id);
 end;
 
 function CompareEntriesAt(Context: Pointer; Left, Right: Integer): Integer;
 begin
-  Result := CompareEntries(PRemoteComponentArray(Context)^[Left], PRemoteComponentArray(Context)^[Right]);
+  Result := PRemoteComponentArray(Context)^[Left].BuildInfo.CompareTo(PRemoteComponentArray(Context)^[Right].BuildInfo);
 end;
 
 { The entries of Kind in index.json, sorted; nil without a list. An entry without an id is left out. }
@@ -336,31 +317,47 @@ end;
 
 { TRemoteComponentEntry }
 
-function PlatformOf(const Cpu, Os, Triplet: string): TPlatform;
-begin
-  Result := TPlatform.FromParts(Cpu, Os);
-  if not Result.IsKnown then
-    Result := TPlatform.Parse(Triplet);
-end;
-
 function TRemoteComponentEntry.HostPlatform: TPlatform;
 begin
-  Result := PlatformOf(HostCpuArch, HostOs, HostTriplet);
+  Result := PlatformOfParts(HostCpuArch, HostOs, HostTriplet);
 end;
 
 function TRemoteComponentEntry.TargetPlatform: TPlatform;
 begin
-  Result := PlatformOf(TargetCpuArch, TargetOs, TargetTriplet);
+  Result := PlatformOfParts(TargetCpuArch, TargetOs, TargetTriplet);
 end;
 
 function TRemoteComponentEntry.Platform: TPlatform;
 begin
-  if Archive.Kind in [sckCompiler, sckCrossTools] then
-    Result := HostPlatform
-  else if Archive.Kind in [sckTargetUnits, sckSysroot] then
-    Result := TargetPlatform
+  Result := BuildInfo.Platform;
+end;
+
+function TRemoteComponentEntry.BuildInfo: TSdkBuildInfo;
+begin
+  Result := Default(TSdkBuildInfo);
+  Result.Id := Archive.Id;
+  Result.Channel := Channel;
+  Result.FpcVersion := FpcVersion;
+  if Archive.Kind = sckCrossTools then
+    Result.Version := Version
+  else if Archive.Kind = sckSysroot then
+    Result.Version := Baseline
   else
-    Result := TPlatform.Unknown;
+    Result.Version := FpcVersion;
+  Result.GitCommit := GitCommit;
+  Result.BuiltAtUtc := BuiltAtUtc;
+  if Archive.Kind in [sckCompiler, sckCrossTools] then
+  begin
+    Result.Os := HostOs;
+    Result.CpuArch := HostCpuArch;
+    Result.Triplet := HostTriplet;
+  end
+  else if Archive.Kind in [sckTargetUnits, sckSysroot] then
+  begin
+    Result.Os := TargetOs;
+    Result.CpuArch := TargetCpuArch;
+    Result.Triplet := TargetTriplet;
+  end;
 end;
 
 function TRemoteComponentEntry.SupportsCrossCpu(Cpu: TCpuArch): Boolean;
@@ -455,6 +452,19 @@ begin
   Result := Newest >= 0;
   if Result then
     Entry := Candidates[Newest];
+end;
+
+function TSdkIndex.NewerBuildOf(Kind: TSdkComponentKind; const Installed: TSdkBuildInfo): string;
+var
+  Newest: TRemoteComponentEntry;
+begin
+  Result := '';
+  if (not TryFindNewest(Kind, Installed.FpcVersion, Installed.Platform, Newest)) or
+     Installed.IsSameBuild(Newest.BuildInfo) then
+    Exit;
+  Result := Newest.GitCommit;
+  if Result = '' then
+    Result := Newest.Archive.Id;
 end;
 
 function TSdkIndex.TryFindTargetUnits(const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;

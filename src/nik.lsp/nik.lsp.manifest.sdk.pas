@@ -36,7 +36,7 @@ implementation
 
 uses
   SysUtils, Types, nik.host, nik.platform, nik.paths, nik.log, nik.sort, nik.sdk, nik.sdk.remote,
-  nik.sdk.resolve;
+  nik.sdk.installed, nik.sdk.resolve;
 
 { TSdkVersionCandidate }
 

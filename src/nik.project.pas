@@ -162,7 +162,7 @@ function ProjectCompileResultOf(const Prepared: TPreparedProjectTarget;
 implementation
 
 uses
-  nik.host, nik.paths, nik.log, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.resolve, nik.sdk.resolve.cross,
+  nik.host, nik.paths, nik.log, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.installed, nik.sdk.resolve, nik.sdk.resolve.cross,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler,
   nik.pkg.resolve, nik.gen;
 
@@ -513,7 +513,6 @@ var
   ReqTarget, MachineTarget: TPlatform;
   ForTest, RequireManifestEntry: Boolean;
   InstalledCompilers: TCompilerManifestArray;
-  InstalledUnits: TTargetUnitsManifestArray;
   DummyUnits: TTargetUnitsManifest;
   DummyCompiler: TCompilerManifest;
   HasNativeWithCross, HasEmulated, HasTargetUnitsLocal: Boolean;
@@ -584,8 +583,7 @@ begin
       DummyCompiler) and DummyCompiler.FindCrossCompiler(ReqTarget.CpuArchName, DummyPath);
     HasEmulated := TryFindInstalledCompilerBuild(InstalledCompilers, Result.FpcSpec, ReqTarget,
       DummyCompiler);
-    InstalledUnits := ListInstalledTargetUnits;
-    HasTargetUnitsLocal := TryFindInstalledTargetUnits(InstalledUnits, Result.FpcSpec, ReqTarget, '',
+    HasTargetUnitsLocal := TryFindInstalledTargetUnits(Result.FpcSpec, ReqTarget, '',
       DummyUnits);
 
     if (HasNativeWithCross and ((Options.AutoInstallSdk and (not Options.Offline)) or HasTargetUnitsLocal)) or
@@ -715,7 +713,7 @@ begin
   Problem := '';
   InstallHint := Format('(run `nik sdk install %s --target %s` or `nik build`)',
     [HostSdk.FpcVersion, Target.Triplet]);
-  Setup.HasTargetUnits := TryFindInstalledTargetUnits(ListInstalledTargetUnits, HostSdk.FpcVersion,
+  Setup.HasTargetUnits := TryFindInstalledTargetUnits(HostSdk.FpcVersion,
     Target, HostSdk.GitCommit, Setup.TargetUnits);
   if not Setup.HasTargetUnits then
   begin
@@ -726,7 +724,7 @@ begin
   if ClassifyCrossBuild(HostSdk.HostPlatform, Target) <> cbmCrossLinuxBinutils then
     Exit(True);
 
-  Setup.Toolchain.HasCrossTools := TryFindInstalledCrossTools(ListInstalledCrossTools, HostSdk.HostPlatform,
+  Setup.Toolchain.HasCrossTools := TryFindInstalledCrossTools(HostSdk.HostPlatform,
     osLinux, Target, Setup.Toolchain.CrossTools);
   if not Setup.Toolchain.HasCrossTools then
   begin
@@ -746,7 +744,7 @@ begin
     Setup.EffectiveSysrootPath := GivenDir;
     Exit(True);
   end;
-  Setup.Toolchain.HasSysroot := TryFindInstalledSysroot(ListInstalledSysroots, Target,
+  Setup.Toolchain.HasSysroot := TryFindInstalledSysroot(Target,
     Setup.Toolchain.Sysroot);
   if not Setup.Toolchain.HasSysroot then
   begin

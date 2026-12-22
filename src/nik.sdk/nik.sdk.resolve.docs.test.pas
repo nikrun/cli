@@ -18,55 +18,14 @@ type
     procedure SetUp; override;
     procedure TearDown; override;
   published
-    procedure TestLocalInstallMatchAndUninstall;
+    procedure TestFindInstalledDocs;
     procedure TestTryEnsureDocsForVersionInstallsAndSkipsMissingIndex;
   end;
 
 implementation
 
 uses
-  Zipper, nik.paths, nik.fs, nik.sha256, nik.testkit;
-
-procedure ZipDirFlat(const ZipPath, SourceDir: string);
-var
-  Zip: TZipper;
-
-  procedure AddDir(const AbsDir, RelPrefix: string);
-  var
-    Rec: TSearchRec;
-    AbsChild, RelChild: string;
-  begin
-    if FindFirst(JoinPath(AbsDir, '*'), faAnyFile, Rec) <> 0 then
-      Exit;
-    try
-      repeat
-        if (Rec.Name = '.') or (Rec.Name = '..') then
-          Continue;
-        AbsChild := JoinPath(AbsDir, Rec.Name);
-        if RelPrefix <> '' then
-          RelChild := RelPrefix + '/' + Rec.Name
-        else
-          RelChild := Rec.Name;
-        if (Rec.Attr and faDirectory) <> 0 then
-          AddDir(AbsChild, RelChild)
-        else
-          Zip.Entries.AddFileEntry(AbsChild, RelChild);
-      until SysUtils.FindNext(Rec) <> 0;
-    finally
-      SysUtils.FindClose(Rec);
-    end;
-  end;
-
-begin
-  Zip := TZipper.Create;
-  try
-    Zip.FileName := ZipPath;
-    AddDir(SourceDir, '');
-    Zip.ZipAllFiles;
-  finally
-    Zip.Free;
-  end;
-end;
+  nik.paths, nik.fs, nik.sha256, nik.testkit, nik.sdk.testkit;
 
 procedure WriteFakeDocsDir(const Dir, DocsId, FpcVer, Commit, BuiltAtUtc: string; Channel: TSdkChannel);
 var
@@ -102,43 +61,17 @@ begin
   DeleteDirectoryRecursive(FDir);
 end;
 
-procedure TSdkResolveDocsTests.TestLocalInstallMatchAndUninstall;
+procedure TSdkResolveDocsTests.TestFindInstalledDocs;
 var
-  SrcDir, DocsId: string;
-  Installed: TDocsManifest;
-  AllDocs: TDocsManifestArray;
-  Entry: TRemoteComponentEntry;
-  Matched: TDocsManifest;
-  UpdateAvail: Boolean;
-  Uninst: TDocsUninstallResult;
+  Found: TDocsManifest;
 begin
-  DocsId := 'nikrun-fpc-docs-3.3.1-aaa11111';
-  SrcDir := JoinPath(FDir, DocsId);
-  WriteFakeDocsDir(SrcDir, DocsId, '3.3.1', 'aaa11111', '2026-12-10T00:00:00Z', scInsider);
-
-  Installed := InstallDocs(SrcDir, '', TSdkInstallOptions.Create(False, True));
-  AssertEquals(DocsId, Installed.Id);
-  AssertTrue(Installed.IsHealthy);
-
-  AllDocs := ListInstalledDocs;
-  AssertEquals(1, Length(AllDocs));
-
-  Entry := Default(TRemoteComponentEntry);
-  Entry.Archive.Id := DocsId;
-  Entry.FpcVersion := '3.3.1';
-  Entry.GitCommit := 'aaa11111';
-  AssertTrue(MatchRemoteDocsInstallState(AllDocs, Entry, Matched, UpdateAvail));
-  AssertFalse('same commit is not an update', UpdateAvail);
-
-  Entry.Archive.Id := 'nikrun-fpc-docs-3.3.1-bbb22222';
-  Entry.GitCommit := 'bbb22222';
-  AssertTrue(MatchRemoteDocsInstallState(AllDocs, Entry, Matched, UpdateAvail));
-  AssertTrue('different commit is an update', UpdateAvail);
-
-  Uninst := UninstallDocs('3.3.1');
-  AssertEquals(DocsId, Uninst.Removed.Id);
-  AssertEquals(0, Length(Uninst.Remaining));
-  AssertEquals(0, Length(ListInstalledDocs));
+  AssertFalse('none installed', TryFindInstalledDocs('3.3.1', Found));
+  InstallFakeComponent(sckDocs, 'docs-old', '3.3.1', '', 'aaaa', '2026-01-01T00:00:00Z');
+  InstallFakeComponent(sckDocs, 'docs-new', '3.3.1', '', 'bbbb', '2026-06-01T00:00:00Z');
+  InstallFakeComponent(sckDocs, 'docs-322', '3.2.2', '', 'cccc', '2026-12-01T00:00:00Z');
+  AssertTrue(TryFindInstalledDocs(' 3.3.1 ', Found));
+  AssertEquals('the newest build', 'docs-new', Found.Id);
+  AssertFalse('no exact version', TryFindInstalledDocs('3.3', Found));
 end;
 
 procedure TSdkResolveDocsTests.TestTryEnsureDocsForVersionInstallsAndSkipsMissingIndex;
@@ -155,7 +88,7 @@ begin
   SrcDir := JoinPath(FDir, DocsId);
   WriteFakeDocsDir(SrcDir, DocsId, '3.3.1', 'cccc3333', '2026-12-15T00:00:00Z', scInsider);
   ZipPath := JoinPath(FDir, DocsId + '.zip');
-  ZipDirFlat(ZipPath, SrcDir);
+  ZipDirectory(ZipPath, SrcDir);
 
   Index := TSdkIndex.ParseJson(
     '{"schemaVersion":1,"compilers":[],"docs":[{"id":"' + DocsId + '","channel":"insider",' +
@@ -171,8 +104,10 @@ begin
   AssertTrue(TryEnsureDocsForVersion(Index, '3.3.1', TSdkInstallOptions.Create(False, True), Installed));
   AssertEquals(DocsId, Installed.Id);
 
-  AssertEquals(1, Length(PruneDocsForVersion('3.3.1')));
-  AssertEquals(0, Length(ListInstalledDocs));
+  // A damaged one is installed anew
+  DeleteDirectoryRecursive(JoinPath(Installed.InstallPath, 'xml'));
+  AssertTrue(TryEnsureDocsForVersion(Index, '3.3.1', TSdkInstallOptions.Create(False, True), Installed));
+  AssertTrue('repaired', Installed.IsHealthy);
 end;
 
 initialization

@@ -86,11 +86,9 @@ begin
   AssertEquals(2, Length(Index.CrossTools[0].Targets));
   AssertEquals(1, Length(Index.Sysroots));
   AssertEquals('x86_64-linux', Index.Sysroots[0].TargetTriplet);
-  AssertEquals('/lib64/ld-linux-x86-64.so.2', Index.Sysroots[0].DynamicLinker);
   AssertEquals(1, Length(Index.Docs));
   AssertTrue(Index.Docs[0].Channel = scInsider);
   AssertEquals('3.3.1', Index.Docs[0].FpcVersion);
-  AssertEquals('main', Index.Docs[0].FpcRef);
   AssertEquals('main', Index.Docs[0].GitRef);
   AssertEquals('c4a4e0b0', Index.Docs[0].GitCommit);
 end;

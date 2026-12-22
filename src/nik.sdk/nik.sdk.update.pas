@@ -28,7 +28,7 @@ uses
   nik.sdk.remote.index, nik.sdk.remote, nik.sdk.store,
   nik.sdk.component.compiler,
   nik.sdk.component.targetunits, nik.sdk.component.docs,
-  nik.sdk.resolve, nik.sdk.resolve.cross, nik.sdk.resolve.docs;
+  nik.sdk.installed, nik.sdk.resolve, nik.sdk.resolve.cross, nik.sdk.resolve.docs;
 
 type
   TInstalledCompilerGroup = record

@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry,
-  nik.types, nik.platform, nik.sdk.remote.index, nik.sdk.component.compiler, nik.sdk.resolve;
+  nik.types, nik.platform, nik.sdk.remote.index, nik.sdk.component.compiler, nik.sdk.installed, nik.sdk.resolve;
 
 type
   TSdkResolveTests = class(TTestCase)
@@ -18,7 +18,6 @@ type
     procedure TearDown; override;
   published
     procedure TestCompilerSelectionAndInstallState;
-    procedure TestUninstallCompiler;
   end;
 
 implementation
@@ -100,25 +99,6 @@ begin
 
   AssertTrue(MatchRemoteCompilerInstallState(Installed, Index.Compilers[1], Matched, HasUpdate));
   AssertTrue('remote commit 2222 vs local 1111 flags an update', HasUpdate);
-end;
-
-procedure TSdkResolveTests.TestUninstallCompiler;
-var
-  HostOsStr, HostCpuStr, HostTrip, TargetId: string;
-  Uninst: TCompilerUninstallResult;
-begin
-  HostOsStr := GetHostPlatform.OsName;
-  HostCpuStr := GetHostPlatform.CpuArchName;
-  HostTrip := HostCpuStr + '-' + HostOsStr;
-  TargetId := 'nikrun-fpc-sdk-3.3.1-' + HostTrip;
-
-  WriteFakeSdkBuild(FHome, TargetId, '3.3.1', 'newcommit', '2026-06-01T00:00:00Z');
-  WriteFakeSdkBuild(FHome, 'nikrun-fpc-sdk-3.2.2-' + HostTrip, '3.2.2', 'c322', '2026-01-01T00:00:00Z');
-
-  Uninst := UninstallCompiler('3.3.1', HostTrip);
-  AssertEquals(TargetId, Uninst.Removed.Id);
-  AssertEquals('no other 3.3.1 snapshots remain', 0, Length(Uninst.Remaining));
-  AssertEquals('3.2.2 remains installed', 1, Length(ListInstalledCompilers));
 end;
 
 initialization
