@@ -97,8 +97,10 @@ jobs:
           BOOTSTRAP_NIK: ${{ steps.setup-nik.outputs.nik-path }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = (Get-Content version.txt -Raw).Trim()
-          $report = & $env:BOOTSTRAP_NIK --no-color build --profile fpc322 --build-version $version --locked --json | ConvertFrom-Json
+          $cleanVer = ((Get-Content version.txt -Raw).Trim()) -replace '^v', ''
+          $buildNum = if ($env:GITHUB_RUN_NUMBER) { $env:GITHUB_RUN_NUMBER } else { '0' }
+          $verTag = "v${cleanVer}-build.${buildNum}-channel.dev"
+          $report = & $env:BOOTSTRAP_NIK --no-color build --profile fpc322 --build-version $verTag --locked --json | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or -not $report.success) { throw "nik build --profile fpc322 failed: $($report | ConvertTo-Json -Depth 5)" }
           $nik = [string]$report.output.binaryPath
           Write-Host "Built $nik with FPC $($report.toolchain.fpcVersion) ($($report.toolchain.sdkId)), $($report.counts.warnings) warning(s)"

@@ -83,8 +83,8 @@ git submodule update --init --recursive
 .\.nik\bin\nik test
 
 # 5b. Build and test with the oldest supported compiler, Free Pascal 3.2.2 (profile fpc322; x86_64 or Linux/macOS hosts).
-#     nik.yaml has no version: version.txt is the only source, so pass it when building by hand.
-nik build --profile fpc322 --build-version (Get-Content version.txt)
+#     nik.yaml has no version: version.txt is the only source, so pass the local dev tag when building by hand.
+nik build --profile fpc322 --build-version "v$((Get-Content version.txt).Trim())-build.0-channel.dev"
 .\.nik\bin\nik test --profile fpc322
 
 # 6. Run full end-to-end CLI, LSP, DAP & MCP test suite standalone

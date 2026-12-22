@@ -122,13 +122,28 @@ begin
   AssertEquals('1.2.3', ExtractCleanVersion('V1.2.3-insider.9'));
   AssertEquals('stable', DetectChannelFromVersion('v0.12.0-build.42-channel.stable'));
   AssertEquals('insider', DetectChannelFromVersion('v0.12.0-build.99-channel.insider'));
+  AssertEquals('dev', DetectChannelFromVersion('v0.18.0-build.0-channel.dev'));
+  AssertEquals('dev', DetectChannelFromVersion('0.18.0-dev'));
   AssertEquals('stable', DetectChannelFromVersion('0.12.0'));
   AssertEquals('insider', NormalizeSelfChannel('', 'v0.12.0-build.99-channel.insider'));
+  AssertEquals('stable', NormalizeSelfChannel('', 'v0.18.0-build.0-channel.dev'));
   AssertEquals('stable', NormalizeSelfChannel('STABLE', 'v0.12.0-build.99-channel.insider'));
 
   RaisedInvalid := False;
   try
     NormalizeSelfChannel('nightly', '0.12.0');
+  except
+    on E: ENikError do
+    begin
+      RaisedInvalid := True;
+      AssertEquals(2, E.ExitCode);
+    end;
+  end;
+  AssertTrue(RaisedInvalid);
+
+  RaisedInvalid := False;
+  try
+    NormalizeSelfChannel('dev', 'v0.18.0-build.0-channel.dev');
   except
     on E: ENikError do
     begin
@@ -146,8 +161,10 @@ begin
   AssertFalse(IsSelfUpdateNeeded('v0.12.0-build.43-channel.stable', 'v0.12.0-build.42-channel.stable', False));
   AssertTrue(IsSelfUpdateNeeded('v0.12.0-build.43-channel.stable', 'v0.13.0-build.1-channel.stable', False));
   AssertFalse(IsSelfUpdateNeeded('v0.13.0-build.1-channel.stable', 'v0.12.0-build.99-channel.stable', False));
-  // Local dev build without -build.<N> upgrades to official numbered build
+  // Local dev build upgrades to official release of same X.Y.Z, but never downgrades to older X.Y.Z
   AssertTrue(IsSelfUpdateNeeded('0.12.0', 'v0.12.0-build.42-channel.stable', False));
+  AssertFalse(IsSelfUpdateNeeded('v0.18.0-build.0-channel.dev', 'v0.17.0-build.95-channel.stable', False));
+  AssertTrue(IsSelfUpdateNeeded('v0.18.0-build.0-channel.dev', 'v0.18.0-build.100-channel.stable', False));
   // Channel switch on same base version triggers update
   AssertTrue(IsSelfUpdateNeeded('v0.12.0-build.42-channel.stable', 'v0.12.0-build.40-channel.insider', False));
   // Explicit --version allows intentional downgrade/pinning unless already identical
@@ -273,11 +290,14 @@ begin
   AssertTrue(FileExists(PlatformCfg.UnixFallbackProfile));
   {$ENDIF}
 
-  // Idempotent second install from the already-installed location
+  // Idempotent second install from the already-installed location; local dev build reports 'dev' channel
   InstOpts.SourceExecutable := InstRes.BinaryPath;
+  InstOpts.VersionTag := 'v0.18.0-build.0-channel.dev';
   InstAgain := InstallSelf(InstOpts, PlatformCfg);
   AssertTrue(InstAgain.AlreadyInPlace);
   AssertFalse(InstAgain.PathUpdated);
+  AssertEquals('0.18.0', InstAgain.CleanVersion);
+  AssertEquals('dev', InstAgain.Channel);
 
   // Uninstall when no SDKs/caches remain removes NikrunHome completely
   UnOpts := DefaultSelfUninstallOptions;

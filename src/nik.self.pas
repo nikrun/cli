@@ -14,6 +14,7 @@ const
   DefaultSelfReleaseBaseUrl = 'https://github.com/nikrun/cli/releases/download';
   SelfChannelStable         = 'stable';
   SelfChannelInsider        = 'insider';
+  SelfChannelDev            = 'dev';
   SelfProfileMarkerStart    = '# >>> nikrun >>>';
   SelfProfileMarkerEnd      = '# <<< nikrun <<<';
   SelfWindowsUninstallSubKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Nikrun CLI';
@@ -128,9 +129,10 @@ function GetCurrentExecutablePath: string;
 
 { Extracts MAJOR.MINOR.PATCH from a version or release tag (e.g. 'v0.12.0-build.42-channel.stable' -> '0.12.0'). }
 function ExtractCleanVersion(const RawTag: string): string;
-{ Infers 'stable' or 'insider' from a version tag ('-channel.<name>' suffix or 'insider' pre-release). }
+{ Infers 'stable', 'insider', or 'dev' from a version tag ('-channel.<name>' suffix or pre-release marker). }
 function DetectChannelFromVersion(const RawTag: string): string;
-{ Validates and normalizes RawChannel ('stable' or 'insider'), falling back to CurrentTag's channel when empty. }
+{ Validates and normalizes RawChannel ('stable' or 'insider'), falling back to CurrentTag's release channel
+  ('insider' for insider builds, 'stable' for stable or local dev builds) when empty. }
 function NormalizeSelfChannel(const RawChannel, CurrentTag: string): string;
 { True when CandidateTag represents an update over CurrentTag (or switches to a requested version/channel). }
 function IsSelfUpdateNeeded(const CurrentTag, CandidateTag: string; ExplicitVersion: Boolean): Boolean;
@@ -299,19 +301,28 @@ begin
       Exit(SelfChannelInsider);
     if Suffix = SelfChannelStable then
       Exit(SelfChannelStable);
+    if Suffix = SelfChannelDev then
+      Exit(SelfChannelDev);
   end;
   if Pos('insider', Lower) > 0 then
     Exit(SelfChannelInsider);
+  if Pos('-dev', Lower) > 0 then
+    Exit(SelfChannelDev);
   Result := SelfChannelStable;
 end;
 
 function NormalizeSelfChannel(const RawChannel, CurrentTag: string): string;
 var
-  Trimmed: string;
+  Trimmed, Detected: string;
 begin
   Trimmed := LowerCase(Trim(RawChannel));
   if Trimmed = '' then
-    Exit(DetectChannelFromVersion(CurrentTag));
+  begin
+    Detected := DetectChannelFromVersion(CurrentTag);
+    if Detected = SelfChannelInsider then
+      Exit(SelfChannelInsider);
+    Exit(SelfChannelStable);
+  end;
   if (Trimmed = SelfChannelStable) or (Trimmed = SelfChannelInsider) then
     Exit(Trimmed);
   raise ENikError.CreateWithCodeFmt(

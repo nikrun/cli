@@ -667,13 +667,15 @@ try {
     Write-Host "`n==> Running nik CLI & SDK command tests..." -ForegroundColor Cyan
 
     # 1. Version & Help
-    $expectedCleanVer = [regex]::Escape(((Get-Content -Path (Join-Path $CliRoot 'version.txt') -Raw).Trim() -replace '^v', ''))
+    $rawCleanVer = ((Get-Content -Path (Join-Path $CliRoot 'version.txt') -Raw).Trim() -replace '^v', '')
+    $expectedCleanVer = [regex]::Escape($rawCleanVer)
+    $expectedVerPattern = "^nik v$expectedCleanVer-build\.\d+-channel\.(dev|insider|stable)\b"
     $ver = Invoke-Nik -NikHome $TestHome -Arguments @('self', 'version')
-    if ($ver.Output -notmatch "^nik v?$expectedCleanVer\b") {
+    if ($ver.Output -notmatch $expectedVerPattern) {
         # nik.yaml has no version (version.txt is the only source): a plain 'nik build' reports 0.1.0.
-        Write-Host " [HINT] '$($ver.Output)' does not match version.txt; build with build.ps1 or 'nik build --build-version (Get-Content version.txt)'." -ForegroundColor Yellow
+        Write-Host " [HINT] '$($ver.Output)' does not match 'v$rawCleanVer-build.<N>-channel.<dev|insider|stable>'; build with build.ps1 or 'nik build --build-version `"v$rawCleanVer-build.0-channel.dev`"'." -ForegroundColor Yellow
     }
-    Assert-True ($ver.Output -match "^nik v?$expectedCleanVer\b") 'nik self version prints CLI version'
+    Assert-True ($ver.Output -match $expectedVerPattern) 'nik self version prints CLI version tag'
     if ($IsWin) {
         if (-not ('NikTest.IconProbe' -as [type])) {
             Add-Type -Namespace NikTest -Name IconProbe -MemberDefinition '[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern uint ExtractIconEx(string file, int index, System.IntPtr[] large, System.IntPtr[] small, uint count);'
