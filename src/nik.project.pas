@@ -5,7 +5,7 @@ interface
 uses
   SysUtils, nik.types, nik.platform, nik.sdk, nik.sdk.component.compiler, nik.sdk.component.targetunits,
   nik.sdk.component.crosstools, nik.sdk.component.sysroot, nik.fs, nik.cache, nik.manifest.types,
-  nik.compiler.types, nik.compiler.diag, nik.pkg.types, nik.cross;
+  nik.compiler.types, nik.compiler.diag, nik.pkg.types, nik.cross, nik.project.crosscfg;
 
 type
   TProjectTargetRole = (ptrMainArtifact, ptrTestRunner, ptrTestRunnerCoverage);
