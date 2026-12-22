@@ -111,38 +111,15 @@ implementation
 
 uses
   nik.term, nik.cli, nik.paths, nik.cache.clean, nik.log, nik.host, nik.platform, nik.cross, nik.manifest.kind,
-  nik.compiler.types, nik.source, nik.json;
+  nik.compiler.types, nik.process, nik.source, nik.json;
 
 { Arg as it is typed in the shell of the platform, so the shown command line can be copied: on Windows quoted
   by the rules of CommandLineToArgvW (backslashes before a quote doubled, quotes escaped), elsewhere in single
   quotes for a POSIX shell. }
 function QuoteArgIfNeeded(const Arg: string): string;
 {$IFDEF WINDOWS}
-var
-  I, Backslashes: Integer;
 begin
-  if (Arg <> '') and (Pos(' ', Arg) = 0) and (Pos(#9, Arg) = 0) and (Pos('"', Arg) = 0) then
-    Exit(Arg);
-  Result := '"';
-  Backslashes := 0;
-  for I := 1 to Length(Arg) do
-    case Arg[I] of
-      '\':
-        begin
-          Inc(Backslashes);
-          Result := Result + '\';
-        end;
-      '"':
-        begin
-          Result := Result + StringOfChar('\', Backslashes + 1) + '"';
-          Backslashes := 0;
-        end;
-    else
-      Backslashes := 0;
-      Result := Result + Arg[I];
-    end;
-  // The closing quote must not be escaped by backslashes at the end
-  Result := Result + StringOfChar('\', Backslashes) + '"';
+  Result := QuoteWindowsArgument(Arg);
 end;
 {$ELSE}
 const
