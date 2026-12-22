@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, fpjson, jsonparser, fpcunit, testregistry, nik.types, nik.platform, nik.sdk, nik.sdk.component,
-  nik.sdk.remote.index;
+  nik.sdk.buildinfo, nik.sdk.remote.index;
 
 type
   TSdkRemoteIndexTests = class(TTestCase)
@@ -16,6 +16,7 @@ type
     procedure TestArchiveHasToHoldTheComponentOfTheEntry;
     procedure TestEntryPlatformAndCrossHelpers;
     procedure TestIndexFindsTheNewestBuild;
+    procedure TestIndexNamesANewerBuild;
     procedure TestIndexSortsEveryKindAlike;
     procedure TestIndexOffersCrossBuild;
     procedure TestIndexListsVersionsInNumericOrder;
@@ -357,6 +358,62 @@ begin
 end;
 
 { Every kind is sorted alike: version, platform, newest build, id. }
+procedure TSdkRemoteIndexTests.TestIndexNamesANewerBuild;
+var
+  Index: TSdkIndex;
+
+  procedure Add(const Id, Version, Triplet, Commit, BuiltAt: string);
+  var
+    Entry: TRemoteComponentEntry;
+  begin
+    Entry := Default(TRemoteComponentEntry);
+    Entry.Archive.Id := Id;
+    Entry.FpcVersion := Version;
+    Entry.HostTriplet := Triplet;
+    Entry.GitCommit := Commit;
+    Entry.BuiltAtUtc := BuiltAt;
+    SetLength(Index.Compilers, Length(Index.Compilers) + 1);
+    Index.Compilers[High(Index.Compilers)] := Entry;
+  end;
+
+  function NewerThan(const Id, Version, Triplet, Commit: string): string;
+  var
+    Installed: TSdkBuildInfo;
+  begin
+    Installed := Default(TSdkBuildInfo);
+    Installed.Id := Id;
+    Installed.FpcVersion := Version;
+    Installed.Version := Version;
+    Installed.Triplet := Triplet;
+    Installed.GitCommit := Commit;
+    Result := Index.NewerBuildOf(sckCompiler, Installed);
+  end;
+
+const
+  OLD = '2026-01-01T00:00:00Z';
+  MID = '2026-03-01T00:00:00Z';
+  NEW = '2026-06-01T00:00:00Z';
+begin
+  Index := Default(TSdkIndex);
+  AssertEquals('an empty index', '', NewerThan('a', '3.3.1', 'x86_64-linux', 'aaaaaaaa'));
+
+  Add('a-old', '3.3.1', 'X86_64-Linux', '11111111', OLD);
+  Add('a-new', '3.3.1', 'x86_64-linux', '22222222', NEW);
+  Add('a-mid', '3.3.1', 'x86_64-linux', '33333333', MID);
+  Add('b-renamed', '3.2.2', 'x86_64-linux', 'bbbbbbbb', '');
+  Add('c-new', '3.3.1', 'aarch64-win64', '', '');
+  Add('d', '3.3.1', 'x86_64-darwin', 'eeeeeeee', '');
+  Add('e-old', '3.3.1', 'x86_64-win64', '44444444', OLD);
+  Add('e', '3.3.1', 'x86_64-win64', '55555555', NEW);
+  AssertEquals('the newest of several builds', '22222222', NewerThan('a', '3.3.1', 'x86_64-linux', 'aaaaaaaa'));
+  AssertEquals('the same commit under another id is no update', '', NewerThan('b', '3.2.2', 'x86_64-linux', 'bbbbbbbb'));
+  AssertEquals('without a commit the id names the build', 'c-new', NewerThan('c', '3.3.1', 'aarch64-win64', ''));
+  AssertEquals('the same id is the installed build', '', NewerThan('d', '3.3.1', 'x86_64-darwin', 'dddddddd'));
+  AssertEquals('an older build is no update of the newest', '', NewerThan('e2', '3.3.1', 'x86_64-win64', '55555555'));
+  AssertEquals('another version', '', NewerThan('f', '3.2.4', 'x86_64-linux', 'ffffffff'));
+  AssertEquals('another platform', '', NewerThan('g', '3.3.1', 'aarch64-linux', 'ffffffff'));
+end;
+
 procedure TSdkRemoteIndexTests.TestIndexSortsEveryKindAlike;
 const
   KEYS: array[TSdkComponentKind] of string = ('compilers', 'targetUnits', 'crossTools', 'sysroots', 'docs');

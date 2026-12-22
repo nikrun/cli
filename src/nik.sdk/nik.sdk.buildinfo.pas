@@ -31,6 +31,7 @@ type
     { Another build for the same version and platform, or the same one. }
     function IsSameTarget(const Other: TSdkBuildInfo): Boolean;
   end;
+  TSdkBuildInfoArray = array of TSdkBuildInfo;
 
 { The platform given by its CPU and operating system, else by its triplet. Without a triplet the part that is
   known stays. }

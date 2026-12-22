@@ -10,12 +10,6 @@ uses
   nik.sdk.component.compiler, nik.sdk.component.targetunits,
   nik.sdk.component.crosstools, nik.sdk.component.sysroot;
 
-{ Typed listing helpers backed by TSdkComponentStore. }
-function ListInstalledTargetUnits: TTargetUnitsManifestArray;
-function ListInstalledCrossTools: TCrossToolsManifestArray;
-function ListInstalledSysroots: TSysrootManifestArray;
-
-{ Typed single-component installers backed by TSdkComponentStore. }
 { The newest undamaged Target Units of FpcVersion for Target, built from PreferredCommit when given. }
 function TryFindInstalledTargetUnits(const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
   out Found: TTargetUnitsManifest): Boolean;
@@ -52,55 +46,7 @@ implementation
 uses
   nik.types, nik.sdk, nik.host, nik.paths, nik.fs, nik.log, nik.sdk.remote, nik.sdk.installed;
 
-{ Typed store listing and single-component installers }
-
-function ListInstalledTargetUnits: TTargetUnitsManifestArray;
-var
-  List: TSdkComponentList;
-  I: Integer;
-begin
-  Result := nil;
-  List := ListInstalledComponents(sckTargetUnits);
-  try
-    SetLength(Result, List.Count);
-    for I := 0 to List.Count - 1 do
-      Result[I] := (List[I] as TSdkTargetUnits).Manifest;
-  finally
-    List.Free;
-  end;
-end;
-
-function ListInstalledCrossTools: TCrossToolsManifestArray;
-var
-  List: TSdkComponentList;
-  I: Integer;
-begin
-  Result := nil;
-  List := ListInstalledComponents(sckCrossTools);
-  try
-    SetLength(Result, List.Count);
-    for I := 0 to List.Count - 1 do
-      Result[I] := (List[I] as TSdkCrossTools).Manifest;
-  finally
-    List.Free;
-  end;
-end;
-
-function ListInstalledSysroots: TSysrootManifestArray;
-var
-  List: TSdkComponentList;
-  I: Integer;
-begin
-  Result := nil;
-  List := ListInstalledComponents(sckSysroot);
-  try
-    SetLength(Result, List.Count);
-    for I := 0 to List.Count - 1 do
-      Result[I] := (List[I] as TSdkSysroot).Manifest;
-  finally
-    List.Free;
-  end;
-end;
+{ Installing an entry of the index as the record of its kind }
 
 function InstallRemoteTargetUnitsEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TTargetUnitsManifest;

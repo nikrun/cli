@@ -98,7 +98,7 @@ begin
 
   AssertTrue(TryEnsureDocsForVersion(Index, '3.3.1', TSdkInstallOptions.Create(False, True), Installed));
   AssertEquals(DocsId, Installed.Id);
-  AssertEquals(1, Length(ListInstalledDocs));
+  AssertTrue(TryFindInstalledDocs('3.3.1', Installed));
 
   // Calling again skips re-extraction and still returns True
   AssertTrue(TryEnsureDocsForVersion(Index, '3.3.1', TSdkInstallOptions.Create(False, True), Installed));

@@ -1,26 +1,18 @@
 unit nik.cmd.sdk.test;
 
-{ fpcunit tests for 'nik sdk': the sub commands and their aliases, which installed SDKs have a newer build
-  in the index, the path status of 'nik sdk info', and the JSON output of list, info and uninstall against a
-  fake nikrun home. Installing is covered by test.ps1, the SDK store by nik.sdk.manager.test. }
+{ fpcunit tests for 'nik sdk': the sub commands and their aliases, the path status of 'nik sdk info', and
+  what list, install, update, uninstall and info report against a fake nikrun home. }
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, fpjson, nik.types, nik.platform, nik.sdk.remote.index,
-  nik.sdk.component.compiler;
+  SysUtils, fpcunit, testregistry, fpjson, nik.types, nik.platform;
 
 type
   TSdkCommandTests = class(TTestCase)
-  private
-    function Installed(const CompilerId, Version, Triplet, Commit: string): TCompilerManifest;
-    function Remote(const CompilerId, Version, Triplet, Commit: string): TRemoteComponentEntry;
   published
     procedure TestSubCommandsAndAliases;
     procedure TestArgumentsAndFlags;
-    procedure TestUpdatesAreDetectedPerVersionAndTarget;
-    procedure TestNoIndexMeansNoUpdates;
-    procedure TestTheNewestBuildIsReported;
     procedure TestPathStatus;
   end;
 
@@ -71,24 +63,6 @@ implementation
 uses
   StrUtils, jsonparser, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.term, nik.host, nik.paths, nik.fs,
   nik.log, nik.sdk, nik.sdk.component, nik.sdk.component.targetunits, nik.cmd.sdk, nik.testkit, nik.sdk.testkit;
-
-function TSdkCommandTests.Installed(const CompilerId, Version, Triplet, Commit: string): TCompilerManifest;
-begin
-  Result := Default(TCompilerManifest);
-  Result.Id := CompilerId;
-  Result.FpcVersion := Version;
-  Result.HostTriplet := Triplet;
-  Result.GitCommit := Commit;
-end;
-
-function TSdkCommandTests.Remote(const CompilerId, Version, Triplet, Commit: string): TRemoteComponentEntry;
-begin
-  Result := Default(TRemoteComponentEntry);
-  Result.Archive.Id := CompilerId;
-  Result.FpcVersion := Version;
-  Result.HostTriplet := Triplet;
-  Result.GitCommit := Commit;
-end;
 
 procedure TSdkCommandTests.TestSubCommandsAndAliases;
 
@@ -220,80 +194,6 @@ begin
   finally
     Root.Free;
   end;
-end;
-
-procedure TSdkCommandTests.TestUpdatesAreDetectedPerVersionAndTarget;
-var
-  Compilers: TCompilerManifestArray;
-  Index: TSdkIndex;
-  Updates: TSdkUpdateCommits;
-begin
-  SetLength(Compilers, 4);
-  Compilers[0] := Installed('a', '3.3.1', 'x86_64-linux', 'aaaaaaaa');
-  Compilers[1] := Installed('b', '3.2.2', 'x86_64-linux', 'bbbbbbbb');
-  Compilers[2] := Installed('c', '3.3.1', 'aarch64-win64', '');
-  Compilers[3] := Installed('d', '3.3.1', 'x86_64-darwin', 'dddddddd');
-  Index := Default(TSdkIndex);
-  SetLength(Index.Compilers, 5);
-  Index.Compilers[0] := Remote('a-new', '3.3.1', 'X86_64-Linux', 'ffffffff');
-  Index.Compilers[1] := Remote('b-renamed', '3.2.2', 'x86_64-linux', 'bbbbbbbb');
-  Index.Compilers[2] := Remote('c-new', '3.3.1', 'aarch64-win64', '');
-  Index.Compilers[3] := Remote('d', '3.3.1', 'x86_64-darwin', 'eeeeeeee');
-  Index.Compilers[4] := Remote('a-other-target', '3.3.1', 'aarch64-linux', '11111111');
-
-  Updates := DetectCompilerUpdates(Compilers, Index);
-  AssertEquals('one entry per installed Compiler', 4, Length(Updates));
-  AssertEquals('a newer build of the same version and target', 'ffffffff', Updates[0]);
-  AssertEquals('the same commit under another id is no update', '', Updates[1]);
-  AssertEquals('without a commit the id names the build', 'c-new', Updates[2]);
-  AssertEquals('the same id is the installed build', '', Updates[3]);
-end;
-
-procedure TSdkCommandTests.TestNoIndexMeansNoUpdates;
-var
-  Compilers: TCompilerManifestArray;
-  Updates: TSdkUpdateCommits;
-begin
-  SetLength(Compilers, 2);
-  Compilers[0] := Installed('a', '3.3.1', 'x86_64-linux', 'aaaaaaaa');
-  Compilers[1] := Installed('b', '3.2.2', 'x86_64-linux', 'bbbbbbbb');
-  Updates := DetectCompilerUpdates(Compilers, Default(TSdkIndex));
-  AssertEquals(2, Length(Updates));
-  AssertEquals('', Updates[0]);
-  AssertEquals('', Updates[1]);
-  AssertEquals('no Compilers, no entries', 0, Length(DetectCompilerUpdates(nil, Default(TSdkIndex))));
-end;
-
-procedure TSdkCommandTests.TestTheNewestBuildIsReported;
-
-  function Built(const Entry: TRemoteComponentEntry; const BuiltAt: string): TRemoteComponentEntry;
-  begin
-    Result := Entry;
-    Result.BuiltAtUtc := BuiltAt;
-  end;
-
-var
-  Compilers: TCompilerManifestArray;
-  Index: TSdkIndex;
-  Updates: TSdkUpdateCommits;
-begin
-  SetLength(Compilers, 3);
-  Compilers[0] := Installed('a', '3.3.1', 'x86_64-linux', 'aaaaaaaa');
-  Compilers[1] := Installed('b', '3.3.1', 'x86_64-win64', 'bbbbbbbb');
-  Compilers[2] := Installed('c', '3.3.1', 'aarch64-linux', 'cccccccc');
-  Index := Default(TSdkIndex);
-  SetLength(Index.Compilers, 6);
-  Index.Compilers[0] := Built(Remote('a-old', '3.3.1', 'x86_64-linux', '11111111'), '2026-01-01T00:00:00Z');
-  Index.Compilers[1] := Built(Remote('a-new', '3.3.1', 'x86_64-linux', '22222222'), '2026-06-01T00:00:00Z');
-  Index.Compilers[2] := Built(Remote('a-mid', '3.3.1', 'x86_64-linux', '33333333'), '2026-03-01T00:00:00Z');
-  Index.Compilers[3] := Built(Remote('b-old', '3.3.1', 'x86_64-win64', '44444444'), '2026-01-01T00:00:00Z');
-  Index.Compilers[4] := Built(Remote('b', '3.3.1', 'x86_64-win64', 'bbbbbbbb'), '2026-06-01T00:00:00Z');
-  Index.Compilers[5] := Remote('c-new', '3.3.1', 'aarch64-linux', '55555555');
-
-  Updates := DetectCompilerUpdates(Compilers, Index);
-  AssertEquals('the newest of several builds', '22222222', Updates[0]);
-  AssertEquals('an older build is no update of the newest', '', Updates[1]);
-  AssertEquals('without build times the entry still counts', '55555555', Updates[2]);
 end;
 
 procedure TSdkCommandTests.TestPathStatus;

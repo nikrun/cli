@@ -9,8 +9,6 @@ uses
   SysUtils, nik.sdk, nik.sdk.component, nik.sdk.remote.index,
   nik.sdk.component.docs;
 
-function ListInstalledDocs: TDocsManifestArray;
-
 { The newest Documentation for FpcVersion. }
 function TryFindInstalledDocs(const FpcVersion: string; out Found: TDocsManifest): Boolean;
 
@@ -23,22 +21,6 @@ implementation
 
 uses
   nik.platform, nik.sdk.installed;
-
-function ListInstalledDocs: TDocsManifestArray;
-var
-  List: TSdkComponentList;
-  I: Integer;
-begin
-  Result := nil;
-  List := ListInstalledComponents(sckDocs);
-  try
-    SetLength(Result, List.Count);
-    for I := 0 to List.Count - 1 do
-      Result[I] := (List[I] as TSdkDocs).Manifest;
-  finally
-    List.Free;
-  end;
-end;
 
 function InstallRemoteDocsEntry(const Entry: TRemoteComponentEntry;
   const Options: TSdkInstallOptions): TDocsManifest;
