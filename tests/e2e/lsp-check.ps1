@@ -55,14 +55,19 @@ program:
 "@ | Set-Content -Path (Join-Path $LspSlowProj 'nik.yaml') -Encoding UTF8
 $slowMainPas = Join-Path $LspSlowProj 'main.pas'
 "program main;`nbegin`nend.`n" | Set-Content -Path $slowMainPas -Encoding UTF8
-$countSlowCompilers = {
-    @(Get-Process -Name 'ppcslow' -ErrorAction SilentlyContinue | Where-Object { $procPath = $null; try { $procPath = $_.Path } catch { }; $procPath -and ($procPath -eq $slowPpc) }).Count
+$slowCompilers = {
+    Get-Process -Name 'ppcslow' -ErrorAction SilentlyContinue | Where-Object { $procPath = $null; try { $procPath = $_.Path } catch { }; $procPath -and ($procPath -eq $slowPpc) }
+}
+$countSlowCompilers = { @(& $slowCompilers).Count }
+# nik lsp also calls the compiler for its version, which ends at once: only a process with a marker file hangs
+$slowCompilerHangs = {
+    @(& $slowCompilers | Where-Object { Test-Path ([System.IO.Path]::Combine($LspSlowSdkDir, 'bin', "hanging-$($_.Id)")) }).Count -gt 0
 }
 $sessSlow = Invoke-LspSession -NikHomeDir $LspSlowHome -ProjectPath $LspSlowProj -LogPath '' -Messages @(
     @{ jsonrpc = '2.0'; id = 90; method = 'initialize'; params = @{ processId = $PID; rootUri = (ConvertTo-FileUri $LspSlowProj) } },
     @{ jsonrpc = '2.0'; method = 'initialized'; params = @{} },
     @{ jsonrpc = '2.0'; method = 'textDocument/didOpen'; params = @{ textDocument = @{ uri = (ConvertTo-FileUri $slowMainPas); languageId = 'objectpascal'; version = 1; text = [System.IO.File]::ReadAllText($slowMainPas) } } },
-    @{ __sleepMs = 500 },
+    @{ __waitUntil = $slowCompilerHangs },
     @{ __run = $countSlowCompilers },
     @{ jsonrpc = '2.0'; id = 91; method = 'shutdown' },
     @{ jsonrpc = '2.0'; method = 'exit' }
@@ -82,6 +87,8 @@ $sessSlowSave = Invoke-LspSession -NikHomeDir $LspSlowHome -ProjectPath $LspSlow
     @{ jsonrpc = '2.0'; method = 'textDocument/didOpen'; params = @{ textDocument = @{ uri = $slowMainUri; languageId = 'objectpascal'; version = 1; text = [System.IO.File]::ReadAllText($slowMainPas) } } },
     @{ jsonrpc = '2.0'; method = 'textDocument/didSave'; params = @{ textDocument = @{ uri = $slowMainUri } } },
     @{ jsonrpc = '2.0'; method = 'textDocument/didSave'; params = @{ textDocument = @{ uri = $slowMainUri } } },
+    @{ __waitUntil = $slowCompilerHangs },
+    # Time for a second compiler to appear next to the first one
     @{ __sleepMs = 800 },
     @{ __run = $countSlowCompilers },
     @{ jsonrpc = '2.0'; id = 93; method = 'shutdown' },
@@ -98,7 +105,7 @@ $slowOtherPas = Join-Path $LspSlowProj 'other.pas'
 $slowOtherUri = ConvertTo-FileUri $slowOtherPas
 $slowOtherText = [System.IO.File]::ReadAllText($slowOtherPas)
 $slowCompilerIds = {
-    @(Get-Process -Name 'ppcslow' -ErrorAction SilentlyContinue | Where-Object { $procPath = $null; try { $procPath = $_.Path } catch { }; $procPath -and ($procPath -eq $slowPpc) } | ForEach-Object { $_.Id }) -join ','
+    @(& $slowCompilers | ForEach-Object { $_.Id }) -join ','
 }
 $sessSlowYield = Invoke-LspSession -NikHomeDir $LspSlowHome -ProjectPath $LspSlowProj -LogPath '' -Messages @(
     @{ jsonrpc = '2.0'; id = 94; method = 'initialize'; params = @{ processId = $PID; rootUri = (ConvertTo-FileUri $LspSlowProj) } },
@@ -107,11 +114,11 @@ $sessSlowYield = Invoke-LspSession -NikHomeDir $LspSlowHome -ProjectPath $LspSlo
     @{ __waitDiagCount = @{ uri = $slowOtherUri; count = 1 } },
     @{ jsonrpc = '2.0'; method = 'textDocument/didSave'; params = @{ textDocument = @{ uri = $slowOtherUri } } },
     @{ __waitDiagCount = @{ uri = $slowOtherUri; count = 2 } },
-    @{ __sleepMs = 800 },
+    @{ __waitUntil = $slowCompilerHangs },
     @{ __run = $slowCompilerIds },
     @{ jsonrpc = '2.0'; method = 'textDocument/didChange'; params = @{ textDocument = @{ uri = $slowOtherUri; version = 2 }; contentChanges = @( @{ text = $slowOtherText + "`n" } ) } },
     @{ __waitDiagCount = @{ uri = $slowOtherUri; count = 3 } },
-    @{ __sleepMs = 800 },
+    @{ __waitUntil = $slowCompilerHangs },
     @{ __run = $slowCompilerIds },
     @{ jsonrpc = '2.0'; id = 95; method = 'shutdown' },
     @{ jsonrpc = '2.0'; method = 'exit' }

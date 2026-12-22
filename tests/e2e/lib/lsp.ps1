@@ -131,6 +131,16 @@ function Invoke-LspSession([string]$NikHomeDir, [string]$ProjectPath, [string]$L
                 }
                 & $pumpOutput 50
             }
+        } elseif ($m -is [hashtable] -and $m.ContainsKey('__waitUntil')) {
+            # Waits until a check returns true, at most 15 s: how long nik lsp takes to start a compiler depends on the load
+            $proc.StandardInput.BaseStream.Flush()
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            while ((-not (& $m['__waitUntil'])) -and ($sw.ElapsedMilliseconds -lt 15000)) {
+                if ($proc.HasExited -and $null -eq $state.PendingRead) {
+                    break
+                }
+                & $pumpOutput 25
+            }
         } elseif ($m -is [hashtable] -and $m.ContainsKey('__run')) {
             # Runs a check while the session is open; its result is returned in Probes
             $proc.StandardInput.BaseStream.Flush()
