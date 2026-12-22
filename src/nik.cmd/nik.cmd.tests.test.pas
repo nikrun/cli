@@ -47,7 +47,7 @@ implementation
 uses
   Classes, Pascaline.Core.Render, Pascaline.Style.Theme, Pascaline.Cli.App, Pascaline.Cli.Command,
   Pascaline.Cli.Parser, Zipper, nik.types, nik.paths, nik.fs, nik.host, nik.http, nik.sha256, nik.sdk.remote,
-  nik.project, nik.test.discovery, nik.test.protocol, nik.cmd.tests, nik.testkit;
+  nik.cache, nik.project, nik.test.discovery, nik.test.protocol, nik.cmd.tests, nik.testkit;
 
 function Warning(const FilePath: string; Line: Integer; const Message: string): TTestWarning;
 begin
@@ -196,8 +196,8 @@ begin
     try
       // Through a variable: an interface returned straight into the property would live on in a hidden
       // temporary until the end of this routine and keep the file locked
-      Lock := AcquireUnitCacheLock(JoinPath(Dir, 'test-runner-debug'), 1000, True);
-      LockPath := Lock.LockPath;
+      LockPath := JoinPath(Dir, 'test-runner-debug.lock');
+      Lock := AcquireSlotLock(LockPath, Dir, 1000, True);
       State.CacheLock := Lock;
       Lock := nil;
       Probe := TryLockFile(LockPath);

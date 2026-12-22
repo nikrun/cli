@@ -71,7 +71,7 @@ type
     Compile: TPreparedCompile;
     // Hints about the generated files (e.g. 'windows' section without 'uses nikmanifest') and search paths
     Warnings: TStringArray;
-    // Held from generating the files until the last copy of this record is gone (see AcquireUnitCacheLock)
+    // Held from generating the files until the last copy of this record is gone (see AcquireSlotLock)
     CacheLock: IFileLock;
   end;
 
@@ -80,15 +80,6 @@ type
     Prepared: TPreparedProjectTarget;
     Compile: TCompileResult;
   end;
-
-const
-  // How long a build waits for another nik process that uses the same unit cache
-  UnitCacheLockTimeoutMs = 10 * 60 * 1000;
-
-{ Locks one unit cache directory through the file <UnitOutputDir>.lock beside it (a clean rebuild empties the
-  directory itself). Waits up to TimeoutMs while another nik process holds it, saying so on stderr unless
-  Quiet, and raises ENikError when the time is up. }
-function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
 
 { The Compiler of a build: the newest installed build for the FPC version and host triplet.
   A missing Compiler is installed when AutoInstall is set and Offline is not. }
@@ -155,12 +146,6 @@ uses
   nik.host, nik.paths, nik.log, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.installed, nik.sdk.resolve, nik.sdk.resolve.cross,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler, nik.compiler.output,
   nik.pkg.resolve, nik.gen;
-
-function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
-begin
-  Result := AcquireSlotLock(ExcludeTrailingPathDelimiter(UnitOutputDir) + '.lock',
-    ExcludeTrailingPathDelimiter(UnitOutputDir), TimeoutMs, Quiet);
-end;
 
 {$push}{$warn 6018 off}
 function ResolveTargetArtifactKind(ARole: TProjectTargetRole; AManifestKind: TManifestKind): TCompileArtifactKind;

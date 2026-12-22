@@ -1,6 +1,7 @@
 unit nik.project.test;
 
-{ fpcunit tests for the lock that keeps parallel builds out of the same unit cache. }
+{ fpcunit tests for what a build is prepared from: the Compiler, the resolved manifest, the cross setup and
+  the compiler invocation. }
 
 interface
 
@@ -9,19 +10,6 @@ uses
   nik.sdk.component.compiler, nik.fs, nik.manifest.types, nik.pkg.lock, nik.project;
 
 type
-  TUnitCacheLockTests = class(TTestCase)
-  private
-    FRoot: string;
-    FCacheDir: string;
-  protected
-    procedure SetUp; override;
-    procedure TearDown; override;
-  published
-    procedure TestSecondBuildWaitsAndGivesUp;
-    procedure TestLockIsFreeAgainAfterRelease;
-    procedure TestLockFileLivesBesideTheCache;
-  end;
-
   TProjectTargetManifestTests = class(TTestCase)
   private
     FRoot: string;
@@ -193,59 +181,6 @@ begin
   AssertEquals('nothing of the old place', 0, Pos('old-home', Cfg));
 end;
 
-procedure TUnitCacheLockTests.SetUp;
-begin
-  FRoot := UniqueTempDir('nik-project-test');
-  FCacheDir := FRoot + PathDelim + '.nik' + PathDelim + 'cache' + PathDelim + 'sdk-debug';
-end;
-
-procedure TUnitCacheLockTests.TearDown;
-begin
-  DeleteDirectoryRecursive(FRoot);
-end;
-
-procedure TUnitCacheLockTests.TestSecondBuildWaitsAndGivesUp;
-var
-  First: IFileLock;
-  Started: QWord;
-begin
-  First := AcquireUnitCacheLock(FCacheDir, 1000, True);
-  AssertTrue(First <> nil);
-  Started := GetTickCount64;
-  try
-    AcquireUnitCacheLock(FCacheDir, 300, True);
-    Fail('Expected ENikError while another build holds the cache');
-  except
-    on E: ENikError do
-    begin
-      AssertTrue(E.Message, Pos('another nik', E.Message) > 0);
-      AssertTrue(E.Message, Pos(First.LockPath, E.Message) > 0);
-    end;
-  end;
-  AssertTrue('waited before giving up', GetTickCount64 - Started >= 250);
-end;
-
-procedure TUnitCacheLockTests.TestLockIsFreeAgainAfterRelease;
-var
-  Lock: IFileLock;
-begin
-  Lock := AcquireUnitCacheLock(FCacheDir, 1000, True);
-  Lock := nil;
-  Lock := AcquireUnitCacheLock(FCacheDir, 0, True);
-  AssertTrue(Lock <> nil);
-end;
-
-procedure TUnitCacheLockTests.TestLockFileLivesBesideTheCache;
-var
-  Lock: IFileLock;
-begin
-  Lock := AcquireUnitCacheLock(FCacheDir + PathDelim, 1000, True);
-  AssertEquals(FCacheDir + '.lock', Lock.LockPath);
-  ForceDirectories(FCacheDir);
-  DeleteDirectoryRecursive(FCacheDir);
-  AssertTrue('emptying the cache keeps the lock', FileExists(Lock.LockPath));
-end;
-
 procedure TProjectTargetManifestTests.SetUp;
 begin
   FRoot := UniqueTempDir('nik-project-target-test');
@@ -361,7 +296,7 @@ begin
   Prepared := Default(TPreparedProjectTarget);
   Prepared.Manifest.ProjectName := 'demo';
   Prepared.IsCrossBuild := True;
-  Prepared.CacheLock := AcquireUnitCacheLock(JoinPath(FRoot, 'units'), 0, True);
+  Prepared.CacheLock := TryLockFile(JoinPath(FRoot, 'units.lock'));
   Compile := Default(TCompileResult);
   Compile.Success := True;
   Res := ProjectCompileResultOf(Prepared, Compile);
@@ -718,7 +653,6 @@ begin
 end;
 
 initialization
-  RegisterTest(TUnitCacheLockTests);
   RegisterTest(TProjectTargetManifestTests);
   RegisterTest(TCrossSetupTests);
   RegisterTest(TProjectSdkResolveTests);

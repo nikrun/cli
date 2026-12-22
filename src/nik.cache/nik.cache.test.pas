@@ -17,6 +17,9 @@ type
     procedure TearDown; override;
   published
     procedure TestResolveCacheSlotPathsLayout;
+    procedure TestSecondBuildWaitsAndGivesUp;
+    procedure TestSlotIsFreeAgainAfterRelease;
+    procedure TestEmptyingASlotKeepsItsLock;
     procedure TestSecondHolderTakesTheSlotBeside;
   end;
 
@@ -71,6 +74,54 @@ begin
   AssertFalse('apart from a profile named like profile and target',
     ResolveCacheSlotPathsForTarget(FProject, 'sdk', 'release', PlatformAarch64Linux, True, csCliBuild).SlotDir =
     ResolveCacheSlotPathsForTarget(FProject, 'sdk', 'release-aarch64-linux', TPlatform.Unknown, False, csCliBuild).SlotDir);
+end;
+
+procedure TCacheTests.TestSecondBuildWaitsAndGivesUp;
+var
+  Paths: TCacheSlotPaths;
+  First: IFileLock;
+  Started: QWord;
+begin
+  Paths := ResolveCacheSlotPaths(FProject, 'sdk', 'debug', csCliBuild);
+  First := AcquireSlotLock(Paths.LockPath, Paths.SlotDir, 1000, True);
+  AssertTrue(First <> nil);
+  Started := GetTickCount64;
+  try
+    AcquireSlotLock(Paths.LockPath, Paths.SlotDir, 300, True);
+    Fail('Expected ENikError while another build holds the cache');
+  except
+    on E: ENikError do
+    begin
+      AssertTrue(E.Message, Pos('another nik', E.Message) > 0);
+      AssertTrue(E.Message, Pos(First.LockPath, E.Message) > 0);
+    end;
+  end;
+  AssertTrue('waited before giving up', GetTickCount64 - Started >= 250);
+end;
+
+procedure TCacheTests.TestSlotIsFreeAgainAfterRelease;
+var
+  Paths: TCacheSlotPaths;
+  Lock: IFileLock;
+begin
+  Paths := ResolveCacheSlotPaths(FProject, 'sdk', 'debug', csCliBuild);
+  Lock := AcquireSlotLock(Paths.LockPath, Paths.SlotDir, 1000, True);
+  Lock := nil;
+  Lock := AcquireSlotLock(Paths.LockPath, Paths.SlotDir, 0, True);
+  AssertTrue(Lock <> nil);
+end;
+
+procedure TCacheTests.TestEmptyingASlotKeepsItsLock;
+var
+  Paths: TCacheSlotPaths;
+  Lock: IFileLock;
+begin
+  Paths := ResolveCacheSlotPaths(FProject, 'sdk', 'debug', csCliBuild);
+  Lock := AcquireSlotLock(Paths.LockPath, Paths.SlotDir, 1000, True);
+  AssertEquals(Paths.LockPath, Lock.LockPath);
+  EnsureDirExists(Paths.UnitsDir);
+  DeleteDirectoryRecursive(Paths.SlotDir);
+  AssertTrue('a clean rebuild empties the slot, not its lock', FileExists(Lock.LockPath));
 end;
 
 procedure TCacheTests.TestSecondHolderTakesTheSlotBeside;
