@@ -127,7 +127,7 @@ type
     procedure InstalledListed(const Listing: TSdkInstalledListing); virtual; abstract;
     procedure RemoteListed(const Listing: TSdkRemoteListing); virtual; abstract;
     procedure SdkInstalled(Installed: TSdkComponentList); virtual; abstract;
-    procedure Updated(const Res: TSdkUpdateResult; UpdatedCount, UpToDateCount: Integer); virtual; abstract;
+    procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); virtual; abstract;
     procedure Uninstalled(Res: TSdkUninstallResult); virtual; abstract;
     procedure Described(const Compiler: TCompilerManifest; SizeBytes: Int64;
       const Paths: TCompilerResolvedPaths; const DocsDir: string); virtual; abstract;
@@ -138,7 +138,7 @@ type
     procedure InstalledListed(const Listing: TSdkInstalledListing); override;
     procedure RemoteListed(const Listing: TSdkRemoteListing); override;
     procedure SdkInstalled(Installed: TSdkComponentList); override;
-    procedure Updated(const Res: TSdkUpdateResult; UpdatedCount, UpToDateCount: Integer); override;
+    procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
     procedure Uninstalled(Res: TSdkUninstallResult); override;
     procedure Described(const Compiler: TCompilerManifest; SizeBytes: Int64;
       const Paths: TCompilerResolvedPaths; const DocsDir: string); override;
@@ -150,7 +150,7 @@ type
     procedure InstalledListed(const Listing: TSdkInstalledListing); override;
     procedure RemoteListed(const Listing: TSdkRemoteListing); override;
     procedure SdkInstalled(Installed: TSdkComponentList); override;
-    procedure Updated(const Res: TSdkUpdateResult; UpdatedCount, UpToDateCount: Integer); override;
+    procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
     procedure Uninstalled(Res: TSdkUninstallResult); override;
     procedure Described(const Compiler: TCompilerManifest; SizeBytes: Int64;
       const Paths: TCompilerResolvedPaths; const DocsDir: string); override;
@@ -162,7 +162,7 @@ type
     procedure InstalledListed(const Listing: TSdkInstalledListing); override;
     procedure RemoteListed(const Listing: TSdkRemoteListing); override;
     procedure SdkInstalled(Installed: TSdkComponentList); override;
-    procedure Updated(const Res: TSdkUpdateResult; UpdatedCount, UpToDateCount: Integer); override;
+    procedure Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer); override;
     procedure Uninstalled(Res: TSdkUninstallResult); override;
     procedure Described(const Compiler: TCompilerManifest; SizeBytes: Int64;
       const Paths: TCompilerResolvedPaths; const DocsDir: string); override;
@@ -456,10 +456,10 @@ begin
   // Every component reported its own progress while it was installed.
 end;
 
-procedure TSdkTextReporter.Updated(const Res: TSdkUpdateResult; UpdatedCount, UpToDateCount: Integer);
+procedure TSdkTextReporter.Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer);
 begin
   // Every component reported its own progress while it was updated.
-  if (Length(Res.Compilers) > 0) or (Length(Res.TargetUnits) > 0) or (Length(Res.Docs) > 0) then
+  if Length(Items) > 0 then
     Exit;
   if Length(ListInstalledCompilers) = 0 then
   begin
@@ -728,12 +728,13 @@ begin
   end;
 end;
 
-function BuildUpdatedResultJson(const Res: TSdkUpdateResult; UpdatedCount, UpToDateCount: Integer): TJSONObject;
+function BuildUpdatedResultJson(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer): TJSONObject;
 var
-  I, J: Integer;
-  ItemObj: TJSONObject;
-  Arr, RemArr: TJSONArray;
   Keys: TStringList;
+  Sdks: TJSONArray;
+  Sdk: TJSONObject;
+  Item: TSdkUpdateItem;
+  Host: TPlatform;
 begin
   Result := TJSONObject.Create;
   Keys := TStringList.Create;
@@ -743,33 +744,31 @@ begin
     Result.Add('updatedCount', UpdatedCount);
     Result.Add('upToDateCount', UpToDateCount);
 
-    Arr := TJSONArray.Create;
-    Result.Add('sdks', Arr);
-    for I := 0 to High(Res.Compilers) do
-    begin
-      ItemObj := TJSONObject.Create;
-      Arr.Add(ItemObj);
-      Keys.Add(SdkKey(Res.Compilers[I].FpcVersion, Res.Compilers[I].CurrentCommit));
-      ItemObj.Add('channel', SdkChannelName(Res.Compilers[I].Channel));
-      ItemObj.Add('fpc', FpcJson(Res.Compilers[I].FpcVersion));
-      ItemObj.Add('host', HostOrTargetJson(Res.Compilers[I].HostOs, Res.Compilers[I].HostCpuArch, Res.Compilers[I].HostTriplet));
-      ItemObj.Add('action', Res.Compilers[I].ActionName);
-      ItemObj.Add('previousId', Res.Compilers[I].PreviousId);
-      ItemObj.Add('previousCommit', StringOrNull(Trim(Res.Compilers[I].PreviousCommit)));
-      ItemObj.Add('currentId', Res.Compilers[I].CurrentId);
-      ItemObj.Add('currentCommit', StringOrNull(Trim(Res.Compilers[I].CurrentCommit)));
-      ItemObj.Add('installPath', Res.Compilers[I].InstallPath);
-      ItemObj.Add('targets', TJSONArray.Create);
-
-      RemArr := TJSONArray.Create;
-      ItemObj.Add('removedPaths', RemArr);
-      for J := 0 to High(Res.Compilers[I].RemovedPaths) do
-        RemArr.Add(Res.Compilers[I].RemovedPaths[J]);
-    end;
-
-    for I := 0 to High(Res.TargetUnits) do
-      FindOrAddSdk(Arr, Keys, Res.TargetUnits[I].Channel, Res.TargetUnits[I].FpcVersion,
-        Res.TargetUnits[I].CurrentCommit).Arrays['targets'].Add(Res.TargetUnits[I].TargetTriplet);
+    Sdks := TJSONArray.Create;
+    Result.Add('sdks', Sdks);
+    // Compilers come before their Target Units
+    for Item in Items do
+      if Item.Kind = sckCompiler then
+      begin
+        Host := Item.Current.Platform;
+        Sdk := TJSONObject.Create;
+        Sdks.Add(Sdk);
+        Keys.Add(SdkKey(Item.Current.FpcVersion, Item.Current.GitCommit));
+        Sdk.Add('channel', SdkChannelName(Item.Current.Channel));
+        Sdk.Add('fpc', FpcJson(Item.Current.FpcVersion));
+        Sdk.Add('host', HostOrTargetJson(Host.OsName, Host.CpuArchName, Host.Triplet));
+        Sdk.Add('action', Item.ActionName);
+        Sdk.Add('previousId', Item.Previous.Id);
+        Sdk.Add('previousCommit', StringOrNull(Trim(Item.Previous.GitCommit)));
+        Sdk.Add('currentId', Item.Current.Id);
+        Sdk.Add('currentCommit', StringOrNull(Trim(Item.Current.GitCommit)));
+        Sdk.Add('installPath', Item.InstallPath);
+        Sdk.Add('targets', TJSONArray.Create);
+        Sdk.Add('removedPaths', StringArrayToJson(Item.RemovedPaths));
+      end
+      else if Item.Kind = sckTargetUnits then
+        FindOrAddSdk(Sdks, Keys, Item.Current.Channel, Item.Current.FpcVersion, Item.Current.GitCommit)
+          .Arrays['targets'].Add(Item.Current.Platform.Triplet);
   except
     Keys.Free;
     Result.Free;
@@ -777,6 +776,7 @@ begin
   end;
   Keys.Free;
 end;
+
 procedure TSdkJsonReporter.SdkInstalled(Installed: TSdkComponentList);
 var
   Root: TJSONObject;
@@ -789,11 +789,11 @@ begin
   end;
 end;
 
-procedure TSdkJsonReporter.Updated(const Res: TSdkUpdateResult; UpdatedCount, UpToDateCount: Integer);
+procedure TSdkJsonReporter.Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer);
 var
   Root: TJSONObject;
 begin
-  Root := BuildUpdatedResultJson(Res, UpdatedCount, UpToDateCount);
+  Root := BuildUpdatedResultJson(Items, UpdatedCount, UpToDateCount);
   try
     WriteJsonObject(Root);
   finally
@@ -896,11 +896,11 @@ begin
   end;
 end;
 
-procedure TSdkStreamReporter.Updated(const Res: TSdkUpdateResult; UpdatedCount, UpToDateCount: Integer);
+procedure TSdkStreamReporter.Updated(const Items: TSdkUpdateItemArray; UpdatedCount, UpToDateCount: Integer);
 var
   Payload: TJSONObject;
 begin
-  Payload := BuildUpdatedResultJson(Res, UpdatedCount, UpToDateCount);
+  Payload := BuildUpdatedResultJson(Items, UpdatedCount, UpToDateCount);
   try
     StreamSession.EmitDone(Payload);
   finally
@@ -1319,55 +1319,26 @@ begin
   AddFlag(JsonStreamFlag);
 end;
 
-{$push}{$warn 6018 off}
 function TSdkUpdateCommand.Execute(Context: TCommandContext): Integer;
 var
-  I, UpdatedCount, UpToDateCount: Integer;
   FpcVersion: string;
-  UpdateRes: TSdkUpdateResult;
-  Opts: TSdkInstallOptions;
+  Items: TSdkUpdateItemArray;
+  Item: TSdkUpdateItem;
+  UpdatedCount: Integer;
 begin
   FpcVersion := '';
   if Length(Context.Args) > 0 then
     FpcVersion := Context.Args[0];
 
-  Opts := TSdkInstallOptions.Create(False, not Reporter.ShowsProgress);
-  UpdateRes := UpdateSdk(FpcVersion, Context.FlagString('index-url'), Opts);
-
+  Items := UpdateSdk(FpcVersion, Context.FlagString('index-url'),
+    TSdkInstallOptions.Create(False, not Reporter.ShowsProgress));
   UpdatedCount := 0;
-  UpToDateCount := 0;
-  for I := 0 to High(UpdateRes.Compilers) do
-    case UpdateRes.Compilers[I].Action of
-      cuaUpdated:
-        Inc(UpdatedCount);
-      cuaUpToDate:
-        Inc(UpToDateCount);
-    else
-      raise ENikError.Create('Unexpected compiler update action.');
-    end;
-  for I := 0 to High(UpdateRes.TargetUnits) do
-    case UpdateRes.TargetUnits[I].Action of
-      cuaUpdated:
-        Inc(UpdatedCount);
-      cuaUpToDate:
-        Inc(UpToDateCount);
-    else
-      raise ENikError.Create('Unexpected target units update action.');
-    end;
-  for I := 0 to High(UpdateRes.Docs) do
-    case UpdateRes.Docs[I].Action of
-      cuaUpdated:
-        Inc(UpdatedCount);
-      cuaUpToDate:
-        Inc(UpToDateCount);
-    else
-      raise ENikError.Create('Unexpected docs update action.');
-    end;
-
-  (Reporter as TSdkReporter).Updated(UpdateRes, UpdatedCount, UpToDateCount);
+  for Item in Items do
+    if Item.Action = suaUpdated then
+      Inc(UpdatedCount);
+  (Reporter as TSdkReporter).Updated(Items, UpdatedCount, Length(Items) - UpdatedCount);
   Result := 0;
 end;
-{$pop}
 
 { TSdkUninstallCommand }
 

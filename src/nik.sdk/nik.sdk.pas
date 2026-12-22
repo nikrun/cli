@@ -1,7 +1,7 @@
 unit nik.sdk;
 
 { Common Free Pascal SDK primitives shared between local SDKs and the remote SDK index:
-  channels, update items, exact FPC version parsing/comparison, and short commit labels. }
+  channels, exact FPC version parsing/comparison, and short commit labels. }
 
 interface
 
@@ -15,58 +15,6 @@ const
 type
   { Release channel of a Free Pascal Compiler or Target Units SDK component (scUnknown = unset). }
   TSdkChannel = (scUnknown, scStable, scInsider);
-
-  TCompilerUpdateAction = (cuaUpToDate, cuaUpdated);
-
-  TCompilerUpdateItem = record
-    Channel: TSdkChannel;
-    FpcVersion: string;
-    HostOs: string;
-    HostCpuArch: string;
-    HostTriplet: string;
-    Action: TCompilerUpdateAction;
-    PreviousId: string;
-    PreviousCommit: string;
-    CurrentId: string;
-    CurrentCommit: string;
-    InstallPath: string;
-    RemovedPaths: TStringArray;
-    function ActionName: string;
-  end;
-  TCompilerUpdateItemArray = array of TCompilerUpdateItem;
-
-  TTargetUnitsUpdateItem = record
-    Channel: TSdkChannel;
-    FpcVersion: string;
-    TargetOs: string;
-    TargetCpuArch: string;
-    TargetTriplet: string;
-    Action: TCompilerUpdateAction;
-    PreviousId: string;
-    PreviousCommit: string;
-    CurrentId: string;
-    CurrentCommit: string;
-    InstallPath: string;
-    RemovedPaths: TStringArray;
-    function ActionName: string;
-  end;
-  TTargetUnitsUpdateItemArray = array of TTargetUnitsUpdateItem;
-
-  TDocsUpdateItem = record
-    Channel: TSdkChannel;
-    FpcVersion: string;
-    FpcRef: string;
-    DocsRef: string;
-    Action: TCompilerUpdateAction;
-    PreviousId: string;
-    PreviousCommit: string;
-    CurrentId: string;
-    CurrentCommit: string;
-    InstallPath: string;
-    RemovedPaths: TStringArray;
-    function ActionName: string;
-  end;
-  TDocsUpdateItemArray = array of TDocsUpdateItem;
 
 { True for an exact Free Pascal version <major>.<minor>.<patch> (digits only, no ranges or names). }
 function IsExactFpcVersion(const Raw: string): Boolean;
@@ -100,54 +48,6 @@ begin
       Exit(False);
   Result := True;
 end;
-
-{ TCompilerUpdateItem }
-
-{$push}{$warn 6018 off}
-function TCompilerUpdateItem.ActionName: string;
-begin
-  case Action of
-    cuaUpdated:
-      Result := 'updated';
-    cuaUpToDate:
-      Result := 'up_to_date';
-  else
-    raise ENikError.Create('Unexpected compiler update action.');
-  end;
-end;
-{$pop}
-
-{ TTargetUnitsUpdateItem }
-
-{$push}{$warn 6018 off}
-function TTargetUnitsUpdateItem.ActionName: string;
-begin
-  case Action of
-    cuaUpdated:
-      Result := 'updated';
-    cuaUpToDate:
-      Result := 'up_to_date';
-  else
-    raise ENikError.Create('Unexpected target units update action.');
-  end;
-end;
-{$pop}
-
-{ TDocsUpdateItem }
-
-{$push}{$warn 6018 off}
-function TDocsUpdateItem.ActionName: string;
-begin
-  case Action of
-    cuaUpdated:
-      Result := 'updated';
-    cuaUpToDate:
-      Result := 'up_to_date';
-  else
-    raise ENikError.Create('Unexpected docs update action.');
-  end;
-end;
-{$pop}
 
 { Version and commit helpers }
 

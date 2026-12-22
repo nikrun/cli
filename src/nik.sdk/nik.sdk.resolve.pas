@@ -8,9 +8,6 @@ uses
   SysUtils, nik.platform, nik.sdk, nik.sdk.component, nik.sdk.remote.index,
   nik.sdk.component.compiler;
 
-function InstallRemoteCompilerEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TCompilerManifest;
-
 function TryDetectInstalledHostVersion(out FpcVersion: string): Boolean;
 function TryResolveInstalledCompiler(const Version: string; out Found: TCompilerManifest): Boolean;
 function TryResolveInstalledCompilerForTarget(const Version, TargetSpec: string; out Found: TCompilerManifest): Boolean;
@@ -21,9 +18,6 @@ function RequireInstalledCompilerForTarget(const Version, TargetSpec: string): T
   ExplicitHost, a host without a build of its own takes its emulated fallback (x86_64 on Windows ARM64). }
 function ResolveRemoteCompilerSpec(const Index: TSdkIndex; const Version: string; Host: TPlatform;
   ExplicitHost: Boolean; out UsedWinArmFallback: Boolean): TRemoteComponentEntry;
-
-function IsExactRemoteCompilerMatch(const Manifest: TCompilerManifest;
-  const Remote: TRemoteComponentEntry): Boolean;
 
 function MatchRemoteCompilerInstallState(const Installed: TCompilerManifestArray;
   const Remote: TRemoteComponentEntry;
@@ -237,12 +231,6 @@ begin
     [TrimmedVer, Host.Triplet]);
 end;
 
-function IsExactRemoteCompilerMatch(const Manifest: TCompilerManifest;
-  const Remote: TRemoteComponentEntry): Boolean;
-begin
-  Result := Manifest.BuildInfo.IsSameBuild(Remote.BuildInfo);
-end;
-
 function MatchRemoteCompilerInstallState(const Installed: TCompilerManifestArray;
   const Remote: TRemoteComponentEntry;
   out Matched: TCompilerManifest;
@@ -255,7 +243,7 @@ begin
   UpdateAvailable := False;
 
   for I := 0 to High(Installed) do
-    if IsExactRemoteCompilerMatch(Installed[I], Remote) then
+    if Installed[I].BuildInfo.IsSameBuild(Remote.BuildInfo) then
     begin
       Matched := Installed[I];
       UpdateAvailable := False;

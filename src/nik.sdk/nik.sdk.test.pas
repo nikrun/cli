@@ -13,7 +13,6 @@ type
     procedure TestExactFpcVersions;
     procedure TestCompareFpcVersionDesc;
     procedure TestShortCommit;
-    procedure TestUpdateItemActionName;
     procedure TestSdkChannelEnumAndParsing;
   end;
 
@@ -49,17 +48,6 @@ begin
   AssertEquals('0d122c49', ShortCommitOrUnknown(' 0D122C49534B480BE9284C21BD60B53D99904346 '));
   AssertEquals('abc', ShortCommitOrUnknown('abc'));
   AssertEquals('unknown', ShortCommitOrUnknown(''));
-end;
-
-procedure TSdkCoreTests.TestUpdateItemActionName;
-var
-  Item: TCompilerUpdateItem;
-begin
-  Item := Default(TCompilerUpdateItem);
-  Item.Action := cuaUpToDate;
-  AssertEquals('up_to_date', Item.ActionName);
-  Item.Action := cuaUpdated;
-  AssertEquals('updated', Item.ActionName);
 end;
 
 procedure TSdkCoreTests.TestSdkChannelEnumAndParsing;

@@ -1,170 +1,232 @@
 unit nik.sdk.update.test;
 
-{ fpcunit tests for nik.sdk.update: snapshot updates and cleanup of superseded compiler directories. }
+{ fpcunit tests for nik.sdk.update: which builds are updated, kept, repaired and removed. What an update logs
+  and prints is tested with the command in nik.cmd.sdk.test. }
 
 interface
 
 uses
-  SysUtils, fpcunit, testregistry,
-  nik.sdk.component, nik.sdk.installed, nik.sdk.resolve, nik.sdk.update;
+  fpcunit, testregistry, nik.sdk.testkit, nik.sdk.update;
 
 type
   TSdkUpdateTests = class(TTestCase)
   private
     FDir: string;
-    FHome: string;
+    FMirror: TFakeSdkMirror;
+    { Updates everything, or FpcVersion, and returns `kind action previous>current` for each item. }
+    function Update(const FpcVersion: string = ''): string;
+    function RawUpdate(const FpcVersion: string = ''): TSdkUpdateItemArray;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
-    procedure TestUpdateCompilers;
-    procedure TestUpdateSdkInstallsMissingDocsAndUpdatesExistingDocs;
+    procedure TestUpdatesOnlyTheGivenVersion;
+    procedure TestInstallsMissingDocsAndUpdatesOldOnes;
+    procedure TestReportsTheNewestPreviousBuild;
+    procedure TestRepairsADamagedBuild;
+    procedure TestWritesAMissingFpcCfg;
+    procedure TestTargetUnitsFollowTheirCompiler;
+    procedure TestTargetUnitsOfAnInstalledCompilerOnly;
+    procedure TestNothingInstalled;
+    procedure TestInvalidVersion;
   end;
 
 implementation
 
 uses
-  nik.sdk, nik.paths, nik.fs, nik.host, nik.sha256, nik.testkit, nik.sdk.testkit,
-  nik.sdk.component.targetunits, nik.sdk.component.docs, nik.sdk.resolve.cross, nik.sdk.resolve.docs;
+  SysUtils, nik.types, nik.paths, nik.fs, nik.host, nik.testkit, nik.sdk, nik.sdk.component, nik.sdk.installed,
+  nik.sdk.component.compiler;
+
+const
+  OLD_DATE = '2026-01-01T00:00:00Z';
+  NEW_DATE = '2026-06-01T00:00:00Z';
+
+function HostTriplet: string;
+begin
+  Result := GetHostPlatform.Triplet;
+end;
+
+function IdsOf(Kind: TSdkComponentKind): string;
+var
+  List: TSdkComponentList;
+  I: Integer;
+begin
+  Result := '';
+  List := ListInstalledComponents(Kind);
+  try
+    for I := 0 to List.Count - 1 do
+      Result := Result + List[I].Id + ' ';
+  finally
+    List.Free;
+  end;
+end;
 
 procedure TSdkUpdateTests.SetUp;
 begin
   FDir := UniqueTempDir('nik-sdk-update');
-  FHome := JoinPath(FDir, 'home');
   EnsureDirExists(FDir);
-  SetNikrunHomeOverride(FHome);
+  SetNikrunHomeOverride(JoinPath(FDir, 'home'));
+  FMirror := TFakeSdkMirror.Create(JoinPath(FDir, 'mirror'));
 end;
 
 procedure TSdkUpdateTests.TearDown;
 begin
+  FreeAndNil(FMirror);
   SetNikrunHomeOverride('');
   DeleteDirectoryRecursive(FDir);
 end;
 
-procedure TSdkUpdateTests.TestUpdateCompilers;
-var
-  MirrorDir, StagingSrc, ZipPath, IndexPath, HostOsStr, HostCpuStr, HostTrip, OldCompId, NewCompId: string;
-  Updates: TCompilerUpdateItemArray;
+function TSdkUpdateTests.RawUpdate(const FpcVersion: string): TSdkUpdateItemArray;
 begin
-  HostOsStr := GetHostPlatform.OsName;
-  HostCpuStr := GetHostPlatform.CpuArchName;
-  HostTrip := HostCpuStr + '-' + HostOsStr;
-  OldCompId := 'nikrun-fpc-sdk-3.3.1-old-' + HostTrip;
-  NewCompId := 'nikrun-fpc-sdk-3.3.1-new-' + HostTrip;
-
-  WriteFakeSdkBuild(FHome, OldCompId, '3.3.1', 'oldcommit', '2026-01-01T00:00:00Z');
-  WriteFakeSdkBuild(FHome, 'nikrun-fpc-sdk-3.2.2-' + HostTrip, '3.2.2', 'c322', '2026-01-01T00:00:00Z');
-
-  // Build a newer remote compiler zip in a temp mirror
-  MirrorDir := JoinPath(FDir, 'mirror');
-  StagingSrc := JoinPath(FDir, 'new-sdk-home');
-  EnsureDirExists(MirrorDir);
-  WriteFakeSdkBuild(StagingSrc, NewCompId, '3.3.1', 'newcommit', '2026-06-01T00:00:00Z');
-  ZipPath := JoinPath(MirrorDir, NewCompId + '.zip');
-  ZipDirectory(ZipPath, JoinPath(JoinPath(JoinPath(StagingSrc, 'sdk'), 'compilers'), NewCompId));
-
-  IndexPath := JoinPath(MirrorDir, 'index.json');
-  WriteFileTextUtf8(IndexPath,
-    '{"schemaVersion":1,"compilers":[{"id":"' + NewCompId + '","channel":"insider","fpc":{"version":"3.3.1"},' +
-    '"git":{"commit":"newcommit"},"builtAtUtc":"2026-06-01T00:00:00Z",' +
-    '"host":{"os":"' + HostOsStr + '","cpu":"' + HostCpuStr + '","triplet":"' + HostTrip + '"},' +
-    '"fileName":"' + NewCompId + '.zip","sha256":"' + Sha256FileHex(ZipPath) + '",' +
-    '"downloadUrl":"' + FileUrl(ZipPath) + '"}]}');
-
-  Updates := UpdateCompilers('3.3.1', FileUrl(IndexPath),
-    TSdkInstallOptions.Create(False, True));
-  AssertEquals(1, Length(Updates));
-  AssertTrue(Updates[0].Channel = scInsider);
-  AssertEquals('updated', Updates[0].ActionName);
-  AssertEquals('oldcommit', Updates[0].PreviousCommit);
-  AssertEquals('newcommit', Updates[0].CurrentCommit);
-  AssertFalse('superseded compiler directory was removed',
-    DirectoryExists(JoinPath(JoinPath(JoinPath(FHome, 'sdk'), 'compilers'), OldCompId)));
-  AssertEquals('updated 3.3.1 plus untouched 3.2.2 remain installed', 2, Length(ListInstalledCompilers));
+  Result := UpdateSdk(FpcVersion, FMirror.IndexUrl, TSdkInstallOptions.Create(False, True));
 end;
 
-procedure TSdkUpdateTests.TestUpdateSdkInstallsMissingDocsAndUpdatesExistingDocs;
+function TSdkUpdateTests.Update(const FpcVersion: string): string;
 var
-  MirrorDir, StagingComp, StagingDocs331, StagingDocs322, CompZip, DocsZip331, DocsZip322: string;
-  IndexPath, HostOsStr, HostCpuStr, HostTrip, CompId331, OldDocs322Id, NewDocs322Id, Docs331Id: string;
-  Res: TSdkUpdateResult;
-  DocsList: TDocsManifestArray;
-
-  procedure WriteDocsStage(const TargetDir, DocsId, FpcVer, DocsCommit, BuiltAt: string; Channel: TSdkChannel);
-  var
-    M: TDocsManifest;
-  begin
-    EnsureDirExists(JoinPath(TargetDir, 'xml'));
-    WriteFileTextUtf8(JoinPath(JoinPath(TargetDir, 'xml'), 'sysutils.xml'), '<fpdoc-descriptions/>');
-    M := Default(TDocsManifest);
-    M.SchemaVersion := SDK_COMPONENT_SCHEMA_VERSION;
-    M.Id := DocsId;
-    M.Channel := Channel;
-    M.FpcVersion := FpcVer;
-    M.FpcRef := 'main';
-    M.GitRepo := 'https://gitlab.com/freepascal.org/fpc/documentation.git';
-    M.GitRef := 'main';
-    M.GitCommit := DocsCommit;
-    M.BuiltAtUtc := BuiltAt;
-    M.Paths.XmlDir := 'xml';
-    M.WriteTo(TargetDir);
-  end;
-
+  Item: TSdkUpdateItem;
 begin
-  HostOsStr := GetHostPlatform.OsName;
-  HostCpuStr := GetHostPlatform.CpuArchName;
-  HostTrip := HostCpuStr + '-' + HostOsStr;
-  CompId331 := 'nikrun-fpc-sdk-3.3.1-cur-' + HostTrip;
-  Docs331Id := 'nikrun-fpc-docs-3.3.1-doc331';
-  OldDocs322Id := 'nikrun-fpc-docs-3.2.2-old322';
-  NewDocs322Id := 'nikrun-fpc-docs-3.2.2-new322';
+  Result := '';
+  for Item in RawUpdate(FpcVersion) do
+  begin
+    Result := Result + Format('%s %s %s>%s'#10,
+      [SdkComponentKindName(Item.Kind), Item.ActionName, Item.Previous.Id, Item.Current.Id]);
+    AssertTrue('installed: ' + Item.InstallPath, DirectoryExists(Item.InstallPath));
+  end;
+end;
 
-  // Compiler 3.3.1 installed without docs; 3.2.2 has compiler + old docs
-  WriteFakeSdkBuild(FHome, CompId331, '3.3.1', 'cur331', '2026-06-01T00:00:00Z');
-  WriteFakeSdkBuild(FHome, 'nikrun-fpc-sdk-3.2.2-' + HostTrip, '3.2.2', 'cur322', '2026-06-01T00:00:00Z');
-  WriteDocsStage(JoinPath(GetNikrunDocsDir, OldDocs322Id), OldDocs322Id, '3.2.2', 'olddoc322', '2026-01-01T00:00:00Z', scStable);
+procedure TSdkUpdateTests.TestUpdatesOnlyTheGivenVersion;
+var
+  Items: TSdkUpdateItemArray;
+  OldDir: string;
+begin
+  OldDir := InstallFakeComponent(sckCompiler, 'old-331', '3.3.1', HostTriplet, 'oldcommit', OLD_DATE);
+  InstallFakeComponent(sckCompiler, 'old-322', '3.2.2', HostTriplet, 'c322', OLD_DATE);
+  FMirror.Add(sckCompiler, 'new-331', '3.3.1', HostTriplet, 'newcommit', NEW_DATE);
+  FMirror.Add(sckCompiler, 'new-322', '3.2.2', HostTriplet, 'd322', NEW_DATE);
 
-  MirrorDir := JoinPath(FDir, 'mirror-docs');
-  StagingComp := JoinPath(FDir, 'stage-comp');
-  StagingDocs331 := JoinPath(FDir, 'stage-docs-331');
-  StagingDocs322 := JoinPath(FDir, 'stage-docs-322');
-  EnsureDirExists(MirrorDir);
+  Items := RawUpdate(' 3.3.1 ');
+  AssertEquals(1, Length(Items));
+  AssertTrue(Items[0].Kind = sckCompiler);
+  AssertEquals('updated', Items[0].ActionName);
+  AssertTrue(Items[0].Current.Channel = scInsider);
+  AssertEquals('oldcommit', Items[0].Previous.GitCommit);
+  AssertEquals('newcommit', Items[0].Current.GitCommit);
+  AssertEquals(JoinPath(GetNikrunCompilersDir, 'new-331'), Items[0].InstallPath);
+  AssertEquals(1, Length(Items[0].RemovedPaths));
+  AssertEquals(OldDir, Items[0].RemovedPaths[0]);
+  AssertEquals('3.2.2 stays as it is', 'old-322 new-331 ', IdsOf(sckCompiler));
 
-  WriteFakeSdkBuild(StagingComp, CompId331, '3.3.1', 'cur331', '2026-06-01T00:00:00Z');
-  CompZip := JoinPath(MirrorDir, CompId331 + '.zip');
-  ZipDirectory(CompZip, JoinPath(JoinPath(JoinPath(StagingComp, 'sdk'), 'compilers'), CompId331));
+  AssertEquals('again', 'compiler up_to_date new-331>new-331'#10, Update('3.3.1'));
+end;
 
-  WriteDocsStage(StagingDocs331, Docs331Id, '3.3.1', 'doc331', '2026-12-15T00:00:00Z', scInsider);
-  DocsZip331 := JoinPath(MirrorDir, Docs331Id + '.zip');
-  ZipDirectory(DocsZip331, StagingDocs331);
+procedure TSdkUpdateTests.TestInstallsMissingDocsAndUpdatesOldOnes;
+begin
+  InstallFakeComponent(sckCompiler, 'sdk-331', '3.3.1', HostTriplet, 'cur331', NEW_DATE);
+  InstallFakeComponent(sckCompiler, 'sdk-322', '3.2.2', HostTriplet, 'cur322', NEW_DATE);
+  InstallFakeComponent(sckDocs, 'old-docs-322', '3.2.2', '', 'olddoc322', OLD_DATE);
+  // Without a Compiler of its version
+  InstallFakeComponent(sckDocs, 'old-docs-324', '3.2.4', '', 'olddoc324', OLD_DATE);
+  FMirror.Add(sckCompiler, 'sdk-331', '3.3.1', HostTriplet, 'cur331', NEW_DATE);
+  FMirror.Add(sckDocs, 'docs-331', '3.3.1', '', 'doc331', NEW_DATE);
+  FMirror.Add(sckDocs, 'docs-322', '3.2.2', '', 'newdoc322', NEW_DATE);
+  FMirror.Add(sckDocs, 'docs-324', '3.2.4', '', 'newdoc324', NEW_DATE);
 
-  WriteDocsStage(StagingDocs322, NewDocs322Id, '3.2.2', 'newdoc322', '2026-12-15T00:00:00Z', scStable);
-  DocsZip322 := JoinPath(MirrorDir, NewDocs322Id + '.zip');
-  ZipDirectory(DocsZip322, StagingDocs322);
+  // The Compiler 3.2.2 is not in the index and stays
+  AssertEquals(
+    'compiler up_to_date sdk-331>sdk-331'#10 +
+    'docs updated old-docs-322>docs-322'#10 +
+    'docs updated >docs-331'#10 +
+    'docs updated old-docs-324>docs-324'#10, Update);
+  AssertEquals('sdk-322 sdk-331 ', IdsOf(sckCompiler));
+  AssertEquals('docs-322 docs-324 docs-331 ', IdsOf(sckDocs));
+end;
 
-  IndexPath := JoinPath(MirrorDir, 'index.json');
-  WriteFileTextUtf8(IndexPath,
-    '{"schemaVersion":1,"compilers":[' +
-    '{"id":"' + CompId331 + '","channel":"insider","fpc":{"version":"3.3.1"},"git":{"commit":"cur331"},' +
-    '"builtAtUtc":"2026-06-01T00:00:00Z","host":{"os":"' + HostOsStr + '","cpu":"' + HostCpuStr + '","triplet":"' + HostTrip + '"},' +
-    '"fileName":"' + CompId331 + '.zip","sha256":"' + Sha256FileHex(CompZip) + '","downloadUrl":"' + FileUrl(CompZip) + '"}],' +
-    '"docs":[' +
-    '{"id":"' + Docs331Id + '","channel":"insider","fpc":{"version":"3.3.1","ref":"main"},"git":{"ref":"main","commit":"doc331"},' +
-    '"builtAtUtc":"2026-12-15T00:00:00Z","fileName":"' + Docs331Id + '.zip","sha256":"' + Sha256FileHex(DocsZip331) + '","downloadUrl":"' + FileUrl(DocsZip331) + '"},' +
-    '{"id":"' + NewDocs322Id + '","channel":"stable","fpc":{"version":"3.2.2","ref":"release_3_2_2"},"git":{"ref":"release_3_2_4","commit":"newdoc322"},' +
-    '"builtAtUtc":"2026-12-15T00:00:00Z","fileName":"' + NewDocs322Id + '.zip","sha256":"' + Sha256FileHex(DocsZip322) + '","downloadUrl":"' + FileUrl(DocsZip322) + '"}]}');
+procedure TSdkUpdateTests.TestReportsTheNewestPreviousBuild;
+begin
+  InstallFakeComponent(sckCompiler, 'build-1', '3.3.1', HostTriplet, 'aaaa', '2026-01-01T00:00:00Z');
+  InstallFakeComponent(sckCompiler, 'build-2', '3.3.1', HostTriplet, 'bbbb', '2026-02-01T00:00:00Z');
+  InstallFakeComponent(sckCompiler, 'build-3', '3.3.1', HostTriplet, 'cccc', '2026-03-01T00:00:00Z');
+  FMirror.Add(sckCompiler, 'build-3', '3.3.1', HostTriplet, 'cccc', '2026-03-01T00:00:00Z');
+  AssertEquals('only superseded builds go', 'compiler updated build-2>build-3'#10, Update);
+  AssertEquals('build-3 ', IdsOf(sckCompiler));
+end;
 
-  Res := UpdateSdk('', FileUrl(IndexPath), TSdkInstallOptions.Create(False, True));
-  AssertEquals(1, Length(Res.Compilers));
-  AssertEquals('up_to_date', Res.Compilers[0].ActionName);
-  AssertEquals(2, Length(Res.Docs));
+procedure TSdkUpdateTests.TestRepairsADamagedBuild;
+var
+  Units: string;
+  Items: TSdkUpdateItemArray;
+begin
+  Units := InstallFakeComponent(sckTargetUnits, 'units', '3.3.1', 'x86_64-linux', 'aaaa', OLD_DATE);
+  DeleteDirectoryRecursive(JoinPath(Units, 'units'));
+  FMirror.Add(sckTargetUnits, 'units', '3.3.1', 'x86_64-linux', 'aaaa', OLD_DATE);
+  Items := RawUpdate;
+  AssertEquals(1, Length(Items));
+  AssertEquals('updated', Items[0].ActionName);
+  AssertEquals('replaced in its place', 0, Length(Items[0].RemovedPaths));
+  AssertTrue(FileExists(JoinPath(Units, 'units/system.ppu')));
+end;
 
-  DocsList := ListInstalledDocs;
-  AssertEquals(2, Length(DocsList));
-  AssertEquals(NewDocs322Id, DocsList[0].Id);
-  AssertEquals(Docs331Id, DocsList[1].Id);
-  AssertFalse('superseded docs directory was removed',
-    DirectoryExists(JoinPath(GetNikrunDocsDir, OldDocs322Id)));
+procedure TSdkUpdateTests.TestWritesAMissingFpcCfg;
+var
+  Compiler: TCompilerManifest;
+begin
+  InstallFakeComponent(sckCompiler, 'sdk', '3.3.1', HostTriplet, 'aaaa', OLD_DATE);
+  FMirror.Add(sckCompiler, 'sdk', '3.3.1', HostTriplet, 'aaaa', OLD_DATE);
+  Compiler := ListInstalledCompilers[0];
+  AssertFalse(FileExists(Compiler.ResolvePaths.FpcCfg));
+  AssertEquals('compiler up_to_date sdk>sdk'#10, Update);
+  Compiler := ListInstalledCompilers[0];
+  AssertTrue('written: ' + Compiler.ResolvePaths.FpcCfg, FileExists(Compiler.ResolvePaths.FpcCfg));
+end;
+
+procedure TSdkUpdateTests.TestTargetUnitsFollowTheirCompiler;
+begin
+  InstallFakeComponent(sckCompiler, 'old-sdk', '3.3.1', HostTriplet, 'aaaa', OLD_DATE);
+  InstallFakeComponent(sckTargetUnits, 'old-units', '3.3.1', 'x86_64-linux', 'aaaa', OLD_DATE);
+  FMirror.Add(sckCompiler, 'new-sdk', '3.3.1', HostTriplet, 'bbbb', NEW_DATE);
+  FMirror.Add(sckTargetUnits, 'match-units', '3.3.1', 'x86_64-linux', 'bbbb', NEW_DATE);
+  // Built later from another commit
+  FMirror.Add(sckTargetUnits, 'late-units', '3.3.1', 'x86_64-linux', 'cccc', '2026-12-01T00:00:00Z');
+  AssertEquals(
+    'compiler updated old-sdk>new-sdk'#10 +
+    'targetunits updated old-units>match-units'#10, Update);
+end;
+
+procedure TSdkUpdateTests.TestTargetUnitsOfAnInstalledCompilerOnly;
+begin
+  // The index lists no Compiler of the version: the installed one gives the commit
+  InstallFakeComponent(sckCompiler, 'sdk', '3.3.1', HostTriplet, 'aaaa', OLD_DATE);
+  InstallFakeComponent(sckTargetUnits, 'units', '3.3.1', 'x86_64-linux', 'aaaa', OLD_DATE);
+  FMirror.Add(sckTargetUnits, 'units', '3.3.1', 'x86_64-linux', 'aaaa', OLD_DATE);
+  FMirror.Add(sckTargetUnits, 'late-units', '3.3.1', 'x86_64-linux', 'cccc', NEW_DATE);
+  AssertEquals('targetunits up_to_date units>units'#10, Update);
+
+  // Without a Compiler the newest one is taken
+  DeleteDirectoryRecursive(GetNikrunCompilersDir);
+  AssertEquals('targetunits updated units>late-units'#10, Update);
+end;
+
+procedure TSdkUpdateTests.TestNothingInstalled;
+begin
+  AssertEquals('', Update);
+  try
+    Update('3.3.1');
+    Fail('not installed');
+  except
+    on E: ENikError do
+      AssertEquals('Installed Free Pascal Compiler `3.3.1` not found. Run `nik sdk install 3.3.1` first.', E.Message);
+  end;
+end;
+
+procedure TSdkUpdateTests.TestInvalidVersion;
+begin
+  try
+    Update('trunk');
+    Fail('no exact version');
+  except
+    on E: ENikError do
+      AssertTrue(E.Message, Pos('Invalid Free Pascal version `trunk`', E.Message) = 1);
+  end;
 end;
 
 initialization

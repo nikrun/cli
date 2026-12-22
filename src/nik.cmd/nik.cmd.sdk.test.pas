@@ -58,6 +58,7 @@ type
     procedure TestInstallForTargetFromIndex;
     procedure TestUpdateOfEveryKind;
     procedure TestUpdateWarnsAboutAMissingCompiler;
+    procedure TestUpdateReportsMissingCompanions;
     procedure TestListRemoteFilters;
     procedure TestInfoText;
     procedure TestInstallLocalDirJsonAndJsonStream;
@@ -1038,6 +1039,64 @@ begin
   finally
     Obj.Free;
   end;
+end;
+
+procedure TSdkCommandRunTests.TestUpdateReportsMissingCompanions;
+var
+  Mirror: TFakeSdkMirror;
+  Url, Logged, Target: string;
+
+  procedure AssertRefused(const Expected: string);
+  var
+    Obj: TJSONObject;
+    ExitCode: Integer;
+  begin
+    Obj := RunJson(['sdk', 'update', '3.3.1', '--index-url', Url, '--json'], ExitCode);
+    try
+      AssertEquals(1, ExitCode);
+      AssertEquals(Expected, Obj.Strings['error']);
+    finally
+      Obj.Free;
+    end;
+    AssertTrue('nothing was updated before', DirectoryExists(JoinPath(GetNikrunCompilersDir, 'old-sdk')));
+  end;
+
+begin
+  Target := CrossTarget.Triplet;
+  DeleteDirectoryRecursive(GetNikrunSdkDir);
+  Mirror := TFakeSdkMirror.Create(JoinPath(FHome, 'mirror'));
+  try
+    Mirror.Add(sckCompiler, 'new-sdk', '3.3.1', HostTriplet, 'bbbbbbbb', '2026-12-01T00:00:00Z');
+    Url := Mirror.IndexUrl;
+  finally
+    Mirror.Free;
+  end;
+
+  // Documentation missing beside a Compiler and missing in the index as well: nothing to say
+  WriteFakeSdkBuild(FHome, 'old-sdk', '3.3.1', 'aaaaaaaa', '2026-01-01T00:00:00Z');
+  RunLogged(['sdk', 'update', '3.3.1', '--index-url', Url], Logged);
+  AssertTrue('no word about Documentation: ' + Logged, Pos('Documentation', Logged) = 0);
+
+  // An installed one that the index does not list is named, as a Compiler is
+  DeleteDirectoryRecursive(GetNikrunSdkDir);
+  WriteFakeSdkBuild(FHome, 'old-sdk', '3.3.1', 'aaaaaaaa', '2026-01-01T00:00:00Z');
+  InstallFakeComponent(sckTargetUnits, 'old-units', '3.3.1', Target, 'aaaaaaaa');
+  AssertRefused('No prebuilt Target Units `3.3.1` found for target `' + Target + '` in remote index. ' +
+    'Run `nik sdk list --remote` to inspect available versions.');
+  DeleteDirectoryRecursive(GetNikrunTargetUnitsDir);
+  InstallFakeComponent(sckDocs, 'old-docs', '3.3.1', '', 'dddddddd');
+  AssertRefused('No prebuilt Documentation `3.3.1` found in remote index. ' +
+    'Run `nik sdk list --remote` to inspect available versions.');
+
+  InstallFakeComponent(sckTargetUnits, 'old-units', '3.3.1', Target, 'aaaaaaaa');
+  RunLogged(['sdk', 'update', '--index-url', Url], Logged);
+  AssertContains('Target Units', 'warn: Skipping Target Units `3.3.1` (`' + Target +
+    '`): no matching prebuilt Target Units in remote index.', Logged);
+  AssertContains('Documentation', 'warn: Skipping Documentation for FPC `3.3.1`: no matching prebuilt ' +
+    'Documentation in remote index.', Logged);
+  AssertTrue('the Compiler is updated', DirectoryExists(JoinPath(GetNikrunCompilersDir, 'new-sdk')));
+  AssertTrue('Target Units stay', DirectoryExists(JoinPath(GetNikrunTargetUnitsDir, 'old-units')));
+  AssertTrue('Documentation stays', DirectoryExists(JoinPath(GetNikrunDocsDir, 'old-docs')));
 end;
 
 procedure TSdkCommandRunTests.TestListRemoteFilters;

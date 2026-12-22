@@ -1,494 +1,355 @@
 unit nik.sdk.update;
 
-{ Updating installed Free Pascal Compilers, Target Units, and Documentation to the latest remote index
-  snapshot and cleaning up superseded component directories. }
+{ Updating the installed Compilers, Target Units and Documentation to the newest builds of the remote index,
+  and removing the builds they supersede. }
 
 interface
 
 uses
-  nik.sdk, nik.sdk.component;
+  SysUtils, nik.types, nik.sdk.component, nik.sdk.buildinfo;
 
 type
-  TSdkUpdateResult = record
-    Compilers: TCompilerUpdateItemArray;
-    TargetUnits: TTargetUnitsUpdateItemArray;
-    Docs: TDocsUpdateItemArray;
+  TSdkUpdateAction = (suaUpToDate, suaUpdated);
+
+  { What happened to the installed builds of one kind for a Free Pascal version and platform. }
+  TSdkUpdateItem = record
+    Kind: TSdkComponentKind;
+    Action: TSdkUpdateAction;
+    // The newest build installed before besides Current; Current when it was the only one, empty when none was
+    Previous: TSdkBuildInfo;
+    Current: TSdkBuildInfo;
+    InstallPath: string;
+    // The directories of superseded builds
+    RemovedPaths: TStringArray;
+    function ActionName: string;
   end;
+  { Compilers first, then Target Units, then Documentation. }
+  TSdkUpdateItemArray = array of TSdkUpdateItem;
 
-function UpdateSdk(const Version, IndexUrl: string;
-  const Options: TSdkInstallOptions): TSdkUpdateResult;
-
-function UpdateCompilers(const Version, IndexUrl: string;
-  const Options: TSdkInstallOptions): TCompilerUpdateItemArray;
+{ Updates everything installed, or only what belongs to FpcVersion. Documentation that is missing beside a
+  Compiler is installed. A component that the index does not list for its version and platform is skipped with
+  a warning; with FpcVersion given it is an error, raised before anything changes. }
+function UpdateSdk(const FpcVersion, IndexUrl: string; const Options: TSdkInstallOptions): TSdkUpdateItemArray;
 
 implementation
 
 uses
-  SysUtils, nik.types, nik.platform, nik.fs, nik.log,
-  nik.sdk.remote.index, nik.sdk.remote, nik.sdk.store,
-  nik.sdk.component.compiler,
-  nik.sdk.component.targetunits, nik.sdk.component.docs,
-  nik.sdk.installed, nik.sdk.resolve, nik.sdk.resolve.cross, nik.sdk.resolve.docs;
+  nik.platform, nik.log, nik.sdk, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.installed,
+  nik.sdk.component.compiler, nik.sdk.resolve;
 
 type
-  TInstalledCompilerGroup = record
-    FpcVersion: string;
-    Host: TPlatform;
-    Snapshots: TCompilerManifestArray;
-  end;
-  TInstalledCompilerGroupArray = array of TInstalledCompilerGroup;
-
-  TInstalledTargetUnitsGroup = record
-    FpcVersion: string;
-    Target: TPlatform;
-    Snapshots: TTargetUnitsManifestArray;
-  end;
-  TInstalledTargetUnitsGroupArray = array of TInstalledTargetUnitsGroup;
-
-  TInstalledDocsGroup = record
-    FpcVersion: string;
-    Snapshots: TDocsManifestArray;
-  end;
-  TInstalledDocsGroupArray = array of TInstalledDocsGroup;
-
-function UpdateSdk(const Version, IndexUrl: string;
-  const Options: TSdkInstallOptions): TSdkUpdateResult;
-var
-  TrimmedVer, CfgPath, NormKeep, NormSnap, PreferredCommit: string;
-  Installed: TCompilerManifestArray;
-  InstalledTargetList: TTargetUnitsManifestArray;
-  InstalledDocsList: TDocsManifestArray;
-  Groups: TInstalledCompilerGroupArray;
-  TargetGroups: TInstalledTargetUnitsGroupArray;
-  DocsGroups: TInstalledDocsGroupArray;
-  I, J, GroupIdx, SnapCount, ExactIdx, ResCount, RemCount, TargetResCount, DocsResCount: Integer;
-  Index: TSdkIndex;
-  Entry: TRemoteComponentEntry;
-  TargetEntry: TRemoteComponentEntry;
-  DocsEntry: TRemoteComponentEntry;
-  Store, TargetStore, DocsStore: TSdkComponentStore;
-  Existing: TSdkComponent;
-  CurrentCompiler, PrevSnap: TCompilerManifest;
-  CurrentTarget, PrevTargetSnap: TTargetUnitsManifest;
-  CurrentDocs, PrevDocsSnap: TDocsManifest;
-  RemovedPaths: TStringArray;
-  Item: TCompilerUpdateItem;
-  TargetItem: TTargetUnitsUpdateItem;
-  DocsItem: TDocsUpdateItem;
-  ForceOpts: TSdkInstallOptions;
-
-  function FindOrAddDocsGroup(const FpcVer: string): Integer;
-  var
-    K: Integer;
-  begin
-    for K := 0 to High(DocsGroups) do
-      if SameText(DocsGroups[K].FpcVersion, FpcVer) then
-        Exit(K);
-    Result := Length(DocsGroups);
-    SetLength(DocsGroups, Result + 1);
-    DocsGroups[Result].FpcVersion := FpcVer;
-    DocsGroups[Result].Snapshots := nil;
+  { The installed builds of a kind for a Free Pascal version and platform, newest first. }
+  TInstalledGroup = class
+  private
+    FKind: TSdkComponentKind;
+    FFpcVersion: string;
+    FPlatform: TPlatform;
+    FBuilds: TSdkComponentList;
+    // The build of the index to have; without an id when the index has none
+    FNewest: TRemoteComponentEntry;
+    { What messages call the group: ``FPC `3.3.1` (`x86_64-linux`)``. }
+    function Title: string;
+    function MissingMessage: string;
+    { The position of the intact build that is FNewest, -1 without one. }
+    function IndexOfNewest: Integer;
+    function RemoveSuperseded(const CurrentPath: string; const Options: TSdkInstallOptions): TStringArray;
+  public
+    constructor Create(Kind: TSdkComponentKind; const FpcVersion: string; Platform: TPlatform);
+    destructor Destroy; override;
+    function Update(const Options: TSdkInstallOptions): TSdkUpdateItem;
   end;
 
-  function PreferredCompilerCommitForVersion(const UpdatedCompilers: TCompilerUpdateItemArray;
-    const FpcVer: string): string;
-  var
-    K: Integer;
-    FoundComp: TCompilerManifest;
-  begin
-    for K := 0 to High(UpdatedCompilers) do
-      if SameText(UpdatedCompilers[K].FpcVersion, FpcVer) and
-         (Trim(UpdatedCompilers[K].CurrentCommit) <> '') then
-        Exit(UpdatedCompilers[K].CurrentCommit);
-    if TryResolveInstalledCompiler(FpcVer, FoundComp) then
-      Exit(FoundComp.GitCommit);
-    Result := '';
+  TSdkUpdater = class
+  private
+    FGroups: array of TInstalledGroup;
+    function FindOrAddGroup(Kind: TSdkComponentKind; const FpcVersion: string; Platform: TPlatform): TInstalledGroup;
+    procedure CollectKind(Kind: TSdkComponentKind; const OnlyVersion: string);
+    { The commit that Target Units of FpcVersion should be built from: that of the Compiler to have. }
+    function CompilerCommit(const FpcVersion: string): string;
+    function FindNewest(const Index: TSdkIndex; Group: TInstalledGroup): Boolean;
+  public
+    destructor Destroy; override;
+    { Groups what is installed, only OnlyVersion unless it is empty. }
+    procedure Collect(const OnlyVersion: string);
+    { Looks every group up in Index. One that is not there is an error with Strict, else a warning. }
+    procedure Plan(const Index: TSdkIndex; Strict, Quiet: Boolean);
+    function Update(const Options: TSdkInstallOptions): TSdkUpdateItemArray;
   end;
 
+{ TSdkUpdateItem }
+
+function TSdkUpdateItem.ActionName: string;
 begin
-  Result := Default(TSdkUpdateResult);
-  Groups := nil;
-  TargetGroups := nil;
-  DocsGroups := nil;
-  TrimmedVer := Trim(Version);
+  if Action = suaUpdated then
+    Result := 'updated'
+  else
+    Result := 'up_to_date';
+end;
 
-  if (TrimmedVer <> '') and (not IsExactFpcVersion(TrimmedVer)) then
-    raise ENikError.CreateFmt(
-      'Invalid Free Pascal version `%s` (expected exact <major>.<minor>.<patch> version such as `3.2.2` or `3.3.1`).',
-      [TrimmedVer]);
+{ TInstalledGroup }
 
-  Installed := ListInstalledCompilers;
-  for I := 0 to High(Installed) do
+constructor TInstalledGroup.Create(Kind: TSdkComponentKind; const FpcVersion: string; Platform: TPlatform);
+begin
+  inherited Create;
+  FKind := Kind;
+  FFpcVersion := FpcVersion;
+  FPlatform := Platform;
+  FBuilds := TSdkComponentList.Create;
+end;
+
+destructor TInstalledGroup.Destroy;
+begin
+  FBuilds.Free;
+  inherited Destroy;
+end;
+
+function TInstalledGroup.Title: string;
+begin
+  if FKind = sckDocs then
+    Exit(Format('%s for FPC `%s`', [SdkComponentKindLabel(FKind), FFpcVersion]));
+  if FKind = sckCompiler then
+    Result := 'FPC'
+  else
+    Result := SdkComponentKindLabel(FKind);
+  Result := Format('%s `%s` (`%s`)', [Result, FFpcVersion, FPlatform.Triplet]);
+end;
+
+function TInstalledGroup.MissingMessage: string;
+begin
+  Result := '';
+  if FKind = sckCompiler then
+    Result := Format(' for host `%s`', [FPlatform.Triplet])
+  else if FKind <> sckDocs then
+    Result := Format(' for target `%s`', [FPlatform.Triplet]);
+  Result := Format('No prebuilt %s `%s` found%s in remote index. Run `nik sdk list --remote` to inspect available versions.',
+    [SdkComponentKindLabel(FKind), FFpcVersion, Result]);
+end;
+
+function TInstalledGroup.IndexOfNewest: Integer;
+begin
+  for Result := 0 to FBuilds.Count - 1 do
+    if FBuilds[Result].BuildInfo.IsSameBuild(FNewest.BuildInfo) and FBuilds[Result].IsInstalledIntact then
+      Exit;
+  Result := -1;
+end;
+
+function TInstalledGroup.RemoveSuperseded(const CurrentPath: string; const Options: TSdkInstallOptions): TStringArray;
+var
+  I: Integer;
+  Path: string;
+begin
+  Result := nil;
+  for I := 0 to FBuilds.Count - 1 do
   begin
-    if (TrimmedVer <> '') and (not SameText(Installed[I].FpcVersion, TrimmedVer)) then
+    Path := FBuilds[I].InstallPath;
+    // A damaged build was replaced in its place
+    if SameText(Path, CurrentPath) then
       Continue;
-
-    GroupIdx := -1;
-    for J := 0 to High(Groups) do
-      if SameText(Groups[J].FpcVersion, Installed[I].FpcVersion) and
-         (Groups[J].Host = Installed[I].HostPlatform) then
-      begin
-        GroupIdx := J;
-        Break;
-      end;
-
-    if GroupIdx < 0 then
-    begin
-      GroupIdx := Length(Groups);
-      SetLength(Groups, GroupIdx + 1);
-      Groups[GroupIdx].FpcVersion := Installed[I].FpcVersion;
-      Groups[GroupIdx].Host := Installed[I].HostPlatform;
-      Groups[GroupIdx].Snapshots := nil;
-    end;
-
-    SnapCount := Length(Groups[GroupIdx].Snapshots);
-    SetLength(Groups[GroupIdx].Snapshots, SnapCount + 1);
-    Groups[GroupIdx].Snapshots[SnapCount] := Installed[I];
-    FindOrAddDocsGroup(Installed[I].FpcVersion);
-  end;
-
-  InstalledTargetList := ListInstalledTargetUnits;
-  for I := 0 to High(InstalledTargetList) do
-  begin
-    if (TrimmedVer <> '') and (not SameText(InstalledTargetList[I].FpcVersion, TrimmedVer)) then
-      Continue;
-
-    GroupIdx := -1;
-    for J := 0 to High(TargetGroups) do
-      if SameText(TargetGroups[J].FpcVersion, InstalledTargetList[I].FpcVersion) and
-         (TargetGroups[J].Target = InstalledTargetList[I].TargetPlatform) then
-      begin
-        GroupIdx := J;
-        Break;
-      end;
-
-    if GroupIdx < 0 then
-    begin
-      GroupIdx := Length(TargetGroups);
-      SetLength(TargetGroups, GroupIdx + 1);
-      TargetGroups[GroupIdx].FpcVersion := InstalledTargetList[I].FpcVersion;
-      TargetGroups[GroupIdx].Target := InstalledTargetList[I].TargetPlatform;
-      TargetGroups[GroupIdx].Snapshots := nil;
-    end;
-
-    SnapCount := Length(TargetGroups[GroupIdx].Snapshots);
-    SetLength(TargetGroups[GroupIdx].Snapshots, SnapCount + 1);
-    TargetGroups[GroupIdx].Snapshots[SnapCount] := InstalledTargetList[I];
-  end;
-
-  InstalledDocsList := ListInstalledDocs;
-  for I := 0 to High(InstalledDocsList) do
-  begin
-    if (TrimmedVer <> '') and (not SameText(InstalledDocsList[I].FpcVersion, TrimmedVer)) then
-      Continue;
-    GroupIdx := FindOrAddDocsGroup(InstalledDocsList[I].FpcVersion);
-    SnapCount := Length(DocsGroups[GroupIdx].Snapshots);
-    SetLength(DocsGroups[GroupIdx].Snapshots, SnapCount + 1);
-    DocsGroups[GroupIdx].Snapshots[SnapCount] := InstalledDocsList[I];
-  end;
-
-  if (Length(Groups) = 0) and (Length(TargetGroups) = 0) and (Length(DocsGroups) = 0) then
-  begin
-    if TrimmedVer <> '' then
-      raise ENikError.CreateFmt(
-        'Installed Free Pascal Compiler `%s` not found. Run `nik sdk install %s` first.',
-        [TrimmedVer, TrimmedVer]);
-    Exit;
-  end;
-
-  if not Options.Quiet then
-    LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
-  Index := TSdkRemoteIndex.Fetch(IndexUrl);
-
-  ForceOpts := TSdkInstallOptions.Create(True, Options.Quiet);
-  Store := TSdkComponentStore.Create(TSdkCompiler);
-  try
-    ResCount := 0;
-    for I := 0 to High(Groups) do
-    begin
-      if not Index.TryFindNewest(sckCompiler, Groups[I].FpcVersion, Groups[I].Host, Entry) then
-      begin
-        if TrimmedVer <> '' then
-          raise ENikError.CreateFmt(
-            'No prebuilt Compiler `%s` found for host `%s` in remote index. Run `nik sdk list --remote` to inspect available versions.',
-            [Groups[I].FpcVersion, Groups[I].Host.Triplet]);
-        if not Options.Quiet then
-          LogWarn('Skipping FPC `%s` (`%s`): no matching prebuilt Compiler in remote index.',
-            [Groups[I].FpcVersion, Groups[I].Host.Triplet]);
-        Continue;
-      end;
-
-      ExactIdx := -1;
-      for J := 0 to High(Groups[I].Snapshots) do
-        if IsExactRemoteCompilerMatch(Groups[I].Snapshots[J], Entry) and
-           Store.IsValidInstalledDir(Groups[I].Snapshots[J].InstallPath, Existing) then
-        begin
-          Existing.Free;
-          ExactIdx := J;
-          Break;
-        end;
-
-      PrevSnap := Groups[I].Snapshots[0];
-      if (ExactIdx = 0) and (Length(Groups[I].Snapshots) > 1) then
-        PrevSnap := Groups[I].Snapshots[1];
-
-      if ExactIdx >= 0 then
-      begin
-        CurrentCompiler := Groups[I].Snapshots[ExactIdx];
-        CfgPath := CurrentCompiler.ResolvePaths.FpcCfg;
-        if not FileExists(CfgPath) then
-          CurrentCompiler.GenerateFpcCfg;
-      end
-      else
-      begin
-        if not Options.Quiet then
-          LogPhaseStep(lpResolve, 'Updating FPC `%s` (`%s`): `%s` -> `%s`...',
-            [Groups[I].FpcVersion, Groups[I].Host.Triplet,
-             ShortCommitOrUnknown(PrevSnap.GitCommit),
-             ShortCommitOrUnknown(Entry.GitCommit)]);
-        CurrentCompiler := InstallRemoteCompilerEntry(Entry, ForceOpts);
-      end;
-
-      NormKeep := ExcludeTrailingPathDelimiter(ExpandFileName(CurrentCompiler.InstallPath));
-      RemovedPaths := nil;
-      RemCount := 0;
-      for J := 0 to High(Groups[I].Snapshots) do
-      begin
-        NormSnap := ExcludeTrailingPathDelimiter(ExpandFileName(Groups[I].Snapshots[J].InstallPath));
-        if (not SameText(NormSnap, NormKeep)) and DirectoryExists(Groups[I].Snapshots[J].InstallPath) then
-        begin
-          if not Options.Quiet then
-            LogPhaseStep(lpCleanup, 'Removing superseded Compiler directory...');
-          DeleteDirectoryRecursive(Groups[I].Snapshots[J].InstallPath);
-          SetLength(RemovedPaths, RemCount + 1);
-          RemovedPaths[RemCount] := Groups[I].Snapshots[J].InstallPath;
-          Inc(RemCount);
-          if not Options.Quiet then
-            LogSuccess('Removed superseded Compiler directory: `' + Groups[I].Snapshots[J].InstallPath + '`');
-        end;
-      end;
-
-      Item := Default(TCompilerUpdateItem);
-      Item.Channel := CurrentCompiler.Channel;
-      Item.FpcVersion := Groups[I].FpcVersion;
-      Item.HostOs := Groups[I].Host.OsName;
-      Item.HostCpuArch := Groups[I].Host.CpuArchName;
-      Item.HostTriplet := Groups[I].Host.Triplet;
-      Item.PreviousId := PrevSnap.Id;
-      Item.PreviousCommit := PrevSnap.GitCommit;
-      Item.CurrentId := CurrentCompiler.Id;
-      Item.CurrentCommit := CurrentCompiler.GitCommit;
-      Item.InstallPath := CurrentCompiler.InstallPath;
-      Item.RemovedPaths := RemovedPaths;
-
-      if (ExactIdx < 0) or (RemCount > 0) then
-        Item.Action := cuaUpdated
-      else
-      begin
-        Item.Action := cuaUpToDate;
-        if not Options.Quiet then
-          LogSuccess('Compiler `%s` (`%s`) is already up to date (`%s`).',
-            [Groups[I].FpcVersion, Groups[I].Host.Triplet,
-             ShortCommitOrUnknown(CurrentCompiler.GitCommit)]);
-      end;
-
-      SetLength(Result.Compilers, ResCount + 1);
-      Result.Compilers[ResCount] := Item;
-      Inc(ResCount);
-    end;
-  finally
-    Store.Free;
-  end;
-
-  TargetStore := TSdkComponentStore.Create(TSdkTargetUnits);
-  try
-    TargetResCount := 0;
-    for I := 0 to High(TargetGroups) do
-    begin
-      PreferredCommit := PreferredCompilerCommitForVersion(Result.Compilers, TargetGroups[I].FpcVersion);
-      if not Index.TryFindTargetUnits(TargetGroups[I].FpcVersion, TargetGroups[I].Target, PreferredCommit, False,
-        TargetEntry) then
-        Continue;
-
-      ExactIdx := -1;
-      for J := 0 to High(TargetGroups[I].Snapshots) do
-        if IsExactRemoteTargetUnitsMatch(TargetGroups[I].Snapshots[J], TargetEntry) and
-           TargetStore.IsValidInstalledDir(TargetGroups[I].Snapshots[J].InstallPath, Existing) then
-        begin
-          Existing.Free;
-          ExactIdx := J;
-          Break;
-        end;
-
-      PrevTargetSnap := TargetGroups[I].Snapshots[0];
-      if (ExactIdx = 0) and (Length(TargetGroups[I].Snapshots) > 1) then
-        PrevTargetSnap := TargetGroups[I].Snapshots[1];
-
-      if ExactIdx >= 0 then
-      begin
-        CurrentTarget := TargetGroups[I].Snapshots[ExactIdx];
-      end
-      else
-      begin
-        if not Options.Quiet then
-          LogPhaseStep(lpResolve, 'Updating Target Units `%s` (`%s`): `%s` -> `%s`...',
-            [TargetGroups[I].FpcVersion, TargetGroups[I].Target.Triplet,
-             ShortCommitOrUnknown(PrevTargetSnap.GitCommit),
-             ShortCommitOrUnknown(TargetEntry.GitCommit)]);
-        CurrentTarget := InstallRemoteTargetUnitsEntry(TargetEntry, ForceOpts);
-      end;
-
-      NormKeep := ExcludeTrailingPathDelimiter(ExpandFileName(CurrentTarget.InstallPath));
-      RemovedPaths := nil;
-      RemCount := 0;
-      for J := 0 to High(TargetGroups[I].Snapshots) do
-      begin
-        NormSnap := ExcludeTrailingPathDelimiter(ExpandFileName(TargetGroups[I].Snapshots[J].InstallPath));
-        if (not SameText(NormSnap, NormKeep)) and DirectoryExists(TargetGroups[I].Snapshots[J].InstallPath) then
-        begin
-          if not Options.Quiet then
-            LogPhaseStep(lpCleanup, 'Removing superseded Target Units directory...');
-          DeleteDirectoryRecursive(TargetGroups[I].Snapshots[J].InstallPath);
-          SetLength(RemovedPaths, RemCount + 1);
-          RemovedPaths[RemCount] := TargetGroups[I].Snapshots[J].InstallPath;
-          Inc(RemCount);
-          if not Options.Quiet then
-            LogSuccess('Removed superseded Target Units directory: `' + TargetGroups[I].Snapshots[J].InstallPath + '`');
-        end;
-      end;
-
-      TargetItem := Default(TTargetUnitsUpdateItem);
-      TargetItem.Channel := CurrentTarget.Channel;
-      TargetItem.FpcVersion := TargetGroups[I].FpcVersion;
-      TargetItem.TargetOs := TargetGroups[I].Target.OsName;
-      TargetItem.TargetCpuArch := TargetGroups[I].Target.CpuArchName;
-      TargetItem.TargetTriplet := TargetGroups[I].Target.Triplet;
-      TargetItem.PreviousId := PrevTargetSnap.Id;
-      TargetItem.PreviousCommit := PrevTargetSnap.GitCommit;
-      TargetItem.CurrentId := CurrentTarget.Id;
-      TargetItem.CurrentCommit := CurrentTarget.GitCommit;
-      TargetItem.InstallPath := CurrentTarget.InstallPath;
-      TargetItem.RemovedPaths := RemovedPaths;
-
-      if (ExactIdx < 0) or (RemCount > 0) then
-        TargetItem.Action := cuaUpdated
-      else
-      begin
-        TargetItem.Action := cuaUpToDate;
-        if not Options.Quiet then
-          LogSuccess('Target Units `%s` (`%s`) is already up to date (`%s`).',
-            [TargetGroups[I].FpcVersion, TargetGroups[I].Target.Triplet,
-             ShortCommitOrUnknown(CurrentTarget.GitCommit)]);
-      end;
-
-      SetLength(Result.TargetUnits, TargetResCount + 1);
-      Result.TargetUnits[TargetResCount] := TargetItem;
-      Inc(TargetResCount);
-    end;
-  finally
-    TargetStore.Free;
-  end;
-
-  DocsStore := TSdkComponentStore.Create(TSdkDocs);
-  try
-    DocsResCount := 0;
-    for I := 0 to High(DocsGroups) do
-    begin
-      if not Index.TryFindNewest(sckDocs, DocsGroups[I].FpcVersion, TPlatform.Unknown, DocsEntry) then
-        Continue;
-
-      ExactIdx := -1;
-      for J := 0 to High(DocsGroups[I].Snapshots) do
-        if IsExactRemoteDocsMatch(DocsGroups[I].Snapshots[J], DocsEntry) and
-           DocsStore.IsValidInstalledDir(DocsGroups[I].Snapshots[J].InstallPath, Existing) then
-        begin
-          Existing.Free;
-          ExactIdx := J;
-          Break;
-        end;
-
-      PrevDocsSnap := Default(TDocsManifest);
-      if Length(DocsGroups[I].Snapshots) > 0 then
-      begin
-        PrevDocsSnap := DocsGroups[I].Snapshots[0];
-        if (ExactIdx = 0) and (Length(DocsGroups[I].Snapshots) > 1) then
-          PrevDocsSnap := DocsGroups[I].Snapshots[1];
-      end;
-
-      if ExactIdx >= 0 then
-      begin
-        CurrentDocs := DocsGroups[I].Snapshots[ExactIdx];
-      end
-      else
-      begin
-        if not Options.Quiet then
-        begin
-          if Length(DocsGroups[I].Snapshots) = 0 then
-            LogPhaseStep(lpResolve, 'Installing Documentation for FPC `%s` (`%s`)...',
-              [DocsGroups[I].FpcVersion, ShortCommitOrUnknown(DocsEntry.GitCommit)])
-          else
-            LogPhaseStep(lpResolve, 'Updating Documentation for FPC `%s`: `%s` -> `%s`...',
-              [DocsGroups[I].FpcVersion,
-               ShortCommitOrUnknown(PrevDocsSnap.GitCommit),
-               ShortCommitOrUnknown(DocsEntry.GitCommit)]);
-        end;
-        CurrentDocs := InstallRemoteDocsEntry(DocsEntry, ForceOpts);
-      end;
-
-      NormKeep := ExcludeTrailingPathDelimiter(ExpandFileName(CurrentDocs.InstallPath));
-      RemovedPaths := nil;
-      RemCount := 0;
-      for J := 0 to High(DocsGroups[I].Snapshots) do
-      begin
-        NormSnap := ExcludeTrailingPathDelimiter(ExpandFileName(DocsGroups[I].Snapshots[J].InstallPath));
-        if (not SameText(NormSnap, NormKeep)) and DirectoryExists(DocsGroups[I].Snapshots[J].InstallPath) then
-        begin
-          if not Options.Quiet then
-            LogPhaseStep(lpCleanup, 'Removing superseded Documentation directory...');
-          DeleteDirectoryRecursive(DocsGroups[I].Snapshots[J].InstallPath);
-          SetLength(RemovedPaths, RemCount + 1);
-          RemovedPaths[RemCount] := DocsGroups[I].Snapshots[J].InstallPath;
-          Inc(RemCount);
-          if not Options.Quiet then
-            LogSuccess('Removed superseded Documentation directory: `' + DocsGroups[I].Snapshots[J].InstallPath + '`');
-        end;
-      end;
-
-      DocsItem := Default(TDocsUpdateItem);
-      DocsItem.Channel := CurrentDocs.Channel;
-      DocsItem.FpcVersion := DocsGroups[I].FpcVersion;
-      DocsItem.FpcRef := CurrentDocs.FpcRef;
-      DocsItem.DocsRef := CurrentDocs.GitRef;
-      DocsItem.PreviousId := PrevDocsSnap.Id;
-      DocsItem.PreviousCommit := PrevDocsSnap.GitCommit;
-      DocsItem.CurrentId := CurrentDocs.Id;
-      DocsItem.CurrentCommit := CurrentDocs.GitCommit;
-      DocsItem.InstallPath := CurrentDocs.InstallPath;
-      DocsItem.RemovedPaths := RemovedPaths;
-
-      if (ExactIdx < 0) or (RemCount > 0) then
-        DocsItem.Action := cuaUpdated
-      else
-      begin
-        DocsItem.Action := cuaUpToDate;
-        if not Options.Quiet then
-          LogSuccess('Documentation for FPC `%s` is already up to date (`%s`).',
-            [DocsGroups[I].FpcVersion, ShortCommitOrUnknown(CurrentDocs.GitCommit)]);
-      end;
-
-      SetLength(Result.Docs, DocsResCount + 1);
-      Result.Docs[DocsResCount] := DocsItem;
-      Inc(DocsResCount);
-    end;
-  finally
-    DocsStore.Free;
+    if not Options.Quiet then
+      LogPhaseStep(lpCleanup, 'Removing superseded %s directory...', [SdkComponentKindLabel(FKind)]);
+    UninstallComponent(FBuilds[I]);
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Path;
+    if not Options.Quiet then
+      LogSuccess('Removed superseded %s directory: `%s`', [SdkComponentKindLabel(FKind), Path]);
   end;
 end;
 
-function UpdateCompilers(const Version, IndexUrl: string;
-  const Options: TSdkInstallOptions): TCompilerUpdateItemArray;
+function TInstalledGroup.Update(const Options: TSdkInstallOptions): TSdkUpdateItem;
+var
+  Current: TSdkComponent;
+  Same: Integer;
 begin
-  Result := UpdateSdk(Version, IndexUrl, Options).Compilers;
+  Result := Default(TSdkUpdateItem);
+  Result.Kind := FKind;
+  Same := IndexOfNewest;
+  if (Same = 0) and (FBuilds.Count > 1) then
+    Result.Previous := FBuilds[1].BuildInfo
+  else if FBuilds.Count > 0 then
+    Result.Previous := FBuilds[0].BuildInfo;
+
+  if Same >= 0 then
+    Current := FBuilds.Extract(Same)
+  else
+  begin
+    if not Options.Quiet then
+      if FBuilds.Count = 0 then
+        LogPhaseStep(lpResolve, 'Installing %s (`%s`)...', [Title, ShortCommitOrUnknown(FNewest.GitCommit)])
+      else
+        LogPhaseStep(lpResolve, 'Updating %s: `%s` -> `%s`...',
+          [Title, ShortCommitOrUnknown(Result.Previous.GitCommit), ShortCommitOrUnknown(FNewest.GitCommit)]);
+    Current := InstallRemoteComponent(FNewest, TSdkInstallOptions.Create(True, Options.Quiet));
+  end;
+  try
+    Current.EnsureConfigured;
+    Result.Current := Current.BuildInfo;
+    Result.InstallPath := Current.InstallPath;
+    Result.RemovedPaths := RemoveSuperseded(Current.InstallPath, Options);
+  finally
+    Current.Free;
+  end;
+
+  if (Same < 0) or (Length(Result.RemovedPaths) > 0) then
+  begin
+    Result.Action := suaUpdated;
+    Exit;
+  end;
+  Result.Action := suaUpToDate;
+  if Options.Quiet then
+    Exit;
+  if FKind = sckCompiler then
+    LogSuccess('Compiler `%s` (`%s`) is already up to date (`%s`).',
+      [FFpcVersion, FPlatform.Triplet, ShortCommitOrUnknown(Result.Current.GitCommit)])
+  else
+    LogSuccess('%s is already up to date (`%s`).', [Title, ShortCommitOrUnknown(Result.Current.GitCommit)]);
+end;
+
+{ TSdkUpdater }
+
+destructor TSdkUpdater.Destroy;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FGroups) do
+    FGroups[I].Free;
+  inherited Destroy;
+end;
+
+function TSdkUpdater.FindOrAddGroup(Kind: TSdkComponentKind; const FpcVersion: string;
+  Platform: TPlatform): TInstalledGroup;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FGroups) do
+    if (FGroups[I].FKind = Kind) and SameText(FGroups[I].FFpcVersion, FpcVersion) and
+       (FGroups[I].FPlatform = Platform) then
+      Exit(FGroups[I]);
+  Result := TInstalledGroup.Create(Kind, FpcVersion, Platform);
+  SetLength(FGroups, Length(FGroups) + 1);
+  FGroups[High(FGroups)] := Result;
+end;
+
+procedure TSdkUpdater.CollectKind(Kind: TSdkComponentKind; const OnlyVersion: string);
+var
+  Installed: TSdkComponentList;
+  Build: TSdkBuildInfo;
+begin
+  Installed := ListInstalledComponents(Kind);
+  try
+    while Installed.Count > 0 do
+    begin
+      Build := Installed[0].BuildInfo;
+      if (OnlyVersion = '') or SameText(Build.FpcVersion, OnlyVersion) then
+        FindOrAddGroup(Kind, Build.FpcVersion, Build.Platform).FBuilds.Add(Installed.Extract(0))
+      else
+        Installed.Extract(0).Free;
+    end;
+  finally
+    Installed.Free;
+  end;
+end;
+
+procedure TSdkUpdater.Collect(const OnlyVersion: string);
+var
+  I, CompilerGroups: Integer;
+begin
+  CollectKind(sckCompiler, OnlyVersion);
+  CompilerGroups := Length(FGroups);
+  CollectKind(sckTargetUnits, OnlyVersion);
+  // Every Compiler has its Documentation beside it
+  for I := 0 to CompilerGroups - 1 do
+    FindOrAddGroup(sckDocs, FGroups[I].FFpcVersion, TPlatform.Unknown);
+  CollectKind(sckDocs, OnlyVersion);
+end;
+
+function TSdkUpdater.CompilerCommit(const FpcVersion: string): string;
+var
+  I: Integer;
+  Compiler: TCompilerManifest;
+begin
+  for I := 0 to High(FGroups) do
+    if (FGroups[I].FKind = sckCompiler) and SameText(FGroups[I].FFpcVersion, FpcVersion) and
+       (FGroups[I].FNewest.GitCommit <> '') then
+      Exit(FGroups[I].FNewest.GitCommit);
+  Result := '';
+  if TryResolveInstalledCompiler(FpcVersion, Compiler) then
+    Result := Compiler.GitCommit;
+end;
+
+function TSdkUpdater.FindNewest(const Index: TSdkIndex; Group: TInstalledGroup): Boolean;
+begin
+  if Group.FKind = sckTargetUnits then
+    Result := Index.TryFindTargetUnits(Group.FFpcVersion, Group.FPlatform, CompilerCommit(Group.FFpcVersion), False,
+      Group.FNewest)
+  else
+    Result := Index.TryFindNewest(Group.FKind, Group.FFpcVersion, Group.FPlatform, Group.FNewest);
+end;
+
+procedure TSdkUpdater.Plan(const Index: TSdkIndex; Strict, Quiet: Boolean);
+var
+  I: Integer;
+  Group: TInstalledGroup;
+begin
+  // Compilers come first, so Target Units know the commit of theirs
+  for I := 0 to High(FGroups) do
+  begin
+    Group := FGroups[I];
+    if FindNewest(Index, Group) or (Group.FBuilds.Count = 0) then
+      Continue;
+    if Strict then
+      raise ENikError.Create(Group.MissingMessage);
+    if not Quiet then
+      LogWarn('Skipping %s: no matching prebuilt %s in remote index.',
+        [Group.Title, SdkComponentKindLabel(Group.FKind)]);
+  end;
+end;
+
+function TSdkUpdater.Update(const Options: TSdkInstallOptions): TSdkUpdateItemArray;
+var
+  I, Count: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(FGroups));
+  Count := 0;
+  for I := 0 to High(FGroups) do
+    if FGroups[I].FNewest.Archive.Id <> '' then
+    begin
+      Result[Count] := FGroups[I].Update(Options);
+      Inc(Count);
+    end;
+  SetLength(Result, Count);
+end;
+
+function UpdateSdk(const FpcVersion, IndexUrl: string; const Options: TSdkInstallOptions): TSdkUpdateItemArray;
+var
+  OnlyVersion: string;
+  Updater: TSdkUpdater;
+begin
+  Result := nil;
+  OnlyVersion := Trim(FpcVersion);
+  if (OnlyVersion <> '') and (not IsExactFpcVersion(OnlyVersion)) then
+    raise ENikError.CreateFmt(
+      'Invalid Free Pascal version `%s` (expected exact <major>.<minor>.<patch> version such as `3.2.2` or `3.3.1`).',
+      [OnlyVersion]);
+
+  Updater := TSdkUpdater.Create;
+  try
+    Updater.Collect(OnlyVersion);
+    if Length(Updater.FGroups) = 0 then
+    begin
+      if OnlyVersion <> '' then
+        raise ENikError.CreateFmt('Installed Free Pascal Compiler `%s` not found. Run `nik sdk install %s` first.',
+          [OnlyVersion, OnlyVersion]);
+      Exit;
+    end;
+
+    if not Options.Quiet then
+      LogPhaseStep(lpIndex, 'Fetching remote SDK index...');
+    Updater.Plan(TSdkRemoteIndex.Fetch(IndexUrl), OnlyVersion <> '', Options.Quiet);
+    Result := Updater.Update(Options);
+  finally
+    Updater.Free;
+  end;
 end;
 
 end.

@@ -11,12 +11,6 @@ uses
 
 function ListInstalledDocs: TDocsManifestArray;
 
-function InstallRemoteDocsEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TDocsManifest;
-
-function IsExactRemoteDocsMatch(const Manifest: TDocsManifest;
-  const Remote: TRemoteComponentEntry): Boolean;
-
 { The newest Documentation for FpcVersion. }
 function TryFindInstalledDocs(const FpcVersion: string; out Found: TDocsManifest): Boolean;
 
@@ -57,12 +51,6 @@ begin
   finally
     Component.Free;
   end;
-end;
-
-function IsExactRemoteDocsMatch(const Manifest: TDocsManifest;
-  const Remote: TRemoteComponentEntry): Boolean;
-begin
-  Result := Manifest.BuildInfo.IsSameBuild(Remote.BuildInfo);
 end;
 
 function TryFindInstalledDocs(const FpcVersion: string; out Found: TDocsManifest): Boolean;

@@ -16,18 +16,6 @@ function ListInstalledCrossTools: TCrossToolsManifestArray;
 function ListInstalledSysroots: TSysrootManifestArray;
 
 { Typed single-component installers backed by TSdkComponentStore. }
-function InstallRemoteTargetUnitsEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TTargetUnitsManifest;
-
-function InstallRemoteCrossToolsEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TCrossToolsManifest;
-
-function InstallRemoteSysrootEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TSysrootManifest;
-
-function IsExactRemoteTargetUnitsMatch(const Manifest: TTargetUnitsManifest;
-  const Remote: TRemoteComponentEntry): Boolean;
-
 { The newest undamaged Target Units of FpcVersion for Target, built from PreferredCommit when given. }
 function TryFindInstalledTargetUnits(const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
   out Found: TTargetUnitsManifest): Boolean;
@@ -154,12 +142,6 @@ begin
 end;
 
 { Target Units resolution & lifecycle }
-
-function IsExactRemoteTargetUnitsMatch(const Manifest: TTargetUnitsManifest;
-  const Remote: TRemoteComponentEntry): Boolean;
-begin
-  Result := Manifest.BuildInfo.IsSameBuild(Remote.BuildInfo);
-end;
 
 function TryFindInstalledTargetUnits(const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
   out Found: TTargetUnitsManifest): Boolean;
