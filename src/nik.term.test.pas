@@ -24,6 +24,7 @@ type
     procedure TestWriteProgressRendersProgressBarOnTty;
     procedure TestWriteProgressUsesSpinnerWhenTotalUnknown;
     procedure TestWriteStatusAnimatesSpinnerAndClearsOnFinish;
+    procedure TestWriteStatusUsesBrailleHalfSpinnerInUnicodeMode;
   end;
 
 implementation
@@ -158,6 +159,24 @@ begin
   AssertTrue('ticks spinner on next status', Pos('/ Linking main', Buf.Output) > 0);
   FinishProgress;
   AssertTrue('clears transient region and restores cursor', Pos(#27'[?25h', Buf.Output) > 0);
+  SinkRef := nil;
+end;
+
+procedure TTermTests.TestWriteStatusUsesBrailleHalfSpinnerInUnicodeMode;
+var
+  Buf: TConsoleBufferSink;
+  SinkRef: IConsoleSink;
+begin
+  InitTerminalForTest(True, True, 80, cpNone, Buf);
+  SinkRef := Buf;
+  WriteStatus('Compiling main.pas');
+  // TBrailleHalfSpinnerKind frame 0 (⠏ = U+280F) and frame 1 (⠛ = U+281B).
+  AssertTrue('renders TBrailleHalfSpinnerKind frame 0',
+    Pos(#$E2#$A0#$8F + ' Compiling main.pas', Buf.Output) > 0);
+  WriteStatus('Assembling main');
+  AssertTrue('ticks to TBrailleHalfSpinnerKind frame 1',
+    Pos(#$E2#$A0#$9B + ' Assembling main', Buf.Output) > 0);
+  FinishProgress;
   SinkRef := nil;
 end;
 

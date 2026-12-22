@@ -37,7 +37,7 @@ program:
       product: Nikrun CLI
 
   dependencies:
-    pascaline: https://github.com/nikrun/pascaline@b92c852d6882
+    pascaline: https://github.com/nikrun/pascaline@244346fb09b8
     lazarus:
       url: https://gitlab.com/freepascal.org/lazarus/lazarus
       rev: 8cec42eaecbf13ef9c90584a16bc8b7fb28e7b51

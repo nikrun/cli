@@ -75,7 +75,8 @@ implementation
 
 uses
   Pascaline.Core.Style, Pascaline.Core.Segment, Pascaline.Text, Pascaline.Markdown.Inline,
-  Pascaline.Console.Spinner, Pascaline.Console.Progress, nik.types, nik.log;
+  Pascaline.Console.Spinner, Pascaline.Console.Spinner.Presets, Pascaline.Console.Progress,
+  nik.types, nik.log;
 
 const
   // UTF-8 byte sequences, so the source file encoding does not matter.
@@ -499,7 +500,7 @@ begin
     Caption := Format('%s: %s', [Title, FormatByteSize(BytesRead)]);
     if GSpinner = nil then
     begin
-      GSpinner := TSpinner.Create(GConsole, Caption);
+      GSpinner := TSpinner.Create(GConsole, Caption, TBrailleHalfSpinnerKind);
       GSpinner.Start(Caption);
     end
     else
@@ -534,7 +535,7 @@ begin
 
   if GSpinner = nil then
   begin
-    GSpinner := TSpinner.Create(GConsole, Line);
+    GSpinner := TSpinner.Create(GConsole, Line, TBrailleHalfSpinnerKind);
     GSpinner.Start(Line);
   end
   else
