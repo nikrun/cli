@@ -84,6 +84,7 @@ type
     procedure TestSemanticTokensRefreshSentOnWorkspaceReloadWhenSupported;
     procedure TestInlayHintsCapabilitySessionAndConfigChange;
     procedure TestDottedUsesDefinitionDeclarationAndHover;
+    procedure TestUnsavedTextOfAUsedUnit;
     procedure TestUsersOfAChangedUnitWaitForTheDebounce;
     procedure TestChecksPublishAndClearTheFilesTheyReport;
     procedure TestReferencesPrepareRenameAndRenameSession;
@@ -1590,6 +1591,65 @@ begin
   // Once on initialized (ReloadWorkspaceConfiguration), once on workspace/didChangeConfiguration
   AssertEquals('inlayHint/refresh emitted when refreshSupport=true', 2,
     FramesWithMethod('workspace/inlayHint/refresh'));
+end;
+
+procedure TLspSessionTests.TestUnsavedTextOfAUsedUnit;
+const
+  UserText = 'program main;'#10'uses lib;'#10'begin'#10'  WriteLn(Fresh);'#10'end.'#10;
+
+  function LibWith(const Name: string): string;
+  begin
+    Result := 'unit lib;'#10'interface'#10'const ' + Name + ' = 1;'#10'implementation'#10'end.'#10;
+  end;
+
+  function DidOpen(const Uri, Text: string): string;
+  begin
+    Result := '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":' + JsonString(Uri) +
+      ',"languageId":"objectpascal","version":1,"text":' + JsonString(Text) + '}}}';
+  end;
+
+  function AskDefinition(Id: Integer): string;
+  begin
+    Result := '{"jsonrpc":"2.0","id":' + IntToStr(Id) + ',"method":"textDocument/definition","params":' +
+      '{"textDocument":{"uri":' + JsonString(MainUri) + '},"position":{"line":3,"character":12}}}';
+  end;
+
+  procedure AssertDefinitions(const Hint: string; Id, Expected: Integer);
+  var
+    Definitions: TJSONData;
+  begin
+    Definitions := ResultOf(FrameById(Id));
+    try
+      if Expected = 0 then
+        AssertTrue(Hint + ': ' + Definitions.AsJSON, Definitions.Count = 0)
+      else
+      begin
+        AssertEquals(Hint, Expected, Definitions.Count);
+        AssertTrue(Hint + ': ' + Definitions.AsJSON, Pos('lib.pas', Definitions.AsJSON) > 0);
+      end;
+    finally
+      Definitions.Free;
+    end;
+  end;
+
+var
+  LibPath, LibUri: string;
+begin
+  LibPath := JoinPath(JoinPath(FProject, 'src'), 'lib.pas');
+  LibUri := FileUrl(LibPath);
+  WriteFileTextUtf8(LibPath, LibWith('Old'));
+  WriteFileTextUtf8(JoinPath(JoinPath(FProject, 'src'), 'main.pas'), UserText);
+  RunSession([
+    DidOpen(LibUri, LibWith('Fresh')),
+    DidOpen(MainUri, UserText),
+    AskDefinition(2),
+    AskDefinition(3),
+    '{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":' + JsonString(LibUri) + '}}}',
+    AskDefinition(4)
+  ]);
+  AssertDefinitions('declared in the open document only', 2, 1);
+  AssertDefinitions('asked again', 3, 1);
+  AssertDefinitions('closed without saving', 4, 0);
 end;
 
 procedure TLspSessionTests.TestDottedUsesDefinitionDeclarationAndHover;

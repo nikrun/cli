@@ -64,8 +64,12 @@ type
       AWorkspaceReady: Boolean; const AFallbackRootDir: string;
       AIndexWorkspaceFiles: Boolean = True);
 
+    { Indexes the text of a document open in the editor. It counts instead of the file on disk, for the units
+      that use it as well, until CloseOpenDocument. }
     function SyncOpenDocument(const AUri, AFilePath, ASourceText: string): TPasIndexedFile;
+    { From now on the file on disk counts; a file that is not there leaves the index. }
     procedure CloseOpenDocument(const AUri, AFilePath: string);
+    { Reads the file again and indexes it; an open document keeps the text of the editor. Nil without file. }
     function RefreshDiskFile(const AFilePath: string): TPasIndexedFile;
 
     function FindFileByUri(const AUri: string): TPasIndexedFile;
@@ -1076,7 +1080,7 @@ end;
 
 function TNikSymbolIndex.SyncOpenDocument(const AUri, AFilePath, ASourceText: string): TPasIndexedFile;
 var
-  ExpPath, EffUri: string;
+  ExpPath, EffUri, Text: string;
   Buf: TCodeBuffer;
 begin
   EnsureCodeToolsBaseInitialized;
@@ -1094,22 +1098,18 @@ begin
   if Buf <> nil then
   begin
     Buf.IsDeleted := False;
-    if (Length(ASourceText) >= 3) and
-       (ASourceText[1] = #$EF) and (ASourceText[2] = #$BB) and (ASourceText[3] = #$BF) then
+    Text := ASourceText;
+    if (Length(Text) >= 3) and (Text[1] = #$EF) and (Text[2] = #$BB) and (Text[3] = #$BF) then
+      Delete(Text, 1, 3);
+    if Buf.Source <> Text then
     begin
-      if Buf.Source <> Copy(ASourceText, 4, MaxInt) then
-      begin
-        Buf.Source := Copy(ASourceText, 4, MaxInt);
-        if CodeToolBoss.DirectoryCachePool <> nil then
-          CodeToolBoss.DirectoryCachePool.IncreaseFileTimeStamp;
-      end;
-    end
-    else if Buf.Source <> ASourceText then
-    begin
-      Buf.Source := ASourceText;
+      Buf.Source := Text;
       if CodeToolBoss.DirectoryCachePool <> nil then
         CodeToolBoss.DirectoryCachePool.IncreaseFileTimeStamp;
     end;
+    // Setting Source leaves the buffer unmodified, and the code tools load an unmodified buffer from disk as
+    // soon as another unit asks for it
+    Buf.Modified := True;
   end;
 
   Result := StoreFromBuffer(Buf, EffUri, ExpPath);
@@ -1134,9 +1134,9 @@ begin
   Buf := CodeToolBoss.FindFile(ExpPath);
   if Buf <> nil then
   begin
-    if FileExists(ExpPath) then
-      Buf.Revert
-    else
+    // RefreshDiskFile loads the file below. Loading the same text would not reset Modified
+    Buf.Modified := False;
+    if not FileExists(ExpPath) then
       Buf.IsDeleted := True;
     if CodeToolBoss.DirectoryCachePool <> nil then
       CodeToolBoss.DirectoryCachePool.IncreaseFileTimeStamp;
@@ -1164,10 +1164,10 @@ begin
   ExpPath := ExpandFileName(NormalizeNativeSeparators(AFilePath));
 
   Buf := CodeToolBoss.FindFile(ExpPath);
-  if Buf <> nil then
-    Buf.Revert
-  else
-    Buf := CodeToolBoss.LoadFile(ExpPath, True, False);
+  if Buf = nil then
+    Buf := CodeToolBoss.LoadFile(ExpPath, True, False)
+  else if not Buf.Modified then
+    Buf.Revert;
 
   if CodeToolBoss.DirectoryCachePool <> nil then
     CodeToolBoss.DirectoryCachePool.IncreaseFileTimeStamp;

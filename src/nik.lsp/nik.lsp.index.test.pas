@@ -32,6 +32,37 @@ type
     procedure TestSilencesCodeToolsConsoleVerbosity;
   end;
 
+  { The text of an open document counts, not the file on disk, also when another unit uses it. }
+  TLspOpenDocumentTests = class(TTestCase)
+  private
+    FRoot: string;
+    FProj: string;
+    FLibPath: string;
+    FIncPath: string;
+    FMainPath: string;
+    FIndex: TNikSymbolIndex;
+    FMain: TLspDocument;
+    procedure Configure;
+    procedure Open(const Path, Text: string);
+    procedure Close(const Path: string);
+    { The constants among Names that 'Go to Definition' in main.pas finds, in order. }
+    function Found(const Names: array of string): string;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestUnsavedUnitUsedByAnother;
+    procedure TestUnsavedIncludeFileUsedByAnother;
+    procedure TestUnsavedUnitAfterAReloadOfTheWorkspace;
+    procedure TestSavedUnit;
+    procedure TestClosedWithoutSaving;
+    procedure TestClosedUnchangedFollowsTheDisk;
+    procedure TestChangedOnDiskWhileOpen;
+    {$IFDEF WINDOWS}
+    procedure TestPathInOtherCase;
+    {$ENDIF}
+  end;
+
   TLspTypeHoverTests = class(TTestCase)
   private
     FRoot: string;
@@ -503,6 +534,7 @@ begin
     Index.SyncOpenDocument(FilePathToUri(IncPath), IncPath, 'const Second = 22;');
     AssertTrue('the include file changed by the editor', InterfaceHas('second'));
     AssertFalse('no longer its old text', InterfaceHas('first'));
+    Index.CloseOpenDocument(FilePathToUri(IncPath), IncPath);
     WriteInclude('const Third = 333;');
     Index.RefreshDiskFile(IncPath);
     AssertTrue('the include file changed on disk', InterfaceHas('third'));
@@ -609,6 +641,184 @@ begin
     Index.Free;
   end;
 end;
+
+{ TLspOpenDocumentTests }
+
+const
+  UsedConstants: array[0..3] of string = ('Old', 'Fresh', 'Part', 'NewPart');
+
+{ The unit LibX with the constant Name. }
+function LibWith(const Name: string): string;
+begin
+  Result := 'unit LibX;' + LineEnding + 'interface' + LineEnding + 'const ' + Name + ' = 1;' + LineEnding +
+    '{$I part.inc}' + LineEnding + 'implementation' + LineEnding + 'end.' + LineEnding;
+end;
+
+function PartWith(const Name: string): string;
+begin
+  Result := 'const ' + Name + ' = 2;' + LineEnding;
+end;
+
+procedure TLspOpenDocumentTests.SetUp;
+var
+  Home, Src, MainSource, Name: string;
+begin
+  FRoot := UniqueTempDir('nik-lsp-open-document-test');
+  Home := JoinPath(FRoot, 'home');
+  WriteFakeSdk(Home, '3.2.2');
+  SetNikrunHomeOverride(Home);
+
+  FProj := JoinPath(FRoot, 'proj');
+  Src := JoinPath(FProj, 'src');
+  EnsureDirExists(Src);
+  FLibPath := JoinPath(Src, 'LibX.pas');
+  FIncPath := JoinPath(Src, 'part.inc');
+  FMainPath := JoinPath(Src, 'main.pas');
+  WriteFileTextUtf8(FLibPath, LibWith('Old'));
+  WriteFileTextUtf8(FIncPath, PartWith('Part'));
+  MainSource := 'program main;' + #10 + 'uses LibX;' + #10 + 'begin' + #10;
+  for Name in UsedConstants do
+    MainSource := MainSource + '  WriteLn(' + Name + ');' + #10;
+  MainSource := MainSource + 'end.' + #10;
+  WriteFileTextUtf8(FMainPath, MainSource);
+  WriteFileTextUtf8(JoinPath(FProj, 'nik.yaml'),
+    'program:' + LineEnding +
+    '  name: app' + LineEnding +
+    '  entry: src/main.pas' + LineEnding +
+    '  toolchain:' + LineEnding +
+    '    fpc: 3.2.2' + LineEnding +
+    '  build:' + LineEnding +
+    '    unitPaths: [src]' + LineEnding);
+
+  FIndex := TNikSymbolIndex.Create;
+  Configure;
+  FMain := TLspDocument.Create(FilePathToUri(FMainPath), 'pascal', 1, MainSource);
+  Open(FMainPath, MainSource);
+end;
+
+procedure TLspOpenDocumentTests.TearDown;
+begin
+  FreeAndNil(FMain);
+  FreeAndNil(FIndex);
+  SetNikrunHomeOverride('');
+  DeleteDirectoryRecursive(FRoot);
+end;
+
+procedure TLspOpenDocumentTests.Configure;
+var
+  Ctx: TNikWorkspaceContext;
+  Warning: string;
+begin
+  AssertTrue('workspace resolves', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
+  FIndex.ConfigureWorkspace(Ctx, True, FProj);
+end;
+
+procedure TLspOpenDocumentTests.Open(const Path, Text: string);
+begin
+  FIndex.SyncOpenDocument(FilePathToUri(Path), Path, Text);
+end;
+
+procedure TLspOpenDocumentTests.Close(const Path: string);
+begin
+  FIndex.CloseOpenDocument(FilePathToUri(Path), Path);
+end;
+
+function TLspOpenDocumentTests.Found(const Names: array of string): string;
+var
+  I, Line: Integer;
+  Position: TLspPosition;
+begin
+  Result := '';
+  for I := 0 to High(Names) do
+    for Line := 0 to High(UsedConstants) do
+      if UsedConstants[Line] = Names[I] then
+      begin
+        Position.Line := 3 + Line;
+        Position.Character := Length('  WriteLn(') + 1;
+        if Length(FIndex.ResolveDefinitions(FMain.Uri, FMainPath, FMain, Position)) > 0 then
+          Result := Result + Names[I] + ' ';
+      end;
+end;
+
+procedure TLspOpenDocumentTests.TestUnsavedUnitUsedByAnother;
+begin
+  AssertEquals('the file on disk', 'Old Part ', Found(UsedConstants));
+  Open(FLibPath, LibWith('Fresh'));
+  AssertEquals('the text of the editor', 'Fresh Part ', Found(UsedConstants));
+  AssertEquals('it stays', 'Fresh Part ', Found(UsedConstants));
+  AssertEquals('its outline', 1, Length(FIndex.SearchWorkspaceSymbols('Fresh')));
+end;
+
+procedure TLspOpenDocumentTests.TestUnsavedIncludeFileUsedByAnother;
+begin
+  Open(FIncPath, PartWith('NewPart'));
+  AssertEquals('the text of the editor', 'Old NewPart ', Found(UsedConstants));
+  AssertEquals('it stays', 'Old NewPart ', Found(UsedConstants));
+end;
+
+procedure TLspOpenDocumentTests.TestUnsavedUnitAfterAReloadOfTheWorkspace;
+begin
+  Open(FLibPath, LibWith('Fresh'));
+  Configure;
+  AssertEquals('Fresh Part ', Found(UsedConstants));
+end;
+
+procedure TLspOpenDocumentTests.TestSavedUnit;
+begin
+  Open(FLibPath, LibWith('Fresh'));
+  WriteFileTextUtf8(FLibPath, LibWith('Fresh'));
+  Open(FLibPath, LibWith('Fresh'));
+  AssertEquals('saved', 'Fresh Part ', Found(UsedConstants));
+  Open(FLibPath, LibWith('Old'));
+  AssertEquals('changed again after saving', 'Old Part ', Found(UsedConstants));
+  Open(FLibPath, LibWith('Fresh'));
+  Close(FLibPath);
+  AssertEquals('closed after saving', 'Fresh Part ', Found(UsedConstants));
+end;
+
+procedure TLspOpenDocumentTests.TestClosedWithoutSaving;
+begin
+  Open(FLibPath, LibWith('Fresh'));
+  Open(FIncPath, PartWith('NewPart'));
+  AssertEquals('Fresh NewPart ', Found(UsedConstants));
+  Close(FLibPath);
+  AssertEquals('the unit as on disk', 'Old NewPart ', Found(UsedConstants));
+  Close(FIncPath);
+  AssertEquals('the include file as on disk', 'Old Part ', Found(UsedConstants));
+end;
+
+procedure TLspOpenDocumentTests.TestClosedUnchangedFollowsTheDisk;
+begin
+  // Another program changes the file after it was closed
+  Open(FLibPath, LibWith('Old'));
+  Close(FLibPath);
+  WriteFileTextUtf8(FLibPath, LibWith('Fresh'));
+  FIndex.RefreshDiskFile(FLibPath);
+  AssertEquals('Fresh Part ', Found(UsedConstants));
+end;
+
+procedure TLspOpenDocumentTests.TestChangedOnDiskWhileOpen;
+begin
+  Open(FLibPath, LibWith('Old'));
+  WriteFileTextUtf8(FLibPath, LibWith('Fresh'));
+  AssertEquals('the editor decides', 'Old Part ', Found(UsedConstants));
+  FIndex.RefreshDiskFile(FLibPath);
+  AssertEquals('also when the change is reported', 'Old Part ', Found(UsedConstants));
+  Close(FLibPath);
+  AssertEquals('the disk once it is closed', 'Fresh Part ', Found(UsedConstants));
+end;
+
+{$IFDEF WINDOWS}
+procedure TLspOpenDocumentTests.TestPathInOtherCase;
+begin
+  Open(UpperCase(FLibPath), LibWith('Fresh'));
+  AssertEquals('opened in upper case', 'Fresh Part ', Found(UsedConstants));
+  FIndex.RefreshDiskFile(FLibPath);
+  AssertEquals('reported as on disk', 'Fresh Part ', Found(UsedConstants));
+  Close(LowerCase(FLibPath));
+  AssertEquals('closed in lower case', 'Old Part ', Found(UsedConstants));
+end;
+{$ENDIF}
 
 { TLspTypeHoverTests }
 
@@ -1931,6 +2141,7 @@ end;
 
 initialization
   RegisterTest(TLspIndexTests);
+  RegisterTest(TLspOpenDocumentTests);
   RegisterTest(TLspTypeHoverTests);
   RegisterTest(TLspInactiveRegionsTests);
   RegisterTest(TLspSignatureHelpTests);
