@@ -26,6 +26,7 @@ type
     procedure TestDiagnosticsNameTheProjectFile;
     procedure TestEndToEndCoverageRunWithRealCompiler;
     procedure TestInstrumentedFinalizationRuns;
+    procedure TestInstrumentedDirectiveSplitStatementRuns;
   end;
 
 implementation
@@ -543,6 +544,33 @@ begin
     'end.'], [
     '  AssertEquals(1, Started);'],
     '8:1 9:1 11:1');
+end;
+
+{ Every statement in the report ran: the 'if B' of line 10 is not in it, because it cannot carry a probe. }
+procedure TTestCoverageTests.TestInstrumentedDirectiveSplitStatementRuns;
+begin
+  CheckSampleRun([
+    'unit sample;',
+    '{$mode objfpc}',
+    'interface',
+    'function Pick(A, B: Boolean): Integer;',
+    'implementation',
+    'function Pick(A, B: Boolean): Integer;',
+    'begin',
+    '  Result := 0;',
+    '  if A then',
+    '    if B then',
+    '    begin',
+    '      Result := {$IFDEF NEVER} 1 + {$ENDIF} 3;',
+    '    end',
+    '    else',
+    '      Result := 5;',
+    'end;',
+    'end.'], [
+    '  AssertEquals(3, Pick(True, True));',
+    '  AssertEquals(5, Pick(True, False));',
+    '  AssertEquals(0, Pick(False, True));'],
+    '8:3 9:3 12:1 15:1');
 end;
 
 initialization

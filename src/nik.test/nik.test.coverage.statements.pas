@@ -451,10 +451,9 @@ end;
 
 procedure TStatementParser.WrapSubStatement(Statement: Integer; const BranchTitle: string);
 var
-  First, Last, Opening, SubStatement, StatementsBefore, BranchesBefore: Integer;
+  First, Last, Opening, SubStatement, BranchesBefore: Integer;
 begin
   First := FPos;
-  StatementsBefore := Length(FProbes.Statements);
   BranchesBefore := FProbes.BranchCount(Statement);
   Opening := FProbes.Insertions.Reserve;
   SubStatement := FProbes.AddStatement(FTokens[First].Span);
@@ -473,11 +472,10 @@ begin
   end
   else
   begin
-    // 'begin' and 'end' could land in different branches of the directive: no probe for this statement, but
-    // those inside of it stay valid
+    // 'begin' and 'end' could land in different branches of the directive: this statement gets no probe and
+    // would always count as not run. The statements inside of it keep theirs.
     FProbes.TruncateBranches(Statement, BranchesBefore);
-    if Length(FProbes.Statements) = StatementsBefore + 1 then
-      FProbes.TruncateStatements(StatementsBefore);
+    FProbes.RemoveStatement(SubStatement);
   end;
 end;
 

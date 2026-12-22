@@ -14,7 +14,7 @@ type
     procedure TestManyInsertions;
     procedure TestStatementsAndBranches;
     procedure TestBranchOfAnUnrecordedStatement;
-    procedure TestTruncate;
+    procedure TestRemove;
     procedure TestDeclarations;
   end;
 
@@ -161,7 +161,7 @@ begin
   end;
 end;
 
-procedure TCoverageProbesTests.TestTruncate;
+procedure TCoverageProbesTests.TestRemove;
 var
   Probes: TCoverageProbes;
   Statement: Integer;
@@ -174,10 +174,14 @@ begin
     Probes.TruncateBranches(Statement, 1);
     AssertEquals(1, Probes.BranchCount(Statement));
     AssertEquals('then', Probes.Statements[Statement].Branches[0].LabelText);
-    Probes.TruncateStatements(0);
+    Probes.AddStatement(Span(2, 1, 2, 2));
+    Probes.RemoveStatement(Statement);
+    AssertEquals('the next one takes its place', 3, Probes.ProbeOf(Statement));
+    AssertEquals(0, Probes.BranchCount(Statement));
+    Probes.RemoveStatement(Statement);
     AssertEquals(0, Length(Probes.Statements));
     AssertTrue('the numbers stay used', Probes.HasProbes);
-    AssertEquals(3, Probes.NextProbe);
+    AssertEquals(4, Probes.NextProbe);
   finally
     Probes.Free;
   end;

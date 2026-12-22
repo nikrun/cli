@@ -32,6 +32,7 @@ type
     procedure TestObjfpcGenerics;
     procedure TestInlineComments;
     procedure TestDirectiveSplitStatements;
+    procedure TestDirectiveSplitStatementAroundProbes;
     procedure TestAnonymousRoutines;
     procedure TestEscapedAndQualifiedKeywords;
     procedure TestRoutineWithoutStatements;
@@ -676,6 +677,36 @@ begin
     'statement 8 12:3-18:11, then 9 13:5-13:6, else 10 18:5-18:6',
     'statement 9 13:5-13:27',
     'statement 10 18:5-18:11']);
+end;
+
+{ The 'if B' cannot get a probe, so it is not in the report; the statements inside of it are. }
+procedure TCoverageInstrumentTests.TestDirectiveSplitStatementAroundProbes;
+begin
+  CheckBody([
+    'procedure P;',
+    'begin',
+    '  if A then',
+    '    if B then begin X := {$IFDEF NEVER} 1 + {$ENDIF} 3; end;',
+    '  while A do',
+    '    if B then begin X := {$IFDEF NEVER} 1 + {$ENDIF} 4; end else X := 5;',
+    '  X := 6;',
+    'end;'], [
+    'procedure P;',
+    'begin NikCovHit(0);',
+    '  NikCovHit(1); if A then',
+    '    if B then begin NikCovHit(3); NikCovHit(4); X := {$IFDEF NEVER} 1 + {$ENDIF} 3; end;',
+    '  NikCovHit(5); while A do',
+    '    if B then begin NikCovHit(7); NikCovHit(8); X := {$IFDEF NEVER} 1 + {$ENDIF} 4; end ' +
+      'else begin NikCovHit(9); X := 5 end;',
+    '  NikCovHit(10); X := 6;',
+    'end;'], [
+    'declaration 0 P 4:1-11:4',
+    'statement 1 6:3-7:60',
+    'statement 4 7:21-7:55',
+    'statement 5 8:3-9:72',
+    'statement 8 9:21-9:55',
+    'statement 9 9:66-9:72',
+    'statement 10 10:3-10:9']);
 end;
 
 procedure TCoverageInstrumentTests.TestAnonymousRoutines;

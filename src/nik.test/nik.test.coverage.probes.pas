@@ -67,8 +67,9 @@ type
     { Adds the 'else' an 'if' does not have: it runs when Statement does and its branch ThenBranch does not. }
     procedure AddImplicitElse(Statement, ThenBranch: Integer; const Span: TSourceSpan);
     function BranchCount(Statement: Integer): Integer;
-    { Removes the statements, or the branches of Statement, from index Count on. }
-    procedure TruncateStatements(Count: Integer);
+    { Removes Statement with its branches; the statements behind it move up. }
+    procedure RemoveStatement(Statement: Integer);
+    { Removes the branches of Statement from index Count on. }
     procedure TruncateBranches(Statement, Count: Integer);
     function ProbeOf(Statement: Integer): Integer;
     { True once a probe was added, also when its statement was removed again. }
@@ -295,9 +296,9 @@ begin
   Result := Length(FStatements[Statement].Branches);
 end;
 
-procedure TCoverageProbes.TruncateStatements(Count: Integer);
+procedure TCoverageProbes.RemoveStatement(Statement: Integer);
 begin
-  SetLength(FStatements, Count);
+  Delete(FStatements, Statement, 1);
 end;
 
 procedure TCoverageProbes.TruncateBranches(Statement, Count: Integer);
