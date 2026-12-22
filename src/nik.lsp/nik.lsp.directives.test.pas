@@ -24,9 +24,17 @@ type
     procedure TestIgnoresDirectivesInStringsCommentsAndUnknownNames;
     procedure TestUtf16ColumnMappingWithMultiByteCharacters;
     procedure TestModeWithoutLongStrings;
+    procedure TestAShortSwitchTakesDigitsOnly;
   end;
 
 implementation
+
+procedure TLspDirectiveHoverTests.TestAShortSwitchTakesDigitsOnly;
+begin
+  AssertTrue('one digit', HoverAt('{$A8}', 0, 3).HasValue);
+  AssertTrue('several digits', HoverAt('{$A16}', 0, 3).HasValue);
+  AssertFalse('a letter behind the digit', HoverAt('{$A8x}', 0, 3).HasValue);
+end;
 
 function TLspDirectiveHoverTests.HoverAt(const Text: string; Line, Character: Integer;
   NestedComments: Boolean): TLspHover;

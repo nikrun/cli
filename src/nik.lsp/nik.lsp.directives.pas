@@ -47,18 +47,6 @@ begin
   Result := (Ch = ' ') or (Ch = #9) or (Ch = #10) or (Ch = #13);
 end;
 
-function IsDigitsOnly(const S: string): Boolean;
-var
-  I: Integer;
-begin
-  if S = '' then
-    Exit(False);
-  for I := 1 to Length(S) do
-    if not ((S[I] >= '0') and (S[I] <= '9')) then
-      Exit(False);
-  Result := True;
-end;
-
 function ParseToggleState(const Arg: string): TDirectiveToggleState;
 var
   Trimmed: string;

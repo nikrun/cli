@@ -158,18 +158,6 @@ begin
   end;
 end;
 
-function IsDigitsOnly(const S: string): Boolean;
-var
-  I: Integer;
-begin
-  if S = '' then
-    Exit(False);
-  for I := 1 to Length(S) do
-    if not IsAsciiDigit(S[I]) then
-      Exit(False);
-  Result := True;
-end;
-
 function ComparePreRelease(const A, B: string): Integer;
 var
   PartsA, PartsB: TStringArray;
