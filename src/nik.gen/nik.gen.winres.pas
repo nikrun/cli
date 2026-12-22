@@ -42,7 +42,7 @@ function BuildWindowsRcSource(const AManifest: TResolvedManifest; const AVersion
 implementation
 
 uses
-  nik.compiler.types, nik.platform, nik.project, nik.manifest.kind;
+  nik.compiler.types, nik.compiler.output, nik.platform, nik.manifest.kind;
 
 const
   FLAG_DEBUG        = 1;

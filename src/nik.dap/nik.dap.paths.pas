@@ -51,8 +51,8 @@ implementation
 uses
   LazFileUtils,
   nik.protocol.rpc.uri,
-  nik.paths, nik.host, nik.compiler.types,
-  nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.project;
+  nik.paths, nik.host, nik.compiler.types, nik.compiler.output,
+  nik.manifest.io, nik.manifest.resolve, nik.manifest.kind;
 
 { TNikDapPathResolver }
 

@@ -90,9 +90,6 @@ const
   Quiet, and raises ENikError when the time is up. }
 function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
 
-function ResolveOutputBinaryPath(const ProjectDir, RawOutput: string; TargetOs: TOs;
-  ArtifactKind: TCompileArtifactKind): string;
-
 { The Compiler of a build: the newest installed build for the FPC version and host triplet.
   A missing Compiler is installed when AutoInstall is set and Offline is not. }
 function ResolveProjectSdk(const FpcSpec, TargetSpec: string;
@@ -156,7 +153,7 @@ implementation
 
 uses
   nik.host, nik.paths, nik.log, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.installed, nik.sdk.resolve, nik.sdk.resolve.cross,
-  nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler,
+  nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler, nik.compiler.output,
   nik.pkg.resolve, nik.gen;
 
 function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
@@ -164,69 +161,6 @@ begin
   Result := AcquireSlotLock(ExcludeTrailingPathDelimiter(UnitOutputDir) + '.lock',
     ExcludeTrailingPathDelimiter(UnitOutputDir), TimeoutMs, Quiet);
 end;
-
-function EnsureLibPrefix(const ABaseName: string): string;
-begin
-  if (Length(ABaseName) >= 3) and (Copy(LowerCase(ABaseName), 1, 3) = 'lib') then
-    Result := ABaseName
-  else
-    Result := 'lib' + ABaseName;
-end;
-
-function IsKnownArtifactExtension(const AExtLower: string): Boolean;
-const
-  KNOWN: array[0..11] of string = (
-    '.exe', '.dll', '.so', '.dylib', '.bin', '.out', '.elf', '.com', '.wasm', '.a', '.lib', '.o');
-var
-  I: Integer;
-begin
-  for I := Low(KNOWN) to High(KNOWN) do
-    if KNOWN[I] = AExtLower then
-      Exit(True);
-  Result := False;
-end;
-
-{$push}{$warn 6018 off}
-function ResolveOutputBinaryPath(const ProjectDir, RawOutput: string; TargetOs: TOs;
-  ArtifactKind: TCompileArtifactKind): string;
-var
-  Ext, DirPart, FilePart, LibPrefix, LibExt: string;
-  Plat: TPlatform;
-begin
-  if (ArtifactKind = cakCheckOnly) and (Trim(RawOutput) = '') then
-    Exit('');
-
-  Result := ResolveRelativePath(ProjectDir, RawOutput);
-  Ext := LowerCase(ExtractFileExt(Result));
-  // A dot inside the name ("Acme.Tools") is not a file extension: only an extension of a known
-  // artifact kind counts as already given. A check-only run keeps any extension.
-  if (Ext <> '') and ((ArtifactKind = cakCheckOnly) or IsKnownArtifactExtension(Ext)) then
-    Exit;
-
-  Plat := TPlatform.Create(caUnknown, TargetOs);
-  case ArtifactKind of
-    cakSharedLibrary:
-      begin
-        DirPart := ExtractFileDir(Result);
-        FilePart := ExtractFileName(Result);
-        LibPrefix := Plat.SharedLibPrefix;
-        LibExt := Plat.SharedLibExt;
-        if LibExt = '' then
-        begin
-          LibPrefix := PlatformX86_64Linux.SharedLibPrefix;
-          LibExt := PlatformX86_64Linux.SharedLibExt;
-        end;
-        if LibPrefix <> '' then
-          FilePart := EnsureLibPrefix(FilePart);
-        Result := JoinPath(DirPart, FilePart + LibExt);
-      end;
-    cakExecutable, cakCheckOnly:
-      Result := Result + Plat.ExecutableExt;
-  else
-    raise ENikError.CreateFmt('Unsupported TCompileArtifactKind ordinal: %d', [Ord(ArtifactKind)]);
-  end;
-end;
-{$pop}
 
 {$push}{$warn 6018 off}
 function ResolveTargetArtifactKind(ARole: TProjectTargetRole; AManifestKind: TManifestKind): TCompileArtifactKind;
