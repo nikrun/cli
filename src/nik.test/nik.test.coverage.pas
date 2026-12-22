@@ -20,7 +20,7 @@ function DiscoverCoverableUnitFiles(const ProjectDir, BaseEntry: string;
 
 { Materializes instrumented copies of the project's coverable units into SlotPaths.OverlayDir and
   populates Session with probe metadata, OverlayDirs and ExtraIncludeDirs. }
-procedure PrepareProjectCoverageSession(const Compiler: TInstalledCompiler;
+procedure PrepareProjectCoverageSession(const Compiler: TCompilerManifest;
   const SlotPaths: TCacheSlotPaths; const BaseManifest, TestManifest: TResolvedManifest;
   out Session: TCoverageSession);
 
@@ -250,7 +250,7 @@ begin
   end;
 end;
 
-procedure PrepareProjectCoverageSession(const Compiler: TInstalledCompiler;
+procedure PrepareProjectCoverageSession(const Compiler: TCompilerManifest;
   const SlotPaths: TCacheSlotPaths; const BaseManifest, TestManifest: TResolvedManifest;
   out Session: TCoverageSession);
 var

@@ -44,8 +44,8 @@ procedure TSdkResolveTests.TestCompilerSelectionAndInstallState;
 var
   Index: TSdkIndex;
   Entry: TRemoteComponentEntry;
-  Installed: TInstalledCompilerArray;
-  Matched: TInstalledCompiler;
+  Installed: TCompilerManifestArray;
+  Matched: TCompilerManifest;
   UsedFallback, HasUpdate: Boolean;
 begin
   Index := Default(TSdkIndex);
@@ -91,12 +91,12 @@ begin
   // MatchRemoteCompilerInstallState detects available snapshot updates
   SetLength(Installed, 1);
   Installed[0].InstallPath := JoinPath(GetNikrunCompilersDir, 'nikrun-fpc-sdk-3.3.1-x86_64-win64-old');
-  Installed[0].Manifest.Id := 'nikrun-fpc-sdk-3.3.1-x86_64-win64-old';
-  Installed[0].Manifest.FpcVersion := '3.3.1';
-  Installed[0].Manifest.HostOs := 'win64';
-  Installed[0].Manifest.HostCpuArch := 'x86_64';
-  Installed[0].Manifest.HostTriplet := 'x86_64-win64';
-  Installed[0].Manifest.GitCommit := '1111';
+  Installed[0].Id := 'nikrun-fpc-sdk-3.3.1-x86_64-win64-old';
+  Installed[0].FpcVersion := '3.3.1';
+  Installed[0].HostOs := 'win64';
+  Installed[0].HostCpuArch := 'x86_64';
+  Installed[0].HostTriplet := 'x86_64-win64';
+  Installed[0].GitCommit := '1111';
 
   AssertTrue(MatchRemoteCompilerInstallState(Installed, Index.Compilers[1], Matched, HasUpdate));
   AssertTrue('remote commit 2222 vs local 1111 flags an update', HasUpdate);
@@ -116,7 +116,7 @@ begin
   WriteFakeSdkBuild(FHome, 'nikrun-fpc-sdk-3.2.2-' + HostTrip, '3.2.2', 'c322', '2026-01-01T00:00:00Z');
 
   Uninst := UninstallCompiler('3.3.1', HostTrip);
-  AssertEquals(TargetId, Uninst.Removed.Manifest.Id);
+  AssertEquals(TargetId, Uninst.Removed.Id);
   AssertEquals('no other 3.3.1 snapshots remain', 0, Length(Uninst.Remaining));
   AssertEquals('3.2.2 remains installed', 1, Length(ListInstalledCompilers));
 end;

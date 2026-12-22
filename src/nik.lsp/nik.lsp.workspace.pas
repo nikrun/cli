@@ -20,7 +20,7 @@ type
     ProjectDir: string;
     ProfileName: string;
     ManifestKind: TManifestKind;
-    HostSdk: TInstalledCompiler;
+    HostSdk: TCompilerManifest;
     Target: TPlatform;
     IsCrossBuild: Boolean;
     // The compiler invocation of 'nik build' / 'nik test' for this context as a check-only run into CacheDir
@@ -290,7 +290,7 @@ begin
         Slot := csLspTest
       else
         Slot := csLspBuild;
-      AContext.CacheSlot := ResolveCacheSlotPathsForTarget(AContext.ProjectDir, AContext.HostSdk.Manifest.Id,
+      AContext.CacheSlot := ResolveCacheSlotPathsForTarget(AContext.ProjectDir, AContext.HostSdk.Id,
         AContext.ProfileName, AContext.Target, AContext.IsCrossBuild, Slot);
       // Before any path of the slot is used: another server on this checkout may hold it
       AContext.CacheLock := AcquireFreeSlot(AContext.CacheSlot);
@@ -404,11 +404,11 @@ end;
 { The installed SDK the manifest asks for, found offline and without installing; it may lack a compiler, while
   its sources can still be read. }
 function TryFindInstalledSdkOffline(const Resolved: TResolvedManifest;
-  out Sdk: TInstalledCompiler): Boolean;
+  out Sdk: TCompilerManifest): Boolean;
 var
   EffFpcSpec: string;
 begin
-  Sdk := Default(TInstalledCompiler);
+  Sdk := Default(TCompilerManifest);
   EffFpcSpec := Trim(Resolved.FpcSpec);
   if (EffFpcSpec = '') and (not TryDetectInstalledHostVersion(EffFpcSpec)) then
     Exit(False);
@@ -431,10 +431,10 @@ begin
   Resolved := ResolveManifestConfig(Parsed, ProfileName, Target, ResolvesForTests(Parsed, ForTest), False);
   if (Context.HostSdk.InstallPath = '') and
      TryFindInstalledSdkOffline(Resolved, Context.HostSdk) and
-     (Context.Target.Os = osUnknown) and (Context.HostSdk.Manifest.HostOs <> '') then
+     (Context.Target.Os = osUnknown) and (Context.HostSdk.HostOs <> '') then
   begin
     // Without a target of its own the project builds for the host of the SDK
-    Target := Context.HostSdk.Manifest.HostPlatform;
+    Target := Context.HostSdk.HostPlatform;
     Resolved := ResolveManifestConfig(Parsed, ProfileName, Target, ResolvesForTests(Parsed, ForTest), False);
   end;
 

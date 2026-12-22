@@ -450,7 +450,7 @@ function CleanProjectCache(const ProjectDir: string; const Options: TCacheCleanO
 var
   EffNow, LastUsed: TDateTime;
   InstalledIds: TStringArray;
-  InstalledCompilers: TInstalledCompilerArray;
+  InstalledCompilers: TCompilerManifestArray;
   TopDirs, ProfileDirs, SlotDirs, LockFiles, UnusedLocks: TStringArray;
   I, J, K, SdkSkipped: Integer;
   SdkName, SdkDir, ProfName, ProfDir, SlotName, SlotDir, LockPath, LockBase: string;
@@ -485,7 +485,7 @@ begin
         InstalledCompilers := ListInstalledCompilers;
         SetLength(InstalledIds, Length(InstalledCompilers));
         for I := 0 to High(InstalledCompilers) do
-          InstalledIds[I] := InstalledCompilers[I].Manifest.Id;
+          InstalledIds[I] := InstalledCompilers[I].Id;
       except
         InstalledIds := nil;
       end;

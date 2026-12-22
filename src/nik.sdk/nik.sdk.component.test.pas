@@ -6,7 +6,7 @@ unit nik.sdk.component.test;
 interface
 
 uses
-  SysUtils, Classes, fpcunit, testregistry, fpjson, nik.types, nik.sdk.component;
+  SysUtils, Classes, fpcunit, testregistry, fpjson, nik.types, nik.sdk.component, nik.sdk.buildinfo;
 
 type
   TSdkComponentTests = class(TTestCase)
@@ -32,12 +32,15 @@ type
   private
     FId: string;
     FOrder: Integer;
+    FInstallPath: string;
+  protected
+    function GetInstallPath: string; override;
+    procedure SetInstallPath(const Dir: string); override;
   public
     constructor Create(const ComponentId: string; OrderValue: Integer);
     class function Kind: TSdkComponentKind; override;
     class function LoadFrom(const Dir: string): TSdkComponent; override;
-    function Id: string; override;
-    function CompareOrder(Other: TSdkComponent): Integer; override;
+    function BuildInfo: TSdkBuildInfo; override;
     procedure CheckBeforeInstall(const SourceLabel: string); override;
     function IsInstalledIntact: Boolean; override;
   end;
@@ -59,17 +62,21 @@ begin
   Result := TDummyComponent.Create(ExtractFileName(Dir), 0);
 end;
 
-function TDummyComponent.Id: string;
+function TDummyComponent.GetInstallPath: string;
 begin
-  Result := FId;
+  Result := FInstallPath;
 end;
 
-function TDummyComponent.CompareOrder(Other: TSdkComponent): Integer;
+procedure TDummyComponent.SetInstallPath(const Dir: string);
 begin
-  if Other is TDummyComponent then
-    Result := FOrder - TDummyComponent(Other).FOrder
-  else
-    Result := inherited CompareOrder(Other);
+  FInstallPath := Dir;
+end;
+
+function TDummyComponent.BuildInfo: TSdkBuildInfo;
+begin
+  Result := Default(TSdkBuildInfo);
+  Result.Id := FId;
+  Result.FpcVersion := IntToStr(FOrder) + '.0.0';
 end;
 
 procedure TDummyComponent.CheckBeforeInstall(const SourceLabel: string);

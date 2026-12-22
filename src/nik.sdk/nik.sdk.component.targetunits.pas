@@ -1,19 +1,26 @@
 unit nik.sdk.component.targetunits;
 
 { Host-independent Free Pascal Target Units SDK component (~/.nikrun/sdk/targetunits/<id>/component.json):
-  TTargetUnitsManifest, TInstalledTargetUnits, and TSdkTargetUnits for TSdkComponentStore. }
+  TTargetUnitsManifest and TSdkTargetUnits for TSdkComponentStore. }
 
 interface
 
 uses
-  SysUtils, nik.platform, nik.sdk, nik.sdk.component;
+  SysUtils, nik.platform, nik.sdk, nik.sdk.component, nik.sdk.buildinfo;
 
 type
   TTargetUnitsPaths = record
     UnitsDir: string;
   end;
 
+  TTargetUnitsResolvedPaths = record
+    UnitsDir: string;
+    function IsHealthy: Boolean;
+  end;
+
   TTargetUnitsManifest = record
+    // Where the component lies (LoadFrom); not part of component.json
+    InstallPath: string;
     SchemaVersion: Integer;
     Id: string;
     Channel: TSdkChannel;
@@ -26,47 +33,34 @@ type
     TargetTriplet: string;
     BuiltAtUtc: string;
     Paths: TTargetUnitsPaths;
-    class function ManifestPath(const Dir: string): string; static;
-    class function ExistsIn(const Dir: string): Boolean; static;
     class function ParseJson(const JsonText: string;
       const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME): TTargetUnitsManifest; static;
     class function LoadFrom(const Dir: string): TTargetUnitsManifest; static;
-    class function TryLoadFrom(const Dir: string; out Manifest: TTargetUnitsManifest): Boolean; static;
     procedure Validate(const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME);
-    function FormatJson(Pretty: Boolean = True): string;
+    function FormatJson: string;
     procedure WriteTo(const Dir: string);
     function TargetPlatform: TPlatform;
-  end;
-
-  TTargetUnitsResolvedPaths = record
-    UnitsDir: string;
-    class function FromManifest(const Dir: string; const Manifest: TTargetUnitsManifest): TTargetUnitsResolvedPaths; static;
-    function IsHealthy: Boolean;
-  end;
-
-  TInstalledTargetUnits = record
-    Manifest: TTargetUnitsManifest;
-    InstallPath: string;
     function ResolvePaths: TTargetUnitsResolvedPaths;
     function IsHealthy: Boolean;
-    function TargetPlatform: TPlatform;
+    function BuildInfo: TSdkBuildInfo;
   end;
-  TInstalledTargetUnitsArray = array of TInstalledTargetUnits;
+  TTargetUnitsManifestArray = array of TTargetUnitsManifest;
 
   TSdkTargetUnits = class(TSdkComponent)
   private
     FManifest: TTargetUnitsManifest;
+  protected
+    function GetInstallPath: string; override;
+    procedure SetInstallPath(const Dir: string); override;
   public
-    constructor Create(const Manifest: TTargetUnitsManifest; const Dir: string = '');
+    constructor Create(const Manifest: TTargetUnitsManifest);
     class function Kind: TSdkComponentKind; override;
     class function LoadFrom(const Dir: string): TSdkComponent; override;
 
-    function Id: string; override;
-    function CompareOrder(Other: TSdkComponent): Integer; override;
+    function BuildInfo: TSdkBuildInfo; override;
     procedure CheckBeforeInstall(const SourceLabel: string); override;
     function IsInstalledIntact: Boolean; override;
 
-    function ToInstalled: TInstalledTargetUnits;
     property Manifest: TTargetUnitsManifest read FManifest;
   end;
 
@@ -77,24 +71,12 @@ uses
 
 { TTargetUnitsManifest }
 
-class function TTargetUnitsManifest.ManifestPath(const Dir: string): string;
-begin
-  Result := ComponentManifestPath(Dir);
-end;
-
-class function TTargetUnitsManifest.ExistsIn(const Dir: string): Boolean;
-begin
-  Result := ComponentManifestExistsIn(Dir);
-end;
-
 procedure TTargetUnitsManifest.Validate(const SourceLabel: string);
 begin
   if (Id = '') or (Paths.UnitsDir = '') or (TargetTriplet = '') then
     raise ENikError.CreateFmt('Incomplete Target Units manifest in %s.', [SourceLabel]);
 
-  if not IsSafePathSegment(Id) then
-    raise ENikError.CreateFmt('Invalid id `%s` in %s (must be a plain directory name).',
-      [Id, SourceLabel]);
+  CheckComponentId(Id, SourceLabel);
 
   RequireKnownSdkChannel(Channel, SourceLabel);
 
@@ -104,27 +86,21 @@ end;
 class function TTargetUnitsManifest.ParseJson(const JsonText: string;
   const SourceLabel: string): TTargetUnitsManifest;
 var
-  Root, FpcObj, GitObj, TargetObj, PathsObj: TJSONObject;
+  Root, FpcObj, PathsObj: TJSONObject;
   SchemaVer: Integer;
 begin
   Result := Default(TTargetUnitsManifest);
   Root := ParseComponentJsonForKind(JsonText, SourceLabel, sckTargetUnits, SchemaVer);
   try
     FpcObj := JsonGetObj(Root, 'fpc');
-    GitObj := JsonGetObj(Root, 'git');
-    TargetObj := JsonGetObj(Root, 'target');
     PathsObj := JsonGetObj(Root, 'paths');
 
     Result.SchemaVersion := SchemaVer;
     Result.Id            := JsonGetStr(Root, 'id');
     Result.Channel       := ParseSdkChannel(JsonGetStr(Root, 'channel'), SourceLabel);
     Result.FpcVersion    := JsonGetStr(FpcObj, 'version');
-    Result.GitRepo       := JsonGetStr(GitObj, 'repo');
-    Result.GitRef        := JsonGetStr(GitObj, 'ref');
-    Result.GitCommit     := JsonGetStr(GitObj, 'commit');
-    Result.TargetOs      := JsonGetStr(TargetObj, 'os');
-    Result.TargetCpuArch := JsonGetStr(TargetObj, 'cpu');
-    Result.TargetTriplet := JsonGetStr(TargetObj, 'triplet');
+    ReadGitJson(Root, Result.GitRepo, Result.GitRef, Result.GitCommit);
+    ReadPlatformJson(Root, 'target', Result.TargetOs, Result.TargetCpuArch, Result.TargetTriplet);
     Result.BuiltAtUtc    := JsonGetStr(Root, 'builtAtUtc');
 
     if PathsObj <> nil then
@@ -138,35 +114,16 @@ end;
 
 class function TTargetUnitsManifest.LoadFrom(const Dir: string): TTargetUnitsManifest;
 var
-  ManifestFile: string;
+  JsonText, SourceLabel: string;
 begin
-  ManifestFile := ManifestPath(Dir);
-  if not FileExists(ManifestFile) then
-    raise ENikError.CreateFmt('Invalid Target Units directory (`%s` missing): `%s`',
-      [SDK_COMPONENT_MANIFEST_FILENAME, Dir]);
-  Result := ParseJson(ReadFileTextUtf8(ManifestFile),
-    SDK_COMPONENT_MANIFEST_FILENAME + ' in ' + Dir);
+  JsonText := ReadComponentManifest(sckTargetUnits, Dir, SourceLabel);
+  Result := ParseJson(JsonText, SourceLabel);
+  Result.InstallPath := Dir;
 end;
 
-class function TTargetUnitsManifest.TryLoadFrom(const Dir: string;
-  out Manifest: TTargetUnitsManifest): Boolean;
-begin
-  Result := False;
-  Manifest := Default(TTargetUnitsManifest);
-  if not ExistsIn(Dir) then
-    Exit;
-  try
-    Manifest := LoadFrom(Dir);
-    Result := True;
-  except
-    Manifest := Default(TTargetUnitsManifest);
-    Result := False;
-  end;
-end;
-
-function TTargetUnitsManifest.FormatJson(Pretty: Boolean): string;
+function TTargetUnitsManifest.FormatJson: string;
 var
-  Root, FpcObj, GitObj, TargetObj, PathsObj: TJSONObject;
+  Root, FpcObj, PathsObj: TJSONObject;
 begin
   Root := NewComponentJsonRoot(SchemaVersion, sckTargetUnits, Id);
   try
@@ -176,17 +133,9 @@ begin
     FpcObj.Add('version', FpcVersion);
     Root.Add('fpc', FpcObj);
 
-    GitObj := TJSONObject.Create;
-    GitObj.Add('repo', GitRepo);
-    GitObj.Add('ref', GitRef);
-    GitObj.Add('commit', GitCommit);
-    Root.Add('git', GitObj);
+    AddGitJson(Root, GitRepo, GitRef, GitCommit);
 
-    TargetObj := TJSONObject.Create;
-    TargetObj.Add('os', TargetOs);
-    TargetObj.Add('cpu', TargetCpuArch);
-    TargetObj.Add('triplet', TargetTriplet);
-    Root.Add('target', TargetObj);
+    AddPlatformJson(Root, 'target', TargetOs, TargetCpuArch, TargetTriplet);
 
     Root.Add('builtAtUtc', BuiltAtUtc);
 
@@ -194,40 +143,26 @@ begin
     PathsObj.Add('units', Paths.UnitsDir);
     Root.Add('paths', PathsObj);
 
-    if Pretty then
-      Result := Root.FormatJSON
-    else
-      Result := Root.AsJSON;
+    Result := Root.FormatJSON;
   finally
     Root.Free;
   end;
 end;
 
 procedure TTargetUnitsManifest.WriteTo(const Dir: string);
-var
-  ManifestFile: string;
 begin
-  ManifestFile := ManifestPath(Dir);
-  Validate(ManifestFile);
-  EnsureDirExists(Dir);
-  WriteFileTextUtf8(ManifestFile, FormatJson(True) + LineEnding);
+  Validate(ComponentManifestPath(Dir));
+  WriteComponentManifest(Dir, FormatJson);
 end;
 
 function TTargetUnitsManifest.TargetPlatform: TPlatform;
 begin
-  Result := TPlatform.FromParts(TargetCpuArch, TargetOs);
-  if (not Result.IsKnown) and (Trim(TargetTriplet) <> '') then
-    Result := TPlatform.Parse(TargetTriplet);
+  Result := PlatformOfParts(TargetCpuArch, TargetOs, TargetTriplet);
 end;
 
-{ TTargetUnitsResolvedPaths }
-
-class function TTargetUnitsResolvedPaths.FromManifest(const Dir: string;
-  const Manifest: TTargetUnitsManifest): TTargetUnitsResolvedPaths;
+function TTargetUnitsManifest.ResolvePaths: TTargetUnitsResolvedPaths;
 begin
-  Result := Default(TTargetUnitsResolvedPaths);
-  if (Trim(Dir) <> '') and (Trim(Manifest.Paths.UnitsDir) <> '') then
-    Result.UnitsDir := JoinPath(Dir, Manifest.Paths.UnitsDir);
+  Result.UnitsDir := ComponentPath(InstallPath, Paths.UnitsDir);
 end;
 
 function TTargetUnitsResolvedPaths.IsHealthy: Boolean;
@@ -235,30 +170,41 @@ begin
   Result := (UnitsDir <> '') and DirectoryExists(UnitsDir);
 end;
 
-{ TInstalledTargetUnits }
-
-function TInstalledTargetUnits.ResolvePaths: TTargetUnitsResolvedPaths;
-begin
-  Result := TTargetUnitsResolvedPaths.FromManifest(InstallPath, Manifest);
-end;
-
-function TInstalledTargetUnits.IsHealthy: Boolean;
+function TTargetUnitsManifest.IsHealthy: Boolean;
 begin
   Result := ResolvePaths.IsHealthy;
 end;
 
-function TInstalledTargetUnits.TargetPlatform: TPlatform;
+function TTargetUnitsManifest.BuildInfo: TSdkBuildInfo;
 begin
-  Result := Manifest.TargetPlatform;
+  Result := Default(TSdkBuildInfo);
+  Result.Id := Id;
+  Result.Channel := Channel;
+  Result.FpcVersion := FpcVersion;
+  Result.Version := FpcVersion;
+  Result.GitCommit := GitCommit;
+  Result.BuiltAtUtc := BuiltAtUtc;
+  Result.Os := TargetOs;
+  Result.CpuArch := TargetCpuArch;
+  Result.Triplet := TargetTriplet;
 end;
 
 { TSdkTargetUnits }
 
-constructor TSdkTargetUnits.Create(const Manifest: TTargetUnitsManifest; const Dir: string);
+constructor TSdkTargetUnits.Create(const Manifest: TTargetUnitsManifest);
 begin
   inherited Create;
   FManifest := Manifest;
-  InstallPath := Dir;
+end;
+
+function TSdkTargetUnits.GetInstallPath: string;
+begin
+  Result := FManifest.InstallPath;
+end;
+
+procedure TSdkTargetUnits.SetInstallPath(const Dir: string);
+begin
+  FManifest.InstallPath := Dir;
 end;
 
 class function TSdkTargetUnits.Kind: TSdkComponentKind;
@@ -268,35 +214,19 @@ end;
 
 class function TSdkTargetUnits.LoadFrom(const Dir: string): TSdkComponent;
 begin
-  Result := TSdkTargetUnits.Create(TTargetUnitsManifest.LoadFrom(Dir), Dir);
+  Result := TSdkTargetUnits.Create(TTargetUnitsManifest.LoadFrom(Dir));
 end;
 
-function TSdkTargetUnits.Id: string;
+function TSdkTargetUnits.BuildInfo: TSdkBuildInfo;
 begin
-  Result := FManifest.Id;
-end;
-
-function TSdkTargetUnits.CompareOrder(Other: TSdkComponent): Integer;
-var
-  OtherUnits: TSdkTargetUnits;
-begin
-  if not (Other is TSdkTargetUnits) then
-    Exit(inherited CompareOrder(Other));
-  OtherUnits := TSdkTargetUnits(Other);
-  Result := -CompareFpcVersionDesc(FManifest.FpcVersion, OtherUnits.FManifest.FpcVersion);
-  if Result <> 0 then Exit;
-  Result := CompareText(FManifest.TargetTriplet, OtherUnits.FManifest.TargetTriplet);
-  if Result <> 0 then Exit;
-  Result := CompareText(OtherUnits.FManifest.BuiltAtUtc, FManifest.BuiltAtUtc);
-  if Result <> 0 then Exit;
-  Result := CompareText(FManifest.Id, OtherUnits.FManifest.Id);
+  Result := FManifest.BuildInfo;
 end;
 
 procedure TSdkTargetUnits.CheckBeforeInstall(const SourceLabel: string);
 var
   UnitsDir: string;
 begin
-  UnitsDir := TTargetUnitsResolvedPaths.FromManifest(InstallPath, FManifest).UnitsDir;
+  UnitsDir := FManifest.ResolvePaths.UnitsDir;
   if (UnitsDir = '') or (not DirectoryExists(UnitsDir)) then
     raise ENikError.CreateFmt('Invalid Target Units (%s): units directory missing (`%s`).',
       [SourceLabel, FManifest.Paths.UnitsDir]);
@@ -304,14 +234,7 @@ end;
 
 function TSdkTargetUnits.IsInstalledIntact: Boolean;
 begin
-  Result := TTargetUnitsResolvedPaths.FromManifest(InstallPath, FManifest).IsHealthy;
-end;
-
-function TSdkTargetUnits.ToInstalled: TInstalledTargetUnits;
-begin
-  Result := Default(TInstalledTargetUnits);
-  Result.Manifest := FManifest;
-  Result.InstallPath := InstallPath;
+  Result := FManifest.ResolvePaths.IsHealthy;
 end;
 
 end.

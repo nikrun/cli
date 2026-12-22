@@ -129,7 +129,7 @@ var
   MirrorDir, StagingComp, StagingDocs331, StagingDocs322, CompZip, DocsZip331, DocsZip322: string;
   IndexPath, HostOsStr, HostCpuStr, HostTrip, CompId331, OldDocs322Id, NewDocs322Id, Docs331Id: string;
   Res: TSdkUpdateResult;
-  DocsList: TInstalledDocsArray;
+  DocsList: TDocsManifestArray;
 
   procedure WriteDocsStage(const TargetDir, DocsId, FpcVer, DocsCommit, BuiltAt: string; Channel: TSdkChannel);
   var
@@ -202,8 +202,8 @@ begin
 
   DocsList := ListInstalledDocs;
   AssertEquals(2, Length(DocsList));
-  AssertEquals(Docs331Id, DocsList[0].Manifest.Id);
-  AssertEquals(NewDocs322Id, DocsList[1].Manifest.Id);
+  AssertEquals(NewDocs322Id, DocsList[0].Id);
+  AssertEquals(Docs331Id, DocsList[1].Id);
   AssertFalse('superseded docs directory was removed',
     DirectoryExists(JoinPath(GetNikrunDocsDir, OldDocs322Id)));
 end;

@@ -39,7 +39,7 @@ procedure TSdkTargetUnitsComponentTests.TestTargetUnitsManifestRoundTripValidati
 var
   M, Loaded: TTargetUnitsManifest;
   Comp: TSdkComponent;
-  Installed: TInstalledTargetUnits;
+  Installed: TTargetUnitsManifest;
   SubDir, Err: string;
 begin
   M := Default(TTargetUnitsManifest);
@@ -71,7 +71,7 @@ begin
     AssertFalse('missing units dir is not intact', Comp.IsInstalledIntact);
     EnsureDirExists(JoinPath(SubDir, 'units/x86_64-linux'));
     AssertTrue('existing units dir is intact', Comp.IsInstalledIntact);
-    Installed := TSdkTargetUnits(Comp).ToInstalled;
+    Installed := TSdkTargetUnits(Comp).Manifest;
     AssertTrue(Installed.IsHealthy);
   finally
     Comp.Free;

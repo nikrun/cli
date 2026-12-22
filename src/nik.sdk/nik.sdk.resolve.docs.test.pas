@@ -105,10 +105,10 @@ end;
 procedure TSdkResolveDocsTests.TestLocalInstallMatchAndUninstall;
 var
   SrcDir, DocsId: string;
-  Installed: TInstalledDocs;
-  AllDocs: TInstalledDocsArray;
+  Installed: TDocsManifest;
+  AllDocs: TDocsManifestArray;
   Entry: TRemoteComponentEntry;
-  Matched: TInstalledDocs;
+  Matched: TDocsManifest;
   UpdateAvail: Boolean;
   Uninst: TDocsUninstallResult;
 begin
@@ -117,7 +117,7 @@ begin
   WriteFakeDocsDir(SrcDir, DocsId, '3.3.1', 'aaa11111', '2026-12-10T00:00:00Z', scInsider);
 
   Installed := InstallDocs(SrcDir, '', TSdkInstallOptions.Create(False, True));
-  AssertEquals(DocsId, Installed.Manifest.Id);
+  AssertEquals(DocsId, Installed.Id);
   AssertTrue(Installed.IsHealthy);
 
   AllDocs := ListInstalledDocs;
@@ -136,7 +136,7 @@ begin
   AssertTrue('different commit is an update', UpdateAvail);
 
   Uninst := UninstallDocs('3.3.1');
-  AssertEquals(DocsId, Uninst.Removed.Manifest.Id);
+  AssertEquals(DocsId, Uninst.Removed.Id);
   AssertEquals(0, Length(Uninst.Remaining));
   AssertEquals(0, Length(ListInstalledDocs));
 end;
@@ -145,7 +145,7 @@ procedure TSdkResolveDocsTests.TestTryEnsureDocsForVersionInstallsAndSkipsMissin
 var
   SrcDir, ZipPath, DocsId: string;
   Index: TSdkIndex;
-  Installed: TInstalledDocs;
+  Installed: TDocsManifest;
 begin
   Index := Default(TSdkIndex);
   AssertFalse('no docs entry in index returns False without error',
@@ -164,12 +164,12 @@ begin
     '"sha256":"' + Sha256FileHex(ZipPath) + '","downloadUrl":"' + FileUrl(ZipPath) + '"}]}');
 
   AssertTrue(TryEnsureDocsForVersion(Index, '3.3.1', TSdkInstallOptions.Create(False, True), Installed));
-  AssertEquals(DocsId, Installed.Manifest.Id);
+  AssertEquals(DocsId, Installed.Id);
   AssertEquals(1, Length(ListInstalledDocs));
 
   // Calling again skips re-extraction and still returns True
   AssertTrue(TryEnsureDocsForVersion(Index, '3.3.1', TSdkInstallOptions.Create(False, True), Installed));
-  AssertEquals(DocsId, Installed.Manifest.Id);
+  AssertEquals(DocsId, Installed.Id);
 
   AssertEquals(1, Length(PruneDocsForVersion('3.3.1')));
   AssertEquals(0, Length(ListInstalledDocs));

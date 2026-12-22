@@ -66,7 +66,7 @@ type
 implementation
 
 uses
-  nik.fs, nik.paths, nik.sdk.resolve.docs, nik.docs.fpdoc;
+  nik.fs, nik.paths, nik.sdk.component, nik.sdk.resolve.docs, nik.docs.fpdoc;
 
 const
   MAX_LINK_DEPTH = 5;
@@ -220,7 +220,7 @@ end;
 class function TNikDocsStore.CreateFromRootDir(const RootDir: string): TNikDocsStore;
 var
   TrimmedDir: string;
-  Manifest: TDocsManifest;
+  Component: TSdkComponent;
   Resolved: TDocsResolvedPaths;
 begin
   Result := nil;
@@ -228,8 +228,11 @@ begin
   if (TrimmedDir = '') or (not DirectoryExists(TrimmedDir)) then
     Exit;
 
-  if TDocsManifest.TryLoadFrom(TrimmedDir, Manifest) then
-    Resolved := TDocsResolvedPaths.FromManifest(TrimmedDir, Manifest)
+  if TSdkDocs.TryLoadFrom(TrimmedDir, Component) then
+  begin
+    Resolved := (Component as TSdkDocs).Manifest.ResolvePaths;
+    Component.Free;
+  end
   else
   begin
     Resolved := Default(TDocsResolvedPaths);
@@ -248,8 +251,8 @@ end;
 
 class function TNikDocsStore.CreateForFpcVersion(const FpcVersion: string): TNikDocsStore;
 var
-  Installed: TInstalledDocsArray;
-  Found: TInstalledDocs;
+  Installed: TDocsManifestArray;
+  Found: TDocsManifest;
 begin
   Result := nil;
   if Trim(FpcVersion) = '' then

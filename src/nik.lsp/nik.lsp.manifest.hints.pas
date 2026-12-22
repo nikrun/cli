@@ -84,8 +84,8 @@ begin
   if Candidate.HasInstalled then
   begin
     Caption := 'installed';
-    if Candidate.Installed.Manifest.HostTriplet <> '' then
-      Caption := Caption + ' (' + Candidate.Installed.Manifest.HostTriplet + ')';
+    if Candidate.Installed.HostTriplet <> '' then
+      Caption := Caption + ' (' + Candidate.Installed.HostTriplet + ')';
   end;
   Add(Line.Number, Line.Tokens.Content.Last, Caption, Tooltip);
 end;

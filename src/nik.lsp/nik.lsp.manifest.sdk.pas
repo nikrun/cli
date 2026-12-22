@@ -12,7 +12,7 @@ type
   TSdkVersionCandidate = record
     Version: string;
     HasInstalled: Boolean;
-    Installed: TInstalledCompiler;
+    Installed: TCompilerManifest;
     HasRemote: Boolean;
     Remote: TRemoteComponentEntry;
     UpdateAvailable: Boolean;
@@ -44,9 +44,9 @@ function TSdkVersionCandidate.Detail: string;
 begin
   Result := 'Free Pascal ' + Version;
   if HasInstalled and UpdateAvailable then
-    Result := Result + ' — installed (' + Installed.Manifest.HostTriplet + ', update available)'
+    Result := Result + ' — installed (' + Installed.HostTriplet + ', update available)'
   else if HasInstalled then
-    Result := Result + ' — installed (' + Installed.Manifest.HostTriplet + ')'
+    Result := Result + ' — installed (' + Installed.HostTriplet + ')'
   else if HasRemote then
     Result := Result + ' — available online (' + Remote.HostTriplet + ')';
 end;
@@ -55,10 +55,10 @@ function TSdkVersionCandidate.StatusMarkdown: string;
 begin
   if HasInstalled then
   begin
-    Result := '**Compiler Status:** Installed locally (`' + Installed.Manifest.HostTriplet + '`)' + #10 +
-      '- **Compiler ID:** `' + Installed.Manifest.Id + '`';
-    if Installed.Manifest.GitCommit <> '' then
-      Result := Result + #10'- **Compiler commit:** `' + ShortCommitOrUnknown(Installed.Manifest.GitCommit) + '`';
+    Result := '**Compiler Status:** Installed locally (`' + Installed.HostTriplet + '`)' + #10 +
+      '- **Compiler ID:** `' + Installed.Id + '`';
+    if Installed.GitCommit <> '' then
+      Result := Result + #10'- **Compiler commit:** `' + ShortCommitOrUnknown(Installed.GitCommit) + '`';
     Result := Result + #10'- **Path:** `' + NormalizeForwardSlashes(Installed.InstallPath) + '`';
     if UpdateAvailable and HasRemote then
       Result := Result + #10'- **Update available:** `' + Remote.Archive.Id + '` (run `nik sdk update ' + Version + '`)';
@@ -150,18 +150,18 @@ begin
   Candidates := Sorted;
 end;
 
-procedure AddInstalled(var Candidates: TSdkVersionCandidateArray; const Installed: TInstalledCompilerArray);
+procedure AddInstalled(var Candidates: TSdkVersionCandidateArray; const Installed: TCompilerManifestArray);
 var
   I, Index: Integer;
 begin
   for I := 0 to High(Installed) do
   begin
-    if not (IsExactFpcVersion(Installed[I].Manifest.FpcVersion) and
-       RunsOnThisHost(Installed[I].Manifest.HostPlatform)) then
+    if not (IsExactFpcVersion(Installed[I].FpcVersion) and
+       RunsOnThisHost(Installed[I].HostPlatform)) then
       Continue;
-    Index := FindOrAdd(Candidates, Installed[I].Manifest.FpcVersion);
+    Index := FindOrAdd(Candidates, Installed[I].FpcVersion);
     // The SDK for the CPU of the host wins over one that runs in emulation
-    if (not Candidates[Index].HasInstalled) or (Installed[I].Manifest.HostPlatform = GetHostPlatform) then
+    if (not Candidates[Index].HasInstalled) or (Installed[I].HostPlatform = GetHostPlatform) then
     begin
       Candidates[Index].HasInstalled := True;
       Candidates[Index].Installed := Installed[I];
@@ -169,10 +169,10 @@ begin
   end;
 end;
 
-procedure AddRemote(var Candidates: TSdkVersionCandidateArray; const Installed: TInstalledCompilerArray;
+procedure AddRemote(var Candidates: TSdkVersionCandidateArray; const Installed: TCompilerManifestArray;
   const Remote: TRemoteComponentEntry);
 var
-  Matched: TInstalledCompiler;
+  Matched: TCompilerManifest;
   Index: Integer;
   UpdateAvailable: Boolean;
 begin
@@ -193,7 +193,7 @@ const
   // Offered as long as neither an SDK is installed nor the index was ever loaded
   KnownVersions: array[0..2] of string = ('3.3.1', '3.2.4', '3.2.2');
 var
-  Installed: TInstalledCompilerArray;
+  Installed: TCompilerManifestArray;
   Index: TSdkIndex;
   NeedsRefresh: Boolean;
   I: Integer;

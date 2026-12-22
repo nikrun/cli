@@ -132,28 +132,28 @@ end;
 
 procedure TCrossTests.TestGenerateCrossFpcCfgForWin64AndArm64;
 var
-  HostSdk: TInstalledCompiler;
-  TargetUnits: TInstalledTargetUnits;
+  HostSdk: TCompilerManifest;
+  TargetUnits: TTargetUnitsManifest;
   CfgPath, CfgText, FakeClang, ErrMsg: string;
 begin
-  HostSdk := Default(TInstalledCompiler);
+  HostSdk := Default(TCompilerManifest);
   HostSdk.InstallPath := JoinPath(FDir, 'host-sdk');
-  HostSdk.Manifest.Id := 'nikrun-fpc-sdk-3.3.1-ac8b687c-aarch64-win64';
-  HostSdk.Manifest.FpcVersion := '3.3.1';
-  HostSdk.Manifest.HostOs := 'win64';
-  HostSdk.Manifest.HostCpuArch := 'aarch64';
-  HostSdk.Manifest.HostTriplet := 'aarch64-win64';
-  HostSdk.Manifest.Paths.BinDir := 'bin/aarch64-win64';
+  HostSdk.Id := 'nikrun-fpc-sdk-3.3.1-ac8b687c-aarch64-win64';
+  HostSdk.FpcVersion := '3.3.1';
+  HostSdk.HostOs := 'win64';
+  HostSdk.HostCpuArch := 'aarch64';
+  HostSdk.HostTriplet := 'aarch64-win64';
+  HostSdk.Paths.BinDir := 'bin/aarch64-win64';
   EnsureDirExists(JoinPath(HostSdk.InstallPath, 'bin/aarch64-win64'));
 
-  TargetUnits := Default(TInstalledTargetUnits);
+  TargetUnits := Default(TTargetUnitsManifest);
   TargetUnits.InstallPath := JoinPath(FDir, 'target-units');
-  TargetUnits.Manifest.Id := 'nikrun-fpc-target-3.3.1-ac8b687c-x86_64-win64';
-  TargetUnits.Manifest.FpcVersion := '3.3.1';
-  TargetUnits.Manifest.TargetOs := 'win64';
-  TargetUnits.Manifest.TargetCpuArch := 'x86_64';
-  TargetUnits.Manifest.TargetTriplet := 'x86_64-win64';
-  TargetUnits.Manifest.Paths.UnitsDir := 'units/x86_64-win64';
+  TargetUnits.Id := 'nikrun-fpc-target-3.3.1-ac8b687c-x86_64-win64';
+  TargetUnits.FpcVersion := '3.3.1';
+  TargetUnits.TargetOs := 'win64';
+  TargetUnits.TargetCpuArch := 'x86_64';
+  TargetUnits.TargetTriplet := 'x86_64-win64';
+  TargetUnits.Paths.UnitsDir := 'units/x86_64-win64';
   EnsureDirExists(JoinPath(TargetUnits.InstallPath, 'units/x86_64-win64'));
 
   CfgPath := JoinPath(FDir, 'gen/fpc-cross-x86_64-win64.cfg');
@@ -167,11 +167,11 @@ begin
     Pos(NormalizeForwardSlashes(JoinPath(HostSdk.InstallPath, 'bin/aarch64-win64')), CfgText) > 0);
 
   // x86_64-win64 -> aarch64-win64 requires clang.exe
-  HostSdk.Manifest.HostCpuArch := 'x86_64';
-  HostSdk.Manifest.HostTriplet := 'x86_64-win64';
-  TargetUnits.Manifest.TargetCpuArch := 'aarch64';
-  TargetUnits.Manifest.TargetTriplet := 'aarch64-win64';
-  TargetUnits.Manifest.Paths.UnitsDir := 'units/aarch64-win64';
+  HostSdk.HostCpuArch := 'x86_64';
+  HostSdk.HostTriplet := 'x86_64-win64';
+  TargetUnits.TargetCpuArch := 'aarch64';
+  TargetUnits.TargetTriplet := 'aarch64-win64';
+  TargetUnits.Paths.UnitsDir := 'units/aarch64-win64';
 
   FakeClang := JoinPath(FDir, 'llvm/clang.exe');
   ErrMsg := '';
@@ -197,57 +197,57 @@ end;
 
 procedure TCrossTests.TestGenerateCrossFpcCfgForLinux;
 var
-  HostSdk: TInstalledCompiler;
-  TargetUnits: TInstalledTargetUnits;
-  CrossTools: TInstalledCrossTools;
-  Sysroot: TInstalledSysroot;
+  HostSdk: TCompilerManifest;
+  TargetUnits: TTargetUnitsManifest;
+  CrossTools: TCrossToolsManifest;
+  Sysroot: TSysrootManifest;
   Toolchain: TCrossToolchainContext;
   CfgPath, CfgText, OverrideDir: string;
 begin
-  HostSdk := Default(TInstalledCompiler);
+  HostSdk := Default(TCompilerManifest);
   HostSdk.InstallPath := JoinPath(FDir, 'host-sdk-linux');
-  HostSdk.Manifest.Id := 'nikrun-fpc-sdk-3.3.1-09cbedd8-aarch64-win64';
-  HostSdk.Manifest.FpcVersion := '3.3.1';
-  HostSdk.Manifest.HostOs := 'win64';
-  HostSdk.Manifest.HostCpuArch := 'aarch64';
-  HostSdk.Manifest.HostTriplet := 'aarch64-win64';
-  HostSdk.Manifest.Paths.BinDir := 'bin/aarch64-win64';
+  HostSdk.Id := 'nikrun-fpc-sdk-3.3.1-09cbedd8-aarch64-win64';
+  HostSdk.FpcVersion := '3.3.1';
+  HostSdk.HostOs := 'win64';
+  HostSdk.HostCpuArch := 'aarch64';
+  HostSdk.HostTriplet := 'aarch64-win64';
+  HostSdk.Paths.BinDir := 'bin/aarch64-win64';
   EnsureDirExists(JoinPath(HostSdk.InstallPath, 'bin/aarch64-win64'));
 
-  TargetUnits := Default(TInstalledTargetUnits);
+  TargetUnits := Default(TTargetUnitsManifest);
   TargetUnits.InstallPath := JoinPath(FDir, 'target-units-linux');
-  TargetUnits.Manifest.Id := 'nikrun-fpc-target-3.3.1-09cbedd8-aarch64-linux';
-  TargetUnits.Manifest.FpcVersion := '3.3.1';
-  TargetUnits.Manifest.TargetOs := 'linux';
-  TargetUnits.Manifest.TargetCpuArch := 'aarch64';
-  TargetUnits.Manifest.TargetTriplet := 'aarch64-linux';
-  TargetUnits.Manifest.Paths.UnitsDir := 'units/aarch64-linux';
+  TargetUnits.Id := 'nikrun-fpc-target-3.3.1-09cbedd8-aarch64-linux';
+  TargetUnits.FpcVersion := '3.3.1';
+  TargetUnits.TargetOs := 'linux';
+  TargetUnits.TargetCpuArch := 'aarch64';
+  TargetUnits.TargetTriplet := 'aarch64-linux';
+  TargetUnits.Paths.UnitsDir := 'units/aarch64-linux';
   EnsureDirExists(JoinPath(TargetUnits.InstallPath, 'units/aarch64-linux'));
 
-  CrossTools := Default(TInstalledCrossTools);
+  CrossTools := Default(TCrossToolsManifest);
   CrossTools.InstallPath := JoinPath(FDir, 'cross-tools');
-  CrossTools.Manifest.Id := 'nikrun-cross-tools-linux-2.45.1-aarch64-win64';
-  CrossTools.Manifest.HostTriplet := 'aarch64-win64';
-  CrossTools.Manifest.TargetOs := 'linux';
-  CrossTools.Manifest.Paths.BinDir := 'bin';
-  SetLength(CrossTools.Manifest.Targets, 2);
-  CrossTools.Manifest.Targets[0] := 'x86_64-linux';
-  CrossTools.Manifest.Targets[1] := 'aarch64-linux';
-  SetLength(CrossTools.Manifest.Paths.Prefixes, 2);
-  CrossTools.Manifest.Paths.Prefixes[0].TargetTriplet := 'x86_64-linux';
-  CrossTools.Manifest.Paths.Prefixes[0].Prefix := 'x86_64-linux-';
-  CrossTools.Manifest.Paths.Prefixes[1].TargetTriplet := 'aarch64-linux';
-  CrossTools.Manifest.Paths.Prefixes[1].Prefix := 'aarch64-linux-';
+  CrossTools.Id := 'nikrun-cross-tools-linux-2.45.1-aarch64-win64';
+  CrossTools.HostTriplet := 'aarch64-win64';
+  CrossTools.TargetOs := 'linux';
+  CrossTools.Paths.BinDir := 'bin';
+  SetLength(CrossTools.Targets, 2);
+  CrossTools.Targets[0] := 'x86_64-linux';
+  CrossTools.Targets[1] := 'aarch64-linux';
+  SetLength(CrossTools.Paths.Prefixes, 2);
+  CrossTools.Paths.Prefixes[0].TargetTriplet := 'x86_64-linux';
+  CrossTools.Paths.Prefixes[0].Prefix := 'x86_64-linux-';
+  CrossTools.Paths.Prefixes[1].TargetTriplet := 'aarch64-linux';
+  CrossTools.Paths.Prefixes[1].Prefix := 'aarch64-linux-';
   EnsureDirExists(JoinPath(CrossTools.InstallPath, 'bin'));
 
-  Sysroot := Default(TInstalledSysroot);
+  Sysroot := Default(TSysrootManifest);
   Sysroot.InstallPath := JoinPath(FDir, 'target-sysroot');
-  Sysroot.Manifest.Id := 'nikrun-sysroot-glibc2.31-aarch64-linux';
-  Sysroot.Manifest.TargetOs := 'linux';
-  Sysroot.Manifest.TargetCpuArch := 'aarch64';
-  Sysroot.Manifest.TargetTriplet := 'aarch64-linux';
-  Sysroot.Manifest.Paths.DynamicLinker := '/lib/ld-linux-aarch64.so.1';
-  Sysroot.Manifest.Paths.SysrootDir := 'sysroot';
+  Sysroot.Id := 'nikrun-sysroot-glibc2.31-aarch64-linux';
+  Sysroot.TargetOs := 'linux';
+  Sysroot.TargetCpuArch := 'aarch64';
+  Sysroot.TargetTriplet := 'aarch64-linux';
+  Sysroot.Paths.DynamicLinker := '/lib/ld-linux-aarch64.so.1';
+  Sysroot.Paths.SysrootDir := 'sysroot';
   EnsureDirExists(JoinPath(Sysroot.InstallPath, 'sysroot/usr/lib/aarch64-linux-gnu'));
 
   Toolchain := Default(TCrossToolchainContext);
@@ -288,28 +288,28 @@ end;
 procedure TCrossTests.TestGenerateCrossFpcCfgForDarwinUsesProcessRunner;
 var
   Fake: TFakeProcessRunner;
-  HostSdk: TInstalledCompiler;
-  TargetUnits: TInstalledTargetUnits;
+  HostSdk: TCompilerManifest;
+  TargetUnits: TTargetUnitsManifest;
   CfgPath, CfgText: string;
 begin
-  HostSdk := Default(TInstalledCompiler);
+  HostSdk := Default(TCompilerManifest);
   HostSdk.InstallPath := JoinPath(FDir, 'host-sdk-darwin');
-  HostSdk.Manifest.Id := 'nikrun-fpc-sdk-3.3.1-aarch64-darwin';
-  HostSdk.Manifest.FpcVersion := '3.3.1';
-  HostSdk.Manifest.HostOs := 'darwin';
-  HostSdk.Manifest.HostCpuArch := 'aarch64';
-  HostSdk.Manifest.HostTriplet := 'aarch64-darwin';
-  HostSdk.Manifest.Paths.BinDir := 'bin/aarch64-darwin';
+  HostSdk.Id := 'nikrun-fpc-sdk-3.3.1-aarch64-darwin';
+  HostSdk.FpcVersion := '3.3.1';
+  HostSdk.HostOs := 'darwin';
+  HostSdk.HostCpuArch := 'aarch64';
+  HostSdk.HostTriplet := 'aarch64-darwin';
+  HostSdk.Paths.BinDir := 'bin/aarch64-darwin';
   EnsureDirExists(JoinPath(HostSdk.InstallPath, 'bin/aarch64-darwin'));
 
-  TargetUnits := Default(TInstalledTargetUnits);
+  TargetUnits := Default(TTargetUnitsManifest);
   TargetUnits.InstallPath := JoinPath(FDir, 'target-units-darwin');
-  TargetUnits.Manifest.Id := 'nikrun-fpc-target-3.3.1-x86_64-darwin';
-  TargetUnits.Manifest.FpcVersion := '3.3.1';
-  TargetUnits.Manifest.TargetOs := 'darwin';
-  TargetUnits.Manifest.TargetCpuArch := 'x86_64';
-  TargetUnits.Manifest.TargetTriplet := 'x86_64-darwin';
-  TargetUnits.Manifest.Paths.UnitsDir := 'units/x86_64-darwin';
+  TargetUnits.Id := 'nikrun-fpc-target-3.3.1-x86_64-darwin';
+  TargetUnits.FpcVersion := '3.3.1';
+  TargetUnits.TargetOs := 'darwin';
+  TargetUnits.TargetCpuArch := 'x86_64';
+  TargetUnits.TargetTriplet := 'x86_64-darwin';
+  TargetUnits.Paths.UnitsDir := 'units/x86_64-darwin';
   EnsureDirExists(JoinPath(TargetUnits.InstallPath, 'units/x86_64-darwin'));
 
   Fake := TFakeProcessRunner.Create;
@@ -335,34 +335,34 @@ begin
 end;
 
 { A cross setup aarch64-win64 -> x86_64-win64 for FpcVersion under Dir. }
-procedure SetUpWin64Cross(const Dir, FpcVersion: string; out HostSdk: TInstalledCompiler;
-  out TargetUnits: TInstalledTargetUnits);
+procedure SetUpWin64Cross(const Dir, FpcVersion: string; out HostSdk: TCompilerManifest;
+  out TargetUnits: TTargetUnitsManifest);
 begin
-  HostSdk := Default(TInstalledCompiler);
+  HostSdk := Default(TCompilerManifest);
   HostSdk.InstallPath := JoinPath(Dir, 'host-sdk');
-  HostSdk.Manifest.Id := 'nikrun-fpc-sdk-' + FpcVersion + '-aarch64-win64';
-  HostSdk.Manifest.FpcVersion := FpcVersion;
-  HostSdk.Manifest.HostOs := 'win64';
-  HostSdk.Manifest.HostCpuArch := 'aarch64';
-  HostSdk.Manifest.HostTriplet := 'aarch64-win64';
-  HostSdk.Manifest.Paths.BinDir := 'bin/aarch64-win64';
+  HostSdk.Id := 'nikrun-fpc-sdk-' + FpcVersion + '-aarch64-win64';
+  HostSdk.FpcVersion := FpcVersion;
+  HostSdk.HostOs := 'win64';
+  HostSdk.HostCpuArch := 'aarch64';
+  HostSdk.HostTriplet := 'aarch64-win64';
+  HostSdk.Paths.BinDir := 'bin/aarch64-win64';
   EnsureDirExists(JoinPath(HostSdk.InstallPath, 'bin/aarch64-win64'));
 
-  TargetUnits := Default(TInstalledTargetUnits);
+  TargetUnits := Default(TTargetUnitsManifest);
   TargetUnits.InstallPath := JoinPath(Dir, 'target-units');
-  TargetUnits.Manifest.Id := 'nikrun-fpc-target-' + FpcVersion + '-x86_64-win64';
-  TargetUnits.Manifest.FpcVersion := FpcVersion;
-  TargetUnits.Manifest.TargetOs := 'win64';
-  TargetUnits.Manifest.TargetCpuArch := 'x86_64';
-  TargetUnits.Manifest.TargetTriplet := 'x86_64-win64';
-  TargetUnits.Manifest.Paths.UnitsDir := 'units/x86_64-win64';
+  TargetUnits.Id := 'nikrun-fpc-target-' + FpcVersion + '-x86_64-win64';
+  TargetUnits.FpcVersion := FpcVersion;
+  TargetUnits.TargetOs := 'win64';
+  TargetUnits.TargetCpuArch := 'x86_64';
+  TargetUnits.TargetTriplet := 'x86_64-win64';
+  TargetUnits.Paths.UnitsDir := 'units/x86_64-win64';
   EnsureDirExists(JoinPath(TargetUnits.InstallPath, 'units/x86_64-win64'));
 end;
 
 procedure TCrossTests.TestGenerateCrossFpcCfgUsesFpcresFromFpc33;
 var
-  HostSdk: TInstalledCompiler;
-  TargetUnits: TInstalledTargetUnits;
+  HostSdk: TCompilerManifest;
+  TargetUnits: TTargetUnitsManifest;
   CfgText: string;
 begin
   SetUpWin64Cross(JoinPath(FDir, '331'), '3.3.1', HostSdk, TargetUnits);
@@ -379,8 +379,8 @@ end;
 
 procedure TCrossTests.TestGenerateCrossFpcCfgKeepsAnUnchangedFile;
 var
-  HostSdk: TInstalledCompiler;
-  TargetUnits: TInstalledTargetUnits;
+  HostSdk: TCompilerManifest;
+  TargetUnits: TTargetUnitsManifest;
   CfgPath: string;
   OldAge: LongInt;
 begin

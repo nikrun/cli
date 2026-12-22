@@ -40,7 +40,7 @@ procedure TSdkDocsComponentTests.TestDocsManifestRoundTripValidationAndHealth;
 var
   M, Loaded: TDocsManifest;
   Comp: TSdkComponent;
-  Installed: TInstalledDocs;
+  Installed: TDocsManifest;
   Paths: TDocsResolvedPaths;
   SubDir, Err: string;
 begin
@@ -83,7 +83,7 @@ begin
     AssertFalse('missing xml dir is not intact', Comp.IsInstalledIntact);
     EnsureDirExists(JoinPath(SubDir, 'xml'));
     AssertTrue('existing xml dir is intact', Comp.IsInstalledIntact);
-    Installed := TSdkDocs(Comp).ToInstalled;
+    Installed := TSdkDocs(Comp).Manifest;
     AssertTrue(Installed.IsHealthy);
     Paths := Installed.ResolvePaths;
     AssertEquals(JoinPath(SubDir, 'xml'), Paths.XmlDir);
@@ -125,7 +125,7 @@ begin
   CompA := TSdkDocs.Create(A);
   CompB := TSdkDocs.Create(B);
   try
-    AssertTrue('3.3.1 sorts before 3.2.4', CompA.CompareOrder(CompB) < 0);
+    AssertTrue('3.2.4 sorts before 3.3.1', CompB.BuildInfo.CompareTo(CompA.BuildInfo) < 0);
   finally
     CompA.Free;
     CompB.Free;

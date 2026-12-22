@@ -39,7 +39,7 @@ procedure TSdkSysrootComponentTests.TestSysrootManifestRoundTripValidationAndHea
 var
   M, Loaded: TSysrootManifest;
   Comp: TSdkComponent;
-  Installed: TInstalledSysroot;
+  Installed: TSysrootManifest;
   SubDir, Err: string;
 begin
   M := Default(TSysrootManifest);
@@ -70,7 +70,7 @@ begin
     AssertFalse('missing sysroot dir is not intact', Comp.IsInstalledIntact);
     EnsureDirExists(JoinPath(SubDir, 'sysroot/lib'));
     AssertTrue('populated sysroot dir is intact', Comp.IsInstalledIntact);
-    Installed := TSdkSysroot(Comp).ToInstalled;
+    Installed := TSdkSysroot(Comp).Manifest;
     AssertTrue(Installed.IsHealthy);
   finally
     Comp.Free;

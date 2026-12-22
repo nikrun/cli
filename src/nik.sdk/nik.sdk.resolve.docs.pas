@@ -11,47 +11,47 @@ uses
 
 type
   TDocsUninstallResult = record
-    Removed: TInstalledDocs;
-    Remaining: TInstalledDocsArray;
+    Removed: TDocsManifest;
+    Remaining: TDocsManifestArray;
   end;
 
-function ListInstalledDocs: TInstalledDocsArray;
+function ListInstalledDocs: TDocsManifestArray;
 
 function InstallDocsFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions): TInstalledDocs;
+  const Options: TSdkInstallOptions): TDocsManifest;
 function InstallDocsFromDirectory(const SourceDir: string;
-  const Options: TSdkInstallOptions): TInstalledDocs;
+  const Options: TSdkInstallOptions): TDocsManifest;
 function InstallRemoteDocsEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TInstalledDocs;
+  const Options: TSdkInstallOptions): TDocsManifest;
 
 function IsExactRemoteDocsMatch(const Manifest: TDocsManifest;
   const Remote: TRemoteComponentEntry): Boolean;
 
-function TryFindInstalledDocs(const Installed: TInstalledDocsArray;
-  const FpcVersion: string; out Found: TInstalledDocs): Boolean;
+function TryFindInstalledDocs(const Installed: TDocsManifestArray;
+  const FpcVersion: string; out Found: TDocsManifest): Boolean;
 
-function MatchRemoteDocsInstallState(const Installed: TInstalledDocsArray;
+function MatchRemoteDocsInstallState(const Installed: TDocsManifestArray;
   const Remote: TRemoteComponentEntry;
-  out Matched: TInstalledDocs;
+  out Matched: TDocsManifest;
   out UpdateAvailable: Boolean): Boolean;
 
 function InstallDocs(const Spec, IndexUrl: string;
-  const Options: TSdkInstallOptions): TInstalledDocs;
+  const Options: TSdkInstallOptions): TDocsManifest;
 
 { Ensures Documentation for FpcVersion is installed when Index lists it.
   Returns True when installed or already intact locally, False when Index has no matching Documentation entry. }
 function TryEnsureDocsForVersion(const Index: TSdkIndex; const FpcVersion: string;
-  const Options: TSdkInstallOptions; out InstalledDocs: TInstalledDocs): Boolean;
+  const Options: TSdkInstallOptions; out InstalledDocs: TDocsManifest): Boolean;
 
 function UninstallDocs(const Version: string): TDocsUninstallResult;
-function PruneDocsForVersion(const FpcVersion: string): TInstalledDocsArray;
+function PruneDocsForVersion(const FpcVersion: string): TDocsManifestArray;
 
 implementation
 
 uses
   nik.types, nik.platform, nik.paths, nik.fs, nik.log, nik.sdk.remote, nik.sdk.store;
 
-function ListInstalledDocs: TInstalledDocsArray;
+function ListInstalledDocs: TDocsManifestArray;
 var
   Store: TSdkComponentStore;
   List: TSdkComponentList;
@@ -64,7 +64,7 @@ begin
     try
       SetLength(Result, List.Count);
       for I := 0 to List.Count - 1 do
-        Result[I] := (List[I] as TSdkDocs).ToInstalled;
+        Result[I] := (List[I] as TSdkDocs).Manifest;
     finally
       List.Free;
     end;
@@ -74,7 +74,7 @@ begin
 end;
 
 function InstallDocsFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions): TInstalledDocs;
+  const Options: TSdkInstallOptions): TDocsManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -83,7 +83,7 @@ begin
   try
     Comp := Store.InstallFromZip(ZipPath, ExpectedSha256, Options);
     try
-      Result := (Comp as TSdkDocs).ToInstalled;
+      Result := (Comp as TSdkDocs).Manifest;
     finally
       Comp.Free;
     end;
@@ -93,7 +93,7 @@ begin
 end;
 
 function InstallDocsFromDirectory(const SourceDir: string;
-  const Options: TSdkInstallOptions): TInstalledDocs;
+  const Options: TSdkInstallOptions): TDocsManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -102,7 +102,7 @@ begin
   try
     Comp := Store.InstallFromDirectory(SourceDir, Options);
     try
-      Result := (Comp as TSdkDocs).ToInstalled;
+      Result := (Comp as TSdkDocs).Manifest;
     finally
       Comp.Free;
     end;
@@ -112,7 +112,7 @@ begin
 end;
 
 function InstallRemoteDocsEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TInstalledDocs;
+  const Options: TSdkInstallOptions): TDocsManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -121,7 +121,7 @@ begin
   try
     Comp := Store.InstallRemote(Entry.Archive, Options);
     try
-      Result := (Comp as TSdkDocs).ToInstalled;
+      Result := (Comp as TSdkDocs).Manifest;
     finally
       Comp.Free;
     end;
@@ -146,39 +146,39 @@ begin
   Result := SameText(Manifest.Id, Remote.Archive.Id);
 end;
 
-function TryFindInstalledDocs(const Installed: TInstalledDocsArray;
-  const FpcVersion: string; out Found: TInstalledDocs): Boolean;
+function TryFindInstalledDocs(const Installed: TDocsManifestArray;
+  const FpcVersion: string; out Found: TDocsManifest): Boolean;
 var
   I: Integer;
   TrimmedVer: string;
 begin
   Result := False;
-  Found := Default(TInstalledDocs);
+  Found := Default(TDocsManifest);
   TrimmedVer := Trim(FpcVersion);
   if not IsExactFpcVersion(TrimmedVer) then
     Exit(False);
 
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.FpcVersion, TrimmedVer) then
+    if SameText(Installed[I].FpcVersion, TrimmedVer) then
     begin
       Found := Installed[I];
       Exit(True);
     end;
 end;
 
-function MatchRemoteDocsInstallState(const Installed: TInstalledDocsArray;
+function MatchRemoteDocsInstallState(const Installed: TDocsManifestArray;
   const Remote: TRemoteComponentEntry;
-  out Matched: TInstalledDocs;
+  out Matched: TDocsManifest;
   out UpdateAvailable: Boolean): Boolean;
 var
   I: Integer;
 begin
   Result := False;
-  Matched := Default(TInstalledDocs);
+  Matched := Default(TDocsManifest);
   UpdateAvailable := False;
 
   for I := 0 to High(Installed) do
-    if IsExactRemoteDocsMatch(Installed[I].Manifest, Remote) then
+    if IsExactRemoteDocsMatch(Installed[I], Remote) then
     begin
       Matched := Installed[I];
       UpdateAvailable := False;
@@ -186,7 +186,7 @@ begin
     end;
 
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.FpcVersion, Remote.FpcVersion) then
+    if SameText(Installed[I].FpcVersion, Remote.FpcVersion) then
     begin
       Matched := Installed[I];
       UpdateAvailable := True;
@@ -195,7 +195,7 @@ begin
 end;
 
 function InstallDocs(const Spec, IndexUrl: string;
-  const Options: TSdkInstallOptions): TInstalledDocs;
+  const Options: TSdkInstallOptions): TDocsManifest;
 var
   TrimmedSpec, LocalPath: string;
   Index: TSdkIndex;
@@ -242,16 +242,16 @@ begin
 end;
 
 function TryEnsureDocsForVersion(const Index: TSdkIndex; const FpcVersion: string;
-  const Options: TSdkInstallOptions; out InstalledDocs: TInstalledDocs): Boolean;
+  const Options: TSdkInstallOptions; out InstalledDocs: TDocsManifest): Boolean;
 var
   Entry: TRemoteComponentEntry;
-  Installed: TInstalledDocsArray;
+  Installed: TDocsManifestArray;
   I: Integer;
   Store: TSdkComponentStore;
   Existing: TSdkComponent;
 begin
   Result := False;
-  InstalledDocs := Default(TInstalledDocs);
+  InstalledDocs := Default(TDocsManifest);
   if not Index.TryFindNewest(sckDocs, Trim(FpcVersion), TPlatform.Unknown, Entry) then
     Exit(False);
 
@@ -261,7 +261,7 @@ begin
     Store := TSdkComponentStore.Create(TSdkDocs);
     try
       for I := 0 to High(Installed) do
-        if IsExactRemoteDocsMatch(Installed[I].Manifest, Entry) and
+        if IsExactRemoteDocsMatch(Installed[I], Entry) and
            Store.IsValidInstalledDir(Installed[I].InstallPath, Existing) then
         begin
           Existing.Free;
@@ -280,7 +280,7 @@ end;
 function UninstallDocs(const Version: string): TDocsUninstallResult;
 var
   TrimmedVer: string;
-  Installed: TInstalledDocsArray;
+  Installed: TDocsManifestArray;
   I, Count: Integer;
 begin
   TrimmedVer := Trim(Version);
@@ -303,7 +303,7 @@ begin
   Count := 0;
   Installed := ListInstalledDocs;
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.FpcVersion, Result.Removed.Manifest.FpcVersion) then
+    if SameText(Installed[I].FpcVersion, Result.Removed.FpcVersion) then
     begin
       SetLength(Result.Remaining, Count + 1);
       Result.Remaining[Count] := Installed[I];
@@ -311,16 +311,16 @@ begin
     end;
 end;
 
-function PruneDocsForVersion(const FpcVersion: string): TInstalledDocsArray;
+function PruneDocsForVersion(const FpcVersion: string): TDocsManifestArray;
 var
-  Installed: TInstalledDocsArray;
+  Installed: TDocsManifestArray;
   I, Count: Integer;
 begin
   Result := nil;
   Installed := ListInstalledDocs;
   Count := 0;
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.FpcVersion, FpcVersion) then
+    if SameText(Installed[I].FpcVersion, FpcVersion) then
     begin
       DeleteDirectoryRecursive(Installed[I].InstallPath);
       SetLength(Result, Count + 1);

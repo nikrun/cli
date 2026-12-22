@@ -5,10 +5,22 @@ unit nik.sdk.component.compiler.config;
 interface
 
 uses
-  SysUtils, Classes, nik.platform, nik.sdk.component.compiler;
+  SysUtils, Classes, nik.platform;
 
-function GenerateFpcCfgForCompiler(const CompilerPath: string; const Manifest: TCompilerManifest): string; overload;
-function GenerateFpcCfgForCompiler(const Compiler: TInstalledCompiler): string; overload;
+type
+  { What the fpc.cfg of a Compiler names. }
+  TCompilerFpcCfgSpec = record
+    CompilerId: string;
+    FpcVersion: string;
+    HostTriplet: string;
+    Host: TPlatform;
+    // Full paths
+    BinDir: string;
+    UnitsDir: string;
+  end;
+
+{ Writes <BinDir>/fpc.cfg and <compiler>/etc/fpc.cfg beside BinDir, each only when it changes. }
+procedure WriteCompilerFpcCfg(const Spec: TCompilerFpcCfgSpec);
 
 { Appends macOS SDK sysroot (-XR), stub library (-Fl), and Command Line Tools binutils (-FD) flags
   to Lines, probing the SDK path via 'xcrun --show-sdk-path'. }
@@ -49,17 +61,15 @@ begin
     Lines.Add(FpcFlagValue(ffBinutilsPath, '/Library/Developer/CommandLineTools/usr/bin'));
 end;
 
-function BuildExtraPlatformFpcCfg(const Manifest: TCompilerManifest): string;
+function BuildExtraPlatformFpcCfg(const HostPlat: TPlatform): string;
 var
   Lines: TStringList;
-  HostPlat: TPlatform;
   Multiarch, MinMacOs, CrtBegin, GccLibDir, Candidate: string;
   LinuxCandidates: array[0..5] of string;
   I: Integer;
   Gcc: TGccClient;
 begin
   Result := '';
-  HostPlat := Manifest.HostPlatform;
   Lines := TStringList.Create;
   try
     if HostPlat.IsDarwin then
@@ -178,27 +188,23 @@ begin
   Lines.Add(FpcFlagOff(ffLogo));
 end;
 
-function GenerateFpcCfgForCompiler(const CompilerPath: string; const Manifest: TCompilerManifest): string;
+procedure WriteCompilerFpcCfg(const Spec: TCompilerFpcCfgSpec);
 var
-  Paths: TCompilerResolvedPaths;
   NormalizedBin, NormalizedUnits, ExtraCfg, UnixEtcDir: string;
   SL: TStringList;
 begin
-  // Where the Compiler really lies: a home whose sdk folder links to that of another home writes the paths of
-  // the other home, so builds through either home write the same file
-  Paths := TCompilerResolvedPaths.FromManifest(ResolveRealPath(CompilerPath), Manifest);
-  NormalizedBin := NormalizeForwardSlashes(Paths.BinDir);
-  NormalizedUnits := NormalizeForwardSlashes(Paths.UnitsDir);
-  ExtraCfg := BuildExtraPlatformFpcCfg(Manifest);
+  NormalizedBin := NormalizeForwardSlashes(Spec.BinDir);
+  NormalizedUnits := NormalizeForwardSlashes(Spec.UnitsDir);
+  ExtraCfg := BuildExtraPlatformFpcCfg(Spec.Host);
 
   SL := TStringList.Create;
   try
     SL.Add('# ==============================================================================');
     SL.Add('# Nikrun Portable Free Pascal Compiler Configuration (Auto-generated)');
-    SL.Add(Format('# Compiler: %s (FPC %s, %s)', [Manifest.Id, Manifest.FpcVersion, Manifest.HostTriplet]));
+    SL.Add(Format('# Compiler: %s (FPC %s, %s)', [Spec.CompilerId, Spec.FpcVersion, Spec.HostTriplet]));
     SL.Add('# ==============================================================================');
     SL.Add('');
-    AppendFpcCfgDialectAndProfiles(SL, Manifest.HostPlatform);
+    AppendFpcCfgDialectAndProfiles(SL, Spec.Host);
     SL.Add('');
     SL.Add('# Unit search paths (RTL & Packages)');
     SL.Add(FpcFlagValue(ffUnitPath, NormalizedUnits));
@@ -210,28 +216,20 @@ begin
     SL.Add('');
     SL.Add('# Library search path');
     SL.Add(FpcFlagValue(ffLibraryPath, NormalizedUnits) + ExtraCfg);
-    AppendFpcCfgResourceCompiler(SL, Manifest.FpcVersion);
+    AppendFpcCfgResourceCompiler(SL, Spec.FpcVersion);
     AppendFpcCfgMessages(SL);
 
     // The paths are those of the Compiler as it lies now: a moved NIKRUN_HOME or a copied folder gets them anew.
     // Unchanged files are not written again, so builds running side by side do not write the same file.
-    WriteFileTextIfChanged(Paths.FpcCfg, SL.Text);
+    WriteFileTextIfChanged(JoinPath(Spec.BinDir, 'fpc.cfg'), SL.Text);
 
     // Also <compiler>/etc/fpc.cfg (beside bin/), which a Unix fpc finds as ../etc/fpc.cfg on its own
-    UnixEtcDir := JoinPath(ExtractFileDir(ExcludeTrailingPathDelimiter(Paths.BinDir)), 'etc');
+    UnixEtcDir := JoinPath(ExtractFileDir(ExcludeTrailingPathDelimiter(Spec.BinDir)), 'etc');
     EnsureDirExists(UnixEtcDir);
     WriteFileTextIfChanged(JoinPath(UnixEtcDir, 'fpc.cfg'), SL.Text);
-
-    // The same file, named as the caller reaches it
-    Result := TCompilerResolvedPaths.FromManifest(CompilerPath, Manifest).FpcCfg;
   finally
     SL.Free;
   end;
-end;
-
-function GenerateFpcCfgForCompiler(const Compiler: TInstalledCompiler): string;
-begin
-  Result := GenerateFpcCfgForCompiler(Compiler.InstallPath, Compiler.Manifest);
 end;
 
 end.

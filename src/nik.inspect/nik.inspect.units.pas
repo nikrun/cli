@@ -20,7 +20,7 @@ type
   { What the inspection knows about the project of a nik.yaml, or of the current directory without one. }
   TInspectWorkspace = record
   private
-    procedure UseSdk(const Sdk: TInstalledCompiler);
+    procedure UseSdk(const Sdk: TCompilerManifest);
     function TryFindSdkUnit(const UnitName: string; out UnitFile: TUnitFile): Boolean;
     function FindSdkSourceFile(const UnitName: string; out Origin: string): string;
     { The directories of the RTL source for the target, the most specific first: those of its system and its
@@ -259,12 +259,12 @@ begin
 end;
 
 { The newest installed SDK for this machine, or the last one installed for another. }
-function TrySelectStandaloneSdk(out Sdk: TInstalledCompiler): Boolean;
+function TrySelectStandaloneSdk(out Sdk: TCompilerManifest): Boolean;
 var
-  Sdks: TInstalledCompilerArray;
+  Sdks: TCompilerManifestArray;
   I: Integer;
 begin
-  Sdk := Default(TInstalledCompiler);
+  Sdk := Default(TCompilerManifest);
   try
     Sdks := ListInstalledCompilers;
   except
@@ -274,7 +274,7 @@ begin
   if not Result then
     Exit;
   for I := High(Sdks) downto 0 do
-    if Sdks[I].Manifest.HostPlatform = GetHostPlatform then
+    if Sdks[I].HostPlatform = GetHostPlatform then
     begin
       Sdk := Sdks[I];
       Exit;
@@ -288,7 +288,7 @@ class function TInspectWorkspace.Open(const ManifestOverride, ProfileName: strin
   UseTestContext: Boolean): TInspectWorkspace;
 var
   ForTest: Boolean;
-  Sdk: TInstalledCompiler;
+  Sdk: TCompilerManifest;
   Dir: string;
 begin
   Result := Default(TInspectWorkspace);
@@ -323,15 +323,15 @@ begin
       AppendUniqueDir(Result.ProjectUnitDirs, Dir);
 end;
 
-procedure TInspectWorkspace.UseSdk(const Sdk: TInstalledCompiler);
+procedure TInspectWorkspace.UseSdk(const Sdk: TCompilerManifest);
 begin
   SdkInstallPath := Sdk.InstallPath;
-  SdkFpcVersion := Sdk.Manifest.FpcVersion;
+  SdkFpcVersion := Sdk.FpcVersion;
   SdkPaths := Sdk.ResolvePaths;
-  if Sdk.Manifest.HostOs <> '' then
-    TargetOs := LowerCase(Trim(Sdk.Manifest.HostOs));
-  if Sdk.Manifest.HostCpuArch <> '' then
-    TargetCpuArch := LowerCase(Trim(Sdk.Manifest.HostCpuArch));
+  if Sdk.HostOs <> '' then
+    TargetOs := LowerCase(Trim(Sdk.HostOs));
+  if Sdk.HostCpuArch <> '' then
+    TargetCpuArch := LowerCase(Trim(Sdk.HostCpuArch));
 end;
 
 function TInspectWorkspace.RtlDirs: TStringArray;

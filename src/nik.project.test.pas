@@ -82,7 +82,7 @@ implementation
 uses
   nik.host, nik.paths, nik.manifest.io, nik.compiler.types, nik.pkg.types,
   nik.sdk.component.targetunits, nik.sdk.component.crosstools, nik.sdk.component.sysroot,
-  nik.sdk.component.compiler.config, nik.testkit;
+  nik.testkit;
 
 procedure TCrossSetupTests.SetUp;
 begin
@@ -96,30 +96,30 @@ end;
 
 procedure TCrossSetupTests.TestFpcCfgOfACrossSetupLiesInTheGenDir;
 var
-  HostSdk: TInstalledCompiler;
+  HostSdk: TCompilerManifest;
   Cross: TCrossSetup;
   Target: TPlatform;
   GenDir, CfgPath, CfgText: string;
 begin
-  HostSdk := Default(TInstalledCompiler);
+  HostSdk := Default(TCompilerManifest);
   HostSdk.InstallPath := JoinPath(FRoot, 'host-sdk');
-  HostSdk.Manifest.Id := 'nikrun-fpc-sdk-3.3.1-ac8b687c-aarch64-win64';
-  HostSdk.Manifest.FpcVersion := '3.3.1';
-  HostSdk.Manifest.HostOs := 'win64';
-  HostSdk.Manifest.HostCpuArch := 'aarch64';
-  HostSdk.Manifest.HostTriplet := 'aarch64-win64';
-  HostSdk.Manifest.Paths.BinDir := 'bin/aarch64-win64';
+  HostSdk.Id := 'nikrun-fpc-sdk-3.3.1-ac8b687c-aarch64-win64';
+  HostSdk.FpcVersion := '3.3.1';
+  HostSdk.HostOs := 'win64';
+  HostSdk.HostCpuArch := 'aarch64';
+  HostSdk.HostTriplet := 'aarch64-win64';
+  HostSdk.Paths.BinDir := 'bin/aarch64-win64';
   EnsureDirExists(JoinPath(HostSdk.InstallPath, 'bin/aarch64-win64'));
 
   Cross := Default(TCrossSetup);
   Cross.HasTargetUnits := True;
   Cross.TargetUnits.InstallPath := JoinPath(FRoot, 'target-units');
-  Cross.TargetUnits.Manifest.Id := 'nikrun-fpc-target-3.3.1-ac8b687c-x86_64-win64';
-  Cross.TargetUnits.Manifest.FpcVersion := '3.3.1';
-  Cross.TargetUnits.Manifest.TargetOs := 'win64';
-  Cross.TargetUnits.Manifest.TargetCpuArch := 'x86_64';
-  Cross.TargetUnits.Manifest.TargetTriplet := 'x86_64-win64';
-  Cross.TargetUnits.Manifest.Paths.UnitsDir := 'units/x86_64-win64';
+  Cross.TargetUnits.Id := 'nikrun-fpc-target-3.3.1-ac8b687c-x86_64-win64';
+  Cross.TargetUnits.FpcVersion := '3.3.1';
+  Cross.TargetUnits.TargetOs := 'win64';
+  Cross.TargetUnits.TargetCpuArch := 'x86_64';
+  Cross.TargetUnits.TargetTriplet := 'x86_64-win64';
+  Cross.TargetUnits.Paths.UnitsDir := 'units/x86_64-win64';
   EnsureDirExists(JoinPath(Cross.TargetUnits.InstallPath, 'units/x86_64-win64'));
 
   Target := TPlatform.Create(caX86_64, osWin64);
@@ -146,7 +146,7 @@ begin
   AssertEquals('sysroot', JoinPath(FRoot, 'sysroot'), Spec.SysrootPath);
 
   Cross.Toolchain.HasCrossTools := True;
-  Cross.Toolchain.CrossTools.Manifest.Id := 'nikrun-cross-tools-linux';
+  Cross.Toolchain.CrossTools.Id := 'nikrun-cross-tools-linux';
   Cross.EffectiveSysrootPath := '';
   ApplyCrossSetup(Spec, Cross);
   AssertEquals('Cross-Tools', 'nikrun-cross-tools-linux', Spec.CrossToolsId);
@@ -167,7 +167,7 @@ procedure TSdkFpcCfgTests.TestMovedSdkGetsItsConfigurationAgain;
 var
   Manifest: TCompilerManifest;
   OldDir, NewDir, Cfg: string;
-  Sdk: TInstalledCompiler;
+  Sdk: TCompilerManifest;
 begin
   // NIKRUN_HOME moved or the SDK folder copied elsewhere: fpc.cfg named the unit and binutils paths of the
   // old place and every build failed with units not found
@@ -188,12 +188,10 @@ begin
   NewDir := JoinPath(FRoot, 'new-home');
   EnsureDirExists(JoinPath(OldDir, 'bin/x86_64-win64'));
   Manifest.WriteTo(OldDir);
-  GenerateFpcCfgForCompiler(OldDir, TCompilerManifest.LoadFrom(OldDir));
+  TCompilerManifest.LoadFrom(OldDir).GenerateFpcCfg;
   AssertTrue('moved', RenameFile(OldDir, NewDir));
 
-  Sdk := Default(TInstalledCompiler);
-  Sdk.InstallPath := NewDir;
-  Sdk.Manifest := TCompilerManifest.LoadFrom(NewDir);
+  Sdk := TCompilerManifest.LoadFrom(NewDir);
   Cfg := ReadFileTextUtf8(ResolveSdkFpcCfgPath(Sdk));
   AssertTrue('the units of the new place: ' + Cfg,
     Pos(NormalizeForwardSlashes(JoinPath(ResolveRealPath(NewDir), 'units/x86_64-win64')), Cfg) > 0);
@@ -278,7 +276,7 @@ end;
 procedure TProjectTargetManifestTests.TestUnpinnedPackageNeedsToolchainFpc;
 var
   Opts: TProjectTargetOptions;
-  Sdk: TInstalledCompiler;
+  Sdk: TCompilerManifest;
   AutoInstalled: Boolean;
 begin
   Opts := Default(TProjectTargetOptions);
@@ -296,7 +294,7 @@ end;
 procedure TProjectTargetManifestTests.TestUnpinnedPackageUsesTheGivenVersion;
 var
   Opts: TProjectTargetOptions;
-  Sdk: TInstalledCompiler;
+  Sdk: TCompilerManifest;
   AutoInstalled: Boolean;
   Manifest: TResolvedManifest;
 begin
@@ -305,7 +303,7 @@ begin
   Opts.Offline := True;
   Opts.UnpinnedFpcVersion := '3.2.2';
   Manifest := ResolveProjectTargetManifest(LoadPackage, Opts, Sdk, AutoInstalled);
-  AssertEquals('fake-sdk', Sdk.Manifest.Id);
+  AssertEquals('fake-sdk', Sdk.Id);
   AssertFalse(AutoInstalled);
   AssertTrue('resolved for tests', Manifest.ForTest);
 end;
@@ -313,7 +311,7 @@ end;
 procedure TProjectTargetManifestTests.TestCheckOnlySpecNeedsNoEntry;
 var
   Opts: TProjectTargetOptions;
-  Sdk: TInstalledCompiler;
+  Sdk: TCompilerManifest;
   AutoInstalled: Boolean;
   Manifest: TResolvedManifest;
   Spec: TCompileSpec;
@@ -333,7 +331,7 @@ end;
 procedure TProjectTargetManifestTests.TestSpecTakesTheBuildSettingsOfTheManifest;
 var
   Opts: TProjectTargetOptions;
-  Sdk: TInstalledCompiler;
+  Sdk: TCompilerManifest;
   AutoInstalled: Boolean;
   Manifest: TResolvedManifest;
   Spec: TCompileSpec;
@@ -496,7 +494,7 @@ begin
     AssertTrue('marked as cross build', Prepared.IsCrossBuild);
     AssertEquals(TargetTrip, Prepared.Target.Triplet);
     AssertTrue('has target units', Prepared.Cross.HasTargetUnits);
-    AssertEquals(PackManifest.Id, Prepared.Cross.TargetUnits.Manifest.Id);
+    AssertEquals(PackManifest.Id, Prepared.Cross.TargetUnits.Id);
     AssertTrue('default cross output includes target triplet: ' + Prepared.Compile.Spec.OutputBinaryPath,
       Pos(JoinPath(JoinPath('.nik', 'bin'), TargetTrip), Prepared.Compile.Spec.OutputBinaryPath) > 0);
   finally
@@ -667,8 +665,8 @@ begin
   AssertTrue('installed setup found',
     TryFindInstalledCrossSetup(Prepared.HostSdk, Prepared.Target, Installed, Problem));
   AssertEquals('', Problem);
-  AssertEquals(PackManifest.Id, Installed.TargetUnits.Manifest.Id);
-  AssertEquals(ToolsManifest.Id, Installed.Toolchain.CrossTools.Manifest.Id);
+  AssertEquals(PackManifest.Id, Installed.TargetUnits.Id);
+  AssertEquals(ToolsManifest.Id, Installed.Toolchain.CrossTools.Id);
   AssertEquals(Prepared.Cross.EffectiveSysrootPath, Installed.EffectiveSysrootPath);
   DeleteDirectoryRecursive(SysrootDir);
   AssertFalse('no sysroot',
@@ -735,19 +733,19 @@ end;
 procedure TProjectSdkResolveTests.TestNewestInstalledBuildIsSelected;
 var
   AutoInstalled: Boolean;
-  Sdk: TInstalledCompiler;
+  Sdk: TCompilerManifest;
 begin
   Sdk := ResolveProjectSdk('3.3.1', '', True, True, True, AutoInstalled);
   AssertFalse('nothing is installed', AutoInstalled);
-  AssertEquals('sdk-new', Sdk.Manifest.Id);
+  AssertEquals('sdk-new', Sdk.Id);
 end;
 
 procedure TProjectSdkResolveTests.TestInstalledSdkIsFoundWithoutInstalling;
 var
-  Sdk: TInstalledCompiler;
+  Sdk: TCompilerManifest;
 begin
   AssertTrue('installed version found', TryFindInstalledProjectSdk('3.3.1', '', Sdk));
-  AssertEquals('the newest build', 'sdk-new', Sdk.Manifest.Id);
+  AssertEquals('the newest build', 'sdk-new', Sdk.Id);
   AssertFalse('a version that is not installed', TryFindInstalledProjectSdk('9.9.9', '', Sdk));
   AssertEquals('', Sdk.InstallPath);
 end;

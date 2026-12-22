@@ -86,7 +86,7 @@ var
   Parsed: TParsedManifest;
   Resolved: TResolvedManifest;
   Target: TPlatform;
-  Sdk: TInstalledCompiler;
+  Sdk: TCompilerManifest;
 begin
   Result := Default(TManifestFacts);
   Parsed := LoadManifestFile(FindManifestFile(ManifestOverride));
@@ -100,7 +100,7 @@ begin
      TryFindInstalledProjectSdk(Result.FpcVersion, Resolved.TargetSpec, Sdk) then
   begin
     Result.SdkInstalled := True;
-    Result.SdkId := Sdk.Manifest.Id;
+    Result.SdkId := Sdk.Id;
   end;
   Result.Target := ResolvePlatformTriplet(Resolved.TargetSpec);
   Resolved := ResolveManifestConfig(Parsed, ProfileName, Result.Target, False, False, False);

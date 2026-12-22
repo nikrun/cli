@@ -98,10 +98,10 @@ end;
 
 procedure TSdkResolveCrossTests.TestResolveOrInstallTargetUnitsCommitMatchingAndLocked;
 var
-  Compiler: TInstalledCompiler;
+  Compiler: TCompilerManifest;
   TgtDir, Err, WarnMsg: string;
   M: TTargetUnitsManifest;
-  Resolved: TInstalledTargetUnits;
+  Resolved: TTargetUnitsManifest;
   AutoInst: Boolean;
 begin
   WriteFakeSdkBuild(FHome, 'comp-331', '3.3.1', 'aaa111', '2026-04-01T00:00:00Z');
@@ -126,7 +126,7 @@ begin
   Resolved := ResolveOrInstallTargetUnitsForCompiler(Compiler, PlatformX86_64Linux,
     False, True, True, False, AutoInst, WarnMsg);
   AssertFalse(AutoInst);
-  AssertEquals('nikrun-fpc-target-3.3.1-x86_64-linux', Resolved.Manifest.Id);
+  AssertEquals('nikrun-fpc-target-3.3.1-x86_64-linux', Resolved.Id);
   AssertTrue('warning uses Target Units / Compiler terminology',
     (Pos('Target Units', WarnMsg) > 0) and (Pos('Compiler', WarnMsg) > 0));
 
@@ -146,7 +146,7 @@ procedure TSdkResolveCrossTests.TestResolveOrInstallCrossToolsAndWinArmFallback;
 var
   ToolsDir: string;
   M: TCrossToolsManifest;
-  Resolved: TInstalledCrossTools;
+  Resolved: TCrossToolsManifest;
   AutoInst: Boolean;
 begin
   ToolsDir := JoinPath(GetNikrunCrossToolsDir, 'nikrun-cross-tools-linux-2.45.1-x86_64-win64');
@@ -174,7 +174,7 @@ begin
   Resolved := ResolveOrInstallCrossToolsForHost(PlatformAarch64Win64, osLinux, PlatformX86_64Linux,
     False, True, True, AutoInst);
   AssertFalse(AutoInst);
-  AssertEquals('nikrun-cross-tools-linux-2.45.1-x86_64-win64', Resolved.Manifest.Id);
+  AssertEquals('nikrun-cross-tools-linux-2.45.1-x86_64-win64', Resolved.Id);
 end;
 
 procedure TSdkResolveCrossTests.TestResolveOrInstallSysroot;
@@ -182,7 +182,7 @@ procedure TSdkResolveCrossTests.TestResolveOrInstallSysroot;
 var
   SavedEnv, MirrorDir, SrcDir, ZipPath, IndexPath, Err: string;
   M: TSysrootManifest;
-  Resolved: TInstalledSysroot;
+  Resolved: TSysrootManifest;
   AutoInst: Boolean;
 {$ELSE}
 var
@@ -234,7 +234,7 @@ begin
     SetIndexUrlEnv(FileUrl(IndexPath));
     Resolved := ResolveOrInstallSysrootForTarget(PlatformX86_64Linux, True, False, True, AutoInst);
     AssertTrue('auto-installed sysroot from local mirror', AutoInst);
-    AssertEquals('nikrun-sysroot-glibc2.31-x86_64-linux', Resolved.Manifest.Id);
+    AssertEquals('nikrun-sysroot-glibc2.31-x86_64-linux', Resolved.Id);
     AssertTrue(Resolved.IsHealthy);
   finally
     SetIndexUrlEnv(SavedEnv);

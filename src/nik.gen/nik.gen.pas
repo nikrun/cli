@@ -24,17 +24,17 @@ type
     Warnings: TStringArray;
   end;
 
-function GenerateProjectFiles(const Manifest: TResolvedManifest; const Sdk: TInstalledCompiler;
+function GenerateProjectFiles(const Manifest: TResolvedManifest; const Sdk: TCompilerManifest;
   const GenDir: string; Compile: TWinResCompileProc = nil): TGeneratedFiles; overload;
-function GenerateProjectFiles(const Manifest: TResolvedManifest; const HostSdk: TInstalledCompiler;
+function GenerateProjectFiles(const Manifest: TResolvedManifest; const HostSdk: TCompilerManifest;
   Target: TPlatform; const GenDir: string;
   Compile: TWinResCompileProc = nil): TGeneratedFiles; overload;
 
 // Only the unit nikmanifest, never the Windows resource (for tools that parse the project but do not link it,
 // such as nik lsp). The unit then has no {$R} line.
-function GenerateNikManifestUnit(const Manifest: TResolvedManifest; const Sdk: TInstalledCompiler;
+function GenerateNikManifestUnit(const Manifest: TResolvedManifest; const Sdk: TCompilerManifest;
   const GenDir: string): TGeneratedFiles; overload;
-function GenerateNikManifestUnit(const Manifest: TResolvedManifest; const HostSdk: TInstalledCompiler;
+function GenerateNikManifestUnit(const Manifest: TResolvedManifest; const HostSdk: TCompilerManifest;
   Target: TPlatform; const GenDir: string): TGeneratedFiles; overload;
 
 { Puts a copy of windows.res next to the compiled units. A nikmanifest.ppu that is reused from the unit
@@ -45,7 +45,7 @@ procedure CopyResourceToUnitCache(const GenDir, UnitOutputDir: string);
 { Resource with only the default application manifest (requestedExecutionLevel asInvoker) for a program that
   nik generates itself: writes <BaseName>.manifest and <BaseName>.rc into Dir and compiles <BaseName>.res
   there. Unchanged inputs are not compiled again; returns True when the resource was (re)compiled. }
-function GenerateManifestResource(const Sdk: TInstalledCompiler; const Dir, BaseName: string;
+function GenerateManifestResource(const Sdk: TCompilerManifest; const Dir, BaseName: string;
   Compile: TWinResCompileProc = nil): Boolean;
 
 { Deletes the compiled nikmanifest unit (.ppu/.o) from the unit output directory so the compiler
@@ -213,17 +213,17 @@ begin
       [Ran.ExitCode, LineEnding, Trim(Ran.StdOut)]);
 end;
 
-function FpcresPath(const Sdk: TInstalledCompiler): string;
+function FpcresPath(const Sdk: TCompilerManifest): string;
 begin
   Result := JoinPath(Sdk.ResolvePaths.BinDir,
     {$IFDEF WINDOWS}'fpcres.exe'{$ELSE}'fpcres'{$ENDIF});
   if not FileExists(Result) then
     raise ENikError.CreateFmt('Compiler `%s` does not contain `fpcres` (`%s`), which is needed to build the `windows` resource.',
-      [Sdk.Manifest.Id, Result]);
+      [Sdk.Id, Result]);
 end;
 
 { Returns True when windows.res was (re)compiled. }
-function BuildWindowsResource(const AManifest: TResolvedManifest; const ASdk: TInstalledCompiler;
+function BuildWindowsResource(const AManifest: TResolvedManifest; const ASdk: TCompilerManifest;
   const AGenDir, AVersionText: string; ACompile: TWinResCompileProc): Boolean;
 var
   Win: TResolvedWindows;
@@ -317,7 +317,7 @@ begin
   Result := True;
 end;
 
-function GenerateManifestResource(const Sdk: TInstalledCompiler; const Dir, BaseName: string;
+function GenerateManifestResource(const Sdk: TCompilerManifest; const Dir, BaseName: string;
   Compile: TWinResCompileProc): Boolean;
 var
   ManifestName, RcName, ResName: string;
@@ -442,7 +442,7 @@ begin
   end;
 end;
 
-function GenerateCore(const Manifest: TResolvedManifest; const HostSdk: TInstalledCompiler;
+function GenerateCore(const Manifest: TResolvedManifest; const HostSdk: TCompilerManifest;
   Target: TPlatform; const GenDir: string; BuildResource: Boolean;
   Compile: TWinResCompileProc): TGeneratedFiles;
 var
@@ -458,7 +458,7 @@ begin
   if EffTarget.IsKnown then
     EffTriplet := EffTarget.Triplet
   else
-    EffTriplet := HostSdk.Manifest.HostTriplet;
+    EffTriplet := HostSdk.HostTriplet;
 
   Result.Generated := True;
   EnsureDirExists(GenDir);
@@ -485,17 +485,17 @@ begin
 
   if WriteFileTextIfChanged(JoinPath(GenDir, NIKMANIFEST_UNIT_FILE),
        BuildNikManifestUnitSource(Manifest, VersionText, EffTriplet,
-         HostSdk.Manifest.FpcVersion, Result.HasResource)) then
+         HostSdk.FpcVersion, Result.HasResource)) then
     Result.UnitChanged := True;
 end;
 
-function GenerateProjectFiles(const Manifest: TResolvedManifest; const Sdk: TInstalledCompiler;
+function GenerateProjectFiles(const Manifest: TResolvedManifest; const Sdk: TCompilerManifest;
   const GenDir: string; Compile: TWinResCompileProc): TGeneratedFiles;
 begin
   Result := GenerateCore(Manifest, Sdk, Sdk.HostPlatform, GenDir, True, Compile);
 end;
 
-function GenerateProjectFiles(const Manifest: TResolvedManifest; const HostSdk: TInstalledCompiler;
+function GenerateProjectFiles(const Manifest: TResolvedManifest; const HostSdk: TCompilerManifest;
   Target: TPlatform; const GenDir: string; Compile: TWinResCompileProc): TGeneratedFiles;
 begin
   Result := GenerateCore(Manifest, HostSdk, Target, GenDir, True, Compile);
@@ -512,13 +512,13 @@ begin
   CopyFileIfChanged(Source, JoinPath(UnitOutputDir, NIKMANIFEST_RESOURCE_FILE));
 end;
 
-function GenerateNikManifestUnit(const Manifest: TResolvedManifest; const Sdk: TInstalledCompiler;
+function GenerateNikManifestUnit(const Manifest: TResolvedManifest; const Sdk: TCompilerManifest;
   const GenDir: string): TGeneratedFiles;
 begin
   Result := GenerateCore(Manifest, Sdk, Sdk.HostPlatform, GenDir, False, nil);
 end;
 
-function GenerateNikManifestUnit(const Manifest: TResolvedManifest; const HostSdk: TInstalledCompiler;
+function GenerateNikManifestUnit(const Manifest: TResolvedManifest; const HostSdk: TCompilerManifest;
   Target: TPlatform; const GenDir: string): TGeneratedFiles;
 begin
   Result := GenerateCore(Manifest, HostSdk, Target, GenDir, False, nil);

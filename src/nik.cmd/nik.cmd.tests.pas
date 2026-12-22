@@ -192,9 +192,9 @@ type
     function Output: TTestReporter;
     procedure ReadOptions(Context: TCommandContext);
     procedure LoadDiscovery(Context: TCommandContext);
-    procedure PrepareCoverageOverlay(const HostSdk: TInstalledCompiler; const SlotPaths: TCacheSlotPaths;
+    procedure PrepareCoverageOverlay(const HostSdk: TCompilerManifest; const SlotPaths: TCacheSlotPaths;
       const Manifest: TResolvedManifest; out PrependUnitPaths, ExtraIncludePaths: TStringArray);
-    procedure PrepareTestRunnerEntry(const HostSdk: TInstalledCompiler; const SlotPaths: TCacheSlotPaths;
+    procedure PrepareTestRunnerEntry(const HostSdk: TCompilerManifest; const SlotPaths: TCacheSlotPaths;
       out EntryPath: string; out ExtraUnitPaths: TStringArray);
     { Builds the generated runner; Runner is its program. }
     procedure BuildRunner(Context: TCommandContext; out Runner: TGeneratedRunner);
@@ -568,11 +568,11 @@ begin
   FBuildProjectDir := Prepared.Manifest.ProjectDir;
   WriteStep('Testing `%s` [%s] (FPC `%s`, `%s`)...',
     [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
-     Prepared.HostSdk.Manifest.FpcVersion, Prepared.Target.Triplet]);
+     Prepared.HostSdk.FpcVersion, Prepared.Target.Triplet]);
   if Run.Verbose then
   begin
     Context.WriteLine(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
-    Context.WriteLine(StyleMuted('    Compiler : ' + Prepared.HostSdk.Manifest.Id));
+    Context.WriteLine(StyleMuted('    Compiler : ' + Prepared.HostSdk.Id));
     Context.WriteLine(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
     Flush(Output);
   end;
@@ -1118,7 +1118,7 @@ begin
   State.Selected := Selected;
 end;
 
-procedure TTestCommand.PrepareCoverageOverlay(const HostSdk: TInstalledCompiler; const SlotPaths: TCacheSlotPaths;
+procedure TTestCommand.PrepareCoverageOverlay(const HostSdk: TCompilerManifest; const SlotPaths: TCacheSlotPaths;
   const Manifest: TResolvedManifest; out PrependUnitPaths, ExtraIncludePaths: TStringArray);
 var
   State: TTestRun;
@@ -1131,7 +1131,7 @@ begin
   State.Coverage := Session;
 end;
 
-procedure TTestCommand.PrepareTestRunnerEntry(const HostSdk: TInstalledCompiler; const SlotPaths: TCacheSlotPaths;
+procedure TTestCommand.PrepareTestRunnerEntry(const HostSdk: TCompilerManifest; const SlotPaths: TCacheSlotPaths;
   out EntryPath: string; out ExtraUnitPaths: TStringArray);
 var
   State: TTestRun;

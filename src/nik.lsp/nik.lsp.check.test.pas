@@ -365,7 +365,7 @@ begin
   AssertTrue('links the test unit: ' + RunnerSource, Pos('lib.test', RunnerSource) > 0);
   AssertTrue('needs no resource without linking: ' + RunnerSource, Pos('{$R ', RunnerSource) = 0);
   AssertFalse('never writes the runner of nik test',
-    DirectoryExists(ResolveCacheSlotPaths(FProj, Ctx.HostSdk.Manifest.Id, 'debug', csCliTest).RunnerDir));
+    DirectoryExists(ResolveCacheSlotPaths(FProj, Ctx.HostSdk.Id, 'debug', csCliTest).RunnerDir));
   AssertEquals('test unit and runner directories', 2, Length(Target.ExtraUnitDirs));
   AssertEquals(ProjectPath('src'), Target.ExtraUnitDirs[0]);
   AssertEquals(RunnerDir, Target.ExtraUnitDirs[1]);

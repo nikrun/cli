@@ -354,20 +354,20 @@ begin
   if Prepared.IsCrossBuild then
     WriteStep('Building `%s` [%s] (FPC `%s`, `%s` -> `%s`)...',
       [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
-       Prepared.HostSdk.Manifest.FpcVersion, Prepared.HostSdk.Manifest.HostTriplet,
+       Prepared.HostSdk.FpcVersion, Prepared.HostSdk.HostTriplet,
        Prepared.Target.Triplet])
   else
     WriteStep('Building `%s` [%s] (FPC `%s`, `%s`)...',
       [Prepared.Manifest.ProjectName, Prepared.Manifest.ProfileName,
-       Prepared.HostSdk.Manifest.FpcVersion, Prepared.Target.Triplet]);
+       Prepared.HostSdk.FpcVersion, Prepared.Target.Triplet]);
   if FVerbose then
   begin
     Context.WriteLine(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
-    Context.WriteLine(StyleMuted('    Compiler : ' + Prepared.HostSdk.Manifest.Id));
+    Context.WriteLine(StyleMuted('    Compiler : ' + Prepared.HostSdk.Id));
     if Prepared.Cross.HasTargetUnits then
-      Context.WriteLine(StyleMuted('    Target   : ' + Prepared.Cross.TargetUnits.Manifest.Id));
+      Context.WriteLine(StyleMuted('    Target   : ' + Prepared.Cross.TargetUnits.Id));
     if Prepared.Cross.Toolchain.HasCrossTools then
-      Context.WriteLine(StyleMuted('    Tools    : ' + Prepared.Cross.Toolchain.CrossTools.Manifest.Id));
+      Context.WriteLine(StyleMuted('    Tools    : ' + Prepared.Cross.Toolchain.CrossTools.Id));
     if Prepared.Cross.EffectiveSysrootPath <> '' then
       Context.WriteLine(StyleMuted('    Sysroot  : ' + Prepared.Cross.EffectiveSysrootPath));
     Context.WriteLine(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
@@ -478,17 +478,17 @@ begin
 
     ToolObj := ToolchainJson(Res, Res.Prepared.SdkAutoInstalled);
     if Res.Prepared.Cross.HasTargetUnits then
-      ToolObj.Add('targetPackId', Res.Prepared.Cross.TargetUnits.Manifest.Id)
+      ToolObj.Add('targetPackId', Res.Prepared.Cross.TargetUnits.Id)
     else
       ToolObj.Add('targetPackId', TJSONNull.Create);
     ToolObj.Add('targetPackInstalled', Res.Prepared.Cross.TargetUnitsAutoInstalled);
     if Res.Prepared.Cross.Toolchain.HasCrossTools then
-      ToolObj.Add('crossToolsId', Res.Prepared.Cross.Toolchain.CrossTools.Manifest.Id)
+      ToolObj.Add('crossToolsId', Res.Prepared.Cross.Toolchain.CrossTools.Id)
     else
       ToolObj.Add('crossToolsId', TJSONNull.Create);
     ToolObj.Add('crossToolsInstalled', Res.Prepared.Cross.CrossToolsAutoInstalled);
     if Res.Prepared.Cross.Toolchain.HasSysroot then
-      ToolObj.Add('sysrootId', Res.Prepared.Cross.Toolchain.Sysroot.Manifest.Id)
+      ToolObj.Add('sysrootId', Res.Prepared.Cross.Toolchain.Sysroot.Id)
     else
       ToolObj.Add('sysrootId', TJSONNull.Create);
     ToolObj.Add('sysrootInstalled', Res.Prepared.Cross.SysrootAutoInstalled);
@@ -552,9 +552,9 @@ end;
 function ToolchainJson(const Res: TProjectCompileResult; SdkInstalled: Boolean): TJSONObject;
 begin
   Result := TJSONObject.Create;
-  Result.Add('sdkId', Res.Prepared.HostSdk.Manifest.Id);
-  Result.Add('fpcVersion', Res.Prepared.HostSdk.Manifest.FpcVersion);
-  Result.Add('hostTriplet', Res.Prepared.HostSdk.Manifest.HostTriplet);
+  Result.Add('sdkId', Res.Prepared.HostSdk.Id);
+  Result.Add('fpcVersion', Res.Prepared.HostSdk.FpcVersion);
+  Result.Add('hostTriplet', Res.Prepared.HostSdk.HostTriplet);
   Result.Add('targetTriplet', Res.Prepared.Target.Triplet);
   Result.Add('crossBuild', Res.Prepared.IsCrossBuild);
   Result.Add('sdkInstalled', SdkInstalled);

@@ -8,7 +8,7 @@ unit nik.sdk.component;
 interface
 
 uses
-  SysUtils, Classes, fpjson, nik.types;
+  SysUtils, Classes, fpjson, nik.types, nik.platform, nik.sdk.buildinfo;
 
 const
   SDK_COMPONENT_MANIFEST_FILENAME = 'component.json';
@@ -32,29 +32,31 @@ type
   TSdkComponent = class;
   TSdkComponentClass = class of TSdkComponent;
 
-  { Abstract base of all four installed or installable SDK component kinds.
+  { Abstract base of all installed or installable SDK component kinds.
     Kind-level facts live on virtual class methods; per-component hooks check integrity
     before atomic directory swap and perform post-install setup (such as chmod + fpc.cfg). }
   TSdkComponent = class abstract
-  private
-    FInstallPath: string;
+  protected
+    function GetInstallPath: string; virtual; abstract;
+    procedure SetInstallPath(const Dir: string); virtual; abstract;
   public
     class function Kind: TSdkComponentKind; virtual; abstract;
     class function KindName: string; virtual;
     class function KindLabel: string; virtual;
     class function RootDir: string; virtual;
-    class function ManifestPath(const Dir: string): string;
     class function LoadFrom(const Dir: string): TSdkComponent; virtual; abstract;
     class function TryLoadFrom(const Dir: string; out Component: TSdkComponent): Boolean;
 
-    function Id: string; virtual; abstract;
-    function CompareOrder(Other: TSdkComponent): Integer; virtual;
+    function BuildInfo: TSdkBuildInfo; virtual; abstract;
+    function Id: string;
+    { Whether it is meant for Target: runs on it (a Compiler) or builds for it (the other kinds). }
+    function SupportsTarget(Target: TPlatform): Boolean; virtual;
     procedure CheckBeforeInstall(const SourceLabel: string); virtual; abstract;
     function IsInstalledIntact: Boolean; virtual; abstract;
     procedure AfterInstall(Quiet: Boolean); virtual;
     procedure EnsureConfigured; virtual;
 
-    property InstallPath: string read FInstallPath write FInstallPath;
+    property InstallPath: string read GetInstallPath write SetInstallPath;
   end;
 
   { Owning list of TSdkComponent instances with deterministic stable sorting via nik.sort. }
@@ -96,6 +98,15 @@ procedure ParseComponentJsonHeader(const JsonText, SourceLabel: string;
 function ParseComponentJsonForKind(const JsonText, SourceLabel: string;
   ExpectedKind: TSdkComponentKind; out SchemaVersion: Integer): TJSONObject;
 
+{ The component.json of the component in Dir, with the name errors give it; raises ENikError when there is
+  none. }
+function ReadComponentManifest(Kind: TSdkComponentKind; const Dir: string; out SourceLabel: string): string;
+procedure WriteComponentManifest(const Dir, JsonText: string);
+{ Requires an id that is a plain directory name. }
+procedure CheckComponentId(const Id, SourceLabel: string);
+{ The place of RelPath in the component at Dir; '' when either is empty. }
+function ComponentPath(const Dir, RelPath: string): string;
+
 { Builds a TJSONObject pre-populated with schemaVersion, kind, and id. }
 function NewComponentJsonRoot(SchemaVersion: Integer; Kind: TSdkComponentKind;
   const ComponentId: string): TJSONObject;
@@ -106,6 +117,8 @@ function JsonPathText(Root: TJSONObject; const Path: string): string;
 procedure ReadPlatformJson(Root: TJSONObject; const Key: string; out Os, Cpu, Triplet: string);
 { The `git` object of a component. }
 procedure ReadGitJson(Root: TJSONObject; out Repo, Ref, Commit: string);
+procedure AddPlatformJson(Root: TJSONObject; const Key, Os, Cpu, Triplet: string);
+procedure AddGitJson(Root: TJSONObject; const Repo, Ref, Commit: string);
 
 { Validates that Value (when non-empty) is a safe relative path inside the component directory. }
 procedure CheckComponentRelativePath(Kind: TSdkComponentKind; const SourceLabel, Field, Value: string);
@@ -263,6 +276,34 @@ begin
   end;
 end;
 
+function ReadComponentManifest(Kind: TSdkComponentKind; const Dir: string; out SourceLabel: string): string;
+begin
+  if not ComponentManifestExistsIn(Dir) then
+    raise ENikError.CreateFmt('Invalid %s directory (`%s` missing): `%s`',
+      [SdkComponentKindLabel(Kind), SDK_COMPONENT_MANIFEST_FILENAME, Dir]);
+  SourceLabel := SDK_COMPONENT_MANIFEST_FILENAME + ' in ' + Dir;
+  Result := ReadFileTextUtf8(ComponentManifestPath(Dir));
+end;
+
+procedure WriteComponentManifest(const Dir, JsonText: string);
+begin
+  EnsureDirExists(Dir);
+  WriteFileTextUtf8(ComponentManifestPath(Dir), JsonText + LineEnding);
+end;
+
+procedure CheckComponentId(const Id, SourceLabel: string);
+begin
+  if not IsSafePathSegment(Id) then
+    raise ENikError.CreateFmt('Invalid id `%s` in %s (must be a plain directory name).', [Id, SourceLabel]);
+end;
+
+function ComponentPath(const Dir, RelPath: string): string;
+begin
+  if (Trim(Dir) = '') or (Trim(RelPath) = '') then
+    Exit('');
+  Result := ExpandFileName(JoinPath(Dir, Trim(RelPath)));
+end;
+
 function NewComponentJsonRoot(SchemaVersion: Integer; Kind: TSdkComponentKind;
   const ComponentId: string): TJSONObject;
 var
@@ -299,6 +340,16 @@ begin
   Repo := JsonPathText(Root, 'git.repo');
   Ref := JsonPathText(Root, 'git.ref');
   Commit := LowerCase(JsonPathText(Root, 'git.commit'));
+end;
+
+procedure AddPlatformJson(Root: TJSONObject; const Key, Os, Cpu, Triplet: string);
+begin
+  Root.Add(Key, TJSONObject.Create(['os', Os, 'cpu', Cpu, 'triplet', Triplet]));
+end;
+
+procedure AddGitJson(Root: TJSONObject; const Repo, Ref, Commit: string);
+begin
+  Root.Add('git', TJSONObject.Create(['repo', Repo, 'ref', Ref, 'commit', Commit]));
 end;
 
 procedure CheckComponentRelativePath(Kind: TSdkComponentKind; const SourceLabel, Field, Value: string);
@@ -554,11 +605,6 @@ begin
   Result := SdkComponentRootDir(Kind);
 end;
 
-class function TSdkComponent.ManifestPath(const Dir: string): string;
-begin
-  Result := ComponentManifestPath(Dir);
-end;
-
 class function TSdkComponent.TryLoadFrom(const Dir: string; out Component: TSdkComponent): Boolean;
 begin
   Result := False;
@@ -574,9 +620,14 @@ begin
   end;
 end;
 
-function TSdkComponent.CompareOrder(Other: TSdkComponent): Integer;
+function TSdkComponent.Id: string;
 begin
-  Result := CompareText(Id, Other.Id);
+  Result := BuildInfo.Id;
+end;
+
+function TSdkComponent.SupportsTarget(Target: TPlatform): Boolean;
+begin
+  Result := Target.IsKnown and (BuildInfo.Platform = Target);
 end;
 
 procedure TSdkComponent.AfterInstall(Quiet: Boolean);
@@ -598,7 +649,7 @@ var
   List: TSdkComponentList;
 begin
   List := TSdkComponentList(Context);
-  Result := List[Left].CompareOrder(List[Right]);
+  Result := List[Left].BuildInfo.CompareTo(List[Right].BuildInfo);
 end;
 
 constructor TSdkComponentList.Create(OwnsObjects: Boolean);

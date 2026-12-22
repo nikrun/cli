@@ -11,12 +11,12 @@ type
   TProjectTargetRole = (ptrMainArtifact, ptrTestRunner, ptrTestRunnerCoverage);
 
   { Callback to materialize a generated entry (e.g. test runner) under the slot lock. }
-  TPrepareTargetEntryProc = procedure(const Compiler: TInstalledCompiler; const SlotPaths: TCacheSlotPaths;
+  TPrepareTargetEntryProc = procedure(const Compiler: TCompilerManifest; const SlotPaths: TCacheSlotPaths;
     out EntryPath: string; out ExtraUnitPaths: TStringArray) of object;
 
   { Callback to materialize overlaid unit sources (e.g. coverage instrumentation) under the slot lock.
     PrependUnitPaths are searched before Manifest.UnitPaths; ExtraIncludePaths keep relative $I lookups working. }
-  TPrepareTargetOverlayProc = procedure(const Compiler: TInstalledCompiler; const SlotPaths: TCacheSlotPaths;
+  TPrepareTargetOverlayProc = procedure(const Compiler: TCompilerManifest; const SlotPaths: TCacheSlotPaths;
     const Manifest: TResolvedManifest; out PrependUnitPaths, ExtraIncludePaths: TStringArray) of object;
 
   TProjectTargetOptions = record
@@ -47,7 +47,7 @@ type
     binutils, the Cross-Tools and a sysroot (installed, or a directory given by --sysroot or ENV_SYSROOT). }
   TCrossSetup = record
     HasTargetUnits: Boolean;
-    TargetUnits: TInstalledTargetUnits;
+    TargetUnits: TTargetUnitsManifest;
     TargetUnitsAutoInstalled: Boolean;
     { The Cross-Tools, the installed sysroot and the sysroot directory given instead, for the fpc.cfg. }
     Toolchain: TCrossToolchainContext;
@@ -62,7 +62,7 @@ type
   TPreparedProjectTarget = record
     Options: TProjectTargetOptions;
     Manifest: TResolvedManifest;
-    HostSdk: TInstalledCompiler;
+    HostSdk: TCompilerManifest;
     SdkAutoInstalled: Boolean;
     Target: TPlatform;
     IsCrossBuild: Boolean;
@@ -91,7 +91,7 @@ const
 function AcquireUnitCacheLock(const UnitOutputDir: string; TimeoutMs: Int64; Quiet: Boolean): IFileLock;
 
 { Checkout-local directory for the unit/object files of one Compiler + profile (+ target when cross) (+ '-test'). }
-function ResolveUnitOutputDir(const Manifest: TResolvedManifest; const HostSdk: TInstalledCompiler;
+function ResolveUnitOutputDir(const Manifest: TResolvedManifest; const HostSdk: TCompilerManifest;
   Target: TPlatform; IsCrossBuild: Boolean = False): string;
 function ResolveOutputBinaryPath(const ProjectDir, RawOutput: string; TargetOs: TOs;
   ArtifactKind: TCompileArtifactKind): string;
@@ -100,22 +100,22 @@ function ResolveOutputBinaryPath(const ProjectDir, RawOutput: string; TargetOs: 
   A missing Compiler is installed when AutoInstall is set and Offline is not. }
 function ResolveProjectSdk(const FpcSpec, TargetSpec: string;
   AutoInstall, Offline, QuietInstall: Boolean;
-  out AutoInstalled: Boolean): TInstalledCompiler;
+  out AutoInstalled: Boolean): TCompilerManifest;
 
 { The installed Compiler a build would take for FpcSpec and TargetSpec, without installing or going online.
   False when none is installed. }
 function TryFindInstalledProjectSdk(const FpcSpec, TargetSpec: string;
-  out Sdk: TInstalledCompiler): Boolean;
+  out Sdk: TCompilerManifest): Boolean;
 
 { Compiler invocation of 'nik build' / 'nik test' for a resolved manifest. A check-only spec (the language
   server) may lack an entry: each check names the file it compiles. }
 function BuildCompileSpecFromManifest(const Manifest: TResolvedManifest;
-  const HostSdk: TInstalledCompiler; const FpcCfgPath: string;
+  const HostSdk: TCompilerManifest; const FpcCfgPath: string;
   const Packages: TPackageResolutionResult;
   ArtifactKind: TCompileArtifactKind; Clean: Boolean;
   const ExtraUnitPaths: TStringArray = nil): TCompileSpec; overload;
 function BuildCompileSpecFromManifest(const Manifest: TResolvedManifest;
-  const HostSdk: TInstalledCompiler; const FpcCfgPath: string;
+  const HostSdk: TCompilerManifest; const FpcCfgPath: string;
   const Packages: TPackageResolutionResult;
   ArtifactKind: TCompileArtifactKind; Clean: Boolean;
   const ExtraUnitPaths: TStringArray;
@@ -123,15 +123,15 @@ function BuildCompileSpecFromManifest(const Manifest: TResolvedManifest;
   IsCrossBuild: Boolean = False): TCompileSpec; overload;
 
 { fpc.cfg of a Compiler, generated into the Compiler directory and kept in line with where it lies. }
-function ResolveSdkFpcCfgPath(const Sdk: TInstalledCompiler): string;
+function ResolveSdkFpcCfgPath(const Sdk: TCompilerManifest): string;
 
 { The part of PrepareProjectTarget the language server shares: resolves the manifest for the target triplet,
   finds (or installs) the Compiler and resolves the manifest again for the effective Target CPU and OS, then
   applies the overrides of Options. }
 function ResolveProjectTargetManifest(const Parsed: TParsedManifest; const Options: TProjectTargetOptions;
-  out HostSdk: TInstalledCompiler; out SdkAutoInstalled: Boolean): TResolvedManifest; overload;
+  out HostSdk: TCompilerManifest; out SdkAutoInstalled: Boolean): TResolvedManifest; overload;
 function ResolveProjectTargetManifest(const Parsed: TParsedManifest; const Options: TProjectTargetOptions;
-  out HostSdk: TInstalledCompiler; out SdkAutoInstalled: Boolean;
+  out HostSdk: TCompilerManifest; out SdkAutoInstalled: Boolean;
   out Target: TPlatform; out IsCrossBuild: Boolean): TResolvedManifest; overload;
 
 function PrepareProjectTarget(const Options: TProjectTargetOptions): TPreparedProjectTarget; overload;
@@ -141,16 +141,16 @@ function ExecuteProjectTarget(const Prepared: TPreparedProjectTarget;
   OnCompilerEvent: TCompilerEventCallback = nil): TProjectCompileResult;
 { The cross setup of a build (nik build, nik test): installs what is missing when Options allow it and
   raises ENikError for what it cannot get. SysrootOverride, else ENV_SYSROOT, replaces the managed sysroot. }
-function ResolveCrossSetup(const HostSdk: TInstalledCompiler; Target: TPlatform;
+function ResolveCrossSetup(const HostSdk: TCompilerManifest; Target: TPlatform;
   const Options: TProjectTargetOptions): TCrossSetup;
 { The cross setup from installed components only, for the language server: False with Problem (how to
   install what is missing) when the cross build cannot be checked. }
-function TryFindInstalledCrossSetup(const HostSdk: TInstalledCompiler; Target: TPlatform;
+function TryFindInstalledCrossSetup(const HostSdk: TCompilerManifest; Target: TPlatform;
   out Setup: TCrossSetup; out Problem: string): Boolean;
 { The fpc.cfg a cross build of Target generates into the generated-files directory GenDir. }
 function CrossFpcCfgPath(const GenDir: string; Target: TPlatform): string;
 { Generates the fpc.cfg of a cross build of Target with Cross into GenDir and returns its path. }
-function GenerateCrossSetupFpcCfg(const HostSdk: TInstalledCompiler; const Cross: TCrossSetup;
+function GenerateCrossSetupFpcCfg(const HostSdk: TCompilerManifest; const Cross: TCrossSetup;
   Target: TPlatform; const GenDir: string): string;
 { Hands the Cross-Tools and the sysroot of Cross to the compiler invocation Spec. }
 procedure ApplyCrossSetup(var Spec: TCompileSpec; const Cross: TCrossSetup);
@@ -162,7 +162,7 @@ function ProjectCompileResultOf(const Prepared: TPreparedProjectTarget;
 implementation
 
 uses
-  nik.host, nik.paths, nik.log, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.component.compiler.config, nik.sdk.resolve, nik.sdk.resolve.cross,
+  nik.host, nik.paths, nik.log, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.resolve, nik.sdk.resolve.cross,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler,
   nik.pkg.resolve, nik.gen;
 
@@ -274,7 +274,7 @@ begin
 end;
 {$pop}
 
-function ResolveUnitOutputDir(const Manifest: TResolvedManifest; const HostSdk: TInstalledCompiler;
+function ResolveUnitOutputDir(const Manifest: TResolvedManifest; const HostSdk: TCompilerManifest;
   Target: TPlatform; IsCrossBuild: Boolean): string;
 var
   Slot: TCacheSlot;
@@ -285,12 +285,12 @@ begin
   else
     Slot := csCliBuild;
   EffTarget := Target.WithFallback(HostSdk.HostPlatform);
-  Result := ResolveCacheSlotPathsForTarget(Manifest.ProjectDir, HostSdk.Manifest.Id,
+  Result := ResolveCacheSlotPathsForTarget(Manifest.ProjectDir, HostSdk.Id,
     Manifest.ProfileName, EffTarget, IsCrossBuild, Slot).UnitsDir;
 end;
 
 function BuildCompileSpecFromManifest(const Manifest: TResolvedManifest;
-  const HostSdk: TInstalledCompiler; const FpcCfgPath: string;
+  const HostSdk: TCompilerManifest; const FpcCfgPath: string;
   const Packages: TPackageResolutionResult;
   ArtifactKind: TCompileArtifactKind; Clean: Boolean;
   const ExtraUnitPaths: TStringArray): TCompileSpec;
@@ -300,7 +300,7 @@ begin
 end;
 
 function BuildCompileSpecFromManifest(const Manifest: TResolvedManifest;
-  const HostSdk: TInstalledCompiler; const FpcCfgPath: string;
+  const HostSdk: TCompilerManifest; const FpcCfgPath: string;
   const Packages: TPackageResolutionResult;
   ArtifactKind: TCompileArtifactKind; Clean: Boolean;
   const ExtraUnitPaths: TStringArray;
@@ -410,18 +410,18 @@ begin
 end;
 
 function TryFindInstalledProjectSdk(const FpcSpec, TargetSpec: string;
-  out Sdk: TInstalledCompiler): Boolean;
+  out Sdk: TCompilerManifest): Boolean;
 var
   AutoInstalled: Boolean;
 begin
-  Sdk := Default(TInstalledCompiler);
+  Sdk := Default(TCompilerManifest);
   try
     Sdk := ResolveProjectSdk(FpcSpec, TargetSpec, False, True, True, AutoInstalled);
     Result := Sdk.InstallPath <> '';
   except
     on ENikError do
     begin
-      Sdk := Default(TInstalledCompiler);
+      Sdk := Default(TCompilerManifest);
       Result := False;
     end;
   end;
@@ -429,12 +429,12 @@ end;
 
 function ResolveProjectSdk(const FpcSpec, TargetSpec: string;
   AutoInstall, Offline, QuietInstall: Boolean;
-  out AutoInstalled: Boolean): TInstalledCompiler;
+  out AutoInstalled: Boolean): TCompilerManifest;
 var
   TrimmedVer, EffTarget: string;
   InstallTarget: TPlatform;
   ExplicitHost: Boolean;
-  Installed: TInstalledCompilerArray;
+  Installed: TCompilerManifestArray;
   Candidates: TPlatformArray;
   I: Integer;
 begin
@@ -476,9 +476,9 @@ begin
 end;
 
 { The fpc.cfg of the Compiler, brought in line with where it lies now (written only when it changes). }
-function ResolveSdkFpcCfgPath(const Sdk: TInstalledCompiler): string;
+function ResolveSdkFpcCfgPath(const Sdk: TCompilerManifest): string;
 begin
-  Result := GenerateFpcCfgForCompiler(Sdk.InstallPath, Sdk.Manifest);
+  Result := Sdk.GenerateFpcCfg;
 end;
 
 { Whether the remote SDK index offers a cross build of FpcVersion from Host to Target; False when it cannot
@@ -496,7 +496,7 @@ begin
 end;
 
 function ResolveProjectTargetManifest(const Parsed: TParsedManifest; const Options: TProjectTargetOptions;
-  out HostSdk: TInstalledCompiler; out SdkAutoInstalled: Boolean): TResolvedManifest;
+  out HostSdk: TCompilerManifest; out SdkAutoInstalled: Boolean): TResolvedManifest;
 var
   DummyTarget: TPlatform;
   DummyCross: Boolean;
@@ -506,19 +506,19 @@ begin
 end;
 
 function ResolveProjectTargetManifest(const Parsed: TParsedManifest; const Options: TProjectTargetOptions;
-  out HostSdk: TInstalledCompiler; out SdkAutoInstalled: Boolean;
+  out HostSdk: TCompilerManifest; out SdkAutoInstalled: Boolean;
   out Target: TPlatform; out IsCrossBuild: Boolean): TResolvedManifest;
 var
   EffTargetSpec, NormTarget, DummyPath: string;
   ReqTarget, MachineTarget: TPlatform;
   ForTest, RequireManifestEntry: Boolean;
-  InstalledCompilers: TInstalledCompilerArray;
-  InstalledUnits: TInstalledTargetUnitsArray;
-  DummyUnits: TInstalledTargetUnits;
-  DummyCompiler: TInstalledCompiler;
+  InstalledCompilers: TCompilerManifestArray;
+  InstalledUnits: TTargetUnitsManifestArray;
+  DummyUnits: TTargetUnitsManifest;
+  DummyCompiler: TCompilerManifest;
   HasNativeWithCross, HasEmulated, HasTargetUnitsLocal: Boolean;
 
-  function ResolveSdk(const FpcSpec, TargetSpec: string; FpcLine: Integer): TInstalledCompiler;
+  function ResolveSdk(const FpcSpec, TargetSpec: string; FpcLine: Integer): TCompilerManifest;
   begin
     try
       Result := ResolveProjectSdk(FpcSpec, TargetSpec, Options.AutoInstallSdk, Options.Offline,
@@ -644,7 +644,7 @@ begin
   Result := JoinPath(GenDir, 'fpc-cross-' + Target.Triplet + '.cfg');
 end;
 
-function GenerateCrossSetupFpcCfg(const HostSdk: TInstalledCompiler; const Cross: TCrossSetup;
+function GenerateCrossSetupFpcCfg(const HostSdk: TCompilerManifest; const Cross: TCrossSetup;
   Target: TPlatform; const GenDir: string): string;
 begin
   Result := GenerateCrossFpcCfg(HostSdk, Cross.TargetUnits, Target, CrossFpcCfgPath(GenDir, Target),
@@ -654,7 +654,7 @@ end;
 procedure ApplyCrossSetup(var Spec: TCompileSpec; const Cross: TCrossSetup);
 begin
   if Cross.Toolchain.HasCrossTools then
-    Spec.CrossToolsId := Cross.Toolchain.CrossTools.Manifest.Id;
+    Spec.CrossToolsId := Cross.Toolchain.CrossTools.Id;
   Spec.SysrootPath := Cross.EffectiveSysrootPath;
 end;
 
@@ -671,7 +671,7 @@ begin
   Result := Format('Linux Sysroot directory does not exist: `%s`', [Dir]);
 end;
 
-function ResolveCrossSetup(const HostSdk: TInstalledCompiler; Target: TPlatform;
+function ResolveCrossSetup(const HostSdk: TCompilerManifest; Target: TPlatform;
   const Options: TProjectTargetOptions): TCrossSetup;
 var
   GivenDir: string;
@@ -706,7 +706,7 @@ begin
   end;
 end;
 
-function TryFindInstalledCrossSetup(const HostSdk: TInstalledCompiler; Target: TPlatform;
+function TryFindInstalledCrossSetup(const HostSdk: TCompilerManifest; Target: TPlatform;
   out Setup: TCrossSetup; out Problem: string): Boolean;
 var
   GivenDir, InstallHint: string;
@@ -714,13 +714,13 @@ begin
   Setup := Default(TCrossSetup);
   Problem := '';
   InstallHint := Format('(run `nik sdk install %s --target %s` or `nik build`)',
-    [HostSdk.Manifest.FpcVersion, Target.Triplet]);
-  Setup.HasTargetUnits := TryFindInstalledTargetUnits(ListInstalledTargetUnits, HostSdk.Manifest.FpcVersion,
-    Target, HostSdk.Manifest.GitCommit, Setup.TargetUnits);
+    [HostSdk.FpcVersion, Target.Triplet]);
+  Setup.HasTargetUnits := TryFindInstalledTargetUnits(ListInstalledTargetUnits, HostSdk.FpcVersion,
+    Target, HostSdk.GitCommit, Setup.TargetUnits);
   if not Setup.HasTargetUnits then
   begin
     Problem := Format('Target Units `%s` for Free Pascal `%s` are not installed locally %s.',
-      [Target.Triplet, HostSdk.Manifest.FpcVersion, InstallHint]);
+      [Target.Triplet, HostSdk.FpcVersion, InstallHint]);
     Exit(False);
   end;
   if ClassifyCrossBuild(HostSdk.HostPlatform, Target) <> cbmCrossLinuxBinutils then
@@ -731,7 +731,7 @@ begin
   if not Setup.Toolchain.HasCrossTools then
   begin
     Problem := Format('Cross-Tools for host `%s` targeting `linux` are not installed locally %s.',
-      [HostSdk.Manifest.HostTriplet, InstallHint]);
+      [HostSdk.HostTriplet, InstallHint]);
     Exit(False);
   end;
   GivenDir := GivenSysrootDir('');
@@ -813,7 +813,7 @@ begin
   ArtifactKind := ResolveTargetArtifactKind(Options.Role, Result.Manifest.Kind);
 
   Slot := ResolveTargetCacheSlot(Options.Role);
-  SlotPaths := ResolveCacheSlotPathsForTarget(Result.Manifest.ProjectDir, Result.HostSdk.Manifest.Id,
+  SlotPaths := ResolveCacheSlotPathsForTarget(Result.Manifest.ProjectDir, Result.HostSdk.Id,
     Result.Manifest.ProfileName, Result.Target, Result.IsCrossBuild, Slot);
   Result.CacheLock := AcquireSlotLock(SlotPaths.LockPath, SlotPaths.SlotDir, UnitCacheLockTimeoutMs, False);
   TouchCacheSlotUsed(SlotPaths);

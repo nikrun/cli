@@ -57,7 +57,8 @@ begin
   M.Paths.RtlSourceDir := 'source/rtl';
   M.Paths.PackagesSourceDir := 'source/packages';
 
-  CfgPath := GenerateFpcCfgForCompiler(FDir, M);
+  M.InstallPath := FDir;
+  CfgPath := M.GenerateFpcCfg;
   AssertEquals(JoinPath(JoinPath(FDir, 'bin'), 'fpc.cfg'), CfgPath);
   AssertTrue(FileExists(CfgPath));
   Content := ReadFileTextUtf8(CfgPath);
@@ -82,7 +83,8 @@ end;
 
 procedure TSdkCompilerConfigTests.TestLinkedHomeWritesTheRealPlace;
 var
-  RealSdk, LinkedSdk, Cfg: string;
+  RealSdk, Cfg: string;
+  Linked: TCompilerManifest;
 begin
   // A home whose sdk folder is a link to that of another home (as test.ps1 shares the SDK): a build through
   // the link wrote the linked paths into the fpc.cfg of the other home, which then named a folder that goes
@@ -90,9 +92,10 @@ begin
   RealSdk := JoinPath(JoinPath(FDir, 'real-home'), 'sdk-x');
   EnsureDirExists(JoinPath(RealSdk, 'bin'));
   MakeDirectoryLink(JoinPath(FDir, 'linked-home'), JoinPath(FDir, 'real-home'));
-  LinkedSdk := JoinPath(JoinPath(FDir, 'linked-home'), 'sdk-x');
+  Linked := SdkManifest('linked-sdk');
+  Linked.InstallPath := JoinPath(JoinPath(FDir, 'linked-home'), 'sdk-x');
 
-  GenerateFpcCfgForCompiler(LinkedSdk, SdkManifest('linked-sdk'));
+  AssertEquals('named as the caller reaches it', JoinPath(Linked.InstallPath, 'bin/fpc.cfg'), Linked.GenerateFpcCfg);
   Cfg := ReadFileTextUtf8(JoinPath(JoinPath(RealSdk, 'bin'), 'fpc.cfg'));
   AssertTrue('the units of the real place: ' + Cfg, Pos('real-home/sdk-x/units/x86_64-win64', Cfg) > 0);
   AssertEquals('nothing of the link: ' + Cfg, 0, Pos('linked-home', Cfg));

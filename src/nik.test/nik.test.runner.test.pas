@@ -86,16 +86,16 @@ end;
 procedure TTestRunnerTests.TestManifestResourceOnlyForWindowsTargets;
 var
   Root, RunnerDir, BinDir, FpcresFile, Manifest: string;
-  Sdk: TInstalledCompiler;
+  Sdk: TCompilerManifest;
   I: Integer;
   Generated: array[0..2] of string;
 begin
   Root := UniqueTempDir('nik-runner-test');
   RunnerDir := Root + PathDelim + 'runner';
-  Sdk := Default(TInstalledCompiler);
+  Sdk := Default(TCompilerManifest);
   Sdk.InstallPath := Root + PathDelim + 'sdk';
-  Sdk.Manifest.Id := 'test-sdk';
-  Sdk.Manifest.Paths.BinDir := 'bin';
+  Sdk.Id := 'test-sdk';
+  Sdk.Paths.BinDir := 'bin';
   BinDir := Sdk.InstallPath + PathDelim + 'bin';
   FpcresFile := BinDir + PathDelim + {$IFDEF WINDOWS}'fpcres.exe'{$ELSE}'fpcres'{$ENDIF};
   Generated[0] := RunnerDir + PathDelim + 'nik_test_runner.res';
@@ -112,12 +112,12 @@ begin
   end;
   GStubCalls := 0;
   try
-    Sdk.Manifest.HostOs := 'linux';
+    Sdk.HostOs := 'linux';
     AssertFalse(GenerateTestRunnerResource(Sdk, RunnerDir, @StubCompile));
     AssertEquals(0, GStubCalls);
     AssertFalse(FileExists(Generated[0]));
 
-    Sdk.Manifest.HostOs := 'win64';
+    Sdk.HostOs := 'win64';
     AssertTrue(GenerateTestRunnerResource(Sdk, RunnerDir, @StubCompile));
     AssertEquals(1, GStubCalls);
     AssertTrue(FileExists(Generated[0]));

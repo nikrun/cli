@@ -10,25 +10,25 @@ uses
 
 type
   TCompilerUninstallResult = record
-    Removed: TInstalledCompiler;
-    Remaining: TInstalledCompilerArray;
+    Removed: TCompilerManifest;
+    Remaining: TCompilerManifestArray;
   end;
 
 { Typed Compiler listing and installation helpers backed by TSdkComponentStore. }
-function ListInstalledCompilers: TInstalledCompilerArray;
+function ListInstalledCompilers: TCompilerManifestArray;
 function InstallCompilerFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions): TInstalledCompiler;
+  const Options: TSdkInstallOptions): TCompilerManifest;
 function InstallCompilerFromDirectory(const SourceDir: string;
-  const Options: TSdkInstallOptions): TInstalledCompiler;
+  const Options: TSdkInstallOptions): TCompilerManifest;
 function InstallRemoteCompilerEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TInstalledCompiler;
+  const Options: TSdkInstallOptions): TCompilerManifest;
 
 { Compiler lookup, remote resolution, and uninstall. }
 function TryDetectInstalledHostVersion(out FpcVersion: string): Boolean;
-function TryResolveInstalledCompiler(const Version: string; out Found: TInstalledCompiler): Boolean;
-function TryResolveInstalledCompilerForTarget(const Version, TargetSpec: string; out Found: TInstalledCompiler): Boolean;
-function RequireInstalledCompiler(const Version: string): TInstalledCompiler;
-function RequireInstalledCompilerForTarget(const Version, TargetSpec: string): TInstalledCompiler;
+function TryResolveInstalledCompiler(const Version: string; out Found: TCompilerManifest): Boolean;
+function TryResolveInstalledCompilerForTarget(const Version, TargetSpec: string; out Found: TCompilerManifest): Boolean;
+function RequireInstalledCompiler(const Version: string): TCompilerManifest;
+function RequireInstalledCompilerForTarget(const Version, TargetSpec: string): TCompilerManifest;
 
 { The newest Compiler of the index for Version that runs on Host (TPlatform.Unknown: this machine). Unless
   ExplicitHost, a host without a build of its own takes its emulated fallback (x86_64 on Windows ARM64). }
@@ -38,22 +38,22 @@ function ResolveRemoteCompilerSpec(const Index: TSdkIndex; const Version: string
 function IsExactRemoteCompilerMatch(const Manifest: TCompilerManifest;
   const Remote: TRemoteComponentEntry): Boolean;
 
-function MatchRemoteCompilerInstallState(const Installed: TInstalledCompilerArray;
+function MatchRemoteCompilerInstallState(const Installed: TCompilerManifestArray;
   const Remote: TRemoteComponentEntry;
-  out Matched: TInstalledCompiler;
+  out Matched: TCompilerManifest;
   out UpdateAvailable: Boolean): Boolean;
 
-function TryFindInstalledCompilerBuild(const Installed: TInstalledCompilerArray;
-  const FpcVersion: string; Target: TPlatform; out Found: TInstalledCompiler): Boolean;
+function TryFindInstalledCompilerBuild(const Installed: TCompilerManifestArray;
+  const FpcVersion: string; Target: TPlatform; out Found: TCompilerManifest): Boolean;
 
 function InstallCompiler(const Spec: string; Host: TPlatform; const IndexUrl: string;
-  ExplicitHost: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
+  ExplicitHost: Boolean; const Options: TSdkInstallOptions): TCompilerManifest;
 
 function InstallCompilerFromIndex(const Index: TSdkIndex; const Version: string; Host: TPlatform;
-  ExplicitHost: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
+  ExplicitHost: Boolean; const Options: TSdkInstallOptions): TCompilerManifest;
 
 function InstallCompilerForBuild(const Version: string; Host: TPlatform; ExplicitHost,
-  Quiet: Boolean): TInstalledCompiler;
+  Quiet: Boolean): TCompilerManifest;
 
 function UninstallCompiler(const Version: string; const Target: string = ''): TCompilerUninstallResult;
 
@@ -65,7 +65,7 @@ uses
 
 { Typed store listing and single-component installers }
 
-function ListInstalledCompilers: TInstalledCompilerArray;
+function ListInstalledCompilers: TCompilerManifestArray;
 var
   Store: TSdkComponentStore;
   List: TSdkComponentList;
@@ -78,7 +78,7 @@ begin
     try
       SetLength(Result, List.Count);
       for I := 0 to List.Count - 1 do
-        Result[I] := (List[I] as TSdkCompiler).ToInstalled;
+        Result[I] := (List[I] as TSdkCompiler).Manifest;
     finally
       List.Free;
     end;
@@ -88,7 +88,7 @@ begin
 end;
 
 function InstallCompilerFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions): TInstalledCompiler;
+  const Options: TSdkInstallOptions): TCompilerManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -97,7 +97,7 @@ begin
   try
     Comp := Store.InstallFromZip(ZipPath, ExpectedSha256, Options);
     try
-      Result := (Comp as TSdkCompiler).ToInstalled;
+      Result := (Comp as TSdkCompiler).Manifest;
     finally
       Comp.Free;
     end;
@@ -107,7 +107,7 @@ begin
 end;
 
 function InstallCompilerFromDirectory(const SourceDir: string;
-  const Options: TSdkInstallOptions): TInstalledCompiler;
+  const Options: TSdkInstallOptions): TCompilerManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -116,7 +116,7 @@ begin
   try
     Comp := Store.InstallFromDirectory(SourceDir, Options);
     try
-      Result := (Comp as TSdkCompiler).ToInstalled;
+      Result := (Comp as TSdkCompiler).Manifest;
     finally
       Comp.Free;
     end;
@@ -126,7 +126,7 @@ begin
 end;
 
 function InstallRemoteCompilerEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TInstalledCompiler;
+  const Options: TSdkInstallOptions): TCompilerManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -135,7 +135,7 @@ begin
   try
     Comp := Store.InstallRemote(Entry.Archive, Options);
     try
-      Result := (Comp as TSdkCompiler).ToInstalled;
+      Result := (Comp as TSdkCompiler).Manifest;
     finally
       Comp.Free;
     end;
@@ -153,7 +153,7 @@ end;
 
 function TryDetectInstalledHostVersion(out FpcVersion: string): Boolean;
 var
-  Installed: TInstalledCompilerArray;
+  Installed: TCompilerManifestArray;
   I, BestIdx: Integer;
 begin
   Result := False;
@@ -166,11 +166,11 @@ begin
   BestIdx := -1;
   for I := 0 to High(Installed) do
   begin
-    if (Installed[I].Manifest.HostPlatform = GetHostPlatform) and
-       IsExactFpcVersion(Installed[I].Manifest.FpcVersion) then
+    if (Installed[I].HostPlatform = GetHostPlatform) and
+       IsExactFpcVersion(Installed[I].FpcVersion) then
     begin
       if (BestIdx < 0) or
-         (CompareFpcVersionDesc(Installed[I].Manifest.FpcVersion, Installed[BestIdx].Manifest.FpcVersion) < 0) then
+         (CompareFpcVersionDesc(Installed[I].FpcVersion, Installed[BestIdx].FpcVersion) < 0) then
         BestIdx := I;
     end;
   end;
@@ -179,31 +179,31 @@ begin
   if BestIdx < 0 then
   begin
     for I := 0 to High(Installed) do
-      if IsHostCompatibleCompiler(Installed[I].Manifest) and
-         IsExactFpcVersion(Installed[I].Manifest.FpcVersion) then
+      if IsHostCompatibleCompiler(Installed[I]) and
+         IsExactFpcVersion(Installed[I].FpcVersion) then
       begin
         if (BestIdx < 0) or
-           (CompareFpcVersionDesc(Installed[I].Manifest.FpcVersion, Installed[BestIdx].Manifest.FpcVersion) < 0) then
+           (CompareFpcVersionDesc(Installed[I].FpcVersion, Installed[BestIdx].FpcVersion) < 0) then
           BestIdx := I;
       end;
   end;
 
   if BestIdx >= 0 then
   begin
-    FpcVersion := Installed[BestIdx].Manifest.FpcVersion;
+    FpcVersion := Installed[BestIdx].FpcVersion;
     Result := True;
   end;
 end;
 
 function TryResolveInstalledCompilerForTarget(const Version, TargetSpec: string;
-  out Found: TInstalledCompiler): Boolean;
+  out Found: TCompilerManifest): Boolean;
 var
-  Installed: TInstalledCompilerArray;
+  Installed: TCompilerManifestArray;
   I: Integer;
   TrimmedVer, EffTarget: string;
 begin
   Result := False;
-  Found := Default(TInstalledCompiler);
+  Found := Default(TCompilerManifest);
   TrimmedVer := Trim(Version);
   if not IsExactFpcVersion(TrimmedVer) then
     Exit(False);
@@ -218,8 +218,8 @@ begin
   if EffTarget <> '' then
   begin
     for I := 0 to High(Installed) do
-      if SameText(Installed[I].Manifest.FpcVersion, TrimmedVer) and
-         SameText(Installed[I].Manifest.HostTriplet, EffTarget) then
+      if SameText(Installed[I].FpcVersion, TrimmedVer) and
+         SameText(Installed[I].HostTriplet, EffTarget) then
       begin
         Found := Installed[I];
         Exit(True);
@@ -229,8 +229,8 @@ begin
 
   // 1. Exact host CPU + OS match
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.FpcVersion, TrimmedVer) and
-       (Installed[I].Manifest.HostPlatform = GetHostPlatform) then
+    if SameText(Installed[I].FpcVersion, TrimmedVer) and
+       (Installed[I].HostPlatform = GetHostPlatform) then
     begin
       Found := Installed[I];
       Exit(True);
@@ -238,20 +238,20 @@ begin
 
   // 2. Host-compatible match (e.g. x86_64-win64 on Windows ARM64)
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.FpcVersion, TrimmedVer) and
-       IsHostCompatibleCompiler(Installed[I].Manifest) then
+    if SameText(Installed[I].FpcVersion, TrimmedVer) and
+       IsHostCompatibleCompiler(Installed[I]) then
     begin
       Found := Installed[I];
       Exit(True);
     end;
 end;
 
-function TryResolveInstalledCompiler(const Version: string; out Found: TInstalledCompiler): Boolean;
+function TryResolveInstalledCompiler(const Version: string; out Found: TCompilerManifest): Boolean;
 begin
   Result := TryResolveInstalledCompilerForTarget(Version, '', Found);
 end;
 
-function RequireInstalledCompilerForTarget(const Version, TargetSpec: string): TInstalledCompiler;
+function RequireInstalledCompilerForTarget(const Version, TargetSpec: string): TCompilerManifest;
 var
   TrimmedVer, EffTarget: string;
 begin
@@ -281,7 +281,7 @@ begin
   end;
 end;
 
-function RequireInstalledCompiler(const Version: string): TInstalledCompiler;
+function RequireInstalledCompiler(const Version: string): TCompilerManifest;
 begin
   Result := RequireInstalledCompilerForTarget(Version, '');
 end;
@@ -336,19 +336,19 @@ begin
   Result := False;
 end;
 
-function MatchRemoteCompilerInstallState(const Installed: TInstalledCompilerArray;
+function MatchRemoteCompilerInstallState(const Installed: TCompilerManifestArray;
   const Remote: TRemoteComponentEntry;
-  out Matched: TInstalledCompiler;
+  out Matched: TCompilerManifest;
   out UpdateAvailable: Boolean): Boolean;
 var
   I: Integer;
 begin
   Result := False;
-  Matched := Default(TInstalledCompiler);
+  Matched := Default(TCompilerManifest);
   UpdateAvailable := False;
 
   for I := 0 to High(Installed) do
-    if IsExactRemoteCompilerMatch(Installed[I].Manifest, Remote) then
+    if IsExactRemoteCompilerMatch(Installed[I], Remote) then
     begin
       Matched := Installed[I];
       UpdateAvailable := False;
@@ -356,8 +356,8 @@ begin
     end;
 
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.FpcVersion, Remote.FpcVersion) and
-       SameText(Installed[I].Manifest.HostTriplet, Remote.HostTriplet) then
+    if SameText(Installed[I].FpcVersion, Remote.FpcVersion) and
+       SameText(Installed[I].HostTriplet, Remote.HostTriplet) then
     begin
       Matched := Installed[I];
       UpdateAvailable := True;
@@ -365,17 +365,17 @@ begin
     end;
 end;
 
-function TryFindInstalledCompilerBuild(const Installed: TInstalledCompilerArray;
-  const FpcVersion: string; Target: TPlatform; out Found: TInstalledCompiler): Boolean;
+function TryFindInstalledCompilerBuild(const Installed: TCompilerManifestArray;
+  const FpcVersion: string; Target: TPlatform; out Found: TCompilerManifest): Boolean;
 var
   I: Integer;
 begin
-  Found := Default(TInstalledCompiler);
+  Found := Default(TCompilerManifest);
   if not Target.IsKnown then
     Exit(False);
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.FpcVersion, FpcVersion) and
-       Target.MatchesTriplet(Installed[I].Manifest.HostTriplet) then
+    if SameText(Installed[I].FpcVersion, FpcVersion) and
+       Target.MatchesTriplet(Installed[I].HostTriplet) then
     begin
       Found := Installed[I];
       Exit(True);
@@ -384,7 +384,7 @@ begin
 end;
 
 function InstallCompilerFromIndex(const Index: TSdkIndex; const Version: string; Host: TPlatform;
-  ExplicitHost: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
+  ExplicitHost: Boolean; const Options: TSdkInstallOptions): TCompilerManifest;
 var
   Entry: TRemoteComponentEntry;
   UsedFallback: Boolean;
@@ -403,7 +403,7 @@ begin
 end;
 
 function InstallCompiler(const Spec: string; Host: TPlatform; const IndexUrl: string;
-  ExplicitHost: Boolean; const Options: TSdkInstallOptions): TInstalledCompiler;
+  ExplicitHost: Boolean; const Options: TSdkInstallOptions): TCompilerManifest;
 var
   LocalPath: string;
   Index: TSdkIndex;
@@ -443,11 +443,11 @@ begin
 end;
 
 function InstallCompilerForBuild(const Version: string; Host: TPlatform; ExplicitHost,
-  Quiet: Boolean): TInstalledCompiler;
+  Quiet: Boolean): TCompilerManifest;
 var
   Index: TSdkIndex;
   Entry: TRemoteComponentEntry;
-  InstalledDocs: TInstalledDocs;
+  InstalledDocs: TDocsManifest;
   Opts: TSdkInstallOptions;
   UsedFallback: Boolean;
 begin
@@ -459,13 +459,13 @@ begin
     LogInfo('Note: Using x86_64-win64 Compiler on Windows ARM64 (runs seamlessly under emulation).');
   Opts := TSdkInstallOptions.Create(False, Quiet);
   Result := InstallRemoteCompilerEntry(Entry, Opts);
-  TryEnsureDocsForVersion(Index, Result.Manifest.FpcVersion, Opts, InstalledDocs);
+  TryEnsureDocsForVersion(Index, Result.FpcVersion, Opts, InstalledDocs);
 end;
 
 function UninstallCompiler(const Version: string; const Target: string): TCompilerUninstallResult;
 var
   TrimmedVer: string;
-  Installed: TInstalledCompilerArray;
+  Installed: TCompilerManifestArray;
   I, Count: Integer;
   FoundAny: Boolean;
 begin
@@ -480,7 +480,7 @@ begin
     Installed := ListInstalledCompilers;
     FoundAny := False;
     for I := 0 to High(Installed) do
-      if SameText(Installed[I].Manifest.FpcVersion, TrimmedVer) then
+      if SameText(Installed[I].FpcVersion, TrimmedVer) then
       begin
         Result.Removed := Installed[I];
         FoundAny := True;
@@ -497,7 +497,7 @@ begin
   Count := 0;
   Installed := ListInstalledCompilers;
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.FpcVersion, Result.Removed.Manifest.FpcVersion) then
+    if SameText(Installed[I].FpcVersion, Result.Removed.FpcVersion) then
     begin
       SetLength(Result.Remaining, Count + 1);
       Result.Remaining[Count] := Installed[I];

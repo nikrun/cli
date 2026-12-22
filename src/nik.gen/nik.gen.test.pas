@@ -11,7 +11,7 @@ type
     FRoot: string;
     FProjectDir: string;
     FGenDir: string;
-    FSdk: TInstalledCompiler;
+    FSdk: TCompilerManifest;
     function NewManifest: TResolvedManifest;
     function FpcresStubPath: string;
     procedure WriteProjectFile(const ARelPath, AContent: string);
@@ -98,14 +98,14 @@ begin
   GStubCalls := 0;
   GStubInputs := nil;
 
-  FSdk := Default(TInstalledCompiler);
+  FSdk := Default(TCompilerManifest);
   FSdk.InstallPath := FRoot + PathDelim + 'sdk';
-  FSdk.Manifest.Id := 'test-sdk';
-  FSdk.Manifest.FpcVersion := '3.3.1';
-  FSdk.Manifest.HostOs := 'win64';
-  FSdk.Manifest.HostCpuArch := 'x86_64';
-  FSdk.Manifest.HostTriplet := 'x86_64-win64';
-  FSdk.Manifest.Paths.BinDir := 'bin';
+  FSdk.Id := 'test-sdk';
+  FSdk.FpcVersion := '3.3.1';
+  FSdk.HostOs := 'win64';
+  FSdk.HostCpuArch := 'x86_64';
+  FSdk.HostTriplet := 'x86_64-win64';
+  FSdk.Paths.BinDir := 'bin';
   ForceDirectories(FSdk.InstallPath + PathDelim + 'bin');
   // The compiler is stubbed, but the SDK must still contain a file called fpcres.
   with TStringList.Create do
@@ -480,8 +480,8 @@ var
 begin
   M := NewManifest;
   M.Windows.Present := True;
-  FSdk.Manifest.HostOs := 'linux';
-  FSdk.Manifest.HostTriplet := 'x86_64-linux';
+  FSdk.HostOs := 'linux';
+  FSdk.HostTriplet := 'x86_64-linux';
   G := GenerateProjectFiles(M, FSdk, FGenDir, @StubCompile);
   AssertTrue(G.Generated);
   AssertFalse(G.HasResource);

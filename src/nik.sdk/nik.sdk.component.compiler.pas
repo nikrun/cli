@@ -1,13 +1,13 @@
 unit nik.sdk.component.compiler;
 
 { Portable Free Pascal Compiler SDK component (~/.nikrun/sdk/compilers/<id>/component.json):
-  TCompilerManifest, resolved paths, health and cross-compiler binary lookup on TInstalledCompiler,
+  TCompilerManifest, resolved paths, health and cross-compiler binary lookup on it,
   and TSdkCompiler for TSdkComponentStore. }
 
 interface
 
 uses
-  SysUtils, nik.platform, nik.sdk, nik.sdk.component;
+  SysUtils, nik.platform, nik.sdk, nik.sdk.component, nik.sdk.buildinfo;
 
 type
   TSdkCrossCompiler = record
@@ -27,7 +27,26 @@ type
     CrossCompilers: TSdkCrossCompilerArray;
   end;
 
+  { Absolute paths resolved from a Compiler directory and its TCompilerManifest.Paths.
+    Undeclared relative paths resolve to '' (no fallback to the directory or hardcoded subdirectories). }
+  TCompilerResolvedPaths = record
+    BinDir: string;
+    FpcBinary: string;
+    PpcBinary: string;
+    FpcmkcfgBinary: string;
+    FpcCfg: string;
+    UnitsDir: string;
+    SourceRoot: string;
+    RtlSourceDir: string;
+    PackagesSourceDir: string;
+    CrossCompilers: TSdkCrossCompilerArray;
+    { True when the compiler binary, fpc.cfg, units, RTL source and packages source exist on disk. }
+    function IsHealthy: Boolean;
+  end;
+
   TCompilerManifest = record
+    // Where the component lies (LoadFrom); not part of component.json
+    InstallPath: string;
     SchemaVersion: Integer;
     Id: string;
     Channel: TSdkChannel;
@@ -40,64 +59,42 @@ type
     HostTriplet: string;
     BuiltAtUtc: string;
     Paths: TCompilerPaths;
-    class function ManifestPath(const Dir: string): string; static;
-    class function ExistsIn(const Dir: string): Boolean; static;
     class function ParseJson(const JsonText: string;
       const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME): TCompilerManifest; static;
     class function LoadFrom(const Dir: string): TCompilerManifest; static;
-    class function TryLoadFrom(const Dir: string; out Manifest: TCompilerManifest): Boolean; static;
     procedure Validate(const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME);
-    function FormatJson(Pretty: Boolean = True): string;
+    function FormatJson: string;
     procedure WriteTo(const Dir: string);
     function HostPlatform: TPlatform;
-  end;
-
-  { Absolute paths resolved from a Compiler directory and its TCompilerManifest.Paths.
-    Undeclared relative paths resolve to '' (no fallback to Dir or hardcoded subdirectories). }
-  TCompilerResolvedPaths = record
-    BinDir: string;
-    FpcBinary: string;
-    PpcBinary: string;
-    FpcmkcfgBinary: string;
-    FpcCfg: string;
-    UnitsDir: string;
-    SourceRoot: string;
-    RtlSourceDir: string;
-    PackagesSourceDir: string;
-    CrossCompilers: TSdkCrossCompilerArray;
-    class function FromManifest(const Dir: string; const Manifest: TCompilerManifest): TCompilerResolvedPaths; static;
-    { True when the compiler binary, fpc.cfg, units, RTL source and packages source exist on disk. }
-    function IsHealthy: Boolean;
-  end;
-
-  TInstalledCompiler = record
-    Manifest: TCompilerManifest;
-    InstallPath: string;
     function ResolvePaths: TCompilerResolvedPaths;
     function IsHealthy: Boolean;
     function RequirePpcBinary: string;
     function FindCrossCompiler(const RequestedTargetCpuArch: string; out CompilerPath: string): Boolean;
     function RequireCompilerForTargetCpuArch(const RequestedTargetCpuArch: string): string;
-    function HostPlatform: TPlatform;
+    { Writes the isolated fpc.cfg for the place the Compiler really lies at (only when it changes) and
+      returns its path as reached through InstallPath. }
+    function GenerateFpcCfg: string;
+    function BuildInfo: TSdkBuildInfo;
   end;
-  TInstalledCompilerArray = array of TInstalledCompiler;
+  TCompilerManifestArray = array of TCompilerManifest;
 
   TSdkCompiler = class(TSdkComponent)
   private
     FManifest: TCompilerManifest;
+  protected
+    function GetInstallPath: string; override;
+    procedure SetInstallPath(const Dir: string); override;
   public
-    constructor Create(const Manifest: TCompilerManifest; const Dir: string = '');
+    constructor Create(const Manifest: TCompilerManifest);
     class function Kind: TSdkComponentKind; override;
     class function LoadFrom(const Dir: string): TSdkComponent; override;
 
-    function Id: string; override;
-    function CompareOrder(Other: TSdkComponent): Integer; override;
+    function BuildInfo: TSdkBuildInfo; override;
     procedure CheckBeforeInstall(const SourceLabel: string); override;
     function IsInstalledIntact: Boolean; override;
     procedure AfterInstall(Quiet: Boolean); override;
     procedure EnsureConfigured; override;
 
-    function ToInstalled: TInstalledCompiler;
     property Manifest: TCompilerManifest read FManifest;
   end;
 
@@ -106,24 +103,7 @@ implementation
 uses
   fpjson, nik.types, nik.paths, nik.fs, nik.json, nik.log, nik.archive, nik.sdk.component.compiler.config;
 
-function JoinOptionalCompilerPath(const Dir, RelPath: string): string;
-begin
-  if (Trim(Dir) = '') or (Trim(RelPath) = '') then
-    Exit('');
-  Result := JoinPath(Dir, RelPath);
-end;
-
 { TCompilerManifest }
-
-class function TCompilerManifest.ManifestPath(const Dir: string): string;
-begin
-  Result := ComponentManifestPath(Dir);
-end;
-
-class function TCompilerManifest.ExistsIn(const Dir: string): Boolean;
-begin
-  Result := ComponentManifestExistsIn(Dir);
-end;
 
 procedure TCompilerManifest.Validate(const SourceLabel: string);
 var
@@ -134,9 +114,7 @@ begin
   if Paths.BinDir = '' then
     raise ENikError.CreateFmt('Incomplete Compiler manifest in %s: `paths.bin` is missing.', [SourceLabel]);
 
-  if not IsSafePathSegment(Id) then
-    raise ENikError.CreateFmt('Invalid id `%s` in %s (must be a plain directory name).',
-      [Id, SourceLabel]);
+  CheckComponentId(Id, SourceLabel);
 
   RequireKnownSdkChannel(Channel, SourceLabel);
 
@@ -161,7 +139,7 @@ class function TCompilerManifest.ParseJson(const JsonText: string;
   const SourceLabel: string): TCompilerManifest;
 var
   CcItem: TJSONData;
-  Root, FpcObj, GitObj, HostObj, PathsObj, CcObj: TJSONObject;
+  Root, FpcObj, PathsObj, CcObj: TJSONObject;
   I, N, SchemaVer: Integer;
   CpuKey: string;
 begin
@@ -169,20 +147,14 @@ begin
   Root := ParseComponentJsonForKind(JsonText, SourceLabel, sckCompiler, SchemaVer);
   try
     FpcObj := JsonGetObj(Root, 'fpc');
-    GitObj := JsonGetObj(Root, 'git');
-    HostObj := JsonGetObj(Root, 'host');
     PathsObj := JsonGetObj(Root, 'paths');
 
     Result.SchemaVersion := SchemaVer;
     Result.Id            := JsonGetStr(Root, 'id');
     Result.Channel       := ParseSdkChannel(JsonGetStr(Root, 'channel'), SourceLabel);
     Result.FpcVersion    := JsonGetStr(FpcObj, 'version');
-    Result.GitRepo       := JsonGetStr(GitObj, 'repo');
-    Result.GitRef        := JsonGetStr(GitObj, 'ref');
-    Result.GitCommit     := JsonGetStr(GitObj, 'commit');
-    Result.HostOs        := JsonGetStr(HostObj, 'os');
-    Result.HostCpuArch   := JsonGetStr(HostObj, 'cpu');
-    Result.HostTriplet   := JsonGetStr(HostObj, 'triplet');
+    ReadGitJson(Root, Result.GitRepo, Result.GitRef, Result.GitCommit);
+    ReadPlatformJson(Root, 'host', Result.HostOs, Result.HostCpuArch, Result.HostTriplet);
     Result.BuiltAtUtc    := JsonGetStr(Root, 'builtAtUtc');
 
     if PathsObj <> nil then
@@ -221,35 +193,16 @@ end;
 
 class function TCompilerManifest.LoadFrom(const Dir: string): TCompilerManifest;
 var
-  ManifestFile: string;
+  JsonText, SourceLabel: string;
 begin
-  ManifestFile := ManifestPath(Dir);
-  if not FileExists(ManifestFile) then
-    raise ENikError.CreateFmt('Invalid Compiler directory (`%s` missing): `%s`',
-      [SDK_COMPONENT_MANIFEST_FILENAME, Dir]);
-
-  Result := ParseJson(ReadFileTextUtf8(ManifestFile),
-    SDK_COMPONENT_MANIFEST_FILENAME + ' in ' + Dir);
+  JsonText := ReadComponentManifest(sckCompiler, Dir, SourceLabel);
+  Result := ParseJson(JsonText, SourceLabel);
+  Result.InstallPath := Dir;
 end;
 
-class function TCompilerManifest.TryLoadFrom(const Dir: string; out Manifest: TCompilerManifest): Boolean;
-begin
-  Result := False;
-  Manifest := Default(TCompilerManifest);
-  if not ExistsIn(Dir) then
-    Exit;
-  try
-    Manifest := LoadFrom(Dir);
-    Result := True;
-  except
-    Manifest := Default(TCompilerManifest);
-    Result := False;
-  end;
-end;
-
-function TCompilerManifest.FormatJson(Pretty: Boolean): string;
+function TCompilerManifest.FormatJson: string;
 var
-  Root, FpcObj, GitObj, HostObj, PathsObj, CcObj: TJSONObject;
+  Root, FpcObj, PathsObj, CcObj: TJSONObject;
   I: Integer;
 begin
   Root := NewComponentJsonRoot(SchemaVersion, sckCompiler, Id);
@@ -260,17 +213,9 @@ begin
     FpcObj.Add('version', FpcVersion);
     Root.Add('fpc', FpcObj);
 
-    GitObj := TJSONObject.Create;
-    GitObj.Add('repo', GitRepo);
-    GitObj.Add('ref', GitRef);
-    GitObj.Add('commit', GitCommit);
-    Root.Add('git', GitObj);
+    AddGitJson(Root, GitRepo, GitRef, GitCommit);
 
-    HostObj := TJSONObject.Create;
-    HostObj.Add('os', HostOs);
-    HostObj.Add('cpu', HostCpuArch);
-    HostObj.Add('triplet', HostTriplet);
-    Root.Add('host', HostObj);
+    AddPlatformJson(Root, 'host', HostOs, HostCpuArch, HostTriplet);
 
     Root.Add('builtAtUtc', BuiltAtUtc);
 
@@ -291,54 +236,42 @@ begin
     end;
     Root.Add('paths', PathsObj);
 
-    if Pretty then
-      Result := Root.FormatJSON
-    else
-      Result := Root.AsJSON;
+    Result := Root.FormatJSON;
   finally
     Root.Free;
   end;
 end;
 
 procedure TCompilerManifest.WriteTo(const Dir: string);
-var
-  ManifestFile: string;
 begin
-  ManifestFile := ManifestPath(Dir);
-  Validate(ManifestFile);
-  EnsureDirExists(Dir);
-  WriteFileTextUtf8(ManifestFile, FormatJson(True) + LineEnding);
+  Validate(ComponentManifestPath(Dir));
+  WriteComponentManifest(Dir, FormatJson);
 end;
 
 function TCompilerManifest.HostPlatform: TPlatform;
 begin
-  Result := TPlatform.FromParts(HostCpuArch, HostOs);
-  if (not Result.IsKnown) and (Trim(HostTriplet) <> '') then
-    Result := TPlatform.Parse(HostTriplet);
+  Result := PlatformOfParts(HostCpuArch, HostOs, HostTriplet);
 end;
 
-{ TCompilerResolvedPaths }
-
-class function TCompilerResolvedPaths.FromManifest(const Dir: string;
-  const Manifest: TCompilerManifest): TCompilerResolvedPaths;
+function TCompilerManifest.ResolvePaths: TCompilerResolvedPaths;
 var
   I: Integer;
 begin
   Result := Default(TCompilerResolvedPaths);
-  Result.BinDir            := JoinOptionalCompilerPath(Dir, Manifest.Paths.BinDir);
-  Result.FpcBinary         := JoinOptionalCompilerPath(Dir, Manifest.Paths.FpcBinary);
-  Result.PpcBinary         := JoinOptionalCompilerPath(Dir, Manifest.Paths.PpcBinary);
-  Result.FpcmkcfgBinary    := JoinOptionalCompilerPath(Dir, Manifest.Paths.FpcmkcfgBinary);
+  Result.BinDir            := ComponentPath(InstallPath, Paths.BinDir);
+  Result.FpcBinary         := ComponentPath(InstallPath, Paths.FpcBinary);
+  Result.PpcBinary         := ComponentPath(InstallPath, Paths.PpcBinary);
+  Result.FpcmkcfgBinary    := ComponentPath(InstallPath, Paths.FpcmkcfgBinary);
   if Result.BinDir <> '' then
     Result.FpcCfg          := JoinPath(Result.BinDir, 'fpc.cfg');
-  Result.UnitsDir          := JoinOptionalCompilerPath(Dir, Manifest.Paths.UnitsDir);
-  Result.RtlSourceDir      := JoinOptionalCompilerPath(Dir, Manifest.Paths.RtlSourceDir);
-  Result.PackagesSourceDir := JoinOptionalCompilerPath(Dir, Manifest.Paths.PackagesSourceDir);
-  SetLength(Result.CrossCompilers, Length(Manifest.Paths.CrossCompilers));
-  for I := 0 to High(Manifest.Paths.CrossCompilers) do
+  Result.UnitsDir          := ComponentPath(InstallPath, Paths.UnitsDir);
+  Result.RtlSourceDir      := ComponentPath(InstallPath, Paths.RtlSourceDir);
+  Result.PackagesSourceDir := ComponentPath(InstallPath, Paths.PackagesSourceDir);
+  SetLength(Result.CrossCompilers, Length(Paths.CrossCompilers));
+  for I := 0 to High(Paths.CrossCompilers) do
   begin
-    Result.CrossCompilers[I].TargetCpuArch := Manifest.Paths.CrossCompilers[I].TargetCpuArch;
-    Result.CrossCompilers[I].BinaryPath := JoinOptionalCompilerPath(Dir, Manifest.Paths.CrossCompilers[I].BinaryPath);
+    Result.CrossCompilers[I].TargetCpuArch := Paths.CrossCompilers[I].TargetCpuArch;
+    Result.CrossCompilers[I].BinaryPath := ComponentPath(InstallPath, Paths.CrossCompilers[I].BinaryPath);
   end;
   if Result.RtlSourceDir <> '' then
     Result.SourceRoot := ExtractFileDir(ExcludeTrailingPathDelimiter(Result.RtlSourceDir))
@@ -355,31 +288,24 @@ begin
             (PackagesSourceDir <> '') and DirectoryExists(PackagesSourceDir);
 end;
 
-{ TInstalledCompiler }
-
-function TInstalledCompiler.ResolvePaths: TCompilerResolvedPaths;
-begin
-  Result := TCompilerResolvedPaths.FromManifest(InstallPath, Manifest);
-end;
-
-function TInstalledCompiler.IsHealthy: Boolean;
+function TCompilerManifest.IsHealthy: Boolean;
 begin
   Result := ResolvePaths.IsHealthy;
 end;
 
-function TInstalledCompiler.RequirePpcBinary: string;
+function TCompilerManifest.RequirePpcBinary: string;
 begin
-  if Trim(Manifest.Paths.PpcBinary) = '' then
+  if Trim(Paths.PpcBinary) = '' then
     raise ENikError.CreateFmt('Compiler `%s` does not declare `paths.ppc` in `%s`.',
-      [Manifest.Id, SDK_COMPONENT_MANIFEST_FILENAME]);
+      [Id, SDK_COMPONENT_MANIFEST_FILENAME]);
 
   Result := ResolvePaths.PpcBinary;
   if not FileExists(Result) then
     raise ENikError.CreateFmt('Compiler backend binary missing in Compiler `%s`: `%s`',
-      [Manifest.Id, Result]);
+      [Id, Result]);
 end;
 
-function TInstalledCompiler.FindCrossCompiler(const RequestedTargetCpuArch: string;
+function TCompilerManifest.FindCrossCompiler(const RequestedTargetCpuArch: string;
   out CompilerPath: string): Boolean;
 var
   Resolved: TCompilerResolvedPaths;
@@ -397,33 +323,72 @@ begin
     end;
 end;
 
-function TInstalledCompiler.RequireCompilerForTargetCpuArch(const RequestedTargetCpuArch: string): string;
+function TCompilerManifest.RequireCompilerForTargetCpuArch(const RequestedTargetCpuArch: string): string;
 begin
-  if (Trim(RequestedTargetCpuArch) = '') or SameText(RequestedTargetCpuArch, Manifest.HostCpuArch) then
+  if (Trim(RequestedTargetCpuArch) = '') or SameText(RequestedTargetCpuArch, HostCpuArch) then
     Exit(RequirePpcBinary);
 
   if not FindCrossCompiler(RequestedTargetCpuArch, Result) then
     raise ENikError.CreateFmt(
       'Compiler `%s` (`%s`) does not bundle a cross-compiler for target CPU `%s` (`paths.crossCompilers.%s` missing).',
-      [Manifest.Id, Manifest.HostTriplet, RequestedTargetCpuArch, RequestedTargetCpuArch]);
+      [Id, HostTriplet, RequestedTargetCpuArch, RequestedTargetCpuArch]);
 
   if not FileExists(Result) then
     raise ENikError.CreateFmt('Cross-compiler binary missing in Compiler `%s`: `%s`',
-      [Manifest.Id, Result]);
+      [Id, Result]);
 end;
 
-function TInstalledCompiler.HostPlatform: TPlatform;
+function TCompilerManifest.GenerateFpcCfg: string;
+var
+  RealPlace: TCompilerManifest;
+  RealPaths: TCompilerResolvedPaths;
+  Spec: TCompilerFpcCfgSpec;
 begin
-  Result := Manifest.HostPlatform;
+  // A home whose sdk folder links to that of another home writes the paths of the other home, so builds
+  // through either home write the same file
+  RealPlace := Self;
+  RealPlace.InstallPath := ResolveRealPath(InstallPath);
+  RealPaths := RealPlace.ResolvePaths;
+  Spec.CompilerId := Id;
+  Spec.FpcVersion := FpcVersion;
+  Spec.HostTriplet := HostTriplet;
+  Spec.Host := HostPlatform;
+  Spec.BinDir := RealPaths.BinDir;
+  Spec.UnitsDir := RealPaths.UnitsDir;
+  WriteCompilerFpcCfg(Spec);
+  Result := ResolvePaths.FpcCfg;
+end;
+
+function TCompilerManifest.BuildInfo: TSdkBuildInfo;
+begin
+  Result := Default(TSdkBuildInfo);
+  Result.Id := Id;
+  Result.Channel := Channel;
+  Result.FpcVersion := FpcVersion;
+  Result.Version := FpcVersion;
+  Result.GitCommit := GitCommit;
+  Result.BuiltAtUtc := BuiltAtUtc;
+  Result.Os := HostOs;
+  Result.CpuArch := HostCpuArch;
+  Result.Triplet := HostTriplet;
 end;
 
 { TSdkCompiler }
 
-constructor TSdkCompiler.Create(const Manifest: TCompilerManifest; const Dir: string);
+constructor TSdkCompiler.Create(const Manifest: TCompilerManifest);
 begin
   inherited Create;
   FManifest := Manifest;
-  InstallPath := Dir;
+end;
+
+function TSdkCompiler.GetInstallPath: string;
+begin
+  Result := FManifest.InstallPath;
+end;
+
+procedure TSdkCompiler.SetInstallPath(const Dir: string);
+begin
+  FManifest.InstallPath := Dir;
 end;
 
 class function TSdkCompiler.Kind: TSdkComponentKind;
@@ -433,34 +398,19 @@ end;
 
 class function TSdkCompiler.LoadFrom(const Dir: string): TSdkComponent;
 begin
-  Result := TSdkCompiler.Create(TCompilerManifest.LoadFrom(Dir), Dir);
+  Result := TSdkCompiler.Create(TCompilerManifest.LoadFrom(Dir));
 end;
 
-function TSdkCompiler.Id: string;
+function TSdkCompiler.BuildInfo: TSdkBuildInfo;
 begin
-  Result := FManifest.Id;
-end;
-
-function TSdkCompiler.CompareOrder(Other: TSdkComponent): Integer;
-var
-  OtherCompiler: TSdkCompiler;
-begin
-  if not (Other is TSdkCompiler) then
-    Exit(inherited CompareOrder(Other));
-  OtherCompiler := TSdkCompiler(Other);
-  // Ascending by FPC version for human tables, newest BuiltAtUtc first within the same version
-  Result := -CompareFpcVersionDesc(FManifest.FpcVersion, OtherCompiler.FManifest.FpcVersion);
-  if Result <> 0 then Exit;
-  Result := CompareText(OtherCompiler.FManifest.BuiltAtUtc, FManifest.BuiltAtUtc);
-  if Result <> 0 then Exit;
-  Result := CompareText(FManifest.Id, OtherCompiler.FManifest.Id);
+  Result := FManifest.BuildInfo;
 end;
 
 procedure TSdkCompiler.CheckBeforeInstall(const SourceLabel: string);
 var
   FpcBinPath: string;
 begin
-  FpcBinPath := TCompilerResolvedPaths.FromManifest(InstallPath, FManifest).FpcBinary;
+  FpcBinPath := FManifest.ResolvePaths.FpcBinary;
   if (FpcBinPath = '') or (not FileExists(FpcBinPath)) then
     raise ENikError.CreateFmt('Invalid Compiler (%s): compiler binary missing (`%s`).',
       [SourceLabel, FManifest.Paths.FpcBinary]);
@@ -470,7 +420,7 @@ function TSdkCompiler.IsInstalledIntact: Boolean;
 var
   FpcBinPath: string;
 begin
-  FpcBinPath := TCompilerResolvedPaths.FromManifest(InstallPath, FManifest).FpcBinary;
+  FpcBinPath := FManifest.ResolvePaths.FpcBinary;
   Result := (FpcBinPath <> '') and FileExists(FpcBinPath);
 end;
 
@@ -479,13 +429,13 @@ var
   Paths: TCompilerResolvedPaths;
   CfgPath: string;
 begin
-  Paths := TCompilerResolvedPaths.FromManifest(InstallPath, FManifest);
+  Paths := FManifest.ResolvePaths;
   if not SameText(FManifest.HostOs, OsName(osWin64)) then
     EnsureBinariesExecutable(Paths.BinDir);
 
   if not Quiet then
     LogPhaseStep(lpConfigure, 'Configuring isolated fpc.cfg...');
-  CfgPath := GenerateFpcCfgForCompiler(InstallPath, FManifest);
+  CfgPath := FManifest.GenerateFpcCfg;
   if not Quiet then
     LogSuccess('Generated isolated fpc.cfg: `' + CfgPath + '`');
 
@@ -499,16 +449,9 @@ procedure TSdkCompiler.EnsureConfigured;
 var
   CfgPath: string;
 begin
-  CfgPath := TCompilerResolvedPaths.FromManifest(InstallPath, FManifest).FpcCfg;
+  CfgPath := FManifest.ResolvePaths.FpcCfg;
   if (CfgPath <> '') and (not FileExists(CfgPath)) then
-    GenerateFpcCfgForCompiler(InstallPath, FManifest);
-end;
-
-function TSdkCompiler.ToInstalled: TInstalledCompiler;
-begin
-  Result := Default(TInstalledCompiler);
-  Result.Manifest := FManifest;
-  Result.InstallPath := InstallPath;
+    FManifest.GenerateFpcCfg;
 end;
 
 end.

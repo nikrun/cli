@@ -578,7 +578,7 @@ end;
 
 procedure TCodeToolsSettings.UseInstalledCompiler;
 var
-  Installed: TInstalledCompilerArray;
+  Installed: TCompilerManifestArray;
   Paths: TCompilerResolvedPaths;
   I: Integer;
 begin
@@ -591,9 +591,9 @@ begin
         Continue;
       CompilerBin := Paths.PpcBinary;
       FpcSrcRoot := Paths.SourceRoot;
-      FpcVersion := Installed[I].Manifest.FpcVersion;
-      TargetOs := Installed[I].Manifest.HostOs;
-      TargetCpuArch := Installed[I].Manifest.HostCpuArch;
+      FpcVersion := Installed[I].FpcVersion;
+      TargetOs := Installed[I].HostOs;
+      TargetCpuArch := Installed[I].HostCpuArch;
       HasSdk := True;
       Break;
     end;
@@ -612,13 +612,13 @@ begin
   Result.CompilerBin := Context.CompileSpec.CompilerBinary;
   Result.HasSdk := Context.HasCompiler;
   Result.FpcSrcRoot := Context.HostSdk.ResolvePaths.SourceRoot;
-  Result.FpcVersion := Context.HostSdk.Manifest.FpcVersion;
+  Result.FpcVersion := Context.HostSdk.FpcVersion;
   Result.TargetOs := Context.Target.OsName;
   if Result.TargetOs = '' then
-    Result.TargetOs := Context.HostSdk.Manifest.HostOs;
+    Result.TargetOs := Context.HostSdk.HostOs;
   Result.TargetCpuArch := Context.Target.CpuArchName;
   if Result.TargetCpuArch = '' then
-    Result.TargetCpuArch := Context.HostSdk.Manifest.HostCpuArch;
+    Result.TargetCpuArch := Context.HostSdk.HostCpuArch;
   Options := Context.CodeToolsFpcOptions;
   for I := 0 to High(Options) do
     Result.AddFpcOption(Options[I]);

@@ -1,12 +1,12 @@
 unit nik.sdk.component.crosstools;
 
 { Host-specific Cross-Tools SDK component (~/.nikrun/sdk/crosstools/<id>/component.json):
-  TCrossToolsManifest, TInstalledCrossTools, and TSdkCrossTools for TSdkComponentStore. }
+  TCrossToolsManifest and TSdkCrossTools for TSdkComponentStore. }
 
 interface
 
 uses
-  SysUtils, nik.types, nik.platform, nik.sdk.component;
+  SysUtils, nik.types, nik.platform, nik.sdk.component, nik.sdk.buildinfo;
 
 type
   TCrossToolsPrefixEntry = record
@@ -20,7 +20,13 @@ type
     Prefixes: TCrossToolsPrefixArray;
   end;
 
+  TCrossToolsResolvedPaths = record
+    BinDir: string;
+  end;
+
   TCrossToolsManifest = record
+    // Where the component lies (LoadFrom); not part of component.json
+    InstallPath: string;
     SchemaVersion: Integer;
     Id: string;
     Version: string;
@@ -31,49 +37,38 @@ type
     Targets: TStringArray;
     BuiltAtUtc: string;
     Paths: TCrossToolsPaths;
-    class function ManifestPath(const Dir: string): string; static;
-    class function ExistsIn(const Dir: string): Boolean; static;
     class function ParseJson(const JsonText: string;
       const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME): TCrossToolsManifest; static;
     class function LoadFrom(const Dir: string): TCrossToolsManifest; static;
-    class function TryLoadFrom(const Dir: string; out Manifest: TCrossToolsManifest): Boolean; static;
     procedure Validate(const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME);
-    function FormatJson(Pretty: Boolean = True): string;
+    function FormatJson: string;
     procedure WriteTo(const Dir: string);
     function HostPlatform: TPlatform;
-  end;
-
-  TCrossToolsResolvedPaths = record
-    BinDir: string;
-    class function FromManifest(const Dir: string; const Manifest: TCrossToolsManifest): TCrossToolsResolvedPaths; static;
-  end;
-
-  TInstalledCrossTools = record
-    Manifest: TCrossToolsManifest;
-    InstallPath: string;
     function ResolvePaths: TCrossToolsResolvedPaths;
     function FindPrefixForTarget(Target: TPlatform; out Prefix: string): Boolean;
     function SupportsTarget(Target: TPlatform): Boolean;
     function IsHealthy: Boolean;
-    function HostPlatform: TPlatform;
+    function BuildInfo: TSdkBuildInfo;
   end;
-  TInstalledCrossToolsArray = array of TInstalledCrossTools;
+  TCrossToolsManifestArray = array of TCrossToolsManifest;
 
   TSdkCrossTools = class(TSdkComponent)
   private
     FManifest: TCrossToolsManifest;
+  protected
+    function GetInstallPath: string; override;
+    procedure SetInstallPath(const Dir: string); override;
   public
-    constructor Create(const Manifest: TCrossToolsManifest; const Dir: string = '');
+    constructor Create(const Manifest: TCrossToolsManifest);
     class function Kind: TSdkComponentKind; override;
     class function LoadFrom(const Dir: string): TSdkComponent; override;
 
-    function Id: string; override;
-    function CompareOrder(Other: TSdkComponent): Integer; override;
+    function BuildInfo: TSdkBuildInfo; override;
+    function SupportsTarget(Target: TPlatform): Boolean; override;
     procedure CheckBeforeInstall(const SourceLabel: string); override;
     function IsInstalledIntact: Boolean; override;
     procedure AfterInstall(Quiet: Boolean); override;
 
-    function ToInstalled: TInstalledCrossTools;
     property Manifest: TCrossToolsManifest read FManifest;
   end;
 
@@ -84,24 +79,12 @@ uses
 
 { TCrossToolsManifest }
 
-class function TCrossToolsManifest.ManifestPath(const Dir: string): string;
-begin
-  Result := ComponentManifestPath(Dir);
-end;
-
-class function TCrossToolsManifest.ExistsIn(const Dir: string): Boolean;
-begin
-  Result := ComponentManifestExistsIn(Dir);
-end;
-
 procedure TCrossToolsManifest.Validate(const SourceLabel: string);
 begin
   if (Id = '') or (HostTriplet = '') or (TargetOs = '') or (Paths.BinDir = '') then
     raise ENikError.CreateFmt('Incomplete Cross-Tools manifest in %s.', [SourceLabel]);
 
-  if not IsSafePathSegment(Id) then
-    raise ENikError.CreateFmt('Invalid id `%s` in %s (must be a plain directory name).',
-      [Id, SourceLabel]);
+  CheckComponentId(Id, SourceLabel);
 
   CheckComponentRelativePath(sckCrossTools, SourceLabel, 'bin', Paths.BinDir);
 end;
@@ -110,22 +93,19 @@ class function TCrossToolsManifest.ParseJson(const JsonText: string;
   const SourceLabel: string): TCrossToolsManifest;
 var
   Node, ItemNode: TJSONData;
-  Root, HostObj, PathsObj, PrefixesObj: TJSONObject;
+  Root, PathsObj, PrefixesObj: TJSONObject;
   Arr: TJSONArray;
   I, Count, SchemaVer: Integer;
 begin
   Result := Default(TCrossToolsManifest);
   Root := ParseComponentJsonForKind(JsonText, SourceLabel, sckCrossTools, SchemaVer);
   try
-    HostObj := JsonGetObj(Root, 'host');
     PathsObj := JsonGetObj(Root, 'paths');
 
     Result.SchemaVersion := SchemaVer;
     Result.Id            := JsonGetStr(Root, 'id');
     Result.Version       := JsonGetStr(Root, 'version');
-    Result.HostOs        := LowerCase(Trim(JsonGetStr(HostObj, 'os')));
-    Result.HostCpuArch   := LowerCase(Trim(JsonGetStr(HostObj, 'cpu')));
-    Result.HostTriplet   := LowerCase(Trim(JsonGetStr(HostObj, 'triplet')));
+    ReadPlatformJson(Root, 'host', Result.HostOs, Result.HostCpuArch, Result.HostTriplet);
     Result.TargetOs      := LowerCase(Trim(JsonGetStr(Root, 'targetOs')));
     Result.BuiltAtUtc    := JsonGetStr(Root, 'builtAtUtc');
 
@@ -176,35 +156,16 @@ end;
 
 class function TCrossToolsManifest.LoadFrom(const Dir: string): TCrossToolsManifest;
 var
-  ManifestFile: string;
+  JsonText, SourceLabel: string;
 begin
-  ManifestFile := ManifestPath(Dir);
-  if not FileExists(ManifestFile) then
-    raise ENikError.CreateFmt('Invalid Cross-Tools directory (`%s` missing): `%s`',
-      [SDK_COMPONENT_MANIFEST_FILENAME, Dir]);
-  Result := ParseJson(ReadFileTextUtf8(ManifestFile),
-    SDK_COMPONENT_MANIFEST_FILENAME + ' in ' + Dir);
+  JsonText := ReadComponentManifest(sckCrossTools, Dir, SourceLabel);
+  Result := ParseJson(JsonText, SourceLabel);
+  Result.InstallPath := Dir;
 end;
 
-class function TCrossToolsManifest.TryLoadFrom(const Dir: string;
-  out Manifest: TCrossToolsManifest): Boolean;
-begin
-  Result := False;
-  Manifest := Default(TCrossToolsManifest);
-  if not ExistsIn(Dir) then
-    Exit;
-  try
-    Manifest := LoadFrom(Dir);
-    Result := True;
-  except
-    Manifest := Default(TCrossToolsManifest);
-    Result := False;
-  end;
-end;
-
-function TCrossToolsManifest.FormatJson(Pretty: Boolean): string;
+function TCrossToolsManifest.FormatJson: string;
 var
-  Root, HostObj, PathsObj, PrefixesObj: TJSONObject;
+  Root, PathsObj, PrefixesObj: TJSONObject;
   TargetsArr: TJSONArray;
   I: Integer;
 begin
@@ -212,11 +173,7 @@ begin
   try
     Root.Add('version', Version);
 
-    HostObj := TJSONObject.Create;
-    HostObj.Add('os', HostOs);
-    HostObj.Add('cpu', HostCpuArch);
-    HostObj.Add('triplet', HostTriplet);
-    Root.Add('host', HostObj);
+    AddPlatformJson(Root, 'host', HostOs, HostCpuArch, HostTriplet);
 
     Root.Add('targetOs', TargetOs);
     TargetsArr := TJSONArray.Create;
@@ -234,66 +191,45 @@ begin
     PathsObj.Add('prefixes', PrefixesObj);
     Root.Add('paths', PathsObj);
 
-    if Pretty then
-      Result := Root.FormatJSON([], 2)
-    else
-      Result := Root.AsJSON;
+    Result := Root.FormatJSON;
   finally
     Root.Free;
   end;
 end;
 
 procedure TCrossToolsManifest.WriteTo(const Dir: string);
-var
-  ManifestFile: string;
 begin
-  ManifestFile := ManifestPath(Dir);
-  Validate(ManifestFile);
-  EnsureDirExists(Dir);
-  WriteFileTextUtf8(ManifestFile, FormatJson(True) + LineEnding);
+  Validate(ComponentManifestPath(Dir));
+  WriteComponentManifest(Dir, FormatJson);
 end;
 
 function TCrossToolsManifest.HostPlatform: TPlatform;
 begin
-  Result := TPlatform.FromParts(HostCpuArch, HostOs);
-  if (not Result.IsKnown) and (Trim(HostTriplet) <> '') then
-    Result := TPlatform.Parse(HostTriplet);
+  Result := PlatformOfParts(HostCpuArch, HostOs, HostTriplet);
 end;
 
-{ TCrossToolsResolvedPaths }
-
-class function TCrossToolsResolvedPaths.FromManifest(const Dir: string;
-  const Manifest: TCrossToolsManifest): TCrossToolsResolvedPaths;
+function TCrossToolsManifest.ResolvePaths: TCrossToolsResolvedPaths;
 begin
-  Result := Default(TCrossToolsResolvedPaths);
-  if (Trim(Dir) <> '') and (Trim(Manifest.Paths.BinDir) <> '') then
-    Result.BinDir := ResolveRelativePath(Dir, Manifest.Paths.BinDir);
+  Result.BinDir := ComponentPath(InstallPath, Paths.BinDir);
 end;
 
-{ TInstalledCrossTools }
-
-function TInstalledCrossTools.ResolvePaths: TCrossToolsResolvedPaths;
-begin
-  Result := TCrossToolsResolvedPaths.FromManifest(InstallPath, Manifest);
-end;
-
-function TInstalledCrossTools.FindPrefixForTarget(Target: TPlatform; out Prefix: string): Boolean;
+function TCrossToolsManifest.FindPrefixForTarget(Target: TPlatform; out Prefix: string): Boolean;
 var
   I: Integer;
 begin
   Prefix := '';
   if not Target.IsKnown then
     Exit(False);
-  for I := 0 to High(Manifest.Paths.Prefixes) do
-    if SameText(Manifest.Paths.Prefixes[I].TargetTriplet, Target.Triplet) then
+  for I := 0 to High(Paths.Prefixes) do
+    if SameText(Paths.Prefixes[I].TargetTriplet, Target.Triplet) then
     begin
-      Prefix := Manifest.Paths.Prefixes[I].Prefix;
+      Prefix := Paths.Prefixes[I].Prefix;
       Exit(True);
     end;
   Result := False;
 end;
 
-function TInstalledCrossTools.SupportsTarget(Target: TPlatform): Boolean;
+function TCrossToolsManifest.SupportsTarget(Target: TPlatform): Boolean;
 var
   Dummy: string;
   I: Integer;
@@ -302,50 +238,64 @@ begin
     Exit(False);
   if FindPrefixForTarget(Target, Dummy) then
     Exit(True);
-  for I := 0 to High(Manifest.Targets) do
-    if Target.MatchesTriplet(Manifest.Targets[I]) then
+  for I := 0 to High(Targets) do
+    if Target.MatchesTriplet(Targets[I]) then
       Exit(True);
   Result := False;
 end;
 
-function TInstalledCrossTools.IsHealthy: Boolean;
+function TCrossToolsManifest.IsHealthy: Boolean;
 var
-  Paths: TCrossToolsResolvedPaths;
-  Ext, Prefix, LdBin, AsBin: string;
+  BinDir, Ext, Prefix, LdBin, AsBin: string;
   I: Integer;
 begin
-  Paths := ResolvePaths;
-  if (Paths.BinDir = '') or (not DirectoryExists(Paths.BinDir)) then
+  BinDir := ResolvePaths.BinDir;
+  if (BinDir = '') or (not DirectoryExists(BinDir)) then
     Exit(False);
 
-  Ext := TPlatform.FromParts('', Manifest.HostOs).ExecutableExt;
+  Ext := TPlatform.FromParts('', HostOs).ExecutableExt;
 
-  if Length(Manifest.Paths.Prefixes) = 0 then
+  if Length(Paths.Prefixes) = 0 then
     Exit(True);
 
-  for I := 0 to High(Manifest.Paths.Prefixes) do
+  for I := 0 to High(Paths.Prefixes) do
   begin
-    Prefix := Manifest.Paths.Prefixes[I].Prefix;
-    LdBin := JoinPath(Paths.BinDir, Prefix + 'ld' + Ext);
-    AsBin := JoinPath(Paths.BinDir, Prefix + 'as' + Ext);
+    Prefix := Paths.Prefixes[I].Prefix;
+    LdBin := JoinPath(BinDir, Prefix + 'ld' + Ext);
+    AsBin := JoinPath(BinDir, Prefix + 'as' + Ext);
     if (not FileExists(LdBin)) or (not FileExists(AsBin)) then
       Exit(False);
   end;
   Result := True;
 end;
 
-function TInstalledCrossTools.HostPlatform: TPlatform;
+function TCrossToolsManifest.BuildInfo: TSdkBuildInfo;
 begin
-  Result := Manifest.HostPlatform;
+  Result := Default(TSdkBuildInfo);
+  Result.Id := Id;
+  Result.Version := Version;
+  Result.BuiltAtUtc := BuiltAtUtc;
+  Result.Os := HostOs;
+  Result.CpuArch := HostCpuArch;
+  Result.Triplet := HostTriplet;
 end;
 
 { TSdkCrossTools }
 
-constructor TSdkCrossTools.Create(const Manifest: TCrossToolsManifest; const Dir: string);
+constructor TSdkCrossTools.Create(const Manifest: TCrossToolsManifest);
 begin
   inherited Create;
   FManifest := Manifest;
-  InstallPath := Dir;
+end;
+
+function TSdkCrossTools.GetInstallPath: string;
+begin
+  Result := FManifest.InstallPath;
+end;
+
+procedure TSdkCrossTools.SetInstallPath(const Dir: string);
+begin
+  FManifest.InstallPath := Dir;
 end;
 
 class function TSdkCrossTools.Kind: TSdkComponentKind;
@@ -355,35 +305,24 @@ end;
 
 class function TSdkCrossTools.LoadFrom(const Dir: string): TSdkComponent;
 begin
-  Result := TSdkCrossTools.Create(TCrossToolsManifest.LoadFrom(Dir), Dir);
+  Result := TSdkCrossTools.Create(TCrossToolsManifest.LoadFrom(Dir));
 end;
 
-function TSdkCrossTools.Id: string;
+function TSdkCrossTools.BuildInfo: TSdkBuildInfo;
 begin
-  Result := FManifest.Id;
+  Result := FManifest.BuildInfo;
 end;
 
-function TSdkCrossTools.CompareOrder(Other: TSdkComponent): Integer;
-var
-  OtherTools: TSdkCrossTools;
+function TSdkCrossTools.SupportsTarget(Target: TPlatform): Boolean;
 begin
-  if not (Other is TSdkCrossTools) then
-    Exit(inherited CompareOrder(Other));
-  OtherTools := TSdkCrossTools(Other);
-  Result := CompareText(FManifest.TargetOs, OtherTools.FManifest.TargetOs);
-  if Result <> 0 then Exit;
-  Result := CompareText(FManifest.HostTriplet, OtherTools.FManifest.HostTriplet);
-  if Result <> 0 then Exit;
-  Result := CompareText(OtherTools.FManifest.BuiltAtUtc, FManifest.BuiltAtUtc);
-  if Result <> 0 then Exit;
-  Result := CompareText(FManifest.Id, OtherTools.FManifest.Id);
+  Result := FManifest.SupportsTarget(Target);
 end;
 
 procedure TSdkCrossTools.CheckBeforeInstall(const SourceLabel: string);
 var
   BinDir: string;
 begin
-  BinDir := TCrossToolsResolvedPaths.FromManifest(InstallPath, FManifest).BinDir;
+  BinDir := FManifest.ResolvePaths.BinDir;
   if (BinDir = '') or (not DirectoryExists(BinDir)) then
     raise ENikError.CreateFmt('Invalid Cross-Tools (%s): bin directory missing (`%s`).',
       [SourceLabel, FManifest.Paths.BinDir]);
@@ -391,21 +330,14 @@ end;
 
 function TSdkCrossTools.IsInstalledIntact: Boolean;
 begin
-  Result := ToInstalled.IsHealthy;
+  Result := FManifest.IsHealthy;
 end;
 
 procedure TSdkCrossTools.AfterInstall(Quiet: Boolean);
 begin
   if Quiet then ;
   if not SameText(FManifest.HostOs, OsName(osWin64)) then
-    EnsureBinariesExecutable(TCrossToolsResolvedPaths.FromManifest(InstallPath, FManifest).BinDir);
-end;
-
-function TSdkCrossTools.ToInstalled: TInstalledCrossTools;
-begin
-  Result := Default(TInstalledCrossTools);
-  Result.Manifest := FManifest;
-  Result.InstallPath := InstallPath;
+    EnsureBinariesExecutable(FManifest.ResolvePaths.BinDir);
 end;
 
 end.

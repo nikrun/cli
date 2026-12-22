@@ -168,14 +168,14 @@ end;
 
 procedure TSdkCompilerComponentTests.TestCompilerResolvedPathsHealthAndCrossCompilers;
 var
-  Installed: TInstalledCompiler;
+  Installed: TCompilerManifest;
   Paths: TCompilerResolvedPaths;
   CompDir, CrossBin: string;
 begin
   CompDir := JoinPath(FDir, 'comp');
+  Installed := SampleCompilerManifest;
   Installed.InstallPath := CompDir;
-  Installed.Manifest := SampleCompilerManifest;
-  Installed.Manifest.Paths.FpcmkcfgBinary := '';
+  Installed.Paths.FpcmkcfgBinary := '';
 
   Paths := Installed.ResolvePaths;
   AssertEquals('', Paths.FpcmkcfgBinary);

@@ -26,7 +26,7 @@ implementation
 uses
   SysUtils, nik.types, nik.platform, nik.fs, nik.log,
   nik.sdk.remote.index, nik.sdk.remote, nik.sdk.store,
-  nik.sdk.component.compiler, nik.sdk.component.compiler.config,
+  nik.sdk.component.compiler,
   nik.sdk.component.targetunits, nik.sdk.component.docs,
   nik.sdk.resolve, nik.sdk.resolve.cross, nik.sdk.resolve.docs;
 
@@ -34,20 +34,20 @@ type
   TInstalledCompilerGroup = record
     FpcVersion: string;
     Host: TPlatform;
-    Snapshots: TInstalledCompilerArray;
+    Snapshots: TCompilerManifestArray;
   end;
   TInstalledCompilerGroupArray = array of TInstalledCompilerGroup;
 
   TInstalledTargetUnitsGroup = record
     FpcVersion: string;
     Target: TPlatform;
-    Snapshots: TInstalledTargetUnitsArray;
+    Snapshots: TTargetUnitsManifestArray;
   end;
   TInstalledTargetUnitsGroupArray = array of TInstalledTargetUnitsGroup;
 
   TInstalledDocsGroup = record
     FpcVersion: string;
-    Snapshots: TInstalledDocsArray;
+    Snapshots: TDocsManifestArray;
   end;
   TInstalledDocsGroupArray = array of TInstalledDocsGroup;
 
@@ -55,9 +55,9 @@ function UpdateSdk(const Version, IndexUrl: string;
   const Options: TSdkInstallOptions): TSdkUpdateResult;
 var
   TrimmedVer, CfgPath, NormKeep, NormSnap, PreferredCommit: string;
-  Installed: TInstalledCompilerArray;
-  InstalledTargetList: TInstalledTargetUnitsArray;
-  InstalledDocsList: TInstalledDocsArray;
+  Installed: TCompilerManifestArray;
+  InstalledTargetList: TTargetUnitsManifestArray;
+  InstalledDocsList: TDocsManifestArray;
   Groups: TInstalledCompilerGroupArray;
   TargetGroups: TInstalledTargetUnitsGroupArray;
   DocsGroups: TInstalledDocsGroupArray;
@@ -68,9 +68,9 @@ var
   DocsEntry: TRemoteComponentEntry;
   Store, TargetStore, DocsStore: TSdkComponentStore;
   Existing: TSdkComponent;
-  CurrentCompiler, PrevSnap: TInstalledCompiler;
-  CurrentTarget, PrevTargetSnap: TInstalledTargetUnits;
-  CurrentDocs, PrevDocsSnap: TInstalledDocs;
+  CurrentCompiler, PrevSnap: TCompilerManifest;
+  CurrentTarget, PrevTargetSnap: TTargetUnitsManifest;
+  CurrentDocs, PrevDocsSnap: TDocsManifest;
   RemovedPaths: TStringArray;
   Item: TCompilerUpdateItem;
   TargetItem: TTargetUnitsUpdateItem;
@@ -94,14 +94,14 @@ var
     const FpcVer: string): string;
   var
     K: Integer;
-    FoundComp: TInstalledCompiler;
+    FoundComp: TCompilerManifest;
   begin
     for K := 0 to High(UpdatedCompilers) do
       if SameText(UpdatedCompilers[K].FpcVersion, FpcVer) and
          (Trim(UpdatedCompilers[K].CurrentCommit) <> '') then
         Exit(UpdatedCompilers[K].CurrentCommit);
     if TryResolveInstalledCompiler(FpcVer, FoundComp) then
-      Exit(FoundComp.Manifest.GitCommit);
+      Exit(FoundComp.GitCommit);
     Result := '';
   end;
 
@@ -120,12 +120,12 @@ begin
   Installed := ListInstalledCompilers;
   for I := 0 to High(Installed) do
   begin
-    if (TrimmedVer <> '') and (not SameText(Installed[I].Manifest.FpcVersion, TrimmedVer)) then
+    if (TrimmedVer <> '') and (not SameText(Installed[I].FpcVersion, TrimmedVer)) then
       Continue;
 
     GroupIdx := -1;
     for J := 0 to High(Groups) do
-      if SameText(Groups[J].FpcVersion, Installed[I].Manifest.FpcVersion) and
+      if SameText(Groups[J].FpcVersion, Installed[I].FpcVersion) and
          (Groups[J].Host = Installed[I].HostPlatform) then
       begin
         GroupIdx := J;
@@ -136,7 +136,7 @@ begin
     begin
       GroupIdx := Length(Groups);
       SetLength(Groups, GroupIdx + 1);
-      Groups[GroupIdx].FpcVersion := Installed[I].Manifest.FpcVersion;
+      Groups[GroupIdx].FpcVersion := Installed[I].FpcVersion;
       Groups[GroupIdx].Host := Installed[I].HostPlatform;
       Groups[GroupIdx].Snapshots := nil;
     end;
@@ -144,18 +144,18 @@ begin
     SnapCount := Length(Groups[GroupIdx].Snapshots);
     SetLength(Groups[GroupIdx].Snapshots, SnapCount + 1);
     Groups[GroupIdx].Snapshots[SnapCount] := Installed[I];
-    FindOrAddDocsGroup(Installed[I].Manifest.FpcVersion);
+    FindOrAddDocsGroup(Installed[I].FpcVersion);
   end;
 
   InstalledTargetList := ListInstalledTargetUnits;
   for I := 0 to High(InstalledTargetList) do
   begin
-    if (TrimmedVer <> '') and (not SameText(InstalledTargetList[I].Manifest.FpcVersion, TrimmedVer)) then
+    if (TrimmedVer <> '') and (not SameText(InstalledTargetList[I].FpcVersion, TrimmedVer)) then
       Continue;
 
     GroupIdx := -1;
     for J := 0 to High(TargetGroups) do
-      if SameText(TargetGroups[J].FpcVersion, InstalledTargetList[I].Manifest.FpcVersion) and
+      if SameText(TargetGroups[J].FpcVersion, InstalledTargetList[I].FpcVersion) and
          (TargetGroups[J].Target = InstalledTargetList[I].TargetPlatform) then
       begin
         GroupIdx := J;
@@ -166,7 +166,7 @@ begin
     begin
       GroupIdx := Length(TargetGroups);
       SetLength(TargetGroups, GroupIdx + 1);
-      TargetGroups[GroupIdx].FpcVersion := InstalledTargetList[I].Manifest.FpcVersion;
+      TargetGroups[GroupIdx].FpcVersion := InstalledTargetList[I].FpcVersion;
       TargetGroups[GroupIdx].Target := InstalledTargetList[I].TargetPlatform;
       TargetGroups[GroupIdx].Snapshots := nil;
     end;
@@ -179,9 +179,9 @@ begin
   InstalledDocsList := ListInstalledDocs;
   for I := 0 to High(InstalledDocsList) do
   begin
-    if (TrimmedVer <> '') and (not SameText(InstalledDocsList[I].Manifest.FpcVersion, TrimmedVer)) then
+    if (TrimmedVer <> '') and (not SameText(InstalledDocsList[I].FpcVersion, TrimmedVer)) then
       Continue;
-    GroupIdx := FindOrAddDocsGroup(InstalledDocsList[I].Manifest.FpcVersion);
+    GroupIdx := FindOrAddDocsGroup(InstalledDocsList[I].FpcVersion);
     SnapCount := Length(DocsGroups[GroupIdx].Snapshots);
     SetLength(DocsGroups[GroupIdx].Snapshots, SnapCount + 1);
     DocsGroups[GroupIdx].Snapshots[SnapCount] := InstalledDocsList[I];
@@ -220,7 +220,7 @@ begin
 
       ExactIdx := -1;
       for J := 0 to High(Groups[I].Snapshots) do
-        if IsExactRemoteCompilerMatch(Groups[I].Snapshots[J].Manifest, Entry) and
+        if IsExactRemoteCompilerMatch(Groups[I].Snapshots[J], Entry) and
            Store.IsValidInstalledDir(Groups[I].Snapshots[J].InstallPath, Existing) then
         begin
           Existing.Free;
@@ -234,18 +234,17 @@ begin
 
       if ExactIdx >= 0 then
       begin
-        CurrentCompiler.InstallPath := Groups[I].Snapshots[ExactIdx].InstallPath;
-        CurrentCompiler.Manifest := TCompilerManifest.LoadFrom(CurrentCompiler.InstallPath);
+        CurrentCompiler := Groups[I].Snapshots[ExactIdx];
         CfgPath := CurrentCompiler.ResolvePaths.FpcCfg;
         if not FileExists(CfgPath) then
-          GenerateFpcCfgForCompiler(CurrentCompiler.InstallPath, CurrentCompiler.Manifest);
+          CurrentCompiler.GenerateFpcCfg;
       end
       else
       begin
         if not Options.Quiet then
           LogPhaseStep(lpResolve, 'Updating FPC `%s` (`%s`): `%s` -> `%s`...',
             [Groups[I].FpcVersion, Groups[I].Host.Triplet,
-             ShortCommitOrUnknown(PrevSnap.Manifest.GitCommit),
+             ShortCommitOrUnknown(PrevSnap.GitCommit),
              ShortCommitOrUnknown(Entry.GitCommit)]);
         CurrentCompiler := InstallRemoteCompilerEntry(Entry, ForceOpts);
       end;
@@ -270,15 +269,15 @@ begin
       end;
 
       Item := Default(TCompilerUpdateItem);
-      Item.Channel := CurrentCompiler.Manifest.Channel;
+      Item.Channel := CurrentCompiler.Channel;
       Item.FpcVersion := Groups[I].FpcVersion;
       Item.HostOs := Groups[I].Host.OsName;
       Item.HostCpuArch := Groups[I].Host.CpuArchName;
       Item.HostTriplet := Groups[I].Host.Triplet;
-      Item.PreviousId := PrevSnap.Manifest.Id;
-      Item.PreviousCommit := PrevSnap.Manifest.GitCommit;
-      Item.CurrentId := CurrentCompiler.Manifest.Id;
-      Item.CurrentCommit := CurrentCompiler.Manifest.GitCommit;
+      Item.PreviousId := PrevSnap.Id;
+      Item.PreviousCommit := PrevSnap.GitCommit;
+      Item.CurrentId := CurrentCompiler.Id;
+      Item.CurrentCommit := CurrentCompiler.GitCommit;
       Item.InstallPath := CurrentCompiler.InstallPath;
       Item.RemovedPaths := RemovedPaths;
 
@@ -290,7 +289,7 @@ begin
         if not Options.Quiet then
           LogSuccess('Compiler `%s` (`%s`) is already up to date (`%s`).',
             [Groups[I].FpcVersion, Groups[I].Host.Triplet,
-             ShortCommitOrUnknown(CurrentCompiler.Manifest.GitCommit)]);
+             ShortCommitOrUnknown(CurrentCompiler.GitCommit)]);
       end;
 
       SetLength(Result.Compilers, ResCount + 1);
@@ -313,7 +312,7 @@ begin
 
       ExactIdx := -1;
       for J := 0 to High(TargetGroups[I].Snapshots) do
-        if IsExactRemoteTargetUnitsMatch(TargetGroups[I].Snapshots[J].Manifest, TargetEntry) and
+        if IsExactRemoteTargetUnitsMatch(TargetGroups[I].Snapshots[J], TargetEntry) and
            TargetStore.IsValidInstalledDir(TargetGroups[I].Snapshots[J].InstallPath, Existing) then
         begin
           Existing.Free;
@@ -327,15 +326,14 @@ begin
 
       if ExactIdx >= 0 then
       begin
-        CurrentTarget.InstallPath := TargetGroups[I].Snapshots[ExactIdx].InstallPath;
-        CurrentTarget.Manifest := TTargetUnitsManifest.LoadFrom(CurrentTarget.InstallPath);
+        CurrentTarget := TargetGroups[I].Snapshots[ExactIdx];
       end
       else
       begin
         if not Options.Quiet then
           LogPhaseStep(lpResolve, 'Updating Target Units `%s` (`%s`): `%s` -> `%s`...',
             [TargetGroups[I].FpcVersion, TargetGroups[I].Target.Triplet,
-             ShortCommitOrUnknown(PrevTargetSnap.Manifest.GitCommit),
+             ShortCommitOrUnknown(PrevTargetSnap.GitCommit),
              ShortCommitOrUnknown(TargetEntry.GitCommit)]);
         CurrentTarget := InstallRemoteTargetUnitsEntry(TargetEntry, ForceOpts);
       end;
@@ -360,15 +358,15 @@ begin
       end;
 
       TargetItem := Default(TTargetUnitsUpdateItem);
-      TargetItem.Channel := CurrentTarget.Manifest.Channel;
+      TargetItem.Channel := CurrentTarget.Channel;
       TargetItem.FpcVersion := TargetGroups[I].FpcVersion;
       TargetItem.TargetOs := TargetGroups[I].Target.OsName;
       TargetItem.TargetCpuArch := TargetGroups[I].Target.CpuArchName;
       TargetItem.TargetTriplet := TargetGroups[I].Target.Triplet;
-      TargetItem.PreviousId := PrevTargetSnap.Manifest.Id;
-      TargetItem.PreviousCommit := PrevTargetSnap.Manifest.GitCommit;
-      TargetItem.CurrentId := CurrentTarget.Manifest.Id;
-      TargetItem.CurrentCommit := CurrentTarget.Manifest.GitCommit;
+      TargetItem.PreviousId := PrevTargetSnap.Id;
+      TargetItem.PreviousCommit := PrevTargetSnap.GitCommit;
+      TargetItem.CurrentId := CurrentTarget.Id;
+      TargetItem.CurrentCommit := CurrentTarget.GitCommit;
       TargetItem.InstallPath := CurrentTarget.InstallPath;
       TargetItem.RemovedPaths := RemovedPaths;
 
@@ -380,7 +378,7 @@ begin
         if not Options.Quiet then
           LogSuccess('Target Units `%s` (`%s`) is already up to date (`%s`).',
             [TargetGroups[I].FpcVersion, TargetGroups[I].Target.Triplet,
-             ShortCommitOrUnknown(CurrentTarget.Manifest.GitCommit)]);
+             ShortCommitOrUnknown(CurrentTarget.GitCommit)]);
       end;
 
       SetLength(Result.TargetUnits, TargetResCount + 1);
@@ -401,7 +399,7 @@ begin
 
       ExactIdx := -1;
       for J := 0 to High(DocsGroups[I].Snapshots) do
-        if IsExactRemoteDocsMatch(DocsGroups[I].Snapshots[J].Manifest, DocsEntry) and
+        if IsExactRemoteDocsMatch(DocsGroups[I].Snapshots[J], DocsEntry) and
            DocsStore.IsValidInstalledDir(DocsGroups[I].Snapshots[J].InstallPath, Existing) then
         begin
           Existing.Free;
@@ -409,7 +407,7 @@ begin
           Break;
         end;
 
-      PrevDocsSnap := Default(TInstalledDocs);
+      PrevDocsSnap := Default(TDocsManifest);
       if Length(DocsGroups[I].Snapshots) > 0 then
       begin
         PrevDocsSnap := DocsGroups[I].Snapshots[0];
@@ -419,8 +417,7 @@ begin
 
       if ExactIdx >= 0 then
       begin
-        CurrentDocs.InstallPath := DocsGroups[I].Snapshots[ExactIdx].InstallPath;
-        CurrentDocs.Manifest := TDocsManifest.LoadFrom(CurrentDocs.InstallPath);
+        CurrentDocs := DocsGroups[I].Snapshots[ExactIdx];
       end
       else
       begin
@@ -432,7 +429,7 @@ begin
           else
             LogPhaseStep(lpResolve, 'Updating Documentation for FPC `%s`: `%s` -> `%s`...',
               [DocsGroups[I].FpcVersion,
-               ShortCommitOrUnknown(PrevDocsSnap.Manifest.GitCommit),
+               ShortCommitOrUnknown(PrevDocsSnap.GitCommit),
                ShortCommitOrUnknown(DocsEntry.GitCommit)]);
         end;
         CurrentDocs := InstallRemoteDocsEntry(DocsEntry, ForceOpts);
@@ -458,14 +455,14 @@ begin
       end;
 
       DocsItem := Default(TDocsUpdateItem);
-      DocsItem.Channel := CurrentDocs.Manifest.Channel;
+      DocsItem.Channel := CurrentDocs.Channel;
       DocsItem.FpcVersion := DocsGroups[I].FpcVersion;
-      DocsItem.FpcRef := CurrentDocs.Manifest.FpcRef;
-      DocsItem.DocsRef := CurrentDocs.Manifest.GitRef;
-      DocsItem.PreviousId := PrevDocsSnap.Manifest.Id;
-      DocsItem.PreviousCommit := PrevDocsSnap.Manifest.GitCommit;
-      DocsItem.CurrentId := CurrentDocs.Manifest.Id;
-      DocsItem.CurrentCommit := CurrentDocs.Manifest.GitCommit;
+      DocsItem.FpcRef := CurrentDocs.FpcRef;
+      DocsItem.DocsRef := CurrentDocs.GitRef;
+      DocsItem.PreviousId := PrevDocsSnap.Id;
+      DocsItem.PreviousCommit := PrevDocsSnap.GitCommit;
+      DocsItem.CurrentId := CurrentDocs.Id;
+      DocsItem.CurrentCommit := CurrentDocs.GitCommit;
       DocsItem.InstallPath := CurrentDocs.InstallPath;
       DocsItem.RemovedPaths := RemovedPaths;
 
@@ -476,7 +473,7 @@ begin
         DocsItem.Action := cuaUpToDate;
         if not Options.Quiet then
           LogSuccess('Documentation for FPC `%s` is already up to date (`%s`).',
-            [DocsGroups[I].FpcVersion, ShortCommitOrUnknown(CurrentDocs.Manifest.GitCommit)]);
+            [DocsGroups[I].FpcVersion, ShortCommitOrUnknown(CurrentDocs.GitCommit)]);
       end;
 
       SetLength(Result.Docs, DocsResCount + 1);

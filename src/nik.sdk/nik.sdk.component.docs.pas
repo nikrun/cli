@@ -1,12 +1,12 @@
 unit nik.sdk.component.docs;
 
 { Platform-independent Free Pascal Documentation SDK component (~/.nikrun/sdk/docs/<id>/component.json):
-  TDocsManifest, TInstalledDocs, and TSdkDocs for TSdkComponentStore. }
+  TDocsManifest and TSdkDocs for TSdkComponentStore. }
 
 interface
 
 uses
-  SysUtils, nik.sdk, nik.sdk.component;
+  SysUtils, nik.sdk, nik.sdk.component, nik.sdk.buildinfo;
 
 type
   TDocsPaths = record
@@ -17,7 +17,18 @@ type
     GrammarFile: string;
   end;
 
+  TDocsResolvedPaths = record
+    XmlDir: string;
+    ExamplesDir: string;
+    TexDir: string;
+    SyntaxDir: string;
+    GrammarFile: string;
+    function IsHealthy: Boolean;
+  end;
+
   TDocsManifest = record
+    // Where the component lies (LoadFrom); not part of component.json
+    InstallPath: string;
     SchemaVersion: Integer;
     Id: string;
     Channel: TSdkChannel;
@@ -28,49 +39,33 @@ type
     GitCommit: string;
     BuiltAtUtc: string;
     Paths: TDocsPaths;
-    class function ManifestPath(const Dir: string): string; static;
-    class function ExistsIn(const Dir: string): Boolean; static;
     class function ParseJson(const JsonText: string;
       const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME): TDocsManifest; static;
     class function LoadFrom(const Dir: string): TDocsManifest; static;
-    class function TryLoadFrom(const Dir: string; out Manifest: TDocsManifest): Boolean; static;
     procedure Validate(const SourceLabel: string = SDK_COMPONENT_MANIFEST_FILENAME);
-    function FormatJson(Pretty: Boolean = True): string;
+    function FormatJson: string;
     procedure WriteTo(const Dir: string);
-  end;
-
-  TDocsResolvedPaths = record
-    XmlDir: string;
-    ExamplesDir: string;
-    TexDir: string;
-    SyntaxDir: string;
-    GrammarFile: string;
-    class function FromManifest(const Dir: string; const Manifest: TDocsManifest): TDocsResolvedPaths; static;
-    function IsHealthy: Boolean;
-  end;
-
-  TInstalledDocs = record
-    Manifest: TDocsManifest;
-    InstallPath: string;
     function ResolvePaths: TDocsResolvedPaths;
     function IsHealthy: Boolean;
+    function BuildInfo: TSdkBuildInfo;
   end;
-  TInstalledDocsArray = array of TInstalledDocs;
+  TDocsManifestArray = array of TDocsManifest;
 
   TSdkDocs = class(TSdkComponent)
   private
     FManifest: TDocsManifest;
+  protected
+    function GetInstallPath: string; override;
+    procedure SetInstallPath(const Dir: string); override;
   public
-    constructor Create(const Manifest: TDocsManifest; const Dir: string = '');
+    constructor Create(const Manifest: TDocsManifest);
     class function Kind: TSdkComponentKind; override;
     class function LoadFrom(const Dir: string): TSdkComponent; override;
 
-    function Id: string; override;
-    function CompareOrder(Other: TSdkComponent): Integer; override;
+    function BuildInfo: TSdkBuildInfo; override;
     procedure CheckBeforeInstall(const SourceLabel: string); override;
     function IsInstalledIntact: Boolean; override;
 
-    function ToInstalled: TInstalledDocs;
     property Manifest: TDocsManifest read FManifest;
   end;
 
@@ -81,24 +76,12 @@ uses
 
 { TDocsManifest }
 
-class function TDocsManifest.ManifestPath(const Dir: string): string;
-begin
-  Result := ComponentManifestPath(Dir);
-end;
-
-class function TDocsManifest.ExistsIn(const Dir: string): Boolean;
-begin
-  Result := ComponentManifestExistsIn(Dir);
-end;
-
 procedure TDocsManifest.Validate(const SourceLabel: string);
 begin
   if (Id = '') or (FpcVersion = '') or (Paths.XmlDir = '') then
     raise ENikError.CreateFmt('Incomplete Documentation manifest in %s.', [SourceLabel]);
 
-  if not IsSafePathSegment(Id) then
-    raise ENikError.CreateFmt('Invalid id `%s` in %s (must be a plain directory name).',
-      [Id, SourceLabel]);
+  CheckComponentId(Id, SourceLabel);
 
   RequireKnownSdkChannel(Channel, SourceLabel);
 
@@ -112,14 +95,13 @@ end;
 class function TDocsManifest.ParseJson(const JsonText: string;
   const SourceLabel: string): TDocsManifest;
 var
-  Root, FpcObj, GitObj, PathsObj: TJSONObject;
+  Root, FpcObj, PathsObj: TJSONObject;
   SchemaVer: Integer;
 begin
   Result := Default(TDocsManifest);
   Root := ParseComponentJsonForKind(JsonText, SourceLabel, sckDocs, SchemaVer);
   try
     FpcObj := JsonGetObj(Root, 'fpc');
-    GitObj := JsonGetObj(Root, 'git');
     PathsObj := JsonGetObj(Root, 'paths');
 
     Result.SchemaVersion := SchemaVer;
@@ -127,9 +109,7 @@ begin
     Result.Channel       := ParseSdkChannel(JsonGetStr(Root, 'channel'), SourceLabel);
     Result.FpcVersion    := JsonGetStr(FpcObj, 'version');
     Result.FpcRef        := JsonGetStr(FpcObj, 'ref');
-    Result.GitRepo       := JsonGetStr(GitObj, 'repo');
-    Result.GitRef        := JsonGetStr(GitObj, 'ref');
-    Result.GitCommit     := JsonGetStr(GitObj, 'commit');
+    ReadGitJson(Root, Result.GitRepo, Result.GitRef, Result.GitCommit);
     Result.BuiltAtUtc    := JsonGetStr(Root, 'builtAtUtc');
 
     if PathsObj <> nil then
@@ -149,35 +129,16 @@ end;
 
 class function TDocsManifest.LoadFrom(const Dir: string): TDocsManifest;
 var
-  ManifestFile: string;
+  JsonText, SourceLabel: string;
 begin
-  ManifestFile := ManifestPath(Dir);
-  if not FileExists(ManifestFile) then
-    raise ENikError.CreateFmt('Invalid Documentation directory (`%s` missing): `%s`',
-      [SDK_COMPONENT_MANIFEST_FILENAME, Dir]);
-  Result := ParseJson(ReadFileTextUtf8(ManifestFile),
-    SDK_COMPONENT_MANIFEST_FILENAME + ' in ' + Dir);
+  JsonText := ReadComponentManifest(sckDocs, Dir, SourceLabel);
+  Result := ParseJson(JsonText, SourceLabel);
+  Result.InstallPath := Dir;
 end;
 
-class function TDocsManifest.TryLoadFrom(const Dir: string;
-  out Manifest: TDocsManifest): Boolean;
-begin
-  Result := False;
-  Manifest := Default(TDocsManifest);
-  if not ExistsIn(Dir) then
-    Exit;
-  try
-    Manifest := LoadFrom(Dir);
-    Result := True;
-  except
-    Manifest := Default(TDocsManifest);
-    Result := False;
-  end;
-end;
-
-function TDocsManifest.FormatJson(Pretty: Boolean): string;
+function TDocsManifest.FormatJson: string;
 var
-  Root, FpcObj, GitObj, PathsObj: TJSONObject;
+  Root, FpcObj, PathsObj: TJSONObject;
 begin
   Root := NewComponentJsonRoot(SchemaVersion, sckDocs, Id);
   try
@@ -189,11 +150,7 @@ begin
       FpcObj.Add('ref', FpcRef);
     Root.Add('fpc', FpcObj);
 
-    GitObj := TJSONObject.Create;
-    GitObj.Add('repo', GitRepo);
-    GitObj.Add('ref', GitRef);
-    GitObj.Add('commit', GitCommit);
-    Root.Add('git', GitObj);
+    AddGitJson(Root, GitRepo, GitRef, GitCommit);
 
     Root.Add('builtAtUtc', BuiltAtUtc);
 
@@ -209,43 +166,25 @@ begin
       PathsObj.Add('grammar', Paths.GrammarFile);
     Root.Add('paths', PathsObj);
 
-    if Pretty then
-      Result := Root.FormatJSON
-    else
-      Result := Root.AsJSON;
+    Result := Root.FormatJSON;
   finally
     Root.Free;
   end;
 end;
 
 procedure TDocsManifest.WriteTo(const Dir: string);
-var
-  ManifestFile: string;
 begin
-  ManifestFile := ManifestPath(Dir);
-  Validate(ManifestFile);
-  EnsureDirExists(Dir);
-  WriteFileTextUtf8(ManifestFile, FormatJson(True) + LineEnding);
+  Validate(ComponentManifestPath(Dir));
+  WriteComponentManifest(Dir, FormatJson);
 end;
 
-{ TDocsResolvedPaths }
-
-class function TDocsResolvedPaths.FromManifest(const Dir: string;
-  const Manifest: TDocsManifest): TDocsResolvedPaths;
+function TDocsManifest.ResolvePaths: TDocsResolvedPaths;
 begin
-  Result := Default(TDocsResolvedPaths);
-  if Trim(Dir) = '' then
-    Exit;
-  if Trim(Manifest.Paths.XmlDir) <> '' then
-    Result.XmlDir := ResolveRelativePath(Dir, Manifest.Paths.XmlDir);
-  if Trim(Manifest.Paths.ExamplesDir) <> '' then
-    Result.ExamplesDir := ResolveRelativePath(Dir, Manifest.Paths.ExamplesDir);
-  if Trim(Manifest.Paths.TexDir) <> '' then
-    Result.TexDir := ResolveRelativePath(Dir, Manifest.Paths.TexDir);
-  if Trim(Manifest.Paths.SyntaxDir) <> '' then
-    Result.SyntaxDir := ResolveRelativePath(Dir, Manifest.Paths.SyntaxDir);
-  if Trim(Manifest.Paths.GrammarFile) <> '' then
-    Result.GrammarFile := ResolveRelativePath(Dir, Manifest.Paths.GrammarFile);
+  Result.XmlDir := ComponentPath(InstallPath, Paths.XmlDir);
+  Result.ExamplesDir := ComponentPath(InstallPath, Paths.ExamplesDir);
+  Result.TexDir := ComponentPath(InstallPath, Paths.TexDir);
+  Result.SyntaxDir := ComponentPath(InstallPath, Paths.SyntaxDir);
+  Result.GrammarFile := ComponentPath(InstallPath, Paths.GrammarFile);
 end;
 
 function TDocsResolvedPaths.IsHealthy: Boolean;
@@ -253,25 +192,38 @@ begin
   Result := (XmlDir <> '') and DirectoryExists(XmlDir);
 end;
 
-{ TInstalledDocs }
-
-function TInstalledDocs.ResolvePaths: TDocsResolvedPaths;
-begin
-  Result := TDocsResolvedPaths.FromManifest(InstallPath, Manifest);
-end;
-
-function TInstalledDocs.IsHealthy: Boolean;
+function TDocsManifest.IsHealthy: Boolean;
 begin
   Result := ResolvePaths.IsHealthy;
 end;
 
+function TDocsManifest.BuildInfo: TSdkBuildInfo;
+begin
+  Result := Default(TSdkBuildInfo);
+  Result.Id := Id;
+  Result.Channel := Channel;
+  Result.FpcVersion := FpcVersion;
+  Result.Version := FpcVersion;
+  Result.GitCommit := GitCommit;
+  Result.BuiltAtUtc := BuiltAtUtc;
+end;
+
 { TSdkDocs }
 
-constructor TSdkDocs.Create(const Manifest: TDocsManifest; const Dir: string);
+constructor TSdkDocs.Create(const Manifest: TDocsManifest);
 begin
   inherited Create;
   FManifest := Manifest;
-  InstallPath := Dir;
+end;
+
+function TSdkDocs.GetInstallPath: string;
+begin
+  Result := FManifest.InstallPath;
+end;
+
+procedure TSdkDocs.SetInstallPath(const Dir: string);
+begin
+  FManifest.InstallPath := Dir;
 end;
 
 class function TSdkDocs.Kind: TSdkComponentKind;
@@ -281,44 +233,23 @@ end;
 
 class function TSdkDocs.LoadFrom(const Dir: string): TSdkComponent;
 begin
-  Result := TSdkDocs.Create(TDocsManifest.LoadFrom(Dir), Dir);
+  Result := TSdkDocs.Create(TDocsManifest.LoadFrom(Dir));
 end;
 
-function TSdkDocs.Id: string;
+function TSdkDocs.BuildInfo: TSdkBuildInfo;
 begin
-  Result := FManifest.Id;
-end;
-
-function TSdkDocs.CompareOrder(Other: TSdkComponent): Integer;
-var
-  OtherDocs: TSdkDocs;
-begin
-  if not (Other is TSdkDocs) then
-    Exit(inherited CompareOrder(Other));
-  OtherDocs := TSdkDocs(Other);
-  Result := CompareFpcVersionDesc(FManifest.FpcVersion, OtherDocs.FManifest.FpcVersion);
-  if Result <> 0 then Exit;
-  Result := CompareStr(OtherDocs.FManifest.BuiltAtUtc, FManifest.BuiltAtUtc);
-  if Result <> 0 then Exit;
-  Result := CompareText(FManifest.Id, OtherDocs.FManifest.Id);
+  Result := FManifest.BuildInfo;
 end;
 
 procedure TSdkDocs.CheckBeforeInstall(const SourceLabel: string);
 begin
-  if not TDocsResolvedPaths.FromManifest(InstallPath, FManifest).IsHealthy then
+  if not FManifest.ResolvePaths.IsHealthy then
     raise ENikError.CreateFmt('Incomplete Documentation %s: `xml` directory is missing.', [SourceLabel]);
 end;
 
 function TSdkDocs.IsInstalledIntact: Boolean;
 begin
-  Result := TDocsResolvedPaths.FromManifest(InstallPath, FManifest).IsHealthy;
-end;
-
-function TSdkDocs.ToInstalled: TInstalledDocs;
-begin
-  Result := Default(TInstalledDocs);
-  Result.Manifest := FManifest;
-  Result.InstallPath := InstallPath;
+  Result := FManifest.ResolvePaths.IsHealthy;
 end;
 
 end.

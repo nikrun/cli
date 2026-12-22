@@ -13,7 +13,7 @@ uses
 type
   TSdkCommandTests = class(TTestCase)
   private
-    function Installed(const CompilerId, Version, Triplet, Commit: string): TInstalledCompiler;
+    function Installed(const CompilerId, Version, Triplet, Commit: string): TCompilerManifest;
     function Remote(const CompilerId, Version, Triplet, Commit: string): TRemoteComponentEntry;
   published
     procedure TestSubCommandsAndAliases;
@@ -71,13 +71,13 @@ uses
   StrUtils, jsonparser, Pascaline.Cli.Command, Pascaline.Cli.Parser, nik.term, nik.host, nik.paths, nik.fs,
   nik.log, nik.sdk, nik.sdk.component, nik.sdk.component.targetunits, nik.cmd.sdk, nik.testkit, nik.sdk.testkit;
 
-function TSdkCommandTests.Installed(const CompilerId, Version, Triplet, Commit: string): TInstalledCompiler;
+function TSdkCommandTests.Installed(const CompilerId, Version, Triplet, Commit: string): TCompilerManifest;
 begin
-  Result := Default(TInstalledCompiler);
-  Result.Manifest.Id := CompilerId;
-  Result.Manifest.FpcVersion := Version;
-  Result.Manifest.HostTriplet := Triplet;
-  Result.Manifest.GitCommit := Commit;
+  Result := Default(TCompilerManifest);
+  Result.Id := CompilerId;
+  Result.FpcVersion := Version;
+  Result.HostTriplet := Triplet;
+  Result.GitCommit := Commit;
 end;
 
 function TSdkCommandTests.Remote(const CompilerId, Version, Triplet, Commit: string): TRemoteComponentEntry;
@@ -223,7 +223,7 @@ end;
 
 procedure TSdkCommandTests.TestUpdatesAreDetectedPerVersionAndTarget;
 var
-  Compilers: TInstalledCompilerArray;
+  Compilers: TCompilerManifestArray;
   Index: TSdkIndex;
   Updates: TSdkUpdateCommits;
 begin
@@ -250,7 +250,7 @@ end;
 
 procedure TSdkCommandTests.TestNoIndexMeansNoUpdates;
 var
-  Compilers: TInstalledCompilerArray;
+  Compilers: TCompilerManifestArray;
   Updates: TSdkUpdateCommits;
 begin
   SetLength(Compilers, 2);
@@ -272,7 +272,7 @@ procedure TSdkCommandTests.TestTheNewestBuildIsReported;
   end;
 
 var
-  Compilers: TInstalledCompilerArray;
+  Compilers: TCompilerManifestArray;
   Index: TSdkIndex;
   Updates: TSdkUpdateCommits;
 begin

@@ -40,13 +40,13 @@ begin
     Pos('- **Remote Compiler:** `remote-id` (`01234567`) — 114.2 MB'#10, Candidate.StatusMarkdown) > 0);
 
   Candidate.HasInstalled := True;
-  Candidate.Installed.Manifest.Id := 'local-id';
-  Candidate.Installed.Manifest.HostTriplet := 'x86_64-win64';
+  Candidate.Installed.Id := 'local-id';
+  Candidate.Installed.HostTriplet := 'x86_64-win64';
   AssertEquals('Free Pascal 3.2.2 — installed (x86_64-win64)', Candidate.Detail);
   AssertEquals('no commit', 0, Pos('Compiler commit', Candidate.StatusMarkdown));
   AssertEquals('no update', 0, Pos('Update available', Candidate.StatusMarkdown));
   Candidate.UpdateAvailable := True;
-  Candidate.Installed.Manifest.GitCommit := 'fedcba9876543210';
+  Candidate.Installed.GitCommit := 'fedcba9876543210';
   AssertEquals('Free Pascal 3.2.2 — installed (x86_64-win64, update available)', Candidate.Detail);
   AssertTrue(Pos('`fedcba98`', Candidate.StatusMarkdown) > 0);
   AssertTrue(Pos('`remote-id` (run `nik sdk update 3.2.2`)', Candidate.StatusMarkdown) > 0);

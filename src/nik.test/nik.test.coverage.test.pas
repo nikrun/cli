@@ -286,7 +286,7 @@ end;
 
 procedure TTestCoverageTests.TestEndToEndCoverageRunWithRealCompiler;
 var
-  Compilers: TInstalledCompilerArray;
+  Compilers: TCompilerManifestArray;
   FpcVer, LcovFile, StreamOut: string;
   RootCmd: TCommand;
   ExitCode, I: Integer;
@@ -298,7 +298,7 @@ begin
   Compilers := ListInstalledCompilers;
   if Length(Compilers) = 0 then
     Ignore('No Free Pascal SDK installed locally for end-to-end coverage compile test.');
-  FpcVer := Compilers[High(Compilers)].Manifest.FpcVersion;
+  FpcVer := Compilers[High(Compilers)].FpcVersion;
 
   WriteFileTextUtf8(JoinPath(FTempDir, 'nik.yaml'),
     'package:' + LineEnding +

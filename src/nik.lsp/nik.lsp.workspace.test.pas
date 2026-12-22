@@ -162,7 +162,7 @@ begin
     '    unitPaths: [src]' + LineEnding);
   // 'nik test' wants toolchain.fpc; the editor still checks with an installed SDK
   AssertTrue('workspace resolves', ResolveLspWorkspace(FProj, '', 'debug', Ctx, Warning));
-  AssertEquals('fake-sdk', Ctx.HostSdk.Manifest.Id);
+  AssertEquals('fake-sdk', Ctx.HostSdk.Id);
   AssertTrue('unit path of the package', IndexOfArg(Ctx.CompileSpec.UnitPaths, ProjectPath('src')) >= 0);
 end;
 

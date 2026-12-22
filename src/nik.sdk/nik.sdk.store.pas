@@ -32,7 +32,7 @@ type
     { Removes staging and replacement directories left behind by terminated nik processes. }
     procedure CleanupLeftovers;
 
-    { Owning list of valid installed components under RootDir, ordered by Component.CompareOrder. }
+    { Owning list of valid installed components under RootDir, ordered by TSdkBuildInfo.CompareTo. }
     function List: TSdkComponentList;
 
     { Loads ComponentId when installed under RootDir (nil when absent or unreadable; caller frees). }

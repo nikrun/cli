@@ -12,101 +12,101 @@ uses
 
 type
   TTargetUnitsUninstallResult = record
-    Removed: TInstalledTargetUnits;
-    Remaining: TInstalledTargetUnitsArray;
+    Removed: TTargetUnitsManifest;
+    Remaining: TTargetUnitsManifestArray;
   end;
 
   TCrossToolsUninstallResult = record
-    Removed: TInstalledCrossTools;
-    Remaining: TInstalledCrossToolsArray;
+    Removed: TCrossToolsManifest;
+    Remaining: TCrossToolsManifestArray;
   end;
 
   TSysrootUninstallResult = record
-    Removed: TInstalledSysroot;
-    Remaining: TInstalledSysrootArray;
+    Removed: TSysrootManifest;
+    Remaining: TSysrootManifestArray;
   end;
 
 { Typed listing helpers backed by TSdkComponentStore. }
-function ListInstalledTargetUnits: TInstalledTargetUnitsArray;
-function ListInstalledCrossTools: TInstalledCrossToolsArray;
-function ListInstalledSysroots: TInstalledSysrootArray;
+function ListInstalledTargetUnits: TTargetUnitsManifestArray;
+function ListInstalledCrossTools: TCrossToolsManifestArray;
+function ListInstalledSysroots: TSysrootManifestArray;
 
 { Typed single-component installers backed by TSdkComponentStore. }
 function InstallTargetUnitsFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions): TInstalledTargetUnits;
+  const Options: TSdkInstallOptions): TTargetUnitsManifest;
 function InstallTargetUnitsFromDirectory(const SourceDir: string;
-  const Options: TSdkInstallOptions): TInstalledTargetUnits;
+  const Options: TSdkInstallOptions): TTargetUnitsManifest;
 function InstallRemoteTargetUnitsEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TInstalledTargetUnits;
+  const Options: TSdkInstallOptions): TTargetUnitsManifest;
 
 function InstallCrossToolsFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions): TInstalledCrossTools;
+  const Options: TSdkInstallOptions): TCrossToolsManifest;
 function InstallCrossToolsFromDirectory(const SourceDir: string;
-  const Options: TSdkInstallOptions): TInstalledCrossTools;
+  const Options: TSdkInstallOptions): TCrossToolsManifest;
 function InstallRemoteCrossToolsEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TInstalledCrossTools;
+  const Options: TSdkInstallOptions): TCrossToolsManifest;
 
 function InstallSysrootFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions): TInstalledSysroot;
+  const Options: TSdkInstallOptions): TSysrootManifest;
 function InstallSysrootFromDirectory(const SourceDir: string;
-  const Options: TSdkInstallOptions): TInstalledSysroot;
+  const Options: TSdkInstallOptions): TSysrootManifest;
 function InstallRemoteSysrootEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TInstalledSysroot;
+  const Options: TSdkInstallOptions): TSysrootManifest;
 
 { Target Units lookup, install, uninstall, and auto-resolution against an installed Compiler. }
 function IsExactRemoteTargetUnitsMatch(const Manifest: TTargetUnitsManifest;
   const Remote: TRemoteComponentEntry): Boolean;
 
-function TryFindInstalledTargetUnits(const Installed: TInstalledTargetUnitsArray;
+function TryFindInstalledTargetUnits(const Installed: TTargetUnitsManifestArray;
   const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
-  out Found: TInstalledTargetUnits): Boolean;
+  out Found: TTargetUnitsManifest): Boolean;
 
 function InstallTargetUnitsFromIndex(const Index: TSdkIndex; const FpcVersion: string;
   Target: TPlatform; const PreferredCommit: string;
-  const Options: TSdkInstallOptions): TInstalledTargetUnits;
+  const Options: TSdkInstallOptions): TTargetUnitsManifest;
 
 function InstallTargetUnits(const Spec: string; Target: TPlatform; const IndexUrl: string;
-  const Options: TSdkInstallOptions): TInstalledTargetUnits;
+  const Options: TSdkInstallOptions): TTargetUnitsManifest;
 
 function UninstallTargetUnits(const Version: string; Target: TPlatform): TTargetUnitsUninstallResult;
-function PruneTargetUnitsForVersion(const FpcVersion: string): TInstalledTargetUnitsArray;
-procedure PruneUnusedLinuxCrossComponents(out RemovedTools: TInstalledCrossToolsArray;
-  out RemovedSysroots: TInstalledSysrootArray);
+function PruneTargetUnitsForVersion(const FpcVersion: string): TTargetUnitsManifestArray;
+procedure PruneUnusedLinuxCrossComponents(out RemovedTools: TCrossToolsManifestArray;
+  out RemovedSysroots: TSysrootManifestArray);
 
-function ResolveOrInstallTargetUnitsForCompiler(const Compiler: TInstalledCompiler;
+function ResolveOrInstallTargetUnitsForCompiler(const Compiler: TCompilerManifest;
   Target: TPlatform; AutoInstall, Offline, Quiet, Locked: Boolean;
-  out AutoInstalled: Boolean; out CommitMismatchWarning: string): TInstalledTargetUnits;
+  out AutoInstalled: Boolean; out CommitMismatchWarning: string): TTargetUnitsManifest;
 
 { Cross-Tools lookup, install, uninstall, and auto-resolution for a host + target. }
-function TryFindInstalledCrossTools(const Installed: TInstalledCrossToolsArray;
-  Host: TPlatform; TargetOs: TOs; Target: TPlatform; out Found: TInstalledCrossTools): Boolean;
+function TryFindInstalledCrossTools(const Installed: TCrossToolsManifestArray;
+  Host: TPlatform; TargetOs: TOs; Target: TPlatform; out Found: TCrossToolsManifest): Boolean;
 
 function InstallCrossToolsFromIndex(const Index: TSdkIndex; Host: TPlatform; TargetOs: TOs;
-  const Options: TSdkInstallOptions): TInstalledCrossTools;
+  const Options: TSdkInstallOptions): TCrossToolsManifest;
 
 function InstallCrossTools(const Spec: string; Host: TPlatform; TargetOs: TOs; const IndexUrl: string;
-  const Options: TSdkInstallOptions): TInstalledCrossTools;
+  const Options: TSdkInstallOptions): TCrossToolsManifest;
 
 function UninstallCrossTools(TargetOs: TOs; Host: TPlatform): TCrossToolsUninstallResult; overload;
 function UninstallCrossTools(TargetOs: TOs): TCrossToolsUninstallResult; overload;
 
 function ResolveOrInstallCrossToolsForHost(Host: TPlatform; TargetOs: TOs; Target: TPlatform;
-  AutoInstall, Offline, Quiet: Boolean; out AutoInstalled: Boolean): TInstalledCrossTools;
+  AutoInstall, Offline, Quiet: Boolean; out AutoInstalled: Boolean): TCrossToolsManifest;
 
 { Sysroot lookup, install, uninstall, and auto-resolution for a target. }
-function TryFindInstalledSysroot(const Installed: TInstalledSysrootArray;
-  Target: TPlatform; out Found: TInstalledSysroot): Boolean;
+function TryFindInstalledSysroot(const Installed: TSysrootManifestArray;
+  Target: TPlatform; out Found: TSysrootManifest): Boolean;
 
 function InstallSysrootFromIndex(const Index: TSdkIndex; Target: TPlatform;
-  const Options: TSdkInstallOptions): TInstalledSysroot;
+  const Options: TSdkInstallOptions): TSysrootManifest;
 
 function InstallSysroot(const Spec: string; Target: TPlatform; const IndexUrl: string;
-  const Options: TSdkInstallOptions): TInstalledSysroot;
+  const Options: TSdkInstallOptions): TSysrootManifest;
 
 function UninstallSysroot(Target: TPlatform): TSysrootUninstallResult;
 
 function ResolveOrInstallSysrootForTarget(Target: TPlatform;
-  AutoInstall, Offline, Quiet: Boolean; out AutoInstalled: Boolean): TInstalledSysroot;
+  AutoInstall, Offline, Quiet: Boolean; out AutoInstalled: Boolean): TSysrootManifest;
 
 implementation
 
@@ -115,7 +115,7 @@ uses
 
 { Typed store listing and single-component installers }
 
-function ListInstalledTargetUnits: TInstalledTargetUnitsArray;
+function ListInstalledTargetUnits: TTargetUnitsManifestArray;
 var
   Store: TSdkComponentStore;
   List: TSdkComponentList;
@@ -128,7 +128,7 @@ begin
     try
       SetLength(Result, List.Count);
       for I := 0 to List.Count - 1 do
-        Result[I] := (List[I] as TSdkTargetUnits).ToInstalled;
+        Result[I] := (List[I] as TSdkTargetUnits).Manifest;
     finally
       List.Free;
     end;
@@ -137,7 +137,7 @@ begin
   end;
 end;
 
-function ListInstalledCrossTools: TInstalledCrossToolsArray;
+function ListInstalledCrossTools: TCrossToolsManifestArray;
 var
   Store: TSdkComponentStore;
   List: TSdkComponentList;
@@ -150,7 +150,7 @@ begin
     try
       SetLength(Result, List.Count);
       for I := 0 to List.Count - 1 do
-        Result[I] := (List[I] as TSdkCrossTools).ToInstalled;
+        Result[I] := (List[I] as TSdkCrossTools).Manifest;
     finally
       List.Free;
     end;
@@ -159,7 +159,7 @@ begin
   end;
 end;
 
-function ListInstalledSysroots: TInstalledSysrootArray;
+function ListInstalledSysroots: TSysrootManifestArray;
 var
   Store: TSdkComponentStore;
   List: TSdkComponentList;
@@ -172,7 +172,7 @@ begin
     try
       SetLength(Result, List.Count);
       for I := 0 to List.Count - 1 do
-        Result[I] := (List[I] as TSdkSysroot).ToInstalled;
+        Result[I] := (List[I] as TSdkSysroot).Manifest;
     finally
       List.Free;
     end;
@@ -182,7 +182,7 @@ begin
 end;
 
 function InstallTargetUnitsFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions): TInstalledTargetUnits;
+  const Options: TSdkInstallOptions): TTargetUnitsManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -191,7 +191,7 @@ begin
   try
     Comp := Store.InstallFromZip(ZipPath, ExpectedSha256, Options);
     try
-      Result := (Comp as TSdkTargetUnits).ToInstalled;
+      Result := (Comp as TSdkTargetUnits).Manifest;
     finally
       Comp.Free;
     end;
@@ -201,7 +201,7 @@ begin
 end;
 
 function InstallTargetUnitsFromDirectory(const SourceDir: string;
-  const Options: TSdkInstallOptions): TInstalledTargetUnits;
+  const Options: TSdkInstallOptions): TTargetUnitsManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -210,7 +210,7 @@ begin
   try
     Comp := Store.InstallFromDirectory(SourceDir, Options);
     try
-      Result := (Comp as TSdkTargetUnits).ToInstalled;
+      Result := (Comp as TSdkTargetUnits).Manifest;
     finally
       Comp.Free;
     end;
@@ -220,7 +220,7 @@ begin
 end;
 
 function InstallRemoteTargetUnitsEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TInstalledTargetUnits;
+  const Options: TSdkInstallOptions): TTargetUnitsManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -229,7 +229,7 @@ begin
   try
     Comp := Store.InstallRemote(Entry.Archive, Options);
     try
-      Result := (Comp as TSdkTargetUnits).ToInstalled;
+      Result := (Comp as TSdkTargetUnits).Manifest;
     finally
       Comp.Free;
     end;
@@ -239,7 +239,7 @@ begin
 end;
 
 function InstallCrossToolsFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions): TInstalledCrossTools;
+  const Options: TSdkInstallOptions): TCrossToolsManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -248,7 +248,7 @@ begin
   try
     Comp := Store.InstallFromZip(ZipPath, ExpectedSha256, Options);
     try
-      Result := (Comp as TSdkCrossTools).ToInstalled;
+      Result := (Comp as TSdkCrossTools).Manifest;
     finally
       Comp.Free;
     end;
@@ -258,7 +258,7 @@ begin
 end;
 
 function InstallCrossToolsFromDirectory(const SourceDir: string;
-  const Options: TSdkInstallOptions): TInstalledCrossTools;
+  const Options: TSdkInstallOptions): TCrossToolsManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -267,7 +267,7 @@ begin
   try
     Comp := Store.InstallFromDirectory(SourceDir, Options);
     try
-      Result := (Comp as TSdkCrossTools).ToInstalled;
+      Result := (Comp as TSdkCrossTools).Manifest;
     finally
       Comp.Free;
     end;
@@ -277,7 +277,7 @@ begin
 end;
 
 function InstallRemoteCrossToolsEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TInstalledCrossTools;
+  const Options: TSdkInstallOptions): TCrossToolsManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -286,7 +286,7 @@ begin
   try
     Comp := Store.InstallRemote(Entry.Archive, Options);
     try
-      Result := (Comp as TSdkCrossTools).ToInstalled;
+      Result := (Comp as TSdkCrossTools).Manifest;
     finally
       Comp.Free;
     end;
@@ -296,7 +296,7 @@ begin
 end;
 
 function InstallSysrootFromZip(const ZipPath, ExpectedSha256: string;
-  const Options: TSdkInstallOptions): TInstalledSysroot;
+  const Options: TSdkInstallOptions): TSysrootManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -305,7 +305,7 @@ begin
   try
     Comp := Store.InstallFromZip(ZipPath, ExpectedSha256, Options);
     try
-      Result := (Comp as TSdkSysroot).ToInstalled;
+      Result := (Comp as TSdkSysroot).Manifest;
     finally
       Comp.Free;
     end;
@@ -315,7 +315,7 @@ begin
 end;
 
 function InstallSysrootFromDirectory(const SourceDir: string;
-  const Options: TSdkInstallOptions): TInstalledSysroot;
+  const Options: TSdkInstallOptions): TSysrootManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -324,7 +324,7 @@ begin
   try
     Comp := Store.InstallFromDirectory(SourceDir, Options);
     try
-      Result := (Comp as TSdkSysroot).ToInstalled;
+      Result := (Comp as TSdkSysroot).Manifest;
     finally
       Comp.Free;
     end;
@@ -334,7 +334,7 @@ begin
 end;
 
 function InstallRemoteSysrootEntry(const Entry: TRemoteComponentEntry;
-  const Options: TSdkInstallOptions): TInstalledSysroot;
+  const Options: TSdkInstallOptions): TSysrootManifest;
 var
   Store: TSdkComponentStore;
   Comp: TSdkComponent;
@@ -343,7 +343,7 @@ begin
   try
     Comp := Store.InstallRemote(Entry.Archive, Options);
     try
-      Result := (Comp as TSdkSysroot).ToInstalled;
+      Result := (Comp as TSdkSysroot).Manifest;
     finally
       Comp.Free;
     end;
@@ -367,15 +367,15 @@ begin
   Result := False;
 end;
 
-function TryFindInstalledTargetUnits(const Installed: TInstalledTargetUnitsArray;
+function TryFindInstalledTargetUnits(const Installed: TTargetUnitsManifestArray;
   const FpcVersion: string; Target: TPlatform; const PreferredCommit: string;
-  out Found: TInstalledTargetUnits): Boolean;
+  out Found: TTargetUnitsManifest): Boolean;
 var
   I, BestIdx: Integer;
   WantCommit: string;
 begin
   Result := False;
-  Found := Default(TInstalledTargetUnits);
+  Found := Default(TTargetUnitsManifest);
   if not Target.IsKnown then
     Exit(False);
   WantCommit := LowerCase(Trim(PreferredCommit));
@@ -383,17 +383,17 @@ begin
 
   for I := 0 to High(Installed) do
   begin
-    if not SameText(Installed[I].Manifest.FpcVersion, FpcVersion) then
+    if not SameText(Installed[I].FpcVersion, FpcVersion) then
       Continue;
-    if not Target.MatchesTriplet(Installed[I].Manifest.TargetTriplet) then
+    if not Target.MatchesTriplet(Installed[I].TargetTriplet) then
       Continue;
     if not Installed[I].IsHealthy then
       Continue;
-    if (WantCommit <> '') and (not SameText(Trim(Installed[I].Manifest.GitCommit), WantCommit)) then
+    if (WantCommit <> '') and (not SameText(Trim(Installed[I].GitCommit), WantCommit)) then
       Continue;
 
     if (BestIdx < 0) or
-       (CompareStr(Installed[I].Manifest.BuiltAtUtc, Installed[BestIdx].Manifest.BuiltAtUtc) > 0) then
+       (CompareStr(Installed[I].BuiltAtUtc, Installed[BestIdx].BuiltAtUtc) > 0) then
       BestIdx := I;
   end;
 
@@ -406,7 +406,7 @@ end;
 
 function InstallTargetUnitsFromIndex(const Index: TSdkIndex; const FpcVersion: string;
   Target: TPlatform; const PreferredCommit: string;
-  const Options: TSdkInstallOptions): TInstalledTargetUnits;
+  const Options: TSdkInstallOptions): TTargetUnitsManifest;
 var
   TrimmedVer: string;
   Entry: TRemoteComponentEntry;
@@ -428,7 +428,7 @@ begin
 end;
 
 function InstallTargetUnits(const Spec: string; Target: TPlatform; const IndexUrl: string;
-  const Options: TSdkInstallOptions): TInstalledTargetUnits;
+  const Options: TSdkInstallOptions): TTargetUnitsManifest;
 var
   LocalPath, TrimmedVer: string;
   Index: TSdkIndex;
@@ -463,7 +463,7 @@ end;
 function UninstallTargetUnits(const Version: string; Target: TPlatform): TTargetUnitsUninstallResult;
 var
   TrimmedVer: string;
-  Installed: TInstalledTargetUnitsArray;
+  Installed: TTargetUnitsManifestArray;
   I, Count: Integer;
 begin
   Result := Default(TTargetUnitsUninstallResult);
@@ -484,8 +484,8 @@ begin
   Count := 0;
   Installed := ListInstalledTargetUnits;
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.FpcVersion, Result.Removed.Manifest.FpcVersion) and
-       SameText(Installed[I].Manifest.TargetTriplet, Result.Removed.Manifest.TargetTriplet) then
+    if SameText(Installed[I].FpcVersion, Result.Removed.FpcVersion) and
+       SameText(Installed[I].TargetTriplet, Result.Removed.TargetTriplet) then
     begin
       SetLength(Result.Remaining, Count + 1);
       Result.Remaining[Count] := Installed[I];
@@ -493,16 +493,16 @@ begin
     end;
 end;
 
-function PruneTargetUnitsForVersion(const FpcVersion: string): TInstalledTargetUnitsArray;
+function PruneTargetUnitsForVersion(const FpcVersion: string): TTargetUnitsManifestArray;
 var
-  Installed: TInstalledTargetUnitsArray;
+  Installed: TTargetUnitsManifestArray;
   I, Count: Integer;
 begin
   Result := nil;
   Installed := ListInstalledTargetUnits;
   Count := 0;
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.FpcVersion, FpcVersion) then
+    if SameText(Installed[I].FpcVersion, FpcVersion) then
     begin
       DeleteDirectoryRecursive(Installed[I].InstallPath);
       SetLength(Result, Count + 1);
@@ -511,12 +511,12 @@ begin
     end;
 end;
 
-procedure PruneUnusedLinuxCrossComponents(out RemovedTools: TInstalledCrossToolsArray;
-  out RemovedSysroots: TInstalledSysrootArray);
+procedure PruneUnusedLinuxCrossComponents(out RemovedTools: TCrossToolsManifestArray;
+  out RemovedSysroots: TSysrootManifestArray);
 var
-  RemainingUnits: TInstalledTargetUnitsArray;
-  InstalledSysroots: TInstalledSysrootArray;
-  InstalledTools: TInstalledCrossToolsArray;
+  RemainingUnits: TTargetUnitsManifestArray;
+  InstalledSysroots: TSysrootManifestArray;
+  InstalledTools: TCrossToolsManifestArray;
   I, J, Count: Integer;
   InUse: Boolean;
 begin
@@ -530,7 +530,7 @@ begin
   begin
     InUse := False;
     for J := 0 to High(RemainingUnits) do
-      if SameText(RemainingUnits[J].Manifest.TargetTriplet, InstalledSysroots[I].Manifest.TargetTriplet) then
+      if SameText(RemainingUnits[J].TargetTriplet, InstalledSysroots[I].TargetTriplet) then
       begin
         InUse := True;
         Break;
@@ -550,7 +550,7 @@ begin
   begin
     InUse := False;
     for J := 0 to High(RemainingUnits) do
-      if SameText(RemainingUnits[J].Manifest.TargetOs, InstalledTools[I].Manifest.TargetOs) then
+      if SameText(RemainingUnits[J].TargetOs, InstalledTools[I].TargetOs) then
       begin
         InUse := True;
         Break;
@@ -565,19 +565,19 @@ begin
   end;
 end;
 
-function ResolveOrInstallTargetUnitsForCompiler(const Compiler: TInstalledCompiler;
+function ResolveOrInstallTargetUnitsForCompiler(const Compiler: TCompilerManifest;
   Target: TPlatform; AutoInstall, Offline, Quiet, Locked: Boolean;
-  out AutoInstalled: Boolean; out CommitMismatchWarning: string): TInstalledTargetUnits;
+  out AutoInstalled: Boolean; out CommitMismatchWarning: string): TTargetUnitsManifest;
 var
-  Installed: TInstalledTargetUnitsArray;
+  Installed: TTargetUnitsManifestArray;
   CompilerCommit, FpcVer: string;
   Index: TSdkIndex;
   Entry: TRemoteComponentEntry;
 begin
   AutoInstalled := False;
   CommitMismatchWarning := '';
-  FpcVer := Compiler.Manifest.FpcVersion;
-  CompilerCommit := LowerCase(Trim(Compiler.Manifest.GitCommit));
+  FpcVer := Compiler.FpcVersion;
+  CompilerCommit := LowerCase(Trim(Compiler.GitCommit));
 
   Installed := ListInstalledTargetUnits;
 
@@ -591,16 +591,16 @@ begin
   begin
     if TryFindInstalledTargetUnits(Installed, FpcVer, Target, '', Result) then
     begin
-      if Locked and (CompilerCommit <> '') and (not SameText(Trim(Result.Manifest.GitCommit), CompilerCommit)) then
+      if Locked and (CompilerCommit <> '') and (not SameText(Trim(Result.GitCommit), CompilerCommit)) then
         raise ENikError.CreateFmt(
           'Target Units `%s` is at commit `%s` while Compiler `%s` is at commit `%s` (`--locked`).',
-          [Result.Manifest.Id, ShortCommitOrUnknown(Result.Manifest.GitCommit),
-           Compiler.Manifest.Id, ShortCommitOrUnknown(CompilerCommit)]);
-      if (CompilerCommit <> '') and (not SameText(Trim(Result.Manifest.GitCommit), CompilerCommit)) then
+          [Result.Id, ShortCommitOrUnknown(Result.GitCommit),
+           Compiler.Id, ShortCommitOrUnknown(CompilerCommit)]);
+      if (CompilerCommit <> '') and (not SameText(Trim(Result.GitCommit), CompilerCommit)) then
         CommitMismatchWarning := Format(
           'Target Units `%s` is at commit `%s` while Compiler `%s` is at commit `%s`; recompiling units or updating both may be needed if PPU signatures differ.',
-          [Result.Manifest.Id, ShortCommitOrUnknown(Result.Manifest.GitCommit),
-           Compiler.Manifest.Id, ShortCommitOrUnknown(CompilerCommit)]);
+          [Result.Id, ShortCommitOrUnknown(Result.GitCommit),
+           Compiler.Id, ShortCommitOrUnknown(CompilerCommit)]);
       Exit;
     end;
     raise ENikError.CreateFmt(
@@ -622,8 +622,8 @@ begin
     begin
       CommitMismatchWarning := Format(
         'Target Units `%s` is at commit `%s` while Compiler `%s` is at commit `%s`.',
-        [Result.Manifest.Id, ShortCommitOrUnknown(Result.Manifest.GitCommit),
-         Compiler.Manifest.Id, ShortCommitOrUnknown(CompilerCommit)]);
+        [Result.Id, ShortCommitOrUnknown(Result.GitCommit),
+         Compiler.Id, ShortCommitOrUnknown(CompilerCommit)]);
       Exit;
     end;
     raise ENikError.CreateFmt(
@@ -636,7 +636,7 @@ begin
     CommitMismatchWarning := Format(
       'Target Units `%s` is at commit `%s` while Compiler `%s` is at commit `%s`.',
       [Entry.Archive.Id, ShortCommitOrUnknown(Entry.GitCommit),
-       Compiler.Manifest.Id, ShortCommitOrUnknown(CompilerCommit)]);
+       Compiler.Id, ShortCommitOrUnknown(CompilerCommit)]);
 
   Result := InstallRemoteTargetUnitsEntry(Entry,
     TSdkInstallOptions.Create(False, Quiet));
@@ -645,26 +645,26 @@ end;
 
 { Cross-Tools resolution & lifecycle }
 
-function MatchesCrossToolsTarget(const Tools: TInstalledCrossTools;
+function MatchesCrossToolsTarget(const Tools: TCrossToolsManifest;
   TargetOs: TOs; Target: TPlatform): Boolean;
 begin
-  if (TargetOs <> osUnknown) and (not SameText(Tools.Manifest.TargetOs, OsName(TargetOs))) then
+  if (TargetOs <> osUnknown) and (not SameText(Tools.TargetOs, OsName(TargetOs))) then
     Exit(False);
   if Target.IsKnown and (not Tools.SupportsTarget(Target)) then
     Exit(False);
   Result := True;
 end;
 
-function TryFindInstalledCrossTools(const Installed: TInstalledCrossToolsArray;
-  Host: TPlatform; TargetOs: TOs; Target: TPlatform; out Found: TInstalledCrossTools): Boolean;
+function TryFindInstalledCrossTools(const Installed: TCrossToolsManifestArray;
+  Host: TPlatform; TargetOs: TOs; Target: TPlatform; out Found: TCrossToolsManifest): Boolean;
 var
   I: Integer;
 begin
-  Found := Default(TInstalledCrossTools);
+  Found := Default(TCrossToolsManifest);
   if not Host.IsKnown then
     Exit(False);
   for I := 0 to High(Installed) do
-    if Host.MatchesTriplet(Installed[I].Manifest.HostTriplet) and
+    if Host.MatchesTriplet(Installed[I].HostTriplet) and
        MatchesCrossToolsTarget(Installed[I], TargetOs, Target) then
     begin
       Found := Installed[I];
@@ -673,7 +673,7 @@ begin
   if Host.SdkFallbackHost.IsKnown then
   begin
     for I := 0 to High(Installed) do
-      if Host.SdkFallbackHost.MatchesTriplet(Installed[I].Manifest.HostTriplet) and
+      if Host.SdkFallbackHost.MatchesTriplet(Installed[I].HostTriplet) and
          MatchesCrossToolsTarget(Installed[I], TargetOs, Target) then
       begin
         Found := Installed[I];
@@ -684,7 +684,7 @@ begin
 end;
 
 function InstallCrossToolsFromIndex(const Index: TSdkIndex; Host: TPlatform; TargetOs: TOs;
-  const Options: TSdkInstallOptions): TInstalledCrossTools;
+  const Options: TSdkInstallOptions): TCrossToolsManifest;
 var
   EffHost: TPlatform;
   Entry: TRemoteComponentEntry;
@@ -701,7 +701,7 @@ begin
 end;
 
 function InstallCrossTools(const Spec: string; Host: TPlatform; TargetOs: TOs; const IndexUrl: string;
-  const Options: TSdkInstallOptions): TInstalledCrossTools;
+  const Options: TSdkInstallOptions): TCrossToolsManifest;
 var
   LocalPath: string;
   Index: TSdkIndex;
@@ -727,7 +727,7 @@ end;
 function UninstallCrossTools(TargetOs: TOs; Host: TPlatform): TCrossToolsUninstallResult;
 var
   EffHost: TPlatform;
-  Installed: TInstalledCrossToolsArray;
+  Installed: TCrossToolsManifestArray;
   I, Count: Integer;
 begin
   Result := Default(TCrossToolsUninstallResult);
@@ -746,7 +746,7 @@ begin
   Count := 0;
   Installed := ListInstalledCrossTools;
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.TargetOs, Result.Removed.Manifest.TargetOs) then
+    if SameText(Installed[I].TargetOs, Result.Removed.TargetOs) then
     begin
       SetLength(Result.Remaining, Count + 1);
       Result.Remaining[Count] := Installed[I];
@@ -760,9 +760,9 @@ begin
 end;
 
 function ResolveOrInstallCrossToolsForHost(Host: TPlatform; TargetOs: TOs; Target: TPlatform;
-  AutoInstall, Offline, Quiet: Boolean; out AutoInstalled: Boolean): TInstalledCrossTools;
+  AutoInstall, Offline, Quiet: Boolean; out AutoInstalled: Boolean): TCrossToolsManifest;
 var
-  Installed: TInstalledCrossToolsArray;
+  Installed: TCrossToolsManifestArray;
   Index: TSdkIndex;
   Entry: TRemoteComponentEntry;
 begin
@@ -796,16 +796,16 @@ end;
 
 { Sysroot resolution & lifecycle }
 
-function TryFindInstalledSysroot(const Installed: TInstalledSysrootArray;
-  Target: TPlatform; out Found: TInstalledSysroot): Boolean;
+function TryFindInstalledSysroot(const Installed: TSysrootManifestArray;
+  Target: TPlatform; out Found: TSysrootManifest): Boolean;
 var
   I: Integer;
 begin
-  Found := Default(TInstalledSysroot);
+  Found := Default(TSysrootManifest);
   if not Target.IsKnown then
     Exit(False);
   for I := 0 to High(Installed) do
-    if Target.MatchesTriplet(Installed[I].Manifest.TargetTriplet) then
+    if Target.MatchesTriplet(Installed[I].TargetTriplet) then
     begin
       Found := Installed[I];
       Exit(True);
@@ -814,7 +814,7 @@ begin
 end;
 
 function InstallSysrootFromIndex(const Index: TSdkIndex; Target: TPlatform;
-  const Options: TSdkInstallOptions): TInstalledSysroot;
+  const Options: TSdkInstallOptions): TSysrootManifest;
 var
   Entry: TRemoteComponentEntry;
 begin
@@ -828,7 +828,7 @@ begin
 end;
 
 function InstallSysroot(const Spec: string; Target: TPlatform; const IndexUrl: string;
-  const Options: TSdkInstallOptions): TInstalledSysroot;
+  const Options: TSdkInstallOptions): TSysrootManifest;
 var
   LocalPath: string;
   Index: TSdkIndex;
@@ -853,7 +853,7 @@ end;
 
 function UninstallSysroot(Target: TPlatform): TSysrootUninstallResult;
 var
-  Installed: TInstalledSysrootArray;
+  Installed: TSysrootManifestArray;
   I, Count: Integer;
 begin
   Result := Default(TSysrootUninstallResult);
@@ -871,7 +871,7 @@ begin
   Count := 0;
   Installed := ListInstalledSysroots;
   for I := 0 to High(Installed) do
-    if SameText(Installed[I].Manifest.TargetTriplet, Result.Removed.Manifest.TargetTriplet) then
+    if SameText(Installed[I].TargetTriplet, Result.Removed.TargetTriplet) then
     begin
       SetLength(Result.Remaining, Count + 1);
       Result.Remaining[Count] := Installed[I];
@@ -880,9 +880,9 @@ begin
 end;
 
 function ResolveOrInstallSysrootForTarget(Target: TPlatform;
-  AutoInstall, Offline, Quiet: Boolean; out AutoInstalled: Boolean): TInstalledSysroot;
+  AutoInstall, Offline, Quiet: Boolean; out AutoInstalled: Boolean): TSysrootManifest;
 var
-  Installed: TInstalledSysrootArray;
+  Installed: TSysrootManifestArray;
   Index: TSdkIndex;
   Entry: TRemoteComponentEntry;
 begin

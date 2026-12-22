@@ -39,7 +39,7 @@ procedure TSdkCrossToolsComponentTests.TestCrossToolsManifestPrefixesAndHealth;
 var
   M, Loaded: TCrossToolsManifest;
   Comp: TSdkComponent;
-  Installed: TInstalledCrossTools;
+  Installed: TCrossToolsManifest;
   SubDir, Prefix, Err: string;
 begin
   M := Default(TCrossToolsManifest);
@@ -81,7 +81,7 @@ begin
     WriteFileTextUtf8(JoinPath(SubDir, 'bin/aarch64-linux-gnu-ld.exe'), 'ld');
     AssertTrue('populated cross-tools binaries are intact', Comp.IsInstalledIntact);
 
-    Installed := TSdkCrossTools(Comp).ToInstalled;
+    Installed := TSdkCrossTools(Comp).Manifest;
     AssertTrue(Installed.SupportsTarget(PlatformX86_64Linux));
     AssertTrue(Installed.FindPrefixForTarget(PlatformAarch64Linux, Prefix));
     AssertEquals('aarch64-linux-gnu-', Prefix);
