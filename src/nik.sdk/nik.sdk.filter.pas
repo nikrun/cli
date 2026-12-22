@@ -23,7 +23,10 @@ type
     function AcceptsRelease(const Build: TSdkBuildInfo): Boolean;
     { Whether a Compiler passes. It builds for its own host and for the targets of its TargetUnits. }
     function AcceptsCompiler(const Compiler: TSdkBuildInfo; const TargetUnits: TSdkBuildInfoArray): Boolean;
-    { Whether a component other than a Compiler passes. }
+    { Whether Target Units pass: on their own, or because they belong to one of Compilers, those that pass. The
+      filter selects Compilers; what is said about one names all its targets. }
+    function AcceptsTargetUnits(const Units: TSdkBuildInfo; const Compilers: TSdkBuildInfoArray): Boolean;
+    { Whether a component of another kind passes. }
     function Accepts(Component: TSdkComponent): Boolean;
     { The installed components of every kind that pass; the caller frees the list. AnyInstalled is True when
       there is any, whether it passes or not. }
@@ -49,13 +52,18 @@ begin
   Builds[High(Builds)] := Build;
 end;
 
+function IsUnitsOfCompiler(const Units, Compiler: TSdkBuildInfo): Boolean;
+begin
+  Result := SameText(Units.FpcVersion, Compiler.FpcVersion) and SameText(Units.GitCommit, Compiler.GitCommit);
+end;
+
 function TargetsOfCompiler(const Compiler: TSdkBuildInfo; const TargetUnits: TSdkBuildInfoArray): TStringArray;
 var
   Units: TSdkBuildInfo;
 begin
   Result := nil;
   for Units in TargetUnits do
-    if SameText(Units.FpcVersion, Compiler.FpcVersion) and SameText(Units.GitCommit, Compiler.GitCommit) then
+    if IsUnitsOfCompiler(Units, Compiler) then
       AppendString(Result, Units.Triplet);
 end;
 
@@ -114,6 +122,18 @@ begin
   Result := False;
 end;
 
+function TSdkFilter.AcceptsTargetUnits(const Units: TSdkBuildInfo; const Compilers: TSdkBuildInfoArray): Boolean;
+var
+  Compiler: TSdkBuildInfo;
+begin
+  Result := AcceptsRelease(Units) and ((not Target.IsKnown) or (Units.Platform = Target));
+  if Result then
+    Exit;
+  for Compiler in Compilers do
+    if IsUnitsOfCompiler(Units, Compiler) then
+      Exit(True);
+end;
+
 function TSdkFilter.Accepts(Component: TSdkComponent): Boolean;
 begin
   Result := AcceptsRelease(Component.BuildInfo) and ((not Target.IsKnown) or Component.SupportsTarget(Target));
@@ -123,7 +143,7 @@ function TSdkFilter.SelectInstalled(out AnyInstalled: Boolean): TSdkComponentLis
 var
   Kind: TSdkComponentKind;
   Installed, TargetUnits: TSdkComponentList;
-  Builds: TSdkBuildInfoArray;
+  Builds, Compilers: TSdkBuildInfoArray;
   Passes: Boolean;
 begin
   AnyInstalled := False;
@@ -134,7 +154,9 @@ begin
     TargetUnits.Free;
   end;
 
+  Compilers := nil;
   Result := TSdkComponentList.Create;
+  // The Compilers come first
   for Kind := Low(TSdkComponentKind) to High(TSdkComponentKind) do
   begin
     Installed := ListInstalledComponents(Kind);
@@ -142,10 +164,12 @@ begin
       AnyInstalled := AnyInstalled or (Installed.Count > 0);
       while Installed.Count > 0 do
       begin
-        if Kind = sckCompiler then
-          Passes := AcceptsCompiler(Installed[0].BuildInfo, Builds)
+        case Kind of
+          sckCompiler:    Passes := AcceptsCompiler(Installed[0].BuildInfo, Builds);
+          sckTargetUnits: Passes := AcceptsTargetUnits(Installed[0].BuildInfo, Compilers);
         else
           Passes := Accepts(Installed[0]);
+        end;
         if Passes then
           Result.Add(Installed.Extract(0))
         else
@@ -154,6 +178,8 @@ begin
     finally
       Installed.Free;
     end;
+    if Kind = sckCompiler then
+      Compilers := BuildsOfKind(Result, sckCompiler);
   end;
 end;
 
@@ -161,22 +187,25 @@ procedure TSdkFilter.SelectRemote(const Index: TSdkIndex; out Compilers: TRemote
   out TargetUnits: TSdkBuildInfoArray);
 var
   Entry: TRemoteComponentEntry;
+  AllUnits, CompilerBuilds: TSdkBuildInfoArray;
   Build: TSdkBuildInfo;
 begin
   Compilers := nil;
   TargetUnits := nil;
+  AllUnits := nil;
+  CompilerBuilds := nil;
   for Entry in Index.TargetUnits do
-  begin
-    Build := Entry.BuildInfo;
-    if AcceptsRelease(Build) and ((not Target.IsKnown) or (Build.Platform = Target)) then
-      AddBuild(TargetUnits, Build);
-  end;
+    AddBuild(AllUnits, Entry.BuildInfo);
   for Entry in Index.Compilers do
-    if AcceptsCompiler(Entry.BuildInfo, TargetUnits) then
+    if AcceptsCompiler(Entry.BuildInfo, AllUnits) then
     begin
       SetLength(Compilers, Length(Compilers) + 1);
       Compilers[High(Compilers)] := Entry;
+      AddBuild(CompilerBuilds, Entry.BuildInfo);
     end;
+  for Build in AllUnits do
+    if AcceptsTargetUnits(Build, CompilerBuilds) then
+      AddBuild(TargetUnits, Build);
 end;
 
 end.

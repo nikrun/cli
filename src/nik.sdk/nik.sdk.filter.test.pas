@@ -104,23 +104,25 @@ begin
   InstallFakeComponent(sckCompiler, 'sdk-331', '3.3.1', 'x86_64-win64', 'aaaa');
   InstallFakeComponent(sckCompiler, 'sdk-322', '3.2.2', 'x86_64-win64', 'bbbb');
   InstallFakeComponent(sckTargetUnits, 'units-331', '3.3.1', 'aarch64-linux', 'aaaa');
+  InstallFakeComponent(sckTargetUnits, 'units-331-mac', '3.3.1', 'x86_64-darwin', 'aaaa');
   // Of a build of 3.2.2 that is not installed
   InstallFakeComponent(sckTargetUnits, 'units-322', '3.2.2', 'aarch64-linux', 'cccc');
   InstallFakeComponent(sckCrossTools, 'tools', '2.45', 'x86_64-win64');
   InstallFakeComponent(sckSysroot, 'sysroot', 'glibc-2.31', 'x86_64-linux');
   InstallFakeComponent(sckDocs, 'docs-331', '3.3.1', '');
 
-  AssertEquals('sdk-322 sdk-331 units-322 units-331 tools sysroot docs-331 ', Installed('', '', ''));
-  AssertEquals('Cross-Tools and Sysroots have no channel', 'sdk-331 units-331 docs-331 ', Installed('insider', '', ''));
+  AssertEquals('sdk-322 sdk-331 units-322 units-331-mac units-331 tools sysroot docs-331 ', Installed('', '', ''));
+  AssertEquals('Cross-Tools and Sysroots have no channel', 'sdk-331 units-331-mac units-331 docs-331 ',
+    Installed('insider', '', ''));
   AssertEquals('sdk-322 units-322 ', Installed('stable', '', ''));
-  AssertEquals('sdk-331 units-331 docs-331 ', Installed('', '3.3.1', ''));
+  AssertEquals('sdk-331 units-331-mac units-331 docs-331 ', Installed('', '3.3.1', ''));
   AssertEquals('a version of their own', 'tools ', Installed('', '2.45', ''));
   AssertEquals('sysroot ', Installed('', 'GLIBC-2.31', ''));
-  AssertEquals('the Compiler with Target Units of its build', 'sdk-331 units-322 units-331 tools ',
+  AssertEquals('the Compiler with all Target Units of its build', 'sdk-331 units-322 units-331-mac units-331 tools ',
     Installed('', '', 'aarch64-linux'));
   AssertEquals('tools sysroot ', Installed('', '', 'x86_64-linux'));
-  AssertEquals('the host', 'sdk-322 sdk-331 ', Installed('', '', 'x86_64-win64'));
-  AssertEquals('all three', 'sdk-331 units-331 ', Installed('insider', '3.3.1', 'aarch64-linux'));
+  AssertEquals('the host', 'sdk-322 sdk-331 units-331-mac units-331 ', Installed('', '', 'x86_64-win64'));
+  AssertEquals('all three', 'sdk-331 units-331-mac units-331 ', Installed('insider', '3.3.1', 'aarch64-linux'));
   AssertEquals('', Installed('', '9.9.9', ''));
 end;
 
@@ -186,6 +188,7 @@ begin
     Mirror.Add(sckCompiler, 'sdk-331', '3.3.1', 'x86_64-win64', 'aaaa');
     Mirror.Add(sckCompiler, 'sdk-322', '3.2.2', 'x86_64-win64', 'bbbb');
     Mirror.Add(sckTargetUnits, 'units-331', '3.3.1', 'aarch64-linux', 'aaaa');
+    Mirror.Add(sckTargetUnits, 'units-331-mac', '3.3.1', 'x86_64-darwin', 'aaaa');
     // Of a build of 3.2.2 that is not in the index
     Mirror.Add(sckTargetUnits, 'units-322', '3.2.2', 'aarch64-linux', 'cccc');
     Mirror.Add(sckDocs, 'docs-331', '3.3.1', '');
@@ -193,12 +196,12 @@ begin
   finally
     Mirror.Free;
   end;
-  AssertSelected('sdk-322 sdk-331 units-322 units-331 ', '', '', '');
-  AssertSelected('sdk-331 units-331 ', 'insider', '', '');
+  AssertSelected('sdk-322 sdk-331 units-322 units-331-mac units-331 ', '', '', '');
+  AssertSelected('sdk-331 units-331-mac units-331 ', 'insider', '', '');
   AssertSelected('sdk-322 units-322 ', '', '3.2.2', '');
-  AssertSelected('sdk-322 sdk-331 ', '', '', 'x86_64-win64');
-  AssertSelected('sdk-331 units-322 units-331 ', '', '', 'aarch64-linux');
-  AssertSelected('', '', '', 'x86_64-darwin');
+  AssertSelected('sdk-322 sdk-331 units-331-mac units-331 ', '', '', 'x86_64-win64');
+  AssertSelected('sdk-331 units-322 units-331-mac units-331 ', '', '', 'aarch64-linux');
+  AssertSelected('', '', '', 'aarch64-darwin');
 end;
 
 initialization

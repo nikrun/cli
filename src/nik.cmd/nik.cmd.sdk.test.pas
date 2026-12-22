@@ -24,6 +24,7 @@ type
     function RunText(const Args: array of string): string;
     function WriteRemoteIndex: string;
     function CrossTarget: TPlatform;
+    function OtherCrossTarget: TPlatform;
     procedure WriteTargetUnits(const UnitsId, FpcVersion, GitCommit: string; Target: TPlatform);
     function HostTriplet: string;
     function RunLogged(const Args: array of string; out Logged: string): string;
@@ -412,6 +413,14 @@ begin
     Result := TPlatform.Parse('aarch64-linux');
 end;
 
+{ A second target; it is listed before CrossTarget. }
+function TSdkCommandRunTests.OtherCrossTarget: TPlatform;
+begin
+  Result := TPlatform.Parse('x86_64-darwin');
+  if Result = GetHostPlatform then
+    Result := TPlatform.Parse('aarch64-darwin');
+end;
+
 procedure TSdkCommandRunTests.WriteTargetUnits(const UnitsId, FpcVersion, GitCommit: string; Target: TPlatform);
 var
   Manifest: TTargetUnitsManifest;
@@ -488,21 +497,26 @@ procedure TSdkCommandRunTests.TestListTargetKeepsCompilersThatBuildIt;
   end;
 
 var
-  Output, Cross: string;
+  Output, Cross, Targets: string;
 begin
   Cross := CrossTarget.Triplet;
+  // Whatever the filter: it selects Compilers and does not change what is said about them
+  Targets := '["' + OtherCrossTarget.Triplet + '", "' + Cross + '"]';
   WriteFakeSdkBuild(FHome, 'cross-sdk', '3.3.1', 'cccccccc', '2026-12-01T00:00:00Z');
   WriteTargetUnits('cross-units', '3.3.1', 'cccccccc', CrossTarget);
+  WriteTargetUnits('other-units', '3.3.1', 'cccccccc', OtherCrossTarget);
   // Target Units of another commit and of another version do not belong to an installed Compiler
   WriteTargetUnits('stale-units', '3.2.2', 'dddddddd', CrossTarget);
 
-  AssertEquals('the Compiler with Target Units of the target', 'cross-sdk["' + Cross + '"] ', SdkIds(Cross));
-  AssertEquals('both Compilers run on this host', 'fake-sdk[] cross-sdk[] ', SdkIds(GetHostPlatform.Triplet));
+  AssertEquals('the Compiler with Target Units of the target', 'cross-sdk' + Targets + ' ', SdkIds(Cross));
+  AssertEquals('both Compilers run on this host', 'fake-sdk[] cross-sdk' + Targets + ' ',
+    SdkIds(GetHostPlatform.Triplet));
 
   Output := RunText(['sdk', 'list', '--target', Cross]);
   AssertTrue('the Compiler: ' + Output, Pos('3.3.1', Output) > 0);
   // The narrow test terminal wraps the triplet, so the column title stands for it
   AssertTrue('its target: ' + Output, Pos('TARGETS', Output) > 0);
+  AssertTrue('its other target: ' + Output, Pos('darw', Output) > 0);
   AssertTrue('not the Compiler without them: ' + Output, Pos('3.2.2', Output) = 0);
 end;
 
@@ -1018,7 +1032,7 @@ end;
 procedure TSdkCommandRunTests.TestListRemoteFilters;
 var
   Mirror: TFakeSdkMirror;
-  Url: string;
+  Url, Targets: string;
 
   function SdkIds(const Flag, Value: string): string;
   var
@@ -1043,18 +1057,22 @@ begin
     Mirror.Add(sckCompiler, 'idx-331', '3.3.1', HostTriplet, 'cccccccc');
     Mirror.Add(sckCompiler, 'idx-324', '3.2.4', HostTriplet, 'bbbbbbbb');
     Mirror.Add(sckTargetUnits, 'idx-units', '3.3.1', CrossTarget.Triplet, 'cccccccc');
+    Mirror.Add(sckTargetUnits, 'idx-units-2', '3.3.1', OtherCrossTarget.Triplet, 'cccccccc');
     Mirror.Add(sckTargetUnits, 'idx-other-units', '3.2.4', CrossTarget.Triplet, 'dddddddd');
     Url := Mirror.IndexUrl;
   finally
     Mirror.Free;
   end;
+  Targets := '["' + OtherCrossTarget.Triplet + '", "' + CrossTarget.Triplet + '"]';
   AssertEquals('idx-324[] ', SdkIds('--channel', 'stable'));
-  AssertEquals('idx-331["' + CrossTarget.Triplet + '"] ', SdkIds('--version', '3.3.1'));
-  AssertEquals('both Compilers run on this host', 'idx-324[] idx-331[] ', SdkIds('--target', HostTriplet));
-  AssertEquals('the Compiler with Target Units of the target', 'idx-331["' + CrossTarget.Triplet + '"] ',
+  AssertEquals('idx-331' + Targets + ' ', SdkIds('--version', '3.3.1'));
+  AssertEquals('both Compilers run on this host', 'idx-324[] idx-331' + Targets + ' ', SdkIds('--target', HostTriplet));
+  AssertEquals('the Compiler with Target Units of the target', 'idx-331' + Targets + ' ',
     SdkIds('--target', CrossTarget.Triplet));
-  AssertContains('each target once', 'Cross targets: ' + CrossTarget.Triplet + #10,
-    RunText(['sdk', 'list', '--remote', '--index-url', Url]));
+  Targets := 'Cross targets: ' + CrossTarget.Triplet + ', ' + OtherCrossTarget.Triplet + #10;
+  AssertContains('each target once', Targets, RunText(['sdk', 'list', '--remote', '--index-url', Url]));
+  AssertContains('all targets of the listed Compilers', Targets,
+    RunText(['sdk', 'list', '--remote', '--index-url', Url, '--target', CrossTarget.Triplet]));
   AssertContains('text', 'No remote SDK components matched the specified filters.',
     RunText(['sdk', 'list', '--remote', '--index-url', Url, '--version', '9.9.9']));
 end;
