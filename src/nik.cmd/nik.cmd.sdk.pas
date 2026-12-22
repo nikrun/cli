@@ -1239,7 +1239,6 @@ function TSdkUninstallCommand.Execute(Context: TCommandContext): Integer;
 var
   FpcVersion, TargetFlag: string;
   Target: TPlatform;
-  Units: TTargetUnitsManifest;
   Res: TSdkUninstallResult;
 begin
   FpcVersion := Context.Args[0];
@@ -1249,7 +1248,7 @@ begin
     Target := ResolvePlatformTriplet(RequireValidTargetTriplet(TargetFlag));
 
   // For the machine itself --target may mean its Compiler: it rarely has Target Units
-  if Target.IsKnown and ((Target <> GetHostPlatform) or TryFindInstalledTargetUnits(FpcVersion, Target, '', Units)) then
+  if Target.IsKnown and ((Target <> GetHostPlatform) or HasTargetUnits(FpcVersion, Target)) then
     Res := UninstallTargetUnits(FpcVersion, Target)
   else
     Res := UninstallCompiler(FpcVersion);

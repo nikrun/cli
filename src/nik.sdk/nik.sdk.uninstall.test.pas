@@ -22,6 +22,9 @@ type
     procedure TestCompilerOfAnotherHost;
     procedure TestCompanionsStayWithoutTargetUnits;
     procedure TestTargetUnits;
+    procedure TestDamagedTargetUnits;
+    procedure TestDamagedCompiler;
+    procedure TestADirectoryWithTheIdOfAnother;
     procedure TestNothingToRemove;
   end;
 
@@ -134,6 +137,45 @@ begin
   AssertResult(UninstallTargetUnits('3.3.1', PlatformX86_64Linux), 'units-new ', 'units-old ');
   AssertResult(UninstallTargetUnits('3.3.1', PlatformX86_64Linux), 'units-old sysroot-x64 ', '');
   AssertResult(UninstallTargetUnits('3.3.1', PlatformAarch64Linux), 'units-arm tools ', '');
+end;
+
+procedure TSdkUninstallTests.TestDamagedTargetUnits;
+var
+  Damaged: string;
+begin
+  InstallFakeComponent(sckTargetUnits, 'units-old', '3.3.1', 'x86_64-linux', 'aaaa', '2026-01-01T00:00:00Z');
+  Damaged := InstallFakeComponent(sckTargetUnits, 'units-new', '3.3.1', 'x86_64-linux', 'bbbb', '2026-06-01T00:00:00Z');
+  DeleteDirectoryRecursive(JoinPath(Damaged, 'units'));
+  InstallFakeComponent(sckSysroot, 'sysroot-x64', 'glibc-2.31', 'x86_64-linux');
+  AssertResult(UninstallTargetUnits('3.3.1', PlatformX86_64Linux), 'units-new ', 'units-old ');
+
+  DeleteDirectoryRecursive(JoinPath(GetNikrunTargetUnitsDir, 'units-old/units'));
+  AssertTrue('damaged ones count', HasTargetUnits(' 3.3.1 ', PlatformX86_64Linux));
+  AssertFalse(HasTargetUnits('3.2.2', PlatformX86_64Linux));
+  AssertFalse(HasTargetUnits('3.3.1', PlatformAarch64Linux));
+  AssertResult(UninstallTargetUnits('3.3.1', PlatformX86_64Linux), 'units-old sysroot-x64 ', '');
+  AssertFalse(HasTargetUnits('3.3.1', PlatformX86_64Linux));
+end;
+
+procedure TSdkUninstallTests.TestDamagedCompiler;
+begin
+  DeleteDirectoryRecursive(JoinPath(
+    InstallFakeComponent(sckCompiler, 'sdk-331', '3.3.1', GetHostPlatform.Triplet), 'bin'));
+  AssertResult(UninstallCompiler('3.3.1'), 'sdk-331 ', '');
+end;
+
+procedure TSdkUninstallTests.TestADirectoryWithTheIdOfAnother;
+var
+  Copied, Other: string;
+begin
+  // A copied directory: its component.json still names the one it was copied from
+  Other := InstallFakeComponent(sckTargetUnits, 'units-arm', '3.3.1', 'aarch64-linux');
+  Copied := JoinPath(GetNikrunTargetUnitsDir, 'units-copy');
+  WriteFakeComponent(Copied, sckTargetUnits, 'units-arm', '3.3.1', 'x86_64-linux');
+  DeleteDirectoryRecursive(JoinPath(Copied, 'units'));
+  AssertResult(UninstallTargetUnits('3.3.1', PlatformX86_64Linux), 'units-arm ', '');
+  AssertFalse('the copy is gone', DirectoryExists(Copied));
+  AssertTrue('the one it names stays', DirectoryExists(Other));
 end;
 
 procedure TSdkUninstallTests.TestNothingToRemove;

@@ -24,14 +24,16 @@ type
 { Removes the Compiler that builds with Version use, else one of another host. When none of Version remains,
   its Documentation and Target Units go too. The caller frees the result. }
 function UninstallCompiler(const Version: string): TSdkUninstallResult;
-{ Removes the newest Target Units of Version for Target. The caller frees the result. }
+{ Whether Target Units of Version for Target are installed, damaged ones included. }
+function HasTargetUnits(const Version: string; Target: TPlatform): Boolean;
+{ Removes the newest Target Units of Version for Target, damaged or not. The caller frees the result. }
 function UninstallTargetUnits(const Version: string; Target: TPlatform): TSdkUninstallResult;
 
 implementation
 
 uses
   SysUtils, nik.types, nik.sdk, nik.sdk.installed, nik.sdk.component.compiler, nik.sdk.component.targetunits,
-  nik.sdk.component.crosstools, nik.sdk.resolve, nik.sdk.resolve.cross;
+  nik.sdk.component.crosstools, nik.sdk.resolve;
 
 constructor TSdkUninstallResult.Create;
 begin
@@ -170,24 +172,51 @@ begin
   end;
 end;
 
+{ The newest Target Units of FpcVersion for Target, damaged or not; nil without any. The caller frees them. }
+function FindTargetUnits(const FpcVersion: string; Target: TPlatform): TSdkComponent;
+var
+  List: TSdkComponentList;
+  I: Integer;
+begin
+  Result := nil;
+  List := ListInstalledComponents(sckTargetUnits);
+  try
+    for I := 0 to List.Count - 1 do
+      if SameText(List[I].BuildInfo.FpcVersion, FpcVersion) and List[I].SupportsTarget(Target) then
+        Exit(List.Extract(I));
+  finally
+    List.Free;
+  end;
+end;
+
+function HasTargetUnits(const Version: string; Target: TPlatform): Boolean;
+var
+  Units: TSdkComponent;
+begin
+  Units := FindTargetUnits(Trim(Version), Target);
+  Result := Units <> nil;
+  Units.Free;
+end;
+
 function UninstallTargetUnits(const Version: string; Target: TPlatform): TSdkUninstallResult;
 var
   TrimmedVer: string;
-  Units: TTargetUnitsManifest;
+  Units: TSdkComponent;
 begin
   TrimmedVer := Trim(Version);
   if TrimmedVer = '' then
     raise ENikError.Create('Missing Free Pascal version to uninstall Target Units.');
   if not Target.IsKnown then
     raise ENikError.Create('Missing target triplet to uninstall Target Units.');
-  if not TryFindInstalledTargetUnits(TrimmedVer, Target, '', Units) then
+  Units := FindTargetUnits(TrimmedVer, Target);
+  if Units = nil then
     raise ENikError.CreateFmt(
       'Installed Target Units `%s` for target `%s` not found. Run `nik sdk list` to inspect installed components.',
       [TrimmedVer, Target.Triplet]);
 
   Result := TSdkUninstallResult.Create;
   try
-    Remove(Result, TSdkTargetUnits.Create(Units));
+    Remove(Result, Units);
     if HandleVersion(Result, sckTargetUnits, TrimmedVer, Target, True) = 0 then
       RemoveUnusedCompanions(Result);
   except

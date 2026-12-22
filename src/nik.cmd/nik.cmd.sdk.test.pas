@@ -46,6 +46,7 @@ type
     procedure TestUninstallReportsEveryRemovedComponent;
     procedure TestUninstallKeepsWhatOtherBuildsNeed;
     procedure TestUninstallTargetUnitsOnly;
+    procedure TestUninstallDamagedTargetUnitsOfTheHost;
     procedure TestInstallEveryLocalKind;
     procedure TestInstallForTargetFromIndex;
     procedure TestUpdateOfEveryKind;
@@ -690,6 +691,21 @@ begin
   Output := RunText(['sdk', 'uninstall', '3.3.1']);
   AssertContains('the other build', 'Compiler 3.3.1 (' + HostTriplet + ') stays installed as old-sdk. Run nik sdk uninstall 3.3.1 ' +
     'again to remove it too.', Output);
+end;
+
+procedure TSdkCommandRunTests.TestUninstallDamagedTargetUnitsOfTheHost;
+var
+  Output: string;
+begin
+  WriteFakeSdkBuild(FHome, 'host-sdk', '3.3.1', 'cccccccc', '2026-12-01T00:00:00Z');
+  DeleteDirectoryRecursive(JoinPath(
+    InstallFakeComponent(sckTargetUnits, 'host-units', '3.3.1', HostTriplet, 'cccccccc'), 'units'));
+  Output := RunText(['sdk', 'uninstall', '3.3.1', '--target', HostTriplet]);
+  AssertContains('the Target Units', 'Removed Target Units host-units', Output);
+  AssertTrue('not the Compiler', DirectoryExists(JoinPath(GetNikrunCompilersDir, 'host-sdk')));
+
+  Output := RunText(['sdk', 'uninstall', '3.3.1', '--target', HostTriplet]);
+  AssertContains('without Target Units the Compiler', 'Removed Compiler host-sdk', Output);
 end;
 
 procedure TSdkCommandRunTests.TestUninstallTargetUnitsOnly;
