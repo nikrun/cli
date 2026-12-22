@@ -23,6 +23,9 @@ function GetNikrunTemplateFile: string;
 function JoinPath(const ABase, ARelative: string): string;
 function IsAbsolutePath(const APath: string): Boolean;
 function ResolveRelativePath(const ABaseDir, APath: string): string;
+{ True when both paths name the same place: '..', separators and relative paths are resolved, a trailing
+  separator does not count, case-insensitive on Windows. Links are not followed. An empty path names no place. }
+function SamePath(const A, B: string): Boolean;
 { True for Path equal to Base or below it, after '..' and separators are resolved; case-insensitive on
   Windows. Links are not followed. }
 function IsPathInside(const Path, Base: string): Boolean;
@@ -84,7 +87,8 @@ function InspectSearchDirectoryPath(const BaseDir, RawPath: string): TSearchDire
 function FormatSearchDirectoryMessage(const FieldName, RawPath: string;
   const Check: TSearchDirectoryCheck): string;
 
-{ True when A and B name the same path text: case-insensitive on Windows, exact elsewhere. }
+{ True when A and B are the same path text, for paths already in one form: case-insensitive on Windows, exact
+  elsewhere, nothing is resolved (see SamePath). }
 function SamePathText(const A, B: string): Boolean;
 
 implementation
@@ -169,17 +173,24 @@ begin
     Result := ExpandFileName(JoinPath(ABaseDir, Trimmed));
 end;
 
+{ Path resolved, with a trailing separator: the form in which two directories compare. }
+function ResolvedWithSeparator(const Path: string): string;
+begin
+  Result := IncludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Path)));
+end;
+
+function SamePath(const A, B: string): Boolean;
+begin
+  Result := (A <> '') and (B <> '') and SamePathText(ResolvedWithSeparator(A), ResolvedWithSeparator(B));
+end;
+
 function IsPathInside(const Path, Base: string): Boolean;
 var
   P, B: string;
 begin
-  P := IncludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Path)));
-  B := IncludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Base)));
-  {$IFDEF WINDOWS}
-  Result := (Length(P) >= Length(B)) and SameText(Copy(P, 1, Length(B)), B);
-  {$ELSE}
-  Result := (Length(P) >= Length(B)) and (Copy(P, 1, Length(B)) = B);
-  {$ENDIF}
+  P := ResolvedWithSeparator(Path);
+  B := ResolvedWithSeparator(Base);
+  Result := (Length(P) >= Length(B)) and SamePathText(Copy(P, 1, Length(B)), B);
 end;
 
 { A directory given from the root: 'C:\x', 'C:/x' or '\\server\share' on Windows ('C:x' and '\x' depend on

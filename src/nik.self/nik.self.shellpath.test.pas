@@ -8,7 +8,6 @@ uses
 type
   TSelfShellPathTests = class(TTestCase)
   published
-    procedure TestSameFilePath;
     procedure TestIsDirInCurrentPathEnv;
     procedure TestWindowsPathListHelpers;
     procedure TestWindowsPathListWithQuotesAndEmptyEntries;
@@ -20,25 +19,6 @@ implementation
 
 uses
   nik.paths, nik.self.shellpath;
-
-procedure TSelfShellPathTests.TestSameFilePath;
-var
-  Base: string;
-begin
-  Base := JoinPath(GetCurrentDir, 'Some');
-  AssertTrue('a trailing separator', SameFilePath(Base, IncludeTrailingPathDelimiter(Base)));
-  AssertTrue('either separator', SameFilePath(Base + '/a', Base + '\a'));
-  AssertTrue('dots', SameFilePath(Base, JoinPath(Base, 'x/..')));
-  AssertTrue('blanks around it', SameFilePath(' ' + Base + ' ', Base));
-  AssertFalse(SameFilePath(Base, Base + '2'));
-  AssertFalse('no path is no place', SameFilePath('', ''));
-  AssertFalse(SameFilePath(' ', GetCurrentDir));
-  {$IFDEF WINDOWS}
-  AssertTrue(SameFilePath(Base, UpperCase(Base)));
-  {$ELSE}
-  AssertFalse(SameFilePath(Base, JoinPath(GetCurrentDir, 'some')));
-  {$ENDIF}
-end;
 
 procedure TSelfShellPathTests.TestIsDirInCurrentPathEnv;
 var

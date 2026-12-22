@@ -9,9 +9,6 @@ const
   SelfProfileMarkerStart = '# >>> nikrun >>>';
   SelfProfileMarkerEnd   = '# <<< nikrun <<<';
 
-{ True when both paths name the same place: '..' and separators are resolved, a trailing separator does not
-  count, case-insensitive on Windows. An empty path is the same as none. }
-function SameFilePath(const LeftPath, RightPath: string): Boolean;
 { True when TargetDir is a directory of the PATH of this process. }
 function IsDirInCurrentPathEnv(const TargetDir: string): Boolean;
 
@@ -29,21 +26,6 @@ implementation
 
 uses
   SysUtils, nik.types, nik.paths;
-
-function SameFilePath(const LeftPath, RightPath: string): Boolean;
-var
-  NormLeft, NormRight: string;
-begin
-  if (Trim(LeftPath) = '') or (Trim(RightPath) = '') then
-    Exit(False);
-  NormLeft := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Trim(LeftPath))));
-  NormRight := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(Trim(RightPath))));
-  {$IFDEF WINDOWS}
-  Result := SameText(NormLeft, NormRight);
-  {$ELSE}
-  Result := NormLeft = NormRight;
-  {$ENDIF}
-end;
 
 function IsDirInCurrentPathEnv(const TargetDir: string): Boolean;
 var
@@ -66,7 +48,7 @@ begin
       Seg := Trim(Copy(Rest, 1, P - 1));
       Delete(Rest, 1, P);
     end;
-    if (Seg <> '') and SameFilePath(Seg, TargetDir) then
+    if (Seg <> '') and SamePath(Seg, TargetDir) then
       Exit(True);
   end;
 end;

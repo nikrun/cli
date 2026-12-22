@@ -61,24 +61,14 @@ end;
 
 function IsExcludedProjectSubdir(const ProjectDir, DirPath: string): Boolean;
 var
-  NormProj, NormDir, Rel, Seg: string;
+  Base, Rel, Seg: string;
   Parts: TStringArray;
   I: Integer;
 begin
-  NormProj := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(ProjectDir)));
-  NormDir := ExcludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(DirPath)));
-  {$IFDEF WINDOWS}
-  if SameText(NormProj, NormDir) then
-    Exit(False);
-  if not SameText(Copy(NormDir, 1, Length(NormProj) + 1), NormProj + DirectorySeparator) then
+  if not IsPathInside(DirPath, ProjectDir) then
     Exit(True);
-  {$ELSE}
-  if NormProj = NormDir then
-    Exit(False);
-  if Copy(NormDir, 1, Length(NormProj) + 1) <> NormProj + DirectorySeparator then
-    Exit(True);
-  {$ENDIF}
-  Rel := Copy(NormDir, Length(NormProj) + 2, MaxInt);
+  Base := IncludeTrailingPathDelimiter(ExpandFileName(NormalizeNativeSeparators(ProjectDir)));
+  Rel := Copy(ExpandFileName(NormalizeNativeSeparators(DirPath)), Length(Base) + 1, MaxInt);
   Parts := Rel.Split([DirectorySeparator]);
   for I := 0 to High(Parts) do
   begin
@@ -90,21 +80,6 @@ begin
       Exit(True);
   end;
   Result := False;
-end;
-
-function SameExpandedPath(const PathA, PathB: string): Boolean;
-var
-  NormA, NormB: string;
-begin
-  if (PathA = '') or (PathB = '') then
-    Exit(False);
-  NormA := ExpandFileName(NormalizeNativeSeparators(PathA));
-  NormB := ExpandFileName(NormalizeNativeSeparators(PathB));
-  {$IFDEF WINDOWS}
-  Result := SameText(NormA, NormB);
-  {$ELSE}
-  Result := NormA = NormB;
-  {$ENDIF}
 end;
 
 procedure SortStringsCaseInsensitive(var Items: TStringArray);
@@ -161,7 +136,7 @@ begin
              (BaseLower = 'nik_test_cov_init') then
             Continue;
           FullFile := ExpandFileName(JoinPath(DirPath, SR.Name));
-          if (ResolvedEntry <> '') and SameExpandedPath(FullFile, ResolvedEntry) then
+          if (ResolvedEntry <> '') and SamePath(FullFile, ResolvedEntry) then
             Continue;
           AppendString(DirFiles, FullFile);
         until FindNext(SR) <> 0;
@@ -253,7 +228,7 @@ var
     K: Integer;
   begin
     for K := 0 to High(DirBuckets) do
-      if SameExpandedPath(DirBuckets[K], SourceDir) then
+      if SamePath(DirBuckets[K], SourceDir) then
         Exit(JoinPath(SlotPaths.OverlayDir, 'u' + IntToStr(K)));
     DirIndex := Length(DirBuckets);
     SetLength(DirBuckets, DirIndex + 1);
@@ -341,7 +316,7 @@ begin
       Continue;
     for J := 0 to High(Session.Files) do
       if (Session.Files[J].OverlayPath <> '') and
-         SameExpandedPath(Diagnostics[I].FilePath, Session.Files[J].OverlayPath) then
+         SamePath(Diagnostics[I].FilePath, Session.Files[J].OverlayPath) then
       begin
         Diagnostics[I].FilePath := Session.Files[J].FilePath;
         Break;

@@ -23,6 +23,7 @@ type
     procedure TestACopyKeepsTheBomOfItsFile;
     procedure TestTheCompilerReadsTheCopyBeforeTheFile;
     procedure TestTheFileOfAPathTheCompilerNames;
+    procedure TestAFileIsFoundInAnySpellingOfItsPath;
   end;
 
 implementation
@@ -176,6 +177,33 @@ begin
   AssertEquals('no file with this name', -1, FOverlay.IndexOfFileName('b.pas'));
   AssertEquals(0, FOverlay.IndexOfUri(Uri));
   AssertEquals('not open', -1, FOverlay.IndexOfUri('file:///b.pas'));
+end;
+
+procedure TLspOverlayTests.TestAFileIsFoundInAnySpellingOfItsPath;
+var
+  Dirs: TStringArray;
+  Lib, Copied, CopyDir: string;
+begin
+  Lib := ProjectPath('lib/open.pas');
+  OpenText(FDocs, Lib, 'unit open;');
+  Sync;
+  Copied := FOverlay.Files[0].OverlayPath;
+  CopyDir := ExtractFileDir(Copied);
+  AssertEquals('either separator', Copied, FOverlay.CopyOrFile(NormalizeForwardSlashes(Lib)));
+  AssertEquals('dots', Copied, FOverlay.CopyOrFile(ProjectPath('src/../lib/open.pas')));
+  {$IFDEF WINDOWS}
+  AssertEquals('case does not count on Windows', Copied, FOverlay.CopyOrFile(UpperCase(Lib)));
+  {$ELSE}
+  AssertEquals('case counts', '', FOverlay.CopyOrFile(ProjectPath('lib/Open.pas')));
+  {$ENDIF}
+  AssertEquals('no path', '', FOverlay.CopyOrFile(''));
+
+  Dirs := nil;
+  SetLength(Dirs, 1);
+  Dirs[0] := IncludeTrailingPathDelimiter(ExtractFileDir(Lib));
+  Dirs := FOverlay.WithOverlayDirs(Dirs);
+  AssertEquals('a directory with a trailing separator', 2, Length(Dirs));
+  AssertEquals(CopyDir, Dirs[0]);
 end;
 
 initialization

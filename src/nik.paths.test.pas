@@ -42,6 +42,7 @@ type
   published
     procedure TestJoinPath;
     procedure TestSamePathText;
+    procedure TestSamePath;
     procedure TestIsAbsolutePath;
     procedure TestExecutableSearchSkipsTheCurrentDirectory;
     procedure TestResolveRelativePath;
@@ -216,6 +217,28 @@ begin
   {$ENDIF}
 end;
 
+procedure TPathHelperTests.TestSamePath;
+var
+  Base: string;
+begin
+  Base := JoinPath(GetCurrentDir, 'Some');
+  AssertTrue('a trailing separator', SamePath(Base, IncludeTrailingPathDelimiter(Base)));
+  AssertTrue('either separator', SamePath(Base + '/a', Base + '\a'));
+  AssertTrue('dots', SamePath(Base, JoinPath(Base, 'x/..')));
+  AssertTrue('a relative path', SamePath(Base, 'Some'));
+  AssertTrue('a root', SamePath(ExtractFileDrive(Base) + '/', ExtractFileDrive(Base) + '/x/..'));
+  AssertFalse('another name', SamePath(Base, Base + '2'));
+  AssertFalse('the directory above', SamePath(Base, GetCurrentDir));
+  AssertFalse('no path is no place', SamePath('', ''));
+  AssertFalse('nor the current directory', SamePath('', GetCurrentDir));
+  AssertFalse('a blank belongs to the name', SamePath(' ' + Base, Base));
+  {$IFDEF WINDOWS}
+  AssertTrue('case does not count on Windows', SamePath(Base, UpperCase(Base)));
+  {$ELSE}
+  AssertFalse('case counts', SamePath(Base, JoinPath(GetCurrentDir, 'some')));
+  {$ENDIF}
+end;
+
 procedure TPathHelperTests.TestExecutableSearchSkipsTheCurrentDirectory;
 const
   Tool = 'nik-unit-probe-tool';
@@ -288,6 +311,9 @@ begin
   AssertTrue('".." that stays below', IsPathInside(JoinPath(Base, 'src/../lib'), Base));
   AssertFalse('".." that leaves', IsPathInside(JoinPath(Base, 'src/../../other'), Base));
   AssertFalse('a sibling with the base as prefix', IsPathInside(Base + '-other', Base));
+  AssertTrue('the base with a trailing separator', IsPathInside(JoinPath(Base, 'src'), Base + DirectorySeparator));
+  AssertTrue('either separator', IsPathInside(Base + '/src', NormalizeForwardSlashes(Base)));
+  AssertTrue('below the root', IsPathInside(Base, ExtractFileDrive(Base) + DirectorySeparator));
   AssertFalse('the parent', IsPathInside(ExpandFileName(GetTempDir(False)), Base));
   {$IFDEF WINDOWS}
   AssertTrue('case does not count on Windows', IsPathInside(UpperCase(JoinPath(Base, 'src')), Base));

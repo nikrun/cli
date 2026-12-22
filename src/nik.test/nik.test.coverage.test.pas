@@ -15,6 +15,7 @@ type
   published
     procedure TestSupportUnitFileNameConvention;
     procedure TestDiscoversOnlyCoverableProjectUnits;
+    procedure TestDiscoversOnlyUnitsOfTheProjectItself;
     procedure TestInstrumentsBranchesLoopsTryAndPreservesLineCount;
     procedure TestSkipsTypeOnlyUnitsAndInactiveConditionals;
     procedure TestAppliesRawHitsPerTestJsonAndLcov;
@@ -83,6 +84,44 @@ begin
   AssertEquals(2, Length(Found));
   AssertEquals('calc.pas', ExtractFileName(Found[0]));
   AssertEquals('unused.pas', ExtractFileName(Found[1]));
+end;
+
+procedure TTestCoverageTests.TestDiscoversOnlyUnitsOfTheProjectItself;
+var
+  Proj: string;
+
+  procedure WriteUnit(const RelativePath: string);
+  begin
+    WriteFileTextUtf8(JoinPath(Proj, RelativePath), 'unit x; interface implementation end.');
+  end;
+
+  { The names of the units found with the unit path UnitPath. }
+  function FoundIn(const ProjectDir, UnitPath: string): string;
+  var
+    Path: string;
+  begin
+    Result := '';
+    for Path in DiscoverCoverableUnitFiles(ProjectDir, '', [UnitPath]) do
+      Result := Result + ExtractFileName(Path) + ' ';
+  end;
+
+begin
+  Proj := JoinPath(FTempDir, 'proj');
+  WriteUnit('root.pas');
+  WriteUnit('src/vendor/deep.pas');
+  WriteUnit('src/.WORK/tmp.pas');
+  WriteUnit('vendor/lib.pas');
+  WriteUnit('../proj-other/sibling.pas');
+  AssertEquals('the project directory itself', 'root.pas ', FoundIn(Proj, '.'));
+  AssertEquals('with a trailing separator', 'root.pas ', FoundIn(IncludeTrailingPathDelimiter(Proj), './'));
+  AssertEquals('only vendor in the project directory is excluded', 'deep.pas ', FoundIn(Proj, 'src/vendor'));
+  AssertEquals('', FoundIn(Proj, 'vendor'));
+  AssertEquals('a work directory in any case', '', FoundIn(Proj, 'src/.WORK'));
+  AssertEquals('".." that stays in the project', 'root.pas ', FoundIn(Proj, 'src/..'));
+  AssertEquals('a sibling with the project as prefix', '', FoundIn(Proj, '../proj-other'));
+  {$IFDEF WINDOWS}
+  AssertEquals('case does not count on Windows', 'root.pas ', FoundIn(UpperCase(Proj), Proj));
+  {$ENDIF}
 end;
 
 procedure TTestCoverageTests.TestInstrumentsBranchesLoopsTryAndPreservesLineCount;

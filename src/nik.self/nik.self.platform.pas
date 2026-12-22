@@ -142,7 +142,7 @@ end;
 { BinDir as the profiles name it: the default directory through $HOME. }
 function TUnixSelfPlatform.PathExpression(const BinDir: string): string;
 begin
-  if SameFilePath(BinDir, JoinPath(JoinPath(UserHomeDir, '.nikrun'), 'bin')) then
+  if SamePath(BinDir, JoinPath(JoinPath(UserHomeDir, '.nikrun'), 'bin')) then
     Result := '$HOME/.nikrun/bin'
   else
     Result := BinDir;
@@ -398,7 +398,7 @@ begin
   // Only remove the Installed Apps entry if it belongs to this NikrunHome (or lacks an InstallLocation),
   // so uninstalling an isolated --nikrun-home sandbox never deletes the user's primary registration.
   if RegReadCurrentUserString(FUninstallKey, 'InstallLocation', RecordedLocation, ValType) and
-     (Trim(RecordedLocation) <> '') and (not SameFilePath(RecordedLocation, Location.NikrunHome)) then
+     (Trim(RecordedLocation) <> '') and (not SamePath(Trim(RecordedLocation), Location.NikrunHome)) then
     Exit(False);
 
   Result := RegDeleteKeyW(HKEY_CURRENT_USER, PWideChar(WideSubKey)) = ERROR_SUCCESS;

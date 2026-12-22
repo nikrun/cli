@@ -45,15 +45,6 @@ implementation
 uses
   Classes, nik.types, nik.paths, nik.fs;
 
-function SameFilePathNative(const A, B: string): Boolean;
-begin
-  {$IFDEF WINDOWS}
-  Result := SameText(NormalizeNativeSeparators(A), NormalizeNativeSeparators(B));
-  {$ELSE}
-  Result := NormalizeNativeSeparators(A) = NormalizeNativeSeparators(B);
-  {$ENDIF}
-end;
-
 function ToForwardSlashLower(const APath: string): string;
 var
   I: Integer;
@@ -180,7 +171,7 @@ begin
         begin
           KeepFile := False;
           for I := 0 to High(AActiveEntries) do
-            if SameFilePathNative(FullItem, AActiveEntries[I].OverlayPath) then
+            if SamePath(FullItem, AActiveEntries[I].OverlayPath) then
             begin
               KeepFile := True;
               Break;
@@ -281,7 +272,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(Files) do
-    if SameFilePathNative(OrigPath, Files[I].OrigPath) then
+    if SamePath(OrigPath, Files[I].OrigPath) then
       Exit(Files[I].OverlayPath);
   if FileExists(OrigPath) then
     Result := OrigPath
@@ -297,7 +288,7 @@ begin
   for I := 0 to High(Dirs) do
   begin
     for J := 0 to High(Files) do
-      if SameFilePathNative(ExtractFileDir(Files[J].OrigPath), Dirs[I]) then
+      if SamePath(ExtractFileDir(Files[J].OrigPath), Dirs[I]) then
         AppendUniqueDir(Result, ExtractFileDir(Files[J].OverlayPath));
     AppendUniqueDir(Result, Dirs[I]);
   end;
@@ -311,7 +302,7 @@ begin
   SlashLower := ToForwardSlashLower(Path);
   for I := 0 to High(Files) do
   begin
-    if SameFilePathNative(Path, Files[I].OverlayPath) then
+    if SamePath(Path, Files[I].OverlayPath) then
       Exit(I);
     Suffix := Files[I].RelSlashSuffix;
     if (Suffix <> '') and (Length(SlashLower) >= Length(Suffix)) and

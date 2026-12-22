@@ -207,7 +207,7 @@ begin
 
   EnsureDirExists(Result.BinDir);
 
-  if SameFilePath(SrcExe, Result.BinaryPath) then
+  if SamePath(SrcExe, Result.BinaryPath) then
   begin
     Result.AlreadyInPlace := True;
     EnsureBinariesExecutable(Result.BinDir);
@@ -325,7 +325,7 @@ begin
 
   if FileExists(Result.BinaryPath) then
   begin
-    Removal := Platform.RemoveBinary(Location, SameFilePath(CurExe, Result.BinaryPath));
+    Removal := Platform.RemoveBinary(Location, SamePath(CurExe, Result.BinaryPath));
     Result.DeferredBinaryPath := Removal.BinaryPath;
     Result.BinaryRemoved := True;
   end;
