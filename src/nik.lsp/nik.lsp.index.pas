@@ -449,6 +449,8 @@ begin
     'Nikrun workspace paths and defines',
     '', '', da_Block
   );
+  BlockTempl.AddChild(TDefineTemplate.Create('ModeSwitches', 'Mode switches of the options',
+    ExternalMacroStart + 'ModeSwitches', ModeSwitchesInUse, da_DefineRecurse));
 
   for I := Low(ADirs) to High(ADirs) do
   begin
@@ -536,7 +538,7 @@ type
     TargetOs: string;
     TargetCpuArch: string;
     // Command line options of the compiler
-    FpcOptions: string;
+    FpcOptions: TStringArray;
     ProjectDir: string;
     // Where CodeTools keeps what it asked the compiler ('': nowhere)
     CacheDir: string;
@@ -549,6 +551,8 @@ type
     Undefines: TStringArray;
     EntryPath: string;
     procedure AddFpcOption(const Option: string);
+    { FpcOptions as one command line. }
+    function FpcCommandLine: string;
     procedure AddUnitPath(const Path: string);
     procedure AddIncludePath(const Path: string);
     { Takes the newest installed compiler for the host, if there is one. }
@@ -557,11 +561,21 @@ type
 
 procedure TCodeToolsSettings.AddFpcOption(const Option: string);
 begin
-  if Trim(Option) = '' then
-    Exit;
-  if FpcOptions <> '' then
-    FpcOptions := FpcOptions + ' ';
-  FpcOptions := FpcOptions + QuoteFpcOptIfNeeded(Option);
+  if Trim(Option) <> '' then
+    AppendString(FpcOptions, Option);
+end;
+
+function TCodeToolsSettings.FpcCommandLine: string;
+var
+  Option: string;
+begin
+  Result := '';
+  for Option in FpcOptions do
+  begin
+    if Result <> '' then
+      Result := Result + ' ';
+    Result := Result + QuoteFpcOptIfNeeded(Option);
+  end;
 end;
 
 procedure TCodeToolsSettings.AddUnitPath(const Path: string);
@@ -680,18 +694,22 @@ begin
 end;
 
 { Sets CodeTools up with the compiler of Settings, in place of the one it had. }
-procedure InitCodeTools(const Settings: TCodeToolsSettings);
+procedure InitCodeTools(Settings: TCodeToolsSettings);
 var
   Options: TCodeToolsOptions;
   ConfigPath: string;
+  Mode: TCompilerMode;
 begin
+  Mode := UseModeOptions(Settings.FpcOptions);
   // CodeToolBoss.Init appends its compiler and source templates; drop those of the previous configuration
   RemoveCodeToolsCompilerTemplates;
   if not Settings.HasSdk then
   begin
-    // Without a compiler to ask, the options themselves give mode, mode switches and defines
+    // Without a compiler to ask, the options themselves give mode and defines. CodeTools takes the last -M for
+    // the mode, also when it is a mode switch.
+    Settings.AddFpcOption(FpcFlagValue(ffModeOrSwitch, CompilerModeNames[Mode]));
     CodeToolBoss.DefineTree.Add(CodeToolBoss.DefinePool.CreateFPCCommandLineDefines(
-      OptionsWithoutCompilerTemplate, Settings.FpcOptions, False, nil, True, False));
+      OptionsWithoutCompilerTemplate, Settings.FpcCommandLine, False, nil, True, False));
     Exit;
   end;
 
@@ -705,7 +723,7 @@ begin
     Options.TargetProcessor := Settings.TargetCpuArch;
     if Settings.ProjectDir <> '' then
       Options.ProjectDir := Settings.ProjectDir;
-    Options.FPCOptions := Settings.FpcOptions;
+    Options.FPCOptions := Settings.FpcCommandLine;
 
     CodeToolBoss.Init(Options);
 

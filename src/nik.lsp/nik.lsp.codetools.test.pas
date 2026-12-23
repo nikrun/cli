@@ -13,12 +13,13 @@ type
     procedure TestTypeShapes;
     procedure TestObtainCodeBuffer;
     procedure TestRefreshFilesFromDisk;
+    procedure TestModeOptions;
   end;
 
 implementation
 
 uses
-  CodeToolManager, CodeCache, CodeTree,
+  CodeToolManager, CodeCache, CodeTree, LinkScanner,
   nik.paths, nik.fs, nik.testkit, nik.lsp.codetools;
 
 procedure TCodeToolsHelperTests.TestPropertyTypes;
@@ -235,6 +236,50 @@ begin
     if Open <> nil then
       Open.Modified := False;
     DeleteDirectoryRecursive(Dir);
+  end;
+end;
+
+procedure TCodeToolsHelperTests.TestModeOptions;
+var
+  Untouched: array[TCompilerMode] of TCompilerModeSwitches;
+
+  { The mode of Options and what they change in its mode switches: '+' added, '-' removed. }
+  function Changes(const Options: array of string): string;
+  var
+    Mode, Other: TCompilerMode;
+    Switch: TCompilerModeSwitch;
+  begin
+    Mode := UseModeOptions(Options);
+    Result := CompilerModeNames[Mode];
+    for Switch in DefaultCompilerModeSwitches[Mode] - Untouched[Mode] do
+      Result := Result + ' +' + CompilerModeSwitchNames[Switch];
+    for Switch in Untouched[Mode] - DefaultCompilerModeSwitches[Mode] do
+      Result := Result + ' -' + CompilerModeSwitchNames[Switch];
+    for Other := Low(TCompilerMode) to High(TCompilerMode) do
+      if Other <> Mode then
+        AssertTrue('unchanged: ' + CompilerModeNames[Other], DefaultCompilerModeSwitches[Other] = Untouched[Other]);
+  end;
+
+begin
+  UseModeOptions([]);
+  Untouched := DefaultCompilerModeSwitches;
+  try
+    AssertEquals('FPC', Changes([]));
+    AssertEquals('', ModeSwitchesInUse);
+    AssertEquals('no mode', 'FPC +ADVANCEDRECORDS', Changes(['-MadvancedRecords']));
+    AssertEquals('OBJFPC +ADVANCEDRECORDS +TYPEHELPERS',
+      Changes(['-Mobjfpc', '-Sh', '-MadvancedRecords', '-dTP', '-MTypeHelpers']));
+    AssertTrue('in use: ' + ModeSwitchesInUse, (Pos('OBJFPC:', ModeSwitchesInUse) = 1) and
+      (Pos('ADVANCEDRECORDS', ModeSwitchesInUse) > 0));
+    AssertEquals('nothing of the call before stays', 'OBJFPC', Changes(['-Mobjfpc']));
+    AssertEquals('', ModeSwitchesInUse);
+    AssertEquals('off', 'DELPHI -ADVANCEDRECORDS', Changes(['-Mdelphi', '-Madvancedrecords-']));
+    AssertEquals('on and off', 'OBJFPC', Changes(['-Mobjfpc', '-Madvancedrecords', '-Madvancedrecords-']));
+    AssertEquals('a mode drops the switches before it', 'DELPHI +TYPEHELPERS',
+      Changes(['-Mobjfpc', '-Mmultihelpers', '-Mdelphi', '-Mtypehelpers']));
+    AssertEquals('not known', 'ISO', Changes(['-Miso', '-Mnothing', '-M', '-M-']));
+  finally
+    UseModeOptions([]);
   end;
 end;
 

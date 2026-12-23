@@ -5,7 +5,7 @@ unit nik.lsp.codetools;
 interface
 
 uses
-  CodeCache, CodeTree, PascalReaderTool;
+  CodeCache, CodeTree, LinkScanner, PascalReaderTool;
 
 type
   { What a type definition declares, as the language server shows it. Classes, interfaces and records
@@ -46,12 +46,21 @@ procedure NoteLoadedFile(const FilePath: string);
   files they have loaded. Documents open in the editor keep their text. }
 procedure RefreshFilesFromDisk;
 
+{ Makes the code tools read the sources in the mode and with the mode switches of the compiler options Options
+  (-M<mode>, -M<switch>, -M<switch>-), in place of those of the call before; returns the mode. On their own the
+  code tools take mode switches only from $modeswitch in a source. One difference to Free Pascal remains: a
+  source that sets this very mode again keeps the switches of Options. }
+function UseModeOptions(const Options: array of string): TCompilerMode;
+{ The mode switches UseModeOptions has set, as text. The code tools read a source again only when a macro of its
+  folder has changed, so one of them has to have this value. }
+function ModeSwitchesInUse: string;
+
 implementation
 
 uses
   SysUtils, Classes, DateUtils,
   LazFileCache, CodeAtom, CodeToolManager,
-  nik.types, nik.paths;
+  nik.types, nik.paths, nik.fpc.catalog;
 
 const
   { How many seconds apart two changes of a file may be and leave it with the same time: 2 on FAT, and one more
@@ -61,6 +70,8 @@ const
 var
   { The files that were read so soon after a change that their time would not show another one. }
   GRecentFiles: TStringList = nil;
+  { The mode switches of each mode as the code tools define them, before UseModeOptions changed one. }
+  GModeSwitchesOfModes: array[TCompilerMode] of TCompilerModeSwitches;
 
 function TypeShapeOfNode(Desc: TCodeTreeNodeDesc): TPascalTypeShape;
 begin
@@ -264,6 +275,83 @@ begin
   end;
   GRecentFiles.Clear;
 end;
+
+{ The mode called Name in any case, as in -M<mode>. }
+function TryFindMode(const Name: string; out Mode: TCompilerMode): Boolean;
+var
+  Candidate: TCompilerMode;
+begin
+  Mode := cmFPC;
+  Result := False;
+  for Candidate := Low(TCompilerMode) to High(TCompilerMode) do
+    if SameText(Name, CompilerModeNames[Candidate]) then
+    begin
+      Mode := Candidate;
+      Exit(True);
+    end;
+end;
+
+{ Changes Switches by Option: the name of a mode switch, with a '-' behind it to switch it off. One the code
+  tools do not know changes nothing. }
+procedure ApplyModeSwitch(const Option: string; var Switches: TCompilerModeSwitches);
+var
+  Name: string;
+  Switch: TCompilerModeSwitch;
+  IsOff: Boolean;
+begin
+  Name := Option;
+  IsOff := (Name <> '') and (Name[Length(Name)] = '-');
+  if IsOff then
+    SetLength(Name, Length(Name) - 1);
+  for Switch := Low(TCompilerModeSwitch) to High(TCompilerModeSwitch) do
+    if SameText(Name, CompilerModeSwitchNames[Switch]) then
+    begin
+      if IsOff then
+        Exclude(Switches, Switch)
+      else
+        Include(Switches, Switch);
+      Break;
+    end;
+end;
+
+function UseModeOptions(const Options: array of string): TCompilerMode;
+var
+  Option, Value: string;
+  Mode: TCompilerMode;
+  Switches: TCompilerModeSwitches;
+begin
+  Result := cmFPC;
+  Switches := GModeSwitchesOfModes[Result];
+  for Option in Options do
+  begin
+    if not FpcFlagStartsArg(ffModeOrSwitch, Option) then
+      Continue;
+    Value := Copy(Option, Length(FpcFlagInfo(ffModeOrSwitch).CliPrefix) + 1, MaxInt);
+    if TryFindMode(Value, Mode) then
+    begin
+      // Like in Free Pascal a mode drops the switches before it
+      Result := Mode;
+      Switches := GModeSwitchesOfModes[Mode];
+    end
+    else
+      ApplyModeSwitch(Value, Switches);
+  end;
+  DefaultCompilerModeSwitches := GModeSwitchesOfModes;
+  DefaultCompilerModeSwitches[Result] := Switches;
+end;
+
+function ModeSwitchesInUse: string;
+var
+  Mode: TCompilerMode;
+begin
+  Result := '';
+  for Mode := Low(TCompilerMode) to High(TCompilerMode) do
+    if DefaultCompilerModeSwitches[Mode] <> GModeSwitchesOfModes[Mode] then
+      Result := Result + CompilerModeNames[Mode] + ':' + LinkScanner.dbgs(DefaultCompilerModeSwitches[Mode]);
+end;
+
+initialization
+  GModeSwitchesOfModes := DefaultCompilerModeSwitches;
 
 finalization
   FreeAndNil(GRecentFiles);

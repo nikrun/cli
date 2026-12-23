@@ -22,6 +22,7 @@ type
     procedure TestReloadKeepsOneSetOfCompilerTemplates;
     procedure TestReloadWithoutSdkDropsOldCompilerTemplates;
     procedure TestTheSettingsOfTheWorkspaceReachCodeTools;
+    procedure TestModeSwitchesOfTheWorkspaceReachCodeTools;
     procedure TestWithoutAWorkspaceTheFolderIsTheProject;
     procedure TestWithoutAFolderNothingIsTheProject;
     procedure TestLongDocumentUrisStayApart;
@@ -355,6 +356,57 @@ begin
     Index.ConfigureWorkspace(Ctx, True, FProj, False);
     AssertNull('no file is read ahead when not asked for', Index.FindFileByModuleName('start'));
     AssertNull(Index.FindFileByModuleName('conditional'));
+  finally
+    Index.Free;
+  end;
+end;
+
+procedure TLspIndexTests.TestModeSwitchesOfTheWorkspaceReachCodeTools;
+const
+  // Without advanced records the declarations behind the method are lost
+  WithMethod =
+    'unit withmethod;' + LineEnding +
+    'interface' + LineEnding +
+    'type TPoint = record' + LineEnding +
+    '  X: Integer;' + LineEnding +
+    '  procedure Clear;' + LineEnding +
+    'end;' + LineEnding +
+    'function Behind: Integer;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding;
+
+  { True when the unit is read to its end with modeSwitches: [ModeSwitches] in nik.yaml. }
+  function IsRead(Index: TNikSymbolIndex; const ModeSwitches: string): Boolean;
+  var
+    Ctx: TNikWorkspaceContext;
+  begin
+    WriteFileTextUtf8(JoinPath(FProj, 'nik.yaml'),
+      'program:' + LineEnding +
+      '  name: app' + LineEnding +
+      '  entry: src/main.pas' + LineEnding +
+      '  toolchain:' + LineEnding +
+      '    fpc: 3.2.2' + LineEnding +
+      '  build:' + LineEnding +
+      '    modeSwitches: [' + ModeSwitches + ']' + LineEnding +
+      '    unitPaths: [src]' + LineEnding);
+    Ctx := Default(TNikWorkspaceContext);
+    AssertTrue('workspace resolves',
+      ResolveLspWorkspaceWithoutCompiler(JoinPath(FProj, 'nik.yaml'), 'debug', False, Ctx));
+    Index.ConfigureWorkspace(Ctx, True, FProj);
+    Result := Pos(' Behind ', ' ' + SymbolNames(Index.FindFileByModuleName('withmethod'))) > 0;
+  end;
+
+var
+  Index: TNikSymbolIndex;
+begin
+  SetNikrunHomeOverride(JoinPath(FRoot, 'empty-home'));
+  WriteFileTextUtf8(JoinPath(JoinPath(FProj, 'src'), 'withmethod.pas'), WithMethod);
+  Index := TNikSymbolIndex.Create;
+  try
+    AssertTrue('the switch of nik.yaml', IsRead(Index, 'advancedRecords'));
+    AssertFalse('gone after a reload without it', IsRead(Index, 'typeHelpers'));
+    AssertTrue('the last of several', IsRead(Index, 'typeHelpers, advancedRecords'));
+    AssertFalse('switched off again', IsRead(Index, 'advancedRecords, advancedRecords-'));
   finally
     Index.Free;
   end;
