@@ -20,6 +20,7 @@ type
     procedure TestStreamErrorAfterTheBuildKeepsOneBuildEvent;
     procedure TestFailedRunnerBuildCarriesCompilerOutput;
     procedure TestFailedRunText;
+    procedure TestTextShowsTheCompilerCallAndARebuild;
   end;
 
   { Runs 'nik test' on a project whose tests are only discovered, never compiled. }
@@ -47,7 +48,8 @@ implementation
 uses
   Classes, Pascaline.Core.Render, Pascaline.Style.Theme, Pascaline.Cli.App, Pascaline.Cli.Command,
   Pascaline.Cli.Parser, Zipper, nik.types, nik.paths, nik.fs, nik.host, nik.http, nik.sha256, nik.sdk.remote,
-  nik.cache, nik.project, nik.test.discovery, nik.test.protocol, nik.cmd.tests, nik.testkit;
+  nik.cache, nik.project, nik.test.discovery, nik.test.protocol, nik.cmd.pipeline, nik.cmd.tests, nik.compiler.diag,
+  nik.testkit;
 
 function Warning(const FilePath: string; Line: Integer; const Message: string): TTestWarning;
 begin
@@ -408,6 +410,65 @@ begin
           finally
             Events.Free;
           end;
+        finally
+          Reporter.Free;
+          Context.Free;
+        end;
+      finally
+        Parsed.Free;
+      end;
+    finally
+      Root.Free;
+    end;
+  end;
+end;
+
+procedure TTestCommandTests.TestTextShowsTheCompilerCallAndARebuild;
+var
+  Root: TCommand;
+  Parsed: TParseResult;
+  Sink: TBufferSink;
+  SinkRef: ICliSink;
+  Options: TRenderOptions;
+  Context: TCommandContext;
+  Reporter: TTestTextReporter;
+  Prepared: TPreparedProjectTarget;
+  Event: TCompilerEvent;
+  Call: string;
+  Verbose: Boolean;
+begin
+  Prepared := Default(TPreparedProjectTarget);
+  Prepared.Manifest.ProjectName := 'demo';
+  Prepared.Compile.Spec.CompilerBinary := 'ppca64';
+  SetLength(Prepared.Compile.CompilerArgs, 2);
+  Prepared.Compile.CompilerArgs[0] := '-Mobjfpc';
+  Prepared.Compile.CompilerArgs[1] := 'nik_test_runner.pas';
+  Call := FormatCommandLine('ppca64', Prepared.Compile.CompilerArgs);
+  Event := Default(TCompilerEvent);
+  Event.Kind := cekRebuilding;
+
+  for Verbose := False to True do
+  begin
+    Root := TCommand.Create('nik', '');
+    try
+      Root.AddCommand(TTestCommand.Create);
+      Parsed := ParseArgs(Root, ['test']);
+      try
+        Sink := TBufferSink.Create;
+        SinkRef := Sink;
+        Options := Default(TRenderOptions);
+        Options.Width := 80;
+        Context := TCommandContext.Create(Parsed, SinkRef, PlainTheme, Options);
+        Reporter := TTestTextReporter.Create;
+        try
+          Reporter.Context := Context;
+          Reporter.Start;
+          Reporter.Run.Verbose := Verbose;
+          Reporter.BuildStarting(Prepared);
+          AssertEquals('the call is shown: ' + Sink.Output, Verbose, Pos(Call, Sink.Output) > 0);
+          AssertEquals('no warning yet', '', Sink.Errors);
+          Reporter.BuildCompilerEvent(Event);
+          AssertTrue('the rebuild is announced: ' + Sink.Errors, Pos('compiling everything again', Sink.Errors) > 0);
         finally
           Reporter.Free;
           Context.Free;

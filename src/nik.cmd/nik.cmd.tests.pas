@@ -580,6 +580,8 @@ begin
     Context.WriteLine(StyleMuted('    Manifest : ' + Prepared.Manifest.ManifestPath));
     Context.WriteLine(StyleMuted('    Compiler : ' + Prepared.HostSdk.Id));
     Context.WriteLine(StyleMuted('    Cache    : ' + Prepared.Compile.Spec.UnitOutputDir));
+    Context.WriteLine(StyleMuted('    Command  : ' + FormatCommandLine(
+      Prepared.Compile.Spec.CompilerBinary, Prepared.Compile.CompilerArgs)));
     Flush(Output);
   end;
 end;
