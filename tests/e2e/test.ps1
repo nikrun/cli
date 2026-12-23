@@ -288,7 +288,9 @@ Assert-True ($rootPkgRun.ExitCode -eq 1 -and $rootPkgJson.build.success -eq $tru
 $finitHuman = Invoke-Nik -NikHome $TestHome -Arguments @('test', '-m', $FinitDir) -AllowFailure
 Assert-True ($finitHuman.ExitCode -ne 0 -and $finitHuman.Output -match 'boom in finalization') 'nik test shows the output of a runner that fails outside of any test'
 $finitJson = Invoke-NikSplitStreams -NikHome $TestHome -Arguments @('test', '-m', $FinitDir, '--json') -AllowFailure
-Assert-True ($finitJson.ExitCode -ne 0 -and ($finitJson.StdOut.Trim() | ConvertFrom-Json).success -eq $false -and $finitJson.StdOut -match 'boom in finalization') 'nik test --json carries the output of a runner that fails outside of any test'
+$finit = $finitJson.StdOut.Trim() | ConvertFrom-Json
+Assert-True ($finit.build.success -eq $true) "nik test builds the same runner again right after it ran $(if (-not $finit.build.success) { $finit.build.compilerOutput })"
+Assert-True ($finitJson.ExitCode -ne 0 -and $finit.success -eq $false -and $finitJson.StdOut -match 'boom in finalization') "nik test --json carries the output of a runner that fails outside of any test (exit $($finitJson.ExitCode)) $(if ($finitJson.StdOut -notmatch 'boom in finalization') { $finitJson.StdOut })"
 
 # The standard input of the test process is closed: ReadLn sees end of file instead of waiting forever
 $StdinDir = New-NikTestFixture -Name 'nik-test-stdin' -Units 'stdin_test'

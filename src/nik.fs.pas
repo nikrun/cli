@@ -50,7 +50,8 @@ function GetFileSizeSafe(const FilePath: string): Int64;
 function GetDirectorySizeSafe(const ADir: string): Int64;
 { Frees Path for a new file while a running program holds it open: Windows keeps the image of a running
   program locked against writing but lets it be renamed, so it becomes <Path>.old-<n>. Copies left by
-  earlier calls are deleted once their program has ended. Does nothing when Path is missing or writable. }
+  earlier calls are deleted once their program has ended. Waits a moment for a holder that does not allow
+  the rename, such as a virus scanner. Does nothing when Path is missing or writable. }
 procedure MoveAsideIfLocked(const Path: string);
 
 type
@@ -239,6 +240,14 @@ begin
 end;
 {$POP}
 
+{$IFDEF WINDOWS}
+{ True for the errors a rename gives while another process holds the file or a file in the directory. }
+function IsHeldByOthersError(OsError: Integer): Boolean;
+begin
+  Result := (OsError = ERROR_ACCESS_DENIED) or (OsError = ERROR_SHARING_VIOLATION);
+end;
+{$ENDIF}
+
 procedure MoveDirectoryAtomic(const ASrcDir, ADestDir: string);
 var
   Attempt, OsError: Integer;
@@ -254,7 +263,7 @@ begin
       Exit;
     OsError := GetLastOSError;
     {$IFDEF WINDOWS}
-    if (OsError <> 5) and (OsError <> 32) then
+    if not IsHeldByOthersError(OsError) then
       Break;
     {$ELSE}
     Break;
@@ -726,16 +735,41 @@ begin
   Result := FPath;
 end;
 
+{ True when Path is missing or can be written. }
+function IsFreeForWriting(const Path: string): Boolean;
+var
+  Handle: THandle;
+  {$IFDEF WINDOWS}
+  LastErr: DWORD;
+  {$ENDIF}
+begin
+  if not FileExists(Path) then
+    Exit(True);
+  {$IFDEF WINDOWS}
+  // Probe write access without GENERIC_READ so Windows Defender does not synchronously scan large binaries
+  Handle := CreateFileW(PWideChar(UnicodeString(Path)), FILE_WRITE_DATA,
+    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+    nil, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if Handle <> INVALID_HANDLE_VALUE then
+  begin
+    CloseHandle(Handle);
+    Exit(True);
+  end;
+  LastErr := GetLastError;
+  Result := (LastErr = ERROR_FILE_NOT_FOUND) or (LastErr = ERROR_PATH_NOT_FOUND);
+  {$ELSE}
+  Handle := FileOpen(Path, fmOpenReadWrite or fmShareDenyNone);
+  Result := Handle <> THandle(-1);
+  if Result then
+    FileClose(Handle);
+  {$ENDIF}
+end;
+
 procedure MoveAsideIfLocked(const Path: string);
 var
   Rec: TSearchRec;
-  Handle: THandle;
-  {$IFDEF WINDOWS}
-  WidePath: UnicodeString;
-  LastErr: DWORD;
-  {$ENDIF}
   Aside: string;
-  N: Integer;
+  N, Attempt: Integer;
 begin
   if SysUtils.FindFirst(Path + '.old-*', faAnyFile and (not faDirectory), Rec) = 0 then
   try
@@ -747,37 +781,28 @@ begin
     SysUtils.FindClose(Rec);
   end;
 
-  if not FileExists(Path) then
-    Exit;
-  {$IFDEF WINDOWS}
-  // Probe write access without GENERIC_READ so Windows Defender does not synchronously scan large binaries
-  WidePath := UnicodeString(Path);
-  Handle := CreateFileW(PWideChar(WidePath), FILE_WRITE_DATA,
-    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
-    nil, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
-  if Handle <> INVALID_HANDLE_VALUE then
+  // Without a rename the file is held by something other than its own program, mostly a virus scanner that
+  // looks at a program right after it ran: wait for it, up to 2.5 seconds. After that the file stays and the
+  // writer reports why
+  for Attempt := 1 to 25 do
   begin
-    CloseHandle(Handle);
+    if IsFreeForWriting(Path) then
+      Exit;
+    N := 1;
+    repeat
+      Aside := Format('%s.old-%d', [Path, N]);
+      Inc(N);
+    until not FileExists(Aside);
+    if RenameFile(Path, Aside) then
+      Exit;
+    {$IFDEF WINDOWS}
+    if not IsHeldByOthersError(GetLastOSError) then
+      Exit;
+    Sleep(100);
+    {$ELSE}
     Exit;
+    {$ENDIF}
   end;
-  LastErr := GetLastError;
-  if (LastErr = ERROR_FILE_NOT_FOUND) or (LastErr = ERROR_PATH_NOT_FOUND) then
-    Exit;
-  {$ELSE}
-  Handle := FileOpen(Path, fmOpenReadWrite or fmShareDenyNone);
-  if Handle <> THandle(-1) then
-  begin
-    FileClose(Handle);
-    Exit;
-  end;
-  {$ENDIF}
-  N := 1;
-  repeat
-    Aside := Format('%s.old-%d', [Path, N]);
-    Inc(N);
-  until not FileExists(Aside);
-  // When even the rename fails, the file stays and the writer reports why
-  RenameFile(Path, Aside);
 end;
 
 function TryLockFile(const Path: string): IFileLock;

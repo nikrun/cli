@@ -59,6 +59,7 @@ type
     procedure TestFileSizeOfMissingFile;
     procedure TestEnsureDirExistsTogetherWithOthers;
     procedure TestFileOfARunningProgramIsMovedAside;
+    procedure TestFileHeldForAMomentIsFreed;
   end;
 
 implementation
@@ -68,6 +69,19 @@ uses
   nik.types, nik.paths, nik.process, nik.testkit;
 
 type
+  {$IFDEF WINDOWS}
+  { Closes FileHandle after DelayMs. }
+  TCloseLaterThread = class(TThread)
+  private
+    FFileHandle: THandle;
+    FDelayMs: Integer;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(FileHandle: THandle; DelayMs: Integer);
+  end;
+  {$ENDIF}
+
   { Waits for Go, then creates Dir with EnsureDirExists and keeps the message of a failure. }
   TEnsureDirThread = class(TThread)
   private
@@ -736,6 +750,61 @@ end;
 {$ELSE}
 begin
   Ignore('Only Windows locks the image of a running program.');
+end;
+{$ENDIF}
+
+{$IFDEF WINDOWS}
+constructor TCloseLaterThread.Create(FileHandle: THandle; DelayMs: Integer);
+begin
+  FFileHandle := FileHandle;
+  FDelayMs := DelayMs;
+  inherited Create(False);
+end;
+
+procedure TCloseLaterThread.Execute;
+begin
+  Sleep(FDelayMs);
+  CloseHandle(FFileHandle);
+end;
+{$ENDIF}
+
+procedure TFileOperationTests.TestFileHeldForAMomentIsFreed;
+{$IFDEF WINDOWS}
+const
+  // Without FILE_SHARE_DELETE the file can be neither written nor renamed: a virus scanner looking at a
+  // program that has just run, or a scanner that shares nothing at all
+  ShareModes: array[0..1] of DWORD = (FILE_SHARE_READ, 0);
+var
+  I: Integer;
+  Path: string;
+  Held, Probe: THandle;
+  Closer: TCloseLaterThread;
+begin
+  for I := 0 to High(ShareModes) do
+  begin
+    Path := JoinPath(FRoot, Format('scanned%d.exe', [I]));
+    WriteFileTextUtf8(Path, 'old build');
+    Held := CreateFileW(PWideChar(UnicodeString(Path)), GENERIC_READ, ShareModes[I], nil, OPEN_EXISTING,
+      FILE_ATTRIBUTE_NORMAL, 0);
+    AssertTrue('the file is held', Held <> INVALID_HANDLE_VALUE);
+    Closer := TCloseLaterThread.Create(Held, 300);
+    try
+      MoveAsideIfLocked(Path);
+      // As the linker opens its output
+      Probe := CreateFileW(PWideChar(UnicodeString(Path)), GENERIC_WRITE, 0, nil, CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL, 0);
+      AssertTrue(Format('share mode %d: a new file can be written', [ShareModes[I]]),
+        Probe <> INVALID_HANDLE_VALUE);
+      CloseHandle(Probe);
+    finally
+      Closer.WaitFor;
+      Closer.Free;
+    end;
+  end;
+end;
+{$ELSE}
+begin
+  Ignore('Only on Windows does a reader keep a file from being written.');
 end;
 {$ENDIF}
 
