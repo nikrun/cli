@@ -919,6 +919,10 @@ begin
   FinishedCheck := FActiveCheck;
   FActiveCheck := nil;
   try
+    // The message names no file, so no document can show it
+    if FinishedCheck.CrashMessage <> '' then
+      SendLogMessage(lmtWarning, 'The compiler crashed, so diagnostics may be missing: ' +
+        FinishedCheck.CrashMessage);
     if FinishedCheck.OwnerKey = LspProjectCheckOwnerKey then
     begin
       FProjectStore.Update(FinishedCheck.CollectDiagnostics(Documents, True));

@@ -1813,7 +1813,9 @@ begin
       Server.PrintedOutputs.Add(LibPath + '(2,1) Error: (5000) first'#10 + MainPath + '(9,3) Error: (5000) x'#10 +
         MainPath + '(9,9) Hint: (5000) y'#10);
       Server.PrintedOutputs.Add(OtherPath + '(2,1) Error: (5000) z'#10);
-      Server.PrintedOutputs.Add('');
+      // A crash of the compiler names no file: the documents get no diagnostics, the log says why
+      Server.PrintedOutputs.Add('Hint: (5000) y'#10'Fatal: (10026) Internal error 200611031'#10 +
+        'Fatal: (1018) Compilation aborted'#10);
       Server.PrintedOutputs.AddObject(LibPath + '(2,1) Error: (5000) again'#10, Server);
       Server.PrintedOutputs.AddObject('Compiling ' + LibPath + #10, Server);
 
@@ -1842,6 +1844,8 @@ begin
     InStream.Free;
   end;
 
+  AssertTrue('the crash is logged: ' + LogMessages,
+    Pos('diagnostics may be missing: Internal error 200611031', LogMessages) > 0);
   AssertEquals('the checked document: once with diagnostics, once clean, not named by the project checks',
     '2 0 0', DiagnosticCounts(MainUri));
   AssertEquals('a file on disk: reported and cleared by the checks of the document and of the project',

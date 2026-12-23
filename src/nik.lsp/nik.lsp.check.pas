@@ -23,7 +23,19 @@ const
   LspProjectCheckOwnerKey = 'nik:project-check';
 
 type
-  { Non-blocking child ppc* -Cn semantic/syntax checker with unsaved editor buffer overlay. }
+  { One run of the compiler of a check, and all that is needed to start it again. }
+  TNikCheckRun = record
+    CompilerBinary: string;
+    CompilerBinDir: string;
+    WorkDir: string;
+    Args: TStringArray;
+    // Where the compiler keeps the compiled units; '' without a second run after a crash
+    UnitsDir: string;
+    function Start: TFpcAsyncRun;
+  end;
+
+  { Non-blocking child ppc* -Cn semantic/syntax checker with unsaved editor buffer overlay. When the compiler
+    crashes on units compiled earlier, they are deleted and it runs once more (PollFinished). }
   TNikAsyncCompilerCheck = class
   private
     FRun: TFpcAsyncRun;
@@ -33,6 +45,10 @@ type
     FOwnerFilePath: string;
     FOverlay: TNikOverlay;
     FLongStrings: Boolean;
+    FCheckRun: TNikCheckRun;
+    FMayRunAgain: Boolean;
+    FCrashMessage: string;
+    function RunAgainAfterCrash: Boolean;
     function MapOverlayPathToRealPath(const ADiagFilePath: string; out AClientUri: string): string;
     procedure AddModeWithoutLongStrings(var Buckets: TNikFileDiagnosticsArray);
   public
@@ -40,9 +56,13 @@ type
       strings (build.longStrings), so a mode directive that turns them off in the owner document gets a warning. }
     constructor Create(const AOwnerKey, AOwnerUri, AOwnerFilePath, AProjectDir: string;
       const Overlay: TNikOverlay; ARun: TFpcAsyncRun; LongStrings: Boolean);
+    { Starts Run and checks what it prints. }
+    constructor Start(const AOwnerKey, AOwnerUri, AOwnerFilePath, AProjectDir: string;
+      const Overlay: TNikOverlay; const Run: TNikCheckRun; LongStrings: Boolean);
     destructor Destroy; override;
 
-    { Drains pipe output without blocking; returns True once child compiler has exited. }
+    { Drains pipe output without blocking; returns True once child compiler has exited. After a crash on units
+      compiled earlier it starts the compiler once more and returns False. }
     function PollFinished: Boolean;
     { Terminates an obsolete in-flight compiler check immediately. }
     procedure Abort;
@@ -54,6 +74,9 @@ type
     property OwnerKey: string read FOwnerKey;
     property OwnerUri: string read FOwnerUri;
     property OwnerFilePath: string read FOwnerFilePath;
+    { What the compiler said when the finished check ended by a crash of the compiler, not by an error of the
+      source; '' otherwise. }
+    property CrashMessage: string read FCrashMessage;
   end;
 
 { Starts the check of the file AActiveFilePath (owner AOwnerUri) with the unsaved text of the documents of
@@ -91,8 +114,9 @@ function StartAsyncLspProjectCheck(const Context: TNikWorkspaceContext; DocStore
 implementation
 
 uses
-  nik.platform, nik.paths, nik.fs, nik.compiler.types, nik.compiler.args, nik.compiler.diag, nik.manifest.kind,
-  nik.test.discovery, nik.test.runner, nik.lsp.directives, nik.protocol.rpc.uri, nik.protocol.rpc.utf16;
+  nik.platform, nik.paths, nik.fs, nik.compiler, nik.compiler.types, nik.compiler.args, nik.compiler.diag,
+  nik.manifest.kind, nik.test.discovery, nik.test.runner, nik.lsp.directives, nik.protocol.rpc.uri,
+  nik.protocol.rpc.utf16;
 
 {$push}{$warn 6018 off}
 function MapSeverity(ASev: TDiagSeverity): TLspDiagnosticSeverity;
@@ -143,6 +167,20 @@ begin
   Result := Len + 1;
 end;
 
+{ TNikCheckRun }
+
+function TNikCheckRun.Start: TFpcAsyncRun;
+var
+  Fpc: TFpcClient;
+begin
+  Fpc := TFpcClient.Create(CompilerBinary, CompilerBinDir);
+  try
+    Result := Fpc.StartCheck(WorkDir, Args);
+  finally
+    Fpc.Free;
+  end;
+end;
+
 { TNikAsyncCompilerCheck }
 
 constructor TNikAsyncCompilerCheck.Create(const AOwnerKey, AOwnerUri, AOwnerFilePath, AProjectDir: string;
@@ -156,6 +194,16 @@ begin
   FOverlay := Overlay;
   FRun := ARun;
   FLongStrings := LongStrings;
+end;
+
+constructor TNikAsyncCompilerCheck.Start(const AOwnerKey, AOwnerUri, AOwnerFilePath, AProjectDir: string;
+  const Overlay: TNikOverlay; const Run: TNikCheckRun; LongStrings: Boolean);
+begin
+  Create(AOwnerKey, AOwnerUri, AOwnerFilePath, AProjectDir, Overlay, nil, LongStrings);
+  FCheckRun := Run;
+  // Asked before the run: a crashed one leaves units of its own
+  FMayRunAgain := HasCompiledUnits(Run.UnitsDir);
+  FRun := Run.Start;
 end;
 
 procedure TNikAsyncCompilerCheck.AddModeWithoutLongStrings(var Buckets: TNikFileDiagnosticsArray);
@@ -197,11 +245,47 @@ function TNikAsyncCompilerCheck.PollFinished: Boolean;
 begin
   if FRun = nil then
     Exit(True);
-  Result := FRun.PollFinished;
+  Result := FRun.PollFinished and (not RunAgainAfterCrash);
+end;
+
+{ Called once the compiler has exited: reads whether it crashed. True when it was started again. }
+function TNikAsyncCompilerCheck.RunAgainAfterCrash: Boolean;
+var
+  Parsed: TParsedCompilerOutput;
+  Next: TFpcAsyncRun;
+  I: Integer;
+begin
+  Result := False;
+  Parsed := ParseFpcCompilerOutput(FRun.OutputText, FProjectDir);
+  FCrashMessage := '';
+  if not Parsed.Crashed then
+    Exit;
+  // The crash is the first error; 'Compilation aborted' may follow it
+  I := 0;
+  while not (Parsed.Diagnostics[I].Severity in [dsFatal, dsError]) do
+    Inc(I);
+  FCrashMessage := Parsed.Diagnostics[I].Message;
+  if not FMayRunAgain then
+    Exit;
+
+  FMayRunAgain := False;
+  DeleteCompiledUnits(FCheckRun.UnitsDir);
+  try
+    Next := FCheckRun.Start;
+  except
+    // The crash of the first run is what this check reports
+    on E: Exception do
+      Exit;
+  end;
+  FRun.Free;
+  FRun := Next;
+  FCrashMessage := '';
+  Result := True;
 end;
 
 procedure TNikAsyncCompilerCheck.Abort;
 begin
+  FMayRunAgain := False;
   if FRun <> nil then
     FRun.Abort;
 end;
@@ -409,17 +493,15 @@ begin
   Overlay.Sync(Context.OverlayDir, Context.ProjectDir, DocStore);
 end;
 
-{ Starts the compiler of Context with Args in the project directory. }
-function StartCompiler(const Context: TNikWorkspaceContext; const Args: TStringArray): TFpcAsyncRun;
-var
-  Fpc: TFpcClient;
+{ The compiler of Context with Args in the project directory; its units go to UnitsDir. }
+function CheckRunOf(const Context: TNikWorkspaceContext; const Args: TStringArray;
+  const UnitsDir: string): TNikCheckRun;
 begin
-  Fpc := TFpcClient.Create(Context.CompileSpec.CompilerBinary, Context.CompileSpec.CompilerBinDir);
-  try
-    Result := Fpc.StartCheck(Context.ProjectDir, Args);
-  finally
-    Fpc.Free;
-  end;
+  Result.CompilerBinary := Context.CompileSpec.CompilerBinary;
+  Result.CompilerBinDir := Context.CompileSpec.CompilerBinDir;
+  Result.WorkDir := Context.ProjectDir;
+  Result.Args := Args;
+  Result.UnitsDir := UnitsDir;
 end;
 
 function StartAsyncLspCompilerCheck(const AContext: TNikWorkspaceContext;
@@ -467,9 +549,9 @@ begin
   if EffectiveOwnerUri = '' then
     EffectiveOwnerUri := FilePathToUri(TargetFile);
 
-  Result := TNikAsyncCompilerCheck.Create(
+  Result := TNikAsyncCompilerCheck.Start(
     DocumentUriKey(EffectiveOwnerUri), EffectiveOwnerUri, ActiveOrigPath, AContext.ProjectDir, Overlay,
-    StartCompiler(AContext, Args), AContext.CompileSpec.Build.LongStrings
+    CheckRunOf(AContext, Args, AContext.CompileSpec.UnitOutputDir), AContext.CompileSpec.Build.LongStrings
   );
 end;
 
@@ -588,8 +670,8 @@ begin
     DeleteDirectoryRecursive(Context.ProjectCheckCacheDir);
   EnsureDirExists(Context.ProjectCheckCacheDir);
   Args := BuildLspProjectCheckArgs(Context, Target, Overlay);
-  Result := TNikAsyncCompilerCheck.Create(LspProjectCheckOwnerKey, '', Target.EntryPath, Context.ProjectDir,
-    Overlay, StartCompiler(Context, Args), False);
+  Result := TNikAsyncCompilerCheck.Start(LspProjectCheckOwnerKey, '', Target.EntryPath, Context.ProjectDir,
+    Overlay, CheckRunOf(Context, Args, Context.ProjectCheckCacheDir), False);
 end;
 
 end.

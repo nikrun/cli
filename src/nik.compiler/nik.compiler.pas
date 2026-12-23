@@ -18,6 +18,15 @@ function ComputeCompileCacheFingerprint(const APrepared: TPreparedCompile): stri
   cache was emptied. }
 function EnsureUnitCacheFingerprint(const UnitsDir, Fingerprint: string; Clean: Boolean): Boolean;
 
+{ Free Pascal 3.3.1 crashes while it writes some cached units again, after the interface of a unit they use has
+  changed, and every later run on the same cache crashes too. When the compiler crashed (Crashed of its output)
+  and the cache had units before (HasCompiledUnits), DeleteCompiledUnits and one more run help. }
+
+{ True when UnitsDir holds units the compiler can use again. }
+function HasCompiledUnits(const UnitsDir: string): Boolean;
+{ Deletes the compiled units in UnitsDir. Everything else stays: a program next to them may still be running. }
+procedure DeleteCompiledUnits(const UnitsDir: string);
+
 implementation
 
 uses
@@ -117,6 +126,24 @@ begin
   end;
 end;
 
+const
+  CompiledUnitMask = '*.ppu';
+
+function HasCompiledUnits(const UnitsDir: string): Boolean;
+begin
+  Result := Length(ListFiles(UnitsDir, CompiledUnitMask)) > 0;
+end;
+
+procedure DeleteCompiledUnits(const UnitsDir: string);
+var
+  Units: TStringArray;
+  I: Integer;
+begin
+  Units := ListFiles(UnitsDir, CompiledUnitMask);
+  for I := 0 to High(Units) do
+    SysUtils.DeleteFile(JoinPath(UnitsDir, Units[I]));
+end;
+
 { Runs the compiler once and fills in what it said. A crash is reported to OnEvent unless HoldCrash. }
 procedure RunCompiler(var Compiled: TCompileResult; OnEvent: TCompilerEventCallback; HoldCrash: Boolean);
 var
@@ -144,13 +171,9 @@ end;
 {$push}{$warn 6018 off}
 function ExecuteCompile(const APrepared: TPreparedCompile;
   OnEvent: TCompilerEventCallback): TCompileResult;
-const
-  CompiledUnitMask = '*.ppu';
 var
-  Units: TStringArray;
   Rebuilding: TCompilerEvent;
   UsesCachedUnits: Boolean;
-  I: Integer;
 begin
   Result := Default(TCompileResult);
   Result.Spec := APrepared.Spec;
@@ -167,20 +190,15 @@ begin
     MoveAsideIfLocked(Result.Spec.OutputBinaryPath);
   end;
 
-  UsesCachedUnits := Length(ListFiles(Result.Spec.UnitOutputDir, CompiledUnitMask)) > 0;
+  UsesCachedUnits := HasCompiledUnits(Result.Spec.UnitOutputDir);
   RunCompiler(Result, OnEvent, UsesCachedUnits);
   if UsesCachedUnits and Result.ParsedOutput.Crashed then
   begin
-    // Free Pascal 3.3.1 crashes while it writes some cached units again, after the interface of a unit they
-    // use has changed; every later run on the same cache crashes too. Only the units go: a program next to
-    // them may still be running
     Rebuilding := Default(TCompilerEvent);
     Rebuilding.Kind := cekRebuilding;
     if Assigned(OnEvent) then
       OnEvent(Rebuilding);
-    Units := ListFiles(Result.Spec.UnitOutputDir, CompiledUnitMask);
-    for I := 0 to High(Units) do
-      SysUtils.DeleteFile(JoinPath(Result.Spec.UnitOutputDir, Units[I]));
+    DeleteCompiledUnits(Result.Spec.UnitOutputDir);
     RunCompiler(Result, OnEvent, False);
   end;
 

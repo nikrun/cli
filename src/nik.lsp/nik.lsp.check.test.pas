@@ -14,6 +14,8 @@ type
     function BuildArgs: TStringArray;
     function CheckPrinting(const Output: string): TNikAsyncCompilerCheck;
     function CheckPrintingWithOverlay(const Output: string; const Overlay: TNikOverlay): TNikAsyncCompilerCheck;
+    function StartCrashingCheck(WithCachedUnit, CrashAlways: Boolean): TNikAsyncCompilerCheck;
+    function CompilerRuns: Integer;
   protected
     procedure SetUp; override;
   published
@@ -36,6 +38,9 @@ type
     procedure TestCompiledFilesWithoutDiagnosticsAreListedWhenAsked;
     procedure TestModeWithoutLongStringsIsAWarning;
     procedure TestDiagnosticTagsForFpcCodes;
+    procedure TestCrashOnCachedUnitsRunsTheCompilerOnceMore;
+    procedure TestCrashThatStaysIsNamed;
+    procedure TestStoppedCheckDoesNotRunAgain;
   end;
 
 implementation
@@ -649,6 +654,119 @@ begin
   AssertTrue('5023 -> unnecessary', Batches[Idx].Diagnostics[3].Tags = [ldtUnnecessary]);
   AssertTrue('6018 -> unnecessary', Batches[Idx].Diagnostics[4].Tags = [ldtUnnecessary]);
   AssertTrue('5000 -> no tags', Batches[Idx].Diagnostics[5].Tags = []);
+end;
+
+{ A check whose "compiler" crashes while the unit directory holds cached.ppu, with CrashAlways also without it,
+  and otherwise reports an error in main.pas. It notes each of its runs for CompilerRuns. }
+function TLspCheckTests.StartCrashingCheck(WithCachedUnit, CrashAlways: Boolean): TNikAsyncCompilerCheck;
+const
+  CrashLine = 'Error: (1026) Compilation raised exception internally';
+var
+  Compiler: TNikCheckRun;
+  Script, CachedUnit, CrashFile, ErrorFile, RunsFile: string;
+begin
+  Compiler := Default(TNikCheckRun);
+  Compiler.WorkDir := FProj;
+  Compiler.UnitsDir := JoinPath(FRoot, 'crash-units');
+  EnsureDirExists(Compiler.UnitsDir);
+  CachedUnit := JoinPath(Compiler.UnitsDir, 'cached.ppu');
+  if WithCachedUnit then
+    WriteFileTextUtf8(CachedUnit, 'x');
+  CrashFile := JoinPath(FRoot, 'crash.txt');
+  WriteFileTextUtf8(CrashFile, CrashLine + LineEnding);
+  ErrorFile := JoinPath(FRoot, 'error.txt');
+  if CrashAlways then
+    WriteFileTextUtf8(ErrorFile, CrashLine + LineEnding)
+  else
+    WriteFileTextUtf8(ErrorFile, JoinPath(JoinPath(FProj, 'src'), 'main.pas') + '(1,1) Error: (5000) x' + LineEnding);
+  RunsFile := JoinPath(FRoot, 'runs.txt');
+  SysUtils.DeleteFile(RunsFile);
+  {$IFDEF WINDOWS}
+  Script := JoinPath(FRoot, 'compiler.cmd');
+  WriteFileTextUtf8(Script, '@echo off'#13#10 +
+    'echo run>>"' + RunsFile + '"'#13#10 +
+    'if exist "' + CachedUnit + '" (type "' + CrashFile + '") else (type "' + ErrorFile + '")'#13#10);
+  Compiler.CompilerBinary := GetEnvironmentVariable('ComSpec');
+  Compiler.Args := TStringArray.Create('/c', Script);
+  {$ELSE}
+  Script := JoinPath(FRoot, 'compiler.sh');
+  WriteFileTextUtf8(Script, 'echo run >>"' + RunsFile + '"'#10 +
+    'if [ -e "' + CachedUnit + '" ]; then cat "' + CrashFile + '"; else cat "' + ErrorFile + '"; fi'#10);
+  Compiler.CompilerBinary := '/bin/sh';
+  Compiler.Args := TStringArray.Create(Script);
+  {$ENDIF}
+  Result := TNikAsyncCompilerCheck.Start(LspProjectCheckOwnerKey, '', '', FProj, Default(TNikOverlay), Compiler,
+    False);
+end;
+
+function TLspCheckTests.CompilerRuns: Integer;
+var
+  Text: string;
+  I: Integer;
+begin
+  Result := 0;
+  Text := ReadFileTextUtf8(JoinPath(FRoot, 'runs.txt'));
+  for I := 1 to Length(Text) do
+    if Text[I] = #10 then
+      Inc(Result);
+end;
+
+procedure TLspCheckTests.TestCrashOnCachedUnitsRunsTheCompilerOnceMore;
+var
+  CompilerCheck: TNikAsyncCompilerCheck;
+  Batches: TNikFileDiagnosticsArray;
+begin
+  // Free Pascal 3.3.1 crashes on some cached units after the interface of a unit they use has changed
+  CompilerCheck := StartCrashingCheck(True, False);
+  try
+    while not CompilerCheck.PollFinished do
+      Sleep(5);
+    AssertEquals('compiler runs', 2, CompilerRuns);
+    AssertFalse('the cached unit is gone', FileExists(JoinPath(JoinPath(FRoot, 'crash-units'), 'cached.ppu')));
+    AssertEquals('no crash is left', '', CompilerCheck.CrashMessage);
+    Batches := CompilerCheck.CollectDiagnostics(nil);
+    AssertEquals('the diagnostics of the second run', 1, Length(Batches));
+    AssertTrue('still finished', CompilerCheck.PollFinished);
+    AssertEquals('asking again starts nothing', 2, CompilerRuns);
+  finally
+    CompilerCheck.Free;
+  end;
+end;
+
+procedure TLspCheckTests.TestCrashThatStaysIsNamed;
+var
+  CompilerCheck: TNikAsyncCompilerCheck;
+  WithCachedUnit: Boolean;
+begin
+  for WithCachedUnit := False to True do
+  begin
+    CompilerCheck := StartCrashingCheck(WithCachedUnit, True);
+    try
+      while not CompilerCheck.PollFinished do
+        Sleep(5);
+      AssertEquals('one more run only with cached units', 1 + Ord(WithCachedUnit), CompilerRuns);
+      AssertEquals('Compilation raised exception internally', CompilerCheck.CrashMessage);
+    finally
+      CompilerCheck.Free;
+    end;
+  end;
+end;
+
+procedure TLspCheckTests.TestStoppedCheckDoesNotRunAgain;
+var
+  CompilerCheck: TNikAsyncCompilerCheck;
+begin
+  // The project check is stopped for the check of an open document, perhaps just after the compiler crashed
+  CompilerCheck := StartCrashingCheck(True, False);
+  try
+    Sleep(300);
+    CompilerCheck.Abort;
+    while not CompilerCheck.PollFinished do
+      Sleep(5);
+    AssertTrue('the cached unit stays', FileExists(JoinPath(JoinPath(FRoot, 'crash-units'), 'cached.ppu')));
+  finally
+    CompilerCheck.Free;
+  end;
 end;
 
 initialization
