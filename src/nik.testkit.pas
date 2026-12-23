@@ -44,7 +44,9 @@ function NewTestContext(Parsed: TParseResult): TCommandContext;
 
 { Parses Args against the commands below Root (raises when they do not parse) and calls the handler of the
   parsed command with a test context. Output is what the command wrote to the context. }
-function RunCommandArgs(Root: TCommand; const Args: array of string; out Output: string): Integer;
+function RunCommandArgs(Root: TCommand; const Args: array of string; out Output: string): Integer; overload;
+{ The same; Errors is what the command wrote to the error output of the context. }
+function RunCommandArgs(Root: TCommand; const Args: array of string; out Output, Errors: string): Integer; overload;
 
 { RunCommandArgs for a command that writes one JSON object; raises when the output is not one. The caller
   frees the result. }
@@ -287,6 +289,13 @@ end;
 
 function RunCommandArgs(Root: TCommand; const Args: array of string; out Output: string): Integer;
 var
+  Errors: string;
+begin
+  Result := RunCommandArgs(Root, Args, Output, Errors);
+end;
+
+function RunCommandArgs(Root: TCommand; const Args: array of string; out Output, Errors: string): Integer;
+var
   Parsed: TParseResult;
   Sink: TBufferSink;
   SinkRef: ICliSink;
@@ -294,6 +303,7 @@ var
   Options: TRenderOptions;
 begin
   Output := '';
+  Errors := '';
   Parsed := ParseArgs(Root, Args);
   try
     if Parsed.Error <> peNone then
@@ -306,6 +316,7 @@ begin
     try
       Result := Parsed.Command.Handler(Context);
       Output := Sink.Output;
+      Errors := Sink.Errors;
     finally
       Context.Free;
     end;

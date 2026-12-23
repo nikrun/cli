@@ -82,12 +82,21 @@ type
   end;
   TCoverageFileReportArray = array of TCoverageFileReport;
 
+  { A unit whose source could not be read to its end: what is behind Line of FilePath is not in the report. }
+  TCoverageGap = record
+    FilePath: string;
+    Line: Integer;
+    Message: string;
+  end;
+  TCoverageGapArray = array of TCoverageGap;
+
   TCoverageSession = record
     Enabled: Boolean;
     TotalProbeCount: Integer;
     OverlayDirs: TStringArray;
     ExtraIncludeDirs: TStringArray;
     Files: TCoverageFileReportArray;
+    Gaps: TCoverageGapArray;
     StatementsCount: TCoverageCountPair;
     BranchesCount: TCoverageCountPair;
     DeclarationsCount: TCoverageCountPair;

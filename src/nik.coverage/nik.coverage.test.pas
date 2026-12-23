@@ -11,8 +11,10 @@ type
     FTempDir: string;
     { Runs 'nik test --coverage' with the installed compiler on a project with the unit sample and one test
       that consists of Checks. Fails when the instrumented program does not compile or the test is red.
-      Statements are the start lines of the statements in the report with their hits: '5:1 6:0'. }
-    procedure CheckSampleRun(const Sample, Checks: array of string; const Statements: string);
+      Statements are the start lines of the statements in the report with their hits: '5:1 6:0'. BuildSetting is
+      a line of 'build:' in nik.yaml. }
+    procedure CheckSampleRun(const Sample, Checks: array of string; const Statements: string;
+      const BuildSetting: string = '');
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -28,6 +30,8 @@ type
     procedure TestInstrumentedFinalizationRuns;
     procedure TestInstrumentedDirectiveSplitStatementRuns;
     procedure TestInstrumentedIfExpressionsRun;
+    procedure TestInstrumentedRecordMethodsRun;
+    procedure TestWarnsOfAUnitItCannotRead;
     procedure TestInstrumentedAnonymousRoutinesRun;
   end;
 
@@ -460,7 +464,8 @@ begin
   end;
 end;
 
-procedure TTestCoverageTests.CheckSampleRun(const Sample, Checks: array of string; const Statements: string);
+procedure TTestCoverageTests.CheckSampleRun(const Sample, Checks: array of string; const Statements: string;
+  const BuildSetting: string);
 
   function Joined(const Lines: array of string): string;
   var
@@ -488,6 +493,7 @@ begin
     '  toolchain:',
     '    fpc: ' + Compilers[High(Compilers)].FpcVersion,
     '  build:',
+    '    ' + BuildSetting,
     '    unitPaths: [src]']));
   EnsureDirExists(JoinPath(FTempDir, 'src'));
   WriteFileTextUtf8(JoinPath(FTempDir, 'src/sample.pas'), Joined(Sample));
@@ -604,6 +610,98 @@ begin
     '  AssertEquals(5, Pick(False, True));',
     '  AssertEquals(11, Pick(True, False));'],
     '8:3 9:3 10:2 12:1 13:3 14:1');
+end;
+
+{ The unit does not name the mode switch; it comes from nik.yaml. }
+procedure TTestCoverageTests.TestInstrumentedRecordMethodsRun;
+begin
+  CheckSampleRun([
+    'unit sample;',
+    'interface',
+    'type',
+    '  TCounter = record',
+    '  private',
+    '    FCount: Integer;',
+    '  public',
+    '    procedure Add(Value: Integer);',
+    '    class function Start: TCounter; static;',
+    '    property Count: Integer read FCount;',
+    '  end;',
+    'function Twice(Value: Integer): Integer;',
+    'implementation',
+    'procedure TCounter.Add(Value: Integer);',
+    'begin',
+    '  FCount := FCount + Value;',
+    'end;',
+    'class function TCounter.Start: TCounter;',
+    'begin',
+    '  Result.FCount := 1;',
+    'end;',
+    'function Twice(Value: Integer): Integer;',
+    'var',
+    '  Counter: TCounter;',
+    'begin',
+    '  Counter := TCounter.Start;',
+    '  Counter.Add(2 * Value);',
+    '  Result := Counter.Count - 1;',
+    'end;',
+    'end.'], [
+    '  AssertEquals(6, Twice(3));'],
+    '16:1 20:1 26:1 27:1 28:1', 'modeSwitches: [advancedRecords]');
+end;
+
+{ A unit that no test uses is not compiled, so only the warning tells that the report lacks it. }
+procedure TTestCoverageTests.TestWarnsOfAUnitItCannotRead;
+var
+  RootCmd: TCommand;
+  Root, Warning: TJSONObject;
+  ExitCode: Integer;
+  Output, Errors: string;
+begin
+  CheckSampleRun([
+    'unit sample;',
+    'interface',
+    'function One: Integer;',
+    'implementation',
+    'function One: Integer;',
+    'begin',
+    '  Result := 1;',
+    'end;',
+    'end.'], [
+    '  AssertEquals(1, One);'],
+    '7:1');
+  WriteFileTextUtf8(JoinPath(FTempDir, 'src/broken.pas'),
+    'unit broken;' + LineEnding +
+    'interface' + LineEnding +
+    'type' + LineEnding +
+    '  TBroken = ;' + LineEnding +
+    'implementation' + LineEnding +
+    'end.' + LineEnding);
+  // Without code there is nothing to cover and nothing to warn of
+  WriteFileTextUtf8(JoinPath(FTempDir, 'src/ids.pas'),
+    'unit ids;' + LineEnding + 'interface' + LineEnding + 'type TId = Integer;' + LineEnding +
+    'implementation' + LineEnding + 'end.' + LineEnding);
+
+  Root := nil;
+  RootCmd := TCommand.Create('nik', '');
+  try
+    RootCmd.AddCommand(TTestCommand.Create);
+    Root := RunCommandJson(RootCmd, ['test', '--coverage', '--offline', '--json', '--manifest', FTempDir], ExitCode);
+    AssertEquals('only a warning: ' + Root.AsJSON, 0, ExitCode);
+    AssertEquals('one warning: ' + Root.AsJSON, 1, Root.Arrays['warnings'].Count);
+    Warning := Root.Arrays['warnings'].Objects[0];
+    AssertEquals('broken.pas', ExtractFileName(Warning.Strings['file']));
+    AssertEquals(4, Warning.Integers['line']);
+    AssertEquals('names the unit: ' + Warning.AsJSON, 1,
+      Pos('The coverage of the unit `broken` is missing or incomplete: ', Warning.Strings['message']));
+
+    AssertEquals(0, RunCommandArgs(RootCmd, ['test', '--coverage', '--offline', '--manifest', FTempDir], Output,
+      Errors));
+    AssertTrue('in the text output: ' + Errors, Pos('broken.pas(4): The coverage of the unit', Errors) > 0);
+  finally
+    Root.Free;
+    RootCmd.Free;
+  end;
 end;
 
 { Free Pascal has anonymous routines since 3.3.1. }

@@ -19,7 +19,7 @@ function DiscoverCoverableUnitFiles(const ProjectDir, BaseEntry: string;
   const BaseUnitPaths: TStringArray): TStringArray;
 
 { Materializes instrumented copies of the project's coverable units into SlotPaths.OverlayDir and
-  populates Session with probe metadata, OverlayDirs and ExtraIncludeDirs. }
+  populates Session with probe metadata, OverlayDirs, ExtraIncludeDirs and the Gaps of the report. }
 procedure PrepareProjectCoverageSession(const Compiler: TCompilerManifest;
   const SlotPaths: TCacheSlotPaths; const BaseManifest, TestManifest: TResolvedManifest;
   out Session: TCoverageSession);
@@ -208,6 +208,23 @@ begin
   end;
 end;
 
+{ The gap that the last error of the code tools leaves in the coverage of the unit FilePath. The error may be in
+  an include file. }
+function GapOfLastError(const FilePath: string): TCoverageGap;
+var
+  Reason: string;
+begin
+  Result.FilePath := FilePath;
+  Result.Line := CodeToolBoss.ErrorLine;
+  if CodeToolBoss.ErrorCode <> nil then
+    Result.FilePath := CodeToolBoss.ErrorCode.Filename;
+  Reason := CodeToolBoss.ErrorMessage;
+  if Reason = '' then
+    Reason := 'the source cannot be read';
+  Result.Message := Format('The coverage of the unit `%s` is missing or incomplete: %s',
+    [ChangeFileExt(ExtractFileName(FilePath), ''), Reason]);
+end;
+
 procedure PrepareProjectCoverageSession(const Compiler: TCompilerManifest;
   const SlotPaths: TCacheSlotPaths; const BaseManifest, TestManifest: TResolvedManifest;
   out Session: TCoverageSession);
@@ -255,10 +272,7 @@ begin
   Context.CacheSlot := SlotPaths;
   Context.CacheDir := SlotPaths.UnitsDir;
   Context.CompileSpec.CompilerBinary := Compiler.ResolvePaths.PpcBinary;
-  Context.CompileSpec.Build.Mode := TestManifest.Build.Mode;
-  Context.CompileSpec.Build.ModeSwitches := Copy(TestManifest.Build.ModeSwitches);
-  Context.CompileSpec.Build.Defines := Copy(TestManifest.Build.Defines);
-  Context.CompileSpec.Build.Undefines := Copy(TestManifest.Build.Undefines);
+  Context.CompileSpec.Build := TestManifest.Build;
   SetLength(Context.CompileSpec.UnitPaths, Length(TestManifest.UnitPaths));
   for I := 0 to High(TestManifest.UnitPaths) do
     Context.CompileSpec.UnitPaths[I] := ResolveRelativePath(TestManifest.ProjectDir, TestManifest.UnitPaths[I]);
@@ -275,10 +289,14 @@ begin
     for I := 0 to High(Candidates) do
     begin
       Buf := CodeToolBoss.LoadFile(Candidates[I], True, False);
+      Tool := nil;
+      if (Buf = nil) or not CodeToolBoss.Explore(Buf, Tool, False, False) then
+      begin
+        SetLength(Session.Gaps, Length(Session.Gaps) + 1);
+        Session.Gaps[High(Session.Gaps)] := GapOfLastError(Candidates[I]);
+      end;
       if Buf = nil then
         Continue;
-      Tool := nil;
-      CodeToolBoss.Explore(Buf, Tool, False, False);
       if not Instrumenter.Instrument(Tool, Buf, Candidates[I], FileRep, Instrumented) then
         Continue;
 

@@ -36,6 +36,7 @@ type
   public
     destructor Destroy; override;
     { Adds a warning of nik about nik.yaml to the discovery warnings. }
+    procedure AddWarning(const FilePath: string; Line: Integer; const Text: string);
     procedure AddManifestWarning(const ManifestPath, Text: string);
     { Test units followed by the support units they use: the files a failure location may point into. }
     function SourceUnits: TTestUnitInfoArray;
@@ -388,15 +389,20 @@ begin
   FCollector := Value;
 end;
 
-procedure TTestRun.AddManifestWarning(const ManifestPath, Text: string);
+procedure TTestRun.AddWarning(const FilePath: string; Line: Integer; const Text: string);
 var
   N: Integer;
 begin
   N := Length(FDisc.Warnings);
   SetLength(FDisc.Warnings, N + 1);
-  FDisc.Warnings[N].FilePath := ManifestPath;
-  FDisc.Warnings[N].Line := 0;
+  FDisc.Warnings[N].FilePath := FilePath;
+  FDisc.Warnings[N].Line := Line;
   FDisc.Warnings[N].Message := Text;
+end;
+
+procedure TTestRun.AddManifestWarning(const ManifestPath, Text: string);
+begin
+  AddWarning(ManifestPath, 0, Text);
 end;
 
 function TTestRun.SourceUnits: TTestUnitInfoArray;
@@ -1123,12 +1129,18 @@ procedure TTestCommand.PrepareCoverageOverlay(const HostSdk: TCompilerManifest; 
 var
   State: TTestRun;
   Session: TCoverageSession;
+  Gap: TCoverageGap;
 begin
   State := Output.Run;
   PrepareProjectCoverageSession(HostSdk, SlotPaths, State.BaseManifest, Manifest, Session);
   PrependUnitPaths := Copy(Session.OverlayDirs);
   ExtraIncludePaths := Copy(Session.ExtraIncludeDirs);
   State.Coverage := Session;
+  for Gap in Session.Gaps do
+  begin
+    State.AddWarning(Gap.FilePath, Gap.Line, Gap.Message);
+    Output.Warning(FormatWarning(State.Disc.Warnings[High(State.Disc.Warnings)]));
+  end;
 end;
 
 procedure TTestCommand.PrepareTestRunnerEntry(const HostSdk: TCompilerManifest; const SlotPaths: TCacheSlotPaths;
