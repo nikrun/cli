@@ -29,9 +29,13 @@ type
     // The files the compiler compiled ("Compiling <file>", shown with -vi), resolved like diagnostic paths;
     // units it took from their .ppu are missing
     CompiledFiles: TStringArray;
+    // The compiler ended by an error of its own (an exception or an internal error) and reported no error of
+    // the source before
+    Crashed: Boolean;
   end;
 
-  TCompilerEventKind = (cekDiagnostic, cekCompiling, cekAssembling, cekResource, cekLinking);
+  // cekRebuilding: the compiler crashed on cached units, everything is compiled again without them
+  TCompilerEventKind = (cekDiagnostic, cekCompiling, cekAssembling, cekResource, cekLinking, cekRebuilding);
 
   TCompilerEvent = record
     Kind: TCompilerEventKind;
@@ -41,19 +45,23 @@ type
 
   TCompilerEventCallback = procedure(const Event: TCompilerEvent) of object;
 
-  { Parses Free Pascal compiler output line by line and emits live events as lines arrive. }
+  { Parses Free Pascal compiler output line by line and emits live events as lines arrive. The events of a crash
+    (Output.Crashed) wait for ReportCrash: the caller may compile again instead of reporting it. }
   TCompilerOutputParser = class
   private
     FBaseDir: string;
     FOnEvent: TCompilerEventCallback;
     FPartial: string;
     FOutput: TParsedCompilerOutput;
+    FCrashEvents: array of TCompilerEvent;
     procedure EmitEvent(const Event: TCompilerEvent);
   public
     constructor Create(const BaseDir: string; OnEvent: TCompilerEventCallback = nil);
     procedure FeedLine(const RawLine: string);
     procedure FeedChunk(const Chunk: string);
     procedure Finish;
+    { Emits the events of the crash; does nothing when there was none. }
+    procedure ReportCrash;
     property Output: TParsedCompilerOutput read FOutput;
   end;
 
@@ -474,6 +482,18 @@ begin
   end;
 end;
 
+{ An error in the compiler itself, not in the source. }
+function IsCompilerCrash(const Diag: TCompilerDiagnostic): Boolean;
+const
+  ExceptionCode = 1026;
+  InternalErrorStart = 'Internal error ';
+begin
+  Result := (Diag.Severity in [dsFatal, dsError]) and ((Diag.Code = ExceptionCode) or
+    ((Copy(Diag.Message, 1, Length(InternalErrorStart)) = InternalErrorStart) and
+     (Copy(Diag.Message, Length(InternalErrorStart) + 1, 1) >= '0') and
+     (Copy(Diag.Message, Length(InternalErrorStart) + 1, 1) <= '9')));
+end;
+
 { TCompilerOutputParser }
 
 constructor TCompilerOutputParser.Create(const BaseDir: string; OnEvent: TCompilerEventCallback);
@@ -558,6 +578,7 @@ begin
     SetLength(FOutput.Diagnostics, Count + 1);
     FOutput.Diagnostics[Count] := Diag;
 
+    FOutput.Crashed := FOutput.Crashed or ((FOutput.ErrorCount = 0) and IsCompilerCrash(Diag));
     case Diag.Severity of
       dsFatal, dsError: Inc(FOutput.ErrorCount);
       dsWarning:        Inc(FOutput.WarningCount);
@@ -570,7 +591,13 @@ begin
     Event := Default(TCompilerEvent);
     Event.Kind := cekDiagnostic;
     Event.Diagnostic := Diag;
-    EmitEvent(Event);
+    if FOutput.Crashed and IsCompilerCrash(Diag) then
+    begin
+      SetLength(FCrashEvents, Length(FCrashEvents) + 1);
+      FCrashEvents[High(FCrashEvents)] := Event;
+    end
+    else
+      EmitEvent(Event);
   end;
 end;
 {$pop}
@@ -605,6 +632,15 @@ begin
     FeedLine(FPartial);
     FPartial := '';
   end;
+end;
+
+procedure TCompilerOutputParser.ReportCrash;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FCrashEvents) do
+    EmitEvent(FCrashEvents[I]);
+  FCrashEvents := nil;
 end;
 
 function CompilerOutputToUtf8(const RawOutput: string): string;

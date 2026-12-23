@@ -6,7 +6,8 @@ unit nik.compiler.test;
 interface
 
 uses
-  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.platform, nik.compiler.types, nik.compiler;
+  SysUtils, Classes, fpcunit, testregistry, nik.types, nik.platform, nik.compiler.types, nik.compiler.diag,
+  nik.compiler;
 
 type
   TCompileFingerprintTests = class(TTestCase)
@@ -29,20 +30,31 @@ type
   TCompileRunTests = class(TTestCase)
   private
     FDir: string;
+    FEvents: TStringArray;
     function RunnableSpec: TCompileSpec;
     function PrepareError(const Spec: TCompileSpec): string;
+    procedure KeepEvent(const Event: TCompilerEvent);
+    function CompileWithAnswers(const Answers: array of string; WithCachedUnit: Boolean; out Runs: Integer;
+      out CachedUnitLeft: Boolean): TCompileResult;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
     procedure TestPrepareChecksTheInputs;
     procedure TestChangedArgumentsEmptyTheUnitCache;
+    procedure TestCrashOnCachedUnitsCompilesOnceMoreWithoutThem;
+    procedure TestCrashIsReportedWhenTheCacheIsNotTheCause;
+    procedure TestErrorOfTheSourceKeepsTheCache;
   end;
 
 implementation
 
 uses
-  nik.fs, nik.paths, nik.testkit;
+  nik.process.runner, nik.fs, nik.paths, nik.testkit;
+
+const
+  CrashLine = 'Error: (1026) Compilation raised exception internally';
+  SourceErrorLine = 'main.pas(1,3) Error: (5000) Identifier not found "X"';
 
 procedure TCompileFingerprintTests.SetUp;
 begin
@@ -272,6 +284,119 @@ begin
   Spec.Build.Defines[0] := 'OTHER';
   RunCompile(Spec);
   AssertFalse('other arguments empty it', FileExists(Stale));
+end;
+
+procedure TCompileRunTests.KeepEvent(const Event: TCompilerEvent);
+begin
+  case Event.Kind of
+    cekDiagnostic: AppendString(FEvents, Event.Diagnostic.Message);
+    cekRebuilding: AppendString(FEvents, 'rebuilding');
+  else
+    AppendString(FEvents, 'other');
+  end;
+end;
+
+{ Checks main.pas with a compiler that gives Answers one after the other: '' succeeds, any other text is the
+  output of a failed run. Runs is the number of times it was started. }
+function TCompileRunTests.CompileWithAnswers(const Answers: array of string; WithCachedUnit: Boolean;
+  out Runs: Integer; out CachedUnitLeft: Boolean): TCompileResult;
+var
+  Spec: TCompileSpec;
+  Prepared: TPreparedCompile;
+  Fake: TFakeProcessRunner;
+  CachedUnit: string;
+  I: Integer;
+begin
+  FEvents := nil;
+  Spec := RunnableSpec;
+  Spec.CompilerBinary := ParamStr(0);
+  Spec.ArtifactKind := cakCheckOnly;
+  Spec.OutputBinaryPath := '';
+  Prepared := PrepareCompile(Spec);
+  EnsureUnitCacheFingerprint(Spec.UnitOutputDir, ComputeCompileCacheFingerprint(Prepared), True);
+  CachedUnit := JoinPath(Spec.UnitOutputDir, 'cached.ppu');
+  if WithCachedUnit then
+    WriteFileTextUtf8(CachedUnit, 'x');
+
+  Fake := TFakeProcessRunner.Create;
+  try
+    for I := 0 to High(Answers) do
+      if Answers[I] = '' then
+        Fake.QueueOutput(0, '', '')
+      else
+        Fake.QueueOutput(217, Answers[I] + LineEnding, '');
+    SetProcessRunner(Fake);
+    try
+      Result := ExecuteCompile(Prepared, @KeepEvent);
+    finally
+      SetProcessRunner(nil);
+    end;
+    Runs := Length(Fake.Requests);
+  finally
+    Fake.Free;
+  end;
+  CachedUnitLeft := FileExists(CachedUnit);
+end;
+
+procedure TCompileRunTests.TestCrashOnCachedUnitsCompilesOnceMoreWithoutThem;
+var
+  Compiled: TCompileResult;
+  Runs: Integer;
+  Left: Boolean;
+begin
+  // Free Pascal 3.3.1 crashes on some cached units after the interface of a unit they use has changed
+  Compiled := CompileWithAnswers([CrashLine, ''], True, Runs, Left);
+  AssertEquals('compiler runs', 2, Runs);
+  AssertFalse('the cached unit is gone', Left);
+  AssertTrue('the second run counts', Compiled.Success);
+  AssertEquals('exit code', 0, Compiled.ExitCode);
+  AssertEquals('no error is left', 0, Compiled.ParsedOutput.ErrorCount);
+  AssertEquals('events', 1, Length(FEvents));
+  AssertEquals('rebuilding', FEvents[0]);
+end;
+
+procedure TCompileRunTests.TestCrashIsReportedWhenTheCacheIsNotTheCause;
+const
+  CrashMessage = 'Compilation raised exception internally';
+  InternalError = 'Internal error 2016090204';
+var
+  Compiled: TCompileResult;
+  Runs: Integer;
+  Left: Boolean;
+begin
+  Compiled := CompileWithAnswers([CrashLine, ''], False, Runs, Left);
+  AssertEquals('without cached units it compiles once', 1, Runs);
+  AssertFalse(Compiled.Success);
+  AssertEquals(1, Compiled.ParsedOutput.ErrorCount);
+  AssertEquals('events', 1, Length(FEvents));
+  AssertEquals(CrashMessage, FEvents[0]);
+
+  Compiled := CompileWithAnswers([CrashLine, CrashLine, ''], True, Runs, Left);
+  AssertEquals('it compiles only once more', 2, Runs);
+  AssertFalse(Compiled.Success);
+  AssertEquals(217, Compiled.ExitCode);
+  AssertEquals(1, Compiled.ParsedOutput.ErrorCount);
+  AssertEquals('events', 2, Length(FEvents));
+  AssertEquals('rebuilding', FEvents[0]);
+  AssertEquals(CrashMessage, FEvents[1]);
+
+  Compiled := CompileWithAnswers(['Fatal: ' + InternalError + LineEnding + CrashLine], False, Runs, Left);
+  AssertEquals(2, Compiled.ParsedOutput.ErrorCount);
+  AssertEquals('both messages of one crash', 2, Length(FEvents));
+  AssertEquals(InternalError, FEvents[0]);
+  AssertEquals(CrashMessage, FEvents[1]);
+end;
+
+procedure TCompileRunTests.TestErrorOfTheSourceKeepsTheCache;
+var
+  Compiled: TCompileResult;
+  Runs: Integer;
+  Left: Boolean;
+begin
+  Compiled := CompileWithAnswers([SourceErrorLine, ''], True, Runs, Left);
+  AssertEquals('compiler runs', 1, Runs);
+  AssertTrue('the cached unit stays', Left);
+  AssertFalse(Compiled.Success);
 end;
 
 initialization

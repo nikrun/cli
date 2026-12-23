@@ -117,13 +117,40 @@ begin
   end;
 end;
 
-{$push}{$warn 6018 off}
-function ExecuteCompile(const APrepared: TPreparedCompile;
-  OnEvent: TCompilerEventCallback): TCompileResult;
+{ Runs the compiler once and fills in what it said. A crash is reported to OnEvent unless HoldCrash. }
+procedure RunCompiler(var Compiled: TCompileResult; OnEvent: TCompilerEventCallback; HoldCrash: Boolean);
 var
   Parser: TCompilerOutputParser;
   Fpc: TFpcClient;
   Ran: TProcessOutput;
+begin
+  Parser := TCompilerOutputParser.Create(Compiled.Spec.WorkingDir, OnEvent);
+  Fpc := TFpcClient.Create(Compiled.Spec.CompilerBinary, Compiled.Spec.CompilerBinDir);
+  try
+    Ran := Fpc.Compile(Compiled.Spec.WorkingDir, Compiled.CompilerArgs, @Parser.FeedChunk);
+    Compiled.ExitCode := Ran.ExitCode;
+    Inc(Compiled.DurationMs, Ran.DurationMs);
+    Parser.Finish;
+    if not HoldCrash then
+      Parser.ReportCrash;
+    Compiled.ParsedOutput := Parser.Output;
+    Compiled.RawCompilerOutput := CompilerOutputToUtf8(Ran.StdOut);
+  finally
+    Fpc.Free;
+    Parser.Free;
+  end;
+end;
+
+{$push}{$warn 6018 off}
+function ExecuteCompile(const APrepared: TPreparedCompile;
+  OnEvent: TCompilerEventCallback): TCompileResult;
+const
+  CompiledUnitMask = '*.ppu';
+var
+  Units: TStringArray;
+  Rebuilding: TCompilerEvent;
+  UsesCachedUnits: Boolean;
+  I: Integer;
 begin
   Result := Default(TCompileResult);
   Result.Spec := APrepared.Spec;
@@ -140,19 +167,21 @@ begin
     MoveAsideIfLocked(Result.Spec.OutputBinaryPath);
   end;
 
-  Parser := TCompilerOutputParser.Create(Result.Spec.WorkingDir, OnEvent);
-  Fpc := TFpcClient.Create(Result.Spec.CompilerBinary, Result.Spec.CompilerBinDir);
-  try
-    Ran := Fpc.Compile(Result.Spec.WorkingDir, Result.CompilerArgs, @Parser.FeedChunk);
-    Result.ExitCode := Ran.ExitCode;
-    Result.RawCompilerOutput := Ran.StdOut;
-    Result.DurationMs := Ran.DurationMs;
-    Parser.Finish;
-    Result.ParsedOutput := Parser.Output;
-    Result.RawCompilerOutput := CompilerOutputToUtf8(Result.RawCompilerOutput);
-  finally
-    Fpc.Free;
-    Parser.Free;
+  UsesCachedUnits := Length(ListFiles(Result.Spec.UnitOutputDir, CompiledUnitMask)) > 0;
+  RunCompiler(Result, OnEvent, UsesCachedUnits);
+  if UsesCachedUnits and Result.ParsedOutput.Crashed then
+  begin
+    // Free Pascal 3.3.1 crashes while it writes some cached units again, after the interface of a unit they
+    // use has changed; every later run on the same cache crashes too. Only the units go: a program next to
+    // them may still be running
+    Rebuilding := Default(TCompilerEvent);
+    Rebuilding.Kind := cekRebuilding;
+    if Assigned(OnEvent) then
+      OnEvent(Rebuilding);
+    Units := ListFiles(Result.Spec.UnitOutputDir, CompiledUnitMask);
+    for I := 0 to High(Units) do
+      SysUtils.DeleteFile(JoinPath(Result.Spec.UnitOutputDir, Units[I]));
+    RunCompiler(Result, OnEvent, False);
   end;
 
   case Result.Spec.ArtifactKind of

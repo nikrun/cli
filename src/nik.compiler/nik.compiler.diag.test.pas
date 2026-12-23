@@ -16,6 +16,7 @@ type
     procedure TestCompilerOutputCountsAndLinesCompiled;
     procedure TestStopSummaryIsNotASecondError;
     procedure TestStopSummaryAloneStillCountsAsError;
+    procedure TestCrashOfTheCompilerIsRecognized;
     procedure TestCompiledFilesAreListed;
     procedure TestStreamingParserAcrossChunkBoundaries;
     procedure TestLinkerLinesAreDiagnostics;
@@ -241,6 +242,28 @@ begin
   AssertEquals(1, Out.WarningCount);
   AssertEquals(2, Length(Out.Diagnostics));
   AssertEquals(10026, Out.Diagnostics[1].Code);
+end;
+
+procedure TCompilerDiagTests.TestCrashOfTheCompilerIsRecognized;
+const
+  Crashes: array[0..2] of string = (
+    'Error: (1026) Compilation raised exception internally',
+    'Fatal: Internal error 2016090204: Cannot build:TCFileStream',
+    'main.pas(3,5) Fatal: (10026) Internal error 200309041');
+  Others: array[0..3] of string = (
+    // An error of the source comes first: that one is to be fixed
+    'main.pas(3,5) Error: (5000) Identifier not found "X"' + #10 +
+      'Error: (1026) Compilation raised exception internally',
+    'main.pas(3,5) Error: (5000) Identifier not found "Internal error 1"',
+    'Fatal: (1018) Compilation aborted',
+    'main.pas(3,5) Warning: (5000) Internal error 200309041');
+var
+  I: Integer;
+begin
+  for I := 0 to High(Crashes) do
+    AssertTrue(Crashes[I], ParseFpcCompilerOutput(Crashes[I] + LineEnding, '').Crashed);
+  for I := 0 to High(Others) do
+    AssertFalse(Others[I], ParseFpcCompilerOutput(Others[I] + LineEnding, '').Crashed);
 end;
 
 procedure TCompilerDiagTests.TestCompiledFilesAreListed;

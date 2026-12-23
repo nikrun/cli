@@ -588,7 +588,9 @@ procedure TTestTextReporter.BuildCompilerEvent(const Event: TCompilerEvent);
 var
   StatusText: string;
 begin
-  if Event.Kind <> cekDiagnostic then
+  if Event.Kind = cekRebuilding then
+    WriteWarn(RebuildingWarning)
+  else if Event.Kind <> cekDiagnostic then
   begin
     StatusText := FormatCompilerStatus(Event, FBuildProjectDir);
     if StatusText <> '' then

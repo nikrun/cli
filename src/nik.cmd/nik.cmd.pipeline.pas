@@ -101,11 +101,15 @@ function ToolchainJson(const Res: TProjectCompileResult; SdkInstalled: Boolean):
 
 { The compiler call as `nik build --verbose` shows it: arguments with blanks or tabs in double quotes. }
 function FormatCommandLine(const Exe: string; const Args: TStringArray): string;
-{ Short one-line label for an active compiler progress event (empty for diagnostics). }
+{ Short one-line label for an active compiler progress event (empty for diagnostics and a rebuild). }
 function FormatCompilerStatus(const Event: TCompilerEvent; const ProjectDir: string): string;
 { A compiler diagnostic as nik build and nik test print it, indented and styled for the terminal:
   'file(line,col): error [code]: message'; notes and hints muted. }
 function CompilerDiagnosticLine(const Diag: TCompilerDiagnostic): string;
+
+const
+  { What nik build and nik test say at cekRebuilding. }
+  RebuildingWarning = 'The compiler crashed on units it had compiled earlier; compiling everything again.';
 
 implementation
 
@@ -181,6 +185,8 @@ begin
       Result := 'Compiling resource ' + ExtractFileName(Event.Target);
     cekLinking:
       Result := 'Linking ' + ExtractFileName(Event.Target);
+    cekRebuilding:
+      Result := '';
   else
     raise ENikError.CreateFmt('Unsupported TCompilerEventKind ordinal: %d', [Ord(Event.Kind)]);
   end;
@@ -342,6 +348,12 @@ begin
       Inc(FHiddenNotes)
     else
       WriteDiagnostic(Event.Diagnostic);
+  end
+  else if Event.Kind = cekRebuilding then
+  begin
+    // Everything is compiled again and its notes are counted again
+    FHiddenNotes := 0;
+    WriteWarn(RebuildingWarning);
   end
   else if not FQuiet then
   begin
