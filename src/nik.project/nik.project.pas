@@ -107,7 +107,8 @@ function BuildCompileSpecFromManifest(const Manifest: TResolvedManifest;
   TargetOverride: TPlatform;
   IsCrossBuild: Boolean = False): TCompileSpec; overload;
 
-{ fpc.cfg of a Compiler, generated into the Compiler directory and kept in line with where it lies. }
+{ fpc.cfg of a Compiler, generated into the Compiler directory and kept in line with where it lies. The path is
+  one the compiler can read (CompilerReadablePath). }
 function ResolveSdkFpcCfgPath(const Sdk: TCompilerManifest): string;
 
 { The part of PrepareProjectTarget the language server shares: resolves the manifest for the target triplet,
@@ -130,7 +131,8 @@ function TryFindInstalledCrossSetup(const HostSdk: TCompilerManifest; Target: TP
   out Setup: TCrossSetup; out Problem: string): Boolean;
 { The fpc.cfg a cross build of Target generates into the generated-files directory GenDir. }
 function CrossFpcCfgPath(const GenDir: string; Target: TPlatform): string;
-{ Generates the fpc.cfg of a cross build of Target with Cross into GenDir and returns its path. }
+{ Generates the fpc.cfg of a cross build of Target with Cross into GenDir and returns its path, as one the
+  compiler can read. }
 function GenerateCrossSetupFpcCfg(const HostSdk: TCompilerManifest; const Cross: TCrossSetup;
   Target: TPlatform; const GenDir: string): string;
 { Hands the Cross-Tools and the sysroot of Cross to the compiler invocation Spec. }
@@ -145,7 +147,7 @@ implementation
 uses
   nik.host, nik.paths, nik.log, nik.sdk.remote.index, nik.sdk.remote, nik.sdk.installed, nik.sdk.resolve, nik.sdk.resolve.cross,
   nik.manifest.io, nik.manifest.resolve, nik.manifest.kind, nik.compiler, nik.compiler.output,
-  nik.pkg.resolve, nik.gen;
+  nik.fpc.cfg, nik.pkg.resolve, nik.gen;
 
 {$push}{$warn 6018 off}
 function ResolveTargetArtifactKind(ARole: TProjectTargetRole; AManifestKind: TManifestKind): TCompileArtifactKind;
@@ -377,7 +379,7 @@ end;
 { The fpc.cfg of the Compiler, brought in line with where it lies now (written only when it changes). }
 function ResolveSdkFpcCfgPath(const Sdk: TCompilerManifest): string;
 begin
-  Result := Sdk.GenerateFpcCfg;
+  Result := CompilerReadablePath(Sdk.GenerateFpcCfg);
 end;
 
 { Whether the remote SDK index offers a cross build of FpcVersion from Host to Target; False when it cannot
@@ -544,8 +546,8 @@ end;
 function GenerateCrossSetupFpcCfg(const HostSdk: TCompilerManifest; const Cross: TCrossSetup;
   Target: TPlatform; const GenDir: string): string;
 begin
-  Result := GenerateCrossFpcCfg(HostSdk, Cross.TargetUnits, Target, CrossFpcCfgPath(GenDir, Target),
-    Cross.Toolchain);
+  Result := CompilerReadablePath(GenerateCrossFpcCfg(HostSdk, Cross.TargetUnits, Target,
+    CrossFpcCfgPath(GenDir, Target), Cross.Toolchain));
 end;
 
 procedure ApplyCrossSetup(var Spec: TCompileSpec; const Cross: TCrossSetup);

@@ -37,7 +37,7 @@ procedure AppendFpcCfgMessages(Lines: TStrings);
 implementation
 
 uses
-  nik.paths, nik.fs, nik.process.xcrun, nik.process.gcc, nik.fpc.catalog, nik.sdk;
+  nik.paths, nik.fs, nik.process.xcrun, nik.process.gcc, nik.fpc.catalog, nik.fpc.cfg, nik.sdk;
 
 procedure AppendDarwinSysrootFpcCfg(Lines: TStrings);
 var
@@ -193,8 +193,8 @@ var
   NormalizedBin, NormalizedUnits, ExtraCfg, UnixEtcDir: string;
   SL: TStringList;
 begin
-  NormalizedBin := NormalizeForwardSlashes(Spec.BinDir);
-  NormalizedUnits := NormalizeForwardSlashes(Spec.UnitsDir);
+  NormalizedBin := NormalizeForwardSlashes(CompilerReadablePath(Spec.BinDir));
+  NormalizedUnits := NormalizeForwardSlashes(CompilerReadablePath(Spec.UnitsDir));
   ExtraCfg := BuildExtraPlatformFpcCfg(Spec.Host);
 
   SL := TStringList.Create;
@@ -221,12 +221,12 @@ begin
 
     // The paths are those of the Compiler as it lies now: a moved NIKRUN_HOME or a copied folder gets them anew.
     // Unchanged files are not written again, so builds running side by side do not write the same file.
-    WriteFileTextIfChanged(JoinPath(Spec.BinDir, 'fpc.cfg'), SL.Text);
+    WriteFpcCfg(JoinPath(Spec.BinDir, 'fpc.cfg'), SL);
 
     // Also <compiler>/etc/fpc.cfg (beside bin/), which a Unix fpc finds as ../etc/fpc.cfg on its own
     UnixEtcDir := JoinPath(ExtractFileDir(ExcludeTrailingPathDelimiter(Spec.BinDir)), 'etc');
     EnsureDirExists(UnixEtcDir);
-    WriteFileTextIfChanged(JoinPath(UnixEtcDir, 'fpc.cfg'), SL.Text);
+    WriteFpcCfg(JoinPath(UnixEtcDir, 'fpc.cfg'), SL);
   finally
     SL.Free;
   end;

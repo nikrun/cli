@@ -225,6 +225,20 @@ $argsExpected = (@("$($runArgs.Count)") + ($runArgs | ForEach-Object { "[$_]" })
 $argsActual = (($argsOut -split "`r?`n") | Where-Object { $_ -ne '' }) -join "`n"
 Assert-True ($argsProc.ExitCode -eq 0 -and $argsActual -ceq $argsExpected) "nik run passes arguments with spaces, quotes, apostrophes and backslashes unchanged (got: $argsActual $argsErr)"
 
+# NIKRUN_HOME below a folder with an umlaut, as for a user whose name has one: the compiler reads its fpc.cfg in the
+# ANSI code page of Windows and found no units (Can't find unit system)
+$UmlautHome = [System.IO.Path]::Combine($WorkDir, "pr$([char]0xFC)f", 'home')
+$umlautInstall = Invoke-Nik -NikHome $UmlautHome -Arguments @('sdk', 'install', $RealZip.FullName)
+Assert-True ($umlautInstall.ExitCode -eq 0) 'nik sdk install works with an umlaut in the path of NIKRUN_HOME'
+Set-Content -Path (Join-Path $SingleFileDir 'umlaut.pas') -Value "program umlaut;`nuses SysUtils, fpjson;`nbegin`n  WriteLn(IntToStr(42));`nend." -Encoding ASCII
+Push-Location $SingleFileDir
+try {
+    $umlautRun = Invoke-Nik -NikHome $UmlautHome -Arguments @('run', 'umlaut.pas', '--quiet') -AllowFailure
+} finally {
+    Pop-Location
+}
+Assert-True ($umlautRun.ExitCode -eq 0 -and $umlautRun.Output.Trim() -eq '42') "nik run compiles with an umlaut in the path of NIKRUN_HOME (got: $($umlautRun.Output))"
+
 # A compile error is one error: FPC's closing 'There were N errors' line is not counted again
 Set-Content -Path (Join-Path $SingleFileDir 'broken.pas') -Value "program broken;`nbegin`n  NoSuchProc;`nend." -Encoding ASCII
 Push-Location $SingleFileDir

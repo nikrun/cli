@@ -11,6 +11,7 @@ type
   TCrossFpcCfgTests = class(TTestCase)
   private
     FDir: string;
+    FSavedCodePage: TSystemCodePage;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -23,6 +24,7 @@ type
     procedure TestWholeConfigurationForWindows;
     procedure TestWholeConfigurationForLinux;
     procedure TestSysrootDirectoryGivenInstead;
+    procedure TestUmlautInThePathOfTheHome;
     procedure TestConfigurationErrors;
   end;
 
@@ -35,6 +37,9 @@ uses
 
 procedure TCrossFpcCfgTests.SetUp;
 begin
+  // As nik runs: strings hold UTF-8
+  FSavedCodePage := DefaultSystemCodePage;
+  SetMultiByteConversionCodePage(CP_UTF8);
   FDir := UniqueTempDir('nik-unit-cross-fpccfg');
   EnsureDirExists(FDir);
 end;
@@ -42,6 +47,7 @@ end;
 procedure TCrossFpcCfgTests.TearDown;
 begin
   DeleteDirectoryRecursive(FDir);
+  SetMultiByteConversionCodePage(FSavedCodePage);
 end;
 
 function NoToolchain: TCrossToolchainContext;
@@ -511,6 +517,25 @@ begin
   Text := ConfigText(GenerateCrossFpcCfg(HostSdk, TargetUnits, PlatformX86_64Linux,
     JoinPath(FDir, 'gen/o.cfg'), Toolchain), FDir);
   AssertTrue('without one that of the target', Pos('-FL/lib64/ld-linux-x86-64.so.2'#10, Text) > 0);
+end;
+
+procedure TCrossFpcCfgTests.TestUmlautInThePathOfTheHome;
+const
+  Home = 'pr'#$C3#$BC'f';
+var
+  HostSdk: TCompilerManifest;
+  TargetUnits: TTargetUnitsManifest;
+  CompilerText, Place, Cfg: string;
+begin
+  if not TryCompilerText(Home, CompilerText) then
+    Ignore('the code page of this system has no umlauts');
+  Place := JoinPath(FDir, Home);
+  SetUpCross(Place, PlatformAarch64Win64, PlatformX86_64Linux, HostSdk, TargetUnits);
+  Cfg := ReadFileTextUtf8(GenerateCrossFpcCfg(HostSdk, TargetUnits, PlatformX86_64Linux,
+    JoinPath(FDir, 'gen/fpc.cfg'), LinuxToolchain(Place)));
+  AssertTrue('the target units: ' + Cfg, Pos('/' + CompilerText + '/target/units' + LineEnding, Cfg) > 0);
+  AssertTrue('the Cross-Tools: ' + Cfg, Pos('/' + CompilerText + '/tools/bin' + LineEnding, Cfg) > 0);
+  AssertTrue('the sysroot: ' + Cfg, Pos('/' + CompilerText + '/sys/root' + LineEnding, Cfg) > 0);
 end;
 
 procedure TCrossFpcCfgTests.TestConfigurationErrors;

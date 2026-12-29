@@ -53,11 +53,13 @@ type
   TSdkFpcCfgTests = class(TTestCase)
   private
     FRoot: string;
+    FSavedCodePage: TSystemCodePage;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
     procedure TestMovedSdkGetsItsConfigurationAgain;
+    procedure TestHomeOutsideTheCodePageOfTheCompiler;
   end;
 
 implementation
@@ -138,12 +140,16 @@ end;
 
 procedure TSdkFpcCfgTests.SetUp;
 begin
+  // As nik runs: strings hold UTF-8
+  FSavedCodePage := DefaultSystemCodePage;
+  SetMultiByteConversionCodePage(CP_UTF8);
   FRoot := UniqueTempDir('nik-unit-sdk-cfg');
 end;
 
 procedure TSdkFpcCfgTests.TearDown;
 begin
   DeleteDirectoryRecursive(FRoot);
+  SetMultiByteConversionCodePage(FSavedCodePage);
 end;
 
 procedure TSdkFpcCfgTests.TestMovedSdkGetsItsConfigurationAgain;
@@ -179,6 +185,37 @@ begin
   AssertTrue('the units of the new place: ' + Cfg,
     Pos(NormalizeForwardSlashes(JoinPath(ResolveRealPath(NewDir), 'units/x86_64-win64')), Cfg) > 0);
   AssertEquals('nothing of the old place', 0, Pos('old-home', Cfg));
+end;
+
+procedure TSdkFpcCfgTests.TestHomeOutsideTheCodePageOfTheCompiler;
+var
+  Sdk: TCompilerManifest;
+  CfgPath, Cfg, CompilerText: string;
+begin
+  // Polish, Cyrillic and Greek letters: the command line of the compiler loses them as well, so fpc.cfg itself
+  // needs a name it can open
+  Sdk := Default(TCompilerManifest);
+  Sdk.Id := 'mixed-sdk';
+  Sdk.FpcVersion := '3.3.1';
+  Sdk.HostOs := 'win64';
+  Sdk.HostCpuArch := 'x86_64';
+  Sdk.HostTriplet := 'x86_64-win64';
+  Sdk.Paths.BinDir := 'bin';
+  Sdk.Paths.UnitsDir := 'units';
+  Sdk.InstallPath := JoinPath(FRoot, #$C5#$81#$D0#$96#$CE#$A9);
+  EnsureDirExists(JoinPath(Sdk.InstallPath, 'bin'));
+  EnsureDirExists(JoinPath(Sdk.InstallPath, 'units'));
+  CfgPath := '';
+  try
+    CfgPath := ResolveSdkFpcCfgPath(Sdk);
+  except
+    on E: ENikError do
+      Ignore('the volume of the temp folder keeps no short names');
+  end;
+  AssertTrue('the compiler can open it: ' + CfgPath, TryCompilerText(CfgPath, CompilerText));
+  AssertTrue('it is there: ' + CfgPath, FileExists(CfgPath));
+  Cfg := ReadFileTextUtf8(CfgPath);
+  AssertEquals('every character of the paths was kept: ' + Cfg, 0, Pos('/?', Cfg));
 end;
 
 procedure TProjectTargetManifestTests.SetUp;

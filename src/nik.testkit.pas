@@ -24,6 +24,10 @@ function RunGit(const Dir: string; const Args: array of string): string;
 { A link at Link to the directory Target: a junction on Windows, a symbolic link elsewhere. }
 procedure MakeDirectoryLink(const Link, Target: string);
 
+{ Text as Free Pascal reads it from its configuration file: on Windows its bytes in the ANSI code page, elsewhere
+  Text itself. False when that code page has no character for a part of Text. }
+function TryCompilerText(const Text: string; out CompilerText: string): Boolean;
+
 { Takes away the right to read the file Path, which can still be replaced and deleted. Root on Unix reads it all
   the same. }
 procedure MakeUnreadable(const Path: string);
@@ -91,10 +95,32 @@ implementation
 
 uses
   {$IFDEF UNIX}BaseUnix,{$ENDIF}
+  {$IFDEF WINDOWS}Windows,{$ENDIF}
   Classes, fpcunit, Pascaline.Text, Pascaline.Core.Render, Pascaline.Style.Theme,
   jsonparser, Pascaline.Cli.Parser, Pascaline.Cli.App, nik.paths, nik.fs, nik.host,
   nik.process, nik.process.git,
   nik.sdk.component, nik.sdk.component.compiler, nik.sdk.testkit;
+
+function TryCompilerText(const Text: string; out CompilerText: string): Boolean;
+{$IFDEF WINDOWS}
+var
+  Ansi: RawByteString;
+begin
+  Ansi := UTF8Encode(UnicodeString(Text));
+  SetCodePage(Ansi, Windows.GetACP, True);
+  Result := UnicodeString(Ansi) = UnicodeString(Text);
+  // The bytes, not a conversion back into the code page of string
+  CompilerText := '';
+  SetLength(CompilerText, Length(Ansi));
+  if Length(Ansi) > 0 then
+    Move(Ansi[1], CompilerText[1], Length(Ansi));
+end;
+{$ELSE}
+begin
+  CompilerText := Text;
+  Result := True;
+end;
+{$ENDIF}
 
 procedure MakeDirectoryLink(const Link, Target: string);
 {$IFDEF WINDOWS}
@@ -161,7 +187,7 @@ var
   Proc: TProcess;
 begin
   {$IFDEF WINDOWS}
-  Proc := TProcess.Create(GetEnvironmentVariable('ComSpec'));
+  Proc := TProcess.Create(SysUtils.GetEnvironmentVariable('ComSpec'));
   Proc.AddArgs(['/c', 'exit 0']);
   {$ELSE}
   Proc := TProcess.Create('/bin/sh');

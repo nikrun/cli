@@ -12,12 +12,14 @@ type
   TSdkCompilerConfigTests = class(TTestCase)
   private
     FDir: string;
+    FSavedCodePage: TSystemCodePage;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
     procedure TestGenerateIsolatedFpcCfg;
     procedure TestLinkedHomeWritesTheRealPlace;
+    procedure TestUmlautInThePathOfTheHome;
   end;
 
 implementation
@@ -27,6 +29,9 @@ uses
 
 procedure TSdkCompilerConfigTests.SetUp;
 begin
+  // As nik runs: strings hold UTF-8
+  FSavedCodePage := DefaultSystemCodePage;
+  SetMultiByteConversionCodePage(CP_UTF8);
   FDir := UniqueTempDir('nik-sdk-cfg');
   EnsureDirExists(FDir);
 end;
@@ -34,6 +39,7 @@ end;
 procedure TSdkCompilerConfigTests.TearDown;
 begin
   DeleteDirectoryRecursive(FDir);
+  SetMultiByteConversionCodePage(FSavedCodePage);
 end;
 
 procedure TSdkCompilerConfigTests.TestGenerateIsolatedFpcCfg;
@@ -99,6 +105,28 @@ begin
   Cfg := ReadFileTextUtf8(JoinPath(JoinPath(RealSdk, 'bin'), 'fpc.cfg'));
   AssertTrue('the units of the real place: ' + Cfg, Pos('real-home/sdk-x/units/x86_64-win64', Cfg) > 0);
   AssertEquals('nothing of the link: ' + Cfg, 0, Pos('linked-home', Cfg));
+end;
+
+procedure TSdkCompilerConfigTests.TestUmlautInThePathOfTheHome;
+const
+  Home = 'pr'#$C3#$BC'f';
+var
+  Sdk: TCompilerManifest;
+  CompilerText, Expected, Cfg: string;
+begin
+  // The home of a user whose name has an umlaut: the compiler read the UTF-8 bytes in its own code page, found
+  // no units there and built nothing (Can't find unit system)
+  if not TryCompilerText(Home, CompilerText) then
+    Ignore('the code page of this system has no umlauts');
+  Sdk := SdkManifest('umlaut-sdk');
+  Sdk.InstallPath := JoinPath(JoinPath(FDir, Home), 'sdk-x');
+  EnsureDirExists(JoinPath(Sdk.InstallPath, 'bin'));
+  Expected := '/' + CompilerText + '/sdk-x/';
+
+  Cfg := ReadFileTextUtf8(Sdk.GenerateFpcCfg);
+  AssertTrue('the units: ' + Cfg, Pos(Expected + 'units/x86_64-win64' + LineEnding, Cfg) > 0);
+  AssertTrue('the binutils: ' + Cfg, Pos(Expected + 'bin' + LineEnding, Cfg) > 0);
+  AssertEquals('etc/fpc.cfg is the same', Cfg, ReadFileTextUtf8(JoinPath(Sdk.InstallPath, 'etc/fpc.cfg')));
 end;
 
 initialization

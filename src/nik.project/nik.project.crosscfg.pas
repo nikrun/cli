@@ -28,8 +28,8 @@ function GenerateCrossFpcCfg(const Compiler: TCompilerManifest; const TargetUnit
 implementation
 
 uses
-  SysUtils, Classes, nik.types, nik.paths, nik.fs, nik.cross, nik.sdk.component.compiler.config,
-  nik.fpc.catalog;
+  SysUtils, Classes, nik.types, nik.paths, nik.cross, nik.sdk.component.compiler.config,
+  nik.fpc.catalog, nik.fpc.cfg;
 
 type
   { Finds the tools one cross build needs (Resolve) and writes its fpc.cfg (WriteTo). Paths have forward
@@ -109,7 +109,7 @@ begin
   UnitsDir := FTargetUnits.ResolvePaths.UnitsDir;
   if UnitsDir = '' then
     raise ENikError.CreateFmt('Target Units `%s` does not declare paths.units.', [FTargetUnits.Id]);
-  FUnitsDir := NormalizeForwardSlashes(UnitsDir);
+  FUnitsDir := NormalizeForwardSlashes(CompilerReadablePath(UnitsDir));
 end;
 
 { The clang that is given, else that of the Compiler, else the one on PATH; '' when there is none. }
@@ -136,7 +136,7 @@ begin
       'Cross-compiling from `%s` to `%s` requires LLVM clang (`clang.exe`) as the ARM64 Windows assembler, ' +
       'but neither the Compiler (`%s`) nor PATH contains `clang.exe`. Install LLVM/clang or llvm-mingw and ensure `clang.exe` is on PATH.',
       [FCompiler.HostPlatform.Triplet, FTarget.Triplet, FCompiler.Id]);
-  FBinutilsDir := NormalizeForwardSlashes(ExtractFileDir(Clang));
+  FBinutilsDir := NormalizeForwardSlashes(CompilerReadablePath(ExtractFileDir(Clang)));
 end;
 
 procedure TCrossFpcCfg.ResolveCrossTools;
@@ -153,7 +153,7 @@ begin
     raise ENikError.CreateFmt(
       'Installed Cross-Tools `%s` is missing bin directory or tool prefix for `%s`.',
       [FToolchain.CrossTools.Id, FTarget.Triplet]);
-  FBinutilsDir := TrimTrailingForwardSlash(BinDir);
+  FBinutilsDir := TrimTrailingForwardSlash(CompilerReadablePath(BinDir));
 end;
 
 { The sysroot directory that is given, else the installed sysroot, and its dynamic linker. }
@@ -183,7 +183,7 @@ begin
       'Cross-compiling from `%s` to `%s` requires a Linux Sysroot. Run `nik sdk install %s --target %s` (or pass `--sysroot <dir>`).',
       [FCompiler.HostPlatform.Triplet, FTarget.Triplet, FCompiler.FpcVersion, FTarget.Triplet]);
 
-  FSysrootDir := TrimTrailingForwardSlash(Dir);
+  FSysrootDir := TrimTrailingForwardSlash(CompilerReadablePath(Dir));
   if FDynamicLinker = '' then
     FDynamicLinker := FTarget.DefaultDynamicLinker;
 end;
@@ -201,7 +201,7 @@ begin
     ResolveSysroot;
   end
   else
-    FBinutilsDir := NormalizeForwardSlashes(FCompiler.ResolvePaths.BinDir);
+    FBinutilsDir := NormalizeForwardSlashes(CompilerReadablePath(FCompiler.ResolvePaths.BinDir));
 end;
 
 procedure TCrossFpcCfg.AddSection(const Comment: string);
@@ -300,8 +300,7 @@ begin
   AddToolchain;
   AppendFpcCfgResourceCompiler(FLines, FCompiler.FpcVersion);
   AppendFpcCfgMessages(FLines);
-  EnsureDirExists(ExtractFileDir(CfgPath));
-  WriteFileTextIfChanged(CfgPath, FLines.Text);
+  WriteFpcCfg(CfgPath, FLines);
 end;
 
 function GenerateCrossFpcCfg(const Compiler: TCompilerManifest; const TargetUnits: TTargetUnitsManifest;
