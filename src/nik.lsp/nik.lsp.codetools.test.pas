@@ -178,7 +178,7 @@ procedure TCodeToolsHelperTests.TestRefreshFilesFromDisk;
 var
   Dir, OldPath, RecentPath, OpenPath, NewPath: string;
   Old, Recent, Open: TCodeBuffer;
-  LastWeek, Soon: LongInt;
+  LastWeek, MinuteLater, Soon: LongInt;
 
   procedure WriteWithAge(const Path, Text: string; Age: LongInt);
   begin
@@ -195,6 +195,8 @@ var
 
 begin
   LastWeek := DateTimeToFileDate(Now - 7);
+  // Not LastWeek + 60: on Windows a file date is a packed DOS time, and the sum can be one with 60 seconds
+  MinuteLater := DateTimeToFileDate(Now - 7 + 1 / MinsPerDay);
   // The files get the same time again when they change; a time a little ahead counts as recent on a slow machine
   Soon := DateTimeToFileDate(Now + 10 / SecsPerDay);
   Dir := UniqueTempDir('nik-lsp-refresh-files');
@@ -217,7 +219,7 @@ begin
     AssertFalse('its time could hide a change', Recent.LoadDateValid);
     AssertNull('not there yet', CodeToolBoss.LoadFile(NewPath, True, False));
 
-    WriteWithAge(OldPath, 'two', LastWeek + 60);
+    WriteWithAge(OldPath, 'two', MinuteLater);
     WriteWithAge(RecentPath, 'two', Soon);
     WriteWithAge(OpenPath, 'two', Soon);
     WriteFileTextUtf8(NewPath, 'two');
