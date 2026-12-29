@@ -131,6 +131,28 @@ $NonRunTarget = if ($HostOs -eq 'linux') { 'x86_64-darwin' } else { 'x86_64-linu
 $unsupportedRun = Invoke-Nik -NikHome $CrossMockHome -Arguments @('run', '-m', $CrossFailProj, '--target', $NonRunTarget, '--offline') -AllowFailure
 Assert-True ($unsupportedRun.ExitCode -ne 0 -and $unsupportedRun.Output -match 'nik build --target') 'nik run --target fails fast for non-runnable targets and points to nik build --target'
 
+# Free Pascal 3.2.x cannot read the 80-bit constants of x86_64-linux units on hosts without an 80-bit Extended
+if ($HostOs -eq 'win64' -or $HostCpu -eq 'aarch64') {
+    $Fpc32Home = Join-Path $WorkDir 'nikrun-cross-fpc32-home'
+    $Fpc32Proj = Join-Path $WorkDir 'cross-fpc32-proj'
+    New-Item -ItemType Directory -Force -Path $Fpc32Home, $Fpc32Proj | Out-Null
+    "program main;`nbegin`nend." | Set-Content -Path (Join-Path $Fpc32Proj 'main.pas') -Encoding ASCII
+    $Fpc32Yaml = "program:`n  name: cross-fpc32`n  entry: main.pas`n  toolchain:`n    fpc: 3.2.4`n"
+    $Fpc32Yaml | Set-Content -Path (Join-Path $Fpc32Proj 'nik.yaml') -Encoding UTF8
+    $Fpc32Message = [regex]::Escape("Free Pascal 3.2.4 cannot build for x86_64-linux on $HostCpu-$HostOs. Use Free Pascal 3.3.1.")
+
+    $fpc32Build = Invoke-Nik -NikHome $Fpc32Home -Arguments @('build', '-m', $Fpc32Proj, '--target', 'x86_64-linux') -AllowFailure
+    Assert-True ($fpc32Build.ExitCode -ne 0 -and $fpc32Build.Output -match $Fpc32Message) 'nik build --target x86_64-linux rejects Free Pascal 3.2.x on a host without an 80-bit Extended'
+
+    $fpc32Install = Invoke-Nik -NikHome $Fpc32Home -Arguments @('sdk', 'install', '3.2.4', '--target', 'x86_64-linux', '--index-url', $CrossIndexUrl) -AllowFailure
+    Assert-True ($fpc32Install.ExitCode -ne 0 -and $fpc32Install.Output -match $Fpc32Message) 'nik sdk install 3.2.4 --target x86_64-linux rejects it too'
+
+    ($Fpc32Yaml + "    target: x86_64-linux`n") | Set-Content -Path (Join-Path $Fpc32Proj 'nik.yaml') -Encoding UTF8
+    $fpc32Manifest = Invoke-Nik -NikHome $Fpc32Home -Arguments @('build', '-m', $Fpc32Proj) -AllowFailure
+    Assert-True ($fpc32Manifest.ExitCode -ne 0 -and $fpc32Manifest.Output -match $Fpc32Message -and $fpc32Manifest.Output -match 'nik\.yaml:6') 'A target in nik.yaml is rejected with its line'
+    Assert-True (-not (Test-Path (Join-Path $Fpc32Home 'sdk'))) 'Nothing was installed for the rejected builds'
+}
+
 # The real SDK: programs for another target, when the archives of its components are there
 $realSdk = Get-RealSdk
 if ($null -eq $realSdk) {

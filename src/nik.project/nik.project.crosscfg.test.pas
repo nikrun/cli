@@ -540,6 +540,9 @@ begin
   ExpectError(PlatformX86_64Darwin,
     'Cross-compiling from host `aarch64-win64` to target `x86_64-darwin` is not supported yet');
   ExpectError(PlatformAarch64Win64, 'called for non-cross target `aarch64-win64`');
+  HostSdk.FpcVersion := '3.2.4';
+  ExpectError(PlatformX86_64Linux, 'Free Pascal `3.2.4` cannot build for `x86_64-linux` on `aarch64-win64`');
+  HostSdk.FpcVersion := '3.3.1';
 
   Toolchain.HasSysroot := False;
   ExpectError(PlatformX86_64Linux, 'requires a Linux Sysroot. Run `nik sdk install 3.3.1 --target x86_64-linux`');

@@ -84,7 +84,7 @@ begin
   FTargetUnits := TargetUnits;
   FTarget := Target;
   FToolchain := Toolchain;
-  FMode := ClassifyCrossBuild(Compiler.HostPlatform, Target);
+  FMode := ClassifyCrossBuild(Compiler.HostPlatform, Target, Compiler.FpcVersion);
   FLines := TStringList.Create;
 end;
 
@@ -97,7 +97,7 @@ end;
 procedure TCrossFpcCfg.CheckMode;
 begin
   if FMode = cbmUnsupported then
-    raise ENikError.Create(DescribeUnsupportedCrossBuild(FCompiler.HostPlatform, FTarget));
+    raise ENikError.Create(DescribeUnsupportedCrossBuild(FCompiler.HostPlatform, FTarget, FCompiler.FpcVersion));
   if FMode = cbmNative then
     raise ENikError.CreateFmt('GenerateCrossFpcCfg called for non-cross target `%s`.', [FTarget.Triplet]);
 end;

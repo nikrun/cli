@@ -1118,9 +1118,9 @@ begin
   CrossMode := cbmNative;
   if (Target <> Host) and (Target <> Host.SdkFallbackHost) then
   begin
-    CrossMode := ClassifyCrossBuild(Host, Target);
+    CrossMode := ClassifyCrossBuild(Host, Target, FpcVersion);
     if CrossMode = cbmUnsupported then
-      raise ENikError.Create(DescribeUnsupportedCrossBuild(Host, Target));
+      raise ENikError.Create(DescribeUnsupportedCrossBuild(Host, Target, FpcVersion));
   end;
 
   if not Options.Quiet then

@@ -502,13 +502,13 @@ begin
   end
   else
   begin
-    if ClassifyCrossBuild(MachineTarget, ReqTarget) = cbmUnsupported then
+    if ClassifyCrossBuild(MachineTarget, ReqTarget, Result.FpcSpec) = cbmUnsupported then
     begin
       if (Trim(Options.TargetOverride) = '') and (Result.TargetSpecLine > 0) then
         RaiseSourceError(Parsed.ManifestPath, Result.TargetSpecLine,
-          DescribeUnsupportedCrossBuild(MachineTarget, ReqTarget))
+          DescribeUnsupportedCrossBuild(MachineTarget, ReqTarget, Result.FpcSpec))
       else
-        raise ENikError.Create(DescribeUnsupportedCrossBuild(MachineTarget, ReqTarget));
+        raise ENikError.Create(DescribeUnsupportedCrossBuild(MachineTarget, ReqTarget, Result.FpcSpec));
     end;
 
     HostSdk := ResolveSdk(Result.FpcSpec, MachineTarget.Triplet, Result.FpcSpecLine);
@@ -573,16 +573,20 @@ end;
 function ResolveCrossSetup(const HostSdk: TCompilerManifest; Target: TPlatform;
   const Options: TProjectTargetOptions): TCrossSetup;
 var
+  Mode: TCrossBuildMode;
   GivenDir: string;
 begin
   Result := Default(TCrossSetup);
+  Mode := ClassifyCrossBuild(HostSdk.HostPlatform, Target, HostSdk.FpcVersion);
+  if Mode = cbmUnsupported then
+    raise ENikError.Create(DescribeUnsupportedCrossBuild(HostSdk.HostPlatform, Target, HostSdk.FpcVersion));
   // Fail fast if Compiler lacks the companion cross-compiler before fetching Target Units
   HostSdk.RequireCompilerForTargetCpuArch(Target.CpuArchName);
   Result.TargetUnits := ResolveOrInstallTargetUnitsForCompiler(HostSdk, Target, Options.AutoInstallSdk,
     Options.Offline, Options.QuietSdkInstall, Options.Locked, Result.TargetUnitsAutoInstalled,
     Result.TargetUnitsWarning);
   Result.HasTargetUnits := True;
-  if ClassifyCrossBuild(HostSdk.HostPlatform, Target) <> cbmCrossLinuxBinutils then
+  if Mode <> cbmCrossLinuxBinutils then
     Exit;
 
   Result.Toolchain.CrossTools := ResolveOrInstallCrossToolsForHost(HostSdk.HostPlatform, osLinux, Target,
@@ -608,10 +612,17 @@ end;
 function TryFindInstalledCrossSetup(const HostSdk: TCompilerManifest; Target: TPlatform;
   out Setup: TCrossSetup; out Problem: string): Boolean;
 var
+  Mode: TCrossBuildMode;
   GivenDir, InstallHint: string;
 begin
   Setup := Default(TCrossSetup);
   Problem := '';
+  Mode := ClassifyCrossBuild(HostSdk.HostPlatform, Target, HostSdk.FpcVersion);
+  if Mode = cbmUnsupported then
+  begin
+    Problem := DescribeUnsupportedCrossBuild(HostSdk.HostPlatform, Target, HostSdk.FpcVersion);
+    Exit(False);
+  end;
   InstallHint := Format('(run `nik sdk install %s --target %s` or `nik build`)',
     [HostSdk.FpcVersion, Target.Triplet]);
   Setup.HasTargetUnits := TryFindInstalledTargetUnits(HostSdk.FpcVersion,
@@ -622,7 +633,7 @@ begin
       [Target.Triplet, HostSdk.FpcVersion, InstallHint]);
     Exit(False);
   end;
-  if ClassifyCrossBuild(HostSdk.HostPlatform, Target) <> cbmCrossLinuxBinutils then
+  if Mode <> cbmCrossLinuxBinutils then
     Exit(True);
 
   Setup.Toolchain.HasCrossTools := TryFindInstalledCrossTools(HostSdk.HostPlatform,
