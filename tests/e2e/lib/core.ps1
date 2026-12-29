@@ -46,6 +46,8 @@ function Invoke-NikSplitStreams {
         [switch]$AllowFailure,
         # > 0: kill nik and its child processes after this many seconds and fail
         [int]$TimeoutSeconds = 0,
+        # Where nik starts; Push-Location does not reach a process started here
+        [string]$WorkingDirectory = '',
         # Pass only $Arguments (no --no-color / --nikrun-home in front)
         [switch]$NoGlobalArgs
     )
@@ -61,6 +63,7 @@ function Invoke-NikSplitStreams {
         }
     }
     $psi.Arguments = ($escapedArgs -join ' ')
+    $psi.WorkingDirectory = $WorkingDirectory
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true

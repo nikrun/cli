@@ -231,13 +231,9 @@ $UmlautHome = [System.IO.Path]::Combine($WorkDir, "pr$([char]0xFC)f", 'home')
 $umlautInstall = Invoke-Nik -NikHome $UmlautHome -Arguments @('sdk', 'install', $RealZip.FullName)
 Assert-True ($umlautInstall.ExitCode -eq 0) 'nik sdk install works with an umlaut in the path of NIKRUN_HOME'
 Set-Content -Path (Join-Path $SingleFileDir 'umlaut.pas') -Value "program umlaut;`nuses SysUtils, fpjson;`nbegin`n  WriteLn(IntToStr(42));`nend." -Encoding ASCII
-Push-Location $SingleFileDir
-try {
-    $umlautRun = Invoke-Nik -NikHome $UmlautHome -Arguments @('run', 'umlaut.pas', '--quiet') -AllowFailure
-} finally {
-    Pop-Location
-}
-Assert-True ($umlautRun.ExitCode -eq 0 -and $umlautRun.Output.Trim() -eq '42') "nik run compiles with an umlaut in the path of NIKRUN_HOME (got: $($umlautRun.Output))"
+# Only stdout: with Free Pascal 3.2.2 on macOS the linker warns on stderr (-multiply_defined is obsolete)
+$umlautRun = Invoke-NikSplitStreams -NikHome $UmlautHome -Arguments @('run', 'umlaut.pas', '--quiet') -WorkingDirectory $SingleFileDir -AllowFailure
+Assert-True ($umlautRun.ExitCode -eq 0 -and $umlautRun.StdOut.Trim() -eq '42') "nik run compiles with an umlaut in the path of NIKRUN_HOME (got: $($umlautRun.StdOut) $($umlautRun.StdErr))"
 
 # A compile error is one error: FPC's closing 'There were N errors' line is not counted again
 Set-Content -Path (Join-Path $SingleFileDir 'broken.pas') -Value "program broken;`nbegin`n  NoSuchProc;`nend." -Encoding ASCII
